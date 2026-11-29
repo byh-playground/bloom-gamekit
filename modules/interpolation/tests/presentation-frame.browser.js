@@ -320,7 +320,7 @@ export async function runFrameChecks(page) {
             BOUNDED.frame(1620).sample('b', 0)?.x === 300 && BOUNDED.frame(1720).sample('b', 0) === null,
             'removal uses the same bounded display clock',
         );
-        const BURST = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' });
+        const BURST = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded', snapDistance: 500 });
         BURST.capture({ revision: 0, sequence: 0, timeMs: 0, entities: [SHOT(0)] }, 0);
         // 표시 시계는 프레임이 흘립니다: 표본을 받기 전에 그 시각의 프레임을 읽습니다.
         BURST.frame(200);
@@ -331,6 +331,27 @@ export async function runFrameChecks(page) {
         CHECK(
             BURST_FRAME.timeMs === 900 && BURST_FRAME.sample('b', 0).x === 900,
             'catch-up omits stale display debt without skipping authoritative captures',
+        );
+        BURST.capture({ revision: 0, sequence: 13, timeMs: 1300, entities: [{ ...SHOT(3000), teleport: true }] }, 200);
+        const BURST_TELEPORT_FRAME = BURST.frame(200),
+            BURST_PATH = [];
+        BURST_TELEPORT_FRAME.pathInto('b', 0, BURST_PATH);
+        CHECK(
+            BURST_TELEPORT_FRAME.timeMs === 1000 &&
+                BURST_TELEPORT_FRAME.sample('b', 0)?.x === 3000 &&
+                BURST_PATH.length === 1 &&
+                BURST_PATH[0].x === 3000,
+            'teleport during catch-up stays visible at the current display time and discards the old path',
+        );
+        BURST.capture({ revision: 0, sequence: 14, timeMs: 1400, entities: [SHOT(5000)] }, 200);
+        const BURST_SNAP_FRAME = BURST.frame(200);
+        BURST_SNAP_FRAME.pathInto('b', 0, BURST_PATH);
+        CHECK(
+            BURST_SNAP_FRAME.timeMs === 1100 &&
+                BURST_SNAP_FRAME.sample('b', 0)?.x === 5000 &&
+                BURST_PATH.length === 1 &&
+                BURST_PATH[0].x === 5000,
+            'distance snap during catch-up stays visible without restoring the old path',
         );
         BURST.capture({ revision: 1, sequence: 0, timeMs: 100, mode: 'rollback', entities: [SHOT(100)] }, 300);
         CHECK(BURST.frame(300).sample('b', 0).x === 100, 'rollback starts a new bounded clock epoch');

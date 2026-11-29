@@ -667,8 +667,10 @@ export class PresentationRuntime {
                     timeMs: TIME_MS,
                     previousTimeMs: this.#timeMs,
                     stepMs: this.#stepMs,
+                    delayMs: this.#delayMs,
                     continuous: SAME && !SNAP,
                     reset: SNAP,
+                    resetAt: PLAYHEAD_PLAN ? ORIGIN + PLAYHEAD_PLAN.time : nowMs - this.#delayMs,
                     seeded: !SNAP && (!!INITIAL || PLAN.policies.origins.some((i) => i !== undefined)),
                     initialTimeMs: ENTITY.initialTimeMs,
                 });
