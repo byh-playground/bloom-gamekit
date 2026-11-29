@@ -1,4 +1,4 @@
-import { bufferInterval, intervalAt, retainRemoved } from './intervals.js';
+import { bufferInterval, commitInterval, intervalAt, retainRemoved } from './intervals.js';
 import { capturePath, pointAt, samplePath } from './path.js';
 import { RenderObject } from './render-object.js';
 import { compileRenderSchema, captureRenderData, writeRenderFields, writeRenderModel } from './render-schema.js';
@@ -14,6 +14,26 @@ import {
 } from './render-policies.js';
 function fraction(track, now, stepMs) {
     return stepMs === 0 ? 1 : Math.min(1, Math.max(0, (now - track.at) / stepMs));
+}
+function copyFields(values, out = []) {
+    out.length = values.length;
+    for (let i = 0; i < values.length; i++) {
+        out[i] = values[i];
+    }
+    return out;
+}
+// A spare never crosses identity/generation/schema. Keep its identity for an old #models WeakMap owner, but
+// release world/model/path references and invalidate every cache that used the interval or array identity.
+function retireInterval(track) {
+    track.source = track.model = track.path = track.pathHead = undefined;
+    track.history = track.spare = track.previous = undefined;
+    track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = undefined;
+    track.movingFor = track.movingFields = track.movingWrites = undefined;
+    track.target?.values.fill(undefined);
+    track.target?.shapes.fill(undefined);
+    track.from?.fill(undefined);
+    track.initialShapes?.fill(undefined);
+    track.heldFields?.clear();
 }
 
 /**
@@ -487,234 +507,282 @@ export class PresentationRuntime {
             RESET_FIELDS = new Set();
         NEXT.clear();
         PREVIEWS.clear();
-        for (const ENTITY of packet.entities) {
-            if (!ENTITY || typeof ENTITY.id !== 'string' || !ENTITY.id || NEXT.has(ENTITY.id)) {
-                throw new TypeError('entity IDs must be nonempty and unique');
-            }
-            const GENERATION = ordinal(ENTITY.generation, 'generation'),
-                SOURCE = ENTITY.source;
-            if (!SOURCE || typeof SOURCE !== 'object' || SOURCES.has(SOURCE)) {
-                throw new TypeError('entity sources must be unique objects');
-            }
-            if (ENTITY.teleport !== undefined && typeof ENTITY.teleport !== 'boolean') {
-                throw new TypeError('teleport must be boolean');
-            }
-            const PLAN = compileRenderSchema(ENTITY.type ?? SOURCE.constructor);
-            if (this.#extrapolation) {
-                for (const FIELD of PLAN.fields) {
-                    if (this.#extrapolation.fields.has(FIELD.name) && !isLinearField(FIELD.code)) {
-                        throw new TypeError('extrapolation requires LINEAR: ' + FIELD.name);
-                    }
+        let preparing;
+        try {
+            for (const ENTITY of packet.entities) {
+                if (!ENTITY || typeof ENTITY.id !== 'string' || !ENTITY.id || NEXT.has(ENTITY.id)) {
+                    throw new TypeError('entity IDs must be nonempty and unique');
                 }
-            }
-            const TARGET = captureRenderData(PLAN, SOURCE);
-            const INITIAL = ENTITY.initialSource === undefined ? null : captureRenderData(PLAN, ENTITY.initialSource);
-            const RESET = this.#delayMs ? new Set() : RESET_FIELDS;
-            RESET.clear();
-            if (ENTITY.resetFields !== undefined) {
-                if (!Array.isArray(ENTITY.resetFields)) {
-                    throw new TypeError('resetFields must be an array');
+                const GENERATION = ordinal(ENTITY.generation, 'generation'),
+                    SOURCE = ENTITY.source;
+                if (!SOURCE || typeof SOURCE !== 'object' || SOURCES.has(SOURCE)) {
+                    throw new TypeError('entity sources must be unique objects');
                 }
-                for (const NAME of ENTITY.resetFields) {
-                    const INDEX = PLAN.indices.get(NAME);
-                    if (INDEX === undefined || RESET.has(INDEX)) {
-                        throw new TypeError('resetFields must contain unique declared paths');
-                    }
-                    RESET.add(INDEX);
+                if (ENTITY.teleport !== undefined && typeof ENTITY.teleport !== 'boolean') {
+                    throw new TypeError('teleport must be boolean');
                 }
-            }
-            const OLD = this.#tracks.get(ENTITY.id),
-                PREVIEW = this.#preview.get(ENTITY.id);
-            const SAME =
-                MODE === 'continuous' &&
-                OLD &&
-                OLD.generation === GENERATION &&
-                OLD.plan === PLAN &&
-                !Number.isFinite(OLD.removedAt);
-            const SNAP =
-                MODE !== 'continuous' ||
-                ENTITY.teleport === true ||
-                (!!SAME && positionDiscontinuity(PLAN.policies, OLD, TARGET, this.#snapDistance));
-            if (this.#delayMs && SAME && !SNAP && PREVIEW?.generation === GENERATION && PREVIEW.plan === PLAN) {
-                PREVIEWS.set(ENTITY.id, PREVIEW);
-                PREVIEW_SOURCES.set(PREVIEW.source, PREVIEW);
-            }
-            if (SAME && !SNAP) {
-                inferFieldResets(PLAN.policies, OLD, TARGET, TIME_MS, RESET);
-            }
-            const PREVIEW_SELECTED =
-                SAME &&
-                !SNAP &&
-                PREVIEW?.generation === GENERATION &&
-                this.#previewSelection.get(ENTITY.id) === GENERATION;
-            const REUSE_FROM = SAME && !SNAP && !this.#delayMs && !PREVIEW_SELECTED;
-            // A buffered continuation starts from the previous target (a preview or reuse never applies there).
-            const FROM =
-                this.#delayMs && SAME && !SNAP
-                    ? OLD.target.values.slice()
-                    : PREVIEW_SELECTED
-                      ? PLAN.fields.map((_, i) => this.#value(PREVIEW, i, nowMs))
-                      : REUSE_FROM
-                        ? OLD.from
-                        : !SAME && !SNAP
-                          ? INITIAL
-                              ? INITIAL.values.slice()
-                              : seedFieldValues(PLAN.policies, TARGET.values)
-                          : TARGET.values.slice();
-            const VELOCITY = this.#extrapolation ? new Array(PLAN.fields.length).fill(0) : null;
-            if (this.#delayMs) {
-                // Delayed authority never reuses or extrapolates (constructor), so of the per-field rules below only a
-                // rising DECAY restarts from its new value; every other buffered field already holds the prior target.
-                if (SAME && !SNAP) {
-                    for (const I of PLAN.policies.decays) {
-                        const VALUE = TARGET.values[I],
-                            PRIOR = OLD.target.values[I];
-                        if (!RESET.has(I) && typeof VALUE === 'number' && typeof PRIOR === 'number' && VALUE > PRIOR) {
-                            FROM[I] = VALUE;
-                        }
-                    }
-                }
-            }
-            for (let i = 0; !this.#delayMs && i < PLAN.fields.length; i++) {
-                const FIELD = PLAN.fields[i],
-                    VALUE = TARGET.values[i],
-                    USE_PREVIOUS_VALUE =
-                        REUSE_FROM &&
-                        !RESET.has(i) &&
-                        typeof VALUE === 'number' &&
-                        typeof OLD.target.values[i] === 'number' &&
-                        (!PREVIEW || PREVIEW.generation !== GENERATION),
-                    PREVIOUS_VALUE = USE_PREVIOUS_VALUE ? this.#value(OLD, i, nowMs) : undefined;
-                if (REUSE_FROM && !USE_PREVIOUS_VALUE) {
-                    FROM[i] = VALUE;
-                }
-                // Buffered state changes occur at the target simulation time, not receipt time.
-                if (RESET.has(i) && !this.#delayMs && !REUSE_FROM) {
-                    FROM[i] = VALUE;
-                }
-                if (
-                    !SAME &&
-                    !SNAP &&
-                    INITIAL &&
-                    this.#extrapolation?.fields.has(FIELD.name) &&
-                    typeof FROM[i] === 'number' &&
-                    typeof VALUE === 'number'
-                ) {
-                    if (!Number.isFinite(FROM[i] - VALUE)) {
-                        throw new RangeError('extrapolation correction overflow: ' + FIELD.name);
-                    }
-                }
-                if (
-                    SAME &&
-                    !SNAP &&
-                    !RESET.has(i) &&
-                    typeof VALUE === 'number' &&
-                    typeof OLD.target.values[i] === 'number'
-                ) {
-                    if (this.#delayMs) {
-                        FROM[i] = OLD.target.values[i];
-                    } else if (!PREVIEW || PREVIEW.generation !== GENERATION) {
-                        FROM[i] = REUSE_FROM ? PREVIOUS_VALUE : this.#value(OLD, i, nowMs);
-                    }
-                    if (FIELD.code === RenderObject.DECAY && VALUE > OLD.target.values[i]) {
-                        FROM[i] = VALUE;
-                    }
-                    if (this.#extrapolation?.fields.has(FIELD.name)) {
-                        if (!isLinearField(FIELD.code)) {
+                const PLAN = compileRenderSchema(ENTITY.type ?? SOURCE.constructor);
+                const OLD = this.#tracks.get(ENTITY.id),
+                    PREVIEW = this.#preview.get(ENTITY.id),
+                    SAME =
+                        MODE === 'continuous' &&
+                        OLD &&
+                        OLD.generation === GENERATION &&
+                        OLD.plan === PLAN &&
+                        !Number.isFinite(OLD.removedAt),
+                    REUSABLE = this.#delayMs && SAME ? OLD.spare : undefined;
+                preparing = REUSABLE;
+                if (this.#extrapolation) {
+                    for (const FIELD of PLAN.fields) {
+                        if (this.#extrapolation.fields.has(FIELD.name) && !isLinearField(FIELD.code)) {
                             throw new TypeError('extrapolation requires LINEAR: ' + FIELD.name);
                         }
-                        const DELTA = TIME_MS - OLD.timeMs;
-                        if (DELTA > 0) {
-                            const DISTANCE = VALUE - OLD.target.values[i];
-                            VELOCITY[i] = !Number.isFinite(DELTA)
-                                ? (VALUE / 2 - OLD.target.values[i] / 2) / (TIME_MS / 2 - OLD.timeMs / 2)
-                                : !Number.isFinite(DISTANCE)
-                                  ? ((VALUE / 2 - OLD.target.values[i] / 2) / DELTA) * 2
-                                  : DISTANCE / DELTA;
-                        } else {
-                            VELOCITY[i] = OLD.velocity[i];
+                    }
+                }
+                const TARGET = captureRenderData(PLAN, SOURCE, REUSABLE?.target);
+                const INITIAL =
+                    ENTITY.initialSource === undefined ? null : captureRenderData(PLAN, ENTITY.initialSource);
+                const RESET = this.#delayMs ? (REUSABLE?.heldFields ?? new Set()) : RESET_FIELDS;
+                if (!this.#delayMs) {
+                    RESET.clear();
+                }
+                if (ENTITY.resetFields !== undefined) {
+                    if (!Array.isArray(ENTITY.resetFields)) {
+                        throw new TypeError('resetFields must be an array');
+                    }
+                    for (const NAME of ENTITY.resetFields) {
+                        const INDEX = PLAN.indices.get(NAME);
+                        if (INDEX === undefined || RESET.has(INDEX)) {
+                            throw new TypeError('resetFields must contain unique declared paths');
                         }
-                        if (!Number.isFinite(VELOCITY[i])) {
-                            throw new RangeError('extrapolation velocity overflow: ' + FIELD.name);
+                        RESET.add(INDEX);
+                    }
+                }
+                const SNAP =
+                    MODE !== 'continuous' ||
+                    ENTITY.teleport === true ||
+                    (!!SAME && positionDiscontinuity(PLAN.policies, OLD, TARGET, this.#snapDistance));
+                if (this.#delayMs && SAME && !SNAP && PREVIEW?.generation === GENERATION && PREVIEW.plan === PLAN) {
+                    PREVIEWS.set(ENTITY.id, PREVIEW);
+                    PREVIEW_SOURCES.set(PREVIEW.source, PREVIEW);
+                }
+                if (SAME && !SNAP) {
+                    inferFieldResets(PLAN.policies, OLD, TARGET, TIME_MS, RESET);
+                }
+                const PREVIEW_SELECTED =
+                    SAME &&
+                    !SNAP &&
+                    PREVIEW?.generation === GENERATION &&
+                    this.#previewSelection.get(ENTITY.id) === GENERATION;
+                const REUSE_FROM = SAME && !SNAP && !this.#delayMs && !PREVIEW_SELECTED;
+                // A buffered continuation starts from the previous target (a preview or reuse never applies there).
+                const FROM =
+                    this.#delayMs && SAME && !SNAP
+                        ? copyFields(OLD.target.values, REUSABLE?.from)
+                        : PREVIEW_SELECTED
+                          ? this.#previewFrom(PLAN, PREVIEW, nowMs)
+                          : REUSE_FROM
+                            ? OLD.from
+                            : !SAME && !SNAP
+                              ? INITIAL
+                                  ? INITIAL.values.slice()
+                                  : seedFieldValues(PLAN.policies, TARGET.values)
+                              : this.#delayMs
+                                ? copyFields(TARGET.values, REUSABLE?.from)
+                                : TARGET.values.slice();
+                const VELOCITY = this.#extrapolation ? new Array(PLAN.fields.length).fill(0) : null;
+                if (this.#delayMs) {
+                    // Delayed authority never reuses or extrapolates (constructor), so of the per-field rules below only a
+                    // rising DECAY restarts from its new value; every other buffered field already holds the prior target.
+                    if (SAME && !SNAP) {
+                        for (const I of PLAN.policies.decays) {
+                            const VALUE = TARGET.values[I],
+                                PRIOR = OLD.target.values[I];
+                            if (
+                                !RESET.has(I) &&
+                                typeof VALUE === 'number' &&
+                                typeof PRIOR === 'number' &&
+                                VALUE > PRIOR
+                            ) {
+                                FROM[I] = VALUE;
+                            }
                         }
+                    }
+                }
+                for (let i = 0; !this.#delayMs && i < PLAN.fields.length; i++) {
+                    const FIELD = PLAN.fields[i],
+                        VALUE = TARGET.values[i],
+                        USE_PREVIOUS_VALUE =
+                            REUSE_FROM &&
+                            !RESET.has(i) &&
+                            typeof VALUE === 'number' &&
+                            typeof OLD.target.values[i] === 'number' &&
+                            (!PREVIEW || PREVIEW.generation !== GENERATION),
+                        PREVIOUS_VALUE = USE_PREVIOUS_VALUE ? this.#value(OLD, i, nowMs) : undefined;
+                    if (REUSE_FROM && !USE_PREVIOUS_VALUE) {
+                        FROM[i] = VALUE;
+                    }
+                    // Buffered state changes occur at the target simulation time, not receipt time.
+                    if (RESET.has(i) && !this.#delayMs && !REUSE_FROM) {
+                        FROM[i] = VALUE;
+                    }
+                    if (
+                        !SAME &&
+                        !SNAP &&
+                        INITIAL &&
+                        this.#extrapolation?.fields.has(FIELD.name) &&
+                        typeof FROM[i] === 'number' &&
+                        typeof VALUE === 'number'
+                    ) {
                         if (!Number.isFinite(FROM[i] - VALUE)) {
                             throw new RangeError('extrapolation correction overflow: ' + FIELD.name);
                         }
                     }
-                }
-            }
-            const TRACK = REUSE_FROM ? OLD : {},
-                OLD_PATH = OLD?.path,
-                OLD_TIME_MS = OLD?.timeMs,
-                MODEL = SAME ? OLD.model : {},
-                SAMPLE_VALUES = SAME ? OLD.sampleValues : undefined;
-            TRACK.id = ENTITY.id;
-            TRACK.generation = GENERATION;
-            TRACK.source = SOURCE;
-            TRACK.plan = PLAN;
-            TRACK.target = TARGET;
-            TRACK.from = FROM;
-            TRACK.velocity = VELOCITY;
-            TRACK.at = nowMs;
-            TRACK.timeMs = TIME_MS;
-            TRACK.model = MODEL;
-            TRACK.sampleValues = SAMPLE_VALUES;
-            TRACK.sampledAt = -Infinity;
-            let intervalStart;
-            if (this.#delayMs) {
-                intervalStart = bufferInterval(TRACK, OLD, {
-                    origin: ORIGIN,
-                    timeMs: TIME_MS,
-                    previousTimeMs: this.#timeMs,
-                    stepMs: this.#stepMs,
-                    delayMs: this.#delayMs,
-                    continuous: SAME && !SNAP,
-                    reset: SNAP,
-                    resetAt: PLAYHEAD_PLAN ? ORIGIN + PLAYHEAD_PLAN.time : nowMs - this.#delayMs,
-                    seeded: !SNAP && (!!INITIAL || PLAN.policies.origins.some((i) => i !== undefined)),
-                    initialTimeMs: ENTITY.initialTimeMs,
-                });
-                TRACK.initialShapes =
-                    SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes;
-                // Shape and descendants are one state. Holding only the old shape with reset
-                // target fields can expose {}, or interpolate fields from different phases.
-                TRACK.heldFields = RESET;
-                for (const NODE of PLAN.nodes) {
                     if (
-                        NODE.field === undefined &&
-                        !Object.is(TRACK.initialShapes[NODE.index], TARGET.shapes[NODE.index])
+                        SAME &&
+                        !SNAP &&
+                        !RESET.has(i) &&
+                        typeof VALUE === 'number' &&
+                        typeof OLD.target.values[i] === 'number'
                     ) {
-                        for (const INDEX of NODE.fields) {
-                            TRACK.heldFields.add(INDEX);
+                        if (this.#delayMs) {
+                            FROM[i] = OLD.target.values[i];
+                        } else if (!PREVIEW || PREVIEW.generation !== GENERATION) {
+                            FROM[i] = REUSE_FROM ? PREVIOUS_VALUE : this.#value(OLD, i, nowMs);
+                        }
+                        if (FIELD.code === RenderObject.DECAY && VALUE > OLD.target.values[i]) {
+                            FROM[i] = VALUE;
+                        }
+                        if (this.#extrapolation?.fields.has(FIELD.name)) {
+                            if (!isLinearField(FIELD.code)) {
+                                throw new TypeError('extrapolation requires LINEAR: ' + FIELD.name);
+                            }
+                            const DELTA = TIME_MS - OLD.timeMs;
+                            if (DELTA > 0) {
+                                const DISTANCE = VALUE - OLD.target.values[i];
+                                VELOCITY[i] = !Number.isFinite(DELTA)
+                                    ? (VALUE / 2 - OLD.target.values[i] / 2) / (TIME_MS / 2 - OLD.timeMs / 2)
+                                    : !Number.isFinite(DISTANCE)
+                                      ? ((VALUE / 2 - OLD.target.values[i] / 2) / DELTA) * 2
+                                      : DISTANCE / DELTA;
+                            } else {
+                                VELOCITY[i] = OLD.velocity[i];
+                            }
+                            if (!Number.isFinite(VELOCITY[i])) {
+                                throw new RangeError('extrapolation velocity overflow: ' + FIELD.name);
+                            }
+                            if (!Number.isFinite(FROM[i] - VALUE)) {
+                                throw new RangeError('extrapolation correction overflow: ' + FIELD.name);
+                            }
                         }
                     }
                 }
-                const PRIOR = SAME && !SNAP ? OLD.target.values : !SNAP && INITIAL ? INITIAL.values : TARGET.values;
-                for (const INDEX of TRACK.heldFields) {
-                    FROM[INDEX] = PRIOR[INDEX];
+                const TRACK = REUSE_FROM ? OLD : (REUSABLE ?? {}),
+                    OLD_PATH = OLD?.path,
+                    OLD_TIME_MS = OLD?.timeMs,
+                    MODEL = SAME ? OLD.model : {},
+                    SAMPLE_VALUES = SAME ? OLD.sampleValues : undefined;
+                TRACK.id = ENTITY.id;
+                TRACK.generation = GENERATION;
+                TRACK.plan = PLAN;
+                TRACK.target = TARGET;
+                TRACK.from = FROM;
+                TRACK.velocity = VELOCITY;
+                TRACK.at = nowMs;
+                TRACK.timeMs = TIME_MS;
+                TRACK.model = MODEL;
+                TRACK.sampleValues = SAMPLE_VALUES;
+                TRACK.sampledAt = -Infinity;
+                let intervalStart;
+                if (this.#delayMs) {
+                    intervalStart = bufferInterval(TRACK, OLD, {
+                        origin: ORIGIN,
+                        timeMs: TIME_MS,
+                        previousTimeMs: this.#timeMs,
+                        stepMs: this.#stepMs,
+                        delayMs: this.#delayMs,
+                        continuous: SAME && !SNAP,
+                        reset: SNAP,
+                        resetAt: PLAYHEAD_PLAN ? ORIGIN + PLAYHEAD_PLAN.time : nowMs - this.#delayMs,
+                        seeded: !SNAP && (!!INITIAL || PLAN.policies.origins.some((i) => i !== undefined)),
+                        initialTimeMs: ENTITY.initialTimeMs,
+                        deferHistory: true,
+                    });
+                    TRACK.previous = OLD;
+                    TRACK.continuous = SAME && !SNAP;
+                    TRACK.initialShapes = copyFields(
+                        SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
+                        TRACK.initialShapes,
+                    );
+                    // Shape and descendants are one state. Holding only the old shape with reset
+                    // target fields can expose {}, or interpolate fields from different phases.
+                    TRACK.heldFields = RESET;
+                    for (const NODE of PLAN.nodes) {
+                        if (
+                            NODE.field === undefined &&
+                            !Object.is(TRACK.initialShapes[NODE.index], TARGET.shapes[NODE.index])
+                        ) {
+                            for (const INDEX of NODE.fields) {
+                                TRACK.heldFields.add(INDEX);
+                            }
+                        }
+                    }
+                    const PRIOR = SAME && !SNAP ? OLD.target.values : !SNAP && INITIAL ? INITIAL.values : TARGET.values;
+                    for (const INDEX of TRACK.heldFields) {
+                        FROM[INDEX] = PRIOR[INDEX];
+                    }
+                }
+                const PATH_START = this.#delayMs
+                    ? intervalStart
+                    : SAME && !SNAP
+                      ? OLD_TIME_MS
+                      : !SNAP && INITIAL
+                        ? (ENTITY.initialTimeMs ?? TIME_MS - this.#stepMs)
+                        : TIME_MS;
+                TRACK.path = capturePath(
+                    PLAN.path,
+                    OLD_PATH,
+                    FROM,
+                    TARGET.values,
+                    PATH_START,
+                    TIME_MS,
+                    ENTITY.pathPoints,
+                    !SAME || SNAP,
+                    this.#delayMs,
+                    this.#stepMs,
+                );
+                TRACK.source = SOURCE;
+                NEXT.set(ENTITY.id, TRACK);
+                SOURCES.set(SOURCE, TRACK);
+                preparing = undefined;
+            }
+        } catch (error) {
+            if (this.#delayMs) {
+                if (preparing) {
+                    retireInterval(preparing);
+                }
+                for (const TRACK of NEXT.values()) {
+                    retireInterval(TRACK);
                 }
             }
-            const PATH_START = this.#delayMs
-                ? intervalStart
-                : SAME && !SNAP
-                  ? OLD_TIME_MS
-                  : !SNAP && INITIAL
-                    ? (ENTITY.initialTimeMs ?? TIME_MS - this.#stepMs)
-                    : TIME_MS;
-            TRACK.path = capturePath(
-                PLAN.path,
-                OLD_PATH,
-                FROM,
-                TARGET.values,
-                PATH_START,
-                TIME_MS,
-                ENTITY.pathPoints,
-                !SAME || SNAP,
-                this.#delayMs,
-                this.#stepMs,
-            );
-            NEXT.set(ENTITY.id, TRACK);
-            SOURCES.set(SOURCE, TRACK);
+            NEXT.clear();
+            PREVIEWS.clear();
+            throw error;
+        }
+        if (this.#delayMs) {
+            const HISTORY_LIMIT = Math.ceil(this.#delayMs / this.#stepMs) + 2;
+            for (const TRACK of NEXT.values()) {
+                const OLD = TRACK.previous;
+                if (OLD) {
+                    OLD.spare = undefined;
+                }
+                const RETIRED = commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT);
+                if (RETIRED) {
+                    retireInterval(RETIRED);
+                }
+                TRACK.spare = RETIRED;
+                TRACK.previous = undefined;
+            }
         }
         if (!CHANGED && MODE === 'continuous') {
             retainRemoved(NEXT, this.#tracks, {
@@ -753,6 +821,13 @@ export class PresentationRuntime {
             this.#pausedView = this.#freezeView(nowMs);
         }
         return true;
+    }
+    #previewFrom(plan, preview, nowMs) {
+        const VALUES = new Array(plan.fields.length);
+        for (let i = 0; i < VALUES.length; i++) {
+            VALUES[i] = this.#value(preview, i, nowMs);
+        }
+        return VALUES;
     }
     // The fields #valuesInto interpolates for this interval (both ends numeric, not discrete, not held), and those
     // plus the path axes for writing. Fixed for the interval's from/target, so computed once per interval, and only

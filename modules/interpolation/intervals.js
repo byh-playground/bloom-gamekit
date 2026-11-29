@@ -3,7 +3,19 @@
 export function bufferInterval(
     track,
     old,
-    { origin, timeMs, previousTimeMs, stepMs, delayMs, continuous, seeded, initialTimeMs, reset, resetAt },
+    {
+        origin,
+        timeMs,
+        previousTimeMs,
+        stepMs,
+        delayMs,
+        continuous,
+        seeded,
+        initialTimeMs,
+        reset,
+        resetAt,
+        deferHistory,
+    },
 ) {
     const START = continuous ? previousTimeMs : seeded ? (initialTimeMs ?? timeMs - stepMs) : timeMs;
     if (!Number.isFinite(START) || START > timeMs) {
@@ -15,16 +27,30 @@ export function bufferInterval(
     track.bornAt = continuous ? old.bornAt : reset ? resetAt : origin + START;
     track.removedAt = Infinity;
     track.buffered = true;
+    if (!deferHistory) {
+        commitInterval(track, old, continuous, Math.ceil(delayMs / stepMs) + 2);
+    }
+    return START;
+}
+// History changes are committed only after all fields and paths in a delayed presentation packet validate.
+// The evicted interval is no longer in the readable window and can become that identity's next spare.
+export function commitInterval(track, old, continuous, historyLimit) {
     // A buffered track is replaced, never mutated, so the retired track joins the ring as-is. Detaching its own
     // history keeps the chain flat without copying every field of every entity on every capture.
     const HISTORY = continuous ? (old.history ?? []) : [];
+    let retired;
     if (continuous) {
         old.history = undefined;
         HISTORY.push(old);
-        HISTORY.splice(0, Math.max(0, HISTORY.length - Math.ceil(delayMs / stepMs) - 2));
+        const REMOVE = Math.max(0, HISTORY.length - historyLimit);
+        if (REMOVE) {
+            retired = HISTORY[0];
+            HISTORY.copyWithin(0, REMOVE);
+            HISTORY.length -= REMOVE;
+        }
     }
     track.history = HISTORY;
-    return START;
+    return retired;
 }
 export function intervalAt(track, at) {
     if (!track || at < track.bornAt || at >= track.removedAt) {

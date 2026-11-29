@@ -189,13 +189,15 @@ export function compileRenderSchema(type) {
     return PLAN;
 }
 
-/** 누락·null 부모와 배열 구조를 기록합니다. 없는 숫자를 0으로 바꾸지 않습니다. */
-export function captureRenderData(plan, source) {
+/** 누락·null 부모와 배열 구조를 기록합니다. into는 같은 schema의 비활성 구간이 비워 둔 배열입니다. */
+export function captureRenderData(plan, source, into) {
     if (!source || typeof source !== 'object') {
         throw new TypeError('Render source must be an object');
     }
-    const VALUES = new Array(plan.fields.length),
-        SHAPES = new Array(plan.nodes.length);
+    const VALUES = into?.values ?? new Array(plan.fields.length),
+        SHAPES = into?.shapes ?? new Array(plan.nodes.length);
+    // A reusable interval clears these arrays on retirement or rejected preparation. Do not clear them twice;
+    // missing/null parents must still leave every descendant empty. STEP children are detached below as before.
     function visit(node, value) {
         if (node.field !== undefined) {
             const FIELD = plan.fields[node.field];
@@ -268,10 +270,12 @@ export function captureRenderData(plan, source) {
     for (let index = 0; index < ROOT_LIST.length; index++) {
         visit(ROOT_LIST[index], fieldAt(source, ROOT_LIST[index].key, ROOT_CHECKED, index));
     }
-    return {
-        values: VALUES,
-        shapes: SHAPES,
-    };
+    return (
+        into ?? {
+            values: VALUES,
+            shapes: SHAPES,
+        }
+    );
 }
 
 /** 명시적인 고정 이벤트 anchor용 표본입니다. 생존 객체의 보간 fallback으로 사용하지 않습니다. */
