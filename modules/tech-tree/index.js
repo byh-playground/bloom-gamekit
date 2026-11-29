@@ -72,6 +72,9 @@ function readOptions(options) {
     if (typeof options.screen !== 'string' || options.screen === '') {
         fail('screen must be a non-empty string');
     }
+    if (options.initialView !== undefined && options.initialView !== 'root' && options.initialView !== 'fit') {
+        fail('initialView must be root or fit');
+    }
     if (
         options.rootPosition !== undefined &&
         options.rootPosition !== 'auto' &&
@@ -206,6 +209,7 @@ function layoutBranch(nodes, orientation) {
 export function createTechTree(options) {
     const BY_ID = readOptions(options);
     const { root: ROOT, screen: SCREEN, navigation: NAVIGATION, nodes: NODES, text: TEXT } = options;
+    const FIT_INITIAL = options.initialView === 'fit';
     const DOC = ROOT.ownerDocument;
     const WIN = DOC.defaultView;
     if (!DOC.getElementById(STYLE_ID)) {
@@ -281,7 +285,7 @@ export function createTechTree(options) {
     let movingTimer = 0;
     let suppressClick = false;
     let sizeKey = '';
-    let viewChanged = false;
+    let viewMode = FIT_INITIAL ? 'fit' : 'root';
     let disposed = false;
     let builtDetail = null;
 
@@ -309,7 +313,9 @@ export function createTechTree(options) {
         ty = FIT(VH, layout.height, ty);
     }
     function applyView(animate = false) {
-        clampView();
+        if (viewMode !== 'fit') {
+            clampView();
+        }
         if (animate && !WIN.matchMedia('(prefers-reduced-motion: reduce)').matches) {
             WORLD.dataset.moving = '';
             WIN.clearTimeout(movingTimer);
@@ -320,19 +326,43 @@ export function createTechTree(options) {
         WORLD.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
     }
     function zoomAt(factor, cx, cy, animate = false) {
-        viewChanged = true;
+        viewMode = 'manual';
         const NEXT = Math.min(MAX_SCALE, Math.max(minScale, scale * factor));
         tx = cx - ((cx - tx) * NEXT) / scale;
         ty = cy - ((cy - ty) * NEXT) / scale;
         scale = NEXT;
         applyView(animate);
     }
+    function fitScale(width, height) {
+        return Math.min(1, width / layout.width, height / layout.height);
+    }
+    function fit() {
+        if (disposed) {
+            return;
+        }
+        viewMode = 'fit';
+        const VW = VIEW.clientWidth;
+        const VH = VIEW.clientHeight;
+        if (VW === 0 || VH === 0) {
+            sizeKey = '';
+            return;
+        }
+        minScale = fitScale(VW, VH);
+        scale = minScale;
+        tx = (VW - layout.width * scale) / 2;
+        ty = (VH - layout.height * scale) / 2;
+        applyView();
+    }
     function resetView(animate = false, revealSelection = false) {
-        viewChanged = false;
+        if (FIT_INITIAL) {
+            fit();
+            return;
+        }
+        viewMode = 'root';
         const VW = VIEW.clientWidth;
         const VH = VIEW.clientHeight;
         scale = Math.min(1, Math.max(VW / layout.width, TOUCH_MIN / NODE));
-        minScale = Math.min(scale, VW / layout.width, VH / layout.height);
+        minScale = fitScale(VW, VH);
         const ROOTS = [...layout.positions]
             .filter(([id]) => layout.depth.get(id) === 0)
             .map(([, position]) => position);
@@ -357,12 +387,19 @@ export function createTechTree(options) {
         }
         const VW = VIEW.clientWidth;
         const VH = VIEW.clientHeight;
+        const KEEP_OVERVIEW = FIT_INITIAL || viewMode === 'fit';
+        if (KEEP_OVERVIEW && (VW === 0 || VH === 0)) {
+            return;
+        }
         const SMALL = scale * NODE < TOUCH_MIN;
         const LEFT = tx + POSITION.x * scale;
         const TOP = ty + POSITION.y * scale;
         const SIZE = NODE * scale;
-        if (!SMALL && LEFT >= 0 && TOP >= 0 && LEFT + SIZE <= VW && TOP + SIZE <= VH) {
+        if ((KEEP_OVERVIEW || !SMALL) && LEFT >= 0 && TOP >= 0 && LEFT + SIZE <= VW && TOP + SIZE <= VH) {
             return;
+        }
+        if (KEEP_OVERVIEW) {
+            viewMode = 'manual';
         }
         if (SMALL) {
             scale = Math.min(MAX_SCALE, TOUCH_MIN / NODE);
@@ -404,7 +441,7 @@ export function createTechTree(options) {
         return path;
     }
 
-    function buildBranch(next) {
+    function buildBranch(next, keepFit = false) {
         branch = next;
         const NODE_LIST = NODES.filter((node) => node.branch === branch);
         layout = layoutBranch(NODE_LIST, orientation);
@@ -437,7 +474,11 @@ export function createTechTree(options) {
             BUTTON.setAttribute('aria-selected', String(NAME === branch));
         }
         refresh();
-        resetView(false, true);
+        if (keepFit) {
+            fit();
+        } else {
+            resetView(false, true);
+        }
     }
 
     function renderDetail() {
@@ -496,13 +537,18 @@ export function createTechTree(options) {
             fail(`unknown node ${id}`);
         }
         selected = id;
-        viewChanged = true;
+        if (!FIT_INITIAL && viewMode !== 'fit') {
+            viewMode = 'manual';
+        }
         if (NODE_DEF.branch !== branch) {
             buildBranch(NODE_DEF.branch);
         } else {
             refresh();
+            if (viewMode === 'fit') {
+                fit();
+            }
         }
-        if (shouldReveal || NODE_DEF.branch === branch) {
+        if (viewMode !== 'fit' && (shouldReveal || NODE_DEF.branch === branch)) {
             reveal(id, true);
         }
         if (write) {
@@ -530,7 +576,9 @@ export function createTechTree(options) {
         if (event.pointerType === 'mouse' && event.button !== 0) {
             return;
         }
-        viewChanged = true;
+        if (!FIT_INITIAL && viewMode !== 'fit') {
+            viewMode = 'manual';
+        }
         POINTERS.set(event.pointerId, LOCAL(event));
         origin = { ...LOCAL(event), tx: tx, ty: ty };
         if (POINTERS.size === 2) {
@@ -545,6 +593,7 @@ export function createTechTree(options) {
         }
         POINTERS.set(event.pointerId, LOCAL(event));
         if (POINTERS.size >= 2 && pinch) {
+            viewMode = 'manual';
             const MIDDLE = MID();
             const NEXT = Math.min(MAX_SCALE, Math.max(minScale, (pinch.scale * MIDDLE.gap) / pinch.gap));
             tx = MIDDLE.x - ((pinch.x - tx) * NEXT) / scale;
@@ -563,6 +612,7 @@ export function createTechTree(options) {
             VIEW.setPointerCapture(event.pointerId);
         }
         if (dragging) {
+            viewMode = 'manual';
             tx = origin.tx + NOW.x - origin.x;
             ty = origin.ty + NOW.y - origin.y;
             applyView();
@@ -619,7 +669,7 @@ export function createTechTree(options) {
         } else if (event.key === 'Home') {
             resetView();
         } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
-            viewChanged = true;
+            viewMode = 'manual';
             tx += event.key === 'ArrowLeft' ? NODE / 2 : event.key === 'ArrowRight' ? -NODE / 2 : 0;
             ty += event.key === 'ArrowUp' ? NODE / 2 : event.key === 'ArrowDown' ? -NODE / 2 : 0;
             applyView();
@@ -632,6 +682,10 @@ export function createTechTree(options) {
     VIEW.addEventListener('focusin', (event) => {
         const BUTTON = event.target.closest?.('.tt-node');
         if (BUTTON) {
+            // 전체 보기에서는 포인터가 노드를 놓기 전에 시점을 움직이지 않습니다.
+            if ((FIT_INITIAL || viewMode === 'fit') && POINTERS.size > 0) {
+                return;
+            }
             reveal(BUTTON.dataset.id, true);
         }
     });
@@ -641,21 +695,26 @@ export function createTechTree(options) {
     function sizeLayout() {
         const WIDTH = ROOT.clientWidth;
         ROOT.dataset.layout = WIDTH >= 720 ? 'wide' : 'narrow';
-        const KEY = `${WIDTH}x${VIEW.clientWidth}x${VIEW.clientHeight}`;
+        const VW = VIEW.clientWidth;
+        const VH = VIEW.clientHeight;
+        if ((FIT_INITIAL || viewMode === 'fit') && (VW === 0 || VH === 0)) {
+            return;
+        }
+        const KEY = `${WIDTH}x${VW}x${VH}`;
         if (KEY === sizeKey) {
             return;
         }
         sizeKey = KEY;
-        const WANT = VIEW.clientWidth > VIEW.clientHeight * 1.2 ? 'right' : 'down';
-        const VW = VIEW.clientWidth;
-        const VH = VIEW.clientHeight;
+        const WANT = VW > VH * 1.2 ? 'right' : 'down';
         if (WANT !== orientation) {
             orientation = WANT;
-            buildBranch(branch);
-        } else if (!viewChanged) {
+            buildBranch(branch, viewMode === 'fit');
+        } else if (viewMode === 'fit') {
+            fit();
+        } else if (viewMode === 'root') {
             resetView(false, true);
         } else {
-            minScale = Math.min(1, VW / layout.width, VH / layout.height);
+            minScale = fitScale(VW, VH);
             scale = Math.min(MAX_SCALE, Math.max(minScale, scale));
             applyView();
         }
@@ -703,6 +762,8 @@ export function createTechTree(options) {
             return STATE_OF(BY_ID.get(id)).state;
         },
         select: (id) => select(id, { reveal: true }),
+        /** 현재 분류의 모든 노드가 화면에 들어오도록 맞춥니다. */
+        fit,
         dispose() {
             disposed = true;
             UNSUBSCRIBE();
