@@ -493,6 +493,7 @@ try {
             noNavigation: CATCH(BASE({ navigation: null })),
             noScreen: CATCH(BASE({ screen: '' })),
             noRootPosition: CATCH(BASE({ rootPosition: 'north' })),
+            badInitialView: CATCH(BASE({ initialView: 'overview' })),
         };
     });
     const ONE_BRANCH = await page.evaluate(() => {
@@ -514,6 +515,63 @@ try {
     assert.match(THROWN.noNavigation, /navigation must provide/);
     assert.match(THROWN.noScreen, /screen must be a non-empty string/);
     assert.match(THROWN.noRootPosition, /rootPosition must be/);
+    assert.match(THROWN.badInitialView, /initialView must be root or fit/);
+    await run.context.close();
+
+    // 8. 큰 트리의 전체 보기: 숨겨진 상태에서 만들고, 주소로 고른 노드와 모든 연결을 함께 봅니다.
+    run = await open({ viewport: { width: 390, height: 560 }, hasTouch: true }, '/#/tech/b14');
+    page = run.page;
+    const ALL_VISIBLE = () => {
+        const VIEWPORT = document.querySelector('.tt-view').getBoundingClientRect();
+        const NODES = [...document.querySelectorAll('.tt-node')];
+        return (
+            NODES.length === 17 &&
+            NODES.every((node) => {
+                const BOX = node.getBoundingClientRect();
+                return (
+                    BOX.width > 0 &&
+                    BOX.left >= VIEWPORT.left &&
+                    BOX.top >= VIEWPORT.top &&
+                    BOX.right <= VIEWPORT.right &&
+                    BOX.bottom <= VIEWPORT.bottom
+                );
+            })
+        );
+    };
+    assert.equal(await page.evaluate(ALL_VISIBLE), false, 'default view still reveals the linked node at reading size');
+    await page.evaluate(() => {
+        window.__tree().dispose();
+        const ROOT = document.querySelector('#tech');
+        ROOT.style.display = 'none';
+        window.__start({ initialView: 'fit' });
+        ROOT.style.removeProperty('display');
+    });
+    await page.waitForFunction(ALL_VISIBLE);
+    assert.equal(await page.locator('.tt-node[aria-pressed=true]').getAttribute('data-id'), 'b14');
+    assert.ok((await page.evaluate(() => window.__rect('b14'))).w < 56, 'overview fits below the default touch size');
+    await page.locator('.tt-node[data-id="b2"]').tap();
+    assert.equal(await page.locator('.tt-title').textContent(), 'N-b2');
+    assert.equal(await page.evaluate(ALL_VISIBLE), true, 'tapping a visible node keeps the overview');
+    await page.locator('.tt-req').tap();
+    assert.equal(await page.locator('.tt-title').textContent(), 'N-b0');
+    assert.equal(await page.evaluate(ALL_VISIBLE), true, 'opening a visible prerequisite keeps the overview');
+    await page.setViewportSize({ width: 740, height: 360 });
+    await page.waitForFunction(ALL_VISIBLE);
+    const BEFORE_ZOOM = await page.evaluate(() => window.__view().scale);
+    await page.locator('.tt-view').press('+');
+    assert.ok((await page.evaluate(() => window.__view().scale)) > BEFORE_ZOOM);
+    await page.locator('.tt-view').press('Home');
+    assert.equal(await page.evaluate(ALL_VISIBLE), true, 'Home returns to the whole tree after user zoom');
+    await page.locator('.tt-view').press('+');
+    await page.evaluate(() => window.__tree().fit());
+    assert.equal(await page.evaluate(ALL_VISIBLE), true, 'fit also restores the whole tree');
+    await page.evaluate(() => {
+        const TREE = window.__tree();
+        TREE.dispose();
+        TREE.fit();
+    });
+    assert.equal(await page.locator('.tt-node').count(), 0, 'fit after disposal leaves the tree removed');
+    assert.deepEqual(run.errors, []);
     await run.context.close();
 
     // 배포할 실제 예제: 상단 도구줄 없음, 하단 설정으로 큰 트리·루트 위치를 바꾸고 닫아도 루트가 맞는다.

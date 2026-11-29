@@ -46,6 +46,8 @@ export interface TechTreeOptions {
     /** `#/<screen>/<id>`의 화면 이름. */
     screen: string;
     nodes: TechNode[];
+    /** 처음 보기와 Home 동작. 기본 root. fit은 현재 분류의 모든 노드를 보여 줍니다. */
+    initialView?: 'root' | 'fit';
     /** 처음 보기에 루트 그룹을 맞출 위치. 기본 auto(세로는 위, 가로는 왼쪽). */
     rootPosition?: TechRootPosition;
     /** 노드의 현재 단계(0 이상). */
@@ -66,6 +68,8 @@ export interface TechTree {
     readonly selected: string;
     stateOf(id: string): TechState;
     select(id: string): void;
+    /** 현재 분류의 모든 노드가 화면에 들어오도록 맞춥니다. */
+    fit(): void;
     dispose(): void;
 }
 

@@ -1,3 +1,7 @@
+## v0.67.3 (2026-11-29)
+
+`tech-tree`의 `initialView: 'fit'`과 `fit()`을 추가했습니다. 현재 분류의 모든 노드를 가로·세로 중앙에 맞추고, 이미 보이는 노드를 선택하면 전체 보기를 유지합니다. `fit` 시작 보기를 쓰는 지도에서는 `Home`도 전체 보기를 복원합니다. 기존 루트 시작 보기를 유지하는 호환 PATCH입니다.
+
 ## v0.67.2 (2026-11-29)
 
 양의 지연을 사용하는 `PresentationRuntime.capture()`의 반복 임시 할당을 줄였습니다. 기존 이력 상한을 유지하고, 이력에서 빠진 구간을 같은 id·generation·schema의 예비 구간으로 최대 하나 보관합니다. 다음 표본은 그 구간의 필드 배열과 reset Set을 재사용하며, 사용을 마친 source·model·path 참조와 표본 캐시는 정리합니다. 구조 벡터는 각 구간이 직접 소유해 재사용 중에도 null·누락·배열·STEP 상태를 함께 보존합니다. [알고리즘 레퍼런스](https://github.com/byh-playground/bloom-reference/blob/main/algorithms/index.html)의 A074 Object Pooling·A079 Bounded Cache를 적용했습니다.
