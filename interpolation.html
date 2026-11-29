@@ -653,7 +653,19 @@
   }
 
   // dist/interpolation.js
-  function bufferInterval(track, old, { origin, timeMs, previousTimeMs, stepMs, delayMs, continuous, seeded, initialTimeMs, reset, resetAt }) {
+  function bufferInterval(track, old, {
+    origin,
+    timeMs,
+    previousTimeMs,
+    stepMs,
+    delayMs,
+    continuous,
+    seeded,
+    initialTimeMs,
+    reset,
+    resetAt,
+    deferHistory
+  }) {
     const START = continuous ? previousTimeMs : seeded ? initialTimeMs ?? timeMs - stepMs : timeMs;
     if (!Number.isFinite(START) || START > timeMs) {
       throw new RangeError("initialTimeMs must be finite and <= timeMs");
@@ -663,14 +675,26 @@
     track.bornAt = continuous ? old.bornAt : reset ? resetAt : origin + START;
     track.removedAt = Infinity;
     track.buffered = true;
+    if (!deferHistory) {
+      commitInterval(track, old, continuous, Math.ceil(delayMs / stepMs) + 2);
+    }
+    return START;
+  }
+  function commitInterval(track, old, continuous, historyLimit) {
     const HISTORY = continuous ? old.history ?? [] : [];
+    let retired;
     if (continuous) {
       old.history = void 0;
       HISTORY.push(old);
-      HISTORY.splice(0, Math.max(0, HISTORY.length - Math.ceil(delayMs / stepMs) - 2));
+      const REMOVE = Math.max(0, HISTORY.length - historyLimit);
+      if (REMOVE) {
+        retired = HISTORY[0];
+        HISTORY.copyWithin(0, REMOVE);
+        HISTORY.length -= REMOVE;
+      }
     }
     track.history = HISTORY;
-    return START;
+    return retired;
   }
   function intervalAt(track, at) {
     if (!track || at < track.bornAt || at >= track.removedAt) {
