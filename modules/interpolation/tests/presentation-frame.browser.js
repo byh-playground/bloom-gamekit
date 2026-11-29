@@ -1343,6 +1343,60 @@ export async function runFrameChecks(page) {
         );
         p = RELEASED.frame(200).sample('a', 0);
         CHECK(p.x === 10 && p.pending === null, 'released authority reaches its original display boundary');
+        // A malformed later entity must leave an already displayed, warmed-up history usable; the next valid
+        // packet with the same sequence can recover without replacing the live model or its path.
+        const RECOVERING = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 100 });
+        for (let i = 0; i <= 10; i++) {
+            RECOVERING.capture(
+                {
+                    revision: 0,
+                    sequence: i,
+                    timeMs: i * 100,
+                    mode: i ? 'continuous' : 'reset',
+                    entities: [SHOT(i * 10)],
+                },
+                i * 100,
+            );
+        }
+        const RECOVERY_FRAME = RECOVERING.frame(1050),
+            RECOVERY_MODEL = RECOVERY_FRAME.sample('b', 0),
+            RECOVERY_PATH = [],
+            UNCHANGED_PATH = [];
+        RECOVERY_FRAME.pathInto('b', 0, RECOVERY_PATH);
+        let rejected = false;
+        try {
+            RECOVERING.capture(
+                {
+                    revision: 0,
+                    sequence: 11,
+                    timeMs: 1100,
+                    entities: [SHOT(110), { ...SHOT(NaN), id: 'invalid' }],
+                },
+                1050,
+            );
+        } catch (error) {
+            rejected = error instanceof TypeError;
+        }
+        RECOVERY_FRAME.pathInto('b', 0, UNCHANGED_PATH);
+        CHECK(
+            rejected &&
+                RECOVERY_FRAME.sample('b', 0).x === 95 &&
+                JSON.stringify(RECOVERY_PATH) === JSON.stringify(UNCHANGED_PATH) &&
+                RECOVERING.frame(1060).sample('b', 0).x === 96,
+            'a rejected packet preserves the current frame, path and following delayed sample',
+        );
+        for (let i = 11; i <= 24; i++) {
+            CHECK(
+                RECOVERING.capture({ revision: 0, sequence: i, timeMs: i * 100, entities: [SHOT(i * 10)] }, i * 100),
+                'valid retry and captures without intervening draws are accepted',
+            );
+        }
+        CHECK(
+            RECOVERING.isModel(RECOVERY_MODEL) &&
+                RECOVERING.modelFor(RECOVERY_MODEL, 2500) === RECOVERY_MODEL &&
+                RECOVERY_MODEL.x === 240,
+            'continuous history reuse preserves model ownership even across captures without drawing',
+        );
         return {
             boundedClock: 'PASS',
             boundedPauseAndRates: 'PASS',
@@ -1357,6 +1411,7 @@ export async function runFrameChecks(page) {
             preview: 'PASS',
             frameGuard: 'PASS',
             atomicAttackState: 'PASS',
+            rejectedPacketRecovery: 'PASS',
         };
     });
 }

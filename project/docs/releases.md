@@ -1,3 +1,9 @@
+## v0.67.2 (2026-11-29)
+
+양의 지연을 사용하는 `PresentationRuntime.capture()`의 반복 임시 할당을 줄였습니다. 기존 이력 상한을 유지하고, 이력에서 빠진 구간을 같은 id·generation·schema의 예비 구간으로 최대 하나 보관합니다. 다음 표본은 그 구간의 필드 배열과 reset Set을 재사용하며, 사용을 마친 source·model·path 참조와 표본 캐시는 정리합니다. 구조 벡터는 각 구간이 직접 소유해 재사용 중에도 null·누락·배열·STEP 상태를 함께 보존합니다. [알고리즘 레퍼런스](https://github.com/byh-playground/bloom-reference/blob/main/algorithms/index.html)의 A074 Object Pooling·A079 Bounded Cache를 적용했습니다.
+
+재사용을 위한 준비와 이력 교체를 나누면서, packet 뒤쪽의 필드·경로 검증이 실패하면 앞쪽 객체의 기존 이력이 손상되던 문제도 수정했습니다. 실패한 capture는 기존 프레임과 경로를 유지하고, 같은 sequence의 올바른 packet으로 재시도할 수 있습니다. 공개 API·표시 시계·보간 규칙은 유지하는 호환 PATCH이며, 지연 없는 표시·외삽·preview 정책은 바뀌지 않습니다. 기존 표시 프레임 E2E에 장시간 연속 표본 이후 실패·재시도와 모델 소유권 유지 흐름을 보강했습니다. Node에서 실행한 계약·할당 검사는 실제 브라우저·GPU·모바일 기기 검증을 뜻하지 않습니다.
+
 ## v0.67.1 (2026-11-29)
 
 `PresentationRuntime.capture()`가 보간 구간 정리 함수에 `delayMs`를 전달하지 않아, 양의 표시 지연을 쓰는 게임에서 매 틱 과거 표본을 계속 보관하던 메모리 누수를 수정했습니다. 기존 지연 설정을 전달해 identity별 이전 구간을 `ceil(delayMs / stepMs) + 2`개로 제한합니다. 두 보간 API의 reset·teleport는 현재 표시 시각을 명시적으로 전달해, catch-up 도중에도 즉시 snap한 객체가 한 틱 동안 사라지지 않도록 합니다. 공개 API·시뮬레이션 규칙·표시 시계 정책은 유지하는 호환 PATCH입니다.
