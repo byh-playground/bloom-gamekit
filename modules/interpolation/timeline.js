@@ -203,6 +203,7 @@ export class InterpolationTimeline {
                     delayMs: this.#delayMs,
                     continuous: CONTINUED,
                     reset: SNAP,
+                    resetAt: PLAYHEAD_PLAN ? ORIGIN + PLAYHEAD_PLAN.time : nowMs - this.#delayMs,
                     seeded: !!INITIAL && !SNAP,
                     initialTimeMs: ENTITY.initialTimeMs,
                 });

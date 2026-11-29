@@ -3,7 +3,7 @@
 export function bufferInterval(
     track,
     old,
-    { origin, timeMs, previousTimeMs, stepMs, delayMs, continuous, seeded, initialTimeMs, reset },
+    { origin, timeMs, previousTimeMs, stepMs, delayMs, continuous, seeded, initialTimeMs, reset, resetAt },
 ) {
     const START = continuous ? previousTimeMs : seeded ? (initialTimeMs ?? timeMs - stepMs) : timeMs;
     if (!Number.isFinite(START) || START > timeMs) {
@@ -11,7 +11,8 @@ export function bufferInterval(
     }
     track.startedAt = track.at = origin + START;
     track.durationMs = timeMs - START;
-    track.bornAt = continuous ? old.bornAt : reset ? origin + timeMs - delayMs : origin + START;
+    // Snaps are immediately visible even when catch-up leaves the display behind timeMs - delayMs.
+    track.bornAt = continuous ? old.bornAt : reset ? resetAt : origin + START;
     track.removedAt = Infinity;
     track.buffered = true;
     // A buffered track is replaced, never mutated, so the retired track joins the ring as-is. Detaching its own
