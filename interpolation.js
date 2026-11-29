@@ -1,12 +1,12 @@
 // modules/interpolation/intervals.js
-function bufferInterval(track, old, { origin, timeMs, previousTimeMs, stepMs, delayMs, continuous, seeded, initialTimeMs, reset }) {
+function bufferInterval(track, old, { origin, timeMs, previousTimeMs, stepMs, delayMs, continuous, seeded, initialTimeMs, reset, resetAt }) {
   const START = continuous ? previousTimeMs : seeded ? initialTimeMs ?? timeMs - stepMs : timeMs;
   if (!Number.isFinite(START) || START > timeMs) {
     throw new RangeError("initialTimeMs must be finite and <= timeMs");
   }
   track.startedAt = track.at = origin + START;
   track.durationMs = timeMs - START;
-  track.bornAt = continuous ? old.bornAt : reset ? origin + timeMs - delayMs : origin + START;
+  track.bornAt = continuous ? old.bornAt : reset ? resetAt : origin + START;
   track.removedAt = Infinity;
   track.buffered = true;
   const HISTORY = continuous ? old.history ?? [] : [];
@@ -445,6 +445,7 @@ var InterpolationTimeline = class {
           delayMs: this.#delayMs,
           continuous: CONTINUED,
           reset: SNAP,
+          resetAt: PLAYHEAD_PLAN ? ORIGIN + PLAYHEAD_PLAN.time : nowMs - this.#delayMs,
           seeded: !!INITIAL && !SNAP,
           initialTimeMs: ENTITY.initialTimeMs
         });
@@ -1686,8 +1687,10 @@ var PresentationRuntime = class {
           timeMs: TIME_MS,
           previousTimeMs: this.#timeMs,
           stepMs: this.#stepMs,
+          delayMs: this.#delayMs,
           continuous: SAME && !SNAP,
           reset: SNAP,
+          resetAt: PLAYHEAD_PLAN ? ORIGIN + PLAYHEAD_PLAN.time : nowMs - this.#delayMs,
           seeded: !SNAP && (!!INITIAL || PLAN.policies.origins.some((i) => i !== void 0)),
           initialTimeMs: ENTITY.initialTimeMs
         });
