@@ -3,7 +3,7 @@
   "modules": [
     {
       "file": "interpolation.js",
-      "sha256": "87bf354f857db01fdbf4bf3d88b7b045979f5486e13ee01706c1a98ad267121d"
+      "sha256": "7f4f871f2a560f98c1c2bc23238db2d4faf310136611aed7080f23976d8b9322"
     },
     {
       "file": "rendering.js",
@@ -63,7 +63,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "e99b77927953154bf10e613d3fa12faec89718cf7db7e421ac444df8c3d369c9"
+      "sha256": "60e3974010d191d4fc1de115afa6d06f5021b362a9798c205c5520f53182f401"
     },
     {
       "file": "camera.js",
