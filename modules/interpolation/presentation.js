@@ -38,7 +38,7 @@ function retireInterval(track) {
 
 /**
  * 선언 필드만 소유하는 표시 계층. 시뮬/입력/자체 타이머 없이 일반 중첩 모델을 제공합니다.
- * capture packet은 전체 생존 목록이며 기존 timeline과 같은 revision/sequence 계약입니다.
+ * capture packet은 전체 생존 목록과 명시적인 마지막 표본이며 기존 revision/sequence 계약을 따릅니다.
  */
 export class PresentationRuntime {
     #stepMs;
@@ -374,7 +374,12 @@ export class PresentationRuntime {
             }
             const PLAN = compileRenderSchema(ENTITY.type ?? ENTITY.source.constructor),
                 AUTHORITY = this.#tracks.get(ENTITY.id);
-            if (!AUTHORITY || AUTHORITY.generation !== ENTITY.generation || AUTHORITY.plan !== PLAN) {
+            if (
+                !AUTHORITY ||
+                Number.isFinite(AUTHORITY.removedAt) ||
+                AUTHORITY.generation !== ENTITY.generation ||
+                AUTHORITY.plan !== PLAN
+            ) {
                 throw new TypeError('preview must match a live authoritative render identity and schema');
             }
             const DATA = captureRenderData(PLAN, ENTITY.source),
@@ -461,9 +466,10 @@ export class PresentationRuntime {
      * with initialSource at initialTimeMs (default timeMs-stepMs). Reset/rollback/teleport discard history.
      * renderPath captures endpoints automatically. Supply within-tick bends as ordered pathPoints;
      * the module cannot infer a collision/orbit curve between simulation endpoints.
-     * An entity born and removed between captures is unobservable here: the game must emit
-     * its timed visual event/anchors through presentation-events, not expect snapshot inference.
-     * @param {{revision:number,sequence:number,timeMs:number,mode?:string,entities:Array<{id:string,generation:number,source:object,type?:typeof RenderObject,teleport?:boolean,resetFields?:string[],initialSource?:object,initialTimeMs?:number,pathPoints?:Array<{timeMs:number,x:number,y:number}>}>}} packet
+     * With positive delayMs, endTimeMs declares a final source at that simulation time.
+     * A short-lived identity uses initialSource/initialTimeMs and endTimeMs in one capture.
+     * The game supplies the actual birth/end anchors; no collision or event inference occurs.
+     * @param {{revision:number,sequence:number,timeMs:number,mode?:string,entities:Array<{id:string,generation:number,source:object,type?:typeof RenderObject,teleport?:boolean,resetFields?:string[],initialSource?:object,initialTimeMs?:number,endTimeMs?:number,pathPoints?:Array<{timeMs:number,x:number,y:number}>}>}} packet
      * @param {number} nowMs
      */
     capture(packet, nowMs) {
@@ -531,6 +537,26 @@ export class PresentationRuntime {
                         OLD.plan === PLAN &&
                         !Number.isFinite(OLD.removedAt),
                     REUSABLE = this.#delayMs && SAME ? OLD.spare : undefined;
+                const TERMINAL = ENTITY.endTimeMs !== undefined,
+                    SAMPLE_TIME_MS = TERMINAL ? finite(ENTITY.endTimeMs, 'endTimeMs') : TIME_MS;
+                if (TERMINAL) {
+                    if (!this.#delayMs || MODE !== 'continuous' || ENTITY.teleport) {
+                        throw new TypeError('terminal samples require continuous delayed presentation');
+                    }
+                    const FLOOR = CHANGED ? TIME_MS - this.#stepMs : this.#timeMs;
+                    if (SAMPLE_TIME_MS < FLOOR || SAMPLE_TIME_MS > TIME_MS) {
+                        throw new RangeError('endTimeMs must be inside the current capture interval');
+                    }
+                    if (!SAME) {
+                        if (!ENTITY.initialSource || ENTITY.initialTimeMs === undefined) {
+                            throw new TypeError('a new terminal identity requires initialSource and initialTimeMs');
+                        }
+                        const START = finite(ENTITY.initialTimeMs, 'initialTimeMs');
+                        if (START < FLOOR || START >= SAMPLE_TIME_MS) {
+                            throw new RangeError('terminal birth must precede its end inside the capture interval');
+                        }
+                    }
+                }
                 preparing = REUSABLE;
                 if (this.#extrapolation) {
                     for (const FIELD of PLAN.fields) {
@@ -561,17 +587,25 @@ export class PresentationRuntime {
                 const SNAP =
                     MODE !== 'continuous' ||
                     ENTITY.teleport === true ||
-                    (!!SAME && positionDiscontinuity(PLAN.policies, OLD, TARGET, this.#snapDistance));
-                if (this.#delayMs && SAME && !SNAP && PREVIEW?.generation === GENERATION && PREVIEW.plan === PLAN) {
+                    (!!SAME && !TERMINAL && positionDiscontinuity(PLAN.policies, OLD, TARGET, this.#snapDistance));
+                if (
+                    this.#delayMs &&
+                    SAME &&
+                    !SNAP &&
+                    !TERMINAL &&
+                    PREVIEW?.generation === GENERATION &&
+                    PREVIEW.plan === PLAN
+                ) {
                     PREVIEWS.set(ENTITY.id, PREVIEW);
                     PREVIEW_SOURCES.set(PREVIEW.source, PREVIEW);
                 }
                 if (SAME && !SNAP) {
-                    inferFieldResets(PLAN.policies, OLD, TARGET, TIME_MS, RESET);
+                    inferFieldResets(PLAN.policies, OLD, TARGET, SAMPLE_TIME_MS, RESET);
                 }
                 const PREVIEW_SELECTED =
                     SAME &&
                     !SNAP &&
+                    !TERMINAL &&
                     PREVIEW?.generation === GENERATION &&
                     this.#previewSelection.get(ENTITY.id) === GENERATION;
                 const REUSE_FROM = SAME && !SNAP && !this.#delayMs && !PREVIEW_SELECTED;
@@ -689,7 +723,7 @@ export class PresentationRuntime {
                 TRACK.from = FROM;
                 TRACK.velocity = VELOCITY;
                 TRACK.at = nowMs;
-                TRACK.timeMs = TIME_MS;
+                TRACK.timeMs = SAMPLE_TIME_MS;
                 TRACK.model = MODEL;
                 TRACK.sampleValues = SAMPLE_VALUES;
                 TRACK.sampledAt = -Infinity;
@@ -697,7 +731,7 @@ export class PresentationRuntime {
                 if (this.#delayMs) {
                     intervalStart = bufferInterval(TRACK, OLD, {
                         origin: ORIGIN,
-                        timeMs: TIME_MS,
+                        timeMs: SAMPLE_TIME_MS,
                         previousTimeMs: this.#timeMs,
                         stepMs: this.#stepMs,
                         delayMs: this.#delayMs,
@@ -708,6 +742,9 @@ export class PresentationRuntime {
                         initialTimeMs: ENTITY.initialTimeMs,
                         deferHistory: true,
                     });
+                    if (TERMINAL) {
+                        TRACK.removedAt = ORIGIN + SAMPLE_TIME_MS;
+                    }
                     TRACK.previous = OLD;
                     TRACK.continuous = SAME && !SNAP;
                     TRACK.initialShapes = copyFields(
@@ -745,7 +782,7 @@ export class PresentationRuntime {
                     FROM,
                     TARGET.values,
                     PATH_START,
-                    TIME_MS,
+                    SAMPLE_TIME_MS,
                     ENTITY.pathPoints,
                     !SAME || SNAP,
                     this.#delayMs,

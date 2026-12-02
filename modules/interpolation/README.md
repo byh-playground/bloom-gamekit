@@ -302,7 +302,7 @@ frame.forEach((model, id, generation) => {
 - 이동: 같은 ID/generation의 완료 tick 사이를 보간합니다. 위치·각도·타이머의 기존 schema 정책을 그대로 사용합니다.
 - 경로: `renderPath`를 선언하면 tick 끝점을 자동 수집합니다. `pathPoints`는 해당 구간 안의 시뮬레이션 ms 순서이며, 본체도 이 경로를 따라 보간합니다. 미래 표본은 표시하지 않고 끝점을 본체와 일치시킵니다. 과거 꺾인 점을 현재 좌표로 덮어쓰지 않습니다.
 - 보관 상한은 `durationMs`와 `maxPoints`입니다. maxPoints가 먼저 차면 가장 오래된 점을 버리므로 아주 조밀한 경로는 더 짧게 보일 수 있습니다. 두 끝점 사이 곡선이나 충돌 지점은 추측하지 않습니다.
-- 제거: 다음 전체 스냅샷에서 빠진 객체는 표시 시간이 제거 시각에 도달할 때까지 남습니다. **현재 시뮬레이션 배열이 아니라 `frame.forEach`를 순회**해야 이 수명을 지킬 수 있습니다.
+- 제거: 종료 표본의 `endTimeMs`와 `source`를 주면 해당 시각의 마지막 자세까지 이어 그린 뒤 그 시각부터 숨깁니다. 마지막 자세를 모르고 전체 표본에서 제외하면 기존 자세를 제거 경계까지 유지합니다. **현재 시뮬레이션 배열이 아니라 `frame.forEach`를 순회**해야 이 수명을 지킬 수 있습니다.
 - generation 교체·teleport·reset/load/rollback은 기존 경로를 이어 붙이지 않습니다. reset/load/rollback은 새 revision, 낮아진 sequence로 명시합니다. 전환 시 스냅 정책이며 과거 효과를 보존하는 임의 추정은 하지 않습니다.
 - 한 프레임에서 모듈 모델은 빌려 읽는 데이터입니다. 다음 프레임/캡처 이후 보관하거나 수정하지 마세요. 게임이 추가 외형 필드를 합치려면 게임 소유의 재사용 표시 객체에 복사합니다.
 
@@ -343,11 +343,47 @@ schema/ID/generation이 일치해야 합니다. preview 경로의 예측 생성�
 검증은 기존 `npm test`의 실제 브라우저 시나리오에 통합되어 있습니다. 생성 첫 구간,
 굴절점/미래 경로, 지연 제거, rollback/generation/teleport, preview 선택과 프레임 만료를 확인합니다.
 
-한 tick 안에서 생성과 제거가 모두 끝나 전체 스냅샷에 한 번도 나타나지 않는 객체는
-이 API가 존재를 추론할 수 없습니다. 게임이 생성·종료 시각과 필요한 경로/충돌 anchor를
-명시적으로 기록하고 기존 `PresentationEventQueue`로 짧은 외형 이벤트를 전달해야 합니다.
-현재 `capture`는 전체 스냅샷 API이며, 보이지 않았던 객체를 되살리는 암묵적 이벤트 API가 아닙니다.
-빔이 명중 흔적인지 지속 부착물인지도 게임 규칙입니다. 동일 표시 시각만으로 그 의미가 결정되지는 않습니다.
+### 명시적 마지막 표본과 단일 tick 수명
+
+`delayMs > 0`인 continuous capture에서 기존 identity의 `source`를 마지막 자세로,
+`endTimeMs`를 해당 자세의 시뮬레이션 시각으로 전달합니다. 이전 완료 tick부터 그 시각까지
+동일한 schema·경로로 보간하고, `endTimeMs`부터 frame에서 제외합니다.
+종료 시각은 이전 capture와 현재 packet의 `timeMs` 사이여야 합니다.
+명시적 종료 경로는 이동 거리 기반 snap 임계값으로 잘라내지 않습니다.
+
+한 tick 안에서 태어나고 사라진 identity는 다음처럼 생성 표본과 마지막 표본을 함께 전달합니다.
+
+```js
+view.capture(
+    {
+        revision: 0,
+        sequence: 1,
+        timeMs: 100,
+        entities: [
+            {
+                id: 'short-shot',
+                generation: 0,
+                type: ShotView,
+                initialSource: launchPose,
+                initialTimeMs: 10,
+                source: impactPose,
+                endTimeMs: 80,
+            },
+        ],
+    },
+    receiptNow,
+);
+```
+
+새 종료 identity는 명시적 `initialSource`와 `initialTimeMs`가 필요하며 시작은 종료보다 앞서야
+합니다. 둘 다 현재 capture 구간 안에 있어야 합니다. 종료 객체는 다음 packet의 생존 목록에
+다시 넣지 않습니다. 유효한 이전 history는 표시 수명이 끝날 때까지 보관하고, 기존 세대 교체·
+rollback·reset에서 폐기합니다. 즉시 표시(지연 0), reset/load/rollback packet, teleport에 종료
+표본을 넣는 것은 오류입니다. pause와 배속은 같은 표시 시계를 따릅니다.
+
+게임이 실제 생성·충돌·종료 시각과 자세를 기록해야 합니다. 모듈은 누락된 탄환이나 충돌을
+추측하지 않습니다. 피해 숫자·효과음 같은 이벤트는 기존 `PresentationEventQueue`에서 같은
+표시 시각에 전달합니다. 이동 경로와 이벤트 자원 수명을 별도 보간기로 중복 구현하지 않습니다.
 
 지연 표시에서 선택적 상태 전환은 원자적입니다. `STATE_KEY`/countdown reset은 목표
 시뮬레이션 시각까지 이전 부모 범위의 키·중첩 필드·object/null/누락 구조를 함께 유지하고,

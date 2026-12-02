@@ -1397,7 +1397,68 @@ export async function runFrameChecks(page) {
                 RECOVERY_MODEL.x === 240,
             'continuous history reuse preserves model ownership even across captures without drawing',
         );
+        {
+            // Final samples use their own simulation time and ordinary history/path sampling.
+            const LIFETIME = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, snapDistance: 20 });
+            const PACKET = (sequence, entities) => ({ revision: 0, sequence, timeMs: sequence * 100, entities });
+            const BODY = (id, x) => ({ id, generation: 0, type: Shot, source: { x, y: 0, color: 'red' } });
+            LIFETIME.capture({ ...PACKET(0, [BODY('long', 0)]), mode: 'reset' }, 0);
+            LIFETIME.capture(PACKET(1, [BODY('long', 100)]), 100);
+            const SHORT = {
+                ...BODY('short', 50),
+                initialSource: { x: 0, y: 0, color: 'red' },
+                initialTimeMs: 110,
+                endTimeMs: 160,
+            };
+            const LONG = { ...BODY('long', 140), endTimeMs: 140 };
+            let invalidTerminal = false;
+            try {
+                LIFETIME.capture(PACKET(2, [LONG, { ...SHORT, endTimeMs: 201 }]), 200);
+            } catch (error) {
+                invalidTerminal = error instanceof RangeError;
+            }
+            CHECK(invalidTerminal, 'terminal time outside the packet is rejected before commit');
+            CHECK(LIFETIME.capture(PACKET(2, [LONG, SHORT]), 200), 'valid retry accepts both terminal lifetimes');
+            LIFETIME.capture(PACKET(3, []), 300);
+            CHECK(
+                LIFETIME.frame(309).sample('short', 0) === null &&
+                    LIFETIME.frame(325).sample('short', 0).x === 15 &&
+                    LIFETIME.frame(325).sample('long', 0).x === 125,
+                'terminal history preserves exact birth, in-tick movement and the prior live sample',
+            );
+            const TERMINAL_PATH = [];
+            LIFETIME.frame(335).pathInto('long', 0, TERMINAL_PATH);
+            CHECK(
+                TERMINAL_PATH.at(-1).x === 135 &&
+                    LIFETIME.frame(340).sample('long', 0) === null &&
+                    LIFETIME.frame(359).sample('short', 0).x === 49 &&
+                    LIFETIME.frame(360).sample('short', 0) === null,
+                'path and body end at the explicit death time, not the next capture boundary',
+            );
+            const BURST = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 100, clock: 'bounded' });
+            BURST.capture({ ...PACKET(0, []), mode: 'reset' }, 0);
+            BURST.setRate(2, 0);
+            BURST.capture(
+                PACKET(1, [
+                    {
+                        ...BODY('burst', 70),
+                        initialSource: { x: 0, y: 0, color: 'red' },
+                        initialTimeMs: 10,
+                        endTimeMs: 80,
+                    },
+                ]),
+                50,
+            );
+            CHECK(BURST.frame(75).sample('burst', 0).x === 40, 'single-tick lifetime follows bounded replay rate');
+            BURST.setRate(0, 75);
+            CHECK(BURST.frame(100).sample('burst', 0).x === 40, 'pause freezes a terminal interval');
+            BURST.setRate(2, 100);
+            CHECK(BURST.frame(115).sample('burst', 0) === null, 'resume reaches the exact terminal boundary');
+            BURST.capture({ revision: 1, sequence: 0, timeMs: 0, mode: 'rollback', entities: [] }, 120);
+            CHECK(BURST.frame(120).sample('burst', 0) === null, 'rollback discards abandoned terminal lifetimes');
+        }
         return {
+            terminalIntervals: 'PASS',
             boundedClock: 'PASS',
             boundedPauseAndRates: 'PASS',
             boundedPreviewHandoff: 'PASS',
