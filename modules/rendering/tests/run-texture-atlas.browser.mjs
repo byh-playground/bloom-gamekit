@@ -24,7 +24,12 @@ try {
             }
         };
         const CANVAS = document.querySelector('canvas');
-        const DEVICE = new WEB_GL_DEVICE(CANVAS, { alpha: false, preserveDrawingBuffer: true, checkGLErrors: true });
+        const DEVICE = new WEB_GL_DEVICE(CANVAS, {
+            alpha: false,
+            preserveDrawingBuffer: true,
+            checkGLErrors: true,
+            retainImagePixels: true,
+        });
         const ATLAS = new TEXTURE_ATLAS_ARRAY(DEVICE, { width: 32, height: 32, layers: 2, gutter: 1 });
         const SOLID = (width, height, color) => {
             const DATA = new Uint8Array(width * height * 4);
@@ -78,11 +83,30 @@ try {
         const REUSED = ATLAS.allocate(4, 4);
         CHECK(REUSED.layer === OLD.layer && REUSED.x === OLD.x && REUSED.y === OLD.y, 'Same-size rectangle reused');
         ATLAS.upload(REUSED, SOLID(4, 4, [9, 9, 9, 255]));
+        // Native recovery must preserve untouched pixels and snapshots of generated Canvas art.
+        const DOM = document.createElement('canvas');
+        DOM.width = DOM.height = 4;
+        const CONTEXT = DOM.getContext('2d');
+        CONTEXT.fillStyle = '#ff0000';
+        CONTEXT.fillRect(0, 0, 4, 4);
+        ATLAS.upload(REUSED, DOM);
+        ATLAS.upload(REUSED, SOLID(2, 2, [0, 255, 0, 255]), { x: 1, y: 1 });
+        const RECOVERY_PIXELS = () => [
+            READ(REUSED.layer, REUSED.x, REUSED.y),
+            READ(REUSED.layer, REUSED.x + 1, REUSED.y + 1),
+            READ(B.layer, B.x - 1, B.y),
+        ];
+        const BEFORE_RECOVERY = RECOVERY_PIXELS();
+        CHECK(BEFORE_RECOVERY[0].join() === '255,0,0,255', 'Untouched region before recovery');
+        CHECK(BEFORE_RECOVERY[1].join() === '0,255,0,255', 'Partial update before recovery');
+        // Simulate loss of the generated source canvas backing store, without uploading a change.
+        DOM.width = 4;
         const EXT = DEVICE.gl.getExtension('WEBGL_lose_context');
         const LOST = new Promise((resolve) =>
             CANVAS.addEventListener('webglcontextlost', (event) => (event.preventDefault(), resolve()), { once: true }),
         );
         EXT.loseContext();
+        CHECK(!DEVICE.beginFrame(), 'Native context loss blocks drawing before the event');
         await LOST;
         await new Promise((resolve) => setTimeout(resolve, 50));
         const RESTORED = new Promise((resolve) =>
@@ -90,7 +114,8 @@ try {
         );
         EXT.restoreContext();
         await RESTORED;
-        CHECK(READ(REUSED.layer, REUSED.x + 1, REUSED.y + 1).join() === '9,9,9,255', 'Restore replays reused region');
+        CHECK(JSON.stringify(RECOVERY_PIXELS()) === JSON.stringify(BEFORE_RECOVERY), 'Recovery preserves pixels');
+        CHECK(DEVICE.stats.losses === 1 && DEVICE.stats.restores === 1, 'Recovery counters');
         CHECK(READ(B.layer, B.x - 1, B.y).join() === '0,255,0,255', 'Restore replays gutter extension');
         CHECK(DEVICE.gl.getError() === DEVICE.gl.NO_ERROR, 'No GL error');
         return { checks: 'ok', stats: ATLAS.stats };
