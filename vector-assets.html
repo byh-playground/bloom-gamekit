@@ -905,6 +905,7 @@ ${converted}`;
       powerPreference = "default",
       failIfMajorPerformanceCaveat = false,
       checkGLErrors = false,
+      retainImagePixels = false,
       maxTextures = 8,
       maxBufferBytes = 128 * 1024 * 1024,
       textureAtlas = {}
@@ -921,7 +922,11 @@ ${converted}`;
       if (typeof checkGLErrors !== "boolean") {
         throw new TypeError("checkGLErrors must be boolean");
       }
+      if (typeof retainImagePixels !== "boolean") {
+        throw new TypeError("retainImagePixels must be boolean");
+      }
       this.checkGLErrors = checkGLErrors;
+      this.retainImagePixels = retainImagePixels;
       this.textureAtlasOptions = { ...textureAtlas };
       this._textureAtlas = null;
       this.batchers = /* @__PURE__ */ new Set();
@@ -993,7 +998,9 @@ ${converted}`;
         bufferCount: 0,
         textureCount: 0,
         renderTargetCount: 0,
-        restores: 0
+        losses: 0,
+        restores: 0,
+        restoreFailures: 0
       };
       this.onLost = (event) => {
         event.preventDefault();
@@ -1001,6 +1008,7 @@ ${converted}`;
         this.renderTargetStack.length = 0;
         this.activeRenderTarget = null;
         this.state = "lost";
+        this.stats.losses++;
       };
       this.onRestored = () => {
         if (this.state === "disposed") {
@@ -1063,6 +1071,7 @@ ${converted}`;
         } catch (error2) {
           this.state = "failed";
           this.failure = error2.message;
+          this.stats.restoreFailures++;
           this._deleteGPU();
         }
       };
@@ -1390,6 +1399,8 @@ ${converted}`;
         }
       } else if (format !== "rgba" || premultiplied) {
         throw new TypeError("DOM sources require rgba and premultiplied:false");
+      } else if (this.retainImagePixels) {
+        retained = this._snapshotImage(source, WIDTH, HEIGHT);
       }
       return {
         source: retained,
@@ -1398,6 +1409,59 @@ ${converted}`;
         format,
         premultiplied
       };
+    }
+    /** Capture pixels on the asset upload path, never from the device's framebuffer. */
+    _snapshotImage(source, width, height) {
+      const DOC = this.canvas.ownerDocument;
+      if (!DOC?.createElement) {
+        throw new Error("Image snapshots require canvas.ownerDocument");
+      }
+      const COPY = DOC.createElement("canvas");
+      COPY.width = width;
+      COPY.height = height;
+      try {
+        const CONTEXT = COPY.getContext("2d", { willReadFrequently: true });
+        if (!CONTEXT) {
+          throw new Error("Image snapshot Canvas2D unavailable");
+        }
+        CONTEXT.drawImage(source, 0, 0, width, height);
+        const PIXELS = CONTEXT.getImageData(0, 0, width, height).data;
+        const BYTES = new Uint8Array(PIXELS.buffer, PIXELS.byteOffset, PIXELS.byteLength);
+        for (let i = 0; i < BYTES.length; i += 4) {
+          const ALPHA = BYTES[i + 3] / 255;
+          BYTES[i] = Math.round(BYTES[i] * ALPHA);
+          BYTES[i + 1] = Math.round(BYTES[i + 1] * ALPHA);
+          BYTES[i + 2] = Math.round(BYTES[i + 2] * ALPHA);
+        }
+        return BYTES;
+      } finally {
+        COPY.width = COPY.height = 0;
+      }
+    }
+    /** Keep only unaffected pixels of a superseded patch; retained regions never overlap. */
+    _subtractRegion(previous, next) {
+      if (!overlaps(previous, next)) {
+        return [previous];
+      }
+      const LEFT = Math.max(previous.x, next.x), TOP = Math.max(previous.y, next.y), RIGHT = Math.min(previous.x + previous.width, next.x + next.width), BOTTOM = Math.min(previous.y + previous.height, next.y + next.height), X_END = previous.x + previous.width, Y_END = previous.y + previous.height;
+      const PIECES = [
+        [previous.x, previous.y, previous.width, TOP - previous.y],
+        [previous.x, BOTTOM, previous.width, Y_END - BOTTOM],
+        [previous.x, TOP, LEFT - previous.x, BOTTOM - TOP],
+        [RIGHT, TOP, X_END - RIGHT, BOTTOM - TOP]
+      ].filter(([, , width, height]) => width > 0 && height > 0);
+      if (!PIECES.length) {
+        return [];
+      }
+      const PIXELS = previous.source instanceof Uint8Array ? previous.source : this._snapshotImage(previous.source, previous.width, previous.height);
+      return PIECES.map(([x, y, width, height]) => {
+        const SOURCE = new Uint8Array(width * height * 4);
+        for (let row = 0; row < height; row++) {
+          const START = ((y - previous.y + row) * previous.width + x - previous.x) * 4;
+          SOURCE.set(PIXELS.subarray(START, START + width * 4), row * width * 4);
+        }
+        return { x, y, width, height, source: SOURCE };
+      });
     }
     _texture(record) {
       const GL = this.gl;
@@ -1487,31 +1551,30 @@ ${converted}`;
     }
     /** Uploads one retained layer of the array bound to the active unit; empty layers stay transparent. */
     _uploadLayer(record, layer) {
+      const GL = this.gl, LAYER = record.layerSources[layer];
+      if (LAYER !== null) {
+        GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !(LAYER.source instanceof Uint8Array));
+        GL.texSubImage3D(
+          GL.TEXTURE_2D_ARRAY,
+          0,
+          0,
+          0,
+          layer,
+          record.width,
+          record.height,
+          1,
+          GL.RGBA,
+          GL.UNSIGNED_BYTE,
+          LAYER.source
+        );
+        this.stats.textureUploads++;
+        this.stats.textureBytes += record.width * record.height * 4;
+        this.stats.imageTexUploadCount++;
+        this.stats.imageTexUploadBytes += record.width * record.height * 4;
+      }
       for (const REGION of record.layerRegions[layer]) {
         this._uploadRegion(layer, REGION);
       }
-      const GL = this.gl, LAYER = record.layerSources[layer];
-      if (LAYER === null) {
-        return;
-      }
-      GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !(LAYER.source instanceof Uint8Array));
-      GL.texSubImage3D(
-        GL.TEXTURE_2D_ARRAY,
-        0,
-        0,
-        0,
-        layer,
-        record.width,
-        record.height,
-        1,
-        GL.RGBA,
-        GL.UNSIGNED_BYTE,
-        LAYER.source
-      );
-      this.stats.textureUploads++;
-      this.stats.textureBytes += record.width * record.height * 4;
-      this.stats.imageTexUploadCount++;
-      this.stats.imageTexUploadBytes += record.width * record.height * 4;
     }
     /** Uploads one retained rectangle of the array bound to the active unit. */
     _uploadRegion(layer, region) {
@@ -1852,8 +1915,9 @@ ${converted}`;
       if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
         throw new RangeError("Layer source must supply every pixel at the array width and height");
       }
-      const PREVIOUS = R.layerSources[layer];
+      const PREVIOUS = R.layerSources[layer], PREVIOUS_REGIONS = R.layerRegions[layer];
       R.layerSources[layer] = NEXT;
+      R.layerRegions[layer] = [];
       try {
         this._bindTexture(0, R);
         this.boundTextureCount = Math.max(1, this.boundTextureCount);
@@ -1867,13 +1931,14 @@ ${converted}`;
         }
       } catch (error2) {
         R.layerSources[layer] = PREVIOUS;
+        R.layerRegions[layer] = PREVIOUS_REGIONS;
         throw error2;
       }
     }
     /**
      * Writes a rectangle inside one layer without touching the rest, so many small images (glyph pages, gradient
      * ramps, a 1x1 white texel) share a layer. The source is retained and replayed after context restoration; a
-     * rectangle replaces any retained rectangle it overlaps.
+     * rectangle replaces only the pixels it covers.
      */
     updateTextureRegion(handle, layer, x, y, source, { premultiplied = false } = {}) {
       this._ready();
@@ -1889,7 +1954,7 @@ ${converted}`;
         throw new RangeError("Region must be fully supplied and inside the layer");
       }
       const REGION = { x, y, width: NEXT.width, height: NEXT.height, source: NEXT.source }, PREVIOUS = R.layerRegions[layer];
-      R.layerRegions[layer] = [...PREVIOUS.filter((r) => !overlaps(r, REGION)), REGION];
+      R.layerRegions[layer] = [...PREVIOUS.flatMap((r) => this._subtractRegion(r, REGION)), REGION];
       try {
         this._bindTexture(0, R);
         this.boundTextureCount = Math.max(1, this.boundTextureCount);
@@ -1928,9 +1993,11 @@ ${converted}`;
       this.stats.imageTexUploadCount = IMAGE_UPLOADS;
       this.stats.imageTexUploadBytes = IMAGE_BYTES;
       this.stats.regionClears++;
-      R.layerRegions[layer] = R.layerRegions[layer].filter(
-        (r) => !(r.x === x && r.y === y && r.width === width && r.height === height)
-      );
+      if (R.layerSources[layer] === null) {
+        R.layerRegions[layer] = R.layerRegions[layer].filter(
+          (r) => !(r.x === x && r.y === y && r.width === width && r.height === height)
+        );
+      }
     }
     /**
      * A renderer that queues draws registers its flush here, so a shared GPU resource that is about to change
@@ -2188,7 +2255,7 @@ ${converted}`;
       clearDepth = 1,
       clearStencil = 0
     } = {}) {
-      if (this.state === "lost") {
+      if (this.state === "lost" || this.state === "ready" && this.gl.isContextLost()) {
         return false;
       }
       this._ready();
