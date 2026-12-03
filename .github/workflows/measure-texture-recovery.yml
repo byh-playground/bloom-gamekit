@@ -1,0 +1,26 @@
+name: Texture recovery browser review
+on:
+  push:
+    branches: [measure/texture-recovery-0675]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8f7eeab45fcc19b18e123d8535cbbafcfb93ddca
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install tooling and browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Build candidate
+        run: node project/build.mjs
+      - name: Native texture restoration scenario
+        run: node modules/rendering/tests/run-texture-atlas.browser.mjs
