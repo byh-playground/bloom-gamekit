@@ -708,50 +708,90 @@ try {
         await run.context.close();
     }
 
-    // 배포할 실제 예제: 상단 도구줄 없음, 하단 설정으로 큰 트리·루트 위치를 바꾸고 닫아도 루트가 맞는다.
+    // 배포할 실제 예제: 연구 목록에서 찾아가고, 구매한 뒤 전체 보기와 초기 상태를 복원합니다.
     for (const SIZE of [
         { width: 390, height: 568 },
         { width: 1280, height: 800 },
     ]) {
-        const CONTEXT = await browser.newContext({ viewport: SIZE, hasTouch: SIZE.width < 720 });
+        const MOBILE = SIZE.width < 720;
+        const CONTEXT = await browser.newContext({ viewport: SIZE, hasTouch: MOBILE });
         const EXAMPLE = await CONTEXT.newPage();
         const ERRORS = [];
         EXAMPLE.on('pageerror', (error) => ERRORS.push(error.message));
         await EXAMPLE.goto(pathToFileURL(resolve(ROOT, 'dist/previews/tech-tree.html')).href);
         await EXAMPLE.waitForFunction(() => window.techTreeDemo);
-        await SETTLE(40);
-        const INITIAL = await EXAMPLE.evaluate(() => {
-            const VIEW = document.querySelector('.tt-view').getBoundingClientRect();
-            const DETAIL = document.querySelector('.tt-detail').getBoundingClientRect();
-            return {
-                buttonsAbove: [...document.querySelectorAll('button')].filter(
-                    (button) => button.getBoundingClientRect().bottom <= VIEW.top,
-                ).length,
-                tools: document.querySelectorAll('.tt-tool, .tt-tools').length,
-                detailBelow: DETAIL.top >= VIEW.bottom,
-                overflow:
-                    document.documentElement.scrollHeight > innerHeight ||
-                    document.documentElement.scrollWidth > innerWidth,
-            };
-        });
-        assert.deepEqual(INITIAL, { buttonsAbove: 0, tools: 0, detailBelow: true, overflow: false });
-        await EXAMPLE.locator('#example-settings summary').click();
-        await EXAMPLE.locator('#tree-kind').selectOption('big');
-        await EXAMPLE.locator('#root-position').selectOption('center');
-        await EXAMPLE.locator('#example-settings summary').click();
-        await SETTLE(40);
-        const CENTERED = await EXAMPLE.evaluate(() => {
-            const VIEW = document.querySelector('.tt-view').getBoundingClientRect();
-            const ROOT = document.querySelector('.tt-node[data-id="r0"]').getBoundingClientRect();
-            return {
-                dx: ROOT.x + ROOT.width / 2 - VIEW.x - VIEW.width / 2,
-                dy: ROOT.y + ROOT.height / 2 - VIEW.y - VIEW.height / 2,
-            };
-        });
+
+        const POINTS = EXAMPLE.locator('#points');
+        const VIEW = EXAMPLE.locator('.tt-view');
+        const DETAIL = EXAMPLE.locator('.tt-detail');
+        const CLOSE = DETAIL.locator('.tt-close-detail');
+        const BOOST = EXAMPLE.locator('.tt-node[data-id="boost"]');
+        const READY = EXAMPLE.locator('.tt-ready-item');
+        const BOOST_READY = EXAMPLE.locator('.tt-ready-item[data-id="boost"]');
+        const FIT = EXAMPLE.locator('.tt-fit');
+        const MINIMAP = EXAMPLE.locator('.tt-minimap');
+        const USE = (locator) => (MOBILE ? locator.tap() : locator.click());
+
+        assert.equal(await POINTS.innerText(), '110 포인트');
+        assert.equal(await VIEW.locator('.tt-node').count(), 11);
+        assert.equal(await VIEW.locator('.tt-edge').count(), 10);
+        assert.equal(await READY.count(), 5);
+        assert.equal(await EXAMPLE.locator('.tt-tabs').isVisible(), false);
+        assert.equal(await DETAIL.isVisible(), false);
+        assert.match(await BOOST_READY.innerText(), /40\s*점/);
+        const FIT_NODE_WIDTH = (await BOOST.boundingBox()).width;
+        const VIEW_BOX = await VIEW.boundingBox();
+        const READY_BOX = await BOOST_READY.boundingBox();
+        assert.ok(READY_BOX.y + READY_BOX.height <= VIEW_BOX.y, 'research choices are above the map');
         assert.ok(
-            Math.abs(CENTERED.dx) < 1 && Math.abs(CENTERED.dy) < 1,
-            `example root centered after settings close: ${JSON.stringify(CENTERED)}`,
+            await EXAMPLE.evaluate(
+                () =>
+                    document.documentElement.scrollHeight <= innerHeight &&
+                    document.documentElement.scrollWidth <= innerWidth,
+            ),
+            'the standalone map fits the viewport',
         );
+
+        if (!MOBILE) {
+            await BOOST_READY.press('Enter');
+            await EXAMPLE.waitForFunction(() => document.activeElement.matches('.tt-close-detail'));
+            await CLOSE.press('Escape');
+            assert.equal(await DETAIL.isVisible(), false);
+            assert.equal(await BOOST_READY.evaluate((button) => document.activeElement === button), true);
+        }
+
+        await USE(BOOST_READY);
+        await DETAIL.waitFor();
+        assert.equal(await BOOST.getAttribute('aria-pressed'), 'true');
+        assert.equal(await POINTS.innerText(), '110 포인트', 'selecting research does not spend points');
+        assert.equal(await BOOST_READY.locator('.tt-icon').innerHTML(), await BOOST.locator('.tt-icon').innerHTML());
+        assert.equal(await DETAIL.locator('.tt-icon').innerHTML(), await BOOST.locator('.tt-icon').innerHTML());
+        const DETAIL_BOX = await DETAIL.boundingBox();
+        assert.ok(DETAIL_BOX.x >= VIEW_BOX.x && DETAIL_BOX.y >= VIEW_BOX.y, 'the detail is inside the map');
+        assert.ok(DETAIL_BOX.x + DETAIL_BOX.width <= VIEW_BOX.x + VIEW_BOX.width + 1);
+        assert.ok(DETAIL_BOX.y + DETAIL_BOX.height <= VIEW_BOX.y + VIEW_BOX.height + 1);
+        const BUY = DETAIL.locator('.tt-buy');
+        assert.match(await BUY.innerText(), /40\s*점/);
+        await USE(BUY);
+        assert.equal(await POINTS.innerText(), '70 포인트');
+        assert.equal(await BOOST_READY.count(), 0, 'the next 80-point level is not available with 70 points');
+        assert.equal(await BOOST.getAttribute('aria-pressed'), 'true');
+        assert.match(await DETAIL.locator('.tt-level').innerText(), /1\s*\/\s*2/);
+        assert.deepEqual(await VIEW.boundingBox(), VIEW_BOX, 'buying leaves the map area unchanged');
+
+        assert.equal(await FIT.isVisible(), !MOBILE);
+        assert.equal(await MINIMAP.isVisible(), true);
+        await USE(MOBILE ? MINIMAP : FIT);
+        assert.equal(await DETAIL.isVisible(), false);
+        assert.equal(await MINIMAP.isVisible(), false);
+        assert.equal(await BOOST.getAttribute('aria-pressed'), 'true');
+        assert.ok(Math.abs((await BOOST.boundingBox()).width - FIT_NODE_WIDTH) < 1, 'restores the fitted scale');
+
+        await USE(EXAMPLE.locator('#reset'));
+        assert.equal(await POINTS.innerText(), '110 포인트');
+        assert.equal(await READY.count(), 5);
+        assert.equal(await BOOST.getAttribute('aria-pressed'), 'false');
+        assert.equal(await DETAIL.isVisible(), false);
         assert.deepEqual(ERRORS, []);
         await CONTEXT.close();
     }
