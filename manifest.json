@@ -63,7 +63,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "de9aa5e0a52b32d41f89c95293a885b95540d474040ab6d75f51439e78a829e2"
+      "sha256": "f19d19267d73831890afb96aa6b0a7678296c85f694a66bbb62a2563fd4e7f2e"
     },
     {
       "file": "camera.js",
@@ -159,7 +159,7 @@
     },
     {
       "file": "tech-tree.js",
-      "sha256": "6653862be39a3a399522fa43d0ca169a6eb4064f0577260d8bd0a6491d2e8c16"
+      "sha256": "e8de973bbad39a4f9f6c4b9276acd79431a1c54ec1f6c8420a0562a489c0d20b"
     },
     {
       "file": "three-kit.js",
