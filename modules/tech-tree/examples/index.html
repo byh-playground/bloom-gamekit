@@ -1,232 +1,335 @@
 <!doctype html>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Tech tree example</title>
-<style>
-    html,
-    body {
-        margin: 0;
-        height: 100%;
-        background: #151a2c;
-        color: #e8eefc;
-        font:
-            14px/1.4 system-ui,
-            sans-serif;
-    }
-    main {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        box-sizing: border-box;
-        height: 100%;
-        padding: 10px;
-    }
-    h1 {
-        margin: 0;
-        font-size: 18px;
-    }
-    p {
-        margin: 0;
-        opacity: 0.8;
-    }
-    .bar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px;
-    }
-    .bar button,
-    .bar select {
-        min-height: 56px;
-        padding: 0 16px;
-        border: 2px solid #4a5a86;
-        border-radius: 12px;
-        background: transparent;
-        color: inherit;
-        font: inherit;
-        cursor: pointer;
-    }
-    .bar label {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-    }
-    summary {
-        cursor: pointer;
-        min-height: 32px;
-    }
-    select option {
-        background: #151a2c;
-    }
-    #points {
-        margin-left: auto;
-        font-weight: 700;
-    }
-    #tech {
-        flex: 1;
-        min-height: 0;
-    }
-</style>
-<main>
-    <h1>성장 트리</h1>
-    <p>휠·핀치로 확대·축소하고 끌어서 이동합니다. 노드를 누르면 아래에서 설명과 투자 조건을 봅니다.</p>
-    <div id="tech"></div>
-    <details id="example-settings">
-        <summary>예제 설정 · <span id="points" aria-live="polite"></span></summary>
-        <div class="bar">
-            <label
-                >트리
-                <select id="tree-kind">
-                    <option value="stats">스탯 트리</option>
-                    <option value="big">큰 트리</option>
-                </select>
-            </label>
-            <label
-                >루트 시작 위치
-                <select id="root-position">
-                    <option value="auto">자동 (세로는 상단 · 가로는 왼쪽)</option>
-                    <option value="center">중앙</option>
-                    <option value="top">상단</option>
-                    <option value="left">왼쪽</option>
-                    <option value="right">오른쪽</option>
-                    <option value="bottom">하단</option>
-                    <option value="top-left">왼쪽 위</option>
-                    <option value="top-right">오른쪽 위</option>
-                    <option value="bottom-left">왼쪽 아래</option>
-                    <option value="bottom-right">오른쪽 아래</option>
-                </select>
-            </label>
-            <button id="more" type="button">포인트 3점 추가</button>
-            <button id="reset" type="button">처음부터</button>
-        </div>
-    </details>
-</main>
-<script type="module">
-    import { createNavigation } from '../../../dist/navigation.js';
-    import { createTechTree } from '../../../dist/tech-tree.js';
-
-    const NODE = (id, branch, symbol, name, requires, max, desc) => ({
-        id,
-        branch,
-        symbol,
-        name,
-        requires,
-        max,
-        cost: 1,
-        desc,
-    });
-    const STATS = [
-        NODE('needlePower', '공격', '➤', '굵은 바늘', [], 3, '모든 바늘 피해 +30%'),
-        NODE('needleTempo', '공격', '◷', '가벼운 실감개', ['needlePower'], 1, '발사 간격 −15%'),
-        NODE('needleEcho', '공격', '✧', '풀림 메아리', ['needleTempo'], 1, '처치 때 조각 두 개가 추가 피해'),
-        NODE('needleSplit', '공격', '↯', '튕겨꿰기', ['needlePower'], 1, '바늘이 근처 적 3체로 튕김'),
-        NODE('needleJoin', '공격', '⋙', '회수절단', ['needleTempo', 'needleSplit'], 1, '두 선행을 모두 갖춰야 열림'),
-        NODE('hp', '방어', '♥', '튼튼한 실', [], 6, '최대 체력 +25'),
-        NODE('armor', '방어', '◆', '촘촘한 올', ['hp'], 3, '받는 피해 −8%'),
-        NODE('regen', '방어', '✚', '꿰매기', ['hp'], 2, '5초마다 체력 +4'),
-        NODE('shield', '방어', '⬢', '방패 매듭', ['armor', 'regen'], 1, '피해를 한 번 막음'),
-        NODE('dash', '기동', '▰', '발걸음 예비', [], 3, '최대 대시 +1'),
-        NODE('recharge', '기동', '◉', '빠른 숨고르기', [], 5, '대시 충전 −12%'),
-        NODE('speed', '기동', '↗', '민첩한 발걸음', ['recharge'], 4, '걷기 속도 +10%'),
-        NODE(
-            'blink',
-            '기동',
-            '✦',
-            '순간 이동',
-            ['dash', 'speed', 'needlePower'],
-            1,
-            '다른 분류(공격)의 선행도 필요해 칩으로 읽습니다',
-        ),
-    ];
-    const BIG = [NODE('r0', '큰 트리', '★', '뿌리', [], 1, '시작 노드')];
-    for (let i = 1; i <= 4; i++) {
-        BIG.push(NODE('a' + i, '큰 트리', '●', '줄기 ' + i, ['r0'], 1, '뿌리에서 갈라진 줄기'));
-    }
-    for (let i = 1; i <= 16; i++) {
-        BIG.push(NODE('b' + i, '큰 트리', '◇', '가지 ' + i, ['a' + (1 + ((i - 1) % 4))], 2, '줄기 하나에 매달린 가지'));
-    }
-    for (let i = 1; i <= 8; i++) {
-        BIG.push(NODE('c' + i, '큰 트리', '◈', '열매 ' + i, ['b' + i, 'b' + (i + 8)], 1, '두 가지를 모두 갖춰야 열림'));
-    }
-    BIG.push(NODE('top', '큰 트리', '✺', '끝', ['c1', 'c4', 'c8', 'a1'], 1, '모든 길의 끝'));
-    const TREES = { stats: STATS, big: BIG };
-
-    const NAVIGATION = createNavigation();
-    const LEVELS = {};
-    const STATE = { points: 3, tab: 'stats' };
-    let tree = null;
-    const BY_ID = (id) => [...STATS, ...BIG].find((node) => node.id === id);
-    const POINTS = document.querySelector('#points');
-    const SHOW_POINTS = () => (POINTS.textContent = '포인트 ' + STATE.points);
-    const WORDS = {
-        state: { owned: '✓ 완료', locked: '잠김', available: '＋ 가능', waiting: '포인트 부족' },
-        reason: {
-            owned: '최대 단계입니다.',
-            locked: '위 선행 기술을 먼저 습득하세요.',
-            waiting: '포인트를 더 모으세요.',
-            available: '선행 조건 충족 · 투자할 수 있습니다.',
-        },
-    };
-
-    function build(tab) {
-        tree?.dispose();
-        STATE.tab = tab;
-        document.querySelector('#tree-kind').value = tab;
-        tree = createTechTree({
-            root: document.querySelector('#tech'),
-            navigation: NAVIGATION,
-            screen: 'tech',
-            nodes: TREES[tab],
-            rootPosition: document.querySelector('#root-position').value,
-            level: (id) => LEVELS[id] ?? 0,
-            canBuy: (node) => ({ ok: STATE.points >= node.cost }),
-            onBuy(id) {
-                LEVELS[id] = (LEVELS[id] ?? 0) + 1;
-                STATE.points -= BY_ID(id).cost;
-                SHOW_POINTS();
-                tree.refresh();
-            },
-            renderNode(node, element) {
-                const SYMBOL = document.createElement('span');
-                SYMBOL.textContent = node.symbol;
-                SYMBOL.setAttribute('aria-hidden', 'true');
-                const NAME = document.createElement('strong');
-                NAME.textContent = node.name;
-                NAME.style.fontSize = '12px';
-                element.append(SYMBOL, NAME);
-            },
-            renderDetail(node, element) {
-                element.textContent = node.desc;
-            },
-            text: {
-                branch: (branch) => branch,
-                name: (node) => node.symbol + ' ' + node.name,
-                state: (state, node, level) => WORDS.state[state] + ' ' + level + '/' + node.max,
-                buy: (state, node) => (state === 'available' ? '투자하기 · ' + node.cost + '점' : WORDS.state[state]),
-                reason: (state) => WORDS.reason[state],
-                prerequisite: (required, met) => (met ? '✓ 습득: ' : '선행 필요: ') + required.name,
-                level: (node, level) => level + '/' + node.max,
-                map: () => '성장 트리 · 휠·핀치로 확대·축소, 끌어서 이동. 키보드는 방향키·더하기·빼기·Home',
-            },
-        });
-        SHOW_POINTS();
-    }
-    document.querySelector('#tree-kind').onchange = (event) => build(event.target.value);
-    document.querySelector('#root-position').onchange = () => build(STATE.tab);
-    document.querySelector('#more').onclick = () => {
-        STATE.points += 3;
-        SHOW_POINTS();
-        tree.refresh();
-    };
-    document.querySelector('#reset').onclick = () => {
-        for (const ID of Object.keys(LEVELS)) {
-            delete LEVELS[ID];
+<html lang="ko">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GameKit 연구 트리</title>
+    <style>
+        * {
+            box-sizing: border-box;
         }
-        STATE.points = 3;
-        SHOW_POINTS();
-        tree.refresh();
-    };
-    build('stats');
-    window.techTreeDemo = { tree: () => tree, navigation: NAVIGATION, levels: LEVELS, state: STATE };
-    addEventListener('pagehide', () => NAVIGATION.dispose(), { once: true });
-</script>
+
+        html,
+        body {
+            height: 100%;
+            margin: 0;
+            background: #dce7ee;
+            color: #18374c;
+            font:
+                14px/1.4 system-ui,
+                sans-serif;
+        }
+
+        main {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            width: min(100%, 980px);
+            height: 100%;
+            margin: 0 auto;
+            padding: 10px;
+        }
+
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px 12px;
+            padding: 2px 2px 4px;
+        }
+
+        h1 {
+            margin: 0 auto 0 0;
+            font-size: 19px;
+        }
+
+        #points {
+            flex: none;
+            border-radius: 7px;
+            padding: 5px 8px;
+            background: #f5faff;
+            font-weight: 750;
+            font-variant-numeric: tabular-nums;
+        }
+
+        #reset {
+            min-height: 44px;
+            padding: 0 10px;
+            border: 1px solid #91aabd;
+            border-radius: 8px;
+            background: #f5faff;
+            color: inherit;
+            cursor: pointer;
+            font: inherit;
+        }
+
+        #tech {
+            --tt-fg: #18374c;
+            --tt-bg: #eaf3f8;
+            --tt-node: #fbfdff;
+            --tt-line: #8ca7ba;
+            --tt-edge: #557a94;
+            --tt-focus: #215da8;
+            --tt-complete: #33785d;
+            --tt-accent: #b47a24;
+            --tt-on-accent: #fff;
+            --tt-node-ready: #fff4db;
+            --tt-node-owned: #dcefe5;
+            --tt-region-unit: #8c82bf;
+            --tt-ready-price: #80541d;
+            --tt-popup: #fbfdff;
+            flex: 1;
+            min-height: 0;
+        }
+
+        #tech .tt-buy:enabled {
+            border-color: #27604f;
+            background: #236553;
+            color: white;
+        }
+
+        .demo-symbol {
+            display: grid;
+            place-items: center;
+            font-size: 21px;
+            font-weight: 750;
+            line-height: 1;
+        }
+
+        #tech .tt-icon {
+            --tt-icon-ink: #234354;
+        }
+
+        #tech .tt-icon:has([data-tone='amber']) {
+            --tt-icon-bg: #ead2aa;
+        }
+
+        #tech .tt-icon:has([data-tone='aqua']) {
+            --tt-icon-bg: #c1e0e2;
+        }
+
+        #tech .tt-icon:has([data-tone='green']) {
+            --tt-icon-bg: #c9e4d7;
+        }
+
+        #tech .tt-icon:has([data-tone='violet']) {
+            --tt-icon-bg: #e1d5f0;
+        }
+
+        #tech .tt-node strong {
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        @media (max-width: 480px) {
+            main {
+                padding: 8px;
+            }
+
+            #reset {
+                min-height: 48px;
+            }
+        }
+    </style>
+    <main>
+        <header>
+            <h1>연구 트리</h1>
+            <output id="points" aria-live="polite"></output>
+            <button id="reset" type="button">처음부터</button>
+        </header>
+        <div id="tech"></div>
+    </main>
+    <script type="module">
+        import { createNavigation } from '../../../dist/navigation.js';
+        import { createTechTree } from '../../../dist/tech-tree.js';
+
+        const NODE = (id, name, symbol, tone, price, requires, desc, max = 1) => ({
+            id,
+            branch: 'research',
+            name,
+            symbol,
+            tone,
+            price,
+            requires,
+            desc,
+            max,
+        });
+        const NODES = [
+            NODE('pulse', '펄스 회로', 'ϟ', 'amber', 25, [], '연구소의 기본 회로. 공격과 방어 장치를 연결합니다.'),
+            NODE(
+                'boost',
+                '출력 증폭',
+                '↯',
+                'amber',
+                40,
+                ['pulse'],
+                '현재 단계마다 모든 펄스의 위력이 25% 증가합니다.',
+                2,
+            ),
+            NODE('shield', '보호막', '⛨', 'aqua', 35, ['pulse'], '장치 하나에 받는 피해를 막는 보호막을 투사합니다.'),
+            NODE('alloy', '경량 합금', '◆', 'aqua', 30, ['pulse'], '새 장치의 내구도를 20% 높입니다.'),
+            NODE(
+                'relay',
+                '신호 중계',
+                '⟐',
+                'amber',
+                45,
+                ['boost', 'shield'],
+                '증폭 회로와 보호막을 연결해 보호 범위를 넓힙니다.',
+            ),
+            NODE('repair', '자동 수리', '✚', 'aqua', 45, ['alloy'], '손상된 장치를 주기적으로 수리합니다.'),
+            NODE(
+                'core',
+                '예비 코어',
+                '⬢',
+                'green',
+                65,
+                ['relay', 'repair'],
+                '전력이 끊겨도 저장된 에너지로 회로를 다시 켭니다.',
+            ),
+            NODE('drone', '탐사기', '✦', 'violet', 25, [], '새 지역의 지형과 이상 신호를 조사합니다.'),
+            NODE('scan', '정밀 탐색', '⌖', 'violet', 45, ['drone'], '탐사기가 지나가는 길의 매장 자원을 표시합니다.'),
+            NODE('cargo', '운반기', '▣', 'green', 30, [], '발견한 자원을 연구소로 운반합니다.'),
+            NODE(
+                'dispatch',
+                '자동 수송',
+                '↠',
+                'green',
+                40,
+                ['cargo'],
+                '보유한 운반기를 가까운 자원에 자동으로 배치합니다.',
+            ),
+        ];
+        const LAYOUT = {
+            width: 520,
+            height: 432,
+            nodeSize: 64,
+            minSpacing: 14,
+            positions: {
+                pulse: { x: 26, y: 126 },
+                boost: { x: 144, y: 44 },
+                shield: { x: 144, y: 126 },
+                alloy: { x: 144, y: 220 },
+                relay: { x: 272, y: 72 },
+                repair: { x: 272, y: 220 },
+                core: { x: 414, y: 126 },
+                drone: { x: 26, y: 350 },
+                scan: { x: 135, y: 350 },
+                cargo: { x: 290, y: 350 },
+                dispatch: { x: 399, y: 350 },
+            },
+            regions: [
+                { label: '핵심 회로', x: 8, y: 8, width: 504, height: 300, tone: 'core' },
+                { label: '탐사 장치', x: 8, y: 316, width: 504, height: 108, tone: 'unit' },
+                { label: '', x: 20, y: 346, width: 185, height: 72, tone: 'pair' },
+                { label: '', x: 284, y: 346, width: 185, height: 72, tone: 'pair' },
+            ],
+        };
+        const LABELS = { owned: '완료', locked: '잠김', available: '가능', waiting: '포인트 부족' };
+        const NAVIGATION = createNavigation();
+        const ROOT = document.querySelector('#tech');
+        const POINTS = document.querySelector('#points');
+        const RESET = document.querySelector('#reset');
+        const BY_ID = new Map(NODES.map((node) => [node.id, node]));
+        const LEVELS = { pulse: 1 };
+        const STATE = { points: 110 };
+        let tree;
+
+        function levelOf(id) {
+            return LEVELS[id] ?? 0;
+        }
+
+        function priceOf(node) {
+            return node.price * (levelOf(node.id) + 1);
+        }
+
+        function renderPoints() {
+            POINTS.value = STATE.points + ' 포인트';
+        }
+
+        function renderIcon(node) {
+            const ELEMENT = document.createElement('span');
+            ELEMENT.className = 'demo-symbol';
+            ELEMENT.textContent = node.symbol;
+            ELEMENT.dataset.tone = node.tone;
+            return ELEMENT;
+        }
+
+        function mount() {
+            tree = createTechTree({
+                root: ROOT,
+                navigation: NAVIGATION,
+                screen: 'tech',
+                initialView: 'fit',
+                nodes: NODES,
+                explorer: { layout: LAYOUT, renderIcon },
+                level: levelOf,
+                canBuy(node) {
+                    const COST = priceOf(node);
+                    return { ok: STATE.points >= COST, cost: COST };
+                },
+                onBuy(id) {
+                    const ITEM = BY_ID.get(id);
+                    const COST = priceOf(ITEM);
+                    if (STATE.points < COST || levelOf(id) >= ITEM.max) {
+                        return;
+                    }
+                    LEVELS[id] = levelOf(id) + 1;
+                    STATE.points -= COST;
+                    renderPoints();
+                    tree.refresh();
+                    tree.notifyPurchase(id, LEVELS[id]);
+                },
+                renderNode(node, element) {
+                    const LABEL = document.createElement('strong');
+                    LABEL.textContent = node.name;
+                    element.append(LABEL);
+                },
+                renderDetail(node, element) {
+                    element.textContent = node.desc;
+                },
+                text: {
+                    branch: () => '전체 연구',
+                    name: (node) => node.name,
+                    state: (state, node, level) => LABELS[state] + (node.max > 1 ? ' · ' + level + '/' + node.max : ''),
+                    buy: (state, _node, check) =>
+                        state === 'available' ? '연구하기 · ' + check.cost + '점' : LABELS[state],
+                    reason: (state) => (state === 'locked' ? '연결된 선행 연구를 완료하세요.' : ''),
+                    prerequisite: (node, met) => (met ? '완료 · ' : '필요 · ') + node.name,
+                    level: (_node, level) => String(level),
+                    map: () => '연구 지도',
+                    ready: (count) => '지금 가능한 연구 ' + count,
+                    readyEmpty: () => '지금 가능한 연구가 없습니다.',
+                    closeDetail: () => '연구 설명 닫기',
+                    fit: () => '전체 맞춤',
+                    miniMap: () => '미니맵으로 전체 연구 보기',
+                    cost: (_node, check) => check.cost + '점',
+                },
+            });
+            renderPoints();
+        }
+
+        RESET.onclick = () => {
+            tree.dispose();
+            for (const ID of Object.keys(LEVELS)) {
+                delete LEVELS[ID];
+            }
+            LEVELS.pulse = 1;
+            STATE.points = 110;
+            NAVIGATION.replace({ screen: 'tech' });
+            mount();
+        };
+
+        mount();
+        window.techTreeDemo = { tree: () => tree, navigation: NAVIGATION, levels: LEVELS, state: STATE };
+        addEventListener(
+            'pagehide',
+            () => {
+                tree.dispose();
+                NAVIGATION.dispose();
+            },
+            { once: true },
+        );
+    </script>
+</html>
