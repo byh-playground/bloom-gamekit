@@ -19,6 +19,11 @@ export interface TechNavigation {
     subscribe(listener: (route: { screen: string; item?: string }) => void): () => void;
 }
 
+export interface TechCheck {
+    ok: boolean;
+    [field: string]: unknown;
+}
+
 /** 모든 문구는 게임(i18n)이 소유합니다. */
 export interface TechText {
     branch(branch: string): string;
@@ -26,19 +31,54 @@ export interface TechText {
     /** 노드 배지·aria-label에 쓰는 상태 문구(예: "투자 가능 · 0/3"). */
     state(state: TechState, node: TechNode, level: number): string;
     /** 구매 버튼 문구. */
-    buy(state: TechState, node: TechNode, check: { ok: boolean } | null): string;
+    buy(state: TechState, node: TechNode, check: TechCheck | null): string;
     /** 상세 아래 이유 문구(왜 못 사는지·사도 되는지). */
-    reason(state: TechState, node: TechNode, check: { ok: boolean } | null): string;
+    reason(state: TechState, node: TechNode, check: TechCheck | null): string;
     /** 선행 조건 칩 문구(예: "✓ 습득: 굵은 바늘"). */
     prerequisite(required: TechNode, met: boolean): string;
     /** 상세 머리의 단계 문구(예: "1/3"). */
     level(node: TechNode, level: number): string;
     /** 트리 패널의 접근성 이름. */
     map(): string;
+    /** 탐색기에서 현재 가능한 연구 개수를 포함한 목록 제목. */
+    ready?(count: number): string;
+    /** 연구 바에 표시할 짧은 이름. 전체 이름은 접근성 라벨과 팝업에 사용합니다. */
+    shortName?(node: TechNode): string;
+    readyEmpty?(): string;
+    closeDetail?(): string;
+    fit?(): string;
+    miniMap?(): string;
+    /** 현재 구매 확인 정보에서 실제 비용을 표시합니다. */
+    cost?(node: TechNode, check: TechCheck): string;
 }
 
 export type TechRootPosition =
     'auto' | 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
+export type TechPortSide = 'top' | 'bottom' | 'left' | 'right';
+
+export interface TechExplorerLayout {
+    width: number;
+    height: number;
+    nodeSize: number;
+    /** 모든 노드의 좌측 위 위치. */
+    positions: Readonly<Record<string, { x: number; y: number }>>;
+    regions?: ReadonlyArray<{ label: string; x: number; y: number; width: number; height: number; tone?: string }>;
+    ports?: ReadonlyArray<{ from: string; to: string; fromSide: TechPortSide; toSide: TechPortSide }>;
+    /** 평행 연결선 중심 사이의 최소 거리. 지도 좌표 단위입니다. */
+    minSpacing?: number;
+}
+
+export interface TechExplorer {
+    /** 모든 노드를 담는 단일 지도 위치와 표시 영역. */
+    layout: TechExplorerLayout;
+    /** 호출할 때마다 동일한 모양의 새 아이콘 요소를 돌려줍니다. */
+    renderIcon(node: TechNode): Element;
+    /** 좁은 화면에서 전체 맞춤 버튼 표시. 기본 false. */
+    showFitOnMobile?: boolean;
+    /** 게임의 선택/확정 효과음을 연결할 수 있습니다. */
+    onCue?(kind: 'focus' | 'purchase', node: TechNode): void;
+}
 
 export interface TechTreeOptions {
     root: HTMLElement;
@@ -53,14 +93,15 @@ export interface TechTreeOptions {
     /** 노드의 현재 단계(0 이상). */
     level(id: string): number;
     /** 선행 조건을 갖춘 노드를 지금 살 수 있는지. 포인트·재화 규칙은 게임 소유. */
-    canBuy(node: TechNode): { ok: boolean; [field: string]: unknown };
+    canBuy(node: TechNode): TechCheck;
     /** 구매를 실행합니다. 모듈은 레벨을 바꾸지 않으므로 게임이 저장한 뒤 `refresh()`를 부릅니다. */
     onBuy(id: string): void;
-    /** 노드 버튼 안의 그림·이름(한 번만 부릅니다). 상태 배지는 모듈이 뒤에 붙입니다. */
+    /** 노드 버튼 안의 이름과 설명. 탐색기의 아이콘은 별도 renderIcon이 공급합니다. */
     renderNode(node: TechNode, element: HTMLElement): void;
     /** 선택한 노드의 상세 본문(선택이 바뀔 때만 부릅니다). */
     renderDetail(node: TechNode, element: HTMLElement): void;
     text: TechText;
+    explorer?: TechExplorer;
 }
 
 export interface TechTree {
@@ -68,6 +109,10 @@ export interface TechTree {
     readonly selected: string;
     stateOf(id: string): TechState;
     select(id: string): void;
+    /** 지도에서 노드가 읽히는 배율로 이동합니다. */
+    locate(id: string, options?: { write?: boolean }): void;
+    /** 게임에서 구매를 확정한 후 해당 레벨의 완료 효과를 알립니다. 기본값은 현재 레벨입니다. */
+    notifyPurchase(id: string, level?: number): void;
     /** 현재 분류의 모든 노드가 화면에 들어오도록 맞춥니다. */
     fit(): void;
     dispose(): void;
