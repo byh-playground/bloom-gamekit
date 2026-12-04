@@ -708,8 +708,119 @@ try {
         await run.context.close();
     }
 
+    async function inspectHighlightedArrows(example) {
+        const RESULT = await example.evaluate(() => {
+            const SVG = document.querySelector('.tt-edges');
+            const SCALE = new DOMMatrix(getComputedStyle(SVG.closest('.tt-world')).transform).a;
+            const TOLERANCE = 0.25 / SCALE;
+            const COMMANDS = (path) =>
+                [...path.getAttribute('d').matchAll(/([ML])\s*([-\d.e+]+)\s+([-\d.e+]+)/gi)].map(
+                    ([, command, x, y]) => ({ command, point: [Number(x), Number(y)] }),
+                );
+            const SHAFTS = [...SVG.querySelectorAll('.tt-edge')].map((shaft) => {
+                const POINTS = COMMANDS(shaft);
+                return {
+                    shaft,
+                    segments: POINTS.flatMap(({ command, point }, i) =>
+                        command === 'L' ? [{ from: POINTS[i - 1].point, to: point }] : [],
+                    ),
+                };
+            });
+            const ARROWS = [...SVG.querySelectorAll('.tt-edge-arrow[data-active="true"]')];
+            return {
+                scale: SCALE,
+                edges: ARROWS.map((arrow) => {
+                    const { from: FROM, to: TO } = arrow.dataset;
+                    const { shaft: SHAFT, segments: SEGMENTS } = SHAFTS.find(
+                        ({ shaft }) => shaft.dataset.from === FROM && shaft.dataset.to === TO,
+                    );
+                    const PULSE = SVG.querySelector('.tt-edge-pulse[data-from="' + FROM + '"][data-to="' + TO + '"]');
+                    const [TIP, LEFT, RIGHT] = COMMANDS(arrow).map(({ point }) => point);
+                    const BASE = [(LEFT[0] + RIGHT[0]) / 2, (LEFT[1] + RIGHT[1]) / 2];
+                    const AXIS = Number(Math.abs(TIP[1] - BASE[1]) > Math.abs(TIP[0] - BASE[0]));
+                    const CROSS = 1 - AXIS;
+                    const DIRECTION = Math.sign(TIP[AXIS] - BASE[AXIS]);
+                    const TARGET = document.querySelector('.tt-node[data-id="' + TO + '"]');
+                    const STYLE = getComputedStyle(TARGET);
+                    const OUTLINE =
+                        STYLE.outlineStyle === 'none'
+                            ? 0
+                            : parseFloat(STYLE.outlineWidth) + parseFloat(STYLE.outlineOffset);
+                    const INSIDE_TARGET_OUTLINE =
+                        TARGET.getAttribute('aria-pressed') === 'true' &&
+                        TIP[0] > TARGET.offsetLeft - OUTLINE &&
+                        TIP[0] < TARGET.offsetLeft + TARGET.offsetWidth + OUTLINE &&
+                        TIP[1] > TARGET.offsetTop - OUTLINE &&
+                        TIP[1] < TARGET.offsetTop + TARGET.offsetHeight + OUTLINE;
+                    const FACE = AXIS === 0 ? TARGET.offsetLeft : TARGET.offsetTop;
+                    const EXTENT = AXIS === 0 ? TARGET.offsetWidth : TARGET.offsetHeight;
+                    const TARGET_LIMIT = DIRECTION > 0 ? FACE - OUTLINE : FACE + EXTENT + OUTLINE;
+                    const ALIGNED =
+                        (TIP[AXIS] - BASE[AXIS]) * DIRECTION > TOLERANCE &&
+                        Math.abs(TIP[CROSS] - BASE[CROSS]) <= TOLERANCE &&
+                        SEGMENTS.some(({ from: start, to: end }, i) => {
+                            const SPAN = (end[AXIS] - start[AXIS]) * DIRECTION;
+                            const ROOT = (BASE[AXIS] - start[AXIS]) * DIRECTION;
+                            if (
+                                SPAN <= 0 ||
+                                Math.abs(start[CROSS] - BASE[CROSS]) > TOLERANCE ||
+                                Math.abs(end[CROSS] - BASE[CROSS]) > TOLERANCE ||
+                                ROOT < -TOLERANCE ||
+                                ROOT > SPAN + TOLERANCE
+                            ) {
+                                return false;
+                            }
+                            const NEXT = SEGMENTS[i + 1]?.from;
+                            const TRIMMED = Math.abs(ROOT - SPAN) <= TOLERANCE;
+                            if (!NEXT) {
+                                return TRIMMED && (TIP[AXIS] - TARGET_LIMIT) * DIRECTION <= TOLERANCE;
+                            }
+                            const LIMIT = !TRIMMED
+                                ? end[AXIS]
+                                : Math.abs(NEXT[CROSS] - end[CROSS]) <= TOLERANCE
+                                  ? NEXT[AXIS]
+                                  : end[AXIS];
+                            return (TIP[AXIS] - LIMIT) * DIRECTION <= TOLERANCE;
+                        });
+                    const COVERS_CROSSING = SHAFTS.some(
+                        ({ shaft, segments }) =>
+                            shaft !== SHAFT &&
+                            segments.some(
+                                ({ from: start, to: end }) =>
+                                    start[AXIS] === end[AXIS] &&
+                                    (start[AXIS] - BASE[AXIS]) * DIRECTION > TOLERANCE &&
+                                    (TIP[AXIS] - start[AXIS]) * DIRECTION > TOLERANCE &&
+                                    BASE[CROSS] >= Math.min(start[CROSS], end[CROSS]) &&
+                                    BASE[CROSS] <= Math.max(start[CROSS], end[CROSS]),
+                            ),
+                    );
+                    return {
+                        name: FROM + '→' + TO,
+                        aligned: ALIGNED,
+                        coversCrossing: COVERS_CROSSING,
+                        insideTargetOutline: INSIDE_TARGET_OUTLINE,
+                        active: SHAFT.dataset.active === 'true',
+                        arrowAbovePulse:
+                            Boolean(PULSE.compareDocumentPosition(arrow) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+                            PULSE.getAttribute('d') === SHAFT.getAttribute('d'),
+                        shape: arrow.getAttribute('d'),
+                    };
+                }),
+            };
+        });
+        assert.deepEqual(RESULT.edges.map(({ name }) => name).sort(), ['boost→relay', 'pulse→boost']);
+        for (const EDGE of RESULT.edges) {
+            assert.ok(EDGE.aligned, EDGE.name + ' head lies on a forward straight run at ' + RESULT.scale);
+            assert.equal(EDGE.coversCrossing, false, EDGE.name + ' head leaves crossing gaps readable');
+            assert.equal(EDGE.insideTargetOutline, false, EDGE.name + ' tip clears the selected node outline');
+            assert.ok(EDGE.active && EDGE.arrowAbovePulse, EDGE.name + ' highlight preserves the arrow layer');
+        }
+        return RESULT;
+    }
+
     // 배포할 실제 예제: 연구 목록에서 찾아가고, 구매한 뒤 전체 보기와 초기 상태를 복원합니다.
     for (const SIZE of [
+        { width: 320, height: 568 },
         { width: 390, height: 568 },
         { width: 1280, height: 800 },
     ]) {
@@ -762,6 +873,31 @@ try {
 
         await USE(BOOST_READY);
         await DETAIL.waitFor();
+        if (SIZE.width === 320) {
+            await inspectHighlightedArrows(EXAMPLE);
+            await EXAMPLE.locator('.tt-world[data-moving]').waitFor({ state: 'hidden' });
+            const FOCUSED = await inspectHighlightedArrows(EXAMPLE);
+            await VIEW.press('Home');
+            const OVERVIEW = await inspectHighlightedArrows(EXAMPLE);
+            assert.ok(OVERVIEW.scale < FOCUSED.scale, 'selection reveal zooms in from the phone overview');
+            let previous = OVERVIEW;
+            for (let i = 0; i < 6; i += 1) {
+                await VIEW.press('+');
+                const NEXT = await inspectHighlightedArrows(EXAMPLE);
+                assert.ok(
+                    i < 5 ? NEXT.scale > previous.scale : NEXT.scale === previous.scale,
+                    'reaches the zoom limit',
+                );
+                previous = NEXT;
+            }
+            for (let i = 0; i < 6; i += 1) {
+                await VIEW.press('-');
+                previous = await inspectHighlightedArrows(EXAMPLE);
+            }
+            assert.deepEqual(previous, OVERVIEW, 'zooming back restores the same highlighted arrow geometry');
+            await USE(BOOST_READY);
+            await DETAIL.waitFor();
+        }
         assert.equal(await BOOST.getAttribute('aria-pressed'), 'true');
         assert.equal(await POINTS.innerText(), '110 포인트', 'selecting research does not spend points');
         assert.equal(await BOOST_READY.locator('.tt-icon').innerHTML(), await BOOST.locator('.tt-icon').innerHTML());

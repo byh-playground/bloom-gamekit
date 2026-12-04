@@ -520,14 +520,25 @@ function gapsFor(plan, scale, selected) {
     return GAPS;
 }
 
-function svgPath(points, gaps) {
-    let path = 'M' + points[0].join(' ');
+function visibleSpans(points, gaps) {
+    const SPANS = [];
     for (let i = 1; i < points.length; i += 1) {
         const [X, Y] = points[i];
         const [PX, PY] = points[i - 1];
         const DX = Math.sign(X - PX);
         const DY = Math.sign(Y - PY);
         const LENGTH = Math.abs(X - PX) + Math.abs(Y - PY);
+        const ADD = (from, to) => {
+            if (to > from) {
+                SPANS.push({
+                    from: [PX + DX * from, PY + DY * from],
+                    to: [PX + DX * to, PY + DY * to],
+                    dx: DX,
+                    dy: DY,
+                    length: to - from,
+                });
+            }
+        };
         const CUTS = gaps
             .filter((gap) =>
                 DX
@@ -541,28 +552,91 @@ function svgPath(points, gaps) {
             .sort((a, b) => a.distance - b.distance);
         let covered = 0;
         for (const { distance: DISTANCE, radius: RADIUS } of CUTS) {
-            const BEFORE = Math.max(0, DISTANCE - RADIUS);
-            const AFTER = Math.min(LENGTH, DISTANCE + RADIUS);
-            if (BEFORE > covered) {
-                path += 'L' + (PX + DX * BEFORE) + ' ' + (PY + DY * BEFORE);
-            }
-            if (AFTER > covered) {
-                path += 'M' + (PX + DX * AFTER) + ' ' + (PY + DY * AFTER);
-            }
-            covered = Math.max(covered, AFTER);
+            ADD(covered, Math.max(0, DISTANCE - RADIUS));
+            covered = Math.max(covered, Math.min(LENGTH, DISTANCE + RADIUS));
         }
-        if (covered < LENGTH) {
-            path += 'L' + X + ' ' + Y;
+        ADD(covered, LENGTH);
+    }
+    return SPANS;
+}
+
+function samePoint(a, b) {
+    return a[0] === b[0] && a[1] === b[1];
+}
+
+function drawArrow(spans, destination, scale, active, selectedTarget) {
+    const IDEAL_LENGTH = (active ? 5 : 4) / scale;
+    const TIP_GAP = 0.6 / scale;
+    const START_GAP = 0.35 / scale;
+    const MIN_HEAD = 1.65 / scale;
+    for (let i = spans.length - 1; i >= 0; i -= 1) {
+        const SPAN = spans[i];
+        const AT_NODE = samePoint(SPAN.to, destination);
+        // The selected node's 2px outline and 1px offset scale with the world.
+        const INSET = TIP_GAP + (AT_NODE && selectedTarget ? 3 : 0);
+        const LENGTH = Math.min(IDEAL_LENGTH, SPAN.length - INSET - START_GAP);
+        if (LENGTH < MIN_HEAD) {
+            continue;
         }
+        const {
+            dx: DX,
+            dy: DY,
+            to: [END_X, END_Y],
+        } = SPAN;
+        const X = END_X - DX * INSET;
+        const Y = END_Y - DY * INSET;
+        const BASE_X = X - DX * LENGTH;
+        const BASE_Y = Y - DY * LENGTH;
+        const HALF_WIDTH = Math.min((active ? 2.5 : 2.1) / scale, Math.max(1.15 / scale, LENGTH * 0.5));
+        const AFTER = spans[i + 1];
+        // Keep an inline direction cue connected through the next turn. At a node or
+        // a crossing gap, end the shaft at the base so it cannot project past the tip.
+        if (!AFTER || !samePoint(SPAN.to, AFTER.from)) {
+            const OVERLAP = 0.15 / scale;
+            SPAN.to = [BASE_X + DX * OVERLAP, BASE_Y + DY * OVERLAP];
+        }
+        return (
+            'M' +
+            X +
+            ' ' +
+            Y +
+            'L' +
+            (BASE_X - DY * HALF_WIDTH) +
+            ' ' +
+            (BASE_Y + DX * HALF_WIDTH) +
+            'L' +
+            (BASE_X + DY * HALF_WIDTH) +
+            ' ' +
+            (BASE_Y - DX * HALF_WIDTH) +
+            'Z'
+        );
+    }
+    return '';
+}
+
+function drawShaft(spans) {
+    let path = '';
+    let previous = null;
+    for (const { from: FROM, to: TO } of spans) {
+        if (!previous || !samePoint(previous, FROM)) {
+            path += 'M' + FROM.join(' ');
+        }
+        path += 'L' + TO.join(' ');
+        previous = TO;
     }
     return path;
 }
 
-/** 배율에 맞춰 실제로 교차하는 선 하나에 틈을 냅니다. 경로와 출입점은 바뀌지 않습니다. */
-export function edgePaths(plan, { scale = 1, selected } = {}) {
+/** Draw the crossing gaps and fit each directional head inside one visible straight run. */
+export function edgeGraphics(plan, { scale = 1, selected } = {}) {
     if (!Number.isFinite(scale) || scale <= 0) {
         fail('expected positive edge display scale');
     }
     const GAPS = gapsFor(plan, scale, selected);
-    return plan.routes.map((route, index) => svgPath(route.points, GAPS.get(index) ?? []));
+    return plan.routes.map(({ from, to, points }, index) => {
+        const SPANS = visibleSpans(points, GAPS.get(index) ?? []);
+        const ACTIVE = from === selected || to === selected;
+        const ARROW = drawArrow(SPANS, points.at(-1), scale, ACTIVE, to === selected);
+        return { path: drawShaft(SPANS), arrow: ARROW, active: ACTIVE };
+    });
 }

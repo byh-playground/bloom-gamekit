@@ -4,7 +4,7 @@
 // 분류·상세·구매 영역은 지도 아래에 분리합니다(브라우저 스크롤이 생기지 않습니다).
 
 import { createExplorerUI, explorerIcon, EXPLORER_STYLE, positionExplorerDetail } from './explorer-ui.js';
-import { edgePaths, planSpacedEdges } from './spaced-edges.js';
+import { edgeGraphics, planSpacedEdges } from './spaced-edges.js';
 
 const NODE = 72;
 const GAP_MAIN = 44;
@@ -390,38 +390,14 @@ export function createTechTree(options) {
         }
         edgeDrawScale = scale;
         edgeDrawSelection = selected;
-        const PATHS = edgePaths(FIXED_LAYOUT.plan, { scale, selected });
-        FIXED_LAYOUT.plan.routes.forEach((route, index) => {
+        const GRAPHICS = edgeGraphics(FIXED_LAYOUT.plan, { scale, selected });
+        GRAPHICS.forEach(({ path, arrow, active }, index) => {
             const { path: PATH, arrow: ARROW, pulse: PULSE } = EDGE_ELEMENTS[index];
-            const ACTIVE = route.from === selected || route.to === selected;
-            PATH.dataset.active = String(ACTIVE);
-            PATH.setAttribute('d', PATHS[index]);
-            PULSE.setAttribute('d', PATHS[index]);
-            const [AX, AY] = route.points.at(-2);
-            const [BX, BY] = route.points.at(-1);
-            const DX = Math.sign(BX - AX);
-            const DY = Math.sign(BY - AY);
-            const X = BX - DX / scale;
-            const Y = BY - DY / scale;
-            const LENGTH = (ACTIVE ? 5 : 4) / scale;
-            const SIDE = LENGTH * 0.5;
-            ARROW.dataset.active = String(ACTIVE);
-            ARROW.setAttribute(
-                'd',
-                'M' +
-                    X +
-                    ' ' +
-                    Y +
-                    'L' +
-                    (X - DX * LENGTH - DY * SIDE) +
-                    ' ' +
-                    (Y - DY * LENGTH + DX * SIDE) +
-                    'L' +
-                    (X - DX * LENGTH + DY * SIDE) +
-                    ' ' +
-                    (Y - DY * LENGTH - DX * SIDE) +
-                    'Z',
-            );
+            PATH.dataset.active = String(active);
+            PATH.setAttribute('d', path);
+            PULSE.setAttribute('d', path);
+            ARROW.dataset.active = String(active);
+            ARROW.setAttribute('d', arrow);
         });
     }
 
@@ -747,14 +723,18 @@ export function createTechTree(options) {
                 PATH.dataset.from = ROUTE.from;
                 PATH.dataset.to = ROUTE.to;
                 ARROW.classList.add('tt-edge-arrow');
+                ARROW.dataset.from = ROUTE.from;
+                ARROW.dataset.to = ROUTE.to;
                 PULSE.classList.add('tt-edge-pulse');
+                PULSE.dataset.from = ROUTE.from;
+                PULSE.dataset.to = ROUTE.to;
                 PULSE.setAttribute('pathLength', '100');
                 EDGES.append(PATH);
                 ARROWS.append(ARROW);
                 PULSES.append(PULSE);
                 EDGE_ELEMENTS.push({ path: PATH, arrow: ARROW, pulse: PULSE });
             }
-            EDGES.append(ARROWS, PULSES);
+            EDGES.append(PULSES, ARROWS);
             EXPLORER_UI.configure(layout, NODE_SIZE);
             edgeDrawScale = NaN;
         }
