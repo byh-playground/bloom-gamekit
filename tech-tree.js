@@ -722,14 +722,25 @@ function gapsFor(plan, scale, selected) {
   }
   return GAPS;
 }
-function svgPath(points, gaps) {
-  let path = "M" + points[0].join(" ");
+function visibleSpans(points, gaps) {
+  const SPANS = [];
   for (let i = 1; i < points.length; i += 1) {
     const [X, Y] = points[i];
     const [PX, PY] = points[i - 1];
     const DX = Math.sign(X - PX);
     const DY = Math.sign(Y - PY);
     const LENGTH = Math.abs(X - PX) + Math.abs(Y - PY);
+    const ADD = (from, to) => {
+      if (to > from) {
+        SPANS.push({
+          from: [PX + DX * from, PY + DY * from],
+          to: [PX + DX * to, PY + DY * to],
+          dx: DX,
+          dy: DY,
+          length: to - from
+        });
+      }
+    };
     const CUTS = gaps.filter(
       (gap) => DX ? gap.y === Y && gap.x >= Math.min(PX, X) && gap.x <= Math.max(PX, X) : gap.x === X && gap.y >= Math.min(PY, Y) && gap.y <= Math.max(PY, Y)
     ).map((gap) => ({
@@ -738,28 +749,71 @@ function svgPath(points, gaps) {
     })).sort((a, b) => a.distance - b.distance);
     let covered = 0;
     for (const { distance: DISTANCE, radius: RADIUS } of CUTS) {
-      const BEFORE = Math.max(0, DISTANCE - RADIUS);
-      const AFTER = Math.min(LENGTH, DISTANCE + RADIUS);
-      if (BEFORE > covered) {
-        path += "L" + (PX + DX * BEFORE) + " " + (PY + DY * BEFORE);
-      }
-      if (AFTER > covered) {
-        path += "M" + (PX + DX * AFTER) + " " + (PY + DY * AFTER);
-      }
-      covered = Math.max(covered, AFTER);
+      ADD(covered, Math.max(0, DISTANCE - RADIUS));
+      covered = Math.max(covered, Math.min(LENGTH, DISTANCE + RADIUS));
     }
-    if (covered < LENGTH) {
-      path += "L" + X + " " + Y;
+    ADD(covered, LENGTH);
+  }
+  return SPANS;
+}
+function samePoint(a, b) {
+  return a[0] === b[0] && a[1] === b[1];
+}
+function drawArrow(spans, destination, scale, active, selectedTarget) {
+  const IDEAL_LENGTH = (active ? 5 : 4) / scale;
+  const TIP_GAP = 0.6 / scale;
+  const START_GAP = 0.35 / scale;
+  const MIN_HEAD = 1.65 / scale;
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
+    const SPAN = spans[i];
+    const AT_NODE = samePoint(SPAN.to, destination);
+    const INSET = TIP_GAP + (AT_NODE && selectedTarget ? 3 : 0);
+    const LENGTH = Math.min(IDEAL_LENGTH, SPAN.length - INSET - START_GAP);
+    if (LENGTH < MIN_HEAD) {
+      continue;
     }
+    const {
+      dx: DX,
+      dy: DY,
+      to: [END_X, END_Y]
+    } = SPAN;
+    const X = END_X - DX * INSET;
+    const Y = END_Y - DY * INSET;
+    const BASE_X = X - DX * LENGTH;
+    const BASE_Y = Y - DY * LENGTH;
+    const HALF_WIDTH = Math.min((active ? 2.5 : 2.1) / scale, Math.max(1.15 / scale, LENGTH * 0.5));
+    const AFTER = spans[i + 1];
+    if (!AFTER || !samePoint(SPAN.to, AFTER.from)) {
+      const OVERLAP = 0.15 / scale;
+      SPAN.to = [BASE_X + DX * OVERLAP, BASE_Y + DY * OVERLAP];
+    }
+    return "M" + X + " " + Y + "L" + (BASE_X - DY * HALF_WIDTH) + " " + (BASE_Y + DX * HALF_WIDTH) + "L" + (BASE_X + DY * HALF_WIDTH) + " " + (BASE_Y - DX * HALF_WIDTH) + "Z";
+  }
+  return "";
+}
+function drawShaft(spans) {
+  let path = "";
+  let previous = null;
+  for (const { from: FROM, to: TO } of spans) {
+    if (!previous || !samePoint(previous, FROM)) {
+      path += "M" + FROM.join(" ");
+    }
+    path += "L" + TO.join(" ");
+    previous = TO;
   }
   return path;
 }
-function edgePaths(plan, { scale = 1, selected } = {}) {
+function edgeGraphics(plan, { scale = 1, selected } = {}) {
   if (!Number.isFinite(scale) || scale <= 0) {
     fail("expected positive edge display scale");
   }
   const GAPS = gapsFor(plan, scale, selected);
-  return plan.routes.map((route, index) => svgPath(route.points, GAPS.get(index) ?? []));
+  return plan.routes.map(({ from, to, points }, index) => {
+    const SPANS = visibleSpans(points, GAPS.get(index) ?? []);
+    const ACTIVE = from === selected || to === selected;
+    const ARROW = drawArrow(SPANS, points.at(-1), scale, ACTIVE, to === selected);
+    return { path: drawShaft(SPANS), arrow: ARROW, active: ACTIVE };
+  });
 }
 
 // modules/tech-tree/index.js
@@ -1107,26 +1161,14 @@ function createTechTree(options) {
     }
     edgeDrawScale = scale;
     edgeDrawSelection = selected;
-    const PATHS = edgePaths(FIXED_LAYOUT.plan, { scale, selected });
-    FIXED_LAYOUT.plan.routes.forEach((route, index) => {
+    const GRAPHICS = edgeGraphics(FIXED_LAYOUT.plan, { scale, selected });
+    GRAPHICS.forEach(({ path, arrow, active }, index) => {
       const { path: PATH, arrow: ARROW, pulse: PULSE } = EDGE_ELEMENTS[index];
-      const ACTIVE = route.from === selected || route.to === selected;
-      PATH.dataset.active = String(ACTIVE);
-      PATH.setAttribute("d", PATHS[index]);
-      PULSE.setAttribute("d", PATHS[index]);
-      const [AX, AY] = route.points.at(-2);
-      const [BX, BY] = route.points.at(-1);
-      const DX = Math.sign(BX - AX);
-      const DY = Math.sign(BY - AY);
-      const X = BX - DX / scale;
-      const Y = BY - DY / scale;
-      const LENGTH = (ACTIVE ? 5 : 4) / scale;
-      const SIDE = LENGTH * 0.5;
-      ARROW.dataset.active = String(ACTIVE);
-      ARROW.setAttribute(
-        "d",
-        "M" + X + " " + Y + "L" + (X - DX * LENGTH - DY * SIDE) + " " + (Y - DY * LENGTH + DX * SIDE) + "L" + (X - DX * LENGTH + DY * SIDE) + " " + (Y - DY * LENGTH - DX * SIDE) + "Z"
-      );
+      PATH.dataset.active = String(active);
+      PATH.setAttribute("d", path);
+      PULSE.setAttribute("d", path);
+      ARROW.dataset.active = String(active);
+      ARROW.setAttribute("d", arrow);
     });
   }
   function placePopup() {
@@ -1431,14 +1473,18 @@ function createTechTree(options) {
         PATH.dataset.from = ROUTE.from;
         PATH.dataset.to = ROUTE.to;
         ARROW.classList.add("tt-edge-arrow");
+        ARROW.dataset.from = ROUTE.from;
+        ARROW.dataset.to = ROUTE.to;
         PULSE.classList.add("tt-edge-pulse");
+        PULSE.dataset.from = ROUTE.from;
+        PULSE.dataset.to = ROUTE.to;
         PULSE.setAttribute("pathLength", "100");
         EDGES.append(PATH);
         ARROWS.append(ARROW);
         PULSES.append(PULSE);
         EDGE_ELEMENTS.push({ path: PATH, arrow: ARROW, pulse: PULSE });
       }
-      EDGES.append(ARROWS, PULSES);
+      EDGES.append(PULSES, ARROWS);
       EXPLORER_UI.configure(layout, NODE_SIZE);
       edgeDrawScale = NaN;
     }
