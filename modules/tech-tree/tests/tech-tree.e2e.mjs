@@ -574,6 +574,140 @@ try {
     assert.deepEqual(run.errors, []);
     await run.context.close();
 
+    // 9. 연구 탐색기는 선택과 구매를 분리하고, 모바일에서 같은 아이콘과 지도 좌표를 유지합니다.
+    for (const WIDTH of [320, 980]) {
+        const MOBILE = WIDTH === 320;
+        run = await open({ viewport: { width: WIDTH, height: 780 }, hasTouch: MOBILE });
+        page = run.page;
+        await page.evaluate(() => {
+            window.__tree().dispose();
+            window.__explorerCues = [];
+            const POSITIONS = {
+                core: { x: 28, y: 100 },
+                reserve: { x: 28, y: 240 },
+                alloy: { x: 206, y: 40 },
+                battery: { x: 206, y: 136 },
+                socket: { x: 206, y: 232 },
+                final: { x: 412, y: 136 },
+            };
+            const RULES = {
+                core: [],
+                reserve: [],
+                alloy: ['core'],
+                battery: ['core'],
+                socket: ['core'],
+                final: ['alloy', 'socket'],
+            };
+            window.__start({
+                initialView: 'fit',
+                nodes: Object.keys(RULES).map((id) => ({
+                    id,
+                    branch: 'research',
+                    max: 1,
+                    requires: RULES[id],
+                    cost: 1,
+                })),
+                canBuy: () => ({ ok: true, cost: { parts: 12 } }),
+                explorer: {
+                    layout: {
+                        width: 512,
+                        height: 334,
+                        nodeSize: 64,
+                        positions: POSITIONS,
+                        minSpacing: 14,
+                        regions: [{ label: 'Core research', x: 8, y: 8, width: 496, height: 314, tone: 'core' }],
+                    },
+                    renderIcon(node) {
+                        const ICON = document.createElement('span');
+                        ICON.dataset.iconFixture = node.id;
+                        ICON.textContent = '◇';
+                        return ICON;
+                    },
+                    onCue(kind, node) {
+                        window.__explorerCues.push([kind, node.id]);
+                    },
+                },
+                text: {
+                    branch: (branch) => branch,
+                    name: (node) => node.id,
+                    state: (state) => state,
+                    buy: (state) => (state === 'available' ? 'Research' : state),
+                    reason: (state) => state,
+                    prerequisite: (node) => node.id,
+                    level: (_node, level) => String(level),
+                    map: () => 'Research map',
+                    ready: (count) => 'Ready ' + count,
+                    readyEmpty: () => 'No ready research',
+                    closeDetail: () => 'Close description',
+                    fit: () => 'Fit tree',
+                    miniMap: () => 'Fit tree from minimap',
+                    cost: (_node, check) => check.cost.parts + ' parts',
+                },
+            });
+        });
+        const STRIP = page.locator('.tt-ready');
+        const READY = STRIP.locator('.tt-ready-item[data-id="core"]');
+        const CORE = page.locator('.tt-node[data-id="core"]');
+        const VIEWPORT = page.locator('.tt-view');
+        const POPOVER = page.locator('.tt-detail');
+        const MINIMAP = page.locator('.tt-minimap');
+        await READY.waitFor();
+        assert.equal(await STRIP.locator('.tt-ready-item').count(), 2);
+        assert.match(await READY.innerText(), /12 parts/);
+        assert.equal(await POPOVER.isVisible(), false);
+        const FIT_SCALE = await page.evaluate(() => window.__view().scale);
+        const VIEW_BOX = await VIEWPORT.boundingBox();
+        await READY.click();
+        await POPOVER.waitFor();
+        assert.equal(await CORE.getAttribute('aria-pressed'), 'true');
+        assert.ok((await page.evaluate(() => window.__view().scale)) >= FIT_SCALE);
+        assert.equal(await POPOVER.locator('[data-icon-fixture="core"]').count(), 1);
+        assert.equal(await CORE.locator('[data-icon-fixture="core"]').count(), 1);
+        assert.equal(await READY.locator('[data-icon-fixture="core"]').count(), 1);
+        assert.deepEqual(await page.evaluate(() => window.__buys), []);
+        const BOUNDS = await POPOVER.boundingBox();
+        assert.ok(BOUNDS.x >= VIEW_BOX.x && BOUNDS.y >= VIEW_BOX.y);
+        assert.ok(BOUNDS.x + BOUNDS.width <= VIEW_BOX.x + VIEW_BOX.width + 1);
+        assert.ok(BOUNDS.y + BOUNDS.height <= VIEW_BOX.y + VIEW_BOX.height + 1);
+        const PORTS = await VIEWPORT.locator('svg .tt-edge[data-from="core"]').evaluateAll((paths) =>
+            paths.map((path) => {
+                const POINT = path.getPointAtLength(0);
+                return [POINT.x, POINT.y];
+            }),
+        );
+        assert.equal(PORTS.length, 3);
+        assert.equal(new Set(PORTS.map((port) => port.join(','))).size, 3, 'three separate departure ports');
+        await POPOVER.getByRole('button', { name: 'Research', exact: true }).click();
+        assert.deepEqual(await page.evaluate(() => window.__buys), ['core']);
+        assert.equal(await READY.count(), 0);
+        assert.equal(await CORE.getAttribute('aria-pressed'), 'true');
+        assert.ok(await STRIP.locator('.tt-ready-item[data-id="battery"]').isVisible());
+        await page.evaluate(() => {
+            window.__tree().notifyPurchase('core', 1);
+            window.__tree().notifyPurchase('core', 1);
+        });
+        assert.deepEqual(await page.evaluate(() => window.__explorerCues.filter(([kind]) => kind === 'purchase')), [
+            ['purchase', 'core'],
+        ]);
+        if (MOBILE) {
+            assert.equal(await page.locator('.tt-fit').isVisible(), false);
+            await MINIMAP.click();
+        } else {
+            await page.locator('.tt-fit').click();
+        }
+        assert.equal(await POPOVER.isVisible(), false);
+        assert.equal(await CORE.getAttribute('aria-pressed'), 'true');
+        assert.equal(await page.evaluate(() => window.__view().scale), FIT_SCALE);
+        await CORE.focus();
+        await CORE.press('Enter');
+        assert.equal(await POPOVER.isVisible(), true);
+        await POPOVER.getByRole('button', { name: 'Close description' }).press('Escape');
+        assert.equal(await POPOVER.isVisible(), false);
+        assert.equal(await page.evaluate(() => document.activeElement.dataset.id), 'core');
+        assert.deepEqual(run.errors, []);
+        await run.context.close();
+    }
+
     // 배포할 실제 예제: 상단 도구줄 없음, 하단 설정으로 큰 트리·루트 위치를 바꾸고 닫아도 루트가 맞는다.
     for (const SIZE of [
         { width: 390, height: 568 },

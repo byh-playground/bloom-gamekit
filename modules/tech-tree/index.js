@@ -3,6 +3,9 @@
 // 분류(branch)마다 선행 깊이로 층을 나누고, 루트의 시작 위치를 맞춥니다. 크기와 무관하게 제스처로 줌/팬하며,
 // 분류·상세·구매 영역은 지도 아래에 분리합니다(브라우저 스크롤이 생기지 않습니다).
 
+import { createExplorerUI, explorerIcon, EXPLORER_STYLE, positionExplorerDetail } from './explorer-ui.js';
+import { edgePaths, planSpacedEdges } from './spaced-edges.js';
+
 const NODE = 72;
 const GAP_MAIN = 44;
 const GAP_CROSS = 20;
@@ -60,6 +63,36 @@ const STYLE = `
 
 function fail(message) {
     throw new Error(`tech-tree: ${message}`);
+}
+
+function readExplorerLayout(explorer, nodes) {
+    const CONFIG = explorer?.layout;
+    if (!CONFIG || typeof explorer.renderIcon !== 'function') {
+        fail('explorer requires layout and renderIcon');
+    }
+    const { width: WIDTH, height: HEIGHT, nodeSize: SIZE } = CONFIG;
+    if (![WIDTH, HEIGHT, SIZE].every((value) => Number.isFinite(value) && value > 0) || !CONFIG.positions) {
+        fail('explorer layout requires width, height, nodeSize and positions');
+    }
+    const POSITIONS = new Map();
+    for (const NODE_DEF of nodes) {
+        const POSITION = CONFIG.positions[NODE_DEF.id];
+        if (
+            !POSITION ||
+            !Number.isFinite(POSITION.x) ||
+            !Number.isFinite(POSITION.y) ||
+            POSITION.x < 0 ||
+            POSITION.y < 0 ||
+            POSITION.x + SIZE > WIDTH ||
+            POSITION.y + SIZE > HEIGHT
+        ) {
+            fail('explorer layout has invalid position for ' + NODE_DEF.id);
+        }
+        POSITIONS.set(NODE_DEF.id, { x: POSITION.x, y: POSITION.y });
+    }
+    const EDGES = nodes.flatMap((node) => node.requires.map((from) => ({ from, to: node.id })));
+    const PLAN = planSpacedEdges({ ...CONFIG, positions: POSITIONS, edges: EDGES });
+    return { ...CONFIG, positions: POSITIONS, plan: PLAN };
 }
 
 function readOptions(options) {
@@ -209,13 +242,16 @@ function layoutBranch(nodes, orientation) {
 export function createTechTree(options) {
     const BY_ID = readOptions(options);
     const { root: ROOT, screen: SCREEN, navigation: NAVIGATION, nodes: NODES, text: TEXT } = options;
-    const FIT_INITIAL = options.initialView === 'fit';
+    const EXPLORER = options.explorer;
+    const FIXED_LAYOUT = EXPLORER === undefined ? null : readExplorerLayout(EXPLORER, NODES);
+    const NODE_SIZE = FIXED_LAYOUT?.nodeSize ?? NODE;
+    const FIT_INITIAL = options.initialView === 'fit' || !!EXPLORER;
     const DOC = ROOT.ownerDocument;
     const WIN = DOC.defaultView;
     if (!DOC.getElementById(STYLE_ID)) {
         const STYLE_EL = DOC.createElement('style');
         STYLE_EL.id = STYLE_ID;
-        STYLE_EL.textContent = STYLE;
+        STYLE_EL.textContent = STYLE + EXPLORER_STYLE;
         DOC.head.append(STYLE_EL);
     }
     const BRANCHES = [...new Set(NODES.map((node) => node.branch))];
@@ -227,8 +263,13 @@ export function createTechTree(options) {
     };
     ROOT.replaceChildren();
     ROOT.classList.add('bloom-tech');
+    if (EXPLORER) {
+        ROOT.dataset.explorer = '';
+        ROOT.style.setProperty('--tt-node-size', NODE_SIZE + 'px');
+    }
     const MAIN = EL('div', 'tt-main', ROOT);
-    const VIEW = EL('div', 'tt-view', MAIN);
+    const MAP = EXPLORER ? EL('div', 'tt-explorer-map', MAIN) : MAIN;
+    const VIEW = EL('div', 'tt-view', MAP);
     VIEW.setAttribute('role', 'group');
     VIEW.tabIndex = 0;
     VIEW.dataset.pan = 'on';
@@ -240,17 +281,39 @@ export function createTechTree(options) {
     WORLD.append(EDGES);
     const TABS = EL('div', 'tt-tabs', MAIN);
     TABS.setAttribute('role', 'tablist');
-    const DETAIL = EL('section', 'tt-detail', MAIN);
+    const DETAIL = EL('section', 'tt-detail', MAP);
+    const DETAIL_POINTER = EXPLORER ? EL('span', 'tt-detail-pointer', MAP) : null;
     const HEAD = EL('div', 'tt-head', DETAIL);
-    const TITLE = EL('span', 'tt-title', HEAD);
-    const LEVEL = EL('span', 'tt-level', HEAD);
+    const DETAIL_ICON = EXPLORER ? EL('div', 'tt-detail-icon', HEAD) : null;
+    const HEADING = EXPLORER ? EL('div', 'tt-detail-heading', HEAD) : HEAD;
+    const TITLE = EL('span', 'tt-title', HEADING);
+    const LEVEL = EL('span', 'tt-level', HEADING);
+    const CLOSE = EXPLORER ? EL('button', 'tt-close-detail', HEAD) : null;
     const BODY = EL('div', 'tt-body', DETAIL);
     const REQS = EL('div', 'tt-reqs', DETAIL);
     const REASON = EL('div', 'tt-reason', DETAIL);
     const BUY = EL('button', 'tt-buy', DETAIL);
     BUY.type = 'button';
+    const EXPLORER_UI = EXPLORER
+        ? createExplorerUI({
+              map: MAP,
+              text: TEXT,
+              explorer: EXPLORER,
+              onLocate: (id, button, keyboard) => locate(id, { opener: button, keyboard }),
+              onFit: fit,
+          })
+        : null;
+    if (CLOSE) {
+        CLOSE.type = 'button';
+        CLOSE.textContent = '×';
+        CLOSE.setAttribute('aria-label', TEXT.closeDetail?.() ?? 'Close details');
+        CLOSE.onclick = () => closePopup(true);
+        DETAIL.hidden = true;
+        DETAIL_POINTER.hidden = true;
+        DETAIL_POINTER.setAttribute('aria-hidden', 'true');
+    }
 
-    TABS.hidden = BRANCHES.length === 1; // 분류가 하나뿐이면 탭을 두지 않습니다.
+    TABS.hidden = !!EXPLORER || BRANCHES.length === 1; // 전체 탐색 화면은 분류를 한 지도로 보여 줍니다.
     const TAB_BUTTONS = new Map();
     for (const BRANCH of BRANCHES) {
         const BUTTON = EL('button', 'tt-tab', TABS);
@@ -269,8 +332,17 @@ export function createTechTree(options) {
         BUTTON.type = 'button';
         BUTTON.dataset.id = NODE_DEF.id;
         options.renderNode(NODE_DEF, BUTTON);
+        if (EXPLORER) {
+            BUTTON.prepend(explorerIcon(DOC, EXPLORER, NODE_DEF));
+        }
         EL('small', 'tt-badge', BUTTON);
-        BUTTON.onclick = () => select(NODE_DEF.id, { reveal: true });
+        BUTTON.onclick = (event) => {
+            if (EXPLORER) {
+                locate(NODE_DEF.id, { opener: BUTTON, keyboard: event.detail === 0 });
+            } else {
+                select(NODE_DEF.id, { reveal: true });
+            }
+        };
         NODE_BUTTONS.set(NODE_DEF.id, BUTTON);
     }
 
@@ -288,6 +360,16 @@ export function createTechTree(options) {
     let viewMode = FIT_INITIAL ? 'fit' : 'root';
     let disposed = false;
     let builtDetail = null;
+    let detailOpener = null;
+    let detailFrame = 0;
+    let focusDetail = false;
+    let cueTimer = 0;
+    let activeCue = [];
+    let edgeDrawScale = NaN;
+    let edgeDrawSelection = null;
+    const EDGE_ELEMENTS = [];
+    const CONFIRMED_LEVELS = new Map();
+    const MOTION = WIN.matchMedia('(prefers-reduced-motion: reduce)');
 
     const LEVEL_OF = (id) => options.level(id);
     const STATE_OF = (node) => {
@@ -301,6 +383,140 @@ export function createTechTree(options) {
         const CHECK = options.canBuy(node);
         return { state: CHECK?.ok === true ? 'available' : 'waiting', check: CHECK };
     };
+
+    function updateExplorerEdges() {
+        if (!FIXED_LAYOUT || (edgeDrawScale === scale && edgeDrawSelection === selected)) {
+            return;
+        }
+        edgeDrawScale = scale;
+        edgeDrawSelection = selected;
+        const PATHS = edgePaths(FIXED_LAYOUT.plan, { scale, selected });
+        FIXED_LAYOUT.plan.routes.forEach((route, index) => {
+            const { path: PATH, arrow: ARROW, pulse: PULSE } = EDGE_ELEMENTS[index];
+            const ACTIVE = route.from === selected || route.to === selected;
+            PATH.dataset.active = String(ACTIVE);
+            PATH.setAttribute('d', PATHS[index]);
+            PULSE.setAttribute('d', PATHS[index]);
+            const [AX, AY] = route.points.at(-2);
+            const [BX, BY] = route.points.at(-1);
+            const DX = Math.sign(BX - AX);
+            const DY = Math.sign(BY - AY);
+            const X = BX - DX / scale;
+            const Y = BY - DY / scale;
+            const LENGTH = (ACTIVE ? 5 : 4) / scale;
+            const SIDE = LENGTH * 0.5;
+            ARROW.dataset.active = String(ACTIVE);
+            ARROW.setAttribute(
+                'd',
+                'M' +
+                    X +
+                    ' ' +
+                    Y +
+                    'L' +
+                    (X - DX * LENGTH - DY * SIDE) +
+                    ' ' +
+                    (Y - DY * LENGTH + DX * SIDE) +
+                    'L' +
+                    (X - DX * LENGTH + DY * SIDE) +
+                    ' ' +
+                    (Y - DY * LENGTH - DX * SIDE) +
+                    'Z',
+            );
+        });
+    }
+
+    function placePopup() {
+        if (!EXPLORER_UI || DETAIL.hidden || !VIEW.clientWidth || !VIEW.clientHeight) {
+            return;
+        }
+        const SELECTED = NODE_BUTTONS.get(selected);
+        const VIEW_BOX = VIEW.getBoundingClientRect();
+        const RECT = SELECTED.getBoundingClientRect();
+        const ANCHOR = { x: RECT.left - VIEW_BOX.left, y: RECT.top - VIEW_BOX.top, w: RECT.width, h: RECT.height };
+        const POSITION = layout.positions.get(selected);
+        const CURRENT_SCALE = RECT.width / NODE_SIZE;
+        const OTHER_NODES = [...layout.positions]
+            .filter(([id]) => id !== selected)
+            .map(([id, node]) => ({
+                x: ANCHOR.x + (node.x - POSITION.x) * CURRENT_SCALE,
+                y: ANCHOR.y + (node.y - POSITION.y) * CURRENT_SCALE,
+                w: ANCHOR.w,
+                h: ANCHOR.h,
+                weight: BY_ID.get(selected).requires.includes(id) || BY_ID.get(id).requires.includes(selected) ? 2 : 1,
+            }));
+        positionExplorerDetail(DETAIL, DETAIL_POINTER, MAP, ANCHOR, OTHER_NODES, EXPLORER_UI.obstacles());
+        if (focusDetail && DETAIL.style.visibility !== 'hidden') {
+            focusDetail = false;
+            CLOSE.focus({ preventScroll: true });
+        }
+    }
+
+    function trackPopup() {
+        WIN.cancelAnimationFrame(detailFrame);
+        placePopup();
+        if (!DETAIL.hidden && Object.hasOwn(WORLD.dataset, 'moving')) {
+            detailFrame = WIN.requestAnimationFrame(trackPopup);
+        }
+    }
+
+    function closePopup(restoreFocus = false) {
+        if (!EXPLORER || DETAIL.hidden) {
+            return;
+        }
+        const OUTSIDE_FOCUS = detailOpener?.isConnected ? detailOpener : NODE_BUTTONS.get(selected);
+        detailOpener = null;
+        focusDetail = false;
+        WIN.cancelAnimationFrame(detailFrame);
+        DETAIL.hidden = true;
+        DETAIL_POINTER.hidden = true;
+        delete DETAIL.dataset.side;
+        if (restoreFocus) {
+            OUTSIDE_FOCUS.focus({ preventScroll: true });
+        }
+    }
+
+    function clearCue() {
+        WIN.clearTimeout(cueTimer);
+        for (const ELEMENT of activeCue) {
+            delete ELEMENT.dataset.cue;
+        }
+        activeCue = [];
+    }
+
+    function playCue(kind, id) {
+        clearCue();
+        EXPLORER.onCue?.(kind, BY_ID.get(id));
+        if (MOTION.matches) {
+            return;
+        }
+        activeCue = [NODE_BUTTONS.get(id)];
+        for (const { path: PATH, pulse: PULSE } of EDGE_ELEMENTS) {
+            if (PATH.dataset.from === id || (kind === 'focus' && PATH.dataset.to === id)) {
+                activeCue.push(PULSE);
+            }
+        }
+        // Restart an effect even when the same node is pressed twice in quick succession.
+        WORLD.getBoundingClientRect();
+        for (const ELEMENT of activeCue) {
+            ELEMENT.dataset.cue = kind;
+        }
+        cueTimer = WIN.setTimeout(clearCue, kind === 'purchase' ? 520 : 300);
+    }
+
+    function notifyPurchase(id, level = LEVEL_OF(id)) {
+        if (!EXPLORER || disposed) {
+            return;
+        }
+        if (!BY_ID.has(id)) {
+            fail('unknown node ' + id);
+        }
+        if (!Number.isSafeInteger(level) || level <= (CONFIRMED_LEVELS.get(id) ?? 0)) {
+            return;
+        }
+        CONFIRMED_LEVELS.set(id, level);
+        refresh();
+        playCue('purchase', id);
+    }
 
     function clampView() {
         const VW = VIEW.clientWidth;
@@ -316,7 +532,7 @@ export function createTechTree(options) {
         if (viewMode !== 'fit') {
             clampView();
         }
-        if (animate && !WIN.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (animate && !MOTION.matches) {
             WORLD.dataset.moving = '';
             WIN.clearTimeout(movingTimer);
             movingTimer = WIN.setTimeout(() => delete WORLD.dataset.moving, 260);
@@ -324,6 +540,20 @@ export function createTechTree(options) {
             delete WORLD.dataset.moving;
         }
         WORLD.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+        if (EXPLORER_UI) {
+            VIEW.dataset.view = viewMode;
+            WORLD.style.setProperty('--tt-region-label', Math.max(14, 11 / scale) + 'px');
+            EXPLORER_UI.applyView({
+                overview: viewMode === 'fit',
+                scale,
+                tx,
+                ty,
+                width: VIEW.clientWidth,
+                height: VIEW.clientHeight,
+            });
+            updateExplorerEdges();
+            trackPopup();
+        }
     }
     function zoomAt(factor, cx, cy, animate = false) {
         viewMode = 'manual';
@@ -334,11 +564,19 @@ export function createTechTree(options) {
         applyView(animate);
     }
     function fitScale(width, height) {
+        if (EXPLORER) {
+            return Math.min(1, Math.max(1, width - 16) / layout.width, Math.max(1, height - 16) / layout.height);
+        }
         return Math.min(1, width / layout.width, height / layout.height);
     }
     function fit() {
         if (disposed) {
             return;
+        }
+        const FOCUS_VIEW = EXPLORER_UI?.obstacles().includes(DOC.activeElement);
+        closePopup(DETAIL.contains(DOC.activeElement));
+        if (FOCUS_VIEW) {
+            VIEW.focus({ preventScroll: true });
         }
         viewMode = 'fit';
         const VW = VIEW.clientWidth;
@@ -351,6 +589,9 @@ export function createTechTree(options) {
         scale = minScale;
         tx = (VW - layout.width * scale) / 2;
         ty = (VH - layout.height * scale) / 2;
+        if (EXPLORER && VW <= 600) {
+            ty = Math.min(ty, 32);
+        }
         applyView();
     }
     function resetView(animate = false, revealSelection = false) {
@@ -380,7 +621,7 @@ export function createTechTree(options) {
         }
     }
     // 선택한 노드가 보이게 합니다. 손가락 영역보다 작게 줄어 있으면 눌러 볼 만한 크기까지 키워 가운데에 놓습니다.
-    function reveal(id, animate = true) {
+    function reveal(id, animate = true, force = false) {
         const POSITION = layout.positions.get(id);
         if (!POSITION) {
             return;
@@ -391,21 +632,48 @@ export function createTechTree(options) {
         if (KEEP_OVERVIEW && (VW === 0 || VH === 0)) {
             return;
         }
-        const SMALL = scale * NODE < TOUCH_MIN;
+        const SMALL = scale * NODE_SIZE < TOUCH_MIN;
         const LEFT = tx + POSITION.x * scale;
         const TOP = ty + POSITION.y * scale;
-        const SIZE = NODE * scale;
-        if ((KEEP_OVERVIEW || !SMALL) && LEFT >= 0 && TOP >= 0 && LEFT + SIZE <= VW && TOP + SIZE <= VH) {
+        const SIZE = NODE_SIZE * scale;
+        if (!force && (KEEP_OVERVIEW || !SMALL) && LEFT >= 0 && TOP >= 0 && LEFT + SIZE <= VW && TOP + SIZE <= VH) {
             return;
         }
         if (KEEP_OVERVIEW) {
             viewMode = 'manual';
         }
         if (SMALL) {
-            scale = Math.min(MAX_SCALE, TOUCH_MIN / NODE);
+            scale = Math.min(MAX_SCALE, TOUCH_MIN / NODE_SIZE);
         }
-        tx = VW / 2 - (POSITION.x + NODE / 2) * scale;
-        ty = VH / 2 - (POSITION.y + NODE / 2) * scale;
+        const CENTER = (extent, world, offset) => {
+            const ORIGIN = extent / 2 - (offset + NODE_SIZE / 2) * scale;
+            if (!EXPLORER || !force) {
+                return ORIGIN;
+            }
+            const SHOWN = world * scale;
+            return extent >= SHOWN ? (extent - SHOWN) / 2 : Math.min(8, Math.max(extent - SHOWN - 8, ORIGIN));
+        };
+        tx = CENTER(VW, layout.width, POSITION.x);
+        ty = CENTER(VH, layout.height, POSITION.y);
+        if (EXPLORER_UI && force) {
+            EXPLORER_UI.applyView({ overview: false, scale, tx, ty, width: VW, height: VH });
+            const LEFT = tx + POSITION.x * scale;
+            const TOP = ty + POSITION.y * scale;
+            const EXTENT = NODE_SIZE * scale;
+            for (const CONTROL of EXPLORER_UI.obstacles()) {
+                const X = CONTROL.offsetLeft;
+                const Y = CONTROL.offsetTop;
+                if (
+                    LEFT < X + CONTROL.offsetWidth &&
+                    LEFT + EXTENT > X &&
+                    TOP < Y + CONTROL.offsetHeight &&
+                    TOP + EXTENT > Y
+                ) {
+                    ty += Y + CONTROL.offsetHeight + 6 - TOP;
+                    break;
+                }
+            }
+        }
         applyView(animate);
     }
 
@@ -443,20 +711,62 @@ export function createTechTree(options) {
 
     function buildBranch(next, keepFit = false) {
         branch = next;
-        const NODE_LIST = NODES.filter((node) => node.branch === branch);
-        layout = layoutBranch(NODE_LIST, orientation);
+        const NODE_LIST = EXPLORER ? NODES : NODES.filter((node) => node.branch === branch);
+        layout = FIXED_LAYOUT ?? layoutBranch(NODE_LIST, orientation);
         WORLD.style.width = `${layout.width}px`;
         WORLD.style.height = `${layout.height}px`;
         EDGES.setAttribute('width', layout.width);
         EDGES.setAttribute('height', layout.height);
         EDGES.replaceChildren();
-        WORLD.querySelectorAll('.tt-node').forEach((element) => element.remove());
+        EDGE_ELEMENTS.length = 0;
+        WORLD.querySelectorAll('.tt-node, .tt-region').forEach((element) => element.remove());
+        if (EXPLORER_UI) {
+            for (const REGION of layout.regions ?? []) {
+                const AREA = EL('div', 'tt-region');
+                AREA.dataset.tone = REGION.tone ?? '';
+                for (const [KEY, VALUE] of Object.entries({
+                    left: REGION.x,
+                    top: REGION.y,
+                    width: REGION.width,
+                    height: REGION.height,
+                })) {
+                    AREA.style[KEY] = VALUE + 'px';
+                }
+                if (REGION.label) {
+                    EL('span', 'tt-region-label', AREA).textContent = REGION.label;
+                }
+                WORLD.insertBefore(AREA, EDGES);
+            }
+            const ARROWS = DOC.createElementNS(SVG_NS, 'g');
+            const PULSES = DOC.createElementNS(SVG_NS, 'g');
+            for (const ROUTE of layout.plan.routes) {
+                const PATH = DOC.createElementNS(SVG_NS, 'path');
+                const ARROW = DOC.createElementNS(SVG_NS, 'path');
+                const PULSE = DOC.createElementNS(SVG_NS, 'path');
+                PATH.classList.add('tt-edge');
+                PATH.dataset.from = ROUTE.from;
+                PATH.dataset.to = ROUTE.to;
+                ARROW.classList.add('tt-edge-arrow');
+                PULSE.classList.add('tt-edge-pulse');
+                PULSE.setAttribute('pathLength', '100');
+                EDGES.append(PATH);
+                ARROWS.append(ARROW);
+                PULSES.append(PULSE);
+                EDGE_ELEMENTS.push({ path: PATH, arrow: ARROW, pulse: PULSE });
+            }
+            EDGES.append(ARROWS, PULSES);
+            EXPLORER_UI.configure(layout, NODE_SIZE);
+            edgeDrawScale = NaN;
+        }
         for (const NODE_DEF of NODE_LIST) {
             const BUTTON = NODE_BUTTONS.get(NODE_DEF.id);
             const POSITION = layout.positions.get(NODE_DEF.id);
             BUTTON.style.left = `${POSITION.x}px`;
             BUTTON.style.top = `${POSITION.y}px`;
             WORLD.append(BUTTON);
+            if (EXPLORER) {
+                continue;
+            }
             for (const PARENT of NODE_DEF.requires) {
                 const FROM = layout.positions.get(PARENT);
                 if (!FROM) {
@@ -488,6 +798,10 @@ export function createTechTree(options) {
         if (builtDetail !== NODE_DEF.id) {
             builtDetail = NODE_DEF.id;
             TITLE.textContent = TEXT.name(NODE_DEF);
+            if (EXPLORER) {
+                DETAIL.setAttribute('aria-label', TITLE.textContent);
+                DETAIL_ICON.replaceChildren(explorerIcon(DOC, EXPLORER, NODE_DEF));
+            }
             BODY.replaceChildren();
             options.renderDetail(NODE_DEF, BODY);
             // 조건 칩은 선택이 바뀔 때만 다시 만들어, 자주 갱신해도 눌리는 중인 칩이 바뀌지 않게 합니다.
@@ -496,7 +810,13 @@ export function createTechTree(options) {
                 const CHIP = EL('button', 'tt-req', REQS);
                 CHIP.type = 'button';
                 CHIP.dataset.id = ID;
-                CHIP.onclick = () => select(ID, { reveal: true });
+                CHIP.onclick = (event) => {
+                    if (EXPLORER) {
+                        locate(ID, { opener: NODE_BUTTONS.get(NODE_DEF.id), keyboard: event.detail === 0 });
+                    } else {
+                        select(ID, { reveal: true });
+                    }
+                };
             }
         }
         for (const CHIP of REQS.children) {
@@ -505,9 +825,17 @@ export function createTechTree(options) {
             CHIP.dataset.met = String(MET);
             CHIP.textContent = TEXT.prerequisite(REQUIRED, MET);
         }
-        LEVEL.textContent = TEXT.level(NODE_DEF, LEVEL_NOW);
+        LEVEL.textContent = EXPLORER ? TEXT.state(STATE, NODE_DEF, LEVEL_NOW) : TEXT.level(NODE_DEF, LEVEL_NOW);
         REASON.textContent = TEXT.reason(STATE, NODE_DEF, CHECK);
         BUY.textContent = TEXT.buy(STATE, NODE_DEF, CHECK);
+        if (EXPLORER) {
+            DETAIL.dataset.state = STATE;
+            const NOW_LOCKED = STATE !== 'available';
+            if (NOW_LOCKED && DOC.activeElement === BUY) {
+                CLOSE.focus({ preventScroll: true });
+            }
+            BUY.hidden = NOW_LOCKED;
+        }
         BUY.disabled = STATE !== 'available';
     }
 
@@ -515,20 +843,39 @@ export function createTechTree(options) {
         if (disposed) {
             return;
         }
+        const STATES_NOW = [];
         for (const NODE_DEF of NODES) {
             const BUTTON = NODE_BUTTONS.get(NODE_DEF.id);
-            const { state: STATE } = STATE_OF(NODE_DEF);
+            const { state: STATE, check: CHECK } = STATE_OF(NODE_DEF);
+            if (EXPLORER) {
+                STATES_NOW.push([NODE_DEF, STATE, CHECK]);
+            }
             const LEVEL_NOW = LEVEL_OF(NODE_DEF.id);
             const LABEL = TEXT.state(STATE, NODE_DEF, LEVEL_NOW);
             BUTTON.dataset.state = STATE;
             BUTTON.setAttribute('aria-pressed', String(NODE_DEF.id === selected));
             BUTTON.setAttribute('aria-label', `${TEXT.name(NODE_DEF)}, ${LABEL}`);
-            BUTTON.querySelector('.tt-badge').textContent = LABEL;
+            BUTTON.querySelector('.tt-badge').textContent = EXPLORER
+                ? { owned: '✓', available: '•', locked: '–', waiting: '' }[STATE]
+                : LABEL;
         }
-        for (const PATH of EDGES.children) {
-            PATH.dataset.met = String(LEVEL_OF(PATH.dataset.from) > 0);
+        if (EXPLORER_UI) {
+            EXPLORER_UI.refresh(STATES_NOW, selected);
+            updateExplorerEdges();
+        } else {
+            for (const PATH of EDGES.children) {
+                PATH.dataset.met = String(LEVEL_OF(PATH.dataset.from) > 0);
+            }
         }
         renderDetail();
+        trackPopup();
+    }
+
+    function writeSelection(id) {
+        const ROUTE = NAVIGATION.snapshot();
+        if (ROUTE.screen !== SCREEN || ROUTE.item !== id) {
+            NAVIGATION.replace({ ...ROUTE, screen: SCREEN, item: id });
+        }
     }
 
     function select(id, { write = true, reveal: shouldReveal = false } = {}) {
@@ -540,22 +887,43 @@ export function createTechTree(options) {
         if (!FIT_INITIAL && viewMode !== 'fit') {
             viewMode = 'manual';
         }
-        if (NODE_DEF.branch !== branch) {
+        if (!EXPLORER && NODE_DEF.branch !== branch) {
             buildBranch(NODE_DEF.branch);
         } else {
             refresh();
-            if (viewMode === 'fit') {
+            if (!EXPLORER && viewMode === 'fit') {
                 fit();
             }
         }
-        if (viewMode !== 'fit' && (shouldReveal || NODE_DEF.branch === branch)) {
+        if (!EXPLORER && viewMode !== 'fit' && (shouldReveal || NODE_DEF.branch === branch)) {
             reveal(id, true);
         }
         if (write) {
-            const ROUTE = NAVIGATION.snapshot();
-            if (ROUTE.screen !== SCREEN || ROUTE.item !== id) {
-                NAVIGATION.replace({ ...ROUTE, screen: SCREEN, item: id });
-            }
+            writeSelection(id);
+        }
+    }
+
+    function locate(id, { write = true, opener = null, keyboard = false, cue = true } = {}) {
+        if (disposed) {
+            return;
+        }
+        if (!EXPLORER) {
+            select(id, { write, reveal: true });
+            return;
+        }
+        select(id, { write: false });
+        detailOpener = opener ?? NODE_BUTTONS.get(id);
+        focusDetail = keyboard;
+        DETAIL.style.visibility = 'hidden';
+        DETAIL.hidden = false;
+        DETAIL_POINTER.hidden = true;
+        VIEW.dataset.view = 'manual';
+        reveal(id, true, true);
+        if (write) {
+            writeSelection(id);
+        }
+        if (cue) {
+            playCue('focus', id);
         }
     }
 
@@ -585,6 +953,7 @@ export function createTechTree(options) {
             const MIDDLE = MID();
             pinch = { gap: MIDDLE.gap, scale, x: MIDDLE.x, y: MIDDLE.y };
             dragging = true;
+            closePopup();
         }
     });
     VIEW.addEventListener('pointermove', (event) => {
@@ -609,6 +978,7 @@ export function createTechTree(options) {
         const NOW = POINTERS.get(event.pointerId);
         if (!dragging && Math.hypot(NOW.x - origin.x, NOW.y - origin.y) > DRAG_START) {
             dragging = true;
+            closePopup();
             VIEW.setPointerCapture(event.pointerId);
         }
         if (dragging) {
@@ -649,10 +1019,18 @@ export function createTechTree(options) {
         },
         true,
     );
+    if (EXPLORER) {
+        VIEW.addEventListener('click', (event) => {
+            if (!event.target.closest('.tt-node')) {
+                closePopup();
+            }
+        });
+    }
     VIEW.addEventListener(
         'wheel',
         (event) => {
             event.preventDefault();
+            closePopup();
             const POINT = LOCAL(event);
             zoomAt(Math.exp(-event.deltaY * 0.0015), POINT.x, POINT.y);
         },
@@ -689,6 +1067,16 @@ export function createTechTree(options) {
             reveal(BUTTON.dataset.id, true);
         }
     });
+    const CLOSE_ON_ESCAPE = (event) => {
+        if (event.key === 'Escape' && !DETAIL.hidden) {
+            event.preventDefault();
+            event.stopPropagation();
+            closePopup(true);
+        }
+    };
+    if (EXPLORER) {
+        ROOT.addEventListener('keydown', CLOSE_ON_ESCAPE);
+    }
 
     // 크기가 실제로 바뀔 때만 다시 맞춥니다(ResizeObserver의 첫 알림이 끌어 둔 보기를 되돌리지 않게).
     // 방향이 같고 계속 넘치는 크기 변화(모바일 주소창 등)는 이동·배율을 지키고 범위만 다시 잡습니다.
@@ -706,11 +1094,16 @@ export function createTechTree(options) {
         }
         sizeKey = KEY;
         const WANT = VW > VH * 1.2 ? 'right' : 'down';
-        if (WANT !== orientation) {
+        if (!FIXED_LAYOUT && WANT !== orientation) {
             orientation = WANT;
             buildBranch(branch, viewMode === 'fit');
         } else if (viewMode === 'fit') {
-            fit();
+            if (FIXED_LAYOUT && !DETAIL.hidden) {
+                minScale = fitScale(VW, VH);
+                reveal(selected, false, true);
+            } else {
+                fit();
+            }
         } else if (viewMode === 'root') {
             resetView(false, true);
         } else {
@@ -724,7 +1117,18 @@ export function createTechTree(options) {
     OBSERVER.observe(VIEW);
 
     const UNSUBSCRIBE = NAVIGATION.subscribe((route) => {
-        if (route.screen === SCREEN && BY_ID.has(route.item) && route.item !== selected) {
+        if (route.screen !== SCREEN) {
+            return;
+        }
+        if (EXPLORER) {
+            if (BY_ID.has(route.item)) {
+                if (route.item !== selected || DETAIL.hidden) {
+                    locate(route.item, { write: false, cue: false });
+                }
+            } else {
+                fit();
+            }
+        } else if (BY_ID.has(route.item) && route.item !== selected) {
             select(route.item, { write: false, reveal: true });
         }
     });
@@ -743,7 +1147,9 @@ export function createTechTree(options) {
     orientation = VIEW.clientWidth > VIEW.clientHeight * 1.2 ? 'right' : 'down';
     buildBranch(BY_ID.get(selected).branch);
     sizeKey = `${ROOT.clientWidth}x${VIEW.clientWidth}x${VIEW.clientHeight}`;
-    if (START_ID === null && START.screen === SCREEN) {
+    if (EXPLORER && START_ID !== null) {
+        locate(START_ID, { write: false, cue: false });
+    } else if (!EXPLORER && START_ID === null && START.screen === SCREEN) {
         NAVIGATION.replace({ ...START, item: selected });
     }
 
@@ -761,7 +1167,9 @@ export function createTechTree(options) {
             }
             return STATE_OF(BY_ID.get(id)).state;
         },
-        select: (id) => select(id, { reveal: true }),
+        select: (id) => locate(id),
+        locate,
+        notifyPurchase,
         /** 현재 분류의 모든 노드가 화면에 들어오도록 맞춥니다. */
         fit,
         dispose() {
@@ -769,6 +1177,13 @@ export function createTechTree(options) {
             UNSUBSCRIBE();
             OBSERVER.disconnect();
             WIN.clearTimeout(movingTimer);
+            WIN.cancelAnimationFrame(detailFrame);
+            clearCue();
+            if (EXPLORER) {
+                ROOT.removeEventListener('keydown', CLOSE_ON_ESCAPE);
+                ROOT.style.removeProperty('--tt-node-size');
+                delete ROOT.dataset.explorer;
+            }
             ROOT.replaceChildren();
             ROOT.classList.remove('bloom-tech');
             delete ROOT.dataset.layout;
