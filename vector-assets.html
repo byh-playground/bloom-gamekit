@@ -5200,25 +5200,31 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
       for (let i = 0; i < COUNT; i++) {
         const AT = i * 4, LX = localRects[AT], LY = localRects[AT + 1], LW = localRects[AT + 2], LH = localRects[AT + 3], U = uvRects[AT], V = uvRects[AT + 1], UW = uvRects[AT + 2], VH = uvRects[AT + 3];
         this._reserve(6);
+        const VERTICES = this.vertices;
         for (let corner = 0; corner < POSED_CORNERS.length; corner++) {
           const CX = POSED_CORNERS[corner][0], CY = POSED_CORNERS[corner][1];
           const K3 = this.count++ * VECTOR_VERTEX_FLOATS;
-          this.vertices[K3] = LX + CX * LW;
-          this.vertices[K3 + 1] = LY + CY * LH;
-          this.vertices[K3 + 2] = U + CX * UW;
-          this.vertices[K3 + 3] = V + CY * VH;
-          this.vertices.set(TINT, K3 + 4);
-          this.vertices.set(this.paintTemplate, K3 + 8);
-          this.vertices[K3 + 10] = MODE_POSED;
-          this.vertices[K3 + 12] = M[0];
-          this.vertices[K3 + 13] = M[1];
-          this.vertices[K3 + 14] = M[2];
-          this.vertices[K3 + 15] = M[3];
-          this.vertices[K3 + 16] = M[4];
-          this.vertices[K3 + 17] = M[5];
-          this.vertices[K3 + 18] = DRAW.row;
-          this.vertices[K3 + 19] = parts[i];
-          this.vertices[K3 + 20] = this.depth;
+          VERTICES[K3] = LX + CX * LW;
+          VERTICES[K3 + 1] = LY + CY * LH;
+          VERTICES[K3 + 2] = U + CX * UW;
+          VERTICES[K3 + 3] = V + CY * VH;
+          VERTICES[K3 + 4] = TINT[0];
+          VERTICES[K3 + 5] = TINT[1];
+          VERTICES[K3 + 6] = TINT[2];
+          VERTICES[K3 + 7] = TINT[3];
+          VERTICES[K3 + 8] = TEMPLATE[0];
+          VERTICES[K3 + 9] = TEMPLATE[1];
+          VERTICES[K3 + 10] = MODE_POSED;
+          VERTICES[K3 + 11] = TEMPLATE[3];
+          VERTICES[K3 + 12] = M[0];
+          VERTICES[K3 + 13] = M[1];
+          VERTICES[K3 + 14] = M[2];
+          VERTICES[K3 + 15] = M[3];
+          VERTICES[K3 + 16] = M[4];
+          VERTICES[K3 + 17] = M[5];
+          VERTICES[K3 + 18] = DRAW.row;
+          VERTICES[K3 + 19] = parts[i];
+          VERTICES[K3 + 20] = this.depth;
         }
       }
     }
