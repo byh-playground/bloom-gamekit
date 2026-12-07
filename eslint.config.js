@@ -22,6 +22,7 @@ const CORE_FILES = [
     'modules/pathfield/*.js',
     'modules/vision/*.js',
     'modules/contact-solver/*.js',
+    'modules/region-sync/*.js',
     'modules/rollback/core.js',
     'modules/rollback/availability.js',
 ];
