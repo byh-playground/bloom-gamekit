@@ -6,3 +6,5 @@ export { nostrCrypto } from './nostr-crypto.js';
 export { createNostrSignaler } from './nostr.js';
 export { createNostrDynamicRoom } from './dynamic-room.js';
 export { createNostrPublicRoom } from './public-room.js';
+export { createStarTransports } from './star-transport.js';
+export { createWebSocketTransport } from './websocket.js';

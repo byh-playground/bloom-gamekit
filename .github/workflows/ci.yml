@@ -39,7 +39,9 @@ jobs:
             - name: Build independent bundles
               run: npm run build
             - name: Verify region input and topology scenario
-              run: node modules/region-sync/tests/region-sync.e2e.mjs
+              run: |
+                  node modules/region-sync/tests/region-sync.e2e.mjs
+                  node modules/transport/tests/relay.e2e.mjs
             - name: Build standalone HTML previews
               run: npm run build:previews
             - name: Reject changed bytes under an existing version

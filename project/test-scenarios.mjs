@@ -43,6 +43,7 @@ const SUITES = {
     network: [
         'modules/game-server/tests/session.e2e.mjs',
         'modules/region-sync/tests/region-sync.e2e.mjs',
+        'modules/transport/tests/relay.e2e.mjs',
         'modules/rollback/scripts/rollback-browser.mjs',
         'modules/transport/scripts/dynamic-room-browser.mjs',
         'modules/transport/scripts/room-browser.mjs',
