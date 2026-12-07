@@ -1,3 +1,7 @@
+## v0.67.9 (2026-12-07)
+
+호환 기능 추가(PATCH). [region-sync](../../modules/region-sync/README.md)는 핀모리 IO의 독립 지역 병합·분리를 위해 호스트 확정 입력 범위, 복제본 실행, 전환 경계·epoch·준비 확인을 제공합니다. 주기적인 게임 상태 전송이나 롤백 저장은 하지 않습니다. 전송 연결, 지역 탐색, 게임별 상태 합성·분할은 소비자 책임입니다. 기존 모듈 API는 유지합니다.
+
 ## v0.67.8 (2026-12-06)
 
 GPU 포즈 스프라이트가 정점마다 반복하던 색상과 페인트 배열 복사를 없앴습니다. 포즈 정점에 남는 필드를 바로 기록하며, 정점 순서와 출력 바이트, 드로 배치와 공개 API는 동일한 호환 PATCH입니다. [알고리즘 레퍼런스 A064·A065](https://github.com/byh-playground/bloom-reference/blob/main/algorithms/index.html)
