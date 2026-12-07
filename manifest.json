@@ -58,12 +58,16 @@
       "sha256": "c8835185776af2b52419f4eea8e773c920a57c5e3c3050386033250c2ba3302b"
     },
     {
+      "file": "region-sync.js",
+      "sha256": "c3cc512612113719c82e427179274248e3712955c3efa9187453c760915ce991"
+    },
+    {
       "file": "replay.js",
       "sha256": "c54ba031902516fc7c67aa6a140caea815c8535010ac9e289241db5e5bee9b7d"
     },
     {
       "file": "rollback.js",
-      "sha256": "58bd8a4c916e387d16029c4166478db3b1784d77c6bff06c2ca3b8f6043b93cf"
+      "sha256": "539d6815a32739ca89e5548957b4960a3ca52c7b59954560b0b97762b5c0a4e9"
     },
     {
       "file": "camera.js",

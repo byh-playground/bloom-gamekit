@@ -1,0 +1,420 @@
+// modules/region-sync/index.js
+var REGION_SYNC_VERSION = 1;
+var EMPTY = Object.freeze([]);
+var DEFAULT_LIMITS = Object.freeze({
+  inputDelayTicks: 2,
+  maxBatchTicks: 64,
+  maxBufferedTicks: 128,
+  maxPendingCommands: 256,
+  maxBufferedCommands: 4096,
+  maxPayloadBytes: 1024,
+  maxPlayers: 256
+});
+function integer(value, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new RangeError(name);
+  }
+  return value;
+}
+function identifier(value) {
+  if (typeof value !== "string" || !value.length || value.length > 128) {
+    throw new TypeError("Invalid region or player id");
+  }
+  return value;
+}
+function limits(options = {}) {
+  const RESULT = { ...DEFAULT_LIMITS, ...options };
+  for (const KEY of Object.keys(RESULT)) {
+    if (!Object.hasOwn(DEFAULT_LIMITS, KEY)) {
+      throw new TypeError("Unknown region limit: " + KEY);
+    }
+    integer(RESULT[KEY], KEY, KEY === "inputDelayTicks" ? 0 : 1, KEY === "maxPlayers" ? 256 : 65536);
+  }
+  if (RESULT.maxBatchTicks > RESULT.maxBufferedTicks || RESULT.maxPendingCommands > RESULT.maxBufferedCommands) {
+    throw new RangeError("Inconsistent region limits");
+  }
+  return Object.freeze(RESULT);
+}
+function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
+  const ID = identifier(group.id);
+  const EPOCH = integer(group.epoch, "epoch");
+  const HOST_ID = identifier(group.hostId);
+  if (!Array.isArray(group.players) || !group.players.length || group.players.length > maxPlayers) {
+    throw new RangeError("Invalid region roster size");
+  }
+  const PLAYERS = group.players.map(identifier).sort();
+  if (new Set(PLAYERS).size !== PLAYERS.length || !PLAYERS.includes(HOST_ID)) {
+    throw new TypeError("Invalid region roster");
+  }
+  return Object.freeze({ id: ID, epoch: EPOCH, hostId: HOST_ID, players: Object.freeze(PLAYERS) });
+}
+function copyPayload(payload, maxBytes) {
+  if (!(payload instanceof Uint8Array) || payload.byteLength > maxBytes) {
+    throw new TypeError("Invalid region command payload");
+  }
+  return Uint8Array.from(payload);
+}
+var RegionInputHost = class {
+  #group;
+  #limits;
+  #nextTick;
+  #stopTick = Infinity;
+  #pending = [];
+  #sequences = /* @__PURE__ */ new Map();
+  #players;
+  constructor({ group, tick = 0, options }) {
+    this.#limits = limits(options);
+    this.#group = normalizeGroup(group, this.#limits.maxPlayers);
+    this.#players = new Set(this.#group.players);
+    this.#nextTick = integer(tick, "tick");
+  }
+  get group() {
+    return this.#group;
+  }
+  get nextTick() {
+    return this.#nextTick;
+  }
+  get pendingCount() {
+    return this.#pending.length;
+  }
+  // Sender identity comes from the transport. Rejection does not consume sequence.
+  submit(senderId, sequence, payload) {
+    if (!this.#players.has(senderId)) {
+      return false;
+    }
+    integer(sequence, "sequence");
+    if (sequence <= (this.#sequences.get(senderId) ?? -1)) {
+      return false;
+    }
+    const TICK = integer(this.#nextTick + this.#limits.inputDelayTicks, "execute tick");
+    if (TICK >= this.#stopTick || this.#pending.length >= this.#limits.maxPendingCommands) {
+      return false;
+    }
+    this.#pending.push({
+      tick: TICK,
+      playerId: senderId,
+      sequence,
+      payload: copyPayload(payload, this.#limits.maxPayloadBytes)
+    });
+    this.#sequences.set(senderId, sequence);
+    return TICK;
+  }
+  // Network requests are fenced in both directions by the group and epoch.
+  receiveInput(senderId, packet) {
+    if (packet?.groupId !== this.#group.id || packet.epoch !== this.#group.epoch) {
+      return false;
+    }
+    if (packet.version !== REGION_SYNC_VERSION) {
+      throw new Error("Region protocol version mismatch");
+    }
+    return this.submit(senderId, packet.sequence, packet.payload);
+  }
+  // No accepted input may be lost at the exclusive transition boundary.
+  stopAt(tick) {
+    integer(tick, "stop tick", this.#nextTick);
+    if (tick > this.#stopTick || this.#pending.some((command) => command.tick >= tick)) {
+      throw new RangeError("Region boundary would discard accepted inputs");
+    }
+    this.#stopTick = tick;
+  }
+  resume() {
+    this.#stopTick = Infinity;
+  }
+  // Even a range with no commands must be sealed. No world state is transmitted.
+  seal(toTick) {
+    integer(toTick, "seal tick", this.#nextTick + 1);
+    if (toTick > this.#stopTick || toTick - this.#nextTick > this.#limits.maxBatchTicks) {
+      throw new RangeError("Invalid region seal range");
+    }
+    let count = 0;
+    while (count < this.#pending.length && this.#pending[count].tick < toTick) {
+      count++;
+    }
+    const PACKET = {
+      version: REGION_SYNC_VERSION,
+      groupId: this.#group.id,
+      epoch: this.#group.epoch,
+      fromTick: this.#nextTick,
+      toTick,
+      commands: this.#pending.splice(0, count)
+    };
+    this.#nextTick = toTick;
+    return PACKET;
+  }
+};
+var RegionInputReplica = class {
+  #group;
+  #limits;
+  #tick;
+  #sealedThrough;
+  #stopTick = Infinity;
+  #commands = /* @__PURE__ */ new Map();
+  #sequences = /* @__PURE__ */ new Map();
+  #players;
+  #bufferedCount = 0;
+  #step;
+  #failed = false;
+  #advancing = false;
+  constructor({ group, tick = 0, step, options }) {
+    this.#limits = limits(options);
+    this.#group = normalizeGroup(group, this.#limits.maxPlayers);
+    this.#players = new Set(this.#group.players);
+    this.#tick = integer(tick, "tick");
+    this.#sealedThrough = this.#tick;
+    if (typeof step !== "function") {
+      throw new TypeError("Region step callback required");
+    }
+    this.#step = step;
+  }
+  get group() {
+    return this.#group;
+  }
+  get tick() {
+    return this.#tick;
+  }
+  get sealedThrough() {
+    return this.#sealedThrough;
+  }
+  get bufferedCount() {
+    return this.#bufferedCount;
+  }
+  get failed() {
+    return this.#failed;
+  }
+  #assertIdle() {
+    if (this.#failed || this.#advancing) {
+      throw new Error("Region replica failed or reentered");
+    }
+  }
+  stopAt(tick) {
+    this.#assertIdle();
+    integer(tick, "stop tick", this.#sealedThrough);
+    if (tick > this.#stopTick) {
+      throw new RangeError("Region already has an earlier boundary");
+    }
+    this.#stopTick = tick;
+  }
+  resume() {
+    this.#assertIdle();
+    this.#stopTick = Infinity;
+  }
+  // Reliable ordered stream. Gaps require retransmission or explicit recovery.
+  receive(senderId, packet) {
+    this.#assertIdle();
+    if (senderId !== this.#group.hostId || packet?.groupId !== this.#group.id || packet.epoch !== this.#group.epoch) {
+      return false;
+    }
+    if (packet.version !== REGION_SYNC_VERSION) {
+      throw new Error("Region protocol version mismatch");
+    }
+    integer(packet.fromTick, "from tick");
+    integer(packet.toTick, "to tick", packet.fromTick + 1);
+    if (packet.toTick <= this.#sealedThrough) {
+      return false;
+    }
+    if (packet.fromTick !== this.#sealedThrough || packet.toTick > this.#stopTick || packet.toTick - packet.fromTick > this.#limits.maxBatchTicks || packet.toTick - this.#tick > this.#limits.maxBufferedTicks || !Array.isArray(packet.commands) || packet.commands.length > this.#limits.maxPendingCommands || this.#bufferedCount + packet.commands.length > this.#limits.maxBufferedCommands) {
+      throw new RangeError("Region input gap, boundary or capacity exceeded");
+    }
+    if (packet.commands.length === 0) {
+      this.#sealedThrough = packet.toTick;
+      return true;
+    }
+    const SEQUENCES = /* @__PURE__ */ new Map();
+    const COMMANDS = /* @__PURE__ */ new Map();
+    let lastTick = packet.fromTick;
+    for (const COMMAND of packet.commands) {
+      const TICK = integer(COMMAND.tick, "command tick", lastTick, packet.toTick - 1);
+      const PLAYER = COMMAND.playerId;
+      const SEQUENCE = integer(COMMAND.sequence, "sequence");
+      if (!this.#players.has(PLAYER) || SEQUENCE <= (SEQUENCES.get(PLAYER) ?? this.#sequences.get(PLAYER) ?? -1)) {
+        throw new Error("Invalid region command owner or sequence");
+      }
+      if (!COMMANDS.has(TICK)) {
+        COMMANDS.set(TICK, []);
+      }
+      COMMANDS.get(TICK).push({
+        tick: TICK,
+        playerId: PLAYER,
+        sequence: SEQUENCE,
+        payload: copyPayload(COMMAND.payload, this.#limits.maxPayloadBytes)
+      });
+      lastTick = TICK;
+      SEQUENCES.set(PLAYER, SEQUENCE);
+    }
+    for (const [PLAYER, SEQUENCE] of SEQUENCES) {
+      this.#sequences.set(PLAYER, SEQUENCE);
+    }
+    for (const [TICK, ROW] of COMMANDS) {
+      this.#commands.set(TICK, ROW);
+    }
+    this.#bufferedCount += packet.commands.length;
+    this.#sealedThrough = packet.toTick;
+    return true;
+  }
+  advance(targetTick, maxSteps = Math.min(8, this.#limits.maxBufferedTicks)) {
+    this.#assertIdle();
+    integer(targetTick, "target tick", this.#tick);
+    integer(maxSteps, "max steps", 1, this.#limits.maxBufferedTicks);
+    const END = Math.min(targetTick, this.#sealedThrough, this.#stopTick, this.#tick + maxSteps);
+    let count = 0;
+    this.#advancing = true;
+    try {
+      while (this.#tick < END) {
+        const COMMANDS = this.#commands.get(this.#tick) ?? EMPTY;
+        this.#step({ tick: this.#tick, commands: COMMANDS });
+        this.#commands.delete(this.#tick);
+        this.#bufferedCount -= COMMANDS.length;
+        this.#tick++;
+        count++;
+      }
+    } catch (error) {
+      this.#failed = true;
+      throw error;
+    } finally {
+      this.#advancing = false;
+    }
+    return count;
+  }
+};
+function createRegionInputHost(options) {
+  return new RegionInputHost(options);
+}
+function createRegionInputReplica(options) {
+  return new RegionInputReplica(options);
+}
+function groupMap(entries) {
+  const GROUPS = /* @__PURE__ */ new Map();
+  const PLAYERS = /* @__PURE__ */ new Set();
+  for (const ENTRY of entries) {
+    const GROUP = normalizeGroup(ENTRY.group);
+    if (GROUPS.has(GROUP.id) || GROUP.players.some((player) => PLAYERS.has(player))) {
+      throw new Error("Duplicate region or player");
+    }
+    for (const PLAYER of GROUP.players) {
+      PLAYERS.add(PLAYER);
+    }
+    GROUPS.set(GROUP.id, GROUP);
+  }
+  return GROUPS;
+}
+function createRegionTransition({ id, tick, sources, targets }) {
+  identifier(id);
+  integer(tick, "transition tick");
+  if (!Array.isArray(sources) || !Array.isArray(targets) || !sources.length || !targets.length) {
+    throw new TypeError("A region transition needs source and target groups");
+  }
+  const SOURCE_GROUPS = groupMap(sources);
+  const TARGET_GROUPS = groupMap(targets);
+  const MAX_EPOCH = Math.max(...[...SOURCE_GROUPS.values()].map((group) => group.epoch));
+  const REPORTERS = /* @__PURE__ */ new Map();
+  const TARGET_SOURCES = /* @__PURE__ */ new Map();
+  const CONFIRMED = /* @__PURE__ */ new Set();
+  const READY = /* @__PURE__ */ new Map();
+  let status = "preparing";
+  for (const ENTRY of sources) {
+    const GROUP = SOURCE_GROUPS.get(ENTRY.group.id);
+    const REPORTER = ENTRY.reporterId ?? GROUP.hostId;
+    if (!GROUP.players.includes(REPORTER)) {
+      throw new Error("Invalid source reporter");
+    }
+    REPORTERS.set(GROUP.id, REPORTER);
+  }
+  for (const ENTRY of targets) {
+    const GROUP = TARGET_GROUPS.get(ENTRY.group.id);
+    if (GROUP.epoch <= MAX_EPOCH || !Array.isArray(ENTRY.sourceIds) || new Set(ENTRY.sourceIds).size !== ENTRY.sourceIds.length || ENTRY.sourceIds.some((sourceId) => !SOURCE_GROUPS.has(sourceId))) {
+      throw new Error("Invalid target epoch or source dependencies");
+    }
+    for (const SOURCE of SOURCE_GROUPS.values()) {
+      if (SOURCE.players.some((player) => GROUP.players.includes(player)) && !ENTRY.sourceIds.includes(SOURCE.id)) {
+        throw new Error("Target omitted its player source");
+      }
+    }
+    TARGET_SOURCES.set(GROUP.id, Object.freeze([...ENTRY.sourceIds].sort()));
+    READY.set(GROUP.id, /* @__PURE__ */ new Set());
+  }
+  function getTarget(targetId) {
+    const GROUP = TARGET_GROUPS.get(targetId);
+    if (!GROUP) {
+      throw new Error("Unknown transition target");
+    }
+    return GROUP;
+  }
+  function assertPreparing() {
+    if (status !== "preparing") {
+      throw new Error("Transition already resolved");
+    }
+  }
+  return Object.freeze({
+    id,
+    tick,
+    get status() {
+      return status;
+    },
+    get sourcesReady() {
+      return CONFIRMED.size === SOURCE_GROUPS.size;
+    },
+    confirmSource(sourceId, reporterId, boundaryTick) {
+      assertPreparing();
+      if (REPORTERS.get(sourceId) !== reporterId || boundaryTick !== tick || !SOURCE_GROUPS.has(sourceId)) {
+        throw new Error("Invalid source boundary acknowledgement");
+      }
+      CONFIRMED.add(sourceId);
+    },
+    requiresSnapshot(targetId) {
+      const GROUP = getTarget(targetId);
+      const IDS = TARGET_SOURCES.get(targetId);
+      return IDS.length !== 1 || GROUP.players.some((player) => !SOURCE_GROUPS.get(IDS[0]).players.includes(player));
+    },
+    // The game provides boundary state (local reference or received snapshot).
+    // compose is synchronous and must not mutate the source states.
+    stage(targetId, playerId, sourceStates, compose) {
+      assertPreparing();
+      const GROUP = getTarget(targetId);
+      const IDS = TARGET_SOURCES.get(targetId);
+      if (CONFIRMED.size !== SOURCE_GROUPS.size || !GROUP.players.includes(playerId) || !Array.isArray(sourceStates) || sourceStates.length !== IDS.length || typeof compose !== "function") {
+        throw new Error("Region sources are not ready");
+      }
+      const BY_ID = /* @__PURE__ */ new Map();
+      for (const RECORD of sourceStates) {
+        const SOURCE = SOURCE_GROUPS.get(RECORD.groupId);
+        if (!IDS.includes(RECORD.groupId) || !SOURCE || RECORD.epoch !== SOURCE.epoch || RECORD.tick !== tick || BY_ID.has(RECORD.groupId) || !Object.hasOwn(RECORD, "state")) {
+          throw new Error("Invalid source state at transition boundary");
+        }
+        BY_ID.set(RECORD.groupId, RECORD);
+      }
+      return compose({
+        tick,
+        target: GROUP,
+        sources: IDS.map((sourceId) => BY_ID.get(sourceId))
+      });
+    },
+    ready(targetId, playerId, boundaryTick) {
+      assertPreparing();
+      const GROUP = getTarget(targetId);
+      if (CONFIRMED.size !== SOURCE_GROUPS.size || !GROUP.players.includes(playerId) || boundaryTick !== tick) {
+        throw new Error("Invalid target readiness");
+      }
+      READY.get(targetId).add(playerId);
+    },
+    commit() {
+      assertPreparing();
+      if (CONFIRMED.size !== SOURCE_GROUPS.size || [...TARGET_GROUPS.values()].some((group) => READY.get(group.id).size !== group.players.length)) {
+        throw new Error("Transition is not ready");
+      }
+      status = "committed";
+      return Object.freeze([...TARGET_GROUPS.values()]);
+    },
+    abort() {
+      assertPreparing();
+      status = "aborted";
+    }
+  });
+}
+export {
+  REGION_SYNC_VERSION,
+  RegionInputHost,
+  RegionInputReplica,
+  createRegionInputHost,
+  createRegionInputReplica,
+  createRegionTransition
+};
