@@ -149,7 +149,12 @@ export function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onP
         },
         attach(playerId, transport) {
             transportCheck(transport);
-            if (closed || !host.group.players.includes(playerId) || playerId === host.group.hostId || LINKS.has(playerId)) {
+            if (
+                closed ||
+                !host.group.players.includes(playerId) ||
+                playerId === host.group.hostId ||
+                LINKS.has(playerId)
+            ) {
                 throw new Error('Invalid or duplicate region input link');
             }
             const LINK = { transport, unsubscribe: null };

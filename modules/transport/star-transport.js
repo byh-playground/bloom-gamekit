@@ -21,12 +21,18 @@ export function createStarTransports({
         new Set(players).size !== players.length ||
         typeof externalHost !== 'boolean' ||
         (!players.includes(localPlayerId) && !(externalHost && localPlayerId === hostPlayerId)) ||
-        (externalHost ? players.includes(hostPlayerId) || typeof hostPlayerId !== 'string' || !hostPlayerId : !players.includes(hostPlayerId)) ||
         typeof sessionId !== 'string' ||
         !(physicalTransports instanceof Map) ||
         typeof onError !== 'function'
     ) {
         throw new TypeError('star transport configuration');
+    }
+    if (externalHost) {
+        if (players.includes(hostPlayerId) || typeof hostPlayerId !== 'string' || !hostPlayerId) {
+            throw new TypeError('external host must not be a player');
+        }
+    } else if (!players.includes(hostPlayerId)) {
+        throw new TypeError('star host must be a player');
     }
     integer(maxQueuedBytes, 'star queue budget', CHUNK_SIZE * 2, 64 * 1024 * 1024);
     const LOCAL = players.indexOf(localPlayerId),

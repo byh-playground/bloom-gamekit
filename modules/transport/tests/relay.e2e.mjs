@@ -35,7 +35,12 @@ function pair() {
     const B = new MemorySocket();
     A.peer = B;
     B.peer = A;
-    return { a: createWebSocketTransport({ socket: A }), b: createWebSocketTransport({ socket: B }), aSocket: A, bSocket: B };
+    return {
+        a: createWebSocketTransport({ socket: A }),
+        b: createWebSocketTransport({ socket: B }),
+        aSocket: A,
+        bSocket: B,
+    };
 }
 
 async function flush() {
