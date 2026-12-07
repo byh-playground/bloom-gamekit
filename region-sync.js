@@ -1,4 +1,4 @@
-// modules/region-sync/index.js
+// modules/region-sync/core.js
 var REGION_SYNC_VERSION = 1;
 var EMPTY = Object.freeze([]);
 var DEFAULT_LIMITS = Object.freeze({
@@ -43,10 +43,17 @@ function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
     throw new RangeError("Invalid region roster size");
   }
   const PLAYERS = group.players.map(identifier).sort();
-  if (new Set(PLAYERS).size !== PLAYERS.length || !PLAYERS.includes(HOST_ID)) {
+  const HOST_KIND = group.hostKind ?? "player";
+  if (!["player", "server"].includes(HOST_KIND) || new Set(PLAYERS).size !== PLAYERS.length || PLAYERS.includes(HOST_ID) !== (HOST_KIND === "player")) {
     throw new TypeError("Invalid region roster");
   }
-  return Object.freeze({ id: ID, epoch: EPOCH, hostId: HOST_ID, players: Object.freeze(PLAYERS) });
+  return Object.freeze({
+    id: ID,
+    epoch: EPOCH,
+    hostId: HOST_ID,
+    ...HOST_KIND === "server" ? { hostKind: HOST_KIND } : {},
+    players: Object.freeze(PLAYERS)
+  });
 }
 function copyPayload(payload, maxBytes) {
   if (!(payload instanceof Uint8Array) || payload.byteLength > maxBytes) {
@@ -70,6 +77,9 @@ var RegionInputHost = class {
   }
   get group() {
     return this.#group;
+  }
+  get limits() {
+    return this.#limits;
   }
   get nextTick() {
     return this.#nextTick;
@@ -168,6 +178,9 @@ var RegionInputReplica = class {
   }
   get group() {
     return this.#group;
+  }
+  get limits() {
+    return this.#limits;
   }
   get tick() {
     return this.#tick;
@@ -313,7 +326,7 @@ function createRegionTransition({ id, tick, sources, targets }) {
   let status = "preparing";
   for (const ENTRY of sources) {
     const GROUP = SOURCE_GROUPS.get(ENTRY.group.id);
-    const REPORTER = ENTRY.reporterId ?? GROUP.hostId;
+    const REPORTER = ENTRY.reporterId ?? (GROUP.hostKind === "server" ? GROUP.players[0] : GROUP.hostId);
     if (!GROUP.players.includes(REPORTER)) {
       throw new Error("Invalid source reporter");
     }
@@ -410,11 +423,752 @@ function createRegionTransition({ id, tick, sources, targets }) {
     }
   });
 }
+
+// modules/deterministic/value-codec.js
+var TYPED_KINDS = [
+  [Int8Array, "getInt8", "setInt8", 1],
+  [Int16Array, "getInt16", "setInt16", 2],
+  [Uint16Array, "getUint16", "setUint16", 2],
+  [Int32Array, "getInt32", "setInt32", 4],
+  [Uint32Array, "getUint32", "setUint32", 4],
+  [Float32Array, "getFloat32", "setFloat32", 4],
+  [Float64Array, "getFloat64", "setFloat64", 8]
+];
+var FLOAT_KIND_START = 5;
+var SCRATCH_LIMIT = 8 * 1024 * 1024;
+var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+function typedKindOf(value) {
+  if (!ArrayBuffer.isView(value)) {
+    return -1;
+  }
+  for (let i = 0; i < TYPED_KINDS.length; i++) {
+    if (value instanceof TYPED_KINDS[i][0]) {
+      return i;
+    }
+  }
+  return -1;
+}
+function bulkTyped(value, kind) {
+  if (kind < FLOAT_KIND_START) {
+    return true;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const ELEMENT = value[i];
+    if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
+      return false;
+    }
+  }
+  return true;
+}
+function createValueCodec({
+  format = "binary",
+  maxBytes = 16 * 1024 * 1024,
+  maxDepth = 128,
+  maxEntries = 1e6,
+  omitUndefined = false
+} = {}) {
+  if (!["binary", "json"].includes(format)) {
+    throw new TypeError("Unknown codec format");
+  }
+  if (typeof omitUndefined !== "boolean") {
+    throw new TypeError("omitUndefined must be boolean");
+  }
+  function keysOf(value) {
+    const KEYS = Object.keys(value);
+    if (omitUndefined) {
+      let kept = 0;
+      for (let i = 0; i < KEYS.length; i++) {
+        if (value[KEYS[i]] !== void 0) {
+          KEYS[kept++] = KEYS[i];
+        }
+      }
+      KEYS.length = kept;
+    }
+    for (let i = 1; i < KEYS.length; i++) {
+      if (!(KEYS[i - 1] < KEYS[i])) {
+        return KEYS.sort();
+      }
+    }
+    return KEYS;
+  }
+  for (const LIMIT of [maxBytes, maxDepth, maxEntries]) {
+    if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
+      throw new RangeError("Invalid codec limit");
+    }
+  }
+  const ENCODER = new TextEncoder(), DECODER = new TextDecoder("utf-8", {
+    fatal: true,
+    ignoreBOM: true
+  });
+  function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
+    count: 0
+  }) {
+    if (depth > maxDepth || ++budget.count > maxEntries) {
+      throw new RangeError("Value codec budget exceeded");
+    }
+    if (value === null || typeof value === "boolean") {
+      return value;
+    }
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) {
+        throw new TypeError("Finite numbers required");
+      }
+      return Object.is(value, -0) ? 0 : value;
+    }
+    if (typeof value === "string") {
+      if (DECODER.decode(ENCODER.encode(value)) !== value) {
+        throw new TypeError("Invalid Unicode string");
+      }
+      return value;
+    }
+    if (!value || typeof value !== "object" || seen.has(value)) {
+      throw new TypeError("Unsupported or cyclic value");
+    }
+    seen.add(value);
+    let result;
+    if (value instanceof Uint8Array || typedKindOf(value) >= 0) {
+      if (format === "json") {
+        throw new TypeError("JSON codec does not support byte values");
+      }
+      result = value;
+    } else if (Array.isArray(value)) {
+      result = Array.from(value, (item) => normalize(item, depth + 1, seen, budget));
+    } else {
+      if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
+        throw new TypeError("Plain records required");
+      }
+      result = {};
+      for (const KEY of keysOf(value)) {
+        normalize(KEY, depth + 1, seen, budget);
+        Object.defineProperty(result, KEY, {
+          value: normalize(value[KEY], depth + 1, seen, budget),
+          enumerable: true,
+          writable: true,
+          configurable: true
+        });
+      }
+    }
+    seen.delete(value);
+    return result;
+  }
+  let scratch = null, encoding = false;
+  const STRING_CACHE = /* @__PURE__ */ new Map();
+  let cachedStringBytes = 0;
+  function stringBytes(value) {
+    let data = STRING_CACHE.get(value);
+    if (data) {
+      return data;
+    }
+    for (let i = 0; i < value.length; i++) {
+      const C = value.charCodeAt(i);
+      if (C >= 55296 && C <= 56319) {
+        const NEXT = value.charCodeAt(++i);
+        if (!(NEXT >= 56320 && NEXT <= 57343)) {
+          throw new TypeError("Invalid Unicode string");
+        }
+      } else if (C >= 56320 && C <= 57343) {
+        throw new TypeError("Invalid Unicode string");
+      }
+    }
+    data = ENCODER.encode(value);
+    if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
+      STRING_CACHE.set(value, data);
+      cachedStringBytes += data.length;
+    }
+    return data;
+  }
+  function encode(value) {
+    return encodeTo(value, null);
+  }
+  function encodeInto(value, out) {
+    if (!out || typeof out.reserve !== "function") {
+      throw new TypeError("encodeInto requires a ByteBuffer");
+    }
+    if (format === "json") {
+      return out.write(encodeTo(value, null));
+    }
+    return encodeTo(value, out);
+  }
+  function encodeTo(value, out) {
+    const OUT = out;
+    if (format === "json") {
+      const BYTES = ENCODER.encode(JSON.stringify(normalize(value)));
+      if (BYTES.length > maxBytes) {
+        throw new RangeError("Codec byte budget exceeded");
+      }
+      return BYTES;
+    }
+    const NESTED = OUT ? true : encoding;
+    if (!OUT) {
+      encoding = true;
+    }
+    let bytes = OUT ? OUT.bytes : !NESTED && scratch ? scratch : new Uint8Array(Math.min(1024, maxBytes));
+    const START = OUT ? OUT.length : 0;
+    let offset = START;
+    let view = new DataView(bytes.buffer);
+    let entries = 0;
+    const SEEN = /* @__PURE__ */ new Set(), STRINGS = /* @__PURE__ */ new Map();
+    function reserve(size) {
+      if (offset - START + size > maxBytes) {
+        throw new RangeError("Codec byte budget exceeded");
+      }
+      if (offset + size > bytes.length) {
+        const GROWN = Math.max(offset + size, bytes.length * 2);
+        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(maxBytes, GROWN));
+        NEXT.set(bytes);
+        bytes = NEXT;
+        view = new DataView(bytes.buffer);
+      }
+    }
+    function byte(n) {
+      reserve(1);
+      bytes[offset++] = n;
+    }
+    function length(n) {
+      reserve(4);
+      view.setUint32(offset, n, true);
+      offset += 4;
+    }
+    function raw(data) {
+      length(data.length);
+      reserve(data.length);
+      bytes.set(data, offset);
+      offset += data.length;
+    }
+    function variable(n) {
+      while (n >= 128) {
+        byte(n % 128 + 128);
+        n = Math.floor(n / 128);
+      }
+      byte(n);
+    }
+    function write(v, depth = 0) {
+      if (depth > maxDepth || ++entries > maxEntries) {
+        throw new RangeError("Value codec budget exceeded");
+      }
+      if (v === null) {
+        byte(0);
+      } else if (v === false) {
+        byte(1);
+      } else if (v === true) {
+        byte(2);
+      } else if (typeof v === "number") {
+        if (!Number.isFinite(v)) {
+          throw new TypeError("Finite numbers required");
+        }
+        if (Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) {
+          byte(8);
+          variable(v < 0 ? -v * 2 - 1 : v * 2);
+        } else {
+          byte(3);
+          reserve(8);
+          view.setFloat64(offset, v, true);
+          offset += 8;
+        }
+      } else if (typeof v === "string") {
+        const REF = STRINGS.get(v);
+        if (REF !== void 0) {
+          byte(9);
+          variable(REF);
+        } else {
+          STRINGS.set(v, STRINGS.size);
+          byte(4);
+          raw(stringBytes(v));
+        }
+      } else {
+        if (!v || typeof v !== "object" || SEEN.has(v)) {
+          throw new TypeError("Unsupported or cyclic value");
+        }
+        if (v instanceof Uint8Array) {
+          byte(7);
+          raw(v);
+          return;
+        }
+        const KIND = typedKindOf(v);
+        if (KIND >= 0) {
+          const [, , SET, SIZE] = TYPED_KINDS[KIND];
+          byte(10);
+          byte(KIND);
+          length(v.length);
+          reserve(v.length * SIZE);
+          if (LITTLE_ENDIAN && bulkTyped(v, KIND)) {
+            bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
+            offset += v.byteLength;
+            return;
+          }
+          for (let i = 0; i < v.length; i++) {
+            let element = v[i];
+            if (KIND >= FLOAT_KIND_START) {
+              if (!Number.isFinite(element)) {
+                throw new TypeError("Finite numbers required");
+              }
+              if (element === 0) {
+                element = 0;
+              }
+            }
+            view[SET](offset, element, true);
+            offset += SIZE;
+          }
+          return;
+        }
+        SEEN.add(v);
+        if (Array.isArray(v)) {
+          byte(5);
+          length(v.length);
+          for (const ITEM of v) {
+            write(ITEM, depth + 1);
+          }
+        } else {
+          const PROTOTYPE = Object.getPrototypeOf(v);
+          if (PROTOTYPE !== Object.prototype && PROTOTYPE !== null) {
+            throw new TypeError("Plain records required");
+          }
+          byte(6);
+          const KEYS = keysOf(v);
+          length(KEYS.length);
+          for (const KEY of KEYS) {
+            write(KEY, depth + 1);
+            write(v[KEY], depth + 1);
+          }
+        }
+        SEEN.delete(v);
+      }
+    }
+    try {
+      byte(82);
+      byte(86);
+      byte(1);
+      write(value);
+      if (OUT) {
+        OUT.bytes = bytes;
+        OUT.length = offset;
+        return OUT;
+      }
+      return bytes.slice(0, offset);
+    } finally {
+      if (!OUT && !NESTED) {
+        scratch = bytes.length <= SCRATCH_LIMIT ? bytes : null;
+        encoding = false;
+      }
+    }
+  }
+  function decode(input) {
+    const BYTES = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
+    if (!BYTES || BYTES.length > maxBytes) {
+      throw new RangeError("Invalid codec bytes");
+    }
+    let result;
+    if (format === "json") {
+      result = normalize(JSON.parse(DECODER.decode(BYTES)));
+    } else {
+      let need = function(n) {
+        if (n > BYTES.length - offset) {
+          throw new RangeError("Truncated codec bytes");
+        }
+      }, byte = function() {
+        need(1);
+        return BYTES[offset++];
+      }, length = function() {
+        need(4);
+        const N = VIEW.getUint32(offset, true);
+        offset += 4;
+        return N;
+      }, raw = function() {
+        const N = length();
+        need(N);
+        const DATA = BYTES.subarray(offset, offset + N);
+        offset += N;
+        return DATA;
+      }, read = function(depth = 0) {
+        if (depth > maxDepth || ++entries > maxEntries) {
+          throw new RangeError("Value codec budget exceeded");
+        }
+        const TAG = byte();
+        if (TAG === 0) {
+          return null;
+        }
+        if (TAG === 1) {
+          return false;
+        }
+        if (TAG === 2) {
+          return true;
+        }
+        if (TAG === 3) {
+          need(8);
+          const N2 = VIEW.getFloat64(offset, true);
+          offset += 8;
+          if (!Number.isFinite(N2) || Object.is(N2, -0) || Number.isInteger(N2) && N2 >= -2147483648 && N2 <= 2147483647) {
+            throw new TypeError("Noncanonical number");
+          }
+          return N2;
+        }
+        if (TAG === 8 || TAG === 9) {
+          let n = 0;
+          let scale = 1;
+          let part;
+          for (let i = 0; i < 5; i++) {
+            part = byte();
+            n += (part & 127) * scale;
+            if (n > 4294967295) {
+              throw new TypeError("Integer overflow");
+            }
+            if (part < 128) {
+              if (i && part === 0) {
+                throw new TypeError("Noncanonical integer");
+              }
+              if (TAG === 9) {
+                if (n >= STRINGS.length) {
+                  throw new TypeError("Invalid string reference");
+                }
+                return STRINGS[n];
+              }
+              return n % 2 ? -(n + 1) / 2 : n / 2;
+            }
+            scale *= 128;
+          }
+          throw new TypeError("Invalid integer");
+        }
+        if (TAG === 4) {
+          const VALUE = DECODER.decode(raw());
+          if (STRING_SET.has(VALUE)) {
+            throw new TypeError("Noncanonical repeated string");
+          }
+          STRING_SET.add(VALUE);
+          STRINGS.push(VALUE);
+          return VALUE;
+        }
+        if (TAG === 7) {
+          return raw().slice();
+        }
+        if (TAG === 10) {
+          const KIND = byte();
+          if (KIND >= TYPED_KINDS.length) {
+            throw new TypeError("Invalid typed array kind");
+          }
+          const [TYPE, GET, , SIZE] = TYPED_KINDS[KIND];
+          const COUNT = length();
+          need(COUNT * SIZE);
+          if (LITTLE_ENDIAN) {
+            const START = BYTES.byteOffset + offset;
+            const ARRAY2 = new TYPE(BYTES.buffer.slice(START, START + COUNT * SIZE));
+            if (KIND >= FLOAT_KIND_START) {
+              for (let i = 0; i < COUNT; i++) {
+                const ELEMENT = ARRAY2[i];
+                if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
+                  throw new TypeError("Noncanonical typed array number");
+                }
+              }
+            }
+            offset += COUNT * SIZE;
+            return ARRAY2;
+          }
+          const ARRAY = new TYPE(COUNT);
+          for (let i = 0; i < COUNT; i++) {
+            const ELEMENT = VIEW[GET](offset, true);
+            if (KIND >= FLOAT_KIND_START && (!Number.isFinite(ELEMENT) || Object.is(ELEMENT, -0))) {
+              throw new TypeError("Noncanonical typed array number");
+            }
+            ARRAY[i] = ELEMENT;
+            offset += SIZE;
+          }
+          return ARRAY;
+        }
+        if (TAG !== 5 && TAG !== 6) {
+          throw new TypeError("Invalid codec tag");
+        }
+        const N = length();
+        if (N > maxEntries - entries) {
+          throw new RangeError("Value codec budget exceeded");
+        }
+        if (TAG === 5) {
+          const ARR = [];
+          for (let i = 0; i < N; i++) {
+            ARR.push(read(depth + 1));
+          }
+          return ARR;
+        }
+        const OBJ = {};
+        let previous;
+        for (let i = 0; i < N; i++) {
+          const KEY = read(depth + 1);
+          if (typeof KEY !== "string" || i && KEY <= previous) {
+            throw new TypeError("Noncanonical record key");
+          }
+          if (KEY === "__proto__") {
+            Object.defineProperty(OBJ, KEY, {
+              value: read(depth + 1),
+              enumerable: true,
+              writable: true,
+              configurable: true
+            });
+          } else {
+            OBJ[KEY] = read(depth + 1);
+          }
+          previous = KEY;
+        }
+        return OBJ;
+      };
+      let offset = 0;
+      let entries = 0;
+      const STRINGS = [], STRING_SET = /* @__PURE__ */ new Set();
+      const VIEW = new DataView(BYTES.buffer, BYTES.byteOffset, BYTES.byteLength);
+      if (byte() !== 82 || byte() !== 86 || byte() !== 1) {
+        throw new TypeError("Invalid codec header");
+      }
+      result = read();
+      if (offset !== BYTES.length) {
+        throw new TypeError("Trailing codec bytes");
+      }
+    }
+    if (format === "json") {
+      const CANONICAL = encode(result);
+      if (CANONICAL.length !== BYTES.length || CANONICAL.some((v, i) => v !== BYTES[i])) {
+        throw new TypeError("Noncanonical codec bytes");
+      }
+    }
+    return result;
+  }
+  return Object.freeze({
+    format,
+    encode,
+    encodeInto,
+    decode
+  });
+}
+var BINARY_CODEC = createValueCodec();
+var JSON_CODEC = createValueCodec({
+  format: "json"
+});
+
+// modules/region-sync/input-link.js
+function createWire(session, maxPacketBytes) {
+  const LIMITS = session.limits;
+  if (!Number.isSafeInteger(maxPacketBytes) || maxPacketBytes > 16 * 1024 * 1024 || maxPacketBytes < 1024 + LIMITS.maxPendingCommands * (LIMITS.maxPayloadBytes + 64)) {
+    throw new RangeError("Region wire capacity must fit a full sealed command batch");
+  }
+  const CODEC = createValueCodec({
+    maxBytes: maxPacketBytes,
+    maxDepth: 8,
+    maxEntries: LIMITS.maxPendingCommands * 16 + 64
+  });
+  const GROUP = session.group;
+  const PLAYERS = GROUP.players;
+  const INDEX = new Map(PLAYERS.map((id, i) => [id, i]));
+  const HEADER = [REGION_SYNC_VERSION, GROUP.id, GROUP.epoch];
+  CODEC.encode(HEADER);
+  function unpack(data, length) {
+    const FRAME = CODEC.decode(data);
+    if (!Array.isArray(FRAME) || FRAME.length !== length) {
+      throw new TypeError("Invalid region wire frame");
+    }
+    if (FRAME[1] !== GROUP.id || FRAME[2] !== GROUP.epoch) {
+      return null;
+    }
+    if (FRAME[0] !== REGION_SYNC_VERSION) {
+      throw new Error("Region wire version mismatch");
+    }
+    return FRAME;
+  }
+  return {
+    input(sequence, payload) {
+      if (!Number.isSafeInteger(sequence) || sequence < 0 || !(payload instanceof Uint8Array) || payload.length > LIMITS.maxPayloadBytes) {
+        throw new TypeError("Invalid region input");
+      }
+      return CODEC.encode([...HEADER, sequence, payload]);
+    },
+    readInput(data) {
+      const FRAME = unpack(data, 5);
+      return FRAME && {
+        version: FRAME[0],
+        groupId: FRAME[1],
+        epoch: FRAME[2],
+        sequence: FRAME[3],
+        payload: FRAME[4]
+      };
+    },
+    batch(packet) {
+      return CODEC.encode([
+        ...HEADER,
+        packet.fromTick,
+        packet.toTick,
+        packet.commands.map((command) => [
+          command.tick,
+          INDEX.get(command.playerId),
+          command.sequence,
+          command.payload
+        ])
+      ]);
+    },
+    readBatch(data) {
+      const FRAME = unpack(data, 6);
+      if (!FRAME) {
+        return null;
+      }
+      if (!Array.isArray(FRAME[5]) || FRAME[5].length > LIMITS.maxPendingCommands) {
+        throw new RangeError("Invalid region wire command count");
+      }
+      return {
+        version: FRAME[0],
+        groupId: FRAME[1],
+        epoch: FRAME[2],
+        fromTick: FRAME[3],
+        toTick: FRAME[4],
+        commands: FRAME[5].map((row) => {
+          if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[1]) || row[1] < 0 || row[1] >= PLAYERS.length) {
+            throw new TypeError("Invalid region wire command");
+          }
+          return { tick: row[0], playerId: PLAYERS[row[1]], sequence: row[2], payload: row[3] };
+        })
+      };
+    }
+  };
+}
+function transportCheck(transport) {
+  if (typeof transport?.send !== "function" || typeof transport?.subscribe !== "function") {
+    throw new TypeError("Region input needs a reliable ordered transport");
+  }
+}
+function report(callback, error, playerId) {
+  try {
+    callback(error, playerId);
+  } catch {
+  }
+}
+function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onPeerError = () => {
+} } = {}) {
+  if (!(host instanceof RegionInputHost) || typeof onPeerError !== "function") {
+    throw new TypeError("Region input host required");
+  }
+  const WIRE = createWire(host, maxPacketBytes);
+  const LINKS = /* @__PURE__ */ new Map();
+  let closed = false;
+  function detach(playerId, link) {
+    if (LINKS.get(playerId) !== link) {
+      return false;
+    }
+    LINKS.delete(playerId);
+    link.unsubscribe?.();
+    return true;
+  }
+  function fail(playerId, link, error) {
+    detach(playerId, link);
+    report(onPeerError, error, playerId);
+  }
+  return Object.freeze({
+    get size() {
+      return LINKS.size;
+    },
+    attach(playerId, transport) {
+      transportCheck(transport);
+      if (closed || !host.group.players.includes(playerId) || playerId === host.group.hostId || LINKS.has(playerId)) {
+        throw new Error("Invalid or duplicate region input link");
+      }
+      const LINK = { transport, unsubscribe: null };
+      LINKS.set(playerId, LINK);
+      try {
+        LINK.unsubscribe = transport.subscribe((data) => {
+          if (LINKS.get(playerId) !== LINK) {
+            return;
+          }
+          try {
+            const PACKET = WIRE.readInput(data);
+            if (PACKET) {
+              host.receiveInput(playerId, PACKET);
+            }
+          } catch (error) {
+            fail(playerId, LINK, error);
+          }
+        });
+        if (LINKS.get(playerId) !== LINK) {
+          LINK.unsubscribe();
+        }
+      } catch (error) {
+        LINKS.delete(playerId);
+        throw error;
+      }
+      return () => detach(playerId, LINK);
+    },
+    publish(toTick) {
+      if (closed) {
+        throw new Error("Region relay closed");
+      }
+      const PACKET = host.seal(toTick);
+      const DATA = WIRE.batch(PACKET);
+      const FAILED_PLAYERS = [];
+      for (const [PLAYER, LINK] of LINKS) {
+        try {
+          if (LINK.transport.send(DATA) === false) {
+            throw new Error("Region input send unavailable");
+          }
+        } catch (error) {
+          FAILED_PLAYERS.push(PLAYER);
+          fail(PLAYER, LINK, error);
+        }
+      }
+      return { packet: PACKET, failedPlayers: FAILED_PLAYERS };
+    },
+    close() {
+      closed = true;
+      for (const [PLAYER, LINK] of LINKS) {
+        detach(PLAYER, LINK);
+      }
+    }
+  });
+}
+function createRegionInputClient({
+  replica,
+  localPlayerId,
+  transport,
+  maxPacketBytes = 1024 * 1024,
+  onError = () => {
+  }
+} = {}) {
+  if (!(replica instanceof RegionInputReplica) || !replica.group.players.includes(localPlayerId) || replica.group.hostId === localPlayerId || typeof onError !== "function") {
+    throw new TypeError("Region input replica or local player");
+  }
+  transportCheck(transport);
+  const WIRE = createWire(replica, maxPacketBytes);
+  let closed = false;
+  let failed = false;
+  const UNSUBSCRIBE = transport.subscribe((data) => {
+    if (closed || failed) {
+      return;
+    }
+    try {
+      const PACKET = WIRE.readBatch(data);
+      if (PACKET) {
+        replica.receive(replica.group.hostId, PACKET);
+      }
+    } catch (error) {
+      failed = true;
+      report(onError, error, localPlayerId);
+    }
+  });
+  return Object.freeze({
+    get failed() {
+      return failed;
+    },
+    submit(sequence, payload) {
+      if (closed || failed) {
+        return false;
+      }
+      return transport.send(WIRE.input(sequence, payload)) !== false;
+    },
+    close() {
+      if (!closed) {
+        closed = true;
+        UNSUBSCRIBE();
+      }
+    }
+  });
+}
 export {
   REGION_SYNC_VERSION,
   RegionInputHost,
   RegionInputReplica,
+  createRegionInputClient,
   createRegionInputHost,
+  createRegionInputRelay,
   createRegionInputReplica,
   createRegionTransition
 };

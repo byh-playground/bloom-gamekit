@@ -2547,13 +2547,21 @@ function createStarTransports({
   localPlayerId,
   hostPlayerId,
   sessionId,
+  externalHost = false,
   physicalTransports,
   onError = () => {
   },
   maxQueuedBytes = 5 * 1024 * 1024
 } = {}) {
-  if (!Array.isArray(players) || players.length < 2 || players.length > 8 || new Set(players).size !== players.length || !players.includes(localPlayerId) || !players.includes(hostPlayerId) || typeof sessionId !== "string" || !(physicalTransports instanceof Map) || typeof onError !== "function") {
+  if (!Array.isArray(players) || players.length < 2 || players.length > 8 || new Set(players).size !== players.length || typeof externalHost !== "boolean" || !players.includes(localPlayerId) && !(externalHost && localPlayerId === hostPlayerId) || typeof sessionId !== "string" || !(physicalTransports instanceof Map) || typeof onError !== "function") {
     throw new TypeError("star transport configuration");
+  }
+  if (externalHost) {
+    if (players.includes(hostPlayerId) || typeof hostPlayerId !== "string" || !hostPlayerId) {
+      throw new TypeError("external host must not be a player");
+    }
+  } else if (!players.includes(hostPlayerId)) {
+    throw new TypeError("star host must be a player");
   }
   integer(maxQueuedBytes, "star queue budget", CHUNK_SIZE * 2, 64 * 1024 * 1024);
   const LOCAL = players.indexOf(localPlayerId), HOST = players.indexOf(hostPlayerId), IS_HOST = LOCAL === HOST;
@@ -2774,7 +2782,7 @@ function createStarTransports({
   const TIMER = setInterval(pump, 16);
   TIMER.unref?.();
   const TRANSPORTS = /* @__PURE__ */ new Map();
-  for (const REMOTE of players.filter((id) => id !== localPlayerId)) {
+  for (const REMOTE of externalHost && IS_HOST ? [] : players.filter((id) => id !== localPlayerId)) {
     LISTENERS.set(REMOTE, /* @__PURE__ */ new Set());
     STATUS_LISTENERS.set(REMOTE, /* @__PURE__ */ new Set());
     const PHYSICAL = IS_HOST ? REMOTE : hostPlayerId;
@@ -5959,6 +5967,141 @@ async function createNostrPublicRoom({
     throw cause;
   }
 }
+
+// modules/transport/websocket.js
+function createWebSocketTransport({
+  socket,
+  maxMessageBytes = 1024 * 1024,
+  maxBufferedBytes = 2 * 1024 * 1024,
+  onError = () => {
+  }
+} = {}) {
+  if (!socket || typeof socket.send !== "function" || typeof socket.addEventListener !== "function" || typeof socket.removeEventListener !== "function" || typeof socket.close !== "function" || typeof onError !== "function") {
+    throw new TypeError("WebSocket transport configuration");
+  }
+  integer(maxMessageBytes, "WebSocket message limit", 1, 16 * 1024 * 1024);
+  integer(maxBufferedBytes, "WebSocket buffer limit", maxMessageBytes, 64 * 1024 * 1024);
+  const LISTENERS = /* @__PURE__ */ new Set();
+  const STATUS_LISTENERS = /* @__PURE__ */ new Set();
+  let closed = false;
+  let failed = false;
+  let lastState;
+  socket.binaryType = "arraybuffer";
+  function report(error) {
+    try {
+      onError(error);
+    } catch {
+    }
+  }
+  function state() {
+    if (closed) {
+      return "closed";
+    }
+    if (failed) {
+      return "failed";
+    }
+    if (socket.readyState === 1) {
+      return "open";
+    }
+    return socket.readyState === 0 ? "connecting" : "closed";
+  }
+  function notify() {
+    const STATE = state();
+    if (lastState === STATE) {
+      return;
+    }
+    lastState = STATE;
+    for (const LISTENER of STATUS_LISTENERS) {
+      try {
+        LISTENER(STATE);
+      } catch (error) {
+        report(error);
+      }
+    }
+  }
+  function onMessage(event) {
+    if (state() !== "open") {
+      return;
+    }
+    let data;
+    try {
+      data = bytes(event.data);
+      if (!data.length || data.length > maxMessageBytes) {
+        throw new RangeError("WebSocket message size");
+      }
+    } catch (error) {
+      report(error);
+      return;
+    }
+    for (const LISTENER of LISTENERS) {
+      try {
+        LISTENER(data.slice());
+      } catch (error) {
+        report(error);
+      }
+    }
+  }
+  function onSocketError() {
+    failed = true;
+    notify();
+    report(new Error("WebSocket connection failed"));
+  }
+  function subscribe(set, listener) {
+    if (closed || typeof listener !== "function") {
+      throw new TypeError("WebSocket transport subscriber");
+    }
+    set.add(listener);
+    return () => set.delete(listener);
+  }
+  socket.addEventListener("message", onMessage);
+  socket.addEventListener("open", notify);
+  socket.addEventListener("close", notify);
+  socket.addEventListener("error", onSocketError);
+  lastState = state();
+  return {
+    get state() {
+      return state();
+    },
+    get bufferedAmount() {
+      return socket.bufferedAmount ?? 0;
+    },
+    send(data) {
+      const DATA2 = bytes(data);
+      if (!DATA2.length || DATA2.length > maxMessageBytes) {
+        throw new RangeError("WebSocket message size");
+      }
+      if (state() !== "open" || (socket.bufferedAmount ?? 0) + DATA2.length > maxBufferedBytes) {
+        return false;
+      }
+      try {
+        return socket.send(DATA2) !== false;
+      } catch (error) {
+        failed = true;
+        notify();
+        report(error);
+        return false;
+      }
+    },
+    subscribe: (listener) => subscribe(LISTENERS, listener),
+    subscribeStatus: (listener) => subscribe(STATUS_LISTENERS, listener),
+    close() {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      socket.removeEventListener("message", onMessage);
+      socket.removeEventListener("open", notify);
+      socket.removeEventListener("close", notify);
+      socket.removeEventListener("error", onSocketError);
+      notify();
+      LISTENERS.clear();
+      STATUS_LISTENERS.clear();
+      if (socket.readyState < 2) {
+        socket.close();
+      }
+    }
+  };
+}
 export {
   WebRTCTransport,
   createLocalSignaler,
@@ -5967,6 +6110,8 @@ export {
   createNostrPublicRoom,
   createNostrRoom,
   createNostrSignaler,
+  createStarTransports,
   createWebRTCPeer,
+  createWebSocketTransport,
   NOSTR_CRYPTO as nostrCrypto
 };
