@@ -43,6 +43,7 @@ const CHANGE = createRegionTransition({
 - 독립 ESM `region-sync.js`입니다. 월드 ID별 라우팅, 공통 시계, 연결, 바이너리 인코딩, 신뢰 가능한 순서 보장 전송, 재전송과 타이머는 소비자가 맡습니다. tick은 **다음 실행할 틱**입니다. 경계 tick의 상태는 그 직전 틱까지 실행한 상태입니다.
 - 그룹은 문자열 `id`, 안전 정수 `epoch`, 문자열 `hostId`, 중복 없는 문자열 `players`입니다. 호스트도 replica를 실행합니다. 그룹/epoch마다 입력 sequence는 0부터 시작할 수 있습니다.
 - `submit(senderId, sequence, payload)`는 연결의 참가자 ID와 증가하는 sequence, Uint8Array를 받습니다. 수락 시 예약 tick, 중복·비회원·용량·경계 거절 시 false를 반환합니다. 예약 tick 0도 성공입니다. payload는 복사합니다. 틱 내부 순서는 호스트 수락 순서입니다.
+- 원격 입력은 `receiveInput(senderId, { version, groupId, epoch, sequence, payload })`로 받습니다. 현재 그룹과 epoch만 수락하고 transport의 발신자 ID를 사용합니다. 로컬 호스트 입력은 `submit`으로 제출할 수 있습니다.
 - `seal(toTick)`은 `[fromTick, toTick)`의 모든 명령을 확정합니다. 빈 범위도 watermark로 알려야 합니다. 호스트는 느린 참가자의 제출이나 ACK를 기다리지 않습니다. 미수신 범위는 빈 입력으로 간주하지 않습니다.
 - `receive(senderId, packet)`은 동일 호스트·그룹·epoch·프로토콜의 연속 범위만 받습니다. 이전 epoch·잘못된 호스트·완전히 중복된 범위는 false, 틈·부분 겹침·용량 위반은 예외입니다. 수신 실패는 기존 확정 범위를 변경하지 않습니다. 어댑터는 누락 범위를 재전송하거나 명시적 재입장/복구를 해야 합니다.
 - `advance(targetTick, maxSteps = 8)` (버퍼 한도가 8 미만이면 그 한도)는 확정 범위 안에서만 게임의 동기 step을 호출합니다. step은 명령을 읽고 게임 상태를 갱신하며 모듈에 재진입하지 않습니다. step 예외 뒤 replica는 실패 상태가 되고 다시 진행하지 않습니다.

@@ -112,6 +112,17 @@ export class RegionInputHost {
         return TICK;
     }
 
+    // Network requests are fenced in both directions by the group and epoch.
+    receiveInput(senderId, packet) {
+        if (packet?.groupId !== this.#group.id || packet.epoch !== this.#group.epoch) {
+            return false;
+        }
+        if (packet.version !== REGION_SYNC_VERSION) {
+            throw new Error('Region protocol version mismatch');
+        }
+        return this.submit(senderId, packet.sequence, packet.payload);
+    }
+
     // No accepted input may be lost at the exclusive transition boundary.
     stopAt(tick) {
         integer(tick, 'stop tick', this.#nextTick);

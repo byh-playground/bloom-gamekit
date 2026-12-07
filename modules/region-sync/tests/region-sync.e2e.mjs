@@ -122,7 +122,10 @@ MIGRATION.ready('ab', 'bob', 8);
 MIGRATION.commit();
 
 const NH = createRegionInputHost({ group: NEW, tick: 8 });
-assert.equal(NH.submit('bob', 0, Uint8Array.of(2)), 10);
+const REQUEST = { version: 1, groupId: 'ab', epoch: 2, sequence: 0, payload: Uint8Array.of(2) };
+assert.equal(NH.receiveInput('bob', { ...REQUEST, epoch: 1 }), false);
+assert.equal(NH.receiveInput('bob', REQUEST), 10);
+assert.equal(NH.receiveInput('bob', REQUEST), false);
 assert.equal(NB.replica.receive('alice', SECOND), false);
 NH.stopAt(12);
 advance(NH, [NA, NB], 12);
