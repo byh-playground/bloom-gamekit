@@ -153,4 +153,39 @@ assert.deepEqual(SA.state, { alice: 27 });
 assert.deepEqual(SB.state, { bob: 31 });
 assert.equal(SA.replica.tick, 15);
 assert.equal(SB.replica.tick, 14);
+// A failed transition can be abandoned without changing the old group's state.
+const REJOIN = group('a', 4, 'alice', ['alice', 'carol']);
+const ABORTED = createRegionTransition({
+    id: 'aborted-join',
+    tick: 15,
+    sources: [{ group: A2 }],
+    targets: [{ group: REJOIN, sourceIds: ['a'] }],
+});
+assert.equal(ABORTED.requiresSnapshot('a'), true);
+ABORTED.confirmSource('a', 'alice', 15);
+ABORTED.abort();
+assert.throws(() => ABORTED.commit());
+
+// Empty ranges allocate no command records; small buffer limits still advance.
+const LIMITS = { maxBatchTicks: 2, maxBufferedTicks: 2, inputDelayTicks: 0 };
+const SMALL_HOST = createRegionInputHost({ group: A2, tick: 15, options: LIMITS });
+let stepped = 0;
+const SMALL_REPLICA = createRegionInputReplica({
+    group: A2,
+    tick: 15,
+    options: LIMITS,
+    step({ commands }) {
+        assert.equal(commands.length, 0);
+        stepped++;
+    },
+});
+assert.equal(SMALL_REPLICA.receive('alice', SMALL_HOST.seal(17)), true);
+assert.equal(SMALL_REPLICA.advance(17), 2);
+assert.equal(stepped, 2);
+SMALL_HOST.stopAt(17);
+SMALL_REPLICA.stopAt(17);
+SMALL_HOST.resume();
+SMALL_REPLICA.resume();
+assert.equal(SMALL_REPLICA.receive('alice', SMALL_HOST.seal(18)), true);
+assert.equal(SMALL_REPLICA.advance(18), 1);
 console.log('Region input sync: independent worlds, merge, delayed peer, host change and split PASS');

@@ -31,7 +31,7 @@ function limits(options = {}) {
         if (!Object.hasOwn(DEFAULT_LIMITS, KEY)) {
             throw new TypeError('Unknown region limit: ' + KEY);
         }
-        integer(RESULT[KEY], KEY, KEY === 'inputDelayTicks' ? 0 : 1, 65536);
+        integer(RESULT[KEY], KEY, KEY === 'inputDelayTicks' ? 0 : 1, KEY === 'maxPlayers' ? 256 : 65536);
     }
     if (RESULT.maxBatchTicks > RESULT.maxBufferedTicks || RESULT.maxPendingCommands > RESULT.maxBufferedCommands) {
         throw new RangeError('Inconsistent region limits');
@@ -244,6 +244,10 @@ export class RegionInputReplica {
         ) {
             throw new RangeError('Region input gap, boundary or capacity exceeded');
         }
+        if (packet.commands.length === 0) {
+            this.#sealedThrough = packet.toTick;
+            return true;
+        }
         // Validate the whole packet before changing the accepted range.
         const SEQUENCES = new Map();
         const COMMANDS = new Map();
@@ -281,7 +285,7 @@ export class RegionInputReplica {
         return true;
     }
 
-    advance(targetTick, maxSteps = 8) {
+    advance(targetTick, maxSteps = Math.min(8, this.#limits.maxBufferedTicks)) {
         this.#assertIdle();
         integer(targetTick, 'target tick', this.#tick);
         integer(maxSteps, 'max steps', 1, this.#limits.maxBufferedTicks);
@@ -411,7 +415,9 @@ export function createRegionTransition({ id, tick, sources, targets }) {
         requiresSnapshot(targetId) {
             const GROUP = getTarget(targetId);
             const IDS = TARGET_SOURCES.get(targetId);
-            return IDS.length !== 1 || GROUP.players.some((player) => !SOURCE_GROUPS.get(IDS[0]).players.includes(player));
+            return (
+                IDS.length !== 1 || GROUP.players.some((player) => !SOURCE_GROUPS.get(IDS[0]).players.includes(player))
+            );
         },
         // The game provides boundary state (local reference or received snapshot).
         // compose is synchronous and must not mutate the source states.
@@ -452,11 +458,7 @@ export function createRegionTransition({ id, tick, sources, targets }) {
         ready(targetId, playerId, boundaryTick) {
             assertPreparing();
             const GROUP = getTarget(targetId);
-            if (
-                CONFIRMED.size !== SOURCE_GROUPS.size ||
-                !GROUP.players.includes(playerId) ||
-                boundaryTick !== tick
-            ) {
+            if (CONFIRMED.size !== SOURCE_GROUPS.size || !GROUP.players.includes(playerId) || boundaryTick !== tick) {
                 throw new Error('Invalid target readiness');
             }
             READY.get(targetId).add(playerId);

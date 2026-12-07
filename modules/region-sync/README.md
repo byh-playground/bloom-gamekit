@@ -45,7 +45,7 @@ const CHANGE = createRegionTransition({
 - `submit(senderId, sequence, payload)`는 연결의 참가자 ID와 증가하는 sequence, Uint8Array를 받습니다. 수락 시 예약 tick, 중복·비회원·용량·경계 거절 시 false를 반환합니다. 예약 tick 0도 성공입니다. payload는 복사합니다. 틱 내부 순서는 호스트 수락 순서입니다.
 - `seal(toTick)`은 `[fromTick, toTick)`의 모든 명령을 확정합니다. 빈 범위도 watermark로 알려야 합니다. 호스트는 느린 참가자의 제출이나 ACK를 기다리지 않습니다. 미수신 범위는 빈 입력으로 간주하지 않습니다.
 - `receive(senderId, packet)`은 동일 호스트·그룹·epoch·프로토콜의 연속 범위만 받습니다. 이전 epoch·잘못된 호스트·완전히 중복된 범위는 false, 틈·부분 겹침·용량 위반은 예외입니다. 수신 실패는 기존 확정 범위를 변경하지 않습니다. 어댑터는 누락 범위를 재전송하거나 명시적 재입장/복구를 해야 합니다.
-- `advance(targetTick, maxSteps = 8)`는 확정 범위 안에서만 게임의 동기 step을 호출합니다. step은 명령을 읽고 게임 상태를 갱신하며 모듈에 재진입하지 않습니다. step 예외 뒤 replica는 실패 상태가 되고 다시 진행하지 않습니다.
+- `advance(targetTick, maxSteps = 8)` (버퍼 한도가 8 미만이면 그 한도)는 확정 범위 안에서만 게임의 동기 step을 호출합니다. step은 명령을 읽고 게임 상태를 갱신하며 모듈에 재진입하지 않습니다. step 예외 뒤 replica는 실패 상태가 되고 다시 진행하지 않습니다.
 - 매 틱 세계 복제, 주기 snapshot, 자동 rollback, 유닛 상태 전송은 없습니다. 실행된 입력은 제거합니다. 기본 제한: delay 2 ticks, batch 64 ticks, replica buffer 128 ticks, host pending 256 commands, replica buffer 4096 commands, payload 1024 bytes, roster 256명. 같은 그룹은 같은 설정을 사용합니다. 시간 정책을 ms로 구성하는 게임은 deterministic의 tickTime으로 변환합니다.
 
 ## 병합·분리·호스트 이전
