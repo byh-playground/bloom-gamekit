@@ -38,7 +38,7 @@ room.transport.subscribe((packet) => {
 
 WebRTC 바이너리 전송과 Nostr 방·시그널링을 제공합니다. 게임 상태와 세션을 만들지 않습니다.
 
-공개 API: `WebRTCTransport, createWebRTCPeer, createNostrRoom, createLocalSignaler, createNostrGroupRoom, createNostrDynamicRoom, createNostrPublicRoom, createNostrSignaler, nostrCrypto`. 외부 import가 없는 `dist/transport.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
+공개 API: `WebRTCTransport, createWebRTCPeer, createNostrRoom, createLocalSignaler, createNostrGroupRoom, createNostrDynamicRoom, createNostrPublicRoom, createNostrSignaler, nostrCrypto, createStarTransports, createWebSocketTransport`. 외부 import가 없는 `dist/transport.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
 
 기존 rollback-netcode의 동일 함수를 책임별로 이동했습니다. [공개 타입](./index.d.ts), [개발 계약](../rollback/CONTRACT.md), [상세 사용법과 이전](../rollback/docs/api-migration.md)을 따릅니다. 이 모듈은 게임 규칙·권위 상태를 정의하지 않습니다.
 
@@ -270,3 +270,47 @@ const session = createRoomSession({
 현재 장기 검증은 `npm test`의 실제 브라우저 시나리오와 `npm run test:network`의 RTC·방 수명주기 시나리오로 수행합니다. 이 절의 과거 단위 검증 코드는 개발 완료 시 제거했으며 결과·소스 해시는 Git 이력과 provenance 기록으로 확인합니다. 로컬 RTC 시나리오를 공용 relay/NAT·모바일 기기 검증으로 확대 해석하지 않습니다.
 
 중간 roster 광고를 놓친 승계는 이전 lease를 후보에서 제외하고 원래 만료 뒤 새로 발행된 승계 광고를 기다리며, 그동안 `PUBLIC_HANDOVER_PENDING`으로 명시적으로 실패할 수 있습니다. 이를 빈 목록으로 보고 새 세계를 만들지 않습니다.
+
+## 연결 토폴로지와 전용 중계 서버
+
+고정 인원 방의 `createNostrGroupRoom({ topology: 'mesh' | 'star' })`는 기존부터 두 방식을 지원합니다(기본 mesh). star에서는 논리 peer API가 같고 실제 RTC만 호스트를 경유합니다. 1대1에서는 두 연결 모양이 같습니다. 동적 `createNostrDynamicRoom` / public room은 기존 mesh 계약을 유지합니다.
+
+외부 서버를 연결 중심으로 사용할 때는 같은 router를 직접 구성합니다.
+
+```js
+import { createStarTransports, createWebSocketTransport } from './transport.js';
+
+// A game server supplies one accepted socket per real player.
+const ROUTER = createStarTransports({
+    players: ['a', 'b', 'c'],
+    localPlayerId: 'relay',
+    hostPlayerId: 'relay',
+    externalHost: true,
+    sessionId: 'unique-fixed-session',
+    physicalTransports: new Map([
+        ['a', createWebSocketTransport({ socket: socketA })],
+        ['b', createWebSocketTransport({ socket: socketB })],
+        ['c', createWebSocketTransport({ socket: socketC })],
+    ]),
+});
+// ROUTER.transports is empty on the server. No rollback session or game engine.
+
+// On a client (same roster and sessionId):
+const CLIENT = createStarTransports({
+    players: ['a', 'b', 'c'],
+    localPlayerId: 'a',
+    hostPlayerId: 'relay',
+    externalHost: true,
+    sessionId: 'unique-fixed-session',
+    physicalTransports: new Map([['relay', createWebSocketTransport({ socket })]]),
+});
+for (const [id, link] of CLIENT.transports) {
+    session.attachTransport(id, link);
+}
+```
+
+- `externalHost: true`는 중계 호스트가 실제 roster 밖의 ID일 때만 허용합니다. 서버 자신을 rollback 플레이어·authorityPlayerId에 추가하지 않습니다. 실제 참가자 중 하나를 기존 게임의 snapshot authority로 지정합니다.
+- 모든 endpoint에 **같은 순서**의 고정 roster(2~8인), sessionId와 topology를 사용합니다. 세션·roster가 바뀌면 새 router를 구성합니다. 외부 relay는 모든 플레이어의 물리 연결을 갖고, 각 클라이언트는 relay 연결 하나만 갖습니다. router는 기존 rollback 패킷을 그대로 전달하며 틱이나 입력을 확정하지 않습니다. 복구 시 snapshot·제어 패킷도 중계합니다.
+- 이진 `createWebSocketTransport`는 이미 생성된 WebSocket의 reliable ordered 메시지와 기존 Transport의 send/subscribe/state를 연결합니다. 기본 메시지 상한 1 MiB, 송신 buffer 상한 2 MiB. 초과 메시지는 거절하고 송신 backpressure는 false입니다. 자체 무한 큐·재연결·타이머가 없습니다. close는 구독과 실제 socket을 닫습니다. router.close는 자신의 구독과 forwarding 큐를 정리하고 물리 carrier는 소유자가 닫습니다.
+- 기존 고정 star의 전달 실패/queue 상한 정책을 그대로 사용합니다. 목적지가 끊기면 router가 실패할 수 있습니다. 동적 지역·느린 참가자 격리 및 **서버 입력 틱 확정**에는 [region-sync](../region-sync/README.md)의 input relay를 사용합니다. 서버 endpoint, 방 배정, 실제 배포와 재연결은 앱 소유입니다.
+- 고정 시나리오: `node modules/transport/tests/relay.e2e.mjs` (빌드 후). 메모리 WebSocket-shaped carrier로 route 및 조각 패킷, 서버 입력 확정과 지연 피어 분리를 검증합니다. 실제 브라우저/NAT/서비스 운영 검증은 아닙니다.

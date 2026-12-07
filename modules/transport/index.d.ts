@@ -381,3 +381,27 @@ export interface PublicRoomOptions extends Omit<
 export function createNostrPublicRoom(options: PublicRoomOptions): Promise<PublicRoom>;
 
 /** 고정 roster Core와 RoomSession 모두 같은 스케줄 capability를 제공한다. */
+
+/** An existing binary WebSocket; the caller owns connection setup and room routing. */
+export function createWebSocketTransport(options: {
+    socket: WebSocket;
+    maxMessageBytes?: number;
+    maxBufferedBytes?: number;
+    onError?: (error: Error) => void;
+}): Transport;
+
+/** Fixed-roster logical peer routing over an elected player or an external relay. */
+export function createStarTransports(options: {
+    players: PlayerId[];
+    localPlayerId: PlayerId;
+    hostPlayerId: PlayerId;
+    sessionId: string;
+    externalHost?: boolean;
+    physicalTransports: Map<PlayerId, Transport>;
+    onError?: (error: Error) => void;
+    maxQueuedBytes?: number;
+}): {
+    transports: Map<PlayerId, Transport>;
+    readonly metrics: NonNullable<GroupRoom['metrics']>;
+    close(): void;
+};

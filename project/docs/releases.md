@@ -1,3 +1,7 @@
+## v0.67.10 (2026-12-07)
+
+호환 기능 추가(PATCH). 고정 방의 기존 mesh/star 선택을 유지하고 `transport`의 star router와 이진 WebSocket carrier를 공개했습니다. 실제 게임에 참가하지 않는 외부 서버도 기존 rollback 패킷을 중계할 수 있습니다. `region-sync`는 `hostKind: 'server'`와 입력 relay/client 링크를 지원해 월드 시뮬레이션 없이 동일한 명령 확정 코어를 서버에서 실행합니다. 동적 Nostr 방의 mesh 연결 계약과 기존 소비 게임의 고정 버전은 바꾸지 않습니다.
+
 ## v0.67.9 (2026-12-07)
 
 호환 기능 추가(PATCH). [region-sync](../../modules/region-sync/README.md)는 핀모리 IO의 독립 지역 병합·분리를 위해 호스트 확정 입력 범위, 복제본 실행, 전환 경계·epoch·준비 확인을 제공합니다. 주기적인 게임 상태 전송이나 롤백 저장은 하지 않습니다. 전송 연결, 지역 탐색, 게임별 상태 합성·분할은 소비자 책임입니다. 기존 모듈 API는 유지합니다.

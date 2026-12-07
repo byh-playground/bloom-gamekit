@@ -9,6 +9,7 @@ export function createStarTransports({
     localPlayerId,
     hostPlayerId,
     sessionId,
+    externalHost = false,
     physicalTransports,
     onError = () => {},
     maxQueuedBytes = 5 * 1024 * 1024,
@@ -18,8 +19,9 @@ export function createStarTransports({
         players.length < 2 ||
         players.length > 8 ||
         new Set(players).size !== players.length ||
-        !players.includes(localPlayerId) ||
-        !players.includes(hostPlayerId) ||
+        typeof externalHost !== 'boolean' ||
+        (!players.includes(localPlayerId) && !(externalHost && localPlayerId === hostPlayerId)) ||
+        (externalHost ? players.includes(hostPlayerId) || typeof hostPlayerId !== 'string' || !hostPlayerId : !players.includes(hostPlayerId)) ||
         typeof sessionId !== 'string' ||
         !(physicalTransports instanceof Map) ||
         typeof onError !== 'function'
@@ -280,7 +282,7 @@ export function createStarTransports({
     const TIMER = setInterval(pump, 16);
     TIMER.unref?.();
     const TRANSPORTS = new Map();
-    for (const REMOTE of players.filter((id) => id !== localPlayerId)) {
+    for (const REMOTE of externalHost && IS_HOST ? [] : players.filter((id) => id !== localPlayerId)) {
         LISTENERS.set(REMOTE, new Set());
         STATUS_LISTENERS.set(REMOTE, new Set());
         const PHYSICAL = IS_HOST ? REMOTE : hostPlayerId;

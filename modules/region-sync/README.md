@@ -41,7 +41,7 @@ const CHANGE = createRegionTransition({
 ## 계약
 
 - 독립 ESM `region-sync.js`입니다. 월드 ID별 라우팅, 공통 시계, 연결, 바이너리 인코딩, 신뢰 가능한 순서 보장 전송, 재전송과 타이머는 소비자가 맡습니다. tick은 **다음 실행할 틱**입니다. 경계 tick의 상태는 그 직전 틱까지 실행한 상태입니다.
-- 그룹은 문자열 `id`, 안전 정수 `epoch`, 문자열 `hostId`, 중복 없는 문자열 `players`입니다. 호스트도 replica를 실행합니다. 그룹/epoch마다 입력 sequence는 0부터 시작할 수 있습니다.
+- 그룹은 문자열 `id`, 안전 정수 `epoch`, 문자열 `hostId`, 중복 없는 문자열 `players`입니다. 기본 player host도 replica를 실행합니다. `hostKind: 'server'`는 roster에 포함되지 않는 호스트이며 replica를 실행하지 않습니다. 그룹/epoch마다 입력 sequence는 0부터 시작할 수 있습니다.
 - `submit(senderId, sequence, payload)`는 연결의 참가자 ID와 증가하는 sequence, Uint8Array를 받습니다. 수락 시 예약 tick, 중복·비회원·용량·경계 거절 시 false를 반환합니다. 예약 tick 0도 성공입니다. payload는 복사합니다. 틱 내부 순서는 호스트 수락 순서입니다.
 - 원격 입력은 `receiveInput(senderId, { version, groupId, epoch, sequence, payload })`로 받습니다. 현재 그룹과 epoch만 수락하고 transport의 발신자 ID를 사용합니다. 로컬 호스트 입력은 `submit`으로 제출할 수 있습니다.
 - `seal(toTick)`은 `[fromTick, toTick)`의 모든 명령을 확정합니다. 빈 범위도 watermark로 알려야 합니다. 호스트는 느린 참가자의 제출이나 ACK를 기다리지 않습니다. 미수신 범위는 빈 입력으로 간주하지 않습니다.
@@ -64,3 +64,45 @@ const CHANGE = createRegionTransition({
 ## 검증
 
 `npm run build` 후 `node modules/region-sync/tests/region-sync.e2e.mjs`로 독립 이동 → 병합 → 지연된 참가자 → 호스트 변경 → 분리의 고정 시나리오를 실행합니다. 실제 브라우저 P2P, TURN, 모바일, 핀모리 부하는 별도 검증이 필요합니다.
+
+## Player host / Server host 입력 연결
+
+입력 확정 코어는 동일하고 실제 host가 플레이어인지 외부 경량 서버인지만 선택합니다. 외부 서버는 world·step·snapshot을 만들지 않습니다.
+
+```js
+import { createRegionInputHost, createRegionInputRelay } from './region-sync.js';
+import { createWebSocketTransport } from './transport.js';
+
+const GROUP = { id: 'region', epoch: 0, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
+const HOST = createRegionInputHost({ group: GROUP, tick: 100, options: { inputDelayTicks: 1 } });
+const RELAY = createRegionInputRelay({ host: HOST });
+
+// On the server: each socket already belongs to the given player and region.
+RELAY.attach('a', createWebSocketTransport({ socket: socketA }));
+RELAY.attach('b', createWebSocketTransport({ socket: socketB }));
+// Call from the existing fixed-tick clock. No wait for input or peer ACK.
+RELAY.publish(101);
+```
+
+```js
+import { createRegionInputReplica, createRegionInputClient } from './region-sync.js';
+
+const REPLICA = createRegionInputReplica({
+    group: GROUP,
+    tick: 100,
+    step: ({ tick, commands }) => game.step(tick, commands),
+});
+const CLIENT = createRegionInputClient({
+    replica: REPLICA,
+    localPlayerId: 'a',
+    transport: createWebSocketTransport({ socket }),
+});
+CLIENT.submit(0, Uint8Array.of(1));
+REPLICA.advance(101);
+```
+
+- `hostKind: 'server'`이면 hostId는 실제 players에 들어가지 않습니다. 생략하면 기존 player host입니다. 서버 source의 기본 경계 보고자는 정렬 roster의 첫 플레이어이며 게임이 다른 실제 복제본을 지정할 수 있습니다.
+- Player host도 동일한 relay를 사용하고 로컬 입력은 host.submit, publish 반환의 packet은 로컬 replica.receive로 실행합니다. reliable ordered WebRTC app/control carrier 또는 WebSocket을 연결합니다. 기존 rollback의 unordered input channel을 그대로 넘기지 않습니다.
+- Relay는 확정 범위를 기존 binary value codec으로 한 번 인코딩하고 각 연결에 전송합니다. 플레이어는 정렬 roster의 index로 인코딩합니다. epoch가 바뀌면 새 링크를 구성합니다. host의 attach는 송신자 ID를 연결에 고정합니다. client.submit의 true는 로컬 송신 수락이지 호스트 실행 ACK가 아닙니다.
+- 기본 wire 상한 1 MiB, 구성할 때 전체 batch가 들어갈 용량(1024 + maxPendingCommands × (maxPayloadBytes + 64))을 요구합니다. 작은 RTC app carrier에서는 명령 수/크기와 maxPacketBytes를 함께 줄입니다. 링크가 끊기거나 backpressure로 send가 false면 해당 참가자만 제거하고 failedPlayers와 onPeerError로 알립니다. 다른 참가자와 host는 계속 진행합니다. 링크는 재전송/자동 재입장을 하지 않으며 상태/입력 경계를 복구한 뒤 새 링크를 연결해야 합니다.
+- 이 코드는 WebSocket 서버의 listen/upgrade, 그룹 발견, 논리 시계, 병합 스냅샷 경로를 구현하지 않습니다. 실제 입력 중계 endpoint는 앱에서 한 번 연결합니다. 기존 rollback 패킷을 그대로 중계하는 외부 relay는 transport 문서의 star router를 사용합니다.
