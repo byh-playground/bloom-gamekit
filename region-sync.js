@@ -58,11 +58,40 @@ function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
     players: Object.freeze(PLAYERS)
   });
 }
-function copyPayload(payload, maxBytes) {
+function createAdmissions(group) {
+  return {
+    indices: new Map(group.players.map((id, index) => [id, index])),
+    ids: [...group.players],
+    ticks: group.players.map(() => 0)
+  };
+}
+function authorizeAdmission(players, group, maximum, playerId, tick, earliest) {
+  identifier(playerId);
+  integer(tick, "activation tick");
+  const INDEX = players.indices.get(playerId);
+  if (players.ticks[INDEX] === tick) {
+    return false;
+  }
+  if (playerId === group.hostId || INDEX !== void 0 || players.ids.length >= maximum) {
+    throw new RangeError("Invalid or conflicting region admission");
+  }
+  integer(tick, "activation tick", earliest);
+  players.indices.set(playerId, players.ids.length);
+  players.ids.push(playerId);
+  players.ticks.push(tick);
+  return true;
+}
+function validatePayload(payload, maxBytes) {
   if (!(payload instanceof Uint8Array) || payload.byteLength > maxBytes) {
     throw new TypeError("Invalid region command payload");
   }
+}
+function copyPayload(payload, maxBytes) {
+  validatePayload(payload, maxBytes);
   return Uint8Array.from(payload);
+}
+function wouldDiscardAdmission(players, group, stopTick) {
+  return players.ticks.slice(group.players.length).some((tick) => tick >= stopTick);
 }
 var RegionInputHost = class {
   #group;
@@ -75,7 +104,7 @@ var RegionInputHost = class {
   constructor({ group, tick = 0, options }) {
     this.#limits = limits(options);
     this.#group = normalizeGroup(group, this.#limits.maxPlayers);
-    this.#players = new Set(this.#group.players);
+    this.#players = createAdmissions(this.#group);
     this.#nextTick = integer(tick, "tick");
   }
   get group() {
@@ -90,9 +119,25 @@ var RegionInputHost = class {
   get pendingCount() {
     return this.#pending.length;
   }
+  authorizePlayerAt(playerId, tick) {
+    if (tick >= this.#stopTick) {
+      throw new RangeError("Region admission crosses stop boundary");
+    }
+    return authorizeAdmission(this.#players, this.#group, this.#limits.maxPlayers, playerId, tick, this.#nextTick);
+  }
+  isPlayerActive(playerId, tick = this.#nextTick) {
+    const START = this.#players.ticks[this.playerIndex(playerId)];
+    return START !== void 0 && START <= tick;
+  }
+  playerIndex(playerId) {
+    return this.#players.indices.get(playerId);
+  }
+  playerIdAt(index) {
+    return this.#players.ids[index];
+  }
   // Sender identity comes from the transport. Rejection does not consume sequence.
   submit(senderId, sequence, payload) {
-    if (!this.#players.has(senderId)) {
+    if (!this.isPlayerActive(senderId)) {
       return false;
     }
     integer(sequence, "sequence");
@@ -125,6 +170,9 @@ var RegionInputHost = class {
   // No accepted input may be lost at the exclusive transition boundary.
   stopAt(tick) {
     integer(tick, "stop tick", this.#nextTick);
+    if (wouldDiscardAdmission(this.#players, this.#group, tick)) {
+      throw new RangeError("Region boundary would discard an announced admission");
+    }
     if (tick > this.#stopTick || this.#pending.some((command) => command.tick >= tick)) {
       throw new RangeError("Region boundary would discard accepted inputs");
     }
@@ -168,11 +216,19 @@ var RegionInputReplica = class {
   #step;
   #failed = false;
   #advancing = false;
-  constructor({ group, tick = 0, step, options }) {
+  #allowPartialFirstBatch;
+  constructor({ group, tick = 0, step, options, admissions = [], allowPartialFirstBatch = false }) {
     this.#limits = limits(options);
     this.#group = normalizeGroup(group, this.#limits.maxPlayers);
-    this.#players = new Set(this.#group.players);
+    this.#players = createAdmissions(this.#group);
     this.#tick = integer(tick, "tick");
+    if (!Array.isArray(admissions) || admissions.length > this.#limits.maxPlayers - this.#players.ids.length || typeof allowPartialFirstBatch !== "boolean") {
+      throw new TypeError("Invalid region snapshot options");
+    }
+    for (const { playerId: PLAYER_ID, tick: ACTIVATION_TICK } of admissions) {
+      authorizeAdmission(this.#players, this.#group, this.#limits.maxPlayers, PLAYER_ID, ACTIVATION_TICK, 0);
+    }
+    this.#allowPartialFirstBatch = allowPartialFirstBatch;
     this.#sealedThrough = this.#tick;
     if (typeof step !== "function") {
       throw new TypeError("Region step callback required");
@@ -205,6 +261,9 @@ var RegionInputReplica = class {
   stopAt(tick) {
     this.#assertIdle();
     integer(tick, "stop tick", this.#sealedThrough);
+    if (wouldDiscardAdmission(this.#players, this.#group, tick)) {
+      throw new RangeError("Region boundary would discard an announced admission");
+    }
     if (tick > this.#stopTick) {
       throw new RangeError("Region already has an earlier boundary");
     }
@@ -213,6 +272,30 @@ var RegionInputReplica = class {
   resume() {
     this.#assertIdle();
     this.#stopTick = Infinity;
+  }
+  authorizePlayerAt(playerId, tick) {
+    this.#assertIdle();
+    if (tick >= this.#stopTick) {
+      throw new RangeError("Region admission crosses stop boundary");
+    }
+    return authorizeAdmission(
+      this.#players,
+      this.#group,
+      this.#limits.maxPlayers,
+      playerId,
+      tick,
+      this.#sealedThrough
+    );
+  }
+  isPlayerActive(playerId, tick = this.#tick) {
+    const START = this.#players.ticks[this.playerIndex(playerId)];
+    return START !== void 0 && START <= tick;
+  }
+  playerIndex(playerId) {
+    return this.#players.indices.get(playerId);
+  }
+  playerIdAt(index) {
+    return this.#players.ids[index];
   }
   // Reliable ordered stream. Gaps require retransmission or explicit recovery.
   receive(senderId, packet) {
@@ -228,32 +311,41 @@ var RegionInputReplica = class {
     if (packet.toTick <= this.#sealedThrough) {
       return false;
     }
-    if (packet.fromTick !== this.#sealedThrough || packet.toTick > this.#stopTick || packet.toTick - packet.fromTick > this.#limits.maxBatchTicks || packet.toTick - this.#tick > this.#limits.maxBufferedTicks || !Array.isArray(packet.commands) || packet.commands.length > this.#limits.maxPendingCommands || this.#bufferedCount + packet.commands.length > this.#limits.maxBufferedCommands) {
+    const FIRST_TICK = this.#sealedThrough;
+    const PARTIAL = this.#allowPartialFirstBatch && packet.fromTick < FIRST_TICK;
+    if (packet.fromTick !== FIRST_TICK && !PARTIAL || packet.toTick > this.#stopTick || packet.toTick - packet.fromTick > this.#limits.maxBatchTicks || packet.toTick - this.#tick > this.#limits.maxBufferedTicks || !Array.isArray(packet.commands) || packet.commands.length > this.#limits.maxPendingCommands || this.#bufferedCount + packet.commands.length > this.#limits.maxBufferedCommands) {
       throw new RegionInputContinuityError("Region input gap, boundary or capacity exceeded");
     }
     if (packet.commands.length === 0) {
+      this.#allowPartialFirstBatch = false;
       this.#sealedThrough = packet.toTick;
       return true;
     }
     const SEQUENCES = /* @__PURE__ */ new Map();
     const COMMANDS = /* @__PURE__ */ new Map();
     let lastTick = packet.fromTick;
+    let acceptedCount = 0;
     for (const COMMAND of packet.commands) {
       const TICK = integer(COMMAND.tick, "command tick", lastTick, packet.toTick - 1);
       const PLAYER = COMMAND.playerId;
       const SEQUENCE = integer(COMMAND.sequence, "sequence");
-      if (!this.#players.has(PLAYER) || SEQUENCE <= (SEQUENCES.get(PLAYER) ?? this.#sequences.get(PLAYER) ?? -1)) {
+      if (!this.isPlayerActive(PLAYER, TICK) || SEQUENCE <= (SEQUENCES.get(PLAYER) ?? this.#sequences.get(PLAYER) ?? -1)) {
         throw new Error("Invalid region command owner or sequence");
       }
-      if (!COMMANDS.has(TICK)) {
-        COMMANDS.set(TICK, []);
+      if (TICK >= FIRST_TICK) {
+        if (!COMMANDS.has(TICK)) {
+          COMMANDS.set(TICK, []);
+        }
+        COMMANDS.get(TICK).push({
+          tick: TICK,
+          playerId: PLAYER,
+          sequence: SEQUENCE,
+          payload: copyPayload(COMMAND.payload, this.#limits.maxPayloadBytes)
+        });
+        acceptedCount++;
+      } else {
+        validatePayload(COMMAND.payload, this.#limits.maxPayloadBytes);
       }
-      COMMANDS.get(TICK).push({
-        tick: TICK,
-        playerId: PLAYER,
-        sequence: SEQUENCE,
-        payload: copyPayload(COMMAND.payload, this.#limits.maxPayloadBytes)
-      });
       lastTick = TICK;
       SEQUENCES.set(PLAYER, SEQUENCE);
     }
@@ -263,7 +355,8 @@ var RegionInputReplica = class {
     for (const [TICK, ROW] of COMMANDS) {
       this.#commands.set(TICK, ROW);
     }
-    this.#bufferedCount += packet.commands.length;
+    this.#bufferedCount += acceptedCount;
+    this.#allowPartialFirstBatch = false;
     this.#sealedThrough = packet.toTick;
     return true;
   }
@@ -961,8 +1054,6 @@ function createWire(session, maxPacketBytes) {
     maxEntries: LIMITS.maxPendingCommands * 16 + 64
   });
   const GROUP = session.group;
-  const PLAYERS = GROUP.players;
-  const INDEX = new Map(PLAYERS.map((id, i) => [id, i]));
   const HEADER = [REGION_SYNC_VERSION, GROUP.id, GROUP.epoch];
   CODEC.encode(HEADER);
   function unpack(data, length) {
@@ -1002,7 +1093,7 @@ function createWire(session, maxPacketBytes) {
         packet.toTick,
         packet.commands.map((command) => [
           command.tick,
-          INDEX.get(command.playerId),
+          session.playerIndex(command.playerId),
           command.sequence,
           command.payload
         ])
@@ -1023,10 +1114,14 @@ function createWire(session, maxPacketBytes) {
         fromTick: FRAME[3],
         toTick: FRAME[4],
         commands: FRAME[5].map((row) => {
-          if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[1]) || row[1] < 0 || row[1] >= PLAYERS.length) {
+          if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[1]) || row[1] < 0) {
             throw new TypeError("Invalid region wire command");
           }
-          return { tick: row[0], playerId: PLAYERS[row[1]], sequence: row[2], payload: row[3] };
+          const PLAYER_ID = session.playerIdAt(row[1]);
+          if (PLAYER_ID === void 0) {
+            throw new TypeError("Unknown region wire player index");
+          }
+          return { tick: row[0], playerId: PLAYER_ID, sequence: row[2], payload: row[3] };
         })
       };
     }
@@ -1069,7 +1164,7 @@ function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onPeerErro
     },
     attach(playerId, transport) {
       transportCheck(transport);
-      if (closed || !host.group.players.includes(playerId) || playerId === host.group.hostId || LINKS.has(playerId)) {
+      if (closed || !host.isPlayerActive(playerId) || playerId === host.group.hostId || LINKS.has(playerId)) {
         throw new Error("Invalid or duplicate region input link");
       }
       const LINK = { transport, unsubscribe: null };
@@ -1114,7 +1209,7 @@ function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onPeerErro
           fail(PLAYER, LINK, error);
         }
       }
-      return { packet: PACKET, failedPlayers: FAILED_PLAYERS };
+      return { packet: PACKET, bytes: DATA, failedPlayers: FAILED_PLAYERS };
     },
     close() {
       closed = true;
@@ -1128,11 +1223,12 @@ function createRegionInputClient({
   replica,
   localPlayerId,
   transport,
+  observer = false,
   maxPacketBytes = 1024 * 1024,
   onError = () => {
   }
 } = {}) {
-  if (!(replica instanceof RegionInputReplica) || !replica.group.players.includes(localPlayerId) || replica.group.hostId === localPlayerId || typeof onError !== "function") {
+  if (!(replica instanceof RegionInputReplica) || typeof localPlayerId !== "string" || !localPlayerId.length || localPlayerId.length > 128 || typeof observer !== "boolean" || !observer && !replica.isPlayerActive(localPlayerId) || replica.group.hostId === localPlayerId || typeof onError !== "function") {
     throw new TypeError("Region input replica or local player");
   }
   transportCheck(transport);
@@ -1158,7 +1254,7 @@ function createRegionInputClient({
       return failed;
     },
     submit(sequence, payload) {
-      if (closed || failed) {
+      if (closed || failed || !replica.isPlayerActive(localPlayerId)) {
         return false;
       }
       return transport.send(WIRE.input(sequence, payload)) !== false;
@@ -1211,11 +1307,61 @@ function createSingleRegionRecovery({ timeoutMs, onTimeout, schedule = setTimeou
     finish
   });
 }
+
+// modules/region-sync/batch-journal.js
+function createRegionBatchJournal({ group, maxTicks = 120, maxPackets = 120, maxBytes = 2 * 1024 * 1024 } = {}) {
+  if (typeof group?.id !== "string" || !group.id.length || !Number.isSafeInteger(group.epoch) || group.epoch < 0 || ![maxTicks, maxPackets, maxBytes].every((limit) => Number.isSafeInteger(limit) && limit > 0)) {
+    throw new RangeError("Invalid region batch journal configuration");
+  }
+  const { id: GROUP_ID, epoch: EPOCH } = group;
+  const ENTRIES = [];
+  let throughTick = null;
+  let retainedBytes = 0;
+  return Object.freeze({
+    get throughTick() {
+      return throughTick;
+    },
+    get oldestTick() {
+      return ENTRIES[0]?.fromTick ?? throughTick;
+    },
+    append(packet, bytes) {
+      if (packet?.groupId !== GROUP_ID || packet.epoch !== EPOCH || !Number.isSafeInteger(packet.fromTick) || packet.fromTick < 0 || !Number.isSafeInteger(packet.toTick) || packet.toTick <= packet.fromTick || throughTick !== null && packet.fromTick !== throughTick) {
+        throw new RangeError("Noncontiguous region batch journal append");
+      }
+      if (!(bytes instanceof Uint8Array) || !bytes.byteLength) {
+        throw new TypeError("Invalid region batch journal bytes");
+      }
+      const { fromTick: FROM_TICK, toTick: TO_TICK } = packet;
+      throughTick = TO_TICK;
+      if (bytes.byteLength > maxBytes || TO_TICK - FROM_TICK > maxTicks) {
+        ENTRIES.length = 0;
+        retainedBytes = 0;
+        return;
+      }
+      ENTRIES.push({ fromTick: FROM_TICK, toTick: TO_TICK, bytes: Uint8Array.from(bytes) });
+      retainedBytes += bytes.byteLength;
+      while (ENTRIES.length > maxPackets || retainedBytes > maxBytes || TO_TICK - ENTRIES[0].fromTick > maxTicks) {
+        retainedBytes -= ENTRIES.shift().bytes.byteLength;
+      }
+    },
+    readFrom(tick) {
+      if (!Number.isSafeInteger(tick) || tick < 0) {
+        throw new RangeError("Invalid region replay tick");
+      }
+      if (tick === throughTick) {
+        return [];
+      }
+      const FIRST = ENTRIES.findIndex((entry) => entry.fromTick <= tick && tick < entry.toTick);
+      return FIRST === -1 ? null : ENTRIES.slice(FIRST).map((entry) => Uint8Array.from(entry.bytes));
+    }
+  });
+}
 export {
   REGION_SYNC_VERSION,
   RegionInputContinuityError,
   RegionInputHost,
   RegionInputReplica,
+  createRegionBatchJournal,
   createRegionInputClient,
   createRegionInputHost,
   createRegionInputRelay,
