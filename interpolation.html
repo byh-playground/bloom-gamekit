@@ -855,15 +855,97 @@
       startedAt: now
     };
   }
+  var SAMPLE_COUNT = 128;
+  var RECOVERY_MS = 12e3;
+  var WINDOW_MS = 6e3;
+  var UPDATE_MS = 500;
+  var RATE_DELTA = 0.05;
+  var AdaptivePacing = class {
+    constructor(stepMs, baseMs, maxMs) {
+      this.stepMs = stepMs;
+      this.baseMs = baseMs;
+      this.maxMs = maxMs;
+      this.observed = new Float64Array(SAMPLE_COUNT);
+      this.offsets = new Float64Array(SAMPLE_COUNT);
+      this.scratch = new Float64Array(SAMPLE_COUNT);
+      this.reset();
+    }
+    reset() {
+      this.size = 0;
+      this.next = 0;
+      this.lastAt = -Infinity;
+      this.lastTime = -Infinity;
+      this.lastUnstable = -Infinity;
+      this.nextUpdate = 0;
+      this.baseline = null;
+      this.targetMs = this.baseMs;
+      this.rate = 1;
+    }
+    observe(timeMs, atMs, displayAtMs, displayedMs) {
+      if (timeMs <= this.lastTime || atMs < this.lastAt) {
+        return;
+      }
+      if (atMs === this.lastAt) {
+        this.offsets[(this.next + SAMPLE_COUNT - 1) % SAMPLE_COUNT] = atMs - timeMs;
+      } else {
+        if (atMs - this.lastAt - (timeMs - this.lastTime) > this.stepMs / 2) {
+          this.lastUnstable = atMs;
+        }
+        this.observed[this.next] = atMs;
+        this.offsets[this.next] = atMs - timeMs;
+        this.next = (this.next + 1) % SAMPLE_COUNT;
+        this.size = Math.min(SAMPLE_COUNT, this.size + 1);
+      }
+      this.lastAt = atMs;
+      this.lastTime = timeMs;
+      if (atMs >= this.nextUpdate) {
+        this.nextUpdate = atMs + UPDATE_MS;
+        let size = 0;
+        for (let i = 0; i < this.size; i++) {
+          if (atMs - this.observed[i] <= WINDOW_MS) {
+            this.scratch[size++] = this.offsets[i];
+          }
+        }
+        if (size >= 12) {
+          const SAMPLES = this.scratch.subarray(0, size).sort();
+          this.baseline = SAMPLES[Math.ceil(size * 0.2) - 1];
+          const SPREAD = SAMPLES[Math.ceil(size * 0.95) - 1] - this.baseline;
+          const JITTER = Math.max(0, SPREAD - this.stepMs / 4);
+          this.targetMs = Math.min(this.maxMs, this.baseMs + JITTER);
+          if (JITTER > 0) {
+            this.lastUnstable = atMs;
+          }
+        }
+      }
+      if (this.baseline === null || !Number.isFinite(displayedMs)) {
+        return;
+      }
+      const DELAY = displayAtMs - this.baseline - displayedMs;
+      const DEAD_BAND = Math.min(16, this.stepMs / 5);
+      const SHORTFALL = this.targetMs - DELAY - DEAD_BAND;
+      const EXCESS = DELAY - this.targetMs - DEAD_BAND;
+      this.rate = 1;
+      if (this.targetMs > this.baseMs && SHORTFALL > 0) {
+        this.rate -= Math.min(RATE_DELTA, SHORTFALL / 1e3);
+      } else if (atMs - this.lastUnstable >= RECOVERY_MS && EXCESS > 0) {
+        this.rate += Math.min(RATE_DELTA, EXCESS / 1e3);
+      }
+    }
+  };
   var BoundedPlayhead = class {
-    constructor(stepMs, delayMs) {
+    constructor(stepMs, delayMs, adaptiveMaxDelayMs) {
       this.stepMs = stepMs;
       this.delayMs = delayMs;
+      this.historyDelayMs = adaptiveMaxDelayMs ?? delayMs;
+      this.pacing = adaptiveMaxDelayMs === void 0 ? null : new AdaptivePacing(stepMs, delayMs, adaptiveMaxDelayMs);
       this.latest = -Infinity;
       this.time = 0;
       this.wall = 0;
       this.rate = 1;
       this.terminalEnd = null;
+    }
+    get effectiveRate() {
+      return this.rate === 1 && this.terminalEnd === null ? this.pacing?.rate ?? 1 : this.rate;
     }
     sample(nowMs) {
       if (!Number.isFinite(this.latest)) {
@@ -872,7 +954,7 @@
       if (this.rate === 0) {
         return this.time;
       }
-      return Math.min(this.terminalEnd ?? this.latest, this.time + (nowMs - this.wall) * this.rate);
+      return Math.min(this.terminalEnd ?? this.latest, this.time + (nowMs - this.wall) * this.effectiveRate);
     }
     // 표본을 넣을 시각. displayMs는 지금 표시 시계(마지막으로 읽은 프레임 시각), nowMs는 표본이 나온 시각
     // (틱 예정 시각·수신 시각, displayMs보다 과거가 아닌 값)입니다.
@@ -892,15 +974,23 @@
       }
       let time = newEpoch ? snap ? timeMs : timeMs - this.delayMs : this.sample(nowMs);
       if (!newEpoch && this.rate > 0) {
-        time = Math.max(time, timeMs - this.delayMs - this.stepMs);
+        time = Math.max(time, timeMs - this.historyDelayMs - this.stepMs);
       }
       return { latest: timeMs, time: Math.min(timeMs, time), wall: nowMs };
     }
-    commit(plan) {
+    commit(plan, newEpoch, observedAt, displayAt) {
+      const PACE = this.pacing;
+      const DISPLAYED = PACE && this.sample(displayAt);
       this.latest = plan.latest;
       this.time = plan.time;
       this.wall = plan.wall;
       this.terminalEnd = null;
+      if (PACE && newEpoch) {
+        PACE.reset();
+      }
+      if (PACE && this.rate === 1 && observedAt !== null) {
+        PACE.observe(plan.latest, observedAt, displayAt, newEpoch ? plan.time : DISPLAYED);
+      }
     }
     finish(tailMs, nowMs) {
       if (!Number.isFinite(this.latest)) {
@@ -921,8 +1011,11 @@
     setRate(rate, nowMs) {
       const DISPLAYED = this.sample(nowMs);
       if (DISPLAYED !== null) {
-        this.time = rate > 0 ? Math.max(DISPLAYED, this.latest - this.delayMs - this.stepMs) : DISPLAYED;
+        this.time = rate > 0 ? Math.max(DISPLAYED, this.latest - this.historyDelayMs - this.stepMs) : DISPLAYED;
         this.wall = nowMs;
+      }
+      if (rate !== this.rate) {
+        this.pacing?.reset();
       }
       this.rate = rate;
     }
