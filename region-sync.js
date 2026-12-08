@@ -116,6 +116,9 @@ var RegionInputHost = class {
   get nextTick() {
     return this.#nextTick;
   }
+  get lastPendingTick() {
+    return this.#pending.at(-1)?.tick ?? null;
+  }
   get pendingCount() {
     return this.#pending.length;
   }
@@ -136,7 +139,7 @@ var RegionInputHost = class {
     return this.#players.ids[index];
   }
   // Sender identity comes from the transport. Rejection does not consume sequence.
-  submit(senderId, sequence, payload) {
+  submit(senderId, sequence, payload, earliestTick = this.#nextTick) {
     if (!this.isPlayerActive(senderId)) {
       return false;
     }
@@ -144,8 +147,13 @@ var RegionInputHost = class {
     if (sequence <= (this.#sequences.get(senderId) ?? -1)) {
       return false;
     }
-    const TICK = integer(this.#nextTick + this.#limits.inputDelayTicks, "execute tick");
-    if (TICK >= this.#stopTick || this.#pending.length >= this.#limits.maxPendingCommands) {
+    integer(earliestTick, "earliest execute tick", this.#nextTick);
+    const TICK = Math.max(
+      integer(this.#nextTick + this.#limits.inputDelayTicks, "execute tick"),
+      earliestTick,
+      this.#pending.at(-1)?.tick ?? this.#nextTick
+    );
+    if (TICK >= this.#stopTick || TICK - this.#nextTick >= this.#limits.maxBufferedTicks || this.#pending.length >= this.#limits.maxPendingCommands) {
       return false;
     }
     this.#pending.push({
@@ -158,14 +166,14 @@ var RegionInputHost = class {
     return TICK;
   }
   // Network requests are fenced in both directions by the group and epoch.
-  receiveInput(senderId, packet) {
+  receiveInput(senderId, packet, earliestTick = this.#nextTick) {
     if (packet?.groupId !== this.#group.id || packet.epoch !== this.#group.epoch) {
       return false;
     }
     if (packet.version !== REGION_SYNC_VERSION) {
       throw new Error("Region protocol version mismatch");
     }
-    return this.submit(senderId, packet.sequence, packet.payload);
+    return this.submit(senderId, packet.sequence, packet.payload, earliestTick);
   }
   // No accepted input may be lost at the exclusive transition boundary.
   stopAt(tick) {
@@ -1356,16 +1364,290 @@ function createRegionBatchJournal({ group, maxTicks = 120, maxPackets = 120, max
     }
   });
 }
+
+// modules/region-sync/command-dispatch.js
+function createRegionCommandDispatcher({
+  dispatch,
+  now = () => performance.now(),
+  schedule = setTimeout,
+  cancel = clearTimeout,
+  deadline = () => Infinity,
+  mode = "adaptive",
+  maxWaitMs = 8,
+  maxQueued = 128,
+  sampleMs = 250,
+  highRate = 300,
+  lowRate = 120,
+  highCPU = 0.12,
+  lowCPU = 0.04,
+  enterWindows = 2,
+  exitWindows = 4
+} = {}) {
+  if (typeof dispatch !== "function" || !["adaptive", "immediate", "batch"].includes(mode) || !Number.isFinite(maxWaitMs) || maxWaitMs < 0 || !Number.isInteger(maxQueued) || maxQueued < 1 || !Number.isFinite(sampleMs) || sampleMs <= 0 || highRate <= lowRate || highCPU <= lowCPU || !Number.isInteger(enterWindows) || enterWindows < 1 || !Number.isInteger(exitWindows) || exitWindows < 1) {
+    throw new RangeError("Invalid adaptive command dispatch options");
+  }
+  let queue = [];
+  let timer = null;
+  let timerAt = Infinity;
+  let closed = false;
+  let batching = mode === "batch";
+  let high = 0;
+  let low = 0;
+  let offered = 0;
+  let cost = 0;
+  let sampleAt = now();
+  let firstAt = 0;
+  let maxWait = 0;
+  let flushes = 0;
+  let batched = 0;
+  function sample(at) {
+    const ELAPSED = at - sampleAt;
+    if (mode !== "adaptive" || ELAPSED < sampleMs) {
+      return;
+    }
+    const RATE = offered * 1e3 / ELAPSED;
+    const CPU = cost / ELAPSED;
+    high = RATE >= highRate || CPU >= highCPU ? high + 1 : 0;
+    low = RATE <= lowRate && CPU <= lowCPU ? low + 1 : 0;
+    if (batching && (low >= exitWindows || ELAPSED >= sampleMs * (exitWindows + 1))) {
+      batching = false;
+    }
+    if (!batching && high >= enterWindows) {
+      batching = true;
+    }
+    offered = 0;
+    cost = 0;
+    sampleAt = at;
+  }
+  function flush() {
+    if (timer !== null) {
+      cancel(timer);
+    }
+    timer = null;
+    timerAt = Infinity;
+    if (closed || !queue.length) {
+      return;
+    }
+    const ENTRIES = queue;
+    queue = [];
+    const AT = now();
+    maxWait = Math.max(maxWait, AT - firstAt);
+    flushes++;
+    if (ENTRIES.length > 1) {
+      batched += ENTRIES.length;
+    }
+    dispatch(ENTRIES, AT);
+    cost += Math.max(0, now() - AT);
+  }
+  return Object.freeze({
+    enqueue(input, recipients = 1) {
+      if (closed) {
+        return false;
+      }
+      const AT = now();
+      sample(AT);
+      offered += Math.max(0, recipients);
+      if (!queue.length) {
+        firstAt = AT;
+      }
+      queue.push(input);
+      const WAKE = Math.min(firstAt + maxWaitMs, deadline(AT));
+      if (!batching || queue.length >= maxQueued || WAKE <= AT) {
+        flush();
+      } else if (WAKE < timerAt) {
+        if (timer !== null) {
+          cancel(timer);
+        }
+        timerAt = WAKE;
+        timer = schedule(flush, WAKE - AT);
+      }
+      return true;
+    },
+    flush,
+    sample(at = now()) {
+      sample(at);
+    },
+    snapshot() {
+      return { batching, queued: queue.length, maxWaitMs: maxWait, flushes, batched };
+    },
+    close() {
+      closed = true;
+      if (timer !== null) {
+        cancel(timer);
+      }
+      timer = null;
+      timerAt = Infinity;
+      queue = [];
+    }
+  });
+}
+
+// modules/region-sync/command-stream.js
+var REGION_COMMAND_FRAME = 253;
+var REGION_SEAL_FRAME = 254;
+var HEADER_BYTES = 7;
+var ROW_BYTES = 14;
+var SEAL_BYTES = 15;
+function unsigned(value, max) {
+  if (!Number.isInteger(value) || value < 0 || value > max) {
+    throw new RangeError("Stream field out of range");
+  }
+  return value;
+}
+function encodeRegionCommands(epoch, commands) {
+  unsigned(epoch, 4294967295);
+  unsigned(commands.length, 65535);
+  if (!commands.length) {
+    throw new RangeError("Empty command frame");
+  }
+  let size = HEADER_BYTES;
+  for (const COMMAND of commands) {
+    if (!(COMMAND.payload instanceof Uint8Array) || !COMMAND.payload.length) {
+      throw new TypeError("Missing command payload");
+    }
+    size += ROW_BYTES + unsigned(COMMAND.payload.length, 65535);
+  }
+  const DATA = new Uint8Array(size);
+  const VIEW = new DataView(DATA.buffer);
+  VIEW.setUint8(0, REGION_COMMAND_FRAME);
+  VIEW.setUint32(1, epoch);
+  VIEW.setUint16(5, commands.length);
+  let at = HEADER_BYTES;
+  for (const C of commands) {
+    VIEW.setUint32(at, unsigned(C.tick, 4294967295));
+    VIEW.setUint16(at + 4, unsigned(C.order, 65535));
+    VIEW.setUint16(at + 6, unsigned(C.playerIndex, 65535));
+    VIEW.setUint32(at + 8, unsigned(C.sequence, 4294967295));
+    VIEW.setUint16(at + 12, C.payload.length);
+    DATA.set(C.payload, at + ROW_BYTES);
+    at += ROW_BYTES + C.payload.length;
+  }
+  return DATA;
+}
+function encodeRegionCommandSeal(epoch, from, to, count) {
+  const DATA = new Uint8Array(SEAL_BYTES);
+  const VIEW = new DataView(DATA.buffer);
+  VIEW.setUint8(0, REGION_SEAL_FRAME);
+  VIEW.setUint32(1, unsigned(epoch, 4294967295));
+  VIEW.setUint32(5, unsigned(from, 4294967295));
+  VIEW.setUint32(9, unsigned(to, 4294967295));
+  VIEW.setUint16(13, unsigned(count, 65535));
+  return DATA;
+}
+function createRegionCommandInbox({ replica, onCommand = () => {
+} }) {
+  const BUFFERED = /* @__PURE__ */ new Map();
+  let total = 0;
+  const LIMITS = replica.limits;
+  function discardThrough(to) {
+    for (const [TICK, COMMANDS] of BUFFERED) {
+      if (TICK >= to) {
+        continue;
+      }
+      total -= COMMANDS.length;
+      BUFFERED.delete(TICK);
+    }
+  }
+  return Object.freeze({
+    discardThrough,
+    receive(data) {
+      if (data[0] !== REGION_COMMAND_FRAME && data[0] !== REGION_SEAL_FRAME) {
+        return false;
+      }
+      const SIZE = data[0] === REGION_COMMAND_FRAME ? HEADER_BYTES : SEAL_BYTES;
+      if (data.length < SIZE) {
+        throw new Error("Truncated stream frame");
+      }
+      const VIEW = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      const EPOCH = VIEW.getUint32(1);
+      if (EPOCH !== replica.group.epoch) {
+        throw new Error("Region command epoch mismatch");
+      }
+      if (data[0] === REGION_COMMAND_FRAME) {
+        const COUNT2 = VIEW.getUint16(5);
+        if (!COUNT2 || total + COUNT2 > LIMITS.maxBufferedCommands) {
+          throw new Error("Region command inbox capacity");
+        }
+        let at = HEADER_BYTES;
+        for (let index = 0; index < COUNT2; index++) {
+          if (at + ROW_BYTES > data.length) {
+            throw new Error("Truncated stream command");
+          }
+          const TICK = VIEW.getUint32(at);
+          const ORDER = VIEW.getUint16(at + 4);
+          const PLAYER_ID = replica.playerIdAt(VIEW.getUint16(at + 6));
+          const SEQUENCE = VIEW.getUint32(at + 8);
+          const LENGTH = VIEW.getUint16(at + 12);
+          at += ROW_BYTES;
+          if (!LENGTH || LENGTH > LIMITS.maxPayloadBytes || at + LENGTH > data.length || !PLAYER_ID || TICK < replica.sealedThrough || TICK - replica.tick >= LIMITS.maxBufferedTicks) {
+            throw new Error("Invalid stream command");
+          }
+          const ROW = BUFFERED.get(TICK) ?? [];
+          if (ORDER !== ROW.length || ORDER >= LIMITS.maxPendingCommands) {
+            throw new Error("Stream command gap");
+          }
+          const COMMAND = {
+            tick: TICK,
+            playerId: PLAYER_ID,
+            sequence: SEQUENCE,
+            payload: data.slice(at, at + LENGTH)
+          };
+          ROW.push(COMMAND);
+          BUFFERED.set(TICK, ROW);
+          total++;
+          onCommand(COMMAND);
+          at += LENGTH;
+        }
+        if (at !== data.length) {
+          throw new Error("Unexpected stream bytes");
+        }
+        return true;
+      }
+      if (data.length !== SEAL_BYTES) {
+        throw new Error("Invalid stream seal length");
+      }
+      const FROM_TICK = VIEW.getUint32(5);
+      const TO_TICK = VIEW.getUint32(9);
+      const COUNT = VIEW.getUint16(13);
+      if (FROM_TICK !== replica.sealedThrough || TO_TICK <= FROM_TICK || TO_TICK - FROM_TICK > LIMITS.maxBatchTicks) {
+        throw new Error("Invalid stream seal");
+      }
+      const COMMANDS = [];
+      for (let tick = FROM_TICK; tick < TO_TICK; tick++) {
+        COMMANDS.push(...BUFFERED.get(tick) ?? []);
+      }
+      if (COMMANDS.length !== COUNT) {
+        throw new Error("Missing command at stream seal");
+      }
+      replica.receive(replica.group.hostId, {
+        version: REGION_SYNC_VERSION,
+        groupId: replica.group.id,
+        epoch: EPOCH,
+        fromTick: FROM_TICK,
+        toTick: TO_TICK,
+        commands: COMMANDS
+      });
+      discardThrough(TO_TICK);
+      return true;
+    }
+  });
+}
 export {
+  REGION_COMMAND_FRAME,
+  REGION_SEAL_FRAME,
   REGION_SYNC_VERSION,
   RegionInputContinuityError,
   RegionInputHost,
   RegionInputReplica,
   createRegionBatchJournal,
+  createRegionCommandDispatcher,
+  createRegionCommandInbox,
   createRegionInputClient,
   createRegionInputHost,
   createRegionInputRelay,
   createRegionInputReplica,
   createRegionTransition,
-  createSingleRegionRecovery
+  createSingleRegionRecovery,
+  encodeRegionCommandSeal,
+  encodeRegionCommands
 };
