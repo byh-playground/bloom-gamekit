@@ -91,3 +91,5 @@ export function createAuthoritativeSession({
         },
     };
 }
+
+export { createRelayRuntime } from './relay-runtime.js';

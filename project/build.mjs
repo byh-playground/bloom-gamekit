@@ -24,6 +24,7 @@ const SDK_DEPENDENCIES = {
     replay: ['_rollback-shared', 'deterministic'],
     rollback: ['_rollback-shared', 'deterministic'],
     'region-sync': ['deterministic'],
+    'game-server-cloudflare': ['game-server'],
     // RenderStats는 debug-tools FrameMetrics를 소스로 포함합니다. three.js는 게임이 인자로 넘기며 번들에 넣지 않습니다.
     'three-kit': ['debug-tools'],
 };
@@ -46,6 +47,7 @@ const SOURCE_DIRS = {
     'bm-google-ads': 'bm/adapters/google-ads',
     'bm-ima': 'bm/adapters/ima',
     'store-mock': 'store/adapters/mock',
+    'game-server-cloudflare': 'game-server/adapters/cloudflare',
 };
 // 브라우저 번들은 modules/<dir>/index.js 하나에서, Node 도구는 선언한 소스 파일 하나에서 만듭니다.
 const TARGETS = [

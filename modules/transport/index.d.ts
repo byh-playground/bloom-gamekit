@@ -405,3 +405,25 @@ export function createStarTransports(options: {
     readonly metrics: NonNullable<GroupRoom['metrics']>;
     close(): void;
 };
+
+export type MultiplayerAvailabilityState = Readonly<{
+    status: 'idle' | 'checking' | 'ready' | 'unavailable' | 'incompatible' | 'closed';
+    canJoin: boolean;
+}>;
+export type MultiplayerHealthProbe = (input: { signal: AbortSignal }) => unknown | Promise<unknown>;
+export function createMultiplayerAvailability(options: {
+    probe: MultiplayerHealthProbe;
+    protocol: string;
+    timeoutMs?: number;
+}): {
+    readonly state: MultiplayerAvailabilityState;
+    check(): Promise<MultiplayerAvailabilityState>;
+    subscribe(listener: (state: MultiplayerAvailabilityState) => void): () => void;
+    start(intervalMs?: number): void;
+    stop(): void;
+    close(): MultiplayerAvailabilityState;
+};
+export function createHttpMultiplayerProbe(options: {
+    url: string | URL;
+    fetchImpl?: typeof fetch;
+}): MultiplayerHealthProbe;

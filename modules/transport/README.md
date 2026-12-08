@@ -314,3 +314,20 @@ for (const [id, link] of CLIENT.transports) {
 - 이진 `createWebSocketTransport`는 이미 생성된 WebSocket의 reliable ordered 메시지와 기존 Transport의 send/subscribe/state를 연결합니다. 기본 메시지 상한 1 MiB, 송신 buffer 상한 2 MiB. 초과 메시지는 거절하고 송신 backpressure는 false입니다. 자체 무한 큐·재연결·타이머가 없습니다. close는 구독과 실제 socket을 닫습니다. router.close는 자신의 구독과 forwarding 큐를 정리하고 물리 carrier는 소유자가 닫습니다.
 - 기존 고정 star의 전달 실패/queue 상한 정책을 그대로 사용합니다. 목적지가 끊기면 router가 실패할 수 있습니다. 동적 지역·느린 참가자 격리 및 **서버 입력 틱 확정**에는 [region-sync](../region-sync/README.md)의 input relay를 사용합니다. 서버 endpoint, 방 배정, 실제 배포와 재연결은 앱 소유입니다.
 - 고정 시나리오: `node modules/transport/tests/relay.e2e.mjs` (빌드 후). 메모리 WebSocket-shaped carrier로 route 및 조각 패킷, 서버 입력 확정과 지연 피어 분리를 검증합니다. 실제 브라우저/NAT/서비스 운영 검증은 아닙니다.
+
+## 멀티 서버 가용성
+
+`createMultiplayerAvailability({ protocol, probe, timeoutMs })`는 서버 공급자, 실제 소켓, DOM을 모르는 참가 게이트입니다. 주입하는 `probe({ signal })`는 `{ protocol: string, available: boolean }`을 반환합니다. 기본 Fetch 어댑터를 쓰려면 `createHttpMultiplayerProbe({ url: healthUrl })`를 주입합니다. 다른 API·프록시·서버는 같은 포트만 구현하면 됩니다.
+
+```js
+const AVAILABILITY = createMultiplayerAvailability({
+    protocol: 'my-game-1',
+    probe: createHttpMultiplayerProbe({ url: healthUrl }),
+});
+AVAILABILITY.subscribe(({ canJoin, status }) => lobby.showAvailability({ canJoin, status }));
+AVAILABILITY.start(5000); // 화면에서 나가면 stop(), 인스턴스를 폐기할 때 close()
+```
+
+- `state.canJoin`은 `ready`일 때만 true입니다. 미설정·확인 중·시간 초과·서버 오류·버전 불일치 시 새 참가를 차단합니다. `check()`의 중복 호출은 진행 중인 요청을 공유하며, `close()`로 중단하고 늦은 결과를 버립니다.
+- 서버마다 상태 조회 방식이 달라도 참가 화면을 바꿀 필요가 없습니다. 이미 플레이 중인 소켓의 복구는 해당 세션이 처리합니다. 헬스 체크 성공은 그 이후 입장 성공을 보장하지 않습니다.
+- HTTP 엔드포인트는 인증 정보 없이 GET으로 읽고 리다이렉트를 따르지 않습니다. 배포 출처가 다르면 해당 공개 상태 응답에 CORS를 설정합니다. 접속 키·저장·스냅샷을 건강 상태에 넣지 않습니다.

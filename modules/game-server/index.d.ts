@@ -29,3 +29,19 @@ export interface AuthoritativeSession<Id, Packet, Snapshot> {
 export function createAuthoritativeSession<Id, Input, Packet, Snapshot>(
     options: AuthoritativeSessionOptions<Id, Input, Packet, Snapshot>,
 ): AuthoritativeSession<Id, Packet, Snapshot>;
+
+export interface RelayCore<Socket> {
+    readonly size: number;
+    connect(socket: Socket): boolean;
+    pulse(): void;
+    close(): void;
+}
+export function createRelayRuntime<Socket, Core extends RelayCore<Socket>>(options: {
+    createCore(): Core;
+    tickMs: number;
+    onError?(error: unknown): void;
+}): {
+    connect(socket: Socket): boolean;
+    inspect(): Core;
+    close(): void;
+};
