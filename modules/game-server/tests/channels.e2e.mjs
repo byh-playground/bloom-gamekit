@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { createChannelDirectory, createMemoryChannelInstance, createRelayRuntime } from '../../../dist/game-server.js';
+
+let now = 1000;
+let sequence = 0;
+const SERVERS = [];
+const HOSTS = [];
+const ROUTES = new Map();
+
+async function serveHost(id, maxChannels) {
+    const HOST = createMemoryChannelInstance({
+        id,
+        maxChannels,
+        seatOptions: { capacity: 8, reservationMs: 50, reconnectMs: 100, now: () => now },
+        createChannel(channelId) {
+            let current = 0;
+            let fail = false;
+            const RUNTIME = createRelayRuntime({
+                tickMs: 10,
+                createCore: () => ({
+                    size: 0,
+                    connect() {
+                        this.size++;
+                        return true;
+                    },
+                    pulse() {
+                        if (fail) {
+                            throw new Error('Test channel stopped');
+                        }
+                        current++;
+                    },
+                    close() {
+                        this.size = 0;
+                    },
+                }),
+            });
+            ROUTES.set(channelId, { runtime: RUNTIME, tick: () => current, fail: () => (fail = true) });
+            return RUNTIME;
+        },
+    });
+    HOSTS.push(HOST);
+    const SERVER = createServer(async (request, response) => {
+        const ROOM = decodeURIComponent(request.url.split('/').pop());
+        const OP = request.url.split('/')[1];
+        try {
+            if (OP === 'open') {
+                HOST.open(ROOM);
+            }
+            const RESULT = OP === 'reserve' ? HOST.reserve(ROOM) : OP === 'retire' ? HOST.retire(ROOM) : true;
+            response.end(JSON.stringify(RESULT));
+        } catch {
+            response.writeHead(503).end();
+        }
+    });
+    SERVER.listen(0, '127.0.0.1');
+    SERVERS.push(SERVER);
+    await once(SERVER, 'listening');
+    const ENDPOINT = `http://127.0.0.1:${SERVER.address().port}`;
+    async function invoke(op, room) {
+        const RESULT = await fetch(`${ENDPOINT}/${op}/${encodeURIComponent(room)}`, {
+            method: 'POST',
+            signal: AbortSignal.timeout(1000),
+        });
+        if (!RESULT.ok) {
+            throw new Error('Instance unavailable');
+        }
+        return RESULT.json();
+    }
+    return {
+        id,
+        maxChannels,
+        open: (room) => invoke('open', room),
+        reserve: (room) => invoke('reserve', room),
+        retire: (room) => invoke('retire', room),
+    };
+}
+
+function seat(entry) {
+    return HOSTS.find((host) => host.id === entry.route.instanceId).get(entry.route.channelId).seats;
+}
+function claim(entry) {
+    assert.equal(entry.status, 'assigned');
+    const RESULT = seat(entry).claim(entry.ticket);
+    assert.ok(RESULT);
+    assert.equal(seat(entry).claim(entry.ticket), null);
+    return RESULT;
+}
+try {
+    const A = await serveHost('node-a', 2);
+    const B = await serveHost('node-b', 1);
+    const DIRECTORY = createChannelDirectory({
+        instances: [A],
+        maxChannels: 3,
+        nextChannelId: () => `room-${++sequence}`,
+    });
+    await DIRECTORY.registerInstance(B);
+    const ENTRIES = await Promise.all(Array.from({ length: 24 }, () => DIRECTORY.assign()));
+    assert.deepEqual(
+        ENTRIES.map((entry) => entry.route.channelId),
+        [...Array(8).fill('room-1'), ...Array(8).fill('room-2'), ...Array(8).fill('room-3')],
+    );
+    assert.deepEqual(
+        DIRECTORY.list().map((route) => route.instanceId),
+        ['node-a', 'node-a', 'node-b'],
+    );
+    assert.equal((await DIRECTORY.assign()).status, 'full');
+
+    const CONNECTIONS = ENTRIES.map(claim);
+    const [FIRST] = ENTRIES;
+    assert.equal(seat(FIRST).disconnect(FIRST.ticket, CONNECTIONS[0].connection), true);
+    assert.equal((await DIRECTORY.assign()).status, 'full');
+    const RESUMED = seat(FIRST).resume(FIRST.ticket);
+    assert.ok(RESUMED);
+    assert.equal(seat(FIRST).disconnect(FIRST.ticket, CONNECTIONS[0].connection), false);
+    assert.equal(DIRECTORY.route(FIRST.route.channelId), FIRST.route);
+    assert.equal(await DIRECTORY.retire(FIRST.route.channelId), false);
+    assert.equal(seat(FIRST).disconnect(FIRST.ticket, RESUMED.connection, { hold: false }), true);
+    const RACE = await Promise.all([DIRECTORY.assign(), DIRECTORY.assign()]);
+    assert.deepEqual(
+        RACE.map((entry) => entry.status),
+        ['assigned', 'full'],
+    );
+    now += 51;
+    assert.equal(seat(RACE[0]).claim(RACE[0].ticket), null);
+    const REPLACEMENT = await DIRECTORY.assign();
+    assert.equal(REPLACEMENT.route.channelId, FIRST.route.channelId);
+    assert.equal(seat(REPLACEMENT).cancel(REPLACEMENT.ticket), true);
+
+    const ROOM1 = ROUTES.get('room-1');
+    const ROOM2 = ROUTES.get('room-2');
+    ROOM1.runtime.connect({});
+    ROOM2.runtime.connect({});
+    ROOM1.fail();
+    await new Promise((resolve) => setTimeout(resolve, 65));
+    assert.equal(ROOM1.runtime.inspect().size, 0);
+    assert.ok(ROOM2.tick() > ROOM1.tick());
+
+    assert.equal(await DIRECTORY.setAccepting('node-a', false), true);
+    assert.equal(DIRECTORY.route('room-1'), FIRST.route);
+    assert.equal((await DIRECTORY.assign()).status, 'full');
+    for (const [I, ENTRY] of ENTRIES.entries()) {
+        if (ENTRY.route.channelId === 'room-3') {
+            seat(ENTRY).disconnect(ENTRY.ticket, CONNECTIONS[I].connection, { hold: false });
+        }
+    }
+    assert.equal(await DIRECTORY.retire('room-3'), true);
+
+    const C = await serveHost('node-c', 2);
+    let lost = false;
+    const SINGLE = createChannelDirectory({
+        instances: [
+            {
+                ...C,
+                async open(id) {
+                    await C.open(id);
+                    if (!lost) {
+                        lost = true;
+                        throw new Error('Lost open reply');
+                    }
+                },
+            },
+        ],
+        nextChannelId: () => `solo-${++sequence}`,
+        mode: 'single',
+        maxChannels: 2,
+    });
+    assert.equal((await SINGLE.assign()).status, 'unavailable');
+    const SOLO = await SINGLE.assign();
+    assert.equal(SOLO.status, 'assigned');
+    assert.equal(SOLO.route.channelId, 'solo-4');
+    assert.equal(SOLO.route.instanceId, 'node-c');
+    await Promise.all(Array.from({ length: 7 }, () => SINGLE.assign()));
+    assert.equal((await SINGLE.assign()).status, 'full');
+    assert.equal(SINGLE.list().length, 1);
+    console.log('24 concurrent admissions: 3 channels across 2 HTTP instances, no overbooking');
+    console.log('Original-channel reconnect, single slot race, expiry, retirement, tick isolation: PASS');
+} finally {
+    for (const { runtime: RUNTIME } of ROUTES.values()) {
+        RUNTIME.close();
+    }
+    for (const SERVER of SERVERS) {
+        SERVER.close();
+    }
+}

@@ -37,7 +37,7 @@ const FRAME = SESSION.snapshot(playerId);
 ## 쓰지 말아야 할 때
 
 - WebRTC 연결과 피어 방 배정에는 [transport](../transport/README.md)를, 입력 예측·롤백에는 [rollback](../rollback/README.md)을 사용합니다.
-- 채널 배정·접속 제한, 타이머, WebSocket의 메시지 해석과 송신, 스냅샷 델타는 서버 어댑터나 게임이 맡습니다.
+- WebSocket의 메시지 해석과 송신, 스냅샷 델타 및 게임별 참가 판정은 어댑터나 게임이 맡습니다. 채널 배정과 자리 예약이 필요할 때는 아래 공통 API를 씁니다.
 
 ## 계약
 
@@ -59,3 +59,34 @@ const FRAME = SESSION.snapshot(playerId);
 - Cloudflare 배포에서만 별도 번들 `game-server-cloudflare.js`의 `createCloudflareRelayAdapter`를 가져옵니다. DurableObject 기본 클래스, 스토리지 바인딩 이름, 방 선택 함수, core 팩터리, 공개 상태 `readHealth(core, env)`를 주입합니다. 반환된 `worker`와 `Room`을 앱 엔트리포인트에서 내보냅니다.
 - Wrangler의 Worker 이름·export 클래스·바인딩·마이그레이션은 앱이 유지합니다. 예: `export class MyRoom extends ADAPTER.Room {}`, `export default ADAPTER.worker`와 `class_name = "MyRoom"`. 배치 힌트는 `selectRoom`의 선택값이며 기존 인스턴스를 옮기지 않습니다.
 - Cloudflare 어댑터는 기본 `GET /health`(공개 CORS, 캐시 금지)와 `GET /multiplayer`(WebSocket 업그레이드)를 연결합니다. 상태가 준비되지 않았으면 신규 업그레이드도 거절합니다. 상태 규격은 [transport의 멀티 서버 가용성](../transport/README.md#멀티-서버-가용성)을 따릅니다. Cloudflare SDK/브라우저에 대한 의존성은 공통 번들에 들어가지 않습니다.
+
+## 채널 배정과 서버 인스턴스 분리
+
+채널마다 독립된 서버 런타임을 만들되, 실행 인스턴스 하나가 여러 채널을 호스팅할 수 있습니다. 한 채널의 공간 영역 분리/병합에는 쓰지 않습니다. 핀모리에서 채널당 정원 8명은 게임 설정이며 인스턴스당 채널 수·전체 채널 상한과 별개입니다.
+
+```js
+import { createChannelDirectory, createMemoryChannelInstance, createRelayRuntime } from './vendor/game-server.js';
+
+const node = createMemoryChannelInstance({
+    id: 'node-a',
+    maxChannels: 2,
+    seatOptions: { capacity: 8, reservationMs: 12_000, reconnectMs: 30_000 },
+    createChannel: (id) => createRelayRuntime({ tickMs: 100, createCore: () => createPinmoriRelay({ channelId: id }) }),
+});
+const directory = createChannelDirectory({
+    instances: [node],
+    maxChannels: 2,
+    mode: 'auto',
+});
+await directory.ready;
+const entry = await directory.assign(); // assigned, full, unavailable
+// 서버에서 entry.route와 ticket을 연결 요청에 전달. 클라이언트가 주소를 고르지 않습니다.
+```
+
+- 기존 채널을 먼저 채웁니다. 새 채널 배치에만 `selectInstance(candidates)`가 사용됩니다. 기본은 등록 순서의 첫 여유 인스턴스입니다. `registerInstance(port)`로 서비스 중 서버를 추가하고, `setAccepting(id, false)`로 해당 서버의 신규 입장과 배치를 막을 수 있습니다. 기존 연결·재접속과 채널 위치는 유지합니다. 고정 운영 채널은 `placements`로 지정합니다. `mode: 'single'`은 전체 생성 상한을 1로 제한합니다. 기존 릴레이 API는 변경하지 않습니다.
+- 채널의 `createChannelSeats`가 자리의 유일한 권위입니다. 예약, 연결됨, 복구 유예를 같은 정원에 셉니다. 연결 시 `claim(ticket)`을 한 번만 성공시킨 뒤 소켓을 엽니다. 업그레이드 실패/거절 시 예약은 `cancel`, 연결 세대가 생긴 뒤 실패했으면 `disconnect(..., { hold: false })`로 반납합니다. 만료된 예약은 다음 자리 조회에서 제거됩니다.
+- 연결이 끊기면 현재 연결 세대로 `disconnect`를 호출합니다. 재접속은 신규 배정을 거치지 않고 기존 `directory.route(channelId)`의 채널에서 `resume(ticket)`합니다. 이전 소켓의 늦은 종료는 새 연결을 해제하지 못합니다. 고의 퇴장에는 `hold: false`를 사용합니다. 티켓은 소유자가 자리를 사용할 수 있는 비밀값이며 로그나 공개 상태에 넣지 않습니다.
+- 분산 배포는 `ChannelInstancePort`의 `open/reserve/retire`를 내부 RPC로 연결합니다. 한 풀에는 **배정을 직렬화하는 작성자 하나**를 둡니다(예: 리전·모드별 Cloudflare 배정 DO). 인스턴스 포트에는 응답 시간 제한을 둡니다. 응답이 모호한 생성은 idempotent하게 복구 가능한 포트로 구현하고, 프로세스 재시작 후 매핑을 유지해야 한다면 어댑터가 배치 정보를 저장·복원합니다. 공개 HTTP 인증, 티켓 전달, Cloudflare 바인딩은 이 모듈이 열지 않습니다. 진행 중인 채널을 이동시키지 않습니다.
+- 호스트는 빈 채널의 게임 틱을 기존 `createRelayRuntime`으로 멈추고, 인스턴스 슬롯까지 반납하려면 `directory.retire(channelId)`를 호출합니다. 예약이나 복구 유예가 남은 채널은 삭제하지 않습니다.
+
+고정 입장 시나리오: `npm run build && node modules/game-server/tests/channels.e2e.mjs`. 상시 CI 워크플로에는 추가하지 않습니다.
