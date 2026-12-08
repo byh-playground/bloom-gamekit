@@ -1,5 +1,8 @@
 // modules/region-sync/core.js
 var REGION_SYNC_VERSION = 1;
+var RegionInputContinuityError = class extends RangeError {
+  name = "RegionInputContinuityError";
+};
 var EMPTY = Object.freeze([]);
 var DEFAULT_LIMITS = Object.freeze({
   inputDelayTicks: 2,
@@ -226,7 +229,7 @@ var RegionInputReplica = class {
       return false;
     }
     if (packet.fromTick !== this.#sealedThrough || packet.toTick > this.#stopTick || packet.toTick - packet.fromTick > this.#limits.maxBatchTicks || packet.toTick - this.#tick > this.#limits.maxBufferedTicks || !Array.isArray(packet.commands) || packet.commands.length > this.#limits.maxPendingCommands || this.#bufferedCount + packet.commands.length > this.#limits.maxBufferedCommands) {
-      throw new RangeError("Region input gap, boundary or capacity exceeded");
+      throw new RegionInputContinuityError("Region input gap, boundary or capacity exceeded");
     }
     if (packet.commands.length === 0) {
       this.#sealedThrough = packet.toTick;
@@ -323,6 +326,7 @@ function createRegionTransition({ id, tick, sources, targets }) {
   const TARGET_SOURCES = /* @__PURE__ */ new Map();
   const CONFIRMED = /* @__PURE__ */ new Set();
   const READY = /* @__PURE__ */ new Map();
+  const REQUIRED = /* @__PURE__ */ new Map();
   let status = "preparing";
   for (const ENTRY of sources) {
     const GROUP = SOURCE_GROUPS.get(ENTRY.group.id);
@@ -343,6 +347,11 @@ function createRegionTransition({ id, tick, sources, targets }) {
       }
     }
     TARGET_SOURCES.set(GROUP.id, Object.freeze([...ENTRY.sourceIds].sort()));
+    const PLAYERS = ENTRY.readyPlayers ?? GROUP.players;
+    if (!Array.isArray(PLAYERS) || !PLAYERS.length || new Set(PLAYERS).size !== PLAYERS.length || PLAYERS.some((player) => !GROUP.players.includes(player)) || GROUP.hostKind !== "server" && !PLAYERS.includes(GROUP.hostId)) {
+      throw new Error("Invalid target ready roster");
+    }
+    REQUIRED.set(GROUP.id, new Set(PLAYERS));
     READY.set(GROUP.id, /* @__PURE__ */ new Set());
   }
   function getTarget(targetId) {
@@ -404,14 +413,14 @@ function createRegionTransition({ id, tick, sources, targets }) {
     ready(targetId, playerId, boundaryTick) {
       assertPreparing();
       const GROUP = getTarget(targetId);
-      if (CONFIRMED.size !== SOURCE_GROUPS.size || !GROUP.players.includes(playerId) || boundaryTick !== tick) {
+      if (CONFIRMED.size !== SOURCE_GROUPS.size || !REQUIRED.get(GROUP.id).has(playerId) || boundaryTick !== tick) {
         throw new Error("Invalid target readiness");
       }
       READY.get(targetId).add(playerId);
     },
     commit() {
       assertPreparing();
-      if (CONFIRMED.size !== SOURCE_GROUPS.size || [...TARGET_GROUPS.values()].some((group) => READY.get(group.id).size !== group.players.length)) {
+      if (CONFIRMED.size !== SOURCE_GROUPS.size || [...TARGET_GROUPS.values()].some((group) => READY.get(group.id).size !== REQUIRED.get(group.id).size)) {
         throw new Error("Transition is not ready");
       }
       status = "committed";
@@ -1162,13 +1171,55 @@ function createRegionInputClient({
     }
   });
 }
+
+// modules/region-sync/recovery.js
+function createSingleRegionRecovery({ timeoutMs, onTimeout, schedule = setTimeout, cancel = clearTimeout }) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || typeof onTimeout !== "function") {
+    throw new TypeError("Invalid region recovery policy");
+  }
+  let used = false;
+  let pending = false;
+  let timer;
+  function finish() {
+    if (!pending) {
+      return;
+    }
+    pending = false;
+    cancel(timer);
+    timer = void 0;
+  }
+  return Object.freeze({
+    get pending() {
+      return pending;
+    },
+    begin() {
+      if (used) {
+        return false;
+      }
+      used = true;
+      pending = true;
+      timer = schedule(() => {
+        if (!pending) {
+          return;
+        }
+        pending = false;
+        timer = void 0;
+        onTimeout();
+      }, timeoutMs);
+      return true;
+    },
+    finish
+  });
+}
 export {
   REGION_SYNC_VERSION,
+  RegionInputContinuityError,
   RegionInputHost,
   RegionInputReplica,
   createRegionInputClient,
   createRegionInputHost,
   createRegionInputRelay,
   createRegionInputReplica,
-  createRegionTransition
+  createRegionTransition,
+  createSingleRegionRecovery
 };
