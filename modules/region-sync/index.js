@@ -11,3 +11,11 @@ export { createRegionInputRelay, createRegionInputClient } from './input-link.js
 export { createSingleRegionRecovery } from './recovery.js';
 
 export { createRegionBatchJournal } from './batch-journal.js';
+export { createRegionCommandDispatcher } from './command-dispatch.js';
+export {
+    REGION_COMMAND_FRAME,
+    REGION_SEAL_FRAME,
+    encodeRegionCommands,
+    encodeRegionCommandSeal,
+    createRegionCommandInbox,
+} from './command-stream.js';

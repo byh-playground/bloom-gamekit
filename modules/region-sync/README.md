@@ -122,3 +122,11 @@ REPLICA.advance(101);
 - Relay는 확정 범위를 기존 binary value codec으로 한 번 인코딩하고 각 연결에 전송합니다. 플레이어는 정렬 roster의 index로 인코딩합니다. epoch가 바뀌면 새 링크를 구성합니다. host의 attach는 송신자 ID를 연결에 고정합니다. client.submit의 true는 로컬 송신 수락이지 호스트 실행 ACK가 아닙니다.
 - 기본 wire 상한 1 MiB, 구성할 때 전체 batch가 들어갈 용량(1024 + maxPendingCommands × (maxPayloadBytes + 64))을 요구합니다. 작은 RTC app carrier에서는 명령 수/크기와 maxPacketBytes를 함께 줄입니다. 링크가 끊기거나 backpressure로 send가 false면 해당 참가자만 제거하고 failedPlayers와 onPeerError로 알립니다. 다른 참가자와 host는 계속 진행합니다. 링크는 재전송/자동 재입장을 하지 않으며 상태/입력 경계를 복구한 뒤 새 링크를 연결해야 합니다.
 - 이 코드는 WebSocket 서버의 listen/upgrade, 그룹 발견, 논리 시계, 병합 스냅샷 경로를 구현하지 않습니다. 실제 입력 중계 endpoint는 앱에서 한 번 연결합니다. 기존 rollback 패킷을 그대로 중계하는 외부 relay는 transport 문서의 star router를 사용합니다.
+
+## 명령 스트림과 적응형 전송
+
+`createRegionCommandDispatcher`는 도착 순으로 **미확정** 요청을 보관합니다. 낮은 부하에서는 즉시, 높은 부하에서는 소비자가 정한 한도(기본 8ms)와 다음 안전 마감 중 먼저 오는 시각에 비웁니다. 연속 부하 창을 보고 모드를 바꾸므로 단일 소켓의 RTT는 입력값이 아닙니다. 이벤트 루프가 지연되면 실제 대기는 설정값보다 길 수 있습니다. `snapshot()`으로 모드·최대 대기·묶인 입력 수를 확인할 수 있습니다.
+
+`dispatch(entries, at)`에서는 소비자가 현재 마감에 따라 가장 이른 실행 틱을 고릅니다. `host.receiveInput(id, packet, earliestTick)`은 지연 정책과 기존 확정 순서를 지키면서 그 틱 이후로 배정합니다. `earliestTick`을 생략하면 기존 경로를 사용합니다. `host.lastPendingTick`은 퇴장 등에서 이미 확정된 마지막 틱을 지나도록 경계를 잡는 데 사용합니다. 큐에 넣는 시점에 이 API를 부르면 안 됩니다.
+
+전송에 참여한 실시간 클라는 `encodeRegionCommands`의 명령과 `encodeRegionCommandSeal`의 마감 프레임을 같은 신뢰·순서 보장 연결에서 받습니다. `createRegionCommandInbox`는 마감 범위와 명령 수를 검증하여 기존 복제본 배치를 만들지만, 마감 전에는 시뮬레이션을 진행하지 않습니다. 초기 진입·복구 저널은 기존 완전 배치를 계속 쓰며, 호환 연결 협상과 전환 기준은 소비자가 결정합니다.
