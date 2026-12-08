@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { createRegionInputHost, createRegionInputReplica, createRegionTransition } from '../../../dist/region-sync.js';
+import {
+    createRegionInputHost,
+    createRegionInputReplica,
+    createRegionTransition,
+    createSingleRegionRecovery,
+    RegionInputContinuityError,
+} from '../../../dist/region-sync.js';
 
 // Independent worlds -> merge -> shared inputs -> host change -> split.
 function group(id, epoch, hostId, players) {
@@ -192,3 +198,50 @@ SMALL_REPLICA.resume();
 assert.equal(SMALL_REPLICA.receive('alice', SMALL_HOST.seal(18)), true);
 assert.equal(SMALL_REPLICA.advance(18), 1);
 console.log('Region input sync: independent worlds, merge, delayed peer, host change and split PASS');
+
+const RECOVERY_HOST = createRegionInputHost({ group: A2, tick: 30, options: LIMITS });
+const RECOVERY_REPLICA = createRegionInputReplica({ group: A2, tick: 30, options: LIMITS, step() {} });
+RECOVERY_HOST.seal(31);
+const GAP = RECOVERY_HOST.seal(32);
+assert.throws(() => RECOVERY_REPLICA.receive('alice', GAP), RegionInputContinuityError);
+let expire;
+let timeouts = 0;
+const RECOVERY = createSingleRegionRecovery({
+    timeoutMs: 700,
+    onTimeout() {
+        timeouts++;
+    },
+    schedule(callback, ms) {
+        assert.equal(ms, 700);
+        expire = callback;
+        return 9;
+    },
+    cancel(handle) {
+        assert.equal(handle, 9);
+    },
+});
+assert.equal(RECOVERY.begin(), true);
+assert.equal(RECOVERY.pending, true);
+RECOVERY.finish();
+expire();
+assert.equal(timeouts, 0);
+assert.equal(RECOVERY.begin(), false);
+
+const RESUME_SOURCE = {
+    id: 'recover-source',
+    epoch: 1,
+    hostId: 'relay',
+    hostKind: 'server',
+    players: ['alice', 'bob'],
+};
+const RESUME_TARGET = { ...RESUME_SOURCE, id: 'recover-target', epoch: 2 };
+const WITH_DORMANT_PLAYER = createRegionTransition({
+    id: 'keep-dormant-village',
+    tick: 50,
+    sources: [{ group: RESUME_SOURCE, reporterId: 'alice' }],
+    targets: [{ group: RESUME_TARGET, sourceIds: [RESUME_SOURCE.id], readyPlayers: ['alice'] }],
+});
+WITH_DORMANT_PLAYER.confirmSource(RESUME_SOURCE.id, 'alice', 50);
+assert.throws(() => WITH_DORMANT_PLAYER.ready(RESUME_TARGET.id, 'bob', 50), /readiness/);
+WITH_DORMANT_PLAYER.ready(RESUME_TARGET.id, 'alice', 50);
+assert.deepEqual(WITH_DORMANT_PLAYER.commit()[0].players, ['alice', 'bob']);
