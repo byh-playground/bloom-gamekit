@@ -137,6 +137,10 @@ export class RegionInputHost {
         return this.#nextTick;
     }
 
+    get lastPendingTick() {
+        return this.#pending.at(-1)?.tick ?? null;
+    }
+
     get pendingCount() {
         return this.#pending.length;
     }
@@ -162,7 +166,7 @@ export class RegionInputHost {
     }
 
     // Sender identity comes from the transport. Rejection does not consume sequence.
-    submit(senderId, sequence, payload) {
+    submit(senderId, sequence, payload, earliestTick = this.#nextTick) {
         if (!this.isPlayerActive(senderId)) {
             return false;
         }
@@ -170,8 +174,17 @@ export class RegionInputHost {
         if (sequence <= (this.#sequences.get(senderId) ?? -1)) {
             return false;
         }
-        const TICK = integer(this.#nextTick + this.#limits.inputDelayTicks, 'execute tick');
-        if (TICK >= this.#stopTick || this.#pending.length >= this.#limits.maxPendingCommands) {
+        integer(earliestTick, 'earliest execute tick', this.#nextTick);
+        const TICK = Math.max(
+            integer(this.#nextTick + this.#limits.inputDelayTicks, 'execute tick'),
+            earliestTick,
+            this.#pending.at(-1)?.tick ?? this.#nextTick,
+        );
+        if (
+            TICK >= this.#stopTick ||
+            TICK - this.#nextTick >= this.#limits.maxBufferedTicks ||
+            this.#pending.length >= this.#limits.maxPendingCommands
+        ) {
             return false;
         }
         this.#pending.push({
@@ -185,14 +198,14 @@ export class RegionInputHost {
     }
 
     // Network requests are fenced in both directions by the group and epoch.
-    receiveInput(senderId, packet) {
+    receiveInput(senderId, packet, earliestTick = this.#nextTick) {
         if (packet?.groupId !== this.#group.id || packet.epoch !== this.#group.epoch) {
             return false;
         }
         if (packet.version !== REGION_SYNC_VERSION) {
             throw new Error('Region protocol version mismatch');
         }
-        return this.submit(senderId, packet.sequence, packet.payload);
+        return this.submit(senderId, packet.sequence, packet.payload, earliestTick);
     }
 
     // No accepted input may be lost at the exclusive transition boundary.
