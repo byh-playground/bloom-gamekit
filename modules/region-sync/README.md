@@ -130,3 +130,19 @@ REPLICA.advance(101);
 `dispatch(entries, at)`에서는 소비자가 현재 마감에 따라 가장 이른 실행 틱을 고릅니다. `host.receiveInput(id, packet, earliestTick)`은 지연 정책과 기존 확정 순서를 지키면서 그 틱 이후로 배정합니다. `earliestTick`을 생략하면 기존 경로를 사용합니다. `host.lastPendingTick`은 퇴장 등에서 이미 확정된 마지막 틱을 지나도록 경계를 잡는 데 사용합니다. 큐에 넣는 시점에 이 API를 부르면 안 됩니다.
 
 전송에 참여한 실시간 클라는 `encodeRegionCommands`의 명령과 `encodeRegionCommandSeal`의 마감 프레임을 같은 신뢰·순서 보장 연결에서 받습니다. `createRegionCommandInbox`는 마감 범위와 명령 수를 검증하여 기존 복제본 배치를 만들지만, 마감 전에는 시뮬레이션을 진행하지 않습니다. 초기 진입·복구 저널은 기존 완전 배치를 계속 쓰며, 호환 연결 협상과 전환 기준은 소비자가 결정합니다.
+
+## 재접속·관전의 적용 진행률
+
+스냅샷을 복원하고 다시 실행할 확정 범위를 얻은 뒤 시작 틱과 최초 확정 목표 틱을 고정합니다. 적용할 때마다 다음 실행 틱만 바꿉니다.
+
+```js
+import { getRegionCatchUpProgress } from './region-sync.js';
+
+const progress = getRegionCatchUpProgress({
+    startTick: checkpointTick,
+    appliedTick: replica.tick,
+    targetTick: firstSealedTarget,
+});
+```
+
+결과는 `{ completedTicks, totalTicks, fraction }`입니다. 아직 목표를 모르거나 적용할 범위가 없으면 `null`입니다. 새 배치가 와도 목표를 옮겨 이미 보여 준 진행을 되돌리지 않습니다. 스냅샷 수신·복호화 시간이나 전체 복귀 시간을 추정하지 않으며, 100%는 이 확정 범위를 적용했다는 뜻일 뿐 플레이 재개 판단은 게임이 합니다.

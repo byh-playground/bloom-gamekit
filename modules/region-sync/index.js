@@ -9,6 +9,7 @@ export {
 } from './core.js';
 export { createRegionInputRelay, createRegionInputClient } from './input-link.js';
 export { createSingleRegionRecovery } from './recovery.js';
+export { getRegionCatchUpProgress } from './catch-up-progress.js';
 
 export { createRegionBatchJournal } from './batch-journal.js';
 export { createRegionCommandDispatcher } from './command-dispatch.js';
