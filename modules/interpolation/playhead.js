@@ -53,11 +53,11 @@ export class BoundedPlayhead {
         }
         return { latest: timeMs, time: Math.min(timeMs, time), wall: nowMs };
     }
-    commit(plan, newEpoch, observedAt) {
+    commit(plan, newEpoch, observedAt, displayAt) {
         // Phase changes affect future wall-clock time only. Do not change the
         // visible time already read, nor use a rewind to add delay.
         const PACE = this.pacing;
-        const DISPLAYED = PACE && this.sample(observedAt);
+        const DISPLAYED = PACE && this.sample(displayAt);
         this.latest = plan.latest;
         this.time = plan.time;
         this.wall = plan.wall;
@@ -65,8 +65,8 @@ export class BoundedPlayhead {
         if (PACE && newEpoch) {
             PACE.reset();
         }
-        if (PACE && this.rate === 1) {
-            PACE.observe(plan.latest, observedAt, newEpoch ? plan.time : DISPLAYED);
+        if (PACE && this.rate === 1 && observedAt !== null) {
+            PACE.observe(plan.latest, observedAt, displayAt, newEpoch ? plan.time : DISPLAYED);
         }
     }
     finish(tailMs, nowMs) {

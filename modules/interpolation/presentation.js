@@ -484,9 +484,12 @@ export class PresentationRuntime {
      * @param {{revision:number,sequence:number,timeMs:number,mode?:string,entities:Array<{id:string,generation:number,source:object,type?:typeof RenderObject,teleport?:boolean,resetFields?:string[],initialSource?:object,initialTimeMs?:number,endTimeMs?:number,pathPoints?:Array<{timeMs:number,x:number,y:number}>}>}} packet
      * @param {number} nowMs
      */
-    capture(packet, nowMs) {
+    /** Pass receivedAtMs for an independent receipt clock sample, or null for replayed ticks. */
+    capture(packet, nowMs, receivedAtMs = nowMs) {
         // bounded 시계는 표본을 넣을 시각을 고릅니다(BoundedPlayhead.captureAt). 표시 시계를 밀지 않는 것이 기본입니다.
         const OBSERVED_AT = this.#clock(nowMs);
+        const RECEIVED_AT =
+            this.#playhead?.pacing && receivedAtMs !== null ? finite(receivedAtMs, 'receivedAtMs') : null;
         nowMs = this.#playhead ? this.#playhead.captureAt(this.#now, OBSERVED_AT) : OBSERVED_AT;
         if (!packet || typeof packet !== 'object') {
             throw new TypeError('packet must be an object');
@@ -852,7 +855,7 @@ export class PresentationRuntime {
         }
         this.#origin = ORIGIN;
         if (PLAYHEAD_PLAN) {
-            this.#playhead.commit(PLAYHEAD_PLAN, CHANGED, OBSERVED_AT);
+            this.#playhead.commit(PLAYHEAD_PLAN, CHANGED, RECEIVED_AT, OBSERVED_AT);
             this.#playheadRevision++;
         }
         this.#frameSerial++;

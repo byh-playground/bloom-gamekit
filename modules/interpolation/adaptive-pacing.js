@@ -29,7 +29,7 @@ export class AdaptivePacing {
         this.rate = 1;
     }
 
-    observe(timeMs, atMs, displayedMs) {
+    observe(timeMs, atMs, displayAtMs, displayedMs) {
         if (timeMs <= this.lastTime || atMs < this.lastAt) {
             return;
         }
@@ -70,7 +70,7 @@ export class AdaptivePacing {
         if (this.baseline === null || !Number.isFinite(displayedMs)) {
             return;
         }
-        const DELAY = atMs - this.baseline - displayedMs;
+        const DELAY = displayAtMs - this.baseline - displayedMs;
         const DEAD_BAND = Math.min(16, this.stepMs / 5);
         const SHORTFALL = this.targetMs - DELAY - DEAD_BAND;
         const EXCESS = DELAY - this.targetMs - DEAD_BAND;

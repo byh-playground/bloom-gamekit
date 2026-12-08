@@ -242,7 +242,7 @@ E2E는 실제 Worker 이동에서 추출한 표본, 10/20/30 TPS·60Hz 위상, �
 
 #### 멀티플레이용 적응형 표시 여유
 
-`new PresentationRuntime({ stepMs: 100, delayMs: 100, clock: 'bounded', adaptiveMaxDelayMs: 250 })`는 실제 권위 표본을 받은 로컬 시각과 틱 간격의 차이로 흔들림을 추정합니다. 입력·권위 상태·RTT는 읽지 않습니다. 묶여 들어온 틱은 같은 프레임 시각을 넘기면 마지막 표본만 관측에 사용합니다.
+`new PresentationRuntime({ stepMs: 100, delayMs: 100, clock: 'bounded', adaptiveMaxDelayMs: 250 })`는 실제 권위 표본을 받은 로컬 시각과 틱 간격의 차이로 흔들림을 추정합니다. 입력·권위 상태·RTT는 읽지 않습니다. 표본 적용 시각과 도착 시각이 다르면 `capture(packet, frameTimeMs, receivedAtMs)`를 사용합니다(같은 로컬 단조 시계). 묶인 패킷은 마지막 틱에만 실제 도착 시각을 넘기고, 나머지 또는 재생·복원된 틱에는 `null`을 넘겨 수신 관측에서 제외합니다.
 
 표시 위치를 과거로 돌리지 않으며, 정상 1배 재생에서 최대 ±5%로 보정합니다. 안정된 뒤에만 여유를 줄이고, 상한을 넘는 큰 공백은 여전히 마지막 확정 자세에서 멈출 수 있습니다. `adaptiveMaxDelayMs`는 목표 여유 상한이며, 표시 이력은 그 값에 한 틱의 표시 부채 여유를 더해 제한합니다. reset·load·rollback 및 명시적 재생 속도 변경은 이전 수신 관측을 이어 쓰지 않습니다. `view.pacing`은 현재 목표(ms)와 적용된 표시 배속을 반환합니다. 미사용이면 `null`입니다.
 
