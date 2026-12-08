@@ -1,3 +1,83 @@
+// modules/game-server/relay-runtime.js
+function createRelayRuntime({
+  createCore,
+  tickMs,
+  onError = () => {
+  },
+  schedule = setInterval,
+  cancel = clearInterval
+} = {}) {
+  if (typeof createCore !== "function" || !Number.isFinite(tickMs) || tickMs <= 0) {
+    throw new TypeError("Invalid relay runtime options");
+  }
+  let core = null;
+  let timer = null;
+  let closed = false;
+  function stopTimer() {
+    if (timer !== null) {
+      cancel(timer);
+      timer = null;
+    }
+  }
+  function report(error) {
+    try {
+      onError(error);
+    } catch {
+    }
+  }
+  function release() {
+    stopTimer();
+    const OLD = core;
+    core = null;
+    try {
+      OLD?.close();
+    } catch (error) {
+      report(error);
+    }
+  }
+  function pulse() {
+    try {
+      core.pulse();
+      if (!core.size) {
+        stopTimer();
+      }
+    } catch (error) {
+      release();
+      report(error);
+    }
+  }
+  function getCore() {
+    if (closed) {
+      throw new Error("Relay closed");
+    }
+    if (!core) {
+      core = createCore();
+    }
+    return core;
+  }
+  return {
+    connect(socket) {
+      const CORE = getCore();
+      try {
+        const CONNECTED = CORE.connect(socket);
+        if (CORE.size && timer === null) {
+          timer = schedule(pulse, tickMs);
+        }
+        return CONNECTED;
+      } catch (error) {
+        release();
+        report(error);
+        throw error;
+      }
+    },
+    inspect: getCore,
+    close() {
+      closed = true;
+      release();
+    }
+  };
+}
+
 // modules/game-server/index.js
 function createAuthoritativeSession({
   world,
@@ -84,5 +164,6 @@ function createAuthoritativeSession({
   };
 }
 export {
-  createAuthoritativeSession
+  createAuthoritativeSession,
+  createRelayRuntime
 };
