@@ -331,3 +331,28 @@ AVAILABILITY.start(5000); // 화면에서 나가면 stop(), 인스턴스를 폐�
 - `state.canJoin`은 `ready`일 때만 true입니다. 미설정·확인 중·시간 초과·서버 오류·버전 불일치 시 새 참가를 차단합니다. `check()`의 중복 호출은 진행 중인 요청을 공유하며, `close()`로 중단하고 늦은 결과를 버립니다.
 - 서버마다 상태 조회 방식이 달라도 참가 화면을 바꿀 필요가 없습니다. 이미 플레이 중인 소켓의 복구는 해당 세션이 처리합니다. 헬스 체크 성공은 그 이후 입장 성공을 보장하지 않습니다.
 - HTTP 엔드포인트는 인증 정보 없이 GET으로 읽고 리다이렉트를 따르지 않습니다. 배포 출처가 다르면 해당 공개 상태 응답에 CORS를 설정합니다. 접속 키·저장·스냅샷을 건강 상태에 넣지 않습니다.
+
+## 공용 1:1 매칭 연결
+
+같은 서버에 여러 게임을 연결할 때는 사용자가 방 코드를 입력하는 대신, 앱이 매칭 서버에 고정 `gameCode`를 보냅니다. 공개 [game-server 매칭](../game-server/README.md#여러-게임의-공용-11-매칭-서버)가 발급한 초대방 설정으로 기존 `createNostrRoom`을 시작합니다. 기존 초대 코드나 P2P 사용법을 바꾸지 않습니다.
+
+```js
+import { connectOneToOneMatch } from './transport.js';
+
+const controller = new AbortController();
+const match = await connectOneToOneMatch({
+    url: 'wss://match.example.com/matchmaking',
+    gameCode: 'numori',
+    version: 'sim-v1',
+    mode: 'quick',
+    signal: controller.signal,
+    onQueued: () => showSearching(),
+});
+// 수동 초대방과 같은 Room 객체입니다. 기존 앱/롤백 진입 코드를 그대로 재사용합니다.
+await match.room.opened;
+startGame(match.room);
+controller.abort(); // 취소 또는 열린 방 종료.
+// 또는 방 소유자가 match.room.close()를 부릅니다.
+```
+
+기존 방을 자체 함수로 열고 싶으면 `findOneToOneRoom`으로 설정만 받은 뒤 기존 방 생성 함수에 `role, room, namespace, version`을 넘깁니다. 수동 초대와 자동 매칭은 서로 다른 네임스페이스에 있습니다. `roomOptions`에는 기존 릴레이, ICE/TURN 설정, 방 상태 콜백을 그대로 넣습니다. 매칭 서버는 SDP/ICE·게임 데이터·재접속을 중계하지 않습니다.
