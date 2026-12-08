@@ -8,3 +8,4 @@ export { createNostrDynamicRoom } from './dynamic-room.js';
 export { createNostrPublicRoom } from './public-room.js';
 export { createStarTransports } from './star-transport.js';
 export { createWebSocketTransport } from './websocket.js';
+export { createMultiplayerAvailability, createHttpMultiplayerProbe } from './multiplayer-availability.js';

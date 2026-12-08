@@ -18,6 +18,7 @@ export const MODULES = Object.freeze([
     'vision',
     'transport',
     'game-server',
+    'game-server-cloudflare',
     'region-sync',
     'replay',
     'rollback',
