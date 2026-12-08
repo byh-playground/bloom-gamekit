@@ -46,6 +46,7 @@ try {
                 ABORT.abort();
             },
         }).catch((error) => error.code);
+        const CANCEL_RESULT = await CANCELLED;
         const [A, B] = await Promise.all([
             CONNECT({ ...OPTIONS, roomOptions: ROOM_OPTIONS }),
             CONNECT({ ...OPTIONS, roomOptions: ROOM_OPTIONS }),
