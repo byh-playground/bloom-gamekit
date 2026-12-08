@@ -45,3 +45,61 @@ export function createRelayRuntime<Socket, Core extends RelayCore<Socket>>(optio
     inspect(): Core;
     close(): void;
 };
+
+export interface ChannelLease {
+    ticket: string;
+    expiresAt: number;
+}
+export interface ChannelSeatOptions {
+    capacity: number;
+    reservationMs?: number;
+    reconnectMs?: number;
+    now?(): number;
+    token?(): string;
+}
+export interface ChannelSeats {
+    readonly size: number;
+    reserve(): ChannelLease | null;
+    claim(ticket: string): { connection: string } | null;
+    resume(ticket: string): { connection: string } | null;
+    disconnect(ticket: string, connection: string, options?: { hold?: boolean }): boolean;
+    cancel(ticket: string): boolean;
+}
+export interface ChannelRoute {
+    readonly channelId: string;
+    readonly instanceId: string;
+}
+export interface ChannelInstancePort {
+    id: string;
+    maxChannels: number;
+    open(channelId: string): void | Promise<void>;
+    reserve(channelId: string): ChannelLease | null | Promise<ChannelLease | null>;
+    retire(channelId: string): boolean | Promise<boolean>;
+}
+export function createChannelSeats(options: ChannelSeatOptions): ChannelSeats;
+export function createChannelDirectory(options: {
+    instances: ChannelInstancePort[];
+    maxChannels: number;
+    mode?: 'single' | 'auto';
+    nextChannelId?(): string;
+    placements?: ChannelRoute[];
+    selectInstance?(candidates: { id: string; channels: number; maxChannels: number }[]): string | undefined;
+}): {
+    ready: Promise<void>;
+    registerInstance(port: ChannelInstancePort): Promise<void>;
+    setAccepting(instanceId: string, accepting: boolean): Promise<boolean>;
+    assign(): Promise<
+        ({ status: 'assigned'; route: ChannelRoute } & ChannelLease) | { status: 'full' | 'unavailable' }
+    >;
+    route(channelId: string): ChannelRoute | null;
+    list(): ChannelRoute[];
+    retire(channelId: string): Promise<boolean>;
+};
+export function createMemoryChannelInstance<Runtime extends { close(): void }>(options: {
+    id: string;
+    maxChannels: number;
+    createChannel(channelId: string): Runtime;
+    seatOptions: ChannelSeatOptions;
+}): ChannelInstancePort & {
+    get(channelId: string): { runtime: Runtime; seats: ChannelSeats } | null;
+};
