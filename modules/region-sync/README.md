@@ -2,7 +2,7 @@
 
 ## 언제 쓰나
 
-핀모리 IO처럼 떨어진 군단은 독립 시뮬레이션을 하고 상호작용할 때만 공통 결정론적 월드로 전환하려는 경우에 씁니다. 아직 핀모리에는 연결하지 않았습니다.
+핀모리 IO처럼 떨어진 군단은 독립 시뮬레이션을 하고 상호작용할 때만 공통 결정론적 월드로 전환하려는 경우에 씁니다.
 
 ## 쓰는 모양
 
@@ -49,7 +49,13 @@ const CHANGE = createRegionTransition({
 - `advance(targetTick, maxSteps = 8)` (버퍼 한도가 8 미만이면 그 한도)는 확정 범위 안에서만 게임의 동기 step을 호출합니다. step은 명령을 읽고 게임 상태를 갱신하며 모듈에 재진입하지 않습니다. step 예외 뒤 replica는 실패 상태가 되고 다시 진행하지 않습니다.
 - 매 틱 세계 복제, 주기 snapshot, 자동 rollback, 유닛 상태 전송은 없습니다. 실행된 입력은 제거합니다. 기본 제한: delay 2 ticks, batch 64 ticks, replica buffer 128 ticks, host pending 256 commands, replica buffer 4096 commands, payload 1024 bytes, roster 256명. 같은 그룹은 같은 설정을 사용합니다. 시간 정책을 ms로 구성하는 게임은 deterministic의 tickTime으로 변환합니다.
 
+## 일시 단절 복구
+
+`RegionInputContinuityError`는 유실, 경계 또는 버퍼 제한으로 해당 입력 스트림을 이어갈 수 없음을 나타냅니다. 성공적으로 합류한 세션에서 소비자가 새 연결과 신뢰할 수 있는 체크포인트를 준비할 수 있을 때만 `createSingleRegionRecovery({ timeoutMs, onTimeout })`의 `begin()`을 호출합니다. 성공하거나 종료할 때 `finish()`를 호출해 타이머를 해제합니다. `finish()` 뒤에도 자동 복구 기회는 다시 생기지 않습니다. 정상적인 따라잡기는 기존 replica로 계속하며, 체크포인트·세션 유지와 전송 정책은 게임 서버가 소유합니다.
+
 ## 병합·분리·호스트 이전
+
+대상 그룹에 일시 단절된 참가자의 엔티티를 유지할 때 선택적으로 `targets[].readyPlayers`를 지정합니다. 지정하지 않으면 기존처럼 전체 그룹이 준비되어야 합니다. 지정하면 실제 접속 중인 참가자만 준비를 확인하고, 전체 그룹 명단과 월드 소유권은 그대로 유지됩니다. 클라이언트 호스트는 준비 명단에서 뺄 수 없습니다.
 
 하나의 외부 coordinator가 겹치지 않는 전환을 순서대로 관리합니다. 여러 source와 target group을 하나의 경계 tick에서 전환할 수 있습니다. target epoch는 모든 source보다 커야 하며 target마다 필요한 source ID를 명시합니다. NPC·자원·투사체·청크 의존성은 게임이 판단합니다.
 

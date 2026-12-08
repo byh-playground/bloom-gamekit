@@ -1,5 +1,9 @@
 // Transport, clock and world state are supplied by the game.
 export const REGION_SYNC_VERSION = 1;
+
+export class RegionInputContinuityError extends RangeError {
+    name = 'RegionInputContinuityError';
+}
 const EMPTY = Object.freeze([]);
 const DEFAULT_LIMITS = Object.freeze({
     inputDelayTicks: 2,
@@ -272,7 +276,7 @@ export class RegionInputReplica {
             packet.commands.length > this.#limits.maxPendingCommands ||
             this.#bufferedCount + packet.commands.length > this.#limits.maxBufferedCommands
         ) {
-            throw new RangeError('Region input gap, boundary or capacity exceeded');
+            throw new RegionInputContinuityError('Region input gap, boundary or capacity exceeded');
         }
         if (packet.commands.length === 0) {
             this.#sealedThrough = packet.toTick;
@@ -380,6 +384,7 @@ export function createRegionTransition({ id, tick, sources, targets }) {
     const TARGET_SOURCES = new Map();
     const CONFIRMED = new Set();
     const READY = new Map();
+    const REQUIRED = new Map();
     let status = 'preparing';
 
     for (const ENTRY of sources) {
@@ -409,6 +414,17 @@ export function createRegionTransition({ id, tick, sources, targets }) {
             }
         }
         TARGET_SOURCES.set(GROUP.id, Object.freeze([...ENTRY.sourceIds].sort()));
+        const PLAYERS = ENTRY.readyPlayers ?? GROUP.players;
+        if (
+            !Array.isArray(PLAYERS) ||
+            !PLAYERS.length ||
+            new Set(PLAYERS).size !== PLAYERS.length ||
+            PLAYERS.some((player) => !GROUP.players.includes(player)) ||
+            (GROUP.hostKind !== 'server' && !PLAYERS.includes(GROUP.hostId))
+        ) {
+            throw new Error('Invalid target ready roster');
+        }
+        REQUIRED.set(GROUP.id, new Set(PLAYERS));
         READY.set(GROUP.id, new Set());
     }
 
@@ -488,7 +504,11 @@ export function createRegionTransition({ id, tick, sources, targets }) {
         ready(targetId, playerId, boundaryTick) {
             assertPreparing();
             const GROUP = getTarget(targetId);
-            if (CONFIRMED.size !== SOURCE_GROUPS.size || !GROUP.players.includes(playerId) || boundaryTick !== tick) {
+            if (
+                CONFIRMED.size !== SOURCE_GROUPS.size ||
+                !REQUIRED.get(GROUP.id).has(playerId) ||
+                boundaryTick !== tick
+            ) {
                 throw new Error('Invalid target readiness');
             }
             READY.get(targetId).add(playerId);
@@ -497,7 +517,7 @@ export function createRegionTransition({ id, tick, sources, targets }) {
             assertPreparing();
             if (
                 CONFIRMED.size !== SOURCE_GROUPS.size ||
-                [...TARGET_GROUPS.values()].some((group) => READY.get(group.id).size !== group.players.length)
+                [...TARGET_GROUPS.values()].some((group) => READY.get(group.id).size !== REQUIRED.get(group.id).size)
             ) {
                 throw new Error('Transition is not ready');
             }
