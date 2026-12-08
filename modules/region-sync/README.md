@@ -53,6 +53,16 @@ const CHANGE = createRegionTransition({
 
 `RegionInputContinuityError`는 유실, 경계 또는 버퍼 제한으로 해당 입력 스트림을 이어갈 수 없음을 나타냅니다. 성공적으로 합류한 세션에서 소비자가 새 연결과 신뢰할 수 있는 체크포인트를 준비할 수 있을 때만 `createSingleRegionRecovery({ timeoutMs, onTimeout })`의 `begin()`을 호출합니다. 성공하거나 종료할 때 `finish()`를 호출해 타이머를 해제합니다. `finish()` 뒤에도 자동 복구 기회는 다시 생기지 않습니다. 정상적인 따라잡기는 기존 replica로 계속하며, 체크포인트·세션 유지와 전송 정책은 게임 서버가 소유합니다.
 
+## 진행 중인 지역에 늦게 합류하기
+
+기존 세션을 세운 채 참가자를 기다릴 필요가 없다면 같은 그룹/epoch의 확정 입력을 이어받습니다. 스냅샷 생성·전달, 관전/플레이 UI, 상태 검증, 합류 시점 결정은 게임이 맡습니다.
+
+1. 호스트는 `relay.publish(toTick)`의 `packet`과 `bytes`를 `createRegionBatchJournal({ group, maxTicks, maxPackets, maxBytes })`의 `append(packet, bytes)`에 기록합니다. 기본 제한은 120틱, 120패킷, 2 MiB입니다. `readFrom(snapshotTick)`은 그 틱을 포함하는 패킷부터 `throughTick`까지 순서대로 복사된 바이트를 반환합니다. `throughTick`에서 읽으면 빈 배열, 범위를 이탈했으면 null입니다. 범위를 단독으로 보관할 수 없으면 이전 기록도 버리므로 틈을 건너뛰지 않습니다. epoch 변경 시 새 저널을 사용합니다.
+2. 관전자는 스냅샷의 **다음 실행 틱**에서 `createRegionInputReplica({ group, tick, step, admissions, allowPartialFirstBatch: true })`를 시작합니다. 이 옵션은 최초 패킷의 스냅샷 이전 명령만 건너뜁니다. 이후 틈/부분 겹침은 평소처럼 거절됩니다. 오래된 스냅샷·epoch이거나 버퍼 한도를 넘으면 게임은 관전자만 새 스냅샷으로 재시작합니다.
+3. `createRegionInputClient({ replica, localPlayerId, transport, observer: true })`는 아직 명단에 없는 관전자도 확정 입력을 받을 수 있게 합니다. 실제 권한 틱 전에는 `submit()`이 false이고, 호스트도 그 발신자의 명령을 수락하지 않습니다. 호스트 relay의 `attach()`는 정식 권한을 얻은 뒤에만 사용합니다. 게임의 관전 연결은 별도 읽기 전용 송신 경로를 사용합니다.
+4. 게임이 준비된 관전자의 활성화 틱을 예약한 뒤 같은 순서로 호스트와 해당 복제본에 `authorizePlayerAt(playerId, tick)`를 적용합니다. 순서가 보장되는 제어 통지로 관련 확정 배치 앞에 도착해야 합니다. `group.players`는 epoch 개시 명단이므로 바뀌지 않습니다. 이후 참가자는 **권한 부여 순서로** 뒤에 붙여 입력의 짧은 번호를 할당합니다. 중간 스냅샷에는 이렇게 부여한 모든 `{ playerId, tick }`를 같은 순서의 `admissions` 배열로 전달합니다. 동일 예약을 반복 적용하는 것은 안전하고 기존 예약의 변경이나 과거 틱에 대한 새 권한은 거절됩니다.
+5. 게임은 예약된 틱의 step에서 플레이어 엔티티를 생성하고 조작 화면을 엽니다. 활성화 틱이 이미 확정되기 전에는 그 활성화를 버리는 영역 전환을 시작하지 않습니다. 늦은 관전자 때문에 기존 호스트 seal, 기존 입력, 기존 시뮬레이션을 정지하거나 전체 준비 신호를 기다리지 않습니다.
+
 ## 병합·분리·호스트 이전
 
 대상 그룹에 일시 단절된 참가자의 엔티티를 유지할 때 선택적으로 `targets[].readyPlayers`를 지정합니다. 지정하지 않으면 기존처럼 전체 그룹이 준비되어야 합니다. 지정하면 실제 접속 중인 참가자만 준비를 확인하고, 전체 그룹 명단과 월드 소유권은 그대로 유지됩니다. 클라이언트 호스트는 준비 명단에서 뺄 수 없습니다.
