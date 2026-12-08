@@ -59,7 +59,7 @@
     },
     {
       "file": "region-sync.js",
-      "sha256": "2988e85111617eae7a9899a232dd0173acc4be7f46085725e4c5d3e062d3a2b4"
+      "sha256": "0c0e9e05cfe3347a0336678ee604fa66a15b1151d3cff8a43a8d9a2be77af601"
     },
     {
       "file": "replay.js",
@@ -67,7 +67,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "04b1d39fe384c59cea9b941e3a76e919515a105d9f649e19ba69dc1f6bfec97d"
+      "sha256": "7954d49ee2ef297e25efcfc6cac7cc7dbfd61e0088613372c03a95270e485303"
     },
     {
       "file": "camera.js",
