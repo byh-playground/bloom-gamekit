@@ -1316,6 +1316,16 @@ function createSingleRegionRecovery({ timeoutMs, onTimeout, schedule = setTimeou
   });
 }
 
+// modules/region-sync/catch-up-progress.js
+function getRegionCatchUpProgress({ startTick, appliedTick, targetTick }) {
+  if (![startTick, appliedTick, targetTick].every((tick) => Number.isSafeInteger(tick) && tick >= 0) || targetTick <= startTick) {
+    return null;
+  }
+  const TOTAL_TICKS = targetTick - startTick;
+  const COMPLETED_TICKS = Math.max(0, Math.min(TOTAL_TICKS, appliedTick - startTick));
+  return { completedTicks: COMPLETED_TICKS, totalTicks: TOTAL_TICKS, fraction: COMPLETED_TICKS / TOTAL_TICKS };
+}
+
 // modules/region-sync/batch-journal.js
 function createRegionBatchJournal({ group, maxTicks = 120, maxPackets = 120, maxBytes = 2 * 1024 * 1024 } = {}) {
   if (typeof group?.id !== "string" || !group.id.length || !Number.isSafeInteger(group.epoch) || group.epoch < 0 || ![maxTicks, maxPackets, maxBytes].every((limit) => Number.isSafeInteger(limit) && limit > 0)) {
@@ -1649,5 +1659,6 @@ export {
   createRegionTransition,
   createSingleRegionRecovery,
   encodeRegionCommandSeal,
-  encodeRegionCommands
+  encodeRegionCommands,
+  getRegionCatchUpProgress
 };
