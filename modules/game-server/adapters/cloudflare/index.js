@@ -95,3 +95,5 @@ export function createCloudflareRelayAdapter({
     };
     return { Room, worker: WORKER };
 }
+
+export { createCloudflareMatchmakingAdapter } from './matchmaking.js';

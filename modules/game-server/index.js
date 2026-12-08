@@ -95,3 +95,5 @@ export function createAuthoritativeSession({
 export { createRelayRuntime } from './relay-runtime.js';
 
 export { createChannelDirectory, createChannelSeats, createMemoryChannelInstance } from './channel-pool.js';
+
+export { createOneToOneMatchmaker } from './matchmaker.js';

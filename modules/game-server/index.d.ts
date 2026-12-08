@@ -103,3 +103,21 @@ export function createMemoryChannelInstance<Runtime extends { close(): void }>(o
 }): ChannelInstancePort & {
     get(channelId: string): { runtime: Runtime; seats: ChannelSeats } | null;
 };
+
+export function createOneToOneMatchmaker(options: {
+    games: readonly string[];
+    maxConnections?: number;
+    joinMs?: number;
+    waitMs?: number;
+    acceptMs?: number;
+}): {
+    readonly size: number;
+    connect(
+        socket: Pick<
+            WebSocket,
+            'addEventListener' | 'removeEventListener' | 'readyState' | 'bufferedAmount' | 'send' | 'close'
+        >,
+        options?: { playerId?: string },
+    ): boolean;
+    close(): void;
+};

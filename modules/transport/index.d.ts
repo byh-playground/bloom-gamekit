@@ -427,3 +427,26 @@ export function createHttpMultiplayerProbe(options: {
     url: string | URL;
     fetchImpl?: typeof fetch;
 }): MultiplayerHealthProbe;
+
+export interface OneToOneMatchOptions {
+    url: string;
+    gameCode: string;
+    version: string;
+    mode?: string;
+    WebSocketImpl?: typeof WebSocket;
+    signal?: AbortSignal;
+    waitTimeoutMs?: number;
+    onQueued?(): void;
+}
+export function findOneToOneRoom(options: OneToOneMatchOptions): Promise<{
+    matchId: string;
+    room: string;
+    namespace: string;
+    role: 'host' | 'join';
+    version: string;
+}>;
+export function connectOneToOneMatch(
+    options: OneToOneMatchOptions & {
+        roomOptions?: Omit<RoomOptions, 'room' | 'namespace' | 'role' | 'version' | 'signal'>;
+    },
+): Promise<{ matchId: string; room: Room }>;

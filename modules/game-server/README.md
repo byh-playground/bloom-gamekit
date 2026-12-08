@@ -90,3 +90,32 @@ const entry = await directory.assign(); // assigned, full, unavailable
 - 호스트는 빈 채널의 게임 틱을 기존 `createRelayRuntime`으로 멈추고, 인스턴스 슬롯까지 반납하려면 `directory.retire(channelId)`를 호출합니다. 예약이나 복구 유예가 남은 채널은 삭제하지 않습니다.
 
 고정 입장 시나리오: `npm run build && node modules/game-server/tests/channels.e2e.mjs`. 상시 CI 워크플로에는 추가하지 않습니다.
+
+## 여러 게임의 공용 1:1 매칭 서버
+
+`createOneToOneMatchmaker({ games: ['numori', 'foot-volleyball'] })`가 웹소켓 대기열과 기존 초대방 배정만 맡습니다. **게임 코드 + 호환 버전 + 모드**가 완전히 같은 대기열에서 먼저 들어온 두 명을 짝짓습니다. 클라이언트는 [transport의 `connectOneToOneMatch`](../transport/README.md#공용-11-매칭-연결)를 사용합니다.
+
+- 게임 코드는 서버에서 허용한 공개 식별자입니다. 인증 수단이나 초대 코드는 아닙니다. 같은 게임의 서로 호환되지 않는 빌드에는 다른 `version`을 넣습니다. 기본은 선착순이며, 등급·지역·점수·전적은 저장하지 않습니다.
+- 대기 취소·소켓 종료·대기 시간 만료 시 대기표를 제거합니다. 매칭되면 두 명에게 같은 4자리 초대 코드와 경기 전용 네임스페이스, 서로 반대인 host/join 역할을 줍니다. 둘 다 인계를 확인하면 매칭 소켓을 닫습니다. 그 뒤 기존 초대방이 SDP/ICE·WebRTC·재접속을 담당하며, 매칭 서버에는 이 데이터가 오지 않습니다.
+- 기본 한도: 동시 소켓 256, 연결 후 참가 요청 5초, 대기 90초, 양쪽 인계 확인 5초. 서버 옵션으로 조정합니다. 입장 프로토콜에는 프레임·소켓당 메시지 수 제한이 있습니다. 공개 운영에서는 호스트에서 TLS·정확한 Origin 허용 목록·접속률 제한을 설정하고, 계정이 있는 게임은 신뢰할 수 있는 인증 결과를 `connect(socket, { playerId })`에 넘길 수 있습니다. 브라우저가 제출한 이름은 인증으로 사용하지 않습니다.
+- 대기열 하나는 반드시 한 작성자가 관리합니다. 여러 Node 인스턴스나 Durable Object로 나눌 때 같은 대기열 요청은 항상 동일 인스턴스로 보내야 합니다. 별도 실시간 게임 서버나 DB는 필요하지 않습니다. 대기 또는 방 인계 중 서버가 재시작되면 새로 매칭합니다. 인계 후 열린 게임은 매칭 서버 재시작과 무관합니다.
+
+로컬 Node: `MATCHMAKING_GAMES=numori,foot-volleyball MATCHMAKING_ORIGINS=http://localhost:8080 node modules/game-server/scripts/matchmaking-serve.mjs`. 이 예시는 루프백에만 바인딩합니다. Cloudflare는 별도 번들의 `createCloudflareMatchmakingAdapter`를 사용합니다.
+
+```js
+import { DurableObject } from 'cloudflare:workers';
+import { createCloudflareMatchmakingAdapter } from './game-server-cloudflare.js';
+
+const { worker, MatchmakingPool } = createCloudflareMatchmakingAdapter({
+    durableObjectBase: DurableObject,
+    binding: 'MATCHMAKING',
+    games: ['numori', 'foot-volleyball'],
+    origins: ['https://byh-playground.github.io'],
+});
+export { MatchmakingPool };
+export default worker;
+```
+
+Wrangler에서 `MATCHMAKING`을 `MatchmakingPool` 클래스에 바인딩하고 신규 클래스라면 `new_sqlite_classes` 마이그레이션을 선언합니다. 기본 라우트는 `/matchmaking`, 기본 풀은 한 개입니다. 기존 멀티 월드 릴레이는 별개입니다.
+
+수동 시나리오: `npm run build` 후 `node modules/game-server/tests/matchmaking-signal.e2e.mjs`(실제 웹소켓) 및 `node modules/game-server/tests/matchmaking.e2e.mjs`(브라우저의 기존 방 인계). ICE 후보를 수집할 수 있는 환경에서는 `GAMEKIT_MATCHMAKING_RTC=1`로 같은 브라우저 시나리오에서 데이터 채널까지 검증합니다. 상시 CI에 새 검수를 추가하지 않습니다.
