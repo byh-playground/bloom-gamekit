@@ -1,3 +1,7 @@
+## v0.67.15 (2026-12-08)
+
+- 보간: `PresentationRuntime`이 `adaptiveMaxDelayMs` 선택 시 수신 간격의 흔들림에 맞춰 표시 여유를 조절합니다. 표시 이력을 제한하고, 안정화되면 재생 속도를 부드럽게 보정합니다. 고정 표시·입력·롤백·권위 틱은 그대로입니다.
+
 ## v0.67.14 (2026-12-08)
 
 호환 기능 추가(PATCH). [region-sync](../../modules/region-sync/README.md)의 `getRegionCatchUpProgress`로 재접속·관전 중 알려진 확정 틱 범위의 실제 적용 비율을 표시할 수 있습니다. 연결이나 입력 프로토콜은 바뀌지 않습니다.

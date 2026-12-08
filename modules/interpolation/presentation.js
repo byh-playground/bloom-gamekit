@@ -73,8 +73,8 @@ export class PresentationRuntime {
     #pausedAuthorityView = null;
     #pausedAt = null;
 
-    /** @param {{stepMs:number, delayMs?:number, clock?:'fixed'|'bounded', snapDistance?:number, extrapolation?:{fields:string[],maxMs:number}}} options */
-    constructor({ stepMs, snapDistance, extrapolation, delayMs = 0, clock = 'fixed' } = {}) {
+    /** @param {{stepMs:number, delayMs?:number, adaptiveMaxDelayMs?:number, clock?:'fixed'|'bounded', snapDistance?:number, extrapolation?:{fields:string[],maxMs:number}}} options */
+    constructor({ stepMs, snapDistance, extrapolation, delayMs = 0, adaptiveMaxDelayMs, clock = 'fixed' } = {}) {
         this.#stepMs = finite(stepMs, 'stepMs');
         this.#delayMs = finite(delayMs, 'delayMs');
         if (!['fixed', 'bounded'].includes(clock)) {
@@ -83,7 +83,15 @@ export class PresentationRuntime {
         if (clock === 'bounded' && !delayMs) {
             throw new TypeError('bounded clock requires a positive delayMs');
         }
-        this.#playhead = clock === 'bounded' ? new BoundedPlayhead(stepMs, delayMs) : null;
+        if (
+            adaptiveMaxDelayMs !== undefined &&
+            (clock !== 'bounded' ||
+                finite(adaptiveMaxDelayMs, 'adaptiveMaxDelayMs') < delayMs ||
+                adaptiveMaxDelayMs > stepMs * 16)
+        ) {
+            throw new RangeError('adaptiveMaxDelayMs requires bounded clock and must be between delayMs and 16 steps');
+        }
+        this.#playhead = clock === 'bounded' ? new BoundedPlayhead(stepMs, delayMs, adaptiveMaxDelayMs) : null;
         if (delayMs < 0 || delayMs > stepMs * 16) {
             throw new RangeError('delayMs must be between 0 and 16 steps');
         }
@@ -116,6 +124,10 @@ export class PresentationRuntime {
                 maxMs: extrapolation.maxMs,
             };
         }
+    }
+    get pacing() {
+        const PACING = this.#playhead?.pacing;
+        return PACING ? { targetMs: PACING.targetMs, rate: this.#playhead.effectiveRate } : null;
     }
     get size() {
         return this.#tracks.size;
@@ -474,7 +486,8 @@ export class PresentationRuntime {
      */
     capture(packet, nowMs) {
         // bounded 시계는 표본을 넣을 시각을 고릅니다(BoundedPlayhead.captureAt). 표시 시계를 밀지 않는 것이 기본입니다.
-        nowMs = this.#playhead ? this.#playhead.captureAt(this.#now, this.#clock(nowMs)) : this.#clock(nowMs);
+        const OBSERVED_AT = this.#clock(nowMs);
+        nowMs = this.#playhead ? this.#playhead.captureAt(this.#now, OBSERVED_AT) : OBSERVED_AT;
         if (!packet || typeof packet !== 'object') {
             throw new TypeError('packet must be an object');
         }
@@ -807,7 +820,7 @@ export class PresentationRuntime {
             throw error;
         }
         if (this.#delayMs) {
-            const HISTORY_LIMIT = Math.ceil(this.#delayMs / this.#stepMs) + 2;
+            const HISTORY_LIMIT = Math.ceil((this.#playhead?.historyDelayMs ?? this.#delayMs) / this.#stepMs) + 2;
             for (const TRACK of NEXT.values()) {
                 const OLD = TRACK.previous;
                 if (OLD) {
@@ -829,7 +842,9 @@ export class PresentationRuntime {
                 // latest bounded window instead of retaining an unbounded pause backlog.
                 nowMs: PLAYHEAD_PLAN
                     ? ORIGIN +
-                      (this.#playhead.rate === 0 ? TIME_MS - this.#delayMs - this.#stepMs : PLAYHEAD_PLAN.time) +
+                      (this.#playhead.rate === 0
+                          ? TIME_MS - this.#playhead.historyDelayMs - this.#stepMs
+                          : PLAYHEAD_PLAN.time) +
                       this.#delayMs
                     : nowMs,
                 delayMs: this.#delayMs,
@@ -837,7 +852,7 @@ export class PresentationRuntime {
         }
         this.#origin = ORIGIN;
         if (PLAYHEAD_PLAN) {
-            this.#playhead.commit(PLAYHEAD_PLAN);
+            this.#playhead.commit(PLAYHEAD_PLAN, CHANGED, OBSERVED_AT);
             this.#playheadRevision++;
         }
         this.#frameSerial++;

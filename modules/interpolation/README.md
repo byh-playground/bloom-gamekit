@@ -240,6 +240,12 @@ E2E는 실제 Worker 이동에서 추출한 표본, 10/20/30 TPS·60Hz 위상, �
 - `PresentationRuntime.frame(nowMs)`의 `revision`과 `timeMs`는 이 표시 epoch와 실제 표시 시뮬레이션 시각입니다. 첫 표본 전의 bounded `timeMs`는 `null`이므로 아직 효과를 진행하지 마세요. 몸체·발사체·경로·효과가 같은 프레임과 이 시각을 사용해야 합니다. `InterpolationTimeline.displayTime(nowMs)`도 같은 시각을 제공합니다. 틱 이벤트의 시각은 `eventTick * stepMs`이며 replay 배속으로 별도 변환하지 않습니다.
 - 선택된 로컬 입력 preview는 원래의 즉시 입력 wall clock을 유지합니다. preview 해제는 bounded 표시 시계가 해당 권위 표본에 도달할 때까지 이어집니다. 표시 pause 중에는 선택된 preview도 현재 표시 모습으로 고정합니다.
 
+#### 멀티플레이용 적응형 표시 여유
+
+`new PresentationRuntime({ stepMs: 100, delayMs: 100, clock: 'bounded', adaptiveMaxDelayMs: 250 })`는 실제 권위 표본을 받은 로컬 시각과 틱 간격의 차이로 흔들림을 추정합니다. 입력·권위 상태·RTT는 읽지 않습니다. 묶여 들어온 틱은 같은 프레임 시각을 넘기면 마지막 표본만 관측에 사용합니다.
+
+표시 위치를 과거로 돌리지 않으며, 정상 1배 재생에서 최대 ±5%로 보정합니다. 안정된 뒤에만 여유를 줄이고, 상한을 넘는 큰 공백은 여전히 마지막 확정 자세에서 멈출 수 있습니다. `adaptiveMaxDelayMs`는 목표 여유 상한이며, 표시 이력은 그 값에 한 틱의 표시 부채 여유를 더해 제한합니다. reset·load·rollback 및 명시적 재생 속도 변경은 이전 수신 관측을 이어 쓰지 않습니다. `view.pacing`은 현재 목표(ms)와 적용된 표시 배속을 반환합니다. 미사용이면 `null`입니다.
+
 #### 마지막 틱 이후의 유한한 효과 재생
 
 경기·리플레이가 끝나 더 이상 권위 표본이 오지 않더라도 마지막 틱에서 시작한 효과가 끝날 시간이 필요할 수 있습니다. 마지막 표본을 캡처한 뒤 `view.finish({ tailMs }, nowMs)`를 한 번 호출하면, bounded 표시 시계는 마지막 시뮬레이션 시각부터 유한한 `tailMs`까지 같은 속도로 진행한 다음 멈춥니다. `frame.timeMs`와 그 프레임을 소비하는 이벤트 큐는 함께 진행하며, 유닛·경로는 마지막 권위 표본을 넘어 외삽하지 않습니다. 새로운 시뮬레이션 틱이나 게임 상태는 생성하지 않습니다. `tailMs`는 효과 소유자가 결정한 유한한 0 이상의 시간이며, 무한 재생은 허용하지 않습니다.

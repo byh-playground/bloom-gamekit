@@ -1,3 +1,5 @@
+import { AdaptivePacing } from './adaptive-pacing.js';
+
 // One simulation-time playhead for delayed presentation APIs. The caller validates
 // packet order and the monotonic receipt clock; a plan is committed only after the
 // complete incoming snapshot has passed validation.
@@ -5,14 +7,19 @@
 // 계약: 표시 시계는 프레임 읽기가 흘립니다. capture는 표본만 넣고 표시 시계를 밀지 않습니다.
 // 표시가 최신 표본에 닿아 멈춰 있을 때(또는 첫 표본) 온 표본만 그 표본이 나온 시각에 붙입니다.
 export class BoundedPlayhead {
-    constructor(stepMs, delayMs) {
+    constructor(stepMs, delayMs, adaptiveMaxDelayMs) {
         this.stepMs = stepMs;
         this.delayMs = delayMs;
+        this.historyDelayMs = adaptiveMaxDelayMs ?? delayMs;
+        this.pacing = adaptiveMaxDelayMs === undefined ? null : new AdaptivePacing(stepMs, delayMs, adaptiveMaxDelayMs);
         this.latest = -Infinity;
         this.time = 0;
         this.wall = 0;
         this.rate = 1;
         this.terminalEnd = null;
+    }
+    get effectiveRate() {
+        return this.rate === 1 && this.terminalEnd === null ? (this.pacing?.rate ?? 1) : this.rate;
     }
     sample(nowMs) {
         if (!Number.isFinite(this.latest)) {
@@ -21,7 +28,7 @@ export class BoundedPlayhead {
         if (this.rate === 0) {
             return this.time;
         }
-        return Math.min(this.terminalEnd ?? this.latest, this.time + (nowMs - this.wall) * this.rate);
+        return Math.min(this.terminalEnd ?? this.latest, this.time + (nowMs - this.wall) * this.effectiveRate);
     }
     // 표본을 넣을 시각. displayMs는 지금 표시 시계(마지막으로 읽은 프레임 시각), nowMs는 표본이 나온 시각
     // (틱 예정 시각·수신 시각, displayMs보다 과거가 아닌 값)입니다.
@@ -42,15 +49,25 @@ export class BoundedPlayhead {
         let time = newEpoch ? (snap ? timeMs : timeMs - this.delayMs) : this.sample(nowMs);
         if (!newEpoch && this.rate > 0) {
             // Drop only display debt beyond the existing interpolation buffer and one tick.
-            time = Math.max(time, timeMs - this.delayMs - this.stepMs);
+            time = Math.max(time, timeMs - this.historyDelayMs - this.stepMs);
         }
         return { latest: timeMs, time: Math.min(timeMs, time), wall: nowMs };
     }
-    commit(plan) {
+    commit(plan, newEpoch, observedAt) {
+        // Phase changes affect future wall-clock time only. Do not change the
+        // visible time already read, nor use a rewind to add delay.
+        const PACE = this.pacing;
+        const DISPLAYED = PACE && this.sample(observedAt);
         this.latest = plan.latest;
         this.time = plan.time;
         this.wall = plan.wall;
         this.terminalEnd = null;
+        if (PACE && newEpoch) {
+            PACE.reset();
+        }
+        if (PACE && this.rate === 1) {
+            PACE.observe(plan.latest, observedAt, newEpoch ? plan.time : DISPLAYED);
+        }
     }
     finish(tailMs, nowMs) {
         if (!Number.isFinite(this.latest)) {
@@ -72,8 +89,11 @@ export class BoundedPlayhead {
     setRate(rate, nowMs) {
         const DISPLAYED = this.sample(nowMs);
         if (DISPLAYED !== null) {
-            this.time = rate > 0 ? Math.max(DISPLAYED, this.latest - this.delayMs - this.stepMs) : DISPLAYED;
+            this.time = rate > 0 ? Math.max(DISPLAYED, this.latest - this.historyDelayMs - this.stepMs) : DISPLAYED;
             this.wall = nowMs;
+        }
+        if (rate !== this.rate) {
+            this.pacing?.reset();
         }
         this.rate = rate;
     }
