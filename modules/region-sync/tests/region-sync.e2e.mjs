@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {
+    createRegionBatchJournal,
+    createRegionInputClient,
     createRegionInputHost,
+    createRegionInputRelay,
     createRegionInputReplica,
     createRegionTransition,
     createSingleRegionRecovery,
@@ -245,3 +248,136 @@ WITH_DORMANT_PLAYER.confirmSource(RESUME_SOURCE.id, 'alice', 50);
 assert.throws(() => WITH_DORMANT_PLAYER.ready(RESUME_TARGET.id, 'bob', 50), /readiness/);
 WITH_DORMANT_PLAYER.ready(RESUME_TARGET.id, 'alice', 50);
 assert.deepEqual(WITH_DORMANT_PLAYER.commit()[0].players, ['alice', 'bob']);
+
+// A late observer receives a snapshot taken inside an old sealed batch while existing input keeps flowing.
+function connection() {
+    const LOCAL = new Set();
+    const REMOTE = new Set();
+    const ENDPOINT = (incoming, outgoing) => ({
+        send(data) {
+            for (const RECEIVE of outgoing) {
+                RECEIVE(Uint8Array.from(data));
+            }
+        },
+        subscribe(receive) {
+            incoming.add(receive);
+            return () => incoming.delete(receive);
+        },
+    });
+    return [ENDPOINT(LOCAL, REMOTE), ENDPOINT(REMOTE, LOCAL)];
+}
+
+const LIVE_GROUP = { ...RESUME_SOURCE, id: 'live-observer', players: ['alice'] };
+const LIVE_OPTIONS = { inputDelayTicks: 0, maxBatchTicks: 8, maxBufferedTicks: 16 };
+const LIVE_HOST = createRegionInputHost({ group: LIVE_GROUP, tick: 60, options: LIVE_OPTIONS });
+const JOURNAL = createRegionBatchJournal({ group: LIVE_GROUP, maxTicks: 10, maxPackets: 8, maxBytes: 2048 });
+const LIVE_RELAY = createRegionInputRelay({ host: LIVE_HOST });
+const [ALICE_RELAY, ALICE_TRANSPORT] = connection();
+const [BOB_RELAY, BOB_TRANSPORT] = connection();
+const ALICE_STATE = { ticks: 0, sum: 0, activated: false };
+let checkpoint;
+const ACTIVATION_TICK = 68;
+function stepObservation(state, { tick, commands }) {
+    state.ticks++;
+    if (tick === ACTIVATION_TICK) {
+        state.activated = true;
+    }
+    for (const COMMAND of commands) {
+        state.sum += COMMAND.payload[0];
+    }
+}
+const ALICE_REPLICA = createRegionInputReplica({
+    group: LIVE_GROUP,
+    tick: 60,
+    options: LIVE_OPTIONS,
+    step(tickPacket) {
+        stepObservation(ALICE_STATE, tickPacket);
+        if (tickPacket.tick === 60) {
+            checkpoint = { ...ALICE_STATE };
+        }
+    },
+});
+const ALICE_LINK = createRegionInputClient({
+    replica: ALICE_REPLICA,
+    localPlayerId: 'alice',
+    transport: ALICE_TRANSPORT,
+});
+LIVE_RELAY.attach('alice', ALICE_RELAY);
+function liveSeals(toTick, observer) {
+    const { packet: PACKET, bytes: BYTES, failedPlayers: ERRORS } = LIVE_RELAY.publish(toTick);
+    assert.deepEqual(ERRORS, []);
+    JOURNAL.append(PACKET, BYTES);
+    assert.ok(ALICE_REPLICA.advance(toTick) > 0);
+    if (observer) {
+        BOB_RELAY.send(BYTES);
+        observer.advance(toTick);
+    }
+}
+assert.equal(ALICE_LINK.submit(0, Uint8Array.of(3)), true);
+liveSeals(62);
+assert.deepEqual(checkpoint, { ticks: 1, sum: 3, activated: false });
+assert.equal(ALICE_LINK.submit(1, Uint8Array.of(4)), true);
+liveSeals(65); // Snapshot hasn't been delivered to Bob; Alice advances and her command executes.
+assert.deepEqual(ALICE_STATE, { ticks: 5, sum: 7, activated: false });
+assert.throws(() => LIVE_RELAY.attach('bob', BOB_RELAY), /invalid/i);
+const BOB_STATE = { ...checkpoint };
+const BOB_REPLICA = createRegionInputReplica({
+    group: LIVE_GROUP,
+    tick: 61,
+    options: LIVE_OPTIONS,
+    allowPartialFirstBatch: true,
+    step: (tickPacket) => stepObservation(BOB_STATE, tickPacket),
+});
+const BOB_LINK = createRegionInputClient({
+    replica: BOB_REPLICA,
+    localPlayerId: 'bob',
+    observer: true,
+    transport: BOB_TRANSPORT,
+});
+assert.equal(BOB_LINK.submit(0, Uint8Array.of(99)), false);
+const REPLAY = JOURNAL.readFrom(61);
+assert.equal(REPLAY.length, 2);
+for (const WIRE of REPLAY) {
+    BOB_RELAY.send(WIRE);
+}
+REPLAY[0].fill(0);
+assert.notDeepEqual(JOURNAL.readFrom(61)[0], REPLAY[0]); // The observer doesn't own journal bytes.
+BOB_REPLICA.advance(65);
+assert.deepEqual(BOB_STATE, ALICE_STATE);
+
+LIVE_HOST.authorizePlayerAt('bob', ACTIVATION_TICK);
+assert.throws(() => LIVE_HOST.stopAt(ACTIVATION_TICK), /announced admission/);
+ALICE_REPLICA.authorizePlayerAt('bob', ACTIVATION_TICK);
+BOB_REPLICA.authorizePlayerAt('bob', ACTIVATION_TICK);
+assert.equal(BOB_REPLICA.authorizePlayerAt('bob', ACTIVATION_TICK), false);
+assert.equal(LIVE_HOST.submit('bob', 0, Uint8Array.of(99)), false);
+assert.equal(BOB_LINK.submit(0, Uint8Array.of(99)), false);
+assert.equal(ALICE_LINK.submit(2, Uint8Array.of(5)), true);
+liveSeals(69, BOB_REPLICA);
+assert.equal(BOB_STATE.activated, true);
+assert.deepEqual(BOB_STATE, ALICE_STATE);
+
+LIVE_RELAY.attach('bob', BOB_RELAY);
+assert.equal(BOB_LINK.submit(0, Uint8Array.of(6)), true);
+liveSeals(70);
+BOB_REPLICA.advance(70);
+assert.deepEqual(BOB_STATE, { ticks: 10, sum: 18, activated: true });
+assert.deepEqual(BOB_STATE, ALICE_STATE);
+const RESTORED = createRegionInputReplica({
+    group: LIVE_GROUP,
+    tick: 70,
+    options: LIVE_OPTIONS,
+    admissions: [{ playerId: 'bob', tick: ACTIVATION_TICK }],
+    step() {},
+});
+assert.equal(RESTORED.isPlayerActive('bob'), true);
+assert.deepEqual(LIVE_HOST.group.players, ['alice']); // Opening indices do not change.
+liveSeals(73);
+assert.equal(JOURNAL.readFrom(61), null); // Lagging observer must acquire a newer snapshot, not pause Alice.
+assert.deepEqual(JOURNAL.readFrom(73), []);
+assert.equal(JOURNAL.throughTick, 73);
+assert.equal(JOURNAL.oldestTick, 65);
+LIVE_RELAY.close();
+ALICE_LINK.close();
+BOB_LINK.close();
+console.log('Region live admission: observer snapshot and catch-up, continuous existing input, future activation PASS');

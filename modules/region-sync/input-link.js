@@ -18,8 +18,6 @@ function createWire(session, maxPacketBytes) {
         maxEntries: LIMITS.maxPendingCommands * 16 + 64,
     });
     const GROUP = session.group;
-    const PLAYERS = GROUP.players;
-    const INDEX = new Map(PLAYERS.map((id, i) => [id, i]));
     const HEADER = [REGION_SYNC_VERSION, GROUP.id, GROUP.epoch];
     // Validate identifiers before the first irreversible seal.
     CODEC.encode(HEADER);
@@ -69,7 +67,7 @@ function createWire(session, maxPacketBytes) {
                 packet.toTick,
                 packet.commands.map((command) => [
                     command.tick,
-                    INDEX.get(command.playerId),
+                    session.playerIndex(command.playerId),
                     command.sequence,
                     command.payload,
                 ]),
@@ -90,16 +88,14 @@ function createWire(session, maxPacketBytes) {
                 fromTick: FRAME[3],
                 toTick: FRAME[4],
                 commands: FRAME[5].map((row) => {
-                    if (
-                        !Array.isArray(row) ||
-                        row.length !== 4 ||
-                        !Number.isInteger(row[1]) ||
-                        row[1] < 0 ||
-                        row[1] >= PLAYERS.length
-                    ) {
+                    if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[1]) || row[1] < 0) {
                         throw new TypeError('Invalid region wire command');
                     }
-                    return { tick: row[0], playerId: PLAYERS[row[1]], sequence: row[2], payload: row[3] };
+                    const PLAYER_ID = session.playerIdAt(row[1]);
+                    if (PLAYER_ID === undefined) {
+                        throw new TypeError('Unknown region wire player index');
+                    }
+                    return { tick: row[0], playerId: PLAYER_ID, sequence: row[2], payload: row[3] };
                 }),
             };
         },
@@ -149,12 +145,7 @@ export function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onP
         },
         attach(playerId, transport) {
             transportCheck(transport);
-            if (
-                closed ||
-                !host.group.players.includes(playerId) ||
-                playerId === host.group.hostId ||
-                LINKS.has(playerId)
-            ) {
+            if (closed || !host.isPlayerActive(playerId) || playerId === host.group.hostId || LINKS.has(playerId)) {
                 throw new Error('Invalid or duplicate region input link');
             }
             const LINK = { transport, unsubscribe: null };
@@ -200,7 +191,7 @@ export function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onP
                 }
             }
             // A player host consumes packet in its own replica. A server just sends bytes.
-            return { packet: PACKET, failedPlayers: FAILED_PLAYERS };
+            return { packet: PACKET, bytes: DATA, failedPlayers: FAILED_PLAYERS };
         },
         close() {
             closed = true;
@@ -216,12 +207,17 @@ export function createRegionInputClient({
     replica,
     localPlayerId,
     transport,
+    observer = false,
     maxPacketBytes = 1024 * 1024,
     onError = () => {},
 } = {}) {
     if (
         !(replica instanceof RegionInputReplica) ||
-        !replica.group.players.includes(localPlayerId) ||
+        typeof localPlayerId !== 'string' ||
+        !localPlayerId.length ||
+        localPlayerId.length > 128 ||
+        typeof observer !== 'boolean' ||
+        (!observer && !replica.isPlayerActive(localPlayerId)) ||
         replica.group.hostId === localPlayerId ||
         typeof onError !== 'function'
     ) {
@@ -250,7 +246,7 @@ export function createRegionInputClient({
             return failed;
         },
         submit(sequence, payload) {
-            if (closed || failed) {
+            if (closed || failed || !replica.isPlayerActive(localPlayerId)) {
                 return false;
             }
             // True is local send acceptance, not an ACK of host scheduling.
