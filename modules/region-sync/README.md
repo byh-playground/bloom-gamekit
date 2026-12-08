@@ -131,6 +131,39 @@ REPLICA.advance(101);
 
 전송에 참여한 실시간 클라는 `encodeRegionCommands`의 명령과 `encodeRegionCommandSeal`의 마감 프레임을 같은 신뢰·순서 보장 연결에서 받습니다. `createRegionCommandInbox`는 마감 범위와 명령 수를 검증하여 기존 복제본 배치를 만들지만, 마감 전에는 시뮬레이션을 진행하지 않습니다. 초기 진입·복구 저널은 기존 완전 배치를 계속 쓰며, 호환 연결 협상과 전환 기준은 소비자가 결정합니다.
 
+## 보간 유무에 따른 멀티 틱 설정
+
+호스트가 명령을 확정하는 시계, 클라가 확정 틱을 실행하는 시계, 화면이 자세를 그리는 시계는 독립적입니다. 같은 `replica.advanceFrame(frameTimeMs)` 호출을 사용하고 복제본의 `playout` 설정만 바꿉니다.
+
+| 게임의 표시 방식                 | `createRegionInputReplica({ playout })`                                                      | 화면                                                                                                                        |
+| -------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 핀모리처럼 보간 사용             | `{ mode: 'immediate', maxSteps: 4 }` 예시. 확정 범위를 프레임당 최대 4틱 실행                | `PresentationRuntime({ stepMs, delayMs: stepMs, clock: 'bounded' })`. 적응형 표시 여유가 필요하면 `adaptiveMaxDelayMs` 선택 |
+| 보간 없이 상태를 단계적으로 표시 | `{ mode: 'buffered', tickMs: 100, reserveTicks: 1 }`. 10 TPS에서 확정 틱 한 개를 여유로 남김 | 마지막으로 실행한 상태를 그대로 그림                                                                                        |
+
+```js
+const REPLICA = createRegionInputReplica({
+    group,
+    tick: startTick,
+    step: ({ tick, commands }) => game.step(tick, commands),
+    playout: { mode: 'buffered', tickMs: 100, reserveTicks: 1 },
+});
+
+// 수신 콜백에서는 기존 transport/client가 확정본을 보관합니다.
+// 게임의 기존 프레임 루프에서 양쪽 모드 모두 같은 메서드를 호출합니다.
+function frame(frameTimeMs) {
+    REPLICA.advanceFrame(frameTimeMs);
+    game.draw();
+}
+```
+
+- `immediate`는 기본값입니다. `maxSteps`는 프레임당 실행 상한이며, 기본은 8과 복제본의 최대 보관 틱 중 작은 값입니다. 기존 `advance(targetTick, maxSteps)` 호출에는 이 설정이 적용되지 않습니다.
+- `buffered`는 이번에 실행할 한 틱과 `reserveTicks`만큼의 여유 틱을 확보한 뒤 시작합니다. 이후 `tickMs`마다 최대 한 틱을 실행하고, 실행 시점에 확정본이 없으면 재충전합니다. 긴 프레임 중단 뒤에도 오래된 실행 시각을 한꺼번에 따라잡지 않습니다. 확정된 전환 경계에 도달할 때는 여유 틱이 부족해도 끝까지 진행합니다.
+- 프레임 시각은 rAF나 게임 루프의 단조 시간(ms)을 넘깁니다. 외부 스케줄러를 새로 둘 필요는 없습니다. 탭 복귀 같은 명시적 일시정지 뒤부터 새로 충전하고 싶다면 `replica.resetPlayout()`을 한 번 호출합니다. 이미 확정·실행한 틱은 변경하지 않습니다. 스냅샷으로 복제본을 교체하면 새 재생 시계가 시작됩니다.
+- `options.inputDelayTicks`는 호스트의 **명령 예약**만 미룹니다(기본 2). 가장 이른 열린 틱을 쓰려면 0으로 설정합니다. 두 `playout` 모드에 공통이며 호스트의 발행 시각을 미리 당기지 않습니다.
+- `delayMs`와 `adaptiveMaxDelayMs`는 **화면** 전용입니다. `delayMs: 0`도 보간 끄기가 아니라 지연 버퍼 없는 retarget입니다. 보간이 필요 없으면 [이 모듈](../interpolation/README.md)을 사용하지 않습니다.
+
+10 TPS에서는 `reserveTicks: 1`부터 시작해 실제 **확정본 도착 간격**으로 조절합니다. 여유를 한 틱 늘리면 안정 구간의 입력 표시는 약 100ms 늦어질 수 있습니다. 여유보다 큰 수신 공백은 가릴 수 없고, 보간 없이 위치가 바뀌는 횟수는 60 FPS로 그려도 초당 최대 10회입니다.
+
 ## 재접속·관전의 적용 진행률
 
 스냅샷을 복원하고 다시 실행할 확정 범위를 얻은 뒤 시작 틱과 최초 확정 목표 틱을 고정합니다. 적용할 때마다 다음 실행 틱만 바꿉니다.

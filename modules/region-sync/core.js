@@ -262,9 +262,32 @@ export class RegionInputReplica {
     #failed = false;
     #advancing = false;
     #allowPartialFirstBatch;
+    #playout;
+    #nextFrameTickAt = null;
+    #lastFrameAt = -Infinity;
 
-    constructor({ group, tick = 0, step, options, admissions = [], allowPartialFirstBatch = false }) {
+    constructor({ group, tick = 0, step, options, admissions = [], allowPartialFirstBatch = false, playout = {} }) {
         this.#limits = limits(options);
+        const { mode: MODE = 'immediate', tickMs: TICK_MS, reserveTicks: RESERVE, maxSteps: MAX_STEPS } = playout;
+        if (MODE === 'immediate' && TICK_MS === undefined && RESERVE === undefined) {
+            this.#playout = {
+                mode: MODE,
+                maxSteps: integer(
+                    MAX_STEPS ?? Math.min(8, this.#limits.maxBufferedTicks),
+                    'playout maxSteps',
+                    1,
+                    this.#limits.maxBufferedTicks,
+                ),
+            };
+        } else if (MODE === 'buffered' && Number.isFinite(TICK_MS) && TICK_MS > 0 && MAX_STEPS === undefined) {
+            this.#playout = {
+                mode: MODE,
+                tickMs: TICK_MS,
+                reserveTicks: integer(RESERVE ?? 1, 'playout reserveTicks', 0, this.#limits.maxBufferedTicks - 1),
+            };
+        } else {
+            throw new RangeError('Invalid region playout options');
+        }
         this.#group = normalizeGroup(group, this.#limits.maxPlayers);
         this.#players = createAdmissions(this.#group);
         this.#tick = integer(tick, 'tick');
@@ -331,6 +354,14 @@ export class RegionInputReplica {
     resume() {
         this.#assertIdle();
         this.#stopTick = Infinity;
+        this.resetPlayout();
+    }
+
+    /** Forget the local schedule, not authoritative state or confirmed input. */
+    resetPlayout() {
+        this.#assertIdle();
+        this.#nextFrameTickAt = null;
+        this.#lastFrameAt = -Infinity;
     }
 
     authorizePlayerAt(playerId, tick) {
@@ -439,6 +470,39 @@ export class RegionInputReplica {
         this.#allowPartialFirstBatch = false;
         this.#sealedThrough = packet.toTick;
         return true;
+    }
+
+    /** Apply confirmed input on the caller's monotonic frame clock. */
+    advanceFrame(nowMs) {
+        this.#assertIdle();
+        if (!Number.isFinite(nowMs) || nowMs < this.#lastFrameAt) {
+            throw new RangeError('Invalid region frame timestamp');
+        }
+        this.#lastFrameAt = nowMs;
+        const PLAYOUT = this.#playout;
+        if (PLAYOUT.mode === 'immediate') {
+            return this.advance(this.#sealedThrough, PLAYOUT.maxSteps);
+        }
+        const DEADLINE = this.#nextFrameTickAt;
+        if (DEADLINE !== null && nowMs < DEADLINE) {
+            return 0;
+        }
+        const READY = Math.min(this.#sealedThrough, this.#stopTick) - this.#tick;
+        if (READY <= 0) {
+            this.#nextFrameTickAt = null;
+            return 0;
+        }
+        // A fully sealed transition boundary must drain even if it leaves
+        // fewer ticks than the ordinary startup reserve below that boundary.
+        if (DEADLINE === null && READY <= PLAYOUT.reserveTicks && this.#sealedThrough < this.#stopTick) {
+            return 0;
+        }
+        const STEP = PLAYOUT.tickMs;
+        // Keep phase under ordinary rAF quantization. A long suspension never
+        // creates a burst of due steps; re-anchor to the current frame instead.
+        const BASE = DEADLINE === null || nowMs - DEADLINE >= STEP / 2 ? nowMs : DEADLINE;
+        this.#nextFrameTickAt = BASE + STEP;
+        return this.advance(this.#tick + 1, 1);
     }
 
     advance(targetTick, maxSteps = Math.min(8, this.#limits.maxBufferedTicks)) {
