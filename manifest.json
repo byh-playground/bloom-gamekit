@@ -3,7 +3,7 @@
   "modules": [
     {
       "file": "interpolation.js",
-      "sha256": "510faf4ef7e31f4265c4fcd6835e9c384aa5628973135e0b62d5b4d54ec7c7db"
+      "sha256": "c3b58d408d0630d6d06bf45cc2e9ebebb1193af535b94e3f6ab341d91146876d"
     },
     {
       "file": "rendering.js",
@@ -63,7 +63,7 @@
     },
     {
       "file": "region-sync.js",
-      "sha256": "0c0e9e05cfe3347a0336678ee604fa66a15b1151d3cff8a43a8d9a2be77af601"
+      "sha256": "2a79a23ec031a4cfcbc2889b655bda38fdf4f34bd0b03d1754918db724fd91b9"
     },
     {
       "file": "replay.js",
@@ -71,7 +71,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "b432e839e39aafcc51e55a47ec58760d46838f59fc73ec431e0c5dc83c342804"
+      "sha256": "8bd4a23df14a82ccf3641d6ea89c4f455caa76f2f5f4b89b992b2db4de244612"
     },
     {
       "file": "camera.js",

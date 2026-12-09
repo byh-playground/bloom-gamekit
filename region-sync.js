@@ -1,3 +1,77 @@
+// modules/_playout/headroom-feedback.js
+var REPEAT_MS = 8e3;
+var STABLE_MS = 12e3;
+var REFILL_GRACE_MS = 1200;
+var HeadroomFeedback = class {
+  constructor(stepMs, baseMs, maxMs, { incrementMs = stepMs, maxIncreaseMs = incrementMs, maxAdjustableWaitMs = Infinity } = {}) {
+    this.stepMs = stepMs;
+    this.baseMs = baseMs;
+    this.maxMs = maxMs;
+    this.incrementMs = incrementMs;
+    this.maxIncreaseMs = maxIncreaseMs;
+    this.maxAdjustableWaitMs = maxAdjustableWaitMs;
+    this.reset();
+  }
+  reset() {
+    this.floorMs = this.baseMs;
+    this.startedAt = null;
+    this.lastFrameAt = null;
+    this.previousEnd = null;
+    this.lastEnd = null;
+    this.lastRaisedAt = null;
+    this.lastRepeatAt = null;
+    this.nextDecayAt = Infinity;
+    this.episodes = 0;
+  }
+  /** deadline and now are local monotonic times. null means no data wait on this frame. */
+  observe(now, deadline) {
+    if (!Number.isFinite(now) || this.lastFrameAt !== null && now < this.lastFrameAt) {
+      return;
+    }
+    if (this.lastFrameAt !== null && now - this.lastFrameAt > Math.max(250, this.stepMs * 3)) {
+      this.startedAt = null;
+      this.previousEnd = null;
+      this.lastFrameAt = now;
+      return;
+    }
+    const PREVIOUS_FRAME = this.lastFrameAt ?? now;
+    this.lastFrameAt = now;
+    if (Number.isFinite(deadline) && deadline < now) {
+      this.startedAt ??= Math.max(PREVIOUS_FRAME, deadline);
+      return;
+    }
+    if (this.startedAt !== null) {
+      const DURATION = now - this.startedAt;
+      this.startedAt = null;
+      if (DURATION >= Math.max(25, this.stepMs / 4)) {
+        this.episodes++;
+        const REPEATED = this.previousEnd !== null && now - this.previousEnd <= REPEAT_MS;
+        const CAN_RAISE = this.lastRaisedAt === null || now - this.lastRaisedAt >= this.stepMs * 10;
+        if (REPEATED) {
+          this.lastRepeatAt = now;
+        }
+        if (REPEATED && CAN_RAISE && DURATION <= this.maxAdjustableWaitMs) {
+          this.floorMs = Math.min(
+            this.maxMs,
+            this.floorMs + Math.min(this.maxIncreaseMs, Math.max(this.incrementMs, DURATION / 2))
+          );
+          this.lastRaisedAt = now;
+        }
+        this.previousEnd = now;
+        this.lastEnd = now;
+        this.nextDecayAt = now + STABLE_MS;
+      }
+    }
+    if (now >= this.nextDecayAt) {
+      this.floorMs = Math.max(this.baseMs, this.floorMs - this.incrementMs);
+      this.nextDecayAt = this.floorMs > this.baseMs ? now + STABLE_MS : Infinity;
+    }
+  }
+  canDrainBurst(now) {
+    return this.floorMs === this.baseMs && (this.lastRepeatAt === null || now - this.lastRepeatAt > REPEAT_MS) && this.startedAt === null && this.lastEnd !== null && now - this.lastEnd >= REFILL_GRACE_MS && now - this.lastEnd <= REPEAT_MS;
+  }
+};
+
 // modules/region-sync/core.js
 var REGION_SYNC_VERSION = 1;
 var RegionInputContinuityError = class extends RangeError {
@@ -227,11 +301,19 @@ var RegionInputReplica = class {
   #allowPartialFirstBatch;
   #playout;
   #nextFrameTickAt = null;
+  #missingFrameTickAt = null;
+  #playoutFeedback = null;
   #lastFrameAt = -Infinity;
   constructor({ group, tick = 0, step, options, admissions = [], allowPartialFirstBatch = false, playout = {} }) {
     this.#limits = limits(options);
-    const { mode: MODE = "immediate", tickMs: TICK_MS, reserveTicks: RESERVE, maxSteps: MAX_STEPS } = playout;
-    if (MODE === "immediate" && TICK_MS === void 0 && RESERVE === void 0) {
+    const {
+      mode: MODE = "immediate",
+      tickMs: TICK_MS,
+      reserveTicks: RESERVE,
+      maxReserveTicks: MAX_RESERVE,
+      maxSteps: MAX_STEPS
+    } = playout;
+    if (MODE === "immediate" && TICK_MS === void 0 && RESERVE === void 0 && MAX_RESERVE === void 0) {
       this.#playout = {
         mode: MODE,
         maxSteps: integer(
@@ -247,6 +329,16 @@ var RegionInputReplica = class {
         tickMs: TICK_MS,
         reserveTicks: integer(RESERVE ?? 1, "playout reserveTicks", 0, this.#limits.maxBufferedTicks - 1)
       };
+      if (MAX_RESERVE !== void 0) {
+        const BASE_RESERVE = this.#playout.reserveTicks;
+        const CAP = integer(
+          MAX_RESERVE,
+          "playout maxReserveTicks",
+          BASE_RESERVE,
+          this.#limits.maxBufferedTicks - 1
+        );
+        this.#playoutFeedback = new HeadroomFeedback(TICK_MS, BASE_RESERVE * TICK_MS, CAP * TICK_MS);
+      }
     } else {
       throw new RangeError("Invalid region playout options");
     }
@@ -309,7 +401,22 @@ var RegionInputReplica = class {
   resetPlayout() {
     this.#assertIdle();
     this.#nextFrameTickAt = null;
+    this.#missingFrameTickAt = null;
     this.#lastFrameAt = -Infinity;
+    this.#playoutFeedback?.reset();
+  }
+  /** Local buffered scheduler status on the same clock as advanceFrame. */
+  get playoutStatus() {
+    if (this.#playout.mode !== "buffered") {
+      return null;
+    }
+    const READY = Math.max(0, Math.min(this.#sealedThrough, this.#stopTick) - this.#tick);
+    const DEADLINE = this.#nextFrameTickAt;
+    return {
+      reserveTicks: this.#playoutFeedback ? Math.round(this.#playoutFeedback.floorMs / this.#playout.tickMs) : this.#playout.reserveTicks,
+      needsTickAtMs: this.#tick >= this.#stopTick ? null : DEADLINE === null ? READY === 0 ? this.#missingFrameTickAt : null : DEADLINE + READY * this.#playout.tickMs,
+      starvationEpisodes: this.#playoutFeedback?.episodes ?? 0
+    };
   }
   authorizePlayerAt(playerId, tick) {
     this.#assertIdle();
@@ -411,14 +518,22 @@ var RegionInputReplica = class {
     }
     const DEADLINE = this.#nextFrameTickAt;
     if (DEADLINE !== null && nowMs < DEADLINE) {
+      this.#playoutFeedback?.observe(nowMs, null);
       return 0;
     }
     const READY = Math.min(this.#sealedThrough, this.#stopTick) - this.#tick;
     if (READY <= 0) {
+      if (this.#tick < this.#stopTick) {
+        this.#missingFrameTickAt ??= DEADLINE;
+      }
+      this.#playoutFeedback?.observe(nowMs, this.#tick < this.#stopTick ? this.#missingFrameTickAt : null);
       this.#nextFrameTickAt = null;
       return 0;
     }
-    if (DEADLINE === null && READY <= PLAYOUT.reserveTicks && this.#sealedThrough < this.#stopTick) {
+    this.#playoutFeedback?.observe(nowMs, null);
+    this.#missingFrameTickAt = null;
+    const RESERVE = this.#playoutFeedback ? Math.round(this.#playoutFeedback.floorMs / PLAYOUT.tickMs) : PLAYOUT.reserveTicks;
+    if (DEADLINE === null && READY <= RESERVE && this.#sealedThrough < this.#stopTick) {
       return 0;
     }
     const STEP = PLAYOUT.tickMs;
