@@ -356,3 +356,32 @@ controller.abort(); // 취소 또는 열린 방 종료.
 ```
 
 기존 방을 자체 함수로 열고 싶으면 `findOneToOneRoom`으로 설정만 받은 뒤 기존 방 생성 함수에 `role, room, namespace, version`을 넘깁니다. 수동 초대와 자동 매칭은 서로 다른 네임스페이스에 있습니다. `roomOptions`에는 기존 릴레이, ICE/TURN 설정, 방 상태 콜백을 그대로 넣습니다. 매칭 서버는 SDP/ICE·게임 데이터·재접속을 중계하지 않습니다.
+
+### 대기자 유무 확인
+
+`checkOneToOneQueue({ url, gameCode, version, mode, signal })`에는 `findOneToOneRoom`과 같은 웹소켓 주소 및 대기열 키를 넘깁니다. SDK가 해당 HTTP 상태 주소를 조회하며 결과는 `waiting`(대기자 있음), `empty`(없음), `unknown`(조회 불가)로 구분합니다. 이 호출은 대기열에 참가하지 않으며, 요청 취소는 신호의 사유로 거절됩니다. 메뉴가 보일 때만 조회하고 빈 대기열이라도 매칭을 막지 않는 정책은 게임에서 정합니다.
+
+### 게스트 표시 ID와 닉네임
+
+가입 없이 상대를 알아보게 할 때 사용합니다. 게임에서 1대1 메뉴를 열 때 아래 객체를 한 번 만들고, 닉네임 저장 시 같은 객체를 사용합니다. 자동 매칭과 수동 초대 모두 **기존 P2P 앱 채널이 열린 뒤** 같은 API로 서로의 표시 정보를 받습니다.
+
+```js
+import { createGuestProfile, exchangeGuestProfiles } from './vendor/transport.js';
+
+const profile = createGuestProfile({ gameCode: 'numori' });
+const mine = profile.get(); // { displayId: 'A7K2M9', nickname: '' }
+// 새 이름을 저장할 때만 호출합니다 (빈 문자열로 기본 닉네임 복원).
+profile.setNickname('용호');
+
+const peer = await exchangeGuestProfiles({
+    profile: profile.get(),
+    send: (packet) => link.send(packet),
+    subscribe: (handler) => link.subscribe(handler),
+    signal: attempt.signal,
+});
+```
+
+- 표시는 게임이 맡습니다. 예: `플레이어#A7K2M9` → `용호#A7K2M9`. 한글을 포함한 글자·숫자·공백·하이픈·밑줄을 최대 16자까지 받습니다. HTML이 아닌 텍스트로 그립니다. 대기실에서 자기 이름을 확인하고, 양쪽 프로필 교환 후 상대 이름을 먼저 보여준 뒤 카운트다운을 시작합니다. 경기 전 취소·재검색과 시작 조건은 기존 게임의 상태 흐름을 사용합니다.
+- 저장 범위는 같은 브라우저의 동일 출처와 게임 코드입니다. 닉네임 변경은 ID를 바꾸지 않습니다. 다른 브라우저·기기 또는 사이트 데이터 삭제 시에는 새 ID이며, 저장 차단 환경에서는 프로필 객체가 살아 있는 동안만 유지됩니다.
+- 프로필은 P2P 연결된 상대에게만 전달합니다. 매처는 기존처럼 게임 코드·호환 버전·모드만 받습니다. 짧은 ID는 겹칠 수 있고 상대가 자가 선언한 표시 정보이므로 로그인·전적·신고·제재·매칭 중복 방지·룸 재접속 키로 사용하지 않습니다.
+- 교환은 JSON 객체를 주고받는 열린 앱 채널 위에서 한 번 실행합니다. SDK의 바이너리 채널을 그대로 쓰면 게임의 JSON 인코딩/디코딩 어댑터를 넘깁니다. 상대 미지원·잘못된 프로필·전송 실패로 받지 못하면 `null`이며, 기본 상한은 5초입니다. 명시 취소는 신호의 사유로 거절되고 구독은 해제됩니다. 같은 상대와 재대전할 때는 그 연결에서 이미 받은 프로필을 재사용합니다.

@@ -438,6 +438,12 @@ export interface OneToOneMatchOptions {
     waitTimeoutMs?: number;
     onQueued?(): void;
 }
+export function checkOneToOneQueue(
+    options: Pick<OneToOneMatchOptions, 'url' | 'gameCode' | 'version' | 'mode' | 'signal'> & {
+        fetchImpl?: typeof fetch;
+        timeoutMs?: number;
+    },
+): Promise<'waiting' | 'empty' | 'unknown'>;
 export function findOneToOneRoom(options: OneToOneMatchOptions): Promise<{
     matchId: string;
     room: string;
@@ -450,3 +456,23 @@ export function connectOneToOneMatch(
         roomOptions?: Omit<RoomOptions, 'room' | 'namespace' | 'role' | 'version' | 'signal'>;
     },
 ): Promise<{ matchId: string; room: Room }>;
+
+/** Per-game display only, not an account, peer key, or globally unique identity. */
+export type GuestProfile = Readonly<{ displayId: string; nickname: string }>;
+export function parseGuestProfile(value: unknown): GuestProfile | null;
+export function createGuestProfile(options: {
+    gameCode: string;
+    storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+    crypto?: Pick<Crypto, 'getRandomValues'>;
+}): {
+    get(): GuestProfile;
+    /** Empty string restores the default label; invalid characters/length throw TypeError. */
+    setNickname(value: string): GuestProfile;
+};
+export function exchangeGuestProfiles(options: {
+    profile: GuestProfile;
+    send(packet: { scope: 'bloom-guest-profile/1'; kind: 'hello' | 'reply'; profile: GuestProfile }): boolean;
+    subscribe(listener: (packet: unknown) => void): () => void;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+}): Promise<GuestProfile | null>;
