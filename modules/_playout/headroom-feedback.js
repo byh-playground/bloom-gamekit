@@ -2,14 +2,15 @@
 // One long absence is one episode, not one event per render frame.
 const REPEAT_MS = 8000;
 const STABLE_MS = 12000;
-const REFILL_GRACE_MS = 300;
+const REFILL_GRACE_MS = 1200;
 
 export class HeadroomFeedback {
-    constructor(stepMs, baseMs, maxMs, incrementMs = stepMs) {
+    constructor(stepMs, baseMs, maxMs, incrementMs = stepMs, maxIncreaseMs = incrementMs) {
         this.stepMs = stepMs;
         this.baseMs = baseMs;
         this.maxMs = maxMs;
         this.incrementMs = incrementMs;
+        this.maxIncreaseMs = maxIncreaseMs;
         this.reset();
     }
 
@@ -49,7 +50,10 @@ export class HeadroomFeedback {
                 const REPEATED = this.previousEnd !== null && now - this.previousEnd <= REPEAT_MS;
                 const CAN_RAISE = this.lastRaisedAt === null || now - this.lastRaisedAt >= this.stepMs * 10;
                 if (REPEATED && CAN_RAISE) {
-                    this.floorMs = Math.min(this.maxMs, this.floorMs + this.incrementMs);
+                    this.floorMs = Math.min(
+                        this.maxMs,
+                        this.floorMs + Math.min(this.maxIncreaseMs, Math.max(this.incrementMs, DURATION / 2)),
+                    );
                     this.lastRaisedAt = now;
                 }
                 this.previousEnd = now;
@@ -65,6 +69,7 @@ export class HeadroomFeedback {
 
     canDrainBurst(now) {
         return (
+            this.floorMs === this.baseMs &&
             this.startedAt === null &&
             this.lastEnd !== null &&
             now - this.lastEnd >= REFILL_GRACE_MS &&

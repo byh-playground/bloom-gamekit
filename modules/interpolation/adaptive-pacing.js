@@ -7,7 +7,7 @@ const RECOVERY_MS = 12000;
 const WINDOW_MS = 6000;
 const UPDATE_MS = 500;
 const RATE_DELTA = 0.05;
-const BURST_RATE_DELTA = 0.12;
+const BURST_RATE_DELTA = 0.1;
 
 export class AdaptivePacing {
     constructor(stepMs, baseMs, maxMs) {
@@ -17,7 +17,7 @@ export class AdaptivePacing {
         this.observed = new Float64Array(SAMPLE_COUNT);
         this.offsets = new Float64Array(SAMPLE_COUNT);
         this.scratch = new Float64Array(SAMPLE_COUNT);
-        this.feedback = new HeadroomFeedback(stepMs, baseMs, maxMs, stepMs / 2);
+        this.feedback = new HeadroomFeedback(stepMs, baseMs, maxMs, stepMs / 2, stepMs * 1.5);
         this.reset();
     }
 
@@ -83,7 +83,10 @@ export class AdaptivePacing {
         const EXCESS = DELAY - this.targetMs - DEAD_BAND;
         this.rate = 1;
         const HEADROOM = timeMs - displayedMs;
-        if (HEADROOM > this.targetMs + this.stepMs / 2 && this.feedback.canDrainBurst(displayAtMs)) {
+        if (
+            HEADROOM > Math.max(this.targetMs + this.stepMs, this.maxMs + this.stepMs / 4) &&
+            this.feedback.canDrainBurst(displayAtMs)
+        ) {
             // Refill bursts can create excess even though the target never increased.
             // Only accelerate while confirmed states cover more than the current target.
             this.rate += Math.min(BURST_RATE_DELTA, (HEADROOM - this.targetMs) / 1000);
