@@ -6362,6 +6362,7 @@ async function connectOneToOneMatch(options) {
 
 // modules/transport/guest-profile.js
 var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+var DISPLAY_TAG_LENGTH = 4;
 var DISPLAY_ID = /^[0-9A-HJKMNP-TV-Z]{6}$/u;
 var GAME_CODE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}(?![\s\S])/u;
 var NICKNAME_CHARS = /^[\p{L}\p{M}\p{N} _-]*$/u;
@@ -6477,12 +6478,18 @@ function generateGuestNickname({
   const RANDOM = crypto.getRandomValues(new Uint32Array(2));
   return ADJECTIVES[Math.floor(RANDOM[0] * ADJECTIVES.length / 2 ** 32)] + " " + NOUNS[Math.floor(RANDOM[1] * NOUNS.length / 2 ** 32)];
 }
+function isDisplayId(value) {
+  return typeof value === "string" && value.length === 6 && DISPLAY_ID.test(value);
+}
+function formatGuestDisplayTag(displayId) {
+  return isDisplayId(displayId) ? "#" + displayId.slice(-DISPLAY_TAG_LENGTH) : null;
+}
 function parseGuestProfile(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
   }
   const { displayId: ID } = value;
-  if (typeof ID !== "string" || ID.length !== 6 || !DISPLAY_ID.test(ID)) {
+  if (!isDisplayId(ID)) {
     return null;
   }
   const NICKNAME = cleanNickname(value.nickname);
@@ -6643,6 +6650,7 @@ export {
   createWebSocketTransport,
   exchangeGuestProfiles,
   findOneToOneRoom,
+  formatGuestDisplayTag,
   generateGuestNickname,
   NOSTR_CRYPTO as nostrCrypto,
   parseGuestProfile
