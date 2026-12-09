@@ -1,11 +1,62 @@
 import { createNostrRoom } from './room.js';
 
+const DEFAULT_MODE = 'default';
+
+/** Read the same queue without joining it or exposing a player profile. */
+export async function checkOneToOneQueue({
+    url,
+    gameCode,
+    version,
+    mode = DEFAULT_MODE,
+    fetchImpl = globalThis.fetch,
+    signal,
+    timeoutMs = 5000,
+}) {
+    const ENDPOINT = new URL(url);
+    if (
+        !['ws:', 'wss:'].includes(ENDPOINT.protocol) ||
+        ENDPOINT.username ||
+        ENDPOINT.password ||
+        typeof fetchImpl !== 'function' ||
+        !Number.isSafeInteger(timeoutMs) ||
+        timeoutMs <= 0 ||
+        timeoutMs > 2_147_483_647
+    ) {
+        throw new TypeError('Invalid matchmaking queue probe');
+    }
+    ENDPOINT.protocol = ENDPOINT.protocol === 'wss:' ? 'https:' : 'http:';
+    ENDPOINT.pathname = ENDPOINT.pathname.replace(/\/$/u, '') + '/status';
+    ENDPOINT.search = new URLSearchParams({ gameCode, version, mode }).toString();
+    ENDPOINT.hash = '';
+    signal?.throwIfAborted();
+    const TIMEOUT = AbortSignal.timeout(timeoutMs);
+    try {
+        const RESPONSE = await fetchImpl(ENDPOINT.href, {
+            cache: 'no-store',
+            credentials: 'omit',
+            redirect: 'error',
+            signal: signal ? AbortSignal.any([signal, TIMEOUT]) : TIMEOUT,
+        });
+        if (RESPONSE.ok) {
+            const { waiting: WAITING } = await RESPONSE.json();
+            signal?.throwIfAborted();
+            if (typeof WAITING === 'boolean') {
+                return WAITING ? 'waiting' : 'empty';
+            }
+        }
+    } catch {
+        // A failed probe is not evidence that no one is waiting.
+    }
+    signal?.throwIfAborted();
+    return 'unknown';
+}
+
 // Matchmaking only assigns an invite. The existing room owns signaling and WebRTC.
 export function findOneToOneRoom({
     url,
     gameCode,
     version,
-    mode = 'default',
+    mode = DEFAULT_MODE,
     WebSocketImpl: webSocketImpl = globalThis.WebSocket,
     signal,
     waitTimeoutMs = 100_000,

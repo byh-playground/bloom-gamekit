@@ -10,4 +10,5 @@ export { createStarTransports } from './star-transport.js';
 export { createWebSocketTransport } from './websocket.js';
 export { createMultiplayerAvailability, createHttpMultiplayerProbe } from './multiplayer-availability.js';
 
-export { connectOneToOneMatch, findOneToOneRoom } from './matchmaking.js';
+export { checkOneToOneQueue, connectOneToOneMatch, findOneToOneRoom } from './matchmaking.js';
+export { createGuestProfile, exchangeGuestProfiles, parseGuestProfile } from './guest-profile.js';
