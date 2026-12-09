@@ -17,13 +17,14 @@ const SDK_DEPENDENCIES = {
     'vector-assets-loader': ['vector-assets'],
     deterministic: ['_rollback-shared'],
     simloop: [],
+    interpolation: ['_playout'],
     'pixel-physics': ['deterministic'],
     // 지형 cast·미끄러짐(geometry)과 후보 격자(spatial)를 소스로 포함합니다. SurfaceMotion 인스턴스는 게임이 주입합니다.
     'contact-solver': ['geometry', 'spatial'],
     transport: ['_rollback-shared', 'deterministic', 'save'],
     replay: ['_rollback-shared', 'deterministic'],
     rollback: ['_rollback-shared', 'deterministic'],
-    'region-sync': ['deterministic'],
+    'region-sync': ['deterministic', '_playout'],
     'game-server-cloudflare': ['game-server'],
     // RenderStats는 debug-tools FrameMetrics를 소스로 포함합니다. three.js는 게임이 인자로 넘기며 번들에 넣지 않습니다.
     'three-kit': ['debug-tools'],
