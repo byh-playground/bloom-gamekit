@@ -176,7 +176,7 @@
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.21";
+  var VERSION = "0.67.22";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
@@ -9780,6 +9780,76 @@
     }
     return READY;
   }
+  var DEFAULT_WORD_LISTS = Object.freeze({
+    ko: {
+      adjectives: [
+        "반짝이는",
+        "말랑한",
+        "느긋한",
+        "씩씩한",
+        "날쌘",
+        "포근한",
+        "수줍은",
+        "명랑한",
+        "부지런한",
+        "유쾌한",
+        "조용한",
+        "통통 튀는"
+      ],
+      nouns: [
+        "수달",
+        "도토리",
+        "다람쥐",
+        "토끼",
+        "펭귄",
+        "고슴도치",
+        "판다",
+        "여우",
+        "오리",
+        "참새",
+        "개구리",
+        "해달",
+        "꿀벌",
+        "달팽이",
+        "밤송이",
+        "완두콩"
+      ]
+    },
+    en: {
+      adjectives: [
+        "Bright",
+        "Cozy",
+        "Calm",
+        "Brave",
+        "Swift",
+        "Sunny",
+        "Shy",
+        "Merry",
+        "Eager",
+        "Jolly",
+        "Quiet",
+        "Bouncy"
+      ],
+      nouns: [
+        "Otter",
+        "Acorn",
+        "Squirrel",
+        "Rabbit",
+        "Penguin",
+        "Hedgehog",
+        "Panda",
+        "Fox",
+        "Duck",
+        "Sparrow",
+        "Frog",
+        "Seal",
+        "Bee",
+        "Snail",
+        "Chestnut",
+        "Pea"
+      ]
+    }
+  });
 
   // dist/deterministic.js
   function integer3(value, name, min = 0, max = 4294967295) {
