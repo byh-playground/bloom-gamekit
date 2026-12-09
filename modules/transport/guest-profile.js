@@ -1,10 +1,11 @@
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const DISPLAY_TAG_LENGTH = 4;
-const DISPLAY_ID = /^[0-9A-HJKMNP-TV-Z]{6}$/u;
+const DISPLAY_ID_LENGTH = 4;
+const DISPLAY_ID = /^[0-9A-HJKMNP-TV-Z]{4}$/u;
+const LEGACY_DISPLAY_ID = /^[0-9A-HJKMNP-TV-Z]{6}$/u;
 const GAME_CODE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}(?![\s\S])/u;
 const NICKNAME_CHARS = /^[\p{L}\p{M}\p{N} _-]*$/u;
 const NICKNAME_MAX = 16;
-const SCOPE = 'bloom-guest-profile/1';
+const SCOPE = 'bloom-guest-profile/2';
 const DEFAULT_WORD_LISTS = Object.freeze({
     ko: {
         adjectives: [
@@ -126,12 +127,12 @@ export function generateGuestNickname({
 }
 
 function isDisplayId(value) {
-    return typeof value === 'string' && value.length === 6 && DISPLAY_ID.test(value);
+    return typeof value === 'string' && value.length === DISPLAY_ID_LENGTH && DISPLAY_ID.test(value);
 }
 
 /** The default guest label suffix, including its #. Not an identity or invitation code. */
 export function formatGuestDisplayTag(displayId) {
-    return isDisplayId(displayId) ? '#' + displayId.slice(-DISPLAY_TAG_LENGTH) : null;
+    return isDisplayId(displayId) ? '#' + displayId : null;
 }
 
 /** Allow only the two public display fields; neither field authenticates a player. */
@@ -172,8 +173,13 @@ export function createGuestProfile({
     function read() {
         try {
             const RECORD = JSON.parse(storage?.getItem(KEY) ?? 'null');
-            const PROFILE = parseGuestProfile(RECORD);
-            return PROFILE ? { ...PROFILE, initialNickname: cleanNickname(RECORD.initialNickname) } : null;
+            const ID = RECORD?.displayId;
+            const LEGACY = typeof ID === 'string' && ID.length === 6 && LEGACY_DISPLAY_ID.test(ID);
+            // Only local records migrate. The public parser and P2P accept four characters only.
+            const PROFILE = parseGuestProfile(LEGACY ? { ...RECORD, displayId: ID.slice(-DISPLAY_ID_LENGTH) } : RECORD);
+            return PROFILE
+                ? { profile: { ...PROFILE, initialNickname: cleanNickname(RECORD.initialNickname) }, legacy: LEGACY }
+                : null;
         } catch {
             return null;
         }
@@ -198,17 +204,18 @@ export function createGuestProfile({
     }
     function get() {
         const FOUND = read();
+        let migrate = false;
         if (FOUND && (!current || saved === current)) {
-            current = saved = FOUND;
+            current = saved = FOUND.profile;
+            migrate = FOUND.legacy;
         }
         if (!current) {
-            const BYTES = new Uint8Array(6);
+            const BYTES = new Uint8Array(DISPLAY_ID_LENGTH);
             crypto.getRandomValues(BYTES);
             const ID = Array.from(BYTES, (v) => ALPHABET[v & 31]).join('');
             persist({ displayId: ID, nickname: '', initialNickname: initialNickname() });
-        } else if (!current.initialNickname) {
-            // Upgrade the old two-field record without changing its ID or chosen nickname.
-            persist({ ...current, initialNickname: initialNickname() });
+        } else if (migrate || !current.initialNickname) {
+            persist({ ...current, initialNickname: current.initialNickname || initialNickname() });
         }
         return display(current);
     }
