@@ -6,12 +6,12 @@ var MULTIPLAYER_STATUS_CSS = `
 }
 :where(.gk-multiplayer-status) > :where(summary) {
     display: flex; align-items: center; width: fit-content; max-width: 100%;
-    min-height: 44px; padding: 0; cursor: pointer; list-style: none; pointer-events: auto;
+    min-height: 30px; padding: 0; cursor: pointer; list-style: none; pointer-events: auto;
 }
 :where(.gk-multiplayer-status) > :where(summary)::-webkit-details-marker { display: none; }
 :where(.gk-status-line) {
-    display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px;
-    border-radius: 5px; background: var(--gk-status-bg, #181a20e8);
+    display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px;
+    border-radius: 4px; background: var(--gk-status-bg, #181a20dc);
     font-size: var(--gk-status-font-size, 10px); line-height: 1.4;
     overflow-wrap: anywhere;
 }
@@ -231,7 +231,8 @@ var KO = {
     "입력→확정 응답 / 적용 p99",
     "서버 입력 배치 대기 최대",
     "서버 정보 나이",
-    "서버 확정과 적용 차이"
+    "서버 확정과 적용 차이",
+    "핑 / 적용 TPS / 그리기 FPS"
   ]
 };
 var EN = {
@@ -266,7 +267,8 @@ var EN = {
     "Input→response / application p99",
     "Server input batch max wait",
     "Server sample age",
-    "Server confirmed vs applied"
+    "Server confirmed vs applied",
+    "Ping / applied TPS / submitted FPS"
   ]
 };
 var MS = (value) => value === null ? "—" : `${ROUND(value)} ms`;
@@ -321,12 +323,14 @@ function mountMultiplayerStatusBadge(root, { locale = "ko", styles = true } = {}
         return;
       }
       dict = language === "ko" ? KO : EN;
-      if (SUMMARY.title !== dict.label) {
-        SUMMARY.title = dict.label;
+      const TITLE = `${dict.label} · ${dict.ping} / TPS / FPS / ${dict.headroom}`;
+      if (SUMMARY.title !== TITLE) {
+        SUMMARY.title = TITLE;
+        SUMMARY.setAttribute("aria-description", TITLE);
       }
       const LATENCY = s.rttMs === null ? "—" : `${ROUND(s.rttMs)}ms`;
       const GAP = s.behind === null ? "—" : s.behind === 0 ? "0" : dict.behind(s.behind);
-      const LABEL = `${dict.ping} ${LATENCY} · ${ROUND(s.tps)} TPS / ${ROUND(s.fps)} FPS · `;
+      const LABEL = `${LATENCY} · ${ROUND(s.tps)}T/${ROUND(s.fps)}F · `;
       if (MAIN_TEXT.data !== LABEL) {
         MAIN_TEXT.data = LABEL;
       }
@@ -350,7 +354,8 @@ function mountMultiplayerStatusBadge(root, { locale = "ko", styles = true } = {}
         `${MS(s.responseP99Ms)} / ${MS(s.inputApplyP99Ms)}`,
         MS(s.queueMaxMs),
         MS(s.serverAgeMs),
-        GAP
+        GAP,
+        `${MS(s.rttMs)} / ${ROUND(s.tps)} / ${ROUND(s.fps)}`
       ];
       PAIRS.forEach(([label, value], i) => {
         REPLACE(label, dict.rows[i]);
