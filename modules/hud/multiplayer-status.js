@@ -252,6 +252,7 @@ const KO = {
         '서버 입력 배치 대기 최대',
         '서버 정보 나이',
         '서버 확정과 적용 차이',
+        '핑 / 적용 TPS / 그리기 FPS',
     ],
 };
 const EN = {
@@ -287,6 +288,7 @@ const EN = {
         'Server input batch max wait',
         'Server sample age',
         'Server confirmed vs applied',
+        'Ping / applied TPS / submitted FPS',
     ],
 };
 const MS = (value) => (value === null ? '—' : `${ROUND(value)} ms`);
@@ -343,12 +345,14 @@ export function mountMultiplayerStatusBadge(root, { locale = 'ko', styles = true
                 return;
             }
             dict = language === 'ko' ? KO : EN;
-            if (SUMMARY.title !== dict.label) {
-                SUMMARY.title = dict.label;
+            const TITLE = `${dict.label} · ${dict.ping} / TPS / FPS / ${dict.headroom}`;
+            if (SUMMARY.title !== TITLE) {
+                SUMMARY.title = TITLE;
+                SUMMARY.setAttribute('aria-description', TITLE);
             }
             const LATENCY = s.rttMs === null ? '—' : `${ROUND(s.rttMs)}ms`;
             const GAP = s.behind === null ? '—' : s.behind === 0 ? '0' : dict.behind(s.behind);
-            const LABEL = `${dict.ping} ${LATENCY} · ${ROUND(s.tps)} TPS / ${ROUND(s.fps)} FPS · `;
+            const LABEL = `${LATENCY} · ${ROUND(s.tps)}T/${ROUND(s.fps)}F · `;
             if (MAIN_TEXT.data !== LABEL) {
                 MAIN_TEXT.data = LABEL;
             }
@@ -373,6 +377,7 @@ export function mountMultiplayerStatusBadge(root, { locale = 'ko', styles = true
                 MS(s.queueMaxMs),
                 MS(s.serverAgeMs),
                 GAP,
+                `${MS(s.rttMs)} / ${ROUND(s.tps)} / ${ROUND(s.fps)}`,
             ];
             PAIRS.forEach(([label, value], i) => {
                 REPLACE(label, dict.rows[i]);
