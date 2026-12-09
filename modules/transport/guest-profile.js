@@ -4,6 +4,76 @@ const GAME_CODE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}(?![\s\S])/u;
 const NICKNAME_CHARS = /^[\p{L}\p{M}\p{N} _-]*$/u;
 const NICKNAME_MAX = 16;
 const SCOPE = 'bloom-guest-profile/1';
+const DEFAULT_WORD_LISTS = Object.freeze({
+    ko: {
+        adjectives: [
+            '반짝이는',
+            '말랑한',
+            '느긋한',
+            '씩씩한',
+            '날쌘',
+            '포근한',
+            '수줍은',
+            '명랑한',
+            '부지런한',
+            '유쾌한',
+            '조용한',
+            '통통 튀는',
+        ],
+        nouns: [
+            '수달',
+            '도토리',
+            '다람쥐',
+            '토끼',
+            '펭귄',
+            '고슴도치',
+            '판다',
+            '여우',
+            '오리',
+            '참새',
+            '개구리',
+            '해달',
+            '꿀벌',
+            '달팽이',
+            '밤송이',
+            '완두콩',
+        ],
+    },
+    en: {
+        adjectives: [
+            'Bright',
+            'Cozy',
+            'Calm',
+            'Brave',
+            'Swift',
+            'Sunny',
+            'Shy',
+            'Merry',
+            'Eager',
+            'Jolly',
+            'Quiet',
+            'Bouncy',
+        ],
+        nouns: [
+            'Otter',
+            'Acorn',
+            'Squirrel',
+            'Rabbit',
+            'Penguin',
+            'Hedgehog',
+            'Panda',
+            'Fox',
+            'Duck',
+            'Sparrow',
+            'Frog',
+            'Seal',
+            'Bee',
+            'Snail',
+            'Chestnut',
+            'Pea',
+        ],
+    },
+});
 
 function cleanNickname(value) {
     // Bound the work before normalizing input received from an untrusted peer.
@@ -19,6 +89,39 @@ function cleanNickname(value) {
         return null;
     }
     return NICKNAME;
+}
+
+function wordLengthLimit(words) {
+    if (!Array.isArray(words) || !words.length) {
+        throw new TypeError('Guest nickname word lists must not be empty');
+    }
+    let maxLength = 0;
+    for (const WORD of words) {
+        if (!WORD || cleanNickname(WORD) !== WORD) {
+            throw new TypeError('Invalid guest nickname word');
+        }
+        maxLength = Math.max(maxLength, [...WORD].length);
+    }
+    return maxLength;
+}
+
+/** Generate a display name, not an identity. Use createGuestProfile to persist it. */
+export function generateGuestNickname({
+    locale = globalThis.navigator?.language ?? 'en',
+    wordList,
+    crypto = globalThis.crypto,
+} = {}) {
+    const LANGUAGE = String(locale).toLowerCase().split('-')[0] === 'ko' ? 'ko' : 'en';
+    const { adjectives: ADJECTIVES, nouns: NOUNS } = wordList ?? DEFAULT_WORD_LISTS[LANGUAGE];
+    if (wordLengthLimit(ADJECTIVES) + 1 + wordLengthLimit(NOUNS) > NICKNAME_MAX) {
+        throw new TypeError('Guest nickname combinations must fit in 16 characters');
+    }
+    const RANDOM = crypto.getRandomValues(new Uint32Array(2));
+    return (
+        ADJECTIVES[Math.floor((RANDOM[0] * ADJECTIVES.length) / 2 ** 32)] +
+        ' ' +
+        NOUNS[Math.floor((RANDOM[1] * NOUNS.length) / 2 ** 32)]
+    );
 }
 
 /** Allow only the two public display fields; neither field authenticates a player. */
@@ -43,7 +146,13 @@ function browserStorage() {
 }
 
 /** A local, per-game display profile, intentionally independent of transport and accounts. */
-export function createGuestProfile({ gameCode, storage = browserStorage(), crypto = globalThis.crypto } = {}) {
+export function createGuestProfile({
+    gameCode,
+    locale,
+    wordList,
+    storage = browserStorage(),
+    crypto = globalThis.crypto,
+} = {}) {
     if (typeof gameCode !== 'string' || !GAME_CODE.test(gameCode)) {
         throw new TypeError('Invalid game code');
     }
@@ -52,7 +161,9 @@ export function createGuestProfile({ gameCode, storage = browserStorage(), crypt
     let saved;
     function read() {
         try {
-            return parseGuestProfile(JSON.parse(storage?.getItem(KEY) ?? 'null'));
+            const RECORD = JSON.parse(storage?.getItem(KEY) ?? 'null');
+            const PROFILE = parseGuestProfile(RECORD);
+            return PROFILE ? { ...PROFILE, initialNickname: cleanNickname(RECORD.initialNickname) } : null;
         } catch {
             return null;
         }
@@ -69,6 +180,12 @@ export function createGuestProfile({ gameCode, storage = browserStorage(), crypt
             // Storage denied/full: do not regenerate inside this profile instance.
         }
     }
+    function initialNickname() {
+        return generateGuestNickname({ locale, wordList, crypto });
+    }
+    function display(profile) {
+        return Object.freeze({ displayId: profile.displayId, nickname: profile.nickname || profile.initialNickname });
+    }
     function get() {
         const FOUND = read();
         if (FOUND && (!current || saved === current)) {
@@ -78,18 +195,21 @@ export function createGuestProfile({ gameCode, storage = browserStorage(), crypt
             const BYTES = new Uint8Array(6);
             crypto.getRandomValues(BYTES);
             const ID = Array.from(BYTES, (v) => ALPHABET[v & 31]).join('');
-            persist(Object.freeze({ displayId: ID, nickname: '' }));
+            persist({ displayId: ID, nickname: '', initialNickname: initialNickname() });
+        } else if (!current.initialNickname) {
+            // Upgrade the old two-field record without changing its ID or chosen nickname.
+            persist({ ...current, initialNickname: initialNickname() });
         }
-        return current;
+        return display(current);
     }
     function setNickname(value) {
         const NICKNAME = cleanNickname(value);
         if (NICKNAME === null) {
             throw new TypeError('Invalid guest nickname');
         }
-        const { displayId: ID } = get();
-        persist(Object.freeze({ displayId: ID, nickname: NICKNAME }));
-        return current;
+        get();
+        persist({ ...current, nickname: NICKNAME });
+        return display(current);
     }
     return Object.freeze({ get, setNickname });
 }

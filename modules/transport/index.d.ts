@@ -460,13 +460,21 @@ export function connectOneToOneMatch(
 /** Per-game display only, not an account, peer key, or globally unique identity. */
 export type GuestProfile = Readonly<{ displayId: string; nickname: string }>;
 export function parseGuestProfile(value: unknown): GuestProfile | null;
-export function createGuestProfile(options: {
-    gameCode: string;
-    storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+export type GuestNicknameWords = Readonly<{ adjectives: readonly string[]; nouns: readonly string[] }>;
+export type GuestNicknameOptions = {
+    locale?: string;
+    wordList?: GuestNicknameWords;
     crypto?: Pick<Crypto, 'getRandomValues'>;
-}): {
+};
+export function generateGuestNickname(options?: GuestNicknameOptions): string;
+export function createGuestProfile(
+    options: GuestNicknameOptions & {
+        gameCode: string;
+        storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+    },
+): {
     get(): GuestProfile;
-    /** Empty string restores the default label; invalid characters/length throw TypeError. */
+    /** Empty string restores the originally generated nickname; invalid characters/length throw TypeError. */
     setNickname(value: string): GuestProfile;
 };
 export function exchangeGuestProfiles(options: {
