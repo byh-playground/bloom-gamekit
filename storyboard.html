@@ -290,6 +290,17 @@
                 font-size: 12px;
                 font-weight: 500;
             }
+            .sr-only {
+                position: absolute;
+                width: 1px;
+                height: 1px;
+                overflow: hidden;
+                clip-path: inset(50%);
+                white-space: nowrap;
+            }
+            #beat {
+                margin-top: 7px;
+            }
             .filmstrip {
                 margin-top: 16px;
             }
@@ -497,23 +508,12 @@
                 </section>
                 <section class="details" aria-labelledby="detail-title">
                     <h2 id="detail-title">장면 메모</h2>
-                    <label for="scene">컷 이름</label
-                    ><input id="scene" maxlength="100" placeholder="다리 위의 방패병" />
-                    <label for="camera">시점 · 카메라 <small>선택</small></label
-                    ><input id="camera" maxlength="200" placeholder="눈높이, 방패 너머 적을 본다" />
-                    <label for="beat">무슨 일이 일어나나요?</label
-                    ><textarea
+                    <label for="beat" class="sr-only">통합 메모</label>
+                    <textarea
                         id="beat"
-                        rows="3"
-                        maxlength="2000"
-                        placeholder="방패병이 마을 사람들을 먼저 보내고 혼자 남는다."
-                    ></textarea>
-                    <label for="dialogue">대사 <small>선택</small></label
-                    ><textarea
-                        id="dialogue"
-                        rows="3"
-                        maxlength="2000"
-                        placeholder="방패병: 다리는 내가 막을게."
+                        rows="4"
+                        maxlength="6000"
+                        placeholder="컷 이름, 장면, 구도, 대사를 한 칸에 적어요.&#10;예: 방패병이 어깨 너머로 적을 본다. “다리는 내가 막을게.”"
                     ></textarea>
                 </section>
             </div>
@@ -692,9 +692,10 @@
   var MAX_STROKES = 240;
   var MAX_POINTS = 640;
   var VERSION = "bloom-storyboard/1";
-  var EMBED = /<script type="application\/json" id="bloom-storyboard">([\s\S]*?)<\/script>/u;
+  var DATA_TAG = String.fromCharCode(60) + 'script type="application/json" id="bloom-storyboard">';
+  var EMBED = new RegExp(DATA_TAG + String.raw`([\s\S]*?)<\/script>`, "u");
   function emptyShot() {
-    return { title: "", camera: "", beat: "", dialogue: "", strokes: [] };
+    return { beat: "", strokes: [] };
   }
   function blankBoard() {
     return { format: VERSION, title: "", shots: [emptyShot()] };
@@ -711,6 +712,19 @@
     }
     return value;
   }
+  function readMemo(shot) {
+    const MEMO2 = readText(shot.beat, 6e3);
+    const TITLE = readText(shot.title ?? "", 100);
+    const CAMERA = readText(shot.camera ?? "", 200);
+    const DIALOGUE = readText(shot.dialogue ?? "", 2e3);
+    const COMBINED = [
+      TITLE.trim() ? `컷 이름: ${TITLE}` : "",
+      CAMERA.trim() ? `시점 · 카메라: ${CAMERA}` : "",
+      MEMO2,
+      DIALOGUE.trim() ? `대사: ${DIALOGUE}` : ""
+    ].filter(Boolean).join("\n");
+    return readText(COMBINED, 6e3);
+  }
   function parseBoard(raw) {
     const DATA = JSON.parse(EMBED.exec(raw)?.[1] ?? raw);
     if (DATA?.format !== VERSION || !Array.isArray(DATA.shots) || !DATA.shots.length || DATA.shots.length > MAX_SHOTS) {
@@ -724,10 +738,7 @@
           throw new Error("스케치 개수를 확인해 주세요.");
         }
         return {
-          title: readText(shot.title, 100),
-          camera: readText(shot.camera, 200),
-          beat: readText(shot.beat, 2e3),
-          dialogue: readText(shot.dialogue, 2e3),
+          beat: readMemo(shot),
           composition: parseComposition(shot.composition),
           strokes: shot.strokes.map((stroke) => {
             if (!["pen", "arrow"].includes(stroke?.tool) || !Number.isInteger(stroke.color) || !COLORS[stroke.color] || !Array.isArray(stroke.points) || !stroke.points.length || stroke.points.length > MAX_POINTS) {
@@ -766,11 +777,14 @@
   function handoffHtml(board2) {
     const CLEAN = parseBoard(JSON.stringify(board2));
     const TITLE = escapeHtml(CLEAN.title.trim() || "제목 없는 스토리보드");
-    const DATA = JSON.stringify(CLEAN).replaceAll("<", "\\u003c");
+    const DATA = JSON.stringify({
+      ...CLEAN,
+      shots: CLEAN.shots.map((shot) => ({ title: "", camera: "", dialogue: "", ...shot }))
+    }).replaceAll("<", "\\u003c");
     const SHOTS2 = CLEAN.shots.map(
-      (shot, ix) => `<section><h2>컷 ${String(ix + 1).padStart(2, "0")} · ${escapeHtml(shot.title || "이름 없음")}</h2>${sketchSvg(shot.strokes, shot.composition)}<dl>${compositionCopy(shot.composition)}<dt>시점 · 카메라</dt><dd>${escapeHtml(shot.camera || "미지정")}</dd><dt>장면 설명</dt><dd>${escapeHtml(shot.beat || "미지정")}</dd><dt>대사</dt><dd>${escapeHtml(shot.dialogue || "없음")}</dd></dl></section>`
+      (shot, ix) => `<section><h2>컷 ${String(ix + 1).padStart(2, "0")}</h2>${sketchSvg(shot.strokes, shot.composition)}<dl>${compositionCopy(shot.composition)}<dt>장면 메모</dt><dd>${escapeHtml(shot.beat || "미지정")}</dd></dl></section>`
     ).join("");
-    return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${TITLE}</title><style>body{font:16px/1.55 system-ui,sans-serif;background:#f3f2e9;color:#20342b;margin:0}main{max-width:850px;margin:auto;padding:18px}section{background:#fffdf5;border:1px solid #b8c1b1;border-radius:10px;margin:16px 0;padding:12px;break-inside:avoid}svg{display:block;width:100%;height:auto;border:1px solid #c6ccbd}dt{font-weight:800}dd{margin:3px 0 9px;white-space:pre-wrap;overflow-wrap:anywhere}@media print{body{background:white}}</style><main><h1>${TITLE}</h1><p>컷노트 · 컷 순서대로 스케치와 설명을 함께 보세요. 이 파일을 컷노트에서 다시 열면 편집할 수 있습니다.</p>${SHOTS2}</main><script type="application/json" id="bloom-storyboard">${DATA}<\/script></html>`;
+    return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${TITLE}</title><style>body{font:16px/1.55 system-ui,sans-serif;background:#f3f2e9;color:#20342b;margin:0}main{max-width:850px;margin:auto;padding:18px}section{background:#fffdf5;border:1px solid #b8c1b1;border-radius:10px;margin:16px 0;padding:12px;break-inside:avoid}svg{display:block;width:100%;height:auto;border:1px solid #c6ccbd}dt{font-weight:800}dd{margin:3px 0 9px;white-space:pre-wrap;overflow-wrap:anywhere}@media print{body{background:white}}</style><main><h1>${TITLE}</h1><p>컷노트 · 컷 순서대로 스케치와 설명을 함께 보세요. 이 파일을 컷노트에서 다시 열면 편집할 수 있습니다.</p>${SHOTS2}</main>${DATA_TAG}${DATA}<\/script></html>`;
   }
 
   // modules/_storyboard/editor.js
@@ -781,17 +795,14 @@
   var CANVAS = byId("sketch");
   var CTX = CANVAS.getContext("2d");
   var LIST = byId("shots");
-  var FORM = { title: byId("scene"), camera: byId("camera"), beat: byId("beat"), dialogue: byId("dialogue") };
+  var MEMO = byId("beat");
   var SAMPLE = {
     ...blankBoard(),
     title: "넘모리 · 다리를 지키는 둘",
     shots: [
       {
-        title: "방패 너머",
         composition: makeComposition("ots"),
-        camera: "눈높이 · 방패병 어깨 너머, 다리 끝의 적",
-        beat: "방패병이 마을 쪽 퇴로를 등지고 다리를 막는다.",
-        dialogue: "방패병: 마을 사람들은 먼저 보내. 다리는 내가 막을게.",
+        beat: "방패 너머\n눈높이에서 방패병 어깨 너머로 다리 끝의 적을 본다. 방패병이 마을 쪽 퇴로를 등지고 다리를 막는다.\n방패병: 마을 사람들은 먼저 보내. 다리는 내가 막을게.",
         strokes: [
           {
             tool: "pen",
@@ -836,11 +847,8 @@
         ]
       },
       {
-        title: "돌아온 궁병",
         composition: makeComposition("two"),
-        camera: "역방향 클로즈업 · 전경 방패병 / 뒤쪽 궁병",
-        beat: "카메라가 반대편으로 컷. 마을을 떠난 줄 알았던 궁병이 뒤에서 부른다.",
-        dialogue: "궁병: 먼저 가랬지, 혼자 싸우라곤 안 했어.",
+        beat: "돌아온 궁병\n카메라가 반대편으로 컷. 전경 방패병 뒤에서 마을을 떠난 줄 알았던 궁병이 부른다.\n궁병: 먼저 가랬지, 혼자 싸우라곤 안 했어.",
         strokes: [
           {
             tool: "pen",
@@ -948,7 +956,7 @@
         IMAGE.setAttribute("aria-hidden", "true");
         IMAGE.innerHTML = sketchSvg(shot.strokes, shot.composition);
         LABEL.className = "shot-label";
-        LABEL.textContent = `${String(i + 1).padStart(2, "0")} · ${shot.title || "이름 없는 컷"}`;
+        LABEL.textContent = `${String(i + 1).padStart(2, "0")} · ${memoLabel(shot)}`;
         BUTTON.type = "button";
         BUTTON.setAttribute("aria-pressed", String(i === selected));
         BUTTON.append(IMAGE, LABEL);
@@ -1082,6 +1090,9 @@
     activeProxy = -1;
     layoutEdited();
   };
+  function memoLabel(shot) {
+    return shot.beat.trim().split(/\r?\n/u, 1)[0].slice(0, 40) || "메모 없는 컷";
+  }
   function render() {
     const AT_FIRST = selected === 0;
     const AT_LAST = selected === board.shots.length - 1;
@@ -1091,9 +1102,7 @@
     byId("right").disabled = byId("next").disabled = AT_LAST;
     byId("add").disabled = board.shots.length >= MAX_SHOTS;
     byId("undo").disabled = byId("clear").disabled = !current().strokes.length;
-    for (const [KEY, INPUT] of Object.entries(FORM)) {
-      INPUT.value = current()[KEY];
-    }
+    MEMO.value = current().beat;
     syncComposition();
     thumbs();
     schedulePaint();
@@ -1230,15 +1239,11 @@
     board.title = event.target.value;
     save();
   };
-  for (const [KEY, INPUT] of Object.entries(FORM)) {
-    INPUT.oninput = () => {
-      current()[KEY] = INPUT.value;
-      if (KEY === "title") {
-        LIST.children[selected].querySelector(".shot-label").textContent = `${String(selected + 1).padStart(2, "0")} · ${INPUT.value || "이름 없는 컷"}`;
-      }
-      save();
-    };
-  }
+  MEMO.oninput = () => {
+    current().beat = MEMO.value;
+    LIST.children[selected].querySelector(".shot-label").textContent = `${String(selected + 1).padStart(2, "0")} · ${memoLabel(current())}`;
+    save();
+  };
   byId("prev").onclick = () => select(selected - 1);
   byId("next").onclick = () => select(selected + 1);
   byId("left").onclick = () => move(-1);
