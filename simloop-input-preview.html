@@ -11056,11 +11056,84 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     }
     return Math.sign(from) === Math.sign(to) ? from + (to - from) * alpha : from * (1 - alpha) + to * alpha;
   }
+  var REPEAT_MS = 8e3;
+  var STABLE_MS = 12e3;
+  var REFILL_GRACE_MS = 1200;
+  var HeadroomFeedback = class {
+    constructor(stepMs, baseMs, maxMs, { incrementMs = stepMs, maxIncreaseMs = incrementMs, maxAdjustableWaitMs = Infinity } = {}) {
+      this.stepMs = stepMs;
+      this.baseMs = baseMs;
+      this.maxMs = maxMs;
+      this.incrementMs = incrementMs;
+      this.maxIncreaseMs = maxIncreaseMs;
+      this.maxAdjustableWaitMs = maxAdjustableWaitMs;
+      this.reset();
+    }
+    reset() {
+      this.floorMs = this.baseMs;
+      this.startedAt = null;
+      this.lastFrameAt = null;
+      this.previousEnd = null;
+      this.lastEnd = null;
+      this.lastRaisedAt = null;
+      this.lastRepeatAt = null;
+      this.nextDecayAt = Infinity;
+      this.episodes = 0;
+    }
+    /** deadline and now are local monotonic times. null means no data wait on this frame. */
+    observe(now, deadline) {
+      if (!Number.isFinite(now) || this.lastFrameAt !== null && now < this.lastFrameAt) {
+        return;
+      }
+      if (this.lastFrameAt !== null && now - this.lastFrameAt > Math.max(250, this.stepMs * 3)) {
+        this.startedAt = null;
+        this.previousEnd = null;
+        this.lastFrameAt = now;
+        return;
+      }
+      const PREVIOUS_FRAME = this.lastFrameAt ?? now;
+      this.lastFrameAt = now;
+      if (Number.isFinite(deadline) && deadline < now) {
+        this.startedAt ??= Math.max(PREVIOUS_FRAME, deadline);
+        return;
+      }
+      if (this.startedAt !== null) {
+        const DURATION = now - this.startedAt;
+        this.startedAt = null;
+        if (DURATION >= Math.max(25, this.stepMs / 4)) {
+          this.episodes++;
+          const REPEATED = this.previousEnd !== null && now - this.previousEnd <= REPEAT_MS;
+          const CAN_RAISE = this.lastRaisedAt === null || now - this.lastRaisedAt >= this.stepMs * 10;
+          if (REPEATED) {
+            this.lastRepeatAt = now;
+          }
+          if (REPEATED && CAN_RAISE && DURATION <= this.maxAdjustableWaitMs) {
+            this.floorMs = Math.min(
+              this.maxMs,
+              this.floorMs + Math.min(this.maxIncreaseMs, Math.max(this.incrementMs, DURATION / 2))
+            );
+            this.lastRaisedAt = now;
+          }
+          this.previousEnd = now;
+          this.lastEnd = now;
+          this.nextDecayAt = now + STABLE_MS;
+        }
+      }
+      if (now >= this.nextDecayAt) {
+        this.floorMs = Math.max(this.baseMs, this.floorMs - this.incrementMs);
+        this.nextDecayAt = this.floorMs > this.baseMs ? now + STABLE_MS : Infinity;
+      }
+    }
+    canDrainBurst(now) {
+      return this.floorMs === this.baseMs && (this.lastRepeatAt === null || now - this.lastRepeatAt > REPEAT_MS) && this.startedAt === null && this.lastEnd !== null && now - this.lastEnd >= REFILL_GRACE_MS && now - this.lastEnd <= REPEAT_MS;
+    }
+  };
   var SAMPLE_COUNT = 128;
   var RECOVERY_MS = 12e3;
   var WINDOW_MS = 6e3;
   var UPDATE_MS = 500;
   var RATE_DELTA = 0.05;
+  var BURST_RATE_DELTA = 0.1;
   var AdaptivePacing = class {
     constructor(stepMs, baseMs, maxMs) {
       this.stepMs = stepMs;
@@ -11069,6 +11142,11 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       this.observed = new Float64Array(SAMPLE_COUNT);
       this.offsets = new Float64Array(SAMPLE_COUNT);
       this.scratch = new Float64Array(SAMPLE_COUNT);
+      this.feedback = new HeadroomFeedback(stepMs, baseMs, maxMs, {
+        incrementMs: stepMs / 2,
+        maxIncreaseMs: stepMs * 1.5,
+        maxAdjustableWaitMs: maxMs
+      });
       this.reset();
     }
     reset() {
@@ -11080,6 +11158,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       this.nextUpdate = 0;
       this.baseline = null;
       this.targetMs = this.baseMs;
+      this.jitterTargetMs = this.baseMs;
+      this.feedback.reset();
       this.rate = 1;
     }
     observe(timeMs, atMs, displayAtMs, displayedMs) {
@@ -11112,12 +11192,13 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           this.baseline = SAMPLES[Math.ceil(size * 0.2) - 1];
           const SPREAD = SAMPLES[Math.ceil(size * 0.95) - 1] - this.baseline;
           const JITTER = Math.max(0, SPREAD - this.stepMs / 4);
-          this.targetMs = Math.min(this.maxMs, this.baseMs + JITTER);
+          this.jitterTargetMs = Math.min(this.maxMs, this.baseMs + JITTER);
           if (JITTER > 0) {
             this.lastUnstable = atMs;
           }
         }
       }
+      this.targetMs = Math.max(this.jitterTargetMs, this.feedback.floorMs);
       if (this.baseline === null || !Number.isFinite(displayedMs)) {
         return;
       }
@@ -11126,7 +11207,10 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       const SHORTFALL = this.targetMs - DELAY - DEAD_BAND;
       const EXCESS = DELAY - this.targetMs - DEAD_BAND;
       this.rate = 1;
-      if (this.targetMs > this.baseMs && SHORTFALL > 0) {
+      const HEADROOM = timeMs - displayedMs;
+      if (HEADROOM > Math.max(this.targetMs + this.stepMs, this.maxMs + this.stepMs / 4) && this.feedback.canDrainBurst(displayAtMs)) {
+        this.rate += Math.min(BURST_RATE_DELTA, (HEADROOM - this.targetMs) / 1e3);
+      } else if (this.targetMs > this.baseMs && SHORTFALL > 0) {
         this.rate -= Math.min(RATE_DELTA, SHORTFALL / 1e3);
       } else if (atMs - this.lastUnstable >= RECOVERY_MS && EXCESS > 0) {
         this.rate += Math.min(RATE_DELTA, EXCESS / 1e3);
@@ -11155,6 +11239,12 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         return null;
       }
       return this.wall + (this.latest - this.time) / this.effectiveRate;
+    }
+    observeFrame(nowMs, waitingForTick) {
+      if (!this.pacing || waitingForTick === void 0 || this.rate !== 1 || this.terminalEnd !== null) {
+        return;
+      }
+      this.pacing.feedback.observe(nowMs, waitingForTick ? this.nextTickNeededAt() : null);
     }
     sample(nowMs) {
       if (!Number.isFinite(this.latest)) {
@@ -11976,6 +12066,10 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     get size() {
       return this.#tracks.size;
     }
+    get headroomFeedback() {
+      const FEEDBACK = this.#playhead?.pacing?.feedback;
+      return FEEDBACK ? { reserveFloorMs: FEEDBACK.floorMs, starvationEpisodes: FEEDBACK.episodes } : null;
+    }
     #displayTime(nowMs) {
       return this.#playhead ? this.#playhead.sample(nowMs) : nowMs - this.#delayMs - this.#origin;
     }
@@ -12730,8 +12824,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
      * Models are reused, declared data only; do not retain/mutate them or read raw simulation in draw code.
      * A new frame/capture invalidates this handle. No per-field proxy or deep copy on RAF.
      */
-    frame(nowMs) {
+    frame(nowMs, { waitingForTick } = {}) {
       nowMs = this.#clock(nowMs);
+      this.#playhead?.observeFrame(nowMs, waitingForTick);
       this.#now = nowMs;
       const SERIAL = ++this.#frameSerial, DISPLAY_TIME = this.#displayTime(nowMs), CHECK = () => {
         if (SERIAL !== this.#frameSerial) {
@@ -14444,7 +14539,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.28";
+  var VERSION = "0.67.29";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
