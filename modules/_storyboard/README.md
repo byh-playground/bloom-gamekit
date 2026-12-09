@@ -17,3 +17,15 @@
 내보내는 HTML에는 컷 순서대로 보이는 SVG 스케치 및 사람용 문장이 포함됩니다. 별도 네트워크 요청, 실행 스크립트, 외부 리소스는 없습니다. 가져오기 및 에이전트가 구조를 읽을 때는 `<script type="application/json" id="bloom-storyboard">`의 `bloom-storyboard/1` 데이터를 사용합니다. `title`과 `shots` 배열을 가지며, 컷은 `title, camera, beat, dialogue, strokes`입니다. 각 획은 `tool`(`pen` 또는 `arrow`), `color`(팔레트 인덱스), `points`(960×540 위의 정수 `[x,y]` 쌍)입니다. 스케치 좌표와 화면 크기는 인게임 월드 좌표가 아닙니다.
 
 초안은 브라우저에만 저장합니다. 기기 간 동기화, 서버 전송, 영상 재생, 컷신 실행기, AI API 호출은 이 도구의 책임이 아닙니다. 48컷, 컷당 240획, 획당 640점이 상한이며, 파일 역시 정해진 용량을 넘기지 않도록 검사합니다. 파일을 열 때 현재 보드는 승인 후에만 교체합니다.
+
+## 숏 프리셋
+
+**숏 고르기**에서 미리보기와 용어를 보고 선택하면 배경 가이드와 원통형 피사체가 자동으로 배치됩니다. 프리셋을 바꿔도 대사·메모·스케치는 그대로 남습니다. **배치** 모드로 원통을 끌고, 선택한 원통의 이름·레이어·크기를 바꾸거나 새 원통을 추가하세요. 아직 자세나 실제 게임 오브젝트를 배치하는 도구가 아닙니다. 자세, 시선, 실제 카메라 동작은 그림과 메모로 지정하세요.
+
+- **프레이밍:** 와이드 숏(Wide Shot), 투 숏(Two Shot), 클로즈업(Close-up).
+- **시점:** 어깨 너머 숏(Over-the-Shoulder, OTS), 주관 숏(Point of View, POV), 측면 숏(Profile Shot).
+- **각도:** 로우 앵글(Low Angle), 하이 앵글(High Angle).
+
+[Adobe 카메라 숏·앵글 용어](https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles.html)를 참고했습니다. 기본 구도는 구현을 구속하는 카메라 매개변수가 아니라 의도 전달용 예시입니다.
+
+컷의 선택적 `composition` 필드에는 `preset` ID, `showBackground`, `subjects` 배열을 담습니다. 각 피사체는 `name, layer, x, y, scale`이며 위치는 960×540 화면상의 발 위치입니다. 최대 8개입니다. 프리셋이 없는 기존 파일도 열 수 있습니다. 읽기용 HTML은 프리셋의 한·영 이름과 기본 의도, 레이어가 표시된 실제 배치, 자유 스케치를 함께 보여줍니다.

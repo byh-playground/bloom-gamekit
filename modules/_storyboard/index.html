@@ -175,7 +175,81 @@
                 background: var(--swatch);
                 vertical-align: middle;
             }
+            .preset-choose {
+                display: flex;
+                gap: 9px;
+                align-items: center;
+                margin-bottom: 8px;
+            }
+            #pick-preset {
+                flex-shrink: 0;
+                white-space: nowrap;
+            }
+            #preset-summary {
+                margin: 0;
+                color: var(--muted);
+                font-size: 13px;
+                line-height: 1.35;
+            }
+            .presets {
+                padding: 8px;
+                border: 1px solid var(--line);
+                border-radius: 8px;
+                margin-bottom: 8px;
+            }
+            #preset-list {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+                gap: 6px;
+            }
+            #preset-list button {
+                display: grid;
+                align-content: start;
+                gap: 2px;
+                text-align: left;
+                padding: 5px;
+            }
+            #preset-list strong {
+                font-size: 13px;
+            }
+            #preset-list small {
+                font-size: 10px;
+                color: var(--muted);
+            }
+            #preset-list svg {
+                width: 100%;
+                height: auto;
+                background: #fffef7;
+            }
+            #blocking {
+                position: absolute;
+                inset: 0;
+                pointer-events: none;
+            }
+            #blocking svg {
+                width: 100%;
+                height: 100%;
+                display: block;
+            }
+            #proxy-tools {
+                margin-top: 10px;
+                border-top: 1px solid var(--line);
+                padding-top: 8px;
+            }
+            .proxy-fields {
+                display: grid;
+                grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+                gap: 6px;
+            }
+            .proxy-fields label {
+                min-width: 0;
+            }
+            .proxy-fields input,
+            .proxy-fields select {
+                width: 100%;
+            }
             .frame {
+                position: relative;
                 overflow: hidden;
                 border: 1px solid #b2b8a7;
                 border-radius: 7px;
@@ -185,7 +259,8 @@
                 width: 100%;
                 height: auto;
                 aspect-ratio: 16/9;
-                background: #fffef7;
+                background: transparent;
+                position: relative;
                 touch-action: none;
                 cursor: crosshair;
             }
@@ -267,7 +342,7 @@
             }
             @media (min-width: 761px) {
                 .frame {
-                    max-width: min(100%, max(560px, calc((100svh - 438px) * 16 / 9)));
+                    max-width: min(100%, max(500px, calc((100svh - 502px) * 16 / 9)));
                 }
             }
             @media (max-width: 760px) {
@@ -349,7 +424,19 @@
                             ><button id="next" aria-label="다음 컷">→</button><button id="add">＋ 컷 추가</button>
                         </div>
                     </div>
+                    <div class="preset-choose">
+                        <button id="pick-preset" type="button" aria-expanded="false" aria-controls="preset-panel">
+                            숏 고르기
+                        </button>
+                        <p id="preset-summary">용어를 고르면 기본 구도가 잡혀요.</p>
+                    </div>
+                    <div id="preset-panel" class="presets" hidden>
+                        <div id="preset-list" aria-label="기본 숏 프리셋"></div>
+                        <p class="hint">프리셋을 바꿔도 그림과 메모는 그대로 남아요.</p>
+                        <button id="blank-preset" type="button">빈 구도</button>
+                    </div>
                     <div class="row draw-tools" aria-label="스케치 도구">
+                        <button type="button" data-tool="move" aria-pressed="false" hidden>배치</button>
                         <button type="button" data-tool="pen" aria-pressed="true">펜</button>
                         <button type="button" data-tool="arrow" aria-pressed="false">↗ 화살표</button>
                         <button
@@ -379,13 +466,34 @@
                         <button type="button" id="undo">되돌리기</button>
                     </div>
                     <div class="frame">
+                        <div id="blocking" aria-hidden="true"></div>
                         <canvas id="sketch" width="960" height="540" aria-label="16 대 9 컷 구도 스케치"></canvas>
                     </div>
-                    <p class="hint">손가락이나 마우스로 그려요. 화살표로 이동 방향이나 시선을 표시할 수 있어요.</p>
+                    <p class="hint">배치 모드에선 원통을 끌고, 펜·화살표로 자세와 이동 방향을 덧그려요.</p>
                     <div class="row manage">
                         <button id="left">순서 앞으로</button><button id="right">순서 뒤로</button
                         ><button id="clear">그림 지우기</button><button id="remove">컷 삭제</button>
                     </div>
+                    <section id="proxy-tools" hidden aria-label="피사체 배치 편집">
+                        <div class="row">
+                            <button type="button" id="add-proxy">＋ 원통</button
+                            ><button type="button" id="background" aria-pressed="true">배경 가이드</button
+                            ><button type="button" id="undo-layout">배치 되돌리기</button>
+                        </div>
+                        <div id="selected-proxy" hidden>
+                            <div class="proxy-fields">
+                                <label for="proxy-name"
+                                    >선택한 피사체<input id="proxy-name" maxlength="24" placeholder="방패병 또는 문"
+                                /></label>
+                                <label for="proxy-layer">깊이<select id="proxy-layer"></select></label>
+                            </div>
+                            <div class="row">
+                                <button type="button" id="smaller" aria-label="피사체 작게">크기 −</button>
+                                <button type="button" id="larger" aria-label="피사체 크게">크기 ＋</button>
+                                <button type="button" id="remove-proxy">원통 제거</button>
+                            </div>
+                        </div>
+                    </section>
                 </section>
                 <section class="details" aria-labelledby="detail-title">
                     <h2 id="detail-title">장면 메모</h2>

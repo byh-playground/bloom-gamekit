@@ -14,6 +14,16 @@ import {
     handoffHtml,
 } from './format.js';
 
+import {
+    SHOTS,
+    LAYERS,
+    MAX_SUBJECTS,
+    makeComposition,
+    defaultSubject,
+    compositionSvg,
+    hitSubject,
+} from './composition.js';
+
 const STORAGE_KEY = 'bloom.storyboard.v1';
 function byId(id) {
     return document.getElementById(id);
@@ -28,6 +38,7 @@ const SAMPLE = {
     shots: [
         {
             title: '방패 너머',
+            composition: makeComposition('ots'),
             camera: '눈높이 · 방패병 어깨 너머, 다리 끝의 적',
             beat: '방패병이 마을 쪽 퇴로를 등지고 다리를 막는다.',
             dialogue: '방패병: 마을 사람들은 먼저 보내. 다리는 내가 막을게.',
@@ -76,6 +87,7 @@ const SAMPLE = {
         },
         {
             title: '돌아온 궁병',
+            composition: makeComposition('two'),
             camera: '역방향 클로즈업 · 전경 방패병 / 뒤쪽 궁병',
             beat: '카메라가 반대편으로 컷. 마을을 떠난 줄 알았던 궁병이 뒤에서 부른다.',
             dialogue: '궁병: 먼저 가랬지, 혼자 싸우라곤 안 했어.',
@@ -121,6 +133,9 @@ let selected = 0;
 let tool = 'pen';
 let color = 0;
 let draft = null;
+let placement = null;
+let activeProxy = -1;
+const PREVIOUS_LAYOUTS = new WeakMap();
 let raf = 0;
 let storageWritable = true;
 try {
@@ -182,7 +197,7 @@ function thumbs() {
             const LABEL = document.createElement('span');
             IMAGE.className = 'thumb';
             IMAGE.setAttribute('aria-hidden', 'true');
-            IMAGE.innerHTML = sketchSvg(shot.strokes);
+            IMAGE.innerHTML = sketchSvg(shot.strokes, shot.composition);
             LABEL.className = 'shot-label';
             LABEL.textContent = `${String(i + 1).padStart(2, '0')} · ${shot.title || '이름 없는 컷'}`;
             BUTTON.type = 'button';
@@ -194,6 +209,131 @@ function thumbs() {
         }),
     );
 }
+const BLOCKING = byId('blocking');
+const TOOL_BUTTONS = [...document.querySelectorAll('[data-tool],[data-color]')];
+const PRESET_BUTTON = byId('pick-preset');
+const PRESET_PANEL = byId('preset-panel');
+const PROXY_LAYER = byId('proxy-layer');
+
+function drawBlocking() {
+    BLOCKING.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEIGHT}">${compositionSvg(current().composition, tool === 'move' ? activeProxy : -1)}</svg>`;
+}
+function setTool(next) {
+    tool = next;
+    for (const ITEM of TOOL_BUTTONS) {
+        ITEM.setAttribute('aria-pressed', String(ITEM.dataset.tool === tool || Number(ITEM.dataset.color) === color));
+    }
+    drawBlocking();
+}
+function showPresetPanel(open) {
+    PRESET_PANEL.hidden = !open;
+    PRESET_BUTTON.setAttribute('aria-expanded', String(open));
+}
+function syncComposition() {
+    const COMPOSITION = current().composition;
+    const SPEC = COMPOSITION && SHOTS[COMPOSITION.preset];
+    const PROXY = COMPOSITION?.subjects[activeProxy];
+    if (!COMPOSITION && tool === 'move') {
+        setTool('pen');
+    }
+    byId('preset-summary').textContent = SPEC ? `${SPEC.ko} · ${SPEC.look}` : '용어를 고르면 기본 구도가 잡혀요.';
+    PRESET_BUTTON.textContent = SPEC ? '숏 바꾸기' : '숏 고르기';
+    byId('proxy-tools').hidden = !COMPOSITION && !PREVIOUS_LAYOUTS.has(current());
+    byId('add-proxy').hidden = byId('background').hidden = !COMPOSITION;
+    byId('add-proxy').disabled = !COMPOSITION || COMPOSITION.subjects.length >= MAX_SUBJECTS;
+    byId('undo-layout').disabled = !PREVIOUS_LAYOUTS.has(current());
+    byId('selected-proxy').hidden = !PROXY;
+    byId('background').setAttribute('aria-pressed', String(Boolean(COMPOSITION?.showBackground)));
+    document.querySelector('[data-tool="move"]').hidden = !COMPOSITION;
+    if (PROXY) {
+        byId('proxy-name').value = PROXY.name;
+        PROXY_LAYER.value = PROXY.layer;
+    }
+    drawBlocking();
+}
+function rememberLayout() {
+    PREVIOUS_LAYOUTS.set(current(), current().composition ? structuredClone(current().composition) : undefined);
+}
+function layoutEdited() {
+    syncComposition();
+    thumbs();
+    save();
+}
+function applyPreset(preset) {
+    rememberLayout();
+    current().composition = preset ? makeComposition(preset) : undefined;
+    activeProxy = -1;
+    setTool(preset ? 'move' : 'pen');
+    showPresetPanel(false);
+    layoutEdited();
+    PRESET_BUTTON.focus({ preventScroll: true });
+}
+PRESET_BUTTON.onclick = () => showPresetPanel(PRESET_PANEL.hidden);
+byId('blank-preset').onclick = () => applyPreset(null);
+for (const [KEY, SPEC] of Object.entries(SHOTS)) {
+    const BUTTON = document.createElement('button');
+    BUTTON.type = 'button';
+    BUTTON.title = SPEC.look;
+    BUTTON.dataset.preset = KEY;
+    BUTTON.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-hidden="true">${compositionSvg(makeComposition(KEY), -1, true)}</svg><strong>${SPEC.ko}</strong><small>${SPEC.en}</small>`;
+    BUTTON.onclick = () => applyPreset(KEY);
+    byId('preset-list').append(BUTTON);
+}
+for (const [KEY, NAME] of Object.entries(LAYERS)) {
+    PROXY_LAYER.add(new Option(NAME, KEY));
+}
+byId('undo-layout').onclick = () => {
+    if (PREVIOUS_LAYOUTS.has(current())) {
+        current().composition = PREVIOUS_LAYOUTS.get(current());
+        PREVIOUS_LAYOUTS.delete(current());
+        activeProxy = -1;
+        layoutEdited();
+    }
+};
+byId('add-proxy').onclick = () => {
+    const ITEMS = current().composition.subjects;
+    if (ITEMS.length >= MAX_SUBJECTS) {
+        return;
+    }
+    rememberLayout();
+    const NEW_SUBJECT = defaultSubject(ITEMS.length);
+    NEW_SUBJECT.x += ((ITEMS.length % 3) - 1) * 68;
+    ITEMS.push(NEW_SUBJECT);
+    activeProxy = ITEMS.length - 1;
+    setTool('move');
+    layoutEdited();
+};
+byId('background').onclick = () => {
+    rememberLayout();
+    current().composition.showBackground = !current().composition.showBackground;
+    layoutEdited();
+};
+byId('proxy-name').onfocus = rememberLayout;
+byId('proxy-name').oninput = (event) => {
+    current().composition.subjects[activeProxy].name = event.target.value;
+    drawBlocking();
+    thumbs();
+    save();
+};
+PROXY_LAYER.onchange = () => {
+    rememberLayout();
+    current().composition.subjects[activeProxy].layer = PROXY_LAYER.value;
+    layoutEdited();
+};
+function resizeProxy(step) {
+    const ITEM = current().composition.subjects[activeProxy];
+    rememberLayout();
+    ITEM.scale = Math.max(0.35, Math.min(3.2, Math.round((ITEM.scale + step) * 100) / 100));
+    layoutEdited();
+}
+byId('smaller').onclick = () => resizeProxy(-0.2);
+byId('larger').onclick = () => resizeProxy(0.2);
+byId('remove-proxy').onclick = () => {
+    rememberLayout();
+    current().composition.subjects.splice(activeProxy, 1);
+    activeProxy = -1;
+    layoutEdited();
+};
 function render() {
     const AT_FIRST = selected === 0;
     const AT_LAST = selected === board.shots.length - 1;
@@ -206,11 +346,17 @@ function render() {
     for (const [KEY, INPUT] of Object.entries(FORM)) {
         INPUT.value = current()[KEY];
     }
+    syncComposition();
     thumbs();
     schedulePaint();
 }
 function select(index) {
     draft = null;
+    placement = null;
+    if (index !== selected) {
+        activeProxy = -1;
+        showPresetPanel(false);
+    }
     selected = index;
     render();
 }
@@ -234,7 +380,19 @@ function point(event) {
     return [axis((event.clientX - BOX.left) / BOX.width, WIDTH), axis((event.clientY - BOX.top) / BOX.height, HEIGHT)];
 }
 CANVAS.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || draft || !event.isPrimary) {
+    if (event.button !== 0 || draft || placement || !event.isPrimary) {
+        return;
+    }
+    if (tool === 'move') {
+        const COMPOSITION = current().composition;
+        const START = point(event);
+        activeProxy = COMPOSITION ? hitSubject(COMPOSITION, START) : -1;
+        syncComposition();
+        if (activeProxy >= 0) {
+            const ITEM = COMPOSITION.subjects[activeProxy];
+            placement = { id: event.pointerId, item: ITEM, start: START, x: ITEM.x, y: ITEM.y, moved: false };
+            CANVAS.setPointerCapture(event.pointerId);
+        }
         return;
     }
     if (current().strokes.length >= MAX_STROKES) {
@@ -246,6 +404,22 @@ CANVAS.addEventListener('pointerdown', (event) => {
     schedulePaint();
 });
 function extend(event) {
+    if (placement?.id === event.pointerId) {
+        const [X, Y] = point(event);
+        const DX = X - placement.start[0],
+            DY = Y - placement.start[1];
+        if (!placement.moved) {
+            if (Math.hypot(DX, DY) < 3) {
+                return;
+            }
+            rememberLayout();
+            placement.moved = true;
+        }
+        placement.item.x = Math.max(0, Math.min(WIDTH, placement.x + DX));
+        placement.item.y = Math.max(0, Math.min(HEIGHT, placement.y + DY));
+        drawBlocking();
+        return;
+    }
     if (draft?.id !== event.pointerId) {
         return;
     }
@@ -264,6 +438,12 @@ function extend(event) {
 }
 CANVAS.addEventListener('pointermove', extend);
 CANVAS.addEventListener('pointerup', (event) => {
+    if (placement?.id === event.pointerId) {
+        extend(event);
+        placement = null;
+        layoutEdited();
+        return;
+    }
     if (draft?.id !== event.pointerId) {
         return;
     }
@@ -277,6 +457,12 @@ CANVAS.addEventListener('pointerup', (event) => {
     commitEdit();
 });
 function cancelPointer(event) {
+    if (placement?.id === event.pointerId) {
+        placement.item.x = placement.x;
+        placement.item.y = placement.y;
+        placement = null;
+        drawBlocking();
+    }
     if (draft?.id === event.pointerId) {
         draft = null;
         schedulePaint();
@@ -284,18 +470,13 @@ function cancelPointer(event) {
 }
 CANVAS.addEventListener('pointercancel', cancelPointer);
 CANVAS.addEventListener('lostpointercapture', cancelPointer);
-for (const BUTTON of document.querySelectorAll('[data-tool],[data-color]')) {
+for (const BUTTON of TOOL_BUTTONS) {
     BUTTON.onclick = () => {
-        if (BUTTON.dataset.tool) {
-            tool = BUTTON.dataset.tool;
-        } else {
+        if (BUTTON.dataset.color !== undefined) {
             color = Number(BUTTON.dataset.color);
-        }
-        for (const ITEM of document.querySelectorAll('[data-tool],[data-color]')) {
-            ITEM.setAttribute(
-                'aria-pressed',
-                String(ITEM.dataset.tool === tool || Number(ITEM.dataset.color) === color),
-            );
+            setTool(tool === 'move' ? 'pen' : tool);
+        } else {
+            setTool(BUTTON.dataset.tool);
         }
     };
 }
@@ -352,6 +533,8 @@ function replace(next) {
         return false;
     }
     board = next;
+    activeProxy = -1;
+    showPresetPanel(false);
     commitEdit(0);
     return true;
 }
