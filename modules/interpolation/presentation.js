@@ -1118,6 +1118,7 @@ export class PresentationRuntime {
             nowMs,
             revision: this.#revision,
             timeMs: DISPLAY_TIME,
+            nextTickNeededAtMs: this.#playhead?.nextTickNeededAt() ?? null,
             terminalComplete: !!(
                 this.#playhead &&
                 this.#playhead.terminalEnd !== null &&

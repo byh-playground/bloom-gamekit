@@ -1,5 +1,14 @@
 # hud
 
+## 목차
+
+- [언제 쓰나](#언제-쓰나)
+- [쓰는 모양](#쓰는-모양)
+- [쓰지 말아야 할 때](#쓰지-말아야-할-때)
+- [상세](#상세)
+- [멀티 상태 배지](#멀티-상태-배지)
+- [틱 여유: 보간·무보간 공통](#틱-여유-보간무보간-공통)
+
 ## 언제 쓰나
 
 - 월드 위치(XYZ)에 있는 대상 위에 이름표·체력 막대 같은 화면 요소를 붙이려고 **화면 좌표를 한 번 투영**하고 싶을 때(`resolveAnchorInto`).
@@ -57,3 +66,12 @@ badge.update(status.sample(now, { epoch, receivedTick, appliedTick, server, rttM
 `server`는 선택값이며 `{epoch, at, confirmedTick, clock, tps, clockTps, publishP99Ms, queueMaxMs, gate}`를 받습니다. `at`은 서버 벽시계가 아니라 샘플을 수신한 **로컬 단조 시각**입니다. `gate`의 `report`와 `transition`은 서버가 직접 관찰한 상태만 전달합니다. `phase`는 평소 `playing`, 입장 `connecting`, 전환·복귀 `syncing`을 사용합니다. 플레이 중 관찰 시점이 바뀌면 `reset()`을 호출합니다. `dispose()`는 DOM만 제거합니다.
 
 배지는 데이터를 보내거나 시뮬레이션을 제어하지 않으며, 프레임 샘플 용량은 256입니다. 게임은 배치·스타일과 계산 원천을 소유합니다. 서버 시계 TPS와 영역 확정 TPS는 다르며, 다중 틱 패킷은 패킷 수 대신 틱 수를 기준으로 합니다. 표시 FPS는 성공적인 그리기 제출 빈도로 GPU 완료 수치가 아닙니다.
+
+### 틱 여유: 보간·무보간 공통
+
+`measureTickHeadroom(nowMs, needsTickAtMs, pendingTicks)`는 **새 확정 틱이 없으면 더 진행할 수 없는 로컬 시각 − 지금**을 반환합니다. 양수는 여유, 0은 경계, 음수의 크기는 데이터 대기 시간입니다. 이미 받은 틱이 밀려 있다면 음수로 표시하지 않습니다.
+
+- 보간: `PresentationRuntime.frame(rafMs).nextTickNeededAtMs`를 그대로 사용합니다. 화면이 최신 확정 상태에 닿을 실제 시각이며 적응형 표시 속도를 반영합니다. 같은 적용 틱 번호여도 남은 표시 구간이 있으면 양수입니다.
+- 무보간: 실제 다음 시뮬레이션 실행 예정 시각과 연속해 이미 받은 틱 수를 `fixedTickNeedAt(nextTickAtMs, readyTicks, tickMs)`에 넣습니다. 설정된 주기나 서버 번호만으로 마감을 추정하지 않습니다.
+- 동일 epoch의 값만 비교합니다. 일시정지나 동기화 동안은 `null`을 전달합니다. `sample(now, { needsTickAtMs, ... })`와 별개로 `badge.updateHeadroom(value)`를 사용하면 TPS/FPS 재집계 없이 더 자주 숫자만 갱신할 수 있습니다.
+- 배지의 기본 스타일은 작고 중립적입니다. 호스트의 위치는 게임이 정합니다. CSS 변수 `--gk-status-font-size`, `--gk-status-bg`, `--gk-status-panel`, `--gk-status-text`, `--gk-status-wait`로 맞추거나 `styles: false`로 기본 스타일을 끌 수 있습니다.

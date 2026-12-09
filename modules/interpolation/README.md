@@ -202,6 +202,7 @@ if (view.sampleInto('player', 0, now, pose)) {
 - 과거 시각은 크기와 상관없이 예외 대신 지금 표시 시계로 읽습니다(이전에는 `RangeError`). rAF timestamp가 직전 호출보다 과거인 것도, 밀린 틱의 예정 시각이 표시 시계보다 한참 과거인 것도 정상입니다. 시계 오용(단위 착오, `Date.now()` 등)은 이 모듈이 검출하지 않습니다. 유한한 수인지만 검사하므로, 같은 main-realm 시계의 ms를 넘기는 것은 호출자 책임입니다.
 - 선택된 로컬 입력 preview(`capturePreview`·`releasePreview`)의 시각은 표시 시계를 밉니다. preview는 입력 즉시 반응이 목적이라 콜백 시각을 쓰고, preview를 쓰는 화면은 그 프레임의 표시가 그만큼 앞설 수 있습니다.
 - 지금 표시 시뮬레이션 시각은 `frame(nowMs).timeMs`(`InterpolationTimeline.displayTime(nowMs)`)입니다. 게임이 "표시가 최신 틱에 닿았는지"를 직접 판단할 일은 없습니다.
+- `PresentationRuntime.frame(nowMs).nextTickNeededAtMs`는 최신 확정 표본에 도달하는 로컬 프레임 시계의 시각입니다. 적응 배속을 포함하고, 최초 두 개의 연속 표시 시각이 생기기 전, 고정 시계, 일시정지 또는 종료 꼬리에서는 `null`입니다. 진단용 읽기이며 실제 보간은 변경하지 않습니다.
 
 낮은 revision, 같은 revision의 중복/낮은 sequence, 뒤로 간 timeMs는 false로 거부합니다. sequence가 커도 timeMs가 같으면 허용합니다. 거부된 packet은 clock도 진행시키지 않습니다. malformed 신규 packet은 throw하며 전체 snapshot과 clock을 원자적으로 유지합니다. 정상 입력은 plain-data 객체여야 합니다.
 
