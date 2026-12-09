@@ -71,7 +71,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "9326c9af120bd17eb30582fead91ec17f4d256978788d2e55d16f0c5ba2079f1"
+      "sha256": "b432e839e39aafcc51e55a47ec58760d46838f59fc73ec431e0c5dc83c342804"
     },
     {
       "file": "camera.js",
@@ -83,7 +83,7 @@
     },
     {
       "file": "hud.js",
-      "sha256": "8b16017ecada4139f798df06003cd42d6656d12a301c96905bab840718501d40"
+      "sha256": "70fea171652793bde8e0c465912b67362638bb78e8f44806a10d1c0315bd62e7"
     },
     {
       "file": "debug-tools.js",
