@@ -1,4 +1,5 @@
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const DISPLAY_TAG_LENGTH = 4;
 const DISPLAY_ID = /^[0-9A-HJKMNP-TV-Z]{6}$/u;
 const GAME_CODE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}(?![\s\S])/u;
 const NICKNAME_CHARS = /^[\p{L}\p{M}\p{N} _-]*$/u;
@@ -124,13 +125,22 @@ export function generateGuestNickname({
     );
 }
 
+function isDisplayId(value) {
+    return typeof value === 'string' && value.length === 6 && DISPLAY_ID.test(value);
+}
+
+/** The default guest label suffix, including its #. Not an identity or invitation code. */
+export function formatGuestDisplayTag(displayId) {
+    return isDisplayId(displayId) ? '#' + displayId.slice(-DISPLAY_TAG_LENGTH) : null;
+}
+
 /** Allow only the two public display fields; neither field authenticates a player. */
 export function parseGuestProfile(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
         return null;
     }
     const { displayId: ID } = value;
-    if (typeof ID !== 'string' || ID.length !== 6 || !DISPLAY_ID.test(ID)) {
+    if (!isDisplayId(ID)) {
         return null;
     }
     const NICKNAME = cleanNickname(value.nickname);

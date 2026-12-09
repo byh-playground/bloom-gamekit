@@ -14,6 +14,7 @@ export { checkOneToOneQueue, connectOneToOneMatch, findOneToOneRoom } from './ma
 export {
     createGuestProfile,
     exchangeGuestProfiles,
+    formatGuestDisplayTag,
     generateGuestNickname,
     parseGuestProfile,
 } from './guest-profile.js';
