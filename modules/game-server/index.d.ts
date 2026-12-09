@@ -112,6 +112,7 @@ export function createOneToOneMatchmaker(options: {
     acceptMs?: number;
 }): {
     readonly size: number;
+    hasWaiting(queue: { gameCode: string; version: string; mode?: string }): boolean | null;
     connect(
         socket: Pick<
             WebSocket,
