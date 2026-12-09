@@ -51,7 +51,7 @@
     },
     {
       "file": "transport.js",
-      "sha256": "9b4e797ec3f24a56645346fff839fcbc7fd4e44db962efc4133a74e2666063e7"
+      "sha256": "b2e2d374b18cf7b6f9a12e398e676f884a86d8eb9251dc1d3e553ab249ad08dd"
     },
     {
       "file": "game-server.js",
@@ -71,7 +71,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "1b83cbfd25b20d5fc203e385facc3142f0a8507b68b750bd09a24338b1d9fedb"
+      "sha256": "e54e310d5c52143a9d5e397ed874aa06bd3f89943f5518f05febc79e5ec5dace"
     },
     {
       "file": "camera.js",

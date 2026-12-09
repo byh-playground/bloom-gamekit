@@ -6362,12 +6362,13 @@ async function connectOneToOneMatch(options) {
 
 // modules/transport/guest-profile.js
 var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-var DISPLAY_TAG_LENGTH = 4;
-var DISPLAY_ID = /^[0-9A-HJKMNP-TV-Z]{6}$/u;
+var DISPLAY_ID_LENGTH = 4;
+var DISPLAY_ID = /^[0-9A-HJKMNP-TV-Z]{4}$/u;
+var LEGACY_DISPLAY_ID = /^[0-9A-HJKMNP-TV-Z]{6}$/u;
 var GAME_CODE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}(?![\s\S])/u;
 var NICKNAME_CHARS = /^[\p{L}\p{M}\p{N} _-]*$/u;
 var NICKNAME_MAX = 16;
-var SCOPE = "bloom-guest-profile/1";
+var SCOPE = "bloom-guest-profile/2";
 var DEFAULT_WORD_LISTS = Object.freeze({
   ko: {
     adjectives: [
@@ -6479,10 +6480,10 @@ function generateGuestNickname({
   return ADJECTIVES[Math.floor(RANDOM[0] * ADJECTIVES.length / 2 ** 32)] + " " + NOUNS[Math.floor(RANDOM[1] * NOUNS.length / 2 ** 32)];
 }
 function isDisplayId(value) {
-  return typeof value === "string" && value.length === 6 && DISPLAY_ID.test(value);
+  return typeof value === "string" && value.length === DISPLAY_ID_LENGTH && DISPLAY_ID.test(value);
 }
 function formatGuestDisplayTag(displayId) {
-  return isDisplayId(displayId) ? "#" + displayId.slice(-DISPLAY_TAG_LENGTH) : null;
+  return isDisplayId(displayId) ? "#" + displayId : null;
 }
 function parseGuestProfile(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -6518,8 +6519,10 @@ function createGuestProfile({
   function read() {
     try {
       const RECORD2 = JSON.parse(storage?.getItem(KEY) ?? "null");
-      const PROFILE = parseGuestProfile(RECORD2);
-      return PROFILE ? { ...PROFILE, initialNickname: cleanNickname(RECORD2.initialNickname) } : null;
+      const ID = RECORD2?.displayId;
+      const LEGACY = typeof ID === "string" && ID.length === 6 && LEGACY_DISPLAY_ID.test(ID);
+      const PROFILE = parseGuestProfile(LEGACY ? { ...RECORD2, displayId: ID.slice(-DISPLAY_ID_LENGTH) } : RECORD2);
+      return PROFILE ? { profile: { ...PROFILE, initialNickname: cleanNickname(RECORD2.initialNickname) }, legacy: LEGACY } : null;
     } catch {
       return null;
     }
@@ -6543,16 +6546,18 @@ function createGuestProfile({
   }
   function get() {
     const FOUND = read();
+    let migrate = false;
     if (FOUND && (!current || saved === current)) {
-      current = saved = FOUND;
+      current = saved = FOUND.profile;
+      migrate = FOUND.legacy;
     }
     if (!current) {
-      const BYTES = new Uint8Array(6);
+      const BYTES = new Uint8Array(DISPLAY_ID_LENGTH);
       crypto.getRandomValues(BYTES);
       const ID = Array.from(BYTES, (v) => ALPHABET[v & 31]).join("");
       persist({ displayId: ID, nickname: "", initialNickname: initialNickname() });
-    } else if (!current.initialNickname) {
-      persist({ ...current, initialNickname: initialNickname() });
+    } else if (migrate || !current.initialNickname) {
+      persist({ ...current, initialNickname: current.initialNickname || initialNickname() });
     }
     return display(current);
   }
