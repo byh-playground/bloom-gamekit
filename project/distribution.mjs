@@ -20,6 +20,7 @@ export const MODULES = Object.freeze([
     'game-server',
     'game-server-cloudflare',
     'region-sync',
+    'multiplayer',
     'replay',
     'rollback',
     'camera',

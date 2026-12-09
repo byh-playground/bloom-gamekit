@@ -1,0 +1,436 @@
+import { PresentationRuntime, RenderObject } from '../interpolation/index.js';
+import { createRegionInputHost, createRegionInputReplica } from '../region-sync/index.js';
+import { createSession, profiles } from '../rollback/index.js';
+import { createLoop } from '../simloop/index.js';
+import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';
+
+export { PresentationRuntime, RenderObject };
+export * from '../region-sync/index.js';
+
+function number(value, label, min, max) {
+    if (!Number.isFinite(value) || value < min || value > max) {
+        throw new RangeError(`${label} must be between ${min} and ${max}`);
+    }
+    return value;
+}
+function integer(value, label, min, max) {
+    if (!Number.isSafeInteger(value)) {
+        throw new RangeError(`${label} must be an integer`);
+    }
+    return number(value, label, min, max);
+}
+
+/**
+ * Single entry point for central confirmed-tick and two-peer strict lockstep games. Set the same
+ * protocol, tickRate and inputLimits on host and clients. The profile,
+ * playout budget, presentation and diagnostics are client-local policies.
+ * Construct once per game runtime; world transitions create fresh replicas.
+ * The game still owns its world rules, state transfer and network adapter.
+ *
+ * @example Pinmori-style 10 TPS world with bounded interpolation.
+ * const online = new MultiplayerController({
+ *     protocol: 'my-game-1', tickRate: 10, topology: 'star-command', profile: 'interpolated',
+ * });
+ * const replica = online.createReplica({ group, step: ({ tick, commands }) => game.step(tick, commands) });
+ * const presentation = online.createPresentation();
+ * // After each executed tick:
+ * online.capturePresentation(presentation, game.snapshotForDrawing(), frameTimeMs, connection);
+ * // When drawing (connection exposes connected, transitioning, confirmedBacklog and lastTickReceivedAt):
+ * const pose = online.readPresentation(presentation, frameTimeMs, connection);
+ *
+ * @example A 30 TPS game with discrete, non-interpolated drawing.
+ * const online = new MultiplayerController({
+ *     protocol: 'my-arcade-1', tickRate: 30, topology: 'star-command', profile: 'discrete',
+ * });
+ * const replica = online.createReplica({ group, step: ({ tick, commands }) => game.step(tick, commands) });
+ * // The transport delivers confirmed bundles to replica.receive(hostId, packet).
+ * // On each RAF: online.advanceFrame({ now: frameTimeMs, replica }); game.draw();
+ * // Optionally call online.mountBadge(root), updateBadge and noteRendered for either profile.
+ *
+ * @example Rally Frontier style: 20 TPS, two peers, strict command lockstep.
+ * const online = new MultiplayerController({
+ *     protocol: 'my-pvp-game-1', tickRate: 20, topology: 'peer-lockstep',
+ *     lockstep: { baseInputDelayMs: 100, maxInputDelayMs: 300 },
+ * });
+ * // link is the existing ordered P2P transport, not an authoritative relay.
+ * const session = online.createPeerSession({ localPlayerId: role, sessionId: roomCode, seed, inputSize: 1, adapter, link });
+ * const loop = online.createPeerLoop({ session, getInput: readInput, render: draw });
+ * loop.start();
+ */
+export class MultiplayerController {
+    #settings;
+    #now;
+    #peerSessions = new WeakSet();
+    #status = null;
+    #badge = null;
+    #badgeRoot = null;
+    #badgeSession = null;
+    #badgePhase = null;
+    #badgeAt = -Infinity;
+    #headroomAt = -Infinity;
+    #needAt = null;
+    #needEpoch = null;
+
+    constructor({
+        protocol,
+        tickRate,
+        profile = 'interpolated',
+        topology = 'star-command',
+        capacity,
+        lockstep = {},
+        inputLimits = {},
+        playout = {},
+        presentation = {},
+        diagnostics = {},
+        now = () => performance.now(),
+    } = {}) {
+        if (typeof protocol !== 'string' || protocol.trim() !== protocol || !protocol || typeof now !== 'function') {
+            throw new TypeError('A nonempty protocol and monotonic clock are required');
+        }
+        const TICK_MS = 1000 / integer(tickRate, 'tickRate', 1, 240);
+        if (profile !== 'interpolated' && profile !== 'discrete') {
+            throw new RangeError('Unknown multiplayer profile');
+        }
+        if (topology !== 'star-command' && topology !== 'peer-lockstep') {
+            throw new RangeError('Unknown multiplayer topology');
+        }
+        if (
+            (profile === 'discrete' &&
+                (Object.keys(presentation).length ||
+                    playout.maxSteps !== undefined ||
+                    playout.budgetMs !== undefined)) ||
+            (profile !== 'discrete' && (playout.reserveTicks !== undefined || playout.maxReserveTicks !== undefined)) ||
+            (topology === 'peer-lockstep' && (Object.keys(inputLimits).length || Object.keys(playout).length)) ||
+            (topology === 'star-command' && Object.keys(lockstep).length)
+        ) {
+            throw new RangeError('Options do not match the multiplayer topology or profile');
+        }
+        const MAX_BUFFERED = integer(inputLimits.maxBufferedTicks ?? 120, 'maxBufferedTicks', 1, 65536);
+        const MAX_STEPS = integer(playout.maxSteps ?? Math.min(4, MAX_BUFFERED), 'maxSteps', 1, MAX_BUFFERED);
+        const MAX_RESERVE = MAX_BUFFERED - 1;
+        const RESERVE = integer(playout.reserveTicks ?? Math.min(1, MAX_RESERVE), 'reserveTicks', 0, MAX_RESERVE);
+        const CAP = integer(
+            playout.maxReserveTicks ?? Math.max(RESERVE, Math.min(3, MAX_RESERVE)),
+            'maxReserveTicks',
+            RESERVE,
+            MAX_RESERVE,
+        );
+        const BASE = number(presentation.delayMs ?? TICK_MS, 'delayMs', TICK_MS / 16, TICK_MS * 16);
+        const UPPER = number(
+            presentation.adaptiveMaxDelayMs ?? Math.max(BASE, TICK_MS * 2.5),
+            'adaptiveMaxDelayMs',
+            BASE,
+            TICK_MS * 16,
+        );
+        const SAMPLE_MS = integer(diagnostics.sampleMs ?? 1000, 'sampleMs', 250, 60000);
+        const PROBE_MS = integer(diagnostics.probeMs ?? 5000, 'probeMs', 250, 60000);
+        const PEER = topology === 'peer-lockstep';
+        const BASE_INPUT_DELAY_MS = number(lockstep.baseInputDelayMs ?? 100, 'baseInputDelayMs', 0, 10000);
+        const MAX_INPUT_DELAY_MS = number(
+            lockstep.maxInputDelayMs ?? Math.max(300, BASE_INPUT_DELAY_MS),
+            'maxInputDelayMs',
+            BASE_INPUT_DELAY_MS,
+            10000,
+        );
+        const BASE_INPUT_TICKS = Math.ceil(BASE_INPUT_DELAY_MS / TICK_MS);
+        const MAX_INPUT_TICKS = Math.max(BASE_INPUT_TICKS, Math.floor(MAX_INPUT_DELAY_MS / TICK_MS));
+        this.#settings = Object.freeze({
+            protocol,
+            tickRate,
+            tickMs: TICK_MS,
+            profile,
+            topology,
+            capacity: integer(capacity ?? (PEER ? 2 : 8), 'capacity', PEER ? 2 : 1, PEER ? 2 : 256),
+            inputLimits: Object.freeze({
+                ...inputLimits,
+                maxBufferedTicks: MAX_BUFFERED,
+                inputDelayTicks: integer(inputLimits.inputDelayTicks ?? 0, 'inputDelayTicks', 0, MAX_BUFFERED - 1),
+            }),
+            playout: Object.freeze(
+                PEER
+                    ? { mode: 'lockstep' }
+                    : profile === 'interpolated'
+                      ? {
+                            mode: 'immediate',
+                            maxSteps: MAX_STEPS,
+                            budgetMs: number(playout.budgetMs ?? 8, 'budgetMs', 0, 1000),
+                        }
+                      : { mode: 'buffered', tickMs: TICK_MS, reserveTicks: RESERVE, maxReserveTicks: CAP },
+            ),
+            lockstep: PEER
+                ? Object.freeze({
+                      ...profiles.rts,
+                      mode: 'lockstep',
+                      rollbackWindowTicks: 0,
+                      tickRate,
+                      minInputDelayTicks: BASE_INPUT_TICKS,
+                      baseInputDelayTicks: BASE_INPUT_TICKS,
+                      maxInputDelayTicks: MAX_INPUT_TICKS,
+                      maxCatchupSteps: integer(lockstep.maxCatchupSteps ?? 3, 'maxCatchupSteps', 1, 32),
+                  })
+                : null,
+            peerLoop: PEER
+                ? Object.freeze({
+                      budgetMs: number(lockstep.frameBudgetMs ?? 12, 'frameBudgetMs', 0, 1000),
+                      maxBacklogTicks: Math.max(
+                          1,
+                          Math.ceil(number(lockstep.maxBacklogMs ?? 3000, 'maxBacklogMs', TICK_MS, 60000) / TICK_MS),
+                      ),
+                  })
+                : null,
+            presentation:
+                profile === 'interpolated'
+                    ? Object.freeze({ stepMs: TICK_MS, clock: 'bounded', delayMs: BASE, adaptiveMaxDelayMs: UPPER })
+                    : null,
+            diagnostics: Object.freeze({
+                sampleMs: SAMPLE_MS,
+                probeMs: PROBE_MS,
+                serverFreshMs: integer(
+                    diagnostics.serverFreshMs ?? Math.max(SAMPLE_MS, PROBE_MS + 1500),
+                    'serverFreshMs',
+                    SAMPLE_MS,
+                    120000,
+                ),
+                headroomRefreshMs: integer(diagnostics.headroomRefreshMs ?? 125, 'headroomRefreshMs', 16, 1000),
+            }),
+        });
+        this.#now = now;
+    }
+
+    get settings() {
+        return this.#settings;
+    }
+
+    createHost({ group, tick } = {}) {
+        this.#requireTopology('star-command');
+        return createRegionInputHost({ group, tick, options: this.#settings.inputLimits });
+    }
+
+    createReplica({ group, tick, step, admissions, allowPartialFirstBatch } = {}) {
+        this.#requireTopology('star-command');
+        const POLICY = this.#settings.playout;
+        const PLAYOUT = POLICY.mode === 'immediate' ? { mode: POLICY.mode, maxSteps: POLICY.maxSteps } : POLICY;
+        return createRegionInputReplica({
+            group,
+            tick,
+            step,
+            admissions,
+            allowPartialFirstBatch,
+            options: this.#settings.inputLimits,
+            playout: PLAYOUT,
+        });
+    }
+
+    #requireTopology(topology) {
+        if (this.#settings.topology !== topology) {
+            throw new Error(`Method requires topology: ${topology}`);
+        }
+    }
+
+    createPeerSession({ localPlayerId, sessionId, seed, inputSize, adapter, link, clock, onEvent } = {}) {
+        this.#requireTopology('peer-lockstep');
+        if (localPlayerId !== 'host' && localPlayerId !== 'guest') {
+            throw new RangeError('A two-peer lockstep player is host or guest');
+        }
+        const SESSION = createSession({
+            players: ['host', 'guest'],
+            localPlayerId,
+            authorityPlayerId: 'host',
+            sessionId,
+            simulationVersion: this.#settings.protocol,
+            seed,
+            inputSize,
+            adapter,
+            profile: this.#settings.lockstep,
+            clock: clock ?? this.#now,
+            onEvent,
+        });
+        if (link) {
+            try {
+                SESSION.attachTransport(localPlayerId === 'host' ? 'guest' : 'host', link);
+            } catch (error) {
+                SESSION.close();
+                throw error;
+            }
+        }
+        this.#peerSessions.add(SESSION);
+        return SESSION;
+    }
+
+    createPeerLoop({ session, beforeFrame, canAdvance, onAdvance, ...callbacks } = {}) {
+        this.#requireTopology('peer-lockstep');
+        if (!this.#peerSessions.has(session)) {
+            throw new Error('Peer loop requires a session from this controller');
+        }
+        const POLICY = this.#settings.peerLoop;
+        let frameStart = 0;
+        let advanced = false;
+        return createLoop({
+            ...callbacks,
+            session,
+            backlogPolicy: 'defer',
+            maxBacklogTicks: POLICY.maxBacklogTicks,
+            beforeFrame: (now) => {
+                frameStart = this.#now();
+                advanced = false;
+                beforeFrame?.(now);
+            },
+            canAdvance: () => (!advanced || this.#now() - frameStart < POLICY.budgetMs) && (canAdvance?.() ?? true),
+            onAdvance: (result, submission, tickTimeMs) => {
+                advanced ||= result.status === 'advanced';
+                onAdvance?.(result, submission, tickTimeMs);
+            },
+        });
+    }
+
+    createPresentation() {
+        return this.#settings.presentation ? new PresentationRuntime(this.#settings.presentation) : null;
+    }
+
+    connectionPhase(connection, hidden = false) {
+        if (hidden || connection?.returning || connection?.transitioning || connection?.recovering) {
+            return 'syncing';
+        }
+        return connection?.connected ? 'playing' : 'connecting';
+    }
+
+    capturePresentation(view, packet, now, connection, { hidden = false } = {}) {
+        const RECEIVED = connection?.lastTickReceivedAt;
+        view.capture(
+            packet,
+            now,
+            this.connectionPhase(connection, hidden) === 'playing' &&
+                connection.confirmedBacklog === 0 &&
+                Number.isFinite(RECEIVED)
+                ? RECEIVED
+                : null,
+        );
+    }
+
+    readPresentation(view, now, connection, { hidden = false } = {}) {
+        return view.frame(now, {
+            waitingForTick:
+                this.connectionPhase(connection, hidden) === 'playing' ? connection.confirmedBacklog === 0 : undefined,
+        });
+    }
+
+    /**
+     * Interpolated games can supply an adapter which advances exactly one confirmed tick
+     * (including their own transition hooks). Discrete games use the replica's buffered clock.
+     * The first tick is allowed even if it could be expensive; a started tick is never preempted.
+     */
+    advanceFrame({ now, replica, readyTicks, advance, onApplied, hidden = false, recovering = false } = {}) {
+        this.#requireTopology('star-command');
+        if (hidden) {
+            return 0;
+        }
+        const PLAYOUT = this.#settings.playout;
+        if (PLAYOUT.mode === 'buffered') {
+            const COUNT = replica.advanceFrame(now);
+            if (COUNT) {
+                onApplied?.(now);
+            }
+            return COUNT;
+        }
+        const READY = readyTicks ?? (replica ? replica.sealedThrough - replica.tick : 0);
+        const LIMIT = recovering ? PLAYOUT.maxSteps : Math.min(PLAYOUT.maxSteps, Math.max(0, READY));
+        if (!LIMIT) {
+            return 0;
+        }
+        let count = 0;
+        const START = this.#now();
+        while (count < LIMIT && (count === 0 || this.#now() - START < PLAYOUT.budgetMs)) {
+            if (!(advance ? advance() : replica.advance(replica.sealedThrough, 1))) {
+                break;
+            }
+            count++;
+            onApplied?.(now);
+        }
+        return count;
+    }
+
+    mountBadge(root, options) {
+        this.#badge?.dispose();
+        this.#badgeRoot = root;
+        this.#badge = mountMultiplayerStatusBadge(root, options);
+        this.#status = new MultiplayerStatus({
+            tickMs: this.#settings.tickMs,
+            sampleMs: this.#settings.diagnostics.sampleMs,
+            serverFreshMs: this.#settings.diagnostics.serverFreshMs,
+        });
+        this.#badgeSession = null;
+        this.resetDiagnostics();
+    }
+
+    resetDiagnostics() {
+        this.#status?.reset();
+        this.#badgePhase = null;
+        this.#badgeAt = this.#headroomAt = -Infinity;
+        this.#needAt = this.#needEpoch = null;
+        this.#badge?.updateHeadroom(null);
+    }
+
+    updateBadge({ now, connection, visible, hidden = false, locale, metrics } = {}) {
+        if (!this.#badge) {
+            return;
+        }
+        this.#badgeRoot.hidden = !visible;
+        if (!visible) {
+            if (this.#badgeSession) {
+                this.#badgeSession = null;
+                this.resetDiagnostics();
+                this.#badge.close();
+            }
+            return;
+        }
+        if (this.#badgeSession !== connection) {
+            this.#badgeSession = connection;
+            this.resetDiagnostics();
+        }
+        const PHASE = this.connectionPhase(connection, hidden);
+        if (PHASE !== 'playing') {
+            this.#needAt = this.#needEpoch = null;
+        }
+        if (this.#badgePhase === PHASE && now - this.#badgeAt < this.#status.sampleMs) {
+            return;
+        }
+        this.#badgePhase = PHASE;
+        this.#badgeAt = now;
+        const DATA = metrics?.() ?? connection?.badgeMetrics?.();
+        this.#badge.update(
+            this.#status.sample(now, {
+                ...DATA,
+                phase: PHASE,
+                interpolated: this.#settings.profile === 'interpolated',
+                needsTickAtMs: this.#needEpoch === DATA?.epoch ? this.#needAt : null,
+            }),
+            locale,
+        );
+    }
+
+    noteRendered({ now, frame, replica, appliedTick, elapsedMs, connection, hidden = false } = {}) {
+        if (!this.#status || hidden || !Number.isSafeInteger(appliedTick)) {
+            return;
+        }
+        const INTERPOLATED = this.#settings.profile === 'interpolated';
+        if (INTERPOLATED && (!frame || !Number.isFinite(frame.timeMs) || !Number.isFinite(elapsedMs))) {
+            return;
+        }
+        const DISPLAYED = INTERPOLATED ? appliedTick - (elapsedMs - frame.timeMs) / this.#settings.tickMs : appliedTick;
+        this.#status.frame(now, DISPLAYED, appliedTick, INTERPOLATED);
+        const DEADLINE = INTERPOLATED ? frame.nextTickNeededAtMs : replica?.playoutStatus?.needsTickAtMs;
+        this.#needAt = this.#badgePhase === 'playing' ? (DEADLINE ?? null) : null;
+        this.#needEpoch = this.#needAt === null ? null : (connection?.epoch ?? replica?.group?.epoch);
+        if (now - this.#headroomAt >= this.#settings.diagnostics.headroomRefreshMs) {
+            this.#headroomAt = now;
+            const PENDING = connection?.confirmedBacklog ?? (replica ? replica.sealedThrough - replica.tick : 0);
+            this.#badge.updateHeadroom(measureTickHeadroom(now, this.#needAt, PENDING));
+        }
+    }
+
+    disposeBadge() {
+        this.#badge?.dispose();
+        this.#badge = this.#badgeRoot = this.#status = this.#badgeSession = null;
+        this.resetDiagnostics();
+    }
+}

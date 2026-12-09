@@ -25,6 +25,16 @@ const SDK_DEPENDENCIES = {
     replay: ['_rollback-shared', 'deterministic'],
     rollback: ['_rollback-shared', 'deterministic'],
     'region-sync': ['deterministic', '_playout'],
+    multiplayer: [
+        'region-sync',
+        'deterministic',
+        '_playout',
+        'interpolation',
+        'hud',
+        'rollback',
+        '_rollback-shared',
+        'simloop',
+    ],
     'game-server-cloudflare': ['game-server'],
     // RenderStats는 debug-tools FrameMetrics를 소스로 포함합니다. three.js는 게임이 인자로 넘기며 번들에 넣지 않습니다.
     'three-kit': ['debug-tools'],
