@@ -47,7 +47,7 @@ const rally = new MultiplayerController({
     protocol: 'rally-pvp-v1',
     tickRate: 20,
     topology: 'peer-lockstep',
-    lockstep: { baseInputDelayMs: 100, maxInputDelayMs: 300 },
+    lockstep: { maxCommandBytes: 12 * 1024, maxSnapshotBytes: gameCodec.maxBytes },
 });
 const peer = rally.createPeerSession({ localPlayerId: role, sessionId: roomCode, seed, inputSize: 1, adapter, link });
 const loop = rally.createPeerLoop({ session: peer, getInput: readInput, render: draw });

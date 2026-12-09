@@ -50,7 +50,7 @@ function integer(value, label, min, max) {
  * @example Rally Frontier style: 20 TPS, two peers, strict command lockstep.
  * const online = new MultiplayerController({
  *     protocol: 'my-pvp-game-1', tickRate: 20, topology: 'peer-lockstep',
- *     lockstep: { baseInputDelayMs: 100, maxInputDelayMs: 300 },
+ *     lockstep: { maxCommandBytes: 12 * 1024, maxSnapshotBytes: gameCodec.maxBytes },
  * });
  * // link is the existing ordered P2P transport, not an authoritative relay.
  * const session = online.createPeerSession({ localPlayerId: role, sessionId: roomCode, seed, inputSize: 1, adapter, link });
@@ -132,8 +132,8 @@ export class MultiplayerController {
             BASE_INPUT_DELAY_MS,
             10000,
         );
-        const BASE_INPUT_TICKS = Math.ceil(BASE_INPUT_DELAY_MS / TICK_MS);
-        const MAX_INPUT_TICKS = Math.max(BASE_INPUT_TICKS, Math.floor(MAX_INPUT_DELAY_MS / TICK_MS));
+        const BASE_INPUT_TICKS = Math.ceil((BASE_INPUT_DELAY_MS * tickRate) / 1000);
+        const MAX_INPUT_TICKS = Math.max(BASE_INPUT_TICKS, Math.floor((MAX_INPUT_DELAY_MS * tickRate) / 1000));
         this.#settings = Object.freeze({
             protocol,
             tickRate,
@@ -167,6 +167,18 @@ export class MultiplayerController {
                       baseInputDelayTicks: BASE_INPUT_TICKS,
                       maxInputDelayTicks: MAX_INPUT_TICKS,
                       maxCatchupSteps: integer(lockstep.maxCatchupSteps ?? 3, 'maxCatchupSteps', 1, 32),
+                      maxCommandBytes: integer(
+                          lockstep.maxCommandBytes ?? profiles.rts.maxCommandBytes,
+                          'maxCommandBytes',
+                          1,
+                          15360,
+                      ),
+                      maxSnapshotBytes: integer(
+                          lockstep.maxSnapshotBytes ?? profiles.rts.maxSnapshotBytes,
+                          'maxSnapshotBytes',
+                          1,
+                          64 * 1024 * 1024,
+                      ),
                   })
                 : null,
             peerLoop: PEER
