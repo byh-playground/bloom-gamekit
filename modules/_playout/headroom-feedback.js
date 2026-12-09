@@ -5,12 +5,18 @@ const STABLE_MS = 12000;
 const REFILL_GRACE_MS = 1200;
 
 export class HeadroomFeedback {
-    constructor(stepMs, baseMs, maxMs, incrementMs = stepMs, maxIncreaseMs = incrementMs) {
+    constructor(
+        stepMs,
+        baseMs,
+        maxMs,
+        { incrementMs = stepMs, maxIncreaseMs = incrementMs, maxAdjustableWaitMs = Infinity } = {},
+    ) {
         this.stepMs = stepMs;
         this.baseMs = baseMs;
         this.maxMs = maxMs;
         this.incrementMs = incrementMs;
         this.maxIncreaseMs = maxIncreaseMs;
+        this.maxAdjustableWaitMs = maxAdjustableWaitMs;
         this.reset();
     }
 
@@ -21,6 +27,7 @@ export class HeadroomFeedback {
         this.previousEnd = null;
         this.lastEnd = null;
         this.lastRaisedAt = null;
+        this.lastRepeatAt = null;
         this.nextDecayAt = Infinity;
         this.episodes = 0;
     }
@@ -49,7 +56,11 @@ export class HeadroomFeedback {
                 this.episodes++;
                 const REPEATED = this.previousEnd !== null && now - this.previousEnd <= REPEAT_MS;
                 const CAN_RAISE = this.lastRaisedAt === null || now - this.lastRaisedAt >= this.stepMs * 10;
-                if (REPEATED && CAN_RAISE) {
+                if (REPEATED) {
+                    this.lastRepeatAt = now;
+                }
+                // An outage larger than the playable reserve is not a useful target.
+                if (REPEATED && CAN_RAISE && DURATION <= this.maxAdjustableWaitMs) {
                     this.floorMs = Math.min(
                         this.maxMs,
                         this.floorMs + Math.min(this.maxIncreaseMs, Math.max(this.incrementMs, DURATION / 2)),
@@ -70,6 +81,7 @@ export class HeadroomFeedback {
     canDrainBurst(now) {
         return (
             this.floorMs === this.baseMs &&
+            (this.lastRepeatAt === null || now - this.lastRepeatAt > REPEAT_MS) &&
             this.startedAt === null &&
             this.lastEnd !== null &&
             now - this.lastEnd >= REFILL_GRACE_MS &&

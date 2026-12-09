@@ -17,7 +17,11 @@ export class AdaptivePacing {
         this.observed = new Float64Array(SAMPLE_COUNT);
         this.offsets = new Float64Array(SAMPLE_COUNT);
         this.scratch = new Float64Array(SAMPLE_COUNT);
-        this.feedback = new HeadroomFeedback(stepMs, baseMs, maxMs, stepMs / 2, stepMs * 1.5);
+        this.feedback = new HeadroomFeedback(stepMs, baseMs, maxMs, {
+            incrementMs: stepMs / 2,
+            maxIncreaseMs: stepMs * 1.5,
+            maxAdjustableWaitMs: maxMs,
+        });
         this.reset();
     }
 
