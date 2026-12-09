@@ -6,12 +6,12 @@ export const MULTIPLAYER_STATUS_CSS = `
 }
 :where(.gk-multiplayer-status) > :where(summary) {
     display: flex; align-items: center; width: fit-content; max-width: 100%;
-    min-height: 44px; padding: 0; cursor: pointer; list-style: none; pointer-events: auto;
+    min-height: 30px; padding: 0; cursor: pointer; list-style: none; pointer-events: auto;
 }
 :where(.gk-multiplayer-status) > :where(summary)::-webkit-details-marker { display: none; }
 :where(.gk-status-line) {
-    display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px;
-    border-radius: 5px; background: var(--gk-status-bg, #181a20e8);
+    display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px;
+    border-radius: 4px; background: var(--gk-status-bg, #181a20dc);
     font-size: var(--gk-status-font-size, 10px); line-height: 1.4;
     overflow-wrap: anywhere;
 }
