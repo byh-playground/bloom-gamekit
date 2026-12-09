@@ -143,13 +143,18 @@ function createOneToOneMatchmaker({
     clearTimeout(client.timer);
     client.timer = setTimeout(() => end(client, reason), ms);
   }
+  function queueKey({ gameCode, version, mode = "default" }) {
+    if (!ALLOWED.has(gameCode) || typeof version !== "string" || !version.trim() || version.length > 64 || typeof mode !== "string" || !KEY_PATTERN.test(mode)) {
+      return null;
+    }
+    return JSON.stringify([gameCode, version, mode]);
+  }
   function queue(client, frame) {
-    const { gameCode: CODE, version: VERSION, mode: MODE = "default" } = frame;
-    if (!ALLOWED.has(CODE) || typeof VERSION !== "string" || !VERSION.trim() || VERSION.length > 64 || typeof MODE !== "string" || !KEY_PATTERN.test(MODE)) {
+    const KEY = queueKey(frame);
+    if (!KEY) {
       end(client, "invalid-queue");
       return;
     }
-    const KEY = JSON.stringify([CODE, VERSION, MODE]);
     client.key = KEY;
     let waiting = QUEUES.get(KEY);
     if (!waiting) {
@@ -171,7 +176,7 @@ function createOneToOneMatchmaker({
       }
       const MATCH_ID = crypto.randomUUID();
       const ROOM_CODE = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e4).padStart(4, "0");
-      const INVITE = { matchId: MATCH_ID, roomCode: ROOM_CODE, namespace: `${CODE}:match:${MATCH_ID}` };
+      const INVITE = { matchId: MATCH_ID, roomCode: ROOM_CODE, namespace: `${frame.gameCode}:match:${MATCH_ID}` };
       CANDIDATE.peer = { other: client, role: "host", invite: INVITE };
       client.peer = { other: CANDIDATE, role: "join", invite: INVITE };
       for (const MEMBER of [CANDIDATE, client]) {
@@ -237,6 +242,18 @@ function createOneToOneMatchmaker({
     get size() {
       return CLIENTS.size;
     },
+    hasWaiting(queue2) {
+      const KEY = queueKey(queue2);
+      if (!KEY) {
+        return null;
+      }
+      for (const CLIENT of QUEUES.get(KEY) ?? []) {
+        if (CLIENT.socket.readyState === 1) {
+          return true;
+        }
+      }
+      return false;
+    },
     connect(socket, { playerId } = {}) {
       if (closed || CLIENTS.size >= maxConnections) {
         send({ socket }, { type: "ended", reason: "busy" });
@@ -275,11 +292,15 @@ function createCloudflareMatchmakingAdapter({
     throw new TypeError("Invalid matchmaking adapter options");
   }
   const ALLOWED = new Set(origins);
-  function rejection(request) {
-    if (new URL(request.url).pathname !== path) {
+  const STATUS_PATH = `${path}/status`;
+  function rejection(request, pathname) {
+    if (pathname !== path && pathname !== STATUS_PATH) {
       return new Response("Not found", { status: 404 });
     }
-    if (request.method !== "GET" || request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+    if (pathname === STATUS_PATH && request.method !== "GET") {
+      return new Response("GET required", { status: 405, headers: { Allow: "GET" } });
+    }
+    if (pathname === path && (request.method !== "GET" || request.headers.get("upgrade")?.toLowerCase() !== "websocket")) {
       return new Response("WebSocket required", { status: 426 });
     }
     if (!ALLOWED.has(request.headers.get("origin"))) {
@@ -293,9 +314,23 @@ function createCloudflareMatchmakingAdapter({
       this.matchmaker = createOneToOneMatchmaker(options);
     }
     fetch(request) {
-      const REJECTION = rejection(request);
+      const REQUEST_URL = new URL(request.url);
+      const REJECTION = rejection(request, REQUEST_URL.pathname);
       if (REJECTION) {
         return REJECTION;
+      }
+      if (REQUEST_URL.pathname === STATUS_PATH) {
+        const WAITING = this.matchmaker.hasWaiting({
+          gameCode: REQUEST_URL.searchParams.get("gameCode"),
+          version: REQUEST_URL.searchParams.get("version"),
+          mode: REQUEST_URL.searchParams.get("mode") ?? void 0
+        });
+        const HEADERS = {
+          "Access-Control-Allow-Origin": request.headers.get("origin"),
+          "Cache-Control": "no-store",
+          Vary: "Origin"
+        };
+        return WAITING === null ? new Response("Invalid queue", { status: 400, headers: HEADERS }) : Response.json({ waiting: WAITING }, { headers: HEADERS });
       }
       const [CLIENT, SERVER] = Object.values(new globalThis.WebSocketPair());
       SERVER.accept();
@@ -305,7 +340,7 @@ function createCloudflareMatchmakingAdapter({
   }
   const WORKER = {
     fetch(request, env) {
-      const REJECTION = rejection(request);
+      const REJECTION = rejection(request, new URL(request.url).pathname);
       if (REJECTION) {
         return REJECTION;
       }
