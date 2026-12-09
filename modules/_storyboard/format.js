@@ -1,5 +1,5 @@
-export const WIDTH = 960;
-export const HEIGHT = 540;
+import { WIDTH, HEIGHT, parseComposition, escapeHtml, compositionSvg, compositionCopy } from './composition.js';
+export { WIDTH, HEIGHT };
 export const COLORS = ['#23392e', '#c34829', '#235ba0'];
 export const MAX_FILE = 12 * 1024 * 1024;
 export const MAX_SHOTS = 48;
@@ -48,6 +48,7 @@ export function parseBoard(raw) {
                 camera: readText(shot.camera, 200),
                 beat: readText(shot.beat, 2000),
                 dialogue: readText(shot.dialogue, 2000),
+                composition: parseComposition(shot.composition),
                 strokes: shot.strokes.map((stroke) => {
                     if (
                         !['pen', 'arrow'].includes(stroke?.tool) ||
@@ -82,14 +83,8 @@ export function trace(stroke) {
         [HEAD(-0.55), LAST, HEAD(0.55)],
     ];
 }
-function escapeHtml(value) {
-    return value.replace(
-        /[&<>"']/gu,
-        (token) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[token],
-    );
-}
-export function sketchSvg(strokes) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="컷 구도 스케치"><rect width="${WIDTH}" height="${HEIGHT}" fill="#fffef7"/>${strokes
+export function sketchSvg(strokes, composition) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="컷 구도 스케치">${compositionSvg(composition)}${strokes
         .map((stroke) =>
             trace(stroke)
                 .map(
@@ -107,7 +102,7 @@ export function handoffHtml(board) {
     const SHOTS = CLEAN.shots
         .map(
             (shot, ix) =>
-                `<section><h2>컷 ${String(ix + 1).padStart(2, '0')} · ${escapeHtml(shot.title || '이름 없음')}</h2>${sketchSvg(shot.strokes)}<dl><dt>시점 · 카메라</dt><dd>${escapeHtml(shot.camera || '미지정')}</dd><dt>장면 설명</dt><dd>${escapeHtml(shot.beat || '미지정')}</dd><dt>대사</dt><dd>${escapeHtml(shot.dialogue || '없음')}</dd></dl></section>`,
+                `<section><h2>컷 ${String(ix + 1).padStart(2, '0')} · ${escapeHtml(shot.title || '이름 없음')}</h2>${sketchSvg(shot.strokes, shot.composition)}<dl>${compositionCopy(shot.composition)}<dt>시점 · 카메라</dt><dd>${escapeHtml(shot.camera || '미지정')}</dd><dt>장면 설명</dt><dd>${escapeHtml(shot.beat || '미지정')}</dd><dt>대사</dt><dd>${escapeHtml(shot.dialogue || '없음')}</dd></dl></section>`,
         )
         .join('');
     return `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${TITLE}</title><style>body{font:16px/1.55 system-ui,sans-serif;background:#f3f2e9;color:#20342b;margin:0}main{max-width:850px;margin:auto;padding:18px}section{background:#fffdf5;border:1px solid #b8c1b1;border-radius:10px;margin:16px 0;padding:12px;break-inside:avoid}svg{display:block;width:100%;height:auto;border:1px solid #c6ccbd}dt{font-weight:800}dd{margin:3px 0 9px;white-space:pre-wrap;overflow-wrap:anywhere}@media print{body{background:white}}</style><main><h1>${TITLE}</h1><p>컷노트 · 컷 순서대로 스케치와 설명을 함께 보세요. 이 파일을 컷노트에서 다시 열면 편집할 수 있습니다.</p>${SHOTS}</main><script type="application/json" id="bloom-storyboard">${DATA}</script></html>`;
