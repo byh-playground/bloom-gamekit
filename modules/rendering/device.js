@@ -604,7 +604,10 @@ export class WebGLDevice {
         if (format !== 'rgba' && format !== 'luminance') {
             throw new TypeError('texture format must be rgba or luminance');
         }
-        if (raw && (premultiplied || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray))) {
+        if (
+            raw &&
+            (premultiplied || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray))
+        ) {
             throw new TypeError('Data and sRGB arrays require raw RGBA byte planes without alpha premultiplication');
         }
         let retained = source;
