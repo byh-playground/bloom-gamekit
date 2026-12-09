@@ -74,4 +74,4 @@ badge.update(status.sample(now, { epoch, receivedTick, appliedTick, server, rttM
 - 보간: `PresentationRuntime.frame(rafMs).nextTickNeededAtMs`를 그대로 사용합니다. 화면이 최신 확정 상태에 닿을 실제 시각이며 적응형 표시 속도를 반영합니다. 같은 적용 틱 번호여도 남은 표시 구간이 있으면 양수입니다.
 - 무보간: 실제 다음 시뮬레이션 실행 예정 시각과 연속해 이미 받은 틱 수를 `fixedTickNeedAt(nextTickAtMs, readyTicks, tickMs)`에 넣습니다. 설정된 주기나 서버 번호만으로 마감을 추정하지 않습니다.
 - 동일 epoch의 값만 비교합니다. 일시정지나 동기화 동안은 `null`을 전달합니다. `sample(now, { needsTickAtMs, ... })`와 별개로 `badge.updateHeadroom(value)`를 사용하면 TPS/FPS 재집계 없이 더 자주 숫자만 갱신할 수 있습니다.
-- 배지의 기본 스타일은 작고 중립적입니다. 접힌 줄은 `19ms · 10T/56F · 틱 여유 +80ms`처럼 짧게 표시하며 T/F는 적용 TPS/그리기 FPS입니다. 자세한 이름과 값은 펼침 패널에서 표시합니다. 호스트의 위치는 게임이 정합니다. CSS 변수 `--gk-status-font-size`, `--gk-status-bg`, `--gk-status-panel`, `--gk-status-text`, `--gk-status-wait`로 맞추거나 `styles: false`로 기본 스타일을 끌 수 있습니다.
+- 배지의 기본 스타일은 작고 중립적입니다. 접힌 줄은 `19ms · 10T/56F · TH +80ms`처럼 짧게 표시하며 T/F는 적용 TPS/그리기 FPS이며 TH는 틱 여유(Tick Headroom)입니다. 자세한 이름과 값은 펼침 패널에서 표시합니다. 호스트의 위치는 게임이 정합니다. CSS 변수 `--gk-status-font-size`, `--gk-status-bg`, `--gk-status-panel`, `--gk-status-text`, `--gk-status-wait`로 맞추거나 `styles: false`로 기본 스타일을 끌 수 있습니다.

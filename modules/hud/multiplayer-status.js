@@ -253,6 +253,7 @@ const KO = {
         '서버 정보 나이',
         '서버 확정과 적용 차이',
         '핑 / 적용 TPS / 그리기 FPS',
+        '틱 여유',
     ],
 };
 const EN = {
@@ -289,6 +290,7 @@ const EN = {
         'Server sample age',
         'Server confirmed vs applied',
         'Ping / applied TPS / submitted FPS',
+        'Tick headroom',
     ],
 };
 const MS = (value) => (value === null ? '—' : `${ROUND(value)} ms`);
@@ -315,11 +317,14 @@ export function mountMultiplayerStatusBadge(root, { locale = 'ko', styles = true
         STYLE.textContent = MULTIPLAYER_STATUS_CSS;
         root.append(STYLE);
     }
+    let headroomText = '—';
     let dict = locale === 'ko' ? KO : EN;
     function updateHeadroom(value) {
         const AMOUNT = Number.isFinite(value) ? Math.round(value) : null;
         const LABEL = AMOUNT === null ? '—' : `${AMOUNT > 0 ? '+' : AMOUNT < 0 ? '−' : ''}${Math.abs(AMOUNT)}ms`;
-        REPLACE(HEADROOM_TEXT, `${dict.headroom} ${LABEL}`);
+        headroomText = LABEL;
+        REPLACE(HEADROOM_TEXT, `TH ${LABEL}`);
+        REPLACE(PAIRS.at(-1)[1], LABEL);
         const WAITING = AMOUNT !== null && AMOUNT < 0;
         if (DETAILS.hasAttribute('data-waiting') !== WAITING) {
             DETAILS.toggleAttribute('data-waiting', WAITING);
@@ -378,6 +383,7 @@ export function mountMultiplayerStatusBadge(root, { locale = 'ko', styles = true
                 MS(s.serverAgeMs),
                 GAP,
                 `${MS(s.rttMs)} / ${ROUND(s.tps)} / ${ROUND(s.fps)}`,
+                headroomText,
             ];
             PAIRS.forEach(([label, value], i) => {
                 REPLACE(label, dict.rows[i]);
