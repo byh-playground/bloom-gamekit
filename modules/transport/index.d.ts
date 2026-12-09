@@ -458,6 +458,7 @@ export function connectOneToOneMatch(
 ): Promise<{ matchId: string; room: Room }>;
 
 /** Per-game display only, not an account, peer key, or globally unique identity. */
+/** displayId is a non-unique four-character display value, not an identity. */
 export type GuestProfile = Readonly<{ displayId: string; nickname: string }>;
 /** Four-character guest tag with a leading #; null for an invalid profile displayId. */
 export function formatGuestDisplayTag(displayId: unknown): string | null;
@@ -481,7 +482,7 @@ export function createGuestProfile(
 };
 export function exchangeGuestProfiles(options: {
     profile: GuestProfile;
-    send(packet: { scope: 'bloom-guest-profile/1'; kind: 'hello' | 'reply'; profile: GuestProfile }): boolean;
+    send(packet: { scope: 'bloom-guest-profile/2'; kind: 'hello' | 'reply'; profile: GuestProfile }): boolean;
     subscribe(listener: (packet: unknown) => void): () => void;
     signal?: AbortSignal;
     timeoutMs?: number;
