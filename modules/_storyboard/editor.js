@@ -31,17 +31,14 @@ function byId(id) {
 const CANVAS = byId('sketch');
 const CTX = CANVAS.getContext('2d');
 const LIST = byId('shots');
-const FORM = { title: byId('scene'), camera: byId('camera'), beat: byId('beat'), dialogue: byId('dialogue') };
+const MEMO = byId('beat');
 const SAMPLE = {
     ...blankBoard(),
     title: '넘모리 · 다리를 지키는 둘',
     shots: [
         {
-            title: '방패 너머',
             composition: makeComposition('ots'),
-            camera: '눈높이 · 방패병 어깨 너머, 다리 끝의 적',
-            beat: '방패병이 마을 쪽 퇴로를 등지고 다리를 막는다.',
-            dialogue: '방패병: 마을 사람들은 먼저 보내. 다리는 내가 막을게.',
+            beat: '방패 너머\n눈높이에서 방패병 어깨 너머로 다리 끝의 적을 본다. 방패병이 마을 쪽 퇴로를 등지고 다리를 막는다.\n방패병: 마을 사람들은 먼저 보내. 다리는 내가 막을게.',
             strokes: [
                 {
                     tool: 'pen',
@@ -86,11 +83,8 @@ const SAMPLE = {
             ],
         },
         {
-            title: '돌아온 궁병',
             composition: makeComposition('two'),
-            camera: '역방향 클로즈업 · 전경 방패병 / 뒤쪽 궁병',
-            beat: '카메라가 반대편으로 컷. 마을을 떠난 줄 알았던 궁병이 뒤에서 부른다.',
-            dialogue: '궁병: 먼저 가랬지, 혼자 싸우라곤 안 했어.',
+            beat: '돌아온 궁병\n카메라가 반대편으로 컷. 전경 방패병 뒤에서 마을을 떠난 줄 알았던 궁병이 부른다.\n궁병: 먼저 가랬지, 혼자 싸우라곤 안 했어.',
             strokes: [
                 {
                     tool: 'pen',
@@ -199,7 +193,7 @@ function thumbs() {
             IMAGE.setAttribute('aria-hidden', 'true');
             IMAGE.innerHTML = sketchSvg(shot.strokes, shot.composition);
             LABEL.className = 'shot-label';
-            LABEL.textContent = `${String(i + 1).padStart(2, '0')} · ${shot.title || '이름 없는 컷'}`;
+            LABEL.textContent = `${String(i + 1).padStart(2, '0')} · ${memoLabel(shot)}`;
             BUTTON.type = 'button';
             BUTTON.setAttribute('aria-pressed', String(i === selected));
             BUTTON.append(IMAGE, LABEL);
@@ -334,6 +328,9 @@ byId('remove-proxy').onclick = () => {
     activeProxy = -1;
     layoutEdited();
 };
+function memoLabel(shot) {
+    return shot.beat.trim().split(/\r?\n/u, 1)[0].slice(0, 40) || '메모 없는 컷';
+}
 function render() {
     const AT_FIRST = selected === 0;
     const AT_LAST = selected === board.shots.length - 1;
@@ -343,9 +340,7 @@ function render() {
     byId('right').disabled = byId('next').disabled = AT_LAST;
     byId('add').disabled = board.shots.length >= MAX_SHOTS;
     byId('undo').disabled = byId('clear').disabled = !current().strokes.length;
-    for (const [KEY, INPUT] of Object.entries(FORM)) {
-        INPUT.value = current()[KEY];
-    }
+    MEMO.value = current().beat;
     syncComposition();
     thumbs();
     schedulePaint();
@@ -484,16 +479,12 @@ byId('story').oninput = (event) => {
     board.title = event.target.value;
     save();
 };
-for (const [KEY, INPUT] of Object.entries(FORM)) {
-    INPUT.oninput = () => {
-        current()[KEY] = INPUT.value;
-        if (KEY === 'title') {
-            LIST.children[selected].querySelector('.shot-label').textContent =
-                `${String(selected + 1).padStart(2, '0')} · ${INPUT.value || '이름 없는 컷'}`;
-        }
-        save();
-    };
-}
+MEMO.oninput = () => {
+    current().beat = MEMO.value;
+    LIST.children[selected].querySelector('.shot-label').textContent =
+        `${String(selected + 1).padStart(2, '0')} · ${memoLabel(current())}`;
+    save();
+};
 byId('prev').onclick = () => select(selected - 1);
 byId('next').onclick = () => select(selected + 1);
 byId('left').onclick = () => move(-1);

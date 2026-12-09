@@ -290,6 +290,17 @@
                 font-size: 12px;
                 font-weight: 500;
             }
+            .sr-only {
+                position: absolute;
+                width: 1px;
+                height: 1px;
+                overflow: hidden;
+                clip-path: inset(50%);
+                white-space: nowrap;
+            }
+            #beat {
+                margin-top: 7px;
+            }
             .filmstrip {
                 margin-top: 16px;
             }
@@ -497,23 +508,12 @@
                 </section>
                 <section class="details" aria-labelledby="detail-title">
                     <h2 id="detail-title">장면 메모</h2>
-                    <label for="scene">컷 이름</label
-                    ><input id="scene" maxlength="100" placeholder="다리 위의 방패병" />
-                    <label for="camera">시점 · 카메라 <small>선택</small></label
-                    ><input id="camera" maxlength="200" placeholder="눈높이, 방패 너머 적을 본다" />
-                    <label for="beat">무슨 일이 일어나나요?</label
-                    ><textarea
+                    <label for="beat" class="sr-only">통합 메모</label>
+                    <textarea
                         id="beat"
-                        rows="3"
-                        maxlength="2000"
-                        placeholder="방패병이 마을 사람들을 먼저 보내고 혼자 남는다."
-                    ></textarea>
-                    <label for="dialogue">대사 <small>선택</small></label
-                    ><textarea
-                        id="dialogue"
-                        rows="3"
-                        maxlength="2000"
-                        placeholder="방패병: 다리는 내가 막을게."
+                        rows="4"
+                        maxlength="6000"
+                        placeholder="컷 이름, 장면, 구도, 대사를 한 칸에 적어요.&#10;예: 방패병이 어깨 너머로 적을 본다. “다리는 내가 막을게.”"
                     ></textarea>
                 </section>
             </div>
