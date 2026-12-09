@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="ko">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="color-scheme" content="light" />
+        <title>컷노트 · BLOOM GameKit</title>
+        <style>
+            :root {
+                font:
+                    16px/1.5 system-ui,
+                    'Malgun Gothic',
+                    sans-serif;
+                color: #272827;
+                background: #f4f2e9;
+                --ink: #252a25;
+                --muted: #595e52;
+                --line: #c8c9bc;
+                --dark: #25443a;
+                --paper: #fffdf5;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+            }
+            [hidden] {
+                display: none !important;
+            }
+            header {
+                border-bottom: 1px solid var(--line);
+                background: var(--paper);
+            }
+            .top,
+            main {
+                max-width: 1240px;
+                margin: auto;
+                padding: 12px clamp(12px, 3vw, 40px);
+            }
+            .top {
+                display: flex;
+                gap: 12px;
+                align-items: center;
+                justify-content: space-between;
+                flex-wrap: wrap;
+            }
+            .brand {
+                color: var(--dark);
+                font-weight: 900;
+                font-size: 22px;
+                letter-spacing: -0.06em;
+            }
+            .brand small {
+                display: block;
+                font-size: 9px;
+                letter-spacing: 0.12em;
+            }
+            main {
+                padding-top: 22px;
+                padding-bottom: 30px;
+            }
+            h1 {
+                margin: 0;
+                font-size: clamp(32px, 5vw, 52px);
+                line-height: 1.08;
+                letter-spacing: -0.08em;
+            }
+            h2 {
+                font-size: 19px;
+                letter-spacing: -0.05em;
+                margin: 0;
+            }
+            p {
+                margin: 5px 0;
+            }
+            .intro {
+                color: var(--muted);
+                margin-bottom: 18px;
+                font-size: 14px;
+            }
+            button,
+            input,
+            textarea,
+            select {
+                font: inherit;
+                color: inherit;
+            }
+            button {
+                min-height: 56px;
+                border: 1px solid var(--line);
+                border-radius: 8px;
+                background: var(--paper);
+                font-weight: 750;
+                cursor: pointer;
+                padding: 5px 11px;
+                font-size: 14px;
+            }
+            button:disabled {
+                opacity: 0.45;
+                cursor: default;
+            }
+            button:not(:disabled):hover {
+                background: #e8ede0;
+            }
+            button:focus-visible,
+            input:focus-visible,
+            textarea:focus-visible,
+            select:focus-visible,
+            canvas:focus-visible {
+                outline: 3px solid #36775c;
+                outline-offset: 2px;
+            }
+            .primary {
+                background: var(--dark);
+                color: #fffdf2;
+                border-color: var(--dark);
+            }
+            .primary:not(:disabled):hover {
+                background: #356453;
+            }
+            .row {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+                flex-wrap: wrap;
+            }
+            .status {
+                font-size: 13px;
+                color: var(--muted);
+                min-height: 20px;
+            }
+            .layout {
+                display: grid;
+                gap: 16px;
+                grid-template-columns: minmax(0, 1fr) minmax(245px, 340px);
+                align-items: start;
+            }
+            .canvas-panel,
+            .details {
+                min-width: 0;
+                padding: 12px;
+                border: 1px solid var(--line);
+                border-radius: 12px;
+                background: var(--paper);
+            }
+            .edit-heading {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 8px;
+                margin-bottom: 7px;
+            }
+            .draw-tools {
+                margin-bottom: 8px;
+            }
+            .draw-tools button {
+                min-width: 56px;
+            }
+            button[aria-pressed='true'] {
+                border-color: #295a48;
+                background: #dcece1;
+                color: #173a2e;
+            }
+            .color {
+                border: 2px solid var(--line);
+                min-width: 44px;
+            }
+            .color::before {
+                content: '';
+                display: inline-block;
+                width: 15px;
+                height: 15px;
+                border-radius: 50%;
+                background: var(--swatch);
+                vertical-align: middle;
+            }
+            .frame {
+                overflow: hidden;
+                border: 1px solid #b2b8a7;
+                border-radius: 7px;
+            }
+            canvas {
+                display: block;
+                width: 100%;
+                height: auto;
+                aspect-ratio: 16/9;
+                background: #fffef7;
+                touch-action: none;
+                cursor: crosshair;
+            }
+            label {
+                font-weight: 750;
+                display: block;
+                margin-top: 9px;
+            }
+            input,
+            textarea,
+            select {
+                display: block;
+                width: 100%;
+                border: 1px solid #adb4a8;
+                background: #fffef9;
+                padding: 9px;
+                border-radius: 6px;
+                min-height: 44px;
+                font-size: 16px;
+            }
+            textarea {
+                resize: vertical;
+            }
+            label small,
+            .hint {
+                color: var(--muted);
+                font-size: 12px;
+                font-weight: 500;
+            }
+            .filmstrip {
+                margin-top: 16px;
+            }
+            ol {
+                margin: 6px 0 0;
+                padding: 0;
+                list-style: none;
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+                gap: 6px;
+            }
+            ol button {
+                width: 100%;
+                display: grid;
+                align-content: start;
+                gap: 3px;
+                text-align: left;
+                overflow: hidden;
+                padding: 5px;
+            }
+            .thumb {
+                display: block;
+                aspect-ratio: 16/9;
+                width: 100%;
+                object-fit: contain;
+                border-radius: 5px;
+                background: #fffef7;
+                border: 1px solid #c7c9bf;
+            }
+            .thumb svg {
+                display: block;
+                width: 100%;
+                height: auto;
+            }
+            .shot-label {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+            .project {
+                margin-bottom: 15px;
+                min-width: 0;
+            }
+            .project input {
+                max-width: 510px;
+            }
+            .actions,
+            .manage {
+                justify-content: flex-start;
+            }
+            @media (min-width: 761px) {
+                .frame {
+                    max-width: min(100%, max(560px, calc((100svh - 438px) * 16 / 9)));
+                }
+            }
+            @media (max-width: 760px) {
+                .layout {
+                    grid-template-columns: minmax(0, 1fr);
+                    gap: 10px;
+                }
+                .canvas-panel,
+                .details {
+                    padding: 9px;
+                }
+                .manage button {
+                    flex: 1;
+                }
+                .top {
+                    gap: 6px;
+                }
+                .top button {
+                    padding-inline: 8px;
+                }
+                .cutnav button {
+                    min-width: 56px;
+                }
+                .intro {
+                    margin-bottom: 7px;
+                }
+                main {
+                    padding-top: 9px;
+                }
+                .project {
+                    margin-bottom: 7px;
+                }
+                label {
+                    margin-top: 5px;
+                }
+            }
+            @media (max-width: 380px) {
+                .top .actions {
+                    width: 100%;
+                }
+                .top .actions button {
+                    flex: 1;
+                }
+                .draw-tools {
+                    gap: 4px;
+                }
+                .draw-tools button {
+                    min-width: 52px;
+                    padding-inline: 6px;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <header>
+            <div class="top">
+                <div class="brand">컷노트 <small>BLOOM GAMEKIT · STORYBOARD</small></div>
+                <div class="row actions">
+                    <button id="open">파일 열기</button>
+                    <input id="file" type="file" accept=".html,.json,text/html,application/json" hidden />
+                    <button id="share" hidden>파일 공유</button>
+                    <button class="primary" id="export">파일 내보내기</button>
+                </div>
+            </div>
+        </header>
+        <main>
+            <h1>컷으로 이야기하기</h1>
+            <p class="intro">구도를 그리고 의도를 적으세요. HTML 파일 하나로 팀원이나 AI에 전달할 수 있어요.</p>
+            <div class="project">
+                <label for="story">보드 제목</label
+                ><input id="story" maxlength="100" placeholder="예: 넘모리 · 다리를 지키는 둘" />
+            </div>
+            <div class="layout">
+                <section class="canvas-panel" aria-labelledby="active-title">
+                    <div class="edit-heading">
+                        <h2 id="active-title">컷 01</h2>
+                        <div class="row cutnav">
+                            <button id="prev" aria-label="이전 컷">←</button
+                            ><button id="next" aria-label="다음 컷">→</button><button id="add">＋ 컷 추가</button>
+                        </div>
+                    </div>
+                    <div class="row draw-tools" aria-label="스케치 도구">
+                        <button type="button" data-tool="pen" aria-pressed="true">펜</button>
+                        <button type="button" data-tool="arrow" aria-pressed="false">↗ 화살표</button>
+                        <button
+                            type="button"
+                            data-color="0"
+                            class="color"
+                            style="--swatch: #23392e"
+                            aria-label="진녹색"
+                            aria-pressed="true"
+                        ></button>
+                        <button
+                            type="button"
+                            data-color="1"
+                            class="color"
+                            style="--swatch: #c34829"
+                            aria-label="주황색"
+                            aria-pressed="false"
+                        ></button>
+                        <button
+                            type="button"
+                            data-color="2"
+                            class="color"
+                            style="--swatch: #235ba0"
+                            aria-label="파란색"
+                            aria-pressed="false"
+                        ></button>
+                        <button type="button" id="undo">되돌리기</button>
+                    </div>
+                    <div class="frame">
+                        <canvas id="sketch" width="960" height="540" aria-label="16 대 9 컷 구도 스케치"></canvas>
+                    </div>
+                    <p class="hint">손가락이나 마우스로 그려요. 화살표로 이동 방향이나 시선을 표시할 수 있어요.</p>
+                    <div class="row manage">
+                        <button id="left">순서 앞으로</button><button id="right">순서 뒤로</button
+                        ><button id="clear">그림 지우기</button><button id="remove">컷 삭제</button>
+                    </div>
+                </section>
+                <section class="details" aria-labelledby="detail-title">
+                    <h2 id="detail-title">장면 메모</h2>
+                    <label for="scene">컷 이름</label
+                    ><input id="scene" maxlength="100" placeholder="다리 위의 방패병" />
+                    <label for="camera">시점 · 카메라 <small>선택</small></label
+                    ><input id="camera" maxlength="200" placeholder="눈높이, 방패 너머 적을 본다" />
+                    <label for="beat">무슨 일이 일어나나요?</label
+                    ><textarea
+                        id="beat"
+                        rows="3"
+                        maxlength="2000"
+                        placeholder="방패병이 마을 사람들을 먼저 보내고 혼자 남는다."
+                    ></textarea>
+                    <label for="dialogue">대사 <small>선택</small></label
+                    ><textarea
+                        id="dialogue"
+                        rows="3"
+                        maxlength="2000"
+                        placeholder="방패병: 다리는 내가 막을게."
+                    ></textarea>
+                </section>
+            </div>
+            <section class="filmstrip" aria-labelledby="cuts-title">
+                <div class="edit-heading">
+                    <h2 id="cuts-title">컷 순서</h2>
+                    <button id="example">넘모리 예시 열기</button>
+                </div>
+                <ol id="shots"></ol>
+            </section>
+            <p id="status" class="status" role="status">이 브라우저에 임시 저장돼요. 파일로 내보내서 보관하세요.</p>
+        </main>
+        <script type="module" src="./editor.js"></script>
+    </body>
+</html>

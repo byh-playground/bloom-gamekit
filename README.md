@@ -18,6 +18,12 @@
 | `#SeparationOfConcerns` | 공통 기술과 게임 고유의 규칙 분리              |
 | `#Reusability`          | 게임마다 동일한 기능을 반복 구현하지 않는 구조 |
 
+## 제작 도구
+
+- [컷노트 열기][p-storyboard] · [사용법과 AI 전달 형식](./modules/_storyboard/README.md): 모바일·PC에서 컷별 구도를 그리고 설명과 함께 HTML 한 파일로 내보냅니다. 게임 런타임에 포함하지 않는 제작 도구입니다.
+
+[p-storyboard]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/storyboard.html
+
 ## 하려는 일 → 모듈
 
 필요한 기능을 아래에서 선택하세요. 각 모듈 README에는 사용 방법, API, 적용 조건과 예제가 있습니다. 바로 보기 링크로 브라우저 데모를 실행할 수 있습니다.

@@ -29,6 +29,7 @@ export const EXAMPLES = [
     ['rollback-availability', 'modules/rollback/examples/availability/index.html'],
     ['rollback-reference', 'modules/rollback/examples/reference/index.html'],
     ['scenario', 'modules/scenario/examples/index.html'],
+    ['storyboard', 'modules/_storyboard/index.html'],
 ];
 const EXTERNAL_GLOBAL = '__bloomPreviewImports';
 const PREVIEW_URL = (name) =>
