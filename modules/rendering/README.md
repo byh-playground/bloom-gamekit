@@ -48,7 +48,7 @@ const renderingStats = context.endFrame();
 | -------- | --------------------------------------- | ----------------------------- |
 | Albedo   | sRGB RGB, A=opacity                     | 필수                          |
 | Normal   | 선형 RGB, +Y up, A=reserved             | (0, 0, 1) 노말                |
-| ORMH     | 선형 RGBA: AO/roughness/metallic/height  | AO=1, roughness=1, metallic=0 |
+| ORMH     | 선형 RGBA: AO/roughness/metallic/height | AO=1, roughness=1, metallic=0 |
 | Emissive | sRGB RGB, A=reserved                    | 발광 없음                     |
 
 Albedo는 등록 시 선형 공간에서 premultiply 후 sRGB로 다시 인코딩합니다. 하드웨어 sRGB 디코딩 후 선형 premultiplied 필터링을 사용합니다. Emissive는 Albedo와 색이 독립적이고, A는 발광에 관여하지 않습니다. Normal 및 ORMH는 그대로 보관합니다. 재질 및 광원 factor는 선형 값입니다. Height는 A 채널에 보관하지만 아직 높이/그림자 연산에 사용하지 않습니다.
