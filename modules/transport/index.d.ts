@@ -459,6 +459,8 @@ export function connectOneToOneMatch(
 
 /** Per-game display only, not an account, peer key, or globally unique identity. */
 export type GuestProfile = Readonly<{ displayId: string; nickname: string }>;
+/** Four-character guest tag with a leading #; null for an invalid profile displayId. */
+export function formatGuestDisplayTag(displayId: unknown): string | null;
 export function parseGuestProfile(value: unknown): GuestProfile | null;
 export type GuestNicknameWords = Readonly<{ adjectives: readonly string[]; nouns: readonly string[] }>;
 export type GuestNicknameOptions = {
