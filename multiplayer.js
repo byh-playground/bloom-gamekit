@@ -3865,7 +3865,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.30";
+var VERSION = "0.67.31";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -8021,8 +8021,8 @@ var MultiplayerController = class {
       BASE_INPUT_DELAY_MS,
       1e4
     );
-    const BASE_INPUT_TICKS = Math.ceil(BASE_INPUT_DELAY_MS / TICK_MS);
-    const MAX_INPUT_TICKS = Math.max(BASE_INPUT_TICKS, Math.floor(MAX_INPUT_DELAY_MS / TICK_MS));
+    const BASE_INPUT_TICKS = Math.ceil(BASE_INPUT_DELAY_MS * tickRate / 1e3);
+    const MAX_INPUT_TICKS = Math.max(BASE_INPUT_TICKS, Math.floor(MAX_INPUT_DELAY_MS * tickRate / 1e3));
     this.#settings = Object.freeze({
       protocol,
       tickRate,
@@ -8050,7 +8050,19 @@ var MultiplayerController = class {
         minInputDelayTicks: BASE_INPUT_TICKS,
         baseInputDelayTicks: BASE_INPUT_TICKS,
         maxInputDelayTicks: MAX_INPUT_TICKS,
-        maxCatchupSteps: integer3(lockstep.maxCatchupSteps ?? 3, "maxCatchupSteps", 1, 32)
+        maxCatchupSteps: integer3(lockstep.maxCatchupSteps ?? 3, "maxCatchupSteps", 1, 32),
+        maxCommandBytes: integer3(
+          lockstep.maxCommandBytes ?? PROFILES.rts.maxCommandBytes,
+          "maxCommandBytes",
+          1,
+          15360
+        ),
+        maxSnapshotBytes: integer3(
+          lockstep.maxSnapshotBytes ?? PROFILES.rts.maxSnapshotBytes,
+          "maxSnapshotBytes",
+          1,
+          64 * 1024 * 1024
+        )
       }) : null,
       peerLoop: PEER ? Object.freeze({
         budgetMs: number(lockstep.frameBudgetMs ?? 12, "frameBudgetMs", 0, 1e3),
