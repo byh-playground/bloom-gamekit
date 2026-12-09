@@ -75,20 +75,26 @@ export function createOneToOneMatchmaker({
         client.timer = setTimeout(() => end(client, reason), ms);
     }
 
-    function queue(client, frame) {
-        const { gameCode: CODE, version: VERSION, mode: MODE = 'default' } = frame;
+    function queueKey({ gameCode, version, mode = 'default' }) {
         if (
-            !ALLOWED.has(CODE) ||
-            typeof VERSION !== 'string' ||
-            !VERSION.trim() ||
-            VERSION.length > 64 ||
-            typeof MODE !== 'string' ||
-            !KEY_PATTERN.test(MODE)
+            !ALLOWED.has(gameCode) ||
+            typeof version !== 'string' ||
+            !version.trim() ||
+            version.length > 64 ||
+            typeof mode !== 'string' ||
+            !KEY_PATTERN.test(mode)
         ) {
+            return null;
+        }
+        return JSON.stringify([gameCode, version, mode]);
+    }
+
+    function queue(client, frame) {
+        const KEY = queueKey(frame);
+        if (!KEY) {
             end(client, 'invalid-queue');
             return;
         }
-        const KEY = JSON.stringify([CODE, VERSION, MODE]);
         client.key = KEY;
         let waiting = QUEUES.get(KEY);
         if (!waiting) {
@@ -110,7 +116,7 @@ export function createOneToOneMatchmaker({
             }
             const MATCH_ID = crypto.randomUUID();
             const ROOM_CODE = String(crypto.getRandomValues(new Uint32Array(1))[0] % 10_000).padStart(4, '0');
-            const INVITE = { matchId: MATCH_ID, roomCode: ROOM_CODE, namespace: `${CODE}:match:${MATCH_ID}` };
+            const INVITE = { matchId: MATCH_ID, roomCode: ROOM_CODE, namespace: `${frame.gameCode}:match:${MATCH_ID}` };
             CANDIDATE.peer = { other: client, role: 'host', invite: INVITE };
             client.peer = { other: CANDIDATE, role: 'join', invite: INVITE };
             for (const MEMBER of [CANDIDATE, client]) {
@@ -179,6 +185,18 @@ export function createOneToOneMatchmaker({
     return {
         get size() {
             return CLIENTS.size;
+        },
+        hasWaiting(queue) {
+            const KEY = queueKey(queue);
+            if (!KEY) {
+                return null;
+            }
+            for (const CLIENT of QUEUES.get(KEY) ?? []) {
+                if (CLIENT.socket.readyState === 1) {
+                    return true;
+                }
+            }
+            return false;
         },
         connect(socket, { playerId } = {}) {
             if (closed || CLIENTS.size >= maxConnections) {

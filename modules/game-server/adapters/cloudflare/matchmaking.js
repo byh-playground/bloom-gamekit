@@ -13,11 +13,18 @@ export function createCloudflareMatchmakingAdapter({
         throw new TypeError('Invalid matchmaking adapter options');
     }
     const ALLOWED = new Set(origins);
-    function rejection(request) {
-        if (new URL(request.url).pathname !== path) {
+    const STATUS_PATH = `${path}/status`;
+    function rejection(request, pathname) {
+        if (pathname !== path && pathname !== STATUS_PATH) {
             return new Response('Not found', { status: 404 });
         }
-        if (request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
+        if (pathname === STATUS_PATH && request.method !== 'GET') {
+            return new Response('GET required', { status: 405, headers: { Allow: 'GET' } });
+        }
+        if (
+            pathname === path &&
+            (request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+        ) {
             return new Response('WebSocket required', { status: 426 });
         }
         if (!ALLOWED.has(request.headers.get('origin'))) {
@@ -32,9 +39,25 @@ export function createCloudflareMatchmakingAdapter({
             this.matchmaker = createOneToOneMatchmaker(options);
         }
         fetch(request) {
-            const REJECTION = rejection(request);
+            const REQUEST_URL = new URL(request.url);
+            const REJECTION = rejection(request, REQUEST_URL.pathname);
             if (REJECTION) {
                 return REJECTION;
+            }
+            if (REQUEST_URL.pathname === STATUS_PATH) {
+                const WAITING = this.matchmaker.hasWaiting({
+                    gameCode: REQUEST_URL.searchParams.get('gameCode'),
+                    version: REQUEST_URL.searchParams.get('version'),
+                    mode: REQUEST_URL.searchParams.get('mode') ?? undefined,
+                });
+                const HEADERS = {
+                    'Access-Control-Allow-Origin': request.headers.get('origin'),
+                    'Cache-Control': 'no-store',
+                    Vary: 'Origin',
+                };
+                return WAITING === null
+                    ? new Response('Invalid queue', { status: 400, headers: HEADERS })
+                    : Response.json({ waiting: WAITING }, { headers: HEADERS });
             }
             const [CLIENT, SERVER] = Object.values(new globalThis.WebSocketPair());
             SERVER.accept();
@@ -44,7 +67,7 @@ export function createCloudflareMatchmakingAdapter({
     }
     const WORKER = {
         fetch(request, env) {
-            const REJECTION = rejection(request);
+            const REJECTION = rejection(request, new URL(request.url).pathname);
             if (REJECTION) {
                 return REJECTION;
             }

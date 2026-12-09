@@ -100,6 +100,10 @@ const entry = await directory.assign(); // assigned, full, unavailable
 - 기본 한도: 동시 소켓 256, 연결 후 참가 요청 5초, 대기 90초, 양쪽 인계 확인 5초. 서버 옵션으로 조정합니다. 입장 프로토콜에는 프레임·소켓당 메시지 수 제한이 있습니다. 공개 운영에서는 호스트에서 TLS·정확한 Origin 허용 목록·접속률 제한을 설정하고, 계정이 있는 게임은 신뢰할 수 있는 인증 결과를 `connect(socket, { playerId })`에 넘길 수 있습니다. 브라우저가 제출한 이름은 인증으로 사용하지 않습니다.
 - 대기열 하나는 반드시 한 작성자가 관리합니다. 여러 Node 인스턴스나 Durable Object로 나눌 때 같은 대기열 요청은 항상 동일 인스턴스로 보내야 합니다. 별도 실시간 게임 서버나 DB는 필요하지 않습니다. 대기 또는 방 인계 중 서버가 재시작되면 새로 매칭합니다. 인계 후 열린 게임은 매칭 서버 재시작과 무관합니다.
 
+대전 메뉴에서 `matchmaker.hasWaiting({ gameCode, version, mode })`로 현재 대기자가 있는지만 읽을 수 있습니다. 잘못된 대기열은 `null`이며, 이미 짝지은 사람·끊어진 소켓은 대기자로 세지 않습니다. 조회가 대기열에 등록하거나 방을 만들지는 않습니다.
+
+Cloudflare 어댑터는 동일한 풀에 `GET /matchmaking/status?gameCode=…&version=…&mode=…`를 전달합니다. 허용 출처에서만 조회할 수 있으며 응답은 캐시하지 않습니다. 정상은 `{ "waiting": true | false }`, 잘못된 대기열은 400입니다. 이 값은 조회 시점의 상태이지 슬롯 예약이나 접속 보장이 아닙니다. 커스텀 `selectPool`을 쓸 때는 상태 조회와 웹소켓 요청이 같은 풀을 선택해야 합니다.
+
 로컬 Node: `MATCHMAKING_GAMES=numori,foot-volleyball MATCHMAKING_ORIGINS=http://localhost:8080 node modules/game-server/scripts/matchmaking-serve.mjs`. 이 예시는 루프백에만 바인딩합니다. Cloudflare는 별도 번들의 `createCloudflareMatchmakingAdapter`를 사용합니다.
 
 ```js
