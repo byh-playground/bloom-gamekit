@@ -78,8 +78,8 @@ function prepareAlbedo(source) {
  */
 export class Pbr2DRenderer {
     constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {} } = {}) {
-        if (!device?.createPipeline || !device.draw || device.state !== 'ready') {
-            throw new TypeError('A ready WebGLDevice is required');
+        if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
+            throw new TypeError('A ready WebGLDevice outside a frame is required');
         }
         if (
             !Number.isSafeInteger(maxInstances) ||
