@@ -1,3 +1,33 @@
+import { MULTIPLAYER_STATUS_CSS } from './status-style.js';
+
+/** For a discrete game: first due tick plus the complete contiguous queue, without inventing an extra tick. */
+export function fixedTickNeedAt(nextTickAtMs, readyTicks, tickMs) {
+    if (
+        !Number.isFinite(nextTickAtMs) ||
+        !Number.isSafeInteger(readyTicks) ||
+        readyTicks < 0 ||
+        !Number.isFinite(tickMs) ||
+        tickMs <= 0
+    ) {
+        return null;
+    }
+    return nextTickAtMs + readyTicks * tickMs;
+}
+
+/** A negative value is data starvation rather than already received work that has not run. */
+export function measureTickHeadroom(nowMs, needsTickAtMs, pendingTicks = 0) {
+    if (
+        !Number.isFinite(nowMs) ||
+        !Number.isFinite(needsTickAtMs) ||
+        !Number.isSafeInteger(pendingTicks) ||
+        pendingTicks < 0
+    ) {
+        return null;
+    }
+    const REMAINING = needsTickAtMs - nowMs;
+    return pendingTicks > 0 ? Math.max(0, REMAINING) : REMAINING;
+}
+
 const N = (value) => (Number.isFinite(value) && value >= 0 ? value : null);
 const TICK = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
 const DIFFERENCE = (a, b) => (a === null || b === null ? null : Math.max(0, a - b));
@@ -101,6 +131,7 @@ export class MultiplayerStatus {
                 : null;
         const FPS = SECONDS ? (this.frameCount - PREV.frameCount) / SECONDS : null;
         const STOPPED = PHASE !== 'playing' ? PHASE : null;
+        const HEADROOM = STOPPED ? null : measureTickHeadroom(now, data.needsTickAtMs, BACKLOG ?? 0);
         const GATE = SAME_AUTHORITY ? data.server.gate : null;
         const STALLED_FRAME = FRAME_P99_MS !== null && FRAME_P99_MS >= 50;
         const STALLED_ARRIVAL = ARRIVAL_AGE_MS !== null && ARRIVAL_AGE_MS >= this.tickMs * 2.5;
@@ -131,7 +162,10 @@ export class MultiplayerStatus {
             STALLED_ARRIVAL
         ) {
             next = 'serverSlow';
-        } else if (BACKLOG === 0 && STALLED_ARRIVAL && (this.holding || data.interpolated === false)) {
+        } else if (
+            BACKLOG === 0 &&
+            (HEADROOM !== null ? HEADROOM < 0 : STALLED_ARRIVAL && (this.holding || data.interpolated === false))
+        ) {
             next = 'tickWait';
         } else if (STALLED_ARRIVAL) {
             next = 'arrivalSlow';
@@ -160,6 +194,7 @@ export class MultiplayerStatus {
             tps: TPS,
             fps: FPS,
             behind: BEHIND,
+            tickHeadroomMs: HEADROOM,
             serverTick: SERVER,
             serverClock: SAME_AUTHORITY ? TICK(data.server.clock) : null,
             serverAgeMs: SAME_AUTHORITY ? now - data.server.at : null,
@@ -187,7 +222,7 @@ export class MultiplayerStatus {
 const KO = {
     label: '멀티플레이 상태',
     ping: '핑',
-    same: '서버와 같은 시점',
+    headroom: '틱 여유',
     behind: (n) => `서버보다 ${n}틱 뒤`,
     healthy: '연결 상태',
     connecting: '연결 중',
@@ -216,12 +251,13 @@ const KO = {
         '입력→확정 응답 / 적용 p99',
         '서버 입력 배치 대기 최대',
         '서버 정보 나이',
+        '서버 확정과 적용 차이',
     ],
 };
 const EN = {
     label: 'Multiplayer status',
     ping: 'Ping',
-    same: 'Caught up to server',
+    headroom: 'Tick headroom',
     behind: (n) => `${n} ticks behind server`,
     healthy: 'Connection status',
     connecting: 'Connecting',
@@ -250,6 +286,7 @@ const EN = {
         'Input→response / application p99',
         'Server input batch max wait',
         'Server sample age',
+        'Server confirmed vs applied',
     ],
 };
 const MS = (value) => (value === null ? '—' : `${ROUND(value)} ms`);
@@ -260,11 +297,32 @@ const REPLACE = (node, text) => {
 };
 
 /** Creates a namespaced accessible badge. Games style and place its host. */
-export function mountMultiplayerStatusBadge(root, { locale = 'ko' } = {}) {
+export function mountMultiplayerStatusBadge(root, { locale = 'ko', styles = true } = {}) {
     const DOC = root.ownerDocument;
     const DETAILS = DOC.createElement('details');
     DETAILS.className = 'gk-multiplayer-status';
     const SUMMARY = DOC.createElement('summary');
+    const LINE = DOC.createElement('span');
+    LINE.className = 'gk-status-line';
+    SUMMARY.append(LINE);
+    const MAIN_TEXT = DOC.createTextNode('');
+    const HEADROOM_TEXT = DOC.createElement('span');
+    LINE.append(MAIN_TEXT, HEADROOM_TEXT);
+    const STYLE = styles ? DOC.createElement('style') : null;
+    if (STYLE) {
+        STYLE.textContent = MULTIPLAYER_STATUS_CSS;
+        root.append(STYLE);
+    }
+    let dict = locale === 'ko' ? KO : EN;
+    function updateHeadroom(value) {
+        const AMOUNT = Number.isFinite(value) ? Math.round(value) : null;
+        const LABEL = AMOUNT === null ? '—' : `${AMOUNT > 0 ? '+' : AMOUNT < 0 ? '−' : ''}${Math.abs(AMOUNT)}ms`;
+        REPLACE(HEADROOM_TEXT, `${dict.headroom} ${LABEL}`);
+        const WAITING = AMOUNT !== null && AMOUNT < 0;
+        if (DETAILS.hasAttribute('data-waiting') !== WAITING) {
+            DETAILS.toggleAttribute('data-waiting', WAITING);
+        }
+    }
     const HEADING = DOC.createElement('strong');
     const LIST = DOC.createElement('dl');
     const PAIRS = Array.from(KO.rows, () => [DOC.createElement('dt'), DOC.createElement('dd')]);
@@ -279,18 +337,23 @@ export function mountMultiplayerStatusBadge(root, { locale = 'ko' } = {}) {
         }
     });
     return {
+        updateHeadroom,
         update(s, language = locale) {
             if (!s) {
                 return;
             }
-            const DICT = language === 'ko' ? KO : EN;
-            if (SUMMARY.title !== DICT.label) {
-                SUMMARY.title = DICT.label;
+            dict = language === 'ko' ? KO : EN;
+            if (SUMMARY.title !== dict.label) {
+                SUMMARY.title = dict.label;
             }
             const LATENCY = s.rttMs === null ? '—' : `${ROUND(s.rttMs)}ms`;
-            const GAP = s.behind === null ? '—' : s.behind === 0 ? DICT.same : DICT.behind(s.behind);
-            REPLACE(SUMMARY, `${DICT.ping} ${LATENCY} · ${ROUND(s.tps)} TPS / ${ROUND(s.fps)} FPS · ${GAP}`);
-            REPLACE(HEADING, DICT[s.state] ?? DICT.uncertain);
+            const GAP = s.behind === null ? '—' : s.behind === 0 ? '0' : dict.behind(s.behind);
+            const LABEL = `${dict.ping} ${LATENCY} · ${ROUND(s.tps)} TPS / ${ROUND(s.fps)} FPS · `;
+            if (MAIN_TEXT.data !== LABEL) {
+                MAIN_TEXT.data = LABEL;
+            }
+            updateHeadroom(s.tickHeadroomMs);
+            REPLACE(HEADING, dict[s.state] ?? dict.uncertain);
             if (DETAILS.dataset.state !== s.state) {
                 DETAILS.dataset.state = s.state;
             }
@@ -309,9 +372,10 @@ export function mountMultiplayerStatusBadge(root, { locale = 'ko' } = {}) {
                 `${MS(s.responseP99Ms)} / ${MS(s.inputApplyP99Ms)}`,
                 MS(s.queueMaxMs),
                 MS(s.serverAgeMs),
+                GAP,
             ];
             PAIRS.forEach(([label, value], i) => {
-                REPLACE(label, DICT.rows[i]);
+                REPLACE(label, dict.rows[i]);
                 REPLACE(value, VALUES[i] === null ? '—' : String(VALUES[i]));
             });
         },
@@ -320,6 +384,7 @@ export function mountMultiplayerStatusBadge(root, { locale = 'ko' } = {}) {
         },
         dispose() {
             DETAILS.remove();
+            STYLE?.remove();
         },
     };
 }

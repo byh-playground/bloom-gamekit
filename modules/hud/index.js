@@ -208,4 +208,9 @@ export function paintAnchored(camera, anchor, out, paint) {
     return out.visible;
 }
 
-export { MultiplayerStatus, mountMultiplayerStatusBadge } from './multiplayer-status.js';
+export {
+    MultiplayerStatus,
+    mountMultiplayerStatusBadge,
+    fixedTickNeedAt,
+    measureTickHeadroom,
+} from './multiplayer-status.js';
