@@ -29,6 +29,12 @@ export class BoundedPlayhead {
         }
         return this.wall + (this.latest - this.time) / this.effectiveRate;
     }
+    observeFrame(nowMs, waitingForTick) {
+        if (!this.pacing || waitingForTick === undefined || this.rate !== 1 || this.terminalEnd !== null) {
+            return;
+        }
+        this.pacing.feedback.observe(nowMs, waitingForTick ? this.nextTickNeededAt() : null);
+    }
     sample(nowMs) {
         if (!Number.isFinite(this.latest)) {
             return null;

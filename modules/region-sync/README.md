@@ -158,6 +158,7 @@ function frame(frameTimeMs) {
 
 - `immediate`는 기본값입니다. `maxSteps`는 프레임당 실행 상한이며, 기본은 8과 복제본의 최대 보관 틱 중 작은 값입니다. 기존 `advance(targetTick, maxSteps)` 호출에는 이 설정이 적용되지 않습니다.
 - `buffered`는 이번에 실행할 한 틱과 `reserveTicks`만큼의 여유 틱을 확보한 뒤 시작합니다. 이후 `tickMs`마다 최대 한 틱을 실행하고, 실행 시점에 확정본이 없으면 재충전합니다. 긴 프레임 중단 뒤에도 오래된 실행 시각을 한꺼번에 따라잡지 않습니다. 확정된 전환 경계에 도달할 때는 여유 틱이 부족해도 끝까지 진행합니다.
+- 무보간에서 반복적인 확정 틱 고갈에 대응하려면 `playout: { mode: 'buffered', tickMs: 1000 / 30, reserveTicks: 1, maxReserveTicks: 3 }`처럼 상한을 추가합니다. 한 번의 공백은 예약량을 바꾸지 않으며, 반복 고갈 때 재충전 예약량을 한 틱씩 늘리고 안정되면 낮춥니다. 정상 실행 주기와 호스트 TPS는 바뀌지 않습니다. `replica.playoutStatus`의 `needsTickAtMs`는 같은 로컬 시계라 표시 HUD와 연결할 수 있고, 아직 실행하지 않았거나 재충전용 데이터는 있지만 재개 준비가 안 되면 `null`입니다.
 - 프레임 시각은 rAF나 게임 루프의 단조 시간(ms)을 넘깁니다. 외부 스케줄러를 새로 둘 필요는 없습니다. 탭 복귀 같은 명시적 일시정지 뒤부터 새로 충전하고 싶다면 `replica.resetPlayout()`을 한 번 호출합니다. 이미 확정·실행한 틱은 변경하지 않습니다. 스냅샷으로 복제본을 교체하면 새 재생 시계가 시작됩니다.
 - `options.inputDelayTicks`는 호스트의 **명령 예약**만 미룹니다(기본 2). 가장 이른 열린 틱을 쓰려면 0으로 설정합니다. 두 `playout` 모드에 공통이며 호스트의 발행 시각을 미리 당기지 않습니다.
 - `delayMs`와 `adaptiveMaxDelayMs`는 **화면** 전용입니다. `delayMs: 0`도 보간 끄기가 아니라 지연 버퍼 없는 retarget입니다. 보간이 필요 없으면 [이 모듈](../interpolation/README.md)을 사용하지 않습니다.

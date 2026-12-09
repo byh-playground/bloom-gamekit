@@ -1,3 +1,5 @@
+import { HeadroomFeedback } from '../_playout/headroom-feedback.js';
+
 // Transport, clock and world state are supplied by the game.
 export const REGION_SYNC_VERSION = 1;
 
@@ -264,12 +266,20 @@ export class RegionInputReplica {
     #allowPartialFirstBatch;
     #playout;
     #nextFrameTickAt = null;
+    #missingFrameTickAt = null;
+    #playoutFeedback = null;
     #lastFrameAt = -Infinity;
 
     constructor({ group, tick = 0, step, options, admissions = [], allowPartialFirstBatch = false, playout = {} }) {
         this.#limits = limits(options);
-        const { mode: MODE = 'immediate', tickMs: TICK_MS, reserveTicks: RESERVE, maxSteps: MAX_STEPS } = playout;
-        if (MODE === 'immediate' && TICK_MS === undefined && RESERVE === undefined) {
+        const {
+            mode: MODE = 'immediate',
+            tickMs: TICK_MS,
+            reserveTicks: RESERVE,
+            maxReserveTicks: MAX_RESERVE,
+            maxSteps: MAX_STEPS,
+        } = playout;
+        if (MODE === 'immediate' && TICK_MS === undefined && RESERVE === undefined && MAX_RESERVE === undefined) {
             this.#playout = {
                 mode: MODE,
                 maxSteps: integer(
@@ -285,6 +295,16 @@ export class RegionInputReplica {
                 tickMs: TICK_MS,
                 reserveTicks: integer(RESERVE ?? 1, 'playout reserveTicks', 0, this.#limits.maxBufferedTicks - 1),
             };
+            if (MAX_RESERVE !== undefined) {
+                const BASE_RESERVE = this.#playout.reserveTicks;
+                const CAP = integer(
+                    MAX_RESERVE,
+                    'playout maxReserveTicks',
+                    BASE_RESERVE,
+                    this.#limits.maxBufferedTicks - 1,
+                );
+                this.#playoutFeedback = new HeadroomFeedback(TICK_MS, BASE_RESERVE * TICK_MS, CAP * TICK_MS);
+            }
         } else {
             throw new RangeError('Invalid region playout options');
         }
@@ -361,7 +381,32 @@ export class RegionInputReplica {
     resetPlayout() {
         this.#assertIdle();
         this.#nextFrameTickAt = null;
+        this.#missingFrameTickAt = null;
         this.#lastFrameAt = -Infinity;
+        this.#playoutFeedback?.reset();
+    }
+
+    /** Local buffered scheduler status on the same clock as advanceFrame. */
+    get playoutStatus() {
+        if (this.#playout.mode !== 'buffered') {
+            return null;
+        }
+        const READY = Math.max(0, Math.min(this.#sealedThrough, this.#stopTick) - this.#tick);
+        const DEADLINE = this.#nextFrameTickAt;
+        return {
+            reserveTicks: this.#playoutFeedback
+                ? Math.round(this.#playoutFeedback.floorMs / this.#playout.tickMs)
+                : this.#playout.reserveTicks,
+            needsTickAtMs:
+                this.#tick >= this.#stopTick
+                    ? null
+                    : DEADLINE === null
+                      ? READY === 0
+                          ? this.#missingFrameTickAt
+                          : null
+                      : DEADLINE + READY * this.#playout.tickMs,
+            starvationEpisodes: this.#playoutFeedback?.episodes ?? 0,
+        };
     }
 
     authorizePlayerAt(playerId, tick) {
@@ -485,16 +530,26 @@ export class RegionInputReplica {
         }
         const DEADLINE = this.#nextFrameTickAt;
         if (DEADLINE !== null && nowMs < DEADLINE) {
+            this.#playoutFeedback?.observe(nowMs, null);
             return 0;
         }
         const READY = Math.min(this.#sealedThrough, this.#stopTick) - this.#tick;
         if (READY <= 0) {
+            if (this.#tick < this.#stopTick) {
+                this.#missingFrameTickAt ??= DEADLINE;
+            }
+            this.#playoutFeedback?.observe(nowMs, this.#tick < this.#stopTick ? this.#missingFrameTickAt : null);
             this.#nextFrameTickAt = null;
             return 0;
         }
+        this.#playoutFeedback?.observe(nowMs, null);
+        this.#missingFrameTickAt = null;
         // A fully sealed transition boundary must drain even if it leaves
         // fewer ticks than the ordinary startup reserve below that boundary.
-        if (DEADLINE === null && READY <= PLAYOUT.reserveTicks && this.#sealedThrough < this.#stopTick) {
+        const RESERVE = this.#playoutFeedback
+            ? Math.round(this.#playoutFeedback.floorMs / PLAYOUT.tickMs)
+            : PLAYOUT.reserveTicks;
+        if (DEADLINE === null && READY <= RESERVE && this.#sealedThrough < this.#stopTick) {
             return 0;
         }
         const STEP = PLAYOUT.tickMs;

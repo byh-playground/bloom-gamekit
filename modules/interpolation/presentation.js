@@ -132,6 +132,11 @@ export class PresentationRuntime {
     get size() {
         return this.#tracks.size;
     }
+    get headroomFeedback() {
+        const FEEDBACK = this.#playhead?.pacing?.feedback;
+        return FEEDBACK ? { reserveFloorMs: FEEDBACK.floorMs, starvationEpisodes: FEEDBACK.episodes } : null;
+    }
+
     #displayTime(nowMs) {
         return this.#playhead ? this.#playhead.sample(nowMs) : nowMs - this.#delayMs - this.#origin;
     }
@@ -1104,8 +1109,9 @@ export class PresentationRuntime {
      * Models are reused, declared data only; do not retain/mutate them or read raw simulation in draw code.
      * A new frame/capture invalidates this handle. No per-field proxy or deep copy on RAF.
      */
-    frame(nowMs) {
+    frame(nowMs, { waitingForTick } = {}) {
         nowMs = this.#clock(nowMs);
+        this.#playhead?.observeFrame(nowMs, waitingForTick);
         this.#now = nowMs;
         const SERIAL = ++this.#frameSerial,
             DISPLAY_TIME = this.#displayTime(nowMs),
