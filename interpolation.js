@@ -297,9 +297,17 @@ var BoundedPlayhead = class {
     this.wall = 0;
     this.rate = 1;
     this.terminalEnd = null;
+    this.hasInterval = false;
   }
   get effectiveRate() {
     return this.rate === 1 && this.terminalEnd === null ? this.pacing?.rate ?? 1 : this.rate;
+  }
+  // View-only: the wall-clock boundary at which the bounded timeline cannot advance.
+  nextTickNeededAt() {
+    if (!this.hasInterval || this.terminalEnd !== null || this.effectiveRate <= 0) {
+      return null;
+    }
+    return this.wall + (this.latest - this.time) / this.effectiveRate;
   }
   sample(nowMs) {
     if (!Number.isFinite(this.latest)) {
@@ -335,6 +343,7 @@ var BoundedPlayhead = class {
   commit(plan, newEpoch, observedAt, displayAt) {
     const PACE = this.pacing;
     const DISPLAYED = PACE && this.sample(displayAt);
+    this.hasInterval = !newEpoch && (this.hasInterval || plan.latest > this.latest);
     this.latest = plan.latest;
     this.time = plan.time;
     this.wall = plan.wall;
@@ -2161,6 +2170,7 @@ var PresentationRuntime = class {
       nowMs,
       revision: this.#revision,
       timeMs: DISPLAY_TIME,
+      nextTickNeededAtMs: this.#playhead?.nextTickNeededAt() ?? null,
       terminalComplete: !!(this.#playhead && this.#playhead.terminalEnd !== null && DISPLAY_TIME >= this.#playhead.terminalEnd),
       sample: (id, generation) => {
         CHECK();

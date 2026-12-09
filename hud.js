@@ -1,4 +1,52 @@
+// modules/hud/status-style.js
+var MULTIPLAYER_STATUS_CSS = `
+:where(.gk-multiplayer-status) {
+    position: relative; color: var(--gk-status-text, #f4f5f7);
+    font: 500 11px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+:where(.gk-multiplayer-status) > :where(summary) {
+    display: flex; align-items: center; width: fit-content; max-width: 100%;
+    min-height: 44px; padding: 0; cursor: pointer; list-style: none; pointer-events: auto;
+}
+:where(.gk-multiplayer-status) > :where(summary)::-webkit-details-marker { display: none; }
+:where(.gk-status-line) {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px;
+    border-radius: 5px; background: var(--gk-status-bg, #181a20e8);
+    font-size: var(--gk-status-font-size, 10px); line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+:where(.gk-status-line)::after { content: '▾'; opacity: .85; }
+:where(.gk-multiplayer-status[open]) :where(.gk-status-line)::after { content: '▴'; }
+:where(.gk-multiplayer-status[data-waiting]) :where(.gk-status-line) { color: var(--gk-status-wait, #ffda9e); }
+:where(.gk-multiplayer-status) > :where(summary:focus-visible) { outline: 2px solid currentColor; outline-offset: 1px; }
+:where(.gk-multiplayer-status) > :where(strong, dl) {
+    display: block; margin: 0; background: var(--gk-status-panel, #181a20f5);
+}
+:where(.gk-multiplayer-status) > :where(strong) {
+    border-radius: 6px 6px 0 0; padding: 7px 9px 2px;
+}
+:where(.gk-multiplayer-status) > :where(dl) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 7px;
+    padding: 5px 9px 8px; max-height: min(52vh, 345px);
+    overflow: auto; border-radius: 0 0 6px 6px; pointer-events: auto;
+}
+:where(.gk-multiplayer-status) :where(dd) { margin: 0; text-align: right; }
+`;
+
 // modules/hud/multiplayer-status.js
+function fixedTickNeedAt(nextTickAtMs, readyTicks, tickMs) {
+  if (!Number.isFinite(nextTickAtMs) || !Number.isSafeInteger(readyTicks) || readyTicks < 0 || !Number.isFinite(tickMs) || tickMs <= 0) {
+    return null;
+  }
+  return nextTickAtMs + readyTicks * tickMs;
+}
+function measureTickHeadroom(nowMs, needsTickAtMs, pendingTicks = 0) {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(needsTickAtMs) || !Number.isSafeInteger(pendingTicks) || pendingTicks < 0) {
+    return null;
+  }
+  const REMAINING = needsTickAtMs - nowMs;
+  return pendingTicks > 0 ? Math.max(0, REMAINING) : REMAINING;
+}
 var N = (value) => Number.isFinite(value) && value >= 0 ? value : null;
 var TICK = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
 var DIFFERENCE = (a, b) => a === null || b === null ? null : Math.max(0, a - b);
@@ -77,6 +125,7 @@ var MultiplayerStatus = class {
     const TPS = SECONDS && APPLIED !== null && PREV.applied !== null && APPLIED >= PREV.applied ? (APPLIED - PREV.applied) / SECONDS : null;
     const FPS = SECONDS ? (this.frameCount - PREV.frameCount) / SECONDS : null;
     const STOPPED = PHASE !== "playing" ? PHASE : null;
+    const HEADROOM = STOPPED ? null : measureTickHeadroom(now, data.needsTickAtMs, BACKLOG ?? 0);
     const GATE = SAME_AUTHORITY ? data.server.gate : null;
     const STALLED_FRAME = FRAME_P99_MS !== null && FRAME_P99_MS >= 50;
     const STALLED_ARRIVAL = ARRIVAL_AGE_MS !== null && ARRIVAL_AGE_MS >= this.tickMs * 2.5;
@@ -97,7 +146,7 @@ var MultiplayerStatus = class {
       next = "uncertain";
     } else if (SAME_AUTHORITY && N(data.server.clockTps) !== null && data.server.clockTps < 1e3 / this.tickMs * 0.8 && STALLED_ARRIVAL) {
       next = "serverSlow";
-    } else if (BACKLOG === 0 && STALLED_ARRIVAL && (this.holding || data.interpolated === false)) {
+    } else if (BACKLOG === 0 && (HEADROOM !== null ? HEADROOM < 0 : STALLED_ARRIVAL && (this.holding || data.interpolated === false))) {
       next = "tickWait";
     } else if (STALLED_ARRIVAL) {
       next = "arrivalSlow";
@@ -126,6 +175,7 @@ var MultiplayerStatus = class {
       tps: TPS,
       fps: FPS,
       behind: BEHIND,
+      tickHeadroomMs: HEADROOM,
       serverTick: SERVER,
       serverClock: SAME_AUTHORITY ? TICK(data.server.clock) : null,
       serverAgeMs: SAME_AUTHORITY ? now - data.server.at : null,
@@ -152,7 +202,7 @@ var MultiplayerStatus = class {
 var KO = {
   label: "멀티플레이 상태",
   ping: "핑",
-  same: "서버와 같은 시점",
+  headroom: "틱 여유",
   behind: (n) => `서버보다 ${n}틱 뒤`,
   healthy: "연결 상태",
   connecting: "연결 중",
@@ -180,13 +230,14 @@ var KO = {
     "보간 여유 / 소진 횟수",
     "입력→확정 응답 / 적용 p99",
     "서버 입력 배치 대기 최대",
-    "서버 정보 나이"
+    "서버 정보 나이",
+    "서버 확정과 적용 차이"
   ]
 };
 var EN = {
   label: "Multiplayer status",
   ping: "Ping",
-  same: "Caught up to server",
+  headroom: "Tick headroom",
   behind: (n) => `${n} ticks behind server`,
   healthy: "Connection status",
   connecting: "Connecting",
@@ -214,7 +265,8 @@ var EN = {
     "Presentation headroom / underruns",
     "Input→response / application p99",
     "Server input batch max wait",
-    "Server sample age"
+    "Server sample age",
+    "Server confirmed vs applied"
   ]
 };
 var MS = (value) => value === null ? "—" : `${ROUND(value)} ms`;
@@ -223,11 +275,32 @@ var REPLACE = (node, text) => {
     node.textContent = text;
   }
 };
-function mountMultiplayerStatusBadge(root, { locale = "ko" } = {}) {
+function mountMultiplayerStatusBadge(root, { locale = "ko", styles = true } = {}) {
   const DOC = root.ownerDocument;
   const DETAILS = DOC.createElement("details");
   DETAILS.className = "gk-multiplayer-status";
   const SUMMARY = DOC.createElement("summary");
+  const LINE = DOC.createElement("span");
+  LINE.className = "gk-status-line";
+  SUMMARY.append(LINE);
+  const MAIN_TEXT = DOC.createTextNode("");
+  const HEADROOM_TEXT = DOC.createElement("span");
+  LINE.append(MAIN_TEXT, HEADROOM_TEXT);
+  const STYLE = styles ? DOC.createElement("style") : null;
+  if (STYLE) {
+    STYLE.textContent = MULTIPLAYER_STATUS_CSS;
+    root.append(STYLE);
+  }
+  let dict = locale === "ko" ? KO : EN;
+  function updateHeadroom(value) {
+    const AMOUNT = Number.isFinite(value) ? Math.round(value) : null;
+    const LABEL = AMOUNT === null ? "—" : `${AMOUNT > 0 ? "+" : AMOUNT < 0 ? "−" : ""}${Math.abs(AMOUNT)}ms`;
+    REPLACE(HEADROOM_TEXT, `${dict.headroom} ${LABEL}`);
+    const WAITING = AMOUNT !== null && AMOUNT < 0;
+    if (DETAILS.hasAttribute("data-waiting") !== WAITING) {
+      DETAILS.toggleAttribute("data-waiting", WAITING);
+    }
+  }
   const HEADING = DOC.createElement("strong");
   const LIST = DOC.createElement("dl");
   const PAIRS = Array.from(KO.rows, () => [DOC.createElement("dt"), DOC.createElement("dd")]);
@@ -242,18 +315,23 @@ function mountMultiplayerStatusBadge(root, { locale = "ko" } = {}) {
     }
   });
   return {
+    updateHeadroom,
     update(s, language = locale) {
       if (!s) {
         return;
       }
-      const DICT = language === "ko" ? KO : EN;
-      if (SUMMARY.title !== DICT.label) {
-        SUMMARY.title = DICT.label;
+      dict = language === "ko" ? KO : EN;
+      if (SUMMARY.title !== dict.label) {
+        SUMMARY.title = dict.label;
       }
       const LATENCY = s.rttMs === null ? "—" : `${ROUND(s.rttMs)}ms`;
-      const GAP = s.behind === null ? "—" : s.behind === 0 ? DICT.same : DICT.behind(s.behind);
-      REPLACE(SUMMARY, `${DICT.ping} ${LATENCY} · ${ROUND(s.tps)} TPS / ${ROUND(s.fps)} FPS · ${GAP}`);
-      REPLACE(HEADING, DICT[s.state] ?? DICT.uncertain);
+      const GAP = s.behind === null ? "—" : s.behind === 0 ? "0" : dict.behind(s.behind);
+      const LABEL = `${dict.ping} ${LATENCY} · ${ROUND(s.tps)} TPS / ${ROUND(s.fps)} FPS · `;
+      if (MAIN_TEXT.data !== LABEL) {
+        MAIN_TEXT.data = LABEL;
+      }
+      updateHeadroom(s.tickHeadroomMs);
+      REPLACE(HEADING, dict[s.state] ?? dict.uncertain);
       if (DETAILS.dataset.state !== s.state) {
         DETAILS.dataset.state = s.state;
       }
@@ -271,10 +349,11 @@ function mountMultiplayerStatusBadge(root, { locale = "ko" } = {}) {
         `${MS(s.bufferMs)} / ${s.underruns}`,
         `${MS(s.responseP99Ms)} / ${MS(s.inputApplyP99Ms)}`,
         MS(s.queueMaxMs),
-        MS(s.serverAgeMs)
+        MS(s.serverAgeMs),
+        GAP
       ];
       PAIRS.forEach(([label, value], i) => {
-        REPLACE(label, DICT.rows[i]);
+        REPLACE(label, dict.rows[i]);
         REPLACE(value, VALUES[i] === null ? "—" : String(VALUES[i]));
       });
     },
@@ -283,6 +362,7 @@ function mountMultiplayerStatusBadge(root, { locale = "ko" } = {}) {
     },
     dispose() {
       DETAILS.remove();
+      STYLE?.remove();
     }
   };
 }
@@ -492,6 +572,8 @@ function paintAnchored(camera, anchor, out, paint) {
 export {
   DOMHud,
   MultiplayerStatus,
+  fixedTickNeedAt,
+  measureTickHeadroom,
   mountMultiplayerStatusBadge,
   paintAnchored,
   resolveAnchorInto
