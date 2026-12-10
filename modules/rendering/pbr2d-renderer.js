@@ -346,7 +346,15 @@ export class Pbr2DRenderer {
         this.lightClip = HAS_LIGHTING ? new Float64Array(8) : null;
         this.lightBounds = HAS_LIGHTING ? new Float64Array(4) : null;
         this.lightGrid = null;
-        this.lightStats = { candidates: 0, active: 0, culled: 0, tiled: false, tiles: 0, averageTileLights: 0, tileUploadBytes: 0 };
+        this.lightStats = {
+            candidates: 0,
+            active: 0,
+            culled: 0,
+            tiled: false,
+            tiles: 0,
+            averageTileLights: 0,
+            tileUploadBytes: 0,
+        };
         this.disposed = false;
         this.scenePipelines = new Map();
         this.worldPipeline = null;
@@ -365,7 +373,14 @@ export class Pbr2DRenderer {
             }
             for (const MODEL of this.lightingModels) {
                 const UNLIT = MODEL === 'unlit';
-                const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS, MODEL, TILED);
+                const FRAGMENT = pbr2dFragment(
+                    maxLights,
+                    heightLighting,
+                    maxShadowSteps,
+                    MAX_WORLD_STEPS,
+                    MODEL,
+                    TILED,
+                );
                 const PIPELINES = { static: null, posed: null };
                 this.scenePipelines.set(MODEL, PIPELINES);
                 PIPELINES.static = device.createPipeline({
@@ -1009,7 +1024,14 @@ export class Pbr2DRenderer {
         if (this.lightGrid) {
             this.uniforms.u_useTiles = useTiles && CLIP ? 1 : 0;
             if (this.uniforms.u_useTiles) {
-                this.lightGrid.prepare(CLIP, target.width, target.height, this.lightPositions, this.lightColors, this.lightStats.active);
+                this.lightGrid.prepare(
+                    CLIP,
+                    target.width,
+                    target.height,
+                    this.lightPositions,
+                    this.lightColors,
+                    this.lightStats.active,
+                );
                 this.lightStats.tiled = true;
                 this.lightStats.tiles = this.lightGrid.tileCount;
                 this.lightStats.averageTileLights = this.lightGrid.averageLights;

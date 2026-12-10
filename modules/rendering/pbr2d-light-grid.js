@@ -70,6 +70,7 @@ export class Pbr2DLightGrid {
         this.tileCount = 0;
         this.averageLights = 0;
         this.uploadBytes = 0;
+        this.dirty = false;
     }
 
     /**
@@ -145,8 +146,10 @@ export class Pbr2DLightGrid {
             }
         }
         this.uploadBytes = 0;
-        if (changed) {
+        this.dirty ||= changed;
+        if (this.dirty) {
             this.device.updateDataTexture(this.texture, DATA);
+            this.dirty = false;
             this.uploadBytes = DATA.byteLength;
         }
         this.tileCount = COLS * ROWS;
