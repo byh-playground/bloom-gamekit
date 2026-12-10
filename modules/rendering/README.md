@@ -56,6 +56,14 @@ Unlit은 ambient/lights를 무시하며 그림자 수광은 허용하지 않습�
 
 PERF: 선택된 모델마다 프로그램 1개(포즈 지원 시 1개 추가)를 로딩 단계에서 컴파일하고 atlas/버퍼는 공유합니다. 모델마다 draw를 분리하는 명시적인 연속 painter-order 구간은 `ceil(N / maxInstances)`입니다. 섞인 모델을 자동 정렬하거나 재질별로 draw를 만들지 않습니다. 여러 모델을 준비해도 한 구간은 한 모델만 실행합니다. 인스턴스 제출 형식은 아래 재질 테이블 옵션에 따라 선택합니다. 실제 GPU ms는 기기 측정이 필요합니다.
 
+### Light Culling / Tiled Forward (선택)
+
+`draw(..., { cullLights: true })`는 직교/affine projection의 화면 밖에 완전히 놓인 점광원 구체를 CPU에서 제외합니다. XY에서 구체가 화면에 닿을 가능성이 있으면 남기며 Z/광량으로 잘라내지 않습니다. 방향광은 항상 남습니다. 후보 목록은 maxLights보다 길어도 되지만 제외 후에도 상한을 넘으면 기존처럼 오류입니다. projective projection에서는 안전하게 전체 후보를 사용합니다. 기본 forward/cull 미사용 경로는 기존과 같습니다.
+
+`new Pbr2DRenderer(device, { maxLights: 32, tiledLights: { width: 1920, height: 1080, tileSize: 32 } })`는 최대 타깃 크기와 16/32/64/128px 타일을 로딩 시 준비합니다. 타깃이 준비한 크기보다 크면 tiled draw는 오류입니다. 이 옵션이 있으면 draw의 `cullLights`와 `useTiles`는 기본 true이며, false로 각 기능을 따로 비교할 수 있습니다. 각 타일은 방향광과 교차하는 점광원 비트마스크(최대 32)를 보관하며, fragment는 한 texel을 읽고 설정된 비트만 원래 광원 순서대로 순회합니다. 실제 거리/BRDF/그림자 계산은 유지되어 타일 경계에서 조명이 잘리지 않습니다. projective projection은 전체 forward로 돌아갑니다.
+
+PERF: 1080p 32px 타일은 60×34=2,040개, RGBA32F 32,640B GPU/복구용 CPU 원본 각각, CPU staging 40,800B(비트마스크+float plane)입니다. 마스크가 바뀌면 grid 전체 32,640B를 올리며 같은 마스크면 전송 0B. CPU 작업은 예약 타일 수+광원 타일 교차 수에 비례합니다. fragment당 1 texelFetch와 후보 비트 디코딩, sampler 하나를 추가합니다. 그림자/포즈/재질 테이블과 동일한 draw에서 사용하며 최대 8 texture units가 필요할 수 있습니다. 광원이 적거나 넓게 겹치는 장면에서는 forward가 더 빠를 수 있으므로 실제 GPU ms를 계측합니다. 비활성 생성 옵션은 그리드 및 관련 shader/sampler를 만들지 않습니다. `lightStats`는 후보/활성/제외 수, 타일 평균 후보 수, grid 업로드 bytes를 보고합니다.
+
 ### 재질 테이블 (선택형 Material ID)
 
 `materialCapacity: 256`으로 로딩 시 고정 크기 RGBA32F 재질 테이블을 생성합니다. `0`(기본값)은 기존 stream입니다. 기존 재질 핸들과 crop, opacity, emission scale API를 그대로 사용합니다. 등록한 재질의 픽셀 원점·레이어·색·PBR·emission·relief를 행에 저장하고 정점 셰이더에서 ID로 조회합니다. 정적 quad와 GPU pose, 월드 그림자가 모두 같은 테이블과 instance buffer를 공유합니다. 재질 행은 createMaterial 때만 업로드하고 releaseMaterial에서 재사용합니다. 용량 초과는 명시적인 오류이며 기존 재질은 유지합니다. frame 안에서 자동 확장이나 등록을 하지 않습니다.
@@ -223,7 +231,7 @@ PERF: 추가 VAO/GPU 메모리는 없고 최대 attribute 수만큼 CPU 상태 �
 - PBR은 정점 4개·인덱스 6개의 공통 indexed quad를 사용합니다. 장면과 월드 높이장 모두 같은 geometry buffer를 사용하며 복구 시에만 재업로드합니다. 캐스터 전용 stride도 같은 instance buffer를 재사용합니다. 장치의 vertices 통계는 여전히 제출 인덱스 수이고 실제 정점 셰이더 실행 횟수와 다릅니다.
 - stream 일반 instance는 40 float(160B), gpuPoses 선택 시 46 float(184B)를 사용하며 Height는 +8B입니다. table 일반은 14 float(56B), pose는 20 float(80B)이고 Height가 stride를 늘리지 않습니다. 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
 - 컬러/데이터 배열은 각각 지정한 크기와 레이어 수로 할당합니다. 1024² × 1 layer RGBA8 계열 배열은 4MiB, 양쪽을 쓰면 8MiB입니다. 사용하지 않는 데이터 배열은 만들지 않으며 재질 맵 부재 시 해당 샘플링은 건너뜁니다. 기존 image atlas는 재사용되는 것이 아니라 독립적이며, 별도 retained CPU pixels도 고려해야 합니다.
-- 광원은 caller가 선택한 가시 목록을 받습니다. 정방향 fragment 비용은 처리한 fragment 수 × 가시 광원 수에 비례할 수 있습니다. 구성된 최대 광원을 초과하면 명시적으로 오류를 내며 자동 생략/품질 변경은 하지 않습니다. Tiled forward light list는 후속 실측을 바탕으로 선택합니다.
+- 광원은 caller가 선택한 가시 목록을 받습니다. 정방향 fragment 비용은 처리한 fragment 수 × 가시 광원 수에 비례할 수 있습니다. 구성된 최대 광원을 초과하면 명시적으로 오류를 내며 자동 생략/품질 변경은 하지 않습니다. 선택형 CPU culling 및 Tiled Forward는 위의 비용 계약을 사용합니다. 실제 하드웨어 실측 후 선택합니다.
 - Height 조명과 자체 그림자는 명시적 옵션이며 기본 경로에서는 연산을 수행하지 않습니다. HDR/Bloom 및 GPU 포즈는 명시적 옵션이며 추가 자원/패스를 비용 계약에 따라 선택합니다.
 
 ### 검증 범위

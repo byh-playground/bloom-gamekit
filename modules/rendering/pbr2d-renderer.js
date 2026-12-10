@@ -1,6 +1,7 @@
 import { TextureAtlasArray } from './texture-atlas.js';
 import { pbr2dVertex, pbr2dFragment, pbr2dWorldVertex, WORLD_HEIGHT_FRAGMENT } from './pbr2d-shader.js';
 import { poseRendererOf } from './pose-renderer.js';
+import { Pbr2DLightGrid, prepareLightProjection, projectedPointBounds, offscreenLight } from './pbr2d-light-grid.js';
 
 // PERF: 한 파츠당 40 float = 160B/frame. 2,000개 × 60fps = 19.2MB/s CPU→GPU 제출량(이론값).
 // 기존 6 × 84B/quad와 비교한 제출량이며 GPU 시간/FPS가 아니다.
@@ -78,6 +79,10 @@ const POSED_UNIFORMS = { ...UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 const UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 function reliefAttributes(attributes, offset, enabled) {
     return enabled ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }] : attributes;
+}
+
+function tiledUniforms(uniforms, enabled) {
+    return enabled ? { ...uniforms, u_tileMasks: '1i', u_tileSize: '1f', u_useTiles: '1i' } : uniforms;
 }
 
 function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
@@ -191,6 +196,11 @@ export class Pbr2DRenderer {
      * 실제 가시 목록 L개 × 조명 fragment F개의 검사 상한. 1080p 1회 피복에서 8/20/32광원은
      * 약 16.59/41.47/66.36M 검사/frame; overlap이 늘면 F도 증가한다. GPU ms는 별도 실측.
      * 광원 uniform 배열 32B × capacity; 활성 광원이 적어도 컴파일 상한은 달라지지 않는다.
+     * @param {object|null} [options.tiledLights=null] {width,height,tileSize:16/32/64/128}.
+     * PERF: 고정 grid RGBA32F 16B/tile, CPU staging 20B/tile, 복구 원본 별도.
+     * 1080p 32px tile=2,040개(32,640B/grid). 변경된 마스크만 grid 업로드, fragment당 1 read + 후보 순회.
+     * 광원/타일 멤버십 CPU 비용과 shader mask 연산은 별도. 밀집/소수 광원에서는 일반 forward가 유리할 수 있다.
+     * 미선택 시 관련 sampler/texture/shader는 없고, useTiles:false로 실행 중 비교 가능.
      * @param {object} [options.atlas] 색상/데이터 각각의 width × height × layers × 4B GPU 예약량.
      * 1024² × 1 layer 기준 배열당 4MiB, 모두 사용하면 8MiB. 미사용 데이터 배열은 생성하지 않는다.
      * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
@@ -225,6 +235,7 @@ export class Pbr2DRenderer {
             heightLighting = false,
             maxShadowSteps = 0,
             worldShadows = null,
+            tiledLights = null,
         } = {},
     ) {
         if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
@@ -263,8 +274,12 @@ export class Pbr2DRenderer {
             throw new TypeError('lightingModels must be a nonempty unique list of pbr, lit or unlit');
         }
         const HAS_LIGHTING = lightingModels.some((model) => model !== 'unlit');
-        if (!HAS_LIGHTING && heightLighting) {
-            throw new TypeError('Height lighting requires a lit or pbr model');
+        if (!HAS_LIGHTING && (heightLighting || tiledLights !== null)) {
+            throw new TypeError('Height/tiled lighting requires a lit or pbr model');
+        }
+        const TILED = tiledLights !== null;
+        if (TILED && (!tiledLights || typeof tiledLights !== 'object')) {
+            throw new TypeError('tiledLights requires a grid configuration');
         }
         if (
             !Number.isSafeInteger(materialCapacity) ||
@@ -292,7 +307,11 @@ export class Pbr2DRenderer {
         }
         if (
             device.maxTextures <
-                (HAS_LIGHTING ? 2 : 1) + (gpuPoses ? 3 : 0) + (MAX_WORLD_STEPS ? 1 : 0) + (TABLE ? 1 : 0) ||
+                (HAS_LIGHTING ? 2 : 1) +
+                    (gpuPoses ? 3 : 0) +
+                    (MAX_WORLD_STEPS ? 1 : 0) +
+                    (TABLE ? 1 : 0) +
+                    (TILED ? 1 : 0) ||
             device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)
         ) {
             throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
@@ -324,6 +343,10 @@ export class Pbr2DRenderer {
         this.staging = new Float32Array(maxInstances * this.instanceFloats);
         this.lightPositions = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
         this.lightColors = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
+        this.lightClip = HAS_LIGHTING ? new Float64Array(8) : null;
+        this.lightBounds = HAS_LIGHTING ? new Float64Array(4) : null;
+        this.lightGrid = null;
+        this.lightStats = { candidates: 0, active: 0, culled: 0, tiled: false, tiles: 0, averageTileLights: 0, tileUploadBytes: 0 };
         this.disposed = false;
         this.scenePipelines = new Map();
         this.worldPipeline = null;
@@ -337,9 +360,12 @@ export class Pbr2DRenderer {
             if (TABLE) {
                 this.materialTable = device.createDataTexture(this.materialRow.length / 4, materialCapacity);
             }
+            if (TILED) {
+                this.lightGrid = new Pbr2DLightGrid(device, tiledLights);
+            }
             for (const MODEL of this.lightingModels) {
                 const UNLIT = MODEL === 'unlit';
-                const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS, MODEL);
+                const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS, MODEL, TILED);
                 const PIPELINES = { static: null, posed: null };
                 this.scenePipelines.set(MODEL, PIPELINES);
                 PIPELINES.static = device.createPipeline({
@@ -348,11 +374,14 @@ export class Pbr2DRenderer {
                     stride: 8,
                     instanceStride: STRIDE,
                     attributes: STATIC_ATTRIBUTES,
-                    uniforms: materialUniforms(
-                        UNLIT
-                            ? UNLIT_UNIFORMS
-                            : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
-                        TABLE,
+                    uniforms: tiledUniforms(
+                        materialUniforms(
+                            UNLIT
+                                ? UNLIT_UNIFORMS
+                                : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                            TABLE,
+                        ),
+                        TILED && !UNLIT,
                     ),
                 });
                 if (gpuPoses) {
@@ -362,11 +391,14 @@ export class Pbr2DRenderer {
                         stride: 8,
                         instanceStride: STRIDE,
                         attributes: ANIMATED_ATTRIBUTES,
-                        uniforms: materialUniforms(
-                            UNLIT
-                                ? UNLIT_POSED_UNIFORMS
-                                : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
-                            TABLE,
+                        uniforms: tiledUniforms(
+                            materialUniforms(
+                                UNLIT
+                                    ? UNLIT_POSED_UNIFORMS
+                                    : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                                TABLE,
+                            ),
+                            TILED && !UNLIT,
                         ),
                     });
                 }
@@ -543,6 +575,16 @@ export class Pbr2DRenderer {
                 }
             }
         }
+        if (TILED) {
+            for (const COMMAND of [this.command, this.poseCommand]) {
+                if (COMMAND) {
+                    COMMAND.uniforms.u_tileMasks = COMMAND.textures.length;
+                    COMMAND.uniforms.u_tileSize = this.lightGrid.tileSize;
+                    COMMAND.uniforms.u_useTiles = 0;
+                    COMMAND.textures.push(this.lightGrid.texture);
+                }
+            }
+        }
     }
 
     _ready() {
@@ -703,14 +745,14 @@ export class Pbr2DRenderer {
         return true;
     }
 
-    _lights(lights) {
-        if (!Array.isArray(lights) || lights.length > this.maxLights) {
+    _lights(lights, clip) {
+        if (!Array.isArray(lights) || (!clip && lights.length > this.maxLights)) {
             throw new RangeError('Visible light list exceeds the configured PBR light capacity');
         }
+        let count = 0;
         for (let i = 0; i < lights.length; i++) {
             const LIGHT = lights[i],
-                DIRECTIONAL = LIGHT.type === 'directional',
-                OFFSET = i * 4;
+                DIRECTIONAL = LIGHT.type === 'directional';
             if (!DIRECTIONAL && LIGHT.type !== 'point') {
                 throw new TypeError('PBR light type must be point or directional');
             }
@@ -726,8 +768,19 @@ export class Pbr2DRenderer {
             }
             const COLOR = vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, 'light color');
             const INTENSITY = range(LIGHT.intensity ?? 1, 0, 65504, 'light intensity');
+            const RADIUS = DIRECTIONAL ? 0 : range(LIGHT.radius, 0.0001, 1e12, 'light radius');
+            if (clip && !DIRECTIONAL) {
+                projectedPointBounds(clip, POSITION, RADIUS, this.lightBounds);
+                if (offscreenLight(this.lightBounds)) {
+                    continue;
+                }
+            }
+            if (count >= this.maxLights) {
+                throw new RangeError('Visible light list exceeds the configured PBR light capacity');
+            }
+            const OFFSET = count * 4;
             this.lightPositions.set(POSITION, OFFSET);
-            this.lightPositions[OFFSET + 3] = DIRECTIONAL ? 0 : range(LIGHT.radius, 0.0001, 1e12, 'light radius');
+            this.lightPositions[OFFSET + 3] = RADIUS;
             this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
             this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
             this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
@@ -736,8 +789,19 @@ export class Pbr2DRenderer {
                 (DIRECTIONAL ? 1 : 0) +
                 (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0) +
                 (this.maxWorldSteps && LIGHT.castShadow === true ? 4 : 0);
+            count++;
         }
-        this.uniforms.u_lightCount = lights.length;
+        this.uniforms.u_lightCount = count;
+        this.lightStats.candidates = lights.length;
+        this.lightStats.active = count;
+        this.lightStats.culled = lights.length - count;
+    }
+
+    _resetTileStats() {
+        this.lightStats.tiled = false;
+        this.lightStats.tiles = 0;
+        this.lightStats.averageTileLights = this.lightStats.active;
+        this.lightStats.tileUploadBytes = 0;
     }
 
     _write(instance, offset, owner, worldPass) {
@@ -840,6 +904,9 @@ export class Pbr2DRenderer {
     /**
      * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
      * lightingModel selects one precompiled model for this run. Unlit ignores ambient/lights and rejects shadow steps.
+     * cullLights removes only point spheres with no overlap of the affine view. Directional lights always stay.
+     * useTiles selects the prepared grid. Non-affine projection falls back to ordinary forward; no light is dropped.
+     * Visible lights exceeding maxLights remain an explicit error. No automatic brightness/quality reduction.
      * The caller has already bound a linear color target and flushed earlier target-specific work.
      * PERF: N × stride bytes, stream 160/184B (+height 8B), table 56/80B; ceil(N / maxInstances) draws per call.
      * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
@@ -860,6 +927,8 @@ export class Pbr2DRenderer {
             lightingModel = this.lightingModels[0],
             ambient = BLACK,
             lights = EMPTY_LIGHTS,
+            cullLights = this.lightGrid !== null,
+            useTiles = this.lightGrid !== null,
             heightStrength = 1,
             shadowSteps = 0,
             shadowBias = 0.015,
@@ -887,6 +956,8 @@ export class Pbr2DRenderer {
             if (shadowSteps !== 0 || worldShadowSteps !== 0) {
                 throw new RangeError('Unlit draws cannot receive shadows');
             }
+            this.lightStats.candidates = this.lightStats.active = this.lightStats.culled = 0;
+            this._resetTileStats();
             this.unlitCommand.uniforms.u_projection = PROJECTION;
             this.unlitCommand.pipeline = PIPELINES.static;
             if (this.unlitPoseCommand) {
@@ -901,7 +972,13 @@ export class Pbr2DRenderer {
         }
         this.uniforms.u_projection = PROJECTION;
         this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, 'ambient');
-        this._lights(lights);
+        if (typeof cullLights !== 'boolean' || typeof useTiles !== 'boolean' || (useTiles && !this.lightGrid)) {
+            throw new TypeError('Invalid light culling / tiled grid selection');
+        }
+        const CLIP =
+            (cullLights || useTiles) && prepareLightProjection(PROJECTION, this.lightClip) ? this.lightClip : null;
+        this._lights(lights, cullLights ? CLIP : null);
+        this._resetTileStats();
         if (!SHADOW_STEPS.includes(shadowSteps) || shadowSteps > this.maxShadowSteps) {
             throw new RangeError('shadowSteps must be 0, 4, 8 or 16 within the prepared capacity');
         }
@@ -929,6 +1006,16 @@ export class Pbr2DRenderer {
         }
         // Preserve painter order. Submit one contiguous scene run.
         this.device.flushBatchers('pbr2dDraw');
+        if (this.lightGrid) {
+            this.uniforms.u_useTiles = useTiles && CLIP ? 1 : 0;
+            if (this.uniforms.u_useTiles) {
+                this.lightGrid.prepare(CLIP, target.width, target.height, this.lightPositions, this.lightColors, this.lightStats.active);
+                this.lightStats.tiled = true;
+                this.lightStats.tiles = this.lightGrid.tileCount;
+                this.lightStats.averageTileLights = this.lightGrid.averageLights;
+                this.lightStats.tileUploadBytes = this.lightGrid.uploadBytes;
+            }
+        }
         return this._submit(instances, this.command, this.poseCommand, false);
     }
 
@@ -1039,6 +1126,9 @@ export class Pbr2DRenderer {
             } else if (!unlit) {
                 UNIFORMS.u_ambient = VALUES.u_ambient;
                 UNIFORMS.u_lightCount = VALUES.u_lightCount;
+                if (this.lightGrid) {
+                    UNIFORMS.u_useTiles = VALUES.u_useTiles;
+                }
                 if (this.maxShadowSteps) {
                     UNIFORMS.u_shadowSteps = VALUES.u_shadowSteps;
                     UNIFORMS.u_shadowBias = VALUES.u_shadowBias;
@@ -1083,6 +1173,8 @@ export class Pbr2DRenderer {
                 }
             }
         }
+        this.lightGrid?.dispose();
+        this.lightGrid = null;
         if (this.materialTable) {
             this.device.deleteTexture(this.materialTable);
             this.materialTable = null;

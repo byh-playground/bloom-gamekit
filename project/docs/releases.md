@@ -1,3 +1,7 @@
+## v0.67.42 (2026-12-10)
+
+- rendering: 선택형 화면 밖 점광원 culling 및 32-light tile mask forward. 기존 광원 순서/BRDF/그림자 유지, 조명 예제에서 범위·forward/tile 비교 및 진단 추가.
+
 ## v0.67.41 (2026-12-10)
 
 - rendering: 장치 소유 VAO의 반복 레이아웃과 변경되지 않은 정점 속성 상태 재사용. 기존 명시적 렌더 상태 및 context 복구 유지, 프레임별 진단 추가.

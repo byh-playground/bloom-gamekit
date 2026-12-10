@@ -175,7 +175,14 @@ void main() {
 }
 
 // #define is bounded at pipeline creation, never a new shader variant per material or per light count.
-export function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = 'pbr') {
+export function pbr2dFragment(
+    maxLights,
+    heightLighting = false,
+    maxShadowSteps = 0,
+    maxWorldSteps = 0,
+    model = 'pbr',
+    tiled = false,
+) {
     if (model === 'unlit') {
         return UNLIT_FRAGMENT;
     }
@@ -183,6 +190,7 @@ export function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps 
 precision highp float;
 precision highp sampler2DArray;
 ${model === 'lit' ? '#define SIMPLE_LIT 1' : ''}
+${tiled ? '#define TILED_LIGHTS 1\nprecision highp int;' : ''}
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
@@ -196,6 +204,21 @@ uniform vec3 u_ambient;
 uniform int u_lightCount;
 uniform vec4 u_lightPositionRadius[MAX_LIGHTS];
 uniform vec4 u_lightColorType[MAX_LIGHTS];
+#ifdef TILED_LIGHTS
+uniform highp sampler2D u_tileMasks;
+uniform float u_tileSize;
+uniform int u_useTiles;
+// GLSL ES 300 bitwise ops only. Iterate set bits in source order without requiring findLSB extensions.
+int firstTileLight(uint bits) {
+    int index = 0;
+    if ((bits & 65535u) == 0u) { bits >>= 16u; index += 16; }
+    if ((bits & 255u) == 0u) { bits >>= 8u; index += 8; }
+    if ((bits & 15u) == 0u) { bits >>= 4u; index += 4; }
+    if ((bits & 3u) == 0u) { bits >>= 2u; index += 2; }
+    if ((bits & 1u) == 0u) index += 1;
+    return index;
+}
+#endif
 in vec2 v_corner;
 in vec3 v_world;
 flat in vec4 v_normalBasis;
@@ -347,7 +370,22 @@ void main() {
     // PERF: at most L iterations per surviving fragment, no per-light draw. Out-of-radius point lights
     // skip BRDF but still incur the distance check. Directional lights cover all surviving fragments.
     // More overlapping sprites amplify fragment work even if draw count remains constant.
-    for (int i = 0; i < MAX_LIGHTS; ++i) {
+    #ifdef TILED_LIGHTS
+    uint bits = 0u;
+    if (u_useTiles != 0) {
+        vec2 maskPair = texelFetch(u_tileMasks, ivec2(gl_FragCoord.xy / u_tileSize), 0).rg;
+        bits = uint(maskPair.x) | (uint(maskPair.y) << 16u);
+    }
+    #endif
+    for (int stepIndex = 0; stepIndex < MAX_LIGHTS; ++stepIndex) {
+        int i = stepIndex;
+        #ifdef TILED_LIGHTS
+        if (u_useTiles != 0) {
+            if (bits == 0u) break;
+            i = firstTileLight(bits);
+            bits &= bits - 1u;
+        }
+        #endif
         if (i >= u_lightCount) break;
         vec4 pr = u_lightPositionRadius[i];
         vec4 ct = u_lightColorType[i];
