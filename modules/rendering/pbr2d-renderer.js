@@ -1,6 +1,8 @@
 import { TextureAtlasArray } from './texture-atlas.js';
 import { PBR2D_VERTEX, pbr2dFragment } from './pbr2d-shader.js';
 
+// PERF: 한 파츠당 40 float = 160B/frame. 2,000개 × 60fps = 19.2MB/s CPU→GPU 제출량(이론값).
+// 기존 6 × 84B/quad와 비교한 제출량이며 GPU 시간/FPS가 아니다.
 const INSTANCE_FLOATS = 40;
 const INSTANCE_BYTES = INSTANCE_FLOATS * 4;
 const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
@@ -77,6 +79,21 @@ function prepareAlbedo(source) {
  * caller-owned bound render target. No camera, game sorting, postprocessing or simulation policy.
  */
 export class Pbr2DRenderer {
+    /**
+     * PERF: 아래 비용은 구조적 상한/계산값이며 장치별 GPU 시간(ms)은 실제 timer query로 측정한다.
+     * @param {object} device 호출자 소유 WebGLDevice.
+     * @param {object} [options]
+     * @param {number} [options.maxInstances=2048] 연속 구간 N개의 draw = ceil(N / capacity).
+     * CPU staging과 GPU instance buffer는 각각 capacity × 160B 선할당(기본 각각 320KiB).
+     * 용량이 작으면 draw/업로드 호출이 늘고, 커지면 예약 메모리가 증가한다.
+     * @param {number} [options.maxLights=8] 컴파일된 광원 상한 1..32. 광원별 draw는 없다.
+     * 실제 가시 목록 L개 × 조명 fragment F개의 검사 상한. 1080p 1회 피복에서 8/20/32광원은
+     * 약 16.59/41.47/66.36M 검사/frame; overlap이 늘면 F도 증가한다. GPU ms는 별도 실측.
+     * 광원 uniform 배열 32B × capacity; 활성 광원이 적어도 컴파일 상한은 달라지지 않는다.
+     * @param {object} [options.atlas] 색상/데이터 각각의 width × height × layers × 4B GPU 예약량.
+     * 1024² × 1 layer 기준 배열당 4MiB, 모두 사용하면 8MiB. 미사용 데이터 배열은 생성하지 않는다.
+     * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
+     */
     constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {} } = {}) {
         if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
             throw new TypeError('A ready WebGLDevice outside a frame is required');
@@ -185,7 +202,13 @@ export class Pbr2DRenderer {
         return this[KEY];
     }
 
-    /** Maps have the same untrimmed dimensions. All factors and light colors use linear values. */
+    /**
+     * Maps have the same untrimmed dimensions. All factors and light colors use linear values.
+     * PERF: albedo 1 sample/covered fragment; optional normal, ormh, emissive add 1 sample each.
+     * All maps use 4B/texel plus gutters and reserved atlas space, not 4 additional draw calls.
+     * Omit unused maps to skip samples. Setting a factor to zero does not remove a present map's sample.
+     * Asset registration performs pixel conversion, copies and upload outside the frame; reuse material handles.
+     */
     createMaterial({ textures, factors = {} } = {}) {
         this._assetsReady();
         const ALBEDO = textures?.albedo,
@@ -361,6 +384,9 @@ export class Pbr2DRenderer {
     /**
      * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
      * The caller has already bound a linear color target and flushed earlier target-specific work.
+     * PERF: N × 160B stream upload; ceil(N / maxInstances) draws per call, independent of light/material count.
+     * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA32F 31.64MiB.
+     * RGBA8 clips radiance > 1. HDR, resolve, Bloom, height ray marching are not implemented here.
      */
     draw(instances, { target, projection, ambient = BLACK, lights = EMPTY_LIGHTS } = {}) {
         this._ready();
@@ -379,6 +405,8 @@ export class Pbr2DRenderer {
         if (!this.colorAtlas || this.colorAtlas.disposed) {
             throw new Error('No live PBR material atlas');
         }
+        // PERF: 기존 vector/mesh와 교차 호출할 때 painter order를 위해 flush가 발생할 수 있다.
+        // 같은 장면의 연속 PBR 파츠는 한 draw(instances, ...)에 모아 호출한다.
         this.device.flushBatchers('pbr2dDraw');
         if (this.restoreCount !== this.device.stats.restores) {
             this.device.uploadVertices(this.cornerBuffer, CORNERS);

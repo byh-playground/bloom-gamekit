@@ -86,6 +86,7 @@ vec3 fresnel(float cosine, vec3 f0) {
     return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
 }
 void main() {
+    // PERF: one mandatory texture read; reject transparent pixels before optional maps and the light loop.
     vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x, u_colorTexel));
     float opacity = sampleColor.a * v_color.a;
     if (opacity <= 0.0) discard;
@@ -112,6 +113,9 @@ void main() {
     float a = roughness * roughness;
     float a2 = a * a;
     float k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    // PERF: at most L iterations per surviving fragment, no per-light draw. Out-of-radius point lights
+    // skip BRDF but still incur the distance check. Directional lights cover all surviving fragments.
+    // More overlapping sprites amplify fragment work even if draw count remains constant.
     for (int i = 0; i < MAX_LIGHTS; ++i) {
         if (i >= u_lightCount) break;
         vec4 pr = u_lightPositionRadius[i];
@@ -143,6 +147,7 @@ void main() {
         vec3 diffuse = (1.0 - f) * (1.0 - metal) * base / PI;
         radiance += (diffuse + specular) * ct.rgb * (nl * attenuation);
     }
+    // PERF: independent emissive is at most one texture read; it never adds light iterations or a bloom pass.
     vec3 emission = v_emission.rgb;
     if (v_layers.w >= 0.0) {
         emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w, u_colorTexel)).rgb;

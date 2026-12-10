@@ -74,15 +74,12 @@ export async function exercisePbr2D(page) {
             plain: render([PLAIN_INSTANCE]),
             occluded: render([OCCLUDED_INSTANCE]),
             emission: render([{ material: GLOW, matrix: MATRIX }], BLACK),
-            alpha: render([
-                { material: RED, matrix: MATRIX },
-                { material: BLUE, matrix: MATRIX },
-            ]),
+            alpha: render([{ material: RED, matrix: MATRIX }, { material: BLUE, matrix: MATRIX }]),
             normal: render([{ material: NORMAL, matrix: MATRIX }], BLACK, SIDE_LIGHT),
             mirrored: render([{ material: NORMAL, matrix: MIRROR }], BLACK, SIDE_LIGHT),
             population: [],
         };
-        for (const COUNT of [1, 100, 500, 1000, 2049]) {
+        for (const COUNT of [1, 100, 500, 1000, 2000, 2048, 2049, 4097]) {
             const INSTANCES = Array.from({ length: COUNT }, (_, i) => ({
                 material: i % 2 ? PLAIN : OCCLUDED,
                 matrix: [1, 0, 0, 1, i % 64, Math.floor(i / 64) % 64],

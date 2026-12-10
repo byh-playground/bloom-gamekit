@@ -95,6 +95,8 @@ The output is **linear premultiplied radiance**, not display-encoded RGB. The ca
 
 ### 배치 및 비용 계약
 
+주의 옵션의 비용 식은 `Pbr2DRenderer`의 생성자 및 draw JSDoc과 GLSL의 fragment/light loop에 함께 명시합니다. 실제 GPU ms 및 P99는 장치/해상도/광원 피복/overdraw에 의존하므로 고정 수치로 단정하지 않습니다. 2,000 파츠 × 20광원은 한 연속 구간에서 1 draw, 320KB/frame instance 제출량이며, 1080p 한 번 피복이면 최대 약 4,147만 광원 검사/frame입니다. 20광원을 선택하려면 생성 시 `maxLights >= 20`을 명시해야 합니다.
+
 - 재질별/광원별 draw를 만들지 않습니다. 연속해서 제출한 PBR instance N개의 draw 수는 `ceil(N / maxInstances)`입니다. 서로 다른 맵/재질은 같은 두 배열의 region/layer로 지정합니다. 광원 수는 draw 수를 늘리지 않습니다. 기존 vector/mesh와 교차 제출할 경우 호출자의 순서 경계에서 추가 draw가 생길 수 있으며 이후 실제 소비자 통합에서 검증합니다.
 - 한 instance는 40 float(160B)를 사용하고 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
 - 컬러/데이터 배열은 각각 지정한 크기와 레이어 수로 할당합니다. 1024² × 1 layer RGBA8 계열 배열은 4MiB, 양쪽을 쓰면 8MiB입니다. 사용하지 않는 데이터 배열은 만들지 않으며 재질 맵 부재 시 해당 샘플링은 건너뜁니다. 기존 image atlas는 재사용되는 것이 아니라 독립적이며, 별도 retained CPU pixels도 고려해야 합니다.
@@ -103,7 +105,7 @@ The output is **linear premultiplied radiance**, not display-encoded RGB. The ca
 
 ### 검증 범위
 
-`project/tests/browser.e2e.mjs`의 PBR scene은 실제 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 노말 미러링, 1/100/500/1000/2049 instance × 0/1/4/8 light의 draw 및 upload counters와 context 복구/해제를 확인합니다. GPU/브라우저 검증 전 실험 경로로 다루며, 소프트웨어 WebGL 수치도 실제 기기 FPS로 해석하지 않습니다.
+`project/tests/browser.e2e.mjs`의 PBR scene은 실제 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 노말 미러링, 1/100/500/1000/2000/2048/2049/4097 instance × 0/1/4/8 light의 draw 및 upload counters와 context 복구/해제를 확인합니다. GPU/브라우저 검증 전 실험 경로로 다루며, 소프트웨어 WebGL 수치도 실제 기기 FPS로 해석하지 않습니다.
 
 성능 승인용 별도 계측은 동일한 해상도/장면/시드/파츠 수로 unlit baseline과 비교합니다. CPU submit P50/P95/P99, GPU timer query(지원 시 disjoint 제외), 프레임 interval P99, draw count, upload bytes, atlas/target bytes, fragment overdraw 및 광원 수를 별도로 기록합니다. 720p/1080p와 실제 소비 게임의 대표 모바일 GPU 검증이 필요합니다.
 
