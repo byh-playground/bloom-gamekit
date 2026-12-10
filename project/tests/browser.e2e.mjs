@@ -1444,6 +1444,7 @@ try {
     REPORT.textureArrayExample = [];
     REPORT.materialsExample = [];
     REPORT.paintExample = [];
+    REPORT.pbrExample = [];
     for (const [NAME, OPTIONS] of [
         ['desktop', { viewport: { width: 1000, height: 700 } }],
         ['touch', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
@@ -1568,6 +1569,56 @@ try {
         assert.equal(PAINT_RESULT.clipped, false);
         assert.equal(PAINT_RESULT.glError, 0);
         REPORT.paintExample.push({ name: NAME, ...PAINT_RESULT });
+        await PRESS('#tab-pbr');
+        await EXAMPLES_PAGE.waitForFunction(() => Boolean(window.renderingExamples.pbr));
+        await CHECK_LAYOUT('pbr');
+        const PBR_RESULT = await EXAMPLES_PAGE.evaluate(() => {
+            const EXAMPLE = window.renderingExamples.pbr,
+                FIRST = EXAMPLE.readPixel(120, 200),
+                BEFORE = { draws: EXAMPLE.draws, total: EXAMPLE.device.stats.drawCalls };
+            return { first: FIRST, before: BEFORE };
+        });
+        await EXAMPLES_PAGE.selectOption('#pbr-mode', 'albedo');
+        const ALBEDO_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(120, 200));
+        assert.notDeepEqual(ALBEDO_PIXEL, PBR_RESULT.first, 'PBR lighting changes the material pixels');
+        await EXAMPLES_PAGE.selectOption('#pbr-mode', 'lit');
+        await PRESS('#pbr-normal');
+        assert.equal(await EXAMPLES_PAGE.isChecked('#pbr-normal'), false);
+        await PRESS('#pbr-normal');
+        await EXAMPLES_PAGE.selectOption('#pbr-count', '2000');
+        await EXAMPLES_PAGE.selectOption('#pbr-lights', '20');
+        const STRESS = await EXAMPLES_PAGE.evaluate(() => {
+            const EXAMPLE = window.renderingExamples.pbr;
+            EXAMPLE.drawFrame();
+            return {
+                count: EXAMPLE.count,
+                lights: EXAMPLE.activeLights,
+                draws: EXAMPLE.draws,
+                total: EXAMPLE.device.stats.drawCalls,
+                bytes: EXAMPLE.device.stats.bufferBytes,
+                uploads: EXAMPLE.device.stats.textureUploads,
+            };
+        });
+        assert.deepEqual(STRESS, { count: 2000, lights: 20, draws: 1, total: 2, bytes: 320000, uploads: 0 });
+        await EXAMPLES_PAGE.selectOption('#pbr-count', '4097');
+        await EXAMPLES_PAGE.selectOption('#pbr-lights', '32');
+        const BOUNDARY = await EXAMPLES_PAGE.evaluate(() => {
+            const EXAMPLE = window.renderingExamples.pbr;
+            EXAMPLE.drawFrame();
+            return { draws: EXAMPLE.draws, total: EXAMPLE.device.stats.drawCalls, error: EXAMPLE.device.gl.getError() };
+        });
+        assert.deepEqual(BOUNDARY, { draws: 3, total: 4, error: 0 });
+        await EXAMPLES_PAGE.selectOption('#pbr-count', '4');
+        await EXAMPLES_PAGE.selectOption('#pbr-lights', '1');
+        const MARKER_BEFORE = await EXAMPLES_PAGE.locator('#pbr-marker').getAttribute('style');
+        if (NAME === 'touch') {
+            await EXAMPLES_PAGE.locator('#canvas-pbr').tap({ position: { x: 20, y: 25 } });
+        } else {
+            await EXAMPLES_PAGE.locator('#canvas-pbr').click({ position: { x: 20, y: 25 } });
+        }
+        const MARKER_AFTER = await EXAMPLES_PAGE.locator('#pbr-marker').getAttribute('style');
+        assert.notEqual(MARKER_AFTER, MARKER_BEFORE, 'Pointer input moves the main light');
+        REPORT.pbrExample.push({ name: NAME, ...PBR_RESULT, stress: STRESS, boundary: BOUNDARY });
         assert.equal(EXAMPLES_ERRORS.length, 0, EXAMPLES_ERRORS.join('\n'));
         await EXAMPLES_PAGE.close();
     }

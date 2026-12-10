@@ -66,6 +66,84 @@
             border: 1px solid #526374;
             border-radius: 12px;
         }
+        .pbr-stage {
+            position: relative;
+            width: min(100%, calc((100vh - 250px) * 1.8));
+            margin: 0 auto;
+        }
+        .pbr-stage canvas {
+            box-sizing: border-box;
+            width: 100%;
+            min-width: 0;
+            touch-action: none;
+            cursor: crosshair;
+        }
+        #pbr-marker {
+            position: absolute;
+            width: 14px;
+            height: 14px;
+            border: 2px solid #fff6be;
+            border-radius: 50%;
+            box-shadow: 0 0 12px #ffc66d;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+        .pbr-controls,
+        .pbr-metrics {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+            gap: 8px;
+            margin: 10px 0;
+        }
+        .pbr-controls label,
+        .pbr-metrics div {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 4px;
+            min-height: 56px;
+            padding: 8px;
+            border-radius: 10px;
+            background: #1b2a38;
+            color: #a9bdcb;
+            font-size: 13px;
+        }
+        .pbr-controls select {
+            min-height: 44px;
+            width: 100%;
+            color: inherit;
+            background: #101923;
+            border: 1px solid #526374;
+            border-radius: 6px;
+            font: inherit;
+        }
+        .pbr-controls input {
+            accent-color: #8fd0ea;
+            max-width: 100%;
+        }
+        .pbr-controls label:has(input[type='checkbox']) {
+            flex-direction: row;
+            align-items: center;
+            justify-content: flex-start;
+        }
+        .pbr-metrics strong {
+            color: #dce8f1;
+            font-size: 18px;
+            font-variant-numeric: tabular-nums;
+        }
+        .pbr-map-grid {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 8px;
+            text-align: center;
+            font-size: 11px;
+        }
+        .pbr-map-grid canvas {
+            box-sizing: border-box;
+            width: 100%;
+            min-width: 0;
+            margin-bottom: 4px;
+        }
         [hidden] {
             display: none;
         }
@@ -76,6 +154,7 @@
             <button id="tab-vector" type="button" role="tab" aria-controls="panel-vector">벡터</button>
             <button id="tab-atlas" type="button" role="tab" aria-controls="panel-atlas">아틀라스</button>
             <button id="tab-materials" type="button" role="tab" aria-controls="panel-materials">재질</button>
+            <button id="tab-pbr" type="button" role="tab" aria-controls="panel-pbr">2D PBR</button>
             <button id="tab-paint" type="button" role="tab" aria-controls="panel-paint">그라디언트</button>
             <button id="tab-face" type="button" role="tab" aria-controls="panel-face">표정</button>
             <button id="tab-three" type="button" role="tab" aria-controls="panel-three">three.js</button>
@@ -130,6 +209,98 @@
                 <li>
                     SVG에서 만드는 에셋은 <code>vector-assets</code>의 <code>createVectorActor</code>가 같은 재질을
                     씁니다.
+                </li>
+            </ul>
+        </section>
+
+        <section id="panel-pbr" role="tabpanel" aria-labelledby="tab-pbr" hidden>
+            <p>
+                세라믹 · 금속 · 발광 회로와 바닥이 같은 광원을 공유합니다. 화면을 누르거나 드래그해 광원을 이동하세요.
+            </p>
+            <div class="pbr-stage">
+                <canvas
+                    id="canvas-pbr"
+                    width="720"
+                    height="400"
+                    tabindex="0"
+                    aria-label="PBR 장면, 방향키로 광원 이동"
+                ></canvas>
+                <div id="pbr-marker" aria-hidden="true"></div>
+            </div>
+            <p id="stats-pbr" aria-live="polite"></p>
+            <div class="pbr-metrics">
+                <div>전체 draw<strong id="pbr-total-draws">—</strong></div>
+                <div>버퍼 업로드/frame<strong id="pbr-upload">—</strong></div>
+                <div>GPU 자원 예약량<strong id="pbr-memory">—</strong></div>
+                <div>CPU 제출<strong id="pbr-cpu">—</strong></div>
+                <div>GPU timer (지원 시)<strong id="pbr-gpu">—</strong></div>
+                <div>rAF 평균<strong id="pbr-fps">—</strong></div>
+            </div>
+            <div class="pbr-controls">
+                <button id="pbr-move" type="button" aria-pressed="false">광원 자동 이동</button>
+                <label>
+                    인스턴스 (바닥 포함)
+                    <select id="pbr-count">
+                        <option value="4">4 · 재질 비교</option>
+                        <option value="100">100</option>
+                        <option value="2000">2,000</option>
+                        <option value="2048">2,048</option>
+                        <option value="2049">2,049</option>
+                        <option value="4097">4,097</option>
+                    </select>
+                </label>
+                <label>
+                    광원 수
+                    <select id="pbr-lights">
+                        <option value="0">0</option>
+                        <option value="1" selected>1</option>
+                        <option value="4">4</option>
+                        <option value="8">8</option>
+                        <option value="20">20</option>
+                        <option value="32">32</option>
+                    </select>
+                </label>
+                <label>
+                    표시
+                    <select id="pbr-mode">
+                        <option value="lit">PBR 조명</option>
+                        <option value="albedo">Albedo 원본</option>
+                    </select>
+                </label>
+                <label
+                    >높이 Z <output id="pbr-height-value">115</output
+                    ><input id="pbr-height" type="range" min="30" max="400" value="115"
+                /></label>
+                <label
+                    >광량 <output id="pbr-intensity-value">4</output
+                    ><input id="pbr-intensity" type="range" min="0" max="8" step="0.1" value="4"
+                /></label>
+                <label
+                    >환경광 <output id="pbr-ambient-value">0.24</output
+                    ><input id="pbr-ambient" type="range" min="0" max="1" step="0.01" value="0.24"
+                /></label>
+                <label><input id="pbr-normal" type="checkbox" checked /> Normal</label>
+                <label><input id="pbr-ormh" type="checkbox" checked /> ORMH</label>
+                <label><input id="pbr-emissive" type="checkbox" checked /> Emissive</label>
+            </div>
+            <p>발광 회로의 재질 맵</p>
+            <div class="pbr-map-grid">
+                <div><canvas id="pbr-map-albedo" width="96" height="96"></canvas>Albedo</div>
+                <div><canvas id="pbr-map-normal" width="96" height="96"></canvas>Normal</div>
+                <div><canvas id="pbr-map-ormh" width="96" height="96"></canvas>ORM (RGB)</div>
+                <div><canvas id="pbr-map-height" width="96" height="96"></canvas>Height (A)</div>
+                <div><canvas id="pbr-map-emissive" width="96" height="96"></canvas>Emissive</div>
+            </div>
+            <ul>
+                <li>실제 Pbr2DRenderer 사용. 장면 draw는 ceil(인스턴스 / 2,048), 화면 sRGB 출력은 1회 추가됩니다.</li>
+                <li>맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼 합계입니다.</li>
+                <li>
+                    RGBA8 선형 타깃을 사용하므로 1을 초과한 광량은 잘립니다. Height는 데이터 표시만 하며 그림자 및
+                    Bloom은 없습니다.
+                </li>
+                <li>
+                    Albedo 비교도 동일한 PBR 제출 경로입니다. CPU 제출 시간과 지원 기기의 비동기 GPU timer는 별도로
+                    표시합니다.
                 </li>
             </ul>
         </section>

@@ -40,6 +40,8 @@ const renderingStats = context.endFrame();
 
 `Pbr2DRenderer`는 일반 벡터 렌더링과 독립적으로 사용하는, 동일 화면의 배경 및 스프라이트에 공통 광원을 적용하는 정방향 렌더러입니다. 일반 `VectorContext`를 생성하거나 쓰는 것만으로 PBR GPU 자원이 생기지 않습니다. 기존 painter order와 시뮬레이션을 바꾸지 않습니다.
 
+**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질을 사용하며 게임 에셋 및 HDR·그림자는 포함하지 않습니다.
+
 ### 입력 및 사용 계약
 
 모든 맵은 동일한 픽셀 크기/UV를 가지는 `{ width, height, data: Uint8Array }` RGBA 바이트 평면입니다. Albedo만 필수이며 나머지는 필요한 것만 제공합니다. PNG 파일을 바이트 평면으로 읽는 과정에서 채널이 변경되지 않아야 합니다. 특히 ORMH는 일반 이미지용 Canvas2D premultiplied 경로를 통과시키면 안 됩니다.
