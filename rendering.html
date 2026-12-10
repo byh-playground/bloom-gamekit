@@ -296,6 +296,15 @@
                         <option value="16">16 samples</option>
                     </select>
                 </label>
+                <label>
+                    월드 투영 그림자
+                    <select id="pbr-world-steps">
+                        <option value="0" selected>Off</option>
+                        <option value="8">8 samples</option>
+                        <option value="16">16 samples</option>
+                        <option value="32">32 samples</option>
+                    </select>
+                </label>
                 <label><input id="pbr-emissive" type="checkbox" checked /> Emissive</label>
                 <label>
                     출력 타깃
@@ -334,7 +343,8 @@
                 <li>맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼 합계입니다.</li>
                 <li>
                     LDR은 1을 초과한 광량이 잘리고 HDR은 보존합니다. 비교용 두 출력 경로를 미리 준비하므로 예약량은 두
-                    경로의 합계입니다. Height는 광원 거리를 바꾸고 자체 그림자를 만들며 투영 그림자는 아직 없습니다.
+                    경로의 합계입니다. 월드 그림자는 캐스터 높이 맵 1장을 만들고 주광원만 검사합니다. 자체 그림자와 중복
+                    계산하지 않습니다.
                 </li>
                 <li>
                     Albedo 비교도 동일한 PBR 제출 경로입니다. CPU 제출 시간과 지원 기기의 비동기 GPU timer는 별도로
@@ -626,7 +636,7 @@
     "matrix3fv",
     "matrix4fv"
   ]);
-  var BLENDS = /* @__PURE__ */ new Set(["source-over", "straight-alpha", "copy", "lighter", "source-in", "destination-in"]);
+  var BLENDS = /* @__PURE__ */ new Set(["source-over", "straight-alpha", "copy", "lighter", "source-in", "destination-in", "max"]);
   var ALL_COLOR = Object.freeze([true, true, true, true]);
   var UNIFORM_MATRIX = 0;
   var UNIFORM_DIRECT = 1;
@@ -2312,8 +2322,10 @@ ${converted}`;
           GL.disable(GL.BLEND);
         } else {
           GL.enable(GL.BLEND);
-          GL.blendEquation(GL.FUNC_ADD);
-          if (blend === "source-over") {
+          GL.blendEquation(blend === "max" ? GL.MAX : GL.FUNC_ADD);
+          if (blend === "max") {
+            GL.blendFunc(GL.ONE, GL.ONE);
+          } else if (blend === "source-over") {
             GL.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA);
           } else if (blend === "straight-alpha") {
             GL.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA);
@@ -11520,13 +11532,14 @@ if (i_poseRef.x >= 0.0) {
     if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
 }
 `;
-  function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0) {
+  function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0) {
     return `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
+#define MAX_WORLD_STEPS ${maxWorldSteps}
 const float PI = 3.141592653589793;
 uniform sampler2DArray u_colors;
 uniform sampler2DArray u_data;
@@ -11555,6 +11568,12 @@ uniform float u_heightStrength;
 uniform int u_shadowSteps;
 uniform float u_shadowBias;
 #endif
+#if MAX_WORLD_STEPS > 0
+uniform highp sampler2D u_worldMap;
+uniform vec4 u_worldBounds;
+uniform vec4 u_worldSettings; // maxHeight, bias (world units), shadow strength, unused
+uniform int u_worldSteps;
+#endif
 out vec4 fragColor;
 
 vec3 atlasUVAt(vec4 rect, float layer, vec2 texel, vec2 corner) {
@@ -11571,11 +11590,13 @@ float geometryTerm(float cosine, float k) {
 vec3 fresnel(float cosine, vec3 f0) {
     return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
 }
-#if MAX_SHADOW_STEPS > 0
+#if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
 float edgeTravel(float p, float speed) {
     if (abs(speed) < 0.000001) return 1e9;
     return ((speed > 0.0 ? 1.0 : 0.0) - p) / speed;
 }
+#endif
+#if MAX_SHADOW_STEPS > 0
 float reliefVisibility(float surfaceHeight, float reliefRatio, vec3 l, float lightTravel) {
     if (u_shadowSteps == 0 || reliefRatio <= 0.0 || v_relief.z <= 0.0 || v_relief.x <= 0.000001) return 1.0;
     // v_normalBasis = sqrt(abs(det(A))) * inverseTranspose(A).
@@ -11597,6 +11618,33 @@ float reliefVisibility(float surfaceHeight, float reliefRatio, vec3 l, float lig
         float blocker = textureLod(u_data, atlasUVAt(v_ormh, v_layers.z, u_dataTexel, corner), 0.0).a;
         // Zero is the base plane, including transparent padding. Only raised relief occludes this local ray.
         if (blocker > max(0.0, surfaceHeight + rise * t) + u_shadowBias) return 1.0 - v_relief.z;
+    }
+    return 1.0;
+}
+#endif
+#if MAX_WORLD_STEPS > 0
+float worldVisibility(vec3 surface, vec3 l, float lightTravel) {
+    vec2 uv = (surface.xy - u_worldBounds.xy) / u_worldBounds.zw;
+    uv.y = 1.0 - uv.y;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
+    float maxHeight = u_worldSettings.x;
+    float bias = max(u_worldSettings.y, maxHeight / 255.0);
+    if (surface.z + bias >= maxHeight && l.z >= 0.0) return 1.0;
+    vec2 rate = l.xy / u_worldBounds.zw;
+    rate.y = -rate.y;
+    float limit = min(lightTravel, min(edgeTravel(uv.x, rate.x), edgeTravel(uv.y, rate.y)));
+    if (l.z > 0.000001) limit = min(limit, (maxHeight - surface.z) / l.z);
+    if (limit <= 0.0) return 1.0;
+    // PERF: fixed number of additional nearest reads, no per-light caster draw.
+    // The map stores the highest surface at XY; it is not a multilayer/volume shadow map.
+    float stepSize = limit / float(u_worldSteps);
+    for (int i = 0; i < MAX_WORLD_STEPS; ++i) {
+        if (i >= u_worldSteps) break;
+        float t = (float(i) + 0.5) * stepSize;
+        float blocker = textureLod(u_worldMap, clamp(uv + rate * t, 0.0, 1.0), 0.0).r;
+        if (blocker > 0.0 && blocker * maxHeight > surface.z + l.z * t + bias) {
+            return 1.0 - u_worldSettings.z;
+        }
     }
     return 1.0;
 }
@@ -11649,7 +11697,7 @@ void main() {
         vec4 ct = u_lightColorType[i];
         vec3 direction = pr.xyz;
         float attenuation = 1.0;
-        #if MAX_SHADOW_STEPS > 0
+        #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
         float lightTravel = 1e12;
         if (mod(ct.w, 2.0) < 0.5) {
         #else
@@ -11657,7 +11705,7 @@ void main() {
         #endif
             direction -= surfacePosition;
             float distanceToLight = length(direction);
-            #if MAX_SHADOW_STEPS > 0
+            #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
             lightTravel = distanceToLight;
             #endif
             if (distanceToLight >= pr.w) continue;
@@ -11668,8 +11716,20 @@ void main() {
         vec3 l = direction * inversesqrt(len2);
         float nl = max(dot(n, l), 0.0);
         if (nl <= 0.0) continue;
+        #if MAX_WORLD_STEPS > 0
+        bool useWorld = u_worldSteps > 0 && ct.w >= 4.0;
+        if (useWorld) {
+            attenuation *= worldVisibility(surfacePosition, l, lightTravel);
+            if (attenuation <= 0.0) continue;
+        }
+        #endif
         #if MAX_SHADOW_STEPS > 0
-        if (ct.w >= 2.0 && v_layers.z >= 0.0) {
+        // World heightfield already includes local relief; never double-march a light.
+        if (mod(floor(ct.w / 2.0), 2.0) > 0.5 && v_layers.z >= 0.0
+            #if MAX_WORLD_STEPS > 0
+            && !useWorld
+            #endif
+        ) {
             attenuation *= reliefVisibility(orm.a, reliefRatio, l, lightTravel);
             if (attenuation <= 0.0) continue;
         }
@@ -11698,12 +11758,47 @@ void main() {
 }
 `;
   }
+  var WORLD_HEIGHT_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray u_colors;
+uniform sampler2DArray u_data;
+uniform vec2 u_colorTexel;
+uniform vec2 u_dataTexel;
+uniform float u_heightStrength;
+uniform float u_worldHeightMax;
+uniform float u_alphaCutoff;
+in vec2 v_corner;
+in vec3 v_world;
+flat in vec4 v_albedo;
+flat in vec4 v_ormh;
+flat in vec4 v_layers;
+flat in vec4 v_color;
+flat in vec3 v_relief;
+out vec4 fragColor;
+vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
+    vec2 margin = texel * 0.5;
+    return vec3(clamp(rect.xy + rect.zw * v_corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+void main() {
+    float opacity = texture(u_colors, atlasUV(v_albedo, v_layers.x, u_colorTexel)).a * v_color.a;
+    if (opacity <= 0.0 || opacity < u_alphaCutoff) discard;
+    float z = v_world.z;
+    if (v_layers.z >= 0.0 && v_relief.y > 0.0 && u_heightStrength > 0.0) {
+        z += texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel)).a
+            * v_relief.x * v_relief.y * u_heightStrength;
+    }
+    fragColor = vec4(clamp(z / u_worldHeightMax, 0.0, 1.0), 0.0, 0.0, 1.0);
+}
+`;
   var INSTANCE_FLOATS = 40;
   var INSTANCE_BYTES = INSTANCE_FLOATS * 4;
   var POSED_FLOATS = INSTANCE_FLOATS + 6;
   var POSED_BYTES = POSED_FLOATS * 4;
   var RELIEF_BYTES = 8;
   var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
+  var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
+  var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
   var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
   var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
   var ATTRIBUTES2 = [
@@ -11738,14 +11833,15 @@ void main() {
   function reliefAttributes(attributes, offset, enabled) {
     return enabled ? [...attributes, { name: "i_relief", size: 2, offset, source: "instance" }] : attributes;
   }
-  function reliefUniforms(uniforms, enabled, maxShadowSteps) {
+  function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
     if (!enabled) {
       return uniforms;
     }
     return {
       ...uniforms,
       u_heightStrength: "1f",
-      ...maxShadowSteps ? { u_shadowSteps: "1i", u_shadowBias: "1f" } : {}
+      ...maxShadowSteps ? { u_shadowSteps: "1i", u_shadowBias: "1f" } : {},
+      ...maxWorldSteps ? { u_worldMap: "1i", u_worldBounds: "4f", u_worldSettings: "4f", u_worldSteps: "1i" } : {}
     };
   }
   var WHITE5 = Object.freeze([1, 1, 1, 1]);
@@ -11817,6 +11913,11 @@ void main() {
      * PERF: F(조명 fragment) × S(그림자 광원 수) × steps(최대 16) 추가 height reads 상한.
      * 1080p 1회 피복, 그림자 광원 1개 × 8 steps = 최대 16.59M reads/frame; 20개면 331.78M.
      * 추가 draw/texture/target은 없지만 모바일 fill-rate 비용이 크다. GPU ms 별도 실측.
+     * @param {object|null} [options.worldShadows=null] { width, height, maxSteps: 8/16/32 }.
+     * PERF: heightLighting 필수. RGBA8 높이 맵 width×height×4B(512²=1MiB), sampler +1.
+     * 캐스터 C개마다 ceil(C/capacity) 추가 draw 및 C×stride bytes 제출. 광원 수와 무관.
+     * 수광 fragment당 선택된 광원×steps 추가 nearest reads. 자체 그림자와 같은 광원에서 중복 실행하지 않는다.
+     * 모든 프로그램/타깃/버퍼는 로딩 시 준비한다. 미선택 시 world map 자원을 생성하지 않는다.
      */
     constructor(device, {
       maxInstances = 2048,
@@ -11824,7 +11925,8 @@ void main() {
       atlas = {},
       gpuPoses = false,
       heightLighting = false,
-      maxShadowSteps = 0
+      maxShadowSteps = 0,
+      worldShadows = null
     } = {}) {
       if (!device?.createPipeline || !device.draw || device.state !== "ready" || device.active) {
         throw new TypeError("A ready WebGLDevice outside a frame is required");
@@ -11835,6 +11937,10 @@ void main() {
       if (typeof heightLighting !== "boolean" || !SHADOW_STEPS.includes(maxShadowSteps) || maxShadowSteps > 0 && !heightLighting) {
         throw new RangeError("Height lighting is required for maxShadowSteps 4, 8 or 16");
       }
+      const MAX_WORLD_STEPS = worldShadows?.maxSteps ?? 0;
+      if (worldShadows !== null && (!heightLighting || ![8, 16, 32].includes(MAX_WORLD_STEPS) || !Number.isSafeInteger(worldShadows.width) || !Number.isSafeInteger(worldShadows.height) || worldShadows.width < 1 || worldShadows.height < 1 || worldShadows.width > device.maxTextureSize || worldShadows.height > device.maxTextureSize)) {
+        throw new RangeError("World shadows require heightLighting and a valid map size / maxSteps");
+      }
       const BASE_STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES, STRIDE = BASE_STRIDE + (heightLighting ? RELIEF_BYTES : 0), STATIC_ATTRIBUTES = reliefAttributes(ATTRIBUTES2, BASE_STRIDE, heightLighting), ANIMATED_ATTRIBUTES = gpuPoses ? reliefAttributes(POSED_ATTRIBUTES, BASE_STRIDE, heightLighting) : null;
       if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
         throw new RangeError("Invalid PBR instance capacity");
@@ -11842,7 +11948,7 @@ void main() {
       if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
         throw new RangeError("PBR maxLights must be an integer from 1 to 32");
       }
-      if (device.maxTextures < (gpuPoses ? 5 : 2) || device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)) {
+      if (device.maxTextures < (gpuPoses ? 5 : 2) + (MAX_WORLD_STEPS ? 1 : 0) || device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)) {
         throw new Error("Insufficient GPU texture units or vertex attributes for PBR sprites");
       }
       this.device = device;
@@ -11851,6 +11957,7 @@ void main() {
       this.gpuPoses = gpuPoses;
       this.heightLighting = heightLighting;
       this.maxShadowSteps = maxShadowSteps;
+      this.maxWorldSteps = MAX_WORLD_STEPS;
       this.reliefOffset = BASE_STRIDE / 4;
       this.instanceFloats = STRIDE / 4;
       this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
@@ -11863,17 +11970,21 @@ void main() {
       this.disposed = false;
       this.pipeline = null;
       this.posePipeline = null;
+      this.worldPipeline = null;
+      this.worldPosePipeline = null;
+      this.worldMap = null;
+      this.worldFrame = -1;
       this.cornerBuffer = null;
       this.instanceBuffer = null;
       try {
-        const FRAGMENT3 = pbr2dFragment(maxLights, heightLighting, maxShadowSteps);
+        const FRAGMENT3 = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS);
         this.pipeline = device.createPipeline({
           vertex: pbr2dVertex(false, heightLighting),
           fragment: FRAGMENT3,
           stride: 8,
           instanceStride: STRIDE,
           attributes: STATIC_ATTRIBUTES,
-          uniforms: reliefUniforms(UNIFORMS2, heightLighting, maxShadowSteps)
+          uniforms: reliefUniforms(UNIFORMS2, heightLighting, maxShadowSteps, MAX_WORLD_STEPS)
         });
         if (gpuPoses) {
           this.posePipeline = device.createPipeline({
@@ -11882,8 +11993,47 @@ void main() {
             stride: 8,
             instanceStride: STRIDE,
             attributes: ANIMATED_ATTRIBUTES,
-            uniforms: reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps)
+            uniforms: reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS)
           });
+        }
+        if (MAX_WORLD_STEPS) {
+          const WORLD_UNIFORMS = {
+            u_projection: "matrix3fv",
+            u_colors: "1i",
+            u_data: "1i",
+            u_colorTexel: "2f",
+            u_dataTexel: "2f",
+            u_heightStrength: "1f",
+            u_worldHeightMax: "1f",
+            u_alphaCutoff: "1f"
+          };
+          this.worldMap = device.createRenderTarget(worldShadows.width, worldShadows.height, {
+            filter: "nearest"
+          });
+          this.worldPipeline = device.createPipeline({
+            vertex: pbr2dVertex(false, true),
+            fragment: WORLD_HEIGHT_FRAGMENT,
+            stride: 8,
+            instanceStride: STRIDE,
+            attributes: STATIC_ATTRIBUTES,
+            uniforms: WORLD_UNIFORMS
+          });
+          if (gpuPoses) {
+            this.worldPosePipeline = device.createPipeline({
+              vertex: pbr2dVertex(true, true),
+              fragment: WORLD_HEIGHT_FRAGMENT,
+              stride: 8,
+              instanceStride: STRIDE,
+              attributes: ANIMATED_ATTRIBUTES,
+              uniforms: {
+                ...WORLD_UNIFORMS,
+                u_program: "1i",
+                u_state: "1i",
+                u_overrides: "1i",
+                u_programWidth: "1i"
+              }
+            });
+          }
         }
         this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS2.byteLength });
         this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
@@ -11913,6 +12063,15 @@ void main() {
           this.uniforms.u_shadowBias = 0.015;
         }
       }
+      if (MAX_WORLD_STEPS) {
+        this.worldBounds = new Float32Array(4);
+        this.worldSettings = new Float32Array(4);
+        this.worldProjection = new Float32Array(9);
+        this.uniforms.u_worldMap = 2;
+        this.uniforms.u_worldBounds = this.worldBounds;
+        this.uniforms.u_worldSettings = this.worldSettings;
+        this.uniforms.u_worldSteps = 0;
+      }
       this.command = {
         pipeline: this.pipeline,
         buffer: this.cornerBuffer,
@@ -11920,7 +12079,7 @@ void main() {
         count: 6,
         instances: 1,
         uniforms: this.uniforms,
-        textures: [null, null],
+        textures: MAX_WORLD_STEPS ? [null, null, this.worldMap] : [null, null],
         blend: "source-over"
       };
       if (gpuPoses) {
@@ -11931,12 +12090,47 @@ void main() {
           u_overrides: 4,
           u_programWidth: 0
         };
+        if (MAX_WORLD_STEPS) {
+          this.poseUniforms.u_worldMap = 5;
+        }
         this.poseCommand = {
           ...this.command,
           pipeline: this.posePipeline,
           uniforms: this.poseUniforms,
-          textures: [null, null, null, null, null]
+          textures: MAX_WORLD_STEPS ? [null, null, null, null, null, this.worldMap] : [null, null, null, null, null]
         };
+      }
+      if (MAX_WORLD_STEPS) {
+        this.worldCommand = {
+          ...this.command,
+          pipeline: this.worldPipeline,
+          uniforms: {
+            u_projection: this.worldProjection,
+            u_colors: 0,
+            u_data: 1,
+            u_colorTexel: this.colorTexel,
+            u_dataTexel: this.dataTexel,
+            u_heightStrength: 1,
+            u_worldHeightMax: 1,
+            u_alphaCutoff: 0.5
+          },
+          textures: [null, null],
+          blend: "max"
+        };
+        if (gpuPoses) {
+          this.worldPoseCommand = {
+            ...this.worldCommand,
+            pipeline: this.worldPosePipeline,
+            uniforms: {
+              ...this.worldCommand.uniforms,
+              u_program: 2,
+              u_state: 3,
+              u_overrides: 4,
+              u_programWidth: 0
+            },
+            textures: [null, null, null, null, null]
+          };
+        }
       }
     }
     _ready() {
@@ -12077,7 +12271,7 @@ void main() {
         this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
         this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
         this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
-        this.lightColors[OFFSET + 3] = (DIRECTIONAL ? 1 : 0) + (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0);
+        this.lightColors[OFFSET + 3] = (DIRECTIONAL ? 1 : 0) + (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0) + (this.maxWorldSteps && LIGHT.castShadow === true ? 4 : 0);
       }
       this.uniforms.u_lightCount = lights.length;
     }
@@ -12158,6 +12352,8 @@ void main() {
      * RGBA8 clips radiance > 1. PostProcess2D owns HDR resolve and Bloom.
      * heightStrength (0..1) scales material relief. shadowSteps (0/4/8/16) must fit the prepared maximum.
      * shadowBias is in normalized height units. Only light.selfShadow === true performs the height ray march.
+     * worldShadowSteps 0/8/16/32 requires a current-frame heightfield and light.castShadow:true.
+     * World shadow bias is in world units; strength 0..1. World shadow replaces local march for that light.
      */
     draw(instances, {
       target,
@@ -12166,7 +12362,10 @@ void main() {
       lights = EMPTY_LIGHTS,
       heightStrength = 1,
       shadowSteps = 0,
-      shadowBias = 0.015
+      shadowBias = 0.015,
+      worldShadowSteps = 0,
+      worldShadowBias = 1,
+      worldShadowStrength = 1
     } = {}) {
       this._ready();
       if (!this.device.active || !target || this.device.activeRenderTarget !== target) {
@@ -12191,10 +12390,73 @@ void main() {
           this.uniforms.u_shadowBias = range(shadowBias, 0, 0.1, "shadowBias");
         }
       }
+      if (!WORLD_STEPS.includes(worldShadowSteps) || worldShadowSteps > this.maxWorldSteps) {
+        throw new RangeError("worldShadowSteps must fit the prepared capacity");
+      }
+      if (this.maxWorldSteps) {
+        if (worldShadowSteps && (this.worldFrame !== this.device.stats.frame || this.worldCommand.uniforms.u_heightStrength !== this.uniforms.u_heightStrength)) {
+          throw new Error("Build the world height map in this frame with matching heightStrength");
+        }
+        this.uniforms.u_worldSteps = worldShadowSteps;
+        this.worldSettings[1] = range(worldShadowBias, 0, 1e6, "worldShadowBias");
+        this.worldSettings[2] = range(worldShadowStrength, 0, 1, "worldShadowStrength");
+      }
+      this.device.flushBatchers("pbr2dDraw");
+      return this._submit(instances, this.command, this.poseCommand, false);
+    }
+    /**
+     * Build one shared 2.5D heightfield before the scene target is bound. Caster list is caller-owned.
+     * Bounds = [worldMinX, worldMinY, width, height]; z<=0 is empty, heights above maxHeight saturate.
+     * Alpha cutoff is binary coverage, not translucent/volumetric shadows. Rebuild once per active frame.
+     * PERF: one caster batch per capacity chunk, same instance stride, one ORMH + albedo read per covered pixel.
+     * Receivers outside bounds and sub-texel/thin occluders can miss shadows. No per-light map allocation.
+     */
+    prepareWorldShadows(casters, { bounds: bounds2, maxHeight, heightStrength = 1, alphaCutoff = 0.5 } = {}) {
+      this._ready();
+      if (!this.maxWorldSteps || !this.device.active || this.device.activeRenderTarget) {
+        throw new Error("World shadow preparation requires an enabled active frame before the scene target");
+      }
+      if (!Array.isArray(casters)) {
+        throw new TypeError("World shadow casters must be an array");
+      }
+      vector(bounds2, 4, -1e12, 1e12, "world bounds");
+      range(bounds2[2], 1e-4, 1e12, "world bounds width");
+      range(bounds2[3], 1e-4, 1e12, "world bounds height");
+      range(maxHeight, 1e-4, 1e12, "world maximum height");
+      range(heightStrength, 0, 1, "heightStrength");
+      range(alphaCutoff, 0, 1, "alphaCutoff");
+      this.worldBounds.set(bounds2);
+      this.worldSettings[0] = maxHeight;
+      const P = this.worldProjection;
+      P.fill(0);
+      P[0] = 2 / bounds2[2];
+      P[4] = -2 / bounds2[3];
+      P[6] = -1 - 2 * bounds2[0] / bounds2[2];
+      P[7] = 1 + 2 * bounds2[1] / bounds2[3];
+      P[8] = 1;
+      const VALUES = this.worldCommand.uniforms;
+      VALUES.u_worldHeightMax = maxHeight;
+      VALUES.u_heightStrength = heightStrength;
+      VALUES.u_alphaCutoff = alphaCutoff;
+      this.worldFrame = -1;
+      this.device.flushBatchers("worldShadowBoundary");
+      this.device.bindRenderTarget(this.worldMap);
+      let draws = 0;
+      try {
+        this.device.clear({ color: CLEAR_HEIGHT });
+        if (casters.length) {
+          draws = this._submit(casters, this.worldCommand, this.worldPoseCommand, true);
+        }
+      } finally {
+        this.device.unbindRenderTarget(this.worldMap);
+      }
+      this.worldFrame = this.device.stats.frame;
+      return draws;
+    }
+    _submit(instances, staticCommand, posedCommand, worldPass) {
       if (!this.colorAtlas || this.colorAtlas.disposed) {
         throw new Error("No live PBR material atlas");
       }
-      this.device.flushBatchers("pbr2dDraw");
       let owner = null, poseDraw = null;
       if (this.gpuPoses) {
         for (const INSTANCE of instances) {
@@ -12220,22 +12482,31 @@ void main() {
         this.restoreCount = this.device.stats.restores;
       }
       const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
-      const COMMAND = owner ? this.poseCommand : this.command;
+      const COMMAND = owner ? posedCommand : staticCommand;
       COMMAND.textures[0] = this.colorAtlas.texture;
       COMMAND.textures[1] = DATA.texture;
       if (owner) {
         COMMAND.textures[2] = poseDraw.textures[0];
         COMMAND.textures[3] = poseDraw.textures[1];
         COMMAND.textures[4] = poseDraw.textures[2];
-        this.poseUniforms.u_projection = this.uniforms.u_projection;
-        this.poseUniforms.u_ambient = this.uniforms.u_ambient;
-        this.poseUniforms.u_lightCount = this.uniforms.u_lightCount;
-        this.poseUniforms.u_programWidth = poseDraw.programWidth;
+        const UNIFORMS3 = COMMAND.uniforms, VALUES = staticCommand.uniforms;
+        UNIFORMS3.u_projection = VALUES.u_projection;
+        UNIFORMS3.u_programWidth = poseDraw.programWidth;
         if (this.heightLighting) {
-          this.poseUniforms.u_heightStrength = this.uniforms.u_heightStrength;
+          UNIFORMS3.u_heightStrength = VALUES.u_heightStrength;
+        }
+        if (worldPass) {
+          UNIFORMS3.u_worldHeightMax = VALUES.u_worldHeightMax;
+          UNIFORMS3.u_alphaCutoff = VALUES.u_alphaCutoff;
+        } else {
+          UNIFORMS3.u_ambient = VALUES.u_ambient;
+          UNIFORMS3.u_lightCount = VALUES.u_lightCount;
           if (this.maxShadowSteps) {
-            this.poseUniforms.u_shadowSteps = this.uniforms.u_shadowSteps;
-            this.poseUniforms.u_shadowBias = this.uniforms.u_shadowBias;
+            UNIFORMS3.u_shadowSteps = VALUES.u_shadowSteps;
+            UNIFORMS3.u_shadowBias = VALUES.u_shadowBias;
+          }
+          if (this.maxWorldSteps) {
+            UNIFORMS3.u_worldSteps = VALUES.u_worldSteps;
           }
         }
       }
@@ -12272,6 +12543,11 @@ void main() {
             this.device.deleteTexture(ATLAS.texture);
           }
         }
+      }
+      this.device.deletePipeline(this.worldPosePipeline);
+      this.device.deletePipeline(this.worldPipeline);
+      if (this.worldMap) {
+        this.device.deleteRenderTarget(this.worldMap);
       }
       this.device.deletePipeline(this.posePipeline);
       this.device.deletePipeline(this.pipeline);
@@ -13797,13 +14073,14 @@ void main() {
       maxLights: MAX_LIGHTS,
       heightLighting: true,
       maxShadowSteps: 16,
+      worldShadows: { width: 512, height: 288, maxSteps: 32 },
       atlas: { width: 512, height: 512, layers: 1 }
     });
     const LDR = new PostProcess2D(DEVICE, { width: WIDTH, height: HEIGHT }), HDR = DEVICE.halfFloatRenderTargetsSupported ? new PostProcess2D(DEVICE, { width: WIDTH, height: HEIGHT, hdr: true, bloomScale: 0.25 }) : null;
     field("output").value = HDR ? "hdr" : "ldr";
     field("output").querySelector('[value="hdr"]').disabled = !HDR;
     field("hdr-support").textContent = HDR ? "RGBA16F 지원" : "RGBA16F 미지원 · LDR 비교만 가능";
-    const MAPS = KINDS.map(makePbrMaps), MATERIALS = [], INSTANCES = [], POOL = Array.from({ length: MAX_COUNT }, () => ({ material: null, matrix: [1, 0, 0, 1, 0, 0], z: 0 })), AMBIENT = [0.24, 0.24, 0.24], WHITE6 = [1, 1, 1], NO_LIGHTS = [], LIGHTS = [], LIGHT_POOL = Array.from({ length: MAX_LIGHTS }, (_, i) => ({
+    const MAPS = KINDS.map(makePbrMaps), MATERIALS = [], INSTANCES = [], CASTERS = [], SHADOW_BOUNDS = [0, 0, WIDTH, HEIGHT], POOL = Array.from({ length: MAX_COUNT }, () => ({ material: null, matrix: [1, 0, 0, 1, 0, 0], z: 0 })), AMBIENT = [0.24, 0.24, 0.24], WHITE6 = [1, 1, 1], NO_LIGHTS = [], LIGHTS = [], LIGHT_POOL = Array.from({ length: MAX_LIGHTS }, (_, i) => ({
       type: "point",
       position: [WIDTH * (i * 17 % 31 / 30), HEIGHT * (i * 11 % 29 / 28), 115],
       color: i % 2 ? [0.5, 0.76, 1] : [1, 0.76, 0.48],
@@ -13824,10 +14101,12 @@ void main() {
       "exposure",
       "bloom",
       "relief",
-      "shadow-steps"
+      "shadow-steps",
+      "world-steps"
     ], MARKER = field("marker"), MOVE = field("move");
     let count = 4, lightCount = 1, auto = false, visible = false, disposed = false, frame = 0, lastFrame = 0, frameInterval = 0, lastReport = -Infinity, timer = makeGpuTimer(DEVICE.gl);
     PRIMARY.selfShadow = true;
+    PRIMARY.castShadow = true;
     function rebuildMaterials() {
       for (const MATERIAL of MATERIALS) {
         PBR.releaseMaterial(MATERIAL);
@@ -13853,6 +14132,7 @@ void main() {
     }
     function layout() {
       INSTANCES.length = count;
+      CASTERS.length = count - 1;
       const OBJECTS = count - 1, COLUMNS2 = count === 4 ? 3 : Math.ceil(Math.sqrt(OBJECTS * WIDTH / HEIGHT)), ROWS = Math.ceil(OBJECTS / COLUMNS2), CELL_W = WIDTH / COLUMNS2, CELL_H = HEIGHT / ROWS, SIDE = Math.min(CELL_W, CELL_H) * (count === 4 ? 0.87 : 0.96);
       for (let i = 0; i < count; i++) {
         const ITEM = POOL[i], M = ITEM.matrix;
@@ -13863,6 +14143,9 @@ void main() {
         M[4] = i === 0 ? 0 : ((i - 1) % COLUMNS2 + 0.5) * CELL_W - SIDE / 2;
         M[5] = i === 0 ? 0 : (Math.floor((i - 1) / COLUMNS2) + 0.5) * CELL_H - SIDE / 2;
         INSTANCES[i] = ITEM;
+        if (i > 0) {
+          CASTERS[i - 1] = ITEM;
+        }
       }
     }
     function setLights() {
@@ -13892,7 +14175,7 @@ void main() {
       }
       lastReport = now;
       const STATS = DEVICE.stats;
-      statsElement.textContent = `${count}개 · 광원 ${EXAMPLE.activeLights}개 · 장면 ${EXAMPLE.draws} draw + 후처리 ${EXAMPLE.postDraws} draw`;
+      statsElement.textContent = `${count}개 · 광원 ${EXAMPLE.activeLights}개 · 장면 ${EXAMPLE.draws} draw + 그림자 ${EXAMPLE.shadowDraws} + 후처리 ${EXAMPLE.postDraws}`;
       field("total-draws").textContent = String(STATS.drawCalls);
       field("upload").textContent = (STATS.bufferBytes / 1024).toFixed(1) + " KiB";
       field("memory").textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + " MiB";
@@ -13912,11 +14195,13 @@ void main() {
       PRIMARY.position[1] = MAIN_POS[1];
       const LIT = field("mode").value === "lit", POST = field("output").value === "hdr" && HDR ? HDR : LDR, START = performance.now();
       const RELIEF = LIT && field("ormh").checked ? Number(field("relief").value) : 0;
-      const STEPS = RELIEF > 0 && lightCount > 0 ? Number(field("shadow-steps").value) : 0;
+      const WORLD_STEPS2 = LIT && lightCount > 0 ? Number(field("world-steps").value) : 0;
+      const STEPS = RELIEF > 0 && lightCount > 0 && !WORLD_STEPS2 ? Number(field("shadow-steps").value) : 0;
       field("relief").disabled = !LIT || !field("ormh").checked;
-      field("shadow-steps").disabled = RELIEF === 0 || lightCount === 0;
+      field("shadow-steps").disabled = RELIEF === 0 || lightCount === 0 || WORLD_STEPS2 > 0;
+      field("world-steps").disabled = !LIT || lightCount === 0;
       field("relief-value").textContent = RELIEF.toFixed(2);
-      field("shadow-cost").textContent = STEPS ? "그림자 광원 1개 · 최대 " + STEPS + " reads / fragment" : "자체 그림자 꺼짐";
+      field("shadow-cost").textContent = WORLD_STEPS2 ? "월드 그림자 광원 1개 · 최대 " + WORLD_STEPS2 + " reads / fragment" : STEPS ? "그림자 광원 1개 · 최대 " + STEPS + " reads / fragment" : "자체 그림자 꺼짐";
       field("bloom").disabled = !POST.hdr || !LIT;
       field("exposure-value").textContent = Number(field("exposure").value).toFixed(2);
       field("bloom-value").textContent = Number(field("bloom").value).toFixed(2);
@@ -13924,6 +14209,11 @@ void main() {
         return 0;
       }
       timer.begin(now);
+      EXAMPLE.shadowDraws = WORLD_STEPS2 ? PBR.prepareWorldShadows(CASTERS, {
+        bounds: SHADOW_BOUNDS,
+        maxHeight: 128,
+        heightStrength: RELIEF
+      }) : 0;
       DEVICE.bindRenderTarget(POST.target);
       DEVICE.clear({ color: [0.012, 0.02, 0.03, 1] });
       EXAMPLE.draws = PBR.draw(INSTANCES, {
@@ -13932,7 +14222,9 @@ void main() {
         ambient: LIT ? AMBIENT : WHITE6,
         lights: LIT ? LIGHTS : NO_LIGHTS,
         heightStrength: RELIEF,
-        shadowSteps: STEPS
+        shadowSteps: STEPS,
+        worldShadowSteps: WORLD_STEPS2,
+        worldShadowBias: 1.5
       });
       DEVICE.unbindRenderTarget(POST.target);
       EXAMPLE.postDraws = POST.resolve({
@@ -13987,6 +14279,7 @@ void main() {
       renderer: PBR,
       draws: 0,
       postDraws: 0,
+      shadowDraws: 0,
       activeLights: 0,
       cpuSubmitMs: 0,
       get count() {

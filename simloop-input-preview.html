@@ -870,7 +870,7 @@
     "matrix3fv",
     "matrix4fv"
   ]);
-  var BLENDS = /* @__PURE__ */ new Set(["source-over", "straight-alpha", "copy", "lighter", "source-in", "destination-in"]);
+  var BLENDS = /* @__PURE__ */ new Set(["source-over", "straight-alpha", "copy", "lighter", "source-in", "destination-in", "max"]);
   var ALL_COLOR = Object.freeze([true, true, true, true]);
   var UNIFORM_MATRIX = 0;
   var UNIFORM_DIRECT = 1;
@@ -2556,8 +2556,10 @@ ${converted}`;
           GL.disable(GL.BLEND);
         } else {
           GL.enable(GL.BLEND);
-          GL.blendEquation(GL.FUNC_ADD);
-          if (blend === "source-over") {
+          GL.blendEquation(blend === "max" ? GL.MAX : GL.FUNC_ADD);
+          if (blend === "max") {
+            GL.blendFunc(GL.ONE, GL.ONE);
+          } else if (blend === "source-over") {
             GL.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA);
           } else if (blend === "straight-alpha") {
             GL.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA);
@@ -10724,6 +10726,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var POSED_FLOATS = INSTANCE_FLOATS + 6;
   var POSED_BYTES = POSED_FLOATS * 4;
   var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
+  var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
+  var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
   var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
   var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
   var ATTRIBUTES2 = [
@@ -14607,7 +14611,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.35";
+  var VERSION = "0.67.36";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
