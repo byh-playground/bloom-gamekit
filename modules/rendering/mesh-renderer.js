@@ -1,3 +1,4 @@
+import { MESH_DETAIL } from './mesh-detail.js';
 import { VECTOR_VERTEX_FLOATS } from './vector-shader.js';
 import { OrderedTriangleBatch } from './ordered-triangles.js';
 import { clipPlanes } from './clip-planes.js';
@@ -84,6 +85,7 @@ function shader(
     poseTexture = false,
     paintRegionCount = 0,
     materials = false,
+    meshDetail = false,
 ) {
     const MATERIAL_INPUT = materials
             ? `attribute vec4 a_material; ${instanced ? 'attribute' : 'uniform'} vec4 i_extra;
@@ -155,9 +157,9 @@ if(dot(a_stroke.xy,a_stroke.xy)>0.5){
             : '';
         return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? 'attribute vec4 a_morph;' : ''} ${PART_INPUTS}
 ${WORLD_INPUTS}${WORLD_STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
-uniform mat4 u_viewProjection; uniform vec4 u_color; varying vec4 v_color; ${clipped ? 'varying vec2 v_position;' : ''}
+uniform mat4 u_viewProjection; uniform vec4 u_color; varying vec4 v_color; ${meshDetail ? 'varying vec3 v_detail;' : ''} ${clipped ? 'varying vec2 v_position;' : ''}
 void main(){${PART_SETUP}
-vec2 local=${LOCAL};${MATERIAL_OUTPUT}vec2 plane=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))' : 'local'};
+vec2 local=${LOCAL};${meshDetail ? 'v_detail=vec3(local,max(i_row1.w,i_row2.w));' : ''}${MATERIAL_OUTPUT}vec2 plane=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))' : 'local'};
 vec3 world=vec3(dot(i_row0.xyz,vec3(plane,1.0)),dot(i_row1.xyz,vec3(plane,1.0)),dot(i_row2.xyz,vec3(plane,1.0)));
 vec4 projected=u_viewProjection*vec4(world,1.0);${clipped ? 'v_position=world.xy;' : ''}${WORLD_STROKE}
 projected.z+=(i_params.w+${PART_POSE ? 'pose.w' : '0.0'})*projected.w;gl_Position=projected;
@@ -166,22 +168,24 @@ ${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*u_color,u_color,i_row1.w);color.a*=i_
     }
     return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? 'attribute vec4 a_morph;' : ''} ${PART_INPUTS}
 ${INPUTS}${STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
-uniform mat3 u_projection; varying vec4 v_color; ${clipped ? 'varying vec2 v_position;' : ''}${STROKE_VARYING}
+uniform mat3 u_projection; varying vec4 v_color; ${meshDetail ? 'varying vec3 v_detail;' : ''} ${clipped ? 'varying vec2 v_position;' : ''}${STROKE_VARYING}
 void main(){${PART_SETUP}
-vec2 local=${LOCAL};${MATERIAL_OUTPUT}vec2 p=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))' : 'local'};
+vec2 local=${LOCAL};${meshDetail ? 'v_detail=vec3(local,max(i_row1.w,i_params.z));' : ''}${MATERIAL_OUTPUT}vec2 p=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))' : 'local'};
 vec2 world=vec2(dot(i_row0.xyz,vec3(p,1.0)),dot(i_row1.xyz,vec3(p,1.0)));
 vec3 projected=u_projection*vec3(world,1.0);${clipped ? 'v_position=world;' : ''}${STROKE_POSITION}
 gl_Position=vec4(projected.xy,(i_params.w+${PART_POSE ? 'pose.w' : '0.0'})*projected.z,projected.z);
 ${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*i_color,i_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? '*pose.z' : ''};
 color.rgb=mix(color.rgb,vec3(1.0),i_params.z);v_color=vec4(color.rgb*color.a,color.a);}`;
 }
-function fragment(maxPlanes, clipped) {
+function fragment(maxPlanes, clipped, meshDetail = false) {
+    const DETAIL = meshDetail ? MESH_DETAIL : '';
+    const COLOR = meshDetail ? 'shadeMeshDetail(v_color)' : 'v_color';
     if (!clipped) {
-        return 'precision mediump float;varying vec4 v_color;void main(){gl_FragColor=v_color;}';
+        return `precision mediump float;varying vec4 v_color;${DETAIL}void main(){gl_FragColor=${COLOR};}`;
     }
     return `precision mediump float; varying vec4 v_color; varying vec2 v_position;
-uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;
-void main(){for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}gl_FragColor=v_color;}`;
+uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;${DETAIL}
+void main(){for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}gl_FragColor=${COLOR};}`;
 }
 // Hidden pose parts and transparent material texels must not occlude other objects. Keep the ordinary colour
 // contract unchanged when depth writes are disabled, including copy/source-in blends and shader surfaces.
@@ -587,7 +591,26 @@ export class MeshRenderer {
     poseStats() {
         return this.poseRenderer?.stats() ?? null;
     }
+    _detailTextures(mesh, uniforms, textures = NO_TEXTURES) {
+        const DETAIL = this.meshDetail;
+        if (!DETAIL || mesh.materials) {
+            return textures;
+        }
+        const OUTPUT = (this.detailTextures ??= []);
+        OUTPUT.length = 0;
+        for (const TEXTURE of textures) {
+            OUTPUT.push(TEXTURE);
+        }
+        uniforms.u_detailTexture = OUTPUT.length;
+        uniforms.u_detailRect = DETAIL.rect;
+        uniforms.u_detailRepeat = DETAIL.repeat;
+        uniforms.u_detailRowStep = DETAIL.rowStep;
+        uniforms.u_detailSun = DETAIL.sun;
+        OUTPUT.push(DETAIL.texture);
+        return OUTPUT;
+    }
     _pipeline(mesh, clipped, worldMode = false, poseMode = 0) {
+        const DETAIL = Boolean(this.meshDetail && !mesh.materials);
         // Mixed-radix shader key: parts 1..16 (x17), morphs 0..2 (x3), clip, non-scaling stroke and world bits (x2 each),
         // pose mode 0..2 (x3) and paint regions 0..8 (x9) stay below 2^16; the material surface count multiplies 2^16
         // and is a small mesh-validated integer, so the key is a safe integer.
@@ -600,7 +623,8 @@ export class MeshRenderer {
                 poseMode) *
                 9 +
             (mesh.paintRegionNames?.length ?? 0) +
-            (mesh.materials?.count ?? 0) * 65536;
+            (mesh.materials?.count ?? 0) * 65536 +
+            Number(DETAIL) * 2 ** 24;
         let pipeline = this.pipelines.get(KEY);
         if (pipeline) {
             return pipeline;
@@ -614,6 +638,15 @@ export class MeshRenderer {
                   u_projection: 'matrix3fv',
               };
         UNIFORMS.u_depthWrite = '1f';
+        if (DETAIL) {
+            Object.assign(UNIFORMS, {
+                u_detailTexture: '1i',
+                u_detailRect: '4f',
+                u_detailRepeat: '2f',
+                u_detailRowStep: '1f',
+                u_detailSun: '3f',
+            });
+        }
         if (clipped) {
             Object.assign(UNIFORMS, {
                 'u_planes[0]': '3fv',
@@ -665,12 +698,13 @@ export class MeshRenderer {
                     poseMode,
                     mesh.paintRegionNames?.length ?? 0,
                     Boolean(mesh.materials),
+                    DETAIL,
                 ),
             ),
             fragment: depthFragment(
                 mesh.materials
                     ? materialFragment(this.maxPlanes, clipped, mesh.materials.count)
-                    : fragment(this.maxPlanes, clipped),
+                    : fragment(this.maxPlanes, clipped, DETAIL),
             ),
             stride: mesh.bufferStrideFloats * 4,
             ...(this.instanced ? { instanceStride: mesh.instanceFloats * 4 } : {}),
@@ -1159,6 +1193,7 @@ export class MeshRenderer {
         const INSTANCES = this.alphaQueueCount;
         this.device.uploadVertices(this.instanceBuffer, this.instances.subarray(0, INSTANCES * 16));
         this.metrics.instanceBytesUploaded += INSTANCES * 64;
+        const TEXTURES = this._detailTextures(MESH, UNIFORMS);
         for (let run = 0; run < STATE.runs.length; run += 3) {
             UNIFORMS.u_depthWrite = Number(STATE.runs[run + 2]);
             this.device.draw({
@@ -1170,6 +1205,7 @@ export class MeshRenderer {
                 instanceBuffer: this.instanceBuffer,
                 instances: INSTANCES,
                 uniforms: UNIFORMS,
+                textures: TEXTURES,
                 depth: {
                     test: STATE.depthTest,
                     write: STATE.runs[run + 2],
@@ -1508,6 +1544,7 @@ export class MeshRenderer {
         }
         if (
             this.ordered &&
+            !this.meshDetail &&
             !WORLD_MODE &&
             !mesh.hasNonScalingStroke &&
             !mesh.materials &&
@@ -2041,6 +2078,7 @@ export class MeshRenderer {
             this.metrics.instanceBytesUploaded += INSTANCE.byteLength;
         }
         const INDEX_BUFFER = variant?.indexBuffer ?? mesh.indexBuffer;
+        const TEXTURES = this._detailTextures(mesh, UNIFORMS);
         for (let run = 0; run < runs.length; run += 3) {
             UNIFORMS.u_depthWrite = Number(runs[run + 2]);
             this.device.draw({
@@ -2052,6 +2090,7 @@ export class MeshRenderer {
                 instanceBuffer: this.instanceBuffer,
                 instances: 1,
                 uniforms: UNIFORMS,
+                textures: TEXTURES,
                 depth: {
                     test: depthTest,
                     write: runs[run + 2],
@@ -2191,7 +2230,9 @@ export class MeshRenderer {
             UNIFORMS['u_parts[0]'] = PARTS;
         }
         UNIFORMS.u_depthWrite = Number(DEPTH_STATE.write);
-        const TEXTURES = MESH.materials ? this._materialTextures(POSE_TEXTURES) : (POSE_TEXTURES ?? NO_TEXTURES);
+        const TEXTURES = MESH.materials
+            ? this._materialTextures(POSE_TEXTURES)
+            : this._detailTextures(MESH, UNIFORMS, POSE_TEXTURES ?? NO_TEXTURES);
         if (MESH.materials) {
             UNIFORMS['u_materials[0]'] = MESH.materials.table;
             UNIFORMS.u_stitchField = TEXTURES.length - 1;

@@ -16,7 +16,7 @@ vec4 materialAt(int column) {
 }
 `;
 
-export function pbr2dVertex(posed = false, heightLighting = false, materialTable = false) {
+export function pbr2dVertex(posed = false, heightLighting = false, materialTable = false, canvasComposite = false) {
     return `#version 300 es
 precision highp float;
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
@@ -63,8 +63,8 @@ void main() {
     ${posed ? POSED_TRANSFORM : ''}
     vec2 world = axes * a_corner + origin;
     vec3 clip = u_projection * vec3(world, 1.0);
-    gl_Position = vec4(clip.xy, 0.0, clip.z);
-    v_world = vec3(world, i_origin.z);
+    gl_Position = vec4(clip.xy, ${canvasComposite ? 'i_origin.z * clip.z' : '0.0'}, clip.z);
+    v_world = vec3(world, ${canvasComposite ? '0.0' : 'i_origin.z'});
     v_corner = a_corner;
     // Inverse transpose of the sprite's linear transform. Geometric-mean Z scale cancels uniform scale.
     float det = determinant(axes);
@@ -184,6 +184,7 @@ export function pbr2dFragment(
     tiled = false,
     spotLights = false,
     environment = false,
+    canvasComposite = false,
 ) {
     if (model === 'unlit') {
         return UNLIT_FRAGMENT;
@@ -206,6 +207,7 @@ uniform sampler2DArray u_data;
 uniform vec2 u_colorTexel;
 uniform vec2 u_dataTexel;
 uniform vec3 u_ambient;
+${canvasComposite ? 'uniform float u_canvasAlphaCutoff;' : ''}
 #ifdef ENVIRONMENT_LIGHTING
 uniform vec4 u_envSharp;
 uniform vec4 u_envBlur;
@@ -340,7 +342,7 @@ void main() {
     // PERF: one mandatory texture read; reject transparent pixels before optional maps and the light loop.
     vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x, u_colorTexel));
     float opacity = sampleColor.a * v_color.a;
-    if (opacity <= 0.0) discard;
+    if (opacity <= 0.0${canvasComposite ? ' || opacity < u_canvasAlphaCutoff' : ''}) discard;
     // Albedo is premultiplied in linear space BEFORE being encoded for the sRGB texture.
     vec3 base = sampleColor.rgb / max(sampleColor.a, 0.00001) * v_color.rgb;
     vec3 n = vec3(0.0, 0.0, 1.0);
@@ -523,7 +525,15 @@ void main() {
         emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w, u_colorTexel)).rgb;
     }
     // Keep HDR radiance representable in a half-float target before premultiplying.
-    fragColor = vec4(min(radiance + emission * v_emission.a, vec3(65504.0)) * opacity, opacity);
+    vec3 outputColor = min(radiance + emission * v_emission.a, vec3(65504.0));
+    ${
+        canvasComposite
+            ? `outputColor = clamp(outputColor, 0.0, 1.0);
+    outputColor = mix(outputColor * 12.92, 1.055 * pow(outputColor, vec3(1.0 / 2.4)) - 0.055,
+                      step(vec3(0.0031308), outputColor));`
+            : ''
+    }
+    fragColor = vec4(outputColor * opacity, opacity);
 }
 `;
 }

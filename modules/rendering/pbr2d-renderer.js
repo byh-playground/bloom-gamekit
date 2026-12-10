@@ -252,6 +252,7 @@ export class Pbr2DRenderer {
             tiledLights = null,
             spotLights = false,
             environment = null,
+            canvasComposite = false,
         } = {},
     ) {
         if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
@@ -351,6 +352,19 @@ export class Pbr2DRenderer {
         ) {
             throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
         }
+        if (
+            typeof canvasComposite !== 'boolean' ||
+            (canvasComposite &&
+                (lightingModels.includes('unlit') ||
+                    heightLighting ||
+                    worldShadows ||
+                    tiledLights ||
+                    spotLights ||
+                    environment))
+        ) {
+            throw new RangeError('Canvas PBR does not support unlit, height, shadow, tile, spot or environment');
+        }
+        this.canvasComposite = canvasComposite;
         this.device = device;
         this.maxInstances = maxInstances;
         this.maxLights = maxLights;
@@ -365,7 +379,10 @@ export class Pbr2DRenderer {
         this.worldInstanceFloats = this.worldPoseOffset + (gpuPoses ? POSE_FLOATS : 0);
         this.reliefOffset = BASE_STRIDE / 4;
         this.instanceFloats = STRIDE / 4;
-        this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
+        const { colorLayers: COLOR_LAYERS, dataLayers: DATA_LAYERS, ...ATLAS_OPTIONS } = atlas;
+        this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...ATLAS_OPTIONS };
+        this.colorAtlasLayers = COLOR_LAYERS ?? this.atlasOptions.layers;
+        this.dataAtlasLayers = DATA_LAYERS ?? this.atlasOptions.layers;
         this.materials = new Map();
         this.materialCapacity = materialCapacity;
         this.materialTable = null;
@@ -439,11 +456,12 @@ export class Pbr2DRenderer {
                     TILED,
                     spotLights,
                     ENVIRONMENT,
+                    canvasComposite,
                 );
                 const PIPELINES = { static: null, posed: null };
                 this.scenePipelines.set(MODEL, PIPELINES);
                 PIPELINES.static = device.createPipeline({
-                    vertex: pbr2dVertex(false, heightLighting && !UNLIT, TABLE),
+                    vertex: pbr2dVertex(false, heightLighting && !UNLIT, TABLE, canvasComposite),
                     fragment: FRAGMENT,
                     stride: 8,
                     instanceStride: STRIDE,
@@ -452,7 +470,9 @@ export class Pbr2DRenderer {
                         materialUniforms(
                             UNLIT
                                 ? UNLIT_UNIFORMS
-                                : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                                : canvasComposite
+                                  ? { ...UNIFORMS, u_canvasAlphaCutoff: '1f' }
+                                  : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
                             TABLE,
                         ),
                         TILED && !UNLIT,
@@ -462,7 +482,7 @@ export class Pbr2DRenderer {
                 });
                 if (gpuPoses) {
                     PIPELINES.posed = device.createPipeline({
-                        vertex: pbr2dVertex(true, heightLighting && !UNLIT, TABLE),
+                        vertex: pbr2dVertex(true, heightLighting && !UNLIT, TABLE, canvasComposite),
                         fragment: FRAGMENT,
                         stride: 8,
                         instanceStride: STRIDE,
@@ -471,7 +491,9 @@ export class Pbr2DRenderer {
                             materialUniforms(
                                 UNLIT
                                     ? UNLIT_POSED_UNIFORMS
-                                    : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                                    : canvasComposite
+                                      ? { ...POSED_UNIFORMS, u_canvasAlphaCutoff: '1f' }
+                                      : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
                                 TABLE,
                             ),
                             TILED && !UNLIT,
@@ -693,6 +715,7 @@ export class Pbr2DRenderer {
         if (!this[KEY] || this[KEY].disposed) {
             this[KEY] = new TextureAtlasArray(this.device, {
                 ...this.atlasOptions,
+                layers: kind === 'srgb' ? this.colorAtlasLayers : this.dataAtlasLayers,
                 filter: 'linear',
                 contentKind: kind,
             });
@@ -1041,6 +1064,7 @@ export class Pbr2DRenderer {
         instances,
         {
             target,
+            canvasDepth = null,
             projection,
             lightingModel = this.lightingModels[0],
             lights = EMPTY_LIGHTS,
@@ -1057,7 +1081,23 @@ export class Pbr2DRenderer {
         } = {},
     ) {
         this._ready();
-        if (!this.device.active || !target || this.device.activeRenderTarget !== target) {
+        if (this.canvasComposite) {
+            if (!this.device.active || this.device.activeRenderTarget || target || !canvasDepth) {
+                throw new Error('Canvas PBR requires an active default framebuffer and canvasDepth');
+            }
+            const {
+                test: TEST = true,
+                write: WRITE = false,
+                func: FUNC = 'lequal',
+                alphaCutoff: CUTOFF = 0,
+            } = canvasDepth;
+            this.command.depth = { test: TEST, write: WRITE, func: FUNC };
+            this.uniforms.u_canvasAlphaCutoff = range(CUTOFF, 0, 1, 'Canvas PBR alpha cutoff');
+            if (this.poseCommand) {
+                this.poseCommand.depth = this.command.depth;
+                this.poseUniforms.u_canvasAlphaCutoff = this.uniforms.u_canvasAlphaCutoff;
+            }
+        } else if (!this.device.active || !target || this.device.activeRenderTarget !== target) {
             throw new Error('PBR draw requires an explicitly bound linear render target');
         }
         if (!Array.isArray(instances)) {

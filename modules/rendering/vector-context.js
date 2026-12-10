@@ -1600,6 +1600,23 @@ export class VectorContext {
         this.vector.beforeStencilChange = () => this.meshRenderer.flush('stencilChange');
         return this.meshRenderer;
     }
+    /** Scope a caller-owned albedo/normal/ORM atlas to native colored meshes only. */
+    withMeshDetail(detail, draw) {
+        this._frame();
+        const MESH = this.acquireMeshRenderer();
+        if (!detail || detail === MESH.meshDetail) {
+            return draw();
+        }
+        const PREVIOUS = MESH.meshDetail;
+        MESH.flush('meshDetailBoundary');
+        MESH.meshDetail = detail;
+        try {
+            return draw();
+        } finally {
+            MESH.flush('meshDetailBoundary');
+            MESH.meshDetail = PREVIOUS;
+        }
+    }
     /** Registers cleanup that `dispose()` runs, newest first, before it disposes the renderers it owns. */
     onDispose(callback) {
         if (typeof callback !== 'function') {

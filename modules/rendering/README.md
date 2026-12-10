@@ -147,6 +147,12 @@ PBR.draw(INSTANCES, { target, projection, ambient: [0.2, 0.2, 0.2], lights: LIGH
 
 The output is **linear premultiplied radiance**, not display-encoded RGB. The caller must explicitly bind a suitable linear target; this is not a replacement for `VectorContext.drawQuads()` yet. Existing RGBA8 targets clip radiance above 1, and existing RGBA32F targets require appropriate float blend support. `PostProcess2D` provides optional RGBA16F HDR, tone mapping, Bloom and sRGB resolve. The built-in unlit renderer is unchanged.
 
+### 기존 WebGL 캔버스와 합성
+
+기존 색·깊이 버퍼를 유지할 2D 전장에선 초기화에 `canvasComposite: true`를 주고 활성 기본 프레임버퍼에서 `draw(instances, { projection, lights, canvasDepth: { test: true, write: true, func: 'lequal', alphaCutoff: 0.05 } })`를 호출합니다. 인스턴스 `z`는 높이가 아닌 정규화 깊이입니다. 출력은 화면용 sRGB이며 별도 타깃, Unlit, 높이·환경·Spot·타일 조명은 지원하지 않습니다. 아틀라스 설정의 `colorLayers`와 `dataLayers`는 색·데이터 배열의 레이어 용량을 별개로 제한합니다. 생략하면 기존 `layers` 값을 공유합니다.
+
+`VectorContext.withMeshDetail({ texture, rect, repeat, rowStep, sun }, draw)`는 콜백 안의 일반 컬러 메시에만 재질을 적용합니다. `rect`는 정규화된 첫 알베도 디테일 타일 `[x,y,w,h]`로, 다음 행에 RGB 노멀, 세 번째 행에 RGB의 AO·거칠기·금속성 값을 둡니다. `rowStep`은 UV 행 간격, `repeat`은 로컬 좌표 반복 크기, `sun`은 광원 방향입니다. 경계에서 큐를 비우므로 하나의 재질에 대한 연속 드로우를 묶습니다. 기존 알파·깊이·팀 색과 단색 강제 표시를 유지합니다.
+
 ### Height 조명 및 자체 그림자
 
 `new Pbr2DRenderer(device, { heightLighting: true, maxShadowSteps: 8 })`을 로딩 단계에서 생성합니다. 재질 `factors.heightScale: 0.2`는 해당 파츠의 최종 변환된 가로·세로 면적 제곱근 대비 최대 높이 비율(0..1)입니다. `z`는 기존 월드 평면 높이입니다. ORMH.A의 0은 기준면, 1은 최대 높이입니다. `draw`의 `heightStrength: 0..1`로 장면 전체 효과를 조절합니다. 높이는 점광원의 거리/방향을 보정하지만 실제 quad의 실루엣·깊이 순서는 바꾸지 않으며 Normal Map 방향은 기존과 같습니다.
