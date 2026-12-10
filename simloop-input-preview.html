@@ -10723,6 +10723,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var INSTANCE_BYTES = INSTANCE_FLOATS * 4;
   var POSED_FLOATS = INSTANCE_FLOATS + 6;
   var POSED_BYTES = POSED_FLOATS * 4;
+  var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
   var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
   var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
   var ATTRIBUTES2 = [
@@ -14606,7 +14607,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.34";
+  var VERSION = "0.67.35";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
