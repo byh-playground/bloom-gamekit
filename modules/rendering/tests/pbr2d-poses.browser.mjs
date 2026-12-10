@@ -18,6 +18,7 @@ export async function exercisePbr2DPoses(page, materialCapacity = 0) {
             gpuPoses: true,
             lightingModels: ['pbr', 'lit', 'unlit'],
             materialCapacity,
+            tiledLights: materialCapacity ? { width: 64, height: 64, tileSize: 16 } : null,
             heightLighting: true,
             maxShadowSteps: 4,
             maxInstances: 2,

@@ -235,6 +235,9 @@
                 <div>전체 draw<strong id="pbr-total-draws">—</strong></div>
                 <div>VAO 재사용 / 갱신<strong id="pbr-vao-hits">—</strong></div>
                 <div>정점 속성 상태 변경<strong id="pbr-vao-writes">—</strong></div>
+                <div>제외한 광원<strong id="pbr-light-culled">—</strong></div>
+                <div>타일 평균 / 활성 광원<strong id="pbr-tile-lights">—</strong></div>
+                <div>타일 마스크 업로드<strong id="pbr-tile-upload">—</strong></div>
                 <div>버퍼 업로드/frame<strong id="pbr-upload">—</strong></div>
                 <div>인스턴스 데이터<strong>56B · 재질 ID</strong></div>
                 <div>GPU 자원 예약량<strong id="pbr-memory">—</strong></div>
@@ -266,6 +269,12 @@
                         <option value="32">32</option>
                     </select>
                 </label>
+                <label><input id="pbr-cull-lights" type="checkbox" checked /> 화면 밖 광원 제외</label>
+                <label><input id="pbr-tiles" type="checkbox" /> Tiled Forward</label>
+                <label
+                    >광원 범위 <output id="pbr-radius-value">460</output
+                    ><input id="pbr-radius" type="range" min="40" max="800" value="460"
+                /></label>
                 <label>
                     표시
                     <select id="pbr-mode">

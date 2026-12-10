@@ -17,6 +17,7 @@ export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
             heightLighting: true,
             lightingModels: ['lit'],
             materialCapacity,
+            tiledLights: materialCapacity ? { width: 64, height: 64, tileSize: 16 } : null,
             maxLights: 2,
             maxInstances: 1,
             worldShadows: { width: 64, height: 64, maxSteps: 16 },

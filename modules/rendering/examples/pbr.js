@@ -67,6 +67,7 @@ export function startPbr(canvas, statsElement) {
         maxLights: MAX_LIGHTS,
         lightingModels: ['pbr', 'lit', 'unlit'],
         materialCapacity: 64,
+        tiledLights: { width: WIDTH, height: HEIGHT, tileSize: 32 },
         heightLighting: true,
         maxShadowSteps: 16,
         worldShadows: { width: 512, height: 288, maxSteps: 32 },
@@ -116,6 +117,9 @@ export function startPbr(canvas, statsElement) {
             'relief',
             'shadow-steps',
             'world-steps',
+            'cull-lights',
+            'tiles',
+            'radius',
         ],
         MARKER = field('marker'),
         MOVE = field('move');
@@ -191,6 +195,7 @@ export function startPbr(canvas, statsElement) {
     function setLights() {
         lightCount = Number(field('lights').value);
         const INTENSITY = Number(field('intensity').value),
+            RADIUS = Number(field('radius').value),
             Z = Number(field('height').value),
             FILL = Number(field('ambient').value);
         LIGHTS.length = lightCount;
@@ -199,10 +204,12 @@ export function startPbr(canvas, statsElement) {
         for (let i = 0; i < lightCount; i++) {
             const LIGHT = LIGHT_POOL[i];
             LIGHT.position[2] = Z;
+            LIGHT.radius = RADIUS;
             LIGHT.intensity = i === 0 ? INTENSITY : INTENSITY / Math.max(4, Math.sqrt(lightCount) * 2);
             LIGHTS[i] = LIGHT;
         }
         field('height-value').textContent = String(Z);
+        field('radius-value').textContent = String(RADIUS);
         field('intensity-value').textContent = INTENSITY.toFixed(1);
         field('ambient-value').textContent = FILL.toFixed(2);
     }
@@ -223,6 +230,11 @@ export function startPbr(canvas, statsElement) {
         field('total-draws').textContent = String(STATS.drawCalls);
         field('vao-hits').textContent = STATS.vertexLayoutHits + ' / ' + STATS.vertexLayoutUpdates;
         field('vao-writes').textContent = String(STATS.vertexAttributeWrites);
+        field('light-culled').textContent = String(PBR.lightStats.culled);
+        field('tile-lights').textContent = PBR.lightStats.tiled
+            ? PBR.lightStats.averageTileLights.toFixed(2) + ' / ' + PBR.lightStats.active
+            : 'Forward ' + PBR.lightStats.active;
+        field('tile-upload').textContent = PBR.lightStats.tileUploadBytes + ' B';
         field('upload').textContent = (STATS.bufferBytes / 1024).toFixed(1) + ' KiB';
         field('memory').textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + ' MiB';
         field('cpu').textContent = EXAMPLE.cpuSubmitMs.toFixed(2) + ' ms';
@@ -281,6 +293,8 @@ export function startPbr(canvas, statsElement) {
             lightingModel: MODEL,
             ambient: LIT ? AMBIENT : WHITE,
             lights: LIT ? LIGHTS : NO_LIGHTS,
+            cullLights: LIT && field('cull-lights').checked,
+            useTiles: LIT && field('tiles').checked,
             heightStrength: RELIEF,
             shadowSteps: STEPS,
             worldShadowSteps: WORLD_STEPS,
@@ -295,7 +309,7 @@ export function startPbr(canvas, statsElement) {
         timer.end();
         DEVICE.endFrame();
         EXAMPLE.cpuSubmitMs = performance.now() - START;
-        EXAMPLE.activeLights = LIT ? lightCount : 0;
+        EXAMPLE.activeLights = LIT ? PBR.lightStats.active : 0;
         EXAMPLE.lightingModel = MODEL;
         field('lighting-model').textContent =
             MODEL === 'pbr' ? 'Full PBR (GGX)' : MODEL === 'lit' ? 'Lit (Phong)' : 'Unlit';
@@ -394,7 +408,7 @@ export function startPbr(canvas, statsElement) {
                 // PERF: re-register on an explicit user change, never per-frame.
                 rebuildMaterials();
                 layout();
-            } else if (NAME === 'lights' || NAME === 'height' || NAME === 'intensity' || NAME === 'ambient') {
+            } else if (['lights', 'height', 'intensity', 'ambient', 'radius'].includes(NAME)) {
                 setLights();
             }
             drawFrame();

@@ -16,6 +16,7 @@ import {
     exerciseFontAssetLoader,
 } from '../../modules/rendering/tests/device.browser.mjs';
 import { exercisePbr2D } from '../../modules/rendering/tests/pbr2d.browser.mjs';
+import { exercisePbr2DLightGrid } from '../../modules/rendering/tests/pbr2d-light-grid.browser.mjs';
 import { exercisePbr2DPoses } from '../../modules/rendering/tests/pbr2d-poses.browser.mjs';
 import { exercisePbr2DRelief } from '../../modules/rendering/tests/pbr2d-relief.browser.mjs';
 import { exercisePbr2DWorldShadows } from '../../modules/rendering/tests/pbr2d-world-shadows.browser.mjs';
@@ -1341,6 +1342,7 @@ try {
         ['device', exerciseWebGLDevice],
         ['pbr2d', (p) => exercisePbr2D(p)],
         ['pbr2dTable', (p) => exercisePbr2D(p, 7)],
+        ['pbr2dLightGrid', exercisePbr2DLightGrid],
         ['pbr2dPoses', (p) => exercisePbr2DPoses(p)],
         ['pbr2dTablePoses', (p) => exercisePbr2DPoses(p, 8)],
         ['pbr2dRelief', exercisePbr2DRelief],
@@ -1617,6 +1619,9 @@ try {
         await EXAMPLES_PAGE.selectOption('#pbr-world-steps', '0');
         await EXAMPLES_PAGE.selectOption('#pbr-count', '100');
         await EXAMPLES_PAGE.selectOption('#pbr-lights', '4');
+        await PRESS('#pbr-tiles');
+        assert.match(await EXAMPLES_PAGE.locator('#pbr-tile-lights').textContent(), /\/ 4/);
+        await PRESS('#pbr-tiles');
         const CHANGED = await EXAMPLES_PAGE.evaluate(() => {
             const EXAMPLE = window.renderingExamples.pbr;
             return { count: EXAMPLE.count, lights: EXAMPLE.activeLights, error: EXAMPLE.device.gl.getError() };
