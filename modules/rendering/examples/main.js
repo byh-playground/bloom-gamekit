@@ -2,6 +2,7 @@ import { startAtlas } from './atlas.js';
 import { startFace } from './face.js';
 import { startMaterials } from './materials.js';
 import { startPaint } from './paint.js';
+import { startPbr } from './pbr.js';
 import { startThreeKit } from './three-kit.js';
 import { startVector } from './vector.js';
 
@@ -10,6 +11,7 @@ const TABS = {
     vector: startVector,
     atlas: startAtlas,
     materials: startMaterials,
+    pbr: startPbr,
     paint: startPaint,
     face: startFace,
     three: startThreeKit,
