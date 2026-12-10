@@ -209,7 +209,7 @@
     return null;
   }
   var TextureAtlasArray = class {
-    constructor(device, { width = 2048, height = 1024, layers = 2, gutter = 1, filter = "linear" } = {}) {
+    constructor(device, { width = 2048, height = 1024, layers = 2, gutter = 1, filter = "linear", contentKind = "image" } = {}) {
       if (!device?.createTextureArray || !device.updateTextureRegion) {
         throw new TypeError("A WebGLDevice with texture arrays is required");
       }
@@ -220,7 +220,8 @@
       this.gutter = gutter;
       this.width = width;
       this.height = height;
-      this.texture = device.createTextureArray(width, height, layers, { filter });
+      this.contentKind = contentKind;
+      this.texture = device.createTextureArray(width, height, layers, { filter, contentKind });
       this.layerShelves = Array.from({ length: layers }, () => ({ shelves: [], usedHeight: 0 }));
       this.free = /* @__PURE__ */ new Map();
       this.regions = /* @__PURE__ */ new Set();
@@ -277,6 +278,12 @@
       this._live();
       if (!this.regions.has(region)) {
         throw new TypeError("A live region from this atlas is required");
+      }
+      if (this.contentKind !== "image") {
+        const DATA = source?.data;
+        if (premultiplied || !(DATA instanceof Uint8Array || DATA instanceof Uint8ClampedArray) || DATA.length !== source.width * source.height * 4) {
+          throw new TypeError("Data and sRGB atlases require raw RGBA byte planes");
+        }
       }
       if (this.written.has(region) && this.device.active) {
         this.device.flushBatchers("atlasRegionUpdate");
@@ -498,6 +505,9 @@ ${converted}`;
       }
       this.checkGLErrors = checkGLErrors;
       this.retainImagePixels = retainImagePixels;
+      if (textureAtlas.contentKind !== void 0 && textureAtlas.contentKind !== "image") {
+        throw new TypeError("The shared vector texture atlas requires image content");
+      }
       this.textureAtlasOptions = { ...textureAtlas };
       this._textureAtlas = null;
       this.batchers = /* @__PURE__ */ new Set();
@@ -937,7 +947,7 @@ ${converted}`;
       this.stats.bufferCount = this.buffers.size;
       return true;
     }
-    _source(source, format, premultiplied) {
+    _source(source, format, premultiplied, raw = false) {
       if (source === this.canvas) {
         throw new TypeError("Use copyFrameToTexture for GPU frame composition, not canvas upload");
       }
@@ -953,6 +963,9 @@ ${converted}`;
       if (format !== "rgba" && format !== "luminance") {
         throw new TypeError("texture format must be rgba or luminance");
       }
+      if (raw && (premultiplied || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray))) {
+        throw new TypeError("Data and sRGB arrays require raw RGBA byte planes without alpha premultiplication");
+      }
       let retained = source;
       if (source.data !== void 0) {
         const DATA = source.data, COMPONENTS = format === "rgba" ? 4 : 1;
@@ -960,7 +973,7 @@ ${converted}`;
           throw new TypeError("Texture byte count does not match dimensions/format");
         }
         retained = DATA === null ? null : new Uint8Array(DATA);
-        if (retained && format === "rgba" && !premultiplied) {
+        if (retained && format === "rgba" && !premultiplied && !raw) {
           for (let i = 0; i < retained.length; i += 4) {
             const ALPHA = retained[i + 3] / 255;
             retained[i] = Math.round(retained[i] * ALPHA);
@@ -1045,7 +1058,8 @@ ${converted}`;
         this.boundTextureCount = Math.max(1, this.boundTextureCount);
         this._resetUnpackState();
         if (record.target === "array") {
-          GL.texStorage3D(GL.TEXTURE_2D_ARRAY, 1, GL.RGBA8, record.width, record.height, record.layers);
+          const INTERNAL = record.contentKind === "srgb" ? GL.SRGB8_ALPHA8 : GL.RGBA8;
+          GL.texStorage3D(GL.TEXTURE_2D_ARRAY, 1, INTERNAL, record.width, record.height, record.layers);
           for (let layer = 0; layer < record.layers; layer++) {
             this._uploadLayer(record, layer);
           }
@@ -1292,6 +1306,9 @@ ${converted}`;
       if (ARRAY.target !== "array") {
         throw new TypeError("A texture array is required");
       }
+      if (ARRAY.contentKind !== "image") {
+        throw new TypeError("Only image arrays support render target layers");
+      }
       integer(layer, "layer", 0, ARRAY.layers - 1);
       const RECORD = {
         kind: "renderTarget",
@@ -1445,16 +1462,20 @@ ${converted}`;
      * up front, so memory is width * height * 4 * layers regardless of how much of each layer an atlas fills;
      * unused layers and unused layer area stay transparent.
      */
-    createTextureArray(width, height, layers, { filter = "linear" } = {}) {
+    createTextureArray(width, height, layers, { filter = "linear", contentKind = "image" } = {}) {
       this._ready();
       integer(width, "texture array width", 1, this.maxTextureSize);
       integer(height, "texture array height", 1, this.maxTextureSize);
       integer(layers, "texture array layers", 1, this.maxArrayTextureLayers);
+      if (contentKind !== "image" && contentKind !== "data" && contentKind !== "srgb") {
+        throw new TypeError("Texture array contentKind must be image, data or srgb");
+      }
       if (filter !== "nearest" && filter !== "linear") {
         throw new TypeError("Invalid filter");
       }
       const RECORD = {
         kind: "imageArray",
+        contentKind,
         target: "array",
         width,
         height,
@@ -1462,7 +1483,7 @@ ${converted}`;
         layerSources: new Array(layers).fill(null),
         layerRegions: Array.from({ length: layers }, () => []),
         format: "rgba",
-        premultiplied: true,
+        premultiplied: contentKind === "image",
         source: null,
         filter,
         gpu: null
@@ -1482,7 +1503,7 @@ ${converted}`;
         throw new TypeError("A texture array is required");
       }
       integer(layer, "layer", 0, R.layers - 1);
-      const NEXT = this._source(source, "rgba", premultiplied);
+      const NEXT = this._source(source, "rgba", premultiplied, R.contentKind !== "image");
       if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
         throw new RangeError("Layer source must supply every pixel at the array width and height");
       }
@@ -1520,7 +1541,7 @@ ${converted}`;
       integer(layer, "layer", 0, R.layers - 1);
       integer(x, "region x", 0, R.width - 1);
       integer(y, "region y", 0, R.height - 1);
-      const NEXT = this._source(source, "rgba", premultiplied);
+      const NEXT = this._source(source, "rgba", premultiplied, R.contentKind !== "image");
       if (NEXT.source === null || x + NEXT.width > R.width || y + NEXT.height > R.height) {
         throw new RangeError("Region must be fully supplied and inside the layer");
       }
@@ -1559,7 +1580,7 @@ ${converted}`;
         x,
         y,
         { width, height, data: new Uint8Array(width * height * 4) },
-        { premultiplied: true }
+        { premultiplied: R.contentKind === "image" }
       );
       this.stats.imageTexUploadCount = IMAGE_UPLOADS;
       this.stats.imageTexUploadBytes = IMAGE_BYTES;
@@ -4650,15 +4671,15 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
         }
         return;
       }
-      const CORNERS2 = [
+      const CORNERS3 = [
         [-1, -1],
         [1, -1],
         [1, 1],
         [-1, 1]
       ];
-      const WORLD = CORNERS2.map((corner) => point(M, corner[0], corner[1]));
-      this._emitTriangle(WORLD[0], WORLD[1], WORLD[2], color, [CORNERS2[0], CORNERS2[1], CORNERS2[2]]);
-      this._emitTriangle(WORLD[0], WORLD[2], WORLD[3], color, [CORNERS2[0], CORNERS2[2], CORNERS2[3]]);
+      const WORLD = CORNERS3.map((corner) => point(M, corner[0], corner[1]));
+      this._emitTriangle(WORLD[0], WORLD[1], WORLD[2], color, [CORNERS3[0], CORNERS3[1], CORNERS3[2]]);
+      this._emitTriangle(WORLD[0], WORLD[2], WORLD[3], color, [CORNERS3[0], CORNERS3[2], CORNERS3[3]]);
     }
     /**
      * Draws atlas rectangles in painter order. Run i places `localRects[i]` (x, y, width, height) on the current
@@ -4733,21 +4754,21 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
             this._writeVertex(X3, Y3, U2, V + VH, TINT);
             continue;
           }
-          const CORNERS2 = [
+          const CORNERS3 = [
             [point(M, LX, LY), [U2, V]],
             [point(M, LX + LW, LY), [U2 + UW, V]],
             [point(M, LX + LW, LY + LH), [U2 + UW, V + VH]],
             [point(M, LX, LY + LH), [U2, V + VH]]
           ];
-          this._emitTriangle(CORNERS2[0][0], CORNERS2[1][0], CORNERS2[2][0], TINT, [
-            CORNERS2[0][1],
-            CORNERS2[1][1],
-            CORNERS2[2][1]
+          this._emitTriangle(CORNERS3[0][0], CORNERS3[1][0], CORNERS3[2][0], TINT, [
+            CORNERS3[0][1],
+            CORNERS3[1][1],
+            CORNERS3[2][1]
           ]);
-          this._emitTriangle(CORNERS2[0][0], CORNERS2[2][0], CORNERS2[3][0], TINT, [
-            CORNERS2[0][1],
-            CORNERS2[2][1],
-            CORNERS2[3][1]
+          this._emitTriangle(CORNERS3[0][0], CORNERS3[2][0], CORNERS3[3][0], TINT, [
+            CORNERS3[0][1],
+            CORNERS3[2][1],
+            CORNERS3[3][1]
           ]);
         }
         return;
@@ -7563,7 +7584,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       const ALPHA_DEPTH_WRITE = depthWrite && depthWriteAlphaThreshold !== null;
       if (!ALPHA_DEPTH_WRITE) {
         const INSTANCE_LIMIT = this.maxInstances;
-        const INSTANCE_FLOATS = mesh.instanceFloats;
+        const INSTANCE_FLOATS2 = mesh.instanceFloats;
         const DATA = this._instanceData(mesh);
         if (this.alphaQueueCount) {
           this._flushAlphaQueue("alphaBoundary");
@@ -7630,7 +7651,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             weight1 += PART2[9];
           }
           const INSTANCE_COLOR = i < prefixCount ? prefixColor : color;
-          const INSTANCE_FORCE_COLOR = i < forceColorPrefixCount ? true : forceColor, AT = this.count++ * INSTANCE_FLOATS;
+          const INSTANCE_FORCE_COLOR = i < forceColorPrefixCount ? true : forceColor, AT = this.count++ * INSTANCE_FLOATS2;
           const INSTANCE_DEPTH = depth + (SINGLE_PART2 ? PART2[11] : 0);
           if (POSE_DRAW) {
             this.poseRenderer.noteDraw(pose);
@@ -8106,10 +8127,10 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         UNIFORMS2.u_stitchField = TEXTURES.length - 1;
       }
       const INSTANCE_UNIFORMS = WORLD_MODE ? MESH.materials ? WORLD_MATERIAL_INSTANCE_UNIFORMS : WORLD_INSTANCE_UNIFORMS : MESH.materials ? PLAIN_MATERIAL_INSTANCE_UNIFORMS : PLAIN_INSTANCE_UNIFORMS;
-      const INSTANCE_FLOATS = MESH.instanceFloats;
+      const INSTANCE_FLOATS2 = MESH.instanceFloats;
       const INSTANCE_DATA = this._instanceData(MESH);
       if (this.instanced) {
-        this.device.uploadVertices(this.instanceBuffer, INSTANCE_DATA.subarray(0, this.count * INSTANCE_FLOATS));
+        this.device.uploadVertices(this.instanceBuffer, INSTANCE_DATA.subarray(0, this.count * INSTANCE_FLOATS2));
         this.device.draw({
           pipeline: PIPELINE,
           buffer: MESH.buffer,
@@ -8123,7 +8144,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           depth: DEPTH_STATE,
           stencil: STENCIL_REF === null ? false : stencilEqual(STENCIL_REF)
         });
-        this.metrics.instanceBytesUploaded += this.count * INSTANCE_FLOATS * 4;
+        this.metrics.instanceBytesUploaded += this.count * INSTANCE_FLOATS2 * 4;
         this.metrics.draws++;
         this.metrics.drawDispatchReasons[reason] = (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
         if (MESH.partCount > 1 && !POSE_TEXTURE) {
@@ -8133,8 +8154,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         for (let i = 0; i < this.count; i++) {
           for (let j = 0; j < INSTANCE_UNIFORMS.length; j++) {
             UNIFORMS2[INSTANCE_UNIFORMS[j]] = INSTANCE_DATA.subarray(
-              i * INSTANCE_FLOATS + j * 4,
-              i * INSTANCE_FLOATS + j * 4 + 4
+              i * INSTANCE_FLOATS2 + j * 4,
+              i * INSTANCE_FLOATS2 + j * 4 + 4
             );
           }
           this.device.draw({
@@ -11208,6 +11229,19 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       throw new RangeError(`${name} must be a positive integer`);
     }
   }
+  var INSTANCE_FLOATS = 40;
+  var INSTANCE_BYTES = INSTANCE_FLOATS * 4;
+  var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+  var ATTRIBUTES2 = [
+    { name: "a_corner", size: 2, offset: 0 },
+    ...["axes", "origin", "albedo", "normal", "ormh", "emissive", "layers", "color", "pbr", "emission"].map(
+      (name, i) => ({ name: "i_" + name, size: 4, offset: i * 16, source: "instance" })
+    )
+  ];
+  var WHITE5 = Object.freeze([1, 1, 1, 1]);
+  var WHITE_RGB = Object.freeze([1, 1, 1]);
+  var BLACK2 = Object.freeze([0, 0, 0]);
+  var EMPTY_LIGHTS = Object.freeze([]);
 
   // modules/rendering/examples/atlas.js
   var PAGE_COUNT = 4;
