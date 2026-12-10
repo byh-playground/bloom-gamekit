@@ -49,6 +49,12 @@ const CHANGE = createRegionTransition({
 - `advance(targetTick, maxSteps = 8)` (버퍼 한도가 8 미만이면 그 한도)는 확정 범위 안에서만 게임의 동기 step을 호출합니다. step은 명령을 읽고 게임 상태를 갱신하며 모듈에 재진입하지 않습니다. step 예외 뒤 replica는 실패 상태가 되고 다시 진행하지 않습니다.
 - 매 틱 세계 복제, 주기 snapshot, 자동 rollback, 유닛 상태 전송은 없습니다. 실행된 입력은 제거합니다. 기본 제한: delay 2 ticks, batch 64 ticks, replica buffer 128 ticks, host pending 256 commands, replica buffer 4096 commands, payload 1024 bytes, roster 256명. 같은 그룹은 같은 설정을 사용합니다. 시간 정책을 ms로 구성하는 게임은 deterministic의 tickTime으로 변환합니다.
 
+## 선택형 실행 틱 예약
+
+`reservationWindowTicks`를 서버와 복제본 모두에 지정하면 클라이언트의 `submit(sequence, payload, executeTick)`은 실행 틱을 함께 보냅니다. 서버의 `reserve(senderId, sequence, payload, executeTick)`은 지정한 틱을 그대로 수락하거나 상태 문자열로 거절합니다. 기본값 0은 기존 도착 기준 동작입니다. 새 예약 모드는 게임 프로토콜 버전을 구분해 양쪽에서 함께 켭니다.
+
+유효 범위는 서버의 `[nextTick, nextTick + reservationWindowTicks)`이며, 전환 경계·참가 권한·입력 sequence·큐 한도도 그대로 검사합니다. 같은 틱은 수락 순서, 다른 틱은 틱 순서입니다. `late`는 폐기하며, 확정 틱 변경·자동 재예약·서버 대기는 없습니다. `onReservation({ sequence, tick, status })`는 해당 참가자에게만 오는 예약 결과이고, 재생·스냅샷 저널은 기존의 확정 배치만 담습니다.
+
 ## 일시 단절 복구
 
 `RegionInputContinuityError`는 유실, 경계 또는 버퍼 제한으로 해당 입력 스트림을 이어갈 수 없음을 나타냅니다. 성공적으로 합류한 세션에서 소비자가 새 연결과 신뢰할 수 있는 체크포인트를 준비할 수 있을 때만 `createSingleRegionRecovery({ timeoutMs, onTimeout })`의 `begin()`을 호출합니다. 성공하거나 종료할 때 `finish()`를 호출해 타이머를 해제합니다. `finish()` 뒤에도 자동 복구 기회는 다시 생기지 않습니다. 정상적인 따라잡기는 기존 replica로 계속하며, 체크포인트·세션 유지와 전송 정책은 게임 서버가 소유합니다.

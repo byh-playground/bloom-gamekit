@@ -30,6 +30,7 @@ export class StarRollbackReplica {
     #playerId;
     #window;
     #tickMs;
+    #reservationLeadTicks;
     #maxHistoryBytes;
     #onEvent;
     #onConfirmed;
@@ -45,7 +46,17 @@ export class StarRollbackReplica {
     #busy = false;
     #failed = false;
 
-    constructor({ region, localPlayerId, adapter, windowTicks, tickMs, maxHistoryBytes, onEvent, onConfirmed }) {
+    constructor({
+        region,
+        localPlayerId,
+        adapter,
+        windowTicks,
+        tickMs,
+        maxHistoryBytes,
+        reservationLeadTicks,
+        onEvent,
+        onConfirmed,
+    }) {
         if (
             typeof localPlayerId !== 'string' ||
             !localPlayerId.length ||
@@ -71,6 +82,7 @@ export class StarRollbackReplica {
         this.#playerId = localPlayerId;
         this.#window = windowTicks;
         this.#tickMs = tickMs;
+        this.#reservationLeadTicks = reservationLeadTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
         this.#history = new StateHistory(windowTicks + 1, maxHistoryBytes);
         this.#onEvent = onEvent;
@@ -134,14 +146,18 @@ export class StarRollbackReplica {
         ) {
             throw new TypeError('Invalid star rollback command or transport');
         }
+        const RESERVED = this.#reservationLeadTicks !== undefined;
+        const LEAD = this.#reservationLeadTicks ?? this.#replica.limits.inputDelayTicks;
         const OWNED = Uint8Array.from(payload);
         this.#busy = true;
         try {
-            if (send(sequence, Uint8Array.from(OWNED)) !== true) {
+            const REQUESTED = Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+            const OUTBOUND = Uint8Array.from(OWNED);
+            if ((RESERVED ? send(sequence, OUTBOUND, REQUESTED) : send(sequence, OUTBOUND)) !== true) {
                 return false;
             }
             this.#lastSubmitted = sequence;
-            const TICK = Math.max(this.#tick, this.#replica.sealedThrough + this.#replica.limits.inputDelayTicks);
+            const TICK = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
             if (
                 TICK >= this.confirmedBoundary + this.#window ||
                 TICK >= this.#replica.stopTick ||
@@ -162,6 +178,28 @@ export class StarRollbackReplica {
         } finally {
             this.#busy = false;
         }
+    }
+
+    /** Negative receipts cancel only the matching speculative command, never a seal. */
+    rejectReservation({ sequence, tick, status } = {}) {
+        this.#checkIdle();
+        if (this.#reservationLeadTicks === undefined || typeof status !== 'string' || status === 'accepted') {
+            return false;
+        }
+        const ROW = this.#pending.get(tick);
+        if (!ROW || !Number.isSafeInteger(sequence) || !ROW.some((command) => command.sequence === sequence)) {
+            return false;
+        }
+        const LEFT = ROW.filter((command) => command.sequence !== sequence);
+        if (LEFT.length) {
+            this.#pending.set(tick, LEFT);
+        } else {
+            this.#pending.delete(tick);
+        }
+        if (tick < this.#tick) {
+            this.#dirtyFrom = Math.min(this.#dirtyFrom, tick);
+        }
+        return true;
     }
 
     /**

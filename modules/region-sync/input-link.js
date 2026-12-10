@@ -3,6 +3,22 @@ import { REGION_SYNC_VERSION, RegionInputHost, RegionInputReplica } from './core
 
 // Positional binary values avoid repeated field names and player ID strings.
 // Both sides use the same sorted epoch roster and existing bounded value codec.
+const RESERVATION_STATUS = new Set([
+    'accepted',
+    'disabled',
+    'late',
+    'too-far',
+    'boundary',
+    'inactive',
+    'sequence',
+    'tick-order',
+    'capacity',
+]);
+
+function validTick(tick) {
+    return Number.isSafeInteger(tick) && tick >= 0;
+}
+
 function createWire(session, maxPacketBytes) {
     const LIMITS = session.limits;
     if (
@@ -22,9 +38,9 @@ function createWire(session, maxPacketBytes) {
     // Validate identifiers before the first irreversible seal.
     CODEC.encode(HEADER);
 
-    function unpack(data, length) {
+    function unpack(data, length, alternateLength) {
         const FRAME = CODEC.decode(data);
-        if (!Array.isArray(FRAME) || FRAME.length !== length) {
+        if (!Array.isArray(FRAME) || (FRAME.length !== length && FRAME.length !== alternateLength)) {
             throw new TypeError('Invalid region wire frame');
         }
         if (FRAME[1] !== GROUP.id || FRAME[2] !== GROUP.epoch) {
@@ -37,19 +53,24 @@ function createWire(session, maxPacketBytes) {
     }
 
     return {
-        input(sequence, payload) {
+        input(sequence, payload, executeTick) {
             if (
                 !Number.isSafeInteger(sequence) ||
                 sequence < 0 ||
                 !(payload instanceof Uint8Array) ||
-                payload.length > LIMITS.maxPayloadBytes
+                payload.length > LIMITS.maxPayloadBytes ||
+                (executeTick !== undefined && !validTick(executeTick))
             ) {
                 throw new TypeError('Invalid region input');
             }
-            return CODEC.encode([...HEADER, sequence, payload]);
+            return CODEC.encode(
+                executeTick === undefined
+                    ? [...HEADER, sequence, payload]
+                    : [...HEADER, sequence, payload, executeTick],
+            );
         },
         readInput(data) {
-            const FRAME = unpack(data, 5);
+            const FRAME = unpack(data, 5, 6);
             return (
                 FRAME && {
                     version: FRAME[0],
@@ -57,6 +78,7 @@ function createWire(session, maxPacketBytes) {
                     epoch: FRAME[2],
                     sequence: FRAME[3],
                     payload: FRAME[4],
+                    ...(FRAME.length === 6 ? { executeTick: FRAME[5] } : {}),
                 }
             );
         },
@@ -73,10 +95,24 @@ function createWire(session, maxPacketBytes) {
                 ]),
             ]);
         },
-        readBatch(data) {
-            const FRAME = unpack(data, 6);
+        reservation(sequence, tick, status) {
+            return CODEC.encode([...HEADER, 'reservation', sequence, tick, status]);
+        },
+        readServer(data) {
+            const FRAME = unpack(data, 6, 7);
             if (!FRAME) {
                 return null;
+            }
+            if (FRAME.length === 7) {
+                if (
+                    FRAME[3] !== 'reservation' ||
+                    !validTick(FRAME[4]) ||
+                    !validTick(FRAME[5]) ||
+                    !RESERVATION_STATUS.has(FRAME[6])
+                ) {
+                    throw new TypeError('Invalid region reservation receipt');
+                }
+                return { receipt: { sequence: FRAME[4], tick: FRAME[5], status: FRAME[6] } };
             }
             if (!Array.isArray(FRAME[5]) || FRAME[5].length > LIMITS.maxPendingCommands) {
                 throw new RangeError('Invalid region wire command count');
@@ -157,7 +193,18 @@ export function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onP
                     }
                     try {
                         const PACKET = WIRE.readInput(data);
-                        if (PACKET) {
+                        if (PACKET && Object.hasOwn(PACKET, 'executeTick')) {
+                            const STATUS = host.receiveReservation(playerId, PACKET);
+                            if (
+                                STATUS !== null &&
+                                transport.send(WIRE.reservation(PACKET.sequence, PACKET.executeTick, STATUS)) === false
+                            ) {
+                                throw new Error('Region reservation receipt unavailable');
+                            }
+                        } else if (PACKET) {
+                            if (host.limits.reservationWindowTicks) {
+                                throw new Error('Region reservation tick required');
+                            }
                             host.receiveInput(playerId, PACKET);
                         }
                     } catch (error) {
@@ -210,6 +257,7 @@ export function createRegionInputClient({
     observer = false,
     maxPacketBytes = 1024 * 1024,
     onError = () => {},
+    onReservation = () => {},
 } = {}) {
     if (
         !(replica instanceof RegionInputReplica) ||
@@ -219,7 +267,8 @@ export function createRegionInputClient({
         typeof observer !== 'boolean' ||
         (!observer && !replica.isPlayerActive(localPlayerId)) ||
         replica.group.hostId === localPlayerId ||
-        typeof onError !== 'function'
+        typeof onError !== 'function' ||
+        typeof onReservation !== 'function'
     ) {
         throw new TypeError('Region input replica or local player');
     }
@@ -232,8 +281,13 @@ export function createRegionInputClient({
             return;
         }
         try {
-            const PACKET = WIRE.readBatch(data);
-            if (PACKET) {
+            const PACKET = WIRE.readServer(data);
+            if (PACKET?.receipt) {
+                if (!replica.limits.reservationWindowTicks) {
+                    throw new Error('Unexpected reservation receipt');
+                }
+                onReservation(PACKET.receipt);
+            } else if (PACKET) {
                 replica.receive(replica.group.hostId, PACKET);
             }
         } catch (error) {
@@ -245,12 +299,16 @@ export function createRegionInputClient({
         get failed() {
             return failed;
         },
-        submit(sequence, payload) {
+        submit(sequence, payload, executeTick) {
+            const RESERVED = Boolean(replica.limits.reservationWindowTicks);
+            if ((executeTick !== undefined) !== RESERVED) {
+                throw new TypeError('Region reservation setting and tick must match');
+            }
             if (closed || failed || !replica.isPlayerActive(localPlayerId)) {
                 return false;
             }
             // True is local send acceptance, not an ACK of host scheduling.
-            return transport.send(WIRE.input(sequence, payload)) !== false;
+            return transport.send(WIRE.input(sequence, payload, executeTick)) !== false;
         },
         close() {
             if (!closed) {
