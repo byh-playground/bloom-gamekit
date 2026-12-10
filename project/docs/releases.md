@@ -1,3 +1,7 @@
+## v0.67.34 (2026-12-10)
+
+- rendering: RGBA16F HDR 타깃과 선택형 PostProcess2D sRGB 출력·Tone Mapping·저해상도 Bloom. PBR 예제의 HDR/LDR 비교 및 실시간 조작 추가. 기존 unlit/PBR 기본 경로는 유지합니다.
+
 ## v0.67.33 (2026-12-10)
 
 - rendering: PBR의 선택형 GPU 파츠 pose 연동. 기존 keyframe program을 재사용하고 일반/포즈 스프라이트를 동일한 배치에 제출합니다. 일반 PBR과 기존 게임 경로는 유지합니다.

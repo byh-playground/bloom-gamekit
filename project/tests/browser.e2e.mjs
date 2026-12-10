@@ -17,6 +17,7 @@ import {
 } from '../../modules/rendering/tests/device.browser.mjs';
 import { exercisePbr2D } from '../../modules/rendering/tests/pbr2d.browser.mjs';
 import { exercisePbr2DPoses } from '../../modules/rendering/tests/pbr2d-poses.browser.mjs';
+import { exercisePostProcess2D } from '../../modules/rendering/tests/post-process-2d.browser.mjs';
 import { exerciseReusableMeshes } from '../../modules/rendering/tests/mesh.browser.mjs';
 import { exerciseRendererInterleaving } from '../../modules/rendering/tests/interop.browser.mjs';
 import { exerciseOrderedAssetBatch } from '../../modules/rendering/tests/ordered-batch.browser.mjs';
@@ -1338,6 +1339,7 @@ try {
         ['device', exerciseWebGLDevice],
         ['pbr2d', exercisePbr2D],
         ['pbr2dPoses', exercisePbr2DPoses],
+        ['postProcess2D', exercisePostProcess2D],
         ['vectorRenderer', exerciseVectorRenderer],
         ['frameMetrics', exerciseFrameMetrics],
         ['debugHost', exerciseDebugHost],
@@ -1587,6 +1589,11 @@ try {
         await PRESS('#pbr-normal');
         assert.equal(await EXAMPLES_PAGE.isChecked('#pbr-normal'), false);
         await PRESS('#pbr-normal');
+        await EXAMPLES_PAGE.selectOption('#pbr-output', 'ldr');
+        const LDR_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(600, 200));
+        await EXAMPLES_PAGE.selectOption('#pbr-output', 'hdr');
+        const HDR_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(600, 200));
+        assert.notDeepEqual(HDR_PIXEL, LDR_PIXEL, 'HDR output retains bright emission and bloom');
         await EXAMPLES_PAGE.selectOption('#pbr-count', '100');
         await EXAMPLES_PAGE.selectOption('#pbr-lights', '4');
         const CHANGED = await EXAMPLES_PAGE.evaluate(() => {
