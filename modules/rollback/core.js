@@ -210,6 +210,7 @@ function profileOf(profile) {
     return Object.freeze(P);
 }
 import { StateHistory, CheckpointHistory } from '../_rollback-shared/history.js';
+import { replayTicks } from '../_rollback-shared/replay-ticks.js';
 export function createSession(options) {
     return new RollbackSession(options);
 }
@@ -2162,10 +2163,10 @@ export class RollbackSession {
                     from: FROM,
                     target: TARGET,
                 });
-                while (this.tick < TARGET) {
-                    this._step(this._resolve(this.tick), true);
+                replayTicks(FROM, TARGET, (tick) => {
+                    this._step(this._resolve(tick), true);
                     this._metrics.resimulatedTicks++;
-                }
+                });
                 reconciled = {
                     from: FROM,
                     target: TARGET,

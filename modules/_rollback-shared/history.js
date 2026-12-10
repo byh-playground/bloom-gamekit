@@ -23,6 +23,14 @@ export class StateHistory {
         this.slots[I] = state;
         this.byteLength = NEXT;
     }
+    discardBefore(tick) {
+        for (let i = 0; i < this.size; i++) {
+            if (this.slots[i]?.tick < tick) {
+                this.byteLength -= this.slots[i].bytes.length;
+                this.slots[i] = undefined;
+            }
+        }
+    }
     invalidateAfter(tick) {
         for (let i = 0; i < this.size; i++) {
             if (this.slots[i]?.tick > tick) {

@@ -2,6 +2,7 @@ import { PresentationRuntime, RenderObject } from '../interpolation/index.js';
 import { createRegionInputHost, createRegionInputReplica } from '../region-sync/index.js';
 import { createSession, profiles } from '../rollback/index.js';
 import { createLoop } from '../simloop/index.js';
+import { StarRollbackReplica } from './star-rollback.js';
 import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';
 
 export { PresentationRuntime, RenderObject };
@@ -62,6 +63,7 @@ export class MultiplayerController {
     #settings;
     #now;
     #peerSessions = new WeakSet();
+    #starRollbackReplicas = new WeakSet();
     #status = null;
     #badge = null;
     #badgeRoot = null;
@@ -79,6 +81,7 @@ export class MultiplayerController {
         topology = 'star-command',
         capacity,
         lockstep = {},
+        rollback = null,
         inputLimits = {},
         playout = {},
         presentation = {},
@@ -107,6 +110,15 @@ export class MultiplayerController {
             throw new RangeError('Options do not match the multiplayer topology or profile');
         }
         const MAX_BUFFERED = integer(inputLimits.maxBufferedTicks ?? 120, 'maxBufferedTicks', 1, 65536);
+        if (
+            rollback !== null &&
+            (topology !== 'star-command' ||
+                typeof rollback !== 'object' ||
+                Array.isArray(rollback) ||
+                Object.keys(rollback).some((key) => !['windowTicks', 'maxHistoryBytes'].includes(key)))
+        ) {
+            throw new TypeError('Invalid star rollback settings');
+        }
         const MAX_STEPS = integer(playout.maxSteps ?? Math.min(4, MAX_BUFFERED), 'maxSteps', 1, MAX_BUFFERED);
         const MAX_RESERVE = MAX_BUFFERED - 1;
         const RESERVE = integer(playout.reserveTicks ?? Math.min(1, MAX_RESERVE), 'reserveTicks', 0, MAX_RESERVE);
@@ -158,6 +170,23 @@ export class MultiplayerController {
                         }
                       : { mode: 'buffered', tickMs: TICK_MS, reserveTicks: RESERVE, maxReserveTicks: CAP },
             ),
+            rollback:
+                rollback === null
+                    ? null
+                    : Object.freeze({
+                          windowTicks: integer(
+                              rollback.windowTicks ?? Math.min(3, MAX_BUFFERED),
+                              'rollback windowTicks',
+                              1,
+                              Math.min(32, MAX_BUFFERED),
+                          ),
+                          maxHistoryBytes: integer(
+                              rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
+                              'rollback maxHistoryBytes',
+                              1,
+                              64 * 1024 * 1024,
+                          ),
+                      }),
             lockstep: PEER
                 ? Object.freeze({
                       ...profiles.rts,
@@ -232,6 +261,41 @@ export class MultiplayerController {
             options: this.#settings.inputLimits,
             playout: PLAYOUT,
         });
+    }
+
+    /** Opt into bounded full-world prediction, leaving the host and wire contract unchanged. */
+    createRollbackReplica({
+        group,
+        tick,
+        admissions,
+        allowPartialFirstBatch,
+        localPlayerId,
+        adapter,
+        onEvent,
+        onConfirmed,
+    } = {}) {
+        this.#requireTopology('star-command');
+        const POLICY = this.#settings.rollback;
+        if (!POLICY) {
+            throw new Error('Configure rollback on this MultiplayerController to create a rollback replica');
+        }
+        const REPLICA = new StarRollbackReplica({
+            region: {
+                group,
+                tick,
+                admissions,
+                allowPartialFirstBatch,
+                options: this.#settings.inputLimits,
+            },
+            localPlayerId,
+            adapter,
+            onEvent,
+            onConfirmed,
+            tickMs: this.#settings.tickMs,
+            ...POLICY,
+        });
+        this.#starRollbackReplicas.add(REPLICA);
+        return REPLICA;
     }
 
     #requireTopology(topology) {
@@ -334,6 +398,28 @@ export class MultiplayerController {
      */
     advanceFrame({ now, replica, readyTicks, advance, onApplied, hidden = false, recovering = false } = {}) {
         this.#requireTopology('star-command');
+        if (replica instanceof StarRollbackReplica) {
+            if (!this.#starRollbackReplicas.has(replica) || advance || readyTicks !== undefined) {
+                throw new Error('Use the owning controller and native region input with star rollback');
+            }
+            if (hidden) {
+                if (replica.resetPrediction()) {
+                    onApplied?.(now);
+                }
+                return 0;
+            }
+            const PLAYOUT = this.#settings.playout;
+            const RESULT = replica.advanceFrame(now, {
+                nowMs: this.#now,
+                maxSteps: PLAYOUT.maxSteps ?? Math.min(4, this.#settings.inputLimits.maxBufferedTicks),
+                budgetMs: PLAYOUT.budgetMs ?? 8,
+                recovering,
+            });
+            if (RESULT.changed) {
+                onApplied?.(now);
+            }
+            return RESULT.count;
+        }
         if (hidden) {
             return 0;
         }
