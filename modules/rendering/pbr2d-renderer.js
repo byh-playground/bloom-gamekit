@@ -736,8 +736,8 @@ export class Pbr2DRenderer {
         P.fill(0);
         P[0] = 2 / bounds[2];
         P[4] = -2 / bounds[3];
-        P[6] = -1 - 2 * bounds[0] / bounds[2];
-        P[7] = 1 + 2 * bounds[1] / bounds[3];
+        P[6] = -1 - (2 * bounds[0]) / bounds[2];
+        P[7] = 1 + (2 * bounds[1]) / bounds[3];
         P[8] = 1;
         const VALUES = this.worldCommand.uniforms;
         VALUES.u_worldHeightMax = maxHeight;
