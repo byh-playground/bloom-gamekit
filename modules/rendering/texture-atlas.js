@@ -60,7 +60,10 @@ export function estimateTextureAtlasLayers(regions, { width = 2048, height = 102
  * and a DOM source leaves it transparent. Released rectangles are cleared on the GPU and reused for the same size.
  */
 export class TextureAtlasArray {
-    constructor(device, { width = 2048, height = 1024, layers = 2, gutter = 1, filter = 'linear' } = {}) {
+    constructor(
+        device,
+        { width = 2048, height = 1024, layers = 2, gutter = 1, filter = 'linear', contentKind = 'image' } = {},
+    ) {
         if (!device?.createTextureArray || !device.updateTextureRegion) {
             throw new TypeError('A WebGLDevice with texture arrays is required');
         }
@@ -71,7 +74,8 @@ export class TextureAtlasArray {
         this.gutter = gutter;
         this.width = width;
         this.height = height;
-        this.texture = device.createTextureArray(width, height, layers, { filter });
+        this.contentKind = contentKind;
+        this.texture = device.createTextureArray(width, height, layers, { filter, contentKind });
         this.layerShelves = Array.from({ length: layers }, () => ({ shelves: [], usedHeight: 0 }));
         this.free = new Map();
         this.regions = new Set();
@@ -134,6 +138,16 @@ export class TextureAtlasArray {
         this._live();
         if (!this.regions.has(region)) {
             throw new TypeError('A live region from this atlas is required');
+        }
+        if (this.contentKind !== 'image') {
+            const DATA = source?.data;
+            if (
+                premultiplied ||
+                !(DATA instanceof Uint8Array || DATA instanceof Uint8ClampedArray) ||
+                DATA.length !== source.width * source.height * 4
+            ) {
+                throw new TypeError('Data and sRGB atlases require raw RGBA byte planes');
+            }
         }
         // Draws queued against the old pixels are submitted first, so painter order sees each version.
         // A region's first upload needs no flush: nothing can have sampled it yet.

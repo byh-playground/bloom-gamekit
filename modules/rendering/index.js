@@ -10,3 +10,4 @@ export { buildYarnSurfaceGeometry, buildYarnSurfaceMesh } from './yarn-geometry.
 export { GlyphAtlas } from './glyph-atlas.js';
 export { TextureAtlasArray, estimateTextureAtlasLayers } from './texture-atlas.js';
 export { FontAssetLoader } from './font-assets.js';
+export { Pbr2DRenderer } from './pbr2d-renderer.js';

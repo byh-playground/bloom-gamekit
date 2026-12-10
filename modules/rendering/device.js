@@ -137,6 +137,9 @@ export class WebGLDevice {
         }
         this.checkGLErrors = checkGLErrors;
         this.retainImagePixels = retainImagePixels;
+        if (textureAtlas.contentKind !== undefined && textureAtlas.contentKind !== 'image') {
+            throw new TypeError('The shared vector texture atlas requires image content');
+        }
         this.textureAtlasOptions = { ...textureAtlas };
         this._textureAtlas = null;
         this.batchers = new Set();
@@ -584,7 +587,7 @@ export class WebGLDevice {
         this.stats.bufferCount = this.buffers.size;
         return true;
     }
-    _source(source, format, premultiplied) {
+    _source(source, format, premultiplied, raw = false) {
         if (source === this.canvas) {
             throw new TypeError('Use copyFrameToTexture for GPU frame composition, not canvas upload');
         }
@@ -601,6 +604,12 @@ export class WebGLDevice {
         if (format !== 'rgba' && format !== 'luminance') {
             throw new TypeError('texture format must be rgba or luminance');
         }
+        if (
+            raw &&
+            (premultiplied || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray))
+        ) {
+            throw new TypeError('Data and sRGB arrays require raw RGBA byte planes without alpha premultiplication');
+        }
         let retained = source;
         if (source.data !== undefined) {
             const DATA = source.data,
@@ -613,7 +622,7 @@ export class WebGLDevice {
                 throw new TypeError('Texture byte count does not match dimensions/format');
             }
             retained = DATA === null ? null : new Uint8Array(DATA);
-            if (retained && format === 'rgba' && !premultiplied) {
+            if (retained && format === 'rgba' && !premultiplied && !raw) {
                 for (let i = 0; i < retained.length; i += 4) {
                     const ALPHA = retained[i + 3] / 255;
                     retained[i] = Math.round(retained[i] * ALPHA);
@@ -706,7 +715,8 @@ export class WebGLDevice {
             this.boundTextureCount = Math.max(1, this.boundTextureCount);
             this._resetUnpackState();
             if (record.target === 'array') {
-                GL.texStorage3D(GL.TEXTURE_2D_ARRAY, 1, GL.RGBA8, record.width, record.height, record.layers);
+                const INTERNAL = record.contentKind === 'srgb' ? GL.SRGB8_ALPHA8 : GL.RGBA8;
+                GL.texStorage3D(GL.TEXTURE_2D_ARRAY, 1, INTERNAL, record.width, record.height, record.layers);
                 for (let layer = 0; layer < record.layers; layer++) {
                     this._uploadLayer(record, layer);
                 }
@@ -984,6 +994,9 @@ export class WebGLDevice {
         if (ARRAY.target !== 'array') {
             throw new TypeError('A texture array is required');
         }
+        if (ARRAY.contentKind !== 'image') {
+            throw new TypeError('Only image arrays support render target layers');
+        }
         integer(layer, 'layer', 0, ARRAY.layers - 1);
         const RECORD = {
             kind: 'renderTarget',
@@ -1143,16 +1156,20 @@ export class WebGLDevice {
      * up front, so memory is width * height * 4 * layers regardless of how much of each layer an atlas fills;
      * unused layers and unused layer area stay transparent.
      */
-    createTextureArray(width, height, layers, { filter = 'linear' } = {}) {
+    createTextureArray(width, height, layers, { filter = 'linear', contentKind = 'image' } = {}) {
         this._ready();
         integer(width, 'texture array width', 1, this.maxTextureSize);
         integer(height, 'texture array height', 1, this.maxTextureSize);
         integer(layers, 'texture array layers', 1, this.maxArrayTextureLayers);
+        if (contentKind !== 'image' && contentKind !== 'data' && contentKind !== 'srgb') {
+            throw new TypeError('Texture array contentKind must be image, data or srgb');
+        }
         if (filter !== 'nearest' && filter !== 'linear') {
             throw new TypeError('Invalid filter');
         }
         const RECORD = {
             kind: 'imageArray',
+            contentKind,
             target: 'array',
             width,
             height,
@@ -1160,7 +1177,7 @@ export class WebGLDevice {
             layerSources: new Array(layers).fill(null),
             layerRegions: Array.from({ length: layers }, () => []),
             format: 'rgba',
-            premultiplied: true,
+            premultiplied: contentKind === 'image',
             source: null,
             filter,
             gpu: null,
@@ -1180,7 +1197,7 @@ export class WebGLDevice {
             throw new TypeError('A texture array is required');
         }
         integer(layer, 'layer', 0, R.layers - 1);
-        const NEXT = this._source(source, 'rgba', premultiplied);
+        const NEXT = this._source(source, 'rgba', premultiplied, R.contentKind !== 'image');
         if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
             throw new RangeError('Layer source must supply every pixel at the array width and height');
         }
@@ -1219,7 +1236,7 @@ export class WebGLDevice {
         integer(layer, 'layer', 0, R.layers - 1);
         integer(x, 'region x', 0, R.width - 1);
         integer(y, 'region y', 0, R.height - 1);
-        const NEXT = this._source(source, 'rgba', premultiplied);
+        const NEXT = this._source(source, 'rgba', premultiplied, R.contentKind !== 'image');
         if (NEXT.source === null || x + NEXT.width > R.width || y + NEXT.height > R.height) {
             throw new RangeError('Region must be fully supplied and inside the layer');
         }
@@ -1261,7 +1278,7 @@ export class WebGLDevice {
             x,
             y,
             { width, height, data: new Uint8Array(width * height * 4) },
-            { premultiplied: true },
+            { premultiplied: R.contentKind === 'image' },
         );
         this.stats.imageTexUploadCount = IMAGE_UPLOADS;
         this.stats.imageTexUploadBytes = IMAGE_BYTES;

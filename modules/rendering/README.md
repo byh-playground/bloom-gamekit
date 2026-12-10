@@ -36,6 +36,79 @@ const renderingStats = context.endFrame();
 
 `run-gpu-poses.browser.mjs`는 같은 고정 장면의 CPU/GPU 픽셀과 함께 GPU 행렬 캐시를 직접 읽어 CPU 부품 행렬과 0.001 SVG 단위 이내인지 확인합니다. Float32 GPU 계산이므로 모든 크기·각도에서 CPU와 비트 단위로 같다는 보장은 아닙니다. 다항식 계산 비용이 추가되며 기기별 GPU 성능은 별도 측정 대상입니다.
 
+## 2D PBR 재질 (실험 경로)
+
+`Pbr2DRenderer`는 일반 벡터 렌더링과 독립적으로 사용하는, 동일 화면의 배경 및 스프라이트에 공통 광원을 적용하는 정방향 렌더러입니다. 일반 `VectorContext`를 생성하거나 쓰는 것만으로 PBR GPU 자원이 생기지 않습니다. 기존 painter order와 시뮬레이션을 바꾸지 않습니다.
+
+### 입력 및 사용 계약
+
+모든 맵은 동일한 픽셀 크기/UV를 가지는 `{ width, height, data: Uint8Array }` RGBA 바이트 평면입니다. Albedo만 필수이며 나머지는 필요한 것만 제공합니다. PNG 파일을 바이트 평면으로 읽는 과정에서 채널이 변경되지 않아야 합니다. 특히 ORMH는 일반 이미지용 Canvas2D premultiplied 경로를 통과시키면 안 됩니다.
+
+| 맵       | 저장 및 샘플링                          | 생략 시                       |
+| -------- | --------------------------------------- | ----------------------------- |
+| Albedo   | sRGB RGB, A=opacity                     | 필수                          |
+| Normal   | 선형 RGB, +Y up, A=reserved             | (0, 0, 1) 노말                |
+| ORMH     | 선형 RGBA: AO/roughness/metallic/height | AO=1, roughness=1, metallic=0 |
+| Emissive | sRGB RGB, A=reserved                    | 발광 없음                     |
+
+Albedo는 등록 시 선형 공간에서 premultiply 후 sRGB로 다시 인코딩합니다. 하드웨어 sRGB 디코딩 후 선형 premultiplied 필터링을 사용합니다. Emissive는 Albedo와 색이 독립적이고, A는 발광에 관여하지 않습니다. Normal 및 ORMH는 그대로 보관합니다. 재질 및 광원 factor는 선형 값입니다. Height는 A 채널에 보관하지만 아직 높이/그림자 연산에 사용하지 않습니다.
+
+```js
+import { Pbr2DRenderer } from './rendering.js';
+
+const PBR = new Pbr2DRenderer(device, {
+    maxInstances: 2048,
+    maxLights: 8,
+    atlas: { width: 1024, height: 1024, layers: 2 },
+});
+const MATERIAL = PBR.createMaterial({
+    textures: { albedo, normal, ormh, emissive },
+    factors: {
+        normalStrength: 1,
+        occlusionStrength: 1,
+        roughness: 1,
+        metallic: 1,
+        emissiveIntensity: 2,
+    },
+});
+// Reuse instance records; matrices map a unit quad to world XY with +Y down.
+const INSTANCES = [{ material: MATERIAL, matrix: [128, 0, 0, 128, 50, 60], z: 0 }];
+const LIGHTS = [{ type: 'point', position: [100, 80, 60], radius: 300, intensity: 2 }];
+// The caller owns device.beginFrame(), earlier queue flushing, and a bound linear color target.
+PBR.draw(INSTANCES, { target, projection, ambient: [0.2, 0.2, 0.2], lights: LIGHTS });
+// Unbind/resolve the target separately. Outside the frame, release materials and dispose the renderer.
+```
+
+`matrix` is `[a,b,c,d,tx,ty]`, `frame` is an optional top-left pixel crop `[x,y,w,h]`, `z` is a caller-defined world depth towards the viewer, and `opacity` and `emissiveIntensity` are per-instance factors. Normal direction follows the inverse transpose of the affine transform, including mirroring. A directional light uses `{ type: 'directional', direction: [x,y,z], color, intensity }` with a vector **towards** the light. Point lights use a compact, smooth radius attenuation. The direct BRDF is Lambert + GGX/Schlick/Smith; ambient is a diffuse approximation, not IBL. Material registration and release take place outside a frame.
+
+The output is **linear premultiplied radiance**, not display-encoded RGB. The caller must explicitly bind a suitable linear target; this is not a replacement for `VectorContext.drawQuads()` yet. Existing RGBA8 targets clip radiance above 1, and existing RGBA32F targets require appropriate float blend support. A format-correct HDR/resolve path, Bloom and tone mapping are not yet supplied. The built-in unlit renderer is unchanged.
+
+### 데이터 아틀라스 계약
+
+`WebGLDevice.createTextureArray(..., { contentKind })` 및 `TextureAtlasArray(device, { contentKind })`는 다음 계약을 구분합니다.
+
+- `image` (default): 기존 premultiplied RGBA8. 기존 vector/glyph/gradient 공유 아틀라스용.
+- `data`: RGBA8 raw bytes. alpha 및 색공간 변환 없음.
+- `srgb`: SRGB8_ALPHA8 raw bytes. 샘플 시 RGB만 선형 변환, A는 원본 수치 유지.
+
+데이터 및 sRGB 배열은 RGBA byte plane만 받고 이미지용 premultiplied 옵션 또는 DOM 소스를 거부합니다. 배열 레이어의 render target은 기존 image 배열만 허용합니다. 별도 raw/sRGB 배열은 기존 장치의 context restoration 및 byte counter를 사용합니다.
+
+### 배치 및 비용 계약
+
+주의 옵션의 비용 식은 `Pbr2DRenderer`의 생성자 및 draw JSDoc과 GLSL의 fragment/light loop에 함께 명시합니다. 실제 GPU ms 및 P99는 장치/해상도/광원 피복/overdraw에 의존하므로 고정 수치로 단정하지 않습니다. 2,000 파츠 × 20광원은 한 연속 구간에서 1 draw, 320KB/frame instance 제출량이며, 1080p 한 번 피복이면 최대 약 4,147만 광원 검사/frame입니다. 20광원을 선택하려면 생성 시 `maxLights >= 20`을 명시해야 합니다.
+
+- 재질별/광원별 draw를 만들지 않습니다. 연속해서 제출한 PBR instance N개의 draw 수는 `ceil(N / maxInstances)`입니다. 서로 다른 맵/재질은 같은 두 배열의 region/layer로 지정합니다. 광원 수는 draw 수를 늘리지 않습니다. 기존 vector/mesh와 교차 제출할 경우 호출자의 순서 경계에서 추가 draw가 생길 수 있으며 이후 실제 소비자 통합에서 검증합니다.
+- 한 instance는 40 float(160B)를 사용하고 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
+- 컬러/데이터 배열은 각각 지정한 크기와 레이어 수로 할당합니다. 1024² × 1 layer RGBA8 계열 배열은 4MiB, 양쪽을 쓰면 8MiB입니다. 사용하지 않는 데이터 배열은 만들지 않으며 재질 맵 부재 시 해당 샘플링은 건너뜁니다. 기존 image atlas는 재사용되는 것이 아니라 독립적이며, 별도 retained CPU pixels도 고려해야 합니다.
+- 광원은 caller가 선택한 가시 목록을 받습니다. 정방향 fragment 비용은 처리한 fragment 수 × 가시 광원 수에 비례할 수 있습니다. 구성된 최대 광원을 초과하면 명시적으로 오류를 내며 자동 생략/품질 변경은 하지 않습니다. Tiled forward light list는 후속 실측을 바탕으로 선택합니다.
+- Shadow/height ray marching, HDR/Bloom, 추가 full-screen pass 및 실제 GPU 포즈 연동의 비용을 측정하기 전 기본 경로에 포함하지 않습니다.
+
+### 검증 범위
+
+`project/tests/browser.e2e.mjs`의 PBR scene은 실제 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 노말 미러링, 1/100/500/1000/2000/2048/2049/4097 instance × 0/1/4/8/20/32 light의 draw 및 upload counters와 context 복구/해제를 확인합니다. GPU/브라우저 검증 전 실험 경로로 다루며, 소프트웨어 WebGL 수치도 실제 기기 FPS로 해석하지 않습니다.
+
+성능 승인용 별도 계측은 동일한 해상도/장면/시드/파츠 수로 unlit baseline과 비교합니다. CPU submit P50/P95/P99, GPU timer query(지원 시 disjoint 제외), 프레임 interval P99, draw count, upload bytes, atlas/target bytes, fragment overdraw 및 광원 수를 별도로 기록합니다. 720p/1080p와 실제 소비 게임의 대표 모바일 GPU 검증이 필요합니다.
+
 ## 스프라이트 애니메이션
 
 `createSpriteAnimation(context, region, definition)`은 SVG와 무관합니다. `VectorContext`, 장치의 공유 텍스처 아틀라스에서 살아 있는 영역(`device.textureAtlas.allocate`), 그 영역 안의 픽셀 사각형과 양수 `durationMs`를 가진 프레임, 순서가 있는 프레임 인덱스와 `loop: 'loop' | 'once'`를 가진 이름 붙은 clip을 받습니다. 외부 스프라이트 시트와 SVG로 만든 아틀라스는 같은 재생 API를 씁니다. 모든 draw는 `VectorContext.drawQuads`를 거치므로, 어떤 영역·clip·프레임의 스프라이트든 blend와 clip 상태가 그대로인 한 주변의 도형·글리프·그라디언트와 같은 draw를 공유합니다. 배치를 쪼갤 mesh나 텍스처별 상태가 없습니다. run마다 둔 UV와 로컬 사각형이 이미지를 고르고 trim/pivot을 보존하며, 호출자의 행렬은 context 변환과 합성됩니다. 재생은 픽셀을 만들지 않고 프레임에 따라 actor 순서를 바꾸지도 않습니다.

@@ -1,0 +1,459 @@
+import { TextureAtlasArray } from './texture-atlas.js';
+import { PBR2D_VERTEX, pbr2dFragment } from './pbr2d-shader.js';
+
+// PERF: 한 파츠당 40 float = 160B/frame. 2,000개 × 60fps = 19.2MB/s CPU→GPU 제출량(이론값).
+// 기존 6 × 84B/quad와 비교한 제출량이며 GPU 시간/FPS가 아니다.
+const INSTANCE_FLOATS = 40;
+const INSTANCE_BYTES = INSTANCE_FLOATS * 4;
+const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+const ATTRIBUTES = [
+    { name: 'a_corner', size: 2, offset: 0 },
+    ...['axes', 'origin', 'albedo', 'normal', 'ormh', 'emissive', 'layers', 'color', 'pbr', 'emission'].map(
+        (name, i) => ({ name: 'i_' + name, size: 4, offset: i * 16, source: 'instance' }),
+    ),
+];
+const WHITE = Object.freeze([1, 1, 1, 1]);
+const WHITE_RGB = Object.freeze([1, 1, 1]);
+const BLACK = Object.freeze([0, 0, 0]);
+const EMPTY_LIGHTS = Object.freeze([]);
+
+function range(value, min, max, name) {
+    if (!Number.isFinite(value) || value < min || value > max) {
+        throw new RangeError(name + ' is out of range');
+    }
+    return value;
+}
+
+function vector(value, length, min, max, name) {
+    if (value?.length !== length) {
+        throw new TypeError(name + ' must have ' + length + ' components');
+    }
+    for (let i = 0; i < length; i++) {
+        range(value[i], min, max, name);
+    }
+    return value;
+}
+
+function plane(source, width, height) {
+    if (
+        !Number.isSafeInteger(width) ||
+        !Number.isSafeInteger(height) ||
+        width < 1 ||
+        height < 1 ||
+        source?.width !== width ||
+        source?.height !== height ||
+        !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray) ||
+        source.data.length !== width * height * 4
+    ) {
+        throw new TypeError('Material maps must be aligned RGBA byte planes');
+    }
+}
+
+function srgbToLinear(value) {
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+function linearToSrgb(value) {
+    return value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
+}
+
+// Only on asset creation. Premultiply in linear space, then encode into the sRGB atlas.
+// GPU filtering therefore interpolates premultiplied linear colors, not straight encoded colors.
+function prepareAlbedo(source) {
+    const DATA = new Uint8Array(source.data);
+    for (let i = 0; i < DATA.length; i += 4) {
+        const A = DATA[i + 3] / 255;
+        if (A === 1) {
+            continue;
+        }
+        for (let channel = 0; channel < 3; channel++) {
+            DATA[i + channel] = Math.round(255 * linearToSrgb(srgbToLinear(DATA[i + channel] / 255) * A));
+        }
+    }
+    return { width: source.width, height: source.height, data: DATA };
+}
+
+/**
+ * Ordered, opt-in forward-lit sprites over WebGLDevice. Each submitted instance is a unit quad
+ * transformed by a caller-owned affine matrix. Output is linear premultiplied RGBA into a
+ * caller-owned bound render target. No camera, game sorting, postprocessing or simulation policy.
+ */
+export class Pbr2DRenderer {
+    /**
+     * PERF: 아래 비용은 구조적 상한/계산값이며 장치별 GPU 시간(ms)은 실제 timer query로 측정한다.
+     * @param {object} device 호출자 소유 WebGLDevice.
+     * @param {object} [options]
+     * @param {number} [options.maxInstances=2048] 연속 구간 N개의 draw = ceil(N / capacity).
+     * CPU staging과 GPU instance buffer는 각각 capacity × 160B 선할당(기본 각각 320KiB).
+     * 용량이 작으면 draw/업로드 호출이 늘고, 커지면 예약 메모리가 증가한다.
+     * @param {number} [options.maxLights=8] 컴파일된 광원 상한 1..32. 광원별 draw는 없다.
+     * 실제 가시 목록 L개 × 조명 fragment F개의 검사 상한. 1080p 1회 피복에서 8/20/32광원은
+     * 약 16.59/41.47/66.36M 검사/frame; overlap이 늘면 F도 증가한다. GPU ms는 별도 실측.
+     * 광원 uniform 배열 32B × capacity; 활성 광원이 적어도 컴파일 상한은 달라지지 않는다.
+     * @param {object} [options.atlas] 색상/데이터 각각의 width × height × layers × 4B GPU 예약량.
+     * 1024² × 1 layer 기준 배열당 4MiB, 모두 사용하면 8MiB. 미사용 데이터 배열은 생성하지 않는다.
+     * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
+     */
+    constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {} } = {}) {
+        if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
+            throw new TypeError('A ready WebGLDevice outside a frame is required');
+        }
+        if (
+            !Number.isSafeInteger(maxInstances) ||
+            maxInstances < 1 ||
+            maxInstances * INSTANCE_BYTES > device.maxBufferBytes
+        ) {
+            throw new RangeError('Invalid PBR instance capacity');
+        }
+        if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
+            throw new RangeError('PBR maxLights must be an integer from 1 to 32');
+        }
+        if (device.maxTextures < 2 || device.maxVertexAttributes < ATTRIBUTES.length) {
+            throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
+        }
+        this.device = device;
+        this.maxInstances = maxInstances;
+        this.maxLights = maxLights;
+        this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
+        this.materials = new Map();
+        this.colorAtlas = null;
+        this.dataAtlas = null;
+        this.staging = new Float32Array(maxInstances * INSTANCE_FLOATS);
+        this.lightPositions = new Float32Array(maxLights * 4);
+        this.lightColors = new Float32Array(maxLights * 4);
+        this.disposed = false;
+        this.pipeline = null;
+        this.cornerBuffer = null;
+        this.instanceBuffer = null;
+        try {
+            this.pipeline = device.createPipeline({
+                vertex: PBR2D_VERTEX,
+                fragment: pbr2dFragment(maxLights),
+                stride: 8,
+                instanceStride: INSTANCE_BYTES,
+                attributes: ATTRIBUTES,
+                uniforms: {
+                    u_projection: 'matrix3fv',
+                    u_colors: '1i',
+                    u_data: '1i',
+                    u_colorTexel: '2f',
+                    u_dataTexel: '2f',
+                    u_ambient: '3f',
+                    u_lightCount: '1i',
+                    u_lightPositionRadius: '4fv',
+                    u_lightColorType: '4fv',
+                },
+            });
+            this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS.byteLength });
+            this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
+            device.uploadVertices(this.cornerBuffer, CORNERS);
+        } catch (error) {
+            this.dispose();
+            throw error;
+        }
+        this.restoreCount = device.stats.restores;
+        this.colorTexel = new Float32Array(2);
+        this.dataTexel = new Float32Array(2);
+        this.uniforms = {
+            u_projection: null,
+            u_colors: 0,
+            u_data: 1,
+            u_colorTexel: this.colorTexel,
+            u_dataTexel: this.dataTexel,
+            u_ambient: BLACK,
+            u_lightCount: 0,
+            u_lightPositionRadius: this.lightPositions,
+            u_lightColorType: this.lightColors,
+        };
+        this.command = {
+            pipeline: this.pipeline,
+            buffer: this.cornerBuffer,
+            instanceBuffer: this.instanceBuffer,
+            count: 6,
+            instances: 1,
+            uniforms: this.uniforms,
+            textures: [null, null],
+            blend: 'source-over',
+        };
+    }
+
+    _ready() {
+        if (this.disposed || this.device.state !== 'ready') {
+            throw new Error('PBR renderer is not ready');
+        }
+    }
+
+    _assetsReady() {
+        this._ready();
+        if (this.device.active) {
+            throw new Error('Create and release PBR materials outside a frame');
+        }
+    }
+
+    _atlas(kind) {
+        const KEY = kind === 'srgb' ? 'colorAtlas' : 'dataAtlas';
+        if (!this[KEY] || this[KEY].disposed) {
+            this[KEY] = new TextureAtlasArray(this.device, {
+                ...this.atlasOptions,
+                filter: 'linear',
+                contentKind: kind,
+            });
+        }
+        return this[KEY];
+    }
+
+    /**
+     * Maps have the same untrimmed dimensions. All factors and light colors use linear values.
+     * PERF: albedo 1 sample/covered fragment; optional normal, ormh, emissive add 1 sample each.
+     * All maps use 4B/texel plus gutters and reserved atlas space, not 4 additional draw calls.
+     * Omit unused maps to skip samples. Setting a factor to zero does not remove a present map's sample.
+     * Asset registration performs pixel conversion, copies and upload outside the frame; reuse material handles.
+     */
+    createMaterial({ textures, factors = {} } = {}) {
+        this._assetsReady();
+        const ALBEDO = textures?.albedo,
+            WIDTH = ALBEDO?.width,
+            HEIGHT = ALBEDO?.height;
+        plane(ALBEDO, WIDTH, HEIGHT);
+        const MAPS = [ALBEDO, textures.normal, textures.ormh, textures.emissive];
+        for (let i = 1; i < MAPS.length; i++) {
+            if (MAPS[i] != null) {
+                plane(MAPS[i], WIDTH, HEIGHT);
+            }
+        }
+        const COLOR = new Float32Array(vector(factors.baseColor ?? WHITE, 4, 0, 1, 'baseColor'));
+        const PBR = Float32Array.of(
+            range(factors.normalStrength ?? 1, 0, 16, 'normalStrength'),
+            range(factors.occlusionStrength ?? 1, 0, 1, 'occlusionStrength'),
+            range(factors.roughness ?? 1, 0, 1, 'roughness'),
+            range(factors.metallic ?? (textures.ormh ? 1 : 0), 0, 1, 'metallic'),
+        );
+        const EMISSION_COLOR = vector(
+            factors.emissiveColor ?? (textures.emissive ? WHITE_RGB : BLACK),
+            3,
+            0,
+            1,
+            'emissiveColor',
+        );
+        const EMISSION = Float32Array.of(
+            EMISSION_COLOR[0],
+            EMISSION_COLOR[1],
+            EMISSION_COLOR[2],
+            range(factors.emissiveIntensity ?? 1, 0, 65504, 'emissiveIntensity'),
+        );
+        const REGIONS = [null, null, null, null];
+        try {
+            for (let i = 0; i < MAPS.length; i++) {
+                if (MAPS[i] == null) {
+                    continue;
+                }
+                const ATLAS = this._atlas(i === 0 || i === 3 ? 'srgb' : 'data');
+                const REGION = ATLAS.allocate(WIDTH, HEIGHT);
+                REGIONS[i] = REGION;
+                ATLAS.upload(REGION, i === 0 ? prepareAlbedo(ALBEDO) : MAPS[i], { extendEdges: true });
+            }
+        } catch (error) {
+            for (const REGION of REGIONS) {
+                if (REGION) {
+                    REGION.atlas.release(REGION);
+                }
+            }
+            for (const ATLAS of [this.colorAtlas, this.dataAtlas]) {
+                if (ATLAS && !ATLAS.disposed && ATLAS.stats.liveRegions === 0) {
+                    ATLAS.dispose();
+                }
+            }
+            throw error;
+        }
+        const HANDLE = Object.freeze({ width: WIDTH, height: HEIGHT });
+        this.materials.set(HANDLE, {
+            regions: REGIONS,
+            color: COLOR,
+            pbr: PBR,
+            emission: EMISSION,
+        });
+        return HANDLE;
+    }
+
+    releaseMaterial(handle) {
+        this._assetsReady();
+        const MATERIAL = this.materials.get(handle);
+        if (!MATERIAL) {
+            return false;
+        }
+        for (const REGION of MATERIAL.regions) {
+            if (REGION) {
+                REGION.atlas.release(REGION);
+            }
+        }
+        this.materials.delete(handle);
+        return true;
+    }
+
+    _lights(lights) {
+        if (!Array.isArray(lights) || lights.length > this.maxLights) {
+            throw new RangeError('Visible light list exceeds the configured PBR light capacity');
+        }
+        for (let i = 0; i < lights.length; i++) {
+            const LIGHT = lights[i],
+                DIRECTIONAL = LIGHT.type === 'directional',
+                OFFSET = i * 4;
+            if (!DIRECTIONAL && LIGHT.type !== 'point') {
+                throw new TypeError('PBR light type must be point or directional');
+            }
+            const POSITION = vector(
+                DIRECTIONAL ? LIGHT.direction : LIGHT.position,
+                3,
+                -1e12,
+                1e12,
+                'light position/direction',
+            );
+            if (DIRECTIONAL && Math.hypot(POSITION[0], POSITION[1], POSITION[2]) < 0.0001) {
+                throw new RangeError('Directional light must have a nonzero direction towards the light');
+            }
+            const COLOR = vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, 'light color');
+            const INTENSITY = range(LIGHT.intensity ?? 1, 0, 65504, 'light intensity');
+            this.lightPositions.set(POSITION, OFFSET);
+            this.lightPositions[OFFSET + 3] = DIRECTIONAL ? 0 : range(LIGHT.radius, 0.0001, 1e12, 'light radius');
+            this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
+            this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
+            this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
+            this.lightColors[OFFSET + 3] = DIRECTIONAL ? 1 : 0;
+        }
+        this.uniforms.u_lightCount = lights.length;
+    }
+
+    _write(instance, offset) {
+        const HANDLE = instance.material,
+            MATERIAL = this.materials.get(HANDLE);
+        if (!MATERIAL) {
+            throw new TypeError('PBR instance requires a live material from this renderer');
+        }
+        const MATRIX = vector(instance.matrix, 6, -1e12, 1e12, 'sprite matrix');
+        const DET = MATRIX[0] * MATRIX[3] - MATRIX[1] * MATRIX[2];
+        if (Math.abs(DET) < 0.00000001) {
+            throw new RangeError('Sprite matrix must be nonsingular');
+        }
+        const FRAME = instance.frame;
+        let x = 0,
+            y = 0,
+            width = HANDLE.width,
+            height = HANDLE.height;
+        if (FRAME != null) {
+            vector(FRAME, 4, 0, Number.MAX_SAFE_INTEGER, 'sprite frame');
+            x = FRAME[0];
+            y = FRAME[1];
+            width = FRAME[2];
+            height = FRAME[3];
+            if (
+                !Number.isSafeInteger(x) ||
+                !Number.isSafeInteger(y) ||
+                !Number.isSafeInteger(width) ||
+                !Number.isSafeInteger(height) ||
+                width < 1 ||
+                height < 1 ||
+                x + width > HANDLE.width ||
+                y + height > HANDLE.height
+            ) {
+                throw new RangeError('Sprite frame must lie inside every material map');
+            }
+        }
+        const OUT = this.staging;
+        OUT.set(MATRIX, offset);
+        OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, 'sprite height');
+        OUT[offset + 7] = range(instance.opacity ?? 1, 0, 1, 'sprite opacity');
+        for (let i = 0; i < 4; i++) {
+            const REGION = MATERIAL.regions[i],
+                UV = offset + 8 + i * 4;
+            OUT[offset + 24 + i] = REGION ? REGION.layer : -1;
+            if (!REGION) {
+                OUT.fill(0, UV, UV + 4);
+                continue;
+            }
+            OUT[UV] = (REGION.x + x) / REGION.atlas.width;
+            OUT[UV + 1] = (REGION.y + y) / REGION.atlas.height;
+            OUT[UV + 2] = width / REGION.atlas.width;
+            OUT[UV + 3] = height / REGION.atlas.height;
+        }
+        OUT.set(MATERIAL.color, offset + 28);
+        OUT.set(MATERIAL.pbr, offset + 32);
+        OUT.set(MATERIAL.emission, offset + 36);
+        OUT[offset + 39] *= range(instance.emissiveIntensity ?? 1, 0, 65504, 'sprite emissive intensity');
+    }
+
+    /**
+     * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
+     * The caller has already bound a linear color target and flushed earlier target-specific work.
+     * PERF: N × 160B stream upload; ceil(N / maxInstances) draws per call, independent of light/material count.
+     * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA32F 31.64MiB.
+     * RGBA8 clips radiance > 1. HDR, resolve, Bloom, height ray marching are not implemented here.
+     */
+    draw(instances, { target, projection, ambient = BLACK, lights = EMPTY_LIGHTS } = {}) {
+        this._ready();
+        if (!this.device.active || !target || this.device.activeRenderTarget !== target) {
+            throw new Error('PBR draw requires an explicitly bound linear render target');
+        }
+        if (!Array.isArray(instances)) {
+            throw new TypeError('PBR instances must be an array');
+        }
+        if (!instances.length) {
+            return 0;
+        }
+        this.uniforms.u_projection = vector(projection, 9, -1e12, 1e12, 'projection');
+        this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, 'ambient');
+        this._lights(lights);
+        if (!this.colorAtlas || this.colorAtlas.disposed) {
+            throw new Error('No live PBR material atlas');
+        }
+        // PERF: 기존 vector/mesh와 교차 호출할 때 painter order를 위해 flush가 발생할 수 있다.
+        // 같은 장면의 연속 PBR 파츠는 한 draw(instances, ...)에 모아 호출한다.
+        this.device.flushBatchers('pbr2dDraw');
+        if (this.restoreCount !== this.device.stats.restores) {
+            this.device.uploadVertices(this.cornerBuffer, CORNERS);
+            this.restoreCount = this.device.stats.restores;
+        }
+        const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
+        this.command.textures[0] = this.colorAtlas.texture;
+        this.command.textures[1] = DATA.texture;
+        this.colorTexel[0] = 1 / this.colorAtlas.width;
+        this.colorTexel[1] = 1 / this.colorAtlas.height;
+        this.dataTexel[0] = 1 / DATA.width;
+        this.dataTexel[1] = 1 / DATA.height;
+        let draws = 0;
+        for (let start = 0; start < instances.length; start += this.maxInstances) {
+            const COUNT = Math.min(this.maxInstances, instances.length - start);
+            for (let i = 0; i < COUNT; i++) {
+                this._write(instances[start + i], i * INSTANCE_FLOATS);
+            }
+            this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * INSTANCE_FLOATS));
+            this.command.instances = COUNT;
+            this.device.draw(this.command);
+            draws++;
+        }
+        return draws;
+    }
+
+    dispose() {
+        if (this.disposed) {
+            return;
+        }
+        if (this.device.active) {
+            throw new Error('Dispose PBR renderer outside a frame');
+        }
+        this.disposed = true;
+        this.materials.clear();
+        for (const ATLAS of [this.colorAtlas, this.dataAtlas]) {
+            if (ATLAS && !ATLAS.disposed) {
+                ATLAS.dispose();
+                // A lost device retains resource records for restoration; a disposed owner must not restore them.
+                if (this.device.state === 'lost') {
+                    this.device.deleteTexture(ATLAS.texture);
+                }
+            }
+        }
+        this.device.deletePipeline(this.pipeline);
+        this.device.deleteVertexBuffer(this.cornerBuffer);
+        this.device.deleteVertexBuffer(this.instanceBuffer);
+        this.staging = null;
+    }
+}

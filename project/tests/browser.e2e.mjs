@@ -15,6 +15,7 @@ import {
     exerciseVectorRenderer,
     exerciseFontAssetLoader,
 } from '../../modules/rendering/tests/device.browser.mjs';
+import { exercisePbr2D } from '../../modules/rendering/tests/pbr2d.browser.mjs';
 import { exerciseReusableMeshes } from '../../modules/rendering/tests/mesh.browser.mjs';
 import { exerciseRendererInterleaving } from '../../modules/rendering/tests/interop.browser.mjs';
 import { exerciseOrderedAssetBatch } from '../../modules/rendering/tests/ordered-batch.browser.mjs';
@@ -1334,6 +1335,7 @@ try {
         ['renderObject', runRenderObjectChecks],
         ['presentation', runPresentationChecks],
         ['device', exerciseWebGLDevice],
+        ['pbr2d', exercisePbr2D],
         ['vectorRenderer', exerciseVectorRenderer],
         ['frameMetrics', exerciseFrameMetrics],
         ['debugHost', exerciseDebugHost],
