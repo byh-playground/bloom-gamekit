@@ -13,7 +13,9 @@ const SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
 const WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
 const CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
 const PROGRAM_RESOLVE = Object.freeze({ program: true });
-const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+// PERF: four distinct corners, six indices. A post-transform cache can reuse the two shared corners.
+const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
+const QUAD_INDICES = Uint16Array.of(0, 1, 2, 2, 1, 3);
 const ATTRIBUTES = [
     { name: 'a_corner', size: 2, offset: 0 },
     ...['axes', 'origin', 'albedo', 'normal', 'ormh', 'emissive', 'layers', 'color', 'pbr', 'emission'].map(
@@ -142,7 +144,8 @@ export class Pbr2DRenderer {
      * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
      * @param {boolean} [options.gpuPoses=false] 기존 GPU pose program을 공유. 선택 시 184B/instance
      * (+24B, 2,048개 기준 CPU/GPU 각각 +48KiB), sampler 5개, vertex attribute 13개가 필요하다.
-     * pose당 기존 state/override 텍스처 비용은 별도이며, GPU 키프레임 연산은 정점 6개마다 실행된다.
+     * pose당 기존 state/override 텍스처 비용은 별도. indexed quad의 고유 정점은 4개(인덱스 6개)다.
+     * 실제 정점 캐시 재사용/키프레임 실행 횟수 및 GPU ms는 기기에 따라 다르다.
      * 동일 pose owner 내 일반/포즈 quad는 한 배치에 남고 추가 pose pass는 만들지 않는다.
      * @param {boolean} [options.heightLighting=false] ORMH.A 높이만으로 조명 위치를 보정한다.
      * 기존 ORM 샘플을 재사용한다. true일 때 +8B/instance(+16KiB씩 기본 CPU/GPU staging).
@@ -236,6 +239,7 @@ export class Pbr2DRenderer {
         this.worldMap = null;
         this.worldFrame = -1;
         this.cornerBuffer = null;
+        this.indexBuffer = null;
         this.instanceBuffer = null;
         try {
             const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS);
@@ -297,8 +301,10 @@ export class Pbr2DRenderer {
                 }
             }
             this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS.byteLength });
+            this.indexBuffer = device.createIndexBuffer({ capacityBytes: QUAD_INDICES.byteLength });
             this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
             device.uploadVertices(this.cornerBuffer, CORNERS);
+            device.uploadIndices(this.indexBuffer, QUAD_INDICES);
         } catch (error) {
             this.dispose();
             throw error;
@@ -336,8 +342,9 @@ export class Pbr2DRenderer {
         this.command = {
             pipeline: this.pipeline,
             buffer: this.cornerBuffer,
+            indexBuffer: this.indexBuffer,
             instanceBuffer: this.instanceBuffer,
-            count: 6,
+            count: QUAD_INDICES.length,
             instances: 1,
             uniforms: this.uniforms,
             textures: MAX_WORLD_STEPS ? [null, null, this.worldMap] : [null, null],
@@ -786,6 +793,7 @@ export class Pbr2DRenderer {
         }
         if (this.restoreCount !== this.device.stats.restores) {
             this.device.uploadVertices(this.cornerBuffer, CORNERS);
+            this.device.uploadIndices(this.indexBuffer, QUAD_INDICES);
             this.restoreCount = this.device.stats.restores;
         }
         const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
@@ -862,6 +870,7 @@ export class Pbr2DRenderer {
         this.device.deletePipeline(this.posePipeline);
         this.device.deletePipeline(this.pipeline);
         this.device.deleteVertexBuffer(this.cornerBuffer);
+        this.device.deleteIndexBuffer(this.indexBuffer);
         this.device.deleteVertexBuffer(this.instanceBuffer);
         this.staging = null;
     }

@@ -1,3 +1,7 @@
+## v0.67.37 (2026-12-10)
+
+- rendering: 독립 PoseRenderer 공개, GPU 포즈에 불필요한 CPU fallback staging 제거 및 파츠 수에 맞춘 scratch. PBR/월드 그림자는 공유 indexed quad로 제출합니다. 기존 메시/벡터 소비자의 API는 유지합니다.
+
 ## v0.67.36 (2026-12-10)
 
 - rendering: 선택형 월드 높이장 기반 Cast Shadow. 캐스터 배치를 광원 간 공유하고 PBR 표면에서 높이와 그림자 광원을 선택합니다. 기본 경로는 유지합니다.

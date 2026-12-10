@@ -148,9 +148,30 @@ POST.resolve({ exposure: 1, toneMapping: 'filmic', bloomIntensity: 0.65 });
 
 ### GPU 파츠 포즈 (선택)
 
-`new Pbr2DRenderer(device, { gpuPoses: true })`는 같은 장치의 기존 `MeshRenderer.preparePose`가 반환한 GPU keyframe pose handle을 사용합니다. 로딩 단계에서 렌더러·재질·pose source·instance를 생성하고 첫 상태를 준비합니다. 두 PBR 셰이더는 생성자에서 컴파일하며, 플레이 중에는 pose 상태만 갱신합니다. 먼저 모든 캐릭터를 prepare하고, 파츠마다 `{ material, matrix, pose, part, localRect, frame }`를 제출합니다. matrix는 actor의 월드 변환, localRect는 파츠의 로컬 위치와 크기 `[x,y,w,h]`, part는 compiled pose의 인덱스입니다. frame은 재질 시트의 crop이고 생략 가능합니다.
+`new Pbr2DRenderer(device, { gpuPoses: true })`는 같은 장치의 `PoseRenderer.prepare`가 반환한 GPU keyframe pose handle을 사용합니다. 스프라이트 전용 소비자는 `PoseRenderer`를 직접 생성하고 `VectorContext`/`MeshRenderer`를 생성하지 않습니다. 메시도 사용하는 기존 소비자의 `MeshRenderer.preparePose` 핸들도 동일한 소유자 계약으로 제출할 수 있습니다. 로딩 단계에서 렌더러·재질·pose source·instance를 생성하고 첫 상태를 준비합니다. 두 PBR 셰이더는 생성자에서 컴파일하며, 플레이 중에는 pose 상태만 갱신합니다. 먼저 모든 캐릭터를 prepare하고, 파츠마다 `{ material, matrix, pose, part, localRect, frame }`를 제출합니다. matrix는 actor의 월드 변환, localRect는 파츠의 로컬 위치와 크기 `[x,y,w,h]`, part는 compiled pose의 인덱스입니다. frame은 재질 시트의 crop이고 생략 가능합니다.
 
-일반 스프라이트와 포즈 스프라이트를 같은 순서의 instances 배열에 넣어도 같은 GPU pose owner 내에서는 `ceil(N / maxInstances)` 배치입니다. GPU가 기존 키프레임 프로그램을 평가하며 파츠 변환·부모 계층·alpha와 노말 회전/반전을 함께 적용합니다. CPU fallback 및 pose owner가 서로 다른 배열은 거부합니다. 게임이 pose 준비와 기존 VectorContext의 frame/target/flush 경계를 관리합니다. 이미 선택한 ordered mesh matrix-cache의 pass 비용은 기존 owner 비용이며 이 PBR 경로는 별도 matrix cache를 만들지 않습니다.
+일반 스프라이트와 포즈 스프라이트를 같은 순서의 instances 배열에 넣어도 같은 GPU pose owner 내에서는 `ceil(N / maxInstances)` 배치입니다. GPU가 기존 키프레임 프로그램을 평가하며 파츠 변환·부모 계층·alpha와 노말 회전/반전을 함께 적용합니다. CPU fallback 및 pose owner가 서로 다른 배열은 거부합니다. 게임이 pose 준비와 frame/target/flush 경계를 관리합니다. 직접 생성한 `PoseRenderer`는 기본적으로 matrix cache를 만들지 않습니다. 기존 ordered mesh matrix-cache가 선택된 소유자는 별도의 cache pass 비용을 고려합니다.
+
+```js
+import { WebGLDevice, PoseRenderer, compilePoseChannels, Pbr2DRenderer } from './rendering.js';
+
+const DEVICE = new WebGLDevice(canvas, { depth: false, stencil: false, antialias: false });
+const POSES = new PoseRenderer(DEVICE);
+const SOURCE = POSES.createSource(compilePoseChannels(rig));
+const ACTOR = POSES.createInstance(SOURCE);
+const PBR = new Pbr2DRenderer(DEVICE, { gpuPoses: true });
+// Register materials and all pool instances before play.
+// In each frame, after DEVICE.beginFrame():
+POSES.beginFrame();
+const POSE = POSES.prepare(ACTOR, { clipName, elapsedMs, basePoses, visible, morph: [0, 0] });
+if (!POSE) {
+    throw new Error('GPU pose unavailable');
+}
+// Bind a linear target and draw instances with { material, matrix, pose: POSE, part, localRect }.
+// Dispose the pose instances, source, POSES and PBR before DEVICE.
+```
+
+PERF: 직접 포즈를 소유하면 기본 2,048 capacity의 메시용 CPU/GPU instance buffer(각 128KiB)를 만들지 않습니다. GPU만 준비한 포즈의 CPU fallback staging plane(768B × capacity, 2,048행에서 1.5MiB)도 만들지 않습니다. 명시적 CPU 백엔드는 기존 선할당을 유지하며 혼합 백엔드는 첫 CPU pose 준비 시에만 이 배열을 확보합니다. 필요하면 로딩 단계에서 CPU 경로도 준비합니다. 각 actor의 baseScratch는 실제 부품 수 × 32B이고 GPU override 행은 기존 16부품 폭을 유지합니다. `POSES.stats().cpuPoseStagingBytes`로 CPU 배열 예약량을 확인합니다.
 
 PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. true일 때 184B/instance(24B 증가), 기본 capacity에서 CPU/GPU staging 각각 48KiB 추가, sampler 5개와 attribute 13개를 사용합니다. 키프레임 평가의 정점 비용과 기존 pose 상태 texture upload는 별도입니다. 한 연속 구간 2,000 파츠는 368KB/frame이며 실제 GPU ms는 측정해야 합니다.
 
@@ -169,6 +190,7 @@ PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. tr
 주의 옵션의 비용 식은 `Pbr2DRenderer`의 생성자 및 draw JSDoc과 GLSL의 fragment/light loop에 함께 명시합니다. 실제 GPU ms 및 P99는 장치/해상도/광원 피복/overdraw에 의존하므로 고정 수치로 단정하지 않습니다. 2,000 파츠 × 20광원은 한 연속 구간에서 1 draw, 320KB/frame instance 제출량이며, 1080p 한 번 피복이면 최대 약 4,147만 광원 검사/frame입니다. 20광원을 선택하려면 생성 시 `maxLights >= 20`을 명시해야 합니다.
 
 - 재질별/광원별 draw를 만들지 않습니다. 연속해서 제출한 PBR instance N개의 draw 수는 `ceil(N / maxInstances)`입니다. 서로 다른 맵/재질은 같은 두 배열의 region/layer로 지정합니다. 광원 수는 draw 수를 늘리지 않습니다. 기존 vector/mesh와 교차 제출할 경우 호출자의 순서 경계에서 추가 draw가 생길 수 있으며 이후 실제 소비자 통합에서 검증합니다.
+- PBR은 정점 4개·인덱스 6개의 공통 indexed quad를 사용합니다. 장면과 월드 높이장 모두 같은 buffer를 사용하며 복구 시에만 재업로드합니다. 장치의 vertices 통계는 여전히 제출 인덱스 수이고 실제 정점 셰이더 실행 횟수와 다릅니다.
 - 일반 instance는 40 float(160B), gpuPoses 선택 시 46 float(184B)를 사용하고 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
 - 컬러/데이터 배열은 각각 지정한 크기와 레이어 수로 할당합니다. 1024² × 1 layer RGBA8 계열 배열은 4MiB, 양쪽을 쓰면 8MiB입니다. 사용하지 않는 데이터 배열은 만들지 않으며 재질 맵 부재 시 해당 샘플링은 건너뜁니다. 기존 image atlas는 재사용되는 것이 아니라 독립적이며, 별도 retained CPU pixels도 고려해야 합니다.
 - 광원은 caller가 선택한 가시 목록을 받습니다. 정방향 fragment 비용은 처리한 fragment 수 × 가시 광원 수에 비례할 수 있습니다. 구성된 최대 광원을 초과하면 명시적으로 오류를 내며 자동 생략/품질 변경은 하지 않습니다. Tiled forward light list는 후속 실측을 바탕으로 선택합니다.
@@ -176,7 +198,7 @@ PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. tr
 
 ### 검증 범위
 
-`project/tests/browser.e2e.mjs`의 PBR scene은 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 점광원 범위, 노말 미러링, Height 광량 변화·자체 그림자·프레임 경계, 월드 투영 그림자의 방향·겹침·광원 선택·애니메이션, GPU 파츠 회전·가시성, 배치 경계를 넘는 합성과 context 복구/해제를 확인합니다. 작은 배치 용량으로 기능을 검증하며, 인스턴스 수·광원 수에 따른 부하 측정은 상시 CI에서 제외합니다. 소프트웨어 WebGL 검증은 실제 기기 FPS로 해석하지 않습니다.
+`project/tests/browser.e2e.mjs`의 PBR scene은 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 점광원 범위, 노말 미러링, Height 광량 변화·자체 그림자·프레임 경계, 월드 투영 그림자의 방향·겹침·광원 선택·애니메이션, 독립 PoseRenderer의 GPU 파츠 회전·가시성, 배치 경계를 넘는 합성과 context 복구/해제를 확인합니다. 작은 배치 용량으로 기능을 검증하며, 인스턴스 수·광원 수에 따른 부하 측정은 상시 CI에서 제외합니다. 소프트웨어 WebGL 검증은 실제 기기 FPS로 해석하지 않습니다.
 
 성능 승인용 별도 계측은 동일한 해상도/장면/시드/파츠 수로 unlit baseline과 비교합니다. CPU submit P50/P95/P99, GPU timer query(지원 시 disjoint 제외), 프레임 interval P99, draw count, upload bytes, atlas/target bytes, fragment overdraw 및 광원 수를 별도로 기록합니다. 720p/1080p와 실제 소비 게임의 대표 모바일 GPU 검증이 필요합니다.
 
@@ -210,7 +232,7 @@ Actor는 호출자가 주는 절대 시계를 샘플링해 프레임 하나를 �
 
 ## 독립 스프라이트 부품의 GPU 포즈
 
-`compilePoseChannels({parts, clips})`는 아트워크와 무관한 2D 부품 키프레임을 `MeshRenderer.createPoseSource`가 받는 숫자 프로그램으로 컴파일합니다. SVG나 이미지 데이터를 불러오지 않습니다. `parts`는 `{id, parent, pivot:[x,y]}` 항목 1~16개이며, `parent`는 다른 부품 id 또는 `null`입니다. 이름 붙은 clip마다 양수 `durationMs`, `loop`(`once`, `repeat`, `alternate`), 0..durationMs를 덮는 순서 있는 키프레임이 있고, 키프레임의 `parts`는 부품 id를 `x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity` 중 일부에 대응시킵니다. easing은 `linear`, `inOutSine`, `outQuad`입니다. 지원하지 않는 easing·정밀도·구간 한도는 그 clip을 이유와 함께 `supported:false`로 표시하며, `preparePose`는 그 clip이나 쓸 수 없는 GPU 포즈 백엔드에 `null`을 반환합니다. GPU 스프라이트가 필수인 소비자는 결과를 확인하고 실패를 드러내야 합니다. rig마다 한 번 컴파일하고, 반환된 프로그램은 수정하지 않은 채 보관하며, 모든 인스턴스는 원본보다 먼저 dispose합니다.
+`compilePoseChannels({parts, clips})`는 아트워크와 무관한 2D 부품 키프레임을 `MeshRenderer.createPoseSource`가 받는 숫자 프로그램으로 컴파일합니다. 독립 스프라이트 소비자는 `PoseRenderer.createSource`로 같은 프로그램을 등록할 수 있습니다. SVG나 이미지 데이터를 불러오지 않습니다. `parts`는 `{id, parent, pivot:[x,y]}` 항목 1~16개이며, `parent`는 다른 부품 id 또는 `null`입니다. 이름 붙은 clip마다 양수 `durationMs`, `loop`(`once`, `repeat`, `alternate`), 0..durationMs를 덮는 순서 있는 키프레임이 있고, 키프레임의 `parts`는 부품 id를 `x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity` 중 일부에 대응시킵니다. easing은 `linear`, `inOutSine`, `outQuad`입니다. 지원하지 않는 easing·정밀도·구간 한도는 그 clip을 이유와 함께 `supported:false`로 표시하며, `preparePose`는 그 clip이나 쓸 수 없는 GPU 포즈 백엔드에 `null`을 반환합니다. GPU 스프라이트가 필수인 소비자는 결과를 확인하고 실패를 드러내야 합니다. rig마다 한 번 컴파일하고, 반환된 프로그램은 수정하지 않은 채 보관하며, 모든 인스턴스는 원본보다 먼저 dispose합니다.
 
 ```js
 const program = compilePoseChannels({
