@@ -11,7 +11,7 @@ void main() {
 `;
 const PREFILTER = `#version 300 es
 precision highp float;
-uniform sampler2D u_scene;
+uniform highp sampler2D u_scene;
 uniform vec2 u_footprint;
 uniform float u_threshold;
 uniform float u_knee;
@@ -33,7 +33,7 @@ void main() {
 `;
 const BLUR = `#version 300 es
 precision highp float;
-uniform sampler2D u_scene;
+uniform highp sampler2D u_scene;
 uniform vec2 u_step;
 in vec2 v_uv;
 out vec4 fragColor;
@@ -50,10 +50,10 @@ void main() {
 function resolveFragment(bloom) {
     return `#version 300 es
 precision highp float;
-uniform sampler2D u_scene;
+uniform highp sampler2D u_scene;
 uniform float u_exposure;
 uniform int u_tone;
-${bloom ? 'uniform sampler2D u_bloom; uniform float u_bloomIntensity;' : ''}
+${bloom ? 'uniform highp sampler2D u_bloom; uniform float u_bloomIntensity;' : ''}
 in vec2 v_uv;
 out vec4 fragColor;
 void main() {
