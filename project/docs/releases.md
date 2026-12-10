@@ -1,3 +1,7 @@
+## v0.67.40 (2026-12-10)
+
+- rendering: 월드 그림자 전용 stream 80/104B, table 56/80B. 높이장 vertex에서 normal/BRDF/emission을 제외하고 기존 인스턴스 buffer를 재사용합니다.
+
 ## v0.67.39 (2026-12-10)
 
 - rendering: 선택형 GPU 재질 테이블(Material ID)로 정적 56B, pose 80B 인스턴스 제출. 월드 그림자와 같은 테이블을 공유하고 기존 stream 기본값은 유지합니다.
