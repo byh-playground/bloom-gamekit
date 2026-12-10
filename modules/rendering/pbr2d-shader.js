@@ -82,13 +82,14 @@ if (i_poseRef.x >= 0.0) {
 `;
 
 // #define is bounded at pipeline creation, never a new shader variant per material or per light count.
-export function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0) {
+export function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0) {
     return `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
+#define MAX_WORLD_STEPS ${maxWorldSteps}
 const float PI = 3.141592653589793;
 uniform sampler2DArray u_colors;
 uniform sampler2DArray u_data;
@@ -117,6 +118,12 @@ uniform float u_heightStrength;
 uniform int u_shadowSteps;
 uniform float u_shadowBias;
 #endif
+#if MAX_WORLD_STEPS > 0
+uniform highp sampler2D u_worldMap;
+uniform vec4 u_worldBounds;
+uniform vec4 u_worldSettings; // maxHeight, bias (world units), shadow strength, unused
+uniform int u_worldSteps;
+#endif
 out vec4 fragColor;
 
 vec3 atlasUVAt(vec4 rect, float layer, vec2 texel, vec2 corner) {
@@ -133,11 +140,13 @@ float geometryTerm(float cosine, float k) {
 vec3 fresnel(float cosine, vec3 f0) {
     return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
 }
-#if MAX_SHADOW_STEPS > 0
+#if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
 float edgeTravel(float p, float speed) {
     if (abs(speed) < 0.000001) return 1e9;
     return ((speed > 0.0 ? 1.0 : 0.0) - p) / speed;
 }
+#endif
+#if MAX_SHADOW_STEPS > 0
 float reliefVisibility(float surfaceHeight, float reliefRatio, vec3 l, float lightTravel) {
     if (u_shadowSteps == 0 || reliefRatio <= 0.0 || v_relief.z <= 0.0 || v_relief.x <= 0.000001) return 1.0;
     // v_normalBasis = sqrt(abs(det(A))) * inverseTranspose(A).
@@ -159,6 +168,33 @@ float reliefVisibility(float surfaceHeight, float reliefRatio, vec3 l, float lig
         float blocker = textureLod(u_data, atlasUVAt(v_ormh, v_layers.z, u_dataTexel, corner), 0.0).a;
         // Zero is the base plane, including transparent padding. Only raised relief occludes this local ray.
         if (blocker > max(0.0, surfaceHeight + rise * t) + u_shadowBias) return 1.0 - v_relief.z;
+    }
+    return 1.0;
+}
+#endif
+#if MAX_WORLD_STEPS > 0
+float worldVisibility(vec3 surface, vec3 l, float lightTravel) {
+    vec2 uv = (surface.xy - u_worldBounds.xy) / u_worldBounds.zw;
+    uv.y = 1.0 - uv.y;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
+    float maxHeight = u_worldSettings.x;
+    float bias = max(u_worldSettings.y, maxHeight / 255.0);
+    if (surface.z + bias >= maxHeight && l.z >= 0.0) return 1.0;
+    vec2 rate = l.xy / u_worldBounds.zw;
+    rate.y = -rate.y;
+    float limit = min(lightTravel, min(edgeTravel(uv.x, rate.x), edgeTravel(uv.y, rate.y)));
+    if (l.z > 0.000001) limit = min(limit, (maxHeight - surface.z) / l.z);
+    if (limit <= 0.0) return 1.0;
+    // PERF: fixed number of additional nearest reads, no per-light caster draw.
+    // The map stores the highest surface at XY; it is not a multilayer/volume shadow map.
+    float stepSize = limit / float(u_worldSteps);
+    for (int i = 0; i < MAX_WORLD_STEPS; ++i) {
+        if (i >= u_worldSteps) break;
+        float t = (float(i) + 0.5) * stepSize;
+        float blocker = textureLod(u_worldMap, clamp(uv + rate * t, 0.0, 1.0), 0.0).r;
+        if (blocker > 0.0 && blocker * maxHeight > surface.z + l.z * t + bias) {
+            return 1.0 - u_worldSettings.z;
+        }
     }
     return 1.0;
 }
@@ -211,7 +247,7 @@ void main() {
         vec4 ct = u_lightColorType[i];
         vec3 direction = pr.xyz;
         float attenuation = 1.0;
-        #if MAX_SHADOW_STEPS > 0
+        #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
         float lightTravel = 1e12;
         if (mod(ct.w, 2.0) < 0.5) {
         #else
@@ -219,7 +255,7 @@ void main() {
         #endif
             direction -= surfacePosition;
             float distanceToLight = length(direction);
-            #if MAX_SHADOW_STEPS > 0
+            #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
             lightTravel = distanceToLight;
             #endif
             if (distanceToLight >= pr.w) continue;
@@ -230,8 +266,20 @@ void main() {
         vec3 l = direction * inversesqrt(len2);
         float nl = max(dot(n, l), 0.0);
         if (nl <= 0.0) continue;
+        #if MAX_WORLD_STEPS > 0
+        bool useWorld = u_worldSteps > 0 && ct.w >= 4.0;
+        if (useWorld) {
+            attenuation *= worldVisibility(surfacePosition, l, lightTravel);
+            if (attenuation <= 0.0) continue;
+        }
+        #endif
         #if MAX_SHADOW_STEPS > 0
-        if (ct.w >= 2.0 && v_layers.z >= 0.0) {
+        // World heightfield already includes local relief; never double-march a light.
+        if (mod(floor(ct.w / 2.0), 2.0) > 0.5 && v_layers.z >= 0.0
+            #if MAX_WORLD_STEPS > 0
+            && !useWorld
+            #endif
+        ) {
             attenuation *= reliefVisibility(orm.a, reliefRatio, l, lightTravel);
             if (attenuation <= 0.0) continue;
         }
@@ -260,3 +308,38 @@ void main() {
 }
 `;
 }
+
+/** Numeric heightfield writer; max blending keeps the highest surface regardless of painter order. */
+export const WORLD_HEIGHT_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray u_colors;
+uniform sampler2DArray u_data;
+uniform vec2 u_colorTexel;
+uniform vec2 u_dataTexel;
+uniform float u_heightStrength;
+uniform float u_worldHeightMax;
+uniform float u_alphaCutoff;
+in vec2 v_corner;
+in vec3 v_world;
+flat in vec4 v_albedo;
+flat in vec4 v_ormh;
+flat in vec4 v_layers;
+flat in vec4 v_color;
+flat in vec3 v_relief;
+out vec4 fragColor;
+vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
+    vec2 margin = texel * 0.5;
+    return vec3(clamp(rect.xy + rect.zw * v_corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+void main() {
+    float opacity = texture(u_colors, atlasUV(v_albedo, v_layers.x, u_colorTexel)).a * v_color.a;
+    if (opacity <= 0.0 || opacity < u_alphaCutoff) discard;
+    float z = v_world.z;
+    if (v_layers.z >= 0.0 && v_relief.y > 0.0 && u_heightStrength > 0.0) {
+        z += texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel)).a
+            * v_relief.x * v_relief.y * u_heightStrength;
+    }
+    fragColor = vec4(clamp(z / u_worldHeightMax, 0.0, 1.0), 0.0, 0.0, 1.0);
+}
+`;

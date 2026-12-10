@@ -1,5 +1,5 @@
 import { TextureAtlasArray } from './texture-atlas.js';
-import { pbr2dVertex, pbr2dFragment } from './pbr2d-shader.js';
+import { pbr2dVertex, pbr2dFragment, WORLD_HEIGHT_FRAGMENT } from './pbr2d-shader.js';
 import { poseRendererOf } from './pose-renderer.js';
 
 // PERF: 한 파츠당 40 float = 160B/frame. 2,000개 × 60fps = 19.2MB/s CPU→GPU 제출량(이론값).
@@ -10,6 +10,8 @@ const POSED_FLOATS = INSTANCE_FLOATS + 6;
 const POSED_BYTES = POSED_FLOATS * 4;
 const RELIEF_BYTES = 8;
 const SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
+const WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
+const CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
 const PROGRAM_RESOLVE = Object.freeze({ program: true });
 const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
 const ATTRIBUTES = [
@@ -45,7 +47,7 @@ function reliefAttributes(attributes, offset, enabled) {
     return enabled ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }] : attributes;
 }
 
-function reliefUniforms(uniforms, enabled, maxShadowSteps) {
+function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
     if (!enabled) {
         return uniforms;
     }
@@ -53,6 +55,7 @@ function reliefUniforms(uniforms, enabled, maxShadowSteps) {
         ...uniforms,
         u_heightStrength: '1f',
         ...(maxShadowSteps ? { u_shadowSteps: '1i', u_shadowBias: '1f' } : {}),
+        ...(maxWorldSteps ? { u_worldMap: '1i', u_worldBounds: '4f', u_worldSettings: '4f', u_worldSteps: '1i' } : {}),
     };
 }
 
@@ -148,6 +151,11 @@ export class Pbr2DRenderer {
      * PERF: F(조명 fragment) × S(그림자 광원 수) × steps(최대 16) 추가 height reads 상한.
      * 1080p 1회 피복, 그림자 광원 1개 × 8 steps = 최대 16.59M reads/frame; 20개면 331.78M.
      * 추가 draw/texture/target은 없지만 모바일 fill-rate 비용이 크다. GPU ms 별도 실측.
+     * @param {object|null} [options.worldShadows=null] { width, height, maxSteps: 8/16/32 }.
+     * PERF: heightLighting 필수. RGBA8 높이 맵 width×height×4B(512²=1MiB), sampler +1.
+     * 캐스터 C개마다 ceil(C/capacity) 추가 draw 및 C×stride bytes 제출. 광원 수와 무관.
+     * 수광 fragment당 선택된 광원×steps 추가 nearest reads. 자체 그림자와 같은 광원에서 중복 실행하지 않는다.
+     * 모든 프로그램/타깃/버퍼는 로딩 시 준비한다. 미선택 시 world map 자원을 생성하지 않는다.
      */
     constructor(
         device,
@@ -158,6 +166,7 @@ export class Pbr2DRenderer {
             gpuPoses = false,
             heightLighting = false,
             maxShadowSteps = 0,
+            worldShadows = null,
         } = {},
     ) {
         if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
@@ -173,6 +182,20 @@ export class Pbr2DRenderer {
         ) {
             throw new RangeError('Height lighting is required for maxShadowSteps 4, 8 or 16');
         }
+        const MAX_WORLD_STEPS = worldShadows?.maxSteps ?? 0;
+        if (
+            worldShadows !== null &&
+            (!heightLighting ||
+                ![8, 16, 32].includes(MAX_WORLD_STEPS) ||
+                !Number.isSafeInteger(worldShadows.width) ||
+                !Number.isSafeInteger(worldShadows.height) ||
+                worldShadows.width < 1 ||
+                worldShadows.height < 1 ||
+                worldShadows.width > device.maxTextureSize ||
+                worldShadows.height > device.maxTextureSize)
+        ) {
+            throw new RangeError('World shadows require heightLighting and a valid map size / maxSteps');
+        }
         const BASE_STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES,
             STRIDE = BASE_STRIDE + (heightLighting ? RELIEF_BYTES : 0),
             STATIC_ATTRIBUTES = reliefAttributes(ATTRIBUTES, BASE_STRIDE, heightLighting),
@@ -184,7 +207,7 @@ export class Pbr2DRenderer {
             throw new RangeError('PBR maxLights must be an integer from 1 to 32');
         }
         if (
-            device.maxTextures < (gpuPoses ? 5 : 2) ||
+            device.maxTextures < (gpuPoses ? 5 : 2) + (MAX_WORLD_STEPS ? 1 : 0) ||
             device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)
         ) {
             throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
@@ -195,6 +218,7 @@ export class Pbr2DRenderer {
         this.gpuPoses = gpuPoses;
         this.heightLighting = heightLighting;
         this.maxShadowSteps = maxShadowSteps;
+        this.maxWorldSteps = MAX_WORLD_STEPS;
         this.reliefOffset = BASE_STRIDE / 4;
         this.instanceFloats = STRIDE / 4;
         this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
@@ -207,17 +231,21 @@ export class Pbr2DRenderer {
         this.disposed = false;
         this.pipeline = null;
         this.posePipeline = null;
+        this.worldPipeline = null;
+        this.worldPosePipeline = null;
+        this.worldMap = null;
+        this.worldFrame = -1;
         this.cornerBuffer = null;
         this.instanceBuffer = null;
         try {
-            const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps);
+            const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS);
             this.pipeline = device.createPipeline({
                 vertex: pbr2dVertex(false, heightLighting),
                 fragment: FRAGMENT,
                 stride: 8,
                 instanceStride: STRIDE,
                 attributes: STATIC_ATTRIBUTES,
-                uniforms: reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps),
+                uniforms: reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
             });
             if (gpuPoses) {
                 this.posePipeline = device.createPipeline({
@@ -226,8 +254,47 @@ export class Pbr2DRenderer {
                     stride: 8,
                     instanceStride: STRIDE,
                     attributes: ANIMATED_ATTRIBUTES,
-                    uniforms: reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps),
+                    uniforms: reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
                 });
+            }
+            if (MAX_WORLD_STEPS) {
+                const WORLD_UNIFORMS = {
+                    u_projection: 'matrix3fv',
+                    u_colors: '1i',
+                    u_data: '1i',
+                    u_colorTexel: '2f',
+                    u_dataTexel: '2f',
+                    u_heightStrength: '1f',
+                    u_worldHeightMax: '1f',
+                    u_alphaCutoff: '1f',
+                };
+                this.worldMap = device.createRenderTarget(worldShadows.width, worldShadows.height, {
+                    filter: 'nearest',
+                });
+                this.worldPipeline = device.createPipeline({
+                    vertex: pbr2dVertex(false, true),
+                    fragment: WORLD_HEIGHT_FRAGMENT,
+                    stride: 8,
+                    instanceStride: STRIDE,
+                    attributes: STATIC_ATTRIBUTES,
+                    uniforms: WORLD_UNIFORMS,
+                });
+                if (gpuPoses) {
+                    this.worldPosePipeline = device.createPipeline({
+                        vertex: pbr2dVertex(true, true),
+                        fragment: WORLD_HEIGHT_FRAGMENT,
+                        stride: 8,
+                        instanceStride: STRIDE,
+                        attributes: ANIMATED_ATTRIBUTES,
+                        uniforms: {
+                            ...WORLD_UNIFORMS,
+                            u_program: '1i',
+                            u_state: '1i',
+                            u_overrides: '1i',
+                            u_programWidth: '1i',
+                        },
+                    });
+                }
             }
             this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS.byteLength });
             this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
@@ -257,6 +324,15 @@ export class Pbr2DRenderer {
                 this.uniforms.u_shadowBias = 0.015;
             }
         }
+        if (MAX_WORLD_STEPS) {
+            this.worldBounds = new Float32Array(4);
+            this.worldSettings = new Float32Array(4);
+            this.worldProjection = new Float32Array(9);
+            this.uniforms.u_worldMap = 2;
+            this.uniforms.u_worldBounds = this.worldBounds;
+            this.uniforms.u_worldSettings = this.worldSettings;
+            this.uniforms.u_worldSteps = 0;
+        }
         this.command = {
             pipeline: this.pipeline,
             buffer: this.cornerBuffer,
@@ -264,7 +340,7 @@ export class Pbr2DRenderer {
             count: 6,
             instances: 1,
             uniforms: this.uniforms,
-            textures: [null, null],
+            textures: MAX_WORLD_STEPS ? [null, null, this.worldMap] : [null, null],
             blend: 'source-over',
         };
         if (gpuPoses) {
@@ -275,12 +351,49 @@ export class Pbr2DRenderer {
                 u_overrides: 4,
                 u_programWidth: 0,
             };
+            if (MAX_WORLD_STEPS) {
+                this.poseUniforms.u_worldMap = 5;
+            }
             this.poseCommand = {
                 ...this.command,
                 pipeline: this.posePipeline,
                 uniforms: this.poseUniforms,
-                textures: [null, null, null, null, null],
+                textures: MAX_WORLD_STEPS
+                    ? [null, null, null, null, null, this.worldMap]
+                    : [null, null, null, null, null],
             };
+        }
+        if (MAX_WORLD_STEPS) {
+            this.worldCommand = {
+                ...this.command,
+                pipeline: this.worldPipeline,
+                uniforms: {
+                    u_projection: this.worldProjection,
+                    u_colors: 0,
+                    u_data: 1,
+                    u_colorTexel: this.colorTexel,
+                    u_dataTexel: this.dataTexel,
+                    u_heightStrength: 1,
+                    u_worldHeightMax: 1,
+                    u_alphaCutoff: 0.5,
+                },
+                textures: [null, null],
+                blend: 'max',
+            };
+            if (gpuPoses) {
+                this.worldPoseCommand = {
+                    ...this.worldCommand,
+                    pipeline: this.worldPosePipeline,
+                    uniforms: {
+                        ...this.worldCommand.uniforms,
+                        u_program: 2,
+                        u_state: 3,
+                        u_overrides: 4,
+                        u_programWidth: 0,
+                    },
+                    textures: [null, null, null, null, null],
+                };
+            }
         }
     }
 
@@ -432,9 +545,11 @@ export class Pbr2DRenderer {
             this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
             this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
             this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
-            // Keep the existing light record width. Bit 0 = directional; bit 1 = opt-in local self shadow.
+            // Keep the light record width: bits 0=directional, 1=local shadow, 2=world shadow.
             this.lightColors[OFFSET + 3] =
-                (DIRECTIONAL ? 1 : 0) + (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0);
+                (DIRECTIONAL ? 1 : 0) +
+                (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0) +
+                (this.maxWorldSteps && LIGHT.castShadow === true ? 4 : 0);
         }
         this.uniforms.u_lightCount = lights.length;
     }
@@ -533,6 +648,8 @@ export class Pbr2DRenderer {
      * RGBA8 clips radiance > 1. PostProcess2D owns HDR resolve and Bloom.
      * heightStrength (0..1) scales material relief. shadowSteps (0/4/8/16) must fit the prepared maximum.
      * shadowBias is in normalized height units. Only light.selfShadow === true performs the height ray march.
+     * worldShadowSteps 0/8/16/32 requires a current-frame heightfield and light.castShadow:true.
+     * World shadow bias is in world units; strength 0..1. World shadow replaces local march for that light.
      */
     draw(
         instances,
@@ -544,6 +661,9 @@ export class Pbr2DRenderer {
             heightStrength = 1,
             shadowSteps = 0,
             shadowBias = 0.015,
+            worldShadowSteps = 0,
+            worldShadowBias = 1,
+            worldShadowStrength = 1,
         } = {},
     ) {
         this._ready();
@@ -569,12 +689,80 @@ export class Pbr2DRenderer {
                 this.uniforms.u_shadowBias = range(shadowBias, 0, 0.1, 'shadowBias');
             }
         }
+        if (!WORLD_STEPS.includes(worldShadowSteps) || worldShadowSteps > this.maxWorldSteps) {
+            throw new RangeError('worldShadowSteps must fit the prepared capacity');
+        }
+        if (this.maxWorldSteps) {
+            if (
+                worldShadowSteps &&
+                (this.worldFrame !== this.device.stats.frame ||
+                    this.worldCommand.uniforms.u_heightStrength !== this.uniforms.u_heightStrength)
+            ) {
+                throw new Error('Build the world height map in this frame with matching heightStrength');
+            }
+            this.uniforms.u_worldSteps = worldShadowSteps;
+            this.worldSettings[1] = range(worldShadowBias, 0, 1e6, 'worldShadowBias');
+            this.worldSettings[2] = range(worldShadowStrength, 0, 1, 'worldShadowStrength');
+        }
+        // Preserve painter order. Submit one contiguous scene run.
+        this.device.flushBatchers('pbr2dDraw');
+        return this._submit(instances, this.command, this.poseCommand, false);
+    }
+
+    /**
+     * Build one shared 2.5D heightfield before the scene target is bound. Caster list is caller-owned.
+     * Bounds = [worldMinX, worldMinY, width, height]; z<=0 is empty, heights above maxHeight saturate.
+     * Alpha cutoff is binary coverage, not translucent/volumetric shadows. Rebuild once per active frame.
+     * PERF: one caster batch per capacity chunk, same instance stride, one ORMH + albedo read per covered pixel.
+     * Receivers outside bounds and sub-texel/thin occluders can miss shadows. No per-light map allocation.
+     */
+    prepareWorldShadows(casters, { bounds, maxHeight, heightStrength = 1, alphaCutoff = 0.5 } = {}) {
+        this._ready();
+        if (!this.maxWorldSteps || !this.device.active || this.device.activeRenderTarget) {
+            throw new Error('World shadow preparation requires an enabled active frame before the scene target');
+        }
+        if (!Array.isArray(casters)) {
+            throw new TypeError('World shadow casters must be an array');
+        }
+        vector(bounds, 4, -1e12, 1e12, 'world bounds');
+        range(bounds[2], 0.0001, 1e12, 'world bounds width');
+        range(bounds[3], 0.0001, 1e12, 'world bounds height');
+        range(maxHeight, 0.0001, 1e12, 'world maximum height');
+        range(heightStrength, 0, 1, 'heightStrength');
+        range(alphaCutoff, 0, 1, 'alphaCutoff');
+        this.worldBounds.set(bounds);
+        this.worldSettings[0] = maxHeight;
+        const P = this.worldProjection;
+        P.fill(0);
+        P[0] = 2 / bounds[2];
+        P[4] = -2 / bounds[3];
+        P[6] = -1 - (2 * bounds[0]) / bounds[2];
+        P[7] = 1 + (2 * bounds[1]) / bounds[3];
+        P[8] = 1;
+        const VALUES = this.worldCommand.uniforms;
+        VALUES.u_worldHeightMax = maxHeight;
+        VALUES.u_heightStrength = heightStrength;
+        VALUES.u_alphaCutoff = alphaCutoff;
+        this.worldFrame = -1;
+        this.device.flushBatchers('worldShadowBoundary');
+        this.device.bindRenderTarget(this.worldMap);
+        let draws = 0;
+        try {
+            this.device.clear({ color: CLEAR_HEIGHT });
+            if (casters.length) {
+                draws = this._submit(casters, this.worldCommand, this.worldPoseCommand, true);
+            }
+        } finally {
+            this.device.unbindRenderTarget(this.worldMap);
+        }
+        this.worldFrame = this.device.stats.frame;
+        return draws;
+    }
+
+    _submit(instances, staticCommand, posedCommand, worldPass) {
         if (!this.colorAtlas || this.colorAtlas.disposed) {
             throw new Error('No live PBR material atlas');
         }
-        // PERF: 기존 vector/mesh와 교차 호출할 때 painter order를 위해 flush가 발생할 수 있다.
-        // 같은 장면의 연속 PBR 파츠는 한 draw(instances, ...)에 모아 호출한다.
-        this.device.flushBatchers('pbr2dDraw');
         let owner = null,
             poseDraw = null;
         if (this.gpuPoses) {
@@ -601,22 +789,32 @@ export class Pbr2DRenderer {
             this.restoreCount = this.device.stats.restores;
         }
         const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
-        const COMMAND = owner ? this.poseCommand : this.command;
+        const COMMAND = owner ? posedCommand : staticCommand;
         COMMAND.textures[0] = this.colorAtlas.texture;
         COMMAND.textures[1] = DATA.texture;
         if (owner) {
             COMMAND.textures[2] = poseDraw.textures[0];
             COMMAND.textures[3] = poseDraw.textures[1];
             COMMAND.textures[4] = poseDraw.textures[2];
-            this.poseUniforms.u_projection = this.uniforms.u_projection;
-            this.poseUniforms.u_ambient = this.uniforms.u_ambient;
-            this.poseUniforms.u_lightCount = this.uniforms.u_lightCount;
-            this.poseUniforms.u_programWidth = poseDraw.programWidth;
+            const UNIFORMS = COMMAND.uniforms,
+                VALUES = staticCommand.uniforms;
+            UNIFORMS.u_projection = VALUES.u_projection;
+            UNIFORMS.u_programWidth = poseDraw.programWidth;
             if (this.heightLighting) {
-                this.poseUniforms.u_heightStrength = this.uniforms.u_heightStrength;
+                UNIFORMS.u_heightStrength = VALUES.u_heightStrength;
+            }
+            if (worldPass) {
+                UNIFORMS.u_worldHeightMax = VALUES.u_worldHeightMax;
+                UNIFORMS.u_alphaCutoff = VALUES.u_alphaCutoff;
+            } else {
+                UNIFORMS.u_ambient = VALUES.u_ambient;
+                UNIFORMS.u_lightCount = VALUES.u_lightCount;
                 if (this.maxShadowSteps) {
-                    this.poseUniforms.u_shadowSteps = this.uniforms.u_shadowSteps;
-                    this.poseUniforms.u_shadowBias = this.uniforms.u_shadowBias;
+                    UNIFORMS.u_shadowSteps = VALUES.u_shadowSteps;
+                    UNIFORMS.u_shadowBias = VALUES.u_shadowBias;
+                }
+                if (this.maxWorldSteps) {
+                    UNIFORMS.u_worldSteps = VALUES.u_worldSteps;
                 }
             }
         }
@@ -655,6 +853,11 @@ export class Pbr2DRenderer {
                     this.device.deleteTexture(ATLAS.texture);
                 }
             }
+        }
+        this.device.deletePipeline(this.worldPosePipeline);
+        this.device.deletePipeline(this.worldPipeline);
+        if (this.worldMap) {
+            this.device.deleteRenderTarget(this.worldMap);
         }
         this.device.deletePipeline(this.posePipeline);
         this.device.deletePipeline(this.pipeline);
