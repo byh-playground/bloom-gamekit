@@ -2533,16 +2533,16 @@ var PoseMatrixCache = class {
     const DEVICE = this.device;
     let count = 0;
     let parts = 0;
-    const UNIFORMS2 = this.uniforms ??= {
+    const UNIFORMS3 = this.uniforms ??= {
       u_size: new Float32Array(2),
       u_program: 0,
       u_state: 1,
       u_overrides: 2,
       u_programWidth: 0
     };
-    UNIFORMS2.u_size[0] = TARGET.width;
-    UNIFORMS2.u_size[1] = TARGET.height;
-    UNIFORMS2.u_programWidth = programWidth;
+    UNIFORMS3.u_size[0] = TARGET.width;
+    UNIFORMS3.u_size[1] = TARGET.height;
+    UNIFORMS3.u_programWidth = programWidth;
     const SUBMIT = () => {
       DEVICE.uploadVertices(this.instanceBuffer, this.instances.subarray(0, count * 2));
       DEVICE.draw({
@@ -2551,7 +2551,7 @@ var PoseMatrixCache = class {
         instanceBuffer: this.instanceBuffer,
         count: 6,
         instances: count,
-        uniforms: UNIFORMS2,
+        uniforms: UNIFORMS3,
         textures,
         blend: false,
         depth: false
@@ -4373,22 +4373,22 @@ var VectorRenderer = class {
     const CALL = this.submitCall, TEXTURES = this.submitTextures;
     TEXTURES.length = 0;
     if (POSED) {
-      const UNIFORMS2 = this.posedUniforms;
-      UNIFORMS2.u_projection = this.projection;
-      UNIFORMS2.u_depthWrite = Number(this.depthWrite);
-      UNIFORMS2.u_programWidth = POSED.programWidth;
-      UNIFORMS2["u_planes[0]"] = this.planeScratch;
-      UNIFORMS2.u_planeCount = POSED.planeCount;
-      CALL.uniforms = UNIFORMS2;
+      const UNIFORMS3 = this.posedUniforms;
+      UNIFORMS3.u_projection = this.projection;
+      UNIFORMS3.u_depthWrite = Number(this.depthWrite);
+      UNIFORMS3.u_programWidth = POSED.programWidth;
+      UNIFORMS3["u_planes[0]"] = this.planeScratch;
+      UNIFORMS3.u_planeCount = POSED.planeCount;
+      CALL.uniforms = UNIFORMS3;
       for (let i = 0; i < POSED.textures.length; i++) {
         TEXTURES.push(POSED.textures[i]);
       }
       TEXTURES.push(this.atlas.texture);
     } else {
-      const UNIFORMS2 = this.flatUniforms;
-      UNIFORMS2.u_projection = this.projection;
-      UNIFORMS2.u_depthWrite = Number(this.depthWrite);
-      CALL.uniforms = UNIFORMS2;
+      const UNIFORMS3 = this.flatUniforms;
+      UNIFORMS3.u_projection = this.projection;
+      UNIFORMS3.u_depthWrite = Number(this.depthWrite);
+      CALL.uniforms = UNIFORMS3;
       TEXTURES.push(this.activeTarget ?? this.atlas.texture);
     }
     CALL.pipeline = POSED ? this.posePipeline : this.activeTarget ? this.groupPipeline : this.pipeline;
@@ -5892,14 +5892,14 @@ var OrderedTriangleBatch = class {
       this.metrics.reusedTopologies++;
     }
     const VECTOR_TEXTURE = VECTOR_ROWS ? SLOT.vectorTexture : null;
-    const UNIFORMS2 = this.drawUniforms, TEXTURES = this.drawTextures, POSE_TEXTURES = PENDING.poseTextures, CALL = this.drawCall;
-    UNIFORMS2.u_projection = PENDING.projection;
-    UNIFORMS2.u_vectors = VECTOR_TEXTURE ? 6 : 0;
-    UNIFORMS2.u_vectorWidth = this.vectorWidth;
-    UNIFORMS2.u_geometryWidth = this.geometryWidth;
-    UNIFORMS2.u_programWidth = PENDING.poseProgramWidth;
-    UNIFORMS2.u_depthWrite = PENDING.depth.write ? 1 : 0;
-    UNIFORMS2.u_planeCount = PENDING.clip.count;
+    const UNIFORMS3 = this.drawUniforms, TEXTURES = this.drawTextures, POSE_TEXTURES = PENDING.poseTextures, CALL = this.drawCall;
+    UNIFORMS3.u_projection = PENDING.projection;
+    UNIFORMS3.u_vectors = VECTOR_TEXTURE ? 6 : 0;
+    UNIFORMS3.u_vectorWidth = this.vectorWidth;
+    UNIFORMS3.u_geometryWidth = this.geometryWidth;
+    UNIFORMS3.u_programWidth = PENDING.poseProgramWidth;
+    UNIFORMS3.u_depthWrite = PENDING.depth.write ? 1 : 0;
+    UNIFORMS3.u_planeCount = PENDING.clip.count;
     TEXTURES.length = 0;
     TEXTURES.push(
       this.geometryTexture ?? this.dummyTexture,
@@ -6712,48 +6712,48 @@ var MeshRenderer = class {
     if (pipeline) {
       return pipeline;
     }
-    const UNIFORMS2 = worldMode ? {
+    const UNIFORMS3 = worldMode ? {
       u_viewProjection: "matrix4fv",
       u_color: "4f"
     } : {
       u_projection: "matrix3fv"
     };
-    UNIFORMS2.u_depthWrite = "1f";
+    UNIFORMS3.u_depthWrite = "1f";
     if (clipped) {
-      Object.assign(UNIFORMS2, {
+      Object.assign(UNIFORMS3, {
         "u_planes[0]": "3fv",
         u_planeCount: "1i"
       });
     }
     if (clipped && worldMode && mesh.hasNonScalingStroke) {
-      UNIFORMS2.u_inverseViewProjection = "matrix4fv";
+      UNIFORMS3.u_inverseViewProjection = "matrix4fv";
     }
     if (mesh.hasNonScalingStroke) {
-      UNIFORMS2.u_strokeViewportSize = "2f";
+      UNIFORMS3.u_strokeViewportSize = "2f";
       if (clipped && !worldMode) {
-        UNIFORMS2.u_inverseProjection = "matrix3fv";
+        UNIFORMS3.u_inverseProjection = "matrix3fv";
       }
     }
     if (poseMode === 1) {
-      UNIFORMS2.u_poseTexture = "1i";
+      UNIFORMS3.u_poseTexture = "1i";
     } else if (poseMode === 2) {
-      Object.assign(UNIFORMS2, { u_program: "1i", u_state: "1i", u_overrides: "1i", u_programWidth: "1i" });
+      Object.assign(UNIFORMS3, { u_program: "1i", u_state: "1i", u_overrides: "1i", u_programWidth: "1i" });
     } else if (mesh.partCount > 1) {
-      UNIFORMS2["u_parts[0]"] = "4fv";
+      UNIFORMS3["u_parts[0]"] = "4fv";
     }
     if (mesh.paintRegionNames) {
-      UNIFORMS2["u_paintRegions[0]"] = "4fv";
+      UNIFORMS3["u_paintRegions[0]"] = "4fv";
     }
     if (mesh.materials) {
-      UNIFORMS2["u_materials[0]"] = "4fv";
-      UNIFORMS2.u_stitchField = "1i";
+      UNIFORMS3["u_materials[0]"] = "4fv";
+      UNIFORMS3.u_stitchField = "1i";
     }
     if (!this.instanced) {
       for (const NAME of worldMode ? ["i_row0", "i_row1", "i_row2", "i_params"] : ["i_row0", "i_row1", "i_color", "i_params"]) {
-        UNIFORMS2[NAME] = "4f";
+        UNIFORMS3[NAME] = "4f";
       }
       if (mesh.materials) {
-        UNIFORMS2.i_extra = "4f";
+        UNIFORMS3.i_extra = "4f";
       }
     }
     pipeline = this.device.createPipeline({
@@ -6789,7 +6789,7 @@ var MeshRenderer = class {
         ...this.instanced ? worldMode ? WORLD_INSTANCE_ATTRIBUTES : INSTANCE_ATTRIBUTES : [],
         ...this.instanced && mesh.materials ? [MATERIAL_INSTANCE_ATTRIBUTE] : []
       ],
-      uniforms: UNIFORMS2
+      uniforms: UNIFORMS3
     });
     this.pipelines.set(KEY, pipeline);
     return pipeline;
@@ -7108,7 +7108,7 @@ var MeshRenderer = class {
     }
     const STATE = this.alphaQueueState, MESH = STATE.mesh, PARTS = this.alphaQueueParts.subarray(0, MESH.partCount * 12);
     const INDEX_BUFFER_VARIANT = STATE.indexVariant === null ? null : MESH.indexVariants.get(STATE.indexVariant) ?? MESH.expressionIndices.get(STATE.indexVariant);
-    const PROJECTION = STATE.projection, CLIP = STATE.clip, PIPELINE = this._pipeline(MESH, CLIP.count > 0), UNIFORMS2 = {
+    const PROJECTION = STATE.projection, CLIP = STATE.clip, PIPELINE = this._pipeline(MESH, CLIP.count > 0), UNIFORMS3 = {
       u_projection: PROJECTION
     };
     this.planes.fill(0);
@@ -7116,22 +7116,22 @@ var MeshRenderer = class {
       this.planes.set(CLIP.values);
     }
     if (CLIP.count) {
-      Object.assign(UNIFORMS2, {
+      Object.assign(UNIFORMS3, {
         "u_planes[0]": this.planes,
         u_planeCount: CLIP.count
       });
     }
     if (MESH.paintRegionNames) {
-      UNIFORMS2["u_paintRegions[0]"] = this.paintState;
+      UNIFORMS3["u_paintRegions[0]"] = this.paintState;
     }
     if (MESH.partCount > 1) {
-      UNIFORMS2["u_parts[0]"] = PARTS;
+      UNIFORMS3["u_parts[0]"] = PARTS;
     }
     const INSTANCES = this.alphaQueueCount;
     this.device.uploadVertices(this.instanceBuffer, this.instances.subarray(0, INSTANCES * 16));
     this.metrics.instanceBytesUploaded += INSTANCES * 64;
     for (let run = 0; run < STATE.runs.length; run += 3) {
-      UNIFORMS2.u_depthWrite = Number(STATE.runs[run + 2]);
+      UNIFORMS3.u_depthWrite = Number(STATE.runs[run + 2]);
       this.device.draw({
         pipeline: PIPELINE,
         buffer: MESH.buffer,
@@ -7140,7 +7140,7 @@ var MeshRenderer = class {
         count: STATE.runs[run + 1],
         instanceBuffer: this.instanceBuffer,
         instances: INSTANCES,
-        uniforms: UNIFORMS2,
+        uniforms: UNIFORMS3,
         depth: {
           test: STATE.depthTest,
           write: STATE.runs[run + 2],
@@ -7814,17 +7814,17 @@ var MeshRenderer = class {
     if (clip.values) {
       this.planes.set(clip.values);
     }
-    const PIPELINE = this._pipeline(mesh, clip.count > 0), UNIFORMS2 = {
+    const PIPELINE = this._pipeline(mesh, clip.count > 0), UNIFORMS3 = {
       u_projection: projection
     };
     if (clip.count) {
-      Object.assign(UNIFORMS2, {
+      Object.assign(UNIFORMS3, {
         "u_planes[0]": this.planes,
         u_planeCount: clip.count
       });
     }
     if (mesh.hasNonScalingStroke) {
-      Object.assign(UNIFORMS2, {
+      Object.assign(UNIFORMS3, {
         u_strokeViewportSize: strokeSize,
         ...clip.count ? {
           u_inverseProjection: inverseStrokeProjection
@@ -7832,14 +7832,14 @@ var MeshRenderer = class {
       });
     }
     if (mesh.partCount > 1) {
-      UNIFORMS2["u_parts[0]"] = parts;
+      UNIFORMS3["u_parts[0]"] = parts;
     }
     if (mesh.paintRegionNames) {
-      UNIFORMS2["u_paintRegions[0]"] = this.paintState;
+      UNIFORMS3["u_paintRegions[0]"] = this.paintState;
     }
     if (!this.instanced) {
       for (let j = 0; j < 4; j++) {
-        UNIFORMS2[["i_row0", "i_row1", "i_color", "i_params"][j]] = this.instances.subarray(j * 4, j * 4 + 4);
+        UNIFORMS3[["i_row0", "i_row1", "i_color", "i_params"][j]] = this.instances.subarray(j * 4, j * 4 + 4);
       }
     } else {
       const INSTANCE = this.instances.subarray(0, 16);
@@ -7848,7 +7848,7 @@ var MeshRenderer = class {
     }
     const INDEX_BUFFER = variant?.indexBuffer ?? mesh.indexBuffer;
     for (let run = 0; run < runs.length; run += 3) {
-      UNIFORMS2.u_depthWrite = Number(runs[run + 2]);
+      UNIFORMS3.u_depthWrite = Number(runs[run + 2]);
       this.device.draw({
         pipeline: PIPELINE,
         buffer: mesh.buffer,
@@ -7857,7 +7857,7 @@ var MeshRenderer = class {
         count: runs[run + 1],
         instanceBuffer: this.instanceBuffer,
         instances: 1,
-        uniforms: UNIFORMS2,
+        uniforms: UNIFORMS3,
         depth: {
           test: depthTest,
           write: runs[run + 2],
@@ -7952,45 +7952,45 @@ var MeshRenderer = class {
       uniforms = {};
       this.pipelineUniforms.set(PIPELINE, uniforms);
     }
-    const UNIFORMS2 = uniforms;
+    const UNIFORMS3 = uniforms;
     if (WORLD_MODE) {
-      UNIFORMS2.u_viewProjection = PROJECTION;
-      UNIFORMS2.u_color = COLOR;
+      UNIFORMS3.u_viewProjection = PROJECTION;
+      UNIFORMS3.u_color = COLOR;
     } else {
-      UNIFORMS2.u_projection = PROJECTION;
+      UNIFORMS3.u_projection = PROJECTION;
     }
     if (CLIP.count) {
-      UNIFORMS2["u_planes[0]"] = this.planes;
-      UNIFORMS2.u_planeCount = CLIP.count;
+      UNIFORMS3["u_planes[0]"] = this.planes;
+      UNIFORMS3.u_planeCount = CLIP.count;
     }
     if (MESH.hasNonScalingStroke) {
-      UNIFORMS2.u_strokeViewportSize = STROKE_SIZE;
+      UNIFORMS3.u_strokeViewportSize = STROKE_SIZE;
       if (CLIP.count) {
         if (WORLD_MODE) {
-          UNIFORMS2.u_inverseViewProjection = INVERSE_VIEW_PROJECTION;
+          UNIFORMS3.u_inverseViewProjection = INVERSE_VIEW_PROJECTION;
         } else {
-          UNIFORMS2.u_inverseProjection = INVERSE_STROKE_PROJECTION;
+          UNIFORMS3.u_inverseProjection = INVERSE_STROKE_PROJECTION;
         }
       }
     }
     if (MESH.paintRegionNames) {
-      UNIFORMS2["u_paintRegions[0]"] = this.paintState;
+      UNIFORMS3["u_paintRegions[0]"] = this.paintState;
     }
     if (POSE_KIND === "program") {
-      UNIFORMS2.u_program = 0;
-      UNIFORMS2.u_state = 1;
-      UNIFORMS2.u_overrides = 2;
-      UNIFORMS2.u_programWidth = POSE_PROGRAM_WIDTH;
+      UNIFORMS3.u_program = 0;
+      UNIFORMS3.u_state = 1;
+      UNIFORMS3.u_overrides = 2;
+      UNIFORMS3.u_programWidth = POSE_PROGRAM_WIDTH;
     } else if (POSE_KIND === "matrix") {
-      UNIFORMS2.u_poseTexture = 0;
+      UNIFORMS3.u_poseTexture = 0;
     } else if (MESH.partCount > 1) {
-      UNIFORMS2["u_parts[0]"] = PARTS;
+      UNIFORMS3["u_parts[0]"] = PARTS;
     }
-    UNIFORMS2.u_depthWrite = Number(DEPTH_STATE.write);
+    UNIFORMS3.u_depthWrite = Number(DEPTH_STATE.write);
     const TEXTURES = MESH.materials ? this._materialTextures(POSE_TEXTURES) : POSE_TEXTURES ?? NO_TEXTURES2;
     if (MESH.materials) {
-      UNIFORMS2["u_materials[0]"] = MESH.materials.table;
-      UNIFORMS2.u_stitchField = TEXTURES.length - 1;
+      UNIFORMS3["u_materials[0]"] = MESH.materials.table;
+      UNIFORMS3.u_stitchField = TEXTURES.length - 1;
     }
     const INSTANCE_UNIFORMS = WORLD_MODE ? MESH.materials ? WORLD_MATERIAL_INSTANCE_UNIFORMS : WORLD_INSTANCE_UNIFORMS : MESH.materials ? PLAIN_MATERIAL_INSTANCE_UNIFORMS : PLAIN_INSTANCE_UNIFORMS;
     const INSTANCE_FLOATS2 = MESH.instanceFloats;
@@ -8005,7 +8005,7 @@ var MeshRenderer = class {
         count: INDEX_COUNT,
         instanceBuffer: this.instanceBuffer,
         instances: this.count,
-        uniforms: UNIFORMS2,
+        uniforms: UNIFORMS3,
         textures: TEXTURES,
         depth: DEPTH_STATE,
         stencil: STENCIL_REF === null ? false : stencilEqual(STENCIL_REF)
@@ -8019,7 +8019,7 @@ var MeshRenderer = class {
     } else {
       for (let i = 0; i < this.count; i++) {
         for (let j = 0; j < INSTANCE_UNIFORMS.length; j++) {
-          UNIFORMS2[INSTANCE_UNIFORMS[j]] = INSTANCE_DATA.subarray(
+          UNIFORMS3[INSTANCE_UNIFORMS[j]] = INSTANCE_DATA.subarray(
             i * INSTANCE_FLOATS2 + j * 4,
             i * INSTANCE_FLOATS2 + j * 4 + 4
           );
@@ -8030,7 +8030,7 @@ var MeshRenderer = class {
           indexBuffer: VARIANT?.indexBuffer ?? MESH.indexBuffer,
           first: FIRST_INDEX,
           count: INDEX_COUNT,
-          uniforms: UNIFORMS2,
+          uniforms: UNIFORMS3,
           textures: TEXTURES,
           depth: DEPTH_STATE,
           stencil: STENCIL_REF === null ? false : stencilEqual(STENCIL_REF)
@@ -12200,7 +12200,8 @@ var FontAssetLoader = class {
 };
 
 // modules/rendering/pbr2d-shader.js
-var PBR2D_VERTEX = `#version 300 es
+function pbr2dVertex(posed = false) {
+  return `#version 300 es
 precision highp float;
 in vec2 a_corner;
 in vec4 i_axes;
@@ -12213,6 +12214,7 @@ in vec4 i_layers;
 in vec4 i_color;
 in vec4 i_pbr;
 in vec4 i_emission;
+${posed ? "in vec4 i_localRect; in vec2 i_poseRef;" : ""}
 uniform mat3 u_projection;
 out vec2 v_corner;
 out vec3 v_world;
@@ -12225,24 +12227,46 @@ flat out vec4 v_layers;
 flat out vec4 v_color;
 flat out vec4 v_pbr;
 flat out vec4 v_emission;
+${posed ? POSE_PROGRAM_FUNCTIONS : ""}
 void main() {
     mat2 axes = mat2(i_axes.xy, i_axes.zw);
-    vec2 world = axes * a_corner + i_origin.xy;
+    vec2 origin = i_origin.xy;
+    float opacity = i_origin.w;
+    ${posed ? POSED_TRANSFORM : ""}
+    vec2 world = axes * a_corner + origin;
     vec3 clip = u_projection * vec3(world, 1.0);
     gl_Position = vec4(clip.xy, 0.0, clip.z);
     v_world = vec3(world, i_origin.z);
     v_corner = a_corner;
     // Inverse transpose of the sprite's linear transform. Geometric-mean Z scale cancels uniform scale.
     float det = determinant(axes);
-    v_normalBasis = vec4(i_axes.w, -i_axes.z, -i_axes.y, i_axes.x) * (sqrt(abs(det)) / det);
+    v_normalBasis = abs(det) > 0.00000001
+        ? vec4(axes[1].y, -axes[1].x, -axes[0].y, axes[0].x) * (sqrt(abs(det)) / det)
+        : vec4(1.0, 0.0, 0.0, 1.0);
     v_albedo = i_albedo;
     v_normal = i_normal;
     v_ormh = i_ormh;
     v_emissive = i_emissive;
     v_layers = i_layers;
-    v_color = vec4(i_color.rgb, i_color.a * i_origin.w);
+    v_color = vec4(i_color.rgb, i_color.a * opacity);
     v_pbr = i_pbr;
     v_emission = i_emission;
+}
+`;
+}
+var POSED_TRANSFORM = `
+// PERF: reuse the existing GPU keyframe evaluator, no CPU pose matrix upload per part.
+// Static sprites in the same draw skip the evaluator. Animated singular/hidden parts are transparent.
+if (i_poseRef.x >= 0.0) {
+    vec4 row0;
+    vec4 row1;
+    vec4 pose;
+    poseEval(int(i_poseRef.y), int(i_poseRef.x), row0, row1, pose);
+    mat2 local = mat2(vec2(row0.x, row1.x), vec2(row0.y, row1.y));
+    origin += axes * (local * i_localRect.xy + vec2(row0.z, row1.z));
+    axes = axes * local * mat2(i_localRect.z, 0.0, 0.0, i_localRect.w);
+    opacity *= pose.z;
+    if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
 }
 `;
 function pbr2dFragment(maxLights) {
@@ -12358,6 +12382,9 @@ void main() {
 // modules/rendering/pbr2d-renderer.js
 var INSTANCE_FLOATS = 40;
 var INSTANCE_BYTES = INSTANCE_FLOATS * 4;
+var POSED_FLOATS = INSTANCE_FLOATS + 6;
+var POSED_BYTES = POSED_FLOATS * 4;
+var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
 var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
 var ATTRIBUTES2 = [
   { name: "a_corner", size: 2, offset: 0 },
@@ -12365,6 +12392,29 @@ var ATTRIBUTES2 = [
     (name, i) => ({ name: "i_" + name, size: 4, offset: i * 16, source: "instance" })
   )
 ];
+var POSED_ATTRIBUTES = [
+  ...ATTRIBUTES2,
+  { name: "i_localRect", size: 4, offset: INSTANCE_BYTES, source: "instance" },
+  { name: "i_poseRef", size: 2, offset: INSTANCE_BYTES + 16, source: "instance" }
+];
+var UNIFORMS2 = {
+  u_projection: "matrix3fv",
+  u_colors: "1i",
+  u_data: "1i",
+  u_colorTexel: "2f",
+  u_dataTexel: "2f",
+  u_ambient: "3f",
+  u_lightCount: "1i",
+  u_lightPositionRadius: "4fv",
+  u_lightColorType: "4fv"
+};
+var POSED_UNIFORMS = {
+  ...UNIFORMS2,
+  u_program: "1i",
+  u_state: "1i",
+  u_overrides: "1i",
+  u_programWidth: "1i"
+};
 var WHITE5 = Object.freeze([1, 1, 1, 1]);
 var WHITE_RGB = Object.freeze([1, 1, 1]);
 var BLACK2 = Object.freeze([0, 0, 0]);
@@ -12423,53 +12473,65 @@ var Pbr2DRenderer = class {
    * @param {object} [options.atlas] 색상/데이터 각각의 width × height × layers × 4B GPU 예약량.
    * 1024² × 1 layer 기준 배열당 4MiB, 모두 사용하면 8MiB. 미사용 데이터 배열은 생성하지 않는다.
    * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
+   * @param {boolean} [options.gpuPoses=false] 기존 GPU pose program을 공유. 선택 시 184B/instance
+   * (+24B, 2,048개 기준 CPU/GPU 각각 +48KiB), sampler 5개, vertex attribute 13개가 필요하다.
+   * pose당 기존 state/override 텍스처 비용은 별도이며, GPU 키프레임 연산은 정점 6개마다 실행된다.
+   * 동일 pose owner 내 일반/포즈 quad는 한 배치에 남고 추가 pose pass는 만들지 않는다.
    */
-  constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {} } = {}) {
+  constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {}, gpuPoses = false } = {}) {
     if (!device?.createPipeline || !device.draw || device.state !== "ready" || device.active) {
       throw new TypeError("A ready WebGLDevice outside a frame is required");
     }
-    if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * INSTANCE_BYTES > device.maxBufferBytes) {
+    if (typeof gpuPoses !== "boolean") {
+      throw new TypeError("gpuPoses must be a boolean");
+    }
+    const STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES;
+    if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
       throw new RangeError("Invalid PBR instance capacity");
     }
     if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
       throw new RangeError("PBR maxLights must be an integer from 1 to 32");
     }
-    if (device.maxTextures < 2 || device.maxVertexAttributes < ATTRIBUTES2.length) {
+    if (device.maxTextures < (gpuPoses ? 5 : 2) || device.maxVertexAttributes < (gpuPoses ? POSED_ATTRIBUTES.length : ATTRIBUTES2.length)) {
       throw new Error("Insufficient GPU texture units or vertex attributes for PBR sprites");
     }
     this.device = device;
     this.maxInstances = maxInstances;
     this.maxLights = maxLights;
+    this.gpuPoses = gpuPoses;
+    this.instanceFloats = STRIDE / 4;
     this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
     this.materials = /* @__PURE__ */ new Map();
     this.colorAtlas = null;
     this.dataAtlas = null;
-    this.staging = new Float32Array(maxInstances * INSTANCE_FLOATS);
+    this.staging = new Float32Array(maxInstances * this.instanceFloats);
     this.lightPositions = new Float32Array(maxLights * 4);
     this.lightColors = new Float32Array(maxLights * 4);
     this.disposed = false;
     this.pipeline = null;
+    this.posePipeline = null;
     this.cornerBuffer = null;
     this.instanceBuffer = null;
     try {
+      const FRAGMENT3 = pbr2dFragment(maxLights);
       this.pipeline = device.createPipeline({
-        vertex: PBR2D_VERTEX,
-        fragment: pbr2dFragment(maxLights),
+        vertex: pbr2dVertex(),
+        fragment: FRAGMENT3,
         stride: 8,
-        instanceStride: INSTANCE_BYTES,
+        instanceStride: STRIDE,
         attributes: ATTRIBUTES2,
-        uniforms: {
-          u_projection: "matrix3fv",
-          u_colors: "1i",
-          u_data: "1i",
-          u_colorTexel: "2f",
-          u_dataTexel: "2f",
-          u_ambient: "3f",
-          u_lightCount: "1i",
-          u_lightPositionRadius: "4fv",
-          u_lightColorType: "4fv"
-        }
+        uniforms: UNIFORMS2
       });
+      if (gpuPoses) {
+        this.posePipeline = device.createPipeline({
+          vertex: pbr2dVertex(true),
+          fragment: FRAGMENT3,
+          stride: 8,
+          instanceStride: STRIDE,
+          attributes: POSED_ATTRIBUTES,
+          uniforms: POSED_UNIFORMS
+        });
+      }
       this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS2.byteLength });
       this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
       device.uploadVertices(this.cornerBuffer, CORNERS2);
@@ -12501,6 +12563,21 @@ var Pbr2DRenderer = class {
       textures: [null, null],
       blend: "source-over"
     };
+    if (gpuPoses) {
+      this.poseUniforms = {
+        ...this.uniforms,
+        u_program: 2,
+        u_state: 3,
+        u_overrides: 4,
+        u_programWidth: 0
+      };
+      this.poseCommand = {
+        ...this.command,
+        pipeline: this.posePipeline,
+        uniforms: this.poseUniforms,
+        textures: [null, null, null, null, null]
+      };
+    }
   }
   _ready() {
     if (this.disposed || this.device.state !== "ready") {
@@ -12638,7 +12715,7 @@ var Pbr2DRenderer = class {
     }
     this.uniforms.u_lightCount = lights.length;
   }
-  _write(instance, offset) {
+  _write(instance, offset, owner) {
     const HANDLE = instance.material, MATERIAL = this.materials.get(HANDLE);
     if (!MATERIAL) {
       throw new TypeError("PBR instance requires a live material from this renderer");
@@ -12661,6 +12738,25 @@ var Pbr2DRenderer = class {
       }
     }
     const OUT = this.staging;
+    if (instance.pose != null) {
+      if (!owner) {
+        throw new TypeError("GPU posed PBR instances require gpuPoses:true and a prepared pose");
+      }
+      const DRAW = owner.resolve(instance.pose, PROGRAM_RESOLVE2), PART = instance.part, RECT = vector(instance.localRect, 4, -1e12, 1e12, "pose localRect");
+      if (DRAW.kind !== "program" || !Number.isInteger(PART) || PART < 0 || PART >= DRAW.partCount) {
+        throw new TypeError("A prepared GPU keyframe pose and valid part index are required");
+      }
+      if (RECT[2] <= 0 || RECT[3] <= 0) {
+        throw new RangeError("Pose localRect extents must be positive");
+      }
+      OUT.set(RECT, offset + INSTANCE_FLOATS);
+      OUT[offset + 44] = DRAW.row;
+      OUT[offset + 45] = PART;
+      owner.noteDraw(instance.pose);
+    } else if (owner) {
+      OUT[offset + 44] = -1;
+      OUT[offset + 45] = 0;
+    }
     OUT.set(MATRIX, offset);
     OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, "sprite height");
     OUT[offset + 7] = range(instance.opacity ?? 1, 0, 1, "sprite opacity");
@@ -12684,7 +12780,10 @@ var Pbr2DRenderer = class {
   /**
    * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
    * The caller has already bound a linear color target and flushed earlier target-specific work.
-   * PERF: N × 160B stream upload; ceil(N / maxInstances) draws per call, independent of light/material count.
+   * PERF: N × 160B (184B with gpuPoses) stream upload; ceil(N / maxInstances) draws per call.
+   * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
+   * The caller prepares all poses with the existing MeshRenderer before submission.
+   * A separately enabled pose matrix-cache owner may have its own cache update pass.
    * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA32F 31.64MiB.
    * RGBA8 clips radiance > 1. HDR, resolve, Bloom, height ray marching are not implemented here.
    */
@@ -12706,13 +12805,43 @@ var Pbr2DRenderer = class {
       throw new Error("No live PBR material atlas");
     }
     this.device.flushBatchers("pbr2dDraw");
+    let owner = null, poseDraw = null;
+    if (this.gpuPoses) {
+      for (const INSTANCE of instances) {
+        if (INSTANCE.pose == null) {
+          continue;
+        }
+        const OWNER = poseRendererOf(INSTANCE.pose);
+        if (!OWNER || OWNER.device !== this.device || owner && owner !== OWNER) {
+          throw new TypeError("One live GPU pose owner from the same device is required per PBR draw");
+        }
+        if (!owner) {
+          owner = OWNER;
+          poseDraw = owner.resolve(INSTANCE.pose, PROGRAM_RESOLVE2);
+          if (poseDraw.kind !== "program") {
+            throw new TypeError("GPU keyframe poses are required");
+          }
+        }
+      }
+      owner?.flushUpdates();
+    }
     if (this.restoreCount !== this.device.stats.restores) {
       this.device.uploadVertices(this.cornerBuffer, CORNERS2);
       this.restoreCount = this.device.stats.restores;
     }
     const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
-    this.command.textures[0] = this.colorAtlas.texture;
-    this.command.textures[1] = DATA.texture;
+    const COMMAND = owner ? this.poseCommand : this.command;
+    COMMAND.textures[0] = this.colorAtlas.texture;
+    COMMAND.textures[1] = DATA.texture;
+    if (owner) {
+      COMMAND.textures[2] = poseDraw.textures[0];
+      COMMAND.textures[3] = poseDraw.textures[1];
+      COMMAND.textures[4] = poseDraw.textures[2];
+      this.poseUniforms.u_projection = this.uniforms.u_projection;
+      this.poseUniforms.u_ambient = this.uniforms.u_ambient;
+      this.poseUniforms.u_lightCount = this.uniforms.u_lightCount;
+      this.poseUniforms.u_programWidth = poseDraw.programWidth;
+    }
     this.colorTexel[0] = 1 / this.colorAtlas.width;
     this.colorTexel[1] = 1 / this.colorAtlas.height;
     this.dataTexel[0] = 1 / DATA.width;
@@ -12721,11 +12850,11 @@ var Pbr2DRenderer = class {
     for (let start = 0; start < instances.length; start += this.maxInstances) {
       const COUNT = Math.min(this.maxInstances, instances.length - start);
       for (let i = 0; i < COUNT; i++) {
-        this._write(instances[start + i], i * INSTANCE_FLOATS);
+        this._write(instances[start + i], i * this.instanceFloats, owner);
       }
-      this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * INSTANCE_FLOATS));
-      this.command.instances = COUNT;
-      this.device.draw(this.command);
+      this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * this.instanceFloats));
+      COMMAND.instances = COUNT;
+      this.device.draw(COMMAND);
       draws++;
     }
     return draws;
@@ -12747,6 +12876,7 @@ var Pbr2DRenderer = class {
         }
       }
     }
+    this.device.deletePipeline(this.posePipeline);
     this.device.deletePipeline(this.pipeline);
     this.device.deleteVertexBuffer(this.cornerBuffer);
     this.device.deleteVertexBuffer(this.instanceBuffer);
