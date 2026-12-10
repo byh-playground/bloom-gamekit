@@ -87,7 +87,7 @@ The output is **linear premultiplied radiance**, not display-encoded RGB. The ca
 
 ### GPU 파츠 포즈 (선택)
 
-`new Pbr2DRenderer(device, { gpuPoses: true })`는 같은 장치의 기존 `MeshRenderer.preparePose`가 반환한 GPU keyframe pose handle을 사용합니다. 먼저 모든 캐릭터를 prepare하고, 파츠마다 `{ material, matrix, pose, part, localRect, frame }`를 제출합니다. matrix는 actor의 월드 변환, localRect는 파츠의 로컬 위치와 크기 `[x,y,w,h]`, part는 compiled pose의 인덱스입니다. frame은 재질 시트의 crop이고 생략 가능합니다.
+`new Pbr2DRenderer(device, { gpuPoses: true })`는 같은 장치의 기존 `MeshRenderer.preparePose`가 반환한 GPU keyframe pose handle을 사용합니다. 로딩 단계에서 렌더러·재질·pose source·instance를 생성하고 첫 상태를 준비합니다. 두 PBR 셰이더는 생성자에서 컴파일하며, 플레이 중에는 pose 상태만 갱신합니다. 먼저 모든 캐릭터를 prepare하고, 파츠마다 `{ material, matrix, pose, part, localRect, frame }`를 제출합니다. matrix는 actor의 월드 변환, localRect는 파츠의 로컬 위치와 크기 `[x,y,w,h]`, part는 compiled pose의 인덱스입니다. frame은 재질 시트의 crop이고 생략 가능합니다.
 
 일반 스프라이트와 포즈 스프라이트를 같은 순서의 instances 배열에 넣어도 같은 GPU pose owner 내에서는 `ceil(N / maxInstances)` 배치입니다. GPU가 기존 키프레임 프로그램을 평가하며 파츠 변환·부모 계층·alpha와 노말 회전/반전을 함께 적용합니다. CPU fallback 및 pose owner가 서로 다른 배열은 거부합니다. 게임이 pose 준비와 기존 VectorContext의 frame/target/flush 경계를 관리합니다. 이미 선택한 ordered mesh matrix-cache의 pass 비용은 기존 owner 비용이며 이 PBR 경로는 별도 matrix cache를 만들지 않습니다.
 
@@ -115,7 +115,7 @@ PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. tr
 
 ### 검증 범위
 
-`project/tests/browser.e2e.mjs`의 PBR scene은 실제 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 노말 미러링, 1/100/500/1000/2000/2048/2049/4097 instance × 0/1/4/8/20/32 light의 draw 및 upload counters와 context 복구/해제를 확인합니다. GPU/브라우저 검증 전 실험 경로로 다루며, 소프트웨어 WebGL 수치도 실제 기기 FPS로 해석하지 않습니다.
+`project/tests/browser.e2e.mjs`의 PBR scene은 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 점광원 범위, 노말 미러링, GPU 파츠 회전·가시성, 배치 경계를 넘는 합성과 context 복구/해제를 확인합니다. 작은 배치 용량으로 기능을 검증하며, 인스턴스 수·광원 수에 따른 부하 측정은 상시 CI에서 제외합니다. 소프트웨어 WebGL 검증은 실제 기기 FPS로 해석하지 않습니다.
 
 성능 승인용 별도 계측은 동일한 해상도/장면/시드/파츠 수로 unlit baseline과 비교합니다. CPU submit P50/P95/P99, GPU timer query(지원 시 disjoint 제외), 프레임 interval P99, draw count, upload bytes, atlas/target bytes, fragment overdraw 및 광원 수를 별도로 기록합니다. 720p/1080p와 실제 소비 게임의 대표 모바일 GPU 검증이 필요합니다.
 
