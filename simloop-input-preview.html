@@ -3134,16 +3134,16 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
       const DEVICE = this.device;
       let count = 0;
       let parts = 0;
-      const UNIFORMS2 = this.uniforms ??= {
+      const UNIFORMS3 = this.uniforms ??= {
         u_size: new Float32Array(2),
         u_program: 0,
         u_state: 1,
         u_overrides: 2,
         u_programWidth: 0
       };
-      UNIFORMS2.u_size[0] = TARGET.width;
-      UNIFORMS2.u_size[1] = TARGET.height;
-      UNIFORMS2.u_programWidth = programWidth;
+      UNIFORMS3.u_size[0] = TARGET.width;
+      UNIFORMS3.u_size[1] = TARGET.height;
+      UNIFORMS3.u_programWidth = programWidth;
       const SUBMIT = () => {
         DEVICE.uploadVertices(this.instanceBuffer, this.instances.subarray(0, count * 2));
         DEVICE.draw({
@@ -3152,7 +3152,7 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
           instanceBuffer: this.instanceBuffer,
           count: 6,
           instances: count,
-          uniforms: UNIFORMS2,
+          uniforms: UNIFORMS3,
           textures,
           blend: false,
           depth: false
@@ -4970,22 +4970,22 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
       const CALL = this.submitCall, TEXTURES = this.submitTextures;
       TEXTURES.length = 0;
       if (POSED) {
-        const UNIFORMS2 = this.posedUniforms;
-        UNIFORMS2.u_projection = this.projection;
-        UNIFORMS2.u_depthWrite = Number(this.depthWrite);
-        UNIFORMS2.u_programWidth = POSED.programWidth;
-        UNIFORMS2["u_planes[0]"] = this.planeScratch;
-        UNIFORMS2.u_planeCount = POSED.planeCount;
-        CALL.uniforms = UNIFORMS2;
+        const UNIFORMS3 = this.posedUniforms;
+        UNIFORMS3.u_projection = this.projection;
+        UNIFORMS3.u_depthWrite = Number(this.depthWrite);
+        UNIFORMS3.u_programWidth = POSED.programWidth;
+        UNIFORMS3["u_planes[0]"] = this.planeScratch;
+        UNIFORMS3.u_planeCount = POSED.planeCount;
+        CALL.uniforms = UNIFORMS3;
         for (let i = 0; i < POSED.textures.length; i++) {
           TEXTURES.push(POSED.textures[i]);
         }
         TEXTURES.push(this.atlas.texture);
       } else {
-        const UNIFORMS2 = this.flatUniforms;
-        UNIFORMS2.u_projection = this.projection;
-        UNIFORMS2.u_depthWrite = Number(this.depthWrite);
-        CALL.uniforms = UNIFORMS2;
+        const UNIFORMS3 = this.flatUniforms;
+        UNIFORMS3.u_projection = this.projection;
+        UNIFORMS3.u_depthWrite = Number(this.depthWrite);
+        CALL.uniforms = UNIFORMS3;
         TEXTURES.push(this.activeTarget ?? this.atlas.texture);
       }
       CALL.pipeline = POSED ? this.posePipeline : this.activeTarget ? this.groupPipeline : this.pipeline;
@@ -6485,14 +6485,14 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
         this.metrics.reusedTopologies++;
       }
       const VECTOR_TEXTURE = VECTOR_ROWS ? SLOT.vectorTexture : null;
-      const UNIFORMS2 = this.drawUniforms, TEXTURES = this.drawTextures, POSE_TEXTURES = PENDING.poseTextures, CALL = this.drawCall;
-      UNIFORMS2.u_projection = PENDING.projection;
-      UNIFORMS2.u_vectors = VECTOR_TEXTURE ? 6 : 0;
-      UNIFORMS2.u_vectorWidth = this.vectorWidth;
-      UNIFORMS2.u_geometryWidth = this.geometryWidth;
-      UNIFORMS2.u_programWidth = PENDING.poseProgramWidth;
-      UNIFORMS2.u_depthWrite = PENDING.depth.write ? 1 : 0;
-      UNIFORMS2.u_planeCount = PENDING.clip.count;
+      const UNIFORMS3 = this.drawUniforms, TEXTURES = this.drawTextures, POSE_TEXTURES = PENDING.poseTextures, CALL = this.drawCall;
+      UNIFORMS3.u_projection = PENDING.projection;
+      UNIFORMS3.u_vectors = VECTOR_TEXTURE ? 6 : 0;
+      UNIFORMS3.u_vectorWidth = this.vectorWidth;
+      UNIFORMS3.u_geometryWidth = this.geometryWidth;
+      UNIFORMS3.u_programWidth = PENDING.poseProgramWidth;
+      UNIFORMS3.u_depthWrite = PENDING.depth.write ? 1 : 0;
+      UNIFORMS3.u_planeCount = PENDING.clip.count;
       TEXTURES.length = 0;
       TEXTURES.push(
         this.geometryTexture ?? this.dummyTexture,
@@ -7285,48 +7285,48 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       if (pipeline) {
         return pipeline;
       }
-      const UNIFORMS2 = worldMode ? {
+      const UNIFORMS3 = worldMode ? {
         u_viewProjection: "matrix4fv",
         u_color: "4f"
       } : {
         u_projection: "matrix3fv"
       };
-      UNIFORMS2.u_depthWrite = "1f";
+      UNIFORMS3.u_depthWrite = "1f";
       if (clipped) {
-        Object.assign(UNIFORMS2, {
+        Object.assign(UNIFORMS3, {
           "u_planes[0]": "3fv",
           u_planeCount: "1i"
         });
       }
       if (clipped && worldMode && mesh.hasNonScalingStroke) {
-        UNIFORMS2.u_inverseViewProjection = "matrix4fv";
+        UNIFORMS3.u_inverseViewProjection = "matrix4fv";
       }
       if (mesh.hasNonScalingStroke) {
-        UNIFORMS2.u_strokeViewportSize = "2f";
+        UNIFORMS3.u_strokeViewportSize = "2f";
         if (clipped && !worldMode) {
-          UNIFORMS2.u_inverseProjection = "matrix3fv";
+          UNIFORMS3.u_inverseProjection = "matrix3fv";
         }
       }
       if (poseMode === 1) {
-        UNIFORMS2.u_poseTexture = "1i";
+        UNIFORMS3.u_poseTexture = "1i";
       } else if (poseMode === 2) {
-        Object.assign(UNIFORMS2, { u_program: "1i", u_state: "1i", u_overrides: "1i", u_programWidth: "1i" });
+        Object.assign(UNIFORMS3, { u_program: "1i", u_state: "1i", u_overrides: "1i", u_programWidth: "1i" });
       } else if (mesh.partCount > 1) {
-        UNIFORMS2["u_parts[0]"] = "4fv";
+        UNIFORMS3["u_parts[0]"] = "4fv";
       }
       if (mesh.paintRegionNames) {
-        UNIFORMS2["u_paintRegions[0]"] = "4fv";
+        UNIFORMS3["u_paintRegions[0]"] = "4fv";
       }
       if (mesh.materials) {
-        UNIFORMS2["u_materials[0]"] = "4fv";
-        UNIFORMS2.u_stitchField = "1i";
+        UNIFORMS3["u_materials[0]"] = "4fv";
+        UNIFORMS3.u_stitchField = "1i";
       }
       if (!this.instanced) {
         for (const NAME of worldMode ? ["i_row0", "i_row1", "i_row2", "i_params"] : ["i_row0", "i_row1", "i_color", "i_params"]) {
-          UNIFORMS2[NAME] = "4f";
+          UNIFORMS3[NAME] = "4f";
         }
         if (mesh.materials) {
-          UNIFORMS2.i_extra = "4f";
+          UNIFORMS3.i_extra = "4f";
         }
       }
       pipeline = this.device.createPipeline({
@@ -7362,7 +7362,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           ...this.instanced ? worldMode ? WORLD_INSTANCE_ATTRIBUTES : INSTANCE_ATTRIBUTES : [],
           ...this.instanced && mesh.materials ? [MATERIAL_INSTANCE_ATTRIBUTE] : []
         ],
-        uniforms: UNIFORMS2
+        uniforms: UNIFORMS3
       });
       this.pipelines.set(KEY, pipeline);
       return pipeline;
@@ -7681,7 +7681,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       const STATE = this.alphaQueueState, MESH = STATE.mesh, PARTS = this.alphaQueueParts.subarray(0, MESH.partCount * 12);
       const INDEX_BUFFER_VARIANT = STATE.indexVariant === null ? null : MESH.indexVariants.get(STATE.indexVariant) ?? MESH.expressionIndices.get(STATE.indexVariant);
-      const PROJECTION = STATE.projection, CLIP = STATE.clip, PIPELINE = this._pipeline(MESH, CLIP.count > 0), UNIFORMS2 = {
+      const PROJECTION = STATE.projection, CLIP = STATE.clip, PIPELINE = this._pipeline(MESH, CLIP.count > 0), UNIFORMS3 = {
         u_projection: PROJECTION
       };
       this.planes.fill(0);
@@ -7689,22 +7689,22 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         this.planes.set(CLIP.values);
       }
       if (CLIP.count) {
-        Object.assign(UNIFORMS2, {
+        Object.assign(UNIFORMS3, {
           "u_planes[0]": this.planes,
           u_planeCount: CLIP.count
         });
       }
       if (MESH.paintRegionNames) {
-        UNIFORMS2["u_paintRegions[0]"] = this.paintState;
+        UNIFORMS3["u_paintRegions[0]"] = this.paintState;
       }
       if (MESH.partCount > 1) {
-        UNIFORMS2["u_parts[0]"] = PARTS;
+        UNIFORMS3["u_parts[0]"] = PARTS;
       }
       const INSTANCES = this.alphaQueueCount;
       this.device.uploadVertices(this.instanceBuffer, this.instances.subarray(0, INSTANCES * 16));
       this.metrics.instanceBytesUploaded += INSTANCES * 64;
       for (let run = 0; run < STATE.runs.length; run += 3) {
-        UNIFORMS2.u_depthWrite = Number(STATE.runs[run + 2]);
+        UNIFORMS3.u_depthWrite = Number(STATE.runs[run + 2]);
         this.device.draw({
           pipeline: PIPELINE,
           buffer: MESH.buffer,
@@ -7713,7 +7713,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           count: STATE.runs[run + 1],
           instanceBuffer: this.instanceBuffer,
           instances: INSTANCES,
-          uniforms: UNIFORMS2,
+          uniforms: UNIFORMS3,
           depth: {
             test: STATE.depthTest,
             write: STATE.runs[run + 2],
@@ -8387,17 +8387,17 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       if (clip.values) {
         this.planes.set(clip.values);
       }
-      const PIPELINE = this._pipeline(mesh, clip.count > 0), UNIFORMS2 = {
+      const PIPELINE = this._pipeline(mesh, clip.count > 0), UNIFORMS3 = {
         u_projection: projection
       };
       if (clip.count) {
-        Object.assign(UNIFORMS2, {
+        Object.assign(UNIFORMS3, {
           "u_planes[0]": this.planes,
           u_planeCount: clip.count
         });
       }
       if (mesh.hasNonScalingStroke) {
-        Object.assign(UNIFORMS2, {
+        Object.assign(UNIFORMS3, {
           u_strokeViewportSize: strokeSize,
           ...clip.count ? {
             u_inverseProjection: inverseStrokeProjection
@@ -8405,14 +8405,14 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         });
       }
       if (mesh.partCount > 1) {
-        UNIFORMS2["u_parts[0]"] = parts;
+        UNIFORMS3["u_parts[0]"] = parts;
       }
       if (mesh.paintRegionNames) {
-        UNIFORMS2["u_paintRegions[0]"] = this.paintState;
+        UNIFORMS3["u_paintRegions[0]"] = this.paintState;
       }
       if (!this.instanced) {
         for (let j = 0; j < 4; j++) {
-          UNIFORMS2[["i_row0", "i_row1", "i_color", "i_params"][j]] = this.instances.subarray(j * 4, j * 4 + 4);
+          UNIFORMS3[["i_row0", "i_row1", "i_color", "i_params"][j]] = this.instances.subarray(j * 4, j * 4 + 4);
         }
       } else {
         const INSTANCE = this.instances.subarray(0, 16);
@@ -8421,7 +8421,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       const INDEX_BUFFER = variant?.indexBuffer ?? mesh.indexBuffer;
       for (let run = 0; run < runs.length; run += 3) {
-        UNIFORMS2.u_depthWrite = Number(runs[run + 2]);
+        UNIFORMS3.u_depthWrite = Number(runs[run + 2]);
         this.device.draw({
           pipeline: PIPELINE,
           buffer: mesh.buffer,
@@ -8430,7 +8430,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           count: runs[run + 1],
           instanceBuffer: this.instanceBuffer,
           instances: 1,
-          uniforms: UNIFORMS2,
+          uniforms: UNIFORMS3,
           depth: {
             test: depthTest,
             write: runs[run + 2],
@@ -8525,45 +8525,45 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         uniforms = {};
         this.pipelineUniforms.set(PIPELINE, uniforms);
       }
-      const UNIFORMS2 = uniforms;
+      const UNIFORMS3 = uniforms;
       if (WORLD_MODE) {
-        UNIFORMS2.u_viewProjection = PROJECTION;
-        UNIFORMS2.u_color = COLOR;
+        UNIFORMS3.u_viewProjection = PROJECTION;
+        UNIFORMS3.u_color = COLOR;
       } else {
-        UNIFORMS2.u_projection = PROJECTION;
+        UNIFORMS3.u_projection = PROJECTION;
       }
       if (CLIP.count) {
-        UNIFORMS2["u_planes[0]"] = this.planes;
-        UNIFORMS2.u_planeCount = CLIP.count;
+        UNIFORMS3["u_planes[0]"] = this.planes;
+        UNIFORMS3.u_planeCount = CLIP.count;
       }
       if (MESH.hasNonScalingStroke) {
-        UNIFORMS2.u_strokeViewportSize = STROKE_SIZE;
+        UNIFORMS3.u_strokeViewportSize = STROKE_SIZE;
         if (CLIP.count) {
           if (WORLD_MODE) {
-            UNIFORMS2.u_inverseViewProjection = INVERSE_VIEW_PROJECTION;
+            UNIFORMS3.u_inverseViewProjection = INVERSE_VIEW_PROJECTION;
           } else {
-            UNIFORMS2.u_inverseProjection = INVERSE_STROKE_PROJECTION;
+            UNIFORMS3.u_inverseProjection = INVERSE_STROKE_PROJECTION;
           }
         }
       }
       if (MESH.paintRegionNames) {
-        UNIFORMS2["u_paintRegions[0]"] = this.paintState;
+        UNIFORMS3["u_paintRegions[0]"] = this.paintState;
       }
       if (POSE_KIND === "program") {
-        UNIFORMS2.u_program = 0;
-        UNIFORMS2.u_state = 1;
-        UNIFORMS2.u_overrides = 2;
-        UNIFORMS2.u_programWidth = POSE_PROGRAM_WIDTH;
+        UNIFORMS3.u_program = 0;
+        UNIFORMS3.u_state = 1;
+        UNIFORMS3.u_overrides = 2;
+        UNIFORMS3.u_programWidth = POSE_PROGRAM_WIDTH;
       } else if (POSE_KIND === "matrix") {
-        UNIFORMS2.u_poseTexture = 0;
+        UNIFORMS3.u_poseTexture = 0;
       } else if (MESH.partCount > 1) {
-        UNIFORMS2["u_parts[0]"] = PARTS;
+        UNIFORMS3["u_parts[0]"] = PARTS;
       }
-      UNIFORMS2.u_depthWrite = Number(DEPTH_STATE.write);
+      UNIFORMS3.u_depthWrite = Number(DEPTH_STATE.write);
       const TEXTURES = MESH.materials ? this._materialTextures(POSE_TEXTURES) : POSE_TEXTURES ?? NO_TEXTURES2;
       if (MESH.materials) {
-        UNIFORMS2["u_materials[0]"] = MESH.materials.table;
-        UNIFORMS2.u_stitchField = TEXTURES.length - 1;
+        UNIFORMS3["u_materials[0]"] = MESH.materials.table;
+        UNIFORMS3.u_stitchField = TEXTURES.length - 1;
       }
       const INSTANCE_UNIFORMS = WORLD_MODE ? MESH.materials ? WORLD_MATERIAL_INSTANCE_UNIFORMS : WORLD_INSTANCE_UNIFORMS : MESH.materials ? PLAIN_MATERIAL_INSTANCE_UNIFORMS : PLAIN_INSTANCE_UNIFORMS;
       const INSTANCE_FLOATS2 = MESH.instanceFloats;
@@ -8578,7 +8578,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           count: INDEX_COUNT,
           instanceBuffer: this.instanceBuffer,
           instances: this.count,
-          uniforms: UNIFORMS2,
+          uniforms: UNIFORMS3,
           textures: TEXTURES,
           depth: DEPTH_STATE,
           stencil: STENCIL_REF === null ? false : stencilEqual(STENCIL_REF)
@@ -8592,7 +8592,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       } else {
         for (let i = 0; i < this.count; i++) {
           for (let j = 0; j < INSTANCE_UNIFORMS.length; j++) {
-            UNIFORMS2[INSTANCE_UNIFORMS[j]] = INSTANCE_DATA.subarray(
+            UNIFORMS3[INSTANCE_UNIFORMS[j]] = INSTANCE_DATA.subarray(
               i * INSTANCE_FLOATS2 + j * 4,
               i * INSTANCE_FLOATS2 + j * 4 + 4
             );
@@ -8603,7 +8603,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             indexBuffer: VARIANT?.indexBuffer ?? MESH.indexBuffer,
             first: FIRST_INDEX,
             count: INDEX_COUNT,
-            uniforms: UNIFORMS2,
+            uniforms: UNIFORMS3,
             textures: TEXTURES,
             depth: DEPTH_STATE,
             stencil: STENCIL_REF === null ? false : stencilEqual(STENCIL_REF)
@@ -10716,6 +10716,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var EASE_CODES = Object.freeze({ linear: 0, inOutSine: 1, outQuad: 2 });
   var INSTANCE_FLOATS = 40;
   var INSTANCE_BYTES = INSTANCE_FLOATS * 4;
+  var POSED_FLOATS = INSTANCE_FLOATS + 6;
+  var POSED_BYTES = POSED_FLOATS * 4;
+  var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
   var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
   var ATTRIBUTES2 = [
     { name: "a_corner", size: 2, offset: 0 },
@@ -10723,6 +10726,29 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       (name, i) => ({ name: "i_" + name, size: 4, offset: i * 16, source: "instance" })
     )
   ];
+  var POSED_ATTRIBUTES = [
+    ...ATTRIBUTES2,
+    { name: "i_localRect", size: 4, offset: INSTANCE_BYTES, source: "instance" },
+    { name: "i_poseRef", size: 2, offset: INSTANCE_BYTES + 16, source: "instance" }
+  ];
+  var UNIFORMS2 = {
+    u_projection: "matrix3fv",
+    u_colors: "1i",
+    u_data: "1i",
+    u_colorTexel: "2f",
+    u_dataTexel: "2f",
+    u_ambient: "3f",
+    u_lightCount: "1i",
+    u_lightPositionRadius: "4fv",
+    u_lightColorType: "4fv"
+  };
+  var POSED_UNIFORMS = {
+    ...UNIFORMS2,
+    u_program: "1i",
+    u_state: "1i",
+    u_overrides: "1i",
+    u_programWidth: "1i"
+  };
   var WHITE5 = Object.freeze([1, 1, 1, 1]);
   var WHITE_RGB = Object.freeze([1, 1, 1]);
   var BLACK2 = Object.freeze([0, 0, 0]);
@@ -14573,7 +14599,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.32";
+  var VERSION = "0.67.33";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
