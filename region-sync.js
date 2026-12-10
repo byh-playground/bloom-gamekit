@@ -370,6 +370,9 @@ var RegionInputReplica = class {
   get sealedThrough() {
     return this.#sealedThrough;
   }
+  get stopTick() {
+    return this.#stopTick;
+  }
   get bufferedCount() {
     return this.#bufferedCount;
   }

@@ -2294,6 +2294,9 @@ var RegionInputReplica = class {
   get sealedThrough() {
     return this.#sealedThrough;
   }
+  get stopTick() {
+    return this.#stopTick;
+  }
   get bufferedCount() {
     return this.#bufferedCount;
   }
@@ -3865,7 +3868,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.47";
+var VERSION = "0.67.48";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -4201,6 +4204,14 @@ var StateHistory = class {
     this.slots[I] = state;
     this.byteLength = NEXT;
   }
+  discardBefore(tick) {
+    for (let i = 0; i < this.size; i++) {
+      if (this.slots[i]?.tick < tick) {
+        this.byteLength -= this.slots[i].bytes.length;
+        this.slots[i] = void 0;
+      }
+    }
+  }
   invalidateAfter(tick) {
     for (let i = 0; i < this.size; i++) {
       if (this.slots[i]?.tick > tick) {
@@ -4281,6 +4292,13 @@ var CheckpointHistory = class {
     }
   }
 };
+
+// modules/_rollback-shared/replay-ticks.js
+function replayTicks(from, target, step) {
+  for (let tick = from; tick < target; tick++) {
+    step(tick);
+  }
+}
 
 // modules/rollback/core.js
 function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) {
@@ -6211,10 +6229,10 @@ var RollbackSession = class {
           from: FROM,
           target: TARGET
         });
-        while (this.tick < TARGET) {
-          this._step(this._resolve(this.tick), true);
+        replayTicks(FROM, TARGET, (tick) => {
+          this._step(this._resolve(tick), true);
           this._metrics.resimulatedTicks++;
-        }
+        });
         reconciled = {
           from: FROM,
           target: TARGET
@@ -7568,6 +7586,317 @@ function createLoop({
   };
 }
 
+// modules/multiplayer/star-rollback.js
+var EMPTY2 = Object.freeze([]);
+function equalCommands(a, b) {
+  return a.length === b.length && a.every((command, index) => {
+    const OTHER = b[index];
+    return command.playerId === OTHER.playerId && command.sequence === OTHER.sequence && command.payload.length === OTHER.payload.length && command.payload.every((byte, offset) => byte === OTHER.payload[offset]);
+  });
+}
+function copyCommand(command) {
+  return { ...command, payload: Uint8Array.from(command.payload) };
+}
+var StarRollbackReplica = class {
+  #replica;
+  #adapter;
+  #playerId;
+  #window;
+  #tickMs;
+  #maxHistoryBytes;
+  #onEvent;
+  #onConfirmed;
+  #history;
+  #tick;
+  #nextPredictionAt = null;
+  #lastFrameAt = -Infinity;
+  #lastSubmitted = -1;
+  #dirtyFrom = Infinity;
+  #pending = /* @__PURE__ */ new Map();
+  #predicted = /* @__PURE__ */ new Map();
+  #sealed = null;
+  #busy = false;
+  #failed = false;
+  constructor({ region, localPlayerId, adapter, windowTicks, tickMs, maxHistoryBytes, onEvent, onConfirmed }) {
+    if (typeof localPlayerId !== "string" || !localPlayerId.length || localPlayerId.length > 128 || typeof adapter?.save !== "function" || typeof adapter.load !== "function" || typeof adapter.step !== "function" || onEvent != null && typeof onEvent !== "function" || onConfirmed != null && typeof onConfirmed !== "function") {
+      throw new TypeError("Star rollback requires a local ID and a deterministic save/load/step adapter");
+    }
+    this.#replica = createRegionInputReplica({
+      ...region,
+      step: (frame) => {
+        if (!this.#sealed) {
+          throw new Error("Drive a star rollback replica through MultiplayerController.advanceFrame");
+        }
+        this.#sealed.push(frame);
+      }
+    });
+    this.#adapter = adapter;
+    this.#playerId = localPlayerId;
+    this.#window = windowTicks;
+    this.#tickMs = tickMs;
+    this.#maxHistoryBytes = maxHistoryBytes;
+    this.#history = new StateHistory(windowTicks + 1, maxHistoryBytes);
+    this.#onEvent = onEvent;
+    this.#onConfirmed = onConfirmed;
+    this.#tick = this.#replica.tick;
+  }
+  /** Pass to the normal region transport. Do not advance it independently. */
+  get replica() {
+    return this.#replica;
+  }
+  /** Next tick of the live world; this head may include prediction. */
+  get tick() {
+    return this.#tick;
+  }
+  /** Next tick of the applied canonical world (exclusive boundary). */
+  get confirmedBoundary() {
+    return this.#replica.tick;
+  }
+  get failed() {
+    return this.#failed || this.#replica.failed;
+  }
+  #checkIdle() {
+    if (this.failed || this.#busy) {
+      throw new Error("Star rollback failed or reentered");
+    }
+  }
+  #save() {
+    const BYTES = this.#adapter.save();
+    if (!(BYTES instanceof Uint8Array) || BYTES.byteLength > this.#maxHistoryBytes) {
+      throw new RangeError("Star rollback snapshot must fit the declared byte budget");
+    }
+    return Uint8Array.from(BYTES);
+  }
+  /** Safe for bootstrap donors. Never exports the speculative head. */
+  saveConfirmed() {
+    this.#checkIdle();
+    const TICK2 = this.confirmedBoundary;
+    const BYTES = this.#tick === TICK2 ? this.#save() : this.#history.get(TICK2).bytes.slice();
+    return { tick: TICK2, bytes: BYTES };
+  }
+  /**
+   * True means the existing reliable transport accepted the input; a local guess isn't a server ACK.
+   * Full slots still submit to the host, but don't add an unbounded speculative queue.
+   */
+  submitLocal(sequence, payload, send) {
+    this.#checkIdle();
+    if (!Number.isSafeInteger(sequence) || sequence <= this.#lastSubmitted || !(payload instanceof Uint8Array) || payload.length > this.#replica.limits.maxPayloadBytes || typeof send !== "function") {
+      throw new TypeError("Invalid star rollback command or transport");
+    }
+    const OWNED = Uint8Array.from(payload);
+    this.#busy = true;
+    try {
+      if (send(sequence, Uint8Array.from(OWNED)) !== true) {
+        return false;
+      }
+      this.#lastSubmitted = sequence;
+      const TICK2 = Math.max(this.#tick, this.#replica.sealedThrough + this.#replica.limits.inputDelayTicks);
+      if (TICK2 >= this.confirmedBoundary + this.#window || TICK2 >= this.#replica.stopTick || !this.#replica.isPlayerActive(this.#playerId, TICK2)) {
+        return true;
+      }
+      const ROW = this.#pending.get(TICK2) ?? [];
+      let queued = 0;
+      for (const COMMANDS of this.#pending.values()) {
+        queued += COMMANDS.length;
+      }
+      if (queued < this.#replica.limits.maxPendingCommands) {
+        ROW.push({ tick: TICK2, playerId: this.#playerId, sequence, payload: OWNED });
+        this.#pending.set(TICK2, ROW);
+      }
+      return true;
+    } finally {
+      this.#busy = false;
+    }
+  }
+  /**
+   * Notify that game-owned, deterministic timeline data (e.g. membership) changed.
+   * The adapter must consult its updated timeline on each step, including replay.
+   */
+  invalidateFrom(tick) {
+    this.#checkIdle();
+    if (!Number.isSafeInteger(tick) || tick < this.confirmedBoundary) {
+      throw new RangeError("Cannot invalidate an already confirmed tick");
+    }
+    if (tick < this.#tick) {
+      this.#dirtyFrom = Math.min(this.#dirtyFrom, tick);
+    }
+  }
+  #step(tick, commands, predicted, resimulating) {
+    if (predicted) {
+      this.#history.put({ tick, bytes: this.#save() });
+      this.#predicted.set(tick, commands);
+    }
+    this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
+    this.#tick = tick + 1;
+  }
+  #restore(tick) {
+    const RECORD = this.#history.get(tick);
+    if (!RECORD) {
+      throw new Error("Star rollback history lost its required boundary");
+    }
+    this.#adapter.load(RECORD.bytes.slice());
+    this.#tick = tick;
+    this.#history.invalidateAfter(tick);
+    for (const TICK2 of this.#predicted.keys()) {
+      if (TICK2 >= tick) {
+        this.#predicted.delete(TICK2);
+      }
+    }
+  }
+  /** Restore the confirmed world and discard local guesses; do not discard received authority. */
+  resetPrediction() {
+    this.#checkIdle();
+    this.#busy = true;
+    try {
+      const FROM = this.confirmedBoundary;
+      const TARGET = this.#tick;
+      if (TARGET > FROM) {
+        this.#restore(FROM);
+      }
+      if (TARGET > FROM) {
+        this.#history = new StateHistory(this.#window + 1, this.#maxHistoryBytes);
+      }
+      this.#predicted.clear();
+      this.#pending.clear();
+      this.#dirtyFrom = Infinity;
+      this.#nextPredictionAt = null;
+      this.#lastFrameAt = -Infinity;
+      if (TARGET > FROM) {
+        this.#onEvent?.({ type: "prediction-reset", from: FROM, target: TARGET });
+        return true;
+      }
+      return false;
+    } catch (error) {
+      this.#failed = true;
+      throw error;
+    } finally {
+      this.#busy = false;
+    }
+  }
+  #retirePending(boundary, lastConfirmedSequence) {
+    let dirtyFrom = Infinity;
+    for (const [TICK2, COMMANDS] of this.#pending) {
+      if (TICK2 < boundary || TICK2 >= this.#replica.stopTick) {
+        this.#pending.delete(TICK2);
+      } else if (lastConfirmedSequence >= 0) {
+        const LEFT = COMMANDS.filter((command) => command.sequence > lastConfirmedSequence);
+        if (LEFT.length !== COMMANDS.length) {
+          dirtyFrom = Math.min(dirtyFrom, TICK2 < this.#tick ? TICK2 : Infinity);
+          if (LEFT.length) {
+            this.#pending.set(TICK2, LEFT);
+          } else {
+            this.#pending.delete(TICK2);
+          }
+        }
+      }
+    }
+    return dirtyFrom;
+  }
+  #lastLocalSequence(commands, current = -1) {
+    let last = current;
+    for (const COMMAND of commands) {
+      if (COMMAND.playerId === this.#playerId) {
+        last = Math.max(last, COMMAND.sequence);
+      }
+    }
+    return last;
+  }
+  advanceFrame(now, { nowMs, maxSteps, budgetMs, recovering }) {
+    this.#checkIdle();
+    if (!Number.isFinite(now) || now < this.#lastFrameAt) {
+      throw new RangeError("Invalid star rollback frame clock");
+    }
+    const RESET = recovering && (this.#tick > this.confirmedBoundary || this.#pending.size > 0);
+    const RESET_CHANGED = RESET && this.resetPrediction();
+    this.#lastFrameAt = now;
+    this.#busy = true;
+    try {
+      const BASE = this.confirmedBoundary;
+      const SEALED = [];
+      this.#sealed = SEALED;
+      const START = nowMs();
+      const COMPARE = Math.min(maxSteps, Math.max(1, this.#tick - BASE));
+      while (SEALED.length < COMPARE && (SEALED.length === 0 || nowMs() - START < budgetMs)) {
+        if (!this.#replica.advance(this.#replica.sealedThrough, 1)) {
+          break;
+        }
+      }
+      this.#sealed = null;
+      const BOUNDARY = this.confirmedBoundary;
+      const TARGET = Math.max(BOUNDARY, Math.min(this.#tick, this.#replica.stopTick));
+      let from = Math.min(this.#dirtyFrom, TARGET < this.#tick ? TARGET : Infinity);
+      let lastConfirmedSequence = -1;
+      for (const { tick: TICK2, commands: COMMANDS } of SEALED) {
+        if (TICK2 < this.#tick && !equalCommands(this.#predicted.get(TICK2) ?? EMPTY2, COMMANDS)) {
+          from = Math.min(from, TICK2);
+        }
+        lastConfirmedSequence = this.#lastLocalSequence(COMMANDS, lastConfirmedSequence);
+      }
+      from = Math.min(from, this.#retirePending(BOUNDARY, lastConfirmedSequence));
+      this.#dirtyFrom = Infinity;
+      let changed = RESET_CHANGED;
+      if (from < this.#tick) {
+        this.#restore(from);
+        this.#history.discardBefore(BOUNDARY);
+        this.#onEvent?.({ type: "rollback", from, target: TARGET });
+        replayTicks(
+          from,
+          TARGET,
+          (tick) => this.#step(
+            tick,
+            SEALED[tick - BASE]?.commands ?? this.#pending.get(tick) ?? EMPTY2,
+            tick >= BOUNDARY,
+            true
+          )
+        );
+        this.#onEvent?.({ type: "reconciled", from, target: TARGET });
+        changed = true;
+      } else {
+        while (this.#tick < BOUNDARY) {
+          this.#step(this.#tick, SEALED[this.#tick - BASE].commands, false, false);
+          changed = true;
+        }
+      }
+      if (SEALED.length) {
+        this.#history.discardBefore(BOUNDARY);
+        for (const TICK2 of this.#predicted.keys()) {
+          if (TICK2 < BOUNDARY) {
+            this.#predicted.delete(TICK2);
+          }
+        }
+        for (const FRAME of SEALED) {
+          this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
+        }
+      }
+      let count = SEALED.length;
+      this.#sealed = SEALED;
+      while (this.#tick === this.confirmedBoundary && count < maxSteps && (count === 0 || nowMs() - START < budgetMs) && this.#replica.advance(this.#replica.sealedThrough, 1)) {
+        const FRAME = SEALED.at(-1);
+        this.#retirePending(this.confirmedBoundary, this.#lastLocalSequence(FRAME.commands));
+        this.#step(FRAME.tick, FRAME.commands, false, false);
+        this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
+        changed = true;
+        count++;
+      }
+      this.#sealed = null;
+      if (!recovering && count < maxSteps && (this.#replica.group.players.includes(this.#playerId) || this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1)) && this.#tick >= this.#replica.sealedThrough && this.#tick < this.#replica.stopTick && this.#tick - this.confirmedBoundary < this.#window && (this.#nextPredictionAt === null || this.#nextPredictionAt <= now) && (count === 0 || nowMs() - START < budgetMs)) {
+        const DUE = this.#nextPredictionAt;
+        this.#nextPredictionAt = (DUE !== null && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
+        this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY2, true, false);
+        changed = true;
+        count++;
+      }
+      return { count, changed };
+    } catch (error) {
+      this.#failed = true;
+      throw error;
+    } finally {
+      this.#sealed = null;
+      this.#busy = false;
+    }
+  }
+};
+
 // modules/hud/status-style.js
 var MULTIPLAYER_STATUS_CSS = `
 :where(.gk-multiplayer-status) {
@@ -8029,6 +8358,7 @@ var MultiplayerController = class {
   #settings;
   #now;
   #peerSessions = /* @__PURE__ */ new WeakSet();
+  #starRollbackReplicas = /* @__PURE__ */ new WeakSet();
   #status = null;
   #badge = null;
   #badgeRoot = null;
@@ -8045,6 +8375,7 @@ var MultiplayerController = class {
     topology = "star-command",
     capacity,
     lockstep = {},
+    rollback = null,
     inputLimits = {},
     playout = {},
     presentation = {},
@@ -8065,6 +8396,9 @@ var MultiplayerController = class {
       throw new RangeError("Options do not match the multiplayer topology or profile");
     }
     const MAX_BUFFERED = integer3(inputLimits.maxBufferedTicks ?? 120, "maxBufferedTicks", 1, 65536);
+    if (rollback !== null && (topology !== "star-command" || typeof rollback !== "object" || Array.isArray(rollback) || Object.keys(rollback).some((key) => !["windowTicks", "maxHistoryBytes"].includes(key)))) {
+      throw new TypeError("Invalid star rollback settings");
+    }
     const MAX_STEPS = integer3(playout.maxSteps ?? Math.min(4, MAX_BUFFERED), "maxSteps", 1, MAX_BUFFERED);
     const MAX_RESERVE = MAX_BUFFERED - 1;
     const RESERVE = integer3(playout.reserveTicks ?? Math.min(1, MAX_RESERVE), "reserveTicks", 0, MAX_RESERVE);
@@ -8112,6 +8446,20 @@ var MultiplayerController = class {
           budgetMs: number(playout.budgetMs ?? 8, "budgetMs", 0, 1e3)
         } : { mode: "buffered", tickMs: TICK_MS, reserveTicks: RESERVE, maxReserveTicks: CAP }
       ),
+      rollback: rollback === null ? null : Object.freeze({
+        windowTicks: integer3(
+          rollback.windowTicks ?? Math.min(3, MAX_BUFFERED),
+          "rollback windowTicks",
+          1,
+          Math.min(32, MAX_BUFFERED)
+        ),
+        maxHistoryBytes: integer3(
+          rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
+          "rollback maxHistoryBytes",
+          1,
+          64 * 1024 * 1024
+        )
+      }),
       lockstep: PEER ? Object.freeze({
         ...PROFILES.rts,
         mode: "lockstep",
@@ -8176,6 +8524,40 @@ var MultiplayerController = class {
       options: this.#settings.inputLimits,
       playout: PLAYOUT
     });
+  }
+  /** Opt into bounded full-world prediction, leaving the host and wire contract unchanged. */
+  createRollbackReplica({
+    group,
+    tick,
+    admissions,
+    allowPartialFirstBatch,
+    localPlayerId,
+    adapter,
+    onEvent,
+    onConfirmed
+  } = {}) {
+    this.#requireTopology("star-command");
+    const POLICY = this.#settings.rollback;
+    if (!POLICY) {
+      throw new Error("Configure rollback on this MultiplayerController to create a rollback replica");
+    }
+    const REPLICA = new StarRollbackReplica({
+      region: {
+        group,
+        tick,
+        admissions,
+        allowPartialFirstBatch,
+        options: this.#settings.inputLimits
+      },
+      localPlayerId,
+      adapter,
+      onEvent,
+      onConfirmed,
+      tickMs: this.#settings.tickMs,
+      ...POLICY
+    });
+    this.#starRollbackReplicas.add(REPLICA);
+    return REPLICA;
   }
   #requireTopology(topology) {
     if (this.#settings.topology !== topology) {
@@ -8265,6 +8647,28 @@ var MultiplayerController = class {
    */
   advanceFrame({ now, replica, readyTicks, advance, onApplied, hidden = false, recovering = false } = {}) {
     this.#requireTopology("star-command");
+    if (replica instanceof StarRollbackReplica) {
+      if (!this.#starRollbackReplicas.has(replica) || advance || readyTicks !== void 0) {
+        throw new Error("Use the owning controller and native region input with star rollback");
+      }
+      if (hidden) {
+        if (replica.resetPrediction()) {
+          onApplied?.(now);
+        }
+        return 0;
+      }
+      const PLAYOUT2 = this.#settings.playout;
+      const RESULT = replica.advanceFrame(now, {
+        nowMs: this.#now,
+        maxSteps: PLAYOUT2.maxSteps ?? Math.min(4, this.#settings.inputLimits.maxBufferedTicks),
+        budgetMs: PLAYOUT2.budgetMs ?? 8,
+        recovering
+      });
+      if (RESULT.changed) {
+        onApplied?.(now);
+      }
+      return RESULT.count;
+    }
     if (hidden) {
       return 0;
     }

@@ -127,7 +127,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.47";
+var VERSION = "0.67.48";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -463,6 +463,14 @@ var StateHistory = class {
     this.slots[I] = state;
     this.byteLength = NEXT;
   }
+  discardBefore(tick) {
+    for (let i = 0; i < this.size; i++) {
+      if (this.slots[i]?.tick < tick) {
+        this.byteLength -= this.slots[i].bytes.length;
+        this.slots[i] = void 0;
+      }
+    }
+  }
   invalidateAfter(tick) {
     for (let i = 0; i < this.size; i++) {
       if (this.slots[i]?.tick > tick) {
@@ -543,6 +551,13 @@ var CheckpointHistory = class {
     }
   }
 };
+
+// modules/_rollback-shared/replay-ticks.js
+function replayTicks(from, target, step) {
+  for (let tick = from; tick < target; tick++) {
+    step(tick);
+  }
+}
 
 // modules/rollback/core.js
 function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) {
@@ -2494,10 +2509,10 @@ var RollbackSession = class {
           from: FROM,
           target: TARGET
         });
-        while (this.tick < TARGET) {
-          this._step(this._resolve(this.tick), true);
+        replayTicks(FROM, TARGET, (tick) => {
+          this._step(this._resolve(tick), true);
           this._metrics.resimulatedTicks++;
-        }
+        });
         reconciled = {
           from: FROM,
           target: TARGET

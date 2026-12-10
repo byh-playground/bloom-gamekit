@@ -1312,6 +1312,14 @@ var StateHistory = class {
     this.slots[I] = state;
     this.byteLength = NEXT;
   }
+  discardBefore(tick) {
+    for (let i = 0; i < this.size; i++) {
+      if (this.slots[i]?.tick < tick) {
+        this.byteLength -= this.slots[i].bytes.length;
+        this.slots[i] = void 0;
+      }
+    }
+  }
   invalidateAfter(tick) {
     for (let i = 0; i < this.size; i++) {
       if (this.slots[i]?.tick > tick) {
