@@ -345,6 +345,10 @@ export class RegionInputReplica {
         return this.#sealedThrough;
     }
 
+    get stopTick() {
+        return this.#stopTick;
+    }
+
     get bufferedCount() {
         return this.#bufferedCount;
     }

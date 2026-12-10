@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { MultiplayerController } from '../../../dist/multiplayer.js';
 import {
     createRegionBatchJournal,
     createRegionInputClient,
@@ -381,3 +382,196 @@ LIVE_RELAY.close();
 ALICE_LINK.close();
 BOB_LINK.close();
 console.log('Region live admission: observer snapshot and catch-up, continuous existing input, future activation PASS');
+
+// Star rollback: a late server-stamped dodge must correct shared damage, not just an animation.
+{
+    let clock = 0;
+    const CONTROLLER = new MultiplayerController({
+        protocol: 'raid-rollback-verification',
+        tickRate: 20,
+        rollback: { windowTicks: 3, maxHistoryBytes: 1024 },
+        now: () => clock,
+    });
+    const GROUP = { ...group('raid-rollback', 0, 'relay', ['alice', 'bob']), hostKind: 'server' };
+    const HOST = CONTROLLER.createHost({ group: GROUP });
+    function player(localPlayerId) {
+        const EVENTS = [];
+        const CONFIRMED = [];
+        const STATE = { hp: 100, dashes: 0, order: 0 };
+        const ROLLBACK = CONTROLLER.createRollbackReplica({
+            group: GROUP,
+            localPlayerId,
+            adapter: {
+                save() {
+                    return Uint8Array.of(STATE.hp, STATE.dashes, STATE.order);
+                },
+                load(bytes) {
+                    [STATE.hp, STATE.dashes, STATE.order] = bytes;
+                },
+                step({ tick, commands }) {
+                    let dodged = false;
+                    for (const COMMAND of commands) {
+                        if (COMMAND.payload[0] === 1) {
+                            dodged = true;
+                            STATE.dashes++;
+                        }
+                        STATE.order = (STATE.order * 10 + COMMAND.payload[0]) % 256;
+                    }
+                    if (tick === 0 && !dodged) {
+                        STATE.hp -= 30;
+                    }
+                },
+            },
+            onEvent: (event) => EVENTS.push(event),
+            onConfirmed: ({ tick }) => CONFIRMED.push(tick),
+        });
+        return { rollback: ROLLBACK, events: EVENTS, confirmed: CONFIRMED, state: STATE };
+    }
+    const ALICE = player('alice');
+    const BOB = player('bob');
+    const AUTHORITY = { hp: 100, dashes: 0, order: 0 };
+    const AUTHORITY_REPLICA = CONTROLLER.createReplica({
+        group: GROUP,
+        step({ tick, commands }) {
+            let dodged = false;
+            for (const COMMAND of commands) {
+                if (COMMAND.payload[0] === 1) {
+                    dodged = true;
+                    AUTHORITY.dashes++;
+                }
+                AUTHORITY.order = (AUTHORITY.order * 10 + COMMAND.payload[0]) % 256;
+            }
+            if (tick === 0 && !dodged) {
+                AUTHORITY.hp -= 30;
+            }
+        },
+    });
+    function seal(tick) {
+        const PACKET = HOST.seal(tick);
+        assert.equal(AUTHORITY_REPLICA.receive('relay', PACKET), true);
+        AUTHORITY_REPLICA.advance(tick);
+        for (const PLAYER of [ALICE, BOB]) {
+            assert.equal(PLAYER.rollback.replica.receive('relay', PACKET), true);
+            assert.equal(PLAYER.rollback.replica.receive('relay', PACKET), false);
+        }
+    }
+    function frame(player, at, options) {
+        clock = at;
+        return CONTROLLER.advanceFrame({ now: at, replica: player.rollback, ...options });
+    }
+    const ORIGINAL = Uint8Array.of(1);
+    assert.equal(
+        ALICE.rollback.submitLocal(0, ORIGINAL, () => true),
+        true,
+    );
+    ORIGINAL[0] = 99; // Confirmed bytes can't be mutated by the device's next sample.
+    assert.equal(frame(ALICE, 0), 1);
+    assert.equal(frame(BOB, 0), 1);
+    assert.deepEqual(ALICE.state, { hp: 100, dashes: 1, order: 1 });
+    assert.equal(BOB.state.hp, 70);
+    assert.deepEqual(ALICE.rollback.saveConfirmed(), { tick: 0, bytes: Uint8Array.of(100, 0, 0) });
+
+    seal(1);
+    assert.equal(HOST.submit('bob', 0, Uint8Array.of(2)), 1);
+    assert.equal(HOST.submit('alice', 0, Uint8Array.of(1)), 1);
+    frame(ALICE, 1);
+    frame(BOB, 1);
+    assert.deepEqual(ALICE.state, { hp: 70, dashes: 0, order: 0 });
+    assert.deepEqual(
+        ALICE.events.map(({ type }) => type),
+        ['rollback', 'reconciled'],
+    );
+    assert.equal(BOB.events.length, 0); // An identical prediction never loads/replays.
+    assert.deepEqual(ALICE.confirmed, [0]);
+
+    assert.equal(
+        ALICE.rollback.submitLocal(
+            1,
+            Uint8Array.of(3),
+            (sequence, payload) => HOST.submit('alice', sequence, payload) !== false,
+        ),
+        true,
+    );
+    frame(ALICE, 50);
+    frame(BOB, 50);
+    assert.equal(ALICE.state.order, 3);
+    seal(2);
+    frame(ALICE, 51);
+    frame(BOB, 51);
+    assert.deepEqual(ALICE.state, AUTHORITY);
+    assert.deepEqual(BOB.state, AUTHORITY);
+    assert.equal(ALICE.state.dashes, 1); // The original one-shot executed exactly once on the sealed tick.
+    assert.equal(ALICE.state.order, 213); // Authority arrives in different order; replay uses that order.
+    assert.equal(ALICE.events.filter(({ type }) => type === 'rollback').length, 2);
+    assert.deepEqual(ALICE.confirmed, [0, 1]);
+
+    frame(ALICE, 100);
+    frame(ALICE, 150);
+    frame(ALICE, 200);
+    assert.equal(ALICE.rollback.tick, 5);
+    assert.equal(frame(ALICE, 1000), 0); // No seals: prediction cannot run beyond three ticks.
+    assert.equal(ALICE.rollback.confirmedBoundary, 2);
+    assert.equal(frame(ALICE, 1001, { hidden: true }), 0);
+    assert.equal(ALICE.rollback.tick, 2);
+    assert.deepEqual(ALICE.state, AUTHORITY);
+    assert.equal(ALICE.events.at(-1).type, 'prediction-reset');
+    assert.equal(
+        ALICE.rollback.submitLocal(2, Uint8Array.of(9), () => false),
+        false,
+    );
+    frame(ALICE, 1002);
+    assert.deepEqual(ALICE.state, AUTHORITY); // Rejected send did not get predicted.
+    assert.throws(() => ALICE.rollback.invalidateFrom(1), /already confirmed/);
+    const CHECKPOINT = ALICE.rollback.saveConfirmed();
+    CHECKPOINT.bytes.fill(0);
+    assert.deepEqual(ALICE.rollback.saveConfirmed().bytes, Uint8Array.of(70, 1, 213));
+    seal(3);
+    frame(ALICE, 1003);
+    assert.equal(ALICE.rollback.tick, 3);
+    assert.equal(
+        ALICE.rollback.submitLocal(
+            2,
+            Uint8Array.of(4),
+            (sequence, payload) => HOST.submit('alice', sequence, payload) !== false,
+        ),
+        true,
+    );
+    frame(ALICE, 1052);
+    const BEFORE_MATCH = ALICE.events.length;
+    seal(4);
+    frame(ALICE, 1053);
+    assert.equal(ALICE.events.length, BEFORE_MATCH); // Same accepted local command, not merely an empty seal.
+    assert.deepEqual(ALICE.state, AUTHORITY);
+    console.log(
+        'Region star rollback: speculative dodge, authoritative hit/order, exact match, safety window and reset PASS',
+    );
+}
+
+// A slow confirmed-only catch-up must not unconditionally consume a full frame of expensive world steps.
+{
+    let elapsed = 0;
+    const CONTROLLER = new MultiplayerController({
+        protocol: 'raid-rollback-budget-verification',
+        tickRate: 20,
+        rollback: { windowTicks: 3 },
+        now: () => elapsed,
+        playout: { budgetMs: 8, maxSteps: 4 },
+    });
+    const GROUP = { ...group('raid-catch-up', 0, 'relay', ['alice']), hostKind: 'server' };
+    const HOST = CONTROLLER.createHost({ group: GROUP });
+    const WORLD = CONTROLLER.createRollbackReplica({
+        group: GROUP,
+        localPlayerId: 'alice',
+        adapter: {
+            save: () => Uint8Array.of(0),
+            load() {},
+            step() {
+                elapsed += 12;
+            },
+        },
+    });
+    WORLD.replica.receive('relay', HOST.seal(4));
+    assert.equal(CONTROLLER.advanceFrame({ now: 0, replica: WORLD, recovering: true }), 1);
+    assert.equal(WORLD.confirmedBoundary, 1);
+    assert.equal(WORLD.tick, 1); // Catch-up never adds unconfirmed prediction.
+}
