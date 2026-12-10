@@ -133,11 +133,7 @@ export class Pbr2DRenderer {
             throw new TypeError('gpuPoses must be a boolean');
         }
         const STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES;
-        if (
-            !Number.isSafeInteger(maxInstances) ||
-            maxInstances < 1 ||
-            maxInstances * STRIDE > device.maxBufferBytes
-        ) {
+        if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
             throw new RangeError('Invalid PBR instance capacity');
         }
         if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {

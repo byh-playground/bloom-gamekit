@@ -118,7 +118,15 @@ export async function exercisePbr2DPoses(page) {
         const REMAINING = DEVICE.stats.gpuTextureBytes + DEVICE.stats.gpuBufferBytes;
         DEVICE.dispose();
         CANVAS.remove();
-        return { first: FIRST_FRAME, second: SECOND_FRAME, lit: LIT, hidden: HIDDEN, stress: STRESS, static: STATIC_FRAME, remaining: REMAINING };
+        return {
+            first: FIRST_FRAME,
+            second: SECOND_FRAME,
+            lit: LIT,
+            hidden: HIDDEN,
+            stress: STRESS,
+            static: STATIC_FRAME,
+            remaining: REMAINING,
+        };
     });
     assert.equal(RESULT.first.pixels[0][0], 255);
     assert.equal(RESULT.first.pixels[1][3], 0);
