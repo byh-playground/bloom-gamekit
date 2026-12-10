@@ -12225,15 +12225,7 @@ var FontAssetLoader = class {
 };
 
 // modules/rendering/pbr2d-shader.js
-function pbr2dVertex(posed = false, heightLighting = false, materialTable = false) {
-  return `#version 300 es
-precision highp float;
-${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
-${materialTable ? "#define MATERIAL_TABLE 1" : ""}
-in vec2 a_corner;
-in vec4 i_axes;
-in vec4 i_origin;
-#ifdef MATERIAL_TABLE
+var TABLE_VERTEX_INPUTS = `
 in vec4 i_crop;
 in vec2 i_materialRef;
 uniform highp sampler2D u_materialTable;
@@ -12245,6 +12237,17 @@ vec4 mapRect(vec2 origin, vec2 texel) {
 vec4 materialAt(int column) {
     return texelFetch(u_materialTable, ivec2(column, int(i_materialRef.x)), 0);
 }
+`;
+function pbr2dVertex(posed = false, heightLighting = false, materialTable = false) {
+  return `#version 300 es
+precision highp float;
+${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
+${materialTable ? "#define MATERIAL_TABLE 1" : ""}
+in vec2 a_corner;
+in vec4 i_axes;
+in vec4 i_origin;
+#ifdef MATERIAL_TABLE
+${TABLE_VERTEX_INPUTS}
 #else
 in vec4 i_albedo;
 in vec4 i_normal;
@@ -12337,6 +12340,58 @@ if (i_poseRef.x >= 0.0) {
     if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
 }
 `;
+function pbr2dWorldVertex(posed = false, materialTable = false) {
+  return `#version 300 es
+precision highp float;
+${materialTable ? "#define MATERIAL_TABLE 1" : ""}
+in vec2 a_corner;
+in vec4 i_axes;
+in vec4 i_origin;
+#ifdef MATERIAL_TABLE
+${TABLE_VERTEX_INPUTS}
+#else
+in vec4 i_albedo;
+in vec4 i_ormh;
+in vec4 i_caster;
+#endif
+${posed ? "in vec4 i_localRect; in vec2 i_poseRef;" : ""}
+uniform mat3 u_projection;
+out vec2 v_corner;
+out vec3 v_world;
+flat out vec4 v_albedo;
+flat out vec4 v_ormh;
+flat out vec4 v_layers;
+flat out vec4 v_color;
+flat out vec3 v_relief;
+${posed ? POSE_PROGRAM_FUNCTIONS : ""}
+void main() {
+    mat2 axes = mat2(i_axes.xy, i_axes.zw);
+    vec2 origin = i_origin.xy;
+    float opacity = i_origin.w;
+    ${posed ? POSED_TRANSFORM : ""}
+    vec2 world = axes * a_corner + origin;
+    vec3 clip = u_projection * vec3(world, 1.0);
+    gl_Position = vec4(clip.xy, 0.0, clip.z);
+    v_world = vec3(world, i_origin.z);
+    v_corner = a_corner;
+    float size = sqrt(abs(determinant(axes)));
+    #ifdef MATERIAL_TABLE
+    // Five table texels: color origin, data origin, layers, alpha, height. Never read emission/BRDF.
+    v_albedo = mapRect(materialAt(0).xy, u_colorTexel);
+    v_ormh = mapRect(materialAt(1).zw, u_dataTexel);
+    v_layers = materialAt(2);
+    v_color = vec4(0.0, 0.0, 0.0, materialAt(3).a * opacity);
+    v_relief = vec3(size, materialAt(6).x, 0.0);
+    #else
+    v_albedo = i_albedo;
+    v_ormh = i_ormh;
+    v_layers = vec4(i_caster.x, -1.0, i_caster.y, -1.0);
+    v_color = vec4(0.0, 0.0, 0.0, i_caster.z * opacity);
+    v_relief = vec3(size, i_caster.w, 0.0);
+    #endif
+}
+`;
+}
 function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr") {
   if (model === "unlit") {
     return UNLIT_FRAGMENT;
@@ -12653,6 +12708,7 @@ void main() {
 // modules/rendering/pbr2d-renderer.js
 var INSTANCE_FLOATS = 40;
 var TABLE_INSTANCE_FLOATS = 14;
+var WORLD_STREAM_FLOATS = 20;
 var POSE_FLOATS = 6;
 var TABLE_TEXELS = 6;
 var RELIEF_BYTES = 8;
@@ -12676,6 +12732,14 @@ var TABLE_ATTRIBUTES = [
   { name: "i_origin", size: 4, offset: 16, source: "instance" },
   { name: "i_crop", size: 4, offset: 32, source: "instance" },
   { name: "i_materialRef", size: 2, offset: 48, source: "instance" }
+];
+var WORLD_STREAM_ATTRIBUTES = [
+  { name: "a_corner", size: 2, offset: 0 },
+  { name: "i_axes", size: 4, offset: 0, source: "instance" },
+  { name: "i_origin", size: 4, offset: 16, source: "instance" },
+  { name: "i_albedo", size: 4, offset: 32, source: "instance" },
+  { name: "i_ormh", size: 4, offset: 48, source: "instance" },
+  { name: "i_caster", size: 4, offset: 64, source: "instance" }
 ];
 function poseAttributes(attributes, offset) {
   return [
@@ -12744,6 +12808,16 @@ function vector(value, length, min, max, name) {
   }
   return value;
 }
+function writeUv(out, offset, region, x, y, width, height) {
+  if (!region) {
+    out.fill(0, offset, offset + 4);
+    return;
+  }
+  out[offset] = (region.x + x) / region.atlas.width;
+  out[offset + 1] = (region.y + y) / region.atlas.height;
+  out[offset + 2] = width / region.atlas.width;
+  out[offset + 3] = height / region.atlas.height;
+}
 function plane(source, width, height) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || source?.width !== width || source?.height !== height || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray) || source.data.length !== width * height * 4) {
     throw new TypeError("Material maps must be aligned RGBA byte planes");
@@ -12807,7 +12881,8 @@ var Pbr2DRenderer = class {
    * 추가 draw/texture/target은 없지만 모바일 fill-rate 비용이 크다. GPU ms 별도 실측.
    * @param {object|null} [options.worldShadows=null] { width, height, maxSteps: 8/16/32 }.
    * PERF: heightLighting 필수. RGBA8 높이 맵 width×height×4B(512²=1MiB), sampler +1.
-   * 캐스터 C개마다 ceil(C/capacity) 추가 draw 및 C×stride bytes 제출. 광원 수와 무관.
+   * 캐스터 C개마다 ceil(C/capacity) 추가 draw. 전용 stream 80/104B, table 56/80B(일반/pose).
+   * 기존 scene staging/buffer를 공유하고 normal/emissive/BRDF 값을 제출하지 않는다. 광원 수와 무관.
    * 수광 fragment당 선택된 광원×steps 추가 nearest reads. 자체 그림자와 같은 광원에서 중복 실행하지 않는다.
    * 모든 프로그램/타깃/버퍼는 로딩 시 준비한다. 미선택 시 world map 자원을 생성하지 않는다.
    */
@@ -12865,6 +12940,8 @@ var Pbr2DRenderer = class {
     this.maxShadowSteps = maxShadowSteps;
     this.maxWorldSteps = MAX_WORLD_STEPS;
     this.poseOffset = POSE_OFFSET;
+    this.worldPoseOffset = TABLE ? TABLE_INSTANCE_FLOATS : WORLD_STREAM_FLOATS;
+    this.worldInstanceFloats = this.worldPoseOffset + (gpuPoses ? POSE_FLOATS : 0);
     this.reliefOffset = BASE_STRIDE / 4;
     this.instanceFloats = STRIDE / 4;
     this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
@@ -12935,21 +13012,22 @@ var Pbr2DRenderer = class {
         this.worldMap = device.createRenderTarget(worldShadows.width, worldShadows.height, {
           filter: "nearest"
         });
+        const WORLD_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : WORLD_STREAM_ATTRIBUTES;
         this.worldPipeline = device.createPipeline({
-          vertex: pbr2dVertex(false, true, TABLE),
+          vertex: pbr2dWorldVertex(false, TABLE),
           fragment: WORLD_HEIGHT_FRAGMENT,
           stride: 8,
-          instanceStride: STRIDE,
-          attributes: STATIC_ATTRIBUTES,
+          instanceStride: this.worldInstanceFloats * 4,
+          attributes: WORLD_ATTRIBUTES,
           uniforms: materialUniforms(WORLD_UNIFORMS, TABLE)
         });
         if (gpuPoses) {
           this.worldPosePipeline = device.createPipeline({
-            vertex: pbr2dVertex(true, true, TABLE),
+            vertex: pbr2dWorldVertex(true, TABLE),
             fragment: WORLD_HEIGHT_FRAGMENT,
             stride: 8,
-            instanceStride: STRIDE,
-            attributes: ANIMATED_ATTRIBUTES,
+            instanceStride: this.worldInstanceFloats * 4,
+            attributes: poseAttributes(WORLD_ATTRIBUTES, this.worldPoseOffset * 4),
             uniforms: materialUniforms({ ...WORLD_UNIFORMS, ...POSE_PROGRAM_UNIFORMS }, TABLE)
           });
         }
@@ -13269,7 +13347,7 @@ var Pbr2DRenderer = class {
     }
     this.uniforms.u_lightCount = lights.length;
   }
-  _write(instance, offset, owner) {
+  _write(instance, offset, owner, worldPass) {
     const HANDLE = instance.material, MATERIAL = this.materials.get(HANDLE);
     if (!MATERIAL) {
       throw new TypeError("PBR instance requires a live material from this renderer");
@@ -13291,7 +13369,7 @@ var Pbr2DRenderer = class {
         throw new RangeError("Sprite frame must lie inside every material map");
       }
     }
-    const OUT = this.staging;
+    const OUT = this.staging, POSE_OFFSET = worldPass ? this.worldPoseOffset : this.poseOffset;
     if (instance.pose != null) {
       if (!owner) {
         throw new TypeError("GPU posed PBR instances require gpuPoses:true and a prepared pose");
@@ -13303,13 +13381,13 @@ var Pbr2DRenderer = class {
       if (RECT[2] <= 0 || RECT[3] <= 0) {
         throw new RangeError("Pose localRect extents must be positive");
       }
-      OUT.set(RECT, offset + this.poseOffset);
-      OUT[offset + this.poseOffset + 4] = DRAW.row;
-      OUT[offset + this.poseOffset + 5] = PART;
+      OUT.set(RECT, offset + POSE_OFFSET);
+      OUT[offset + POSE_OFFSET + 4] = DRAW.row;
+      OUT[offset + POSE_OFFSET + 5] = PART;
       owner.noteDraw(instance.pose);
     } else if (owner) {
-      OUT[offset + this.poseOffset + 4] = -1;
-      OUT[offset + this.poseOffset + 5] = 0;
+      OUT[offset + POSE_OFFSET + 4] = -1;
+      OUT[offset + POSE_OFFSET + 5] = 0;
     }
     OUT.set(MATRIX, offset);
     OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, "sprite height");
@@ -13324,17 +13402,20 @@ var Pbr2DRenderer = class {
       OUT[offset + 13] = EMISSION_SCALE;
       return;
     }
+    if (worldPass) {
+      const ALBEDO = MATERIAL.regions[0], ORMH = MATERIAL.regions[2];
+      writeUv(OUT, offset + 8, ALBEDO, x, y, width, height);
+      writeUv(OUT, offset + 12, ORMH, x, y, width, height);
+      OUT[offset + 16] = ALBEDO.layer;
+      OUT[offset + 17] = ORMH ? ORMH.layer : -1;
+      OUT[offset + 18] = MATERIAL.color[3];
+      OUT[offset + 19] = MATERIAL.heightScale;
+      return;
+    }
     for (let i = 0; i < 4; i++) {
-      const REGION = MATERIAL.regions[i], UV = offset + 8 + i * 4;
+      const REGION = MATERIAL.regions[i];
       OUT[offset + 24 + i] = REGION ? REGION.layer : -1;
-      if (!REGION) {
-        OUT.fill(0, UV, UV + 4);
-        continue;
-      }
-      OUT[UV] = (REGION.x + x) / REGION.atlas.width;
-      OUT[UV + 1] = (REGION.y + y) / REGION.atlas.height;
-      OUT[UV + 2] = width / REGION.atlas.width;
-      OUT[UV + 3] = height / REGION.atlas.height;
+      writeUv(OUT, offset + 8 + i * 4, REGION, x, y, width, height);
     }
     OUT.set(MATERIAL.color, offset + 28);
     OUT.set(MATERIAL.pbr, offset + 32);
@@ -13435,7 +13516,8 @@ var Pbr2DRenderer = class {
    * Build one shared 2.5D heightfield before the scene target is bound. Caster list is caller-owned.
    * Bounds = [worldMinX, worldMinY, width, height]; z<=0 is empty, heights above maxHeight saturate.
    * Alpha cutoff is binary coverage, not translucent/volumetric shadows. Rebuild once per active frame.
-   * PERF: one caster batch per capacity chunk, same instance stride, one ORMH + albedo read per covered pixel.
+   * PERF: one caster batch per capacity chunk, stream 80/104B or table 56/80B (static/pose).
+   * No second instance buffer. One albedo read and optional ORMH read per covered pixel.
    * Receivers outside bounds and sub-texel/thin occluders can miss shadows. No per-light map allocation.
    */
   prepareWorldShadows(casters, { bounds: bounds2, maxHeight, heightStrength = 1, alphaCutoff = 0.5 } = {}) {
@@ -13545,13 +13627,14 @@ var Pbr2DRenderer = class {
     }
     this.colorTexel[0] = 1 / this.colorAtlas.width;
     this.colorTexel[1] = 1 / this.colorAtlas.height;
+    const SUBMIT_FLOATS = worldPass ? this.worldInstanceFloats : this.instanceFloats;
     let draws = 0;
     for (let start = 0; start < instances.length; start += this.maxInstances) {
       const COUNT = Math.min(this.maxInstances, instances.length - start);
       for (let i = 0; i < COUNT; i++) {
-        this._write(instances[start + i], i * this.instanceFloats, owner);
+        this._write(instances[start + i], i * SUBMIT_FLOATS, owner, worldPass);
       }
-      this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * this.instanceFloats));
+      this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * SUBMIT_FLOATS));
       COMMAND.instances = COUNT;
       this.device.draw(COMMAND);
       draws++;
