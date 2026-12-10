@@ -46,11 +46,9 @@ const renderingStats = context.endFrame();
 
 `lightingModels: ['pbr']`가 기존 기본값입니다. 로딩 단계에서 사용할 모델만 선택해 생성하고, 첫 모델이 기본 draw 모델입니다. 예를 들어 군중용 렌더러는 `lightingModels: ['lit']`, 이미지·발광 효과 전용은 `['unlit']`을 선택합니다. `['pbr', 'lit', 'unlit']`로 준비하면 `draw(..., { lightingModel: 'lit' })`처럼 같은 재질과 버퍼를 사용해 비교할 수 있습니다.
 
-| 모델 | 사용하는 재질 | 계산 |
-| --- | --- | --- |
-| unlit | Albedo, Emissive | 조명 루프·Normal/ORMH 샘플 없음. 선형 premultiplied 색 + 발광 |
-| lit | Albedo, Normal, ORMH, Emissive | Lambert + 고정 시점 Phong 근사, roughness/metallic 유지 |
-| pbr | Albedo, Normal, ORMH, Emissive | 기존 Lambert + GGX/Schlick/Smith |
+- `unlit`: Albedo, Emissive. 조명 루프·Normal/ORMH 샘플 없음. 선형 premultiplied 색 + 발광.
+- `lit`: Albedo, Normal, ORMH, Emissive. Lambert + 고정 시점 Phong 근사, roughness/metallic 유지.
+- `pbr`: Albedo, Normal, ORMH, Emissive. 기존 Lambert + GGX/Schlick/Smith.
 
 Lit은 fragment마다 반사 방향과 diffuse/spec 색을 한 번 계산하고, 광원마다 반사 dot과 고정 제곱 연산으로 하이라이트를 구합니다. half-vector 정규화, GGX distribution, Smith visibility, Schlick Fresnel은 컴파일된 Lit fragment에 없습니다. PBR과 동일한 물리적 반사 결과가 아니며, 금속·거친 재질의 하이라이트 모양이 달라질 수 있습니다. 두 모델 모두 Height/선택형 그림자·GPU pose·HDR 출력과 호환됩니다.
 

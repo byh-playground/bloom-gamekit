@@ -294,7 +294,8 @@ export function startPbr(canvas, statsElement) {
         EXAMPLE.cpuSubmitMs = performance.now() - START;
         EXAMPLE.activeLights = LIT ? lightCount : 0;
         EXAMPLE.lightingModel = MODEL;
-        field('lighting-model').textContent = MODEL === 'pbr' ? 'Full PBR (GGX)' : MODEL === 'lit' ? 'Lit (Phong)' : 'Unlit';
+        field('lighting-model').textContent =
+            MODEL === 'pbr' ? 'Full PBR (GGX)' : MODEL === 'lit' ? 'Lit (Phong)' : 'Unlit';
         updateMarker();
         report(now, force);
         return EXAMPLE.draws;
