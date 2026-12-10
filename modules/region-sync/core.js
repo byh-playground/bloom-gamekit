@@ -9,6 +9,7 @@ export class RegionInputContinuityError extends RangeError {
 const EMPTY = Object.freeze([]);
 const DEFAULT_LIMITS = Object.freeze({
     inputDelayTicks: 2,
+    reservationWindowTicks: 0,
     maxBatchTicks: 64,
     maxBufferedTicks: 128,
     maxPendingCommands: 256,
@@ -37,9 +38,15 @@ function limits(options = {}) {
         if (!Object.hasOwn(DEFAULT_LIMITS, KEY)) {
             throw new TypeError('Unknown region limit: ' + KEY);
         }
-        integer(RESULT[KEY], KEY, KEY === 'inputDelayTicks' ? 0 : 1, KEY === 'maxPlayers' ? 256 : 65536);
+        const MINIMUM = KEY === 'inputDelayTicks' || KEY === 'reservationWindowTicks' ? 0 : 1;
+        const MAXIMUM = KEY === 'maxPlayers' ? 256 : KEY === 'reservationWindowTicks' ? 32 : 65536;
+        integer(RESULT[KEY], KEY, MINIMUM, MAXIMUM);
     }
-    if (RESULT.maxBatchTicks > RESULT.maxBufferedTicks || RESULT.maxPendingCommands > RESULT.maxBufferedCommands) {
+    if (
+        RESULT.maxBatchTicks > RESULT.maxBufferedTicks ||
+        RESULT.reservationWindowTicks > RESULT.maxBufferedTicks ||
+        RESULT.maxPendingCommands > RESULT.maxBufferedCommands
+    ) {
         throw new RangeError('Inconsistent region limits');
     }
     return Object.freeze(RESULT);
@@ -118,6 +125,7 @@ export class RegionInputHost {
     #stopTick = Infinity;
     #pending = [];
     #sequences = new Map();
+    #reservedThrough = new Map();
     #players;
 
     constructor({ group, tick = 0, options }) {
@@ -189,14 +197,74 @@ export class RegionInputHost {
         ) {
             return false;
         }
-        this.#pending.push({
-            tick: TICK,
+        this.#accept(senderId, sequence, payload, TICK);
+        return TICK;
+    }
+
+    #accept(senderId, sequence, payload, tick) {
+        const COMMAND = {
+            tick,
             playerId: senderId,
             sequence,
             payload: copyPayload(payload, this.#limits.maxPayloadBytes),
-        });
+        };
+        // Tick order is authoritative. Equal ticks keep the host's receive order.
+        let index = this.#pending.length;
+        while (index > 0 && this.#pending[index - 1].tick > tick) {
+            index--;
+        }
+        if (index === this.#pending.length) {
+            this.#pending.push(COMMAND);
+        } else {
+            this.#pending.splice(index, 0, COMMAND);
+        }
         this.#sequences.set(senderId, sequence);
-        return TICK;
+        if (this.#limits.reservationWindowTicks) {
+            this.#reservedThrough.set(senderId, tick);
+        }
+    }
+
+    /** Accept exactly one requested tick, or reject without changing sequence or authority. */
+    reserve(senderId, sequence, payload, executeTick) {
+        integer(sequence, 'sequence');
+        integer(executeTick, 'execute tick');
+        validatePayload(payload, this.#limits.maxPayloadBytes);
+        if (!this.#limits.reservationWindowTicks) {
+            return 'disabled';
+        }
+        if (executeTick < this.#nextTick) {
+            return 'late';
+        }
+        if (executeTick - this.#nextTick >= this.#limits.reservationWindowTicks) {
+            return 'too-far';
+        }
+        if (executeTick >= this.#stopTick) {
+            return 'boundary';
+        }
+        if (!this.isPlayerActive(senderId)) {
+            return 'inactive';
+        }
+        if (sequence <= (this.#sequences.get(senderId) ?? -1)) {
+            return 'sequence';
+        }
+        if (executeTick < (this.#reservedThrough.get(senderId) ?? 0)) {
+            return 'tick-order';
+        }
+        if (this.#pending.length >= this.#limits.maxPendingCommands) {
+            return 'capacity';
+        }
+        this.#accept(senderId, sequence, payload, executeTick);
+        return 'accepted';
+    }
+
+    receiveReservation(senderId, packet) {
+        if (packet?.groupId !== this.#group.id || packet.epoch !== this.#group.epoch) {
+            return null;
+        }
+        if (packet.version !== REGION_SYNC_VERSION) {
+            throw new Error('Region protocol version mismatch');
+        }
+        return this.reserve(senderId, packet.sequence, packet.payload, packet.executeTick);
     }
 
     // Network requests are fenced in both directions by the group and epoch.

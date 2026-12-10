@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { MultiplayerController } from '../../../dist/multiplayer.js';
+import {
+    MultiplayerController,
+    createRegionInputRelay as createStarRelay,
+    createRegionInputClient as createStarClient,
+} from '../../../dist/multiplayer.js';
 import {
     createRegionBatchJournal,
     createRegionInputClient,
@@ -574,4 +578,140 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     assert.equal(CONTROLLER.advanceFrame({ now: 0, replica: WORLD, recovering: true }), 1);
     assert.equal(WORLD.confirmedBoundary, 1);
     assert.equal(WORLD.tick, 1); // Catch-up never adds unconfirmed prediction.
+}
+
+// Opt-in timed inputs need not serialize every player's reservation behind the latest future tick.
+{
+    let now = 0;
+    const GROUP = { id: 'exact-raid', epoch: 1, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
+    const CONTROLLER = new MultiplayerController({
+        protocol: 'exact-raid-1',
+        topology: 'star-command',
+        tickRate: 20,
+        inputLimits: { reservationWindowTicks: 4 },
+        rollback: { windowTicks: 3, reservationLeadTicks: 0 },
+        now: () => now,
+    });
+    const HOST = CONTROLLER.createHost({ group: GROUP });
+    const RELAY = createStarRelay({ host: HOST });
+    const READY = [];
+    function createPlayer(id) {
+        let hp = 100;
+        let dashes = 0;
+        const EVENTS = [];
+        const RECEIPTS = [];
+        let fromHost = () => {};
+        let fromClient = () => {};
+        const QUEUED_INPUTS = [];
+        const WORLD = CONTROLLER.createRollbackReplica({
+            group: GROUP,
+            localPlayerId: id,
+            adapter: {
+                save: () => Uint8Array.of(hp, dashes),
+                load: (bytes) => {
+                    [hp, dashes] = bytes;
+                },
+                step({ tick, commands }) {
+                    const DODGE = commands.some(({ payload }) => payload[0] === 1);
+                    if (DODGE) {
+                        dashes++;
+                    }
+                    if ([0, 1].includes(tick) && !DODGE) {
+                        hp -= 30;
+                    }
+                },
+            },
+            onEvent: (event) => EVENTS.push(event),
+        });
+        RELAY.attach(id, {
+            send(data) {
+                READY.push(() => fromHost(data));
+                return true;
+            },
+            subscribe(fn) {
+                fromClient = fn;
+                return () => {};
+            },
+        });
+        const INPUT = createStarClient({
+            replica: WORLD.replica,
+            localPlayerId: id,
+            transport: {
+                send(data) {
+                    QUEUED_INPUTS.push(data);
+                    return true;
+                },
+                subscribe(fn) {
+                    fromHost = fn;
+                    return () => {};
+                },
+            },
+            onReservation(receipt) {
+                RECEIPTS.push(receipt);
+                WORLD.rejectReservation(receipt);
+            },
+        });
+        return {
+            WORLD,
+            EVENTS,
+            RECEIPTS,
+            QUEUED_INPUTS,
+            submit: (seq, payload) => WORLD.submitLocal(seq, payload, (...args) => INPUT.submit(...args)),
+            deliver: () => fromClient(QUEUED_INPUTS.shift()),
+            state: () => [hp, dashes],
+        };
+    }
+    function frame() {
+        for (const FN of READY.splice(0)) {
+            FN();
+        }
+        for (const PERSON of [ALICE, BOB]) {
+            CONTROLLER.advanceFrame({ now, replica: PERSON.WORLD });
+        }
+    }
+    const ALICE = createPlayer('a');
+    const BOB = createPlayer('b');
+    assert.equal(HOST.reserve('b', 0, Uint8Array.of(9), 3), 'accepted');
+    assert.equal(HOST.reserve('b', 1, Uint8Array.of(9), 2), 'tick-order');
+    assert.equal(HOST.reserve('b', 1, Uint8Array.of(9), 4), 'too-far');
+    assert.equal(HOST.reserve('spectator', 1, Uint8Array.of(9), 0), 'inactive');
+    assert(ALICE.submit(1, Uint8Array.of(1)));
+    frame();
+    assert.deepEqual(ALICE.state(), [100, 1]);
+    assert.deepEqual(BOB.state(), [70, 0]);
+    ALICE.deliver();
+    const FIRST = RELAY.publish(1).packet;
+    assert.deepEqual(
+        FIRST.commands.map(({ tick, playerId }) => [tick, playerId]),
+        [[0, 'a']],
+    );
+    now = 5;
+    frame();
+    assert.equal(ALICE.EVENTS.length, 0);
+    assert.equal(BOB.EVENTS.filter(({ type }) => type === 'rollback').length, 1);
+    assert.deepEqual(ALICE.RECEIPTS, [{ sequence: 1, tick: 0, status: 'accepted' }]);
+    assert.deepEqual(ALICE.state(), [100, 1]);
+    assert.deepEqual(BOB.state(), [100, 1]);
+
+    assert(ALICE.submit(2, Uint8Array.of(1)));
+    now = 50;
+    frame();
+    assert.deepEqual(ALICE.state(), [100, 2]);
+    // A late request cannot be re-timed or reopen its old seal.
+    assert.deepEqual(RELAY.publish(2).packet.commands, []);
+    ALICE.deliver();
+    now = 55;
+    frame();
+    assert.deepEqual(ALICE.RECEIPTS.at(-1), { sequence: 2, tick: 1, status: 'late' });
+    assert.deepEqual(ALICE.state(), [70, 1]);
+    assert.deepEqual(BOB.state(), [70, 1]);
+    assert.deepEqual(ALICE.WORLD.saveConfirmed(), BOB.WORLD.saveConfirmed());
+    assert.deepEqual(
+        RELAY.publish(4).packet.commands.map(({ tick, playerId }) => [tick, playerId]),
+        [[3, 'b']],
+    );
+    RELAY.close();
+    console.log(
+        'Region reservations: own tick preserved, only peer rolls back, late edge rejected, future order bounded PASS',
+    );
 }

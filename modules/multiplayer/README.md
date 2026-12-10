@@ -153,3 +153,35 @@ function frame(now) {
 - `adapter.save`는 규칙에 영향을 주는 상태를 모두 담은 `Uint8Array`를, `load`와 `step`은 DOM·오디오·저장소를 갱신하지 않는 결정론적 동작을 제공합니다. 예측과 재실행에서도 필요한 전투 이벤트는 틱/안정된 이벤트 ID로 journal에 계산하되, 재실행 전 `rollback` 이벤트에서 그 구간의 이전 journal을 무효화합니다. `onConfirmed`는 일치로 스텝을 생략한 경우에도 틱당 한 번 호출됩니다. 소리·보상 같은 되돌릴 수 없는 효과는 그때 확정 journal만 읽어 실행합니다. 확정 콜백에서 다시 시뮬레이션하지 않습니다.
 - `onApplied`는 프레임에서 월드가 바뀐 후 한 번, 최종 상태만 읽게 합니다. `reconciled` / `prediction-reset`에서는 이전 표시 스냅샷을 재사용하지 말고, 다음 캡처에서 revision을 갱신하여 `mode: 'rollback'`/ `'reset'`으로 GameKit 표시를 다시 맞춥니다. 빠른 자기 입력 표시가 목적이면 화면에서는 예측된 로컬 월드를 사용해야 하며, 다시 확정 스냅샷만 그리도록 연결하면 지연 은폐가 사라집니다.
 - `world.saveConfirmed()`는 예측이 아닌 확정 세계의 `{tick,bytes}`를 복사합니다. 새로운 합류·재접속/epoch는 이를 로드한 뒤 새 복제본을 만듭니다. 이전 전송 구독은 `input.close()`로 해제합니다. `advanceFrame({ hidden: true })` 또는 전환 전 `world.resetPrediction()`으로 남은 추정을 지웁니다. `recovering: true`로 확정 틱만 따라잡고 활성 시점부터 예측을 시작합니다. 별도 채널에서 입장/퇴장처럼 게임 상태를 바꾸는 틱 이벤트가 오면, 그 이벤트를 게임의 재생 가능한 이력에 등록하고 `world.invalidateFrom(tick)`을 호출합니다. 이미 적용된 확정 틱은 무효화할 수 없으므로 기존 복구 경로가 필요합니다.
+
+### 클라이언트 실행 틱을 보존하는 모드
+
+클라이언트와 서버 모두 같은 게임 프로토콜 버전과 `inputLimits: { reservationWindowTicks: 4 }`를 사용하면, 클라이언트가 요청한 실행 틱을 서버가 그대로 수락하거나 사유와 함께 거절합니다. 지정하지 않으면 기존 도착 기준 배정입니다. 예약 모드에서는 서버가 플레이어를 기다리거나 seal을 되돌리지 않습니다.
+
+```js
+import { MultiplayerController, createRegionInputRelay, createRegionInputClient } from './multiplayer.js';
+
+const settings = {
+    protocol: 'raid-2',
+    topology: 'star-command',
+    tickRate: 20,
+    inputLimits: { reservationWindowTicks: 4 },
+    rollback: { windowTicks: 3, reservationLeadTicks: 1 },
+};
+// 서버는 이 설정의 createHost + createRegionInputRelay를 그대로 사용한다.
+// world는 같은 설정으로 생성한 클라이언트 롤백 복제본이다.
+const input = createRegionInputClient({
+    replica: world.replica,
+    localPlayerId,
+    transport,
+    onReservation(receipt) {
+        world.rejectReservation(receipt); // 수락은 no-op. 거절은 해당 로컬 예측만 취소.
+    },
+});
+const submit = (seq, bytes) =>
+    world.submitLocal(seq, bytes, (sequence, payload, tick) => input.submit(sequence, payload, tick));
+```
+
+- 예약 리드 1틱은 **최근 받은 확정 경계**에 대한 여유이며, 서버 도착 시간이나 실제 입력 지연을 보장하지 않습니다. 선택된 틱은 로컬 전투 예측과 전송에 같이 사용합니다. 호스트는 자기의 현재 열린 틱부터 예약 창 안에 있는 요청만 받습니다. 예: 열린 틱 100, 창 4라면 100~103만 유효합니다.
+- 틱은 낮은 순서대로 seal하며, 같은 틱은 서버 수락 순서입니다. 다른 플레이어가 더 먼 미래 틱부터 예약했더라도 더 가까운 열린 틱의 요청을 밀지 않습니다. 한 발신자의 sequence와 예약 틱은 역행할 수 없습니다. 호스트는 자기 시계와 epoch, 명단을 검사하며 클라이언트 벽시계는 받지 않습니다.
+- 늦은 요청은 `late`로 거절하고 다른 틱으로 자동 이동하지 않습니다. 수락 영수증은 서버 예약이며 최종 확정은 seal뿐입니다. 대시 같은 one-shot은 자동 재전송하지 않습니다. 이동 해제처럼 계속 유효한 입력은 게임이 최신 held 상태에 새 sequence와 새 틱을 부여해 다시 제출할 수 있습니다. 세 클라이언트 중 실제 입력을 다르게 예측한 클라이언트만 해당 틱부터 재실행합니다.

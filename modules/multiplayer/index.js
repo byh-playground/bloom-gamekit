@@ -115,10 +115,31 @@ export class MultiplayerController {
             (topology !== 'star-command' ||
                 typeof rollback !== 'object' ||
                 Array.isArray(rollback) ||
-                Object.keys(rollback).some((key) => !['windowTicks', 'maxHistoryBytes'].includes(key)))
+                Object.keys(rollback).some(
+                    (key) => !['windowTicks', 'maxHistoryBytes', 'reservationLeadTicks'].includes(key),
+                ))
         ) {
             throw new TypeError('Invalid star rollback settings');
         }
+        const RESERVATION_WINDOW = integer(
+            inputLimits.reservationWindowTicks ?? 0,
+            'reservationWindowTicks',
+            0,
+            Math.min(32, MAX_BUFFERED),
+        );
+        const ROLLBACK_WINDOW =
+            rollback === null
+                ? 0
+                : integer(
+                      rollback.windowTicks ?? Math.min(3, MAX_BUFFERED),
+                      'rollback windowTicks',
+                      1,
+                      Math.min(32, MAX_BUFFERED),
+                  );
+        if (!RESERVATION_WINDOW && rollback?.reservationLeadTicks !== undefined) {
+            throw new RangeError('Reservation lead requires a reservation window');
+        }
+        const MAX_LEAD = Math.max(0, Math.min(RESERVATION_WINDOW - 1, ROLLBACK_WINDOW - 1));
         const MAX_STEPS = integer(playout.maxSteps ?? Math.min(4, MAX_BUFFERED), 'maxSteps', 1, MAX_BUFFERED);
         const MAX_RESERVE = MAX_BUFFERED - 1;
         const RESERVE = integer(playout.reserveTicks ?? Math.min(1, MAX_RESERVE), 'reserveTicks', 0, MAX_RESERVE);
@@ -157,6 +178,7 @@ export class MultiplayerController {
             inputLimits: Object.freeze({
                 ...inputLimits,
                 maxBufferedTicks: MAX_BUFFERED,
+                ...(RESERVATION_WINDOW ? { reservationWindowTicks: RESERVATION_WINDOW } : {}),
                 inputDelayTicks: integer(inputLimits.inputDelayTicks ?? 0, 'inputDelayTicks', 0, MAX_BUFFERED - 1),
             }),
             playout: Object.freeze(
@@ -174,12 +196,17 @@ export class MultiplayerController {
                 rollback === null
                     ? null
                     : Object.freeze({
-                          windowTicks: integer(
-                              rollback.windowTicks ?? Math.min(3, MAX_BUFFERED),
-                              'rollback windowTicks',
-                              1,
-                              Math.min(32, MAX_BUFFERED),
-                          ),
+                          windowTicks: ROLLBACK_WINDOW,
+                          ...(RESERVATION_WINDOW
+                              ? {
+                                    reservationLeadTicks: integer(
+                                        rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD),
+                                        'reservationLeadTicks',
+                                        0,
+                                        MAX_LEAD,
+                                    ),
+                                }
+                              : {}),
                           maxHistoryBytes: integer(
                               rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
                               'rollback maxHistoryBytes',
