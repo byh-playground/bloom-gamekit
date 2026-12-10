@@ -179,7 +179,8 @@ void main() {
     if (v_layers.w >= 0.0) {
         emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w, u_colorTexel)).rgb;
     }
-    fragColor = vec4((radiance + emission * v_emission.a) * opacity, opacity);
+    // Keep HDR radiance representable in a half-float target before premultiplying.
+    fragColor = vec4(min(radiance + emission * v_emission.a, vec3(65504.0)) * opacity, opacity);
 }
 `;
 }

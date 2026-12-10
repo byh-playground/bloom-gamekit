@@ -40,7 +40,7 @@ const renderingStats = context.endFrame();
 
 `Pbr2DRenderer`는 일반 벡터 렌더링과 독립적으로 사용하는, 동일 화면의 배경 및 스프라이트에 공통 광원을 적용하는 정방향 렌더러입니다. 일반 `VectorContext`를 생성하거나 쓰는 것만으로 PBR GPU 자원이 생기지 않습니다. 기존 painter order와 시뮬레이션을 바꾸지 않습니다.
 
-**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질을 사용하며 게임 에셋 및 HDR·그림자는 포함하지 않습니다.
+**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질로 HDR/LDR, 노출, Tone Mapping 및 Bloom을 비교합니다. 게임 에셋 및 그림자는 포함하지 않습니다.
 
 ### 입력 및 사용 계약
 
@@ -83,7 +83,31 @@ PBR.draw(INSTANCES, { target, projection, ambient: [0.2, 0.2, 0.2], lights: LIGH
 
 `matrix` is `[a,b,c,d,tx,ty]`, `frame` is an optional top-left pixel crop `[x,y,w,h]`, `z` is a caller-defined world depth towards the viewer, and `opacity` and `emissiveIntensity` are per-instance factors. Normal direction follows the inverse transpose of the affine transform, including mirroring. A directional light uses `{ type: 'directional', direction: [x,y,z], color, intensity }` with a vector **towards** the light. Point lights use a compact, smooth radius attenuation. The direct BRDF is Lambert + GGX/Schlick/Smith; ambient is a diffuse approximation, not IBL. Material registration and release take place outside a frame.
 
-The output is **linear premultiplied radiance**, not display-encoded RGB. The caller must explicitly bind a suitable linear target; this is not a replacement for `VectorContext.drawQuads()` yet. Existing RGBA8 targets clip radiance above 1, and existing RGBA32F targets require appropriate float blend support. A format-correct HDR/resolve path, Bloom and tone mapping are not yet supplied. The built-in unlit renderer is unchanged.
+The output is **linear premultiplied radiance**, not display-encoded RGB. The caller must explicitly bind a suitable linear target; this is not a replacement for `VectorContext.drawQuads()` yet. Existing RGBA8 targets clip radiance above 1, and existing RGBA32F targets require appropriate float blend support. `PostProcess2D` provides optional RGBA16F HDR, tone mapping, Bloom and sRGB resolve. The built-in unlit renderer is unchanged.
+
+### HDR 및 화면 출력
+
+`PostProcess2D`는 PBR에 종속되지 않는 선택형 후처리입니다. 로딩 단계에서 생성하고, 소유한 `target`을 바인딩해 불투명 선형 장면을 그린 뒤 해제하고 기본 framebuffer에 resolve합니다. UI는 이후 일반 렌더링으로 그립니다. 출력 alpha는 항상 1입니다. 게임별 정렬과 카메라는 호출자 책임입니다.
+
+```js
+const POST = new PostProcess2D(device, {
+    width: 1280,
+    height: 720,
+    hdr: true,
+    bloomScale: 0.25,
+});
+// Within an active frame:
+device.bindRenderTarget(POST.target);
+device.clear({ color: [0, 0, 0, 1] });
+PBR.draw(INSTANCES, { target: POST.target, projection, ambient: [0.2, 0.2, 0.2], lights: LIGHTS });
+device.unbindRenderTarget(POST.target);
+POST.resolve({ exposure: 1, toneMapping: 'filmic', bloomIntensity: 0.65 });
+```
+
+- HDR은 `device.halfFloatRenderTargetsSupported`가 true일 때 명시적으로 선택합니다. 미지원 시 오류이며 자동 품질 전환은 하지 않습니다. `hdr:false`인 RGBA8도 동일한 출력 API를 사용합니다.
+- Tone Mapping은 `none`(clamp), `reinhard`, `filmic`(ACES-style 근사)입니다. 노출은 선형 배수입니다. Bloom은 노출 전 밝기에 threshold/soft knee를 적용한 뒤 저해상도 분리 Gaussian blur로 합성합니다. Bloom은 자체 발광 또는 반사광의 고휘도 번짐이며 주변 물체를 직접 조명하지 않습니다.
+- `bloomScale:0`은 Bloom 자원과 파이프라인을 만들지 않습니다. HDR에서 0.25/0.5를 지정하면 두 RGBA16F 타깃과 셰이더를 미리 준비하며, `bloomIntensity:0`일 때 해당 패스를 실행하지 않습니다. 강도·노출·tone 설정은 uniform으로 갱신합니다.
+- PERF: 1080p RGBA8 scene 7.91MiB, RGBA16F 15.82MiB; Bloom 1/4 해상도 1.98MiB, 1/2 해상도 7.91MiB(두 장 합계). 출력 draw 1회, Bloom 활성 시 저해상도 draw 3회 추가. 광원/오브젝트 수와 무관합니다. GPU ms는 실제 기기 계측 필요. 리사이즈는 프레임 밖에서 dispose 후 재생성합니다.
 
 ### GPU 파츠 포즈 (선택)
 
@@ -111,7 +135,7 @@ PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. tr
 - 일반 instance는 40 float(160B), gpuPoses 선택 시 46 float(184B)를 사용하고 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
 - 컬러/데이터 배열은 각각 지정한 크기와 레이어 수로 할당합니다. 1024² × 1 layer RGBA8 계열 배열은 4MiB, 양쪽을 쓰면 8MiB입니다. 사용하지 않는 데이터 배열은 만들지 않으며 재질 맵 부재 시 해당 샘플링은 건너뜁니다. 기존 image atlas는 재사용되는 것이 아니라 독립적이며, 별도 retained CPU pixels도 고려해야 합니다.
 - 광원은 caller가 선택한 가시 목록을 받습니다. 정방향 fragment 비용은 처리한 fragment 수 × 가시 광원 수에 비례할 수 있습니다. 구성된 최대 광원을 초과하면 명시적으로 오류를 내며 자동 생략/품질 변경은 하지 않습니다. Tiled forward light list는 후속 실측을 바탕으로 선택합니다.
-- Shadow/height ray marching, HDR/Bloom, 추가 full-screen pass의 비용을 측정하기 전 기본 경로에 포함하지 않습니다. GPU 포즈는 명시적 옵션입니다.
+- Shadow/height ray marching은 기본 경로에 포함하지 않습니다. HDR/Bloom 및 GPU 포즈는 명시적 옵션이며 추가 자원/패스를 비용 계약에 따라 선택합니다.
 
 ### 검증 범위
 

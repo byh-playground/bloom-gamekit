@@ -163,6 +163,8 @@ export class WebGLDevice {
         }
         this.instancingSupported = true;
         this.floatRenderTargetsSupported = !!this.gl.getExtension('EXT_color_buffer_float');
+        this.halfFloatRenderTargetsSupported =
+            this.floatRenderTargetsSupported || !!this.gl.getExtension('EXT_color_buffer_half_float');
         this.vertexArray = this.gl.createVertexArray();
         if (!this.vertexArray) {
             throw new Error('Vertex array allocation failed');
@@ -231,6 +233,8 @@ export class WebGLDevice {
                 this.boundTextureCount = 0;
                 this.arrayTextureUnits.clear();
                 this.floatRenderTargetsSupported = !!this.gl.getExtension('EXT_color_buffer_float');
+                this.halfFloatRenderTargetsSupported =
+                    this.floatRenderTargetsSupported || !!this.gl.getExtension('EXT_color_buffer_half_float');
                 this.maxTextures = Math.min(
                     this.requestedMaxTextures,
                     this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS),
@@ -264,7 +268,10 @@ export class WebGLDevice {
                 for (const RECORD of this.renderTargets.values()) {
                     RECORD.framebuffer = null;
                     RECORD.stencilBuffer = null;
-                    if (RECORD.format === 'rgba32f' && !this.floatRenderTargetsSupported) {
+                    if (
+                        (RECORD.format === 'rgba32f' && !this.floatRenderTargetsSupported) ||
+                        (RECORD.format === 'rgba16f' && !this.halfFloatRenderTargetsSupported)
+                    ) {
                         RECORD.available = false;
                         continue;
                     }
@@ -272,7 +279,7 @@ export class WebGLDevice {
                         this._renderTarget(RECORD);
                         RECORD.available = true;
                     } catch (error) {
-                        if (RECORD.format !== 'rgba32f') {
+                        if (RECORD.format !== 'rgba32f' && RECORD.format !== 'rgba16f') {
                             throw error;
                         }
                         RECORD.available = false;
@@ -728,18 +735,25 @@ export class WebGLDevice {
                     FORMAT =
                         record.copyFormat === 'rgb'
                             ? GL.RGB
-                            : record.format === 'rgba' || record.format === 'rgba32f'
-                              ? GL.RGBA
-                              : GL.LUMINANCE,
+                            : record.format === 'luminance'
+                              ? GL.LUMINANCE
+                              : GL.RGBA,
                     INTERNAL =
                         record.copyFormat === 'rgb'
                             ? GL.RGB8
                             : record.format === 'rgba32f'
                               ? GL.RGBA32F
-                              : record.format === 'rgba'
-                                ? GL.RGBA8
-                                : GL.LUMINANCE,
-                    TYPE = record.format === 'rgba32f' ? GL.FLOAT : GL.UNSIGNED_BYTE;
+                              : record.format === 'rgba16f'
+                                ? GL.RGBA16F
+                                : record.format === 'rgba'
+                                  ? GL.RGBA8
+                                  : GL.LUMINANCE,
+                    TYPE =
+                        record.format === 'rgba32f'
+                            ? GL.FLOAT
+                            : record.format === 'rgba16f'
+                              ? GL.HALF_FLOAT
+                              : GL.UNSIGNED_BYTE;
                 GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !PIXELS);
                 if (PIXELS) {
                     GL.texImage2D(
@@ -865,7 +879,15 @@ export class WebGLDevice {
             record.width *
             record.height *
             (record.layers ?? 1) *
-            (record.copyFormat === 'rgb' ? 3 : record.format === 'rgba32f' ? 16 : record.format === 'rgba' ? 4 : 1)
+            (record.copyFormat === 'rgb'
+                ? 3
+                : record.format === 'rgba32f'
+                  ? 16
+                  : record.format === 'rgba16f'
+                    ? 8
+                    : record.format === 'rgba'
+                      ? 4
+                      : 1)
         );
     }
     _filter(filter, record) {
@@ -941,8 +963,11 @@ export class WebGLDevice {
         if (stencil && !this.stencilAvailable) {
             throw new Error('Context has no stencil buffer');
         }
-        if (format !== 'rgba' && format !== 'rgba32f') {
-            throw new TypeError('render target format must be rgba or rgba32f');
+        if (format !== 'rgba' && format !== 'rgba16f' && format !== 'rgba32f') {
+            throw new TypeError('render target format must be rgba, rgba16f or rgba32f');
+        }
+        if (format === 'rgba16f' && !this.halfFloatRenderTargetsSupported) {
+            throw new Error('RGBA16F render targets require a half-float color buffer extension');
         }
         if (format === 'rgba32f' && !this.floatRenderTargetsSupported) {
             throw new Error('EXT_color_buffer_float required for RGBA32F render targets');
@@ -979,8 +1004,7 @@ export class WebGLDevice {
         this.stats.textureCount = this.textures.size;
         this.stats.renderTargetCount = this.renderTargets.size;
         this.stats.gpuTextureBytes += this._textureBytes(RECORD);
-        this.stats.gpuRenderTargetBytes +=
-            width * height * (format === 'rgba32f' ? 16 : 4) + width * height * (stencil ? 1 : 0);
+        this.stats.gpuRenderTargetBytes += this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
         return HANDLE;
     }
     /**
@@ -1126,8 +1150,7 @@ export class WebGLDevice {
         this.stats.renderTargetCount = this.renderTargets.size;
         this.stats.gpuTextureBytes -= this._textureBytes(RECORD);
         this.stats.gpuRenderTargetBytes -=
-            RECORD.width * RECORD.height * (RECORD.format === 'rgba32f' ? 16 : 4) +
-            RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
+            this._textureBytes(RECORD) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
         return true;
     }
     createTexture(source, { format = 'rgba', premultiplied = false, filter = 'linear' } = {}) {

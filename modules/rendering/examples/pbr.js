@@ -1,32 +1,10 @@
-import { Pbr2DRenderer, WebGLDevice } from '/dist/rendering.js';
+import { Pbr2DRenderer, PostProcess2D, WebGLDevice } from '/dist/rendering.js';
 import { makePbrMaps, showPbrMaps } from './pbr-maps.js';
 
 const CAPACITY = 2048;
 const MAX_COUNT = 4097;
 const MAX_LIGHTS = 32;
 const KINDS = ['floor', 'ceramic', 'metal', 'circuit'];
-const QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
-const RESOLVE_VERTEX = `#version 300 es
-precision highp float;
-in vec2 a_corner;
-out vec2 v_uv;
-void main() {
-    v_uv = a_corner;
-    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
-}
-`;
-const RESOLVE_FRAGMENT = `#version 300 es
-precision highp float;
-uniform sampler2D u_scene;
-in vec2 v_uv;
-out vec4 fragColor;
-void main() {
-    vec3 c = clamp(texture(u_scene, v_uv).rgb, 0.0, 1.0);
-    vec3 encoded = mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
-    fragColor = vec4(encoded, 1.0);
-}
-`;
-
 function field(id) {
     return document.querySelector('#pbr-' + id);
 }
@@ -89,26 +67,14 @@ export function startPbr(canvas, statsElement) {
         maxLights: MAX_LIGHTS,
         atlas: { width: 512, height: 512, layers: 1 },
     });
-    // PERF: one linear RGBA8 target (720x400x4 = 1,152,000B) and one full-screen sRGB resolve draw.
-    // LDR clips values >1; this example is not HDR, Bloom, shadow or a real-device benchmark.
-    const TARGET = DEVICE.createRenderTarget(WIDTH, HEIGHT),
-        RESOLVE = DEVICE.createPipeline({
-            vertex: RESOLVE_VERTEX,
-            fragment: RESOLVE_FRAGMENT,
-            stride: 8,
-            attributes: [{ name: 'a_corner', size: 2, offset: 0 }],
-            uniforms: { u_scene: '1i' },
-        }),
-        BUFFER = DEVICE.createVertexBuffer({ capacityBytes: QUAD.byteLength });
-    DEVICE.uploadVertices(BUFFER, QUAD);
-    const RESOLVE_DRAW = {
-        pipeline: RESOLVE,
-        buffer: BUFFER,
-        count: 6,
-        uniforms: { u_scene: 0 },
-        textures: [TARGET],
-        blend: false,
-    };
+    // Example-only comparison: prepare both output paths before first interaction. A game needs only one.
+    const LDR = new PostProcess2D(DEVICE, { width: WIDTH, height: HEIGHT }),
+        HDR = DEVICE.halfFloatRenderTargetsSupported
+            ? new PostProcess2D(DEVICE, { width: WIDTH, height: HEIGHT, hdr: true, bloomScale: 0.25 })
+            : null;
+    field('output').value = HDR ? 'hdr' : 'ldr';
+    field('output').querySelector('[value="hdr"]').disabled = !HDR;
+    field('hdr-support').textContent = HDR ? 'RGBA16F 지원' : 'RGBA16F 미지원 · LDR 비교만 가능';
     const MAPS = KINDS.map(makePbrMaps),
         MATERIALS = [],
         INSTANCES = [],
@@ -126,7 +92,21 @@ export function startPbr(canvas, statsElement) {
         })),
         PRIMARY = LIGHT_POOL[0],
         MAIN_POS = [WIDTH * 0.5, HEIGHT * 0.25, 115],
-        CONTROLS = ['count', 'lights', 'height', 'intensity', 'ambient', 'normal', 'ormh', 'emissive', 'mode'],
+        CONTROLS = [
+            'count',
+            'lights',
+            'height',
+            'intensity',
+            'ambient',
+            'normal',
+            'ormh',
+            'emissive',
+            'mode',
+            'output',
+            'tone',
+            'exposure',
+            'bloom',
+        ],
         MARKER = field('marker'),
         MOVE = field('move');
     let count = 4,
@@ -155,7 +135,7 @@ export function startPbr(canvas, statsElement) {
                         ormh: LIT && field('ormh').checked ? MAP.ormh : undefined,
                         emissive: LIT && field('emissive').checked ? MAP.emissive : undefined,
                     },
-                    factors: { emissiveIntensity: 0.95 },
+                    factors: { emissiveIntensity: 3.5 },
                 }),
             );
         }
@@ -213,8 +193,7 @@ export function startPbr(canvas, statsElement) {
         }
         lastReport = now;
         const STATS = DEVICE.stats;
-        statsElement.textContent =
-            count + '개 · 광원 ' + EXAMPLE.activeLights + '개 · 장면 ' + EXAMPLE.draws + ' draw + 화면 출력 1 draw';
+        statsElement.textContent = `${count}개 · 광원 ${EXAMPLE.activeLights}개 · 장면 ${EXAMPLE.draws} draw + 후처리 ${EXAMPLE.postDraws} draw`;
         field('total-draws').textContent = String(STATS.drawCalls);
         field('upload').textContent = (STATS.bufferBytes / 1024).toFixed(1) + ' KiB';
         field('memory').textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + ' MiB';
@@ -235,21 +214,29 @@ export function startPbr(canvas, statsElement) {
         PRIMARY.position[0] = MAIN_POS[0];
         PRIMARY.position[1] = MAIN_POS[1];
         const LIT = field('mode').value === 'lit',
+            POST = field('output').value === 'hdr' && HDR ? HDR : LDR,
             START = performance.now();
+        field('bloom').disabled = !POST.hdr || !LIT;
+        field('exposure-value').textContent = Number(field('exposure').value).toFixed(2);
+        field('bloom-value').textContent = Number(field('bloom').value).toFixed(2);
         if (!DEVICE.beginFrame({ clearColor: [0, 0, 0, 1] })) {
             return 0;
         }
         timer.begin(now);
-        DEVICE.bindRenderTarget(TARGET);
+        DEVICE.bindRenderTarget(POST.target);
         DEVICE.clear({ color: [0.012, 0.02, 0.03, 1] });
         EXAMPLE.draws = PBR.draw(INSTANCES, {
-            target: TARGET,
+            target: POST.target,
             projection: PROJECTION,
             ambient: LIT ? AMBIENT : WHITE,
             lights: LIT ? LIGHTS : NO_LIGHTS,
         });
-        DEVICE.unbindRenderTarget(TARGET);
-        DEVICE.draw(RESOLVE_DRAW);
+        DEVICE.unbindRenderTarget(POST.target);
+        EXAMPLE.postDraws = POST.resolve({
+            exposure: LIT ? Number(field('exposure').value) : 1,
+            toneMapping: LIT ? field('tone').value : 'none',
+            bloomIntensity: LIT && POST.hdr ? Number(field('bloom').value) : 0,
+        });
         timer.end();
         DEVICE.endFrame();
         EXAMPLE.cpuSubmitMs = performance.now() - START;
@@ -301,6 +288,7 @@ export function startPbr(canvas, statsElement) {
         device: DEVICE,
         renderer: PBR,
         draws: 0,
+        postDraws: 0,
         activeLights: 0,
         cpuSubmitMs: 0,
         get count() {
@@ -326,9 +314,8 @@ export function startPbr(canvas, statsElement) {
             this.pause();
             timer.dispose();
             PBR.dispose();
-            DEVICE.deleteRenderTarget(TARGET);
-            DEVICE.deletePipeline(RESOLVE);
-            DEVICE.deleteVertexBuffer(BUFFER);
+            HDR?.dispose();
+            LDR.dispose();
             DEVICE.dispose();
         },
     };
@@ -344,7 +331,7 @@ export function startPbr(canvas, statsElement) {
                 // PERF: re-register on an explicit user change, never per-frame.
                 rebuildMaterials();
                 layout();
-            } else {
+            } else if (NAME === 'lights' || NAME === 'height' || NAME === 'intensity' || NAME === 'ambient') {
                 setLights();
             }
             drawFrame();
@@ -377,7 +364,6 @@ export function startPbr(canvas, statsElement) {
             return;
         }
         timer = makeGpuTimer(DEVICE.gl);
-        DEVICE.uploadVertices(BUFFER, QUAD);
         if (visible) {
             EXAMPLE.resume();
         }
