@@ -10715,10 +10715,6 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var FIELDS = Object.freeze(["x", "y", "rotation", "scaleX", "scaleY", "opacity"]);
   var DEFAULTS = Object.freeze([0, 0, 0, 1, 1, 1]);
   var EASE_CODES = Object.freeze({ linear: 0, inOutSine: 1, outQuad: 2 });
-  var INSTANCE_FLOATS = 40;
-  var INSTANCE_BYTES = INSTANCE_FLOATS * 4;
-  var POSED_FLOATS = INSTANCE_FLOATS + 6;
-  var POSED_BYTES = POSED_FLOATS * 4;
   var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
   var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
   var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
@@ -10732,11 +10728,6 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     ...["axes", "origin", "albedo", "normal", "ormh", "emissive", "layers", "color", "pbr", "emission"].map(
       (name, i) => ({ name: "i_" + name, size: 4, offset: i * 16, source: "instance" })
     )
-  ];
-  var POSED_ATTRIBUTES = [
-    ...ATTRIBUTES2,
-    { name: "i_localRect", size: 4, offset: INSTANCE_BYTES, source: "instance" },
-    { name: "i_poseRef", size: 2, offset: INSTANCE_BYTES + 16, source: "instance" }
   ];
   var UNIFORMS2 = {
     u_projection: "matrix3fv",
