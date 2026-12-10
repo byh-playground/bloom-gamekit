@@ -2349,6 +2349,7 @@ ${converted}`;
       }
       this.instancingSupported = true;
       this.floatRenderTargetsSupported = !!this.gl.getExtension("EXT_color_buffer_float");
+      this.halfFloatRenderTargetsSupported = this.floatRenderTargetsSupported || !!this.gl.getExtension("EXT_color_buffer_half_float");
       this.vertexArray = this.gl.createVertexArray();
       if (!this.vertexArray) {
         throw new Error("Vertex array allocation failed");
@@ -2417,6 +2418,7 @@ ${converted}`;
           this.boundTextureCount = 0;
           this.arrayTextureUnits.clear();
           this.floatRenderTargetsSupported = !!this.gl.getExtension("EXT_color_buffer_float");
+          this.halfFloatRenderTargetsSupported = this.floatRenderTargetsSupported || !!this.gl.getExtension("EXT_color_buffer_half_float");
           this.maxTextures = Math.min(
             this.requestedMaxTextures,
             this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS)
@@ -2450,7 +2452,7 @@ ${converted}`;
           for (const RECORD of this.renderTargets.values()) {
             RECORD.framebuffer = null;
             RECORD.stencilBuffer = null;
-            if (RECORD.format === "rgba32f" && !this.floatRenderTargetsSupported) {
+            if (RECORD.format === "rgba32f" && !this.floatRenderTargetsSupported || RECORD.format === "rgba16f" && !this.halfFloatRenderTargetsSupported) {
               RECORD.available = false;
               continue;
             }
@@ -2458,7 +2460,7 @@ ${converted}`;
               this._renderTarget(RECORD);
               RECORD.available = true;
             } catch (error) {
-              if (RECORD.format !== "rgba32f") {
+              if (RECORD.format !== "rgba32f" && RECORD.format !== "rgba16f") {
                 throw error;
               }
               RECORD.available = false;
@@ -2882,7 +2884,7 @@ ${converted}`;
             this._uploadLayer(record, layer);
           }
         } else {
-          const PIXELS = record.source === null || record.source instanceof Uint8Array || record.source instanceof Float32Array, FORMAT = record.copyFormat === "rgb" ? GL.RGB : record.format === "rgba" || record.format === "rgba32f" ? GL.RGBA : GL.LUMINANCE, INTERNAL = record.copyFormat === "rgb" ? GL.RGB8 : record.format === "rgba32f" ? GL.RGBA32F : record.format === "rgba" ? GL.RGBA8 : GL.LUMINANCE, TYPE = record.format === "rgba32f" ? GL.FLOAT : GL.UNSIGNED_BYTE;
+          const PIXELS = record.source === null || record.source instanceof Uint8Array || record.source instanceof Float32Array, FORMAT = record.copyFormat === "rgb" ? GL.RGB : record.format === "luminance" ? GL.LUMINANCE : GL.RGBA, INTERNAL = record.copyFormat === "rgb" ? GL.RGB8 : record.format === "rgba32f" ? GL.RGBA32F : record.format === "rgba16f" ? GL.RGBA16F : record.format === "rgba" ? GL.RGBA8 : GL.LUMINANCE, TYPE = record.format === "rgba32f" ? GL.FLOAT : record.format === "rgba16f" ? GL.HALF_FLOAT : GL.UNSIGNED_BYTE;
           GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !PIXELS);
           if (PIXELS) {
             GL.texImage2D(
@@ -3002,7 +3004,7 @@ ${converted}`;
       this.stats.imageTexUploadBytes += region.width * region.height * 4;
     }
     _textureBytes(record) {
-      return record.width * record.height * (record.layers ?? 1) * (record.copyFormat === "rgb" ? 3 : record.format === "rgba32f" ? 16 : record.format === "rgba" ? 4 : 1);
+      return record.width * record.height * (record.layers ?? 1) * (record.copyFormat === "rgb" ? 3 : record.format === "rgba32f" ? 16 : record.format === "rgba16f" ? 8 : record.format === "rgba" ? 4 : 1);
     }
     _filter(filter, record) {
       if (filter !== "nearest" && filter !== "linear") {
@@ -3072,8 +3074,11 @@ ${converted}`;
       if (stencil && !this.stencilAvailable) {
         throw new Error("Context has no stencil buffer");
       }
-      if (format !== "rgba" && format !== "rgba32f") {
-        throw new TypeError("render target format must be rgba or rgba32f");
+      if (format !== "rgba" && format !== "rgba16f" && format !== "rgba32f") {
+        throw new TypeError("render target format must be rgba, rgba16f or rgba32f");
+      }
+      if (format === "rgba16f" && !this.halfFloatRenderTargetsSupported) {
+        throw new Error("RGBA16F render targets require a half-float color buffer extension");
       }
       if (format === "rgba32f" && !this.floatRenderTargetsSupported) {
         throw new Error("EXT_color_buffer_float required for RGBA32F render targets");
@@ -3110,7 +3115,7 @@ ${converted}`;
       this.stats.textureCount = this.textures.size;
       this.stats.renderTargetCount = this.renderTargets.size;
       this.stats.gpuTextureBytes += this._textureBytes(RECORD);
-      this.stats.gpuRenderTargetBytes += width * height * (format === "rgba32f" ? 16 : 4) + width * height * (stencil ? 1 : 0);
+      this.stats.gpuRenderTargetBytes += this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
       return HANDLE;
     }
     /**
@@ -3251,7 +3256,7 @@ ${converted}`;
       this.stats.textureCount = this.textures.size;
       this.stats.renderTargetCount = this.renderTargets.size;
       this.stats.gpuTextureBytes -= this._textureBytes(RECORD);
-      this.stats.gpuRenderTargetBytes -= RECORD.width * RECORD.height * (RECORD.format === "rgba32f" ? 16 : 4) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
+      this.stats.gpuRenderTargetBytes -= this._textureBytes(RECORD) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
       return true;
     }
     createTexture(source, { format = "rgba", premultiplied = false, filter = "linear" } = {}) {
@@ -9184,7 +9189,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         const INDICES = VARIANT ? VARIANT.indices : mesh.indices, COUNT = VARIANT ? VARIANT.count : mesh.count;
         runs = [];
         for (let at = 0; at < COUNT; at += 3) {
-          const VERTEX4 = INDICES ? INDICES[at] : at, KIND = mesh.materials.vertices[VERTEX4 * MATERIAL_VERTEX_FLOATS], EDGE = KIND === MATERIAL_KIND.yarnEdge || KIND === MATERIAL_KIND.sketchEdge, LAST = runs.at(-1);
+          const VERTEX5 = INDICES ? INDICES[at] : at, KIND = mesh.materials.vertices[VERTEX5 * MATERIAL_VERTEX_FLOATS], EDGE = KIND === MATERIAL_KIND.yarnEdge || KIND === MATERIAL_KIND.sketchEdge, LAST = runs.at(-1);
           if (LAST && LAST.edge === EDGE) {
             LAST.count += 3;
           } else {
@@ -12118,6 +12123,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var WHITE_RGB = Object.freeze([1, 1, 1]);
   var BLACK2 = Object.freeze([0, 0, 0]);
   var EMPTY_LIGHTS = Object.freeze([]);
+  var QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+  var TONES = Object.freeze({ none: 0, reinhard: 1, filmic: 2 });
 
   // modules/interpolation/examples/frame-demo.js
   var Shot = class extends RenderObject {

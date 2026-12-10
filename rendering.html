@@ -228,6 +228,7 @@
                 <div id="pbr-marker" aria-hidden="true"></div>
             </div>
             <p id="stats-pbr" aria-live="polite"></p>
+            <p id="pbr-hdr-support"></p>
             <div class="pbr-metrics">
                 <div>전체 draw<strong id="pbr-total-draws">—</strong></div>
                 <div>버퍼 업로드/frame<strong id="pbr-upload">—</strong></div>
@@ -282,6 +283,29 @@
                 <label><input id="pbr-normal" type="checkbox" checked /> Normal</label>
                 <label><input id="pbr-ormh" type="checkbox" checked /> ORMH</label>
                 <label><input id="pbr-emissive" type="checkbox" checked /> Emissive</label>
+                <label>
+                    출력 타깃
+                    <select id="pbr-output">
+                        <option value="ldr">LDR · RGBA8</option>
+                        <option value="hdr">HDR · RGBA16F</option>
+                    </select>
+                </label>
+                <label>
+                    Tone Mapping
+                    <select id="pbr-tone">
+                        <option value="none">Clamp / sRGB</option>
+                        <option value="reinhard">Reinhard</option>
+                        <option value="filmic" selected>Filmic</option>
+                    </select>
+                </label>
+                <label
+                    >Exposure <output id="pbr-exposure-value">1.00</output
+                    ><input id="pbr-exposure" type="range" min="0.1" max="3" step="0.05" value="1"
+                /></label>
+                <label
+                    >Bloom <output id="pbr-bloom-value">0.65</output
+                    ><input id="pbr-bloom" type="range" min="0" max="2" step="0.05" value="0.65"
+                /></label>
             </div>
             <p>발광 회로의 재질 맵</p>
             <div class="pbr-map-grid">
@@ -292,11 +316,11 @@
                 <div><canvas id="pbr-map-emissive" width="96" height="96"></canvas>Emissive</div>
             </div>
             <ul>
-                <li>실제 Pbr2DRenderer 사용. 장면 draw는 ceil(인스턴스 / 2,048), 화면 sRGB 출력은 1회 추가됩니다.</li>
+                <li>장면 draw는 ceil(인스턴스 / 2,048), sRGB 출력은 1회, Bloom은 저해상도 3회 추가됩니다.</li>
                 <li>맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼 합계입니다.</li>
                 <li>
-                    RGBA8 선형 타깃을 사용하므로 1을 초과한 광량은 잘립니다. Height는 데이터 표시만 하며 그림자 및
-                    Bloom은 없습니다.
+                    LDR은 1을 초과한 광량이 잘리고 HDR은 보존합니다. 비교용 두 출력 경로를 미리 준비하므로 예약량은 두
+                    경로의 합계입니다. Height는 데이터 표시만 하며 그림자는 없습니다.
                 </li>
                 <li>
                     Albedo 비교도 동일한 PBR 제출 경로입니다. CPU 제출 시간과 지원 기기의 비동기 GPU timer는 별도로
@@ -702,6 +726,7 @@ ${converted}`;
       }
       this.instancingSupported = true;
       this.floatRenderTargetsSupported = !!this.gl.getExtension("EXT_color_buffer_float");
+      this.halfFloatRenderTargetsSupported = this.floatRenderTargetsSupported || !!this.gl.getExtension("EXT_color_buffer_half_float");
       this.vertexArray = this.gl.createVertexArray();
       if (!this.vertexArray) {
         throw new Error("Vertex array allocation failed");
@@ -770,6 +795,7 @@ ${converted}`;
           this.boundTextureCount = 0;
           this.arrayTextureUnits.clear();
           this.floatRenderTargetsSupported = !!this.gl.getExtension("EXT_color_buffer_float");
+          this.halfFloatRenderTargetsSupported = this.floatRenderTargetsSupported || !!this.gl.getExtension("EXT_color_buffer_half_float");
           this.maxTextures = Math.min(
             this.requestedMaxTextures,
             this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS)
@@ -803,7 +829,7 @@ ${converted}`;
           for (const RECORD of this.renderTargets.values()) {
             RECORD.framebuffer = null;
             RECORD.stencilBuffer = null;
-            if (RECORD.format === "rgba32f" && !this.floatRenderTargetsSupported) {
+            if (RECORD.format === "rgba32f" && !this.floatRenderTargetsSupported || RECORD.format === "rgba16f" && !this.halfFloatRenderTargetsSupported) {
               RECORD.available = false;
               continue;
             }
@@ -811,7 +837,7 @@ ${converted}`;
               this._renderTarget(RECORD);
               RECORD.available = true;
             } catch (error) {
-              if (RECORD.format !== "rgba32f") {
+              if (RECORD.format !== "rgba32f" && RECORD.format !== "rgba16f") {
                 throw error;
               }
               RECORD.available = false;
@@ -1235,7 +1261,7 @@ ${converted}`;
             this._uploadLayer(record, layer);
           }
         } else {
-          const PIXELS = record.source === null || record.source instanceof Uint8Array || record.source instanceof Float32Array, FORMAT = record.copyFormat === "rgb" ? GL.RGB : record.format === "rgba" || record.format === "rgba32f" ? GL.RGBA : GL.LUMINANCE, INTERNAL = record.copyFormat === "rgb" ? GL.RGB8 : record.format === "rgba32f" ? GL.RGBA32F : record.format === "rgba" ? GL.RGBA8 : GL.LUMINANCE, TYPE = record.format === "rgba32f" ? GL.FLOAT : GL.UNSIGNED_BYTE;
+          const PIXELS = record.source === null || record.source instanceof Uint8Array || record.source instanceof Float32Array, FORMAT = record.copyFormat === "rgb" ? GL.RGB : record.format === "luminance" ? GL.LUMINANCE : GL.RGBA, INTERNAL = record.copyFormat === "rgb" ? GL.RGB8 : record.format === "rgba32f" ? GL.RGBA32F : record.format === "rgba16f" ? GL.RGBA16F : record.format === "rgba" ? GL.RGBA8 : GL.LUMINANCE, TYPE = record.format === "rgba32f" ? GL.FLOAT : record.format === "rgba16f" ? GL.HALF_FLOAT : GL.UNSIGNED_BYTE;
           GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !PIXELS);
           if (PIXELS) {
             GL.texImage2D(
@@ -1355,7 +1381,7 @@ ${converted}`;
       this.stats.imageTexUploadBytes += region.width * region.height * 4;
     }
     _textureBytes(record) {
-      return record.width * record.height * (record.layers ?? 1) * (record.copyFormat === "rgb" ? 3 : record.format === "rgba32f" ? 16 : record.format === "rgba" ? 4 : 1);
+      return record.width * record.height * (record.layers ?? 1) * (record.copyFormat === "rgb" ? 3 : record.format === "rgba32f" ? 16 : record.format === "rgba16f" ? 8 : record.format === "rgba" ? 4 : 1);
     }
     _filter(filter, record) {
       if (filter !== "nearest" && filter !== "linear") {
@@ -1425,8 +1451,11 @@ ${converted}`;
       if (stencil && !this.stencilAvailable) {
         throw new Error("Context has no stencil buffer");
       }
-      if (format !== "rgba" && format !== "rgba32f") {
-        throw new TypeError("render target format must be rgba or rgba32f");
+      if (format !== "rgba" && format !== "rgba16f" && format !== "rgba32f") {
+        throw new TypeError("render target format must be rgba, rgba16f or rgba32f");
+      }
+      if (format === "rgba16f" && !this.halfFloatRenderTargetsSupported) {
+        throw new Error("RGBA16F render targets require a half-float color buffer extension");
       }
       if (format === "rgba32f" && !this.floatRenderTargetsSupported) {
         throw new Error("EXT_color_buffer_float required for RGBA32F render targets");
@@ -1463,7 +1492,7 @@ ${converted}`;
       this.stats.textureCount = this.textures.size;
       this.stats.renderTargetCount = this.renderTargets.size;
       this.stats.gpuTextureBytes += this._textureBytes(RECORD);
-      this.stats.gpuRenderTargetBytes += width * height * (format === "rgba32f" ? 16 : 4) + width * height * (stencil ? 1 : 0);
+      this.stats.gpuRenderTargetBytes += this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
       return HANDLE;
     }
     /**
@@ -1604,7 +1633,7 @@ ${converted}`;
       this.stats.textureCount = this.textures.size;
       this.stats.renderTargetCount = this.renderTargets.size;
       this.stats.gpuTextureBytes -= this._textureBytes(RECORD);
-      this.stats.gpuRenderTargetBytes -= RECORD.width * RECORD.height * (RECORD.format === "rgba32f" ? 16 : 4) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
+      this.stats.gpuRenderTargetBytes -= this._textureBytes(RECORD) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
       return true;
     }
     createTexture(source, { format = "rgba", premultiplied = false, filter = "linear" } = {}) {
@@ -7551,7 +7580,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         const INDICES = VARIANT ? VARIANT.indices : mesh.indices, COUNT = VARIANT ? VARIANT.count : mesh.count;
         runs = [];
         for (let at = 0; at < COUNT; at += 3) {
-          const VERTEX4 = INDICES ? INDICES[at] : at, KIND = mesh.materials.vertices[VERTEX4 * MATERIAL_VERTEX_FLOATS], EDGE = KIND === MATERIAL_KIND.yarnEdge || KIND === MATERIAL_KIND.sketchEdge, LAST = runs.at(-1);
+          const VERTEX5 = INDICES ? INDICES[at] : at, KIND = mesh.materials.vertices[VERTEX5 * MATERIAL_VERTEX_FLOATS], EDGE = KIND === MATERIAL_KIND.yarnEdge || KIND === MATERIAL_KIND.sketchEdge, LAST = runs.at(-1);
           if (LAST && LAST.edge === EDGE) {
             LAST.count += 3;
           } else {
@@ -11574,7 +11603,8 @@ void main() {
     if (v_layers.w >= 0.0) {
         emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w, u_colorTexel)).rgb;
     }
-    fragColor = vec4((radiance + emission * v_emission.a) * opacity, opacity);
+    // Keep HDR radiance representable in a half-float target before premultiplying.
+    fragColor = vec4(min(radiance + emission * v_emission.a, vec3(65504.0)) * opacity, opacity);
 }
 `;
   }
@@ -12079,6 +12109,248 @@ void main() {
       this.device.deleteVertexBuffer(this.cornerBuffer);
       this.device.deleteVertexBuffer(this.instanceBuffer);
       this.staging = null;
+    }
+  };
+  var QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+  var VERTEX4 = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+out vec2 v_uv;
+void main() {
+    v_uv = a_corner;
+    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+  var PREFILTER = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform vec2 u_footprint;
+uniform float u_threshold;
+uniform float u_knee;
+in vec2 v_uv;
+out vec4 fragColor;
+vec3 bright(vec2 uv) {
+    vec3 c = clamp(texture(u_scene, uv).rgb, 0.0, 65504.0);
+    float b = max(max(c.r, c.g), c.b);
+    float soft = clamp(b - u_threshold + u_knee, 0.0, 2.0 * u_knee);
+    soft = soft * soft / max(4.0 * u_knee, 0.00001);
+    return c * clamp(max(b - u_threshold, soft) / max(b, 0.00001), 0.0, 1.0);
+}
+void main() {
+    vec2 d = u_footprint * 0.25;
+    vec3 c = bright(v_uv - d) + bright(v_uv + d);
+    c += bright(v_uv + vec2(d.x, -d.y)) + bright(v_uv + vec2(-d.x, d.y));
+    fragColor = vec4(c * 0.25, 1.0);
+}
+`;
+  var BLUR = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform vec2 u_step;
+in vec2 v_uv;
+out vec4 fragColor;
+// Nine-tap separable Gaussian approximated with five bilinear samples per pass.
+void main() {
+    vec3 c = texture(u_scene, v_uv).rgb * 0.227027027;
+    c += (texture(u_scene, v_uv + u_step * 1.384615385).rgb
+        + texture(u_scene, v_uv - u_step * 1.384615385).rgb) * 0.316216216;
+    c += (texture(u_scene, v_uv + u_step * 3.230769231).rgb
+        + texture(u_scene, v_uv - u_step * 3.230769231).rgb) * 0.070270270;
+    fragColor = vec4(c, 1.0);
+}
+`;
+  function resolveFragment(bloom) {
+    return `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform float u_exposure;
+uniform int u_tone;
+${bloom ? "uniform highp sampler2D u_bloom; uniform float u_bloomIntensity;" : ""}
+in vec2 v_uv;
+out vec4 fragColor;
+void main() {
+    vec3 c = clamp(texture(u_scene, v_uv).rgb, 0.0, 65504.0);
+    ${bloom ? "c += clamp(texture(u_bloom, v_uv).rgb, 0.0, 65504.0) * u_bloomIntensity;" : ""}
+    c *= u_exposure;
+    if (u_tone == 1) {
+        c = c / (1.0 + c);
+    } else if (u_tone == 2) {
+        // ACES-style filmic fit (not the complete ACES color transform).
+        c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+    }
+    c = clamp(c, 0.0, 1.0);
+    vec3 encoded = mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+    fragColor = vec4(encoded, 1.0);
+}
+`;
+  }
+  function range2(value, min, max, name) {
+    if (!Number.isFinite(value) || value < min || value > max) {
+      throw new RangeError(name + " is out of range");
+    }
+    return value;
+  }
+  var TONES = Object.freeze({ none: 0, reinhard: 1, filmic: 2 });
+  var PostProcess2D = class {
+    /**
+     * @param {object} device Caller-owned WebGLDevice.
+     * @param {object} options
+     * @param {number} options.width Scene target width in pixels.
+     * @param {number} options.height Scene target height in pixels.
+     * @param {boolean} [options.hdr=false] RGBA16F, 8B/pixel vs RGBA8 4B/pixel. 1080p: 15.82 vs 7.91MiB.
+     * @param {number} [options.bloomScale=0] 0, 0.25 or 0.5; HDR only. Allocates two scaled RGBA16F targets.
+     * PERF: at 1080p quarter resolution costs 1.98MiB, half resolution 7.91MiB (both targets together).
+     * All shaders, buffers and targets are created here, outside gameplay. Changing settings never recompiles.
+     */
+    constructor(device, { width, height, hdr = false, bloomScale = 0 } = {}) {
+      if (!device?.createRenderTarget || device.state !== "ready" || device.active) {
+        throw new TypeError("A ready WebGLDevice outside a frame is required");
+      }
+      if (typeof hdr !== "boolean" || ![0, 0.25, 0.5].includes(bloomScale) || bloomScale > 0 && !hdr) {
+        throw new RangeError("Bloom requires HDR and scale 0.25 or 0.5; use 0 to disable");
+      }
+      if (hdr && !device.halfFloatRenderTargetsSupported) {
+        throw new Error("HDR requires RGBA16F render target support");
+      }
+      if (bloomScale && device.maxTextures < 2) {
+        throw new Error("Bloom resolve requires two texture units");
+      }
+      this.device = device;
+      this.hdr = hdr;
+      this.bloomScale = bloomScale;
+      this.target = null;
+      this.bloomA = null;
+      this.bloomB = null;
+      this.buffer = null;
+      this.pipelines = [];
+      this.disposed = false;
+      try {
+        this.target = device.createRenderTarget(width, height, { format: hdr ? "rgba16f" : "rgba" });
+        this.buffer = device.createVertexBuffer({ capacityBytes: QUAD.byteLength });
+        device.uploadVertices(this.buffer, QUAD);
+        this.resolveCommand = this._command(
+          resolveFragment(false),
+          { u_scene: "1i", u_exposure: "1f", u_tone: "1i" },
+          [this.target],
+          { u_scene: 0, u_exposure: 1, u_tone: 0 }
+        );
+        if (bloomScale) {
+          const W2 = Math.max(1, Math.ceil(width * bloomScale)), H = Math.max(1, Math.ceil(height * bloomScale));
+          this.bloomA = device.createRenderTarget(W2, H, { format: "rgba16f" });
+          this.bloomB = device.createRenderTarget(W2, H, { format: "rgba16f" });
+          this.prefilter = this._command(
+            PREFILTER,
+            { u_scene: "1i", u_footprint: "2f", u_threshold: "1f", u_knee: "1f" },
+            [this.target],
+            { u_scene: 0, u_footprint: [1 / W2, 1 / H], u_threshold: 1, u_knee: 0.5 }
+          );
+          this.blur = this._command(BLUR, { u_scene: "1i", u_step: "2f" }, [this.bloomA], {
+            u_scene: 0,
+            u_step: [1 / W2, 0]
+          });
+          this.horizontal = [1 / W2, 0];
+          this.vertical = [0, 1 / H];
+          this.bloomCommand = this._command(
+            resolveFragment(true),
+            { u_scene: "1i", u_exposure: "1f", u_tone: "1i", u_bloom: "1i", u_bloomIntensity: "1f" },
+            [this.target, this.bloomA],
+            { u_scene: 0, u_exposure: 1, u_tone: 0, u_bloom: 1, u_bloomIntensity: 0 }
+          );
+        }
+      } catch (error) {
+        this.dispose();
+        throw error;
+      }
+      this.restoreCount = device.stats.restores;
+    }
+    _command(fragment2, uniforms, textures, values) {
+      const PIPELINE = this.device.createPipeline({
+        vertex: VERTEX4,
+        fragment: fragment2,
+        stride: 8,
+        attributes: [{ name: "a_corner", size: 2, offset: 0 }],
+        uniforms
+      });
+      this.pipelines.push(PIPELINE);
+      return { pipeline: PIPELINE, buffer: this.buffer, count: 6, uniforms: values, textures, blend: false };
+    }
+    _pass(target, command) {
+      this.device.bindRenderTarget(target);
+      try {
+        this.device.draw(command);
+      } finally {
+        this.device.unbindRenderTarget(target);
+      }
+    }
+    /**
+     * Resolve the already-rendered opaque scene to the default framebuffer, then draw unlit UI.
+     * Caller must unbind the scene and flush scene-specific work first. Exposure is a linear multiplier.
+     * Bloom threshold/knee apply before exposure. Intensity=0 skips all three bloom passes and its sample.
+     * PERF: always one full-resolution sRGB pass; optional bloom adds exactly 3 scaled draws
+     * (4 + 5 + 5 samples per scaled pixel), plus one bloom sample per output pixel.
+     * Cost is independent of sprite/light counts; actual GPU time depends on resolution/device.
+     */
+    resolve({ exposure = 1, toneMapping = "none", bloomIntensity = 0, bloomThreshold = 1, bloomKnee = 0.5 } = {}) {
+      const DEVICE = this.device;
+      if (this.disposed || DEVICE.state !== "ready" || !DEVICE.active || DEVICE.activeRenderTarget) {
+        throw new Error("Resolve requires a live active frame with the default framebuffer bound");
+      }
+      if (!DEVICE.isRenderTargetAvailable(this.target)) {
+        throw new Error("Scene target is unavailable");
+      }
+      if (!Object.hasOwn(TONES, toneMapping)) {
+        throw new TypeError("Unknown tone mapping mode");
+      }
+      range2(exposure, 0, 16, "exposure");
+      range2(bloomIntensity, 0, 16, "bloomIntensity");
+      range2(bloomThreshold, 0, 65504, "bloomThreshold");
+      range2(bloomKnee, 0, 65504, "bloomKnee");
+      if (bloomIntensity > 0 && (!this.bloomA || !this.bloomB || !DEVICE.isRenderTargetAvailable(this.bloomA) || !DEVICE.isRenderTargetAvailable(this.bloomB))) {
+        throw new Error("Bloom targets must be available and prepared before the frame");
+      }
+      DEVICE.flushBatchers("postProcessResolve");
+      if (this.restoreCount !== DEVICE.stats.restores) {
+        DEVICE.uploadVertices(this.buffer, QUAD);
+        this.restoreCount = DEVICE.stats.restores;
+      }
+      let command = this.resolveCommand;
+      if (bloomIntensity > 0) {
+        this.prefilter.uniforms.u_threshold = bloomThreshold;
+        this.prefilter.uniforms.u_knee = bloomKnee;
+        this._pass(this.bloomA, this.prefilter);
+        this.blur.textures[0] = this.bloomA;
+        this.blur.uniforms.u_step = this.horizontal;
+        this._pass(this.bloomB, this.blur);
+        this.blur.textures[0] = this.bloomB;
+        this.blur.uniforms.u_step = this.vertical;
+        this._pass(this.bloomA, this.blur);
+        command = this.bloomCommand;
+        command.uniforms.u_bloomIntensity = bloomIntensity;
+      }
+      command.uniforms.u_exposure = exposure;
+      command.uniforms.u_tone = TONES[toneMapping];
+      DEVICE.draw(command);
+      return bloomIntensity > 0 ? 4 : 1;
+    }
+    dispose() {
+      if (this.disposed) {
+        return;
+      }
+      if (this.device.active) {
+        throw new Error("Dispose post processing outside a frame");
+      }
+      this.disposed = true;
+      for (const TARGET of [this.target, this.bloomA, this.bloomB]) {
+        if (TARGET) {
+          this.device.deleteRenderTarget(TARGET);
+        }
+      }
+      for (const PIPELINE of this.pipelines) {
+        this.device.deletePipeline(PIPELINE);
+      }
+      if (this.buffer) {
+        this.device.deleteVertexBuffer(this.buffer);
+      }
     }
   };
 
@@ -13303,27 +13575,6 @@ void main() {
   var MAX_COUNT = 4097;
   var MAX_LIGHTS = 32;
   var KINDS = ["floor", "ceramic", "metal", "circuit"];
-  var QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
-  var RESOLVE_VERTEX = `#version 300 es
-precision highp float;
-in vec2 a_corner;
-out vec2 v_uv;
-void main() {
-    v_uv = a_corner;
-    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
-}
-`;
-  var RESOLVE_FRAGMENT = `#version 300 es
-precision highp float;
-uniform sampler2D u_scene;
-in vec2 v_uv;
-out vec4 fragColor;
-void main() {
-    vec3 c = clamp(texture(u_scene, v_uv).rgb, 0.0, 1.0);
-    vec3 encoded = mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
-    fragColor = vec4(encoded, 1.0);
-}
-`;
   function field(id) {
     return document.querySelector("#pbr-" + id);
   }
@@ -13377,29 +13628,31 @@ void main() {
       maxLights: MAX_LIGHTS,
       atlas: { width: 512, height: 512, layers: 1 }
     });
-    const TARGET = DEVICE.createRenderTarget(WIDTH, HEIGHT), RESOLVE = DEVICE.createPipeline({
-      vertex: RESOLVE_VERTEX,
-      fragment: RESOLVE_FRAGMENT,
-      stride: 8,
-      attributes: [{ name: "a_corner", size: 2, offset: 0 }],
-      uniforms: { u_scene: "1i" }
-    }), BUFFER = DEVICE.createVertexBuffer({ capacityBytes: QUAD.byteLength });
-    DEVICE.uploadVertices(BUFFER, QUAD);
-    const RESOLVE_DRAW = {
-      pipeline: RESOLVE,
-      buffer: BUFFER,
-      count: 6,
-      uniforms: { u_scene: 0 },
-      textures: [TARGET],
-      blend: false
-    };
+    const LDR = new PostProcess2D(DEVICE, { width: WIDTH, height: HEIGHT }), HDR = DEVICE.halfFloatRenderTargetsSupported ? new PostProcess2D(DEVICE, { width: WIDTH, height: HEIGHT, hdr: true, bloomScale: 0.25 }) : null;
+    field("output").value = HDR ? "hdr" : "ldr";
+    field("output").querySelector('[value="hdr"]').disabled = !HDR;
+    field("hdr-support").textContent = HDR ? "RGBA16F 지원" : "RGBA16F 미지원 · LDR 비교만 가능";
     const MAPS = KINDS.map(makePbrMaps), MATERIALS = [], INSTANCES = [], POOL = Array.from({ length: MAX_COUNT }, () => ({ material: null, matrix: [1, 0, 0, 1, 0, 0], z: 0 })), AMBIENT = [0.24, 0.24, 0.24], WHITE6 = [1, 1, 1], NO_LIGHTS = [], LIGHTS = [], LIGHT_POOL = Array.from({ length: MAX_LIGHTS }, (_, i) => ({
       type: "point",
       position: [WIDTH * (i * 17 % 31 / 30), HEIGHT * (i * 11 % 29 / 28), 115],
       color: i % 2 ? [0.5, 0.76, 1] : [1, 0.76, 0.48],
       intensity: 1,
       radius: 460
-    })), PRIMARY = LIGHT_POOL[0], MAIN_POS = [WIDTH * 0.5, HEIGHT * 0.25, 115], CONTROLS = ["count", "lights", "height", "intensity", "ambient", "normal", "ormh", "emissive", "mode"], MARKER = field("marker"), MOVE = field("move");
+    })), PRIMARY = LIGHT_POOL[0], MAIN_POS = [WIDTH * 0.5, HEIGHT * 0.25, 115], CONTROLS = [
+      "count",
+      "lights",
+      "height",
+      "intensity",
+      "ambient",
+      "normal",
+      "ormh",
+      "emissive",
+      "mode",
+      "output",
+      "tone",
+      "exposure",
+      "bloom"
+    ], MARKER = field("marker"), MOVE = field("move");
     let count = 4, lightCount = 1, auto = false, visible = false, disposed = false, frame = 0, lastFrame = 0, frameInterval = 0, lastReport = -Infinity, timer = makeGpuTimer(DEVICE.gl);
     function rebuildMaterials() {
       for (const MATERIAL of MATERIALS) {
@@ -13416,7 +13669,7 @@ void main() {
               ormh: LIT && field("ormh").checked ? MAP.ormh : void 0,
               emissive: LIT && field("emissive").checked ? MAP.emissive : void 0
             },
-            factors: { emissiveIntensity: 0.95 }
+            factors: { emissiveIntensity: 3.5 }
           })
         );
       }
@@ -13462,7 +13715,7 @@ void main() {
       }
       lastReport = now;
       const STATS = DEVICE.stats;
-      statsElement.textContent = count + "개 · 광원 " + EXAMPLE.activeLights + "개 · 장면 " + EXAMPLE.draws + " draw + 화면 출력 1 draw";
+      statsElement.textContent = `${count}개 · 광원 ${EXAMPLE.activeLights}개 · 장면 ${EXAMPLE.draws} draw + 후처리 ${EXAMPLE.postDraws} draw`;
       field("total-draws").textContent = String(STATS.drawCalls);
       field("upload").textContent = (STATS.bufferBytes / 1024).toFixed(1) + " KiB";
       field("memory").textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + " MiB";
@@ -13480,21 +13733,28 @@ void main() {
       }
       PRIMARY.position[0] = MAIN_POS[0];
       PRIMARY.position[1] = MAIN_POS[1];
-      const LIT = field("mode").value === "lit", START = performance.now();
+      const LIT = field("mode").value === "lit", POST = field("output").value === "hdr" && HDR ? HDR : LDR, START = performance.now();
+      field("bloom").disabled = !POST.hdr || !LIT;
+      field("exposure-value").textContent = Number(field("exposure").value).toFixed(2);
+      field("bloom-value").textContent = Number(field("bloom").value).toFixed(2);
       if (!DEVICE.beginFrame({ clearColor: [0, 0, 0, 1] })) {
         return 0;
       }
       timer.begin(now);
-      DEVICE.bindRenderTarget(TARGET);
+      DEVICE.bindRenderTarget(POST.target);
       DEVICE.clear({ color: [0.012, 0.02, 0.03, 1] });
       EXAMPLE.draws = PBR.draw(INSTANCES, {
-        target: TARGET,
+        target: POST.target,
         projection: PROJECTION,
         ambient: LIT ? AMBIENT : WHITE6,
         lights: LIT ? LIGHTS : NO_LIGHTS
       });
-      DEVICE.unbindRenderTarget(TARGET);
-      DEVICE.draw(RESOLVE_DRAW);
+      DEVICE.unbindRenderTarget(POST.target);
+      EXAMPLE.postDraws = POST.resolve({
+        exposure: LIT ? Number(field("exposure").value) : 1,
+        toneMapping: LIT ? field("tone").value : "none",
+        bloomIntensity: LIT && POST.hdr ? Number(field("bloom").value) : 0
+      });
       timer.end();
       DEVICE.endFrame();
       EXAMPLE.cpuSubmitMs = performance.now() - START;
@@ -13541,6 +13801,7 @@ void main() {
       device: DEVICE,
       renderer: PBR,
       draws: 0,
+      postDraws: 0,
       activeLights: 0,
       cpuSubmitMs: 0,
       get count() {
@@ -13566,9 +13827,8 @@ void main() {
         this.pause();
         timer.dispose();
         PBR.dispose();
-        DEVICE.deleteRenderTarget(TARGET);
-        DEVICE.deletePipeline(RESOLVE);
-        DEVICE.deleteVertexBuffer(BUFFER);
+        HDR?.dispose();
+        LDR.dispose();
         DEVICE.dispose();
       }
     };
@@ -13583,7 +13843,7 @@ void main() {
         } else if (NAME === "normal" || NAME === "ormh" || NAME === "emissive" || NAME === "mode") {
           rebuildMaterials();
           layout();
-        } else {
+        } else if (NAME === "lights" || NAME === "height" || NAME === "intensity" || NAME === "ambient") {
           setLights();
         }
         drawFrame();
@@ -13615,7 +13875,6 @@ void main() {
         return;
       }
       timer = makeGpuTimer(DEVICE.gl);
-      DEVICE.uploadVertices(BUFFER, QUAD);
       if (visible) {
         EXAMPLE.resume();
       }
