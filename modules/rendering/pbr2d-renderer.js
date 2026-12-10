@@ -81,8 +81,12 @@ function reliefAttributes(attributes, offset, enabled) {
     return enabled ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }] : attributes;
 }
 
-function tiledUniforms(uniforms, enabled) {
-    return enabled ? { ...uniforms, u_tileMasks: '1i', u_tileSize: '1f', u_useTiles: '1i' } : uniforms;
+function lightUniforms(uniforms, tiled, spots) {
+    return {
+        ...uniforms,
+        ...(tiled ? { u_tileMasks: '1i', u_tileSize: '1f', u_useTiles: '1i' } : {}),
+        ...(spots ? { u_spotAxisOuter: '4fv', u_spotInner: '1fv' } : {}),
+    };
 }
 
 function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
@@ -236,6 +240,7 @@ export class Pbr2DRenderer {
             maxShadowSteps = 0,
             worldShadows = null,
             tiledLights = null,
+            spotLights = false,
         } = {},
     ) {
         if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
@@ -274,6 +279,9 @@ export class Pbr2DRenderer {
             throw new TypeError('lightingModels must be a nonempty unique list of pbr, lit or unlit');
         }
         const HAS_LIGHTING = lightingModels.some((model) => model !== 'unlit');
+        if (typeof spotLights !== 'boolean' || (spotLights && !HAS_LIGHTING)) {
+            throw new TypeError('Spot lights require a lit or pbr model');
+        }
         if (!HAS_LIGHTING && (heightLighting || tiledLights !== null)) {
             throw new TypeError('Height/tiled lighting requires a lit or pbr model');
         }
@@ -343,6 +351,8 @@ export class Pbr2DRenderer {
         this.staging = new Float32Array(maxInstances * this.instanceFloats);
         this.lightPositions = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
         this.lightColors = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
+        this.spotAxes = spotLights ? new Float32Array(maxLights * 4) : null;
+        this.spotInner = spotLights ? new Float32Array(maxLights) : null;
         this.lightClip = HAS_LIGHTING ? new Float64Array(8) : null;
         this.lightBounds = HAS_LIGHTING ? new Float64Array(4) : null;
         this.lightGrid = null;
@@ -380,6 +390,7 @@ export class Pbr2DRenderer {
                     MAX_WORLD_STEPS,
                     MODEL,
                     TILED,
+                    spotLights,
                 );
                 const PIPELINES = { static: null, posed: null };
                 this.scenePipelines.set(MODEL, PIPELINES);
@@ -389,7 +400,7 @@ export class Pbr2DRenderer {
                     stride: 8,
                     instanceStride: STRIDE,
                     attributes: STATIC_ATTRIBUTES,
-                    uniforms: tiledUniforms(
+                    uniforms: lightUniforms(
                         materialUniforms(
                             UNLIT
                                 ? UNLIT_UNIFORMS
@@ -397,6 +408,7 @@ export class Pbr2DRenderer {
                             TABLE,
                         ),
                         TILED && !UNLIT,
+                        spotLights && !UNLIT,
                     ),
                 });
                 if (gpuPoses) {
@@ -406,7 +418,7 @@ export class Pbr2DRenderer {
                         stride: 8,
                         instanceStride: STRIDE,
                         attributes: ANIMATED_ATTRIBUTES,
-                        uniforms: tiledUniforms(
+                        uniforms: lightUniforms(
                             materialUniforms(
                                 UNLIT
                                     ? UNLIT_POSED_UNIFORMS
@@ -414,6 +426,7 @@ export class Pbr2DRenderer {
                                 TABLE,
                             ),
                             TILED && !UNLIT,
+                            spotLights && !UNLIT,
                         ),
                     });
                 }
@@ -475,6 +488,10 @@ export class Pbr2DRenderer {
             u_lightPositionRadius: this.lightPositions,
             u_lightColorType: this.lightColors,
         };
+        if (spotLights) {
+            this.uniforms.u_spotAxisOuter = this.spotAxes;
+            this.uniforms.u_spotInner = this.spotInner;
+        }
         if (heightLighting) {
             this.uniforms.u_heightStrength = 1;
             if (maxShadowSteps) {
@@ -767,9 +784,13 @@ export class Pbr2DRenderer {
         let count = 0;
         for (let i = 0; i < lights.length; i++) {
             const LIGHT = lights[i],
-                DIRECTIONAL = LIGHT.type === 'directional';
-            if (!DIRECTIONAL && LIGHT.type !== 'point') {
-                throw new TypeError('PBR light type must be point or directional');
+                DIRECTIONAL = LIGHT.type === 'directional',
+                SPOT = LIGHT.type === 'spot';
+            if (!DIRECTIONAL && !SPOT && LIGHT.type !== 'point') {
+                throw new TypeError('PBR light type must be point, directional or spot');
+            }
+            if (SPOT && !this.spotAxes) {
+                throw new TypeError('Spot light requires spotLights: true');
             }
             const POSITION = vector(
                 DIRECTIONAL ? LIGHT.direction : LIGHT.position,
@@ -784,6 +805,23 @@ export class Pbr2DRenderer {
             const COLOR = vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, 'light color');
             const INTENSITY = range(LIGHT.intensity ?? 1, 0, 65504, 'light intensity');
             const RADIUS = DIRECTIONAL ? 0 : range(LIGHT.radius, 0.0001, 1e12, 'light radius');
+            let axis, norm, inner, outer;
+            if (SPOT) {
+                axis = vector(LIGHT.direction, 3, -1e12, 1e12, 'spot direction');
+                norm = Math.hypot(axis[0], axis[1], axis[2]);
+                if (norm < 0.0001) {
+                    throw new RangeError('Spot direction must be nonzero');
+                }
+                inner = Math.fround(
+                    Math.cos(range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, 'spot inner angle')),
+                );
+                outer = Math.fround(
+                    Math.cos(range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, 'spot outer angle')),
+                );
+                if (inner <= outer) {
+                    throw new RangeError('Spot inner angle must be smaller than outer angle at float precision');
+                }
+            }
             if (clip && !DIRECTIONAL) {
                 projectedPointBounds(clip, POSITION, RADIUS, this.lightBounds);
                 if (offscreenLight(this.lightBounds)) {
@@ -799,11 +837,19 @@ export class Pbr2DRenderer {
             this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
             this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
             this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
-            // Keep the light record width: bits 0=directional, 1=local shadow, 2=world shadow.
+            // Bits 0=directional, 1=local shadow, 2=world shadow, 3=spot.
             this.lightColors[OFFSET + 3] =
                 (DIRECTIONAL ? 1 : 0) +
                 (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0) +
-                (this.maxWorldSteps && LIGHT.castShadow === true ? 4 : 0);
+                (this.maxWorldSteps && LIGHT.castShadow === true ? 4 : 0) +
+                (SPOT ? 8 : 0);
+            if (SPOT) {
+                this.spotAxes[OFFSET] = axis[0] / norm;
+                this.spotAxes[OFFSET + 1] = axis[1] / norm;
+                this.spotAxes[OFFSET + 2] = axis[2] / norm;
+                this.spotAxes[OFFSET + 3] = outer;
+                this.spotInner[count] = inner;
+            }
             count++;
         }
         this.uniforms.u_lightCount = count;

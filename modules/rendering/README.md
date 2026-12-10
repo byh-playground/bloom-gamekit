@@ -56,6 +56,12 @@ Unlit은 ambient/lights를 무시하며 그림자 수광은 허용하지 않습�
 
 PERF: 선택된 모델마다 프로그램 1개(포즈 지원 시 1개 추가)를 로딩 단계에서 컴파일하고 atlas/버퍼는 공유합니다. 모델마다 draw를 분리하는 명시적인 연속 painter-order 구간은 `ceil(N / maxInstances)`입니다. 섞인 모델을 자동 정렬하거나 재질별로 draw를 만들지 않습니다. 여러 모델을 준비해도 한 구간은 한 모델만 실행합니다. 인스턴스 제출 형식은 아래 재질 테이블 옵션에 따라 선택합니다. 실제 GPU ms는 기기 측정이 필요합니다.
 
+### Spot Light (선택)
+
+`spotLights: true`를 로딩 단계에서 선택하고 `{ type: 'spot', position: [x,y,z], radius, direction: [dx,dy,dz], innerAngle, outerAngle, color, intensity }`를 전달합니다. 방향은 광원에서 장면을 향하는 벡터이고 반각은 라디안입니다(기본 내부 20°, 외부 30°, 0 ≤ inner < outer ≤ π/2). 내부 원뿔에서 점광원과 동일한 광량을 유지하고 외부 경계까지 smoothstep으로 감소합니다. selfShadow/castShadow는 기존 점광원과 같은 광선 및 독립적인 플래그를 사용합니다. culling/tile은 기존 반경 구체를 보수적으로 사용하며 좁은 원뿔을 이유로 광원을 누락하지 않습니다.
+
+PERF: 선택 시 광원당 20B CPU uniform 배열(32광원 640B; scalar array의 GPU 저장 정렬은 구현 의존), spot 광원마다 dot/smoothstep 하나 및 플래그 검사. 샘플러·정점 데이터·draw를 추가하지 않으며 원뿔 밖에서는 BRDF와 그림자 검사 전에 종료합니다. 기본 비활성 옵션에서는 관련 uniform 및 GLSL을 만들지 않습니다.
+
 ### Light Culling / Tiled Forward (선택)
 
 `draw(..., { cullLights: true })`는 직교/affine projection의 화면 밖에 완전히 놓인 점광원 구체를 CPU에서 제외합니다. XY에서 구체가 화면에 닿을 가능성이 있으면 남기며 Z/광량으로 잘라내지 않습니다. 방향광은 항상 남습니다. 후보 목록은 maxLights보다 길어도 되지만 제외 후에도 상한을 넘으면 기존처럼 오류입니다. projective projection에서는 안전하게 전체 후보를 사용합니다. 기본 forward/cull 미사용 경로는 기존과 같습니다.

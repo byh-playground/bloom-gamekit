@@ -182,6 +182,7 @@ export function pbr2dFragment(
     maxWorldSteps = 0,
     model = 'pbr',
     tiled = false,
+    spotLights = false,
 ) {
     if (model === 'unlit') {
         return UNLIT_FRAGMENT;
@@ -191,6 +192,7 @@ precision highp float;
 precision highp sampler2DArray;
 ${model === 'lit' ? '#define SIMPLE_LIT 1' : ''}
 ${tiled ? '#define TILED_LIGHTS 1\nprecision highp int;' : ''}
+${spotLights ? '#define SPOT_LIGHTS 1' : ''}
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
@@ -204,6 +206,10 @@ uniform vec3 u_ambient;
 uniform int u_lightCount;
 uniform vec4 u_lightPositionRadius[MAX_LIGHTS];
 uniform vec4 u_lightColorType[MAX_LIGHTS];
+#ifdef SPOT_LIGHTS
+uniform vec4 u_spotAxisOuter[MAX_LIGHTS];
+uniform float u_spotInner[MAX_LIGHTS];
+#endif
 #ifdef TILED_LIGHTS
 uniform highp sampler2D u_tileMasks;
 uniform float u_tileSize;
@@ -393,6 +399,8 @@ void main() {
         float attenuation = 1.0;
         #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
         float lightTravel = 1e12;
+        #endif
+        #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0 || defined(SPOT_LIGHTS)
         if (mod(ct.w, 2.0) < 0.5) {
         #else
         if (ct.w < 0.5) {
@@ -408,10 +416,18 @@ void main() {
         float len2 = dot(direction, direction);
         if (len2 < 0.0000001) continue;
         vec3 l = direction * inversesqrt(len2);
+        #ifdef SPOT_LIGHTS
+        // PERF: cone test before BRDF/shadow; no additional samples or passes.
+        if (ct.w >= 8.0) {
+            vec4 cone = u_spotAxisOuter[i];
+            attenuation *= smoothstep(cone.w, u_spotInner[i], dot(-l, cone.xyz));
+            if (attenuation <= 0.0) continue;
+        }
+        #endif
         float nl = max(dot(n, l), 0.0);
         if (nl <= 0.0) continue;
         #if MAX_WORLD_STEPS > 0
-        bool useWorld = u_worldSteps > 0 && ct.w >= 4.0;
+        bool useWorld = u_worldSteps > 0 && mod(floor(ct.w / 4.0), 2.0) > 0.5;
         if (useWorld) {
             attenuation *= worldVisibility(surfacePosition, l, lightTravel);
             if (attenuation <= 0.0) continue;
