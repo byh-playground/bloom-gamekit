@@ -12483,7 +12483,7 @@ void main() {
 }
 `;
 }
-function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr", tiled = false, spotLights = false) {
+function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr", tiled = false, spotLights = false, environment = false) {
   if (model === "unlit") {
     return UNLIT_FRAGMENT;
   }
@@ -12493,6 +12493,7 @@ precision highp sampler2DArray;
 ${model === "lit" ? "#define SIMPLE_LIT 1" : ""}
 ${tiled ? "#define TILED_LIGHTS 1\nprecision highp int;" : ""}
 ${spotLights ? "#define SPOT_LIGHTS 1" : ""}
+${environment ? "#define ENVIRONMENT_LIGHTING 1" : ""}
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
@@ -12503,6 +12504,12 @@ uniform sampler2DArray u_data;
 uniform vec2 u_colorTexel;
 uniform vec2 u_dataTexel;
 uniform vec3 u_ambient;
+#ifdef ENVIRONMENT_LIGHTING
+uniform vec4 u_envSharp;
+uniform vec4 u_envBlur;
+uniform vec3 u_envInfo; // intensity, sharp layer, blurred layer (-1 = diffuse fallback)
+uniform vec3 u_envDiffuse;
+#endif
 uniform int u_lightCount;
 uniform vec4 u_lightPositionRadius[MAX_LIGHTS];
 uniform vec4 u_lightColorType[MAX_LIGHTS];
@@ -12662,6 +12669,29 @@ void main() {
     vec3 f0 = mix(vec3(0.04), base, metal);
     vec3 radiance = u_ambient * base * ao * (1.0 - metal);
     const vec3 view = vec3(0.0, 0.0, 1.0);
+    #ifdef ENVIRONMENT_LIGHTING
+    // PERF: fixed-view approximate IBL, one or two atlas reads once per pixel, independent of light count.
+    if (u_envInfo.x > 0.0) {
+        vec3 reflectedEnv = reflect(-view, n);
+        float longitude = abs(reflectedEnv.x) + abs(reflectedEnv.z) > 0.00001
+            ? atan(reflectedEnv.x, reflectedEnv.z) / (2.0 * PI) + 0.5 : 0.5;
+        vec2 envUv = vec2(longitude, acos(clamp(-reflectedEnv.y, -1.0, 1.0)) / PI);
+        vec3 blurredEnv = u_envDiffuse;
+        if (u_envInfo.z >= 0.0) {
+            blurredEnv = texture(u_colors, atlasUVAt(u_envBlur, u_envInfo.z, u_colorTexel, envUv)).rgb;
+        }
+        vec3 envSpec = blurredEnv;
+        if (roughness < 1.0) {
+            vec3 sharpEnv = texture(u_colors, atlasUVAt(u_envSharp, u_envInfo.y, u_colorTexel, envUv)).rgb;
+            envSpec = mix(sharpEnv, blurredEnv, roughness * roughness);
+        }
+        float edge = 1.0 - max(dot(n, view), 0.0);
+        float edge2 = edge * edge;
+        vec3 fEnv = f0 + (max(vec3(1.0 - roughness), f0) - f0) * edge2 * edge2 * edge;
+        vec3 envDiffuse = u_envDiffuse * base * (1.0 - metal) * (1.0 - fEnv);
+        radiance += (envDiffuse + envSpec * fEnv) * (ao * u_envInfo.x);
+    }
+    #endif
     #ifdef SIMPLE_LIT
     // PERF: once per fragment, not per light. Fixed-view Phong approximation; no GGX/Smith/Fresnel.
     vec3 reflected = reflect(-view, n);
@@ -13035,11 +13065,12 @@ var UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 function reliefAttributes(attributes, offset, enabled) {
   return enabled ? [...attributes, { name: "i_relief", size: 2, offset, source: "instance" }] : attributes;
 }
-function lightUniforms(uniforms, tiled, spots) {
+function lightUniforms(uniforms, tiled, spots, environment) {
   return {
     ...uniforms,
     ...tiled ? { u_tileMasks: "1i", u_tileSize: "1f", u_useTiles: "1i" } : {},
-    ...spots ? { u_spotAxisOuter: "4fv", u_spotInner: "1fv" } : {}
+    ...spots ? { u_spotAxisOuter: "4fv", u_spotInner: "1fv" } : {},
+    ...environment ? { u_envSharp: "4f", u_envBlur: "4f", u_envInfo: "3f", u_envDiffuse: "3f" } : {}
   };
 }
 function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
@@ -13133,6 +13164,10 @@ var Pbr2DRenderer = class {
    * 1080p 32px tile=2,040개(32,640B/grid). 변경된 마스크만 grid 업로드, fragment당 1 read + 후보 순회.
    * 광원/타일 멤버십 CPU 비용과 shader mask 연산은 별도. 밀집/소수 광원에서는 일반 forward가 유리할 수 있다.
    * 미선택 시 관련 sampler/texture/shader는 없고, useTiles:false로 실행 중 비교 가능.
+   * @param {boolean} [options.spotLights=false] 원뿔 조명, 선택 시 20B/light CPU uniform 배열.
+   * @param {object|null} [options.environment=null] {reflection, blurred?, diffuse?} sRGB equirectangular byte planes.
+   * PERF: 기존 색상 atlas 안에 로딩 시 등록. 최대 2 texture samples/covered fragment, 광원 수와 무관.
+   * 추가 sampler/pass/instance bytes 없음. environmentIntensity:0은 샘플을 생략. 실제 GPU ms 별도 측정.
    * @param {object} [options.atlas] 색상/데이터 각각의 width × height × layers × 4B GPU 예약량.
    * 1024² × 1 layer 기준 배열당 4MiB, 모두 사용하면 8MiB. 미사용 데이터 배열은 생성하지 않는다.
    * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
@@ -13166,7 +13201,8 @@ var Pbr2DRenderer = class {
     maxShadowSteps = 0,
     worldShadows = null,
     tiledLights = null,
-    spotLights = false
+    spotLights = false,
+    environment = null
   } = {}) {
     if (!device?.createPipeline || !device.draw || device.state !== "ready" || device.active) {
       throw new TypeError("A ready WebGLDevice outside a frame is required");
@@ -13190,6 +13226,19 @@ var Pbr2DRenderer = class {
     }
     if (!HAS_LIGHTING && (heightLighting || tiledLights !== null)) {
       throw new TypeError("Height/tiled lighting requires a lit or pbr model");
+    }
+    const ENVIRONMENT = environment !== null;
+    if (ENVIRONMENT) {
+      if (!HAS_LIGHTING) {
+        throw new TypeError("Environment lighting requires a lit or pbr model");
+      }
+      const MAP = environment?.reflection;
+      plane(MAP, MAP?.width, MAP?.height);
+      if (environment.blurred != null) {
+        const BLUR2 = environment.blurred;
+        plane(BLUR2, BLUR2.width, BLUR2.height);
+      }
+      vector(environment.diffuse ?? BLACK2, 3, 0, 1, "environment diffuse");
     }
     const TILED = tiledLights !== null;
     if (TILED && (!tiledLights || typeof tiledLights !== "object")) {
@@ -13229,6 +13278,10 @@ var Pbr2DRenderer = class {
     this.materialRow = TABLE ? new Float32Array((TABLE_TEXELS + (heightLighting ? 1 : 0)) * 4) : null;
     this.freeMaterialRows = TABLE ? Array.from({ length: materialCapacity }, (_, i) => materialCapacity - 1 - i) : null;
     this.colorAtlas = null;
+    this.environmentInfo = null;
+    this.environmentSharp = null;
+    this.environmentBlur = null;
+    this.environmentDiffuse = null;
     this.dataAtlas = null;
     this.staging = new Float32Array(maxInstances * this.instanceFloats);
     this.lightPositions = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
@@ -13257,6 +13310,20 @@ var Pbr2DRenderer = class {
     this.indexBuffer = null;
     this.instanceBuffer = null;
     try {
+      if (ENVIRONMENT) {
+        const ATLAS = this._atlas("srgb"), MAP = environment.reflection, SHARP = ATLAS.allocate(MAP.width, MAP.height);
+        ATLAS.upload(SHARP, MAP, { extendEdges: true });
+        let blurred = null;
+        if (environment.blurred != null) {
+          const BLUR2 = environment.blurred;
+          blurred = ATLAS.allocate(BLUR2.width, BLUR2.height);
+          ATLAS.upload(blurred, BLUR2, { extendEdges: true });
+        }
+        this.environmentSharp = SHARP.uvRect;
+        this.environmentBlur = (blurred ?? SHARP).uvRect;
+        this.environmentInfo = Float32Array.of(1, SHARP.layer, blurred?.layer ?? -1);
+        this.environmentDiffuse = Float32Array.from(environment.diffuse ?? BLACK2);
+      }
       if (TABLE) {
         this.materialTable = device.createDataTexture(this.materialRow.length / 4, materialCapacity);
       }
@@ -13272,7 +13339,8 @@ var Pbr2DRenderer = class {
           MAX_WORLD_STEPS,
           MODEL,
           TILED,
-          spotLights
+          spotLights,
+          ENVIRONMENT
         );
         const PIPELINES = { static: null, posed: null };
         this.scenePipelines.set(MODEL, PIPELINES);
@@ -13288,7 +13356,8 @@ var Pbr2DRenderer = class {
               TABLE
             ),
             TILED && !UNLIT,
-            spotLights && !UNLIT
+            spotLights && !UNLIT,
+            ENVIRONMENT && !UNLIT
           )
         });
         if (gpuPoses) {
@@ -13304,7 +13373,8 @@ var Pbr2DRenderer = class {
                 TABLE
               ),
               TILED && !UNLIT,
-              spotLights && !UNLIT
+              spotLights && !UNLIT,
+              ENVIRONMENT && !UNLIT
             )
           });
         }
@@ -13366,6 +13436,12 @@ var Pbr2DRenderer = class {
       u_lightPositionRadius: this.lightPositions,
       u_lightColorType: this.lightColors
     };
+    if (ENVIRONMENT) {
+      this.uniforms.u_envSharp = this.environmentSharp;
+      this.uniforms.u_envBlur = this.environmentBlur;
+      this.uniforms.u_envInfo = this.environmentInfo;
+      this.uniforms.u_envDiffuse = this.environmentDiffuse;
+    }
     if (spotLights) {
       this.uniforms.u_spotAxisOuter = this.spotAxes;
       this.uniforms.u_spotInner = this.spotInner;
@@ -13823,6 +13899,7 @@ var Pbr2DRenderer = class {
     projection,
     lightingModel = this.lightingModels[0],
     ambient = BLACK2,
+    environmentIntensity = this.environmentInfo ? 1 : 0,
     lights = EMPTY_LIGHTS,
     cullLights = this.lightGrid !== null,
     useTiles = this.lightGrid !== null,
@@ -13868,6 +13945,12 @@ var Pbr2DRenderer = class {
     }
     this.uniforms.u_projection = PROJECTION;
     this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, "ambient");
+    range(environmentIntensity, 0, 65504, "environment intensity");
+    if (this.environmentInfo) {
+      this.environmentInfo[0] = environmentIntensity;
+    } else if (environmentIntensity !== 0) {
+      throw new TypeError("Environment lighting must be prepared at renderer construction");
+    }
     if (typeof cullLights !== "boolean" || typeof useTiles !== "boolean" || useTiles && !this.lightGrid) {
       throw new TypeError("Invalid light culling / tiled grid selection");
     }
