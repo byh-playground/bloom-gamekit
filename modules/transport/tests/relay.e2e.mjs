@@ -209,8 +209,7 @@ async function verifyImmediateInput() {
     const BRIDGE = createMultiplayerInputBridge({
         actions: ACTIONS,
         readHeld: () => Uint8Array.of(1, Number(ACTIONS.sample('move').held), analog),
-        encodeEdge: (event) =>
-            event.action === 'dash' && event.kind !== 'released' ? Uint8Array.of(2) : null,
+        encodeEdge: (event) => (event.action === 'dash' && event.kind !== 'released' ? Uint8Array.of(2) : null),
         submit: (payload) => PLAYER.client.submit(++sequence, payload),
         onRejected: (event) => REJECTED.push(event.kind),
     });
@@ -236,7 +235,14 @@ async function verifyImmediateInput() {
         await flush();
         for (const ENTRY of CLIENTS) {
             assert.equal(ENTRY.replica.advance(1), 1);
-            assert.deepEqual(ENTRY.applied, [[1, 0, 0], [1, 1, 0], [2], [2], [1, 1, 2], [1, 0, 0]]);
+            assert.deepEqual(ENTRY.applied, [
+                [1, 0, 0],
+                [1, 1, 0],
+                [2],
+                [2],
+                [1, 1, 2],
+                [1, 0, 0],
+            ]);
         }
         PLAYER.link.bSocket.bufferedAmount = 2 * 1024 * 1024;
         assert.equal(BRIDGE.command(Uint8Array.of(2)), false);
