@@ -5894,6 +5894,31 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
       this.state = "disposed";
     }
   };
+  var MESH_DETAIL = `
+uniform sampler2D u_detailTexture;
+uniform vec4 u_detailRect;
+uniform vec2 u_detailRepeat;
+uniform float u_detailRowStep;
+uniform vec3 u_detailSun;
+varying vec3 v_detail;
+vec4 shadeMeshDetail(vec4 color){
+    if(v_detail.z>.5 || color.a<.02) return color;
+    vec2 local=v_detail.xy/u_detailRepeat;
+    vec2 uv=u_detailRect.xy+fract(local)*u_detailRect.zw;
+    vec2 row=vec2(0.0,u_detailRowStep);
+    vec3 detail=texture2D(u_detailTexture,uv).rgb;
+    vec3 normal=normalize(texture2D(u_detailTexture,uv+row).rgb*2.0-1.0);
+    vec3 orm=texture2D(u_detailTexture,uv+row*2.0).rgb;
+    vec3 sun=normalize(u_detailSun);
+    float footprint=max(length(dFdx(local)),length(dFdy(local)));
+    float weight=1.0-smoothstep(.18,.8,footprint);
+    float relief=(dot(normal,sun)-sun.z)*.42;
+    vec3 halfVector=normalize(sun+vec3(0.0,0.0,1.0));
+    float sheen=pow(max(0.0,dot(normal,halfVector)),mix(36.0,8.0,orm.g))*(1.0-orm.g)*(.031+orm.b*.11);
+    vec3 result=clamp(color.rgb*(1.0+weight*((detail-.5)*.85+relief+(orm.r-.94)*.24))+
+        vec3(sheen*color.a*weight),0.0,color.a);
+    return vec4(result,color.a);
+}`;
   var MAX_PAINT_REGIONS = 8;
   function validatePaintRegionName(name) {
     if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(name)) {
@@ -6965,7 +6990,7 @@ void main() {
     }
     return true;
   }
-  function shader(instanced, partCount, morphCount, clipped, nonScalingStroke, worldMode = false, poseTexture = false, paintRegionCount = 0, materials = false) {
+  function shader(instanced, partCount, morphCount, clipped, nonScalingStroke, worldMode = false, poseTexture = false, paintRegionCount = 0, materials = false, meshDetail = false) {
     const MATERIAL_INPUT = materials ? `attribute vec4 a_material; ${instanced ? "attribute" : "uniform"} vec4 i_extra;
 varying vec2 v_local; varying vec4 v_material; varying highp float v_time;` : "", MATERIAL_OUTPUT = materials ? "v_local=local;v_material=a_material;v_time=i_extra.x;" : "";
     const PAINT_INPUT = paintRegionCount ? `attribute float a_paintRegion;uniform vec4 u_paintRegions[${paintRegionCount + 1}];` : "", PAINT_COLOR = paintRegionCount ? "vec4 authored=a_color;vec4 paint=u_paintRegions[int(a_paintRegion)];authored.rgb=mix(authored.rgb,paint.rgb,paint.a);" : "", BASE_COLOR = paintRegionCount ? "authored" : "a_color";
@@ -7007,9 +7032,9 @@ if(dot(a_stroke.xy,a_stroke.xy)>0.5){
 }` : "";
       return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? "attribute vec4 a_morph;" : ""} ${PART_INPUTS}
 ${WORLD_INPUTS}${WORLD_STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
-uniform mat4 u_viewProjection; uniform vec4 u_color; varying vec4 v_color; ${clipped ? "varying vec2 v_position;" : ""}
+uniform mat4 u_viewProjection; uniform vec4 u_color; varying vec4 v_color; ${meshDetail ? "varying vec3 v_detail;" : ""} ${clipped ? "varying vec2 v_position;" : ""}
 void main(){${PART_SETUP}
-vec2 local=${LOCAL};${MATERIAL_OUTPUT}vec2 plane=${PART_POSE ? "vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))" : "local"};
+vec2 local=${LOCAL};${meshDetail ? "v_detail=vec3(local,max(i_row1.w,i_row2.w));" : ""}${MATERIAL_OUTPUT}vec2 plane=${PART_POSE ? "vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))" : "local"};
 vec3 world=vec3(dot(i_row0.xyz,vec3(plane,1.0)),dot(i_row1.xyz,vec3(plane,1.0)),dot(i_row2.xyz,vec3(plane,1.0)));
 vec4 projected=u_viewProjection*vec4(world,1.0);${clipped ? "v_position=world.xy;" : ""}${WORLD_STROKE}
 projected.z+=(i_params.w+${PART_POSE ? "pose.w" : "0.0"})*projected.w;gl_Position=projected;
@@ -7018,22 +7043,24 @@ ${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*u_color,u_color,i_row1.w);color.a*=i_
     }
     return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? "attribute vec4 a_morph;" : ""} ${PART_INPUTS}
 ${INPUTS}${STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
-uniform mat3 u_projection; varying vec4 v_color; ${clipped ? "varying vec2 v_position;" : ""}${STROKE_VARYING}
+uniform mat3 u_projection; varying vec4 v_color; ${meshDetail ? "varying vec3 v_detail;" : ""} ${clipped ? "varying vec2 v_position;" : ""}${STROKE_VARYING}
 void main(){${PART_SETUP}
-vec2 local=${LOCAL};${MATERIAL_OUTPUT}vec2 p=${PART_POSE ? "vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))" : "local"};
+vec2 local=${LOCAL};${meshDetail ? "v_detail=vec3(local,max(i_row1.w,i_params.z));" : ""}${MATERIAL_OUTPUT}vec2 p=${PART_POSE ? "vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))" : "local"};
 vec2 world=vec2(dot(i_row0.xyz,vec3(p,1.0)),dot(i_row1.xyz,vec3(p,1.0)));
 vec3 projected=u_projection*vec3(world,1.0);${clipped ? "v_position=world;" : ""}${STROKE_POSITION}
 gl_Position=vec4(projected.xy,(i_params.w+${PART_POSE ? "pose.w" : "0.0"})*projected.z,projected.z);
 ${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*i_color,i_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? "*pose.z" : ""};
 color.rgb=mix(color.rgb,vec3(1.0),i_params.z);v_color=vec4(color.rgb*color.a,color.a);}`;
   }
-  function fragment(maxPlanes, clipped) {
+  function fragment(maxPlanes, clipped, meshDetail = false) {
+    const DETAIL = meshDetail ? MESH_DETAIL : "";
+    const COLOR = meshDetail ? "shadeMeshDetail(v_color)" : "v_color";
     if (!clipped) {
-      return "precision mediump float;varying vec4 v_color;void main(){gl_FragColor=v_color;}";
+      return `precision mediump float;varying vec4 v_color;${DETAIL}void main(){gl_FragColor=${COLOR};}`;
     }
     return `precision mediump float; varying vec4 v_color; varying vec2 v_position;
-uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;
-void main(){for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}gl_FragColor=v_color;}`;
+uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;${DETAIL}
+void main(){for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}gl_FragColor=${COLOR};}`;
   }
   function depthFragment(source) {
     return `uniform float u_depthWrite;
@@ -7395,8 +7422,27 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     poseStats() {
       return this.poseRenderer?.stats() ?? null;
     }
+    _detailTextures(mesh, uniforms, textures = NO_TEXTURES2) {
+      const DETAIL = this.meshDetail;
+      if (!DETAIL || mesh.materials) {
+        return textures;
+      }
+      const OUTPUT = this.detailTextures ??= [];
+      OUTPUT.length = 0;
+      for (const TEXTURE of textures) {
+        OUTPUT.push(TEXTURE);
+      }
+      uniforms.u_detailTexture = OUTPUT.length;
+      uniforms.u_detailRect = DETAIL.rect;
+      uniforms.u_detailRepeat = DETAIL.repeat;
+      uniforms.u_detailRowStep = DETAIL.rowStep;
+      uniforms.u_detailSun = DETAIL.sun;
+      OUTPUT.push(DETAIL.texture);
+      return OUTPUT;
+    }
     _pipeline(mesh, clipped, worldMode = false, poseMode = 0) {
-      const KEY = (((((mesh.partCount * 3 + mesh.morphCount) * 2 + (clipped ? 1 : 0)) * 2 + (mesh.hasNonScalingStroke ? 1 : 0)) * 2 + (worldMode ? 1 : 0)) * 3 + poseMode) * 9 + (mesh.paintRegionNames?.length ?? 0) + (mesh.materials?.count ?? 0) * 65536;
+      const DETAIL = Boolean(this.meshDetail && !mesh.materials);
+      const KEY = (((((mesh.partCount * 3 + mesh.morphCount) * 2 + (clipped ? 1 : 0)) * 2 + (mesh.hasNonScalingStroke ? 1 : 0)) * 2 + (worldMode ? 1 : 0)) * 3 + poseMode) * 9 + (mesh.paintRegionNames?.length ?? 0) + (mesh.materials?.count ?? 0) * 65536 + Number(DETAIL) * 2 ** 24;
       let pipeline = this.pipelines.get(KEY);
       if (pipeline) {
         return pipeline;
@@ -7408,6 +7454,15 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         u_projection: "matrix3fv"
       };
       UNIFORMS3.u_depthWrite = "1f";
+      if (DETAIL) {
+        Object.assign(UNIFORMS3, {
+          u_detailTexture: "1i",
+          u_detailRect: "4f",
+          u_detailRepeat: "2f",
+          u_detailRowStep: "1f",
+          u_detailSun: "3f"
+        });
+      }
       if (clipped) {
         Object.assign(UNIFORMS3, {
           "u_planes[0]": "3fv",
@@ -7456,11 +7511,12 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             worldMode,
             poseMode,
             mesh.paintRegionNames?.length ?? 0,
-            Boolean(mesh.materials)
+            Boolean(mesh.materials),
+            DETAIL
           )
         ),
         fragment: depthFragment(
-          mesh.materials ? materialFragment(this.maxPlanes, clipped, mesh.materials.count) : fragment(this.maxPlanes, clipped)
+          mesh.materials ? materialFragment(this.maxPlanes, clipped, mesh.materials.count) : fragment(this.maxPlanes, clipped, DETAIL)
         ),
         stride: mesh.bufferStrideFloats * 4,
         ...this.instanced ? { instanceStride: mesh.instanceFloats * 4 } : {},
@@ -7819,6 +7875,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       const INSTANCES = this.alphaQueueCount;
       this.device.uploadVertices(this.instanceBuffer, this.instances.subarray(0, INSTANCES * 16));
       this.metrics.instanceBytesUploaded += INSTANCES * 64;
+      const TEXTURES = this._detailTextures(MESH, UNIFORMS3);
       for (let run = 0; run < STATE.runs.length; run += 3) {
         UNIFORMS3.u_depthWrite = Number(STATE.runs[run + 2]);
         this.device.draw({
@@ -7830,6 +7887,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           instanceBuffer: this.instanceBuffer,
           instances: INSTANCES,
           uniforms: UNIFORMS3,
+          textures: TEXTURES,
           depth: {
             test: STATE.depthTest,
             write: STATE.runs[run + 2],
@@ -8102,7 +8160,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           throw new RangeError("combined mesh and part depth must be in [-1,1]");
         }
       }
-      if (this.ordered && !WORLD_MODE && !mesh.hasNonScalingStroke && !mesh.materials && depthWriteAlphaThreshold === null && !depthWrite && !prefixCount && !forceColorPrefixCount && (POSE_DRAW?.kind === "program" || POSE_DRAW?.gpu === true || !POSE_DRAW && mesh.partCount === 1)) {
+      if (this.ordered && !this.meshDetail && !WORLD_MODE && !mesh.hasNonScalingStroke && !mesh.materials && depthWriteAlphaThreshold === null && !depthWrite && !prefixCount && !forceColorPrefixCount && (POSE_DRAW?.kind === "program" || POSE_DRAW?.gpu === true || !POSE_DRAW && mesh.partCount === 1)) {
         this._flushNative("orderedBoundary");
         const ORDERED = this.orderedDraw ??= {};
         ORDERED.matrices = matrices;
@@ -8536,6 +8594,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         this.metrics.instanceBytesUploaded += INSTANCE.byteLength;
       }
       const INDEX_BUFFER = variant?.indexBuffer ?? mesh.indexBuffer;
+      const TEXTURES = this._detailTextures(mesh, UNIFORMS3);
       for (let run = 0; run < runs.length; run += 3) {
         UNIFORMS3.u_depthWrite = Number(runs[run + 2]);
         this.device.draw({
@@ -8547,6 +8606,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           instanceBuffer: this.instanceBuffer,
           instances: 1,
           uniforms: UNIFORMS3,
+          textures: TEXTURES,
           depth: {
             test: depthTest,
             write: runs[run + 2],
@@ -8676,7 +8736,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         UNIFORMS3["u_parts[0]"] = PARTS;
       }
       UNIFORMS3.u_depthWrite = Number(DEPTH_STATE.write);
-      const TEXTURES = MESH.materials ? this._materialTextures(POSE_TEXTURES) : POSE_TEXTURES ?? NO_TEXTURES2;
+      const TEXTURES = MESH.materials ? this._materialTextures(POSE_TEXTURES) : this._detailTextures(MESH, UNIFORMS3, POSE_TEXTURES ?? NO_TEXTURES2);
       if (MESH.materials) {
         UNIFORMS3["u_materials[0]"] = MESH.materials.table;
         UNIFORMS3.u_stitchField = TEXTURES.length - 1;
@@ -10394,6 +10454,23 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       this.vector.submitTriangles = (vertices, count, state) => this.meshRenderer.drawOrderedTriangles(vertices, count, state);
       this.vector.beforeStencilChange = () => this.meshRenderer.flush("stencilChange");
       return this.meshRenderer;
+    }
+    /** Scope a caller-owned albedo/normal/ORM atlas to native colored meshes only. */
+    withMeshDetail(detail, draw) {
+      this._frame();
+      const MESH = this.acquireMeshRenderer();
+      if (!detail || detail === MESH.meshDetail) {
+        return draw();
+      }
+      const PREVIOUS = MESH.meshDetail;
+      MESH.flush("meshDetailBoundary");
+      MESH.meshDetail = detail;
+      try {
+        return draw();
+      } finally {
+        MESH.flush("meshDetailBoundary");
+        MESH.meshDetail = PREVIOUS;
+      }
     }
     /** Registers cleanup that `dispose()` runs, newest first, before it disposes the renderers it owns. */
     onDispose(callback) {
@@ -14723,7 +14800,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.45";
+  var VERSION = "0.67.46";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
