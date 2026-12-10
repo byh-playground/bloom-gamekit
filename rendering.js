@@ -12483,7 +12483,7 @@ void main() {
 }
 `;
 }
-function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr") {
+function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr", tiled = false) {
   if (model === "unlit") {
     return UNLIT_FRAGMENT;
   }
@@ -12491,6 +12491,7 @@ function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, ma
 precision highp float;
 precision highp sampler2DArray;
 ${model === "lit" ? "#define SIMPLE_LIT 1" : ""}
+${tiled ? "#define TILED_LIGHTS 1\nprecision highp int;" : ""}
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
@@ -12504,6 +12505,21 @@ uniform vec3 u_ambient;
 uniform int u_lightCount;
 uniform vec4 u_lightPositionRadius[MAX_LIGHTS];
 uniform vec4 u_lightColorType[MAX_LIGHTS];
+#ifdef TILED_LIGHTS
+uniform highp sampler2D u_tileMasks;
+uniform float u_tileSize;
+uniform int u_useTiles;
+// GLSL ES 300 bitwise ops only. Iterate set bits in source order without requiring findLSB extensions.
+int firstTileLight(uint bits) {
+    int index = 0;
+    if ((bits & 65535u) == 0u) { bits >>= 16u; index += 16; }
+    if ((bits & 255u) == 0u) { bits >>= 8u; index += 8; }
+    if ((bits & 15u) == 0u) { bits >>= 4u; index += 4; }
+    if ((bits & 3u) == 0u) { bits >>= 2u; index += 2; }
+    if ((bits & 1u) == 0u) index += 1;
+    return index;
+}
+#endif
 in vec2 v_corner;
 in vec3 v_world;
 flat in vec4 v_normalBasis;
@@ -12655,7 +12671,22 @@ void main() {
     // PERF: at most L iterations per surviving fragment, no per-light draw. Out-of-radius point lights
     // skip BRDF but still incur the distance check. Directional lights cover all surviving fragments.
     // More overlapping sprites amplify fragment work even if draw count remains constant.
-    for (int i = 0; i < MAX_LIGHTS; ++i) {
+    #ifdef TILED_LIGHTS
+    uint bits = 0u;
+    if (u_useTiles != 0) {
+        vec2 maskPair = texelFetch(u_tileMasks, ivec2(gl_FragCoord.xy / u_tileSize), 0).rg;
+        bits = uint(maskPair.x) | (uint(maskPair.y) << 16u);
+    }
+    #endif
+    for (int stepIndex = 0; stepIndex < MAX_LIGHTS; ++stepIndex) {
+        int i = stepIndex;
+        #ifdef TILED_LIGHTS
+        if (u_useTiles != 0) {
+            if (bits == 0u) break;
+            i = firstTileLight(bits);
+            bits &= bits - 1u;
+        }
+        #endif
         if (i >= u_lightCount) break;
         vec4 pr = u_lightPositionRadius[i];
         vec4 ct = u_lightColorType[i];
@@ -12796,6 +12827,126 @@ void main() {
 }
 `;
 
+// modules/rendering/pbr2d-light-grid.js
+function prepareLightProjection(projection, out) {
+  const W = Math.fround(projection[8]);
+  if (Math.fround(projection[2]) !== 0 || Math.fround(projection[5]) !== 0 || W <= 0) {
+    return false;
+  }
+  out[0] = Math.fround(projection[0]) / W;
+  out[1] = Math.fround(projection[1]) / W;
+  out[2] = Math.fround(projection[3]) / W;
+  out[3] = Math.fround(projection[4]) / W;
+  out[4] = Math.fround(projection[6]) / W;
+  out[5] = Math.fround(projection[7]) / W;
+  out[6] = Math.hypot(out[0], out[2]);
+  out[7] = Math.hypot(out[1], out[3]);
+  return true;
+}
+function projectedPointBounds(clip, position, radius, out, offset = 0) {
+  const X = Math.fround(position[offset]), Y = Math.fround(position[offset + 1]), AX = clip[0] * X, BX = clip[2] * Y, AY = clip[1] * X, BY = clip[3] * Y, RX = Math.fround(radius) * clip[6], RY = Math.fround(radius) * clip[7], CX = AX + BX + clip[4], CY = AY + BY + clip[5];
+  const PAD_X = 1e-5 * (Math.abs(AX) + Math.abs(BX) + Math.abs(clip[4]) + RX + 1), PAD_Y = 1e-5 * (Math.abs(AY) + Math.abs(BY) + Math.abs(clip[5]) + RY + 1);
+  out[0] = CX - RX - PAD_X;
+  out[1] = CY - RY - PAD_Y;
+  out[2] = CX + RX + PAD_X;
+  out[3] = CY + RY + PAD_Y;
+}
+function offscreenLight(bounds2) {
+  return bounds2[2] < -1 || bounds2[0] > 1 || bounds2[3] < -1 || bounds2[1] > 1;
+}
+var Pbr2DLightGrid = class {
+  constructor(device, { width, height, tileSize = 32 } = {}) {
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || ![16, 32, 64, 128].includes(tileSize)) {
+      throw new RangeError("Tiled lights require a valid target size and tileSize 16/32/64/128");
+    }
+    const COLUMNS = Math.ceil(width / tileSize), ROWS = Math.ceil(height / tileSize), TILES = COLUMNS * ROWS;
+    if (COLUMNS > device.maxTextureSize || ROWS > device.maxTextureSize || TILES * 16 > device.maxBufferBytes) {
+      throw new RangeError("Tiled light grid exceeds device capacity");
+    }
+    this.device = device;
+    this.width = width;
+    this.height = height;
+    this.tileSize = tileSize;
+    this.columns = COLUMNS;
+    this.masks = new Uint32Array(TILES);
+    this.data = new Float32Array(TILES * 4);
+    this.bounds = new Float64Array(4);
+    this.texture = device.createDataTexture(COLUMNS, ROWS);
+    this.tileCount = 0;
+    this.averageLights = 0;
+    this.uploadBytes = 0;
+    this.dirty = false;
+  }
+  /**
+   * PERF: O(tiles + light/tile memberships), no allocation. A changed full grid costs 16B/tile.
+   * 1920x1080 with 32px tiles: 60x34 = 2040 texels, 32640B GPU + retained CPU plane,
+   * 40800B CPU staging (mask+float plane). Identical masks require no updateDataTexture.
+   */
+  prepare(clip, width, height, positions, colors, count) {
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width > this.width || height > this.height) {
+      throw new RangeError("Tiled lights target exceeds prepared dimensions");
+    }
+    const COLS = Math.ceil(width / this.tileSize), ROWS = Math.ceil(height / this.tileSize), MASKS = this.masks, DATA = this.data;
+    MASKS.fill(0);
+    let directional = 0, directionalCount = 0;
+    for (let i = 0; i < count; i++) {
+      if ((colors[i * 4 + 3] & 1) !== 0) {
+        directional |= 1 << i;
+        directionalCount++;
+      }
+    }
+    if (directionalCount) {
+      for (let y = 0; y < ROWS; y++) {
+        const START = y * this.columns;
+        MASKS.fill(directional, START, START + COLS);
+      }
+    }
+    let memberships = directionalCount * COLS * ROWS;
+    for (let i = 0; i < count; i++) {
+      const OFFSET = i * 4;
+      if ((colors[OFFSET + 3] & 1) !== 0) {
+        continue;
+      }
+      projectedPointBounds(clip, positions, positions[OFFSET + 3], this.bounds, OFFSET);
+      if (offscreenLight(this.bounds)) {
+        continue;
+      }
+      const LEFT = Math.max(0, Math.floor((this.bounds[0] + 1) * 0.5 * width / this.tileSize)), RIGHT = Math.min(COLS - 1, Math.floor((this.bounds[2] + 1) * 0.5 * width / this.tileSize)), BOTTOM = Math.max(0, Math.floor((this.bounds[1] + 1) * 0.5 * height / this.tileSize)), TOP = Math.min(ROWS - 1, Math.floor((this.bounds[3] + 1) * 0.5 * height / this.tileSize)), BIT = 1 << i;
+      if (LEFT > RIGHT || BOTTOM > TOP) {
+        continue;
+      }
+      memberships += (RIGHT - LEFT + 1) * (TOP - BOTTOM + 1);
+      for (let y = BOTTOM; y <= TOP; y++) {
+        const START = y * this.columns;
+        for (let x = LEFT; x <= RIGHT; x++) {
+          MASKS[START + x] |= BIT;
+        }
+      }
+    }
+    let changed = false;
+    for (let i = 0; i < MASKS.length; i++) {
+      const LOW = MASKS[i] & 65535, HIGH = MASKS[i] >>> 16, OFFSET = i * 4;
+      if (DATA[OFFSET] !== LOW || DATA[OFFSET + 1] !== HIGH) {
+        DATA[OFFSET] = LOW;
+        DATA[OFFSET + 1] = HIGH;
+        changed = true;
+      }
+    }
+    this.uploadBytes = 0;
+    this.dirty ||= changed;
+    if (this.dirty) {
+      this.device.updateDataTexture(this.texture, DATA);
+      this.dirty = false;
+      this.uploadBytes = DATA.byteLength;
+    }
+    this.tileCount = COLS * ROWS;
+    this.averageLights = memberships / this.tileCount;
+  }
+  dispose() {
+    this.device.deleteTexture(this.texture);
+  }
+};
+
 // modules/rendering/pbr2d-renderer.js
 var INSTANCE_FLOATS = 40;
 var TABLE_INSTANCE_FLOATS = 14;
@@ -12868,6 +13019,9 @@ var POSED_UNIFORMS = { ...UNIFORMS2, ...POSE_PROGRAM_UNIFORMS };
 var UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 function reliefAttributes(attributes, offset, enabled) {
   return enabled ? [...attributes, { name: "i_relief", size: 2, offset, source: "instance" }] : attributes;
+}
+function tiledUniforms(uniforms, enabled) {
+  return enabled ? { ...uniforms, u_tileMasks: "1i", u_tileSize: "1f", u_useTiles: "1i" } : uniforms;
 }
 function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
   if (!enabled) {
@@ -12955,6 +13109,11 @@ var Pbr2DRenderer = class {
    * 실제 가시 목록 L개 × 조명 fragment F개의 검사 상한. 1080p 1회 피복에서 8/20/32광원은
    * 약 16.59/41.47/66.36M 검사/frame; overlap이 늘면 F도 증가한다. GPU ms는 별도 실측.
    * 광원 uniform 배열 32B × capacity; 활성 광원이 적어도 컴파일 상한은 달라지지 않는다.
+   * @param {object|null} [options.tiledLights=null] {width,height,tileSize:16/32/64/128}.
+   * PERF: 고정 grid RGBA32F 16B/tile, CPU staging 20B/tile, 복구 원본 별도.
+   * 1080p 32px tile=2,040개(32,640B/grid). 변경된 마스크만 grid 업로드, fragment당 1 read + 후보 순회.
+   * 광원/타일 멤버십 CPU 비용과 shader mask 연산은 별도. 밀집/소수 광원에서는 일반 forward가 유리할 수 있다.
+   * 미선택 시 관련 sampler/texture/shader는 없고, useTiles:false로 실행 중 비교 가능.
    * @param {object} [options.atlas] 색상/데이터 각각의 width × height × layers × 4B GPU 예약량.
    * 1024² × 1 layer 기준 배열당 4MiB, 모두 사용하면 8MiB. 미사용 데이터 배열은 생성하지 않는다.
    * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
@@ -12986,7 +13145,8 @@ var Pbr2DRenderer = class {
     gpuPoses = false,
     heightLighting = false,
     maxShadowSteps = 0,
-    worldShadows = null
+    worldShadows = null,
+    tiledLights = null
   } = {}) {
     if (!device?.createPipeline || !device.draw || device.state !== "ready" || device.active) {
       throw new TypeError("A ready WebGLDevice outside a frame is required");
@@ -13005,8 +13165,12 @@ var Pbr2DRenderer = class {
       throw new TypeError("lightingModels must be a nonempty unique list of pbr, lit or unlit");
     }
     const HAS_LIGHTING = lightingModels.some((model) => model !== "unlit");
-    if (!HAS_LIGHTING && heightLighting) {
-      throw new TypeError("Height lighting requires a lit or pbr model");
+    if (!HAS_LIGHTING && (heightLighting || tiledLights !== null)) {
+      throw new TypeError("Height/tiled lighting requires a lit or pbr model");
+    }
+    const TILED = tiledLights !== null;
+    if (TILED && (!tiledLights || typeof tiledLights !== "object")) {
+      throw new TypeError("tiledLights requires a grid configuration");
     }
     if (!Number.isSafeInteger(materialCapacity) || materialCapacity < 0 || materialCapacity > device.maxTextureSize || materialCapacity > 0 && device.maxTextureSize < TABLE_TEXELS + (heightLighting ? 1 : 0)) {
       throw new RangeError("Invalid PBR material table capacity");
@@ -13018,7 +13182,7 @@ var Pbr2DRenderer = class {
     if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
       throw new RangeError("PBR maxLights must be an integer from 1 to 32");
     }
-    if (device.maxTextures < (HAS_LIGHTING ? 2 : 1) + (gpuPoses ? 3 : 0) + (MAX_WORLD_STEPS ? 1 : 0) + (TABLE ? 1 : 0) || device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)) {
+    if (device.maxTextures < (HAS_LIGHTING ? 2 : 1) + (gpuPoses ? 3 : 0) + (MAX_WORLD_STEPS ? 1 : 0) + (TABLE ? 1 : 0) + (TILED ? 1 : 0) || device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)) {
       throw new Error("Insufficient GPU texture units or vertex attributes for PBR sprites");
     }
     this.device = device;
@@ -13046,6 +13210,18 @@ var Pbr2DRenderer = class {
     this.staging = new Float32Array(maxInstances * this.instanceFloats);
     this.lightPositions = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
     this.lightColors = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
+    this.lightClip = HAS_LIGHTING ? new Float64Array(8) : null;
+    this.lightBounds = HAS_LIGHTING ? new Float64Array(4) : null;
+    this.lightGrid = null;
+    this.lightStats = {
+      candidates: 0,
+      active: 0,
+      culled: 0,
+      tiled: false,
+      tiles: 0,
+      averageTileLights: 0,
+      tileUploadBytes: 0
+    };
     this.disposed = false;
     this.scenePipelines = /* @__PURE__ */ new Map();
     this.worldPipeline = null;
@@ -13059,9 +13235,19 @@ var Pbr2DRenderer = class {
       if (TABLE) {
         this.materialTable = device.createDataTexture(this.materialRow.length / 4, materialCapacity);
       }
+      if (TILED) {
+        this.lightGrid = new Pbr2DLightGrid(device, tiledLights);
+      }
       for (const MODEL of this.lightingModels) {
         const UNLIT = MODEL === "unlit";
-        const FRAGMENT3 = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS, MODEL);
+        const FRAGMENT3 = pbr2dFragment(
+          maxLights,
+          heightLighting,
+          maxShadowSteps,
+          MAX_WORLD_STEPS,
+          MODEL,
+          TILED
+        );
         const PIPELINES = { static: null, posed: null };
         this.scenePipelines.set(MODEL, PIPELINES);
         PIPELINES.static = device.createPipeline({
@@ -13070,9 +13256,12 @@ var Pbr2DRenderer = class {
           stride: 8,
           instanceStride: STRIDE,
           attributes: STATIC_ATTRIBUTES,
-          uniforms: materialUniforms(
-            UNLIT ? UNLIT_UNIFORMS : reliefUniforms(UNIFORMS2, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
-            TABLE
+          uniforms: tiledUniforms(
+            materialUniforms(
+              UNLIT ? UNLIT_UNIFORMS : reliefUniforms(UNIFORMS2, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+              TABLE
+            ),
+            TILED && !UNLIT
           )
         });
         if (gpuPoses) {
@@ -13082,9 +13271,12 @@ var Pbr2DRenderer = class {
             stride: 8,
             instanceStride: STRIDE,
             attributes: ANIMATED_ATTRIBUTES,
-            uniforms: materialUniforms(
-              UNLIT ? UNLIT_POSED_UNIFORMS : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
-              TABLE
+            uniforms: tiledUniforms(
+              materialUniforms(
+                UNLIT ? UNLIT_POSED_UNIFORMS : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                TABLE
+              ),
+              TILED && !UNLIT
             )
           });
         }
@@ -13258,6 +13450,16 @@ var Pbr2DRenderer = class {
         }
       }
     }
+    if (TILED) {
+      for (const COMMAND of [this.command, this.poseCommand]) {
+        if (COMMAND) {
+          COMMAND.uniforms.u_tileMasks = COMMAND.textures.length;
+          COMMAND.uniforms.u_tileSize = this.lightGrid.tileSize;
+          COMMAND.uniforms.u_useTiles = 0;
+          COMMAND.textures.push(this.lightGrid.texture);
+        }
+      }
+    }
   }
   _ready() {
     if (this.disposed || this.device.state !== "ready") {
@@ -13408,12 +13610,13 @@ var Pbr2DRenderer = class {
     }
     return true;
   }
-  _lights(lights) {
-    if (!Array.isArray(lights) || lights.length > this.maxLights) {
+  _lights(lights, clip) {
+    if (!Array.isArray(lights) || !clip && lights.length > this.maxLights) {
       throw new RangeError("Visible light list exceeds the configured PBR light capacity");
     }
+    let count = 0;
     for (let i = 0; i < lights.length; i++) {
-      const LIGHT = lights[i], DIRECTIONAL = LIGHT.type === "directional", OFFSET = i * 4;
+      const LIGHT = lights[i], DIRECTIONAL = LIGHT.type === "directional";
       if (!DIRECTIONAL && LIGHT.type !== "point") {
         throw new TypeError("PBR light type must be point or directional");
       }
@@ -13429,14 +13632,35 @@ var Pbr2DRenderer = class {
       }
       const COLOR = vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, "light color");
       const INTENSITY = range(LIGHT.intensity ?? 1, 0, 65504, "light intensity");
+      const RADIUS = DIRECTIONAL ? 0 : range(LIGHT.radius, 1e-4, 1e12, "light radius");
+      if (clip && !DIRECTIONAL) {
+        projectedPointBounds(clip, POSITION, RADIUS, this.lightBounds);
+        if (offscreenLight(this.lightBounds)) {
+          continue;
+        }
+      }
+      if (count >= this.maxLights) {
+        throw new RangeError("Visible light list exceeds the configured PBR light capacity");
+      }
+      const OFFSET = count * 4;
       this.lightPositions.set(POSITION, OFFSET);
-      this.lightPositions[OFFSET + 3] = DIRECTIONAL ? 0 : range(LIGHT.radius, 1e-4, 1e12, "light radius");
+      this.lightPositions[OFFSET + 3] = RADIUS;
       this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
       this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
       this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
       this.lightColors[OFFSET + 3] = (DIRECTIONAL ? 1 : 0) + (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0) + (this.maxWorldSteps && LIGHT.castShadow === true ? 4 : 0);
+      count++;
     }
-    this.uniforms.u_lightCount = lights.length;
+    this.uniforms.u_lightCount = count;
+    this.lightStats.candidates = lights.length;
+    this.lightStats.active = count;
+    this.lightStats.culled = lights.length - count;
+  }
+  _resetTileStats() {
+    this.lightStats.tiled = false;
+    this.lightStats.tiles = 0;
+    this.lightStats.averageTileLights = this.lightStats.active;
+    this.lightStats.tileUploadBytes = 0;
   }
   _write(instance, offset, owner, worldPass) {
     const HANDLE = instance.material, MATERIAL = this.materials.get(HANDLE);
@@ -13520,6 +13744,9 @@ var Pbr2DRenderer = class {
   /**
    * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
    * lightingModel selects one precompiled model for this run. Unlit ignores ambient/lights and rejects shadow steps.
+   * cullLights removes only point spheres with no overlap of the affine view. Directional lights always stay.
+   * useTiles selects the prepared grid. Non-affine projection falls back to ordinary forward; no light is dropped.
+   * Visible lights exceeding maxLights remain an explicit error. No automatic brightness/quality reduction.
    * The caller has already bound a linear color target and flushed earlier target-specific work.
    * PERF: N × stride bytes, stream 160/184B (+height 8B), table 56/80B; ceil(N / maxInstances) draws per call.
    * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
@@ -13538,6 +13765,8 @@ var Pbr2DRenderer = class {
     lightingModel = this.lightingModels[0],
     ambient = BLACK2,
     lights = EMPTY_LIGHTS,
+    cullLights = this.lightGrid !== null,
+    useTiles = this.lightGrid !== null,
     heightStrength = 1,
     shadowSteps = 0,
     shadowBias = 0.015,
@@ -13564,6 +13793,8 @@ var Pbr2DRenderer = class {
       if (shadowSteps !== 0 || worldShadowSteps !== 0) {
         throw new RangeError("Unlit draws cannot receive shadows");
       }
+      this.lightStats.candidates = this.lightStats.active = this.lightStats.culled = 0;
+      this._resetTileStats();
       this.unlitCommand.uniforms.u_projection = PROJECTION;
       this.unlitCommand.pipeline = PIPELINES.static;
       if (this.unlitPoseCommand) {
@@ -13578,7 +13809,12 @@ var Pbr2DRenderer = class {
     }
     this.uniforms.u_projection = PROJECTION;
     this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, "ambient");
-    this._lights(lights);
+    if (typeof cullLights !== "boolean" || typeof useTiles !== "boolean" || useTiles && !this.lightGrid) {
+      throw new TypeError("Invalid light culling / tiled grid selection");
+    }
+    const CLIP = (cullLights || useTiles) && prepareLightProjection(PROJECTION, this.lightClip) ? this.lightClip : null;
+    this._lights(lights, cullLights ? CLIP : null);
+    this._resetTileStats();
     if (!SHADOW_STEPS.includes(shadowSteps) || shadowSteps > this.maxShadowSteps) {
       throw new RangeError("shadowSteps must be 0, 4, 8 or 16 within the prepared capacity");
     }
@@ -13601,6 +13837,23 @@ var Pbr2DRenderer = class {
       this.worldSettings[2] = range(worldShadowStrength, 0, 1, "worldShadowStrength");
     }
     this.device.flushBatchers("pbr2dDraw");
+    if (this.lightGrid) {
+      this.uniforms.u_useTiles = useTiles && CLIP ? 1 : 0;
+      if (this.uniforms.u_useTiles) {
+        this.lightGrid.prepare(
+          CLIP,
+          target.width,
+          target.height,
+          this.lightPositions,
+          this.lightColors,
+          this.lightStats.active
+        );
+        this.lightStats.tiled = true;
+        this.lightStats.tiles = this.lightGrid.tileCount;
+        this.lightStats.averageTileLights = this.lightGrid.averageLights;
+        this.lightStats.tileUploadBytes = this.lightGrid.uploadBytes;
+      }
+    }
     return this._submit(instances, this.command, this.poseCommand, false);
   }
   /**
@@ -13707,6 +13960,9 @@ var Pbr2DRenderer = class {
       } else if (!unlit) {
         UNIFORMS3.u_ambient = VALUES.u_ambient;
         UNIFORMS3.u_lightCount = VALUES.u_lightCount;
+        if (this.lightGrid) {
+          UNIFORMS3.u_useTiles = VALUES.u_useTiles;
+        }
         if (this.maxShadowSteps) {
           UNIFORMS3.u_shadowSteps = VALUES.u_shadowSteps;
           UNIFORMS3.u_shadowBias = VALUES.u_shadowBias;
@@ -13749,6 +14005,8 @@ var Pbr2DRenderer = class {
         }
       }
     }
+    this.lightGrid?.dispose();
+    this.lightGrid = null;
     if (this.materialTable) {
       this.device.deleteTexture(this.materialTable);
       this.materialTable = null;
