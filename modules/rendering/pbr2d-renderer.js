@@ -5,9 +5,9 @@ import { poseRendererOf } from './pose-renderer.js';
 // PERF: 한 파츠당 40 float = 160B/frame. 2,000개 × 60fps = 19.2MB/s CPU→GPU 제출량(이론값).
 // 기존 6 × 84B/quad와 비교한 제출량이며 GPU 시간/FPS가 아니다.
 const INSTANCE_FLOATS = 40;
-const INSTANCE_BYTES = INSTANCE_FLOATS * 4;
-const POSED_FLOATS = INSTANCE_FLOATS + 6;
-const POSED_BYTES = POSED_FLOATS * 4;
+const TABLE_INSTANCE_FLOATS = 14;
+const POSE_FLOATS = 6;
+const TABLE_TEXELS = 6;
 const RELIEF_BYTES = 8;
 const SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
 const WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
@@ -24,11 +24,24 @@ const ATTRIBUTES = [
         (name, i) => ({ name: 'i_' + name, size: 4, offset: i * 16, source: 'instance' }),
     ),
 ];
-const POSED_ATTRIBUTES = [
-    ...ATTRIBUTES,
-    { name: 'i_localRect', size: 4, offset: INSTANCE_BYTES, source: 'instance' },
-    { name: 'i_poseRef', size: 2, offset: INSTANCE_BYTES + 16, source: 'instance' },
+const TABLE_ATTRIBUTES = [
+    { name: 'a_corner', size: 2, offset: 0 },
+    { name: 'i_axes', size: 4, offset: 0, source: 'instance' },
+    { name: 'i_origin', size: 4, offset: 16, source: 'instance' },
+    { name: 'i_crop', size: 4, offset: 32, source: 'instance' },
+    { name: 'i_materialRef', size: 2, offset: 48, source: 'instance' },
 ];
+function poseAttributes(attributes, offset) {
+    return [
+        ...attributes,
+        { name: 'i_localRect', size: 4, offset, source: 'instance' },
+        { name: 'i_poseRef', size: 2, offset: offset + 16, source: 'instance' },
+    ];
+}
+
+function materialUniforms(uniforms, enabled) {
+    return enabled ? { ...uniforms, u_materialTable: '1i' } : uniforms;
+}
 const UNIFORMS = {
     u_projection: 'matrix3fv',
     u_colors: '1i',
@@ -147,7 +160,12 @@ export class Pbr2DRenderer {
      * PERF: lit은 정규화 half-vector/GGX/Smith/Fresnel 대신 fragment당 reflection 1회 및 광원당 dot/제곱 lobe.
      * unlit은 광원 루프/normal/ORMH reads와 data sampler를 컴파일 단계에서 제외한다.
      * 모델마다 static(선택 시 pose) 프로그램만 추가; atlas/instance buffer 공유. 모델 전환은 명시적 draw 경계.
-     * 160B 공통 제출 stride는 유지하며 material ID 압축은 별도. 실제 GPU 시간은 미측정.
+     * @param {number} [options.materialCapacity=0] 0: 기존 stream, 양수: 고정 크기 GPU 재질 테이블.
+     * PERF: table은 정적/pose 각각 56/80B(높이 포함), stream은 160/184B(+높이 8B).
+     * RGBA32F 재질 행은 96B(높이 포함 112B), 256행이면 GPU 24/28KiB + 복구 CPU 원본.
+     * 정점당 최대 6/7 texelFetch, sampler 1개 추가; indexed quad 캐시 효율에 따라 실제 비용이 다르다.
+     * 동일 재질 ID를 공유하고 crop/opacity/emission scale은 인스턴스별 유지. 등록/해제만 frame 밖 업로드.
+     * GPU 실측 전 기존 stream을 기본값으로 유지한다.
      * @param {number} [options.maxLights=8] 컴파일된 광원 상한 1..32. 광원별 draw는 없다.
      * 실제 가시 목록 L개 × 조명 fragment F개의 검사 상한. 1080p 1회 피복에서 8/20/32광원은
      * 약 16.59/41.47/66.36M 검사/frame; overlap이 늘면 F도 증가한다. GPU ms는 별도 실측.
@@ -179,6 +197,7 @@ export class Pbr2DRenderer {
             maxInstances = 2048,
             maxLights = 8,
             lightingModels = DEFAULT_MODELS,
+            materialCapacity = 0,
             atlas = {},
             gpuPoses = false,
             heightLighting = false,
@@ -225,10 +244,24 @@ export class Pbr2DRenderer {
         if (!HAS_LIGHTING && heightLighting) {
             throw new TypeError('Height lighting requires a lit or pbr model');
         }
-        const BASE_STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES,
-            STRIDE = BASE_STRIDE + (heightLighting ? RELIEF_BYTES : 0),
-            STATIC_ATTRIBUTES = reliefAttributes(ATTRIBUTES, BASE_STRIDE, heightLighting),
-            ANIMATED_ATTRIBUTES = gpuPoses ? reliefAttributes(POSED_ATTRIBUTES, BASE_STRIDE, heightLighting) : null;
+        if (
+            !Number.isSafeInteger(materialCapacity) ||
+            materialCapacity < 0 ||
+            materialCapacity > device.maxTextureSize ||
+            (materialCapacity > 0 && device.maxTextureSize < TABLE_TEXELS + (heightLighting ? 1 : 0))
+        ) {
+            throw new RangeError('Invalid PBR material table capacity');
+        }
+        const TABLE = materialCapacity > 0,
+            POSE_OFFSET = TABLE ? TABLE_INSTANCE_FLOATS : INSTANCE_FLOATS,
+            BASE_STRIDE = (POSE_OFFSET + (gpuPoses ? POSE_FLOATS : 0)) * 4,
+            STREAM_RELIEF = heightLighting && !TABLE,
+            STRIDE = BASE_STRIDE + (STREAM_RELIEF ? RELIEF_BYTES : 0),
+            BASE_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : ATTRIBUTES,
+            STATIC_ATTRIBUTES = reliefAttributes(BASE_ATTRIBUTES, BASE_STRIDE, STREAM_RELIEF),
+            ANIMATED_ATTRIBUTES = gpuPoses
+                ? reliefAttributes(poseAttributes(BASE_ATTRIBUTES, POSE_OFFSET * 4), BASE_STRIDE, STREAM_RELIEF)
+                : null;
         if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
             throw new RangeError('Invalid PBR instance capacity');
         }
@@ -236,7 +269,8 @@ export class Pbr2DRenderer {
             throw new RangeError('PBR maxLights must be an integer from 1 to 32');
         }
         if (
-            device.maxTextures < (HAS_LIGHTING ? 2 : 1) + (gpuPoses ? 3 : 0) + (MAX_WORLD_STEPS ? 1 : 0) ||
+            device.maxTextures <
+                (HAS_LIGHTING ? 2 : 1) + (gpuPoses ? 3 : 0) + (MAX_WORLD_STEPS ? 1 : 0) + (TABLE ? 1 : 0) ||
             device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)
         ) {
             throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
@@ -250,10 +284,17 @@ export class Pbr2DRenderer {
         this.heightLighting = heightLighting;
         this.maxShadowSteps = maxShadowSteps;
         this.maxWorldSteps = MAX_WORLD_STEPS;
+        this.poseOffset = POSE_OFFSET;
         this.reliefOffset = BASE_STRIDE / 4;
         this.instanceFloats = STRIDE / 4;
         this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
         this.materials = new Map();
+        this.materialCapacity = materialCapacity;
+        this.materialTable = null;
+        this.materialRow = TABLE ? new Float32Array((TABLE_TEXELS + (heightLighting ? 1 : 0)) * 4) : null;
+        this.freeMaterialRows = TABLE
+            ? Array.from({ length: materialCapacity }, (_, i) => materialCapacity - 1 - i)
+            : null;
         this.colorAtlas = null;
         this.dataAtlas = null;
         this.staging = new Float32Array(maxInstances * this.instanceFloats);
@@ -269,31 +310,40 @@ export class Pbr2DRenderer {
         this.indexBuffer = null;
         this.instanceBuffer = null;
         try {
+            if (TABLE) {
+                this.materialTable = device.createDataTexture(this.materialRow.length / 4, materialCapacity);
+            }
             for (const MODEL of this.lightingModels) {
                 const UNLIT = MODEL === 'unlit';
                 const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS, MODEL);
                 const PIPELINES = { static: null, posed: null };
                 this.scenePipelines.set(MODEL, PIPELINES);
                 PIPELINES.static = device.createPipeline({
-                    vertex: pbr2dVertex(false, heightLighting && !UNLIT),
+                    vertex: pbr2dVertex(false, heightLighting && !UNLIT, TABLE),
                     fragment: FRAGMENT,
                     stride: 8,
                     instanceStride: STRIDE,
                     attributes: STATIC_ATTRIBUTES,
-                    uniforms: UNLIT
-                        ? UNLIT_UNIFORMS
-                        : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                    uniforms: materialUniforms(
+                        UNLIT
+                            ? UNLIT_UNIFORMS
+                            : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                        TABLE,
+                    ),
                 });
                 if (gpuPoses) {
                     PIPELINES.posed = device.createPipeline({
-                        vertex: pbr2dVertex(true, heightLighting && !UNLIT),
+                        vertex: pbr2dVertex(true, heightLighting && !UNLIT, TABLE),
                         fragment: FRAGMENT,
                         stride: 8,
                         instanceStride: STRIDE,
                         attributes: ANIMATED_ATTRIBUTES,
-                        uniforms: UNLIT
-                            ? UNLIT_POSED_UNIFORMS
-                            : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                        uniforms: materialUniforms(
+                            UNLIT
+                                ? UNLIT_POSED_UNIFORMS
+                                : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                            TABLE,
+                        ),
                     });
                 }
             }
@@ -312,27 +362,21 @@ export class Pbr2DRenderer {
                     filter: 'nearest',
                 });
                 this.worldPipeline = device.createPipeline({
-                    vertex: pbr2dVertex(false, true),
+                    vertex: pbr2dVertex(false, true, TABLE),
                     fragment: WORLD_HEIGHT_FRAGMENT,
                     stride: 8,
                     instanceStride: STRIDE,
                     attributes: STATIC_ATTRIBUTES,
-                    uniforms: WORLD_UNIFORMS,
+                    uniforms: materialUniforms(WORLD_UNIFORMS, TABLE),
                 });
                 if (gpuPoses) {
                     this.worldPosePipeline = device.createPipeline({
-                        vertex: pbr2dVertex(true, true),
+                        vertex: pbr2dVertex(true, true, TABLE),
                         fragment: WORLD_HEIGHT_FRAGMENT,
                         stride: 8,
                         instanceStride: STRIDE,
                         attributes: ANIMATED_ATTRIBUTES,
-                        uniforms: {
-                            ...WORLD_UNIFORMS,
-                            u_program: '1i',
-                            u_state: '1i',
-                            u_overrides: '1i',
-                            u_programWidth: '1i',
-                        },
+                        uniforms: materialUniforms({ ...WORLD_UNIFORMS, ...POSE_PROGRAM_UNIFORMS }, TABLE),
                     });
                 }
             }
@@ -458,6 +502,22 @@ export class Pbr2DRenderer {
                 };
             }
         }
+        if (TABLE) {
+            // Append the table after each command's existing samplers; pose/world units never overlap.
+            for (const COMMAND of [
+                this.command,
+                this.poseCommand,
+                this.unlitCommand,
+                this.unlitPoseCommand,
+                this.worldCommand,
+                this.worldPoseCommand,
+            ]) {
+                if (COMMAND) {
+                    COMMAND.uniforms.u_materialTable = COMMAND.textures.length;
+                    COMMAND.textures.push(this.materialTable);
+                }
+            }
+        }
     }
 
     _ready() {
@@ -534,6 +594,10 @@ export class Pbr2DRenderer {
         if (HEIGHT_SCALE > 0 && (!this.heightLighting || !textures.ormh)) {
             throw new TypeError('A height-enabled renderer and ORMH map are required for heightScale');
         }
+        const ROW = this.materialTable ? this.freeMaterialRows.at(-1) : -1;
+        if (ROW === undefined) {
+            throw new RangeError('PBR material table is full');
+        }
         const REGIONS = [null, null, null, null];
         try {
             for (let i = 0; i < MAPS.length; i++) {
@@ -544,6 +608,28 @@ export class Pbr2DRenderer {
                 const REGION = ATLAS.allocate(WIDTH, HEIGHT);
                 REGIONS[i] = REGION;
                 ATLAS.upload(REGION, i === 0 ? prepareAlbedo(ALBEDO) : MAPS[i], { extendEdges: true });
+            }
+            if (this.materialTable) {
+                // Store pixel origins (two per texel), layers and immutable factors, not per-frame UVs.
+                const DATA = this.materialRow;
+                DATA.fill(0);
+                const ORIGINS = [0, 4, 6, 2];
+                for (let i = 0; i < 4; i++) {
+                    const REGION = REGIONS[i];
+                    DATA[8 + i] = REGION ? REGION.layer : -1;
+                    if (REGION) {
+                        DATA[ORIGINS[i]] = REGION.x;
+                        DATA[ORIGINS[i] + 1] = REGION.y;
+                    }
+                }
+                DATA.set(COLOR, 12);
+                DATA.set(PBR, 16);
+                DATA.set(EMISSION, 20);
+                if (this.heightLighting) {
+                    DATA[24] = HEIGHT_SCALE;
+                    DATA[25] = SHADOW_STRENGTH;
+                }
+                this.device.updateDataTexture(this.materialTable, DATA, { y: ROW, height: 1 });
             }
         } catch (error) {
             for (const REGION of REGIONS) {
@@ -559,7 +645,11 @@ export class Pbr2DRenderer {
             throw error;
         }
         const HANDLE = Object.freeze({ width: WIDTH, height: HEIGHT });
+        if (this.materialTable) {
+            this.freeMaterialRows.pop();
+        }
         this.materials.set(HANDLE, {
+            row: ROW,
             regions: REGIONS,
             color: COLOR,
             pbr: PBR,
@@ -582,6 +672,9 @@ export class Pbr2DRenderer {
             }
         }
         this.materials.delete(handle);
+        if (this.materialTable) {
+            this.freeMaterialRows.push(MATERIAL.row);
+        }
         return true;
     }
 
@@ -671,17 +764,27 @@ export class Pbr2DRenderer {
             if (RECT[2] <= 0 || RECT[3] <= 0) {
                 throw new RangeError('Pose localRect extents must be positive');
             }
-            OUT.set(RECT, offset + INSTANCE_FLOATS);
-            OUT[offset + 44] = DRAW.row;
-            OUT[offset + 45] = PART;
+            OUT.set(RECT, offset + this.poseOffset);
+            OUT[offset + this.poseOffset + 4] = DRAW.row;
+            OUT[offset + this.poseOffset + 5] = PART;
             owner.noteDraw(instance.pose);
         } else if (owner) {
-            OUT[offset + 44] = -1;
-            OUT[offset + 45] = 0;
+            OUT[offset + this.poseOffset + 4] = -1;
+            OUT[offset + this.poseOffset + 5] = 0;
         }
         OUT.set(MATRIX, offset);
         OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, 'sprite height');
         OUT[offset + 7] = range(instance.opacity ?? 1, 0, 1, 'sprite opacity');
+        const EMISSION_SCALE = range(instance.emissiveIntensity ?? 1, 0, 65504, 'sprite emissive intensity');
+        if (this.materialTable) {
+            OUT[offset + 8] = x;
+            OUT[offset + 9] = y;
+            OUT[offset + 10] = width;
+            OUT[offset + 11] = height;
+            OUT[offset + 12] = MATERIAL.row;
+            OUT[offset + 13] = EMISSION_SCALE;
+            return;
+        }
         for (let i = 0; i < 4; i++) {
             const REGION = MATERIAL.regions[i],
                 UV = offset + 8 + i * 4;
@@ -698,7 +801,7 @@ export class Pbr2DRenderer {
         OUT.set(MATERIAL.color, offset + 28);
         OUT.set(MATERIAL.pbr, offset + 32);
         OUT.set(MATERIAL.emission, offset + 36);
-        OUT[offset + 39] *= range(instance.emissiveIntensity ?? 1, 0, 65504, 'sprite emissive intensity');
+        OUT[offset + 39] *= EMISSION_SCALE;
         if (this.heightLighting) {
             OUT[offset + this.reliefOffset] = MATERIAL.heightScale;
             OUT[offset + this.reliefOffset + 1] = MATERIAL.selfShadowStrength;
@@ -709,7 +812,7 @@ export class Pbr2DRenderer {
      * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
      * lightingModel selects one precompiled model for this run. Unlit ignores ambient/lights and rejects shadow steps.
      * The caller has already bound a linear color target and flushed earlier target-specific work.
-     * PERF: N × 160B (184B with gpuPoses, +8B with heightLighting); ceil(N / maxInstances) draws per call.
+     * PERF: N × stride bytes, stream 160/184B (+height 8B), table 56/80B; ceil(N / maxInstances) draws per call.
      * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
      * The caller prepares all poses with the existing MeshRenderer before submission.
      * A separately enabled pose matrix-cache owner may have its own cache update pass.
@@ -948,6 +1051,12 @@ export class Pbr2DRenderer {
                     this.device.deleteTexture(ATLAS.texture);
                 }
             }
+        }
+        if (this.materialTable) {
+            this.device.deleteTexture(this.materialTable);
+            this.materialTable = null;
+            this.materialRow = null;
+            this.freeMaterialRows = null;
         }
         this.device.deletePipeline(this.worldPosePipeline);
         this.device.deletePipeline(this.worldPipeline);

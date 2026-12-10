@@ -1,3 +1,7 @@
+## v0.67.39 (2026-12-10)
+
+- rendering: 선택형 GPU 재질 테이블(Material ID)로 정적 56B, pose 80B 인스턴스 제출. 월드 그림자와 같은 테이블을 공유하고 기존 stream 기본값은 유지합니다.
+
 ## v0.67.38 (2026-12-10)
 
 - rendering: 로딩 단계에서 선택하는 스프라이트 Unlit / 경량 Lit / Full PBR. 공통 재질과 배치를 유지하고 경량 조명에서는 GGX/Smith/Fresnel을 제외합니다. PBR 예제에서 세 모델을 비교합니다.

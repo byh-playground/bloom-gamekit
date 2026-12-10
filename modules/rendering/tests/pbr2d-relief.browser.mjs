@@ -15,6 +15,7 @@ export async function exercisePbr2DRelief(page) {
         });
         const PBR = new PBR_CLASS(DEVICE, {
             heightLighting: true,
+            materialCapacity: 8,
             maxShadowSteps: 8,
             maxLights: 2,
             atlas: { width: 64, height: 32, layers: 1 },

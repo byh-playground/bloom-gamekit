@@ -17,6 +17,7 @@ export async function exercisePbr2DPoses(page) {
         const PBR = new PBR_CLASS(DEVICE, {
             gpuPoses: true,
             lightingModels: ['pbr', 'lit', 'unlit'],
+            materialCapacity: 8,
             heightLighting: true,
             maxShadowSteps: 4,
             maxInstances: 2,

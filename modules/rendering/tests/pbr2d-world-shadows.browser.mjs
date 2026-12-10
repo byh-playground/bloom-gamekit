@@ -16,6 +16,7 @@ export async function exercisePbr2DWorldShadows(page) {
         const PBR = new PBR_CLASS(DEVICE, {
             heightLighting: true,
             lightingModels: ['lit'],
+            materialCapacity: 8,
             maxLights: 2,
             maxInstances: 1,
             worldShadows: { width: 64, height: 64, maxSteps: 16 },

@@ -2,13 +2,27 @@
 // The shader writes linear, premultiplied radiance. Presentation encoding is a separate pass.
 import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 
-export function pbr2dVertex(posed = false, heightLighting = false) {
+export function pbr2dVertex(posed = false, heightLighting = false, materialTable = false) {
     return `#version 300 es
 precision highp float;
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
+${materialTable ? '#define MATERIAL_TABLE 1' : ''}
 in vec2 a_corner;
 in vec4 i_axes;
 in vec4 i_origin;
+#ifdef MATERIAL_TABLE
+in vec4 i_crop;
+in vec2 i_materialRef;
+uniform highp sampler2D u_materialTable;
+uniform vec2 u_colorTexel;
+uniform vec2 u_dataTexel;
+vec4 mapRect(vec2 origin, vec2 texel) {
+    return vec4((origin + i_crop.xy) * texel, i_crop.zw * texel);
+}
+vec4 materialAt(int column) {
+    return texelFetch(u_materialTable, ivec2(column, int(i_materialRef.x)), 0);
+}
+#else
 in vec4 i_albedo;
 in vec4 i_normal;
 in vec4 i_ormh;
@@ -19,6 +33,9 @@ in vec4 i_pbr;
 in vec4 i_emission;
 #ifdef HEIGHT_LIGHTING
 in vec2 i_relief;
+#endif
+#endif
+#ifdef HEIGHT_LIGHTING
 flat out vec3 v_relief;
 #endif
 ${posed ? 'in vec4 i_localRect; in vec2 i_poseRef;' : ''}
@@ -50,6 +67,24 @@ void main() {
     v_normalBasis = abs(det) > 0.00000001
         ? vec4(axes[1].y, -axes[1].x, -axes[0].y, axes[0].x) * (sqrt(abs(det)) / det)
         : vec4(1.0, 0.0, 0.0, 1.0);
+    #ifdef MATERIAL_TABLE
+    // PERF: at most 6 texelFetch per vertex (+1 for relief). No material read in the fragment loop.
+    // Map origins are exact pixel coordinates; all maps share the same crop and dimensions.
+    vec4 colorOrigins = materialAt(0);
+    vec4 dataOrigins = materialAt(1);
+    vec4 i_albedo = mapRect(colorOrigins.xy, u_colorTexel);
+    vec4 i_emissive = mapRect(colorOrigins.zw, u_colorTexel);
+    vec4 i_normal = mapRect(dataOrigins.xy, u_dataTexel);
+    vec4 i_ormh = mapRect(dataOrigins.zw, u_dataTexel);
+    vec4 i_layers = materialAt(2);
+    vec4 i_color = materialAt(3);
+    vec4 i_pbr = materialAt(4);
+    vec4 i_emission = materialAt(5);
+    i_emission.a *= i_materialRef.y;
+    #ifdef HEIGHT_LIGHTING
+    vec2 i_relief = materialAt(6).xy;
+    #endif
+    #endif
     #ifdef HEIGHT_LIGHTING
     v_relief = vec3(sqrt(abs(det)), i_relief);
     #endif
