@@ -51,13 +51,13 @@ export function makePbrMaps(kind) {
                 DY = (heightAt(kind, U, V + STEP) - heightAt(kind, U, V - STEP)) / (2 * STEP),
                 LEN = Math.hypot(DX, DY, 1),
                 I = (y * SIZE + x) * 4;
-            let red = 0.32,
-                green = 0.39,
-                blue = 0.4,
+            let red,
+                green,
+                blue,
                 alpha = 1,
                 rough = 0.82,
                 metal = 0,
-                ao = 0.9,
+                ao,
                 emission = 0;
             if (kind === 'floor') {
                 const GROUT = smooth(0, 0.12, H),
