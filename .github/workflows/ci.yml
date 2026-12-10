@@ -21,6 +21,7 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+                  fetch-depth: 2
             # https://github.com/actions/setup-node/releases/tag/v7.0.0
             - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
               with:
@@ -37,13 +38,30 @@ jobs:
             - name: Install locked build tooling without lifecycle scripts
               run: npm ci --ignore-scripts --no-audit --no-fund
             - name: Build independent bundles
-              run: npm run build
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if ! npm run build; then
+                      # Report the actual formatting diff without modifying the checkout.
+                      node_modules/.bin/prettier modules/rendering/tests/pbr2d.browser.mjs | diff -u modules/rendering/tests/pbr2d.browser.mjs - || true
+                      exit 1
+                  fi
             - name: Verify region input and topology scenario
               run: |
                   node modules/region-sync/tests/region-sync.e2e.mjs
                   node modules/transport/tests/relay.e2e.mjs
             - name: Build standalone HTML previews
               run: npm run build:previews
+            - name: Verify rendering browser scenarios on PBR changes
+              if: github.event_name == 'pull_request'
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if git diff --quiet HEAD^1 HEAD -- modules/rendering/ project/tests/browser.e2e.mjs; then
+                      exit 0
+                  fi
+                  export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
+                  timeout 180s node project/tests/browser.e2e.mjs
             - name: Reject changed bytes under an existing version
               run: npm run verify:release
             - name: Verify generated manifest and bundle bytes
