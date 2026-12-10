@@ -1,5 +1,5 @@
 import { Pbr2DRenderer, PostProcess2D, WebGLDevice } from '/dist/rendering.js';
-import { makePbrMaps, showPbrMaps } from './pbr-maps.js';
+import { makePbrEnvironment, makePbrMaps, showPbrMaps } from './pbr-maps.js';
 
 const CAPACITY = 2048;
 const MAX_COUNT = 4097;
@@ -67,6 +67,7 @@ export function startPbr(canvas, statsElement) {
         maxLights: MAX_LIGHTS,
         lightingModels: ['pbr', 'lit', 'unlit'],
         spotLights: true,
+        environment: makePbrEnvironment(),
         materialCapacity: 64,
         tiledLights: { width: WIDTH, height: HEIGHT, tileSize: 32 },
         heightLighting: true,
@@ -107,6 +108,7 @@ export function startPbr(canvas, statsElement) {
             'height',
             'intensity',
             'ambient',
+            'environment',
             'normal',
             'ormh',
             'emissive',
@@ -279,6 +281,8 @@ export function startPbr(canvas, statsElement) {
         const RELIEF = LIT && field('ormh').checked ? Number(field('relief').value) : 0;
         const WORLD_STEPS = LIT && lightCount > 0 ? Number(field('world-steps').value) : 0;
         const STEPS = RELIEF > 0 && lightCount > 0 && !WORLD_STEPS ? Number(field('shadow-steps').value) : 0;
+        field('environment').disabled = !LIT;
+        field('environment-value').textContent = Number(field('environment').value).toFixed(2);
         field('relief').disabled = !LIT || !field('ormh').checked;
         field('shadow-steps').disabled = RELIEF === 0 || lightCount === 0 || WORLD_STEPS > 0;
         field('world-steps').disabled = !LIT || lightCount === 0;
@@ -308,6 +312,7 @@ export function startPbr(canvas, statsElement) {
             target: POST.target,
             projection: PROJECTION,
             lightingModel: MODEL,
+            environmentIntensity: LIT ? Number(field('environment').value) : 0,
             ambient: LIT ? AMBIENT : WHITE,
             lights: LIT ? LIGHTS : NO_LIGHTS,
             cullLights: LIT && field('cull-lights').checked,

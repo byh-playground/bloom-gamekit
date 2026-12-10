@@ -121,3 +121,29 @@ export function showPbrMaps(maps) {
         CANVAS.getContext('2d').putImageData(new ImageData(PIXELS, MAP.width, MAP.height), 0, 0);
     }
 }
+
+// Example-only studio reflection maps. Both levels are baked once; never blur at runtime.
+export function makePbrEnvironment() {
+    function map(blurred) {
+        const WIDTH = 128,
+            HEIGHT = 64,
+            DATA = new Uint8Array(WIDTH * HEIGHT * 4);
+        for (let y = 0; y < HEIGHT; y++) {
+            for (let x = 0; x < WIDTH; x++) {
+                const U = (x + 0.5) / WIDTH,
+                    V = (y + 0.5) / HEIGHT,
+                    SKY = 1 - smooth(0.38, 0.78, V),
+                    WINDOW = blurred
+                        ? Math.exp(-((U - 0.46) ** 2 + (V - 0.35) ** 2) / 0.045)
+                        : smooth(0.17, 0.08, Math.abs(U - 0.46)) * smooth(0.22, 0.16, Math.abs(V - 0.35)),
+                    I = (y * WIDTH + x) * 4;
+                DATA[I] = byte(0.16 + SKY * 0.38 + WINDOW * 0.46);
+                DATA[I + 1] = byte(0.12 + SKY * 0.48 + WINDOW * 0.4);
+                DATA[I + 2] = byte(0.12 + SKY * 0.66 + WINDOW * 0.22);
+                DATA[I + 3] = 255;
+            }
+        }
+        return { width: WIDTH, height: HEIGHT, data: DATA };
+    }
+    return { reflection: map(false), blurred: map(true), diffuse: [0.16, 0.21, 0.3] };
+}

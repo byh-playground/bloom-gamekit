@@ -183,6 +183,7 @@ export function pbr2dFragment(
     model = 'pbr',
     tiled = false,
     spotLights = false,
+    environment = false,
 ) {
     if (model === 'unlit') {
         return UNLIT_FRAGMENT;
@@ -193,6 +194,7 @@ precision highp sampler2DArray;
 ${model === 'lit' ? '#define SIMPLE_LIT 1' : ''}
 ${tiled ? '#define TILED_LIGHTS 1\nprecision highp int;' : ''}
 ${spotLights ? '#define SPOT_LIGHTS 1' : ''}
+${environment ? '#define ENVIRONMENT_LIGHTING 1' : ''}
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
@@ -203,6 +205,12 @@ uniform sampler2DArray u_data;
 uniform vec2 u_colorTexel;
 uniform vec2 u_dataTexel;
 uniform vec3 u_ambient;
+#ifdef ENVIRONMENT_LIGHTING
+uniform vec4 u_envSharp;
+uniform vec4 u_envBlur;
+uniform vec3 u_envInfo; // intensity, sharp layer, blurred layer (-1 = diffuse fallback)
+uniform vec3 u_envDiffuse;
+#endif
 uniform int u_lightCount;
 uniform vec4 u_lightPositionRadius[MAX_LIGHTS];
 uniform vec4 u_lightColorType[MAX_LIGHTS];
@@ -362,6 +370,29 @@ void main() {
     vec3 f0 = mix(vec3(0.04), base, metal);
     vec3 radiance = u_ambient * base * ao * (1.0 - metal);
     const vec3 view = vec3(0.0, 0.0, 1.0);
+    #ifdef ENVIRONMENT_LIGHTING
+    // PERF: fixed-view approximate IBL, one or two atlas reads once per pixel, independent of light count.
+    if (u_envInfo.x > 0.0) {
+        vec3 reflectedEnv = reflect(-view, n);
+        float longitude = abs(reflectedEnv.x) + abs(reflectedEnv.z) > 0.00001
+            ? atan(reflectedEnv.x, reflectedEnv.z) / (2.0 * PI) + 0.5 : 0.5;
+        vec2 envUv = vec2(longitude, acos(clamp(-reflectedEnv.y, -1.0, 1.0)) / PI);
+        vec3 blurredEnv = u_envDiffuse;
+        if (u_envInfo.z >= 0.0) {
+            blurredEnv = texture(u_colors, atlasUVAt(u_envBlur, u_envInfo.z, u_colorTexel, envUv)).rgb;
+        }
+        vec3 envSpec = blurredEnv;
+        if (roughness < 1.0) {
+            vec3 sharpEnv = texture(u_colors, atlasUVAt(u_envSharp, u_envInfo.y, u_colorTexel, envUv)).rgb;
+            envSpec = mix(sharpEnv, blurredEnv, roughness * roughness);
+        }
+        float edge = 1.0 - max(dot(n, view), 0.0);
+        float edge2 = edge * edge;
+        vec3 fEnv = f0 + (max(vec3(1.0 - roughness), f0) - f0) * edge2 * edge2 * edge;
+        vec3 envDiffuse = u_envDiffuse * base * (1.0 - metal) * (1.0 - fEnv);
+        radiance += (envDiffuse + envSpec * fEnv) * (ao * u_envInfo.x);
+    }
+    #endif
     #ifdef SIMPLE_LIT
     // PERF: once per fragment, not per light. Fixed-view Phong approximation; no GGX/Smith/Fresnel.
     vec3 reflected = reflect(-view, n);
