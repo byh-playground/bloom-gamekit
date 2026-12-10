@@ -221,6 +221,8 @@ export function startPbr(canvas, statsElement) {
         const STATS = DEVICE.stats;
         statsElement.textContent = `${count}개 · 광원 ${EXAMPLE.activeLights}개 · 장면 ${EXAMPLE.draws} draw + 그림자 ${EXAMPLE.shadowDraws} + 후처리 ${EXAMPLE.postDraws}`;
         field('total-draws').textContent = String(STATS.drawCalls);
+        field('vao-hits').textContent = STATS.vertexLayoutHits + ' / ' + STATS.vertexLayoutUpdates;
+        field('vao-writes').textContent = String(STATS.vertexAttributeWrites);
         field('upload').textContent = (STATS.bufferBytes / 1024).toFixed(1) + ' KiB';
         field('memory').textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + ' MiB';
         field('cpu').textContent = EXAMPLE.cpuSubmitMs.toFixed(2) + ' ms';

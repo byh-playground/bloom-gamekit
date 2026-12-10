@@ -195,6 +195,39 @@ export async function exerciseWebGLDevice(page) {
         NEAR(PIXEL(), [128, 0, 128, 255], 'straight-alpha Rally material');
         D.endFrame();
 
+        // Reuse the same VAO across streamed uploads, buffer/layout switches and external invalidation.
+        const OTHER_BUFFER = D.createVertexBuffer();
+        const INDEX = D.createIndexBuffer();
+        D.uploadIndices(INDEX, Uint16Array.of(0, 1, 2, 3, 4, 5));
+        D.beginFrame();
+        D.uploadVertices(BUFFER, RED);
+        const LAYOUT_COMMAND = { pipeline: PIPELINE, buffer: BUFFER, count: 6, uniforms: UNIFORMS };
+        D.draw(LAYOUT_COMMAND);
+        D.uploadVertices(BUFFER, BLUE);
+        D.draw(LAYOUT_COMMAND);
+        NEAR(PIXEL(), [0, 0, 255, 255], 'same layout observes new stream bytes');
+        D.uploadVertices(OTHER_BUFFER, GREEN);
+        D.draw({ ...LAYOUT_COMMAND, buffer: OTHER_BUFFER, indexBuffer: INDEX });
+        NEAR(PIXEL(), [0, 255, 0, 255], 'indexed draw observes the other buffer');
+        D.uploadVertices(BUFFER, RED);
+        D.draw({ ...LAYOUT_COMMAND, indexBuffer: INDEX });
+        NEAR(PIXEL(), [255, 0, 0, 255], 'indexed layout switches vertex source');
+        D.deleteIndexBuffer(INDEX);
+        D.draw(LAYOUT_COMMAND);
+        NEAR(PIXEL(), [255, 0, 0, 255], 'nonindexed draw after index deletion');
+        GL.bindVertexArray(D.vertexArray);
+        for (let i = 0; i < D.maxVertexAttributes; i++) {
+            GL.disableVertexAttribArray(i);
+        }
+        GL.bindVertexArray(null);
+        D.invalidateVertexLayout();
+        D.uploadVertices(BUFFER, BLUE);
+        D.draw(LAYOUT_COMMAND);
+        NEAR(PIXEL(), [0, 0, 255, 255], 'explicit raw VAO invalidation restores attributes');
+        CHECK(GL.getError() === GL.NO_ERROR, 'layout switching remains GL-error-free');
+        D.endFrame();
+        D.deleteVertexBuffer(OTHER_BUFFER);
+
         // Shader/material policy stays game-owned: same resource core binds FPV11 gradients/white mask.
         const BATCH = D.createPipeline({
             vertex: 'attribute vec2 p;attribute vec2 uv;attribute vec4 c;attribute float slot;attribute float mode;attribute float white;varying vec2 t;varying vec4 color;varying float s;varying float m;varying float w;void main(){gl_Position=vec4(p,0.,1.);t=uv;color=c;s=slot;m=mode;w=white;}',

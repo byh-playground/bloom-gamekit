@@ -1,3 +1,7 @@
+## v0.67.41 (2026-12-10)
+
+- rendering: 장치 소유 VAO의 반복 레이아웃과 변경되지 않은 정점 속성 상태 재사용. 기존 명시적 렌더 상태 및 context 복구 유지, 프레임별 진단 추가.
+
 ## v0.67.40 (2026-12-10)
 
 - rendering: 월드 그림자 전용 stream 80/104B, table 56/80B. 높이장 vertex에서 normal/BRDF/emission을 제외하고 기존 인스턴스 buffer를 재사용합니다.
