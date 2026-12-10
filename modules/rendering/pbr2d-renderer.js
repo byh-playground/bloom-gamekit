@@ -86,9 +86,7 @@ function lightUniforms(uniforms, tiled, spots, environment) {
         ...uniforms,
         ...(tiled ? { u_tileMasks: '1i', u_tileSize: '1f', u_useTiles: '1i' } : {}),
         ...(spots ? { u_spotAxisOuter: '4fv', u_spotInner: '1fv' } : {}),
-        ...(environment
-            ? { u_envSharp: '4f', u_envBlur: '4f', u_envInfo: '3f', u_envDiffuse: '3f' }
-            : {}),
+        ...(environment ? { u_envSharp: '4f', u_envBlur: '4f', u_envInfo: '3f', u_envDiffuse: '3f' } : {}),
     };
 }
 
