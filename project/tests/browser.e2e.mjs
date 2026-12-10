@@ -1589,6 +1589,12 @@ try {
         await EXAMPLES_PAGE.selectOption('#pbr-mode', 'albedo');
         const ALBEDO_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(120, 200));
         assert.notDeepEqual(ALBEDO_PIXEL, PBR_RESULT.first, 'PBR lighting changes the material pixels');
+        await EXAMPLES_PAGE.selectOption('#pbr-mode', 'fast');
+        const FAST_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(120, 200));
+        assert.notDeepEqual(FAST_PIXEL, ALBEDO_PIXEL, 'Lit responds to lights');
+        assert.match(await EXAMPLES_PAGE.locator('#pbr-lighting-model').textContent(), /Phong/);
+        await EXAMPLES_PAGE.selectOption('#pbr-mode', 'unlit');
+        assert.match(await EXAMPLES_PAGE.locator('#pbr-lighting-model').textContent(), /Unlit/);
         await EXAMPLES_PAGE.selectOption('#pbr-mode', 'lit');
         await PRESS('#pbr-normal');
         assert.equal(await EXAMPLES_PAGE.isChecked('#pbr-normal'), false);

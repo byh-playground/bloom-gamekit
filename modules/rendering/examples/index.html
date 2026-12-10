@@ -230,6 +230,7 @@
             <p id="stats-pbr" aria-live="polite"></p>
             <p id="pbr-hdr-support"></p>
             <p id="pbr-shadow-cost"></p>
+            <p id="pbr-lighting-model"></p>
             <div class="pbr-metrics">
                 <div>전체 draw<strong id="pbr-total-draws">—</strong></div>
                 <div>버퍼 업로드/frame<strong id="pbr-upload">—</strong></div>
@@ -265,7 +266,9 @@
                 <label>
                     표시
                     <select id="pbr-mode">
-                        <option value="lit">PBR 조명</option>
+                        <option value="lit">Full PBR · GGX</option>
+                        <option value="fast">경량 Lit · Phong</option>
+                        <option value="unlit">Unlit · 발광 포함</option>
                         <option value="albedo">Albedo 원본</option>
                     </select>
                 </label>
@@ -347,8 +350,8 @@
                     계산하지 않습니다.
                 </li>
                 <li>
-                    Albedo 비교도 동일한 PBR 제출 경로입니다. CPU 제출 시간과 지원 기기의 비동기 GPU timer는 별도로
-                    표시합니다.
+                    PBR/Lit/Unlit은 로딩 때 컴파일하고 동일한 재질과 버퍼를 공유합니다. CPU 제출 시간과 지원 기기의
+                    비동기 GPU timer는 별도로 표시합니다.
                 </li>
             </ul>
         </section>
