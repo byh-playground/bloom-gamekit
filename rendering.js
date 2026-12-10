@@ -12205,9 +12205,10 @@ var FontAssetLoader = class {
 };
 
 // modules/rendering/pbr2d-shader.js
-function pbr2dVertex(posed = false) {
+function pbr2dVertex(posed = false, heightLighting = false) {
   return `#version 300 es
 precision highp float;
+${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
 in vec2 a_corner;
 in vec4 i_axes;
 in vec4 i_origin;
@@ -12219,6 +12220,10 @@ in vec4 i_layers;
 in vec4 i_color;
 in vec4 i_pbr;
 in vec4 i_emission;
+#ifdef HEIGHT_LIGHTING
+in vec2 i_relief;
+flat out vec3 v_relief;
+#endif
 ${posed ? "in vec4 i_localRect; in vec2 i_poseRef;" : ""}
 uniform mat3 u_projection;
 out vec2 v_corner;
@@ -12248,6 +12253,9 @@ void main() {
     v_normalBasis = abs(det) > 0.00000001
         ? vec4(axes[1].y, -axes[1].x, -axes[0].y, axes[0].x) * (sqrt(abs(det)) / det)
         : vec4(1.0, 0.0, 0.0, 1.0);
+    #ifdef HEIGHT_LIGHTING
+    v_relief = vec3(sqrt(abs(det)), i_relief);
+    #endif
     v_albedo = i_albedo;
     v_normal = i_normal;
     v_ormh = i_ormh;
@@ -12274,11 +12282,13 @@ if (i_poseRef.x >= 0.0) {
     if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
 }
 `;
-function pbr2dFragment(maxLights) {
+function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0) {
   return `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 #define MAX_LIGHTS ${maxLights}
+${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
+#define MAX_SHADOW_STEPS ${maxShadowSteps}
 const float PI = 3.141592653589793;
 uniform sampler2DArray u_colors;
 uniform sampler2DArray u_data;
@@ -12299,12 +12309,23 @@ flat in vec4 v_layers;
 flat in vec4 v_color;
 flat in vec4 v_pbr;
 flat in vec4 v_emission;
+#ifdef HEIGHT_LIGHTING
+flat in vec3 v_relief;
+uniform float u_heightStrength;
+#endif
+#if MAX_SHADOW_STEPS > 0
+uniform int u_shadowSteps;
+uniform float u_shadowBias;
+#endif
 out vec4 fragColor;
 
-vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
+vec3 atlasUVAt(vec4 rect, float layer, vec2 texel, vec2 corner) {
     // Clamp within the selected sprite-sheet frame, including bilinear samples at its edges.
     vec2 margin = texel * 0.5;
-    return vec3(clamp(rect.xy + rect.zw * v_corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+    return vec3(clamp(rect.xy + rect.zw * corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
+    return atlasUVAt(rect, layer, texel, v_corner);
 }
 float geometryTerm(float cosine, float k) {
     return cosine / max(cosine * (1.0 - k) + k, 0.0001);
@@ -12312,6 +12333,36 @@ float geometryTerm(float cosine, float k) {
 vec3 fresnel(float cosine, vec3 f0) {
     return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
 }
+#if MAX_SHADOW_STEPS > 0
+float edgeTravel(float p, float speed) {
+    if (abs(speed) < 0.000001) return 1e9;
+    return ((speed > 0.0 ? 1.0 : 0.0) - p) / speed;
+}
+float reliefVisibility(float surfaceHeight, float reliefRatio, vec3 l, float lightTravel) {
+    if (u_shadowSteps == 0 || reliefRatio <= 0.0 || v_relief.z <= 0.0 || v_relief.x <= 0.000001) return 1.0;
+    // v_normalBasis = sqrt(abs(det(A))) * inverseTranspose(A).
+    // Its transpose maps travel in geometric-mean sprite units back to local UV, even when mirrored or posed.
+    vec2 uvRate = transpose(mat2(v_normalBasis.xy, v_normalBasis.zw)) * l.xy;
+    if (dot(uvRate, uvRate) < 0.0000000001) return 1.0;
+    float rise = l.z / reliefRatio;
+    float limit = min(lightTravel / v_relief.x,
+        min(edgeTravel(v_corner.x, uvRate.x), edgeTravel(v_corner.y, uvRate.y)));
+    if (rise > 0.000001) limit = min(limit, (1.0 - surfaceHeight) / rise);
+    if (limit <= 0.0) return 1.0;
+    // PERF: at most shadowSteps additional ORMH reads per selected light; no extra draw or texture.
+    // End at the frame edge, height ceiling or point light, so we never sample a neighboring atlas frame.
+    float stepSize = limit / float(u_shadowSteps);
+    for (int i = 0; i < MAX_SHADOW_STEPS; ++i) {
+        if (i >= u_shadowSteps) break;
+        float t = (float(i) + 0.5) * stepSize;
+        vec2 corner = v_corner + uvRate * t;
+        float blocker = textureLod(u_data, atlasUVAt(v_ormh, v_layers.z, u_dataTexel, corner), 0.0).a;
+        // Zero is the base plane, including transparent padding. Only raised relief occludes this local ray.
+        if (blocker > max(0.0, surfaceHeight + rise * t) + u_shadowBias) return 1.0 - v_relief.z;
+    }
+    return 1.0;
+}
+#endif
 void main() {
     // PERF: one mandatory texture read; reject transparent pixels before optional maps and the light loop.
     vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x, u_colorTexel));
@@ -12326,10 +12377,21 @@ void main() {
         vec2 xy = mat2(v_normalBasis.xy, v_normalBasis.zw) * vec2(local.x, -local.y);
         n = normalize(vec3(xy * v_pbr.x, max(local.z, 0.001)));
     }
+    vec3 surfacePosition = v_world;
+    #ifdef HEIGHT_LIGHTING
+    vec4 orm = vec4(1.0, 1.0, 1.0, 0.0);
+    if (v_layers.z >= 0.0) {
+        orm = texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel));
+    }
+    // Reuse ORM's alpha: adjust only the lighting position, not geometry, silhouette or depth order.
+    float reliefRatio = v_relief.y * u_heightStrength;
+    surfacePosition.z += orm.a * reliefRatio * v_relief.x;
+    #else
     vec3 orm = vec3(1.0);
     if (v_layers.z >= 0.0) {
         orm = texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel)).rgb;
     }
+    #endif
     float ao = mix(1.0, orm.r, v_pbr.y);
     float roughness = clamp(orm.g * v_pbr.z, 0.045, 1.0);
     float metal = clamp(orm.b * v_pbr.w, 0.0, 1.0);
@@ -12349,9 +12411,17 @@ void main() {
         vec4 ct = u_lightColorType[i];
         vec3 direction = pr.xyz;
         float attenuation = 1.0;
+        #if MAX_SHADOW_STEPS > 0
+        float lightTravel = 1e12;
+        if (mod(ct.w, 2.0) < 0.5) {
+        #else
         if (ct.w < 0.5) {
-            direction -= v_world;
+        #endif
+            direction -= surfacePosition;
             float distanceToLight = length(direction);
+            #if MAX_SHADOW_STEPS > 0
+            lightTravel = distanceToLight;
+            #endif
             if (distanceToLight >= pr.w) continue;
             attenuation = 1.0 - smoothstep(0.0, pr.w, distanceToLight);
         }
@@ -12360,6 +12430,12 @@ void main() {
         vec3 l = direction * inversesqrt(len2);
         float nl = max(dot(n, l), 0.0);
         if (nl <= 0.0) continue;
+        #if MAX_SHADOW_STEPS > 0
+        if (ct.w >= 2.0 && v_layers.z >= 0.0) {
+            attenuation *= reliefVisibility(orm.a, reliefRatio, l, lightTravel);
+            if (attenuation <= 0.0) continue;
+        }
+        #endif
         vec3 hv = l + view;
         float h2 = dot(hv, hv);
         if (h2 < 0.0000001) continue;
@@ -12390,6 +12466,8 @@ var INSTANCE_FLOATS = 40;
 var INSTANCE_BYTES = INSTANCE_FLOATS * 4;
 var POSED_FLOATS = INSTANCE_FLOATS + 6;
 var POSED_BYTES = POSED_FLOATS * 4;
+var RELIEF_BYTES = 8;
+var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
 var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
 var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
 var ATTRIBUTES2 = [
@@ -12421,6 +12499,19 @@ var POSED_UNIFORMS = {
   u_overrides: "1i",
   u_programWidth: "1i"
 };
+function reliefAttributes(attributes, offset, enabled) {
+  return enabled ? [...attributes, { name: "i_relief", size: 2, offset, source: "instance" }] : attributes;
+}
+function reliefUniforms(uniforms, enabled, maxShadowSteps) {
+  if (!enabled) {
+    return uniforms;
+  }
+  return {
+    ...uniforms,
+    u_heightStrength: "1f",
+    ...maxShadowSteps ? { u_shadowSteps: "1i", u_shadowBias: "1f" } : {}
+  };
+}
 var WHITE5 = Object.freeze([1, 1, 1, 1]);
 var WHITE_RGB = Object.freeze([1, 1, 1]);
 var BLACK2 = Object.freeze([0, 0, 0]);
@@ -12483,28 +12574,48 @@ var Pbr2DRenderer = class {
    * (+24B, 2,048개 기준 CPU/GPU 각각 +48KiB), sampler 5개, vertex attribute 13개가 필요하다.
    * pose당 기존 state/override 텍스처 비용은 별도이며, GPU 키프레임 연산은 정점 6개마다 실행된다.
    * 동일 pose owner 내 일반/포즈 quad는 한 배치에 남고 추가 pose pass는 만들지 않는다.
+   * @param {boolean} [options.heightLighting=false] ORMH.A 높이만으로 조명 위치를 보정한다.
+   * 기존 ORM 샘플을 재사용한다. true일 때 +8B/instance(+16KiB씩 기본 CPU/GPU staging).
+   * @param {number} [options.maxShadowSteps=0] 0/4/8/16. heightLighting 필수, 생성 시 컴파일.
+   * draw에서 shadowSteps와 light.selfShadow:true를 함께 지정해야 ray marching을 수행한다.
+   * PERF: F(조명 fragment) × S(그림자 광원 수) × steps(최대 16) 추가 height reads 상한.
+   * 1080p 1회 피복, 그림자 광원 1개 × 8 steps = 최대 16.59M reads/frame; 20개면 331.78M.
+   * 추가 draw/texture/target은 없지만 모바일 fill-rate 비용이 크다. GPU ms 별도 실측.
    */
-  constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {}, gpuPoses = false } = {}) {
+  constructor(device, {
+    maxInstances = 2048,
+    maxLights = 8,
+    atlas = {},
+    gpuPoses = false,
+    heightLighting = false,
+    maxShadowSteps = 0
+  } = {}) {
     if (!device?.createPipeline || !device.draw || device.state !== "ready" || device.active) {
       throw new TypeError("A ready WebGLDevice outside a frame is required");
     }
     if (typeof gpuPoses !== "boolean") {
       throw new TypeError("gpuPoses must be a boolean");
     }
-    const STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES;
+    if (typeof heightLighting !== "boolean" || !SHADOW_STEPS.includes(maxShadowSteps) || maxShadowSteps > 0 && !heightLighting) {
+      throw new RangeError("Height lighting is required for maxShadowSteps 4, 8 or 16");
+    }
+    const BASE_STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES, STRIDE = BASE_STRIDE + (heightLighting ? RELIEF_BYTES : 0), STATIC_ATTRIBUTES = reliefAttributes(ATTRIBUTES2, BASE_STRIDE, heightLighting), ANIMATED_ATTRIBUTES = gpuPoses ? reliefAttributes(POSED_ATTRIBUTES, BASE_STRIDE, heightLighting) : null;
     if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
       throw new RangeError("Invalid PBR instance capacity");
     }
     if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
       throw new RangeError("PBR maxLights must be an integer from 1 to 32");
     }
-    if (device.maxTextures < (gpuPoses ? 5 : 2) || device.maxVertexAttributes < (gpuPoses ? POSED_ATTRIBUTES.length : ATTRIBUTES2.length)) {
+    if (device.maxTextures < (gpuPoses ? 5 : 2) || device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)) {
       throw new Error("Insufficient GPU texture units or vertex attributes for PBR sprites");
     }
     this.device = device;
     this.maxInstances = maxInstances;
     this.maxLights = maxLights;
     this.gpuPoses = gpuPoses;
+    this.heightLighting = heightLighting;
+    this.maxShadowSteps = maxShadowSteps;
+    this.reliefOffset = BASE_STRIDE / 4;
     this.instanceFloats = STRIDE / 4;
     this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
     this.materials = /* @__PURE__ */ new Map();
@@ -12519,23 +12630,23 @@ var Pbr2DRenderer = class {
     this.cornerBuffer = null;
     this.instanceBuffer = null;
     try {
-      const FRAGMENT3 = pbr2dFragment(maxLights);
+      const FRAGMENT3 = pbr2dFragment(maxLights, heightLighting, maxShadowSteps);
       this.pipeline = device.createPipeline({
-        vertex: pbr2dVertex(),
+        vertex: pbr2dVertex(false, heightLighting),
         fragment: FRAGMENT3,
         stride: 8,
         instanceStride: STRIDE,
-        attributes: ATTRIBUTES2,
-        uniforms: UNIFORMS2
+        attributes: STATIC_ATTRIBUTES,
+        uniforms: reliefUniforms(UNIFORMS2, heightLighting, maxShadowSteps)
       });
       if (gpuPoses) {
         this.posePipeline = device.createPipeline({
-          vertex: pbr2dVertex(true),
+          vertex: pbr2dVertex(true, heightLighting),
           fragment: FRAGMENT3,
           stride: 8,
           instanceStride: STRIDE,
-          attributes: POSED_ATTRIBUTES,
-          uniforms: POSED_UNIFORMS
+          attributes: ANIMATED_ATTRIBUTES,
+          uniforms: reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps)
         });
       }
       this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS2.byteLength });
@@ -12559,6 +12670,13 @@ var Pbr2DRenderer = class {
       u_lightPositionRadius: this.lightPositions,
       u_lightColorType: this.lightColors
     };
+    if (heightLighting) {
+      this.uniforms.u_heightStrength = 1;
+      if (maxShadowSteps) {
+        this.uniforms.u_shadowSteps = 0;
+        this.uniforms.u_shadowBias = 0.015;
+      }
+    }
     this.command = {
       pipeline: this.pipeline,
       buffer: this.cornerBuffer,
@@ -12644,6 +12762,10 @@ var Pbr2DRenderer = class {
       EMISSION_COLOR[2],
       range(factors.emissiveIntensity ?? 1, 0, 65504, "emissiveIntensity")
     );
+    const HEIGHT_SCALE = range(factors.heightScale ?? 0, 0, 1, "heightScale"), SHADOW_STRENGTH = range(factors.selfShadowStrength ?? 1, 0, 1, "selfShadowStrength");
+    if (HEIGHT_SCALE > 0 && (!this.heightLighting || !textures.ormh)) {
+      throw new TypeError("A height-enabled renderer and ORMH map are required for heightScale");
+    }
     const REGIONS = [null, null, null, null];
     try {
       for (let i = 0; i < MAPS.length; i++) {
@@ -12673,7 +12795,9 @@ var Pbr2DRenderer = class {
       regions: REGIONS,
       color: COLOR,
       pbr: PBR,
-      emission: EMISSION
+      emission: EMISSION,
+      heightScale: HEIGHT_SCALE,
+      selfShadowStrength: SHADOW_STRENGTH
     });
     return HANDLE;
   }
@@ -12717,7 +12841,7 @@ var Pbr2DRenderer = class {
       this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
       this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
       this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
-      this.lightColors[OFFSET + 3] = DIRECTIONAL ? 1 : 0;
+      this.lightColors[OFFSET + 3] = (DIRECTIONAL ? 1 : 0) + (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0);
     }
     this.uniforms.u_lightCount = lights.length;
   }
@@ -12782,18 +12906,32 @@ var Pbr2DRenderer = class {
     OUT.set(MATERIAL.pbr, offset + 32);
     OUT.set(MATERIAL.emission, offset + 36);
     OUT[offset + 39] *= range(instance.emissiveIntensity ?? 1, 0, 65504, "sprite emissive intensity");
+    if (this.heightLighting) {
+      OUT[offset + this.reliefOffset] = MATERIAL.heightScale;
+      OUT[offset + this.reliefOffset + 1] = MATERIAL.selfShadowStrength;
+    }
   }
   /**
    * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
    * The caller has already bound a linear color target and flushed earlier target-specific work.
-   * PERF: N × 160B (184B with gpuPoses) stream upload; ceil(N / maxInstances) draws per call.
+   * PERF: N × 160B (184B with gpuPoses, +8B with heightLighting); ceil(N / maxInstances) draws per call.
    * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
    * The caller prepares all poses with the existing MeshRenderer before submission.
    * A separately enabled pose matrix-cache owner may have its own cache update pass.
-   * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA32F 31.64MiB.
-   * RGBA8 clips radiance > 1. HDR, resolve, Bloom, height ray marching are not implemented here.
+   * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA16F 15.82MiB; RGBA32F 31.64MiB.
+   * RGBA8 clips radiance > 1. PostProcess2D owns HDR resolve and Bloom.
+   * heightStrength (0..1) scales material relief. shadowSteps (0/4/8/16) must fit the prepared maximum.
+   * shadowBias is in normalized height units. Only light.selfShadow === true performs the height ray march.
    */
-  draw(instances, { target, projection, ambient = BLACK2, lights = EMPTY_LIGHTS } = {}) {
+  draw(instances, {
+    target,
+    projection,
+    ambient = BLACK2,
+    lights = EMPTY_LIGHTS,
+    heightStrength = 1,
+    shadowSteps = 0,
+    shadowBias = 0.015
+  } = {}) {
     this._ready();
     if (!this.device.active || !target || this.device.activeRenderTarget !== target) {
       throw new Error("PBR draw requires an explicitly bound linear render target");
@@ -12807,6 +12945,16 @@ var Pbr2DRenderer = class {
     this.uniforms.u_projection = vector(projection, 9, -1e12, 1e12, "projection");
     this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, "ambient");
     this._lights(lights);
+    if (!SHADOW_STEPS.includes(shadowSteps) || shadowSteps > this.maxShadowSteps) {
+      throw new RangeError("shadowSteps must be 0, 4, 8 or 16 within the prepared capacity");
+    }
+    if (this.heightLighting) {
+      this.uniforms.u_heightStrength = range(heightStrength, 0, 1, "heightStrength");
+      if (this.maxShadowSteps) {
+        this.uniforms.u_shadowSteps = shadowSteps;
+        this.uniforms.u_shadowBias = range(shadowBias, 0, 0.1, "shadowBias");
+      }
+    }
     if (!this.colorAtlas || this.colorAtlas.disposed) {
       throw new Error("No live PBR material atlas");
     }
@@ -12847,6 +12995,13 @@ var Pbr2DRenderer = class {
       this.poseUniforms.u_ambient = this.uniforms.u_ambient;
       this.poseUniforms.u_lightCount = this.uniforms.u_lightCount;
       this.poseUniforms.u_programWidth = poseDraw.programWidth;
+      if (this.heightLighting) {
+        this.poseUniforms.u_heightStrength = this.uniforms.u_heightStrength;
+        if (this.maxShadowSteps) {
+          this.poseUniforms.u_shadowSteps = this.uniforms.u_shadowSteps;
+          this.poseUniforms.u_shadowBias = this.uniforms.u_shadowBias;
+        }
+      }
     }
     this.colorTexel[0] = 1 / this.colorAtlas.width;
     this.colorTexel[1] = 1 / this.colorAtlas.height;
