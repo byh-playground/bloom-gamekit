@@ -12111,6 +12111,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
   var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
   var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
+  var LIGHTING_MODELS = Object.freeze(["pbr", "lit", "unlit"]);
+  var DEFAULT_MODELS = Object.freeze(["pbr"]);
   var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
   var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
   var QUAD_INDICES = Uint16Array.of(0, 1, 2, 2, 1, 3);
@@ -12136,13 +12138,19 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     u_lightPositionRadius: "4fv",
     u_lightColorType: "4fv"
   };
-  var POSED_UNIFORMS = {
-    ...UNIFORMS2,
+  var UNLIT_UNIFORMS = {
+    u_projection: "matrix3fv",
+    u_colors: "1i",
+    u_colorTexel: "2f"
+  };
+  var POSE_PROGRAM_UNIFORMS = {
     u_program: "1i",
     u_state: "1i",
     u_overrides: "1i",
     u_programWidth: "1i"
   };
+  var POSED_UNIFORMS = { ...UNIFORMS2, ...POSE_PROGRAM_UNIFORMS };
+  var UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
   var WHITE5 = Object.freeze([1, 1, 1, 1]);
   var WHITE_RGB = Object.freeze([1, 1, 1]);
   var BLACK2 = Object.freeze([0, 0, 0]);
