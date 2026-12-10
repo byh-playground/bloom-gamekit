@@ -7,7 +7,7 @@
     },
     {
       "file": "rendering.js",
-      "sha256": "03ccf3867d3d68579ada3bd5ad06d408a87117865e5d5c26f2e4db93d069dd3e"
+      "sha256": "b0e748e328165368b920750e3095e4f8b309e1b7cfd4d6ec3f91646f86ee5c35"
     },
     {
       "file": "vector-assets.js",
@@ -67,7 +67,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "e80fe14dd7f77a2e876155f496121e514b03769b64cc535e01f1062c552573df"
+      "sha256": "619ccf18a295ec7f0a0951903b32645c28e70ef5fa6a3e3f0debabdfce9fa192"
     },
     {
       "file": "replay.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "593bda377e01e120f9953bf844b25645cf86c3d0b60dc8e1d5a97a08080db570"
+      "sha256": "0b8ccc2dcd321b876626a006e4c488cab2788641fbe48a9bbcd552c1d20959ca"
     },
     {
       "file": "camera.js",

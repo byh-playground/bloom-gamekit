@@ -12491,6 +12491,7 @@ function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, ma
 precision highp float;
 precision highp sampler2DArray;
 ${model === "lit" ? "#define SIMPLE_LIT 1" : ""}
+${model === "relief" ? "#define SPRITE_RELIEF 1" : ""}
 ${tiled ? "#define TILED_LIGHTS 1\nprecision highp int;" : ""}
 ${spotLights ? "#define SPOT_LIGHTS 1" : ""}
 ${environment ? "#define ENVIRONMENT_LIGHTING 1" : ""}
@@ -12667,7 +12668,12 @@ void main() {
     float roughness = clamp(orm.g * v_pbr.z, 0.045, 1.0);
     float metal = clamp(orm.b * v_pbr.w, 0.0, 1.0);
     vec3 f0 = mix(vec3(0.04), base, metal);
+    #ifdef SPRITE_RELIEF
+    // Albedo anchors the painted color. AO adds detail instead of re-lighting its baked shadows.
+    vec3 radiance = u_ambient * base * mix(1.0, ao, 0.22);
+    #else
     vec3 radiance = u_ambient * base * ao * (1.0 - metal);
+    #endif
     const vec3 view = vec3(0.0, 0.0, 1.0);
     #ifdef ENVIRONMENT_LIGHTING
     // PERF: fixed-view approximate IBL, one or two atlas reads once per pixel, independent of light count.
@@ -12797,7 +12803,18 @@ void main() {
         vec3 specular = distribution * visibility * f / max(4.0 * nv * nl, 0.0001);
         vec3 diffuse = (1.0 - f) * (1.0 - metal) * base / PI;
         #endif
+        #ifdef SPRITE_RELIEF
+        // Quantize the directional response, never the albedo. The narrow top lobe
+        // reveals small normal-map details without darkening the whole sprite.
+        float midBand = smoothstep(0.25, 0.31, nl);
+        float highBand = smoothstep(0.65, 0.73, nl);
+        float detail = smoothstep(0.76, 0.98, nl);
+        float relief = 0.13 * midBand + 0.23 * highBand + 0.08 * detail;
+        float sheen = smoothstep(0.012, 0.055, specular.r) * 0.014;
+        radiance += (base * relief * (1.0 - metal * 0.35) + sheen * sqrt(base)) * ct.rgb * attenuation;
+        #else
         radiance += (diffuse + specular) * ct.rgb * (nl * attenuation);
+        #endif
     }
     // PERF: independent emissive is at most one texture read; it never adds light iterations or a bloom pass.
     vec3 emission = v_emission.rgb;
@@ -13002,8 +13019,11 @@ var RELIEF_BYTES = 8;
 var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
 var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
 var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
-var LIGHTING_MODELS = Object.freeze(["pbr", "lit", "unlit"]);
+var LIGHTING_MODELS = Object.freeze(["pbr", "lit", "relief", "unlit"]);
 var DEFAULT_MODELS = Object.freeze(["pbr"]);
+var SPRITE_MODELS = Object.freeze(["relief"]);
+var NEUTRAL_FILL = Object.freeze([1, 1, 1]);
+var SPRITE_FILL = Object.freeze([0.8, 0.8, 0.8]);
 var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
 var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
 var QUAD_INDICES = Uint16Array.of(0, 1, 2, 2, 1, 3);
@@ -13145,7 +13165,8 @@ var Pbr2DRenderer = class {
    * @param {number} [options.maxInstances=2048] 연속 구간 N개의 draw = ceil(N / capacity).
    * CPU staging과 GPU instance buffer는 각각 capacity × 160B 선할당(기본 각각 320KiB).
    * 용량이 작으면 draw/업로드 호출이 늘고, 커지면 예약 메모리가 증가한다.
-   * @param {string[]} [options.lightingModels=['pbr']] 로딩 때 준비할 모델(pbr/lit/unlit), 첫 모델이 기본값.
+   * @param {'pbr'|'sprite'} [options.lightingProfile='pbr'] sprite는 원본 색 기반 스프라이트 입체 조명.
+   * @param {string[]} [options.lightingModels] 직접 선택 시 프로필보다 우선. pbr/lit/relief/unlit 중 첫 모델이 draw 기본값.
    * PERF: lit은 정규화 half-vector/GGX/Smith/Fresnel 대신 fragment당 reflection 1회 및 광원당 dot/제곱 lobe.
    * unlit은 광원 루프/normal/ORMH reads와 data sampler를 컴파일 단계에서 제외한다.
    * 모델마다 static(선택 시 pose) 프로그램만 추가; atlas/instance buffer 공유. 모델 전환은 명시적 draw 경계.
@@ -13193,7 +13214,8 @@ var Pbr2DRenderer = class {
   constructor(device, {
     maxInstances = 2048,
     maxLights = 8,
-    lightingModels = DEFAULT_MODELS,
+    lightingProfile = "pbr",
+    lightingModels = lightingProfile === "sprite" ? SPRITE_MODELS : DEFAULT_MODELS,
     materialCapacity = 0,
     atlas = {},
     gpuPoses = false,
@@ -13217,20 +13239,23 @@ var Pbr2DRenderer = class {
     if (worldShadows !== null && (!heightLighting || ![8, 16, 32].includes(MAX_WORLD_STEPS) || !Number.isSafeInteger(worldShadows.width) || !Number.isSafeInteger(worldShadows.height) || worldShadows.width < 1 || worldShadows.height < 1 || worldShadows.width > device.maxTextureSize || worldShadows.height > device.maxTextureSize)) {
       throw new RangeError("World shadows require heightLighting and a valid map size / maxSteps");
     }
+    if (lightingProfile !== "pbr" && lightingProfile !== "sprite") {
+      throw new TypeError("lightingProfile must be pbr or sprite");
+    }
     if (!Array.isArray(lightingModels) || !lightingModels.length || lightingModels.some((model) => !LIGHTING_MODELS.includes(model)) || new Set(lightingModels).size !== lightingModels.length) {
-      throw new TypeError("lightingModels must be a nonempty unique list of pbr, lit or unlit");
+      throw new TypeError("lightingModels must be a nonempty unique list of pbr, lit, relief or unlit");
     }
     const HAS_LIGHTING = lightingModels.some((model) => model !== "unlit");
     if (typeof spotLights !== "boolean" || spotLights && !HAS_LIGHTING) {
-      throw new TypeError("Spot lights require a lit or pbr model");
+      throw new TypeError("Spot lights require a lighted model");
     }
     if (!HAS_LIGHTING && (heightLighting || tiledLights !== null)) {
-      throw new TypeError("Height/tiled lighting requires a lit or pbr model");
+      throw new TypeError("Height/tiled lighting requires a lighted model");
     }
     const ENVIRONMENT = environment !== null;
     if (ENVIRONMENT) {
       if (!HAS_LIGHTING) {
-        throw new TypeError("Environment lighting requires a lit or pbr model");
+        throw new TypeError("Environment lighting requires a lighted model");
       }
       const MAP = environment?.reflection;
       plane(MAP, MAP?.width, MAP?.height);
@@ -13879,6 +13904,7 @@ var Pbr2DRenderer = class {
   /**
    * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
    * lightingModel selects one precompiled model for this run. Unlit ignores ambient/lights and rejects shadow steps.
+   * Relief defaults to 80% linear fill with direct lights, full albedo with no lights, and no environment fill.
    * cullLights removes only point spheres with no overlap of the affine view. Directional lights always stay.
    * useTiles selects the prepared grid. Non-affine projection falls back to ordinary forward; no light is dropped.
    * Visible lights exceeding maxLights remain an explicit error. No automatic brightness/quality reduction.
@@ -13898,9 +13924,9 @@ var Pbr2DRenderer = class {
     target,
     projection,
     lightingModel = this.lightingModels[0],
-    ambient = BLACK2,
-    environmentIntensity = this.environmentInfo ? 1 : 0,
     lights = EMPTY_LIGHTS,
+    ambient = lightingModel === "relief" ? lights?.length ? SPRITE_FILL : NEUTRAL_FILL : BLACK2,
+    environmentIntensity = this.environmentInfo && lightingModel !== "relief" ? 1 : 0,
     cullLights = this.lightGrid !== null,
     useTiles = this.lightGrid !== null,
     heightStrength = 1,
