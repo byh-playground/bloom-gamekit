@@ -1,3 +1,7 @@
+## v0.67.35 (2026-12-10)
+
+- rendering: 선택형 ORMH Height 기반 광원 위치 보정 및 광원별 자체 그림자. PBR 예제에 높이·그림자 샘플 조절 추가. 월드 투영 그림자는 별도입니다.
+
 ## v0.67.34 (2026-12-10)
 
 - rendering: RGBA16F HDR 타깃과 선택형 PostProcess2D sRGB 출력·Tone Mapping·저해상도 Bloom. PBR 예제의 HDR/LDR 비교 및 실시간 조작 추가. 기존 unlit/PBR 기본 경로는 유지합니다.

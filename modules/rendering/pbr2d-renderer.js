@@ -8,6 +8,8 @@ const INSTANCE_FLOATS = 40;
 const INSTANCE_BYTES = INSTANCE_FLOATS * 4;
 const POSED_FLOATS = INSTANCE_FLOATS + 6;
 const POSED_BYTES = POSED_FLOATS * 4;
+const RELIEF_BYTES = 8;
+const SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
 const PROGRAM_RESOLVE = Object.freeze({ program: true });
 const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
 const ATTRIBUTES = [
@@ -39,6 +41,21 @@ const POSED_UNIFORMS = {
     u_overrides: '1i',
     u_programWidth: '1i',
 };
+function reliefAttributes(attributes, offset, enabled) {
+    return enabled ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }] : attributes;
+}
+
+function reliefUniforms(uniforms, enabled, maxShadowSteps) {
+    if (!enabled) {
+        return uniforms;
+    }
+    return {
+        ...uniforms,
+        u_heightStrength: '1f',
+        ...(maxShadowSteps ? { u_shadowSteps: '1i', u_shadowBias: '1f' } : {}),
+    };
+}
+
 const WHITE = Object.freeze([1, 1, 1, 1]);
 const WHITE_RGB = Object.freeze([1, 1, 1]);
 const BLACK = Object.freeze([0, 0, 0]);
@@ -124,15 +141,42 @@ export class Pbr2DRenderer {
      * (+24B, 2,048개 기준 CPU/GPU 각각 +48KiB), sampler 5개, vertex attribute 13개가 필요하다.
      * pose당 기존 state/override 텍스처 비용은 별도이며, GPU 키프레임 연산은 정점 6개마다 실행된다.
      * 동일 pose owner 내 일반/포즈 quad는 한 배치에 남고 추가 pose pass는 만들지 않는다.
+     * @param {boolean} [options.heightLighting=false] ORMH.A 높이만으로 조명 위치를 보정한다.
+     * 기존 ORM 샘플을 재사용한다. true일 때 +8B/instance(+16KiB씩 기본 CPU/GPU staging).
+     * @param {number} [options.maxShadowSteps=0] 0/4/8/16. heightLighting 필수, 생성 시 컴파일.
+     * draw에서 shadowSteps와 light.selfShadow:true를 함께 지정해야 ray marching을 수행한다.
+     * PERF: F(조명 fragment) × S(그림자 광원 수) × steps(최대 16) 추가 height reads 상한.
+     * 1080p 1회 피복, 그림자 광원 1개 × 8 steps = 최대 16.59M reads/frame; 20개면 331.78M.
+     * 추가 draw/texture/target은 없지만 모바일 fill-rate 비용이 크다. GPU ms 별도 실측.
      */
-    constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {}, gpuPoses = false } = {}) {
+    constructor(
+        device,
+        {
+            maxInstances = 2048,
+            maxLights = 8,
+            atlas = {},
+            gpuPoses = false,
+            heightLighting = false,
+            maxShadowSteps = 0,
+        } = {},
+    ) {
         if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
             throw new TypeError('A ready WebGLDevice outside a frame is required');
         }
         if (typeof gpuPoses !== 'boolean') {
             throw new TypeError('gpuPoses must be a boolean');
         }
-        const STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES;
+        if (
+            typeof heightLighting !== 'boolean' ||
+            !SHADOW_STEPS.includes(maxShadowSteps) ||
+            (maxShadowSteps > 0 && !heightLighting)
+        ) {
+            throw new RangeError('Height lighting is required for maxShadowSteps 4, 8 or 16');
+        }
+        const BASE_STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES,
+            STRIDE = BASE_STRIDE + (heightLighting ? RELIEF_BYTES : 0),
+            STATIC_ATTRIBUTES = reliefAttributes(ATTRIBUTES, BASE_STRIDE, heightLighting),
+            ANIMATED_ATTRIBUTES = gpuPoses ? reliefAttributes(POSED_ATTRIBUTES, BASE_STRIDE, heightLighting) : null;
         if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
             throw new RangeError('Invalid PBR instance capacity');
         }
@@ -141,7 +185,7 @@ export class Pbr2DRenderer {
         }
         if (
             device.maxTextures < (gpuPoses ? 5 : 2) ||
-            device.maxVertexAttributes < (gpuPoses ? POSED_ATTRIBUTES.length : ATTRIBUTES.length)
+            device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)
         ) {
             throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
         }
@@ -149,6 +193,9 @@ export class Pbr2DRenderer {
         this.maxInstances = maxInstances;
         this.maxLights = maxLights;
         this.gpuPoses = gpuPoses;
+        this.heightLighting = heightLighting;
+        this.maxShadowSteps = maxShadowSteps;
+        this.reliefOffset = BASE_STRIDE / 4;
         this.instanceFloats = STRIDE / 4;
         this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
         this.materials = new Map();
@@ -163,23 +210,23 @@ export class Pbr2DRenderer {
         this.cornerBuffer = null;
         this.instanceBuffer = null;
         try {
-            const FRAGMENT = pbr2dFragment(maxLights);
+            const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps);
             this.pipeline = device.createPipeline({
-                vertex: pbr2dVertex(),
+                vertex: pbr2dVertex(false, heightLighting),
                 fragment: FRAGMENT,
                 stride: 8,
                 instanceStride: STRIDE,
-                attributes: ATTRIBUTES,
-                uniforms: UNIFORMS,
+                attributes: STATIC_ATTRIBUTES,
+                uniforms: reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps),
             });
             if (gpuPoses) {
                 this.posePipeline = device.createPipeline({
-                    vertex: pbr2dVertex(true),
+                    vertex: pbr2dVertex(true, heightLighting),
                     fragment: FRAGMENT,
                     stride: 8,
                     instanceStride: STRIDE,
-                    attributes: POSED_ATTRIBUTES,
-                    uniforms: POSED_UNIFORMS,
+                    attributes: ANIMATED_ATTRIBUTES,
+                    uniforms: reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps),
                 });
             }
             this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS.byteLength });
@@ -203,6 +250,13 @@ export class Pbr2DRenderer {
             u_lightPositionRadius: this.lightPositions,
             u_lightColorType: this.lightColors,
         };
+        if (heightLighting) {
+            this.uniforms.u_heightStrength = 1;
+            if (maxShadowSteps) {
+                this.uniforms.u_shadowSteps = 0;
+                this.uniforms.u_shadowBias = 0.015;
+            }
+        }
         this.command = {
             pipeline: this.pipeline,
             buffer: this.cornerBuffer,
@@ -294,6 +348,11 @@ export class Pbr2DRenderer {
             EMISSION_COLOR[2],
             range(factors.emissiveIntensity ?? 1, 0, 65504, 'emissiveIntensity'),
         );
+        const HEIGHT_SCALE = range(factors.heightScale ?? 0, 0, 1, 'heightScale'),
+            SHADOW_STRENGTH = range(factors.selfShadowStrength ?? 1, 0, 1, 'selfShadowStrength');
+        if (HEIGHT_SCALE > 0 && (!this.heightLighting || !textures.ormh)) {
+            throw new TypeError('A height-enabled renderer and ORMH map are required for heightScale');
+        }
         const REGIONS = [null, null, null, null];
         try {
             for (let i = 0; i < MAPS.length; i++) {
@@ -324,6 +383,8 @@ export class Pbr2DRenderer {
             color: COLOR,
             pbr: PBR,
             emission: EMISSION,
+            heightScale: HEIGHT_SCALE,
+            selfShadowStrength: SHADOW_STRENGTH,
         });
         return HANDLE;
     }
@@ -371,7 +432,9 @@ export class Pbr2DRenderer {
             this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
             this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
             this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
-            this.lightColors[OFFSET + 3] = DIRECTIONAL ? 1 : 0;
+            // Keep the existing light record width. Bit 0 = directional; bit 1 = opt-in local self shadow.
+            this.lightColors[OFFSET + 3] =
+                (DIRECTIONAL ? 1 : 0) + (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0);
         }
         this.uniforms.u_lightCount = lights.length;
     }
@@ -453,19 +516,36 @@ export class Pbr2DRenderer {
         OUT.set(MATERIAL.pbr, offset + 32);
         OUT.set(MATERIAL.emission, offset + 36);
         OUT[offset + 39] *= range(instance.emissiveIntensity ?? 1, 0, 65504, 'sprite emissive intensity');
+        if (this.heightLighting) {
+            OUT[offset + this.reliefOffset] = MATERIAL.heightScale;
+            OUT[offset + this.reliefOffset + 1] = MATERIAL.selfShadowStrength;
+        }
     }
 
     /**
      * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
      * The caller has already bound a linear color target and flushed earlier target-specific work.
-     * PERF: N × 160B (184B with gpuPoses) stream upload; ceil(N / maxInstances) draws per call.
+     * PERF: N × 160B (184B with gpuPoses, +8B with heightLighting); ceil(N / maxInstances) draws per call.
      * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
      * The caller prepares all poses with the existing MeshRenderer before submission.
      * A separately enabled pose matrix-cache owner may have its own cache update pass.
-     * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA32F 31.64MiB.
-     * RGBA8 clips radiance > 1. HDR, resolve, Bloom, height ray marching are not implemented here.
+     * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA16F 15.82MiB; RGBA32F 31.64MiB.
+     * RGBA8 clips radiance > 1. PostProcess2D owns HDR resolve and Bloom.
+     * heightStrength (0..1) scales material relief. shadowSteps (0/4/8/16) must fit the prepared maximum.
+     * shadowBias is in normalized height units. Only light.selfShadow === true performs the height ray march.
      */
-    draw(instances, { target, projection, ambient = BLACK, lights = EMPTY_LIGHTS } = {}) {
+    draw(
+        instances,
+        {
+            target,
+            projection,
+            ambient = BLACK,
+            lights = EMPTY_LIGHTS,
+            heightStrength = 1,
+            shadowSteps = 0,
+            shadowBias = 0.015,
+        } = {},
+    ) {
         this._ready();
         if (!this.device.active || !target || this.device.activeRenderTarget !== target) {
             throw new Error('PBR draw requires an explicitly bound linear render target');
@@ -479,6 +559,16 @@ export class Pbr2DRenderer {
         this.uniforms.u_projection = vector(projection, 9, -1e12, 1e12, 'projection');
         this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, 'ambient');
         this._lights(lights);
+        if (!SHADOW_STEPS.includes(shadowSteps) || shadowSteps > this.maxShadowSteps) {
+            throw new RangeError('shadowSteps must be 0, 4, 8 or 16 within the prepared capacity');
+        }
+        if (this.heightLighting) {
+            this.uniforms.u_heightStrength = range(heightStrength, 0, 1, 'heightStrength');
+            if (this.maxShadowSteps) {
+                this.uniforms.u_shadowSteps = shadowSteps;
+                this.uniforms.u_shadowBias = range(shadowBias, 0, 0.1, 'shadowBias');
+            }
+        }
         if (!this.colorAtlas || this.colorAtlas.disposed) {
             throw new Error('No live PBR material atlas');
         }
@@ -522,6 +612,13 @@ export class Pbr2DRenderer {
             this.poseUniforms.u_ambient = this.uniforms.u_ambient;
             this.poseUniforms.u_lightCount = this.uniforms.u_lightCount;
             this.poseUniforms.u_programWidth = poseDraw.programWidth;
+            if (this.heightLighting) {
+                this.poseUniforms.u_heightStrength = this.uniforms.u_heightStrength;
+                if (this.maxShadowSteps) {
+                    this.poseUniforms.u_shadowSteps = this.uniforms.u_shadowSteps;
+                    this.poseUniforms.u_shadowBias = this.uniforms.u_shadowBias;
+                }
+            }
         }
         this.colorTexel[0] = 1 / this.colorAtlas.width;
         this.colorTexel[1] = 1 / this.colorAtlas.height;

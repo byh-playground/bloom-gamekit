@@ -65,6 +65,8 @@ export function startPbr(canvas, statsElement) {
     const PBR = new Pbr2DRenderer(DEVICE, {
         maxInstances: CAPACITY,
         maxLights: MAX_LIGHTS,
+        heightLighting: true,
+        maxShadowSteps: 16,
         atlas: { width: 512, height: 512, layers: 1 },
     });
     // Example-only comparison: prepare both output paths before first interaction. A game needs only one.
@@ -106,6 +108,8 @@ export function startPbr(canvas, statsElement) {
             'tone',
             'exposure',
             'bloom',
+            'relief',
+            'shadow-steps',
         ],
         MARKER = field('marker'),
         MOVE = field('move');
@@ -119,6 +123,9 @@ export function startPbr(canvas, statsElement) {
         frameInterval = 0,
         lastReport = -Infinity,
         timer = makeGpuTimer(DEVICE.gl);
+
+    // Only the main light casts local shadows. Extra lights still contribute ordinary BRDF lighting.
+    PRIMARY.selfShadow = true;
 
     function rebuildMaterials() {
         for (const MATERIAL of MATERIALS) {
@@ -135,7 +142,10 @@ export function startPbr(canvas, statsElement) {
                         ormh: LIT && field('ormh').checked ? MAP.ormh : undefined,
                         emissive: LIT && field('emissive').checked ? MAP.emissive : undefined,
                     },
-                    factors: { emissiveIntensity: 3.5 },
+                    factors: {
+                        emissiveIntensity: 3.5,
+                        heightScale: LIT && field('ormh').checked ? (MAP === MAPS[0] ? 0.12 : 0.28) : 0,
+                    },
                 }),
             );
         }
@@ -216,6 +226,14 @@ export function startPbr(canvas, statsElement) {
         const LIT = field('mode').value === 'lit',
             POST = field('output').value === 'hdr' && HDR ? HDR : LDR,
             START = performance.now();
+        const RELIEF = LIT && field('ormh').checked ? Number(field('relief').value) : 0;
+        const STEPS = RELIEF > 0 && lightCount > 0 ? Number(field('shadow-steps').value) : 0;
+        field('relief').disabled = !LIT || !field('ormh').checked;
+        field('shadow-steps').disabled = RELIEF === 0 || lightCount === 0;
+        field('relief-value').textContent = RELIEF.toFixed(2);
+        field('shadow-cost').textContent = STEPS
+            ? '그림자 광원 1개 · 최대 ' + STEPS + ' reads / fragment'
+            : '자체 그림자 꺼짐';
         field('bloom').disabled = !POST.hdr || !LIT;
         field('exposure-value').textContent = Number(field('exposure').value).toFixed(2);
         field('bloom-value').textContent = Number(field('bloom').value).toFixed(2);
@@ -230,6 +248,8 @@ export function startPbr(canvas, statsElement) {
             projection: PROJECTION,
             ambient: LIT ? AMBIENT : WHITE,
             lights: LIT ? LIGHTS : NO_LIGHTS,
+            heightStrength: RELIEF,
+            shadowSteps: STEPS,
         });
         DEVICE.unbindRenderTarget(POST.target);
         EXAMPLE.postDraws = POST.resolve({
