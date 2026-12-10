@@ -14815,7 +14815,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.47";
+  var VERSION = "0.67.48";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
@@ -15147,6 +15147,14 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       this.slots[I] = state;
       this.byteLength = NEXT;
     }
+    discardBefore(tick) {
+      for (let i = 0; i < this.size; i++) {
+        if (this.slots[i]?.tick < tick) {
+          this.byteLength -= this.slots[i].bytes.length;
+          this.slots[i] = void 0;
+        }
+      }
+    }
     invalidateAfter(tick) {
       for (let i = 0; i < this.size; i++) {
         if (this.slots[i]?.tick > tick) {
@@ -15227,6 +15235,11 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
     }
   };
+  function replayTicks(from, target, step) {
+    for (let tick = from; tick < target; tick++) {
+      step(tick);
+    }
+  }
   function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) {
     if (!state || typeof state !== "object") {
       throw new TypeError("localCommandState");
@@ -17155,10 +17168,10 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             from: FROM,
             target: TARGET
           });
-          while (this.tick < TARGET) {
-            this._step(this._resolve(this.tick), true);
+          replayTicks(FROM, TARGET, (tick) => {
+            this._step(this._resolve(tick), true);
             this._metrics.resimulatedTicks++;
-          }
+          });
           reconciled = {
             from: FROM,
             target: TARGET
