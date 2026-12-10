@@ -33,9 +33,7 @@ export class ActionState {
     }
 
     #notify(action, kind, held) {
-        this.#changes?.dispatchEvent(
-            new CustomEvent('change', { detail: Object.freeze({ action, kind, held }) }),
-        );
+        this.#changes?.dispatchEvent(new CustomEvent('change', { detail: Object.freeze({ action, kind, held }) }));
     }
     #entry(action) {
         let entry = this.#actions.get(action);
