@@ -17,6 +17,8 @@ export async function exercisePbr2DPoses(page) {
         const MESHES = CONTEXT.acquireMeshRenderer();
         const PBR = new PBR_CLASS(DEVICE, {
             gpuPoses: true,
+            heightLighting: true,
+            maxShadowSteps: 4,
             maxInstances: 2,
             maxLights: 2,
             atlas: { width: 16, height: 16, layers: 1 },

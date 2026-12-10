@@ -229,6 +229,7 @@
             </div>
             <p id="stats-pbr" aria-live="polite"></p>
             <p id="pbr-hdr-support"></p>
+            <p id="pbr-shadow-cost"></p>
             <div class="pbr-metrics">
                 <div>전체 draw<strong id="pbr-total-draws">—</strong></div>
                 <div>버퍼 업로드/frame<strong id="pbr-upload">—</strong></div>
@@ -282,6 +283,19 @@
                 /></label>
                 <label><input id="pbr-normal" type="checkbox" checked /> Normal</label>
                 <label><input id="pbr-ormh" type="checkbox" checked /> ORMH</label>
+                <label
+                    >표면 높이 <output id="pbr-relief-value">1.00</output
+                    ><input id="pbr-relief" type="range" min="0" max="1" step="0.05" value="1"
+                /></label>
+                <label>
+                    자체 그림자
+                    <select id="pbr-shadow-steps">
+                        <option value="0">Off</option>
+                        <option value="4">4 samples</option>
+                        <option value="8" selected>8 samples</option>
+                        <option value="16">16 samples</option>
+                    </select>
+                </label>
                 <label><input id="pbr-emissive" type="checkbox" checked /> Emissive</label>
                 <label>
                     출력 타깃
@@ -320,7 +334,7 @@
                 <li>맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼 합계입니다.</li>
                 <li>
                     LDR은 1을 초과한 광량이 잘리고 HDR은 보존합니다. 비교용 두 출력 경로를 미리 준비하므로 예약량은 두
-                    경로의 합계입니다. Height는 데이터 표시만 하며 그림자는 없습니다.
+                    경로의 합계입니다. Height는 광원 거리를 바꾸고 자체 그림자를 만들며 투영 그림자는 아직 없습니다.
                 </li>
                 <li>
                     Albedo 비교도 동일한 PBR 제출 경로입니다. CPU 제출 시간과 지원 기기의 비동기 GPU timer는 별도로

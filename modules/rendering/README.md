@@ -40,7 +40,7 @@ const renderingStats = context.endFrame();
 
 `Pbr2DRenderer`는 일반 벡터 렌더링과 독립적으로 사용하는, 동일 화면의 배경 및 스프라이트에 공통 광원을 적용하는 정방향 렌더러입니다. 일반 `VectorContext`를 생성하거나 쓰는 것만으로 PBR GPU 자원이 생기지 않습니다. 기존 painter order와 시뮬레이션을 바꾸지 않습니다.
 
-**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질로 HDR/LDR, 노출, Tone Mapping 및 Bloom을 비교합니다. 게임 에셋 및 그림자는 포함하지 않습니다.
+**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질로 HDR/LDR, 노출, Tone Mapping, Bloom, Height 및 자체 그림자를 비교합니다. 게임 에셋 및 월드 투영 그림자는 포함하지 않습니다.
 
 ### 입력 및 사용 계약
 
@@ -53,7 +53,7 @@ const renderingStats = context.endFrame();
 | ORMH     | 선형 RGBA: AO/roughness/metallic/height | AO=1, roughness=1, metallic=0 |
 | Emissive | sRGB RGB, A=reserved                    | 발광 없음                     |
 
-Albedo는 등록 시 선형 공간에서 premultiply 후 sRGB로 다시 인코딩합니다. 하드웨어 sRGB 디코딩 후 선형 premultiplied 필터링을 사용합니다. Emissive는 Albedo와 색이 독립적이고, A는 발광에 관여하지 않습니다. Normal 및 ORMH는 그대로 보관합니다. 재질 및 광원 factor는 선형 값입니다. Height는 A 채널에 보관하지만 아직 높이/그림자 연산에 사용하지 않습니다.
+Albedo는 등록 시 선형 공간에서 premultiply 후 sRGB로 다시 인코딩합니다. 하드웨어 sRGB 디코딩 후 선형 premultiplied 필터링을 사용합니다. Emissive는 Albedo와 색이 독립적이고, A는 발광에 관여하지 않습니다. Normal 및 ORMH는 그대로 보관합니다. 재질 및 광원 factor는 선형 값입니다. Height는 A 채널에 보관하며 선택형 높이 조명 및 자체 그림자에서 사용합니다.
 
 ```js
 import { Pbr2DRenderer } from './rendering.js';
@@ -84,6 +84,14 @@ PBR.draw(INSTANCES, { target, projection, ambient: [0.2, 0.2, 0.2], lights: LIGH
 `matrix` is `[a,b,c,d,tx,ty]`, `frame` is an optional top-left pixel crop `[x,y,w,h]`, `z` is a caller-defined world depth towards the viewer, and `opacity` and `emissiveIntensity` are per-instance factors. Normal direction follows the inverse transpose of the affine transform, including mirroring. A directional light uses `{ type: 'directional', direction: [x,y,z], color, intensity }` with a vector **towards** the light. Point lights use a compact, smooth radius attenuation. The direct BRDF is Lambert + GGX/Schlick/Smith; ambient is a diffuse approximation, not IBL. Material registration and release take place outside a frame.
 
 The output is **linear premultiplied radiance**, not display-encoded RGB. The caller must explicitly bind a suitable linear target; this is not a replacement for `VectorContext.drawQuads()` yet. Existing RGBA8 targets clip radiance above 1, and existing RGBA32F targets require appropriate float blend support. `PostProcess2D` provides optional RGBA16F HDR, tone mapping, Bloom and sRGB resolve. The built-in unlit renderer is unchanged.
+
+### Height 조명 및 자체 그림자
+
+`new Pbr2DRenderer(device, { heightLighting: true, maxShadowSteps: 8 })`을 로딩 단계에서 생성합니다. 재질 `factors.heightScale: 0.2`는 해당 파츠의 최종 변환된 가로·세로 면적 제곱근 대비 최대 높이 비율(0..1)입니다. `z`는 기존 월드 평면 높이입니다. ORMH.A의 0은 기준면, 1은 최대 높이입니다. `draw`의 `heightStrength: 0..1`로 장면 전체 효과를 조절합니다. 높이는 점광원의 거리/방향을 보정하지만 실제 quad의 실루엣·깊이 순서는 바꾸지 않으며 Normal Map 방향은 기존과 같습니다.
+
+자체 그림자는 `maxShadowSteps: 0/4/8/16` (기본 0), `draw(..., { shadowSteps: 0/4/8/16 })` 및 각 광원의 `selfShadow: true`를 모두 설정해야 합니다. 재질 `selfShadowStrength: 0..1` (기본 1), `shadowBias: 0..0.1` (draw 기본 0.015)는 그림자 농도와 자체 표면 오검출 여유입니다. 광선은 같은 프레임의 ORMH 높이만 따라가고 프레임 경계/점광원 위치/높이 상한에서 멈춥니다. 투명 영역의 Height는 0으로 제작해야 하며 월드 오브젝트 사이의 Cast Shadow와 실제 displacement/parallax는 별도입니다. 자체 그림자는 direct light만 감쇠하며 ambient와 emissive는 유지합니다.
+
+PERF: 높이 조명은 기존 ORM 샘플의 A를 재사용하며 추가 샘플/texture/draw 없음. 높이 옵션 활성 시 168B/instance(포즈 함께 사용 시 192B), 기본 2,048 capacity에서 CPU/GPU 각각 +16KiB. 자체 그림자 최대 F(fragment) × S(selfShadow 광원 수) × steps 추가 샘플, 1080p 한 번 피복 시 1광원 × 8 = 16.59M, 20광원 × 8 = 331.78M reads/frame의 상한입니다. 실제 피복/조기 종료와 GPU에 따라 다르며, 대표 광원만 선택해 사용하는 것을 권장합니다. 기본 경로에서는 관련 GLSL과 인스턴스 필드를 제외합니다.
 
 ### HDR 및 화면 출력
 
@@ -135,11 +143,11 @@ PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. tr
 - 일반 instance는 40 float(160B), gpuPoses 선택 시 46 float(184B)를 사용하고 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
 - 컬러/데이터 배열은 각각 지정한 크기와 레이어 수로 할당합니다. 1024² × 1 layer RGBA8 계열 배열은 4MiB, 양쪽을 쓰면 8MiB입니다. 사용하지 않는 데이터 배열은 만들지 않으며 재질 맵 부재 시 해당 샘플링은 건너뜁니다. 기존 image atlas는 재사용되는 것이 아니라 독립적이며, 별도 retained CPU pixels도 고려해야 합니다.
 - 광원은 caller가 선택한 가시 목록을 받습니다. 정방향 fragment 비용은 처리한 fragment 수 × 가시 광원 수에 비례할 수 있습니다. 구성된 최대 광원을 초과하면 명시적으로 오류를 내며 자동 생략/품질 변경은 하지 않습니다. Tiled forward light list는 후속 실측을 바탕으로 선택합니다.
-- Shadow/height ray marching은 기본 경로에 포함하지 않습니다. HDR/Bloom 및 GPU 포즈는 명시적 옵션이며 추가 자원/패스를 비용 계약에 따라 선택합니다.
+- Height 조명과 자체 그림자는 명시적 옵션이며 기본 경로에서는 연산을 수행하지 않습니다. HDR/Bloom 및 GPU 포즈는 명시적 옵션이며 추가 자원/패스를 비용 계약에 따라 선택합니다.
 
 ### 검증 범위
 
-`project/tests/browser.e2e.mjs`의 PBR scene은 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 점광원 범위, 노말 미러링, GPU 파츠 회전·가시성, 배치 경계를 넘는 합성과 context 복구/해제를 확인합니다. 작은 배치 용량으로 기능을 검증하며, 인스턴스 수·광원 수에 따른 부하 측정은 상시 CI에서 제외합니다. 소프트웨어 WebGL 검증은 실제 기기 FPS로 해석하지 않습니다.
+`project/tests/browser.e2e.mjs`의 PBR scene은 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 점광원 범위, 노말 미러링, Height 광량 변화·자체 그림자·프레임 경계, GPU 파츠 회전·가시성, 배치 경계를 넘는 합성과 context 복구/해제를 확인합니다. 작은 배치 용량으로 기능을 검증하며, 인스턴스 수·광원 수에 따른 부하 측정은 상시 CI에서 제외합니다. 소프트웨어 WebGL 검증은 실제 기기 FPS로 해석하지 않습니다.
 
 성능 승인용 별도 계측은 동일한 해상도/장면/시드/파츠 수로 unlit baseline과 비교합니다. CPU submit P50/P95/P99, GPU timer query(지원 시 disjoint 제외), 프레임 interval P99, draw count, upload bytes, atlas/target bytes, fragment overdraw 및 광원 수를 별도로 기록합니다. 720p/1080p와 실제 소비 게임의 대표 모바일 GPU 검증이 필요합니다.
 

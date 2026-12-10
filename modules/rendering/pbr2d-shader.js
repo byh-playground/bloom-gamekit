@@ -2,9 +2,10 @@
 // The shader writes linear, premultiplied radiance. Presentation encoding is a separate pass.
 import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 
-export function pbr2dVertex(posed = false) {
+export function pbr2dVertex(posed = false, heightLighting = false) {
     return `#version 300 es
 precision highp float;
+${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
 in vec2 a_corner;
 in vec4 i_axes;
 in vec4 i_origin;
@@ -16,6 +17,10 @@ in vec4 i_layers;
 in vec4 i_color;
 in vec4 i_pbr;
 in vec4 i_emission;
+#ifdef HEIGHT_LIGHTING
+in vec2 i_relief;
+flat out vec3 v_relief;
+#endif
 ${posed ? 'in vec4 i_localRect; in vec2 i_poseRef;' : ''}
 uniform mat3 u_projection;
 out vec2 v_corner;
@@ -45,6 +50,9 @@ void main() {
     v_normalBasis = abs(det) > 0.00000001
         ? vec4(axes[1].y, -axes[1].x, -axes[0].y, axes[0].x) * (sqrt(abs(det)) / det)
         : vec4(1.0, 0.0, 0.0, 1.0);
+    #ifdef HEIGHT_LIGHTING
+    v_relief = vec3(sqrt(abs(det)), i_relief);
+    #endif
     v_albedo = i_albedo;
     v_normal = i_normal;
     v_ormh = i_ormh;
@@ -74,11 +82,13 @@ if (i_poseRef.x >= 0.0) {
 `;
 
 // #define is bounded at pipeline creation, never a new shader variant per material or per light count.
-export function pbr2dFragment(maxLights) {
+export function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0) {
     return `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 #define MAX_LIGHTS ${maxLights}
+${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
+#define MAX_SHADOW_STEPS ${maxShadowSteps}
 const float PI = 3.141592653589793;
 uniform sampler2DArray u_colors;
 uniform sampler2DArray u_data;
@@ -99,12 +109,23 @@ flat in vec4 v_layers;
 flat in vec4 v_color;
 flat in vec4 v_pbr;
 flat in vec4 v_emission;
+#ifdef HEIGHT_LIGHTING
+flat in vec3 v_relief;
+uniform float u_heightStrength;
+#endif
+#if MAX_SHADOW_STEPS > 0
+uniform int u_shadowSteps;
+uniform float u_shadowBias;
+#endif
 out vec4 fragColor;
 
-vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
+vec3 atlasUVAt(vec4 rect, float layer, vec2 texel, vec2 corner) {
     // Clamp within the selected sprite-sheet frame, including bilinear samples at its edges.
     vec2 margin = texel * 0.5;
-    return vec3(clamp(rect.xy + rect.zw * v_corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+    return vec3(clamp(rect.xy + rect.zw * corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
+    return atlasUVAt(rect, layer, texel, v_corner);
 }
 float geometryTerm(float cosine, float k) {
     return cosine / max(cosine * (1.0 - k) + k, 0.0001);
@@ -112,6 +133,36 @@ float geometryTerm(float cosine, float k) {
 vec3 fresnel(float cosine, vec3 f0) {
     return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
 }
+#if MAX_SHADOW_STEPS > 0
+float edgeTravel(float p, float speed) {
+    if (abs(speed) < 0.000001) return 1e9;
+    return ((speed > 0.0 ? 1.0 : 0.0) - p) / speed;
+}
+float reliefVisibility(float surfaceHeight, float reliefRatio, vec3 l, float lightTravel) {
+    if (u_shadowSteps == 0 || reliefRatio <= 0.0 || v_relief.z <= 0.0 || v_relief.x <= 0.000001) return 1.0;
+    // v_normalBasis = sqrt(abs(det(A))) * inverseTranspose(A).
+    // Its transpose maps travel in geometric-mean sprite units back to local UV, even when mirrored or posed.
+    vec2 uvRate = transpose(mat2(v_normalBasis.xy, v_normalBasis.zw)) * l.xy;
+    if (dot(uvRate, uvRate) < 0.0000000001) return 1.0;
+    float rise = l.z / reliefRatio;
+    float limit = min(lightTravel / v_relief.x,
+        min(edgeTravel(v_corner.x, uvRate.x), edgeTravel(v_corner.y, uvRate.y)));
+    if (rise > 0.000001) limit = min(limit, (1.0 - surfaceHeight) / rise);
+    if (limit <= 0.0) return 1.0;
+    // PERF: at most shadowSteps additional ORMH reads per selected light; no extra draw or texture.
+    // End at the frame edge, height ceiling or point light, so we never sample a neighboring atlas frame.
+    float stepSize = limit / float(u_shadowSteps);
+    for (int i = 0; i < MAX_SHADOW_STEPS; ++i) {
+        if (i >= u_shadowSteps) break;
+        float t = (float(i) + 0.5) * stepSize;
+        vec2 corner = v_corner + uvRate * t;
+        float blocker = textureLod(u_data, atlasUVAt(v_ormh, v_layers.z, u_dataTexel, corner), 0.0).a;
+        // Zero is the base plane, including transparent padding. Only raised relief occludes this local ray.
+        if (blocker > max(0.0, surfaceHeight + rise * t) + u_shadowBias) return 1.0 - v_relief.z;
+    }
+    return 1.0;
+}
+#endif
 void main() {
     // PERF: one mandatory texture read; reject transparent pixels before optional maps and the light loop.
     vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x, u_colorTexel));
@@ -126,10 +177,21 @@ void main() {
         vec2 xy = mat2(v_normalBasis.xy, v_normalBasis.zw) * vec2(local.x, -local.y);
         n = normalize(vec3(xy * v_pbr.x, max(local.z, 0.001)));
     }
+    vec3 surfacePosition = v_world;
+    #ifdef HEIGHT_LIGHTING
+    vec4 orm = vec4(1.0, 1.0, 1.0, 0.0);
+    if (v_layers.z >= 0.0) {
+        orm = texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel));
+    }
+    // Reuse ORM's alpha: adjust only the lighting position, not geometry, silhouette or depth order.
+    float reliefRatio = v_relief.y * u_heightStrength;
+    surfacePosition.z += orm.a * reliefRatio * v_relief.x;
+    #else
     vec3 orm = vec3(1.0);
     if (v_layers.z >= 0.0) {
         orm = texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel)).rgb;
     }
+    #endif
     float ao = mix(1.0, orm.r, v_pbr.y);
     float roughness = clamp(orm.g * v_pbr.z, 0.045, 1.0);
     float metal = clamp(orm.b * v_pbr.w, 0.0, 1.0);
@@ -149,9 +211,17 @@ void main() {
         vec4 ct = u_lightColorType[i];
         vec3 direction = pr.xyz;
         float attenuation = 1.0;
+        #if MAX_SHADOW_STEPS > 0
+        float lightTravel = 1e12;
+        if (mod(ct.w, 2.0) < 0.5) {
+        #else
         if (ct.w < 0.5) {
-            direction -= v_world;
+        #endif
+            direction -= surfacePosition;
             float distanceToLight = length(direction);
+            #if MAX_SHADOW_STEPS > 0
+            lightTravel = distanceToLight;
+            #endif
             if (distanceToLight >= pr.w) continue;
             attenuation = 1.0 - smoothstep(0.0, pr.w, distanceToLight);
         }
@@ -160,6 +230,12 @@ void main() {
         vec3 l = direction * inversesqrt(len2);
         float nl = max(dot(n, l), 0.0);
         if (nl <= 0.0) continue;
+        #if MAX_SHADOW_STEPS > 0
+        if (ct.w >= 2.0 && v_layers.z >= 0.0) {
+            attenuation *= reliefVisibility(orm.a, reliefRatio, l, lightTravel);
+            if (attenuation <= 0.0) continue;
+        }
+        #endif
         vec3 hv = l + view;
         float h2 = dot(hv, hv);
         if (h2 < 0.0000001) continue;
