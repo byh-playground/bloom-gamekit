@@ -733,11 +733,7 @@ export class WebGLDevice {
                         record.source instanceof Uint8Array ||
                         record.source instanceof Float32Array,
                     FORMAT =
-                        record.copyFormat === 'rgb'
-                            ? GL.RGB
-                            : record.format === 'luminance'
-                              ? GL.LUMINANCE
-                              : GL.RGBA,
+                        record.copyFormat === 'rgb' ? GL.RGB : record.format === 'luminance' ? GL.LUMINANCE : GL.RGBA,
                     INTERNAL =
                         record.copyFormat === 'rgb'
                             ? GL.RGB8

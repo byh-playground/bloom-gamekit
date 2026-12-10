@@ -137,12 +137,10 @@ export class PostProcess2D {
                     [this.target],
                     { u_scene: 0, u_footprint: [1 / W, 1 / H], u_threshold: 1, u_knee: 0.5 },
                 );
-                this.blur = this._command(
-                    BLUR,
-                    { u_scene: '1i', u_step: '2f' },
-                    [this.bloomA],
-                    { u_scene: 0, u_step: [1 / W, 0] },
-                );
+                this.blur = this._command(BLUR, { u_scene: '1i', u_step: '2f' }, [this.bloomA], {
+                    u_scene: 0,
+                    u_step: [1 / W, 0],
+                });
                 this.horizontal = [1 / W, 0];
                 this.vertical = [0, 1 / H];
                 this.bloomCommand = this._command(
