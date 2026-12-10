@@ -38,15 +38,7 @@ jobs:
             - name: Install locked build tooling without lifecycle scripts
               run: npm ci --ignore-scripts --no-audit --no-fund
             - name: Build independent bundles
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  if ! npm run build; then
-                      for file in modules/rendering/pbr2d-renderer.js modules/rendering/examples/pbr.js; do
-                          node_modules/.bin/prettier "$file" | diff -u "$file" - || true
-                      done
-                      exit 1
-                  fi
+              run: npm run build
             - name: Verify region input and topology scenario
               run: |
                   node modules/region-sync/tests/region-sync.e2e.mjs

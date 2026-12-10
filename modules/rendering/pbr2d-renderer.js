@@ -151,7 +151,14 @@ export class Pbr2DRenderer {
      */
     constructor(
         device,
-        { maxInstances = 2048, maxLights = 8, atlas = {}, gpuPoses = false, heightLighting = false, maxShadowSteps = 0 } = {},
+        {
+            maxInstances = 2048,
+            maxLights = 8,
+            atlas = {},
+            gpuPoses = false,
+            heightLighting = false,
+            maxShadowSteps = 0,
+        } = {},
     ) {
         if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
             throw new TypeError('A ready WebGLDevice outside a frame is required');
@@ -426,7 +433,8 @@ export class Pbr2DRenderer {
             this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
             this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
             // Keep the existing light record width. Bit 0 = directional; bit 1 = opt-in local self shadow.
-            this.lightColors[OFFSET + 3] = (DIRECTIONAL ? 1 : 0) + (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0);
+            this.lightColors[OFFSET + 3] =
+                (DIRECTIONAL ? 1 : 0) + (this.maxShadowSteps && LIGHT.selfShadow === true ? 2 : 0);
         }
         this.uniforms.u_lightCount = lights.length;
     }
@@ -528,7 +536,15 @@ export class Pbr2DRenderer {
      */
     draw(
         instances,
-        { target, projection, ambient = BLACK, lights = EMPTY_LIGHTS, heightStrength = 1, shadowSteps = 0, shadowBias = 0.015 } = {},
+        {
+            target,
+            projection,
+            ambient = BLACK,
+            lights = EMPTY_LIGHTS,
+            heightStrength = 1,
+            shadowSteps = 0,
+            shadowBias = 0.015,
+        } = {},
     ) {
         this._ready();
         if (!this.device.active || !target || this.device.activeRenderTarget !== target) {

@@ -231,7 +231,9 @@ export function startPbr(canvas, statsElement) {
         field('relief').disabled = !LIT || !field('ormh').checked;
         field('shadow-steps').disabled = RELIEF === 0 || lightCount === 0;
         field('relief-value').textContent = RELIEF.toFixed(2);
-        field('shadow-cost').textContent = STEPS ? '그림자 광원 1개 · 최대 ' + STEPS + ' reads / fragment' : '자체 그림자 꺼짐';
+        field('shadow-cost').textContent = STEPS
+            ? '그림자 광원 1개 · 최대 ' + STEPS + ' reads / fragment'
+            : '자체 그림자 꺼짐';
         field('bloom').disabled = !POST.hdr || !LIT;
         field('exposure-value').textContent = Number(field('exposure').value).toFixed(2);
         field('bloom-value').textContent = Number(field('bloom').value).toFixed(2);
