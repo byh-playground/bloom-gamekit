@@ -105,7 +105,7 @@ The output is **linear premultiplied radiance**, not display-encoded RGB. The ca
 
 ### 검증 범위
 
-`project/tests/browser.e2e.mjs`의 PBR scene은 실제 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 노말 미러링, 1/100/500/1000/2000/2048/2049/4097 instance × 0/1/4/8 light의 draw 및 upload counters와 context 복구/해제를 확인합니다. GPU/브라우저 검증 전 실험 경로로 다루며, 소프트웨어 WebGL 수치도 실제 기기 FPS로 해석하지 않습니다.
+`project/tests/browser.e2e.mjs`의 PBR scene은 실제 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 노말 미러링, 1/100/500/1000/2000/2048/2049/4097 instance × 0/1/4/8/20/32 light의 draw 및 upload counters와 context 복구/해제를 확인합니다. GPU/브라우저 검증 전 실험 경로로 다루며, 소프트웨어 WebGL 수치도 실제 기기 FPS로 해석하지 않습니다.
 
 성능 승인용 별도 계측은 동일한 해상도/장면/시드/파츠 수로 unlit baseline과 비교합니다. CPU submit P50/P95/P99, GPU timer query(지원 시 disjoint 제외), 프레임 interval P99, draw count, upload bytes, atlas/target bytes, fragment overdraw 및 광원 수를 별도로 기록합니다. 720p/1080p와 실제 소비 게임의 대표 모바일 GPU 검증이 필요합니다.
 

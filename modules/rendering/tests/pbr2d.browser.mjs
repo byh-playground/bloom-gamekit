@@ -16,7 +16,7 @@ export async function exercisePbr2D(page) {
         });
         const RENDERER = new RENDERER_CLASS(DEVICE, {
             maxInstances: 2048,
-            maxLights: 8,
+            maxLights: 32,
             atlas: { width: 32, height: 32, layers: 1 },
         });
         const TARGET = DEVICE.createRenderTarget(64, 64);
@@ -40,7 +40,7 @@ export async function exercisePbr2D(page) {
             textures: { albedo: PLANE(255, 255, 255), normal: PLANE(255, 128, 180, 0) },
         });
         const SIDE_LIGHT = [{ type: 'directional', direction: [1, 0, 0] }];
-        const POINT_LIGHTS = Array.from({ length: 8 }, (_, i) => ({
+        const POINT_LIGHTS = Array.from({ length: 32 }, (_, i) => ({
             type: 'point',
             position: [8 + i * 6, 32, 20],
             color: [1, 0.8, 0.5],
@@ -74,7 +74,10 @@ export async function exercisePbr2D(page) {
             plain: render([PLAIN_INSTANCE]),
             occluded: render([OCCLUDED_INSTANCE]),
             emission: render([{ material: GLOW, matrix: MATRIX }], BLACK),
-            alpha: render([{ material: RED, matrix: MATRIX }, { material: BLUE, matrix: MATRIX }]),
+            alpha: render([
+                { material: RED, matrix: MATRIX },
+                { material: BLUE, matrix: MATRIX },
+            ]),
             normal: render([{ material: NORMAL, matrix: MATRIX }], BLACK, SIDE_LIGHT),
             mirrored: render([{ material: NORMAL, matrix: MIRROR }], BLACK, SIDE_LIGHT),
             population: [],
@@ -84,7 +87,7 @@ export async function exercisePbr2D(page) {
                 material: i % 2 ? PLAIN : OCCLUDED,
                 matrix: [1, 0, 0, 1, i % 64, Math.floor(i / 64) % 64],
             }));
-            for (const LIGHT_COUNT of [0, 1, 4, 8]) {
+            for (const LIGHT_COUNT of [0, 1, 4, 8, 20, 32]) {
                 RESULTS.population.push({
                     count: COUNT,
                     lights: LIGHT_COUNT,
@@ -103,7 +106,10 @@ export async function exercisePbr2D(page) {
         return RESULTS;
     });
     function near(actual, expected) {
-        assert.ok(actual.every((value, i) => Math.abs(value - expected[i]) <= 2), actual + ' expected ' + expected);
+        assert.ok(
+            actual.every((value, i) => Math.abs(value - expected[i]) <= 2),
+            actual + ' expected ' + expected,
+        );
     }
     near(RESULT.plain.pixel, [55, 55, 55, 255]);
     near(RESULT.occluded.pixel, [28, 28, 28, 255]);
