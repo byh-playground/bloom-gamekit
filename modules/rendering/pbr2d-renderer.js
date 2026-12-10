@@ -292,7 +292,9 @@ export class Pbr2DRenderer {
         this.materialCapacity = materialCapacity;
         this.materialTable = null;
         this.materialRow = TABLE ? new Float32Array((TABLE_TEXELS + (heightLighting ? 1 : 0)) * 4) : null;
-        this.freeMaterialRows = TABLE ? Array.from({ length: materialCapacity }, (_, i) => materialCapacity - 1 - i) : null;
+        this.freeMaterialRows = TABLE
+            ? Array.from({ length: materialCapacity }, (_, i) => materialCapacity - 1 - i)
+            : null;
         this.colorAtlas = null;
         this.dataAtlas = null;
         this.staging = new Float32Array(maxInstances * this.instanceFloats);
@@ -323,7 +325,9 @@ export class Pbr2DRenderer {
                     instanceStride: STRIDE,
                     attributes: STATIC_ATTRIBUTES,
                     uniforms: materialUniforms(
-                        UNLIT ? UNLIT_UNIFORMS : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                        UNLIT
+                            ? UNLIT_UNIFORMS
+                            : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
                         TABLE,
                     ),
                 });
