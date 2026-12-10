@@ -214,9 +214,17 @@
         </section>
 
         <section id="panel-pbr" role="tabpanel" aria-labelledby="tab-pbr" hidden>
-            <p>세라믹 · 금속 · 발광 회로와 바닥이 같은 광원을 공유합니다. 화면을 누르거나 드래그해 광원을 이동하세요.</p>
+            <p>
+                세라믹 · 금속 · 발광 회로와 바닥이 같은 광원을 공유합니다. 화면을 누르거나 드래그해 광원을 이동하세요.
+            </p>
             <div class="pbr-stage">
-                <canvas id="canvas-pbr" width="720" height="400" tabindex="0" aria-label="PBR 장면, 방향키로 광원 이동"></canvas>
+                <canvas
+                    id="canvas-pbr"
+                    width="720"
+                    height="400"
+                    tabindex="0"
+                    aria-label="PBR 장면, 방향키로 광원 이동"
+                ></canvas>
                 <div id="pbr-marker" aria-hidden="true"></div>
             </div>
             <p id="stats-pbr" aria-live="polite"></p>
@@ -259,9 +267,18 @@
                         <option value="albedo">Albedo 원본</option>
                     </select>
                 </label>
-                <label>높이 Z <output id="pbr-height-value">115</output><input id="pbr-height" type="range" min="30" max="400" value="115" /></label>
-                <label>광량 <output id="pbr-intensity-value">4</output><input id="pbr-intensity" type="range" min="0" max="8" step="0.1" value="4" /></label>
-                <label>환경광 <output id="pbr-ambient-value">0.24</output><input id="pbr-ambient" type="range" min="0" max="1" step="0.01" value="0.24" /></label>
+                <label
+                    >높이 Z <output id="pbr-height-value">115</output
+                    ><input id="pbr-height" type="range" min="30" max="400" value="115"
+                /></label>
+                <label
+                    >광량 <output id="pbr-intensity-value">4</output
+                    ><input id="pbr-intensity" type="range" min="0" max="8" step="0.1" value="4"
+                /></label>
+                <label
+                    >환경광 <output id="pbr-ambient-value">0.24</output
+                    ><input id="pbr-ambient" type="range" min="0" max="1" step="0.01" value="0.24"
+                /></label>
                 <label><input id="pbr-normal" type="checkbox" checked /> Normal</label>
                 <label><input id="pbr-ormh" type="checkbox" checked /> ORMH</label>
                 <label><input id="pbr-emissive" type="checkbox" checked /> Emissive</label>
@@ -277,8 +294,14 @@
             <ul>
                 <li>실제 Pbr2DRenderer 사용. 장면 draw는 ceil(인스턴스 / 2,048), 화면 sRGB 출력은 1회 추가됩니다.</li>
                 <li>맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼 합계입니다.</li>
-                <li>RGBA8 선형 타깃을 사용하므로 1을 초과한 광량은 잘립니다. Height는 데이터 표시만 하며 그림자 및 Bloom은 없습니다.</li>
-                <li>Albedo 비교도 동일한 PBR 제출 경로입니다. CPU 제출 시간과 지원 기기의 비동기 GPU timer는 별도로 표시합니다.</li>
+                <li>
+                    RGBA8 선형 타깃을 사용하므로 1을 초과한 광량은 잘립니다. Height는 데이터 표시만 하며 그림자 및
+                    Bloom은 없습니다.
+                </li>
+                <li>
+                    Albedo 비교도 동일한 PBR 제출 경로입니다. CPU 제출 시간과 지원 기기의 비동기 GPU timer는 별도로
+                    표시합니다.
+                </li>
             </ul>
         </section>
 

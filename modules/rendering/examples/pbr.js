@@ -77,8 +77,18 @@ export function startPbr(canvas, statsElement) {
     const WIDTH = canvas.width,
         HEIGHT = canvas.height,
         PROJECTION = [2 / WIDTH, 0, 0, 0, -2 / HEIGHT, 0, -1, 1, 1];
-    const DEVICE = new WebGLDevice(canvas, { alpha: false, depth: false, stencil: false, antialias: false, preserveDrawingBuffer: true });
-    const PBR = new Pbr2DRenderer(DEVICE, { maxInstances: CAPACITY, maxLights: MAX_LIGHTS, atlas: { width: 512, height: 512, layers: 1 } });
+    const DEVICE = new WebGLDevice(canvas, {
+        alpha: false,
+        depth: false,
+        stencil: false,
+        antialias: false,
+        preserveDrawingBuffer: true,
+    });
+    const PBR = new Pbr2DRenderer(DEVICE, {
+        maxInstances: CAPACITY,
+        maxLights: MAX_LIGHTS,
+        atlas: { width: 512, height: 512, layers: 1 },
+    });
     // PERF: one linear RGBA8 target (720x400x4 = 1,152,000B) and one full-screen sRGB resolve draw.
     // LDR clips values >1; this example is not HDR, Bloom, shadow or a real-device benchmark.
     const TARGET = DEVICE.createRenderTarget(WIDTH, HEIGHT),
@@ -209,7 +219,8 @@ export function startPbr(canvas, statsElement) {
         field('upload').textContent = (STATS.bufferBytes / 1024).toFixed(1) + ' KiB';
         field('memory').textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + ' MiB';
         field('cpu').textContent = EXAMPLE.cpuSubmitMs.toFixed(2) + ' ms';
-        field('gpu').textContent = timer.ms === null ? (timer.supported ? '계측 중' : '미지원') : timer.ms.toFixed(2) + ' ms';
+        field('gpu').textContent =
+            timer.ms === null ? (timer.supported ? '계측 중' : '미지원') : timer.ms.toFixed(2) + ' ms';
         field('fps').textContent = auto && frameInterval > 0 ? (1000 / frameInterval).toFixed(0) + ' FPS' : '정지';
     }
 
@@ -231,7 +242,12 @@ export function startPbr(canvas, statsElement) {
         timer.begin(now);
         DEVICE.bindRenderTarget(TARGET);
         DEVICE.clear({ color: [0.012, 0.02, 0.03, 1] });
-        EXAMPLE.draws = PBR.draw(INSTANCES, { target: TARGET, projection: PROJECTION, ambient: LIT ? AMBIENT : WHITE, lights: LIT ? LIGHTS : NO_LIGHTS });
+        EXAMPLE.draws = PBR.draw(INSTANCES, {
+            target: TARGET,
+            projection: PROJECTION,
+            ambient: LIT ? AMBIENT : WHITE,
+            lights: LIT ? LIGHTS : NO_LIGHTS,
+        });
         DEVICE.unbindRenderTarget(TARGET);
         DEVICE.draw(RESOLVE_DRAW);
         timer.end();
@@ -275,7 +291,10 @@ export function startPbr(canvas, statsElement) {
 
     function movePointer(event) {
         const RECT = canvas.getBoundingClientRect();
-        setPosition(((event.clientX - RECT.left) / RECT.width) * WIDTH, ((event.clientY - RECT.top) / RECT.height) * HEIGHT);
+        setPosition(
+            ((event.clientX - RECT.left) / RECT.width) * WIDTH,
+            ((event.clientY - RECT.top) / RECT.height) * HEIGHT,
+        );
     }
 
     const EXAMPLE = {
