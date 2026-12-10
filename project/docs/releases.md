@@ -1,3 +1,7 @@
+## v0.67.33 (2026-12-10)
+
+- rendering: PBR의 선택형 GPU 파츠 pose 연동. 기존 keyframe program을 재사용하고 일반/포즈 스프라이트를 동일한 배치에 제출합니다. 일반 PBR과 기존 게임 경로는 유지합니다.
+
 ## v0.67.32 (2026-12-10)
 
 - rendering: 선택형 2D PBR 실험 경로, RGBA 데이터/sRGB texture array 및 재질 인스턴스 배치 추가. 기존 게임의 렌더링은 변경하지 않음.

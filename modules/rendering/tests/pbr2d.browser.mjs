@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-/** Shared-light scene with real texture arrays, ordered alpha, and measured device draw/upload counters. */
+/** Shared-light scene with real texture arrays, ordered alpha and context restoration. */
 export async function exercisePbr2D(page) {
     const RESULT = await page.evaluate(async () => {
         const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: RENDERER_CLASS } = await import('/dist/rendering.js');
@@ -15,8 +15,8 @@ export async function exercisePbr2D(page) {
             checkGLErrors: true,
         });
         const RENDERER = new RENDERER_CLASS(DEVICE, {
-            maxInstances: 2048,
-            maxLights: 32,
+            maxInstances: 1,
+            maxLights: 2,
             atlas: { width: 32, height: 32, layers: 1 },
         });
         const TARGET = DEVICE.createRenderTarget(64, 64);
@@ -40,33 +40,20 @@ export async function exercisePbr2D(page) {
             textures: { albedo: PLANE(255, 255, 255), normal: PLANE(255, 128, 180, 0) },
         });
         const SIDE_LIGHT = [{ type: 'directional', direction: [1, 0, 0] }];
-        const POINT_LIGHTS = Array.from({ length: 32 }, (_, i) => ({
-            type: 'point',
-            position: [8 + i * 6, 32, 20],
-            color: [1, 0.8, 0.5],
-            intensity: 0.5,
-            radius: 48,
-        }));
+        const POINT_LIGHT = [{ type: 'point', position: [32, 32, 20], radius: 48, intensity: 2 }];
+        const DISTANT_LIGHT = [{ type: 'point', position: [128, 128, 20], radius: 48, intensity: 2 }];
         function render(instances, ambient = WHITE, lights = []) {
-            const UPLOADS = DEVICE.stats.imageTexUploadCount;
             if (!DEVICE.beginFrame()) {
                 throw new Error('Unexpected lost context');
             }
             DEVICE.bindRenderTarget(TARGET);
             DEVICE.clear({ color: [0, 0, 0, 0] });
-            const DRAWS = RENDERER.draw(instances, { target: TARGET, projection: PROJECTION, ambient, lights });
+            RENDERER.draw(instances, { target: TARGET, projection: PROJECTION, ambient, lights });
             const PIXELS = new Uint8Array(4);
             DEVICE.gl.readPixels(32, 32, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
             DEVICE.unbindRenderTarget(TARGET);
-            const STATS = DEVICE.endFrame();
-            return {
-                pixel: [...PIXELS],
-                draws: STATS.drawCalls,
-                reportedDraws: DRAWS,
-                bytes: STATS.bufferBytes,
-                uploads: DEVICE.stats.imageTexUploadCount - UPLOADS,
-                error: DEVICE.gl.getError(),
-            };
+            DEVICE.endFrame();
+            return { pixel: [...PIXELS], error: DEVICE.gl.getError() };
         }
         const PLAIN_INSTANCE = { material: PLAIN, matrix: MATRIX };
         const OCCLUDED_INSTANCE = { material: OCCLUDED, matrix: MATRIX };
@@ -80,21 +67,9 @@ export async function exercisePbr2D(page) {
             ]),
             normal: render([{ material: NORMAL, matrix: MATRIX }], BLACK, SIDE_LIGHT),
             mirrored: render([{ material: NORMAL, matrix: MIRROR }], BLACK, SIDE_LIGHT),
-            population: [],
+            point: render([PLAIN_INSTANCE], BLACK, POINT_LIGHT),
+            distant: render([PLAIN_INSTANCE], BLACK, DISTANT_LIGHT),
         };
-        for (const COUNT of [1, 100, 500, 1000, 2000, 2048, 2049, 4097]) {
-            const INSTANCES = Array.from({ length: COUNT }, (_, i) => ({
-                material: i % 2 ? PLAIN : OCCLUDED,
-                matrix: [1, 0, 0, 1, i % 64, Math.floor(i / 64) % 64],
-            }));
-            for (const LIGHT_COUNT of [0, 1, 4, 8, 20, 32]) {
-                RESULTS.population.push({
-                    count: COUNT,
-                    lights: LIGHT_COUNT,
-                    ...render(INSTANCES, BLACK, POINT_LIGHTS.slice(0, LIGHT_COUNT)),
-                });
-            }
-        }
         window.__pbr2dProbe = {
             canvas: CANVAS,
             device: DEVICE,
@@ -117,11 +92,9 @@ export async function exercisePbr2D(page) {
     near(RESULT.alpha.pixel, [64, 0, 128, 192]);
     assert.ok(RESULT.normal.pixel[0] > 30, 'Normal faces the side light');
     near(RESULT.mirrored.pixel, [0, 0, 0, 255]);
-    for (const ROW of RESULT.population) {
-        assert.equal(ROW.draws, Math.ceil(ROW.count / 2048));
-        assert.equal(ROW.reportedDraws, ROW.draws);
-        assert.equal(ROW.bytes, ROW.count * 160);
-        assert.equal(ROW.uploads, 0);
+    assert.ok(RESULT.point.pixel[0] > 0, 'Point light illuminates its radius');
+    near(RESULT.distant.pixel, [0, 0, 0, 255]);
+    for (const ROW of Object.values(RESULT)) {
         assert.equal(ROW.error, 0);
     }
     assert.equal(

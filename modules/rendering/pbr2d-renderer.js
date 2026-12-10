@@ -1,10 +1,14 @@
 import { TextureAtlasArray } from './texture-atlas.js';
-import { PBR2D_VERTEX, pbr2dFragment } from './pbr2d-shader.js';
+import { pbr2dVertex, pbr2dFragment } from './pbr2d-shader.js';
+import { poseRendererOf } from './pose-renderer.js';
 
 // PERF: 한 파츠당 40 float = 160B/frame. 2,000개 × 60fps = 19.2MB/s CPU→GPU 제출량(이론값).
 // 기존 6 × 84B/quad와 비교한 제출량이며 GPU 시간/FPS가 아니다.
 const INSTANCE_FLOATS = 40;
 const INSTANCE_BYTES = INSTANCE_FLOATS * 4;
+const POSED_FLOATS = INSTANCE_FLOATS + 6;
+const POSED_BYTES = POSED_FLOATS * 4;
+const PROGRAM_RESOLVE = Object.freeze({ program: true });
 const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
 const ATTRIBUTES = [
     { name: 'a_corner', size: 2, offset: 0 },
@@ -12,6 +16,29 @@ const ATTRIBUTES = [
         (name, i) => ({ name: 'i_' + name, size: 4, offset: i * 16, source: 'instance' }),
     ),
 ];
+const POSED_ATTRIBUTES = [
+    ...ATTRIBUTES,
+    { name: 'i_localRect', size: 4, offset: INSTANCE_BYTES, source: 'instance' },
+    { name: 'i_poseRef', size: 2, offset: INSTANCE_BYTES + 16, source: 'instance' },
+];
+const UNIFORMS = {
+    u_projection: 'matrix3fv',
+    u_colors: '1i',
+    u_data: '1i',
+    u_colorTexel: '2f',
+    u_dataTexel: '2f',
+    u_ambient: '3f',
+    u_lightCount: '1i',
+    u_lightPositionRadius: '4fv',
+    u_lightColorType: '4fv',
+};
+const POSED_UNIFORMS = {
+    ...UNIFORMS,
+    u_program: '1i',
+    u_state: '1i',
+    u_overrides: '1i',
+    u_programWidth: '1i',
+};
 const WHITE = Object.freeze([1, 1, 1, 1]);
 const WHITE_RGB = Object.freeze([1, 1, 1]);
 const BLACK = Object.freeze([0, 0, 0]);
@@ -93,57 +120,68 @@ export class Pbr2DRenderer {
      * @param {object} [options.atlas] 색상/데이터 각각의 width × height × layers × 4B GPU 예약량.
      * 1024² × 1 layer 기준 배열당 4MiB, 모두 사용하면 8MiB. 미사용 데이터 배열은 생성하지 않는다.
      * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
+     * @param {boolean} [options.gpuPoses=false] 기존 GPU pose program을 공유. 선택 시 184B/instance
+     * (+24B, 2,048개 기준 CPU/GPU 각각 +48KiB), sampler 5개, vertex attribute 13개가 필요하다.
+     * pose당 기존 state/override 텍스처 비용은 별도이며, GPU 키프레임 연산은 정점 6개마다 실행된다.
+     * 동일 pose owner 내 일반/포즈 quad는 한 배치에 남고 추가 pose pass는 만들지 않는다.
      */
-    constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {} } = {}) {
+    constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {}, gpuPoses = false } = {}) {
         if (!device?.createPipeline || !device.draw || device.state !== 'ready' || device.active) {
             throw new TypeError('A ready WebGLDevice outside a frame is required');
         }
-        if (
-            !Number.isSafeInteger(maxInstances) ||
-            maxInstances < 1 ||
-            maxInstances * INSTANCE_BYTES > device.maxBufferBytes
-        ) {
+        if (typeof gpuPoses !== 'boolean') {
+            throw new TypeError('gpuPoses must be a boolean');
+        }
+        const STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES;
+        if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
             throw new RangeError('Invalid PBR instance capacity');
         }
         if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
             throw new RangeError('PBR maxLights must be an integer from 1 to 32');
         }
-        if (device.maxTextures < 2 || device.maxVertexAttributes < ATTRIBUTES.length) {
+        if (
+            device.maxTextures < (gpuPoses ? 5 : 2) ||
+            device.maxVertexAttributes < (gpuPoses ? POSED_ATTRIBUTES.length : ATTRIBUTES.length)
+        ) {
             throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
         }
         this.device = device;
         this.maxInstances = maxInstances;
         this.maxLights = maxLights;
+        this.gpuPoses = gpuPoses;
+        this.instanceFloats = STRIDE / 4;
         this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
         this.materials = new Map();
         this.colorAtlas = null;
         this.dataAtlas = null;
-        this.staging = new Float32Array(maxInstances * INSTANCE_FLOATS);
+        this.staging = new Float32Array(maxInstances * this.instanceFloats);
         this.lightPositions = new Float32Array(maxLights * 4);
         this.lightColors = new Float32Array(maxLights * 4);
         this.disposed = false;
         this.pipeline = null;
+        this.posePipeline = null;
         this.cornerBuffer = null;
         this.instanceBuffer = null;
         try {
+            const FRAGMENT = pbr2dFragment(maxLights);
             this.pipeline = device.createPipeline({
-                vertex: PBR2D_VERTEX,
-                fragment: pbr2dFragment(maxLights),
+                vertex: pbr2dVertex(),
+                fragment: FRAGMENT,
                 stride: 8,
-                instanceStride: INSTANCE_BYTES,
+                instanceStride: STRIDE,
                 attributes: ATTRIBUTES,
-                uniforms: {
-                    u_projection: 'matrix3fv',
-                    u_colors: '1i',
-                    u_data: '1i',
-                    u_colorTexel: '2f',
-                    u_dataTexel: '2f',
-                    u_ambient: '3f',
-                    u_lightCount: '1i',
-                    u_lightPositionRadius: '4fv',
-                    u_lightColorType: '4fv',
-                },
+                uniforms: UNIFORMS,
             });
+            if (gpuPoses) {
+                this.posePipeline = device.createPipeline({
+                    vertex: pbr2dVertex(true),
+                    fragment: FRAGMENT,
+                    stride: 8,
+                    instanceStride: STRIDE,
+                    attributes: POSED_ATTRIBUTES,
+                    uniforms: POSED_UNIFORMS,
+                });
+            }
             this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS.byteLength });
             this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
             device.uploadVertices(this.cornerBuffer, CORNERS);
@@ -175,6 +213,21 @@ export class Pbr2DRenderer {
             textures: [null, null],
             blend: 'source-over',
         };
+        if (gpuPoses) {
+            this.poseUniforms = {
+                ...this.uniforms,
+                u_program: 2,
+                u_state: 3,
+                u_overrides: 4,
+                u_programWidth: 0,
+            };
+            this.poseCommand = {
+                ...this.command,
+                pipeline: this.posePipeline,
+                uniforms: this.poseUniforms,
+                textures: [null, null, null, null, null],
+            };
+        }
     }
 
     _ready() {
@@ -323,7 +376,7 @@ export class Pbr2DRenderer {
         this.uniforms.u_lightCount = lights.length;
     }
 
-    _write(instance, offset) {
+    _write(instance, offset, owner) {
         const HANDLE = instance.material,
             MATERIAL = this.materials.get(HANDLE);
         if (!MATERIAL) {
@@ -359,6 +412,27 @@ export class Pbr2DRenderer {
             }
         }
         const OUT = this.staging;
+        if (instance.pose != null) {
+            if (!owner) {
+                throw new TypeError('GPU posed PBR instances require gpuPoses:true and a prepared pose');
+            }
+            const DRAW = owner.resolve(instance.pose, PROGRAM_RESOLVE),
+                PART = instance.part,
+                RECT = vector(instance.localRect, 4, -1e12, 1e12, 'pose localRect');
+            if (DRAW.kind !== 'program' || !Number.isInteger(PART) || PART < 0 || PART >= DRAW.partCount) {
+                throw new TypeError('A prepared GPU keyframe pose and valid part index are required');
+            }
+            if (RECT[2] <= 0 || RECT[3] <= 0) {
+                throw new RangeError('Pose localRect extents must be positive');
+            }
+            OUT.set(RECT, offset + INSTANCE_FLOATS);
+            OUT[offset + 44] = DRAW.row;
+            OUT[offset + 45] = PART;
+            owner.noteDraw(instance.pose);
+        } else if (owner) {
+            OUT[offset + 44] = -1;
+            OUT[offset + 45] = 0;
+        }
         OUT.set(MATRIX, offset);
         OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, 'sprite height');
         OUT[offset + 7] = range(instance.opacity ?? 1, 0, 1, 'sprite opacity');
@@ -384,7 +458,10 @@ export class Pbr2DRenderer {
     /**
      * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
      * The caller has already bound a linear color target and flushed earlier target-specific work.
-     * PERF: N × 160B stream upload; ceil(N / maxInstances) draws per call, independent of light/material count.
+     * PERF: N × 160B (184B with gpuPoses) stream upload; ceil(N / maxInstances) draws per call.
+     * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
+     * The caller prepares all poses with the existing MeshRenderer before submission.
+     * A separately enabled pose matrix-cache owner may have its own cache update pass.
      * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA32F 31.64MiB.
      * RGBA8 clips radiance > 1. HDR, resolve, Bloom, height ray marching are not implemented here.
      */
@@ -408,13 +485,44 @@ export class Pbr2DRenderer {
         // PERF: 기존 vector/mesh와 교차 호출할 때 painter order를 위해 flush가 발생할 수 있다.
         // 같은 장면의 연속 PBR 파츠는 한 draw(instances, ...)에 모아 호출한다.
         this.device.flushBatchers('pbr2dDraw');
+        let owner = null,
+            poseDraw = null;
+        if (this.gpuPoses) {
+            for (const INSTANCE of instances) {
+                if (INSTANCE.pose == null) {
+                    continue;
+                }
+                const OWNER = poseRendererOf(INSTANCE.pose);
+                if (!OWNER || OWNER.device !== this.device || (owner && owner !== OWNER)) {
+                    throw new TypeError('One live GPU pose owner from the same device is required per PBR draw');
+                }
+                if (!owner) {
+                    owner = OWNER;
+                    poseDraw = owner.resolve(INSTANCE.pose, PROGRAM_RESOLVE);
+                    if (poseDraw.kind !== 'program') {
+                        throw new TypeError('GPU keyframe poses are required');
+                    }
+                }
+            }
+            owner?.flushUpdates();
+        }
         if (this.restoreCount !== this.device.stats.restores) {
             this.device.uploadVertices(this.cornerBuffer, CORNERS);
             this.restoreCount = this.device.stats.restores;
         }
         const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
-        this.command.textures[0] = this.colorAtlas.texture;
-        this.command.textures[1] = DATA.texture;
+        const COMMAND = owner ? this.poseCommand : this.command;
+        COMMAND.textures[0] = this.colorAtlas.texture;
+        COMMAND.textures[1] = DATA.texture;
+        if (owner) {
+            COMMAND.textures[2] = poseDraw.textures[0];
+            COMMAND.textures[3] = poseDraw.textures[1];
+            COMMAND.textures[4] = poseDraw.textures[2];
+            this.poseUniforms.u_projection = this.uniforms.u_projection;
+            this.poseUniforms.u_ambient = this.uniforms.u_ambient;
+            this.poseUniforms.u_lightCount = this.uniforms.u_lightCount;
+            this.poseUniforms.u_programWidth = poseDraw.programWidth;
+        }
         this.colorTexel[0] = 1 / this.colorAtlas.width;
         this.colorTexel[1] = 1 / this.colorAtlas.height;
         this.dataTexel[0] = 1 / DATA.width;
@@ -423,11 +531,11 @@ export class Pbr2DRenderer {
         for (let start = 0; start < instances.length; start += this.maxInstances) {
             const COUNT = Math.min(this.maxInstances, instances.length - start);
             for (let i = 0; i < COUNT; i++) {
-                this._write(instances[start + i], i * INSTANCE_FLOATS);
+                this._write(instances[start + i], i * this.instanceFloats, owner);
             }
-            this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * INSTANCE_FLOATS));
-            this.command.instances = COUNT;
-            this.device.draw(this.command);
+            this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * this.instanceFloats));
+            COMMAND.instances = COUNT;
+            this.device.draw(COMMAND);
             draws++;
         }
         return draws;
@@ -451,6 +559,7 @@ export class Pbr2DRenderer {
                 }
             }
         }
+        this.device.deletePipeline(this.posePipeline);
         this.device.deletePipeline(this.pipeline);
         this.device.deleteVertexBuffer(this.cornerBuffer);
         this.device.deleteVertexBuffer(this.instanceBuffer);

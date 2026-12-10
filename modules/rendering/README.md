@@ -85,6 +85,14 @@ PBR.draw(INSTANCES, { target, projection, ambient: [0.2, 0.2, 0.2], lights: LIGH
 
 The output is **linear premultiplied radiance**, not display-encoded RGB. The caller must explicitly bind a suitable linear target; this is not a replacement for `VectorContext.drawQuads()` yet. Existing RGBA8 targets clip radiance above 1, and existing RGBA32F targets require appropriate float blend support. A format-correct HDR/resolve path, Bloom and tone mapping are not yet supplied. The built-in unlit renderer is unchanged.
 
+### GPU 파츠 포즈 (선택)
+
+`new Pbr2DRenderer(device, { gpuPoses: true })`는 같은 장치의 기존 `MeshRenderer.preparePose`가 반환한 GPU keyframe pose handle을 사용합니다. 로딩 단계에서 렌더러·재질·pose source·instance를 생성하고 첫 상태를 준비합니다. 두 PBR 셰이더는 생성자에서 컴파일하며, 플레이 중에는 pose 상태만 갱신합니다. 먼저 모든 캐릭터를 prepare하고, 파츠마다 `{ material, matrix, pose, part, localRect, frame }`를 제출합니다. matrix는 actor의 월드 변환, localRect는 파츠의 로컬 위치와 크기 `[x,y,w,h]`, part는 compiled pose의 인덱스입니다. frame은 재질 시트의 crop이고 생략 가능합니다.
+
+일반 스프라이트와 포즈 스프라이트를 같은 순서의 instances 배열에 넣어도 같은 GPU pose owner 내에서는 `ceil(N / maxInstances)` 배치입니다. GPU가 기존 키프레임 프로그램을 평가하며 파츠 변환·부모 계층·alpha와 노말 회전/반전을 함께 적용합니다. CPU fallback 및 pose owner가 서로 다른 배열은 거부합니다. 게임이 pose 준비와 기존 VectorContext의 frame/target/flush 경계를 관리합니다. 이미 선택한 ordered mesh matrix-cache의 pass 비용은 기존 owner 비용이며 이 PBR 경로는 별도 matrix cache를 만들지 않습니다.
+
+PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. true일 때 184B/instance(24B 증가), 기본 capacity에서 CPU/GPU staging 각각 48KiB 추가, sampler 5개와 attribute 13개를 사용합니다. 키프레임 평가의 정점 비용과 기존 pose 상태 texture upload는 별도입니다. 한 연속 구간 2,000 파츠는 368KB/frame이며 실제 GPU ms는 측정해야 합니다.
+
 ### 데이터 아틀라스 계약
 
 `WebGLDevice.createTextureArray(..., { contentKind })` 및 `TextureAtlasArray(device, { contentKind })`는 다음 계약을 구분합니다.
@@ -100,14 +108,14 @@ The output is **linear premultiplied radiance**, not display-encoded RGB. The ca
 주의 옵션의 비용 식은 `Pbr2DRenderer`의 생성자 및 draw JSDoc과 GLSL의 fragment/light loop에 함께 명시합니다. 실제 GPU ms 및 P99는 장치/해상도/광원 피복/overdraw에 의존하므로 고정 수치로 단정하지 않습니다. 2,000 파츠 × 20광원은 한 연속 구간에서 1 draw, 320KB/frame instance 제출량이며, 1080p 한 번 피복이면 최대 약 4,147만 광원 검사/frame입니다. 20광원을 선택하려면 생성 시 `maxLights >= 20`을 명시해야 합니다.
 
 - 재질별/광원별 draw를 만들지 않습니다. 연속해서 제출한 PBR instance N개의 draw 수는 `ceil(N / maxInstances)`입니다. 서로 다른 맵/재질은 같은 두 배열의 region/layer로 지정합니다. 광원 수는 draw 수를 늘리지 않습니다. 기존 vector/mesh와 교차 제출할 경우 호출자의 순서 경계에서 추가 draw가 생길 수 있으며 이후 실제 소비자 통합에서 검증합니다.
-- 한 instance는 40 float(160B)를 사용하고 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
+- 일반 instance는 40 float(160B), gpuPoses 선택 시 46 float(184B)를 사용하고 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
 - 컬러/데이터 배열은 각각 지정한 크기와 레이어 수로 할당합니다. 1024² × 1 layer RGBA8 계열 배열은 4MiB, 양쪽을 쓰면 8MiB입니다. 사용하지 않는 데이터 배열은 만들지 않으며 재질 맵 부재 시 해당 샘플링은 건너뜁니다. 기존 image atlas는 재사용되는 것이 아니라 독립적이며, 별도 retained CPU pixels도 고려해야 합니다.
 - 광원은 caller가 선택한 가시 목록을 받습니다. 정방향 fragment 비용은 처리한 fragment 수 × 가시 광원 수에 비례할 수 있습니다. 구성된 최대 광원을 초과하면 명시적으로 오류를 내며 자동 생략/품질 변경은 하지 않습니다. Tiled forward light list는 후속 실측을 바탕으로 선택합니다.
-- Shadow/height ray marching, HDR/Bloom, 추가 full-screen pass 및 실제 GPU 포즈 연동의 비용을 측정하기 전 기본 경로에 포함하지 않습니다.
+- Shadow/height ray marching, HDR/Bloom, 추가 full-screen pass의 비용을 측정하기 전 기본 경로에 포함하지 않습니다. GPU 포즈는 명시적 옵션입니다.
 
 ### 검증 범위
 
-`project/tests/browser.e2e.mjs`의 PBR scene은 실제 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 노말 미러링, 1/100/500/1000/2000/2048/2049/4097 instance × 0/1/4/8/20/32 light의 draw 및 upload counters와 context 복구/해제를 확인합니다. GPU/브라우저 검증 전 실험 경로로 다루며, 소프트웨어 WebGL 수치도 실제 기기 FPS로 해석하지 않습니다.
+`project/tests/browser.e2e.mjs`의 PBR scene은 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 점광원 범위, 노말 미러링, GPU 파츠 회전·가시성, 배치 경계를 넘는 합성과 context 복구/해제를 확인합니다. 작은 배치 용량으로 기능을 검증하며, 인스턴스 수·광원 수에 따른 부하 측정은 상시 CI에서 제외합니다. 소프트웨어 WebGL 검증은 실제 기기 FPS로 해석하지 않습니다.
 
 성능 승인용 별도 계측은 동일한 해상도/장면/시드/파츠 수로 unlit baseline과 비교합니다. CPU submit P50/P95/P99, GPU timer query(지원 시 disjoint 제외), 프레임 interval P99, draw count, upload bytes, atlas/target bytes, fragment overdraw 및 광원 수를 별도로 기록합니다. 720p/1080p와 실제 소비 게임의 대표 모바일 GPU 검증이 필요합니다.
 
