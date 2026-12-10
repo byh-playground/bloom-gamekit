@@ -40,7 +40,7 @@ const renderingStats = context.endFrame();
 
 `Pbr2DRenderer`는 일반 벡터 렌더링과 독립적으로 사용하는, 동일 화면의 배경 및 스프라이트에 공통 광원을 적용하는 정방향 렌더러입니다. 일반 `VectorContext`를 생성하거나 쓰는 것만으로 PBR GPU 자원이 생기지 않습니다. 기존 painter order와 시뮬레이션을 바꾸지 않습니다.
 
-**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질로 HDR/LDR, 노출, Tone Mapping, Bloom, Height 및 자체 그림자를 비교합니다. 게임 에셋 및 월드 투영 그림자는 포함하지 않습니다.
+**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질로 HDR/LDR, 노출, Tone Mapping, Bloom, Height 및 자체 그림자를 비교합니다. 월드 투영 그림자도 비교할 수 있습니다. 자체 생성 에셋을 사용합니다.
 
 ### 입력 및 사용 계약
 
@@ -89,9 +89,38 @@ The output is **linear premultiplied radiance**, not display-encoded RGB. The ca
 
 `new Pbr2DRenderer(device, { heightLighting: true, maxShadowSteps: 8 })`을 로딩 단계에서 생성합니다. 재질 `factors.heightScale: 0.2`는 해당 파츠의 최종 변환된 가로·세로 면적 제곱근 대비 최대 높이 비율(0..1)입니다. `z`는 기존 월드 평면 높이입니다. ORMH.A의 0은 기준면, 1은 최대 높이입니다. `draw`의 `heightStrength: 0..1`로 장면 전체 효과를 조절합니다. 높이는 점광원의 거리/방향을 보정하지만 실제 quad의 실루엣·깊이 순서는 바꾸지 않으며 Normal Map 방향은 기존과 같습니다.
 
-자체 그림자는 `maxShadowSteps: 0/4/8/16` (기본 0), `draw(..., { shadowSteps: 0/4/8/16 })` 및 각 광원의 `selfShadow: true`를 모두 설정해야 합니다. 재질 `selfShadowStrength: 0..1` (기본 1), `shadowBias: 0..0.1` (draw 기본 0.015)는 그림자 농도와 자체 표면 오검출 여유입니다. 광선은 같은 프레임의 ORMH 높이만 따라가고 프레임 경계/점광원 위치/높이 상한에서 멈춥니다. 투명 영역의 Height는 0으로 제작해야 하며 월드 오브젝트 사이의 Cast Shadow와 실제 displacement/parallax는 별도입니다. 자체 그림자는 direct light만 감쇠하며 ambient와 emissive는 유지합니다.
+자체 그림자는 `maxShadowSteps: 0/4/8/16` (기본 0), `draw(..., { shadowSteps: 0/4/8/16 })` 및 각 광원의 `selfShadow: true`를 모두 설정해야 합니다. 재질 `selfShadowStrength: 0..1` (기본 1), `shadowBias: 0..0.1` (draw 기본 0.015)는 그림자 농도와 자체 표면 오검출 여유입니다. 광선은 같은 프레임의 ORMH 높이만 따라가고 프레임 경계/점광원 위치/높이 상한에서 멈춥니다. 투명 영역의 Height는 0으로 제작해야 하며 월드 오브젝트 사이의 Cast Shadow는 아래의 월드 높이 맵을 사용합니다. 실제 displacement/parallax는 별도입니다. 자체 그림자는 direct light만 감쇠하며 ambient와 emissive는 유지합니다.
 
 PERF: 높이 조명은 기존 ORM 샘플의 A를 재사용하며 추가 샘플/texture/draw 없음. 높이 옵션 활성 시 168B/instance(포즈 함께 사용 시 192B), 기본 2,048 capacity에서 CPU/GPU 각각 +16KiB. 자체 그림자 최대 F(fragment) × S(selfShadow 광원 수) × steps 추가 샘플, 1080p 한 번 피복 시 1광원 × 8 = 16.59M, 20광원 × 8 = 331.78M reads/frame의 상한입니다. 실제 피복/조기 종료와 GPU에 따라 다르며, 대표 광원만 선택해 사용하는 것을 권장합니다. 기본 경로에서는 관련 GLSL과 인스턴스 필드를 제외합니다.
+
+### 월드 투영 그림자 (2.5D Heightfield)
+
+`new Pbr2DRenderer(device, { heightLighting: true, worldShadows: { width: 512, height: 288, maxSteps: 16 } })`를 로딩 단계에서 생성합니다. 같은 장치의 활성 프레임에서 장면 타깃 바인딩 전 캐스터 배열을 한 번 제출합니다.
+
+```js
+PBR.prepareWorldShadows(CASTERS, {
+    bounds: [cameraMinX, cameraMinY, worldWidth, worldHeight],
+    maxHeight: 128,
+    heightStrength: 1,
+    alphaCutoff: 0.5,
+});
+// Bind the scene target, then draw with the same heightStrength.
+PBR.draw(INSTANCES, {
+    target,
+    projection,
+    lights: [{ type: 'point', position: [100, 200, 80], radius: 300, castShadow: true }],
+    heightStrength: 1,
+    worldShadowSteps: 16,
+    worldShadowBias: 1.5,
+    worldShadowStrength: 1,
+});
+```
+
+캐스터는 일반 PBR 인스턴스와 같은 재질·월드 변환·crop·GPU pose를 사용합니다. RGBA8 맵의 R에 `z + ORMH.A × relief`를 maxHeight로 정규화해 기록하고 MAX 블렌딩으로 가장 높은 표면만 보존합니다. z<=0은 기준면, maxHeight를 넘으면 포화됩니다. 프레임마다 준비한 맵을 선택된 모든 광원이 공유하며, castShadow와 selfShadow가 함께 지정된 광원은 월드 그림자가 켜져 있으면 월드 검사만 수행합니다. 다른 광원, ambient 및 emission은 유지합니다. 수광 표면은 자신의 높이에서 광선을 시작합니다.
+
+PERF: 512² RGBA8 1MiB(512×288은 0.5625MiB), 기존 인스턴스 stride를 재사용합니다. 캐스터 C개는 `ceil(C / maxInstances)` 추가 draw와 C×stride bytes 추가 제출입니다. 광원마다 맵을 다시 그리지 않습니다. 수광 fragment당 선택된 광원×8/16/32회 nearest height read 상한이며 1080p 1회 피복 × 1광원 × 16 = 최대 33.18M reads/frame입니다. 기본 비활성 상태는 world shader/target을 생성하지 않습니다. 실제 GPU ms는 별도 측정해야 합니다.
+
+제약: 직교 XY 높이장으로 겹친 공중 표면이나 투과성/다층 형상은 표현하지 못하며, alphaCutoff 이진 실루엣·nearest 높이·유한 ray 샘플로 인해 얇은 캐스터나 경계가 누락될 수 있습니다. bounds 밖 수광점과 캐스터는 포함되지 않습니다. 카메라 가시 영역 밖 그림자까지 필요하면 bounds에 여유를 둡니다. bias는 월드 단위이고 최소 양자화 간격(maxHeight/255)을 적용합니다. 해상도/steps/광원 수를 늘리기 전에 실제 비용을 확인합니다.
 
 ### HDR 및 화면 출력
 
@@ -147,7 +176,7 @@ PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. tr
 
 ### 검증 범위
 
-`project/tests/browser.e2e.mjs`의 PBR scene은 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 점광원 범위, 노말 미러링, Height 광량 변화·자체 그림자·프레임 경계, GPU 파츠 회전·가시성, 배치 경계를 넘는 합성과 context 복구/해제를 확인합니다. 작은 배치 용량으로 기능을 검증하며, 인스턴스 수·광원 수에 따른 부하 측정은 상시 CI에서 제외합니다. 소프트웨어 WebGL 검증은 실제 기기 FPS로 해석하지 않습니다.
+`project/tests/browser.e2e.mjs`의 PBR scene은 WebGL2 픽셀로 sRGB/AO(A=0), 독립 Emissive, 알파 합성 순서, 점광원 범위, 노말 미러링, Height 광량 변화·자체 그림자·프레임 경계, 월드 투영 그림자의 방향·겹침·광원 선택, GPU 파츠 회전·가시성, 배치 경계를 넘는 합성과 context 복구/해제를 확인합니다. 작은 배치 용량으로 기능을 검증하며, 인스턴스 수·광원 수에 따른 부하 측정은 상시 CI에서 제외합니다. 소프트웨어 WebGL 검증은 실제 기기 FPS로 해석하지 않습니다.
 
 성능 승인용 별도 계측은 동일한 해상도/장면/시드/파츠 수로 unlit baseline과 비교합니다. CPU submit P50/P95/P99, GPU timer query(지원 시 disjoint 제외), 프레임 interval P99, draw count, upload bytes, atlas/target bytes, fragment overdraw 및 광원 수를 별도로 기록합니다. 720p/1080p와 실제 소비 게임의 대표 모바일 GPU 검증이 필요합니다.
 

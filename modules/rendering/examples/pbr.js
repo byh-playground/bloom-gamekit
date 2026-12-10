@@ -67,6 +67,7 @@ export function startPbr(canvas, statsElement) {
         maxLights: MAX_LIGHTS,
         heightLighting: true,
         maxShadowSteps: 16,
+        worldShadows: { width: 512, height: 288, maxSteps: 32 },
         atlas: { width: 512, height: 512, layers: 1 },
     });
     // Example-only comparison: prepare both output paths before first interaction. A game needs only one.
@@ -80,6 +81,8 @@ export function startPbr(canvas, statsElement) {
     const MAPS = KINDS.map(makePbrMaps),
         MATERIALS = [],
         INSTANCES = [],
+        CASTERS = [],
+        SHADOW_BOUNDS = [0, 0, WIDTH, HEIGHT],
         POOL = Array.from({ length: MAX_COUNT }, () => ({ material: null, matrix: [1, 0, 0, 1, 0, 0], z: 0 })),
         AMBIENT = [0.24, 0.24, 0.24],
         WHITE = [1, 1, 1],
@@ -110,6 +113,7 @@ export function startPbr(canvas, statsElement) {
             'bloom',
             'relief',
             'shadow-steps',
+            'world-steps',
         ],
         MARKER = field('marker'),
         MOVE = field('move');
@@ -126,6 +130,7 @@ export function startPbr(canvas, statsElement) {
 
     // Only the main light casts local shadows. Extra lights still contribute ordinary BRDF lighting.
     PRIMARY.selfShadow = true;
+    PRIMARY.castShadow = true;
 
     function rebuildMaterials() {
         for (const MATERIAL of MATERIALS) {
@@ -153,6 +158,7 @@ export function startPbr(canvas, statsElement) {
 
     function layout() {
         INSTANCES.length = count;
+        CASTERS.length = count - 1;
         const OBJECTS = count - 1,
             COLUMNS = count === 4 ? 3 : Math.ceil(Math.sqrt((OBJECTS * WIDTH) / HEIGHT)),
             ROWS = Math.ceil(OBJECTS / COLUMNS),
@@ -169,6 +175,9 @@ export function startPbr(canvas, statsElement) {
             M[4] = i === 0 ? 0 : (((i - 1) % COLUMNS) + 0.5) * CELL_W - SIDE / 2;
             M[5] = i === 0 ? 0 : (Math.floor((i - 1) / COLUMNS) + 0.5) * CELL_H - SIDE / 2;
             INSTANCES[i] = ITEM;
+            if (i > 0) {
+                CASTERS[i - 1] = ITEM;
+            }
         }
     }
 
@@ -203,7 +212,7 @@ export function startPbr(canvas, statsElement) {
         }
         lastReport = now;
         const STATS = DEVICE.stats;
-        statsElement.textContent = `${count}개 · 광원 ${EXAMPLE.activeLights}개 · 장면 ${EXAMPLE.draws} draw + 후처리 ${EXAMPLE.postDraws} draw`;
+        statsElement.textContent = `${count}개 · 광원 ${EXAMPLE.activeLights}개 · 장면 ${EXAMPLE.draws} draw + 그림자 ${EXAMPLE.shadowDraws} + 후처리 ${EXAMPLE.postDraws}`;
         field('total-draws').textContent = String(STATS.drawCalls);
         field('upload').textContent = (STATS.bufferBytes / 1024).toFixed(1) + ' KiB';
         field('memory').textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + ' MiB';
@@ -227,13 +236,17 @@ export function startPbr(canvas, statsElement) {
             POST = field('output').value === 'hdr' && HDR ? HDR : LDR,
             START = performance.now();
         const RELIEF = LIT && field('ormh').checked ? Number(field('relief').value) : 0;
-        const STEPS = RELIEF > 0 && lightCount > 0 ? Number(field('shadow-steps').value) : 0;
+        const WORLD_STEPS = LIT && lightCount > 0 ? Number(field('world-steps').value) : 0;
+        const STEPS = RELIEF > 0 && lightCount > 0 && !WORLD_STEPS ? Number(field('shadow-steps').value) : 0;
         field('relief').disabled = !LIT || !field('ormh').checked;
-        field('shadow-steps').disabled = RELIEF === 0 || lightCount === 0;
+        field('shadow-steps').disabled = RELIEF === 0 || lightCount === 0 || WORLD_STEPS > 0;
+        field('world-steps').disabled = !LIT || lightCount === 0;
         field('relief-value').textContent = RELIEF.toFixed(2);
-        field('shadow-cost').textContent = STEPS
-            ? '그림자 광원 1개 · 최대 ' + STEPS + ' reads / fragment'
-            : '자체 그림자 꺼짐';
+        field('shadow-cost').textContent = WORLD_STEPS
+            ? '월드 그림자 광원 1개 · 최대 ' + WORLD_STEPS + ' reads / fragment'
+            : STEPS
+              ? '그림자 광원 1개 · 최대 ' + STEPS + ' reads / fragment'
+              : '자체 그림자 꺼짐';
         field('bloom').disabled = !POST.hdr || !LIT;
         field('exposure-value').textContent = Number(field('exposure').value).toFixed(2);
         field('bloom-value').textContent = Number(field('bloom').value).toFixed(2);
@@ -241,6 +254,13 @@ export function startPbr(canvas, statsElement) {
             return 0;
         }
         timer.begin(now);
+        EXAMPLE.shadowDraws = WORLD_STEPS
+            ? PBR.prepareWorldShadows(CASTERS, {
+                  bounds: SHADOW_BOUNDS,
+                  maxHeight: 128,
+                  heightStrength: RELIEF,
+              })
+            : 0;
         DEVICE.bindRenderTarget(POST.target);
         DEVICE.clear({ color: [0.012, 0.02, 0.03, 1] });
         EXAMPLE.draws = PBR.draw(INSTANCES, {
@@ -250,6 +270,8 @@ export function startPbr(canvas, statsElement) {
             lights: LIT ? LIGHTS : NO_LIGHTS,
             heightStrength: RELIEF,
             shadowSteps: STEPS,
+            worldShadowSteps: WORLD_STEPS,
+            worldShadowBias: 1.5,
         });
         DEVICE.unbindRenderTarget(POST.target);
         EXAMPLE.postDraws = POST.resolve({
@@ -309,6 +331,7 @@ export function startPbr(canvas, statsElement) {
         renderer: PBR,
         draws: 0,
         postDraws: 0,
+        shadowDraws: 0,
         activeLights: 0,
         cpuSubmitMs: 0,
         get count() {

@@ -37,7 +37,7 @@ const UNIFORMS = new Set([
     'matrix3fv',
     'matrix4fv',
 ]);
-const BLENDS = new Set(['source-over', 'straight-alpha', 'copy', 'lighter', 'source-in', 'destination-in']);
+const BLENDS = new Set(['source-over', 'straight-alpha', 'copy', 'lighter', 'source-in', 'destination-in', 'max']);
 const ALL_COLOR = Object.freeze([true, true, true, true]);
 // How a declared uniform's value reaches GL: a matrix, one array or scalar argument, or 2..4 scalar components.
 const UNIFORM_MATRIX = 0;
@@ -1839,8 +1839,10 @@ export class WebGLDevice {
                 GL.disable(GL.BLEND);
             } else {
                 GL.enable(GL.BLEND);
-                GL.blendEquation(GL.FUNC_ADD);
-                if (blend === 'source-over') {
+                GL.blendEquation(blend === 'max' ? GL.MAX : GL.FUNC_ADD);
+                if (blend === 'max') {
+                    GL.blendFunc(GL.ONE, GL.ONE);
+                } else if (blend === 'source-over') {
                     GL.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA);
                 } else if (blend === 'straight-alpha') {
                     GL.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA);

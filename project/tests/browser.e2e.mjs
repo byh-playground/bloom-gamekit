@@ -18,6 +18,7 @@ import {
 import { exercisePbr2D } from '../../modules/rendering/tests/pbr2d.browser.mjs';
 import { exercisePbr2DPoses } from '../../modules/rendering/tests/pbr2d-poses.browser.mjs';
 import { exercisePbr2DRelief } from '../../modules/rendering/tests/pbr2d-relief.browser.mjs';
+import { exercisePbr2DWorldShadows } from '../../modules/rendering/tests/pbr2d-world-shadows.browser.mjs';
 import { exercisePostProcess2D } from '../../modules/rendering/tests/post-process-2d.browser.mjs';
 import { exerciseReusableMeshes } from '../../modules/rendering/tests/mesh.browser.mjs';
 import { exerciseRendererInterleaving } from '../../modules/rendering/tests/interop.browser.mjs';
@@ -1341,6 +1342,7 @@ try {
         ['pbr2d', exercisePbr2D],
         ['pbr2dPoses', exercisePbr2DPoses],
         ['pbr2dRelief', exercisePbr2DRelief],
+        ['pbr2dWorldShadows', exercisePbr2DWorldShadows],
         ['postProcess2D', exercisePostProcess2D],
         ['vectorRenderer', exerciseVectorRenderer],
         ['frameMetrics', exerciseFrameMetrics],
@@ -1600,6 +1602,10 @@ try {
         assert.match(await EXAMPLES_PAGE.locator('#pbr-shadow-cost').textContent(), /꺼짐/);
         await EXAMPLES_PAGE.selectOption('#pbr-shadow-steps', '8');
         assert.match(await EXAMPLES_PAGE.locator('#pbr-shadow-cost').textContent(), /8 reads/);
+        await EXAMPLES_PAGE.selectOption('#pbr-world-steps', '16');
+        assert.match(await EXAMPLES_PAGE.locator('#pbr-shadow-cost').textContent(), /월드 그림자/);
+        assert.equal(await EXAMPLES_PAGE.isDisabled('#pbr-shadow-steps'), true);
+        await EXAMPLES_PAGE.selectOption('#pbr-world-steps', '0');
         await EXAMPLES_PAGE.selectOption('#pbr-count', '100');
         await EXAMPLES_PAGE.selectOption('#pbr-lights', '4');
         const CHANGED = await EXAMPLES_PAGE.evaluate(() => {
