@@ -18,7 +18,11 @@ export function poseRendererOf(handle) {
 export class PoseRenderer {
     constructor(
         device,
-        { backend = 'auto', onBoundary = () => device.flushBatchers('poseResourceBoundary'), cacheMatrices = false } = {},
+        {
+            backend = 'auto',
+            onBoundary = () => device.flushBatchers('poseResourceBoundary'),
+            cacheMatrices = false,
+        } = {},
     ) {
         if (!['auto', 'cpu', 'uniform'].includes(backend)) {
             throw new TypeError('poseBackend must be auto, cpu or uniform');
