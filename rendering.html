@@ -66,6 +66,84 @@
             border: 1px solid #526374;
             border-radius: 12px;
         }
+        .pbr-stage {
+            position: relative;
+            width: min(100%, calc((100vh - 250px) * 1.8));
+            margin: 0 auto;
+        }
+        .pbr-stage canvas {
+            box-sizing: border-box;
+            width: 100%;
+            min-width: 0;
+            touch-action: none;
+            cursor: crosshair;
+        }
+        #pbr-marker {
+            position: absolute;
+            width: 14px;
+            height: 14px;
+            border: 2px solid #fff6be;
+            border-radius: 50%;
+            box-shadow: 0 0 12px #ffc66d;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+        .pbr-controls,
+        .pbr-metrics {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+            gap: 8px;
+            margin: 10px 0;
+        }
+        .pbr-controls label,
+        .pbr-metrics div {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 4px;
+            min-height: 56px;
+            padding: 8px;
+            border-radius: 10px;
+            background: #1b2a38;
+            color: #a9bdcb;
+            font-size: 13px;
+        }
+        .pbr-controls select {
+            min-height: 44px;
+            width: 100%;
+            color: inherit;
+            background: #101923;
+            border: 1px solid #526374;
+            border-radius: 6px;
+            font: inherit;
+        }
+        .pbr-controls input {
+            accent-color: #8fd0ea;
+            max-width: 100%;
+        }
+        .pbr-controls label:has(input[type='checkbox']) {
+            flex-direction: row;
+            align-items: center;
+            justify-content: flex-start;
+        }
+        .pbr-metrics strong {
+            color: #dce8f1;
+            font-size: 18px;
+            font-variant-numeric: tabular-nums;
+        }
+        .pbr-map-grid {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 8px;
+            text-align: center;
+            font-size: 11px;
+        }
+        .pbr-map-grid canvas {
+            box-sizing: border-box;
+            width: 100%;
+            min-width: 0;
+            margin-bottom: 4px;
+        }
         [hidden] {
             display: none;
         }
@@ -76,6 +154,7 @@
             <button id="tab-vector" type="button" role="tab" aria-controls="panel-vector">벡터</button>
             <button id="tab-atlas" type="button" role="tab" aria-controls="panel-atlas">아틀라스</button>
             <button id="tab-materials" type="button" role="tab" aria-controls="panel-materials">재질</button>
+            <button id="tab-pbr" type="button" role="tab" aria-controls="panel-pbr">2D PBR</button>
             <button id="tab-paint" type="button" role="tab" aria-controls="panel-paint">그라디언트</button>
             <button id="tab-face" type="button" role="tab" aria-controls="panel-face">표정</button>
             <button id="tab-three" type="button" role="tab" aria-controls="panel-three">three.js</button>
@@ -130,6 +209,98 @@
                 <li>
                     SVG에서 만드는 에셋은 <code>vector-assets</code>의 <code>createVectorActor</code>가 같은 재질을
                     씁니다.
+                </li>
+            </ul>
+        </section>
+
+        <section id="panel-pbr" role="tabpanel" aria-labelledby="tab-pbr" hidden>
+            <p>
+                세라믹 · 금속 · 발광 회로와 바닥이 같은 광원을 공유합니다. 화면을 누르거나 드래그해 광원을 이동하세요.
+            </p>
+            <div class="pbr-stage">
+                <canvas
+                    id="canvas-pbr"
+                    width="720"
+                    height="400"
+                    tabindex="0"
+                    aria-label="PBR 장면, 방향키로 광원 이동"
+                ></canvas>
+                <div id="pbr-marker" aria-hidden="true"></div>
+            </div>
+            <p id="stats-pbr" aria-live="polite"></p>
+            <div class="pbr-metrics">
+                <div>전체 draw<strong id="pbr-total-draws">—</strong></div>
+                <div>버퍼 업로드/frame<strong id="pbr-upload">—</strong></div>
+                <div>GPU 자원 예약량<strong id="pbr-memory">—</strong></div>
+                <div>CPU 제출<strong id="pbr-cpu">—</strong></div>
+                <div>GPU timer (지원 시)<strong id="pbr-gpu">—</strong></div>
+                <div>rAF 평균<strong id="pbr-fps">—</strong></div>
+            </div>
+            <div class="pbr-controls">
+                <button id="pbr-move" type="button" aria-pressed="false">광원 자동 이동</button>
+                <label>
+                    인스턴스 (바닥 포함)
+                    <select id="pbr-count">
+                        <option value="4">4 · 재질 비교</option>
+                        <option value="100">100</option>
+                        <option value="2000">2,000</option>
+                        <option value="2048">2,048</option>
+                        <option value="2049">2,049</option>
+                        <option value="4097">4,097</option>
+                    </select>
+                </label>
+                <label>
+                    광원 수
+                    <select id="pbr-lights">
+                        <option value="0">0</option>
+                        <option value="1" selected>1</option>
+                        <option value="4">4</option>
+                        <option value="8">8</option>
+                        <option value="20">20</option>
+                        <option value="32">32</option>
+                    </select>
+                </label>
+                <label>
+                    표시
+                    <select id="pbr-mode">
+                        <option value="lit">PBR 조명</option>
+                        <option value="albedo">Albedo 원본</option>
+                    </select>
+                </label>
+                <label
+                    >높이 Z <output id="pbr-height-value">115</output
+                    ><input id="pbr-height" type="range" min="30" max="400" value="115"
+                /></label>
+                <label
+                    >광량 <output id="pbr-intensity-value">4</output
+                    ><input id="pbr-intensity" type="range" min="0" max="8" step="0.1" value="4"
+                /></label>
+                <label
+                    >환경광 <output id="pbr-ambient-value">0.24</output
+                    ><input id="pbr-ambient" type="range" min="0" max="1" step="0.01" value="0.24"
+                /></label>
+                <label><input id="pbr-normal" type="checkbox" checked /> Normal</label>
+                <label><input id="pbr-ormh" type="checkbox" checked /> ORMH</label>
+                <label><input id="pbr-emissive" type="checkbox" checked /> Emissive</label>
+            </div>
+            <p>발광 회로의 재질 맵</p>
+            <div class="pbr-map-grid">
+                <div><canvas id="pbr-map-albedo" width="96" height="96"></canvas>Albedo</div>
+                <div><canvas id="pbr-map-normal" width="96" height="96"></canvas>Normal</div>
+                <div><canvas id="pbr-map-ormh" width="96" height="96"></canvas>ORM (RGB)</div>
+                <div><canvas id="pbr-map-height" width="96" height="96"></canvas>Height (A)</div>
+                <div><canvas id="pbr-map-emissive" width="96" height="96"></canvas>Emissive</div>
+            </div>
+            <ul>
+                <li>실제 Pbr2DRenderer 사용. 장면 draw는 ceil(인스턴스 / 2,048), 화면 sRGB 출력은 1회 추가됩니다.</li>
+                <li>맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼 합계입니다.</li>
+                <li>
+                    RGBA8 선형 타깃을 사용하므로 1을 초과한 광량은 잘립니다. Height는 데이터 표시만 하며 그림자 및
+                    Bloom은 없습니다.
+                </li>
+                <li>
+                    Albedo 비교도 동일한 PBR 제출 경로입니다. CPU 제출 시간과 지원 기기의 비동기 GPU timer는 별도로
+                    표시합니다.
                 </li>
             </ul>
         </section>
@@ -2939,10 +3110,10 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
         throw new RangeError("Pose instance rows exceed GPU texture capacity");
       }
       this._boundary();
-      const CAPACITY = Math.min(this.device.maxTextureSize, Math.max(32, this.capacity * 2, required));
-      const STATE = new Float32Array(CAPACITY * 8);
-      const OVERRIDES = new Float32Array(CAPACITY * OVERRIDE_WIDTH * 4);
-      const CPU = new Float32Array(CAPACITY * POSE_WIDTH * 4);
+      const CAPACITY2 = Math.min(this.device.maxTextureSize, Math.max(32, this.capacity * 2, required));
+      const STATE = new Float32Array(CAPACITY2 * 8);
+      const OVERRIDES = new Float32Array(CAPACITY2 * OVERRIDE_WIDTH * 4);
+      const CPU = new Float32Array(CAPACITY2 * POSE_WIDTH * 4);
       if (this.capacity) {
         STATE.set(this.stateData);
         OVERRIDES.set(this.overrideData);
@@ -2951,8 +3122,8 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
       let stateTexture = null;
       let overrideTexture = null;
       try {
-        stateTexture = this.device.createDataTexture(2, CAPACITY, { data: STATE });
-        overrideTexture = this.device.createDataTexture(OVERRIDE_WIDTH, CAPACITY, { data: OVERRIDES });
+        stateTexture = this.device.createDataTexture(2, CAPACITY2, { data: STATE });
+        overrideTexture = this.device.createDataTexture(OVERRIDE_WIDTH, CAPACITY2, { data: OVERRIDES });
       } catch (error) {
         for (const TEXTURE of [stateTexture, overrideTexture]) {
           if (TEXTURE) {
@@ -2962,7 +3133,7 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
         throw error;
       }
       this._releaseAtlas();
-      this.capacity = CAPACITY;
+      this.capacity = CAPACITY2;
       this.stateData = STATE;
       this.overrideData = OVERRIDES;
       this.cpuData = CPU;
@@ -4396,8 +4567,8 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
         this.batchSerial = this.clipSerial;
       }
       if ((this.count + vertexCount) * VECTOR_VERTEX_FLOATS > this.vertices.length) {
-        const SIZE = Math.min(this.maxVertices, Math.max(this.count + vertexCount, this.count * 2));
-        const NEXT = new Float32Array(SIZE * VECTOR_VERTEX_FLOATS);
+        const SIZE2 = Math.min(this.maxVertices, Math.max(this.count + vertexCount, this.count * 2));
+        const NEXT = new Float32Array(SIZE2 * VECTOR_VERTEX_FLOATS);
         NEXT.set(this.vertices.subarray(0, this.count * VECTOR_VERTEX_FLOATS));
         this.vertices = NEXT;
       }
@@ -4946,10 +5117,10 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
       for (let s = 0; s < this.path.length; s++) {
         const SOURCE = this.path[s];
         if (SOURCE.length * 2 > this.strokePoints.length) {
-          const SIZE = Math.max(SOURCE.length * 2, this.strokePoints.length * 2);
-          this.strokePoints = new Float64Array(SIZE);
-          this.strokeDirections = new Float64Array(SIZE);
-          this.strokeNormals = new Float64Array(SIZE);
+          const SIZE2 = Math.max(SOURCE.length * 2, this.strokePoints.length * 2);
+          this.strokePoints = new Float64Array(SIZE2);
+          this.strokeDirections = new Float64Array(SIZE2);
+          this.strokeNormals = new Float64Array(SIZE2);
         }
         const POINTS2 = this.strokePoints, DIRS = this.strokeDirections, NORMALS = this.strokeNormals;
         let length = 0;
@@ -5574,13 +5745,13 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
         ...mesh.expressionIndices,
         ...mesh.indexVariants
       ]);
-      const SIZE = VERTICES * 3;
-      const BLOCK = this.freeGeometry.find((block) => block.size >= SIZE);
+      const SIZE2 = VERTICES * 3;
+      const BLOCK = this.freeGeometry.find((block) => block.size >= SIZE2);
       const START = BLOCK?.start ?? this.geometryEnd;
-      if (START + SIZE > this.maxGeometryTexels) {
+      if (START + SIZE2 > this.maxGeometryTexels) {
         throw new RangeError("Ordered retained geometry exceeds its byte/texture budget");
       }
-      const NEXT_END = Math.max(this.geometryEnd, START + SIZE);
+      const NEXT_END = Math.max(this.geometryEnd, START + SIZE2);
       const REQUIRED_HEIGHT = Math.ceil(NEXT_END / this.geometryWidth);
       const HEIGHT = Math.min(
         Math.floor(this.maxGeometryTexels / this.geometryWidth),
@@ -5641,7 +5812,7 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
         }
         this.metrics.geometryUploadBytes += DATA.byteLength;
       } else {
-        const Y = Math.floor(START / this.geometryWidth), END = Math.ceil((START + SIZE) / this.geometryWidth);
+        const Y = Math.floor(START / this.geometryWidth), END = Math.ceil((START + SIZE2) / this.geometryWidth);
         const REGION = DATA.subarray(Y * this.geometryWidth * 4, END * this.geometryWidth * 4);
         this.device.updateDataTexture(this.geometryTexture, REGION, {
           y: Y,
@@ -5652,11 +5823,11 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
       }
       this.geometryData = DATA;
       if (BLOCK) {
-        BLOCK.start += SIZE;
-        BLOCK.size -= SIZE;
+        BLOCK.start += SIZE2;
+        BLOCK.size -= SIZE2;
       }
       this.geometryEnd = NEXT_END;
-      const RECORD = { start: START, size: SIZE, variants: OFFSETS };
+      const RECORD = { start: START, size: SIZE2, variants: OFFSETS };
       this.meshes.set(mesh, RECORD);
       return RECORD;
     }
@@ -5856,8 +6027,8 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
         let end = offset + 3;
         while (end < count) {
           let same = true;
-          for (let field = 4; same && field < VECTOR_VERTEX_FLOATS; field++) {
-            same = vertices[SOURCE + field] === vertices[end * VECTOR_VERTEX_FLOATS + field];
+          for (let field2 = 4; same && field2 < VECTOR_VERTEX_FLOATS; field2++) {
+            same = vertices[SOURCE + field2] === vertices[end * VECTOR_VERTEX_FLOATS + field2];
           }
           if (!same) {
             break;
@@ -5891,12 +6062,12 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
             vertices[SOURCE + 20],
             32
           );
-          for (let field = 0; field < 4; field++) {
-            this.commands[AT + 8 + field] = vertices[SOURCE + 4 + field];
+          for (let field2 = 0; field2 < 4; field2++) {
+            this.commands[AT + 8 + field2] = vertices[SOURCE + 4 + field2];
           }
           this.commands[AT + 16] = 2;
-          for (let field = 0; field < 12; field++) {
-            this.commands[AT + 20 + field] = vertices[SOURCE + 8 + field];
+          for (let field2 = 0; field2 < 12; field2++) {
+            this.commands[AT + 20 + field2] = vertices[SOURCE + 8 + field2];
           }
           for (let i = 0; i < TAKE; i++) {
             const REF = this.vertexCount++;
@@ -7130,18 +7301,18 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       this._drawInstances(mesh, options, options.matrix ?? IDENTITY3, 1, false);
     }
     _setPaintRegions(mesh, overrides) {
-      const NAMES2 = mesh.paintRegionNames ?? [], SIZE = NAMES2.length ? (NAMES2.length + 1) * 4 : 0;
+      const NAMES2 = mesh.paintRegionNames ?? [], SIZE2 = NAMES2.length ? (NAMES2.length + 1) * 4 : 0;
       this.paintScratch ??= new Float32Array((MAX_PAINT_REGIONS + 1) * 4);
       packPaintRegions(NAMES2, overrides, this.paintScratch);
-      let same = (this.paintState?.length ?? 0) === SIZE;
-      for (let index = 0; same && index < SIZE; index++) {
+      let same = (this.paintState?.length ?? 0) === SIZE2;
+      for (let index = 0; same && index < SIZE2; index++) {
         same = this.paintState[index] === this.paintScratch[index];
       }
       if (same) {
         return;
       }
       this.flush("paintRegions");
-      this.paintState = SIZE ? this.paintScratch.slice(0, SIZE) : null;
+      this.paintState = SIZE2 ? this.paintScratch.slice(0, SIZE2) : null;
     }
     _screenBounds(mesh, matrices, instanceIndex, projection, morph) {
       if (mesh.hasNonScalingStroke || projection[2] !== 0 || projection[5] !== 0 || Math.abs(projection[8]) < 1e-12) {
@@ -8020,8 +8191,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         return false;
       }
       for (let at = 0; at < count * VECTOR_VERTEX_FLOATS; at += VECTOR_VERTEX_FLOATS * 3) {
-        for (let field = 4; field < VECTOR_VERTEX_FLOATS; field++) {
-          if (vertices[at + field] !== vertices[at + VECTOR_VERTEX_FLOATS + field] || vertices[at + field] !== vertices[at + VECTOR_VERTEX_FLOATS * 2 + field]) {
+        for (let field2 = 4; field2 < VECTOR_VERTEX_FLOATS; field2++) {
+          if (vertices[at + field2] !== vertices[at + VECTOR_VERTEX_FLOATS + field2] || vertices[at + field2] !== vertices[at + VECTOR_VERTEX_FLOATS * 2 + field2]) {
             return false;
           }
         }
@@ -11229,6 +11400,160 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       throw new RangeError(`${name} must be a positive integer`);
     }
   }
+  var PBR2D_VERTEX = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+in vec4 i_axes;
+in vec4 i_origin;
+in vec4 i_albedo;
+in vec4 i_normal;
+in vec4 i_ormh;
+in vec4 i_emissive;
+in vec4 i_layers;
+in vec4 i_color;
+in vec4 i_pbr;
+in vec4 i_emission;
+uniform mat3 u_projection;
+out vec2 v_corner;
+out vec3 v_world;
+flat out vec4 v_normalBasis;
+flat out vec4 v_albedo;
+flat out vec4 v_normal;
+flat out vec4 v_ormh;
+flat out vec4 v_emissive;
+flat out vec4 v_layers;
+flat out vec4 v_color;
+flat out vec4 v_pbr;
+flat out vec4 v_emission;
+void main() {
+    mat2 axes = mat2(i_axes.xy, i_axes.zw);
+    vec2 world = axes * a_corner + i_origin.xy;
+    vec3 clip = u_projection * vec3(world, 1.0);
+    gl_Position = vec4(clip.xy, 0.0, clip.z);
+    v_world = vec3(world, i_origin.z);
+    v_corner = a_corner;
+    // Inverse transpose of the sprite's linear transform. Geometric-mean Z scale cancels uniform scale.
+    float det = determinant(axes);
+    v_normalBasis = vec4(i_axes.w, -i_axes.z, -i_axes.y, i_axes.x) * (sqrt(abs(det)) / det);
+    v_albedo = i_albedo;
+    v_normal = i_normal;
+    v_ormh = i_ormh;
+    v_emissive = i_emissive;
+    v_layers = i_layers;
+    v_color = vec4(i_color.rgb, i_color.a * i_origin.w);
+    v_pbr = i_pbr;
+    v_emission = i_emission;
+}
+`;
+  function pbr2dFragment(maxLights) {
+    return `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+#define MAX_LIGHTS ${maxLights}
+const float PI = 3.141592653589793;
+uniform sampler2DArray u_colors;
+uniform sampler2DArray u_data;
+uniform vec2 u_colorTexel;
+uniform vec2 u_dataTexel;
+uniform vec3 u_ambient;
+uniform int u_lightCount;
+uniform vec4 u_lightPositionRadius[MAX_LIGHTS];
+uniform vec4 u_lightColorType[MAX_LIGHTS];
+in vec2 v_corner;
+in vec3 v_world;
+flat in vec4 v_normalBasis;
+flat in vec4 v_albedo;
+flat in vec4 v_normal;
+flat in vec4 v_ormh;
+flat in vec4 v_emissive;
+flat in vec4 v_layers;
+flat in vec4 v_color;
+flat in vec4 v_pbr;
+flat in vec4 v_emission;
+out vec4 fragColor;
+
+vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
+    // Clamp within the selected sprite-sheet frame, including bilinear samples at its edges.
+    vec2 margin = texel * 0.5;
+    return vec3(clamp(rect.xy + rect.zw * v_corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+float geometryTerm(float cosine, float k) {
+    return cosine / max(cosine * (1.0 - k) + k, 0.0001);
+}
+vec3 fresnel(float cosine, vec3 f0) {
+    return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
+}
+void main() {
+    // PERF: one mandatory texture read; reject transparent pixels before optional maps and the light loop.
+    vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x, u_colorTexel));
+    float opacity = sampleColor.a * v_color.a;
+    if (opacity <= 0.0) discard;
+    // Albedo is premultiplied in linear space BEFORE being encoded for the sRGB texture.
+    vec3 base = sampleColor.rgb / max(sampleColor.a, 0.00001) * v_color.rgb;
+    vec3 n = vec3(0.0, 0.0, 1.0);
+    if (v_layers.y >= 0.0) {
+        vec3 local = texture(u_data, atlasUV(v_normal, v_layers.y, u_dataTexel)).rgb * 2.0 - 1.0;
+        // Normal maps use +Y up; the authored sprite and world coordinate axes use +Y down.
+        vec2 xy = mat2(v_normalBasis.xy, v_normalBasis.zw) * vec2(local.x, -local.y);
+        n = normalize(vec3(xy * v_pbr.x, max(local.z, 0.001)));
+    }
+    vec3 orm = vec3(1.0);
+    if (v_layers.z >= 0.0) {
+        orm = texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel)).rgb;
+    }
+    float ao = mix(1.0, orm.r, v_pbr.y);
+    float roughness = clamp(orm.g * v_pbr.z, 0.045, 1.0);
+    float metal = clamp(orm.b * v_pbr.w, 0.0, 1.0);
+    vec3 f0 = mix(vec3(0.04), base, metal);
+    vec3 radiance = u_ambient * base * ao * (1.0 - metal);
+    const vec3 view = vec3(0.0, 0.0, 1.0);
+    float nv = max(dot(n, view), 0.0001);
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    // PERF: at most L iterations per surviving fragment, no per-light draw. Out-of-radius point lights
+    // skip BRDF but still incur the distance check. Directional lights cover all surviving fragments.
+    // More overlapping sprites amplify fragment work even if draw count remains constant.
+    for (int i = 0; i < MAX_LIGHTS; ++i) {
+        if (i >= u_lightCount) break;
+        vec4 pr = u_lightPositionRadius[i];
+        vec4 ct = u_lightColorType[i];
+        vec3 direction = pr.xyz;
+        float attenuation = 1.0;
+        if (ct.w < 0.5) {
+            direction -= v_world;
+            float distanceToLight = length(direction);
+            if (distanceToLight >= pr.w) continue;
+            attenuation = 1.0 - smoothstep(0.0, pr.w, distanceToLight);
+        }
+        float len2 = dot(direction, direction);
+        if (len2 < 0.0000001) continue;
+        vec3 l = direction * inversesqrt(len2);
+        float nl = max(dot(n, l), 0.0);
+        if (nl <= 0.0) continue;
+        vec3 hv = l + view;
+        float h2 = dot(hv, hv);
+        if (h2 < 0.0000001) continue;
+        vec3 h = hv * inversesqrt(h2);
+        float nh = max(dot(n, h), 0.0);
+        float vh = clamp(dot(view, h), 0.0, 1.0);
+        vec3 f = fresnel(vh, f0);
+        float d = nh * nh * (a2 - 1.0) + 1.0;
+        float distribution = a2 / max(PI * d * d, 0.00000001);
+        float visibility = geometryTerm(nv, k) * geometryTerm(nl, k);
+        vec3 specular = distribution * visibility * f / max(4.0 * nv * nl, 0.0001);
+        vec3 diffuse = (1.0 - f) * (1.0 - metal) * base / PI;
+        radiance += (diffuse + specular) * ct.rgb * (nl * attenuation);
+    }
+    // PERF: independent emissive is at most one texture read; it never adds light iterations or a bloom pass.
+    vec3 emission = v_emission.rgb;
+    if (v_layers.w >= 0.0) {
+        emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w, u_colorTexel)).rgb;
+    }
+    fragColor = vec4((radiance + emission * v_emission.a) * opacity, opacity);
+}
+`;
+  }
   var INSTANCE_FLOATS = 40;
   var INSTANCE_BYTES = INSTANCE_FLOATS * 4;
   var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
@@ -11242,6 +11567,390 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var WHITE_RGB = Object.freeze([1, 1, 1]);
   var BLACK2 = Object.freeze([0, 0, 0]);
   var EMPTY_LIGHTS = Object.freeze([]);
+  function range(value, min, max, name) {
+    if (!Number.isFinite(value) || value < min || value > max) {
+      throw new RangeError(name + " is out of range");
+    }
+    return value;
+  }
+  function vector(value, length, min, max, name) {
+    if (value?.length !== length) {
+      throw new TypeError(name + " must have " + length + " components");
+    }
+    for (let i = 0; i < length; i++) {
+      range(value[i], min, max, name);
+    }
+    return value;
+  }
+  function plane(source, width, height) {
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || source?.width !== width || source?.height !== height || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray) || source.data.length !== width * height * 4) {
+      throw new TypeError("Material maps must be aligned RGBA byte planes");
+    }
+  }
+  function srgbToLinear(value) {
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  }
+  function linearToSrgb(value) {
+    return value <= 31308e-7 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
+  }
+  function prepareAlbedo(source) {
+    const DATA = new Uint8Array(source.data);
+    for (let i = 0; i < DATA.length; i += 4) {
+      const A = DATA[i + 3] / 255;
+      if (A === 1) {
+        continue;
+      }
+      for (let channel = 0; channel < 3; channel++) {
+        DATA[i + channel] = Math.round(255 * linearToSrgb(srgbToLinear(DATA[i + channel] / 255) * A));
+      }
+    }
+    return { width: source.width, height: source.height, data: DATA };
+  }
+  var Pbr2DRenderer = class {
+    /**
+     * PERF: 아래 비용은 구조적 상한/계산값이며 장치별 GPU 시간(ms)은 실제 timer query로 측정한다.
+     * @param {object} device 호출자 소유 WebGLDevice.
+     * @param {object} [options]
+     * @param {number} [options.maxInstances=2048] 연속 구간 N개의 draw = ceil(N / capacity).
+     * CPU staging과 GPU instance buffer는 각각 capacity × 160B 선할당(기본 각각 320KiB).
+     * 용량이 작으면 draw/업로드 호출이 늘고, 커지면 예약 메모리가 증가한다.
+     * @param {number} [options.maxLights=8] 컴파일된 광원 상한 1..32. 광원별 draw는 없다.
+     * 실제 가시 목록 L개 × 조명 fragment F개의 검사 상한. 1080p 1회 피복에서 8/20/32광원은
+     * 약 16.59/41.47/66.36M 검사/frame; overlap이 늘면 F도 증가한다. GPU ms는 별도 실측.
+     * 광원 uniform 배열 32B × capacity; 활성 광원이 적어도 컴파일 상한은 달라지지 않는다.
+     * @param {object} [options.atlas] 색상/데이터 각각의 width × height × layers × 4B GPU 예약량.
+     * 1024² × 1 layer 기준 배열당 4MiB, 모두 사용하면 8MiB. 미사용 데이터 배열은 생성하지 않는다.
+     * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
+     */
+    constructor(device, { maxInstances = 2048, maxLights = 8, atlas = {} } = {}) {
+      if (!device?.createPipeline || !device.draw || device.state !== "ready" || device.active) {
+        throw new TypeError("A ready WebGLDevice outside a frame is required");
+      }
+      if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * INSTANCE_BYTES > device.maxBufferBytes) {
+        throw new RangeError("Invalid PBR instance capacity");
+      }
+      if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
+        throw new RangeError("PBR maxLights must be an integer from 1 to 32");
+      }
+      if (device.maxTextures < 2 || device.maxVertexAttributes < ATTRIBUTES2.length) {
+        throw new Error("Insufficient GPU texture units or vertex attributes for PBR sprites");
+      }
+      this.device = device;
+      this.maxInstances = maxInstances;
+      this.maxLights = maxLights;
+      this.atlasOptions = { width: 1024, height: 1024, layers: 1, ...atlas };
+      this.materials = /* @__PURE__ */ new Map();
+      this.colorAtlas = null;
+      this.dataAtlas = null;
+      this.staging = new Float32Array(maxInstances * INSTANCE_FLOATS);
+      this.lightPositions = new Float32Array(maxLights * 4);
+      this.lightColors = new Float32Array(maxLights * 4);
+      this.disposed = false;
+      this.pipeline = null;
+      this.cornerBuffer = null;
+      this.instanceBuffer = null;
+      try {
+        this.pipeline = device.createPipeline({
+          vertex: PBR2D_VERTEX,
+          fragment: pbr2dFragment(maxLights),
+          stride: 8,
+          instanceStride: INSTANCE_BYTES,
+          attributes: ATTRIBUTES2,
+          uniforms: {
+            u_projection: "matrix3fv",
+            u_colors: "1i",
+            u_data: "1i",
+            u_colorTexel: "2f",
+            u_dataTexel: "2f",
+            u_ambient: "3f",
+            u_lightCount: "1i",
+            u_lightPositionRadius: "4fv",
+            u_lightColorType: "4fv"
+          }
+        });
+        this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS2.byteLength });
+        this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
+        device.uploadVertices(this.cornerBuffer, CORNERS2);
+      } catch (error) {
+        this.dispose();
+        throw error;
+      }
+      this.restoreCount = device.stats.restores;
+      this.colorTexel = new Float32Array(2);
+      this.dataTexel = new Float32Array(2);
+      this.uniforms = {
+        u_projection: null,
+        u_colors: 0,
+        u_data: 1,
+        u_colorTexel: this.colorTexel,
+        u_dataTexel: this.dataTexel,
+        u_ambient: BLACK2,
+        u_lightCount: 0,
+        u_lightPositionRadius: this.lightPositions,
+        u_lightColorType: this.lightColors
+      };
+      this.command = {
+        pipeline: this.pipeline,
+        buffer: this.cornerBuffer,
+        instanceBuffer: this.instanceBuffer,
+        count: 6,
+        instances: 1,
+        uniforms: this.uniforms,
+        textures: [null, null],
+        blend: "source-over"
+      };
+    }
+    _ready() {
+      if (this.disposed || this.device.state !== "ready") {
+        throw new Error("PBR renderer is not ready");
+      }
+    }
+    _assetsReady() {
+      this._ready();
+      if (this.device.active) {
+        throw new Error("Create and release PBR materials outside a frame");
+      }
+    }
+    _atlas(kind) {
+      const KEY = kind === "srgb" ? "colorAtlas" : "dataAtlas";
+      if (!this[KEY] || this[KEY].disposed) {
+        this[KEY] = new TextureAtlasArray(this.device, {
+          ...this.atlasOptions,
+          filter: "linear",
+          contentKind: kind
+        });
+      }
+      return this[KEY];
+    }
+    /**
+     * Maps have the same untrimmed dimensions. All factors and light colors use linear values.
+     * PERF: albedo 1 sample/covered fragment; optional normal, ormh, emissive add 1 sample each.
+     * All maps use 4B/texel plus gutters and reserved atlas space, not 4 additional draw calls.
+     * Omit unused maps to skip samples. Setting a factor to zero does not remove a present map's sample.
+     * Asset registration performs pixel conversion, copies and upload outside the frame; reuse material handles.
+     */
+    createMaterial({ textures, factors = {} } = {}) {
+      this._assetsReady();
+      const ALBEDO = textures?.albedo, WIDTH = ALBEDO?.width, HEIGHT = ALBEDO?.height;
+      plane(ALBEDO, WIDTH, HEIGHT);
+      const MAPS = [ALBEDO, textures.normal, textures.ormh, textures.emissive];
+      for (let i = 1; i < MAPS.length; i++) {
+        if (MAPS[i] != null) {
+          plane(MAPS[i], WIDTH, HEIGHT);
+        }
+      }
+      const COLOR = new Float32Array(vector(factors.baseColor ?? WHITE5, 4, 0, 1, "baseColor"));
+      const PBR = Float32Array.of(
+        range(factors.normalStrength ?? 1, 0, 16, "normalStrength"),
+        range(factors.occlusionStrength ?? 1, 0, 1, "occlusionStrength"),
+        range(factors.roughness ?? 1, 0, 1, "roughness"),
+        range(factors.metallic ?? (textures.ormh ? 1 : 0), 0, 1, "metallic")
+      );
+      const EMISSION_COLOR = vector(
+        factors.emissiveColor ?? (textures.emissive ? WHITE_RGB : BLACK2),
+        3,
+        0,
+        1,
+        "emissiveColor"
+      );
+      const EMISSION = Float32Array.of(
+        EMISSION_COLOR[0],
+        EMISSION_COLOR[1],
+        EMISSION_COLOR[2],
+        range(factors.emissiveIntensity ?? 1, 0, 65504, "emissiveIntensity")
+      );
+      const REGIONS = [null, null, null, null];
+      try {
+        for (let i = 0; i < MAPS.length; i++) {
+          if (MAPS[i] == null) {
+            continue;
+          }
+          const ATLAS = this._atlas(i === 0 || i === 3 ? "srgb" : "data");
+          const REGION = ATLAS.allocate(WIDTH, HEIGHT);
+          REGIONS[i] = REGION;
+          ATLAS.upload(REGION, i === 0 ? prepareAlbedo(ALBEDO) : MAPS[i], { extendEdges: true });
+        }
+      } catch (error) {
+        for (const REGION of REGIONS) {
+          if (REGION) {
+            REGION.atlas.release(REGION);
+          }
+        }
+        for (const ATLAS of [this.colorAtlas, this.dataAtlas]) {
+          if (ATLAS && !ATLAS.disposed && ATLAS.stats.liveRegions === 0) {
+            ATLAS.dispose();
+          }
+        }
+        throw error;
+      }
+      const HANDLE = Object.freeze({ width: WIDTH, height: HEIGHT });
+      this.materials.set(HANDLE, {
+        regions: REGIONS,
+        color: COLOR,
+        pbr: PBR,
+        emission: EMISSION
+      });
+      return HANDLE;
+    }
+    releaseMaterial(handle) {
+      this._assetsReady();
+      const MATERIAL = this.materials.get(handle);
+      if (!MATERIAL) {
+        return false;
+      }
+      for (const REGION of MATERIAL.regions) {
+        if (REGION) {
+          REGION.atlas.release(REGION);
+        }
+      }
+      this.materials.delete(handle);
+      return true;
+    }
+    _lights(lights) {
+      if (!Array.isArray(lights) || lights.length > this.maxLights) {
+        throw new RangeError("Visible light list exceeds the configured PBR light capacity");
+      }
+      for (let i = 0; i < lights.length; i++) {
+        const LIGHT = lights[i], DIRECTIONAL = LIGHT.type === "directional", OFFSET = i * 4;
+        if (!DIRECTIONAL && LIGHT.type !== "point") {
+          throw new TypeError("PBR light type must be point or directional");
+        }
+        const POSITION = vector(
+          DIRECTIONAL ? LIGHT.direction : LIGHT.position,
+          3,
+          -1e12,
+          1e12,
+          "light position/direction"
+        );
+        if (DIRECTIONAL && Math.hypot(POSITION[0], POSITION[1], POSITION[2]) < 1e-4) {
+          throw new RangeError("Directional light must have a nonzero direction towards the light");
+        }
+        const COLOR = vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, "light color");
+        const INTENSITY = range(LIGHT.intensity ?? 1, 0, 65504, "light intensity");
+        this.lightPositions.set(POSITION, OFFSET);
+        this.lightPositions[OFFSET + 3] = DIRECTIONAL ? 0 : range(LIGHT.radius, 1e-4, 1e12, "light radius");
+        this.lightColors[OFFSET] = COLOR[0] * INTENSITY;
+        this.lightColors[OFFSET + 1] = COLOR[1] * INTENSITY;
+        this.lightColors[OFFSET + 2] = COLOR[2] * INTENSITY;
+        this.lightColors[OFFSET + 3] = DIRECTIONAL ? 1 : 0;
+      }
+      this.uniforms.u_lightCount = lights.length;
+    }
+    _write(instance, offset) {
+      const HANDLE = instance.material, MATERIAL = this.materials.get(HANDLE);
+      if (!MATERIAL) {
+        throw new TypeError("PBR instance requires a live material from this renderer");
+      }
+      const MATRIX = vector(instance.matrix, 6, -1e12, 1e12, "sprite matrix");
+      const DET = MATRIX[0] * MATRIX[3] - MATRIX[1] * MATRIX[2];
+      if (Math.abs(DET) < 1e-8) {
+        throw new RangeError("Sprite matrix must be nonsingular");
+      }
+      const FRAME = instance.frame;
+      let x = 0, y = 0, width = HANDLE.width, height = HANDLE.height;
+      if (FRAME != null) {
+        vector(FRAME, 4, 0, Number.MAX_SAFE_INTEGER, "sprite frame");
+        x = FRAME[0];
+        y = FRAME[1];
+        width = FRAME[2];
+        height = FRAME[3];
+        if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || x + width > HANDLE.width || y + height > HANDLE.height) {
+          throw new RangeError("Sprite frame must lie inside every material map");
+        }
+      }
+      const OUT = this.staging;
+      OUT.set(MATRIX, offset);
+      OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, "sprite height");
+      OUT[offset + 7] = range(instance.opacity ?? 1, 0, 1, "sprite opacity");
+      for (let i = 0; i < 4; i++) {
+        const REGION = MATERIAL.regions[i], UV = offset + 8 + i * 4;
+        OUT[offset + 24 + i] = REGION ? REGION.layer : -1;
+        if (!REGION) {
+          OUT.fill(0, UV, UV + 4);
+          continue;
+        }
+        OUT[UV] = (REGION.x + x) / REGION.atlas.width;
+        OUT[UV + 1] = (REGION.y + y) / REGION.atlas.height;
+        OUT[UV + 2] = width / REGION.atlas.width;
+        OUT[UV + 3] = height / REGION.atlas.height;
+      }
+      OUT.set(MATERIAL.color, offset + 28);
+      OUT.set(MATERIAL.pbr, offset + 32);
+      OUT.set(MATERIAL.emission, offset + 36);
+      OUT[offset + 39] *= range(instance.emissiveIntensity ?? 1, 0, 65504, "sprite emissive intensity");
+    }
+    /**
+     * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
+     * The caller has already bound a linear color target and flushed earlier target-specific work.
+     * PERF: N × 160B stream upload; ceil(N / maxInstances) draws per call, independent of light/material count.
+     * Target reservation (one color attachment): 1080p RGBA8 7.91MiB; RGBA32F 31.64MiB.
+     * RGBA8 clips radiance > 1. HDR, resolve, Bloom, height ray marching are not implemented here.
+     */
+    draw(instances, { target, projection, ambient = BLACK2, lights = EMPTY_LIGHTS } = {}) {
+      this._ready();
+      if (!this.device.active || !target || this.device.activeRenderTarget !== target) {
+        throw new Error("PBR draw requires an explicitly bound linear render target");
+      }
+      if (!Array.isArray(instances)) {
+        throw new TypeError("PBR instances must be an array");
+      }
+      if (!instances.length) {
+        return 0;
+      }
+      this.uniforms.u_projection = vector(projection, 9, -1e12, 1e12, "projection");
+      this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, "ambient");
+      this._lights(lights);
+      if (!this.colorAtlas || this.colorAtlas.disposed) {
+        throw new Error("No live PBR material atlas");
+      }
+      this.device.flushBatchers("pbr2dDraw");
+      if (this.restoreCount !== this.device.stats.restores) {
+        this.device.uploadVertices(this.cornerBuffer, CORNERS2);
+        this.restoreCount = this.device.stats.restores;
+      }
+      const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
+      this.command.textures[0] = this.colorAtlas.texture;
+      this.command.textures[1] = DATA.texture;
+      this.colorTexel[0] = 1 / this.colorAtlas.width;
+      this.colorTexel[1] = 1 / this.colorAtlas.height;
+      this.dataTexel[0] = 1 / DATA.width;
+      this.dataTexel[1] = 1 / DATA.height;
+      let draws = 0;
+      for (let start = 0; start < instances.length; start += this.maxInstances) {
+        const COUNT = Math.min(this.maxInstances, instances.length - start);
+        for (let i = 0; i < COUNT; i++) {
+          this._write(instances[start + i], i * INSTANCE_FLOATS);
+        }
+        this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * INSTANCE_FLOATS));
+        this.command.instances = COUNT;
+        this.device.draw(this.command);
+        draws++;
+      }
+      return draws;
+    }
+    dispose() {
+      if (this.disposed) {
+        return;
+      }
+      if (this.device.active) {
+        throw new Error("Dispose PBR renderer outside a frame");
+      }
+      this.disposed = true;
+      this.materials.clear();
+      for (const ATLAS of [this.colorAtlas, this.dataAtlas]) {
+        if (ATLAS && !ATLAS.disposed) {
+          ATLAS.dispose();
+          if (this.device.state === "lost") {
+            this.device.deleteTexture(ATLAS.texture);
+          }
+        }
+      }
+      this.device.deletePipeline(this.pipeline);
+      this.device.deleteVertexBuffer(this.cornerBuffer);
+      this.device.deleteVertexBuffer(this.instanceBuffer);
+      this.staging = null;
+    }
+  };
 
   // modules/rendering/examples/atlas.js
   var PAGE_COUNT = 4;
@@ -12362,6 +13071,432 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     return EXAMPLE;
   }
 
+  // modules/rendering/examples/pbr-maps.js
+  var SIZE = 96;
+  function plane2(size) {
+    return { width: size, height: size, data: new Uint8Array(size * size * 4) };
+  }
+  function clamp2(value) {
+    return Math.max(0, Math.min(1, value));
+  }
+  function byte(value) {
+    return Math.round(clamp2(value) * 255);
+  }
+  function smooth(a, b, value) {
+    const T = clamp2((value - a) / (b - a));
+    return T * T * (3 - 2 * T);
+  }
+  function heightAt(kind, x, y) {
+    if (kind === "floor") {
+      const GX = Math.abs(x * 4 - Math.round(x * 4)), GY = Math.abs(y * 4 - Math.round(y * 4));
+      return 0.14 * smooth(0.015, 0.09, Math.min(GX, GY));
+    }
+    const R = Math.hypot(x, y);
+    if (R >= 0.95) {
+      return 0;
+    }
+    const DOME = Math.sqrt(Math.max(0, 1 - (R / 0.95) ** 2));
+    if (kind === "ceramic") {
+      return 0.72 * DOME + 0.045 * Math.cos(36 * x) * smooth(0.92, 0.7, R);
+    }
+    if (kind === "metal") {
+      return 0.4 * DOME + 0.1 * Math.cos(48 * R) * smooth(0.92, 0.65, R);
+    }
+    return 0.32 * DOME + 0.13 * smooth(0.82, 0.7, R) * smooth(0.45, 0.5, R);
+  }
+  function makePbrMaps(kind) {
+    const MAPS = { albedo: plane2(SIZE), normal: plane2(SIZE), ormh: plane2(SIZE), emissive: plane2(SIZE) };
+    const STEP = 2 / SIZE;
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const U2 = (x + 0.5) / SIZE * 2 - 1, V = (y + 0.5) / SIZE * 2 - 1, R = Math.hypot(U2, V), H = heightAt(kind, U2, V), DX = (heightAt(kind, U2 + STEP, V) - heightAt(kind, U2 - STEP, V)) / (2 * STEP), DY = (heightAt(kind, U2, V + STEP) - heightAt(kind, U2, V - STEP)) / (2 * STEP), LEN = Math.hypot(DX, DY, 1), I = (y * SIZE + x) * 4;
+        let red, green, blue, alpha = 1, rough = 0.82, metal = 0, ao, emission = 0;
+        if (kind === "floor") {
+          const GROUT = smooth(0, 0.12, H), TILE = (Math.floor(U2 * 4) + Math.floor(V * 4)) % 2 === 0 ? 1 : 0.88;
+          red = (0.12 + 0.15 * GROUT) * TILE;
+          green = (0.16 + 0.17 * GROUT) * TILE;
+          blue = (0.19 + 0.18 * GROUT) * TILE;
+          ao = 0.55 + 0.45 * GROUT;
+        } else {
+          alpha = smooth(0.95, 0.925, R);
+          ao = 0.68 + 0.32 * smooth(0.94, 0.68, R);
+          if (kind === "ceramic") {
+            const STRIPE = 0.91 + 0.09 * Math.cos(36 * U2);
+            red = 0.89 * STRIPE;
+            green = 0.37 * STRIPE;
+            blue = 0.2 * STRIPE;
+            rough = 0.57;
+          } else if (kind === "metal") {
+            const RING = 0.9 + 0.1 * Math.cos(48 * R);
+            red = 0.97 * RING;
+            green = 0.66 * RING;
+            blue = 0.28 * RING;
+            rough = 0.28 + 0.18 * (0.5 + 0.5 * Math.cos(48 * R));
+            metal = 0.78;
+          } else {
+            const RING = Math.abs(R - 0.67) < 0.035, TRACE = Math.min(Math.abs(U2), Math.abs(V)) < 0.045 && R < 0.5;
+            red = 0.15;
+            green = 0.22;
+            blue = 0.27;
+            rough = 0.38;
+            metal = 0.25;
+            if (RING || TRACE) {
+              emission = 1;
+            }
+          }
+        }
+        MAPS.albedo.data.set([byte(red), byte(green), byte(blue), byte(alpha)], I);
+        MAPS.normal.data.set([byte(0.5 - DX / LEN / 2), byte(0.5 + DY / LEN / 2), byte(0.5 + 0.5 / LEN), 255], I);
+        MAPS.ormh.data.set([byte(ao), byte(rough), byte(metal), byte(H)], I);
+        MAPS.emissive.data.set([byte(emission * 0.12), byte(emission * 0.95), byte(emission), 255], I);
+      }
+    }
+    return MAPS;
+  }
+  function showPbrMaps(maps) {
+    for (const NAME of ["albedo", "normal", "ormh", "height", "emissive"]) {
+      const CANVAS = document.querySelector("#pbr-map-" + NAME), MAP = maps[NAME === "height" ? "ormh" : NAME], PIXELS = new Uint8ClampedArray(MAP.data);
+      if (NAME !== "albedo") {
+        for (let i = 0; i < PIXELS.length; i += 4) {
+          if (NAME === "height") {
+            PIXELS[i] = PIXELS[i + 1] = PIXELS[i + 2] = PIXELS[i + 3];
+          }
+          PIXELS[i + 3] = 255;
+        }
+      }
+      CANVAS.getContext("2d").putImageData(new ImageData(PIXELS, MAP.width, MAP.height), 0, 0);
+    }
+  }
+
+  // modules/rendering/examples/pbr.js
+  var CAPACITY = 2048;
+  var MAX_COUNT = 4097;
+  var MAX_LIGHTS = 32;
+  var KINDS = ["floor", "ceramic", "metal", "circuit"];
+  var QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+  var RESOLVE_VERTEX = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+out vec2 v_uv;
+void main() {
+    v_uv = a_corner;
+    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+  var RESOLVE_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D u_scene;
+in vec2 v_uv;
+out vec4 fragColor;
+void main() {
+    vec3 c = clamp(texture(u_scene, v_uv).rgb, 0.0, 1.0);
+    vec3 encoded = mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+    fragColor = vec4(encoded, 1.0);
+}
+`;
+  function field(id) {
+    return document.querySelector("#pbr-" + id);
+  }
+  function makeGpuTimer(gl) {
+    const EXT = gl.getExtension("EXT_disjoint_timer_query_webgl2"), QUERY = EXT ? gl.createQuery() : null;
+    let pending = false, running = false, last = -Infinity, ms = null;
+    return {
+      supported: Boolean(QUERY),
+      get ms() {
+        return ms;
+      },
+      begin(now) {
+        if (!QUERY) {
+          return;
+        }
+        if (pending && gl.getQueryParameter(QUERY, gl.QUERY_RESULT_AVAILABLE)) {
+          ms = gl.getParameter(EXT.GPU_DISJOINT_EXT) ? null : gl.getQueryParameter(QUERY, gl.QUERY_RESULT) / 1e6;
+          pending = false;
+        }
+        if (!pending && now - last >= 250) {
+          gl.beginQuery(EXT.TIME_ELAPSED_EXT, QUERY);
+          running = true;
+          last = now;
+        }
+      },
+      end() {
+        if (running) {
+          gl.endQuery(EXT.TIME_ELAPSED_EXT);
+          running = false;
+          pending = true;
+        }
+      },
+      dispose() {
+        if (QUERY && !gl.isContextLost()) {
+          gl.deleteQuery(QUERY);
+        }
+      }
+    };
+  }
+  function startPbr(canvas, statsElement) {
+    const WIDTH = canvas.width, HEIGHT = canvas.height, PROJECTION = [2 / WIDTH, 0, 0, 0, -2 / HEIGHT, 0, -1, 1, 1];
+    const DEVICE = new WebGLDevice(canvas, {
+      alpha: false,
+      depth: false,
+      stencil: false,
+      antialias: false,
+      preserveDrawingBuffer: true
+    });
+    const PBR = new Pbr2DRenderer(DEVICE, {
+      maxInstances: CAPACITY,
+      maxLights: MAX_LIGHTS,
+      atlas: { width: 512, height: 512, layers: 1 }
+    });
+    const TARGET = DEVICE.createRenderTarget(WIDTH, HEIGHT), RESOLVE = DEVICE.createPipeline({
+      vertex: RESOLVE_VERTEX,
+      fragment: RESOLVE_FRAGMENT,
+      stride: 8,
+      attributes: [{ name: "a_corner", size: 2, offset: 0 }],
+      uniforms: { u_scene: "1i" }
+    }), BUFFER = DEVICE.createVertexBuffer({ capacityBytes: QUAD.byteLength });
+    DEVICE.uploadVertices(BUFFER, QUAD);
+    const RESOLVE_DRAW = {
+      pipeline: RESOLVE,
+      buffer: BUFFER,
+      count: 6,
+      uniforms: { u_scene: 0 },
+      textures: [TARGET],
+      blend: false
+    };
+    const MAPS = KINDS.map(makePbrMaps), MATERIALS = [], INSTANCES = [], POOL = Array.from({ length: MAX_COUNT }, () => ({ material: null, matrix: [1, 0, 0, 1, 0, 0], z: 0 })), AMBIENT = [0.24, 0.24, 0.24], WHITE6 = [1, 1, 1], NO_LIGHTS = [], LIGHTS = [], LIGHT_POOL = Array.from({ length: MAX_LIGHTS }, (_, i) => ({
+      type: "point",
+      position: [WIDTH * (i * 17 % 31 / 30), HEIGHT * (i * 11 % 29 / 28), 115],
+      color: i % 2 ? [0.5, 0.76, 1] : [1, 0.76, 0.48],
+      intensity: 1,
+      radius: 460
+    })), PRIMARY = LIGHT_POOL[0], MAIN_POS = [WIDTH * 0.5, HEIGHT * 0.25, 115], CONTROLS = ["count", "lights", "height", "intensity", "ambient", "normal", "ormh", "emissive", "mode"], MARKER = field("marker"), MOVE = field("move");
+    let count = 4, lightCount = 1, auto = false, visible = false, disposed = false, frame = 0, lastFrame = 0, frameInterval = 0, lastReport = -Infinity, timer = makeGpuTimer(DEVICE.gl);
+    function rebuildMaterials() {
+      for (const MATERIAL of MATERIALS) {
+        PBR.releaseMaterial(MATERIAL);
+      }
+      MATERIALS.length = 0;
+      const LIT = field("mode").value === "lit";
+      for (const MAP of MAPS) {
+        MATERIALS.push(
+          PBR.createMaterial({
+            textures: {
+              albedo: MAP.albedo,
+              normal: LIT && field("normal").checked ? MAP.normal : void 0,
+              ormh: LIT && field("ormh").checked ? MAP.ormh : void 0,
+              emissive: LIT && field("emissive").checked ? MAP.emissive : void 0
+            },
+            factors: { emissiveIntensity: 0.95 }
+          })
+        );
+      }
+    }
+    function layout() {
+      INSTANCES.length = count;
+      const OBJECTS = count - 1, COLUMNS2 = count === 4 ? 3 : Math.ceil(Math.sqrt(OBJECTS * WIDTH / HEIGHT)), ROWS = Math.ceil(OBJECTS / COLUMNS2), CELL_W = WIDTH / COLUMNS2, CELL_H = HEIGHT / ROWS, SIDE = Math.min(CELL_W, CELL_H) * (count === 4 ? 0.87 : 0.96);
+      for (let i = 0; i < count; i++) {
+        const ITEM = POOL[i], M = ITEM.matrix;
+        ITEM.material = MATERIALS[i === 0 ? 0 : 1 + (i - 1) % 3];
+        ITEM.z = i === 0 ? 0 : 12;
+        M[0] = i === 0 ? WIDTH : SIDE;
+        M[3] = i === 0 ? HEIGHT : SIDE;
+        M[4] = i === 0 ? 0 : ((i - 1) % COLUMNS2 + 0.5) * CELL_W - SIDE / 2;
+        M[5] = i === 0 ? 0 : (Math.floor((i - 1) / COLUMNS2) + 0.5) * CELL_H - SIDE / 2;
+        INSTANCES[i] = ITEM;
+      }
+    }
+    function setLights() {
+      lightCount = Number(field("lights").value);
+      const INTENSITY = Number(field("intensity").value), Z = Number(field("height").value), FILL = Number(field("ambient").value);
+      LIGHTS.length = lightCount;
+      AMBIENT.fill(FILL);
+      MAIN_POS[2] = Z;
+      for (let i = 0; i < lightCount; i++) {
+        const LIGHT = LIGHT_POOL[i];
+        LIGHT.position[2] = Z;
+        LIGHT.intensity = i === 0 ? INTENSITY : INTENSITY / Math.max(4, Math.sqrt(lightCount) * 2);
+        LIGHTS[i] = LIGHT;
+      }
+      field("height-value").textContent = String(Z);
+      field("intensity-value").textContent = INTENSITY.toFixed(1);
+      field("ambient-value").textContent = FILL.toFixed(2);
+    }
+    function updateMarker() {
+      MARKER.hidden = lightCount === 0 || field("mode").value !== "lit";
+      MARKER.style.left = MAIN_POS[0] / WIDTH * 100 + "%";
+      MARKER.style.top = MAIN_POS[1] / HEIGHT * 100 + "%";
+    }
+    function report(now, force) {
+      if (!force && now - lastReport < 250) {
+        return;
+      }
+      lastReport = now;
+      const STATS = DEVICE.stats;
+      statsElement.textContent = count + "개 · 광원 " + EXAMPLE.activeLights + "개 · 장면 " + EXAMPLE.draws + " draw + 화면 출력 1 draw";
+      field("total-draws").textContent = String(STATS.drawCalls);
+      field("upload").textContent = (STATS.bufferBytes / 1024).toFixed(1) + " KiB";
+      field("memory").textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + " MiB";
+      field("cpu").textContent = EXAMPLE.cpuSubmitMs.toFixed(2) + " ms";
+      field("gpu").textContent = timer.ms === null ? timer.supported ? "계측 중" : "미지원" : timer.ms.toFixed(2) + " ms";
+      field("fps").textContent = auto && frameInterval > 0 ? (1e3 / frameInterval).toFixed(0) + " FPS" : "정지";
+    }
+    function drawFrame(now = performance.now(), force = true) {
+      if (disposed || DEVICE.state !== "ready") {
+        return 0;
+      }
+      if (auto) {
+        MAIN_POS[0] = WIDTH * (0.5 + 0.34 * Math.cos(now / 1500));
+        MAIN_POS[1] = HEIGHT * (0.5 + 0.34 * Math.sin(now / 1500));
+      }
+      PRIMARY.position[0] = MAIN_POS[0];
+      PRIMARY.position[1] = MAIN_POS[1];
+      const LIT = field("mode").value === "lit", START = performance.now();
+      if (!DEVICE.beginFrame({ clearColor: [0, 0, 0, 1] })) {
+        return 0;
+      }
+      timer.begin(now);
+      DEVICE.bindRenderTarget(TARGET);
+      DEVICE.clear({ color: [0.012, 0.02, 0.03, 1] });
+      EXAMPLE.draws = PBR.draw(INSTANCES, {
+        target: TARGET,
+        projection: PROJECTION,
+        ambient: LIT ? AMBIENT : WHITE6,
+        lights: LIT ? LIGHTS : NO_LIGHTS
+      });
+      DEVICE.unbindRenderTarget(TARGET);
+      DEVICE.draw(RESOLVE_DRAW);
+      timer.end();
+      DEVICE.endFrame();
+      EXAMPLE.cpuSubmitMs = performance.now() - START;
+      EXAMPLE.activeLights = LIT ? lightCount : 0;
+      updateMarker();
+      report(now, force);
+      return EXAMPLE.draws;
+    }
+    function tick(now) {
+      if (!visible || !auto || disposed) {
+        return;
+      }
+      if (lastFrame) {
+        const DELTA = now - lastFrame;
+        frameInterval = frameInterval ? frameInterval * 0.85 + DELTA * 0.15 : DELTA;
+      }
+      lastFrame = now;
+      drawFrame(now, false);
+      frame = requestAnimationFrame(tick);
+    }
+    function setAuto(on) {
+      auto = on;
+      MOVE.setAttribute("aria-pressed", String(on));
+      cancelAnimationFrame(frame);
+      frameInterval = lastFrame = 0;
+      if (visible && auto) {
+        frame = requestAnimationFrame(tick);
+      }
+    }
+    function setPosition(x, y) {
+      setAuto(false);
+      MAIN_POS[0] = Math.max(0, Math.min(WIDTH, x));
+      MAIN_POS[1] = Math.max(0, Math.min(HEIGHT, y));
+      drawFrame();
+    }
+    function movePointer(event) {
+      const RECT = canvas.getBoundingClientRect();
+      setPosition(
+        (event.clientX - RECT.left) / RECT.width * WIDTH,
+        (event.clientY - RECT.top) / RECT.height * HEIGHT
+      );
+    }
+    const EXAMPLE = {
+      device: DEVICE,
+      renderer: PBR,
+      draws: 0,
+      activeLights: 0,
+      cpuSubmitMs: 0,
+      get count() {
+        return count;
+      },
+      drawFrame,
+      pause() {
+        visible = false;
+        cancelAnimationFrame(frame);
+      },
+      resume() {
+        visible = true;
+        setAuto(auto);
+        drawFrame();
+      },
+      readPixel(x, y) {
+        const PIXEL = new Uint8Array(4);
+        DEVICE.gl.readPixels(x, HEIGHT - 1 - y, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXEL);
+        return [...PIXEL];
+      },
+      dispose() {
+        disposed = true;
+        this.pause();
+        timer.dispose();
+        PBR.dispose();
+        DEVICE.deleteRenderTarget(TARGET);
+        DEVICE.deletePipeline(RESOLVE);
+        DEVICE.deleteVertexBuffer(BUFFER);
+        DEVICE.dispose();
+      }
+    };
+    for (const NAME of CONTROLS) {
+      field(NAME).addEventListener("input", () => {
+        if (DEVICE.state !== "ready") {
+          return;
+        }
+        if (NAME === "count") {
+          count = Number(field("count").value);
+          layout();
+        } else if (NAME === "normal" || NAME === "ormh" || NAME === "emissive" || NAME === "mode") {
+          rebuildMaterials();
+          layout();
+        } else {
+          setLights();
+        }
+        drawFrame();
+      });
+    }
+    MOVE.addEventListener("click", () => {
+      setAuto(!auto);
+      drawFrame();
+    });
+    canvas.addEventListener("pointerdown", (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      movePointer(event);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (canvas.hasPointerCapture(event.pointerId)) {
+        movePointer(event);
+      }
+    });
+    canvas.addEventListener("keydown", (event) => {
+      const DX = event.key === "ArrowLeft" ? -20 : event.key === "ArrowRight" ? 20 : 0, DY = event.key === "ArrowUp" ? -20 : event.key === "ArrowDown" ? 20 : 0;
+      if (DX || DY) {
+        event.preventDefault();
+        setPosition(MAIN_POS[0] + DX, MAIN_POS[1] + DY);
+      }
+    });
+    canvas.addEventListener("webglcontextlost", () => cancelAnimationFrame(frame));
+    canvas.addEventListener("webglcontextrestored", () => {
+      if (disposed || DEVICE.state !== "ready") {
+        return;
+      }
+      timer = makeGpuTimer(DEVICE.gl);
+      DEVICE.uploadVertices(BUFFER, QUAD);
+      if (visible) {
+        EXAMPLE.resume();
+      }
+    });
+    showPbrMaps(MAPS[3]);
+    rebuildMaterials();
+    layout();
+    setLights();
+    return EXAMPLE;
+  }
+
   // dist/three-kit.js
   function names(values) {
     if (!Array.isArray(values) || values.length > 128 || new Set(values).size !== values.length) {
@@ -12547,9 +13682,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       if (intervalMs < THRESHOLD || RULE.capacity === 0) {
         return;
       }
-      const { stride: STRIDE, capacity: CAPACITY } = this, BEFORE = Math.min(RULE.before, this.size - 1), SLOT = this.hitchWrite, ROWS = SLOT * (1 + RULE.before) * STRIDE;
+      const { stride: STRIDE, capacity: CAPACITY2 } = this, BEFORE = Math.min(RULE.before, this.size - 1), SLOT = this.hitchWrite, ROWS = SLOT * (1 + RULE.before) * STRIDE;
       for (let row = 0; row <= BEFORE; row++) {
-        const SOURCE = (this.write - 1 - row + CAPACITY * 2) % CAPACITY * STRIDE, TARGET = ROWS + row * STRIDE;
+        const SOURCE = (this.write - 1 - row + CAPACITY2 * 2) % CAPACITY2 * STRIDE, TARGET = ROWS + row * STRIDE;
         for (let column = 0; column < STRIDE; column++) {
           this.hitchRows[TARGET + column] = this.samples[SOURCE + column];
         }
@@ -12568,7 +13703,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
      * 아니면 표시 counter가 0보다 클 때 앞 프레임들과 함께 새 추적을 엽니다. 숫자 복사뿐이라 할당이 없습니다.
      */
     traceFrame(row, gap) {
-      const RULE = this.traceRule, { stride: STRIDE, capacity: CAPACITY } = this;
+      const RULE = this.traceRule, { stride: STRIDE, capacity: CAPACITY2 } = this;
       let marked = false;
       for (let index = 0; index < this.traceColumns.length; index++) {
         if (this.samples[row + this.traceColumns[index]] > 0) {
@@ -12584,7 +13719,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         slot = this.traceWrite;
         const BEFORE = Math.min(RULE.before, this.size - 1), ROWS = slot * this.traceRowsPerSlot * STRIDE;
         for (let back = BEFORE; back >= 1; back--) {
-          const SOURCE = (this.write - 1 - back + CAPACITY * 2) % CAPACITY * STRIDE, TARGET2 = ROWS + (BEFORE - back) * STRIDE;
+          const SOURCE = (this.write - 1 - back + CAPACITY2 * 2) % CAPACITY2 * STRIDE, TARGET2 = ROWS + (BEFORE - back) * STRIDE;
           for (let column = 0; column < STRIDE; column++) {
             this.traceRows[TARGET2 + column] = this.samples[SOURCE + column];
           }
@@ -13648,6 +14783,7 @@ ${MAIN}`),
     vector: startVector,
     atlas: startAtlas,
     materials: startMaterials,
+    pbr: startPbr,
     paint: startPaint,
     face: startFace,
     three: startThreeKit
