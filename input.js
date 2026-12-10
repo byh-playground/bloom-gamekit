@@ -12,6 +12,20 @@ function sourceId(source) {
 var ActionState = class {
   #actions = /* @__PURE__ */ new Map();
   #sources = /* @__PURE__ */ new Map();
+  #changes = null;
+  /** Observe each effective hold transition and each pulse without consuming tick edges. */
+  subscribe(listener) {
+    if (typeof listener !== "function") {
+      throw new TypeError("listener must be a function");
+    }
+    const EVENTS = this.#changes ??= new EventTarget();
+    const HANDLE = (event) => listener(event.detail);
+    EVENTS.addEventListener("change", HANDLE);
+    return () => EVENTS.removeEventListener("change", HANDLE);
+  }
+  #notify(action, kind, held) {
+    this.#changes?.dispatchEvent(new CustomEvent("change", { detail: Object.freeze({ action, kind, held }) }));
+  }
   #entry(action) {
     let entry = this.#actions.get(action);
     if (!entry) {
@@ -39,6 +53,7 @@ var ActionState = class {
     if (!ENTRY || ENTRY.sources.has(source) === down) {
       return;
     }
+    const WAS_HELD = ENTRY.sources.size > 0;
     if (down) {
       if (!ENTRY.sources.size) {
         ENTRY.pressed = true;
@@ -60,6 +75,10 @@ var ActionState = class {
         this.#sources.delete(source);
       }
     }
+    const HELD = ENTRY.sources.size > 0;
+    if (HELD !== WAS_HELD) {
+      this.#notify(action, HELD ? "pressed" : "released", HELD);
+    }
   }
   /**
    * tap 같은 이산 행동의 pressed/released를 함께 표시합니다. 기존 hold는 유지합니다.
@@ -71,6 +90,7 @@ var ActionState = class {
     const ENTRY = this.#entry(action);
     ENTRY.pressed = true;
     ENTRY.released = true;
+    this.#notify(action, "pulse", ENTRY.sources.size > 0);
   }
   /** 해당 source의 hold만 해제합니다. 다른 장치/어댑터의 hold는 유지합니다. @param {string|symbol} source */
   releaseSource(source) {
@@ -80,13 +100,8 @@ var ActionState = class {
       return;
     }
     for (const ACTION of ACTIONS) {
-      const ENTRY = this.#actions.get(ACTION);
-      ENTRY.sources.delete(source);
-      if (!ENTRY.sources.size) {
-        ENTRY.released = true;
-      }
+      this.set(ACTION, source, false);
     }
-    this.#sources.delete(source);
   }
   /** 모든 source를 해제합니다. 남아 있는 edge는 consume() 전까지 유지됩니다. */
   releaseAll() {

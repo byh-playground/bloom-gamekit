@@ -19,7 +19,7 @@
     },
     {
       "file": "input.js",
-      "sha256": "a969755a39702723b35b6a1503e9b2e53a431ea91845017474c979752fdfb51f"
+      "sha256": "984e457702884567e001bc5380ef2dbf6b5803bce851e76136abfc1af08b6f5a"
     },
     {
       "file": "deterministic.js",
@@ -67,7 +67,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "2b39be964fe862d070b7504c20554beb146f14dd54e7e7b724c70227dcaf6e04"
+      "sha256": "1e519799348c31081015838eb7bd4b9e9c0437aecb56b1204a4c02230b1f1ecf"
     },
     {
       "file": "replay.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "2484b1e6e728d45ee87c22da5baaa917742a8ab021e10db61c7f90d5135035c8"
+      "sha256": "b48807c9d684920f829ee4edafdecc75aea94155a7f32fc75d92bcc91eba1836"
     },
     {
       "file": "camera.js",
