@@ -1,3 +1,7 @@
+## v0.67.45 (2026-12-10)
+
+- rendering: 스프라이트 조명 프로필의 기본 모델은 원본 색 기반 입체 조명입니다. 일반 PBR 기본값과 기존 소비자의 출력은 유지합니다.
+
 ## v0.67.44 (2026-12-10)
 
 - rendering: 선택형 경량 환경 반사/IBL. sRGB atlas의 사전 제작된 환경 맵과 diffuse irradiance 근사, roughness/metallic/normal/AO 연계. 추가 sampler/draw 없이 예제 비교 및 복구 검증.
