@@ -812,8 +812,12 @@ export class Pbr2DRenderer {
                 if (norm < 0.0001) {
                     throw new RangeError('Spot direction must be nonzero');
                 }
-                inner = Math.fround(Math.cos(range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, 'spot inner angle')));
-                outer = Math.fround(Math.cos(range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, 'spot outer angle')));
+                inner = Math.fround(
+                    Math.cos(range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, 'spot inner angle')),
+                );
+                outer = Math.fround(
+                    Math.cos(range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, 'spot outer angle')),
+                );
                 if (inner <= outer) {
                     throw new RangeError('Spot inner angle must be smaller than outer angle at float precision');
                 }

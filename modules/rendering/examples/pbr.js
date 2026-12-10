@@ -426,7 +426,9 @@ export function startPbr(canvas, statsElement) {
                 rebuildMaterials();
                 layout();
             } else if (
-                ['lights', 'height', 'intensity', 'ambient', 'radius', 'light-type', 'spot-aim', 'spot-angle'].includes(NAME)
+                ['lights', 'height', 'intensity', 'ambient', 'radius', 'light-type', 'spot-aim', 'spot-angle'].includes(
+                    NAME,
+                )
             ) {
                 setLights();
             }
