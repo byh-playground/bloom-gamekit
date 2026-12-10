@@ -12302,10 +12302,14 @@ if (i_poseRef.x >= 0.0) {
     if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
 }
 `;
-function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0) {
+function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr") {
+  if (model === "unlit") {
+    return UNLIT_FRAGMENT;
+  }
   return `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
+${model === "lit" ? "#define SIMPLE_LIT 1" : ""}
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
@@ -12354,12 +12358,14 @@ vec3 atlasUVAt(vec4 rect, float layer, vec2 texel, vec2 corner) {
 vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
     return atlasUVAt(rect, layer, texel, v_corner);
 }
+#ifndef SIMPLE_LIT
 float geometryTerm(float cosine, float k) {
     return cosine / max(cosine * (1.0 - k) + k, 0.0001);
 }
 vec3 fresnel(float cosine, vec3 f0) {
     return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
 }
+#endif
 #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
 float edgeTravel(float p, float speed) {
     if (abs(speed) < 0.000001) return 1e9;
@@ -12454,10 +12460,17 @@ void main() {
     vec3 f0 = mix(vec3(0.04), base, metal);
     vec3 radiance = u_ambient * base * ao * (1.0 - metal);
     const vec3 view = vec3(0.0, 0.0, 1.0);
+    #ifdef SIMPLE_LIT
+    // PERF: once per fragment, not per light. Fixed-view Phong approximation; no GGX/Smith/Fresnel.
+    vec3 reflected = reflect(-view, n);
+    vec3 diffuse = (1.0 - f0) * (1.0 - metal) * base / PI;
+    vec3 specColor = f0 * mix(2.0, 0.25, roughness);
+    #else
     float nv = max(dot(n, view), 0.0001);
     float a = roughness * roughness;
     float a2 = a * a;
     float k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    #endif
     // PERF: at most L iterations per surviving fragment, no per-light draw. Out-of-radius point lights
     // skip BRDF but still incur the distance check. Directional lights cover all surviving fragments.
     // More overlapping sprites amplify fragment work even if draw count remains constant.
@@ -12504,6 +12517,16 @@ void main() {
             if (attenuation <= 0.0) continue;
         }
         #endif
+        #ifdef SIMPLE_LIT
+        // One dot + fixed squaring chain. Roughness broadens the lobe without pow or half-vector normalization.
+        float peak = max(dot(reflected, l), 0.0);
+        float peak2 = peak * peak;
+        float peak4 = peak2 * peak2;
+        float peak8 = peak4 * peak4;
+        float peak16 = peak8 * peak8;
+        float peak32 = peak16 * peak16;
+        vec3 specular = specColor * mix(peak32, peak4, roughness);
+        #else
         vec3 hv = l + view;
         float h2 = dot(hv, hv);
         if (h2 < 0.0000001) continue;
@@ -12516,6 +12539,7 @@ void main() {
         float visibility = geometryTerm(nv, k) * geometryTerm(nl, k);
         vec3 specular = distribution * visibility * f / max(4.0 * nv * nl, 0.0001);
         vec3 diffuse = (1.0 - f) * (1.0 - metal) * base / PI;
+        #endif
         radiance += (diffuse + specular) * ct.rgb * (nl * attenuation);
     }
     // PERF: independent emissive is at most one texture read; it never adds light iterations or a bloom pass.
@@ -12528,6 +12552,35 @@ void main() {
 }
 `;
 }
+var UNLIT_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray u_colors;
+uniform vec2 u_colorTexel;
+in vec2 v_corner;
+flat in vec4 v_albedo;
+flat in vec4 v_emissive;
+flat in vec4 v_layers;
+flat in vec4 v_color;
+flat in vec4 v_emission;
+out vec4 fragColor;
+vec3 atlasUV(vec4 rect, float layer) {
+    vec2 margin = u_colorTexel * 0.5;
+    return vec3(clamp(rect.xy + rect.zw * v_corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+void main() {
+    vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x));
+    float opacity = sampleColor.a * v_color.a;
+    if (opacity <= 0.0) discard;
+    vec3 color = sampleColor.rgb * v_color.rgb * v_color.a;
+    if (v_emission.a > 0.0) {
+        vec3 emission = v_emission.rgb;
+        if (v_layers.w >= 0.0) emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w)).rgb;
+        color += emission * v_emission.a * opacity;
+    }
+    fragColor = vec4(min(color, vec3(65504.0)), opacity);
+}
+`;
 var WORLD_HEIGHT_FRAGMENT = `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
@@ -12571,6 +12624,8 @@ var RELIEF_BYTES = 8;
 var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
 var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
 var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
+var LIGHTING_MODELS = Object.freeze(["pbr", "lit", "unlit"]);
+var DEFAULT_MODELS = Object.freeze(["pbr"]);
 var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
 var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
 var QUAD_INDICES = Uint16Array.of(0, 1, 2, 2, 1, 3);
@@ -12596,13 +12651,19 @@ var UNIFORMS2 = {
   u_lightPositionRadius: "4fv",
   u_lightColorType: "4fv"
 };
-var POSED_UNIFORMS = {
-  ...UNIFORMS2,
+var UNLIT_UNIFORMS = {
+  u_projection: "matrix3fv",
+  u_colors: "1i",
+  u_colorTexel: "2f"
+};
+var POSE_PROGRAM_UNIFORMS = {
   u_program: "1i",
   u_state: "1i",
   u_overrides: "1i",
   u_programWidth: "1i"
 };
+var POSED_UNIFORMS = { ...UNIFORMS2, ...POSE_PROGRAM_UNIFORMS };
+var UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 function reliefAttributes(attributes, offset, enabled) {
   return enabled ? [...attributes, { name: "i_relief", size: 2, offset, source: "instance" }] : attributes;
 }
@@ -12668,6 +12729,11 @@ var Pbr2DRenderer = class {
    * @param {number} [options.maxInstances=2048] 연속 구간 N개의 draw = ceil(N / capacity).
    * CPU staging과 GPU instance buffer는 각각 capacity × 160B 선할당(기본 각각 320KiB).
    * 용량이 작으면 draw/업로드 호출이 늘고, 커지면 예약 메모리가 증가한다.
+   * @param {string[]} [options.lightingModels=['pbr']] 로딩 때 준비할 모델(pbr/lit/unlit), 첫 모델이 기본값.
+   * PERF: lit은 정규화 half-vector/GGX/Smith/Fresnel 대신 fragment당 reflection 1회 및 광원당 dot/제곱 lobe.
+   * unlit은 광원 루프/normal/ORMH reads와 data sampler를 컴파일 단계에서 제외한다.
+   * 모델마다 static(선택 시 pose) 프로그램만 추가; atlas/instance buffer 공유. 모델 전환은 명시적 draw 경계.
+   * 160B 공통 제출 stride는 유지하며 material ID 압축은 별도. 실제 GPU 시간은 미측정.
    * @param {number} [options.maxLights=8] 컴파일된 광원 상한 1..32. 광원별 draw는 없다.
    * 실제 가시 목록 L개 × 조명 fragment F개의 검사 상한. 1080p 1회 피복에서 8/20/32광원은
    * 약 16.59/41.47/66.36M 검사/frame; overlap이 늘면 F도 증가한다. GPU ms는 별도 실측.
@@ -12696,6 +12762,7 @@ var Pbr2DRenderer = class {
   constructor(device, {
     maxInstances = 2048,
     maxLights = 8,
+    lightingModels = DEFAULT_MODELS,
     atlas = {},
     gpuPoses = false,
     heightLighting = false,
@@ -12715,6 +12782,13 @@ var Pbr2DRenderer = class {
     if (worldShadows !== null && (!heightLighting || ![8, 16, 32].includes(MAX_WORLD_STEPS) || !Number.isSafeInteger(worldShadows.width) || !Number.isSafeInteger(worldShadows.height) || worldShadows.width < 1 || worldShadows.height < 1 || worldShadows.width > device.maxTextureSize || worldShadows.height > device.maxTextureSize)) {
       throw new RangeError("World shadows require heightLighting and a valid map size / maxSteps");
     }
+    if (!Array.isArray(lightingModels) || !lightingModels.length || lightingModels.some((model) => !LIGHTING_MODELS.includes(model)) || new Set(lightingModels).size !== lightingModels.length) {
+      throw new TypeError("lightingModels must be a nonempty unique list of pbr, lit or unlit");
+    }
+    const HAS_LIGHTING = lightingModels.some((model) => model !== "unlit");
+    if (!HAS_LIGHTING && heightLighting) {
+      throw new TypeError("Height lighting requires a lit or pbr model");
+    }
     const BASE_STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES, STRIDE = BASE_STRIDE + (heightLighting ? RELIEF_BYTES : 0), STATIC_ATTRIBUTES = reliefAttributes(ATTRIBUTES2, BASE_STRIDE, heightLighting), ANIMATED_ATTRIBUTES = gpuPoses ? reliefAttributes(POSED_ATTRIBUTES, BASE_STRIDE, heightLighting) : null;
     if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
       throw new RangeError("Invalid PBR instance capacity");
@@ -12722,12 +12796,14 @@ var Pbr2DRenderer = class {
     if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
       throw new RangeError("PBR maxLights must be an integer from 1 to 32");
     }
-    if (device.maxTextures < (gpuPoses ? 5 : 2) + (MAX_WORLD_STEPS ? 1 : 0) || device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)) {
+    if (device.maxTextures < (HAS_LIGHTING ? 2 : 1) + (gpuPoses ? 3 : 0) + (MAX_WORLD_STEPS ? 1 : 0) || device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)) {
       throw new Error("Insufficient GPU texture units or vertex attributes for PBR sprites");
     }
     this.device = device;
     this.maxInstances = maxInstances;
     this.maxLights = maxLights;
+    this.lightingModels = Object.freeze([...lightingModels]);
+    this.hasLighting = HAS_LIGHTING;
     this.gpuPoses = gpuPoses;
     this.heightLighting = heightLighting;
     this.maxShadowSteps = maxShadowSteps;
@@ -12739,11 +12815,10 @@ var Pbr2DRenderer = class {
     this.colorAtlas = null;
     this.dataAtlas = null;
     this.staging = new Float32Array(maxInstances * this.instanceFloats);
-    this.lightPositions = new Float32Array(maxLights * 4);
-    this.lightColors = new Float32Array(maxLights * 4);
+    this.lightPositions = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
+    this.lightColors = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
     this.disposed = false;
-    this.pipeline = null;
-    this.posePipeline = null;
+    this.scenePipelines = /* @__PURE__ */ new Map();
     this.worldPipeline = null;
     this.worldPosePipeline = null;
     this.worldMap = null;
@@ -12752,24 +12827,29 @@ var Pbr2DRenderer = class {
     this.indexBuffer = null;
     this.instanceBuffer = null;
     try {
-      const FRAGMENT3 = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS);
-      this.pipeline = device.createPipeline({
-        vertex: pbr2dVertex(false, heightLighting),
-        fragment: FRAGMENT3,
-        stride: 8,
-        instanceStride: STRIDE,
-        attributes: STATIC_ATTRIBUTES,
-        uniforms: reliefUniforms(UNIFORMS2, heightLighting, maxShadowSteps, MAX_WORLD_STEPS)
-      });
-      if (gpuPoses) {
-        this.posePipeline = device.createPipeline({
-          vertex: pbr2dVertex(true, heightLighting),
+      for (const MODEL of this.lightingModels) {
+        const UNLIT = MODEL === "unlit";
+        const FRAGMENT3 = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS, MODEL);
+        const PIPELINES = { static: null, posed: null };
+        this.scenePipelines.set(MODEL, PIPELINES);
+        PIPELINES.static = device.createPipeline({
+          vertex: pbr2dVertex(false, heightLighting && !UNLIT),
           fragment: FRAGMENT3,
           stride: 8,
           instanceStride: STRIDE,
-          attributes: ANIMATED_ATTRIBUTES,
-          uniforms: reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS)
+          attributes: STATIC_ATTRIBUTES,
+          uniforms: UNLIT ? UNLIT_UNIFORMS : reliefUniforms(UNIFORMS2, heightLighting, maxShadowSteps, MAX_WORLD_STEPS)
         });
+        if (gpuPoses) {
+          PIPELINES.posed = device.createPipeline({
+            vertex: pbr2dVertex(true, heightLighting && !UNLIT),
+            fragment: FRAGMENT3,
+            stride: 8,
+            instanceStride: STRIDE,
+            attributes: ANIMATED_ATTRIBUTES,
+            uniforms: UNLIT ? UNLIT_POSED_UNIFORMS : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS)
+          });
+        }
       }
       if (MAX_WORLD_STEPS) {
         const WORLD_UNIFORMS = {
@@ -12850,7 +12930,7 @@ var Pbr2DRenderer = class {
       this.uniforms.u_worldSteps = 0;
     }
     this.command = {
-      pipeline: this.pipeline,
+      pipeline: null,
       buffer: this.cornerBuffer,
       indexBuffer: this.indexBuffer,
       instanceBuffer: this.instanceBuffer,
@@ -12873,10 +12953,30 @@ var Pbr2DRenderer = class {
       }
       this.poseCommand = {
         ...this.command,
-        pipeline: this.posePipeline,
+        pipeline: null,
         uniforms: this.poseUniforms,
         textures: MAX_WORLD_STEPS ? [null, null, null, null, null, this.worldMap] : [null, null, null, null, null]
       };
+    }
+    if (this.scenePipelines.has("unlit")) {
+      this.unlitCommand = {
+        ...this.command,
+        uniforms: { u_projection: null, u_colors: 0, u_colorTexel: this.colorTexel },
+        textures: [null]
+      };
+      if (gpuPoses) {
+        this.unlitPoseCommand = {
+          ...this.unlitCommand,
+          uniforms: {
+            ...this.unlitCommand.uniforms,
+            u_program: 1,
+            u_state: 2,
+            u_overrides: 3,
+            u_programWidth: 0
+          },
+          textures: [null, null, null, null]
+        };
+      }
     }
     if (MAX_WORLD_STEPS) {
       this.worldCommand = {
@@ -12944,7 +13044,12 @@ var Pbr2DRenderer = class {
     this._assetsReady();
     const ALBEDO = textures?.albedo, WIDTH = ALBEDO?.width, HEIGHT = ALBEDO?.height;
     plane(ALBEDO, WIDTH, HEIGHT);
-    const MAPS = [ALBEDO, textures.normal, textures.ormh, textures.emissive];
+    const MAPS = [
+      ALBEDO,
+      this.hasLighting ? textures.normal : null,
+      this.hasLighting ? textures.ormh : null,
+      textures.emissive
+    ];
     for (let i = 1; i < MAPS.length; i++) {
       if (MAPS[i] != null) {
         plane(MAPS[i], WIDTH, HEIGHT);
@@ -13121,6 +13226,7 @@ var Pbr2DRenderer = class {
   }
   /**
    * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
+   * lightingModel selects one precompiled model for this run. Unlit ignores ambient/lights and rejects shadow steps.
    * The caller has already bound a linear color target and flushed earlier target-specific work.
    * PERF: N × 160B (184B with gpuPoses, +8B with heightLighting); ceil(N / maxInstances) draws per call.
    * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
@@ -13136,6 +13242,7 @@ var Pbr2DRenderer = class {
   draw(instances, {
     target,
     projection,
+    lightingModel = this.lightingModels[0],
     ambient = BLACK2,
     lights = EMPTY_LIGHTS,
     heightStrength = 1,
@@ -13155,7 +13262,28 @@ var Pbr2DRenderer = class {
     if (!instances.length) {
       return 0;
     }
-    this.uniforms.u_projection = vector(projection, 9, -1e12, 1e12, "projection");
+    const PIPELINES = this.scenePipelines.get(lightingModel);
+    if (!PIPELINES) {
+      throw new TypeError("Lighting model must be prepared at renderer construction");
+    }
+    const PROJECTION = vector(projection, 9, -1e12, 1e12, "projection");
+    if (lightingModel === "unlit") {
+      if (shadowSteps !== 0 || worldShadowSteps !== 0) {
+        throw new RangeError("Unlit draws cannot receive shadows");
+      }
+      this.unlitCommand.uniforms.u_projection = PROJECTION;
+      this.unlitCommand.pipeline = PIPELINES.static;
+      if (this.unlitPoseCommand) {
+        this.unlitPoseCommand.pipeline = PIPELINES.posed;
+      }
+      this.device.flushBatchers("pbr2dDraw");
+      return this._submit(instances, this.unlitCommand, this.unlitPoseCommand, false, true);
+    }
+    this.command.pipeline = PIPELINES.static;
+    if (this.poseCommand) {
+      this.poseCommand.pipeline = PIPELINES.posed;
+    }
+    this.uniforms.u_projection = PROJECTION;
     this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, "ambient");
     this._lights(lights);
     if (!SHADOW_STEPS.includes(shadowSteps) || shadowSteps > this.maxShadowSteps) {
@@ -13231,7 +13359,7 @@ var Pbr2DRenderer = class {
     this.worldFrame = this.device.stats.frame;
     return draws;
   }
-  _submit(instances, staticCommand, posedCommand, worldPass) {
+  _submit(instances, staticCommand, posedCommand, worldPass, unlit = false) {
     if (!this.colorAtlas || this.colorAtlas.disposed) {
       throw new Error("No live PBR material atlas");
     }
@@ -13260,24 +13388,29 @@ var Pbr2DRenderer = class {
       this.device.uploadIndices(this.indexBuffer, QUAD_INDICES);
       this.restoreCount = this.device.stats.restores;
     }
-    const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
     const COMMAND = owner ? posedCommand : staticCommand;
     COMMAND.textures[0] = this.colorAtlas.texture;
-    COMMAND.textures[1] = DATA.texture;
+    if (!unlit) {
+      const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
+      COMMAND.textures[1] = DATA.texture;
+      this.dataTexel[0] = 1 / DATA.width;
+      this.dataTexel[1] = 1 / DATA.height;
+    }
     if (owner) {
-      COMMAND.textures[2] = poseDraw.textures[0];
-      COMMAND.textures[3] = poseDraw.textures[1];
-      COMMAND.textures[4] = poseDraw.textures[2];
+      const UNIT = unlit ? 1 : 2;
+      COMMAND.textures[UNIT] = poseDraw.textures[0];
+      COMMAND.textures[UNIT + 1] = poseDraw.textures[1];
+      COMMAND.textures[UNIT + 2] = poseDraw.textures[2];
       const UNIFORMS3 = COMMAND.uniforms, VALUES = staticCommand.uniforms;
       UNIFORMS3.u_projection = VALUES.u_projection;
       UNIFORMS3.u_programWidth = poseDraw.programWidth;
-      if (this.heightLighting) {
+      if (!unlit && this.heightLighting) {
         UNIFORMS3.u_heightStrength = VALUES.u_heightStrength;
       }
       if (worldPass) {
         UNIFORMS3.u_worldHeightMax = VALUES.u_worldHeightMax;
         UNIFORMS3.u_alphaCutoff = VALUES.u_alphaCutoff;
-      } else {
+      } else if (!unlit) {
         UNIFORMS3.u_ambient = VALUES.u_ambient;
         UNIFORMS3.u_lightCount = VALUES.u_lightCount;
         if (this.maxShadowSteps) {
@@ -13291,8 +13424,6 @@ var Pbr2DRenderer = class {
     }
     this.colorTexel[0] = 1 / this.colorAtlas.width;
     this.colorTexel[1] = 1 / this.colorAtlas.height;
-    this.dataTexel[0] = 1 / DATA.width;
-    this.dataTexel[1] = 1 / DATA.height;
     let draws = 0;
     for (let start = 0; start < instances.length; start += this.maxInstances) {
       const COUNT = Math.min(this.maxInstances, instances.length - start);
@@ -13328,8 +13459,11 @@ var Pbr2DRenderer = class {
     if (this.worldMap) {
       this.device.deleteRenderTarget(this.worldMap);
     }
-    this.device.deletePipeline(this.posePipeline);
-    this.device.deletePipeline(this.pipeline);
+    for (const PIPELINES of this.scenePipelines.values()) {
+      this.device.deletePipeline(PIPELINES.posed);
+      this.device.deletePipeline(PIPELINES.static);
+    }
+    this.scenePipelines.clear();
     this.device.deleteVertexBuffer(this.cornerBuffer);
     this.device.deleteIndexBuffer(this.indexBuffer);
     this.device.deleteVertexBuffer(this.instanceBuffer);
