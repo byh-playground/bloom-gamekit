@@ -1,6 +1,9 @@
 // The caller supplies a world-to-clip projection; all lighting is in world XY with +Z towards the viewer.
 // The shader writes linear, premultiplied radiance. Presentation encoding is a separate pass.
-export const PBR2D_VERTEX = `#version 300 es
+import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
+
+export function pbr2dVertex(posed = false) {
+    return `#version 300 es
 precision highp float;
 in vec2 a_corner;
 in vec4 i_axes;
@@ -13,6 +16,7 @@ in vec4 i_layers;
 in vec4 i_color;
 in vec4 i_pbr;
 in vec4 i_emission;
+${posed ? 'in vec4 i_localRect; in vec2 i_poseRef;' : ''}
 uniform mat3 u_projection;
 out vec2 v_corner;
 out vec3 v_world;
@@ -25,24 +29,47 @@ flat out vec4 v_layers;
 flat out vec4 v_color;
 flat out vec4 v_pbr;
 flat out vec4 v_emission;
+${posed ? POSE_PROGRAM_FUNCTIONS : ''}
 void main() {
     mat2 axes = mat2(i_axes.xy, i_axes.zw);
-    vec2 world = axes * a_corner + i_origin.xy;
+    vec2 origin = i_origin.xy;
+    float opacity = i_origin.w;
+    ${posed ? POSED_TRANSFORM : ''}
+    vec2 world = axes * a_corner + origin;
     vec3 clip = u_projection * vec3(world, 1.0);
     gl_Position = vec4(clip.xy, 0.0, clip.z);
     v_world = vec3(world, i_origin.z);
     v_corner = a_corner;
     // Inverse transpose of the sprite's linear transform. Geometric-mean Z scale cancels uniform scale.
     float det = determinant(axes);
-    v_normalBasis = vec4(i_axes.w, -i_axes.z, -i_axes.y, i_axes.x) * (sqrt(abs(det)) / det);
+    v_normalBasis = abs(det) > 0.00000001
+        ? vec4(axes[1].y, -axes[1].x, -axes[0].y, axes[0].x) * (sqrt(abs(det)) / det)
+        : vec4(1.0, 0.0, 0.0, 1.0);
     v_albedo = i_albedo;
     v_normal = i_normal;
     v_ormh = i_ormh;
     v_emissive = i_emissive;
     v_layers = i_layers;
-    v_color = vec4(i_color.rgb, i_color.a * i_origin.w);
+    v_color = vec4(i_color.rgb, i_color.a * opacity);
     v_pbr = i_pbr;
     v_emission = i_emission;
+}
+`;
+}
+
+const POSED_TRANSFORM = `
+// PERF: reuse the existing GPU keyframe evaluator, no CPU pose matrix upload per part.
+// Static sprites in the same draw skip the evaluator. Animated singular/hidden parts are transparent.
+if (i_poseRef.x >= 0.0) {
+    vec4 row0;
+    vec4 row1;
+    vec4 pose;
+    poseEval(int(i_poseRef.y), int(i_poseRef.x), row0, row1, pose);
+    mat2 local = mat2(vec2(row0.x, row1.x), vec2(row0.y, row1.y));
+    origin += axes * (local * i_localRect.xy + vec2(row0.z, row1.z));
+    axes = axes * local * mat2(i_localRect.z, 0.0, 0.0, i_localRect.w);
+    opacity *= pose.z;
+    if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
 }
 `;
 
