@@ -103,6 +103,29 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
                 'unlit',
             ),
         };
+        const SPRITE = new RENDERER_CLASS(DEVICE, {
+            lightingProfile: 'sprite',
+            materialCapacity,
+            atlas: { width: 8, height: 8, layers: 1 },
+        });
+        const SPRITE_MATERIAL = SPRITE.createMaterial({
+            textures: { albedo: PLANE(128, 96, 64), normal: PLANE(255, 128, 180, 0) },
+        });
+        function readSprite(matrix, lights) {
+            DEVICE.beginFrame();
+            DEVICE.bindRenderTarget(TARGET);
+            DEVICE.clear({ color: [0, 0, 0, 0] });
+            SPRITE.draw([{ material: SPRITE_MATERIAL, matrix }], { target: TARGET, projection: PROJECTION, lights });
+            const PIXELS = new Uint8Array(4);
+            DEVICE.gl.readPixels(32, 32, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+            DEVICE.unbindRenderTarget(TARGET);
+            DEVICE.endFrame();
+            return { pixel: [...PIXELS], error: DEVICE.gl.getError() };
+        }
+        RESULTS.spriteAlbedo = readSprite(MATRIX, []);
+        RESULTS.spriteFront = readSprite(MATRIX, SIDE_LIGHT);
+        RESULTS.spriteBack = readSprite(MIRROR, SIDE_LIGHT);
+        SPRITE.dispose();
         const SHEET = RENDERER.createMaterial({
             textures: {
                 albedo: { width: 2, height: 1, data: Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 255) },
@@ -165,6 +188,9 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
     near(RESULT.unlitAO.pixel, RESULT.plain.pixel);
     near(RESULT.unlitEmission.pixel, RESULT.emission.pixel);
     near(RESULT.unlitAlpha.pixel, RESULT.alpha.pixel);
+    near(RESULT.spriteAlbedo.pixel, [55, 30, 13, 255]);
+    near(RESULT.spriteBack.pixel, [44, 24, 10, 255]);
+    assert.ok(RESULT.spriteFront.pixel[0] > RESULT.spriteAlbedo.pixel[0], 'Relief brightens the light-facing normal');
     near(RESULT.crop.pixel, [0, 255, 0, 255]);
     near(RESULT.dimEmission.pixel, [0, 14, 64, 255]);
     near(RESULT.reused.pixel, [255, 255, 0, 255]);

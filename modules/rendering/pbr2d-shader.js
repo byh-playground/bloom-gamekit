@@ -192,6 +192,7 @@ export function pbr2dFragment(
 precision highp float;
 precision highp sampler2DArray;
 ${model === 'lit' ? '#define SIMPLE_LIT 1' : ''}
+${model === 'relief' ? '#define SPRITE_RELIEF 1' : ''}
 ${tiled ? '#define TILED_LIGHTS 1\nprecision highp int;' : ''}
 ${spotLights ? '#define SPOT_LIGHTS 1' : ''}
 ${environment ? '#define ENVIRONMENT_LIGHTING 1' : ''}
@@ -368,7 +369,12 @@ void main() {
     float roughness = clamp(orm.g * v_pbr.z, 0.045, 1.0);
     float metal = clamp(orm.b * v_pbr.w, 0.0, 1.0);
     vec3 f0 = mix(vec3(0.04), base, metal);
+    #ifdef SPRITE_RELIEF
+    // Albedo anchors the painted color. AO adds detail instead of re-lighting its baked shadows.
+    vec3 radiance = u_ambient * base * mix(1.0, ao, 0.22);
+    #else
     vec3 radiance = u_ambient * base * ao * (1.0 - metal);
+    #endif
     const vec3 view = vec3(0.0, 0.0, 1.0);
     #ifdef ENVIRONMENT_LIGHTING
     // PERF: fixed-view approximate IBL, one or two atlas reads once per pixel, independent of light count.
@@ -498,7 +504,18 @@ void main() {
         vec3 specular = distribution * visibility * f / max(4.0 * nv * nl, 0.0001);
         vec3 diffuse = (1.0 - f) * (1.0 - metal) * base / PI;
         #endif
+        #ifdef SPRITE_RELIEF
+        // Quantize the directional response, never the albedo. The narrow top lobe
+        // reveals small normal-map details without darkening the whole sprite.
+        float midBand = smoothstep(0.25, 0.31, nl);
+        float highBand = smoothstep(0.65, 0.73, nl);
+        float detail = smoothstep(0.76, 0.98, nl);
+        float relief = 0.13 * midBand + 0.23 * highBand + 0.08 * detail;
+        float sheen = smoothstep(0.012, 0.055, specular.r) * 0.014;
+        radiance += (base * relief * (1.0 - metal * 0.35) + sheen * sqrt(base)) * ct.rgb * attenuation;
+        #else
         radiance += (diffuse + specular) * ct.rgb * (nl * attenuation);
+        #endif
     }
     // PERF: independent emissive is at most one texture read; it never adds light iterations or a bloom pass.
     vec3 emission = v_emission.rgb;

@@ -44,21 +44,37 @@ const renderingStats = context.endFrame();
 
 ### 조명 모델 (스프라이트 중심)
 
+색과 명암이 그려진 2.5D 스프라이트에는 `new Pbr2DRenderer(device, { lightingProfile: 'sprite' })`를 사용합니다. 이 프로필은 `relief`만 준비하며 draw에서 모델을 다시 지정할 필요가 없습니다. 기존 `new Pbr2DRenderer(device)`는 그대로 Full PBR입니다. 비교가 필요할 때만 `lightingModels: ['relief', 'pbr', 'unlit']`을 직접 준비합니다.
+
+```js
+const renderer = new Pbr2DRenderer(device, { lightingProfile: 'sprite' });
+// material.textures: albedo (sRGB), normal (+Y 위), ormh (선형, 선택).
+// 이미 바인딩한 선형 타깃에 그린 후 기존 sRGB resolve를 호출합니다.
+renderer.draw(instances, {
+    target,
+    projection,
+    lights: [{ type: 'directional', direction: [-0.69, -0.43, 0.58], intensity: 1.6 }],
+});
+```
+
+Relief는 광원이 있으면 선형 원본 색의 80%를 기본 바탕으로 사용하고 노말 방향에 따라 중간·밝은 면을 띄웁니다. 광원이 없으면 원본 색을 바탕으로 씁니다(재질 AO/발광 설정은 유지). 기본 환경 반사는 0이며 `ambient` 또는 `environmentIntensity`를 명시하면 조정할 수 있습니다. 캐릭터뿐 아니라 같은 렌더러에 제출한 배경 스프라이트에도 적용됩니다. 노말맵을 자동 생성하거나 기존 메시·벡터 배경에 전체 화면 효과를 씌우지는 않습니다.
+
 `lightingModels: ['pbr']`가 기존 기본값입니다. 로딩 단계에서 사용할 모델만 선택해 생성하고, 첫 모델이 기본 draw 모델입니다. 예를 들어 군중용 렌더러는 `lightingModels: ['lit']`, 이미지·발광 효과 전용은 `['unlit']`을 선택합니다. `['pbr', 'lit', 'unlit']`로 준비하면 `draw(..., { lightingModel: 'lit' })`처럼 같은 재질과 버퍼를 사용해 비교할 수 있습니다.
 
 - `unlit`: Albedo, Emissive. 조명 루프·Normal/ORMH 샘플 없음. 선형 premultiplied 색 + 발광.
 - `lit`: Albedo, Normal, ORMH, Emissive. Lambert + 고정 시점 Phong 근사, roughness/metallic 유지.
+- `relief`: 원본 색을 유지하는 단계형 확산광과 좁은 GGX 하이라이트. 원본 명암이 있는 2.5D 스프라이트용.
 - `pbr`: Albedo, Normal, ORMH, Emissive. 기존 Lambert + GGX/Schlick/Smith.
 
 Lit은 fragment마다 반사 방향과 diffuse/spec 색을 한 번 계산하고, 광원마다 반사 dot과 고정 제곱 연산으로 하이라이트를 구합니다. half-vector 정규화, GGX distribution, Smith visibility, Schlick Fresnel은 컴파일된 Lit fragment에 없습니다. PBR과 동일한 물리적 반사 결과가 아니며, 금속·거친 재질의 하이라이트 모양이 달라질 수 있습니다. 두 모델 모두 Height/선택형 그림자·GPU pose·HDR 출력과 호환됩니다.
 
-Unlit은 ambient/lights를 무시하며 그림자 수광은 허용하지 않습니다. `['unlit']`만 준비하면 normal/ormh 입력을 등록하지 않고 data atlas 및 광원 배열을 생성하지 않습니다. 높이와 그림자 옵션은 lit 또는 pbr이 필요합니다. Unlit의 색과 발광은 다른 경로와 같은 선형 타깃에 제출합니다.
+Unlit은 ambient/lights를 무시하며 그림자 수광은 허용하지 않습니다. `['unlit']`만 준비하면 normal/ormh 입력을 등록하지 않고 data atlas 및 광원 배열을 생성하지 않습니다. 높이와 그림자 옵션은 unlit 이외의 조명 모델이 필요합니다. Unlit의 색과 발광은 다른 경로와 같은 선형 타깃에 제출합니다.
 
 PERF: 선택된 모델마다 프로그램 1개(포즈 지원 시 1개 추가)를 로딩 단계에서 컴파일하고 atlas/버퍼는 공유합니다. 모델마다 draw를 분리하는 명시적인 연속 painter-order 구간은 `ceil(N / maxInstances)`입니다. 섞인 모델을 자동 정렬하거나 재질별로 draw를 만들지 않습니다. 여러 모델을 준비해도 한 구간은 한 모델만 실행합니다. 인스턴스 제출 형식은 아래 재질 테이블 옵션에 따라 선택합니다. 실제 GPU ms는 기기 측정이 필요합니다.
 
 ### 경량 환경 반사 / IBL (선택)
 
-생성 시 `environment: { reflection, blurred?, diffuse?: [r,g,b] }`를 준비합니다. reflection/blurred는 sRGB equirectangular RGBA byte plane이고 alpha는 사용하지 않습니다. UV는 +Z에서 가운데, -Y(월드 위쪽)에서 상단, +X 쪽으로 U가 증가합니다. 좌우 경계의 색을 연속적으로 제작합니다. diffuse는 이미 선형인 환경 irradiance 근사 RGB(0..1, 기본 black)입니다. Roughness²에 따라 선명/사전 필터링한 blurred map을 보간합니다(blurred 미지정 시 diffuse 색으로 근사). Metallic, Normal, AO와 roughness 기반 Fresnel 근사를 사용하며 point/spot/directional 없이도 반사가 나타납니다. 기존 ambient와 더해지며 unlit에는 적용하지 않습니다.
+생성 시 `environment: { reflection, blurred?, diffuse?: [r,g,b] }`를 준비합니다. reflection/blurred는 sRGB equirectangular RGBA byte plane이고 alpha는 사용하지 않습니다. UV는 +Z에서 가운데, -Y(월드 위쪽)에서 상단, +X 쪽으로 U가 증가합니다. 좌우 경계의 색을 연속적으로 제작합니다. diffuse는 이미 선형인 환경 irradiance 근사 RGB(0..1, 기본 black)입니다. Roughness²에 따라 선명/사전 필터링한 blurred map을 보간합니다(blurred 미지정 시 diffuse 색으로 근사). Metallic, Normal, AO와 roughness 기반 Fresnel 근사를 사용하며 point/spot/directional 없이도 반사가 나타납니다. 기존 ambient와 더해지며 unlit에는 적용하지 않습니다. Relief의 기본 강도는 0입니다.
 
 `draw(..., { environmentIntensity: 0..65504 })`로 조절합니다(환경 등록 시 기본 1, 미등록 시 0). 이 방식은 스프라이트 고정 시점에 맞춘 근사 IBL이며 3D cube map/mip chain/BRDF LUT의 정확한 적분 또는 실시간 장면 반사는 아닙니다.
 
