@@ -1,3 +1,7 @@
+## v0.67.43 (2026-12-10)
+
+- rendering: 선택형 spot 광원(원뿔 감쇠), 기존 culling/tile·height/world 그림자 호환 및 예제 조작 추가. 배치/텍스처 수 유지.
+
 ## v0.67.42 (2026-12-10)
 
 - rendering: 선택형 화면 밖 점광원 culling 및 32-light tile mask forward. 기존 광원 순서/BRDF/그림자 유지, 조명 예제에서 범위·forward/tile 비교 및 진단 추가.

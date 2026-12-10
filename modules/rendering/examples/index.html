@@ -276,6 +276,21 @@
                     ><input id="pbr-radius" type="range" min="40" max="800" value="460"
                 /></label>
                 <label>
+                    주 광원
+                    <select id="pbr-light-type">
+                        <option value="point">Point</option>
+                        <option value="spot">Spot</option>
+                    </select>
+                </label>
+                <label
+                    >Spot 방향 <output id="pbr-spot-aim-value">90°</output
+                    ><input id="pbr-spot-aim" type="range" min="0" max="360" value="90"
+                /></label>
+                <label
+                    >Spot 외부 반각 <output id="pbr-spot-angle-value">35°</output
+                    ><input id="pbr-spot-angle" type="range" min="5" max="80" value="35"
+                /></label>
+                <label>
                     표시
                     <select id="pbr-mode">
                         <option value="lit">Full PBR · GGX</option>

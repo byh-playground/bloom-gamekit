@@ -66,6 +66,7 @@ export function startPbr(canvas, statsElement) {
         maxInstances: CAPACITY,
         maxLights: MAX_LIGHTS,
         lightingModels: ['pbr', 'lit', 'unlit'],
+        spotLights: true,
         materialCapacity: 64,
         tiledLights: { width: WIDTH, height: HEIGHT, tileSize: 32 },
         heightLighting: true,
@@ -120,6 +121,9 @@ export function startPbr(canvas, statsElement) {
             'cull-lights',
             'tiles',
             'radius',
+            'light-type',
+            'spot-aim',
+            'spot-angle',
         ],
         MARKER = field('marker'),
         MOVE = field('move');
@@ -137,6 +141,7 @@ export function startPbr(canvas, statsElement) {
     // Only the main light casts local shadows. Extra lights still contribute ordinary BRDF lighting.
     PRIMARY.selfShadow = true;
     PRIMARY.castShadow = true;
+    PRIMARY.direction = [0, 0, -1];
 
     function isLit() {
         const MODE = field('mode').value;
@@ -201,6 +206,18 @@ export function startPbr(canvas, statsElement) {
         LIGHTS.length = lightCount;
         AMBIENT.fill(FILL);
         MAIN_POS[2] = Z;
+        PRIMARY.type = field('light-type').value;
+        const AIM = Number(field('spot-aim').value) * (Math.PI / 180),
+            ANGLE = Number(field('spot-angle').value) * (Math.PI / 180);
+        PRIMARY.direction[0] = Math.cos(AIM) * 0.6;
+        PRIMARY.direction[1] = Math.sin(AIM) * 0.6;
+        PRIMARY.direction[2] = -0.8;
+        PRIMARY.innerAngle = ANGLE * 0.65;
+        PRIMARY.outerAngle = ANGLE;
+        field('spot-aim').disabled = PRIMARY.type !== 'spot';
+        field('spot-angle').disabled = PRIMARY.type !== 'spot';
+        field('spot-aim-value').textContent = field('spot-aim').value + '°';
+        field('spot-angle-value').textContent = field('spot-angle').value + '°';
         for (let i = 0; i < lightCount; i++) {
             const LIGHT = LIGHT_POOL[i];
             LIGHT.position[2] = Z;
@@ -408,7 +425,9 @@ export function startPbr(canvas, statsElement) {
                 // PERF: re-register on an explicit user change, never per-frame.
                 rebuildMaterials();
                 layout();
-            } else if (['lights', 'height', 'intensity', 'ambient', 'radius'].includes(NAME)) {
+            } else if (['lights', 'height', 'intensity', 'ambient', 'radius', 'light-type', 'spot-aim', 'spot-angle'].includes(
+                    NAME,
+                )) {
                 setLights();
             }
             drawFrame();

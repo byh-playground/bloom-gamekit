@@ -15,6 +15,7 @@ export async function exercisePbr2DLightGrid(page) {
         });
         const PBR = new PBR_CLASS(DEVICE, {
             maxLights: 32,
+            spotLights: true,
             lightingModels: ['pbr', 'lit'],
             materialCapacity: 4,
             tiledLights: { width: 64, height: 64, tileSize: 16 },
@@ -33,6 +34,15 @@ export async function exercisePbr2DLightGrid(page) {
         const FAR = { type: 'point', position: [200, 200, 6], radius: 12, intensity: 2 };
         const RIGHT = { type: 'point', position: [55, 16, 6], radius: 18, color: [1, 0.5, 0.2] };
         const DIRECTIONAL = { type: 'directional', direction: [0, 0, 1], intensity: 0.25 };
+        const SPOT = {
+            type: 'spot',
+            position: [32, 32, 16],
+            radius: 60,
+            intensity: 3,
+            direction: [0, 0, -1],
+            innerAngle: Math.PI / 9,
+            outerAngle: (55 * Math.PI) / 180,
+        };
         const VISIBLE = [DIRECTIONAL, EDGE, POINT, RIGHT];
         const MANY = [...Array.from({ length: 32 }, () => FAR), ...VISIBLE];
         const BIT31 = [...Array.from({ length: 31 }, () => FAR), POINT];
@@ -75,6 +85,10 @@ export async function exercisePbr2DLightGrid(page) {
             projectiveFallback: frame(VISIBLE, true, true, PROJECTIVE),
             litForward: frame(VISIBLE, false, false, PROJECTION, 'lit'),
             litTiled: frame(MANY, true, true, PROJECTION, 'lit'),
+            spotForward: frame([SPOT], false, false),
+            spotTiled: frame([SPOT], true, true),
+            spotPoint: frame([{ ...SPOT, type: 'point' }], false, false),
+            spotTurned: frame([{ ...SPOT, direction: [1, 0, -1] }], true, true),
             dark: frame([], true, true),
         };
         PBR.dispose();
@@ -91,6 +105,11 @@ export async function exercisePbr2DLightGrid(page) {
     same(RESULT.rotatedForward, RESULT.rotatedTiled);
     same(RESULT.projectiveForward, RESULT.projectiveFallback);
     same(RESULT.litForward, RESULT.litTiled);
+    same(RESULT.spotForward, RESULT.spotTiled);
+    assert.equal(RESULT.spotForward.pixels[0][0], 0, 'Outside cone is dark');
+    assert.deepEqual(RESULT.spotForward.pixels[4], RESULT.spotPoint.pixels[4], 'Inner cone retains point intensity');
+    assert.ok(RESULT.spotForward.pixels[5][0] > 0 && RESULT.spotForward.pixels[5][0] < RESULT.spotPoint.pixels[5][0]);
+    assert.ok(RESULT.spotTurned.pixels[5][0] > RESULT.spotForward.pixels[5][0], 'Cone follows direction');
     assert.equal(RESULT.cull.stats.culled, 32, 'Only fully offscreen candidates are removed');
     assert.equal(RESULT.cull.stats.active, 4, 'The offscreen center whose radius touches the view remains');
     assert.equal(RESULT.tiled.stats.tiled, true);

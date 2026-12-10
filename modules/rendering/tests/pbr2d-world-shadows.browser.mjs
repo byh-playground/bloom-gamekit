@@ -19,6 +19,7 @@ export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
             materialCapacity,
             tiledLights: materialCapacity ? { width: 64, height: 64, tileSize: 16 } : null,
             maxLights: 2,
+            spotLights: true,
             maxInstances: 1,
             worldShadows: { width: 64, height: 64, maxSteps: 16 },
             atlas: { width: 32, height: 32, layers: 1 },
@@ -42,6 +43,13 @@ export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
         const RIGHT = { type: 'directional', direction: [1, 0, 0.5], intensity: 3, castShadow: true };
         const LEFT = { ...RIGHT, direction: [-1, 0, 0.5] };
         const POINT = { type: 'point', position: [56, 32, 24], radius: 100, intensity: 4, castShadow: true };
+        const SPOT = {
+            ...POINT,
+            type: 'spot',
+            direction: [-1, 0, -0.5],
+            innerAngle: Math.PI / 4,
+            outerAngle: Math.PI / 3,
+        };
         const AMBIENT = [0.1, 0.1, 0.1];
         function pixel(x, y) {
             const DATA = new Uint8Array(4);
@@ -76,6 +84,9 @@ export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
             left: frame([HIGH], [LEFT]),
             point: frame([HIGH], [POINT]),
             pointOff: frame([HIGH], [POINT], 0),
+            spot: frame([HIGH], [SPOT]),
+            spotOff: frame([HIGH], [SPOT], 0),
+            spotUnselected: frame([HIGH], [{ ...SPOT, castShadow: false }]),
             transparent: frame([HOLE], [RIGHT]),
             hill: frame([HILL], [RIGHT]),
             hillFlat: frame([HILL], [RIGHT], 16, RECEIVER, 0),
@@ -94,6 +105,8 @@ export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
     assert.deepEqual(RESULT.reversed, RESULT.right, 'Maximum height does not depend on caster order');
     assert.ok(RESULT.left.right[0] < RESULT.off.right[0], 'Shadow follows the light');
     assert.ok(RESULT.point.left[0] < RESULT.pointOff.left[0], 'Point rays stop at the light');
+    assert.ok(RESULT.spot.left[0] < RESULT.spotOff.left[0], 'Spot shadow follows the point ray');
+    assert.deepEqual(RESULT.spotUnselected, RESULT.spotOff, 'Spot type bit does not enable world shadows');
     assert.deepEqual(RESULT.transparent, RESULT.off);
     assert.ok(RESULT.hill.left[0] < RESULT.hillFlat.left[0], 'ORMH height contributes to the caster map');
     assert.deepEqual(RESULT.hillFlat, RESULT.off);
