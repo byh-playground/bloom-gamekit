@@ -170,6 +170,8 @@ export class WebGLDevice {
             throw new Error('Vertex array allocation failed');
         }
         this.maxVertexAttributes = this.gl.getParameter(this.gl.MAX_VERTEX_ATTRIBS);
+        this.vertexLayout = { valid: false, pipeline: null, buffer: null, instances: null, elements: null };
+        this._resetVertexSlots();
         this.maxTextures = Math.min(maxTextures, this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS));
         this.maxTextureSize = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
         this.maxArrayTextureLayers = this.gl.getParameter(this.gl.MAX_ARRAY_TEXTURE_LAYERS);
@@ -196,6 +198,9 @@ export class WebGLDevice {
             meshCreates: 0,
             drawCalls: 0,
             instancedDrawCalls: 0,
+            vertexLayoutHits: 0,
+            vertexLayoutUpdates: 0,
+            vertexAttributeWrites: 0,
             vertices: 0,
             bufferUploads: 0,
             bufferBytes: 0,
@@ -222,6 +227,7 @@ export class WebGLDevice {
             this.active = false;
             this.renderTargetStack.length = 0;
             this.activeRenderTarget = null;
+            this.invalidateVertexLayout();
             this.state = 'lost';
             this.stats.losses++;
         };
@@ -242,6 +248,8 @@ export class WebGLDevice {
                 this.maxTextureSize = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
                 this.maxArrayTextureLayers = this.gl.getParameter(this.gl.MAX_ARRAY_TEXTURE_LAYERS);
                 this.maxVertexAttributes = this.gl.getParameter(this.gl.MAX_VERTEX_ATTRIBS);
+                this._resetVertexSlots();
+                this.invalidateVertexLayout();
                 this.depthAvailable = !!this.gl.getContextAttributes().depth;
                 this.stencilAvailable = !!this.gl.getContextAttributes().stencil;
                 this.vertexArray = this.gl.createVertexArray();
@@ -298,6 +306,125 @@ export class WebGLDevice {
         canvas.addEventListener('webglcontextlost', this.onLost);
         canvas.addEventListener('webglcontextrestored', this.onRestored);
     }
+    _resetVertexSlots() {
+        this.vertexSlots = Array.from({ length: this.maxVertexAttributes }, () => ({
+            enabled: false,
+            used: false,
+            buffer: null,
+            size: 0,
+            stride: 0,
+            offset: 0,
+            divisor: 0,
+        }));
+    }
+    /** Only the device-owned VAO is cached. Raw GL code should use its own VAO or invalidate this one. */
+    invalidateVertexLayout() {
+        const LAYOUT = this.vertexLayout;
+        LAYOUT.valid = false;
+        LAYOUT.pipeline = LAYOUT.buffer = LAYOUT.instances = LAYOUT.elements = null;
+        for (const SLOT of this.vertexSlots) {
+            SLOT.buffer = null;
+        }
+    }
+    /**
+     * PERF: a repeated (program, vertex, instance, index) layout needs no attribute pointer/divisor calls.
+     * On layout switches only changed slots are written. First draw after invalidation re-establishes all slots.
+     * No extra VAO/GPU allocation. Does not cache global blend/depth/stencil/texture/uniform state.
+     */
+    _bindVertexLayout(pipeline, buffer, instances, elements) {
+        const LAYOUT = this.vertexLayout;
+        if (
+            LAYOUT.valid &&
+            LAYOUT.pipeline === pipeline &&
+            LAYOUT.buffer === buffer &&
+            LAYOUT.instances === instances &&
+            LAYOUT.elements === elements
+        ) {
+            this.stats.vertexLayoutHits++;
+            return;
+        }
+        const GL = this.gl,
+            SLOTS = this.vertexSlots,
+            WAS_VALID = LAYOUT.valid;
+        LAYOUT.valid = false;
+        let writes = 0;
+        for (let i = 0; i < SLOTS.length; i++) {
+            const SLOT = SLOTS[i];
+            SLOT.used = false;
+            if (!WAS_VALID) {
+                GL.vertexAttribDivisor(i, 0);
+                GL.disableVertexAttribArray(i);
+                SLOT.enabled = false;
+                SLOT.buffer = null;
+                SLOT.divisor = 0;
+                writes += 2;
+            }
+        }
+        let boundBuffer = null;
+        for (const ATTRIBUTE of pipeline.locations) {
+            const LOCATION = ATTRIBUTE.location;
+            if (LOCATION < 0) {
+                continue;
+            }
+            const IS_INSTANCE = ATTRIBUTE.source === 'instance',
+                SOURCE = IS_INSTANCE ? instances : buffer,
+                STRIDE = IS_INSTANCE ? pipeline.instanceStride : pipeline.stride,
+                DIVISOR = IS_INSTANCE ? 1 : 0,
+                SLOT = SLOTS[LOCATION];
+            SLOT.used = true;
+            if (!SLOT.enabled) {
+                GL.enableVertexAttribArray(LOCATION);
+                SLOT.enabled = true;
+                writes++;
+            }
+            if (
+                SLOT.buffer !== SOURCE.gpu ||
+                SLOT.size !== ATTRIBUTE.size ||
+                SLOT.stride !== STRIDE ||
+                SLOT.offset !== ATTRIBUTE.offset
+            ) {
+                if (boundBuffer !== SOURCE.gpu) {
+                    GL.bindBuffer(GL.ARRAY_BUFFER, SOURCE.gpu);
+                    boundBuffer = SOURCE.gpu;
+                }
+                GL.vertexAttribPointer(LOCATION, ATTRIBUTE.size, GL.FLOAT, false, STRIDE, ATTRIBUTE.offset);
+                SLOT.buffer = SOURCE.gpu;
+                SLOT.size = ATTRIBUTE.size;
+                SLOT.stride = STRIDE;
+                SLOT.offset = ATTRIBUTE.offset;
+                writes++;
+            }
+            if (SLOT.divisor !== DIVISOR) {
+                GL.vertexAttribDivisor(LOCATION, DIVISOR);
+                SLOT.divisor = DIVISOR;
+                writes++;
+            }
+        }
+        for (let i = 0; i < SLOTS.length; i++) {
+            const SLOT = SLOTS[i];
+            if (!SLOT.used && SLOT.enabled) {
+                GL.disableVertexAttribArray(i);
+                SLOT.enabled = false;
+                writes++;
+                if (SLOT.divisor !== 0) {
+                    GL.vertexAttribDivisor(i, 0);
+                    SLOT.divisor = 0;
+                    writes++;
+                }
+            }
+        }
+        if (!WAS_VALID || LAYOUT.elements !== elements) {
+            GL.bindBuffer(GL.ELEMENT_ARRAY_BUFFER, elements?.gpu ?? null);
+        }
+        LAYOUT.pipeline = pipeline;
+        LAYOUT.buffer = buffer;
+        LAYOUT.instances = instances;
+        LAYOUT.elements = elements;
+        LAYOUT.valid = true;
+        this.stats.vertexLayoutUpdates++;
+        this.stats.vertexAttributeWrites += writes;
+    }
+
     _ready() {
         if (this.state !== 'ready') {
             throw new Error(`WebGLDevice is ${this.state}${this.failure ? `: ${this.failure}` : ''}`);
@@ -444,6 +571,7 @@ export class WebGLDevice {
         if (!R) {
             return false;
         }
+        this.invalidateVertexLayout();
         this.gl.useProgram(null);
         this.gl.deleteProgram(R.gpu);
         this.pipelines.delete(handle);
@@ -578,7 +706,8 @@ export class WebGLDevice {
             throw new TypeError('Buffer target does not match delete operation');
         }
         const GL = this.gl;
-        if (target === GL.ARRAY_BUFFER && this.state === 'ready' && this.vertexArray && !GL.isContextLost()) {
+        this.invalidateVertexLayout();
+        if (this.state === 'ready' && this.vertexArray && !GL.isContextLost()) {
             const PREVIOUS_VERTEX_ARRAY = GL.getParameter(GL.VERTEX_ARRAY_BINDING);
             try {
                 GL.bindVertexArray(this.vertexArray);
@@ -1592,6 +1721,8 @@ export class WebGLDevice {
         GL.viewport(0, 0, width, height);
         this.renderTargetStack.length = 0;
         this.activeRenderTarget = null;
+        // Keep external GL access across frames safe; the first device draw re-establishes its VAO.
+        this.invalidateVertexLayout();
         this.stats.frame++;
         for (const NAME of [
             'vectorFlushCalls',
@@ -1602,6 +1733,9 @@ export class WebGLDevice {
             'meshCreates',
             'drawCalls',
             'instancedDrawCalls',
+            'vertexLayoutHits',
+            'vertexLayoutUpdates',
+            'vertexAttributeWrites',
             'vertices',
             'bufferUploads',
             'bufferBytes',
@@ -1769,32 +1903,7 @@ export class WebGLDevice {
         GL.useProgram(P.gpu);
         GL.bindVertexArray(this.vertexArray);
         try {
-            for (let index = 0; index < this.maxVertexAttributes; index++) {
-                GL.vertexAttribDivisor(index, 0);
-                GL.disableVertexAttribArray(index);
-            }
-            let boundBuffer = null;
-            for (let i = 0; i < P.locations.length; i++) {
-                const A = P.locations[i];
-                if (A.location >= 0) {
-                    const IS_INSTANCE = A.source === 'instance',
-                        SOURCE_BUFFER = IS_INSTANCE ? instanceRecord : B;
-                    if (boundBuffer !== SOURCE_BUFFER.gpu) {
-                        GL.bindBuffer(GL.ARRAY_BUFFER, SOURCE_BUFFER.gpu);
-                        boundBuffer = SOURCE_BUFFER.gpu;
-                    }
-                    GL.enableVertexAttribArray(A.location);
-                    GL.vertexAttribPointer(
-                        A.location,
-                        A.size,
-                        GL.FLOAT,
-                        false,
-                        IS_INSTANCE ? P.instanceStride : P.stride,
-                        A.offset,
-                    );
-                    GL.vertexAttribDivisor(A.location, IS_INSTANCE ? 1 : 0);
-                }
-            }
+            this._bindVertexLayout(P, B, instanceRecord ?? null, ELEMENTS);
             const SETTERS = P.uniformSetters;
             for (const NAME in uniforms) {
                 if (!Object.hasOwn(uniforms, NAME)) {
@@ -1879,7 +1988,6 @@ export class WebGLDevice {
             GL.disable(GL.CULL_FACE);
             GL.disable(GL.DITHER);
             GL.disable(GL.SCISSOR_TEST);
-            GL.bindBuffer(GL.ELEMENT_ARRAY_BUFFER, ELEMENTS?.gpu ?? null);
             if (P.instanced) {
                 if (ELEMENTS) {
                     GL.drawElementsInstanced(GL.TRIANGLES, count, GL.UNSIGNED_SHORT, first * 2, instances);
@@ -1948,6 +2056,7 @@ export class WebGLDevice {
         this.canvas.removeEventListener('webglcontextlost', this.onLost);
         this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
         this._deleteGPU();
+        this.invalidateVertexLayout();
         this.vertexArray = null;
         this.pipelines.clear();
         this.buffers.clear();

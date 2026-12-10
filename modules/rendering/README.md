@@ -199,6 +199,12 @@ PERF: 직접 포즈를 소유하면 기본 2,048 capacity의 메시용 CPU/GPU i
 
 PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. true일 때 184B/instance(24B 증가), 기본 capacity에서 CPU/GPU staging 각각 48KiB 추가, sampler 5개와 attribute 13개를 사용합니다. 키프레임 평가의 정점 비용과 기존 pose 상태 texture upload는 별도입니다. 한 연속 구간 2,000 파츠는 368KB/frame이며 실제 GPU ms는 측정해야 합니다.
 
+### 장치 소유 VAO 상태 재사용
+
+WebGLDevice는 하나의 장치 소유 VAO에서 program/vertex/instance/index 조합을 재사용합니다. 같은 조합으로 다시 draw하면 vertexAttribPointer·enable/disable·divisor·index binding을 재설정하지 않습니다. 조합이 바뀌면 달라진 속성만 갱신합니다. bufferSubData/bufferData는 같은 GPU buffer에 대한 값 변경이므로 레이아웃을 유지합니다. 프레임 시작, buffer/pipeline 삭제, context loss/restore 시 캐시를 무효화합니다. 직접 GL을 사용하는 코드는 자체 VAO를 사용하고, 장치 VAO를 직접 바꿨다면 `device.invalidateVertexLayout()`을 호출해야 합니다.
+
+PERF: 추가 VAO/GPU 메모리는 없고 최대 attribute 수만큼 CPU 상태 레코드를 재사용합니다. 반복 배치에서 정점 상태 API 호출을 줄이되 uniform·texture·blend·depth·stencil 상태 설정은 기존대로 유지합니다. `device.stats.vertexLayoutHits`, `vertexLayoutUpdates`, `vertexAttributeWrites`는 프레임 단위 진단값입니다. 실제 GPU 시간이나 전체 제출 시간이 이 비율만큼 줄어든다는 의미는 아닙니다.
+
 ### 데이터 아틀라스 계약
 
 `WebGLDevice.createTextureArray(..., { contentKind })` 및 `TextureAtlasArray(device, { contentKind })`는 다음 계약을 구분합니다.
