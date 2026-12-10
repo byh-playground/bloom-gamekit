@@ -425,9 +425,9 @@ export function startPbr(canvas, statsElement) {
                 // PERF: re-register on an explicit user change, never per-frame.
                 rebuildMaterials();
                 layout();
-            } else if (['lights', 'height', 'intensity', 'ambient', 'radius', 'light-type', 'spot-aim', 'spot-angle'].includes(
-                    NAME,
-                )) {
+            } else if (
+                ['lights', 'height', 'intensity', 'ambient', 'radius', 'light-type', 'spot-aim', 'spot-angle'].includes(NAME)
+            ) {
                 setLights();
             }
             drawFrame();

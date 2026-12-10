@@ -426,7 +426,7 @@ export class Pbr2DRenderer {
                                 TABLE,
                             ),
                             TILED && !UNLIT,
-                        spotLights && !UNLIT,
+                            spotLights && !UNLIT,
                         ),
                     });
                 }
