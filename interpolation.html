@@ -4001,8 +4001,11 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
     return OWNERS.get(handle) ?? null;
   }
   var PoseRenderer = class {
-    constructor(device, { backend = "auto", onBoundary = () => {
-    }, cacheMatrices = false } = {}) {
+    constructor(device, {
+      backend = "auto",
+      onBoundary = () => device.flushBatchers("poseResourceBoundary"),
+      cacheMatrices = false
+    } = {}) {
       if (!["auto", "cpu", "uniform"].includes(backend)) {
         throw new TypeError("poseBackend must be auto, cpu or uniform");
       }
@@ -4022,6 +4025,7 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
       this.stateTexture = null;
       this.overrideTexture = null;
       this.cpuTexture = null;
+      this.cpuData = null;
       this.dirty = { state: new DirtyRows(), override: new DirtyRows(), cpu: new DirtyRows() };
       this.frameMetrics = {};
       this.pendingUpdates = false;
@@ -4168,11 +4172,13 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
       const CAPACITY = Math.min(this.device.maxTextureSize, Math.max(32, this.capacity * 2, required));
       const STATE = new Float32Array(CAPACITY * 8);
       const OVERRIDES = new Float32Array(CAPACITY * OVERRIDE_WIDTH * 4);
-      const CPU = new Float32Array(CAPACITY * POSE_WIDTH * 4);
+      const CPU = this.cpuData || this.backend === "cpu" ? new Float32Array(CAPACITY * POSE_WIDTH * 4) : null;
       if (this.capacity) {
         STATE.set(this.stateData);
         OVERRIDES.set(this.overrideData);
-        CPU.set(this.cpuData);
+        if (this.cpuData) {
+          CPU.set(this.cpuData);
+        }
       }
       let stateTexture = null;
       let overrideTexture = null;
@@ -4214,7 +4220,8 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
         mode: null,
         usedFrame: -1,
         reason: null,
-        baseScratch: new Float32Array(OVERRIDE_WIDTH * 4),
+        // Compare and write only authored parts. The shared GPU row stride remains fixed.
+        baseScratch: new Float32Array(SOURCE.program.partCount * 8),
         stateScratch: new Float32Array(8),
         // resolve() hands out one of these per mode instead of a new object per draw; fields are rewritten.
         resolved: null
@@ -4233,6 +4240,7 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
       }
       this._boundary();
       this.instances.delete(handle);
+      OWNERS.delete(handle);
       this.matrixCache?.forget(RECORD.row);
       this.dirty.state.delete(RECORD.row);
       this.dirty.override.delete(RECORD.row);
@@ -4331,7 +4339,8 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
       if (RECORD.usedFrame === this.device.stats.frame) {
         this._boundary();
       }
-      const OFFSET = RECORD.row * POSE_WIDTH * 4, DATA = this.cpuData;
+      const DATA = this.cpuData ??= new Float32Array(this.capacity * POSE_WIDTH * 4);
+      const OFFSET = RECORD.row * POSE_WIDTH * 4;
       for (let i = 0; i < PART_COUNT; i++) {
         const POSE = parts[i];
         const MATRIX = POSE.transform, AT = OFFSET + i * 12;
@@ -4516,6 +4525,7 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
         matrixCache: this.matrixCache?.stats() ?? null,
         stateBytes: this.capacity * (8 + OVERRIDE_WIDTH * 4) * 4,
         cpuPoseBytes: this.cpuTexture ? POSE_WIDTH * this.capacity * 16 : 0,
+        cpuPoseStagingBytes: this.cpuData?.byteLength ?? 0,
         programBytes: this.programTexture ? this.programTexture.width * this.programTexture.height * 16 : 0
       };
     }
@@ -4528,9 +4538,17 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
       this.matrixCache?.dispose();
       if (this.programTexture) {
         this.device.deleteTexture(this.programTexture);
+        this.programTexture = null;
+      }
+      for (const HANDLE of this.instances.keys()) {
+        OWNERS.delete(HANDLE);
       }
       this.instances.clear();
       this.sources.clear();
+      this.rows.length = 0;
+      this.freeRows.length = 0;
+      this.capacity = 0;
+      this.textureLists = null;
       this.device.canvas.removeEventListener("webglcontextrestored", this.onRestored);
       this.disposed = true;
     }
@@ -11495,7 +11513,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
   var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
   var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
-  var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+  var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
+  var QUAD_INDICES = Uint16Array.of(0, 1, 2, 2, 1, 3);
   var ATTRIBUTES2 = [
     { name: "a_corner", size: 2, offset: 0 },
     ...["axes", "origin", "albedo", "normal", "ormh", "emissive", "layers", "color", "pbr", "emission"].map(
