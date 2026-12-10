@@ -17,6 +17,7 @@ export async function exercisePbr2D(page) {
         const RENDERER = new RENDERER_CLASS(DEVICE, {
             maxInstances: 1,
             maxLights: 2,
+            lightingModels: ['pbr', 'lit', 'unlit'],
             atlas: { width: 32, height: 32, layers: 1 },
         });
         const TARGET = DEVICE.createRenderTarget(64, 64);
@@ -42,13 +43,13 @@ export async function exercisePbr2D(page) {
         const SIDE_LIGHT = [{ type: 'directional', direction: [1, 0, 0] }];
         const POINT_LIGHT = [{ type: 'point', position: [32, 32, 20], radius: 48, intensity: 2 }];
         const DISTANT_LIGHT = [{ type: 'point', position: [128, 128, 20], radius: 48, intensity: 2 }];
-        function render(instances, ambient = WHITE, lights = []) {
+        function render(instances, ambient = WHITE, lights = [], lightingModel = 'pbr') {
             if (!DEVICE.beginFrame()) {
                 throw new Error('Unexpected lost context');
             }
             DEVICE.bindRenderTarget(TARGET);
             DEVICE.clear({ color: [0, 0, 0, 0] });
-            RENDERER.draw(instances, { target: TARGET, projection: PROJECTION, ambient, lights });
+            RENDERER.draw(instances, { target: TARGET, projection: PROJECTION, ambient, lights, lightingModel });
             const PIXELS = new Uint8Array(4);
             DEVICE.gl.readPixels(32, 32, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
             DEVICE.unbindRenderTarget(TARGET);
@@ -69,13 +70,32 @@ export async function exercisePbr2D(page) {
             mirrored: render([{ material: NORMAL, matrix: MIRROR }], BLACK, SIDE_LIGHT),
             point: render([PLAIN_INSTANCE], BLACK, POINT_LIGHT),
             distant: render([PLAIN_INSTANCE], BLACK, DISTANT_LIGHT),
+            litNormal: render([{ material: NORMAL, matrix: MATRIX }], BLACK, SIDE_LIGHT, 'lit'),
+            litMirrored: render([{ material: NORMAL, matrix: MIRROR }], BLACK, SIDE_LIGHT, 'lit'),
+            litPoint: render([PLAIN_INSTANCE], BLACK, POINT_LIGHT, 'lit'),
+            litDistant: render([PLAIN_INSTANCE], BLACK, DISTANT_LIGHT, 'lit'),
+            litAO: render([OCCLUDED_INSTANCE], WHITE, [], 'lit'),
+            litEmission: render([{ material: GLOW, matrix: MATRIX }], BLACK, [], 'lit'),
+            unlit: render([PLAIN_INSTANCE], BLACK, POINT_LIGHT, 'unlit'),
+            unlitNoLights: render([PLAIN_INSTANCE], WHITE, [], 'unlit'),
+            unlitAO: render([OCCLUDED_INSTANCE], BLACK, SIDE_LIGHT, 'unlit'),
+            unlitEmission: render([{ material: GLOW, matrix: MATRIX }], BLACK, [], 'unlit'),
+            unlitAlpha: render(
+                [
+                    { material: RED, matrix: MATRIX },
+                    { material: BLUE, matrix: MATRIX },
+                ],
+                BLACK,
+                POINT_LIGHT,
+                'unlit',
+            ),
         };
         window.__pbr2dProbe = {
             canvas: CANVAS,
             device: DEVICE,
             renderer: RENDERER,
             target: TARGET,
-            render: () => render([OCCLUDED_INSTANCE]),
+            render: () => render([OCCLUDED_INSTANCE], WHITE, [], 'lit'),
             loss: DEVICE.gl.getExtension('WEBGL_lose_context'),
         };
         return RESULTS;
@@ -94,6 +114,17 @@ export async function exercisePbr2D(page) {
     near(RESULT.mirrored.pixel, [0, 0, 0, 255]);
     assert.ok(RESULT.point.pixel[0] > 0, 'Point light illuminates its radius');
     near(RESULT.distant.pixel, [0, 0, 0, 255]);
+    assert.ok(RESULT.litNormal.pixel[0] > 30, 'Lit follows the normal direction');
+    near(RESULT.litMirrored.pixel, [0, 0, 0, 255]);
+    assert.ok(RESULT.litPoint.pixel[0] > 0);
+    near(RESULT.litDistant.pixel, [0, 0, 0, 255]);
+    near(RESULT.litAO.pixel, RESULT.occluded.pixel);
+    near(RESULT.litEmission.pixel, RESULT.emission.pixel);
+    near(RESULT.unlit.pixel, RESULT.plain.pixel);
+    near(RESULT.unlitNoLights.pixel, RESULT.unlit.pixel);
+    near(RESULT.unlitAO.pixel, RESULT.plain.pixel);
+    near(RESULT.unlitEmission.pixel, RESULT.emission.pixel);
+    near(RESULT.unlitAlpha.pixel, RESULT.alpha.pixel);
     for (const ROW of Object.values(RESULT)) {
         assert.equal(ROW.error, 0);
     }

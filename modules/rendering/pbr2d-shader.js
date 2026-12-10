@@ -82,10 +82,14 @@ if (i_poseRef.x >= 0.0) {
 `;
 
 // #define is bounded at pipeline creation, never a new shader variant per material or per light count.
-export function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0) {
+export function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = 'pbr') {
+    if (model === 'unlit') {
+        return UNLIT_FRAGMENT;
+    }
     return `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
+${model === 'lit' ? '#define SIMPLE_LIT 1' : ''}
 #define MAX_LIGHTS ${maxLights}
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
 #define MAX_SHADOW_STEPS ${maxShadowSteps}
@@ -134,12 +138,14 @@ vec3 atlasUVAt(vec4 rect, float layer, vec2 texel, vec2 corner) {
 vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
     return atlasUVAt(rect, layer, texel, v_corner);
 }
+#ifndef SIMPLE_LIT
 float geometryTerm(float cosine, float k) {
     return cosine / max(cosine * (1.0 - k) + k, 0.0001);
 }
 vec3 fresnel(float cosine, vec3 f0) {
     return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
 }
+#endif
 #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
 float edgeTravel(float p, float speed) {
     if (abs(speed) < 0.000001) return 1e9;
@@ -234,10 +240,17 @@ void main() {
     vec3 f0 = mix(vec3(0.04), base, metal);
     vec3 radiance = u_ambient * base * ao * (1.0 - metal);
     const vec3 view = vec3(0.0, 0.0, 1.0);
+    #ifdef SIMPLE_LIT
+    // PERF: once per fragment, not per light. Fixed-view Phong approximation; no GGX/Smith/Fresnel.
+    vec3 reflected = reflect(-view, n);
+    vec3 diffuse = (1.0 - f0) * (1.0 - metal) * base / PI;
+    vec3 specColor = f0 * mix(2.0, 0.25, roughness);
+    #else
     float nv = max(dot(n, view), 0.0001);
     float a = roughness * roughness;
     float a2 = a * a;
     float k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    #endif
     // PERF: at most L iterations per surviving fragment, no per-light draw. Out-of-radius point lights
     // skip BRDF but still incur the distance check. Directional lights cover all surviving fragments.
     // More overlapping sprites amplify fragment work even if draw count remains constant.
@@ -284,6 +297,16 @@ void main() {
             if (attenuation <= 0.0) continue;
         }
         #endif
+        #ifdef SIMPLE_LIT
+        // One dot + fixed squaring chain. Roughness broadens the lobe without pow or half-vector normalization.
+        float peak = max(dot(reflected, l), 0.0);
+        float peak2 = peak * peak;
+        float peak4 = peak2 * peak2;
+        float peak8 = peak4 * peak4;
+        float peak16 = peak8 * peak8;
+        float peak32 = peak16 * peak16;
+        vec3 specular = specColor * mix(peak32, peak4, roughness);
+        #else
         vec3 hv = l + view;
         float h2 = dot(hv, hv);
         if (h2 < 0.0000001) continue;
@@ -296,6 +319,7 @@ void main() {
         float visibility = geometryTerm(nv, k) * geometryTerm(nl, k);
         vec3 specular = distribution * visibility * f / max(4.0 * nv * nl, 0.0001);
         vec3 diffuse = (1.0 - f) * (1.0 - metal) * base / PI;
+        #endif
         radiance += (diffuse + specular) * ct.rgb * (nl * attenuation);
     }
     // PERF: independent emissive is at most one texture read; it never adds light iterations or a bloom pass.
@@ -308,6 +332,37 @@ void main() {
 }
 `;
 }
+
+// No normal/data/world sampler or light uniforms. Albedo is already linear-premultiplied.
+const UNLIT_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray u_colors;
+uniform vec2 u_colorTexel;
+in vec2 v_corner;
+flat in vec4 v_albedo;
+flat in vec4 v_emissive;
+flat in vec4 v_layers;
+flat in vec4 v_color;
+flat in vec4 v_emission;
+out vec4 fragColor;
+vec3 atlasUV(vec4 rect, float layer) {
+    vec2 margin = u_colorTexel * 0.5;
+    return vec3(clamp(rect.xy + rect.zw * v_corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+void main() {
+    vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x));
+    float opacity = sampleColor.a * v_color.a;
+    if (opacity <= 0.0) discard;
+    vec3 color = sampleColor.rgb * v_color.rgb * v_color.a;
+    if (v_emission.a > 0.0) {
+        vec3 emission = v_emission.rgb;
+        if (v_layers.w >= 0.0) emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w)).rgb;
+        color += emission * v_emission.a * opacity;
+    }
+    fragColor = vec4(min(color, vec3(65504.0)), opacity);
+}
+`;
 
 /** Numeric heightfield writer; max blending keeps the highest surface regardless of painter order. */
 export const WORLD_HEIGHT_FRAGMENT = `#version 300 es

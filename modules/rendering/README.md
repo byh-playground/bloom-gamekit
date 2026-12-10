@@ -40,7 +40,21 @@ const renderingStats = context.endFrame();
 
 `Pbr2DRenderer`는 일반 벡터 렌더링과 독립적으로 사용하는, 동일 화면의 배경 및 스프라이트에 공통 광원을 적용하는 정방향 렌더러입니다. 일반 `VectorContext`를 생성하거나 쓰는 것만으로 PBR GPU 자원이 생기지 않습니다. 기존 painter order와 시뮬레이션을 바꾸지 않습니다.
 
-**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질로 HDR/LDR, 노출, Tone Mapping, Bloom, Height 및 자체 그림자를 비교합니다. 월드 투영 그림자도 비교할 수 있습니다. 자체 생성 에셋을 사용합니다.
+**실행 예제:** [2D PBR 조명 실험장](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rendering.html#pbr). 광원 위치·높이·광량·맵·인스턴스 수를 조작하고 장면 draw와 sRGB 출력 draw, CPU/GPU 계측, 버퍼 업로드 및 예약 메모리를 비교합니다. 자체 생성 재질로 Unlit/Lit/Full PBR, HDR/LDR, 노출, Tone Mapping, Bloom, Height 및 자체 그림자를 비교합니다. 월드 투영 그림자도 비교할 수 있습니다. 자체 생성 에셋을 사용합니다.
+
+### 조명 모델 (스프라이트 중심)
+
+`lightingModels: ['pbr']`가 기존 기본값입니다. 로딩 단계에서 사용할 모델만 선택해 생성하고, 첫 모델이 기본 draw 모델입니다. 예를 들어 군중용 렌더러는 `lightingModels: ['lit']`, 이미지·발광 효과 전용은 `['unlit']`을 선택합니다. `['pbr', 'lit', 'unlit']`로 준비하면 `draw(..., { lightingModel: 'lit' })`처럼 같은 재질과 버퍼를 사용해 비교할 수 있습니다.
+
+- `unlit`: Albedo, Emissive. 조명 루프·Normal/ORMH 샘플 없음. 선형 premultiplied 색 + 발광.
+- `lit`: Albedo, Normal, ORMH, Emissive. Lambert + 고정 시점 Phong 근사, roughness/metallic 유지.
+- `pbr`: Albedo, Normal, ORMH, Emissive. 기존 Lambert + GGX/Schlick/Smith.
+
+Lit은 fragment마다 반사 방향과 diffuse/spec 색을 한 번 계산하고, 광원마다 반사 dot과 고정 제곱 연산으로 하이라이트를 구합니다. half-vector 정규화, GGX distribution, Smith visibility, Schlick Fresnel은 컴파일된 Lit fragment에 없습니다. PBR과 동일한 물리적 반사 결과가 아니며, 금속·거친 재질의 하이라이트 모양이 달라질 수 있습니다. 두 모델 모두 Height/선택형 그림자·GPU pose·HDR 출력과 호환됩니다.
+
+Unlit은 ambient/lights를 무시하며 그림자 수광은 허용하지 않습니다. `['unlit']`만 준비하면 normal/ormh 입력을 등록하지 않고 data atlas 및 광원 배열을 생성하지 않습니다. 높이와 그림자 옵션은 lit 또는 pbr이 필요합니다. Unlit의 색과 발광은 다른 경로와 같은 선형 타깃에 제출합니다.
+
+PERF: 선택된 모델마다 프로그램 1개(포즈 지원 시 1개 추가)를 로딩 단계에서 컴파일하고 atlas/버퍼는 공유합니다. 모델마다 draw를 분리하는 명시적인 연속 painter-order 구간은 `ceil(N / maxInstances)`입니다. 섞인 모델을 자동 정렬하거나 재질별로 draw를 만들지 않습니다. 여러 모델을 준비해도 한 구간은 한 모델만 실행합니다. 공통 instance stride 160B(포즈/높이 옵션 별도)는 이번 단계에서 유지하며, Material ID 압축은 별도 최적화입니다. 실제 GPU ms는 기기 측정이 필요합니다.
 
 ### 입력 및 사용 계약
 
@@ -81,7 +95,7 @@ PBR.draw(INSTANCES, { target, projection, ambient: [0.2, 0.2, 0.2], lights: LIGH
 // Unbind/resolve the target separately. Outside the frame, release materials and dispose the renderer.
 ```
 
-`matrix` is `[a,b,c,d,tx,ty]`, `frame` is an optional top-left pixel crop `[x,y,w,h]`, `z` is a caller-defined world depth towards the viewer, and `opacity` and `emissiveIntensity` are per-instance factors. Normal direction follows the inverse transpose of the affine transform, including mirroring. A directional light uses `{ type: 'directional', direction: [x,y,z], color, intensity }` with a vector **towards** the light. Point lights use a compact, smooth radius attenuation. The direct BRDF is Lambert + GGX/Schlick/Smith; ambient is a diffuse approximation, not IBL. Material registration and release take place outside a frame.
+`matrix` is `[a,b,c,d,tx,ty]`, `frame` is an optional top-left pixel crop `[x,y,w,h]`, `z` is a caller-defined world depth towards the viewer, and `opacity` and `emissiveIntensity` are per-instance factors. Normal direction follows the inverse transpose of the affine transform, including mirroring. A directional light uses `{ type: 'directional', direction: [x,y,z], color, intensity }` with a vector **towards** the light. Point lights use a compact, smooth radius attenuation. The default direct BRDF is Lambert + GGX/Schlick/Smith; Lit is an artistic Phong approximation. Ambient is a diffuse approximation, not IBL. Material registration and release take place outside a frame.
 
 The output is **linear premultiplied radiance**, not display-encoded RGB. The caller must explicitly bind a suitable linear target; this is not a replacement for `VectorContext.drawQuads()` yet. Existing RGBA8 targets clip radiance above 1, and existing RGBA32F targets require appropriate float blend support. `PostProcess2D` provides optional RGBA16F HDR, tone mapping, Bloom and sRGB resolve. The built-in unlit renderer is unchanged.
 

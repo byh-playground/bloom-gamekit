@@ -16,6 +16,7 @@ export async function exercisePbr2DPoses(page) {
         const POSES = new POSE_CLASS(DEVICE);
         const PBR = new PBR_CLASS(DEVICE, {
             gpuPoses: true,
+            lightingModels: ['pbr', 'lit', 'unlit'],
             heightLighting: true,
             maxShadowSteps: 4,
             maxInstances: 2,
@@ -72,7 +73,7 @@ export async function exercisePbr2DPoses(page) {
             DEVICE.gl.readPixels(x, 63 - y, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, DATA);
             return [...DATA];
         }
-        function frame(instances, aTime, bTime, ambient, lights, visible = true, cast = false) {
+        function frame(instances, aTime, bTime, ambient, lights, visible = true, cast = false, model = 'pbr') {
             if (!DEVICE.beginFrame()) {
                 throw new Error('PBR pose frame failed');
             }
@@ -91,6 +92,7 @@ export async function exercisePbr2DPoses(page) {
             PBR.draw(instances, {
                 target: TARGET,
                 projection: PROJECTION,
+                lightingModel: model,
                 ambient,
                 lights,
                 worldShadowSteps: cast ? 16 : 0,
@@ -109,6 +111,8 @@ export async function exercisePbr2DPoses(page) {
         const CAST_RIGHT = frame([GROUND], 0, 100, [0.1, 0.1, 0.1], CAST_LIGHT, true, true);
         const CAST_LEFT = frame([GROUND], 100, 0, [0.1, 0.1, 0.1], CAST_LIGHT, true, true);
         const CAST_HIDDEN = frame([GROUND], 0, 100, [0.1, 0.1, 0.1], CAST_LIGHT, false, true);
+        const FAST = frame([FIRST, SECOND], 0, 100, [0, 0, 0], SIDE, true, false, 'lit');
+        const UNLIT = frame([STATIC, FIRST, SECOND], 0, 100, [0, 0, 0], SIDE, true, false, 'unlit');
         window.__pbrPoseProbe = {
             device: DEVICE,
             loss: DEVICE.gl.getExtension('WEBGL_lose_context'),
@@ -135,6 +139,8 @@ export async function exercisePbr2DPoses(page) {
             castRight: CAST_RIGHT,
             castLeft: CAST_LEFT,
             castHidden: CAST_HIDDEN,
+            fast: FAST,
+            unlit: UNLIT,
         };
     });
     assert.equal(RESULT.first.pixels[0][0], 255);
@@ -148,6 +154,9 @@ export async function exercisePbr2DPoses(page) {
     assert.equal(RESULT.second.pixels[3][3], 0);
     assert.ok(RESULT.lit.pixels[0][0] > 30, 'Normal follows the arm facing the light');
     assert.equal(RESULT.lit.pixels[3][0], 0, 'Rotated normal faces away');
+    assert.ok(RESULT.fast.pixels[0][0] > 30, 'Lit GPU pose rotates normal');
+    assert.equal(RESULT.fast.pixels[3][0], 0);
+    assert.deepEqual(RESULT.unlit.pixels, RESULT.first.pixels, 'Unlit GPU pose shares the same transform');
     assert.equal(RESULT.hidden.pixels[0][3], 0, 'Pose visibility is applied');
     assert.equal(RESULT.hidden.pixels[2][0], 255);
     assert.equal(RESULT.static.pixels[4][2], 255, 'Static rendering remains available');

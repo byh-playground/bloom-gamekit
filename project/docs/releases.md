@@ -1,3 +1,7 @@
+## v0.67.38 (2026-12-10)
+
+- rendering: 로딩 단계에서 선택하는 스프라이트 Unlit / 경량 Lit / Full PBR. 공통 재질과 배치를 유지하고 경량 조명에서는 GGX/Smith/Fresnel을 제외합니다. PBR 예제에서 세 모델을 비교합니다.
+
 ## v0.67.37 (2026-12-10)
 
 - rendering: 독립 PoseRenderer 공개, GPU 포즈에 불필요한 CPU fallback staging 제거 및 파츠 수에 맞춘 scratch. PBR/월드 그림자는 공유 indexed quad로 제출합니다. 기존 메시/벡터 소비자의 API는 유지합니다.

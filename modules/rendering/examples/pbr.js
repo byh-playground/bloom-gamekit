@@ -65,6 +65,7 @@ export function startPbr(canvas, statsElement) {
     const PBR = new Pbr2DRenderer(DEVICE, {
         maxInstances: CAPACITY,
         maxLights: MAX_LIGHTS,
+        lightingModels: ['pbr', 'lit', 'unlit'],
         heightLighting: true,
         maxShadowSteps: 16,
         worldShadows: { width: 512, height: 288, maxSteps: 32 },
@@ -132,24 +133,28 @@ export function startPbr(canvas, statsElement) {
     PRIMARY.selfShadow = true;
     PRIMARY.castShadow = true;
 
+    function isLit() {
+        const MODE = field('mode').value;
+        return MODE === 'lit' || MODE === 'fast';
+    }
+
     function rebuildMaterials() {
         for (const MATERIAL of MATERIALS) {
             PBR.releaseMaterial(MATERIAL);
         }
         MATERIALS.length = 0;
-        const LIT = field('mode').value === 'lit';
         for (const MAP of MAPS) {
             MATERIALS.push(
                 PBR.createMaterial({
                     textures: {
                         albedo: MAP.albedo,
-                        normal: LIT && field('normal').checked ? MAP.normal : undefined,
-                        ormh: LIT && field('ormh').checked ? MAP.ormh : undefined,
-                        emissive: LIT && field('emissive').checked ? MAP.emissive : undefined,
+                        normal: field('normal').checked ? MAP.normal : undefined,
+                        ormh: field('ormh').checked ? MAP.ormh : undefined,
+                        emissive: field('emissive').checked ? MAP.emissive : undefined,
                     },
                     factors: {
                         emissiveIntensity: 3.5,
-                        heightScale: LIT && field('ormh').checked ? (MAP === MAPS[0] ? 0.12 : 0.28) : 0,
+                        heightScale: field('ormh').checked ? (MAP === MAPS[0] ? 0.12 : 0.28) : 0,
                     },
                 }),
             );
@@ -170,6 +175,7 @@ export function startPbr(canvas, statsElement) {
                 M = ITEM.matrix;
             ITEM.material = MATERIALS[i === 0 ? 0 : 1 + ((i - 1) % 3)];
             ITEM.z = i === 0 ? 0 : 12;
+            ITEM.emissiveIntensity = field('mode').value === 'albedo' ? 0 : 1;
             M[0] = i === 0 ? WIDTH : SIDE;
             M[3] = i === 0 ? HEIGHT : SIDE;
             M[4] = i === 0 ? 0 : (((i - 1) % COLUMNS) + 0.5) * CELL_W - SIDE / 2;
@@ -201,7 +207,7 @@ export function startPbr(canvas, statsElement) {
     }
 
     function updateMarker() {
-        MARKER.hidden = lightCount === 0 || field('mode').value !== 'lit';
+        MARKER.hidden = lightCount === 0 || !isLit();
         MARKER.style.left = (MAIN_POS[0] / WIDTH) * 100 + '%';
         MARKER.style.top = (MAIN_POS[1] / HEIGHT) * 100 + '%';
     }
@@ -232,7 +238,10 @@ export function startPbr(canvas, statsElement) {
         }
         PRIMARY.position[0] = MAIN_POS[0];
         PRIMARY.position[1] = MAIN_POS[1];
-        const LIT = field('mode').value === 'lit',
+        const MODE = field('mode').value,
+            MODEL = MODE === 'lit' ? 'pbr' : MODE === 'fast' ? 'lit' : 'unlit',
+            LIT = isLit(),
+            EFFECTS = MODE !== 'albedo',
             POST = field('output').value === 'hdr' && HDR ? HDR : LDR,
             START = performance.now();
         const RELIEF = LIT && field('ormh').checked ? Number(field('relief').value) : 0;
@@ -247,7 +256,7 @@ export function startPbr(canvas, statsElement) {
             : STEPS
               ? '그림자 광원 1개 · 최대 ' + STEPS + ' reads / fragment'
               : '자체 그림자 꺼짐';
-        field('bloom').disabled = !POST.hdr || !LIT;
+        field('bloom').disabled = !POST.hdr || !EFFECTS;
         field('exposure-value').textContent = Number(field('exposure').value).toFixed(2);
         field('bloom-value').textContent = Number(field('bloom').value).toFixed(2);
         if (!DEVICE.beginFrame({ clearColor: [0, 0, 0, 1] })) {
@@ -266,6 +275,7 @@ export function startPbr(canvas, statsElement) {
         EXAMPLE.draws = PBR.draw(INSTANCES, {
             target: POST.target,
             projection: PROJECTION,
+            lightingModel: MODEL,
             ambient: LIT ? AMBIENT : WHITE,
             lights: LIT ? LIGHTS : NO_LIGHTS,
             heightStrength: RELIEF,
@@ -275,14 +285,17 @@ export function startPbr(canvas, statsElement) {
         });
         DEVICE.unbindRenderTarget(POST.target);
         EXAMPLE.postDraws = POST.resolve({
-            exposure: LIT ? Number(field('exposure').value) : 1,
-            toneMapping: LIT ? field('tone').value : 'none',
-            bloomIntensity: LIT && POST.hdr ? Number(field('bloom').value) : 0,
+            exposure: EFFECTS ? Number(field('exposure').value) : 1,
+            toneMapping: EFFECTS ? field('tone').value : 'none',
+            bloomIntensity: EFFECTS && POST.hdr ? Number(field('bloom').value) : 0,
         });
         timer.end();
         DEVICE.endFrame();
         EXAMPLE.cpuSubmitMs = performance.now() - START;
         EXAMPLE.activeLights = LIT ? lightCount : 0;
+        EXAMPLE.lightingModel = MODEL;
+        field('lighting-model').textContent =
+            MODEL === 'pbr' ? 'Full PBR (GGX)' : MODEL === 'lit' ? 'Lit (Phong)' : 'Unlit';
         updateMarker();
         report(now, force);
         return EXAMPLE.draws;
@@ -333,6 +346,7 @@ export function startPbr(canvas, statsElement) {
         postDraws: 0,
         shadowDraws: 0,
         activeLights: 0,
+        lightingModel: 'pbr',
         cpuSubmitMs: 0,
         get count() {
             return count;
@@ -370,7 +384,10 @@ export function startPbr(canvas, statsElement) {
             if (NAME === 'count') {
                 count = Number(field('count').value);
                 layout();
-            } else if (NAME === 'normal' || NAME === 'ormh' || NAME === 'emissive' || NAME === 'mode') {
+            } else if (NAME === 'mode') {
+                // Mode changes select a prepared shader and a per-instance emission factor; no texture upload.
+                layout();
+            } else if (NAME === 'normal' || NAME === 'ormh' || NAME === 'emissive') {
                 // PERF: re-register on an explicit user change, never per-frame.
                 rebuildMaterials();
                 layout();

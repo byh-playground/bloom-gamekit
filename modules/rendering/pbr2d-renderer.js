@@ -12,6 +12,8 @@ const RELIEF_BYTES = 8;
 const SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
 const WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
 const CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
+const LIGHTING_MODELS = Object.freeze(['pbr', 'lit', 'unlit']);
+const DEFAULT_MODELS = Object.freeze(['pbr']);
 const PROGRAM_RESOLVE = Object.freeze({ program: true });
 // PERF: four distinct corners, six indices. A post-transform cache can reuse the two shared corners.
 const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
@@ -38,13 +40,19 @@ const UNIFORMS = {
     u_lightPositionRadius: '4fv',
     u_lightColorType: '4fv',
 };
-const POSED_UNIFORMS = {
-    ...UNIFORMS,
+const UNLIT_UNIFORMS = {
+    u_projection: 'matrix3fv',
+    u_colors: '1i',
+    u_colorTexel: '2f',
+};
+const POSE_PROGRAM_UNIFORMS = {
     u_program: '1i',
     u_state: '1i',
     u_overrides: '1i',
     u_programWidth: '1i',
 };
+const POSED_UNIFORMS = { ...UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
+const UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 function reliefAttributes(attributes, offset, enabled) {
     return enabled ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }] : attributes;
 }
@@ -135,6 +143,11 @@ export class Pbr2DRenderer {
      * @param {number} [options.maxInstances=2048] 연속 구간 N개의 draw = ceil(N / capacity).
      * CPU staging과 GPU instance buffer는 각각 capacity × 160B 선할당(기본 각각 320KiB).
      * 용량이 작으면 draw/업로드 호출이 늘고, 커지면 예약 메모리가 증가한다.
+     * @param {string[]} [options.lightingModels=['pbr']] 로딩 때 준비할 모델(pbr/lit/unlit), 첫 모델이 기본값.
+     * PERF: lit은 정규화 half-vector/GGX/Smith/Fresnel 대신 fragment당 reflection 1회 및 광원당 dot/제곱 lobe.
+     * unlit은 광원 루프/normal/ORMH reads와 data sampler를 컴파일 단계에서 제외한다.
+     * 모델마다 static(선택 시 pose) 프로그램만 추가; atlas/instance buffer 공유. 모델 전환은 명시적 draw 경계.
+     * 160B 공통 제출 stride는 유지하며 material ID 압축은 별도. 실제 GPU 시간은 미측정.
      * @param {number} [options.maxLights=8] 컴파일된 광원 상한 1..32. 광원별 draw는 없다.
      * 실제 가시 목록 L개 × 조명 fragment F개의 검사 상한. 1080p 1회 피복에서 8/20/32광원은
      * 약 16.59/41.47/66.36M 검사/frame; overlap이 늘면 F도 증가한다. GPU ms는 별도 실측.
@@ -165,6 +178,7 @@ export class Pbr2DRenderer {
         {
             maxInstances = 2048,
             maxLights = 8,
+            lightingModels = DEFAULT_MODELS,
             atlas = {},
             gpuPoses = false,
             heightLighting = false,
@@ -199,6 +213,18 @@ export class Pbr2DRenderer {
         ) {
             throw new RangeError('World shadows require heightLighting and a valid map size / maxSteps');
         }
+        if (
+            !Array.isArray(lightingModels) ||
+            !lightingModels.length ||
+            lightingModels.some((model) => !LIGHTING_MODELS.includes(model)) ||
+            new Set(lightingModels).size !== lightingModels.length
+        ) {
+            throw new TypeError('lightingModels must be a nonempty unique list of pbr, lit or unlit');
+        }
+        const HAS_LIGHTING = lightingModels.some((model) => model !== 'unlit');
+        if (!HAS_LIGHTING && heightLighting) {
+            throw new TypeError('Height lighting requires a lit or pbr model');
+        }
         const BASE_STRIDE = gpuPoses ? POSED_BYTES : INSTANCE_BYTES,
             STRIDE = BASE_STRIDE + (heightLighting ? RELIEF_BYTES : 0),
             STATIC_ATTRIBUTES = reliefAttributes(ATTRIBUTES, BASE_STRIDE, heightLighting),
@@ -210,7 +236,7 @@ export class Pbr2DRenderer {
             throw new RangeError('PBR maxLights must be an integer from 1 to 32');
         }
         if (
-            device.maxTextures < (gpuPoses ? 5 : 2) + (MAX_WORLD_STEPS ? 1 : 0) ||
+            device.maxTextures < (HAS_LIGHTING ? 2 : 1) + (gpuPoses ? 3 : 0) + (MAX_WORLD_STEPS ? 1 : 0) ||
             device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)
         ) {
             throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
@@ -218,6 +244,8 @@ export class Pbr2DRenderer {
         this.device = device;
         this.maxInstances = maxInstances;
         this.maxLights = maxLights;
+        this.lightingModels = Object.freeze([...lightingModels]);
+        this.hasLighting = HAS_LIGHTING;
         this.gpuPoses = gpuPoses;
         this.heightLighting = heightLighting;
         this.maxShadowSteps = maxShadowSteps;
@@ -229,11 +257,10 @@ export class Pbr2DRenderer {
         this.colorAtlas = null;
         this.dataAtlas = null;
         this.staging = new Float32Array(maxInstances * this.instanceFloats);
-        this.lightPositions = new Float32Array(maxLights * 4);
-        this.lightColors = new Float32Array(maxLights * 4);
+        this.lightPositions = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
+        this.lightColors = HAS_LIGHTING ? new Float32Array(maxLights * 4) : null;
         this.disposed = false;
-        this.pipeline = null;
-        this.posePipeline = null;
+        this.scenePipelines = new Map();
         this.worldPipeline = null;
         this.worldPosePipeline = null;
         this.worldMap = null;
@@ -242,24 +269,33 @@ export class Pbr2DRenderer {
         this.indexBuffer = null;
         this.instanceBuffer = null;
         try {
-            const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS);
-            this.pipeline = device.createPipeline({
-                vertex: pbr2dVertex(false, heightLighting),
-                fragment: FRAGMENT,
-                stride: 8,
-                instanceStride: STRIDE,
-                attributes: STATIC_ATTRIBUTES,
-                uniforms: reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
-            });
-            if (gpuPoses) {
-                this.posePipeline = device.createPipeline({
-                    vertex: pbr2dVertex(true, heightLighting),
+            for (const MODEL of this.lightingModels) {
+                const UNLIT = MODEL === 'unlit';
+                const FRAGMENT = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS, MODEL);
+                const PIPELINES = { static: null, posed: null };
+                this.scenePipelines.set(MODEL, PIPELINES);
+                PIPELINES.static = device.createPipeline({
+                    vertex: pbr2dVertex(false, heightLighting && !UNLIT),
                     fragment: FRAGMENT,
                     stride: 8,
                     instanceStride: STRIDE,
-                    attributes: ANIMATED_ATTRIBUTES,
-                    uniforms: reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                    attributes: STATIC_ATTRIBUTES,
+                    uniforms: UNLIT
+                        ? UNLIT_UNIFORMS
+                        : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
                 });
+                if (gpuPoses) {
+                    PIPELINES.posed = device.createPipeline({
+                        vertex: pbr2dVertex(true, heightLighting && !UNLIT),
+                        fragment: FRAGMENT,
+                        stride: 8,
+                        instanceStride: STRIDE,
+                        attributes: ANIMATED_ATTRIBUTES,
+                        uniforms: UNLIT
+                            ? UNLIT_POSED_UNIFORMS
+                            : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                    });
+                }
             }
             if (MAX_WORLD_STEPS) {
                 const WORLD_UNIFORMS = {
@@ -340,7 +376,7 @@ export class Pbr2DRenderer {
             this.uniforms.u_worldSteps = 0;
         }
         this.command = {
-            pipeline: this.pipeline,
+            pipeline: null,
             buffer: this.cornerBuffer,
             indexBuffer: this.indexBuffer,
             instanceBuffer: this.instanceBuffer,
@@ -363,12 +399,32 @@ export class Pbr2DRenderer {
             }
             this.poseCommand = {
                 ...this.command,
-                pipeline: this.posePipeline,
+                pipeline: null,
                 uniforms: this.poseUniforms,
                 textures: MAX_WORLD_STEPS
                     ? [null, null, null, null, null, this.worldMap]
                     : [null, null, null, null, null],
             };
+        }
+        if (this.scenePipelines.has('unlit')) {
+            this.unlitCommand = {
+                ...this.command,
+                uniforms: { u_projection: null, u_colors: 0, u_colorTexel: this.colorTexel },
+                textures: [null],
+            };
+            if (gpuPoses) {
+                this.unlitPoseCommand = {
+                    ...this.unlitCommand,
+                    uniforms: {
+                        ...this.unlitCommand.uniforms,
+                        u_program: 1,
+                        u_state: 2,
+                        u_overrides: 3,
+                        u_programWidth: 0,
+                    },
+                    textures: [null, null, null, null],
+                };
+            }
         }
         if (MAX_WORLD_STEPS) {
             this.worldCommand = {
@@ -442,7 +498,12 @@ export class Pbr2DRenderer {
             WIDTH = ALBEDO?.width,
             HEIGHT = ALBEDO?.height;
         plane(ALBEDO, WIDTH, HEIGHT);
-        const MAPS = [ALBEDO, textures.normal, textures.ormh, textures.emissive];
+        const MAPS = [
+            ALBEDO,
+            this.hasLighting ? textures.normal : null,
+            this.hasLighting ? textures.ormh : null,
+            textures.emissive,
+        ];
         for (let i = 1; i < MAPS.length; i++) {
             if (MAPS[i] != null) {
                 plane(MAPS[i], WIDTH, HEIGHT);
@@ -646,6 +707,7 @@ export class Pbr2DRenderer {
 
     /**
      * Draws consecutive instances in their supplied order; no material/light sort and no per-light draw.
+     * lightingModel selects one precompiled model for this run. Unlit ignores ambient/lights and rejects shadow steps.
      * The caller has already bound a linear color target and flushed earlier target-specific work.
      * PERF: N × 160B (184B with gpuPoses, +8B with heightLighting); ceil(N / maxInstances) draws per call.
      * Pose handles must belong to the same GPU program owner; the renderer never sorts or falls back to CPU.
@@ -663,6 +725,7 @@ export class Pbr2DRenderer {
         {
             target,
             projection,
+            lightingModel = this.lightingModels[0],
             ambient = BLACK,
             lights = EMPTY_LIGHTS,
             heightStrength = 1,
@@ -683,7 +746,28 @@ export class Pbr2DRenderer {
         if (!instances.length) {
             return 0;
         }
-        this.uniforms.u_projection = vector(projection, 9, -1e12, 1e12, 'projection');
+        const PIPELINES = this.scenePipelines.get(lightingModel);
+        if (!PIPELINES) {
+            throw new TypeError('Lighting model must be prepared at renderer construction');
+        }
+        const PROJECTION = vector(projection, 9, -1e12, 1e12, 'projection');
+        if (lightingModel === 'unlit') {
+            if (shadowSteps !== 0 || worldShadowSteps !== 0) {
+                throw new RangeError('Unlit draws cannot receive shadows');
+            }
+            this.unlitCommand.uniforms.u_projection = PROJECTION;
+            this.unlitCommand.pipeline = PIPELINES.static;
+            if (this.unlitPoseCommand) {
+                this.unlitPoseCommand.pipeline = PIPELINES.posed;
+            }
+            this.device.flushBatchers('pbr2dDraw');
+            return this._submit(instances, this.unlitCommand, this.unlitPoseCommand, false, true);
+        }
+        this.command.pipeline = PIPELINES.static;
+        if (this.poseCommand) {
+            this.poseCommand.pipeline = PIPELINES.posed;
+        }
+        this.uniforms.u_projection = PROJECTION;
         this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, 'ambient');
         this._lights(lights);
         if (!SHADOW_STEPS.includes(shadowSteps) || shadowSteps > this.maxShadowSteps) {
@@ -766,7 +850,7 @@ export class Pbr2DRenderer {
         return draws;
     }
 
-    _submit(instances, staticCommand, posedCommand, worldPass) {
+    _submit(instances, staticCommand, posedCommand, worldPass, unlit = false) {
         if (!this.colorAtlas || this.colorAtlas.disposed) {
             throw new Error('No live PBR material atlas');
         }
@@ -796,25 +880,30 @@ export class Pbr2DRenderer {
             this.device.uploadIndices(this.indexBuffer, QUAD_INDICES);
             this.restoreCount = this.device.stats.restores;
         }
-        const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
         const COMMAND = owner ? posedCommand : staticCommand;
         COMMAND.textures[0] = this.colorAtlas.texture;
-        COMMAND.textures[1] = DATA.texture;
+        if (!unlit) {
+            const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
+            COMMAND.textures[1] = DATA.texture;
+            this.dataTexel[0] = 1 / DATA.width;
+            this.dataTexel[1] = 1 / DATA.height;
+        }
         if (owner) {
-            COMMAND.textures[2] = poseDraw.textures[0];
-            COMMAND.textures[3] = poseDraw.textures[1];
-            COMMAND.textures[4] = poseDraw.textures[2];
+            const UNIT = unlit ? 1 : 2;
+            COMMAND.textures[UNIT] = poseDraw.textures[0];
+            COMMAND.textures[UNIT + 1] = poseDraw.textures[1];
+            COMMAND.textures[UNIT + 2] = poseDraw.textures[2];
             const UNIFORMS = COMMAND.uniforms,
                 VALUES = staticCommand.uniforms;
             UNIFORMS.u_projection = VALUES.u_projection;
             UNIFORMS.u_programWidth = poseDraw.programWidth;
-            if (this.heightLighting) {
+            if (!unlit && this.heightLighting) {
                 UNIFORMS.u_heightStrength = VALUES.u_heightStrength;
             }
             if (worldPass) {
                 UNIFORMS.u_worldHeightMax = VALUES.u_worldHeightMax;
                 UNIFORMS.u_alphaCutoff = VALUES.u_alphaCutoff;
-            } else {
+            } else if (!unlit) {
                 UNIFORMS.u_ambient = VALUES.u_ambient;
                 UNIFORMS.u_lightCount = VALUES.u_lightCount;
                 if (this.maxShadowSteps) {
@@ -828,8 +917,6 @@ export class Pbr2DRenderer {
         }
         this.colorTexel[0] = 1 / this.colorAtlas.width;
         this.colorTexel[1] = 1 / this.colorAtlas.height;
-        this.dataTexel[0] = 1 / DATA.width;
-        this.dataTexel[1] = 1 / DATA.height;
         let draws = 0;
         for (let start = 0; start < instances.length; start += this.maxInstances) {
             const COUNT = Math.min(this.maxInstances, instances.length - start);
@@ -867,8 +954,11 @@ export class Pbr2DRenderer {
         if (this.worldMap) {
             this.device.deleteRenderTarget(this.worldMap);
         }
-        this.device.deletePipeline(this.posePipeline);
-        this.device.deletePipeline(this.pipeline);
+        for (const PIPELINES of this.scenePipelines.values()) {
+            this.device.deletePipeline(PIPELINES.posed);
+            this.device.deletePipeline(PIPELINES.static);
+        }
+        this.scenePipelines.clear();
         this.device.deleteVertexBuffer(this.cornerBuffer);
         this.device.deleteIndexBuffer(this.indexBuffer);
         this.device.deleteVertexBuffer(this.instanceBuffer);
