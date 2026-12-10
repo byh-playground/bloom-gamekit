@@ -5,6 +5,7 @@ import { createLoop } from '../simloop/index.js';
 import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';
 
 export { PresentationRuntime, RenderObject };
+export { createMultiplayerInputBridge } from './input-bridge.js';
 export * from '../region-sync/index.js';
 
 function number(value, label, min, max) {

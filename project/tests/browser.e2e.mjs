@@ -1248,7 +1248,9 @@ try {
         const CANVAS = renderProbe.canvas,
             STATE = new ACTION_STATE(),
             POINTER_EVENTS = [],
-            RELEASES = [];
+            RELEASES = [],
+            CHANGES = [];
+        const UNSUBSCRIBE = STATE.subscribe((event) => CHANGES.push(event.kind));
         const INPUT = CREATE_DOM_INPUT({
             target: CANVAS,
             state: STATE,
@@ -1309,6 +1311,13 @@ try {
             'callback original DOM event and CSS sample',
         );
         CHECK(RELEASES.includes('blur'), 'callback blur reason');
+        CHECK(CHANGES.join(',') === 'pressed,released', 'effective input change is immediate and deduplicated');
+        STATE.pulse('hold');
+        STATE.pulse('hold');
+        CHECK(CHANGES.join(',') === 'pressed,released,pulse,pulse', 'each pulse is observed before consume');
+        UNSUBSCRIBE();
+        STATE.pulse('hold');
+        CHECK(CHANGES.length === 4, 'unsubscribed input observer receives nothing');
         STATE.consume();
         INPUT.dispose();
         INPUT.dispose();

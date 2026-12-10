@@ -96,6 +96,7 @@ input.dispose();
 - `new ActionState()`는 빈 상태를 만듭니다. 액션은 비어 있지 않은 문자열이고 처음 `set` 또는 `pulse`할 때 등록됩니다. 액션 이름에 계속 바뀌는 ID를 넣지 말고 게임의 유한한 액션 집합을 사용합니다.
 - `set(action, source, down)`: `source`는 비어 있지 않은 문자열 또는 Symbol, `down`은 boolean입니다. 같은 source의 반복 down/up은 무시합니다. source 하나가 여러 액션을 누를 수도 있습니다.
 - 여러 source는 OR로 합칩니다. W와 ArrowUp이 모두 `up`을 누른 상태에서 W만 해제해도 `held`는 유지됩니다. source 수가 0→1일 때 `pressed`, 1→0일 때 `released`가 생깁니다.
+- `subscribe(listener)`는 유효한 hold의 0→1/1→0과 각 `pulse()`를 즉시 `{ action, kind, held }`로 통지합니다. `kind`는 `pressed`, `released`, `pulse` 중 하나입니다. 반복 source 입력·`consume()`은 통지하지 않으며 unsubscribe 함수를 반환합니다. 통지는 누적 edge를 소비하지 않고 listener 오류도 다른 입력 정리를 중단시키지 않습니다. listener는 동일 상태를 다시 변경하지 말고 제출 어댑터로 전달합니다.
 - `pulse(action)`은 tap 같은 이산 행동의 `pressed`와 `released`를 함께 표시하며 기존 `held`는 바꾸지 않습니다. 키보드 hold 중의 같은 액션 tap도 edge로 전달됩니다.
 - `sampleInto(action, out)`은 재사용 객체에 `{held, pressed, released}`를 쓰고 out을 반환합니다. `sample(action)`은 같은 값의 새 객체를 반환합니다. 등록되지 않은 액션은 모두 false입니다.
 - 샘플링은 edge를 소비하지 않습니다. `consume()`만 모든 액션의 `pressed/released`를 지우며 `held`는 유지합니다. 렌더마다 호출하지 말고 게임의 입력 제출/논리 tick 경계에서 호출합니다.
