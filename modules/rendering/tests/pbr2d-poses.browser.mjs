@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 
-/** Existing VectorContext/MeshRenderer GPU poses feed the PBR pipeline without CPU part evaluation. */
+/** A sprite-only GPU pose owner drives animated PBR parts and their world shadows, including restoration. */
 export async function exercisePbr2DPoses(page) {
     const RESULT = await page.evaluate(async () => {
         const {
             WebGLDevice: DEVICE_CLASS,
-            VectorContext: CONTEXT_CLASS,
+            PoseRenderer: POSE_CLASS,
             Pbr2DRenderer: PBR_CLASS,
             compilePoseChannels: COMPILE_POSES,
         } = await import('/dist/rendering.js');
@@ -13,8 +13,7 @@ export async function exercisePbr2DPoses(page) {
         CANVAS.width = CANVAS.height = 64;
         document.body.append(CANVAS);
         const DEVICE = new DEVICE_CLASS(CANVAS, { alpha: false, antialias: false, depth: false, stencil: false });
-        const CONTEXT = new CONTEXT_CLASS(DEVICE);
-        const MESHES = CONTEXT.acquireMeshRenderer();
+        const POSES = new POSE_CLASS(DEVICE);
         const PBR = new PBR_CLASS(DEVICE, {
             gpuPoses: true,
             heightLighting: true,
@@ -26,7 +25,7 @@ export async function exercisePbr2DPoses(page) {
         });
         const TARGET = DEVICE.createRenderTarget(64, 64);
         const PROJECTION = Float32Array.of(2 / 64, 0, 0, 0, -2 / 64, 0, -1, 1, 1);
-        const SOURCE = MESHES.createPoseSource(
+        const SOURCE = POSES.createSource(
             COMPILE_POSES({
                 parts: [
                     { id: 'body', parent: null, pivot: [0, 0] },
@@ -44,8 +43,8 @@ export async function exercisePbr2DPoses(page) {
                 },
             }),
         );
-        const A = MESHES.createPoseInstance(SOURCE);
-        const B = MESHES.createPoseInstance(SOURCE);
+        const A = POSES.createInstance(SOURCE);
+        const B = POSES.createInstance(SOURCE);
         const BASE = Array.from({ length: 2 }, () => ({
             x: 0,
             y: 0,
@@ -74,12 +73,13 @@ export async function exercisePbr2DPoses(page) {
             return [...DATA];
         }
         function frame(instances, aTime, bTime, ambient, lights, visible = true, cast = false) {
-            if (!CONTEXT.beginFrame()) {
+            if (!DEVICE.beginFrame()) {
                 throw new Error('PBR pose frame failed');
             }
+            POSES.beginFrame();
             if (
-                !MESHES.preparePose(A, { ...OPTIONS, elapsedMs: aTime, visible: [true, visible] }) ||
-                !MESHES.preparePose(B, { ...OPTIONS, elapsedMs: bTime })
+                !POSES.prepare(A, { ...OPTIONS, elapsedMs: aTime, visible: [true, visible] }) ||
+                !POSES.prepare(B, { ...OPTIONS, elapsedMs: bTime })
             ) {
                 throw new Error('GPU keyframes unavailable');
             }
@@ -98,7 +98,7 @@ export async function exercisePbr2DPoses(page) {
             });
             const PIXELS = [pixel(40, 16), pixel(24, 16), pixel(40, 48), pixel(24, 48), pixel(2, 2)];
             DEVICE.unbindRenderTarget(TARGET);
-            CONTEXT.endFrame();
+            DEVICE.endFrame();
             return { pixels: PIXELS, error: DEVICE.gl.getError() };
         }
         const FIRST_FRAME = frame([STATIC, FIRST, SECOND], 0, 100, WHITE, []);
@@ -109,15 +109,23 @@ export async function exercisePbr2DPoses(page) {
         const CAST_RIGHT = frame([GROUND], 0, 100, [0.1, 0.1, 0.1], CAST_LIGHT, true, true);
         const CAST_LEFT = frame([GROUND], 100, 0, [0.1, 0.1, 0.1], CAST_LIGHT, true, true);
         const CAST_HIDDEN = frame([GROUND], 0, 100, [0.1, 0.1, 0.1], CAST_LIGHT, false, true);
-        MESHES.deletePoseInstance(A);
-        MESHES.deletePoseInstance(B);
-        MESHES.deletePoseSource(SOURCE);
-        PBR.dispose();
-        DEVICE.deleteRenderTarget(TARGET);
-        CONTEXT.dispose();
-        const REMAINING = DEVICE.stats.gpuTextureBytes + DEVICE.stats.gpuBufferBytes;
-        DEVICE.dispose();
-        CANVAS.remove();
+        window.__pbrPoseProbe = {
+            device: DEVICE,
+            loss: DEVICE.gl.getExtension('WEBGL_lose_context'),
+            render: () => frame([GROUND], 0, 100, [0.1, 0.1, 0.1], CAST_LIGHT, true, true),
+            dispose() {
+                POSES.deleteInstance(A);
+                POSES.deleteInstance(B);
+                POSES.deleteSource(SOURCE);
+                POSES.dispose();
+                PBR.dispose();
+                DEVICE.deleteRenderTarget(TARGET);
+                const REMAINING = DEVICE.stats.gpuTextureBytes + DEVICE.stats.gpuBufferBytes;
+                DEVICE.dispose();
+                CANVAS.remove();
+                return REMAINING;
+            },
+        };
         return {
             first: FIRST_FRAME,
             second: SECOND_FRAME,
@@ -127,7 +135,6 @@ export async function exercisePbr2DPoses(page) {
             castRight: CAST_RIGHT,
             castLeft: CAST_LEFT,
             castHidden: CAST_HIDDEN,
-            remaining: REMAINING,
         };
     });
     assert.equal(RESULT.first.pixels[0][0], 255);
@@ -146,9 +153,31 @@ export async function exercisePbr2DPoses(page) {
     assert.equal(RESULT.static.pixels[4][2], 255, 'Static rendering remains available');
     assert.ok(RESULT.castLeft.pixels[0][2] > RESULT.castRight.pixels[0][2] + 20, 'Animated caster rotates its shadow');
     assert.deepEqual(RESULT.castLeft.pixels[0], RESULT.castHidden.pixels[0], 'Hidden caster does not block light');
-    assert.equal(RESULT.remaining, 0);
-    for (const ROW of Object.values(RESULT).filter((row) => typeof row === 'object')) {
+    for (const ROW of Object.values(RESULT)) {
         assert.equal(ROW.error, 0);
     }
-    return RESULT;
+    assert.equal(
+        await page.evaluate(() => {
+            const PROBE = window.__pbrPoseProbe;
+            if (!PROBE.loss) {
+                return false;
+            }
+            PROBE.loss.loseContext();
+            return true;
+        }),
+        true,
+    );
+    await page.waitForFunction(() => window.__pbrPoseProbe.device.state === 'lost');
+    await page.evaluate(() => window.__pbrPoseProbe.loss.restoreContext());
+    await page.waitForFunction(() => window.__pbrPoseProbe.device.state === 'ready');
+    const RESTORED = await page.evaluate(() => {
+        const PROBE = window.__pbrPoseProbe;
+        const FRAME = PROBE.render();
+        const REMAINING = PROBE.dispose();
+        delete window.__pbrPoseProbe;
+        return { frame: FRAME, remaining: REMAINING };
+    });
+    assert.deepEqual(RESTORED.frame, RESULT.castRight);
+    assert.equal(RESTORED.remaining, 0);
+    return { ...RESULT, restored: RESTORED };
 }

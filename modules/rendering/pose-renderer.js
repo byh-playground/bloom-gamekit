@@ -10,9 +10,20 @@ const OWNERS = new WeakMap();
 export function poseRendererOf(handle) {
     return OWNERS.get(handle) ?? null;
 }
-/** Numeric animation data and stable player rows. Visible draws keep caller order. */
+/**
+ * Numeric animation data and stable player rows, independent of mesh or sprite geometry.
+ * A direct sprite consumer owns this renderer and calls beginFrame after WebGLDevice.beginFrame.
+ * Prepare sources and the live instance pool during loading; submit poses in the caller's painter order.
+ */
 export class PoseRenderer {
-    constructor(device, { backend = 'auto', onBoundary = () => {}, cacheMatrices = false } = {}) {
+    constructor(
+        device,
+        {
+            backend = 'auto',
+            onBoundary = () => device.flushBatchers('poseResourceBoundary'),
+            cacheMatrices = false,
+        } = {},
+    ) {
         if (!['auto', 'cpu', 'uniform'].includes(backend)) {
             throw new TypeError('poseBackend must be auto, cpu or uniform');
         }
@@ -32,6 +43,7 @@ export class PoseRenderer {
         this.stateTexture = null;
         this.overrideTexture = null;
         this.cpuTexture = null;
+        this.cpuData = null;
         // Rows whose bytes are newer than their texture, so a flush costs the changed rows, not every live instance.
         this.dirty = { state: new DirtyRows(), override: new DirtyRows(), cpu: new DirtyRows() };
         this.frameMetrics = {};
@@ -191,11 +203,15 @@ export class PoseRenderer {
         const CAPACITY = Math.min(this.device.maxTextureSize, Math.max(32, this.capacity * 2, required));
         const STATE = new Float32Array(CAPACITY * 8);
         const OVERRIDES = new Float32Array(CAPACITY * OVERRIDE_WIDTH * 4);
-        const CPU = new Float32Array(CAPACITY * POSE_WIDTH * 4);
+        // PERF: GPU-only sprites never reserve the CPU matrix plane (48 RGBA32F texels = 768B/row).
+        // A consumer that explicitly selects CPU retains its existing loading-time reservation.
+        const CPU = this.cpuData || this.backend === 'cpu' ? new Float32Array(CAPACITY * POSE_WIDTH * 4) : null;
         if (this.capacity) {
             STATE.set(this.stateData);
             OVERRIDES.set(this.overrideData);
-            CPU.set(this.cpuData);
+            if (this.cpuData) {
+                CPU.set(this.cpuData);
+            }
         }
         let stateTexture = null;
         let overrideTexture = null;
@@ -237,7 +253,8 @@ export class PoseRenderer {
             mode: null,
             usedFrame: -1,
             reason: null,
-            baseScratch: new Float32Array(OVERRIDE_WIDTH * 4),
+            // Compare and write only authored parts. The shared GPU row stride remains fixed.
+            baseScratch: new Float32Array(SOURCE.program.partCount * 8),
             stateScratch: new Float32Array(8),
             // resolve() hands out one of these per mode instead of a new object per draw; fields are rewritten.
             resolved: null,
@@ -256,6 +273,7 @@ export class PoseRenderer {
         }
         this._boundary();
         this.instances.delete(handle);
+        OWNERS.delete(handle);
         this.matrixCache?.forget(RECORD.row);
         this.dirty.state.delete(RECORD.row);
         this.dirty.override.delete(RECORD.row);
@@ -373,8 +391,10 @@ export class PoseRenderer {
         if (RECORD.usedFrame === this.device.stats.frame) {
             this._boundary();
         }
-        const OFFSET = RECORD.row * POSE_WIDTH * 4,
-            DATA = this.cpuData;
+        // The mixed GPU/CPU path still supports its existing explicit CPU fallback.
+        // Reserve this staging plane only if that path is actually used; GPU-only actors never reach it.
+        const DATA = (this.cpuData ??= new Float32Array(this.capacity * POSE_WIDTH * 4));
+        const OFFSET = RECORD.row * POSE_WIDTH * 4;
         for (let i = 0; i < PART_COUNT; i++) {
             const POSE = parts[i];
             const MATRIX = POSE.transform,
@@ -569,6 +589,7 @@ export class PoseRenderer {
             matrixCache: this.matrixCache?.stats() ?? null,
             stateBytes: this.capacity * (8 + OVERRIDE_WIDTH * 4) * 4,
             cpuPoseBytes: this.cpuTexture ? POSE_WIDTH * this.capacity * 16 : 0,
+            cpuPoseStagingBytes: this.cpuData?.byteLength ?? 0,
             programBytes: this.programTexture ? this.programTexture.width * this.programTexture.height * 16 : 0,
         };
     }
@@ -581,9 +602,17 @@ export class PoseRenderer {
         this.matrixCache?.dispose();
         if (this.programTexture) {
             this.device.deleteTexture(this.programTexture);
+            this.programTexture = null;
+        }
+        for (const HANDLE of this.instances.keys()) {
+            OWNERS.delete(HANDLE);
         }
         this.instances.clear();
         this.sources.clear();
+        this.rows.length = 0;
+        this.freeRows.length = 0;
+        this.capacity = 0;
+        this.textureLists = null;
         this.device.canvas.removeEventListener('webglcontextrestored', this.onRestored);
         this.disposed = true;
     }
