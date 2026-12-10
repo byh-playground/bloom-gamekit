@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 
 /** Two overlapping casters project across a separate receiver; light movement reverses the shadow. */
-export async function exercisePbr2DWorldShadows(page) {
-    const RESULT = await page.evaluate(async () => {
+export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
+    const RESULT = await page.evaluate(async (materialCapacity) => {
         const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: PBR_CLASS } = await import('/dist/rendering.js');
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
@@ -16,7 +16,7 @@ export async function exercisePbr2DWorldShadows(page) {
         const PBR = new PBR_CLASS(DEVICE, {
             heightLighting: true,
             lightingModels: ['lit'],
-            materialCapacity: 8,
+            materialCapacity,
             maxLights: 2,
             maxInstances: 1,
             worldShadows: { width: 64, height: 64, maxSteps: 16 },
@@ -86,7 +86,7 @@ export async function exercisePbr2DWorldShadows(page) {
         DEVICE.deleteRenderTarget(TARGET);
         DEVICE.dispose();
         return RESULTS;
-    });
+    }, materialCapacity);
     assert.ok(RESULT.off.left[0] > RESULT.right.left[0] + 20, 'Separate caster shadows a lower receiver');
     assert.equal(RESULT.right.right[0], RESULT.off.right[0]);
     assert.equal(RESULT.right.upper[0], RESULT.off.upper[0]);

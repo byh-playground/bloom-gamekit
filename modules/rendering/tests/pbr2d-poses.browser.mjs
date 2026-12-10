@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 
 /** A sprite-only GPU pose owner drives animated PBR parts and their world shadows, including restoration. */
-export async function exercisePbr2DPoses(page) {
-    const RESULT = await page.evaluate(async () => {
+export async function exercisePbr2DPoses(page, materialCapacity = 0) {
+    const RESULT = await page.evaluate(async (materialCapacity) => {
         const {
             WebGLDevice: DEVICE_CLASS,
             PoseRenderer: POSE_CLASS,
@@ -17,7 +17,7 @@ export async function exercisePbr2DPoses(page) {
         const PBR = new PBR_CLASS(DEVICE, {
             gpuPoses: true,
             lightingModels: ['pbr', 'lit', 'unlit'],
-            materialCapacity: 8,
+            materialCapacity,
             heightLighting: true,
             maxShadowSteps: 4,
             maxInstances: 2,
@@ -143,7 +143,7 @@ export async function exercisePbr2DPoses(page) {
             fast: FAST,
             unlit: UNLIT,
         };
-    });
+    }, materialCapacity);
     assert.equal(RESULT.first.pixels[0][0], 255);
     assert.equal(RESULT.first.pixels[1][3], 0);
     assert.equal(RESULT.first.pixels[2][3], 0);

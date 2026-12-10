@@ -2,15 +2,7 @@
 // The shader writes linear, premultiplied radiance. Presentation encoding is a separate pass.
 import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 
-export function pbr2dVertex(posed = false, heightLighting = false, materialTable = false) {
-    return `#version 300 es
-precision highp float;
-${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
-${materialTable ? '#define MATERIAL_TABLE 1' : ''}
-in vec2 a_corner;
-in vec4 i_axes;
-in vec4 i_origin;
-#ifdef MATERIAL_TABLE
+const TABLE_VERTEX_INPUTS = `
 in vec4 i_crop;
 in vec2 i_materialRef;
 uniform highp sampler2D u_materialTable;
@@ -22,6 +14,18 @@ vec4 mapRect(vec2 origin, vec2 texel) {
 vec4 materialAt(int column) {
     return texelFetch(u_materialTable, ivec2(column, int(i_materialRef.x)), 0);
 }
+`;
+
+export function pbr2dVertex(posed = false, heightLighting = false, materialTable = false) {
+    return `#version 300 es
+precision highp float;
+${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
+${materialTable ? '#define MATERIAL_TABLE 1' : ''}
+in vec2 a_corner;
+in vec4 i_axes;
+in vec4 i_origin;
+#ifdef MATERIAL_TABLE
+${TABLE_VERTEX_INPUTS}
 #else
 in vec4 i_albedo;
 in vec4 i_normal;
@@ -115,6 +119,60 @@ if (i_poseRef.x >= 0.0) {
     if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
 }
 `;
+
+// Dedicated heightfield vertex: no normal basis, normal/emission rectangles or BRDF data.
+export function pbr2dWorldVertex(posed = false, materialTable = false) {
+    return `#version 300 es
+precision highp float;
+${materialTable ? '#define MATERIAL_TABLE 1' : ''}
+in vec2 a_corner;
+in vec4 i_axes;
+in vec4 i_origin;
+#ifdef MATERIAL_TABLE
+${TABLE_VERTEX_INPUTS}
+#else
+in vec4 i_albedo;
+in vec4 i_ormh;
+in vec4 i_caster;
+#endif
+${posed ? 'in vec4 i_localRect; in vec2 i_poseRef;' : ''}
+uniform mat3 u_projection;
+out vec2 v_corner;
+out vec3 v_world;
+flat out vec4 v_albedo;
+flat out vec4 v_ormh;
+flat out vec4 v_layers;
+flat out vec4 v_color;
+flat out vec3 v_relief;
+${posed ? POSE_PROGRAM_FUNCTIONS : ''}
+void main() {
+    mat2 axes = mat2(i_axes.xy, i_axes.zw);
+    vec2 origin = i_origin.xy;
+    float opacity = i_origin.w;
+    ${posed ? POSED_TRANSFORM : ''}
+    vec2 world = axes * a_corner + origin;
+    vec3 clip = u_projection * vec3(world, 1.0);
+    gl_Position = vec4(clip.xy, 0.0, clip.z);
+    v_world = vec3(world, i_origin.z);
+    v_corner = a_corner;
+    float size = sqrt(abs(determinant(axes)));
+    #ifdef MATERIAL_TABLE
+    // Five table texels: color origin, data origin, layers, alpha, height. Never read emission/BRDF.
+    v_albedo = mapRect(materialAt(0).xy, u_colorTexel);
+    v_ormh = mapRect(materialAt(1).zw, u_dataTexel);
+    v_layers = materialAt(2);
+    v_color = vec4(0.0, 0.0, 0.0, materialAt(3).a * opacity);
+    v_relief = vec3(size, materialAt(6).x, 0.0);
+    #else
+    v_albedo = i_albedo;
+    v_ormh = i_ormh;
+    v_layers = vec4(i_caster.x, -1.0, i_caster.y, -1.0);
+    v_color = vec4(0.0, 0.0, 0.0, i_caster.z * opacity);
+    v_relief = vec3(size, i_caster.w, 0.0);
+    #endif
+}
+`;
+}
 
 // #define is bounded at pipeline creation, never a new shader variant per material or per light count.
 export function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = 'pbr') {
