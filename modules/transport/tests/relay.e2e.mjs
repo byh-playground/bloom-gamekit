@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { ActionState } from '../../../dist/input.js';
+import { createMultiplayerInputBridge } from '../../../dist/multiplayer.js';
 import { createStarTransports, createWebSocketTransport } from '../../../dist/transport.js';
 import {
     createRegionInputHost,
@@ -181,3 +183,79 @@ for (const ENTRY of CLIENTS.values()) {
     ENTRY.link.b.close();
 }
 console.log('External rollback relay and input-only server host: PASS');
+
+async function verifyImmediateInput() {
+    const GROUP = { id: 'immediate', epoch: 0, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
+    const HOST = createRegionInputHost({ group: GROUP, options: { inputDelayTicks: 0 } });
+    const RELAY = createRegionInputRelay({ host: HOST });
+    const CLIENTS = GROUP.players.map((localPlayerId) => {
+        const LINK = pair();
+        const APPLIED = [];
+        const REPLICA = createRegionInputReplica({
+            group: GROUP,
+            step({ commands }) {
+                APPLIED.push(...commands.map((command) => Array.from(command.payload)));
+            },
+        });
+        RELAY.attach(localPlayerId, LINK.a);
+        const CLIENT = createRegionInputClient({ replica: REPLICA, localPlayerId, transport: LINK.b });
+        return { link: LINK, replica: REPLICA, client: CLIENT, applied: APPLIED };
+    });
+    const PLAYER = CLIENTS[0];
+    const ACTIONS = new ActionState();
+    const REJECTED = [];
+    let sequence = 0;
+    let analog = 0;
+    const BRIDGE = createMultiplayerInputBridge({
+        actions: ACTIONS,
+        readHeld: () => Uint8Array.of(1, Number(ACTIONS.sample('move').held), analog),
+        encodeEdge: (event) =>
+            event.action === 'dash' && event.kind !== 'released' ? Uint8Array.of(2) : null,
+        submit: (payload) => PLAYER.client.submit(++sequence, payload),
+        onRejected: (event) => REJECTED.push(event.kind),
+    });
+    try {
+        assert.equal(BRIDGE.flush(), true);
+        ACTIONS.set('move', 'KeyW', true);
+        ACTIONS.set('move', 'KeyW', true);
+        ACTIONS.set('move', 'ArrowUp', true);
+        ACTIONS.releaseSource('KeyW');
+        ACTIONS.pulse('dash');
+        ACTIONS.pulse('dash');
+        analog = 2;
+        BRIDGE.flush();
+        BRIDGE.flush();
+        analog = 0;
+        ACTIONS.releaseAll();
+        assert.equal(PLAYER.link.bSocket.sentFrames, 6);
+        assert.equal(HOST.nextTick, 0);
+        assert.deepEqual(ACTIONS.sample('dash'), { held: false, pressed: true, released: true });
+        await flush();
+        assert.equal(HOST.pendingCount, 6);
+        RELAY.publish(1);
+        await flush();
+        for (const ENTRY of CLIENTS) {
+            assert.equal(ENTRY.replica.advance(1), 1);
+            assert.deepEqual(ENTRY.applied, [[1, 0, 0], [1, 1, 0], [2], [2], [1, 1, 2], [1, 0, 0]]);
+        }
+        PLAYER.link.bSocket.bufferedAmount = 2 * 1024 * 1024;
+        assert.equal(BRIDGE.command(Uint8Array.of(2)), false);
+        assert.deepEqual(REJECTED, ['edge']);
+        PLAYER.link.bSocket.bufferedAmount = 0;
+        BRIDGE.dispose();
+        ACTIONS.pulse('dash');
+        assert.equal(BRIDGE.flush(), false);
+        await flush();
+        assert.equal(HOST.pendingCount, 0);
+    } finally {
+        BRIDGE.dispose();
+        RELAY.close();
+        for (const ENTRY of CLIENTS) {
+            ENTRY.client.close();
+            ENTRY.link.a.close();
+            ENTRY.link.b.close();
+        }
+    }
+    console.log('Immediate input before seal; ordered edges, held dedupe, release and rejection: PASS');
+}
+await verifyImmediateInput();
