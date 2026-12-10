@@ -56,6 +56,14 @@ Unlit은 ambient/lights를 무시하며 그림자 수광은 허용하지 않습�
 
 PERF: 선택된 모델마다 프로그램 1개(포즈 지원 시 1개 추가)를 로딩 단계에서 컴파일하고 atlas/버퍼는 공유합니다. 모델마다 draw를 분리하는 명시적인 연속 painter-order 구간은 `ceil(N / maxInstances)`입니다. 섞인 모델을 자동 정렬하거나 재질별로 draw를 만들지 않습니다. 여러 모델을 준비해도 한 구간은 한 모델만 실행합니다. 인스턴스 제출 형식은 아래 재질 테이블 옵션에 따라 선택합니다. 실제 GPU ms는 기기 측정이 필요합니다.
 
+### 경량 환경 반사 / IBL (선택)
+
+생성 시 `environment: { reflection, blurred?, diffuse?: [r,g,b] }`를 준비합니다. reflection/blurred는 sRGB equirectangular RGBA byte plane이고 alpha는 사용하지 않습니다. UV는 +Z에서 가운데, -Y(월드 위쪽)에서 상단, +X 쪽으로 U가 증가합니다. 좌우 경계의 색을 연속적으로 제작합니다. diffuse는 이미 선형인 환경 irradiance 근사 RGB(0..1, 기본 black)입니다. Roughness²에 따라 선명/사전 필터링한 blurred map을 보간합니다(blurred 미지정 시 diffuse 색으로 근사). Metallic, Normal, AO와 roughness 기반 Fresnel 근사를 사용하며 point/spot/directional 없이도 반사가 나타납니다. 기존 ambient와 더해지며 unlit에는 적용하지 않습니다.
+
+`draw(..., { environmentIntensity: 0..65504 })`로 조절합니다(환경 등록 시 기본 1, 미등록 시 0). 이 방식은 스프라이트 고정 시점에 맞춘 근사 IBL이며 3D cube map/mip chain/BRDF LUT의 정확한 적분 또는 실시간 장면 반사는 아닙니다.
+
+PERF: 기존 sRGB atlas region 두 장 이하를 로딩 시 등록하고 context restore에서 재사용합니다. 128×64 두 장은 gutter 제외 64KiB의 region 점유이며 atlas 용량에 여유가 있어야 합니다. fragment당 1~2 samples와 방향 변환, light 수와 무관합니다. 추가 texture unit/instance bytes/draw/pass 없음. intensity=0이면 반사 샘플 생략, 옵션 미설정 시 GLSL/환경 맵 등록 없음. 실제 GPU ms는 별도 실측합니다.
+
 ### Spot Light (선택)
 
 `spotLights: true`를 로딩 단계에서 선택하고 `{ type: 'spot', position: [x,y,z], radius, direction: [dx,dy,dz], innerAngle, outerAngle, color, intensity }`를 전달합니다. 방향은 광원에서 장면을 향하는 벡터이고 반각은 라디안입니다(기본 내부 20°, 외부 30°, 0 ≤ inner < outer ≤ π/2). 내부 원뿔에서 점광원과 동일한 광량을 유지하고 외부 경계까지 smoothstep으로 감소합니다. selfShadow/castShadow는 기존 점광원과 같은 광선 및 독립적인 플래그를 사용합니다. culling/tile은 기존 반경 구체를 보수적으로 사용하며 좁은 원뿔을 이유로 광원을 누락하지 않습니다.
@@ -119,7 +127,7 @@ PBR.draw(INSTANCES, { target, projection, ambient: [0.2, 0.2, 0.2], lights: LIGH
 // Unbind/resolve the target separately. Outside the frame, release materials and dispose the renderer.
 ```
 
-`matrix` is `[a,b,c,d,tx,ty]`, `frame` is an optional top-left pixel crop `[x,y,w,h]`, `z` is a caller-defined world depth towards the viewer, and `opacity` and `emissiveIntensity` are per-instance factors. Normal direction follows the inverse transpose of the affine transform, including mirroring. A directional light uses `{ type: 'directional', direction: [x,y,z], color, intensity }` with a vector **towards** the light. Point lights use a compact, smooth radius attenuation. The default direct BRDF is Lambert + GGX/Schlick/Smith; Lit is an artistic Phong approximation. Ambient is a diffuse approximation, not IBL. Material registration and release take place outside a frame.
+`matrix` is `[a,b,c,d,tx,ty]`, `frame` is an optional top-left pixel crop `[x,y,w,h]`, `z` is a caller-defined world depth towards the viewer, and `opacity` and `emissiveIntensity` are per-instance factors. Normal direction follows the inverse transpose of the affine transform, including mirroring. A directional light uses `{ type: 'directional', direction: [x,y,z], color, intensity }` with a vector **towards** the light. Point lights use a compact, smooth radius attenuation. The default direct BRDF is Lambert + GGX/Schlick/Smith; Lit is an artistic Phong approximation. Ambient alone is a diffuse approximation; the optional environment maps add lightweight IBL. Material registration and release take place outside a frame.
 
 The output is **linear premultiplied radiance**, not display-encoded RGB. The caller must explicitly bind a suitable linear target; this is not a replacement for `VectorContext.drawQuads()` yet. Existing RGBA8 targets clip radiance above 1, and existing RGBA32F targets require appropriate float blend support. `PostProcess2D` provides optional RGBA16F HDR, tone mapping, Bloom and sRGB resolve. The built-in unlit renderer is unchanged.
 

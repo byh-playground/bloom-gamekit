@@ -19,6 +19,11 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
             maxLights: 2,
             lightingModels: ['pbr', 'lit', 'unlit'],
             materialCapacity,
+            environment: {
+                reflection: { width: 1, height: 1, data: Uint8Array.of(255, 0, 0, 255) },
+                blurred: { width: 1, height: 1, data: Uint8Array.of(0, 255, 0, 255) },
+                diffuse: [0.1, 0.2, 0.3],
+            },
             atlas: { width: 32, height: 32, layers: 1 },
         });
         const TARGET = DEVICE.createRenderTarget(64, 64);
@@ -44,13 +49,20 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
         const SIDE_LIGHT = [{ type: 'directional', direction: [1, 0, 0] }];
         const POINT_LIGHT = [{ type: 'point', position: [32, 32, 20], radius: 48, intensity: 2 }];
         const DISTANT_LIGHT = [{ type: 'point', position: [128, 128, 20], radius: 48, intensity: 2 }];
-        function render(instances, ambient = WHITE, lights = [], lightingModel = 'pbr') {
+        function render(instances, ambient = WHITE, lights = [], lightingModel = 'pbr', environmentIntensity = 0) {
             if (!DEVICE.beginFrame()) {
                 throw new Error('Unexpected lost context');
             }
             DEVICE.bindRenderTarget(TARGET);
             DEVICE.clear({ color: [0, 0, 0, 0] });
-            RENDERER.draw(instances, { target: TARGET, projection: PROJECTION, ambient, lights, lightingModel });
+            RENDERER.draw(instances, {
+                target: TARGET,
+                projection: PROJECTION,
+                ambient,
+                lights,
+                lightingModel,
+                environmentIntensity,
+            });
             const PIXELS = new Uint8Array(4);
             DEVICE.gl.readPixels(32, 32, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
             DEVICE.unbindRenderTarget(TARGET);
@@ -101,12 +113,29 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
         RENDERER.releaseMaterial(SHEET);
         const REPLACED = RENDERER.createMaterial({ textures: { albedo: PLANE(255, 255, 0) } });
         RESULTS.reused = render([{ material: REPLACED, matrix: MATRIX }], WHITE, [], 'unlit');
+        RENDERER.releaseMaterial(REPLACED);
+        const ROUGH = RENDERER.createMaterial({
+            textures: { albedo: PLANE(255, 255, 255) },
+            factors: { metallic: 1, roughness: 1 },
+        });
+        RESULTS.environmentRough = render([{ material: ROUGH, matrix: MATRIX }], BLACK, [], 'pbr', 1);
+        RENDERER.releaseMaterial(ROUGH);
+        const SHINY = RENDERER.createMaterial({
+            textures: { albedo: PLANE(255, 255, 255) },
+            factors: { metallic: 1, roughness: 0 },
+        });
+        const METAL = [{ material: SHINY, matrix: MATRIX }];
+        RESULTS.environmentShiny = render(METAL, BLACK, [], 'pbr', 1);
+        RESULTS.environmentOff = render(METAL, BLACK, [], 'pbr', 0);
+        RESULTS.environmentLit = render(METAL, BLACK, [], 'lit', 1);
+        RESULTS.environmentUnlit = render(METAL, BLACK, [], 'unlit', 1);
+        RESULTS.environmentDiffuse = render([PLAIN_INSTANCE], BLACK, [], 'pbr', 1);
         window.__pbr2dProbe = {
             canvas: CANVAS,
             device: DEVICE,
             renderer: RENDERER,
             target: TARGET,
-            render: () => render([OCCLUDED_INSTANCE], WHITE, [], 'lit'),
+            render: () => render(METAL, BLACK, [], 'pbr', 1),
             loss: DEVICE.gl.getExtension('WEBGL_lose_context'),
         };
         return RESULTS;
@@ -139,6 +168,12 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
     near(RESULT.crop.pixel, [0, 255, 0, 255]);
     near(RESULT.dimEmission.pixel, [0, 14, 64, 255]);
     near(RESULT.reused.pixel, [255, 255, 0, 255]);
+    near(RESULT.environmentShiny.pixel, [254, 1, 0, 255]);
+    near(RESULT.environmentRough.pixel, [0, 255, 0, 255]);
+    near(RESULT.environmentOff.pixel, [0, 0, 0, 255]);
+    near(RESULT.environmentLit.pixel, RESULT.environmentShiny.pixel);
+    near(RESULT.environmentUnlit.pixel, [255, 255, 255, 255]);
+    assert.ok(RESULT.environmentDiffuse.pixel.slice(0, 3).every((v) => v > 0));
     for (const ROW of Object.values(RESULT)) {
         assert.equal(ROW.error, 0);
     }
@@ -168,7 +203,7 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
         delete window.__pbr2dProbe;
         return { ...RESULT, remainingTextureBytes: BYTES };
     });
-    near(RESTORED.pixel, RESULT.occluded.pixel);
+    near(RESTORED.pixel, RESULT.environmentShiny.pixel);
     assert.equal(RESTORED.error, 0);
     assert.equal(RESTORED.remainingTextureBytes, 0);
     return { ...RESULT, restored: RESTORED };

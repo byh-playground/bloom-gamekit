@@ -1,3 +1,7 @@
+## v0.67.44 (2026-12-10)
+
+- rendering: 선택형 경량 환경 반사/IBL. sRGB atlas의 사전 제작된 환경 맵과 diffuse irradiance 근사, roughness/metallic/normal/AO 연계. 추가 sampler/draw 없이 예제 비교 및 복구 검증.
+
 ## v0.67.43 (2026-12-10)
 
 - rendering: 선택형 spot 광원(원뿔 감쇠), 기존 culling/tile·height/world 그림자 호환 및 예제 조작 추가. 배치/텍스처 수 유지.

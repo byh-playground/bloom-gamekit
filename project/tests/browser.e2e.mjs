@@ -1601,6 +1601,10 @@ try {
         await EXAMPLES_PAGE.selectOption('#pbr-mode', 'unlit');
         assert.match(await EXAMPLES_PAGE.locator('#pbr-lighting-model').textContent(), /Unlit/);
         await EXAMPLES_PAGE.selectOption('#pbr-mode', 'lit');
+        await EXAMPLES_PAGE.selectOption('#pbr-light-type', 'spot');
+        assert.equal(await EXAMPLES_PAGE.isDisabled('#pbr-spot-angle'), false);
+        await EXAMPLES_PAGE.selectOption('#pbr-light-type', 'point');
+        assert.equal(await EXAMPLES_PAGE.isDisabled('#pbr-spot-angle'), true);
         await PRESS('#pbr-normal');
         assert.equal(await EXAMPLES_PAGE.isChecked('#pbr-normal'), false);
         await PRESS('#pbr-normal');
