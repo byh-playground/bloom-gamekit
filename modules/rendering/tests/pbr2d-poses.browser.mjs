@@ -21,6 +21,7 @@ export async function exercisePbr2DPoses(page) {
             maxShadowSteps: 4,
             maxInstances: 2,
             maxLights: 2,
+            worldShadows: { width: 64, height: 64, maxSteps: 16 },
             atlas: { width: 16, height: 16, layers: 1 },
         });
         const TARGET = DEVICE.createRenderTarget(64, 64);
@@ -62,6 +63,9 @@ export async function exercisePbr2DPoses(page) {
         const STATIC = { material: BODY, matrix: [4, 0, 0, 4, 0, 0] };
         const FIRST = { material: ARM, matrix: [1, 0, 0, 1, 32, 16], pose: A, part: 1, localRect: [0, -8, 16, 16] };
         const SECOND = { ...FIRST, matrix: [1, 0, 0, 1, 32, 48], pose: B };
+        const GROUND = { material: BODY, matrix: [64, 0, 0, 64, 0, 0] };
+        const CASTER = { ...FIRST, z: 24 };
+        const CAST_LIGHT = [{ type: 'directional', direction: [1, 0, 0.5], intensity: 2, castShadow: true }];
         const WHITE = [1, 1, 1];
         const SIDE = [{ type: 'directional', direction: [1, 0, 0], intensity: 2 }];
         function pixel(x, y) {
@@ -69,7 +73,7 @@ export async function exercisePbr2DPoses(page) {
             DEVICE.gl.readPixels(x, 63 - y, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, DATA);
             return [...DATA];
         }
-        function frame(instances, aTime, bTime, ambient, lights, visible = true) {
+        function frame(instances, aTime, bTime, ambient, lights, visible = true, cast = false) {
             if (!CONTEXT.beginFrame()) {
                 throw new Error('PBR pose frame failed');
             }
@@ -79,9 +83,19 @@ export async function exercisePbr2DPoses(page) {
             ) {
                 throw new Error('GPU keyframes unavailable');
             }
+            if (cast) {
+                PBR.prepareWorldShadows([CASTER], { bounds: [0, 0, 64, 64], maxHeight: 32 });
+            }
             DEVICE.bindRenderTarget(TARGET);
             DEVICE.clear({ color: [0, 0, 0, 0] });
-            PBR.draw(instances, { target: TARGET, projection: PROJECTION, ambient, lights });
+            PBR.draw(instances, {
+                target: TARGET,
+                projection: PROJECTION,
+                ambient,
+                lights,
+                worldShadowSteps: cast ? 16 : 0,
+                worldShadowBias: 0.25,
+            });
             const PIXELS = [pixel(40, 16), pixel(24, 16), pixel(40, 48), pixel(24, 48), pixel(2, 2)];
             DEVICE.unbindRenderTarget(TARGET);
             CONTEXT.endFrame();
@@ -92,6 +106,9 @@ export async function exercisePbr2DPoses(page) {
         const LIT = frame([FIRST, SECOND], 0, 100, [0, 0, 0], SIDE);
         const HIDDEN = frame([FIRST, SECOND], 0, 0, WHITE, [], false);
         const STATIC_FRAME = frame([STATIC], 0, 100, WHITE, []);
+        const CAST_RIGHT = frame([GROUND], 0, 100, [0.1, 0.1, 0.1], CAST_LIGHT, true, true);
+        const CAST_LEFT = frame([GROUND], 100, 0, [0.1, 0.1, 0.1], CAST_LIGHT, true, true);
+        const CAST_HIDDEN = frame([GROUND], 0, 100, [0.1, 0.1, 0.1], CAST_LIGHT, false, true);
         MESHES.deletePoseInstance(A);
         MESHES.deletePoseInstance(B);
         MESHES.deletePoseSource(SOURCE);
@@ -107,6 +124,9 @@ export async function exercisePbr2DPoses(page) {
             lit: LIT,
             hidden: HIDDEN,
             static: STATIC_FRAME,
+            castRight: CAST_RIGHT,
+            castLeft: CAST_LEFT,
+            castHidden: CAST_HIDDEN,
             remaining: REMAINING,
         };
     });
@@ -124,8 +144,10 @@ export async function exercisePbr2DPoses(page) {
     assert.equal(RESULT.hidden.pixels[0][3], 0, 'Pose visibility is applied');
     assert.equal(RESULT.hidden.pixels[2][0], 255);
     assert.equal(RESULT.static.pixels[4][2], 255, 'Static rendering remains available');
+    assert.ok(RESULT.castLeft.pixels[0][2] > RESULT.castRight.pixels[0][2] + 20, 'Animated caster rotates its shadow');
+    assert.deepEqual(RESULT.castLeft.pixels[0], RESULT.castHidden.pixels[0], 'Hidden caster does not block light');
     assert.equal(RESULT.remaining, 0);
-    for (const ROW of [RESULT.first, RESULT.second, RESULT.lit, RESULT.hidden, RESULT.static]) {
+    for (const ROW of Object.values(RESULT).filter((row) => typeof row === 'object')) {
         assert.equal(ROW.error, 0);
     }
     return RESULT;

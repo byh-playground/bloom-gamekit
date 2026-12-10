@@ -693,10 +693,11 @@ export class Pbr2DRenderer {
             throw new RangeError('worldShadowSteps must fit the prepared capacity');
         }
         if (this.maxWorldSteps) {
-            if (worldShadowSteps && (
-                this.worldFrame !== this.device.stats.frame ||
-                this.worldCommand.uniforms.u_heightStrength !== this.uniforms.u_heightStrength
-            )) {
+            if (
+                worldShadowSteps &&
+                (this.worldFrame !== this.device.stats.frame ||
+                    this.worldCommand.uniforms.u_heightStrength !== this.uniforms.u_heightStrength)
+            ) {
                 throw new Error('Build the world height map in this frame with matching heightStrength');
             }
             this.uniforms.u_worldSteps = worldShadowSteps;
