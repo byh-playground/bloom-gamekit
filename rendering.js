@@ -2636,8 +2636,11 @@ function poseRendererOf(handle) {
   return OWNERS.get(handle) ?? null;
 }
 var PoseRenderer = class {
-  constructor(device, { backend = "auto", onBoundary = () => {
-  }, cacheMatrices = false } = {}) {
+  constructor(device, {
+    backend = "auto",
+    onBoundary = () => device.flushBatchers("poseResourceBoundary"),
+    cacheMatrices = false
+  } = {}) {
     if (!["auto", "cpu", "uniform"].includes(backend)) {
       throw new TypeError("poseBackend must be auto, cpu or uniform");
     }
@@ -2657,6 +2660,7 @@ var PoseRenderer = class {
     this.stateTexture = null;
     this.overrideTexture = null;
     this.cpuTexture = null;
+    this.cpuData = null;
     this.dirty = { state: new DirtyRows(), override: new DirtyRows(), cpu: new DirtyRows() };
     this.frameMetrics = {};
     this.pendingUpdates = false;
@@ -2803,11 +2807,13 @@ var PoseRenderer = class {
     const CAPACITY = Math.min(this.device.maxTextureSize, Math.max(32, this.capacity * 2, required));
     const STATE = new Float32Array(CAPACITY * 8);
     const OVERRIDES = new Float32Array(CAPACITY * OVERRIDE_WIDTH * 4);
-    const CPU = new Float32Array(CAPACITY * POSE_WIDTH * 4);
+    const CPU = this.cpuData || this.backend === "cpu" ? new Float32Array(CAPACITY * POSE_WIDTH * 4) : null;
     if (this.capacity) {
       STATE.set(this.stateData);
       OVERRIDES.set(this.overrideData);
-      CPU.set(this.cpuData);
+      if (this.cpuData) {
+        CPU.set(this.cpuData);
+      }
     }
     let stateTexture = null;
     let overrideTexture = null;
@@ -2849,7 +2855,8 @@ var PoseRenderer = class {
       mode: null,
       usedFrame: -1,
       reason: null,
-      baseScratch: new Float32Array(OVERRIDE_WIDTH * 4),
+      // Compare and write only authored parts. The shared GPU row stride remains fixed.
+      baseScratch: new Float32Array(SOURCE.program.partCount * 8),
       stateScratch: new Float32Array(8),
       // resolve() hands out one of these per mode instead of a new object per draw; fields are rewritten.
       resolved: null
@@ -2868,6 +2875,7 @@ var PoseRenderer = class {
     }
     this._boundary();
     this.instances.delete(handle);
+    OWNERS.delete(handle);
     this.matrixCache?.forget(RECORD.row);
     this.dirty.state.delete(RECORD.row);
     this.dirty.override.delete(RECORD.row);
@@ -2966,7 +2974,8 @@ var PoseRenderer = class {
     if (RECORD.usedFrame === this.device.stats.frame) {
       this._boundary();
     }
-    const OFFSET = RECORD.row * POSE_WIDTH * 4, DATA = this.cpuData;
+    const DATA = this.cpuData ??= new Float32Array(this.capacity * POSE_WIDTH * 4);
+    const OFFSET = RECORD.row * POSE_WIDTH * 4;
     for (let i = 0; i < PART_COUNT; i++) {
       const POSE = parts[i];
       const MATRIX = POSE.transform, AT = OFFSET + i * 12;
@@ -3151,6 +3160,7 @@ var PoseRenderer = class {
       matrixCache: this.matrixCache?.stats() ?? null,
       stateBytes: this.capacity * (8 + OVERRIDE_WIDTH * 4) * 4,
       cpuPoseBytes: this.cpuTexture ? POSE_WIDTH * this.capacity * 16 : 0,
+      cpuPoseStagingBytes: this.cpuData?.byteLength ?? 0,
       programBytes: this.programTexture ? this.programTexture.width * this.programTexture.height * 16 : 0
     };
   }
@@ -3163,9 +3173,17 @@ var PoseRenderer = class {
     this.matrixCache?.dispose();
     if (this.programTexture) {
       this.device.deleteTexture(this.programTexture);
+      this.programTexture = null;
+    }
+    for (const HANDLE of this.instances.keys()) {
+      OWNERS.delete(HANDLE);
     }
     this.instances.clear();
     this.sources.clear();
+    this.rows.length = 0;
+    this.freeRows.length = 0;
+    this.capacity = 0;
+    this.textureLists = null;
     this.device.canvas.removeEventListener("webglcontextrestored", this.onRestored);
     this.disposed = true;
   }
@@ -12554,7 +12572,8 @@ var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
 var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
 var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
 var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
-var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
+var QUAD_INDICES = Uint16Array.of(0, 1, 2, 2, 1, 3);
 var ATTRIBUTES2 = [
   { name: "a_corner", size: 2, offset: 0 },
   ...["axes", "origin", "albedo", "normal", "ormh", "emissive", "layers", "color", "pbr", "emission"].map(
@@ -12658,7 +12677,8 @@ var Pbr2DRenderer = class {
    * 기존 image atlas 및 복구용 CPU 원본/패딩 bytes는 별도. 프레임 중 재할당하지 않는다.
    * @param {boolean} [options.gpuPoses=false] 기존 GPU pose program을 공유. 선택 시 184B/instance
    * (+24B, 2,048개 기준 CPU/GPU 각각 +48KiB), sampler 5개, vertex attribute 13개가 필요하다.
-   * pose당 기존 state/override 텍스처 비용은 별도이며, GPU 키프레임 연산은 정점 6개마다 실행된다.
+   * pose당 기존 state/override 텍스처 비용은 별도. indexed quad의 고유 정점은 4개(인덱스 6개)다.
+   * 실제 정점 캐시 재사용/키프레임 실행 횟수 및 GPU ms는 기기에 따라 다르다.
    * 동일 pose owner 내 일반/포즈 quad는 한 배치에 남고 추가 pose pass는 만들지 않는다.
    * @param {boolean} [options.heightLighting=false] ORMH.A 높이만으로 조명 위치를 보정한다.
    * 기존 ORM 샘플을 재사용한다. true일 때 +8B/instance(+16KiB씩 기본 CPU/GPU staging).
@@ -12729,6 +12749,7 @@ var Pbr2DRenderer = class {
     this.worldMap = null;
     this.worldFrame = -1;
     this.cornerBuffer = null;
+    this.indexBuffer = null;
     this.instanceBuffer = null;
     try {
       const FRAGMENT3 = pbr2dFragment(maxLights, heightLighting, maxShadowSteps, MAX_WORLD_STEPS);
@@ -12790,8 +12811,10 @@ var Pbr2DRenderer = class {
         }
       }
       this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS2.byteLength });
+      this.indexBuffer = device.createIndexBuffer({ capacityBytes: QUAD_INDICES.byteLength });
       this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
       device.uploadVertices(this.cornerBuffer, CORNERS2);
+      device.uploadIndices(this.indexBuffer, QUAD_INDICES);
     } catch (error) {
       this.dispose();
       throw error;
@@ -12829,8 +12852,9 @@ var Pbr2DRenderer = class {
     this.command = {
       pipeline: this.pipeline,
       buffer: this.cornerBuffer,
+      indexBuffer: this.indexBuffer,
       instanceBuffer: this.instanceBuffer,
-      count: 6,
+      count: QUAD_INDICES.length,
       instances: 1,
       uniforms: this.uniforms,
       textures: MAX_WORLD_STEPS ? [null, null, this.worldMap] : [null, null],
@@ -13233,6 +13257,7 @@ var Pbr2DRenderer = class {
     }
     if (this.restoreCount !== this.device.stats.restores) {
       this.device.uploadVertices(this.cornerBuffer, CORNERS2);
+      this.device.uploadIndices(this.indexBuffer, QUAD_INDICES);
       this.restoreCount = this.device.stats.restores;
     }
     const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
@@ -13306,6 +13331,7 @@ var Pbr2DRenderer = class {
     this.device.deletePipeline(this.posePipeline);
     this.device.deletePipeline(this.pipeline);
     this.device.deleteVertexBuffer(this.cornerBuffer);
+    this.device.deleteIndexBuffer(this.indexBuffer);
     this.device.deleteVertexBuffer(this.instanceBuffer);
     this.staging = null;
   }
@@ -13560,6 +13586,7 @@ export {
   MeshBuilder,
   MeshRenderer,
   Pbr2DRenderer,
+  PoseRenderer,
   PostProcess2D,
   PrimitivePainter,
   TextureAtlasArray,
