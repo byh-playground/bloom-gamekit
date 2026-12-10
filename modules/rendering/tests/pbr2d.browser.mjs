@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 
 /** Shared-light scene with real texture arrays, ordered alpha and context restoration. */
-export async function exercisePbr2D(page) {
-    const RESULT = await page.evaluate(async () => {
+export async function exercisePbr2D(page, materialCapacity = 0) {
+    const RESULT = await page.evaluate(async (materialCapacity) => {
         const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: RENDERER_CLASS } = await import('/dist/rendering.js');
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
@@ -18,6 +18,7 @@ export async function exercisePbr2D(page) {
             maxInstances: 1,
             maxLights: 2,
             lightingModels: ['pbr', 'lit', 'unlit'],
+            materialCapacity,
             atlas: { width: 32, height: 32, layers: 1 },
         });
         const TARGET = DEVICE.createRenderTarget(64, 64);
@@ -90,6 +91,16 @@ export async function exercisePbr2D(page) {
                 'unlit',
             ),
         };
+        const SHEET = RENDERER.createMaterial({
+            textures: {
+                albedo: { width: 2, height: 1, data: Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 255) },
+            },
+        });
+        RESULTS.crop = render([{ material: SHEET, matrix: MATRIX, frame: [1, 0, 1, 1] }], WHITE, [], 'unlit');
+        RESULTS.dimEmission = render([{ material: GLOW, matrix: MATRIX, emissiveIntensity: 0.5 }], BLACK, [], 'unlit');
+        RENDERER.releaseMaterial(SHEET);
+        const REPLACED = RENDERER.createMaterial({ textures: { albedo: PLANE(255, 255, 0) } });
+        RESULTS.reused = render([{ material: REPLACED, matrix: MATRIX }], WHITE, [], 'unlit');
         window.__pbr2dProbe = {
             canvas: CANVAS,
             device: DEVICE,
@@ -99,7 +110,7 @@ export async function exercisePbr2D(page) {
             loss: DEVICE.gl.getExtension('WEBGL_lose_context'),
         };
         return RESULTS;
-    });
+    }, materialCapacity);
     function near(actual, expected) {
         assert.ok(
             actual.every((value, i) => Math.abs(value - expected[i]) <= 2),
@@ -125,6 +136,9 @@ export async function exercisePbr2D(page) {
     near(RESULT.unlitAO.pixel, RESULT.plain.pixel);
     near(RESULT.unlitEmission.pixel, RESULT.emission.pixel);
     near(RESULT.unlitAlpha.pixel, RESULT.alpha.pixel);
+    near(RESULT.crop.pixel, [0, 255, 0, 255]);
+    near(RESULT.dimEmission.pixel, [0, 14, 64, 255]);
+    near(RESULT.reused.pixel, [255, 255, 0, 255]);
     for (const ROW of Object.values(RESULT)) {
         assert.equal(ROW.error, 0);
     }

@@ -66,6 +66,7 @@ export function startPbr(canvas, statsElement) {
         maxInstances: CAPACITY,
         maxLights: MAX_LIGHTS,
         lightingModels: ['pbr', 'lit', 'unlit'],
+        materialCapacity: 64,
         heightLighting: true,
         maxShadowSteps: 16,
         worldShadows: { width: 512, height: 288, maxSteps: 32 },

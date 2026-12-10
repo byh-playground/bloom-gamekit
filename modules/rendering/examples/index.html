@@ -234,6 +234,7 @@
             <div class="pbr-metrics">
                 <div>전체 draw<strong id="pbr-total-draws">—</strong></div>
                 <div>버퍼 업로드/frame<strong id="pbr-upload">—</strong></div>
+                <div>인스턴스 데이터<strong>56B · 재질 ID</strong></div>
                 <div>GPU 자원 예약량<strong id="pbr-memory">—</strong></div>
                 <div>CPU 제출<strong id="pbr-cpu">—</strong></div>
                 <div>GPU timer (지원 시)<strong id="pbr-gpu">—</strong></div>
@@ -343,6 +344,7 @@
             </div>
             <ul>
                 <li>장면 draw는 ceil(인스턴스 / 2,048), sRGB 출력은 1회, Bloom은 저해상도 3회 추가됩니다.</li>
+                <li>재질 테이블로 168B(높이 포함) 대신 56B/instance를 제출합니다. 그림자도 같은 형식을 사용합니다.</li>
                 <li>맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼 합계입니다.</li>
                 <li>
                     LDR은 1을 초과한 광량이 잘리고 HDR은 보존합니다. 비교용 두 출력 경로를 미리 준비하므로 예약량은 두

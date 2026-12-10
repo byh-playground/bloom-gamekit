@@ -54,7 +54,17 @@ Lit은 fragment마다 반사 방향과 diffuse/spec 색을 한 번 계산하고,
 
 Unlit은 ambient/lights를 무시하며 그림자 수광은 허용하지 않습니다. `['unlit']`만 준비하면 normal/ormh 입력을 등록하지 않고 data atlas 및 광원 배열을 생성하지 않습니다. 높이와 그림자 옵션은 lit 또는 pbr이 필요합니다. Unlit의 색과 발광은 다른 경로와 같은 선형 타깃에 제출합니다.
 
-PERF: 선택된 모델마다 프로그램 1개(포즈 지원 시 1개 추가)를 로딩 단계에서 컴파일하고 atlas/버퍼는 공유합니다. 모델마다 draw를 분리하는 명시적인 연속 painter-order 구간은 `ceil(N / maxInstances)`입니다. 섞인 모델을 자동 정렬하거나 재질별로 draw를 만들지 않습니다. 여러 모델을 준비해도 한 구간은 한 모델만 실행합니다. 공통 instance stride 160B(포즈/높이 옵션 별도)는 이번 단계에서 유지하며, Material ID 압축은 별도 최적화입니다. 실제 GPU ms는 기기 측정이 필요합니다.
+PERF: 선택된 모델마다 프로그램 1개(포즈 지원 시 1개 추가)를 로딩 단계에서 컴파일하고 atlas/버퍼는 공유합니다. 모델마다 draw를 분리하는 명시적인 연속 painter-order 구간은 `ceil(N / maxInstances)`입니다. 섞인 모델을 자동 정렬하거나 재질별로 draw를 만들지 않습니다. 여러 모델을 준비해도 한 구간은 한 모델만 실행합니다. 인스턴스 제출 형식은 아래 재질 테이블 옵션에 따라 선택합니다. 실제 GPU ms는 기기 측정이 필요합니다.
+
+### 재질 테이블 (선택형 Material ID)
+
+`materialCapacity: 256`으로 로딩 시 고정 크기 RGBA32F 재질 테이블을 생성합니다. `0`(기본값)은 기존 stream입니다. 기존 재질 핸들과 crop, opacity, emission scale API를 그대로 사용합니다. 등록한 재질의 픽셀 원점·레이어·색·PBR·emission·relief를 행에 저장하고 정점 셰이더에서 ID로 조회합니다. 정적 quad와 GPU pose, 월드 그림자가 모두 같은 테이블과 instance buffer를 공유합니다. 재질 행은 createMaterial 때만 업로드하고 releaseMaterial에서 재사용합니다. 용량 초과는 명시적인 오류이며 기존 재질은 유지합니다. frame 안에서 자동 확장이나 등록을 하지 않습니다.
+
+- 일반: 160B → 56B, Height 포함: 168B → 56B, GPU pose: 184B → 80B, pose+Height: 192B → 80B.
+- 2,000개 × 60fps의 일반 제출량은 19.2MB/s → 6.72MB/s, 절감 12.48MB/s(이론값). 월드 캐스터도 같은 형식을 사용합니다.
+- 재질 행은 6 texel(96B), Height 포함 7 texel(112B)입니다. 256행 GPU 예약량은 24/28KiB이며 복구용 CPU 원본도 유지합니다. 재질 테이블 미선택 시 생성하지 않습니다.
+- 정점당 최대 6/7회 texelFetch와 sampler 하나를 추가합니다. fragment 광원 루프에는 재질 조회를 넣지 않습니다. 실제 indexed vertex cache와 재질 캐시의 효율에 따라 GPU 비용이 달라지므로 실측 전 stream을 기본으로 유지합니다. 테이블 옵션은 전송량 개선이며 GPU 시간/FPS 향상 보장은 아닙니다.
+- 기존 배치 용량과 painter order, 재질/광원 수에 따른 draw 계약은 유지합니다. 예제는 테이블을 사용하고 instance/upload 수치를 표시합니다.
 
 ### 입력 및 사용 계약
 
@@ -132,7 +142,7 @@ PBR.draw(INSTANCES, {
 
 캐스터는 일반 PBR 인스턴스와 같은 재질·월드 변환·crop·GPU pose를 사용합니다. RGBA8 맵의 R에 `z + ORMH.A × relief`를 maxHeight로 정규화해 기록하고 MAX 블렌딩으로 가장 높은 표면만 보존합니다. z<=0은 기준면, maxHeight를 넘으면 포화됩니다. 프레임마다 준비한 맵을 선택된 모든 광원이 공유하며, castShadow와 selfShadow가 함께 지정된 광원은 월드 그림자가 켜져 있으면 월드 검사만 수행합니다. 다른 광원, ambient 및 emission은 유지합니다. 수광 표면은 자신의 높이에서 광선을 시작합니다.
 
-PERF: 512² RGBA8 1MiB(512×288은 0.5625MiB), 기존 인스턴스 stride를 재사용합니다. 캐스터 C개는 `ceil(C / maxInstances)` 추가 draw와 C×stride bytes 추가 제출입니다. 광원마다 맵을 다시 그리지 않습니다. 수광 fragment당 선택된 광원×8/16/32회 nearest height read 상한이며 1080p 1회 피복 × 1광원 × 16 = 최대 33.18M reads/frame입니다. 기본 비활성 상태는 world shader/target을 생성하지 않습니다. 실제 GPU ms는 별도 측정해야 합니다.
+PERF: 512² RGBA8 1MiB(512×288은 0.5625MiB), 기존 인스턴스 stride를 재사용합니다. 캐스터 C개는 `ceil(C / maxInstances)` 추가 draw와 C×stride bytes 추가 제출입니다. 재질 테이블 사용 시 같은 56/80B 경량 형식을 재사용합니다. 광원마다 맵을 다시 그리지 않습니다. 수광 fragment당 선택된 광원×8/16/32회 nearest height read 상한이며 1080p 1회 피복 × 1광원 × 16 = 최대 33.18M reads/frame입니다. 기본 비활성 상태는 world shader/target을 생성하지 않습니다. 실제 GPU ms는 별도 측정해야 합니다.
 
 제약: 직교 XY 높이장으로 겹친 공중 표면이나 투과성/다층 형상은 표현하지 못하며, alphaCutoff 이진 실루엣·nearest 높이·유한 ray 샘플로 인해 얇은 캐스터나 경계가 누락될 수 있습니다. bounds 밖 수광점과 캐스터는 포함되지 않습니다. 카메라 가시 영역 밖 그림자까지 필요하면 bounds에 여유를 둡니다. bias는 월드 단위이고 최소 양자화 간격(maxHeight/255)을 적용합니다. 해상도/steps/광원 수를 늘리기 전에 실제 비용을 확인합니다.
 
@@ -205,7 +215,7 @@ PERF: gpuPoses는 기본 false이며 기존 160B/instance를 유지합니다. tr
 
 - 재질별/광원별 draw를 만들지 않습니다. 연속해서 제출한 PBR instance N개의 draw 수는 `ceil(N / maxInstances)`입니다. 서로 다른 맵/재질은 같은 두 배열의 region/layer로 지정합니다. 광원 수는 draw 수를 늘리지 않습니다. 기존 vector/mesh와 교차 제출할 경우 호출자의 순서 경계에서 추가 draw가 생길 수 있으며 이후 실제 소비자 통합에서 검증합니다.
 - PBR은 정점 4개·인덱스 6개의 공통 indexed quad를 사용합니다. 장면과 월드 높이장 모두 같은 buffer를 사용하며 복구 시에만 재업로드합니다. 장치의 vertices 통계는 여전히 제출 인덱스 수이고 실제 정점 셰이더 실행 횟수와 다릅니다.
-- 일반 instance는 40 float(160B), gpuPoses 선택 시 46 float(184B)를 사용하고 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
+- stream 일반 instance는 40 float(160B), gpuPoses 선택 시 46 float(184B)를 사용하며 Height는 +8B입니다. table 일반은 14 float(56B), pose는 20 float(80B)이고 Height가 stride를 늘리지 않습니다. 한 chunk당 한 번 stream upload합니다. 기존 atlas quad stream의 6 × 84B=504B와 비교한 이론적 제출량이며 FPS 보장은 아닙니다. CPU stage는 생성 시 한 번 할당하고 프레임마다 instance별 배열/객체를 만들지 않습니다.
 - 컬러/데이터 배열은 각각 지정한 크기와 레이어 수로 할당합니다. 1024² × 1 layer RGBA8 계열 배열은 4MiB, 양쪽을 쓰면 8MiB입니다. 사용하지 않는 데이터 배열은 만들지 않으며 재질 맵 부재 시 해당 샘플링은 건너뜁니다. 기존 image atlas는 재사용되는 것이 아니라 독립적이며, 별도 retained CPU pixels도 고려해야 합니다.
 - 광원은 caller가 선택한 가시 목록을 받습니다. 정방향 fragment 비용은 처리한 fragment 수 × 가시 광원 수에 비례할 수 있습니다. 구성된 최대 광원을 초과하면 명시적으로 오류를 내며 자동 생략/품질 변경은 하지 않습니다. Tiled forward light list는 후속 실측을 바탕으로 선택합니다.
 - Height 조명과 자체 그림자는 명시적 옵션이며 기본 경로에서는 연산을 수행하지 않습니다. HDR/Bloom 및 GPU 포즈는 명시적 옵션이며 추가 자원/패스를 비용 계약에 따라 선택합니다.
