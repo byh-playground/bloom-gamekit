@@ -825,3 +825,132 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         'Region reservations: ordered early frames, exact seals, late edge rollback and wide sequence continuity PASS',
     );
 }
+
+// Accepted rows arriving after prediction can fill an already scheduled replay, without scheduling a replay themselves.
+{
+    const GROUP = { id: 'accepted-replay', epoch: 1, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
+    const CONTROLLER = new MultiplayerController({
+        protocol: 'accepted-replay-1',
+        topology: 'star-command',
+        tickRate: 30,
+        inputLimits: { reservationWindowTicks: 6 },
+        rollback: { windowTicks: 6, reservationLeadTicks: 0 },
+    });
+    const HOST = CONTROLLER.createHost({ group: GROUP });
+    function makePlayer() {
+        let value = 0;
+        const REWINDS = [];
+        const REWARDS = [];
+        const WORLD = CONTROLLER.createRollbackReplica({
+            group: GROUP,
+            localPlayerId: 'a',
+            adapter: {
+                save: () => Uint8Array.of(value >>> 8, value & 255),
+                load: ([hi, lo]) => {
+                    value = (hi << 8) | lo;
+                },
+                step({ commands }) {
+                    for (const COMMAND of commands) {
+                        value = 10 * value + COMMAND.payload[0];
+                    }
+                },
+            },
+            onEvent(event) {
+                if (event.type === 'rollback') {
+                    REWINDS.push(event.from);
+                }
+            },
+            onConfirmed({ tick, commands }) {
+                if (tick === 1 && commands.some((command) => command.playerId === 'b')) {
+                    REWARDS.push(tick);
+                }
+            },
+        });
+        return { WORLD, REWINDS, REWARDS, value: () => value };
+    }
+    const BASELINE = makePlayer();
+    const CANDIDATE = makePlayer();
+    const INBOX = createRegionCommandInbox({
+        replica: CANDIDATE.WORLD.replica,
+        onCommand(command) {
+            assert(CANDIDATE.WORLD.receiveAcceptedCommand(command));
+        },
+    });
+    const PLAYERS = [BASELINE, CANDIDATE];
+    const FRAME = (now) => {
+        for (const { WORLD } of PLAYERS) {
+            CONTROLLER.advanceFrame({ now, replica: WORLD });
+        }
+    };
+    FRAME(0);
+    assert.equal(HOST.reserve('b', 0, Uint8Array.of(4), 0), 'accepted');
+    assert.equal(HOST.reserve('b', 1, Uint8Array.of(5), 1), 'accepted');
+    assert(CANDIDATE.WORLD.submitLocal(0, Uint8Array.of(2), (...args) => HOST.reserve('a', ...args) === 'accepted'));
+    assert(BASELINE.WORLD.submitLocal(0, Uint8Array.of(2), (_sequence, _payload, tick) => tick === 1));
+    FRAME(34);
+    assert.equal(CANDIDATE.WORLD.tick, 2);
+    assert.equal(CANDIDATE.value(), 2);
+    assert(
+        INBOX.receive(
+            encodeRegionCommands(GROUP.epoch, [
+                { tick: 1, order: 0, playerIndex: HOST.playerIndex('b'), sequence: 1, payload: Uint8Array.of(5) },
+                { tick: 1, order: 1, playerIndex: HOST.playerIndex('a'), sequence: 0, payload: Uint8Array.of(2) },
+            ]),
+        ),
+    );
+    FRAME(35);
+    assert.equal(CANDIDATE.WORLD.tick, 2);
+    assert.equal(CANDIDATE.value(), 2);
+    assert.deepEqual(CANDIDATE.REWINDS, []);
+    assert.deepEqual(CANDIDATE.REWARDS, []);
+
+    const FIRST = HOST.seal(1);
+    for (const { WORLD } of PLAYERS) {
+        assert(WORLD.replica.receive('relay', FIRST));
+    }
+    INBOX.discardThrough(1);
+    FRAME(36);
+    assert.deepEqual(CANDIDATE.REWINDS, [0]);
+    assert.equal(CANDIDATE.value(), 452);
+    assert.equal(BASELINE.value(), 42);
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
+    assert.deepEqual(CANDIDATE.REWARDS, []);
+
+    const SECOND = HOST.seal(2);
+    assert(BASELINE.WORLD.replica.receive('relay', SECOND));
+    assert(INBOX.receive(encodeRegionCommandSeal(GROUP.epoch, 1, 2, SECOND.commands.length)));
+    FRAME(37);
+    assert.deepEqual(CANDIDATE.REWINDS, [0]);
+    assert.deepEqual(BASELINE.REWINDS, [0, 1]);
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
+    assert.deepEqual(CANDIDATE.REWARDS, [1]);
+    FRAME(38);
+    assert.deepEqual(CANDIDATE.REWARDS, [1]);
+
+    const INITIAL = { tick: 2, order: 0, playerIndex: HOST.playerIndex('b'), sequence: 2, payload: Uint8Array.of(6) };
+    const LATER = { ...INITIAL, order: 1, sequence: 3, payload: Uint8Array.of(7) };
+    assert.equal(HOST.reserve('b', INITIAL.sequence, INITIAL.payload, INITIAL.tick), 'accepted');
+    assert(INBOX.receive(encodeRegionCommands(GROUP.epoch, [INITIAL])));
+    FRAME(39);
+    assert.equal(CANDIDATE.WORLD.tick, 2);
+    FRAME(70);
+    assert.equal(CANDIDATE.value(), 4526);
+    assert.equal(HOST.reserve('b', LATER.sequence, LATER.payload, LATER.tick), 'accepted');
+    assert(INBOX.receive(encodeRegionCommands(GROUP.epoch, [LATER])));
+    FRAME(71);
+    assert.equal(CANDIDATE.value(), 4526);
+    assert.deepEqual(CANDIDATE.REWINDS, [0]);
+
+    // Appending a late row must not change the earlier execution's recorded command list.
+    const THIRD = HOST.seal(3);
+    assert(BASELINE.WORLD.replica.receive('relay', THIRD));
+    assert(INBOX.receive(encodeRegionCommandSeal(GROUP.epoch, 2, 3, THIRD.commands.length)));
+    FRAME(72);
+    assert.deepEqual(CANDIDATE.REWINDS, [0, 2]);
+    assert.equal(CANDIDATE.value(), 45267);
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
+    assert.deepEqual(CANDIDATE.REWARDS, [1]);
+    console.log(
+        'Region reservations: early hints improve existing replay without advancing authority or duplicating rewards PASS',
+    );
+}

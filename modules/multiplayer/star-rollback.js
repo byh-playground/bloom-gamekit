@@ -43,6 +43,7 @@ export class StarRollbackReplica {
     #lastSubmitted = -1;
     #dirtyFrom = Infinity;
     #pending = new Map();
+    #accepted = null;
     #predicted = new Map();
     #sealed = null;
     #busy = false;
@@ -199,6 +200,79 @@ export class StarRollbackReplica {
         }
     }
 
+    /** Stage an ordered reservation for future speculative work without advancing or invalidating the world. */
+    receiveAcceptedCommand({ tick, playerId, sequence, payload } = {}) {
+        this.#checkIdle();
+        const LIMITS = this.#replica.limits;
+        if (
+            this.#reservationLeadTicks === undefined ||
+            !Number.isSafeInteger(tick) ||
+            tick < this.#replica.sealedThrough ||
+            tick >= this.#replica.stopTick ||
+            tick - this.confirmedBoundary >= LIMITS.maxBufferedTicks ||
+            !Number.isSafeInteger(sequence) ||
+            sequence < 0 ||
+            !(payload instanceof Uint8Array) ||
+            payload.length > LIMITS.maxPayloadBytes ||
+            !this.#replica.isPlayerActive(playerId, tick)
+        ) {
+            return false;
+        }
+        const BUFFER = (this.#accepted ??= { byTick: new Map(), count: 0, skippedThrough: -1 });
+        const COMMANDS = BUFFER.byTick.get(tick) ?? [];
+        if (
+            tick <= BUFFER.skippedThrough ||
+            COMMANDS.some((command) => command.playerId === playerId && command.sequence === sequence)
+        ) {
+            return false;
+        }
+        if (BUFFER.count >= LIMITS.maxBufferedCommands) {
+            // Keep only prefixes even if space becomes available in the middle of a tick's stream.
+            BUFFER.skippedThrough = tick;
+            return false;
+        }
+        COMMANDS.push({ tick, playerId, sequence, payload: Uint8Array.from(payload) });
+        BUFFER.byTick.set(tick, COMMANDS);
+        BUFFER.count++;
+        return true;
+    }
+
+    #predictionCommands(tick) {
+        const LOCAL = this.#pending.get(tick) ?? EMPTY;
+        const ACCEPTED = this.#accepted?.byTick.get(tick);
+        if (!ACCEPTED) {
+            return LOCAL;
+        }
+        // Later arrivals for this tick must not change what #predicted records as already executed.
+        const COMMANDS = ACCEPTED.slice();
+        for (const COMMAND of LOCAL) {
+            if (
+                !ACCEPTED.some(
+                    (accepted) => accepted.playerId === this.#playerId && accepted.sequence === COMMAND.sequence,
+                )
+            ) {
+                COMMANDS.push(COMMAND);
+            }
+        }
+        return COMMANDS;
+    }
+
+    #retireAccepted(boundary) {
+        const BUFFER = this.#accepted;
+        if (!BUFFER) {
+            return;
+        }
+        for (const [TICK, COMMANDS] of BUFFER.byTick) {
+            if (TICK < boundary || TICK >= this.#replica.stopTick) {
+                BUFFER.byTick.delete(TICK);
+                BUFFER.count -= COMMANDS.length;
+            }
+        }
+        if (BUFFER.count === 0 && BUFFER.skippedThrough < boundary) {
+            this.#accepted = null;
+        }
+    }
+
     /** Negative receipts cancel only the matching speculative command, never a seal. */
     rejectReservation({ sequence, tick, status } = {}) {
         this.#checkIdle();
@@ -274,6 +348,7 @@ export class StarRollbackReplica {
             }
             this.#predicted.clear();
             this.#pending.clear();
+            this.#accepted = null;
             this.#dirtyFrom = Infinity;
             this.#nextPredictionAt = null;
             this.#lastFrameAt = -Infinity;
@@ -325,7 +400,7 @@ export class StarRollbackReplica {
         if (!Number.isFinite(now) || now < this.#lastFrameAt) {
             throw new RangeError('Invalid star rollback frame clock');
         }
-        const RESET = recovering && (this.#tick > this.confirmedBoundary || this.#pending.size > 0);
+        const RESET = recovering && (this.#tick > this.confirmedBoundary || this.#pending.size > 0 || this.#accepted);
         const RESET_CHANGED = RESET && this.resetPrediction();
         this.#lastFrameAt = now;
         this.#busy = true;
@@ -363,7 +438,7 @@ export class StarRollbackReplica {
                 replayTicks(from, TARGET, (tick) =>
                     this.#step(
                         tick,
-                        SEALED[tick - BASE]?.commands ?? this.#pending.get(tick) ?? EMPTY,
+                        SEALED[tick - BASE]?.commands ?? this.#predictionCommands(tick),
                         tick >= BOUNDARY,
                         true,
                     ),
@@ -403,6 +478,7 @@ export class StarRollbackReplica {
                 count++;
             }
             this.#sealed = null;
+            this.#retireAccepted(this.confirmedBoundary);
             // Build the input reservation lead into the predicted timeline, not into
             // the time a player's input waits locally. Never predict past the bounded history.
             const CAN_PREDICT =
@@ -421,7 +497,7 @@ export class StarRollbackReplica {
                     count < maxSteps &&
                     (count === 0 || nowMs() - START < budgetMs)
                 ) {
-                    this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY, true, false);
+                    this.#step(this.#tick, this.#predictionCommands(this.#tick), true, false);
                     changed = true;
                     count++;
                 }
@@ -439,7 +515,7 @@ export class StarRollbackReplica {
                 const DUE = this.#nextPredictionAt;
                 this.#nextPredictionAt =
                     (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
-                this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY, true, false);
+                this.#step(this.#tick, this.#predictionCommands(this.#tick), true, false);
                 changed = true;
                 count++;
             }
