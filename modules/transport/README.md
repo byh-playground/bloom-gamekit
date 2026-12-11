@@ -317,11 +317,12 @@ for (const [id, link] of CLIENT.transports) {
 
 ## 멀티 서버 가용성
 
-`createMultiplayerAvailability({ protocol, probe, timeoutMs })`는 서버 공급자, 실제 소켓, DOM을 모르는 참가 게이트입니다. 주입하는 `probe({ signal })`는 `{ protocol: string, available: boolean }`을 반환합니다. 기본 Fetch 어댑터를 쓰려면 `createHttpMultiplayerProbe({ url: healthUrl })`를 주입합니다. 다른 API·프록시·서버는 같은 포트만 구현하면 됩니다.
+`createMultiplayerAvailability({ protocol, version, probe, timeoutMs })`는 서버 공급자, 실제 소켓, DOM을 모르는 참가 게이트입니다. 주입하는 `probe({ signal })`는 `{ protocol: string, version?: string, available: boolean }`을 반환합니다. 기본 Fetch 어댑터를 쓰려면 `createHttpMultiplayerProbe({ url: healthUrl })`를 주입합니다. 다른 API·프록시·서버는 같은 포트만 구현하면 됩니다.
 
 ```js
 const AVAILABILITY = createMultiplayerAvailability({
     protocol: 'my-game-1',
+    version: GAME_VERSION,
     probe: createHttpMultiplayerProbe({ url: healthUrl }),
 });
 AVAILABILITY.subscribe(({ canJoin, status }) => lobby.showAvailability({ canJoin, status }));
@@ -329,6 +330,8 @@ AVAILABILITY.start(5000); // 화면에서 나가면 stop(), 인스턴스를 폐�
 ```
 
 - `state.canJoin`은 `ready`일 때만 true입니다. 미설정·확인 중·시간 초과·서버 오류·버전 불일치 시 새 참가를 차단합니다. `check()`의 중복 호출은 진행 중인 요청을 공유하며, `close()`로 중단하고 늦은 결과를 버립니다.
+- `version`을 지정하면 응답의 동일한 프로토콜과 게임 버전이 모두 필요합니다. 유효한 상태 응답의 프로토콜이 다르거나, 필요한 게임 버전이 없거나 다르면 `available: false`여도 `incompatible`입니다. `version`을 생략한 게임은 프로토콜만 비교합니다.
+- WebSocket `hello`·`welcome`에서도 `matchesMultiplayerVersion(local, remote)`에 `{ protocol, version }` 레코드를 전달해 같은 조건으로 확인할 수 있습니다. 게임은 두 방향에서 상대 레코드를 확인한 뒤 세션을 시작합니다.
 - 서버마다 상태 조회 방식이 달라도 참가 화면을 바꿀 필요가 없습니다. 이미 플레이 중인 소켓의 복구는 해당 세션이 처리합니다. 헬스 체크 성공은 그 이후 입장 성공을 보장하지 않습니다.
 - HTTP 엔드포인트는 인증 정보 없이 GET으로 읽고 리다이렉트를 따르지 않습니다. 배포 출처가 다르면 해당 공개 상태 응답에 CORS를 설정합니다. 접속 키·저장·스냅샷을 건강 상태에 넣지 않습니다.
 

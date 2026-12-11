@@ -1,9 +1,21 @@
+/** Compare the expected wire protocol and optional exact game version. */
+export function matchesMultiplayerVersion(local, remote) {
+    return (
+        typeof local?.protocol === 'string' &&
+        local.protocol.length > 0 &&
+        local.protocol === remote?.protocol &&
+        (local.version === undefined ||
+            (typeof local.version === 'string' && local.version.length > 0 && local.version === remote.version))
+    );
+}
+
 // A health probe is a port. Any provider may implement ({ signal }) => report.
-export function createMultiplayerAvailability({ probe, protocol, timeoutMs = 2500 } = {}) {
+export function createMultiplayerAvailability({ probe, protocol, version, timeoutMs = 2500 } = {}) {
     if (
         typeof probe !== 'function' ||
         typeof protocol !== 'string' ||
         !protocol ||
+        (version !== undefined && (typeof version !== 'string' || !version)) ||
         !Number.isFinite(timeoutMs) ||
         timeoutMs <= 0
     ) {
@@ -14,6 +26,7 @@ export function createMultiplayerAvailability({ probe, protocol, timeoutMs = 250
     let poll = null;
     let closed = false;
     const LISTENERS = new Set();
+    const EXPECTED = { protocol, version };
 
     function set(status) {
         if (state.status === status) {
@@ -52,7 +65,7 @@ export function createMultiplayerAvailability({ probe, protocol, timeoutMs = 250
                     if (!report || typeof report.protocol !== 'string' || typeof report.available !== 'boolean') {
                         return 'unavailable';
                     }
-                    if (report.protocol !== protocol) {
+                    if (!matchesMultiplayerVersion(EXPECTED, report)) {
                         return 'incompatible';
                     }
                     return report.available ? 'ready' : 'unavailable';

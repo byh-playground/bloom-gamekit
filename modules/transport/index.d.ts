@@ -411,9 +411,11 @@ export type MultiplayerAvailabilityState = Readonly<{
     canJoin: boolean;
 }>;
 export type MultiplayerHealthProbe = (input: { signal: AbortSignal }) => unknown | Promise<unknown>;
+export function matchesMultiplayerVersion(local: { protocol: string; version?: string }, remote?: unknown): boolean;
 export function createMultiplayerAvailability(options: {
     probe: MultiplayerHealthProbe;
     protocol: string;
+    version?: string;
     timeoutMs?: number;
 }): {
     readonly state: MultiplayerAvailabilityState;

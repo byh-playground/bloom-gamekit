@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { ActionState } from '../../../dist/input.js';
 import { createMultiplayerInputBridge } from '../../../dist/multiplayer.js';
-import { createStarTransports, createWebSocketTransport } from '../../../dist/transport.js';
+import {
+    createHttpMultiplayerProbe,
+    createMultiplayerAvailability,
+    createStarTransports,
+    createWebSocketTransport,
+    matchesMultiplayerVersion,
+} from '../../../dist/transport.js';
 import {
     createRegionInputHost,
     createRegionInputReplica,
@@ -263,3 +271,55 @@ async function verifyImmediateInput() {
     console.log('Immediate input before seal; ordered edges, held dedupe, release and rejection: PASS');
 }
 await verifyImmediateInput();
+
+// Versioned clients recheck a live endpoint as the relay changes deployment and availability.
+async function verifyMultiplayerAdmission() {
+    const PROTOCOL = 'test-game-1';
+    const LOCAL = { protocol: PROTOCOL, version: '2.3.4' };
+    const OTHER_VERSION = { protocol: PROTOCOL, version: '2.3.5' };
+    const OTHER_PROTOCOL = { ...LOCAL, protocol: 'test-game-2' };
+    const LEGACY = { protocol: PROTOCOL };
+    const READY = { ...LOCAL, available: true };
+    let report = READY;
+    const HTTP = createServer((_request, response) => {
+        response.writeHead(report ? 200 : 503, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(report));
+    });
+    HTTP.listen(0, '127.0.0.1');
+    await once(HTTP, 'listening');
+    const PROBE = createHttpMultiplayerProbe({ url: `http://127.0.0.1:${HTTP.address().port}/health` });
+    const VERSIONED_GATE = createMultiplayerAvailability({ ...LOCAL, probe: PROBE });
+    const LEGACY_GATE = createMultiplayerAvailability({ ...LEGACY, probe: PROBE });
+    try {
+        const CASES = [
+            [READY, 'ready', 'ready'],
+            [{ ...LOCAL, available: false }, 'unavailable', 'unavailable'],
+            [{ ...OTHER_VERSION, available: true }, 'incompatible', 'ready'],
+            [{ ...OTHER_VERSION, available: false }, 'incompatible', 'unavailable'],
+            [{ ...LEGACY, available: false }, 'incompatible', 'unavailable'],
+            [{ ...LEGACY, available: true }, 'incompatible', 'ready'],
+            [{ ...OTHER_PROTOCOL, available: true }, 'incompatible', 'incompatible'],
+            [null, 'unavailable', 'unavailable'],
+            [READY, 'ready', 'ready'],
+        ];
+        for (const [BODY, EXPECTED_VERSIONED, EXPECTED_LEGACY] of CASES) {
+            report = BODY;
+            const [VERSIONED, UNVERSIONED] = await Promise.all([VERSIONED_GATE.check(), LEGACY_GATE.check()]);
+            assert.deepEqual(VERSIONED, { status: EXPECTED_VERSIONED, canJoin: EXPECTED_VERSIONED === 'ready' });
+            assert.deepEqual(UNVERSIONED, { status: EXPECTED_LEGACY, canJoin: EXPECTED_LEGACY === 'ready' });
+        }
+        assert.equal(matchesMultiplayerVersion(LOCAL, { ...LOCAL }), true);
+        for (const REMOTE of [OTHER_VERSION, OTHER_PROTOCOL, LEGACY, undefined]) {
+            assert.equal(matchesMultiplayerVersion(LOCAL, REMOTE), false);
+        }
+        assert.equal(matchesMultiplayerVersion(LEGACY, OTHER_VERSION), true);
+        console.log(
+            'Multiplayer admission: exact HTTP readiness, shared handshake match and legacy protocol gate PASS',
+        );
+    } finally {
+        VERSIONED_GATE.close();
+        LEGACY_GATE.close();
+        await new Promise((resolve) => HTTP.close(resolve));
+    }
+}
+await verifyMultiplayerAdmission();
