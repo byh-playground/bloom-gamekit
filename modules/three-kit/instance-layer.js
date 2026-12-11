@@ -25,6 +25,25 @@ function injectInstanceData(shader, shaped) {
     );
 }
 
+/** 인스턴스의 선형 발광 값을 재질의 발광 입력으로 써서 기존 emissiveMap과 조명 경로를 유지합니다. */
+function injectInstanceEmissive(shader) {
+    const VARYING = 'varying vec3 vInstanceEmissive;\n';
+    shader.vertexShader = replaceShaderChunk(
+        replaceShaderChunk(
+            shader.vertexShader,
+            'void main() {',
+            `attribute vec3 instanceEmissive;\n${VARYING}void main() {`,
+        ),
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n    vInstanceEmissive = instanceEmissive;',
+    );
+    shader.fragmentShader = replaceShaderChunk(
+        replaceShaderChunk(shader.fragmentShader, 'void main() {', `${VARYING}void main() {`),
+        'vec3 totalEmissiveRadiance = emissive;',
+        'vec3 totalEmissiveRadiance = vInstanceEmissive;',
+    );
+}
+
 /**
  * 모양 여러 개를 한 geometry로 합칩니다(위치만). 정점마다 모양 번호(aShape)를 붙입니다.
  * 이 geometry로 만든 InstanceLayer는 add()의 shape 인자로 인스턴스마다 모양을 고르고, 모양이 몇 개든 1 draw입니다.
@@ -64,9 +83,9 @@ export function mergeShapes(three, geometries) {
 }
 
 /**
- * 인스턴스 버퍼 한 벌을 three.js `InstancedMesh` 하나(1 draw)로 그립니다: 행렬 + 색 + 투명도(+ 모양).
+ * 인스턴스 버퍼 한 벌을 three.js `InstancedMesh` 하나로 그립니다. 행렬·색·투명도·모양·발광을 인스턴스마다 지정합니다.
  * 프레임마다 begin() → add()… → end()이고, 버퍼는 만들 때 한 번만 할당합니다.
- * 재질은 레이어가 만들어 소유하는 `MeshBasicMaterial`(흰색, 색은 인스턴스 색)입니다.
+ * 기본 재질은 `MeshBasicMaterial`이며 조명·텍스처가 필요하면 `MeshStandardMaterial` 원본을 넘깁니다.
  */
 export class InstanceLayer {
     /**
@@ -79,12 +98,25 @@ export class InstanceLayer {
      * @param {boolean} [options.opaque] 불투명(깊이를 쓰고 알파를 섞지 않음). 기본은 반투명
      * @param {boolean} [options.depthTest] false면 다른 물체에 가려지지 않는 겹쳐 그림
      * @param {number} [options.order] renderOrder
+     * @param {object} [options.material] 복제할 MeshStandardMaterial. 레이어는 복제본을 소유하고, 텍스처는 원본과 공유합니다.
+     *   side·opaque·depthTest 옵션은 기본 재질에 적용됩니다. 원본 재질의 렌더 상태와 셰이더 주입은 복제본에서 사용합니다.
+     * @param {boolean} [options.instanceEmissive] true면 원본 재질의 발광 입력을 인스턴스별 선형 RGB로 받습니다.
      * @param {{ key: string, inject: (shader: object) => void }} [options.extend] 소비자 셰이더 주입.
      *   inject는 이 레이어의 주입 뒤에 onBeforeCompile의 shader를 받고, key는 프로그램 캐시 키에 들어갑니다.
      */
     constructor(
         three,
-        { geometry, capacity, side = three.FrontSide, opaque = false, depthTest = true, order = 0, extend } = {},
+        {
+            geometry,
+            capacity,
+            side = three.FrontSide,
+            opaque = false,
+            depthTest = true,
+            order = 0,
+            material,
+            instanceEmissive = false,
+            extend,
+        } = {},
     ) {
         if (!geometry?.isBufferGeometry || !Number.isSafeInteger(capacity) || capacity < 1) {
             throw new TypeError('InstanceLayer: geometry(BufferGeometry)와 1 이상의 정수 capacity가 필요합니다');
@@ -92,22 +124,36 @@ export class InstanceLayer {
         if (extend !== undefined && (typeof extend.key !== 'string' || typeof extend.inject !== 'function')) {
             throw new TypeError('InstanceLayer: extend는 { key: string, inject(shader) }입니다');
         }
+        if (material !== undefined && !material?.isMeshStandardMaterial) {
+            throw new TypeError('InstanceLayer: material은 MeshStandardMaterial이어야 합니다');
+        }
+        if (instanceEmissive && !material) {
+            throw new TypeError('InstanceLayer: instanceEmissive에는 material이 필요합니다');
+        }
         const SHAPED = Boolean(geometry.getAttribute('aShape'));
-        const MATERIAL = new three.MeshBasicMaterial({
-            color: 0xffffff,
-            transparent: !opaque,
-            depthWrite: opaque,
-            depthTest,
-            side,
-        });
-        // 앞·뒷면이 둘 다 보이는 평면 입자는 한 번에 그립니다(그리는 순서는 인스턴스 순서).
-        MATERIAL.forceSinglePass = true;
-        MATERIAL.onBeforeCompile = (shader) => {
+        const MATERIAL = material
+            ? material.clone()
+            : new three.MeshBasicMaterial({
+                  color: 0xffffff,
+                  transparent: !opaque,
+                  depthWrite: opaque,
+                  depthTest,
+                  side,
+                  forceSinglePass: true,
+              });
+        MATERIAL.color.setHex(0xffffff);
+        const BASE_COMPILE = material?.onBeforeCompile;
+        const BASE_KEY = material ? `:material:${material.customProgramCacheKey()}:${instanceEmissive}` : '';
+        MATERIAL.onBeforeCompile = (shader, renderer) => {
+            BASE_COMPILE?.call(MATERIAL, shader, renderer);
             injectInstanceData(shader, SHAPED);
+            if (instanceEmissive) {
+                injectInstanceEmissive(shader);
+            }
             extend?.inject(shader);
         };
         MATERIAL.customProgramCacheKey = () =>
-            `three-kit-instance:${SHAPED ? 'shaped' : 'plain'}:${opaque ? 'solid' : 'blend'}:${extend?.key ?? ''}`;
+            `three-kit-instance:${SHAPED ? 'shaped' : 'plain'}:${MATERIAL.transparent ? 'blend' : 'solid'}:${extend?.key ?? ''}${BASE_KEY}`;
         // 정적 속성은 geometry와 공유하고, 인스턴스 속성은 레이어마다 따로 가집니다.
         const OWN = new three.BufferGeometry();
         for (const [NAME, ATTRIBUTE] of Object.entries(geometry.attributes)) {
@@ -126,6 +172,13 @@ export class InstanceLayer {
         this.shape = SHAPED ? new three.InstancedBufferAttribute(new Float32Array(capacity), 1) : null;
         if (this.shape) {
             OWN.setAttribute('instanceShape', this.shape);
+        }
+        this.emissive = instanceEmissive ? new three.InstancedBufferAttribute(new Float32Array(capacity * 3), 3) : null;
+        this.baseEmissive = instanceEmissive
+            ? MATERIAL.emissive.clone().multiplyScalar(MATERIAL.emissiveIntensity)
+            : null;
+        if (this.emissive) {
+            OWN.setAttribute('instanceEmissive', this.emissive);
         }
         this.mesh.count = 0;
         this.mesh.visible = false;
@@ -148,8 +201,9 @@ export class InstanceLayer {
      * @param {object} color THREE.Color
      * @param {number} opacity 0..1
      * @param {number} [shape] mergeShapes의 모양 번호(모양 합본일 때만)
+     * @param {{r:number,g:number,b:number}} [emissive] 강도를 반영한 선형 발광 색. 생략하면 원본 재질의 발광 값을 씁니다.
      */
-    add(matrix, color, opacity, shape = 0) {
+    add(matrix, color, opacity, shape = 0, emissive = this.baseEmissive) {
         const I = this.count;
         if (I >= this.capacity) {
             return;
@@ -162,6 +216,9 @@ export class InstanceLayer {
         this.fades[I] = opacity;
         if (this.shapes) {
             this.shapes[I] = shape;
+        }
+        if (this.emissive) {
+            this.emissive.setXYZ(I, emissive.r, emissive.g, emissive.b);
         }
     }
 
@@ -184,6 +241,9 @@ export class InstanceLayer {
         UPLOAD(this.opacity);
         if (this.shape) {
             UPLOAD(this.shape);
+        }
+        if (this.emissive) {
+            UPLOAD(this.emissive);
         }
     }
 

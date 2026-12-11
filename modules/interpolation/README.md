@@ -37,6 +37,23 @@ const loop = createLoop({
 
 어느 시계를 넘길지 고르지 않습니다. `capture`에는 표본이 나온 시각(틱 예정 시각), `frame`에는 화면 프레임 시각을 넘기면 표시 시계는 이 모듈이 맞춥니다([표시 시계](#표시-시계)).
 
+### 움직이는 표시값의 롤백 보정
+
+`CorrectionOffset`은 같은 개체에서 롤백 보정 전의 마지막 표시값을 이어서 그릴 때 쓰는 선택형 스칼라입니다. `interpolation.js`와 `multiplayer.js`에서 가져옵니다. 위치 축과 체력처럼 시간이 지나며 바뀌는 수치마다 별도 인스턴스를 사용합니다.
+
+```js
+import { CorrectionOffset } from './multiplayer.js';
+
+const xOffset = new CorrectionOffset({ durationMs: 120 });
+// 롤백 직후. 보정 전 실제로 그렸던 x에서 이어갑니다.
+xOffset.correct(previousDisplayedX, correctedPose.x, frameTimeMs);
+// 표시할 때마다 현재 표본에 남은 보정량만 더합니다.
+const displayedX = xOffset.sample(currentPose.x, frameTimeMs);
+```
+
+- 보정량은 `이전 표시값 − 보정 직후 목표값`에서 시작해 `durationMs` 안에 선형으로 0에 도달합니다. 다음 보정은 가장 최근의 실제 표시값을 시작점으로 사용합니다. 목표값은 매 프레임 갱신할 수 있고 표시 시각은 뒤로 가지 않습니다.
+- 새 개체·부활·순간이동 등 표시를 바로 바꿀 때 `reset()`을 호출합니다. 수치는 호출자가 표시 모델에만 씁니다. 타임라인의 revision 변경과 기존 불연속 처리는 원래 규칙을 따릅니다.
+
 ## 쓰지 말아야 할 때
 
 | 이런 일                                 | 대신                                                                     |
@@ -128,6 +145,8 @@ static renderSchema = {
 양의 `delayMs`를 사용하는 `PresentationRuntime`은 현재 표본 외에 identity당 최대 `ceil(delayMs / stepMs) + 2`개의 이전 보간 구간을 보관합니다. 생존 identity 수 N, 선언 필드 수 F, 이 상한 H에 대해 보간 이력의 보관 비용은 O(NFH)이며 누적 실행 틱 수에 비례하지 않습니다. 삭제·세대 교체·reset은 기존 수명 계약을 따릅니다. 경로 점의 `durationMs`·`maxPoints` 한도는 별도입니다.
 
 지연 구간이 한도를 벗어나면 같은 id·generation·schema에서만 쓸 예비 구간을 identity당 최대 하나 보관합니다. 다음 capture는 이 구간의 필드·구조 배열과 reset Set을 재사용합니다. 예비 구간은 현재 읽을 수 있는 이력에 속하지 않으며 source·model·path 참조를 비웁니다. 이전 구조 벡터도 각 구간이 직접 소유하므로 예비 배열을 덮어써도 이웃 구간의 null·누락·배열 구조가 바뀌지 않습니다. 객체/배열 STEP 잎은 여전히 원본과 분리해 복사하고 과거 STEP 객체 자체를 수정하지 않습니다. packet 전체의 필드·경로 검증이 끝난 뒤에만 이력을 교체하며, 실패하면 표시 시계·프레임·기존 이력을 유지하고 임시 참조를 정리합니다. 지연 없는 표시·외삽·로컬 preview의 정책은 바뀌지 않습니다.
+
+같은 살아 있는 identity의 새 revision도 이 예비 저장 공간을 활용합니다. reset/load/rollback packet이 모두 검증되면 이전 활성 구간의 저장 공간을 다음 예비 구간으로 돌려 씁니다. 새 revision의 모델과 표시 시계는 새 표본에서 시작하고, 이전 경로와 모델은 유효 기간을 마칩니다.
 
 표본 수집과 새로운 시각의 sample은 선언 필드 수와 경로 구조에 비례합니다. authority와 preview 모두 같은 identity·nowMs의 반복 sample/modelFor는 이미 계산한 모델을 재사용합니다. 몸체·그림자·HUD는 한 프레임 시각을 공유하며 모델을 수정하지 마세요. 같은 시각의 새 capture/capturePreview나 preview 해제는 해당 캐시를 무효화합니다. 모델과 중첩 객체·STEP 출력은 재사용하지만 capture에는 identity 등록·구조가 있는 STEP 표본·경로 등의 할당이 남습니다. 스칼라 STEP 표본은 순환 그래프 검사용 Set을 만들지 않고, 배열/객체 STEP을 처음 만날 때만 검사 Set을 만듭니다. 중첩 값은 같은 검사 그래프를 공유하며 원본과 분리하고 순환·accessor 거부를 유지합니다. 원본 객체의 선언 필드가 accessor인지는 그 객체에서 필드가 처음 생길 때 한 번 검사하고, 이후 capture는 own 속성 확인과 일반 읽기만 합니다. 같은 객체의 필드를 나중에 getter로 다시 정의하는 것은 지원 계약 밖입니다. 같은 구간·보류 상태 안의 다음 sample은 움직이는 수치 필드와 경로 머리만 다시 씁니다. 전체 원본 세계를 복사하지 않으나 큰 subtree를 STEP으로 선언하면 그 비용은 발생합니다. 함수/상수 선언 방식 자체의 속도 우위나 zero-allocation을 주장하지 않습니다. 개발 중 임시 단위 검증 후 코드는 제거하고, 실제 Chromium 입력→중첩 모델→WebGL 픽셀의 고정 시나리오를 로컬에서 실행합니다.
 

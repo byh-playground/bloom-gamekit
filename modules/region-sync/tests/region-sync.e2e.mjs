@@ -551,6 +551,67 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     );
 }
 
+// A variable-size history can reuse a larger retired slot, then fall back to exact copies before exceeding its reserve.
+{
+    const CONTROLLER = new MultiplayerController({
+        protocol: 'raid-reused-history',
+        tickRate: 20,
+        rollback: { windowTicks: 3, maxHistoryBytes: 12 },
+    });
+    const GROUP = { ...group('raid-reused-history', 0, 'relay', ['alice']), hostKind: 'server' };
+    const HOST = CONTROLLER.createHost({ group: GROUP });
+    const LENGTHS = { 11: 6, 12: 1, 13: 1, 14: 1, 15: 2, 16: 7, 20: 3, 21: 10 };
+    const SCRATCH = new Uint8Array(12);
+    let value = 11;
+    const WORLD = CONTROLLER.createRollbackReplica({
+        group: GROUP,
+        localPlayerId: 'alice',
+        adapter: {
+            reuseHistoryBuffers: true,
+            save() {
+                SCRATCH.fill(value);
+                return SCRATCH.subarray(0, LENGTHS[value]);
+            },
+            load(bytes) {
+                value = bytes[0];
+                bytes.fill(0);
+            },
+            step({ commands }) {
+                value += commands.reduce((sum, command) => sum + command.payload[0], 1);
+            },
+        },
+    });
+    function frame(now) {
+        CONTROLLER.advanceFrame({ now, replica: WORLD });
+        SCRATCH.fill(0);
+    }
+    frame(0);
+    frame(50);
+    frame(100);
+    WORLD.replica.receive('relay', HOST.seal(3));
+    frame(150);
+    WORLD.replica.receive('relay', HOST.seal(4));
+    frame(200); // 2 bytes in the retired first slot's 6-byte backing buffer.
+    frame(250); // Replacing a 1-byte buffer with 7 bytes would reserve 15, but only 9 are live.
+    const CHECKPOINT = WORLD.saveConfirmed();
+    assert.deepEqual(CHECKPOINT, { tick: 4, bytes: Uint8Array.of(15, 15) });
+    CHECKPOINT.bytes.fill(123);
+    assert.equal(HOST.submit('alice', 0, Uint8Array.of(4)), 4);
+    WORLD.replica.receive('relay', HOST.seal(5));
+    frame(260);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 5, bytes: Uint8Array.of(20, 20, 20) });
+    assert.equal(value, 21);
+    assert.throws(() => frame(300), {
+        code: 'history-capacity',
+        requiredBytes: 13,
+        maxHistoryBytes: 12,
+        snapshotBytes: 10,
+    });
+    assert.equal(value, 21);
+    assert.equal(WORLD.tick, 6);
+    assert.equal(WORLD.failed, true);
+}
+
 // A slow confirmed-only catch-up must not unconditionally consume a full frame of expensive world steps.
 {
     let elapsed = 0;

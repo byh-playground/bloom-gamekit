@@ -35,6 +35,27 @@ marks.begin();
 marks.add(matrix, color, 0.6, ground.shapes.ring); // 프레임마다
 marks.end();
 
+// 같은 PBR 재질의 파츠. 투명도와 피격 발광은 인스턴스별로 넣습니다.
+const pieces = new InstanceLayer(THREE, {
+    geometry: boxGeometry,
+    capacity,
+    material: partMaterial,
+    instanceEmissive: true,
+});
+scene.add(pieces.mesh);
+pieces.mesh.castShadow = true;
+pieces.mesh.receiveShadow = true;
+const linearEmissive = new THREE.Color();
+pieces.begin();
+pieces.add(
+    part.matrixWorld,
+    part.material.color,
+    1,
+    0,
+    linearEmissive.copy(part.material.emissive).multiplyScalar(part.material.emissiveIntensity),
+);
+pieces.end();
+
 // 선수 6명: 부위마다 뼈 하나, 몇 부위든 본체 1 draw
 const batch = new RigidBatch(THREE);
 scene.add(batch.root);
@@ -63,14 +84,14 @@ batch.setGlow(0, 0.4); // 이 부위만 emissive 가산(재컴파일 없음)
 
 있는 기능은 감싸기만 하고 다시 만들지 않습니다. 더하는 것은 기본 기능에 없는 것뿐입니다.
 
-| 공개 API                  | 감싸는 three.js 기능                                               | 더하는 것                                                                                   |
-| ------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `RenderStats`             | `renderer.info`(`autoReset = false` + 프레임 시작 `reset`)         | 최근 프레임 링과 요약(debug-tools `FrameMetrics`를 그대로 씁니다)                           |
-| `warmUp`                  | `renderer.compile(scene, camera)` + `renderer.render`              | 숨긴 객체·조명을 켜고 화면 1픽셀에 한 번 그려 버퍼·텍스처까지 올린 뒤 되돌림                |
-| `InstanceLayer`           | `InstancedMesh` + `MeshBasicMaterial`, 인스턴스 색                 | 인스턴스 투명도(`instanceOpacity`)·모양 고르기(`instanceShape`) 셰이더 주입, 쓴 칸만 올리기 |
-| `mergeShapes`             | `BufferGeometry`                                                   | 정점마다 모양 번호(`aShape`)                                                                |
-| `RigidBatch`              | `SkinnedMesh` + `Skeleton`(뼈 행렬 텍스처, 그림자 깊이)            | 물체마다 평평한 뼈 하나, 물체별 emissive 가산(`glowMaterial`·`setGlow`) 셰이더 주입         |
-| `mergeColored`·`PartList` | `BufferGeometry`·`BoxGeometry`·`CylinderGeometry`·`SphereGeometry` | 변환·정점 색·물체 번호(skinIndex)·아틀라스 uv를 구워 합치기, 거울 변환의 감김 보정          |
+| 공개 API                  | 감싸는 three.js 기능                                               | 더하는 것                                                                           |
+| ------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `RenderStats`             | `renderer.info`(`autoReset = false` + 프레임 시작 `reset`)         | 최근 프레임 링과 요약(debug-tools `FrameMetrics`를 그대로 씁니다)                   |
+| `warmUp`                  | `renderer.compile(scene, camera)` + `renderer.render`              | 숨긴 객체·조명을 켜고 화면 1픽셀에 한 번 그려 버퍼·텍스처까지 올린 뒤 되돌림        |
+| `InstanceLayer`           | `InstancedMesh` + `MeshBasicMaterial`·`MeshStandardMaterial`       | 인스턴스 투명도·모양 고르기·선형 발광 셰이더 주입, 쓴 칸만 올리기                   |
+| `mergeShapes`             | `BufferGeometry`                                                   | 정점마다 모양 번호(`aShape`)                                                        |
+| `RigidBatch`              | `SkinnedMesh` + `Skeleton`(뼈 행렬 텍스처, 그림자 깊이)            | 물체마다 평평한 뼈 하나, 물체별 emissive 가산(`glowMaterial`·`setGlow`) 셰이더 주입 |
+| `mergeColored`·`PartList` | `BufferGeometry`·`BoxGeometry`·`CylinderGeometry`·`SphereGeometry` | 변환·정점 색·물체 번호(skinIndex)·아틀라스 uv를 구워 합치기, 거울 변환의 감김 보정  |
 
 쓰지 않는 기본 기능과 이유(r180 소스로 확인):
 
@@ -85,10 +106,11 @@ three.js가 필요한 API는 모두 **첫 인자로 three.js 네임스페이스�
 
 `InstanceLayer`·`RigidBatch.glowMaterial`은 `onBeforeCompile`에서 three 내장 셰이더 소스의 문자열을 바꿔 끼웁니다. 모든 주입은 `replaceShaderChunk(source, target, replacement)` 하나를 거치고, **바꿀 대상이 없으면 조용히 넘어가지 않고 오류를 냅니다.** 소비자 주입도 같은 함수를 씁니다.
 
-주입 대상(`MeshBasicMaterial`: `void main() {`·`#include <begin_vertex>`·`vec4 diffuseColor = vec4( diffuse, opacity );`, `MeshStandardMaterial`·`MeshPhysicalMaterial`: `void main() {`·`#include <skinbase_vertex>`·`vec3 totalEmissiveRadiance = emissive;`)이 있는지 확인한 revision:
+`InstanceLayer`는 `void main() {`·`#include <begin_vertex>`·`vec4 diffuseColor = vec4( diffuse, opacity );`에 주입합니다. `MeshStandardMaterial` 계열에서 인스턴스별 발광을 켜면 `vec3 totalEmissiveRadiance = emissive;`도 바꿉니다. `RigidBatch.glowMaterial`은 `#include <skinbase_vertex>`와 발광 초기값에 주입합니다.
 
 | revision | 근거                                                                                                                                                 |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| r160     | 소울모리 vendored three.js의 `InstanceLayer`를 Chromium WebGL에서 구동해 PBR 인스턴스별 발광·투명도 픽셀과 그림자 패스 제출을 확인했습니다.          |
 | r170     | GitHub `mrdoob/three.js` 태그 `r170`의 `meshbasic.glsl.js`·`meshphysical.glsl.js`(정점·조각 각 1회), `WebGLProgram.js`의 `attribute vec4 skinIndex;` |
 | r180     | 같은 파일의 태그 `r180`(두 셰이더 파일은 r170과 바이트 단위로 같음)                                                                                  |
 | r186     | 저장소 devDependency `three@0.186.1`. 고정 시나리오 `tests/three-kit.e2e.mjs`가 실제 `THREE.ShaderLib`에 주입해 봅니다                               |
@@ -128,7 +150,8 @@ const cloud = new InstanceLayer(THREE, {
 
 - `new RenderStats(renderer, { capacity = 240, stages = [], counters = [], hitch, trace })`: `begin()`·`end()`로 한 프레임을 감쌉니다. `snapshot()`은 debug-tools `FrameMetrics.snapshot`(보관한 히치 포함), `line()`은 진단 한 줄, `metrics`는 그 `FrameMetrics`입니다. 게임이 같은 프레임에 적을 단계 시간·입력 수는 `stages`·`counters`로 이름을 더하고 `begin()`~`end()` 사이에 `metrics.stage`·`metrics.count`로 적습니다. 튄 프레임 기록은 `metrics.hitchText()`로, 표시 counter(`trace: { counters: ['jump'] }`) 주변 프레임은 `metrics.traceText()`로 진단 글에 붙입니다(기준은 [debug-tools](../debug-tools/README.md#튄-프레임히치-보관), [표시 프레임 추적](../debug-tools/README.md#표시-프레임-추적)). 카운터는 `drawCalls`·`triangles`·`programs`(지금까지 만든 프로그램 수)·`textures`입니다. 그림자 패스의 draw도 `drawCalls`에 들어갑니다.
 - `warmUp(renderer, scene, camera)`: 숨긴 객체를 모두 보이게 하고(화면 밖 객체도 올리려고 `frustumCulled`도 잠깐 끔) 렌더 타깃을 화면(`null`)으로 두고 scissor를 1픽셀로 줄여 `renderer.compile`·`renderer.render`·`renderer.clear` 뒤, `finally`에서 숨김·`frustumCulled`·렌더 타깃·scissor·`shadowMap.needsUpdate`·`info.render`(그리기·삼각형·점·선 수)를 되돌립니다. 숨긴 것은 플레이 중 보일 것이라고 가정합니다(숨긴 조명이 켜진 변종으로 컴파일됩니다). 소비자가 더 준비할 것(예: 화면 복사 패스)은 `warmUp` 뒤에 자기 코드로 부릅니다.
-- `new InstanceLayer(THREE, { geometry, capacity, side, opaque, depthTest, order, extend })`: `mesh`(장면에 넣음)·`material`(레이어 소유)·`begin()`·`add(matrix, color, opacity, shape)`·`end()`·`dispose()`. geometry에 `aShape`가 있으면 모양 합본입니다. 넘치는 `add()`는 그리지 않고, 빈 프레임은 `visible = false`입니다. 레이어끼리 같은 geometry를 넘기면 정적 속성을 공유합니다. 같은 `extend.key`를 쓰는 레이어끼리는 셰이더 프로그램이 하나로 공유되고, 재질 객체(`MeshBasicMaterial`)만 레이어마다 따로 생깁니다.
+- `new InstanceLayer(THREE, { geometry, capacity, side, opaque, depthTest, order, material, instanceEmissive, extend })`: `mesh`(장면에 넣음)·`material`(레이어 소유)·`begin()`·`add(matrix, color, opacity, shape, emissive)`·`end()`·`dispose()`. geometry에 `aShape`가 있으면 모양 합본입니다. 넘치는 `add()`는 그리지 않고, 빈 프레임은 `visible = false`입니다. 레이어끼리 같은 geometry를 넘기면 정적 속성을 공유합니다.
+- `material`을 넘기면 `MeshStandardMaterial` 계열을 복제하고, 인스턴스 색을 곱할 수 있도록 복제본의 기본 색을 흰색으로 설정합니다. 투명도·깊이·블렌딩·텍스처와 기존 셰이더 특성은 원본 재질을 따릅니다. `opacity`는 재질 투명도에 곱합니다. `instanceEmissive`의 `emissive`는 강도를 곱한 선형 `{r, g, b}` 값이며, 생략하면 원본 재질의 발광 값을 사용합니다. 렌더 순서와 `castShadow`·`receiveShadow`는 게임이 `mesh`에 설정합니다. 반투명 인스턴스의 정렬은 `add()` 순서로 정합니다.
 - `mergeShapes(THREE, { 이름: geometry })` → `{ geometry, shapes }`: 위치만 합칩니다(법선·uv 없음, `MeshBasicMaterial` 전용).
 - `new RigidBatch(THREE)`: `root`·`add()`(첫 `mesh()` 전에만)·`bone(i)`·`mesh(geometry, material)`·`setGeometry(mesh, geometry)`·`glowMaterial(material)`·`setGlow(i, value)`·`dispose()`(geometry·뼈 텍스처 해제, 재질은 소비자 소유). `glowMaterial`의 값은 물체 4개당 uniform vec4 하나라 물체 수가 정점 셰이더 uniform 한도 안이어야 합니다.
 - `mergeColored(THREE, [{ geometry, color, matrix, body, uvRect }])`, `new PartList(THREE)`(`body`·`add(geometry, color, { position, rotation, scale, parent, body, uvRect })`·`box`·`cylinder`·`sphere`·`build()`): 정점 색·물체 번호·아틀라스 uv를 구워 합칩니다. 거울 변환(행렬식 < 0)은 감김을 뒤집어 앞면을 지킵니다. `body`·`uvRect`는 모든 도형에 있거나 모두 없어야 합니다.
@@ -157,7 +180,7 @@ const cloud = new InstanceLayer(THREE, {
 
 ## 그리기 수(DEV-034)
 
-`InstanceLayer` 하나와 `RigidBatch` 메시 하나는 각각 1 draw이고, 인스턴스 수·모양 수·물체 수·색 수로 늘지 않습니다. 렌더 상태(재질·투명/불투명·깊이 테스트·renderOrder)가 다른 것만 따로 그립니다. 그림자를 드리우면 그림자 패스에서 1 draw씩 더합니다.
+`InstanceLayer` 하나와 `RigidBatch` 메시 하나는 각각 패스당 1 draw입니다. 렌더 상태(재질·투명/불투명·깊이 테스트·renderOrder)가 다른 것만 따로 그립니다. 인스턴스 투명도는 색상 패스에 적용하고, 그림자와 양면 투명 재질의 패스 수는 three.js 재질 설정을 따릅니다.
 
 ## 시험과 예제
 

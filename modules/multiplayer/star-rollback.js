@@ -1,4 +1,4 @@
-import { StateHistory } from '../_rollback-shared/history.js';
+import { ReusableStateHistory, StateHistory } from '../_rollback-shared/history.js';
 import { replayTicks } from '../_rollback-shared/replay-ticks.js';
 import { createRegionInputReplica } from '../region-sync/index.js';
 
@@ -31,10 +31,12 @@ export class StarRollbackReplica {
     #window;
     #tickMs;
     #reservationLeadTicks;
+    #primeHeadroomTicks;
     #maxHistoryBytes;
     #onEvent;
     #onConfirmed;
     #history;
+    #reuseHistoryBuffers;
     #tick;
     #nextPredictionAt = null;
     #lastFrameAt = -Infinity;
@@ -54,6 +56,7 @@ export class StarRollbackReplica {
         tickMs,
         maxHistoryBytes,
         reservationLeadTicks,
+        primeHeadroomTicks = 0,
         onEvent,
         onConfirmed,
     }) {
@@ -83,8 +86,10 @@ export class StarRollbackReplica {
         this.#window = windowTicks;
         this.#tickMs = tickMs;
         this.#reservationLeadTicks = reservationLeadTicks;
+        this.#primeHeadroomTicks = primeHeadroomTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
-        this.#history = new StateHistory(windowTicks + 1, maxHistoryBytes);
+        this.#reuseHistoryBuffers = adapter.reuseHistoryBuffers === true;
+        this.#history = this.#newHistory();
         this.#onEvent = onEvent;
         this.#onConfirmed = onConfirmed;
         this.#tick = this.#replica.tick;
@@ -105,6 +110,11 @@ export class StarRollbackReplica {
         return this.#replica.tick;
     }
 
+    /** True once the live world has reached its preferred execution headroom. */
+    get primed() {
+        return this.#primeHeadroomTicks === 0 || this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks;
+    }
+
     get failed() {
         return this.#failed || this.#replica.failed;
     }
@@ -115,19 +125,25 @@ export class StarRollbackReplica {
         }
     }
 
-    #save() {
+    #newHistory() {
+        const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
+        return new HISTORY(this.#window + 1, this.#maxHistoryBytes);
+    }
+
+    #snapshotBytes() {
         const BYTES = this.#adapter.save();
         if (!(BYTES instanceof Uint8Array) || BYTES.byteLength > this.#maxHistoryBytes) {
             throw new RangeError('Star rollback snapshot must fit the declared byte budget');
         }
-        return Uint8Array.from(BYTES);
+        return BYTES;
     }
 
     /** Safe for bootstrap donors. Never exports the speculative head. */
     saveConfirmed() {
         this.#checkIdle();
         const TICK = this.confirmedBoundary;
-        const BYTES = this.#tick === TICK ? this.#save() : this.#history.get(TICK).bytes.slice();
+        const BYTES =
+            this.#tick === TICK ? Uint8Array.from(this.#snapshotBytes()) : this.#history.get(TICK).bytes.slice();
         return { tick: TICK, bytes: BYTES };
     }
 
@@ -158,8 +174,11 @@ export class StarRollbackReplica {
             }
             this.#lastSubmitted = sequence;
             const TICK = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+            const LIMIT = this.confirmedBoundary + this.#window;
+            // A seal can open the next live tick before the next frame applies it.
+            const AT_LIVE_LIMIT = this.#primeHeadroomTicks > 0 && TICK === this.#tick && TICK === LIMIT;
             if (
-                TICK >= this.confirmedBoundary + this.#window ||
+                (TICK >= LIMIT && !AT_LIVE_LIMIT) ||
                 TICK >= this.#replica.stopTick ||
                 !this.#replica.isPlayerActive(this.#playerId, TICK)
             ) {
@@ -218,7 +237,7 @@ export class StarRollbackReplica {
 
     #step(tick, commands, predicted, resimulating) {
         if (predicted) {
-            this.#history.put({ tick, bytes: this.#save() });
+            this.#history.putCopy(tick, this.#snapshotBytes());
             this.#predicted.set(tick, commands);
         }
         this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
@@ -251,7 +270,7 @@ export class StarRollbackReplica {
                 this.#restore(FROM);
             }
             if (TARGET > FROM) {
-                this.#history = new StateHistory(this.#window + 1, this.#maxHistoryBytes);
+                this.#history = this.#newHistory();
             }
             this.#predicted.clear();
             this.#pending.clear();
@@ -384,19 +403,42 @@ export class StarRollbackReplica {
                 count++;
             }
             this.#sealed = null;
-            if (
+            // Build the input reservation lead into the predicted timeline, not into
+            // the time a player's input waits locally. Never predict past the bounded history.
+            const CAN_PREDICT =
                 !recovering &&
-                count < maxSteps &&
                 (this.#replica.group.players.includes(this.#playerId) ||
-                    this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1)) &&
+                    this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1));
+            if (this.#primeHeadroomTicks > 0 && CAN_PREDICT) {
+                const FLOOR = Math.min(
+                    this.#replica.sealedThrough + this.#primeHeadroomTicks,
+                    this.confirmedBoundary + this.#window,
+                    this.#replica.stopTick,
+                );
+                while (
+                    this.#tick < FLOOR &&
+                    this.#tick >= this.#replica.sealedThrough &&
+                    count < maxSteps &&
+                    (count === 0 || nowMs() - START < budgetMs)
+                ) {
+                    this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY, true, false);
+                    changed = true;
+                    count++;
+                }
+            }
+            const IMMEDIATE_INPUT = this.#primeHeadroomTicks > 0 && this.#pending.has(this.#tick);
+            if (
+                CAN_PREDICT &&
+                count < maxSteps &&
                 this.#tick >= this.#replica.sealedThrough &&
                 this.#tick < this.#replica.stopTick &&
                 this.#tick - this.confirmedBoundary < this.#window &&
-                (this.#nextPredictionAt === null || this.#nextPredictionAt <= now) &&
+                (IMMEDIATE_INPUT || this.#nextPredictionAt === null || this.#nextPredictionAt <= now) &&
                 (count === 0 || nowMs() - START < budgetMs)
             ) {
                 const DUE = this.#nextPredictionAt;
-                this.#nextPredictionAt = (DUE !== null && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
+                this.#nextPredictionAt =
+                    (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
                 this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY, true, false);
                 changed = true;
                 count++;

@@ -7,6 +7,7 @@ const CACHE = new WeakMap();
 // so a model still holds exactly these values and a later write only needs the fields that changed.
 const WRITTEN = new WeakMap();
 const ARRAY_KEY = /^(0|[1-9][0-9]*)$/;
+const FLAT_SHAPES = Object.freeze([]);
 
 /** STEP는 원본 참조가 아닌 분리된 plain-data 표본입니다. getter와 순환 그래프는 거부합니다. */
 export function copyRenderData(value, seen) {
@@ -184,6 +185,7 @@ export function compileRenderSchema(type) {
         root: ROOT,
         nodes: NODES,
         policies: POLICIES,
+        flatNumeric: ROOT.list.every((node) => node.field !== undefined && !node.discrete),
     };
     CACHE.set(type, PLAN);
     return PLAN;
@@ -194,6 +196,35 @@ export function captureRenderData(plan, source, into) {
     if (!source || typeof source !== 'object') {
         throw new TypeError('Render source must be an object');
     }
+    if (plan.flatNumeric) {
+        const DATA = into ?? { values: new Array(plan.fields.length), shapes: FLAT_SHAPES },
+            LIST = plan.root.list,
+            CHECKED_FIELDS = checkedFields(source, plan.root);
+        // A flat schema writes every value, including nullable or missing fields, and has no parent shapes.
+        for (let i = 0; i < LIST.length; i++) {
+            const NODE = LIST[i],
+                VALUE = fieldAt(source, NODE.key, CHECKED_FIELDS, i);
+            DATA.values[NODE.field] = VALUE == null ? VALUE : finiteRenderValue(plan.fields[NODE.field], VALUE);
+        }
+        return DATA;
+    }
+    return captureStructuredRenderData(plan, source, into);
+}
+
+function finiteRenderValue(field, value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new TypeError('Render field must be finite: ' + field.name);
+    }
+    if (field.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
+        throw new RangeError('Render CYCLE requires 0..1: ' + field.name);
+    }
+    if ((field.code === RenderObject.COUNTDOWN_MS || field.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
+        throw new RangeError('Render countdown must be nonnegative: ' + field.name);
+    }
+    return value;
+}
+
+function captureStructuredRenderData(plan, source, into) {
     const VALUES = into?.values ?? new Array(plan.fields.length),
         SHAPES = into?.shapes ?? new Array(plan.nodes.length);
     // A reusable interval clears these arrays on retirement or rejected preparation. Do not clear them twice;
@@ -214,19 +245,7 @@ export function captureRenderData(plan, source, into) {
                 }
                 VALUES[node.field] = copyRenderData(value);
             } else {
-                if (typeof value !== 'number' || !Number.isFinite(value)) {
-                    throw new TypeError('Render field must be finite: ' + FIELD.name);
-                }
-                if (FIELD.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
-                    throw new RangeError('Render CYCLE requires 0..1: ' + FIELD.name);
-                }
-                if (
-                    (FIELD.code === RenderObject.COUNTDOWN_MS || FIELD.code === RenderObject.COUNTDOWN_SECONDS) &&
-                    value < 0
-                ) {
-                    throw new RangeError('Render countdown must be nonnegative: ' + FIELD.name);
-                }
-                VALUES[node.field] = value;
+                VALUES[node.field] = finiteRenderValue(FIELD, value);
             }
             return;
         }

@@ -22,6 +22,9 @@ function copyFields(values, out = []) {
     }
     return out;
 }
+function matchesLiveTrack(track, generation, plan) {
+    return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
+}
 // A spare never crosses identity/generation/schema. Keep its identity for an old #models WeakMap owner, but
 // release world/model/path references and invalidate every cache that used the interval or array identity.
 function retireInterval(track) {
@@ -29,10 +32,12 @@ function retireInterval(track) {
     track.history = track.spare = track.previous = undefined;
     track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = undefined;
     track.movingFor = track.movingFields = track.movingWrites = undefined;
-    track.target?.values.fill(undefined);
-    track.target?.shapes.fill(undefined);
-    track.from?.fill(undefined);
-    track.initialShapes?.fill(undefined);
+    if (!track.plan?.flatNumeric) {
+        track.target?.values.fill(undefined);
+        track.target?.shapes.fill(undefined);
+        track.from?.fill(undefined);
+        track.initialShapes?.fill(undefined);
+    }
     track.heldFields?.clear();
 }
 
@@ -551,13 +556,9 @@ export class PresentationRuntime {
                 const PLAN = compileRenderSchema(ENTITY.type ?? SOURCE.constructor);
                 const OLD = this.#tracks.get(ENTITY.id),
                     PREVIEW = this.#preview.get(ENTITY.id),
-                    SAME =
-                        MODE === 'continuous' &&
-                        OLD &&
-                        OLD.generation === GENERATION &&
-                        OLD.plan === PLAN &&
-                        !Number.isFinite(OLD.removedAt),
-                    REUSABLE = this.#delayMs && SAME ? OLD.spare : undefined;
+                    MATCHES = matchesLiveTrack(OLD, GENERATION, PLAN),
+                    SAME = MODE === 'continuous' && MATCHES,
+                    REUSABLE = this.#delayMs && MATCHES ? OLD.spare : undefined;
                 const TERMINAL = ENTITY.endTimeMs !== undefined,
                     SAMPLE_TIME_MS = TERMINAL ? finite(ENTITY.endTimeMs, 'endTimeMs') : TIME_MS;
                 if (TERMINAL) {
@@ -768,10 +769,12 @@ export class PresentationRuntime {
                     }
                     TRACK.previous = OLD;
                     TRACK.continuous = SAME && !SNAP;
-                    TRACK.initialShapes = copyFields(
-                        SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
-                        TRACK.initialShapes,
-                    );
+                    TRACK.initialShapes = PLAN.flatNumeric
+                        ? TARGET.shapes
+                        : copyFields(
+                              SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
+                              TRACK.initialShapes,
+                          );
                     // Shape and descendants are one state. Holding only the old shape with reset
                     // target fields can expose {}, or interpolate fields from different phases.
                     TRACK.heldFields = RESET;
@@ -834,7 +837,11 @@ export class PresentationRuntime {
                 if (OLD) {
                     OLD.spare = undefined;
                 }
-                const RETIRED = commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT);
+                // A reset drops all readable history. Recycle the prior active interval only
+                // now that validation is complete, keeping the new revision's model detached.
+                const RETIRED =
+                    commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ??
+                    (CHANGED && matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : undefined);
                 if (RETIRED) {
                     retireInterval(RETIRED);
                 }
