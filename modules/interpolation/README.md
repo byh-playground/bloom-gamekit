@@ -37,6 +37,23 @@ const loop = createLoop({
 
 어느 시계를 넘길지 고르지 않습니다. `capture`에는 표본이 나온 시각(틱 예정 시각), `frame`에는 화면 프레임 시각을 넘기면 표시 시계는 이 모듈이 맞춥니다([표시 시계](#표시-시계)).
 
+### 움직이는 표시값의 롤백 보정
+
+`CorrectionOffset`은 같은 개체에서 롤백 보정 전의 마지막 표시값을 이어서 그릴 때 쓰는 선택형 스칼라입니다. `interpolation.js`와 `multiplayer.js`에서 가져옵니다. 위치 축과 체력처럼 시간이 지나며 바뀌는 수치마다 별도 인스턴스를 사용합니다.
+
+```js
+import { CorrectionOffset } from './multiplayer.js';
+
+const xOffset = new CorrectionOffset({ durationMs: 120 });
+// 롤백 직후. 보정 전 실제로 그렸던 x에서 이어갑니다.
+xOffset.correct(previousDisplayedX, correctedPose.x, frameTimeMs);
+// 표시할 때마다 현재 표본에 남은 보정량만 더합니다.
+const displayedX = xOffset.sample(currentPose.x, frameTimeMs);
+```
+
+- 보정량은 `이전 표시값 − 보정 직후 목표값`에서 시작해 `durationMs` 안에 선형으로 0에 도달합니다. 다음 보정은 가장 최근의 실제 표시값을 시작점으로 사용합니다. 목표값은 매 프레임 갱신할 수 있고 표시 시각은 뒤로 가지 않습니다.
+- 새 개체·부활·순간이동 등 표시를 바로 바꿀 때 `reset()`을 호출합니다. 수치는 호출자가 표시 모델에만 씁니다. 타임라인의 revision 변경과 기존 불연속 처리는 원래 규칙을 따릅니다.
+
 ## 쓰지 말아야 할 때
 
 | 이런 일                                 | 대신                                                                     |

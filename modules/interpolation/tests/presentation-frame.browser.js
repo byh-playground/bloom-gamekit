@@ -5,12 +5,26 @@ export async function runFrameChecks(page) {
             RenderObject: R,
             PresentationRuntime: PRESENTATION_RUNTIME,
             InterpolationTimeline: INTERPOLATION_TIMELINE,
+            CorrectionOffset: CORRECTION_OFFSET,
         } = await import('/dist/interpolation.js');
         const CHECK = (ok, message) => {
             if (!ok) {
                 throw new Error(message);
             }
         };
+        const CORRECTION = new CORRECTION_OFFSET({ durationMs: 100 });
+        CORRECTION.correct(10, 0, 0);
+        CHECK(CORRECTION.sample(0, 0) === 10, 'correction starts from the displayed value');
+        CHECK(CORRECTION.sample(7, 50) === 12, 'remaining offset follows a moving render target');
+        CHECK(CORRECTION.sample(8, 40) === 13, 'stale timestamps never increase the offset');
+        CORRECTION.correct(13, 2, 50);
+        CHECK(
+            CORRECTION.sample(2, 50) === 13 && CORRECTION.sample(5, 100) === 10.5 && CORRECTION.sample(6, 150) === 6,
+            'repeated corrections maintain continuity and end exactly at the evolving target',
+        );
+        CORRECTION.correct(6, 12, 150);
+        CORRECTION.reset();
+        CHECK(CORRECTION.sample(12, 150) === 12, 'clearing correction preserves a teleport snap');
         class Shot extends R {
             static renderSchema = {
                 x: R.POSITION_X,
@@ -1468,6 +1482,7 @@ export async function runFrameChecks(page) {
             pathCorner: 'PASS',
             lifetime: 'PASS',
             rollback: 'PASS',
+            correctionOffset: 'PASS',
             teleport: 'PASS',
             preview: 'PASS',
             frameGuard: 'PASS',
