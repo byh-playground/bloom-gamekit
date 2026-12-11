@@ -5,6 +5,22 @@ export type Three = any;
 /** three.js 객체(WebGLRenderer·Scene·Camera·BufferGeometry·Material·Matrix4·Color 등). */
 type ThreeObject = any;
 
+/** Render-only correction for a moving local Three.js pose. */
+export function createPoseCorrection(
+    three: Three,
+    options?: { durationMs?: number; position?: boolean },
+): {
+    /** Re-anchor to the displayed pose and report whether any axis needs correction. */
+    correct(
+        shown: { position: ThreeObject; quaternion: ThreeObject; scale: ThreeObject },
+        target: { position: ThreeObject; quaternion: ThreeObject; scale: ThreeObject },
+        nowMs: number,
+    ): boolean;
+    /** Apply a temporary correction and report whether it changed the render object. */
+    apply(target: ThreeObject, nowMs: number): boolean;
+    reset(): void;
+};
+
 export class RenderStats {
     /** `stages`·`counters`는 게임이 같은 프레임에 `metrics.stage`·`metrics.count`로 적을 이름입니다(counters는 기본 넷 뒤). */
     constructor(

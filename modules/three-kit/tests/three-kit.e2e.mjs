@@ -4,7 +4,15 @@
 // (4) 주입 대상이 없는 셰이더는 오류, (5) 인스턴스 레이어의 칸 넘침·빈 프레임을 확인합니다. 그리기·드로우콜은 미리보기 시나리오가 봅니다.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { InstanceLayer, PartList, RigidBatch, mergeColored, mergeShapes, warmUp } from '../../../dist/three-kit.js';
+import {
+    InstanceLayer,
+    PartList,
+    RigidBatch,
+    createPoseCorrection,
+    mergeColored,
+    mergeShapes,
+    warmUp,
+} from '../../../dist/three-kit.js';
 
 const SHADER = (name) => ({
     uniforms: {},
@@ -224,4 +232,90 @@ for (const FAIL of [false, true]) {
     assert.deepEqual([INFO.render.calls, INFO.render.triangles], [3, 30], '준비용 그리기는 통계에 남지 않습니다');
 }
 assert.equal(INFO.render.frame, 9, '프레임 번호는 되돌리지 않습니다');
+
+// After rollback, preserve the last displayed pose and close the gap to a moving render target.
+{
+    const YAW = new THREE.Vector3(0, 1, 0);
+    const SHOWN = new THREE.Object3D();
+    const TARGET = new THREE.Object3D();
+    const CORRECTION = createPoseCorrection(THREE);
+    SHOWN.position.set(1, 2, 3);
+    SHOWN.scale.set(2, 3, 4);
+    SHOWN.quaternion.setFromAxisAngle(YAW, THREE.MathUtils.degToRad(359));
+    TARGET.position.set(5, 6, 7);
+    TARGET.quaternion.setFromAxisAngle(YAW, THREE.MathUtils.degToRad(1));
+    const ANCHOR = SHOWN.clone(false);
+    assert.equal(CORRECTION.correct(SHOWN, TARGET, 100), true);
+    SHOWN.position.set(0, 0, 0);
+    SHOWN.quaternion.identity();
+    SHOWN.scale.setScalar(1);
+    assert.equal(CORRECTION.apply(TARGET, 100), true);
+    assert.ok(TARGET.position.equals(ANCHOR.position));
+    assert.ok(TARGET.quaternion.equals(ANCHOR.quaternion));
+    assert.ok(TARGET.scale.equals(ANCHOR.scale));
+
+    TARGET.position.set(9, 7, 6);
+    TARGET.scale.set(1, 2, 3);
+    TARGET.quaternion.setFromAxisAngle(YAW, THREE.MathUtils.degToRad(21));
+    assert.equal(CORRECTION.apply(TARGET, 150), true);
+    assert.deepEqual(TARGET.position.toArray(), [7, 5, 4]);
+    assert.deepEqual(TARGET.scale.toArray(), [1.5, 3, 4.5]);
+    const SHORTEST = new THREE.Quaternion().setFromAxisAngle(YAW, THREE.MathUtils.degToRad(20));
+    assert.ok(TARGET.quaternion.angleTo(SHORTEST) < 1e-7, '359° to 1° takes the shortest arc around the moving target');
+
+    const REANCHOR = TARGET.clone(false);
+    TARGET.position.set(12, 15, 17);
+    TARGET.scale.setScalar(2);
+    TARGET.quaternion.setFromAxisAngle(YAW, THREE.MathUtils.degToRad(30));
+    assert.equal(CORRECTION.correct(REANCHOR, TARGET, 150), true);
+    assert.equal(CORRECTION.apply(TARGET, 150), true);
+    assert.ok(TARGET.position.equals(REANCHOR.position));
+    assert.ok(TARGET.quaternion.equals(REANCHOR.quaternion));
+    assert.ok(TARGET.scale.equals(REANCHOR.scale));
+
+    TARGET.position.set(14, 16, 18);
+    TARGET.scale.setScalar(3);
+    TARGET.quaternion.setFromAxisAngle(YAW, THREE.MathUtils.degToRad(50));
+    const FINAL = TARGET.clone(false);
+    assert.equal(CORRECTION.apply(TARGET, 250), false);
+    assert.ok(TARGET.position.equals(FINAL.position));
+    assert.ok(TARGET.quaternion.equals(FINAL.quaternion));
+    assert.ok(TARGET.scale.equals(FINAL.scale));
+}
+
+// Translation may be owned by another renderer path. Local rotation still follows the moving basis.
+{
+    const X = new THREE.Vector3(1, 0, 0);
+    const Y = new THREE.Vector3(0, 1, 0);
+    const Z = new THREE.Vector3(0, 0, 1);
+    const TARGET = new THREE.Object3D();
+    const SHOWN = new THREE.Object3D();
+    const CORRECTION = createPoseCorrection(THREE, { position: false });
+    const LOCAL_DELTA = new THREE.Quaternion().setFromAxisAngle(Y, Math.PI / 3);
+    TARGET.quaternion.setFromAxisAngle(X, Math.PI / 4);
+    SHOWN.quaternion.copy(TARGET.quaternion).multiply(LOCAL_DELTA);
+    SHOWN.position.set(10, 20, 30);
+    assert.equal(CORRECTION.correct(SHOWN, TARGET, 0), true);
+    TARGET.position.set(5, 6, 7);
+    TARGET.quaternion.setFromAxisAngle(Z, Math.PI / 5);
+    const MOVING = TARGET.quaternion.clone();
+    const EXPECTED = MOVING.clone().multiply(new THREE.Quaternion().setFromAxisAngle(Y, Math.PI / 6));
+    assert.equal(CORRECTION.apply(TARGET, 50), true);
+    assert.deepEqual(TARGET.position.toArray(), [5, 6, 7]);
+    assert.ok(TARGET.quaternion.angleTo(EXPECTED) < 1e-7);
+    CORRECTION.reset();
+    TARGET.quaternion.copy(MOVING);
+    assert.equal(CORRECTION.apply(TARGET, 51), false);
+    assert.ok(TARGET.quaternion.equals(MOVING));
+
+    assert.equal(CORRECTION.correct(TARGET, TARGET, 52), false);
+    assert.equal(CORRECTION.correct(SHOWN, TARGET, 53), true);
+    const EQUIVALENT = TARGET.clone(false);
+    const { x: QX, y: QY, z: QZ, w: QW } = TARGET.quaternion;
+    EQUIVALENT.quaternion.set(-QX, -QY, -QZ, -QW);
+    assert.equal(CORRECTION.correct(EQUIVALENT, TARGET, 54), false);
+    assert.equal(CORRECTION.apply(TARGET, 55), false);
+    assert.ok(TARGET.quaternion.equals(MOVING));
+}
+
 console.log(`three-kit scenario PASS (three r${THREE.REVISION})`);
