@@ -32,10 +32,12 @@ function retireInterval(track) {
     track.history = track.spare = track.previous = undefined;
     track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = undefined;
     track.movingFor = track.movingFields = track.movingWrites = undefined;
-    track.target?.values.fill(undefined);
-    track.target?.shapes.fill(undefined);
-    track.from?.fill(undefined);
-    track.initialShapes?.fill(undefined);
+    if (!track.plan?.flatNumeric) {
+        track.target?.values.fill(undefined);
+        track.target?.shapes.fill(undefined);
+        track.from?.fill(undefined);
+        track.initialShapes?.fill(undefined);
+    }
     track.heldFields?.clear();
 }
 
@@ -767,10 +769,12 @@ export class PresentationRuntime {
                     }
                     TRACK.previous = OLD;
                     TRACK.continuous = SAME && !SNAP;
-                    TRACK.initialShapes = copyFields(
-                        SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
-                        TRACK.initialShapes,
-                    );
+                    TRACK.initialShapes = PLAN.flatNumeric
+                        ? TARGET.shapes
+                        : copyFields(
+                              SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
+                              TRACK.initialShapes,
+                          );
                     // Shape and descendants are one state. Holding only the old shape with reset
                     // target fields can expose {}, or interpolate fields from different phases.
                     TRACK.heldFields = RESET;
