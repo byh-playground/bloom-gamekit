@@ -1,4 +1,4 @@
-import { StateHistory } from '../_rollback-shared/history.js';
+import { ReusableStateHistory, StateHistory } from '../_rollback-shared/history.js';
 import { replayTicks } from '../_rollback-shared/replay-ticks.js';
 import { createRegionInputReplica } from '../region-sync/index.js';
 
@@ -36,6 +36,7 @@ export class StarRollbackReplica {
     #onEvent;
     #onConfirmed;
     #history;
+    #reuseHistoryBuffers;
     #tick;
     #nextPredictionAt = null;
     #lastFrameAt = -Infinity;
@@ -87,7 +88,8 @@ export class StarRollbackReplica {
         this.#reservationLeadTicks = reservationLeadTicks;
         this.#primeHeadroomTicks = primeHeadroomTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
-        this.#history = new StateHistory(windowTicks + 1, maxHistoryBytes);
+        this.#reuseHistoryBuffers = adapter.reuseHistoryBuffers === true;
+        this.#history = this.#newHistory();
         this.#onEvent = onEvent;
         this.#onConfirmed = onConfirmed;
         this.#tick = this.#replica.tick;
@@ -123,19 +125,25 @@ export class StarRollbackReplica {
         }
     }
 
-    #save() {
+    #newHistory() {
+        const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
+        return new HISTORY(this.#window + 1, this.#maxHistoryBytes);
+    }
+
+    #snapshotBytes() {
         const BYTES = this.#adapter.save();
         if (!(BYTES instanceof Uint8Array) || BYTES.byteLength > this.#maxHistoryBytes) {
             throw new RangeError('Star rollback snapshot must fit the declared byte budget');
         }
-        return Uint8Array.from(BYTES);
+        return BYTES;
     }
 
     /** Safe for bootstrap donors. Never exports the speculative head. */
     saveConfirmed() {
         this.#checkIdle();
         const TICK = this.confirmedBoundary;
-        const BYTES = this.#tick === TICK ? this.#save() : this.#history.get(TICK).bytes.slice();
+        const BYTES =
+            this.#tick === TICK ? Uint8Array.from(this.#snapshotBytes()) : this.#history.get(TICK).bytes.slice();
         return { tick: TICK, bytes: BYTES };
     }
 
@@ -229,7 +237,7 @@ export class StarRollbackReplica {
 
     #step(tick, commands, predicted, resimulating) {
         if (predicted) {
-            this.#history.put({ tick, bytes: this.#save() });
+            this.#history.putCopy(tick, this.#snapshotBytes());
             this.#predicted.set(tick, commands);
         }
         this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
@@ -262,7 +270,7 @@ export class StarRollbackReplica {
                 this.#restore(FROM);
             }
             if (TARGET > FROM) {
-                this.#history = new StateHistory(this.#window + 1, this.#maxHistoryBytes);
+                this.#history = this.#newHistory();
             }
             this.#predicted.clear();
             this.#pending.clear();

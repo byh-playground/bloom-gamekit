@@ -1412,6 +1412,50 @@ export async function runFrameChecks(page) {
             'continuous history reuse preserves model ownership even across captures without drawing',
         );
         {
+            // Repeated revisions can reuse retired storage before continuous history ever fills.
+            const REVISIONS = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 100 });
+            REVISIONS.capture({ revision: 0, sequence: 0, timeMs: 100, mode: 'reset', entities: [SHOT(10)] }, 100);
+            const FIRST_MODEL = REVISIONS.frame(100).sample('b', 0);
+            REVISIONS.capture({ revision: 1, sequence: 0, timeMs: 0, mode: 'rollback', entities: [SHOT(30)] }, 150);
+            const ROLLBACK_FRAME = REVISIONS.frame(150),
+                ROLLBACK_MODEL = ROLLBACK_FRAME.sample('b', 0),
+                ROLLBACK_PATH = [];
+            ROLLBACK_FRAME.pathInto('b', 0, ROLLBACK_PATH);
+            CHECK(
+                ROLLBACK_MODEL.x === 30 && !REVISIONS.isModel(FIRST_MODEL) && FIRST_MODEL.x === 10,
+                'rollback replaces the model while leaving the retired model object untouched',
+            );
+            const LOAD = { revision: 2, sequence: 0, timeMs: 20, mode: 'load', entities: [SHOT(45)] };
+            let invalidLoad = false;
+            try {
+                REVISIONS.capture({ ...LOAD, entities: [...LOAD.entities, { ...SHOT(NaN), id: 'bad' }] }, 200);
+            } catch (error) {
+                invalidLoad = error instanceof TypeError;
+            }
+            const PATH_AFTER_REJECTION = [];
+            ROLLBACK_FRAME.pathInto('b', 0, PATH_AFTER_REJECTION);
+            CHECK(
+                invalidLoad &&
+                    ROLLBACK_FRAME.sample('b', 0) === ROLLBACK_MODEL &&
+                    ROLLBACK_MODEL.x === 30 &&
+                    JSON.stringify(PATH_AFTER_REJECTION) === JSON.stringify(ROLLBACK_PATH),
+                'a bad reset after spare reuse preserves the prior frame and path',
+            );
+            CHECK(REVISIONS.capture(LOAD, 200), 'the rejected revision may be retried');
+            const LOADED_FRAME = REVISIONS.frame(200),
+                LOADED_MODEL = LOADED_FRAME.sample('b', 0),
+                LOADED_PATH = [];
+            LOADED_FRAME.pathInto('b', 0, LOADED_PATH);
+            CHECK(
+                LOADED_MODEL.x === 45 &&
+                    LOADED_PATH.length === 1 &&
+                    LOADED_PATH[0].x === 45 &&
+                    !REVISIONS.isModel(ROLLBACK_MODEL) &&
+                    ROLLBACK_MODEL.x === 30,
+                'the retried revision snaps and exposes only its own path and model',
+            );
+        }
+        {
             // Final samples use their own simulation time and ordinary history/path sampling.
             const LIFETIME = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, snapDistance: 20 });
             const PACKET = (sequence, entities) => ({ revision: 0, sequence, timeMs: sequence * 100, entities });
@@ -1488,6 +1532,7 @@ export async function runFrameChecks(page) {
             frameGuard: 'PASS',
             atomicAttackState: 'PASS',
             rejectedPacketRecovery: 'PASS',
+            revisionStorageReuse: 'PASS',
         };
     });
 }
