@@ -166,8 +166,11 @@ export class StarRollbackReplica {
             }
             this.#lastSubmitted = sequence;
             const TICK = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+            const LIMIT = this.confirmedBoundary + this.#window;
+            // A seal can open the next live tick before the next frame applies it.
+            const AT_LIVE_LIMIT = this.#primeHeadroomTicks > 0 && TICK === this.#tick && TICK === LIMIT;
             if (
-                TICK >= this.confirmedBoundary + this.#window ||
+                (TICK >= LIMIT && !AT_LIVE_LIMIT) ||
                 TICK >= this.#replica.stopTick ||
                 !this.#replica.isPlayerActive(this.#playerId, TICK)
             ) {
