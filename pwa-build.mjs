@@ -1,6 +1,11 @@
 // modules/pwa/build.js
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+
+// modules/pwa/isolation.js
+var ISOLATION_CAPABILITY = "bloom-pwa:isolation-capability:1";
+
+// modules/pwa/build.js
 var MARKER_START = "<!-- bloom-pwa:start -->";
 var MARKER_END = "<!-- bloom-pwa:end -->";
 var COLOR = /^#[0-9a-f]{6}$/i;
@@ -31,6 +36,7 @@ var OPTION_KEYS = /* @__PURE__ */ new Set([
   "startUrl",
   "scope",
   "siteUrl",
+  "crossOriginIsolation",
   "html",
   "out",
   "check"
@@ -101,6 +107,9 @@ function readOptions(options) {
   }
   if (typeof options.check !== "boolean") {
     fail("check must be true or false");
+  }
+  if (options.crossOriginIsolation !== void 0 && typeof options.crossOriginIsolation !== "boolean") {
+    fail("crossOriginIsolation must be true or false when given");
   }
   let site;
   try {
@@ -224,7 +233,10 @@ function headBlock(html, tags) {
   return [BEFORE + MARKER_START, ...tags.map((tag) => INDENT + tag), INDENT + MARKER_END + AFTER].join(EOL);
 }
 function serviceWorker(config) {
-  const PREFIX = `bloom-pwa:${new URL(self.registration.scope).pathname}:`;
+  const SCOPE = new URL(self.registration.scope);
+  const INDEX = new URL("index.html", SCOPE).pathname;
+  const ISOLATION = config.isolation?.pathname === SCOPE.pathname ? config.isolation : null;
+  const PREFIX = `bloom-pwa:${SCOPE.pathname}:`;
   const RUNTIME = PREFIX + "runtime";
   const GAMEKIT_CACHE = PREFIX + "gamekit";
   const GAMEKIT = new RegExp(config.gamekit);
@@ -243,6 +255,18 @@ function serviceWorker(config) {
       ])
     );
   });
+  function isolationEntry(address) {
+    return ISOLATION && address.origin === SCOPE.origin && (address.pathname === SCOPE.pathname || address.pathname === INDEX);
+  }
+  if (ISOLATION) {
+    self.addEventListener("message", (event) => {
+      const PORT = event.ports[0];
+      const SOURCE = event.source;
+      if (event.data === ISOLATION.capability && PORT && SOURCE?.type === "window" && SOURCE.frameType !== "nested" && isolationEntry(new URL(SOURCE.url))) {
+        PORT.postMessage({ capability: ISOLATION.capability, scope: SCOPE.href });
+      }
+    });
+  }
   async function offline(request, error) {
     const STORE = await caches.open(RUNTIME);
     const NAVIGATE = request.mode === "navigate";
@@ -282,13 +306,34 @@ function serviceWorker(config) {
     }
     return RESPONSE;
   }
+  function isolateNavigation(response, topLevel) {
+    if (response.status !== 200 || response.redirected) {
+      return response;
+    }
+    const HEADERS = new Headers(response.headers);
+    HEADERS.set("Cross-Origin-Embedder-Policy", "require-corp");
+    if (topLevel) {
+      HEADERS.set("Cross-Origin-Opener-Policy", "same-origin");
+    }
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: HEADERS
+    });
+  }
   self.addEventListener("fetch", (event) => {
     const REQUEST = event.request;
     if (REQUEST.method !== "GET") {
       return;
     }
-    if (new URL(REQUEST.url).origin === self.location.origin) {
-      event.respondWith(sameOrigin(event));
+    const ADDRESS = new URL(REQUEST.url);
+    if (ADDRESS.origin === SCOPE.origin) {
+      const RESULT = sameOrigin(event);
+      const TOP_LEVEL = REQUEST.destination === "document";
+      const ISOLATED_NAVIGATION = REQUEST.mode === "navigate" && (TOP_LEVEL || REQUEST.destination === "iframe") && isolationEntry(ADDRESS);
+      event.respondWith(
+        ISOLATED_NAVIGATION ? RESULT.then((response) => isolateNavigation(response, TOP_LEVEL)) : RESULT
+      );
     } else if (GAMEKIT.test(REQUEST.url)) {
       event.respondWith(gamekit(REQUEST));
     }
@@ -309,6 +354,7 @@ async function buildPwa(options) {
     startUrl: START_URL,
     scope: SCOPE,
     siteUrl: SITE_URL,
+    crossOriginIsolation: CROSS_ORIGIN_ISOLATION,
     html: HTML,
     out: OUT,
     check: CHECK
@@ -387,7 +433,10 @@ async function buildPwa(options) {
     '<meta name="twitter:card" content="summary_large_image" />'
   ];
   OUTPUTS.set(HTML_FILE, Buffer.from(headBlock(await readSource(CWD, HTML, "html"), TAGS), "utf8"));
-  const CONFIG = { gamekit: `^${GAMEKIT_URL.source}$` };
+  const CONFIG = {
+    gamekit: `^${GAMEKIT_URL.source}$`,
+    ...CROSS_ORIGIN_ISOLATION ? { isolation: { pathname: new URL(SCOPE, SITE_URL).pathname, capability: ISOLATION_CAPABILITY } } : {}
+  };
   OUTPUTS.set(
     WORKER_FILE,
     Buffer.from(

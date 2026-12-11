@@ -35,9 +35,16 @@ function createRelayRuntime({
       report(error);
     }
   }
-  function pulse() {
+  function pulse(due) {
     try {
-      core.pulse();
+      if (due === void 0) {
+        core.pulse();
+      } else {
+        if (!Number.isSafeInteger(due) || due < 1) {
+          throw new RangeError("Relay pulse due must be a positive safe integer");
+        }
+        core.pulse(due);
+      }
       if (!core.size) {
         stopTimer();
       }
@@ -362,7 +369,9 @@ function createCloudflareRelayAdapter({
   healthPath = "/health",
   socketPath = "/multiplayer",
   onError = () => {
-  }
+  },
+  schedule,
+  cancel
 } = {}) {
   if (typeof durableObjectBase !== "function" || !binding || typeof selectRoom !== "function" || typeof createCore !== "function" || typeof readHealth !== "function") {
     throw new TypeError("Invalid Cloudflare relay adapter options");
@@ -379,7 +388,7 @@ function createCloudflareRelayAdapter({
   class Room extends durableObjectBase {
     constructor(ctx, env) {
       super(ctx, env);
-      this.runtime = createRelayRuntime({ createCore: () => createCore(env), tickMs, onError });
+      this.runtime = createRelayRuntime({ createCore: () => createCore(env), tickMs, onError, schedule, cancel });
     }
     fetch(request) {
       const PATH = new URL(request.url).pathname;

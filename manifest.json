@@ -51,23 +51,23 @@
     },
     {
       "file": "transport.js",
-      "sha256": "55c5d88d196c40481aeb9184bbe36d7906e5f9ddda25b0b4f281a6c4c5f9ced4"
+      "sha256": "766a4205befb4f784d91ddbbed0179df3ad27e5bd67a77bcd5284964898c03a3"
     },
     {
       "file": "game-server.js",
-      "sha256": "875859f6b8af13a87cbc50878601ca0af9b5ddc49c8fd1445035f4668a02a32e"
+      "sha256": "88f250769d0ca873440ccaa228557c8b3c4a3823d2115bac6465f0e44ebb1c16"
     },
     {
       "file": "game-server-cloudflare.js",
-      "sha256": "4234710a06c27dd5445efcbd593d63253550571d8599cd88c1c6aca2ad723503"
+      "sha256": "2498eb33c6267e8b238f0d4326346ac34ffc82db3a1cce3dbc519a0bcc56a2c4"
     },
     {
       "file": "region-sync.js",
-      "sha256": "62b10e851147c425d21adcfcc976c5182f93b1745e4a89ebba01f94cd5572e17"
+      "sha256": "5ac883a076f861b72804955d3b20b42a405c111daa019fad7e05922abac4458f"
     },
     {
       "file": "multiplayer.js",
-      "sha256": "17704e5fb6cdc35b3edeade76e45aa30935d0ef614c057a6e07457d9de8020c3"
+      "sha256": "420acffc1e50e4b981b1324068856e9869680c6d7dadcabe68741834bf1016ea"
     },
     {
       "file": "replay.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "7cbf549be8c48aa5dca7cb578826a6a5b84a1a881472e012e7c5823f27ffa25d"
+      "sha256": "d3eb5605c8f17c85bb0fee1096b6e70342a1b91fd7cd8a0c9fa7f397e2117313"
     },
     {
       "file": "camera.js",
@@ -155,7 +155,7 @@
     },
     {
       "file": "pwa.js",
-      "sha256": "295b5918d9c6c92d2b973496019bb4c108dd36372ea93af55d1e5eccb4259b97"
+      "sha256": "02a6dfc400fcdae847b6e5dfc0ec19ecbe8144ecf77ecfe15f20981310693022"
     },
     {
       "file": "boot.js",
@@ -179,7 +179,7 @@
     },
     {
       "file": "pwa-build.mjs",
-      "sha256": "f4f213c2bec77e4cce2c6fa64434d127b09d382f75b487c9a55750bac1bea80f"
+      "sha256": "36422356cf48f7378eea98c52aacc373fd3618ee5a747bd103c7d7ebb0c84188"
     },
     {
       "file": "boot-build.mjs",
