@@ -6,6 +6,7 @@
 - 플레이 중 처음 보이는 객체 때문에 셰이더 컴파일과 버퍼·텍스처 업로드가 **경기 중에 일어나지 않게** 로딩 때 미리 끝내고 싶을 때(`warmUp`, DEV-032).
 - 입자·안내 표시처럼 **인스턴스마다 투명도가 다르거나 모양이 여러 가지인** 것을 한 번에 그리고 싶을 때(`InstanceLayer`·`mergeShapes`, DEV-034).
 - 선수 부위·장식처럼 **모양이 다르고 따로 움직이는 딱딱한 물체 여럿**을 한 번에 그리고 싶을 때(`RigidBatch`·`PartList`·`mergeColored`, DEV-034).
+- 롤백으로 바뀐 3D 자세를 마지막으로 그린 포즈에서 새 포즈로 부드럽게 이어갈 때(`createPoseCorrection`).
 
 ## 쓰는 모양
 
@@ -100,7 +101,13 @@ batch.setGlow(0, 0.4); // 이 부위만 emissive 가산(재컴파일 없음)
 
 ## three.js를 받는 방식
 
-three.js가 필요한 API는 모두 **첫 인자로 three.js 네임스페이스를 받습니다**(`new InstanceLayer(THREE, …)`, `new RigidBatch(THREE)`, `new PartList(THREE)`, `mergeShapes(THREE, …)`, `mergeColored(THREE, …)`). renderer·scene만 다루는 `RenderStats`·`warmUp`은 받지 않습니다. 모듈은 three를 import하지 않고 `dist/three-kit.js`에 three가 들어 있지 않으므로, 게임이 고정한 three 하나만 쓰입니다(게임마다 버전·로딩 방식이 다릅니다: 발배구 r180 import map, 와르르냥 r170, 디그모리는 부팅 때 받아 주입).
+three.js가 필요한 API는 모두 **첫 인자로 three.js 네임스페이스를 받습니다**(`new InstanceLayer(THREE, …)`, `new RigidBatch(THREE)`, `new PartList(THREE)`, `mergeShapes(THREE, …)`, `mergeColored(THREE, …)`, `createPoseCorrection(THREE, …)`). renderer·scene만 다루는 `RenderStats`·`warmUp`은 받지 않습니다. 모듈은 three를 import하지 않고 `dist/three-kit.js`에 three가 들어 있지 않으므로, 게임이 고정한 three 하나만 쓰입니다(게임마다 버전·로딩 방식이 다릅니다: 발배구 r180 import map, 와르르냥 r170, 디그모리는 부팅 때 받아 주입).
+
+## 롤백 표시 포즈 보정
+
+`createPoseCorrection(THREE, { durationMs: 100, position: true })`을 표시 객체마다 만듭니다. 롤백 뒤 첫 표시에서 `correct(lastShown, node, frameTimeMs)`를 부릅니다. `lastShown`은 실제로 마지막에 그린 자세이며 `node`에는 이번 프레임의 보정 전 표시 자세를 먼저 적용합니다. 보정기가 바뀐 `position`·`quaternion`·`scale` 필드를 복사하며 반환값으로 보정이 필요한지 알립니다.
+
+매 프레임 새 표시 자세를 적용한 뒤 `apply(node, frameTimeMs)`로 보정분을 더합니다. 위치와 스케일은 차이를 선형으로 줄이고, 회전은 대상의 로컬 회전 차이를 최단 쿼터니언 호로 줄입니다. 렌더가 끝나면 시뮬레이션과 공유하는 객체의 원래 변환을 복원합니다. `apply`의 반환값은 임시 변환을 적용했는지 나타냅니다. 위치를 따로 보정하는 표시 경로에는 `position: false`를 사용하고, 부활·순간이동처럼 새 자세를 바로 표시하는 경우 `reset()`을 호출합니다.
 
 ## 셰이더 주입과 지원 revision
 

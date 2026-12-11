@@ -4,3 +4,4 @@ export { InstanceLayer, mergeShapes } from './instance-layer.js';
 export { RigidBatch } from './rigid-batch.js';
 export { PartList, mergeColored } from './merge-geometry.js';
 export { replaceShaderChunk } from './shader-chunk.js';
+export { createPoseCorrection } from './pose-correction.js';
