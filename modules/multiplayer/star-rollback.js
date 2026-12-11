@@ -31,6 +31,7 @@ export class StarRollbackReplica {
     #window;
     #tickMs;
     #reservationLeadTicks;
+    #primeHeadroomTicks;
     #maxHistoryBytes;
     #onEvent;
     #onConfirmed;
@@ -54,6 +55,7 @@ export class StarRollbackReplica {
         tickMs,
         maxHistoryBytes,
         reservationLeadTicks,
+        primeHeadroomTicks = 0,
         onEvent,
         onConfirmed,
     }) {
@@ -83,6 +85,7 @@ export class StarRollbackReplica {
         this.#window = windowTicks;
         this.#tickMs = tickMs;
         this.#reservationLeadTicks = reservationLeadTicks;
+        this.#primeHeadroomTicks = primeHeadroomTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
         this.#history = new StateHistory(windowTicks + 1, maxHistoryBytes);
         this.#onEvent = onEvent;
@@ -103,6 +106,11 @@ export class StarRollbackReplica {
     /** Next tick of the applied canonical world (exclusive boundary). */
     get confirmedBoundary() {
         return this.#replica.tick;
+    }
+
+    /** True once the live world has reached its preferred execution headroom. */
+    get primed() {
+        return this.#primeHeadroomTicks === 0 || this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks;
     }
 
     get failed() {
@@ -384,19 +392,42 @@ export class StarRollbackReplica {
                 count++;
             }
             this.#sealed = null;
-            if (
+            // Build the input reservation lead into the predicted timeline, not into
+            // the time a player's input waits locally. Never predict past the bounded history.
+            const CAN_PREDICT =
                 !recovering &&
-                count < maxSteps &&
                 (this.#replica.group.players.includes(this.#playerId) ||
-                    this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1)) &&
+                    this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1));
+            if (this.#primeHeadroomTicks > 0 && CAN_PREDICT) {
+                const FLOOR = Math.min(
+                    this.#replica.sealedThrough + this.#primeHeadroomTicks,
+                    this.confirmedBoundary + this.#window,
+                    this.#replica.stopTick,
+                );
+                while (
+                    this.#tick < FLOOR &&
+                    this.#tick >= this.#replica.sealedThrough &&
+                    count < maxSteps &&
+                    (count === 0 || nowMs() - START < budgetMs)
+                ) {
+                    this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY, true, false);
+                    changed = true;
+                    count++;
+                }
+            }
+            const IMMEDIATE_INPUT = this.#primeHeadroomTicks > 0 && this.#pending.has(this.#tick);
+            if (
+                CAN_PREDICT &&
+                count < maxSteps &&
                 this.#tick >= this.#replica.sealedThrough &&
                 this.#tick < this.#replica.stopTick &&
                 this.#tick - this.confirmedBoundary < this.#window &&
-                (this.#nextPredictionAt === null || this.#nextPredictionAt <= now) &&
+                (IMMEDIATE_INPUT || this.#nextPredictionAt === null || this.#nextPredictionAt <= now) &&
                 (count === 0 || nowMs() - START < budgetMs)
             ) {
                 const DUE = this.#nextPredictionAt;
-                this.#nextPredictionAt = (DUE !== null && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
+                this.#nextPredictionAt =
+                    (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
                 this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY, true, false);
                 changed = true;
                 count++;

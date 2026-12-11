@@ -116,7 +116,8 @@ export class MultiplayerController {
                 typeof rollback !== 'object' ||
                 Array.isArray(rollback) ||
                 Object.keys(rollback).some(
-                    (key) => !['windowTicks', 'maxHistoryBytes', 'reservationLeadTicks'].includes(key),
+                    (key) =>
+                        !['windowTicks', 'maxHistoryBytes', 'reservationLeadTicks', 'primeHeadroomTicks'].includes(key),
                 ))
         ) {
             throw new TypeError('Invalid star rollback settings');
@@ -136,10 +137,21 @@ export class MultiplayerController {
                       1,
                       Math.min(32, MAX_BUFFERED),
                   );
-        if (!RESERVATION_WINDOW && rollback?.reservationLeadTicks !== undefined) {
+        if (
+            !RESERVATION_WINDOW &&
+            (rollback?.reservationLeadTicks !== undefined || rollback?.primeHeadroomTicks !== undefined)
+        ) {
             throw new RangeError('Reservation lead requires a reservation window');
         }
         const MAX_LEAD = Math.max(0, Math.min(RESERVATION_WINDOW - 1, ROLLBACK_WINDOW - 1));
+        const RESERVATION_LEAD =
+            RESERVATION_WINDOW && rollback
+                ? integer(rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD), 'reservationLeadTicks', 0, MAX_LEAD)
+                : 0;
+        const PRIME_HEADROOM = integer(rollback?.primeHeadroomTicks ?? 0, 'primeHeadroomTicks', 0, MAX_LEAD);
+        if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
+            throw new RangeError('Prediction headroom must cover the reservation lead');
+        }
         const MAX_STEPS = integer(playout.maxSteps ?? Math.min(4, MAX_BUFFERED), 'maxSteps', 1, MAX_BUFFERED);
         const MAX_RESERVE = MAX_BUFFERED - 1;
         const RESERVE = integer(playout.reserveTicks ?? Math.min(1, MAX_RESERVE), 'reserveTicks', 0, MAX_RESERVE);
@@ -197,16 +209,8 @@ export class MultiplayerController {
                     ? null
                     : Object.freeze({
                           windowTicks: ROLLBACK_WINDOW,
-                          ...(RESERVATION_WINDOW
-                              ? {
-                                    reservationLeadTicks: integer(
-                                        rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD),
-                                        'reservationLeadTicks',
-                                        0,
-                                        MAX_LEAD,
-                                    ),
-                                }
-                              : {}),
+                          ...(RESERVATION_WINDOW ? { reservationLeadTicks: RESERVATION_LEAD } : {}),
+                          primeHeadroomTicks: PRIME_HEADROOM,
                           maxHistoryBytes: integer(
                               rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
                               'rollback maxHistoryBytes',
