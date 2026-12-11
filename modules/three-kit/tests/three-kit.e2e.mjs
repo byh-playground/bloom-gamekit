@@ -115,6 +115,58 @@ assert.equal(LAYER.mesh.visible, false);
 LAYER.dispose();
 BATCH.dispose();
 
+// 조명 재질 인스턴스: 원본 텍스처·렌더 상태와 반투명도를 유지하고 색·발광만 인스턴스에서 읽습니다.
+const MAP = new THREE.Texture();
+const MATERIAL_TEMPLATE = new THREE.MeshStandardMaterial({
+    map: MAP,
+    color: 0x345678,
+    emissive: 0xff0000,
+    emissiveIntensity: 0.5,
+    transparent: true,
+    opacity: 0.75,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    forceSinglePass: false,
+});
+MATERIAL_TEMPLATE.onBeforeCompile = (shader) => {
+    shader.uniforms.custom = { value: 1 };
+};
+MATERIAL_TEMPLATE.customProgramCacheKey = () => 'template';
+const LIT = new InstanceLayer(THREE, {
+    geometry: CUBE,
+    capacity: 2,
+    material: MATERIAL_TEMPLATE,
+    instanceEmissive: true,
+});
+const LIT_SHADER = SHADER('physical');
+LIT.material.onBeforeCompile(LIT_SHADER);
+assert.equal(LIT_SHADER.uniforms.custom.value, 1);
+assert.match(LIT_SHADER.vertexShader, /attribute vec3 instanceEmissive;[\s\S]*vInstanceEmissive = instanceEmissive;/);
+assert.match(
+    LIT_SHADER.fragmentShader,
+    /totalEmissiveRadiance = vInstanceEmissive;[\s\S]*#include <emissivemap_fragment>/,
+);
+assert.match(LIT.material.customProgramCacheKey(), /:template:true$/);
+assert.notEqual(LIT.material, MATERIAL_TEMPLATE);
+assert.equal(MATERIAL_TEMPLATE.color.getHex(), 0x345678);
+assert.equal(LIT.material.color.getHex(), 0xffffff);
+for (const KEY of ['map', 'transparent', 'opacity', 'depthWrite', 'side', 'forceSinglePass']) {
+    assert.equal(LIT.material[KEY], MATERIAL_TEMPLATE[KEY], KEY);
+}
+LIT.begin();
+LIT.add(M, WHITE, 1);
+LIT.add(M, WHITE, 0.25, 0, new THREE.Color(0, 1.25, 0.25));
+LIT.end();
+assert.deepEqual([...LIT.emissive.array], [0.5, 0, 0, 0, 1.25, 0.25]);
+assert.deepEqual(LIT.emissive.updateRanges, [{ start: 0, count: 6 }]);
+LIT.begin();
+LIT.add(M, WHITE, 1);
+LIT.end();
+assert.deepEqual(LIT.emissive.updateRanges, [{ start: 0, count: 3 }]);
+LIT.dispose();
+MATERIAL_TEMPLATE.dispose();
+MAP.dispose();
+
 // (6) warmUp: 그리는 동안만 숨김·절두체 컬링·scissor를 바꾸고, 오류가 나도 렌더러 상태와 그리기 수를 되돌립니다.
 const HIDDEN_MESH = new THREE.Mesh();
 HIDDEN_MESH.visible = false;
