@@ -2,10 +2,12 @@ import { REGION_SYNC_VERSION } from './core.js';
 
 // These kinds are opt-in. The ordinary authoritative batch is still the
 // snapshot/replay format. A reliable ordered link carries live commands.
+export const REGION_WIDE_COMMAND_FRAME = 252;
 export const REGION_COMMAND_FRAME = 253;
 export const REGION_SEAL_FRAME = 254;
 const HEADER_BYTES = 7;
 const ROW_BYTES = 14;
+const WIDE_ROW_BYTES = 18;
 const SEAL_BYTES = 15;
 
 function unsigned(value, max) {
@@ -21,16 +23,19 @@ export function encodeRegionCommands(epoch, commands) {
     if (!commands.length) {
         throw new RangeError('Empty command frame');
     }
-    let size = HEADER_BYTES;
+    let payloadBytes = 0;
+    let wide = false;
     for (const COMMAND of commands) {
         if (!(COMMAND.payload instanceof Uint8Array) || !COMMAND.payload.length) {
             throw new TypeError('Missing command payload');
         }
-        size += ROW_BYTES + unsigned(COMMAND.payload.length, 0xffff);
+        payloadBytes += unsigned(COMMAND.payload.length, 0xffff);
+        wide = unsigned(COMMAND.sequence, Number.MAX_SAFE_INTEGER) > 0xffffffff || wide;
     }
-    const DATA = new Uint8Array(size);
+    const ROW_SIZE = wide ? WIDE_ROW_BYTES : ROW_BYTES;
+    const DATA = new Uint8Array(HEADER_BYTES + commands.length * ROW_SIZE + payloadBytes);
     const VIEW = new DataView(DATA.buffer);
-    VIEW.setUint8(0, REGION_COMMAND_FRAME);
+    VIEW.setUint8(0, wide ? REGION_WIDE_COMMAND_FRAME : REGION_COMMAND_FRAME);
     VIEW.setUint32(1, epoch);
     VIEW.setUint16(5, commands.length);
     let at = HEADER_BYTES;
@@ -38,10 +43,14 @@ export function encodeRegionCommands(epoch, commands) {
         VIEW.setUint32(at, unsigned(C.tick, 0xffffffff));
         VIEW.setUint16(at + 4, unsigned(C.order, 0xffff));
         VIEW.setUint16(at + 6, unsigned(C.playerIndex, 0xffff));
-        VIEW.setUint32(at + 8, unsigned(C.sequence, 0xffffffff));
-        VIEW.setUint16(at + 12, C.payload.length);
-        DATA.set(C.payload, at + ROW_BYTES);
-        at += ROW_BYTES + C.payload.length;
+        if (wide) {
+            VIEW.setFloat64(at + 8, C.sequence);
+        } else {
+            VIEW.setUint32(at + 8, C.sequence);
+        }
+        VIEW.setUint16(at + ROW_SIZE - 2, C.payload.length);
+        DATA.set(C.payload, at + ROW_SIZE);
+        at += ROW_SIZE + C.payload.length;
     }
     return DATA;
 }
@@ -55,6 +64,45 @@ export function encodeRegionCommandSeal(epoch, from, to, count) {
     VIEW.setUint32(9, unsigned(to, 0xffffffff));
     VIEW.setUint16(13, unsigned(count, 0xffff));
     return DATA;
+}
+
+function readCommandRows(data, view, wide, count, replica, onRow) {
+    const ROW_SIZE = wide ? WIDE_ROW_BYTES : ROW_BYTES;
+    const LIMITS = replica.limits;
+    let at = HEADER_BYTES;
+    for (let index = 0; index < count; index++) {
+        if (at + ROW_SIZE > data.length) {
+            throw new Error('Truncated stream command');
+        }
+        const TICK = view.getUint32(at);
+        const ORDER = view.getUint16(at + 4);
+        const PLAYER_ID = replica.playerIdAt(view.getUint16(at + 6));
+        const SEQUENCE = wide ? view.getFloat64(at + 8) : view.getUint32(at + 8);
+        const LENGTH = view.getUint16(at + ROW_SIZE - 2);
+        at += ROW_SIZE;
+        if (
+            !LENGTH ||
+            LENGTH > LIMITS.maxPayloadBytes ||
+            at + LENGTH > data.length ||
+            !PLAYER_ID ||
+            !Number.isSafeInteger(SEQUENCE) ||
+            SEQUENCE < 0 ||
+            TICK - replica.tick >= LIMITS.maxBufferedTicks
+        ) {
+            throw new Error('Invalid stream command');
+        }
+        const COMMAND = {
+            tick: TICK,
+            playerId: PLAYER_ID,
+            sequence: SEQUENCE,
+            payload: data.slice(at, at + LENGTH),
+        };
+        onRow(COMMAND, ORDER);
+        at += LENGTH;
+    }
+    if (at !== data.length) {
+        throw new Error('Unexpected stream bytes');
+    }
 }
 
 export function createRegionCommandInbox({ replica, onCommand = () => {} }) {
@@ -72,11 +120,40 @@ export function createRegionCommandInbox({ replica, onCommand = () => {} }) {
     }
     return Object.freeze({
         discardThrough,
-        receive(data) {
-            if (data[0] !== REGION_COMMAND_FRAME && data[0] !== REGION_SEAL_FRAME) {
+        /** Read provisional copies; the ordered carrier must still deliver the original frames to receive(). */
+        receiveCommands(data, accept) {
+            const WIDE = data[0] === REGION_WIDE_COMMAND_FRAME;
+            if ((!WIDE && data[0] !== REGION_COMMAND_FRAME) || data.length < HEADER_BYTES) {
                 return false;
             }
-            const SIZE = data[0] === REGION_COMMAND_FRAME ? HEADER_BYTES : SEAL_BYTES;
+            const VIEW = new DataView(data.buffer, data.byteOffset, data.byteLength);
+            const COUNT = VIEW.getUint16(5);
+            if (VIEW.getUint32(1) !== replica.group.epoch || !COUNT || COUNT > LIMITS.maxBufferedCommands) {
+                return false;
+            }
+            const ROWS = [];
+            try {
+                readCommandRows(data, VIEW, WIDE, COUNT, replica, (command, order) => {
+                    if (command.tick >= replica.sealedThrough && order < LIMITS.maxPendingCommands) {
+                        ROWS.push({ ...command, order });
+                    }
+                });
+            } catch {
+                // The ordered carrier still validates this frame when it reaches the canonical inbox.
+                return false;
+            }
+            for (const ROW of ROWS) {
+                accept(ROW);
+            }
+            return true;
+        },
+        receive(data) {
+            const WIDE = data[0] === REGION_WIDE_COMMAND_FRAME;
+            const COMMAND_FRAME = WIDE || data[0] === REGION_COMMAND_FRAME;
+            if (!COMMAND_FRAME && data[0] !== REGION_SEAL_FRAME) {
+                return false;
+            }
+            const SIZE = COMMAND_FRAME ? HEADER_BYTES : SEAL_BYTES;
             if (data.length < SIZE) {
                 throw new Error('Truncated stream frame');
             }
@@ -85,51 +162,24 @@ export function createRegionCommandInbox({ replica, onCommand = () => {} }) {
             if (EPOCH !== replica.group.epoch) {
                 throw new Error('Region command epoch mismatch');
             }
-            if (data[0] === REGION_COMMAND_FRAME) {
+            if (COMMAND_FRAME) {
                 const COUNT = VIEW.getUint16(5);
                 if (!COUNT || total + COUNT > LIMITS.maxBufferedCommands) {
                     throw new Error('Region command inbox capacity');
                 }
-                let at = HEADER_BYTES;
-                for (let index = 0; index < COUNT; index++) {
-                    if (at + ROW_BYTES > data.length) {
-                        throw new Error('Truncated stream command');
-                    }
-                    const TICK = VIEW.getUint32(at);
-                    const ORDER = VIEW.getUint16(at + 4);
-                    const PLAYER_ID = replica.playerIdAt(VIEW.getUint16(at + 6));
-                    const SEQUENCE = VIEW.getUint32(at + 8);
-                    const LENGTH = VIEW.getUint16(at + 12);
-                    at += ROW_BYTES;
-                    if (
-                        !LENGTH ||
-                        LENGTH > LIMITS.maxPayloadBytes ||
-                        at + LENGTH > data.length ||
-                        !PLAYER_ID ||
-                        TICK < replica.sealedThrough ||
-                        TICK - replica.tick >= LIMITS.maxBufferedTicks
-                    ) {
+                readCommandRows(data, VIEW, WIDE, COUNT, replica, (command, order) => {
+                    if (command.tick < replica.sealedThrough) {
                         throw new Error('Invalid stream command');
                     }
-                    const ROW = BUFFERED.get(TICK) ?? [];
-                    if (ORDER !== ROW.length || ORDER >= LIMITS.maxPendingCommands) {
+                    const ROW = BUFFERED.get(command.tick) ?? [];
+                    if (order !== ROW.length || order >= LIMITS.maxPendingCommands) {
                         throw new Error('Stream command gap');
                     }
-                    const COMMAND = {
-                        tick: TICK,
-                        playerId: PLAYER_ID,
-                        sequence: SEQUENCE,
-                        payload: data.slice(at, at + LENGTH),
-                    };
-                    ROW.push(COMMAND);
-                    BUFFERED.set(TICK, ROW);
+                    ROW.push(command);
+                    BUFFERED.set(command.tick, ROW);
                     total++;
-                    onCommand(COMMAND);
-                    at += LENGTH;
-                }
-                if (at !== data.length) {
-                    throw new Error('Unexpected stream bytes');
-                }
+                    onCommand(command);
+                });
                 return true;
             }
             if (data.length !== SEAL_BYTES) {

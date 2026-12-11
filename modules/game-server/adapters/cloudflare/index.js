@@ -12,6 +12,8 @@ export function createCloudflareRelayAdapter({
     healthPath = '/health',
     socketPath = '/multiplayer',
     onError = () => {},
+    schedule,
+    cancel,
 } = {}) {
     if (
         typeof durableObjectBase !== 'function' ||
@@ -36,7 +38,7 @@ export function createCloudflareRelayAdapter({
     class Room extends durableObjectBase {
         constructor(ctx, env) {
             super(ctx, env);
-            this.runtime = createRelayRuntime({ createCore: () => createCore(env), tickMs, onError });
+            this.runtime = createRelayRuntime({ createCore: () => createCore(env), tickMs, onError, schedule, cancel });
         }
 
         fetch(request) {

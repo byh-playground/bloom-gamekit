@@ -137,6 +137,12 @@ REPLICA.advance(101);
 
 전송에 참여한 실시간 클라는 `encodeRegionCommands`의 명령과 `encodeRegionCommandSeal`의 마감 프레임을 같은 신뢰·순서 보장 연결에서 받습니다. `createRegionCommandInbox`는 마감 범위와 명령 수를 검증하여 기존 복제본 배치를 만들지만, 마감 전에는 시뮬레이션을 진행하지 않습니다. 초기 진입·복구 저널은 기존 완전 배치를 계속 쓰며, 호환 연결 협상과 전환 기준은 소비자가 결정합니다.
 
+클라이언트 예약 틱을 사용하는 게임은 `createRegionInputRelay({ host, onReservedCommand })`에서 수락한 명령의 `{ tick, order, playerIndex, sequence, payload }`를 받습니다. `order`는 실행 틱 안의 서버 수락 순서이며 콜백이 받는 `payload`는 호스트의 복사본입니다. 기존 예약 영수증은 즉시 보냅니다. 게임은 마감과 별개로 열린 틱의 새 명령만 묶어 전송할 수 있습니다.
+
+`encodeRegionCommands`는 32비트 범위를 넘는 안전 정수 `sequence`가 있는 묶음에도 실행 순서를 보존합니다. `createRegionCommandInbox`가 두 명령 형식을 읽습니다. `relay.publish(toTick, { broadcast: false })`는 확정 배치와 저널용 바이트를 만들고 전송은 게임에 맡깁니다. 명령 스트림을 충분히 받은 참가자에게는 같은 확정 배치의 `fromTick`, `toTick`, `commands.length`로 만든 마감 프레임을, 아직 스트림을 받지 않은 참가자에게는 완전 배치를 보낼 수 있습니다.
+
+별도 스레드가 복사한 프레임은 `inbox.receiveCommands(bytes, accept)`로 읽을 수 있습니다. 현재 epoch의 명령 프레임에서 아직 마감되지 않은 행과 각 행의 `order`를 동기 콜백에 전달합니다. 복사본은 예측에 사용합니다. 원본 메시지와 마감 프레임은 같은 신뢰·순서 보장 연결의 `inbox.receive(bytes)`로 전달해 확정 수신 버퍼와 틱 경계를 관리합니다.
+
 ## 보간 유무에 따른 멀티 틱 설정
 
 호스트가 명령을 확정하는 시계, 클라가 확정 틱을 실행하는 시계, 화면이 자세를 그리는 시계는 독립적입니다. 같은 `replica.advanceFrame(frameTimeMs)` 호출을 사용하고 복제본의 `playout` 설정만 바꿉니다.

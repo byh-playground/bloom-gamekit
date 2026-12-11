@@ -53,10 +53,12 @@ const FRAME = SESSION.snapshot(playerId);
 
 ## 교체 가능한 입력 릴레이 런타임
 
-`createRelayRuntime({ createCore, tickMs, onError })`는 상태·소켓 형식을 소유하지 않습니다. 주입하는 core는 `connect(socket)`, `pulse()`, `close()`, `size`를 구현합니다. 런타임은 참가가 있을 때만 틱 타이머를 유지하고, 실패한 core를 정리한 뒤 다음 요청에서 생성합니다. 게임 초기화·입장·규칙과 저장은 core에 남깁니다.
+`createRelayRuntime({ createCore, tickMs, onError })`는 상태·소켓 형식을 소유하지 않습니다. 주입하는 core는 `connect(socket)`, `pulse(due?)`, `close()`, `size`를 구현합니다. 런타임은 참가가 있을 때만 틱 타이머를 유지하고, 실패한 core를 정리한 뒤 다음 요청에서 생성합니다. 게임 초기화·입장·규칙과 저장은 core에 남깁니다.
+
+- 기본 타이머는 `pulse()`를 호출합니다. `schedule(callback, tickMs)`와 `cancel(timer)`를 주입하면 타이머가 한 콜백에 전달한 양의 안전 정수 `due`를 `pulse(due)` 한 번으로 전달합니다. [simloop의 deadline scheduler](../simloop/README.md)와 연결할 때는 정규 마감으로 전달된 `due`만 넘깁니다. 타이머의 마감 처리나 게임의 배치 규칙은 각각 스케줄러와 core가 결정합니다.
 
 - Node의 HTTP/WebSocket 서버, 자체 서버, 다른 런타임은 같은 core와 런타임을 사용할 수 있습니다. 플랫폼을 추가할 때 이 모듈에 분기나 의존성을 넣지 않습니다.
-- Cloudflare 배포에서만 별도 번들 `game-server-cloudflare.js`의 `createCloudflareRelayAdapter`를 가져옵니다. DurableObject 기본 클래스, 스토리지 바인딩 이름, 방 선택 함수, core 팩터리, 공개 상태 `readHealth(core, env)`를 주입합니다. 반환된 `worker`와 `Room`을 앱 엔트리포인트에서 내보냅니다.
+- Cloudflare 배포에서만 별도 번들 `game-server-cloudflare.js`의 `createCloudflareRelayAdapter`를 가져옵니다. DurableObject 기본 클래스, 스토리지 바인딩 이름, 방 선택 함수, core 팩터리, 공개 상태 `readHealth(core, env)`를 주입합니다. `schedule`과 `cancel`도 방의 런타임에 전달할 수 있습니다. 반환된 `worker`와 `Room`을 앱 엔트리포인트에서 내보냅니다.
 - Wrangler의 Worker 이름·export 클래스·바인딩·마이그레이션은 앱이 유지합니다. 예: `export class MyRoom extends ADAPTER.Room {}`, `export default ADAPTER.worker`와 `class_name = "MyRoom"`. 배치 힌트는 `selectRoom`의 선택값이며 기존 인스턴스를 옮기지 않습니다.
 - Cloudflare 어댑터는 기본 `GET /health`(공개 CORS, 캐시 금지)와 `GET /multiplayer`(WebSocket 업그레이드)를 연결합니다. 상태가 준비되지 않았으면 신규 업그레이드도 거절합니다. 상태 규격은 [transport의 멀티 서버 가용성](../transport/README.md#멀티-서버-가용성)을 따릅니다. Cloudflare SDK/브라우저에 대한 의존성은 공통 번들에 들어가지 않습니다.
 

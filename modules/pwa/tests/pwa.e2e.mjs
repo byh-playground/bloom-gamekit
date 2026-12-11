@@ -35,7 +35,7 @@ const HTML = [
     '</html>',
     '',
 ].join('\n');
-const MAIN = `import { registerPwa } from './pwa.js';
+const MAIN = `import { preparePwaIsolationReload, registerPwa } from './pwa.js';
 import { VERSION } from './version.js';
 window.__probe = () => import(${JSON.stringify(GAMEKIT)}).then((module) => module.PROBE);
 window.__events = [];
@@ -43,6 +43,10 @@ window.__pwa = registerPwa({
     serviceWorker: './sw.js',
     onError: (error) => window.__events.push('error:' + error.message),
 });
+window.__prepareIsolation = async (timeoutMs) => {
+    window.__reloadForIsolation = await preparePwaIsolationReload({ timeoutMs });
+    return typeof window.__reloadForIsolation === 'function';
+};
 document.querySelector('#version').textContent = VERSION;
 `;
 const OPTIONS = (check) => ({
@@ -104,6 +108,85 @@ const SERVER = createServer(async (request, response) => {
     }
 });
 const REPORT = {};
+
+async function verifyIsolation(browser, origin) {
+    const PATH = resolve(SITE, 'sample');
+    const ENTRY = origin + '/sample/';
+    await mkdir(resolve(PATH, 'stable/v1'), { recursive: true });
+    await cp(resolve(SITE, 'src'), resolve(PATH, 'src'), { recursive: true });
+    await writeFile(resolve(PATH, 'index.html'), HTML);
+    await writeFile(resolve(PATH, 'stable/v1/index.html'), '<!doctype html><title>Stable fixture</title>');
+    const BASE = { ...OPTIONS(false), html: 'sample/index.html', out: 'sample' };
+    await BUILD_PWA(BASE);
+
+    const UPGRADE_CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
+    const UPGRADE_PAGE = await UPGRADE_CONTEXT.newPage();
+    await UPGRADE_PAGE.goto(ENTRY);
+    await UPGRADE_PAGE.waitForFunction(() => navigator.serviceWorker.controller && window.__prepareIsolation);
+    assert.equal(await UPGRADE_PAGE.evaluate(() => crossOriginIsolated), false);
+    // Start the handshake before the running controller has the opted-in script.
+    await UPGRADE_PAGE.evaluate(() => {
+        window.__isolationPending = window.__prepareIsolation(12_000);
+    });
+    const ISOLATION_OPTIONS = { ...BASE, crossOriginIsolation: true };
+    assert.deepEqual((await BUILD_PWA(ISOLATION_OPTIONS)).changed, ['sw.js']);
+    assert.deepEqual((await BUILD_PWA({ ...ISOLATION_OPTIONS, check: true })).changed, []);
+    await UPGRADE_PAGE.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+    assert.equal(await UPGRADE_PAGE.evaluate(() => window.__isolationPending), true);
+    const [UPGRADED, RELOAD_RESULTS] = await Promise.all([
+        UPGRADE_PAGE.waitForNavigation(),
+        UPGRADE_PAGE.evaluate(() => [window.__reloadForIsolation(), window.__reloadForIsolation()]),
+    ]);
+    assert.deepEqual(RELOAD_RESULTS, [true, false]);
+    assert.equal(UPGRADED.headers()['cross-origin-opener-policy'], 'same-origin');
+    assert.equal(UPGRADED.headers()['cross-origin-embedder-policy'], 'require-corp');
+    assert.equal(await UPGRADE_PAGE.evaluate(() => crossOriginIsolated), true);
+
+    const PREVIEW_RESPONSE = UPGRADE_PAGE.waitForResponse((response) => response.url() === `${ENTRY}?preview=1`);
+    await UPGRADE_PAGE.evaluate(() => {
+        const IFRAME = document.createElement('iframe');
+        IFRAME.id = 'title-preview';
+        IFRAME.src = '?preview=1';
+        document.body.append(IFRAME);
+    });
+    const PREVIEW = await PREVIEW_RESPONSE;
+    assert.equal(PREVIEW.headers()['cross-origin-embedder-policy'], 'require-corp');
+    assert.equal(PREVIEW.headers()['cross-origin-opener-policy'], undefined);
+    await UPGRADE_PAGE.frameLocator('#title-preview').locator('#version').filter({ hasText: 'two' }).waitFor();
+    const FRAME = UPGRADE_PAGE.frame({ url: `${ENTRY}?preview=1` });
+    assert.equal(await FRAME.evaluate(() => window.__prepareIsolation(100)), false);
+
+    const STABLE = await UPGRADE_PAGE.goto(`${ENTRY}stable/v1/`);
+    assert.equal(STABLE.headers()['cross-origin-opener-policy'], undefined);
+    assert.equal(STABLE.headers()['cross-origin-embedder-policy'], undefined);
+    assert.equal(await UPGRADE_PAGE.evaluate(() => crossOriginIsolated), false);
+    await UPGRADE_CONTEXT.close();
+
+    const COLD_CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
+    const COLD_PAGE = await COLD_CONTEXT.newPage();
+    const COLD_FIRST = await COLD_PAGE.goto(`${ENTRY}index.html`);
+    assert.equal(COLD_FIRST.headers()['cross-origin-opener-policy'], undefined);
+    assert.equal(await COLD_PAGE.evaluate(() => crossOriginIsolated), false);
+    assert.equal(await COLD_PAGE.evaluate(() => window.__prepareIsolation()), true);
+    await Promise.all([COLD_PAGE.waitForNavigation(), COLD_PAGE.evaluate(() => window.__reloadForIsolation())]);
+    assert.equal(await COLD_PAGE.evaluate(() => crossOriginIsolated), true);
+    assert.equal(await COLD_PAGE.evaluate(() => window.__prepareIsolation()), false);
+    await COLD_PAGE.waitForFunction(async () => (await caches.match(location.href)) != null);
+    assert.equal(
+        await COLD_PAGE.evaluate(async () =>
+            (await caches.match(location.href)).headers.get('Cross-Origin-Embedder-Policy'),
+        ),
+        null,
+    );
+    await COLD_CONTEXT.setOffline(true);
+    const OFFLINE = await COLD_PAGE.reload();
+    assert.equal(OFFLINE.headers()['cross-origin-embedder-policy'], 'require-corp');
+    assert.equal(await COLD_PAGE.evaluate(() => crossOriginIsolated), true);
+    await COLD_PAGE.waitForFunction(() => document.querySelector('#version')?.textContent === 'two');
+    await COLD_CONTEXT.close();
+    return { staleController: true, oneReload: true, sameEntryIframe: true, stable: true, offline: true };
+}
+
 let browser;
 try {
     await mkdir(resolve(SITE, 'assets'), { recursive: true });
@@ -294,7 +377,9 @@ try {
     REPORT.blocked = await BLOCKED_PAGE.evaluate(() => [...window.__events]);
     assert.deepEqual(REPORT.blocked, ['error:service worker registration was blocked by the browser']);
     assert.deepEqual(PAGE_ERRORS, []);
+    assert.equal(await BLOCKED_PAGE.evaluate(() => window.__prepareIsolation(50)), false);
     await BLOCKED.close();
+    REPORT.isolation = await verifyIsolation(browser, ORIGIN);
     console.log(JSON.stringify({ status: 'PASS', scenario: 'pwa', ...REPORT }));
 } finally {
     await browser?.close();

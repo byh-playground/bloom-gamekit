@@ -2,6 +2,8 @@
 // 페이지를 읽을 때마다 최신 버전이 열리며(sw.js는 build.js가 생성), 업데이트 확인·알림·대기 worker는 없습니다.
 // "업데이트 확인"은 게임이 저장한 뒤 location.reload()를 부르는 것입니다. 저장 데이터는 다루지 않습니다.
 
+export { preparePwaIsolationReload } from './isolation.js';
+
 const OPTION_KEYS = new Set(['serviceWorker', 'onError', 'onInstallable']);
 
 /**

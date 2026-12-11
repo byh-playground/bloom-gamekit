@@ -43,6 +43,10 @@ export class StarRollbackReplica {
     #lastSubmitted = -1;
     #dirtyFrom = Infinity;
     #pending = new Map();
+    #accepted = null;
+    #pollAcceptedCommands;
+    #acceptPolledCommand;
+    #pollingAcceptedCommands = false;
     #predicted = new Map();
     #sealed = null;
     #busy = false;
@@ -57,6 +61,7 @@ export class StarRollbackReplica {
         maxHistoryBytes,
         reservationLeadTicks,
         primeHeadroomTicks = 0,
+        pollAcceptedCommands,
         onEvent,
         onConfirmed,
     }) {
@@ -67,6 +72,7 @@ export class StarRollbackReplica {
             typeof adapter?.save !== 'function' ||
             typeof adapter.load !== 'function' ||
             typeof adapter.step !== 'function' ||
+            (pollAcceptedCommands !== undefined && typeof pollAcceptedCommands !== 'function') ||
             (onEvent != null && typeof onEvent !== 'function') ||
             (onConfirmed != null && typeof onConfirmed !== 'function')
         ) {
@@ -89,6 +95,11 @@ export class StarRollbackReplica {
         this.#primeHeadroomTicks = primeHeadroomTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
         this.#reuseHistoryBuffers = adapter.reuseHistoryBuffers === true;
+        this.#pollAcceptedCommands = pollAcceptedCommands;
+        if (pollAcceptedCommands) {
+            this.#acceptPolledCommand = (command) =>
+                this.#pollingAcceptedCommands && this.#stageAcceptedCommand(command);
+        }
         this.#history = this.#newHistory();
         this.#onEvent = onEvent;
         this.#onConfirmed = onConfirmed;
@@ -199,6 +210,96 @@ export class StarRollbackReplica {
         }
     }
 
+    /** Stage an ordered reservation for future speculative work without advancing or invalidating the world. */
+    receiveAcceptedCommand(command) {
+        this.#checkIdle();
+        return this.#stageAcceptedCommand(command);
+    }
+
+    #stageAcceptedCommand({ tick, playerId, sequence, payload, order } = {}) {
+        const LIMITS = this.#replica.limits;
+        if (
+            this.#reservationLeadTicks === undefined ||
+            !Number.isSafeInteger(tick) ||
+            tick < this.#replica.sealedThrough ||
+            tick >= this.#replica.stopTick ||
+            tick - this.confirmedBoundary >= LIMITS.maxBufferedTicks ||
+            !Number.isSafeInteger(sequence) ||
+            sequence < 0 ||
+            !(payload instanceof Uint8Array) ||
+            payload.length > LIMITS.maxPayloadBytes ||
+            !this.#replica.isPlayerActive(playerId, tick)
+        ) {
+            return false;
+        }
+        const BUFFER = (this.#accepted ??= { byTick: new Map(), count: 0, skippedThrough: -1 });
+        const COMMANDS = BUFFER.byTick.get(tick) ?? [];
+        if (
+            tick <= BUFFER.skippedThrough ||
+            (order !== undefined && order !== COMMANDS.length) ||
+            COMMANDS.some((command) => command.playerId === playerId && command.sequence === sequence)
+        ) {
+            return false;
+        }
+        if (BUFFER.count >= LIMITS.maxBufferedCommands) {
+            // Keep only prefixes even if space becomes available in the middle of a tick's stream.
+            BUFFER.skippedThrough = tick;
+            return false;
+        }
+        COMMANDS.push({ tick, playerId, sequence, payload: Uint8Array.from(payload) });
+        BUFFER.byTick.set(tick, COMMANDS);
+        BUFFER.count++;
+        return true;
+    }
+
+    #pollReplayCommands(tick) {
+        if (!this.#pollAcceptedCommands || tick < this.#replica.sealedThrough) {
+            return;
+        }
+        this.#pollingAcceptedCommands = true;
+        try {
+            this.#pollAcceptedCommands(this.#acceptPolledCommand);
+        } finally {
+            this.#pollingAcceptedCommands = false;
+        }
+    }
+
+    #predictionCommands(tick) {
+        const LOCAL = this.#pending.get(tick) ?? EMPTY;
+        const ACCEPTED = this.#accepted?.byTick.get(tick);
+        if (!ACCEPTED) {
+            return LOCAL;
+        }
+        // Later arrivals for this tick must not change what #predicted records as already executed.
+        const COMMANDS = ACCEPTED.slice();
+        for (const COMMAND of LOCAL) {
+            if (
+                !ACCEPTED.some(
+                    (accepted) => accepted.playerId === this.#playerId && accepted.sequence === COMMAND.sequence,
+                )
+            ) {
+                COMMANDS.push(COMMAND);
+            }
+        }
+        return COMMANDS;
+    }
+
+    #retireAccepted(boundary) {
+        const BUFFER = this.#accepted;
+        if (!BUFFER) {
+            return;
+        }
+        for (const [TICK, COMMANDS] of BUFFER.byTick) {
+            if (TICK < boundary || TICK >= this.#replica.stopTick) {
+                BUFFER.byTick.delete(TICK);
+                BUFFER.count -= COMMANDS.length;
+            }
+        }
+        if (BUFFER.count === 0 && BUFFER.skippedThrough < boundary) {
+            this.#accepted = null;
+        }
+    }
+
     /** Negative receipts cancel only the matching speculative command, never a seal. */
     rejectReservation({ sequence, tick, status } = {}) {
         this.#checkIdle();
@@ -274,6 +375,7 @@ export class StarRollbackReplica {
             }
             this.#predicted.clear();
             this.#pending.clear();
+            this.#accepted = null;
             this.#dirtyFrom = Infinity;
             this.#nextPredictionAt = null;
             this.#lastFrameAt = -Infinity;
@@ -325,7 +427,7 @@ export class StarRollbackReplica {
         if (!Number.isFinite(now) || now < this.#lastFrameAt) {
             throw new RangeError('Invalid star rollback frame clock');
         }
-        const RESET = recovering && (this.#tick > this.confirmedBoundary || this.#pending.size > 0);
+        const RESET = recovering && (this.#tick > this.confirmedBoundary || this.#pending.size > 0 || this.#accepted);
         const RESET_CHANGED = RESET && this.resetPrediction();
         this.#lastFrameAt = now;
         this.#busy = true;
@@ -360,14 +462,13 @@ export class StarRollbackReplica {
                 this.#restore(from);
                 this.#history.discardBefore(BOUNDARY);
                 this.#onEvent?.({ type: 'rollback', from, target: TARGET });
-                replayTicks(from, TARGET, (tick) =>
-                    this.#step(
-                        tick,
-                        SEALED[tick - BASE]?.commands ?? this.#pending.get(tick) ?? EMPTY,
-                        tick >= BOUNDARY,
-                        true,
-                    ),
-                );
+                replayTicks(from, TARGET, (tick) => {
+                    const CANONICAL = SEALED[tick - BASE]?.commands;
+                    if (CANONICAL === undefined) {
+                        this.#pollReplayCommands(tick);
+                    }
+                    this.#step(tick, CANONICAL ?? this.#predictionCommands(tick), tick >= BOUNDARY, true);
+                });
                 this.#onEvent?.({ type: 'reconciled', from, target: TARGET });
                 changed = true;
             } else {
@@ -403,6 +504,7 @@ export class StarRollbackReplica {
                 count++;
             }
             this.#sealed = null;
+            this.#retireAccepted(this.confirmedBoundary);
             // Build the input reservation lead into the predicted timeline, not into
             // the time a player's input waits locally. Never predict past the bounded history.
             const CAN_PREDICT =
@@ -421,7 +523,7 @@ export class StarRollbackReplica {
                     count < maxSteps &&
                     (count === 0 || nowMs() - START < budgetMs)
                 ) {
-                    this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY, true, false);
+                    this.#step(this.#tick, this.#predictionCommands(this.#tick), true, false);
                     changed = true;
                     count++;
                 }
@@ -439,7 +541,7 @@ export class StarRollbackReplica {
                 const DUE = this.#nextPredictionAt;
                 this.#nextPredictionAt =
                     (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
-                this.#step(this.#tick, this.#pending.get(this.#tick) ?? EMPTY, true, false);
+                this.#step(this.#tick, this.#predictionCommands(this.#tick), true, false);
                 changed = true;
                 count++;
             }

@@ -24,6 +24,8 @@ export function buildPwa(options: {
     scope: string;
     /** Published https URL of the out folder, ending with '/'. Used for absolute og:image and og:url. */
     siteUrl: string;
+    /** Opt in to cross-origin isolation for the published entry and its same-entry previews. */
+    crossOriginIsolation?: boolean;
     /** HTML file inside out whose `<!-- bloom-pwa:start -->` … `<!-- bloom-pwa:end -->` block is rewritten. */
     html: string;
     /** Served root folder. sw.js and manifest.webmanifest are written here. sw.js does not depend on the game's files, so a deploy needs no regeneration. */

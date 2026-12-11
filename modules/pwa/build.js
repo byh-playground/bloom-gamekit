@@ -4,6 +4,7 @@
 // 같은 입력·같은 Playwright Chromium이면 같은 bytes를 씁니다. check 모드는 아무것도 쓰지 않고 차이가 있으면 던집니다.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { ISOLATION_CAPABILITY } from './isolation.js';
 
 const MARKER_START = '<!-- bloom-pwa:start -->';
 const MARKER_END = '<!-- bloom-pwa:end -->';
@@ -38,6 +39,7 @@ const OPTION_KEYS = new Set([
     'startUrl',
     'scope',
     'siteUrl',
+    'crossOriginIsolation',
     'html',
     'out',
     'check',
@@ -118,6 +120,9 @@ function readOptions(options) {
     }
     if (typeof options.check !== 'boolean') {
         fail('check must be true or false');
+    }
+    if (options.crossOriginIsolation !== undefined && typeof options.crossOriginIsolation !== 'boolean') {
+        fail('crossOriginIsolation must be true or false when given');
     }
     let site;
     try {
@@ -265,7 +270,10 @@ function headBlock(html, tags) {
 // 페이지를 읽을 때마다 서버에 다시 확인하고, 캐시는 오프라인일 때만 씁니다. 설치 때 아무것도 받지 않습니다.
 // localStorage·IndexedDB는 다루지 않습니다. 저장은 게임과 save 모듈이 소유합니다.
 function serviceWorker(config) {
-    const PREFIX = `bloom-pwa:${new URL(self.registration.scope).pathname}:`;
+    const SCOPE = new URL(self.registration.scope);
+    const INDEX = new URL('index.html', SCOPE).pathname;
+    const ISOLATION = config.isolation?.pathname === SCOPE.pathname ? config.isolation : null;
+    const PREFIX = `bloom-pwa:${SCOPE.pathname}:`;
     const RUNTIME = PREFIX + 'runtime';
     const GAMEKIT_CACHE = PREFIX + 'gamekit';
     const GAMEKIT = new RegExp(config.gamekit);
@@ -289,6 +297,28 @@ function serviceWorker(config) {
             ]),
         );
     });
+    function isolationEntry(address) {
+        return (
+            ISOLATION &&
+            address.origin === SCOPE.origin &&
+            (address.pathname === SCOPE.pathname || address.pathname === INDEX)
+        );
+    }
+    if (ISOLATION) {
+        self.addEventListener('message', (event) => {
+            const PORT = event.ports[0];
+            const SOURCE = event.source;
+            if (
+                event.data === ISOLATION.capability &&
+                PORT &&
+                SOURCE?.type === 'window' &&
+                SOURCE.frameType !== 'nested' &&
+                isolationEntry(new URL(SOURCE.url))
+            ) {
+                PORT.postMessage({ capability: ISOLATION.capability, scope: SCOPE.href });
+            }
+        });
+    }
     async function offline(request, error) {
         const STORE = await caches.open(RUNTIME);
         const NAVIGATE = request.mode === 'navigate';
@@ -330,13 +360,37 @@ function serviceWorker(config) {
         }
         return RESPONSE;
     }
+    function isolateNavigation(response, topLevel) {
+        if (response.status !== 200 || response.redirected) {
+            return response;
+        }
+        const HEADERS = new Headers(response.headers);
+        HEADERS.set('Cross-Origin-Embedder-Policy', 'require-corp');
+        if (topLevel) {
+            HEADERS.set('Cross-Origin-Opener-Policy', 'same-origin');
+        }
+        return new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: HEADERS,
+        });
+    }
     self.addEventListener('fetch', (event) => {
         const REQUEST = event.request;
         if (REQUEST.method !== 'GET') {
             return;
         }
-        if (new URL(REQUEST.url).origin === self.location.origin) {
-            event.respondWith(sameOrigin(event));
+        const ADDRESS = new URL(REQUEST.url);
+        if (ADDRESS.origin === SCOPE.origin) {
+            const RESULT = sameOrigin(event);
+            const TOP_LEVEL = REQUEST.destination === 'document';
+            const ISOLATED_NAVIGATION =
+                REQUEST.mode === 'navigate' &&
+                (TOP_LEVEL || REQUEST.destination === 'iframe') &&
+                isolationEntry(ADDRESS);
+            event.respondWith(
+                ISOLATED_NAVIGATION ? RESULT.then((response) => isolateNavigation(response, TOP_LEVEL)) : RESULT,
+            );
         } else if (GAMEKIT.test(REQUEST.url)) {
             event.respondWith(gamekit(REQUEST));
         }
@@ -363,6 +417,7 @@ export async function buildPwa(options) {
         startUrl: START_URL,
         scope: SCOPE,
         siteUrl: SITE_URL,
+        crossOriginIsolation: CROSS_ORIGIN_ISOLATION,
         html: HTML,
         out: OUT,
         check: CHECK,
@@ -450,7 +505,12 @@ export async function buildPwa(options) {
     ];
     OUTPUTS.set(HTML_FILE, Buffer.from(headBlock(await readSource(CWD, HTML, 'html'), TAGS), 'utf8'));
 
-    const CONFIG = { gamekit: `^${GAMEKIT_URL.source}$` };
+    const CONFIG = {
+        gamekit: `^${GAMEKIT_URL.source}$`,
+        ...(CROSS_ORIGIN_ISOLATION
+            ? { isolation: { pathname: new URL(SCOPE, SITE_URL).pathname, capability: ISOLATION_CAPABILITY } }
+            : {}),
+    };
     OUTPUTS.set(
         WORKER_FILE,
         Buffer.from(

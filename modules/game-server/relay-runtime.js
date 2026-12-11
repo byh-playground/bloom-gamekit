@@ -39,9 +39,16 @@ export function createRelayRuntime({
         }
     }
 
-    function pulse() {
+    function pulse(due) {
         try {
-            core.pulse();
+            if (due === undefined) {
+                core.pulse();
+            } else {
+                if (!Number.isSafeInteger(due) || due < 1) {
+                    throw new RangeError('Relay pulse due must be a positive safe integer');
+                }
+                core.pulse(due);
+            }
             if (!core.size) {
                 stopTimer();
             }

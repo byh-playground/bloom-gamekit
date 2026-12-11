@@ -33,13 +33,19 @@ export function createAuthoritativeSession<Id, Input, Packet, Snapshot>(
 export interface RelayCore<Socket> {
     readonly size: number;
     connect(socket: Socket): boolean;
-    pulse(): void;
+    pulse(due?: number): void;
     close(): void;
 }
-export function createRelayRuntime<Socket, Core extends RelayCore<Socket>>(options: {
+export function createRelayRuntime<
+    Socket,
+    Core extends RelayCore<Socket>,
+    Timer = ReturnType<typeof setInterval>,
+>(options: {
     createCore(): Core;
     tickMs: number;
     onError?(error: unknown): void;
+    schedule?(pulse: (due?: number) => void, tickMs: number): Timer;
+    cancel?(timer: Timer): void;
 }): {
     connect(socket: Socket): boolean;
     inspect(): Core;
