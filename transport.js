@@ -6104,8 +6104,11 @@ function createWebSocketTransport({
 }
 
 // modules/transport/multiplayer-availability.js
-function createMultiplayerAvailability({ probe, protocol, timeoutMs = 2500 } = {}) {
-  if (typeof probe !== "function" || typeof protocol !== "string" || !protocol || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+function matchesMultiplayerVersion(local, remote) {
+  return typeof local?.protocol === "string" && local.protocol.length > 0 && local.protocol === remote?.protocol && (local.version === void 0 || typeof local.version === "string" && local.version.length > 0 && local.version === remote.version);
+}
+function createMultiplayerAvailability({ probe, protocol, version, timeoutMs = 2500 } = {}) {
+  if (typeof probe !== "function" || typeof protocol !== "string" || !protocol || version !== void 0 && (typeof version !== "string" || !version) || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new TypeError("Invalid multiplayer availability options");
   }
   let state = Object.freeze({ status: "idle", canJoin: false });
@@ -6113,6 +6116,7 @@ function createMultiplayerAvailability({ probe, protocol, timeoutMs = 2500 } = {
   let poll = null;
   let closed = false;
   const LISTENERS = /* @__PURE__ */ new Set();
+  const EXPECTED = { protocol, version };
   function set(status) {
     if (state.status === status) {
       return state;
@@ -6146,7 +6150,7 @@ function createMultiplayerAvailability({ probe, protocol, timeoutMs = 2500 } = {
         if (!report || typeof report.protocol !== "string" || typeof report.available !== "boolean") {
           return "unavailable";
         }
-        if (report.protocol !== protocol) {
+        if (!matchesMultiplayerVersion(EXPECTED, report)) {
           return "incompatible";
         }
         return report.available ? "ready" : "unavailable";
@@ -6657,6 +6661,7 @@ export {
   findOneToOneRoom,
   formatGuestDisplayTag,
   generateGuestNickname,
+  matchesMultiplayerVersion,
   NOSTR_CRYPTO as nostrCrypto,
   parseGuestProfile
 };
