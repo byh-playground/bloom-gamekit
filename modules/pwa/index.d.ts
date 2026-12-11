@@ -15,3 +15,6 @@ export function registerPwa(options: {
     /** The browser allows installing now. */
     onInstallable?: () => void;
 }): Pwa;
+
+/** Wait for an opted-in controller, then return an action the app can invoke at a safe reload point. */
+export function preparePwaIsolationReload(options?: { timeoutMs?: number }): Promise<(() => boolean) | null>;

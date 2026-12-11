@@ -100,7 +100,7 @@ async function checkForUpdate() {
 - manifest의 `display`는 `standalone`, `id`는 `startUrl`입니다.
 - **결정론:** 같은 입력과 같은 Playwright Chromium(게임의 `playwright` 1.63.0)이면 같은 bytes를 씁니다. 바뀐 파일만 쓰므로 다시 실행해도 diff가 없습니다. 텍스트 파일은 줄바꿈(CRLF/LF) 차이를 같은 내용으로 봅니다. PNG는 Chromium 빌드·OS의 그리기 차이에 따라 다를 수 있습니다.
 - `check: true`는 아무것도 쓰지 않고, 바뀔 파일이 있으면 그 목록과 함께 던집니다. 반환값은 `{ files, changed }`(out 기준 경로)입니다.
-- sw.js는 게임 파일의 목록·내용과 무관한 고정 코드입니다. 게임 파일만 바꾼 배포는 생성기를 다시 실행할 필요가 없고 `check`도 통과합니다. sw.js는 생성기(gamekit pin)를 올릴 때만 바뀝니다.
+- sw.js는 게임 파일의 목록·내용과 무관한 고정 코드입니다. 게임 파일만 바꾼 배포는 생성기를 다시 실행할 필요가 없고 `check`도 통과합니다. 생성기 버전이나 서비스 워커 옵션을 변경할 때 다시 생성합니다.
 
 ## service worker 계약
 
@@ -133,6 +133,24 @@ PWA.dispose(); // 구독 해제. 등록된 worker는 그대로
 - 등록 실패와 service worker를 쓸 수 없는 페이지(http 주소, 일부 사생활 보호 모드, service worker를 막은 자동화 브라우저)는 `onError`로 알립니다. 게임이 알릴지 정합니다.
 - 등록은 `updateViaCache: 'none'`으로 sw.js의 새 bytes를 HTTP 캐시 없이 확인합니다. 새 sw.js는 기다리지 않고 바로 이어받습니다.
 - 업데이트 확인·알림·활성화 API는 없습니다. **"업데이트 확인"은 게임이 저장한 뒤 `location.reload()`하는 것**입니다. 저장 성공을 확인하는 책임은 게임에 있습니다.
+
+## 교차 출처 격리
+
+`buildPwa({ ..., crossOriginIsolation: true })`에서 격리를 선택할 수 있습니다. 발행할 `siteUrl`과 `scope`의 경로를 서비스 워커에 고정합니다. 그 scope의 `/`와 `/index.html`로 들어오는 최상위 문서 응답에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp`를 붙입니다. 게임이 같은 주소를 iframe 미리보기로 열면 해당 응답에는 COEP만 붙입니다. 다른 경로와 하위 버전에는 각자의 응답 정책이 적용됩니다.
+
+서비스 워커는 네트워크 응답이나 오프라인 사본을 선택한 뒤 탐색 응답에 헤더를 붙입니다. 원본 응답을 캐시에 저장합니다. `SharedArrayBuffer`를 쓰려면 제어된 탐색을 한 번 마치고 브라우저의 `crossOriginIsolated` 값을 확인합니다. 교차 출처 자산은 해당 서버의 CORS 또는 CORP 응답 정책에 맞춰야 합니다.
+
+```js
+import { preparePwaIsolationReload, registerPwa } from './pwa.js';
+
+registerPwa({ serviceWorker: './sw.js', onError: showNotice });
+const reloadForIsolation = await preparePwaIsolationReload();
+if (atSafeMenu()) {
+    reloadForIsolation?.();
+}
+```
+
+`preparePwaIsolationReload`는 현재 제어기가 지원하는지 확인하고, 교체되는 경우 `controllerchange`를 최대 `timeoutMs` 동안 기다립니다. 기본값은 3000ms입니다. 반환된 함수는 게임이 안전한 시점에 호출하며 세션 저장소에 scope별 시도를 기록합니다. 이미 격리된 페이지, iframe, 격리를 지원하는 제어기가 확인되지 않은 경우에는 `null`을 반환합니다.
 
 ## 격리 장면
 
