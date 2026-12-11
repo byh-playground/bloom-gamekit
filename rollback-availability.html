@@ -176,7 +176,7 @@
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.51";
+  var VERSION = "0.67.52";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
@@ -9799,6 +9799,7 @@
     }
     return READY;
   }
+  var MAX_SHARED_BYTES = 8 * 1024 * 1024;
   var DEFAULT_WORD_LISTS = Object.freeze({
     ko: {
       adjectives: [
