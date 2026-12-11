@@ -302,6 +302,7 @@ export class MultiplayerController {
         allowPartialFirstBatch,
         localPlayerId,
         adapter,
+        pollAcceptedCommands,
         onEvent,
         onConfirmed,
     } = {}) {
@@ -320,6 +321,7 @@ export class MultiplayerController {
             },
             localPlayerId,
             adapter,
+            pollAcceptedCommands,
             onEvent,
             onConfirmed,
             tickMs: this.#settings.tickMs,

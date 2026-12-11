@@ -4,6 +4,7 @@
 
 - 온라인 대전의 **방을 만들고 참가해 P2P(WebRTC)로 연결**하고 싶을 때. 시그널링은 Nostr 릴레이를 씁니다.
 - 1:1 방과 재연결(`createNostrRoom`), 참가자가 드나드는 방(`createNostrDynamicRoom`), 공개 입장(`createNostrPublicRoom`).
+- 일반 WebSocket 메시지 순서를 유지하며 Worker에서 선택한 바이너리 패킷을 받아 주 스레드의 재실행 구간에서 미리 읽을 때(`createWorkerWebSocket`).
 
 ## 쓰는 모양
 
@@ -38,7 +39,7 @@ room.transport.subscribe((packet) => {
 
 WebRTC 바이너리 전송과 Nostr 방·시그널링을 제공합니다. 게임 상태와 세션을 만들지 않습니다.
 
-공개 API: `WebRTCTransport, createWebRTCPeer, createNostrRoom, createLocalSignaler, createNostrGroupRoom, createNostrDynamicRoom, createNostrPublicRoom, createNostrSignaler, nostrCrypto, createStarTransports, createWebSocketTransport`. 외부 import가 없는 `dist/transport.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
+공개 API: `WebRTCTransport, createWebRTCPeer, createNostrRoom, createLocalSignaler, createNostrGroupRoom, createNostrDynamicRoom, createNostrPublicRoom, createNostrSignaler, nostrCrypto, createStarTransports, createWebSocketTransport, createWorkerWebSocket`. 외부 import가 없는 `dist/transport.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
 
 기존 rollback-netcode의 동일 함수를 책임별로 이동했습니다. [공개 타입](./index.d.ts), [개발 계약](../rollback/CONTRACT.md), [상세 사용법과 이전](../rollback/docs/api-migration.md)을 따릅니다. 이 모듈은 게임 규칙·권위 상태를 정의하지 않습니다.
 
@@ -314,6 +315,22 @@ for (const [id, link] of CLIENT.transports) {
 - 이진 `createWebSocketTransport`는 이미 생성된 WebSocket의 reliable ordered 메시지와 기존 Transport의 send/subscribe/state를 연결합니다. 기본 메시지 상한 1 MiB, 송신 buffer 상한 2 MiB. 초과 메시지는 거절하고 송신 backpressure는 false입니다. 자체 무한 큐·재연결·타이머가 없습니다. close는 구독과 실제 socket을 닫습니다. router.close는 자신의 구독과 forwarding 큐를 정리하고 물리 carrier는 소유자가 닫습니다.
 - 기존 고정 star의 전달 실패/queue 상한 정책을 그대로 사용합니다. 목적지가 끊기면 router가 실패할 수 있습니다. 동적 지역·느린 참가자 격리 및 **서버 입력 틱 확정**에는 [region-sync](../region-sync/README.md)의 input relay를 사용합니다. 서버 endpoint, 방 배정, 실제 배포와 재연결은 앱 소유입니다.
 - 고정 시나리오: `node modules/transport/tests/relay.e2e.mjs` (빌드 후). 메모리 WebSocket-shaped carrier로 route 및 조각 패킷, 서버 입력 확정과 지연 피어 분리를 검증합니다. 실제 브라우저/NAT/서비스 운영 검증은 아닙니다.
+
+## Worker WebSocket과 조기 수신 미러
+
+```js
+const socket = createWorkerWebSocket(url, { mirrorKinds: [252, 253] }) ?? new WebSocket(url);
+socket.binaryType = 'arraybuffer';
+socket.addEventListener('message', (event) => handleCanonicalFrame(event.data));
+
+// 게임이 이미 실행 중인 예측 스텝 안에서만 호출합니다.
+socket.pollEarlyFrames?.((bytes) => stageDecodedCommands(new Uint8Array(bytes)));
+```
+
+- `createWorkerWebSocket(url, options)`은 Blob Worker 하나가 소유하는 WebSocket 하나를 만듭니다. `addEventListener`로 `open`·`message`·`error`·`close`를 관찰합니다. `send`는 Worker에 즉시 순서대로 전달하고 `bufferedAmount`에는 Worker로 전달 중인 바이트와 마지막 소켓 송신 버퍼 크기를 반영합니다. `close`는 소켓을 닫으며 종료된 Worker를 정리합니다.
+- `mirrorKinds`는 조기 수신할 바이너리 프레임의 첫 바이트입니다. 설정하면 교차 출처 격리와 `SharedArrayBuffer`가 필요합니다. Worker나 필요한 격리가 없거나 동기 설정이 차단되면 `null`을 반환하므로 일반 WebSocket으로 연결할 수 있습니다. 생성 뒤 비동기 오류·종료는 해당 소켓의 이벤트로 전달됩니다.
+- 기본 미러는 32슬롯이며 슬롯 하나에 최대 4,096바이트를 담습니다. `slots`·`slotBytes`로 조절할 수 있고 총 페이로드 용량은 최대 8MiB입니다. `pollEarlyFrames`는 호출을 시작할 때 공개된 범위에서 순서가 이어지는 프레임만 복사해서 건넵니다. 아직 전달되지 않은 다른 유형의 프레임이나 슬롯을 초과한 프레임에서 멈춥니다. 콜백이 `false`를 반환해도 그 자리에서 멈춥니다.
+- 원본 `message`는 미리 읽은 프레임까지 포함해 항상 같은 순서로 전달됩니다. 게임은 미러를 예측용 사전 해석에 사용하고 원본 이벤트를 정규 수신기로 처리합니다. 이 모듈은 명령을 확정하거나 정규 수신기의 중복 반영을 막지 않습니다. `message.workerArrivalEpochMs`는 Worker의 `performance.timeOrigin + performance.now()`이고 `workerSequence`는 미러되지 않은 프레임까지 포함하는 연결 내 메시지 순서입니다.
 
 ## 멀티 서버 가용성
 

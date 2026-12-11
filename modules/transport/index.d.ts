@@ -384,11 +384,46 @@ export function createNostrPublicRoom(options: PublicRoomOptions): Promise<Publi
 
 /** An existing binary WebSocket; the caller owns connection setup and room routing. */
 export function createWebSocketTransport(options: {
-    socket: WebSocket;
+    socket: WebSocket | WorkerWebSocketHandle;
     maxMessageBytes?: number;
     maxBufferedBytes?: number;
     onError?: (error: Error) => void;
 }): Transport;
+
+export type WorkerWebSocketMessage = MessageEvent<string | ArrayBuffer | Blob> &
+    Readonly<{
+        workerArrivalEpochMs: number;
+        workerSequence: number;
+    }>;
+export interface WorkerWebSocketHandle extends EventTarget {
+    readonly url: string;
+    readonly readyState: 0 | 1 | 2 | 3;
+    readonly bufferedAmount: number;
+    binaryType: BinaryType;
+    addEventListener(
+        type: 'message',
+        listener: (event: WorkerWebSocketMessage) => void,
+        options?: boolean | AddEventListenerOptions,
+    ): void;
+    addEventListener(
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions,
+    ): void;
+    send(data: string | ArrayBuffer | ArrayBufferView | Blob): void;
+    close(code?: number, reason?: string): void;
+    /** Copies a contiguous prefix only. Every original message is still delivered normally. */
+    pollEarlyFrames(accept: (bytes: ArrayBuffer, arrivalEpochMs: number, sequence: number) => boolean | void): number;
+}
+/** Returns null when the Worker or required cross-origin isolation is unavailable at setup. */
+export function createWorkerWebSocket(
+    url: string | URL,
+    options?: {
+        mirrorKinds?: readonly number[];
+        slots?: number;
+        slotBytes?: number;
+    },
+): WorkerWebSocketHandle | null;
 
 /** Fixed-roster logical peer routing over an elected player or an external relay. */
 export function createStarTransports(options: {

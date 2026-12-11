@@ -954,3 +954,162 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         'Region reservations: early hints improve existing replay without advancing authority or duplicating rewards PASS',
     );
 }
+
+// Mirror bytes become available between two steps of the existing synchronous replay.
+{
+    const GROUP = { id: 'polled-replay', epoch: 1, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
+    const CONTROLLER = new MultiplayerController({
+        protocol: 'polled-replay-1',
+        topology: 'star-command',
+        tickRate: 30,
+        rollback: { windowTicks: 6, reservationLeadTicks: 0 },
+        inputLimits: { reservationWindowTicks: 6 },
+    });
+    const HOST = CONTROLLER.createHost({ group: GROUP });
+    const WIDE_SEQUENCE = Number.MAX_SAFE_INTEGER - 1;
+    const ROWS = [
+        { tick: 2, playerIndex: HOST.playerIndex('b'), order: 0, sequence: WIDE_SEQUENCE, payload: Uint8Array.of(5) },
+        { tick: 2, playerIndex: HOST.playerIndex('a'), order: 1, sequence: 0, payload: Uint8Array.of(2) },
+        {
+            tick: 3,
+            playerIndex: HOST.playerIndex('b'),
+            order: 0,
+            sequence: WIDE_SEQUENCE + 1,
+            payload: Uint8Array.of(6),
+        },
+    ];
+    const FUTURE = encodeRegionCommands(GROUP.epoch, ROWS);
+    const GAP = encodeRegionCommands(GROUP.epoch, [ROWS[1]]);
+    const SEALED_COMMAND = encodeRegionCommands(GROUP.epoch, [
+        { tick: 0, playerIndex: HOST.playerIndex('b'), order: 0, sequence: 0, payload: Uint8Array.of(4) },
+    ]);
+    const SEAL = encodeRegionCommandSeal(GROUP.epoch, 1, 4, ROWS.length);
+    const INVALID = new Uint8Array(FUTURE.length + 1);
+    INVALID.set(FUTURE);
+
+    function makePlayer(polling) {
+        let value = 0;
+        let stableAccept;
+        let polls = 0;
+        const QUEUE = [];
+        const REWINDS = [];
+        const CONFIRMATIONS = [];
+        const REWARDS = [];
+        const WORLD = CONTROLLER.createRollbackReplica({
+            group: GROUP,
+            localPlayerId: 'a',
+            pollAcceptedCommands: polling
+                ? (accept) => {
+                      polls++;
+                      if (stableAccept) {
+                          assert.equal(accept, stableAccept);
+                      }
+                      stableAccept = accept;
+                      assert.equal(WORLD.confirmedBoundary, 1);
+                      assert.throws(() => WORLD.receiveAcceptedCommand({}), /reentered/);
+                      assert.equal(
+                          INBOX.receiveCommands(SEAL, () => assert.fail('polled a seal')),
+                          false,
+                      );
+                      assert.equal(
+                          INBOX.receiveCommands(INVALID, () => assert.fail('polled a malformed frame')),
+                          false,
+                      );
+                      assert(INBOX.receiveCommands(SEALED_COMMAND, () => assert.fail('polled a sealed row')));
+                      for (const BYTES of QUEUE.splice(0)) {
+                          assert(INBOX.receiveCommands(BYTES, accept));
+                      }
+                  }
+                : undefined,
+            adapter: {
+                save: () => Uint8Array.of(value >>> 8, value & 255),
+                load([hi, lo]) {
+                    value = (hi << 8) | lo;
+                },
+                step({ tick, commands, resimulating }) {
+                    if (polling && resimulating && tick === 1) {
+                        QUEUE.push(GAP, FUTURE);
+                    }
+                    for (const { payload: PAYLOAD } of commands) {
+                        value = value * 10 + PAYLOAD[0];
+                    }
+                },
+            },
+            onEvent(event) {
+                if (event.type === 'rollback') {
+                    REWINDS.push(event.from);
+                }
+            },
+            onConfirmed({ tick, commands }) {
+                CONFIRMATIONS.push(tick);
+                if (tick === 2 && commands.some(({ sequence }) => sequence === WIDE_SEQUENCE)) {
+                    REWARDS.push(tick);
+                }
+            },
+        });
+        const INBOX = createRegionCommandInbox({
+            replica: WORLD.replica,
+            onCommand: (command) => WORLD.receiveAcceptedCommand(command),
+        });
+        return {
+            WORLD,
+            INBOX,
+            REWINDS,
+            CONFIRMATIONS,
+            REWARDS,
+            value: () => value,
+            polls: () => polls,
+            acceptOutsidePoll: () => stableAccept({ tick: 4, sequence: 2, playerId: 'a', payload: Uint8Array.of(8) }),
+        };
+    }
+
+    const BASELINE = makePlayer(false);
+    const CANDIDATE = makePlayer(true);
+    const FRAME = (now) => {
+        for (const { WORLD } of [BASELINE, CANDIDATE]) {
+            CONTROLLER.advanceFrame({ now, replica: WORLD });
+        }
+    };
+    FRAME(0);
+    FRAME(34);
+    assert.equal(HOST.reserve('b', 0, Uint8Array.of(4), 0), 'accepted');
+    assert.equal(HOST.reserve('b', WIDE_SEQUENCE, Uint8Array.of(5), 2), 'accepted');
+    assert.equal(HOST.reserve('b', WIDE_SEQUENCE + 1, Uint8Array.of(6), 3), 'accepted');
+    assert(CANDIDATE.WORLD.submitLocal(0, Uint8Array.of(2), (...args) => HOST.reserve('a', ...args) === 'accepted'));
+    assert(BASELINE.WORLD.submitLocal(0, Uint8Array.of(2), (_sequence, _payload, tick) => tick === 2));
+    FRAME(68);
+    FRAME(102);
+    assert.equal(CANDIDATE.polls(), 0);
+    assert.equal(CANDIDATE.value(), BASELINE.value());
+
+    const FIRST = HOST.seal(1);
+    for (const { WORLD } of [BASELINE, CANDIDATE]) {
+        assert(WORLD.replica.receive('relay', FIRST));
+    }
+    FRAME(104);
+    assert.equal(CANDIDATE.polls(), 3);
+    assert.equal(CANDIDATE.acceptOutsidePoll(), false);
+    assert.equal(CANDIDATE.value(), 4526);
+    assert.equal(BASELINE.value(), 42);
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
+    assert.deepEqual(CANDIDATE.REWINDS, [0]);
+    assert.deepEqual(CANDIDATE.CONFIRMATIONS, [0]);
+    assert.deepEqual(CANDIDATE.REWARDS, []);
+
+    const LAST = HOST.seal(4);
+    assert.equal(LAST.commands.length, ROWS.length);
+    for (const { INBOX } of [BASELINE, CANDIDATE]) {
+        assert(INBOX.receive(FUTURE));
+        assert(INBOX.receive(SEAL));
+    }
+    FRAME(106);
+    assert.deepEqual(BASELINE.REWINDS, [0, 2]);
+    assert.deepEqual(CANDIDATE.REWINDS, [0]);
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
+    assert.deepEqual(CANDIDATE.CONFIRMATIONS, [0, 1, 2, 3]);
+    assert.deepEqual(CANDIDATE.REWARDS, [2]);
+    assert.deepEqual(BASELINE.REWARDS, [2]);
+    console.log(
+        'Region reservations: synchronous replay reads an ordered mirror without double buffering or confirming it PASS',
+    );
+}

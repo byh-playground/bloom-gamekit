@@ -44,6 +44,9 @@ export class StarRollbackReplica {
     #dirtyFrom = Infinity;
     #pending = new Map();
     #accepted = null;
+    #pollAcceptedCommands;
+    #acceptPolledCommand;
+    #pollingAcceptedCommands = false;
     #predicted = new Map();
     #sealed = null;
     #busy = false;
@@ -58,6 +61,7 @@ export class StarRollbackReplica {
         maxHistoryBytes,
         reservationLeadTicks,
         primeHeadroomTicks = 0,
+        pollAcceptedCommands,
         onEvent,
         onConfirmed,
     }) {
@@ -68,6 +72,7 @@ export class StarRollbackReplica {
             typeof adapter?.save !== 'function' ||
             typeof adapter.load !== 'function' ||
             typeof adapter.step !== 'function' ||
+            (pollAcceptedCommands !== undefined && typeof pollAcceptedCommands !== 'function') ||
             (onEvent != null && typeof onEvent !== 'function') ||
             (onConfirmed != null && typeof onConfirmed !== 'function')
         ) {
@@ -90,6 +95,11 @@ export class StarRollbackReplica {
         this.#primeHeadroomTicks = primeHeadroomTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
         this.#reuseHistoryBuffers = adapter.reuseHistoryBuffers === true;
+        this.#pollAcceptedCommands = pollAcceptedCommands;
+        if (pollAcceptedCommands) {
+            this.#acceptPolledCommand = (command) =>
+                this.#pollingAcceptedCommands && this.#stageAcceptedCommand(command);
+        }
         this.#history = this.#newHistory();
         this.#onEvent = onEvent;
         this.#onConfirmed = onConfirmed;
@@ -201,8 +211,12 @@ export class StarRollbackReplica {
     }
 
     /** Stage an ordered reservation for future speculative work without advancing or invalidating the world. */
-    receiveAcceptedCommand({ tick, playerId, sequence, payload } = {}) {
+    receiveAcceptedCommand(command) {
         this.#checkIdle();
+        return this.#stageAcceptedCommand(command);
+    }
+
+    #stageAcceptedCommand({ tick, playerId, sequence, payload, order } = {}) {
         const LIMITS = this.#replica.limits;
         if (
             this.#reservationLeadTicks === undefined ||
@@ -222,6 +236,7 @@ export class StarRollbackReplica {
         const COMMANDS = BUFFER.byTick.get(tick) ?? [];
         if (
             tick <= BUFFER.skippedThrough ||
+            (order !== undefined && order !== COMMANDS.length) ||
             COMMANDS.some((command) => command.playerId === playerId && command.sequence === sequence)
         ) {
             return false;
@@ -235,6 +250,18 @@ export class StarRollbackReplica {
         BUFFER.byTick.set(tick, COMMANDS);
         BUFFER.count++;
         return true;
+    }
+
+    #pollReplayCommands(tick) {
+        if (!this.#pollAcceptedCommands || tick < this.#replica.sealedThrough) {
+            return;
+        }
+        this.#pollingAcceptedCommands = true;
+        try {
+            this.#pollAcceptedCommands(this.#acceptPolledCommand);
+        } finally {
+            this.#pollingAcceptedCommands = false;
+        }
     }
 
     #predictionCommands(tick) {
@@ -435,14 +462,13 @@ export class StarRollbackReplica {
                 this.#restore(from);
                 this.#history.discardBefore(BOUNDARY);
                 this.#onEvent?.({ type: 'rollback', from, target: TARGET });
-                replayTicks(from, TARGET, (tick) =>
-                    this.#step(
-                        tick,
-                        SEALED[tick - BASE]?.commands ?? this.#predictionCommands(tick),
-                        tick >= BOUNDARY,
-                        true,
-                    ),
-                );
+                replayTicks(from, TARGET, (tick) => {
+                    const CANONICAL = SEALED[tick - BASE]?.commands;
+                    if (CANONICAL === undefined) {
+                        this.#pollReplayCommands(tick);
+                    }
+                    this.#step(tick, CANONICAL ?? this.#predictionCommands(tick), tick >= BOUNDARY, true);
+                });
                 this.#onEvent?.({ type: 'reconciled', from, target: TARGET });
                 changed = true;
             } else {

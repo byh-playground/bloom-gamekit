@@ -141,6 +141,8 @@ REPLICA.advance(101);
 
 `encodeRegionCommands`는 32비트 범위를 넘는 안전 정수 `sequence`가 있는 묶음에도 실행 순서를 보존합니다. `createRegionCommandInbox`가 두 명령 형식을 읽습니다. `relay.publish(toTick, { broadcast: false })`는 확정 배치와 저널용 바이트를 만들고 전송은 게임에 맡깁니다. 명령 스트림을 충분히 받은 참가자에게는 같은 확정 배치의 `fromTick`, `toTick`, `commands.length`로 만든 마감 프레임을, 아직 스트림을 받지 않은 참가자에게는 완전 배치를 보낼 수 있습니다.
 
+별도 스레드가 복사한 프레임은 `inbox.receiveCommands(bytes, accept)`로 읽을 수 있습니다. 현재 epoch의 명령 프레임에서 아직 마감되지 않은 행과 각 행의 `order`를 동기 콜백에 전달합니다. 복사본은 예측에 사용합니다. 원본 메시지와 마감 프레임은 같은 신뢰·순서 보장 연결의 `inbox.receive(bytes)`로 전달해 확정 수신 버퍼와 틱 경계를 관리합니다.
+
 ## 보간 유무에 따른 멀티 틱 설정
 
 호스트가 명령을 확정하는 시계, 클라가 확정 틱을 실행하는 시계, 화면이 자세를 그리는 시계는 독립적입니다. 같은 `replica.advanceFrame(frameTimeMs)` 호출을 사용하고 복제본의 `playout` 설정만 바꿉니다.
