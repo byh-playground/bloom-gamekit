@@ -737,6 +737,60 @@ var InterpolationTimeline = class {
   }
 };
 
+// modules/interpolation/correction-offset.js
+var CorrectionOffset = class {
+  #durationMs;
+  #nowMs = -Infinity;
+  #startedAtMs = 0;
+  #offset = 0;
+  #previousDisplayed = 0;
+  #correctedTarget = 0;
+  /** @param {{durationMs:number}} options */
+  constructor({ durationMs }) {
+    if (finite(durationMs, "durationMs") <= 0) {
+      throw new RangeError("durationMs must be positive");
+    }
+    this.#durationMs = durationMs;
+  }
+  /** Start from the last presented value at the renderer's monotonic time. */
+  correct(previousDisplayed, correctedTarget, nowMs) {
+    const NOW = displayClock(this.#nowMs, nowMs);
+    const OFFSET = finite(previousDisplayed, "previousDisplayed") - finite(correctedTarget, "correctedTarget");
+    if (!Number.isFinite(OFFSET)) {
+      throw new RangeError("render correction offset overflow");
+    }
+    this.#offset = OFFSET;
+    this.#nowMs = this.#startedAtMs = NOW;
+    this.#previousDisplayed = previousDisplayed;
+    this.#correctedTarget = correctedTarget;
+  }
+  /** Follow the current target while decaying the last correction's offset. */
+  sample(currentTarget, nowMs) {
+    finite(currentTarget, "currentTarget");
+    this.#nowMs = displayClock(this.#nowMs, nowMs);
+    if (!this.#offset) {
+      return currentTarget;
+    }
+    const PROGRESS = (this.#nowMs - this.#startedAtMs) / this.#durationMs;
+    if (PROGRESS >= 1) {
+      this.reset();
+      return currentTarget;
+    }
+    if (PROGRESS === 0 && currentTarget === this.#correctedTarget) {
+      return this.#previousDisplayed;
+    }
+    const VALUE = currentTarget + this.#offset * (1 - PROGRESS);
+    if (!Number.isFinite(VALUE)) {
+      throw new RangeError("render correction value overflow");
+    }
+    return VALUE;
+  }
+  /** Clear the correction for a visual discontinuity without changing the display clock. */
+  reset() {
+    this.#offset = 0;
+  }
+};
+
 // modules/interpolation/render-object.js
 var RenderObject = class {
   static LINEAR = 0;
@@ -1033,6 +1087,7 @@ var UNSAFE = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
 var CACHE = /* @__PURE__ */ new WeakMap();
 var WRITTEN = /* @__PURE__ */ new WeakMap();
 var ARRAY_KEY = /^(0|[1-9][0-9]*)$/;
+var FLAT_SHAPES = Object.freeze([]);
 function copyRenderData(value, seen) {
   if (value === null || value === void 0 || typeof value === "string" || typeof value === "boolean") {
     return value;
@@ -1191,7 +1246,8 @@ function compileRenderSchema(type) {
     indices: INDICES,
     root: ROOT,
     nodes: NODES,
-    policies: POLICIES
+    policies: POLICIES,
+    flatNumeric: ROOT.list.every((node) => node.field !== void 0 && !node.discrete)
   };
   CACHE.set(type, PLAN);
   return PLAN;
@@ -1200,6 +1256,29 @@ function captureRenderData(plan, source, into) {
   if (!source || typeof source !== "object") {
     throw new TypeError("Render source must be an object");
   }
+  if (plan.flatNumeric) {
+    const DATA = into ?? { values: new Array(plan.fields.length), shapes: FLAT_SHAPES }, LIST = plan.root.list, CHECKED_FIELDS = checkedFields(source, plan.root);
+    for (let i = 0; i < LIST.length; i++) {
+      const NODE = LIST[i], VALUE = fieldAt(source, NODE.key, CHECKED_FIELDS, i);
+      DATA.values[NODE.field] = VALUE == null ? VALUE : finiteRenderValue(plan.fields[NODE.field], VALUE);
+    }
+    return DATA;
+  }
+  return captureStructuredRenderData(plan, source, into);
+}
+function finiteRenderValue(field, value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError("Render field must be finite: " + field.name);
+  }
+  if (field.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
+    throw new RangeError("Render CYCLE requires 0..1: " + field.name);
+  }
+  if ((field.code === RenderObject.COUNTDOWN_MS || field.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
+    throw new RangeError("Render countdown must be nonnegative: " + field.name);
+  }
+  return value;
+}
+function captureStructuredRenderData(plan, source, into) {
   const VALUES = into?.values ?? new Array(plan.fields.length), SHAPES = into?.shapes ?? new Array(plan.nodes.length);
   function visit(node, value) {
     if (node.field !== void 0) {
@@ -1212,16 +1291,7 @@ function captureRenderData(plan, source, into) {
         }
         VALUES[node.field] = copyRenderData(value);
       } else {
-        if (typeof value !== "number" || !Number.isFinite(value)) {
-          throw new TypeError("Render field must be finite: " + FIELD.name);
-        }
-        if (FIELD.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
-          throw new RangeError("Render CYCLE requires 0..1: " + FIELD.name);
-        }
-        if ((FIELD.code === RenderObject.COUNTDOWN_MS || FIELD.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
-          throw new RangeError("Render countdown must be nonnegative: " + FIELD.name);
-        }
-        VALUES[node.field] = value;
+        VALUES[node.field] = finiteRenderValue(FIELD, value);
       }
       return;
     }
@@ -1403,15 +1473,20 @@ function copyFields(values, out = []) {
   }
   return out;
 }
+function matchesLiveTrack(track, generation, plan) {
+  return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
+}
 function retireInterval(track) {
   track.source = track.model = track.path = track.pathHead = void 0;
   track.history = track.spare = track.previous = void 0;
   track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = void 0;
   track.movingFor = track.movingFields = track.movingWrites = void 0;
-  track.target?.values.fill(void 0);
-  track.target?.shapes.fill(void 0);
-  track.from?.fill(void 0);
-  track.initialShapes?.fill(void 0);
+  if (!track.plan?.flatNumeric) {
+    track.target?.values.fill(void 0);
+    track.target?.shapes.fill(void 0);
+    track.from?.fill(void 0);
+    track.initialShapes?.fill(void 0);
+  }
   track.heldFields?.clear();
 }
 var PresentationRuntime = class {
@@ -1833,7 +1908,7 @@ var PresentationRuntime = class {
           throw new TypeError("teleport must be boolean");
         }
         const PLAN = compileRenderSchema(ENTITY.type ?? SOURCE.constructor);
-        const OLD = this.#tracks.get(ENTITY.id), PREVIEW = this.#preview.get(ENTITY.id), SAME = MODE === "continuous" && OLD && OLD.generation === GENERATION && OLD.plan === PLAN && !Number.isFinite(OLD.removedAt), REUSABLE = this.#delayMs && SAME ? OLD.spare : void 0;
+        const OLD = this.#tracks.get(ENTITY.id), PREVIEW = this.#preview.get(ENTITY.id), MATCHES = matchesLiveTrack(OLD, GENERATION, PLAN), SAME = MODE === "continuous" && MATCHES, REUSABLE = this.#delayMs && MATCHES ? OLD.spare : void 0;
         const TERMINAL = ENTITY.endTimeMs !== void 0, SAMPLE_TIME_MS = TERMINAL ? finite(ENTITY.endTimeMs, "endTimeMs") : TIME_MS;
         if (TERMINAL) {
           if (!this.#delayMs || MODE !== "continuous" || ENTITY.teleport) {
@@ -1975,7 +2050,7 @@ var PresentationRuntime = class {
           }
           TRACK.previous = OLD;
           TRACK.continuous = SAME && !SNAP;
-          TRACK.initialShapes = copyFields(
+          TRACK.initialShapes = PLAN.flatNumeric ? TARGET.shapes : copyFields(
             SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
             TRACK.initialShapes
           );
@@ -2030,7 +2105,7 @@ var PresentationRuntime = class {
         if (OLD) {
           OLD.spare = void 0;
         }
-        const RETIRED = commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT);
+        const RETIRED = commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ?? (CHANGED && matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : void 0);
         if (RETIRED) {
           retireInterval(RETIRED);
         }
@@ -2344,6 +2419,7 @@ var PresentationRuntime = class {
   }
 };
 export {
+  CorrectionOffset,
   InterpolationTimeline,
   PresentationRuntime,
   RenderObject,

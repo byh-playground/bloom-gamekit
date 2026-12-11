@@ -1288,6 +1288,16 @@ function copyCommands(commands) {
 }
 
 // modules/_rollback-shared/history.js
+function assertStateBudget(next, maxBytes, snapshotBytes) {
+  if (next > maxBytes) {
+    throw Object.assign(new RangeError("state history byte budget"), {
+      code: "history-capacity",
+      requiredBytes: next,
+      maxHistoryBytes: maxBytes,
+      snapshotBytes
+    });
+  }
+}
 var StateHistory = class {
   constructor(size, maxBytes = 64 * 1024 * 1024) {
     this.slots = new Array(size);
@@ -1301,16 +1311,12 @@ var StateHistory = class {
   }
   put(state) {
     const I = state.tick % this.size, NEXT = this.byteLength - (this.slots[I]?.bytes.length ?? 0) + state.bytes.length;
-    if (NEXT > this.maxBytes) {
-      throw Object.assign(new RangeError("state history byte budget"), {
-        code: "history-capacity",
-        requiredBytes: NEXT,
-        maxHistoryBytes: this.maxBytes,
-        snapshotBytes: state.bytes.length
-      });
-    }
+    assertStateBudget(NEXT, this.maxBytes, state.bytes.length);
     this.slots[I] = state;
     this.byteLength = NEXT;
+  }
+  putCopy(tick, bytes2) {
+    this.put({ tick, bytes: Uint8Array.from(bytes2) });
   }
   discardBefore(tick) {
     for (let i = 0; i < this.size; i++) {
