@@ -176,7 +176,7 @@
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.49";
+  var VERSION = "0.67.50";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
@@ -484,6 +484,16 @@
       return { inputChanges: this._bytes.slice(0, length), commands: COMMANDS };
     }
   };
+  function assertStateBudget(next, maxBytes, snapshotBytes) {
+    if (next > maxBytes) {
+      throw Object.assign(new RangeError("state history byte budget"), {
+        code: "history-capacity",
+        requiredBytes: next,
+        maxHistoryBytes: maxBytes,
+        snapshotBytes
+      });
+    }
+  }
   var StateHistory = class {
     constructor(size, maxBytes = 64 * 1024 * 1024) {
       this.slots = new Array(size);
@@ -497,16 +507,12 @@
     }
     put(state2) {
       const I = state2.tick % this.size, NEXT = this.byteLength - (this.slots[I]?.bytes.length ?? 0) + state2.bytes.length;
-      if (NEXT > this.maxBytes) {
-        throw Object.assign(new RangeError("state history byte budget"), {
-          code: "history-capacity",
-          requiredBytes: NEXT,
-          maxHistoryBytes: this.maxBytes,
-          snapshotBytes: state2.bytes.length
-        });
-      }
+      assertStateBudget(NEXT, this.maxBytes, state2.bytes.length);
       this.slots[I] = state2;
       this.byteLength = NEXT;
+    }
+    putCopy(tick, bytes22) {
+      this.put({ tick, bytes: Uint8Array.from(bytes22) });
     }
     discardBefore(tick) {
       for (let i = 0; i < this.size; i++) {

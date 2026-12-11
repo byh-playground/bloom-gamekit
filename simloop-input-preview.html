@@ -11885,6 +11885,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var CACHE = /* @__PURE__ */ new WeakMap();
   var WRITTEN = /* @__PURE__ */ new WeakMap();
   var ARRAY_KEY = /^(0|[1-9][0-9]*)$/;
+  var FLAT_SHAPES = Object.freeze([]);
   function copyRenderData(value, seen) {
     if (value === null || value === void 0 || typeof value === "string" || typeof value === "boolean") {
       return value;
@@ -12043,7 +12044,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       indices: INDICES,
       root: ROOT,
       nodes: NODES,
-      policies: POLICIES
+      policies: POLICIES,
+      flatNumeric: ROOT.list.every((node) => node.field !== void 0 && !node.discrete)
     };
     CACHE.set(type, PLAN);
     return PLAN;
@@ -12052,6 +12054,29 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     if (!source || typeof source !== "object") {
       throw new TypeError("Render source must be an object");
     }
+    if (plan.flatNumeric) {
+      const DATA = into ?? { values: new Array(plan.fields.length), shapes: FLAT_SHAPES }, LIST = plan.root.list, CHECKED_FIELDS = checkedFields(source, plan.root);
+      for (let i = 0; i < LIST.length; i++) {
+        const NODE = LIST[i], VALUE = fieldAt(source, NODE.key, CHECKED_FIELDS, i);
+        DATA.values[NODE.field] = VALUE == null ? VALUE : finiteRenderValue(plan.fields[NODE.field], VALUE);
+      }
+      return DATA;
+    }
+    return captureStructuredRenderData(plan, source, into);
+  }
+  function finiteRenderValue(field, value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new TypeError("Render field must be finite: " + field.name);
+    }
+    if (field.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
+      throw new RangeError("Render CYCLE requires 0..1: " + field.name);
+    }
+    if ((field.code === RenderObject.COUNTDOWN_MS || field.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
+      throw new RangeError("Render countdown must be nonnegative: " + field.name);
+    }
+    return value;
+  }
+  function captureStructuredRenderData(plan, source, into) {
     const VALUES = into?.values ?? new Array(plan.fields.length), SHAPES = into?.shapes ?? new Array(plan.nodes.length);
     function visit(node, value) {
       if (node.field !== void 0) {
@@ -12064,16 +12089,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           }
           VALUES[node.field] = copyRenderData(value);
         } else {
-          if (typeof value !== "number" || !Number.isFinite(value)) {
-            throw new TypeError("Render field must be finite: " + FIELD.name);
-          }
-          if (FIELD.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
-            throw new RangeError("Render CYCLE requires 0..1: " + FIELD.name);
-          }
-          if ((FIELD.code === RenderObject.COUNTDOWN_MS || FIELD.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
-            throw new RangeError("Render countdown must be nonnegative: " + FIELD.name);
-          }
-          VALUES[node.field] = value;
+          VALUES[node.field] = finiteRenderValue(FIELD, value);
         }
         return;
       }
@@ -12249,15 +12265,20 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     }
     return out;
   }
+  function matchesLiveTrack(track, generation, plan) {
+    return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
+  }
   function retireInterval(track) {
     track.source = track.model = track.path = track.pathHead = void 0;
     track.history = track.spare = track.previous = void 0;
     track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = void 0;
     track.movingFor = track.movingFields = track.movingWrites = void 0;
-    track.target?.values.fill(void 0);
-    track.target?.shapes.fill(void 0);
-    track.from?.fill(void 0);
-    track.initialShapes?.fill(void 0);
+    if (!track.plan?.flatNumeric) {
+      track.target?.values.fill(void 0);
+      track.target?.shapes.fill(void 0);
+      track.from?.fill(void 0);
+      track.initialShapes?.fill(void 0);
+    }
     track.heldFields?.clear();
   }
   var PresentationRuntime = class {
@@ -12679,7 +12700,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             throw new TypeError("teleport must be boolean");
           }
           const PLAN = compileRenderSchema(ENTITY.type ?? SOURCE.constructor);
-          const OLD = this.#tracks.get(ENTITY.id), PREVIEW = this.#preview.get(ENTITY.id), SAME = MODE === "continuous" && OLD && OLD.generation === GENERATION && OLD.plan === PLAN && !Number.isFinite(OLD.removedAt), REUSABLE = this.#delayMs && SAME ? OLD.spare : void 0;
+          const OLD = this.#tracks.get(ENTITY.id), PREVIEW = this.#preview.get(ENTITY.id), MATCHES = matchesLiveTrack(OLD, GENERATION, PLAN), SAME = MODE === "continuous" && MATCHES, REUSABLE = this.#delayMs && MATCHES ? OLD.spare : void 0;
           const TERMINAL = ENTITY.endTimeMs !== void 0, SAMPLE_TIME_MS = TERMINAL ? finite2(ENTITY.endTimeMs, "endTimeMs") : TIME_MS;
           if (TERMINAL) {
             if (!this.#delayMs || MODE !== "continuous" || ENTITY.teleport) {
@@ -12821,7 +12842,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             }
             TRACK.previous = OLD;
             TRACK.continuous = SAME && !SNAP;
-            TRACK.initialShapes = copyFields(
+            TRACK.initialShapes = PLAN.flatNumeric ? TARGET.shapes : copyFields(
               SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
               TRACK.initialShapes
             );
@@ -12876,7 +12897,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           if (OLD) {
             OLD.spare = void 0;
           }
-          const RETIRED = commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT);
+          const RETIRED = commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ?? (CHANGED && matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : void 0);
           if (RETIRED) {
             retireInterval(RETIRED);
           }
@@ -14815,7 +14836,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.49";
+  var VERSION = "0.67.50";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
@@ -15123,6 +15144,16 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return { inputChanges: this._bytes.slice(0, length), commands: COMMANDS };
     }
   };
+  function assertStateBudget(next, maxBytes, snapshotBytes) {
+    if (next > maxBytes) {
+      throw Object.assign(new RangeError("state history byte budget"), {
+        code: "history-capacity",
+        requiredBytes: next,
+        maxHistoryBytes: maxBytes,
+        snapshotBytes
+      });
+    }
+  }
   var StateHistory = class {
     constructor(size, maxBytes = 64 * 1024 * 1024) {
       this.slots = new Array(size);
@@ -15136,16 +15167,12 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     }
     put(state) {
       const I = state.tick % this.size, NEXT = this.byteLength - (this.slots[I]?.bytes.length ?? 0) + state.bytes.length;
-      if (NEXT > this.maxBytes) {
-        throw Object.assign(new RangeError("state history byte budget"), {
-          code: "history-capacity",
-          requiredBytes: NEXT,
-          maxHistoryBytes: this.maxBytes,
-          snapshotBytes: state.bytes.length
-        });
-      }
+      assertStateBudget(NEXT, this.maxBytes, state.bytes.length);
       this.slots[I] = state;
       this.byteLength = NEXT;
+    }
+    putCopy(tick, bytes22) {
+      this.put({ tick, bytes: Uint8Array.from(bytes22) });
     }
     discardBefore(tick) {
       for (let i = 0; i < this.size; i++) {
