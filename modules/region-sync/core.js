@@ -222,10 +222,11 @@ export class RegionInputHost {
         if (this.#limits.reservationWindowTicks) {
             this.#reservedThrough.set(senderId, tick);
         }
+        return index;
     }
 
     /** Accept exactly one requested tick, or reject without changing sequence or authority. */
-    reserve(senderId, sequence, payload, executeTick) {
+    reserve(senderId, sequence, payload, executeTick, onAccepted) {
         integer(sequence, 'sequence');
         integer(executeTick, 'execute tick');
         validatePayload(payload, this.#limits.maxPayloadBytes);
@@ -253,18 +254,33 @@ export class RegionInputHost {
         if (this.#pending.length >= this.#limits.maxPendingCommands) {
             return 'capacity';
         }
-        this.#accept(senderId, sequence, payload, executeTick);
+        const INDEX = this.#accept(senderId, sequence, payload, executeTick);
+        if (onAccepted) {
+            let first = INDEX;
+            while (first > 0 && this.#pending[first - 1].tick === executeTick) {
+                first--;
+            }
+            onAccepted(
+                Object.freeze({
+                    tick: executeTick,
+                    order: INDEX - first,
+                    playerIndex: this.playerIndex(senderId),
+                    sequence,
+                    payload: this.#pending[INDEX].payload.slice(),
+                }),
+            );
+        }
         return 'accepted';
     }
 
-    receiveReservation(senderId, packet) {
+    receiveReservation(senderId, packet, onAccepted) {
         if (packet?.groupId !== this.#group.id || packet.epoch !== this.#group.epoch) {
             return null;
         }
         if (packet.version !== REGION_SYNC_VERSION) {
             throw new Error('Region protocol version mismatch');
         }
-        return this.reserve(senderId, packet.sequence, packet.payload, packet.executeTick);
+        return this.reserve(senderId, packet.sequence, packet.payload, packet.executeTick, onAccepted);
     }
 
     // Network requests are fenced in both directions by the group and epoch.

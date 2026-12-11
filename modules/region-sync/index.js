@@ -14,6 +14,7 @@ export { getRegionCatchUpProgress } from './catch-up-progress.js';
 export { createRegionBatchJournal } from './batch-journal.js';
 export { createRegionCommandDispatcher } from './command-dispatch.js';
 export {
+    REGION_WIDE_COMMAND_FRAME,
     REGION_COMMAND_FRAME,
     REGION_SEAL_FRAME,
     encodeRegionCommands,

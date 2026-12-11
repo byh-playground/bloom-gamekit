@@ -153,8 +153,17 @@ function report(callback, error, playerId) {
 }
 
 /** Same input sequencer for a player host or a server with no simulation. */
-export function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onPeerError = () => {} } = {}) {
-    if (!(host instanceof RegionInputHost) || typeof onPeerError !== 'function') {
+export function createRegionInputRelay({
+    host,
+    maxPacketBytes = 1024 * 1024,
+    onPeerError = () => {},
+    onReservedCommand,
+} = {}) {
+    if (
+        !(host instanceof RegionInputHost) ||
+        typeof onPeerError !== 'function' ||
+        (onReservedCommand !== undefined && typeof onReservedCommand !== 'function')
+    ) {
         throw new TypeError('Region input host required');
     }
     const WIRE = createWire(host, maxPacketBytes);
@@ -194,11 +203,23 @@ export function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onP
                     try {
                         const PACKET = WIRE.readInput(data);
                         if (PACKET && Object.hasOwn(PACKET, 'executeTick')) {
-                            const STATUS = host.receiveReservation(playerId, PACKET);
-                            if (
-                                STATUS !== null &&
-                                transport.send(WIRE.reservation(PACKET.sequence, PACKET.executeTick, STATUS)) === false
-                            ) {
+                            let accepted;
+                            const CAPTURE = onReservedCommand ? (command) => (accepted = command) : undefined;
+                            const STATUS = host.receiveReservation(playerId, PACKET, CAPTURE);
+                            let sent = true;
+                            try {
+                                if (accepted) {
+                                    onReservedCommand(accepted);
+                                }
+                            } finally {
+                                if (STATUS !== null) {
+                                    sent =
+                                        transport.send(
+                                            WIRE.reservation(PACKET.sequence, PACKET.executeTick, STATUS),
+                                        ) !== false;
+                                }
+                            }
+                            if (!sent) {
                                 throw new Error('Region reservation receipt unavailable');
                             }
                         } else if (PACKET) {
@@ -220,21 +241,23 @@ export function createRegionInputRelay({ host, maxPacketBytes = 1024 * 1024, onP
             }
             return () => detach(playerId, LINK);
         },
-        publish(toTick) {
+        publish(toTick, { broadcast = true } = {}) {
             if (closed) {
                 throw new Error('Region relay closed');
             }
             const PACKET = host.seal(toTick);
             const DATA = WIRE.batch(PACKET);
             const FAILED_PLAYERS = [];
-            for (const [PLAYER, LINK] of LINKS) {
-                try {
-                    if (LINK.transport.send(DATA) === false) {
-                        throw new Error('Region input send unavailable');
+            if (broadcast) {
+                for (const [PLAYER, LINK] of LINKS) {
+                    try {
+                        if (LINK.transport.send(DATA) === false) {
+                            throw new Error('Region input send unavailable');
+                        }
+                    } catch (error) {
+                        FAILED_PLAYERS.push(PLAYER);
+                        fail(PLAYER, LINK, error);
                     }
-                } catch (error) {
-                    FAILED_PLAYERS.push(PLAYER);
-                    fail(PLAYER, LINK, error);
                 }
             }
             // A player host consumes packet in its own replica. A server just sends bytes.
