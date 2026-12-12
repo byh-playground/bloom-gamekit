@@ -27,7 +27,7 @@
     },
     {
       "file": "simloop.js",
-      "sha256": "3406ead823b166fa5f2ad8e1e1d8690d893990cc1321872901daa2e9284cea66"
+      "sha256": "23cfcb095301015c6237a753bedebb24fbba159dcda258b11ec3f0b88258e285"
     },
     {
       "file": "work-scheduler.js",
@@ -67,7 +67,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "b7df6713f8987b2788e63ed433b4e928ad38cda96577984c73daf7223250ce65"
+      "sha256": "041ea42fbac8219804c5e11df8124eccdb67b07b2ee227a9f8501639ece79c1f"
     },
     {
       "file": "replay.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "1f4bf1883bbdb62e57a6226672da92cc5c4be9511425cf2e593f0f7b88e4715b"
+      "sha256": "523f6594e4afb16e1f3a5a9224addc550c51a1474ee283733b5285c418aef0ae"
     },
     {
       "file": "camera.js",
