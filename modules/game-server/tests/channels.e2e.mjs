@@ -17,6 +17,7 @@ async function serveHost(id, maxChannels) {
         createChannel(channelId) {
             let current = 0;
             let fail = false;
+            let battleActive = false;
             const RUNTIME = createRelayRuntime({
                 tickMs: 10,
                 createCore: () => ({
@@ -36,7 +37,14 @@ async function serveHost(id, maxChannels) {
                     },
                 }),
             });
-            ROUTES.set(channelId, { runtime: RUNTIME, tick: () => current, fail: () => (fail = true) });
+            ROUTES.set(channelId, {
+                runtime: RUNTIME,
+                tick: () => current,
+                fail: () => (fail = true),
+                startBattle: () => (battleActive = true),
+                resetBattle: () => (battleActive = false),
+                isBattleReset: () => !battleActive,
+            });
             return RUNTIME;
         },
     });
@@ -45,11 +53,16 @@ async function serveHost(id, maxChannels) {
         const ROOM = decodeURIComponent(request.url.split('/').pop());
         const OP = request.url.split('/')[1];
         try {
+            let result = true;
             if (OP === 'open') {
                 HOST.open(ROOM);
+            } else if (OP === 'reserve' || OP === 'reserve-if-reset') {
+                const CAN_RESERVE = OP === 'reserve' || ROUTES.get(ROOM).isBattleReset();
+                result = CAN_RESERVE ? HOST.reserve(ROOM) : null;
+            } else if (OP === 'retire') {
+                result = HOST.retire(ROOM);
             }
-            const RESULT = OP === 'reserve' ? HOST.reserve(ROOM) : OP === 'retire' ? HOST.retire(ROOM) : true;
-            response.end(JSON.stringify(RESULT));
+            response.end(JSON.stringify(result));
         } catch {
             response.writeHead(503).end();
         }
@@ -73,6 +86,7 @@ async function serveHost(id, maxChannels) {
         maxChannels,
         open: (room) => invoke('open', room),
         reserve: (room) => invoke('reserve', room),
+        reserveIfReset: (room) => invoke('reserve-if-reset', room),
         retire: (room) => invoke('retire', room),
     };
 }
@@ -174,15 +188,59 @@ try {
         maxChannels: 2,
     });
     assert.equal((await SINGLE.assign()).status, 'unavailable');
-    const SOLO = await SINGLE.assign();
-    assert.equal(SOLO.status, 'assigned');
-    assert.equal(SOLO.route.channelId, 'solo-4');
-    assert.equal(SOLO.route.instanceId, 'node-c');
-    await Promise.all(Array.from({ length: 7 }, () => SINGLE.assign()));
-    assert.equal((await SINGLE.assign()).status, 'full');
+    const SOLO_REENTRY = { previousChannelId: 'solo-4' };
+    const SOLO_BATTLE = ROUTES.get(SOLO_REENTRY.previousChannelId);
+    SOLO_BATTLE.startBattle();
+    assert.equal((await SINGLE.assign(SOLO_REENTRY)).status, 'full');
+    SOLO_BATTLE.resetBattle();
+    await SINGLE.setAccepting(C.id, false);
+    assert.equal((await SINGLE.assign(SOLO_REENTRY)).status, 'full');
+    await SINGLE.setAccepting(C.id, true);
+
+    const SOLO_ENTRIES = await Promise.all(Array.from({ length: 9 }, () => SINGLE.assign(SOLO_REENTRY)));
+    assert.deepEqual(
+        SOLO_ENTRIES.map((entry) => entry.status),
+        [...Array(8).fill('assigned'), 'full'],
+    );
+    assert(SOLO_ENTRIES.slice(0, 8).every((entry) => entry.route.channelId === SOLO_REENTRY.previousChannelId));
     assert.equal(SINGLE.list().length, 1);
+
+    const D = await serveHost('node-d', 2);
+    const RAID = createChannelDirectory({
+        instances: [D],
+        maxChannels: 2,
+        placements: [
+            { channelId: 'raid-previous', instanceId: D.id },
+            { channelId: 'raid-alternate', instanceId: D.id },
+        ],
+    });
+    const RAID_REENTRY = { previousChannelId: 'raid-previous' };
+    const ORIGINAL = await RAID.assign();
+    assert.equal(ORIGINAL.route.channelId, RAID_REENTRY.previousChannelId);
+    const ORIGINAL_CONNECTION = claim(ORIGINAL);
+    const ORIGINAL_BATTLE = ROUTES.get(ORIGINAL.route.channelId);
+    ORIGINAL_BATTLE.startBattle();
+    assert(seat(ORIGINAL).disconnect(ORIGINAL.ticket, ORIGINAL_CONNECTION.connection));
+    now += 100;
+    assert.deepEqual(seat(ORIGINAL).tryResume(ORIGINAL.ticket), { status: 'invalid-session' });
+    const ALTERNATE = await RAID.assign(RAID_REENTRY);
+    assert.equal(ALTERNATE.route.channelId, 'raid-alternate');
+    ORIGINAL_BATTLE.resetBattle();
+    const PREFERRED = await RAID.assign(RAID_REENTRY);
+    assert.equal(PREFERRED.route.channelId, ALTERNATE.route.channelId);
+
+    const E = await serveHost('node-e', 1);
+    const LEGACY = createChannelDirectory({
+        instances: [{ ...E, reserveIfReset: undefined }],
+        maxChannels: 1,
+        placements: [{ channelId: 'legacy', instanceId: E.id }],
+    });
+    assert.equal((await LEGACY.assign({ previousChannelId: 'legacy' })).status, 'full');
+    assert.equal((await LEGACY.assign({ previousChannelId: 'unknown' })).status, 'assigned');
+
     console.log('24 concurrent admissions: 3 channels across 2 HTTP instances, no overbooking');
     console.log('Original-channel reconnect, single slot race, expiry, retirement, tick isolation: PASS');
+    console.log('Expired reentry, live battle avoidance, reset reuse, and legacy port: PASS');
 } finally {
     for (const { runtime: RUNTIME } of ROUTES.values()) {
         RUNTIME.close();
