@@ -24,11 +24,13 @@ function arcAt(x, y, radius, width, height) {
   }
   return { start: start * STEP, span: Math.max(0, length - 1) * STEP, full: length === STEPS };
 }
+var MIN_RADIUS = 64;
+var SELECT_DISTANCE = 16;
 function layout(x, y, buttons) {
   const WIDTH = window.innerWidth;
   const HEIGHT = window.innerHeight;
   let best;
-  for (let radius = 82; radius <= Math.max(82, WIDTH, HEIGHT); radius += 10) {
+  for (let radius = MIN_RADIUS; radius <= Math.max(MIN_RADIUS, WIDTH, HEIGHT); radius += 4) {
     const ARC = arcAt(x, y, radius, WIDTH, HEIGHT);
     const STEP2 = ARC.full ? 2 * Math.PI / buttons.length : ARC.span / Math.max(1, buttons.length - 1);
     const SPACE = 2 * radius * Math.sin(Math.min(Math.PI, STEP2) / 2);
@@ -103,7 +105,7 @@ function installWheel(toggle, panel, buttons, choose) {
     const LENGTH = Math.hypot(X, Y);
     let next = -1;
     let best = 0;
-    if (LENGTH >= 24) {
+    if (LENGTH >= SELECT_DISTANCE) {
       for (const [INDEX, DIR] of gesture.directions.entries()) {
         const DOT = (X * DIR.dx + Y * DIR.dy) / LENGTH;
         if (DOT >= DIR.minDot && DOT > best) {
@@ -368,7 +370,7 @@ var CSS = `
 function mountEmotes({
   controls,
   anchorFor,
-  durationMs = 2400,
+  durationMs = 1500,
   items = DEFAULT_EMOTES,
   renderIcon = (item) => item.icon,
   ...options
