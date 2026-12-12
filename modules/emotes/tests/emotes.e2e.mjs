@@ -38,24 +38,27 @@ try {
             ),
         );
         await Promise.all(ROOMS.map((room) => room.opened));
-        window.views = ROOMS.map((room) => {
-            const ROOT = document.getElementById(room.localPlayerId);
-            const HUD = EMOTES.mountEmotes({
-                controls: ROOT.querySelector('footer'),
-                anchorFor: (id) => ROOT.querySelectorAll('aside')[id === 'a' ? 0 : 1],
-                localId: room.localPlayerId,
-                players: ['a', 'b'],
-                send: (packet) => room.app.send(packet),
-                cooldownMs: 300,
-                durationMs: 1000,
+        window.mountMatch = (config) =>
+            ROOMS.map((room) => {
+                const ROOT = document.getElementById(room.localPlayerId);
+                const HUD = EMOTES.mountEmotes({
+                    ...config,
+                    controls: ROOT.querySelector('footer'),
+                    anchorFor: (id) => ROOT.querySelectorAll('aside')[id === 'a' ? 0 : 1],
+                    localId: room.localPlayerId,
+                    players: ['a', 'b'],
+                    send: (packet) => room.app.send(packet),
+                    cooldownMs: 300,
+                    durationMs: 1000,
+                });
+                const INBOX = [];
+                const OFF = room.app.subscribe((bytes) => {
+                    INBOX.push(bytes);
+                    HUD.receive(room.remotePlayerId, bytes);
+                });
+                return { room, hud: HUD, inbox: INBOX, off: OFF };
             });
-            const INBOX = [];
-            const OFF = room.app.subscribe((bytes) => {
-                INBOX.push(bytes);
-                HUD.receive(room.remotePlayerId, bytes);
-            });
-            return { room, hud: HUD, inbox: INBOX, off: OFF };
-        });
+        window.views = window.mountMatch();
     });
     const CDP = await PAGE.context().newCDPSession(PAGE);
     async function center(selector) {
@@ -86,7 +89,7 @@ try {
     }
     await PAGE.tap(TOGGLE);
     await assertCanceled();
-    await drag(2);
+    await drag(4);
     await touch('touchMove', START);
     await PAGE.locator('#a footer [data-selected="true"]').waitFor({ state: 'hidden' });
     await touch('touchEnd');
@@ -95,11 +98,12 @@ try {
     await touch('touchCancel');
     await assertCanceled();
 
-    await drag(1);
+    await drag(2);
+    assert.deepEqual(await PAGE.locator('#a footer [data-emote]').allTextContents(), ['👋', '😜', '👍', '😆', '🥲']);
     await touch('touchEnd');
-    await PAGE.waitForSelector('#b aside:first-child [data-emote="1"]');
-    assert.equal(await PAGE.locator('#a aside:first-child [data-emote="1"]').count(), 1);
-    assert.equal(await PAGE.evaluate(() => window.views[0].hud.play(2)), false);
+    await PAGE.waitForSelector('#b aside:first-child [data-emote="2"][aria-label="메롱"]');
+    assert.equal(await PAGE.locator('#a aside:first-child [data-emote="2"]').count(), 1);
+    assert.equal(await PAGE.evaluate(() => window.views[0].hud.play(1)), false);
     await PAGE.locator('aside [data-emote]').first().waitFor({ state: 'detached' });
 
     // 표시가 끝난 뒤 같은 패킷을 다시 받아도 떠오르지 않는다.
@@ -108,7 +112,7 @@ try {
     assert.equal(await PAGE.locator('aside [data-emote]').count(), 0);
 
     await PAGE.tap('#b [data-emotes="mute"]');
-    await drag(2);
+    await drag(5);
     await touch('touchEnd');
     await PAGE.waitForFunction(() => window.views[1].inbox.length === 3);
     assert.equal(await PAGE.locator('#b aside [data-emote]').count(), 0);
@@ -121,6 +125,34 @@ try {
     await PAGE.waitForSelector('#b footer [data-emote="3"][data-selected="true"]');
     await PAGE.mouse.up();
     await PAGE.waitForSelector('#a aside:nth-child(2) [data-emote="3"]');
+    await PAGE.evaluate(() => {
+        for (const VIEW of window.views) {
+            VIEW.off();
+            VIEW.hud.destroy();
+        }
+        // 같은 번호를 다른 의미로 쓰는 경기로 바뀌면 이전 목록의 지연 패킷은 무시합니다.
+        const OLD = window.views[1].inbox[0];
+        window.views = window.mountMatch({
+            catalogId: 101,
+            items: [
+                { id: 2, label: '수비', icon: '🛡️' },
+                { id: 1, label: '공 줘', icon: '🏐' },
+            ],
+            renderIcon(item, { target, playerId }) {
+                const ICON = document.createElement('span');
+                ICON.textContent = item.icon;
+                ICON.dataset.skin = playerId + '-' + target;
+                return ICON;
+            },
+        });
+        window.views[0].room.app.send(OLD);
+    });
+    await PAGE.waitForFunction(() => window.views[1].inbox.length === 1);
+    assert.equal(await PAGE.locator('aside [data-emote]').count(), 0);
+    await drag(2);
+    await PAGE.waitForSelector('#a footer [data-skin="a-wheel"]');
+    await touch('touchEnd');
+    await PAGE.waitForSelector('#b aside [aria-label="수비"] [data-skin="a-bubble"]');
     await PAGE.evaluate(() => {
         for (const VIEW of window.views) {
             VIEW.off();

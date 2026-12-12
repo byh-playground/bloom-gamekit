@@ -19,7 +19,7 @@ const CSS = `
 .gk-emote-bubble:after{content:'';position:absolute;bottom:-8px;border-top:10px solid white;border-inline:9px solid transparent}
 .gk-emotes img,.gk-emote-bubble img{width:44px;height:44px;object-fit:contain}
 `;
-/** controls와 anchorFor가 가리키는 자리는 게임이 배치합니다. renderIcon은 매번 새 노드 또는 문자열을 반환합니다. */
+/** controls와 anchorFor가 가리키는 자리는 게임이 배치합니다. renderIcon(item, {target, playerId})은 매번 새 노드 또는 문자열을 반환합니다. */
 export function mountEmotes({
     controls,
     anchorFor,
@@ -60,7 +60,7 @@ export function mountEmotes({
         BUBBLE.dataset.emote = item.id;
         BUBBLE.setAttribute('role', 'img');
         BUBBLE.setAttribute('aria-label', item.label);
-        BUBBLE.append(renderIcon(item));
+        BUBBLE.append(renderIcon(item, { target: 'bubble', playerId: id }));
         ANCHOR.append(BUBBLE);
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
             BUBBLE.animate(
@@ -113,7 +113,9 @@ export function mountEmotes({
         return true;
     }
     for (const ITEM of items) {
-        const CHOICE = button(ITEM.label, renderIcon(ITEM), () => play(ITEM.id));
+        const CHOICE = button(ITEM.label, renderIcon(ITEM, { target: 'wheel', playerId: options.localId }), () =>
+            play(ITEM.id),
+        );
         CHOICE.dataset.emote = ITEM.id;
         PANEL.append(CHOICE);
     }

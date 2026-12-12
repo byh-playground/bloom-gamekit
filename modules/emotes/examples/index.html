@@ -22,6 +22,22 @@
             width: min(94vw, 540px);
             padding: 16px 0;
         }
+        header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        select {
+            min-height: 56px;
+            padding: 0 12px;
+            font: inherit;
+            font-weight: 600;
+            color: #93f6dc;
+            background: #202c46;
+            border: 1px solid #526888;
+            border-radius: 14px;
+        }
         h1 {
             margin: 0;
             font-size: clamp(24px, 5vw, 32px);
@@ -157,7 +173,13 @@
         }
     </style>
     <main>
-        <h1>대전 이모티콘</h1>
+        <header>
+            <h1>대전 이모티콘</h1>
+            <select id="pack" aria-label="이모티콘 세트">
+                <option value="default">기본</option>
+                <option value="team">팀 경기</option>
+            </select>
+        </header>
         <p>💬를 누른 채 원하는 방향으로 밀고 놓으세요. 중앙으로 돌아오면 취소돼요.</p>
     </main>
     <template>
@@ -181,7 +203,18 @@
     <script type="module">
         import { mountEmotes } from '../../../dist/emotes.js';
 
-        function createView(localId, name, opponent) {
+        const PACK = document.querySelector('#pack');
+        const TEAM = {
+            catalogId: 101,
+            items: [
+                { id: 1, label: '공 줘', icon: '🏐' },
+                { id: 2, label: '수비', icon: '🛡️' },
+                { id: 3, label: '공격', icon: '⚡' },
+                { id: 4, label: '고마워', icon: '💚' },
+            ],
+        };
+
+        function createView(localId, name) {
             const VIEW = document.querySelector('template').content.firstElementChild.cloneNode(true);
             VIEW.id = localId;
             const TITLE = VIEW.querySelector('h2');
@@ -190,19 +223,33 @@
             TITLE.textContent = name + '의 화면';
             VIEW.setAttribute('aria-labelledby', TITLE.id);
             document.querySelector('main').append(VIEW);
-            return mountEmotes({
+            return {
                 controls: VIEW.querySelector('.controls'),
                 anchorFor: (id) => VIEW.querySelector('.' + id + ' .bubble'),
                 localId,
                 players: ['a', 'b'],
-                send: (packet) => {
-                    opponent().receive(localId, structuredClone(packet));
-                },
-            });
+            };
         }
 
-        const MINT = createView('a', '민트', () => APRICOT);
-        const APRICOT = createView('b', '살구', () => MINT);
+        const VIEWS = [createView('a', '민트'), createView('b', '살구')];
+        let huds = [];
+        function changePack() {
+            for (const HUD of huds) {
+                HUD.destroy();
+            }
+            const CATALOG = PACK.value === 'team' ? TEAM : {};
+            huds = VIEWS.map((view, index) =>
+                mountEmotes({
+                    ...view,
+                    ...CATALOG,
+                    send: (packet) => {
+                        huds[1 - index].receive(view.localId, structuredClone(packet));
+                    },
+                }),
+            );
+        }
+        PACK.addEventListener('change', changePack);
+        changePack();
         window.emotesDemo = true;
     </script>
 </html>

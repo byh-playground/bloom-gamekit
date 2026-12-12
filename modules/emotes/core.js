@@ -1,19 +1,21 @@
 export const DEFAULT_EMOTES = Object.freeze(
     [
         { id: 1, label: '안녕', icon: '👋' },
-        { id: 2, label: '잘했어', icon: '👏' },
+        { id: 2, label: '메롱', icon: '😜' },
         { id: 3, label: '최고야', icon: '👍' },
         { id: 4, label: '하하', icon: '😆' },
-        { id: 5, label: '깜짝이야', icon: '😮' },
-        { id: 6, label: '아쉬워', icon: '🥲' },
+        { id: 5, label: '아쉬워', icon: '🥲' },
     ].map(Object.freeze),
 );
 
-// EM, 버전, 이모티콘 번호, 송신 순번(빅 엔디언). 발신자는 채널에서만 얻습니다.
-const HEADER = [69, 77, 1];
+// EM, 버전, 반응 번호, 목록 번호와 송신 순번(각 32비트 빅 엔디언).
+const HEADER = [69, 77, 2];
+const PACKET_SIZE = 12;
 export function isEmotePacket(packet) {
     return (
-        packet instanceof Uint8Array && packet.length === 8 && HEADER.every((value, index) => packet[index] === value)
+        packet instanceof Uint8Array &&
+        packet.length === PACKET_SIZE &&
+        HEADER.every((value, index) => packet[index] === value)
     );
 }
 
@@ -25,9 +27,13 @@ export function createEmotes({
     onShow,
     onHide = () => {},
     items = DEFAULT_EMOTES,
+    catalogId = 0,
     cooldownMs = 1500,
     now = () => performance.now(),
 }) {
+    if (!Number.isInteger(catalogId) || catalogId < 0 || catalogId > 0xffffffff) {
+        throw new RangeError('Expected an unsigned 32-bit catalogId');
+    }
     const MEMBERS = new Set(players);
     const CATALOG = new Map();
     if (
@@ -65,10 +71,12 @@ export function createEmotes({
             return false;
         }
         const SEQUENCE = (LAST.get(localId)?.sequence ?? 0) + 1;
-        const PACKET = new Uint8Array(8);
+        const PACKET = new Uint8Array(PACKET_SIZE);
         PACKET.set(HEADER);
         PACKET[3] = itemId;
-        new DataView(PACKET.buffer).setUint32(4, SEQUENCE);
+        const VIEW = new DataView(PACKET.buffer);
+        VIEW.setUint32(4, catalogId);
+        VIEW.setUint32(8, SEQUENCE);
         if (send(PACKET) === false || closed) {
             return false;
         }
@@ -78,8 +86,12 @@ export function createEmotes({
         if (closed || id === localId || !MEMBERS.has(id) || !isEmotePacket(packet)) {
             return false;
         }
+        const VIEW = new DataView(packet.buffer, packet.byteOffset, PACKET_SIZE);
+        if (VIEW.getUint32(4) !== catalogId) {
+            return false;
+        }
         const ITEM = CATALOG.get(packet[3]);
-        const SEQUENCE = new DataView(packet.buffer, packet.byteOffset, 8).getUint32(4);
+        const SEQUENCE = VIEW.getUint32(8);
         const PREVIOUS = LAST.get(id);
         if (!ITEM || SEQUENCE <= (PREVIOUS?.sequence ?? 0)) {
             return false;
