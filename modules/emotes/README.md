@@ -1,7 +1,7 @@
 # Emotes · 대전 이모티콘
 
 **언제 쓰나**  
-경기 도중 인사나 박수를 한 번 눌러 보내고, 보낸 플레이어 자리에 잠깐 표시할 때 씁니다. [두 화면 데모](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/emotes.html)는 한 페이지에서 패킷을 복사해 전달합니다.
+경기 도중 버튼을 누른 채 인사나 박수 방향으로 밀어 보내고, 보낸 플레이어 자리에 잠깐 표시할 때 씁니다. [두 화면 데모](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/emotes.html)는 한 페이지에서 패킷을 복사해 전달합니다.
 
 **쓰는 모양**  
 [transport](../transport/README.md)의 2인 방이 열린 뒤 아래처럼 연결합니다. 게임은 조작 버튼을 둘 요소와 각 플레이어의 말풍선 자리를 배치합니다. [실제 WebRTC 연결 예](./tests/emotes.e2e.mjs)와 [데모 소스](./examples/index.html)를 참고하세요.
@@ -35,7 +35,9 @@ function attachReactions(room, controls, playerHud) {
 ## 게임에 맞추기
 
 - 기본 반응은 👋 👏 👍 😆 😮 🥲 순서로 번호 1~6입니다. 양쪽 게임에 같은 번호를 배정하고 아이콘과 이름은 각 기기에서 정합니다. `items`는 중복 없는 1~255 정수 `id`와 `label`, `icon`을 담은 배열입니다. `renderIcon(item)`으로 문자열이나 새 이미지 노드를 반환할 수 있습니다.
-- 조작 영역에는 56px 버튼 두 개가 놓이고 선택창은 위쪽으로 열립니다. 말풍선은 72px 정사각형 자리를 권장합니다. `anchorFor(id)`가 빈 값을 반환하면 해당 반응의 표시를 건너뜁니다.
+- 💬를 누르는 순간 그 지점에 원형 메뉴가 열립니다. 가장자리에서는 화면 안쪽으로 펼칩니다. 손가락이나 마우스를 밀면 선택한 반응이 강조되고, 아이콘에 닿지 않아도 그 방향에서 놓으면 한 번 전송합니다.
+- 시작점에서 24px 안으로 돌아와 놓거나 짧게 탭하면 취소합니다. Esc, 터치 중단, 포커스가 창 밖으로 나가는 경우에도 취소합니다. 키보드로는 버튼에서 Enter로 열고 Tab으로 이동해 Enter로 보냅니다.
+- 기본 메뉴는 Pointer Events와 Popover API를 사용합니다. 한 번에 구분하기 쉬운 4~6개 반응을 권장합니다. 조작 영역에는 56px 버튼 두 개가 놓입니다. 말풍선은 72px 정사각형 자리를 권장합니다. `anchorFor(id)`가 빈 값을 반환하면 해당 반응의 표시를 건너뜁니다.
 - `play(id)`는 한 번 전송하고 자신에게도 즉시 표시합니다. 동기식 `send(bytes)`가 false를 반환하면 표시와 대기 시간을 건너뜁니다. 기본 `cooldownMs`는 발신자별 1500ms, `durationMs`는 2400ms입니다. 같은 선수의 새 반응은 이전 것을 교체합니다. `remainingMs()`로 재사용까지 남은 시간을 읽습니다.
 - `setMuted(true)`는 상대 말풍선을 즉시 지우고 이후 수신 표시를 막습니다. 내 전송은 가능합니다. `muted`로 현재 설정을 읽습니다. 경기 종료 시 구독을 해제하고 `destroy()`를 부릅니다.
 - Canvas나 자체 메뉴는 `createEmotes({ localId, players, send, onShow, onHide })`로 연결합니다. `onShow(playerId, item)`에서 표시 시간과 교체를 관리하고 `onHide(playerId)`에서 숨김·종료를 처리합니다. DOM이 필요 없습니다.
