@@ -6410,6 +6410,23 @@ function createWorkerWebSocket(url, { mirrorKinds = [], slots = 32, slotBytes = 
 }
 
 // modules/transport/multiplayer-availability.js
+var CHANNEL_JOIN_CLOSE_CODES = Object.freeze({
+  versionMismatch: 4409,
+  invalidSession: 4410,
+  retryLater: 1013
+});
+function classifyChannelClose(code) {
+  switch (code) {
+    case CHANNEL_JOIN_CLOSE_CODES.versionMismatch:
+      return "version-mismatch";
+    case CHANNEL_JOIN_CLOSE_CODES.invalidSession:
+      return "invalid-session";
+    case CHANNEL_JOIN_CLOSE_CODES.retryLater:
+      return "retry-later";
+    default:
+      return "connection-lost";
+  }
+}
 function matchesMultiplayerVersion(local, remote) {
   return typeof local?.protocol === "string" && local.protocol.length > 0 && local.protocol === remote?.protocol && (local.version === void 0 || typeof local.version === "string" && local.version.length > 0 && local.version === remote.version);
 }
@@ -6948,8 +6965,10 @@ function exchangeGuestProfiles({ profile, send, subscribe, signal, timeoutMs = 5
   });
 }
 export {
+  CHANNEL_JOIN_CLOSE_CODES,
   WebRTCTransport,
   checkOneToOneQueue,
+  classifyChannelClose,
   connectOneToOneMatch,
   createGuestProfile,
   createHttpMultiplayerProbe,

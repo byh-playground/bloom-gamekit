@@ -104,15 +104,21 @@ function createChannelSeats({
       }
     }
   }
-  function activate(key, phase) {
-    sweep(now());
-    const SEAT = SEATS.get(key);
-    if (SEAT?.phase !== phase) {
-      return null;
-    }
+  function activate(key) {
     const CONNECTION = token();
     SEATS.set(key, { phase: "active", expiresAt: Infinity, connection: CONNECTION });
-    return { connection: CONNECTION };
+    return CONNECTION;
+  }
+  function tryResume(ticket) {
+    sweep(now());
+    const SEAT = SEATS.get(ticket);
+    if (SEAT?.phase === "active") {
+      return { status: "already-connected" };
+    }
+    if (SEAT?.phase !== "held") {
+      return { status: "invalid-session" };
+    }
+    return { status: "resumed", connection: activate(ticket) };
   }
   return {
     get size() {
@@ -131,10 +137,13 @@ function createChannelSeats({
       return { ticket: TICKET, expiresAt: EXPIRES_AT };
     },
     claim(ticket) {
-      return activate(ticket, "reserved");
+      sweep(now());
+      return SEATS.get(ticket)?.phase === "reserved" ? { connection: activate(ticket) } : null;
     },
+    tryResume,
     resume(ticket) {
-      return activate(ticket, "held");
+      const RESULT = tryResume(ticket);
+      return RESULT.status === "resumed" ? { connection: RESULT.connection } : null;
     },
     disconnect(ticket, connection, { hold = true } = {}) {
       const SEAT = SEATS.get(ticket);
