@@ -91,6 +91,7 @@
 | 등록한 3D 메시를 호환 재질·그림자 설정으로 자동 배치한다                                | [three-kit](./modules/three-kit/README.md) `MeshBatch`                                                   |                                                            | 소울모리                                                           |
 | 카메라 투영·추적·흔들림, 3D 카메라의 벽 충돌 거리                                       | [camera](./modules/camera/README.md) `CameraViewport`·`CollisionBoom`                                    |                                                            | rally-frontier, yarn-mayhem, bloom-bounko, meow-tumble             |
 | 타격 이펙트·효과음을 롤백·재확정에도 한 번만 낸다                                       | [presentation-events](./modules/presentation-events/README.md) `PresentationEventQueue`                  |                                                            | rally-frontier, bloom-takraw, meow-tumble, bloom-digmori           |
+| 대전 중 이모티콘을 주고받고 선수별 말풍선을 띄운다                                      | [emotes](./modules/emotes/README.md) `mountEmotes`·`createEmotes`                                        | [emotes][p-emotes]                                         | —                                                                  |
 | 월드 위치에 이름표·체력 같은 화면 요소를 붙인다                                         | [hud](./modules/hud/README.md) `resolveAnchorInto`·`DOMHud`                                              | [interpolation][p-interp]                                  | rally-frontier                                                     |
 | 멀티플레이 틱 차이와 화면 지연을 플레이 중에 본다                                       | [hud](./modules/hud/README.md#멀티-상태-배지) `MultiplayerStatus`·`mountMultiplayerStatusBadge`          | —                                                          | pinmori                                                            |
 | 프레임마다 임시 객체를 안 만들고 재사용한다                                             | [object-pool](./modules/object-pool/README.md) `ObjectPool`                                              |                                                            | rally-frontier, bloom-takraw, budmori-io                           |
@@ -135,6 +136,7 @@
 [p-vector]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/vector-assets.html
 [p-vector-raster]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/vector-raster-comparison.html
 [p-audio]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/audio.html
+[p-emotes]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/emotes.html
 [p-navigation]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/navigation.html
 [p-tech-tree]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/tech-tree.html
 [p-metrics]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/bm.html#tab=metrics

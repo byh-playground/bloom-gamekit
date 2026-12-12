@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ko">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>대전 이모티콘 · BLOOM GameKit</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            background: #101626;
+            color: #f4f8ff;
+            font:
+                16px/1.45 system-ui,
+                sans-serif;
+            display: grid;
+            min-height: 100svh;
+            place-items: center;
+        }
+        main {
+            width: min(94vw, 540px);
+            padding: 16px 0;
+        }
+        h1 {
+            margin: 0;
+            font-size: clamp(24px, 5vw, 32px);
+            letter-spacing: -0.05em;
+        }
+        p {
+            margin: 4px 0 18px;
+            color: #b7c5db;
+            font-size: 14px;
+            word-break: keep-all;
+        }
+        section {
+            border-radius: 20px;
+            border: 1px solid #394664;
+            background: #202c46;
+            padding: 12px;
+            margin-top: 12px;
+        }
+        h2 {
+            font-size: 15px;
+            margin: 0;
+            color: var(--team);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        h2::before {
+            content: '';
+            width: 10px;
+            height: 10px;
+            background: currentColor;
+            border-radius: 50%;
+        }
+        .a {
+            --team: #72f5da;
+        }
+        .b {
+            --team: #ffc072;
+        }
+        .court {
+            margin: 10px 0;
+            position: relative;
+            display: flex;
+            justify-content: space-around;
+            align-items: end;
+            background: linear-gradient(90deg, #17424c 50%, #49343a 50%);
+            border-radius: 12px;
+            box-shadow: inset 0 0 0 2px #ffffff25;
+        }
+        .court::before {
+            content: '';
+            position: absolute;
+            left: 50%;
+            top: 0;
+            height: 100%;
+            border-left: 2px dashed #ffffff40;
+        }
+        .court::after {
+            content: 'VS';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font: bold italic 16px system-ui;
+            color: #e2e5f1;
+            background: #152037;
+            border-radius: 50%;
+            padding: 10px;
+        }
+        .player {
+            display: grid;
+            justify-items: center;
+            gap: 3px;
+            padding: 5px 0 9px;
+            font-size: 13px;
+            font-weight: bold;
+            color: var(--team);
+        }
+        .bubble {
+            height: 72px;
+            width: 72px;
+            display: grid;
+            place-items: center;
+        }
+        .face {
+            width: 52px;
+            height: 41px;
+            background: var(--team);
+            border-radius: 50% 50% 40% 40%;
+            border: 3px solid #101626;
+            box-shadow:
+                inset 0 -5px #0002,
+                0 5px #0003;
+            display: grid;
+            place-items: center;
+        }
+        .face::before {
+            content: '';
+            width: 5px;
+            height: 10px;
+            background: #101626;
+            box-shadow: 14px 0 #101626;
+            border-radius: 5px;
+            transform: translate(-7px, -2px);
+        }
+        .b .face {
+            border-radius: 14px;
+        }
+        .controls {
+            display: flex;
+            gap: 8px;
+            position: relative;
+        }
+        @media (max-height: 720px) {
+            main {
+                padding: 6px 0;
+            }
+            section {
+                padding: 8px;
+                margin-top: 6px;
+            }
+            .court {
+                margin: 4px 0;
+            }
+            .player {
+                padding: 0 0 4px;
+            }
+            p {
+                margin: 2px 0 6px;
+            }
+        }
+    </style>
+    <main>
+        <h1>대전 이모티콘</h1>
+        <p>두 선수의 화면입니다. 한쪽에서 이모티콘을 보내면 양쪽에 함께 떠요.</p>
+    </main>
+    <template>
+        <section>
+            <h2></h2>
+            <div class="court">
+                <div class="player a">
+                    <div class="bubble"></div>
+                    <div class="face"></div>
+                    민트
+                </div>
+                <div class="player b">
+                    <div class="bubble"></div>
+                    <div class="face"></div>
+                    살구
+                </div>
+            </div>
+            <div class="controls"></div>
+        </section>
+    </template>
+    <script type="module">
+        import { mountEmotes } from '../../../dist/emotes.js';
+
+        function createView(localId, name, opponent) {
+            const VIEW = document.querySelector('template').content.firstElementChild.cloneNode(true);
+            VIEW.id = localId;
+            const TITLE = VIEW.querySelector('h2');
+            TITLE.id = 'title-' + localId;
+            TITLE.className = localId;
+            TITLE.textContent = name + '의 화면';
+            VIEW.setAttribute('aria-labelledby', TITLE.id);
+            document.querySelector('main').append(VIEW);
+            return mountEmotes({
+                controls: VIEW.querySelector('.controls'),
+                anchorFor: (id) => VIEW.querySelector('.' + id + ' .bubble'),
+                localId,
+                players: ['a', 'b'],
+                send: (packet) => {
+                    opponent().receive(localId, structuredClone(packet));
+                },
+            });
+        }
+
+        const MINT = createView('a', '민트', () => APRICOT);
+        const APRICOT = createView('b', '살구', () => MINT);
+        window.emotesDemo = true;
+    </script>
+</html>

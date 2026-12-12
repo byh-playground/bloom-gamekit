@@ -21,6 +21,7 @@ const SUITES = {
         'modules/pwa/tests/pwa.e2e.mjs',
         'modules/boot/tests/boot.e2e.mjs',
         'modules/i18n/tests/i18n.e2e.mjs',
+        'modules/emotes/tests/emotes.e2e.mjs',
         'modules/tech-tree/tests/tech-tree.e2e.mjs',
         'modules/spatial/tests/spatial.e2e.mjs',
         'modules/pathfield/tests/pathfield.e2e.mjs',
