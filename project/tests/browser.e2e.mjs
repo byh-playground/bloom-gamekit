@@ -18,6 +18,7 @@ import {
 import { exercisePbr2D } from '../../modules/rendering/tests/pbr2d.browser.mjs';
 import { exercisePbr2DLightGrid } from '../../modules/rendering/tests/pbr2d-light-grid.browser.mjs';
 import { exercisePbr2DPoses } from '../../modules/rendering/tests/pbr2d-poses.browser.mjs';
+import { exercisePbr2DOrdered } from '../../modules/rendering/tests/pbr2d-ordered.browser.mjs';
 import { exercisePbr2DRelief } from '../../modules/rendering/tests/pbr2d-relief.browser.mjs';
 import { exercisePbr2DWorldShadows } from '../../modules/rendering/tests/pbr2d-world-shadows.browser.mjs';
 import { exercisePostProcess2D } from '../../modules/rendering/tests/post-process-2d.browser.mjs';
@@ -1354,6 +1355,7 @@ try {
         ['pbr2dLightGrid', exercisePbr2DLightGrid],
         ['pbr2dPoses', (p) => exercisePbr2DPoses(p)],
         ['pbr2dTablePoses', (p) => exercisePbr2DPoses(p, 8)],
+        ['pbr2dOrdered', exercisePbr2DOrdered],
         ['pbr2dRelief', exercisePbr2DRelief],
         ['pbr2dWorldShadows', (p) => exercisePbr2DWorldShadows(p)],
         ['pbr2dTableWorldShadows', (p) => exercisePbr2DWorldShadows(p, 8)],

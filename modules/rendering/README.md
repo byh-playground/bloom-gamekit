@@ -72,6 +72,25 @@ Unlit은 ambient/lights를 무시하며 그림자 수광은 허용하지 않습�
 
 PERF: 선택된 모델마다 프로그램 1개(포즈 지원 시 1개 추가)를 로딩 단계에서 컴파일하고 atlas/버퍼는 공유합니다. 모델마다 draw를 분리하는 명시적인 연속 painter-order 구간은 `ceil(N / maxInstances)`입니다. 섞인 모델을 자동 정렬하거나 재질별로 draw를 만들지 않습니다. 여러 모델을 준비해도 한 구간은 한 모델만 실행합니다. 인스턴스 제출 형식은 아래 재질 테이블 옵션에 따라 선택합니다. 실제 GPU ms는 기기 측정이 필요합니다.
 
+#### 순서가 정해진 스프라이트 자동 배치
+
+게임이 스프라이트별로 그림 순서와 렌더 상태를 정한다면 `Pbr2DRenderer.drawOrdered(commands)`로 한 번에 제출합니다. 이 호출은 연속으로 호환되는 항목을 기존 `draw`에 묶어서 넘깁니다. 이미 한 렌더 상태의 인스턴스 배열이 있다면 그대로 `draw(instances, options)`를 쓰면 됩니다.
+
+```js
+const lit = { target, projection, lightingModel: 'pbr', lights };
+const unlit = { target, projection, lightingModel: 'unlit' };
+const report = renderer.drawOrdered([
+    { instance: ground, options: lit },
+    { instance: body, options: lit },
+    { instance: glow, options: unlit },
+    { instance: foreground, options: lit },
+]);
+```
+
+한 번 제출하는 동안 같은 렌더 상태를 가진 항목은 같은 `options` 객체를 공유합니다. 조명·투영·깊이 설정을 바꾸는 곳에서는 다른 객체를 사용합니다. 한 구간 안에서 재질이 달라도 같이 그리며, GPU 포즈가 있다면 하나의 포즈 렌더러만 공유합니다. 같은 옵션이 뒤에 다시 나타나도 사이의 항목 순서를 보존합니다. 위 예시는 세 구간을 제출합니다.
+
+호출 결과의 `instances`·`runs`·`draws`와 `splits.options`·`splits.poseOwner`·`splits.capacity`로 호출이 나뉜 이유를 봅니다. 여러 조건이 동시에 바뀌면 옵션, GPU 포즈 소유자, 용량 순서로 집계합니다. 한 구간은 최대 `maxInstances`개를 담습니다. 다른 렌더러나 프레임버퍼를 끼워 넣는 곳에서는 호출을 나눕니다. 프레임과 타깃은 기존 `draw`와 같이 게임이 바인딩합니다.
+
 ### 경량 환경 반사 / IBL (선택)
 
 생성 시 `environment: { reflection, blurred?, diffuse?: [r,g,b] }`를 준비합니다. reflection/blurred는 sRGB equirectangular RGBA byte plane이고 alpha는 사용하지 않습니다. UV는 +Z에서 가운데, -Y(월드 위쪽)에서 상단, +X 쪽으로 U가 증가합니다. 좌우 경계의 색을 연속적으로 제작합니다. diffuse는 이미 선형인 환경 irradiance 근사 RGB(0..1, 기본 black)입니다. Roughness²에 따라 선명/사전 필터링한 blurred map을 보간합니다(blurred 미지정 시 diffuse 색으로 근사). Metallic, Normal, AO와 roughness 기반 Fresnel 근사를 사용하며 point/spot/directional 없이도 반사가 나타납니다. 기존 ambient와 더해지며 unlit에는 적용하지 않습니다. Relief의 기본 강도는 0입니다.

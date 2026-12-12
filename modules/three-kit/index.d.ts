@@ -87,6 +87,24 @@ export function mergeShapes(
     geometries: Record<string, ThreeObject>,
 ): { geometry: ThreeObject; shapes: Record<string, number> };
 
+export class MeshBatch {
+    constructor(three: Three, parent: ThreeObject);
+    /** Register an opaque mesh, or leave its original rendering active when unsupported. */
+    register(mesh: ThreeObject, options?: { material?: ThreeObject }): boolean;
+    unregister(mesh: ThreeObject): boolean;
+    /** Call after source world matrices are current and before color and shadow submission. */
+    prepare(): void;
+    getStats(): {
+        registered: number;
+        batches: number;
+        instances: number;
+        singletons: number;
+        uploads: number;
+        skipped: Record<string, number>;
+    };
+    dispose(): void;
+}
+
 export class RigidBatch {
     constructor(three: Three);
     readonly root: ThreeObject;
