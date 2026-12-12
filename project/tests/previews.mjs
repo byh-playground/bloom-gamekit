@@ -605,7 +605,12 @@ try {
             await PAGE.keyboard.press('Enter');
             await PAGE.keyboard.press('Tab');
             await PAGE.keyboard.press('Enter');
-            await PAGE.waitForSelector('#b .a .bubble [data-emote="2"]');
+            await PAGE.waitForSelector('#b .a .bubble [aria-label="메롱"]');
+            await PAGE.selectOption('#pack', 'team');
+            await PAGE.locator('#b [data-emotes="toggle"]').focus();
+            await PAGE.keyboard.press('Enter');
+            await PAGE.keyboard.press('Enter');
+            await PAGE.waitForSelector('#a .b .bubble [aria-label="공 줘"]');
             assert.ok(await PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         }
         if (NAME === 'navigation') {
