@@ -1,6 +1,6 @@
 # Cloudflare Workers와 GitHub Pages를 한 번에 배포하기
 
-GameKit 릴레이를 쓰는 게임의 GitHub Actions 설정입니다. [호출 파일](./worker-pages.yml)은 게임에 복사하고 [공통 배포 작업](https://github.com/byh-playground/bloom-reference/blob/1745732e2c0229d8a7e2cc179de61b26eeddc318/.github/workflows/game-worker.yml)은 고정한 커밋에서 불러옵니다. GameKit 패키지나 dist 버전을 바꿀 필요가 없습니다.
+GameKit 릴레이를 쓰는 게임의 GitHub Actions 설정입니다. [호출 파일](./worker-pages.yml)은 게임에 복사하고 [공통 배포 작업](https://github.com/byh-playground/bloom-reference/blob/212d73f6567e203e78a9d83fd6e366d74000365d/.github/workflows/game-worker.yml)은 고정한 커밋에서 불러옵니다. GameKit 패키지나 dist 버전을 바꿀 필요가 없습니다.
 
 ## 목차
 
@@ -66,8 +66,13 @@ jobs:
 | `publish`                           | 기본 `false`는 Wrangler dry-run입니다. `true`는 main의 push 또는 workflow_dispatch만 허용합니다.                                                                          |
 | `health_url`, `protocol`, `version` | 앞의 두 값은 필수입니다. 버전을 지정하면 정확히 일치해야 합니다.                                                                                                          |
 | `config`, `transport`               | 게임 루트 기준 `wrangler.toml`, `src/vendor/gamekit/transport.js`. 후자는 GameKit의 `createHttpMultiplayerProbe`와 `matchesMultiplayerVersion`을 내보내는 ESM 파일입니다. |
+| `prepare_script`                    | 선택한 npm 스크립트를 공통 작업의 npm ci 이후, Wrangler 번들 검사 전에 실행합니다. Worker 배포 토큰은 전달하지 않습니다.                                                  |
 | `server_paths`                      | 비우면 main 게시 때마다 배포합니다. 아래 커밋 추적을 적용하면 UI만 변경한 경우 재사용합니다.                                                                              |
 | `smoke_script`                      | 선택한 npm 스크립트 이름입니다. 예를 들어 `smoke:relay`를 지정하면 공개 상태 확인 후 `npm run smoke:relay`가 실패할 때 Pages를 중단합니다.                                |
+
+게임의 고정 SDK에 호환 검사 함수가 없거나 클라이언트가 CDN에서 모듈을 받는 경우 `transport: gamekit`을 지정합니다. 공통 작업이 SHA-256을 검증한 GameKit v0.67.57의 transport 모듈을 러너 임시 폴더에서만 불러옵니다. 게임에 배포되는 SDK 버전은 유지됩니다. 기본 경로를 지원하는 게임은 기존 설정을 유지합니다.
+
+다른 작업에서 받은 파일은 공통 작업의 별도 체크아웃에 남지 않습니다. 빌드에 필요한 고정 SDK는 `prepare_script` 또는 Wrangler 설정의 build 명령으로 준비하세요. 매칭 서버도 /health는 프로토콜·가용성·커밋을 제공하고, 대기열 상태와 실제 매칭은 `smoke_script`에서 검증합니다. 검증용 참가자는 실제 이용자와 분리합니다.
 
 ## UI만 바뀌었을 때 서버 재사용
 

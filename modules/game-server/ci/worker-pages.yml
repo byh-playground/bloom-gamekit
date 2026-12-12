@@ -49,7 +49,7 @@ jobs:
 
     relay:
         needs: verify
-        uses: byh-playground/bloom-reference/.github/workflows/game-worker.yml@1745732e2c0229d8a7e2cc179de61b26eeddc318
+        uses: byh-playground/bloom-reference/.github/workflows/game-worker.yml@212d73f6567e203e78a9d83fd6e366d74000365d
         with:
             publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
             # 게임 빌드에서 URL과 프로토콜을 출력하면 README의 소울모리 예제처럼 needs.verify.outputs를 사용합니다.
@@ -57,7 +57,8 @@ jobs:
             protocol: ${{ vars.RELAY_PROTOCOL }}
             version: ${{ needs.verify.outputs.version }}
             # config: wrangler.toml
-            # transport: src/vendor/gamekit/transport.js
+            # transport: gamekit  # 게임 SDK와 독립적인 CI 전용 호환성 검사
+            # prepare_script: prepare:relay
             # smoke_script: smoke:relay
             # /health.commit을 제공하면 전체 서버 의존 경로를 적어 UI 변경 시 재배포를 생략합니다.
             # server_paths: |
