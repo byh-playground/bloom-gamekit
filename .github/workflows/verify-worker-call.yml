@@ -1,0 +1,15 @@
+name: Verify reusable Worker dry-run
+on:
+    pull_request:
+        branches: [main]
+permissions:
+    contents: read
+jobs:
+    dry-run:
+        uses: byh-playground/bloom-reference/.github/workflows/game-worker.yml@a3095ef6b265d3e825125fcafaf1c4f374682f68
+        with:
+            publish: false
+            config: modules/metrics/server/wrangler.toml
+            transport: modules/transport/multiplayer-availability.js
+            health_url: https://example.invalid/health
+            protocol: dry-run
