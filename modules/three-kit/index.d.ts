@@ -105,6 +105,14 @@ export class MeshBatch {
     dispose(): void;
 }
 
+export class OrderedMeshBatch {
+    constructor(three: Three, renderer: ThreeObject, scene: ThreeObject);
+    register(mesh: ThreeObject, material?: ThreeObject): boolean;
+    unregister(mesh: ThreeObject): void;
+    prepare(camera: ThreeObject): void;
+    dispose(): void;
+}
+
 export class RigidBatch {
     constructor(three: Three);
     readonly root: ThreeObject;
