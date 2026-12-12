@@ -66,6 +66,8 @@ const FRAME = SESSION.snapshot(playerId);
 
 [적용 순서와 설정](./ci/README.md) · [게임에 복사할 GitHub Actions 파일](./ci/worker-pages.yml) · [신규 방 서버용 Wrangler 예제](./ci/wrangler.example.toml)
 
+Cloudflare 계정 ID와 API 토큰은 [조직 Actions Secrets](./ci/README.md#조직에서-한-번만-설정할-인증)에 한 번 등록합니다. 각 게임은 공통 워크플로를 연결하고 게임의 공개 서버 주소와 호환 기준을 전달합니다.
+
 PR에서는 자격증명 없이 Worker 번들을 검사합니다. main에서는 Worker를 배포하거나 재사용하고 공개 가용성, 프로토콜, 게임 버전을 확인한 뒤 Pages를 게시합니다. 게임별 WebSocket 입장 검사는 `smoke_script`로 연결합니다. 서버 전용 게임과 기존 Pages 파이프라인은 예제에서 `relay` 작업만 가져올 수 있습니다.
 
 ## 채널 배정과 서버 인스턴스 분리
