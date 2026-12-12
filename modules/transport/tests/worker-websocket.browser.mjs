@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 import { WebSocketServer } from 'ws';
 
 const SOURCE = await readFile(new URL('../worker-websocket.js', import.meta.url), 'utf8');
+const ADMISSION_SOURCE = await readFile(new URL('../multiplayer-availability.js', import.meta.url), 'utf8');
 const SOCKETS = new WebSocketServer({ noServer: true });
 const SERVER = createServer((request, response) => {
     if (request.url !== '/plain') {
@@ -14,6 +15,9 @@ const SERVER = createServer((request, response) => {
     if (request.url === '/worker-websocket.js') {
         response.setHeader('Content-Type', 'text/javascript');
         response.end(SOURCE);
+    } else if (request.url === '/multiplayer-availability.js') {
+        response.setHeader('Content-Type', 'text/javascript');
+        response.end(ADMISSION_SOURCE);
     } else {
         response.setHeader('Content-Type', 'text/html');
         response.end('<!doctype html><title>Worker WebSocket scenario</title>');
@@ -25,6 +29,11 @@ SERVER.on('upgrade', (request, socket, head) => {
         return;
     }
     SOCKETS.handleUpgrade(request, socket, head, (peer) => {
+        const CLOSE = request.url.match(/^\/close\/(4409|4410|1013)$/);
+        if (CLOSE) {
+            peer.close(Number(CLOSE[1]));
+            return;
+        }
         peer.on('message', (data, binary) => {
             if (!binary && data.toString() === 'barrier') {
                 setTimeout(() => {
@@ -57,6 +66,7 @@ try {
     await PAGE.goto(URL);
     const REPORT = await PAGE.evaluate(async () => {
         const { createWorkerWebSocket: CREATE_WORKER_WEBSOCKET } = await import('/worker-websocket.js');
+        const { classifyChannelClose: CLASSIFY_CHANNEL_CLOSE } = await import('/multiplayer-availability.js');
         function execute(command, size) {
             const SOCKET = CREATE_WORKER_WEBSOCKET('/ws', { mirrorKinds: [252, 253], slots: 3, slotBytes: 8 });
             SOCKET.binaryType = 'arraybuffer';
@@ -144,9 +154,22 @@ try {
             SOCKET.addEventListener('close', ({ code }) => {
                 clearTimeout(TIMER);
                 EVENTS.push('close');
-                resolve({ events: EVENTS, code, state: SOCKET.readyState });
+                resolve({ events: EVENTS, code, state: SOCKET.readyState, outcome: CLASSIFY_CHANNEL_CLOSE(code) });
             });
         });
+        const ADMISSION = await Promise.all(
+            [4409, 4410, 1013].map(
+                (status) =>
+                    new Promise((resolve, reject) => {
+                        const SOCKET = CREATE_WORKER_WEBSOCKET('/close/' + status);
+                        const TIMER = setTimeout(() => reject(new Error('Channel close scenario timeout')), 7000);
+                        SOCKET.addEventListener('close', ({ code }) => {
+                            clearTimeout(TIMER);
+                            resolve([code, CLASSIFY_CHANNEL_CLOSE(code)]);
+                        });
+                    }),
+            ),
+        );
         const NATIVE_WORKER = globalThis.Worker;
         let blocked;
         try {
@@ -164,6 +187,7 @@ try {
             barrier: BARRIER,
             overflow: OVERFLOW,
             denied: DENIED,
+            admission: ADMISSION,
             isolated: crossOriginIsolated,
             blocked,
         };
@@ -173,6 +197,7 @@ try {
         barrier: BARRIER,
         overflow: OVERFLOW,
         denied: DENIED,
+        admission: ADMISSION,
         isolated: ISOLATED,
         blocked: BLOCKED,
     } = REPORT;
@@ -206,7 +231,12 @@ try {
         [2, 2],
         [3, 3],
     ]);
-    assert.deepEqual(DENIED, { events: ['error', 'close'], code: 1006, state: 3 });
+    assert.deepEqual(DENIED, { events: ['error', 'close'], code: 1006, state: 3, outcome: 'connection-lost' });
+    assert.deepEqual(ADMISSION, [
+        [4409, 'version-mismatch'],
+        [4410, 'invalid-session'],
+        [1013, 'retry-later'],
+    ]);
 
     await PAGE.goto(`${URL}/plain`);
     assert(
@@ -216,7 +246,7 @@ try {
         }),
     );
     console.log(
-        'Worker WebSocket: independent receipt during main stall; ordered mirroring, overflow, echo, and native fallback PASS',
+        'Worker WebSocket: independent receipt during main stall; ordered mirroring, overflow, echo, native fallback, channel closes PASS',
     );
 } finally {
     await browser?.close();

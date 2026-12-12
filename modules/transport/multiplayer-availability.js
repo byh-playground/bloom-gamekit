@@ -1,3 +1,23 @@
+export const CHANNEL_JOIN_CLOSE_CODES = Object.freeze({
+    versionMismatch: 4409,
+    invalidSession: 4410,
+    retryLater: 1013,
+});
+
+/** Interpret a channel relay close without treating unknown failures as expired seats. */
+export function classifyChannelClose(code) {
+    switch (code) {
+        case CHANNEL_JOIN_CLOSE_CODES.versionMismatch:
+            return 'version-mismatch';
+        case CHANNEL_JOIN_CLOSE_CODES.invalidSession:
+            return 'invalid-session';
+        case CHANNEL_JOIN_CLOSE_CODES.retryLater:
+            return 'retry-later';
+        default:
+            return 'connection-lost';
+    }
+}
+
 /** Compare the expected wire protocol and optional exact game version. */
 export function matchesMultiplayerVersion(local, remote) {
     return (

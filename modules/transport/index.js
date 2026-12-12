@@ -10,6 +10,8 @@ export { createStarTransports } from './star-transport.js';
 export { createWebSocketTransport } from './websocket.js';
 export { createWorkerWebSocket } from './worker-websocket.js';
 export {
+    CHANNEL_JOIN_CLOSE_CODES,
+    classifyChannelClose,
     createMultiplayerAvailability,
     createHttpMultiplayerProbe,
     matchesMultiplayerVersion,

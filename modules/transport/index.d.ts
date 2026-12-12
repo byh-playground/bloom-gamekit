@@ -441,6 +441,14 @@ export function createStarTransports(options: {
     close(): void;
 };
 
+export const CHANNEL_JOIN_CLOSE_CODES: Readonly<{
+    versionMismatch: 4409;
+    invalidSession: 4410;
+    retryLater: 1013;
+}>;
+export type ChannelCloseOutcome = 'version-mismatch' | 'invalid-session' | 'retry-later' | 'connection-lost';
+export function classifyChannelClose(code: number): ChannelCloseOutcome;
+
 export type MultiplayerAvailabilityState = Readonly<{
     status: 'idle' | 'checking' | 'ready' | 'unavailable' | 'incompatible' | 'closed';
     canJoin: boolean;

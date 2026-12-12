@@ -63,10 +63,14 @@ export interface ChannelSeatOptions {
     now?(): number;
     token?(): string;
 }
+export type ChannelSeatResumeResult =
+    { status: 'resumed'; connection: string } | { status: 'already-connected' } | { status: 'invalid-session' };
+
 export interface ChannelSeats {
     readonly size: number;
     reserve(): ChannelLease | null;
     claim(ticket: string): { connection: string } | null;
+    tryResume(ticket: string): ChannelSeatResumeResult;
     resume(ticket: string): { connection: string } | null;
     disconnect(ticket: string, connection: string, options?: { hold?: boolean }): boolean;
     cancel(ticket: string): boolean;
