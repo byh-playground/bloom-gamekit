@@ -1,6 +1,6 @@
 # Cloudflare Workers와 GitHub Pages를 한 번에 배포하기
 
-GameKit 릴레이를 쓰는 게임의 GitHub Actions 설정입니다. [호출 파일](./worker-pages.yml)은 게임에 복사하고 [공통 배포 작업](https://github.com/byh-playground/bloom-reference/blob/3e0b555d523a9efbd204409e11e6c1f71448e882/.github/workflows/game-worker.yml)은 고정한 커밋에서 불러옵니다. GameKit 패키지나 dist 버전을 바꿀 필요가 없습니다.
+GameKit 릴레이를 쓰는 게임의 GitHub Actions 설정입니다. [호출 파일](./worker-pages.yml)은 게임에 복사하고 [공통 배포 작업](https://github.com/byh-playground/bloom-reference/blob/1745732e2c0229d8a7e2cc179de61b26eeddc318/.github/workflows/game-worker.yml)은 고정한 커밋에서 불러옵니다. GameKit 패키지나 dist 버전을 바꿀 필요가 없습니다.
 
 ## 목차
 
