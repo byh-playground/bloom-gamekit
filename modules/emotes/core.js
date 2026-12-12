@@ -28,7 +28,7 @@ export function createEmotes({
     onHide = () => {},
     items = DEFAULT_EMOTES,
     catalogId = 0,
-    cooldownMs = 1500,
+    cooldownMs = 500,
     now = () => performance.now(),
 }) {
     if (!Number.isInteger(catalogId) || catalogId < 0 || catalogId > 0xffffffff) {
