@@ -16020,18 +16020,8 @@ void main() {
       return `render frames=${SNAPSHOT.retainedFrames} fps=${ROUND(SNAPSHOT.fps ?? 0)} intervalMs p50=${ROUND(INTERVAL.p50)} p95=${ROUND(INTERVAL.p95)} max=${ROUND(INTERVAL.max)} drawCalls mean=${Math.round(DRAWS.mean)} max=${DRAWS.max} triangles max=${TRIANGLES.max} programs=${PROGRAMS.max} textures=${TEXTURES.max}`;
     }
   };
-  function warmUp(renderer, scene, camera) {
+  function warmUp(renderer, scene, camera, { target = null } = {}) {
     const UNDO = [];
-    scene.traverse((object) => {
-      if (!object.visible) {
-        object.visible = true;
-        UNDO.push(() => object.visible = false);
-      }
-      if (object.frustumCulled) {
-        object.frustumCulled = false;
-        UNDO.push(() => object.frustumCulled = true);
-      }
-    });
     const RENDER = renderer.info.render;
     const COUNTS2 = { calls: RENDER.calls, triangles: RENDER.triangles, points: RENDER.points, lines: RENDER.lines };
     const TARGET = renderer.getRenderTarget();
@@ -16048,16 +16038,38 @@ void main() {
       }
     });
     const SCISSOR_TEST = renderer.getScissorTest();
+    const TARGET_SCISSOR = target?.scissor.clone();
+    const TARGET_TEST = target?.scissorTest;
     const SHADOW_NEEDS_UPDATE = renderer.shadowMap.needsUpdate;
     try {
+      scene.traverse((object) => {
+        if (!object.visible) {
+          object.visible = true;
+          UNDO.push(() => object.visible = false);
+        }
+        if (object.frustumCulled) {
+          object.frustumCulled = false;
+          UNDO.push(() => object.frustumCulled = true);
+        }
+      });
       camera.updateMatrixWorld();
-      renderer.setRenderTarget(null);
-      renderer.setScissor(0, 0, 1, 1);
-      renderer.setScissorTest(true);
+      if (target) {
+        target.scissor.set(target.viewport.x, target.viewport.y, 1, 1);
+        target.scissorTest = true;
+      }
+      renderer.setRenderTarget(target);
+      if (!target) {
+        renderer.setScissor(0, 0, 1, 1);
+        renderer.setScissorTest(true);
+      }
       renderer.compile(scene, camera);
       renderer.render(scene, camera);
       renderer.clear();
     } finally {
+      if (target) {
+        target.scissor.copy(TARGET_SCISSOR);
+        target.scissorTest = TARGET_TEST;
+      }
       renderer.setScissor(SCISSOR.x, SCISSOR.y, SCISSOR.z, SCISSOR.w);
       renderer.setScissorTest(SCISSOR_TEST);
       renderer.setRenderTarget(TARGET, FACE, LEVEL);
