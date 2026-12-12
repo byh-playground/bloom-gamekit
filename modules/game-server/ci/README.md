@@ -14,7 +14,7 @@ GameKit 릴레이를 쓰는 게임의 GitHub Actions 설정입니다. [호출 �
 1. 게임에 Worker 진입점과 Wrangler 설정을 둡니다. 새 프로젝트는 [wrangler.example.toml](./wrangler.example.toml)을 루트의 `wrangler.toml`로 복사하고 Worker 이름, 진입점, 방 클래스와 바인딩을 맞춥니다. 예제에서는 `binding: 'GAME_ROOM'`과 `export class GameRoom extends ADAPTER.Room {}`을 사용합니다. 운영 중인 Durable Object의 마이그레이션 이력은 보존합니다.
 2. 게임 저장소의 **Settings → Secrets and variables → Actions**에서 아래 값을 등록합니다. [Cloudflare 인증 안내](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/)에 따라 대상 계정에 한정된 Workers 편집용 토큰을 사용합니다. 코드와 로그에는 토큰을 넣지 않습니다.
 3. [worker-pages.yml](./worker-pages.yml)을 게임의 `.github/workflows/pages.yml`에 적용하고 Pages의 배포 소스를 GitHub Actions로 설정합니다. 기존 게시 작업이 있으면 중복 등록하지 말고 아래 통합 방법을 따릅니다. 기본 예제는 루트의 npm 잠금 파일, `npm run check`, `npm run build:pages`, 출력 폴더 `_site`를 사용합니다.
-4. PR에서 빌드를 확인합니다. main에 머지하면 최초 운영 배포가 진행됩니다. 배포 없이 시험할 때는 호출 파일의 `publish`를 `false`로 고정하고 `pages` 작업도 비활성화합니다.
+4. PR에서 빌드를 확인합니다. main에 머지하면 최초 운영 배포가 진행됩니다. 배포 없이 시험할 때는 호출 파일의 `publish`를 `false`로 고정합니다. 예제는 배포 또는 재사용에 성공한 경우에만 Pages를 게시합니다.
 
 | 종류     | 이름                    | 값                                                                                              |
 | -------- | ----------------------- | ----------------------------------------------------------------------------------------------- |
