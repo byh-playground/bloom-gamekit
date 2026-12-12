@@ -215,3 +215,16 @@ export function clockRates(options: { baseHz: number; tickRate: number; inputHz:
     simulationDivisor: number;
     inputDivisor: number;
 }>;
+
+/** 표시용 표본 한 개의 준비·게시를 두 번의 동기 호출로 분산한다. */
+export class PresentationStages<Source, Prepared> {
+    constructor(options: { prepare(source: Source): Prepared; publish(prepared: Prepared): void });
+    readonly pending: boolean;
+    /** 원본 참조를 맡긴다. 중복 등록은 오류다. */
+    enqueue(source: Source): void;
+    /** 보간 마감 전에는 틱과 겹치지 않는 프레임마다 한 단계만 진행한다. 게시한 호출만 true다. */
+    frame(frameTimeMs: number, nextTickNeededAtMs: number | null, options?: { advanced?: boolean }): boolean;
+    /** 원본을 변경하기 전에 남은 단계를 완료한다. */
+    flush(): boolean;
+    cancel(): void;
+}
