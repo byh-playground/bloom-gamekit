@@ -14,7 +14,7 @@ try {
         route.fulfill({
             contentType: 'text/html',
             body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-                <style>section { padding-top: 170px } aside { display: inline-block; width:72px; height:72px }</style>
+                <style>#a footer { padding-left: 144px } section { padding-top: 170px } aside { display: inline-block; width:72px; height:72px }</style>
                 <section id="a"><aside></aside><aside></aside><footer></footer></section>
                 <section id="b"><aside></aside><aside></aside><footer></footer></section>`,
         }),
@@ -87,6 +87,16 @@ try {
     }
     await PAGE.tap(TOGGLE);
     await assertCanceled();
+    // 중앙에서 위로 짧게 밀면 선택되고, 한 픽셀 안쪽으로 돌아오면 취소됩니다.
+    await touch('touchStart', START);
+    const TOP = await center('#a footer [data-emote="1"]');
+    assert.equal(START.y - TOP.y, 64);
+    await touch('touchMove', { x: START.x, y: START.y - 16 });
+    await PAGE.waitForSelector('#a footer [data-emote="1"][data-selected="true"]');
+    await touch('touchMove', { x: START.x, y: START.y - 15 });
+    await PAGE.locator('#a footer [data-selected="true"]').waitFor({ state: 'hidden' });
+    await touch('touchEnd');
+    await assertCanceled();
     await drag(4);
     await touch('touchMove', START);
     await PAGE.locator('#a footer [data-selected="true"]').waitFor({ state: 'hidden' });
@@ -96,7 +106,10 @@ try {
     await touch('touchCancel');
     await assertCanceled();
 
-    await drag(2);
+    await touch('touchStart', START);
+    const TEASE = await center('#a footer [data-emote="2"]');
+    await touch('touchMove', { x: START.x + (TEASE.x - START.x) * 0.3, y: START.y + (TEASE.y - START.y) * 0.3 });
+    await PAGE.waitForSelector('#a footer [data-emote="2"][data-selected="true"]');
     assert.deepEqual(await PAGE.locator('#a footer [data-emote]').allTextContents(), ['👋', '😜', '👍', '😆', '🥲']);
     await touch('touchEnd');
     await PAGE.waitForSelector('#b aside:first-child [data-emote="2"][aria-label="메롱"]');

@@ -23,7 +23,7 @@ const CSS = `
 export function mountEmotes({
     controls,
     anchorFor,
-    durationMs = 2400,
+    durationMs = 1500,
     items = DEFAULT_EMOTES,
     renderIcon = (item) => item.icon,
     ...options
