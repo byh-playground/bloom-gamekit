@@ -2,6 +2,7 @@
 export { RenderStats, warmUp } from './render-stats.js';
 export { InstanceLayer, mergeShapes } from './instance-layer.js';
 export { MeshBatch } from './mesh-batch.js';
+export { OrderedMeshBatch } from './ordered-mesh-batch.js';
 export { RigidBatch } from './rigid-batch.js';
 export { PartList, mergeColored } from './merge-geometry.js';
 export { replaceShaderChunk } from './shader-chunk.js';

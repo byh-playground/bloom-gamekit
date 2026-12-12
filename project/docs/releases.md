@@ -1,3 +1,7 @@
+## v0.67.55 (2026-12-12)
+
+- Three-kit: `OrderedMeshBatch`로 기본 반투명 정렬에서 연속하는 단일 패스 메시만 묶습니다. `InstanceLayer`는 `MeshBasicMaterial` 템플릿도 사용합니다.
+
 ## v0.67.54 (2026-12-12)
 
 - Three-kit: `MeshBatch`가 등록된 불투명 메시를 호환 그룹으로 묶고, 프레임별 배치·인스턴스·업로드와 등록 제외 사유를 보여줍니다.

@@ -5,6 +5,7 @@
 - three.js로 3D를 그리는 게임에서 **프레임당 드로우콜·삼각형·프로그램·텍스처 수**를 언제든 읽고 싶을 때(`RenderStats`, DEV-033).
 - 플레이 중 처음 보이는 객체 때문에 셰이더 컴파일과 버퍼·텍스처 업로드가 **경기 중에 일어나지 않게** 로딩 때 미리 끝내고 싶을 때(`warmUp`, DEV-032).
 - 반복되는 불투명 3D 메시를 생성 경로에서 등록하고 호환되는 객체끼리 자동으로 묶을 때(`MeshBatch`).
+- 등록한 단일 패스 반투명 메시를 기존 깊이 정렬과 겹침 순서대로 묶을 때(`OrderedMeshBatch`).
 - 입자·안내 표시처럼 **인스턴스마다 투명도가 다르거나 모양이 여러 가지인** 것을 한 번에 그리고 싶을 때(`InstanceLayer`·`mergeShapes`, DEV-034).
 - 선수 부위·장식처럼 **모양이 다르고 따로 움직이는 딱딱한 물체 여럿**을 한 번에 그리고 싶을 때(`RigidBatch`·`PartList`·`mergeColored`, DEV-034).
 - 롤백으로 바뀐 3D 자세를 마지막으로 그린 포즈에서 새 포즈로 부드럽게 이어갈 때(`createPoseCorrection`).
@@ -25,6 +26,19 @@ batch.prepare();
 같은 geometry, 템플릿 재질 객체, 렌더 레이어·순서, 그림자 설정의 불투명 `MeshStandardMaterial`을 같은 `InstanceLayer`로 제출합니다. 템플릿을 생략하면 메시의 재질 객체를 사용합니다. 템플릿을 전달할 때마다 같은 객체를 재사용하고, 개별 재질은 템플릿에서 복제해 텍스처를 공유합니다. 배치 중에는 geometry·재질 호환 설정·레이어·순서를 유지합니다. 위치·회전·가시성·색·발광은 프레임에 따라 바뀔 수 있습니다. 호환 설정 변경 시 등록을 해제하고 다시 등록합니다.
 
 배치 가능한 그룹의 월드 변환과 표시 가시성을 읽고, 바뀐 그룹만 GPU 버퍼를 갱신합니다. 단일 메시 및 호환되지 않는 메시는 기본 경로에 남습니다. 임의 커스텀 셰이더, 반투명, 스텐실, 커스텀 깊이 재질을 등록하면 `false`를 반환합니다. `getStats()`는 등록 수, 배치·인스턴스·단일 제출·업로드 수와 등록을 건너뛴 사유를 반환합니다. 소울모리에서는 보스 파츠 팩토리가 만든 원본 관절 트리를 유지한 채 이 경로로 색상과 그림자를 제출합니다.
+
+### 기본 반투명 정렬을 유지하는 배치
+
+```js
+const waterEffects = new OrderedMeshBatch(THREE, renderer, scene);
+waterEffects.register(ring, sharedRingMaterial);
+scene.onBeforeRender = (_renderer, _scene, camera) => waterEffects.prepare(camera);
+// 효과가 끝나면 unregister(ring), 장면 종료 시 dispose().
+```
+
+Three.js WebGLRenderer의 기본 반투명 정렬을 사용하는 장면에서 등록 메시가 연속하고 형상·템플릿·레이어가 같은 구간만 묶습니다. 다른 투명 메시나 점·선·스프라이트가 중간에 있으면 구간을 나눕니다. 원본과 템플릿은 색·알파·발광 외의 재질 상태를 공유합니다. 같은 템플릿 객체를 생성 경로에서 재사용합니다. 지원 표본은 r160·r186입니다. `prepare`는 기존 장면 훅에 연결하며, 렌더러의 기존 커스텀 투명 정렬과는 함께 사용하지 않습니다. 정렬 비활성, 자동 LOD, override material, 다중 뷰 카메라는 원본 메시를 사용합니다.
+
+기본 제출 조건은 그림자를 주고받지 않는 단일 패스 `MeshBasicMaterial` 또는 `MeshStandardMaterial`입니다. 양면 투명은 원본에서 `forceSinglePass`를 선택한 경우에만 등록합니다. 소울모리의 수평 링과 원이 이 경로를 쓰며 입체적인 양면 효과는 기존 순서로 남습니다.
 
 ### 개별 도구 조합
 
