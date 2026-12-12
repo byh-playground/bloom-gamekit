@@ -183,6 +183,8 @@ function prepareAlbedo(source) {
  * caller-owned bound render target. No camera, game sorting, postprocessing or simulation policy.
  */
 export class Pbr2DRenderer {
+    #orderedInstances;
+
     /**
      * PERF: 아래 비용은 구조적 상한/계산값이며 장치별 GPU 시간(ms)은 실제 timer query로 측정한다.
      * @param {object} device 호출자 소유 WebGLDevice.
@@ -1189,6 +1191,70 @@ export class Pbr2DRenderer {
             }
         }
         return this._submit(instances, this.command, this.poseCommand, false);
+    }
+
+    /**
+     * Submits an existing painter-ordered list immediately, combining adjacent compatible commands.
+     * Reuse the same options object for commands with the same render state in this submission.
+     * Different options, different GPU pose owners or a full buffer start another run.
+     * The caller still owns frame, render target and interleaving with other renderers.
+     * @param {Array<{instance: object, options?: object}>} commands
+     * @returns {{instances: number, runs: number, draws: number, splits: {options: number, poseOwner: number, capacity: number}}}
+     */
+    drawOrdered(commands) {
+        this._ready();
+        if (!Array.isArray(commands)) {
+            throw new TypeError('Ordered PBR commands must be an array');
+        }
+        const RUN = (this.#orderedInstances ??= []);
+        if (RUN.length) {
+            throw new Error('Ordered PBR submission is already active');
+        }
+        const REPORT = {
+            instances: commands.length,
+            runs: 0,
+            draws: 0,
+            splits: { options: 0, poseOwner: 0, capacity: 0 },
+        };
+        let options;
+        let owner = null;
+        const FLUSH = (reason) => {
+            REPORT.draws += this.draw(RUN, options);
+            REPORT.runs++;
+            if (reason) {
+                REPORT.splits[reason]++;
+            }
+            RUN.length = 0;
+            owner = null;
+        };
+        try {
+            for (const COMMAND of commands) {
+                const INSTANCE = COMMAND?.instance;
+                if (!INSTANCE || typeof INSTANCE !== 'object') {
+                    throw new TypeError('Ordered PBR commands require an instance');
+                }
+                const NEXT_OPTIONS = COMMAND.options;
+                const NEXT_OWNER = this.gpuPoses && INSTANCE.pose != null ? poseRendererOf(INSTANCE.pose) : null;
+                if (RUN.length) {
+                    if (options !== NEXT_OPTIONS) {
+                        FLUSH('options');
+                    } else if (owner && NEXT_OWNER && owner !== NEXT_OWNER) {
+                        FLUSH('poseOwner');
+                    } else if (RUN.length === this.maxInstances) {
+                        FLUSH('capacity');
+                    }
+                }
+                options = NEXT_OPTIONS;
+                owner ??= NEXT_OWNER;
+                RUN.push(INSTANCE);
+            }
+            if (RUN.length) {
+                FLUSH();
+            }
+        } finally {
+            RUN.length = 0;
+        }
+        return REPORT;
     }
 
     /**
