@@ -224,16 +224,16 @@ function installWheel(toggle, panel, buttons, choose) {
 var DEFAULT_EMOTES = Object.freeze(
   [
     { id: 1, label: "안녕", icon: "👋" },
-    { id: 2, label: "잘했어", icon: "👏" },
+    { id: 2, label: "메롱", icon: "😜" },
     { id: 3, label: "최고야", icon: "👍" },
     { id: 4, label: "하하", icon: "😆" },
-    { id: 5, label: "깜짝이야", icon: "😮" },
-    { id: 6, label: "아쉬워", icon: "🥲" }
+    { id: 5, label: "아쉬워", icon: "🥲" }
   ].map(Object.freeze)
 );
-var HEADER = [69, 77, 1];
+var HEADER = [69, 77, 2];
+var PACKET_SIZE = 12;
 function isEmotePacket(packet) {
-  return packet instanceof Uint8Array && packet.length === 8 && HEADER.every((value, index) => packet[index] === value);
+  return packet instanceof Uint8Array && packet.length === PACKET_SIZE && HEADER.every((value, index) => packet[index] === value);
 }
 function createEmotes({
   localId,
@@ -243,9 +243,13 @@ function createEmotes({
   onHide = () => {
   },
   items = DEFAULT_EMOTES,
+  catalogId = 0,
   cooldownMs = 1500,
   now = () => performance.now()
 }) {
+  if (!Number.isInteger(catalogId) || catalogId < 0 || catalogId > 4294967295) {
+    throw new RangeError("Expected an unsigned 32-bit catalogId");
+  }
   const MEMBERS = new Set(players);
   const CATALOG = /* @__PURE__ */ new Map();
   if (!MEMBERS.has(localId) || !Number.isFinite(cooldownMs) || cooldownMs < 0 || typeof send !== "function" || typeof onShow !== "function") {
@@ -277,10 +281,12 @@ function createEmotes({
       return false;
     }
     const SEQUENCE = (LAST.get(localId)?.sequence ?? 0) + 1;
-    const PACKET = new Uint8Array(8);
+    const PACKET = new Uint8Array(PACKET_SIZE);
     PACKET.set(HEADER);
     PACKET[3] = itemId;
-    new DataView(PACKET.buffer).setUint32(4, SEQUENCE);
+    const VIEW = new DataView(PACKET.buffer);
+    VIEW.setUint32(4, catalogId);
+    VIEW.setUint32(8, SEQUENCE);
     if (send(PACKET) === false || closed) {
       return false;
     }
@@ -290,8 +296,12 @@ function createEmotes({
     if (closed || id === localId || !MEMBERS.has(id) || !isEmotePacket(packet)) {
       return false;
     }
+    const VIEW = new DataView(packet.buffer, packet.byteOffset, PACKET_SIZE);
+    if (VIEW.getUint32(4) !== catalogId) {
+      return false;
+    }
     const ITEM = CATALOG.get(packet[3]);
-    const SEQUENCE = new DataView(packet.buffer, packet.byteOffset, 8).getUint32(4);
+    const SEQUENCE = VIEW.getUint32(8);
     const PREVIOUS = LAST.get(id);
     if (!ITEM || SEQUENCE <= (PREVIOUS?.sequence ?? 0)) {
       return false;
@@ -395,7 +405,7 @@ function mountEmotes({
     BUBBLE.dataset.emote = item.id;
     BUBBLE.setAttribute("role", "img");
     BUBBLE.setAttribute("aria-label", item.label);
-    BUBBLE.append(renderIcon(item));
+    BUBBLE.append(renderIcon(item, { target: "bubble", playerId: id }));
     ANCHOR.append(BUBBLE);
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       BUBBLE.animate(
@@ -448,7 +458,11 @@ function mountEmotes({
     return true;
   }
   for (const ITEM of items) {
-    const CHOICE = button(ITEM.label, renderIcon(ITEM), () => play(ITEM.id));
+    const CHOICE = button(
+      ITEM.label,
+      renderIcon(ITEM, { target: "wheel", playerId: options.localId }),
+      () => play(ITEM.id)
+    );
     CHOICE.dataset.emote = ITEM.id;
     PANEL.append(CHOICE);
   }
