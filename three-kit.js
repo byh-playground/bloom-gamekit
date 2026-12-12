@@ -497,18 +497,8 @@ var RenderStats = class {
     return `render frames=${SNAPSHOT.retainedFrames} fps=${ROUND(SNAPSHOT.fps ?? 0)} intervalMs p50=${ROUND(INTERVAL.p50)} p95=${ROUND(INTERVAL.p95)} max=${ROUND(INTERVAL.max)} drawCalls mean=${Math.round(DRAWS.mean)} max=${DRAWS.max} triangles max=${TRIANGLES.max} programs=${PROGRAMS.max} textures=${TEXTURES.max}`;
   }
 };
-function warmUp(renderer, scene, camera) {
+function warmUp(renderer, scene, camera, { target = null } = {}) {
   const UNDO = [];
-  scene.traverse((object) => {
-    if (!object.visible) {
-      object.visible = true;
-      UNDO.push(() => object.visible = false);
-    }
-    if (object.frustumCulled) {
-      object.frustumCulled = false;
-      UNDO.push(() => object.frustumCulled = true);
-    }
-  });
   const RENDER = renderer.info.render;
   const COUNTS = { calls: RENDER.calls, triangles: RENDER.triangles, points: RENDER.points, lines: RENDER.lines };
   const TARGET = renderer.getRenderTarget();
@@ -525,16 +515,38 @@ function warmUp(renderer, scene, camera) {
     }
   });
   const SCISSOR_TEST = renderer.getScissorTest();
+  const TARGET_SCISSOR = target?.scissor.clone();
+  const TARGET_TEST = target?.scissorTest;
   const SHADOW_NEEDS_UPDATE = renderer.shadowMap.needsUpdate;
   try {
+    scene.traverse((object) => {
+      if (!object.visible) {
+        object.visible = true;
+        UNDO.push(() => object.visible = false);
+      }
+      if (object.frustumCulled) {
+        object.frustumCulled = false;
+        UNDO.push(() => object.frustumCulled = true);
+      }
+    });
     camera.updateMatrixWorld();
-    renderer.setRenderTarget(null);
-    renderer.setScissor(0, 0, 1, 1);
-    renderer.setScissorTest(true);
+    if (target) {
+      target.scissor.set(target.viewport.x, target.viewport.y, 1, 1);
+      target.scissorTest = true;
+    }
+    renderer.setRenderTarget(target);
+    if (!target) {
+      renderer.setScissor(0, 0, 1, 1);
+      renderer.setScissorTest(true);
+    }
     renderer.compile(scene, camera);
     renderer.render(scene, camera);
     renderer.clear();
   } finally {
+    if (target) {
+      target.scissor.copy(TARGET_SCISSOR);
+      target.scissorTest = TARGET_TEST;
+    }
     renderer.setScissor(SCISSOR.x, SCISSOR.y, SCISSOR.z, SCISSOR.w);
     renderer.setScissorTest(SCISSOR_TEST);
     renderer.setRenderTarget(TARGET, FACE, LEVEL);
@@ -543,6 +555,34 @@ function warmUp(renderer, scene, camera) {
     for (const RESTORE of UNDO) {
       RESTORE();
     }
+  }
+}
+async function waitForGpu(renderer, { timeoutMs = 2e3 } = {}) {
+  const GL = renderer?.getContext?.();
+  if (!GL?.fenceSync || !GL.clientWaitSync || !GL.deleteSync || !GL.flush || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || GL.isContextLost?.()) {
+    return false;
+  }
+  const SYNC = GL.fenceSync(GL.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!SYNC) {
+    return false;
+  }
+  try {
+    const DEADLINE = performance.now() + timeoutMs;
+    GL.flush();
+    while (!GL.isContextLost?.()) {
+      const STATUS = GL.clientWaitSync(SYNC, 0, 0);
+      if (STATUS !== GL.TIMEOUT_EXPIRED) {
+        return STATUS === GL.ALREADY_SIGNALED || STATUS === GL.CONDITION_SATISFIED;
+      }
+      const REMAINING = DEADLINE - performance.now();
+      if (REMAINING <= 0) {
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(8, REMAINING)));
+    }
+    return false;
+  } finally {
+    GL.deleteSync(SYNC);
   }
 }
 
@@ -1559,5 +1599,6 @@ export {
   mergeColored,
   mergeShapes,
   replaceShaderChunk,
+  waitForGpu,
   warmUp
 };
