@@ -84,6 +84,7 @@ export interface ChannelInstancePort {
     maxChannels: number;
     open(channelId: string): void | Promise<void>;
     reserve(channelId: string): ChannelLease | null | Promise<ChannelLease | null>;
+    reserveIfReset?(channelId: string): ChannelLease | null | Promise<ChannelLease | null>;
     retire(channelId: string): boolean | Promise<boolean>;
 }
 export function createChannelSeats(options: ChannelSeatOptions): ChannelSeats;
@@ -98,9 +99,9 @@ export function createChannelDirectory(options: {
     ready: Promise<void>;
     registerInstance(port: ChannelInstancePort): Promise<void>;
     setAccepting(instanceId: string, accepting: boolean): Promise<boolean>;
-    assign(): Promise<
-        ({ status: 'assigned'; route: ChannelRoute } & ChannelLease) | { status: 'full' | 'unavailable' }
-    >;
+    assign(options?: {
+        previousChannelId?: string;
+    }): Promise<({ status: 'assigned'; route: ChannelRoute } & ChannelLease) | { status: 'full' | 'unavailable' }>;
     route(channelId: string): ChannelRoute | null;
     list(): ChannelRoute[];
     retire(channelId: string): Promise<boolean>;

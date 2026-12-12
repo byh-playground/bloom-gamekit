@@ -1,3 +1,7 @@
+## v0.67.57 (2026-12-12)
+
+- Game-server: `createChannelDirectory.assign({ previousChannelId })`은 새 입장에 다른 채널을 먼저 확인하고, 이전 채널은 호스트가 전장 초기화와 자리 예약을 한 번에 확인할 수 있을 때 재사용합니다.
+
 ## v0.67.56 (2026-12-12)
 
 - Game-server: `tryResume(ticket)`이 복구 성공, 사용 중인 좌석, 만료·무효 좌석을 구분합니다.
