@@ -1,0 +1,16 @@
+# 새 게임에서만 루트의 wrangler.toml로 복사합니다.
+# 운영 중인 방 서버는 기존 이름, 클래스와 마이그레이션 이력을 유지합니다.
+name = "my-game-relay"
+main = "server/cloudflare/worker.js"
+compatibility_date = "2026-10-01"
+
+[vars]
+RELAY_ENABLED = "1"
+
+[[durable_objects.bindings]]
+name = "GAME_ROOM"
+class_name = "GameRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom"]
