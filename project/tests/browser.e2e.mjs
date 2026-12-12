@@ -138,6 +138,7 @@ try {
             createDeadlineScheduler: CREATE_DEADLINE_SCHEDULER,
             clockRates: CLOCK_RATES,
             FramePacer: FRAME_PACER,
+            PresentationStages: PRESENTATION_STAGES,
         } = await import('/dist/simloop.js');
         const { InterpolationTimeline: INTERPOLATION_TIMELINE } = await import('/dist/interpolation.js');
         let rejected = false;
@@ -247,6 +248,36 @@ try {
         const PAINTS_BEFORE_FAILURE = failedPaints;
         FAIL_LOOP.frame(100);
         const FRAME_PASSED = FRAME_TICKS === 2 && framePaints === 2 && failedPaints === PAINTS_BEFORE_FAILURE;
+        // 전투와 별도로 두 프레임에 걸쳐 새 화면을 준비한다. 밀린 틱과 시점 이동도 같은 경계를 쓴다.
+        const VIEWS = [],
+            PREPARATIONS = [],
+            SOURCE = { tick: 1 };
+        const STAGES = new PRESENTATION_STAGES({
+            prepare: (source) => {
+                PREPARATIONS.push(source.tick);
+                return { tick: source.tick };
+            },
+            publish: (view) => VIEWS.push(view.tick),
+        });
+        STAGES.enqueue(SOURCE);
+        const DEFERRED = !STAGES.frame(100, 150, { advanced: true }) && PREPARATIONS.length === 0;
+        STAGES.frame(116, 150);
+        const HIDDEN_UNTIL_PUBLISHED = VIEWS.length === 0 && STAGES.pending;
+        SOURCE.tick++;
+        const PUBLISHED = STAGES.frame(132, 150);
+        STAGES.enqueue(SOURCE);
+        STAGES.flush();
+        SOURCE.tick++;
+        STAGES.enqueue(SOURCE);
+        STAGES.frame(300, 350);
+        STAGES.cancel();
+        STAGES.flush();
+        SOURCE.tick++;
+        STAGES.enqueue(SOURCE);
+        STAGES.frame(400, 400, { advanced: true });
+        SOURCE.tick++;
+        STAGES.enqueue(SOURCE);
+        STAGES.frame(500, null, { advanced: true });
         // 프레임 제한: 합성 RAF 시각을 FramePacer에 넣어 그린 간격을 봅니다.
         const PACED = (minHz, gaps) => {
             const PACER = new FRAME_PACER({ minHz }),
@@ -789,6 +820,7 @@ try {
             advances: ADVANCES,
             caughtUp: CAUGHT_UP,
             framePassed: FRAME_PASSED,
+            stages: [DEFERRED, HIDDEN_UNTIL_PUBLISHED, PUBLISHED, PREPARATIONS, VIEWS, STAGES.pending],
             frameLimit: FRAME_LIMIT,
             x: X,
             end: OUT.x,
@@ -806,6 +838,7 @@ try {
             gapEvent,
         };
     });
+    assert.deepEqual(CLOCK_CHECK.stages, [true, true, true, [1, 2, 3, 4, 5], [1, 2, 4, 5], false]);
     assert.equal(CLOCK_CHECK.rejected, true);
     assert.equal(CLOCK_CHECK.divisor, 2);
     assert.deepEqual(CLOCK_CHECK.advances, Array(12).fill(1));

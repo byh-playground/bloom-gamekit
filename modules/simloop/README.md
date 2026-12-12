@@ -5,6 +5,7 @@
 ## 언제 쓰나
 
 - **고정 논리 tick**과 실제 시간 누적을 분리해 시뮬을 돌리고, 렌더는 rAF에서 따로 하고 싶을 때(`createLoop`). 숨김·긴 지연 뒤 backlog 정책도 맡습니다.
+- 표시용 복사와 게시가 전투 틱과 겹치면 보간 시계의 마감까지 두 작업을 나누고 싶을 때(`PresentationStages`).
 - 온라인 입력을 서버 확정 전에 로컬에서 먼저 보여 주고 싶을 때(`LocalInputPreview`).
 
 ## 쓰는 모양
@@ -42,7 +43,7 @@ loop.start();
 
 고정 논리 tick과 실제 시간 누적을 분리합니다. session capability를 받아 poll/advance/render를 조합합니다.
 
-공개 API: `createLoop`, 선택 기능 `LocalInputPreview`. 외부 import가 없는 `dist/simloop.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
+공개 API: `createLoop`, 선택 기능 `LocalInputPreview`·`PresentationStages`. 외부 import가 없는 `dist/simloop.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
 
 `loop.start()`는 자동 rAF로 `observeInput → 틱 진행 → 그리기`를 합니다. rAF를 게임이 소유해야 하면(세션이 없을 때도 그리는 화면 등) 같은 본문인 `loop.frame(timestamp)`를 rAF 콜백에서 부릅니다. timestamp는 rAF가 준 값을 그대로 넘깁니다. 한 호출이 프레임 제한 판정, 입력 관찰, 밀린 틱 진행, 그리기를 순서대로 하고, 그렸으면 `true`를 돌려줍니다(프레임 제한이 건너뛰었거나 진행이 실패하면 `false`). 표시 상한 때문에 rAF를 소유할 필요는 없습니다(`frame: { minHz }`).
 
@@ -66,6 +67,62 @@ pump.start();
 `loop.pulse(timestamp, {render:false})`와 `loop.render()`로 timer pump와 rAF 표현을 분리할 수도 있습니다(보조 타이머와 그리기만 하는 rAF가 필요할 때). 기존 `pulse(timestamp)`는 계속 render를 호출합니다. `loop.render()`는 poll/advance/input 제출을 실행하지 않습니다. [RoomSession 예제](../rollback/examples/availability/index.html)는 rAF에서 `loop.frame`을 부르고 단일 deadline scheduler를 보조로 둡니다. 숨김은 입력 해제이며, 큰 gap 뒤 timing을 초기화하고 RoomSession이 복귀 checkpoint를 처리합니다. 브라우저 freeze·OS suspend 중 실행을 보장하지 않습니다.
 
 기존 rollback-netcode의 동일 함수를 책임별로 이동했습니다. [공개 타입](./index.d.ts), [개발 계약](../rollback/CONTRACT.md), [상세 사용법과 이전](../rollback/docs/api-migration.md)을 따릅니다. 이 모듈은 게임 규칙·권위 상태를 정의하지 않습니다.
+
+### 표시 준비와 게시를 나누는 PresentationStages
+
+전투 틱과 표시용 상태 복사, 보간 표본 갱신이 한 프레임에 겹칠 때 사용합니다. 쌀콩팡 소전장 300대300에서 100ms마다 한 틱을 처리했을 때 일반 프레임보다 틱 처리 프레임이 길어져 시험한 방식입니다. 한 틱의 판정은 한 번에 끝냅니다. 이후 표시용 복사와 게시만 화면의 여유에 따라 나눕니다. 기존 루프는 명시적으로 연결하기 전까지 그대로 동작합니다.
+
+아래는 한 세션에서 표시 시계의 마감을 읽어 사용하는 예입니다. `buildPacket`은 게임이 소유한 상태를 독립된 표시 표본으로 복사합니다. `capture`에는 원래 틱 예정 시각을 전달합니다.
+
+```js
+import { PresentationStages, createLoop } from './simloop.js';
+
+const STAGES = new PresentationStages({
+    prepare: ({ sim, tickTimeMs }) => ({ packet: buildPacket(sim), tickTimeMs }),
+    publish: ({ packet, tickTimeMs }) => presentation.capture(packet, tickTimeMs),
+});
+let advanced = false;
+let neededAtMs = null;
+const LOOP = createLoop({
+    session,
+    getInput,
+    canAdvance() {
+        // 다음 틱이 먼저 오면 원본이 바뀌기 전에 이전 표본을 마칩니다.
+        STAGES.flush();
+        return true;
+    },
+    onAdvance(result, _submission, tickTimeMs) {
+        if (result.status === 'advanced') {
+            STAGES.enqueue({ sim, tickTimeMs });
+            advanced = true;
+        }
+    },
+    render({ frameTimeMs }) {
+        if (frameTimeMs === null) {
+            return;
+        }
+        STAGES.frame(frameTimeMs, neededAtMs, { advanced });
+        advanced = false;
+        const FRAME = presentation.frame(frameTimeMs);
+        neededAtMs = FRAME.nextTickNeededAtMs;
+        draw(FRAME);
+    },
+});
+LOOP.start();
+```
+
+| 상황                                                       | 실행                                                            |
+| ---------------------------------------------------------- | --------------------------------------------------------------- |
+| 틱을 처리한 화면이며 이전 표본으로 계속 표시할 수 있음     | 이번 그리기에는 기존 표본을 사용합니다.                         |
+| 다음 화면에서도 보간 여유가 있음                           | 먼저 준비하고 다음 호출에서 게시합니다.                         |
+| 직전 보간 프레임의 마감이 null이거나 이번 표시 시각에 도달 | 즉시 남은 단계를 끝냅니다.                                      |
+| 한 프레임에서 여러 틱을 진행하거나 보조 타이머가 먼저 진행 | 다음 원본 변경 전 flush()로 남은 단계를 끝냅니다.               |
+| 롤백·재동기화·시점 이동·종료                               | 이전 작업을 cancel()하고 표시 시계와 마감을 새 상태에 맞춥니다. |
+
+- `enqueue`는 한 표본의 참조를 보관합니다. 준비 결과는 기존 화면과 독립적이어야 합니다. 대기 중 중복 등록과 재진입은 오류이며, 콜백 오류는 해당 작업을 폐기하고 호출자에게 전파합니다. 두 콜백은 동기 함수입니다.
+- `frame`은 그리기 직전에 한 번만 호출합니다. `frame`과 `flush`는 해당 호출에서 게시했을 때만 true를 반환합니다. 마감은 표시 시계와 같은 시간축의 값입니다. HUD가 더 빨리 갱신돼야 하면 두 마감 중 이른 값을 씁니다. 보간 버퍼의 설정 길이를 실제 여유로 간주하지 않습니다.
+- 이 도구는 타이머를 만들지 않습니다. 보조 경로에서도 원본을 수정하기 전에 반드시 작업을 끝내야 합니다. poll 중 복구가 일어날 수 있다면 복구 경로에서 대기를 취소하고 새 표본을 즉시 반영합니다.
+- 입력·명령 확정·충돌·승패·네트워크 처리는 미루지 않습니다. 조작부가 즉시 읽어야 하는 상태도 분리 대상에서 제외합니다. 표본을 늦게 게시하면 UI가 늦어질 수 있으므로 화면 간격과 표시 지연을 함께 재고, 표본에 여유가 없으면 동기 경로를 유지합니다.
 
 ## 프레임 제한과 표시 시각
 
