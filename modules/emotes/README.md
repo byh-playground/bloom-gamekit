@@ -1,0 +1,47 @@
+# Emotes · 대전 이모티콘
+
+**언제 쓰나**  
+경기 도중 인사나 박수를 한 번 눌러 보내고, 보낸 플레이어 자리에 잠깐 표시할 때 씁니다. [두 화면 데모](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/emotes.html)는 한 페이지에서 패킷을 복사해 전달합니다.
+
+**쓰는 모양**  
+[transport](../transport/README.md)의 2인 방이 열린 뒤 아래처럼 연결합니다. 게임은 조작 버튼을 둘 요소와 각 플레이어의 말풍선 자리를 배치합니다. [실제 WebRTC 연결 예](./tests/emotes.e2e.mjs)와 [데모 소스](./examples/index.html)를 참고하세요.
+
+```js
+import { mountEmotes, isEmotePacket } from './emotes.js';
+
+function attachReactions(room, controls, playerHud) {
+    const HUD = mountEmotes({
+        controls,
+        anchorFor: (id) => playerHud.get(id).bubble,
+        localId: room.localPlayerId,
+        players: [room.localPlayerId, room.remotePlayerId],
+        send: (bytes) => room.app.send(bytes),
+    });
+    const OFF = room.app.subscribe((bytes) => {
+        if (isEmotePacket(bytes)) {
+            HUD.receive(room.remotePlayerId, bytes);
+        }
+    });
+    return () => {
+        OFF();
+        HUD.destroy();
+    };
+}
+```
+
+**쓰지 말아야 할 때**  
+자유 채팅, 경기 판정, 영구 기록에는 쓰지 않습니다. 시뮬레이션 재실행 경로에서 호출하지 마세요. 방 연결·발신자 확인·서버 전송량 제한은 게임이 담당합니다.
+
+## 게임에 맞추기
+
+- 기본 반응은 👋 👏 👍 😆 😮 🥲 순서로 번호 1~6입니다. 양쪽 게임에 같은 번호를 배정하고 아이콘과 이름은 각 기기에서 정합니다. `items`는 중복 없는 1~255 정수 `id`와 `label`, `icon`을 담은 배열입니다. `renderIcon(item)`으로 문자열이나 새 이미지 노드를 반환할 수 있습니다.
+- 조작 영역에는 56px 버튼 두 개가 놓이고 선택창은 위쪽으로 열립니다. 말풍선은 72px 정사각형 자리를 권장합니다. `anchorFor(id)`가 빈 값을 반환하면 해당 반응의 표시를 건너뜁니다.
+- `play(id)`는 한 번 전송하고 자신에게도 즉시 표시합니다. 동기식 `send(bytes)`가 false를 반환하면 표시와 대기 시간을 건너뜁니다. 기본 `cooldownMs`는 발신자별 1500ms, `durationMs`는 2400ms입니다. 같은 선수의 새 반응은 이전 것을 교체합니다. `remainingMs()`로 재사용까지 남은 시간을 읽습니다.
+- `setMuted(true)`는 상대 말풍선을 즉시 지우고 이후 수신 표시를 막습니다. 내 전송은 가능합니다. `muted`로 현재 설정을 읽습니다. 경기 종료 시 구독을 해제하고 `destroy()`를 부릅니다.
+- Canvas나 자체 메뉴는 `createEmotes({ localId, players, send, onShow, onHide })`로 연결합니다. `onShow(playerId, item)`에서 표시 시간과 교체를 관리하고 `onHide(playerId)`에서 숨김·종료를 처리합니다. DOM이 필요 없습니다.
+
+## 메시지 계약
+
+한 경기 동안 같은 참가자 목록과 순서가 보장되는 채널을 사용합니다. 8바이트 Uint8Array에 EM(0x45, 0x4d), 버전 1, 반응 번호 1바이트, 1부터 증가하는 32비트 순번(빅 엔디언)을 담습니다. 앱 채널을 공유하면 다른 메시지 디코더에 넘기기 전에 `isEmotePacket`으로 분기합니다.
+
+`receive(senderId, bytes)`에는 연결에서 확인한 발신자 ID를 전달합니다. 자기 자신, 미등록 참가자·반응, 중복·역순, 숨김·대기 중인 반응은 false를 반환합니다. 순번은 경기 단위입니다. 재연결할 때 기존 인스턴스를 유지하고 새 경기에서는 이전 패킷이 섞이지 않도록 양쪽을 함께 교체합니다.

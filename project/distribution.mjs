@@ -26,6 +26,7 @@ export const MODULES = Object.freeze([
     'camera',
     'presentation-events',
     'hud',
+    'emotes',
     'debug-tools',
     'audio',
     'navigation',

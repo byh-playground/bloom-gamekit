@@ -54,6 +54,7 @@ try {
                     'interpolation-frame': 'frameDemo',
                     'simloop-input-preview': 'inputPreviewDemo',
                     audio: 'audioExample',
+                    emotes: 'emotesDemo',
                     navigation: 'navigationDemo',
                     'tech-tree': 'techTreeDemo',
                     rendering: 'renderingExamples',
@@ -597,6 +598,15 @@ try {
             await PAGE.click('#tap');
             await PAGE.click('#confirmed');
             assert.equal(await PAGE.evaluate(() => audioExample.player.snapshot().state), 'running');
+        }
+        if (NAME === 'emotes') {
+            await PAGE.setViewportSize({ width: 360, height: 740 });
+            await PAGE.locator('#a [data-emotes="toggle"]').focus();
+            await PAGE.keyboard.press('Enter');
+            await PAGE.keyboard.press('Tab');
+            await PAGE.keyboard.press('Enter');
+            await PAGE.waitForSelector('#b .a .bubble [data-emote="2"]');
+            assert.ok(await PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         }
         if (NAME === 'navigation') {
             await PAGE.click('#wiki');

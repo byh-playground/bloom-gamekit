@@ -21,6 +21,7 @@ export const EXAMPLES = [
     ['work-scheduler', 'modules/work-scheduler/examples/index.html'],
     ['bm', 'modules/bm/examples/index.html'],
     ['audio', 'modules/audio/examples/index.html'],
+    ['emotes', 'modules/emotes/examples/index.html'],
     ['navigation', 'modules/navigation/examples/index.html'],
     ['tech-tree', 'modules/tech-tree/examples/index.html'],
     ['rendering', 'modules/rendering/examples/index.html'],
