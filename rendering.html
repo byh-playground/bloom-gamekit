@@ -16150,7 +16150,7 @@ ${VARYING}void main() {`
      * @param {boolean} [options.opaque] 불투명(깊이를 쓰고 알파를 섞지 않음). 기본은 반투명
      * @param {boolean} [options.depthTest] false면 다른 물체에 가려지지 않는 겹쳐 그림
      * @param {number} [options.order] renderOrder
-     * @param {object} [options.material] 복제할 MeshStandardMaterial. 레이어는 복제본을 소유하고, 텍스처는 원본과 공유합니다.
+     * @param {object} [options.material] 복제할 MeshBasicMaterial 또는 MeshStandardMaterial. 텍스처는 원본과 공유합니다.
      *   side·opaque·depthTest 옵션은 기본 재질에 적용됩니다. 원본 재질의 렌더 상태와 셰이더 주입은 복제본에서 사용합니다.
      * @param {boolean} [options.instanceEmissive] true면 원본 재질의 발광 입력을 인스턴스별 선형 RGB로 받습니다.
      * @param {{ key: string, inject: (shader: object) => void }} [options.extend] 소비자 셰이더 주입.
@@ -16173,11 +16173,11 @@ ${VARYING}void main() {`
       if (extend !== void 0 && (typeof extend.key !== "string" || typeof extend.inject !== "function")) {
         throw new TypeError("InstanceLayer: extend는 { key: string, inject(shader) }입니다");
       }
-      if (material !== void 0 && !material?.isMeshStandardMaterial) {
-        throw new TypeError("InstanceLayer: material은 MeshStandardMaterial이어야 합니다");
+      if (material !== void 0 && !material?.isMeshStandardMaterial && !material?.isMeshBasicMaterial) {
+        throw new TypeError("InstanceLayer: material은 MeshBasicMaterial 또는 MeshStandardMaterial이어야 합니다");
       }
-      if (instanceEmissive && !material) {
-        throw new TypeError("InstanceLayer: instanceEmissive에는 material이 필요합니다");
+      if (instanceEmissive && !material?.isMeshStandardMaterial) {
+        throw new TypeError("InstanceLayer: instanceEmissive에는 MeshStandardMaterial이 필요합니다");
       }
       const SHAPED = Boolean(geometry.getAttribute("aShape"));
       const MATERIAL = material ? material.clone() : new three.MeshBasicMaterial({
