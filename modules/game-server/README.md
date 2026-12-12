@@ -62,6 +62,12 @@ const FRAME = SESSION.snapshot(playerId);
 - Wrangler의 Worker 이름·export 클래스·바인딩·마이그레이션은 앱이 유지합니다. 예: `export class MyRoom extends ADAPTER.Room {}`, `export default ADAPTER.worker`와 `class_name = "MyRoom"`. 배치 힌트는 `selectRoom`의 선택값이며 기존 인스턴스를 옮기지 않습니다.
 - Cloudflare 어댑터는 기본 `GET /health`(공개 CORS, 캐시 금지)와 `GET /multiplayer`(WebSocket 업그레이드)를 연결합니다. 상태가 준비되지 않았으면 신규 업그레이드도 거절합니다. 상태 규격은 [transport의 멀티 서버 가용성](../transport/README.md#멀티-서버-가용성)을 따릅니다. Cloudflare SDK/브라우저에 대한 의존성은 공통 번들에 들어가지 않습니다.
 
+## Cloudflare Workers CI/CD
+
+[적용 순서와 설정](./ci/README.md) · [게임에 복사할 GitHub Actions 파일](./ci/worker-pages.yml) · [신규 방 서버용 Wrangler 예제](./ci/wrangler.example.toml)
+
+PR에서는 자격증명 없이 Worker 번들을 검사합니다. main에서는 Worker를 배포하거나 재사용하고 공개 가용성, 프로토콜, 게임 버전을 확인한 뒤 Pages를 게시합니다. 게임별 WebSocket 입장 검사는 `smoke_script`로 연결합니다. 서버 전용 게임과 기존 Pages 파이프라인은 예제에서 `relay` 작업만 가져올 수 있습니다.
+
 ## 채널 배정과 서버 인스턴스 분리
 
 채널마다 독립된 서버 런타임을 만들되, 실행 인스턴스 하나가 여러 채널을 호스팅할 수 있습니다. 한 채널의 공간 영역 분리/병합에는 쓰지 않습니다. 핀모리에서 채널당 정원 8명은 게임 설정이며 인스턴스당 채널 수·전체 채널 상한과 별개입니다.

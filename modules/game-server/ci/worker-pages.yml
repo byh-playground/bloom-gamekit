@@ -1,0 +1,87 @@
+# 게임의 .github/workflows/pages.yml에 적용. 기존 Pages 게시 작업과 중복 실행하지 않습니다.
+name: Game worker and Pages
+on:
+    pull_request:
+        branches: [main]
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: game-pages-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    verify:
+        runs-on: ubuntu-latest
+        outputs:
+            version: ${{ steps.game.outputs.version }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+              with:
+                  node-version: '24'
+                  package-manager-cache: false
+            - run: npm ci
+            - run: npm run check
+            - run: npm run build:pages
+            - id: game
+              run: |
+                  node --input-type=module <<'NODE'
+                  import { appendFileSync, readFileSync } from 'node:fs';
+                  const { version } = JSON.parse(readFileSync('package.json'));
+                  if (typeof version !== 'string' || !version.trim() || /[\r\n]/.test(version)) {
+                      throw Error('Expected a game version in package.json');
+                  }
+                  appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + version + '\n');
+                  NODE
+            - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+              uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+              with:
+                  path: _site
+
+    relay:
+        needs: verify
+        uses: byh-playground/bloom-reference/.github/workflows/game-worker.yml@a3095ef6b265d3e825125fcafaf1c4f374682f68
+        with:
+            publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+            health_url: ${{ vars.RELAY_HEALTH_URL }}
+            protocol: ${{ vars.RELAY_PROTOCOL }}
+            version: ${{ needs.verify.outputs.version }}
+            # config: wrangler.toml
+            # transport: src/vendor/gamekit/transport.js
+            # smoke_script: smoke:relay
+            # /health.commit을 제공하면 전체 서버 의존 경로를 적어 UI 변경 시 재배포를 생략합니다.
+            # server_paths: |
+            #     server
+            #     src/vendor/gamekit
+            #     src/raid/network-settings.js
+            #     src/version.js
+        secrets:
+            CLOUDFLARE_ACCOUNT_ID: ${{ github.event_name != 'pull_request' && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
+            CLOUDFLARE_API_TOKEN: ${{ github.event_name != 'pull_request' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+
+    pages:
+        needs: [verify, relay]
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            pages: write
+            id-token: write
+        environment:
+            name: github-pages
+            url: ${{ steps.deploy.outputs.page_url }}
+        steps:
+            - name: Skip superseded releases by failing before Pages publication
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            - id: deploy
+              uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
