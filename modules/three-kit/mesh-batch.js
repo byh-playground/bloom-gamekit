@@ -57,8 +57,12 @@ function visibilityIn(node, parent) {
     let visible = true;
     for (let current = node; current; current = current.parent) {
         visible &&= current.visible;
-        if (current === parent) return visible ? 1 : 0;
-        if (current.isGroup && current.renderOrder !== 0) return -1;
+        if (current === parent) {
+            return visible ? 1 : 0;
+        }
+        if (current.isGroup && current.renderOrder !== 0) {
+            return -1;
+        }
     }
     return -1;
 }
@@ -84,8 +88,10 @@ export class MeshBatch {
     }
 
     register(mesh, { material = mesh?.material } = {}) {
-        if (this.#entries.has(mesh)) return true;
-        const { three } = this;
+        if (this.#entries.has(mesh)) {
+            return true;
+        }
+        const { three: THREE } = this;
         if (
             !mesh?.isMesh ||
             mesh.isSkinnedMesh ||
@@ -96,156 +102,173 @@ export class MeshBatch {
             mesh.morphTargetInfluences?.length ||
             mesh.customDepthMaterial ||
             mesh.customDistanceMaterial ||
-            mesh.onBeforeRender !== three.Object3D.prototype.onBeforeRender ||
-            mesh.onBeforeShadow !== three.Object3D.prototype.onBeforeShadow
-        )
+            mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
+            mesh.onBeforeShadow !== THREE.Object3D.prototype.onBeforeShadow
+        ) {
             return this.#skip('mesh');
-        const source = mesh.material;
-        if (!supported(three, source) || !supported(three, material)) return this.#skip('material');
+        }
+        const SOURCE = mesh.material;
+        if (!supported(THREE, SOURCE) || !supported(THREE, material)) {
+            return this.#skip('material');
+        }
         if (
-            material !== source &&
-            (!source.normalScale.equals(material.normalScale) ||
-                !MATERIAL_FIELDS.every((key) => source[key] === material[key]))
-        )
+            material !== SOURCE &&
+            (!SOURCE.normalScale.equals(material.normalScale) ||
+                !MATERIAL_FIELDS.every((key) => SOURCE[key] === material[key]))
+        ) {
             return this.#skip('template');
+        }
 
-        const { geometry, castShadow, receiveShadow, renderOrder } = mesh;
-        const mask = mesh.layers.mask;
+        const {
+            geometry: GEOMETRY,
+            castShadow: CAST_SHADOW,
+            receiveShadow: RECEIVE_SHADOW,
+            renderOrder: RENDER_ORDER,
+        } = mesh;
+        const MASK = mesh.layers.mask;
         let group;
-        for (const candidate of this.#groups) {
+        for (const CANDIDATE of this.#groups) {
             if (
-                candidate.geometry === geometry &&
-                candidate.material === material &&
-                candidate.castShadow === castShadow &&
-                candidate.receiveShadow === receiveShadow &&
-                candidate.renderOrder === renderOrder &&
-                candidate.mask === mask
+                CANDIDATE.geometry === GEOMETRY &&
+                CANDIDATE.material === material &&
+                CANDIDATE.castShadow === CAST_SHADOW &&
+                CANDIDATE.receiveShadow === RECEIVE_SHADOW &&
+                CANDIDATE.renderOrder === RENDER_ORDER &&
+                CANDIDATE.mask === MASK
             ) {
-                group = candidate;
+                group = CANDIDATE;
                 break;
             }
         }
         if (!group) {
             group = {
-                geometry,
+                geometry: GEOMETRY,
                 material,
-                castShadow,
-                receiveShadow,
-                renderOrder,
-                mask,
+                castShadow: CAST_SHADOW,
+                receiveShadow: RECEIVE_SHADOW,
+                renderOrder: RENDER_ORDER,
+                mask: MASK,
                 entries: new Set(),
                 visible: [],
                 layer: null,
             };
             this.#groups.add(group);
         }
-        const entry = {
+        const ENTRY = {
             mesh,
             group,
             slot: -1,
-            matrix: new three.Matrix4(),
-            color: new three.Color(),
-            glow: new three.Color(),
+            matrix: new THREE.Matrix4(),
+            color: new THREE.Color(),
+            glow: new THREE.Color(),
         };
-        group.entries.add(entry);
-        this.#entries.set(mesh, entry);
+        group.entries.add(ENTRY);
+        this.#entries.set(mesh, ENTRY);
         return true;
     }
 
     unregister(mesh) {
-        const entry = this.#entries.get(mesh);
-        if (!entry) return false;
-        const { group } = entry;
-        mesh.layers.mask = group.mask;
-        group.entries.delete(entry);
+        const ENTRY = this.#entries.get(mesh);
+        if (!ENTRY) {
+            return false;
+        }
+        const { group: GROUP } = ENTRY;
+        mesh.layers.mask = GROUP.mask;
+        GROUP.entries.delete(ENTRY);
         this.#entries.delete(mesh);
-        if (!group.entries.size) {
-            group.layer?.dispose();
-            this.#groups.delete(group);
+        if (!GROUP.entries.size) {
+            GROUP.layer?.dispose();
+            this.#groups.delete(GROUP);
         }
         return true;
     }
 
     #grow(group) {
-        const capacity = Math.max(4, group.entries.size, (group.layer?.capacity ?? 0) * 2);
+        const CAPACITY = Math.max(4, group.entries.size, (group.layer?.capacity ?? 0) * 2);
         group.layer?.dispose();
         group.layer = new InstanceLayer(this.three, {
             geometry: group.geometry,
             material: group.material,
-            capacity,
+            capacity: CAPACITY,
             order: group.renderOrder,
             instanceEmissive: true,
         });
         group.layer.material.visible = true;
-        const { mesh } = group.layer;
-        mesh.name = `MeshBatch / ${group.material.name || 'standard'}`;
-        mesh.castShadow = group.castShadow;
-        mesh.receiveShadow = group.receiveShadow;
-        mesh.layers.mask = group.mask;
-        mesh.frustumCulled = true;
-        this.parent.add(mesh);
-        mesh.updateMatrixWorld();
+        const { mesh: MESH } = group.layer;
+        MESH.name = `MeshBatch / ${group.material.name || 'standard'}`;
+        MESH.castShadow = group.castShadow;
+        MESH.receiveShadow = group.receiveShadow;
+        MESH.layers.mask = group.mask;
+        MESH.frustumCulled = true;
+        this.parent.add(MESH);
+        MESH.updateMatrixWorld();
     }
 
     prepare() {
-        const stats = this.#stats;
-        stats.batches = stats.instances = stats.singletons = stats.uploads = 0;
+        const STATS = this.#stats;
+        STATS.batches = STATS.instances = STATS.singletons = STATS.uploads = 0;
         this.inverse.copy(this.parent.matrixWorld).invert();
-        for (const group of this.#groups) {
-            if (group.entries.size === 1) {
-                for (const { mesh } of group.entries) mesh.layers.mask = group.mask;
-                if (group.layer) {
-                    group.layer.begin();
-                    group.layer.end();
+        for (const GROUP of this.#groups) {
+            if (GROUP.entries.size === 1) {
+                for (const { mesh: MESH } of GROUP.entries) {
+                    MESH.layers.mask = GROUP.mask;
                 }
-                stats.singletons++;
+                if (GROUP.layer) {
+                    GROUP.layer.begin();
+                    GROUP.layer.end();
+                }
+                STATS.singletons++;
                 continue;
             }
-            let dirty = !group.layer || group.layer.capacity < group.entries.size;
-            if (dirty) this.#grow(group);
-            const { layer, visible } = group;
-            visible.length = 0;
-            for (const entry of group.entries) {
-                const { mesh, matrix, color, glow } = entry;
-                const visibility = visibilityIn(mesh, this.parent);
-                mesh.layers.mask = visibility < 0 ? group.mask : 0;
-                const material = mesh.material;
-                if (!material.visible || visibility !== 1) {
-                    entry.slot = -1;
+            let dirty = !GROUP.layer || GROUP.layer.capacity < GROUP.entries.size;
+            if (dirty) {
+                this.#grow(GROUP);
+            }
+            const { layer: LAYER, visible: VISIBLE } = GROUP;
+            VISIBLE.length = 0;
+            for (const ENTRY of GROUP.entries) {
+                const { mesh: MESH, matrix: MATRIX, color: COLOR, glow: GLOW } = ENTRY;
+                const VISIBILITY = visibilityIn(MESH, this.parent);
+                MESH.layers.mask = VISIBILITY < 0 ? GROUP.mask : 0;
+                const MATERIAL = MESH.material;
+                if (!MATERIAL.visible || VISIBILITY !== 1) {
+                    ENTRY.slot = -1;
                     continue;
                 }
-                this.relative.multiplyMatrices(this.inverse, mesh.matrixWorld);
+                this.relative.multiplyMatrices(this.inverse, MESH.matrixWorld);
                 // Three.js cannot submit mirrored instances with one shared front-face state.
                 if (this.relative.determinant() < 0) {
-                    mesh.layers.mask = group.mask;
-                    entry.slot = -1;
-                    stats.singletons++;
+                    MESH.layers.mask = GROUP.mask;
+                    ENTRY.slot = -1;
+                    STATS.singletons++;
                     continue;
                 }
-                this.emissive.copy(material.emissive).multiplyScalar(material.emissiveIntensity);
+                this.emissive.copy(MATERIAL.emissive).multiplyScalar(MATERIAL.emissiveIntensity);
                 dirty ||=
-                    entry.slot !== visible.length ||
-                    !matrix.equals(this.relative) ||
-                    !color.equals(material.color) ||
-                    !glow.equals(this.emissive);
-                entry.slot = visible.length;
-                matrix.copy(this.relative);
-                color.copy(material.color);
-                glow.copy(this.emissive);
-                visible.push(entry);
+                    ENTRY.slot !== VISIBLE.length ||
+                    !MATRIX.equals(this.relative) ||
+                    !COLOR.equals(MATERIAL.color) ||
+                    !GLOW.equals(this.emissive);
+                ENTRY.slot = VISIBLE.length;
+                MATRIX.copy(this.relative);
+                COLOR.copy(MATERIAL.color);
+                GLOW.copy(this.emissive);
+                VISIBLE.push(ENTRY);
             }
-            if (dirty || layer.count !== visible.length) {
-                layer.begin();
-                for (const entry of visible) layer.add(entry.matrix, entry.color, 1, 0, entry.glow);
-                layer.end();
-                if (layer.mesh.visible) {
-                    layer.mesh.computeBoundingSphere();
-                    stats.uploads++;
+            if (dirty || LAYER.count !== VISIBLE.length) {
+                LAYER.begin();
+                for (const ENTRY of VISIBLE) {
+                    LAYER.add(ENTRY.matrix, ENTRY.color, 1, 0, ENTRY.glow);
+                }
+                LAYER.end();
+                if (LAYER.mesh.visible) {
+                    LAYER.mesh.computeBoundingSphere();
+                    STATS.uploads++;
                 }
             }
-            if (layer.count) {
-                stats.batches++;
-                stats.instances += layer.count;
+            if (LAYER.count) {
+                STATS.batches++;
+                STATS.instances += LAYER.count;
             }
         }
     }
@@ -255,7 +278,9 @@ export class MeshBatch {
     }
 
     dispose() {
-        for (const mesh of this.#entries.keys()) this.unregister(mesh);
+        for (const MESH of this.#entries.keys()) {
+            this.unregister(MESH);
+        }
         this.#skipped.clear();
         this.prepare();
     }

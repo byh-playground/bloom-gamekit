@@ -320,30 +320,30 @@ assert.equal(INFO.render.frame, 9, '프레임 번호는 되돌리지 않습니�
 }
 
 {
-    const scene = new THREE.Scene();
-    const rig = new THREE.Group();
-    rig.position.set(4, 0, 3);
-    scene.add(rig);
-    const geometry = new THREE.BoxGeometry();
-    const template = new THREE.MeshStandardMaterial({ color: 0x112233 });
-    const first = new THREE.Mesh(geometry, template.clone());
-    const second = new THREE.Mesh(geometry, template.clone());
-    const transparent = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ transparent: true }));
-    const different = new THREE.Mesh(geometry, template.clone());
-    second.position.x = 2;
-    second.material.color.setHex(0xfef08a);
-    different.material.roughness = 0.5;
-    rig.add(first, second, transparent, different);
-    const batch = new MeshBatch(THREE, scene);
-    assert(batch.register(first, { material: template }));
-    assert(!batch.register(transparent));
-    assert(!batch.register(different, { material: template }));
-    scene.updateMatrixWorld(true);
-    batch.prepare();
-    assert.equal(first.layers.mask, 1);
-    assert(batch.register(second, { material: template }));
-    batch.prepare();
-    assert.deepEqual(batch.getStats(), {
+    const SCENE = new THREE.Scene();
+    const RIG = new THREE.Group();
+    RIG.position.set(4, 0, 3);
+    SCENE.add(RIG);
+    const GEOMETRY = new THREE.BoxGeometry();
+    const TEMPLATE = new THREE.MeshStandardMaterial({ color: 0x112233 });
+    const FIRST = new THREE.Mesh(GEOMETRY, TEMPLATE.clone());
+    const SECOND = new THREE.Mesh(GEOMETRY, TEMPLATE.clone());
+    const TRANSPARENT = new THREE.Mesh(GEOMETRY, new THREE.MeshStandardMaterial({ transparent: true }));
+    const DIFFERENT = new THREE.Mesh(GEOMETRY, TEMPLATE.clone());
+    SECOND.position.x = 2;
+    SECOND.material.color.setHex(0xfef08a);
+    DIFFERENT.material.roughness = 0.5;
+    RIG.add(FIRST, SECOND, TRANSPARENT, DIFFERENT);
+    const BATCH = new MeshBatch(THREE, SCENE);
+    assert(BATCH.register(FIRST, { material: TEMPLATE }));
+    assert(!BATCH.register(TRANSPARENT));
+    assert(!BATCH.register(DIFFERENT, { material: TEMPLATE }));
+    SCENE.updateMatrixWorld(true);
+    BATCH.prepare();
+    assert.equal(FIRST.layers.mask, 1);
+    assert(BATCH.register(SECOND, { material: TEMPLATE }));
+    BATCH.prepare();
+    assert.deepEqual(BATCH.getStats(), {
         registered: 2,
         batches: 1,
         instances: 2,
@@ -351,31 +351,31 @@ assert.equal(INFO.render.frame, 9, '프레임 번호는 되돌리지 않습니�
         uploads: 1,
         skipped: { material: 1, template: 1 },
     });
-    const layer = scene.children.find((node) => node.isInstancedMesh);
-    assert(layer);
-    const pose = new THREE.Matrix4();
-    layer.getMatrixAt(1, pose);
-    assert(pose.equals(second.matrixWorld));
-    const color = new THREE.Color();
-    layer.getColorAt(1, color);
-    assert(Math.abs(color.b - second.material.color.b) < 1e-6);
-    batch.prepare();
-    assert.equal(batch.getStats().uploads, 0);
-    rig.visible = false;
-    batch.prepare();
-    assert.equal(layer.count, 0);
-    rig.visible = true;
-    second.scale.x = -1;
-    scene.updateMatrixWorld(true);
-    batch.prepare();
-    assert.equal(layer.count, 1);
-    assert.equal(second.layers.mask, 1);
-    batch.unregister(first);
-    batch.prepare();
-    assert.equal(layer.count, 0);
-    batch.dispose();
-    assert.equal(second.layers.mask, 1);
-    assert(!layer.parent);
+    const LAYER = SCENE.children.find((node) => node.isInstancedMesh);
+    assert(LAYER);
+    const POSE = new THREE.Matrix4();
+    LAYER.getMatrixAt(1, POSE);
+    assert(POSE.equals(SECOND.matrixWorld));
+    const COLOR = new THREE.Color();
+    LAYER.getColorAt(1, COLOR);
+    assert(Math.abs(COLOR.b - SECOND.material.color.b) < 1e-6);
+    BATCH.prepare();
+    assert.equal(BATCH.getStats().uploads, 0);
+    RIG.visible = false;
+    BATCH.prepare();
+    assert.equal(LAYER.count, 0);
+    RIG.visible = true;
+    SECOND.scale.x = -1;
+    SCENE.updateMatrixWorld(true);
+    BATCH.prepare();
+    assert.equal(LAYER.count, 1);
+    assert.equal(SECOND.layers.mask, 1);
+    BATCH.unregister(FIRST);
+    BATCH.prepare();
+    assert.equal(LAYER.count, 0);
+    BATCH.dispose();
+    assert.equal(SECOND.layers.mask, 1);
+    assert(!LAYER.parent);
 }
 
 console.log(`three-kit scenario PASS (three r${THREE.REVISION})`);
