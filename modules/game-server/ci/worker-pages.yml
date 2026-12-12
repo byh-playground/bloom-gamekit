@@ -24,9 +24,9 @@ jobs:
               with:
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
-                  node-version: '24'
+                  node-version: '26'
                   package-manager-cache: false
             - run: npm ci
             - run: npm run check
@@ -48,7 +48,7 @@ jobs:
 
     relay:
         needs: verify
-        uses: byh-playground/bloom-reference/.github/workflows/game-worker.yml@a3095ef6b265d3e825125fcafaf1c4f374682f68
+        uses: byh-playground/bloom-reference/.github/workflows/game-worker.yml@3e0b555d523a9efbd204409e11e6c1f71448e882
         with:
             publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
             # 게임 빌드에서 URL과 프로토콜을 출력하면 README의 소울모리 예제처럼 needs.verify.outputs를 사용합니다.
