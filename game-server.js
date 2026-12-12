@@ -177,7 +177,7 @@ function createChannelDirectory({
   const CHANNELS = /* @__PURE__ */ new Map();
   const LIMIT = mode === "single" ? 1 : maxChannels;
   function register(port) {
-    if (typeof port.id !== "string" || !port.id || HOSTS.has(port.id) || !Number.isSafeInteger(port.maxChannels) || port.maxChannels < 1 || ["open", "reserve", "retire"].some((name) => typeof port[name] !== "function")) {
+    if (typeof port.id !== "string" || !port.id || HOSTS.has(port.id) || !Number.isSafeInteger(port.maxChannels) || port.maxChannels < 1 || ["open", "reserve", "retire"].some((name) => typeof port[name] !== "function") || port.reserveIfReset !== void 0 && typeof port.reserveIfReset !== "function") {
       throw new TypeError("Invalid channel instance");
     }
     HOSTS.set(port.id, { port, count: 0, accepting: true });
@@ -240,12 +240,13 @@ function createChannelDirectory({
         return true;
       });
     },
-    assign() {
+    assign({ previousChannelId } = {}) {
       return serialized(async () => {
         await READY;
+        const PREVIOUS_ROUTE = CHANNELS.get(previousChannelId);
         let unavailable = false;
         for (const ROUTE of CHANNELS.values()) {
-          if (!HOSTS.get(ROUTE.instanceId).accepting) {
+          if (ROUTE === PREVIOUS_ROUTE || !HOSTS.get(ROUTE.instanceId).accepting) {
             continue;
           }
           try {
@@ -258,12 +259,24 @@ function createChannelDirectory({
           }
         }
         for (const [CHANNEL_ID, HOST2] of OPENING) {
-          if (!HOST2.accepting) {
+          if (CHANNEL_ID === previousChannelId || !HOST2.accepting) {
             continue;
           }
           try {
             const ROUTE = await open(CHANNEL_ID, HOST2);
             const LEASE = await HOST2.port.reserve(CHANNEL_ID);
+            if (LEASE) {
+              return { status: "assigned", route: ROUTE, ...LEASE };
+            }
+          } catch {
+            unavailable = true;
+          }
+        }
+        const PREVIOUS_HOST = PREVIOUS_ROUTE ? HOSTS.get(PREVIOUS_ROUTE.instanceId) : OPENING.get(previousChannelId);
+        if (PREVIOUS_HOST?.accepting && PREVIOUS_HOST.port.reserveIfReset) {
+          try {
+            const ROUTE = PREVIOUS_ROUTE ?? await open(previousChannelId, PREVIOUS_HOST);
+            const LEASE = await PREVIOUS_HOST.port.reserveIfReset(ROUTE.channelId);
             if (LEASE) {
               return { status: "assigned", route: ROUTE, ...LEASE };
             }
