@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
     InstanceLayer,
+    MeshBatch,
     PartList,
     RigidBatch,
     createPoseCorrection,
@@ -316,6 +317,65 @@ assert.equal(INFO.render.frame, 9, '프레임 번호는 되돌리지 않습니�
     assert.equal(CORRECTION.correct(EQUIVALENT, TARGET, 54), false);
     assert.equal(CORRECTION.apply(TARGET, 55), false);
     assert.ok(TARGET.quaternion.equals(MOVING));
+}
+
+{
+    const scene = new THREE.Scene();
+    const rig = new THREE.Group();
+    rig.position.set(4, 0, 3);
+    scene.add(rig);
+    const geometry = new THREE.BoxGeometry();
+    const template = new THREE.MeshStandardMaterial({ color: 0x112233 });
+    const first = new THREE.Mesh(geometry, template.clone());
+    const second = new THREE.Mesh(geometry, template.clone());
+    const transparent = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ transparent: true }));
+    const different = new THREE.Mesh(geometry, template.clone());
+    second.position.x = 2;
+    second.material.color.setHex(0xfef08a);
+    different.material.roughness = 0.5;
+    rig.add(first, second, transparent, different);
+    const batch = new MeshBatch(THREE, scene);
+    assert(batch.register(first, { material: template }));
+    assert(!batch.register(transparent));
+    assert(!batch.register(different, { material: template }));
+    scene.updateMatrixWorld(true);
+    batch.prepare();
+    assert.equal(first.layers.mask, 1);
+    assert(batch.register(second, { material: template }));
+    batch.prepare();
+    assert.deepEqual(batch.getStats(), {
+        registered: 2,
+        batches: 1,
+        instances: 2,
+        singletons: 0,
+        uploads: 1,
+        skipped: { material: 1, template: 1 },
+    });
+    const layer = scene.children.find((node) => node.isInstancedMesh);
+    assert(layer);
+    const pose = new THREE.Matrix4();
+    layer.getMatrixAt(1, pose);
+    assert(pose.equals(second.matrixWorld));
+    const color = new THREE.Color();
+    layer.getColorAt(1, color);
+    assert(Math.abs(color.b - second.material.color.b) < 1e-6);
+    batch.prepare();
+    assert.equal(batch.getStats().uploads, 0);
+    rig.visible = false;
+    batch.prepare();
+    assert.equal(layer.count, 0);
+    rig.visible = true;
+    second.scale.x = -1;
+    scene.updateMatrixWorld(true);
+    batch.prepare();
+    assert.equal(layer.count, 1);
+    assert.equal(second.layers.mask, 1);
+    batch.unregister(first);
+    batch.prepare();
+    assert.equal(layer.count, 0);
+    batch.dispose();
+    assert.equal(second.layers.mask, 1);
+    assert(!layer.parent);
 }
 
 console.log(`three-kit scenario PASS (three r${THREE.REVISION})`);

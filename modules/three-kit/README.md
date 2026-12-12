@@ -4,11 +4,29 @@
 
 - three.js로 3D를 그리는 게임에서 **프레임당 드로우콜·삼각형·프로그램·텍스처 수**를 언제든 읽고 싶을 때(`RenderStats`, DEV-033).
 - 플레이 중 처음 보이는 객체 때문에 셰이더 컴파일과 버퍼·텍스처 업로드가 **경기 중에 일어나지 않게** 로딩 때 미리 끝내고 싶을 때(`warmUp`, DEV-032).
+- 반복되는 불투명 3D 메시를 생성 경로에서 등록하고 호환되는 객체끼리 자동으로 묶을 때(`MeshBatch`).
 - 입자·안내 표시처럼 **인스턴스마다 투명도가 다르거나 모양이 여러 가지인** 것을 한 번에 그리고 싶을 때(`InstanceLayer`·`mergeShapes`, DEV-034).
 - 선수 부위·장식처럼 **모양이 다르고 따로 움직이는 딱딱한 물체 여럿**을 한 번에 그리고 싶을 때(`RigidBatch`·`PartList`·`mergeColored`, DEV-034).
 - 롤백으로 바뀐 3D 자세를 마지막으로 그린 포즈에서 새 포즈로 부드럽게 이어갈 때(`createPoseCorrection`).
 
 ## 쓰는 모양
+
+### 등록 기반 불투명 메시 배치
+
+```js
+const batch = new MeshBatch(THREE, scene);
+// part는 기존 game/animation rig의 메시이며 template은 이 팩토리에서 공유하는 재질입니다.
+batch.register(part, { material: template });
+// 기존 scene.onBeforeRender 안에서 호출합니다. scene의 월드 행렬이 갱신된 뒤입니다.
+batch.prepare();
+// part를 제거할 때 batch.unregister(part), 장면 종료 시 batch.dispose()를 사용합니다.
+```
+
+같은 geometry, 템플릿 재질 객체, 렌더 레이어·순서, 그림자 설정의 불투명 `MeshStandardMaterial`을 같은 `InstanceLayer`로 제출합니다. 템플릿을 생략하면 메시의 재질 객체를 사용합니다. 템플릿을 전달할 때마다 같은 객체를 재사용하고, 개별 재질은 템플릿에서 복제해 텍스처를 공유합니다. 배치 중에는 geometry·재질 호환 설정·레이어·순서를 유지합니다. 위치·회전·가시성·색·발광은 프레임에 따라 바뀔 수 있습니다. 호환 설정 변경 시 등록을 해제하고 다시 등록합니다.
+
+배치 가능한 그룹의 월드 변환과 표시 가시성을 읽고, 바뀐 그룹만 GPU 버퍼를 갱신합니다. 단일 메시 및 호환되지 않는 메시는 기본 경로에 남습니다. 임의 커스텀 셰이더, 반투명, 스텐실, 커스텀 깊이 재질을 등록하면 `false`를 반환합니다. `getStats()`는 등록 수, 배치·인스턴스·단일 제출·업로드 수와 등록을 건너뛴 사유를 반환합니다. 소울모리에서는 보스 파츠 팩토리가 만든 원본 관절 트리를 유지한 채 이 경로로 색상과 그림자를 제출합니다.
+
+### 개별 도구 조합
 
 ```js
 // bloom-takraw/src/presentation (모듈로 옮긴 뒤의 모양, 줄임)
