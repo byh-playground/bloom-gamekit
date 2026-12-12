@@ -109,14 +109,19 @@ try {
 
     const CONNECTIONS = ENTRIES.map(claim);
     const [FIRST] = ENTRIES;
+    assert.deepEqual(seat(FIRST).tryResume(FIRST.ticket), { status: 'already-connected' });
+    assert.equal(seat(FIRST).resume(FIRST.ticket), null);
     assert.equal(seat(FIRST).disconnect(FIRST.ticket, CONNECTIONS[0].connection), true);
     assert.equal((await DIRECTORY.assign()).status, 'full');
-    const RESUMED = seat(FIRST).resume(FIRST.ticket);
-    assert.ok(RESUMED);
+    const RESUMED = seat(FIRST).tryResume(FIRST.ticket);
+    assert.equal(RESUMED.status, 'resumed');
+    const SECOND = ENTRIES[1];
+    assert.equal(seat(SECOND).disconnect(SECOND.ticket, CONNECTIONS[1].connection), true);
     assert.equal(seat(FIRST).disconnect(FIRST.ticket, CONNECTIONS[0].connection), false);
     assert.equal(DIRECTORY.route(FIRST.route.channelId), FIRST.route);
     assert.equal(await DIRECTORY.retire(FIRST.route.channelId), false);
     assert.equal(seat(FIRST).disconnect(FIRST.ticket, RESUMED.connection, { hold: false }), true);
+    assert.deepEqual(seat(FIRST).tryResume(FIRST.ticket), { status: 'invalid-session' });
     const RACE = await Promise.all([DIRECTORY.assign(), DIRECTORY.assign()]);
     assert.deepEqual(
         RACE.map((entry) => entry.status),
@@ -127,6 +132,8 @@ try {
     const REPLACEMENT = await DIRECTORY.assign();
     assert.equal(REPLACEMENT.route.channelId, FIRST.route.channelId);
     assert.equal(seat(REPLACEMENT).cancel(REPLACEMENT.ticket), true);
+    now += 49;
+    assert.deepEqual(seat(SECOND).tryResume(SECOND.ticket), { status: 'invalid-session' });
 
     const ROOM1 = ROUTES.get('room-1');
     const ROOM2 = ROUTES.get('room-2');

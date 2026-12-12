@@ -332,6 +332,19 @@ socket.pollEarlyFrames?.((bytes) => stageDecodedCommands(new Uint8Array(bytes)))
 - 기본 미러는 32슬롯이며 슬롯 하나에 최대 4,096바이트를 담습니다. `slots`·`slotBytes`로 조절할 수 있고 총 페이로드 용량은 최대 8MiB입니다. `pollEarlyFrames`는 호출을 시작할 때 공개된 범위에서 순서가 이어지는 프레임만 복사해서 건넵니다. 아직 전달되지 않은 다른 유형의 프레임이나 슬롯을 초과한 프레임에서 멈춥니다. 콜백이 `false`를 반환해도 그 자리에서 멈춥니다.
 - 원본 `message`는 미리 읽은 프레임까지 포함해 항상 같은 순서로 전달됩니다. 게임은 미러를 예측용 사전 해석에 사용하고 원본 이벤트를 정규 수신기로 처리합니다. 이 모듈은 명령을 확정하거나 정규 수신기의 중복 반영을 막지 않습니다. `message.workerArrivalEpochMs`는 Worker의 `performance.timeOrigin + performance.now()`이고 `workerSequence`는 미러되지 않은 프레임까지 포함하는 연결 내 메시지 순서입니다.
 
+## 서버 채널 입장과 재연결
+
+중앙 릴레이가 좌석을 관리하는 채널에서는 서버가 `CHANNEL_JOIN_CLOSE_CODES`로 종료 원인을 전달하고 브라우저는 `classifyChannelClose(event.code)`로 읽습니다. WebSocket이 열리기 전 HTTP 거절이나 네트워크가 끊어진 경우에는 브라우저가 상세 응답을 전달하지 않을 수 있습니다.
+
+| 종료 코드 | 분류               | 적용                                                                                     |
+| --------- | ------------------ | ---------------------------------------------------------------------------------------- |
+| `4409`    | `version-mismatch` | 호환되지 않는 입장을 차단합니다.                                                         |
+| `4410`    | `invalid-session`  | 서버가 좌석이나 전장이 무효 또는 만료되었음을 확인했습니다.                              |
+| `1013`    | `retry-later`      | 이전 소켓 정리 대기 같은 일시적인 장애입니다. 유효한 좌석을 보존합니다.                  |
+| 그 외     | `connection-lost`  | 단절이나 상세 원인을 모르는 실패입니다. 이 상태만으로 저장된 좌석을 만료시키지 않습니다. |
+
+좌석 복구는 [game-server의 `tryResume(ticket)`](../game-server/README.md#채널-배정과-서버-인스턴스-분리)로 요청합니다. WebSocket 연결이나 좌석 재확보 뒤에 게임의 체크포인트 동기화가 완료되면 입력을 재개합니다.
+
 ## 멀티 서버 가용성
 
 `createMultiplayerAvailability({ protocol, version, probe, timeoutMs })`는 서버 공급자, 실제 소켓, DOM을 모르는 참가 게이트입니다. 주입하는 `probe({ signal })`는 `{ protocol: string, version?: string, available: boolean }`을 반환합니다. 기본 Fetch 어댑터를 쓰려면 `createHttpMultiplayerProbe({ url: healthUrl })`를 주입합니다. 다른 API·프록시·서버는 같은 포트만 구현하면 됩니다.

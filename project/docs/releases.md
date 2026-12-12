@@ -1,3 +1,8 @@
+## v0.67.56 (2026-12-12)
+
+- Game-server: `tryResume(ticket)`이 복구 성공, 사용 중인 좌석, 만료·무효 좌석을 구분합니다.
+- Transport: 중앙 릴레이의 종료 코드를 공유하고, 브라우저에서 버전 불일치·무효 좌석·일시 실패를 구분합니다.
+
 ## v0.67.55 (2026-12-12)
 
 - Three-kit: `OrderedMeshBatch`로 기본 반투명 정렬에서 연속하는 단일 패스 메시만 묶습니다. `InstanceLayer`는 `MeshBasicMaterial` 템플릿도 사용합니다.
