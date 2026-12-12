@@ -51,6 +51,7 @@ jobs:
         uses: byh-playground/bloom-reference/.github/workflows/game-worker.yml@a3095ef6b265d3e825125fcafaf1c4f374682f68
         with:
             publish: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+            # 게임 빌드에서 URL과 프로토콜을 출력하면 README의 소울모리 예제처럼 needs.verify.outputs를 사용합니다.
             health_url: ${{ vars.RELAY_HEALTH_URL }}
             protocol: ${{ vars.RELAY_PROTOCOL }}
             version: ${{ needs.verify.outputs.version }}
@@ -63,6 +64,7 @@ jobs:
             #     src/vendor/gamekit
             #     src/raid/network-settings.js
             #     src/version.js
+        # byh-playground 조직 Actions Secrets를 공유합니다. 게임 저장소에 동일한 키를 중복 등록하지 않습니다.
         secrets:
             CLOUDFLARE_ACCOUNT_ID: ${{ github.event_name != 'pull_request' && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
             CLOUDFLARE_API_TOKEN: ${{ github.event_name != 'pull_request' && secrets.CLOUDFLARE_API_TOKEN || '' }}
