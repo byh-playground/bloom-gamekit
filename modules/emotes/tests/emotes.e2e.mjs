@@ -48,8 +48,6 @@ try {
                     localId: room.localPlayerId,
                     players: ['a', 'b'],
                     send: (packet) => room.app.send(packet),
-                    cooldownMs: 300,
-                    durationMs: 1000,
                 });
                 const INBOX = [];
                 const OFF = room.app.subscribe((bytes) => {
@@ -132,7 +130,9 @@ try {
         }
         // 같은 번호를 다른 의미로 쓰는 경기로 바뀌면 이전 목록의 지연 패킷은 무시합니다.
         const OLD = window.views[1].inbox[0];
+        window.matchMs = 0;
         window.views = window.mountMatch({
+            now: () => window.matchMs,
             catalogId: 101,
             items: [
                 { id: 2, label: '수비', icon: '🛡️' },
@@ -153,6 +153,24 @@ try {
     await PAGE.waitForSelector('#a footer [data-skin="a-wheel"]');
     await touch('touchEnd');
     await PAGE.waitForSelector('#b aside [aria-label="수비"] [data-skin="a-bubble"]');
+    // 게임이 간격을 지정하지 않으면 499ms에는 막고 500ms에 양쪽 말풍선을 교체합니다.
+    assert.equal(
+        await PAGE.evaluate(() => {
+            window.matchMs = 499;
+            return window.views[0].hud.play(1);
+        }),
+        false,
+    );
+    assert.equal(
+        await PAGE.evaluate(() => {
+            window.matchMs = 500;
+            return window.views[0].hud.play(1);
+        }),
+        true,
+    );
+    await PAGE.waitForSelector('#b aside [aria-label="공 줘"]');
+    assert.equal(await PAGE.locator('aside [aria-label="수비"]').count(), 0);
+    assert.equal(await PAGE.locator('aside [aria-label="공 줘"]').count(), 2);
     await PAGE.evaluate(() => {
         for (const VIEW of window.views) {
             VIEW.off();
