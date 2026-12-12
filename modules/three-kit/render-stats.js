@@ -59,31 +59,22 @@ export class RenderStats {
 
 /**
  * 플레이 중 처음 보이는 순간에 일어날 GPU 일(셰이더 프로그램 컴파일·링크, geometry·인스턴스 버퍼·뼈 텍스처·재질 텍스처 업로드)을
- * 로딩 때 미리 끝냅니다(DEV-032). 숨긴 객체(visible=false)를 모두 켜고 화면의 1픽셀만 열어 한 번 실제로 그린 뒤, 그 1픽셀을 지우고
+ * 로딩 때 미리 끝냅니다(DEV-032). 숨긴 객체(visible=false)를 모두 켜고 출력의 1픽셀만 열어 한 번 실제로 그린 뒤, 그 1픽셀을 지우고
  * 상태를 되돌립니다. 숨긴 객체가 보이는 프레임은 남지 않습니다. 끝나면(오류가 나도) 숨김·`frustumCulled`·렌더러 상태를 되돌립니다.
  *
  * - `renderer.compile`은 프로그램만 만듭니다. 버퍼·텍스처는 실제로 그릴 때 올라가므로 컴파일 뒤에 한 번 그립니다(README "warmUp").
- * - 렌더 타깃을 `null`(화면)로 두고 그립니다. 타깃에 그리면 출력 색 공간·톤 매핑이 달라 프로그램 변종이 달라집니다.
+ * - 기본 출력은 화면입니다. 화면 밖에서 그리는 패스에는 같은 설정의 임시 렌더 타깃을 넘겨 그 패스의 프로그램 변종을 준비합니다.
  * - 그리기 수·삼각형 수(`renderer.info.render`)는 이 호출 전 값으로 되돌려 `RenderStats` 프레임 합계에 섞이지 않습니다.
  * - 숨긴 것은 플레이 중 보일 것이라고 가정합니다. 숨긴 조명도 켜져 조명 수가 플레이 때와 같은 변종으로 컴파일됩니다.
  *   화면 밖 객체도 올립니다(`frustumCulled`를 잠깐 끕니다). 인스턴스 수 0인 `InstanceLayer`도 버퍼 전체가 이때 올라갑니다.
- * - 화면 왼쪽 아래 1픽셀은 지운 색이 됩니다. 로딩 중 이미 그려 둔 화면이 있어도 다음 프레임이 덮어씁니다.
+ * - 선택한 출력의 왼쪽 아래 1픽셀은 지운 색이 됩니다. 임시 타깃의 소유권은 호출자에게 있습니다.
  * @param {object} renderer three.js WebGLRenderer
  * @param {object} scene three.js Scene
  * @param {object} camera 플레이에 쓰는 카메라
+ * @param {{ target?: object|null }} [options] 화면 밖 패스에 사용할 three.js WebGLRenderTarget
  */
-export function warmUp(renderer, scene, camera) {
+export function warmUp(renderer, scene, camera, { target = null } = {}) {
     const UNDO = [];
-    scene.traverse((object) => {
-        if (!object.visible) {
-            object.visible = true;
-            UNDO.push(() => (object.visible = false));
-        }
-        if (object.frustumCulled) {
-            object.frustumCulled = false;
-            UNDO.push(() => (object.frustumCulled = true));
-        }
-    });
     const RENDER = renderer.info.render;
     const COUNTS = { calls: RENDER.calls, triangles: RENDER.triangles, points: RENDER.points, lines: RENDER.lines };
     const TARGET = renderer.getRenderTarget();
@@ -101,16 +92,39 @@ export function warmUp(renderer, scene, camera) {
         },
     });
     const SCISSOR_TEST = renderer.getScissorTest();
+    const TARGET_SCISSOR = target?.scissor.clone();
+    const TARGET_TEST = target?.scissorTest;
     const SHADOW_NEEDS_UPDATE = renderer.shadowMap.needsUpdate;
     try {
+        scene.traverse((object) => {
+            if (!object.visible) {
+                object.visible = true;
+                UNDO.push(() => (object.visible = false));
+            }
+            if (object.frustumCulled) {
+                object.frustumCulled = false;
+                UNDO.push(() => (object.frustumCulled = true));
+            }
+        });
         camera.updateMatrixWorld();
-        renderer.setRenderTarget(null);
-        renderer.setScissor(0, 0, 1, 1);
-        renderer.setScissorTest(true);
+        if (target) {
+            // setRenderTarget은 타깃 자체의 물리 픽셀 scissor를 적용합니다. 화면의 DPR을 곱하지 않습니다.
+            target.scissor.set(target.viewport.x, target.viewport.y, 1, 1);
+            target.scissorTest = true;
+        }
+        renderer.setRenderTarget(target);
+        if (!target) {
+            renderer.setScissor(0, 0, 1, 1);
+            renderer.setScissorTest(true);
+        }
         renderer.compile(scene, camera);
         renderer.render(scene, camera);
         renderer.clear();
     } finally {
+        if (target) {
+            target.scissor.copy(TARGET_SCISSOR);
+            target.scissorTest = TARGET_TEST;
+        }
         renderer.setScissor(SCISSOR.x, SCISSOR.y, SCISSOR.z, SCISSOR.w);
         renderer.setScissorTest(SCISSOR_TEST);
         renderer.setRenderTarget(TARGET, FACE, LEVEL);
@@ -119,5 +133,49 @@ export function warmUp(renderer, scene, camera) {
         for (const RESTORE of UNDO) {
             RESTORE();
         }
+    }
+}
+
+/**
+ * 지금까지 제출한 WebGL2 명령의 완료를 메인 스레드를 막지 않고 확인합니다.
+ * @param {object} renderer three.js WebGLRenderer
+ * @param {{ timeoutMs?: number }} [options] 최대 대기 시간(기본 2000ms)
+ * @returns {Promise<boolean>} 완료를 확인하면 true, 미지원·컨텍스트 손실·실패·시간 초과는 false
+ */
+export async function waitForGpu(renderer, { timeoutMs = 2000 } = {}) {
+    const GL = renderer?.getContext?.();
+    if (
+        !GL?.fenceSync ||
+        !GL.clientWaitSync ||
+        !GL.deleteSync ||
+        !GL.flush ||
+        !Number.isFinite(timeoutMs) ||
+        timeoutMs <= 0 ||
+        GL.isContextLost?.()
+    ) {
+        return false;
+    }
+    const SYNC = GL.fenceSync(GL.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!SYNC) {
+        return false;
+    }
+    try {
+        const DEADLINE = performance.now() + timeoutMs;
+        GL.flush();
+        // 브라우저가 펜스 상태를 갱신할 수 있도록 이벤트 루프에 제어권을 돌려줍니다.
+        while (!GL.isContextLost?.()) {
+            const STATUS = GL.clientWaitSync(SYNC, 0, 0);
+            if (STATUS !== GL.TIMEOUT_EXPIRED) {
+                return STATUS === GL.ALREADY_SIGNALED || STATUS === GL.CONDITION_SATISFIED;
+            }
+            const REMAINING = DEADLINE - performance.now();
+            if (REMAINING <= 0) {
+                return false;
+            }
+            await new Promise((resolve) => setTimeout(resolve, Math.min(8, REMAINING)));
+        }
+        return false;
+    } finally {
+        GL.deleteSync(SYNC);
     }
 }

@@ -45,7 +45,15 @@ Three.js WebGLRenderer의 기본 반투명 정렬을 사용하는 장면에서 �
 ```js
 // bloom-takraw/src/presentation (모듈로 옮긴 뒤의 모양, 줄임)
 import * as THREE from 'three'; // 게임이 고정한 three.js. 모듈은 three를 import하지 않습니다.
-import { RenderStats, warmUp, InstanceLayer, mergeShapes, RigidBatch, PartList } from '@bloom-gamekit/three-kit';
+import {
+    RenderStats,
+    warmUp,
+    waitForGpu,
+    InstanceLayer,
+    mergeShapes,
+    RigidBatch,
+    PartList,
+} from '@bloom-gamekit/three-kit';
 
 // 렌더 통계: 후처리로 render()를 여러 번 불러도 프레임 합계
 const stats = new RenderStats(renderer);
@@ -56,6 +64,16 @@ stats.snapshot().counts.drawCalls; // { mean, p50, p95, max, ... } · 진단 한
 
 // 로딩 때 한 번: 숨긴 객체까지 플레이와 같은 카메라·조명으로 컴파일하고 버퍼·텍스처까지 올림(화면에는 남지 않음)
 warmUp(renderer, scene, camera);
+
+// 후처리 입력용 타깃에 그리는 패스까지 준비할 때. 실제 패스와 같은 텍스처 형식과 샘플 수를 사용합니다.
+const scratch = new THREE.WebGLRenderTarget(1, 1);
+try {
+    warmUp(renderer, scene, camera, { target: scratch });
+    const complete = await waitForGpu(renderer);
+    // false일 때도 로딩을 계속할지는 게임에서 정합니다.
+} finally {
+    scratch.dispose();
+}
 
 // 바닥 안내: 모양 여럿 × 인스턴스 투명도 = 1 draw
 const ground = mergeShapes(THREE, {
@@ -120,7 +138,8 @@ batch.setGlow(0, 0.4); // 이 부위만 emissive 가산(재컴파일 없음)
 | 공개 API                  | 감싸는 three.js 기능                                               | 더하는 것                                                                           |
 | ------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
 | `RenderStats`             | `renderer.info`(`autoReset = false` + 프레임 시작 `reset`)         | 최근 프레임 링과 요약(debug-tools `FrameMetrics`를 그대로 씁니다)                   |
-| `warmUp`                  | `renderer.compile(scene, camera)` + `renderer.render`              | 숨긴 객체·조명을 켜고 화면 1픽셀에 한 번 그려 버퍼·텍스처까지 올린 뒤 되돌림        |
+| `warmUp`                  | `renderer.compile(scene, camera)` + `renderer.render`              | 숨긴 객체·조명을 켜고 선택한 출력에 한 번 그려 버퍼·텍스처까지 올린 뒤 되돌림       |
+| `waitForGpu`              | WebGL2 `fenceSync`·`clientWaitSync`                                | 앞서 제출한 명령의 완료 여부를 비동기로 확인                                        |
 | `InstanceLayer`           | `InstancedMesh` + `MeshBasicMaterial`·`MeshStandardMaterial`       | 인스턴스 투명도·모양 고르기·선형 발광 셰이더 주입, 쓴 칸만 올리기                   |
 | `mergeShapes`             | `BufferGeometry`                                                   | 정점마다 모양 번호(`aShape`)                                                        |
 | `RigidBatch`              | `SkinnedMesh` + `Skeleton`(뼈 행렬 텍스처, 그림자 깊이)            | 물체마다 평평한 뼈 하나, 물체별 emissive 가산(`glowMaterial`·`setGlow`) 셰이더 주입 |
@@ -133,7 +152,7 @@ batch.setGlow(0, 0.4); // 이 부위만 emissive 가산(재컴파일 없음)
 
 ## three.js를 받는 방식
 
-three.js가 필요한 API는 모두 **첫 인자로 three.js 네임스페이스를 받습니다**(`new InstanceLayer(THREE, …)`, `new RigidBatch(THREE)`, `new PartList(THREE)`, `mergeShapes(THREE, …)`, `mergeColored(THREE, …)`, `createPoseCorrection(THREE, …)`). renderer·scene만 다루는 `RenderStats`·`warmUp`은 받지 않습니다. 모듈은 three를 import하지 않고 `dist/three-kit.js`에 three가 들어 있지 않으므로, 게임이 고정한 three 하나만 쓰입니다(게임마다 버전·로딩 방식이 다릅니다: 발배구 r180 import map, 와르르냥 r170, 디그모리는 부팅 때 받아 주입).
+three.js가 필요한 API는 모두 **첫 인자로 three.js 네임스페이스를 받습니다**(`new InstanceLayer(THREE, …)`, `new RigidBatch(THREE)`, `new PartList(THREE)`, `mergeShapes(THREE, …)`, `mergeColored(THREE, …)`, `createPoseCorrection(THREE, …)`). renderer·scene만 다루는 `RenderStats`·`warmUp`·`waitForGpu`는 받지 않습니다. 모듈은 three를 import하지 않고 `dist/three-kit.js`에 three가 들어 있지 않으므로, 게임이 고정한 three 하나만 쓰입니다(게임마다 버전·로딩 방식이 다릅니다: 발배구 r180 import map, 와르르냥 r170, 디그모리는 부팅 때 받아 주입).
 
 ## 롤백 표시 포즈 보정
 
@@ -188,7 +207,8 @@ const cloud = new InstanceLayer(THREE, {
 ## API
 
 - `new RenderStats(renderer, { capacity = 240, stages = [], counters = [], hitch, trace })`: `begin()`·`end()`로 한 프레임을 감쌉니다. `snapshot()`은 debug-tools `FrameMetrics.snapshot`(보관한 히치 포함), `line()`은 진단 한 줄, `metrics`는 그 `FrameMetrics`입니다. 게임이 같은 프레임에 적을 단계 시간·입력 수는 `stages`·`counters`로 이름을 더하고 `begin()`~`end()` 사이에 `metrics.stage`·`metrics.count`로 적습니다. 튄 프레임 기록은 `metrics.hitchText()`로, 표시 counter(`trace: { counters: ['jump'] }`) 주변 프레임은 `metrics.traceText()`로 진단 글에 붙입니다(기준은 [debug-tools](../debug-tools/README.md#튄-프레임히치-보관), [표시 프레임 추적](../debug-tools/README.md#표시-프레임-추적)). 카운터는 `drawCalls`·`triangles`·`programs`(지금까지 만든 프로그램 수)·`textures`입니다. 그림자 패스의 draw도 `drawCalls`에 들어갑니다.
-- `warmUp(renderer, scene, camera)`: 숨긴 객체를 모두 보이게 하고(화면 밖 객체도 올리려고 `frustumCulled`도 잠깐 끔) 렌더 타깃을 화면(`null`)으로 두고 scissor를 1픽셀로 줄여 `renderer.compile`·`renderer.render`·`renderer.clear` 뒤, `finally`에서 숨김·`frustumCulled`·렌더 타깃·scissor·`shadowMap.needsUpdate`·`info.render`(그리기·삼각형·점·선 수)를 되돌립니다. 숨긴 것은 플레이 중 보일 것이라고 가정합니다(숨긴 조명이 켜진 변종으로 컴파일됩니다). 소비자가 더 준비할 것(예: 화면 복사 패스)은 `warmUp` 뒤에 자기 코드로 부릅니다.
+- `waitForGpu(renderer, { timeoutMs = 2000 } = {})`는 앞서 제출한 WebGL2 명령 뒤에 펜스를 넣고 `flush`한 다음, 대기 시간 0으로 상태를 확인하며 이벤트 루프에 제어를 돌려줍니다. 완료가 확인되면 `true`, 미지원·컨텍스트 손실·확인 실패·시간 초과 시 `false`로 이행하는 Promise를 반환합니다. 화면 표시 시각이나 GPU 실행 시간을 측정하지 않습니다.
+- `warmUp(renderer, scene, camera, { target = null } = {})`: 숨긴 객체를 모두 보이게 하고(화면 밖 객체도 올리려고 `frustumCulled`도 잠깐 끔) 화면 또는 지정한 임시 타깃에서 scissor를 1픽셀로 줄여 `renderer.compile`·`renderer.render`·`renderer.clear` 뒤, `finally`에서 숨김·`frustumCulled`·렌더 타깃·scissor·`shadowMap.needsUpdate`·`info.render`(그리기·삼각형·점·선 수)를 되돌립니다. 숨긴 것은 플레이 중 보일 것이라고 가정합니다(숨긴 조명이 켜진 변종으로 컴파일됩니다). 소비자가 더 준비할 것(예: 화면 복사 패스)은 `warmUp` 뒤에 자기 코드로 부릅니다.
 - `new InstanceLayer(THREE, { geometry, capacity, side, opaque, depthTest, order, material, instanceEmissive, extend })`: `mesh`(장면에 넣음)·`material`(레이어 소유)·`begin()`·`add(matrix, color, opacity, shape, emissive)`·`end()`·`dispose()`. geometry에 `aShape`가 있으면 모양 합본입니다. 넘치는 `add()`는 그리지 않고, 빈 프레임은 `visible = false`입니다. 레이어끼리 같은 geometry를 넘기면 정적 속성을 공유합니다.
 - `material`을 넘기면 `MeshStandardMaterial` 계열을 복제하고, 인스턴스 색을 곱할 수 있도록 복제본의 기본 색을 흰색으로 설정합니다. 투명도·깊이·블렌딩·텍스처와 기존 셰이더 특성은 원본 재질을 따릅니다. `opacity`는 재질 투명도에 곱합니다. `instanceEmissive`의 `emissive`는 강도를 곱한 선형 `{r, g, b}` 값이며, 생략하면 원본 재질의 발광 값을 사용합니다. 렌더 순서와 `castShadow`·`receiveShadow`는 게임이 `mesh`에 설정합니다. 반투명 인스턴스의 정렬은 `add()` 순서로 정합니다.
 - `mergeShapes(THREE, { 이름: geometry })` → `{ geometry, shapes }`: 위치만 합칩니다(법선·uv 없음, `MeshBasicMaterial` 전용).
@@ -209,8 +229,8 @@ const cloud = new InstanceLayer(THREE, {
 
 `warmUp`은 컴파일 뒤에 이 그리기를 한 번 합니다. 그래서:
 
-- **프로그램 변종이 플레이와 같습니다.** 프로그램 키는 렌더 타깃이 `null`일 때만 `renderer.outputColorSpace`·`renderer.toneMapping`을 씁니다(타깃이 있으면 선형 색 공간·톤 매핑 없음, `WebGLPrograms.getParameters`). 그래서 렌더 타깃이 아니라 화면(`null`)에 그립니다.
-- **화면에 남지 않습니다.** scissor 1픽셀로 줄여 그리고 `renderer.clear()`로 그 1픽셀을 지웁니다. 숨긴 객체가 보이는 프레임이 없고, 왼쪽 아래 1픽셀만 지운 색이 됩니다.
+- **플레이와 같은 출력 경로를 선택합니다.** 프로그램 키는 렌더 타깃이 `null`일 때만 `renderer.outputColorSpace`·`renderer.toneMapping`을 씁니다(타깃이 있으면 선형 색 공간·톤 매핑 없음, `WebGLPrograms.getParameters`). 화면에 직접 그리는 패스는 기존처럼 인자 세 개로 준비하고, 화면 밖 패스에는 게임이 소유한 임시 `WebGLRenderTarget`을 넘깁니다. 두 경로를 쓰는 게임은 각각 호출합니다.
+- **임시 타깃을 지정하면 화면을 건드리지 않습니다.** 타깃 뷰포트 왼쪽 아래의 물리 1픽셀만 그렸다가 지우며 타깃 자체의 scissor와 검사 여부를 복원합니다. 기본 화면 경로는 왼쪽 아래 논리 1픽셀이 지운 색으로 남습니다.
 - **인스턴스 수 0인 `InstanceLayer`도 버퍼 전체가 올라갑니다.** 업로드는 그리기 전 `WebGLObjects.update`에서 일어나고, `count`가 0이면 마지막 `drawArraysInstanced`만 건너뜁니다(`renderInstances`의 `primcount === 0`). 레이어를 따로 준비하지 않아도 됩니다.
 - **화면 밖 객체도 올라갑니다.** 절두체 컬링에 걸리면 `objects.update`를 건너뛰므로 `frustumCulled`를 잠깐 끕니다.
 - `info.render.frame`은 되돌리지 않습니다. 되돌리면 다음 진짜 프레임이 같은 번호가 되어 geometry 갱신을 건너뜁니다(`WebGLObjects.update`의 프레임당 한 번 규칙).
