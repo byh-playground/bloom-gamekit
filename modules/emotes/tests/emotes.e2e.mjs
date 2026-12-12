@@ -57,11 +57,46 @@ try {
             return { room, hud: HUD, inbox: INBOX, off: OFF };
         });
     });
-    async function react(player, id) {
-        await PAGE.tap(`#${player} [data-emotes="toggle"]`);
-        await PAGE.tap(`#${player} footer [data-emote="${id}"]`);
+    const CDP = await PAGE.context().newCDPSession(PAGE);
+    async function center(selector) {
+        const TARGET = PAGE.locator(selector);
+        await TARGET.waitFor({ state: 'visible' });
+        const BOX = await TARGET.boundingBox();
+        const X = BOX.x + BOX.width / 2;
+        const Y = BOX.y + BOX.height / 2;
+        assert.ok(X > 0 && X < 360 && Y > 0 && Y < 740, selector);
+        return { x: X, y: Y };
     }
-    await react('a', 1);
+    function touch(type, point) {
+        return CDP.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+    }
+    const TOGGLE = '#a [data-emotes="toggle"]';
+    const START = await center(TOGGLE);
+    async function drag(id) {
+        await touch('touchStart', START);
+        const ITEM = `#a footer [data-emote="${id}"]`;
+        await touch('touchMove', await center(ITEM));
+        await PAGE.waitForSelector(ITEM + '[data-selected="true"]');
+        assert.equal(await PAGE.locator('#a aside [data-emote]').count(), 0);
+    }
+    async function assertCanceled() {
+        assert.equal(await PAGE.getAttribute(TOGGLE, 'aria-expanded'), 'false');
+        assert.equal(await PAGE.locator('aside [data-emote]').count(), 0);
+        assert.equal(await PAGE.evaluate(() => window.views[1].inbox.length), 0);
+    }
+    await PAGE.tap(TOGGLE);
+    await assertCanceled();
+    await drag(2);
+    await touch('touchMove', START);
+    await PAGE.locator('#a footer [data-selected="true"]').waitFor({ state: 'hidden' });
+    await touch('touchEnd');
+    await assertCanceled();
+    await drag(3);
+    await touch('touchCancel');
+    await assertCanceled();
+
+    await drag(1);
+    await touch('touchEnd');
     await PAGE.waitForSelector('#b aside:first-child [data-emote="1"]');
     assert.equal(await PAGE.locator('#a aside:first-child [data-emote="1"]').count(), 1);
     assert.equal(await PAGE.evaluate(() => window.views[0].hud.play(2)), false);
@@ -73,11 +108,18 @@ try {
     assert.equal(await PAGE.locator('aside [data-emote]').count(), 0);
 
     await PAGE.tap('#b [data-emotes="mute"]');
-    await react('a', 2);
+    await drag(2);
+    await touch('touchEnd');
     await PAGE.waitForFunction(() => window.views[1].inbox.length === 3);
     assert.equal(await PAGE.locator('#b aside [data-emote]').count(), 0);
     await PAGE.tap('#b [data-emotes="mute"]');
-    await react('b', 3);
+    const ORIGIN = await center('#b [data-emotes="toggle"]');
+    await PAGE.mouse.move(ORIGIN.x, ORIGIN.y);
+    await PAGE.mouse.down();
+    const TARGET = await center('#b footer [data-emote="3"]');
+    await PAGE.mouse.move(TARGET.x, TARGET.y, { steps: 5 });
+    await PAGE.waitForSelector('#b footer [data-emote="3"][data-selected="true"]');
+    await PAGE.mouse.up();
     await PAGE.waitForSelector('#a aside:nth-child(2) [data-emote="3"]');
     await PAGE.evaluate(() => {
         for (const VIEW of window.views) {
@@ -88,7 +130,7 @@ try {
     });
     assert.equal(await PAGE.locator('aside [data-emote], footer button').count(), 0);
     assert.deepEqual(ERRORS, []);
-    console.log('Emotes: WebRTC touch exchange, expiry, duplicate, mute and cleanup passed.');
+    console.log('Emotes: WebRTC touch and mouse drag, cancellation, expiry, duplicate, mute and cleanup passed.');
 } finally {
     await browser?.close();
     await new Promise((done) => SERVER.close(done));
