@@ -177,6 +177,46 @@ adapter: {
 - 그래프 예산은 바이트 예산과 분리된 `rollback.maxGraphHistoryBytes`입니다. 바이트 스냅샷은 SDK가 실제 바이트를 보관하므로 `maxHistoryBytes`의 기본값·상한 64MiB를 그대로 유지하지만, 그래프는 SDK가 할당하지 않고 추정치만 회계하므로 그래프 전용 상한은 512MiB입니다. `maxGraphHistoryBytes`를 지정하지 않으면 `maxHistoryBytes`를 따라갑니다(기존 그래프 소비자 동작 동일). 바이트 어댑터에 `maxGraphHistoryBytes`를 설정하면 오설정으로 보고 `createRollbackReplica`에서 명시적 오류를 던집니다. 예산은 실측한 그래프당 힙 × (`windowTicks + 1`)에 여유를 더해 잡으세요. 예산을 키우는 것은 SDK가 그만큼 메모리를 잡는다는 뜻이 아니라, 게임이 이미 쓰는 힙을 정직하게 회계하겠다는 선언입니다.
 - 그래프 모드의 `world.saveConfirmed()`는 보관 중인 확정 그래프를 `exportConfirmed(graph)`에 넘겨 그 바이트의 복사본을 반환합니다. 예측 헤드의 그래프는 넘기지 않습니다. `exportConfirmed`가 없으면 명시적 예외를 던집니다. 불투명한 그래프나 토큰을 도너 바이트인 것처럼 내보내지 않기 위해서입니다. 확정 경계까지 따라잡지 못해 확정 그래프가 링에 없으면 역시 예외입니다.
 
+#### 확정 상태만 저장하는 그래프 롤백
+
+기본 모드는 예측 틱마다 상태를 저장합니다. 그래프 어댑터에서 `rollback.confirmedReplayTicks`를 설정하면 확정된 상태 하나와 이후의 확정 입력을 보관합니다. `joinSnapshotTicks`도 설정하면 같은 그래프를 중간 합류자에게 재사용하다가 주기가 지난 뒤 확보한 다음 확정본으로 교체합니다.
+
+```js
+// 30 TPS 예시. 확정 입력을 순서대로 재실행하는 비용을 실측해 간격을 정합니다.
+const online = new MultiplayerController({
+    protocol: 'raid-v1',
+    topology: 'star-command',
+    tickRate: 30,
+    rollback: {
+        windowTicks: 12, // 플레이어가 앞서 실행할 수 있는 거리
+        confirmedReplayTicks: 12, // 로컬 보정에서 추가로 되짚을 확정 입력의 한도
+        joinSnapshotTicks: 150, // 약 5초마다 다음 확정본을 합류용으로 공유
+    },
+});
+const events = new Map();
+const world = online.createRollbackReplica({
+    group,
+    localPlayerId,
+    adapter, // 아래 예제. step은 재실행할 때도 events.get(tick)을 적용해야 합니다.
+    onConfirmed() {
+        // 첫 확정 직후 멤버십을 지우면 이후 롤백에서 합류·퇴장 기록이 누락됩니다.
+        for (const tick of events.keys()) {
+            if (tick < world.rollbackBaseTick) events.delete(tick);
+        }
+    },
+});
+let cached; // 방이나 복제본을 교체할 때 캐시도 버립니다.
+function checkpointForJoin() {
+    if (cached?.tick !== world.joinSnapshotTick) cached = world.saveJoinSnapshot();
+    return cached; // 전송 시 bytes를 변경하거나 버퍼를 분리하지 마세요.
+}
+```
+
+- `confirmedReplayTicks`는 1부터 `inputLimits.maxBufferedTicks`까지입니다. 예측이 틀리면 로컬 확정본부터 다시 실행하고 확정 경계에서만 다음 로컬 상태를 저장합니다. 예측이 계속 맞아도 확정 입력이 설정량만큼 쌓인 채 예측이 앞서 있으면 한 번 재실행해 이력을 줄입니다. 재실행은 한 프레임 안에 끝내므로 조용한 구간과 입력이 잦은 구간을 모두 측정하세요.
+- 입력을 바꾸지 않은 이력 갱신이나 정확한 조회의 완료에만 `reconciled.maintenance === true`가 옵니다. 이때 효과음을 다시 내거나 표시를 초기화할 필요가 없습니다. 재실행 중 받은 입력이 예측을 바꾸면 일반 보정으로 통지합니다.
+- 선택 사항인 `joinSnapshotTicks`는 양의 안전 정수입니다. 도너의 `saveJoinSnapshot()`은 저장된 확정본의 `{tick, bytes}`를 반환합니다. 합류 주기만을 위해 재실행하지 않으므로 서버는 주기 외에도 로컬 재실행 한도와 전송 지연을 더해 입력과 멤버십을 보관해야 합니다. 합류자는 반환된 tick부터 빠짐없이 재생합니다. 주기를 생략하면 로컬 복원 기준을 내보냅니다.
+- `saveConfirmed()`는 항상 최신 확정 상태를 내보냅니다. 이때 확정 입력과 기존 예측을 동기적으로 재실행할 수 있어 디버그나 최신 상태가 필요한 경우에만 사용합니다. 별개로 보관하는 합류본과 로컬 그래프는 `estimateGraphBytes` 예산에 둘 다 포함합니다. 둘이 한 상태를 공유하면 한 번만 계상합니다.
+
 #### 예제 — 회복 입력이 취소됐을 때 체력과 물약을 함께 되돌리기
 
 네 명의 체력을 두 명씩 묶습니다. 0번이 회복하면 0·1번 블록만 복사하고 2·3번 블록은 과거와 공유합니다. 매 틱 동시에 움직이는 좌표를 체력과 분리하면 이동 때문에 체력 블록까지 복사하는 일을 피할 수 있습니다. 블록 크기는 [deterministic 모듈](../deterministic/README.md)의 `createCowComponent`에서 정합니다.

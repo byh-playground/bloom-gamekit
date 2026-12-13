@@ -1,3 +1,7 @@
+## v0.67.70 (2026-12-13)
+
+- multiplayer의 [확정 상태만 저장하는 그래프 롤백](../../modules/multiplayer/README.md#확정-상태만-저장하는-그래프-롤백)에서 `confirmedReplayTicks`로 로컬 재실행 길이를 제한하고 `joinSnapshotTicks`로 중간 합류에 재사용할 확정본의 갱신 간격을 지정할 수 있습니다. 기존 설정의 저장 방식은 유지됩니다.
+
 ## v0.67.69 (2026-12-13)
 
 - deterministic에 [`createCowComponent`](../../modules/deterministic/README.md#블록-cow)를 추가했습니다. 숫자 상태를 저장한 뒤 처음 쓰는 블록만 복사합니다. [멀티플레이 예제](../../modules/multiplayer/README.md#그래프-스냅샷-어댑터)에서 예측을 되돌리고 중간 합류자에게 확정된 값만 보내는 방법을 확인할 수 있습니다.
