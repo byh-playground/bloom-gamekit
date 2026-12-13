@@ -52,7 +52,7 @@
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------ |
 | 고정 틱으로 시뮬을 돌리고 렌더와 분리한다                           | [simloop](./modules/simloop/README.md) `createLoop`                                                            | [simloop-input-preview][p-simloop]                               | rally-frontier, bloom-takraw, budmori-io, yarn-mayhem 등 9개 |
 | 화면 프레임을 제한한다(120·144 Hz 화면에서 60 fps 이상의 고른 간격) | [simloop](./modules/simloop/README.md#프레임-제한과-표시-시각) `createLoop({ frame: { minHz } })`·`FramePacer` | [프레임 제한 탭][p-frame]                                        |                                                              |
-| 전투 틱과 화면 준비·게시를 나눠 처리한다                            | [simloop](./modules/simloop/README.md#표시-준비와-게시를-나누는-presentationstages) `PresentationStages`       | —                                                                | —                                                            |
+| 전투 틱과 표시 준비를 나누고 게시 마감을 확인한다                   | [interpolation][i-time] `frame.captureDeadlineMs` · [simloop][s-frame] `PresentationStages`                    | [쌀콩팡 적용 사례][rally-stages]                                 | rally-frontier (단계 분리)                                   |
 | 가까운 것만 찾는다(주변 유닛 후보, 겹치는 상자 쌍)                  | [spatial](./modules/spatial/README.md) `UniformGrid`·`BoundsGrid`                                              |                                                                  | rally-frontier                                               |
 | 유닛끼리·벽과의 충돌을 푼다                                         | [contact-solver](./modules/contact-solver/README.md) `ContactSolver`                                           | [접촉 탭][p-contacts]                                            | rally-frontier                                               |
 | 원 하나를 벽에 미끄러지며 움직인다, 점·선분·다각형 거리를 잰다      | [geometry](./modules/geometry/README.md) `SurfaceMotion`·`ObstacleField`                                       | [기하 탭][p-geometry]                                            | rally-frontier                                               |
@@ -119,6 +119,9 @@
 `_rollback-shared`는 rollback·deterministic·transport·replay의 내부 구현이라 소비자가 직접 쓰지 않으며 표에 없습니다.
 
 [p-scenario]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/scenario.html
+[i-time]: ./modules/interpolation/README.md#다음-표본의-게시-마감
+[s-frame]: ./modules/simloop/README.md#표시-준비와-게시를-나누는-presentationstages
+[rally-stages]: https://github.com/byh-playground/rally-frontier/pull/554
 [p-simloop]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/simloop-input-preview.html
 [p-frame]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/work-scheduler.html#tab=frame
 [p-contacts]: https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/work-scheduler.html#tab=contacts

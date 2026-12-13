@@ -70,57 +70,68 @@ pump.start();
 
 ### 표시 준비와 게시를 나누는 PresentationStages
 
-전투 틱과 표시용 상태 복사, 보간 표본 갱신이 한 프레임에 겹칠 때 사용합니다. 쌀콩팡 소전장 300대300에서 100ms마다 한 틱을 처리했을 때 일반 프레임보다 틱 처리 프레임이 길어져 시험한 방식입니다. 한 틱의 판정은 한 번에 끝냅니다. 이후 표시용 복사와 게시만 화면의 여유에 따라 나눕니다. 기존 루프는 명시적으로 연결하기 전까지 그대로 동작합니다.
+같은 스레드에서 전투 계산과 그리기가 겹친다면, 그 틱을 마친 뒤에도 이전 표본으로 계속 그릴 수 있는지 확인합니다. `PresentationStages`는 표시용 상태 한 개의 준비와 게시를 나눕니다. 기존 루프는 직접 연결했을 때만 달라집니다.
 
-아래는 한 세션에서 표시 시계의 마감을 읽어 사용하는 예입니다. `buildPacket`은 게임이 소유한 상태를 독립된 표시 표본으로 복사합니다. `capture`에는 원래 틱 예정 시각을 전달합니다.
+[쌀콩팡 0.201.0의 적용 사례](https://github.com/byh-playground/rally-frontier/pull/554)에서는 HUD를 포함한 전체 화면 갱신을 미뤘을 때 HUD가 최대 두 틱 뒤처졌습니다. 최종 구현은 식량·탄약·카드와 조작은 현재 상태에서 처리하고, 투사체는 즉시 게시하고, **같은 틱에 복사해 둔 병력의 표시 표본만** 분산합니다. 해당 버전은 SDK 0.67.64로 이력 범위를 직접 검사합니다. 0.67.68부터는 [보간 프레임의 게시 마감](../interpolation/README.md#다음-표본의-게시-마감)으로 같은 판단을 할 수 있습니다.
+
+아래는 일반 속도에서 병력을 표시하는 경로입니다. `units`는 이미 초기 표본을 받은 bounded 보간기입니다. `takeView`는 현재 틱에만 사용하는 화면용 사본을 반환하며 `buildUnitPacket`은 그 사본으로 연속 표본을 만듭니다. 표본의 시뮬레이션 시각과 로컬 시계의 틱 예정 시각을 구분합니다.
 
 ```js
 import { PresentationStages, createLoop } from './simloop.js';
 
-const STAGES = new PresentationStages({
-    prepare: ({ sim, tickTimeMs }) => ({ packet: buildPacket(sim), tickTimeMs }),
-    publish: ({ packet, tickTimeMs }) => presentation.capture(packet, tickTimeMs),
-});
+let lastFrame = null;
+let deadlineMs = null;
 let advanced = false;
-let neededAtMs = null;
+const STAGES = new PresentationStages({
+    prepare: ({ view, tickTimeMs }) => ({ packet: buildUnitPacket(view), tickTimeMs }),
+    publish: ({ packet, tickTimeMs }) => {
+        lastFrame = null; // capture 후에는 직전 프레임의 메서드를 호출할 수 없습니다.
+        units.capture(packet, tickTimeMs);
+    },
+});
 const LOOP = createLoop({
     session,
     getInput,
     canAdvance() {
-        // 다음 틱이 먼저 오면 원본이 바뀌기 전에 이전 표본을 마칩니다.
-        STAGES.flush();
+        STAGES.flush(); // 따라잡기와 보조 타이머도 다음 원본 변경 전에 완료
         return true;
     },
     onAdvance(result, _submission, tickTimeMs) {
-        if (result.status === 'advanced') {
-            STAGES.enqueue({ sim, tickTimeMs });
-            advanced = true;
+        if (result.status !== 'advanced') {
+            return;
         }
+        const VIEW = takeView();
+        updateHud(VIEW);
+        publishProjectiles(VIEW, tickTimeMs);
+        deadlineMs = lastFrame?.captureDeadlineMs(VIEW.timeMs) ?? null;
+        STAGES.enqueue({ view: VIEW, tickTimeMs });
+        advanced = true;
     },
     render({ frameTimeMs }) {
         if (frameTimeMs === null) {
             return;
         }
-        STAGES.frame(frameTimeMs, neededAtMs, { advanced });
+        STAGES.frame(frameTimeMs, deadlineMs, { advanced });
         advanced = false;
-        const FRAME = presentation.frame(frameTimeMs);
-        neededAtMs = FRAME.nextTickNeededAtMs;
-        draw(FRAME);
+        lastFrame = units.frame(frameTimeMs);
+        draw(lastFrame);
     },
 });
 LOOP.start();
 ```
 
-| 상황                                                       | 실행                                                            |
-| ---------------------------------------------------------- | --------------------------------------------------------------- |
-| 틱을 처리한 화면이며 이전 표본으로 계속 표시할 수 있음     | 이번 그리기에는 기존 표본을 사용합니다.                         |
-| 다음 화면에서도 보간 여유가 있음                           | 먼저 준비하고 다음 호출에서 게시합니다.                         |
-| 직전 보간 프레임의 마감이 null이거나 이번 표시 시각에 도달 | 즉시 남은 단계를 끝냅니다.                                      |
-| 한 프레임에서 여러 틱을 진행하거나 보조 타이머가 먼저 진행 | 다음 원본 변경 전 flush()로 남은 단계를 끝냅니다.               |
-| 롤백·재동기화·시점 이동·종료                               | 이전 작업을 cancel()하고 표시 시계와 마감을 새 상태에 맞춥니다. |
+`VIEW.timeMs`는 다음 병력 표본의 `packet.timeMs`와 같아야 합니다. 마감을 구할 때는 현재 유효한 **병력** 프레임을 사용합니다. HUD 조회처럼 실제로 그리지 않는 호출이 준비 작업을 실행하면 한 틱에 비용이 다시 몰립니다. 이런 조회는 마감에 도달한 경우에만 대기 작업을 완료하고, 그려야 할 프레임의 마지막 읽기 결과를 보관합니다.
+
+| 상황                                                       | 실행                                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 틱을 처리한 화면이며 이전 표본으로 계속 표시할 수 있음     | 이번 그리기에는 기존 표본을 사용합니다.                                 |
+| 다음 화면에서도 보간 여유가 있음                           | 먼저 준비하고 다음 호출에서 게시합니다.                                 |
+| 직전 보간 프레임의 마감이 null이거나 이번 표시 시각에 도달 | 즉시 남은 단계를 끝냅니다.                                              |
+| 한 프레임에서 여러 틱을 진행하거나 보조 타이머가 먼저 진행 | 다음 원본 변경 전 flush()로 남은 단계를 끝냅니다.                       |
+| 롤백·재동기화·시점 이동·종료                               | cancel() 후 이전 프레임 참조와 마감을 버리고 새 표본을 즉시 게시합니다. |
 
 - `enqueue`는 한 표본의 참조를 보관합니다. 준비 결과는 기존 화면과 독립적이어야 합니다. 대기 중 중복 등록과 재진입은 오류이며, 콜백 오류는 해당 작업을 폐기하고 호출자에게 전파합니다. 두 콜백은 동기 함수입니다.
-- `frame`은 그리기 직전에 한 번만 호출합니다. `frame`과 `flush`는 해당 호출에서 게시했을 때만 true를 반환합니다. 마감은 표시 시계와 같은 시간축의 값입니다. HUD가 더 빨리 갱신돼야 하면 두 마감 중 이른 값을 씁니다. 보간 버퍼의 설정 길이를 실제 여유로 간주하지 않습니다.
+- `frame`은 그리기 직전에 한 번만 호출합니다. `frame`과 `flush`는 해당 호출에서 게시했을 때만 true를 반환합니다. 마감은 표시 시계와 같은 시간축의 값입니다. 별도 마감이 있으면 두 마감 중 이른 값을 사용하고, 어느 쪽이든 즉시 게시가 필요하면 미루지 않습니다. 보간 버퍼의 설정 길이를 실제 여유로 간주하지 않습니다.
 - 이 도구는 타이머를 만들지 않습니다. 보조 경로에서도 원본을 수정하기 전에 반드시 작업을 끝내야 합니다. poll 중 복구가 일어날 수 있다면 복구 경로에서 대기를 취소하고 새 표본을 즉시 반영합니다.
 - 입력·명령 확정·충돌·승패·네트워크 처리는 미루지 않습니다. 조작부가 즉시 읽어야 하는 상태도 분리 대상에서 제외합니다. 표본을 늦게 게시하면 UI가 늦어질 수 있으므로 화면 간격과 표시 지연을 함께 재고, 표본에 여유가 없으면 동기 경로를 유지합니다.
 

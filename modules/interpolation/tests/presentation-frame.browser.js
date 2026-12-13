@@ -297,6 +297,82 @@ export async function runFrameChecks(page) {
                 JSON.stringify(FIXED_PATH) === JSON.stringify(LATEST_PATH),
             'fixed and latest-first policies represent identical pose and path at the same simulation time',
         );
+        // 한 화면의 두 표시 경로 중 하나만 이월해도 같은 시각·자세를 읽어야 한다.
+        {
+            const { PresentationStages: PRESENTATION_STAGES } = await import('/dist/simloop.js');
+            const OPTIONS = { stepMs: 100, delayMs: 200, clock: 'bounded' },
+                DIRECT = new PRESENTATION_RUNTIME(OPTIONS),
+                STAGED = new PRESENTATION_RUNTIME(OPTIONS),
+                ADAPTIVE = new PRESENTATION_RUNTIME({ ...OPTIONS, adaptiveMaxDelayMs: 300 });
+            const PACKET = (sequence, timeMs) => ({
+                sequence,
+                timeMs,
+                revision: 0,
+                mode: sequence ? 'continuous' : 'reset',
+                entities: [SHOT(timeMs)],
+            });
+            for (const CLOCK of [DIRECT, STAGED, ADAPTIVE]) {
+                CLOCK.capture(PACKET(0, 0), 1000);
+                CHECK(CLOCK.frame(1000).captureDeadlineMs(100) === null, 'reset needs the next sample immediately');
+                CLOCK.capture(PACKET(1, 100), 1100);
+            }
+            const BEFORE = STAGED.frame(1130);
+            DIRECT.frame(1130);
+            CHECK(
+                BEFORE.timeMs === 30 &&
+                    BEFORE.captureDeadlineMs(330) === 1200 &&
+                    BEFORE.captureDeadlineMs(331) === null &&
+                    BEFORE.captureDeadlineMs(100) === null &&
+                    BEFORE.captureDeadlineMs(99) === null,
+                'deadline uses simulation history floor and returns an absolute frame time',
+            );
+            CHECK(
+                FIXED_FRAME.captureDeadlineMs(1100) === null && ADAPTIVE.frame(1130).captureDeadlineMs(200) === null,
+                'fixed and adaptive clocks do not offer a staging deadline',
+            );
+            let invalid = false;
+            try {
+                BEFORE.captureDeadlineMs(NaN);
+            } catch (error) {
+                invalid = error instanceof TypeError;
+            }
+            CHECK(invalid, 'invalid sample times are diagnosed without consuming the frame');
+            const NEXT = PACKET(2, 200),
+                DEADLINE = BEFORE.captureDeadlineMs(NEXT.timeMs),
+                STAGES = new PRESENTATION_STAGES({
+                    prepare: ({ sequence, timeMs }) => PACKET(sequence, timeMs),
+                    publish: (packet) => STAGED.capture(packet, 1140),
+                });
+            DIRECT.capture(NEXT, 1140);
+            STAGES.enqueue(NEXT);
+            STAGES.frame(1140, DEADLINE, { advanced: true });
+            STAGES.frame(1160, DEADLINE);
+            for (const NOW of [1160, 1200, 1250]) {
+                if (NOW === DEADLINE) {
+                    CHECK(STAGES.frame(NOW, DEADLINE), 'publish before sampling at the deadline');
+                }
+                const A = DIRECT.frame(NOW),
+                    B = STAGED.frame(NOW);
+                CHECK(A.timeMs === B.timeMs && A.sample('b', 0).x === B.sample('b', 0).x, 'split paths stay aligned');
+            }
+            const PRIOR = STAGED.frame(1300);
+            CHECK(PRIOR.captureDeadlineMs(300) === null, 'the display has reached the latest sample');
+            STAGED.capture({ ...PACKET(0, 1000), revision: 1, mode: 'rollback' }, 1300);
+            let expired = false;
+            try {
+                PRIOR.captureDeadlineMs(1100);
+            } catch (error) {
+                expired = error.message === 'Presentation frame expired';
+            }
+            CHECK(expired && STAGED.frame(1300).captureDeadlineMs(1100) === null, 'revision drops the old deadline');
+            DIRECT.setRate(0, 1250);
+            CHECK(DIRECT.frame(1250).captureDeadlineMs(300) === null, 'pause cannot defer');
+            DIRECT.setRate(2, 1250);
+            CHECK(DIRECT.frame(1250).captureDeadlineMs(300) === null, 'replay speed cannot defer');
+            DIRECT.setRate(1, 1250);
+            DIRECT.finish({ tailMs: 100 }, 1250);
+            CHECK(DIRECT.frame(1250).captureDeadlineMs(300) === null, 'terminal tail cannot defer');
+        }
         // A visible game may be backgrounded or receive simulation ticks more slowly than wall time.
         // Its body, path and event clock must agree while the clock waits for the next sample.
         const BOUNDED = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' });
@@ -1516,6 +1592,7 @@ export async function runFrameChecks(page) {
             CHECK(BURST.frame(120).sample('burst', 0) === null, 'rollback discards abandoned terminal lifetimes');
         }
         return {
+            captureDeadline: 'PASS',
             terminalIntervals: 'PASS',
             boundedClock: 'PASS',
             boundedPauseAndRates: 'PASS',
