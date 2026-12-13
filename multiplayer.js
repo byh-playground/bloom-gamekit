@@ -4319,7 +4319,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.66";
+var VERSION = "0.67.67";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -8142,6 +8142,7 @@ var GraphHistory = class {
         code: "history-capacity",
         requiredBytes: NEXT,
         maxHistoryBytes: this.#maxBytes,
+        maxGraphHistoryBytes: this.#maxBytes,
         snapshotBytes: estimatedBytes
       });
     }
@@ -8185,6 +8186,7 @@ var StarRollbackReplica = class {
   #reservationLeadTicks;
   #primeHeadroomTicks;
   #maxHistoryBytes;
+  #maxGraphHistoryBytes;
   #onEvent;
   #onConfirmed;
   #history;
@@ -8212,6 +8214,7 @@ var StarRollbackReplica = class {
     windowTicks,
     tickMs,
     maxHistoryBytes,
+    maxGraphHistoryBytes,
     reservationLeadTicks,
     primeHeadroomTicks = 0,
     pollAcceptedCommands,
@@ -8222,6 +8225,11 @@ var StarRollbackReplica = class {
       throw new TypeError("Star rollback requires a local ID and deterministic callbacks");
     }
     this.#graphMode = validateStarRollbackAdapter(adapter);
+    if (!this.#graphMode && maxGraphHistoryBytes !== void 0) {
+      throw new TypeError(
+        "rollback maxGraphHistoryBytes requires a graph snapshot adapter (saveGraph/loadGraph); byte snapshots use maxHistoryBytes"
+      );
+    }
     this.#replica = createRegionInputReplica({
       ...region,
       step: (frame) => {
@@ -8238,6 +8246,7 @@ var StarRollbackReplica = class {
     this.#reservationLeadTicks = reservationLeadTicks;
     this.#primeHeadroomTicks = primeHeadroomTicks;
     this.#maxHistoryBytes = maxHistoryBytes;
+    this.#maxGraphHistoryBytes = maxGraphHistoryBytes;
     this.#reuseHistoryBuffers = adapter.reuseHistoryBuffers === true;
     this.#pollAcceptedCommands = pollAcceptedCommands;
     if (pollAcceptedCommands) {
@@ -8280,7 +8289,11 @@ var StarRollbackReplica = class {
   }
   #newHistory() {
     if (this.#graphMode) {
-      return new GraphHistory(this.#window + 1, this.#maxHistoryBytes, this.#adapter.estimateGraphBytes);
+      return new GraphHistory(
+        this.#window + 1,
+        this.#maxGraphHistoryBytes ?? this.#maxHistoryBytes,
+        this.#adapter.estimateGraphBytes
+      );
     }
     const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
     return new HISTORY(this.#window + 1, this.#maxHistoryBytes);
@@ -9195,7 +9208,13 @@ var MultiplayerController = class {
     }
     const MAX_BUFFERED = integer3(inputLimits.maxBufferedTicks ?? 120, "maxBufferedTicks", 1, 65536);
     if (rollback !== null && (topology !== "star-command" || typeof rollback !== "object" || Array.isArray(rollback) || Object.keys(rollback).some(
-      (key) => !["windowTicks", "maxHistoryBytes", "reservationLeadTicks", "primeHeadroomTicks"].includes(key)
+      (key) => ![
+        "windowTicks",
+        "maxHistoryBytes",
+        "maxGraphHistoryBytes",
+        "reservationLeadTicks",
+        "primeHeadroomTicks"
+      ].includes(key)
     ))) {
       throw new TypeError("Invalid star rollback settings");
     }
@@ -9217,6 +9236,13 @@ var MultiplayerController = class {
     const MAX_LEAD = Math.max(0, Math.min(RESERVATION_WINDOW - 1, ROLLBACK_WINDOW - 1));
     const RESERVATION_LEAD = RESERVATION_WINDOW && rollback ? integer3(rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD), "reservationLeadTicks", 0, MAX_LEAD) : 0;
     const PRIME_HEADROOM = integer3(rollback?.primeHeadroomTicks ?? 0, "primeHeadroomTicks", 0, MAX_LEAD);
+    const MAX_HISTORY_BYTES = rollback === null ? 0 : integer3(
+      rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
+      "rollback maxHistoryBytes",
+      1,
+      64 * 1024 * 1024
+    );
+    const MAX_GRAPH_HISTORY_BYTES = rollback?.maxGraphHistoryBytes === void 0 ? void 0 : integer3(rollback.maxGraphHistoryBytes, "rollback maxGraphHistoryBytes", 1, 512 * 1024 * 1024);
     if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
       throw new RangeError("Prediction headroom must cover the reservation lead");
     }
@@ -9272,12 +9298,8 @@ var MultiplayerController = class {
         windowTicks: ROLLBACK_WINDOW,
         ...RESERVATION_WINDOW ? { reservationLeadTicks: RESERVATION_LEAD } : {},
         primeHeadroomTicks: PRIME_HEADROOM,
-        maxHistoryBytes: integer3(
-          rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
-          "rollback maxHistoryBytes",
-          1,
-          64 * 1024 * 1024
-        )
+        maxHistoryBytes: MAX_HISTORY_BYTES,
+        ...MAX_GRAPH_HISTORY_BYTES === void 0 ? {} : { maxGraphHistoryBytes: MAX_GRAPH_HISTORY_BYTES }
       }),
       lockstep: PEER ? Object.freeze({
         ...PROFILES.rts,
@@ -9348,6 +9370,9 @@ var MultiplayerController = class {
    * Opt into bounded full-world prediction, leaving the host and wire contract unchanged.
    * The adapter provides step plus exactly one snapshot form: save/load bytes, or
    * saveGraph/loadGraph graphs (with optional estimateGraphBytes/exportConfirmed).
+   * rollback.maxHistoryBytes (default and cap 64 MiB) budgets retained byte
+   * snapshots; graph estimates use rollback.maxGraphHistoryBytes (cap 512 MiB,
+   * defaults to maxHistoryBytes), which a byte adapter must not set.
    * Reservation receipts may be delivered synchronously inside a submit's send;
    * rejectReservation queues them while the replica is busy instead of throwing.
    */
