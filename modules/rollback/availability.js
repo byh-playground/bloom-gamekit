@@ -448,12 +448,12 @@ export class Availability {
                 decision: null,
                 replay: null,
             });
+            // 투표와 전송에 같은 확정 해시를 쓴다. 저장 경계 사이의 틱을 두 번 복원하지 않는다.
+            ROUND.bootstrap = S._core ? S._exportBootstrap() : S._suspendedBootstrap;
             const VOTE = {
                 ...this.summary(now),
-                hash: S._core?.getStateHash(S._core.confirmedBoundary) ?? S._suspendedBootstrap?.hash ?? 0,
+                hash: ROUND.bootstrap?.hash ?? 0,
             };
-            // Captured once at the frozen, confirmed boundary; never exported per heartbeat.
-            ROUND.bootstrap = S._core ? S._exportBootstrap() : S._suspendedBootstrap;
             ROUND.sourceBaseTick = S.baseTick;
             ROUND.sourceEpoch = S.epoch;
             ROUND.original = saveSnapshot(S.adapter, new ByteBuffer()).slice();
@@ -588,7 +588,7 @@ export class Availability {
                 maxCatchupSteps: S.membership.maxCatchupSteps,
                 maxCatchupMs: S.membership.snapshotBudgetMs,
                 maxSnapshotBytes: S.profile.maxSnapshotBytes,
-                maxSuffixTicks: S.profile.checksumInterval,
+                maxSuffixTicks: S._checkpointInterval,
                 maxCommandBytes: S.profile.maxCommandBytes,
                 maxPendingCommands: S.profile.maxPendingCommands,
                 maxReplayBytes: S.membership.maxTransferBytes,
