@@ -2,7 +2,7 @@ import { CorrectionOffset, PresentationRuntime, RenderObject } from '../interpol
 import { createRegionInputHost, createRegionInputReplica } from '../region-sync/index.js';
 import { createSession, profiles } from '../rollback/index.js';
 import { createLoop } from '../simloop/index.js';
-import { StarRollbackReplica } from './star-rollback.js';
+import { StarRollbackReplica, validateStarRollbackAdapter } from './star-rollback.js';
 import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';
 
 export { CorrectionOffset, PresentationRuntime, RenderObject };
@@ -294,7 +294,13 @@ export class MultiplayerController {
         });
     }
 
-    /** Opt into bounded full-world prediction, leaving the host and wire contract unchanged. */
+    /**
+     * Opt into bounded full-world prediction, leaving the host and wire contract unchanged.
+     * The adapter provides step plus exactly one snapshot form: save/load bytes, or
+     * saveGraph/loadGraph graphs (with optional estimateGraphBytes/exportConfirmed).
+     * Reservation receipts may be delivered synchronously inside a submit's send;
+     * rejectReservation queues them while the replica is busy instead of throwing.
+     */
     createRollbackReplica({
         group,
         tick,
@@ -311,6 +317,7 @@ export class MultiplayerController {
         if (!POLICY) {
             throw new Error('Configure rollback on this MultiplayerController to create a rollback replica');
         }
+        validateStarRollbackAdapter(adapter);
         const REPLICA = new StarRollbackReplica({
             region: {
                 group,

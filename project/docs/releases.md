@@ -1,3 +1,9 @@
+## v0.67.66 (2026-12-13)
+
+- Multiplayer 중앙 확정형 롤백에 선택형 그래프 스냅샷 어댑터(`saveGraph`/`loadGraph`, 선택 `estimateGraphBytes`/`exportConfirmed`)를 추가했습니다. SDK가 틱 키 링을 소유하고 추정 바이트 합산으로 `maxHistoryBytes`를 강제하며, `exportConfirmed` 없는 그래프 모드 `saveConfirmed()`는 토큰 유출 대신 명시적 예외를 던집니다. 기존 바이트 어댑터 API와 동작은 그대로입니다.
+- 예약 영수증이 `submitLocal`의 `send` 안에서 동기적으로 도착해도 입력 경로가 죽지 않습니다. busy 중 도착한 `rejectReservation`은 내부 큐에 쌓였다가 제출 완료 후 도착 순서대로 적용되며, 실패 상태의 예외는 유지됩니다.
+- multiplayer README 예약 절에 `primeHeadroomTicks` 산정 절차와 소울모리 9/8, 곡갱이.io 5/4 대조 사례를 문서화했습니다. API 추가는 없습니다.
+
 ## v0.67.65 (2026-12-13)
 
 - 곡갱이.io 인풋 릴레이에서 나온 공통 조각을 일반화했습니다. deterministic에 상태 그래프 코덱(`encodeStateGraph` 등, 공유 참조·순환 보존)과 복제본 동등성 하네스(`runReplicaEquivalence`·`runRestoreEquivalence`), region-sync에 디싱크 해시 다수결(`createDesyncVote`)과 체크포인트 도너 조율(`createCheckpointCatchUp`), input에 축 인풋 양자화 코덱(`createAxisInputCodec`)을 추가하고 [결정론 시뮬레이션 규칙](./determinism-rules.md)을 문서화했습니다. 기존 API·동작은 그대로입니다.
