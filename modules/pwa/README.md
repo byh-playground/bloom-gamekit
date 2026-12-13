@@ -106,7 +106,7 @@ async function checkForUpdate() {
 
 ```
 install:  아무것도 받지 않음 → skipWaiting()
-activate: clients.claim(); 같은 scope의 이전 캐시 삭제(이전 precache 캐시 포함)
+activate: 같은 scope의 이전 precache 캐시만 삭제 → clients.claim()
 fetch(같은 origin GET):
   온라인 → fetch(request, { cache: 'no-cache' })   // 매번 서버에 재확인(GitHub Pages max-age=600 동안 이전 파일이 섞이지 않게)
            → 200이면 runtime 캐시 하나에 저장(오프라인 전용 사본)
@@ -115,7 +115,7 @@ fetch(커밋 고정 gamekit 주소) → cache-first(…:gamekit 캐시)
 그 밖의 cross-origin → 손대지 않음
 ```
 
-- 캐시 이름은 `bloom-pwa:<scope 경로>:runtime`과 `…:gamekit` 두 개입니다. 같은 origin의 다른 게임(GitHub Pages의 다른 경로) 캐시는 건드리지 않습니다.
+- 캐시 이름은 `bloom-pwa:<scope 경로>:runtime`과 `…:gamekit` 두 개입니다. 삭제 대상은 이전 생성기가 쓰던 정확한 `bloom-pwa:<현재 scope 경로>:<소문자 16자리 hex 해시>` 이름뿐입니다. 접두사만으로 삭제하지 않으며, 현재 캐시·다른 게임(GitHub Pages의 다른 경로)·접두사가 겹치는 하위 scope·소유권을 확인할 수 없는 캐시는 내용까지 보존합니다. 생성기로 만든 sw.js를 사용하고, 게임에서 별도의 origin 전체 캐시 삭제 코드를 두지 않습니다.
 - 서버 응답이 오류(404·5xx)여도 그대로 돌려주며 캐시로 바꾸지 않습니다. 캐시는 네트워크 오류일 때만 씁니다. 206(Range)·redirect 응답은 저장하지 않습니다.
 - 오프라인에 열리는 것은 worker가 페이지를 제어한 상태에서 한 번 읽은 파일뿐입니다. 첫 방문의 파일은 worker가 제어하기 전에 받으므로 사본이 없을 수 있어, **오프라인 시작은 두 번째 방문부터**입니다. 아직 읽지 않은 지연 자산은 오프라인에 없습니다.
 - 커밋 고정 gamekit 주소 외의 cross-origin(relay·광고·`pixel-physics`의 Matter 주소 등)은 캐시하지 않으므로, 그런 주소가 시작에 필요한 게임은 오프라인으로 시작하지 못합니다.
@@ -158,4 +158,4 @@ if (atSafeMenu()) {
 
 ## 범위
 
-예제 탭은 두지 않았습니다. service worker는 페이지와 같은 origin의 파일이어야 해서 htmlpreview 프리뷰에서 실행할 수 없습니다. 실제 동작은 [고정 브라우저 시나리오](./tests/pwa.e2e.mjs)가 확인합니다: 샘플 SVG로 임시 폴더에 생성 → manifest 필드·PNG 크기 → 두 번째 실행 무변경·check 통과 → 원본 변경 시 check 실패 → 실제 Chromium 첫 방문에 worker 제어·설치 때 받은 파일 없음·이전 precache 캐시 삭제 → `max-age=600` 서버에서 파일 배포 후 새로고침 한 번에 새 버전 → 오프라인 새로고침에 마지막 버전과 고정 gamekit 주소. 실기기·iOS Safari·실제 설치 창은 확인하지 못했습니다.
+예제 탭은 두지 않았습니다. service worker는 페이지와 같은 origin의 파일이어야 해서 htmlpreview 프리뷰에서 실행할 수 없습니다. 실제 동작은 [고정 브라우저 시나리오](./tests/pwa.e2e.mjs)가 확인합니다: 샘플 SVG로 임시 폴더에 생성 → manifest 필드·PNG 크기 → 두 번째 실행 무변경·check 통과 → 원본 변경 시 check 실패 → 실제 Chromium 첫 방문에 worker 제어·설치 때 받은 파일 없음·이전 precache 캐시만 삭제·다른 게임과 미확인 캐시의 내용 보존 → `max-age=600` 서버에서 파일 배포 후 새로고침 한 번에 새 버전 → 오프라인 새로고침에 마지막 버전과 고정 gamekit 주소. 실기기·iOS Safari·실제 설치 창은 확인하지 못했습니다.
