@@ -181,29 +181,30 @@ function controller(rollback) {
     console.log('Star rollback COW: corrected potion, replayed poison and confirmed-only join PASS');
 }
 
-// 합류자는 오래된 확정본과 서버 이력을, 기존 참가자는 짧은 로컬 이력을 쓴다.
-// 같은 전투를 매 예측 저장 모드와 병행해 확정·예측·재접속 결과를 비교한다.
+// 예측하면서 두 틱씩 확정한다. 먼저 표시한 효과, 중간 합류 요청, 뒤늦은
+// 보정, 예측 초기화가 새 확정본의 개수나 전투 결과를 바꾸면 안 된다.
 {
-    const POLICY = { windowTicks: 4, reservationLeadTicks: 0, primeHeadroomTicks: 3 };
-    function player(extra) {
-        const ONLINE = controller({ ...POLICY, ...extra });
+    const ONLINE = controller({
+        windowTicks: 4,
+        reservationLeadTicks: 0,
+        primeHeadroomTicks: 3,
+        confirmedSnapshotIntervalTicks: 1,
+        maxGraphHistoryBytes: 100, // 그래프 하나만 보관할 수 있다.
+    });
+    const HOST = ONLINE.createHost({ group: GROUP });
+    function player({ tick = 0, score = 0 } = {}) {
+        let state = { tick, score };
         const SAVES = [];
         const CONFIRMED = [];
         const CORRECTIONS = [];
-        const MEMBERS = new Map([
-            [1, 7],
-            [8, 5],
-        ]);
-        let state = { tick: 0, score: 0 };
+        const EFFECTS = [];
         const WORLD = ONLINE.createRollbackReplica({
             group: GROUP,
+            tick,
             localPlayerId: 'a',
             adapter: {
                 saveGraph() {
                     SAVES.push(state.tick);
-                    if (extra.confirmedReplayTicks) {
-                        assert.equal(state.tick, WORLD.confirmedBoundary);
-                    }
                     return { ...state };
                 },
                 loadGraph(graph) {
@@ -211,9 +212,12 @@ function controller(rollback) {
                 },
                 estimateGraphBytes: () => 100,
                 exportConfirmed: (graph) => Uint8Array.of(graph.tick, graph.score),
-                step({ tick, commands }) {
-                    assert.equal(state.tick++, tick);
-                    state.score += MEMBERS.get(tick) ?? 0;
+                step({ tick, commands, resimulating }) {
+                    assert.equal(state.tick, tick);
+                    state.tick++;
+                    if (!resimulating) {
+                        EFFECTS.push(tick);
+                    }
                     for (const COMMAND of commands) {
                         state.score += COMMAND.payload[0];
                     }
@@ -224,90 +228,140 @@ function controller(rollback) {
                     CORRECTIONS.push(event.maintenance === true);
                 }
             },
-            onConfirmed({ tick }) {
-                CONFIRMED.push(tick);
-                for (const AT of MEMBERS.keys()) {
-                    if (AT < WORLD.rollbackBaseTick) {
-                        MEMBERS.delete(AT);
-                    }
-                }
+            onConfirmed(frame) {
+                CONFIRMED.push(frame.tick);
             },
         });
         return {
-            online: ONLINE,
             world: WORLD,
             saves: SAVES,
             confirmed: CONFIRMED,
             corrections: CORRECTIONS,
+            effects: EFFECTS,
+            advance: (now, recovering = false) => ONLINE.advanceFrame({ now, replica: WORLD, recovering }),
             read: () => ({ ...state }),
         };
     }
-    const FULL = player({});
-    const SPARSE = player({ confirmedReplayTicks: 4, joinSnapshotTicks: 8, maxGraphHistoryBytes: 200 });
-    const HOST = FULL.online.createHost({ group: GROUP });
-    const WORLD = SPARSE.world;
-    const JOURNAL = new Map([[0, FULL.world.saveConfirmed()]]);
-    // 첫 예측 전 요청도 처리하고, 응답을 수정해도 보관한 그래프가 바뀌지 않는다.
-    WORLD.saveJoinSnapshot().bytes.fill(255);
-    assert.deepEqual(WORLD.saveJoinSnapshot(), JOURNAL.get(0));
-    for (const CLIENT of [FULL, SPARSE]) {
-        CLIENT.online.advanceFrame({ now: 0, replica: CLIENT.world });
-    }
-    assert.deepEqual(SPARSE.saves, [0]);
-    for (let tick = 0; tick < 24; tick++) {
-        if (tick === 3 || tick === 8 || tick === 16) {
-            assert.equal(HOST.reserve('b', tick, Uint8Array.of(11), tick), 'accepted');
-        }
-        const BATCH = HOST.seal(tick + 1);
-        for (const CLIENT of [FULL, SPARSE]) {
-            CLIENT.world.replica.receive('relay', BATCH);
-            CLIENT.online.advanceFrame({ now: (tick + 1) * 50, replica: CLIENT.world });
-        }
-        JOURNAL.set(tick + 1, FULL.world.saveConfirmed());
-        assert.deepEqual(SPARSE.read(), FULL.read());
-        assert.ok(WORLD.confirmedBoundary - WORLD.rollbackBaseTick < 4);
-        const BEFORE = SPARSE.saves.length;
-        const JOIN_TICK = WORLD.joinSnapshotTick;
-        assert.ok(tick + 1 - JOIN_TICK < 12);
-        assert.deepEqual(WORLD.saveJoinSnapshot(), JOURNAL.get(JOIN_TICK));
-        assert.equal(SPARSE.saves.length, BEFORE);
-        if (tick === 5) {
-            assert.equal(JOIN_TICK, 0);
-            assert.deepEqual(SPARSE.corrections, [false]);
-            assert.deepEqual(WORLD.saveConfirmed(), JOURNAL.get(6));
-            assert.deepEqual(SPARSE.corrections, [false, true]);
-            assert.deepEqual(SPARSE.read(), FULL.read());
-        }
-        if (tick === 10) {
-            assert.ok(JOIN_TICK >= 8);
-            assert.equal(WORLD.resetPrediction(), true);
-            assert.equal(FULL.world.resetPrediction(), true);
-            assert.deepEqual(SPARSE.read(), FULL.read());
-        }
-    }
-    assert.deepEqual(SPARSE.confirmed, FULL.confirmed);
-    assert.ok(SPARSE.corrections.filter(Boolean).length > 1);
-    assert.ok(SPARSE.saves.length < 12);
-    // 합류본과 로컬 복원본이 갈라지면 두 그래프를 모두 예산에 포함한다.
-    const LIMITED = player({ confirmedReplayTicks: 1, joinSnapshotTicks: 8, maxGraphHistoryBytes: 150 });
-    LIMITED.online.advanceFrame({ now: 0, replica: LIMITED.world });
-    LIMITED.world.replica.receive('relay', LIMITED.online.createHost({ group: GROUP }).seal(1));
-    assert.throws(() => LIMITED.online.advanceFrame({ now: 50, replica: LIMITED.world }), {
-        code: 'history-capacity',
-        requiredBytes: 200,
-    });
-    assert.throws(() => controller({ joinSnapshotTicks: 8 }), /confirmedReplayTicks/);
-    assert.throws(() => controller({ confirmedReplayTicks: 0 }), RangeError);
-    console.log('Star confirmed graphs: join journal, exact export, membership replay and budget PASS');
+    const P = player();
+    const WORLD = P.world;
+    WORLD.saveConfirmed().bytes.fill(255);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 0, bytes: Uint8Array.of(0, 0) });
+    P.advance(0);
+    assert.deepEqual(P.saves, [0]);
+    assert.equal(WORLD.tick, 4);
+    WORLD.replica.receive('relay', HOST.seal(2));
+    P.advance(50);
+    assert.deepEqual(P.saves, [0, 1, 2]);
+    assert.deepEqual(P.corrections, [true]);
+    const DONOR = WORLD.saveConfirmed();
+    assert.deepEqual(DONOR, { tick: 2, bytes: Uint8Array.of(2, 0) });
+    const JOINER = player({ tick: DONOR.tick, score: DONOR.bytes[1] });
+    WORLD.invalidateFrom(3);
+    P.advance(51);
+    assert.deepEqual(P.saves, [0, 1, 2]); // 새 확정 없이 순수 재예측만 실행했다.
+    assert.equal(HOST.reserve('b', 0, Uint8Array.of(7), 3), 'accepted');
+    const PACKET = HOST.seal(4);
+    WORLD.replica.receive('relay', PACKET);
+    JOINER.world.replica.receive('relay', PACKET);
+    P.advance(100);
+    JOINER.advance(100, true);
+    assert.deepEqual(P.corrections, [true, false, false]);
+    assert.deepEqual(P.confirmed, [0, 1, 2, 3]);
+    assert.deepEqual(P.effects, [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 4, bytes: Uint8Array.of(4, 7) });
+    assert.deepEqual(WORLD.saveConfirmed(), JOINER.world.saveConfirmed());
+    assert.equal(WORLD.resetPrediction(), true);
+    assert.deepEqual(P.read(), JOINER.read());
+    assert.deepEqual(WORLD.saveConfirmed(), JOINER.world.saveConfirmed());
+    assert.deepEqual(P.saves, [0, 1, 2, 3, 4]);
+    assert.deepEqual(JOINER.saves, [3, 4]); // 따라잡기 중에는 시작 상태도 따로 저장하지 않는다.
+    assert.throws(
+        () =>
+            ONLINE.createRollbackReplica({
+                group: GROUP,
+                localPlayerId: 'a',
+                adapter: { save: () => new Uint8Array(), load() {}, step() {} },
+            }),
+        /confirmedSnapshotIntervalTicks/,
+    );
+    assert.throws(() => controller({ confirmedSnapshotIntervalTicks: 0 }), RangeError);
+    console.log('Star confirmed ticks: one save per seal, joined recovery, replay and reset PASS');
 }
 
-// 이력 정리 도중 수락된 명령이 도착하면 실제 보정으로 취급한다.
+// 도중 합류로 7틱에서 시작한다. 다음 저장은 7+3이며 8틱의 멤버십은
+// 확정됐더라도 그때까지 재실행에 필요하다. 9~10틱 배치는 저장 경계를 통과한다.
 {
     const ONLINE = controller({
         windowTicks: 4,
         reservationLeadTicks: 0,
         primeHeadroomTicks: 3,
-        confirmedReplayTicks: 1,
+        confirmedSnapshotIntervalTicks: 3,
+    });
+    const HOST = ONLINE.createHost({ group: GROUP, tick: 7 });
+    let state = { tick: 7, score: 0 };
+    const MEMBERS = new Map([[8, 5]]);
+    const SAVES = [];
+    let restores = 0;
+    const WORLD = ONLINE.createRollbackReplica({
+        group: GROUP,
+        tick: 7,
+        localPlayerId: 'a',
+        adapter: {
+            saveGraph() {
+                SAVES.push(state.tick);
+                return { ...state };
+            },
+            loadGraph(graph) {
+                restores++;
+                state = { ...graph };
+            },
+            exportConfirmed: (graph) => Uint8Array.of(graph.tick, graph.score),
+            step({ tick, commands }) {
+                assert.equal(state.tick, tick);
+                state.tick++;
+                state.score += MEMBERS.get(tick) ?? 0;
+                for (const COMMAND of commands) {
+                    state.score += COMMAND.payload[0];
+                }
+            },
+        },
+        onConfirmed() {
+            for (const TICK of MEMBERS.keys()) {
+                if (TICK < WORLD.rollbackBaseTick) {
+                    MEMBERS.delete(TICK);
+                }
+            }
+        },
+    });
+    ONLINE.advanceFrame({ now: 0, replica: WORLD });
+    WORLD.replica.receive('relay', HOST.seal(9));
+    ONLINE.advanceFrame({ now: 50, replica: WORLD });
+    assert.equal(restores, 0);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 7, bytes: Uint8Array.of(7, 0) });
+    assert.equal(WORLD.resetPrediction(), true);
+    assert.deepEqual(state, { tick: 9, score: 5 });
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 7, bytes: Uint8Array.of(7, 0) });
+    ONLINE.advanceFrame({ now: 100, replica: WORLD });
+    assert.equal(HOST.reserve('b', 0, Uint8Array.of(11), 10), 'accepted');
+    WORLD.replica.receive('relay', HOST.seal(11));
+    ONLINE.advanceFrame({ now: 150, replica: WORLD });
+    assert.deepEqual(SAVES, [7, 10]);
+    assert.equal(WORLD.rollbackBaseTick, 10);
+    assert.equal(MEMBERS.size, 0);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 10, bytes: Uint8Array.of(10, 5) });
+    assert.equal(WORLD.resetPrediction(), true);
+    assert.deepEqual(state, { tick: 11, score: 16 });
+    assert.deepEqual(SAVES, [7, 10]);
+    console.log('Star confirmed interval: retained join graph, sealed membership tail and exact reset PASS');
+}
+
+// 이력 갱신 도중 수락된 명령이 도착하면 실제 보정으로 취급한다.
+{
+    const ONLINE = controller({
+        windowTicks: 4,
+        reservationLeadTicks: 0,
+        primeHeadroomTicks: 3,
+        confirmedSnapshotIntervalTicks: 1,
     });
     const HOST = ONLINE.createHost({ group: GROUP });
     const CORRECTIONS = [];

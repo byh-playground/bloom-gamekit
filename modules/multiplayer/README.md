@@ -147,7 +147,7 @@ function frame(now) {
 
 - 입력 이벤트에서 전송하고, 다음 예정된 예측 스텝에서 실전과 같은 게임 규칙을 실행합니다. 서버 seal이나 다른 플레이어의 입력은 기다리지 않습니다. 다음 새 로컬 명령이 보이지 않는 다른 플레이어는 게임이 이미 보관한 held 상태대로 계속 실행합니다. 틱당 가변 dt를 만들지 않습니다.
 - `world.tick`은 예측을 포함한 **다음 실행 틱**, `world.confirmedBoundary`는 실행된 확정 세계의 **exclusive** 경계입니다. 서버의 `world.replica.sealedThrough`와는 적용 대기량 때문에 다를 수 있습니다. `world.replica`는 서버 수신·명단 관리용이고, 직접 advance하면 안 됩니다.
-- 예측 배치가 같으면 그 틱은 다시 실행하지 않습니다. 다른 경우 가장 이른 불일치 직전 상태를 복원하고, 같은 범위의 서버 명령 순서·payload를 사용한 뒤 남은 예측 꼬리를 재실행합니다. `rollback`과 `reconciled` 이벤트의 `{from, target}`은 각각 복원할 시작 틱과 재실행이 끝난 exclusive 경계입니다.
+- 기본 모드에서는 예측 배치가 같으면 그 틱은 다시 실행하지 않습니다. 다른 경우 가장 이른 불일치 직전 상태를 복원하고, 같은 범위의 서버 명령 순서·payload를 사용한 뒤 남은 예측 꼬리를 재실행합니다. `rollback`과 `reconciled` 이벤트의 `{from, target}`은 각각 복원할 시작 틱과 재실행이 끝난 exclusive 경계입니다.
 - 전송 실패는 예측하지 않습니다. 전송 성공은 서버 반영 확인이 아닙니다. 추정 틱이 확정됐는데 해당 입력이 없으면 그 추정은 만료되며, 미래로 자동 이동하거나 one-shot을 재전송하지 않습니다. 같은 명령이 실제 서버 확정에서 더 늦게 적용되면 해당 틱에서 한 번만 실행합니다. 건너뛴 speculative slot 때문에 정식 전송을 누락시키지 않습니다.
 - 예측 경계는 기본 3틱(20 TPS에서 최대 150ms), 설정 범위 1~32틱 및 region buffer 이내입니다. 경계까지 가면 해당 클라이언트의 월드 틱만 추가 확정을 기다리고 네트워크 수신·화면 그리기는 계속합니다. 정상 적용은 프레임당 스텝과 CPU 예산으로 제한합니다. 이미 시작한 보정의 재실행은 중간 세계를 노출하지 않고 완료하며 예산을 초과할 수 있습니다. 히스토리 예산 초과나 adapter 실패는 명시적 오류이며 조용히 상태를 잃지 않습니다. 전체 전투의 저장·재실행 비용은 소비 게임에서 실제로 측정해야 합니다.
 - `adapter.save`는 규칙에 영향을 주는 상태를 모두 담은 `Uint8Array`를, `load`와 `step`은 DOM·오디오·저장소를 갱신하지 않는 결정론적 동작을 제공합니다. 예측과 재실행에서도 필요한 전투 이벤트는 틱/안정된 이벤트 ID로 journal에 계산하되, 재실행 전 `rollback` 이벤트에서 그 구간의 이전 journal을 무효화합니다. `onConfirmed`는 일치로 스텝을 생략한 경우에도 틱당 한 번 호출됩니다. 소리·보상 같은 되돌릴 수 없는 효과는 그때 확정 journal만 읽어 실행합니다. 확정 콜백에서 다시 시뮬레이션하지 않습니다.
@@ -179,43 +179,47 @@ adapter: {
 
 #### 확정 상태만 저장하는 그래프 롤백
 
-기본 모드는 예측 틱마다 상태를 저장합니다. 그래프 어댑터에서 `rollback.confirmedReplayTicks`를 설정하면 확정된 상태 하나와 이후의 확정 입력을 보관합니다. `joinSnapshotTicks`도 설정하면 같은 그래프를 중간 합류자에게 재사용하다가 주기가 지난 뒤 확보한 다음 확정본으로 교체합니다.
+기본 모드는 예측 틱마다 게임 상태를 기록합니다. 그래프 어댑터에서 `rollback.confirmedSnapshotIntervalTicks`를 지정하면 **N틱이 확정될 때마다** 최신 확정 그래프 하나를 갱신합니다. 중간 합류와 로컬 보정은 이 그래프를 함께 사용합니다. 저장 간격은 1부터 `inputLimits.maxBufferedTicks`까지 선택할 수 있습니다.
 
 ```js
-// 30 TPS 예시. 확정 입력을 순서대로 재실행하는 비용을 실측해 간격을 정합니다.
 const online = new MultiplayerController({
     protocol: 'raid-v1',
     topology: 'star-command',
     tickRate: 30,
     rollback: {
-        windowTicks: 12, // 플레이어가 앞서 실행할 수 있는 거리
-        confirmedReplayTicks: 12, // 로컬 보정에서 추가로 되짚을 확정 입력의 한도
-        joinSnapshotTicks: 150, // 약 5초마다 다음 확정본을 합류용으로 공유
+        windowTicks: 12, // 앞서 실행할 수 있는 예측 거리
+        confirmedSnapshotIntervalTicks: 3, // 30 TPS라면 확정 100ms마다 저장. 1이면 매 확정 틱.
     },
 });
 const events = new Map();
 const world = online.createRollbackReplica({
     group,
     localPlayerId,
-    adapter, // 아래 예제. step은 재실행할 때도 events.get(tick)을 적용해야 합니다.
+    adapter, // step은 재실행 때도 events.get(tick)을 적용해야 합니다.
     onConfirmed() {
-        // 첫 확정 직후 멤버십을 지우면 이후 롤백에서 합류·퇴장 기록이 누락됩니다.
+        // 저장 경계 이후의 합류와 퇴장은 확정됐어도 재실행에 필요합니다.
         for (const tick of events.keys()) {
             if (tick < world.rollbackBaseTick) events.delete(tick);
         }
     },
+    onEvent(event) {
+        if (event.type === 'reconciled' && !event.maintenance) refreshAfterCorrection();
+    },
 });
-let cached; // 방이나 복제본을 교체할 때 캐시도 버립니다.
-function checkpointForJoin() {
-    if (cached?.tick !== world.joinSnapshotTick) cached = world.saveJoinSnapshot();
-    return cached; // 전송 시 bytes를 변경하거나 버퍼를 분리하지 마세요.
+function sendCheckpoint() {
+    // 같은 경계의 반복 요청에는 저장이나 재실행이 없습니다. 인코딩은 요청마다 하므로
+    // 필요하면 복제본별로 rollbackBaseTick을 키로 전송 바이트를 재사용합니다.
+    const { tick, bytes } = world.saveConfirmed();
+    sendToJoiner(tick, bytes);
 }
 ```
 
-- `confirmedReplayTicks`는 1부터 `inputLimits.maxBufferedTicks`까지입니다. 예측이 틀리면 로컬 확정본부터 다시 실행하고 확정 경계에서만 다음 로컬 상태를 저장합니다. 예측이 계속 맞아도 확정 입력이 설정량만큼 쌓인 채 예측이 앞서 있으면 한 번 재실행해 이력을 줄입니다. 재실행은 한 프레임 안에 끝내므로 조용한 구간과 입력이 잦은 구간을 모두 측정하세요.
-- 입력을 바꾸지 않은 이력 갱신이나 정확한 조회의 완료에만 `reconciled.maintenance === true`가 옵니다. 이때 효과음을 다시 내거나 표시를 초기화할 필요가 없습니다. 재실행 중 받은 입력이 예측을 바꾸면 일반 보정으로 통지합니다.
-- 선택 사항인 `joinSnapshotTicks`는 양의 안전 정수입니다. 도너의 `saveJoinSnapshot()`은 저장된 확정본의 `{tick, bytes}`를 반환합니다. 합류 주기만을 위해 재실행하지 않으므로 서버는 주기 외에도 로컬 재실행 한도와 전송 지연을 더해 입력과 멤버십을 보관해야 합니다. 합류자는 반환된 tick부터 빠짐없이 재생합니다. 주기를 생략하면 로컬 복원 기준을 내보냅니다.
-- `saveConfirmed()`는 항상 최신 확정 상태를 내보냅니다. 이때 확정 입력과 기존 예측을 동기적으로 재실행할 수 있어 디버그나 최신 상태가 필요한 경우에만 사용합니다. 별개로 보관하는 합류본과 로컬 그래프는 `estimateGraphBytes` 예산에 둘 다 포함합니다. 둘이 한 상태를 공유하면 한 번만 계상합니다.
+- 7틱부터 시작하고 간격이 3이면 7·10·13 경계에 저장합니다. 시작 상태는 생성 시점에 아직 준비되지 않을 수 있어 최초 사용 때 한 번 확보합니다. 간격 1에서 확정 입력부터 따라잡는 합류자는 바로 다음 확정 틱을 저장합니다.
+- 9틱과 10틱을 한 번에 확정하면 9틱을 적용한 직후 경계 10을 저장합니다. 10틱 입력은 별도로 남깁니다. `world.confirmedBoundary`는 11이지만 `world.rollbackBaseTick`과 `saveConfirmed().tick`은 10입니다. 합류자에게 **반환된 tick부터**의 입력과 멤버십을 서버 저널에서 보내세요. 저장 간격과 전송 지연을 모두 감당할 만큼 저널을 확보하세요.
+- `resetPrediction()`은 저장된 상태에 이후의 확정 입력을 최대 N−1틱 재적용해 최신 확정 상태로 돌아갑니다. 다시 저장하지 않습니다. 예측과 재예측에서도 저장하지 않습니다.
+- 예측이 앞서고 저장 경계를 지나면 이전 확정 상태에서 새 확정 입력을 적용하고 남은 예측을 다시 수행합니다. 저장 경계 사이에서 입력이 기존 예측과 같으면 이 과정을 생략합니다. `resimulating: true`일 때 효과음과 시각 효과를 중복 재생하지 마세요.
+- `rollback.maintenance`는 입력이 같을 때의 저장 경계 갱신 표시입니다. 도중에 변경된 명령이 수신되면 `reconciled.maintenance`가 생략됩니다. 실제 보정 횟수와 표시 초기화 여부는 완료 이벤트로 판단합니다. 간격이 짧으면 상태를 자주 저장하고 길면 한 번에 재실행하는 입력이 늘어납니다. 지연이 적은 구간과 잦은 보정 구간을 모두 측정하세요.
+- v0.67.70의 `confirmedReplayTicks`와 `joinSnapshotTicks`는 위의 설정 하나로 교체합니다. `saveJoinSnapshot()`과 `joinSnapshotTick`은 `saveConfirmed()`와 `rollbackBaseTick`으로 전환합니다. 항상 최신 확정 경계를 내보내려면 간격 1을 사용하세요.
 
 #### 예제 — 회복 입력이 취소됐을 때 체력과 물약을 함께 되돌리기
 

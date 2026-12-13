@@ -1,3 +1,7 @@
+## v0.67.71 (2026-12-13)
+
+- multiplayer의 [확정 상태만 저장하는 그래프 롤백](../../modules/multiplayer/README.md#확정-상태만-저장하는-그래프-롤백)에 `rollback.confirmedSnapshotIntervalTicks`를 추가했습니다. 확정 N틱마다 하나의 그래프를 갱신하고 합류와 보정에 함께 사용합니다. v0.67.70의 별도 보정·합류 주기 설정과 합류 전용 API를 제거했습니다. 기존 기본 모드는 유지됩니다.
+
 ## v0.67.70 (2026-12-13)
 
 - multiplayer의 [확정 상태만 저장하는 그래프 롤백](../../modules/multiplayer/README.md#확정-상태만-저장하는-그래프-롤백)에서 `confirmedReplayTicks`로 로컬 재실행 길이를 제한하고 `joinSnapshotTicks`로 중간 합류에 재사용할 확정본의 갱신 간격을 지정할 수 있습니다. 기존 설정의 저장 방식은 유지됩니다.

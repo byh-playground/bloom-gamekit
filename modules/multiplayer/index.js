@@ -121,8 +121,7 @@ export class MultiplayerController {
                             'windowTicks',
                             'maxHistoryBytes',
                             'maxGraphHistoryBytes',
-                            'confirmedReplayTicks',
-                            'joinSnapshotTicks',
+                            'confirmedSnapshotIntervalTicks',
                             'reservationLeadTicks',
                             'primeHeadroomTicks',
                         ].includes(key),
@@ -174,17 +173,15 @@ export class MultiplayerController {
             rollback?.maxGraphHistoryBytes === undefined
                 ? undefined
                 : integer(rollback.maxGraphHistoryBytes, 'rollback maxGraphHistoryBytes', 1, 512 * 1024 * 1024);
-        const CONFIRMED_REPLAY =
-            rollback?.confirmedReplayTicks === undefined
+        const INTERVAL =
+            rollback?.confirmedSnapshotIntervalTicks === undefined
                 ? undefined
-                : integer(rollback.confirmedReplayTicks, 'rollback confirmedReplayTicks', 1, MAX_BUFFERED);
-        const JOIN_SNAPSHOT =
-            rollback?.joinSnapshotTicks === undefined
-                ? undefined
-                : integer(rollback.joinSnapshotTicks, 'rollback joinSnapshotTicks', 1, Number.MAX_SAFE_INTEGER);
-        if (JOIN_SNAPSHOT !== undefined && CONFIRMED_REPLAY === undefined) {
-            throw new RangeError('joinSnapshotTicks requires confirmedReplayTicks');
-        }
+                : integer(
+                      rollback.confirmedSnapshotIntervalTicks,
+                      'rollback confirmedSnapshotIntervalTicks',
+                      1,
+                      MAX_BUFFERED,
+                  );
         if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
             throw new RangeError('Prediction headroom must cover the reservation lead');
         }
@@ -248,8 +245,7 @@ export class MultiplayerController {
                           ...(RESERVATION_WINDOW ? { reservationLeadTicks: RESERVATION_LEAD } : {}),
                           primeHeadroomTicks: PRIME_HEADROOM,
                           maxHistoryBytes: MAX_HISTORY_BYTES,
-                          ...(CONFIRMED_REPLAY === undefined ? {} : { confirmedReplayTicks: CONFIRMED_REPLAY }),
-                          ...(JOIN_SNAPSHOT === undefined ? {} : { joinSnapshotTicks: JOIN_SNAPSHOT }),
+                          ...(INTERVAL === undefined ? {} : { confirmedSnapshotIntervalTicks: INTERVAL }),
                           ...(MAX_GRAPH_HISTORY_BYTES === undefined
                               ? {}
                               : { maxGraphHistoryBytes: MAX_GRAPH_HISTORY_BYTES }),
@@ -337,10 +333,9 @@ export class MultiplayerController {
      * rollback.maxHistoryBytes (default and cap 64 MiB) budgets retained byte
      * snapshots; graph estimates use rollback.maxGraphHistoryBytes (cap 512 MiB,
      * defaults to maxHistoryBytes), which a byte adapter must not set.
-     * Graphs may opt into rollback.confirmedReplayTicks to keep only confirmed
-     * state plus commands. Retain membership events from replica.rollbackBaseTick.
-     * Optional rollback.joinSnapshotTicks shares an older confirmed checkpoint
-     * across joins. The server must retain its matching command/event journal.
+     * With rollback.confirmedSnapshotIntervalTicks, keep one graph every N
+     * confirmed ticks and at most N-1 command rows. Preserve membership from
+     * world.rollbackBaseTick. Prediction and its replay write no graphs.
      * Reservation receipts may be delivered synchronously inside a submit's send;
      * rejectReservation queues them while the replica is busy instead of throwing.
      */
