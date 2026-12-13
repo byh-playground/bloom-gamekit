@@ -1,3 +1,7 @@
+## v0.67.69 (2026-12-13)
+
+- deterministic에 [`createCowComponent`](../../modules/deterministic/README.md#블록-cow)를 추가했습니다. 숫자 상태를 저장한 뒤 처음 쓰는 블록만 복사합니다. [멀티플레이 예제](../../modules/multiplayer/README.md#그래프-스냅샷-어댑터)에서 예측을 되돌리고 중간 합류자에게 확정된 값만 보내는 방법을 확인할 수 있습니다.
+
 ## v0.67.68 (2026-12-13)
 
 - interpolation의 `PresentationRuntime.frame().captureDeadlineMs(nextTimeMs)`가 다음 연속 표본의 게시 마감을 알려 줍니다. 표시 이력이 밀리거나 현재 표본을 다 썼으면 `null`을 반환합니다. 기존 시계와 표본 처리는 그대로입니다.
