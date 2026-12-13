@@ -1378,7 +1378,7 @@ function writeRenderModel(plan, model, values, shapes) {
     return model;
   }
   writeWholeModel(plan, model, values, shapes);
-  WRITTEN.set(model, { plan, values: values.slice(), shapes: shapes.slice() });
+  WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
   return model;
 }
 function writeRenderFields(plan, model, values, indices) {
@@ -2032,7 +2032,7 @@ var PresentationRuntime = class {
             }
           }
         }
-        const TRACK = REUSE_FROM ? OLD : REUSABLE ?? {}, OLD_PATH = OLD?.path, OLD_TIME_MS = OLD?.timeMs, MODEL = SAME ? OLD.model : {}, SAMPLE_VALUES = SAME ? OLD.sampleValues : void 0;
+        const TRACK = REUSE_FROM ? OLD : REUSABLE ?? {}, OLD_PATH = OLD?.path, OLD_TIME_MS = OLD?.timeMs, MODEL = SAME ? OLD.model : {}, SAMPLE_VALUES = SAME || MATCHES && PLAN.flatNumeric ? OLD.sampleValues : void 0;
         TRACK.id = ENTITY.id;
         TRACK.generation = GENERATION;
         TRACK.plan = PLAN;
@@ -2502,6 +2502,10 @@ var ActorRegistry = class {
     }
     return this.#actors.delete(root);
   }
+  /**
+   * 방 교체처럼 모든 액터의 세대를 끊을 때 호출합니다.
+   * 같은 방의 보정은 생존 액터를 유지하고 새 revision의 reset 또는 rollback 패킷을 캡처합니다.
+   */
   reset() {
     for (const ACTOR of this.#actors.values()) {
       resetParts(ACTOR.parts);
@@ -2592,7 +2596,10 @@ var TransformPose = class extends RenderObject {
   }
   static apply(node, pose) {
     node.position.set(pose.x, pose.y, pose.z);
-    node.rotation.set(pose.rx, pose.ry, pose.rz);
+    const ROTATION = node.rotation;
+    if (!Object.is(ROTATION.x, pose.rx) || !Object.is(ROTATION.y, pose.ry) || !Object.is(ROTATION.z, pose.rz)) {
+      ROTATION.set(pose.rx, pose.ry, pose.rz);
+    }
   }
 };
 var SpritePose = class extends RenderObject {

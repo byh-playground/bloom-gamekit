@@ -1500,16 +1500,9 @@ function createPoseCorrection(three, { durationMs = 100, position = true } = {})
   if (!Number.isFinite(durationMs) || durationMs <= 0 || typeof position !== "boolean") {
     throw new RangeError("Invalid pose correction options");
   }
-  const SHOWN_POSITION = position ? new three.Vector3() : null;
-  const BASE_POSITION = position ? new three.Vector3() : null;
-  const POSITION_OFFSET = position ? new three.Vector3() : null;
-  const SHOWN_SCALE = new three.Vector3();
-  const BASE_SCALE = new three.Vector3();
-  const SCALE_OFFSET = new three.Vector3();
-  const SHOWN_ROTATION = new three.Quaternion();
-  const BASE_ROTATION = new three.Quaternion();
-  const ROTATION_OFFSET = new three.Quaternion();
-  const SAMPLED_ROTATION = new three.Quaternion();
+  let shownPosition, basePosition, positionOffset;
+  let shownScale, baseScale, scaleOffset;
+  let shownRotation, baseRotation, rotationOffset, sampledRotation;
   let startedAt = 0;
   let lastTime = -Infinity;
   let translating = false;
@@ -1532,21 +1525,30 @@ function createPoseCorrection(three, { durationMs = 100, position = true } = {})
       scaling = !sameVector(shown.scale, target.scale);
       rotating = !sameOrientation(shown.quaternion, target.quaternion);
       if (translating) {
-        SHOWN_POSITION.copy(shown.position);
-        BASE_POSITION.copy(target.position);
-        POSITION_OFFSET.subVectors(SHOWN_POSITION, BASE_POSITION);
+        shownPosition ??= new three.Vector3();
+        basePosition ??= new three.Vector3();
+        positionOffset ??= new three.Vector3();
+        shownPosition.copy(shown.position);
+        basePosition.copy(target.position);
+        positionOffset.subVectors(shownPosition, basePosition);
       }
       if (scaling) {
-        SHOWN_SCALE.copy(shown.scale);
-        BASE_SCALE.copy(target.scale);
-        SCALE_OFFSET.subVectors(SHOWN_SCALE, BASE_SCALE);
+        shownScale ??= new three.Vector3();
+        baseScale ??= new three.Vector3();
+        scaleOffset ??= new three.Vector3();
+        shownScale.copy(shown.scale);
+        baseScale.copy(target.scale);
+        scaleOffset.subVectors(shownScale, baseScale);
       }
       if (rotating) {
-        SHOWN_ROTATION.copy(shown.quaternion);
-        BASE_ROTATION.copy(target.quaternion);
-        ROTATION_OFFSET.copy(BASE_ROTATION).invert().multiply(SHOWN_ROTATION).normalize();
-        if (ROTATION_OFFSET.w < 0) {
-          ROTATION_OFFSET.set(-ROTATION_OFFSET.x, -ROTATION_OFFSET.y, -ROTATION_OFFSET.z, -ROTATION_OFFSET.w);
+        shownRotation ??= new three.Quaternion();
+        baseRotation ??= new three.Quaternion();
+        rotationOffset ??= new three.Quaternion();
+        shownRotation.copy(shown.quaternion);
+        baseRotation.copy(target.quaternion);
+        rotationOffset.copy(baseRotation).invert().multiply(shownRotation).normalize();
+        if (rotationOffset.w < 0) {
+          rotationOffset.set(-rotationOffset.x, -rotationOffset.y, -rotationOffset.z, -rotationOffset.w);
         }
       }
       return translating || rotating || scaling;
@@ -1562,25 +1564,26 @@ function createPoseCorrection(three, { durationMs = 100, position = true } = {})
       }
       const REMAINING = 1 - PROGRESS;
       if (translating) {
-        if (PROGRESS === 0 && target.position.equals(BASE_POSITION)) {
-          target.position.copy(SHOWN_POSITION);
+        if (PROGRESS === 0 && target.position.equals(basePosition)) {
+          target.position.copy(shownPosition);
         } else {
-          target.position.addScaledVector(POSITION_OFFSET, REMAINING);
+          target.position.addScaledVector(positionOffset, REMAINING);
         }
       }
       if (rotating) {
-        if (PROGRESS === 0 && target.quaternion.equals(BASE_ROTATION)) {
-          target.quaternion.copy(SHOWN_ROTATION);
+        if (PROGRESS === 0 && target.quaternion.equals(baseRotation)) {
+          target.quaternion.copy(shownRotation);
         } else {
-          SAMPLED_ROTATION.identity().slerp(ROTATION_OFFSET, REMAINING);
-          target.quaternion.multiply(SAMPLED_ROTATION).normalize();
+          sampledRotation ??= new three.Quaternion();
+          sampledRotation.identity().slerp(rotationOffset, REMAINING);
+          target.quaternion.multiply(sampledRotation).normalize();
         }
       }
       if (scaling) {
-        if (PROGRESS === 0 && target.scale.equals(BASE_SCALE)) {
-          target.scale.copy(SHOWN_SCALE);
+        if (PROGRESS === 0 && target.scale.equals(baseScale)) {
+          target.scale.copy(shownScale);
         } else {
-          target.scale.addScaledVector(SCALE_OFFSET, REMAINING);
+          target.scale.addScaledVector(scaleOffset, REMAINING);
         }
       }
       return true;
