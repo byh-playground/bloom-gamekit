@@ -1,5 +1,7 @@
 # bloom-gamekit 작업 지침
 
+- 중앙 확정형 롤백을 수정할 때 [확정 스냅샷 규칙](modules/multiplayer/README.md#저장-횟수-회귀-검사)을 지킵니다. 바이트·그래프 모두 초기 상태와 새 확정 저장 경계에서만 캡처합니다. 예측, 이미 처리한 입력의 재실행, 합류 조회, 초기화에 저장을 추가하지 않습니다. 빌드한 번들로 `node modules/multiplayer/tests/star-rollback.e2e.mjs`와 `node modules/region-sync/tests/region-sync.e2e.mjs`를 실행해 저장 틱 목록과 복원 상태를 검증합니다.
+
 - 공개 모듈 탐색은 [README](./README.md), 공통 설계·책임 경계는 [모듈 설계 문서](./project/docs/module-boundaries.md)를 먼저 읽습니다. [코드 규칙](./project/docs/code-conventions.md)에 따라 `npm run format`, `npm run check`를 사용합니다. 빌드 전 검사는 소스를 자동 수정하지 않습니다.
 - 보간 변경은 [모듈 계약](./modules/interpolation/README.md), 공개 JSDoc, [고정 브라우저 시나리오](./project/tests/browser.e2e.mjs)를 함께 확인합니다. 시간·세대·순서·reset 계약을 임의로 바꾸지 않습니다.
 - rendering/input 변경은 해당 modules/*/README.md와 project/tests/browser.e2e.mjs의 실제 WebGL·DOM 검증을 함께 확인합니다. 입력 edge는 명시적 tick 소비 전까지 유지하며 rendering에 게임 정렬·시간선·권위 상태를 넣지 않습니다.

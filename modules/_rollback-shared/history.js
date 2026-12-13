@@ -1,4 +1,4 @@
-function assertStateBudget(next, maxBytes, snapshotBytes) {
+export function assertStateBudget(next, maxBytes, snapshotBytes) {
     if (next > maxBytes) {
         throw Object.assign(new RangeError('state history byte budget'), {
             code: 'history-capacity',

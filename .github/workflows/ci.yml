@@ -40,6 +40,8 @@ jobs:
               run: npm ci --ignore-scripts --no-audit --no-fund
             - name: Build independent bundles
               run: npm run build
+            - name: Verify confirmed-only snapshots and rollback replay on built bundles
+              run: node modules/multiplayer/tests/star-rollback.e2e.mjs
             - name: Verify region input and topology scenario
               run: |
                   node modules/region-sync/tests/region-sync.e2e.mjs

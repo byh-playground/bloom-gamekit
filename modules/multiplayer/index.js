@@ -2,7 +2,7 @@ import { CorrectionOffset, PresentationRuntime, RenderObject } from '../interpol
 import { createRegionInputHost, createRegionInputReplica } from '../region-sync/index.js';
 import { createSession, profiles } from '../rollback/index.js';
 import { createLoop } from '../simloop/index.js';
-import { StarRollbackReplica, validateStarRollbackAdapter } from './star-rollback.js';
+import { DEFAULT_CONFIRMED_INTERVAL, StarRollbackReplica, validateStarRollbackAdapter } from './star-rollback.js';
 import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';
 
 export { CorrectionOffset, PresentationRuntime, RenderObject };
@@ -175,7 +175,7 @@ export class MultiplayerController {
                 : integer(rollback.maxGraphHistoryBytes, 'rollback maxGraphHistoryBytes', 1, 512 * 1024 * 1024);
         const INTERVAL =
             rollback?.confirmedSnapshotIntervalTicks === undefined
-                ? undefined
+                ? Math.min(DEFAULT_CONFIRMED_INTERVAL, MAX_BUFFERED)
                 : integer(
                       rollback.confirmedSnapshotIntervalTicks,
                       'rollback confirmedSnapshotIntervalTicks',
@@ -245,7 +245,7 @@ export class MultiplayerController {
                           ...(RESERVATION_WINDOW ? { reservationLeadTicks: RESERVATION_LEAD } : {}),
                           primeHeadroomTicks: PRIME_HEADROOM,
                           maxHistoryBytes: MAX_HISTORY_BYTES,
-                          ...(INTERVAL === undefined ? {} : { confirmedSnapshotIntervalTicks: INTERVAL }),
+                          confirmedSnapshotIntervalTicks: INTERVAL,
                           ...(MAX_GRAPH_HISTORY_BYTES === undefined
                               ? {}
                               : { maxGraphHistoryBytes: MAX_GRAPH_HISTORY_BYTES }),
@@ -333,9 +333,11 @@ export class MultiplayerController {
      * rollback.maxHistoryBytes (default and cap 64 MiB) budgets retained byte
      * snapshots; graph estimates use rollback.maxGraphHistoryBytes (cap 512 MiB,
      * defaults to maxHistoryBytes), which a byte adapter must not set.
-     * With rollback.confirmedSnapshotIntervalTicks, keep one graph every N
-     * confirmed ticks and at most N-1 command rows. Preserve membership from
-     * world.rollbackBaseTick. Prediction and its replay write no graphs.
+     * Both forms share one confirmed snapshot for correction and late join.
+     * confirmedSnapshotIntervalTicks defaults to min(3, maxBufferedTicks).
+     * Retain membership from world.rollbackBaseTick. Export and replay from
+     * saveConfirmed().tick, which can trail confirmedBoundary by N-1 ticks.
+     * Neither speculative prediction nor replay of retained inputs saves state.
      * Reservation receipts may be delivered synchronously inside a submit's send;
      * rejectReservation queues them while the replica is busy instead of throwing.
      */

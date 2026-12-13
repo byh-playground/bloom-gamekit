@@ -490,7 +490,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         ALICE.events.map(({ type }) => type),
         ['rollback', 'reconciled'],
     );
-    assert.equal(BOB.events.length, 0); // An identical prediction never loads/replays.
+    assert.equal(BOB.events.length, 0); // Matching input before the next snapshot boundary needs no replay.
     assert.deepEqual(ALICE.confirmed, [0]);
 
     assert.equal(
@@ -531,12 +531,14 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     frame(ALICE, 1002);
     assert.deepEqual(ALICE.state, AUTHORITY); // Rejected send did not get predicted.
     assert.throws(() => ALICE.rollback.invalidateFrom(1), /already confirmed/);
-    const CHECKPOINT = ALICE.rollback.saveConfirmed();
-    CHECKPOINT.bytes.fill(0);
-    assert.deepEqual(ALICE.rollback.saveConfirmed().bytes, Uint8Array.of(70, 1, 213));
+    // Reset restored two confirmed ticks, but the donor still shares boundary zero.
+    assert.deepEqual(ALICE.rollback.saveConfirmed(), { tick: 0, bytes: Uint8Array.of(100, 0, 0) });
     seal(3);
     frame(ALICE, 1003);
     assert.equal(ALICE.rollback.tick, 3);
+    const CHECKPOINT = ALICE.rollback.saveConfirmed();
+    CHECKPOINT.bytes.fill(0);
+    assert.deepEqual(ALICE.rollback.saveConfirmed(), { tick: 3, bytes: Uint8Array.of(70, 1, 213) });
     assert.equal(
         ALICE.rollback.submitLocal(
             2,
@@ -556,17 +558,17 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     );
 }
 
-// A variable-size history can reuse a larger retired slot, then fall back to exact copies before exceeding its reserve.
+// A variable-sized binary checkpoint reuses one slot. Only the confirmed replacement counts against the budget.
 {
     const CONTROLLER = new MultiplayerController({
         protocol: 'raid-reused-history',
         tickRate: 20,
-        rollback: { windowTicks: 3, maxHistoryBytes: 12 },
+        rollback: { windowTicks: 3, maxHistoryBytes: 12, confirmedSnapshotIntervalTicks: 1 },
     });
     const GROUP = { ...group('raid-reused-history', 0, 'relay', ['alice']), hostKind: 'server' };
     const HOST = CONTROLLER.createHost({ group: GROUP });
-    const LENGTHS = { 11: 6, 12: 1, 13: 1, 14: 1, 15: 2, 16: 7, 20: 3, 21: 10 };
-    const SCRATCH = new Uint8Array(12);
+    const LENGTHS = { 11: 6, 12: 1, 13: 1, 14: 1, 15: 2, 16: 7, 20: 3, 21: 10, 22: 13 };
+    const SCRATCH = new Uint8Array(13);
     let value = 11;
     const WORLD = CONTROLLER.createRollbackReplica({
         group: GROUP,
@@ -596,8 +598,8 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     WORLD.replica.receive('relay', HOST.seal(3));
     frame(150);
     WORLD.replica.receive('relay', HOST.seal(4));
-    frame(200); // 2 bytes in the retired first slot's 6-byte backing buffer.
-    frame(250); // Replacing a 1-byte buffer with 7 bytes would reserve 15, but only 9 are live.
+    frame(200); // Two bytes in the original six-byte buffer.
+    frame(250);
     const CHECKPOINT = WORLD.saveConfirmed();
     assert.deepEqual(CHECKPOINT, { tick: 4, bytes: Uint8Array.of(15, 15) });
     CHECKPOINT.bytes.fill(123);
@@ -606,14 +608,20 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     frame(260);
     assert.deepEqual(WORLD.saveConfirmed(), { tick: 5, bytes: Uint8Array.of(20, 20, 20) });
     assert.equal(value, 21);
-    assert.throws(() => frame(300), {
+    frame(300); // Predicting a 13-byte state must not serialize it.
+    assert.equal(value, 22);
+    WORLD.replica.receive('relay', HOST.seal(6));
+    frame(301);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 6, bytes: new Uint8Array(10).fill(21) });
+    WORLD.replica.receive('relay', HOST.seal(7));
+    assert.throws(() => frame(302), {
         code: 'history-capacity',
         requiredBytes: 13,
         maxHistoryBytes: 12,
-        snapshotBytes: 10,
+        snapshotBytes: 13,
     });
-    assert.equal(value, 21);
-    assert.equal(WORLD.tick, 6);
+    assert.equal(value, 22);
+    assert.equal(WORLD.tick, 7);
     assert.equal(WORLD.failed, true);
 }
 
@@ -655,7 +663,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         topology: 'star-command',
         tickRate: 20,
         inputLimits: { reservationWindowTicks: 4 },
-        rollback: { windowTicks: 3, reservationLeadTicks: 0 },
+        rollback: { windowTicks: 3, reservationLeadTicks: 0, confirmedSnapshotIntervalTicks: 2 },
         now: () => now,
     });
     const HOST = CONTROLLER.createHost({ group: GROUP });
@@ -815,6 +823,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     assert.equal(RESERVED.length, 0);
     assert.deepEqual(ALICE.state(), [70, 1]);
     assert.deepEqual(BOB.state(), [70, 1]);
+    assert.deepEqual(ALICE.WORLD.saveConfirmed(), { tick: 2, bytes: Uint8Array.of(70, 1) });
     assert.deepEqual(ALICE.WORLD.saveConfirmed(), BOB.WORLD.saveConfirmed());
     assert.deepEqual(
         RELAY.publish(4).packet.commands.map(({ tick, playerId }) => [tick, playerId]),
@@ -921,7 +930,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     assert(INBOX.receive(encodeRegionCommandSeal(GROUP.epoch, 1, 2, SECOND.commands.length)));
     FRAME(37);
     assert.deepEqual(CANDIDATE.REWINDS, [0]);
-    assert.deepEqual(BASELINE.REWINDS, [0, 1]);
+    assert.deepEqual(BASELINE.REWINDS, [0, 0]); // The second correction also starts at the shared anchor.
     assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
     assert.deepEqual(CANDIDATE.REWARDS, [1]);
     FRAME(38);
@@ -946,8 +955,9 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     assert(BASELINE.WORLD.replica.receive('relay', THIRD));
     assert(INBOX.receive(encodeRegionCommandSeal(GROUP.epoch, 2, 3, THIRD.commands.length)));
     FRAME(72);
-    assert.deepEqual(CANDIDATE.REWINDS, [0, 2]);
+    assert.deepEqual(CANDIDATE.REWINDS, [0, 0]);
     assert.equal(CANDIDATE.value(), 45267);
+    assert.equal(CANDIDATE.WORLD.saveConfirmed().tick, 3);
     assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
     assert.deepEqual(CANDIDATE.REWARDS, [1]);
     console.log(
@@ -993,6 +1003,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         let polls = 0;
         const QUEUE = [];
         const REWINDS = [];
+        const MAINTENANCE = [];
         const CONFIRMATIONS = [];
         const REWARDS = [];
         const WORLD = CONTROLLER.createRollbackReplica({
@@ -1036,8 +1047,9 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
                 },
             },
             onEvent(event) {
-                if (event.type === 'rollback') {
-                    REWINDS.push(event.from);
+                // Matching seals may still refresh the shared snapshot without correcting the display.
+                if (event.type === 'reconciled') {
+                    (event.maintenance ? MAINTENANCE : REWINDS).push(event.from);
                 }
             },
             onConfirmed({ tick, commands }) {
@@ -1055,6 +1067,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
             WORLD,
             INBOX,
             REWINDS,
+            MAINTENANCE,
             CONFIRMATIONS,
             REWARDS,
             value: () => value,
@@ -1103,8 +1116,14 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         assert(INBOX.receive(SEAL));
     }
     FRAME(106);
-    assert.deepEqual(BASELINE.REWINDS, [0, 2]);
+    assert.deepEqual(BASELINE.REWINDS, [0, 0]);
     assert.deepEqual(CANDIDATE.REWINDS, [0]);
+    assert.deepEqual(BASELINE.MAINTENANCE, []);
+    assert.deepEqual(CANDIDATE.MAINTENANCE, [0]);
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), { tick: 3, bytes: Uint8Array.of(452 >>> 8, 452 & 255) });
+    assert.equal(CANDIDATE.WORLD.confirmedBoundary, 4);
+    assert.equal(CANDIDATE.value(), 4526);
+    assert.equal(BASELINE.value(), CANDIDATE.value());
     assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
     assert.deepEqual(CANDIDATE.CONFIRMATIONS, [0, 1, 2, 3]);
     assert.deepEqual(CANDIDATE.REWARDS, [2]);
