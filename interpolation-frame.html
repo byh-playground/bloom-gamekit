@@ -988,7 +988,7 @@
       return model;
     }
     writeWholeModel(plan, model, values, shapes);
-    WRITTEN.set(model, { plan, values: values.slice(), shapes: shapes.slice() });
+    WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
     return model;
   }
   function writeRenderFields(plan, model, values, indices) {
@@ -1640,7 +1640,7 @@
               }
             }
           }
-          const TRACK = REUSE_FROM ? OLD : REUSABLE ?? {}, OLD_PATH = OLD?.path, OLD_TIME_MS = OLD?.timeMs, MODEL = SAME ? OLD.model : {}, SAMPLE_VALUES = SAME ? OLD.sampleValues : void 0;
+          const TRACK = REUSE_FROM ? OLD : REUSABLE ?? {}, OLD_PATH = OLD?.path, OLD_TIME_MS = OLD?.timeMs, MODEL = SAME ? OLD.model : {}, SAMPLE_VALUES = SAME || MATCHES && PLAN.flatNumeric ? OLD.sampleValues : void 0;
           TRACK.id = ENTITY.id;
           TRACK.generation = GENERATION;
           TRACK.plan = PLAN;
@@ -2068,7 +2068,10 @@
     }
     static apply(node, pose) {
       node.position.set(pose.x, pose.y, pose.z);
-      node.rotation.set(pose.rx, pose.ry, pose.rz);
+      const ROTATION = node.rotation;
+      if (!Object.is(ROTATION.x, pose.rx) || !Object.is(ROTATION.y, pose.ry) || !Object.is(ROTATION.z, pose.rz)) {
+        ROTATION.set(pose.rx, pose.ry, pose.rz);
+      }
     }
   };
   var SpritePose = class extends RenderObject {

@@ -12172,7 +12172,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return model;
     }
     writeWholeModel(plan, model, values, shapes);
-    WRITTEN.set(model, { plan, values: values.slice(), shapes: shapes.slice() });
+    WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
     return model;
   }
   function writeRenderFields(plan, model, values, indices) {
@@ -12824,7 +12824,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
               }
             }
           }
-          const TRACK = REUSE_FROM ? OLD : REUSABLE ?? {}, OLD_PATH = OLD?.path, OLD_TIME_MS = OLD?.timeMs, MODEL = SAME ? OLD.model : {}, SAMPLE_VALUES = SAME ? OLD.sampleValues : void 0;
+          const TRACK = REUSE_FROM ? OLD : REUSABLE ?? {}, OLD_PATH = OLD?.path, OLD_TIME_MS = OLD?.timeMs, MODEL = SAME ? OLD.model : {}, SAMPLE_VALUES = SAME || MATCHES && PLAN.flatNumeric ? OLD.sampleValues : void 0;
           TRACK.id = ENTITY.id;
           TRACK.generation = GENERATION;
           TRACK.plan = PLAN;
@@ -13252,7 +13252,10 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     }
     static apply(node, pose) {
       node.position.set(pose.x, pose.y, pose.z);
-      node.rotation.set(pose.rx, pose.ry, pose.rz);
+      const ROTATION = node.rotation;
+      if (!Object.is(ROTATION.x, pose.rx) || !Object.is(ROTATION.y, pose.ry) || !Object.is(ROTATION.z, pose.rz)) {
+        ROTATION.set(pose.rx, pose.ry, pose.rz);
+      }
     }
   };
   var SpritePose = class extends RenderObject {
@@ -14909,7 +14912,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.76";
+  var VERSION = "0.67.77";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;

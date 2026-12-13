@@ -1439,7 +1439,10 @@
     }
     static apply(node, pose) {
       node.position.set(pose.x, pose.y, pose.z);
-      node.rotation.set(pose.rx, pose.ry, pose.rz);
+      const ROTATION = node.rotation;
+      if (!Object.is(ROTATION.x, pose.rx) || !Object.is(ROTATION.y, pose.ry) || !Object.is(ROTATION.z, pose.rz)) {
+        ROTATION.set(pose.rx, pose.ry, pose.rz);
+      }
     }
   };
   var SpritePose = class extends RenderObject {
