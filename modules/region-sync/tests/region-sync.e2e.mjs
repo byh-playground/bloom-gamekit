@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createStarRelayClock } from '../../../dist/game-server.js';
 import {
     MultiplayerController,
     REGION_COMMAND_FRAME,
@@ -11,6 +12,7 @@ import {
 } from '../../../dist/multiplayer.js';
 import {
     createRegionBatchJournal,
+    createRegionCommandInbox as createRegionInbox,
     createRegionInputClient,
     createRegionInputHost,
     createRegionInputRelay,
@@ -25,11 +27,12 @@ function group(id, epoch, hostId, players) {
     return { id, epoch, hostId, players };
 }
 
-function createWorld(group, tick, initial) {
+function createWorld(group, tick, initial, options) {
     const STATE = { ...initial };
     const REPLICA = createRegionInputReplica({
         group,
         tick,
+        options,
         step({ commands }) {
             for (const COMMAND of commands) {
                 STATE[COMMAND.playerId] += COMMAND.payload[0];
@@ -1132,3 +1135,77 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         'Region reservations: synchronous replay reads an ordered mirror without double buffering or confirming it PASS',
     );
 }
+
+// An accepted input reaches two peers before its tick closes; subsequent empty ticks still close.
+for (const [TICK_RATE, INPUT_RELAY_HZ] of [
+    [20, 40],
+    [30, 60],
+]) {
+    const CLOCK = createStarRelayClock({ tickRate: TICK_RATE });
+    assert.equal(CLOCK.sealHz, TICK_RATE);
+    assert.equal(CLOCK.inputRelayHz, INPUT_RELAY_HZ);
+    assert.equal(CLOCK.tickMs, 1000 / INPUT_RELAY_HZ);
+    const GROUP = { ...group('star-clock', TICK_RATE, 'relay', ['a', 'b']), hostKind: 'server' };
+    const OPTIONS = { reservationWindowTicks: 8 };
+    const HOST = createRegionInputHost({ group: GROUP, options: OPTIONS });
+    const WORLDS = [createWorld(GROUP, 0, { a: 0, b: 0 }, OPTIONS), createWorld(GROUP, 0, { a: 0, b: 0 }, OPTIONS)];
+    const INBOXES = WORLDS.map(({ replica }) => createRegionInbox({ replica }));
+    const SEALS = [];
+    const COMMANDS = [];
+    const RELAY = createRegionInputRelay({ host: HOST, onReservedCommand: (command) => COMMANDS.push(command) });
+    let fromClient;
+    const INPUT = createRegionInputClient({
+        replica: WORLDS[0].replica,
+        localPlayerId: 'a',
+        transport: { send: (bytes) => (fromClient(bytes), true), subscribe: () => () => {} },
+    });
+    RELAY.attach('a', {
+        send: () => true,
+        subscribe(listener) {
+            fromClient = listener;
+            return () => {};
+        },
+    });
+    const PULSE = CLOCK.createPulse({
+        forwardInputs() {
+            if (COMMANDS.length) {
+                const BYTES = encodeRegionCommands(GROUP.epoch, COMMANDS.splice(0));
+                for (const INBOX of INBOXES) {
+                    assert(INBOX.receive(BYTES));
+                }
+            }
+        },
+        sealTick() {
+            const { packet: PACKET } = RELAY.publish(HOST.nextTick + 1, { broadcast: false });
+            SEALS.push([PACKET.toTick, PACKET.commands.length]);
+            const BYTES = encodeRegionCommandSeal(GROUP.epoch, PACKET.fromTick, PACKET.toTick, PACKET.commands.length);
+            for (const INBOX of INBOXES) {
+                assert(INBOX.receive(BYTES));
+            }
+        },
+    });
+    assert(INPUT.submit(1, Uint8Array.of(7), 0));
+    assert.equal(COMMANDS.length, 1);
+    PULSE();
+    assert.equal(COMMANDS.length, 0, 'commands forward on the first half-tick');
+    assert.equal(HOST.nextTick, 0, 'forwarding does not close the tick');
+    assert.deepEqual(
+        WORLDS.map(({ replica }) => replica.sealedThrough),
+        [0, 0],
+    );
+    PULSE();
+    assert.deepEqual(SEALS, [[1, 1]]);
+    PULSE(5); // Delayed timer covers two more seals and one extra relay pulse.
+    assert.deepEqual(SEALS, [
+        [1, 1],
+        [2, 0],
+        [3, 0],
+    ]);
+    PULSE();
+    assert.deepEqual(SEALS.at(-1), [4, 0]);
+    for (const WORLD of WORLDS) {
+        WORLD.replica.advance(4);
+        assert.deepEqual(WORLD.state, { a: 11, b: 4 });
+    }
+}
+console.log('Star relay cadence: 20/40 and 30/60, early input followed by one seal per tick PASS');
