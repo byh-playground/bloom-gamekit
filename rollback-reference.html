@@ -303,7 +303,7 @@
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.64";
+  var VERSION = "0.67.66";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
@@ -14899,17 +14899,17 @@
           if (depth > maxDepth || ++entries > maxEntries) {
             throw new RangeError("Value codec budget exceeded");
           }
-          const TAG = byte();
-          if (TAG === 0) {
+          const TAG2 = byte();
+          if (TAG2 === 0) {
             return null;
           }
-          if (TAG === 1) {
+          if (TAG2 === 1) {
             return false;
           }
-          if (TAG === 2) {
+          if (TAG2 === 2) {
             return true;
           }
-          if (TAG === 3) {
+          if (TAG2 === 3) {
             need(8);
             const N2 = VIEW.getFloat64(offset, true);
             offset += 8;
@@ -14918,7 +14918,7 @@
             }
             return N2;
           }
-          if (TAG === 8 || TAG === 9) {
+          if (TAG2 === 8 || TAG2 === 9) {
             let n = 0;
             let scale = 1;
             let part;
@@ -14932,7 +14932,7 @@
                 if (i && part === 0) {
                   throw new TypeError("Noncanonical integer");
                 }
-                if (TAG === 9) {
+                if (TAG2 === 9) {
                   if (n >= STRINGS.length) {
                     throw new TypeError("Invalid string reference");
                   }
@@ -14944,7 +14944,7 @@
             }
             throw new TypeError("Invalid integer");
           }
-          if (TAG === 4) {
+          if (TAG2 === 4) {
             const VALUE = DECODER22.decode(raw());
             if (STRING_SET.has(VALUE)) {
               throw new TypeError("Noncanonical repeated string");
@@ -14953,10 +14953,10 @@
             STRINGS.push(VALUE);
             return VALUE;
           }
-          if (TAG === 7) {
+          if (TAG2 === 7) {
             return raw().slice();
           }
-          if (TAG === 10) {
+          if (TAG2 === 10) {
             const KIND = byte();
             if (KIND >= TYPED_KINDS2.length) {
               throw new TypeError("Invalid typed array kind");
@@ -14989,14 +14989,14 @@
             }
             return ARRAY;
           }
-          if (TAG !== 5 && TAG !== 6) {
+          if (TAG2 !== 5 && TAG2 !== 6) {
             throw new TypeError("Invalid codec tag");
           }
           const N = length();
           if (N > maxEntries - entries) {
             throw new RangeError("Value codec budget exceeded");
           }
-          if (TAG === 5) {
+          if (TAG2 === 5) {
             const ARR = [];
             for (let i = 0; i < N; i++) {
               ARR.push(read(depth + 1));
