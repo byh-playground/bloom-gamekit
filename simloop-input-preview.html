@@ -11883,9 +11883,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   function seedFieldValues(policies, values) {
     const FROM = values.slice();
     for (let axis = 0; axis < 3; axis++) {
-      const POSITION = policies.positions[axis], ORIGIN = policies.origins[axis];
-      if (POSITION !== void 0 && ORIGIN !== void 0 && typeof values[POSITION] === "number" && typeof values[ORIGIN] === "number") {
-        FROM[POSITION] = values[ORIGIN];
+      const POSITION2 = policies.positions[axis], ORIGIN = policies.origins[axis];
+      if (POSITION2 !== void 0 && ORIGIN !== void 0 && typeof values[POSITION2] === "number" && typeof values[ORIGIN] === "number") {
+        FROM[POSITION2] = values[ORIGIN];
       }
     }
     for (const INDEX of policies.births) {
@@ -13232,6 +13232,55 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       source.render(context, MODEL);
       return MODEL;
+    }
+  };
+  var POSITION = {
+    x: RenderObject.POSITION_X,
+    y: RenderObject.POSITION_Y,
+    z: RenderObject.POSITION_Z
+  };
+  var TransformPose = class extends RenderObject {
+    static renderSchema = { ...POSITION, rx: this.ANGLE, ry: this.ANGLE, rz: this.ANGLE };
+    static capture(out, node) {
+      out.x = node.position.x;
+      out.y = node.position.y;
+      out.z = node.position.z;
+      out.rx = node.rotation.x;
+      out.ry = node.rotation.y;
+      out.rz = node.rotation.z;
+      return out;
+    }
+    static apply(node, pose) {
+      node.position.set(pose.x, pose.y, pose.z);
+      node.rotation.set(pose.rx, pose.ry, pose.rz);
+    }
+  };
+  var SpritePose = class extends RenderObject {
+    static renderSchema = { ...POSITION, rotation: this.ANGLE };
+    static capture(out, sprite) {
+      out.x = sprite.x;
+      out.y = sprite.y;
+      out.z = sprite.z;
+      out.rotation = sprite.rotation;
+      return out;
+    }
+    static apply(sprite, pose) {
+      sprite.x = pose.x;
+      sprite.y = pose.y;
+      sprite.z = pose.z;
+      sprite.rotation = pose.rotation;
+    }
+    /** Pbr2DRenderer 단위 사각형의 로컬 원점 (0, 0)을 (x, y)에 놓습니다. z는 인스턴스에 따로 전달합니다. */
+    static writeMatrix(matrix, pose, width, height) {
+      const COS = Math.cos(pose.rotation);
+      const SIN = Math.sin(pose.rotation);
+      matrix[0] = COS * width;
+      matrix[1] = SIN * width;
+      matrix[2] = -SIN * height;
+      matrix[3] = COS * height;
+      matrix[4] = pose.x;
+      matrix[5] = pose.y;
+      return matrix;
     }
   };
 
@@ -14860,7 +14909,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.75";
+  var VERSION = "0.67.76";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
