@@ -1,6 +1,37 @@
 /** deterministic 공개 계약. 타입 전용 참조는 런타임 의존성을 만들지 않습니다. */
 import type { PlayerId, Command, PlayerInput, SimulationAdapter } from '../rollback/index.js';
 export type Bytes = Uint8Array | ArrayBuffer | ArrayBufferView;
+type ComponentArray =
+    | Int8Array
+    | Uint8Array
+    | Uint8ClampedArray
+    | Int16Array
+    | Uint16Array
+    | Int32Array
+    | Uint32Array
+    | Float32Array
+    | Float64Array;
+declare const SNAPSHOT_KEY: unique symbol;
+/** 생성한 컴포넌트 안에서만 유효한 로컬 핸들. */
+export interface CowSnapshot {
+    readonly [SNAPSHOT_KEY]: true;
+}
+export interface CowComponent<T extends ComponentArray> {
+    readonly byteLength: number;
+    readonly copiedBlocks: number;
+    readonly copiedBytes: number;
+    get(id: number, field?: number): number;
+    set(id: number, field: number, value: number): void;
+    snapshot(): CowSnapshot;
+    restore(handle: CowSnapshot): void;
+    copyValues(handle: CowSnapshot): T;
+}
+export function createCowComponent<T extends ComponentArray = Float64Array>(options: {
+    capacity: number;
+    width?: number;
+    blockSize?: number;
+    ArrayType?: new (length: number) => T;
+}): CowComponent<T>;
 export interface SyncTestOptions {
     adapter: SimulationAdapter;
     players: PlayerId[];

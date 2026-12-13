@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createCowComponent } from '../../../dist/deterministic.js';
 import { MultiplayerController } from '../../../dist/multiplayer.js';
 
 const GROUP = { id: 'star-rollback', epoch: 1, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
@@ -120,6 +121,64 @@ function controller(rollback) {
         TypeError,
     );
     console.log('Star rollback graphs: exact restore, confirmed-only export, form validation PASS');
+}
+
+// 회복을 예측한 뒤 두 틱 동안 독 피해를 받는다. 서버가 회복 없이 첫 틱을
+// 확정하면 합류자는 보정된 첫 틱을, 기존 플레이어는 재예측한 두 번째 틱을 본다.
+{
+    const ONLINE = controller({ windowTicks: 3, reservationLeadTicks: 0 });
+    const HOST = ONLINE.createHost({ group: GROUP });
+    const HP = createCowComponent({ capacity: 4, blockSize: 2, ArrayType: Uint8Array });
+    for (let id = 0; id < 4; id++) {
+        HP.set(id, 0, 60);
+    }
+    let potions = 1;
+    let exportsRequested = 0;
+    const WORLD = ONLINE.createRollbackReplica({
+        group: GROUP,
+        localPlayerId: 'a',
+        adapter: {
+            saveGraph: () => ({ hp: HP.snapshot(), potions }),
+            loadGraph(graph) {
+                HP.restore(graph.hp);
+                potions = graph.potions;
+            },
+            estimateGraphBytes: () => HP.byteLength + 128,
+            step({ commands }) {
+                if (potions > 0 && commands.some((cmd) => cmd.payload[0] === 1)) {
+                    HP.set(0, 0, Math.min(100, HP.get(0) + 30));
+                    potions--;
+                }
+                HP.set(0, 0, Math.max(0, HP.get(0) - 5));
+            },
+            exportConfirmed(graph) {
+                exportsRequested++;
+                const BYTES = new Uint8Array(5);
+                BYTES.set(HP.copyValues(graph.hp));
+                BYTES[4] = graph.potions;
+                return BYTES;
+            },
+        },
+    });
+    assert.equal(
+        WORLD.submitLocal(0, Uint8Array.of(1), () => true),
+        true,
+    );
+    ONLINE.advanceFrame({ now: 0, replica: WORLD });
+    ONLINE.advanceFrame({ now: 50, replica: WORLD });
+    assert.deepEqual([HP.get(0), potions], [80, 0]);
+    assert.equal(HP.copiedBlocks, 2); // 첫 틱의 회복과 독 피해가 한 번의 블록 복사를 공유한다.
+    assert.equal(exportsRequested, 0);
+    WORLD.replica.receive('relay', HOST.seal(1));
+    ONLINE.advanceFrame({ now: 51, replica: WORLD });
+    assert.deepEqual([HP.get(0), potions], [50, 1]);
+    assert.equal(HP.copiedBytes, 8); // 최초 예측 두 틱 + 보정 두 틱에서 각각 2바이트. 2·3번은 계속 공유한다.
+    assert.equal(exportsRequested, 0);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 1, bytes: Uint8Array.of(55, 60, 60, 60, 1) });
+    assert.equal(exportsRequested, 1);
+    assert.equal(WORLD.resetPrediction(), true);
+    assert.deepEqual([HP.get(0), potions], [55, 1]);
+    console.log('Star rollback COW: corrected potion, replayed poison and confirmed-only join PASS');
 }
 
 // Estimated graph bytes enforce maxHistoryBytes with the same explicit
