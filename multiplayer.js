@@ -4343,7 +4343,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.71";
+var VERSION = "0.67.72";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -4700,62 +4700,6 @@ var StateHistory = class {
         this.slots[i] = void 0;
       }
     }
-  }
-};
-var ReusableStateHistory = class {
-  #history;
-  #buffers;
-  #reservedBytes = 0;
-  constructor(size, maxBytes) {
-    this.#history = new StateHistory(size, maxBytes);
-    this.#buffers = new Array(size);
-  }
-  get(tick) {
-    return this.#history.get(tick);
-  }
-  putCopy(tick, bytes2) {
-    const HISTORY = this.#history;
-    if (!this.#buffers) {
-      HISTORY.putCopy(tick, bytes2);
-      return;
-    }
-    const INDEX = tick % HISTORY.size, LENGTH = bytes2.length, LIVE_BYTES = HISTORY.byteLength - (HISTORY.slots[INDEX]?.bytes.length ?? 0) + LENGTH;
-    assertStateBudget(LIVE_BYTES, HISTORY.maxBytes, LENGTH);
-    const BUFFER = this.#buffers[INDEX];
-    if (BUFFER && BUFFER.length >= LENGTH) {
-      const RECORD = { tick, bytes: BUFFER.subarray(0, LENGTH) };
-      BUFFER.set(bytes2);
-      HISTORY.put(RECORD);
-      return;
-    }
-    const COPY = Uint8Array.from(bytes2), RESERVED = this.#reservedBytes - (BUFFER?.length ?? 0) + LENGTH;
-    if (RESERVED <= HISTORY.maxBytes) {
-      HISTORY.put({ tick, bytes: COPY });
-      this.#buffers[INDEX] = COPY;
-      this.#reservedBytes = RESERVED;
-      return;
-    }
-    const EXACT = new StateHistory(HISTORY.size, HISTORY.maxBytes);
-    for (let i = 0; i < HISTORY.size; i++) {
-      const RECORD = HISTORY.slots[i];
-      if (i !== INDEX && RECORD) {
-        if (RECORD.bytes.length === this.#buffers[i].length) {
-          EXACT.put(RECORD);
-        } else {
-          EXACT.putCopy(RECORD.tick, RECORD.bytes);
-        }
-      }
-    }
-    EXACT.put({ tick, bytes: COPY });
-    this.#history = EXACT;
-    this.#buffers = null;
-    this.#reservedBytes = 0;
-  }
-  discardBefore(tick) {
-    this.#history.discardBefore(tick);
-  }
-  invalidateAfter(tick) {
-    this.#history.invalidateAfter(tick);
   }
 };
 var CheckpointHistory = class {
@@ -8134,62 +8078,7 @@ function equalCommands(a, b) {
 function copyCommand(command) {
   return { ...command, payload: Uint8Array.from(command.payload) };
 }
-var GraphHistory = class {
-  #slots;
-  #size;
-  #maxBytes;
-  #estimate;
-  #estimatedBytes = 0;
-  constructor(size, maxBytes, estimate) {
-    this.#slots = new Array(size);
-    this.#size = size;
-    this.#maxBytes = maxBytes;
-    this.#estimate = estimate;
-  }
-  get(tick) {
-    const RECORD = this.#slots[tick % this.#size];
-    return RECORD?.tick === tick ? RECORD : void 0;
-  }
-  put(tick, graph) {
-    let estimatedBytes = 0;
-    if (this.#estimate) {
-      estimatedBytes = this.#estimate(graph);
-      if (!Number.isFinite(estimatedBytes) || estimatedBytes < 0) {
-        throw new TypeError("estimateGraphBytes must return a nonnegative finite byte estimate");
-      }
-      estimatedBytes = Math.ceil(estimatedBytes);
-    }
-    const INDEX = tick % this.#size;
-    const NEXT = this.#estimatedBytes - (this.#slots[INDEX]?.estimatedBytes ?? 0) + estimatedBytes;
-    if (NEXT > this.#maxBytes) {
-      throw Object.assign(new RangeError("star rollback graph history byte budget"), {
-        code: "history-capacity",
-        requiredBytes: NEXT,
-        maxHistoryBytes: this.#maxBytes,
-        maxGraphHistoryBytes: this.#maxBytes,
-        snapshotBytes: estimatedBytes
-      });
-    }
-    this.#slots[INDEX] = { tick, graph, estimatedBytes };
-    this.#estimatedBytes = NEXT;
-  }
-  discardBefore(tick) {
-    for (let index = 0; index < this.#size; index++) {
-      if (this.#slots[index]?.tick < tick) {
-        this.#estimatedBytes -= this.#slots[index].estimatedBytes;
-        this.#slots[index] = void 0;
-      }
-    }
-  }
-  invalidateAfter(tick) {
-    for (let index = 0; index < this.#size; index++) {
-      if (this.#slots[index]?.tick > tick) {
-        this.#estimatedBytes -= this.#slots[index].estimatedBytes;
-        this.#slots[index] = void 0;
-      }
-    }
-  }
-};
+var DEFAULT_CONFIRMED_INTERVAL = 3;
 function validateStarRollbackAdapter(adapter) {
   const BYTE = adapter?.save !== void 0 || adapter?.load !== void 0;
   const GRAPH = adapter?.saveGraph !== void 0 || adapter?.loadGraph !== void 0;
@@ -8213,11 +8102,12 @@ var StarRollbackReplica = class {
   #maxGraphHistoryBytes;
   #onEvent;
   #onConfirmed;
-  #history;
+  #snapshot;
+  #byteBuffer;
   #graphMode;
   #confirmedSnapshotIntervalTicks;
   #anchorTick;
-  #confirmedCommands;
+  #confirmedCommands = [];
   #reuseHistoryBuffers;
   #tick;
   #nextPredictionAt = null;
@@ -8253,8 +8143,8 @@ var StarRollbackReplica = class {
       throw new TypeError("Star rollback requires a local ID and deterministic callbacks");
     }
     this.#graphMode = validateStarRollbackAdapter(adapter);
-    if (confirmedSnapshotIntervalTicks && !this.#graphMode) {
-      throw new TypeError("confirmedSnapshotIntervalTicks requires a graph snapshot adapter");
+    if (!Number.isSafeInteger(confirmedSnapshotIntervalTicks) || confirmedSnapshotIntervalTicks < 1) {
+      throw new RangeError("Missing or invalid confirmed snapshot interval");
     }
     this.#confirmedSnapshotIntervalTicks = confirmedSnapshotIntervalTicks;
     if (!this.#graphMode && maxGraphHistoryBytes !== void 0) {
@@ -8284,14 +8174,10 @@ var StarRollbackReplica = class {
     if (pollAcceptedCommands) {
       this.#acceptPolledCommand = (command) => this.#pollingAcceptedCommands && this.#stageAcceptedCommand(command);
     }
-    this.#history = this.#newHistory();
     this.#onEvent = onEvent;
     this.#onConfirmed = onConfirmed;
     this.#tick = this.#replica.tick;
-    if (confirmedSnapshotIntervalTicks) {
-      this.#anchorTick = this.#tick;
-      this.#confirmedCommands = [];
-    }
+    this.#anchorTick = this.#tick;
   }
   /** Pass to the normal region transport. Do not advance it independently. */
   get replica() {
@@ -8307,7 +8193,7 @@ var StarRollbackReplica = class {
   }
   /** Oldest game-owned timeline tick still needed for replay and the tick exported by saveConfirmed(). */
   get rollbackBaseTick() {
-    return this.#anchorTick ?? this.confirmedBoundary;
+    return this.#anchorTick;
   }
   /** True once the live world has reached its preferred execution headroom. */
   get primed() {
@@ -8327,67 +8213,66 @@ var StarRollbackReplica = class {
       throw new Error("Star rollback reentered");
     }
   }
-  #newHistory() {
+  // 로컬 복원과 합류가 공유하는 단 하나의 저장 경로다. 시작 상태는 첫 사용 시
+  // 지연 캡처한다. 생성자가 반환된 뒤 게임이 초기 상태를 설치하기 때문이다.
+  #captureConfirmed() {
+    if (this.#snapshot && this.#tick === this.#anchorTick) {
+      throw new Error("Duplicate confirmed snapshot");
+    }
+    if (this.#tick > this.confirmedBoundary || this.#tick - this.#anchorTick !== (this.#snapshot ? this.#confirmedSnapshotIntervalTicks : 0)) {
+      throw new Error("Cannot snapshot an unconfirmed or off-interval tick");
+    }
     if (this.#graphMode) {
-      return new GraphHistory(
-        this.#confirmedSnapshotIntervalTicks ? 1 : this.#window + 1,
-        this.#maxGraphHistoryBytes ?? this.#maxHistoryBytes,
-        this.#adapter.estimateGraphBytes
-      );
+      const GRAPH = this.#adapter.saveGraph();
+      const SIZE = this.#adapter.estimateGraphBytes?.(GRAPH);
+      if (this.#adapter.estimateGraphBytes && (!Number.isFinite(SIZE) || SIZE < 0)) {
+        throw new TypeError("estimateGraphBytes must return a nonnegative finite byte estimate");
+      }
+      const LIMIT = this.#maxGraphHistoryBytes ?? this.#maxHistoryBytes;
+      const BYTES = Math.ceil(SIZE ?? 0);
+      if (BYTES > LIMIT) {
+        throw Object.assign(new RangeError("star rollback graph history byte budget"), {
+          code: "history-capacity",
+          requiredBytes: BYTES,
+          maxHistoryBytes: LIMIT,
+          maxGraphHistoryBytes: LIMIT,
+          snapshotBytes: BYTES
+        });
+      }
+      this.#snapshot = { graph: GRAPH };
+    } else {
+      const BYTES = this.#adapter.save();
+      if (!(BYTES instanceof Uint8Array)) {
+        throw new TypeError("Star rollback save must return Uint8Array bytes");
+      }
+      assertStateBudget(BYTES.length, this.#maxHistoryBytes, BYTES.length);
+      if (this.#reuseHistoryBuffers) {
+        if (!this.#byteBuffer || this.#byteBuffer.length < BYTES.length) {
+          this.#byteBuffer = new Uint8Array(BYTES.length);
+        }
+        this.#byteBuffer.set(BYTES);
+        this.#snapshot = { bytes: this.#byteBuffer.subarray(0, BYTES.length) };
+      } else {
+        this.#snapshot = { bytes: Uint8Array.from(BYTES) };
+      }
     }
-    const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
-    return new HISTORY(this.#window + 1, this.#maxHistoryBytes);
+    this.#anchorTick = this.#tick;
+    this.#confirmedCommands.length = 0;
   }
-  #snapshotBytes() {
-    const BYTES = this.#adapter.save();
-    if (!(BYTES instanceof Uint8Array) || BYTES.byteLength > this.#maxHistoryBytes) {
-      throw new RangeError("Star rollback snapshot must fit the declared byte budget");
-    }
-    return BYTES;
-  }
-  // 첫 예측 직전 혹은 첫 조회 시점에만 시작 상태를 확보한다. 어댑터가
-  // 복제본을 만든 뒤 시작 상태를 설치할 수 있으므로 생성자에서는 캡처하지 않는다.
-  #ensureConfirmedGraph() {
-    if (this.#tick === this.#anchorTick && !this.#history.get(this.#tick)) {
-      this.#history.put(this.#tick, this.#adapter.saveGraph());
-    }
-  }
-  /**
-   * Safe for bootstrap donors. Never exports the speculative head. Graph
-   * adapters must provide exportConfirmed(graph) to encode the retained
-   * confirmed graph; without it this throws instead of leaking an opaque
-   * graph (or a token standing in for one) as if it were donor bytes.
-   */
+  /** Export the retained confirmed state. Send the journal starting at the returned tick. */
   saveConfirmed() {
     this.#checkIdle();
-    const TICK2 = this.rollbackBaseTick;
-    if (this.#graphMode) {
-      if (typeof this.#adapter.exportConfirmed !== "function") {
-        throw new Error("Graph rollback saveConfirmed requires adapter.exportConfirmed");
-      }
-      let graph;
-      let retained = true;
-      if (this.#confirmedSnapshotIntervalTicks) {
-        this.#ensureConfirmedGraph();
-      }
-      if (!this.#confirmedSnapshotIntervalTicks && this.#tick === TICK2) {
-        graph = this.#adapter.saveGraph();
-      } else {
-        const RECORD = this.#history.get(TICK2);
-        retained = RECORD !== void 0;
-        graph = RECORD?.graph;
-      }
-      if (!retained) {
-        throw new Error("Star rollback confirmed graph is no longer retained");
-      }
-      const BYTES2 = this.#adapter.exportConfirmed(graph);
-      if (!(BYTES2 instanceof Uint8Array)) {
-        throw new TypeError("exportConfirmed must return Uint8Array bytes");
-      }
-      return { tick: TICK2, bytes: Uint8Array.from(BYTES2) };
+    if (this.#graphMode && typeof this.#adapter.exportConfirmed !== "function") {
+      throw new Error("Graph rollback saveConfirmed requires adapter.exportConfirmed");
     }
-    const BYTES = this.#tick === TICK2 ? Uint8Array.from(this.#snapshotBytes()) : this.#history.get(TICK2).bytes.slice();
-    return { tick: TICK2, bytes: BYTES };
+    if (!this.#snapshot) {
+      this.#captureConfirmed();
+    }
+    const BYTES = this.#graphMode ? this.#adapter.exportConfirmed(this.#snapshot.graph) : this.#snapshot.bytes;
+    if (!(BYTES instanceof Uint8Array)) {
+      throw new TypeError("exportConfirmed must return Uint8Array bytes");
+    }
+    return { tick: this.#anchorTick, bytes: Uint8Array.from(BYTES) };
   }
   /**
    * True means the existing reliable transport accepted the input; a local guess isn't a server ACK.
@@ -8559,51 +8444,37 @@ var StarRollbackReplica = class {
       this.#dirtyFrom = Math.min(this.#dirtyFrom, tick);
     }
   }
-  #step(tick, commands, predicted, resimulating) {
+  // 예측·재예측과 과거 확정 입력 재생은 이 함수만 사용한다. 저장 권한은 없다.
+  #apply(tick, commands, predicted, resimulating) {
     if (predicted) {
-      if (this.#confirmedSnapshotIntervalTicks) {
-        if (!resimulating) {
-          this.#ensureConfirmedGraph();
-        }
-      } else if (this.#graphMode) {
-        this.#history.put(tick, this.#adapter.saveGraph());
-      } else {
-        this.#history.putCopy(tick, this.#snapshotBytes());
-      }
       this.#predicted.set(tick, commands);
-    }
-    if (!predicted && this.#confirmedSnapshotIntervalTicks > 1) {
-      this.#ensureConfirmedGraph();
     }
     this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
     this.#tick = tick + 1;
-    if (!predicted && this.#confirmedSnapshotIntervalTicks) {
-      if (this.#tick - this.#anchorTick === this.#confirmedSnapshotIntervalTicks) {
-        this.#history.put(this.#tick, this.#adapter.saveGraph());
-        this.#anchorTick = this.#tick;
-        this.#confirmedCommands.length = 0;
-      } else {
-        this.#confirmedCommands[tick - this.#anchorTick] = commands;
-      }
+  }
+  #advanceConfirmed(tick, commands, resimulating) {
+    this.#apply(tick, commands, false, resimulating);
+    if (this.#tick - this.#anchorTick === this.#confirmedSnapshotIntervalTicks) {
+      this.#captureConfirmed();
+    } else {
+      this.#confirmedCommands[tick - this.#anchorTick] = commands;
     }
   }
   #replayConfirmedTail(boundary) {
     while (this.#tick < boundary) {
-      this.#step(this.#tick, this.#confirmedCommands[this.#tick - this.#anchorTick], false, true);
+      this.#apply(this.#tick, this.#confirmedCommands[this.#tick - this.#anchorTick], false, true);
     }
   }
   #restore(tick, keepPredictions = false) {
-    const RECORD = this.#history.get(tick);
-    if (!RECORD) {
+    if (!this.#snapshot || tick !== this.#anchorTick) {
       throw new Error("Star rollback history lost its required boundary");
     }
     if (this.#graphMode) {
-      this.#adapter.loadGraph(RECORD.graph);
+      this.#adapter.loadGraph(this.#snapshot.graph);
     } else {
-      this.#adapter.load(RECORD.bytes.slice());
+      this.#adapter.load(this.#snapshot.bytes.slice());
     }
     this.#tick = tick;
-    this.#history.invalidateAfter(tick);
     if (keepPredictions) {
       return;
     }
@@ -8623,9 +8494,6 @@ var StarRollbackReplica = class {
       if (TARGET > FROM) {
         this.#restore(this.rollbackBaseTick);
         this.#replayConfirmedTail(FROM);
-      }
-      if (TARGET > FROM && !this.#confirmedSnapshotIntervalTicks) {
-        this.#history = this.#newHistory();
       }
       this.#predicted.clear();
       this.#pending.clear();
@@ -8688,6 +8556,9 @@ var StarRollbackReplica = class {
       const SEALED = [];
       this.#sealed = SEALED;
       const START = nowMs();
+      if (!this.#snapshot) {
+        this.#captureConfirmed();
+      }
       const COMPARE = Math.min(maxSteps, Math.max(1, this.#tick - BASE));
       while (SEALED.length < COMPARE && (SEALED.length === 0 || nowMs() - START < budgetMs)) {
         if (!this.#replica.advance(this.#replica.sealedThrough, 1)) {
@@ -8709,7 +8580,7 @@ var StarRollbackReplica = class {
       this.#dirtyFrom = Infinity;
       let changed = RESET_CHANGED;
       let maintenance = false;
-      if (this.#confirmedSnapshotIntervalTicks && this.#tick > BASE) {
+      if (this.#tick > BASE) {
         if (from < this.#tick || BOUNDARY - this.#anchorTick >= this.#confirmedSnapshotIntervalTicks) {
           maintenance = from >= this.#tick;
           from = this.#anchorTick;
@@ -8721,7 +8592,6 @@ var StarRollbackReplica = class {
       }
       if (from < this.#tick) {
         this.#restore(from, maintenance);
-        this.#history.discardBefore(this.rollbackBaseTick);
         this.#onEvent?.({
           type: "rollback",
           from,
@@ -8730,7 +8600,7 @@ var StarRollbackReplica = class {
         });
         this.#replayConfirmedTail(BASE);
         while (this.#tick < BOUNDARY) {
-          this.#step(this.#tick, SEALED[this.#tick - BASE].commands, false, true);
+          this.#advanceConfirmed(this.#tick, SEALED[this.#tick - BASE].commands, true);
         }
         replayTicks(this.#tick, TARGET, (tick) => {
           this.#pollReplayCommands(tick);
@@ -8738,7 +8608,7 @@ var StarRollbackReplica = class {
           if (maintenance && !equalCommands(this.#predicted.get(tick) ?? EMPTY2, COMMANDS)) {
             maintenance = false;
           }
-          this.#step(tick, COMMANDS, true, true);
+          this.#apply(tick, COMMANDS, true, true);
         });
         this.#onEvent?.({
           type: "reconciled",
@@ -8749,12 +8619,11 @@ var StarRollbackReplica = class {
         changed = true;
       } else {
         while (this.#tick < BOUNDARY) {
-          this.#step(this.#tick, SEALED[this.#tick - BASE].commands, false, false);
+          this.#advanceConfirmed(this.#tick, SEALED[this.#tick - BASE].commands, false);
           changed = true;
         }
       }
       if (SEALED.length) {
-        this.#history.discardBefore(this.rollbackBaseTick);
         for (const TICK2 of this.#predicted.keys()) {
           if (TICK2 < BOUNDARY) {
             this.#predicted.delete(TICK2);
@@ -8769,7 +8638,7 @@ var StarRollbackReplica = class {
       while (this.#tick === this.confirmedBoundary && count < maxSteps && (count === 0 || nowMs() - START < budgetMs) && this.#replica.advance(this.#replica.sealedThrough, 1)) {
         const FRAME = SEALED.at(-1);
         this.#retirePending(this.confirmedBoundary, this.#lastLocalSequence(FRAME.commands));
-        this.#step(FRAME.tick, FRAME.commands, false, false);
+        this.#advanceConfirmed(FRAME.tick, FRAME.commands, false);
         this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
         changed = true;
         count++;
@@ -8784,7 +8653,7 @@ var StarRollbackReplica = class {
           this.#replica.stopTick
         );
         while (this.#tick < FLOOR && this.#tick >= this.#replica.sealedThrough && count < maxSteps && (count === 0 || nowMs() - START < budgetMs)) {
-          this.#step(this.#tick, this.#predictionCommands(this.#tick), true, false);
+          this.#apply(this.#tick, this.#predictionCommands(this.#tick), true, false);
           changed = true;
           count++;
         }
@@ -8793,7 +8662,7 @@ var StarRollbackReplica = class {
       if (CAN_PREDICT && count < maxSteps && this.#tick >= this.#replica.sealedThrough && this.#tick < this.#replica.stopTick && this.#tick - this.confirmedBoundary < this.#window && (IMMEDIATE_INPUT || this.#nextPredictionAt === null || this.#nextPredictionAt <= now) && (count === 0 || nowMs() - START < budgetMs)) {
         const DUE = this.#nextPredictionAt;
         this.#nextPredictionAt = (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
-        this.#step(this.#tick, this.#predictionCommands(this.#tick), true, false);
+        this.#apply(this.#tick, this.#predictionCommands(this.#tick), true, false);
         changed = true;
         count++;
       }
@@ -9345,7 +9214,7 @@ var MultiplayerController = class {
       64 * 1024 * 1024
     );
     const MAX_GRAPH_HISTORY_BYTES = rollback?.maxGraphHistoryBytes === void 0 ? void 0 : integer3(rollback.maxGraphHistoryBytes, "rollback maxGraphHistoryBytes", 1, 512 * 1024 * 1024);
-    const INTERVAL = rollback?.confirmedSnapshotIntervalTicks === void 0 ? void 0 : integer3(
+    const INTERVAL = rollback?.confirmedSnapshotIntervalTicks === void 0 ? Math.min(DEFAULT_CONFIRMED_INTERVAL, MAX_BUFFERED) : integer3(
       rollback.confirmedSnapshotIntervalTicks,
       "rollback confirmedSnapshotIntervalTicks",
       1,
@@ -9407,7 +9276,7 @@ var MultiplayerController = class {
         ...RESERVATION_WINDOW ? { reservationLeadTicks: RESERVATION_LEAD } : {},
         primeHeadroomTicks: PRIME_HEADROOM,
         maxHistoryBytes: MAX_HISTORY_BYTES,
-        ...INTERVAL === void 0 ? {} : { confirmedSnapshotIntervalTicks: INTERVAL },
+        confirmedSnapshotIntervalTicks: INTERVAL,
         ...MAX_GRAPH_HISTORY_BYTES === void 0 ? {} : { maxGraphHistoryBytes: MAX_GRAPH_HISTORY_BYTES }
       }),
       lockstep: PEER ? Object.freeze({
@@ -9482,9 +9351,11 @@ var MultiplayerController = class {
    * rollback.maxHistoryBytes (default and cap 64 MiB) budgets retained byte
    * snapshots; graph estimates use rollback.maxGraphHistoryBytes (cap 512 MiB,
    * defaults to maxHistoryBytes), which a byte adapter must not set.
-   * With rollback.confirmedSnapshotIntervalTicks, keep one graph every N
-   * confirmed ticks and at most N-1 command rows. Preserve membership from
-   * world.rollbackBaseTick. Prediction and its replay write no graphs.
+   * Both forms share one confirmed snapshot for correction and late join.
+   * confirmedSnapshotIntervalTicks defaults to min(3, maxBufferedTicks).
+   * Retain membership from world.rollbackBaseTick. Export and replay from
+   * saveConfirmed().tick, which can trail confirmedBoundary by N-1 ticks.
+   * Neither speculative prediction nor replay of retained inputs saves state.
    * Reservation receipts may be delivered synchronously inside a submit's send;
    * rejectReservation queues them while the replica is busy instead of throwing.
    */
