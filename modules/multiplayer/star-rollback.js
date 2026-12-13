@@ -23,6 +23,106 @@ function copyCommand(command) {
     return { ...command, payload: Uint8Array.from(command.payload) };
 }
 
+/**
+ * Tick-keyed ring for graph snapshots, mirroring the byte history's window+1
+ * bound. Graphs are opaque to the SDK: the adapter's estimateGraphBytes (when
+ * provided) is the only size signal, so the byte budget is enforced against
+ * estimates, not measured heap. Without an estimator only the entry count is
+ * bounded.
+ */
+class GraphHistory {
+    #slots;
+    #size;
+    #maxBytes;
+    #estimate;
+    #estimatedBytes = 0;
+
+    constructor(size, maxBytes, estimate) {
+        this.#slots = new Array(size);
+        this.#size = size;
+        this.#maxBytes = maxBytes;
+        this.#estimate = estimate;
+    }
+
+    get(tick) {
+        const RECORD = this.#slots[tick % this.#size];
+        return RECORD?.tick === tick ? RECORD : undefined;
+    }
+
+    put(tick, graph) {
+        let estimatedBytes = 0;
+        if (this.#estimate) {
+            estimatedBytes = this.#estimate(graph);
+            if (!Number.isFinite(estimatedBytes) || estimatedBytes < 0) {
+                throw new TypeError('estimateGraphBytes must return a nonnegative finite byte estimate');
+            }
+            estimatedBytes = Math.ceil(estimatedBytes);
+        }
+        const INDEX = tick % this.#size;
+        const NEXT = this.#estimatedBytes - (this.#slots[INDEX]?.estimatedBytes ?? 0) + estimatedBytes;
+        if (NEXT > this.#maxBytes) {
+            throw Object.assign(new RangeError('star rollback graph history byte budget'), {
+                code: 'history-capacity',
+                requiredBytes: NEXT,
+                maxHistoryBytes: this.#maxBytes,
+                snapshotBytes: estimatedBytes,
+            });
+        }
+        this.#slots[INDEX] = { tick, graph, estimatedBytes };
+        this.#estimatedBytes = NEXT;
+    }
+
+    discardBefore(tick) {
+        for (let index = 0; index < this.#size; index++) {
+            if (this.#slots[index]?.tick < tick) {
+                this.#estimatedBytes -= this.#slots[index].estimatedBytes;
+                this.#slots[index] = undefined;
+            }
+        }
+    }
+
+    invalidateAfter(tick) {
+        for (let index = 0; index < this.#size; index++) {
+            if (this.#slots[index]?.tick > tick) {
+                this.#estimatedBytes -= this.#slots[index].estimatedBytes;
+                this.#slots[index] = undefined;
+            }
+        }
+    }
+}
+
+/**
+ * A rollback adapter is exactly one snapshot form plus step: byte snapshots
+ * (save/load, optionally reuseHistoryBuffers) or graph snapshots
+ * (saveGraph/loadGraph, optionally estimateGraphBytes/exportConfirmed).
+ * Mixing forms is rejected instead of silently picking one. Returns true for
+ * the graph form.
+ */
+export function validateStarRollbackAdapter(adapter) {
+    const BYTE = adapter?.save !== undefined || adapter?.load !== undefined;
+    const GRAPH = adapter?.saveGraph !== undefined || adapter?.loadGraph !== undefined;
+    const VALID =
+        typeof adapter?.step === 'function' &&
+        BYTE !== GRAPH &&
+        (BYTE
+            ? typeof adapter.save === 'function' &&
+              typeof adapter.load === 'function' &&
+              adapter.estimateGraphBytes === undefined &&
+              adapter.exportConfirmed === undefined
+            : typeof adapter.saveGraph === 'function' &&
+              typeof adapter.loadGraph === 'function' &&
+              (adapter.estimateGraphBytes === undefined || typeof adapter.estimateGraphBytes === 'function') &&
+              (adapter.exportConfirmed === undefined || typeof adapter.exportConfirmed === 'function') &&
+              adapter.reuseHistoryBuffers !== true);
+    if (!VALID) {
+        throw new TypeError(
+            'Star rollback requires a deterministic step adapter with exactly one snapshot form: ' +
+                'save/load bytes or saveGraph/loadGraph',
+        );
+    }
+    return GRAPH;
+}
+
 /** Optional shared-world speculation on a native server-ordered region replica. */
 export class StarRollbackReplica {
     #replica;
@@ -36,6 +136,7 @@ export class StarRollbackReplica {
     #onEvent;
     #onConfirmed;
     #history;
+    #graphMode;
     #reuseHistoryBuffers;
     #tick;
     #nextPredictionAt = null;
@@ -51,6 +152,7 @@ export class StarRollbackReplica {
     #sealed = null;
     #busy = false;
     #failed = false;
+    #queuedReceipts = [];
 
     constructor({
         region,
@@ -69,15 +171,13 @@ export class StarRollbackReplica {
             typeof localPlayerId !== 'string' ||
             !localPlayerId.length ||
             localPlayerId.length > 128 ||
-            typeof adapter?.save !== 'function' ||
-            typeof adapter.load !== 'function' ||
-            typeof adapter.step !== 'function' ||
             (pollAcceptedCommands !== undefined && typeof pollAcceptedCommands !== 'function') ||
             (onEvent != null && typeof onEvent !== 'function') ||
             (onConfirmed != null && typeof onConfirmed !== 'function')
         ) {
-            throw new TypeError('Star rollback requires a local ID and a deterministic save/load/step adapter');
+            throw new TypeError('Star rollback requires a local ID and deterministic callbacks');
         }
+        this.#graphMode = validateStarRollbackAdapter(adapter);
         this.#replica = createRegionInputReplica({
             ...region,
             step: (frame) => {
@@ -130,13 +230,23 @@ export class StarRollbackReplica {
         return this.#failed || this.#replica.failed;
     }
 
+    #checkFailed() {
+        if (this.failed) {
+            throw new Error('Star rollback failed');
+        }
+    }
+
     #checkIdle() {
-        if (this.failed || this.#busy) {
-            throw new Error('Star rollback failed or reentered');
+        this.#checkFailed();
+        if (this.#busy) {
+            throw new Error('Star rollback reentered');
         }
     }
 
     #newHistory() {
+        if (this.#graphMode) {
+            return new GraphHistory(this.#window + 1, this.#maxHistoryBytes, this.#adapter.estimateGraphBytes);
+        }
         const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
         return new HISTORY(this.#window + 1, this.#maxHistoryBytes);
     }
@@ -149,10 +259,37 @@ export class StarRollbackReplica {
         return BYTES;
     }
 
-    /** Safe for bootstrap donors. Never exports the speculative head. */
+    /**
+     * Safe for bootstrap donors. Never exports the speculative head. Graph
+     * adapters must provide exportConfirmed(graph) to encode the retained
+     * confirmed graph; without it this throws instead of leaking an opaque
+     * graph (or a token standing in for one) as if it were donor bytes.
+     */
     saveConfirmed() {
         this.#checkIdle();
         const TICK = this.confirmedBoundary;
+        if (this.#graphMode) {
+            if (typeof this.#adapter.exportConfirmed !== 'function') {
+                throw new Error('Graph rollback saveConfirmed requires adapter.exportConfirmed');
+            }
+            let graph;
+            let retained = true;
+            if (this.#tick === TICK) {
+                graph = this.#adapter.saveGraph();
+            } else {
+                const RECORD = this.#history.get(TICK);
+                retained = RECORD !== undefined;
+                graph = RECORD?.graph;
+            }
+            if (!retained) {
+                throw new Error('Star rollback confirmed graph is no longer retained');
+            }
+            const BYTES = this.#adapter.exportConfirmed(graph);
+            if (!(BYTES instanceof Uint8Array)) {
+                throw new TypeError('exportConfirmed must return Uint8Array bytes');
+            }
+            return { tick: TICK, bytes: Uint8Array.from(BYTES) };
+        }
         const BYTES =
             this.#tick === TICK ? Uint8Array.from(this.#snapshotBytes()) : this.#history.get(TICK).bytes.slice();
         return { tick: TICK, bytes: BYTES };
@@ -206,7 +343,10 @@ export class StarRollbackReplica {
             }
             return true;
         } finally {
+            // Receipts queued by a synchronous send() drain only now, after
+            // the submitted command has been registered as pending.
             this.#busy = false;
+            this.#drainReceipts();
         }
     }
 
@@ -300,14 +440,37 @@ export class StarRollbackReplica {
         }
     }
 
-    /** Negative receipts cancel only the matching speculative command, never a seal. */
+    /**
+     * Negative receipts cancel only the matching speculative command, never a
+     * seal. A receipt can arrive synchronously inside submitLocal's send() (or
+     * an advanceFrame/resetPrediction callback) before the command it rejects
+     * is even registered as pending; while busy it is queued in arrival order
+     * and applied when the busy call unwinds, instead of throwing into the
+     * transport. Returns true when the receipt was applied or queued; a
+     * queued receipt can still no-op at drain time if its command was never
+     * predicted or has since confirmed. A failed replica still throws.
+     */
     rejectReservation({ sequence, tick, status } = {}) {
-        this.#checkIdle();
-        if (this.#reservationLeadTicks === undefined || typeof status !== 'string' || status === 'accepted') {
+        this.#checkFailed();
+        if (
+            this.#reservationLeadTicks === undefined ||
+            typeof status !== 'string' ||
+            status === 'accepted' ||
+            !Number.isSafeInteger(sequence) ||
+            !Number.isSafeInteger(tick)
+        ) {
             return false;
         }
+        if (this.#busy) {
+            this.#queuedReceipts.push({ sequence, tick });
+            return true;
+        }
+        return this.#applyReceipt(sequence, tick);
+    }
+
+    #applyReceipt(sequence, tick) {
         const ROW = this.#pending.get(tick);
-        if (!ROW || !Number.isSafeInteger(sequence) || !ROW.some((command) => command.sequence === sequence)) {
+        if (!ROW || !ROW.some((command) => command.sequence === sequence)) {
             return false;
         }
         const LEFT = ROW.filter((command) => command.sequence !== sequence);
@@ -320,6 +483,20 @@ export class StarRollbackReplica {
             this.#dirtyFrom = Math.min(this.#dirtyFrom, tick);
         }
         return true;
+    }
+
+    #drainReceipts() {
+        if (!this.#queuedReceipts.length) {
+            return;
+        }
+        const QUEUED = this.#queuedReceipts;
+        this.#queuedReceipts = [];
+        if (this.failed) {
+            return;
+        }
+        for (const { sequence: SEQUENCE, tick: TICK } of QUEUED) {
+            this.#applyReceipt(SEQUENCE, TICK);
+        }
     }
 
     /**
@@ -338,7 +515,11 @@ export class StarRollbackReplica {
 
     #step(tick, commands, predicted, resimulating) {
         if (predicted) {
-            this.#history.putCopy(tick, this.#snapshotBytes());
+            if (this.#graphMode) {
+                this.#history.put(tick, this.#adapter.saveGraph());
+            } else {
+                this.#history.putCopy(tick, this.#snapshotBytes());
+            }
             this.#predicted.set(tick, commands);
         }
         this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
@@ -350,7 +531,11 @@ export class StarRollbackReplica {
         if (!RECORD) {
             throw new Error('Star rollback history lost its required boundary');
         }
-        this.#adapter.load(RECORD.bytes.slice());
+        if (this.#graphMode) {
+            this.#adapter.loadGraph(RECORD.graph);
+        } else {
+            this.#adapter.load(RECORD.bytes.slice());
+        }
         this.#tick = tick;
         this.#history.invalidateAfter(tick);
         for (const TICK of this.#predicted.keys()) {
@@ -389,6 +574,7 @@ export class StarRollbackReplica {
             throw error;
         } finally {
             this.#busy = false;
+            this.#drainReceipts();
         }
     }
 
@@ -553,6 +739,7 @@ export class StarRollbackReplica {
         } finally {
             this.#sealed = null;
             this.#busy = false;
+            this.#drainReceipts();
         }
     }
 }

@@ -155,6 +155,27 @@ function frame(now) {
 - `onApplied`는 프레임에서 월드가 바뀐 후 한 번, 최종 상태만 읽게 합니다. `reconciled` / `prediction-reset`에서는 이전 표시 스냅샷을 재사용하지 말고, 다음 캡처에서 revision을 갱신하여 `mode: 'rollback'`/ `'reset'`으로 GameKit 표시를 다시 맞춥니다. 빠른 자기 입력 표시가 목적이면 화면에서는 예측된 로컬 월드를 사용해야 하며, 다시 확정 스냅샷만 그리도록 연결하면 지연 은폐가 사라집니다.
 - `world.saveConfirmed()`는 예측이 아닌 확정 세계의 `{tick,bytes}`를 복사합니다. 새로운 합류·재접속/epoch는 이를 로드한 뒤 새 복제본을 만듭니다. 이전 전송 구독은 `input.close()`로 해제합니다. `advanceFrame({ hidden: true })` 또는 전환 전 `world.resetPrediction()`으로 남은 추정을 지웁니다. `recovering: true`로 확정 틱만 따라잡고 활성 시점부터 예측을 시작합니다. 별도 채널에서 입장/퇴장처럼 게임 상태를 바꾸는 틱 이벤트가 오면, 그 이벤트를 게임의 재생 가능한 이력에 등록하고 `world.invalidateFrom(tick)`을 호출합니다. 이미 적용된 확정 틱은 무효화할 수 없으므로 기존 복구 경로가 필요합니다.
 
+### 그래프 스냅샷 어댑터
+
+스냅샷을 매 예측 틱 바이트로 인코딩하는 비용이 큰 월드(큰 객체 그래프 등)는 바이트 어댑터 대신 그래프 어댑터를 선택할 수 있습니다. `save`/`load`와 `saveGraph`/`loadGraph`를 함께 주면 검증 오류이며, `reuseHistoryBuffers`는 바이트 전용, `estimateGraphBytes`/`exportConfirmed`는 그래프 전용입니다.
+
+```js
+adapter: {
+    saveGraph: () => game.serializeGraph(),
+    loadGraph: (graph) => game.restoreGraph(graph),
+    estimateGraphBytes: (graph) => game.estimateGraphBytes(graph), // 선택, 권장
+    exportConfirmed: (graph) => game.encodeCheckpoint(graph), // saveConfirmed를 쓸 때 필수
+    step({ tick, commands, predicted, resimulating }) {
+        game.step(tick, commands, { predicted, resimulating });
+    },
+}
+```
+
+- SDK가 틱 키 링(`windowTicks + 1`개)을 소유하므로 게임이 자체 링이나 토큰 바이트를 유지할 필요가 없습니다.
+- `saveGraph()`는 이후 시뮬레이션이 변형하지 않는 신선한/불변 그래프를 반환해야 합니다. 살아 있는 월드 객체를 그대로 반환하면 저장된 과거가 함께 바뀝니다. `loadGraph(graph)`와 `exportConfirmed(graph)`는 받은 그래프를 변형하면 안 됩니다. 같은 그래프를 다시 복원할 수 있기 때문입니다.
+- `estimateGraphBytes(graph)`를 주면 링 전체의 추정 합산이 `maxHistoryBytes`를 넘을 때 바이트 이력과 같은 `history-capacity` 명시적 예외(`requiredBytes`·`maxHistoryBytes`·`snapshotBytes` 포함)가 발생합니다. 회계는 추정치일 뿐 실제 힙 사용량을 보장하지 않으므로 과소추정하면 그만큼 메모리가 더 들 수 있습니다. 보수적으로 잡으세요. **제공하지 않으면 개수 상한(`windowTicks + 1`개)만 적용되어 큰 그래프의 메모리 사용량은 사실상 무제한입니다.** 그래프가 크면 반드시 제공하세요.
+- 그래프 모드의 `world.saveConfirmed()`는 보관 중인 확정 그래프를 `exportConfirmed(graph)`에 넘겨 그 바이트의 복사본을 반환합니다. 예측 헤드의 그래프는 넘기지 않습니다. `exportConfirmed`가 없으면 명시적 예외를 던집니다. 불투명한 그래프나 토큰을 도너 바이트인 것처럼 내보내지 않기 위해서입니다. 확정 경계까지 따라잡지 못해 확정 그래프가 링에 없으면 역시 예외입니다.
+
 ### 클라이언트 실행 틱을 보존하는 모드
 
 클라이언트와 서버 모두 같은 게임 프로토콜 버전과 `inputLimits: { reservationWindowTicks: 4 }`를 사용하면, 클라이언트가 요청한 실행 틱을 서버가 그대로 수락하거나 사유와 함께 거절합니다. 지정하지 않으면 기존 도착 기준 배정입니다. 예약 모드에서는 서버가 플레이어를 기다리거나 seal을 되돌리지 않습니다.
@@ -184,6 +205,19 @@ const submit = (seq, bytes) =>
 ```
 
 - `rollback.primeHeadroomTicks`는 즉시 실행이 중요한 서버 예약 게임의 선택 설정입니다(기본 0). 새 연결·복구가 확정 경계까지 따라온 뒤, 표시하는 예측 월드를 열린 틱보다 먼저 준비합니다. 호스트 예약 리드 이상으로 설정하고 예약 창 및 롤백 창의 경계보다 작게 유지합니다. `world.primed` 전에는 입력을 받지 않습니다. 준비된 예측 헤드에 입력이 제출되면 다음 update에서 그 틱을 계산합니다. 요청 틱·로컬 예측 틱은 같으며, 서버/와이어 계약은 바꾸지 않습니다. 프레임 예산 또는 예측 창의 한도에 닿으면 즉시 반영은 보장하지 않습니다.
+- 예약 영수증이 `submitLocal`의 `send` 안에서 동기적으로 도착해도(인프로세스 전송 등) `world.rejectReservation(receipt)`는 예외를 던지지 않습니다. 복제본이 busy인 동안 도착한 영수증은 도착 순서대로 내부 큐에 쌓였다가, 제출이 끝나 명령이 pending으로 등록된 뒤(또는 `advanceFrame`/`resetPrediction`이 끝난 뒤)에 적용됩니다. 큐잉된 경우 `true`를 반환하며, 적용 시점에 이미 확정됐거나 예측되지 않은 명령이면 no-op일 수 있습니다. 실패(`failed`) 상태에서는 기존대로 예외를 던집니다. 게임 쪽에서 영수증을 따로 큐잉할 필요가 없습니다.
+
+#### `primeHeadroomTicks` 산정
+
+prime은 깊을수록 입력이 빨리 반영되지만, 준비와 유지에 틱당 `save + step` 비용을 그대로 지불합니다. 롤백 재실행도 같은 틱당 비용으로 발생합니다. 다음 순서로 정하세요.
+
+1. 대표적이거나 최대에 가까운 월드에서 틱당 비용(`save`의 바이트 인코딩 또는 `saveGraph` 포함 + `step`)의 p95를 측정합니다. 새 월드·빈 월드의 수치는 쓰지 말고, 월드가 성장하면 다시 측정합니다.
+2. prime은 `reservationLeadTicks + 1`에서 시작합니다. 입력 틱이 예측 헤드에 닿아 다음 프레임에 실행되는 최소 깊이입니다. 제약은 `lead ≤ prime`이고 prime은 예약 창과 롤백 창보다 작아야 합니다.
+3. `prime × 틱당 비용`이 `budgetMs × 허용 준비 프레임 수` 안에 드는지 확인합니다. prime 스텝도 `maxSteps`와 `budgetMs`를 소비하므로, `maxSteps`가 확정 따라잡기와 prime을 함께 수용하는지도 확인합니다. 프레임당 첫 스텝은 예산을 넘어도 실행되지만, 그만큼 ready까지 프레임이 늘어납니다.
+4. `world.primed`가 켜지지 않거나 따라잡기가 seal 속도를 못 따라가면 prime부터 축소합니다. prime이 lead 아래로 내려가야 하면 lead도 함께 축소합니다. 그래도 안 되면 prime을 더 키우는 대신 `save` 비용 자체를 줄이거나(패킹 코덱, 그래프 어댑터) `budgetMs`/`maxSteps` 상향을 검토합니다. 예산 상향은 렌더 여유를 침식합니다.
+
+사례 대조: 소울모리는 lead 8 / prime 9입니다. 패킹 코덱이라 `save`가 저렴해 깊은 prime을 유지할 수 있습니다(창 12틱, `maxSteps` 8, `budgetMs` 10). 곡갱이.io는 lead 4 / prime 5입니다. 그래프 인코딩이 틱당 약 4ms라 prime 9면 준비에만 약 36ms에 `step` 비용이 더해져 `budgetMs` 16 안에서 seal을 따라잡을 수 없습니다. 5/4로도 다음 프레임 입력 반영은 같습니다(창 12틱, `maxSteps` 12). 둘 다 prime = lead + 1이며, 차이는 틱당 `save` 비용이 정했습니다.
+
 - 예측 헤드가 창의 끝에 도달했을 때 바로 그 틱에 접수한 입력을 보관합니다. 새 확정이 그 틱을 열면 첫 실행에서 반영합니다. 확정 전 시뮬레이션에는 기존 예측 틱 한도가 적용됩니다.
 - 예약 리드 1틱은 **최근 받은 확정 경계**에 대한 여유이며, 서버 도착 시간이나 실제 입력 지연을 보장하지 않습니다. 선택된 틱은 로컬 전투 예측과 전송에 같이 사용합니다. 호스트는 자기의 현재 열린 틱부터 예약 창 안에 있는 요청만 받습니다. 예: 열린 틱 100, 창 4라면 100~103만 유효합니다.
 - 틱은 낮은 순서대로 seal하며, 같은 틱은 서버 수락 순서입니다. 다른 플레이어가 더 먼 미래 틱부터 예약했더라도 더 가까운 열린 틱의 요청을 밀지 않습니다. 한 발신자의 sequence와 예약 틱은 역행할 수 없습니다. 호스트는 자기 시계와 epoch, 명단을 검사하며 클라이언트 벽시계는 받지 않습니다.
