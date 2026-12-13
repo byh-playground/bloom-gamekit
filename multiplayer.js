@@ -739,9 +739,9 @@ function positionDiscontinuity(policies, previous, target, distance) {
 function seedFieldValues(policies, values) {
   const FROM = values.slice();
   for (let axis = 0; axis < 3; axis++) {
-    const POSITION = policies.positions[axis], ORIGIN = policies.origins[axis];
-    if (POSITION !== void 0 && ORIGIN !== void 0 && typeof values[POSITION] === "number" && typeof values[ORIGIN] === "number") {
-      FROM[POSITION] = values[ORIGIN];
+    const POSITION2 = policies.positions[axis], ORIGIN = policies.origins[axis];
+    if (POSITION2 !== void 0 && ORIGIN !== void 0 && typeof values[POSITION2] === "number" && typeof values[ORIGIN] === "number") {
+      FROM[POSITION2] = values[ORIGIN];
     }
   }
   for (const INDEX of policies.births) {
@@ -2092,6 +2092,187 @@ var PresentationRuntime = class {
     }
     source.render(context, MODEL);
     return MODEL;
+  }
+};
+
+// modules/interpolation/actor-registry.js
+var ActorRegistry = class {
+  #adapter;
+  #actors = /* @__PURE__ */ new Map();
+  #nodes = /* @__PURE__ */ new Set();
+  #nextId = 0;
+  #entities = [];
+  #applied = [];
+  #drawing = false;
+  /** @param {{adapter: typeof import('./render-object.js').RenderObject}} options 기본 포즈 어댑터 */
+  constructor({ adapter }) {
+    this.#adapter = adapter;
+  }
+  /** 루트와 부품은 같은 세대와 표시 정책을 사용합니다. predicted는 현재 값을 그대로 그립니다. */
+  create(root, { mode = "interpolated", adapter = this.#adapter } = {}) {
+    if (mode !== "interpolated" && mode !== "predicted") {
+      throw new TypeError("unknown actor mode");
+    }
+    const PARTS = [];
+    const ADD = (node, type = this.#adapter) => {
+      if (!node || this.#nodes.has(node)) {
+        throw new Error("expected a unique actor node");
+      }
+      if (typeof type?.capture !== "function" || typeof type.apply !== "function") {
+        throw new TypeError("pose adapter requires capture and apply");
+      }
+      compileRenderSchema(type);
+      PARTS.push({ node, type, id: String(++this.#nextId), generation: 0, source: {}, restore: {} });
+      this.#nodes.add(node);
+    };
+    ADD(root, adapter);
+    const ACTOR = { mode, parts: PARTS };
+    this.#actors.set(root, ACTOR);
+    const LIVE = () => this.#actors.get(root) === ACTOR;
+    return {
+      root,
+      add(node, type) {
+        if (!LIVE()) {
+          throw new Error("actor already destroyed");
+        }
+        ADD(node, type);
+      },
+      reset: () => LIVE() && resetParts(PARTS),
+      destroy: () => LIVE() && this.destroy(root)
+    };
+  }
+  has(root) {
+    return this.#actors.has(root);
+  }
+  destroy(root) {
+    const ACTOR = this.#actors.get(root);
+    if (!ACTOR) {
+      return false;
+    }
+    for (const PART of ACTOR.parts) {
+      this.#nodes.delete(PART.node);
+    }
+    return this.#actors.delete(root);
+  }
+  reset() {
+    for (const ACTOR of this.#actors.values()) {
+      resetParts(ACTOR.parts);
+    }
+  }
+  forEach(visit) {
+    for (const [ROOT, ACTOR] of this.#actors) {
+      visit(ROOT, ACTOR.mode);
+    }
+  }
+  /** 즉시 PresentationRuntime.capture에 넘길 재사용 목록. 시각·revision·sequence는 호출자가 정합니다. */
+  capture() {
+    if (this.#drawing) {
+      throw new Error("cannot capture during presentation");
+    }
+    this.#entities.length = 0;
+    for (const ACTOR of this.#actors.values()) {
+      if (ACTOR.mode === "predicted") {
+        continue;
+      }
+      for (const PART of ACTOR.parts) {
+        PART.type.capture(PART.source, PART.node, "snapshot");
+        this.#entities.push(PART);
+      }
+    }
+    return this.#entities;
+  }
+  /** 루트의 추가 표시 채널(예: 발사체 진행률)을 같은 프레임에서 읽습니다. */
+  modelFor(frame, root) {
+    const ACTOR = this.#actors.get(root);
+    return ACTOR && frame?.modelFor(ACTOR.parts[0].source);
+  }
+  /** 동기 draw 동안만 표시 포즈를 적용하고 예외가 나더라도 역순으로 복원합니다. */
+  present(frame, draw) {
+    if (this.#drawing) {
+      throw new Error("nested actor presentation");
+    }
+    this.#drawing = true;
+    try {
+      if (frame) {
+        for (const ACTOR of this.#actors.values()) {
+          if (ACTOR.mode === "predicted") {
+            continue;
+          }
+          for (const PART of ACTOR.parts) {
+            const POSE = frame.modelFor(PART.source);
+            if (POSE) {
+              PART.type.capture(PART.restore, PART.node, "restore");
+              this.#applied.push(PART);
+              PART.type.apply(PART.node, POSE);
+            }
+          }
+        }
+      }
+      return draw();
+    } finally {
+      this.#drawing = false;
+      while (this.#applied.length) {
+        const PART = this.#applied.pop();
+        PART.type.apply(PART.node, PART.restore);
+      }
+    }
+  }
+};
+function resetParts(parts) {
+  for (const PART of parts) {
+    PART.generation++;
+    PART.source = {};
+  }
+}
+
+// modules/interpolation/transform-pose.js
+var POSITION = {
+  x: RenderObject.POSITION_X,
+  y: RenderObject.POSITION_Y,
+  z: RenderObject.POSITION_Z
+};
+var TransformPose = class extends RenderObject {
+  static renderSchema = { ...POSITION, rx: this.ANGLE, ry: this.ANGLE, rz: this.ANGLE };
+  static capture(out, node) {
+    out.x = node.position.x;
+    out.y = node.position.y;
+    out.z = node.position.z;
+    out.rx = node.rotation.x;
+    out.ry = node.rotation.y;
+    out.rz = node.rotation.z;
+    return out;
+  }
+  static apply(node, pose) {
+    node.position.set(pose.x, pose.y, pose.z);
+    node.rotation.set(pose.rx, pose.ry, pose.rz);
+  }
+};
+var SpritePose = class extends RenderObject {
+  static renderSchema = { ...POSITION, rotation: this.ANGLE };
+  static capture(out, sprite) {
+    out.x = sprite.x;
+    out.y = sprite.y;
+    out.z = sprite.z;
+    out.rotation = sprite.rotation;
+    return out;
+  }
+  static apply(sprite, pose) {
+    sprite.x = pose.x;
+    sprite.y = pose.y;
+    sprite.z = pose.z;
+    sprite.rotation = pose.rotation;
+  }
+  /** Pbr2DRenderer 단위 사각형의 로컬 원점 (0, 0)을 (x, y)에 놓습니다. z는 인스턴스에 따로 전달합니다. */
+  static writeMatrix(matrix, pose, width, height) {
+    const COS = Math.cos(pose.rotation);
+    const SIN = Math.sin(pose.rotation);
+    matrix[0] = COS * width;
+    matrix[1] = SIN * width;
+    matrix[2] = -SIN * height;
+    matrix[3] = COS * height;
+    matrix[4] = pose.x;
+    matrix[5] = pose.y;
+    return matrix;
   }
 };
 
@@ -4343,7 +4524,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.75";
+var VERSION = "0.67.76";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -9824,6 +10005,7 @@ var MultiplayerController = class {
   }
 };
 export {
+  ActorRegistry,
   CorrectionOffset,
   MultiplayerController,
   PresentationRuntime,
@@ -9835,6 +10017,8 @@ export {
   RegionInputHost,
   RegionInputReplica,
   RenderObject,
+  SpritePose,
+  TransformPose,
   createCheckpointCatchUp,
   createDesyncVote,
   createMultiplayerInputBridge,

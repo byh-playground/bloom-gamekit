@@ -3,7 +3,7 @@
   "modules": [
     {
       "file": "interpolation.js",
-      "sha256": "fe70a5042d1154816fec6915e97ac98d7c2f93c040a1d191f92a5bce21dd160e"
+      "sha256": "9b9a942937de0ae355d570d511add158076233fa39751a0900123a574eeee1fe"
     },
     {
       "file": "rendering.js",
@@ -67,7 +67,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "1aac2915afb0a132c3d59e47ec4c12b525899d4ac3f5850cd8bfc2b6e161c89a"
+      "sha256": "22d339a43e50b3ffc9c6fa5a7506dc240243b7e92c72480130fb442a202c264a"
     },
     {
       "file": "replay.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "e674a0581f02359855f5bbe59f2a70a7160933541829b2ba8d1ebaae91b6a62c"
+      "sha256": "e9116d01fea90914b06bb6cf64473683b97bcee6145b202caa2078d16d918b91"
     },
     {
       "file": "camera.js",
