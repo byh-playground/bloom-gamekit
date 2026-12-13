@@ -117,7 +117,13 @@ export class MultiplayerController {
                 Array.isArray(rollback) ||
                 Object.keys(rollback).some(
                     (key) =>
-                        !['windowTicks', 'maxHistoryBytes', 'reservationLeadTicks', 'primeHeadroomTicks'].includes(key),
+                        ![
+                            'windowTicks',
+                            'maxHistoryBytes',
+                            'maxGraphHistoryBytes',
+                            'reservationLeadTicks',
+                            'primeHeadroomTicks',
+                        ].includes(key),
                 ))
         ) {
             throw new TypeError('Invalid star rollback settings');
@@ -149,6 +155,23 @@ export class MultiplayerController {
                 ? integer(rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD), 'reservationLeadTicks', 0, MAX_LEAD)
                 : 0;
         const PRIME_HEADROOM = integer(rollback?.primeHeadroomTicks ?? 0, 'primeHeadroomTicks', 0, MAX_LEAD);
+        // Byte snapshots are real bytes the SDK retains, so their budget stays
+        // capped at 64 MiB. Graph snapshots are only estimate-accounted (the
+        // game owns the heap), so they get a separate, larger budget that
+        // defaults to maxHistoryBytes when unset.
+        const MAX_HISTORY_BYTES =
+            rollback === null
+                ? 0
+                : integer(
+                      rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
+                      'rollback maxHistoryBytes',
+                      1,
+                      64 * 1024 * 1024,
+                  );
+        const MAX_GRAPH_HISTORY_BYTES =
+            rollback?.maxGraphHistoryBytes === undefined
+                ? undefined
+                : integer(rollback.maxGraphHistoryBytes, 'rollback maxGraphHistoryBytes', 1, 512 * 1024 * 1024);
         if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
             throw new RangeError('Prediction headroom must cover the reservation lead');
         }
@@ -211,12 +234,10 @@ export class MultiplayerController {
                           windowTicks: ROLLBACK_WINDOW,
                           ...(RESERVATION_WINDOW ? { reservationLeadTicks: RESERVATION_LEAD } : {}),
                           primeHeadroomTicks: PRIME_HEADROOM,
-                          maxHistoryBytes: integer(
-                              rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
-                              'rollback maxHistoryBytes',
-                              1,
-                              64 * 1024 * 1024,
-                          ),
+                          maxHistoryBytes: MAX_HISTORY_BYTES,
+                          ...(MAX_GRAPH_HISTORY_BYTES === undefined
+                              ? {}
+                              : { maxGraphHistoryBytes: MAX_GRAPH_HISTORY_BYTES }),
                       }),
             lockstep: PEER
                 ? Object.freeze({
@@ -298,6 +319,9 @@ export class MultiplayerController {
      * Opt into bounded full-world prediction, leaving the host and wire contract unchanged.
      * The adapter provides step plus exactly one snapshot form: save/load bytes, or
      * saveGraph/loadGraph graphs (with optional estimateGraphBytes/exportConfirmed).
+     * rollback.maxHistoryBytes (default and cap 64 MiB) budgets retained byte
+     * snapshots; graph estimates use rollback.maxGraphHistoryBytes (cap 512 MiB,
+     * defaults to maxHistoryBytes), which a byte adapter must not set.
      * Reservation receipts may be delivered synchronously inside a submit's send;
      * rejectReservation queues them while the replica is busy instead of throwing.
      */

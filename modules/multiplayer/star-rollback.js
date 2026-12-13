@@ -65,6 +65,7 @@ class GraphHistory {
                 code: 'history-capacity',
                 requiredBytes: NEXT,
                 maxHistoryBytes: this.#maxBytes,
+                maxGraphHistoryBytes: this.#maxBytes,
                 snapshotBytes: estimatedBytes,
             });
         }
@@ -133,6 +134,7 @@ export class StarRollbackReplica {
     #reservationLeadTicks;
     #primeHeadroomTicks;
     #maxHistoryBytes;
+    #maxGraphHistoryBytes;
     #onEvent;
     #onConfirmed;
     #history;
@@ -161,6 +163,7 @@ export class StarRollbackReplica {
         windowTicks,
         tickMs,
         maxHistoryBytes,
+        maxGraphHistoryBytes,
         reservationLeadTicks,
         primeHeadroomTicks = 0,
         pollAcceptedCommands,
@@ -178,6 +181,12 @@ export class StarRollbackReplica {
             throw new TypeError('Star rollback requires a local ID and deterministic callbacks');
         }
         this.#graphMode = validateStarRollbackAdapter(adapter);
+        if (!this.#graphMode && maxGraphHistoryBytes !== undefined) {
+            throw new TypeError(
+                'rollback maxGraphHistoryBytes requires a graph snapshot adapter (saveGraph/loadGraph); ' +
+                    'byte snapshots use maxHistoryBytes',
+            );
+        }
         this.#replica = createRegionInputReplica({
             ...region,
             step: (frame) => {
@@ -194,6 +203,7 @@ export class StarRollbackReplica {
         this.#reservationLeadTicks = reservationLeadTicks;
         this.#primeHeadroomTicks = primeHeadroomTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
+        this.#maxGraphHistoryBytes = maxGraphHistoryBytes;
         this.#reuseHistoryBuffers = adapter.reuseHistoryBuffers === true;
         this.#pollAcceptedCommands = pollAcceptedCommands;
         if (pollAcceptedCommands) {
@@ -245,7 +255,13 @@ export class StarRollbackReplica {
 
     #newHistory() {
         if (this.#graphMode) {
-            return new GraphHistory(this.#window + 1, this.#maxHistoryBytes, this.#adapter.estimateGraphBytes);
+            // Unset graph budget follows the byte budget, preserving the
+            // pre-existing behavior for graph consumers.
+            return new GraphHistory(
+                this.#window + 1,
+                this.#maxGraphHistoryBytes ?? this.#maxHistoryBytes,
+                this.#adapter.estimateGraphBytes,
+            );
         }
         const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
         return new HISTORY(this.#window + 1, this.#maxHistoryBytes);
