@@ -173,7 +173,8 @@ adapter: {
 
 - SDK가 틱 키 링(`windowTicks + 1`개)을 소유하므로 게임이 자체 링이나 토큰 바이트를 유지할 필요가 없습니다.
 - `saveGraph()`는 이후 시뮬레이션이 변형하지 않는 신선한/불변 그래프를 반환해야 합니다. 살아 있는 월드 객체를 그대로 반환하면 저장된 과거가 함께 바뀝니다. `loadGraph(graph)`와 `exportConfirmed(graph)`는 받은 그래프를 변형하면 안 됩니다. 같은 그래프를 다시 복원할 수 있기 때문입니다.
-- `estimateGraphBytes(graph)`를 주면 링 전체의 추정 합산이 `maxHistoryBytes`를 넘을 때 바이트 이력과 같은 `history-capacity` 명시적 예외(`requiredBytes`·`maxHistoryBytes`·`snapshotBytes` 포함)가 발생합니다. 회계는 추정치일 뿐 실제 힙 사용량을 보장하지 않으므로 과소추정하면 그만큼 메모리가 더 들 수 있습니다. 보수적으로 잡으세요. **제공하지 않으면 개수 상한(`windowTicks + 1`개)만 적용되어 큰 그래프의 메모리 사용량은 사실상 무제한입니다.** 그래프가 크면 반드시 제공하세요.
+- `estimateGraphBytes(graph)`를 주면 링 전체의 추정 합산이 그래프 예산을 넘을 때 바이트 이력과 같은 `history-capacity` 명시적 예외(`requiredBytes`·`maxHistoryBytes`·`maxGraphHistoryBytes`·`snapshotBytes` 포함)가 발생합니다. 회계는 추정치일 뿐 실제 힙 사용량을 보장하지 않으므로 과소추정하면 그만큼 메모리가 더 들 수 있습니다. 보수적으로 잡으세요. **제공하지 않으면 개수 상한(`windowTicks + 1`개)만 적용되어 큰 그래프의 메모리 사용량은 사실상 무제한입니다.** 그래프가 크면 반드시 제공하세요.
+- 그래프 예산은 바이트 예산과 분리된 `rollback.maxGraphHistoryBytes`입니다. 바이트 스냅샷은 SDK가 실제 바이트를 보관하므로 `maxHistoryBytes`의 기본값·상한 64MiB를 그대로 유지하지만, 그래프는 SDK가 할당하지 않고 추정치만 회계하므로 그래프 전용 상한은 512MiB입니다. `maxGraphHistoryBytes`를 지정하지 않으면 `maxHistoryBytes`를 따라갑니다(기존 그래프 소비자 동작 동일). 바이트 어댑터에 `maxGraphHistoryBytes`를 설정하면 오설정으로 보고 `createRollbackReplica`에서 명시적 오류를 던집니다. 예산은 실측한 그래프당 힙 × (`windowTicks + 1`)에 여유를 더해 잡으세요. 예산을 키우는 것은 SDK가 그만큼 메모리를 잡는다는 뜻이 아니라, 게임이 이미 쓰는 힙을 정직하게 회계하겠다는 선언입니다.
 - 그래프 모드의 `world.saveConfirmed()`는 보관 중인 확정 그래프를 `exportConfirmed(graph)`에 넘겨 그 바이트의 복사본을 반환합니다. 예측 헤드의 그래프는 넘기지 않습니다. `exportConfirmed`가 없으면 명시적 예외를 던집니다. 불투명한 그래프나 토큰을 도너 바이트인 것처럼 내보내지 않기 위해서입니다. 확정 경계까지 따라잡지 못해 확정 그래프가 링에 없으면 역시 예외입니다.
 
 ### 클라이언트 실행 틱을 보존하는 모드

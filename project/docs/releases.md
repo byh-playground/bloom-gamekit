@@ -1,3 +1,7 @@
+## v0.67.67 (2026-12-13)
+
+- Multiplayer 중앙 확정형 롤백의 그래프 스냅샷 예산을 바이트 예산과 분리했습니다. `rollback.maxGraphHistoryBytes`(상한 512MiB, 미지정 시 `maxHistoryBytes`를 따름)가 `estimateGraphBytes` 추정 합산을 강제하므로, 큰 객체 그래프를 실힙 규모로 정직하게 회계할 수 있습니다. SDK가 실제 바이트를 보관하는 바이트 스냅샷의 `maxHistoryBytes` 기본값·상한 64MiB는 그대로이며, 바이트 어댑터에 `maxGraphHistoryBytes`를 설정하면 명시적 오류를 던집니다. 그래프 `history-capacity` 예외에는 `maxGraphHistoryBytes` 필드가 추가됐고 기존 필드는 유지됩니다.
+
 ## v0.67.66 (2026-12-13)
 
 - Multiplayer 중앙 확정형 롤백에 선택형 그래프 스냅샷 어댑터(`saveGraph`/`loadGraph`, 선택 `estimateGraphBytes`/`exportConfirmed`)를 추가했습니다. SDK가 틱 키 링을 소유하고 추정 바이트 합산으로 `maxHistoryBytes`를 강제하며, `exportConfirmed` 없는 그래프 모드 `saveConfirmed()`는 토큰 유출 대신 명시적 예외를 던집니다. 기존 바이트 어댑터 API와 동작은 그대로입니다.

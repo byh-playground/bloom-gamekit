@@ -150,3 +150,63 @@ function controller(rollback) {
     assert.throws(() => WORLD.rejectReservation({ sequence: 0, tick: 0, status: 'late' }), /failed/);
     console.log('Star rollback graphs: estimate budget fails explicitly, failed receipts still throw PASS');
 }
+
+// Graph estimates get their own budget: maxGraphHistoryBytes may exceed the
+// 64 MiB byte cap (the SDK only accounts estimates, it allocates no graph
+// bytes), and exceeding it still fails explicitly. Estimates alone drive
+// this; nothing here allocates the declared sizes.
+{
+    const MIB = 1024 * 1024;
+    const ONLINE = controller({ windowTicks: 12, reservationLeadTicks: 0, maxGraphHistoryBytes: 192 * MIB });
+    assert.equal(ONLINE.settings.rollback.maxHistoryBytes, 64 * MIB);
+    assert.equal(ONLINE.settings.rollback.maxGraphHistoryBytes, 192 * MIB);
+    let value = 0;
+    const WORLD = ONLINE.createRollbackReplica({
+        group: GROUP,
+        localPlayerId: 'a',
+        adapter: {
+            saveGraph: () => ({ value }),
+            loadGraph: (graph) => (value = graph.value),
+            estimateGraphBytes: () => 50 * MIB,
+            step() {
+                value++;
+            },
+        },
+    });
+    // Three retained graphs estimate 150 MiB: past the 64 MiB byte cap, within
+    // the graph budget, so prediction proceeds.
+    ONLINE.advanceFrame({ now: 0, replica: WORLD });
+    ONLINE.advanceFrame({ now: 50, replica: WORLD });
+    ONLINE.advanceFrame({ now: 100, replica: WORLD });
+    assert.equal(value, 3);
+    assert.throws(() => ONLINE.advanceFrame({ now: 150, replica: WORLD }), {
+        code: 'history-capacity',
+        requiredBytes: 200 * MIB,
+        maxHistoryBytes: 192 * MIB,
+        maxGraphHistoryBytes: 192 * MIB,
+        snapshotBytes: 50 * MIB,
+    });
+    assert.equal(WORLD.failed, true);
+    console.log('Star rollback graphs: maxGraphHistoryBytes past 64 MiB allowed, overflow fails explicitly PASS');
+}
+
+// The byte budget keeps its 64 MiB cap, the graph budget caps at 512 MiB, and
+// setting the graph option on a byte adapter is an explicit misconfiguration.
+{
+    const MIB = 1024 * 1024;
+    assert.throws(() => controller({ windowTicks: 3, maxHistoryBytes: 64 * MIB + 1 }), RangeError);
+    assert.throws(() => controller({ windowTicks: 3, maxGraphHistoryBytes: 512 * MIB + 1 }), RangeError);
+    const ONLINE = controller({ windowTicks: 3, reservationLeadTicks: 0, maxGraphHistoryBytes: 512 * MIB });
+    assert.throws(
+        () =>
+            ONLINE.createRollbackReplica({
+                group: GROUP,
+                localPlayerId: 'a',
+                adapter: { save: () => new Uint8Array(), load() {}, step() {} },
+            }),
+        /maxGraphHistoryBytes requires a graph snapshot adapter/,
+    );
+    // Unset, the graph budget follows maxHistoryBytes (no settings entry).
+    assert.equal('maxGraphHistoryBytes' in controller({ windowTicks: 3 }).settings.rollback, false);
+    console.log('Star rollback budgets: byte cap kept, graph cap 512 MiB, byte-adapter misconfiguration rejected PASS');
+}
