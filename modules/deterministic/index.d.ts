@@ -231,3 +231,36 @@ export function createValueCodec(options?: {
 }): ValueCodec;
 export const binaryCodec: ValueCodec;
 export const jsonCodec: ValueCodec;
+
+export function encodeStateGraph(
+    root: unknown,
+    options?: { transform?: (value: Record<string, unknown>) => Record<string, unknown> },
+): unknown;
+export function decodeStateGraph(encoded: unknown): unknown;
+export function stringifyStateGraph(
+    root: unknown,
+    options?: { transform?: (value: Record<string, unknown>) => Record<string, unknown> },
+): string;
+export function parseStateGraph(text: string): unknown;
+
+export interface ReplicaEquivalenceResult {
+    ok: boolean;
+    tick?: number;
+    ticks?: number;
+    diff?: { path: string; a: unknown; b: unknown };
+}
+export function runReplicaEquivalence<R>(options: {
+    create: () => R;
+    step: (replica: R, tick: number, events: unknown) => void;
+    snapshot: (replica: R) => unknown;
+    events: unknown[];
+    compareEvery?: number;
+}): ReplicaEquivalenceResult;
+export function runRestoreEquivalence<R>(options: {
+    create: () => R;
+    step: (replica: R, tick: number, events: unknown) => void;
+    snapshot: (replica: R) => unknown;
+    restore: (data: unknown) => R;
+    warmup: unknown[];
+    events: unknown[];
+}): ReplicaEquivalenceResult;

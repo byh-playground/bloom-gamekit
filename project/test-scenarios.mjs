@@ -15,6 +15,8 @@ const SUITES = {
         'modules/rendering/tests/paint-regions.mjs',
         'modules/deterministic/tests/hash-bytes.mjs',
         'modules/deterministic/tests/value-codec-typed.mjs',
+        'modules/deterministic/tests/graph-codec.mjs',
+        'modules/input/tests/axis-codec.mjs',
         'project/previews.mjs',
         'modules/rollback/scripts/local-fastpath-browser.mjs',
         'project/tests/browser.e2e.mjs',
@@ -44,6 +46,7 @@ const SUITES = {
     network: [
         'modules/game-server/tests/session.e2e.mjs',
         'modules/region-sync/tests/region-sync.e2e.mjs',
+        'modules/region-sync/tests/desync-catchup.mjs',
         'modules/transport/tests/relay.e2e.mjs',
         'modules/transport/tests/worker-websocket.browser.mjs',
         'modules/rollback/scripts/rollback-browser.mjs',

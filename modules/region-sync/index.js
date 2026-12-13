@@ -21,3 +21,5 @@ export {
     encodeRegionCommandSeal,
     createRegionCommandInbox,
 } from './command-stream.js';
+export { createDesyncVote } from './desync-vote.js';
+export { createCheckpointCatchUp } from './checkpoint-catchup.js';
