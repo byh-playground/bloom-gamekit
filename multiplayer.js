@@ -4343,7 +4343,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.72";
+var VERSION = "0.67.73";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -4871,6 +4871,18 @@ function executedSequences(previous, inputs) {
 }
 var NO_COMMANDS = Object.freeze([]);
 var NO_PAYLOADS = Object.freeze([]);
+function retainedStateLimit({ mode, stateHistorySize, checksumInterval, confirmedSnapshotIntervalTicks }) {
+  if (mode === "lockstep") {
+    return Math.ceil(stateHistorySize / checksumInterval) + 2;
+  }
+  if (!confirmedSnapshotIntervalTicks) {
+    return stateHistorySize;
+  }
+  const SHORT = Math.min(confirmedSnapshotIntervalTicks, checksumInterval);
+  const LONG = Math.max(confirmedSnapshotIntervalTicks, checksumInterval);
+  const EXTRA = LONG % SHORT === 0 ? 0 : Math.ceil(stateHistorySize / LONG);
+  return Math.min(stateHistorySize, Math.ceil(stateHistorySize / SHORT) + EXTRA + 1);
+}
 function profileOf(profile) {
   const P = {
     ...DEFAULTS,
@@ -4934,6 +4946,15 @@ function profileOf(profile) {
   if (P.mode === "lockstep" && P.checksumInterval > P.stateHistorySize) {
     throw new RangeError("lockstep checksumInterval must fit input history window");
   }
+  if (P.confirmedSnapshotIntervalTicks !== void 0) {
+    if (P.mode !== "rollback") {
+      throw new TypeError("confirmedSnapshotIntervalTicks requires rollback mode");
+    }
+    integer2(P.confirmedSnapshotIntervalTicks, "confirmedSnapshotIntervalTicks", 1, P.stateHistorySize);
+    if (P.checksumInterval > P.stateHistorySize) {
+      throw new RangeError("checksumInterval must fit confirmed snapshot history");
+    }
+  }
   if (P.stateHistorySize > 8192) {
     throw new RangeError("stateHistorySize capacity (8192)");
   }
@@ -4996,6 +5017,7 @@ var RollbackSession = class {
     }
     this._clock = clock;
     this.profile = profileOf(profile);
+    this._interval = this.profile.confirmedSnapshotIntervalTicks;
     this.adapter = adapter;
     this.onEvent = onEvent;
     this.localFastPath = localFastPath;
@@ -5059,6 +5081,7 @@ var RollbackSession = class {
       }
     }
     this._rollbackFrom = Infinity;
+    this._maintenanceFrom = Infinity;
     this._replaying = false;
     this._inputHash = 2166136261;
     this._lastHashTick = -1;
@@ -5127,8 +5150,7 @@ var RollbackSession = class {
       if (!INITIAL.length || INITIAL.length > this.profile.maxSnapshotBytes) {
         throw new RangeError("snapshot size");
       }
-      const RETAINED_COUNT = this.profile.mode === "lockstep" ? Math.ceil(this.profile.stateHistorySize / this.profile.checksumInterval) + 2 : this.profile.stateHistorySize;
-      const REQUIRED_BYTES = INITIAL.length * RETAINED_COUNT;
+      const REQUIRED_BYTES = INITIAL.length * retainedStateLimit(this.profile);
       if (REQUIRED_BYTES > this.profile.maxHistoryBytes) {
         throw Object.assign(new RangeError("initial snapshot cannot fill retained history byte budget"), {
           code: "history-capacity",
@@ -5162,7 +5184,8 @@ var RollbackSession = class {
           authorityPlayerId: this.authorityPlayerId,
           mode: this.profile.mode,
           baseInputDelayTicks: this.profile.mode === "lockstep" ? this.profile.baseInputDelayTicks : null,
-          checksumInterval: this.profile.mode === "lockstep" ? this.profile.checksumInterval : null,
+          checksumInterval: this.profile.mode === "lockstep" || this._interval ? this.profile.checksumInterval : null,
+          ...this._interval ? { confirmedSnapshotIntervalTicks: this._interval } : {},
           initialHash: this._stateHash(INITIAL_RECORD)
         })
       );
@@ -5270,7 +5293,7 @@ var RollbackSession = class {
     return out;
   }
   get resimulating() {
-    return this._replaying || this._rollbackFrom !== Infinity;
+    return this._replaying || this._rollbackFrom !== Infinity || this._maintenanceFrom !== Infinity;
   }
   get failure() {
     return this._failure;
@@ -5358,8 +5381,64 @@ var RollbackSession = class {
     };
   }
   _newHistory() {
-    const HISTORY = this.profile.mode === "lockstep" ? CheckpointHistory : StateHistory;
+    const HISTORY = this.profile.mode === "lockstep" || this._interval ? CheckpointHistory : StateHistory;
     return new HISTORY(this.profile.stateHistorySize, this.profile.maxHistoryBytes);
+  }
+  // 저장 간격과 체크섬 주기가 다를 수 있다. 두 경계가 겹쳐도 한 번만 기록한다.
+  _checkpointDue(tick) {
+    if (this.profile.mode === "lockstep") {
+      return tick % this.profile.checksumInterval === 0;
+    }
+    if (!this._interval) {
+      return true;
+    }
+    return tick <= this.confirmedTick + 1 && (tick % this._interval === 0 || tick % this.profile.checksumInterval === 0);
+  }
+  _baseAt(tick) {
+    return this._interval || this.profile.mode === "lockstep" ? this._history.atOrBefore(tick) : this._history.get(tick);
+  }
+  // 저장하지 않은 틱의 명시적 조회나 오류 복원에만 사용한다. 현재 새로 들어온
+  // 입력으로 다시 예측하지 않고 실제로 실행했던 입력을 사용한다.
+  _restoreUsed(base, tick) {
+    this.adapter.load(base.bytes.slice(), { maintenance: true });
+    for (let t = base.tick; t < tick; t++) {
+      const INPUTS = this._used.get(t);
+      if (!INPUTS) {
+        throw new Error("reconstruction input expired");
+      }
+      runSimulationFrame(this.adapter, {
+        tick: t,
+        tickRate: this.profile.tickRate,
+        inputs: INPUTS,
+        resimulating: true,
+        recovering: true,
+        maintenance: true
+      });
+    }
+  }
+  _materialize(tick) {
+    const BASE = this._history.atOrBefore(tick);
+    if (!BASE || tick > this.tick || !Number.isSafeInteger(tick)) {
+      return void 0;
+    }
+    const ORIGINAL = this._save();
+    this._replaying = true;
+    try {
+      this._restoreUsed(BASE, tick);
+      return { tick, bytes: this._save() };
+    } finally {
+      this._restoreAfterQuery(ORIGINAL);
+    }
+  }
+  _restoreAfterQuery(original) {
+    try {
+      this.adapter.load(original, { maintenance: true });
+    } catch (error) {
+      this._fail("fatal", { error, restoreUnavailable: true });
+      throw error;
+    } finally {
+      this._replaying = false;
+    }
   }
   _stateAt(tick) {
     if (this.localFastPath) {
@@ -5369,7 +5448,10 @@ var RollbackSession = class {
     if (RETAINED) {
       return RETAINED;
     }
-    if (this.profile.mode !== "lockstep" || tick !== this.tick || this.resimulating) {
+    if (this._interval && !this.resimulating && !this._failure && tick !== this.tick) {
+      return this._materialize(tick);
+    }
+    if (!this._interval && this.profile.mode !== "lockstep" || tick !== this.tick || this.resimulating) {
       return void 0;
     }
     if (this._currentState?.tick === tick) {
@@ -5905,7 +5987,7 @@ var RollbackSession = class {
     }
     const USED = this._used.get(TICK2)?.[peer.index];
     if (USED && !frameEqual(USED, FRAME)) {
-      if (!this._history.get(TICK2)) {
+      if (!this._baseAt(TICK2)) {
         this.requestResync(this.confirmedBoundary);
       } else {
         this._rollbackFrom = Math.min(this._rollbackFrom, TICK2);
@@ -5981,7 +6063,7 @@ var RollbackSession = class {
       throw new Error("confirmed command boundary is unavailable");
     }
     let sequences = tick === this.tick ? this._commandSequences : this._history.get(tick)?.commandSequences;
-    if (!sequences && this.profile.mode === "lockstep") {
+    if (!sequences && (this._interval || this.profile.mode === "lockstep")) {
       const BASE = this._history.atOrBefore(tick);
       if (BASE) {
         sequences = BASE.commandSequences;
@@ -6270,7 +6352,7 @@ var RollbackSession = class {
         R.end();
         if (!equalBytes(HELLO_LOCAL, this._hello)) {
           const EXPECTED = JSON.parse(DECODER.decode(this._hello)), RECEIVED = JSON.parse(DECODER.decode(HELLO_LOCAL));
-          const FIELDS = Object.keys(EXPECTED).filter(
+          const FIELDS = [.../* @__PURE__ */ new Set([...Object.keys(EXPECTED), ...Object.keys(RECEIVED ?? {})])].filter(
             (field) => JSON.stringify(EXPECTED[field]) !== JSON.stringify(RECEIVED?.[field])
           );
           if (!FIELDS.length) {
@@ -6344,7 +6426,7 @@ var RollbackSession = class {
         throw new Error("unknown packet type");
       }
       this._peerAlive(PEER, SEQUENCE, now);
-      if (this._rollbackFrom !== Infinity && !this._replaying && !this._requestedRecovery) {
+      if (this.resimulating && !this._replaying && (!this._requestedRecovery || this._interval)) {
         this._rollback();
       }
       return true;
@@ -6469,7 +6551,7 @@ var RollbackSession = class {
           });
           return;
         }
-        if (!this._history.get(T)) {
+        if (!this._baseAt(T)) {
           this._event("history-exhausted", {
             inputTick: T
           });
@@ -6479,11 +6561,35 @@ var RollbackSession = class {
         }
       }
     }
+    const BEFORE = this.confirmedBoundary;
     let through = this._through[peer.index];
     while (MAP.has(through + 1)) {
       through++;
     }
     this._through[peer.index] = through;
+    if (this._interval && this.confirmedBoundary > BEFORE) {
+      const NEXT = Math.min(
+        BEFORE + this._interval - BEFORE % this._interval,
+        BEFORE + this.profile.checksumInterval - BEFORE % this.profile.checksumInterval
+      );
+      if (NEXT <= this.confirmedBoundary) {
+        if (NEXT === this.tick && !this.resimulating) {
+          try {
+            this._history.put({
+              tick: NEXT,
+              bytes: this._save(),
+              inputHash: this._inputHash,
+              commandSequences: this._commandSequences
+            });
+          } catch (error) {
+            this._fail("fatal", { error });
+            throw error;
+          }
+        } else {
+          this._maintenanceFrom = Math.min(this._maintenanceFrom, NEXT - 1);
+        }
+      }
+    }
   }
   _receiveClock(peer, r, sequence, now) {
     const TICK2 = r.u32(), CONFIRMED = r.i32(), ACK = r.i32(), ECHO = r.u32(), REPLY = r.u8();
@@ -6607,7 +6713,7 @@ var RollbackSession = class {
     }
     return n;
   }
-  _step(inputs, resimulating) {
+  _step(inputs, resimulating, maintenance = false) {
     const BEFORE = this._history?.get(this.tick);
     const TICK2 = this.tick, LOCKSTEP = this.profile.mode === "lockstep";
     integer2(TICK2, "session tick limit", 0, MAX_TICK);
@@ -6621,11 +6727,12 @@ var RollbackSession = class {
         tick: TICK2,
         tickRate: this.profile.tickRate,
         inputs,
-        resimulating
+        resimulating,
+        ...maintenance ? { maintenance: true } : {}
       });
       const INPUT_HASH = this.localFastPath ? this._inputHash : this._hashInputFrame(TICK2, inputs, this._inputHash);
       const COMMAND_SEQUENCES = executedSequences(this._commandSequences, inputs);
-      if (!this.localFastPath && (!LOCKSTEP || (TICK2 + 1) % this.profile.checksumInterval === 0)) {
+      if (!this.localFastPath && this._checkpointDue(TICK2 + 1)) {
         const STATE = this._save();
         this._history.put({
           tick: TICK2 + 1,
@@ -6661,6 +6768,8 @@ var RollbackSession = class {
       try {
         if (BEFORE) {
           this.adapter.load(BEFORE.bytes.slice());
+        } else if (this._interval) {
+          this._restoreUsed(this._baseAt(TICK2), TICK2);
         } else if (LOCKSTEP) {
           this._restoreConfirmedBoundary(TICK2);
         }
@@ -6690,34 +6799,46 @@ var RollbackSession = class {
     let reconciled;
     this._replaying = true;
     try {
-      if (this._rollbackFrom !== Infinity) {
-        const TARGET = this.tick, FROM = this._rollbackFrom;
-        const SAVED = this._history.get(FROM);
+      const DIRTY = Math.min(this._rollbackFrom, this._maintenanceFrom);
+      if (DIRTY !== Infinity) {
+        const TARGET = this.tick;
+        const CHANGED = Math.min(this._rollbackFrom, TARGET);
+        const MAINTENANCE = CHANGED === TARGET;
+        const SAVED = this._baseAt(DIRTY);
         if (!SAVED) {
           throw new Error("rollback state expired");
         }
-        this.adapter.load(SAVED.bytes.slice());
+        const FROM = SAVED.tick;
+        if (MAINTENANCE) {
+          this.adapter.load(SAVED.bytes.slice(), { maintenance: true });
+        } else {
+          this.adapter.load(SAVED.bytes.slice());
+        }
         this._tick = FROM;
         this._inputHash = SAVED.inputHash;
         this._commandSequences = SAVED.commandSequences;
         this._history.invalidateAfter(FROM);
         this._rollbackFrom = Infinity;
-        this._metrics.rollbacks++;
-        this._window.rollback++;
-        this._metrics.maxRollbackDepth = Math.max(this._metrics.maxRollbackDepth, TARGET - FROM);
-        this._window.depth = Math.max(this._window.depth, TARGET - FROM);
-        this._event("rollback", {
-          from: FROM,
-          target: TARGET
-        });
+        this._maintenanceFrom = Infinity;
+        if (!MAINTENANCE) {
+          this._metrics.rollbacks++;
+          this._window.rollback++;
+          this._metrics.maxRollbackDepth = Math.max(this._metrics.maxRollbackDepth, TARGET - FROM);
+          this._window.depth = Math.max(this._window.depth, TARGET - FROM);
+        }
+        const RANGE = {
+          from: CHANGED,
+          target: TARGET,
+          ...this._interval ? { restoredFrom: FROM } : {},
+          ...MAINTENANCE ? { maintenance: true } : {}
+        };
+        this._event("rollback", RANGE);
         replayTicks(FROM, TARGET, (tick) => {
-          this._step(this._resolve(tick), true);
+          const INPUTS = tick < CHANGED && tick > this.confirmedTick ? this._used.get(tick) : this._resolve(tick);
+          this._step(INPUTS, true, tick < CHANGED);
           this._metrics.resimulatedTicks++;
         });
-        reconciled = {
-          from: FROM,
-          target: TARGET
-        };
+        reconciled = RANGE;
       }
       return true;
     } finally {
@@ -6992,7 +7113,7 @@ var RollbackSession = class {
     }
     integer2(tick, "bootstrap confirmed boundary", 0, this.confirmedBoundary);
     integer2(checkpointAtOrBefore, "bootstrap checkpoint boundary", 0, tick);
-    const CHECKPOINT = this.profile.mode === "lockstep" ? this._history.atOrBefore(checkpointAtOrBefore) : this._history.get(checkpointAtOrBefore);
+    const CHECKPOINT = this._baseAt(checkpointAtOrBefore);
     if (!CHECKPOINT || tick - CHECKPOINT.tick > this.profile.stateHistorySize) {
       throw new Error("bootstrap checkpoint is unavailable");
     }
@@ -7088,7 +7209,7 @@ var RollbackSession = class {
     if (this._recoveryExhausted("attempt-limit")) {
       return false;
     }
-    const STATE = this.profile.mode === "lockstep" ? this._history.atOrBefore(tick) : this._history.get(tick);
+    const STATE = this._baseAt(tick);
     if (!STATE) {
       return false;
     }
@@ -7255,7 +7376,7 @@ var RollbackSession = class {
         JOB.inputHash = this._hashInputFrame(T, INPUTS, JOB.inputHash);
         JOB.commandSequences = executedSequences(JOB.commandSequences, INPUTS);
         const LOCKSTEP = this.profile.mode === "lockstep";
-        if (!LOCKSTEP || (T + 1) % this.profile.checksumInterval === 0) {
+        if (this._checkpointDue(T + 1)) {
           JOB.state = this._save();
           JOB.staged.push({
             tick: T + 1,
@@ -7268,7 +7389,7 @@ var RollbackSession = class {
         if (!LOCKSTEP) {
           JOB.stagedInputs.push([T, INPUTS]);
         }
-        if (LOCKSTEP && !this._recordReplay && T + 1 === this._replay.ticks) {
+        if ((LOCKSTEP || this._interval) && !this._recordReplay && T + 1 === this._replay.ticks) {
           JOB.replayFinalHash = hashBytes(this._saveView());
         }
         JOB.next++;
@@ -7302,7 +7423,7 @@ var RollbackSession = class {
       this._used = USED;
       this._inputHash = JOB.inputHash;
       this._currentState = null;
-      if (this.profile.mode === "lockstep") {
+      if (this.profile.mode === "lockstep" || this._interval) {
         this._replayFinalState = null;
         if (!this._recordReplay && JOB.candidate.tick === this._replay.ticks) {
           this._replayFinalHash = JOB.candidate.hash;
@@ -7341,7 +7462,9 @@ var RollbackSession = class {
       }
       const N2 = this._replayFrameBytes(FRAMES);
       if (this._replayBytes + N2 > this.profile.maxReplayBytes) {
-        this._replayFinalHash = this._stateHash(this._replayFinalState);
+        this._replayFinalHash = this._stateHash(
+          this._replayFinalState ?? (this._interval ? this._stateAt(t) : void 0)
+        );
         this._replayFinalState = null;
         this._recordReplay = false;
         this._event("replay-capacity");
@@ -7410,7 +7533,7 @@ var RollbackSession = class {
   }
   _prune() {
     const WINDOW_OLDEST = Math.max(0, this.tick - this.profile.stateHistorySize + 1);
-    const OLDEST = this.profile.mode === "lockstep" ? Math.min(WINDOW_OLDEST, this._history?.oldestTick ?? WINDOW_OLDEST) : WINDOW_OLDEST;
+    const OLDEST = this.profile.mode === "lockstep" || this._interval ? Math.min(WINDOW_OLDEST, this._history?.oldestTick ?? WINDOW_OLDEST) : WINDOW_OLDEST;
     const USED_LIMIT = OLDEST - 1;
     for (let t = this._usedPruned; t < USED_LIMIT; t++) {
       this._used.delete(t);
