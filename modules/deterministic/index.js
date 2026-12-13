@@ -1,3 +1,4 @@
+export { createCowComponent } from './cow-component.js';
 export { hashBytes, statelessRandom, SeededPRNG, fixedPoint, ByteBuffer } from './utilities.js';
 export { PseudoRandomDistribution } from './pseudo-random-distribution.js';
 export { createValueCodec, binaryCodec, jsonCodec } from './value-codec.js';

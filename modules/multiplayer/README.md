@@ -177,6 +177,47 @@ adapter: {
 - 그래프 예산은 바이트 예산과 분리된 `rollback.maxGraphHistoryBytes`입니다. 바이트 스냅샷은 SDK가 실제 바이트를 보관하므로 `maxHistoryBytes`의 기본값·상한 64MiB를 그대로 유지하지만, 그래프는 SDK가 할당하지 않고 추정치만 회계하므로 그래프 전용 상한은 512MiB입니다. `maxGraphHistoryBytes`를 지정하지 않으면 `maxHistoryBytes`를 따라갑니다(기존 그래프 소비자 동작 동일). 바이트 어댑터에 `maxGraphHistoryBytes`를 설정하면 오설정으로 보고 `createRollbackReplica`에서 명시적 오류를 던집니다. 예산은 실측한 그래프당 힙 × (`windowTicks + 1`)에 여유를 더해 잡으세요. 예산을 키우는 것은 SDK가 그만큼 메모리를 잡는다는 뜻이 아니라, 게임이 이미 쓰는 힙을 정직하게 회계하겠다는 선언입니다.
 - 그래프 모드의 `world.saveConfirmed()`는 보관 중인 확정 그래프를 `exportConfirmed(graph)`에 넘겨 그 바이트의 복사본을 반환합니다. 예측 헤드의 그래프는 넘기지 않습니다. `exportConfirmed`가 없으면 명시적 예외를 던집니다. 불투명한 그래프나 토큰을 도너 바이트인 것처럼 내보내지 않기 위해서입니다. 확정 경계까지 따라잡지 못해 확정 그래프가 링에 없으면 역시 예외입니다.
 
+#### 예제 — 회복 입력이 취소됐을 때 체력과 물약을 함께 되돌리기
+
+네 명의 체력을 두 명씩 묶습니다. 0번이 회복하면 0·1번 블록만 복사하고 2·3번 블록은 과거와 공유합니다. 매 틱 동시에 움직이는 좌표를 체력과 분리하면 이동 때문에 체력 블록까지 복사하는 일을 피할 수 있습니다. 블록 크기는 [deterministic 모듈](../deterministic/README.md)의 `createCowComponent`에서 정합니다.
+
+아래 `adapter`를 위의 `online.createRollbackReplica({ group, localPlayerId, adapter })`에 넘깁니다. 예제의 전투 상태는 0~100의 체력 네 개와 공용 물약 한 개입니다.
+
+```js
+import { createCowComponent } from './deterministic.js';
+
+const hp = createCowComponent({ capacity: 4, blockSize: 2, ArrayType: Uint8Array });
+for (let id = 0; id < 4; id++) {
+    hp.set(id, 0, 60); // 두 번째 인자는 필드 번호. 체력 한 칸만 쓰므로 0이다.
+}
+let potions = 1;
+const adapter = {
+    // 예측 직전에 SDK가 호출한다. 다른 게임에서는 난수 상태, 활성 슬롯 등도 함께 저장한다.
+    saveGraph: () => ({ hp: hp.snapshot(), potions }),
+    loadGraph(graph) {
+        hp.restore(graph.hp);
+        potions = graph.potions; // 이 값을 빼면 취소된 회복에도 물약이 사라진다.
+    },
+    estimateGraphBytes: () => hp.byteLength + 128, // 전체 데이터 + 예시 여유분. 실제 힙을 측정해 조정한다.
+    step({ commands }) {
+        if (potions > 0 && commands.some((cmd) => cmd.payload[0] === 1)) {
+            hp.set(0, 0, Math.min(100, hp.get(0) + 30));
+            potions--;
+        }
+        hp.set(0, 0, Math.max(0, hp.get(0) - 5)); // 같은 블록에 독 피해를 적용해도 추가 복사가 없다.
+    },
+    exportConfirmed(graph) {
+        // 중간 합류 요청에서만 확정본을 펼친다. hp.get(0)은 아직 미확정인 현재 값을 읽는다.
+        const bytes = new Uint8Array(5);
+        bytes.set(hp.copyValues(graph.hp)); // 0~3번 바이트에 좌석 순서대로 체력 저장
+        bytes[4] = graph.potions;
+        return bytes;
+    },
+};
+```
+
+첫 틱에 회복을 예측하면 체력은 85, 물약은 0입니다. 서버가 회복 없이 틱을 확정하면 SDK가 이전 상태를 복원하고 독 피해만 다시 적용합니다. 합류자는 체력 55와 물약 1을 받습니다. 스냅샷 핸들은 생성한 컴포넌트에서만 쓰고, 합류자 쪽에서는 받은 바이트를 검증한 뒤 각 좌석의 `hp.set`과 물약 값을 초기화합니다. [실행 시나리오](./tests/star-rollback.e2e.mjs)에서 다음 예측 틱까지 진행한 경우를 확인할 수 있습니다.
+
 ### 클라이언트 실행 틱을 보존하는 모드
 
 클라이언트와 서버 모두 같은 게임 프로토콜 버전과 `inputLimits: { reservationWindowTicks: 4 }`를 사용하면, 클라이언트가 요청한 실행 틱을 서버가 그대로 수락하거나 사유와 함께 거절합니다. 지정하지 않으면 기존 도착 기준 배정입니다. 예약 모드에서는 서버가 플레이어를 기다리거나 seal을 되돌리지 않습니다.

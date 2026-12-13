@@ -2,6 +2,8 @@
 
 ## 언제 쓰나
 
+- 예측 틱에서 일부 슬롯만 바뀌는 체력·재고를 보관하고 롤백할 때 [블록 COW](#블록-cow)를 씁니다.
+
 - 시드 난수(`SeededPRNG`·`statelessRandom`)·고정소수점·바이트 hash(`hashBytes`)를 결정론으로 쓰고 싶을 때.
 - 게임 상태를 정규 바이트로 저장·비교하고 싶을 때(`createValueCodec`).
 - **저장→불러오기→재실행**으로 결정론이 깨지는 틱을 찾고 싶을 때(`runSyncTestAsync`·`createSyncTestSession`).
@@ -34,6 +36,44 @@ const result = await RallyNetcode.runSyncTestAsync({
 | 기록한 경기를 처음부터 다시 재생         | [replay](../replay/README.md) `playReplay`                   |
 | 온라인 입력 확정·예측·롤백               | [rollback](../rollback/README.md)                            |
 | 두 상태에서 고른 필드만 사람이 읽게 비교 | [debug-tools](../debug-tools/README.md) `compareStateFields` |
+
+## 블록 COW
+
+예를 들어 다섯 명의 현재 체력과 보호막은 피격 때 함께 바뀝니다. 두 값을 한 행에 두고, 매 틱 움직이는 위치는 따로 관리합니다. `blockSize: 2`면 슬롯 **[0, 1] [2, 3] [4]** 세 블록입니다. 2번이 피격되면 3번의 값까지 함께 복사합니다. 같은 틱에 3번도 맞으면 이미 복사한 블록을 그대로 씁니다.
+
+```js
+import { createCowComponent } from './deterministic.js';
+
+// width는 한 슬롯의 숫자 개수, blockSize는 한 블록의 슬롯 개수입니다.
+const vitals = createCowComponent({ capacity: 5, width: 2, blockSize: 2, ArrayType: Uint16Array });
+const HP = 0;
+const SHIELD = 1;
+for (let id = 0; id < 5; id++) {
+    vitals.set(id, HP, 100);
+    vitals.set(id, SHIELD, 10);
+}
+
+// 틱 시작 직전에 한 번 저장합니다. 이때는 숫자가 복사되지 않습니다.
+const before = vitals.snapshot();
+vitals.set(2, SHIELD, 0); // 첫 쓰기에서 2명 × 2필드 × 2바이트 = 8바이트 복사
+vitals.set(2, HP, 95);
+vitals.set(3, HP, 90); // 같은 블록이므로 추가 복사 없음
+console.log(vitals.copiedBlocks, vitals.copiedBytes); // 1, 8
+
+// 서버가 피격을 취소하면 과거 표를 선택하고 올바른 입력으로 다시 진행합니다.
+vitals.restore(before);
+console.log(vitals.get(2, HP), vitals.get(2, SHIELD)); // 100, 10
+vitals.set(4, HP, 80); // 마지막 블록에는 한 명만 있어 4바이트 추가
+console.log(vitals.copiedBytes); // 12 (재실행까지 포함한 누적 비용)
+```
+
+### 게임에 연결할 때
+
+- `capacity`는 고정 슬롯 수입니다. 슬롯과 필드 번호는 0부터 시작합니다. `get(id)`는 첫 필드를 읽습니다. 기본값은 폭 1, 블록당 32슬롯, `Float64Array`입니다. 정수 배열은 소수점과 범위 밖 값이 변환되므로 게임의 수치 범위에 맞춰 고르세요.
+- `snapshot()`과 `restore(handle)`은 상수 시간입니다. 저장·복원 뒤 첫 쓰기에서 블록 참조 목록을 얕게 복사하고, 이후 처음 쓰는 블록마다 숫자를 복사합니다. 같은 값을 써도 복사가 일어납니다. 만료된 핸들을 놓으면 다른 틱과 공유하지 않는 블록을 GC가 회수할 수 있습니다.
+- 핸들은 **생성한 컴포넌트에서만** 사용합니다. JSON이나 구조화 복제로 옮기면 복원할 수 없습니다. 전송할 때만 `copyValues(handle)`로 해당 시점의 독립 배열을 얻습니다. 순서는 슬롯 0의 모든 필드, 슬롯 1의 모든 필드 순입니다. 수신 측은 형식과 길이를 검증한 후 같은 배치에 `set`으로 채웁니다.
+- 슬롯 재사용 시 생존 여부·세대, 난수와 타이머 등도 같은 시점에 저장하세요. [회복 취소와 중간 합류 예제](../multiplayer/README.md#그래프-스냅샷-어댑터)는 GameKit이 핸들 수명과 확정본 선택을 관리합니다.
+- `copiedBytes`와 `copiedBlocks`는 누적값입니다. 한 틱 전후의 차이로 재세요. `byteLength`는 전체 숫자 데이터 크기입니다. 참조 표와 객체, 전송용 복사는 이 수치에 포함되지 않습니다. 매 틱 거의 모든 블록에 쓰면 연속 배열 전체 복사도 비교하세요.
 
 ## 상세
 
