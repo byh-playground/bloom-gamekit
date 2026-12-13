@@ -2,7 +2,7 @@
 
 ## 언제 쓰나
 
-- 예측 틱에서 일부 슬롯만 바뀌는 체력·재고를 보관하고 롤백할 때 [블록 COW](#블록-cow)를 씁니다.
+- 확정본 사이에 일부 슬롯만 바뀌는 체력·재고를 보관하고 롤백할 때 [블록 COW](#블록-cow)를 씁니다.
 
 - 시드 난수(`SeededPRNG`·`statelessRandom`)·고정소수점·바이트 hash(`hashBytes`)를 결정론으로 쓰고 싶을 때.
 - 게임 상태를 정규 바이트로 저장·비교하고 싶을 때(`createValueCodec`).
@@ -53,7 +53,7 @@ for (let id = 0; id < 5; id++) {
     vitals.set(id, SHIELD, 10);
 }
 
-// 틱 시작 직전에 한 번 저장합니다. 이때는 숫자가 복사되지 않습니다.
+// 확정 경계에서 저장합니다. 온라인에서는 SDK의 saveGraph 안에서만 호출하세요.
 const before = vitals.snapshot();
 vitals.set(2, SHIELD, 0); // 첫 쓰기에서 2명 × 2필드 × 2바이트 = 8바이트 복사
 vitals.set(2, HP, 95);
