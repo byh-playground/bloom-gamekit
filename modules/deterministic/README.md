@@ -154,3 +154,9 @@ job을 중단하기 전에 `JOB.capture()` 결과를 게임 저장 상태에 원
 job이 살아 있는 동안 해당 PRD의 직접 `roll()`, `rollMany()`, `reset()`, `setProbability()`와 별도 `capture()`/`restore()`는 거부됩니다. caller-owned RNG도 job 전용으로 두고 다른 코드에서 소비하지 마세요. snapshot을 저장한 뒤 `dispose()`하면 현재 PRD/RNG 위치를 보존하면서 job 점유만 해제합니다. chunk 크기는 같은 RNG 순서를 이어가므로 총 성공 수와 최종 PRD/RNG state를 바꾸지 않습니다.
 
 bounded step은 한 호출의 동기 점유 시간을 제한하지만 총 계산량을 줄이지는 않습니다. stage 61의 `36,768,468,716`회 추첨은 입력 평균 2%에서 약 `735,369,374`개 성공 간격 평가를 요구합니다. 보수적 상한으로 이진 탐색 비교만 약 `23,531,819,978`회(약 235억 회)까지 발생할 수 있어, 여러 tick에 나눠도 완료 시간은 매우 깁니다. Farm은 필요한 총 시도를 줄이거나 취소·진행 저장을 게임 정책으로 다뤄야 합니다. 추첨 수나 성공 수 cap, 근사 분포는 적용하지 않습니다.
+
+## 상태 그래프 코덱과 복제본 하네스
+
+공유 참조·순환·Map·Set이 있는 월드 상태는 `encodeStateGraph`/`decodeStateGraph`(문자열 형태 `stringifyStateGraph`/`parseStateGraph`)로 체크포인트를 만듭니다. 참조 동일성이 복원되고, 키 정렬 정규 인코딩이라 같은 상태는 같은 문자열이 되어 디싱크 해시 입력으로 쓸 수 있습니다. 참조를 ID로 끊는 게임은 `createValueCodec`로 충분합니다.
+
+동적 멤버십 복제본 동등성은 `runReplicaEquivalence`(두 복제본에 같은 명령·멤버십 이벤트 적용, 첫 차이 틱·경로 보고)와 `runRestoreEquivalence`(체크포인트 복원 후 궤적 연속성)로 검사합니다. 결정론 규칙 전체는 [결정론 시뮬레이션 규칙](../../project/docs/determinism-rules.md)을 봅니다.

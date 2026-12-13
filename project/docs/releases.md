@@ -1,3 +1,7 @@
+## v0.67.65 (2026-12-13)
+
+- 곡갱이.io 인풋 릴레이에서 나온 공통 조각을 일반화했습니다. deterministic에 상태 그래프 코덱(`encodeStateGraph` 등, 공유 참조·순환 보존)과 복제본 동등성 하네스(`runReplicaEquivalence`·`runRestoreEquivalence`), region-sync에 디싱크 해시 다수결(`createDesyncVote`)과 체크포인트 도너 조율(`createCheckpointCatchUp`), input에 축 인풋 양자화 코덱(`createAxisInputCodec`)을 추가하고 [결정론 시뮬레이션 규칙](./determinism-rules.md)을 문서화했습니다. 기존 API·동작은 그대로입니다.
+
 ## v0.67.64 (2026-12-13)
 
 - simloop에 이전 보간 표본이 남아 있는 동안 표시용 상태의 준비와 게시를 별도 프레임에서 실행하는 `PresentationStages`를 추가했습니다. 기존 루프와 입력·틱 시점은 그대로입니다.

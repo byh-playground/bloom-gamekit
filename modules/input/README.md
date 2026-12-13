@@ -158,3 +158,7 @@ input.dispose();
 `onRelease({reason,originalEvent})`는 blur/pagehide/visibilitychange/명시 releaseAll/dispose 정리 후 호출합니다. 모든 포인터의 cancel도 전달되며 callback이 실패해도 나머지 hold/capture와 listener 정리는 완료합니다. dispose 이유의 originalEvent는 null입니다. 이 콜백은 tick마다 입력 edge를 소비하거나 게임 명령을 자동 제출하지 않습니다. 원래 UI 제외 정책을 적용하며 UI 입력을 가로채지 않습니다.
 
 입력 계층은 디바이스/action state 수집까지만 책임집니다. 선택적 local prediction이 필요하면 이 동일 입력 sample을 simloop의 `LocalInputPreview`에 연결합니다. input 모듈은 simulation step, preview fork, authoritative submit을 실행하지 않으며 DOM callback에서 게임 update를 호출하지 않습니다.
+
+## 축 인풋 양자화 코덱
+
+연속 축 인풋을 릴레이로 보낼 때는 `createAxisInputCodec({ axes, buttons })`로 축마다 1바이트(중심 128, 스케일 127, 0은 무효값 예약)와 버튼 비트마스크 1바이트로 인코딩합니다. held 축 상태와 버튼 edge를 분리해 보내며, 양자화가 여기서 일어나 모든 복제본이 같은 인풋을 적용합니다. 소울모리·곡갱이.io의 3바이트 형태와 같습니다.
