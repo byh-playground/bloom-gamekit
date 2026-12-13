@@ -2007,6 +2007,193 @@ function createRegionCommandInbox({ replica, onCommand = () => {
     }
   });
 }
+
+// modules/region-sync/desync-vote.js
+function createDesyncVote({ retainTicks = 4 } = {}) {
+  if (!Number.isSafeInteger(retainTicks) || retainTicks < 1) {
+    throw new RangeError("retainTicks must be a positive integer");
+  }
+  const BY_TICK = /* @__PURE__ */ new Map();
+  const DECIDED = /* @__PURE__ */ new Map();
+  function prune(latestTick) {
+    for (const TICK of BY_TICK.keys()) {
+      if (TICK < latestTick - retainTicks) {
+        BY_TICK.delete(TICK);
+        DECIDED.delete(TICK);
+      }
+    }
+  }
+  function decide(tick, reports, streamingCount) {
+    const GROUPS = /* @__PURE__ */ new Map();
+    for (const [PEER_ID, HASH] of reports) {
+      const GROUP = GROUPS.get(HASH) ?? [];
+      GROUP.push(PEER_ID);
+      GROUPS.set(HASH, GROUP);
+    }
+    const RANKED = [...GROUPS.entries()].sort((a, b) => b[1].length - a[1].length);
+    const REPORTED = reports.size;
+    const CLEAR_LEAD = RANKED.length === 1 || RANKED[1][1].length < RANKED[0][1].length;
+    if (REPORTED < streamingCount && !(CLEAR_LEAD && RANKED[0][1].length > streamingCount / 2)) {
+      return null;
+    }
+    let majorityHash = RANKED[0][0];
+    let majority = RANKED[0][1];
+    if (!CLEAR_LEAD) {
+      const FIRST_HASH = reports.values().next().value;
+      majorityHash = FIRST_HASH;
+      majority = GROUPS.get(FIRST_HASH);
+    }
+    const MAJORITY_HASH = majorityHash;
+    const MAJORITY = majority;
+    const MINORITY = [...reports.entries()].filter(([, hash]) => hash !== MAJORITY_HASH).map(([peerId]) => peerId);
+    return { tick, hash: MAJORITY_HASH, majority: MAJORITY, minority: MINORITY };
+  }
+  return {
+    // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
+    // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
+    report(peerId, tick, hash, streamingCount) {
+      if (typeof peerId !== "string" || !peerId) {
+        throw new TypeError("peerId must be a non-empty string");
+      }
+      if (!Number.isSafeInteger(tick) || tick < 0) {
+        throw new RangeError("tick must be a non-negative integer");
+      }
+      if (!Number.isSafeInteger(streamingCount) || streamingCount < 1) {
+        throw new RangeError("streamingCount must be a positive integer");
+      }
+      prune(tick);
+      if (DECIDED.has(tick)) {
+        return null;
+      }
+      let reports = BY_TICK.get(tick);
+      if (!reports) {
+        reports = /* @__PURE__ */ new Map();
+        BY_TICK.set(tick, reports);
+      }
+      if (!reports.has(peerId)) {
+        reports.set(peerId, hash);
+      }
+      const VERDICT = decide(tick, reports, streamingCount);
+      if (VERDICT) {
+        DECIDED.set(tick, VERDICT);
+      }
+      return VERDICT;
+    },
+    verdict(tick) {
+      return DECIDED.get(tick) ?? null;
+    },
+    forget(peerId) {
+      for (const REPORTS of BY_TICK.values()) {
+        REPORTS.delete(peerId);
+      }
+    },
+    clear() {
+      BY_TICK.clear();
+      DECIDED.clear();
+    }
+  };
+}
+
+// modules/region-sync/checkpoint-catchup.js
+function createCheckpointCatchUp({
+  leadTicks = 3,
+  requestTimeoutMs = 5e3,
+  schedule = setTimeout,
+  cancel = clearTimeout,
+  onRequestSnapshot,
+  onReady,
+  onFailed
+} = {}) {
+  if (!Number.isSafeInteger(leadTicks) || leadTicks < 0) {
+    throw new RangeError("leadTicks must be a non-negative integer");
+  }
+  if (typeof onRequestSnapshot !== "function" || typeof onReady !== "function") {
+    throw new TypeError("onRequestSnapshot and onReady callbacks are required");
+  }
+  const PENDING = /* @__PURE__ */ new Map();
+  const TRIED = /* @__PURE__ */ new Map();
+  function fail(joinerId, reason) {
+    const ENTRY = PENDING.get(joinerId);
+    if (ENTRY?.timer !== void 0) {
+      cancel(ENTRY.timer);
+    }
+    PENDING.delete(joinerId);
+    TRIED.delete(joinerId);
+    onFailed?.(joinerId, reason);
+  }
+  function askNext(joinerId, donors) {
+    const TRIED_SET = TRIED.get(joinerId) ?? /* @__PURE__ */ new Set();
+    TRIED.set(joinerId, TRIED_SET);
+    const DONOR_ID = donors.find((id) => id !== joinerId && !TRIED_SET.has(id));
+    if (DONOR_ID === void 0) {
+      fail(joinerId, "no-donor");
+      return false;
+    }
+    TRIED_SET.add(DONOR_ID);
+    const TIMER = schedule(() => {
+      if (PENDING.get(joinerId)?.donorId === DONOR_ID) {
+        askNext(joinerId, donors);
+      }
+    }, requestTimeoutMs);
+    PENDING.set(joinerId, { donorId: DONOR_ID, donors, timer: TIMER });
+    onRequestSnapshot(DONOR_ID, joinerId);
+    return true;
+  }
+  return {
+    // 합류자마다 한 번 호출합니다. donors는 스트리밍 중인 피어 id를
+    // 선호 순서대로 넘깁니다(예: 해시 다수결 보유자 우선).
+    request(joinerId, donors) {
+      if (PENDING.has(joinerId)) {
+        return false;
+      }
+      return askNext(joinerId, [...donors]);
+    },
+    // 도너 체크포인트 도착. journalOldestTick보다 오래된 체크포인트는
+    // 테일이 닿지 않으므로 버리고 다음 도너를 시도합니다.
+    acceptSnapshot(joinerId, donorId, { tick, headTick, journalOldestTick, snapshot }) {
+      const ENTRY = PENDING.get(joinerId);
+      if (!ENTRY || ENTRY.donorId !== donorId) {
+        return false;
+      }
+      if (tick < journalOldestTick || tick > headTick) {
+        cancel(ENTRY.timer);
+        return askNext(joinerId, ENTRY.donors);
+      }
+      cancel(ENTRY.timer);
+      PENDING.delete(joinerId);
+      TRIED.delete(joinerId);
+      onReady(joinerId, {
+        donorId,
+        snapshot,
+        tick,
+        activateAtTick: headTick + leadTicks
+      });
+      return true;
+    },
+    // 도너 거절·이탈 시 다음 도너로 넘어갑니다.
+    donorUnavailable(joinerId, donorId) {
+      const ENTRY = PENDING.get(joinerId);
+      if (!ENTRY || ENTRY.donorId !== donorId) {
+        return false;
+      }
+      cancel(ENTRY.timer);
+      return askNext(joinerId, ENTRY.donors);
+    },
+    cancel(joinerId) {
+      const ENTRY = PENDING.get(joinerId);
+      if (!ENTRY) {
+        return false;
+      }
+      cancel(ENTRY.timer);
+      PENDING.delete(joinerId);
+      TRIED.delete(joinerId);
+      return true;
+    },
+    pending(joinerId) {
+      return PENDING.get(joinerId)?.donorId ?? null;
+    }
+  };
+}
 export {
   REGION_COMMAND_FRAME,
   REGION_SEAL_FRAME,
@@ -2015,6 +2202,8 @@ export {
   RegionInputContinuityError,
   RegionInputHost,
   RegionInputReplica,
+  createCheckpointCatchUp,
+  createDesyncVote,
   createRegionBatchJournal,
   createRegionCommandDispatcher,
   createRegionCommandInbox,

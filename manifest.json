@@ -19,11 +19,11 @@
     },
     {
       "file": "input.js",
-      "sha256": "984e457702884567e001bc5380ef2dbf6b5803bce851e76136abfc1af08b6f5a"
+      "sha256": "53bbd42847f98041c2a1ca5ca07f943a46b7a08d854df4c87eef6875d24f3eaa"
     },
     {
       "file": "deterministic.js",
-      "sha256": "86c7a6218a2adbeb6e3abdb2b5f82a2d64b0717793194e9c789aa5595212f9b0"
+      "sha256": "4630d6a726f912a5445fb501974aa5333e2c172ca4ba6aa629ee5e663a1b0017"
     },
     {
       "file": "simloop.js",
@@ -63,11 +63,11 @@
     },
     {
       "file": "region-sync.js",
-      "sha256": "5ac883a076f861b72804955d3b20b42a405c111daa019fad7e05922abac4458f"
+      "sha256": "c7b888e3f7ce1b4307f2f90b11703c32932d002219c7db21aac787ea1a48342a"
     },
     {
       "file": "multiplayer.js",
-      "sha256": "041ea42fbac8219804c5e11df8124eccdb67b07b2ee227a9f8501639ece79c1f"
+      "sha256": "8703e7a6749b27519c6ea0685dbd0721f38f1cd620640f6fdcfc2071de1a0881"
     },
     {
       "file": "replay.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "523f6594e4afb16e1f3a5a9224addc550c51a1474ee283733b5285c418aef0ae"
+      "sha256": "8c47661ec115370fa31ed5b0ded2d54307646db514a8fd5940bb8f4e93af62b2"
     },
     {
       "file": "camera.js",

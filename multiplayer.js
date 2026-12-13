@@ -4007,6 +4007,193 @@ function createRegionCommandInbox({ replica, onCommand = () => {
   });
 }
 
+// modules/region-sync/desync-vote.js
+function createDesyncVote({ retainTicks = 4 } = {}) {
+  if (!Number.isSafeInteger(retainTicks) || retainTicks < 1) {
+    throw new RangeError("retainTicks must be a positive integer");
+  }
+  const BY_TICK = /* @__PURE__ */ new Map();
+  const DECIDED = /* @__PURE__ */ new Map();
+  function prune(latestTick) {
+    for (const TICK2 of BY_TICK.keys()) {
+      if (TICK2 < latestTick - retainTicks) {
+        BY_TICK.delete(TICK2);
+        DECIDED.delete(TICK2);
+      }
+    }
+  }
+  function decide(tick, reports, streamingCount) {
+    const GROUPS = /* @__PURE__ */ new Map();
+    for (const [PEER_ID, HASH] of reports) {
+      const GROUP = GROUPS.get(HASH) ?? [];
+      GROUP.push(PEER_ID);
+      GROUPS.set(HASH, GROUP);
+    }
+    const RANKED = [...GROUPS.entries()].sort((a, b) => b[1].length - a[1].length);
+    const REPORTED = reports.size;
+    const CLEAR_LEAD = RANKED.length === 1 || RANKED[1][1].length < RANKED[0][1].length;
+    if (REPORTED < streamingCount && !(CLEAR_LEAD && RANKED[0][1].length > streamingCount / 2)) {
+      return null;
+    }
+    let majorityHash = RANKED[0][0];
+    let majority = RANKED[0][1];
+    if (!CLEAR_LEAD) {
+      const FIRST_HASH = reports.values().next().value;
+      majorityHash = FIRST_HASH;
+      majority = GROUPS.get(FIRST_HASH);
+    }
+    const MAJORITY_HASH = majorityHash;
+    const MAJORITY = majority;
+    const MINORITY = [...reports.entries()].filter(([, hash]) => hash !== MAJORITY_HASH).map(([peerId]) => peerId);
+    return { tick, hash: MAJORITY_HASH, majority: MAJORITY, minority: MINORITY };
+  }
+  return {
+    // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
+    // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
+    report(peerId, tick, hash, streamingCount) {
+      if (typeof peerId !== "string" || !peerId) {
+        throw new TypeError("peerId must be a non-empty string");
+      }
+      if (!Number.isSafeInteger(tick) || tick < 0) {
+        throw new RangeError("tick must be a non-negative integer");
+      }
+      if (!Number.isSafeInteger(streamingCount) || streamingCount < 1) {
+        throw new RangeError("streamingCount must be a positive integer");
+      }
+      prune(tick);
+      if (DECIDED.has(tick)) {
+        return null;
+      }
+      let reports = BY_TICK.get(tick);
+      if (!reports) {
+        reports = /* @__PURE__ */ new Map();
+        BY_TICK.set(tick, reports);
+      }
+      if (!reports.has(peerId)) {
+        reports.set(peerId, hash);
+      }
+      const VERDICT = decide(tick, reports, streamingCount);
+      if (VERDICT) {
+        DECIDED.set(tick, VERDICT);
+      }
+      return VERDICT;
+    },
+    verdict(tick) {
+      return DECIDED.get(tick) ?? null;
+    },
+    forget(peerId) {
+      for (const REPORTS of BY_TICK.values()) {
+        REPORTS.delete(peerId);
+      }
+    },
+    clear() {
+      BY_TICK.clear();
+      DECIDED.clear();
+    }
+  };
+}
+
+// modules/region-sync/checkpoint-catchup.js
+function createCheckpointCatchUp({
+  leadTicks = 3,
+  requestTimeoutMs = 5e3,
+  schedule = setTimeout,
+  cancel = clearTimeout,
+  onRequestSnapshot,
+  onReady,
+  onFailed
+} = {}) {
+  if (!Number.isSafeInteger(leadTicks) || leadTicks < 0) {
+    throw new RangeError("leadTicks must be a non-negative integer");
+  }
+  if (typeof onRequestSnapshot !== "function" || typeof onReady !== "function") {
+    throw new TypeError("onRequestSnapshot and onReady callbacks are required");
+  }
+  const PENDING = /* @__PURE__ */ new Map();
+  const TRIED = /* @__PURE__ */ new Map();
+  function fail(joinerId, reason) {
+    const ENTRY = PENDING.get(joinerId);
+    if (ENTRY?.timer !== void 0) {
+      cancel(ENTRY.timer);
+    }
+    PENDING.delete(joinerId);
+    TRIED.delete(joinerId);
+    onFailed?.(joinerId, reason);
+  }
+  function askNext(joinerId, donors) {
+    const TRIED_SET = TRIED.get(joinerId) ?? /* @__PURE__ */ new Set();
+    TRIED.set(joinerId, TRIED_SET);
+    const DONOR_ID = donors.find((id) => id !== joinerId && !TRIED_SET.has(id));
+    if (DONOR_ID === void 0) {
+      fail(joinerId, "no-donor");
+      return false;
+    }
+    TRIED_SET.add(DONOR_ID);
+    const TIMER = schedule(() => {
+      if (PENDING.get(joinerId)?.donorId === DONOR_ID) {
+        askNext(joinerId, donors);
+      }
+    }, requestTimeoutMs);
+    PENDING.set(joinerId, { donorId: DONOR_ID, donors, timer: TIMER });
+    onRequestSnapshot(DONOR_ID, joinerId);
+    return true;
+  }
+  return {
+    // 합류자마다 한 번 호출합니다. donors는 스트리밍 중인 피어 id를
+    // 선호 순서대로 넘깁니다(예: 해시 다수결 보유자 우선).
+    request(joinerId, donors) {
+      if (PENDING.has(joinerId)) {
+        return false;
+      }
+      return askNext(joinerId, [...donors]);
+    },
+    // 도너 체크포인트 도착. journalOldestTick보다 오래된 체크포인트는
+    // 테일이 닿지 않으므로 버리고 다음 도너를 시도합니다.
+    acceptSnapshot(joinerId, donorId, { tick, headTick, journalOldestTick, snapshot }) {
+      const ENTRY = PENDING.get(joinerId);
+      if (!ENTRY || ENTRY.donorId !== donorId) {
+        return false;
+      }
+      if (tick < journalOldestTick || tick > headTick) {
+        cancel(ENTRY.timer);
+        return askNext(joinerId, ENTRY.donors);
+      }
+      cancel(ENTRY.timer);
+      PENDING.delete(joinerId);
+      TRIED.delete(joinerId);
+      onReady(joinerId, {
+        donorId,
+        snapshot,
+        tick,
+        activateAtTick: headTick + leadTicks
+      });
+      return true;
+    },
+    // 도너 거절·이탈 시 다음 도너로 넘어갑니다.
+    donorUnavailable(joinerId, donorId) {
+      const ENTRY = PENDING.get(joinerId);
+      if (!ENTRY || ENTRY.donorId !== donorId) {
+        return false;
+      }
+      cancel(ENTRY.timer);
+      return askNext(joinerId, ENTRY.donors);
+    },
+    cancel(joinerId) {
+      const ENTRY = PENDING.get(joinerId);
+      if (!ENTRY) {
+        return false;
+      }
+      cancel(ENTRY.timer);
+      PENDING.delete(joinerId);
+      TRIED.delete(joinerId);
+      return true;
+    },
+    pending(joinerId) {
+      return PENDING.get(joinerId)?.donorId ?? null;
+    }
+  };
+}
+
 // modules/deterministic/utilities.js
 var NOW_MS = () => globalThis.performance?.now() ?? Date.now();
 var COMPARE_IDS = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -4132,7 +4319,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.64";
+var VERSION = "0.67.66";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -7923,6 +8110,72 @@ function equalCommands(a, b) {
 function copyCommand(command) {
   return { ...command, payload: Uint8Array.from(command.payload) };
 }
+var GraphHistory = class {
+  #slots;
+  #size;
+  #maxBytes;
+  #estimate;
+  #estimatedBytes = 0;
+  constructor(size, maxBytes, estimate) {
+    this.#slots = new Array(size);
+    this.#size = size;
+    this.#maxBytes = maxBytes;
+    this.#estimate = estimate;
+  }
+  get(tick) {
+    const RECORD = this.#slots[tick % this.#size];
+    return RECORD?.tick === tick ? RECORD : void 0;
+  }
+  put(tick, graph) {
+    let estimatedBytes = 0;
+    if (this.#estimate) {
+      estimatedBytes = this.#estimate(graph);
+      if (!Number.isFinite(estimatedBytes) || estimatedBytes < 0) {
+        throw new TypeError("estimateGraphBytes must return a nonnegative finite byte estimate");
+      }
+      estimatedBytes = Math.ceil(estimatedBytes);
+    }
+    const INDEX = tick % this.#size;
+    const NEXT = this.#estimatedBytes - (this.#slots[INDEX]?.estimatedBytes ?? 0) + estimatedBytes;
+    if (NEXT > this.#maxBytes) {
+      throw Object.assign(new RangeError("star rollback graph history byte budget"), {
+        code: "history-capacity",
+        requiredBytes: NEXT,
+        maxHistoryBytes: this.#maxBytes,
+        snapshotBytes: estimatedBytes
+      });
+    }
+    this.#slots[INDEX] = { tick, graph, estimatedBytes };
+    this.#estimatedBytes = NEXT;
+  }
+  discardBefore(tick) {
+    for (let index = 0; index < this.#size; index++) {
+      if (this.#slots[index]?.tick < tick) {
+        this.#estimatedBytes -= this.#slots[index].estimatedBytes;
+        this.#slots[index] = void 0;
+      }
+    }
+  }
+  invalidateAfter(tick) {
+    for (let index = 0; index < this.#size; index++) {
+      if (this.#slots[index]?.tick > tick) {
+        this.#estimatedBytes -= this.#slots[index].estimatedBytes;
+        this.#slots[index] = void 0;
+      }
+    }
+  }
+};
+function validateStarRollbackAdapter(adapter) {
+  const BYTE = adapter?.save !== void 0 || adapter?.load !== void 0;
+  const GRAPH = adapter?.saveGraph !== void 0 || adapter?.loadGraph !== void 0;
+  const VALID = typeof adapter?.step === "function" && BYTE !== GRAPH && (BYTE ? typeof adapter.save === "function" && typeof adapter.load === "function" && adapter.estimateGraphBytes === void 0 && adapter.exportConfirmed === void 0 : typeof adapter.saveGraph === "function" && typeof adapter.loadGraph === "function" && (adapter.estimateGraphBytes === void 0 || typeof adapter.estimateGraphBytes === "function") && (adapter.exportConfirmed === void 0 || typeof adapter.exportConfirmed === "function") && adapter.reuseHistoryBuffers !== true);
+  if (!VALID) {
+    throw new TypeError(
+      "Star rollback requires a deterministic step adapter with exactly one snapshot form: save/load bytes or saveGraph/loadGraph"
+    );
+  }
+  return GRAPH;
+}
 var StarRollbackReplica = class {
   #replica;
   #adapter;
@@ -7935,6 +8188,7 @@ var StarRollbackReplica = class {
   #onEvent;
   #onConfirmed;
   #history;
+  #graphMode;
   #reuseHistoryBuffers;
   #tick;
   #nextPredictionAt = null;
@@ -7950,6 +8204,7 @@ var StarRollbackReplica = class {
   #sealed = null;
   #busy = false;
   #failed = false;
+  #queuedReceipts = [];
   constructor({
     region,
     localPlayerId,
@@ -7963,9 +8218,10 @@ var StarRollbackReplica = class {
     onEvent,
     onConfirmed
   }) {
-    if (typeof localPlayerId !== "string" || !localPlayerId.length || localPlayerId.length > 128 || typeof adapter?.save !== "function" || typeof adapter.load !== "function" || typeof adapter.step !== "function" || pollAcceptedCommands !== void 0 && typeof pollAcceptedCommands !== "function" || onEvent != null && typeof onEvent !== "function" || onConfirmed != null && typeof onConfirmed !== "function") {
-      throw new TypeError("Star rollback requires a local ID and a deterministic save/load/step adapter");
+    if (typeof localPlayerId !== "string" || !localPlayerId.length || localPlayerId.length > 128 || pollAcceptedCommands !== void 0 && typeof pollAcceptedCommands !== "function" || onEvent != null && typeof onEvent !== "function" || onConfirmed != null && typeof onConfirmed !== "function") {
+      throw new TypeError("Star rollback requires a local ID and deterministic callbacks");
     }
+    this.#graphMode = validateStarRollbackAdapter(adapter);
     this.#replica = createRegionInputReplica({
       ...region,
       step: (frame) => {
@@ -8011,12 +8267,21 @@ var StarRollbackReplica = class {
   get failed() {
     return this.#failed || this.#replica.failed;
   }
+  #checkFailed() {
+    if (this.failed) {
+      throw new Error("Star rollback failed");
+    }
+  }
   #checkIdle() {
-    if (this.failed || this.#busy) {
-      throw new Error("Star rollback failed or reentered");
+    this.#checkFailed();
+    if (this.#busy) {
+      throw new Error("Star rollback reentered");
     }
   }
   #newHistory() {
+    if (this.#graphMode) {
+      return new GraphHistory(this.#window + 1, this.#maxHistoryBytes, this.#adapter.estimateGraphBytes);
+    }
     const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
     return new HISTORY(this.#window + 1, this.#maxHistoryBytes);
   }
@@ -8027,10 +8292,37 @@ var StarRollbackReplica = class {
     }
     return BYTES;
   }
-  /** Safe for bootstrap donors. Never exports the speculative head. */
+  /**
+   * Safe for bootstrap donors. Never exports the speculative head. Graph
+   * adapters must provide exportConfirmed(graph) to encode the retained
+   * confirmed graph; without it this throws instead of leaking an opaque
+   * graph (or a token standing in for one) as if it were donor bytes.
+   */
   saveConfirmed() {
     this.#checkIdle();
     const TICK2 = this.confirmedBoundary;
+    if (this.#graphMode) {
+      if (typeof this.#adapter.exportConfirmed !== "function") {
+        throw new Error("Graph rollback saveConfirmed requires adapter.exportConfirmed");
+      }
+      let graph;
+      let retained = true;
+      if (this.#tick === TICK2) {
+        graph = this.#adapter.saveGraph();
+      } else {
+        const RECORD = this.#history.get(TICK2);
+        retained = RECORD !== void 0;
+        graph = RECORD?.graph;
+      }
+      if (!retained) {
+        throw new Error("Star rollback confirmed graph is no longer retained");
+      }
+      const BYTES2 = this.#adapter.exportConfirmed(graph);
+      if (!(BYTES2 instanceof Uint8Array)) {
+        throw new TypeError("exportConfirmed must return Uint8Array bytes");
+      }
+      return { tick: TICK2, bytes: Uint8Array.from(BYTES2) };
+    }
     const BYTES = this.#tick === TICK2 ? Uint8Array.from(this.#snapshotBytes()) : this.#history.get(TICK2).bytes.slice();
     return { tick: TICK2, bytes: BYTES };
   }
@@ -8072,6 +8364,7 @@ var StarRollbackReplica = class {
       return true;
     } finally {
       this.#busy = false;
+      this.#drainReceipts();
     }
   }
   /** Stage an ordered reservation for future speculative work without advancing or invalidating the world. */
@@ -8140,14 +8433,30 @@ var StarRollbackReplica = class {
       this.#accepted = null;
     }
   }
-  /** Negative receipts cancel only the matching speculative command, never a seal. */
+  /**
+   * Negative receipts cancel only the matching speculative command, never a
+   * seal. A receipt can arrive synchronously inside submitLocal's send() (or
+   * an advanceFrame/resetPrediction callback) before the command it rejects
+   * is even registered as pending; while busy it is queued in arrival order
+   * and applied when the busy call unwinds, instead of throwing into the
+   * transport. Returns true when the receipt was applied or queued; a
+   * queued receipt can still no-op at drain time if its command was never
+   * predicted or has since confirmed. A failed replica still throws.
+   */
   rejectReservation({ sequence, tick, status } = {}) {
-    this.#checkIdle();
-    if (this.#reservationLeadTicks === void 0 || typeof status !== "string" || status === "accepted") {
+    this.#checkFailed();
+    if (this.#reservationLeadTicks === void 0 || typeof status !== "string" || status === "accepted" || !Number.isSafeInteger(sequence) || !Number.isSafeInteger(tick)) {
       return false;
     }
+    if (this.#busy) {
+      this.#queuedReceipts.push({ sequence, tick });
+      return true;
+    }
+    return this.#applyReceipt(sequence, tick);
+  }
+  #applyReceipt(sequence, tick) {
     const ROW = this.#pending.get(tick);
-    if (!ROW || !Number.isSafeInteger(sequence) || !ROW.some((command) => command.sequence === sequence)) {
+    if (!ROW || !ROW.some((command) => command.sequence === sequence)) {
       return false;
     }
     const LEFT = ROW.filter((command) => command.sequence !== sequence);
@@ -8160,6 +8469,19 @@ var StarRollbackReplica = class {
       this.#dirtyFrom = Math.min(this.#dirtyFrom, tick);
     }
     return true;
+  }
+  #drainReceipts() {
+    if (!this.#queuedReceipts.length) {
+      return;
+    }
+    const QUEUED = this.#queuedReceipts;
+    this.#queuedReceipts = [];
+    if (this.failed) {
+      return;
+    }
+    for (const { sequence: SEQUENCE, tick: TICK2 } of QUEUED) {
+      this.#applyReceipt(SEQUENCE, TICK2);
+    }
   }
   /**
    * Notify that game-owned, deterministic timeline data (e.g. membership) changed.
@@ -8176,7 +8498,11 @@ var StarRollbackReplica = class {
   }
   #step(tick, commands, predicted, resimulating) {
     if (predicted) {
-      this.#history.putCopy(tick, this.#snapshotBytes());
+      if (this.#graphMode) {
+        this.#history.put(tick, this.#adapter.saveGraph());
+      } else {
+        this.#history.putCopy(tick, this.#snapshotBytes());
+      }
       this.#predicted.set(tick, commands);
     }
     this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
@@ -8187,7 +8513,11 @@ var StarRollbackReplica = class {
     if (!RECORD) {
       throw new Error("Star rollback history lost its required boundary");
     }
-    this.#adapter.load(RECORD.bytes.slice());
+    if (this.#graphMode) {
+      this.#adapter.loadGraph(RECORD.graph);
+    } else {
+      this.#adapter.load(RECORD.bytes.slice());
+    }
     this.#tick = tick;
     this.#history.invalidateAfter(tick);
     for (const TICK2 of this.#predicted.keys()) {
@@ -8225,6 +8555,7 @@ var StarRollbackReplica = class {
       throw error;
     } finally {
       this.#busy = false;
+      this.#drainReceipts();
     }
   }
   #retirePending(boundary, lastConfirmedSequence) {
@@ -8359,6 +8690,7 @@ var StarRollbackReplica = class {
     } finally {
       this.#sealed = null;
       this.#busy = false;
+      this.#drainReceipts();
     }
   }
 };
@@ -9012,7 +9344,13 @@ var MultiplayerController = class {
       playout: PLAYOUT
     });
   }
-  /** Opt into bounded full-world prediction, leaving the host and wire contract unchanged. */
+  /**
+   * Opt into bounded full-world prediction, leaving the host and wire contract unchanged.
+   * The adapter provides step plus exactly one snapshot form: save/load bytes, or
+   * saveGraph/loadGraph graphs (with optional estimateGraphBytes/exportConfirmed).
+   * Reservation receipts may be delivered synchronously inside a submit's send;
+   * rejectReservation queues them while the replica is busy instead of throwing.
+   */
   createRollbackReplica({
     group,
     tick,
@@ -9029,6 +9367,7 @@ var MultiplayerController = class {
     if (!POLICY) {
       throw new Error("Configure rollback on this MultiplayerController to create a rollback replica");
     }
+    validateStarRollbackAdapter(adapter);
     const REPLICA = new StarRollbackReplica({
       region: {
         group,
@@ -9278,6 +9617,8 @@ export {
   RegionInputHost,
   RegionInputReplica,
   RenderObject,
+  createCheckpointCatchUp,
+  createDesyncVote,
   createMultiplayerInputBridge,
   createRegionBatchJournal,
   createRegionCommandDispatcher,
