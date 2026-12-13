@@ -11516,6 +11516,20 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       return this.wall + (this.latest - this.time) / this.effectiveRate;
     }
+    // 새 표본을 넣을 때 현재 표시 시각이 밀리는지 prepare와 같은 하한으로 판정한다.
+    #historyFloor(timeMs) {
+      return timeMs - this.historyDelayMs - this.stepMs;
+    }
+    captureDeadlineMs(nextTimeMs, nowMs) {
+      if (this.pacing || this.rate !== 1 || nextTimeMs <= this.latest) {
+        return null;
+      }
+      const DEADLINE = this.nextTickNeededAt();
+      if (!Number.isFinite(DEADLINE) || DEADLINE <= nowMs || this.sample(nowMs) < this.#historyFloor(nextTimeMs)) {
+        return null;
+      }
+      return DEADLINE;
+    }
     observeFrame(nowMs, waitingForTick) {
       if (!this.pacing || waitingForTick === void 0 || this.rate !== 1 || this.terminalEnd !== null) {
         return;
@@ -11549,7 +11563,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       let time = newEpoch ? snap ? timeMs : timeMs - this.delayMs : this.sample(nowMs);
       if (!newEpoch && this.rate > 0) {
-        time = Math.max(time, timeMs - this.historyDelayMs - this.stepMs);
+        time = Math.max(time, this.#historyFloor(timeMs));
       }
       return { latest: timeMs, time: Math.min(timeMs, time), wall: nowMs };
     }
@@ -11587,7 +11601,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     setRate(rate, nowMs) {
       const DISPLAYED = this.sample(nowMs);
       if (DISPLAYED !== null) {
-        this.time = rate > 0 ? Math.max(DISPLAYED, this.latest - this.historyDelayMs - this.stepMs) : DISPLAYED;
+        this.time = rate > 0 ? Math.max(DISPLAYED, this.#historyFloor(this.latest)) : DISPLAYED;
         this.wall = nowMs;
       }
       if (rate !== this.rate) {
@@ -13135,6 +13149,16 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         revision: this.#revision,
         timeMs: DISPLAY_TIME,
         nextTickNeededAtMs: this.#playhead?.nextTickNeededAt() ?? null,
+        /**
+         * 같은 revision의 다음 연속 표본에 한해, 시계와 보간 이력이 허용하는 게시 마감을 읽는다.
+         * @param {number} nextTimeMs 다음 packet.timeMs (시뮬레이션 ms)
+         * @returns {number|null} frameTimeMs와 같은 시간축의 절대 시각. null이면 이월하지 않는다.
+         */
+        captureDeadlineMs: (nextTimeMs) => {
+          CHECK();
+          finite2(nextTimeMs, "nextTimeMs");
+          return this.#playhead?.captureDeadlineMs(nextTimeMs, nowMs) ?? null;
+        },
         terminalComplete: !!(this.#playhead && this.#playhead.terminalEnd !== null && DISPLAY_TIME >= this.#playhead.terminalEnd),
         sample: (id, generation) => {
           CHECK();
@@ -14836,7 +14860,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.67.67";
+  var VERSION = "0.67.68";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
