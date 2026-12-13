@@ -5,6 +5,7 @@ import {
     delegateRoomRecovery,
     setWireTag,
     exportReplayThrough,
+    resolveSnapshotInterval,
 } from './core.js';
 import { Availability, availabilityConfig } from './availability.js';
 import { createBootstrapReplay } from './bootstrap.js';
@@ -118,21 +119,18 @@ export class RoomSession {
         if (localFastPath && (mode !== 'local' || SIMULATION_MODE !== 'lockstep')) {
             throw new TypeError('localFastPath requires a local lockstep RoomSession');
         }
-        this.profile = Object.freeze({
+        const PROFILE = {
             ...(SIMULATION_MODE === 'rollback' ? profiles.action : profiles.lockstep),
             ...profile,
             mode: SIMULATION_MODE,
             adaptiveInputDelay: SIMULATION_MODE === 'rollback' ? (profile.adaptiveInputDelay ?? true) : false,
-        });
-        // 합류를 기다리는 참가자에게는 아직 core가 없으므로 방 계약을 만들기 전에 검사한다.
-        const INTERVAL = this.profile.confirmedSnapshotIntervalTicks;
+        };
+        // 합류 대기 중에는 아직 core가 없다. 생략한 간격도 같은 규칙으로 정해 계약을 비교한다.
+        const INTERVAL = resolveSnapshotInterval(PROFILE);
         if (INTERVAL !== undefined) {
-            if (SIMULATION_MODE !== 'rollback') {
-                throw new TypeError('confirmedSnapshotIntervalTicks requires rollback mode');
-            }
-            integer(INTERVAL, 'confirmedSnapshotIntervalTicks', 1, this.profile.stateHistorySize);
-            integer(this.profile.checksumInterval, 'checksumInterval', 1, this.profile.stateHistorySize);
+            PROFILE.confirmedSnapshotIntervalTicks = INTERVAL;
         }
+        this.profile = Object.freeze(PROFILE);
         this.localFastPath = localFastPath;
         this.availability = availabilityConfig(availability);
         if (localFastPath && this.availability.mode !== 'strict') {
@@ -155,7 +153,7 @@ export class RoomSession {
         });
         this.contract = hashBytes(
             this.codec.encode({
-                version: 2,
+                version: SIMULATION_MODE === 'rollback' ? 3 : 2,
                 protocol: PROTOCOL_VERSION,
                 mode: this.profile.mode,
                 rollbackWindowTicks: this.profile.rollbackWindowTicks,
@@ -273,10 +271,9 @@ export class RoomSession {
     get confirmedTick() {
         return this._core ? this.baseTick + Math.min(this._core.tick - 1, this._core.confirmedTick) : this.baseTick - 1;
     }
-    // 체크섬 경계와 확정 저장 경계를 모두 유지하므로 둘 중 짧은 간격이 복원 범위의 상한이다.
-    get _checkpointInterval() {
-        const CHECKSUM = this.profile.checksumInterval;
-        return Math.min(CHECKSUM, this.profile.confirmedSnapshotIntervalTicks ?? CHECKSUM);
+    // 예측이 빗나가면 해당 구간의 임시 저장본이 폐기되어 확정본 간격이 N보다 길 수 있다.
+    get _bootstrapSuffixLimit() {
+        return this.profile.mode === 'rollback' ? this.profile.stateHistorySize : this.profile.checksumInterval;
     }
     get inputDelay() {
         return this._core?.inputDelay ?? this.profile.baseInputDelayTicks;
@@ -607,6 +604,7 @@ export class RoomSession {
             seed: this.seed,
             inputSize: this.inputSize,
             profile: this.profile,
+            snapshotTickOffset: this.baseTick,
             adapter: this._adapter(),
             localCommandState: commandState,
             initialCommandSequences: commandSequences
@@ -1311,7 +1309,10 @@ export class RoomSession {
             if (TR.prepared.size === TR.participants.length && TR.target === null) {
                 const TARGET = Math.max(...TR.prepared.values()),
                     MINIMUM = Math.min(...[...TR.prepared.values()].filter((tick) => tick >= 0));
-                if (TARGET - MINIMUM > this.profile.stateHistorySize - this._checkpointInterval) {
+                // 롤백의 도너는 필요 시 MINIMUM을 재구성할 수 있다. lockstep은 체크섬
+                // 체크포인트부터의 입력을 보낼 공간을 남겨 둔다.
+                const MARGIN = this.profile.mode === 'rollback' ? 1 : this.profile.checksumInterval;
+                if (TARGET - MINIMUM > this.profile.stateHistorySize - MARGIN) {
                     throw new Error('resume boundary exceeds retained history');
                 }
                 const DONOR = [...TR.prepared]
@@ -1486,7 +1487,7 @@ export class RoomSession {
             maxCatchupMs: this.membership.snapshotBudgetMs,
             maxSnapshotBytes: this.profile.maxSnapshotBytes,
             maxSuffixTicks:
-                tr.proposal.reason === 'reconnect' ? this.profile.stateHistorySize : this._checkpointInterval,
+                tr.proposal.reason === 'reconnect' ? this.profile.stateHistorySize : this._bootstrapSuffixLimit,
             maxCommandBytes: this.profile.maxCommandBytes,
             maxPendingCommands: this.profile.maxPendingCommands,
             maxReplayBytes: this.membership.maxTransferBytes,
@@ -1538,9 +1539,9 @@ export class RoomSession {
             // 기존 세대의 core가 확정 입력으로 복원한다. baseTick은 어댑터가 한 번만 더한다.
             const TICK = tr.target - this.baseTick;
             const BOUNDARY =
-                this.profile.confirmedSnapshotIntervalTicks === undefined
-                    ? this._exportBootstrap({ tick: TICK }).checkpoint
-                    : this._core._stateAt(TICK);
+                this.profile.mode === 'rollback'
+                    ? this._core._stateAt(TICK)
+                    : this._exportBootstrap({ tick: TICK }).checkpoint;
             if (BOUNDARY?.tick !== TICK) {
                 throw new Error('membership boundary snapshot missing');
             }

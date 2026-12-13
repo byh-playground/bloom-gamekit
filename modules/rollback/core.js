@@ -137,13 +137,48 @@ function retainedStateLimit({ mode, stateHistorySize, checksumInterval, confirme
     if (mode === 'lockstep') {
         return Math.ceil(stateHistorySize / checksumInterval) + 2;
     }
-    if (!confirmedSnapshotIntervalTicks) {
-        return stateHistorySize;
+    // 세대 시작점, 주기 경계, 복구 시기 차이로 남은 이전 복원점을 포함한다.
+    return Math.min(stateHistorySize, Math.ceil(stateHistorySize / confirmedSnapshotIntervalTicks) + 1);
+}
+export function resolveSnapshotInterval(profile) {
+    const PERIOD = profile.confirmedSnapshotIntervalTicks;
+    if (profile.mode === 'lockstep') {
+        if (PERIOD !== undefined) {
+            throw new TypeError('confirmedSnapshotIntervalTicks requires rollback mode');
+        }
+        return undefined;
     }
-    const SHORT = Math.min(confirmedSnapshotIntervalTicks, checksumInterval);
-    const LONG = Math.max(confirmedSnapshotIntervalTicks, checksumInterval);
-    const EXTRA = LONG % SHORT === 0 ? 0 : Math.ceil(stateHistorySize / LONG);
-    return Math.min(stateHistorySize, Math.ceil(stateHistorySize / SHORT) + EXTRA + 1);
+    if (PERIOD !== undefined) {
+        return integer(PERIOD, 'confirmedSnapshotIntervalTicks', 1, profile.stateHistorySize);
+    }
+    // 기본값은 체크섬 주기와 겹치도록 3 이하의 가장 큰 약수를 사용한다.
+    for (let n = Math.min(3, profile.stateHistorySize); n > 1; n--) {
+        if (profile.checksumInterval % n === 0) {
+            return n;
+        }
+    }
+    return 1;
+}
+
+// 경계 T−i 보유 여부를 비트 하나로 광고한다. 아직 확정되지 않은 상태는 넣지 않는다.
+function advertised(mask, head, tick) {
+    const DELTA = head - tick;
+    return DELTA >= 0 && DELTA < mask.length * 8 && Boolean(mask[DELTA >>> 3] & (1 << (DELTA & 7)));
+}
+function readOffer(reader) {
+    const SIZE = reader.u16();
+    if (SIZE < 1 || SIZE > 1024) {
+        throw new RangeError('checkpoint offer size');
+    }
+    const MASK = reader.raw(SIZE);
+    if (!(MASK[0] & 1)) {
+        throw new Error('missing offered checkpoint');
+    }
+    return MASK;
+}
+function writeOffer(writer, mask) {
+    writer.u16(mask.length);
+    writer.raw(mask);
 }
 function profileOf(profile) {
     const P = {
@@ -208,14 +243,9 @@ function profileOf(profile) {
     if (P.mode === 'lockstep' && P.checksumInterval > P.stateHistorySize) {
         throw new RangeError('lockstep checksumInterval must fit input history window');
     }
-    if (P.confirmedSnapshotIntervalTicks !== undefined) {
-        if (P.mode !== 'rollback') {
-            throw new TypeError('confirmedSnapshotIntervalTicks requires rollback mode');
-        }
-        integer(P.confirmedSnapshotIntervalTicks, 'confirmedSnapshotIntervalTicks', 1, P.stateHistorySize);
-        if (P.checksumInterval > P.stateHistorySize) {
-            throw new RangeError('checksumInterval must fit confirmed snapshot history');
-        }
+    const INTERVAL = resolveSnapshotInterval(P);
+    if (INTERVAL !== undefined) {
+        P.confirmedSnapshotIntervalTicks = INTERVAL;
     }
     if (P.stateHistorySize > 8192) {
         throw new RangeError('stateHistorySize capacity (8192)');
@@ -231,7 +261,7 @@ function profileOf(profile) {
     }
     return Object.freeze(P);
 }
-import { StateHistory, CheckpointHistory } from '../_rollback-shared/history.js';
+import { CheckpointHistory } from '../_rollback-shared/history.js';
 import { replayTicks } from '../_rollback-shared/replay-ticks.js';
 export function createSession(options) {
     return new RollbackSession(options);
@@ -276,6 +306,7 @@ export class RollbackSession {
             seed = 1,
             inputSize,
             profile = profiles.action,
+            snapshotTickOffset = 0,
             adapter,
             authorityPlayerId,
             onEvent = () => {},
@@ -331,6 +362,7 @@ export class RollbackSession {
         this._clock = clock;
         this.profile = profileOf(profile);
         this._interval = this.profile.confirmedSnapshotIntervalTicks;
+        this._snapshotTickOffset = this._interval ? integer(snapshotTickOffset, 'snapshotTickOffset', 0, MAX_TICK) : 0;
         this.adapter = adapter;
         this.onEvent = onEvent;
         this.localFastPath = localFastPath;
@@ -399,7 +431,6 @@ export class RollbackSession {
             }
         }
         this._rollbackFrom = Infinity;
-        this._maintenanceFrom = Infinity;
         this._replaying = false;
         this._inputHash = 2166136261;
         this._lastHashTick = -1;
@@ -509,9 +540,13 @@ export class RollbackSession {
                     authorityPlayerId: this.authorityPlayerId,
                     mode: this.profile.mode,
                     baseInputDelayTicks: this.profile.mode === 'lockstep' ? this.profile.baseInputDelayTicks : null,
-                    checksumInterval:
-                        this.profile.mode === 'lockstep' || this._interval ? this.profile.checksumInterval : null,
-                    ...(this._interval ? { confirmedSnapshotIntervalTicks: this._interval } : {}),
+                    checksumInterval: this.profile.checksumInterval,
+                    ...(this._interval
+                        ? {
+                              confirmedSnapshotIntervalTicks: this._interval,
+                              snapshotTickOffset: this._snapshotTickOffset,
+                          }
+                        : {}),
                     initialHash: this._stateHash(INITIAL_RECORD),
                 }),
             );
@@ -623,7 +658,7 @@ export class RollbackSession {
         return out;
     }
     get resimulating() {
-        return this._replaying || this._rollbackFrom !== Infinity || this._maintenanceFrom !== Infinity;
+        return this._replaying || this._rollbackFrom !== Infinity;
     }
     get failure() {
         return this._failure;
@@ -711,26 +746,48 @@ export class RollbackSession {
         };
     }
     _newHistory() {
-        const HISTORY = this.profile.mode === 'lockstep' || this._interval ? CheckpointHistory : StateHistory;
-        return new HISTORY(this.profile.stateHistorySize, this.profile.maxHistoryBytes);
+        return new CheckpointHistory(this.profile.stateHistorySize, this.profile.maxHistoryBytes);
     }
-    // 저장 간격과 체크섬 주기가 다를 수 있다. 두 경계가 겹쳐도 한 번만 기록한다.
+    _boundaryAtOrBefore(tick, interval) {
+        return tick - ((tick + this._snapshotTickOffset) % interval);
+    }
+    // 정상 진행에서만 N틱 격자에 임시 저장한다. 확정 경계가 따라오면 같은 객체가
+    // 그대로 유효해진다. 입력이 일치할 때 저장을 위해 월드를 되감지 않는다.
     _checkpointDue(tick) {
-        if (this.profile.mode === 'lockstep') {
-            return tick % this.profile.checksumInterval === 0;
-        }
-        if (!this._interval) {
-            return true;
-        }
-        return (
-            tick <= this.confirmedTick + 1 &&
-            (tick % this._interval === 0 || tick % this.profile.checksumInterval === 0)
-        );
+        return (tick + this._snapshotTickOffset) % (this._interval ?? this.profile.checksumInterval) === 0;
+    }
+    _repairTick(from, target) {
+        const THROUGH = Math.min(target, this.confirmedTick + 1);
+        const CHECK = this._boundaryAtOrBefore(THROUGH, this.profile.checksumInterval);
+        const PREFERRED = CHECK > 0 ? this._boundaryAtOrBefore(CHECK, this._interval) : 0;
+        const REPAIR = PREFERRED > from ? PREFERRED : this._boundaryAtOrBefore(THROUGH, this._interval);
+        return REPAIR > from ? REPAIR : -1;
     }
     _baseAt(tick) {
-        return this._interval || this.profile.mode === 'lockstep'
-            ? this._history.atOrBefore(tick)
-            : this._history.get(tick);
+        return this._history.atOrBefore(tick);
+    }
+    _checkpointOffer(tick) {
+        const MASK = new Uint8Array(Math.ceil(Math.min(tick + 1, this.profile.stateHistorySize) / 8));
+        for (const STATE of this._history.slots) {
+            const DELTA = tick - STATE.tick;
+            if (DELTA >= 0 && DELTA < this.profile.stateHistorySize) {
+                MASK[DELTA >>> 3] |= 1 << (DELTA & 7);
+            }
+        }
+        return MASK;
+    }
+    _commonCheckpoint(head, mask) {
+        let result;
+        for (const STATE of this._history.slots) {
+            if (
+                STATE.tick <= this.confirmedBoundary &&
+                (!result || STATE.tick > result.tick) &&
+                advertised(mask, head, STATE.tick)
+            ) {
+                result = STATE;
+            }
+        }
+        return result;
     }
     // 저장하지 않은 틱의 명시적 조회나 오류 복원에만 사용한다. 현재 새로 들어온
     // 입력으로 다시 예측하지 않고 실제로 실행했던 입력을 사용한다.
@@ -786,7 +843,7 @@ export class RollbackSession {
         if (this._interval && !this.resimulating && !this._failure && tick !== this.tick) {
             return this._materialize(tick);
         }
-        if ((!this._interval && this.profile.mode !== 'lockstep') || tick !== this.tick || this.resimulating) {
+        if (tick !== this.tick || this.resimulating) {
             return undefined;
         }
         if (this._currentState?.tick === tick) {
@@ -979,6 +1036,7 @@ export class RollbackSession {
             controls: [],
             queuedBytes: 0,
             lastHashQueued: 0,
+            lastCompared: 0,
             unsubscribe: null,
             unsubscribeStatus: null,
             connectionState: 'connecting',
@@ -1444,7 +1502,7 @@ export class RollbackSession {
             throw new Error('confirmed command boundary is unavailable');
         }
         let sequences = tick === this.tick ? this._commandSequences : this._history.get(tick)?.commandSequences;
-        if (!sequences && (this._interval || this.profile.mode === 'lockstep')) {
+        if (!sequences) {
             const BASE = this._history.atOrBefore(tick);
             if (BASE) {
                 sequences = BASE.commandSequences;
@@ -1805,20 +1863,28 @@ export class RollbackSession {
                 const TICK = R.u32(),
                     HASH_LOCAL = R.u32(),
                     INPUT_HASH = R.u32();
+                const KIND = this._interval ? R.u8() : 0;
+                if (KIND > 2) {
+                    throw new Error('checkpoint hash kind');
+                }
+                const OFFER = this._interval && KIND === 0 ? readOffer(R) : undefined;
                 R.end();
                 if (
                     TICK <= this.tick + this.profile.stateHistorySize &&
                     TICK >= Math.max(0, this.tick - this.profile.stateHistorySize + 1)
                 ) {
                     PEER.hashes.set(TICK, {
+                        kind: KIND,
+                        offer: OFFER,
                         hash: HASH_LOCAL,
                         inputHash: INPUT_HASH,
                     });
                 }
             } else if (TYPE_LOCAL === TYPE.REQUEST) {
                 const TICK = R.u32();
+                const OFFER = this._interval ? readOffer(R) : undefined;
                 R.end();
-                this._sendSnapshot(PEER, TICK);
+                this._sendSnapshot(PEER, TICK, OFFER);
             } else if (TYPE_LOCAL === TYPE.BEGIN) {
                 this._beginSnapshot(PEER, R, now);
             } else if (TYPE_LOCAL === TYPE.CHUNK) {
@@ -1991,38 +2057,12 @@ export class RollbackSession {
                 }
             }
         }
-        const BEFORE = this.confirmedBoundary;
         let through = this._through[peer.index];
         while (MAP.has(through + 1)) {
             through++;
         }
         this._through[peer.index] = through;
-        if (this._interval && this.confirmedBoundary > BEFORE) {
-            // 예측과 실제 입력이 같아도 새 확정 저장 경계를 건너면 상태를 확보한다.
-            // 한 패킷이 여러 경계를 지날 때 가장 이른 경계부터 한 번만 재실행한다.
-            const NEXT = Math.min(
-                BEFORE + this._interval - (BEFORE % this._interval),
-                BEFORE + this.profile.checksumInterval - (BEFORE % this.profile.checksumInterval),
-            );
-            if (NEXT <= this.confirmedBoundary) {
-                // 확정이 현재 상태까지 도달했고 명령이 맞으면 되감을 필요가 없다.
-                if (NEXT === this.tick && !this.resimulating) {
-                    try {
-                        this._history.put({
-                            tick: NEXT,
-                            bytes: this._save(),
-                            inputHash: this._inputHash,
-                            commandSequences: this._commandSequences,
-                        });
-                    } catch (error) {
-                        this._fail('fatal', { error });
-                        throw error;
-                    }
-                } else {
-                    this._maintenanceFrom = Math.min(this._maintenanceFrom, NEXT - 1);
-                }
-            }
-        }
+        // 확정 여부는 confirmedBoundary로 판정한다. 일치하는 틱은 캡처·복원 모두 없다.
     }
     _receiveClock(peer, r, sequence, now) {
         const TICK = r.u32(),
@@ -2159,7 +2199,7 @@ export class RollbackSession {
         }
         return n;
     }
-    _step(inputs, resimulating, maintenance = false) {
+    _step(inputs, resimulating, maintenance = false, repairTick = -1) {
         const BEFORE = this._history?.get(this.tick);
         const TICK = this.tick,
             LOCKSTEP = this.profile.mode === 'lockstep';
@@ -2189,7 +2229,7 @@ export class RollbackSession {
                 ? this._inputHash
                 : this._hashInputFrame(TICK, inputs, this._inputHash);
             const COMMAND_SEQUENCES = executedSequences(this._commandSequences, inputs);
-            if (!this.localFastPath && this._checkpointDue(TICK + 1)) {
+            if (!this.localFastPath && (resimulating ? TICK + 1 === repairTick : this._checkpointDue(TICK + 1))) {
                 const STATE = this._save();
                 this._history.put({
                     tick: TICK + 1,
@@ -2260,47 +2300,38 @@ export class RollbackSession {
         let reconciled;
         this._replaying = true;
         try {
-            const DIRTY = Math.min(this._rollbackFrom, this._maintenanceFrom);
+            const DIRTY = this._rollbackFrom;
             if (DIRTY !== Infinity) {
                 const TARGET = this.tick;
                 const CHANGED = Math.min(this._rollbackFrom, TARGET);
-                const MAINTENANCE = CHANGED === TARGET;
                 const SAVED = this._baseAt(DIRTY);
                 if (!SAVED) {
                     throw new Error('rollback state expired');
                 }
                 const FROM = SAVED.tick;
-                if (MAINTENANCE) {
-                    this.adapter.load(SAVED.bytes.slice(), { maintenance: true });
-                } else {
-                    this.adapter.load(SAVED.bytes.slice());
-                }
+                const REPAIR = this._repairTick(FROM, TARGET);
+                this.adapter.load(SAVED.bytes.slice());
                 this._tick = FROM;
                 this._inputHash = SAVED.inputHash;
                 this._commandSequences = SAVED.commandSequences;
                 this._history.invalidateAfter(FROM);
                 this._rollbackFrom = Infinity;
-                this._maintenanceFrom = Infinity;
-                // 입력이 같을 때의 체크포인트 갱신은 네트워크 지연 적응에 포함하지 않는다.
-                if (!MAINTENANCE) {
-                    this._metrics.rollbacks++;
-                    this._window.rollback++;
-                    this._metrics.maxRollbackDepth = Math.max(this._metrics.maxRollbackDepth, TARGET - FROM);
-                    this._window.depth = Math.max(this._window.depth, TARGET - FROM);
-                }
+                this._metrics.rollbacks++;
+                this._window.rollback++;
+                this._metrics.maxRollbackDepth = Math.max(this._metrics.maxRollbackDepth, TARGET - FROM);
+                this._window.depth = Math.max(this._window.depth, TARGET - FROM);
                 // from은 수정할 첫 이벤트다. 이전 확정 틱의 효과를 다시 취소하지 않는다.
                 const RANGE = {
                     from: CHANGED,
                     target: TARGET,
-                    ...(this._interval ? { restoredFrom: FROM } : {}),
-                    ...(MAINTENANCE ? { maintenance: true } : {}),
+                    restoredFrom: FROM,
                 };
                 this._event('rollback', RANGE);
                 replayTicks(FROM, TARGET, (tick) => {
                     // 변경 전 예측을 재평가하면 사용자 예측기가 다른 결과를 낼 수 있다.
                     const INPUTS =
                         tick < CHANGED && tick > this.confirmedTick ? this._used.get(tick) : this._resolve(tick);
-                    this._step(INPUTS, true, tick < CHANGED);
+                    this._step(INPUTS, true, tick < CHANGED, REPAIR);
                     this._metrics.resimulatedTicks++;
                 });
                 reconciled = RANGE;
@@ -2501,30 +2532,38 @@ export class RollbackSession {
             costSamples: 0,
         };
     }
+    _queueHash(peer, state, kind = 0) {
+        const W = beginPacket(TYPE.HASH, this._nextSequence(), this._wireTag);
+        W.u32(state.tick);
+        W.u32(this._stateHash(state));
+        W.u32(state.inputHash);
+        if (this._interval) {
+            // 0: 확정본 목록과 최신 해시, 1: 더 이른 공통 경계 제안, 2: 같은 경계의 답신.
+            W.u8(kind);
+            if (kind === 0) {
+                writeOffer(W, this._checkpointOffer(state.tick));
+            }
+        }
+        return this._queue(peer, W.finish());
+    }
     _sendHashes() {
         if (this.localFastPath || this.resimulating) {
             return;
         }
-        const UP_TO = Math.min(this.tick, this.confirmedTick + 1);
-        const T = Math.floor(UP_TO / this.profile.checksumInterval) * this.profile.checksumInterval;
-        if (!T) {
-            return;
-        }
-        const S = this._history.get(T);
-        if (!S) {
+        const T = this._boundaryAtOrBefore(this.confirmedBoundary, this.profile.checksumInterval);
+        if (T <= 0) {
             return;
         }
         for (const PEER of this._peers.values()) {
-            if (PEER.ready && PEER.lastHashQueued < T) {
-                // Coalesce congestion into the newest retained confirmed boundary.
-                // Unsent hashes remain derivable from the ring instead of an unbounded queue.
-                const W = beginPacket(TYPE.HASH, this._nextSequence(), this._wireTag);
-                W.u32(T);
-                W.u32(this._stateHash(S));
-                W.u32(S.inputHash);
-                if (this._queue(PEER, W.finish())) {
-                    PEER.lastHashQueued = T;
-                }
+            if (!PEER.ready || PEER.lastHashQueued >= T) {
+                continue;
+            }
+            const S = this._interval ? this._baseAt(T) : this._history.get(T);
+            if (this._interval && (!S || S.tick <= PEER.lastCompared)) {
+                this._event('checkpoint-deferred', { peerId: PEER.id, at: T });
+                PEER.lastHashQueued = T;
+            } else if (S && this._queueHash(PEER, S)) {
+                PEER.lastHashQueued = T;
             }
         }
     }
@@ -2539,6 +2578,23 @@ export class RollbackSession {
                 }
                 const LOCAL = this._history.get(TICK);
                 if (!LOCAL) {
+                    if (this._interval) {
+                        const COMMON = REMOTE.offer && this._commonCheckpoint(TICK, REMOTE.offer);
+                        if (COMMON && COMMON.tick > PEER.lastCompared) {
+                            if (!this._queueHash(PEER, COMMON, 1)) {
+                                continue;
+                            }
+                        } else {
+                            this._event('checkpoint-deferred', { peerId: PEER.id, at: TICK });
+                        }
+                    }
+                    PEER.hashes.delete(TICK);
+                    continue;
+                }
+                if (REMOTE.kind === 1 && !this._queueHash(PEER, LOCAL, 2)) {
+                    continue;
+                }
+                if (this._interval && TICK <= PEER.lastCompared) {
                     PEER.hashes.delete(TICK);
                     continue;
                 }
@@ -2573,6 +2629,7 @@ export class RollbackSession {
                         PEER.hashes.delete(TICK);
                     }
                 } else {
+                    PEER.lastCompared = TICK;
                     PEER.hashes.delete(TICK);
                 }
             }
@@ -2591,7 +2648,17 @@ export class RollbackSession {
         }
         integer(tick, 'bootstrap confirmed boundary', 0, this.confirmedBoundary);
         integer(checkpointAtOrBefore, 'bootstrap checkpoint boundary', 0, tick);
-        const CHECKPOINT = this._baseAt(checkpointAtOrBefore);
+        let checkpoint = this._baseAt(checkpointAtOrBefore);
+        if (
+            this._interval &&
+            checkpoint &&
+            tick - checkpoint.tick > this.profile.stateHistorySize &&
+            tick - checkpointAtOrBefore <= this.profile.stateHistorySize
+        ) {
+            // 명시적 재접속 내보내기에서만 저널 한계에 맞는 정확한 경계를 일시 복원한다.
+            checkpoint = this._stateAt(checkpointAtOrBefore);
+        }
+        const CHECKPOINT = checkpoint;
         if (!CHECKPOINT || tick - CHECKPOINT.tick > this.profile.stateHistorySize) {
             throw new Error('bootstrap checkpoint is unavailable');
         }
@@ -2649,7 +2716,11 @@ export class RollbackSession {
         ) {
             throw new Error('resume bootstrap boundary');
         }
-        const BASE = this._history.get(bootstrap.checkpoint.tick);
+        const CHECKPOINT_TICK = bootstrap.checkpoint.tick;
+        if (CHECKPOINT_TICK > this.confirmedBoundary) {
+            throw new Error('unconfirmed bootstrap checkpoint');
+        }
+        const BASE = this._interval ? this._stateAt(CHECKPOINT_TICK) : this._history.get(CHECKPOINT_TICK);
         if (
             !BASE ||
             BASE.tick > this.confirmedBoundary ||
@@ -2658,7 +2729,9 @@ export class RollbackSession {
         ) {
             throw new Error('resume checkpoint does not match retained agreement');
         }
-        const SEQUENCES = new Map(BASE.commandSequences);
+        const SEQUENCES = BASE.commandSequences
+            ? new Map(BASE.commandSequences)
+            : new Map(Object.entries(this.getCommandSequences(BASE.tick)));
         for (let i = 0; i < bootstrap.frames.length; i++) {
             const FRAME = bootstrap.frames[i],
                 TICK = BASE.tick + i;
@@ -2718,25 +2791,38 @@ export class RollbackSession {
         tick = STATE.tick;
         const W = beginPacket(TYPE.REQUEST, this._nextSequence(), this._wireTag);
         W.u32(tick);
+        const OFFER = this._interval ? this._checkpointOffer(tick) : undefined;
+        if (OFFER) {
+            writeOffer(W, OFFER);
+        }
         if (!this._queue(PEER, W.finish())) {
             return false;
         }
         this._requestedRecovery = {
             tick,
+            offer: OFFER,
             inputHash: STATE.inputHash,
             at: this._clock(),
         };
         this._recoveryAttempts++;
         return true;
     }
-    _sendSnapshot(peer, tick) {
-        if (this.localPlayerId !== this.authorityPlayerId || this.resimulating || tick > this.confirmedTick + 1) {
+    _sendSnapshot(peer, tick, offer) {
+        if (
+            this.localPlayerId !== this.authorityPlayerId ||
+            this.resimulating ||
+            (!offer && tick > this.confirmedTick + 1)
+        ) {
             return;
         }
-        const STATE = this._history.get(tick);
+        const STATE = offer ? this._commonCheckpoint(tick, offer) : this._history.get(tick);
         if (!STATE) {
+            if (offer) {
+                this._event('checkpoint-deferred', { peerId: peer.id, at: tick });
+            }
             return;
         }
+        tick = STATE.tick;
         const TRANSFER = ++this._nextTransfer >>> 0,
             COUNT = Math.ceil(STATE.bytes.length / SNAP_CHUNK_BYTES);
         const BEGIN = beginPacket(TYPE.BEGIN, this._nextSequence(), this._wireTag);
@@ -2792,8 +2878,10 @@ export class RollbackSession {
         if (
             peer.id !== this.authorityPlayerId ||
             !this._requestedRecovery ||
-            this._requestedRecovery.tick !== TICK ||
-            INPUT_HASH !== this._requestedRecovery.inputHash ||
+            (this._requestedRecovery.offer
+                ? !advertised(this._requestedRecovery.offer, this._requestedRecovery.tick, TICK)
+                : this._requestedRecovery.tick !== TICK) ||
+            INPUT_HASH !== this._history.get(TICK)?.inputHash ||
             !this._history.get(TICK) ||
             TICK > this.confirmedTick + 1 ||
             !TOTAL ||
@@ -2901,6 +2989,7 @@ export class RollbackSession {
                 stageBytes: 0,
             };
             this._incomingSnapshot = null;
+            const REPAIR = this._interval ? this._repairTick(candidate.tick, JOB.current) : -1;
             while (JOB.next < JOB.current) {
                 const T = JOB.next,
                     INPUTS = this._resolve(T);
@@ -2914,7 +3003,7 @@ export class RollbackSession {
                 JOB.inputHash = this._hashInputFrame(T, INPUTS, JOB.inputHash);
                 JOB.commandSequences = executedSequences(JOB.commandSequences, INPUTS);
                 const LOCKSTEP = this.profile.mode === 'lockstep';
-                if (this._checkpointDue(T + 1)) {
+                if (LOCKSTEP ? this._checkpointDue(T + 1) : T + 1 === REPAIR) {
                     JOB.state = this._save();
                     JOB.staged.push({
                         tick: T + 1,
@@ -2927,7 +3016,7 @@ export class RollbackSession {
                 if (!LOCKSTEP) {
                     JOB.stagedInputs.push([T, INPUTS]);
                 }
-                if ((LOCKSTEP || this._interval) && !this._recordReplay && T + 1 === this._replay.ticks) {
+                if (!this._recordReplay && T + 1 === this._replay.ticks) {
                     JOB.replayFinalHash = hashBytes(this._saveView());
                 }
                 JOB.next++;
@@ -2962,14 +3051,12 @@ export class RollbackSession {
             this._used = USED;
             this._inputHash = JOB.inputHash;
             this._currentState = null;
-            if (this.profile.mode === 'lockstep' || this._interval) {
-                this._replayFinalState = null;
-                if (!this._recordReplay && JOB.candidate.tick === this._replay.ticks) {
-                    this._replayFinalHash = JOB.candidate.hash;
-                }
-                if (JOB.replayFinalHash !== undefined) {
-                    this._replayFinalHash = JOB.replayFinalHash;
-                }
+            this._replayFinalState = null;
+            if (!this._recordReplay && JOB.candidate.tick === this._replay.ticks) {
+                this._replayFinalHash = JOB.candidate.hash;
+            }
+            if (JOB.replayFinalHash !== undefined) {
+                this._replayFinalHash = JOB.replayFinalHash;
             }
             this._requestedRecovery = null;
             this._recoveryAttempts = 0;
@@ -3083,10 +3170,7 @@ export class RollbackSession {
     }
     _prune() {
         const WINDOW_OLDEST = Math.max(0, this.tick - this.profile.stateHistorySize + 1);
-        const OLDEST =
-            this.profile.mode === 'lockstep' || this._interval
-                ? Math.min(WINDOW_OLDEST, this._history?.oldestTick ?? WINDOW_OLDEST)
-                : WINDOW_OLDEST;
+        const OLDEST = Math.min(WINDOW_OLDEST, this._history?.oldestTick ?? WINDOW_OLDEST);
         // _used·입력 표에는 지운 경계보다 낮은 tick이 다시 들어오지 않습니다(새 기록은 보관 중인 상태 이후 tick).
         // 그래서 경계부터 올라가며 지우면 전체 순회와 같은 결과입니다.
         const USED_LIMIT = OLDEST - 1;

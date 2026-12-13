@@ -1,6 +1,6 @@
 # bloom-gamekit 작업 지침
 
-- 중앙 확정형 롤백을 수정할 때 [확정 스냅샷 규칙](modules/multiplayer/README.md#저장-횟수-회귀-검사)을 지킵니다. 바이트·그래프 모두 초기 상태와 새 확정 저장 경계에서만 캡처합니다. 예측, 이미 처리한 입력의 재실행, 합류 조회, 초기화에 저장을 추가하지 않습니다. 빌드한 번들로 `node modules/multiplayer/tests/star-rollback.e2e.mjs`와 `node modules/region-sync/tests/region-sync.e2e.mjs`를 실행해 저장 틱 목록과 복원 상태를 검증합니다.
+- 수정한 저장 정책을 기본 경로로 유지하고 이전 버그를 다시 켜는 옵션이나 폴백을 추가하지 않습니다. [스냅샷 회귀 검사](modules/multiplayer/README.md#저장-횟수-회귀-검사)에 따라 정상 전진의 절대 틱 격자에서 임시 저장하고, 일치하면 추가 저장·재실행 없이 승격합니다. 실제 롤백 중에는 체크섬 경계를 우선해 유효한 확정본 하나까지만 보충하며 재예측 중 임시 저장은 금지합니다. 배포 번들에서 `node modules/multiplayer/tests/star-rollback.e2e.mjs`, `node modules/region-sync/tests/region-sync.e2e.mjs`, `node modules/rollback/tests/confirmed-interval.e2e.mjs`를 검증합니다.
 
 - 공개 모듈 탐색은 [README](./README.md), 공통 설계·책임 경계는 [모듈 설계 문서](./project/docs/module-boundaries.md)를 먼저 읽습니다. [코드 규칙](./project/docs/code-conventions.md)에 따라 `npm run format`, `npm run check`를 사용합니다. 빌드 전 검사는 소스를 자동 수정하지 않습니다.
 - 보간 변경은 [모듈 계약](./modules/interpolation/README.md), 공개 JSDoc, [고정 브라우저 시나리오](./project/tests/browser.e2e.mjs)를 함께 확인합니다. 시간·세대·순서·reset 계약을 임의로 바꾸지 않습니다.

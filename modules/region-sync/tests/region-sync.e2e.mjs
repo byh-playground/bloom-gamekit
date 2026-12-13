@@ -561,7 +561,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     );
 }
 
-// A variable-sized binary checkpoint reuses one slot. Only the confirmed replacement counts against the budget.
+// A variable-sized binary history budgets the confirmed checkpoint and all live candidates together.
 {
     const CONTROLLER = new MultiplayerController({
         protocol: 'raid-reused-history',
@@ -570,8 +570,9 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     });
     const GROUP = { ...group('raid-reused-history', 0, 'relay', ['alice']), hostKind: 'server' };
     const HOST = CONTROLLER.createHost({ group: GROUP });
-    const LENGTHS = { 11: 6, 12: 1, 13: 1, 14: 1, 15: 2, 16: 7, 20: 3, 21: 10, 22: 13 };
-    const SCRATCH = new Uint8Array(13);
+    const LENGTHS = { 11: 6, 12: 1, 13: 1, 14: 1, 15: 2, 16: 7, 17: 1, 20: 3, 21: 10, 22: 10 };
+    const SCRATCH = new Uint8Array(12);
+    const SAVED = [];
     let value = 11;
     const WORLD = CONTROLLER.createRollbackReplica({
         group: GROUP,
@@ -579,6 +580,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         adapter: {
             reuseHistoryBuffers: true,
             save() {
+                SAVED.push(value);
                 SCRATCH.fill(value);
                 return SCRATCH.subarray(0, LENGTHS[value]);
             },
@@ -601,8 +603,9 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     WORLD.replica.receive('relay', HOST.seal(3));
     frame(150);
     WORLD.replica.receive('relay', HOST.seal(4));
-    frame(200); // Two bytes in the original six-byte buffer.
+    frame(200);
     frame(250);
+    assert.deepEqual(SAVED, [11, 12, 13, 14, 15, 16, 17]); // Matching seals promote without another copy.
     const CHECKPOINT = WORLD.saveConfirmed();
     assert.deepEqual(CHECKPOINT, { tick: 4, bytes: Uint8Array.of(15, 15) });
     CHECKPOINT.bytes.fill(123);
@@ -611,17 +614,14 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     frame(260);
     assert.deepEqual(WORLD.saveConfirmed(), { tick: 5, bytes: Uint8Array.of(20, 20, 20) });
     assert.equal(value, 21);
-    frame(300); // Predicting a 13-byte state must not serialize it.
-    assert.equal(value, 22);
-    WORLD.replica.receive('relay', HOST.seal(6));
-    frame(301);
-    assert.deepEqual(WORLD.saveConfirmed(), { tick: 6, bytes: new Uint8Array(10).fill(21) });
-    WORLD.replica.receive('relay', HOST.seal(7));
-    assert.throws(() => frame(302), {
+    // The correction replaced the obsolete candidates with one repaired anchor.
+    // Its speculative suffix (value 21) was replayed without capturing another ten bytes.
+    assert.deepEqual(SAVED, [11, 12, 13, 14, 15, 16, 17, 20]);
+    assert.throws(() => frame(300), {
         code: 'history-capacity',
         requiredBytes: 13,
         maxHistoryBytes: 12,
-        snapshotBytes: 13,
+        snapshotBytes: 10,
     });
     assert.equal(value, 22);
     assert.equal(WORLD.tick, 7);
@@ -1006,7 +1006,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
         let polls = 0;
         const QUEUE = [];
         const REWINDS = [];
-        const MAINTENANCE = [];
+        const PROMOTIONS = [];
         const CONFIRMATIONS = [];
         const REWARDS = [];
         const WORLD = CONTROLLER.createRollbackReplica({
@@ -1050,9 +1050,10 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
                 },
             },
             onEvent(event) {
-                // Matching seals may still refresh the shared snapshot without correcting the display.
-                if (event.type === 'reconciled') {
-                    (event.maintenance ? MAINTENANCE : REWINDS).push(event.from);
+                if (event.type === 'rollback') {
+                    REWINDS.push(event.from);
+                } else if (event.type === 'snapshot-promoted') {
+                    PROMOTIONS.push(event.tick);
                 }
             },
             onConfirmed({ tick, commands }) {
@@ -1070,7 +1071,7 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
             WORLD,
             INBOX,
             REWINDS,
-            MAINTENANCE,
+            PROMOTIONS,
             CONFIRMATIONS,
             REWARDS,
             value: () => value,
@@ -1121,16 +1122,30 @@ console.log('Region live admission: observer snapshot and catch-up, continuous e
     FRAME(106);
     assert.deepEqual(BASELINE.REWINDS, [0, 0]);
     assert.deepEqual(CANDIDATE.REWINDS, [0]);
-    assert.deepEqual(BASELINE.MAINTENANCE, []);
-    assert.deepEqual(CANDIDATE.MAINTENANCE, [0]);
-    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), { tick: 3, bytes: Uint8Array.of(452 >>> 8, 452 & 255) });
+    // The first correction invalidated boundary 3. Matching seals cannot recreate it by rewinding.
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), { tick: 0, bytes: Uint8Array.of(0, 0) });
+    assert.deepEqual(BASELINE.WORLD.saveConfirmed(), { tick: 3, bytes: Uint8Array.of(452 >>> 8, 452 & 255) });
     assert.equal(CANDIDATE.WORLD.confirmedBoundary, 4);
     assert.equal(CANDIDATE.value(), 4526);
     assert.equal(BASELINE.value(), CANDIDATE.value());
-    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
     assert.deepEqual(CANDIDATE.CONFIRMATIONS, [0, 1, 2, 3]);
     assert.deepEqual(CANDIDATE.REWARDS, [2]);
     assert.deepEqual(BASELINE.REWARDS, [2]);
+    // Both peers can promote the next forward candidate, without duplicating the reward.
+    FRAME(140);
+    FRAME(175);
+    const NEXT = HOST.seal(6);
+    for (const { WORLD } of [BASELINE, CANDIDATE]) {
+        assert.equal(WORLD.tick, 6);
+        assert(WORLD.replica.receive('relay', NEXT));
+    }
+    FRAME(176);
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), { tick: 6, bytes: Uint8Array.of(4526 >>> 8, 4526 & 255) });
+    assert.deepEqual(CANDIDATE.WORLD.saveConfirmed(), BASELINE.WORLD.saveConfirmed());
+    assert.deepEqual(CANDIDATE.REWINDS, [0]);
+    assert.deepEqual(CANDIDATE.PROMOTIONS, [6]);
+    assert.deepEqual(BASELINE.PROMOTIONS, [6]);
+    assert.deepEqual(CANDIDATE.REWARDS, [2]);
     console.log(
         'Region reservations: synchronous replay reads an ordered mirror without double buffering or confirming it PASS',
     );

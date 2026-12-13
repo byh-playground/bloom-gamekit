@@ -30,8 +30,7 @@ for (const PROFILE_NAME of ['rts', 'action']) {
             const STATE = new Uint8Array(SIZE),
                 VIEW = new DataView(STATE.buffer),
                 PROFILE = API.profiles[PROFILE_NAME];
-            const HISTORY_BYTES = SIZE * PROFILE.stateHistorySize,
-                DEFAULT_BUDGET_FITS = HISTORY_BYTES <= PROFILE.maxHistoryBytes;
+            const HISTORY_BYTES = SIZE * PROFILE.stateHistorySize;
             const SESSION = API.createSession({
                 players: ['a'],
                 localPlayerId: 'a',
@@ -64,14 +63,17 @@ for (const PROFILE_NAME of ['rts', 'action']) {
             }
             assert.equal(VIEW.getUint32(0, true), STEPS);
             COSTS.sort((a, b) => a - b);
+            const INTERVAL = SESSION.profile.confirmedSnapshotIntervalTicks ?? 1;
+            const SLOTS = Math.min(PROFILE.stateHistorySize, Math.ceil(PROFILE.stateHistorySize / INTERVAL) + 1);
             const HASH = SESSION.getStateHash(),
                 ROW = {
                     version: VERSION,
                     profile: PROFILE_NAME,
                     snapshotBytes: SIZE,
                     steps: STEPS,
-                    retainedSnapshotBytes: HISTORY_BYTES,
-                    defaultBudgetFits: DEFAULT_BUDGET_FITS,
+                    retainedSnapshotBytes: SESSION.metrics.retainedSnapshotBytes,
+                    interval: INTERVAL,
+                    defaultBudgetFits: SIZE * SLOTS <= PROFILE.maxHistoryBytes,
                     p50Ms: COSTS[Math.floor(STEPS * 0.5)],
                     p95Ms: COSTS[Math.floor(STEPS * 0.95)],
                     p99Ms: COSTS[Math.floor(STEPS * 0.99)],

@@ -588,7 +588,7 @@ export class Availability {
                 maxCatchupSteps: S.membership.maxCatchupSteps,
                 maxCatchupMs: S.membership.snapshotBudgetMs,
                 maxSnapshotBytes: S.profile.maxSnapshotBytes,
-                maxSuffixTicks: S._checkpointInterval,
+                maxSuffixTicks: S._bootstrapSuffixLimit,
                 maxCommandBytes: S.profile.maxCommandBytes,
                 maxPendingCommands: S.profile.maxPendingCommands,
                 maxReplayBytes: S.membership.maxTransferBytes,

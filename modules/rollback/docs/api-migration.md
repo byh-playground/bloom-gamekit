@@ -29,7 +29,7 @@ const session = createSession({
     simulationVersion: 'your-game-v1',
     inputSize: 1,
     profile: profiles.action,
-    adapter: gameAdapter, // save/load/step/validateSnapshot를 모두 구현
+    adapter: gameAdapter, // saveInto/load/step/validateSnapshot를 모두 구현
 });
 const loop = createLoop({ session, getInput, render });
 loop.start();
@@ -48,7 +48,7 @@ loop.start();
 
 최초 책임별 이전 당시에는 프로토콜과 packet framing, save/load bytes, RV codec 형식, input/command sequence와 tick, snapshot 검증·복구 트랜잭션, replay schema를 바꾸지 않았습니다. 새 모드 HELLO 필드가 없는 이전 bundle과의 혼합 연결은 거절합니다. 배포 파일 SHA는 번들러·경로 변경 때문에 달라집니다. 이 이유만으로 게임 simulationVersion을 바꾸거나 저장 파일을 변환하지 않습니다.
 
-기본 rollback 모드의 StateHistory는 기존 full-copy snapshot ring입니다. 설정 가능한 효율적 lockstep 모드와 checkpoint·hash·복구의 비용/호환성은 [실행 모드 계약](../README.md#실행-모드-rollback--lockstep)을 따릅니다. FullCopy/NativeMemento/DirtyDelta/UndoLog/CheckpointDelta 전략은 이 이전에 새로 구현하지 않았습니다. `_rollback-shared`는 protocol/frame/StateHistory의 단일 내부 구현이며 별도 공개 SDK가 아닙니다. 재실행·진단·replay가 같은 frame 실행 경계를 재사용합니다.
+P2P rollback은 [저장 간격](#v06775-p2p-롤백-방의-저장-간격)에 맞춰 체크포인트를 보관합니다. lockstep의 체크포인트·해시·복구 비용은 [실행 모드 계약](../README.md#실행-모드-rollback--lockstep)을 따릅니다. `_rollback-shared`는 프로토콜, 틱 실행과 이력 관리를 위한 내부 구현입니다.
 
 onEvent의 `rollback`은 state load 후, 동기적 재실행 전에 전달됩니다. poll/advance가 반환되면 재실행이 끝납니다. `confirmedTick`은 마지막 확정 입력 tick이고 `tick`은 다음 실행 tick입니다. 표현은 `Math.min(session.confirmedTick, session.tick - 1)`까지 확정할 수 있습니다. 복구 후보의 `recovering:true` 실행은 거절될 수 있으므로 확정 전 외부 효과를 발생시키면 안 됩니다.
 
@@ -67,6 +67,31 @@ onEvent의 `rollback`은 state load 후, 동기적 재실행 전에 전달됩니
 RoomSession의 생성 시 모드 선택과 확정 경계/명령 보존 계약은 [rollback 문서](../README.md#roomsession-생성-시-시뮬레이션-모드-선택)를 따릅니다. 기본값은 lockstep이며 실행 중 전환하지 않습니다.
 
 불변 실행 T, 선택적 네트워크 예약 정책과 reconciled 이벤트는 [rollback API](../README.md)를 참고하세요. protocol 3은 이전 bundle과 혼용하지 않습니다. [원격 적용 검증](../../simloop/docs/remote-input-application.md).
+
+## v0.67.75 P2P 롤백 방의 저장 간격
+
+방에 참여하는 모든 클라이언트가 같은 SDK와 시뮬레이션 버전을 사용해야 합니다. `RoomSession`은 기본적으로 lockstep입니다. 예측을 쓰는 방에서만 `profile.mode`를 `'rollback'`으로 고릅니다. 이전 버전에서 매 틱의 스냅샷을 기대한 게임은 다음 순서로 점검하세요.
+
+```js
+const session = createRoomSession({
+    mode: 'online', // 방의 연결 방식
+    room,
+    adapter: gameAdapter,
+    inputSize: 1,
+    simulationVersion: 'your-game-v2',
+    profile: {
+        ...profiles.action, // 시뮬레이션 방식은 rollback
+        checksumInterval: 30,
+        // 생략하면 이 예에서는 3틱. 명시하면 방 계약에 같은 유효 간격을 사용한다.
+        confirmedSnapshotIntervalTicks: 3,
+    },
+});
+```
+
+1. **간격을 확인합니다.** 생략하면 `min(3, stateHistorySize)` 이하에서 `checksumInterval`을 나누는 가장 큰 약수를 선택합니다. 예를 들어 30이면 3, 20이면 2입니다. 실제 값은 `session.profile.confirmedSnapshotIntervalTicks`에서 읽습니다. lockstep에는 이 옵션을 넣지 않습니다.
+2. **세대 경계와 저장 경계를 구분합니다.** 정상 진행에서 방의 전역 틱을 기준으로 임시 상태를 보관합니다. 예를 들어 간격이 3이고 7틱에서 참가자가 바뀌면 새 세대의 시작 상태는 7틱이고 다음 저장은 9틱입니다. 10틱까지 기다리지 않습니다. 예측 입력이 확정되면 같은 상태를 승격합니다. 입력이 바뀌면 잘못된 예측 상태를 버리고 재실행 중에는 복구 기준을 최대 한 번만 저장합니다.
+3. **합류는 확정 상태에서 시작합니다.** 피어마다 남은 체크포인트가 다를 수 있습니다. 도너의 `checkpoint.tick`과 최종 `tick` 사이에 있는 `frames`를 순서대로 적용하고 최종 해시를 확인합니다. 폐기된 임시 상태가 있을 때 이 차이는 저장 간격보다 클 수 있습니다. 방은 롤백에서 `stateHistorySize`까지 허용하며 `membership.maxCatchupSteps`와 `membership.snapshotBudgetMs`로 따라잡기를 분할합니다.
+4. **화면 효과를 분리합니다.** 어댑터는 재실행 때도 전투 결과를 동일하게 계산합니다. `restoredFrom`은 실제로 복원한 경계이고 `from`은 입력 차이가 생긴 첫 틱입니다. 표시 이벤트는 `from`부터 다시 맞추고 `maintenance: true`인 구간에는 이미 확정된 소리·보상 등을 반복하지 마세요. 전체 저장 횟수와 재실행 중 저장 횟수를 구분해 확인하세요.
 
 ## 독립 번들의 경계
 
