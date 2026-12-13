@@ -62,6 +62,27 @@ const FRAME = SESSION.snapshot(playerId);
 - Wrangler의 Worker 이름·export 클래스·바인딩·마이그레이션은 앱이 유지합니다. 예: `export class MyRoom extends ADAPTER.Room {}`, `export default ADAPTER.worker`와 `class_name = "MyRoom"`. 배치 힌트는 `selectRoom`의 선택값이며 기존 인스턴스를 옮기지 않습니다.
 - Cloudflare 어댑터는 기본 `GET /health`(공개 CORS, 캐시 금지)와 `GET /multiplayer`(WebSocket 업그레이드)를 연결합니다. 상태가 준비되지 않았으면 신규 업그레이드도 거절합니다. 상태 규격은 [transport의 멀티 서버 가용성](../transport/README.md#멀티-서버-가용성)을 따릅니다. Cloudflare SDK/브라우저에 대한 의존성은 공통 번들에 들어가지 않습니다.
 
+### 스타형 롤백 기본 시계
+
+스타형 입력 중계 서버는 게임의 시뮬레이션 속도만 `createStarRelayClock({ tickRate })`에 넘깁니다. 기본 마감은 전투 틱당 한 번(1×), 수락한 입력의 선행 중계는 두 번(2×)입니다. 30 TPS에서는 마감 30Hz·중계 60Hz, 20 TPS에서는 마감 20Hz·중계 40Hz입니다. 입력 예약 응답, 렌더, 게임 시뮬레이션 속도는 이 시계가 결정하지 않습니다. 예외로 `inputRelayHz`를 지정할 때는 `tickRate`의 정수 배수만 허용합니다.
+
+```js
+import { createRelayRuntime, createStarRelayClock } from './vendor/game-server.js';
+
+const CLOCK = createStarRelayClock({ tickRate: gameSettings.tickRate });
+const RUNTIME = createRelayRuntime({ ...CLOCK, createCore: createRoom });
+function createRoom() {
+    const room = openGameRoom();
+    room.pulse = CLOCK.createPulse({
+        forwardInputs: () => room.flushAcceptedCommands(),
+        sealTick: () => room.publishSeal(room.nextTick + 1),
+    });
+    return room;
+}
+```
+
+`createPulse`는 방마다 만들고 새 라운드를 열 때 다시 생성합니다. 입력이 없으면 선행 전송은 생략해도 되지만 빈 틱의 마감은 발행합니다. 타이머가 늦으면 큐를 먼저 한 번 비우고, 처리 범위 안의 마감을 한 틱씩 순서대로 실행합니다. 큰 타이머 공백의 백로그 처리는 기존 deadline scheduler 제한을 따릅니다. Node와 Cloudflare 어댑터 모두 시계의 `tickMs`, `schedule`, `cancel`을 그대로 받습니다. 일반 `createRelayRuntime({ tickMs })`의 동작은 바뀌지 않습니다.
+
 ## Cloudflare Workers CI/CD
 
 [적용 순서와 설정](./ci/README.md) · [게임에 복사할 GitHub Actions 파일](./ci/worker-pages.yml) · [신규 방 서버용 Wrangler 예제](./ci/wrangler.example.toml)

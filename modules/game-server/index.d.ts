@@ -30,6 +30,15 @@ export function createAuthoritativeSession<Id, Input, Packet, Snapshot>(
     options: AuthoritativeSessionOptions<Id, Input, Packet, Snapshot>,
 ): AuthoritativeSession<Id, Packet, Snapshot>;
 
+export function createStarRelayClock(options: { tickRate: number; inputRelayHz?: number }): Readonly<{
+    sealHz: number;
+    inputRelayHz: number;
+    tickMs: number;
+    schedule(pulse: (due?: number) => void): { stop(): void };
+    cancel(deadline: { stop(): void }): void;
+    createPulse(callbacks: { forwardInputs(): void; sealTick(): void }): (due?: number) => void;
+}>;
+
 export interface RelayCore<Socket> {
     readonly size: number;
     connect(socket: Socket): boolean;
