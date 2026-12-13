@@ -122,6 +122,7 @@ export class MultiplayerController {
                             'maxHistoryBytes',
                             'maxGraphHistoryBytes',
                             'confirmedSnapshotIntervalTicks',
+                            'checksumIntervalTicks',
                             'reservationLeadTicks',
                             'primeHeadroomTicks',
                         ].includes(key),
@@ -182,6 +183,15 @@ export class MultiplayerController {
                       1,
                       MAX_BUFFERED,
                   );
+        const CHECKSUM = rollback?.checksumIntervalTicks;
+        if (
+            CHECKSUM !== undefined &&
+            (!Number.isSafeInteger(CHECKSUM) || CHECKSUM < INTERVAL || CHECKSUM % INTERVAL !== 0)
+        ) {
+            throw new RangeError(
+                'rollback checksumIntervalTicks must be a positive multiple of confirmedSnapshotIntervalTicks',
+            );
+        }
         if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
             throw new RangeError('Prediction headroom must cover the reservation lead');
         }
@@ -246,6 +256,7 @@ export class MultiplayerController {
                           primeHeadroomTicks: PRIME_HEADROOM,
                           maxHistoryBytes: MAX_HISTORY_BYTES,
                           confirmedSnapshotIntervalTicks: INTERVAL,
+                          ...(CHECKSUM === undefined ? {} : { checksumIntervalTicks: CHECKSUM }),
                           ...(MAX_GRAPH_HISTORY_BYTES === undefined
                               ? {}
                               : { maxGraphHistoryBytes: MAX_GRAPH_HISTORY_BYTES }),
@@ -333,11 +344,12 @@ export class MultiplayerController {
      * rollback.maxHistoryBytes (default and cap 64 MiB) budgets retained byte
      * snapshots; graph estimates use rollback.maxGraphHistoryBytes (cap 512 MiB,
      * defaults to maxHistoryBytes), which a byte adapter must not set.
-     * Both forms share one confirmed snapshot for correction and late join.
-     * confirmedSnapshotIntervalTicks defaults to min(3, maxBufferedTicks).
-     * Retain membership from world.rollbackBaseTick. Export and replay from
-     * saveConfirmed().tick, which can trail confirmedBoundary by N-1 ticks.
-     * Neither speculative prediction nor replay of retained inputs saves state.
+     * Normal advances save on absolute multiples of confirmedSnapshotIntervalTicks
+     * (default min(3, maxBufferedTicks)). Matching predictions promote in place.
+     * A real correction may repair one confirmed checkpoint, preferring multiples
+     * of checksumIntervalTicks when configured. Never save the speculative replay.
+     * Keep membership from rollbackBaseTick. Send input from saveConfirmed().tick;
+     * missing checkpoints can leave this more than N-1 ticks behind.
      * Reservation receipts may be delivered synchronously inside a submit's send;
      * rejectReservation queues them while the replica is busy instead of throwing.
      */

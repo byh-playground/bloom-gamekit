@@ -19,7 +19,7 @@ export interface StepContext {
     tickRate: number;
     inputs: PlayerInput[];
     resimulating: boolean;
-    /** 확정 저장 경계 갱신 또는 임시 해시 복원. 이때 표시 효과와 소리를 다시 실행하지 않는다. */
+    /** 입력이 같은 구간의 복원 또는 명시적인 과거 해시 조회. 이때 표시 효과와 소리를 다시 실행하지 않는다. */
     maintenance?: boolean;
     recovering?: boolean;
     replaying?: boolean;
@@ -78,9 +78,9 @@ export interface Profile {
     rollbackWindowTicks: number;
     stateHistorySize: number;
     /**
-     * P2P rollback 전용. 1부터 stateHistorySize까지 지정한다. 새로 확정된 N틱 경계와
-     * checksumInterval 경계를 함께 보관한다. 방의 모든 피어가 같은 값을 사용해야 한다.
-     * 생략하면 기존 틱별 이력을 사용한다. RoomSession은 mode: 'rollback'을 명시한다.
+     * P2P rollback의 절대 틱 저장 간격. 1부터 stateHistorySize까지 지정한다.
+     * 생략 시 3과 stateHistorySize 이하인 checksumInterval의 가장 큰 약수가 기본값이다.
+     * 정상 진행에서 임시 저장하고 확정 시 그대로 승격한다. lockstep은 지정할 수 없다.
      */
     confirmedSnapshotIntervalTicks?: number;
     predictionPolicy: PredictionPolicy;
@@ -158,7 +158,7 @@ export type SessionEvent = { tick: number } & (
           type: 'rollback' | 'reconciled';
           from: number;
           target: number;
-          /** 실제로 불러온 확정 경계. 표시 이벤트 무효화는 첫 입력 차이인 from부터 한다. */
+          /** 실제로 불러온 저장 경계. 표시 이벤트 무효화는 첫 입력 차이인 from부터 한다. */
           restoredFrom?: number;
           maintenance?: boolean;
       }
@@ -167,6 +167,7 @@ export type SessionEvent = { tick: number } & (
     | { type: 'recovery-rejected'; reason: string }
     | { type: 'protocol-error' | 'transport-error'; peerId: PlayerId; error: unknown }
     | { type: 'history-exhausted'; inputTick: number }
+    | { type: 'checkpoint-deferred'; peerId: PlayerId; at: number }
     | { type: 'recovery-backpressure'; peerId: PlayerId }
     | { type: 'recovery-timeout' | 'replay-capacity' | 'closed' }
 );
@@ -176,6 +177,8 @@ export interface SessionOptions {
     sessionId: string;
     simulationVersion: string;
     seed?: number;
+    /** RoomSession의 세대 시작 전역 틱. 일반 고정 방은 생략한다. */
+    snapshotTickOffset?: number;
     inputSize: number;
     profile?: Partial<Profile>;
     adapter: SimulationAdapter;
@@ -369,9 +372,9 @@ export class RollbackSession {
     /** 증가 즉시 적용. 감소는 동일 샘플에 한 틱씩 적용하며 requestedInputDelay로 목표를 조회한다. */
     setInputDelay(ticks: number): void;
     releaseInput(): void;
-    /** Lockstep과 확정 스냅샷 모드는 요청 틱 이하의 가장 가까운 확정 체크포인트를 사용한다. */
+    /** P2P 롤백은 요청 틱 이하의 최신 공통 확정 경계를 협상한다. Lockstep은 보관한 체크포인트를 요청한다. */
     requestResync(tick: number): boolean;
-    /** 확정 간격 모드는 보관된 입력으로 중간 상태를 일시 복원할 수 있다. Lockstep은 과거 체크포인트만 조회한다. */
+    /** P2P 롤백은 보관된 입력으로 중간 상태를 일시 복원할 수 있다. Lockstep은 과거 체크포인트만 조회한다. */
     getStateHash(tick?: number): number | undefined;
     getPeerState(peerId: PlayerId): Readonly<PeerState> | undefined;
     /** 기본 목표는 confirmedBoundary. checkpoint.tick이 목표보다 이르면 frames를 순서대로 재생한다. */
@@ -443,7 +446,7 @@ export interface RoomSessionEvent {
     type: string;
     tick: number;
     epoch: number;
-    /** rollback·reconciled에서 입력 변경 없이 확정 이력만 갱신한 경우. */
+    /** 표시 효과를 중복 처리하지 않도록 표시하는 내부 유지 단계. */
     maintenance?: boolean;
     /** RoomSession의 전역 틱 기준으로 표현한 실제 복원 경계. */
     restoredFrom?: number;

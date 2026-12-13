@@ -101,7 +101,8 @@ function run(mode, count) {
         postGcHeapDeltaBytes: HEAP_AFTER - HEAP_BEFORE,
         hash: HASH,
     };
-    assert.equal(METRICS.snapshotSaves, mode === 'rollback' ? TICKS + 1 : 1 + TICKS / INTERVAL);
+    const PERIOD = mode === 'rollback' ? SESSION.profile.confirmedSnapshotIntervalTicks : INTERVAL;
+    assert.equal(METRICS.snapshotSaves, 1 + Math.floor(TICKS / PERIOD));
     SESSION.close();
     return RESULT;
 }

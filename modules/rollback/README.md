@@ -22,8 +22,8 @@ this.netcodeSession = RallyNetcode.createSession({
     profile: {
         ...RallyNetcode.profiles.rts,
         mode: 'rollback',
-        // 예시 간격. 모든 참가자가 같은 값으로 연결한다.
-        confirmedSnapshotIntervalTicks: 3,
+        // 5틱마다 정상 진행 상태를 저장한다. 예측과 일치하면 그대로 확정한다.
+        confirmedSnapshotIntervalTicks: 5,
         checksumInterval: 20,
     },
     adapter: this.simulationAdapter,
@@ -127,7 +127,7 @@ document.addEventListener('visibilitychange', () => {
 
 ## Core 소유권과 비용
 
-P2P 롤백은 아래의 확정 저장 간격을 지정하면 확인된 입력을 이용해 빠진 상태를 재구성합니다. 옵션이 없는 세션은 기존 틱별 전체 복사 방식을 유지합니다. 공개 onEvent의 rollback은 load 이후 재실행 전에 발생하며 poll/advance가 반환되기 전에 재실행을 완료합니다. confirmedTick은 확정된 마지막 입력 tick이고 tick은 다음 실행 tick입니다.
+P2P 롤백은 정상 진행 중 저장한 상태와 입력을 함께 보관합니다. `rollback` 이벤트는 상태를 불러온 뒤 재실행하기 전에 발생합니다. `confirmedTick`은 확정된 마지막 입력 틱이고 `tick`은 다음에 실행할 틱입니다.
 
 `session.pace`는 할당 없는 공개 scheduling multiplier입니다. 기존 `session.metrics.pace` 및 전체 snapshot API는 유지합니다. `attachTransport`가 돌려주는 detach는 반복 호출해도 같은 subscription만 한 번 해제하고 재연결된 peer를 지우지 않습니다. session.close도 같은 해제 경계를 사용하며 지연된 이전 transport callback은 무시합니다.
 
@@ -143,24 +143,24 @@ const session = createSession({
 });
 ```
 
-- `rollback`: 예측 거리(`rollbackWindowTicks`)와 저장 간격(`confirmedSnapshotIntervalTicks`)을 따로 설정합니다. 저장 간격을 생략하면 예측·재실행에서도 매 틱 전체 상태를 기록합니다.
+- `rollback`: 예측 거리(`rollbackWindowTicks`)와 저장 간격(`confirmedSnapshotIntervalTicks`)을 따로 설정합니다. 저장 간격을 생략한 세션도 아래 정책을 사용합니다.
 - `lockstep`: `rollbackWindowTicks`를 0으로 정규화합니다. 고정 roster 전원의 해당 tick 실제 입력(no-op 포함)이 오기 전에는 `stalled`이며 시뮬레이션을 실행하지 않습니다. 기다리기 전에 로컬 입력을 capture/send하고 초기 지연 구간을 neutral 입력으로 채우므로 delay 0과 양수 모두 부트스트랩할 수 있습니다. 예측 입력·평상시 rollback·used-frame history 복사가 없습니다. 손실 입력은 기존 ACK·재전송 경로로 회복하며 timeout/leave가 임의 진행을 허용하지 않습니다.
 - 입력·명령은 기존 immutable sequence/tick 계약을 유지합니다. 이미 실행된 보관 중 확정 입력에 상충하는 새 값이 오면 `desync-unrecoverable`로 정지합니다. 만료된 패킷은 기존 bounded-window 정책대로 무시합니다.
 
 ### P2P 확정 체크포인트
 
-v0.67.73부터 `createSession`과 `createRoomSession`의 롤백 모드에 `profile.confirmedSnapshotIntervalTicks`를 지정할 수 있습니다. 중앙 확정형 `multiplayer`와 달리 각 피어가 과거 상태를 서로 검증하고 복구 요청을 받으므로, 확인된 경계를 이력에 여러 개 보관합니다. 체크섬과 저장 간격 모두 1부터 `stateHistorySize` 사이의 정수로 지정하고 모든 참가자에 같은 설정과 버전을 배포하세요. lockstep에는 이 옵션을 넣지 않습니다.
+v0.67.75부터 **정상 진행 중에만 절대 N틱마다 임시 저장하고 입력이 맞으면 복사나 재실행 없이 승격**합니다. `profile.confirmedSnapshotIntervalTicks`는 1부터 `stateHistorySize`까지 지정합니다. 생략하면 `min(3, stateHistorySize)` 이하인 `checksumInterval`의 가장 큰 약수를 씁니다. 기본 action은 3틱, rts는 2틱입니다. lockstep은 기존 체크섬 경계를 유지하므로 이 옵션을 넣지 않습니다.
 
-**예측 재실행 횟수는 저장 횟수에 포함되지 않습니다.** 최초 상태와 이후 처음 확정된 저장 경계 또는 체크섬 경계를 보관합니다. 두 주기가 겹쳐도 한 번만 저장합니다. 20 TPS, 저장 간격 3, 체크섬 간격 20에서 처음 60틱은 초기 1회 + 주기 20회 + 별도 체크섬 2회입니다. 60틱 경계는 두 주기에 모두 속합니다.
+시작 경계는 한 번 저장합니다. 이후 전역 틱이 N의 배수이면 한 번씩 저장합니다. 명단이 바뀌어도 격자는 유지합니다. 예를 들어 7에서 시작하고 N이 5라면 7, 10, 15에 저장합니다. 입력이 확정되기 전의 저장본은 로컬 예측 복원에만 사용할 수 있습니다. 매 틱 직접 `saveInto`를 호출하지 마세요.
 
-| 상황                    | 처리                                                                                                                             |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 47번 입력이 뒤늦게 바뀜 | 45 경계를 복원합니다. 45·46번은 기존 효과를 유지하고 47번부터 잘못된 예측을 다시 계산합니다.                                     |
-| 47 경계에서 합류        | `exportConfirmedBootstrap({tick:47})`은 45 경계와 45·46번의 확정 입력, 47 경계 해시를 전달합니다.                                |
-| 47 경계에서 재동기화    | `requestResync(47)`은 45 경계를 요청합니다. 후보를 검증하고 확정 입력과 예측 구간을 재생합니다. 실패하면 원래 상태로 돌아갑니다. |
-| 20 경계에서 불일치      | 저장 간격의 배수가 아니어도 양쪽이 보관한 20 경계를 직접 비교하고 복구합니다.                                                    |
+예를 들어 저장 간격이 5이고 체크섬 주기가 20인 경우입니다.
 
-입력이 일치해도 예측이 앞서면 확정본을 확보하려고 되감을 수 있습니다. 이때 표시와 명령 통계가 반복되지 않도록 **게임 규칙은 계속 실행하되 외부 효과만 구분**하세요.
+- 47번 입력이 틀렸으면 47 이후 저장본을 폐기하고 직전 유효 저장본부터 재실행합니다. 복원 경계가 45라면 45·46번의 표시 효과는 유지하고 47번부터 정정합니다.
+- 115에서 128까지 다시 실행하면 새 확정 저장 후보 120과 125 중 체크섬 비교에 쓰는 120에서만 저장합니다. 120이 이미 유효하면 그 뒤의 최신 확정 경계 125에서만 저장합니다. 대상이 없으면 저장하지 않습니다. 예측 구간을 다시 계산할 때는 임시본을 채우지 않습니다.
+- 체크섬 주기는 비교 시도 간격입니다. 주기가 N의 배수가 아니면 해당 시점 이하의 가장 최근 N틱 경계를 우선합니다. 두 피어가 다른 저장본을 보유하면 확정 틱 비트맵으로 공통 시점을 찾고 같은 시점의 입력·상태 해시만 비교합니다. 새 공통 시점이 없으면 `checkpoint-deferred`를 알리고 다음 비교 기회를 기다립니다.
+- `requestResync(47)`은 47 이하의 가장 최근 공통 확정본을 요청합니다. 45가 한쪽에서 없어졌다면 더 이전의 공통 경계를 선택할 수 있습니다. 공통 이력이 없으면 복구 요청의 기존 시간·시도 한도를 따릅니다. 단순히 체크섬 시점을 채우려고 시뮬레이션을 다시 실행하지 않습니다.
+
+`step`은 입력이 일치하던 복원 구간에서도 게임 규칙을 실행합니다. 이미 소비한 표시·명령 통계는 아래처럼 구분합니다.
 
 ```js
 const adapter = {
@@ -182,20 +182,19 @@ const adapter = {
     },
 };
 function onEvent(event) {
-    if (event.maintenance) return;
     // restoredFrom은 물리적으로 불러온 경계, from은 실제로 결과가 바뀔 수 있는 첫 틱
     if (event.type === 'rollback') game.discardPredictedEventsFrom(event.from);
     if (event.type === 'reconciled') game.refreshPresentation();
 }
 ```
 
-`metrics.rollbacks`는 실제 보정을 세고 `resimulatedTicks`에는 확정 이력 갱신을 위한 재실행도 들어갑니다. `snapshotSaves`에는 명시적 과거 해시 조회, 내보내기, 복구 전 백업과 후보 검증 등 직렬화도 포함됩니다. 저장하지 않은 과거 틱의 해시 조회는 게임 상태를 임시로 복원할 수 있으므로 매 프레임 호출하지 마세요. 저장 용량과 함께 재실행 틱 수, 복원 CPU, 화면 간격 p95·p99를 측정하세요. [지연·일괄 도착·해시 불일치·복구 실패 시나리오](./tests/confirmed-interval.e2e.mjs)
+`metrics.rollbacks`는 실제 보정을 셉니다. `resimulatedTicks`에는 복원점부터 재실행한 틱과 복구 후보 실행이 포함됩니다. `snapshotSaves`에는 명시적 과거 해시 조회, 내보내기, 복구 전 백업과 후보 검증 등 직렬화도 포함됩니다. 저장하지 않은 과거 틱의 명시적 해시 조회는 현재 상태를 임시 복원할 수 있으므로 매 프레임 호출하지 마세요. [지연 입력·승격·공통 복구·실패 후 재시도 시나리오](./tests/confirmed-interval.e2e.mjs)
 
 ### checkpoint, hash, replay와 비용
 
 `checksumInterval`은 lockstep에서 **확정 checkpoint 직렬화와 checksum 교환 간격(tick)**입니다. 1 이상, `stateHistorySize` 이하이어야 합니다. 20 TPS에서 20은 최대 약 1초 후 상태 불일치를 발견하는 비용/검출 지연 선택입니다. 1이면 매 tick 검사 비용을 다시 지불합니다. 검증을 조용히 비활성화하지 않습니다.
 
-`stateHistorySize`는 입력/ACK window로 유지합니다. snapshot은 초기 상태와 주기적인 확정 checkpoint만 저장합니다. window 이전/동일의 마지막 checkpoint 하나와 그 뒤 실제 입력도 보관하므로 복구 시 시작 상태 없이 입력만 남는 구멍이 없습니다. 상태 바이트 예산은 sparse checkpoint 수에 맞게 검사하며, `maxHistoryBytes`, `maxSnapshotBytes`, command/replay/송신 큐 예산은 계속 적용합니다. 단위는 snapshot 크기에 따라 달라지며 입력·replay 메모리가 없어지는 것은 아닙니다.
+`stateHistorySize`는 입력/ACK window로 유지합니다. lockstep은 초기 상태와 주기적인 확정 checkpoint만 저장합니다. window 이전/동일의 마지막 checkpoint 하나와 그 뒤 실제 입력도 보관하므로 복구 시 시작 상태 없이 입력만 남는 구멍이 없습니다. 상태 바이트 예산은 sparse checkpoint 수에 맞게 검사하며, `maxHistoryBytes`, `maxSnapshotBytes`, command/replay/송신 큐 예산은 계속 적용합니다. 단위는 snapshot 크기에 따라 달라지며 입력·replay 메모리가 없어지는 것은 아닙니다.
 
 `adapter.saveInto(out)`은 호출 순간의 완전한 canonical 상태를 비워진 `ByteBuffer`(`deterministic`) `out`에 써야 합니다. value codec 상태는 `codec.encodeInto(state, out)`, 이미 bytes로 가진 상태는 `out.write(bytes)`로 씁니다. SDK가 버퍼를 재사용하며 보관할 때만 정확한 크기로 한 번 복사하고, hash·비교만 할 때는 복사하지 않습니다. 매 tick 미리 만든 cache가 호출 전제여서는 안 됩니다. 생성, checkpoint, 명시적 `getStateHash()`/`exportReplay()`, 복구/예외 경로에서 호출될 수 있습니다. 게임의 수동 저장도 자신의 canonical 상태를 완료된 tick 경계에서 저장하며, 미확정 pending command를 임의로 실행한 뒤 저장하면 안 됩니다.
 
@@ -356,7 +355,7 @@ job이 활성화된 동안 SDK는 합의 경계의 live tick뿐 아니라 이전
 
 ## RoomSession 생성 시 시뮬레이션 모드 선택
 
-`mode: 'local' | 'online'`(전송), `profile.mode: 'lockstep' | 'rollback'`(입력 실행), `availability.mode: 'strict' | 'available'`(중단/분기 정책)은 서로 독립입니다. rollback을 쓰려면 `profile: { ...profiles.action, mode: 'rollback' }`을 전달합니다. 방 참가자는 같은 mode/tick rate/seed/버전/history 계약을 사용해야 합니다. 서로 다른 모드의 join은 거부합니다. Room 계약 버전 2이므로 기존 번들과 혼합 참가하지 않습니다. 기존 게임의 고정 번들을 자동 교체하지 않습니다.
+`mode: 'local' | 'online'`(전송), `profile.mode: 'lockstep' | 'rollback'`(입력 실행), `availability.mode: 'strict' | 'available'`(중단/분기 정책)은 서로 독립입니다. rollback을 쓰려면 `profile: { ...profiles.action, mode: 'rollback' }`을 전달합니다. 방 참가자는 같은 mode/tick rate/seed/버전/history 계약을 사용해야 합니다. 서로 다른 모드의 join은 거부합니다. Room 계약은 rollback 버전 3, lockstep 버전 2입니다. 기존 번들과 혼합 참가하지 않습니다. 기존 게임의 고정 번들을 자동 교체하지 않습니다.
 
 lockstep은 기존 sparse checkpoint와 고정 입력 delay를 유지합니다. rollback은 선택한 저장 방식에 따라 보관한 상태에서 늦은 입력을 다시 실행합니다. 명령 sequence map은 명령이 실행될 때만 복사하고 snapshot에 연결하여 예측 취소 시 함께 복원합니다. `exportConfirmedBootstrap({tick, checkpointAtOrBefore})`는 두 모드의 보관된 확정 경계를 내보냅니다. lockstep의 과거 tick은 보관 checkpoint여야 하며, rollback은 history 범위 안이어야 합니다.
 

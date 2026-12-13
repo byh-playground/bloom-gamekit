@@ -104,9 +104,9 @@ bridge.flush(); // 입장 직후 최초 held 상태, 아날로그 변화 및 입
 
 [알고리즘 A042: Rollback Netcode](https://byh-playground.github.io/bloom-reference/algorithms/?q=Rollback) 기준의 전체 월드 예측·복원입니다. 단순 화면 미리보기가 아닙니다. `star-command` 서버와 소켓은 기존 `createHost` / `createRegionInputRelay`를 그대로 사용합니다. 서버는 시뮬레이션 없이 틱·입력 순서를 확정합니다. 클라이언트만 예측을 켜며, `createReplica`는 기존처럼 확정된 틱만 적용합니다.
 
-**v0.67.72부터 바이트와 그래프 모두 기본 3확정 틱마다 상태 하나를 교체합니다.** 예측과 재예측, 이미 적용한 확정 입력을 다시 실행하는 구간에서는 저장하지 않습니다. 게임이 `step` 안에서 별도로 저장하면 이 보장이 깨집니다. 복원과 중간 합류가 같은 확정본을 사용합니다.
+**정상 진행 중에는 절대 틱이 N의 배수일 때만 저장합니다.** 예측 중이면 임시본입니다. 입력이 일치하면 다시 실행하거나 복사하지 않고 임시본을 확정본으로 승격합니다. 실제 보정 중에는 잘못된 임시본을 버리고 확정 경계 하나만 보충할 수 있습니다. 이 동작은 v0.67.75부터 바이트와 그래프 양쪽의 기본 계약입니다.
 
-기존 게임을 올릴 때는 합류 데이터와 함께 **`world.saveConfirmed().tick`부터** 확정 입력과 입퇴장 기록을 보내세요. 이 값은 `confirmedBoundary`보다 기본 최대 2틱 뒤에 있습니다. 항상 현재 확정 경계를 내보내야 하는 게임은 `confirmedSnapshotIntervalTicks: 1`을 지정합니다. 이 계약은 `MultiplayerController.createRollbackReplica`에 적용합니다. 별도 [P2P 롤백](../rollback/README.md)의 체크섬·복구 이력과 결정론 검사의 저장 정책은 독립적입니다.
+중간 합류에 쓰는 저장본은 `world.rollbackBaseTick`의 상태입니다. 서버는 **`world.saveConfirmed().tick`부터** 명령과 입퇴장을 보내야 합니다. 보정으로 저장 경계를 건너뛸 수 있으므로 현재 확정 경계를 반올림해 저장 틱을 추정하지 마세요. [P2P 롤백](../rollback/README.md)은 같은 저장 원칙 위에 공통 체크섬 협상을 추가합니다.
 
 ```js
 const online = new MultiplayerController({
@@ -121,7 +121,7 @@ const world = online.createRollbackReplica({
     tick: bootstrapTick,
     localPlayerId,
     adapter: {
-        // SDK가 초기 상태와 새 확정 경계에서만 호출합니다. step 안에서 직접 호출하지 마세요.
+        // tick은 게임이 실제로 실행한 상태에서 읽습니다. step 안에서 별도로 저장하지 않습니다.
         save: () => game.saveBytes(),
         load: (bytes) => game.loadBytes(bytes),
         step({ tick, commands, predicted, resimulating }) {
@@ -129,7 +129,7 @@ const world = online.createRollbackReplica({
         },
     },
     onEvent(event) {
-        if (event.type === 'reconciled' && event.maintenance) return;
+        if (event.type === 'snapshot-promoted') return; // 화면을 되돌리거나 효과를 취소하지 않습니다.
         game.presentation.onTimelineChange(event);
     },
     onConfirmed({ tick }) {
@@ -154,12 +154,12 @@ function frame(now) {
 
 - 입력 이벤트에서 전송하고, 다음 예정된 예측 스텝에서 실전과 같은 게임 규칙을 실행합니다. 서버 seal이나 다른 플레이어의 입력은 기다리지 않습니다. 다음 새 로컬 명령이 보이지 않는 다른 플레이어는 게임이 이미 보관한 held 상태대로 계속 실행합니다. 틱당 가변 dt를 만들지 않습니다.
 - `world.tick`은 예측을 포함한 **다음 실행 틱**, `world.confirmedBoundary`는 실행된 확정 세계의 **exclusive** 경계입니다. 서버의 `world.replica.sealedThrough`와는 적용 대기량 때문에 다를 수 있습니다. `world.replica`는 서버 수신·명단 관리용이고, 직접 advance하면 안 됩니다.
-- 서버 입력이 예측과 다르거나 새 저장 경계에 도달하면 보관한 확정 상태를 복원합니다. 먼저 보관한 입력과 새 확정 입력을 순서대로 반영한 뒤 남은 예측을 다시 계산합니다. 입력이 같고 저장 경계도 지나지 않으면 확정 입력만 이력에 추가합니다. `rollback`과 `reconciled`의 `{from, target}`은 복원할 시작 틱과 재실행 종료 경계입니다.
+- 같은 입력을 확인한 경우에는 `load`, `step`, `save`를 추가로 호출하지 않습니다. 틱 T의 입력이 달라지면 T를 실행하기 **직전**까지의 상태는 유효합니다. T 이후의 임시본을 폐기하고 T 이하의 가장 가까운 유효 상태에서 시작합니다. `rollback`과 `reconciled`의 `{from, target}`은 복원 경계와 재실행 종료 경계입니다.
 - 전송 실패는 예측하지 않습니다. 전송 성공은 서버 반영 확인이 아닙니다. 추정 틱이 확정됐는데 해당 입력이 없으면 그 추정은 만료되며, 미래로 자동 이동하거나 one-shot을 재전송하지 않습니다. 같은 명령이 실제 서버 확정에서 더 늦게 적용되면 해당 틱에서 한 번만 실행합니다. 건너뛴 speculative slot 때문에 정식 전송을 누락시키지 않습니다.
 - 예측 경계는 기본 3틱(20 TPS에서 최대 150ms), 설정 범위 1~32틱 및 region buffer 이내입니다. 경계까지 가면 해당 클라이언트의 월드 틱만 추가 확정을 기다리고 네트워크 수신·화면 그리기는 계속합니다. 정상 적용은 프레임당 스텝과 CPU 예산으로 제한합니다. 이미 시작한 보정의 재실행은 중간 세계를 노출하지 않고 완료하며 예산을 초과할 수 있습니다. 히스토리 예산 초과나 adapter 실패는 명시적 오류이며 조용히 상태를 잃지 않습니다. 전체 전투의 저장·재실행 비용은 소비 게임에서 실제로 측정해야 합니다.
 - `adapter.save`는 규칙에 영향을 주는 상태를 모두 담은 `Uint8Array`를, `load`와 `step`은 DOM·오디오·저장소를 갱신하지 않는 결정론적 동작을 제공합니다. 예측과 재실행에서도 필요한 전투 이벤트는 틱/안정된 이벤트 ID로 journal에 계산하되, 재실행 전 `rollback` 이벤트에서 그 구간의 이전 journal을 무효화합니다. `onConfirmed`는 일치로 스텝을 생략한 경우에도 틱당 한 번 호출됩니다. 소리·보상 같은 되돌릴 수 없는 효과는 그때 확정 journal만 읽어 실행합니다. 확정 콜백에서 다시 시뮬레이션하지 않습니다.
-- 바이트 어댑터에서 `reuseHistoryBuffers: true`를 지정하면 SDK가 보관하는 한 개의 바이트 버퍼를 재사용합니다. 게임이 다음 저장에서 원본을 덮어써도 안전합니다. 복원과 내보내기는 유효 길이만큼 독립 복사합니다.
-- `onApplied`는 프레임에서 월드가 바뀐 후 한 번, 최종 상태만 읽게 합니다. 실제 보정(`reconciled`에서 `maintenance`가 참이 아닌 경우)과 `prediction-reset`에서는 이전 표시 스냅샷을 재사용하지 말고, 다음 캡처에서 revision을 갱신하여 `mode: 'rollback'`/ `'reset'`으로 GameKit 표시를 다시 맞춥니다. 빠른 자기 입력 표시가 목적이면 화면에서는 예측된 로컬 월드를 사용해야 하며, 다시 확정 스냅샷만 그리도록 연결하면 지연 은폐가 사라집니다.
+- `reuseHistoryBuffers: true`이면 만료된 바이트 버퍼를 예산 안에서 재사용합니다. 임시본과 확정본은 같은 쓰기 버퍼를 동시에 쓰지 않습니다. `load`와 합류 내보내기에는 독립 복사본이 전달됩니다.
+- `onApplied`는 프레임에서 월드가 바뀐 후 한 번, 최종 상태만 읽게 합니다. 실제 보정(`reconciled`)과 `prediction-reset`에서는 이전 표시 스냅샷을 재사용하지 말고, 다음 캡처에서 revision을 갱신하여 `mode: 'rollback'`/ `'reset'`으로 GameKit 표시를 다시 맞춥니다. 빠른 자기 입력 표시가 목적이면 화면에서는 예측된 로컬 월드를 사용해야 하며, 다시 확정 스냅샷만 그리도록 연결하면 지연 은폐가 사라집니다.
 - `world.saveConfirmed()`는 예측이 아닌 확정 세계의 `{tick,bytes}`를 복사합니다. 새로운 합류·재접속/epoch는 이를 로드한 뒤 새 복제본을 만듭니다. 이전 전송 구독은 `input.close()`로 해제합니다. `advanceFrame({ hidden: true })` 또는 전환 전 `world.resetPrediction()`으로 남은 추정을 지웁니다. `recovering: true`로 확정 틱만 따라잡고 활성 시점부터 예측을 시작합니다. 별도 채널에서 입장/퇴장처럼 게임 상태를 바꾸는 틱 이벤트가 오면, 그 이벤트를 게임의 재생 가능한 이력에 등록하고 `world.invalidateFrom(tick)`을 호출합니다. 이미 적용된 확정 틱은 무효화할 수 없으므로 기존 복구 경로가 필요합니다.
 
 ### 그래프 스냅샷 어댑터
@@ -178,15 +178,15 @@ adapter: {
 }
 ```
 
-- SDK는 최신 저장 경계의 그래프 한 개와 이후 최대 N−1틱의 확정 명령을 보관합니다. 별도의 예측 상태 링을 만들지 마세요.
+- SDK가 확정본 하나, 예측 창 안의 임시본들, 확정본 이후의 명령을 보관합니다. 재실행에서 생략된 임시본은 다음 정상 진행 경계에서 자연스럽게 다시 생깁니다. 저장본의 나이가 N−1틱을 넘을 수 있습니다.
 - `saveGraph()`는 이후 시뮬레이션이 변형하지 않는 신선한/불변 그래프를 반환해야 합니다. 살아 있는 월드 객체를 그대로 반환하면 저장된 과거가 함께 바뀝니다. `loadGraph(graph)`와 `exportConfirmed(graph)`는 받은 그래프를 변형하면 안 됩니다. 같은 그래프를 다시 복원할 수 있기 때문입니다.
-- `estimateGraphBytes(graph)`를 주면 한 그래프의 추정 크기가 예산을 넘을 때 `history-capacity` 오류를 냅니다. 추정치를 생략하면 바이트 기준의 검사를 할 수 없습니다. 실제 힙 사용량과 입력 이력, 전송용 복사본은 별도로 측정하세요.
+- `estimateGraphBytes(graph)`를 주면 동시에 보관하는 확정본과 임시본의 추정 크기 합계가 예산을 넘을 때 `history-capacity` 오류를 냅니다. 추정치를 생략하면 바이트 기준의 검사를 할 수 없습니다. 실제 힙 사용량과 입력 이력, 전송용 복사본은 별도로 측정하세요.
 - 바이트 상태는 `rollback.maxHistoryBytes`(기본·상한 64MiB)로 제한합니다. 그래프는 `rollback.maxGraphHistoryBytes`(상한 512MiB)를 사용하고 생략하면 `maxHistoryBytes`를 따릅니다. 바이트 어댑터에 그래프 전용 예산을 지정하면 오류가 납니다.
 - `world.saveConfirmed()`는 저장된 그래프를 `exportConfirmed(graph)`로 인코딩한 바이트의 복사본을 반환합니다. 그래프를 내보내려면 이 함수를 제공하세요. 같은 틱을 조회해도 인코딩은 요청마다 실행하며 상태를 재캡처하지 않습니다.
 
-#### 확정 스냅샷 저장 간격
+#### 스냅샷 저장 간격과 승격
 
-`rollback.confirmedSnapshotIntervalTicks`는 1부터 `inputLimits.maxBufferedTicks`까지 지정합니다. 기본값은 `min(3, maxBufferedTicks)`입니다. 30 TPS에서 기본 간격은 100ms이며 서버가 한 번에 여러 틱을 확정해도 저장 경계를 빠뜨리지 않습니다. 다음 예제에서는 그래프와 바이트 어댑터 모두 같은 설정을 씁니다.
+기존 설정 이름 `rollback.confirmedSnapshotIntervalTicks`가 정상 진행의 **절대 틱 격자**를 정합니다. 1부터 `inputLimits.maxBufferedTicks`까지 지정하며 기본값은 `min(3, maxBufferedTicks)`입니다. 30 TPS에서 3틱은 100ms입니다. 1을 지정하면 정상 진행에서 매 틱 저장하지만 재실행 중에는 여전히 최대 한 번만 보충합니다.
 
 ```js
 const online = new MultiplayerController({
@@ -195,7 +195,8 @@ const online = new MultiplayerController({
     tickRate: 30,
     rollback: {
         windowTicks: 12, // 앞서 실행할 수 있는 예측 거리
-        confirmedSnapshotIntervalTicks: 3, // 기본값을 명시한 예. 1이면 매 확정 틱에만 저장합니다.
+        confirmedSnapshotIntervalTicks: 3, // 0, 3, 6, 9… 예측 중에는 임시본입니다.
+        // checksumIntervalTicks: 12, // 필요할 때만 지정하는 보충 우선순위입니다.
     },
 });
 const events = new Map();
@@ -210,7 +211,7 @@ const world = online.createRollbackReplica({
         }
     },
     onEvent(event) {
-        if (event.type === 'reconciled' && !event.maintenance) refreshAfterCorrection();
+        if (event.type === 'reconciled') refreshAfterCorrection();
     },
 });
 function sendCheckpoint() {
@@ -221,28 +222,28 @@ function sendCheckpoint() {
 }
 ```
 
-- 7틱부터 시작하고 간격이 3이면 7·10·13 경계에 저장합니다. 복제본 생성 후 초기 상태를 설치할 수 있도록 첫 진행 또는 첫 조회 때 시작 상태를 한 번 확보합니다.
-- 9틱과 10틱을 한 번에 확정하면 9틱을 적용한 직후 경계 10을 저장합니다. 10틱 입력은 별도로 남깁니다. `world.confirmedBoundary`는 11이지만 `world.rollbackBaseTick`과 `saveConfirmed().tick`은 10입니다. 합류자에게 **반환된 tick부터**의 입력과 멤버십을 서버 저널에서 보내세요. 저장 간격과 전송 지연을 모두 감당할 만큼 저널을 확보하세요.
-- `resetPrediction()`은 저장된 상태에 이후의 확정 입력을 최대 N−1틱 재적용해 최신 확정 상태로 돌아갑니다. 다시 저장하지 않습니다. 예측과 재예측에서도 저장하지 않습니다.
-- 예측이 앞서고 저장 경계를 지나면 이전 확정 상태에서 새 확정 입력을 적용하고 남은 예측을 다시 수행합니다. 저장 경계 사이에서 입력이 기존 예측과 같으면 이 과정을 생략합니다. `resimulating: true`일 때 효과음과 시각 효과를 중복 재생하지 마세요.
-- `rollback.maintenance`는 입력이 같을 때의 저장 경계 갱신 표시입니다. 도중에 변경된 명령이 수신되면 `reconciled.maintenance`가 생략됩니다. 실제 보정 횟수와 표시 초기화 여부는 완료 이벤트로 판단합니다. 간격이 짧으면 상태를 자주 저장하고 길면 한 번에 재실행하는 입력이 늘어납니다. 지연이 적은 구간과 잦은 보정 구간을 모두 측정하세요.
-- v0.67.70의 `confirmedReplayTicks`와 `joinSnapshotTicks`는 이 설정 하나로 교체합니다. `saveJoinSnapshot()`과 `joinSnapshotTick`은 `saveConfirmed()`와 `rollbackBaseTick`으로 전환합니다. v0.67.71에서 간격을 생략한 게임은 이 버전에서 저장 시점이 바뀝니다.
+- 시작 경계가 7이고 N=3이면 7에서 초기 상태를 한 번 확보하고 이후에는 9·12·15 경계에서만 정상 저장합니다. 경계 9의 상태는 9번 입력을 적용하기 직전입니다.
+- 9·12·15를 예측 후 12까지 일치하면 12를 확정본으로 승격합니다. `snapshot-promoted` 이벤트는 이번에 선택한 확정 틱을 알립니다. 같은 조회를 여러 번 해도 월드를 다시 캡처하지 않습니다. 합류용 인코딩 비용은 요청마다 발생할 수 있습니다.
+- 실제 보정은 복원점 이후 새로 확보할 수 있는 가장 최근 확정 격자 하나를 저장합니다. `checksumIntervalTicks`가 있으면 그 배수를 우선합니다. N의 양의 정수배만 허용하며 중앙 서버가 해시를 교환하는 기능은 아닙니다. 재예측 중 임시 저장은 금지합니다.
+- 보정 때문에 빠진 격자가 나중에 확정되어도 그 상태를 만들 목적으로 재실행하지 않습니다. `resetPrediction()`은 기존 확정본과 이후 명령을 사용해 정확한 확정 시점으로 되돌리며 새 저장본을 만들지 않습니다.
+- 이벤트 이력은 `world.rollbackBaseTick` 이전까지만 지웁니다. 표시·사운드·보상은 `resimulating`에서 중복 실행하지 마세요. 예상 저장 비용은 정상 저장과 실제 보정의 보충 저장으로 나눠 측정합니다.
+- 이전 버전의 저장만을 위한 `maintenance` 재실행과 별도 합류 주기는 제거했습니다. 게임 자체에서 이전 주기를 흉내 내는 복원이나 추가 저장 타이머를 두지 마세요.
 
 #### 저장 횟수 회귀 검사
 
-초기 상태를 포함한 예상 저장 횟수는 `1 + Math.floor((confirmedBoundary - startTick) / N)`입니다. 첫 진행이나 조회 이후부터 확인하세요. 프레임 수나 재실행량을 곱하지 않습니다.
+초기 7, N=3에서 16 경계 직전까지 진행한 경우입니다. 매 행은 같은 초기 조건에서 시작합니다.
 
-| 시작 경계 0, 기본 간격 3                  | 저장한 경계 전체 | 합류 응답의 tick |
-| ----------------------------------------- | ---------------- | ---------------- |
-| 예측 9틱, 여러 번 보정, 아직 확정 없음    | 0                | 0                |
-| 0·1틱 확정                                | 0                | 0                |
-| 2·3틱을 함께 확정하고 다시 예측           | 0, 3             | 3                |
-| 같은 확정본을 두 번 조회한 뒤 예측 초기화 | 0, 3             | 3                |
-| 4·5틱 확정                                | 0, 3, 6          | 6                |
+| 입력과 확정 상황               | 정상 저장    | 보정 중 추가 저장 | 합류에 제공하는 경계 |
+| ------------------------------ | ------------ | ----------------- | -------------------- |
+| 16까지 예측하고 아직 확정 없음 | 7, 9, 12, 15 | 없음              | 7                    |
+| 16까지 입력 일치               | 7, 9, 12, 15 | 없음              | 15                   |
+| 7번 불일치, 16까지 확정        | 7, 9, 12, 15 | 15만 교체         | 15                   |
+| 같은 상황에서 체크섬 간격 6    | 7, 9, 12, 15 | 12만 교체         | 12                   |
+| 7번 불일치, 8까지만 확정       | 7, 9, 12, 15 | 없음              | 7                    |
 
-[CI 시나리오](./tests/star-rollback.e2e.mjs)는 배포 번들에서 저장 호출 시점과 복원 결과를 검사합니다. 새 게임에서도 저장 함수의 진입 횟수와 상태 틱을 기록하세요. `resimulating`만 세면 과거 화면에 보였지만 **처음 확정되는 틱**과 이미 저장한 틱을 구분할 수 없습니다.
+[배포본 CI 시나리오](./tests/star-rollback.e2e.mjs)는 어댑터의 실제 저장 시점, 승격 시 참조 동일성, 반복 무효화, 잘못된 임시본의 합류 노출 여부와 예산을 검증합니다. 보정 하나마다 저장 0~1회, 재예측 중 임시 저장 0회, 일치한 입력 때문에 발생하는 복원·재실행 0회가 기준입니다.
 
-[소울모리 실측과 선택 근거](https://github.com/byh-playground/bloom-soulmori/blob/ad2c040246c19431a101e91c2ac102a503c43222/docs/multiplayer-deployment.md#v0161--확정-스냅샷-간격-비교)에서 30인 10초 입력의 1→3틱 변경은 저장 300→100회, 진행 합계 2,427→1,351ms, 복원당 평균 재실행 11.32→12.62틱이었습니다. 5틱은 총비용이 가장 낮았지만, 3틱에서 4인과 30인 모두 진행 1회 p99가 가장 낮았습니다. 다른 게임은 같은 입력의 상태 해시와 실시간 제출 간격을 함께 비교하세요.
+게임에서는 입력이 모두 일치하는 장면과 지연이 자주 발생하는 장면을 각각 측정하세요. 후자에서는 하나의 틱을 정상 전진에서 한 번 저장한 뒤 잘못된 임시본을 보충하느라 총 저장 수가 늘 수 있습니다. [소울모리 이전 방식의 측정 기록](https://github.com/byh-playground/bloom-soulmori/blob/ad2c040246c19431a101e91c2ac102a503c43222/docs/multiplayer-deployment.md#v0161--확정-스냅샷-간격-비교)은 과거 기준선입니다.
 
 #### 예제 — 회복 입력이 취소됐을 때 체력과 물약을 함께 되돌리기
 
@@ -259,7 +260,7 @@ for (let id = 0; id < 4; id++) {
 }
 let potions = 1;
 const adapter = {
-    // 초기 상태와 새 확정 경계에서만 호출됩니다. 난수 상태와 활성 슬롯도 함께 저장하세요.
+    // 정상 저장 시 임시본도 살아 있는 객체와 분리합니다. 난수와 활성 슬롯도 함께 저장하세요.
     saveGraph: () => ({ hp: hp.snapshot(), potions }),
     loadGraph(graph) {
         hp.restore(graph.hp);
@@ -318,14 +319,14 @@ const submit = (seq, bytes) =>
 
 #### `primeHeadroomTicks` 산정
 
-prime은 예측을 얼마나 앞서 준비하는지 정합니다. 새 저장 경계에서 확정 상태를 복원하면 예측한 구간도 다시 계산하므로 저장 간격과 예측 거리를 별도로 측정합니다.
+prime은 예측을 얼마나 앞서 준비하는지 정합니다. 길수록 동시에 유지하는 임시본과 불일치 때의 재실행량이 늘 수 있어 실제 장면으로 측정합니다.
 
-1. 대표 장면에서 확정 저장, 복원, 확정 입력 재적용, 예측 스텝, 전체 진행의 p95·p99를 구합니다. 저장이 없었던 프레임과 새 경계를 지난 프레임을 구분하세요.
+1. 정상 저장, 승격, 복원, 보충 저장, 예측 스텝, 전체 진행의 p95·p99를 구합니다. 일치와 불일치가 잦은 장면을 분리합니다.
 2. prime은 `reservationLeadTicks + 1`에서 시작합니다. 입력 틱이 예측 헤드에 닿아 다음 프레임에 실행되는 최소 깊이입니다. 제약은 `lead ≤ prime`이고 prime은 예약 창과 롤백 창보다 작아야 합니다.
 3. `prime × 틱당 비용`이 `budgetMs × 허용 준비 프레임 수` 안에 드는지 확인합니다. prime 스텝도 `maxSteps`와 `budgetMs`를 소비하므로, `maxSteps`가 확정 따라잡기와 prime을 함께 수용하는지도 확인합니다. 프레임당 첫 스텝은 예산을 넘어도 실행되지만, 그만큼 ready까지 프레임이 늘어납니다.
 4. `world.primed`가 켜지지 않거나 따라잡기가 seal 속도를 못 따라가면 prime부터 축소합니다. prime이 lead 아래로 내려가야 하면 lead도 함께 축소합니다. 그래도 안 되면 prime을 더 키우는 대신 `save` 비용 자체를 줄이거나(패킹 코덱, 그래프 어댑터) `budgetMs`/`maxSteps` 상향을 검토합니다. 예산 상향은 렌더 여유를 침식합니다.
 
-소울모리는 30 TPS에서 lead 8, prime 9, 예측 창 12틱, `maxSteps` 8, `budgetMs` 10을 씁니다. 저장 간격은 3틱입니다. 진행 예산은 이미 시작한 보정 루프를 중단하지 않으므로 긴 프레임을 별도로 측정하세요.
+소울모리 v0.17.0의 전투는 20 TPS, lead 5, prime 6, 예측 창 8틱, `maxSteps` 8, `budgetMs` 10입니다. 이미 시작한 보정은 진행 예산을 넘을 수 있으므로 긴 프레임을 별도로 측정하세요.
 
 - 예측 헤드가 창의 끝에 도달했을 때 바로 그 틱에 접수한 입력을 보관합니다. 새 확정이 그 틱을 열면 첫 실행에서 반영합니다. 확정 전 시뮬레이션에는 기존 예측 틱 한도가 적용됩니다.
 - 예약 리드 1틱은 **최근 받은 확정 경계**에 대한 여유이며, 서버 도착 시간이나 실제 입력 지연을 보장하지 않습니다. 선택된 틱은 로컬 전투 예측과 전송에 같이 사용합니다. 호스트는 자기의 현재 열린 틱부터 예약 창 안에 있는 요청만 받습니다. 예: 열린 틱 100, 창 4라면 100~103만 유효합니다.
