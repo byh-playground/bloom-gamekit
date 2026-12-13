@@ -19,7 +19,13 @@ this.netcodeSession = RallyNetcode.createSession({
     simulationVersion: PRODUCT_VERSION,
     seed: seed >>> 0,
     inputSize: 1,
-    profile: { ...RallyNetcode.profiles.rts, mode: this.netcodeMode },
+    profile: {
+        ...RallyNetcode.profiles.rts,
+        mode: 'rollback',
+        // 예시 간격. 모든 참가자가 같은 값으로 연결한다.
+        confirmedSnapshotIntervalTicks: 3,
+        checksumInterval: 20,
+    },
     adapter: this.simulationAdapter,
     clock: () => this.netcodeNow,
 });
@@ -121,7 +127,7 @@ document.addEventListener('visibilitychange', () => {
 
 ## Core 소유권과 비용
 
-기본 rollback 모드의 state history는 기존 full-copy snapshot ring이고 보관 예산·입력 정책은 그대로입니다. 요청된 FullCopy/NativeMemento/DirtyDelta/UndoLog/CheckpointDelta 전략은 이 이전에 구현하지 않았습니다. 공개 onEvent의 rollback은 load 이후 재실행 전에 발생하며 poll/advance가 반환되기 전에 재실행을 완료합니다. confirmedTick은 확정된 마지막 입력 tick이고 tick은 다음 실행 tick입니다.
+P2P 롤백은 아래의 확정 저장 간격을 지정하면 확인된 입력을 이용해 빠진 상태를 재구성합니다. 옵션이 없는 세션은 기존 틱별 전체 복사 방식을 유지합니다. 공개 onEvent의 rollback은 load 이후 재실행 전에 발생하며 poll/advance가 반환되기 전에 재실행을 완료합니다. confirmedTick은 확정된 마지막 입력 tick이고 tick은 다음 실행 tick입니다.
 
 `session.pace`는 할당 없는 공개 scheduling multiplier입니다. 기존 `session.metrics.pace` 및 전체 snapshot API는 유지합니다. `attachTransport`가 돌려주는 detach는 반복 호출해도 같은 subscription만 한 번 해제하고 재연결된 peer를 지우지 않습니다. session.close도 같은 해제 경계를 사용하며 지연된 이전 transport callback은 무시합니다.
 
@@ -137,9 +143,53 @@ const session = createSession({
 });
 ```
 
-- `rollback`: 기존 예측·full-copy ring·재실행 정책을 유지합니다. `rollbackWindowTicks: 0`만 지정한 기존 profile도 매 tick snapshot을 저장하는 기존 동작입니다.
+- `rollback`: 예측 거리(`rollbackWindowTicks`)와 저장 간격(`confirmedSnapshotIntervalTicks`)을 따로 설정합니다. 저장 간격을 생략하면 예측·재실행에서도 매 틱 전체 상태를 기록합니다.
 - `lockstep`: `rollbackWindowTicks`를 0으로 정규화합니다. 고정 roster 전원의 해당 tick 실제 입력(no-op 포함)이 오기 전에는 `stalled`이며 시뮬레이션을 실행하지 않습니다. 기다리기 전에 로컬 입력을 capture/send하고 초기 지연 구간을 neutral 입력으로 채우므로 delay 0과 양수 모두 부트스트랩할 수 있습니다. 예측 입력·평상시 rollback·used-frame history 복사가 없습니다. 손실 입력은 기존 ACK·재전송 경로로 회복하며 timeout/leave가 임의 진행을 허용하지 않습니다.
 - 입력·명령은 기존 immutable sequence/tick 계약을 유지합니다. 이미 실행된 보관 중 확정 입력에 상충하는 새 값이 오면 `desync-unrecoverable`로 정지합니다. 만료된 패킷은 기존 bounded-window 정책대로 무시합니다.
+
+### P2P 확정 체크포인트
+
+v0.67.73부터 `createSession`과 `createRoomSession`의 롤백 모드에 `profile.confirmedSnapshotIntervalTicks`를 지정할 수 있습니다. 중앙 확정형 `multiplayer`와 달리 각 피어가 과거 상태를 서로 검증하고 복구 요청을 받으므로, 확인된 경계를 이력에 여러 개 보관합니다. 체크섬과 저장 간격 모두 1부터 `stateHistorySize` 사이의 정수로 지정하고 모든 참가자에 같은 설정과 버전을 배포하세요. lockstep에는 이 옵션을 넣지 않습니다.
+
+**예측 재실행 횟수는 저장 횟수에 포함되지 않습니다.** 최초 상태와 이후 처음 확정된 저장 경계 또는 체크섬 경계를 보관합니다. 두 주기가 겹쳐도 한 번만 저장합니다. 20 TPS, 저장 간격 3, 체크섬 간격 20에서 처음 60틱은 초기 1회 + 주기 20회 + 별도 체크섬 2회입니다. 60틱 경계는 두 주기에 모두 속합니다.
+
+| 상황                    | 처리                                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| 47번 입력이 뒤늦게 바뀜 | 45 경계를 복원합니다. 45·46번은 기존 효과를 유지하고 47번부터 잘못된 예측을 다시 계산합니다.                                     |
+| 47 경계에서 합류        | `exportConfirmedBootstrap({tick:47})`은 45 경계와 45·46번의 확정 입력, 47 경계 해시를 전달합니다.                                |
+| 47 경계에서 재동기화    | `requestResync(47)`은 45 경계를 요청합니다. 후보를 검증하고 확정 입력과 예측 구간을 재생합니다. 실패하면 원래 상태로 돌아갑니다. |
+| 20 경계에서 불일치      | 저장 간격의 배수가 아니어도 양쪽이 보관한 20 경계를 직접 비교하고 복구합니다.                                                    |
+
+입력이 일치해도 예측이 앞서면 확정본을 확보하려고 되감을 수 있습니다. 이때 표시와 명령 통계가 반복되지 않도록 **게임 규칙은 계속 실행하되 외부 효과만 구분**하세요.
+
+```js
+const adapter = {
+    saveInto(out) {
+        game.writeState(out);
+    },
+    validateSnapshot(bytes, context) {
+        return game.checkState(bytes, context);
+    },
+    load(bytes, { maintenance = false } = {}) {
+        game.restoreState(bytes);
+        if (!maintenance) game.resetLocalDiagnostics();
+    },
+    step(frame) {
+        game.simulate(frame.tick, frame.inputs); // maintenance여도 반드시 실행
+        if (frame.maintenance) return; // 이미 처리한 구간의 통계·연출은 보존
+        if (frame.recovering) game.stageRecoveryEvents(frame);
+        else game.recordEvents(frame); // 소리와 보상은 확정 후 한 번만 소비
+    },
+};
+function onEvent(event) {
+    if (event.maintenance) return;
+    // restoredFrom은 물리적으로 불러온 경계, from은 실제로 결과가 바뀔 수 있는 첫 틱
+    if (event.type === 'rollback') game.discardPredictedEventsFrom(event.from);
+    if (event.type === 'reconciled') game.refreshPresentation();
+}
+```
+
+`metrics.rollbacks`는 실제 보정을 세고 `resimulatedTicks`에는 확정 이력 갱신을 위한 재실행도 들어갑니다. `snapshotSaves`에는 명시적 과거 해시 조회, 내보내기, 복구 전 백업과 후보 검증 등 직렬화도 포함됩니다. 저장하지 않은 과거 틱의 해시 조회는 게임 상태를 임시로 복원할 수 있으므로 매 프레임 호출하지 마세요. 저장 용량과 함께 재실행 틱 수, 복원 CPU, 화면 간격 p95·p99를 측정하세요. [지연·일괄 도착·해시 불일치·복구 실패 시나리오](./tests/confirmed-interval.e2e.mjs)
 
 ### checkpoint, hash, replay와 비용
 
@@ -308,7 +358,7 @@ job이 활성화된 동안 SDK는 합의 경계의 live tick뿐 아니라 이전
 
 `mode: 'local' | 'online'`(전송), `profile.mode: 'lockstep' | 'rollback'`(입력 실행), `availability.mode: 'strict' | 'available'`(중단/분기 정책)은 서로 독립입니다. rollback을 쓰려면 `profile: { ...profiles.action, mode: 'rollback' }`을 전달합니다. 방 참가자는 같은 mode/tick rate/seed/버전/history 계약을 사용해야 합니다. 서로 다른 모드의 join은 거부합니다. Room 계약 버전 2이므로 기존 번들과 혼합 참가하지 않습니다. 기존 게임의 고정 번들을 자동 교체하지 않습니다.
 
-lockstep은 기존 sparse checkpoint와 고정 입력 delay를 유지합니다. rollback은 매 tick snapshot을 저장하고 늦은 입력을 재실행합니다. 명령 sequence map은 명령이 실행될 때만 복사하고 snapshot에 연결하여 예측 취소 시 함께 복원합니다. `exportConfirmedBootstrap({tick, checkpointAtOrBefore})`는 두 모드의 보관된 확정 경계를 내보냅니다. lockstep의 과거 tick은 보관 checkpoint여야 하며, rollback은 history 범위 안이어야 합니다.
+lockstep은 기존 sparse checkpoint와 고정 입력 delay를 유지합니다. rollback은 선택한 저장 방식에 따라 보관한 상태에서 늦은 입력을 다시 실행합니다. 명령 sequence map은 명령이 실행될 때만 복사하고 snapshot에 연결하여 예측 취소 시 함께 복원합니다. `exportConfirmedBootstrap({tick, checkpointAtOrBefore})`는 두 모드의 보관된 확정 경계를 내보냅니다. lockstep의 과거 tick은 보관 checkpoint여야 하며, rollback은 history 범위 안이어야 합니다.
 
 멤버십 변경은 확정 snapshot에서 준비합니다. 그 뒤 예측 실행된 로컬 명령과 아직 capture 대기 중인 명령은 stable sequence를 유지해 새 epoch로 넘기고, donor가 이미 실행한 sequence는 제외합니다. 비활성 roster의 sequence baseline도 선택된 분기와 함께 전달합니다. available의 패배 분기 명령은 기존 정책대로 버리며, 이 정책을 strict의 무손실 보장으로 해석하면 안 됩니다.
 

@@ -124,6 +124,15 @@ export class RoomSession {
             mode: SIMULATION_MODE,
             adaptiveInputDelay: SIMULATION_MODE === 'rollback' ? (profile.adaptiveInputDelay ?? true) : false,
         });
+        // 합류를 기다리는 참가자에게는 아직 core가 없으므로 방 계약을 만들기 전에 검사한다.
+        const INTERVAL = this.profile.confirmedSnapshotIntervalTicks;
+        if (INTERVAL !== undefined) {
+            if (SIMULATION_MODE !== 'rollback') {
+                throw new TypeError('confirmedSnapshotIntervalTicks requires rollback mode');
+            }
+            integer(INTERVAL, 'confirmedSnapshotIntervalTicks', 1, this.profile.stateHistorySize);
+            integer(this.profile.checksumInterval, 'checksumInterval', 1, this.profile.stateHistorySize);
+        }
         this.localFastPath = localFastPath;
         this.availability = availabilityConfig(availability);
         if (localFastPath && this.availability.mode !== 'strict') {
@@ -158,6 +167,7 @@ export class RoomSession {
                 tickRate: this.profile.tickRate,
                 baseInputDelayTicks: this.profile.baseInputDelayTicks,
                 checksumInterval: this.profile.checksumInterval,
+                ...(INTERVAL === undefined ? {} : { confirmedSnapshotIntervalTicks: INTERVAL }),
                 ...(this.availability.mode === 'available'
                     ? {
                           availability: this.availability,
@@ -262,6 +272,11 @@ export class RoomSession {
     }
     get confirmedTick() {
         return this._core ? this.baseTick + Math.min(this._core.tick - 1, this._core.confirmedTick) : this.baseTick - 1;
+    }
+    // 체크섬 경계와 확정 저장 경계를 모두 유지하므로 둘 중 짧은 간격이 복원 범위의 상한이다.
+    get _checkpointInterval() {
+        const CHECKSUM = this.profile.checksumInterval;
+        return Math.min(CHECKSUM, this.profile.confirmedSnapshotIntervalTicks ?? CHECKSUM);
     }
     get inputDelay() {
         return this._core?.inputDelay ?? this.profile.baseInputDelayTicks;
@@ -488,7 +503,7 @@ export class RoomSession {
         });
         return {
             saveInto: (out) => A.saveInto(out),
-            load: (data) => A.load(data),
+            load: (data, context) => (context ? A.load(data, context) : A.load(data)),
             ...(typeof A.saveJob === 'function'
                 ? {
                       saveJob: () => A.saveJob(),
@@ -629,6 +644,9 @@ export class RoomSession {
                             ? {
                                   from: event.from + this.baseTick,
                                   target: event.target + this.baseTick,
+                                  ...(event.restoredFrom === undefined
+                                      ? {}
+                                      : { restoredFrom: event.restoredFrom + this.baseTick }),
                               }
                             : {}),
                     });
@@ -1293,7 +1311,7 @@ export class RoomSession {
             if (TR.prepared.size === TR.participants.length && TR.target === null) {
                 const TARGET = Math.max(...TR.prepared.values()),
                     MINIMUM = Math.min(...[...TR.prepared.values()].filter((tick) => tick >= 0));
-                if (TARGET - MINIMUM > this.profile.stateHistorySize - this.profile.checksumInterval) {
+                if (TARGET - MINIMUM > this.profile.stateHistorySize - this._checkpointInterval) {
                     throw new Error('resume boundary exceeds retained history');
                 }
                 const DONOR = [...TR.prepared]
@@ -1468,7 +1486,7 @@ export class RoomSession {
             maxCatchupMs: this.membership.snapshotBudgetMs,
             maxSnapshotBytes: this.profile.maxSnapshotBytes,
             maxSuffixTicks:
-                tr.proposal.reason === 'reconnect' ? this.profile.stateHistorySize : this.profile.checksumInterval,
+                tr.proposal.reason === 'reconnect' ? this.profile.stateHistorySize : this._checkpointInterval,
             maxCommandBytes: this.profile.maxCommandBytes,
             maxPendingCommands: this.profile.maxPendingCommands,
             maxReplayBytes: this.membership.maxTransferBytes,
@@ -1516,13 +1534,17 @@ export class RoomSession {
             return;
         }
         if (!tr.boundaryLoaded && this._core && this.tick > tr.target) {
-            const BOUNDARY = this._exportBootstrap({
-                tick: tr.target - this.baseTick,
-            });
-            if (BOUNDARY.checkpoint.tick !== BOUNDARY.tick) {
+            // 명단 변경은 이미 합의한 정확한 틱에서 적용한다. 저장 간격 사이의 틱은
+            // 기존 세대의 core가 확정 입력으로 복원한다. baseTick은 어댑터가 한 번만 더한다.
+            const TICK = tr.target - this.baseTick;
+            const BOUNDARY =
+                this.profile.confirmedSnapshotIntervalTicks === undefined
+                    ? this._exportBootstrap({ tick: TICK }).checkpoint
+                    : this._core._stateAt(TICK);
+            if (BOUNDARY?.tick !== TICK) {
                 throw new Error('membership boundary snapshot missing');
             }
-            this.adapter.load(BOUNDARY.checkpoint.bytes.slice());
+            this.adapter.load(BOUNDARY.bytes.slice());
             tr.boundaryLoaded = true;
             this._event('rollback', {
                 from: tr.target,
