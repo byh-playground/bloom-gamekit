@@ -33,6 +33,19 @@ actors.present(runtime.frame(now), () => {
 - 새 렌더러는 RenderObject를 상속해 정적 renderSchema, capture(out, node, phase), apply(node, pose)를 구현합니다. snapshot 단계는 보간 목표를, restore 단계는 그리기 직전의 실제 값을 저장합니다. apply는 둘 다 받아야 합니다. 부품은 add(node, adapter)로 등록하며 기본값은 레지스트리의 어댑터입니다.
 - 순간이동 직후 mob.reset()을 호출하고 다음 틱을 캡처합니다. 방 전환 시 actors.reset()과 기존 시계의 revision 및 reset 패킷을 함께 사용합니다. mob.destroy()는 부품까지 해제합니다. 장면과 GPU 자원 해제는 게임에서 처리합니다.
 
+### 같은 방의 롤백 보정
+
+소울모리처럼 같은 방에서 입력을 재실행한 뒤에는 생존 액터의 등록을 유지합니다. 새 revision으로 보간 이력을 끊을 수 있습니다. 매번 `actors.reset()`을 부르면 루트와 관절의 세대가 모두 바뀌어 캡처 객체를 다시 만듭니다.
+
+```js
+// 재실행이 끝난 뒤 한 번 캡처한다. 다음 일반 틱은 같은 revision에서 sequence를 증가시킨다.
+runtime.capture({ revision: ++revision, sequence: 0, mode: 'reset', timeMs, entities: actors.capture() }, now);
+```
+
+ID·세대·스키마가 같은 평면 숫자 포즈는 새 revision에서도 내부 표본 배열을 재사용합니다. 이전 프레임과 공개 모델은 무효화됩니다. 사라진 액터는 해제하고, 교체·부활·순간이동으로 자세가 단절되는 개체는 개별 초기화합니다. 방 교체나 새 세션에서 기존 레지스트리를 재사용할 때는 전체 초기화와 새 revision을 함께 적용합니다.
+
+`TransformPose`는 세 회전 성분이 모두 같으면 Euler 설정을 생략합니다. 그리는 동안 바꾼 회전은 복귀 시 다시 적용합니다. 어댑터가 회전값 외의 부수 효과를 필요로 한다면 자체 `apply`에서 처리합니다.
+
 ## 쓰는 모양
 
 ```js

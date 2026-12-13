@@ -332,7 +332,7 @@ export function writeRenderModel(plan, model, values, shapes) {
         return model;
     }
     writeWholeModel(plan, model, values, shapes);
-    WRITTEN.set(model, { plan, values: values.slice(), shapes: shapes.slice() });
+    WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
     return model;
 }
 /** Rewrites only the listed numeric fields of a model whose last write had the same plan and shapes; false otherwise. */
