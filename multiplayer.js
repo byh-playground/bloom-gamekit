@@ -4343,7 +4343,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.67.69";
+var VERSION = "0.67.70";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -8140,11 +8140,17 @@ var GraphHistory = class {
   #maxBytes;
   #estimate;
   #estimatedBytes = 0;
-  constructor(size, maxBytes, estimate) {
+  #joinInterval;
+  #join;
+  constructor(size, maxBytes, estimate, joinInterval) {
     this.#slots = new Array(size);
     this.#size = size;
     this.#maxBytes = maxBytes;
     this.#estimate = estimate;
+    this.#joinInterval = joinInterval;
+  }
+  get join() {
+    return this.#join;
   }
   get(tick) {
     const RECORD = this.#slots[tick % this.#size];
@@ -8160,7 +8166,9 @@ var GraphHistory = class {
       estimatedBytes = Math.ceil(estimatedBytes);
     }
     const INDEX = tick % this.#size;
-    const NEXT = this.#estimatedBytes - (this.#slots[INDEX]?.estimatedBytes ?? 0) + estimatedBytes;
+    const REFRESH_JOIN = this.#joinInterval !== void 0 && (!this.#join || tick === this.#join.tick || tick - this.#join.tick >= this.#joinInterval);
+    const LIVE = this.#estimatedBytes - (this.#slots[INDEX]?.estimatedBytes ?? 0) + estimatedBytes;
+    const NEXT = LIVE + (REFRESH_JOIN ? 0 : this.#join?.estimatedBytes ?? 0);
     if (NEXT > this.#maxBytes) {
       throw Object.assign(new RangeError("star rollback graph history byte budget"), {
         code: "history-capacity",
@@ -8171,7 +8179,10 @@ var GraphHistory = class {
       });
     }
     this.#slots[INDEX] = { tick, graph, estimatedBytes };
-    this.#estimatedBytes = NEXT;
+    this.#estimatedBytes = LIVE;
+    if (REFRESH_JOIN) {
+      this.#join = this.#slots[INDEX];
+    }
   }
   discardBefore(tick) {
     for (let index = 0; index < this.#size; index++) {
@@ -8215,6 +8226,10 @@ var StarRollbackReplica = class {
   #onConfirmed;
   #history;
   #graphMode;
+  #confirmedReplayTicks;
+  #joinSnapshotTicks;
+  #anchorTick;
+  #confirmedTail;
   #reuseHistoryBuffers;
   #tick;
   #nextPredictionAt = null;
@@ -8239,6 +8254,8 @@ var StarRollbackReplica = class {
     tickMs,
     maxHistoryBytes,
     maxGraphHistoryBytes,
+    confirmedReplayTicks,
+    joinSnapshotTicks,
     reservationLeadTicks,
     primeHeadroomTicks = 0,
     pollAcceptedCommands,
@@ -8249,6 +8266,14 @@ var StarRollbackReplica = class {
       throw new TypeError("Star rollback requires a local ID and deterministic callbacks");
     }
     this.#graphMode = validateStarRollbackAdapter(adapter);
+    if (confirmedReplayTicks !== void 0) {
+      if (!this.#graphMode) {
+        throw new TypeError("confirmedReplayTicks requires a graph snapshot adapter");
+      }
+      this.#confirmedReplayTicks = confirmedReplayTicks;
+      this.#joinSnapshotTicks = joinSnapshotTicks;
+      this.#confirmedTail = /* @__PURE__ */ new Map();
+    }
     if (!this.#graphMode && maxGraphHistoryBytes !== void 0) {
       throw new TypeError(
         "rollback maxGraphHistoryBytes requires a graph snapshot adapter (saveGraph/loadGraph); byte snapshots use maxHistoryBytes"
@@ -8293,6 +8318,10 @@ var StarRollbackReplica = class {
   get confirmedBoundary() {
     return this.#replica.tick;
   }
+  /** Keep membership and other game-owned timeline events at or after this tick. */
+  get rollbackBaseTick() {
+    return this.#anchorTick ?? this.confirmedBoundary;
+  }
   /** True once the live world has reached its preferred execution headroom. */
   get primed() {
     return this.#primeHeadroomTicks === 0 || this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks;
@@ -8314,9 +8343,10 @@ var StarRollbackReplica = class {
   #newHistory() {
     if (this.#graphMode) {
       return new GraphHistory(
-        this.#window + 1,
+        this.#confirmedTail ? 1 : this.#window + 1,
         this.#maxGraphHistoryBytes ?? this.#maxHistoryBytes,
-        this.#adapter.estimateGraphBytes
+        this.#adapter.estimateGraphBytes,
+        this.#joinSnapshotTicks
       );
     }
     const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
@@ -8329,36 +8359,77 @@ var StarRollbackReplica = class {
     }
     return BYTES;
   }
+  #saveAnchor(tick) {
+    if (tick !== this.#anchorTick) {
+      this.#history.put(tick, this.#adapter.saveGraph());
+      this.#anchorTick = tick;
+      this.#confirmedTail.clear();
+    }
+  }
+  #requireExporter() {
+    if (typeof this.#adapter.exportConfirmed !== "function") {
+      throw new Error("Graph rollback export requires adapter.exportConfirmed");
+    }
+  }
+  #exportGraph(tick, graph) {
+    const BYTES = this.#adapter.exportConfirmed(graph);
+    if (!(BYTES instanceof Uint8Array)) {
+      throw new TypeError("exportConfirmed must return Uint8Array bytes");
+    }
+    return { tick, bytes: Uint8Array.from(BYTES) };
+  }
+  /** Tick saveJoinSnapshot() would export. A donor can reuse encoded bytes for this replica and tick. */
+  get joinSnapshotTick() {
+    const JOIN = this.#history.join;
+    if (JOIN && (this.#tick !== this.confirmedBoundary || this.#tick - JOIN.tick < this.#joinSnapshotTicks)) {
+      return JOIN.tick;
+    }
+    return this.rollbackBaseTick;
+  }
+  /**
+   * 합류자는 반환된 tick부터 서버의 확정 입력과 멤버십을 따라잡는다.
+   * 예측 중에는 합류용 그래프를 새로 만들기 위해 월드를 되감지 않는다.
+   */
+  saveJoinSnapshot() {
+    this.#checkIdle();
+    if (!this.#confirmedTail) {
+      return this.saveConfirmed();
+    }
+    this.#requireExporter();
+    const TICK2 = this.joinSnapshotTick;
+    if (TICK2 === this.#history.join?.tick) {
+      return this.#exportGraph(TICK2, this.#history.join.graph);
+    }
+    if (TICK2 === this.#tick) {
+      this.#saveAnchor(TICK2);
+    }
+    return this.#exportGraph(TICK2, this.#history.get(TICK2).graph);
+  }
   /**
    * Safe for bootstrap donors. Never exports the speculative head. Graph
    * adapters must provide exportConfirmed(graph) to encode the retained
    * confirmed graph; without it this throws instead of leaking an opaque
    * graph (or a token standing in for one) as if it were donor bytes.
+   * In confirmed-only mode an exact read may synchronously replay the
+   * confirmed tail and the previous predictions. Use saveJoinSnapshot()
+   * for a donor whose journal covers an older tick.
    */
   saveConfirmed() {
     this.#checkIdle();
     const TICK2 = this.confirmedBoundary;
     if (this.#graphMode) {
-      if (typeof this.#adapter.exportConfirmed !== "function") {
-        throw new Error("Graph rollback saveConfirmed requires adapter.exportConfirmed");
-      }
-      let graph;
-      let retained = true;
+      this.#requireExporter();
       if (this.#tick === TICK2) {
-        graph = this.#adapter.saveGraph();
-      } else {
-        const RECORD = this.#history.get(TICK2);
-        retained = RECORD !== void 0;
-        graph = RECORD?.graph;
+        return this.#exportGraph(TICK2, this.#adapter.saveGraph());
       }
-      if (!retained) {
+      if (this.#confirmedTail && this.#anchorTick !== TICK2) {
+        this.#refreshExact();
+      }
+      const RECORD = this.#history.get(TICK2);
+      if (!RECORD) {
         throw new Error("Star rollback confirmed graph is no longer retained");
       }
-      const BYTES2 = this.#adapter.exportConfirmed(graph);
-      if (!(BYTES2 instanceof Uint8Array)) {
-        throw new TypeError("exportConfirmed must return Uint8Array bytes");
-      }
-      return { tick: TICK2, bytes: Uint8Array.from(BYTES2) };
+      return this.#exportGraph(TICK2, RECORD.graph);
     }
     const BYTES = this.#tick === TICK2 ? Uint8Array.from(this.#snapshotBytes()) : this.#history.get(TICK2).bytes.slice();
     return { tick: TICK2, bytes: BYTES };
@@ -8535,7 +8606,11 @@ var StarRollbackReplica = class {
   }
   #step(tick, commands, predicted, resimulating) {
     if (predicted) {
-      if (this.#graphMode) {
+      if (this.#confirmedTail) {
+        if (tick === this.confirmedBoundary) {
+          this.#saveAnchor(tick);
+        }
+      } else if (this.#graphMode) {
         this.#history.put(tick, this.#adapter.saveGraph());
       } else {
         this.#history.putCopy(tick, this.#snapshotBytes());
@@ -8563,6 +8638,45 @@ var StarRollbackReplica = class {
       }
     }
   }
+  #restoreConfirmed() {
+    this.#restore(this.rollbackBaseTick);
+    while (this.#tick < this.confirmedBoundary) {
+      this.#step(this.#tick, this.#confirmedTail.get(this.#tick), false, true);
+    }
+  }
+  #refreshExact() {
+    const TARGET = this.#tick;
+    const COMMANDS = new Map(this.#predicted);
+    const FROM = this.rollbackBaseTick;
+    this.#busy = true;
+    try {
+      this.#onEvent?.({ type: "rollback", from: FROM, target: TARGET });
+      this.#restoreConfirmed();
+      while (this.#tick < TARGET) {
+        this.#step(this.#tick, COMMANDS.get(this.#tick), true, true);
+      }
+      this.#reconciled(FROM, TARGET, this.#dirtyFrom >= TARGET);
+    } catch (error) {
+      this.#failed = true;
+      throw error;
+    } finally {
+      this.#busy = false;
+      this.#drainReceipts();
+    }
+  }
+  #reconciled(from, target, maintenance) {
+    this.#onEvent?.({ type: "reconciled", from, target, ...maintenance ? { maintenance: true } : {} });
+  }
+  #discardConfirmed() {
+    if (this.#confirmedTail) {
+      if (this.#tick !== this.confirmedBoundary) {
+        return;
+      }
+      this.#confirmedTail.clear();
+      this.#anchorTick = void 0;
+    }
+    this.#history.discardBefore(this.confirmedBoundary);
+  }
   /** Restore the confirmed world and discard local guesses; do not discard received authority. */
   resetPrediction() {
     this.#checkIdle();
@@ -8571,10 +8685,12 @@ var StarRollbackReplica = class {
       const FROM = this.confirmedBoundary;
       const TARGET = this.#tick;
       if (TARGET > FROM) {
-        this.#restore(FROM);
-      }
-      if (TARGET > FROM) {
-        this.#history = this.#newHistory();
+        this.#restoreConfirmed();
+        if (this.#confirmedTail) {
+          this.#discardConfirmed();
+        } else {
+          this.#history = this.#newHistory();
+        }
       }
       this.#predicted.clear();
       this.#pending.clear();
@@ -8657,18 +8773,36 @@ var StarRollbackReplica = class {
       from = Math.min(from, this.#retirePending(BOUNDARY, lastConfirmedSequence));
       this.#dirtyFrom = Infinity;
       let changed = RESET_CHANGED;
+      let unchanged;
+      if (this.#confirmedTail && this.#tick > BASE) {
+        for (const FRAME of SEALED) {
+          this.#confirmedTail.set(FRAME.tick, FRAME.commands);
+        }
+        if (from < this.#tick) {
+          from = this.#anchorTick;
+        } else if (BOUNDARY < this.#tick && BOUNDARY - this.#anchorTick >= this.#confirmedReplayTicks) {
+          unchanged = new Map(this.#predicted);
+          from = this.#anchorTick;
+        }
+      }
       if (from < this.#tick) {
         this.#restore(from);
-        this.#history.discardBefore(BOUNDARY);
+        if (!this.#confirmedTail) {
+          this.#history.discardBefore(BOUNDARY);
+        }
         this.#onEvent?.({ type: "rollback", from, target: TARGET });
         replayTicks(from, TARGET, (tick) => {
-          const CANONICAL = SEALED[tick - BASE]?.commands;
+          const CANONICAL = tick < BASE ? this.#confirmedTail.get(tick) : SEALED[tick - BASE]?.commands;
           if (CANONICAL === void 0) {
             this.#pollReplayCommands(tick);
           }
-          this.#step(tick, CANONICAL ?? this.#predictionCommands(tick), tick >= BOUNDARY, true);
+          const COMMANDS = CANONICAL ?? this.#predictionCommands(tick);
+          if (unchanged && tick >= BOUNDARY && !equalCommands(unchanged.get(tick) ?? EMPTY2, COMMANDS)) {
+            unchanged = void 0;
+          }
+          this.#step(tick, COMMANDS, tick >= BOUNDARY, true);
         });
-        this.#onEvent?.({ type: "reconciled", from, target: TARGET });
+        this.#reconciled(from, TARGET, Boolean(unchanged));
         changed = true;
       } else {
         while (this.#tick < BOUNDARY) {
@@ -8676,8 +8810,8 @@ var StarRollbackReplica = class {
           changed = true;
         }
       }
-      if (SEALED.length) {
-        this.#history.discardBefore(BOUNDARY);
+      if (SEALED.length || this.#confirmedTail && this.#tick === BOUNDARY && changed) {
+        this.#discardConfirmed();
         for (const TICK2 of this.#predicted.keys()) {
           if (TICK2 < BOUNDARY) {
             this.#predicted.delete(TICK2);
@@ -9236,6 +9370,8 @@ var MultiplayerController = class {
         "windowTicks",
         "maxHistoryBytes",
         "maxGraphHistoryBytes",
+        "confirmedReplayTicks",
+        "joinSnapshotTicks",
         "reservationLeadTicks",
         "primeHeadroomTicks"
       ].includes(key)
@@ -9267,6 +9403,11 @@ var MultiplayerController = class {
       64 * 1024 * 1024
     );
     const MAX_GRAPH_HISTORY_BYTES = rollback?.maxGraphHistoryBytes === void 0 ? void 0 : integer3(rollback.maxGraphHistoryBytes, "rollback maxGraphHistoryBytes", 1, 512 * 1024 * 1024);
+    const CONFIRMED_REPLAY = rollback?.confirmedReplayTicks === void 0 ? void 0 : integer3(rollback.confirmedReplayTicks, "rollback confirmedReplayTicks", 1, MAX_BUFFERED);
+    const JOIN_SNAPSHOT = rollback?.joinSnapshotTicks === void 0 ? void 0 : integer3(rollback.joinSnapshotTicks, "rollback joinSnapshotTicks", 1, Number.MAX_SAFE_INTEGER);
+    if (JOIN_SNAPSHOT !== void 0 && CONFIRMED_REPLAY === void 0) {
+      throw new RangeError("joinSnapshotTicks requires confirmedReplayTicks");
+    }
     if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
       throw new RangeError("Prediction headroom must cover the reservation lead");
     }
@@ -9323,6 +9464,8 @@ var MultiplayerController = class {
         ...RESERVATION_WINDOW ? { reservationLeadTicks: RESERVATION_LEAD } : {},
         primeHeadroomTicks: PRIME_HEADROOM,
         maxHistoryBytes: MAX_HISTORY_BYTES,
+        ...CONFIRMED_REPLAY === void 0 ? {} : { confirmedReplayTicks: CONFIRMED_REPLAY },
+        ...JOIN_SNAPSHOT === void 0 ? {} : { joinSnapshotTicks: JOIN_SNAPSHOT },
         ...MAX_GRAPH_HISTORY_BYTES === void 0 ? {} : { maxGraphHistoryBytes: MAX_GRAPH_HISTORY_BYTES }
       }),
       lockstep: PEER ? Object.freeze({
@@ -9397,6 +9540,10 @@ var MultiplayerController = class {
    * rollback.maxHistoryBytes (default and cap 64 MiB) budgets retained byte
    * snapshots; graph estimates use rollback.maxGraphHistoryBytes (cap 512 MiB,
    * defaults to maxHistoryBytes), which a byte adapter must not set.
+   * Graphs may opt into rollback.confirmedReplayTicks to keep only confirmed
+   * state plus commands. Retain membership events from replica.rollbackBaseTick.
+   * Optional rollback.joinSnapshotTicks shares an older confirmed checkpoint
+   * across joins. The server must retain its matching command/event journal.
    * Reservation receipts may be delivered synchronously inside a submit's send;
    * rejectReservation queues them while the replica is busy instead of throwing.
    */
