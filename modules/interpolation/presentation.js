@@ -1132,6 +1132,16 @@ export class PresentationRuntime {
             revision: this.#revision,
             timeMs: DISPLAY_TIME,
             nextTickNeededAtMs: this.#playhead?.nextTickNeededAt() ?? null,
+            /**
+             * 같은 revision의 다음 연속 표본에 한해, 시계와 보간 이력이 허용하는 게시 마감을 읽는다.
+             * @param {number} nextTimeMs 다음 packet.timeMs (시뮬레이션 ms)
+             * @returns {number|null} frameTimeMs와 같은 시간축의 절대 시각. null이면 이월하지 않는다.
+             */
+            captureDeadlineMs: (nextTimeMs) => {
+                CHECK();
+                finite(nextTimeMs, 'nextTimeMs');
+                return this.#playhead?.captureDeadlineMs(nextTimeMs, nowMs) ?? null;
+            },
             terminalComplete: !!(
                 this.#playhead &&
                 this.#playhead.terminalEnd !== null &&

@@ -29,6 +29,21 @@ export class BoundedPlayhead {
         }
         return this.wall + (this.latest - this.time) / this.effectiveRate;
     }
+    // 새 표본을 넣을 때 현재 표시 시각이 밀리는지 prepare와 같은 하한으로 판정한다.
+    #historyFloor(timeMs) {
+        return timeMs - this.historyDelayMs - this.stepMs;
+    }
+    captureDeadlineMs(nextTimeMs, nowMs) {
+        // 적응 배속은 수신 시점에도 시계를 조정한다. 분산은 일반 속도의 연속 재생에만 허용한다.
+        if (this.pacing || this.rate !== 1 || nextTimeMs <= this.latest) {
+            return null;
+        }
+        const DEADLINE = this.nextTickNeededAt();
+        if (!Number.isFinite(DEADLINE) || DEADLINE <= nowMs || this.sample(nowMs) < this.#historyFloor(nextTimeMs)) {
+            return null;
+        }
+        return DEADLINE;
+    }
     observeFrame(nowMs, waitingForTick) {
         if (!this.pacing || waitingForTick === undefined || this.rate !== 1 || this.terminalEnd !== null) {
             return;
@@ -63,7 +78,7 @@ export class BoundedPlayhead {
         let time = newEpoch ? (snap ? timeMs : timeMs - this.delayMs) : this.sample(nowMs);
         if (!newEpoch && this.rate > 0) {
             // Drop only display debt beyond the existing interpolation buffer and one tick.
-            time = Math.max(time, timeMs - this.historyDelayMs - this.stepMs);
+            time = Math.max(time, this.#historyFloor(timeMs));
         }
         return { latest: timeMs, time: Math.min(timeMs, time), wall: nowMs };
     }
@@ -104,7 +119,7 @@ export class BoundedPlayhead {
     setRate(rate, nowMs) {
         const DISPLAYED = this.sample(nowMs);
         if (DISPLAYED !== null) {
-            this.time = rate > 0 ? Math.max(DISPLAYED, this.latest - this.historyDelayMs - this.stepMs) : DISPLAYED;
+            this.time = rate > 0 ? Math.max(DISPLAYED, this.#historyFloor(this.latest)) : DISPLAYED;
             this.wall = nowMs;
         }
         if (rate !== this.rate) {

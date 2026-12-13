@@ -1,3 +1,7 @@
+## v0.67.68 (2026-12-13)
+
+- interpolation의 `PresentationRuntime.frame().captureDeadlineMs(nextTimeMs)`가 다음 연속 표본의 게시 마감을 알려 줍니다. 표시 이력이 밀리거나 현재 표본을 다 썼으면 `null`을 반환합니다. 기존 시계와 표본 처리는 그대로입니다.
+
 ## v0.67.67 (2026-12-13)
 
 - Multiplayer 중앙 확정형 롤백의 그래프 스냅샷 예산을 바이트 예산과 분리했습니다. `rollback.maxGraphHistoryBytes`(상한 512MiB, 미지정 시 `maxHistoryBytes`를 따름)가 `estimateGraphBytes` 추정 합산을 강제하므로, 큰 객체 그래프를 실힙 규모로 정직하게 회계할 수 있습니다. SDK가 실제 바이트를 보관하는 바이트 스냅샷의 `maxHistoryBytes` 기본값·상한 64MiB는 그대로이며, 바이트 어댑터에 `maxGraphHistoryBytes`를 설정하면 명시적 오류를 던집니다. 그래프 `history-capacity` 예외에는 `maxGraphHistoryBytes` 필드가 추가됐고 기존 필드는 유지됩니다.
