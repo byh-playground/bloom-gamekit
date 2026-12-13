@@ -283,18 +283,17 @@ function serviceWorker(config) {
     });
     self.addEventListener('activate', (event) => {
         event.waitUntil(
-            Promise.all([
-                self.clients.claim(),
-                caches
-                    .keys()
-                    .then((keys) =>
-                        Promise.all(
-                            keys
-                                .filter((key) => key.startsWith(PREFIX) && key !== RUNTIME && key !== GAMEKIT_CACHE)
-                                .map((key) => caches.delete(key)),
-                        ),
+            caches
+                .keys()
+                .then((keys) =>
+                    Promise.all(
+                        keys
+                            // 이전 생성기의 16자리 precache 해시만 삭제합니다. 모르는 캐시 이름은 보존합니다.
+                            .filter((key) => key.startsWith(PREFIX) && /^[0-9a-f]{16}$/.test(key.slice(PREFIX.length)))
+                            .map((key) => caches.delete(key)),
                     ),
-            ]),
+                )
+                .then(() => self.clients.claim()),
         );
     });
     function isolationEntry(address) {

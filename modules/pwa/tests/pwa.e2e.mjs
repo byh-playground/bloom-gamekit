@@ -299,11 +299,27 @@ try {
     // Playwright는 route가 있는 동안 HTTP cache를 끈다. 배포·새로고침 단계는 route 없이 실제 HTTP cache로 확인한다.
     const CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
     const PAGE = await CONTEXT.newPage();
-    // 이전 precache 캐시(이 scope)와 다른 게임(다른 scope)의 캐시를 미리 만든다.
+    // 현재 scope의 이전 precache만 삭제해야 한다. 같은 origin의 다른 게임과 미확인 캐시는 내용까지 보존한다.
+    const OLD_PRECACHE = 'bloom-pwa:/:0123456789abcdef';
+    const PRESERVED_CACHES = [
+        'bloom-pwa:/:runtime',
+        'bloom-pwa:/:gamekit',
+        'bloom-pwa:/other/:runtime',
+        'bloom-pwa:/other/:gamekit',
+        'bloom-pwa:/other/:0123456789abcdef',
+        'bloom-pwa:/:nested/:runtime',
+        'bloom-pwa:/:nested/:gamekit',
+        'bloom-pwa:/:nested/:0123456789abcdef',
+        'bloom-pwa:/:unknown',
+        'bloom-pickaxe-v1',
+    ];
     await PAGE.goto(ORIGIN + '/assets/share.svg');
-    await PAGE.evaluate(() =>
-        Promise.all(['bloom-pwa:/:0123456789abcdef', 'bloom-pwa:/other/:runtime'].map((name) => caches.open(name))),
-    );
+    await PAGE.evaluate(async (names) => {
+        for (const NAME of names) {
+            const STORE = await caches.open(NAME);
+            await STORE.put('/assets/share.svg', new Response(NAME));
+        }
+    }, [OLD_PRECACHE, ...PRESERVED_CACHES]);
     SERVED.length = 0;
     await PAGE.goto(ORIGIN + '/');
     await PAGE.waitForFunction(() => document.querySelector('#version').textContent === 'one');
@@ -331,8 +347,20 @@ try {
         ['/', '/src/main.js', '/src/pwa.js', '/src/version.js'],
         'install downloads nothing',
     );
-    assert.ok(!REPORT.firstVisit.caches.includes('bloom-pwa:/:0123456789abcdef'), 'old precache cache is deleted');
-    assert.ok(REPORT.firstVisit.caches.includes('bloom-pwa:/other/:runtime'), 'other scope cache is kept');
+    assert.ok(!REPORT.firstVisit.caches.includes(OLD_PRECACHE), 'old precache cache is deleted');
+    for (const NAME of PRESERVED_CACHES) {
+        assert.ok(REPORT.firstVisit.caches.includes(NAME), `cache is kept: ${NAME}`);
+    }
+    REPORT.firstVisit.preserved = await PAGE.evaluate(async (names) => {
+        return Promise.all(
+            names.map(async (name) => {
+                const STORE = await caches.open(name);
+                const RESPONSE = await STORE.match('/assets/share.svg');
+                return RESPONSE ? RESPONSE.text() : null;
+            }),
+        );
+    }, PRESERVED_CACHES);
+    assert.deepEqual(REPORT.firstVisit.preserved, PRESERVED_CACHES, 'preserved cache contents are unchanged');
     assert.ok(!REPORT.firstVisit.caches.some((name) => /^bloom-pwa:\/:[0-9a-f]{16}$/.test(name)), 'no precache');
     assert.equal(
         await PAGE.evaluate(async () => (await navigator.serviceWorker.getRegistration()).updateViaCache),
