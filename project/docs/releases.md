@@ -1,3 +1,8 @@
+## v0.67.77 (2026-12-13)
+
+- [보간](../../modules/interpolation/README.md)에서 같은 방의 보정 시 평면 숫자 포즈의 작업 배열을 재사용하고 같은 Euler 회전값을 다시 쓰지 않습니다. 이전 표시 모델의 무효화와 방 전환 시 세대 교체는 유지합니다.
+- [3D 자세 보정](../../modules/three-kit/README.md)은 위치·회전·크기별로 실제 보정이 필요할 때 임시 객체를 만들고 다음 보정에 재사용합니다.
+
 ## v0.67.76 (2026-12-13)
 
 - [액터 보간](../../modules/interpolation/README.md)을 추가했습니다. `ActorRegistry`에서 루트와 관절을 함께 등록하고 순간이동과 제거를 처리합니다. `TransformPose`와 `SpritePose`를 같은 시계에서 사용할 수 있습니다.

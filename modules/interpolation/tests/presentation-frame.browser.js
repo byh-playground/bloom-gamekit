@@ -58,6 +58,37 @@ export async function runFrameChecks(page) {
         MOB.position.x = 90;
         TICK(2);
         ACTORS.present(CLOCK.frame(101), () => CHECK(MOB.position.x === 90, 'teleport resets all tracks'));
+        // 같은 방의 연속 보정은 기존 세대로 새 자세를 표시한다. 과거 모델은 다시 유효해지지 않는다.
+        const LIVING = ACTORS.capture()[0];
+        const MOB_SOURCE = LIVING.source;
+        const MOB_GENERATION = LIVING.generation;
+        const OLD_MOB = ACTORS.modelFor(CLOCK.frame(102), MOB);
+        for (const REVISION of [1, 2, 3]) {
+            MOB.position.x = 80 - REVISION;
+            MOB.rotation.y = REVISION * 0.25;
+            const NOW = 102 + REVISION;
+            CLOCK.capture(
+                { revision: REVISION, sequence: 0, timeMs: 50, mode: 'reset', entities: ACTORS.capture() },
+                NOW,
+            );
+            const FRAME = CLOCK.frame(NOW);
+            CHECK(
+                LIVING.generation === MOB_GENERATION && LIVING.source === MOB_SOURCE,
+                'correction keeps the live actor',
+            );
+            CHECK(FRAME.modelFor(OLD_MOB) === null, 'old model stays invalid across repeated corrections');
+            CHECK(ACTORS.modelFor(FRAME, MOB).x === 80 - REVISION, 'new revision publishes the corrected value');
+            ACTORS.present(FRAME, () => {
+                CHECK(MOB.position.x === 80 - REVISION && MOB.rotation.y === REVISION * 0.25, 'corrected pose snaps');
+                MOB.rotation.y = -1;
+            });
+            CHECK(MOB.rotation.y === REVISION * 0.25, 'draw changes are restored after correction');
+        }
+        ACTORS.reset();
+        CHECK(
+            LIVING.generation === MOB_GENERATION + 1 && LIVING.source !== MOB_SOURCE,
+            'room change replaces actor sources',
+        );
         ENEMY.destroy();
         CHECK(ACTORS.capture().length === 0, 'despawn releases all parts');
         const CORRECTION = new CORRECTION_OFFSET({ durationMs: 100 });

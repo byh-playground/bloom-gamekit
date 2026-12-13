@@ -737,7 +737,9 @@ export class PresentationRuntime {
                     OLD_PATH = OLD?.path,
                     OLD_TIME_MS = OLD?.timeMs,
                     MODEL = SAME ? OLD.model : {},
-                    SAMPLE_VALUES = SAME ? OLD.sampleValues : undefined;
+                    // 같은 액터의 새 revision도 숫자 작업 배열은 공유할 수 있다.
+                    // 첫 표본이 모든 칸을 덮어쓴다. 외부 모델은 위에서 새로 만든다.
+                    SAMPLE_VALUES = SAME || (MATCHES && PLAN.flatNumeric) ? OLD.sampleValues : undefined;
                 TRACK.id = ENTITY.id;
                 TRACK.generation = GENERATION;
                 TRACK.plan = PLAN;

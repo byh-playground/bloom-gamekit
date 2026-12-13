@@ -158,6 +158,8 @@ three.js가 필요한 API는 모두 **첫 인자로 three.js 네임스페이스�
 
 `createPoseCorrection(THREE, { durationMs: 100, position: true })`을 표시 객체마다 만듭니다. 롤백 뒤 첫 표시에서 `correct(lastShown, node, frameTimeMs)`를 부릅니다. `lastShown`은 실제로 마지막에 그린 자세이며 `node`에는 이번 프레임의 보정 전 표시 자세를 먼저 적용합니다. 보정기가 바뀐 `position`·`quaternion`·`scale` 필드를 복사하며 반환값으로 보정이 필요한지 알립니다.
 
+위치·회전·크기의 임시 벡터와 쿼터니언은 각 변환에 실제 보정이 처음 필요할 때 만듭니다. 같은 표시 객체에 보정기를 유지하면 `reset()` 후에도 이 공간을 재사용합니다.
+
 매 프레임 새 표시 자세를 적용한 뒤 `apply(node, frameTimeMs)`로 보정분을 더합니다. 위치와 스케일은 차이를 선형으로 줄이고, 회전은 대상의 로컬 회전 차이를 최단 쿼터니언 호로 줄입니다. 렌더가 끝나면 시뮬레이션과 공유하는 객체의 원래 변환을 복원합니다. `apply`의 반환값은 임시 변환을 적용했는지 나타냅니다. 위치를 따로 보정하는 표시 경로에는 `position: false`를 사용하고, 부활·순간이동처럼 새 자세를 바로 표시하는 경우 `reset()`을 호출합니다.
 
 ## 셰이더 주입과 지원 revision

@@ -64,6 +64,10 @@ export class ActorRegistry {
         return this.#actors.delete(root);
     }
 
+    /**
+     * 방 교체처럼 모든 액터의 세대를 끊을 때 호출합니다.
+     * 같은 방의 보정은 생존 액터를 유지하고 새 revision의 reset 또는 rollback 패킷을 캡처합니다.
+     */
     reset() {
         for (const ACTOR of this.#actors.values()) {
             resetParts(ACTOR.parts);
