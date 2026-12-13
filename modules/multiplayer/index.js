@@ -5,6 +5,7 @@ import { createLoop } from '../simloop/index.js';
 import { DEFAULT_CONFIRMED_INTERVAL, StarRollbackReplica, validateStarRollbackAdapter } from './star-rollback.js';
 import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';
 
+export { ActorRegistry, TransformPose, SpritePose } from '../interpolation/index.js';
 export { CorrectionOffset, PresentationRuntime, RenderObject };
 export { createMultiplayerInputBridge } from './input-bridge.js';
 export * from '../region-sync/index.js';

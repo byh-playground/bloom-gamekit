@@ -2,6 +2,9 @@
 export async function runFrameChecks(page) {
     return page.evaluate(async () => {
         const {
+            ActorRegistry: REGISTRY,
+            TransformPose: TRANSFORM,
+            SpritePose: SPRITE,
             RenderObject: R,
             PresentationRuntime: PRESENTATION_RUNTIME,
             InterpolationTimeline: INTERPOLATION_TIMELINE,
@@ -12,6 +15,51 @@ export async function runFrameChecks(page) {
                 throw new Error(message);
             }
         };
+
+        const ACTORS = new REGISTRY({ adapter: SPRITE });
+        const CLOCK = new PRESENTATION_RUNTIME({ stepMs: 50 });
+        const VECTOR = () => ({
+            x: 0,
+            y: 0,
+            z: 0,
+            set(x, y, z) {
+                this.x = x;
+                this.y = y;
+                this.z = z;
+            },
+        });
+        const MOB = { position: VECTOR(), rotation: VECTOR() };
+        const SHADOW = { x: 0, y: 0, z: 1, rotation: 3 };
+        const PLAYER = { x: 0, y: 0, z: 0, rotation: 0 };
+        const ENEMY = ACTORS.create(MOB, { adapter: TRANSFORM });
+        ENEMY.add(SHADOW);
+        ACTORS.create(PLAYER, { mode: 'predicted' });
+        const TICK = (sequence) =>
+            CLOCK.capture({ revision: 0, sequence, timeMs: sequence * 50, entities: ACTORS.capture() }, sequence * 50);
+        TICK(0);
+        MOB.position.x = SHADOW.x = PLAYER.x = 3;
+        MOB.rotation.y = 1.5;
+        SHADOW.rotation = -3;
+        TICK(1);
+        for (const I of [1, 2]) {
+            ACTORS.present(CLOCK.frame(50 + (I * 1000) / 60), () => {
+                CHECK(
+                    Math.abs(MOB.position.x - I) < 1e-6 && Math.abs(MOB.rotation.y - I * 0.5) < 1e-6,
+                    '20 TPS position and heading advance at 60 Hz',
+                );
+                CHECK(
+                    Math.abs(SHADOW.x - I) < 1e-6 && Math.abs(SHADOW.rotation) > 3 && PLAYER.x === 3,
+                    'sprite follows shortest arc and predicted input remains current',
+                );
+            });
+            CHECK(MOB.position.x === 3 && SHADOW.rotation === -3, 'simulation restored after drawing');
+        }
+        ENEMY.reset();
+        MOB.position.x = 90;
+        TICK(2);
+        ACTORS.present(CLOCK.frame(101), () => CHECK(MOB.position.x === 90, 'teleport resets all tracks'));
+        ENEMY.destroy();
+        CHECK(ACTORS.capture().length === 0, 'despawn releases all parts');
         const CORRECTION = new CORRECTION_OFFSET({ durationMs: 100 });
         CORRECTION.correct(10, 0, 0);
         CHECK(CORRECTION.sample(0, 0) === 10, 'correction starts from the displayed value');

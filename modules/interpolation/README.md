@@ -7,6 +7,32 @@
 - 고정 tick 시뮬레이션의 결과를 **렌더 프레임 사이에서 부드럽게** 그리고 싶을 때. 새 snapshot이 와도 지금 그리던 곡선에서 이어 갑니다(continuous retarget).
 - 그려지는 객체의 필드별 보간 방식(위치·선형·각도 등)을 스키마 하나로 정하고 싶을 때(`RenderObject.renderSchema`).
 
+## 액터 생성과 함께 보간 등록
+
+소울모리처럼 시뮬레이션과 화면이 노드를 공유하면 생성 함수에서 한 번 등록합니다. 같은 번들(interpolation 또는 multiplayer)에서 런타임과 어댑터를 함께 가져오세요.
+
+```js
+const actors = new ActorRegistry({ adapter: TransformPose });
+const mob = actors.create(root);
+mob.add(rig);
+actors.create(player, { mode: 'predicted' });
+actors.create(sprite, { adapter: SpritePose });
+
+// 전투 틱마다 전체 목록을 즉시 전달합니다.
+runtime.capture({ revision, sequence, timeMs, entities: actors.capture() }, now);
+
+// 화면 프레임마다 동기 호출합니다.
+actors.present(runtime.frame(now), () => {
+    SpritePose.writeMatrix(instance.matrix, sprite, width, height);
+    instance.z = sprite.z;
+    draw();
+});
+```
+
+- TransformPose는 position과 rotation에 set(x, y, z)가 있는 노드를 받습니다. SpritePose는 x, y, z, rotation(라디안)을 읽고 Pbr2DRenderer에 제출할 단위 사각형의 행렬을 만들 수 있습니다. 정렬과 그리기는 게임이 담당합니다.
+- 새 렌더러는 RenderObject를 상속해 정적 renderSchema, capture(out, node, phase), apply(node, pose)를 구현합니다. snapshot 단계는 보간 목표를, restore 단계는 그리기 직전의 실제 값을 저장합니다. apply는 둘 다 받아야 합니다. 부품은 add(node, adapter)로 등록하며 기본값은 레지스트리의 어댑터입니다.
+- 순간이동 직후 mob.reset()을 호출하고 다음 틱을 캡처합니다. 방 전환 시 actors.reset()과 기존 시계의 revision 및 reset 패킷을 함께 사용합니다. mob.destroy()는 부품까지 해제합니다. 장면과 GPU 자원 해제는 게임에서 처리합니다.
+
 ## 쓰는 모양
 
 ```js
