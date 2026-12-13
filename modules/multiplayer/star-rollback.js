@@ -36,19 +36,12 @@ class GraphHistory {
     #maxBytes;
     #estimate;
     #estimatedBytes = 0;
-    #joinInterval;
-    #join;
 
-    constructor(size, maxBytes, estimate, joinInterval) {
+    constructor(size, maxBytes, estimate) {
         this.#slots = new Array(size);
         this.#size = size;
         this.#maxBytes = maxBytes;
         this.#estimate = estimate;
-        this.#joinInterval = joinInterval;
-    }
-
-    get join() {
-        return this.#join;
     }
 
     get(tick) {
@@ -66,13 +59,7 @@ class GraphHistory {
             estimatedBytes = Math.ceil(estimatedBytes);
         }
         const INDEX = tick % this.#size;
-        // 확정 전용 모드는 로컬 슬롯 하나와 선택적으로 합류용 과거 그래프 하나를 둔다.
-        // 같은 그래프를 공유하는 동안은 한 번만 계상한다.
-        const REFRESH_JOIN =
-            this.#joinInterval !== undefined &&
-            (!this.#join || tick === this.#join.tick || tick - this.#join.tick >= this.#joinInterval);
-        const LIVE = this.#estimatedBytes - (this.#slots[INDEX]?.estimatedBytes ?? 0) + estimatedBytes;
-        const NEXT = LIVE + (REFRESH_JOIN ? 0 : (this.#join?.estimatedBytes ?? 0));
+        const NEXT = this.#estimatedBytes - (this.#slots[INDEX]?.estimatedBytes ?? 0) + estimatedBytes;
         if (NEXT > this.#maxBytes) {
             throw Object.assign(new RangeError('star rollback graph history byte budget'), {
                 code: 'history-capacity',
@@ -83,10 +70,7 @@ class GraphHistory {
             });
         }
         this.#slots[INDEX] = { tick, graph, estimatedBytes };
-        this.#estimatedBytes = LIVE;
-        if (REFRESH_JOIN) {
-            this.#join = this.#slots[INDEX];
-        }
+        this.#estimatedBytes = NEXT;
     }
 
     discardBefore(tick) {
@@ -155,10 +139,9 @@ export class StarRollbackReplica {
     #onConfirmed;
     #history;
     #graphMode;
-    #confirmedReplayTicks;
-    #joinSnapshotTicks;
+    #confirmedSnapshotIntervalTicks;
     #anchorTick;
-    #confirmedTail;
+    #confirmedCommands;
     #reuseHistoryBuffers;
     #tick;
     #nextPredictionAt = null;
@@ -184,8 +167,7 @@ export class StarRollbackReplica {
         tickMs,
         maxHistoryBytes,
         maxGraphHistoryBytes,
-        confirmedReplayTicks,
-        joinSnapshotTicks,
+        confirmedSnapshotIntervalTicks,
         reservationLeadTicks,
         primeHeadroomTicks = 0,
         pollAcceptedCommands,
@@ -203,14 +185,10 @@ export class StarRollbackReplica {
             throw new TypeError('Star rollback requires a local ID and deterministic callbacks');
         }
         this.#graphMode = validateStarRollbackAdapter(adapter);
-        if (confirmedReplayTicks !== undefined) {
-            if (!this.#graphMode) {
-                throw new TypeError('confirmedReplayTicks requires a graph snapshot adapter');
-            }
-            this.#confirmedReplayTicks = confirmedReplayTicks;
-            this.#joinSnapshotTicks = joinSnapshotTicks;
-            this.#confirmedTail = new Map();
+        if (confirmedSnapshotIntervalTicks && !this.#graphMode) {
+            throw new TypeError('confirmedSnapshotIntervalTicks requires a graph snapshot adapter');
         }
+        this.#confirmedSnapshotIntervalTicks = confirmedSnapshotIntervalTicks;
         if (!this.#graphMode && maxGraphHistoryBytes !== undefined) {
             throw new TypeError(
                 'rollback maxGraphHistoryBytes requires a graph snapshot adapter (saveGraph/loadGraph); ' +
@@ -244,6 +222,10 @@ export class StarRollbackReplica {
         this.#onEvent = onEvent;
         this.#onConfirmed = onConfirmed;
         this.#tick = this.#replica.tick;
+        if (confirmedSnapshotIntervalTicks) {
+            this.#anchorTick = this.#tick;
+            this.#confirmedCommands = [];
+        }
     }
 
     /** Pass to the normal region transport. Do not advance it independently. */
@@ -261,7 +243,7 @@ export class StarRollbackReplica {
         return this.#replica.tick;
     }
 
-    /** Keep membership and other game-owned timeline events at or after this tick. */
+    /** Oldest game-owned timeline tick still needed for replay and the tick exported by saveConfirmed(). */
     get rollbackBaseTick() {
         return this.#anchorTick ?? this.confirmedBoundary;
     }
@@ -293,10 +275,9 @@ export class StarRollbackReplica {
             // Unset graph budget follows the byte budget, preserving the
             // pre-existing behavior for graph consumers.
             return new GraphHistory(
-                this.#confirmedTail ? 1 : this.#window + 1,
+                this.#confirmedSnapshotIntervalTicks ? 1 : this.#window + 1,
                 this.#maxGraphHistoryBytes ?? this.#maxHistoryBytes,
                 this.#adapter.estimateGraphBytes,
-                this.#joinSnapshotTicks,
             );
         }
         const HISTORY = this.#reuseHistoryBuffers ? ReusableStateHistory : StateHistory;
@@ -311,56 +292,12 @@ export class StarRollbackReplica {
         return BYTES;
     }
 
-    #saveAnchor(tick) {
-        if (tick !== this.#anchorTick) {
-            this.#history.put(tick, this.#adapter.saveGraph());
-            this.#anchorTick = tick;
-            this.#confirmedTail.clear();
+    // 첫 예측 직전 혹은 첫 조회 시점에만 시작 상태를 확보한다. 어댑터가
+    // 복제본을 만든 뒤 시작 상태를 설치할 수 있으므로 생성자에서는 캡처하지 않는다.
+    #ensureConfirmedGraph() {
+        if (this.#tick === this.#anchorTick && !this.#history.get(this.#tick)) {
+            this.#history.put(this.#tick, this.#adapter.saveGraph());
         }
-    }
-
-    #requireExporter() {
-        if (typeof this.#adapter.exportConfirmed !== 'function') {
-            throw new Error('Graph rollback export requires adapter.exportConfirmed');
-        }
-    }
-
-    #exportGraph(tick, graph) {
-        const BYTES = this.#adapter.exportConfirmed(graph);
-        if (!(BYTES instanceof Uint8Array)) {
-            throw new TypeError('exportConfirmed must return Uint8Array bytes');
-        }
-        return { tick, bytes: Uint8Array.from(BYTES) };
-    }
-
-    /** Tick saveJoinSnapshot() would export. A donor can reuse encoded bytes for this replica and tick. */
-    get joinSnapshotTick() {
-        const JOIN = this.#history.join;
-        if (JOIN && (this.#tick !== this.confirmedBoundary || this.#tick - JOIN.tick < this.#joinSnapshotTicks)) {
-            return JOIN.tick;
-        }
-        return this.rollbackBaseTick;
-    }
-
-    /**
-     * 합류자는 반환된 tick부터 서버의 확정 입력과 멤버십을 따라잡는다.
-     * 예측 중에는 합류용 그래프를 새로 만들기 위해 월드를 되감지 않는다.
-     */
-    saveJoinSnapshot() {
-        this.#checkIdle();
-        if (!this.#confirmedTail) {
-            return this.saveConfirmed();
-        }
-        this.#requireExporter();
-        const TICK = this.joinSnapshotTick;
-        if (TICK === this.#history.join?.tick) {
-            return this.#exportGraph(TICK, this.#history.join.graph);
-        }
-        // 예측 전 첫 요청 또는 예측 없이 확정 틱만 진행하는 경우다.
-        if (TICK === this.#tick) {
-            this.#saveAnchor(TICK);
-        }
-        return this.#exportGraph(TICK, this.#history.get(TICK).graph);
     }
 
     /**
@@ -368,26 +305,34 @@ export class StarRollbackReplica {
      * adapters must provide exportConfirmed(graph) to encode the retained
      * confirmed graph; without it this throws instead of leaking an opaque
      * graph (or a token standing in for one) as if it were donor bytes.
-     * In confirmed-only mode an exact read may synchronously replay the
-     * confirmed tail and the previous predictions. Use saveJoinSnapshot()
-     * for a donor whose journal covers an older tick.
      */
     saveConfirmed() {
         this.#checkIdle();
-        const TICK = this.confirmedBoundary;
+        const TICK = this.rollbackBaseTick;
         if (this.#graphMode) {
-            this.#requireExporter();
-            if (this.#tick === TICK) {
-                return this.#exportGraph(TICK, this.#adapter.saveGraph());
+            if (typeof this.#adapter.exportConfirmed !== 'function') {
+                throw new Error('Graph rollback saveConfirmed requires adapter.exportConfirmed');
             }
-            if (this.#confirmedTail && this.#anchorTick !== TICK) {
-                this.#refreshExact();
+            let graph;
+            let retained = true;
+            if (this.#confirmedSnapshotIntervalTicks) {
+                this.#ensureConfirmedGraph();
             }
-            const RECORD = this.#history.get(TICK);
-            if (!RECORD) {
+            if (!this.#confirmedSnapshotIntervalTicks && this.#tick === TICK) {
+                graph = this.#adapter.saveGraph();
+            } else {
+                const RECORD = this.#history.get(TICK);
+                retained = RECORD !== undefined;
+                graph = RECORD?.graph;
+            }
+            if (!retained) {
                 throw new Error('Star rollback confirmed graph is no longer retained');
             }
-            return this.#exportGraph(TICK, RECORD.graph);
+            const BYTES = this.#adapter.exportConfirmed(graph);
+            if (!(BYTES instanceof Uint8Array)) {
+                throw new TypeError('exportConfirmed must return Uint8Array bytes');
+            }
+            return { tick: TICK, bytes: Uint8Array.from(BYTES) };
         }
         const BYTES =
             this.#tick === TICK ? Uint8Array.from(this.#snapshotBytes()) : this.#history.get(TICK).bytes.slice();
@@ -614,10 +559,9 @@ export class StarRollbackReplica {
 
     #step(tick, commands, predicted, resimulating) {
         if (predicted) {
-            if (this.#confirmedTail) {
-                // Only the state immediately BEFORE the first predicted step is confirmed.
-                if (tick === this.confirmedBoundary) {
-                    this.#saveAnchor(tick);
+            if (this.#confirmedSnapshotIntervalTicks) {
+                if (!resimulating) {
+                    this.#ensureConfirmedGraph();
                 }
             } else if (this.#graphMode) {
                 this.#history.put(tick, this.#adapter.saveGraph());
@@ -626,11 +570,30 @@ export class StarRollbackReplica {
             }
             this.#predicted.set(tick, commands);
         }
+        if (!predicted && this.#confirmedSnapshotIntervalTicks > 1) {
+            this.#ensureConfirmedGraph();
+        }
         this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
         this.#tick = tick + 1;
+        if (!predicted && this.#confirmedSnapshotIntervalTicks) {
+            // 배치가 중간 경계를 건너도 각 경계에서만 정확히 한 번 저장한다.
+            if (this.#tick - this.#anchorTick === this.#confirmedSnapshotIntervalTicks) {
+                this.#history.put(this.#tick, this.#adapter.saveGraph());
+                this.#anchorTick = this.#tick;
+                this.#confirmedCommands.length = 0;
+            } else {
+                this.#confirmedCommands[tick - this.#anchorTick] = commands;
+            }
+        }
     }
 
-    #restore(tick) {
+    #replayConfirmedTail(boundary) {
+        while (this.#tick < boundary) {
+            this.#step(this.#tick, this.#confirmedCommands[this.#tick - this.#anchorTick], false, true);
+        }
+    }
+
+    #restore(tick, keepPredictions = false) {
         const RECORD = this.#history.get(tick);
         if (!RECORD) {
             throw new Error('Star rollback history lost its required boundary');
@@ -642,56 +605,14 @@ export class StarRollbackReplica {
         }
         this.#tick = tick;
         this.#history.invalidateAfter(tick);
+        if (keepPredictions) {
+            return;
+        }
         for (const TICK of this.#predicted.keys()) {
             if (TICK >= tick) {
                 this.#predicted.delete(TICK);
             }
         }
-    }
-
-    #restoreConfirmed() {
-        this.#restore(this.rollbackBaseTick);
-        while (this.#tick < this.confirmedBoundary) {
-            this.#step(this.#tick, this.#confirmedTail.get(this.#tick), false, true);
-        }
-    }
-
-    #refreshExact() {
-        const TARGET = this.#tick;
-        // A read must reproduce exactly the predictions already drawn, even
-        // if newer reservations have arrived since the last advanceFrame.
-        const COMMANDS = new Map(this.#predicted);
-        const FROM = this.rollbackBaseTick;
-        this.#busy = true;
-        try {
-            this.#onEvent?.({ type: 'rollback', from: FROM, target: TARGET });
-            this.#restoreConfirmed();
-            while (this.#tick < TARGET) {
-                this.#step(this.#tick, COMMANDS.get(this.#tick), true, true);
-            }
-            this.#reconciled(FROM, TARGET, this.#dirtyFrom >= TARGET);
-        } catch (error) {
-            this.#failed = true;
-            throw error;
-        } finally {
-            this.#busy = false;
-            this.#drainReceipts();
-        }
-    }
-
-    #reconciled(from, target, maintenance) {
-        this.#onEvent?.({ type: 'reconciled', from, target, ...(maintenance ? { maintenance: true } : {}) });
-    }
-
-    #discardConfirmed() {
-        if (this.#confirmedTail) {
-            if (this.#tick !== this.confirmedBoundary) {
-                return;
-            }
-            this.#confirmedTail.clear();
-            this.#anchorTick = undefined;
-        }
-        this.#history.discardBefore(this.confirmedBoundary);
     }
 
     /** Restore the confirmed world and discard local guesses; do not discard received authority. */
@@ -702,12 +623,11 @@ export class StarRollbackReplica {
             const FROM = this.confirmedBoundary;
             const TARGET = this.#tick;
             if (TARGET > FROM) {
-                this.#restoreConfirmed();
-                if (this.#confirmedTail) {
-                    this.#discardConfirmed();
-                } else {
-                    this.#history = this.#newHistory();
-                }
+                this.#restore(this.rollbackBaseTick);
+                this.#replayConfirmedTail(FROM);
+            }
+            if (TARGET > FROM && !this.#confirmedSnapshotIntervalTicks) {
+                this.#history = this.#newHistory();
             }
             this.#predicted.clear();
             this.#pending.clear();
@@ -795,40 +715,48 @@ export class StarRollbackReplica {
             from = Math.min(from, this.#retirePending(BOUNDARY, lastConfirmedSequence));
             this.#dirtyFrom = Infinity;
             let changed = RESET_CHANGED;
-            let unchanged;
-            if (this.#confirmedTail && this.#tick > BASE) {
-                for (const FRAME of SEALED) {
-                    this.#confirmedTail.set(FRAME.tick, FRAME.commands);
-                }
-                // A correction must start from the retained confirmed state.
-                // For a long run of matching predictions bound the extra replay
-                // independently from join cadence. No rewind when already caught up.
-                if (from < this.#tick) {
+            let maintenance = false;
+            if (this.#confirmedSnapshotIntervalTicks && this.#tick > BASE) {
+                if (from < this.#tick || BOUNDARY - this.#anchorTick >= this.#confirmedSnapshotIntervalTicks) {
+                    maintenance = from >= this.#tick;
                     from = this.#anchorTick;
-                } else if (BOUNDARY < this.#tick && BOUNDARY - this.#anchorTick >= this.#confirmedReplayTicks) {
-                    // 재실행 도중 수신한 입력까지 같아야 연출 초기화를 생략할 수 있다.
-                    unchanged = new Map(this.#predicted);
-                    from = this.#anchorTick;
+                } else {
+                    // 일치하는 예측이 저장 경계를 지나지 않으면 입력만 추가한다.
+                    for (const FRAME of SEALED) {
+                        this.#confirmedCommands[FRAME.tick - this.#anchorTick] = FRAME.commands;
+                    }
                 }
             }
             if (from < this.#tick) {
-                this.#restore(from);
-                if (!this.#confirmedTail) {
-                    this.#history.discardBefore(BOUNDARY);
-                }
-                this.#onEvent?.({ type: 'rollback', from, target: TARGET });
-                replayTicks(from, TARGET, (tick) => {
-                    const CANONICAL = tick < BASE ? this.#confirmedTail.get(tick) : SEALED[tick - BASE]?.commands;
-                    if (CANONICAL === undefined) {
-                        this.#pollReplayCommands(tick);
-                    }
-                    const COMMANDS = CANONICAL ?? this.#predictionCommands(tick);
-                    if (unchanged && tick >= BOUNDARY && !equalCommands(unchanged.get(tick) ?? EMPTY, COMMANDS)) {
-                        unchanged = undefined;
-                    }
-                    this.#step(tick, COMMANDS, tick >= BOUNDARY, true);
+                this.#restore(from, maintenance);
+                this.#history.discardBefore(this.rollbackBaseTick);
+                this.#onEvent?.({
+                    type: 'rollback',
+                    from,
+                    target: TARGET,
+                    ...(maintenance ? { maintenance: true } : {}),
                 });
-                this.#reconciled(from, TARGET, Boolean(unchanged));
+                // 이미 화면에 표시했던 틱이다. 확정 입력을 먼저 한 번씩만 적용하되
+                // resimulating으로 효과음·이펙트가 두 번 재생되지 않도록 한다.
+                this.#replayConfirmedTail(BASE);
+                while (this.#tick < BOUNDARY) {
+                    this.#step(this.#tick, SEALED[this.#tick - BASE].commands, false, true);
+                }
+                replayTicks(this.#tick, TARGET, (tick) => {
+                    this.#pollReplayCommands(tick);
+                    const COMMANDS = this.#predictionCommands(tick);
+                    // 재실행 중 실제 수락 명령을 받았으면 표시 보정도 필요하다.
+                    if (maintenance && !equalCommands(this.#predicted.get(tick) ?? EMPTY, COMMANDS)) {
+                        maintenance = false;
+                    }
+                    this.#step(tick, COMMANDS, true, true);
+                });
+                this.#onEvent?.({
+                    type: 'reconciled',
+                    from,
+                    target: TARGET,
+                    ...(maintenance ? { maintenance: true } : {}),
+                });
                 changed = true;
             } else {
                 while (this.#tick < BOUNDARY) {
@@ -836,8 +764,8 @@ export class StarRollbackReplica {
                     changed = true;
                 }
             }
-            if (SEALED.length || (this.#confirmedTail && this.#tick === BOUNDARY && changed)) {
-                this.#discardConfirmed();
+            if (SEALED.length) {
+                this.#history.discardBefore(this.rollbackBaseTick);
                 for (const TICK of this.#predicted.keys()) {
                     if (TICK < BOUNDARY) {
                         this.#predicted.delete(TICK);
