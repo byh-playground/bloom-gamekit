@@ -23,7 +23,7 @@
     },
     {
       "file": "deterministic.js",
-      "sha256": "4630d6a726f912a5445fb501974aa5333e2c172ca4ba6aa629ee5e663a1b0017"
+      "sha256": "5aab3f06475c81a3e97cb76c59da199e0f25a6bb074786e41df42f8fe439f924"
     },
     {
       "file": "simloop.js",
@@ -67,7 +67,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "cd323d54db39a609b87081819501594ad464259741de32e4a02bf01478b37c6a"
+      "sha256": "7ddc25c93cdd9873de8587d6080324d1e0e7d0c832dee67891c2ff20e059ca0a"
     },
     {
       "file": "replay.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "399f150a2ce2de289345ba3e5f6539a4626fb6253b791a46f471fafef5e61a8b"
+      "sha256": "f789d0ccec848c87668452e2fe8a212d4ace4fe86663ff85d5688fa0d0ed34dc"
     },
     {
       "file": "camera.js",

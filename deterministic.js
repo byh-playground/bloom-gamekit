@@ -1,3 +1,105 @@
+// modules/deterministic/cow-component.js
+var NUMERIC_ARRAYS = /* @__PURE__ */ new Set([
+  Int8Array,
+  Uint8Array,
+  Uint8ClampedArray,
+  Int16Array,
+  Uint16Array,
+  Int32Array,
+  Uint32Array,
+  Float32Array,
+  Float64Array
+]);
+function createCowComponent({ capacity, width = 1, blockSize = 32, ArrayType: arrayType = Float64Array }) {
+  if (!NUMERIC_ARRAYS.has(arrayType)) {
+    throw new TypeError("ArrayType must be a numeric TypedArray constructor");
+  }
+  const BYTE_LENGTH = capacity * width * arrayType.BYTES_PER_ELEMENT;
+  for (const SIZE of [capacity, width, blockSize, BYTE_LENGTH]) {
+    if (!Number.isSafeInteger(SIZE) || SIZE < 1) {
+      throw new RangeError("Component dimensions and byte length must be positive safe integers");
+    }
+  }
+  let owner = {};
+  let blocks = Array.from({ length: Math.ceil(capacity / blockSize) }, (_unused, index) => ({
+    owner,
+    values: new arrayType(Math.min(blockSize, capacity - index * blockSize) * width)
+  }));
+  const TABLES = /* @__PURE__ */ new WeakMap();
+  let copiedBlocks = 0;
+  let copiedBytes = 0;
+  function saved(handle) {
+    const TABLE = TABLES.get(handle);
+    if (!TABLE) {
+      throw new TypeError("Expected a snapshot from this component");
+    }
+    return TABLE;
+  }
+  function offset(id, field) {
+    if (!Number.isInteger(id) || id < 0 || id >= capacity || !Number.isInteger(field) || field < 0 || field >= width) {
+      throw new RangeError("Component slot or field out of range");
+    }
+    return id % blockSize * width + field;
+  }
+  return {
+    byteLength: BYTE_LENGTH,
+    /** 현재 슬롯의 숫자 하나를 읽습니다. */
+    get(id, field = 0) {
+      const OFFSET = offset(id, field);
+      return blocks[Math.floor(id / blockSize)].values[OFFSET];
+    },
+    /** 최초 쓰기에만 복사합니다. 값의 반올림과 범위 변환은 지정한 TypedArray 규칙을 따릅니다. */
+    set(id, field, value) {
+      const OFFSET = offset(id, field);
+      if (typeof value !== "number") {
+        throw new TypeError("Component value must be a number");
+      }
+      const INDEX = Math.floor(id / blockSize);
+      if (!owner) {
+        blocks = blocks.slice();
+        owner = {};
+      }
+      let block = blocks[INDEX];
+      if (block.owner !== owner) {
+        block = { owner, values: block.values.slice() };
+        blocks[INDEX] = block;
+        copiedBlocks++;
+        copiedBytes += block.values.byteLength;
+      }
+      block.values[OFFSET] = value;
+    },
+    /** 이 인스턴스에서만 유효한 불변 핸들입니다. 전송에는 copyValues를 사용하세요. */
+    snapshot() {
+      const HANDLE = Object.freeze({});
+      TABLES.set(HANDLE, blocks);
+      owner = null;
+      return HANDLE;
+    },
+    /** 복원 직후의 첫 쓰기도 새 분기입니다. 같은 핸들로 여러 번 재실행할 수 있습니다. */
+    restore(handle) {
+      blocks = saved(handle);
+      owner = null;
+    },
+    /** 합류 요청 등에서 보관 중인 시점의 전체 값을 슬롯 순으로 독립 복사합니다. */
+    copyValues(handle) {
+      const RESULT = new arrayType(capacity * width);
+      let start = 0;
+      for (const BLOCK of saved(handle)) {
+        RESULT.set(BLOCK.values, start);
+        start += BLOCK.values.length;
+      }
+      return RESULT;
+    },
+    /** 누적 COW 복사량입니다. 참조 표와 전송용 복사는 제외하며 롤백해도 감소하지 않습니다. */
+    get copiedBlocks() {
+      return copiedBlocks;
+    },
+    get copiedBytes() {
+      return copiedBytes;
+    }
+  };
+}
+
 // modules/deterministic/utilities.js
 var COMPARE_IDS = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function integer(value, name, min = 0, max = 4294967295) {
@@ -1994,6 +2096,7 @@ export {
   SeededPRNG,
   SyncTestSession,
   BINARY_CODEC as binaryCodec,
+  createCowComponent,
   createSyncTestSession,
   createValueCodec,
   decodeStateGraph,
