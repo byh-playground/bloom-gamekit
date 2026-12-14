@@ -261,3 +261,17 @@ await preload.prepare(() => drawBothActualPasses());
 ```
 
 `prepare(draw)`는 모든 샘플을 사용 상태로 둔 채 실제 패스를 호출한 다음, 오디오처럼 별도 준비가 필요한 자원의 `prepare(resource)`를 순서대로 실행합니다. 샘플이 화면이나 장면 상태를 바꿀 때는 `try/finally`로 복구하고, `draw`가 비동기라면 완료까지 샘플을 유지합니다. 실제 조명·카메라·타깃 조합과 GPU 펜스, 제품의 오디오 제스처 정책은 게임이 결정합니다. 등록은 장면 로딩 전용이며 중복 ID나 준비 중·이후의 등록은 오류입니다.
+
+### 전투 소비용 자원
+
+`preload.registerFactory(id, create, { sample, prepare })`는 중복·늦은 등록을 먼저 검사하고, 통과한 경우에만 팩터리를 즉시 실행합니다. 반환값은 **준비가 끝난 뒤 자원을 읽는 함수**입니다. 준비 이전, 진행 중, 실패 이후에는 읽기가 오류입니다.
+
+```js
+const readSparks = preload.registerFactory('sparks', () => createSparks(), {
+    sample: (effect, draw) => effect.withSample(draw),
+});
+// start waits for preload.prepare(drawActualScene)
+const sparkEffect = readSparks();
+```
+
+게임 전환 시 새 장면마다 별도 레지스트리를 사용합니다. 워밍업 내부는 이미 만들어진 자원을 콜백 인자로 받고, 소비 함수는 호출하지 않습니다.
