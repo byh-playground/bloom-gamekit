@@ -1596,7 +1596,7 @@ function createPoseCorrection(three, { durationMs = 100, position = true } = {})
 var PreloadRegistry = class {
   #entries = /* @__PURE__ */ new Map();
   #phase = "collecting";
-  register(id, resource, { sample, prepare } = {}) {
+  #checkRegistration(id, { sample, prepare }) {
     if (this.#phase !== "collecting") {
       throw new Error(`Preload registration closed: ${id}`);
     }
@@ -1606,8 +1606,22 @@ var PreloadRegistry = class {
     if (!sample && !prepare) {
       throw new Error(`Missing preload work: ${id}`);
     }
-    this.#entries.set(id, { resource, sample, prepare });
+  }
+  register(id, resource, work = {}) {
+    this.#checkRegistration(id, work);
+    this.#entries.set(id, { ...work, resource });
     return resource;
+  }
+  registerFactory(id, create, work = {}) {
+    this.#checkRegistration(id, work);
+    const RESOURCE = create();
+    this.#entries.set(id, { ...work, resource: RESOURCE });
+    return () => {
+      if (this.#phase !== "ready") {
+        throw new Error(`Preload resource is not ready: ${id}`);
+      }
+      return RESOURCE;
+    };
   }
   async prepare(draw) {
     if (this.#phase !== "collecting") {
