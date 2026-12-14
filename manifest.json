@@ -67,7 +67,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "87308ae14250aeee509e170602f85734435262af8a310f71c84cda079d500534"
+      "sha256": "3e8bc75ff03c08f59966d87dc03125f01e9006792ccd4ad7ed1e3f7b117aac98"
     },
     {
       "file": "replay.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "ef46c5bcfdb575ad5f0ed78f377f7a45d2ff872b40d7ef3b14a1b02797548351"
+      "sha256": "276b07ba418d43bf4db24a027c764877529d09de9d6c11b943ba6ec612721906"
     },
     {
       "file": "camera.js",
@@ -179,7 +179,7 @@
     },
     {
       "file": "three-kit.js",
-      "sha256": "212e23d99a4a9c8a674b3595254f33055c75d209bf957166a96986707a23acf5"
+      "sha256": "40739b29126f073d014227a0ced7784ff57bd1a024b465e4808bca93fb699faa"
     },
     {
       "file": "pwa-build.mjs",
