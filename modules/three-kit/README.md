@@ -247,3 +247,17 @@ const cloud = new InstanceLayer(THREE, {
 
 - 고정 시나리오 `node modules/three-kit/tests/three-kit.e2e.mjs`(core): Node에서 저장소의 three(r186)로 `PartList`·`mergeColored`의 정점 수·물체 번호·거울 감김, 실제 내장 셰이더 주입, 주입 대상 없음 오류, 칸 넘침을 봅니다. GPU를 쓰지 않습니다.
 - 예제: [렌더링 예제의 three.js 탭](../rendering/examples/index.html)(three r180을 CDN에서 받아 넘김). 미리보기 시나리오(`project/tests/previews.mjs`)가 표시 수를 늘려도 2 draw이고 미리 컴파일 뒤 새 프로그램이 없는지, `warmUp` 뒤 숨겨 둔 레이어를 처음 그릴 때 새 버퍼·텍스처 할당이 없는지(`createBuffer`·`bufferData`·`createTexture`·`texStorage2D`·`texImage2D` 호출 수)를 봅니다.
+
+## 프리로드 등록 단일화
+
+`PreloadRegistry`는 장면별로 하나 생성합니다. 자원을 등록하면 등록한 객체 자체를 반환하므로 전투 소비자가 별도 목록을 관리하지 않습니다.
+
+```js
+const preload = new PreloadRegistry();
+const sparks = preload.register('sparks', createSparks(), {
+    sample: (effect, draw) => effect.withSample(draw),
+});
+await preload.prepare(() => drawBothActualPasses());
+```
+
+`prepare(draw)`는 모든 샘플을 사용 상태로 둔 채 실제 패스를 호출한 다음, 오디오처럼 별도 준비가 필요한 자원의 `prepare(resource)`를 순서대로 실행합니다. 샘플이 화면이나 장면 상태를 바꿀 때는 `try/finally`로 복구하고, `draw`가 비동기라면 완료까지 샘플을 유지합니다. 실제 조명·카메라·타깃 조합과 GPU 펜스, 제품의 오디오 제스처 정책은 게임이 결정합니다. 등록은 장면 로딩 전용이며 중복 ID나 준비 중·이후의 등록은 오류입니다.
