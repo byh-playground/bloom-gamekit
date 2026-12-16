@@ -324,6 +324,11 @@ async function verifyStaticEntries(browser, origin) {
             '<script type="module">import "pkg/leaf.js";</script>',
     );
     await REJECTS(BUILD_RELEASE(CONFIG), /mutable local import-map prefix/);
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><script>import("./leaf.js");</script>');
+    await REJECTS(BUILD_RELEASE(CONFIG), /local dynamic imports in classic scripts require a module entry/);
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><script src="./classic.js"></script>');
+    await writeFile(resolve(DIRECTORY, 'classic.js'), 'import("./leaf.js");');
+    await REJECTS(BUILD_RELEASE(CONFIG), /local dynamic imports in classic scripts require a module entry/);
     await PAGE.close();
     return { inlineWithoutMap: true, verifiedBundle: true, missingDependencyRejected: true };
 }

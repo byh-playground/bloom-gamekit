@@ -168,7 +168,11 @@ export async function discoverReleaseGraph(html, page, outDir, map) {
             if (MAPPED === null) {
                 throw graphError(`unable to resolve import ${JSON.stringify(REFERENCE)}`, importer.pathname);
             }
-            queue(new URL(MAPPED), 'module', importer.pathname);
+            const TARGET = new URL(MAPPED);
+            if (kind === 'script' && TARGET.origin === BASE.origin) {
+                throw graphError('local dynamic imports in classic scripts require a module entry', importer.pathname);
+            }
+            queue(TARGET, 'module', importer.pathname);
         }
     }
     const MAP_ENTRIES = [map.imports, ...Object.values(map.scopes ?? {})];
@@ -193,7 +197,11 @@ export async function discoverReleaseGraph(html, page, outDir, map) {
     }
     for (const [, TAG, SOURCE] of SOURCES.matchAll(INLINE)) {
         const INFO = resource(TAG);
-        if (INFO?.kind === 'module' && !INFO.reference) {
+        if (
+            INFO &&
+            !INFO.reference &&
+            (INFO.kind === 'module' || (INFO.kind === 'script' && /\bimport\b/.test(SOURCE)))
+        ) {
             imports(SOURCE, page, INFO.kind);
         }
     }
