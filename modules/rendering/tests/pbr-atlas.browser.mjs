@@ -82,6 +82,8 @@ export async function exercisePbrAtlas(page) {
         for (const M of [
             { ...MAPPING, width: 3 },
             { ...MAPPING, keys: { alias: 'missing' } },
+            { ...MAPPING, keys: { alias: ['left'] } },
+            { ...MAPPING, frames: { bad: { frame: Array(4), pivot: [0, 0] } } },
             { ...MAPPING, frames: { bad: { frame: [2, 0, 1, 5], pivot: [0, 0] } } },
         ]) {
             try {
@@ -126,7 +128,7 @@ export async function exercisePbrAtlas(page) {
     assert.deepEqual(RESULT.names, ['left', 'right', 'alias']);
     assert.deepEqual(RESULT.pivot, [-0.5, -2, 1, 5]);
     assert.equal(RESULT.alias && RESULT.shared && RESULT.noLeak && RESULT.released, true);
-    assert.deepEqual(RESULT.rejected, [true, true, true]);
+    assert.deepEqual(RESULT.rejected, [true, true, true, true, true]);
     assert.equal(RESULT.error, 0);
     assert.ok(RESULT.pixels[0][0] > RESULT.pixels[0][1]);
     assert.ok(RESULT.pixels[1][1] > RESULT.pixels[1][0]);

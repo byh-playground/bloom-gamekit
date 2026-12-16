@@ -11,7 +11,9 @@ import { format as PRETTIER } from 'prettier';
 // 샘플 게임 폴더를 만들어 배포물(dist/pwa-build.mjs·dist/pwa.js)로 PWA를 생성하고, 실제 Chromium에서
 // 첫 방문(설치 때 받는 파일 없음) → 파일 배포 후 새로고침 한 번에 새 버전 → 오프라인 새로고침에 마지막 버전을 확인한다.
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const { buildPwa: BUILD_PWA } = await import(new URL('dist/pwa-build.mjs', `file:///${ROOT.replace(/\\/g, '/')}`));
+const { buildPwa: BUILD_PWA, buildPwaRelease: BUILD_RELEASE } = await import(
+    new URL('dist/pwa-build.mjs', `file:///${ROOT.replace(/\\/g, '/')}`)
+);
 const SITE = await mkdtemp(resolve(tmpdir(), 'bloom-pwa-'));
 const GAMEKIT = `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@${'a'.repeat(40)}/probe.js`;
 const ICON = (color) =>
@@ -50,7 +52,9 @@ window.__prepareIsolation = async (timeoutMs) => {
 document.querySelector('#version').textContent = VERSION;
 `;
 const OPTIONS = (check) => ({
-    chromium,
+    chromium: process.env.PWA_CHROMIUM_PATH
+        ? { launch: () => chromium.launch({ executablePath: process.env.PWA_CHROMIUM_PATH }) }
+        : chromium,
     name: 'PWA Sample',
     shortName: '샘플',
     description: '오프라인으로 시작하는 샘플 게임 & "따옴표"',
@@ -84,15 +88,21 @@ const PNG_SIZE = (bytes) => {
 const TYPES = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
     '.webmanifest': 'application/manifest+json',
     '.png': 'image/png',
     '.svg': 'image/svg+xml',
 };
 // GitHub Pages처럼 max-age=600과 ETag를 보낸다. worker가 HTTP cache의 이전 파일을 쓰면 새 버전이 늦게 보인다.
 const SERVED = [];
+let cutReleaseModules = false;
 const SERVER = createServer(async (request, response) => {
     const PATH = decodeURIComponent(new URL(request.url, 'http://local').pathname);
     SERVED.push(PATH);
+    if (cutReleaseModules && PATH.startsWith('/release/src/')) {
+        request.socket.destroy();
+        return;
+    }
     try {
         const BYTES = await readFile(resolve(SITE, '.' + (PATH.endsWith('/') ? PATH + 'index.html' : PATH)));
         const ETAG = `"${createHash('sha256').update(BYTES).digest('hex').slice(0, 16)}"`;
@@ -185,6 +195,142 @@ async function verifyIsolation(browser, origin) {
     await COLD_PAGE.waitForFunction(() => document.querySelector('#version')?.textContent === 'two');
     await COLD_CONTEXT.close();
     return { staleController: true, oneReload: true, sameEntryIframe: true, stable: true, offline: true };
+}
+
+async function verifyReleaseUpdate(browser, origin) {
+    const PREFIX = 'release/';
+    const DIRECTORY = resolve(SITE, PREFIX, 'src');
+    const ENTRY = origin + '/' + PREFIX;
+    const HTML_PATH = PREFIX + 'index.html';
+    const LEGACY_HTML = HTML.replace('<p id="version">loading</p>', '<p id="version">loading</p><p id="old-only"></p>');
+    const CURRENT_HTML = HTML.replace(
+        '<title>PWA sample</title>',
+        '<title>PWA sample</title><link rel="stylesheet" href="./src/app.css">',
+    ).replace(
+        '<script type="module" src="src/main.js"></script>',
+        '<script type="importmap">{"imports":{"version":"./src/version.js"},"scopes":{"./src/main.js":{"version":"./src/scoped.js"}}}</script>' +
+            '<script type="module" src="./src/main.js"></script>',
+    );
+    await mkdir(resolve(DIRECTORY, 'nested'), { recursive: true });
+    await cp(resolve(SITE, 'src/pwa.js'), resolve(DIRECTORY, 'pwa.js'));
+    await writeFile(resolve(SITE, HTML_PATH), LEGACY_HTML);
+    await writeFile(
+        resolve(DIRECTORY, 'main.js'),
+        MAIN + "document.querySelector('#old-only').textContent = 'legacy';",
+    );
+    await writeFile(resolve(DIRECTORY, 'version.js'), "export const VERSION = 'one';");
+    const BASE = { ...OPTIONS(false), html: HTML_PATH, out: PREFIX };
+    await BUILD_PWA(BASE);
+    // Mimic a worker already controlling an installation from before URL generation.
+    const GENERATED = await readFile(resolve(SITE, HTML_PATH), 'utf8');
+    const META = GENERATED.slice(
+        GENERATED.indexOf('<!-- bloom-pwa:start -->'),
+        GENERATED.indexOf('<!-- bloom-pwa:end -->'),
+    );
+    const LEGACY_WITH_META = LEGACY_HTML.replace('<!-- bloom-pwa:start -->\n        ', () => META);
+    await writeFile(resolve(SITE, HTML_PATH), LEGACY_WITH_META);
+    const CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
+    try {
+        const PAGE = await CONTEXT.newPage();
+        await PAGE.goto(ENTRY);
+        await PAGE.waitForFunction(() => navigator.serviceWorker.controller && window.__pwa);
+        await PAGE.reload();
+        await PAGE.waitForFunction(async () => !!(await caches.match(location.href + 'src/main.js')));
+        await writeFile(resolve(SITE, HTML_PATH), CURRENT_HTML);
+        await writeFile(
+            resolve(DIRECTORY, 'main.js'),
+            "import { VERSION } from 'version';\n" +
+                "import { TAIL } from './nested/tail.js';\n" +
+                "document.querySelector('#version').textContent = VERSION + TAIL;",
+        );
+        await writeFile(resolve(DIRECTORY, 'version.js'), "export const VERSION = 'wrong';");
+        await writeFile(resolve(DIRECTORY, 'scoped.js'), "export const VERSION = 'two';");
+        await writeFile(resolve(DIRECTORY, 'nested/tail.js'), "export const TAIL = '!';");
+        await writeFile(resolve(DIRECTORY, 'app.css'), '#version { color: rgb(1, 2, 3); }');
+        const RELEASE = { html: HTML_PATH, out: PREFIX, check: false };
+        assert.deepEqual((await BUILD_PWA(BASE)).changed, ['index.html']);
+        assert.deepEqual((await BUILD_RELEASE({ ...RELEASE, check: true })).changed, []);
+        assert.deepEqual(
+            await readFile(resolve(SITE, PREFIX, 'sw.js'), 'utf8'),
+            await readFile(resolve(SITE, 'sw.js'), 'utf8'),
+            'versioned assets use the already active worker unchanged',
+        );
+        const CACHE_COLD = PAGE.waitForEvent('requestfailed', {
+            predicate: (request) => /\/src\/main\.js\?release=/.test(request.url()),
+        });
+        cutReleaseModules = true;
+        await PAGE.reload();
+        await CACHE_COLD;
+        assert.equal(await PAGE.textContent('#version'), 'loading', 'old full-URL cache is not substituted');
+        cutReleaseModules = false;
+        await PAGE.reload();
+        await PAGE.waitForFunction(() => document.querySelector('#version').textContent === 'two!');
+        assert.equal(
+            await PAGE.locator('#version').evaluate((element) => getComputedStyle(element).color),
+            'rgb(1, 2, 3)',
+        );
+        await PAGE.waitForFunction(async () => {
+            const ENTRY = document.querySelector('script[type=module]');
+            return ENTRY.src && Boolean(await caches.match(ENTRY.src));
+        });
+        await CONTEXT.setOffline(true);
+        await PAGE.reload();
+        await PAGE.waitForFunction(() => document.querySelector('#version').textContent === 'two!');
+        return { coldUpdate: true, retry: true, warmOffline: true };
+    } finally {
+        cutReleaseModules = false;
+        await CONTEXT.close();
+    }
+}
+
+async function verifyStaticEntries(browser, origin) {
+    const PREFIX = 'static/';
+    const DIRECTORY = resolve(SITE, PREFIX);
+    const HTML_PATH = PREFIX + 'index.html';
+    const CONFIG = { html: HTML_PATH, out: PREFIX, check: false };
+    const ENTRY = '<script type="module">import "./leaf.js";</script>';
+    await mkdir(DIRECTORY, { recursive: true });
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html>' + ENTRY);
+    const MISSING = await REJECTS(BUILD_RELEASE(CONFIG), /cannot load .*leaf\.js/);
+    assert.match(MISSING, /leaf\.js/);
+    assert.equal(await readFile(resolve(SITE, HTML_PATH), 'utf8'), '<!doctype html>' + ENTRY);
+    await writeFile(resolve(DIRECTORY, 'leaf.js'), "window.stage = 'inline';");
+    await BUILD_RELEASE(CONFIG);
+    const INLINE_HTML = await readFile(resolve(SITE, HTML_PATH), 'utf8');
+    assert.ok(INLINE_HTML.indexOf('type="importmap"') < INLINE_HTML.indexOf('type="module"'));
+    const PAGE = await browser.newPage();
+    await PAGE.goto(origin + '/' + PREFIX);
+    assert.equal(await PAGE.evaluate(() => window.stage), 'inline');
+
+    const CONTENT = "window.stage = 'bundle';";
+    const HASH = createHash('sha256').update(CONTENT).digest('hex').slice(0, 12);
+    await writeFile(resolve(DIRECTORY, 'app-' + HASH + '.js'), CONTENT);
+    await writeFile(
+        resolve(SITE, HTML_PATH),
+        '<!doctype html><script type="module" src="./app-' + HASH + '.js"></script>',
+    );
+    await BUILD_RELEASE(CONFIG);
+    const BUNDLE = await readFile(resolve(SITE, HTML_PATH), 'utf8');
+    assert.ok(BUNDLE.includes('src="./app-' + HASH + '.js" integrity='));
+    assert.ok(!BUNDLE.includes('?release='));
+    await PAGE.reload();
+    assert.equal(await PAGE.evaluate(() => window.stage), 'bundle');
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><link rel="stylesheet" href="./nested.css">');
+    await writeFile(resolve(DIRECTORY, 'nested.css'), '@import "./other.css";');
+    await REJECTS(BUILD_RELEASE(CONFIG), /CSS @import is unsupported/);
+    await writeFile(
+        resolve(SITE, HTML_PATH),
+        '<!doctype html><script type="importmap">{"imports":{"pkg/":"./"}}</script>' +
+            '<script type="module">import "pkg/leaf.js";</script>',
+    );
+    await REJECTS(BUILD_RELEASE(CONFIG), /mutable local import-map prefix/);
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><script>import("./leaf.js");</script>');
+    await REJECTS(BUILD_RELEASE(CONFIG), /local dynamic imports in classic scripts require a module entry/);
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><script src="./classic.js"></script>');
+    await writeFile(resolve(DIRECTORY, 'classic.js'), 'import("./leaf.js");');
+    await REJECTS(BUILD_RELEASE(CONFIG), /local dynamic imports in classic scripts require a module entry/);
+    await PAGE.close();
+    return { inlineWithoutMap: true, verifiedBundle: true, missingDependencyRejected: true };
 }
 
 let browser;
@@ -295,7 +441,7 @@ try {
     // 4. 실제 Chromium 첫 방문: worker가 페이지를 제어하고, 설치 때 받는 파일(precache)이 없다.
     await new Promise((done) => SERVER.listen(0, '127.0.0.1', done));
     const ORIGIN = `http://127.0.0.1:${SERVER.address().port}`;
-    browser = await chromium.launch();
+    browser = await chromium.launch({ executablePath: process.env.PWA_CHROMIUM_PATH });
     // Playwright는 route가 있는 동안 HTTP cache를 끈다. 배포·새로고침 단계는 route 없이 실제 HTTP cache로 확인한다.
     const CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
     const PAGE = await CONTEXT.newPage();
@@ -341,7 +487,8 @@ try {
 
     // 5. 배포가 파일을 바꾸면 새로고침 한 번에 새 버전이 열린다. sw.js는 다시 생성할 필요가 없다.
     await writeFile(resolve(SITE, 'src/version.js'), "export const VERSION = 'two';\n");
-    assert.deepEqual((await BUILD_PWA(OPTIONS(true))).changed, [], 'deploy needs no regeneration');
+    await REJECTS(BUILD_PWA(OPTIONS(true)), /out of date.*index\.html/);
+    assert.deepEqual((await BUILD_PWA(OPTIONS(false))).changed, ['index.html'], 'only HTML version URLs change');
     await PAGE.reload();
     await PAGE.waitForFunction(() => document.querySelector('#version').textContent !== 'loading');
     REPORT.afterDeploy = await PAGE.textContent('#version');
@@ -380,6 +527,8 @@ try {
     assert.equal(await BLOCKED_PAGE.evaluate(() => window.__prepareIsolation(50)), false);
     await BLOCKED.close();
     REPORT.isolation = await verifyIsolation(browser, ORIGIN);
+    REPORT.releaseAssets = await verifyReleaseUpdate(browser, ORIGIN);
+    REPORT.staticEntries = await verifyStaticEntries(browser, ORIGIN);
     console.log(JSON.stringify({ status: 'PASS', scenario: 'pwa', ...REPORT }));
 } finally {
     await browser?.close();

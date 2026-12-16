@@ -100,7 +100,7 @@ async function checkForUpdate() {
 - manifest의 `display`는 `standalone`, `id`는 `startUrl`입니다.
 - **결정론:** 같은 입력과 같은 Playwright Chromium(게임의 `playwright` 1.63.0)이면 같은 bytes를 씁니다. 바뀐 파일만 쓰므로 다시 실행해도 diff가 없습니다. 텍스트 파일은 줄바꿈(CRLF/LF) 차이를 같은 내용으로 봅니다. PNG는 Chromium 빌드·OS의 그리기 차이에 따라 다를 수 있습니다.
 - `check: true`는 아무것도 쓰지 않고, 바뀔 파일이 있으면 그 목록과 함께 던집니다. 반환값은 `{ files, changed }`(out 기준 경로)입니다.
-- sw.js는 게임 파일의 목록·내용과 무관한 고정 코드입니다. 게임 파일만 바꾼 배포는 생성기를 다시 실행할 필요가 없고 `check`도 통과합니다. 생성기 버전이나 서비스 워커 옵션을 변경할 때 다시 생성합니다.
+- sw.js는 게임 파일의 목록·내용과 무관한 고정 코드입니다. 게임 파일을 바꾼 배포에서는 릴리스 URL 갱신만 실행합니다. 생성기 버전이나 서비스 워커 옵션을 변경할 때 다시 생성합니다.
 
 ## service worker 계약
 
@@ -159,3 +159,22 @@ if (atSafeMenu()) {
 ## 범위
 
 예제 탭은 두지 않았습니다. service worker는 페이지와 같은 origin의 파일이어야 해서 htmlpreview 프리뷰에서 실행할 수 없습니다. 실제 동작은 [고정 브라우저 시나리오](./tests/pwa.e2e.mjs)가 확인합니다: 샘플 SVG로 임시 폴더에 생성 → manifest 필드·PNG 크기 → 두 번째 실행 무변경·check 통과 → 원본 변경 시 check 실패 → 실제 Chromium 첫 방문에 worker 제어·설치 때 받은 파일 없음·이전 precache 캐시 삭제 → `max-age=600` 서버에서 파일 배포 후 새로고침 한 번에 새 버전 → 오프라인 새로고침에 마지막 버전과 고정 gamekit 주소. 실기기·iOS Safari·실제 설치 창은 확인하지 못했습니다.
+
+### 배포 간 브라우저 코드 캐시 분리
+
+같은 JS URL로 이전 코드를 캐시한 앱이 새 HTML을 받고 바로 오프라인이 되면, 이전 코드가 새 DOM에서 실행될 수 있습니다. 이전 코드를 새 화면에 섞지 않도록 생성기가 항상 배포 URL을 분리합니다. 서비스 워커 저장·제거 정책은 그대로입니다.
+
+```js
+import { buildPwaRelease } from './vendor/gamekit/pwa-build.mjs';
+
+await buildPwaRelease({
+    html: 'index.html',
+    out: '.',
+    check: process.argv.includes('--check'),
+});
+```
+
+- 게임 루트에서 실행합니다. HTML의 로컬 모듈·스크립트·stylesheet·modulepreload와 정적/리터럴 import를 따라 실제 파일만 해시합니다. 선택 `assetDirectories`는 숨은 코드나 동적 구성을 위한 추가 디렉터리 힌트일 뿐 생성 여부를 제어하지 않습니다. 파일이 바뀌면 전체 브라우저 코드 그래프의 `?release=` 값이 함께 바뀝니다. 파일 내용의 SHA-256과 이름의 해시 prefix가 실제로 일치하는 번들은 URL을 유지합니다. 확인할 수 없는 이름이나 다른 해시 알고리즘을 사용한 번들은 원본 경로는 그대로 두고 버전 query를 추가합니다.
+- 코드 참조는 서비스 주소 밑의 상대 URL을 사용합니다. 인라인 import map이 없으면 처음 모듈 앞에 생성합니다. 해석할 수 없는 로컬 실행 파일과 로컬 경로 prefix import map은 오류로 중단합니다. 일반 상대 import와 지연 import가 같은 릴리스 URL로 연결되며, 지원 브라우저는 import map 및 진입 파일의 SHA-256 무결성을 확인합니다. 배포하는 코드의 실제 줄바꿈과 생성할 때의 줄바꿈은 같아야 합니다. `<base>`는 지원하지 않습니다.
+- `buildPwaRelease`는 Chromium 없이 HTML만 갱신·확인합니다. 평소 코드 변경 후 실행하고 HTML을 소스와 함께 커밋합니다. 아이콘/메타 변경에는 기존 `buildPwa({ ..., assetDirectories: ['src'] })`가 같은 URL 갱신을 함께 수행합니다. 생성하는 SW, 저장소나 캐시 삭제 정책은 바꾸지 않습니다.
+- 현재 릴리스 코드가 캐시에 없는 상태에서 연결이 끊기면 이전 릴리스 대신 로드가 실패합니다. 게임은 진입 모듈의 로드 오류에서 재시도 UI를 표시해야 합니다. 같은 릴리스가 이미 캐시됐다면 기존 오프라인 경로를 유지합니다. HTML·워커 자체 그래프·SW·커스텀 `fetch`·정적 이미지 전체를 하나로 커밋하는 원자적 배포기나, 별도 워커용 import map이 아닙니다. CSS `@import`, 사용자 query/fragment가 붙은 로컬 URL, 루트 절대 경로 참조는 입력 오류입니다. CSS 의존성은 HTML stylesheet 링크로 선언하세요. 로컬 코드를 동적으로 import하는 classic script는 import map 적용 순서를 보장할 수 없으므로 모듈 진입점으로 옮기세요. 계산된 import 경로는 자동 탐색할 수 없으므로 명시 import map이나 추가 디렉터리로 보호할 코드 목록을 제공하세요.

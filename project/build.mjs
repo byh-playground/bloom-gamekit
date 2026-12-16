@@ -41,6 +41,8 @@ const SDK_DEPENDENCIES = {
     'three-kit': ['debug-tools'],
 };
 const BUNDLED_PACKAGES = {
+    // Only the Node PWA generator parses local ESM syntax; runtime dist/pwa.js has no parser.
+    'pwa-build': ['node_modules/acorn/'],
     'vector-assets': ['node_modules/animejs/'],
     'vector-assets-loader': ['node_modules/@xmldom/xmldom/', 'node_modules/three/'],
 };

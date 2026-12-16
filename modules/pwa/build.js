@@ -5,6 +5,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { ISOLATION_CAPABILITY } from './isolation.js';
+import { releaseHtml } from './release-assets.js';
+
+export { buildPwaRelease } from './release-assets.js';
 
 const MARKER_START = '<!-- bloom-pwa:start -->';
 const MARKER_END = '<!-- bloom-pwa:end -->';
@@ -40,6 +43,7 @@ const OPTION_KEYS = new Set([
     'scope',
     'siteUrl',
     'crossOriginIsolation',
+    'assetDirectories',
     'html',
     'out',
     'check',
@@ -418,6 +422,7 @@ export async function buildPwa(options) {
         scope: SCOPE,
         siteUrl: SITE_URL,
         crossOriginIsolation: CROSS_ORIGIN_ISOLATION,
+        assetDirectories: ASSET_DIRECTORIES,
         html: HTML,
         out: OUT,
         check: CHECK,
@@ -503,7 +508,13 @@ export async function buildPwa(options) {
         `<meta property="og:image:height" content="${SHARE_SIZE.height}" />`,
         '<meta name="twitter:card" content="summary_large_image" />',
     ];
-    OUTPUTS.set(HTML_FILE, Buffer.from(headBlock(await readSource(CWD, HTML, 'html'), TAGS), 'utf8'));
+    const WITH_METADATA = headBlock(await readSource(CWD, HTML, 'html'), TAGS);
+    const WITH_RELEASE = await releaseHtml(WITH_METADATA, {
+        htmlPath: HTML_PATH,
+        outDir: OUT_DIR,
+        assetDirectories: ASSET_DIRECTORIES,
+    });
+    OUTPUTS.set(HTML_FILE, Buffer.from(WITH_RELEASE, 'utf8'));
 
     const CONFIG = {
         gamekit: `^${GAMEKIT_URL.source}$`,
