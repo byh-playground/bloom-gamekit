@@ -221,6 +221,14 @@ async function verifyReleaseUpdate(browser, origin) {
     await writeFile(resolve(DIRECTORY, 'version.js'), "export const VERSION = 'one';");
     const BASE = { ...OPTIONS(false), html: HTML_PATH, out: PREFIX };
     await BUILD_PWA(BASE);
+    // Mimic a worker already controlling an installation from before URL generation.
+    const GENERATED = await readFile(resolve(SITE, HTML_PATH), 'utf8');
+    const META = GENERATED.slice(
+        GENERATED.indexOf('<!-- bloom-pwa:start -->'),
+        GENERATED.indexOf('<!-- bloom-pwa:end -->'),
+    );
+    const LEGACY_WITH_META = LEGACY_HTML.replace('<!-- bloom-pwa:start -->\n        ', () => META);
+    await writeFile(resolve(SITE, HTML_PATH), LEGACY_WITH_META);
     const CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
     try {
         const PAGE = await CONTEXT.newPage();
@@ -239,10 +247,8 @@ async function verifyReleaseUpdate(browser, origin) {
         await writeFile(resolve(DIRECTORY, 'scoped.js'), "export const VERSION = 'two';");
         await writeFile(resolve(DIRECTORY, 'nested/tail.js'), "export const TAIL = '!';");
         await writeFile(resolve(DIRECTORY, 'app.css'), '#version { color: rgb(1, 2, 3); }');
-        const RELEASE = { html: HTML_PATH, out: PREFIX, assetDirectories: [PREFIX + 'src'], check: false };
-        assert.deepEqual((await BUILD_PWA({ ...BASE, assetDirectories: RELEASE.assetDirectories })).changed, [
-            'index.html',
-        ]);
+        const RELEASE = { html: HTML_PATH, out: PREFIX, check: false };
+        assert.deepEqual((await BUILD_PWA(BASE)).changed, ['index.html']);
         assert.deepEqual((await BUILD_RELEASE({ ...RELEASE, check: true })).changed, []);
         assert.deepEqual(
             await readFile(resolve(SITE, PREFIX, 'sw.js'), 'utf8'),
@@ -275,6 +281,56 @@ async function verifyReleaseUpdate(browser, origin) {
         cutReleaseModules = false;
         await CONTEXT.close();
     }
+}
+
+async function verifyStaticEntries(browser, origin) {
+    const PREFIX = 'static/';
+    const DIRECTORY = resolve(SITE, PREFIX);
+    const HTML_PATH = PREFIX + 'index.html';
+    const CONFIG = { html: HTML_PATH, out: PREFIX, check: false };
+    const ENTRY = '<script type="module">import "./leaf.js";</script>';
+    await mkdir(DIRECTORY, { recursive: true });
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html>' + ENTRY);
+    const MISSING = await REJECTS(BUILD_RELEASE(CONFIG), /cannot load .*leaf\.js/);
+    assert.match(MISSING, /leaf\.js/);
+    assert.equal(await readFile(resolve(SITE, HTML_PATH), 'utf8'), '<!doctype html>' + ENTRY);
+    await writeFile(resolve(DIRECTORY, 'leaf.js'), "window.stage = 'inline';");
+    await BUILD_RELEASE(CONFIG);
+    const INLINE_HTML = await readFile(resolve(SITE, HTML_PATH), 'utf8');
+    assert.ok(INLINE_HTML.indexOf('type="importmap"') < INLINE_HTML.indexOf('type="module"'));
+    const PAGE = await browser.newPage();
+    await PAGE.goto(origin + '/' + PREFIX);
+    assert.equal(await PAGE.evaluate(() => window.stage), 'inline');
+
+    const CONTENT = "window.stage = 'bundle';";
+    const HASH = createHash('sha256').update(CONTENT).digest('hex').slice(0, 12);
+    await writeFile(resolve(DIRECTORY, 'app-' + HASH + '.js'), CONTENT);
+    await writeFile(
+        resolve(SITE, HTML_PATH),
+        '<!doctype html><script type="module" src="./app-' + HASH + '.js"></script>',
+    );
+    await BUILD_RELEASE(CONFIG);
+    const BUNDLE = await readFile(resolve(SITE, HTML_PATH), 'utf8');
+    assert.ok(BUNDLE.includes('src="./app-' + HASH + '.js" integrity='));
+    assert.ok(!BUNDLE.includes('?release='));
+    await PAGE.reload();
+    assert.equal(await PAGE.evaluate(() => window.stage), 'bundle');
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><link rel="stylesheet" href="./nested.css">');
+    await writeFile(resolve(DIRECTORY, 'nested.css'), '@import "./other.css";');
+    await REJECTS(BUILD_RELEASE(CONFIG), /CSS @import is unsupported/);
+    await writeFile(
+        resolve(SITE, HTML_PATH),
+        '<!doctype html><script type="importmap">{"imports":{"pkg/":"./"}}</script>' +
+            '<script type="module">import "pkg/leaf.js";</script>',
+    );
+    await REJECTS(BUILD_RELEASE(CONFIG), /mutable local import-map prefix/);
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><script>import("./leaf.js");</script>');
+    await REJECTS(BUILD_RELEASE(CONFIG), /local dynamic imports in classic scripts require a module entry/);
+    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><script src="./classic.js"></script>');
+    await writeFile(resolve(DIRECTORY, 'classic.js'), 'import("./leaf.js");');
+    await REJECTS(BUILD_RELEASE(CONFIG), /local dynamic imports in classic scripts require a module entry/);
+    await PAGE.close();
+    return { inlineWithoutMap: true, verifiedBundle: true, missingDependencyRejected: true };
 }
 
 let browser;
@@ -431,7 +487,8 @@ try {
 
     // 5. 배포가 파일을 바꾸면 새로고침 한 번에 새 버전이 열린다. sw.js는 다시 생성할 필요가 없다.
     await writeFile(resolve(SITE, 'src/version.js'), "export const VERSION = 'two';\n");
-    assert.deepEqual((await BUILD_PWA(OPTIONS(true))).changed, [], 'deploy needs no regeneration');
+    await REJECTS(BUILD_PWA(OPTIONS(true)), /out of date.*index\.html/);
+    assert.deepEqual((await BUILD_PWA(OPTIONS(false))).changed, ['index.html'], 'only HTML version URLs change');
     await PAGE.reload();
     await PAGE.waitForFunction(() => document.querySelector('#version').textContent !== 'loading');
     REPORT.afterDeploy = await PAGE.textContent('#version');
@@ -471,6 +528,7 @@ try {
     await BLOCKED.close();
     REPORT.isolation = await verifyIsolation(browser, ORIGIN);
     REPORT.releaseAssets = await verifyReleaseUpdate(browser, ORIGIN);
+    REPORT.staticEntries = await verifyStaticEntries(browser, ORIGIN);
     console.log(JSON.stringify({ status: 'PASS', scenario: 'pwa', ...REPORT }));
 } finally {
     await browser?.close();

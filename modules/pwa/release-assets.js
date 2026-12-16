@@ -1,18 +1,21 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, relative, resolve, sep } from 'node:path';
 
-const APP_CODE = /\.(?:m?js|css)$/;
-const RELEASE_URL = /\?release=[a-f0-9]{24}$/;
-const IMPORT_MAP = /(<script\s+type=["']importmap["']\s*>)([\s\S]*?)(<\/script>)/g;
-const RESOURCE_TAG = /<(?:script|link)\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-const BASE = 'https://pwa-release.invalid/subpath/entry.html';
+import {
+    BASE,
+    CODE,
+    IMPORT_MAP,
+    RELEASE_URL,
+    RESOURCE_TAG,
+    attribute,
+    cleanHtml,
+    discoverReleaseGraph,
+    resource,
+    within,
+} from './release-graph.js';
 
-function within(root, path) {
-    const RELATIVE = relative(root, path);
-    return RELATIVE !== '..' && !RELATIVE.startsWith('..' + sep) && !isAbsolute(RELATIVE);
-}
-
+const DIGEST_FILENAME = /(?:^|[-.])[a-fA-F0-9]{8,64}(?=\.m?js$|\.css$)/;
 function href(path) {
     const URL_PATH = path.split(sep).map(encodeURIComponent).join('/');
     return URL_PATH.startsWith('../') ? URL_PATH : './' + URL_PATH;
@@ -37,30 +40,24 @@ async function enumerate(directory, files) {
         const PATH = resolve(directory, ITEM.name);
         if (ITEM.isDirectory()) {
             await enumerate(PATH, files);
-        } else if (ITEM.isFile() && APP_CODE.test(ITEM.name)) {
+        } else if (ITEM.isFile() && CODE.test(ITEM.name)) {
             files.add(PATH);
         }
     }
 }
 
-function attribute(tag, name) {
-    const MATCH = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag);
-    return MATCH && { source: MATCH[0], value: MATCH[1] ?? MATCH[2], quote: MATCH[1] === undefined ? "'" : '"' };
-}
-
 function replaceAttribute(tag, attribute, value) {
     const { source: SOURCE, value: BEFORE, quote: QUOTE } = attribute;
-    return tag.replace(SOURCE, () => SOURCE.replace(QUOTE + BEFORE + QUOTE, () => QUOTE + value + QUOTE));
+    return tag.replace(SOURCE, () => {
+        if (!QUOTE) {
+            return SOURCE.slice(0, SOURCE.length - BEFORE.length) + '"' + value + '"';
+        }
+        return SOURCE.replace(QUOTE + BEFORE + QUOTE, () => QUOTE + value + QUOTE);
+    });
 }
 
 function resourceTag(tag, lookup) {
-    const SCRIPT = /^<script\b/i.test(tag);
-    const KIND = attribute(tag, SCRIPT ? 'type' : 'rel')?.value.toLowerCase();
-    if ((SCRIPT && KIND !== 'module') || (!SCRIPT && !['stylesheet', 'modulepreload'].includes(KIND))) {
-        return tag;
-    }
-    const NAME = SCRIPT ? 'src' : 'href';
-    const URL = attribute(tag, NAME);
+    const URL = resource(tag)?.reference;
     const RESOURCE = URL && lookup(URL.value);
     if (!RESOURCE) {
         return tag;
@@ -82,22 +79,14 @@ function remapEntries(entries, lookup) {
     return REMAPPED;
 }
 
-function renderHtml(html, assets, base) {
-    if (/<base\b/i.test(html)) {
-        throw new Error('buildPwaRelease: <base> is not supported for release-scoped URLs');
-    }
-    const MAPS = [...html.matchAll(IMPORT_MAP)];
-    if (MAPS.length !== 1) {
-        throw new Error('buildPwaRelease: exactly one inline <script type="importmap"> is required');
-    }
-    const [MATCHED, OPENING, DATA, CLOSING] = MAPS[0];
-    const MAP = JSON.parse(DATA);
+function renderHtml(html, assets, base, mapTag, map) {
+    const [MATCHED, OPENING, , CLOSING] = mapTag ?? ['', '<script type="importmap">', '', '</script>'];
     const LOOKUP = (url) => assets.get(localKey(url, base));
     // Old derived aliases are recognizable by their self-path; authored bare
     // aliases and deliberately remapped paths remain owned by the game.
     const IMPORTS = remapEntries(
         Object.fromEntries(
-            Object.entries(MAP.imports ?? {}).filter(
+            Object.entries(map.imports ?? {}).filter(
                 ([name, target]) =>
                     !(
                         name.startsWith('.') &&
@@ -110,49 +99,75 @@ function renderHtml(html, assets, base) {
         LOOKUP,
     );
     const INTEGRITY = Object.fromEntries(
-        Object.entries(MAP.integrity ?? {}).filter(([url]) => !RELEASE_URL.test(url) || !url.startsWith('.')),
+        Object.entries(map.integrity ?? {}).filter(([url]) => !RELEASE_URL.test(url) || !url.startsWith('.')),
     );
     for (const RESOURCE of assets.values()) {
         if (/\.m?js$/.test(RESOURCE.path)) {
-            IMPORTS[RESOURCE.path] ??= RESOURCE.url;
+            if (!RESOURCE.immutable) {
+                IMPORTS[RESOURCE.path] ??= RESOURCE.url;
+            }
             INTEGRITY[RESOURCE.url] = RESOURCE.integrity;
         }
     }
     const SCOPES = Object.fromEntries(
-        Object.entries(MAP.scopes ?? {}).map(([scope, entries]) => [
+        Object.entries(map.scopes ?? {}).map(([scope, entries]) => [
             LOOKUP(scope)?.url ?? scope,
             remapEntries(entries, LOOKUP),
         ]),
     );
     const EOL = html.includes('\r\n') ? '\r\n' : '\n';
-    const INDENT = html.slice(html.lastIndexOf('\n', MAPS[0].index) + 1, MAPS[0].index);
-    const NEXT_MAP = { ...MAP, imports: IMPORTS, ...(MAP.scopes ? { scopes: SCOPES } : {}), integrity: INTEGRITY };
+    const INDEX =
+        mapTag?.index ??
+        [...cleanHtml(html).matchAll(RESOURCE_TAG)].find(([tag]) => resource(tag)?.kind === 'module')?.index;
+    const INDENT = INDEX === undefined ? '' : html.slice(html.lastIndexOf('\n', INDEX) + 1, INDEX).match(/^\s*/)[0];
+    const NEXT_MAP = {
+        ...map,
+        imports: IMPORTS,
+        ...(map.scopes ? { scopes: SCOPES } : {}),
+        integrity: INTEGRITY,
+    };
     const JSON_TEXT = JSON.stringify(NEXT_MAP, null, 4)
         .replaceAll('<', '\\u003c')
         .split('\n')
         .map((line) => INDENT + '    ' + line)
         .join(EOL);
-    return html
-        .replace(MATCHED, () =>
-            JSON.stringify(MAP) === JSON.stringify(NEXT_MAP)
-                ? MATCHED
-                : OPENING + EOL + JSON_TEXT + EOL + INDENT + CLOSING,
-        )
-        .replace(RESOURCE_TAG, (tag) => resourceTag(tag, LOOKUP));
+    const BODY = OPENING + EOL + JSON_TEXT + EOL + INDENT + CLOSING;
+    let amended = html;
+    if (mapTag && JSON.stringify(map) !== JSON.stringify(NEXT_MAP)) {
+        amended = html.replace(MATCHED, () => BODY);
+    } else if (!mapTag && INDEX !== undefined && (Object.keys(IMPORTS).length || Object.keys(INTEGRITY).length)) {
+        amended = html.slice(0, INDEX) + BODY + EOL + INDENT + html.slice(INDEX);
+    }
+    return amended.replace(RESOURCE_TAG, (tag) => resourceTag(tag, LOOKUP));
 }
 
-export async function releaseHtml(html, { htmlPath, outDir, assetDirectories }) {
-    if (
-        !Array.isArray(assetDirectories) ||
-        !assetDirectories.length ||
-        assetDirectories.some((path) => typeof path !== 'string' || !path.trim())
-    ) {
+function immutableFilename(file, hash) {
+    const TOKEN = DIGEST_FILENAME.exec(file)?.[0]?.slice(1);
+    return Boolean(TOKEN && hash.startsWith(TOKEN.toLowerCase()));
+}
+
+export async function releaseHtml(html, { htmlPath, outDir, assetDirectories = [] }) {
+    if (!Array.isArray(assetDirectories) || assetDirectories.some((path) => typeof path !== 'string' || !path.trim())) {
         throw new Error('buildPwaRelease: assetDirectories must list local served JS/CSS directories');
     }
     if (!within(outDir, htmlPath)) {
         throw new Error('buildPwaRelease: html must be inside out');
     }
-    const FILES = new Set();
+    if (/<base\b/i.test(cleanHtml(html))) {
+        throw new Error('buildPwaRelease: <base> is unsupported');
+    }
+    const MAPS = [...cleanHtml(html).matchAll(IMPORT_MAP)];
+    if (MAPS.length > 1) {
+        throw new Error('buildPwaRelease: at most one inline import map is supported');
+    }
+    const MAP_TAG = MAPS[0];
+    if (MAP_TAG) {
+        MAP_TAG[0] = html.slice(MAP_TAG.index, MAP_TAG.index + MAP_TAG[0].length);
+    }
+    const MAP = MAP_TAG ? JSON.parse(MAP_TAG[2]) : {};
+    const PAGE = new URL('published/' + href(relative(outDir, htmlPath)).slice(2), BASE);
+    const GRAPH = await discoverReleaseGraph(html, PAGE, outDir, MAP);
+    const FILES = new Set(GRAPH.keys());
     const DIRECTORIES = [...new Set(assetDirectories.map((path) => resolve(path)))];
     for (const DIRECTORY of DIRECTORIES) {
         if (!within(outDir, DIRECTORY)) {
@@ -161,28 +176,28 @@ export async function releaseHtml(html, { htmlPath, outDir, assetDirectories }) 
         await enumerate(DIRECTORY, FILES);
     }
     if (!FILES.size) {
-        throw new Error('buildPwaRelease: no local JS or CSS to version');
+        return html;
     }
     const HASH = createHash('sha256');
     const ASSETS = new Map();
-    const PAGE = new URL(href(relative(outDir, htmlPath)), BASE);
-    const DIGEST_ROOT = DIRECTORIES.length === 1 ? DIRECTORIES[0] : outDir;
+    const DIGEST_ROOT =
+        DIRECTORIES.length === 1 && [...FILES].every((file) => within(DIRECTORIES[0], file)) ? DIRECTORIES[0] : outDir;
     for (const FILE of [...FILES].sort()) {
         const PATH = href(relative(dirname(htmlPath), FILE));
         const KEY = relative(DIGEST_ROOT, FILE).split(sep).join('/');
-        const INTEGRITY =
-            'sha256-' +
-            createHash('sha256')
-                .update(await readFile(FILE))
-                .digest('base64');
+        const BYTES = await readFile(FILE);
+        const DIGEST = createHash('sha256').update(BYTES);
+        const HEX = DIGEST.copy().digest('hex');
+        const INTEGRITY = 'sha256-' + DIGEST.digest('base64');
+        const IMMUTABLE = immutableFilename(PATH, HEX);
         HASH.update(KEY + '\0').update(INTEGRITY + '\0');
-        ASSETS.set(localKey(PATH, PAGE), { path: PATH, integrity: INTEGRITY });
+        ASSETS.set(localKey(PATH, PAGE), { path: PATH, integrity: INTEGRITY, immutable: IMMUTABLE });
     }
     const RELEASE = HASH.digest('hex').slice(0, 24);
     for (const ASSET of ASSETS.values()) {
-        ASSET.url = ASSET.path + '?release=' + RELEASE;
+        ASSET.url = ASSET.immutable ? ASSET.path : ASSET.path + '?release=' + RELEASE;
     }
-    return renderHtml(html, ASSETS, PAGE);
+    return renderHtml(html, ASSETS, PAGE, MAP_TAG, MAP);
 }
 
 /** Write/check release URLs without launching Chromium or changing other PWA files. */

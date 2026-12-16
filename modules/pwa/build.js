@@ -509,14 +509,11 @@ export async function buildPwa(options) {
         '<meta name="twitter:card" content="summary_large_image" />',
     ];
     const WITH_METADATA = headBlock(await readSource(CWD, HTML, 'html'), TAGS);
-    const WITH_RELEASE =
-        ASSET_DIRECTORIES === undefined
-            ? WITH_METADATA
-            : await releaseHtml(WITH_METADATA, {
-                  htmlPath: HTML_PATH,
-                  outDir: OUT_DIR,
-                  assetDirectories: ASSET_DIRECTORIES,
-              });
+    const WITH_RELEASE = await releaseHtml(WITH_METADATA, {
+        htmlPath: HTML_PATH,
+        outDir: OUT_DIR,
+        assetDirectories: ASSET_DIRECTORIES,
+    });
     OUTPUTS.set(HTML_FILE, Buffer.from(WITH_RELEASE, 'utf8'));
 
     const CONFIG = {

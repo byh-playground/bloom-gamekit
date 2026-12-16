@@ -26,7 +26,7 @@ export function buildPwa(options: {
     siteUrl: string;
     /** Opt in to cross-origin isolation for the published entry and its same-entry previews. */
     crossOriginIsolation?: boolean;
-    /** Opt in to release-scoped browser JS/CSS URLs and integrity. Paths must be inside out. */
+    /** Extra served JS/CSS directories beyond the HTML entry graph. Paths must be inside out. */
     assetDirectories?: readonly string[];
     /** HTML file inside out whose `<!-- bloom-pwa:start -->` … `<!-- bloom-pwa:end -->` block is rewritten. */
     html: string;
@@ -40,6 +40,6 @@ export function buildPwa(options: {
 export function buildPwaRelease(options: {
     html: string;
     out: string;
-    assetDirectories: readonly string[];
+    assetDirectories?: readonly string[];
     check: boolean;
 }): Promise<{ changed: string[] }>;
