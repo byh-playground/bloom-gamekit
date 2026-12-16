@@ -11,7 +11,9 @@ import { format as PRETTIER } from 'prettier';
 // 샘플 게임 폴더를 만들어 배포물(dist/pwa-build.mjs·dist/pwa.js)로 PWA를 생성하고, 실제 Chromium에서
 // 첫 방문(설치 때 받는 파일 없음) → 파일 배포 후 새로고침 한 번에 새 버전 → 오프라인 새로고침에 마지막 버전을 확인한다.
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const { buildPwa: BUILD_PWA } = await import(new URL('dist/pwa-build.mjs', `file:///${ROOT.replace(/\\/g, '/')}`));
+const { buildPwa: BUILD_PWA, buildPwaRelease: BUILD_RELEASE } = await import(
+    new URL('dist/pwa-build.mjs', `file:///${ROOT.replace(/\\/g, '/')}`)
+);
 const SITE = await mkdtemp(resolve(tmpdir(), 'bloom-pwa-'));
 const GAMEKIT = `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@${'a'.repeat(40)}/probe.js`;
 const ICON = (color) =>
@@ -50,7 +52,9 @@ window.__prepareIsolation = async (timeoutMs) => {
 document.querySelector('#version').textContent = VERSION;
 `;
 const OPTIONS = (check) => ({
-    chromium,
+    chromium: process.env.PWA_CHROMIUM_PATH
+        ? { launch: () => chromium.launch({ executablePath: process.env.PWA_CHROMIUM_PATH }) }
+        : chromium,
     name: 'PWA Sample',
     shortName: '샘플',
     description: '오프라인으로 시작하는 샘플 게임 & "따옴표"',
@@ -84,15 +88,21 @@ const PNG_SIZE = (bytes) => {
 const TYPES = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
     '.webmanifest': 'application/manifest+json',
     '.png': 'image/png',
     '.svg': 'image/svg+xml',
 };
 // GitHub Pages처럼 max-age=600과 ETag를 보낸다. worker가 HTTP cache의 이전 파일을 쓰면 새 버전이 늦게 보인다.
 const SERVED = [];
+let cutReleaseModules = false;
 const SERVER = createServer(async (request, response) => {
     const PATH = decodeURIComponent(new URL(request.url, 'http://local').pathname);
     SERVED.push(PATH);
+    if (cutReleaseModules && PATH.startsWith('/release/src/')) {
+        request.socket.destroy();
+        return;
+    }
     try {
         const BYTES = await readFile(resolve(SITE, '.' + (PATH.endsWith('/') ? PATH + 'index.html' : PATH)));
         const ETAG = `"${createHash('sha256').update(BYTES).digest('hex').slice(0, 16)}"`;
@@ -185,6 +195,86 @@ async function verifyIsolation(browser, origin) {
     await COLD_PAGE.waitForFunction(() => document.querySelector('#version')?.textContent === 'two');
     await COLD_CONTEXT.close();
     return { staleController: true, oneReload: true, sameEntryIframe: true, stable: true, offline: true };
+}
+
+async function verifyReleaseUpdate(browser, origin) {
+    const PREFIX = 'release/';
+    const DIRECTORY = resolve(SITE, PREFIX, 'src');
+    const ENTRY = origin + '/' + PREFIX;
+    const HTML_PATH = PREFIX + 'index.html';
+    const LEGACY_HTML = HTML.replace('<p id="version">loading</p>', '<p id="version">loading</p><p id="old-only"></p>');
+    const CURRENT_HTML = HTML.replace(
+        '<title>PWA sample</title>',
+        '<title>PWA sample</title><link rel="stylesheet" href="./src/app.css">',
+    ).replace(
+        '<script type="module" src="src/main.js"></script>',
+        '<script type="importmap">{"imports":{"version":"./src/version.js"},"scopes":{"./src/main.js":{"version":"./src/scoped.js"}}}</script>' +
+            '<script type="module" src="./src/main.js"></script>',
+    );
+    await mkdir(resolve(DIRECTORY, 'nested'), { recursive: true });
+    await cp(resolve(SITE, 'src/pwa.js'), resolve(DIRECTORY, 'pwa.js'));
+    await writeFile(resolve(SITE, HTML_PATH), LEGACY_HTML);
+    await writeFile(
+        resolve(DIRECTORY, 'main.js'),
+        MAIN + "document.querySelector('#old-only').textContent = 'legacy';",
+    );
+    await writeFile(resolve(DIRECTORY, 'version.js'), "export const VERSION = 'one';");
+    const BASE = { ...OPTIONS(false), html: HTML_PATH, out: PREFIX };
+    await BUILD_PWA(BASE);
+    const CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
+    try {
+        const PAGE = await CONTEXT.newPage();
+        await PAGE.goto(ENTRY);
+        await PAGE.waitForFunction(() => navigator.serviceWorker.controller && window.__pwa);
+        await PAGE.reload();
+        await PAGE.waitForFunction(async () => !!(await caches.match(location.href + 'src/main.js')));
+        await writeFile(resolve(SITE, HTML_PATH), CURRENT_HTML);
+        await writeFile(
+            resolve(DIRECTORY, 'main.js'),
+            "import { VERSION } from 'version';\n" +
+                "import { TAIL } from './nested/tail.js';\n" +
+                "document.querySelector('#version').textContent = VERSION + TAIL;",
+        );
+        await writeFile(resolve(DIRECTORY, 'version.js'), "export const VERSION = 'wrong';");
+        await writeFile(resolve(DIRECTORY, 'scoped.js'), "export const VERSION = 'two';");
+        await writeFile(resolve(DIRECTORY, 'nested/tail.js'), "export const TAIL = '!';");
+        await writeFile(resolve(DIRECTORY, 'app.css'), '#version { color: rgb(1, 2, 3); }');
+        const RELEASE = { html: HTML_PATH, out: PREFIX, assetDirectories: [PREFIX + 'src'], check: false };
+        assert.deepEqual((await BUILD_PWA({ ...BASE, assetDirectories: RELEASE.assetDirectories })).changed, [
+            'index.html',
+        ]);
+        assert.deepEqual((await BUILD_RELEASE({ ...RELEASE, check: true })).changed, []);
+        assert.deepEqual(
+            await readFile(resolve(SITE, PREFIX, 'sw.js'), 'utf8'),
+            await readFile(resolve(SITE, 'sw.js'), 'utf8'),
+            'versioned assets use the already active worker unchanged',
+        );
+        const CACHE_COLD = PAGE.waitForEvent('requestfailed', {
+            predicate: (request) => /\/src\/main\.js\?release=/.test(request.url()),
+        });
+        cutReleaseModules = true;
+        await PAGE.reload();
+        await CACHE_COLD;
+        assert.equal(await PAGE.textContent('#version'), 'loading', 'old full-URL cache is not substituted');
+        cutReleaseModules = false;
+        await PAGE.reload();
+        await PAGE.waitForFunction(() => document.querySelector('#version').textContent === 'two!');
+        assert.equal(
+            await PAGE.locator('#version').evaluate((element) => getComputedStyle(element).color),
+            'rgb(1, 2, 3)',
+        );
+        await PAGE.waitForFunction(async () => {
+            const ENTRY = document.querySelector('script[type=module]');
+            return ENTRY.src && Boolean(await caches.match(ENTRY.src));
+        });
+        await CONTEXT.setOffline(true);
+        await PAGE.reload();
+        await PAGE.waitForFunction(() => document.querySelector('#version').textContent === 'two!');
+        return { coldUpdate: true, retry: true, warmOffline: true };
+    } finally {
+        cutReleaseModules = false;
+        await CONTEXT.close();
+    }
 }
 
 let browser;
@@ -295,7 +385,7 @@ try {
     // 4. 실제 Chromium 첫 방문: worker가 페이지를 제어하고, 설치 때 받는 파일(precache)이 없다.
     await new Promise((done) => SERVER.listen(0, '127.0.0.1', done));
     const ORIGIN = `http://127.0.0.1:${SERVER.address().port}`;
-    browser = await chromium.launch();
+    browser = await chromium.launch({ executablePath: process.env.PWA_CHROMIUM_PATH });
     // Playwright는 route가 있는 동안 HTTP cache를 끈다. 배포·새로고침 단계는 route 없이 실제 HTTP cache로 확인한다.
     const CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
     const PAGE = await CONTEXT.newPage();
@@ -380,6 +470,7 @@ try {
     assert.equal(await BLOCKED_PAGE.evaluate(() => window.__prepareIsolation(50)), false);
     await BLOCKED.close();
     REPORT.isolation = await verifyIsolation(browser, ORIGIN);
+    REPORT.releaseAssets = await verifyReleaseUpdate(browser, ORIGIN);
     console.log(JSON.stringify({ status: 'PASS', scenario: 'pwa', ...REPORT }));
 } finally {
     await browser?.close();

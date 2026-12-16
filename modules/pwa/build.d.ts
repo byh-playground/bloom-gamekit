@@ -26,6 +26,8 @@ export function buildPwa(options: {
     siteUrl: string;
     /** Opt in to cross-origin isolation for the published entry and its same-entry previews. */
     crossOriginIsolation?: boolean;
+    /** Opt in to release-scoped browser JS/CSS URLs and integrity. Paths must be inside out. */
+    assetDirectories?: readonly string[];
     /** HTML file inside out whose `<!-- bloom-pwa:start -->` … `<!-- bloom-pwa:end -->` block is rewritten. */
     html: string;
     /** Served root folder. sw.js and manifest.webmanifest are written here. sw.js does not depend on the game's files, so a deploy needs no regeneration. */
@@ -33,3 +35,11 @@ export function buildPwa(options: {
     /** true: write nothing and throw if any output would change. */
     check: boolean;
 }): Promise<{ files: string[]; changed: string[] }>;
+
+/** Fast release URL generation/check without Chromium or other PWA outputs. */
+export function buildPwaRelease(options: {
+    html: string;
+    out: string;
+    assetDirectories: readonly string[];
+    check: boolean;
+}): Promise<{ changed: string[] }>;

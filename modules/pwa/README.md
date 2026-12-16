@@ -159,3 +159,23 @@ if (atSafeMenu()) {
 ## 범위
 
 예제 탭은 두지 않았습니다. service worker는 페이지와 같은 origin의 파일이어야 해서 htmlpreview 프리뷰에서 실행할 수 없습니다. 실제 동작은 [고정 브라우저 시나리오](./tests/pwa.e2e.mjs)가 확인합니다: 샘플 SVG로 임시 폴더에 생성 → manifest 필드·PNG 크기 → 두 번째 실행 무변경·check 통과 → 원본 변경 시 check 실패 → 실제 Chromium 첫 방문에 worker 제어·설치 때 받은 파일 없음·이전 precache 캐시 삭제 → `max-age=600` 서버에서 파일 배포 후 새로고침 한 번에 새 버전 → 오프라인 새로고침에 마지막 버전과 고정 gamekit 주소. 실기기·iOS Safari·실제 설치 창은 확인하지 못했습니다.
+
+### 배포 간 브라우저 코드 캐시 분리
+
+같은 JS URL로 이전 코드를 캐시한 앱이 새 HTML을 받고 바로 오프라인이 되면, 이전 코드가 새 DOM에서 실행될 수 있습니다. 핀모리처럼 정적 HTML과 ES 모듈을 직접 서비스하는 게임은 생성기에 `assetDirectories: ['src']`를 추가해 이 경로를 막습니다. 기존 옵션을 유지하면 기존 산출물과 서비스 워커 동작은 바뀌지 않습니다.
+
+```js
+import { buildPwaRelease } from './vendor/gamekit/pwa-build.mjs';
+
+await buildPwaRelease({
+    html: 'index.html',
+    out: '.',
+    assetDirectories: ['src'],
+    check: process.argv.includes('--check'),
+});
+```
+
+- 게임 루트에서 실행합니다. 배포 경로 안의 디렉터리를 지정하면 하위 `.js`·`.mjs`·`.css`의 실제 바이트를 해시합니다. 디렉터리 하나는 그 폴더 기준, 둘 이상은 `out` 기준 경로를 해시에 넣습니다. 파일이 바뀌면 전체 브라우저 코드 그래프의 `?release=` 값이 함께 바뀝니다.
+- HTML에 인라인 `<script type="importmap">` 하나를 두고, 코드 참조는 서비스 주소 밑의 상대 URL로 작성합니다. 생성기는 해당 import map, 로컬 모듈 진입 스크립트, 스타일과 modulepreload를 갱신합니다. 일반 상대 import와 지연 import가 같은 릴리스 URL로 연결되며, 지원 브라우저는 import map 및 진입 파일의 SHA-256 무결성을 확인합니다. 배포하는 코드의 실제 줄바꿈과 생성할 때의 줄바꿈은 같아야 합니다. `<base>`는 지원하지 않습니다.
+- `buildPwaRelease`는 Chromium 없이 HTML만 갱신·확인합니다. 평소 코드 변경 후 실행하고 HTML을 소스와 함께 커밋합니다. 아이콘/메타 변경에는 기존 `buildPwa({ ..., assetDirectories: ['src'] })`가 같은 URL 갱신을 함께 수행합니다. 생성하는 SW, 저장소나 캐시 삭제 정책은 바꾸지 않습니다.
+- 현재 릴리스 코드가 캐시에 없는 상태에서 연결이 끊기면 이전 릴리스 대신 로드가 실패합니다. 게임은 진입 모듈의 로드 오류에서 재시도 UI를 표시해야 합니다. 같은 릴리스가 이미 캐시됐다면 기존 오프라인 경로를 유지합니다. HTML·워커 자체 그래프·SW·CSS `@import`·커스텀 `fetch`·정적 이미지 전체를 하나로 커밋하는 원자적 배포기나, 별도 워커용 import map이 아닙니다. 사용자 query/fragment가 붙은 URL과 루트 절대 경로 참조는 변환하지 않으므로 버전 보호가 필요한 코드에는 사용하지 않습니다.
