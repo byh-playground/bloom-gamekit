@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 // Two authored frames, all five PNG row filters and a packed ORMH pixel whose height is zero.
 export async function exercisePbrAtlas(page) {
     const RESULT = await page.evaluate(async () => {
-        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: RENDERER_CLASS, loadPbrMaps: LOAD_MAPS } =
-            await import('/dist/rendering.js');
+        const SDK = await import('/dist/rendering.js');
+        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: RENDERER_CLASS, loadPbrMaps: LOAD_MAPS } = SDK;
         const PREFIX = 'data:image/png;base64,';
         const ALBEDO =
             PREFIX +
@@ -114,9 +114,12 @@ export async function exercisePbrAtlas(page) {
         };
     });
     const EXPECTED = [
-        1, 200, 99, 0, 155, 66, 31, 255, 21, 199, 100, 32, 154, 67, 32, 235, 41, 198, 101, 64, 153, 68, 33, 215, 61,
-        197, 102, 96, 152, 69, 34, 195, 81, 196, 103, 128, 151, 70, 35, 175,
-    ];
+        [1, 200, 99, 0, 155, 66, 31, 255],
+        [21, 199, 100, 32, 154, 67, 32, 235],
+        [41, 198, 101, 64, 153, 68, 33, 215],
+        [61, 197, 102, 96, 152, 69, 34, 195],
+        [81, 196, 103, 128, 151, 70, 35, 175],
+    ].flat();
     assert.deepEqual(RESULT.packed, EXPECTED);
     assert.deepEqual(RESULT.split, EXPECTED);
     assert.deepEqual(RESULT.completed, ['albedo', 'mapping', 'ormh']);

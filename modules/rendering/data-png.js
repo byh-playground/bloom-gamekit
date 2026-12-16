@@ -110,9 +110,17 @@ export async function decodeDataPng(buffer) {
             const A = x >= channels ? ROW[x - channels] : 0;
             const B = PREVIOUS[x];
             const C = x >= channels ? PREVIOUS[x - channels] : 0;
-            const PREDICTOR =
-                FILTER === 0 ? 0 : FILTER === 1 ? A : FILTER === 2 ? B : FILTER === 3 ? (A + B) >> 1 : paeth(A, B, C);
-            ROW[x] = FILTERED[OFFSET + 1 + x] + PREDICTOR;
+            let predictor = 0;
+            if (FILTER === 1) {
+                predictor = A;
+            } else if (FILTER === 2) {
+                predictor = B;
+            } else if (FILTER === 3) {
+                predictor = (A + B) >> 1;
+            } else if (FILTER === 4) {
+                predictor = paeth(A, B, C);
+            }
+            ROW[x] = FILTERED[OFFSET + 1 + x] + predictor;
         }
         for (let x = 0; x < width; x++) {
             const SRC = x * channels;
