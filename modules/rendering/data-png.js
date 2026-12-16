@@ -49,7 +49,7 @@ export async function decodeDataPng(buffer) {
         height = 0,
         channels = 0,
         ended = false;
-    for (let offset = 8; offset + 12 <= BYTES.length; ) {
+    for (let offset = 8; offset + 12 <= BYTES.length;) {
         const LENGTH = VIEW.getUint32(offset);
         const START = offset + 8;
         const END = START + LENGTH;
