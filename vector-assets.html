@@ -10883,6 +10883,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var FIELDS = Object.freeze(["x", "y", "rotation", "scaleX", "scaleY", "opacity"]);
   var DEFAULTS = Object.freeze([0, 0, 0, 1, 1, 1]);
   var EASE_CODES = Object.freeze({ linear: 0, inOutSine: 1, outQuad: 2 });
+  var MAX_PIXELS = 4096 * 4096;
   var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
   var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
   var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
