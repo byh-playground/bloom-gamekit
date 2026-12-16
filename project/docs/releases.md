@@ -1,3 +1,7 @@
+## v0.67.80 (2026-12-16)
+
+- [rendering](../../modules/rendering/README.md)에 `Pbr2DRenderer.loadAtlas`·`createAtlas` 및 `loadPbrMaps`를 추가했습니다. PNG 데이터 맵의 채널을 그대로 읽고 헤더/피벗/별칭을 검증한 뒤 한 재질로 등록합니다. 기존 렌더러와 게임별 리깅은 그대로입니다.
+
 ## v0.67.77 (2026-12-13)
 
 - [보간](../../modules/interpolation/README.md)에서 같은 방의 보정 시 평면 숫자 포즈의 작업 배열을 재사용하고 같은 Euler 회전값을 다시 쓰지 않습니다. 이전 표시 모델의 무효화와 방 전환 시 세대 교체는 유지합니다.

@@ -125,6 +125,28 @@ PERF: 1080p 32px 타일은 60×34=2,040개, RGBA32F 32,640B GPU/복구용 CPU �
 
 ### 입력 및 사용 계약
 
+### PNG 파츠 아틀라스 사전 등록
+
+장기모리의 기물처럼 여러 파츠가 한 PNG 시트에 있으면 `Pbr2DRenderer.loadAtlas`로 로딩 단계에서 한 번 등록합니다. 게임은 파츠 이름과 배치만 사용하며 GPU 재질을 파츠별로 만들지 않습니다.
+
+```js
+const ATLAS = await renderer.loadAtlas({
+    albedo: 'assets/units/albedo.png',
+    normal: 'assets/units/normal.png',
+    ormh: 'assets/units/ormh.png',
+    mapping: 'assets/units/atlas.json',
+    onLoad: () => boot.advance('units'),
+});
+const PART = ATLAS.get('head');
+instances.push({ material: PART.material, frame: PART.frame, matrix });
+```
+
+헤더는 `{ width, height, frames: { head: { frame: [x, y, w, h], pivot: [px, py] } }, keys?: { alias: 'head' } }`입니다. JSON URL 또는 같은 객체를 받습니다. 프레임은 시트 내부의 정수 픽셀 사각형, 피벗은 잘린 프레임 내 상대 좌표(음수·소수 허용), keys는 실제 프레임을 가리키는 선택적 별칭입니다. `get(name)`은 재질 핸들·frame·피벗 기준 x/y·width/height를 반환합니다. `names`는 모든 프레임/별칭, `image`는 UI 조립에 재사용할 알베도 이미지입니다. 아틀라스 소유자가 사용을 마치면 프레임 밖에서 `dispose()`합니다.
+
+데이터 맵은 8비트 non-interlaced grayscale/RGB/GA/RGBA PNG로 저작합니다. PNG 필터와 deflate를 해제해 데이터 바이트를 직접 보존하므로 A=0인 ORMH의 RGB도 손실되지 않습니다. 색 관리나 premultiply는 적용하지 않습니다. `ormh` 대신 `orm`과 `height`를 제공하면 height의 R을 ORM의 A에 결합합니다(높이 미지정 시 0). 두 형식을 섞거나 크기가 다르면 등록 전에 실패합니다. 데이터 PNG는 브라우저 DecompressionStream(deflate)을 사용하며 인덱스 컬러·인터레이스·tRNS는 지원하지 않습니다. 알베도는 일반 브라우저 이미지 디코딩을 사용합니다.
+
+`onLoad(name)`은 실제 디코딩/JSON 읽기가 끝난 파일마다 한 번 호출됩니다. 인라인 매핑은 파일 완료 수에 포함하지 않습니다. GameKit boot의 begin 단계에는 실제 URL 개수를 넣습니다. 직접 만든 재질 맵은 `renderer.createAtlas({ textures, mapping, factors, image })`를 쓰고, 보스처럼 게임별 표면 저작이 필요한 경우 먼저 `loadPbrMaps({ albedo, ... })`로 이미지·평면을 얻은 뒤 저작하고 등록합니다. 렌더러·게임별 리그·초상 조립·광원 정책은 바꾸지 않습니다.
+
 모든 맵은 동일한 픽셀 크기/UV를 가지는 `{ width, height, data: Uint8Array }` RGBA 바이트 평면입니다. Albedo만 필수이며 나머지는 필요한 것만 제공합니다. PNG 파일을 바이트 평면으로 읽는 과정에서 채널이 변경되지 않아야 합니다. 특히 ORMH는 일반 이미지용 Canvas2D premultiplied 경로를 통과시키면 안 됩니다.
 
 | 맵       | 저장 및 샘플링                          | 생략 시                       |

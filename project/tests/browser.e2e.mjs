@@ -16,6 +16,7 @@ import {
     exerciseFontAssetLoader,
 } from '../../modules/rendering/tests/device.browser.mjs';
 import { exercisePbr2D } from '../../modules/rendering/tests/pbr2d.browser.mjs';
+import { exercisePbrAtlas } from '../../modules/rendering/tests/pbr-atlas.browser.mjs';
 import { exercisePbr2DLightGrid } from '../../modules/rendering/tests/pbr2d-light-grid.browser.mjs';
 import { exercisePbr2DPoses } from '../../modules/rendering/tests/pbr2d-poses.browser.mjs';
 import { exercisePbr2DOrdered } from '../../modules/rendering/tests/pbr2d-ordered.browser.mjs';
@@ -1386,6 +1387,7 @@ try {
         ['presentation', runPresentationChecks],
         ['device', exerciseWebGLDevice],
         ['pbr2d', (p) => exercisePbr2D(p)],
+        ['pbrAtlas', exercisePbrAtlas],
         ['pbr2dTable', (p) => exercisePbr2D(p, 7)],
         ['pbr2dLightGrid', exercisePbr2DLightGrid],
         ['pbr2dPoses', (p) => exercisePbr2DPoses(p)],

@@ -1,4 +1,5 @@
 import { TextureAtlasArray } from './texture-atlas.js';
+import { createPbrAtlas, loadPbrAtlas } from './pbr-atlas.js';
 import { pbr2dVertex, pbr2dFragment, pbr2dWorldVertex, WORLD_HEIGHT_FRAGMENT } from './pbr2d-shader.js';
 import { poseRendererOf } from './pose-renderer.js';
 import { Pbr2DLightGrid, prepareLightProjection, projectedPointBounds, offscreenLight } from './pbr2d-light-grid.js';
@@ -723,6 +724,18 @@ export class Pbr2DRenderer {
             });
         }
         return this[KEY];
+    }
+
+    /** Prepare a named sprite atlas from already authored RGBA planes, outside a frame. */
+    createAtlas(options) {
+        this._assetsReady();
+        return createPbrAtlas(this, options);
+    }
+
+    /** Fetch and decode the maps and JSON header before registering one shared material. */
+    async loadAtlas(options) {
+        this._assetsReady();
+        return loadPbrAtlas(this, options);
     }
 
     /**
