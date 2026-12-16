@@ -130,7 +130,8 @@ export function createPbrAtlas(renderer, { textures, mapping, factors, image } =
     }
     // An alias may point only to a real frame, never an alias chain or another real name.
     for (const [NAME, TARGET] of Object.entries(KEYS)) {
-        if (!NAME || typeof TARGET !== 'string' || !Object.hasOwn(FRAMES, TARGET) || (REGISTRY.has(NAME) && NAME !== TARGET)) {
+        const validTarget = typeof TARGET === 'string' && Object.hasOwn(FRAMES, TARGET);
+        if (!NAME || !validTarget || (REGISTRY.has(NAME) && NAME !== TARGET)) {
             throw new TypeError('Invalid PBR atlas alias: ' + NAME);
         }
         REGISTRY.set(NAME, REGISTRY.get(TARGET));
