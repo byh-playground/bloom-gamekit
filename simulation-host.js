@@ -467,6 +467,20 @@ function createSimulationPacketTransport({ id, post, maxInFlightBytes = DEFAULT_
       if (!owns(message, id)) {
         return false;
       }
+      if (message.kind === "packet") {
+        try {
+          if (!disposed && !STOPPED.has(state)) {
+            let first = true;
+            for (const LISTENER of [...PACKETS]) {
+              LISTENER(first ? message.bytes : message.bytes.slice());
+              first = false;
+            }
+          }
+        } finally {
+          post(frame(id, "received", { seq: message.seq }));
+        }
+        return true;
+      }
       if (disposed) {
         return true;
       }
@@ -482,13 +496,6 @@ function createSimulationPacketTransport({ id, post, maxInFlightBytes = DEFAULT_
         }
         pendingBytes -= EXPECTED;
         PENDING.delete(message.seq);
-      } else if (message.kind === "packet" && !STOPPED.has(state)) {
-        let first = true;
-        for (const LISTENER of [...PACKETS]) {
-          LISTENER(first ? message.bytes : message.bytes.slice());
-          first = false;
-        }
-        post(frame(id, "received", { seq: message.seq }));
       }
       return true;
     },
@@ -497,9 +504,13 @@ function createSimulationPacketTransport({ id, post, maxInFlightBytes = DEFAULT_
         return;
       }
       disposed = true;
-      changeState("closed");
-      PACKETS.clear();
-      STATUS.clear();
+      try {
+        post(frame(id, "release"));
+      } finally {
+        changeState("closed");
+        PACKETS.clear();
+        STATUS.clear();
+      }
     }
   });
 }
@@ -641,6 +652,8 @@ function bindSimulationPacketTransport({
         QUEUE.push({ seq: message.seq, bytes: BYTES });
         pendingBytes += BYTES.length;
         drain();
+      } else if (!closed && message.kind === "release") {
+        finish("closed");
       }
       return true;
     },

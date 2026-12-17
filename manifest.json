@@ -31,7 +31,7 @@
     },
     {
       "file": "simulation-host.js",
-      "sha256": "a8cfd1a14676dc494356338ba107eda504b0d1464176bd122f8c27d576a70bf1"
+      "sha256": "3612e936976a9e49d3efefca4659e1fb22c4c558e23b6ccc4004c59f67b23f1b"
     },
     {
       "file": "simulation-host-worker.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "d1cc3f20879b92f8013ced2027cdfc5af7d48daa80d8e96b86fc8035331a659f"
+      "sha256": "19c2ee03dec6fe349117e115952b228c7841364e71640413b32e625a1aad0d3b"
     },
     {
       "file": "replay.js",
@@ -83,7 +83,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "342d3735cfb59fd3fa4126a295634183fe05eeb2838341a80afb8f4bc26ad7b2"
+      "sha256": "d83d81cbfeba9b7d7ff235cb52fc429e1b182af2140db375657fde034d74f061"
     },
     {
       "file": "camera.js",
