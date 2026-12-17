@@ -6,7 +6,12 @@ import {
     createRecoverableRegionInputReplica,
     selectRegionHostCandidates,
 } from '../index.js';
-import { createCloudflareRegionHostAuthority } from '../../game-server/adapters/cloudflare/index.js';
+import {
+    createCloudflareRegionAuthorityRpc,
+    createCloudflareRegionHostAuthority,
+} from '../../game-server/adapters/cloudflare/index.js';
+import { createRegionFailoverRoom } from '../../game-server/index.js';
+import { createValueCodec } from '../../deterministic/value-codec.js';
 
 function createAtomicStore() {
     let persisted = new Map();
@@ -216,6 +221,84 @@ async function play({ size, hasStandby, standbyFailsAfterPromotion = false }) {
     assert.deepEqual(await control.readCatchUp(3), { status: 'caught-up' });
     return { size, recovery: recovered.group.hostKind, replicas: REPLICAS.length, elapsedModelMs: now - 1_000 };
 }
+
+async function verifyAdmittedFallback() {
+    let now = 10;
+    const AUTHORITY = createCloudflareRegionHostAuthority(createAtomicStore(), {
+        clock: () => now,
+        leaseMs: 400,
+        reserveGraceMs: 100,
+        fallbackHostId: 'worker',
+    });
+    const PLAYERS = ['main', 'reserve', 'other', 'player'];
+    await AUTHORITY.open({ id: 'rpc-room', hostId: 'main', players: PLAYERS });
+    const CANDIDATES = PLAYERS.flatMap((from) =>
+        PLAYERS.filter((to) => from !== to).map((to) => ({
+            from,
+            to,
+            rttMs: from === 'reserve' ? 5 : 75,
+            jitterMs: 0,
+            sampledAtMs: 10,
+            ready: true,
+        })),
+    );
+    const PUBLISHED = [];
+    const STANDBY = [];
+    const ROOM = createRegionFailoverRoom({
+        authority: AUTHORITY,
+        clock: () => now,
+        readRoutes: () => CANDIDATES,
+        isWarm: () => false,
+        inputOptions: { inputDelayTicks: 0 },
+        onCommitted: (packet) => PUBLISHED.push(packet),
+        onStandby: ({ standbyId }) => STANDBY.push(standbyId),
+    });
+    const INITIAL = await ROOM.reconcile();
+    assert.equal(INITIAL.group.hostId, 'main', 'better healthy candidate never preempts the active host');
+    assert.deepEqual(STANDBY, ['reserve']);
+    const RPC = createCloudflareRegionAuthorityRpc({
+        authority: AUTHORITY,
+        admit(request) {
+            const ID = request.headers.get('x-test-player');
+            return ID === 'player' ? { roomId: 'rpc-room', playerId: ID } : null;
+        },
+        receiveFallbackInput: (playerId, packet) => ROOM.receiveFallbackInput(playerId, packet),
+    });
+    const CODEC = createValueCodec({ maxBytes: 8192, maxDepth: 16, maxEntries: 1024 });
+    const CALL = async (id, envelope) => {
+        const RESPONSE = await RPC(
+            new Request('https://test.invalid/authority', {
+                method: 'POST',
+                headers: { 'content-type': 'application/octet-stream', 'x-test-player': id },
+                body: CODEC.encode(envelope),
+            }),
+        );
+        return [RESPONSE.status, RESPONSE.ok ? CODEC.decode(new Uint8Array(await RESPONSE.arrayBuffer())) : null];
+    };
+    assert.deepEqual(await CALL('unadmitted', ['state']), [403, null]);
+    assert.deepEqual(await CALL('player', ['recover', 0]), [400, null]);
+    assert.deepEqual(await CALL('player', ['commit', {}]), [403, null]);
+    now = 511;
+    const PROMOTED = await ROOM.reconcile();
+    assert.equal(PROMOTED.group.hostKind, 'server');
+    assert.deepEqual(await CALL('player', ['input', { groupId: 'rpc-room', epoch: 0 }]), [200, { status: 'fenced' }]);
+    const COMMAND = {
+        version: 1,
+        groupId: 'rpc-room',
+        epoch: PROMOTED.group.epoch,
+        playerId: 'main', // Untrusted payload identity must not control the real action.
+        sequence: 0,
+        payload: Uint8Array.of(4),
+    };
+    assert.deepEqual(await CALL('player', ['input', COMMAND]), [200, { status: 'received', accepted: 0 }]);
+    const SEALED = await ROOM.sealDue(1);
+    assert.equal(SEALED.commands[0].playerId, 'player');
+    assert.equal(PUBLISHED.length, 1);
+    assert.equal((await CALL('player', ['read', 0]))[1].packet.commands[0].payload[0], 4);
+    ROOM.dispose();
+}
+
+await verifyAdmittedFallback();
 
 const RESULTS = [
     await play({ size: 5, hasStandby: true }),

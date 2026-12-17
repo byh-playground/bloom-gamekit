@@ -8,6 +8,7 @@ export function selectRegionHostCandidates({
     nowMs,
     incumbentId,
     standbyId,
+    excludedCandidates = [],
     sampleMaxAgeMs = 5000,
     improvementMs = 20,
     jitterWeight = 3,
@@ -17,6 +18,7 @@ export function selectRegionHostCandidates({
         ![...players].every((id) => typeof id === 'string' && id.length > 0) ||
         new Set(players).size !== players.length ||
         !Array.isArray(reports) ||
+        !Array.isArray(excludedCandidates) ||
         ![nowMs, sampleMaxAgeMs, improvementMs, jitterWeight].every((value) => Number.isFinite(value) && value >= 0)
     ) {
         throw new TypeError('Invalid region host candidate selection');
@@ -50,8 +52,9 @@ export function selectRegionHostCandidates({
     }
 
     const RANKED = [];
+    const EXCLUDED = new Set(excludedCandidates);
     for (const [ID, PEER_PATHS] of PATHS) {
-        if (PEER_PATHS.size !== PATHS.size - 1) {
+        if (EXCLUDED.has(ID) || PEER_PATHS.size !== PATHS.size - 1) {
             continue;
         }
         let score = 0;

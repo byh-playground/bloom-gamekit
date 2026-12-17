@@ -101,3 +101,5 @@ export function createCloudflareRelayAdapter({
 export { createCloudflareMatchmakingAdapter } from './matchmaking.js';
 
 export { createCloudflareRegionHostAuthority } from './region-host-authority.js';
+
+export { createCloudflareRegionAuthorityRpc } from './region-authority-rpc.js';

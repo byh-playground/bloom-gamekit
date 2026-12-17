@@ -238,9 +238,10 @@ export function createRegionHostAuthority({
                 if (NOW < ROOM.leaseUntilMs) {
                     return { status: 'active', leaseUntilMs: ROOM.leaseUntilMs };
                 }
-                const PROMOTED = ROOM.standbyId !== null && standbyReadyId === ROOM.standbyId;
-                if (!PROMOTED && ROOM.standbyId !== null && NOW < ROOM.leaseUntilMs + reserveGraceMs) {
-                    return { status: 'waiting', untilMs: ROOM.leaseUntilMs + reserveGraceMs };
+                const DEADLINE = ROOM.leaseUntilMs + reserveGraceMs;
+                const PROMOTED = ROOM.standbyId !== null && standbyReadyId === ROOM.standbyId && NOW <= DEADLINE;
+                if (!PROMOTED && ROOM.standbyId !== null && NOW < DEADLINE) {
+                    return { status: 'waiting', untilMs: DEADLINE };
                 }
                 if (epoch === Number.MAX_SAFE_INTEGER) {
                     throw new RangeError('Region authority epoch exhausted');

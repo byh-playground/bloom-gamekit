@@ -17,6 +17,7 @@ const PROFILES = [
     { key: 'worker-200ms-jitter', rttMs: 200, perLegJitterMs: [0, 0, 20, -20, 50, -30, -20, 0] },
 ];
 const DEFAULT_PLAYERS = 5;
+const BASE_LEASE_MS = 900;
 const DEFAULT_SAMPLES = 50;
 const { values: CLI } = parseArgs({
     options: {
@@ -26,11 +27,14 @@ const { values: CLI } = parseArgs({
         profile: { type: 'string' },
         scenario: { type: 'string' },
         'sample-offset': { type: 'string' },
+        'lease-ms': { type: 'string' },
+        'verify-healthy': { type: 'boolean' },
     },
 });
 const PLAYER_COUNT = Number(CLI.players ?? DEFAULT_PLAYERS);
 const SAMPLE_COUNT = Number(CLI.samples ?? DEFAULT_SAMPLES);
 const SAMPLE_OFFSET = Number(CLI['sample-offset'] ?? 0);
+const LEASE_MS = Number(CLI['lease-ms'] ?? BASE_LEASE_MS);
 const MATCHED_SCENARIOS = SCENARIOS.filter(({ key }) => !CLI.scenario || CLI.scenario === key);
 const MATCHED_PROFILES = PROFILES.filter(({ key }) => !CLI.profile || CLI.profile === key);
 if (
@@ -39,16 +43,17 @@ if (
     SAMPLE_COUNT < 1 ||
     !Number.isSafeInteger(SAMPLE_OFFSET) ||
     SAMPLE_OFFSET < 0 ||
+    !Number.isSafeInteger(LEASE_MS) ||
+    LEASE_MS < 200 ||
     !MATCHED_SCENARIOS.length ||
     !MATCHED_PROFILES.length ||
     (!CLI.benchmark && Object.keys(CLI).length)
 ) {
     throw new RangeError(
-        'Benchmark expects --benchmark [--players 5|30] [--samples N] [--profile KEY] [--scenario KEY] [--sample-offset N]',
+        'Benchmark expects --benchmark [--players 5|30] [--samples N] [--profile KEY] [--scenario KEY] [--sample-offset N] [--lease-ms N] [--verify-healthy]',
     );
 }
 const ROOM_ID = 'rtc-failover-test';
-const LEASE_MS = 900;
 const RESERVE_GRACE_MS = 200;
 
 function createFixtureStore() {
@@ -123,6 +128,62 @@ function createWorkerProfile(profile, sample) {
         await delay(path);
         return RESULT;
     };
+}
+
+async function verifyHealthyLease(profile) {
+    const THROUGH_WORKER = createWorkerProfile(profile, 0);
+    const AUTHORITY = createCloudflareRegionHostAuthority(createFixtureStore(), {
+        clock: () => Math.floor(performance.now()),
+        leaseMs: LEASE_MS,
+        reserveGraceMs: RESERVE_GRACE_MS,
+        fallbackHostId: 'worker',
+    });
+    await AUTHORITY.open({ id: ROOM_ID, hostId: 'primary', players: ['primary', 'standby', 'alice'] });
+    await AUTHORITY.setStandby(0, 'standby');
+    let checking = true;
+    let probes = 0;
+    const PROBES = (async () => {
+        while (checking) {
+            const OBSERVED = await THROUGH_WORKER('recover', () => AUTHORITY.recover(0, { standbyReadyId: 'standby' }));
+            assert.equal(OBSERVED.status, 'active', 'healthy primary must not be demoted by Worker jitter');
+            probes++;
+            await new Promise((done) => setTimeout(done, 20));
+        }
+    })();
+    const GAPS = [];
+    let at = performance.now();
+    try {
+        for (let tick = 0; tick < 40; tick++) {
+            const RESULT = await THROUGH_WORKER('commit', async () => {
+                const NOW = performance.now();
+                GAPS.push(Math.round(NOW - at));
+                at = NOW;
+                return AUTHORITY.commit('primary', {
+                    version: 1,
+                    groupId: ROOM_ID,
+                    epoch: 0,
+                    fromTick: tick,
+                    toTick: tick + 1,
+                    commands: [],
+                });
+            });
+            assert.equal(RESULT.status, 'committed');
+            await new Promise((done) => setTimeout(done, 50));
+        }
+    } finally {
+        checking = false;
+        await PROBES;
+    }
+    console.log(
+        JSON.stringify({
+            kind: 'healthy-lease',
+            profile: profile.key,
+            leaseMs: LEASE_MS,
+            probes,
+            maxWorkerCommitGapMs: Math.max(...GAPS),
+            unexpectedPromotions: 0,
+        }),
+    );
 }
 
 function summarize(samplesMs) {
@@ -427,6 +488,9 @@ try {
         }
     } else {
         for (const PROFILE of MATCHED_PROFILES) {
+            if (CLI['verify-healthy']) {
+                await verifyHealthyLease(PROFILE);
+            }
             for (const { key: SCENARIO, bothHostsClose: BOTH_HOSTS_CLOSE } of MATCHED_SCENARIOS) {
                 const SAMPLES_MS = [];
                 for (let offset = 0; offset < SAMPLE_COUNT; offset++) {
@@ -460,6 +524,7 @@ try {
                         playerCount: PLAYER_COUNT,
                         profile: PROFILE.key,
                         workerRttMs: PROFILE.rttMs,
+                        leaseMs: LEASE_MS,
                         workerPerLegJitterMs: PROFILE.perLegJitterMs,
                         workerDelayScope:
                             'browser commit and journal reads, plus authority recovery RPC; not RTC or server-local relay commit',
