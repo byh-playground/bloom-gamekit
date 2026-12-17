@@ -3,11 +3,50 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
 import { createCloudflareRegionHostAuthority } from '../../game-server/adapters/cloudflare/index.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const PLAYERS = ['primary', 'standby', 'alice', 'bob', 'charlie'];
+const SCENARIOS = [
+    { key: 'standby', bothHostsClose: false },
+    { key: 'simultaneous-loss', bothHostsClose: true },
+];
+const PROFILES = [
+    { key: 'clean', rttMs: 0, perLegJitterMs: [0] },
+    { key: 'worker-200ms-jitter', rttMs: 200, perLegJitterMs: [0, 0, 20, -20, 50, -30, -20, 0] },
+];
+const DEFAULT_PLAYERS = 5;
+const DEFAULT_SAMPLES = 50;
+const { values: CLI } = parseArgs({
+    options: {
+        benchmark: { type: 'boolean' },
+        players: { type: 'string' },
+        samples: { type: 'string' },
+        profile: { type: 'string' },
+        scenario: { type: 'string' },
+        'sample-offset': { type: 'string' },
+    },
+});
+const PLAYER_COUNT = Number(CLI.players ?? DEFAULT_PLAYERS);
+const SAMPLE_COUNT = Number(CLI.samples ?? DEFAULT_SAMPLES);
+const SAMPLE_OFFSET = Number(CLI['sample-offset'] ?? 0);
+const MATCHED_SCENARIOS = SCENARIOS.filter(({ key }) => !CLI.scenario || CLI.scenario === key);
+const MATCHED_PROFILES = PROFILES.filter(({ key }) => !CLI.profile || CLI.profile === key);
+if (
+    ![5, 30].includes(PLAYER_COUNT) ||
+    !Number.isSafeInteger(SAMPLE_COUNT) ||
+    SAMPLE_COUNT < 1 ||
+    !Number.isSafeInteger(SAMPLE_OFFSET) ||
+    SAMPLE_OFFSET < 0 ||
+    !MATCHED_SCENARIOS.length ||
+    !MATCHED_PROFILES.length ||
+    (!CLI.benchmark && Object.keys(CLI).length)
+) {
+    throw new RangeError(
+        'Benchmark expects --benchmark [--players 5|30] [--samples N] [--profile KEY] [--scenario KEY] [--sample-offset N]',
+    );
+}
 const ROOM_ID = 'rtc-failover-test';
 const LEASE_MS = 900;
 const RESERVE_GRACE_MS = 200;
@@ -66,7 +105,42 @@ async function establishLink(host, guest, guestId, hostId) {
     ]);
 }
 
-async function withBrowserRoom(browser, url, bothHostsClose) {
+function createWorkerProfile(profile, sample) {
+    const { rttMs: RTT, perLegJitterMs: JITTER } = profile;
+    const CURSORS = new Map();
+    async function delay(path) {
+        if (!RTT) {
+            return;
+        }
+        const CURSOR = CURSORS.get(path) ?? sample;
+        CURSORS.set(path, CURSOR + 1);
+        const MS = RTT / 2 + JITTER[CURSOR % JITTER.length];
+        await new Promise((done) => setTimeout(done, MS));
+    }
+    return async (path, operation) => {
+        await delay(path);
+        const RESULT = await operation();
+        await delay(path);
+        return RESULT;
+    };
+}
+
+function summarize(samplesMs) {
+    const ORDERED = [...samplesMs].sort((left, right) => left - right);
+    function percentile(p) {
+        return ORDERED[Math.ceil(p * ORDERED.length) - 1];
+    }
+    return { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: ORDERED.at(-1) };
+}
+
+async function withBrowserRoom(browser, url, bothHostsClose, { playerCount, profile, sample }) {
+    const PLAYERS = [
+        'primary',
+        'standby',
+        'alice',
+        ...Array.from({ length: playerCount - 3 }, (_, i) => 'player-' + i),
+    ];
+    const THROUGH_WORKER = createWorkerProfile(profile, sample);
     const AUTHORITY = createCloudflareRegionHostAuthority(createFixtureStore(), {
         clock: () => Math.floor(performance.now()),
         leaseMs: LEASE_MS,
@@ -83,10 +157,15 @@ async function withBrowserRoom(browser, url, bothHostsClose) {
             PLAYERS.map(async (id) => {
                 const PAGE = PAGES.get(id);
                 await PAGE.exposeFunction('fixtureCommit', (packet) =>
-                    AUTHORITY.commit(id, mapPayloads(packet, Uint8Array.from.bind(Uint8Array))),
+                    THROUGH_WORKER('commit:' + id, () =>
+                        AUTHORITY.commit(
+                            id,
+                            mapPayloads(packet, (payload) => Uint8Array.from(payload)),
+                        ),
+                    ),
                 );
                 await PAGE.exposeFunction('fixtureRead', async (tick) => {
-                    const RECORD = await AUTHORITY.readBatch(tick);
+                    const RECORD = await THROUGH_WORKER('read:' + id, () => AUTHORITY.readBatch(tick));
                     return (
                         RECORD && { group: RECORD.group, packet: mapPayloads(RECORD.packet, (payload) => [...payload]) }
                     );
@@ -241,9 +320,10 @@ async function withBrowserRoom(browser, url, bothHostsClose) {
         assert.equal(await PRIMARY.evaluate(() => globalThis.rtcFixture.flush(1)), 1);
         const LAST_READ = await Promise.all(SURVIVORS.map((page) => page.evaluate(() => globalThis.rtcFixture.read())));
         assert(LAST_READ.every(({ world }) => world[0][0][2][0] === 41));
-        await PRIMARY.close();
         if (bothHostsClose) {
-            await STANDBY.close();
+            await Promise.all([PRIMARY.close(), STANDBY.close()]);
+        } else {
+            await PRIMARY.close();
         }
 
         const NEXT = await waitForRecovery(async () => {
@@ -253,7 +333,7 @@ async function withBrowserRoom(browser, url, bothHostsClose) {
                     (players) => players.every((player) => globalThis.rtcFixture.isOpen(player)),
                     PLAYERS.slice(2),
                 ));
-            return AUTHORITY.recover(0, { standbyReadyId: READY ? 'standby' : null });
+            return THROUGH_WORKER('recover', () => AUTHORITY.recover(0, { standbyReadyId: READY ? 'standby' : null }));
         });
         assert.equal(NEXT.group.id, ROOM_ID);
         assert.equal(NEXT.group.epoch, 1);
@@ -295,9 +375,7 @@ async function withBrowserRoom(browser, url, bothHostsClose) {
             assert.equal(EPOCH, 1);
             assert.deepEqual(WORLD, [[['alice', 7, [41]]], [['alice', 8, [42]]]]);
         }
-        console.log(
-            `5 Chromium pages, ${bothHostsClose ? 'two closed → local relay' : 'primary closed → warm RTC standby'}, ${SURVIVORS.length} survivors: preserved ticks, matching state; last confirmed → first recovered (max observed) ${Math.max(...FIRST_RECOVERY.map(({ elapsedMs }) => elapsedMs))} ms`,
-        );
+        return Math.max(...FIRST_RECOVERY.map(({ elapsedMs }) => elapsedMs));
     } finally {
         await CONTEXT.close();
     }
@@ -333,11 +411,70 @@ const BROWSER = await chromium.launch({
 });
 try {
     const URL = `http://127.0.0.1:${SERVER.address().port}/`;
-    await withBrowserRoom(BROWSER, URL, false);
-    await withBrowserRoom(BROWSER, URL, true);
     console.log(
-        'Local Chromium RTC; scripted signaling/coordination, injected store and Node relay; not Cloudflare or public internet.',
+        'Local Chromium RTC tabs in one browser/process suite on one machine; scripted signaling/coordination, injected store and Node relay; not Cloudflare, public internet, or independent physical clients.',
     );
+    if (!CLI.benchmark) {
+        for (const { key: SCENARIO, bothHostsClose: BOTH_HOSTS_CLOSE } of SCENARIOS) {
+            const MS = await withBrowserRoom(BROWSER, URL, BOTH_HOSTS_CLOSE, {
+                playerCount: DEFAULT_PLAYERS,
+                profile: PROFILES[0],
+                sample: 0,
+            });
+            console.log(
+                `5 Chromium pages: ${SCENARIO}; preserved ticks, matching state; worst survivor last-confirmed → first recovered ${MS} ms`,
+            );
+        }
+    } else {
+        for (const PROFILE of MATCHED_PROFILES) {
+            for (const { key: SCENARIO, bothHostsClose: BOTH_HOSTS_CLOSE } of MATCHED_SCENARIOS) {
+                const SAMPLES_MS = [];
+                for (let offset = 0; offset < SAMPLE_COUNT; offset++) {
+                    const SAMPLE = SAMPLE_OFFSET + offset;
+                    try {
+                        const MS = await withBrowserRoom(BROWSER, URL, BOTH_HOSTS_CLOSE, {
+                            playerCount: PLAYER_COUNT,
+                            profile: PROFILE,
+                            sample: SAMPLE,
+                        });
+                        SAMPLES_MS.push(MS);
+                        console.log(
+                            JSON.stringify({
+                                kind: 'sample',
+                                playerCount: PLAYER_COUNT,
+                                profile: PROFILE.key,
+                                scenario: SCENARIO,
+                                sample: SAMPLE,
+                                ms: MS,
+                            }),
+                        );
+                    } catch (error) {
+                        throw new Error(`Benchmark aborted at ${PROFILE.key} / ${SCENARIO} / sample ${SAMPLE}`, {
+                            cause: error,
+                        });
+                    }
+                }
+                console.log(
+                    JSON.stringify({
+                        kind: 'summary',
+                        playerCount: PLAYER_COUNT,
+                        profile: PROFILE.key,
+                        workerRttMs: PROFILE.rttMs,
+                        workerPerLegJitterMs: PROFILE.perLegJitterMs,
+                        workerDelayScope:
+                            'browser commit and journal reads, plus authority recovery RPC; not RTC or server-local relay commit',
+                        scenario: SCENARIO,
+                        sampleOffset: SAMPLE_OFFSET,
+                        trials: SAMPLES_MS.length,
+                        sampleMetric:
+                            'max across surviving tabs of first recovered apply minus last confirmed apply, same tab clock',
+                        estimator: 'nearest rank',
+                        ms: summarize(SAMPLES_MS),
+                    }),
+                );
+            }
+        }
+    }
 } finally {
     await BROWSER.close();
     await new Promise((done) => SERVER.close(done));

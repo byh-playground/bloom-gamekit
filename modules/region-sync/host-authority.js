@@ -1,6 +1,8 @@
 import { REGION_SYNC_VERSION } from './core.js';
 
 const AUTHORITY_KEY = 'authority';
+const CHECKPOINT_KEY = 'checkpoint';
+const MAX_BATCHES_PER_PRUNE = 64;
 const BATCH_KEY = (tick) => 'tick:' + tick;
 
 function validId(value) {
@@ -74,13 +76,14 @@ export function createRegionHostAuthority({
     maxBatchTicks = 64,
     maxCommands = 256,
     maxPayloadBytes = 1024,
+    maxCheckpointBytes = 1024 * 1024,
 } = {}) {
     if (
         typeof transaction !== 'function' ||
         typeof clock !== 'function' ||
         !validId(fallbackHostId) ||
         !validTick(reserveGraceMs) ||
-        ![leaseMs, maxBatchTicks, maxCommands, maxPayloadBytes].every((n) => validTick(n) && n > 0)
+        ![leaseMs, maxBatchTicks, maxCommands, maxPayloadBytes, maxCheckpointBytes].every((n) => validTick(n) && n > 0)
     ) {
         throw new TypeError('Invalid region authority configuration');
     }
@@ -150,6 +153,7 @@ export function createRegionHostAuthority({
                 const ROOM = {
                     group: GROUP,
                     baseTick: tick,
+                    pruneTick: tick,
                     nextTick: tick,
                     sequences: [],
                     standbyId: null,
@@ -257,11 +261,106 @@ export function createRegionHostAuthority({
                 return { status: 'promoted', ...inspect(NEXT) };
             });
         },
+        // Internal room controller only. The game validates the binary world checkpoint
+        // (including the donor and state checksum) against this already confirmed boundary.
+        installCheckpoint(epoch, tick, bytes) {
+            if (
+                !validTick(epoch) ||
+                !validTick(tick) ||
+                !(bytes instanceof Uint8Array) ||
+                !bytes.byteLength ||
+                bytes.byteLength > maxCheckpointBytes
+            ) {
+                throw new TypeError('Invalid confirmed region checkpoint');
+            }
+            const COPY = Uint8Array.from(bytes);
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                if (!ROOM || ROOM.group.epoch !== epoch) {
+                    return { status: 'fenced' };
+                }
+                if (
+                    tick < ROOM.baseTick ||
+                    tick > ROOM.nextTick ||
+                    (tick < ROOM.nextTick && !(await txn.get(BATCH_KEY(tick))))
+                ) {
+                    return { status: 'not-a-confirmed-boundary' };
+                }
+                const EXISTING = await txn.get(CHECKPOINT_KEY);
+                if (EXISTING?.tick === tick) {
+                    return { status: samePayload(EXISTING.bytes, COPY) ? 'checkpointed' : 'conflict' };
+                }
+                await txn.put(CHECKPOINT_KEY, { groupId: ROOM.group.id, tick, bytes: COPY });
+                await txn.put(AUTHORITY_KEY, { ...ROOM, baseTick: tick });
+                return { status: 'checkpointed' };
+            });
+        },
+        // The room's authenticated active writer must already have received its
+        // ACK through this cursor. Otherwise pruning could erase an ACK retry.
+        pruneBatches(epoch, writerConfirmedTick, limit = MAX_BATCHES_PER_PRUNE) {
+            if (
+                !validTick(epoch) ||
+                !validTick(writerConfirmedTick) ||
+                !validTick(limit) ||
+                limit < 1 ||
+                limit > MAX_BATCHES_PER_PRUNE
+            ) {
+                throw new RangeError('Invalid region journal pruning limit');
+            }
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                if (!ROOM || ROOM.group.epoch !== epoch || writerConfirmedTick > ROOM.nextTick) {
+                    return { deleted: 0, more: false };
+                }
+                const LIMIT_TICK = Math.min(ROOM.baseTick, writerConfirmedTick);
+                let cursor = ROOM.pruneTick;
+                let deleted = 0;
+                while (cursor < LIMIT_TICK && deleted < limit) {
+                    const KEY = BATCH_KEY(cursor);
+                    const ENTRY = await txn.get(KEY);
+                    if (!ENTRY || ENTRY.packet.fromTick !== cursor || ENTRY.packet.toTick > ROOM.baseTick) {
+                        throw new RangeError('Region journal cannot prune an unverified range');
+                    }
+                    if (ENTRY.packet.toTick > LIMIT_TICK) {
+                        break;
+                    }
+                    await txn.delete(KEY);
+                    cursor = ENTRY.packet.toTick;
+                    deleted++;
+                }
+                if (deleted) {
+                    await txn.put(AUTHORITY_KEY, { ...ROOM, pruneTick: cursor });
+                }
+                return { deleted, more: deleted === limit && cursor < LIMIT_TICK };
+            });
+        },
         readBatch(fromTick) {
             if (!validTick(fromTick)) {
                 throw new TypeError('Invalid region journal cursor');
             }
             return transaction((txn) => txn.get(BATCH_KEY(fromTick)));
+        },
+        readCatchUp(fromTick) {
+            if (!validTick(fromTick)) {
+                throw new TypeError('Invalid region catch-up cursor');
+            }
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                if (!ROOM || fromTick > ROOM.nextTick) {
+                    return { status: 'unavailable' };
+                }
+                if (fromTick < ROOM.baseTick) {
+                    const CHECKPOINT = await txn.get(CHECKPOINT_KEY);
+                    return CHECKPOINT
+                        ? { status: 'checkpoint-required', checkpoint: CHECKPOINT }
+                        : { status: 'unavailable' };
+                }
+                if (fromTick === ROOM.nextTick) {
+                    return { status: 'caught-up' };
+                }
+                const ENTRY = await txn.get(BATCH_KEY(fromTick));
+                return ENTRY ? { status: 'batch', ...ENTRY } : { status: 'unavailable' };
+            });
         },
     });
 }

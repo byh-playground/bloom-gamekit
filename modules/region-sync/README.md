@@ -206,8 +206,12 @@ const progress = getRegionCatchUpProgress({
 - `createCloudflareRegionHostAuthority(storage, options)`를 경기 한 방을 소유하는 Durable Object 안에서 구성합니다. 저장 트랜잭션이 권위 epoch·만료 시간·다음 실행 틱과 입력 저널을 함께 갱신합니다. 호출할 때 사용하는 발신자는 검증된 방 입장 세션에서 가져와야 하며, 브라우저 메시지의 ID·epoch·준비 플래그로 권위를 부여하면 안 됩니다. 예비는 방 제어부에서 정확한 참가자 ID와 실제 경로 준비를 확인한 경우에만 승격합니다.
 - 승계는 만료된 권위에 한해 진행합니다. 예비 연결이 준비되지 않으면 정해진 대기 이후 같은 Worker가 인풋 확정을 이어받습니다. `createRecoverableRegionInputHost`가 새 권위의 다음 틱과 확정 입력 번호를 이어받습니다. 직전 epoch가 나중에 보낸 틱과 이미 확정한 입력의 재전송을 거절합니다. Worker는 게임 상태를 실행하지 않습니다.
 - `createRecoverableRegionInputReplica`는 인증된 Worker 경로의 저널만 읽습니다. 틱이 빠지면 더 나아가지 않으며 이미 애니메이션 중이던 월드를 새로 만들지 않습니다. Worker 연결이 끊기면 기존 확정 상태를 보존하고 복구를 기다립니다. 확정 ACK는 별도의 네트워크 비용이므로, 사용자 입력 반응과 확정 노출 지연을 따로 측정합니다.
-- 진행 경계: 현 후보는 고정 참가자 경로의 권위·이어 실행 코어입니다. 제품 방 입장/탈퇴 권한 부여, 예비 채널 연결·유지, Worker 연결 복구 화면, 저널 정리와 체크포인트 배포, 실제 Cloudflare 연결은 별도 연결 후 검수해야 합니다. 일부 유저만 Worker 경유 및 Worker에서 P2P 자동 복귀는 이번 범위가 아닙니다.
+- 진행 경계: 현 후보는 고정 참가자 경로의 권위·이어 실행 코어입니다. 제품 방 입장/탈퇴 권한 부여, 예비 채널 연결·유지, Worker 연결 복구 화면, 검증된 체크포인트의 생산·배포, 실제 Cloudflare 연결은 별도 연결 후 검수해야 합니다. 일부 유저만 Worker 경유 및 Worker에서 P2P 자동 복귀는 이번 범위가 아닙니다.
 
 검수 기준은 기존 정상 플레이와 구분합니다. 5인 정상망 / Worker RTT 200ms+지터에서 사례별 50회, 예비 승계 p95 ≤ 1초, Worker 폴백 p95 ≤ 2초를 목표로 합니다. 측정 범위는 마지막 정상 확정 틱 적용부터 새 권위의 첫 확정 틱 적용까지입니다. 방 ID 불변, 틱 누락·중복 0건, 확정 보상·입퇴장 유실 0건, 동일 틱 상태 해시가 필수입니다. 30명은 같은 정합성 조건과 호스트 CPU·업로드·밀린 틱을 분리 기록합니다. 시뮬레이션 시계와 실제 브라우저/공개 인터넷은 서로 다른 근거입니다.
 
 `node modules/region-sync/tests/host-failover.e2e.mjs`는 가상 시계와 주입한 트랜잭션 저장소로 5인 예비 승계, 5인 동시 종료, 승격 직후 예비의 재종료, 30인 저널 연속성을 검증합니다. 실제 WebRTC 시간이나 Cloudflare 성능 측정이 아닙니다.
+
+확정 체크포인트는 게임 쪽 도너 및 상태 해시 검증을 통과한 경우에만 Worker 제어부에서 `installCheckpoint(epoch, tick, bytes)`로 등록합니다. 수락한 틱은 이미 확정한 배치 경계여야 합니다. `pruneBatches(epoch, writerConfirmedTick, limit)`는 그 체크포인트와 현 권위가 ACK 받은 경계 중 작은 값까지만 제한된 수의 완전한 배치를 지웁니다. 뒤처진 클라이언트는 `readCatchUp(tick)`로 `checkpoint-required`를 확인해 게임 상태를 로드한 뒤 정확한 경계부터 다시 읽습니다. 삭제된 구간을 빈 틱처럼 건너뛰지 않습니다.
+
+별도 복구 벤치마크는 `node modules/region-sync/tests/host-failover.browser.mjs --benchmark`입니다. CI의 성능 반복은 이 검증 PR에 한해서 두 조건·두 장애 유형을 각각 50회 실행합니다. 같은 머신의 여러 Chromium 탭과 지연을 주입한 Worker RPC 시험이며, 공개 Worker 및 여러 실제 회선 검수와 구분합니다.

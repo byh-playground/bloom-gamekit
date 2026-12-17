@@ -17,6 +17,7 @@ function createAtomicStore() {
                 const STAGING = new Map(persisted);
                 const VALUE = await operation({
                     get: async (key) => structuredClone(STAGING.get(key)),
+                    delete: async (key) => STAGING.delete(key),
                     put: async (key, entry) => {
                         STAGING.set(key, structuredClone(entry));
                     },
@@ -192,6 +193,27 @@ async function play({ size, hasStandby, standbyFailsAfterPromotion = false }) {
     for (const SNAPSHOT of SNAPSHOTS.values()) {
         assert.deepEqual(SNAPSHOT, [[[SURVIVOR, 7, 9]], [[SURVIVOR, 8, 3]], []]);
     }
+    // An old authority cannot replace a checkpoint. A catch-up reader cannot
+    // mistake a pruned range for an empty tick, even across a control process restart.
+    assert.equal((await control.installCheckpoint(0, 2, Uint8Array.of(44))).status, 'fenced');
+    assert.equal(
+        (await control.installCheckpoint(recovered.group.epoch, 4, Uint8Array.of(44))).status,
+        'not-a-confirmed-boundary',
+    );
+    assert.equal((await control.installCheckpoint(recovered.group.epoch, 2, Uint8Array.of(44))).status, 'checkpointed');
+    assert.equal((await control.installCheckpoint(recovered.group.epoch, 2, Uint8Array.of(45))).status, 'conflict');
+    assert.deepEqual(await control.pruneBatches(recovered.group.epoch, 0, 1), { deleted: 0, more: false });
+    assert(await control.readBatch(0), 'writer ACK not yet observed, do not prune');
+    assert.deepEqual(await control.pruneBatches(recovered.group.epoch, 2, 1), { deleted: 1, more: true });
+    control = MAKE_CONTROL();
+    assert.deepEqual(await control.pruneBatches(recovered.group.epoch, 2, 1), { deleted: 1, more: false });
+    assert.equal(await control.readBatch(0), undefined);
+    assert.deepEqual(await control.readCatchUp(0), {
+        status: 'checkpoint-required',
+        checkpoint: { groupId: 'same-room', tick: 2, bytes: Uint8Array.of(44) },
+    });
+    assert.equal((await control.readCatchUp(2)).packet.fromTick, 2);
+    assert.deepEqual(await control.readCatchUp(3), { status: 'caught-up' });
     return { size, recovery: recovered.group.hostKind, replicas: REPLICAS.length, elapsedModelMs: now - 1_000 };
 }
 
