@@ -55,6 +55,27 @@ export function createSimulationRuntime(io, init) {
                     io.emit({ type: 'drained', tick, published });
                     break;
                 }
+                case 'ordinary-frame': {
+                    io.emit({ type: 'ordinary' });
+                    step(1);
+                    publish();
+                    Atomics.store(new Int32Array(init.signal), 0, 1);
+                    break;
+                }
+                case 'boundary-batch': {
+                    io.emitFrameBoundary({ type: 'boundary', scene: 'middle' });
+                    step(1);
+                    publish();
+                    io.emitFrameBoundary({ type: 'boundary', scene: 'new' });
+                    for (let i = 0; i < command.count; i++) {
+                        step(i);
+                        publish();
+                    }
+                    if (init.signal) {
+                        Atomics.store(new Int32Array(init.signal), 0, 2);
+                    }
+                    break;
+                }
                 case 'crash': {
                     setTimeout(() => {
                         throw new Error('Fixture crashed after startup');

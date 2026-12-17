@@ -325,6 +325,103 @@ try {
         errors: ['Simulation startup timed out', 'fixture cleanup error'],
         acceptsAfterClose: false,
     });
+    for (const MODE of ['shared', 'transfer', 'inline']) {
+        await PAGE.goto(BASE + (MODE === 'shared' ? '/isolated' : '/plain'));
+        const RESULT = await PAGE.evaluate(async (mode) => {
+            const { createSimulationHost: CREATE_HOST } = await import('/dist/simulation-host.js');
+            const SIGNAL = mode === 'shared' ? new Int32Array(new SharedArrayBuffer(4)) : null;
+            const TRACE = [];
+            let scene = 'old';
+            let host;
+            let duringNotice = false;
+            function read() {
+                return host.readFrame((view) => {
+                    const TICK = new DataView(view.buffer, view.byteOffset, view.byteLength).getUint32(0);
+                    TRACE.push(['frame', TICK, scene]);
+                });
+            }
+            function waitOnWorker(value) {
+                const DEADLINE = performance.now() + 900;
+                while (Atomics.load(SIGNAL, 0) !== value && performance.now() < DEADLINE) {
+                    // Deliberately hold window event delivery while the real Worker publishes into SAB.
+                }
+                if (Atomics.load(SIGNAL, 0) !== value) {
+                    throw new Error('Expected a worker publication');
+                }
+            }
+            async function waitFor(test) {
+                const DEADLINE = performance.now() + 5000;
+                while (!test() && performance.now() < DEADLINE) {
+                    await new Promise((resolve) => setTimeout(resolve, 5));
+                }
+                if (!test()) {
+                    throw new Error('Expected the control event and frame');
+                }
+            }
+            host = await CREATE_HOST({
+                mode,
+                frameBytes: 16,
+                runtimeModuleUrl: '/fixtures/runtime-fixture.js',
+                init: { seed: 42, signal: SIGNAL?.buffer },
+                onEvent(event) {
+                    if (event.type === 'ordinary') {
+                        TRACE.push(['ordinary']);
+                    } else if (event.type === 'boundary') {
+                        TRACE.push(['event', event.scene]);
+                        scene = event.scene;
+                        duringNotice = read() || duringNotice;
+                    }
+                },
+            });
+            try {
+                let ordinaryWasReadable = null;
+                let aheadWasReadable = null;
+                if (SIGNAL) {
+                    host.send({ type: 'ordinary-frame' });
+                    waitOnWorker(1);
+                    ordinaryWasReadable = read();
+                    await waitFor(() => TRACE.some(([type]) => type === 'ordinary'));
+                }
+                host.send({ type: 'boundary-batch', count: SIGNAL ? 20 : 1 });
+                if (SIGNAL) {
+                    waitOnWorker(2);
+                    aheadWasReadable = read();
+                }
+                const FINAL_TICK = SIGNAL ? 22 : 2;
+                await waitFor(() => {
+                    read();
+                    return TRACE.some(([type, tick]) => type === 'frame' && tick === FINAL_TICK);
+                });
+                return { ordinaryWasReadable, aheadWasReadable, duringNotice, trace: TRACE };
+            } finally {
+                await host.close();
+            }
+        }, MODE);
+        assert.equal(RESULT.duringNotice, false);
+        if (MODE === 'shared') {
+            assert.equal(RESULT.ordinaryWasReadable, true);
+            assert.equal(RESULT.aheadWasReadable, false);
+            assert.deepEqual(RESULT.trace, [
+                ['frame', 1, 'old'],
+                ['ordinary'],
+                ['event', 'middle'],
+                ['event', 'new'],
+                ['frame', 22, 'new'],
+            ]);
+        } else {
+            assert.deepEqual(
+                RESULT.trace.filter(([type]) => type === 'event'),
+                [
+                    ['event', 'middle'],
+                    ['event', 'new'],
+                ],
+            );
+            assert.deepEqual(RESULT.trace.at(-1), ['frame', 2, 'new']);
+            assert.ok(
+                RESULT.trace.every(([type, tick, scene]) => type !== 'frame' || tick !== 1 || scene === 'middle'),
+            );
+        }
+    }
     console.log(
         'Simulation host browser: SAB / transfer / inline parity, bounded burst, cold fallback and live authority isolation PASS',
     );
