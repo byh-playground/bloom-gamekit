@@ -346,7 +346,7 @@ export function createRegionHostAuthority({
                 };
             });
         },
-        recover(epoch, { standbyReadyId = null } = {}) {
+        recover(epoch, { standbyReadyId = null, disconnectedHostId = null, standbyUnavailable = false } = {}) {
             return transaction(async (txn) => {
                 const ROOM = await txn.get(AUTHORITY_KEY);
                 if (!ROOM) {
@@ -356,13 +356,19 @@ export function createRegionHostAuthority({
                     return { status: 'current', ...inspect(ROOM) };
                 }
                 const NOW = clock();
-                if (NOW < ROOM.leaseUntilMs) {
+                // The room owner can attest to transport closure. A remote peer's
+                // timeout or link report must never be passed as this observation.
+                const DISCONNECTED = disconnectedHostId === ROOM.group.hostId;
+                if (!DISCONNECTED && NOW < ROOM.leaseUntilMs) {
                     return { status: 'active', leaseUntilMs: ROOM.leaseUntilMs };
                 }
-                const DEADLINE = ROOM.leaseUntilMs + reserveGraceMs;
+                const DEADLINE = Math.min(ROOM.leaseUntilMs, DISCONNECTED ? NOW : Infinity) + reserveGraceMs;
                 const STANDBY = ROOM.standbyId !== null && isConfirmedRoomMember(ROOM.membership, ROOM.standbyId);
                 const PROMOTED = STANDBY && standbyReadyId === ROOM.standbyId && NOW <= DEADLINE;
-                if (!PROMOTED && STANDBY && NOW < DEADLINE) {
+                if (!PROMOTED && STANDBY && !standbyUnavailable && NOW < DEADLINE) {
+                    if (DISCONNECTED && NOW < ROOM.leaseUntilMs) {
+                        await txn.put(AUTHORITY_KEY, { ...ROOM, leaseUntilMs: NOW });
+                    }
                     return { status: 'waiting', untilMs: DEADLINE };
                 }
                 if (epoch === Number.MAX_SAFE_INTEGER) {

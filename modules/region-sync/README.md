@@ -204,7 +204,7 @@ const progress = getRegionCatchUpProgress({
 - 일반 스타형 코드의 틱 마감, 입력 예약, 월드 시뮬레이션을 바꾸지 않습니다. 참가자는 로컬 입력을 즉시 예측하고, 호스트는 기존 `RegionInputHost`를 사용합니다. 화면·보상에서 되돌릴 수 없는 확정 결과는 권위 저널이 저장한 연속 범위에서만 반영합니다.
 - `selectRegionHostCandidates`는 유효한 실제 피어 경로의 RTT·지터와 전체 참가자 도달 여부로 호스트/예비를 추천합니다. 선택 함수는 현재 권위나 소켓을 바꾸지 않습니다. Worker까지의 RTT만으로 순위를 매기지 않습니다.
 - `createCloudflareRegionHostAuthority(storage, options)`를 경기 한 방을 소유하는 Durable Object 안에서 구성합니다. 저장 트랜잭션이 권위 epoch·만료 시간·다음 실행 틱과 입력 저널을 함께 갱신합니다. 호출할 때 사용하는 발신자는 검증된 방 입장 세션에서 가져와야 하며, 브라우저 메시지의 ID·epoch·준비 플래그로 권위를 부여하면 안 됩니다. 예비는 방 제어부에서 정확한 참가자 ID와 실제 경로 준비를 확인한 경우에만 승격합니다.
-- 승계는 만료된 권위에 한해 진행합니다. 예비 연결이 준비되지 않으면 정해진 대기 이후 같은 Worker가 인풋 확정을 이어받습니다. `createRecoverableRegionInputHost`가 새 권위의 다음 틱과 확정 입력 번호를 이어받습니다. 직전 epoch가 나중에 보낸 틱과 이미 확정한 입력의 재전송을 거절합니다. Worker는 게임 상태를 실행하지 않습니다.
+- 승계는 권위가 만료됐거나 방 소유 서버가 인증된 호스트 소켓 종료를 확인했을 때 진행합니다. 피어의 보고나 응답 지연은 소켓 종료 증거가 아닙니다. 예비 연결이 준비되지 않으면 정해진 대기 이후 같은 Worker가 인풋 확정을 이어받습니다. `createRecoverableRegionInputHost`가 새 권위의 다음 틱과 확정 입력 번호를 이어받습니다. 직전 epoch가 나중에 보낸 틱과 이미 확정한 입력의 재전송을 거절합니다. Worker는 게임 상태를 실행하지 않습니다.
 - `createRecoverableRegionInputReplica`는 인증된 Worker 경로의 저널만 읽습니다. 틱이 빠지면 더 나아가지 않으며 이미 애니메이션 중이던 월드를 새로 만들지 않습니다. Worker 연결이 끊기면 기존 확정 상태를 보존하고 복구를 기다립니다. 확정 ACK는 별도의 네트워크 비용이므로, 사용자 입력 반응과 확정 노출 지연을 따로 측정합니다.
 - 진행 경계: 현 후보는 고정 참가자 경로의 권위·이어 실행 코어입니다. 제품 방 입장/탈퇴 권한 부여, 예비 채널 연결·유지, Worker 연결 복구 화면, 검증된 체크포인트의 생산·배포, 실제 Cloudflare 연결은 별도 연결 후 검수해야 합니다. 일부 유저만 Worker 경유 및 Worker에서 P2P 자동 복귀는 이번 범위가 아닙니다.
 
@@ -216,7 +216,7 @@ const progress = getRegionCatchUpProgress({
 
 별도 복구 벤치마크는 `node modules/region-sync/tests/host-failover.browser.mjs --benchmark`입니다. 검증 과정에서 두 조건·두 장애 유형을 각각 50회 실행하고, 통상 CI에는 성능 반복을 추가하지 않습니다. 같은 머신의 여러 Chromium 탭과 지연을 주입한 Worker RPC 시험이며, 공개 Worker 및 여러 실제 회선 검수와 구분합니다.
 
-서버 쪽 `createRegionFailoverRoom`은 기존 1× 틱 마감 시계에서 `sealDue(due)`로 서버 릴레이를 진행합니다. 제어부의 `reconcile()`는 아직 유효한 호스트를 추천 점수로 끊지 않고 예비 연결 대상만 업데이트하며, 권위 만료 뒤 실제 준비를 확인해 승격합니다. `createCloudflareRegionAuthorityRpc`에는 기존 방 입장의 검증된 사용자·방 ID 확인 함수(`admit`)를 주입합니다. 요청 본문의 발신자 ID를 사용하지 않으며, 브라우저 RPC에는 권위 변경 또는 체크포인트 쓰기 명령이 없습니다. 서버 폴백일 때만 이 RPC에서 인증된 참가자 입력을 방 런타임으로 넘길 수 있습니다.
+서버 쪽 `createRegionFailoverRoom`은 기존 1× 틱 마감 시계에서 `sealDue(due)`로 서버 릴레이를 진행합니다. 제어부의 `reconcile()`는 아직 유효한 호스트를 추천 점수로 끊지 않고 예비 연결 대상만 업데이트하며, 권위 만료 또는 신뢰 가능한 `isDisconnected`의 소켓 종료 확인 뒤 실제 준비를 확인해 승격합니다. `createCloudflareRegionAuthorityRpc`에는 기존 방 입장의 검증된 사용자·방 ID 확인 함수(`admit`)를 주입합니다. 요청 본문의 발신자 ID를 사용하지 않으며, 브라우저 RPC에는 권위 변경 또는 체크포인트 쓰기 명령이 없습니다. 서버 폴백일 때만 이 RPC에서 인증된 참가자 입력을 방 런타임으로 넘길 수 있습니다.
 
 확정 적용에 Worker 왕복 조회를 강제하지 않습니다. Durable Object가 배치를 커밋하면 인증된 방 스트림으로 `publishCommitted(record)`를 보낼 수 있습니다. 브라우저는 인증된 스트림의 레코드만 `receiveCommitted(record)`로 넣습니다. 먼저 도착한 뒤쪽 배치는 적용하지 않고 `gap`을 돌려주며, 잘못된 범위는 실패로 표시합니다. 같은 범위를 푸시와 조회가 동시에 전달하더라도 한 번만 실행합니다. 피어 채널의 선행 입력에는 이 API를 쓰지 않습니다.
 

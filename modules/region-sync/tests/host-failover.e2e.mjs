@@ -391,6 +391,51 @@ async function verifyAdmissionDuringAnUnacknowledgedSeal() {
     HOST.dispose();
 }
 
+async function verifyTrustedDisconnect({ reserve }) {
+    let now = 10;
+    const AUTHORITY = createCloudflareRegionHostAuthority(createAtomicStore(), {
+        clock: () => now,
+        leaseMs: 400,
+        reserveGraceMs: 100,
+        fallbackHostId: 'worker',
+    });
+    const CLOSED = new Set();
+    await AUTHORITY.open({ id: 'trusted-close', hostId: 'main', players: ['main', 'reserve', 'other'] });
+    const ROOM = createRegionFailoverRoom({
+        authority: AUTHORITY,
+        clock: () => now,
+        readRoutes: () => [],
+        isWarm: () => reserve === 'warm',
+        isDisconnected: (id) => CLOSED.has(id),
+    });
+    assert.equal((await ROOM.reconcile()).standbyId, 'reserve');
+    now = 40;
+    assert.equal((await ROOM.reconcile()).group.epoch, 0);
+    assert.equal((await AUTHORITY.recover(0, { disconnectedHostId: 'other' })).status, 'active');
+    CLOSED.add('main');
+    if (reserve === 'closed') {
+        CLOSED.add('reserve');
+    }
+    const AFTER = await ROOM.reconcile();
+    if (reserve === 'warming') {
+        assert.equal(AFTER.group.epoch, 0);
+        assert.equal((await AUTHORITY.state()).leaseUntilMs, 40);
+        now = 135;
+        assert.equal((await ROOM.reconcile()).group.epoch, 0);
+        now = 141;
+        assert.equal((await ROOM.reconcile()).group.hostId, 'worker');
+    } else {
+        assert.equal(AFTER.group.epoch, 1);
+        assert.equal(AFTER.nextTick, 0);
+        assert.equal(AFTER.group.hostId, reserve === 'warm' ? 'reserve' : 'worker');
+    }
+    ROOM.dispose();
+}
+
+for (const RESERVE of ['warm', 'warming', 'closed']) {
+    await verifyTrustedDisconnect({ reserve: RESERVE });
+}
+
 await verifyAdmissionDuringAnUnacknowledgedSeal();
 
 await verifyPushAndCatchUpAgree();

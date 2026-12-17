@@ -4,13 +4,14 @@ import { selectRegionHostCandidates } from '../region-sync/host-candidates.js';
 /**
  * The trusted room control plane calls reconcile using its own time and current
  * admitted peers. The previously active browser keeps authority until its lease
- * actually expires; better probe scores alone never revoke that authority.
+ * expires or its authenticated room socket is gone; probe scores never revoke it.
  */
 export function createRegionFailoverRoom({
     authority,
     readRoutes,
     isWarm,
     isEligible = () => true,
+    isDisconnected = () => false,
     onStandby = () => {},
     onAuthority = () => {},
     onCommitted = () => {},
@@ -22,7 +23,7 @@ export function createRegionFailoverRoom({
         typeof authority?.state !== 'function' ||
         typeof authority?.setStandby !== 'function' ||
         typeof authority?.recover !== 'function' ||
-        ![readRoutes, isWarm, isEligible, onStandby, onAuthority, onCommitted, clock].every(
+        ![readRoutes, isWarm, isEligible, isDisconnected, onStandby, onAuthority, onCommitted, clock].every(
             (value) => typeof value === 'function',
         )
     ) {
@@ -62,16 +63,20 @@ export function createRegionFailoverRoom({
         }
         const OLD_EPOCH = current?.group.epoch;
         current = STATE;
-        if (STATE.group.hostKind === 'player' && clock() < STATE.leaseUntilMs) {
+        const DISCONNECTED = STATE.group.hostKind === 'player' && isDisconnected(STATE.group.hostId);
+        if (STATE.group.hostKind === 'player' && !DISCONNECTED && clock() < STATE.leaseUntilMs) {
             const STANDBY = choose(STATE);
             if (STANDBY !== STATE.standbyId && (await authority.setStandby(STATE.group.epoch, STANDBY))) {
                 current = { ...STATE, standbyId: STANDBY };
                 onStandby(current);
             }
         } else if (STATE.group.hostKind === 'player') {
-            const WARM = STATE.standbyId !== null && isWarm(STATE.standbyId, STATE.group);
+            const STANDBY_GONE = STATE.standbyId !== null && isDisconnected(STATE.standbyId);
+            const WARM = STATE.standbyId !== null && !STANDBY_GONE && isWarm(STATE.standbyId, STATE.group);
             const RESULT = await authority.recover(STATE.group.epoch, {
                 standbyReadyId: WARM ? STATE.standbyId : null,
+                disconnectedHostId: DISCONNECTED ? STATE.group.hostId : null,
+                standbyUnavailable: STANDBY_GONE,
             });
             if (RESULT.status === 'promoted' || RESULT.status === 'current') {
                 current = RESULT;
