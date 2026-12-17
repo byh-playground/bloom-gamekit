@@ -427,3 +427,5 @@ const peer = await exchangeGuestProfiles({
 `createRegionHostLinks`는 인증된 방 할당의 호스트와 예비 호스트에만 `createWebRTCPeer`로 연결합니다. 방마다 참가자 30명도 메쉬 없이 열 수 있도록 기존 2–8인 고정 Nostr 그룹 라우터를 사용하지 않습니다. 두 역할 사이 연결 하나를 공유하므로 N인 정상 연결 수는 2N−3입니다. 예비가 승격될 때 살아 있는 WebRTC 연결을 다시 만들지 않으며, Worker가 권위를 이어받으면 브라우저 피어 연결을 닫습니다. `signalerFor`는 기존 인증된 방 제어 연결에서 방·상대·협상 세대를 격리해야 합니다. 라이브 플레이 상태나 `실제 사용자 IP`를 공용 시그널링에 추가 전송하지 않습니다.
 
 `createRegionHostProbe`는 이미 연결된 피어에서 선택된 ICE 경로의 RTT·지터와 직접/중계 여부를 읽습니다. 측정은 권위 변경이 아니라 예비 선택에만 사용합니다. `node modules/transport/tests/region-host-links.browser.mjs [5|30]`는 Chromium에서 실제 데이터 채널 연결 수 및 승격 후 동일 피어 재사용을 확인하는 시험입니다.
+
+`node modules/transport/tests/region-host-links.browser.mjs 30 --metrics`는 같은 Chromium 머신의 30탭으로 4초·20TPS·256바이트 시험 프레임을 안정된 주 스타에 보냅니다. 호스트 탭의 메인 스레드 작업 시간, RTC 애플리케이션 업로드 바이트, 틱 도착 대기와 최종 미적용/중복을 따로 기록합니다. 게임 시뮬레이션 비용, 여러 기기, 실서비스 Cloudflare/공용 회선과는 다른 기준입니다.

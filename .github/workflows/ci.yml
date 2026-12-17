@@ -92,36 +92,8 @@ jobs:
                   manifest="$(node project/verify-dist.mjs)"
                   echo "sha256=$manifest" >> "$GITHUB_OUTPUT"
 
-    host-recovery-trials:
-        name: Host recovery trial / ${{ matrix.profile }} / ${{ matrix.scenario }}
-        # Temporary measurement lane scoped to the failover draft, not the correctness gate.
-        if: github.event_name == 'pull_request' && github.head_ref == 'codex/region-star-host-recovery'
-        runs-on: ubuntu-latest
-        timeout-minutes: 16
-        strategy:
-            fail-fast: false
-            matrix:
-                profile: [clean, worker-200ms-jitter]
-                scenario: [standby, simultaneous-loss]
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-              with:
-                  node-version: '26'
-                  check-latest: true
-                  package-manager-cache: false
-            - run: npm ci --ignore-scripts --no-audit --no-fund
-            - name: Measure 50 fresh 5-player rooms
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
-                  node modules/region-sync/tests/host-failover.browser.mjs --benchmark --samples 50 --profile "${{ matrix.profile }}" --scenario "${{ matrix.scenario }}" --lease-ms 550 --verify-healthy
-
     host-recovery-30-link-smoke:
-        name: Host recovery 30-tab native link smoke
+        name: Host recovery 30-tab native link metrics
         if: github.event_name == 'pull_request' && github.head_ref == 'codex/region-star-host-recovery'
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -135,12 +107,12 @@ jobs:
                   check-latest: true
                   package-manager-cache: false
             - run: npm ci --ignore-scripts --no-audit --no-fund
-            - name: Establish native stars in 30 tabs
+            - name: Measure 20 TPS on native stars in 30 tabs
               shell: bash
               run: |
                   set -euo pipefail
                   export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
-                  timeout 150s node modules/transport/tests/region-host-links.browser.mjs 30
+                  timeout 150s node modules/transport/tests/region-host-links.browser.mjs 30 --metrics
 
     publish-dist:
         name: Update dist branch
