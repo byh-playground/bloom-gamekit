@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,6 +123,19 @@ const SERVER = createServer(async (request, response) => {
 });
 const REPORT = {};
 
+// Playwright's page.waitForFunction treats the Promise of an async predicate as
+// truthy before it resolves. Await the observed CacheStorage result in Node.
+async function waitForCache(page, readCache, label) {
+    const DEADLINE = Date.now() + 10000;
+    while (Date.now() < DEADLINE) {
+        if (await page.evaluate(readCache)) {
+            return;
+        }
+        await delay(50);
+    }
+    assert.fail('CacheStorage was not populated: ' + label);
+}
+
 async function verifyIsolation(browser, origin) {
     const PATH = resolve(SITE, 'sample');
     const ENTRY = origin + '/sample/';
@@ -207,7 +221,7 @@ async function verifyIsolation(browser, origin) {
     await Promise.all([COLD_PAGE.waitForNavigation(), COLD_PAGE.evaluate(() => window.__reloadForIsolation())]);
     assert.equal(await COLD_PAGE.evaluate(() => crossOriginIsolated), true);
     assert.equal(await COLD_PAGE.evaluate(() => window.__prepareIsolation()), false);
-    await COLD_PAGE.waitForFunction(async () => (await caches.match(location.href)) != null);
+    await waitForCache(COLD_PAGE, async () => (await caches.match(location.href)) != null, 'isolated entry document');
     assert.equal(
         await COLD_PAGE.evaluate(async () =>
             (await caches.match(location.href)).headers.get('Cross-Origin-Embedder-Policy'),
@@ -215,7 +229,11 @@ async function verifyIsolation(browser, origin) {
         null,
     );
     assert.deepEqual(await READ_WORKER(COLD_PAGE), { isolated: true, shared: 'function' });
-    await COLD_PAGE.waitForFunction(async () => (await caches.match('/sample/src/isolation-worker.js')) != null);
+    await waitForCache(
+        COLD_PAGE,
+        async () => (await caches.match('/sample/src/isolation-worker.js')) != null,
+        'isolated dedicated worker',
+    );
     await COLD_CONTEXT.setOffline(true);
     const OFFLINE = await COLD_PAGE.reload();
     assert.equal(OFFLINE.headers()['cross-origin-embedder-policy'], 'require-corp');
@@ -338,7 +356,11 @@ async function verifyReleaseUpdate(browser, origin) {
         await PAGE.goto(ENTRY);
         await PAGE.waitForFunction(() => navigator.serviceWorker.controller && window.__pwa);
         await PAGE.reload();
-        await PAGE.waitForFunction(async () => !!(await caches.match(location.href + 'src/main.js')));
+        await waitForCache(
+            PAGE,
+            async () => !!(await caches.match(location.href + 'src/main.js')),
+            'legacy script before release',
+        );
         await writeFile(resolve(SITE, HTML_PATH), CURRENT_HTML);
         await writeFile(
             resolve(DIRECTORY, 'main.js'),
@@ -372,10 +394,14 @@ async function verifyReleaseUpdate(browser, origin) {
             await PAGE.locator('#version').evaluate((element) => getComputedStyle(element).color),
             'rgb(1, 2, 3)',
         );
-        await PAGE.waitForFunction(async () => {
-            const ENTRY = document.querySelector('script[type=module]');
-            return ENTRY.src && Boolean(await caches.match(ENTRY.src));
-        });
+        await waitForCache(
+            PAGE,
+            async () => {
+                const ENTRY = document.querySelector('script[type=module]');
+                return ENTRY.src && Boolean(await caches.match(ENTRY.src));
+            },
+            'new release script before going offline',
+        );
         await CONTEXT.setOffline(true);
         await PAGE.reload();
         await PAGE.waitForFunction(() => document.querySelector('#version').textContent === 'two!');
