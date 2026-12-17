@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 
 const FILES = new Map([
     ['/dist/simulation-host.js', new URL('../../../dist/simulation-host.js', import.meta.url)],
+    ['/dist/simulation-host-worker.js', new URL('../../../dist/simulation-host-worker.js', import.meta.url)],
     ['/fixtures/runtime-fixture.js', new URL('./runtime-fixture.js', import.meta.url)],
     ['/fixtures/worker-fixture.js', new URL('./worker-fixture.js', import.meta.url)],
 ]);
@@ -64,7 +65,6 @@ try {
             }
 
             const STARTUP_FAILURE = kind === 'startup-timeout' || kind === 'version-mismatch';
-            let inlineLoads = 0;
             let workerStarts = 0;
             let workerPrepares = 0;
             if (kind === 'no-transfer') {
@@ -96,15 +96,14 @@ try {
             const EVENTS = [];
             const ERRORS = [];
             const HOST = await CREATE_HOST({
-                workerUrl:
-                    '/fixtures/worker-fixture.js' +
-                    ({ 'startup-timeout': '?delayed=1', 'version-mismatch': '?legacy=1' }[kind] ?? ''),
+                ...(STARTUP_FAILURE || kind === 'delayed-worker'
+                    ? {
+                          workerUrl:
+                              '/fixtures/worker-fixture.js?' + (kind === 'version-mismatch' ? 'legacy=1' : 'delayed=1'),
+                      }
+                    : {}),
+                runtimeModuleUrl: '/fixtures/runtime-fixture.js',
                 frameBytes: 16,
-                loadInlineRuntime: async () => {
-                    inlineLoads++;
-                    const { createFixtureRuntime: CREATE_RUNTIME } = await import('/fixtures/runtime-fixture.js');
-                    return CREATE_RUNTIME;
-                },
                 onEvent: (event) => EVENTS.push(event),
                 onError: (error) => ERRORS.push(String(error)),
                 init: { seed: 42 },
@@ -129,7 +128,13 @@ try {
             try {
                 await until(() => EVENTS.find((event) => event.type === 'started'));
                 if (STARTUP_FAILURE) {
-                    return { mode: HOST.mode, events: EVENTS, workerStarts, workerPrepares, inlineLoads };
+                    return {
+                        mode: HOST.mode,
+                        events: EVENTS,
+                        workerStarts,
+                        workerPrepares,
+                        inlineLoads: globalThis.inlineFixtureImports ?? 0,
+                    };
                 }
                 for (let sequence = 0; sequence < 5; sequence += 1) {
                     HOST.send({ type: 'step', sequence, input: [3, 1, 4, 1, 5][sequence] });
@@ -160,7 +165,7 @@ try {
                     last: LAST_FRAME,
                     bufferKinds: [...BUFFER_KINDS],
                     workerStarts,
-                    inlineLoads,
+                    inlineLoads: globalThis.inlineFixtureImports ?? 0,
                 };
             } finally {
                 await HOST.close();
@@ -170,6 +175,8 @@ try {
 
     const SHARED = await play('/isolated');
     const TRANSFER = await play('/plain');
+    const DELAYED = await play('/isolated', 'delayed-worker');
+    assert.equal(DELAYED.mode, 'shared');
     const INLINE = await play('/plain', 'no-worker');
     const TIMEOUT = await play('/isolated', 'startup-timeout');
     const OLD_WORKER = await play('/isolated', 'version-mismatch');
@@ -184,7 +191,7 @@ try {
             mode: 'inline',
             events: [{ type: 'started', threaded: false, seed: 42 }],
             workerStarts: 0,
-            workerPrepares: 2,
+            workerPrepares: 0,
             inlineLoads: 1,
         });
     }
@@ -204,7 +211,7 @@ try {
         ['drained', undefined, 165],
         ['applied', 5, 166],
     ];
-    for (const RESULT of [SHARED, TRANSFER, INLINE, NO_TRANSFER]) {
+    for (const RESULT of [SHARED, TRANSFER, INLINE, NO_TRANSFER, DELAYED]) {
         const {
             mode: MODE,
             events: EVENTS,
@@ -235,48 +242,38 @@ try {
     await PAGE.goto(BASE + '/isolated');
     const FAILURE = await PAGE.evaluate(async () => {
         const { createSimulationHost: CREATE_HOST } = await import('/dist/simulation-host.js');
-        const { createFixtureRuntime: CREATE_RUNTIME } = await import('/fixtures/runtime-fixture.js');
         const EVENTS = [];
         const ERRORS = [];
-        let inlineStarts = 0;
-        const START_INLINE = (...args) => {
-            inlineStarts++;
-            return CREATE_RUNTIME(...args);
-        };
         let host;
         try {
             host = await CREATE_HOST({
                 workerUrl: '/fixtures/worker-fixture.js',
                 frameBytes: 16,
-                createRuntime: START_INLINE,
+                runtimeModuleUrl: '/fixtures/runtime-fixture.js',
                 onEvent: (event) => EVENTS.push(event),
                 onError: (error) => ERRORS.push(String(error)),
                 init: { seed: 42, failOnStart: true },
             });
         } catch (error) {
-            ERRORS.push(String(error));
+            ERRORS.push({ name: error.name, stack: error.stack });
         }
         await new Promise((resolve) => setTimeout(resolve, 150));
         await host?.close();
-        return { inlineStarts, errors: ERRORS, events: EVENTS };
+        return { inlineStarts: globalThis.inlineFixtureStarts ?? 0, errors: ERRORS, events: EVENTS };
     });
     assert.equal(FAILURE.inlineStarts, 0);
     assert.deepEqual(FAILURE.events, [{ type: 'started', threaded: true, seed: 42 }]);
-    assert.ok(FAILURE.errors.length > 0, 'Worker factory failure must be observable');
+    assert.equal(FAILURE.errors[0].name, 'RangeError');
+    assert.match(FAILURE.errors[0].stack, /runtime-fixture\.js/);
 
     await PAGE.goto(BASE + '/plain');
     const CRASH = await PAGE.evaluate(async () => {
         const { createSimulationHost: CREATE_HOST } = await import('/dist/simulation-host.js');
-        const { createFixtureRuntime: CREATE_RUNTIME } = await import('/fixtures/runtime-fixture.js');
         const ERRORS = [];
-        let inlineStarts = 0;
         const HOST = await CREATE_HOST({
             workerUrl: '/fixtures/worker-fixture.js',
             frameBytes: 16,
-            createRuntime: (...args) => {
-                inlineStarts++;
-                return CREATE_RUNTIME(...args);
-            },
+            runtimeModuleUrl: '/fixtures/runtime-fixture.js',
             onError: (error) => ERRORS.push(String(error)),
             init: { seed: 42 },
         });
@@ -286,7 +283,7 @@ try {
             while (!ERRORS.length && performance.now() < DEADLINE) {
                 await new Promise((resolve) => setTimeout(resolve, 10));
             }
-            return { mode: HOST.mode, inlineStarts, errors: ERRORS };
+            return { mode: HOST.mode, inlineStarts: globalThis.inlineFixtureStarts ?? 0, errors: ERRORS };
         } finally {
             await HOST.close();
         }
@@ -294,6 +291,40 @@ try {
     assert.equal(CRASH.mode, 'transfer');
     assert.equal(CRASH.inlineStarts, 0);
     assert.ok(CRASH.errors.length > 0, 'Worker failure after activation must be observable');
+
+    const INLINE_EDGE = await PAGE.evaluate(async () => {
+        const { createSimulationHost: CREATE_HOST } = await import('/dist/simulation-host.js');
+        const ERRORS = [];
+        try {
+            await CREATE_HOST({
+                mode: 'inline',
+                frameBytes: 16,
+                startupTimeoutMs: 20,
+                runtimeModuleUrl: '/fixtures/runtime-fixture.js?slow',
+            });
+        } catch (error) {
+            ERRORS.push(error.message);
+        }
+        const HOST = await CREATE_HOST({
+            mode: 'inline',
+            frameBytes: 16,
+            runtimeModuleUrl: '/fixtures/runtime-fixture.js',
+            init: { seed: 42, failOnClose: true },
+            onError: (error) => ERRORS.push(error.message),
+        });
+        await HOST.close();
+        await new Promise((resolve) => setTimeout(resolve, 220));
+        return {
+            started: globalThis.inlineFixtureStarts,
+            errors: ERRORS,
+            acceptsAfterClose: HOST.send({ type: 'input' }),
+        };
+    });
+    assert.deepEqual(INLINE_EDGE, {
+        started: 1,
+        errors: ['Simulation startup timed out', 'fixture cleanup error'],
+        acceptsAfterClose: false,
+    });
     console.log(
         'Simulation host browser: SAB / transfer / inline parity, bounded burst, cold fallback and live authority isolation PASS',
     );

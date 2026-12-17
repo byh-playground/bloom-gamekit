@@ -7,10 +7,10 @@
 핀모리 공유 원정 이관의 호출 형태입니다. 아래 팩토리와 포즈 코덱은 소비 게임이 만드는 계약 예시이며, GameKit이 월드를 복제하거나 포맷을 강제하지 않습니다.
 
 ```js
-// 공유 원정 화면. 워커를 못 쓰는 경우에만 메인에 시뮬레이션 코드를 로드한다.
+// 공유 원정 화면: 실행 모드와 무관하게 이 런타임 URL 한 곳만 사용한다.
 const host = await createSimulationHost({
-    workerUrl: new URL('./expedition-worker.js', import.meta.url),
-    loadInlineRuntime: async () => (await import('./expedition-runtime.js')).createExpeditionRuntime,
+    runtimeModuleUrl: new URL('./expedition-runtime.js', import.meta.url),
+    workerUrl: new URL('./vendor/gamekit/simulation-host-worker.js', import.meta.url),
     frameBytes: EXPEDITION_FRAME_BYTES,
     init: { endpoint, profile },
     onEvent: handleExpeditionEvent,
@@ -21,14 +21,9 @@ host.readFrame(readAndCopyPose);
 await host.close();
 ```
 
-```js
-// expedition-worker.js: 메인과 동일한 게임 팩토리를 불러와서 연결한다.
-import { installSimulationWorker } from './pinned-simulation-host.js';
-import { createExpeditionRuntime } from './expedition-runtime.js';
-installSimulationWorker(createExpeditionRuntime);
-```
+`expedition-runtime.js`는 `export function createSimulationRuntime(io, init)` 하나를 제공하고 동기적으로 `{ command(value), close() }`를 반환합니다. 비동기 소켓 합류는 팩토리가 시작된 뒤 게임 이벤트로 알립니다. 게임의 tick·입력 순서·확정 규칙·롤백·가시성 처리·스냅샷은 이 런타임 한 곳에 둡니다. 모듈 최상위에서 소켓이나 세계를 시작하면 안 됩니다.
 
-팩토리 `createRuntime(io, init)`는 동기적으로 `{ command(value), close() }`를 반환합니다. 비동기 소켓 합류는 팩토리가 시작한 뒤 게임 이벤트로 알립니다. 게임의 tick·입력 순서·확정 규칙·롤백·가시성 처리·스냅샷은 이 런타임 하나에 둡니다. 워커는 페이지 import map을 공유하지 않으므로 게임의 배포 방식으로 해당 엔트리의 ESM 경로를 해석해야 합니다.
+Worker와 인라인은 **같은 런타임 URL과 같은 export**를 로드합니다. Worker가 정상이라면 메인은 게임 시뮬레이션 모듈을 로드하지 않습니다. `simulation-host.js`를 같은 출처에서 서비스할 때는 기본으로 옆의 `simulation-host-worker.js`를 사용합니다. SDK를 CDN에서 읽는 게임은 같은 고정 릴리스의 워커 번들을 게임과 같은 출처에서 서비스하고 `workerUrl`을 넘깁니다. 게임에서 Worker를 직접 생성하거나 자체 핸드셰이크·버퍼 폴백을 구현하지 않습니다. 전용 엔트리 URL이 필요하면 SDK 모듈을 가져와 `installSimulationWorker()`만 호출합니다. 워커는 페이지 import map을 공유하지 않으므로 런타임 그래프는 두 환경에서 해석되는 ESM URL 또는 동일하게 빌드된 단일 엔트리여야 합니다.
 
 ## 실행 모드
 
@@ -38,9 +33,9 @@ installSimulationWorker(createExpeditionRuntime);
 | `transfer` | 모듈 Worker 시작 가능, 공유 메모리 불가                              | 고정 개수 `ArrayBuffer`를 transfer list로 인계하고 소비 후 반환 |
 | `inline`   | 워커 준비 불가, 메인 팩토리 제공                                     | DOM과 같은 스레드에서 동일 런타임을 실행하며 메시지 순서를 유지 |
 
-기본값 `auto`는 이 순서로 고릅니다. 항상 로드된 코어를 쓰는 게임은 `createRuntime`을, 워커 사용 시 메인에 시뮬레이션 코드를 로드하지 않을 게임은 `loadInlineRuntime`을 전달합니다. 둘 중 하나만 사용합니다. 모드를 명시하면 폴백하지 않습니다. 인라인에는 `MessageChannel` 및 GameKit의 기본 브라우저 기능이 필요합니다. GameKit은 배포 서버의 격리 헤더를 변경하지 않습니다. Transferable을 쓰기 전에 소유권 인계가 양방향에서 실제로 일어나는지 확인합니다. 인라인은 인계도 안 되는 환경에선 고정 크기 표시 바이트만 복제합니다.
+기본값 `auto`는 이 순서로 고릅니다. 모드를 명시하면 폴백하지 않습니다. 인라인에는 `MessageChannel` 및 GameKit의 기본 브라우저 기능이 필요합니다. GameKit은 배포 서버의 격리 헤더를 변경하지 않습니다. Transferable을 쓰기 전에 소유권 인계가 양방향에서 실제로 일어나는지 확인합니다. 인라인은 인계도 안 되는 환경에선 고정 크기 표시 바이트만 복제합니다.
 
-준비 단계에서 팩토리를 실행하지 않습니다. 시작 메시지를 보낸 뒤에는 실패해도 다른 런타임을 자동으로 만들지 않습니다. 먼저 실행한 팩토리가 소켓을 열었거나 틱을 전진시켰을 수 있기 때문입니다. 게임이 오류를 표시하고 재접속 정책을 결정합니다. `close()`는 멱등이며 런타임 정리를 요청한 뒤 상대가 응답하지 않으면 워커를 종료합니다.
+워커가 ESM 로딩을 마치고 수신기를 등록한 뒤 보내는 신호로 준비를 시작합니다. `startupTimeoutMs`(기본 4초)는 각 실행의 초기 모듈 로딩과 준비에 적용합니다. 준비 단계에서 팩토리를 실행하지 않습니다. 시작 메시지를 보낸 뒤에는 실패해도 다른 런타임을 자동으로 만들지 않습니다. 먼저 실행한 팩토리가 소켓을 열었거나 틱을 전진시켰을 수 있기 때문입니다. 게임이 오류를 표시하고 재접속 정책을 결정합니다. 경계를 건너는 오류도 원래 이름·메시지·스택을 보존합니다. `close()`는 멱등이며 런타임 정리를 요청한 뒤 상대가 응답하지 않으면 워커를 종료합니다.
 
 ## 레인과 프레임 수명
 

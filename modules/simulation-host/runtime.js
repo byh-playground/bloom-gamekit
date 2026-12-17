@@ -2,14 +2,29 @@ import { createSharedFrameWriter, createTransferFrameWriter } from './frame-lane
 
 export const WIRE_VERSION = 1;
 
-/** One endpoint, owned by a worker or by its inline MessagePort. */
-export function bindSimulationEndpoint(port, createRuntime) {
-    if (typeof createRuntime !== 'function') {
-        throw new TypeError('Simulation runtime factory is required');
+export function readSimulationError(message) {
+    if (message.error instanceof Error) {
+        return message.error;
     }
+    const ORIGINAL = message.original;
+    if (!ORIGINAL || typeof ORIGINAL.message !== 'string') {
+        return new Error('Simulation endpoint sent an invalid error');
+    }
+    // Engines that do not clone Error over postMessage can still retain the original diagnostics.
+    const ERROR = new Error(ORIGINAL.message);
+    ERROR.name = ORIGINAL.name;
+    if (ORIGINAL.stack) {
+        ERROR.stack = ORIGINAL.stack;
+    }
+    return ERROR;
+}
+
+/** One endpoint, owned by a worker or by its inline MessagePort. */
+export function bindSimulationEndpoint(port) {
     let phase = 'new';
     let writer;
     let runtime;
+    let createRuntime;
     const POST = (message, transfer) => port.postMessage(message, transfer ?? []);
     const IO = Object.freeze({
         publish(write) {
@@ -36,11 +51,19 @@ export function bindSimulationEndpoint(port, createRuntime) {
         try {
             close();
         } finally {
-            POST({ kind: 'error', message: String(error?.message ?? error) });
+            const ORIGINAL = error instanceof Error ? error : new Error(String(error), { cause: error });
+            try {
+                POST({ kind: 'error', error: ORIGINAL });
+            } catch {
+                POST({
+                    kind: 'error',
+                    original: { name: ORIGINAL.name, message: ORIGINAL.message, stack: ORIGINAL.stack },
+                });
+            }
         }
     }
 
-    port.onmessage = ({ data }) => {
+    port.onmessage = async ({ data }) => {
         try {
             if (data?.kind === 'prepare' && phase === 'new') {
                 if (data.version !== WIRE_VERSION) {
@@ -61,6 +84,15 @@ export function bindSimulationEndpoint(port, createRuntime) {
                     : createTransferFrameWriter(data.frameBytes, (buffer) => {
                           POST({ kind: 'frame', buffer }, CAN_TRANSFER ? [buffer] : []);
                       });
+                phase = 'loading';
+                const MODULE = await import(data.runtimeModuleUrl);
+                if (phase !== 'loading') {
+                    return;
+                }
+                createRuntime = MODULE.createSimulationRuntime;
+                if (typeof createRuntime !== 'function') {
+                    throw new TypeError('Runtime module must export createSimulationRuntime');
+                }
                 phase = 'prepared';
                 POST({ kind: 'prepared', version: WIRE_VERSION });
             } else if (data?.kind === 'start' && phase === 'prepared') {
@@ -80,19 +112,23 @@ export function bindSimulationEndpoint(port, createRuntime) {
                 POST({ kind: 'closed' });
             }
         } catch (error) {
-            fail(error);
+            if (phase !== 'closed' || data?.kind === 'close') {
+                fail(error);
+            }
         }
     };
     port.onmessageerror = () => fail(new Error('Simulation endpoint could not decode a message'));
+    // A static dependency can suspend module evaluation. Start the handshake only once the listener is live.
+    POST({ kind: 'boot', version: WIRE_VERSION });
     return close;
 }
 
-export function installSimulationWorker(createRuntime) {
+export function installSimulationWorker() {
     if (
         typeof globalThis.DedicatedWorkerGlobalScope !== 'function' ||
         !(globalThis instanceof globalThis.DedicatedWorkerGlobalScope)
     ) {
         throw new Error('Install the simulation endpoint in a dedicated worker');
     }
-    bindSimulationEndpoint(globalThis, createRuntime);
+    bindSimulationEndpoint(globalThis);
 }

@@ -1,5 +1,5 @@
 import { createSharedFrameLane, createSharedFrameReader, createTransferFrameReader } from './frame-lanes.js';
-import { bindSimulationEndpoint, WIRE_VERSION } from './runtime.js';
+import { bindSimulationEndpoint, readSimulationError, WIRE_VERSION } from './runtime.js';
 export { installSimulationWorker } from './runtime.js';
 
 const MODES = ['shared', 'transfer', 'inline'];
@@ -16,7 +16,7 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
               port.postMessage({ kind: 'recycle', buffer }, canTransfer ? [buffer] : []);
           });
     return new Promise((resolve, reject) => {
-        let phase = 'preparing';
+        let phase = 'booting';
         let notifyClosed;
         let transferProven = !canTransfer;
         let closePromise;
@@ -38,8 +38,17 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
             reader = null;
             try {
                 stop();
+                return null;
+            } catch (error) {
+                return error;
             } finally {
                 notifyClosed?.();
+            }
+        }
+        function closeTransport() {
+            const ERROR = dispose();
+            if (ERROR) {
+                options.onError(ERROR);
             }
         }
         function fail(error) {
@@ -47,11 +56,12 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
             if (PREVIOUS === 'closed') {
                 return;
             }
-            dispose();
-            if (PREVIOUS === 'running') {
-                options.onError(error);
-            } else if (PREVIOUS !== 'closing') {
-                reject(error);
+            const CLEANUP_ERROR = dispose();
+            const FAILURE = CLEANUP_ERROR ? new AggregateError([error, CLEANUP_ERROR], error.message) : error;
+            if (PREVIOUS === 'running' || PREVIOUS === 'closing') {
+                options.onError(FAILURE);
+            } else {
+                reject(FAILURE);
             }
         }
         const API = Object.freeze({
@@ -76,22 +86,50 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
                 phase = 'closing';
                 closePromise = new Promise((done) => {
                     notifyClosed = done;
-                    closeTimeout = setTimeout(dispose, CLOSE_TIMEOUT_MS);
+                    closeTimeout = setTimeout(closeTransport, CLOSE_TIMEOUT_MS);
                     try {
                         port.postMessage({ kind: 'close' });
                     } catch {
                         // A dead transport cannot reply; clean up immediately.
-                        dispose();
+                        closeTransport();
                     }
                 });
                 return closePromise;
             },
         });
+        function prepare(data) {
+            if (data.version !== WIRE_VERSION) {
+                fail(new Error('Simulation endpoint version mismatch'));
+                return;
+            }
+            phase = 'preparing';
+            try {
+                const PROBE = canTransfer ? new ArrayBuffer(1) : null;
+                port.postMessage(
+                    {
+                        kind: 'prepare',
+                        version: WIRE_VERSION,
+                        frameBytes: options.frameBytes,
+                        shared: SHARED,
+                        probe: PROBE,
+                        runtimeModuleUrl: options.runtimeModuleUrl,
+                    },
+                    PROBE ? [PROBE] : [],
+                );
+                if (PROBE?.byteLength) {
+                    fail(new Error('Simulation buffer transfer did not detach its sender'));
+                }
+            } catch (error) {
+                fail(error);
+            }
+        }
         port.onmessage = ({ data }) => {
             if (data?.kind === 'error') {
-                fail(new Error(data.message));
+                fail(readSimulationError(data));
             } else if (phase === 'closing' && data?.kind === 'closed') {
-                dispose();
+                closeTransport();
+            } else if (data?.kind === 'boot' && phase === 'booting') {
+                prepare(data);
             } else if (data?.kind === 'transfer-proof' && phase === 'preparing') {
                 transferProven = data.probe instanceof ArrayBuffer && data.probe.byteLength === 1;
             } else if (data?.kind === 'prepared' && phase === 'preparing') {
@@ -128,25 +166,7 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
         };
         port.onmessageerror = () => fail(new Error('Simulation message could not be decoded'));
         if ('onerror' in port) {
-            port.onerror = (event) => fail(new Error(event.message || 'Simulation worker failed'));
-        }
-        try {
-            const PROBE = canTransfer ? new ArrayBuffer(1) : null;
-            port.postMessage(
-                {
-                    kind: 'prepare',
-                    version: WIRE_VERSION,
-                    frameBytes: options.frameBytes,
-                    shared: SHARED,
-                    probe: PROBE,
-                },
-                PROBE ? [PROBE] : [],
-            );
-            if (PROBE?.byteLength) {
-                fail(new Error('Simulation buffer transfer did not detach its sender'));
-            }
-        } catch (error) {
-            fail(error);
+            port.onerror = (event) => fail(event.error ?? new Error(event.message || 'Simulation worker failed'));
         }
     });
 }
@@ -167,7 +187,7 @@ function supportsLocalTransfer() {
 }
 function startInline(options, markStarted) {
     const CHANNEL = new MessageChannel();
-    const CLOSE = bindSimulationEndpoint(CHANNEL.port2, options.createRuntime);
+    const CLOSE = bindSimulationEndpoint(CHANNEL.port2);
     return connect(
         CHANNEL.port1,
         () => {
@@ -190,10 +210,9 @@ function startInline(options, markStarted) {
  * sending start only; a live authority is never replaced by an empty fallback.
  */
 export async function createSimulationHost({
-    workerUrl,
+    workerUrl = new URL('./simulation-host-worker.js', import.meta.url),
+    runtimeModuleUrl,
     frameBytes,
-    createRuntime,
-    loadInlineRuntime,
     onEvent = () => {},
     onError = () => {},
     init,
@@ -214,22 +233,19 @@ export async function createSimulationHost({
     ) {
         throw new TypeError('Invalid simulation host callbacks or timeout');
     }
-    if (
-        (createRuntime !== undefined && typeof createRuntime !== 'function') ||
-        (loadInlineRuntime !== undefined && typeof loadInlineRuntime !== 'function') ||
-        (createRuntime !== undefined && loadInlineRuntime !== undefined)
-    ) {
-        throw new TypeError('Supply one valid inline runtime factory or lazy loader');
+    if (runtimeModuleUrl == null) {
+        throw new TypeError('A simulation runtime module URL is required for every adapter');
+    }
+    const RUNTIME_URL = new URL(runtimeModuleUrl, globalThis.location?.href);
+    if (!['http:', 'https:', 'blob:'].includes(RUNTIME_URL.protocol)) {
+        throw new TypeError('Simulation runtime must have a browser module URL');
     }
     const CAN_WORKER = workerUrl != null && typeof globalThis.Worker === 'function';
     const CAN_SHARE = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function';
-    const OPTIONS = { frameBytes, onEvent, onError, init, startupTimeoutMs };
+    const OPTIONS = { frameBytes, onEvent, onError, init, startupTimeoutMs, runtimeModuleUrl: RUNTIME_URL.href };
     const FALLBACK = mode === 'auto' ? MODES : [mode];
     let failure;
     for (const CANDIDATE of FALLBACK) {
-        if (CANDIDATE === 'inline' && !createRuntime && !loadInlineRuntime) {
-            continue;
-        }
         if (CANDIDATE !== 'inline' && (!CAN_WORKER || (CANDIDATE === 'shared' && !CAN_SHARE))) {
             continue;
         }
@@ -240,11 +256,7 @@ export async function createSimulationHost({
         }
         try {
             if (CANDIDATE === 'inline') {
-                const FACTORY = createRuntime ?? (await loadInlineRuntime());
-                if (typeof FACTORY !== 'function') {
-                    throw new TypeError('loadInlineRuntime must resolve to the inline runtime factory');
-                }
-                return await startInline({ ...OPTIONS, createRuntime: FACTORY }, markStarted);
+                return await startInline(OPTIONS, markStarted);
             }
             worker = new Worker(workerUrl, { type: 'module', name: 'gamekit-simulation' });
             return await connect(

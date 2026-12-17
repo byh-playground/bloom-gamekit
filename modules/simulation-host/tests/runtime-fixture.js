@@ -1,13 +1,21 @@
 // One deterministic authority used by both the module Worker and inline fallback.
-export function createFixtureRuntime(io, init) {
-    const THREADED =
-        typeof globalThis.WorkerGlobalScope !== 'undefined' && self instanceof globalThis.WorkerGlobalScope;
+const THREADED = typeof globalThis.WorkerGlobalScope !== 'undefined' && self instanceof globalThis.WorkerGlobalScope;
+if (new URL(import.meta.url).searchParams.has('slow')) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+}
+if (!THREADED) {
+    globalThis.inlineFixtureImports = (globalThis.inlineFixtureImports ?? 0) + 1;
+}
+export function createSimulationRuntime(io, init) {
+    if (!THREADED) {
+        globalThis.inlineFixtureStarts = (globalThis.inlineFixtureStarts ?? 0) + 1;
+    }
     io.emit({ type: 'started', threaded: THREADED, seed: init.seed });
     let tick = 0;
     let state = init.seed >>> 0;
 
     if (init.failOnStart && THREADED) {
-        throw new Error('Fixture failed after starting the Worker authority');
+        throw new RangeError('Fixture failed after starting the Worker authority');
     }
 
     function step(input) {
@@ -55,6 +63,10 @@ export function createFixtureRuntime(io, init) {
                 }
             }
         },
-        close() {},
+        close() {
+            if (init.failOnClose) {
+                throw new Error('fixture cleanup error');
+            }
+        },
     };
 }

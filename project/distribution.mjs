@@ -12,6 +12,7 @@ export const MODULES = Object.freeze([
     'deterministic',
     'simloop',
     'simulation-host',
+    'simulation-host-worker',
     'work-scheduler',
     'behavior',
     'spatial',

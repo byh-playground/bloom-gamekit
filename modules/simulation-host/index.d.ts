@@ -18,9 +18,7 @@ export type SimulationFactory<Init, Command, Event> = (
 
 export interface SimulationHostOptions<Init, Command, Event> {
     workerUrl?: string | URL;
-    createRuntime?: SimulationFactory<Init, Command, Event>;
-    loadInlineRuntime?: () =>
-        SimulationFactory<Init, Command, Event> | Promise<SimulationFactory<Init, Command, Event>>;
+    runtimeModuleUrl: string | URL;
     init?: Init;
     frameBytes: number;
     mode?: SimulationMode | 'auto';
@@ -39,6 +37,4 @@ export interface SimulationHost<Command> {
 export function createSimulationHost<Init = unknown, Command = unknown, Event = unknown>(
     options: SimulationHostOptions<Init, Command, Event>,
 ): Promise<SimulationHost<Command>>;
-export function installSimulationWorker<Init = unknown, Command = unknown, Event = unknown>(
-    createRuntime: SimulationFactory<Init, Command, Event>,
-): void;
+export function installSimulationWorker(): void;
