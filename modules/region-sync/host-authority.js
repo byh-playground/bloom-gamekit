@@ -98,6 +98,7 @@ export function createRegionHostAuthority({
     transaction,
     clock = Date.now,
     leaseMs,
+    progressTimeoutMs = leaseMs,
     reserveGraceMs,
     fallbackHostId,
     maxBatchTicks = 64,
@@ -113,9 +114,11 @@ export function createRegionHostAuthority({
         typeof clock !== 'function' ||
         !validId(fallbackHostId) ||
         !validTick(reserveGraceMs) ||
+        !(progressTimeoutMs >= leaseMs) ||
         maxPlayers > 256 ||
         ![
             leaseMs,
+            progressTimeoutMs,
             maxBatchTicks,
             maxCommands,
             maxPayloadBytes,
@@ -200,6 +203,7 @@ export function createRegionHostAuthority({
                     membership: createRoomControls(players, tick),
                     standbyId: null,
                     leaseUntilMs: clock() + leaseMs,
+                    heartbeatSequence: 0,
                 };
                 await txn.put(AUTHORITY_KEY, ROOM);
                 return inspect(ROOM);
@@ -268,6 +272,55 @@ export function createRegionHostAuthority({
                 return RESULT;
             });
         },
+        // Use only with a sender bound to the current admitted connection.
+        // A liveness pulse is not a seal and cannot advance the durable watermark.
+        renewLiveness(senderId, { groupId, epoch, sequence, observedTick } = {}) {
+            if (
+                progressTimeoutMs === leaseMs ||
+                !validId(senderId) ||
+                !validId(groupId) ||
+                !validTick(epoch) ||
+                !validTick(sequence) ||
+                sequence === 0 ||
+                !validTick(observedTick)
+            ) {
+                return Promise.resolve(false);
+            }
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                const NOW = clock();
+                if (
+                    !ROOM ||
+                    ROOM.group.hostKind !== 'player' ||
+                    ROOM.group.hostId !== senderId ||
+                    ROOM.group.id !== groupId ||
+                    ROOM.group.epoch !== epoch ||
+                    NOW >= ROOM.leaseUntilMs ||
+                    !isConfirmedRoomMember(ROOM.membership, senderId) ||
+                    sequence <= (ROOM.heartbeatSequence ?? 0) ||
+                    observedTick < ROOM.epochStartTick ||
+                    observedTick > ROOM.nextTick
+                ) {
+                    return false;
+                }
+                // Ordinary commits keep the lease fresh; don't persist each pulse.
+                if (ROOM.leaseUntilMs - NOW > leaseMs * 0.55) {
+                    return false;
+                }
+                const LAST_PROGRESS = ROOM.lastProgressAtMs ?? ROOM.leaseUntilMs - leaseMs;
+                const DEADLINE = Math.min(NOW + leaseMs, LAST_PROGRESS + progressTimeoutMs);
+                if (DEADLINE <= ROOM.leaseUntilMs) {
+                    return false;
+                }
+                await txn.put(AUTHORITY_KEY, {
+                    ...ROOM,
+                    lastProgressAtMs: LAST_PROGRESS,
+                    heartbeatSequence: sequence,
+                    leaseUntilMs: DEADLINE,
+                });
+                return true;
+            });
+        },
         commit(senderId, proposedPacket) {
             const PACKET = acceptPacket(proposedPacket);
             return transaction(async (txn) => {
@@ -311,6 +364,7 @@ export function createRegionHostAuthority({
                 const UPDATED = {
                     ...ROOM,
                     nextTick: PACKET.toTick,
+                    lastProgressAtMs: NOW,
                     leaseUntilMs:
                         ROOM.group.hostKind === 'server'
                             ? null
@@ -390,6 +444,8 @@ export function createRegionHostAuthority({
                     epochStartTick: ROOM.nextTick,
                     standbyId: null,
                     leaseUntilMs: PROMOTED ? NOW + leaseMs : null,
+                    lastProgressAtMs: NOW,
+                    heartbeatSequence: 0,
                 };
                 await txn.put(AUTHORITY_KEY, NEXT);
                 return { status: 'promoted', ...inspect(NEXT) };

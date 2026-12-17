@@ -436,6 +436,90 @@ for (const RESERVE of ['warm', 'warming', 'closed']) {
     await verifyTrustedDisconnect({ reserve: RESERVE });
 }
 
+async function verifyLivenessIsSeparateFromProgress() {
+    let now = 0;
+    const OPEN = async (progressTimeoutMs = 1200) => {
+        now = 0;
+        const AUTHORITY = createCloudflareRegionHostAuthority(createAtomicStore(), {
+            clock: () => now,
+            leaseMs: 550,
+            progressTimeoutMs,
+            reserveGraceMs: 200,
+            fallbackHostId: 'worker',
+        });
+        await AUTHORITY.open({ id: 'liveness', hostId: 'a', players: ['a', 'b'] });
+        await AUTHORITY.setStandby(0, 'b');
+        return AUTHORITY;
+    };
+    const SEAL = (authority, fromTick) =>
+        authority.commit('a', {
+            version: 1,
+            groupId: 'liveness',
+            epoch: 0,
+            fromTick,
+            toTick: fromTick + 1,
+            commands: [],
+        });
+    const BEAT = (authority, sequence, fields, sender = 'a') =>
+        authority.renewLiveness(sender, { groupId: 'liveness', epoch: 0, sequence, observedTick: 0, ...fields });
+    const HANDOFF = (authority, fields) => authority.recover(0, { standbyReadyId: 'b', ...fields });
+
+    const BASELINE = await OPEN(550);
+    assert.equal((await SEAL(BASELINE, 0)).status, 'committed');
+    now = 300;
+    assert.equal(await BEAT(BASELINE, 1), false);
+    now = 550;
+    assert.equal((await HANDOFF(BASELINE)).status, 'promoted');
+    now = 587;
+    assert.equal((await SEAL(BASELINE, 1)).status, 'fenced');
+
+    const HEALTHY = await OPEN();
+    assert.equal((await SEAL(HEALTHY, 0)).status, 'committed');
+    now = 150;
+    assert.equal(await BEAT(HEALTHY, 1), false, 'fresh commits need no extra durable write');
+    now = 300;
+    assert.equal(await BEAT(HEALTHY, 2), true);
+    now = 550;
+    assert.equal((await HANDOFF(HEALTHY)).status, 'active');
+    now = 587;
+    assert.equal((await SEAL(HEALTHY, 1)).status, 'committed');
+
+    const STALLED = await OPEN();
+    now = 300;
+    assert.equal(await BEAT(STALLED, 2), true);
+    now = 600;
+    for (const FIELDS of [{ epoch: 1 }, { groupId: 'another' }, { observedTick: 1 }]) {
+        assert.equal(await BEAT(STALLED, 3, FIELDS), false);
+    }
+    assert.equal(await BEAT(STALLED, 3, {}, 'b'), false);
+    assert.equal(await BEAT(STALLED, 2), false);
+    assert.equal(await BEAT(STALLED, 3), true);
+    now = 900;
+    await BEAT(STALLED, 4);
+    assert.equal((await STALLED.state()).nextTick, 0);
+    now = 1199;
+    assert.equal((await HANDOFF(STALLED)).status, 'active');
+    now = 1200;
+    assert.equal(await BEAT(STALLED, 5), false);
+    assert.equal((await HANDOFF(STALLED)).status, 'promoted', 'pulses cannot mask a stopped seal indefinitely');
+
+    const CLOSED = await OPEN();
+    now = 300;
+    assert.equal(await BEAT(CLOSED, 1), true);
+    now = 301;
+    assert.equal((await HANDOFF(CLOSED, { disconnectedHostId: 'a' })).status, 'promoted');
+
+    const SILENT = await OPEN();
+    now = 300;
+    assert.equal(await BEAT(SILENT, 1), true);
+    now = 849;
+    assert.equal((await HANDOFF(SILENT)).status, 'active');
+    now = 850;
+    assert.equal((await HANDOFF(SILENT)).status, 'promoted', 'a silent worker gets no implicit renewal');
+}
+
+await verifyLivenessIsSeparateFromProgress();
+
 await verifyAdmissionDuringAnUnacknowledgedSeal();
 
 await verifyPushAndCatchUpAgree();
