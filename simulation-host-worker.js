@@ -16,23 +16,24 @@ function assertLayout(frameBytes, slots) {
   }
 }
 function sharedViews(lane) {
-  const { metadata: METADATA, storage: STORAGE, frameBytes: FRAME_BYTES, slots: SLOTS } = lane;
+  const { metadata: METADATA, storage: STORAGE, barriers: BARRIERS, frameBytes: FRAME_BYTES, slots: SLOTS } = lane;
   assertLayout(FRAME_BYTES, SLOTS);
-  if (typeof SharedArrayBuffer !== "function" || !(METADATA instanceof SharedArrayBuffer) || !(STORAGE instanceof SharedArrayBuffer) || METADATA.byteLength !== (SLOTS + SLOT_OFFSET) * Int32Array.BYTES_PER_ELEMENT || STORAGE.byteLength !== FRAME_BYTES * SLOTS) {
+  if (typeof SharedArrayBuffer !== "function" || !(METADATA instanceof SharedArrayBuffer) || !(STORAGE instanceof SharedArrayBuffer) || !(BARRIERS instanceof SharedArrayBuffer) || BARRIERS.byteLength !== SLOTS * Float64Array.BYTES_PER_ELEMENT || METADATA.byteLength !== (SLOTS + SLOT_OFFSET) * Int32Array.BYTES_PER_ELEMENT || STORAGE.byteLength !== FRAME_BYTES * SLOTS) {
     throw new TypeError("Invalid shared frame lane storage");
   }
   return {
     meta: new Int32Array(METADATA),
+    barriers: new Float64Array(BARRIERS),
     views: Array.from({ length: SLOTS }, (_, slot) => new Uint8Array(STORAGE, slot * FRAME_BYTES, FRAME_BYTES))
   };
 }
 function createSharedFrameWriter(lane) {
-  const { meta: META, views: VIEWS } = sharedViews(lane);
+  const { meta: META, barriers: BARRIERS, views: VIEWS } = sharedViews(lane);
   let cursor = 0;
   let writing = false;
   return {
     /** The view is exclusively writable only during this synchronous callback. */
-    publish(write) {
+    publish(write, barrier = 0) {
       if (writing) {
         throw new Error("Cannot publish from a frame write callback");
       }
@@ -51,6 +52,7 @@ function createSharedFrameWriter(lane) {
         } finally {
           writing = false;
         }
+        BARRIERS[SLOT] = barrier;
         const DISPLACED = Atomics.exchange(META, LATEST, SLOT);
         if (DISPLACED !== NO_FRAME) {
           Atomics.store(META, SLOT_OFFSET + DISPLACED, FREE);
@@ -113,21 +115,48 @@ function createTransferFrameWriter(frameBytes, post, slots = 3) {
 }
 
 // modules/simulation-host/runtime.js
-var WIRE_VERSION = 1;
+var WIRE_VERSION = 2;
 function bindSimulationEndpoint(port) {
   let phase = "new";
   let writer;
   let runtime;
   let createRuntime;
+  let frameBoundary = 0;
+  let writingFrame = false;
   const POST = (message, transfer) => port.postMessage(message, transfer ?? []);
   const IO = Object.freeze({
     publish(write) {
-      return (phase === "starting" || phase === "running") && writer.publish(write);
+      if (phase !== "starting" && phase !== "running") {
+        return false;
+      }
+      if (writingFrame) {
+        throw new Error("Cannot publish from a frame write callback");
+      }
+      writingFrame = true;
+      try {
+        return writer.publish(write, frameBoundary);
+      } finally {
+        writingFrame = false;
+      }
     },
     emit(event) {
       if (phase === "starting" || phase === "running") {
         POST({ kind: "event", event });
       }
+    },
+    emitFrameBoundary(event) {
+      if (phase !== "starting" && phase !== "running") {
+        return;
+      }
+      if (writingFrame) {
+        throw new Error("Emit a simulation frame boundary before writing the frame");
+      }
+      const NEXT = frameBoundary + 1;
+      if (!Number.isSafeInteger(NEXT)) {
+        throw new RangeError("Simulation frame boundary sequence exhausted");
+      }
+      POST({ kind: "frame-boundary", event, boundary: NEXT });
+      frameBoundary = NEXT;
     }
   });
   function close() {
@@ -172,7 +201,7 @@ function bindSimulationEndpoint(port) {
           throw new Error("Invalid simulation buffer probe");
         }
         writer = data.shared ? createSharedFrameWriter(data.shared) : createTransferFrameWriter(data.frameBytes, (buffer) => {
-          POST({ kind: "frame", buffer }, CAN_TRANSFER ? [buffer] : []);
+          POST({ kind: "frame", buffer, boundary: frameBoundary }, CAN_TRANSFER ? [buffer] : []);
         });
         phase = "loading";
         const MODULE = await import(data.runtimeModuleUrl);
