@@ -217,3 +217,7 @@ const progress = getRegionCatchUpProgress({
 별도 복구 벤치마크는 `node modules/region-sync/tests/host-failover.browser.mjs --benchmark`입니다. 검증 과정에서 두 조건·두 장애 유형을 각각 50회 실행하고, 통상 CI에는 성능 반복을 추가하지 않습니다. 같은 머신의 여러 Chromium 탭과 지연을 주입한 Worker RPC 시험이며, 공개 Worker 및 여러 실제 회선 검수와 구분합니다.
 
 서버 쪽 `createRegionFailoverRoom`은 기존 1× 틱 마감 시계에서 `sealDue(due)`로 서버 릴레이를 진행합니다. 제어부의 `reconcile()`는 아직 유효한 호스트를 추천 점수로 끊지 않고 예비 연결 대상만 업데이트하며, 권위 만료 뒤 실제 준비를 확인해 승격합니다. `createCloudflareRegionAuthorityRpc`에는 기존 방 입장의 검증된 사용자·방 ID 확인 함수(`admit`)를 주입합니다. 요청 본문의 발신자 ID를 사용하지 않으며, 브라우저 RPC에는 권위 변경 또는 체크포인트 쓰기 명령이 없습니다. 서버 폴백일 때만 이 RPC에서 인증된 참가자 입력을 방 런타임으로 넘길 수 있습니다.
+
+확정 적용에 Worker 왕복 조회를 강제하지 않습니다. Durable Object가 배치를 커밋하면 인증된 방 스트림으로 `publishCommitted(record)`를 보낼 수 있습니다. 브라우저는 인증된 스트림의 레코드만 `receiveCommitted(record)`로 넣습니다. 먼저 도착한 뒤쪽 배치는 적용하지 않고 `gap`을 돌려주며, 잘못된 범위는 실패로 표시합니다. 같은 범위를 푸시와 조회가 동시에 전달하더라도 한 번만 실행합니다. 피어 채널의 선행 입력에는 이 API를 쓰지 않습니다.
+
+`node modules/region-sync/tests/host-failover.browser.mjs --workerd`는 고정 Chromium 5탭 검증에 로컬 Workerd SQLite와 실제 권위 RPC를 사용합니다. 공개 Cloudflare의 실제 연결·자원이나 여러 회선 시험은 아닙니다.

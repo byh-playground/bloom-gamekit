@@ -58,7 +58,7 @@ jobs:
                       exit 0
                   fi
                   export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
-                  timeout 100s node modules/region-sync/tests/host-failover.browser.mjs
+                  timeout 100s node modules/region-sync/tests/host-failover.browser.mjs --workerd
                   timeout 90s node modules/transport/tests/region-host-links.browser.mjs
             - name: Build standalone HTML previews
               run: npm run build:previews
@@ -91,28 +91,6 @@ jobs:
                   set -euo pipefail
                   manifest="$(node project/verify-dist.mjs)"
                   echo "sha256=$manifest" >> "$GITHUB_OUTPUT"
-
-    host-recovery-30-link-smoke:
-        name: Host recovery 30-tab native link metrics
-        if: github.event_name == 'pull_request' && github.head_ref == 'codex/region-star-host-recovery'
-        runs-on: ubuntu-latest
-        timeout-minutes: 5
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-              with:
-                  node-version: '26'
-                  check-latest: true
-                  package-manager-cache: false
-            - run: npm ci --ignore-scripts --no-audit --no-fund
-            - name: Measure 20 TPS on native stars in 30 tabs
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
-                  timeout 150s node modules/transport/tests/region-host-links.browser.mjs 30 --metrics
 
     publish-dist:
         name: Update dist branch

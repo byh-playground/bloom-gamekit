@@ -45,6 +45,8 @@ export function createCloudflareRegionAuthorityRpc({
     authority,
     admit,
     receiveFallbackInput,
+    publishCommitted = () => {},
+    onPublishError = () => {},
     maxRequestBytes = 1024 * 1024,
     maxResponseBytes = 2 * 1024 * 1024,
 } = {}) {
@@ -53,6 +55,8 @@ export function createCloudflareRegionAuthorityRpc({
         typeof authority?.commit !== 'function' ||
         typeof authority?.readCatchUp !== 'function' ||
         typeof admit !== 'function' ||
+        typeof publishCommitted !== 'function' ||
+        typeof onPublishError !== 'function' ||
         (receiveFallbackInput !== undefined && typeof receiveFallbackInput !== 'function') ||
         ![maxRequestBytes, maxResponseBytes].every((limit) => Number.isSafeInteger(limit) && limit > 16)
     ) {
@@ -137,6 +141,18 @@ export function createCloudflareRegionAuthorityRpc({
             }
             throw error;
         }
-        return respond(result);
+        if (result.status !== 'committed') {
+            return respond(result);
+        }
+        if (result.record) {
+            try {
+                // Publish from the Worker after storage commits, without a host ACK
+                // round trip. A peer that misses this push can pull the durable range.
+                publishCommitted(result.record);
+            } catch (error) {
+                onPublishError(error);
+            }
+        }
+        return respond({ status: 'committed', receipt: result.receipt });
     };
 }

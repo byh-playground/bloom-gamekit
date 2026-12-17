@@ -19,6 +19,51 @@ export function createRecoverableRegionInputReplica({ roomId, tick, readBatch, s
     let next = tick;
     let closed = false;
 
+    function applyCommitted(record) {
+        if (closed || failed || !record) {
+            return { status: 'unavailable', applied: 0, nextTick: next };
+        }
+        const { group: GROUP, packet: PACKET } = record;
+        if (
+            GROUP?.id !== roomId ||
+            PACKET?.groupId !== roomId ||
+            GROUP.epoch !== PACKET.epoch ||
+            !Number.isSafeInteger(PACKET.fromTick) ||
+            !Number.isSafeInteger(PACKET.toTick) ||
+            PACKET.fromTick < 0 ||
+            PACKET.toTick <= PACKET.fromTick
+        ) {
+            failed = true;
+            throw new RangeError('Invalid region authority range');
+        }
+        // A Worker push can arrive while a pull for that same immutable range is
+        // in flight. Already executed ticks must never be replayed.
+        if (PACKET.toTick <= next) {
+            return { status: 'duplicate', applied: 0, nextTick: next };
+        }
+        if (PACKET.fromTick > next) {
+            return { status: 'gap', applied: 0, nextTick: next };
+        }
+        if (PACKET.fromTick !== next || GROUP.epoch < (replica?.group.epoch ?? 0)) {
+            failed = true;
+            throw new RangeError('Region authority returned a discontinuous range');
+        }
+        try {
+            if (replica?.group.epoch !== GROUP.epoch) {
+                replica = createRegionInputReplica({ group: GROUP, tick: next, step, options });
+            }
+            if (!replica.receive(GROUP.hostId, PACKET)) {
+                throw new Error('Region authority range rejected');
+            }
+            const APPLIED = replica.advance(PACKET.toTick, PACKET.toTick - PACKET.fromTick);
+            next = replica.tick;
+            return { status: 'applied', applied: APPLIED, nextTick: next };
+        } catch (error) {
+            failed = true;
+            throw error;
+        }
+    }
+
     return Object.freeze({
         get tick() {
             return next;
@@ -29,6 +74,8 @@ export function createRecoverableRegionInputReplica({ roomId, tick, readBatch, s
         get failed() {
             return failed;
         },
+        // Call only on the authenticated Worker stream, never on a WebRTC peer's hint.
+        receiveCommitted: applyCommitted,
         readNext() {
             if (closed || failed) {
                 return Promise.resolve(0);
@@ -39,34 +86,12 @@ export function createRecoverableRegionInputReplica({ roomId, tick, readBatch, s
             reading = Promise.resolve()
                 .then(() => readBatch(next))
                 .then((record) => {
-                    if (closed || !record) {
-                        return 0;
-                    }
-                    const { group: GROUP, packet: PACKET } = record;
-                    if (
-                        GROUP?.id !== roomId ||
-                        PACKET?.groupId !== roomId ||
-                        GROUP.epoch !== PACKET.epoch ||
-                        PACKET.fromTick !== next ||
-                        GROUP.epoch < (replica?.group.epoch ?? 0)
-                    ) {
+                    const RESULT = applyCommitted(record);
+                    if (RESULT.status === 'gap') {
                         failed = true;
-                        throw new RangeError('Region authority returned a discontinuous range');
+                        throw new RangeError('The region journal read skipped a confirmed range');
                     }
-                    try {
-                        if (replica?.group.epoch !== GROUP.epoch) {
-                            replica = createRegionInputReplica({ group: GROUP, tick: next, step, options });
-                        }
-                        if (!replica.receive(GROUP.hostId, PACKET)) {
-                            throw new Error('Region authority range rejected');
-                        }
-                        const COUNT = replica.advance(PACKET.toTick, PACKET.toTick - PACKET.fromTick);
-                        next = replica.tick;
-                        return COUNT;
-                    } catch (error) {
-                        failed = true;
-                        throw error;
-                    }
+                    return RESULT.applied;
                 })
                 .finally(() => {
                     reading = undefined;

@@ -5,6 +5,7 @@ import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright';
+import { startWorkerdRegionAuthority } from './fixtures/workerd-region-authority.mjs';
 import { createCloudflareRegionHostAuthority } from '../../game-server/adapters/cloudflare/index.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -29,6 +30,7 @@ const { values: CLI } = parseArgs({
         'sample-offset': { type: 'string' },
         'lease-ms': { type: 'string' },
         'verify-healthy': { type: 'boolean' },
+        workerd: { type: 'boolean' },
     },
 });
 const PLAYER_COUNT = Number(CLI.players ?? DEFAULT_PLAYERS);
@@ -47,10 +49,10 @@ if (
     LEASE_MS < 200 ||
     !MATCHED_SCENARIOS.length ||
     !MATCHED_PROFILES.length ||
-    (!CLI.benchmark && Object.keys(CLI).length)
+    (!CLI.benchmark && Object.keys(CLI).some((key) => key !== 'workerd'))
 ) {
     throw new RangeError(
-        'Benchmark expects --benchmark [--players 5|30] [--samples N] [--profile KEY] [--scenario KEY] [--sample-offset N] [--lease-ms N] [--verify-healthy]',
+        'Benchmark expects --benchmark [--players 5|30] [--samples N] [--profile KEY] [--scenario KEY] [--sample-offset N] [--lease-ms N] [--verify-healthy] [--workerd]',
     );
 }
 const ROOM_ID = 'rtc-failover-test';
@@ -202,12 +204,20 @@ async function withBrowserRoom(browser, url, bothHostsClose, { playerCount, prof
         ...Array.from({ length: playerCount - 3 }, (_, i) => 'player-' + i),
     ];
     const THROUGH_WORKER = createWorkerProfile(profile, sample);
-    const AUTHORITY = createCloudflareRegionHostAuthority(createFixtureStore(), {
-        clock: () => Math.floor(performance.now()),
-        leaseMs: LEASE_MS,
-        reserveGraceMs: RESERVE_GRACE_MS,
-        fallbackHostId: 'worker',
-    });
+    const AUTHORITY = CLI.workerd
+        ? await startWorkerdRegionAuthority({
+              root: ROOT,
+              leaseMs: LEASE_MS,
+              reserveGraceMs: RESERVE_GRACE_MS,
+              players: PLAYERS,
+              roomId: ROOM_ID,
+          })
+        : createCloudflareRegionHostAuthority(createFixtureStore(), {
+              clock: () => Math.floor(performance.now()),
+              leaseMs: LEASE_MS,
+              reserveGraceMs: RESERVE_GRACE_MS,
+              fallbackHostId: 'worker',
+          });
     const PAGES = new Map();
     const CONTEXT = await browser.newContext();
     try {
@@ -226,7 +236,7 @@ async function withBrowserRoom(browser, url, bothHostsClose, { playerCount, prof
                     ),
                 );
                 await PAGE.exposeFunction('fixtureRead', async (tick) => {
-                    const RECORD = await THROUGH_WORKER('read:' + id, () => AUTHORITY.readBatch(tick));
+                    const RECORD = await THROUGH_WORKER('read:' + id, () => AUTHORITY.readBatch(tick, id));
                     return (
                         RECORD && { group: RECORD.group, packet: mapPayloads(RECORD.packet, (payload) => [...payload]) }
                     );
@@ -439,6 +449,7 @@ async function withBrowserRoom(browser, url, bothHostsClose, { playerCount, prof
         return Math.max(...FIRST_RECOVERY.map(({ elapsedMs }) => elapsedMs));
     } finally {
         await CONTEXT.close();
+        await AUTHORITY.close?.();
     }
 }
 
@@ -473,7 +484,9 @@ const BROWSER = await chromium.launch({
 try {
     const URL = `http://127.0.0.1:${SERVER.address().port}/`;
     console.log(
-        'Local Chromium RTC tabs in one browser/process suite on one machine; scripted signaling/coordination, injected store and Node relay; not Cloudflare, public internet, or independent physical clients.',
+        CLI.workerd
+            ? 'Local Chromium RTC tabs plus actual Workerd SQLite/RPC on one machine; not public Cloudflare, public internet, or independent physical clients.'
+            : 'Local Chromium RTC tabs in one browser/process suite on one machine; scripted signaling/coordination, injected store and Node relay; not Cloudflare, public internet, or independent physical clients.',
     );
     if (!CLI.benchmark) {
         for (const { key: SCENARIO, bothHostsClose: BOTH_HOSTS_CLOSE } of SCENARIOS) {
@@ -525,6 +538,7 @@ try {
                         profile: PROFILE.key,
                         workerRttMs: PROFILE.rttMs,
                         leaseMs: LEASE_MS,
+                        authorityBackend: CLI.workerd ? 'local-workerd-sqlite' : 'local-virtual-storage',
                         workerPerLegJitterMs: PROFILE.perLegJitterMs,
                         workerDelayScope:
                             'browser commit and journal reads, plus authority recovery RPC; not RTC or server-local relay commit',

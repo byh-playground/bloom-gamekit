@@ -220,9 +220,11 @@ export function createRegionHostAuthority({
                     leaseUntilMs: ROOM.group.hostKind === 'server' ? null : NOW + leaseMs,
                     sequences: [...SEQUENCES],
                 };
-                await txn.put(BATCH_KEY(PACKET.fromTick), { group: ROOM.group, packet: PACKET });
+                const RECORD = { group: ROOM.group, packet: PACKET };
+                await txn.put(BATCH_KEY(PACKET.fromTick), RECORD);
                 await txn.put(AUTHORITY_KEY, UPDATED);
-                return { status: 'committed', receipt: receipt(UPDATED, PACKET) };
+                // An idempotent retry gets its receipt but does not publish again.
+                return { status: 'committed', receipt: receipt(UPDATED, PACKET), record: RECORD };
             });
         },
         recover(epoch, { standbyReadyId = null } = {}) {

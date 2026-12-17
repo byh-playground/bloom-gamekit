@@ -256,11 +256,13 @@ async function verifyAdmittedFallback() {
     const INITIAL = await ROOM.reconcile();
     assert.equal(INITIAL.group.hostId, 'main', 'better healthy candidate never preempts the active host');
     assert.deepEqual(STANDBY, ['reserve']);
+    const WORKER_PUSHES = [];
     const RPC = createCloudflareRegionAuthorityRpc({
         authority: AUTHORITY,
+        publishCommitted: (record) => WORKER_PUSHES.push(record),
         admit(request) {
             const ID = request.headers.get('x-test-player');
-            return ID === 'player' ? { roomId: 'rpc-room', playerId: ID } : null;
+            return ['player', 'main'].includes(ID) ? { roomId: 'rpc-room', playerId: ID } : null;
         },
         receiveFallbackInput: (playerId, packet) => ROOM.receiveFallbackInput(playerId, packet),
     });
@@ -278,6 +280,22 @@ async function verifyAdmittedFallback() {
     assert.deepEqual(await CALL('unadmitted', ['state']), [403, null]);
     assert.deepEqual(await CALL('player', ['recover', 0]), [400, null]);
     assert.deepEqual(await CALL('player', ['commit', {}]), [403, null]);
+    const BEFORE_LOSS = {
+        version: 1,
+        groupId: 'rpc-room',
+        epoch: 0,
+        fromTick: 0,
+        toTick: 1,
+        commands: [],
+    };
+    const [HOST_ACK, HOST_RETRY] = await Promise.all([
+        CALL('main', ['commit', BEFORE_LOSS]),
+        CALL('main', ['commit', BEFORE_LOSS]),
+    ]);
+    assert.deepEqual(HOST_ACK, HOST_RETRY);
+    assert.equal(HOST_ACK[1].status, 'committed');
+    assert.equal(WORKER_PUSHES.length, 1, 'an idempotent acknowledgement retry does not re-emit');
+    assert.deepEqual(WORKER_PUSHES[0].packet, BEFORE_LOSS);
     now = 511;
     const PROMOTED = await ROOM.reconcile();
     assert.equal(PROMOTED.group.hostKind, 'server');
@@ -290,13 +308,64 @@ async function verifyAdmittedFallback() {
         sequence: 0,
         payload: Uint8Array.of(4),
     };
-    assert.deepEqual(await CALL('player', ['input', COMMAND]), [200, { status: 'received', accepted: 0 }]);
+    assert.deepEqual(await CALL('player', ['input', COMMAND]), [200, { status: 'received', accepted: 1 }]);
     const SEALED = await ROOM.sealDue(1);
     assert.equal(SEALED.commands[0].playerId, 'player');
     assert.equal(PUBLISHED.length, 1);
-    assert.equal((await CALL('player', ['read', 0]))[1].packet.commands[0].payload[0], 4);
+    assert.equal((await CALL('player', ['read', 1]))[1].packet.commands[0].payload[0], 4);
     ROOM.dispose();
 }
+
+async function verifyPushAndCatchUpAgree() {
+    const AUTHORITY = createCloudflareRegionHostAuthority(createAtomicStore(), {
+        clock: () => 100,
+        leaseMs: 550,
+        reserveGraceMs: 200,
+        fallbackHostId: 'worker',
+    });
+    const ASSIGNMENT = await AUTHORITY.open({ id: 'push-room', hostId: 'main', players: ['main', 'reserve'] });
+    const HOST = createRecoverableRegionInputHost({
+        authority: ASSIGNMENT,
+        commit: (sender, packet) => AUTHORITY.commit(sender, packet),
+        options: { inputDelayTicks: 0 },
+    });
+    let release;
+    let waitForRead = true;
+    const WORLD = [];
+    const REPLICA = createRecoverableRegionInputReplica({
+        roomId: 'push-room',
+        tick: 0,
+        step: ({ tick }) => WORLD.push(tick),
+        readBatch: async (tick) => {
+            const RECORD = await AUTHORITY.readBatch(tick);
+            if (waitForRead) {
+                waitForRead = false;
+                await new Promise((resolve) => {
+                    release = resolve;
+                });
+            }
+            return RECORD;
+        },
+    });
+    await HOST.flush(1);
+    await HOST.flush(2);
+    const [FIRST, SECOND] = await Promise.all([AUTHORITY.readBatch(0), AUTHORITY.readBatch(1)]);
+    assert.deepEqual(REPLICA.receiveCommitted(SECOND), { status: 'gap', applied: 0, nextTick: 0 });
+    assert.deepEqual(WORLD, []);
+    const IN_FLIGHT = REPLICA.readNext();
+    while (!release) {
+        await Promise.resolve();
+    }
+    assert.deepEqual(REPLICA.receiveCommitted(FIRST), { status: 'applied', applied: 1, nextTick: 1 });
+    release();
+    assert.equal(await IN_FLIGHT, 0);
+    assert.equal((await AUTHORITY.commit('main', FIRST.packet)).record, undefined);
+    assert.equal(await REPLICA.readNext(), 1);
+    assert.deepEqual(REPLICA.receiveCommitted(SECOND), { status: 'duplicate', applied: 0, nextTick: 2 });
+    assert.deepEqual(WORLD, [0, 1]);
+}
+
+await verifyPushAndCatchUpAgree();
 
 await verifyAdmittedFallback();
 
