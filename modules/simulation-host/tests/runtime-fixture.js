@@ -1,0 +1,60 @@
+// One deterministic authority used by both the module Worker and inline fallback.
+export function createFixtureRuntime(io, init) {
+    const THREADED =
+        typeof globalThis.WorkerGlobalScope !== 'undefined' && self instanceof globalThis.WorkerGlobalScope;
+    io.emit({ type: 'started', threaded: THREADED, seed: init.seed });
+    let tick = 0;
+    let state = init.seed >>> 0;
+
+    if (init.failOnStart && THREADED) {
+        throw new Error('Fixture failed after starting the Worker authority');
+    }
+
+    function step(input) {
+        state = (Math.imul(state ^ (input | 0), 1664525) + 1013904223) >>> 0;
+        tick += 1;
+    }
+
+    function publish() {
+        return io.publish((storage) => {
+            const BYTES = storage instanceof Uint8Array ? storage : new Uint8Array(storage);
+            const VIEW = new DataView(BYTES.buffer, BYTES.byteOffset, BYTES.byteLength);
+            VIEW.setUint32(0, tick);
+            VIEW.setUint32(4, state);
+            VIEW.setUint32(8, (tick ^ state) >>> 0);
+            VIEW.setUint32(12, 0xabcdefff);
+        });
+    }
+
+    return {
+        command(command) {
+            switch (command.type) {
+                case 'step': {
+                    step(command.input);
+                    publish();
+                    io.emit({ type: 'applied', sequence: command.sequence, tick, state });
+                    break;
+                }
+                case 'burst': {
+                    let published = 0;
+                    for (let i = 0; i < command.count; i += 1) {
+                        step(i);
+                        if (publish()) {
+                            published += 1;
+                        }
+                        io.emit({ type: 'burst', sequence: i, tick });
+                    }
+                    io.emit({ type: 'drained', tick, published });
+                    break;
+                }
+                case 'crash': {
+                    setTimeout(() => {
+                        throw new Error('Fixture crashed after startup');
+                    }, 0);
+                    break;
+                }
+            }
+        },
+        close() {},
+    };
+}
