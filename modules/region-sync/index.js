@@ -7,7 +7,7 @@ export {
     createRegionInputReplica,
     createRegionTransition,
 } from './core.js';
-export { createRegionInputRelay, createRegionInputClient } from './input-link.js';
+export { createRegionInputRelay, createRegionInputClient, createRegionInputWire } from './input-link.js';
 export { createSingleRegionRecovery } from './recovery.js';
 export { getRegionCatchUpProgress } from './catch-up-progress.js';
 

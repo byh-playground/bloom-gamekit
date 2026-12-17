@@ -153,6 +153,12 @@ export function createCloudflareRegionAuthorityRpc({
                 onPublishError(error);
             }
         }
-        return respond({ status: 'committed', receipt: result.receipt });
+        return respond({
+            status: 'committed',
+            receipt: result.receipt,
+            ...(result.canonicalPacket
+                ? { canonicalPacket: result.canonicalPacket, suppressed: result.suppressed }
+                : {}),
+        });
     };
 }

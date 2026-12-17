@@ -363,6 +363,11 @@ async function verifyPushAndCatchUpAgree() {
     assert.equal(await REPLICA.readNext(), 1);
     assert.deepEqual(REPLICA.receiveCommitted(SECOND), { status: 'duplicate', applied: 0, nextTick: 2 });
     assert.deepEqual(WORLD, [0, 1]);
+    const RANGE = await HOST.flush(5);
+    const INTERIOR = await AUTHORITY.readCatchUp(4);
+    assert.equal(INTERIOR.status, 'batch');
+    assert.deepEqual(INTERIOR.packet, RANGE);
+    assert.deepEqual(await AUTHORITY.readCatchUp(5), { status: 'caught-up' });
 }
 
 await verifyPushAndCatchUpAgree();

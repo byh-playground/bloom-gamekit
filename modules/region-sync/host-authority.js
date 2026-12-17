@@ -1,8 +1,17 @@
 import { REGION_SYNC_VERSION } from './core.js';
+import {
+    createRoomControls,
+    inspectRoomControls,
+    isConfirmedRoomMember,
+    isRoomControlType,
+    planRoomControl,
+    sealRoomControls,
+} from './host-room-controls.js';
 
 const AUTHORITY_KEY = 'authority';
 const CHECKPOINT_KEY = 'checkpoint';
 const MAX_BATCHES_PER_PRUNE = 64;
+const TEXT = new TextEncoder();
 const BATCH_KEY = (tick) => 'tick:' + tick;
 
 function validId(value) {
@@ -39,6 +48,23 @@ function receipt(room, packet) {
     return { groupId: GROUP_ID, epoch: EPOCH, fromTick: FROM_TICK, toTick: TO_TICK, cursor: room.nextTick };
 }
 
+function publicBatch(entry) {
+    if (!entry?.proposal) {
+        return entry;
+    }
+    return {
+        group: entry.group,
+        packet: entry.packet,
+        controls: entry.controls,
+        suppressed: entry.suppressed,
+        ...(entry.admissions ? { admissions: entry.admissions } : {}),
+    };
+}
+
+function canonicalReceipt(record) {
+    return record.suppressed ? { canonicalPacket: record.packet, suppressed: record.suppressed } : {};
+}
+
 function inspect(room) {
     if (!room) {
         return null;
@@ -58,6 +84,7 @@ function inspect(room) {
         baseTick: BASE_TICK,
         leaseUntilMs: LEASE_UNTIL_MS,
         sequences: SEQUENCES,
+        ...inspectRoomControls(room.membership, GROUP),
     };
 }
 
@@ -77,13 +104,26 @@ export function createRegionHostAuthority({
     maxCommands = 256,
     maxPayloadBytes = 1024,
     maxCheckpointBytes = 1024 * 1024,
+    maxPlayers = 256,
+    maxPendingControls = 64,
+    maxControlPayloadBytes = 8192,
 } = {}) {
     if (
         typeof transaction !== 'function' ||
         typeof clock !== 'function' ||
         !validId(fallbackHostId) ||
         !validTick(reserveGraceMs) ||
-        ![leaseMs, maxBatchTicks, maxCommands, maxPayloadBytes, maxCheckpointBytes].every((n) => validTick(n) && n > 0)
+        maxPlayers > 256 ||
+        ![
+            leaseMs,
+            maxBatchTicks,
+            maxCommands,
+            maxPayloadBytes,
+            maxCheckpointBytes,
+            maxPlayers,
+            maxPendingControls,
+            maxControlPayloadBytes,
+        ].every((n) => validTick(n) && n > 0)
     ) {
         throw new TypeError('Invalid region authority configuration');
     }
@@ -135,8 +175,8 @@ export function createRegionHostAuthority({
                 !validId(id) ||
                 !validId(hostId) ||
                 !Array.isArray(players) ||
-                players.length < 2 ||
-                players.length > 256 ||
+                players.length < 1 ||
+                players.length > maxPlayers ||
                 !players.every(validId) ||
                 !players.includes(hostId) ||
                 players.includes(fallbackHostId) ||
@@ -155,7 +195,9 @@ export function createRegionHostAuthority({
                     baseTick: tick,
                     pruneTick: tick,
                     nextTick: tick,
+                    epochStartTick: tick,
                     sequences: [],
+                    membership: createRoomControls(players, tick),
                     standbyId: null,
                     leaseUntilMs: clock() + leaseMs,
                 };
@@ -174,12 +216,56 @@ export function createRegionHostAuthority({
                 }
                 if (
                     standbyId !== null &&
-                    (standbyId === ROOM.group.hostId || !ROOM.group.players.includes(standbyId))
+                    (standbyId === ROOM.group.hostId || !isConfirmedRoomMember(ROOM.membership, standbyId))
                 ) {
                     throw new RangeError('Invalid standby for current epoch');
                 }
                 await txn.put(AUTHORITY_KEY, { ...ROOM, standbyId });
                 return true;
+            });
+        },
+        // Schedule through the trusted room control plane, never over the player RPC.
+        async scheduleControl(epoch, { type, playerId, tick, payload, sequenceFloor } = {}) {
+            if (
+                !validTick(epoch) ||
+                !isRoomControlType(type) ||
+                !validId(playerId) ||
+                playerId === fallbackHostId ||
+                !validTick(tick) ||
+                (sequenceFloor !== undefined && (!validTick(sequenceFloor) || !['join', 'online'].includes(type)))
+            ) {
+                throw new TypeError('Invalid region room control');
+            }
+            const CONTROL = { type, playerId, tick };
+            if (sequenceFloor !== undefined) {
+                CONTROL.sequenceFloor = sequenceFloor;
+            }
+            if (payload !== undefined) {
+                const JSON_PAYLOAD = JSON.stringify(payload);
+                const BYTES = JSON_PAYLOAD === undefined ? null : TEXT.encode(JSON_PAYLOAD);
+                if (!BYTES || BYTES.byteLength > maxControlPayloadBytes) {
+                    throw new TypeError('Invalid region room control payload');
+                }
+                const SIGNATURE = new Uint8Array(await crypto.subtle.digest('SHA-256', BYTES));
+                CONTROL.payloadSignature = Array.from(SIGNATURE, (byte) => byte.toString(16).padStart(2, '0')).join('');
+                CONTROL.payload = JSON.parse(JSON_PAYLOAD);
+            }
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                if (!ROOM || ROOM.group.epoch !== epoch) {
+                    return { status: 'fenced' };
+                }
+                const CONFIRMED = ROOM.sequences.find(([id]) => id === playerId)?.[1] ?? -1;
+                const { next: NEXT, ...RESULT } = planRoomControl(ROOM.membership, CONTROL, {
+                    nextTick: ROOM.nextTick,
+                    maxPlayers,
+                    maxPendingControls,
+                    confirmedSequence: CONFIRMED,
+                });
+                if (NEXT) {
+                    await txn.put(AUTHORITY_KEY, { ...ROOM, membership: NEXT });
+                }
+                return RESULT;
             });
         },
         commit(senderId, proposedPacket) {
@@ -192,24 +278,32 @@ export function createRegionHostAuthority({
                     PACKET.groupId !== ROOM.group.id ||
                     PACKET.epoch !== ROOM.group.epoch ||
                     senderId !== ROOM.group.hostId ||
-                    (ROOM.group.hostKind === 'player' && NOW >= ROOM.leaseUntilMs)
+                    (ROOM.group.hostKind === 'player' &&
+                        (NOW >= ROOM.leaseUntilMs || !isConfirmedRoomMember(ROOM.membership, senderId)))
                 ) {
                     return { status: 'fenced' };
                 }
                 if (PACKET.fromTick < ROOM.nextTick) {
-                    const RETAINED = (await txn.get(BATCH_KEY(PACKET.fromTick)))?.packet;
-                    return sameBatch(RETAINED, PACKET)
-                        ? { status: 'committed', receipt: receipt(ROOM, RETAINED) }
+                    const RETAINED = await txn.get(BATCH_KEY(PACKET.fromTick));
+                    return sameBatch(RETAINED?.proposal ?? RETAINED?.packet, PACKET)
+                        ? {
+                              status: 'committed',
+                              receipt: receipt(ROOM, RETAINED.packet),
+                              ...canonicalReceipt(RETAINED),
+                          }
                         : { status: 'conflict' };
                 }
                 if (PACKET.fromTick !== ROOM.nextTick) {
                     return { status: 'gap', nextTick: ROOM.nextTick };
                 }
 
+                const SEALED = sealRoomControls(ROOM.membership, PACKET);
+                if (!SEALED) {
+                    return { status: 'invalid-command' };
+                }
                 const SEQUENCES = new Map(ROOM.sequences);
-                const PLAYERS = new Set(ROOM.group.players);
                 for (const COMMAND of PACKET.commands) {
-                    if (!PLAYERS.has(COMMAND.playerId) || COMMAND.sequence <= (SEQUENCES.get(COMMAND.playerId) ?? -1)) {
+                    if (COMMAND.sequence <= (SEQUENCES.get(COMMAND.playerId) ?? -1)) {
                         return { status: 'invalid-command' };
                     }
                     SEQUENCES.set(COMMAND.playerId, COMMAND.sequence);
@@ -217,14 +311,39 @@ export function createRegionHostAuthority({
                 const UPDATED = {
                     ...ROOM,
                     nextTick: PACKET.toTick,
-                    leaseUntilMs: ROOM.group.hostKind === 'server' ? null : NOW + leaseMs,
+                    leaseUntilMs:
+                        ROOM.group.hostKind === 'server'
+                            ? null
+                            : NOW + (isConfirmedRoomMember(SEALED.next, senderId) ? leaseMs : 0),
                     sequences: [...SEQUENCES],
+                    membership: SEALED.next,
                 };
                 const RECORD = { group: ROOM.group, packet: PACKET };
-                await txn.put(BATCH_KEY(PACKET.fromTick), RECORD);
+                if (SEALED.controls.length) {
+                    RECORD.controls = SEALED.controls;
+                }
+                if (PACKET.fromTick === ROOM.epochStartTick) {
+                    const ADMISSIONS = inspectRoomControls(ROOM.membership, ROOM.group).admissions;
+                    if (ADMISSIONS.length) {
+                        RECORD.admissions = ADMISSIONS;
+                    }
+                }
+                if (SEALED.suppressed.length) {
+                    RECORD.packet = { ...PACKET, commands: SEALED.commands };
+                    RECORD.suppressed = SEALED.suppressed;
+                }
+                await txn.put(
+                    BATCH_KEY(PACKET.fromTick),
+                    SEALED.suppressed.length ? { ...RECORD, proposal: PACKET } : RECORD,
+                );
                 await txn.put(AUTHORITY_KEY, UPDATED);
                 // An idempotent retry gets its receipt but does not publish again.
-                return { status: 'committed', receipt: receipt(UPDATED, PACKET), record: RECORD };
+                return {
+                    status: 'committed',
+                    receipt: receipt(UPDATED, RECORD.packet),
+                    record: RECORD,
+                    ...canonicalReceipt(RECORD),
+                };
             });
         },
         recover(epoch, { standbyReadyId = null } = {}) {
@@ -241,8 +360,9 @@ export function createRegionHostAuthority({
                     return { status: 'active', leaseUntilMs: ROOM.leaseUntilMs };
                 }
                 const DEADLINE = ROOM.leaseUntilMs + reserveGraceMs;
-                const PROMOTED = ROOM.standbyId !== null && standbyReadyId === ROOM.standbyId && NOW <= DEADLINE;
-                if (!PROMOTED && ROOM.standbyId !== null && NOW < DEADLINE) {
+                const STANDBY = ROOM.standbyId !== null && isConfirmedRoomMember(ROOM.membership, ROOM.standbyId);
+                const PROMOTED = STANDBY && standbyReadyId === ROOM.standbyId && NOW <= DEADLINE;
+                if (!PROMOTED && STANDBY && NOW < DEADLINE) {
                     return { status: 'waiting', untilMs: DEADLINE };
                 }
                 if (epoch === Number.MAX_SAFE_INTEGER) {
@@ -252,11 +372,16 @@ export function createRegionHostAuthority({
                     ...ROOM.group,
                     hostId: PROMOTED ? ROOM.standbyId : fallbackHostId,
                     hostKind: PROMOTED ? 'player' : 'server',
+                    players:
+                        PROMOTED && !ROOM.group.players.includes(ROOM.standbyId)
+                            ? [...ROOM.group.players, ROOM.standbyId]
+                            : ROOM.group.players,
                     epoch: epoch + 1,
                 };
                 const NEXT = {
                     ...ROOM,
                     group: GROUP,
+                    epochStartTick: ROOM.nextTick,
                     standbyId: null,
                     leaseUntilMs: PROMOTED ? NOW + leaseMs : null,
                 };
@@ -341,7 +466,7 @@ export function createRegionHostAuthority({
             if (!validTick(fromTick)) {
                 throw new TypeError('Invalid region journal cursor');
             }
-            return transaction((txn) => txn.get(BATCH_KEY(fromTick)));
+            return transaction(async (txn) => publicBatch(await txn.get(BATCH_KEY(fromTick))));
         },
         readCatchUp(fromTick) {
             if (!validTick(fromTick)) {
@@ -361,8 +486,17 @@ export function createRegionHostAuthority({
                 if (fromTick === ROOM.nextTick) {
                     return { status: 'caught-up' };
                 }
-                const ENTRY = await txn.get(BATCH_KEY(fromTick));
-                return ENTRY ? { status: 'batch', ...ENTRY } : { status: 'unavailable' };
+                const START = Math.max(ROOM.baseTick, fromTick - maxBatchTicks + 1);
+                for (let cursor = fromTick; cursor >= START; cursor--) {
+                    const ENTRY = await txn.get(BATCH_KEY(cursor));
+                    if (ENTRY) {
+                        if (ENTRY.packet.toTick > fromTick) {
+                            return { status: 'batch', ...publicBatch(ENTRY) };
+                        }
+                        break;
+                    }
+                }
+                return { status: 'unavailable' };
             });
         },
     });

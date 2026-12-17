@@ -13,6 +13,8 @@ export function createRecoverableRegionInputReplica({ roomId, tick, readBatch, s
         throw new TypeError('An authority journal reader and a world step are required');
     }
 
+    const ADMISSIONS = new Map();
+    let controlsByTick = new Map();
     let replica;
     let reading;
     let failed = false;
@@ -23,7 +25,7 @@ export function createRecoverableRegionInputReplica({ roomId, tick, readBatch, s
         if (closed || failed || !record) {
             return { status: 'unavailable', applied: 0, nextTick: next };
         }
-        const { group: GROUP, packet: PACKET } = record;
+        const { group: GROUP, packet: PACKET, admissions: HEADER_ADMISSIONS = [], controls: CONTROLS = [] } = record;
         if (
             GROUP?.id !== roomId ||
             PACKET?.groupId !== roomId ||
@@ -49,8 +51,52 @@ export function createRecoverableRegionInputReplica({ roomId, tick, readBatch, s
             throw new RangeError('Region authority returned a discontinuous range');
         }
         try {
+            if (!Array.isArray(HEADER_ADMISSIONS) || !Array.isArray(CONTROLS)) {
+                throw new TypeError('Invalid region authority membership');
+            }
+            const DECLARATIONS = [...HEADER_ADMISSIONS];
+            const KNOWN = new Set([...GROUP.players, ...DECLARATIONS.map(({ playerId }) => playerId)]);
+            for (const CONTROL of CONTROLS) {
+                if (CONTROL?.type === 'join' && !KNOWN.has(CONTROL.playerId)) {
+                    DECLARATIONS.push({ playerId: CONTROL.playerId, tick: CONTROL.tick });
+                    KNOWN.add(CONTROL.playerId);
+                }
+            }
             if (replica?.group.epoch !== GROUP.epoch) {
-                replica = createRegionInputReplica({ group: GROUP, tick: next, step, options });
+                ADMISSIONS.clear();
+                replica = createRegionInputReplica({
+                    group: GROUP,
+                    tick: next,
+                    options,
+                    admissions: DECLARATIONS,
+                    step(event) {
+                        const MEMBERSHIP = controlsByTick.get(event.tick);
+                        step(MEMBERSHIP ? { ...event, controls: MEMBERSHIP } : event);
+                    },
+                });
+                for (const { playerId: PLAYER_ID, tick: TICK } of DECLARATIONS) {
+                    ADMISSIONS.set(PLAYER_ID, TICK);
+                }
+            } else {
+                for (const { playerId: PLAYER_ID, tick: TICK } of DECLARATIONS) {
+                    if (ADMISSIONS.get(PLAYER_ID) !== TICK) {
+                        replica.authorizePlayerAt(PLAYER_ID, TICK);
+                        ADMISSIONS.set(PLAYER_ID, TICK);
+                    }
+                }
+            }
+            controlsByTick = new Map();
+            for (const CONTROL of CONTROLS) {
+                if (
+                    !Number.isSafeInteger(CONTROL?.tick) ||
+                    CONTROL.tick < PACKET.fromTick ||
+                    CONTROL.tick >= PACKET.toTick
+                ) {
+                    throw new RangeError('Region membership outside its confirmed range');
+                }
+                const MEMBERSHIP = controlsByTick.get(CONTROL.tick) ?? [];
+                MEMBERSHIP.push(CONTROL);
+                controlsByTick.set(CONTROL.tick, MEMBERSHIP);
             }
             if (!replica.receive(GROUP.hostId, PACKET)) {
                 throw new Error('Region authority range rejected');

@@ -10,6 +10,7 @@ export function createRegionFailoverRoom({
     authority,
     readRoutes,
     isWarm,
+    isEligible = () => true,
     onStandby = () => {},
     onAuthority = () => {},
     onCommitted = () => {},
@@ -21,7 +22,9 @@ export function createRegionFailoverRoom({
         typeof authority?.state !== 'function' ||
         typeof authority?.setStandby !== 'function' ||
         typeof authority?.recover !== 'function' ||
-        ![readRoutes, isWarm, onStandby, onAuthority, onCommitted, clock].every((value) => typeof value === 'function')
+        ![readRoutes, isWarm, isEligible, onStandby, onAuthority, onCommitted, clock].every(
+            (value) => typeof value === 'function',
+        )
     ) {
         throw new TypeError('Invalid region failover room control plane');
     }
@@ -31,21 +34,26 @@ export function createRegionFailoverRoom({
     let reconcilePending;
     let sealPending;
     let sealThrough;
+    let fallbackAdmissions;
     let closed = false;
 
     function choose(state) {
         const { group: GROUP, standbyId: STANDBY } = state;
-        // The incumbent was selected on room open. Only the runner-up can
-        // change in place, so protect its score rather than re-electing the authority.
+        const PLAYERS = (state.members ?? GROUP.players.map((playerId) => ({ playerId, status: 'online' })))
+            .filter(({ playerId, status }) => status === 'online' && isEligible(playerId, GROUP))
+            .map(({ playerId }) => playerId);
+        const OTHERS = PLAYERS.filter((id) => id !== GROUP.hostId);
+        // An unmeasured later entrant first needs to warm a star to be able to
+        // report even one path. The provisional standby never owns the lease.
         const { hostId: BEST } = selectRegionHostCandidates({
             ...candidatePolicy,
-            players: GROUP.players,
+            players: PLAYERS,
             reports: readRoutes(),
             nowMs: clock(),
             incumbentId: STANDBY,
             excludedCandidates: [GROUP.hostId],
         });
-        return BEST;
+        return BEST ?? (OTHERS.includes(STANDBY) ? STANDBY : (OTHERS[0] ?? null));
     }
 
     async function reconcileOnce() {
@@ -81,6 +89,15 @@ export function createRegionFailoverRoom({
                 options: inputOptions,
             });
             sealThrough = fallback.nextTick;
+            fallbackAdmissions = new Set((current.admissions ?? []).map(({ playerId }) => playerId));
+        }
+        if (fallback?.group.epoch === current.group.epoch) {
+            for (const { playerId: PLAYER_ID, tick: TICK } of current.admissions ?? []) {
+                if (!fallbackAdmissions.has(PLAYER_ID)) {
+                    fallback.authorizePlayerAt(PLAYER_ID, TICK);
+                    fallbackAdmissions.add(PLAYER_ID);
+                }
+            }
         }
         if (OLD_EPOCH !== current.group.epoch) {
             onAuthority(current);

@@ -14,6 +14,7 @@ export function createRecoverableRegionInputHost({ authority, commit, options } 
         tick: authority.nextTick,
         options,
         confirmedSequences: authority.sequences,
+        admissions: authority.admissions ?? [],
     });
     let packet;
     let submitted;
@@ -25,8 +26,23 @@ export function createRecoverableRegionInputHost({ authority, commit, options } 
         get group() {
             return HOST.group;
         },
+        get limits() {
+            return HOST.limits;
+        },
         get nextTick() {
             return HOST.nextTick;
+        },
+        authorizePlayerAt(playerId, tick) {
+            return !closed && !fenced && HOST.authorizePlayerAt(playerId, tick);
+        },
+        playerIndex(playerId) {
+            return HOST.playerIndex(playerId);
+        },
+        playerIdAt(index) {
+            return HOST.playerIdAt(index);
+        },
+        isPlayerActive(playerId, tick) {
+            return HOST.isPlayerActive(playerId, tick);
         },
         submit(playerId, sequence, payload, earliestTick) {
             return !closed && !fenced && HOST.submit(playerId, sequence, payload, earliestTick);
@@ -59,7 +75,7 @@ export function createRecoverableRegionInputHost({ authority, commit, options } 
             const SENDING = packet;
             submitted = Promise.resolve()
                 .then(() => commit(HOST.group.hostId, structuredClone(SENDING)))
-                .then(({ status, receipt }) => {
+                .then(({ status, receipt, record, canonicalPacket }) => {
                     if (closed) {
                         return null;
                     }
@@ -77,9 +93,19 @@ export function createRecoverableRegionInputHost({ authority, commit, options } 
                         fenced = true;
                         throw new Error('Region authority rejected a sealed range: ' + status);
                     }
+                    const CANONICAL = canonicalPacket ?? record?.packet ?? SENDING;
+                    if (
+                        CANONICAL.groupId !== SENDING.groupId ||
+                        CANONICAL.epoch !== SENDING.epoch ||
+                        CANONICAL.fromTick !== SENDING.fromTick ||
+                        CANONICAL.toTick !== SENDING.toTick
+                    ) {
+                        fenced = true;
+                        throw new Error('Region authority returned a different confirmed range');
+                    }
                     packet = undefined;
-                    confirmedNextTick = SENDING.toTick;
-                    return SENDING;
+                    confirmedNextTick = CANONICAL.toTick;
+                    return CANONICAL;
                 })
                 .finally(() => {
                     submitted = undefined;
