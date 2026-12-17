@@ -38,7 +38,13 @@ export function createCloudflareRelayAdapter({
     class Room extends durableObjectBase {
         constructor(ctx, env) {
             super(ctx, env);
-            this.runtime = createRelayRuntime({ createCore: () => createCore(env), tickMs, onError, schedule, cancel });
+            this.runtime = createRelayRuntime({
+                createCore: () => createCore(env, ctx),
+                tickMs,
+                onError,
+                schedule,
+                cancel,
+            });
         }
 
         fetch(request) {
@@ -99,3 +105,7 @@ export function createCloudflareRelayAdapter({
 }
 
 export { createCloudflareMatchmakingAdapter } from './matchmaking.js';
+
+export { createCloudflareRegionHostAuthority } from './region-host-authority.js';
+
+export { createCloudflareRegionAuthorityRpc } from './region-authority-rpc.js';

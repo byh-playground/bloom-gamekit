@@ -19,7 +19,7 @@ function validTick(tick) {
     return Number.isSafeInteger(tick) && tick >= 0;
 }
 
-function createWire(session, maxPacketBytes) {
+export function createRegionInputWire(session, maxPacketBytes = 1024 * 1024) {
     const LIMITS = session.limits;
     if (
         !Number.isSafeInteger(maxPacketBytes) ||
@@ -166,7 +166,7 @@ export function createRegionInputRelay({
     ) {
         throw new TypeError('Region input host required');
     }
-    const WIRE = createWire(host, maxPacketBytes);
+    const WIRE = createRegionInputWire(host, maxPacketBytes);
     const LINKS = new Map();
     let closed = false;
 
@@ -296,7 +296,7 @@ export function createRegionInputClient({
         throw new TypeError('Region input replica or local player');
     }
     transportCheck(transport);
-    const WIRE = createWire(replica, maxPacketBytes);
+    const WIRE = createRegionInputWire(replica, maxPacketBytes);
     let closed = false;
     let failed = false;
     const UNSUBSCRIBE = transport.subscribe((data) => {

@@ -532,3 +532,49 @@ export function exchangeGuestProfiles(options: {
     signal?: AbortSignal;
     timeoutMs?: number;
 }): Promise<GuestProfile | null>;
+
+export interface RegionHostPathSample {
+    from: string;
+    to: string;
+    ready: boolean;
+    rttMs: number | null;
+    jitterMs: number | null;
+    sampledAtMs: number;
+    path: 'direct' | 'relay' | 'unknown';
+}
+export function createRegionHostProbe(options: {
+    from: string;
+    to: string;
+    peerConnection: RTCPeerConnection;
+    transport: WebRTCTransport;
+    now(): number;
+    timeoutMs?: number;
+    jitterAlpha?: number;
+}): { sample(): Promise<RegionHostPathSample> };
+
+export interface RegionHostLinkAssignment {
+    group: { id: string; epoch: number; hostId: string; hostKind: 'player' | 'server'; players: string[] };
+    standbyId: string | null;
+}
+export function createRegionHostLinks(options: {
+    roomId: string;
+    localPlayerId: string;
+    signalerFor(scope: {
+        roomId: string;
+        localPlayerId: string;
+        remoteId: string;
+        signal: AbortSignal;
+    }): Signaler | Promise<Signaler>;
+    peerFactory?: typeof createWebRTCPeer;
+    rtcConfig?: RTCConfiguration;
+    maxPlayers?: number;
+    onError?(id: string, error: unknown): void;
+}): {
+    reconcile(assignment: RegionHostLinkAssignment, onlinePlayers?: string[]): boolean;
+    active(): PeerConnection | null;
+    standby(): PeerConnection | null;
+    peer(id: string): PeerConnection | null;
+    readyIds(): string[];
+    readyPromise(id: string): Promise<PeerConnection | null>;
+    dispose(): void;
+};

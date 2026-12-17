@@ -25,3 +25,9 @@ export {
     generateGuestNickname,
     parseGuestProfile,
 } from './guest-profile.js';
+
+export { createRegionHostProbe } from './region-host-probe.js';
+
+export { createRegionHostLinks } from './region-host-links.js';
+
+export { createRegionHostSignalingRouter, createRegionHostSignalScopes } from './region-host-signaling.js';

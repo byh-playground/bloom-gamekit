@@ -46,6 +46,7 @@ const SUITES = {
     network: [
         'modules/game-server/tests/session.e2e.mjs',
         'modules/region-sync/tests/region-sync.e2e.mjs',
+        'modules/region-sync/tests/host-failover.e2e.mjs',
         'modules/multiplayer/tests/star-rollback.e2e.mjs',
         'modules/rollback/tests/confirmed-interval.e2e.mjs',
         'modules/region-sync/tests/desync-catchup.mjs',
