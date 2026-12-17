@@ -43,3 +43,13 @@ export function buildPwaRelease(options: {
     assetDirectories?: readonly string[];
     check: boolean;
 }): Promise<{ changed: string[] }>;
+
+export function buildPwaSimulationAssets(options: {
+    out: string;
+    assetDirectory: string;
+    entry: string;
+    runtime: Uint8Array;
+    host: { bytes: Uint8Array; sha256: string };
+    worker: { bytes: Uint8Array; sha256: string };
+    check?: boolean;
+}): Promise<{ changed: string[] }>;

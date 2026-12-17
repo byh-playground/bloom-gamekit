@@ -1,3 +1,7 @@
+## v0.69.2 (2026-12-17)
+
+- [PWA 생성기](../../modules/pwa/README.md)에 `buildPwaSimulationAssets`를 추가했습니다. 검증한 GameKit 호스트·부트스트랩 워커와 완성된 게임 모듈을 불변 파일로 내보내며, 페이지 릴리스는 생성된 진입 파일을 따라 세 파일을 검사합니다. Worker 코드만 바뀌거나 파일이 해시와 달라져도 이전 캐시를 새 릴리스의 코드로 사용하지 않습니다.
+
 ## v0.69.1 (2026-12-17)
 
 - [PWA 생성기](../../modules/pwa/README.md)는 격리된 게임 진입 화면이 띄운 같은 scope의 전용 Worker 첫 응답에도 COEP를 적용합니다. GitHub Pages처럼 서버 헤더가 없는 곳에서도 제어된 새로고침 뒤 SAB Worker를 사용할 수 있습니다. 첫 방문의 Transferable 경로와 하위 버전 정책은 그대로입니다.

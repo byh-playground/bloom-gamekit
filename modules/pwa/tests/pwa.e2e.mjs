@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,9 +12,11 @@ import { format as PRETTIER } from 'prettier';
 // 샘플 게임 폴더를 만들어 배포물(dist/pwa-build.mjs·dist/pwa.js)로 PWA를 생성하고, 실제 Chromium에서
 // 첫 방문(설치 때 받는 파일 없음) → 파일 배포 후 새로고침 한 번에 새 버전 → 오프라인 새로고침에 마지막 버전을 확인한다.
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const { buildPwa: BUILD_PWA, buildPwaRelease: BUILD_RELEASE } = await import(
-    new URL('dist/pwa-build.mjs', `file:///${ROOT.replace(/\\/g, '/')}`)
-);
+const {
+    buildPwa: BUILD_PWA,
+    buildPwaRelease: BUILD_RELEASE,
+    buildPwaSimulationAssets: BUILD_SIMULATION,
+} = await import(new URL('dist/pwa-build.mjs', `file:///${ROOT.replace(/\\/g, '/')}`));
 const SITE = await mkdtemp(resolve(tmpdir(), 'bloom-pwa-'));
 const GAMEKIT = `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@${'a'.repeat(40)}/probe.js`;
 const ICON = (color) =>
@@ -228,6 +231,73 @@ async function verifyIsolation(browser, origin) {
         stable: true,
         offline: true,
     };
+}
+
+async function verifySimulationRelease(browser, origin) {
+    const PATH = resolve(SITE, 'simulation');
+    const HTML_PATH = resolve(PATH, 'index.html');
+    const ENTRY = resolve(PATH, 'src/worker-entry.js');
+    await mkdir(resolve(PATH, 'src'), { recursive: true });
+    await writeFile(HTML_PATH, HTML);
+    await writeFile(
+        resolve(PATH, 'src/main.js'),
+        `import { createSimulationHost, workerUrl, runtimeModuleUrl } from './worker-entry.js';
+        const host = await createSimulationHost({ workerUrl, runtimeModuleUrl, frameBytes: 1 });
+        host.send({ type: 'sample' });
+        function draw() { host.readFrame((bytes) => {
+            document.getElementById('version').textContent = host.mode + ':' + bytes[0];
+            host.close();
+        }); if (document.getElementById('version').textContent === 'loading') requestAnimationFrame(draw); }
+        requestAnimationFrame(draw);`,
+    );
+    const READ_BUNDLE = async (file) => {
+        const BYTES = await readFile(resolve(ROOT, 'dist', file));
+        return { bytes: BYTES, sha256: createHash('sha256').update(BYTES).digest('hex') };
+    };
+    const SDK = {
+        out: PATH,
+        assetDirectory: 'assets/worker',
+        entry: 'src/worker-entry.js',
+        host: await READ_BUNDLE('simulation-host.js'),
+        worker: await READ_BUNDLE('simulation-host-worker.js'),
+    };
+    const RUNTIME = (value) =>
+        Buffer.from(
+            `export function createSimulationRuntime(io) {
+            return { command() { io.publish((bytes) => { bytes[0] = ${value}; }); }, close() {} };
+        }`,
+        );
+    const RELEASE = { html: HTML_PATH, out: PATH, check: false };
+    await REJECTS(
+        BUILD_SIMULATION({ ...SDK, host: { ...SDK.host, sha256: '0'.repeat(64) }, runtime: RUNTIME(4) }),
+        /hash mismatch/,
+    );
+    await REJECTS(
+        BUILD_SIMULATION({ ...SDK, runtime: Buffer.from("export { fn } from './unversioned.js';") }),
+        /simulation runtime must be bundled/,
+    );
+    const ONE = await BUILD_SIMULATION({ ...SDK, runtime: RUNTIME(4) });
+    assert.equal(ONE.changed.length, 4);
+    assert.deepEqual((await BUILD_SIMULATION({ ...SDK, runtime: RUNTIME(4), check: true })).changed, []);
+    await BUILD_RELEASE(RELEASE);
+    const BEFORE = await readFile(HTML_PATH, 'utf8');
+    const FIRST_RUNTIME = (await readFile(ENTRY, 'utf8')).match(/simulation-runtime-[a-f0-9]{64}[.]js/)[0];
+    const CONTEXT = await browser.newContext();
+    const PAGE = await CONTEXT.newPage();
+    await PAGE.goto(origin + '/simulation/');
+    await PAGE.locator('#version').filter({ hasText: 'transfer:4' }).waitFor();
+    await BUILD_SIMULATION({ ...SDK, runtime: RUNTIME(8) });
+    await BUILD_RELEASE(RELEASE);
+    const AFTER = await readFile(HTML_PATH, 'utf8');
+    assert.notEqual(BEFORE.match(/release=[a-f0-9]{24}/)[0], AFTER.match(/release=[a-f0-9]{24}/)[0]);
+    await REJECTS(readFile(resolve(PATH, 'assets/worker', FIRST_RUNTIME)), /ENOENT/);
+    await PAGE.reload();
+    await PAGE.locator('#version').filter({ hasText: 'transfer:8' }).waitFor();
+    await CONTEXT.close();
+    const SECOND_RUNTIME = (await readFile(ENTRY, 'utf8')).match(/simulation-runtime-[a-f0-9]{64}[.]js/)[0];
+    await writeFile(resolve(PATH, 'assets/worker', SECOND_RUNTIME), RUNTIME(4));
+    await REJECTS(BUILD_RELEASE(RELEASE), /simulation bundle does not match its content-hash URL/);
+    return { workerOnlyChange: true, actualWorkerLoad: true, tamperRejected: true };
 }
 
 async function verifyReleaseUpdate(browser, origin) {
@@ -560,6 +630,7 @@ try {
     assert.equal(await BLOCKED_PAGE.evaluate(() => window.__prepareIsolation(50)), false);
     await BLOCKED.close();
     REPORT.isolation = await verifyIsolation(browser, ORIGIN);
+    REPORT.simulationRelease = await verifySimulationRelease(browser, ORIGIN);
     REPORT.releaseAssets = await verifyReleaseUpdate(browser, ORIGIN);
     REPORT.staticEntries = await verifyStaticEntries(browser, ORIGIN);
     console.log(JSON.stringify({ status: 'PASS', scenario: 'pwa', ...REPORT }));
