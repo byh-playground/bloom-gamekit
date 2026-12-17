@@ -39,3 +39,39 @@ export function createSimulationHost<Init = unknown, Command = unknown, Event = 
     options: SimulationHostOptions<Init, Command, Event>,
 ): Promise<SimulationHost<Command>>;
 export function installSimulationWorker(): void;
+
+import type { Transport, TransportState } from '../transport/index.js';
+
+export type SimulationPacketEnvelope = { type: 'gamekit-simulation-packet-v1'; id: string } & (
+    | { kind: 'state'; state: TransportState }
+    | { kind: 'packet'; seq: number; bytes: Uint8Array }
+    | { kind: 'send'; seq: number; bytes: Uint8Array }
+    | { kind: 'sent' | 'received'; seq: number }
+);
+
+export interface SimulationPacketOptions {
+    id: string;
+    post(message: SimulationPacketEnvelope): boolean | void;
+    maxInFlightBytes?: number;
+}
+
+export interface SimulationPacketEndpoint {
+    receive(message: unknown): boolean;
+    close(): void;
+}
+
+export interface SimulationPacketTransport extends Transport, SimulationPacketEndpoint {
+    readonly state: TransportState;
+    readonly bufferedAmount: number;
+    send(packet: Uint8Array | ArrayBuffer): boolean;
+    subscribeStatus(listener: (state: TransportState) => void): () => void;
+    close(): void;
+}
+
+export function createSimulationPacketTransport(options: SimulationPacketOptions): SimulationPacketTransport;
+export function bindSimulationPacketTransport(
+    options: SimulationPacketOptions & {
+        transport: Transport;
+        onError?: (error: Error) => void;
+    },
+): SimulationPacketEndpoint;

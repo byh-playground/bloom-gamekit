@@ -89,7 +89,8 @@ export function installDebugHost({ scenes, search = globalThis.location?.search 
     }
     const NAME = QUERY.get('scene');
     let handle = null,
-        frozen = null;
+        frozen = null,
+        pendingStep = false;
     const RESTORE_CLOCK = () => {
         frozen?.restore();
         frozen = null;
@@ -116,11 +117,33 @@ export function installDebugHost({ scenes, search = globalThis.location?.search 
             if (count && typeof handle.step !== 'function') {
                 throw new TypeError(`scene ${NAME} has no step`);
             }
-            for (let index = 0; index < count; index++) {
-                handle.step();
-                DEBUG.tick++;
+            if (pendingStep) {
+                throw new Error('scene step is already in progress');
             }
-            handle.render?.();
+            const CURRENT = handle;
+            const CONTINUE = (from) => {
+                for (let index = from; index < count; index++) {
+                    const RESULT = CURRENT.step();
+                    if (typeof RESULT?.then === 'function') {
+                        return Promise.resolve(RESULT).then(() => {
+                            if (handle !== CURRENT) {
+                                throw new Error('scene closed while stepping');
+                            }
+                            DEBUG.tick++;
+                            return CONTINUE(index + 1);
+                        });
+                    }
+                    DEBUG.tick++;
+                }
+                CURRENT.render?.();
+            };
+            const RESULT = CONTINUE(0);
+            if (RESULT) {
+                pendingStep = true;
+                return RESULT.finally(() => {
+                    pendingStep = false;
+                });
+            }
         },
         /** Compact text-able view of what the screen shows. `options` reaches the scene's `state` as given. */
         state(options) {
@@ -149,7 +172,7 @@ export function installDebugHost({ scenes, search = globalThis.location?.search 
         }
         handle = (await scenes[NAME](PARAMS, CONTEXT)) ?? {};
         if (QUERY.has('tick')) {
-            DEBUG.step(TICK(QUERY.get('tick')));
+            await DEBUG.step(TICK(QUERY.get('tick')));
         } else {
             handle.render?.();
         }

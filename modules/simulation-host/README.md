@@ -46,3 +46,36 @@ Worker와 인라인은 **같은 런타임 URL과 같은 export**를 로드합니
 - 프레임은 게임이 정의한 epoch/tick/pose 바이트입니다. 워커와 창 양쪽 시간을 대조할 때는 각 컨텍스트의 상대 `performance.now()`만 비교하지 않습니다. 전체 스냅샷·JSON 체크포인트는 렌더 레인에 넣지 않습니다. 지속 UI 상태 같은 메시지 역시 월드 복제 경로로 쓰지 않습니다.
 
 메인에 남는 일은 입력 수집·카메라·보간·GPU 제출·HUD와 사운드 재생입니다. 예측·복구 중간 상태가 아니라 소비자가 보여 주기로 결정한 일관된 틱만 게시합니다. `simulation-host`는 틱 루프나 렌더러를 만들지 않습니다.
+
+## Window 전용 WebRTC 연결
+
+브라우저의 `RTCPeerConnection`과 데이터 채널은 Window에 둡니다. 방 찾기와 재접속은
+기존 전송 모듈이 맡으며, 실제 게임 명령의 적용·틱·스냅샷은 같은 권위 런타임에 남습니다.
+창의 실제 바이트 전송과 워커의 Rollback `Transport` 사이에 공통 패킷 통로를 둡니다.
+
+```js
+// Worker: 온라인 참가 지시를 받았을 때. Message handler에서 peer.receive(message)로 전달.
+const peer = createSimulationPacketTransport({ id: connectionId, post: io.emit });
+const rollback = createRollbackSession({ /* existing options */ transport: peer });
+
+// Window: 해당 Worker endpoint 생성 지시를 먼저 보낸 후, 열린 실제 브라우저 전송을 연결.
+const link = bindSimulationPacketTransport({
+    id: connectionId,
+    transport: room.transport,
+    post: host.send,
+    onError: handleLinkFailure,
+});
+// onEvent에서는 link.receive(event)가 true이면 패킷 통지로 소비한다.
+```
+
+- 하나의 링크 ID는 연결 한 세대에만 사용합니다. 새 peer/같은 peer의 새 연결은 새 ID로
+  양 끝을 열고 기존 양 끝을 닫습니다. 게임 상태와 peer roster는 이 바이트 레인의 소유가 아닙니다.
+- 처음 상태와 패킷 순서는 기존 host의 신뢰 메시지 레인을 따릅니다. `send()`의 true는
+  워커→창 전송 큐가 받았다는 뜻이며 상대의 수신 확인이 아닙니다. 큐가 가득 차면 false입니다.
+  각 방향은 최대 256개와 설정한 바이트 한도(기본 1 MiB) 모두를 지킵니다.
+- 창의 전송 계층이 false를 반환하면 처음 거절된 패킷부터 순서를 보존해 재시도합니다.
+  앞선 패킷이 2초간 받아들여지지 않거나 수신 버퍼 한도를 넘기면 조용히 버리지 않고 연결 실패를
+  알립니다. `bufferedAmount`는 이 프로세스 간 레인의 미수락 바이트입니다. 네트워크 ACK나 SCTP
+  대기량을 의미하지 않습니다. 종료 시 양 끝의 레인을 해제하되 실제 RTC 연결은 방 소유자가 닫습니다.
+- 네트워크 패킷은 작고 손실되어서는 안 되는 데이터입니다. SAB 포즈 레인에 섞거나, 매 틱 전체
+  월드·스냅샷을 실어 보내기 위한 API가 아닙니다. App 채널은 시뮬레이션과 무관하면 창에 둡니다.

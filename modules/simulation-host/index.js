@@ -1,6 +1,7 @@
 import { createSharedFrameLane, createSharedFrameReader, createTransferFrameReader } from './frame-lanes.js';
 import { bindSimulationEndpoint, readSimulationError, WIRE_VERSION } from './runtime.js';
 export { installSimulationWorker } from './runtime.js';
+export { bindSimulationPacketTransport, createSimulationPacketTransport } from './packet-transport.js';
 
 const MODES = ['shared', 'transfer', 'inline'];
 const CLOSE_TIMEOUT_MS = 500;
