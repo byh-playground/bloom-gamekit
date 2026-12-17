@@ -1,3 +1,4 @@
+export { buildPwaSimulationAssets } from './simulation-assets.js';
 // 게임 저장소에서 로컬로 실행하는 PWA 생성기입니다(Node ESM, `dist/pwa-build.mjs`).
 // SVG 원본과 설정 하나에서 manifest·아이콘·공유 이미지·sw.js·<head> 태그를 만들고, 게임은 결과를 커밋합니다.
 // sw.js는 게임 파일 목록·내용과 무관한 고정 코드이므로 배포마다 다시 생성할 필요가 없습니다.

@@ -1,7 +1,10 @@
 import { parse } from 'acorn';
+import { createHash } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
+export const SIMULATION_ASSET_MARKER = '// bloom-pwa:simulation-assets';
+const SIMULATION_DIGEST = /-([a-f0-9]{64})[.]js$/;
 export const RELEASE_URL = /\?release=[a-f0-9]{24}$/;
 export const CODE = /\.(?:m?js|css)$/;
 export const IMPORT_MAP = /(<script\s+type=["']importmap["']\s*>)([\s\S]*?)(<\/script>)/gi;
@@ -58,7 +61,7 @@ function validateStyle(source, importer) {
     }
 }
 
-function astImports(source, importer, kind) {
+function astImports(source, importer, kind, standalone = false) {
     let tree;
     try {
         tree = parse(source, { ecmaVersion: 'latest', sourceType: kind === 'script' ? 'script' : 'module' });
@@ -66,6 +69,7 @@ function astImports(source, importer, kind) {
         throw graphError(`cannot parse JavaScript: ${error.message}`, importer);
     }
     const REFERENCES = [];
+    const GENERATED = source.startsWith(SIMULATION_ASSET_MARKER + '\n');
     const PENDING = [tree];
     while (PENDING.length) {
         const NODE = PENDING.pop();
@@ -76,11 +80,28 @@ function astImports(source, importer, kind) {
                 NODE.type === 'ExportNamedDeclaration' ||
                 NODE.type === 'ImportExpression')
         ) {
-            if (typeof NODE.source.value === 'string') {
-                REFERENCES.push(NODE.source.value);
-            } else if (NODE.source.type === 'TemplateLiteral' && !NODE.source.expressions.length) {
-                REFERENCES.push(NODE.source.quasis[0].value.cooked);
+            if (standalone) {
+                throw graphError('simulation runtime must be bundled without external module imports', importer);
             }
+            if (typeof NODE.source.value === 'string') {
+                REFERENCES.push({ value: NODE.source.value, workerAsset: GENERATED });
+            } else if (NODE.source.type === 'TemplateLiteral' && !NODE.source.expressions.length) {
+                REFERENCES.push({ value: NODE.source.quasis[0].value.cooked, workerAsset: GENERATED });
+            }
+        }
+        if (GENERATED && NODE.type === 'NewExpression' && NODE.callee.name === 'URL') {
+            const [PATH, BASE] = NODE.arguments;
+            if (
+                typeof PATH?.value !== 'string' ||
+                BASE?.type !== 'MemberExpression' ||
+                BASE.object.type !== 'MetaProperty' ||
+                BASE.object.meta.name !== 'import' ||
+                BASE.object.property.name !== 'meta' ||
+                BASE.property.name !== 'url'
+            ) {
+                throw graphError('invalid generated simulation asset reference', importer);
+            }
+            REFERENCES.push({ value: PATH.value, workerAsset: true });
         }
         for (const VALUE of Object.values(NODE)) {
             if (Array.isArray(VALUE)) {
@@ -91,6 +112,10 @@ function astImports(source, importer, kind) {
         }
     }
     return REFERENCES;
+}
+
+export function assertStandaloneSimulationRuntime(source) {
+    astImports(source, 'simulation-runtime', 'module', true);
 }
 
 function resolveMapped(entries, normalized, page) {
@@ -163,7 +188,14 @@ export async function discoverReleaseGraph(html, page, outDir, map) {
         }
     }
     function imports(source, importer, kind) {
-        for (const REFERENCE of astImports(source, importer.pathname, kind)) {
+        for (const { value: REFERENCE, workerAsset: WORKER_ASSET } of astImports(source, importer.pathname, kind)) {
+            if (WORKER_ASSET) {
+                if (!REFERENCE.startsWith('./') && !REFERENCE.startsWith('../')) {
+                    throw graphError('simulation bundles must be local relative URLs', importer.pathname);
+                }
+                queue(new URL(REFERENCE, importer), 'simulation-bundle', importer.pathname);
+                continue;
+            }
             const MAPPED = moduleUrl(REFERENCE, importer, page, map);
             if (MAPPED === null) {
                 throw graphError(`unable to resolve import ${JSON.stringify(REFERENCE)}`, importer.pathname);
@@ -215,7 +247,15 @@ export async function discoverReleaseGraph(html, page, outDir, map) {
             if (!within(REAL_OUT, await realpath(FILE))) {
                 throw new Error('resolved path is outside out');
             }
-            source = await readFile(FILE, 'utf8');
+            const BYTES = await readFile(FILE);
+            if (KIND === 'simulation-bundle') {
+                const PIN = SIMULATION_DIGEST.exec(URL.pathname)?.[1];
+                if (!PIN || createHash('sha256').update(BYTES).digest('hex') !== PIN) {
+                    throw new Error('simulation bundle does not match its content-hash URL');
+                }
+                continue;
+            }
+            source = BYTES.toString('utf8');
         } catch (error) {
             throw graphError(`cannot load ${URL.pathname}: ${error.message}`, IMPORTER);
         }

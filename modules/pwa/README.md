@@ -134,6 +134,24 @@ PWA.dispose(); // 구독 해제. 등록된 worker는 그대로
 - 등록은 `updateViaCache: 'none'`으로 sw.js의 새 bytes를 HTTP 캐시 없이 확인합니다. 새 sw.js는 기다리지 않고 바로 이어받습니다.
 - 업데이트 확인·알림·활성화 API는 없습니다. **"업데이트 확인"은 게임이 저장한 뒤 `location.reload()`하는 것**입니다. 저장 성공을 확인하는 책임은 게임에 있습니다.
 
+## 시뮬레이션 Worker의 배포 파일 잠금
+
+게임 런타임은 게임 빌드에서 외부 모듈 import가 없는 한 개의 ESM으로 묶습니다. 배포 도구는 공식 GameKit 매니페스트의 해시로 호스트·부트스트랩 워커를 확인하고, 완성된 런타임까지 내용 해시가 포함된 이름으로 발행합니다.
+
+```js
+await buildPwaSimulationAssets({
+    out: '_site',
+    assetDirectory: 'pwa/simulation',
+    entry: 'src/simulation-entry.js',
+    runtime: runtimeBundleBytes,
+    host: { bytes: hostBytes, sha256: hostManifestHash },
+    worker: { bytes: workerBytes, sha256: workerManifestHash },
+});
+await buildPwaRelease({ html: '_site/index.html', out: '_site', check: false });
+```
+
+게임은 생성된 진입 파일의 `createSimulationHost`, `workerUrl`, `runtimeModuleUrl`을 그대로 사용합니다. 진입 파일을 불러오는 페이지의 PWA 릴리스는 별도 디렉터리 옵션 없이 세 파일을 검증합니다. Worker 실행은 HTML import map에 기대지 않습니다. Worker 코드만 바뀌어도 파일 이름과 페이지 릴리스 키가 함께 바뀌며, 해시가 어긋나면 배포가 실패합니다. 저장·권위 시뮬레이션·네트워크 규칙은 이 빌드 도구가 다루지 않습니다.
+
 ## 교차 출처 격리
 
 `buildPwa({ ..., crossOriginIsolation: true })`에서 격리를 선택할 수 있습니다. 발행할 `siteUrl`과 `scope`의 경로를 서비스 워커에 고정합니다. 그 scope의 `/`와 `/index.html`로 들어오는 최상위 문서 응답에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp`를 붙입니다. 게임이 같은 주소를 iframe 미리보기로 열면 해당 응답에는 COEP만 붙입니다. 같은 최상위 진입 문서에서 띄운 scope 내부의 전용 Worker 진입 응답에도 COEP를 붙입니다. 다른 경로와 하위 버전에는 각자의 응답 정책이 적용됩니다.
