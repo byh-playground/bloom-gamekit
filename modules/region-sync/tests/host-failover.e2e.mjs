@@ -370,6 +370,29 @@ async function verifyPushAndCatchUpAgree() {
     assert.deepEqual(await AUTHORITY.readCatchUp(5), { status: 'caught-up' });
 }
 
+async function verifyAdmissionDuringAnUnacknowledgedSeal() {
+    const GROUP = { id: 'pending-seal', epoch: 0, hostKind: 'player', hostId: 'a', players: ['a'] };
+    let resolveCommit;
+    const HOST = createRecoverableRegionInputHost({
+        authority: { group: GROUP, nextTick: 0, sequences: [] },
+        commit: (_sender, proposal) =>
+            new Promise((resolve) => {
+                resolveCommit = () => resolve({ status: 'committed', receipt: { ...proposal } });
+            }),
+        options: { inputDelayTicks: 0 },
+    });
+    const ACTIVE = HOST.flush(7);
+    await Promise.resolve();
+    assert.equal(HOST.importAdmissions([{ playerId: 'b', tick: 2 }]), true);
+    assert.equal(HOST.isPlayerActive('b', 2), false, 'no input is added to the sealed range');
+    assert.equal(HOST.isPlayerActive('b', 7), true);
+    resolveCommit();
+    assert.deepEqual((await ACTIVE).commands, []);
+    HOST.dispose();
+}
+
+await verifyAdmissionDuringAnUnacknowledgedSeal();
+
 await verifyPushAndCatchUpAgree();
 
 await verifyAdmittedFallback();

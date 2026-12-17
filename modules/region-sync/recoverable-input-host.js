@@ -35,6 +35,21 @@ export function createRecoverableRegionInputHost({ authority, commit, options } 
         authorizePlayerAt(playerId, tick) {
             return !closed && !fenced && HOST.authorizePlayerAt(playerId, tick);
         },
+        importAdmissions(admissions = []) {
+            if (closed || fenced) {
+                return false;
+            }
+            for (const { playerId: PLAYER_ID, tick: TICK } of admissions) {
+                if (HOST.playerIndex(PLAYER_ID) !== undefined) {
+                    continue;
+                }
+                // Only the trusted journal defines the participant's activation.
+                // A sealed range built before discovering this id contains no input
+                // for it. Never reopen that range just to accept roster metadata.
+                HOST.authorizePlayerAt(PLAYER_ID, Math.max(TICK, HOST.nextTick));
+            }
+            return true;
+        },
         playerIndex(playerId) {
             return HOST.playerIndex(playerId);
         },

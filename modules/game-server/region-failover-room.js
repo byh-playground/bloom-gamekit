@@ -34,7 +34,6 @@ export function createRegionFailoverRoom({
     let reconcilePending;
     let sealPending;
     let sealThrough;
-    let fallbackAdmissions;
     let closed = false;
 
     function choose(state) {
@@ -89,15 +88,9 @@ export function createRegionFailoverRoom({
                 options: inputOptions,
             });
             sealThrough = fallback.nextTick;
-            fallbackAdmissions = new Set((current.admissions ?? []).map(({ playerId }) => playerId));
         }
         if (fallback?.group.epoch === current.group.epoch) {
-            for (const { playerId: PLAYER_ID, tick: TICK } of current.admissions ?? []) {
-                if (!fallbackAdmissions.has(PLAYER_ID)) {
-                    fallback.authorizePlayerAt(PLAYER_ID, TICK);
-                    fallbackAdmissions.add(PLAYER_ID);
-                }
-            }
+            fallback.importAdmissions(current.admissions);
         }
         if (OLD_EPOCH !== current.group.epoch) {
             onAuthority(current);
