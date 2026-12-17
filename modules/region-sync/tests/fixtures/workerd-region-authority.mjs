@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { arch, platform, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { clearTimeout, setTimeout } from 'node:timers';
@@ -118,7 +118,7 @@ const config :Workerd.Config = (
 `;
 }
 
-function listenPort(process) {
+function listenPort(process, explain) {
     const LINES = createInterface({ input: process.stdio[3] });
     return new Promise((resolve, reject) => {
         function fail(error) {
@@ -126,9 +126,14 @@ function listenPort(process) {
             LINES.close();
             reject(error);
         }
-        const TIMER = setTimeout(() => fail(new Error('Workerd did not announce its loopback listener')), 8000);
+        const TIMER = setTimeout(
+            () => fail(new Error('Workerd did not announce its loopback listener' + explain())),
+            8000,
+        );
         process.once('error', fail);
-        process.once('exit', (code) => fail(new Error('Workerd exited before announcing its listener: ' + code)));
+        process.once('exit', (code) =>
+            fail(new Error('Workerd exited before announcing its listener: ' + code + explain())),
+        );
         LINES.on('line', (line) => {
             try {
                 const MESSAGE = JSON.parse(line);
@@ -194,15 +199,37 @@ export async function startWorkerdRegionAuthority({
             writeFile(join(DIR, 'entry.js'), await bundle(ROOT)),
             writeFile(join(DIR, 'workerd.capnp'), config(SETTINGS), { mode: 0o600 }),
         ]);
-        workerd = spawn(resolve(ROOT, 'node_modules/.bin/workerd'), ['serve', 'workerd.capnp', '--control-fd', '3'], {
+        // CI installs locked packages with lifecycle scripts off. Use the
+        // platform binary directly rather than relying on Workerd postinstall.
+        const PLATFORM = platform();
+        const ARCH = arch() === 'x64' ? '64' : arch();
+        const NATIVE = resolve(
+            ROOT,
+            'node_modules/@cloudflare/workerd-' + (PLATFORM === 'win32' ? 'windows' : PLATFORM) + '-' + ARCH,
+            'bin',
+            PLATFORM === 'win32' ? 'workerd.exe' : 'workerd',
+        );
+        workerd = spawn(NATIVE, ['serve', 'workerd.capnp', '--control-fd', '3'], {
             cwd: DIR,
-            stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+            stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
         });
+        let stderr = '';
+        workerd.stderr.setEncoding('utf8');
+        workerd.stderr.on('data', (chunk) => {
+            stderr = (stderr + chunk).slice(-4096);
+        });
+        const EXPLAIN = () => {
+            let message = stderr;
+            for (const TOKEN of [ADMIN_TOKEN, ...SESSIONS.values()]) {
+                message = message.replaceAll(TOKEN, '[redacted fixture nonce]');
+            }
+            return message ? '\n' + message.trim() : '';
+        };
         stopped = new Promise((done) => {
             workerd.once('close', done);
             workerd.once('error', done);
         });
-        const ENDPOINT = `http://127.0.0.1:${await listenPort(workerd)}`;
+        const ENDPOINT = `http://127.0.0.1:${await listenPort(workerd, EXPLAIN)}`;
         const CODEC = createValueCodec({ maxBytes: 2 * 1024 * 1024, maxDepth: 16, maxEntries: 32_768 });
         async function request(path, token, envelope, rejectAsFenced = false) {
             const RESPONSE = await globalThis.fetch(ENDPOINT + path, {
