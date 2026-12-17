@@ -1,13 +1,7 @@
-// modules/pwa/build.js
-import { mkdir, readFile as readFile3, writeFile as writeFile2 } from "node:fs/promises";
-import { dirname as dirname2, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve3, sep as sep3 } from "node:path";
-
-// modules/pwa/isolation.js
-var ISOLATION_CAPABILITY = "bloom-pwa:isolation-capability:1";
-
-// modules/pwa/release-assets.js
-import { createHash } from "node:crypto";
-import { readFile as readFile2, readdir, writeFile } from "node:fs/promises";
+// modules/pwa/simulation-assets.js
+import { Buffer as Buffer2 } from "node:buffer";
+import { createHash as createHash2 } from "node:crypto";
+import { mkdir, readFile as readFile2, readdir, unlink, writeFile } from "node:fs/promises";
 import { dirname, relative as relative2, resolve as resolve2, sep as sep2 } from "node:path";
 
 // node_modules/acorn/dist/acorn.mjs
@@ -5738,8 +5732,11 @@ function parse3(input, options) {
 }
 
 // modules/pwa/release-graph.js
+import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+var SIMULATION_ASSET_MARKER = "// bloom-pwa:simulation-assets";
+var SIMULATION_DIGEST = /-([a-f0-9]{64})[.]js$/;
 var RELEASE_URL = /\?release=[a-f0-9]{24}$/;
 var CODE = /\.(?:m?js|css)$/;
 var IMPORT_MAP = /(<script\s+type=["']importmap["']\s*>)([\s\S]*?)(<\/script>)/gi;
@@ -5786,7 +5783,7 @@ function validateStyle(source, importer) {
     throw graphError("CSS @import is unsupported; use HTML stylesheet links", importer);
   }
 }
-function astImports(source, importer, kind) {
+function astImports(source, importer, kind, standalone = false) {
   let tree;
   try {
     tree = parse3(source, { ecmaVersion: "latest", sourceType: kind === "script" ? "script" : "module" });
@@ -5794,15 +5791,26 @@ function astImports(source, importer, kind) {
     throw graphError(`cannot parse JavaScript: ${error.message}`, importer);
   }
   const REFERENCES = [];
+  const GENERATED2 = source.startsWith(SIMULATION_ASSET_MARKER + "\n");
   const PENDING = [tree];
   while (PENDING.length) {
     const NODE = PENDING.pop();
     if (NODE.source && (NODE.type === "ImportDeclaration" || NODE.type === "ExportAllDeclaration" || NODE.type === "ExportNamedDeclaration" || NODE.type === "ImportExpression")) {
-      if (typeof NODE.source.value === "string") {
-        REFERENCES.push(NODE.source.value);
-      } else if (NODE.source.type === "TemplateLiteral" && !NODE.source.expressions.length) {
-        REFERENCES.push(NODE.source.quasis[0].value.cooked);
+      if (standalone) {
+        throw graphError("simulation runtime must be bundled without external module imports", importer);
       }
+      if (typeof NODE.source.value === "string") {
+        REFERENCES.push({ value: NODE.source.value, workerAsset: GENERATED2 });
+      } else if (NODE.source.type === "TemplateLiteral" && !NODE.source.expressions.length) {
+        REFERENCES.push({ value: NODE.source.quasis[0].value.cooked, workerAsset: GENERATED2 });
+      }
+    }
+    if (GENERATED2 && NODE.type === "NewExpression" && NODE.callee.name === "URL") {
+      const [PATH, BASE2] = NODE.arguments;
+      if (typeof PATH?.value !== "string" || BASE2?.type !== "MemberExpression" || BASE2.object.type !== "MetaProperty" || BASE2.object.meta.name !== "import" || BASE2.object.property.name !== "meta" || BASE2.property.name !== "url") {
+        throw graphError("invalid generated simulation asset reference", importer);
+      }
+      REFERENCES.push({ value: PATH.value, workerAsset: true });
     }
     for (const VALUE of Object.values(NODE)) {
       if (Array.isArray(VALUE)) {
@@ -5813,6 +5821,9 @@ function astImports(source, importer, kind) {
     }
   }
   return REFERENCES;
+}
+function assertStandaloneSimulationRuntime(source) {
+  astImports(source, "simulation-runtime", "module", true);
 }
 function resolveMapped(entries, normalized, page) {
   const PAIRS = Object.entries(entries ?? {}).map(([key, target]) => [RELATIVE.test(key) ? new URL(key, page).href : key, target]).sort(([a], [b]) => b.length - a.length);
@@ -5874,7 +5885,14 @@ async function discoverReleaseGraph(html, page, outDir, map) {
     }
   }
   function imports(source, importer, kind) {
-    for (const REFERENCE of astImports(source, importer.pathname, kind)) {
+    for (const { value: REFERENCE, workerAsset: WORKER_ASSET } of astImports(source, importer.pathname, kind)) {
+      if (WORKER_ASSET) {
+        if (!REFERENCE.startsWith("./") && !REFERENCE.startsWith("../")) {
+          throw graphError("simulation bundles must be local relative URLs", importer.pathname);
+        }
+        queue(new URL(REFERENCE, importer), "simulation-bundle", importer.pathname);
+        continue;
+      }
       const MAPPED = moduleUrl(REFERENCE, importer, page, map);
       if (MAPPED === null) {
         throw graphError(`unable to resolve import ${JSON.stringify(REFERENCE)}`, importer.pathname);
@@ -5920,7 +5938,15 @@ async function discoverReleaseGraph(html, page, outDir, map) {
       if (!within(REAL_OUT, await realpath(FILE))) {
         throw new Error("resolved path is outside out");
       }
-      source = await readFile(FILE, "utf8");
+      const BYTES = await readFile(FILE);
+      if (KIND === "simulation-bundle") {
+        const PIN = SIMULATION_DIGEST.exec(URL2.pathname)?.[1];
+        if (!PIN || createHash("sha256").update(BYTES).digest("hex") !== PIN) {
+          throw new Error("simulation bundle does not match its content-hash URL");
+        }
+        continue;
+      }
+      source = BYTES.toString("utf8");
     } catch (error) {
       throw graphError(`cannot load ${URL2.pathname}: ${error.message}`, IMPORTER);
     }
@@ -5933,10 +5959,113 @@ async function discoverReleaseGraph(html, page, outDir, map) {
   return FILES;
 }
 
+// modules/pwa/simulation-assets.js
+var GENERATED = /^(simulation-host(?:-worker)?|simulation-runtime)-[0-9a-f]{64}[.]js$/;
+function assetBytes(input, name, pin) {
+  const BYTES = pin ? input?.bytes : input;
+  if (!(BYTES instanceof Uint8Array) || !BYTES.byteLength) {
+    throw new TypeError("Expected bytes for " + name);
+  }
+  const HASH = createHash2("sha256").update(BYTES).digest("hex");
+  if (pin && HASH !== input.sha256) {
+    throw new Error("GameKit simulation bundle hash mismatch: " + name);
+  }
+  return { name: name + "-" + HASH + ".js", bytes: BYTES };
+}
+function childPath(out, input) {
+  if (typeof input !== "string" || !input) {
+    throw new TypeError("Expected simulation asset path");
+  }
+  const CHILD = resolve2(out, input);
+  if (!within(out, CHILD) || CHILD === out) {
+    throw new Error("Simulation assets must stay inside out");
+  }
+  return CHILD;
+}
+function entryReference(entry, file) {
+  const REFERENCE = relative2(dirname(entry), file).split(sep2).join("/");
+  return REFERENCE.startsWith("../") ? REFERENCE : "./" + REFERENCE;
+}
+async function readOptional(file) {
+  try {
+    return await readFile2(file);
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      throw error;
+    }
+    return null;
+  }
+}
+async function buildPwaSimulationAssets({ out, assetDirectory, entry, runtime, host, worker, check = false }) {
+  if (typeof out !== "string" || !out || typeof check !== "boolean") {
+    throw new TypeError("Expected out and check");
+  }
+  const ROOT = resolve2(out);
+  const DIRECTORY = childPath(ROOT, assetDirectory);
+  const ENTRY = childPath(ROOT, entry);
+  if (!ENTRY.endsWith(".js") || GENERATED.test(ENTRY.split(sep2).at(-1))) {
+    throw new Error("Expected a separate simulation entry module ending in .js");
+  }
+  const HOST = assetBytes(host, "simulation-host", true);
+  const WORKER = assetBytes(worker, "simulation-host-worker", true);
+  const RUNTIME = assetBytes(runtime, "simulation-runtime", false);
+  assertStandaloneSimulationRuntime(Buffer2.from(RUNTIME.bytes).toString("utf8"));
+  const REFERENCE = ({ name }) => JSON.stringify(entryReference(ENTRY, resolve2(DIRECTORY, name)));
+  const ENTRY_BYTES = Buffer2.from(
+    [
+      SIMULATION_ASSET_MARKER,
+      "export { createSimulationHost } from " + REFERENCE(HOST) + ";",
+      "export const workerUrl = new URL(" + REFERENCE(WORKER) + ", import.meta.url);",
+      "export const runtimeModuleUrl = new URL(" + REFERENCE(RUNTIME) + ", import.meta.url);",
+      ""
+    ].join("\n")
+  );
+  const FILES = new Map([HOST, WORKER, RUNTIME].map(({ name, bytes }) => [resolve2(DIRECTORY, name), bytes]));
+  FILES.set(ENTRY, ENTRY_BYTES);
+  if (!check) {
+    await mkdir(DIRECTORY, { recursive: true });
+    await mkdir(dirname(ENTRY), { recursive: true });
+  }
+  const CHANGED = [];
+  for (const [FILE, BYTES] of FILES) {
+    const PREVIOUS = await readOptional(FILE);
+    if (PREVIOUS?.equals(BYTES)) {
+      continue;
+    }
+    if (check) {
+      throw new Error("Outdated simulation asset: " + relative2(ROOT, FILE));
+    }
+    await writeFile(FILE, BYTES);
+    CHANGED.push(relative2(ROOT, FILE).split(sep2).join("/"));
+  }
+  for (const NAME of await readdir(DIRECTORY)) {
+    const FILE = resolve2(DIRECTORY, NAME);
+    if (!GENERATED.test(NAME) || FILES.has(FILE)) {
+      continue;
+    }
+    if (check) {
+      throw new Error("Stale simulation asset: " + relative2(ROOT, FILE));
+    }
+    await unlink(FILE);
+    CHANGED.push(relative2(ROOT, FILE).split(sep2).join("/"));
+  }
+  return { changed: CHANGED };
+}
+
+// modules/pwa/build.js
+import { mkdir as mkdir2, readFile as readFile4, writeFile as writeFile3 } from "node:fs/promises";
+import { dirname as dirname3, isAbsolute as isAbsolute2, relative as relative4, resolve as resolve4, sep as sep4 } from "node:path";
+
+// modules/pwa/isolation.js
+var ISOLATION_CAPABILITY = "bloom-pwa:isolation-capability:1";
+
 // modules/pwa/release-assets.js
+import { createHash as createHash3 } from "node:crypto";
+import { readFile as readFile3, readdir as readdir2, writeFile as writeFile2 } from "node:fs/promises";
+import { dirname as dirname2, relative as relative3, resolve as resolve3, sep as sep3 } from "node:path";
 var DIGEST_FILENAME = /(?:^|[-.])[a-fA-F0-9]{8,64}(?=\.m?js$|\.css$)/;
 function href(path) {
-  const URL_PATH = path.split(sep2).map(encodeURIComponent).join("/");
+  const URL_PATH = path.split(sep3).map(encodeURIComponent).join("/");
   return URL_PATH.startsWith("../") ? URL_PATH : "./" + URL_PATH;
 }
 function localKey(url, base) {
@@ -5951,8 +6080,8 @@ function localKey(url, base) {
   }
 }
 async function enumerate(directory, files) {
-  for (const ITEM of await readdir(directory, { withFileTypes: true })) {
-    const PATH = resolve2(directory, ITEM.name);
+  for (const ITEM of await readdir2(directory, { withFileTypes: true })) {
+    const PATH = resolve3(directory, ITEM.name);
     if (ITEM.isDirectory()) {
       await enumerate(PATH, files);
     } else if (ITEM.isFile() && CODE.test(ITEM.name)) {
@@ -6060,10 +6189,10 @@ async function releaseHtml(html, { htmlPath, outDir, assetDirectories = [] }) {
     MAP_TAG[0] = html.slice(MAP_TAG.index, MAP_TAG.index + MAP_TAG[0].length);
   }
   const MAP = MAP_TAG ? JSON.parse(MAP_TAG[2]) : {};
-  const PAGE = new URL("published/" + href(relative2(outDir, htmlPath)).slice(2), BASE);
+  const PAGE = new URL("published/" + href(relative3(outDir, htmlPath)).slice(2), BASE);
   const GRAPH = await discoverReleaseGraph(html, PAGE, outDir, MAP);
   const FILES = new Set(GRAPH.keys());
-  const DIRECTORIES = [...new Set(assetDirectories.map((path) => resolve2(path)))];
+  const DIRECTORIES = [...new Set(assetDirectories.map((path) => resolve3(path)))];
   for (const DIRECTORY of DIRECTORIES) {
     if (!within(outDir, DIRECTORY)) {
       throw new Error("buildPwaRelease: asset directories must be inside out");
@@ -6073,14 +6202,14 @@ async function releaseHtml(html, { htmlPath, outDir, assetDirectories = [] }) {
   if (!FILES.size) {
     return html;
   }
-  const HASH = createHash("sha256");
+  const HASH = createHash3("sha256");
   const ASSETS = /* @__PURE__ */ new Map();
   const DIGEST_ROOT = DIRECTORIES.length === 1 && [...FILES].every((file) => within(DIRECTORIES[0], file)) ? DIRECTORIES[0] : outDir;
   for (const FILE of [...FILES].sort()) {
-    const PATH = href(relative2(dirname(htmlPath), FILE));
-    const KEY = relative2(DIGEST_ROOT, FILE).split(sep2).join("/");
-    const BYTES = await readFile2(FILE);
-    const DIGEST = createHash("sha256").update(BYTES);
+    const PATH = href(relative3(dirname2(htmlPath), FILE));
+    const KEY = relative3(DIGEST_ROOT, FILE).split(sep3).join("/");
+    const BYTES = await readFile3(FILE);
+    const DIGEST = createHash3("sha256").update(BYTES);
     const HEX = DIGEST.copy().digest("hex");
     const INTEGRITY = "sha256-" + DIGEST.digest("base64");
     const IMMUTABLE = immutableFilename(PATH, HEX);
@@ -6097,16 +6226,16 @@ async function buildPwaRelease({ html, out, assetDirectories, check }) {
   if (typeof html !== "string" || !html || typeof out !== "string" || !out || typeof check !== "boolean") {
     throw new Error("buildPwaRelease: html, out and check are required");
   }
-  const HTML_PATH = resolve2(html);
-  const BEFORE = await readFile2(HTML_PATH, "utf8");
-  const AFTER = await releaseHtml(BEFORE, { htmlPath: HTML_PATH, outDir: resolve2(out), assetDirectories });
+  const HTML_PATH = resolve3(html);
+  const BEFORE = await readFile3(HTML_PATH, "utf8");
+  const AFTER = await releaseHtml(BEFORE, { htmlPath: HTML_PATH, outDir: resolve3(out), assetDirectories });
   if (BEFORE === AFTER) {
     return { changed: [] };
   }
   if (check) {
     throw new Error("buildPwaRelease: generated release URLs are out of date; run in write mode");
   }
-  await writeFile(HTML_PATH, AFTER);
+  await writeFile2(HTML_PATH, AFTER);
   return { changed: [html] };
 }
 
@@ -6147,7 +6276,7 @@ var OPTION_KEYS = /* @__PURE__ */ new Set([
   "out",
   "check"
 ]);
-var POSIX = (path) => path.split(sep3).join("/");
+var POSIX = (path) => path.split(sep4).join("/");
 var IS_TEXT = (path) => TEXT_FILE.test(path);
 var HEAD_LAYOUT = (text) => {
   const START = text.indexOf(MARKER_START);
@@ -6229,7 +6358,7 @@ function readOptions(options) {
   return options;
 }
 function inside(root, path, label) {
-  const RELATIVE2 = relative3(root, path);
+  const RELATIVE2 = relative4(root, path);
   if (RELATIVE2 === "" || RELATIVE2.startsWith("..") || isAbsolute2(RELATIVE2)) {
     fail(`${label} must be inside out: ${path}`);
   }
@@ -6237,7 +6366,7 @@ function inside(root, path, label) {
 }
 async function readSource(cwd, path, label) {
   try {
-    return await readFile3(resolve3(cwd, path), "utf8");
+    return await readFile4(resolve4(cwd, path), "utf8");
   } catch (error) {
     fail(`cannot read ${label} ${path}: ${error.message}`);
   }
@@ -6478,8 +6607,8 @@ async function buildPwa(options) {
     check: CHECK
   } = readOptions(options);
   const CWD = process.cwd();
-  const OUT_DIR = resolve3(CWD, OUT);
-  const HTML_PATH = resolve3(CWD, HTML);
+  const OUT_DIR = resolve4(CWD, OUT);
+  const HTML_PATH = resolve4(CWD, HTML);
   const HTML_FILE = inside(OUT_DIR, HTML_PATH, "html");
   const BASE2 = new URL("https://pwa.invalid/");
   const START = new URL(START_URL, BASE2);
@@ -6532,7 +6661,7 @@ async function buildPwa(options) {
       ) + "\n"
     )
   );
-  const HREF = (file) => POSIX(relative3(dirname2(HTML_PATH), resolve3(OUT_DIR, file)));
+  const HREF = (file) => POSIX(relative4(dirname3(HTML_PATH), resolve4(OUT_DIR, file)));
   const PAGE_URL = new URL(HTML_FILE.replace(/(^|\/)index\.html$/, "$1"), SITE_URL).href;
   const TAGS = [
     `<link rel="manifest" href=${ATTRIBUTE(HREF(MANIFEST_FILE))} />`,
@@ -6573,7 +6702,7 @@ async function buildPwa(options) {
   for (const [FILE, BYTES] of OUTPUTS) {
     let current2 = null;
     try {
-      current2 = await readFile3(resolve3(OUT_DIR, FILE));
+      current2 = await readFile4(resolve4(OUT_DIR, FILE));
     } catch (error) {
       if (error.code !== "ENOENT") {
         throw error;
@@ -6590,14 +6719,15 @@ async function buildPwa(options) {
     }
   } else {
     for (const FILE of CHANGED) {
-      const TARGET = resolve3(OUT_DIR, FILE);
-      await mkdir(dirname2(TARGET), { recursive: true });
-      await writeFile2(TARGET, OUTPUTS.get(FILE));
+      const TARGET = resolve4(OUT_DIR, FILE);
+      await mkdir2(dirname3(TARGET), { recursive: true });
+      await writeFile3(TARGET, OUTPUTS.get(FILE));
     }
   }
   return { files: [...OUTPUTS.keys()].sort(), changed: CHANGED };
 }
 export {
   buildPwa,
-  buildPwaRelease
+  buildPwaRelease,
+  buildPwaSimulationAssets
 };
