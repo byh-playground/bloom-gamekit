@@ -1,3 +1,7 @@
+## v0.69.4 (2026-12-17)
+
+- [Simulation Host](../../modules/simulation-host/README.md)의 브라우저 RTC 패킷 통로는 수신 도중 해당 워커 연결이 종료되면 남은 수신 크레딧을 반환하고 창 구독·대기열을 명시적으로 닫습니다. 뒤늦게 도착한 패킷 때문에 다음 연결이 실패하지 않습니다. 방의 RTC 수명과 게임 wire 계약은 그대로입니다.
+
 ## v0.69.3 (2026-12-17)
 
 - [Simulation Host](../../modules/simulation-host/README.md)에 Window 전용 WebRTC를 권위 Worker 시뮬레이션에 연결하는 공통 패킷 전송을 추가했습니다. 실제 전송은 Window가 맡고, 경기 틱·롤백·스냅샷은 Worker가 소유합니다. 동일한 입출력 계약은 SAB, Transferable, inline에서 모두 동작합니다. PWA 생성 진입점이 같은 호스트 API를 노출하며, 결정론 값 코덱은 브라우저에서 SAB의 문자열 구간을 안전하게 읽습니다.

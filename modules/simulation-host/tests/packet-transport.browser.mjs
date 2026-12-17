@@ -124,12 +124,17 @@ try {
                 const EVENTS = [];
                 const REMOTE_PACKETS = [];
                 const FAULTS = [];
+                const RECEIPTS = [];
+                let detached = false;
                 PEER.onmessage = (event) => REMOTE_PACKETS.push([...new Uint8Array(event.data)]);
                 const HOST = await CREATE_HOST({
                     runtimeModuleUrl: '/runtime.js',
                     mode: mode === 'inline' ? 'inline' : 'auto',
                     frameBytes: 128,
                     onEvent(event) {
+                        if (event.kind === 'received') {
+                            RECEIPTS.push(event.seq);
+                        }
                         if (!relay?.receive(event)) {
                             EVENTS.push(event);
                         }
@@ -160,7 +165,10 @@ try {
                             subscribe(listener) {
                                 const HANDLE = (event) => listener(new Uint8Array(event.data));
                                 CHANNEL.addEventListener('message', HANDLE);
-                                return () => CHANNEL.removeEventListener('message', HANDLE);
+                                return () => {
+                                    detached = true;
+                                    CHANNEL.removeEventListener('message', HANDLE);
+                                };
                             },
                         },
                     });
@@ -181,9 +189,19 @@ try {
                         seq: 0,
                         bytes: new Uint8Array([99]),
                     });
-                    relay.close();
-                    CARRIER.send(PEER, new Uint8Array([100]));
+                    // Simulate a terminal Worker before a previously queued RTC packet arrives.
+                    HOST.send({
+                        type: 'gamekit-simulation-packet-v1',
+                        id: 'peer-a:1',
+                        kind: 'state',
+                        state: 'closed',
+                    });
                     await until(() => EVENTS.some((e) => e.type === 'status' && e.state === 'closed'));
+                    CARRIER.send(PEER, new Uint8Array([100]));
+                    await until(() => RECEIPTS.includes(2));
+                    HOST.send({ type: 'close-link', id: 'peer-a:1' });
+                    await until(() => detached);
+                    CARRIER.send(PEER, new Uint8Array([101]));
                     return {
                         mode: HOST.mode,
                         sample,
