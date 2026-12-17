@@ -1,6 +1,6 @@
 import { createSharedFrameWriter, createTransferFrameWriter } from './frame-lanes.js';
 
-export const WIRE_VERSION = 1;
+export const WIRE_VERSION = 2;
 
 export function readSimulationError(message) {
     if (message.error instanceof Error) {
@@ -25,15 +25,42 @@ export function bindSimulationEndpoint(port) {
     let writer;
     let runtime;
     let createRuntime;
+    let frameBoundary = 0;
+    let writingFrame = false;
     const POST = (message, transfer) => port.postMessage(message, transfer ?? []);
     const IO = Object.freeze({
         publish(write) {
-            return (phase === 'starting' || phase === 'running') && writer.publish(write);
+            if (phase !== 'starting' && phase !== 'running') {
+                return false;
+            }
+            if (writingFrame) {
+                throw new Error('Cannot publish from a frame write callback');
+            }
+            writingFrame = true;
+            try {
+                return writer.publish(write, frameBoundary);
+            } finally {
+                writingFrame = false;
+            }
         },
         emit(event) {
             if (phase === 'starting' || phase === 'running') {
                 POST({ kind: 'event', event });
             }
+        },
+        emitFrameBoundary(event) {
+            if (phase !== 'starting' && phase !== 'running') {
+                return;
+            }
+            if (writingFrame) {
+                throw new Error('Emit a simulation frame boundary before writing the frame');
+            }
+            const NEXT = frameBoundary + 1;
+            if (!Number.isSafeInteger(NEXT)) {
+                throw new RangeError('Simulation frame boundary sequence exhausted');
+            }
+            POST({ kind: 'frame-boundary', event, boundary: NEXT });
+            frameBoundary = NEXT;
         },
     });
 
@@ -82,7 +109,7 @@ export function bindSimulationEndpoint(port) {
                 writer = data.shared
                     ? createSharedFrameWriter(data.shared)
                     : createTransferFrameWriter(data.frameBytes, (buffer) => {
-                          POST({ kind: 'frame', buffer }, CAN_TRANSFER ? [buffer] : []);
+                          POST({ kind: 'frame', buffer, boundary: frameBoundary }, CAN_TRANSFER ? [buffer] : []);
                       });
                 phase = 'loading';
                 const MODULE = await import(data.runtimeModuleUrl);

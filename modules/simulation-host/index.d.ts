@@ -4,6 +4,7 @@ export type FrameCallback = (frame: Uint8Array) => void;
 export interface SimulationIO<Event> {
     publish(write: FrameCallback): boolean;
     emit(event: Event): void;
+    emitFrameBoundary(event: Event): void;
 }
 
 export interface SimulationRuntime<Command> {

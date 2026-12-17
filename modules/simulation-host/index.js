@@ -18,6 +18,8 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
     return new Promise((resolve, reject) => {
         let phase = 'booting';
         let notifyClosed;
+        let handledBoundary = 0;
+        let handlingBoundary = false;
         let transferProven = !canTransfer;
         let closePromise;
         const START_TIMEOUT = setTimeout(
@@ -74,7 +76,7 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
                 return true;
             },
             readFrame(visit) {
-                return phase === 'running' && reader.read(visit);
+                return phase === 'running' && !handlingBoundary && reader.read(visit, handledBoundary);
             },
             close() {
                 if (closePromise) {
@@ -155,9 +157,26 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
             } else if (phase === 'running' || phase === 'starting') {
                 if (data?.kind === 'frame' && !SHARED) {
                     try {
-                        reader.receive(data.buffer);
+                        reader.receive(data.buffer, data.boundary);
                     } catch (error) {
                         fail(error);
+                    }
+                } else if (data?.kind === 'frame-boundary') {
+                    if (data.boundary !== handledBoundary + 1) {
+                        fail(new Error('Simulation frame boundary is out of order'));
+                        return;
+                    }
+                    handlingBoundary = true;
+                    try {
+                        const RESULT = options.onEvent(data.event);
+                        if (typeof RESULT?.then === 'function') {
+                            throw new TypeError('Simulation frame boundary must be applied synchronously');
+                        }
+                        handledBoundary = data.boundary;
+                    } catch (error) {
+                        fail(error);
+                    } finally {
+                        handlingBoundary = false;
                     }
                 } else if (data?.kind === 'event') {
                     options.onEvent(data.event);
