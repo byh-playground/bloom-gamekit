@@ -59,6 +59,7 @@ jobs:
                   fi
                   export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
                   timeout 100s node modules/region-sync/tests/host-failover.browser.mjs --workerd
+                  node modules/transport/tests/region-host-membership.mjs
                   timeout 90s node modules/transport/tests/region-host-links.browser.mjs
             - name: Build standalone HTML previews
               run: npm run build:previews

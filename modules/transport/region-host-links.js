@@ -102,7 +102,9 @@ export function createRegionHostLinks({
             }
             const ALIVE = new Set(onlinePlayers.filter((id) => GROUP.players.includes(id)));
             const WANTED = new Set();
-            if (GROUP.hostKind === 'player') {
+            // Pending roster indices are known before their control becomes effective.
+            // The relay rejects SDP from a seat until it is actually online.
+            if (GROUP.hostKind === 'player' && ALIVE.has(localPlayerId)) {
                 for (const ROOT of new Set([GROUP.hostId, STANDBY])) {
                     if (!ALIVE.has(ROOT)) {
                         continue;
