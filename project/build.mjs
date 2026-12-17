@@ -17,6 +17,7 @@ const SDK_DEPENDENCIES = {
     'vector-assets-loader': ['vector-assets'],
     deterministic: ['_rollback-shared'],
     simloop: [],
+    'simulation-host-worker': ['simulation-host'],
     interpolation: ['_playout'],
     'pixel-physics': ['deterministic'],
     // 지형 cast·미끄러짐(geometry)과 후보 격자(spatial)를 소스로 포함합니다. SurfaceMotion 인스턴스는 게임이 주입합니다.
@@ -57,6 +58,7 @@ const SHARED_SURFACE_SOURCE = new Set([
 // bm·store 어댑터는 코어와 별도 번들이지만 소스는 각 모듈의 adapters 아래에 둡니다. 어댑터는 코어를 import하지 않으며,
 // 코어 번들은 하위 폴더를 허용하지 않으므로 어댑터 소스를 가져올 수 없습니다.
 const SOURCE_DIRS = {
+    'simulation-host-worker': 'simulation-host/worker',
     'bm-mock': 'bm/adapters/mock',
     'bm-google-ads': 'bm/adapters/google-ads',
     'bm-ima': 'bm/adapters/ima',
@@ -114,8 +116,11 @@ export async function buildDistribution(root) {
                       ]
                     : [],
             logOverride: {
-                // boot.importPinnedModules는 검증한 bytes의 blob URL을 실행 시점에 import합니다. 그 한 모듈만 허용합니다.
-                'unsupported-dynamic-import': NAME === 'boot' ? 'debug' : 'error',
+                // Boot loads verified bytes. Simulation Host loads the same explicit game runtime URL
+                // from either its window or worker entry; the game is not a dependency of either bundle.
+                'unsupported-dynamic-import': ['boot', 'simulation-host', 'simulation-host-worker'].includes(NAME)
+                    ? 'debug'
+                    : 'error',
                 'unsupported-require-call': 'error',
             },
         });

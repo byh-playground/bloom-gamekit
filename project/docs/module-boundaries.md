@@ -21,6 +21,10 @@ GameKit의 공통 설계 원칙과 모듈·게임 사이의 책임 경계를 설
 
 보간·렌더링은 완료된 시뮬레이션 결과를 표현합니다. 표현의 실제 시간과 SDK의 고정 논리 시간을 혼동하지 않으며, 프레임 지연을 보정하려고 시뮬레이션 dt를 바꾸지 않습니다. 재실행 중 소리·알림·이펙트를 중복 발생시키지 않도록 게임의 표현 이벤트 경계에 맞춥니다.
 
+## 워커 시뮬레이션 경계
+
+[simulation-host](../../modules/simulation-host/README.md)는 게임이 만든 권위 실행 인스턴스를 워커 또는 인라인 중 한 장소에 한 번 시작합니다. 세계 복제, 보간, 입력 예약, 복구를 구현하거나 기존 모듈 정책을 덮어쓰지 않습니다. 표시 샘플은 유실 가능한 고정 크기 레인, 명령과 일회성 이벤트는 순서 있는 메시지 레인으로 보냅니다. 보간과 렌더 소비자는 표시 표본에서 월드를 복구하지 않습니다.
+
 ## 모듈을 조합하는 범위
 
 예제의 게임이 100ms 시뮬레이션 규칙·명령 소비·y-sort·UI 내용을 소유합니다. simloop의 createLoop가 누적/프레임 실행을 맡고 camera·presentation-events·hud·debug-tools를 조합합니다. input의 sample은 edge를 지우지 않으며 게임/SDK가 명령을 수집한 뒤 consume합니다. rendering에는 interpolation import가 없고, 완성된 pose를 받은 게임이 body/shadow/health를 제출합니다. context 복구 시 texture handle은 유지되며 현재 프레임은 버립니다.

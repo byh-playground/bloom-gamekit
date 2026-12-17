@@ -51,6 +51,7 @@ const SUITES = {
         'modules/region-sync/tests/desync-catchup.mjs',
         'modules/transport/tests/relay.e2e.mjs',
         'modules/transport/tests/worker-websocket.browser.mjs',
+        'modules/simulation-host/tests/simulation-host.browser.mjs',
         'modules/rollback/scripts/rollback-browser.mjs',
         'modules/transport/scripts/dynamic-room-browser.mjs',
         'modules/transport/scripts/room-browser.mjs',

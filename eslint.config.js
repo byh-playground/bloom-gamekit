@@ -16,6 +16,8 @@ const CORE_FILES = [
     'modules/simloop/deadline.js',
     'modules/simloop/input-preview.js',
     'modules/simloop/rates.js',
+    'modules/simulation-host/frame-lanes.js',
+    'modules/simulation-host/runtime.js',
     'modules/camera/*.js',
     'modules/presentation-events/*.js',
     'modules/object-pool/*.js',

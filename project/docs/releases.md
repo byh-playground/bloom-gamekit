@@ -1,3 +1,7 @@
+## v0.68.2 (2026-12-17)
+
+- [simulation-host](../../modules/simulation-host/README.md)의 단일 실행 계약과 공통 워커 번들을 추가했습니다. 모든 실행 장소에서 같은 게임 런타임 URL을 로드합니다. 메인 스레드에 권위 상태를 복제하지 않고 SAB Worker → Transferable Worker → 인라인 실행을 자동 선택합니다. 기존 프로토콜·저장·롤백 모듈 및 기존 게임의 고정 리비전은 변경하지 않습니다.
+
 ## v0.68.1 (2026-12-16)
 
 - [rendering](../../modules/rendering/README.md)에 `Pbr2DRenderer.loadAtlas`·`createAtlas` 및 `loadPbrMaps`를 추가했습니다. PNG 데이터 맵의 채널을 그대로 읽고 헤더/피벗/별칭을 검증한 뒤 한 재질로 등록합니다. 기존 렌더러와 게임별 리깅은 그대로입니다.
