@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 const FILES = new Map([
     ['/dist/simulation-host.js', new URL('../../../dist/simulation-host.js', import.meta.url)],
     ['/dist/simulation-host-worker.js', new URL('../../../dist/simulation-host-worker.js', import.meta.url)],
+    ['/dist/deterministic.js', new URL('../../../dist/deterministic.js', import.meta.url)],
     ['/runtime.js', new URL('./packet-runtime-fixture.js', import.meta.url)],
 ]);
 const ASSETS = new Map(await Promise.all([...FILES].map(async ([path, file]) => [path, await readFile(file)])));
@@ -47,6 +48,8 @@ try {
             async ({ mode, loopback }) => {
                 const { bindSimulationPacketTransport: BIND_PACKET, createSimulationHost: CREATE_HOST } =
                     await import('/dist/simulation-host.js');
+                const { createValueCodec: CREATE_CODEC } = await import('/dist/deterministic.js');
+                const CODEC = CREATE_CODEC({ format: 'binary' });
                 const WAIT = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
                 async function until(test, describe = () => 'packet') {
                     const DEADLINE = performance.now() + 8000;
@@ -125,7 +128,7 @@ try {
                 const HOST = await CREATE_HOST({
                     runtimeModuleUrl: '/runtime.js',
                     mode: mode === 'inline' ? 'inline' : 'auto',
-                    frameBytes: 32,
+                    frameBytes: 128,
                     onEvent(event) {
                         if (!relay?.receive(event)) {
                             EVENTS.push(event);
@@ -133,6 +136,12 @@ try {
                     },
                 });
                 try {
+                    let sample;
+                    await until(() =>
+                        HOST.readFrame((frame) => {
+                            sample = CODEC.decode(frame.subarray(1, 1 + frame[0]));
+                        }),
+                    );
                     HOST.send({ type: 'attach', id: 'peer-a:1', credit: 4 });
                     relay = BIND_PACKET({
                         id: 'peer-a:1',
@@ -177,6 +186,7 @@ try {
                     await until(() => EVENTS.some((e) => e.type === 'status' && e.state === 'closed'));
                     return {
                         mode: HOST.mode,
+                        sample,
                         before: BEFORE,
                         remote: REMOTE_PACKETS,
                         stale: STALE,
@@ -192,6 +202,7 @@ try {
             { mode: MODE, loopback: LOOPBACK },
         );
         assert.equal(RESULT.mode, MODE);
+        assert.deepEqual(RESULT.sample, { tick: 1, label: '첫 조작' });
         assert.equal(RESULT.before, 0);
         assert.equal(RESULT.stale, false);
         assert.deepEqual(RESULT.remote, [
