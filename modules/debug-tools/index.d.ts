@@ -322,7 +322,7 @@ export class FrameMetrics {
 
 export interface DebugScene {
     /** Advances the game by exactly one fixed tick. Required only when the URL carries `tick` or `step` is called. */
-    step?(): void;
+    step?(): void | Promise<void>;
     /** Draws the current state without advancing the simulation. */
     render?(): void;
     /**
@@ -359,7 +359,7 @@ export interface DebugHost {
     params: Record<string, string>;
     tick: number;
     done: Promise<void>;
-    step(count?: number): void;
+    step(count?: number): void | Promise<void>;
     /** `options` reaches the scene's `state` as given. */
     state(
         options?: unknown,

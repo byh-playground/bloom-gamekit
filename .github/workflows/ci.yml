@@ -69,6 +69,7 @@ jobs:
                   fi
                   export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
                   timeout 45s node modules/simulation-host/tests/simulation-host.browser.mjs
+                  timeout 45s node modules/simulation-host/tests/packet-transport.browser.mjs
             - name: Reject changed bytes under an existing version
               run: npm run verify:release
             - name: Verify generated manifest and bundle bytes
