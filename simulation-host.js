@@ -364,6 +364,292 @@ function installSimulationWorker() {
   bindSimulationEndpoint(globalThis);
 }
 
+// modules/simulation-host/packet-transport.js
+var TYPE = "gamekit-simulation-packet-v1";
+var DEFAULT_LIMIT = 1024 * 1024;
+var MESSAGE_LIMIT = 256;
+var RETRY_MS = 8;
+var MAX_STALL_MS = 2e3;
+var STATES = /* @__PURE__ */ new Set(["connecting", "open", "interrupted", "closed", "failed"]);
+var STOPPED = /* @__PURE__ */ new Set(["closed", "failed"]);
+function checkOptions(id, post, limit) {
+  if (typeof id !== "string" || !id.length || typeof post !== "function") {
+    throw new TypeError("Simulation packet transport requires link ID and post callback");
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw new RangeError("Simulation packet transport requires a positive byte credit limit");
+  }
+}
+function frame(id, kind, detail) {
+  return { type: TYPE, id, kind, ...detail };
+}
+function owns(message, id) {
+  return message?.type === TYPE && message.id === id;
+}
+function packetBytes(packet) {
+  if (packet instanceof Uint8Array) {
+    return packet.byteLength === packet.buffer.byteLength ? packet : packet.slice();
+  }
+  if (packet instanceof ArrayBuffer) {
+    return new Uint8Array(packet);
+  }
+  throw new TypeError("Simulation packet must be a Uint8Array or ArrayBuffer");
+}
+function subscribeTo(listeners, listener) {
+  if (typeof listener !== "function") {
+    throw new TypeError("Simulation packet listener");
+  }
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+function createSimulationPacketTransport({ id, post, maxInFlightBytes = DEFAULT_LIMIT } = {}) {
+  checkOptions(id, post, maxInFlightBytes);
+  const PACKETS = /* @__PURE__ */ new Set();
+  const STATUS = /* @__PURE__ */ new Set();
+  const PENDING = /* @__PURE__ */ new Map();
+  let state = "connecting";
+  let next = 0;
+  let pendingBytes = 0;
+  let disposed = false;
+  function changeState(nextState) {
+    if (state === nextState) {
+      return;
+    }
+    state = nextState;
+    if (STOPPED.has(state)) {
+      PENDING.clear();
+      pendingBytes = 0;
+    }
+    for (const LISTENER of [...STATUS]) {
+      LISTENER(state);
+    }
+  }
+  return Object.freeze({
+    get state() {
+      return state;
+    },
+    get bufferedAmount() {
+      return pendingBytes;
+    },
+    send(packet) {
+      if (disposed || state !== "open") {
+        return false;
+      }
+      const BYTES = packetBytes(packet);
+      if (!BYTES.length || PENDING.size >= MESSAGE_LIMIT || pendingBytes + BYTES.length > maxInFlightBytes) {
+        return false;
+      }
+      const SEQ = ++next;
+      PENDING.set(SEQ, BYTES.length);
+      pendingBytes += BYTES.length;
+      try {
+        if (post(frame(id, "send", { seq: SEQ, bytes: BYTES })) !== false) {
+          return true;
+        }
+      } catch (error) {
+        PENDING.delete(SEQ);
+        pendingBytes -= BYTES.length;
+        throw error;
+      }
+      PENDING.delete(SEQ);
+      pendingBytes -= BYTES.length;
+      return false;
+    },
+    subscribe(listener) {
+      return disposed ? () => {
+      } : subscribeTo(PACKETS, listener);
+    },
+    subscribeStatus(listener) {
+      return disposed ? () => {
+      } : subscribeTo(STATUS, listener);
+    },
+    receive(message) {
+      if (!owns(message, id)) {
+        return false;
+      }
+      if (disposed) {
+        return true;
+      }
+      if (message.kind === "state") {
+        if (!STATES.has(message.state)) {
+          throw new TypeError("Unknown simulation packet state");
+        }
+        changeState(message.state);
+      } else if (message.kind === "sent") {
+        const EXPECTED = PENDING.get(message.seq);
+        if (EXPECTED === void 0) {
+          return true;
+        }
+        pendingBytes -= EXPECTED;
+        PENDING.delete(message.seq);
+      } else if (message.kind === "packet" && !STOPPED.has(state)) {
+        let first = true;
+        for (const LISTENER of [...PACKETS]) {
+          LISTENER(first ? message.bytes : message.bytes.slice());
+          first = false;
+        }
+        post(frame(id, "received", { seq: message.seq }));
+      }
+      return true;
+    },
+    close() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      changeState("closed");
+      PACKETS.clear();
+      STATUS.clear();
+    }
+  });
+}
+function bindSimulationPacketTransport({
+  id,
+  transport,
+  post,
+  maxInFlightBytes = DEFAULT_LIMIT,
+  onError = () => {
+  }
+} = {}) {
+  checkOptions(id, post, maxInFlightBytes);
+  if (!transport || typeof transport.send !== "function" || typeof transport.subscribe !== "function") {
+    throw new TypeError("Simulation packet transport requires a carrier");
+  }
+  const QUEUE = [];
+  const INGRESS = /* @__PURE__ */ new Map();
+  let inboundSeq = 0;
+  let inboundBytes = 0;
+  let pendingBytes = 0;
+  let retry = null;
+  let waitingSince = null;
+  let state = transport.state ?? "open";
+  let closed = false;
+  let unsubPackets;
+  let unsubStatus;
+  function finish(finalState, error) {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    clearTimeout(retry);
+    QUEUE.length = 0;
+    pendingBytes = 0;
+    INGRESS.clear();
+    inboundBytes = 0;
+    unsubPackets?.();
+    unsubStatus?.();
+    post(frame(id, "state", { state: finalState }));
+    if (error) {
+      onError(error);
+    }
+  }
+  function retrySend() {
+    if (retry === null) {
+      retry = setTimeout(() => {
+        retry = null;
+        drain();
+      }, RETRY_MS);
+    }
+  }
+  function drain() {
+    while (!closed && QUEUE.length) {
+      const NEXT = QUEUE[0];
+      if (state === "open") {
+        let sent;
+        try {
+          sent = transport.send(NEXT.bytes);
+        } catch (error) {
+          finish("failed", error);
+          return;
+        }
+        if (sent !== false) {
+          QUEUE.shift();
+          pendingBytes -= NEXT.bytes.byteLength;
+          waitingSince = null;
+          if (post(frame(id, "sent", { seq: NEXT.seq })) === false) {
+            finish("closed");
+          }
+          continue;
+        }
+      }
+      const NOW = performance.now();
+      waitingSince ??= NOW;
+      if (NOW - waitingSince >= MAX_STALL_MS) {
+        finish("failed", new Error("Simulation packet carrier did not accept queued bytes"));
+        return;
+      }
+      retrySend();
+      return;
+    }
+    clearTimeout(retry);
+    retry = null;
+  }
+  if (post(frame(id, "state", { state })) === false) {
+    finish("closed");
+  } else if (STOPPED.has(state)) {
+    closed = true;
+  } else {
+    unsubPackets = transport.subscribe((packet) => {
+      if (closed) {
+        return;
+      }
+      const BYTES = packetBytes(packet);
+      if (!BYTES.length || INGRESS.size >= MESSAGE_LIMIT || inboundBytes + BYTES.length > maxInFlightBytes) {
+        finish("failed", new RangeError("Simulation packet receive credit exhausted"));
+        return;
+      }
+      const SEQ = ++inboundSeq;
+      INGRESS.set(SEQ, BYTES.byteLength);
+      inboundBytes += BYTES.byteLength;
+      if (post(frame(id, "packet", { seq: SEQ, bytes: BYTES })) === false) {
+        finish("closed");
+      }
+    });
+    unsubStatus = transport.subscribeStatus?.((next) => {
+      if (closed || next === state) {
+        return;
+      }
+      if (STOPPED.has(next)) {
+        finish(next);
+        return;
+      }
+      state = next;
+      if (post(frame(id, "state", { state })) === false) {
+        finish("closed");
+      } else if (state === "open") {
+        drain();
+      }
+    });
+  }
+  return Object.freeze({
+    receive(message) {
+      if (!owns(message, id)) {
+        return false;
+      }
+      if (!closed && message.kind === "received") {
+        const EXPECTED = INGRESS.get(message.seq);
+        if (EXPECTED !== void 0) {
+          inboundBytes -= EXPECTED;
+          INGRESS.delete(message.seq);
+        }
+      } else if (!closed && message.kind === "send") {
+        const BYTES = packetBytes(message.bytes);
+        if (!BYTES.length || QUEUE.length >= MESSAGE_LIMIT || pendingBytes + BYTES.length > maxInFlightBytes) {
+          finish("failed", new RangeError("Simulation packet exceeded its link credit"));
+          return true;
+        }
+        QUEUE.push({ seq: message.seq, bytes: BYTES });
+        pendingBytes += BYTES.length;
+        drain();
+      }
+      return true;
+    },
+    close() {
+      finish("closed");
+    }
+  });
+}
+
 // modules/simulation-host/index.js
 var MODES = ["shared", "transfer", "inline"];
 var CLOSE_TIMEOUT_MS = 500;
@@ -644,6 +930,8 @@ async function createSimulationHost({
   throw failure ?? new Error("No supported simulation adapter");
 }
 export {
+  bindSimulationPacketTransport,
   createSimulationHost,
+  createSimulationPacketTransport,
   installSimulationWorker
 };

@@ -862,6 +862,20 @@ function createValueCodec({
     fatal: true,
     ignoreBOM: true
   });
+  let textScratch = new Uint8Array(0);
+  function decodeText(bytes) {
+    if (typeof SharedArrayBuffer !== "function" || !(bytes.buffer instanceof SharedArrayBuffer)) {
+      return DECODER.decode(bytes);
+    }
+    if (bytes.byteLength > SCRATCH_LIMIT) {
+      return DECODER.decode(bytes.slice());
+    }
+    if (textScratch.length < bytes.byteLength) {
+      textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, textScratch.length * 2)));
+    }
+    textScratch.set(bytes);
+    return DECODER.decode(textScratch.subarray(0, bytes.byteLength));
+  }
   function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
     count: 0
   }) {
@@ -1121,7 +1135,7 @@ function createValueCodec({
     }
     let result;
     if (format === "json") {
-      result = normalize(JSON.parse(DECODER.decode(BYTES)));
+      result = normalize(JSON.parse(decodeText(BYTES)));
     } else {
       let need = function(n) {
         if (n > BYTES.length - offset) {
@@ -1191,7 +1205,7 @@ function createValueCodec({
           throw new TypeError("Invalid integer");
         }
         if (TAG === 4) {
-          const VALUE = DECODER.decode(raw());
+          const VALUE = decodeText(raw());
           if (STRING_SET.has(VALUE)) {
             throw new TypeError("Noncanonical repeated string");
           }

@@ -6014,7 +6014,7 @@ async function buildPwaSimulationAssets({ out, assetDirectory, entry, runtime, h
   const ENTRY_BYTES = Buffer2.from(
     [
       SIMULATION_ASSET_MARKER,
-      "export { createSimulationHost } from " + REFERENCE(HOST) + ";",
+      "export * from " + REFERENCE(HOST) + ";",
       "export const workerUrl = new URL(" + REFERENCE(WORKER) + ", import.meta.url);",
       "export const runtimeModuleUrl = new URL(" + REFERENCE(RUNTIME) + ", import.meta.url);",
       ""

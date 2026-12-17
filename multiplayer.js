@@ -3073,6 +3073,20 @@ function createValueCodec({
     fatal: true,
     ignoreBOM: true
   });
+  let textScratch = new Uint8Array(0);
+  function decodeText(bytes2) {
+    if (typeof SharedArrayBuffer !== "function" || !(bytes2.buffer instanceof SharedArrayBuffer)) {
+      return DECODER2.decode(bytes2);
+    }
+    if (bytes2.byteLength > SCRATCH_LIMIT) {
+      return DECODER2.decode(bytes2.slice());
+    }
+    if (textScratch.length < bytes2.byteLength) {
+      textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes2.byteLength, textScratch.length * 2)));
+    }
+    textScratch.set(bytes2);
+    return DECODER2.decode(textScratch.subarray(0, bytes2.byteLength));
+  }
   function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
     count: 0
   }) {
@@ -3332,7 +3346,7 @@ function createValueCodec({
     }
     let result;
     if (format === "json") {
-      result = normalize(JSON.parse(DECODER2.decode(BYTES)));
+      result = normalize(JSON.parse(decodeText(BYTES)));
     } else {
       let need = function(n) {
         if (n > BYTES.length - offset) {
@@ -3402,7 +3416,7 @@ function createValueCodec({
           throw new TypeError("Invalid integer");
         }
         if (TAG === 4) {
-          const VALUE = DECODER2.decode(raw());
+          const VALUE = decodeText(raw());
           if (STRING_SET.has(VALUE)) {
             throw new TypeError("Noncanonical repeated string");
           }
@@ -4531,7 +4545,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.69.2";
+var VERSION = "0.69.3";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";

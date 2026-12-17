@@ -23,7 +23,7 @@
     },
     {
       "file": "deterministic.js",
-      "sha256": "5aab3f06475c81a3e97cb76c59da199e0f25a6bb074786e41df42f8fe439f924"
+      "sha256": "fa267aa2732e6cad497d642e4fbe651441aca281c288df02ef517b7bae264e5b"
     },
     {
       "file": "simloop.js",
@@ -31,7 +31,7 @@
     },
     {
       "file": "simulation-host.js",
-      "sha256": "577f4bebebd85d0c9800f15c36c376bf2736f4fb6f150483d92aabceda43d9c7"
+      "sha256": "a8cfd1a14676dc494356338ba107eda504b0d1464176bd122f8c27d576a70bf1"
     },
     {
       "file": "simulation-host-worker.js",
@@ -71,11 +71,11 @@
     },
     {
       "file": "region-sync.js",
-      "sha256": "c7b888e3f7ce1b4307f2f90b11703c32932d002219c7db21aac787ea1a48342a"
+      "sha256": "4263573a32a95ce53b748213ccd28ee51630265e030aa981bef77c7bfd9f5edd"
     },
     {
       "file": "multiplayer.js",
-      "sha256": "071c53b04fa4c5e56f7692492d1f763b9f72633f3cba179747a3a967adc5af74"
+      "sha256": "d1cc3f20879b92f8013ced2027cdfc5af7d48daa80d8e96b86fc8035331a659f"
     },
     {
       "file": "replay.js",
@@ -83,7 +83,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "9afe9d22767bd6f08b92ec61d7d80e80d8288c966723c60a3b5fe44bdc209b09"
+      "sha256": "342d3735cfb59fd3fa4126a295634183fe05eeb2838341a80afb8f4bc26ad7b2"
     },
     {
       "file": "camera.js",
@@ -103,7 +103,7 @@
     },
     {
       "file": "debug-tools.js",
-      "sha256": "a0856426d7602ae54cbfd98923a26a03cab39009955311b9a168d27f31019373"
+      "sha256": "96b9093223d84938633ff70fdec2234c443b0dc6462b4f06341986cb42b4dad5"
     },
     {
       "file": "audio.js",
@@ -131,7 +131,7 @@
     },
     {
       "file": "pixel-physics.js",
-      "sha256": "8df724777ae1c492a0b78f1f7bfbb8bd25d8238de605960c13446bd842425fd9"
+      "sha256": "eeb7a49d1f2f8213c6b9e19f6cacc93a93cd662df4a267836ca7a3bb2ae8196e"
     },
     {
       "file": "bm.js",
@@ -191,7 +191,7 @@
     },
     {
       "file": "pwa-build.mjs",
-      "sha256": "a3752317f6059c80502e069709e30bfef8a77b6954d6c44eb483cc931fa2975d"
+      "sha256": "987073c67cc6637f69e49205ddc721ea2d9fed66efb22b7166d957bc0caf5339"
     },
     {
       "file": "boot-build.mjs",
