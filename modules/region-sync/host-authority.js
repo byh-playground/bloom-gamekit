@@ -1,0 +1,267 @@
+import { REGION_SYNC_VERSION } from './core.js';
+
+const AUTHORITY_KEY = 'authority';
+const BATCH_KEY = (tick) => 'tick:' + tick;
+
+function validId(value) {
+    return typeof value === 'string' && value.length > 0 && value.length <= 128;
+}
+
+function validTick(value) {
+    return Number.isSafeInteger(value) && value >= 0;
+}
+
+function samePayload(a, b) {
+    return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+function sameBatch(a, b) {
+    return (
+        a?.epoch === b.epoch &&
+        a.toTick === b.toTick &&
+        a.commands.length === b.commands.length &&
+        a.commands.every((command, index) => {
+            const OTHER = b.commands[index];
+            return (
+                command.tick === OTHER.tick &&
+                command.playerId === OTHER.playerId &&
+                command.sequence === OTHER.sequence &&
+                samePayload(command.payload, OTHER.payload)
+            );
+        })
+    );
+}
+
+function receipt(room, packet) {
+    const { groupId: GROUP_ID, epoch: EPOCH, fromTick: FROM_TICK, toTick: TO_TICK } = packet;
+    return { groupId: GROUP_ID, epoch: EPOCH, fromTick: FROM_TICK, toTick: TO_TICK, cursor: room.nextTick };
+}
+
+function inspect(room) {
+    if (!room) {
+        return null;
+    }
+    const {
+        group: GROUP,
+        standbyId: STANDBY_ID,
+        nextTick: NEXT_TICK,
+        baseTick: BASE_TICK,
+        leaseUntilMs: LEASE_UNTIL_MS,
+        sequences: SEQUENCES,
+    } = room;
+    return {
+        group: GROUP,
+        standbyId: STANDBY_ID,
+        nextTick: NEXT_TICK,
+        baseTick: BASE_TICK,
+        leaseUntilMs: LEASE_UNTIL_MS,
+        sequences: SEQUENCES,
+    };
+}
+
+/**
+ * Only the room server may use this API. Sender IDs, server time and the result of
+ * standby transport readiness must come from its admission/control plane, not the peer.
+ * Storage commits the room watermark and immutable batch in the same transaction.
+ * The exclusive nextTick is the only boundary at which a new authority may start.
+ */
+export function createRegionHostAuthority({
+    transaction,
+    clock = Date.now,
+    leaseMs,
+    reserveGraceMs,
+    fallbackHostId,
+    maxBatchTicks = 64,
+    maxCommands = 256,
+    maxPayloadBytes = 1024,
+} = {}) {
+    if (
+        typeof transaction !== 'function' ||
+        typeof clock !== 'function' ||
+        !validId(fallbackHostId) ||
+        !validTick(reserveGraceMs) ||
+        ![leaseMs, maxBatchTicks, maxCommands, maxPayloadBytes].every((n) => validTick(n) && n > 0)
+    ) {
+        throw new TypeError('Invalid region authority configuration');
+    }
+
+    function acceptPacket(packet) {
+        if (
+            packet?.version !== REGION_SYNC_VERSION ||
+            !validId(packet.groupId) ||
+            !validTick(packet.epoch) ||
+            !validTick(packet.fromTick) ||
+            !validTick(packet.toTick) ||
+            packet.toTick <= packet.fromTick ||
+            packet.toTick - packet.fromTick > maxBatchTicks ||
+            !Array.isArray(packet.commands) ||
+            packet.commands.length > maxCommands
+        ) {
+            throw new TypeError('Invalid region authority batch');
+        }
+        let prevTick = packet.fromTick;
+        const COMMANDS = packet.commands.map((command) => {
+            const { tick: TICK, playerId: PLAYER_ID, sequence: SEQUENCE, payload: PAYLOAD } = command ?? {};
+            if (
+                !validTick(TICK) ||
+                TICK < prevTick ||
+                TICK >= packet.toTick ||
+                !validId(PLAYER_ID) ||
+                !validTick(SEQUENCE) ||
+                !(PAYLOAD instanceof Uint8Array) ||
+                PAYLOAD.byteLength > maxPayloadBytes
+            ) {
+                throw new TypeError('Invalid region authority command');
+            }
+            prevTick = TICK;
+            return { tick: TICK, playerId: PLAYER_ID, sequence: SEQUENCE, payload: Uint8Array.from(PAYLOAD) };
+        });
+        return {
+            version: REGION_SYNC_VERSION,
+            groupId: packet.groupId,
+            epoch: packet.epoch,
+            fromTick: packet.fromTick,
+            toTick: packet.toTick,
+            commands: COMMANDS,
+        };
+    }
+
+    return Object.freeze({
+        open({ id, hostId, players, tick = 0 }) {
+            if (
+                !validId(id) ||
+                !validId(hostId) ||
+                !Array.isArray(players) ||
+                players.length < 2 ||
+                players.length > 256 ||
+                !players.every(validId) ||
+                !players.includes(hostId) ||
+                players.includes(fallbackHostId) ||
+                new Set(players).size !== players.length ||
+                !validTick(tick)
+            ) {
+                throw new TypeError('Invalid initial region roster');
+            }
+            const GROUP = { id, hostId, hostKind: 'player', players: [...players], epoch: 0 };
+            return transaction(async (txn) => {
+                if (await txn.get(AUTHORITY_KEY)) {
+                    throw new Error('Room authority already exists');
+                }
+                const ROOM = {
+                    group: GROUP,
+                    baseTick: tick,
+                    nextTick: tick,
+                    sequences: [],
+                    standbyId: null,
+                    leaseUntilMs: clock() + leaseMs,
+                };
+                await txn.put(AUTHORITY_KEY, ROOM);
+                return inspect(ROOM);
+            });
+        },
+        state() {
+            return transaction(async (txn) => inspect(await txn.get(AUTHORITY_KEY)));
+        },
+        setStandby(epoch, standbyId) {
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                if (!ROOM || ROOM.group.epoch !== epoch || ROOM.group.hostKind === 'server') {
+                    return false;
+                }
+                if (
+                    standbyId !== null &&
+                    (standbyId === ROOM.group.hostId || !ROOM.group.players.includes(standbyId))
+                ) {
+                    throw new RangeError('Invalid standby for current epoch');
+                }
+                await txn.put(AUTHORITY_KEY, { ...ROOM, standbyId });
+                return true;
+            });
+        },
+        commit(senderId, proposedPacket) {
+            const PACKET = acceptPacket(proposedPacket);
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                const NOW = clock();
+                if (
+                    !ROOM ||
+                    PACKET.groupId !== ROOM.group.id ||
+                    PACKET.epoch !== ROOM.group.epoch ||
+                    senderId !== ROOM.group.hostId ||
+                    (ROOM.group.hostKind === 'player' && NOW >= ROOM.leaseUntilMs)
+                ) {
+                    return { status: 'fenced' };
+                }
+                if (PACKET.fromTick < ROOM.nextTick) {
+                    const RETAINED = (await txn.get(BATCH_KEY(PACKET.fromTick)))?.packet;
+                    return sameBatch(RETAINED, PACKET)
+                        ? { status: 'committed', receipt: receipt(ROOM, RETAINED) }
+                        : { status: 'conflict' };
+                }
+                if (PACKET.fromTick !== ROOM.nextTick) {
+                    return { status: 'gap', nextTick: ROOM.nextTick };
+                }
+
+                const SEQUENCES = new Map(ROOM.sequences);
+                const PLAYERS = new Set(ROOM.group.players);
+                for (const COMMAND of PACKET.commands) {
+                    if (!PLAYERS.has(COMMAND.playerId) || COMMAND.sequence <= (SEQUENCES.get(COMMAND.playerId) ?? -1)) {
+                        return { status: 'invalid-command' };
+                    }
+                    SEQUENCES.set(COMMAND.playerId, COMMAND.sequence);
+                }
+                const UPDATED = {
+                    ...ROOM,
+                    nextTick: PACKET.toTick,
+                    leaseUntilMs: ROOM.group.hostKind === 'server' ? null : NOW + leaseMs,
+                    sequences: [...SEQUENCES],
+                };
+                await txn.put(BATCH_KEY(PACKET.fromTick), { group: ROOM.group, packet: PACKET });
+                await txn.put(AUTHORITY_KEY, UPDATED);
+                return { status: 'committed', receipt: receipt(UPDATED, PACKET) };
+            });
+        },
+        recover(epoch, { standbyReadyId = null } = {}) {
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                if (!ROOM) {
+                    return { status: 'missing' };
+                }
+                if (ROOM.group.epoch !== epoch || ROOM.group.hostKind === 'server') {
+                    return { status: 'current', ...inspect(ROOM) };
+                }
+                const NOW = clock();
+                if (NOW < ROOM.leaseUntilMs) {
+                    return { status: 'active', leaseUntilMs: ROOM.leaseUntilMs };
+                }
+                const PROMOTED = ROOM.standbyId !== null && standbyReadyId === ROOM.standbyId;
+                if (!PROMOTED && ROOM.standbyId !== null && NOW < ROOM.leaseUntilMs + reserveGraceMs) {
+                    return { status: 'waiting', untilMs: ROOM.leaseUntilMs + reserveGraceMs };
+                }
+                if (epoch === Number.MAX_SAFE_INTEGER) {
+                    throw new RangeError('Region authority epoch exhausted');
+                }
+                const GROUP = {
+                    ...ROOM.group,
+                    hostId: PROMOTED ? ROOM.standbyId : fallbackHostId,
+                    hostKind: PROMOTED ? 'player' : 'server',
+                    epoch: epoch + 1,
+                };
+                const NEXT = {
+                    ...ROOM,
+                    group: GROUP,
+                    standbyId: null,
+                    leaseUntilMs: PROMOTED ? NOW + leaseMs : null,
+                };
+                await txn.put(AUTHORITY_KEY, NEXT);
+                return { status: 'promoted', ...inspect(NEXT) };
+            });
+        },
+        readBatch(fromTick) {
+            if (!validTick(fromTick)) {
+                throw new TypeError('Invalid region journal cursor');
+            }
+            return transaction((txn) => txn.get(BATCH_KEY(fromTick)));
+        },
+    });
+}

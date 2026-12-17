@@ -47,7 +47,18 @@ jobs:
             - name: Verify region input and topology scenario
               run: |
                   node modules/region-sync/tests/region-sync.e2e.mjs
+                  node modules/region-sync/tests/host-failover.e2e.mjs
                   node modules/transport/tests/relay.e2e.mjs
+            - name: Verify browser WebRTC host loss on recovery changes
+              if: github.event_name == 'pull_request'
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if git diff --quiet HEAD^1 HEAD -- modules/region-sync/ modules/transport/region-host-probe.js modules/game-server/adapters/cloudflare/region-host-authority.js; then
+                      exit 0
+                  fi
+                  export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
+                  timeout 100s node modules/region-sync/tests/host-failover.browser.mjs
             - name: Build standalone HTML previews
               run: npm run build:previews
             - name: Verify rendering browser scenarios on PBR changes

@@ -128,11 +128,17 @@ export class RegionInputHost {
     #reservedThrough = new Map();
     #players;
 
-    constructor({ group, tick = 0, options }) {
+    constructor({ group, tick = 0, options, confirmedSequences = [] }) {
         this.#limits = limits(options);
         this.#group = normalizeGroup(group, this.#limits.maxPlayers);
         this.#players = createAdmissions(this.#group);
         this.#nextTick = integer(tick, 'tick');
+        for (const [PLAYER_ID, SEQUENCE] of confirmedSequences) {
+            if (!this.#group.players.includes(PLAYER_ID) || this.#sequences.has(PLAYER_ID)) {
+                throw new RangeError('Invalid confirmed region input sender');
+            }
+            this.#sequences.set(PLAYER_ID, integer(SEQUENCE, 'confirmed sequence'));
+        }
     }
 
     get group() {

@@ -23,3 +23,9 @@ export {
 } from './command-stream.js';
 export { createDesyncVote } from './desync-vote.js';
 export { createCheckpointCatchUp } from './checkpoint-catchup.js';
+
+export { selectRegionHostCandidates } from './host-candidates.js';
+export { createRegionHostAuthority } from './host-authority.js';
+export { createRecoverableRegionInputHost } from './recoverable-input-host.js';
+export { createRecoverableRegionInputReplica } from './recoverable-input-replica.js';
+export { createRecoverableRegionInputOutbox } from './recoverable-input-outbox.js';
