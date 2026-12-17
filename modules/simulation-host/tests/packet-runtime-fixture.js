@@ -20,6 +20,8 @@ export function createSimulationRuntime(io) {
                 LINK.subscribe((bytes) => io.emit({ type: 'received', bytes: [...bytes] }));
                 LINK.subscribeStatus((state) => io.emit({ type: 'status', state }));
                 LINKS.set(command.id, LINK);
+            } else if (command.type === 'close-link') {
+                LINKS.get(command.id)?.close();
             } else if (command.type === 'send') {
                 const LINK = LINKS.get(command.id);
                 const FIRST = LINK.send(new Uint8Array(command.first));

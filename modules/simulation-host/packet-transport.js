@@ -108,6 +108,22 @@ export function createSimulationPacketTransport({ id, post, maxInFlightBytes = D
             if (!owns(message, id)) {
                 return false;
             }
+            if (message.kind === 'packet') {
+                try {
+                    if (!disposed && !STOPPED.has(state)) {
+                        let first = true;
+                        for (const LISTENER of [...PACKETS]) {
+                            LISTENER(first ? message.bytes : message.bytes.slice());
+                            first = false;
+                        }
+                    }
+                } finally {
+                    // Return ingress credit even when a queued packet crosses a link
+                    // shutdown or there is no longer a consumer for that packet.
+                    post(frame(id, 'received', { seq: message.seq }));
+                }
+                return true;
+            }
             if (disposed) {
                 return true;
             }
@@ -123,13 +139,6 @@ export function createSimulationPacketTransport({ id, post, maxInFlightBytes = D
                 }
                 pendingBytes -= EXPECTED;
                 PENDING.delete(message.seq);
-            } else if (message.kind === 'packet' && !STOPPED.has(state)) {
-                let first = true;
-                for (const LISTENER of [...PACKETS]) {
-                    LISTENER(first ? message.bytes : message.bytes.slice());
-                    first = false;
-                }
-                post(frame(id, 'received', { seq: message.seq }));
             }
             return true;
         },
@@ -138,9 +147,13 @@ export function createSimulationPacketTransport({ id, post, maxInFlightBytes = D
                 return;
             }
             disposed = true;
-            changeState('closed');
-            PACKETS.clear();
-            STATUS.clear();
+            try {
+                post(frame(id, 'release'));
+            } finally {
+                changeState('closed');
+                PACKETS.clear();
+                STATUS.clear();
+            }
         },
     });
 }
@@ -288,6 +301,9 @@ export function bindSimulationPacketTransport({
                 QUEUE.push({ seq: message.seq, bytes: BYTES });
                 pendingBytes += BYTES.length;
                 drain();
+            } else if (!closed && message.kind === 'release') {
+                // Endpoint releases this bridge, not the browser's shared room.
+                finish('closed');
             }
             return true;
         },

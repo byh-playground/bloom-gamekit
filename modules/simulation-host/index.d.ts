@@ -47,6 +47,7 @@ export type SimulationPacketEnvelope = { type: 'gamekit-simulation-packet-v1'; i
     | { kind: 'packet'; seq: number; bytes: Uint8Array }
     | { kind: 'send'; seq: number; bytes: Uint8Array }
     | { kind: 'sent' | 'received'; seq: number }
+    | { kind: 'release' }
 );
 
 export interface SimulationPacketOptions {
