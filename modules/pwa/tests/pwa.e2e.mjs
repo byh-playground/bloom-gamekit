@@ -126,6 +126,23 @@ async function verifyIsolation(browser, origin) {
     await cp(resolve(SITE, 'src'), resolve(PATH, 'src'), { recursive: true });
     await writeFile(resolve(PATH, 'index.html'), HTML);
     await writeFile(resolve(PATH, 'stable/v1/index.html'), '<!doctype html><title>Stable fixture</title>');
+    await writeFile(
+        resolve(PATH, 'src/isolation-worker.js'),
+        'postMessage({ isolated: crossOriginIsolated, shared: typeof SharedArrayBuffer });',
+    );
+    const READ_WORKER = (page) =>
+        page.evaluate(
+            () =>
+                new Promise((resolve, reject) => {
+                    const WORKER = new Worker('/sample/src/isolation-worker.js', { type: 'module' });
+                    WORKER.onmessage = ({ data }) => {
+                        WORKER.terminate();
+                        resolve(data);
+                    };
+                    WORKER.onerror = () => reject(new Error('Dedicated worker was blocked by embedder policy'));
+                }),
+        );
+
     const BASE = { ...OPTIONS(false), html: 'sample/index.html', out: 'sample' };
     await BUILD_PWA(BASE);
 
@@ -151,6 +168,7 @@ async function verifyIsolation(browser, origin) {
     assert.equal(UPGRADED.headers()['cross-origin-opener-policy'], 'same-origin');
     assert.equal(UPGRADED.headers()['cross-origin-embedder-policy'], 'require-corp');
     assert.equal(await UPGRADE_PAGE.evaluate(() => crossOriginIsolated), true);
+    assert.deepEqual(await READ_WORKER(UPGRADE_PAGE), { isolated: true, shared: 'function' });
 
     const PREVIEW_RESPONSE = UPGRADE_PAGE.waitForResponse((response) => response.url() === `${ENTRY}?preview=1`);
     await UPGRADE_PAGE.evaluate(() => {
@@ -170,6 +188,11 @@ async function verifyIsolation(browser, origin) {
     assert.equal(STABLE.headers()['cross-origin-opener-policy'], undefined);
     assert.equal(STABLE.headers()['cross-origin-embedder-policy'], undefined);
     assert.equal(await UPGRADE_PAGE.evaluate(() => crossOriginIsolated), false);
+    const STABLE_WORKER_RESPONSE = UPGRADE_PAGE.waitForResponse(
+        (response) => response.url() === ENTRY + 'src/isolation-worker.js',
+    );
+    assert.deepEqual(await READ_WORKER(UPGRADE_PAGE), { isolated: false, shared: 'undefined' });
+    assert.equal((await STABLE_WORKER_RESPONSE).headers()['cross-origin-embedder-policy'], undefined);
     await UPGRADE_CONTEXT.close();
 
     const COLD_CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
@@ -188,13 +211,23 @@ async function verifyIsolation(browser, origin) {
         ),
         null,
     );
+    assert.deepEqual(await READ_WORKER(COLD_PAGE), { isolated: true, shared: 'function' });
+    await COLD_PAGE.waitForFunction(async () => (await caches.match('/sample/src/isolation-worker.js')) != null);
     await COLD_CONTEXT.setOffline(true);
     const OFFLINE = await COLD_PAGE.reload();
     assert.equal(OFFLINE.headers()['cross-origin-embedder-policy'], 'require-corp');
     assert.equal(await COLD_PAGE.evaluate(() => crossOriginIsolated), true);
     await COLD_PAGE.waitForFunction(() => document.querySelector('#version')?.textContent === 'two');
+    assert.deepEqual(await READ_WORKER(COLD_PAGE), { isolated: true, shared: 'function' });
     await COLD_CONTEXT.close();
-    return { staleController: true, oneReload: true, sameEntryIframe: true, stable: true, offline: true };
+    return {
+        isolatedDedicatedWorker: true,
+        staleController: true,
+        oneReload: true,
+        sameEntryIframe: true,
+        stable: true,
+        offline: true,
+    };
 }
 
 async function verifyReleaseUpdate(browser, origin) {

@@ -364,7 +364,7 @@ function serviceWorker(config) {
         }
         return RESPONSE;
     }
-    function isolateNavigation(response, topLevel) {
+    function isolateResponse(response, topLevel) {
         if (response.status !== 200 || response.redirected) {
             return response;
         }
@@ -379,6 +379,16 @@ function serviceWorker(config) {
             headers: HEADERS,
         });
     }
+    async function isolateEntryWorker(event, response) {
+        // A worker entry needs its own COEP on headerless hosts. Only decorate
+        // dedicated workers created by this game's top-level entry, not other
+        // controlled paths (e.g. an archived release) or cross-origin assets.
+        const CLIENT = event.clientId && (await self.clients.get(event.clientId));
+        if (CLIENT?.type !== 'window' || CLIENT.frameType === 'nested' || !isolationEntry(new URL(CLIENT.url))) {
+            return response;
+        }
+        return isolateResponse(response, false);
+    }
     self.addEventListener('fetch', (event) => {
         const REQUEST = event.request;
         if (REQUEST.method !== 'GET') {
@@ -392,9 +402,13 @@ function serviceWorker(config) {
                 REQUEST.mode === 'navigate' &&
                 (TOP_LEVEL || REQUEST.destination === 'iframe') &&
                 isolationEntry(ADDRESS);
-            event.respondWith(
-                ISOLATED_NAVIGATION ? RESULT.then((response) => isolateNavigation(response, TOP_LEVEL)) : RESULT,
-            );
+            if (ISOLATED_NAVIGATION) {
+                event.respondWith(RESULT.then((response) => isolateResponse(response, TOP_LEVEL)));
+            } else if (ISOLATION && REQUEST.destination === 'worker' && ADDRESS.pathname.startsWith(SCOPE.pathname)) {
+                event.respondWith(RESULT.then((response) => isolateEntryWorker(event, response)));
+            } else {
+                event.respondWith(RESULT);
+            }
         } else if (GAMEKIT.test(REQUEST.url)) {
             event.respondWith(gamekit(REQUEST));
         }

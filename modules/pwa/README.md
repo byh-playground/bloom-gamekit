@@ -136,7 +136,7 @@ PWA.dispose(); // 구독 해제. 등록된 worker는 그대로
 
 ## 교차 출처 격리
 
-`buildPwa({ ..., crossOriginIsolation: true })`에서 격리를 선택할 수 있습니다. 발행할 `siteUrl`과 `scope`의 경로를 서비스 워커에 고정합니다. 그 scope의 `/`와 `/index.html`로 들어오는 최상위 문서 응답에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp`를 붙입니다. 게임이 같은 주소를 iframe 미리보기로 열면 해당 응답에는 COEP만 붙입니다. 다른 경로와 하위 버전에는 각자의 응답 정책이 적용됩니다.
+`buildPwa({ ..., crossOriginIsolation: true })`에서 격리를 선택할 수 있습니다. 발행할 `siteUrl`과 `scope`의 경로를 서비스 워커에 고정합니다. 그 scope의 `/`와 `/index.html`로 들어오는 최상위 문서 응답에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp`를 붙입니다. 게임이 같은 주소를 iframe 미리보기로 열면 해당 응답에는 COEP만 붙입니다. 같은 최상위 진입 문서에서 띄운 scope 내부의 전용 Worker 진입 응답에도 COEP를 붙입니다. 다른 경로와 하위 버전에는 각자의 응답 정책이 적용됩니다.
 
 서비스 워커는 네트워크 응답이나 오프라인 사본을 선택한 뒤 탐색 응답에 헤더를 붙입니다. 원본 응답을 캐시에 저장합니다. `SharedArrayBuffer`를 쓰려면 제어된 탐색을 한 번 마치고 브라우저의 `crossOriginIsolated` 값을 확인합니다. 교차 출처 자산은 해당 서버의 CORS 또는 CORP 응답 정책에 맞춰야 합니다.
 
