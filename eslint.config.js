@@ -58,6 +58,7 @@ export default [
         rules: {
             ...JS.configs.recommended.rules,
             'project/binding-names': 'error',
+            'project/no-hash-pin': 'error',
             // Keep deliberate pre-initialization reads in setup/cleanup closures as let.
             'prefer-const': ['error', { ignoreReadBeforeAssign: true }],
             'no-var': 'error',

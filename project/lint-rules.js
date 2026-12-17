@@ -80,6 +80,40 @@ const BINDING_NAMES = {
     },
 };
 
+// GameKit 고정은 버전 태그(`0.69.2`)로만 한다. 커밋 해시로 고정하면
+// 몇 버전인지 읽을 수 없어, jsDelivr GitHub URL의 해시 고정을 막는다.
+const HASH_PIN = /(?:cdn\.jsdelivr\.net\/gh\/[^\s'"@]+|bloom-gamekit)@([0-9a-f]{7,40})\b/gu;
+const NO_HASH_PIN = {
+    meta: {
+        type: 'problem',
+        docs: { description: 'Pin GameKit by version tag, never by commit hash.' },
+        schema: [],
+        messages: {
+            hashPin:
+                'GameKit을 커밋 해시({{hash}})로 고정하지 마세요. 버전 태그(예: @0.69.2)로 고정하세요. 생성: node project/gamekit-pin.mjs <버전> <모듈...>',
+        },
+    },
+    create(context) {
+        function check(node, text) {
+            for (const MATCH of String(text).matchAll(HASH_PIN)) {
+                context.report({ node, messageId: 'hashPin', data: { hash: MATCH[1] } });
+            }
+        }
+        return {
+            Literal(node) {
+                if (typeof node.value === 'string') {
+                    check(node, node.value);
+                }
+            },
+            TemplateLiteral(node) {
+                for (const QUASI of node.quasis) {
+                    check(QUASI, QUASI.value.cooked ?? '');
+                }
+            },
+        };
+    },
+};
+
 // Keep inline example/test modules under the same rules as external sources.
 // Padding retains their original HTML line/column locations in diagnostics.
 const INLINE_SCRIPTS = {
@@ -108,6 +142,6 @@ const INLINE_SCRIPTS = {
 };
 
 export default {
-    rules: { 'binding-names': BINDING_NAMES },
+    rules: { 'binding-names': BINDING_NAMES, 'no-hash-pin': NO_HASH_PIN },
     processors: { 'inline-scripts': INLINE_SCRIPTS },
 };
