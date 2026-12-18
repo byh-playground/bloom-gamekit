@@ -175,10 +175,15 @@ export async function restoreChannelSeats(raw, { roomId, epoch, nextEpoch, cutof
     if (!Number.isSafeInteger(nextEpoch) || nextEpoch <= epoch) {
         throw new RangeError('Seat recovery requires a newer fenced epoch');
     }
-    const { capacity, reservationMs = 12_000, reconnectMs = 30_000, now = Date.now } = options;
+    const {
+        capacity: CAPACITY,
+        reservationMs: RESERVATION_MS = 12_000,
+        reconnectMs: RECONNECT_MS = 30_000,
+        now: CLOCK = Date.now,
+    } = options;
     // Validate limits before decoding any caller-supplied entries.
     createSeats(options);
-    const MAX_SIZE = Math.min(16 * 1024 * 1024, 4096 + capacity * 6300);
+    const MAX_SIZE = Math.min(16 * 1024 * 1024, 4096 + CAPACITY * 6300);
     if (typeof raw !== 'string' || raw.length > MAX_SIZE || !/^[0-9a-f]{64}$/.test(sha256 ?? '')) {
         throw new TypeError('Invalid seat recovery proof');
     }
@@ -193,19 +198,19 @@ export async function restoreChannelSeats(raw, { roomId, epoch, nextEpoch, cutof
         SNAPSHOT.roomId !== roomId ||
         SNAPSHOT.epoch !== epoch ||
         SNAPSHOT.cutoffAt !== cutoffAt ||
-        SNAPSHOT.capacity !== capacity ||
-        SNAPSHOT.reservationMs !== reservationMs ||
-        SNAPSHOT.reconnectMs !== reconnectMs
+        SNAPSHOT.capacity !== CAPACITY ||
+        SNAPSHOT.reservationMs !== RESERVATION_MS ||
+        SNAPSHOT.reconnectMs !== RECONNECT_MS
     ) {
         throw new Error('Seat recovery room, epoch, boundary, or limits mismatch');
     }
-    const AT = now();
+    const AT = CLOCK();
     if (!Number.isFinite(AT) || AT < cutoffAt) {
         throw new RangeError('Seat recovery clock is behind the certified cutoff');
     }
     return createSeats(
         options,
-        recoverSeatEntries(SNAPSHOT.entries, capacity, cutoffAt, reconnectMs, reservationMs, AT),
+        recoverSeatEntries(SNAPSHOT.entries, CAPACITY, cutoffAt, RECONNECT_MS, RESERVATION_MS, AT),
     );
 }
 
