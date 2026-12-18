@@ -364,6 +364,7 @@ export class MultiplayerController {
         adapter,
         pollAcceptedCommands,
         resolveReservationTick,
+        resolvePredictionTarget,
         onEvent,
         onConfirmed,
     } = {}) {
@@ -385,6 +386,7 @@ export class MultiplayerController {
             adapter,
             pollAcceptedCommands,
             resolveReservationTick,
+            resolvePredictionTarget,
             onEvent,
             onConfirmed,
             tickMs: this.#settings.tickMs,

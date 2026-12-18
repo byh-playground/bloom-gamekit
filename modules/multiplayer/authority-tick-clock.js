@@ -33,6 +33,15 @@ export function createAuthorityTickClock({
     let probe = null;
     let jitterMs = 0;
 
+    function hasFreshProbe(nowMs) {
+        return (
+            probe !== null &&
+            Number.isFinite(nowMs) &&
+            nowMs >= probe.receivedAtMs &&
+            nowMs - probe.receivedAtMs <= maxSampleAgeMs
+        );
+    }
+
     return Object.freeze({
         /** Call only after the authority connector authenticates a new epoch. */
         reset(newEpoch) {
@@ -60,6 +69,18 @@ export function createAuthorityTickClock({
             probe = { tick, sentAtMs, receivedAtMs, rttMs: RTT_MS };
             return true;
         },
+        /** Advisory host clock. Never advances simulation or certifies an input/tick. */
+        readEstimate(nowMs) {
+            if (!hasFreshProbe(nowMs)) return null;
+            return {
+                epoch: generation,
+                sampledNextTick: probe.tick,
+                estimatedNextTick: probe.tick + (nowMs - probe.sentAtMs - probe.rttMs / 2) / STEP_MS,
+                ageMs: nowMs - probe.receivedAtMs,
+                rttMs: probe.rttMs,
+                jitterMs,
+            };
+        },
         /**
          * Inclusive caller limits. Estimate a room tick at input arrival from
          * midpoint + estimated uplink + RTT variation; one native tick of
@@ -70,10 +91,7 @@ export function createAuthorityTickClock({
          */
         resolveTick({ lowerTick, upperTick } = {}, nowMs) {
             if (
-                !probe ||
-                !Number.isFinite(nowMs) ||
-                nowMs < probe.receivedAtMs ||
-                nowMs - probe.receivedAtMs > maxSampleAgeMs ||
+                !hasFreshProbe(nowMs) ||
                 !Number.isSafeInteger(lowerTick) ||
                 lowerTick < 0 ||
                 !Number.isSafeInteger(upperTick) ||

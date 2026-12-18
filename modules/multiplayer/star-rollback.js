@@ -66,6 +66,8 @@ export class StarRollbackReplica {
     #tickMs;
     #reservationLeadTicks;
     #resolveReservationTick;
+    #resolvePredictionTarget;
+    #predictionReady = false;
     #lastReservedTick = -1;
     #primeHeadroomTicks;
     #maxHistoryBytes;
@@ -109,6 +111,7 @@ export class StarRollbackReplica {
         checksumIntervalTicks,
         reservationLeadTicks,
         resolveReservationTick,
+        resolvePredictionTarget,
         primeHeadroomTicks = 0,
         pollAcceptedCommands,
         onEvent,
@@ -156,6 +159,10 @@ export class StarRollbackReplica {
             throw new TypeError('Reservation target resolver requires reserved star input');
         }
         this.#resolveReservationTick = resolveReservationTick;
+        if (resolvePredictionTarget !== undefined && typeof resolvePredictionTarget !== 'function') {
+            throw new TypeError('Invalid prediction target resolver');
+        }
+        this.#resolvePredictionTarget = resolvePredictionTarget;
         this.#reservationLeadTicks = reservationLeadTicks;
         this.#primeHeadroomTicks = primeHeadroomTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
@@ -194,6 +201,7 @@ export class StarRollbackReplica {
 
     /** True once the live world has reached its preferred execution headroom. */
     get primed() {
+        if (this.#resolvePredictionTarget) return this.#predictionReady;
         return this.#primeHeadroomTicks === 0 || this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks;
     }
 
@@ -615,6 +623,19 @@ export class StarRollbackReplica {
         }
     }
 
+    #predictionTarget(nowMs, maxTargetTick) {
+        if (!this.#resolvePredictionTarget) return maxTargetTick;
+        const NEXT = this.#resolvePredictionTarget({
+            nowMs,
+            localTick: this.#tick,
+            sealedThrough: this.#replica.sealedThrough,
+            confirmedBoundary: this.confirmedBoundary,
+            defaultTargetTick: Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, maxTargetTick),
+            maxTargetTick,
+        });
+        return Number.isSafeInteger(NEXT) && NEXT >= 0 ? Math.min(NEXT, maxTargetTick) : null;
+    }
+
     #advancePrediction() {
         this.#apply(this.#tick, this.#predictionCommands(this.#tick), true, false);
         if (this.#tick % this.#confirmedSnapshotIntervalTicks === 0) {
@@ -815,12 +836,12 @@ export class StarRollbackReplica {
                 !recovering &&
                 (this.#replica.group.players.includes(this.#playerId) ||
                     this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1));
-            if (this.#primeHeadroomTicks > 0 && CAN_PREDICT) {
-                const FLOOR = Math.min(
-                    this.#replica.sealedThrough + this.#primeHeadroomTicks,
-                    this.confirmedBoundary + this.#window,
-                    this.#replica.stopTick,
-                );
+            const MAX_TARGET = Math.min(this.confirmedBoundary + this.#window, this.#replica.stopTick);
+            const PREDICTION_TARGET = CAN_PREDICT ? this.#predictionTarget(now, MAX_TARGET) : null;
+            if ((this.#primeHeadroomTicks > 0 || this.#resolvePredictionTarget) && PREDICTION_TARGET !== null) {
+                const FLOOR = this.#resolvePredictionTarget
+                    ? PREDICTION_TARGET
+                    : Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, MAX_TARGET);
                 while (
                     this.#tick < FLOOR &&
                     this.#tick >= this.#replica.sealedThrough &&
@@ -834,7 +855,8 @@ export class StarRollbackReplica {
             }
             const IMMEDIATE_INPUT = this.#primeHeadroomTicks > 0 && this.#pending.has(this.#tick);
             if (
-                CAN_PREDICT &&
+                PREDICTION_TARGET !== null &&
+                this.#tick < PREDICTION_TARGET &&
                 count < maxSteps &&
                 this.#tick >= this.#replica.sealedThrough &&
                 this.#tick < this.#replica.stopTick &&
@@ -849,6 +871,7 @@ export class StarRollbackReplica {
                 changed = true;
                 count++;
             }
+            this.#predictionReady = PREDICTION_TARGET !== null && this.#tick >= PREDICTION_TARGET;
             return { count, changed };
         } catch (error) {
             // Accepted input cannot be executed a second time after an adapter/observer failure.

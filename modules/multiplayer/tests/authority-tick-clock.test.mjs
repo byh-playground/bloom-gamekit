@@ -9,6 +9,15 @@ test('clock uses local probe times, phase margin, RTT variation, inclusive caps,
     assert.equal(CLOCK.resolveTick({ lowerTick: 100, upperTick: 115 }, 1000), null);
     assert.equal(CLOCK.observe({ epoch: 1, tick: 100, sentAtMs: 1000, receivedAtMs: 1040 }), true);
     assert.equal(CLOCK.resolveTick({ lowerTick: 99, upperTick: 115 }, 1040), 101);
+    assert.deepEqual(CLOCK.readEstimate(1040), {
+        epoch: 1,
+        sampledNextTick: 100,
+        estimatedNextTick: 100.4,
+        ageMs: 0,
+        rttMs: 40,
+        jitterMs: 0,
+    });
+    assert.equal(CLOCK.readEstimate(1541), null);
     assert.equal(CLOCK.resolveTick({ lowerTick: 106, upperTick: 106 }, 1040), 106);
     assert.equal(CLOCK.resolveTick({ lowerTick: 108, upperTick: 115 }, 1040), null);
     assert.equal(CLOCK.observe({ epoch: 1, tick: 104, sentAtMs: 1200, receivedAtMs: 1350 }), true);
@@ -31,13 +40,14 @@ test('clock rejects uncorrelated epoch, reordered/rewound samples, and high RTT;
     assert.equal(CLOCK.observe({ epoch: 3, tick: 801, sentAtMs: 105, receivedAtMs: 120 }), true);
     assert.equal(CLOCK.resolveTick({ lowerTick: 820, upperTick: 825 }, 120), null);
 });
-function createFixture(resolveReservationTick) {
+function createFixture(resolveReservationTick, resolvePredictionTarget) {
     const ONLINE = new MultiplayerController({
         protocol: 'test',
         tickRate: 20,
         topology: 'star-command',
         inputLimits: { reservationWindowTicks: 8 },
         rollback: { windowTicks: 4, reservationLeadTicks: 0 },
+        playout: { maxSteps: 2 },
     });
     const HOST = ONLINE.createHost({ group: GROUP });
     const STATE = { value: 0 };
@@ -45,6 +55,7 @@ function createFixture(resolveReservationTick) {
         group: GROUP,
         localPlayerId: 'a',
         resolveReservationTick,
+        resolvePredictionTarget,
         adapter: {
             save: () => Uint8Array.of(STATE.value),
             load: (bytes) => {
@@ -93,4 +104,29 @@ test('out-of-budget or stale target never transmits; ordinary star default remai
         STANDARD.WORLD.submitLocal(0, Uint8Array.of(1), (_sequence, _payload, tick) => tick === 0),
         true,
     );
+});
+
+test('adaptive head catches up only within per-frame limits, never rewinds from clock, and does not block seals', () => {
+    let target = null;
+    const { ONLINE, HOST, WORLD, STATE } = createFixture(undefined, () => target);
+    ONLINE.advanceFrame({ now: 0, replica: WORLD });
+    assert.equal(WORLD.tick, 0);
+    assert.equal(WORLD.primed, false);
+    target = 99;
+    ONLINE.advanceFrame({ now: 50, replica: WORLD });
+    assert.equal(WORLD.tick, 2);
+    assert.equal(WORLD.primed, false);
+    ONLINE.advanceFrame({ now: 100, replica: WORLD });
+    assert.equal(WORLD.tick, 4);
+    assert.equal(WORLD.primed, true);
+    target = 1;
+    ONLINE.advanceFrame({ now: 150, replica: WORLD });
+    assert.equal(WORLD.tick, 4);
+    target = null;
+    assert.equal(HOST.reserve('a', 1, Uint8Array.of(7), 0), 'accepted');
+    WORLD.replica.receive('relay', HOST.seal(2));
+    ONLINE.advanceFrame({ now: 200, replica: WORLD });
+    assert.equal(WORLD.confirmedBoundary, 2);
+    assert.equal(STATE.value, 7);
+    assert.equal(WORLD.primed, false);
 });

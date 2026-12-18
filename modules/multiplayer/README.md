@@ -341,7 +341,9 @@ prime은 예측을 얼마나 앞서 준비하는지 정합니다. 길수록 동�
 
 ```js
 const clock = createAuthorityTickClock({
-    tickRate: 20, reservationWindowTicks: 13, epoch: ownerEpoch,
+    tickRate: 20,
+    reservationWindowTicks: 13,
+    epoch: ownerEpoch,
 });
 const replica = controller.createRollbackReplica({
     // 기존 group, adapter, localPlayerId 설정
@@ -354,3 +356,7 @@ clock.observe({ epoch: ownerEpoch, tick: pong.nextTick, sentAtMs, receivedAtMs }
 콜백 입력의 `lowerTick` / `upperTick`은 양끝을 포함하며, 이미 보낸 예약보다 앞으로만 가고 로컬 재실행 범위를 벗어나지 않습니다. `null`이나 범위 밖 값이면 송신하지 않고 로컬 예측도 추가하지 않습니다. 선택된 틱은 한 번만 계산해 같은 입력 ID의 직송과 권위 송신, 로컬 예측에 그대로 써야 합니다. 어댑터는 권위 연결에 입력이 이미 인계되었으면 나머지 경로가 실패해도 같은 ID를 다른 틱으로 재발급하면 안 됩니다.
 
 권위 시계는 브라우저끼리 같은 시간 원점을 가정하지 않습니다. 인증 후 요청 ID를 확인한 왕복 표본의 로컬 송신·수신 시각과 권위자의 `nextTick`을 사용합니다. 최신 표본이 만료되거나 입력 창이 안 맞으면 대기하고 재관측합니다. 추정은 권위 확정의 증거가 아닙니다. 실제 권위자가 기존 마감 규칙으로 최종 수락·거절합니다. 새 권한을 인증한 경우에만 `reset(epoch)`으로 표본을 지웁니다. 정상 입력·확정 경로에 ACK 대기가 추가되지는 않습니다.
+
+`readEstimate(nowMs)`는 같은 표본의 호스트 `nextTick` 추정과 나이·RTT·지터를 돌려주는 읽기 전용 지표입니다. 복제본의 실행 속도를 변경하지 않습니다. 호출자는 조작을 받기 전에 처음 유효한 표본을 준비하거나, 표본이 없을 때 미송신 입력의 제한된 대기/연결 상태를 명시해야 합니다.
+
+실행 속도까지 권위 클록에 맞추려면 같은 팩토리에 선택적으로 `resolvePredictionTarget`을 넘깁니다. 콜백은 `{ nowMs, localTick, sealedThrough, confirmedBoundary, defaultTargetTick, maxTargetTick }`을 받고 목표 **exclusive** 틱 또는 `null`을 돌려줍니다. 실제 전진은 기존 프레임 실행 횟수·CPU 예산·롤백 창 내에서만 이루어집니다. 이미 목표보다 앞선 클라는 새 예측만 잠시 멈추며, 추정값 때문에 상태를 되돌리지 않습니다. 확정 입력 수신·재실행·확정 상태 전진은 목표 유무와 관계없이 기존대로 처리합니다. 이 옵션을 쓴 복제본은 유효 목표에 도달했을 때 `primed`가 참입니다.
