@@ -16,7 +16,12 @@ const AUTHORITY = createRegionHostAuthority({
 });
 await AUTHORITY.open({ id: 'raid', hostId: 'host', players: ['host', 'guest'] });
 assert.equal((await AUTHORITY.scheduleControl(0, { type: 'offline', playerId: 'guest', tick: 2 })).status, 'scheduled');
-const WINDOW = { ...(await AUTHORITY.state()), throughTick: 5 };
+assert.equal((await AUTHORITY.grantRtcControlWindow('guest', 0, 5)).status, 'fenced');
+const WINDOW = await AUTHORITY.grantRtcControlWindow('host', 0, 5, ['host', 'guest']);
+assert.equal(WINDOW.status, 'granted');
+assert.equal((await AUTHORITY.scheduleControl(0, { type: 'online', playerId: 'guest', tick: 4 })).status, 'late');
+assert.equal((await AUTHORITY.scheduleControl(0, { type: 'online', playerId: 'guest', tick: 5 })).status, 'scheduled');
+
 const PACKET = {
     version: 1,
     groupId: 'raid',

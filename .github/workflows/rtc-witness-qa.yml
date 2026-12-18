@@ -25,6 +25,11 @@ jobs:
               run: node modules/region-sync/tests/rtc-witness-link.e2e.mjs
             - name: Compare local room controls with Worker canonicalization
               run: node modules/region-sync/tests/rtc-control-window.e2e.mjs
+            - name: Verify delayed sole holder and atomic RAM adoption
+              run: |
+                  node modules/region-sync/tests/rtc-handoff-tail.e2e.mjs
+                  node modules/region-sync/tests/rtc-authority-adoption.e2e.mjs
+                  node modules/region-sync/tests/host-failover.e2e.mjs
             - run: npx playwright install --with-deps chromium
             - name: Verify actual RTC DataChannel
               run: timeout 30 node modules/region-sync/tests/rtc-witness-native.browser.mjs

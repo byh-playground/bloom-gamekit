@@ -1,4 +1,5 @@
 import { REGION_SYNC_VERSION } from './core.js';
+import { RegionRtcHandoffTail } from './rtc-handoff-tail.js';
 import {
     createRoomControls,
     inspectRoomControls,
@@ -76,6 +77,8 @@ function inspect(room) {
         baseTick: BASE_TICK,
         leaseUntilMs: LEASE_UNTIL_MS,
         sequences: SEQUENCES,
+        rtcGrantedThrough: RTC_GRANTED_THROUGH,
+        rtcVoters: RTC_VOTERS,
     } = room;
     return {
         group: GROUP,
@@ -84,6 +87,7 @@ function inspect(room) {
         baseTick: BASE_TICK,
         leaseUntilMs: LEASE_UNTIL_MS,
         sequences: SEQUENCES,
+        ...(RTC_GRANTED_THROUGH === undefined ? {} : { rtcGrantedThrough: RTC_GRANTED_THROUGH, rtcVoters: RTC_VOTERS }),
         ...inspectRoomControls(room.membership, GROUP),
     };
 }
@@ -172,6 +176,52 @@ export function createRegionHostAuthority({
         };
     }
 
+    function prepareRecord(room, packet, now, senderId) {
+        const SEALED = sealRoomControls(room.membership, packet);
+        if (!SEALED) {
+            return null;
+        }
+        const SEQUENCES = new Map(room.sequences);
+        for (const COMMAND of packet.commands) {
+            if (COMMAND.sequence <= (SEQUENCES.get(COMMAND.playerId) ?? -1)) {
+                return null;
+            }
+            SEQUENCES.set(COMMAND.playerId, COMMAND.sequence);
+        }
+        const UPDATED = {
+            ...room,
+            nextTick: packet.toTick,
+            lastProgressAtMs: now,
+            leaseUntilMs:
+                room.group.hostKind === 'server'
+                    ? null
+                    : now + (isConfirmedRoomMember(SEALED.next, senderId) ? leaseMs : 0),
+            sequences: [...SEQUENCES],
+            membership: SEALED.next,
+        };
+        const RECORD = { group: room.group, packet: packet };
+        if (SEALED.controls.length) {
+            RECORD.controls = SEALED.controls;
+        }
+        if (packet.fromTick === room.epochStartTick) {
+            const ADMISSIONS = inspectRoomControls(room.membership, room.group).admissions;
+            if (ADMISSIONS.length) {
+                RECORD.admissions = ADMISSIONS;
+            }
+        }
+        if (SEALED.suppressed.length) {
+            RECORD.packet = { ...packet, commands: SEALED.commands };
+            RECORD.suppressed = SEALED.suppressed;
+        }
+        return {
+            record: RECORD,
+            next: UPDATED,
+            entry: SEALED.suppressed.length ? { ...RECORD, proposal: packet } : RECORD,
+        };
+    }
+
+    let activeBarrier;
+
     return Object.freeze({
         open({ id, hostId, players, tick = 0 }) {
             if (
@@ -211,6 +261,49 @@ export function createRegionHostAuthority({
         },
         state() {
             return transaction(async (txn) => inspect(await txn.get(AUTHORITY_KEY)));
+        },
+        // Internal policy call; only the room owner authenticates senderId.
+        // Controls issued later cannot be inserted into a granted exclusive range.
+        grantRtcControlWindow(senderId, epoch, throughTick, voters) {
+            if (!validTick(throughTick)) {
+                return Promise.resolve({ status: 'invalid-window' });
+            }
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                if (
+                    !ROOM ||
+                    ROOM.group.epoch !== epoch ||
+                    ROOM.group.hostKind !== 'player' ||
+                    activeBarrier?.epoch === epoch ||
+                    ROOM.group.hostId !== senderId ||
+                    clock() >= ROOM.leaseUntilMs
+                ) {
+                    return { status: 'fenced' };
+                }
+                if (throughTick <= ROOM.nextTick || throughTick - ROOM.nextTick > maxBatchTicks) {
+                    return { status: 'invalid-window' };
+                }
+                const ROSTER = ROOM.rtcVoters ?? voters;
+                if (
+                    !Array.isArray(ROSTER) ||
+                    ROSTER.length > 5 ||
+                    new Set(ROSTER).size !== ROSTER.length ||
+                    !ROSTER.includes(senderId) ||
+                    (!ROOM.rtcVoters && ROSTER.some((id) => !isConfirmedRoomMember(ROOM.membership, id))) ||
+                    (voters !== undefined &&
+                        (!Array.isArray(voters) ||
+                            voters.length !== ROSTER.length ||
+                            !voters.every((id, index) => id === ROSTER[index])))
+                ) {
+                    return { status: 'invalid-witness-roster' };
+                }
+                const HIGH = Math.max(throughTick, ROOM.rtcGrantedThrough ?? ROOM.nextTick);
+                const NEXT = { ...ROOM, rtcGrantedThrough: HIGH, rtcVoters: [...ROSTER] };
+                if (HIGH !== ROOM.rtcGrantedThrough) {
+                    await txn.put(AUTHORITY_KEY, NEXT);
+                }
+                return { status: 'granted', throughTick: HIGH, ...inspect(NEXT) };
+            });
         },
         setStandby(epoch, standbyId) {
             return transaction(async (txn) => {
@@ -261,7 +354,7 @@ export function createRegionHostAuthority({
                 }
                 const CONFIRMED = ROOM.sequences.find(([id]) => id === playerId)?.[1] ?? -1;
                 const { next: NEXT, ...RESULT } = planRoomControl(ROOM.membership, CONTROL, {
-                    nextTick: ROOM.nextTick,
+                    nextTick: Math.max(ROOM.nextTick, ROOM.rtcGrantedThrough ?? 0),
                     maxPlayers,
                     maxPendingControls,
                     confirmedSequence: CONFIRMED,
@@ -292,6 +385,7 @@ export function createRegionHostAuthority({
                 if (
                     !ROOM ||
                     ROOM.group.hostKind !== 'player' ||
+                    activeBarrier?.epoch === epoch ||
                     ROOM.group.hostId !== senderId ||
                     ROOM.group.id !== groupId ||
                     ROOM.group.epoch !== epoch ||
@@ -328,6 +422,7 @@ export function createRegionHostAuthority({
                 const NOW = clock();
                 if (
                     !ROOM ||
+                    activeBarrier?.epoch === ROOM.group.epoch ||
                     PACKET.groupId !== ROOM.group.id ||
                     PACKET.epoch !== ROOM.group.epoch ||
                     senderId !== ROOM.group.hostId ||
@@ -350,47 +445,13 @@ export function createRegionHostAuthority({
                     return { status: 'gap', nextTick: ROOM.nextTick };
                 }
 
-                const SEALED = sealRoomControls(ROOM.membership, PACKET);
-                if (!SEALED) {
+                const WRITE = prepareRecord(ROOM, PACKET, NOW, senderId);
+                if (!WRITE) {
                     return { status: 'invalid-command' };
                 }
-                const SEQUENCES = new Map(ROOM.sequences);
-                for (const COMMAND of PACKET.commands) {
-                    if (COMMAND.sequence <= (SEQUENCES.get(COMMAND.playerId) ?? -1)) {
-                        return { status: 'invalid-command' };
-                    }
-                    SEQUENCES.set(COMMAND.playerId, COMMAND.sequence);
-                }
-                const UPDATED = {
-                    ...ROOM,
-                    nextTick: PACKET.toTick,
-                    lastProgressAtMs: NOW,
-                    leaseUntilMs:
-                        ROOM.group.hostKind === 'server'
-                            ? null
-                            : NOW + (isConfirmedRoomMember(SEALED.next, senderId) ? leaseMs : 0),
-                    sequences: [...SEQUENCES],
-                    membership: SEALED.next,
-                };
-                const RECORD = { group: ROOM.group, packet: PACKET };
-                if (SEALED.controls.length) {
-                    RECORD.controls = SEALED.controls;
-                }
-                if (PACKET.fromTick === ROOM.epochStartTick) {
-                    const ADMISSIONS = inspectRoomControls(ROOM.membership, ROOM.group).admissions;
-                    if (ADMISSIONS.length) {
-                        RECORD.admissions = ADMISSIONS;
-                    }
-                }
-                if (SEALED.suppressed.length) {
-                    RECORD.packet = { ...PACKET, commands: SEALED.commands };
-                    RECORD.suppressed = SEALED.suppressed;
-                }
-                await txn.put(
-                    BATCH_KEY(PACKET.fromTick),
-                    SEALED.suppressed.length ? { ...RECORD, proposal: PACKET } : RECORD,
-                );
-                await txn.put(AUTHORITY_KEY, UPDATED);
+                await txn.put(BATCH_KEY(PACKET.fromTick), WRITE.entry);
+                await txn.put(AUTHORITY_KEY, WRITE.next);
+                const { record: RECORD, next: UPDATED } = WRITE;
                 // An idempotent retry gets its receipt but does not publish again.
                 return {
                     status: 'committed',
@@ -398,6 +459,87 @@ export function createRegionHostAuthority({
                     record: RECORD,
                     ...canonicalReceipt(RECORD),
                 };
+            });
+        },
+        // Call only after the room owner verifies socket closure or the authority lease expires.
+        beginRtcHandoff(epoch, { nonce, disconnectedHostId = null } = {}) {
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                if (
+                    !ROOM ||
+                    ROOM.group.epoch !== epoch ||
+                    ROOM.group.hostKind !== 'player' ||
+                    ROOM.rtcGrantedThrough === undefined ||
+                    (disconnectedHostId !== ROOM.group.hostId && clock() < ROOM.leaseUntilMs)
+                ) {
+                    return null;
+                }
+                if (activeBarrier) {
+                    return activeBarrier.epoch === epoch ? activeBarrier.barrier : null;
+                }
+                const BARRIER = new RegionRtcHandoffTail({
+                    group: ROOM.group,
+                    voters: ROOM.rtcVoters,
+                    nonce,
+                    anchorTick: ROOM.nextTick,
+                    throughTick: Math.max(ROOM.nextTick, ROOM.rtcGrantedThrough),
+                });
+                activeBarrier = { epoch, anchor: ROOM.nextTick, barrier: BARRIER };
+                return BARRIER;
+            });
+        },
+        // decode() is the consumer's exact prepared record codec, used on frozen authenticated reports.
+        finishRtcHandoff(barrier, decode) {
+            return transaction(async (txn) => {
+                const ROOM = await txn.get(AUTHORITY_KEY);
+                const ACTIVE = activeBarrier;
+                if (
+                    !ACTIVE ||
+                    ACTIVE.barrier !== barrier ||
+                    typeof decode !== 'function' ||
+                    !ROOM ||
+                    ROOM.group.epoch !== ACTIVE.epoch ||
+                    ROOM.nextTick !== ACTIVE.anchor
+                ) {
+                    return { status: 'fenced' };
+                }
+                const RESOLVED = barrier.resolve();
+                if (RESOLVED.status !== 'ready') {
+                    return RESOLVED;
+                }
+                let next = ROOM;
+                const WRITES = [];
+                for (const RANGE of RESOLVED.ranges) {
+                    let packet;
+                    try {
+                        packet = acceptPacket(decode(RANGE.bytes));
+                    } catch {
+                        // An invalid retained record never mutates the committed prefix.
+                        return { status: 'invalid-tail' };
+                    }
+                    if (
+                        packet.groupId !== ROOM.group.id ||
+                        packet.epoch !== ACTIVE.epoch ||
+                        packet.fromTick !== next.nextTick ||
+                        packet.fromTick !== RANGE.fromTick ||
+                        packet.toTick !== RANGE.toTick
+                    ) {
+                        return { status: 'invalid-tail' };
+                    }
+                    const WRITE = prepareRecord(next, packet, clock(), ROOM.group.hostId);
+                    if (!WRITE) {
+                        return { status: 'invalid-tail' };
+                    }
+                    WRITES.push({ key: BATCH_KEY(packet.fromTick), value: WRITE.entry, record: WRITE.record });
+                    next = WRITE.next;
+                }
+                for (const WRITE of WRITES) {
+                    await txn.put(WRITE.key, WRITE.value);
+                }
+                const CLOSED = { ...next, leaseUntilMs: clock(), rtcGrantedThrough: next.nextTick };
+                await txn.put(AUTHORITY_KEY, CLOSED);
+                activeBarrier = undefined;
+                return { status: 'reconciled', nextTick: CLOSED.nextTick, records: WRITES.map(({ record }) => record) };
             });
         },
         recover(epoch, { standbyReadyId = null, disconnectedHostId = null, standbyUnavailable = false } = {}) {
@@ -408,6 +550,9 @@ export function createRegionHostAuthority({
                 }
                 if (ROOM.group.epoch !== epoch || ROOM.group.hostKind === 'server') {
                     return { status: 'current', ...inspect(ROOM) };
+                }
+                if (activeBarrier?.epoch === epoch || (ROOM.rtcGrantedThrough ?? 0) > ROOM.nextTick) {
+                    return { status: 'rtc-tail-required', nextTick: ROOM.nextTick };
                 }
                 const NOW = clock();
                 // The room owner can attest to transport closure. A remote peer's
@@ -442,6 +587,8 @@ export function createRegionHostAuthority({
                     ...ROOM,
                     group: GROUP,
                     epochStartTick: ROOM.nextTick,
+                    rtcGrantedThrough: undefined,
+                    rtcVoters: undefined,
                     standbyId: null,
                     leaseUntilMs: PROMOTED ? NOW + leaseMs : null,
                     lastProgressAtMs: NOW,
