@@ -1,11 +1,12 @@
 // Slots live with the channel, not with its directory or WebSocket router.
-export function createChannelSeats({
-    capacity,
-    reservationMs = 12_000,
-    reconnectMs = 30_000,
-    now = Date.now,
-    token = () => crypto.randomUUID(),
-}) {
+export function createChannelSeats(options) {
+    return createSeats(options);
+}
+
+function createSeats(
+    { capacity, reservationMs = 12_000, reconnectMs = 30_000, now = Date.now, token = () => crypto.randomUUID() },
+    entries = [],
+) {
     if (
         !Number.isSafeInteger(capacity) ||
         capacity < 1 ||
@@ -16,7 +17,7 @@ export function createChannelSeats({
     ) {
         throw new RangeError('Invalid channel seat options');
     }
-    const SEATS = new Map();
+    const SEATS = new Map(entries);
     function sweep(at) {
         for (const [KEY, SEAT] of SEATS) {
             if (SEAT.expiresAt <= at) {
@@ -26,6 +27,10 @@ export function createChannelSeats({
     }
     function activate(key) {
         const CONNECTION = token();
+        const RETIRED = SEATS.get(key)?.retiredConnection;
+        if (RETIRED !== undefined && RETIRED === CONNECTION) {
+            throw new Error('Connection issuer reused a fenced connection token');
+        }
         SEATS.set(key, { phase: 'active', expiresAt: Infinity, connection: CONNECTION });
         return CONNECTION;
     }
@@ -41,6 +46,27 @@ export function createChannelSeats({
         return { status: 'resumed', connection: activate(ticket) };
     }
     return {
+        /** Capture only a certified cutoff; contains bearer tickets and must stay in trusted RAM. */
+        captureRecovery({ roomId, epoch }) {
+            const CUTOFF_AT = now();
+            assertSeatBoundary(roomId, epoch, CUTOFF_AT);
+            sweep(CUTOFF_AT);
+            return JSON.stringify({
+                schema: 1,
+                roomId,
+                epoch,
+                cutoffAt: CUTOFF_AT,
+                capacity,
+                reservationMs,
+                reconnectMs,
+                entries: [...SEATS].map(([ticket, seat]) => [
+                    ticket,
+                    seat.phase,
+                    seat.phase === 'active' ? null : seat.expiresAt,
+                    seat.phase === 'active' ? seat.connection : (seat.retiredConnection ?? null),
+                ]),
+            });
+        },
         get size() {
             sweep(now());
             return SEATS.size;
@@ -81,6 +107,106 @@ export function createChannelSeats({
             return SEATS.get(ticket)?.phase === 'reserved' && SEATS.delete(ticket);
         },
     };
+}
+
+function validSeatToken(value) {
+    return typeof value === 'string' && value.length > 0 && value.length <= 512;
+}
+
+function assertSeatBoundary(roomId, epoch, cutoffAt) {
+    if (!validSeatToken(roomId) || !Number.isSafeInteger(epoch) || epoch < 0 || !Number.isFinite(cutoffAt)) {
+        throw new RangeError('Invalid seat recovery boundary');
+    }
+}
+
+function recoverSeatEntries(entries, capacity, cutoffAt, reconnectMs, reservationMs, restoredAt) {
+    if (!Array.isArray(entries) || entries.length > capacity) {
+        throw new RangeError('Invalid seat recovery occupancy');
+    }
+    const SEATS = new Map();
+    for (const ROW of entries) {
+        if (!Array.isArray(ROW) || ROW.length !== 4) {
+            throw new RangeError('Invalid seat recovery record');
+        }
+        const [TICKET, PHASE, EXPIRY, CONNECTION] = ROW;
+        if (!validSeatToken(TICKET) || SEATS.has(TICKET)) {
+            throw new RangeError('Invalid seat recovery ticket');
+        }
+        if (PHASE === 'active') {
+            if (EXPIRY !== null || !validSeatToken(CONNECTION)) {
+                throw new RangeError('Invalid seat recovery connection');
+            }
+            const HELD_UNTIL = cutoffAt + reconnectMs;
+            SEATS.set(
+                TICKET,
+                HELD_UNTIL > restoredAt
+                    ? { phase: 'held', expiresAt: HELD_UNTIL, retiredConnection: CONNECTION }
+                    : null,
+            );
+        } else if (PHASE === 'held' || PHASE === 'reserved') {
+            if (
+                !Number.isFinite(EXPIRY) ||
+                EXPIRY <= cutoffAt ||
+                EXPIRY > cutoffAt + (PHASE === 'held' ? reconnectMs : reservationMs) ||
+                (CONNECTION !== null && (PHASE !== 'held' || !validSeatToken(CONNECTION)))
+            ) {
+                throw new RangeError('Invalid seat recovery expiry');
+            }
+            SEATS.set(
+                TICKET,
+                EXPIRY > restoredAt
+                    ? { phase: PHASE, expiresAt: EXPIRY, retiredConnection: CONNECTION ?? undefined }
+                    : null,
+            );
+        } else {
+            throw new RangeError('Invalid seat recovery phase');
+        }
+    }
+    return [...SEATS].filter(([, seat]) => seat !== null);
+}
+
+/**
+ * Recover seats after an explicitly fenced owner crash. No new ticket is issued.
+ * The authenticated caller must prove the original cutoff is exact and fence the original owner before restore.
+ * The digest must not come from the same untrusted candidate bytes. Clocks must share the same time basis.
+ */
+export async function restoreChannelSeats(raw, { roomId, epoch, nextEpoch, cutoffAt, sha256, options }) {
+    assertSeatBoundary(roomId, epoch, cutoffAt);
+    if (!Number.isSafeInteger(nextEpoch) || nextEpoch <= epoch) {
+        throw new RangeError('Seat recovery requires a newer fenced epoch');
+    }
+    const { capacity, reservationMs = 12_000, reconnectMs = 30_000, now = Date.now } = options;
+    // Validate limits before decoding any caller-supplied entries.
+    createSeats(options);
+    const MAX_SIZE = Math.min(16 * 1024 * 1024, 4096 + capacity * 6300);
+    if (typeof raw !== 'string' || raw.length > MAX_SIZE || !/^[0-9a-f]{64}$/.test(sha256 ?? '')) {
+        throw new TypeError('Invalid seat recovery proof');
+    }
+    const HASH = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    const ACTUAL = [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    if (ACTUAL !== sha256) {
+        throw new Error('Seat recovery digest mismatch');
+    }
+    const SNAPSHOT = JSON.parse(raw);
+    if (
+        SNAPSHOT?.schema !== 1 ||
+        SNAPSHOT.roomId !== roomId ||
+        SNAPSHOT.epoch !== epoch ||
+        SNAPSHOT.cutoffAt !== cutoffAt ||
+        SNAPSHOT.capacity !== capacity ||
+        SNAPSHOT.reservationMs !== reservationMs ||
+        SNAPSHOT.reconnectMs !== reconnectMs
+    ) {
+        throw new Error('Seat recovery room, epoch, boundary, or limits mismatch');
+    }
+    const AT = now();
+    if (!Number.isFinite(AT) || AT < cutoffAt) {
+        throw new RangeError('Seat recovery clock is behind the certified cutoff');
+    }
+    return createSeats(
+        options,
+        recoverSeatEntries(SNAPSHOT.entries, capacity, cutoffAt, reconnectMs, reservationMs, AT),
+    );
 }
 
 // Exactly one writer per pool. Instance ports can be local or remote.
