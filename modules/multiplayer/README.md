@@ -334,3 +334,31 @@ prime은 예측을 얼마나 앞서 준비하는지 정합니다. 길수록 동�
 - 늦은 요청은 `late`로 거절하고 다른 틱으로 자동 이동하지 않습니다. 수락 영수증은 서버 예약이며 최종 확정은 seal뿐입니다. 대시 같은 one-shot은 자동 재전송하지 않습니다. 이동 해제처럼 계속 유효한 입력은 게임이 최신 held 상태에 새 sequence와 새 틱을 부여해 다시 제출할 수 있습니다. 세 클라이언트 중 실제 입력을 다르게 예측한 클라이언트만 해당 틱부터 재실행합니다.
 - `createRegionCommandInbox`의 `onCommand`에서 `world.receiveAcceptedCommand(command)`를 호출하면 마감 전 명령을 이후 예측 스텝과 이미 예정된 되감기의 미확정 구간에 쓸 수 있습니다. 서버가 수락한 순서대로 적용한 뒤 스트림에서 아직 받지 못한 로컬 입력을 덧붙입니다. 수신은 예측 스텝의 실행 시각에 영향을 주지 않으며, 확정과 보상은 마감 배치를 기준으로 처리합니다.
 - `createRollbackReplica({ pollAcceptedCommands })`는 동기 재실행에서 아직 마감되지 않은 틱의 명령을 고르기 직전에 선택적으로 `pollAcceptedCommands(accept)`를 호출합니다. 별도 스레드가 준비한 명령 프레임을 동기적으로 읽어 `inbox.receiveCommands(bytes, accept)`로 전달할 수 있습니다. `accept`는 이 호출이 진행되는 동안에만 유효하며, 틱 안의 수락 순서가 이어지는 명령을 보관합니다. 명령은 예정된 미확정 스텝에서 사용하며 앞선 틱의 보정 시점은 기존 롤백 조건이 결정합니다. 원본 연결의 `inbox.receive(bytes)`가 마감과 확정 상태를 처리합니다.
+
+### 권위 틱 기반 예약 입력 어댑터
+
+기존 스타는 이 옵션 없이 그대로 사용합니다. 수신이 지연된 복제본에서 직송·권위 입력이 같은 틱을 쓰도록, 인증된 룸의 exclusive `nextTick`을 GameKit 예약 어댑터에 넘길 수 있습니다.
+
+```js
+const clock = createAuthorityTickClock({
+    tickRate: 20,
+    reservationWindowTicks: 13,
+    epoch: ownerEpoch,
+});
+const replica = controller.createRollbackReplica({
+    // 기존 group, adapter, localPlayerId 설정
+    resolveReservationTick: (target) => clock.resolveTick(target, performance.now()),
+});
+// 권위자가 보낸 pong을 확인한 뒤, 송신 기록과 매칭된 로컬 시각만 사용합니다.
+clock.observe({ epoch: ownerEpoch, tick: pong.nextTick, sentAtMs, receivedAtMs });
+```
+
+콜백 입력의 `lowerTick` / `upperTick`은 양끝을 포함하며, 이미 보낸 예약보다 앞으로만 가고 로컬 재실행 범위를 벗어나지 않습니다. `null`이나 범위 밖 값이면 송신하지 않고 로컬 예측도 추가하지 않습니다. 선택된 틱은 한 번만 계산해 같은 입력 ID의 직송과 권위 송신, 로컬 예측에 그대로 써야 합니다. 어댑터는 권위 연결에 입력이 이미 인계되었으면 나머지 경로가 실패해도 같은 ID를 다른 틱으로 재발급하면 안 됩니다.
+
+권위 시계는 브라우저끼리 같은 시간 원점을 가정하지 않습니다. 인증 후 요청 ID를 확인한 왕복 표본의 로컬 송신·수신 시각과 권위자의 `nextTick`을 사용합니다. 최신 표본이 만료되거나 입력 창이 안 맞으면 대기하고 재관측합니다. 추정은 권위 확정의 증거가 아닙니다. 실제 권위자가 기존 마감 규칙으로 최종 수락·거절합니다. 새 권한을 인증한 경우에만 `reset(epoch)`으로 표본을 지웁니다. 정상 입력·확정 경로에 ACK 대기가 추가되지는 않습니다.
+
+`readEstimate(nowMs)`는 같은 표본의 호스트 `nextTick` 추정과 나이·RTT·지터를 돌려주는 읽기 전용 지표입니다. 복제본의 실행 속도를 변경하지 않습니다. 호출자는 조작을 받기 전에 처음 유효한 표본을 준비하거나, 표본이 없을 때 미송신 입력의 제한된 대기/연결 상태를 명시해야 합니다.
+
+실행 속도까지 권위 클록에 맞추려면 같은 팩토리에 선택적으로 `resolvePredictionTarget`을 넘깁니다. 콜백은 `{ nowMs, localTick, sealedThrough, confirmedBoundary, defaultTargetTick, maxTargetTick }`을 받고 목표 **exclusive** 틱 또는 `null`을 돌려줍니다. 실제 전진은 기존 프레임 실행 횟수·CPU 예산·롤백 창 내에서만 이루어집니다. 이미 목표보다 앞선 클라는 새 예측만 잠시 멈추며, 추정값 때문에 상태를 되돌리지 않습니다. 확정 입력 수신·재실행·확정 상태 전진은 목표 유무와 관계없이 기존대로 처리합니다. 이 옵션을 쓴 복제본은 유효 목표에 도달했을 때 `primed`가 참입니다.
+
+같은 RTT여도 송신·수신 경로가 비대칭이면 중간 지점 추정이 실제 권위 시각과 어긋날 수 있습니다. 따라서 추정은 인증된 표본과 창으로 제한하고 서버의 승인 여부를 대체하지 않습니다. 새 표본에서 전진이 허용될 때 이미 예약한 로컬 입력을 반영할 최소 예측 목표는 확보하되, 앞서가거나 표본이 만료된 상태에선 예측 한도 또는 대기를 우회하지 않습니다.
