@@ -9,6 +9,7 @@ export { ActorRegistry, TransformPose, SpritePose } from '../interpolation/index
 export { CorrectionOffset, PresentationRuntime, RenderObject };
 export { createMultiplayerInputBridge } from './input-bridge.js';
 export * from '../region-sync/index.js';
+export { createAuthorityTickClock } from './authority-tick-clock.js';
 
 function number(value, label, min, max) {
     if (!Number.isFinite(value) || value < min || value > max) {
@@ -362,6 +363,7 @@ export class MultiplayerController {
         localPlayerId,
         adapter,
         pollAcceptedCommands,
+        resolveReservationTick,
         onEvent,
         onConfirmed,
     } = {}) {
@@ -382,6 +384,7 @@ export class MultiplayerController {
             localPlayerId,
             adapter,
             pollAcceptedCommands,
+            resolveReservationTick,
             onEvent,
             onConfirmed,
             tickMs: this.#settings.tickMs,

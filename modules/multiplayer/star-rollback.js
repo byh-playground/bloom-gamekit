@@ -65,6 +65,8 @@ export class StarRollbackReplica {
     #window;
     #tickMs;
     #reservationLeadTicks;
+    #resolveReservationTick;
+    #lastReservedTick = -1;
     #primeHeadroomTicks;
     #maxHistoryBytes;
     #maxGraphHistoryBytes;
@@ -106,6 +108,7 @@ export class StarRollbackReplica {
         confirmedSnapshotIntervalTicks,
         checksumIntervalTicks,
         reservationLeadTicks,
+        resolveReservationTick,
         primeHeadroomTicks = 0,
         pollAcceptedCommands,
         onEvent,
@@ -146,6 +149,13 @@ export class StarRollbackReplica {
         this.#playerId = localPlayerId;
         this.#window = windowTicks;
         this.#tickMs = tickMs;
+        if (
+            resolveReservationTick !== undefined &&
+            (typeof resolveReservationTick !== 'function' || reservationLeadTicks === undefined)
+        ) {
+            throw new TypeError('Reservation target resolver requires reserved star input');
+        }
+        this.#resolveReservationTick = resolveReservationTick;
         this.#reservationLeadTicks = reservationLeadTicks;
         this.#primeHeadroomTicks = primeHeadroomTicks;
         this.#maxHistoryBytes = maxHistoryBytes;
@@ -360,12 +370,15 @@ export class StarRollbackReplica {
         const OWNED = Uint8Array.from(payload);
         this.#busy = true;
         try {
-            const REQUESTED = Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+            const DEFAULT_TICK = Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+            const REQUESTED = this.#chooseReservationTick(sequence, DEFAULT_TICK);
+            if (REQUESTED === null) return false;
             const OUTBOUND = Uint8Array.from(OWNED);
             if ((RESERVED ? send(sequence, OUTBOUND, REQUESTED) : send(sequence, OUTBOUND)) !== true) {
                 return false;
             }
             this.#lastSubmitted = sequence;
+            if (this.#resolveReservationTick) this.#lastReservedTick = REQUESTED;
             const TICK = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
             const LIMIT = this.confirmedBoundary + this.#window;
             // A seal can open the next live tick before the next frame applies it.
@@ -393,6 +406,32 @@ export class StarRollbackReplica {
             this.#busy = false;
             this.#drainReceipts();
         }
+    }
+
+    #chooseReservationTick(sequence, defaultTick) {
+        if (!this.#resolveReservationTick) return defaultTick;
+        const LOWER = Math.max(this.#tick, this.#replica.sealedThrough, this.#lastReservedTick);
+        const LIMIT = this.confirmedBoundary + this.#window;
+        const SPEC_MAX = LIMIT - Number(!(this.#primeHeadroomTicks > 0 && this.#tick === LIMIT));
+        const UPPER = Math.min(SPEC_MAX, this.#replica.stopTick - 1);
+        if (LOWER > UPPER) return null;
+        const CHOSEN = this.#resolveReservationTick({
+            sequence,
+            localTick: this.#tick,
+            sealedThrough: this.#replica.sealedThrough,
+            confirmedBoundary: this.confirmedBoundary,
+            defaultTick,
+            lowerTick: LOWER,
+            upperTick: UPPER,
+        });
+        if (
+            !Number.isSafeInteger(CHOSEN) ||
+            CHOSEN < LOWER ||
+            CHOSEN > UPPER ||
+            !this.#replica.isPlayerActive(this.#playerId, CHOSEN)
+        )
+            return null;
+        return CHOSEN;
     }
 
     /** Stage an ordered reservation for future speculative work without advancing or invalidating the world. */
