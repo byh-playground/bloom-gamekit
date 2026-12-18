@@ -88,7 +88,7 @@ for (const ID of PLAYERS) {
     OLD_LINKS.set(ID, ADAPTER);
 }
 const ACTIVE = OLD_LINKS.get('host');
-const range = (fromTick, toTick) => ({ ...PACKET, fromTick, toTick, commands: [] });
+const RANGE_PACKET = (fromTick, toTick) => ({ ...PACKET, fromTick, toTick, commands: [] });
 async function drain(excluded = []) {
     while (TRAFFIC.length) {
         const { from: FROM, to: TO, bytes: BYTES } = TRAFFIC.shift();
@@ -97,12 +97,12 @@ async function drain(excluded = []) {
         }
     }
 }
-assert(await ACTIVE.propose(range(8, 10)));
+assert(await ACTIVE.propose(RANGE_PACKET(8, 10)));
 await drain();
 const OLD_COMMIT = ACTIVE.take();
 assert(OLD_COMMIT);
 assert.equal(
-    (await GROWING.commit('host', range(8, 10), { rtcRange: decodeRegionRtcRange(OLD_COMMIT.bytes) })).status,
+    (await GROWING.commit('host', RANGE_PACKET(8, 10), { rtcRange: decodeRegionRtcRange(OLD_COMMIT.bytes) })).status,
     'committed',
 );
 const NEW_WINDOW = await GROWING.grantRtcControlWindow('host', 0, 13, PLAYERS);
@@ -112,7 +112,7 @@ for (const ADAPTER of OLD_LINKS.values()) {
     assert(ADAPTER.adopt(NEW_WINDOW));
 }
 assert.equal(await OLD_LINKS.get('keeper').receive('host', OLD_COMMIT.frame), false);
-assert(await ACTIVE.propose(range(10, 11)));
+assert(await ACTIVE.propose(RANGE_PACKET(10, 11)));
 await drain(['warm']);
 assert(ACTIVE.take(), 'another ready holder can confirm after an early standby goes slow');
 console.log('Two-seat startup expands at a fully mirrored boundary without a host or epoch change');
