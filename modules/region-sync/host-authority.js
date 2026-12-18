@@ -405,11 +405,14 @@ export function createRegionHostAuthority({
                     !isConfirmedRoomMember(ROOM.membership, senderId) ||
                     sequence <= (ROOM.heartbeatSequence ?? 0) ||
                     observedTick < ROOM.epochStartTick ||
-                    observedTick > ROOM.nextTick
+                    observedTick > Math.max(ROOM.nextTick, ROOM.rtcGrantedThrough ?? 0)
                 ) {
                     return false;
                 }
-                // Ordinary commits keep the lease fresh; don't persist each pulse.
+                // On the RTC route the applied cursor can be ahead of its async
+                // mirror. Accept bounded liveness, not input progress or authority.
+                // This never extends the hard deadline set by the last mirror.
+                // Ordinary commits keep the lease fresh; don't store each pulse.
                 if (ROOM.leaseUntilMs - NOW > leaseMs * 0.55) {
                     return false;
                 }

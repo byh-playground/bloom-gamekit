@@ -125,3 +125,31 @@ assert(await ACTIVE.propose(RANGE_PACKET(11, 14)));
 await drain(['warm']);
 assert(ACTIVE.take());
 console.log('Two-seat startup expands at a fully mirrored boundary without a host or epoch change');
+
+let clockMs = 0;
+const LIVENESS = createMemoryRegionHostAuthority({
+    fallbackHostId: 'worker',
+    clock: () => clockMs,
+    leaseMs: 550,
+    progressTimeoutMs: 1200,
+    reserveGraceMs: 200,
+});
+await LIVENESS.open({ id: 'live', hostId: 'host', players: ['host', 'warm', 'keeper'], tick: 8 });
+await LIVENESS.grantRtcControlWindow('host', 0, 18, ['host', 'warm', 'keeper']);
+const PULSE_LIVE = (sender, sequence, observedTick) =>
+    LIVENESS.renewLiveness(sender, { groupId: 'live', epoch: 0, sequence, observedTick });
+clockMs = 350;
+assert.equal(await PULSE_LIVE('warm', 1, 11), false);
+assert.equal(await PULSE_LIVE('host', 1, 19), false);
+assert.equal(await PULSE_LIVE('host', 1, 11), true);
+assert.equal((await LIVENESS.state()).nextTick, 8);
+assert.equal((await LIVENESS.state()).leaseUntilMs, 900);
+clockMs = 780;
+assert.equal(await PULSE_LIVE('host', 2, 13), true);
+assert.equal((await LIVENESS.state()).leaseUntilMs, 1200);
+clockMs = 1000;
+assert.equal(await PULSE_LIVE('host', 3, 14), false);
+assert.equal((await LIVENESS.state()).nextTick, 8);
+const LIVE_CUT = await LIVENESS.beginRtcHandoff(0, { nonce: 'close', disconnectedHostId: 'host' });
+assert(LIVE_CUT, 'authenticated socket close never waits for liveness grace');
+console.log('Delayed mirrors retain bounded host liveness without changing epoch, cursor or close latency');
