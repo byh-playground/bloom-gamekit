@@ -65,3 +65,54 @@ assert.deepEqual(ADOPTED.records[0].controls, COMMIT.record.controls);
 console.log(
     'Five clients: old confirmation before Worker mirror, no slow-witness wait, exact control cutoff, one-time adoption',
 );
+
+const GROWING = createMemoryRegionHostAuthority({
+    fallbackHostId: 'worker',
+    clock: () => 100,
+    leaseMs: 500,
+    reserveGraceMs: 150,
+});
+await GROWING.open({ id: 'raid', hostId: 'host', players: PLAYERS, tick: 8 });
+const OLD_WINDOW = await GROWING.grantRtcControlWindow('host', 0, 10, ['host', 'warm']);
+assert.equal((await GROWING.grantRtcControlWindow('host', 0, 12, PLAYERS)).status, 'drain-witness-window');
+assert.deepEqual((await GROWING.state()).rtcVoters, ['host', 'warm']);
+const OLD_LINKS = new Map();
+const TRAFFIC = [];
+for (const ID of PLAYERS) {
+    const ADAPTER = new RegionRtcConfirmation({
+        playerId: ID,
+        send: (to, bytes) => TRAFFIC.push({ from: ID, to, bytes }),
+        publish() {},
+    });
+    ADAPTER.adopt(OLD_WINDOW);
+    OLD_LINKS.set(ID, ADAPTER);
+}
+const ACTIVE = OLD_LINKS.get('host');
+const range = (fromTick, toTick) => ({ ...PACKET, fromTick, toTick, commands: [] });
+async function drain(excluded = []) {
+    while (TRAFFIC.length) {
+        const { from: FROM, to: TO, bytes: BYTES } = TRAFFIC.shift();
+        if (!excluded.includes(TO)) {
+            assert(await OLD_LINKS.get(TO).receive(FROM, BYTES));
+        }
+    }
+}
+assert(await ACTIVE.propose(range(8, 10)));
+await drain();
+const OLD_COMMIT = ACTIVE.take();
+assert(OLD_COMMIT);
+assert.equal(
+    (await GROWING.commit('host', range(8, 10), { rtcRange: decodeRegionRtcRange(OLD_COMMIT.bytes) })).status,
+    'committed',
+);
+const NEW_WINDOW = await GROWING.grantRtcControlWindow('host', 0, 13, PLAYERS);
+assert.equal(NEW_WINDOW.status, 'granted');
+assert.equal(NEW_WINDOW.nextTick, 10);
+for (const ADAPTER of OLD_LINKS.values()) {
+    assert(ADAPTER.adopt(NEW_WINDOW));
+}
+assert.equal(await OLD_LINKS.get('keeper').receive('host', OLD_COMMIT.frame), false);
+assert(await ACTIVE.propose(range(10, 11)));
+await drain(['warm']);
+assert(ACTIVE.take(), 'another ready holder can confirm after an early standby goes slow');
+console.log('Two-seat startup expands at a fully mirrored boundary without a host or epoch change');

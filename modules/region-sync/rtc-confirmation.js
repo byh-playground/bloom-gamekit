@@ -11,6 +11,7 @@ export class RegionRtcConfirmation {
     #publish;
     #wire = new RegionRtcWitnessWire();
     #witness;
+    #voters;
     #retained = new Map();
     #verifiedWindows = new Map();
     #observedRanges = new Map();
@@ -72,6 +73,14 @@ export class RegionRtcConfirmation {
             cursor = RANGE.toTick;
             this.#verifiedWindows.set(cursor, REPLAYED.window);
         }
+        if (
+            this.#voters &&
+            (this.#voters.length !== VOTERS.length || this.#voters.some((id, index) => id !== VOTERS[index]))
+        ) {
+            this.#witness?.freeze();
+            this.#witness = undefined;
+        }
+        this.#voters = [...VOTERS];
         if (!this.#witness && VOTERS.includes(this.#playerId)) {
             this.#witness = new RegionRtcWitnessLink({
                 roomId: GROUP.id,

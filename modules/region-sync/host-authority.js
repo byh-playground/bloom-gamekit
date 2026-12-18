@@ -284,23 +284,33 @@ export function createRegionHostAuthority({
                 if (throughTick <= ROOM.nextTick || throughTick - ROOM.nextTick > maxBatchTicks) {
                     return { status: 'invalid-window' };
                 }
-                const ROSTER = ROOM.rtcVoters ?? voters;
+                const CURRENT = ROOM.rtcVoters;
+                const ROSTER = voters ?? CURRENT;
                 if (
                     !Array.isArray(ROSTER) ||
                     ROSTER.length > 5 ||
                     new Set(ROSTER).size !== ROSTER.length ||
-                    !ROSTER.includes(senderId) ||
-                    (!ROOM.rtcVoters && ROSTER.some((id) => !isConfirmedRoomMember(ROOM.membership, id))) ||
-                    (voters !== undefined &&
-                        (!Array.isArray(voters) ||
-                            voters.length !== ROSTER.length ||
-                            !voters.every((id, index) => id === ROSTER[index])))
+                    !ROSTER.includes(senderId)
                 ) {
                     return { status: 'invalid-witness-roster' };
                 }
+                const CHANGED =
+                    CURRENT &&
+                    (CURRENT.length !== ROSTER.length || !ROSTER.every((id, index) => id === CURRENT[index]));
+                if (CHANGED && ROSTER.length <= CURRENT.length) {
+                    return { status: 'invalid-witness-roster' };
+                }
+                if ((!CURRENT || CHANGED) && ROSTER.some((id) => !isConfirmedRoomMember(ROOM.membership, id))) {
+                    return { status: 'invalid-witness-roster' };
+                }
+                // A larger witness set can take over only once the exact old
+                // window is fully mirrored. No old frame can overlap the new grant.
+                if (CHANGED && ROOM.nextTick < ROOM.rtcGrantedThrough) {
+                    return { status: 'drain-witness-window', ...inspect(ROOM) };
+                }
                 const HIGH = Math.max(throughTick, ROOM.rtcGrantedThrough ?? ROOM.nextTick);
                 const NEXT = { ...ROOM, rtcGrantedThrough: HIGH, rtcVoters: [...ROSTER] };
-                if (HIGH !== ROOM.rtcGrantedThrough) {
+                if (HIGH !== ROOM.rtcGrantedThrough || CHANGED) {
                     await txn.put(AUTHORITY_KEY, NEXT);
                 }
                 return { status: 'granted', throughTick: HIGH, ...inspect(NEXT) };
