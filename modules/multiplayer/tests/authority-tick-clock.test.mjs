@@ -90,6 +90,7 @@ test('one selected target is used for host acceptance and local prediction; sent
     assert.equal(STATE.value, 27);
     WORLD.replica.receive('relay', HOST.seal(3));
     ONLINE.advanceFrame({ now: 150, replica: WORLD });
+    ONLINE.advanceFrame({ now: 200, replica: WORLD });
     assert.equal(WORLD.confirmedBoundary, 3);
     assert.equal(STATE.value, 27);
 });
