@@ -45,20 +45,20 @@ export class RegionRtcConfirmation {
         this.#anchorTick = TICK;
         this.#throughTick = THROUGH;
         this.#group = GROUP;
-        for (const [key, range] of this.#retained) {
-            if (range.toTick <= TICK) {
-                this.#retained.delete(key);
-                this.#retainedBytes -= range.bytes.length;
+        for (const [KEY, RANGE] of this.#retained) {
+            if (RANGE.toTick <= TICK) {
+                this.#retained.delete(KEY);
+                this.#retainedBytes -= RANGE.bytes.length;
             }
         }
-        for (const key of this.#verifiedWindows.keys()) {
-            if (key < TICK) {
-                this.#verifiedWindows.delete(key);
+        for (const KEY of this.#verifiedWindows.keys()) {
+            if (KEY < TICK) {
+                this.#verifiedWindows.delete(KEY);
             }
         }
-        for (const key of this.#observedRanges.keys()) {
-            if (key < TICK) {
-                this.#observedRanges.delete(key);
+        for (const KEY of this.#observedRanges.keys()) {
+            if (KEY < TICK) {
+                this.#observedRanges.delete(KEY);
             }
         }
         let cursor = TICK;

@@ -19,19 +19,19 @@ export function createRegionRtcRange(window, proposal) {
 }
 
 function buildRecord(group, envelope) {
-    const { proposal, controls, suppressed } = envelope;
+    const { proposal: PROPOSAL, controls: CONTROLS, suppressed: CUTS } = envelope;
     const SUPPRESSED = new Map();
-    for (const INPUT of suppressed) {
+    for (const INPUT of CUTS) {
         SUPPRESSED.set(INPUT.playerId, new Set([...(SUPPRESSED.get(INPUT.playerId) ?? []), INPUT.sequence]));
     }
     return {
         group,
         packet: {
-            ...proposal,
-            commands: proposal.commands.filter((command) => !SUPPRESSED.get(command.playerId)?.has(command.sequence)),
+            ...PROPOSAL,
+            commands: PROPOSAL.commands.filter((command) => !SUPPRESSED.get(command.playerId)?.has(command.sequence)),
         },
-        controls,
-        suppressed,
+        controls: CONTROLS,
+        suppressed: CUTS,
     };
 }
 
