@@ -103,3 +103,5 @@ export {
 } from './channel-pool.js';
 
 export { createOneToOneMatchmaker } from './matchmaker.js';
+
+export { ExactRoomCutover } from './exact-room-cutover.js';
