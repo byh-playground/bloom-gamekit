@@ -88,6 +88,7 @@ function inspect(room) {
         baseTick: BASE_TICK,
         leaseUntilMs: LEASE_UNTIL_MS,
         sequences: SEQUENCES,
+        controlRevision: room.membership.issuedThrough,
         ...(RTC_GRANTED_THROUGH === undefined ? {} : { rtcGrantedThrough: RTC_GRANTED_THROUGH, rtcVoters: RTC_VOTERS }),
         ...inspectRoomControls(room.membership, GROUP),
     };

@@ -17,6 +17,7 @@ export class RegionRtcConfirmation {
     #observedRanges = new Map();
     #group;
     #throughTick = 0;
+    #controlRevision;
     #anchorTick = 0;
     #observedTick = 0;
     #retainedBytes = 0;
@@ -45,23 +46,9 @@ export class RegionRtcConfirmation {
         }
         this.#anchorTick = TICK;
         this.#throughTick = THROUGH;
+        this.#controlRevision = window.controlRevision;
         this.#group = GROUP;
-        for (const [KEY, RANGE] of this.#retained) {
-            if (RANGE.toTick <= TICK) {
-                this.#retained.delete(KEY);
-                this.#retainedBytes -= RANGE.bytes.length;
-            }
-        }
-        for (const KEY of this.#verifiedWindows.keys()) {
-            if (KEY < TICK) {
-                this.#verifiedWindows.delete(KEY);
-            }
-        }
-        for (const KEY of this.#observedRanges.keys()) {
-            if (KEY < TICK) {
-                this.#observedRanges.delete(KEY);
-            }
-        }
+        this.#pruneMirrored(TICK);
         let cursor = TICK;
         this.#verifiedWindows.set(TICK, { ...window, throughTick: THROUGH });
         while (cursor < THROUGH) {
@@ -92,6 +79,53 @@ export class RegionRtcConfirmation {
                 send: this.#send,
                 retain: (range) => this.#retain(range),
             });
+        }
+        return true;
+    }
+
+    #pruneMirrored(tick) {
+        for (const [KEY, RANGE] of this.#retained) {
+            if (RANGE.toTick <= tick) {
+                this.#retained.delete(KEY);
+                this.#retainedBytes -= RANGE.bytes.length;
+            }
+        }
+        for (const KEY of this.#verifiedWindows.keys()) {
+            if (KEY < tick) {
+                this.#verifiedWindows.delete(KEY);
+            }
+        }
+        for (const KEY of this.#observedRanges.keys()) {
+            if (KEY < tick) {
+                this.#observedRanges.delete(KEY);
+            }
+        }
+    }
+
+    extend({ roomId, epoch, nextTick, throughTick, controlRevision }) {
+        if (
+            this.#frozen ||
+            roomId !== this.#group?.id ||
+            epoch !== this.#group.epoch ||
+            !Number.isSafeInteger(controlRevision) ||
+            controlRevision !== this.#controlRevision ||
+            !Number.isSafeInteger(throughTick) ||
+            throughTick <= this.#throughTick ||
+            !Number.isSafeInteger(nextTick) ||
+            nextTick < this.#anchorTick ||
+            nextTick > throughTick
+        ) {
+            return false;
+        }
+        this.#throughTick = throughTick;
+        if (this.#verifiedWindows.has(nextTick)) {
+            this.#anchorTick = nextTick;
+            this.#pruneMirrored(nextTick);
+        }
+        for (const WINDOW of this.#verifiedWindows.values()) {
+            if (!WINDOW.pendingControls.length && WINDOW.controlRevision === controlRevision) {
+                WINDOW.throughTick = throughTick;
+            }
         }
         return true;
     }

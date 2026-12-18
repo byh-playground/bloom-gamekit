@@ -115,4 +115,13 @@ assert.equal(await OLD_LINKS.get('keeper').receive('host', OLD_COMMIT.frame), fa
 assert(await ACTIVE.propose(RANGE_PACKET(10, 11)));
 await drain(['warm']);
 assert(ACTIVE.take(), 'another ready holder can confirm after an early standby goes slow');
+const EXTEND = { roomId: 'raid', epoch: 0, nextTick: 10, throughTick: 15, controlRevision: NEW_WINDOW.controlRevision };
+assert.equal(ACTIVE.extend({ ...EXTEND, controlRevision: NEW_WINDOW.controlRevision + 1 }), false);
+assert.equal(await ACTIVE.propose(RANGE_PACKET(11, 14)), false);
+for (const ADAPTER of OLD_LINKS.values()) {
+    assert(ADAPTER.extend(EXTEND));
+}
+assert(await ACTIVE.propose(RANGE_PACKET(11, 14)));
+await drain(['warm']);
+assert(ACTIVE.take());
 console.log('Two-seat startup expands at a fully mirrored boundary without a host or epoch change');
