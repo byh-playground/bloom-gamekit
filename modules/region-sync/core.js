@@ -215,45 +215,45 @@ export class RegionInputHost {
         ) {
             throw new TypeError('Invalid region recovery state');
         }
-        for (const [id, tick] of ADMISSIONS) {
-            authorizeAdmission(this.#players, this.#group, LIMIT.maxPlayers, id, tick, 0);
+        for (const [ID, TICK] of ADMISSIONS) {
+            authorizeAdmission(this.#players, this.#group, LIMIT.maxPlayers, ID, TICK, 0);
         }
-        for (const [id, sequence] of SEQUENCES) {
-            if (!this.isPlayerActive(id) || this.#sequences.has(id)) {
+        for (const [ID, SEQUENCE] of SEQUENCES) {
+            if (!this.isPlayerActive(ID) || this.#sequences.has(ID)) {
                 throw new RangeError('Invalid recovery high-water player');
             }
-            this.#sequences.set(id, integer(sequence, 'recovery sequence'));
+            this.#sequences.set(ID, integer(SEQUENCE, 'recovery sequence'));
         }
-        for (const [id, tick] of RESERVED_THROUGH) {
-            if (!this.#sequences.has(id) || this.#reservedThrough.has(id)) {
+        for (const [ID, TICK] of RESERVED_THROUGH) {
+            if (!this.#sequences.has(ID) || this.#reservedThrough.has(ID)) {
                 throw new RangeError('Invalid recovery reservation player');
             }
-            this.#reservedThrough.set(id, integer(tick, 'recovery reservation'));
+            this.#reservedThrough.set(ID, integer(TICK, 'recovery reservation'));
         }
         const PENDING_SEQUENCES = new Map();
-        for (const [tick, playerId, sequence, payload] of PENDING) {
-            const HIGH = this.#sequences.get(playerId);
-            integer(tick, 'recovery pending tick', this.#pending.at(-1)?.tick ?? this.#nextTick);
+        for (const [TICK, PLAYER_ID, SEQUENCE, PAYLOAD] of PENDING) {
+            const HIGH = this.#sequences.get(PLAYER_ID);
+            integer(TICK, 'recovery pending tick', this.#pending.at(-1)?.tick ?? this.#nextTick);
             if (
                 HIGH === undefined ||
-                tick - this.#nextTick >= LIMIT.maxBufferedTicks ||
-                (LIMIT.reservationWindowTicks && tick > this.#reservedThrough.get(playerId)) ||
-                !Array.isArray(payload) ||
-                payload.length > LIMIT.maxPayloadBytes
+                TICK - this.#nextTick >= LIMIT.maxBufferedTicks ||
+                (LIMIT.reservationWindowTicks && TICK > this.#reservedThrough.get(PLAYER_ID)) ||
+                !Array.isArray(PAYLOAD) ||
+                PAYLOAD.length > LIMIT.maxPayloadBytes
             ) {
                 throw new RangeError('Invalid region recovery pending command');
             }
-            integer(sequence, 'pending sequence', (PENDING_SEQUENCES.get(playerId) ?? -1) + 1, HIGH);
-            PENDING_SEQUENCES.set(playerId, sequence);
+            integer(SEQUENCE, 'pending sequence', (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1, HIGH);
+            PENDING_SEQUENCES.set(PLAYER_ID, SEQUENCE);
             this.#pending.push({
-                tick,
-                playerId,
-                sequence,
-                payload: Uint8Array.from(payload, (byte) => integer(byte, 'pending byte', 0, 255)),
+                tick: TICK,
+                playerId: PLAYER_ID,
+                sequence: SEQUENCE,
+                payload: Uint8Array.from(PAYLOAD, (byte) => integer(byte, 'pending byte', 0, 255)),
             });
         }
-        for (const [id, sequence] of PENDING_SEQUENCES) {
-            if (this.#sequences.get(id) !== sequence) {
+        for (const [ID, SEQUENCE] of PENDING_SEQUENCES) {
+            if (this.#sequences.get(ID) !== SEQUENCE) {
                 throw new RangeError('Incomplete region recovery pending sequence');
             }
         }
