@@ -135,6 +135,25 @@ export class RegionInputHost {
         this.#nextTick = integer(tick, 'tick');
     }
 
+    /** Cold-path copy for successor transport to replay already accepted ordered inputs. */
+    readOpenReservations() {
+        let tick = -1;
+        let order = 0;
+        return this.#pending.map((command) => {
+            if (command.tick !== tick) {
+                tick = command.tick;
+                order = 0;
+            }
+            return Object.freeze({
+                tick,
+                order: order++,
+                playerIndex: this.playerIndex(command.playerId),
+                sequence: command.sequence,
+                payload: command.payload.slice(),
+            });
+        });
+    }
+
     /** Cold-path RAM capture. Bind its exact bytes to trusted checkpoint evidence outside the host. */
     captureRecovery() {
         return JSON.stringify({

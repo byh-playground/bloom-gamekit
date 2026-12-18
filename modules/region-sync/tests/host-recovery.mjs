@@ -32,6 +32,15 @@ test('fenced same-epoch round-trip preserves accepted order, high-water state an
     const RAW = HOST.captureRecovery();
     const COPY = await RegionInputHost.restoreRecovery(RAW, { ...BASE, sha256: digest(RAW) });
     assert.equal(COPY.captureRecovery(), RAW);
+    assert.deepEqual(COPY.readOpenReservations(), HOST.readOpenReservations());
+    assert.deepEqual(
+        COPY.readOpenReservations().map(({ tick, order }) => [tick, order]),
+        [
+            [6, 0],
+            [7, 0],
+            [7, 1],
+        ],
+    );
     for (const CANDIDATE of [HOST, COPY]) {
         assert.equal(CANDIDATE.playerIndex('C'), 2);
         assert.equal(CANDIDATE.playerIndex('D'), 3);
