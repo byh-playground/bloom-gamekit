@@ -30,6 +30,7 @@ export class RegionRtcWitnessLink {
     #retain;
     #nextTick;
     #required;
+    #sealed;
     #frozen = false;
     #pending;
 
@@ -77,13 +78,9 @@ export class RegionRtcWitnessLink {
             if (this.#frozen) {
                 return false;
             }
-            const FRAME = this.#wire.encode(RECORD);
+            TOKEN.frame = this.#wire.encode(RECORD);
             TOKEN.record = RECORD;
-            for (const ID of this.#members) {
-                if (ID !== this.#localId) {
-                    this.#send(ID, FRAME);
-                }
-            }
+            this.resend();
             return true;
         } catch (error) {
             if (this.#pending === TOKEN) {
@@ -91,6 +88,19 @@ export class RegionRtcWitnessLink {
             }
             throw error;
         }
+    }
+
+    resend() {
+        const TOKEN = this.#pending;
+        if (this.#frozen || !TOKEN?.frame) {
+            return false;
+        }
+        for (const ID of this.#members) {
+            if (!TOKEN.holders.has(ID)) {
+                this.#send(ID, TOKEN.frame);
+            }
+        }
+        return true;
     }
 
     async receive(peerId, frame) {
@@ -109,7 +119,12 @@ export class RegionRtcWitnessLink {
             TOKEN.holders.add(peerId);
             return true;
         }
-        if (peerId !== this.#hostId || !equal(await digest(RECORD.bytes), RECORD.digest) || this.#frozen) {
+        if (
+            RECORD.kind !== 'hold' ||
+            peerId !== this.#hostId ||
+            !equal(await digest(RECORD.bytes), RECORD.digest) ||
+            this.#frozen
+        ) {
             return false;
         }
         // Synchronous, validated retention must complete before acknowledging.
@@ -127,11 +142,36 @@ export class RegionRtcWitnessLink {
         }
         this.#pending = undefined;
         this.#nextTick = TOKEN.record.toTick;
+        this.#sealed = TOKEN.record;
         return { record: TOKEN.record, holders: [...TOKEN.holders] };
+    }
+
+    sealedFrame(receiptRecord) {
+        if (this.#frozen || !this.#sealed || !sameRange(this.#sealed, receiptRecord)) {
+            return null;
+        }
+        return this.#wire.encode({ ...this.#sealed, kind: 'seal' });
     }
 
     freeze() {
         this.#frozen = true;
         this.#pending = undefined;
     }
+}
+
+/** Peer identity and group come from the verified transport and room assignment. */
+export async function readRegionRtcSeal(wire, peerId, group, frame) {
+    if (!group || peerId !== group.hostId) {
+        return null;
+    }
+    const RECORD = wire.decode(frame);
+    if (
+        RECORD?.kind !== 'seal' ||
+        RECORD.roomId !== group.id ||
+        RECORD.epoch !== group.epoch ||
+        !equal(await digest(RECORD.bytes), RECORD.digest)
+    ) {
+        return null;
+    }
+    return RECORD;
 }

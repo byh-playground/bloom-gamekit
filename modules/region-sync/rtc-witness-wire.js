@@ -3,6 +3,7 @@ import { createValueCodec } from '../deterministic/value-codec.js';
 
 const MARKER = 0xf3;
 const DIGEST_BYTES = 32;
+const KINDS = ['hold', 'held', 'seal'];
 const HEADER_BYTES = 6;
 const MAX_RECORD_BYTES = CHUNK_SIZE - HEADER_BYTES - 1024;
 
@@ -39,17 +40,17 @@ export class RegionRtcWitnessWire {
             !validRef(roomId, epoch, fromTick, toTick) ||
             !(digest instanceof Uint8Array) ||
             digest.byteLength !== DIGEST_BYTES ||
-            !['hold', 'held'].includes(kind) ||
-            (kind === 'hold' &&
+            !KINDS.includes(kind) ||
+            (kind !== 'held' &&
                 (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > this.#maxBytes)) ||
             (kind === 'held' && bytes !== undefined)
         ) {
             throw new TypeError('Invalid RTC witness frame');
         }
         const BODY = this.#codec.encode(
-            kind === 'hold'
-                ? [0, roomId, epoch, fromTick, toTick, digest, bytes]
-                : [1, roomId, epoch, fromTick, toTick, digest],
+            kind === 'held'
+                ? [1, roomId, epoch, fromTick, toTick, digest]
+                : [KINDS.indexOf(kind), roomId, epoch, fromTick, toTick, digest, bytes],
         );
         const FRAME = new Uint8Array(BODY.length + HEADER_BYTES);
         FRAME[0] = MARKER;
@@ -79,7 +80,7 @@ export class RegionRtcWitnessWire {
             !(DIGEST instanceof Uint8Array) ||
             DIGEST.length !== DIGEST_BYTES ||
             !(
-                (OP === 0 &&
+                ((OP === 0 || OP === 2) &&
                     BODY.length === 7 &&
                     BYTES instanceof Uint8Array &&
                     BYTES.length > 0 &&
@@ -90,7 +91,7 @@ export class RegionRtcWitnessWire {
             throw new TypeError('Invalid RTC witness payload');
         }
         return {
-            kind: OP === 0 ? 'hold' : 'held',
+            kind: KINDS[OP],
             roomId: ROOM_ID,
             epoch: EPOCH,
             fromTick: FROM,

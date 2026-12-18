@@ -31,5 +31,9 @@ jobs:
                   node modules/region-sync/tests/rtc-authority-adoption.e2e.mjs
                   node modules/region-sync/tests/host-failover.e2e.mjs
             - run: npx playwright install --with-deps chromium
+            - name: Verify RTC sealing and late tail publication
+              run: |
+                  node modules/region-sync/tests/rtc-confirmation.e2e.mjs
+                  node modules/game-server/tests/rtc-failover-room.e2e.mjs
             - name: Verify actual RTC DataChannel
               run: timeout 30 node modules/region-sync/tests/rtc-witness-native.browser.mjs

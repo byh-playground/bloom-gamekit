@@ -30,4 +30,9 @@ export { createRecoverableRegionInputHost } from './recoverable-input-host.js';
 export { createRecoverableRegionInputReplica } from './recoverable-input-replica.js';
 export { createRecoverableRegionInputOutbox } from './recoverable-input-outbox.js';
 
-export { RegionRtcWitnessLink } from './rtc-witness-link.js';
+export { RegionRtcWitnessLink, readRegionRtcSeal } from './rtc-witness-link.js';
+export { RegionRtcWitnessWire } from './rtc-witness-wire.js';
+export { sealRegionRtcControlWindow } from './rtc-control-window.js';
+export { createRegionRtcRange, decodeRegionRtcRange, readRegionRtcRange } from './rtc-canonical-range.js';
+
+export { RegionRtcConfirmation } from './rtc-confirmation.js';

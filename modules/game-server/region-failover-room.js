@@ -15,6 +15,7 @@ export function createRegionFailoverRoom({
     onStandby = () => {},
     onAuthority = () => {},
     onCommitted = () => {},
+    rtcTail,
     clock,
     candidatePolicy = {},
     inputOptions,
@@ -32,6 +33,8 @@ export function createRegionFailoverRoom({
     const BATCH_LIMIT = inputOptions?.maxBatchTicks ?? 64;
     let current;
     let fallback;
+    let freeze;
+    let pendingRtcRecovery;
     let reconcilePending;
     let sealPending;
     let sealThrough;
@@ -56,7 +59,35 @@ export function createRegionFailoverRoom({
         return BEST ?? (OTHERS.includes(STANDBY) ? STANDBY : (OTHERS[0] ?? null));
     }
 
+    async function handleRtcTail(state, disconnected) {
+        if (!rtcTail) {
+            return;
+        }
+        const EPOCH = state.group.epoch;
+        if (!freeze || freeze.epoch !== EPOCH) {
+            const NONCE = rtcTail.nonce();
+            const BARRIER = await authority.beginRtcHandoff(EPOCH, {
+                nonce: NONCE,
+                disconnectedHostId: disconnected ? state.group.hostId : null,
+            });
+            if (!BARRIER || closed) {
+                return;
+            }
+            freeze = { epoch: EPOCH, barrier: BARRIER };
+            rtcTail.onFreeze(BARRIER.request);
+        }
+        const RESULT = await authority.finishRtcHandoff(freeze.barrier, rtcTail.decode);
+        if (RESULT.status === 'reconciled') {
+            freeze = undefined;
+            pendingRtcRecovery = RESULT.records;
+        }
+    }
+
     async function reconcileOnce() {
+        if (pendingRtcRecovery) {
+            rtcTail.onRecovered(pendingRtcRecovery);
+            pendingRtcRecovery = undefined;
+        }
         const STATE = await authority.state();
         if (!STATE || closed) {
             return null;
@@ -80,6 +111,8 @@ export function createRegionFailoverRoom({
             });
             if (RESULT.status === 'promoted' || RESULT.status === 'current') {
                 current = RESULT;
+            } else if (RESULT.status === 'rtc-tail-required') {
+                await handleRtcTail(STATE, DISCONNECTED);
             }
         }
         if (closed) {
@@ -137,6 +170,9 @@ export function createRegionFailoverRoom({
 
     return Object.freeze({
         reconcile,
+        acceptRtcReport(senderId, report) {
+            return !closed && freeze !== undefined && isEligible(senderId) && freeze.barrier.report(senderId, report);
+        },
         // Called by the existing authoritative tick clock, not by a browser RAF.
         sealDue,
         receiveFallbackInput(senderId, packet, onAccepted) {
@@ -149,6 +185,7 @@ export function createRegionFailoverRoom({
         },
         dispose() {
             closed = true;
+            freeze = undefined;
             fallback?.dispose();
         },
     });

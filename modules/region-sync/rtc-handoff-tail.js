@@ -49,6 +49,17 @@ export class RegionRtcHandoffTail {
         this.#readThreshold = PEERS.size - Math.min(3, PEERS.size) + 1;
     }
 
+    get request() {
+        return {
+            roomId: this.#group.id,
+            epoch: this.#group.epoch,
+            nonce: this.#nonce,
+            anchorTick: this.#anchor,
+            throughTick: this.#through,
+            voters: [...this.#peers],
+        };
+    }
+
     report(senderId, message) {
         if (
             this.#resolved ||

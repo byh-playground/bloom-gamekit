@@ -1,4 +1,5 @@
 import { REGION_SYNC_VERSION } from './core.js';
+import { matchesRegionRtcRange } from './rtc-canonical-range.js';
 import { RegionRtcHandoffTail } from './rtc-handoff-tail.js';
 import {
     createRoomControls,
@@ -415,7 +416,7 @@ export function createRegionHostAuthority({
                 return true;
             });
         },
-        commit(senderId, proposedPacket) {
+        commit(senderId, proposedPacket, { rtcRange } = {}) {
             const PACKET = acceptPacket(proposedPacket);
             return transaction(async (txn) => {
                 const ROOM = await txn.get(AUTHORITY_KEY);
@@ -431,9 +432,13 @@ export function createRegionHostAuthority({
                 ) {
                     return { status: 'fenced' };
                 }
+                if (rtcRange && PACKET.toTick > (ROOM.rtcGrantedThrough ?? 0)) {
+                    return { status: 'invalid-window' };
+                }
                 if (PACKET.fromTick < ROOM.nextTick) {
                     const RETAINED = await txn.get(BATCH_KEY(PACKET.fromTick));
-                    return sameBatch(RETAINED?.proposal ?? RETAINED?.packet, PACKET)
+                    return sameBatch(RETAINED?.proposal ?? RETAINED?.packet, PACKET) &&
+                        (!rtcRange || matchesRegionRtcRange(rtcRange, publicBatch(RETAINED)))
                         ? {
                               status: 'committed',
                               receipt: receipt(ROOM, RETAINED.packet),
@@ -446,7 +451,7 @@ export function createRegionHostAuthority({
                 }
 
                 const WRITE = prepareRecord(ROOM, PACKET, NOW, senderId);
-                if (!WRITE) {
+                if (!WRITE || (rtcRange && !matchesRegionRtcRange(rtcRange, WRITE.record))) {
                     return { status: 'invalid-command' };
                 }
                 await txn.put(BATCH_KEY(PACKET.fromTick), WRITE.entry);
@@ -511,8 +516,10 @@ export function createRegionHostAuthority({
                 const WRITES = [];
                 for (const RANGE of RESOLVED.ranges) {
                     let packet;
+                    let envelope;
                     try {
-                        packet = acceptPacket(decode(RANGE.bytes));
+                        envelope = decode(RANGE.bytes);
+                        packet = acceptPacket(envelope.proposal ?? envelope);
                     } catch {
                         // An invalid retained record never mutates the committed prefix.
                         return { status: 'invalid-tail' };
@@ -527,7 +534,7 @@ export function createRegionHostAuthority({
                         return { status: 'invalid-tail' };
                     }
                     const WRITE = prepareRecord(next, packet, clock(), ROOM.group.hostId);
-                    if (!WRITE) {
+                    if (!WRITE || (envelope.proposal && !matchesRegionRtcRange(envelope, WRITE.record))) {
                         return { status: 'invalid-tail' };
                     }
                     WRITES.push({ key: BATCH_KEY(packet.fromTick), value: WRITE.entry, record: WRITE.record });

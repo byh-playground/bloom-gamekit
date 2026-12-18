@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRegionHostAuthority } from '../host-authority.js';
+import { createValueCodec } from '../../deterministic/value-codec.js';
+import { createRegionRtcRange, decodeRegionRtcRange, readRegionRtcRange } from '../rtc-canonical-range.js';
 import { sealRegionRtcControlWindow } from '../rtc-control-window.js';
 
 const ROWS = new Map();
@@ -35,6 +37,12 @@ const PACKET = {
     ],
 };
 const LOCAL = sealRegionRtcControlWindow(WINDOW, PACKET);
+const CERTIFIED = createRegionRtcRange(WINDOW, PACKET);
+const RECEIVED = readRegionRtcRange(WINDOW, CERTIFIED.bytes);
+assert.deepEqual(RECEIVED, CERTIFIED);
+const EDITED = { ...decodeRegionRtcRange(CERTIFIED.bytes), suppressed: [] };
+const FALSE_RANGE = createValueCodec().encode(EDITED);
+assert.equal(readRegionRtcRange(WINDOW, FALSE_RANGE), null);
 const SERVER = await AUTHORITY.commit('host', PACKET);
 assert.deepEqual(LOCAL.packet, SERVER.record.packet);
 assert.deepEqual(LOCAL.controls, SERVER.record.controls);

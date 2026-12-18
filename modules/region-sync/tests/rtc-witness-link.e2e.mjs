@@ -3,7 +3,8 @@ import { MessageChannel } from 'node:worker_threads';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRegionInputHost, createRegionInputReplica } from '../core.js';
 import { createRegionInputWire } from '../input-link.js';
-import { RegionRtcWitnessLink } from '../rtc-witness-link.js';
+import { RegionRtcWitnessWire } from '../rtc-witness-wire.js';
+import { RegionRtcWitnessLink, readRegionRtcSeal } from '../rtc-witness-link.js';
 
 const MEMBERS = ['host', 'warm', 'guest', 'late', 'idle'];
 const HOST = MEMBERS[0];
@@ -90,6 +91,11 @@ try {
     assert.equal(PRIMARY.take(), null, 'sending is not acknowledgment');
     const ACK = await waitReceipt(PRIMARY);
     assert.deepEqual(ACK.holders.toSorted(), ['guest', 'host', 'warm']);
+    const SEAL = PRIMARY.sealedFrame(ACK.record);
+    const WIRE = new RegionRtcWitnessWire();
+    assert.equal(await readRegionRtcSeal(WIRE, 'guest', GROUP, SEAL), null);
+    assert.equal(await readRegionRtcSeal(WIRE, HOST, { ...GROUP, epoch: GROUP.epoch + 1 }, SEAL), null);
+    assert.deepEqual((await readRegionRtcSeal(WIRE, HOST, GROUP, SEAL)).bytes, BYTES);
     const EXACT = BATCHES.get('guest')[0];
     assert.deepEqual(EXACT.bytes, BYTES);
     PRIMARY.freeze();

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { createValueCodec } from '../../deterministic/value-codec.js';
+import { createRegionRtcRange, decodeRegionRtcRange } from '../rtc-canonical-range.js';
 import { createMemoryRegionHostAuthority } from '../../game-server/region-memory-authority.js';
 const MEMBERS = ['host', 'warm', 'guest1', 'guest2', 'guest3'];
 const ROOM_PLAYERS = [...MEMBERS, ...Array.from({ length: 25 }, (_, index) => 'room-' + index)];
-const CODEC = createValueCodec();
 for (const OBSERVED of [20, 21]) {
     let now = 100;
     const AUTHORITY = createMemoryRegionHostAuthority({
@@ -23,7 +22,8 @@ for (const OBSERVED of [20, 21]) {
     };
     await AUTHORITY.open({ id: 'soul', hostId: 'host', players: ROOM_PLAYERS, tick: 20 });
     await AUTHORITY.setStandby(0, 'warm');
-    assert.equal((await AUTHORITY.grantRtcControlWindow('host', 0, 25, MEMBERS)).status, 'granted');
+    const WINDOW = await AUTHORITY.grantRtcControlWindow('host', 0, 25, MEMBERS);
+    assert.equal(WINDOW.status, 'granted');
     assert.equal(
         (await AUTHORITY.grantRtcControlWindow('host', 0, 24, ['host', 'guest1'])).status,
         'invalid-witness-roster',
@@ -44,7 +44,7 @@ for (const OBSERVED of [20, 21]) {
     for (const ID of ['guest2', 'guest3']) {
         assert(FREEZE.report(ID, { ...SCOPE, observedNextTick: 20, ranges: [] }));
     }
-    assert.equal((await AUTHORITY.finishRtcHandoff(FREEZE, CODEC.decode)).status, 'waiting');
+    assert.equal((await AUTHORITY.finishRtcHandoff(FREEZE, decodeRegionRtcRange)).status, 'waiting');
     assert.equal((await AUTHORITY.state()).nextTick, 20);
     assert(
         FREEZE.report('guest1', {
@@ -54,19 +54,19 @@ for (const OBSERVED of [20, 21]) {
                 {
                     fromTick: 20,
                     toTick: 21,
-                    bytes: CODEC.encode(PACKET),
+                    bytes: createRegionRtcRange(WINDOW, PACKET).bytes,
                 },
             ],
         }),
     );
-    const ADOPTED = await AUTHORITY.finishRtcHandoff(FREEZE, CODEC.decode);
+    const ADOPTED = await AUTHORITY.finishRtcHandoff(FREEZE, decodeRegionRtcRange);
     assert.equal(ADOPTED.status, 'reconciled');
     assert.equal(ADOPTED.nextTick, 21);
     assert.deepEqual(
         ADOPTED.records.map(({ packet }) => packet),
         [PACKET],
     );
-    assert.equal((await AUTHORITY.finishRtcHandoff(FREEZE, CODEC.decode)).status, 'fenced');
+    assert.equal((await AUTHORITY.finishRtcHandoff(FREEZE, decodeRegionRtcRange)).status, 'fenced');
     now += 1;
     const REPLACEMENT = await AUTHORITY.recover(0, { disconnectedHostId: 'host', standbyUnavailable: true });
     assert.equal(REPLACEMENT.status, 'promoted');
