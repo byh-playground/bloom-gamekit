@@ -130,3 +130,49 @@ test('adaptive head catches up only within per-frame limits, never rewinds from 
     assert.equal(STATE.value, 7);
     assert.equal(WORLD.primed, false);
 });
+
+test('equal RTT does not prove phase under asymmetric legs; different monotonic origins and drift remain bounded', () => {
+    const OPTIONS = { tickRate: 20, reservationWindowTicks: 12, epoch: 1 };
+    const OUTBOUND_SLOW = createAuthorityTickClock(OPTIONS);
+    const INBOUND_SLOW = createAuthorityTickClock(OPTIONS);
+    const DIFFERENT_ORIGIN = createAuthorityTickClock(OPTIONS);
+    // Same wall-clock 120ms RTT, host's tick sampled by the request handler.
+    // 100ms outbound sampled tick 102; 20ms outbound sampled tick 100.
+    assert.equal(OUTBOUND_SLOW.observe({ epoch: 1, tick: 102, sentAtMs: 0, receivedAtMs: 120 }), true);
+    assert.equal(INBOUND_SLOW.observe({ epoch: 1, tick: 100, sentAtMs: 0, receivedAtMs: 120 }), true);
+    assert.equal(DIFFERENT_ORIGIN.observe({ epoch: 1, tick: 100, sentAtMs: 8100, receivedAtMs: 8220 }), true);
+    assert.equal(OUTBOUND_SLOW.readEstimate(120).estimatedNextTick, 103.2);
+    assert.equal(INBOUND_SLOW.readEstimate(120).estimatedNextTick, 101.2);
+    assert.equal(DIFFERENT_ORIGIN.readEstimate(8220).estimatedNextTick, 101.2);
+    const DEMAND = { lowerTick: 101, upperTick: 105 };
+    assert.equal(OUTBOUND_SLOW.resolveTick(DEMAND, 120), 105);
+    assert.equal(INBOUND_SLOW.resolveTick(DEMAND, 120), 103);
+    assert.equal(DIFFERENT_ORIGIN.resolveTick(DEMAND, 8220), 103);
+    // A later observation anchors fresh host time even with shifted local origin and clock drift.
+    assert.equal(DIFFERENT_ORIGIN.observe({ epoch: 1, tick: 104, sentAtMs: 8304, receivedAtMs: 8426.4 }), true);
+    assert.equal(DIFFERENT_ORIGIN.readEstimate(8426.4).sampledNextTick, 104);
+    assert.equal(DIFFERENT_ORIGIN.resolveTick({ lowerTick: 107, upperTick: 107 }, 8426.4), 107);
+    assert.equal(DIFFERENT_ORIGIN.resolveTick({ lowerTick: 106, upperTick: 106 }, 8426.4), null);
+});
+test('a fresh forecast cannot hide a bounded already scheduled local input; a stale forecast can', () => {
+    let target = 1;
+    const { ONLINE, WORLD, STATE } = createFixture(
+        () => 2,
+        () => target,
+    );
+    assert.equal(
+        WORLD.submitLocal(1, Uint8Array.of(7), (_sequence, _payload, tick) => tick === 2),
+        true,
+    );
+    ONLINE.advanceFrame({ now: 0, replica: WORLD });
+    assert.equal(WORLD.tick, 2);
+    assert.equal(STATE.value, 0);
+    target = null;
+    ONLINE.advanceFrame({ now: 50, replica: WORLD });
+    assert.equal(WORLD.tick, 2);
+    assert.equal(STATE.value, 0);
+    target = 2;
+    ONLINE.advanceFrame({ now: 100, replica: WORLD });
+    assert.equal(WORLD.tick, 3);
+    assert.equal(STATE.value, 27);
+});

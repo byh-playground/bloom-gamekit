@@ -360,3 +360,5 @@ clock.observe({ epoch: ownerEpoch, tick: pong.nextTick, sentAtMs, receivedAtMs }
 `readEstimate(nowMs)`는 같은 표본의 호스트 `nextTick` 추정과 나이·RTT·지터를 돌려주는 읽기 전용 지표입니다. 복제본의 실행 속도를 변경하지 않습니다. 호출자는 조작을 받기 전에 처음 유효한 표본을 준비하거나, 표본이 없을 때 미송신 입력의 제한된 대기/연결 상태를 명시해야 합니다.
 
 실행 속도까지 권위 클록에 맞추려면 같은 팩토리에 선택적으로 `resolvePredictionTarget`을 넘깁니다. 콜백은 `{ nowMs, localTick, sealedThrough, confirmedBoundary, defaultTargetTick, maxTargetTick }`을 받고 목표 **exclusive** 틱 또는 `null`을 돌려줍니다. 실제 전진은 기존 프레임 실행 횟수·CPU 예산·롤백 창 내에서만 이루어집니다. 이미 목표보다 앞선 클라는 새 예측만 잠시 멈추며, 추정값 때문에 상태를 되돌리지 않습니다. 확정 입력 수신·재실행·확정 상태 전진은 목표 유무와 관계없이 기존대로 처리합니다. 이 옵션을 쓴 복제본은 유효 목표에 도달했을 때 `primed`가 참입니다.
+
+같은 RTT여도 송신·수신 경로가 비대칭이면 중간 지점 추정이 실제 권위 시각과 어긋날 수 있습니다. 따라서 추정은 인증된 표본과 창으로 제한하고 서버의 승인 여부를 대체하지 않습니다. 새 표본에서 전진이 허용될 때 이미 예약한 로컬 입력을 반영할 최소 예측 목표는 확보하되, 앞서가거나 표본이 만료된 상태에선 예측 한도 또는 대기를 우회하지 않습니다.

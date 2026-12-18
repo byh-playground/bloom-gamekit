@@ -633,7 +633,16 @@ export class StarRollbackReplica {
             defaultTargetTick: Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, maxTargetTick),
             maxTargetTick,
         });
-        return Number.isSafeInteger(NEXT) && NEXT >= 0 ? Math.min(NEXT, maxTargetTick) : null;
+        if (!Number.isSafeInteger(NEXT) || NEXT < 0) return null;
+        // An already scheduled local edge should not wait behind a fresh forecast
+        // that would ordinarily permit prediction. Never bypass ahead/stale holds.
+        let target = NEXT;
+        if (NEXT >= this.#tick) {
+            for (const TICK of this.#pending.keys()) {
+                target = Math.max(target, TICK + 1);
+            }
+        }
+        return Math.min(target, maxTargetTick);
     }
 
     #advancePrediction() {
