@@ -96,7 +96,57 @@ export interface ChannelInstancePort {
     reserveIfReset?(channelId: string): ChannelLease | null | Promise<ChannelLease | null>;
     retire(channelId: string): boolean | Promise<boolean>;
 }
-export function createChannelSeats(options: ChannelSeatOptions): ChannelSeats;
+export interface RecoverableChannelSeats extends ChannelSeats {
+    /** Private RAM only: serialized bearer tickets must not be persisted or logged. */
+    captureRecovery(boundary: { roomId: string; epoch: number }): string;
+}
+export function createChannelSeats(options: ChannelSeatOptions): RecoverableChannelSeats;
+export function restoreChannelSeats(
+    raw: string,
+    proof: {
+        roomId: string;
+        epoch: number;
+        nextEpoch: number;
+        cutoffAt: number;
+        sha256: string;
+        options: ChannelSeatOptions;
+    },
+): Promise<RecoverableChannelSeats>;
+
+export type RoomCutoverBoundary = Readonly<{ roomId: string; epoch: number; through: number }>;
+export type RoomCutoverChallenge = Readonly<{ roomId: string; epoch: number; nonce: string }>;
+export type RoomCutoverClosure = RoomCutoverBoundary & RoomCutoverChallenge;
+export type RoomCutoverOwner<Identity> = Readonly<{ roomId: string; epoch: number; identity: Identity }>;
+export interface ExactRoomCutoverPort<Identity, Proof, Closure extends RoomCutoverClosure> {
+    readOwner(): RoomCutoverOwner<Identity> | null;
+    sendChallenge(owner: RoomCutoverOwner<Identity>, challenge: RoomCutoverChallenge): boolean;
+    proveTerminal(owner: RoomCutoverOwner<Identity>, closure: Closure): Proof | null;
+    fenceOwner(owner: RoomCutoverOwner<Identity>): boolean;
+    prepareSuccessor(
+        boundary: RoomCutoverBoundary,
+        nextEpoch: number,
+        proof: Proof,
+        signal: AbortSignal,
+    ): ({ publish(): boolean; abort?(): void } | null) | Promise<{ publish(): boolean; abort?(): void } | null>;
+}
+export class ExactRoomCutover<Identity, Proof, Closure extends RoomCutoverClosure = RoomCutoverClosure> {
+    constructor(options: {
+        port: ExactRoomCutoverPort<Identity, Proof, Closure>;
+        now(): number;
+        nonce(): string;
+        timeoutMs?: number;
+    });
+    readonly phase: 'open' | 'requested' | 'frozen' | 'restoring' | 'resumed' | 'failed-closed';
+    request(): RoomCutoverChallenge | false;
+    expire(): boolean;
+    accept(sender: Identity, closure: Closure): RoomCutoverBoundary | null;
+    resume(
+        nextEpoch: number,
+    ): Promise<
+        | Readonly<{ status: 'resumed'; epoch: number; boundary: RoomCutoverBoundary }>
+        | Readonly<{ status: 'unavailable' | 'failed-closed' }>
+    >;
+}
 export function createChannelDirectory(options: {
     instances: ChannelInstancePort[];
     maxChannels: number;

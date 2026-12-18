@@ -135,6 +135,152 @@ export class RegionInputHost {
         this.#nextTick = integer(tick, 'tick');
     }
 
+    /** Cold-path copy for successor transport to replay already accepted ordered inputs. */
+    readOpenReservations() {
+        let tick = -1;
+        let order = 0;
+        return this.#pending.map((command) => {
+            if (command.tick !== tick) {
+                tick = command.tick;
+                order = 0;
+            }
+            return Object.freeze({
+                tick,
+                order: order++,
+                playerIndex: this.playerIndex(command.playerId),
+                sequence: command.sequence,
+                payload: command.payload.slice(),
+            });
+        });
+    }
+
+    /** Cold-path RAM capture. Bind its exact bytes to trusted checkpoint evidence outside the host. */
+    captureRecovery() {
+        return JSON.stringify({
+            schema: 1,
+            group: this.#group,
+            limits: this.#limits,
+            nextTick: this.#nextTick,
+            stopTick: Number.isFinite(this.#stopTick) ? this.#stopTick : null,
+            admissions: this.#players.ids
+                .slice(this.#group.players.length)
+                .map((playerId) => [playerId, this.#players.ticks[this.playerIndex(playerId)]]),
+            sequences: [...this.#sequences],
+            reservedThrough: [...this.#reservedThrough],
+            pending: this.#pending.map(({ tick, playerId, sequence, payload }) => [
+                tick,
+                playerId,
+                sequence,
+                [...payload],
+            ]),
+        });
+    }
+
+    /**
+     * Restore an exact same-epoch host snapshot while fenced. The caller must obtain the digest from independent,
+     * authenticated boundary evidence, not from the same untrusted payload. This does not grant ownership or prove
+     * that a crashed host never produced a newer boundary.
+     */
+    static async restoreRecovery(raw, { group, nextTick, sha256, options } = {}) {
+        const HOST = new RegionInputHost({ group, tick: nextTick, options });
+        integer(nextTick, 'recovery boundary');
+        const LIMIT = HOST.#limits;
+        const MAX_SIZE = Math.min(
+            16 * 1024 * 1024,
+            4096 + LIMIT.maxPlayers * 3200 + LIMIT.maxPendingCommands * (4 * LIMIT.maxPayloadBytes + 1024),
+        );
+        if (typeof raw !== 'string' || raw.length > MAX_SIZE || !/^[0-9a-f]{64}$/.test(sha256 ?? '')) {
+            throw new TypeError('Invalid region recovery proof');
+        }
+        const HASH = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+        const ACTUAL = [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+        if (ACTUAL !== sha256) {
+            throw new Error('Region recovery digest mismatch');
+        }
+        const SNAPSHOT = JSON.parse(raw);
+        if (
+            SNAPSHOT?.schema !== 1 ||
+            SNAPSHOT.nextTick !== HOST.nextTick ||
+            JSON.stringify(SNAPSHOT.group) !== JSON.stringify(HOST.group) ||
+            !Object.keys(LIMIT).every((key) => LIMIT[key] === SNAPSHOT.limits?.[key])
+        ) {
+            throw new Error('Region recovery boundary, epoch, group, or limits mismatch');
+        }
+        HOST.#restoreRecoveryState(SNAPSHOT);
+        if (HOST.captureRecovery() !== raw) {
+            throw new Error('Region recovery not canonical');
+        }
+        return HOST;
+    }
+
+    #restoreRecoveryState(snapshot) {
+        const LIMIT = this.#limits;
+        const {
+            admissions: ADMISSIONS,
+            sequences: SEQUENCES,
+            reservedThrough: RESERVED_THROUGH,
+            pending: PENDING,
+            stopTick: STOP_TICK,
+        } = snapshot;
+        if (
+            !Array.isArray(ADMISSIONS) ||
+            !Array.isArray(SEQUENCES) ||
+            !Array.isArray(RESERVED_THROUGH) ||
+            !Array.isArray(PENDING) ||
+            ADMISSIONS.length > LIMIT.maxPlayers - this.#players.ids.length ||
+            SEQUENCES.length > LIMIT.maxPlayers ||
+            RESERVED_THROUGH.length !== (LIMIT.reservationWindowTicks ? SEQUENCES.length : 0) ||
+            PENDING.length > LIMIT.maxPendingCommands
+        ) {
+            throw new TypeError('Invalid region recovery state');
+        }
+        for (const [ID, TICK] of ADMISSIONS) {
+            authorizeAdmission(this.#players, this.#group, LIMIT.maxPlayers, ID, TICK, 0);
+        }
+        for (const [ID, SEQUENCE] of SEQUENCES) {
+            if (!this.isPlayerActive(ID) || this.#sequences.has(ID)) {
+                throw new RangeError('Invalid recovery high-water player');
+            }
+            this.#sequences.set(ID, integer(SEQUENCE, 'recovery sequence'));
+        }
+        for (const [ID, TICK] of RESERVED_THROUGH) {
+            if (!this.#sequences.has(ID) || this.#reservedThrough.has(ID)) {
+                throw new RangeError('Invalid recovery reservation player');
+            }
+            this.#reservedThrough.set(ID, integer(TICK, 'recovery reservation'));
+        }
+        const PENDING_SEQUENCES = new Map();
+        for (const [TICK, PLAYER_ID, SEQUENCE, PAYLOAD] of PENDING) {
+            const HIGH = this.#sequences.get(PLAYER_ID);
+            integer(TICK, 'recovery pending tick', this.#pending.at(-1)?.tick ?? this.#nextTick);
+            if (
+                HIGH === undefined ||
+                TICK - this.#nextTick >= LIMIT.maxBufferedTicks ||
+                (LIMIT.reservationWindowTicks && TICK > this.#reservedThrough.get(PLAYER_ID)) ||
+                !Array.isArray(PAYLOAD) ||
+                PAYLOAD.length > LIMIT.maxPayloadBytes
+            ) {
+                throw new RangeError('Invalid region recovery pending command');
+            }
+            integer(SEQUENCE, 'pending sequence', (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1, HIGH);
+            PENDING_SEQUENCES.set(PLAYER_ID, SEQUENCE);
+            this.#pending.push({
+                tick: TICK,
+                playerId: PLAYER_ID,
+                sequence: SEQUENCE,
+                payload: Uint8Array.from(PAYLOAD, (byte) => integer(byte, 'pending byte', 0, 255)),
+            });
+        }
+        for (const [ID, SEQUENCE] of PENDING_SEQUENCES) {
+            if (this.#sequences.get(ID) !== SEQUENCE) {
+                throw new RangeError('Incomplete region recovery pending sequence');
+            }
+        }
+        if (STOP_TICK !== null) {
+            this.stopAt(STOP_TICK);
+        }
+    }
+
     get group() {
         return this.#group;
     }

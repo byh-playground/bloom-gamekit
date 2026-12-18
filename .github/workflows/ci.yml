@@ -48,6 +48,8 @@ jobs:
               run: |
                   node modules/region-sync/tests/region-sync.e2e.mjs
                   node modules/transport/tests/relay.e2e.mjs
+            - name: Verify exact room cutover source contracts
+              run: node --test modules/region-sync/tests/host-recovery.mjs modules/game-server/tests/channel-seat-recovery.mjs modules/game-server/tests/exact-room-cutover.mjs
             - name: Build standalone HTML previews
               run: npm run build:previews
             - name: Verify rendering browser scenarios on PBR changes
@@ -79,6 +81,8 @@ jobs:
                   set -euo pipefail
                   manifest="$(node project/verify-dist.mjs)"
                   echo "sha256=$manifest" >> "$GITHUB_OUTPUT"
+                  printf 'Verified manifest SHA-256: %s\n' "$manifest"
+                  sha256sum dist/game-server.js dist/multiplayer.js dist/region-sync.js
 
     publish-dist:
         name: Update dist branch

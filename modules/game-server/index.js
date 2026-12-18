@@ -95,6 +95,13 @@ export function createAuthoritativeSession({
 export { createStarRelayClock } from './star-relay-clock.js';
 export { createRelayRuntime } from './relay-runtime.js';
 
-export { createChannelDirectory, createChannelSeats, createMemoryChannelInstance } from './channel-pool.js';
+export {
+    createChannelDirectory,
+    createChannelSeats,
+    createMemoryChannelInstance,
+    restoreChannelSeats,
+} from './channel-pool.js';
 
 export { createOneToOneMatchmaker } from './matchmaker.js';
+
+export { ExactRoomCutover } from './exact-room-cutover.js';
