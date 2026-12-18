@@ -4665,7 +4665,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.69.5";
+var VERSION = "0.69.6";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -8578,6 +8578,10 @@ var StarRollbackReplica = class {
   #window;
   #tickMs;
   #reservationLeadTicks;
+  #resolveReservationTick;
+  #resolvePredictionTarget;
+  #predictionReady = false;
+  #lastReservedTick = -1;
   #primeHeadroomTicks;
   #maxHistoryBytes;
   #maxGraphHistoryBytes;
@@ -8618,6 +8622,8 @@ var StarRollbackReplica = class {
     confirmedSnapshotIntervalTicks,
     checksumIntervalTicks,
     reservationLeadTicks,
+    resolveReservationTick,
+    resolvePredictionTarget,
     primeHeadroomTicks = 0,
     pollAcceptedCommands,
     onEvent,
@@ -8650,6 +8656,14 @@ var StarRollbackReplica = class {
     this.#playerId = localPlayerId;
     this.#window = windowTicks;
     this.#tickMs = tickMs;
+    if (resolveReservationTick !== void 0 && (typeof resolveReservationTick !== "function" || reservationLeadTicks === void 0)) {
+      throw new TypeError("Reservation target resolver requires reserved star input");
+    }
+    this.#resolveReservationTick = resolveReservationTick;
+    if (resolvePredictionTarget !== void 0 && typeof resolvePredictionTarget !== "function") {
+      throw new TypeError("Invalid prediction target resolver");
+    }
+    this.#resolvePredictionTarget = resolvePredictionTarget;
     this.#reservationLeadTicks = reservationLeadTicks;
     this.#primeHeadroomTicks = primeHeadroomTicks;
     this.#maxHistoryBytes = maxHistoryBytes;
@@ -8682,6 +8696,9 @@ var StarRollbackReplica = class {
   }
   /** True once the live world has reached its preferred execution headroom. */
   get primed() {
+    if (this.#resolvePredictionTarget) {
+      return this.#predictionReady;
+    }
     return this.#primeHeadroomTicks === 0 || this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks;
   }
   get failed() {
@@ -8836,12 +8853,19 @@ var StarRollbackReplica = class {
     const OWNED = Uint8Array.from(payload);
     this.#busy = true;
     try {
-      const REQUESTED = Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+      const DEFAULT_TICK = Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+      const REQUESTED = this.#chooseReservationTick(sequence, DEFAULT_TICK);
+      if (REQUESTED === null) {
+        return false;
+      }
       const OUTBOUND = Uint8Array.from(OWNED);
       if ((RESERVED ? send(sequence, OUTBOUND, REQUESTED) : send(sequence, OUTBOUND)) !== true) {
         return false;
       }
       this.#lastSubmitted = sequence;
+      if (this.#resolveReservationTick) {
+        this.#lastReservedTick = REQUESTED;
+      }
       const TICK2 = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
       const LIMIT = this.confirmedBoundary + this.#window;
       const AT_LIVE_LIMIT = this.#primeHeadroomTicks > 0 && TICK2 === this.#tick && TICK2 === LIMIT;
@@ -8862,6 +8886,31 @@ var StarRollbackReplica = class {
       this.#busy = false;
       this.#drainReceipts();
     }
+  }
+  #chooseReservationTick(sequence, defaultTick) {
+    if (!this.#resolveReservationTick) {
+      return defaultTick;
+    }
+    const LOWER = Math.max(this.#tick, this.#replica.sealedThrough, this.#lastReservedTick);
+    const LIMIT = this.confirmedBoundary + this.#window;
+    const SPEC_MAX = LIMIT - Number(!(this.#primeHeadroomTicks > 0 && this.#tick === LIMIT));
+    const UPPER = Math.min(SPEC_MAX, this.#replica.stopTick - 1);
+    if (LOWER > UPPER) {
+      return null;
+    }
+    const CHOSEN = this.#resolveReservationTick({
+      sequence,
+      localTick: this.#tick,
+      sealedThrough: this.#replica.sealedThrough,
+      confirmedBoundary: this.confirmedBoundary,
+      defaultTick,
+      lowerTick: LOWER,
+      upperTick: UPPER
+    });
+    if (!Number.isSafeInteger(CHOSEN) || CHOSEN < LOWER || CHOSEN > UPPER || !this.#replica.isPlayerActive(this.#playerId, CHOSEN)) {
+      return null;
+    }
+    return CHOSEN;
   }
   /** Stage an ordered reservation for future speculative work without advancing or invalidating the world. */
   receiveAcceptedCommand(command) {
@@ -9007,6 +9056,29 @@ var StarRollbackReplica = class {
     } else {
       this.#confirmedCommands[tick - this.#anchorTick] = commands;
     }
+  }
+  #predictionTarget(nowMs, maxTargetTick) {
+    if (!this.#resolvePredictionTarget) {
+      return maxTargetTick;
+    }
+    const NEXT = this.#resolvePredictionTarget({
+      nowMs,
+      localTick: this.#tick,
+      sealedThrough: this.#replica.sealedThrough,
+      confirmedBoundary: this.confirmedBoundary,
+      defaultTargetTick: Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, maxTargetTick),
+      maxTargetTick
+    });
+    if (!Number.isSafeInteger(NEXT) || NEXT < 0) {
+      return null;
+    }
+    let target = NEXT;
+    if (NEXT >= this.#tick) {
+      for (const TICK2 of this.#pending.keys()) {
+        target = Math.max(target, TICK2 + 1);
+      }
+    }
+    return Math.min(target, maxTargetTick);
   }
   #advancePrediction() {
     this.#apply(this.#tick, this.#predictionCommands(this.#tick), true, false);
@@ -9188,12 +9260,10 @@ var StarRollbackReplica = class {
       this.#sealed = null;
       this.#retireAccepted(this.confirmedBoundary);
       const CAN_PREDICT = !recovering && (this.#replica.group.players.includes(this.#playerId) || this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1));
-      if (this.#primeHeadroomTicks > 0 && CAN_PREDICT) {
-        const FLOOR = Math.min(
-          this.#replica.sealedThrough + this.#primeHeadroomTicks,
-          this.confirmedBoundary + this.#window,
-          this.#replica.stopTick
-        );
+      const MAX_TARGET = Math.min(this.confirmedBoundary + this.#window, this.#replica.stopTick);
+      const PREDICTION_TARGET = CAN_PREDICT ? this.#predictionTarget(now, MAX_TARGET) : null;
+      if ((this.#primeHeadroomTicks > 0 || this.#resolvePredictionTarget) && PREDICTION_TARGET !== null) {
+        const FLOOR = this.#resolvePredictionTarget ? PREDICTION_TARGET : Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, MAX_TARGET);
         while (this.#tick < FLOOR && this.#tick >= this.#replica.sealedThrough && count < maxSteps && (count === 0 || nowMs() - START < budgetMs)) {
           this.#advancePrediction();
           changed = true;
@@ -9201,13 +9271,14 @@ var StarRollbackReplica = class {
         }
       }
       const IMMEDIATE_INPUT = this.#primeHeadroomTicks > 0 && this.#pending.has(this.#tick);
-      if (CAN_PREDICT && count < maxSteps && this.#tick >= this.#replica.sealedThrough && this.#tick < this.#replica.stopTick && this.#tick - this.confirmedBoundary < this.#window && (IMMEDIATE_INPUT || this.#nextPredictionAt === null || this.#nextPredictionAt <= now) && (count === 0 || nowMs() - START < budgetMs)) {
+      if (PREDICTION_TARGET !== null && this.#tick < PREDICTION_TARGET && count < maxSteps && this.#tick >= this.#replica.sealedThrough && this.#tick < this.#replica.stopTick && this.#tick - this.confirmedBoundary < this.#window && (IMMEDIATE_INPUT || this.#nextPredictionAt === null || this.#nextPredictionAt <= now) && (count === 0 || nowMs() - START < budgetMs)) {
         const DUE = this.#nextPredictionAt;
         this.#nextPredictionAt = (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
         this.#advancePrediction();
         changed = true;
         count++;
       }
+      this.#predictionReady = PREDICTION_TARGET !== null && this.#tick >= PREDICTION_TARGET;
       return { count, changed };
     } catch (error) {
       this.#failed = true;
@@ -9664,6 +9735,82 @@ function createMultiplayerInputBridge({ actions, readHeld, encodeEdge = () => nu
   });
 }
 
+// modules/multiplayer/authority-tick-clock.js
+function createAuthorityTickClock({
+  tickRate,
+  reservationWindowTicks,
+  maxSampleAgeMs = 500,
+  maxRttMs = 400,
+  minLeadTicks = 1,
+  epoch = 0
+} = {}) {
+  const VALID = Number.isSafeInteger(tickRate) && tickRate >= 1 && tickRate <= 240 && Number.isSafeInteger(reservationWindowTicks) && reservationWindowTicks >= 1 && reservationWindowTicks <= 32 && Number.isFinite(maxSampleAgeMs) && maxSampleAgeMs > 0 && Number.isFinite(maxRttMs) && maxRttMs > 0 && Number.isSafeInteger(minLeadTicks) && minLeadTicks >= 0 && minLeadTicks < reservationWindowTicks && Number.isSafeInteger(epoch) && epoch >= 0;
+  if (!VALID) {
+    throw new RangeError("Invalid authority clock settings");
+  }
+  const STEP_MS = 1e3 / tickRate;
+  let generation = epoch;
+  let probe = null;
+  let jitterMs = 0;
+  function hasFreshProbe(nowMs) {
+    return probe !== null && Number.isFinite(nowMs) && nowMs >= probe.receivedAtMs && nowMs - probe.receivedAtMs <= maxSampleAgeMs;
+  }
+  return Object.freeze({
+    /** Call only after the authority connector authenticates a new epoch. */
+    reset(newEpoch) {
+      if (!Number.isSafeInteger(newEpoch) || newEpoch <= generation) {
+        return false;
+      }
+      generation = newEpoch;
+      probe = null;
+      jitterMs = 0;
+      return true;
+    },
+    observe({ epoch: seenEpoch, tick, sentAtMs, receivedAtMs } = {}) {
+      if (seenEpoch !== generation || !Number.isSafeInteger(tick) || tick < 0 || !Number.isFinite(sentAtMs) || sentAtMs < 0 || !Number.isFinite(receivedAtMs) || receivedAtMs < sentAtMs || receivedAtMs - sentAtMs > maxRttMs || probe && (sentAtMs <= probe.sentAtMs || receivedAtMs < probe.receivedAtMs || tick < probe.tick)) {
+        return false;
+      }
+      const RTT_MS = receivedAtMs - sentAtMs;
+      if (probe) {
+        jitterMs += (Math.abs(RTT_MS - probe.rttMs) - jitterMs) / 4;
+      }
+      probe = { tick, sentAtMs, receivedAtMs, rttMs: RTT_MS };
+      return true;
+    },
+    /** Advisory host clock. Never advances simulation or certifies an input/tick. */
+    readEstimate(nowMs) {
+      if (!hasFreshProbe(nowMs)) {
+        return null;
+      }
+      return {
+        epoch: generation,
+        sampledNextTick: probe.tick,
+        estimatedNextTick: probe.tick + (nowMs - probe.sentAtMs - probe.rttMs / 2) / STEP_MS,
+        ageMs: nowMs - probe.receivedAtMs,
+        rttMs: probe.rttMs,
+        jitterMs
+      };
+    },
+    /**
+     * Inclusive caller limits. Estimate a room tick at input arrival from
+     * midpoint + estimated uplink + RTT variation; one native tick of
+     * default lead covers unknown phase. Never exceed the newest observed
+     * host admission window. No fresh/safe target returns null, not a catch-up.
+     * It is a scheduling hint, never proof of remote admission; the host
+     * still applies its normal late/too-far checks.
+     */
+    resolveTick({ lowerTick, upperTick } = {}, nowMs) {
+      if (!hasFreshProbe(nowMs) || !Number.isSafeInteger(lowerTick) || lowerTick < 0 || !Number.isSafeInteger(upperTick) || lowerTick > upperTick) {
+        return null;
+      }
+      const ARRIVAL_TICKS = Math.floor((nowMs - probe.sentAtMs + jitterMs) / STEP_MS);
+      const TARGET = Math.max(lowerTick, probe.tick + ARRIVAL_TICKS + minLeadTicks);
+      const MAX = Math.min(upperTick, probe.tick + reservationWindowTicks - 1);
+      return Number.isSafeInteger(TARGET) && TARGET <= MAX ? TARGET : null;
+    }
+  });
+}
+
 // modules/multiplayer/index.js
 function number(value, label, min, max) {
   if (!Number.isFinite(value) || value < min || value > max) {
@@ -9918,6 +10065,8 @@ var MultiplayerController = class {
     localPlayerId,
     adapter,
     pollAcceptedCommands,
+    resolveReservationTick,
+    resolvePredictionTarget,
     onEvent,
     onConfirmed
   } = {}) {
@@ -9938,6 +10087,8 @@ var MultiplayerController = class {
       localPlayerId,
       adapter,
       pollAcceptedCommands,
+      resolveReservationTick,
+      resolvePredictionTarget,
       onEvent,
       onConfirmed,
       tickMs: this.#settings.tickMs,
@@ -10179,6 +10330,7 @@ export {
   RenderObject,
   SpritePose,
   TransformPose,
+  createAuthorityTickClock,
   createCheckpointCatchUp,
   createDesyncVote,
   createMultiplayerInputBridge,
