@@ -454,17 +454,14 @@ function createRelayRuntime({
 }
 
 // modules/game-server/channel-pool.js
-function createChannelSeats({
-  capacity,
-  reservationMs = 12e3,
-  reconnectMs = 3e4,
-  now = Date.now,
-  token = () => crypto.randomUUID()
-}) {
+function createChannelSeats(options) {
+  return createSeats(options);
+}
+function createSeats({ capacity, reservationMs = 12e3, reconnectMs = 3e4, now = Date.now, token = () => crypto.randomUUID() }, entries = []) {
   if (!Number.isSafeInteger(capacity) || capacity < 1 || !Number.isFinite(reservationMs) || reservationMs <= 0 || !Number.isFinite(reconnectMs) || reconnectMs < 0) {
     throw new RangeError("Invalid channel seat options");
   }
-  const SEATS = /* @__PURE__ */ new Map();
+  const SEATS = new Map(entries);
   function sweep(at) {
     for (const [KEY, SEAT] of SEATS) {
       if (SEAT.expiresAt <= at) {
@@ -474,6 +471,10 @@ function createChannelSeats({
   }
   function activate(key) {
     const CONNECTION = token();
+    const RETIRED = SEATS.get(key)?.retiredConnection;
+    if (RETIRED !== void 0 && RETIRED === CONNECTION) {
+      throw new Error("Connection issuer reused a fenced connection token");
+    }
     SEATS.set(key, { phase: "active", expiresAt: Infinity, connection: CONNECTION });
     return CONNECTION;
   }
@@ -489,6 +490,27 @@ function createChannelSeats({
     return { status: "resumed", connection: activate(ticket) };
   }
   return {
+    /** Capture only a certified cutoff; contains bearer tickets and must stay in trusted RAM. */
+    captureRecovery({ roomId, epoch }) {
+      const CUTOFF_AT = now();
+      assertSeatBoundary(roomId, epoch, CUTOFF_AT);
+      sweep(CUTOFF_AT);
+      return JSON.stringify({
+        schema: 1,
+        roomId,
+        epoch,
+        cutoffAt: CUTOFF_AT,
+        capacity,
+        reservationMs,
+        reconnectMs,
+        entries: [...SEATS].map(([ticket, seat]) => [
+          ticket,
+          seat.phase,
+          seat.phase === "active" ? null : seat.expiresAt,
+          seat.phase === "active" ? seat.connection : seat.retiredConnection ?? null
+        ])
+      });
+    },
     get size() {
       sweep(now());
       return SEATS.size;
@@ -529,6 +551,84 @@ function createChannelSeats({
       return SEATS.get(ticket)?.phase === "reserved" && SEATS.delete(ticket);
     }
   };
+}
+function validSeatToken(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 512;
+}
+function assertSeatBoundary(roomId, epoch, cutoffAt) {
+  if (!validSeatToken(roomId) || !Number.isSafeInteger(epoch) || epoch < 0 || !Number.isFinite(cutoffAt)) {
+    throw new RangeError("Invalid seat recovery boundary");
+  }
+}
+function recoverSeatEntries(entries, capacity, cutoffAt, reconnectMs, reservationMs, restoredAt) {
+  if (!Array.isArray(entries) || entries.length > capacity) {
+    throw new RangeError("Invalid seat recovery occupancy");
+  }
+  const SEATS = /* @__PURE__ */ new Map();
+  for (const ROW of entries) {
+    if (!Array.isArray(ROW) || ROW.length !== 4) {
+      throw new RangeError("Invalid seat recovery record");
+    }
+    const [TICKET, PHASE, EXPIRY, CONNECTION] = ROW;
+    if (!validSeatToken(TICKET) || SEATS.has(TICKET)) {
+      throw new RangeError("Invalid seat recovery ticket");
+    }
+    if (PHASE === "active") {
+      if (EXPIRY !== null || !validSeatToken(CONNECTION)) {
+        throw new RangeError("Invalid seat recovery connection");
+      }
+      const HELD_UNTIL = cutoffAt + reconnectMs;
+      SEATS.set(
+        TICKET,
+        HELD_UNTIL > restoredAt ? { phase: "held", expiresAt: HELD_UNTIL, retiredConnection: CONNECTION } : null
+      );
+    } else if (PHASE === "held" || PHASE === "reserved") {
+      if (!Number.isFinite(EXPIRY) || EXPIRY <= cutoffAt || EXPIRY > cutoffAt + (PHASE === "held" ? reconnectMs : reservationMs) || CONNECTION !== null && (PHASE !== "held" || !validSeatToken(CONNECTION))) {
+        throw new RangeError("Invalid seat recovery expiry");
+      }
+      SEATS.set(
+        TICKET,
+        EXPIRY > restoredAt ? { phase: PHASE, expiresAt: EXPIRY, retiredConnection: CONNECTION ?? void 0 } : null
+      );
+    } else {
+      throw new RangeError("Invalid seat recovery phase");
+    }
+  }
+  return [...SEATS].filter(([, seat]) => seat !== null);
+}
+async function restoreChannelSeats(raw, { roomId, epoch, nextEpoch, cutoffAt, sha256, options }) {
+  assertSeatBoundary(roomId, epoch, cutoffAt);
+  if (!Number.isSafeInteger(nextEpoch) || nextEpoch <= epoch) {
+    throw new RangeError("Seat recovery requires a newer fenced epoch");
+  }
+  const {
+    capacity: CAPACITY,
+    reservationMs: RESERVATION_MS = 12e3,
+    reconnectMs: RECONNECT_MS = 3e4,
+    now: CLOCK = Date.now
+  } = options;
+  createSeats(options);
+  const MAX_SIZE = Math.min(16 * 1024 * 1024, 4096 + CAPACITY * 6300);
+  if (typeof raw !== "string" || raw.length > MAX_SIZE || !/^[0-9a-f]{64}$/.test(sha256 ?? "")) {
+    throw new TypeError("Invalid seat recovery proof");
+  }
+  const HASH = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+  const ACTUAL = [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (ACTUAL !== sha256) {
+    throw new Error("Seat recovery digest mismatch");
+  }
+  const SNAPSHOT = JSON.parse(raw);
+  if (SNAPSHOT?.schema !== 1 || SNAPSHOT.roomId !== roomId || SNAPSHOT.epoch !== epoch || SNAPSHOT.cutoffAt !== cutoffAt || SNAPSHOT.capacity !== CAPACITY || SNAPSHOT.reservationMs !== RESERVATION_MS || SNAPSHOT.reconnectMs !== RECONNECT_MS) {
+    throw new Error("Seat recovery room, epoch, boundary, or limits mismatch");
+  }
+  const AT = CLOCK();
+  if (!Number.isFinite(AT) || AT < cutoffAt) {
+    throw new RangeError("Seat recovery clock is behind the certified cutoff");
+  }
+  return createSeats(
+    options,
+    recoverSeatEntries(SNAPSHOT.entries, CAPACITY, cutoffAt, RECONNECT_MS, RESERVATION_MS, AT)
+  );
 }
 function createChannelDirectory({
   instances,
@@ -943,6 +1043,124 @@ function createOneToOneMatchmaker({
   };
 }
 
+// modules/game-server/exact-room-cutover.js
+var ExactRoomCutover = class {
+  #port;
+  #now;
+  #nonce;
+  #timeout;
+  #state = { phase: "open" };
+  constructor({ port, now, nonce, timeoutMs = 1e3 }) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || typeof now !== "function" || typeof nonce !== "function" || ["readOwner", "sendChallenge", "proveTerminal", "fenceOwner", "prepareSuccessor"].some(
+      (key) => typeof port?.[key] !== "function"
+    )) {
+      throw new TypeError("Invalid exact room cutover capabilities");
+    }
+    this.#port = port;
+    this.#now = now;
+    this.#nonce = nonce;
+    this.#timeout = timeoutMs;
+  }
+  get phase() {
+    return this.#state.phase;
+  }
+  request() {
+    if (this.#state.phase !== "open") {
+      return false;
+    }
+    const OWNER = this.#port.readOwner();
+    if (!OWNER || OWNER.identity == null || !OWNER.roomId || typeof OWNER.roomId !== "string" || !Number.isSafeInteger(OWNER.epoch) || OWNER.epoch < 0) {
+      return false;
+    }
+    const NONCE = this.#nonce();
+    if (typeof NONCE !== "string" || !NONCE) {
+      return false;
+    }
+    const CHALLENGE = Object.freeze({ roomId: OWNER.roomId, epoch: OWNER.epoch, nonce: NONCE });
+    this.#state = { phase: "requested", owner: OWNER, challenge: CHALLENGE, until: this.#now() + this.#timeout };
+    if (!this.#port.sendChallenge(OWNER, CHALLENGE)) {
+      this.#state = { phase: "open" };
+      return false;
+    }
+    return CHALLENGE;
+  }
+  expire() {
+    const STATE = this.#state;
+    if (STATE.phase !== "requested" || this.#now() < STATE.until) {
+      return false;
+    }
+    this.#state = { phase: "failed-closed" };
+    this.#port.fenceOwner(STATE.owner);
+    return true;
+  }
+  accept(sender, closure) {
+    if (this.expire()) {
+      return null;
+    }
+    const STATE = this.#state;
+    if (STATE.phase !== "requested") {
+      return null;
+    }
+    const { owner: OWNER, challenge: CHALLENGE } = STATE;
+    const CURRENT = this.#port.readOwner();
+    if (sender !== OWNER.identity || CURRENT?.identity !== OWNER.identity || CURRENT.epoch !== OWNER.epoch || CURRENT.roomId !== OWNER.roomId || closure?.roomId !== CHALLENGE.roomId || closure.epoch !== CHALLENGE.epoch || closure.nonce !== CHALLENGE.nonce || !Number.isSafeInteger(closure.through) || closure.through < 0) {
+      return null;
+    }
+    const PROOF = this.#port.proveTerminal(OWNER, closure);
+    if (!PROOF || !this.#port.fenceOwner(OWNER)) {
+      return null;
+    }
+    const BOUNDARY = Object.freeze({ roomId: OWNER.roomId, epoch: OWNER.epoch, through: closure.through });
+    this.#state = { phase: "frozen", boundary: BOUNDARY, proof: PROOF, until: this.#now() + this.#timeout };
+    return BOUNDARY;
+  }
+  async resume(nextEpoch) {
+    const STATE = this.#state;
+    if (STATE.phase !== "frozen" || !Number.isSafeInteger(nextEpoch) || nextEpoch <= STATE.boundary.epoch) {
+      return Object.freeze({ status: "unavailable" });
+    }
+    this.#state = { phase: "restoring" };
+    const CONTROLLER = new AbortController();
+    const REMAINING = STATE.until - this.#now();
+    let timer;
+    let prepared;
+    try {
+      if (REMAINING <= 0) {
+        throw new Error("Room cutover deadline elapsed");
+      }
+      const CANDIDATE = Promise.resolve(
+        this.#port.prepareSuccessor(STATE.boundary, nextEpoch, STATE.proof, CONTROLLER.signal)
+      ).then((candidate) => {
+        if (CONTROLLER.signal.aborted) {
+          candidate?.abort?.();
+          return null;
+        }
+        prepared = candidate;
+        return candidate;
+      });
+      const DEADLINE = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), REMAINING);
+      });
+      const READY = await Promise.race([CANDIDATE, DEADLINE]);
+      if (!READY || this.#now() >= STATE.until || READY.publish() !== true) {
+        throw new Error("Room cutover could not publish an exact successor");
+      }
+      this.#state = { phase: "resumed" };
+      return Object.freeze({ status: "resumed", epoch: nextEpoch, boundary: STATE.boundary });
+    } catch {
+      CONTROLLER.abort();
+      try {
+        prepared?.abort?.();
+      } catch {
+      }
+      this.#state = { phase: "failed-closed" };
+      return Object.freeze({ status: "failed-closed" });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+};
+
 // modules/game-server/index.js
 function createAuthoritativeSession({
   world,
@@ -1029,11 +1247,13 @@ function createAuthoritativeSession({
   };
 }
 export {
+  ExactRoomCutover,
   createAuthoritativeSession,
   createChannelDirectory,
   createChannelSeats,
   createMemoryChannelInstance,
   createOneToOneMatchmaker,
   createRelayRuntime,
-  createStarRelayClock
+  createStarRelayClock,
+  restoreChannelSeats
 };
