@@ -29,3 +29,5 @@ export { createRegionHostAuthority } from './host-authority.js';
 export { createRecoverableRegionInputHost } from './recoverable-input-host.js';
 export { createRecoverableRegionInputReplica } from './recoverable-input-replica.js';
 export { createRecoverableRegionInputOutbox } from './recoverable-input-outbox.js';
+
+export { RegionRtcWitnessLink } from './rtc-witness-link.js';

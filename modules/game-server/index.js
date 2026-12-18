@@ -100,3 +100,4 @@ export { createChannelDirectory, createChannelSeats, createMemoryChannelInstance
 export { createOneToOneMatchmaker } from './matchmaker.js';
 
 export { createRegionFailoverRoom } from './region-failover-room.js';
+export { createMemoryRegionHostAuthority } from './region-memory-authority.js';

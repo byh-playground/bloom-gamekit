@@ -25,7 +25,7 @@ const SDK_DEPENDENCIES = {
     transport: ['_rollback-shared', 'deterministic', 'save'],
     replay: ['_rollback-shared', 'deterministic'],
     rollback: ['_rollback-shared', 'deterministic'],
-    'region-sync': ['deterministic', '_playout'],
+    'region-sync': ['deterministic', '_playout', '_rollback-shared'],
     multiplayer: [
         'region-sync',
         'deterministic',
