@@ -789,3 +789,33 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
     assert.equal('maxGraphHistoryBytes' in controller({ windowTicks: 3 }).settings.rollback, false);
     console.log('Star rollback budgets: byte cap kept, graph cap 512 MiB, byte-adapter misconfiguration rejected PASS');
 }
+
+// Handoff asks for the exact applied cutoff even between retained checkpoint grid points.
+{
+    const ONLINE = controller({ windowTicks: 4, reservationLeadTicks: 0, confirmedSnapshotIntervalTicks: 4 });
+    const HOST = ONLINE.createHost({ group: GROUP });
+    let value = 0;
+    const WORLD = ONLINE.createRollbackReplica({
+        group: GROUP,
+        localPlayerId: 'a',
+        adapter: {
+            save: () => Uint8Array.of(value),
+            load: (bytes) => (value = bytes[0]),
+            step() {
+                value++;
+            },
+        },
+    });
+    WORLD.replica.receive('relay', HOST.seal(2));
+    for (let frame = 0; frame < 4; frame++) {
+        ONLINE.advanceFrame({ now: frame * 50, replica: WORLD });
+    }
+    assert.equal(WORLD.confirmedBoundary, 2);
+    assert.ok(WORLD.tick > 2);
+    assert.equal(WORLD.saveExactConfirmed(3), null);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 0, bytes: Uint8Array.of(0) });
+    assert.deepEqual(WORLD.saveExactConfirmed(2), { tick: 2, bytes: Uint8Array.of(2) });
+    assert.equal(WORLD.tick, 2);
+    assert.deepEqual(WORLD.saveConfirmed(), { tick: 0, bytes: Uint8Array.of(0) });
+    console.log('Star rollback cutover: exact confirmed export between grids without retaining extra snapshots PASS');
+}
