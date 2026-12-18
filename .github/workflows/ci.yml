@@ -43,7 +43,7 @@ jobs:
             - name: Verify confirmed-only snapshots and rollback replay on built bundles
               run: |
                   node modules/multiplayer/tests/star-rollback.e2e.mjs
-                  node --test modules/multiplayer/tests/authority-tick-clock.test.mjs
+                  node --test modules/multiplayer/tests/authority-tick-clock.e2e.mjs
                   node modules/rollback/tests/confirmed-interval.e2e.mjs
             - name: Verify region input and topology scenario
               run: |

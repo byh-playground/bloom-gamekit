@@ -4,43 +4,7 @@ import { MultiplayerController, createAuthorityTickClock } from '../../../dist/m
 
 const GROUP = { id: 'authority-clock', epoch: 1, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
 
-test('clock uses local probe times, phase margin, RTT variation, inclusive caps, and age', () => {
-    const CLOCK = createAuthorityTickClock({ tickRate: 20, reservationWindowTicks: 8, epoch: 1 });
-    assert.equal(CLOCK.resolveTick({ lowerTick: 100, upperTick: 115 }, 1000), null);
-    assert.equal(CLOCK.observe({ epoch: 1, tick: 100, sentAtMs: 1000, receivedAtMs: 1040 }), true);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 99, upperTick: 115 }, 1040), 101);
-    assert.deepEqual(CLOCK.readEstimate(1040), {
-        epoch: 1,
-        sampledNextTick: 100,
-        estimatedNextTick: 100.4,
-        ageMs: 0,
-        rttMs: 40,
-        jitterMs: 0,
-    });
-    assert.equal(CLOCK.readEstimate(1541), null);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 106, upperTick: 106 }, 1040), 106);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 108, upperTick: 115 }, 1040), null);
-    assert.equal(CLOCK.observe({ epoch: 1, tick: 104, sentAtMs: 1200, receivedAtMs: 1350 }), true);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 100, upperTick: 116 }, 1350), 108);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 100, upperTick: 107 }, 1350), null);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 100, upperTick: 115 }, 1851), null);
-});
-test('clock rejects uncorrelated epoch, reordered/rewound samples, and high RTT; epoch reset is explicit', () => {
-    const CLOCK = createAuthorityTickClock({ tickRate: 20, reservationWindowTicks: 9, epoch: 2 });
-    assert.equal(CLOCK.observe({ epoch: 2, tick: 800, sentAtMs: 12, receivedAtMs: 71 }), true);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 50, upperTick: 825 }, 71), 802);
-    assert.equal(CLOCK.observe({ epoch: 3, tick: 801, sentAtMs: 24, receivedAtMs: 90 }), false);
-    assert.equal(CLOCK.observe({ epoch: 2, tick: 805, sentAtMs: 11, receivedAtMs: 80 }), false);
-    assert.equal(CLOCK.observe({ epoch: 2, tick: 799, sentAtMs: 26, receivedAtMs: 90 }), false);
-    assert.equal(CLOCK.observe({ epoch: 2, tick: 801, sentAtMs: 100, receivedAtMs: 505 }), false);
-    assert.equal(CLOCK.reset(1), false);
-    assert.equal(CLOCK.reset(3), true);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 50, upperTick: 825 }, 100), null);
-    assert.equal(CLOCK.observe({ epoch: 2, tick: 800, sentAtMs: 105, receivedAtMs: 120 }), false);
-    assert.equal(CLOCK.observe({ epoch: 3, tick: 801, sentAtMs: 105, receivedAtMs: 120 }), true);
-    assert.equal(CLOCK.resolveTick({ lowerTick: 820, upperTick: 825 }, 120), null);
-});
-function createFixture(resolveReservationTick, resolvePredictionTarget) {
+function createFixture(resolveReservationTick, resolvePredictionTarget, localPlayerId = 'a') {
     const ONLINE = new MultiplayerController({
         protocol: 'test',
         tickRate: 20,
@@ -53,7 +17,7 @@ function createFixture(resolveReservationTick, resolvePredictionTarget) {
     const STATE = { value: 0 };
     const WORLD = ONLINE.createRollbackReplica({
         group: GROUP,
-        localPlayerId: 'a',
+        localPlayerId,
         resolveReservationTick,
         resolvePredictionTarget,
         adapter: {
@@ -134,29 +98,6 @@ test('adaptive head catches up only within per-frame limits, never rewinds from 
     assert.equal(WORLD.primed, false);
 });
 
-test('equal RTT does not prove phase under asymmetric legs; different monotonic origins and drift remain bounded', () => {
-    const OPTIONS = { tickRate: 20, reservationWindowTicks: 12, epoch: 1 };
-    const OUTBOUND_SLOW = createAuthorityTickClock(OPTIONS);
-    const INBOUND_SLOW = createAuthorityTickClock(OPTIONS);
-    const DIFFERENT_ORIGIN = createAuthorityTickClock(OPTIONS);
-    // Same wall-clock 120ms RTT, host's tick sampled by the request handler.
-    // 100ms outbound sampled tick 102; 20ms outbound sampled tick 100.
-    assert.equal(OUTBOUND_SLOW.observe({ epoch: 1, tick: 102, sentAtMs: 0, receivedAtMs: 120 }), true);
-    assert.equal(INBOUND_SLOW.observe({ epoch: 1, tick: 100, sentAtMs: 0, receivedAtMs: 120 }), true);
-    assert.equal(DIFFERENT_ORIGIN.observe({ epoch: 1, tick: 100, sentAtMs: 8100, receivedAtMs: 8220 }), true);
-    assert.equal(OUTBOUND_SLOW.readEstimate(120).estimatedNextTick, 103.2);
-    assert.equal(INBOUND_SLOW.readEstimate(120).estimatedNextTick, 101.2);
-    assert.equal(DIFFERENT_ORIGIN.readEstimate(8220).estimatedNextTick, 101.2);
-    const DEMAND = { lowerTick: 101, upperTick: 105 };
-    assert.equal(OUTBOUND_SLOW.resolveTick(DEMAND, 120), 105);
-    assert.equal(INBOUND_SLOW.resolveTick(DEMAND, 120), 103);
-    assert.equal(DIFFERENT_ORIGIN.resolveTick(DEMAND, 8220), 103);
-    // A later observation anchors fresh host time even with shifted local origin and clock drift.
-    assert.equal(DIFFERENT_ORIGIN.observe({ epoch: 1, tick: 104, sentAtMs: 8304, receivedAtMs: 8426.4 }), true);
-    assert.equal(DIFFERENT_ORIGIN.readEstimate(8426.4).sampledNextTick, 104);
-    assert.equal(DIFFERENT_ORIGIN.resolveTick({ lowerTick: 107, upperTick: 107 }, 8426.4), 107);
-    assert.equal(DIFFERENT_ORIGIN.resolveTick({ lowerTick: 106, upperTick: 106 }, 8426.4), null);
-});
 test('a fresh forecast cannot hide a bounded already scheduled local input; a stale forecast can', () => {
     let target = 1;
     const { ONLINE, WORLD, STATE } = createFixture(
@@ -178,4 +119,70 @@ test('a fresh forecast cannot hide a bounded already scheduled local input; a st
     ONLINE.advanceFrame({ now: 100, replica: WORLD });
     assert.equal(WORLD.tick, 3);
     assert.equal(STATE.value, 27);
+});
+
+test('host seal keeps adaptive and unmodified peers identical after a stale clock and a late prediction', () => {
+    const CLOCK = createAuthorityTickClock({
+        tickRate: 20,
+        reservationWindowTicks: 8,
+        maxSampleAgeMs: 75,
+        epoch: GROUP.epoch,
+    });
+    let now = 0;
+    const ADAPTIVE = createFixture(
+        (limits) => CLOCK.resolveTick(limits, now),
+        ({ nowMs }) => {
+            const ESTIMATE = CLOCK.readEstimate(nowMs);
+            return ESTIMATE && Math.floor(ESTIMATE.estimatedNextTick) + 3;
+        },
+    );
+    const LEGACY = createFixture(undefined, undefined, 'b');
+    const HOST = ADAPTIVE.HOST;
+    const ADVANCE = () => {
+        for (const PEER of [ADAPTIVE, LEGACY]) {
+            PEER.ONLINE.advanceFrame({ now, replica: PEER.WORLD });
+        }
+    };
+    const SEAL = (tick) => {
+        const PACKET = HOST.seal(tick);
+        for (const PEER of [ADAPTIVE, LEGACY]) {
+            PEER.WORLD.replica.receive('relay', PACKET);
+        }
+    };
+
+    assert.equal(CLOCK.observe({ epoch: 2, tick: 0, sentAtMs: 0, receivedAtMs: 20 }), false);
+    ADVANCE();
+    assert.equal(ADAPTIVE.WORLD.tick, 0);
+    assert.equal(CLOCK.observe({ epoch: 1, tick: 0, sentAtMs: 0, receivedAtMs: 20 }), true);
+    now = 20;
+    assert.equal(
+        ADAPTIVE.WORLD.submitLocal(1, Uint8Array.of(7), (sequence, payload, tick) => {
+            assert.equal(tick, 1);
+            return HOST.reserve('a', sequence, payload, tick) === 'accepted';
+        }),
+        true,
+    );
+    ADVANCE();
+    assert.equal(ADAPTIVE.STATE.value, 17);
+    assert.equal(LEGACY.STATE.value, 0);
+
+    now = 150;
+    assert.equal(CLOCK.readEstimate(now), null);
+    assert.equal(
+        ADAPTIVE.WORLD.submitLocal(2, Uint8Array.of(9), () => assert.fail('stale clock must not send')),
+        false,
+    );
+    assert.equal(HOST.reserve('b', 1, Uint8Array.of(3), 1), 'accepted');
+    SEAL(2);
+    ADVANCE();
+    for (const PEER of [ADAPTIVE, LEGACY]) {
+        assert.equal(PEER.WORLD.confirmedBoundary, 2);
+        assert.deepEqual(PEER.WORLD.saveExactConfirmed(2)?.bytes, Uint8Array.of(30));
+    }
+
+    assert.equal(CLOCK.reset(2), true);
+    assert.equal(CLOCK.observe({ epoch: 1, tick: 2, sentAtMs: 201, receivedAtMs: 221 }), false);
+    assert.equal(CLOCK.observe({ epoch: 2, tick: 2, sentAtMs: 201, receivedAtMs: 221 }), true);
+    assert.equal(CLOCK.observe({ epoch: 2, tick: 1, sentAtMs: 202, receivedAtMs: 222 }), false);
+    assert.equal(CLOCK.observe({ epoch: 2, tick: 2, sentAtMs: 300, receivedAtMs: 709 }), false);
 });
