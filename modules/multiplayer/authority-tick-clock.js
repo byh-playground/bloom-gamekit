@@ -27,7 +27,9 @@ export function createAuthorityTickClock({
         minLeadTicks < reservationWindowTicks &&
         Number.isSafeInteger(epoch) &&
         epoch >= 0;
-    if (!VALID) throw new RangeError('Invalid authority clock settings');
+    if (!VALID) {
+        throw new RangeError('Invalid authority clock settings');
+    }
     const STEP_MS = 1000 / tickRate;
     let generation = epoch;
     let probe = null;
@@ -45,7 +47,9 @@ export function createAuthorityTickClock({
     return Object.freeze({
         /** Call only after the authority connector authenticates a new epoch. */
         reset(newEpoch) {
-            if (!Number.isSafeInteger(newEpoch) || newEpoch <= generation) return false;
+            if (!Number.isSafeInteger(newEpoch) || newEpoch <= generation) {
+                return false;
+            }
             generation = newEpoch;
             probe = null;
             jitterMs = 0;
@@ -62,16 +66,21 @@ export function createAuthorityTickClock({
                 receivedAtMs < sentAtMs ||
                 receivedAtMs - sentAtMs > maxRttMs ||
                 (probe && (sentAtMs <= probe.sentAtMs || receivedAtMs < probe.receivedAtMs || tick < probe.tick))
-            )
+            ) {
                 return false;
+            }
             const RTT_MS = receivedAtMs - sentAtMs;
-            if (probe) jitterMs += (Math.abs(RTT_MS - probe.rttMs) - jitterMs) / 4;
+            if (probe) {
+                jitterMs += (Math.abs(RTT_MS - probe.rttMs) - jitterMs) / 4;
+            }
             probe = { tick, sentAtMs, receivedAtMs, rttMs: RTT_MS };
             return true;
         },
         /** Advisory host clock. Never advances simulation or certifies an input/tick. */
         readEstimate(nowMs) {
-            if (!hasFreshProbe(nowMs)) return null;
+            if (!hasFreshProbe(nowMs)) {
+                return null;
+            }
             return {
                 epoch: generation,
                 sampledNextTick: probe.tick,
@@ -96,8 +105,9 @@ export function createAuthorityTickClock({
                 lowerTick < 0 ||
                 !Number.isSafeInteger(upperTick) ||
                 lowerTick > upperTick
-            )
+            ) {
                 return null;
+            }
             const ARRIVAL_TICKS = Math.floor((nowMs - probe.sentAtMs + jitterMs) / STEP_MS);
             const TARGET = Math.max(lowerTick, probe.tick + ARRIVAL_TICKS + minLeadTicks);
             const MAX = Math.min(upperTick, probe.tick + reservationWindowTicks - 1);

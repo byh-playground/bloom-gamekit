@@ -62,7 +62,9 @@ function createFixture(resolveReservationTick, resolvePredictionTarget) {
                 STATE.value = bytes[0];
             },
             step({ tick, commands }) {
-                for (const COMMAND of commands) STATE.value += 10 * tick + COMMAND.payload[0];
+                for (const COMMAND of commands) {
+                    STATE.value += 10 * tick + COMMAND.payload[0];
+                }
             },
         },
     });

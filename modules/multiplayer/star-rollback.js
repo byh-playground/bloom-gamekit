@@ -201,7 +201,9 @@ export class StarRollbackReplica {
 
     /** True once the live world has reached its preferred execution headroom. */
     get primed() {
-        if (this.#resolvePredictionTarget) return this.#predictionReady;
+        if (this.#resolvePredictionTarget) {
+            return this.#predictionReady;
+        }
         return this.#primeHeadroomTicks === 0 || this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks;
     }
 
@@ -380,13 +382,17 @@ export class StarRollbackReplica {
         try {
             const DEFAULT_TICK = Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
             const REQUESTED = this.#chooseReservationTick(sequence, DEFAULT_TICK);
-            if (REQUESTED === null) return false;
+            if (REQUESTED === null) {
+                return false;
+            }
             const OUTBOUND = Uint8Array.from(OWNED);
             if ((RESERVED ? send(sequence, OUTBOUND, REQUESTED) : send(sequence, OUTBOUND)) !== true) {
                 return false;
             }
             this.#lastSubmitted = sequence;
-            if (this.#resolveReservationTick) this.#lastReservedTick = REQUESTED;
+            if (this.#resolveReservationTick) {
+                this.#lastReservedTick = REQUESTED;
+            }
             const TICK = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
             const LIMIT = this.confirmedBoundary + this.#window;
             // A seal can open the next live tick before the next frame applies it.
@@ -417,12 +423,16 @@ export class StarRollbackReplica {
     }
 
     #chooseReservationTick(sequence, defaultTick) {
-        if (!this.#resolveReservationTick) return defaultTick;
+        if (!this.#resolveReservationTick) {
+            return defaultTick;
+        }
         const LOWER = Math.max(this.#tick, this.#replica.sealedThrough, this.#lastReservedTick);
         const LIMIT = this.confirmedBoundary + this.#window;
         const SPEC_MAX = LIMIT - Number(!(this.#primeHeadroomTicks > 0 && this.#tick === LIMIT));
         const UPPER = Math.min(SPEC_MAX, this.#replica.stopTick - 1);
-        if (LOWER > UPPER) return null;
+        if (LOWER > UPPER) {
+            return null;
+        }
         const CHOSEN = this.#resolveReservationTick({
             sequence,
             localTick: this.#tick,
@@ -437,8 +447,9 @@ export class StarRollbackReplica {
             CHOSEN < LOWER ||
             CHOSEN > UPPER ||
             !this.#replica.isPlayerActive(this.#playerId, CHOSEN)
-        )
+        ) {
             return null;
+        }
         return CHOSEN;
     }
 
@@ -624,7 +635,9 @@ export class StarRollbackReplica {
     }
 
     #predictionTarget(nowMs, maxTargetTick) {
-        if (!this.#resolvePredictionTarget) return maxTargetTick;
+        if (!this.#resolvePredictionTarget) {
+            return maxTargetTick;
+        }
         const NEXT = this.#resolvePredictionTarget({
             nowMs,
             localTick: this.#tick,
@@ -633,7 +646,9 @@ export class StarRollbackReplica {
             defaultTargetTick: Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, maxTargetTick),
             maxTargetTick,
         });
-        if (!Number.isSafeInteger(NEXT) || NEXT < 0) return null;
+        if (!Number.isSafeInteger(NEXT) || NEXT < 0) {
+            return null;
+        }
         // An already scheduled local edge should not wait behind a fresh forecast
         // that would ordinarily permit prediction. Never bypass ahead/stale holds.
         let target = NEXT;
