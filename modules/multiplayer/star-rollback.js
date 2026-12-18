@@ -304,6 +304,26 @@ export class StarRollbackReplica {
         return GRID > this.#anchorTick ? GRID : undefined;
     }
 
+    /** Cold path only: export the exact applied terminal boundary, rather than the periodic grid anchor. */
+    saveExactConfirmed(expectedBoundary) {
+        this.#checkIdle();
+        if (!Number.isSafeInteger(expectedBoundary) || expectedBoundary !== this.confirmedBoundary) {
+            return null;
+        }
+        this.resetPrediction();
+        if (this.#tick !== expectedBoundary) {
+            return null;
+        }
+        if (this.#graphMode && typeof this.#adapter.exportConfirmed !== 'function') {
+            throw new Error('Graph rollback exact export requires adapter.exportConfirmed');
+        }
+        const BYTES = this.#graphMode ? this.#adapter.exportConfirmed(this.#adapter.saveGraph()) : this.#adapter.save();
+        if (!(BYTES instanceof Uint8Array)) {
+            throw new TypeError('Exact export must return Uint8Array bytes');
+        }
+        return { tick: this.#tick, bytes: Uint8Array.from(BYTES) };
+    }
+
     /** Export the retained confirmed state. Send the journal starting at the returned tick. */
     saveConfirmed() {
         this.#checkIdle();
