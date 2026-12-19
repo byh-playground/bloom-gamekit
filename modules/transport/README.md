@@ -1,5 +1,7 @@
 # transport
 
+**대표 사례:** [rally-frontier `src/net/rtc-transport.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/net/rtc-transport.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 온라인 대전의 **방을 만들고 참가해 P2P(WebRTC)로 연결**하고 싶을 때. 시그널링은 Nostr 릴레이를 씁니다.

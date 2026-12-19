@@ -1,5 +1,7 @@
 # metrics
 
+**대표 사례:** [bloom-takraw `src/runtime.js`](https://github.com/byh-playground/bloom-takraw/blob/main/src/runtime.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [bm 예제의 '지표' 탭](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/bm.html#tab=metrics) — 랠리·경기 끝을 누르면 운영 수집 서버(`gamekit-example` 게임 이름)에 저장되고, 조회 키를 넣으면 서버 집계(세션 수·평균 플레이 시간·경기 수)를 다시 읽어 보여 줍니다. 주소 칸을 로컬 `wrangler dev`(`http://127.0.0.1:8787`)로 바꾸면 로컬 D1에 씁니다.
 
 ## 언제 쓰나

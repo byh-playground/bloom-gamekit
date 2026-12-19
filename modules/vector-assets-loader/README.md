@@ -1,5 +1,7 @@
 # vector-assets-loader
 
+**대표 사례:** [yarn-mayhem `src/main.js`](https://github.com/byh-playground/yarn-mayhem/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 게임 시작 때 **원본 SVG를 받아 SHA-256을 확인하고 한 번 컴파일**해, [vector-assets](../vector-assets/README.md)의 `createVectorActor`가 쓸 geometry로 만들고 싶을 때. 같은 요청은 한 번만 받고 완료 결과는 LRU 캐시에 둡니다.

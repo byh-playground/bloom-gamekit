@@ -1,5 +1,7 @@
 # input
 
+**대표 사례:** [bloom-takraw `src/runtime/input.js`](https://github.com/byh-playground/bloom-takraw/blob/main/src/runtime/input.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 키보드·마우스·터치·펜 이벤트를 `left`·`jump` 같은 **게임 액션**으로 정리하고, 눌림 edge를 tick이 소비할 때까지 유지하고 싶을 때.
@@ -8,7 +10,7 @@
 ## 쓰는 모양
 
 ```js
-// bloom-takraw/src/runtime.js (줄임)
+// bloom-takraw/src/runtime/input.js (줄임)
 actions = new ActionState();
 device = createDOMInput({
     target: ui.canvas,

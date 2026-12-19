@@ -1,5 +1,7 @@
 # behavior
 
+**대표 사례:** [budmori-io `src/model/unit-turn.js`](https://github.com/byh-playground/budmori-io/blob/main/src/model/unit-turn.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - AI 행위자가 비어 있을 때 **지금 무엇을 시작할지** 우선순위대로 하나 고르고 싶을 때(`BehaviorTree`의 `selector`·`guard`·`action`).

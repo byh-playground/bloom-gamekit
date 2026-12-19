@@ -1,5 +1,7 @@
 # face
 
+**대표 사례:** [rally-frontier `src/main.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 몸마다 얼굴을 따로 그리지 않고, **몸 SVG의 소켓 점 세 개에 같은 표정 부품(눈·입·볼)을 얹고** 싶을 때. 표정 13가지(`FACE_IDS`)를 모듈이 정의합니다.

@@ -1,5 +1,7 @@
 # navigation
 
+**대표 사례:** [meow-tumble `src/main.js`](https://github.com/byh-playground/meow-tumble/blob/main/src/main.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [navigation](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/navigation.html)
 
 ## 언제 쓰나

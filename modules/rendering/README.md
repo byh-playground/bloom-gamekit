@@ -1,5 +1,7 @@
 # rendering
 
+**대표 사례:** [yarn-mayhem `src/main.js`](https://github.com/byh-playground/yarn-mayhem/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - WebGL 2로 많은 도형·스프라이트·벡터 메시를 **적은 draw로** 그리고 싶을 때(`WebGLDevice` + `VectorContext` + `PrimitivePainter`).
@@ -645,7 +647,7 @@ device.endFrame();
 
 [rendering 예제](./examples/index.html)의 vector 탭이 polygon/곡선/텍스트/clip/group 합성을 보여 줍니다. 브라우저 E2E는 alpha 128, fill 구멍, clip, 글리프, 중첩 opacity, 제한된 target 할당, target 복원에 대해 실제 WebGL 픽셀을 읽습니다. 이는 기준이 되는 Chromium WebGL1/SwiftShader 경로를 검증하는 것이지 모바일 GPU 성능이 아닙니다. 경로 평탄화, scanline 삼각분할, clip 다각형 교차, 기하 글리프 윤곽, staging 증가, 업로드된 정점 바이트, render target clear는 CPU/GPU 작업을 더하며, 예제는 작은 장면 하나에 대한 CPU 제출 시간(GPU 완료가 아님)과 카운터를 보고할 뿐 장치 전체 벤치마크가 아닙니다.
 
-요구 근거는 [Budmori 88c93e7](https://github.com/byh-playground/budmori-io/blob/88c93e713d6bc2b4f081c24a99e536d497a5799b/index.html)의 geometry stream·명시적 texture invalidation·painter order와 [Rally f6037f0](https://github.com/byh-playground/rally-frontier/blob/f6037f05e0ff2163fc11cf0f770e2bc071eaa291/index.html)의 game-owned projection·presentation-only buffer입니다. 해당 게임 코드를 변경하거나 통째로 복사하지 않았습니다. 통합 검사는 [실제 브라우저 E2E](../../project/tests/browser.e2e.mjs)를 보세요.
+요구 근거는 과거 커밋에 고정한 역사 기록인 [Budmori 88c93e7](https://github.com/byh-playground/budmori-io/blob/88c93e713d6bc2b4f081c24a99e536d497a5799b/index.html)의 geometry stream·명시적 texture invalidation·painter order와 역시 과거 커밋에 고정한 [Rally f6037f0](https://github.com/byh-playground/rally-frontier/blob/f6037f05e0ff2163fc11cf0f770e2bc071eaa291/index.html)의 game-owned projection·presentation-only buffer입니다. 해당 게임 코드를 변경하거나 통째로 복사하지 않았습니다. 통합 검사는 [실제 브라우저 E2E](../../project/tests/browser.e2e.mjs)를 보세요.
 
 ## WebGLDevice: 게임이 만든 geometry/pass를 제출하는 공통 GPU core
 

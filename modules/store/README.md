@@ -1,5 +1,7 @@
 # store
 
+**대표 사례:** 쓰는 게임이 아직 없습니다. (2026-12-19 확인)
+
 **HTML 실행 프리뷰:** [bm 예제의 '상품' 탭](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/bm.html#tab=store) — 모의 결제의 구매 결과(정상·취소·대기·서버 미인정·오류)와 다른 기기 구매 복원, `suppress` 연결을 확인합니다.
 
 ## 언제 쓰나

@@ -1,5 +1,7 @@
 # camera
 
+**대표 사례:** [yarn-mayhem `src/main.js`](https://github.com/byh-playground/yarn-mayhem/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 월드 좌표(XY 지면 + Z 높이)를 화면에 투영하고, 화면 좌표를 다시 지면으로 되돌리고 싶을 때(`OrthographicProjection`·`CameraViewport`).
@@ -68,4 +70,4 @@ boom.reset(desiredDistance);
 
 화면 좌표는 canvas 내용 영역 CSS 기준입니다. left/top은 client offset입니다. CSS rotate/skew/border는 자동 추측하지 않으므로 caller가 입력 좌표를 내용 영역으로 정규화하세요. DPR은 출력 backing 좌표에만 적용합니다. Rally는 자신의 (x,z 지면 / y 높이) 축을 API 경계에서 매핑합니다. 카메라 흔들림을 입력 역변환에서 제외하는 게임은 camera shake를 0으로 유지하고 최종 합성에 별도로 적용합니다.
 
-출처: [Budmori.io 88c93e7](https://github.com/byh-playground/budmori-io/tree/88c93e7)의 사용자 소유 OrthographicPitch 동작을 기준으로 새 모듈을 작성했습니다. 원본에 없는 라이선스를 임의 부여하지 않습니다.
+출처: 과거 커밋에 고정한 역사 기록인 [Budmori.io 88c93e7](https://github.com/byh-playground/budmori-io/tree/88c93e713d6bc2b4f081c24a99e536d497a5799b)의 사용자 소유 OrthographicPitch 동작을 기준으로 새 모듈을 작성했습니다. 원본에 없는 라이선스를 임의 부여하지 않습니다.

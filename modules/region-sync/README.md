@@ -1,5 +1,7 @@
 # region-sync
 
+**대표 사례:** [pinmori `server/region-relay-core.mjs`](https://github.com/byh-playground/pinmori/blob/main/server/region-relay-core.mjs) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 핀모리 IO처럼 떨어진 군단은 독립 시뮬레이션을 하고 상호작용할 때만 공통 결정론적 월드로 전환하려는 경우에 씁니다.

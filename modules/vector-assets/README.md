@@ -1,5 +1,7 @@
 # vector-assets
 
+**대표 사례:** [yarn-mayhem `src/main.js`](https://github.com/byh-playground/yarn-mayhem/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 손으로 그린 **SVG 원본을 그대로 캐릭터·애니메이션**으로 그리고 싶을 때. 부품 포즈·클립·표정을 SVG에 적고, 런타임은 컴파일된 geometry를 `createVectorActor`로 재생합니다.

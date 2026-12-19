@@ -1,5 +1,7 @@
 # boot
 
+**대표 사례:** [rally-frontier `src/core/gamekit.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/core/gamekit.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 게임 시작 로딩에서 **실제 완료 개수 기반의 전체 진행률**을 보여 주고 싶을 때(단계·가중치만 게임이 정함).
@@ -135,13 +137,14 @@ try {
 }
 ```
 
-### 커밋에 고정한 GameKit을 CDN에서 검증해 받기
+### 버전 태그에 고정한 GameKit을 CDN에서 검증해 받기
 
 `boot.js` 자신은 먼저 받아야 하므로 게임이 한 파일만 직접 검증해 import하고, 나머지는 `importPinnedModules`에 맡깁니다.
 
 ```js
-// lock = { distCommit, modules: { rendering: { file: 'rendering.js', sha256 }, ... } } — 게임이 커밋한 고정 목록
-const BASE = `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@${lock.distCommit}/`;
+// lock = { version: '0.69.6', modules: { rendering: { file: 'rendering.js', sha256 }, ... } }
+// version은 게임이 고정한 GameKit 버전 태그입니다. dist 커밋 해시는 lock에 남기더라도 보조 정보일 뿐 고정 수단이 아닙니다.
+const BASE = `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@${lock.version}/`;
 const { boot: BOOT_ENTRY, ...REST } = lock.modules;
 const { createBoot, bindBootProgress } = await importOneVerified(BASE + BOOT_ENTRY.file, BOOT_ENTRY.sha256); // 게임 코드
 const BOOT = createBoot({

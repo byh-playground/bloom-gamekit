@@ -1,5 +1,7 @@
 # object-pool
 
+**대표 사례:** [bloom-takraw `src/presentation/impact.js`](https://github.com/byh-playground/bloom-takraw/blob/main/src/presentation/impact.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 이펙트·임시 객체를 **프레임마다 새로 만들지 않고** 미리 만든 것을 빌려 쓰고 돌려주고 싶을 때. 한 객체는 한 번에 한 소유자만 갖습니다.

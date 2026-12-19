@@ -1,5 +1,7 @@
 # save
 
+**대표 사례:** [meow-tumble `src/main.js`](https://github.com/byh-playground/meow-tumble/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 게임 저장 레코드(키 하나)를 읽고, 버전 이관·검증하고, **다른 탭과의 충돌**을 감지하고 싶을 때.

@@ -1,5 +1,7 @@
 # game-server
 
+**대표 사례:** [bloom-pickaxe `server/room-core.js`](https://github.com/byh-playground/bloom-pickaxe/blob/main/server/room-core.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 서버가 채널 안의 월드 하나를 확정하고 여러 참가자의 입력을 고정 틱에 적용할 때 씁니다. 곡갱이.io의 Node 서버와 Cloudflare Durable Object가 채널마다 같은 세션을 사용합니다.
@@ -7,7 +9,7 @@
 ## 쓰는 모양
 
 ```js
-// bloom-pickaxe 서버 어댑터의 입력과 스냅샷 흐름
+// bloom-pickaxe/server/room-core.js 서버 어댑터의 입력과 스냅샷 흐름 (줄임)
 import { createAuthoritativeSession } from './vendor/game-server.js';
 
 const SESSION = createAuthoritativeSession({

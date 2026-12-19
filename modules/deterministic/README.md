@@ -1,5 +1,7 @@
 # deterministic
 
+**대표 사례:** [bloom-takraw `src/presentation/impact.js`](https://github.com/byh-playground/bloom-takraw/blob/main/src/presentation/impact.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 저장 시점 사이에 일부 슬롯만 바뀌는 체력·재고를 보관하고 롤백할 때 [블록 COW](#블록-cow)를 씁니다.

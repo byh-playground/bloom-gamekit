@@ -1,5 +1,7 @@
 # replay
 
+**대표 사례:** 쓰는 게임이 아직 없습니다. (2026-12-19 확인)
+
 ## 언제 쓰나
 
 - rollback 세션이 기록한 경기(`session.exportReplay()`)를 같은 게임 adapter로 **처음부터 다시 실행해 최종 tick·hash를 확인**하고 싶을 때.

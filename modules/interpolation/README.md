@@ -1,5 +1,7 @@
 # interpolation
 
+**대표 사례:** [pinmori `src/renderer.js`](https://github.com/byh-playground/pinmori/blob/main/src/renderer.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [interpolation](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/interpolation.html) · [interpolation-frame](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/interpolation-frame.html)
 
 ## 언제 쓰나
@@ -49,29 +51,27 @@ ID·세대·스키마가 같은 평면 숫자 포즈는 새 revision에서도 �
 ## 쓰는 모양
 
 ```js
-// bloom-takraw/src/runtime.js (줄임)
-import { PresentationRuntime, RenderObject } from '@bloom-gamekit/interpolation';
-class BodyPose extends RenderObject {
-    static renderSchema = { x: this.POSITION_X, y: this.POSITION_Y, z: this.POSITION_Z, halfHeight: this.LINEAR };
+// pinmori/src/renderer.js에서 발췌 (멀티플레이 분기 줄임)
+import { PresentationRuntime } from '@gamekit/multiplayer';
+
+function createWorldPresentation(multiplayer = false) {
+    if (multiplayer) return pinmoriMultiplayer.createPresentation();
+    const stepMs = CONFIG.timing.simulationStepMs;
+    return new PresentationRuntime({ stepMs, delayMs: stepMs, clock: 'bounded' });
 }
-presentation = new PresentationRuntime({ stepMs, delayMs: stepMs, clock: 'bounded' });
-const loop = createLoop({
-    session,
-    // 틱마다: 그 틱의 예정 시각을 그대로 넘깁니다
-    onAdvance: (result, submission, tickTimeMs) =>
-        presentation.capture(
-            {
-                revision,
-                sequence: ++presentationSequence,
-                timeMs: tick * stepMs,
-                mode: 'continuous',
-                entities: poseEntities,
-            },
-            tickTimeMs,
-        ),
-    // 렌더 프레임마다: 화면 프레임 시각(RAF timestamp)을 그대로 넘깁니다
-    render: ({ frameTimeMs }) => view.render(presentation.frame(frameTimeMs), latestView, frameTimeMs),
-});
+
+// 틱마다 전체 표시 목록을 packet으로 캡처합니다.
+const packet = {
+    revision: this.presentationEpoch,
+    sequence: state.tick,
+    timeMs: state.elapsedMs || 0,
+    mode: discontinuity ? 'reset' : 'continuous',
+    entities,
+};
+this.presentation.capture(packet, tickTimeMs);
+
+// 렌더 프레임마다 화면 프레임 시각으로 표시 프레임을 엽니다.
+const frame = this.presentation.frame(frameNowMs);
 ```
 
 어느 시계를 넘길지 고르지 않습니다. `capture`에는 표본이 나온 시각(틱 예정 시각), `frame`에는 화면 프레임 시각을 넘기면 표시 시계는 이 모듈이 맞춥니다([표시 시계](#표시-시계)).

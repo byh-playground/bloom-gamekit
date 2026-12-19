@@ -1,5 +1,7 @@
 # hud
 
+**대표 사례:** [rally-frontier `src/main.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 목차
 
 - [언제 쓰나](#언제-쓰나)

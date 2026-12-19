@@ -1,5 +1,7 @@
 # bm
 
+**대표 사례:** [bloom-bounko `src/main.js`](https://github.com/byh-playground/bloom-bounko/blob/main/src/main.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [bm](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/bm.html) — 게시자 ID를 넣으면 실제 Google 테스트 광고로 어댑터를 확인하는 하네스입니다. 승인된 도메인에서만 광고가 나옵니다. '상품' 탭에서는 [store](../store/README.md)의 모의 결제로 구매 결과별 보유 판정과 `suppress` 연결(광고 제거 보유 시 전면 광고 막힘)을 눌러 볼 수 있습니다. '지표' 탭은 [metrics](../metrics/README.md)를 실제 수집 서버에 연결합니다.
 
 ## 언제 쓰나
