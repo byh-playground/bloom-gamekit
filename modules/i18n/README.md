@@ -1,5 +1,7 @@
 # i18n
 
+**대표 사례:** [bloom-takraw `src/i18n/locale.js`](https://github.com/byh-playground/bloom-takraw/blob/main/src/i18n/locale.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 페이지 언어를 읽을 때 한 번 정하고(`?lang=` → 저장한 선택 → 브라우저 언어 → `fallback`), 화면 문구를 여러 언어로 내고 싶을 때. 문구는 키 사전 대신 모든 언어를 한 객체에 나란히 둔 TextPair입니다.

@@ -1,5 +1,7 @@
 # camera
 
+**대표 사례:** [yarn-mayhem `src/main.js`](https://github.com/byh-playground/yarn-mayhem/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 월드 좌표(XY 지면 + Z 높이)를 화면에 투영하고, 화면 좌표를 다시 지면으로 되돌리고 싶을 때(`OrthographicProjection`·`CameraViewport`).

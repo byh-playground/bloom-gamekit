@@ -1,5 +1,7 @@
 # three-kit
 
+**대표 사례:** [bloom-takraw `src/presentation/view.js`](https://github.com/byh-playground/bloom-takraw/blob/main/src/presentation/view.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - three.js로 3D를 그리는 게임에서 **프레임당 드로우콜·삼각형·프로그램·텍스처 수**를 언제든 읽고 싶을 때(`RenderStats`, DEV-033).
@@ -43,7 +45,7 @@ Three.js WebGLRenderer의 기본 반투명 정렬을 사용하는 장면에서 �
 ### 개별 도구 조합
 
 ```js
-// bloom-takraw/src/presentation (모듈로 옮긴 뒤의 모양, 줄임)
+// bloom-takraw/src/presentation/view.js (줄임)
 import * as THREE from 'three'; // 게임이 고정한 three.js. 모듈은 three를 import하지 않습니다.
 import {
     RenderStats,

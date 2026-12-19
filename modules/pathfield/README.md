@@ -1,5 +1,7 @@
 # pathfield
 
+**대표 사례:** [rally-frontier `src/sim/navigation-field.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/sim/navigation-field.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - **여러 유닛이 같은 목표로 길을 찾을 때**: `PortalGraph`의 목표 보관소(`goal`·`setGoal`)가 돌려주는 `FlowField` 하나를 나눠 쓰고, 유닛은 자기 칸에서 비용이 줄어드는 쪽으로 내려갑니다(`descend`).

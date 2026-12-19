@@ -1,5 +1,7 @@
 # pixel-physics
 
+**대표 사례:** 쓰는 게임이 아직 없습니다. (2026-12-19 확인)
+
 **HTML 실행 프리뷰:** [pixel-physics](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/pixel-physics.html) · [pixel-physics-open-world](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/pixel-physics-open-world.html) · [pixel-physics-side-battle](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/pixel-physics-side-battle.html)
 
 ## 언제 쓰나

@@ -1,5 +1,7 @@
 # contact-solver
 
+**대표 사례:** [rally-frontier `src/sim/navigation.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/sim/navigation.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 한 틱 안에서 **원형 유닛끼리, 그리고 벽·건물·맵 경계와의 충돌**을 닿는 순서대로 풀고 싶을 때. 지형은 항상 풀고, 몸끼리는 스텝 예산(`pairBudget`)만큼만 풀며 넘친 쌍은 `separate()`가 위치로 정리합니다.

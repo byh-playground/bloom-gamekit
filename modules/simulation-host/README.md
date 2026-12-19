@@ -1,5 +1,7 @@
 # Simulation Host
 
+**대표 사례:** [pinmori `src/expedition-client.js`](https://github.com/byh-playground/pinmori/blob/main/src/expedition-client.js) (2026-12-19 main 확인)
+
 권위 시뮬레이션을 한 실행 장소에 두고, 메인 스레드의 입력·렌더·UI와 분리할 때 씁니다. 핀모리 멀티처럼 소켓·틱 적용·체크포인트는 게임의 실행 팩토리가 소유하고, 메인은 화면에 필요한 바이트만 읽습니다. 이미 단순한 로컬 루프를 쓰는 게임에 강제로 끼우지 않습니다. inline은 같은 엔진의 실행 환경 폴백이지 별도 게임 규칙이 아닙니다.
 
 ## 호출

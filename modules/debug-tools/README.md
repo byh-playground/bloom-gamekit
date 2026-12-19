@@ -1,5 +1,7 @@
 # debug-tools
 
+**대표 사례:** [rally-frontier `src/main.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - **같은 장면을 주소 한 줄로 열어** 확인·캡처하고, 작업 전후 수치(체크섬·틱 시간)를 비교하고 싶을 때: `installDebugHost`. `?debug=1&scene=<이름>&tick=<N>&…`이면 장면을 N틱 진행해 그린 뒤 `window.__bloomDebug`에 `ready`·`state(options)`·`step(n)`을 엽니다. 검증용 장면을 임시 스크립트로 새로 짜기 전에 이것부터 씁니다.

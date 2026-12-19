@@ -1,5 +1,7 @@
 # audio
 
+**대표 사례:** [bloom-takraw `src/runtime/audio.js`](https://github.com/byh-playground/bloom-takraw/blob/main/src/runtime/audio.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [audio](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/audio.html)
 
 ## 언제 쓰나
@@ -10,7 +12,7 @@
 ## 쓰는 모양
 
 ```js
-// bloom-takraw/src/runtime.js (줄임)
+// bloom-takraw/src/runtime/audio.js (줄임)
 import { AudioPlayer, audioSettings } from '@bloom-gamekit/audio';
 const soundSettings = createSave({ ...audioSettings(TAKRAW_RUNTIME.audio), adapter: saveAdapter('settings') });
 audio = new AudioPlayer({ ...TAKRAW_RUNTIME.audio, settings: soundSettings, onSaveError: soundSaveFailed });

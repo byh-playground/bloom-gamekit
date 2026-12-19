@@ -31,35 +31,10 @@ function integer(value, label, min, max) {
  * Construct once per game runtime; world transitions create fresh replicas.
  * The game still owns its world rules, state transfer and network adapter.
  *
- * @example Pinmori-style 10 TPS world with bounded interpolation.
- * const online = new MultiplayerController({
- *     protocol: 'my-game-1', tickRate: 10, topology: 'star-command', profile: 'interpolated',
- * });
- * const replica = online.createReplica({ group, step: ({ tick, commands }) => game.step(tick, commands) });
- * const presentation = online.createPresentation();
- * // After each executed tick:
- * online.capturePresentation(presentation, game.snapshotForDrawing(), frameTimeMs, connection);
- * // When drawing (connection exposes connected, transitioning, confirmedBacklog and lastTickReceivedAt):
- * const pose = online.readPresentation(presentation, frameTimeMs, connection);
- *
- * @example A 30 TPS game with discrete, non-interpolated drawing.
- * const online = new MultiplayerController({
- *     protocol: 'my-arcade-1', tickRate: 30, topology: 'star-command', profile: 'discrete',
- * });
- * const replica = online.createReplica({ group, step: ({ tick, commands }) => game.step(tick, commands) });
- * // The transport delivers confirmed bundles to replica.receive(hostId, packet).
- * // On each RAF: online.advanceFrame({ now: frameTimeMs, replica }); game.draw();
- * // Optionally call online.mountBadge(root), updateBadge and noteRendered for either profile.
- *
- * @example Rally Frontier style: 20 TPS, two peers, strict command lockstep.
- * const online = new MultiplayerController({
- *     protocol: 'my-pvp-game-1', tickRate: 20, topology: 'peer-lockstep',
- *     lockstep: { maxCommandBytes: 12 * 1024, maxSnapshotBytes: gameCodec.maxBytes },
- * });
- * // link is the existing ordered P2P transport, not an authoritative relay.
- * const session = online.createPeerSession({ localPlayerId: role, sessionId: roomCode, seed, inputSize: 1, adapter, link });
- * const loop = online.createPeerLoop({ session, getInput: readInput, render: draw });
- * loop.start();
+ * @example The three runnable profiles (Pinmori-style star command with interpolation,
+ * discrete confirmed ticks, and two-peer strict lockstep) live in
+ * modules/multiplayer/examples/three-profiles.mjs, the single source for the call order.
+ * After building, run: node modules/multiplayer/examples/three-profiles.mjs
  */
 export class MultiplayerController {
     #settings;

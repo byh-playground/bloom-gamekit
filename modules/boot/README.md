@@ -1,5 +1,7 @@
 # boot
 
+**대표 사례:** [rally-frontier `src/core/gamekit.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/core/gamekit.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 게임 시작 로딩에서 **실제 완료 개수 기반의 전체 진행률**을 보여 주고 싶을 때(단계·가중치만 게임이 정함).

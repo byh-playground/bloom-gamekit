@@ -1,5 +1,7 @@
 # vision
 
+**대표 사례:** [rally-frontier `src/sim/terrain.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/sim/terrain.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 칸 격자 위에서 **관찰자들이 비추는 칸**을 세고 "이 자리의 대상이 보이는가"를 묻고 싶을 때(시야·안개). 높이 층과 막힌 칸을 지형으로 줍니다.

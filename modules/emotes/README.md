@@ -1,5 +1,7 @@
 # Emotes · 대전 이모티콘
 
+**대표 사례:** 쓰는 게임이 아직 없습니다. (2026-12-19 확인)
+
 **언제 쓰나**  
 경기 도중 버튼을 누른 채 인사나 메롱 방향으로 밀어 보내고, 보낸 플레이어 자리에 잠깐 표시할 때 씁니다. [두 화면 데모](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/emotes.html)는 한 페이지에서 패킷을 복사해 전달합니다.
 

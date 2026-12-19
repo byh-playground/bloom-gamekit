@@ -1,5 +1,7 @@
 # rollback
 
+**대표 사례:** [rally-frontier `src/session/game-session.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/session/game-session.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [rollback-reference](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rollback-reference.html) · [rollback-availability](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/rollback-availability.html)
 
 ## 언제 쓰나
@@ -33,7 +35,7 @@ this.netcodeSession.attachTransport(peerId, { send: (bytes) => this.transport.se
 this.netcodeLoop = RallyNetcode.createLoop({ session: this.netcodeSession, getInput: () => this.neutralInput });
 ```
 
-`createRoomSession` 예: `bloom-takraw/src/runtime.js`, `meow-tumble/src/main.js`, `bloom-digmori` `src/runtime/app.js`.
+`createRoomSession` 예: [meow-tumble `src/main.js`](https://github.com/byh-playground/meow-tumble/blob/main/src/main.js), [bloom-digmori `src/runtime/app.js`](https://github.com/byh-playground/bloom-digmori/blob/main/src/runtime/app.js) (2026-12-19 main 확인).
 
 ## 쓰지 말아야 할 때
 

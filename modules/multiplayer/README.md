@@ -1,5 +1,7 @@
 # multiplayer
 
+**대표 사례:** [pinmori `src/multiplayer-controller.js`](https://github.com/byh-playground/pinmori/blob/main/src/multiplayer-controller.js) (2026-12-19 main 확인)
+
 ## 목차
 
 - [언제 쓰나](#언제-쓰나)
@@ -16,45 +18,11 @@
 
 ## 세 가지 권장 진입점
 
-클래스의 JSDoc `@example`에도 같은 세 가지 호출 순서가 있습니다. 빌드 뒤 `node modules/multiplayer/examples/three-profiles.mjs`로 세 구성을 [실행](./examples/three-profiles.mjs)할 수 있습니다.
+세 구성의 호출 순서는 실행 파일 [examples/three-profiles.mjs](./examples/three-profiles.mjs)가 원본입니다. 이 문서와 클래스의 JSDoc은 같은 코드를 복제하지 않고 그 파일을 가리킵니다. 빌드 뒤 `node modules/multiplayer/examples/three-profiles.mjs`로 세 구성을 실행해 확인할 수 있습니다.
 
-```js
-// 1. 핀모리: 스타형 중앙 명령 확정, 10 TPS, 보간 사용.
-const pinmori = new MultiplayerController({
-    protocol: 'pinmori-expedition-7',
-    tickRate: 10,
-    topology: 'star-command',
-    profile: 'interpolated',
-});
-const world = pinmori.createReplica({ group, step: simulateConfirmedTick });
-const view = pinmori.createPresentation();
-// 호스트 쪽은 같은 초기 설정으로 controller.createHost({ group, tick }) 사용.
-// 매 RAF마다 pinmori.advanceFrame({ now, replica: world, onApplied }) 사용.
-// onApplied에서는 pinmori.capturePresentation(view, gamePose(), now, connection).
-// 그릴 때는 pinmori.readPresentation(view, now, connection).
-
-// 2. 30 TPS, 보간 없이 확정 틱을 순서대로 표시.
-const arcade = new MultiplayerController({
-    protocol: 'arcade-v1',
-    tickRate: 30,
-    topology: 'star-command',
-    profile: 'discrete',
-});
-const arcadeWorld = arcade.createReplica({ group, step: simulateConfirmedTick });
-// RAF: arcade.advanceFrame({ now, replica: arcadeWorld }); draw(arcadeGame);
-// HUD의 noteRendered에는 replica: arcadeWorld를 넘기면 같은 확정 틱 마감을 사용.
-
-// 3. 쌀콩팡형 1대1 P2P 엄격 락스텝, 기본 20 TPS.
-const rally = new MultiplayerController({
-    protocol: 'rally-pvp-v1',
-    tickRate: 20,
-    topology: 'peer-lockstep',
-    lockstep: { maxCommandBytes: 12 * 1024, maxSnapshotBytes: gameCodec.maxBytes },
-});
-const peer = rally.createPeerSession({ localPlayerId: role, sessionId: roomCode, seed, inputSize: 1, adapter, link });
-const loop = rally.createPeerLoop({ session: peer, getInput: readInput, render: draw });
-loop.start();
-```
+1. **핀모리형** (`pinmoriExample`): 스타형 중앙 명령 확정, 10 TPS, 보간 사용. 호스트는 같은 초기 설정으로 `createHost({ group, tick })`, 클라이언트는 `createReplica`·`createPresentation` 뒤 매 RAF마다 `advanceFrame({ now, replica, onApplied })`를 부르고, `onApplied`에서 `capturePresentation`, 그릴 때 `readPresentation`을 씁니다.
+2. **무보간 확정형** (`discreteExample`): 30 TPS, 보간 없이 확정 틱을 순서대로 표시. 매 RAF마다 `advanceFrame({ now, replica })` 뒤 그립니다. HUD의 `noteRendered`에는 `replica`를 넘기면 같은 확정 틱 마감을 사용합니다.
+3. **쌀콩팡형 1대1 P2P 엄격 락스텝** (`rallyExample`): 기본 20 TPS. `createPeerSession({ localPlayerId, sessionId, seed, inputSize, adapter, link })` 뒤 `createPeerLoop({ session, getInput })`를 시작합니다.
 
 쌀콩팡 예시의 `link`는 기존 P2P 방이 만든 순서 보장 통로입니다. 호스트 역할은 세션 조율에 쓰이지만 중앙 릴레이가 양쪽 입력을 대신 확정하지는 않습니다. 이 프로필은 양쪽 입력이 준비될 때까지 기다리고, 예측·롤백 창을 쓰지 않습니다. 쌀콩팡의 기존 방·매칭 흐름은 이 API가 바꾸지 않습니다.
 
@@ -243,7 +211,7 @@ function sendCheckpoint() {
 
 [배포본 CI 시나리오](./tests/star-rollback.e2e.mjs)는 어댑터의 실제 저장 시점, 승격 시 참조 동일성, 반복 무효화, 잘못된 임시본의 합류 노출 여부와 예산을 검증합니다. 보정 하나마다 저장 0~1회, 재예측 중 임시 저장 0회, 일치한 입력 때문에 발생하는 복원·재실행 0회가 기준입니다.
 
-게임에서는 입력이 모두 일치하는 장면과 지연이 자주 발생하는 장면을 각각 측정하세요. 후자에서는 하나의 틱을 정상 전진에서 한 번 저장한 뒤 잘못된 임시본을 보충하느라 총 저장 수가 늘 수 있습니다. [소울모리 이전 방식의 측정 기록](https://github.com/byh-playground/bloom-soulmori/blob/ad2c040246c19431a101e91c2ac102a503c43222/docs/multiplayer-deployment.md#v0161--확정-스냅샷-간격-비교)은 과거 기준선입니다.
+게임에서는 입력이 모두 일치하는 장면과 지연이 자주 발생하는 장면을 각각 측정하세요. 후자에서는 하나의 틱을 정상 전진에서 한 번 저장한 뒤 잘못된 임시본을 보충하느라 총 저장 수가 늘 수 있습니다. 과거 커밋에 고정한 역사 기록인 [소울모리 이전 방식의 측정 기록](https://github.com/byh-playground/bloom-soulmori/blob/ad2c040246c19431a101e91c2ac102a503c43222/docs/multiplayer-deployment.md#v0161--확정-스냅샷-간격-비교)은 과거 기준선입니다.
 
 #### 예제 — 회복 입력이 취소됐을 때 체력과 물약을 함께 되돌리기
 

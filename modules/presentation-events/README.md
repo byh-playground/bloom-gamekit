@@ -1,5 +1,7 @@
 # presentation-events
 
+**대표 사례:** [pinmori `src/main.js`](https://github.com/byh-playground/pinmori/blob/main/src/main.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 타격 이펙트·피해 숫자·효과음을 **롤백·재확정에도 한 번만** 내고 싶을 때. 이벤트 identity로 중복을 막고, 예측(speculative) 이벤트는 롤백에서 사라지면 취소합니다.
@@ -8,7 +10,7 @@
 ## 쓰는 모양
 
 ```js
-// bloom-takraw/src/runtime.js (줄임)
+// pinmori/src/main.js (줄임)
 journal = new PresentationEventQueue({
     retentionTicks: TAKRAW_RUNTIME.feedback.retentionTicks,
     adapters: {

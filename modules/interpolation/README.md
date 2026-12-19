@@ -1,5 +1,7 @@
 # interpolation
 
+**대표 사례:** [pinmori `src/renderer.js`](https://github.com/byh-playground/pinmori/blob/main/src/renderer.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [interpolation](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/interpolation.html) · [interpolation-frame](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/interpolation-frame.html)
 
 ## 언제 쓰나
@@ -49,7 +51,7 @@ ID·세대·스키마가 같은 평면 숫자 포즈는 새 revision에서도 �
 ## 쓰는 모양
 
 ```js
-// bloom-takraw/src/runtime.js (줄임)
+// pinmori/src/renderer.js (줄임)
 import { PresentationRuntime, RenderObject } from '@bloom-gamekit/interpolation';
 class BodyPose extends RenderObject {
     static renderSchema = { x: this.POSITION_X, y: this.POSITION_Y, z: this.POSITION_Z, halfHeight: this.LINEAR };

@@ -1,5 +1,7 @@
 # spatial
 
+**대표 사례:** [rally-frontier `src/sim/strategy-sim.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/sim/strategy-sim.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - **가까운 것만** 보고 싶을 때: 유닛 중심을 칸 격자에 넣고 원·사각형 안 후보나 최근접 후보를 받습니다(`UniformGrid`).

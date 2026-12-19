@@ -1,5 +1,7 @@
 # geometry
 
+**대표 사례:** [rally-frontier `src/sim/navigation.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/sim/navigation.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - **원 하나를 벽·건물에 미끄러지며** 목표 쪽으로 움직이고 싶을 때(`ObstacleField` + `SurfaceMotion.solve`).

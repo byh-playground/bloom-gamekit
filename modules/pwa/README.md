@@ -1,5 +1,7 @@
 # pwa
 
+**대표 사례:** [bloom-takraw `src/runtime.js`](https://github.com/byh-playground/bloom-takraw/blob/main/src/runtime.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 게임을 **설치 가능한 PWA**로 만들고, 새로고침마다 최신 버전·오프라인이면 마지막 버전이 열리게 하고 싶을 때.
@@ -73,7 +75,7 @@ await buildPwa({
 
 ```js
 // 게임 runtime
-import { registerPwa } from 'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@<distCommit>/pwa.js';
+import { registerPwa } from 'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.69.6/pwa.js';
 
 const PWA = registerPwa({
     serviceWorker: './sw.js',
@@ -88,7 +90,7 @@ async function checkForUpdate() {
 }
 ```
 
-생성기는 `npx playwright`가 이미 있는 게임의 `chromium`을 받아 SVG를 그립니다. 이 모듈은 게임의 node_modules를 스스로 찾지 않고, sharp·resvg 같은 새 의존성도 없습니다. `pwa-build.mjs`는 브라우저 번들과 같은 dist commit에 고정해 `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@<distCommit>/pwa-build.mjs`에서 내려받습니다(manifest.json에 SHA-256이 있습니다).
+생성기는 `npx playwright`가 이미 있는 게임의 `chromium`을 받아 SVG를 그립니다. 이 모듈은 게임의 node_modules를 스스로 찾지 않고, sharp·resvg 같은 새 의존성도 없습니다. `pwa-build.mjs`는 브라우저 번들과 같은 버전 태그에 고정해 `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.69.6/pwa-build.mjs`에서 내려받습니다(manifest.json에 SHA-256이 있습니다). 버전은 쓰는 게임이 고정한 GameKit 태그와 맞춥니다.
 
 ## 생성기 계약
 

@@ -1,5 +1,7 @@
 # scenario
 
+**대표 사례:** [rally-frontier `src/ui/sim-scene.js`](https://github.com/byh-playground/rally-frontier/blob/main/src/ui/sim-scene.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [scenario](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/scenario.html)
 
 ## 언제 쓰나

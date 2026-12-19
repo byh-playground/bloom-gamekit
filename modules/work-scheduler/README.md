@@ -1,5 +1,7 @@
 # work-scheduler
 
+**대표 사례:** [budmori-io `src/model/farm-model.js`](https://github.com/byh-playground/budmori-io/blob/main/src/model/farm-model.js) (2026-12-19 main 확인)
+
 ## 언제 쓰나
 
 - 먹이 찾기·경로 후보 조사처럼 **급하지 않은 탐색을 틱마다 정해진 양씩** 나눠 처리하고 싶을 때. 우선순위 3단계가 고정 비율로 차례를 받습니다.

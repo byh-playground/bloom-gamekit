@@ -1,5 +1,7 @@
 # simloop
 
+**대표 사례:** [pinmori `src/main.js`](https://github.com/byh-playground/pinmori/blob/main/src/main.js) (2026-12-19 main 확인)
+
 **HTML 실행 프리뷰:** [simloop-input-preview](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/simloop-input-preview.html)
 
 ## 언제 쓰나
@@ -11,7 +13,7 @@
 ## 쓰는 모양
 
 ```js
-// bloom-takraw/src/runtime.js (줄임)
+// pinmori/src/main.js (줄임)
 loop = createLoop({
     session,
     rates: { baseHz, inputHz },
