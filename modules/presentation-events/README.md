@@ -10,24 +10,27 @@
 ## 쓰는 모양
 
 ```js
-// pinmori/src/main.js (줄임)
-journal = new PresentationEventQueue({
-    retentionTicks: TAKRAW_RUNTIME.feedback.retentionTicks,
-    adapters: {
-        contact: {
-            reversible: true,
-            start: (event) => ({ impact: view.impacts.start(event.payload) }),
-            update: (handle, ageMs) => view.impacts.update(handle.impact, ageMs),
-            stop: (handle) => view.impacts.release(handle.impact),
-        },
-    },
+// pinmori/src/main.js playWorldCues에서 발췌 (조건·반복문 줄임)
+cueQueue = new PresentationEventQueue({
+    display: { stepMs, maxLatenessMs: stepMs * 2 },
+    adapters: { sound: { start: (event) => audio.play(event.payload.sound, 0.68) } },
 });
-journal.emit({ ...identity, kind: 'contact', payload, policy: 'speculative', durationMs });
-if (tick >= journal.confirmedTick) journal.confirmThrough(tick); // 권위 확정
-journal.update(now); // 프레임마다
+cueQueue.setPresentationActive(true);
+// 표시된 확정 효과마다:
+cueQueue.emit({
+    tick,
+    sequence: 0,
+    entityId: effect.id,
+    generation: 0,
+    kind: 'sound',
+    payload: { sound },
+    durationMs: 0,
+});
+cueQueue.confirmThrough(Math.max(confirmed, cueQueue.confirmedTick));
+cueQueue.present(frame); // 보간과 같은 표시 프레임
 ```
 
-롤백 연결: 같은 파일의 `journal.beginRollback(from)` / `endRollback()`.
+핀모리는 확정된 효과음만 이 큐로 냅니다. 예측 이벤트를 롤백에서 취소하는 연결(`beginRollback(from)` / `endRollback()`)은 아래 상세 계약을 보세요.
 
 ## 쓰지 말아야 할 때
 
@@ -74,7 +77,7 @@ adapter 오류는 기존과 같이 원본 예외를 전파합니다. 시작이 �
 
 recovering 후보의 이벤트는 게임이 임시 저장하고 성공한 recovered 이후에만 journal에 전달해야 합니다. 실패한 recovery나 replay 검사용 step에서 실제 외부 자원을 만들면 안 됩니다. 이 모듈이 SDK private 상태나 별도 history를 읽지 않습니다.
 
-Budmori의 tick별 effect/damage feedback과 [Rally f6037f05](https://github.com/byh-playground/rally-frontier/tree/f6037f05)의 confirmed presentation journal 경계를 참고한 신규 구현입니다. 원본 게임의 효과·아트·라이선스를 복제하거나 바꾸지 않습니다.
+Budmori의 tick별 effect/damage feedback과 과거 커밋에 고정한 역사 기록인 [Rally f6037f05](https://github.com/byh-playground/rally-frontier/tree/f6037f05e0ff2163fc11cf0f770e2bc071eaa291)의 confirmed presentation journal 경계를 참고한 신규 구현입니다. 원본 게임의 효과·아트·라이선스를 복제하거나 바꾸지 않습니다.
 
 종료된 confirmed 자원은 payload/handle 참조를 즉시 해제하고 identity-only tombstone만 보관합니다. 이 축약은 기록당 한 번만 수행하며 이후 확정 호출에서 tombstone 객체를 다시 할당하지 않습니다. durationMs:0은 start 직후 만료하므로 큰 actor clone을 보관하지 않는 순간 feedback adapter에 적합합니다. frame update는 active Set만 순회하며 retained tombstone 전체를 매 frame 스캔하지 않습니다. 확정 tick 전진·실패 재시도와 rollback은 미확정/재시도 집합만 순회하며 확정된 장기 활성 자원과 tombstone은 재순회하지 않습니다. collect는 종료된 confirmed 기록의 tick별 bucket을 검사하고 cutoff 이하 bucket만 제거합니다. bucket에는 compact 시 기록당 참조 하나를 넣으며 별도의 payload나 history를 복제하지 않습니다. adapter가 확정 중 throw하면 이전 tombstone의 GC는 성공한 재시도 또는 명시적 collect까지 지연될 수 있으며, 활성·pending 기록은 그대로 유지합니다. 같은 확정 tick의 완료된 호출은 O(1)이며 새 이벤트·identity 문자열·map record·최초 tombstone은 할당되므로 전체 API를 0-allocation이라고 부르지 않습니다.
 
