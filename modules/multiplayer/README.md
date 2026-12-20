@@ -259,7 +259,11 @@ const adapter = {
 클라이언트와 서버 모두 같은 게임 프로토콜 버전과 `inputLimits: { reservationWindowTicks: 4 }`를 사용하면, 클라이언트가 요청한 실행 틱을 서버가 그대로 수락하거나 사유와 함께 거절합니다. 지정하지 않으면 기존 도착 기준 배정입니다. 예약 모드에서는 서버가 플레이어를 기다리거나 seal을 되돌리지 않습니다.
 
 ```js
-import { MultiplayerController, createRegionInputRelay, createRegionInputClient } from './multiplayer.js';
+import {
+    MultiplayerController,
+    createRegionInputRelay,
+    createRegionInputClient,
+} from './multiplayer.js';
 
 const settings = {
     protocol: 'raid-2',
@@ -279,7 +283,9 @@ const input = createRegionInputClient({
     },
 });
 const submit = (seq, bytes) =>
-    world.submitLocal(seq, bytes, (sequence, payload, tick) => input.submit(sequence, payload, tick));
+    world.submitLocal(seq, bytes, (sequence, payload, tick) =>
+        input.submit(sequence, payload, tick),
+    );
 ```
 
 - `rollback.primeHeadroomTicks`는 즉시 실행이 중요한 서버 예약 게임의 선택 설정입니다(기본 0). 새 연결·복구가 확정 경계까지 따라온 뒤, 표시하는 예측 월드를 열린 틱보다 먼저 준비합니다. 호스트 예약 리드 이상으로 설정하고 예약 창 및 롤백 창의 경계보다 작게 유지합니다. `world.primed` 전에는 입력을 받지 않습니다. 준비된 예측 헤드에 입력이 제출되면 다음 update에서 그 틱을 계산합니다. 요청 틱·로컬 예측 틱은 같으며, 서버/와이어 계약은 바꾸지 않습니다. 프레임 예산 또는 예측 창의 한도에 닿으면 즉시 반영은 보장하지 않습니다.

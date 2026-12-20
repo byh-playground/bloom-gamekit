@@ -41,7 +41,10 @@ actors.present(runtime.frame(now), () => {
 
 ```js
 // 재실행이 끝난 뒤 한 번 캡처한다. 다음 일반 틱은 같은 revision에서 sequence를 증가시킨다.
-runtime.capture({ revision: ++revision, sequence: 0, mode: 'reset', timeMs, entities: actors.capture() }, now);
+runtime.capture(
+    { revision: ++revision, sequence: 0, mode: 'reset', timeMs, entities: actors.capture() },
+    now,
+);
 ```
 
 ID·세대·스키마가 같은 평면 숫자 포즈는 새 revision에서도 내부 표본 배열을 재사용합니다. 이전 프레임과 공개 모델은 무효화됩니다. 사라진 액터는 해제하고, 교체·부활·순간이동으로 자세가 단절되는 개체는 개별 초기화합니다. 방 교체나 새 세션에서 기존 레지스트리를 재사용할 때는 전체 초기화와 새 revision을 함께 적용합니다.
@@ -197,7 +200,14 @@ static renderSchema = {
 import { InterpolationTimeline } from './interpolation.js'; // dist 브랜치에서 받은 단일 파일
 const view = new InterpolationTimeline({
     stepMs: 100,
-    schema: { x: 'number', y: 'number', z: 'number', health: 'number', angle: 'angle', state: 'discrete' },
+    schema: {
+        x: 'number',
+        y: 'number',
+        z: 'number',
+        health: 'number',
+        angle: 'angle',
+        state: 'discrete',
+    },
 });
 const pose = {};
 view.accept(
@@ -206,7 +216,11 @@ view.accept(
         sequence: 0,
         timeMs: 0,
         entities: [
-            { id: 'player', generation: 0, values: { x: 10, y: 20, z: 0, health: 100, angle: 0, state: 'idle' } },
+            {
+                id: 'player',
+                generation: 0,
+                values: { x: 10, y: 20, z: 0, health: 100, angle: 0, state: 'idle' },
+            },
         ],
     },
     performance.now(),

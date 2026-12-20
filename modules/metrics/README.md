@@ -13,7 +13,12 @@
 
 ```js
 // bloom-takraw/src/runtime.js (줄임)
-import { createMetrics, HttpAdapter, MemoryAdapter, SessionReplayRecorder } from '@bloom-gamekit/metrics';
+import {
+    createMetrics,
+    HttpAdapter,
+    MemoryAdapter,
+    SessionReplayRecorder,
+} from '@bloom-gamekit/metrics';
 const metrics = createMetrics({
     game: 'bloom-takraw',
     version: TAKRAW_VERSION,
@@ -51,7 +56,12 @@ metrics.recordMatch(recorder, { winner: state.matchWinner, ticks: state.tick, se
 범용 코어 하나에 경우별 구현체 클래스를 끼웁니다. 어댑터는 `MetricsAdapter`, 경기 기록은 `MatchRecorder`를 상속해 필요한 메서드만 오버라이드합니다. 경기는 늘 `beginMatch` → `recordMatch` 한 경로이고, 기록 방식은 `beginMatch`의 두 번째 인자(클래스)로 고릅니다. recorder를 `new`로 직접 만들지 않습니다(`recordMatch`가 받지 않음).
 
 ```js
-import { createMetrics, HttpAdapter, InputLogRecorder, SessionReplayRecorder } from './dist/metrics.js';
+import {
+    createMetrics,
+    HttpAdapter,
+    InputLogRecorder,
+    SessionReplayRecorder,
+} from './dist/metrics.js';
 
 const METRICS = createMetrics({
     game: 'bloom-takraw',

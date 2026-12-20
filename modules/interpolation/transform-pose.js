@@ -24,7 +24,11 @@ export class TransformPose extends RenderObject {
         node.position.set(pose.x, pose.y, pose.z);
         // Three.js는 같은 Euler 값에도 쿼터니언을 다시 계산한다. 부호 있는 0은 구분한다.
         const ROTATION = node.rotation;
-        if (!Object.is(ROTATION.x, pose.rx) || !Object.is(ROTATION.y, pose.ry) || !Object.is(ROTATION.z, pose.rz)) {
+        if (
+            !Object.is(ROTATION.x, pose.rx) ||
+            !Object.is(ROTATION.y, pose.ry) ||
+            !Object.is(ROTATION.z, pose.rz)
+        ) {
             ROTATION.set(pose.rx, pose.ry, pose.rz);
         }
     }

@@ -11,7 +11,12 @@ const FLAT_SHAPES = Object.freeze([]);
 
 /** STEP는 원본 참조가 아닌 분리된 plain-data 표본입니다. getter와 순환 그래프는 거부합니다. */
 export function copyRenderData(value, seen) {
-    if (value === null || value === undefined || typeof value === 'string' || typeof value === 'boolean') {
+    if (
+        value === null ||
+        value === undefined ||
+        typeof value === 'string' ||
+        typeof value === 'boolean'
+    ) {
         return value;
     }
     if (typeof value === 'number' && Number.isFinite(value)) {
@@ -83,7 +88,10 @@ function dataAt(source, key) {
 
 /** 타입당 한 번 점 경로를 트리로 해석합니다. 상속 스키마는 같은 경로에서 하위 타입이 우선합니다. */
 export function compileRenderSchema(type) {
-    if (typeof type !== 'function' || (type !== RenderObject && !(type.prototype instanceof RenderObject))) {
+    if (
+        typeof type !== 'function' ||
+        (type !== RenderObject && !(type.prototype instanceof RenderObject))
+    ) {
         throw new TypeError('Render type must extend RenderObject');
     }
     if (CACHE.has(type)) {
@@ -91,7 +99,11 @@ export function compileRenderSchema(type) {
     }
     const MERGED = {};
     const CHAIN = [];
-    for (let current = type; current && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
+    for (
+        let current = type;
+        current && current !== Function.prototype;
+        current = Object.getPrototypeOf(current)
+    ) {
         CHAIN.unshift(current);
     }
     for (const CURRENT of CHAIN) {
@@ -172,7 +184,11 @@ export function compileRenderSchema(type) {
         NODE.list = [...NODE.children.values()];
         NODE.arrayIndex = ARRAY_KEY.test(NODE.key ?? '') ? Number(NODE.key) : -1;
         NODE.discrete = NODE.field !== undefined && FIELDS[NODE.field].kind === 'discrete';
-        if (NODE !== ROOT && NODE.children.size && NODE.list.every((child) => child.field !== undefined)) {
+        if (
+            NODE !== ROOT &&
+            NODE.children.size &&
+            NODE.list.every((child) => child.field !== undefined)
+        ) {
             NODE.scalarCache = new WeakMap();
         }
     }
@@ -204,7 +220,8 @@ export function captureRenderData(plan, source, into) {
         for (let i = 0; i < LIST.length; i++) {
             const NODE = LIST[i],
                 VALUE = fieldAt(source, NODE.key, CHECKED_FIELDS, i);
-            DATA.values[NODE.field] = VALUE == null ? VALUE : finiteRenderValue(plan.fields[NODE.field], VALUE);
+            DATA.values[NODE.field] =
+                VALUE == null ? VALUE : finiteRenderValue(plan.fields[NODE.field], VALUE);
         }
         return DATA;
     }
@@ -218,7 +235,11 @@ function finiteRenderValue(field, value) {
     if (field.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
         throw new RangeError('Render CYCLE requires 0..1: ' + field.name);
     }
-    if ((field.code === RenderObject.COUNTDOWN_MS || field.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
+    if (
+        (field.code === RenderObject.COUNTDOWN_MS ||
+            field.code === RenderObject.COUNTDOWN_SECONDS) &&
+        value < 0
+    ) {
         throw new RangeError('Render countdown must be nonnegative: ' + field.name);
     }
     return value;
@@ -257,7 +278,8 @@ function captureStructuredRenderData(plan, source, into) {
             throw new TypeError('Render parent must be an object: ' + node.key);
         }
         const ARRAY = Array.isArray(value),
-            SCALAR_CACHE = node.scalarCache && !ARRAY && Object.isFrozen(value) ? node.scalarCache : null,
+            SCALAR_CACHE =
+                node.scalarCache && !ARRAY && Object.isFrozen(value) ? node.scalarCache : null,
             CACHED = SCALAR_CACHE?.get(value);
         SHAPES[node.index] = ARRAY ? value.length : -1;
         const LIST = node.list;
@@ -332,7 +354,11 @@ export function writeRenderModel(plan, model, values, shapes) {
         return model;
     }
     writeWholeModel(plan, model, values, shapes);
-    WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
+    WRITTEN.set(model, {
+        plan,
+        values: values.slice(),
+        shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice(),
+    });
     return model;
 }
 /** Rewrites only the listed numeric fields of a model whose last write had the same plan and shapes; false otherwise. */

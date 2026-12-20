@@ -37,7 +37,9 @@ function writeGridPixels(world, pixels, shade, background = GRID_BACKGROUND, vie
     }
     if (pixels.length !== VW * VH) {
         throw new RangeError(
-            view ? 'pixels의 길이는 view.w*view.h여야 합니다.' : 'pixels와 shade의 길이는 w*h여야 합니다.',
+            view
+                ? 'pixels의 길이는 view.w*view.h여야 합니다.'
+                : 'pixels와 shade의 길이는 w*h여야 합니다.',
         );
     }
     if (world.dirty) {

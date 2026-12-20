@@ -61,7 +61,12 @@ export function encodeBytes(_key, value) {
 
 /** JSON.parse reviver: 저장된 경기 기록을 다시 계산할 때 `{ $bytes }`를 Uint8Array로 되돌립니다. */
 export function reviveBytes(_key, value) {
-    if (value && typeof value === 'object' && typeof value[BYTES_KEY] === 'string' && Object.keys(value).length === 1) {
+    if (
+        value &&
+        typeof value === 'object' &&
+        typeof value[BYTES_KEY] === 'string' &&
+        Object.keys(value).length === 1
+    ) {
         return Uint8Array.from(atob(value[BYTES_KEY]), (char) => char.charCodeAt(0));
     }
     return value;

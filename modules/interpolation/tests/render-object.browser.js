@@ -2,8 +2,10 @@ export async function runRenderObjectChecks(page) {
     return page.evaluate(async () => {
         const { RenderObject: RENDER_OBJECT, PresentationRuntime: PRESENTATION_RUNTIME } =
             await import('/dist/interpolation.js');
-        const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } = await import('/dist/rendering.js');
-        const { ActionState: ACTION_STATE, createDOMInput: CREATE_DOM_INPUT } = await import('/dist/input.js');
+        const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } =
+            await import('/dist/rendering.js');
+        const { ActionState: ACTION_STATE, createDOMInput: CREATE_DOM_INPUT } =
+            await import('/dist/input.js');
         const CHECK = (ok, message) => {
             if (!ok) {
                 throw new Error(message);
@@ -108,7 +110,10 @@ export async function runRenderObjectChecks(page) {
         const PIXEL = new Uint8Array(4);
         DEVICE.gl.readPixels(32, 32, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXEL);
         CHECK(PIXEL[1] > 240 && PIXEL[0] < 10, 'real WebGL draws interpolated midpoint');
-        CHECK(ACTOR.renders === 1 && ACTOR.x === 48, 'normal this retains private fields and authority');
+        CHECK(
+            ACTOR.renders === 1 && ACTOR.x === 48,
+            'normal this retains private fields and authority',
+        );
         CHECK(
             RUNTIME.modelFor(
                 {
@@ -180,7 +185,10 @@ export async function runRenderObjectChecks(page) {
             'recaptured preview reaches new midpoint through WebGL without changing authority',
         );
         RUNTIME.releasePreview(225);
-        CHECK(RUNTIME.sample('actor', 0, 225).x === 48, 'same-time preview release preserves displayed pose');
+        CHECK(
+            RUNTIME.sample('actor', 0, 225).x === 48,
+            'same-time preview release preserves displayed pose',
+        );
         RUNTIME.capture(
             {
                 revision: 0,
@@ -210,7 +218,12 @@ export async function runRenderObjectChecks(page) {
             extent = 8;
             render(renderer, model) {
                 renderer.fillStyle = [0, 0, 1, 1];
-                renderer.fillRect(model.point.u - model.extent / 2, model.point.v - 2, model.extent, 4);
+                renderer.fillRect(
+                    model.point.u - model.extent / 2,
+                    model.point.v - 2,
+                    model.extent,
+                    4,
+                );
             }
         }
         const SPARK = new Spark(),

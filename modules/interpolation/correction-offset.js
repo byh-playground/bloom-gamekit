@@ -20,7 +20,9 @@ export class CorrectionOffset {
     /** Start from the last presented value at the renderer's monotonic time. */
     correct(previousDisplayed, correctedTarget, nowMs) {
         const NOW = displayClock(this.#nowMs, nowMs);
-        const OFFSET = finite(previousDisplayed, 'previousDisplayed') - finite(correctedTarget, 'correctedTarget');
+        const OFFSET =
+            finite(previousDisplayed, 'previousDisplayed') -
+            finite(correctedTarget, 'correctedTarget');
         if (!Number.isFinite(OFFSET)) {
             throw new RangeError('render correction offset overflow');
         }

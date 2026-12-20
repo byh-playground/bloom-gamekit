@@ -236,15 +236,19 @@ export class PortalGraph {
                 'PortalGraph chunk path costs would not fit 16 bits; use a smaller chunkSize or maxCellCost.',
             );
         }
-        const D_LIMIT = MAX_STEP * (this.#cellsPerChunk + 1) * (this.chunkCount * this.#portalStride + 1),
-            VALUE_LIMIT = D_LIMIT + MAX_STEP * (2 * this.#cellsPerChunk + 1) + 14 * (grid.cols + grid.rows);
+        const D_LIMIT =
+                MAX_STEP * (this.#cellsPerChunk + 1) * (this.chunkCount * this.#portalStride + 1),
+            VALUE_LIMIT =
+                D_LIMIT + MAX_STEP * (2 * this.#cellsPerChunk + 1) + 14 * (grid.cols + grid.rows);
         let scale = 1;
         while (scale < this.nodeCapacity) {
             scale *= 2;
         }
         this.#nodeScale = scale;
         if (VALUE_LIMIT >= 0x7fffffff || (VALUE_LIMIT + 1) * scale > Number.MAX_SAFE_INTEGER) {
-            throw new RangeError('PortalGraph grid is too large for exact integer distances; use a larger cellSize.');
+            throw new RangeError(
+                'PortalGraph grid is too large for exact integer distances; use a larger cellSize.',
+            );
         }
         this.#denseOf = new Int32Array(this.nodeCapacity).fill(-1);
         this.#denseNode = new Int32Array(this.nodeCapacity);
@@ -362,7 +366,9 @@ export class PortalGraph {
             return -1;
         }
         const COMP = this.#cellComp[cell];
-        return COMP === NO_COMP ? -1 : this.#compLabel[this.chunkOf(cell) * this.#cellsPerChunk + COMP];
+        return COMP === NO_COMP
+            ? -1
+            : this.#compLabel[this.chunkOf(cell) * this.#cellsPerChunk + COMP];
     }
 
     /** 칸이 든 청크 번호. */
@@ -463,8 +469,16 @@ export class PortalGraph {
                 ROW0 = Math.max(0, RECTS[i + 1] - 1),
                 COL1 = Math.min(GRID.cols - 1, RECTS[i + 2] + 1),
                 ROW1 = Math.min(GRID.rows - 1, RECTS[i + 3] + 1);
-            for (let chunkRow = Math.floor(ROW0 / SIZE); chunkRow <= Math.floor(ROW1 / SIZE); chunkRow++) {
-                for (let chunkCol = Math.floor(COL0 / SIZE); chunkCol <= Math.floor(COL1 / SIZE); chunkCol++) {
+            for (
+                let chunkRow = Math.floor(ROW0 / SIZE);
+                chunkRow <= Math.floor(ROW1 / SIZE);
+                chunkRow++
+            ) {
+                for (
+                    let chunkCol = Math.floor(COL0 / SIZE);
+                    chunkCol <= Math.floor(COL1 / SIZE);
+                    chunkCol++
+                ) {
                     CHANGE[chunkRow * this.chunkCols + chunkCol] = 2;
                 }
             }
@@ -598,7 +612,8 @@ export class PortalGraph {
                         if (!(BITS & (1 << direction))) {
                             continue;
                         }
-                        const NEXT = CELL + DIRECTION_DX[direction] + DIRECTION_DY[direction] * COLS;
+                        const NEXT =
+                            CELL + DIRECTION_DX[direction] + DIRECTION_DY[direction] * COLS;
                         if (COMP[NEXT] === NO_COMP) {
                             COMP[NEXT] = ID;
                             STACK[top++] = NEXT;
@@ -615,7 +630,8 @@ export class PortalGraph {
     }
 
     #addPortal(chunk, kind, cellA, cellB, cost) {
-        const PORTAL = this.#portalBase(chunk, kind) + this.#borderPortals[chunk * BORDER_KINDS + kind]++;
+        const PORTAL =
+            this.#portalBase(chunk, kind) + this.#borderPortals[chunk * BORDER_KINDS + kind]++;
         this.#nodeCell[PORTAL * 2] = cellA;
         this.#nodeCell[PORTAL * 2 + 1] = cellB;
         this.#portalCost[PORTAL] = cost;
@@ -623,7 +639,11 @@ export class PortalGraph {
 
     #portalBase(chunk, kind) {
         const OFFSET =
-            kind === BORDER_EAST ? 0 : kind === BORDER_SOUTH ? this.#borderCap : this.#borderCap * 2 + kind - 2;
+            kind === BORDER_EAST
+                ? 0
+                : kind === BORDER_SOUTH
+                  ? this.#borderCap
+                  : this.#borderCap * 2 + kind - 2;
         return chunk * this.#portalStride + OFFSET;
     }
 
@@ -656,7 +676,13 @@ export class PortalGraph {
                 CELL = ROW1 * COLS + COL,
                 NEXT = GRID.stepCell(COL, ROW1, DIRECTION);
             if (NEXT >= 0) {
-                this.#addPortal(chunk, kind, CELL, NEXT, stepCost(DIRECTION, GRID.costOf(CELL), GRID.costOf(NEXT)));
+                this.#addPortal(
+                    chunk,
+                    kind,
+                    CELL,
+                    NEXT,
+                    stepCost(DIRECTION, GRID.costOf(CELL), GRID.costOf(NEXT)),
+                );
             }
             return;
         }
@@ -676,7 +702,9 @@ export class PortalGraph {
                 compB = -1;
             const CELL = EAST_SIDE ? t * COLS + COL1 : ROW1 * COLS + t;
             if (t <= LAST && COMP[CELL] !== NO_COMP) {
-                const NEXT = EAST_SIDE ? GRID.stepCell(COL1, t, EAST) : GRID.stepCell(t, ROW1, SOUTH);
+                const NEXT = EAST_SIDE
+                    ? GRID.stepCell(COL1, t, EAST)
+                    : GRID.stepCell(t, ROW1, SOUTH);
                 if (NEXT >= 0) {
                     compA = COMP[CELL];
                     compB = COMP[NEXT];
@@ -691,7 +719,11 @@ export class PortalGraph {
                         kind,
                         CENTER,
                         CENTER + STEP,
-                        stepCost(EAST_SIDE ? EAST : SOUTH, GRID.costOf(CENTER), GRID.costOf(CENTER + STEP)),
+                        stepCost(
+                            EAST_SIDE ? EAST : SOUTH,
+                            GRID.costOf(CENTER),
+                            GRID.costOf(CENTER + STEP),
+                        ),
                     );
                 }
                 PAIRS[pairCount++] = runA * this.#cellsPerChunk + runB;
@@ -730,7 +762,13 @@ export class PortalGraph {
                 }
                 if (!linked) {
                     PAIRS[pairCount++] = PAIR;
-                    this.#addPortal(chunk, kind, CELL, NEXT, stepCost(DIRECTION, GRID.costOf(CELL), GRID.costOf(NEXT)));
+                    this.#addPortal(
+                        chunk,
+                        kind,
+                        CELL,
+                        NEXT,
+                        stepCost(DIRECTION, GRID.costOf(CELL), GRID.costOf(NEXT)),
+                    );
                 }
             }
         }
@@ -763,13 +801,21 @@ export class PortalGraph {
         for (let kind = 0; kind < BORDER_KINDS; kind++) {
             const BASE = this.#portalBase(chunk, kind),
                 END = BASE + (kind < BORDER_SOUTH_EAST ? this.#borderCap : 1);
-            for (let portal = BASE + this.#borderPortals[chunk * BORDER_KINDS + kind]; portal < END; portal++) {
+            for (
+                let portal = BASE + this.#borderPortals[chunk * BORDER_KINDS + kind];
+                portal < END;
+                portal++
+            ) {
                 this.#nodeChunk[portal * 2] = -1;
                 this.#nodeChunk[portal * 2 + 1] = -1;
             }
         }
         // 성분을 다시 만들지 않은 청크는 칸·걸음이 그대로이므로 노드 칸 목록까지 같으면 비용 행렬도 같습니다.
-        if (this.#listChanged || count !== this.#chunkNodeCount[chunk] || this.#change[chunk] === 2) {
+        if (
+            this.#listChanged ||
+            count !== this.#chunkNodeCount[chunk] ||
+            this.#change[chunk] === 2
+        ) {
             this.#matrixReady[chunk] = 0;
         }
         this.#chunkNodeCount[chunk] = count;
@@ -904,7 +950,8 @@ export class PortalGraph {
                         if (LEFT >= size) {
                             break;
                         }
-                        const CHILD = LEFT + 1 < size && HEAP[LEFT + 1] < HEAP[LEFT] ? LEFT + 1 : LEFT;
+                        const CHILD =
+                            LEFT + 1 < size && HEAP[LEFT + 1] < HEAP[LEFT] ? LEFT + 1 : LEFT;
                         if (HEAP[CHILD] >= LAST) {
                             break;
                         }
@@ -1228,7 +1275,11 @@ export class PortalGraph {
                 cost = this.#distance(goal, NEXT);
             }
             if (cost < bestCost) {
-                best = ROW * GRID.cols + COL + DIRECTION_DX[direction] + DIRECTION_DY[direction] * GRID.cols;
+                best =
+                    ROW * GRID.cols +
+                    COL +
+                    DIRECTION_DX[direction] +
+                    DIRECTION_DY[direction] * GRID.cols;
                 bestCost = cost;
             }
         }
@@ -1344,7 +1395,8 @@ export class PortalGraph {
             const HEAP = goal.heap;
             for (let at = 0; at < goal.heapSize; at++) {
                 const DENSE = HEAP[at];
-                goal.key[DENSE] = (goal.dist[DENSE] + this.#heuristic(goal, DENSE)) * this.#nodeScale + DENSE;
+                goal.key[DENSE] =
+                    (goal.dist[DENSE] + this.#heuristic(goal, DENSE)) * this.#nodeScale + DENSE;
             }
             for (let at = (goal.heapSize >> 1) - 1; at >= 0; at--) {
                 siftDown(goal, at);
@@ -1359,7 +1411,9 @@ export class PortalGraph {
             DENSE_OF = this.#denseOf;
         while (remaining > 0) {
             if (goal.heapSize === 0) {
-                throw new Error('PortalGraph internal error: a goal-component node was not reached.');
+                throw new Error(
+                    'PortalGraph internal error: a goal-component node was not reached.',
+                );
             }
             const DENSE = goal.heap[0];
             goal.heap[0] = goal.heap[--goal.heapSize];
@@ -1461,14 +1515,22 @@ export class PortalGraph {
                 for (let direction = 0; direction < DIRECTION_COUNT; direction++) {
                     const NEXT_COL = col + DIRECTION_DX[direction],
                         NEXT_ROW = row + DIRECTION_DY[direction];
-                    if (NEXT_COL >= COL0 && NEXT_COL <= COL1 && NEXT_ROW >= ROW0 && NEXT_ROW <= ROW1) {
+                    if (
+                        NEXT_COL >= COL0 &&
+                        NEXT_COL <= COL1 &&
+                        NEXT_ROW >= ROW0 &&
+                        NEXT_ROW <= ROW1
+                    ) {
                         continue;
                     }
                     const NEXT = GRID.stepCell(col, row, direction);
                     if (NEXT < 0) {
                         continue;
                     }
-                    const VALUE = this.#blocks[this.#ensureFar(goal, this.chunkOf(NEXT))][this.#localOf(NEXT)];
+                    const VALUE =
+                        this.#blocks[this.#ensureFar(goal, this.chunkOf(NEXT))][
+                            this.#localOf(NEXT)
+                        ];
                     if (VALUE === UNREACHED) {
                         continue;
                     }

@@ -17,7 +17,11 @@ export function bufferInterval(
         deferHistory,
     },
 ) {
-    const START = continuous ? previousTimeMs : seeded ? (initialTimeMs ?? timeMs - stepMs) : timeMs;
+    const START = continuous
+        ? previousTimeMs
+        : seeded
+          ? (initialTimeMs ?? timeMs - stepMs)
+          : timeMs;
     if (!Number.isFinite(START) || START > timeMs) {
         throw new RangeError('initialTimeMs must be finite and <= timeMs');
     }

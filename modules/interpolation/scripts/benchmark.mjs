@@ -83,7 +83,9 @@ const INSPECTOR = new Session();
 INSPECTOR.connect();
 const POST = (method, params = {}) =>
     new Promise((resolve, reject) =>
-        INSPECTOR.post(method, params, (error, result) => (error ? reject(error) : resolve(result))),
+        INSPECTOR.post(method, params, (error, result) =>
+            error ? reject(error) : resolve(result),
+        ),
     );
 await POST('HeapProfiler.startSampling', {
     samplingInterval: 1024,

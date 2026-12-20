@@ -24,8 +24,12 @@ const STATS_KEY = 'e2e-stats-key';
 const AUTH = { Authorization: 'Bearer ' + STATS_KEY };
 const STARTED = performance.now();
 // 배포물을 그대로 씁니다(npm run build 필요). dist/metrics.js는 createMetrics 전에는 document를 읽지 않습니다.
-const { reviveBytes: REVIVE_BYTES } = await import(pathToFileURL(resolve(ROOT, 'dist/metrics.js')).href);
-const { playReplay: PLAY_REPLAY } = await import(pathToFileURL(resolve(ROOT, 'dist/replay.js')).href);
+const { reviveBytes: REVIVE_BYTES } = await import(
+    pathToFileURL(resolve(ROOT, 'dist/metrics.js')).href
+);
+const { playReplay: PLAY_REPLAY } = await import(
+    pathToFileURL(resolve(ROOT, 'dist/replay.js')).href
+);
 
 // 짧은 경로: miniflare의 D1 파일 경로가 Windows 경로 길이 상한을 넘지 않게 합니다.
 const PERSIST = await mkdtemp(resolve(tmpdir(), 'bmx-'));
@@ -46,12 +50,16 @@ function freePort() {
 
 function runWrangler(args, readyText) {
     return new Promise((done, fail) => {
-        const CHILD = spawn(process.execPath, [WRANGLER, ...args, '-c', 'wrangler.toml', '--persist-to', PERSIST], {
-            cwd: SERVER_DIR,
-            env: { ...process.env, WRANGLER_SEND_METRICS: 'false', NO_COLOR: '1' },
-            windowsHide: true,
-            detached: process.platform !== 'win32',
-        });
+        const CHILD = spawn(
+            process.execPath,
+            [WRANGLER, ...args, '-c', 'wrangler.toml', '--persist-to', PERSIST],
+            {
+                cwd: SERVER_DIR,
+                env: { ...process.env, WRANGLER_SEND_METRICS: 'false', NO_COLOR: '1' },
+                windowsHide: true,
+                detached: process.platform !== 'win32',
+            },
+        );
         CHILDREN.add(CHILD);
         let output = '';
         const READ = (chunk) => {
@@ -78,7 +86,10 @@ function stopChild(child) {
         return;
     }
     if (process.platform === 'win32') {
-        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+        });
     } else {
         // wrangler의 CLI wrapper뿐 아니라 stdout/stderr를 물려받은 Workers도 함께 닫습니다.
         process.kill(-child.pid, 'SIGKILL');
@@ -101,7 +112,9 @@ async function until(read, label, timeoutMs = 15000) {
 
 async function openDatabase(readOnly = true) {
     const DIR = resolve(PERSIST, 'v3/d1/miniflare-D1DatabaseObject');
-    const FILE = (await readdir(DIR)).find((name) => name.endsWith('.sqlite') && name !== 'metadata.sqlite');
+    const FILE = (await readdir(DIR)).find(
+        (name) => name.endsWith('.sqlite') && name !== 'metadata.sqlite',
+    );
     return new DatabaseSync(resolve(DIR, FILE), { readOnly });
 }
 
@@ -185,15 +198,30 @@ try {
         'reading needs the stats key',
     );
     assert.equal((await READ('/stats')).status, 400, 'stats needs a game name');
-    assert.equal((await READ(`/daily?game=${GAME}&days=91`)).status, 400, 'daily covers at most 90 days');
-    assert.equal((await READ(`/stats?game=${GAME}&days=0`)).status, 400, 'stats covers 1 to 90 days');
+    assert.equal(
+        (await READ(`/daily?game=${GAME}&days=91`)).status,
+        400,
+        'daily covers at most 90 days',
+    );
+    assert.equal(
+        (await READ(`/stats?game=${GAME}&days=0`)).status,
+        400,
+        'stats covers 1 to 90 days',
+    );
     const PREFLIGHT = await fetch(API + '/batch', { method: 'OPTIONS' });
-    assert.equal(PREFLIGHT.headers.get('access-control-allow-origin'), '*', 'CORS preflight answers any game page');
+    assert.equal(
+        PREFLIGHT.headers.get('access-control-allow-origin'),
+        '*',
+        'CORS preflight answers any game page',
+    );
     // 운영에서는 Cloudflare가 CF-Connecting-IP를 붙입니다. 로컬 wrangler dev는 요청 헤더를 그대로 넘깁니다.
     const KEY_OF = async (ip) =>
-        (await (await fetch(API + '/whoami', { headers: { 'CF-Connecting-IP': ip } })).json()).ipKey;
+        (await (await fetch(API + '/whoami', { headers: { 'CF-Connecting-IP': ip } })).json())
+            .ipKey;
     const [V6_A, V6_B, V6_OTHER, V4] = await Promise.all(
-        ['2001:db8:1:2:aaaa::1', '2001:db8:1:2:bbbb::7', '2001:db8:1:3::1', '203.0.113.9'].map(KEY_OF),
+        ['2001:db8:1:2:aaaa::1', '2001:db8:1:2:bbbb::7', '2001:db8:1:3::1', '203.0.113.9'].map(
+            KEY_OF,
+        ),
     );
     assert.match(V4, /^[0-9a-f]{32}$/, 'the connection key is a 16-byte hex HMAC');
     assert.equal(V6_A, V6_B, 'IPv6 addresses on the same /64 line share one key');
@@ -208,8 +236,11 @@ try {
         }
         try {
             const TYPE =
-                { '.html': 'text/html', '.js': 'text/javascript' }[extname(FILE)] ?? 'application/octet-stream';
-            response.writeHead(200, { 'Content-Type': TYPE + ';charset=utf-8' }).end(await readFile(FILE));
+                { '.html': 'text/html', '.js': 'text/javascript' }[extname(FILE)] ??
+                'application/octet-stream';
+            response
+                .writeHead(200, { 'Content-Type': TYPE + ';charset=utf-8' })
+                .end(await readFile(FILE));
         } catch {
             response.writeHead(404).end();
         }
@@ -223,7 +254,15 @@ try {
     // 두 기기 모두 로컬 페이지라 '개발'로 셉니다. 소유자 목록이 비어 있어 아직 '나'는 없습니다.
     const DEVICES = [
         ['desktop', { viewport: { width: 1280, height: 800 } }],
-        ['touch', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
+        [
+            'touch',
+            {
+                viewport: { width: 390, height: 844 },
+                hasTouch: true,
+                isMobile: true,
+                deviceScaleFactor: 2,
+            },
+        ],
     ];
     const SESSIONS = [];
     let ownerKey = null;
@@ -244,7 +283,9 @@ try {
             panel: !document.querySelector('#panel-metrics').hidden,
             overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
             shortest: Math.min(
-                ...[...document.querySelectorAll('#panel-metrics button')].map((b) => b.getBoundingClientRect().height),
+                ...[...document.querySelectorAll('#panel-metrics button')].map(
+                    (b) => b.getBoundingClientRect().height,
+                ),
             ),
         }));
         assert.ok(LAYOUT.panel, `${NAME}: #tab=metrics opens the metrics tab`);
@@ -263,7 +304,11 @@ try {
             const STATE = await OUTPUT();
             return STATE.server?.dev.matches === COUNT && STATE;
         }, `${NAME} match reaches the server as dev`);
-        assert.equal(AFTER_MATCH.server.dev.sessions, COUNT, `${NAME}: the server counts this session as dev`);
+        assert.equal(
+            AFTER_MATCH.server.dev.sessions,
+            COUNT,
+            `${NAME}: the server counts this session as dev`,
+        );
         assert.equal(AFTER_MATCH.server.users.sessions, 0, `${NAME}: local sessions are not users`);
         assert.deepEqual(
             [AFTER_MATCH.hits, AFTER_MATCH.matchId],
@@ -275,7 +320,11 @@ try {
             const STATE = await OUTPUT();
             return STATE.whoami && STATE;
         }, `${NAME} connection key`);
-        assert.match(WHOAMI.ipKey, /^[0-9a-f]{32}$/, `${NAME}: the page shows this line's connection key`);
+        assert.match(
+            WHOAMI.ipKey,
+            /^[0-9a-f]{32}$/,
+            `${NAME}: the page shows this line's connection key`,
+        );
         assert.equal(WHOAMI.owner, null, `${NAME}: the key is not an owner yet`);
         ownerKey ??= WHOAMI.ipKey;
         assert.equal(WHOAMI.ipKey, ownerKey, `${NAME}: the same line gives the same key`);
@@ -284,7 +333,10 @@ try {
         const SET_HIDDEN = (hidden) =>
             PAGE.evaluate((value) => {
                 if (value) {
-                    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+                    Object.defineProperty(document, 'visibilityState', {
+                        configurable: true,
+                        get: () => 'hidden',
+                    });
                 } else {
                     delete document.visibilityState;
                 }
@@ -294,7 +346,9 @@ try {
         assert.equal(PLAYED, 5000, `${NAME}: play time is the visible time on the page clock`);
         // 모바일 망 유실 흉내: 숨길 때의 beacon 요청만 망에서 끊습니다. sendBeacon은 보냈다고 답하지만 서버에 닿지 않습니다.
         const DROP_BEACON = (route) =>
-            route.request().resourceType() === 'ping' ? route.abort('internetdisconnected') : route.continue();
+            route.request().resourceType() === 'ping'
+                ? route.abort('internetdisconnected')
+                : route.continue();
         await PAGE.route(API + '/batch', DROP_BEACON);
         await SET_HIDDEN(true);
         await PAGE.clock.runFor(60000);
@@ -310,7 +364,9 @@ try {
         const STORED_ROWS = async () => {
             const READER = await openDatabase();
             try {
-                return READER.prepare('SELECT COUNT(*) AS n FROM batches WHERE session_id = ? AND seq = ?').get(
+                return READER.prepare(
+                    'SELECT COUNT(*) AS n FROM batches WHERE session_id = ? AND seq = ?',
+                ).get(
                     await PAGE.evaluate(() => window.metricsExample.metrics.sessionId),
                     HIDDEN_SEQ,
                 ).n;
@@ -318,11 +374,18 @@ try {
                 READER.close();
             }
         };
-        assert.equal(await STORED_ROWS(), 0, `${NAME}: the dropped beacon did not reach the server`);
+        assert.equal(
+            await STORED_ROWS(),
+            0,
+            `${NAME}: the dropped beacon did not reach the server`,
+        );
         await PAGE.unroute(API + '/batch', DROP_BEACON);
         // 다시 보이면 메모리에 남은 같은 seq를 fetch로 보냅니다. 서버에는 한 행만 남습니다.
         await SET_HIDDEN(false);
-        await until(async () => (await STORED_ROWS()) === 1, `${NAME} dropped beacon batch resent on visible`);
+        await until(
+            async () => (await STORED_ROWS()) === 1,
+            `${NAME} dropped beacon batch resent on visible`,
+        );
         await PAGE.clock.runFor(1000);
         const SESSION_ID = await PAGE.evaluate(() => window.metricsExample.metrics.sessionId);
         // 실제 페이지 이동: pagehide에서 session_end를 sendBeacon으로 보냅니다.
@@ -345,7 +408,9 @@ try {
     }
 
     const DATABASE = await openDatabase();
-    const MIGRATIONS = (await readdir(resolve(SERVER_DIR, 'migrations'))).filter((name) => name.endsWith('.sql'));
+    const MIGRATIONS = (await readdir(resolve(SERVER_DIR, 'migrations'))).filter((name) =>
+        name.endsWith('.sql'),
+    );
     assert.deepEqual(
         DATABASE.prepare('SELECT name FROM d1_migrations ORDER BY id')
             .all()
@@ -364,18 +429,32 @@ try {
             ).get(SESSION.id);
             return ENDED.n === 1 && FOUND;
         }, `${SESSION.name} session_end beacon in D1`);
-        assert.equal(ROW.play_ms, SESSION.playMs, `${SESSION.name}: batches keep the visible play time`);
+        assert.equal(
+            ROW.play_ms,
+            SESSION.playMs,
+            `${SESSION.name}: batches keep the visible play time`,
+        );
         const [FIRST] = JSON.parse(
-            DATABASE.prepare('SELECT events FROM batches WHERE session_id = ? AND seq = 0').get(SESSION.id).events,
+            DATABASE.prepare('SELECT events FROM batches WHERE session_id = ? AND seq = 0').get(
+                SESSION.id,
+            ).events,
         );
         assert.deepEqual(
             [FIRST.type, FIRST.props],
             ['session_start', SESSION.context],
             `${SESSION.name}: session_start carries the game locale, a viewport bucket and the main pointer`,
         );
-        assert.equal(ROW.ip_key, ownerKey, `${SESSION.name}: D1 keeps the connection key, not the IP`);
+        assert.equal(
+            ROW.ip_key,
+            ownerKey,
+            `${SESSION.name}: D1 keeps the connection key, not the IP`,
+        );
         assert.match(ROW.user_agent, /Chrome/, `${SESSION.name}: D1 keeps the user agent`);
-        assert.match(ROW.origin, /^http:\/\/127\.0\.0\.1:/, `${SESSION.name}: D1 keeps the page origin`);
+        assert.match(
+            ROW.origin,
+            /^http:\/\/127\.0\.0\.1:/,
+            `${SESSION.name}: D1 keeps the page origin`,
+        );
     }
     // 게임 페이지(itch.io 등 원격 출처)에서 다른 회선으로 온 배치만 유저로 셉니다. Origin·CF-Connecting-IP를 흉내 냅니다.
     const USER_BATCH = {
@@ -388,10 +467,18 @@ try {
         events: [{ type: 'session_start', t: 0 }],
         matches: [],
     };
-    const SEND_AS = (batch, ip, userAgent = 'Mozilla/5.0 (Linux; Android 14) Chrome/140.0 Mobile Safari/537.36') =>
+    const SEND_AS = (
+        batch,
+        ip,
+        userAgent = 'Mozilla/5.0 (Linux; Android 14) Chrome/140.0 Mobile Safari/537.36',
+    ) =>
         fetch(API + '/batch', {
             method: 'POST',
-            headers: { Origin: 'https://html-classic.itch.zone', 'CF-Connecting-IP': ip, 'User-Agent': userAgent },
+            headers: {
+                Origin: 'https://html-classic.itch.zone',
+                'CF-Connecting-IP': ip,
+                'User-Agent': userAgent,
+            },
             body: JSON.stringify(batch),
         });
     assert.equal((await SEND_AS(USER_BATCH, '203.0.113.9')).status, 200);
@@ -403,10 +490,20 @@ try {
     );
     // 로봇: 미리보기 로봇의 user_agent와 한 번도 보인 적 없는(playMs 0) 세션은 저장하되 조회 때 'bot'으로 가릅니다.
     assert.equal(
-        (await SEND_AS({ ...USER_BATCH, sessionId: 'preview-bot' }, '203.0.113.20', 'Discordbot/2.0')).status,
+        (
+            await SEND_AS(
+                { ...USER_BATCH, sessionId: 'preview-bot' },
+                '203.0.113.20',
+                'Discordbot/2.0',
+            )
+        ).status,
         200,
     );
-    assert.equal((await SEND_AS({ ...USER_BATCH, sessionId: 'never-shown', playMs: 0 }, '203.0.113.21')).status, 200);
+    assert.equal(
+        (await SEND_AS({ ...USER_BATCH, sessionId: 'never-shown', playMs: 0 }, '203.0.113.21'))
+            .status,
+        200,
+    );
     const BY_AUDIENCE = await (await READ(`/stats?game=${GAME}`)).json();
     assert.deepEqual(
         ['users', 'owner', 'dev', 'bot'].map((name) => BY_AUDIENCE[name].sessions),
@@ -481,7 +578,11 @@ try {
                 SESSION.advance(new Uint8Array([(tick * 7) % 5]));
             }
             const PEERS = ['a', 'b'].map(() =>
-                METRICS.createMetrics({ game: 'gamekit-e2e', version: '1', adapter: new METRICS.HttpAdapter(api) }),
+                METRICS.createMetrics({
+                    game: 'gamekit-e2e',
+                    version: '1',
+                    adapter: new METRICS.HttpAdapter(api),
+                }),
             );
             // 두 참가자가 같은 matchId로 시작하고 끝냅니다. 서버에는 시작 하나·경기 한 행입니다.
             for (const PEER of PEERS) {
@@ -498,15 +599,19 @@ try {
     );
     await MULTI_CONTEXT.close();
     const STATS = await (await READ('/stats?game=gamekit-e2e')).json();
-    assert.deepEqual([STATS.dev.sessions, STATS.dev.matches], [2, 1], 'two peers, one stored match');
+    assert.deepEqual(
+        [STATS.dev.sessions, STATS.dev.matches],
+        [2, 1],
+        'two peers, one stored match',
+    );
     assert.deepEqual(
         (await (await READ('/daily?game=gamekit-e2e&days=1')).json()).completion.dev,
         { online: { starts: 1, matches: 1, rate: 1 } },
         'two peers starting the same matchId are one start',
     );
-    const ONLINE_ROW = DATABASE.prepare('SELECT mode, seed, players, replay FROM matches WHERE match_id = ?').get(
-        'online-1',
-    );
+    const ONLINE_ROW = DATABASE.prepare(
+        'SELECT mode, seed, players, replay FROM matches WHERE match_id = ?',
+    ).get('online-1');
     assert.deepEqual(
         [ONLINE_ROW.mode, JSON.parse(ONLINE_ROW.seed), JSON.parse(ONLINE_ROW.players)],
         ['online', 11, ['a']],
@@ -515,13 +620,20 @@ try {
     const STORED = JSON.parse(ONLINE_ROW.replay, REVIVE_BYTES);
     assert.ok(STORED.initialState instanceof Uint8Array, 'replay bytes survive JSON storage');
     const REPLAYED = PLAY_REPLAY({ adapter: createCounterAdapter(), replay: STORED });
-    assert.deepEqual(REPLAYED, { tick: ONLINE.tick, hash: ONLINE.hash }, 'the stored replay recomputes the same state');
+    assert.deepEqual(
+        REPLAYED,
+        { tick: ONLINE.tick, hash: ONLINE.hash },
+        'the stored replay recomputes the same state',
+    );
 
     // 후 필터: 페이지가 보여 준 접속 키를 소유자 목록에 넣으면 그 회선의 지난 세션이 소급해 '나'로 빠집니다.
     // 실행 중인 wrangler dev가 D1 파일을 잡고 있어 wrangler d1 execute 대신 같은 파일에 직접 씁니다.
     // 운영에서는 README "개발자 본인 플레이 분리"의 wrangler d1 execute --remote 명령입니다.
     const WRITER = await openDatabase(false);
-    WRITER.prepare('INSERT INTO owners (ip_key, label, added_at) VALUES (?, ?, 0)').run(ownerKey, 'e2e-pc');
+    WRITER.prepare('INSERT INTO owners (ip_key, label, added_at) VALUES (?, ?, 0)').run(
+        ownerKey,
+        'e2e-pc',
+    );
     WRITER.close();
     const FINAL = await (await READ(`/stats?game=${GAME}`)).json();
     assert.deepEqual(
@@ -534,22 +646,28 @@ try {
         ],
         'owner sessions and their matches leave users and dev retroactively',
     );
-    assert.deepEqual(FINAL.owner.keys, { 'e2e-pc': 2 }, 'owner sessions are counted per owner line');
+    assert.deepEqual(
+        FINAL.owner.keys,
+        { 'e2e-pc': 2 },
+        'owner sessions are counted per owner line',
+    );
     assert.equal(FINAL.users.avgPlayMs, 2500, 'the other line stays a user');
     // 일별 값은 첫 배치를 받은 날(KST)로 묶습니다. 이 실행의 세션은 모두 오늘입니다.
     const DAILY = await (await READ(`/daily?game=${GAME}&days=1`)).json();
     const TODAY = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     assert.deepEqual(
-        DAILY.daily.map(({ day, audience, sessions, lines, newLines, medianPlayMs, avgWallMs, matches }) => [
-            day,
-            audience,
-            sessions,
-            lines,
-            newLines,
-            medianPlayMs,
-            avgWallMs,
-            matches,
-        ]),
+        DAILY.daily.map(
+            ({ day, audience, sessions, lines, newLines, medianPlayMs, avgWallMs, matches }) => [
+                day,
+                audience,
+                sessions,
+                lines,
+                newLines,
+                medianPlayMs,
+                avgWallMs,
+                matches,
+            ],
+        ),
         [
             [TODAY, 'bot', 2, 2, 2, 1250, 0, 0],
             [TODAY, 'owner', 2, 1, 1, SESSIONS[0].playMs, SESSIONS[0].wallMs, 2],
@@ -563,23 +681,35 @@ try {
         { 'match:solo:start': 2, 'match:rally:hit': 6, 'match:rally:end': 2 },
         'event counts come from the stored event arrays',
     );
-    assert.deepEqual(DAILY.completion.owner, { solo: { starts: 2, matches: 2, rate: 1 } }, 'completion per mode');
+    assert.deepEqual(
+        DAILY.completion.owner,
+        { solo: { starts: 2, matches: 2, rate: 1 } },
+        'completion per mode',
+    );
     assert.deepEqual(
         DAILY.contexts,
         {
             users: { locale: { unknown: 1 }, viewport: { unknown: 1 }, touch: { unknown: 1 } },
-            owner: { locale: { ko: 2 }, viewport: { '1280x768': 1, '360x768': 1 }, touch: { false: 1, true: 1 } },
+            owner: {
+                locale: { ko: 2 },
+                viewport: { '1280x768': 1, '360x768': 1 },
+                touch: { false: 1, true: 1 },
+            },
             dev: { locale: {}, viewport: {}, touch: {} },
             bot: { locale: { unknown: 2 }, viewport: { unknown: 2 }, touch: { unknown: 2 } },
         },
         'language, screen and touch come from each session_start; a batch without them is unknown',
     );
     assert.deepEqual(
-        ['users', 'owner'].map((name) => Object.values(DAILY.countries[name]).reduce((sum, count) => sum + count, 0)),
+        ['users', 'owner'].map((name) =>
+            Object.values(DAILY.countries[name]).reduce((sum, count) => sum + count, 0),
+        ),
         [1, 2],
         'every session is counted under one country',
     );
-    const OWNER_WHOAMI = await (await fetch(API + '/whoami', { headers: { 'CF-Connecting-IP': '127.0.0.1' } })).json();
+    const OWNER_WHOAMI = await (
+        await fetch(API + '/whoami', { headers: { 'CF-Connecting-IP': '127.0.0.1' } })
+    ).json();
     assert.equal(OWNER_WHOAMI.owner, 'e2e-pc', 'whoami names the owner line');
     DATABASE.close();
 
@@ -592,14 +722,18 @@ try {
             elapsedMs: Math.round(performance.now() - STARTED),
         }),
     );
-    console.log('metrics e2e: PASS (desktop mouse + touch emulation; tab hiding is emulated, page close is real)');
+    console.log(
+        'metrics e2e: PASS (desktop mouse + touch emulation; tab hiding is emulated, page close is real)',
+    );
 } finally {
     await browser?.close();
     site?.close();
     for (const CHILD of CHILDREN) {
         stopChild(CHILD);
     }
-    await rm(PERSIST, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {
-        // workerd가 늦게 닫히면 임시 폴더가 남을 수 있습니다. 다음 실행은 새 폴더를 씁니다.
-    });
+    await rm(PERSIST, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(
+        () => {
+            // workerd가 늦게 닫히면 임시 폴더가 남을 수 있습니다. 다음 실행은 새 폴더를 씁니다.
+        },
+    );
 }

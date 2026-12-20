@@ -14,7 +14,14 @@ import {
     isRecord,
 } from './protocol.js';
 
-export { SCHEMA_VERSION, MAX_PROPS_BYTES, MAX_SUMMARY_BYTES, MAX_PLAYERS_BYTES, MAX_REPLAY_BYTES, reviveBytes };
+export {
+    SCHEMA_VERSION,
+    MAX_PROPS_BYTES,
+    MAX_SUMMARY_BYTES,
+    MAX_PLAYERS_BYTES,
+    MAX_REPLAY_BYTES,
+    reviveBytes,
+};
 
 const ENCODER = new TextEncoder();
 const BODY_TYPE = 'text/plain;charset=UTF-8';
@@ -30,7 +37,9 @@ function checkName(value, name) {
 function checkBytes(value, limit, name) {
     const BYTES = jsonBytes(value);
     if (BYTES > limit) {
-        throw new RangeError(`metrics ${name} is ${BYTES} bytes as JSON; the server accepts at most ${limit}.`);
+        throw new RangeError(
+            `metrics ${name} is ${BYTES} bytes as JSON; the server accepts at most ${limit}.`,
+        );
     }
 }
 
@@ -165,7 +174,11 @@ export class InputLogRecorder extends MatchRecorder {
     }
 
     capture() {
-        return { seed: this.seed, players: this.players, replay: { seed: this.seed, frames: this.frames } };
+        return {
+            seed: this.seed,
+            players: this.players,
+            replay: { seed: this.seed, frames: this.frames },
+        };
     }
 }
 
@@ -420,7 +433,10 @@ export function createMetrics({
             if (disposed) {
                 throw new Error('metrics is disposed.');
             }
-            if (recorderClass !== MatchRecorder && !(recorderClass?.prototype instanceof MatchRecorder)) {
+            if (
+                recorderClass !== MatchRecorder &&
+                !(recorderClass?.prototype instanceof MatchRecorder)
+            ) {
                 throw new TypeError('metrics beginMatch needs a MatchRecorder class.');
             }
             const { record: RECORD = true, ...RECORDER_OPTIONS } = options;
@@ -433,7 +449,9 @@ export function createMetrics({
                 category: 'match',
                 target: RECORDER.mode,
                 action: 'start',
-                props: RECORD ? { matchId: RECORDER.matchId } : { matchId: RECORDER.matchId, record: false },
+                props: RECORD
+                    ? { matchId: RECORDER.matchId }
+                    : { matchId: RECORDER.matchId, record: false },
             });
             return RECORDER;
         },
@@ -449,7 +467,9 @@ export function createMetrics({
             }
             const RECORD = BEGUN.get(recorder);
             if (RECORD === undefined) {
-                throw new TypeError('metrics recordMatch needs a recorder from beginMatch, once per match.');
+                throw new TypeError(
+                    'metrics recordMatch needs a recorder from beginMatch, once per match.',
+                );
             }
             if (!RECORD) {
                 throw new TypeError('metrics recordMatch: this match began with record: false.');

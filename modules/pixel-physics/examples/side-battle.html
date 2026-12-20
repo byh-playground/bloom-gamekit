@@ -338,27 +338,47 @@
                 <button id="toolJet" class="on">분사</button><button id="toolSoil">흙</button
                 ><button id="toolThrow">던지기</button>
             </div>
-            <button id="full" aria-label="전체 화면">⛶</button><button id="reset" aria-label="다시 시작">↻</button>
+            <button id="full" aria-label="전체 화면">⛶</button
+            ><button id="reset" aria-label="다시 시작">↻</button>
         </div>
-        <div id="pad"><button id="tl" aria-label="왼쪽">◀</button><button id="tr" aria-label="오른쪽">▶</button></div>
+        <div id="pad">
+            <button id="tl" aria-label="왼쪽">◀</button
+            ><button id="tr" aria-label="오른쪽">▶</button>
+        </div>
         <button id="jump" aria-label="점프">▲</button>
 
         <div id="title" class="screen">
             <h1>PixelPhysics 횡스크롤 전투</h1>
             <p><b>분사와 흙으로 길을 만들고 적을 쓸어 내 오른쪽 둥지를 부수세요.</b></p>
             <p class="desk-only">
-                조작: ← → / A D 이동, W / Space 점프, 마우스 좌클릭 분사, 우클릭 흙 붙잡기, R 다시 시작.
+                조작: ← → / A D 이동, W / Space 점프, 마우스 좌클릭 분사, 우클릭 흙 붙잡기, R 다시
+                시작.
             </p>
             <p class="touch-only">조작: ◀ ▶ 이동, ▲ 점프, 위쪽 도구를 고른 뒤 화면을 누릅니다.</p>
             <details>
                 <summary>규칙과 예외</summary>
                 <ul>
-                    <li>분사는 클릭한 방향으로 공기를 뿜어 몸을 튕기며, 연료를 쓰고 쓴 뒤 0.5초 쿨다운이 있습니다.</li>
-                    <li>흙은 누르는 동안 머리만 한 뭉치를 붙잡고, 놓으면 모래처럼 떨어져 지형과 합쳐집니다.</li>
-                    <li>흙을 붙잡은 채 좌클릭하면 뭉친 채로 날아가다 부딪히면 흩어집니다(터치는 던지기 도구).</li>
+                    <li>
+                        분사는 클릭한 방향으로 공기를 뿜어 몸을 튕기며, 연료를 쓰고 쓴 뒤 0.5초
+                        쿨다운이 있습니다.
+                    </li>
+                    <li>
+                        흙은 누르는 동안 머리만 한 뭉치를 붙잡고, 놓으면 모래처럼 떨어져 지형과
+                        합쳐집니다.
+                    </li>
+                    <li>
+                        흙을 붙잡은 채 좌클릭하면 뭉친 채로 날아가다 부딪히면 흩어집니다(터치는
+                        던지기 도구).
+                    </li>
                     <li>흙 더미에 가까이 분사하면 흙이 흩날립니다.</li>
-                    <li>가볍고 약한 슬라임은 쉽게 밀리고, 무겁고 단단한 딱정벌레는 큰 충격량이 필요합니다.</li>
-                    <li>쓰러지면 지나온 체크포인트에서 되살아나고, 적을 처치하면 체력이 조금 돌아옵니다.</li>
+                    <li>
+                        가볍고 약한 슬라임은 쉽게 밀리고, 무겁고 단단한 딱정벌레는 큰 충격량이
+                        필요합니다.
+                    </li>
+                    <li>
+                        쓰러지면 지나온 체크포인트에서 되살아나고, 적을 처치하면 체력이 조금
+                        돌아옵니다.
+                    </li>
                 </ul>
             </details>
             <button id="start">시작</button>
@@ -395,8 +415,26 @@
             const KILL_HEAL = 4,
                 CHECKPOINTS = [8, 100, 152, 222, 292];
             const FOES = {
-                slime: { w: 5, h: 4, hp: 12, accel: 0.1, mass: 0.02, dmg: 6, color: '#7fd35a', sight: 90 },
-                beetle: { w: 7, h: 5, hp: 40, accel: 0.07, mass: 0.08, dmg: 10, color: '#8a5a3c', sight: 90 },
+                slime: {
+                    w: 5,
+                    h: 4,
+                    hp: 12,
+                    accel: 0.1,
+                    mass: 0.02,
+                    dmg: 6,
+                    color: '#7fd35a',
+                    sight: 90,
+                },
+                beetle: {
+                    w: 7,
+                    h: 5,
+                    hp: 40,
+                    accel: 0.07,
+                    mass: 0.08,
+                    dmg: 10,
+                    color: '#8a5a3c',
+                    sight: 90,
+                },
             };
             const SKY = (255 << 24) | (232 << 16) | (176 << 8) | 124;
             const FUEL_MAX = 100,
@@ -448,13 +486,31 @@
                 jetLeft = 0,
                 jetCool = 0,
                 jetDir = [1, 0];
-            let world, bridge, player, renderer, nest, kills, won, wonAt, respawnAt, alpha, fuel, soil, tool, checkX;
+            let world,
+                bridge,
+                player,
+                renderer,
+                nest,
+                kills,
+                won,
+                wonAt,
+                respawnAt,
+                alpha,
+                fuel,
+                soil,
+                tool,
+                checkX;
             let started = false,
                 ended = false,
                 viewW = 160;
 
             function defineAll(w) {
-                w.define({ name: 'bedrock', kind: 'solid', color: [60, 62, 70], indestructible: true });
+                w.define({
+                    name: 'bedrock',
+                    kind: 'solid',
+                    color: [60, 62, 70],
+                    indestructible: true,
+                });
                 w.define({
                     name: 'stone',
                     kind: 'solid',
@@ -648,7 +704,12 @@
                     }
                     const HIT = bridge.bodies.find((unit) => {
                         const BOX = bridge.getBounds(unit);
-                        return X + 0.5 >= BOX.x0 && X + 0.5 <= BOX.x1 && Y + 0.5 >= BOX.y0 && Y + 0.5 <= BOX.y1;
+                        return (
+                            X + 0.5 >= BOX.x0 &&
+                            X + 0.5 <= BOX.x1 &&
+                            Y + 0.5 >= BOX.y0 &&
+                            Y + 0.5 <= BOX.y1
+                        );
                     });
                     if (HIT) {
                         const KICK = HIT.body.mass * KICK_DV * (1 - d / (JET_FAR + 2));
@@ -667,7 +728,13 @@
                             if (blown >= 8 || OX * OX + OY * OY > 6) {
                                 break;
                             }
-                            if (QX >= 0 && QY >= 0 && QX < W && QY < H && world.g[QY * W + QX] === DIRT) {
+                            if (
+                                QX >= 0 &&
+                                QY >= 0 &&
+                                QX < W &&
+                                QY < H &&
+                                world.g[QY * W + QX] === DIRT
+                            ) {
                                 flingDirt(QY * W + QX, ax, ay, 2.6 + world.rand(), 0.8);
                                 blown++;
                             }
@@ -731,7 +798,9 @@
                     if (
                         (ID !== 0 && world.K[ID] !== 3) ||
                         UNITS.some(
-                            (unit) => Math.abs(unit.x - X) <= unit.hx + 0.5 && Math.abs(unit.y - Y) <= unit.hy + 0.5,
+                            (unit) =>
+                                Math.abs(unit.x - X) <= unit.hx + 0.5 &&
+                                Math.abs(unit.y - Y) <= unit.hy + 0.5,
                         )
                     ) {
                         continue;
@@ -791,7 +860,11 @@
                     }
                     const SPEED = Math.hypot(H_VALUE.vx, H_VALUE.vy),
                         AGE = world.time - H_VALUE.data.born;
-                    if (H_VALUE.data.shatter || (AGE > 4 && SPEED < H_VALUE.data.sp * 0.55) || AGE > 240) {
+                    if (
+                        H_VALUE.data.shatter ||
+                        (AGE > 4 && SPEED < H_VALUE.data.sp * 0.55) ||
+                        AGE > 240
+                    ) {
                         scatterDirt(H_VALUE);
                     } else {
                         H_VALUE.data.sp = Math.max(SPEED, 0.3);
@@ -857,7 +930,10 @@
                 }
             }
             function touching(a, b) {
-                return Math.abs(a.x - b.x) < a.hx + b.hx + 0.5 && Math.abs(a.y - b.y) < a.hy + b.hy + 0.5;
+                return (
+                    Math.abs(a.x - b.x) < a.hx + b.hx + 0.5 &&
+                    Math.abs(a.y - b.y) < a.hy + b.hy + 0.5
+                );
             }
             function thinkFoe(b) {
                 const D = b.data;
@@ -915,7 +991,10 @@
                     }
                 }
                 for (const H_VALUE of bridge.bodies.slice()) {
-                    if (H_VALUE.y > H + 40 || world.time - (H_VALUE.data.born ?? world.time) > 1500) {
+                    if (
+                        H_VALUE.y > H + 40 ||
+                        world.time - (H_VALUE.data.born ?? world.time) > 1500
+                    ) {
                         bridge.removeBody(H_VALUE);
                     }
                 }
@@ -958,7 +1037,12 @@
                     c.fillStyle = 'rgba(0,0,0,.55)';
                     c.fillRect(-b.hx * s, (-b.hy - 2.4) * s, b.hx * 2 * s, 0.9 * s);
                     c.fillStyle = '#e5484d';
-                    c.fillRect(-b.hx * s, (-b.hy - 2.4) * s, b.hx * 2 * s * Math.max(0, b.hp / b.maxHp), 0.9 * s);
+                    c.fillRect(
+                        -b.hx * s,
+                        (-b.hy - 2.4) * s,
+                        b.hx * 2 * s * Math.max(0, b.hp / b.maxHp),
+                        0.9 * s,
+                    );
                 }
                 c.restore();
             }
@@ -1007,10 +1091,18 @@
                 for (const H_VALUE of bridge.bodies) {
                     if (H_VALUE.cells) {
                         const SPRITE = spriteOf(H_VALUE),
-                            X = H_VALUE.px == null ? H_VALUE.x : H_VALUE.px + (H_VALUE.x - H_VALUE.px) * alpha,
-                            Y = H_VALUE.py == null ? H_VALUE.y : H_VALUE.py + (H_VALUE.y - H_VALUE.py) * alpha,
+                            X =
+                                H_VALUE.px == null
+                                    ? H_VALUE.x
+                                    : H_VALUE.px + (H_VALUE.x - H_VALUE.px) * alpha,
+                            Y =
+                                H_VALUE.py == null
+                                    ? H_VALUE.y
+                                    : H_VALUE.py + (H_VALUE.y - H_VALUE.py) * alpha,
                             ANGLE =
-                                H_VALUE.pa == null ? H_VALUE.angle : H_VALUE.pa + (H_VALUE.angle - H_VALUE.pa) * alpha;
+                                H_VALUE.pa == null
+                                    ? H_VALUE.angle
+                                    : H_VALUE.pa + (H_VALUE.angle - H_VALUE.pa) * alpha;
                         c.save();
                         c.translate(X * s, Y * s);
                         c.rotate(ANGLE);
@@ -1027,7 +1119,9 @@
                     for (const V of bridge.getPolys(H_VALUE)) {
                         c.beginPath();
                         V.forEach((point, i) =>
-                            i ? c.lineTo(point.x * s, point.y * s) : c.moveTo(point.x * s, point.y * s),
+                            i
+                                ? c.lineTo(point.x * s, point.y * s)
+                                : c.moveTo(point.x * s, point.y * s),
                         );
                         c.closePath();
                         c.fill();
@@ -1240,7 +1334,8 @@
                 TOAST.textContent = player.dead ? '쓰러졌습니다. 곧 되살아납니다' : '';
                 if (won && !ended && world.time - wonAt > 90) {
                     ended = true;
-                    document.getElementById('endText').textContent = `둥지를 부쉈습니다! 처치 ${kills}`;
+                    document.getElementById('endText').textContent =
+                        `둥지를 부쉈습니다! 처치 ${kills}`;
                     document.getElementById('end').hidden = false;
                 }
             }

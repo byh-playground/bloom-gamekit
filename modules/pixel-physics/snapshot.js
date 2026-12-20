@@ -110,7 +110,9 @@ function ref(o) {
     }
     if (o instanceof Body) {
         if (o.eid === undefined) {
-            throw new Error('eid가 없는 엔티티입니다. world.bodies.push 대신 world.addEntity를 사용하세요.');
+            throw new Error(
+                'eid가 없는 엔티티입니다. world.bodies.push 대신 world.addEntity를 사용하세요.',
+            );
         }
         return 'e' + o.eid;
     }
@@ -152,7 +154,11 @@ export function savePixelWorldInto(world, out) {
 }
 function snapshotValue(world) {
     const S = world.snapshot(false); // 인코더가 바로 복사하므로 격자 배열을 한 번 덜 복사합니다.
-    const OUT = { ...S, entRefs: S.entRefs.map(ref), proj: S.proj.map((p) => ({ ...p, src: ref(p.src) })) };
+    const OUT = {
+        ...S,
+        entRefs: S.entRefs.map(ref),
+        proj: S.proj.map((p) => ({ ...p, src: ref(p.src) })),
+    };
     for (const KEY of GRID_KEYS) {
         OUT[KEY] = encodeGrid(S[KEY]);
     }
@@ -160,7 +166,11 @@ function snapshotValue(world) {
     if (S.bridge) {
         OUT.bridge = {
             ...S.bridge,
-            bs: S.bridge.bs.map((r) => ({ ...r, h: ref(r.h), cells: r.cells && packCells(r.cells) })),
+            bs: S.bridge.bs.map((r) => ({
+                ...r,
+                h: ref(r.h),
+                cells: r.cells && packCells(r.cells),
+            })),
             js: S.bridge.js.map((r) => ({ ...r, j: ref(r.j), a: ref(r.a), b: ref(r.b) })),
         };
     }
@@ -268,7 +278,11 @@ export function loadPixelWorld(world, bytes, { createBody } = {}) {
         });
         S.bridge = {
             ...BRIDGE,
-            bs: BRIDGE.bs.map((r) => ({ ...r, h: RESOLVE(r.h), cells: r.cells && unpackCells(r.cells) })),
+            bs: BRIDGE.bs.map((r) => ({
+                ...r,
+                h: RESOLVE(r.h),
+                cells: r.cells && unpackCells(r.cells),
+            })),
             js: BRIDGE.js.map((r) => ({ ...r, j: RESOLVE(r.j), a: RESOLVE(r.a), b: RESOLVE(r.b) })),
         };
     }

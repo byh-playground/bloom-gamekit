@@ -125,7 +125,8 @@ function rallyExample() {
                     frame.inputs.some((input) => input.predicted),
                     false,
                 );
-                STATE[0] = STATE[0] + frame.inputs.reduce((total, input) => total + input.input[0], 0);
+                STATE[0] =
+                    STATE[0] + frame.inputs.reduce((total, input) => total + input.input[0], 0);
                 STATE[1]++;
             },
         };

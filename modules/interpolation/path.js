@@ -25,7 +25,18 @@ export function pathPlan(declaration, indices) {
         maxPoints: MAX_POINTS,
     };
 }
-export function capturePath(plan, old, from, target, startMs, timeMs, points, reset, delayMs, stepMs) {
+export function capturePath(
+    plan,
+    old,
+    from,
+    target,
+    startMs,
+    timeMs,
+    points,
+    reset,
+    delayMs,
+    stepMs,
+) {
     if (!plan) {
         return null;
     }
@@ -85,7 +96,10 @@ export function pointAt(path, timeMs, out) {
         }
         a = b;
     }
-    const T = b.timeMs === a.timeMs ? 1 : Math.max(0, Math.min(1, (timeMs - a.timeMs) / (b.timeMs - a.timeMs)));
+    const T =
+        b.timeMs === a.timeMs
+            ? 1
+            : Math.max(0, Math.min(1, (timeMs - a.timeMs) / (b.timeMs - a.timeMs)));
     out.timeMs = Math.max(path[0].timeMs, Math.min(timeMs, path.at(-1).timeMs));
     out.x = a.x + (b.x - a.x) * T;
     out.y = a.y + (b.y - a.y) * T;

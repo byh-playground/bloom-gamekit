@@ -65,7 +65,10 @@ export function createAuthorityTickClock({
                 !Number.isFinite(receivedAtMs) ||
                 receivedAtMs < sentAtMs ||
                 receivedAtMs - sentAtMs > maxRttMs ||
-                (probe && (sentAtMs <= probe.sentAtMs || receivedAtMs < probe.receivedAtMs || tick < probe.tick))
+                (probe &&
+                    (sentAtMs <= probe.sentAtMs ||
+                        receivedAtMs < probe.receivedAtMs ||
+                        tick < probe.tick))
             ) {
                 return false;
             }
@@ -84,7 +87,8 @@ export function createAuthorityTickClock({
             return {
                 epoch: generation,
                 sampledNextTick: probe.tick,
-                estimatedNextTick: probe.tick + (nowMs - probe.sentAtMs - probe.rttMs / 2) / STEP_MS,
+                estimatedNextTick:
+                    probe.tick + (nowMs - probe.sentAtMs - probe.rttMs / 2) / STEP_MS,
                 ageMs: nowMs - probe.receivedAtMs,
                 rttMs: probe.rttMs,
                 jitterMs,

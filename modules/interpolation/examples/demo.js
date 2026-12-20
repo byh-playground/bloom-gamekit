@@ -129,7 +129,9 @@ export function startDemo(canvas, status, { autoStart = true } = {}) {
     DEVICE.textureAtlas.upload(SPRITE, {
         width: 2,
         height: 2,
-        data: new Uint8Array([255, 255, 255, 255, 255, 166, 80, 255, 255, 166, 80, 255, 255, 255, 255, 255]),
+        data: new Uint8Array([
+            255, 255, 255, 255, 255, 166, 80, 255, 255, 166, 80, 255, 255, 255, 255, 255,
+        ]),
     });
     /** Center-anchored rectangle rotated by `angle` radians, in the current camera transform. */
     const FILL_CENTERED = (x, y, width, height, paint, angle = 0) => {
@@ -260,7 +262,9 @@ export function startDemo(canvas, status, { autoStart = true } = {}) {
         const DISTANCE = Math.min(LENGTH, ((ROLLING ? 220 : 90) * STEP_MS) / 1000);
         if (LENGTH) {
             // Keyboard directions have unit magnitude, but targets have world distance.
-            const SCALE = target ? DISTANCE / LENGTH : ((ROLLING ? 220 : 90) * STEP_MS) / 1000 / LENGTH;
+            const SCALE = target
+                ? DISTANCE / LENGTH
+                : ((ROLLING ? 220 : 90) * STEP_MS) / 1000 / LENGTH;
             ACTOR.x = Math.max(24, Math.min(WORLD_WIDTH - 24, ACTOR.x + dx * SCALE));
             ACTOR.y = Math.max(45, Math.min(WORLD_HEIGHT - 24, ACTOR.y + dy * SCALE));
             ACTOR.angle = Math.atan2(dy, dx);

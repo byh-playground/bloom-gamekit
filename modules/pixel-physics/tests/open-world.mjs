@@ -46,7 +46,10 @@ function createStore() {
                 CELLS = new Uint8Array(WIDTH * (rect.y1 - rect.y0));
             for (let y = rect.y0; y < rect.y1; y++) {
                 for (let x = rect.x0; x < rect.x1; x++) {
-                    CELLS[(y - rect.y0) * WIDTH + x - rect.x0] = BASE(rect.originX + x, rect.originY + y);
+                    CELLS[(y - rect.y0) * WIDTH + x - rect.x0] = BASE(
+                        rect.originX + x,
+                        rect.originY + y,
+                    );
                 }
             }
             rect.world.writeRegion(rect.x0, rect.y0, WIDTH, rect.y1 - rect.y0, CELLS);
@@ -67,7 +70,15 @@ function createStore() {
             }
         },
         fillAll(world) {
-            this.load({ world, x0: 0, y0: 0, x1: W, y1: H, originX: world.originX, originY: world.originY });
+            this.load({
+                world,
+                x0: 0,
+                y0: 0,
+                x1: W,
+                y1: H,
+                originX: world.originX,
+                originY: world.originY,
+            });
         },
     };
 }
@@ -176,7 +187,9 @@ function assertMatchesMap(world, store) {
     assert.equal(HERO.x, SNAP.hero[0] - 16);
     assert.equal(HERO.y, SNAP.hero[1] + 16);
     assert(RESULT.bodies.every((h) => h.x < 0 || h.x >= W || h.y < 0 || h.y >= H));
-    assert(RESULT.entities.includes(GONE) === (GONE.y < 0 || GONE.y >= H || GONE.x < 0 || GONE.x >= W));
+    assert(
+        RESULT.entities.includes(GONE) === (GONE.y < 0 || GONE.y >= H || GONE.x < 0 || GONE.x >= W),
+    );
     assert(RESULT.projectiles >= 0);
     assert(BRIDGE.statics.size <= SNAP.statics);
 }
@@ -309,7 +322,12 @@ function run(sceneObject, from, to, onTick) {
 
 // 8c) scrollTo: margin 안쪽에서는 움직이지 않고, 벗어나면 step의 배수만큼 초점이 가운데 근처로 오게 옮긴다.
 {
-    const WORLD = new PixelWorld(160, 128, { seed: SEED, originX: 0, originY: 0, stream: { margin: 40, step: 32 } }),
+    const WORLD = new PixelWorld(160, 128, {
+            seed: SEED,
+            originX: 0,
+            originY: 0,
+            stream: { margin: 40, step: 32 },
+        }),
         STORE = { load: () => {} };
     assert.deepEqual(WORLD.stream, { margin: 40, step: 32 });
     assert.equal(WORLD.scrollTo(80, 64, STORE), null);
@@ -332,7 +350,10 @@ function run(sceneObject, from, to, onTick) {
         B.scrollTo(FX, FY, STORE);
         assert.deepEqual([A.originX, A.originY], [B.originX, B.originY]);
         const LOCAL = [FX - A.originX, FY - A.originY];
-        assert(LOCAL[0] >= 40 && LOCAL[0] < 120 && LOCAL[1] >= 40 && LOCAL[1] < 88, `초점이 여유 구간 안 ${LOCAL}`);
+        assert(
+            LOCAL[0] >= 40 && LOCAL[0] < 120 && LOCAL[1] >= 40 && LOCAL[1] < 88,
+            `초점이 여유 구간 안 ${LOCAL}`,
+        );
     }
     // 기본값과 검증
     const DEFAULT = new PixelWorld(128, 96);
@@ -390,8 +411,14 @@ for (const ANCHOR of [true, false]) {
     const NONE = new Uint32Array(6);
     writeGridPixels(WORLD, NONE, SHADE, BACKGROUND, { x: 500, y: 500, w: 3, h: 2 });
     assert(NONE.every((v) => v === BACKGROUND));
-    assert.throws(() => writeGridPixels(WORLD, NONE, SHADE, BACKGROUND, { x: 0, y: 0, w: 4, h: 4 }), RangeError);
-    assert.throws(() => writeGridPixels(WORLD, NONE, SHADE, BACKGROUND, { x: 0.5, y: 0, w: 3, h: 2 }), RangeError);
+    assert.throws(
+        () => writeGridPixels(WORLD, NONE, SHADE, BACKGROUND, { x: 0, y: 0, w: 4, h: 4 }),
+        RangeError,
+    );
+    assert.throws(
+        () => writeGridPixels(WORLD, NONE, SHADE, BACKGROUND, { x: 0.5, y: 0, w: 3, h: 2 }),
+        RangeError,
+    );
     // 같은 절대 셀은 창이 움직여도 같은 색
     const BEFORE = new Uint32Array(W * H),
         AFTER = new Uint32Array(W * H);

@@ -2,8 +2,16 @@ import { CorrectionOffset, PresentationRuntime, RenderObject } from '../interpol
 import { createRegionInputHost, createRegionInputReplica } from '../region-sync/index.js';
 import { createSession, profiles } from '../rollback/index.js';
 import { createLoop } from '../simloop/index.js';
-import { DEFAULT_CONFIRMED_INTERVAL, StarRollbackReplica, validateStarRollbackAdapter } from './star-rollback.js';
-import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';
+import {
+    DEFAULT_CONFIRMED_INTERVAL,
+    StarRollbackReplica,
+    validateStarRollbackAdapter,
+} from './star-rollback.js';
+import {
+    measureTickHeadroom,
+    mountMultiplayerStatusBadge,
+    MultiplayerStatus,
+} from '../hud/index.js';
 
 export { ActorRegistry, TransformPose, SpritePose } from '../interpolation/index.js';
 export { CorrectionOffset, PresentationRuntime, RenderObject };
@@ -65,7 +73,12 @@ export class MultiplayerController {
         diagnostics = {},
         now = () => performance.now(),
     } = {}) {
-        if (typeof protocol !== 'string' || protocol.trim() !== protocol || !protocol || typeof now !== 'function') {
+        if (
+            typeof protocol !== 'string' ||
+            protocol.trim() !== protocol ||
+            !protocol ||
+            typeof now !== 'function'
+        ) {
             throw new TypeError('A nonempty protocol and monotonic clock are required');
         }
         const TICK_MS = 1000 / integer(tickRate, 'tickRate', 1, 240);
@@ -80,13 +93,20 @@ export class MultiplayerController {
                 (Object.keys(presentation).length ||
                     playout.maxSteps !== undefined ||
                     playout.budgetMs !== undefined)) ||
-            (profile !== 'discrete' && (playout.reserveTicks !== undefined || playout.maxReserveTicks !== undefined)) ||
-            (topology === 'peer-lockstep' && (Object.keys(inputLimits).length || Object.keys(playout).length)) ||
+            (profile !== 'discrete' &&
+                (playout.reserveTicks !== undefined || playout.maxReserveTicks !== undefined)) ||
+            (topology === 'peer-lockstep' &&
+                (Object.keys(inputLimits).length || Object.keys(playout).length)) ||
             (topology === 'star-command' && Object.keys(lockstep).length)
         ) {
             throw new RangeError('Options do not match the multiplayer topology or profile');
         }
-        const MAX_BUFFERED = integer(inputLimits.maxBufferedTicks ?? 120, 'maxBufferedTicks', 1, 65536);
+        const MAX_BUFFERED = integer(
+            inputLimits.maxBufferedTicks ?? 120,
+            'maxBufferedTicks',
+            1,
+            65536,
+        );
         if (
             rollback !== null &&
             (topology !== 'star-command' ||
@@ -124,16 +144,27 @@ export class MultiplayerController {
                   );
         if (
             !RESERVATION_WINDOW &&
-            (rollback?.reservationLeadTicks !== undefined || rollback?.primeHeadroomTicks !== undefined)
+            (rollback?.reservationLeadTicks !== undefined ||
+                rollback?.primeHeadroomTicks !== undefined)
         ) {
             throw new RangeError('Reservation lead requires a reservation window');
         }
         const MAX_LEAD = Math.max(0, Math.min(RESERVATION_WINDOW - 1, ROLLBACK_WINDOW - 1));
         const RESERVATION_LEAD =
             RESERVATION_WINDOW && rollback
-                ? integer(rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD), 'reservationLeadTicks', 0, MAX_LEAD)
+                ? integer(
+                      rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD),
+                      'reservationLeadTicks',
+                      0,
+                      MAX_LEAD,
+                  )
                 : 0;
-        const PRIME_HEADROOM = integer(rollback?.primeHeadroomTicks ?? 0, 'primeHeadroomTicks', 0, MAX_LEAD);
+        const PRIME_HEADROOM = integer(
+            rollback?.primeHeadroomTicks ?? 0,
+            'primeHeadroomTicks',
+            0,
+            MAX_LEAD,
+        );
         // Byte snapshots are real bytes the SDK retains, so their budget stays
         // capped at 64 MiB. Graph snapshots are only estimate-accounted (the
         // game owns the heap), so they get a separate, larger budget that
@@ -150,7 +181,12 @@ export class MultiplayerController {
         const MAX_GRAPH_HISTORY_BYTES =
             rollback?.maxGraphHistoryBytes === undefined
                 ? undefined
-                : integer(rollback.maxGraphHistoryBytes, 'rollback maxGraphHistoryBytes', 1, 512 * 1024 * 1024);
+                : integer(
+                      rollback.maxGraphHistoryBytes,
+                      'rollback maxGraphHistoryBytes',
+                      1,
+                      512 * 1024 * 1024,
+                  );
         const INTERVAL =
             rollback?.confirmedSnapshotIntervalTicks === undefined
                 ? Math.min(DEFAULT_CONFIRMED_INTERVAL, MAX_BUFFERED)
@@ -172,9 +208,19 @@ export class MultiplayerController {
         if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
             throw new RangeError('Prediction headroom must cover the reservation lead');
         }
-        const MAX_STEPS = integer(playout.maxSteps ?? Math.min(4, MAX_BUFFERED), 'maxSteps', 1, MAX_BUFFERED);
+        const MAX_STEPS = integer(
+            playout.maxSteps ?? Math.min(4, MAX_BUFFERED),
+            'maxSteps',
+            1,
+            MAX_BUFFERED,
+        );
         const MAX_RESERVE = MAX_BUFFERED - 1;
-        const RESERVE = integer(playout.reserveTicks ?? Math.min(1, MAX_RESERVE), 'reserveTicks', 0, MAX_RESERVE);
+        const RESERVE = integer(
+            playout.reserveTicks ?? Math.min(1, MAX_RESERVE),
+            'reserveTicks',
+            0,
+            MAX_RESERVE,
+        );
         const CAP = integer(
             playout.maxReserveTicks ?? Math.max(RESERVE, Math.min(3, MAX_RESERVE)),
             'maxReserveTicks',
@@ -191,7 +237,12 @@ export class MultiplayerController {
         const SAMPLE_MS = integer(diagnostics.sampleMs ?? 1000, 'sampleMs', 250, 60000);
         const PROBE_MS = integer(diagnostics.probeMs ?? 5000, 'probeMs', 250, 60000);
         const PEER = topology === 'peer-lockstep';
-        const BASE_INPUT_DELAY_MS = number(lockstep.baseInputDelayMs ?? 100, 'baseInputDelayMs', 0, 10000);
+        const BASE_INPUT_DELAY_MS = number(
+            lockstep.baseInputDelayMs ?? 100,
+            'baseInputDelayMs',
+            0,
+            10000,
+        );
         const MAX_INPUT_DELAY_MS = number(
             lockstep.maxInputDelayMs ?? Math.max(300, BASE_INPUT_DELAY_MS),
             'maxInputDelayMs',
@@ -199,7 +250,10 @@ export class MultiplayerController {
             10000,
         );
         const BASE_INPUT_TICKS = Math.ceil((BASE_INPUT_DELAY_MS * tickRate) / 1000);
-        const MAX_INPUT_TICKS = Math.max(BASE_INPUT_TICKS, Math.floor((MAX_INPUT_DELAY_MS * tickRate) / 1000));
+        const MAX_INPUT_TICKS = Math.max(
+            BASE_INPUT_TICKS,
+            Math.floor((MAX_INPUT_DELAY_MS * tickRate) / 1000),
+        );
         this.#settings = Object.freeze({
             protocol,
             tickRate,
@@ -211,7 +265,12 @@ export class MultiplayerController {
                 ...inputLimits,
                 maxBufferedTicks: MAX_BUFFERED,
                 ...(RESERVATION_WINDOW ? { reservationWindowTicks: RESERVATION_WINDOW } : {}),
-                inputDelayTicks: integer(inputLimits.inputDelayTicks ?? 0, 'inputDelayTicks', 0, MAX_BUFFERED - 1),
+                inputDelayTicks: integer(
+                    inputLimits.inputDelayTicks ?? 0,
+                    'inputDelayTicks',
+                    0,
+                    MAX_BUFFERED - 1,
+                ),
             }),
             playout: Object.freeze(
                 PEER
@@ -222,7 +281,12 @@ export class MultiplayerController {
                             maxSteps: MAX_STEPS,
                             budgetMs: number(playout.budgetMs ?? 8, 'budgetMs', 0, 1000),
                         }
-                      : { mode: 'buffered', tickMs: TICK_MS, reserveTicks: RESERVE, maxReserveTicks: CAP },
+                      : {
+                            mode: 'buffered',
+                            tickMs: TICK_MS,
+                            reserveTicks: RESERVE,
+                            maxReserveTicks: CAP,
+                        },
             ),
             rollback:
                 rollback === null
@@ -247,7 +311,12 @@ export class MultiplayerController {
                       minInputDelayTicks: BASE_INPUT_TICKS,
                       baseInputDelayTicks: BASE_INPUT_TICKS,
                       maxInputDelayTicks: MAX_INPUT_TICKS,
-                      maxCatchupSteps: integer(lockstep.maxCatchupSteps ?? 3, 'maxCatchupSteps', 1, 32),
+                      maxCatchupSteps: integer(
+                          lockstep.maxCatchupSteps ?? 3,
+                          'maxCatchupSteps',
+                          1,
+                          32,
+                      ),
                       maxCommandBytes: integer(
                           lockstep.maxCommandBytes ?? profiles.rts.maxCommandBytes,
                           'maxCommandBytes',
@@ -267,13 +336,25 @@ export class MultiplayerController {
                       budgetMs: number(lockstep.frameBudgetMs ?? 12, 'frameBudgetMs', 0, 1000),
                       maxBacklogTicks: Math.max(
                           1,
-                          Math.ceil(number(lockstep.maxBacklogMs ?? 3000, 'maxBacklogMs', TICK_MS, 60000) / TICK_MS),
+                          Math.ceil(
+                              number(
+                                  lockstep.maxBacklogMs ?? 3000,
+                                  'maxBacklogMs',
+                                  TICK_MS,
+                                  60000,
+                              ) / TICK_MS,
+                          ),
                       ),
                   })
                 : null,
             presentation:
                 profile === 'interpolated'
-                    ? Object.freeze({ stepMs: TICK_MS, clock: 'bounded', delayMs: BASE, adaptiveMaxDelayMs: UPPER })
+                    ? Object.freeze({
+                          stepMs: TICK_MS,
+                          clock: 'bounded',
+                          delayMs: BASE,
+                          adaptiveMaxDelayMs: UPPER,
+                      })
                     : null,
             diagnostics: Object.freeze({
                 sampleMs: SAMPLE_MS,
@@ -284,7 +365,12 @@ export class MultiplayerController {
                     SAMPLE_MS,
                     120000,
                 ),
-                headroomRefreshMs: integer(diagnostics.headroomRefreshMs ?? 125, 'headroomRefreshMs', 16, 1000),
+                headroomRefreshMs: integer(
+                    diagnostics.headroomRefreshMs ?? 125,
+                    'headroomRefreshMs',
+                    16,
+                    1000,
+                ),
             }),
         });
         this.#now = now;
@@ -302,7 +388,8 @@ export class MultiplayerController {
     createReplica({ group, tick, step, admissions, allowPartialFirstBatch } = {}) {
         this.#requireTopology('star-command');
         const POLICY = this.#settings.playout;
-        const PLAYOUT = POLICY.mode === 'immediate' ? { mode: POLICY.mode, maxSteps: POLICY.maxSteps } : POLICY;
+        const PLAYOUT =
+            POLICY.mode === 'immediate' ? { mode: POLICY.mode, maxSteps: POLICY.maxSteps } : POLICY;
         return createRegionInputReplica({
             group,
             tick,
@@ -346,7 +433,9 @@ export class MultiplayerController {
         this.#requireTopology('star-command');
         const POLICY = this.#settings.rollback;
         if (!POLICY) {
-            throw new Error('Configure rollback on this MultiplayerController to create a rollback replica');
+            throw new Error(
+                'Configure rollback on this MultiplayerController to create a rollback replica',
+            );
         }
         validateStarRollbackAdapter(adapter);
         const REPLICA = new StarRollbackReplica({
@@ -377,7 +466,16 @@ export class MultiplayerController {
         }
     }
 
-    createPeerSession({ localPlayerId, sessionId, seed, inputSize, adapter, link, clock, onEvent } = {}) {
+    createPeerSession({
+        localPlayerId,
+        sessionId,
+        seed,
+        inputSize,
+        adapter,
+        link,
+        clock,
+        onEvent,
+    } = {}) {
         this.#requireTopology('peer-lockstep');
         if (localPlayerId !== 'host' && localPlayerId !== 'guest') {
             throw new RangeError('A two-peer lockstep player is host or guest');
@@ -425,7 +523,9 @@ export class MultiplayerController {
                 advanced = false;
                 beforeFrame?.(now);
             },
-            canAdvance: () => (!advanced || this.#now() - frameStart < POLICY.budgetMs) && (canAdvance?.() ?? true),
+            canAdvance: () =>
+                (!advanced || this.#now() - frameStart < POLICY.budgetMs) &&
+                (canAdvance?.() ?? true),
             onAdvance: (result, submission, tickTimeMs) => {
                 advanced ||= result.status === 'advanced';
                 onAdvance?.(result, submission, tickTimeMs);
@@ -434,11 +534,18 @@ export class MultiplayerController {
     }
 
     createPresentation() {
-        return this.#settings.presentation ? new PresentationRuntime(this.#settings.presentation) : null;
+        return this.#settings.presentation
+            ? new PresentationRuntime(this.#settings.presentation)
+            : null;
     }
 
     connectionPhase(connection, hidden = false) {
-        if (hidden || connection?.returning || connection?.transitioning || connection?.recovering) {
+        if (
+            hidden ||
+            connection?.returning ||
+            connection?.transitioning ||
+            connection?.recovering
+        ) {
             return 'syncing';
         }
         return connection?.connected ? 'playing' : 'connecting';
@@ -460,7 +567,9 @@ export class MultiplayerController {
     readPresentation(view, now, connection, { hidden = false } = {}) {
         return view.frame(now, {
             waitingForTick:
-                this.connectionPhase(connection, hidden) === 'playing' ? connection.confirmedBacklog === 0 : undefined,
+                this.connectionPhase(connection, hidden) === 'playing'
+                    ? connection.confirmedBacklog === 0
+                    : undefined,
         });
     }
 
@@ -469,11 +578,21 @@ export class MultiplayerController {
      * (including their own transition hooks). Discrete games use the replica's buffered clock.
      * The first tick is allowed even if it could be expensive; a started tick is never preempted.
      */
-    advanceFrame({ now, replica, readyTicks, advance, onApplied, hidden = false, recovering = false } = {}) {
+    advanceFrame({
+        now,
+        replica,
+        readyTicks,
+        advance,
+        onApplied,
+        hidden = false,
+        recovering = false,
+    } = {}) {
         this.#requireTopology('star-command');
         if (replica instanceof StarRollbackReplica) {
             if (!this.#starRollbackReplicas.has(replica) || advance || readyTicks !== undefined) {
-                throw new Error('Use the owning controller and native region input with star rollback');
+                throw new Error(
+                    'Use the owning controller and native region input with star rollback',
+                );
             }
             if (hidden) {
                 if (replica.resetPrediction()) {
@@ -484,7 +603,8 @@ export class MultiplayerController {
             const PLAYOUT = this.#settings.playout;
             const RESULT = replica.advanceFrame(now, {
                 nowMs: this.#now,
-                maxSteps: PLAYOUT.maxSteps ?? Math.min(4, this.#settings.inputLimits.maxBufferedTicks),
+                maxSteps:
+                    PLAYOUT.maxSteps ?? Math.min(4, this.#settings.inputLimits.maxBufferedTicks),
                 budgetMs: PLAYOUT.budgetMs ?? 8,
                 recovering,
             });
@@ -505,7 +625,9 @@ export class MultiplayerController {
             return COUNT;
         }
         const READY = readyTicks ?? (replica ? replica.sealedThrough - replica.tick : 0);
-        const LIMIT = recovering ? PLAYOUT.maxSteps : Math.min(PLAYOUT.maxSteps, Math.max(0, READY));
+        const LIMIT = recovering
+            ? PLAYOUT.maxSteps
+            : Math.min(PLAYOUT.maxSteps, Math.max(0, READY));
         if (!LIMIT) {
             return 0;
         }
@@ -585,17 +707,27 @@ export class MultiplayerController {
             return;
         }
         const INTERPOLATED = this.#settings.profile === 'interpolated';
-        if (INTERPOLATED && (!frame || !Number.isFinite(frame.timeMs) || !Number.isFinite(elapsedMs))) {
+        if (
+            INTERPOLATED &&
+            (!frame || !Number.isFinite(frame.timeMs) || !Number.isFinite(elapsedMs))
+        ) {
             return;
         }
-        const DISPLAYED = INTERPOLATED ? appliedTick - (elapsedMs - frame.timeMs) / this.#settings.tickMs : appliedTick;
+        const DISPLAYED = INTERPOLATED
+            ? appliedTick - (elapsedMs - frame.timeMs) / this.#settings.tickMs
+            : appliedTick;
         this.#status.frame(now, DISPLAYED, appliedTick, INTERPOLATED);
-        const DEADLINE = INTERPOLATED ? frame.nextTickNeededAtMs : replica?.playoutStatus?.needsTickAtMs;
+        const DEADLINE = INTERPOLATED
+            ? frame.nextTickNeededAtMs
+            : replica?.playoutStatus?.needsTickAtMs;
         this.#needAt = this.#badgePhase === 'playing' ? (DEADLINE ?? null) : null;
-        this.#needEpoch = this.#needAt === null ? null : (connection?.epoch ?? replica?.group?.epoch);
+        this.#needEpoch =
+            this.#needAt === null ? null : (connection?.epoch ?? replica?.group?.epoch);
         if (now - this.#headroomAt >= this.#settings.diagnostics.headroomRefreshMs) {
             this.#headroomAt = now;
-            const PENDING = connection?.confirmedBacklog ?? (replica ? replica.sealedThrough - replica.tick : 0);
+            const PENDING =
+                connection?.confirmedBacklog ??
+                (replica ? replica.sealedThrough - replica.tick : 0);
             this.#badge.updateHeadroom(measureTickHeadroom(now, this.#needAt, PENDING));
         }
     }

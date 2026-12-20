@@ -27,7 +27,14 @@ export interface PathGridOptions {
      */
     passable: (x: number, y: number, cell: number) => boolean;
     /** 양방향 결과가 같은 인접 셀 중심 사이의 이동 검사. 결과는 invalidate까지 캐시합니다. */
-    passableEdge?: (x: number, y: number, nextX: number, nextY: number, cell: number, nextCell: number) => boolean;
+    passableEdge?: (
+        x: number,
+        y: number,
+        nextX: number,
+        nextY: number,
+        cell: number,
+        nextCell: number,
+    ) => boolean;
     /**
      * 열린 칸의 비용: 그 칸을 지나는 데 걸리는 시간의 배수(1 이상 `maxCellCost` 이하의 정수, 예: 이동 배율 0.5인 물은 2).
      * 칸마다 한 번만 불리고 통과 판정과 함께 기억됩니다. 주면 `maxCellCost`도 줘야 합니다. 생략하면 모든 칸이 1입니다.

@@ -27,7 +27,9 @@ export function evaluate(kind, from, to, alpha) {
         return wrap(START + delta * alpha);
     }
     // Avoid overflowing (to - from) for finite, opposite-sign extremes.
-    return Math.sign(from) === Math.sign(to) ? from + (to - from) * alpha : from * (1 - alpha) + to * alpha;
+    return Math.sign(from) === Math.sign(to)
+        ? from + (to - from) * alpha
+        : from * (1 - alpha) + to * alpha;
 }
 export function fraction(track, now, stepMs) {
     return Math.min(1, Math.max(0, (now - track.startedAt) / stepMs));

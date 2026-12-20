@@ -1,5 +1,8 @@
 /** Hash screens only. The host owns validation, UI and game commands. */
-export function createNavigation({ window: host = globalThis.window, normalize = (route) => route } = {}) {
+export function createNavigation({
+    window: host = globalThis.window,
+    normalize = (route) => route,
+} = {}) {
     if (!host?.history || typeof normalize !== 'function') {
         throw new TypeError('navigation host/normalize');
     }

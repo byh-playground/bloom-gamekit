@@ -29,7 +29,14 @@ export class ActorRegistry {
                 throw new TypeError('pose adapter requires capture and apply');
             }
             compileRenderSchema(type);
-            PARTS.push({ node, type, id: String(++this.#nextId), generation: 0, source: {}, restore: {} });
+            PARTS.push({
+                node,
+                type,
+                id: String(++this.#nextId),
+                generation: 0,
+                source: {},
+                restore: {},
+            });
             this.#nodes.add(node);
         };
         ADD(root, adapter);

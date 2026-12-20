@@ -18,7 +18,8 @@ this.grid = new PathGrid({
     width,
     height,
     cellSize: CELL,
-    passable: (x, y, cell) => nav.field.pointClearanceBand(x, y, radius, radius + GOAL_MARGIN) !== 0,
+    passable: (x, y, cell) =>
+        nav.field.pointClearanceBand(x, y, radius, radius + GOAL_MARGIN) !== 0,
 });
 this.graph = new PortalGraph(this.grid);
 this.routes = new RouteFinder(this.grid);
@@ -26,7 +27,8 @@ this.routes = new RouteFinder(this.grid);
 // 같은 목표의 여러 유닛
 let field = graph.goal(keyA, keyB) || graph.setGoal(keyA, keyB, this.goalSources(goal));
 const start = grid.nearestOpen(grid.cellAt(x, y));
-if (start >= 0 && field.distance(start) !== UNREACHED) path = field.descend(start, LOOKAHEAD, DESCENT);
+if (start >= 0 && field.distance(start) !== UNREACHED)
+    path = field.descend(start, LOOKAHEAD, DESCENT);
 
 // 유닛 하나의 경로 (rally-frontier/src/sim/navigation-paths.js)
 index = finder.advance(route.cells, route.index, u.x, u.y, RoutePath.REACH, clear);
@@ -63,7 +65,8 @@ const GRID = new PathGrid({
     height: 4800,
     cellSize: 24,
     passable: (x, y) => OBSTACLES.pointClear(x, y, UNIT_RADIUS), // 칸 중심에 반지름 원이 설 수 있는가
-    passableEdge: (x, y, nextX, nextY) => OBSTACLES.segmentClear(x, y, nextX, nextY, UNIT_RADIUS, null, true, 0),
+    passableEdge: (x, y, nextX, nextY) =>
+        OBSTACLES.segmentClear(x, y, nextX, nextY, UNIT_RADIUS, null, true, 0),
 });
 const GRAPH = new PortalGraph(GRID);
 GRAPH.prepare(); // 로딩 중에
@@ -131,11 +134,15 @@ const PATH = FIELD.descend(START, 8, SCRATCH);
 
 ```js
 const FINDER = new RouteFinder(GRID);
-const LINE_CLEAR = (x0, y0, x1, y1) => OBSTACLES.segmentClear(x0, y0, x1, y1, UNIT_RADIUS, null, true, 0);
+const LINE_CLEAR = (x0, y0, x1, y1) =>
+    OBSTACLES.segmentClear(x0, y0, x1, y1, UNIT_RADIUS, null, true, 0);
 
 // 목표가 바뀌었을 때만 찾아 저장합니다.
 const START = GRID.nearestOpen(GRID.cellAt(unit.x, unit.y));
-const CELLS = START < 0 ? null : FINDER.find(START, GRID.openCellsWithin(goal.x, goal.y, goal.radius), {}, SCRATCH);
+const CELLS =
+    START < 0
+        ? null
+        : FINDER.find(START, GRID.openCellsWithin(goal.x, goal.y, goal.radius), {}, SCRATCH);
 unit.route = CELLS && {
     goal: goal.key,
     revision: GRID.revision,
@@ -152,7 +159,14 @@ if (unit.route && unit.route.revision !== GRID.revision) {
 }
 
 // 매 틱: 지난 웨이포인트는 건너뛰고 지금 향할 칸 중심으로 걷습니다.
-unit.route.index = FINDER.advance(unit.route.waypoints, unit.route.index, unit.x, unit.y, STEP, LINE_CLEAR);
+unit.route.index = FINDER.advance(
+    unit.route.waypoints,
+    unit.route.index,
+    unit.x,
+    unit.y,
+    STEP,
+    LINE_CLEAR,
+);
 const CELL = unit.route.waypoints[unit.route.index];
 moveToward(unit, GRID.centerX(CELL), GRID.centerY(CELL));
 ```
@@ -220,7 +234,8 @@ if (FROM < 0 || TO < 0 || GRAPH.component(FROM) !== GRAPH.component(TO)) {
 ```js
 const GRAPH = new PortalGraph(GRID); // 로딩 중에 GRAPH.prepare()
 // 목표의 정의(어느 칸이 목표인가)와 키는 게임의 것입니다. 예: 추격은 (대상이 선 칸, 반지름·종류), 고정 목표는 양자화한 좌표·반지름.
-const FIELD = GRAPH.goal(goal.keyA, goal.keyB) ?? GRAPH.setGoal(goal.keyA, goal.keyB, goalCells(goal));
+const FIELD =
+    GRAPH.goal(goal.keyA, goal.keyB) ?? GRAPH.setGoal(goal.keyA, goal.keyB, goalCells(goal));
 const START = GRID.nearestOpen(GRID.cellAt(unit.x, unit.y));
 if (START < 0 || FIELD.distance(START) === UNREACHED) {
     return null; // 닿지 않음(성분 비교라 O(1), 아무것도 계산하지 않음)
@@ -292,7 +307,12 @@ GRID.invalidateRect(ford.minX, ford.minY, ford.maxX, ford.maxY);
 ```js
 import { ObstacleField } from './geometry.js';
 const OBSTACLES = new ObstacleField({ width, height, fixedPoint: 100, polygons, circles });
-const GRID = new PathGrid({ width, height, cellSize: 16, passable: (x, y) => OBSTACLES.pointClear(x, y, RADIUS) });
+const GRID = new PathGrid({
+    width,
+    height,
+    cellSize: 16,
+    passable: (x, y) => OBSTACLES.pointClear(x, y, RADIUS),
+});
 // 장애물이 바뀌면: OBSTACLES.setCircles(...) 뒤 GRID.invalidate()
 ```
 

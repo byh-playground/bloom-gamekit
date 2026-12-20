@@ -142,30 +142,37 @@
     <body>
         <main>
             <h1>PixelPhysics 열린 월드 예제 (로켓)</h1>
-            <p>← → / A D로 기울이고 Space / W로 분사합니다. 캔버스를 탭하면 그 자리가 폭파됩니다.</p>
+            <p>
+                ← → / A D로 기울이고 Space / W로 분사합니다. 캔버스를 탭하면 그 자리가 폭파됩니다.
+            </p>
             <canvas id="c"></canvas>
             <div id="hud"></div>
             <div id="pad">
-                <button id="bl">◀ 왼쪽</button><button id="bt">▲ 분사</button><button id="br">오른쪽 ▶</button>
+                <button id="bl">◀ 왼쪽</button><button id="bt">▲ 분사</button
+                ><button id="br">오른쪽 ▶</button>
             </div>
             <div class="bar"><button id="reset">다시 시작</button></div>
             <details>
                 <summary>스트리밍 설정(margin·step)</summary>
                 <div class="bar">
                     <label>margin(셀) <input id="margin" type="number" min="0" step="8" /></label>
-                    <label>step(셀, 16의 배수) <input id="step" type="number" min="16" step="16" /></label>
+                    <label
+                        >step(셀, 16의 배수) <input id="step" type="number" min="16" step="16"
+                    /></label>
                     <button id="apply">적용</button>
                 </div>
             </details>
             <details>
                 <summary>이 예제가 보여 주는 것</summary>
                 <p>
-                    ← → / A D로 기울이고 Space / W로 분사해 위로 오릅니다. 격자는 320x240 창 하나뿐이고, 큰 맵은 절대
-                    좌표의 맵 데이터입니다. 로켓이 여유 구간(margin)을 벗어나면 <code>scrollTo</code>가 창을 step 단위로
-                    옮기고, 새로 드러난 영역을 <code>load</code>가 맵 데이터에서 읽어 채웁니다. 캔버스를 클릭(탭)하면 그
-                    자리를 폭파하는데, 밀려나는 영역은 <code>evict</code>가 맵 데이터에 되써서 멀리 갔다 돌아와도 파인
-                    자국이 남습니다. 지형은 절대 좌표 해시로 만들어 두었지만 같은 자리에 파일에서 읽어 온 데이터를
-                    넣어도 됩니다. 기본 플랫포머 예제는 <a href="./index.html">여기</a>입니다.
+                    ← → / A D로 기울이고 Space / W로 분사해 위로 오릅니다. 격자는 320x240 창
+                    하나뿐이고, 큰 맵은 절대 좌표의 맵 데이터입니다. 로켓이 여유 구간(margin)을
+                    벗어나면 <code>scrollTo</code>가 창을 step 단위로 옮기고, 새로 드러난 영역을
+                    <code>load</code>가 맵 데이터에서 읽어 채웁니다. 캔버스를 클릭(탭)하면 그 자리를
+                    폭파하는데, 밀려나는 영역은 <code>evict</code>가 맵 데이터에 되써서 멀리 갔다
+                    돌아와도 파인 자국이 남습니다. 지형은 절대 좌표 해시로 만들어 두었지만 같은
+                    자리에 파일에서 읽어 온 데이터를 넣어도 됩니다. 기본 플랫포머 예제는
+                    <a href="./index.html">여기</a>입니다.
                 </p>
             </details>
             <div id="stat"></div>
@@ -227,7 +234,10 @@
                     CELLS = new Uint8Array(RW * (rect.y1 - rect.y0));
                 for (let y = rect.y0; y < rect.y1; y++) {
                     for (let x = rect.x0; x < rect.x1; x++) {
-                        CELLS[(y - rect.y0) * RW + x - rect.x0] = CELL_AT(rect.originX + x, rect.originY + y);
+                        CELLS[(y - rect.y0) * RW + x - rect.x0] = CELL_AT(
+                            rect.originX + x,
+                            rect.originY + y,
+                        );
                     }
                 }
                 rect.world.writeRegion(rect.x0, rect.y0, RW, rect.y1 - rect.y0, CELLS);
@@ -263,7 +273,12 @@
                         step: Number(document.getElementById('step').value) || 32,
                     },
                 });
-                world.define({ name: 'stone', kind: 'solid', color: [112, 108, 100], strength: 90 });
+                world.define({
+                    name: 'stone',
+                    kind: 'solid',
+                    color: [112, 108, 100],
+                    strength: 90,
+                });
                 world.define({
                     name: 'rock',
                     kind: 'solid',
@@ -284,10 +299,20 @@
                 });
                 bridge = new MatterBridge();
                 world.attachBridge(bridge);
-                load({ world, x0: 0, y0: 0, x1: W, y1: H, originX: world.originX, originY: world.originY });
+                load({
+                    world,
+                    x0: 0,
+                    y0: 0,
+                    x1: W,
+                    y1: H,
+                    originX: world.originX,
+                    originY: world.originY,
+                });
                 rocket = bridge.addBox({ x: W / 2, y: 140 - 12, w: 5, h: 14, density: 0.004 });
                 rocket.data.color = '#e4572e';
-                renderer = new PixelRenderer(CV, world, { view: { x: 0, y: 0, w: VIEW_W, h: VIEW_H } });
+                renderer = new PixelRenderer(CV, world, {
+                    view: { x: 0, y: 0, w: VIEW_W, h: VIEW_H },
+                });
                 document.getElementById('margin').value = world.stream.margin;
                 document.getElementById('step').value = world.stream.step;
             }
@@ -295,7 +320,10 @@
             function steer() {
                 const AIM = KEYS.r - KEYS.l;
                 // 자세 제어: 목표 각도(최대 약 29도)로 각속도를 맞추고 공기저항으로 속도를 제한합니다. 분사 연기가 만드는 부력 떨림을 눌러 줍니다.
-                bridge.setAngularVelocity(rocket, Math.max(-0.05, Math.min(0.05, (AIM * 0.5 - rocket.angle) * 0.12)));
+                bridge.setAngularVelocity(
+                    rocket,
+                    Math.max(-0.05, Math.min(0.05, (AIM * 0.5 - rocket.angle) * 0.12)),
+                );
                 bridge.damp(rocket, 0.96, 1);
                 thrust = KEYS.t && fuel > 0;
                 if (!thrust) {
@@ -311,10 +339,17 @@
                         SPEED = 2.6 + world.rand() * 0.6,
                         DX = -SA * Math.cos(SPREAD) - CA * Math.sin(SPREAD),
                         DY = CA * Math.cos(SPREAD) - SA * Math.sin(SPREAD);
-                    world.spray(rocket.x - SA * 9, rocket.y + CA * 9, DX * SPEED, DY * SPEED, 'smoke', {
-                        shooter: rocket,
-                        recoil: 2.6,
-                    });
+                    world.spray(
+                        rocket.x - SA * 9,
+                        rocket.y + CA * 9,
+                        DX * SPEED,
+                        DY * SPEED,
+                        'smoke',
+                        {
+                            shooter: rocket,
+                            recoil: 2.6,
+                        },
+                    );
                 }
             }
 
@@ -322,7 +357,10 @@
                 steer();
                 world.tick();
                 // 틱이 끝난 뒤 초점(절대 좌표)이 여유 구간을 벗어났으면 창을 옮깁니다. 밖으로 밀려난 강체는 지우지 않고 돌려받습니다.
-                const MOVED = world.scrollTo(world.originX + rocket.x, world.originY + rocket.y, { load, evict });
+                const MOVED = world.scrollTo(world.originX + rocket.x, world.originY + rocket.y, {
+                    load,
+                    evict,
+                });
                 if (MOVED) {
                     shifts++;
                     for (const GONE of MOVED.bodies) {
@@ -365,7 +403,13 @@
                             SY = GY * STAR_TILE + ((R >>> 12) % STAR_TILE) - CAMERA_Y;
                         const X = V.x + SX,
                             Y = V.y + SY;
-                        if (SX >= 0 && SX < V.w && SY >= 0 && SY < V.h && world.g[Y * W + X] === 0) {
+                        if (
+                            SX >= 0 &&
+                            SX < V.w &&
+                            SY >= 0 &&
+                            SY < V.h &&
+                            world.g[Y * W + X] === 0
+                        ) {
                             ctx.fillRect(X, Y, 1, 1);
                         }
                     }
@@ -382,7 +426,13 @@
                         continue;
                     }
                     ctx.fillStyle =
-                        P.t < 5 ? '#ffffff' : P.t < 12 ? '#ffd88a' : P.t < 22 ? '#ff8f45' : 'rgba(205,205,214,0.7)';
+                        P.t < 5
+                            ? '#ffffff'
+                            : P.t < 12
+                              ? '#ffd88a'
+                              : P.t < 22
+                                ? '#ff8f45'
+                                : 'rgba(205,205,214,0.7)';
                     ctx.fillRect(Math.floor(P.x), Math.floor(P.y), 1, 1);
                 }
             }
@@ -394,7 +444,9 @@
                     ctx.fillStyle = H_VALUE.data.color ?? '#aaa';
                     for (const V of bridge.getPolys(H_VALUE)) {
                         ctx.beginPath();
-                        V.forEach((point, i) => (i ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y)));
+                        V.forEach((point, i) =>
+                            i ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y),
+                        );
                         ctx.closePath();
                         ctx.fill();
                     }
@@ -440,7 +492,15 @@
             }
 
             // 입력
-            const KEY_MAP = { ArrowLeft: 'l', a: 'l', ArrowRight: 'r', d: 'r', ' ': 't', ArrowUp: 't', w: 't' };
+            const KEY_MAP = {
+                ArrowLeft: 'l',
+                a: 'l',
+                ArrowRight: 'r',
+                d: 'r',
+                ' ': 't',
+                ArrowUp: 't',
+                w: 't',
+            };
             addEventListener('keydown', (e) => {
                 const K = KEY_MAP[e.key.length > 1 ? e.key : e.key.toLowerCase()];
                 if (K) {

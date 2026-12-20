@@ -15,7 +15,10 @@ const SERVER = createServer(async (req, res) => {
             res.writeHead(403).end();
             return;
         }
-        res.setHeader('Content-Type', extname(FILE) === '.html' ? 'text/html; charset=utf-8' : 'text/javascript');
+        res.setHeader(
+            'Content-Type',
+            extname(FILE) === '.html' ? 'text/html; charset=utf-8' : 'text/javascript',
+        );
         res.end(await readFile(FILE));
     } catch {
         res.writeHead(404).end();
@@ -27,7 +30,9 @@ try {
     const ORIGIN = `http://127.0.0.1:${SERVER.address().port}`;
     browser = await chromium.launch({
         headless: true,
-        ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+        ...(process.env.CHROMIUM_EXECUTABLE_PATH
+            ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+            : {}),
     });
     const PAGE = await browser.newPage();
     const ERRORS = [];
@@ -67,7 +72,15 @@ try {
         const GL = DEVICE.gl;
         const READ = (cellX, cellY) => {
             const OUT = new Uint8Array(4);
-            GL.readPixels(cellX * ZOOM + 2, H * ZOOM - (cellY * ZOOM + 2) - 1, 1, 1, GL.RGBA, GL.UNSIGNED_BYTE, OUT);
+            GL.readPixels(
+                cellX * ZOOM + 2,
+                H * ZOOM - (cellY * ZOOM + 2) - 1,
+                1,
+                1,
+                GL.RGBA,
+                GL.UNSIGNED_BYTE,
+                OUT,
+            );
             return [...OUT];
         };
         const DRAW = () => {
@@ -117,7 +130,15 @@ try {
         const BYTES = (rgba) => new Uint8ClampedArray(16 * 4).map((_, i) => rgba[i % 4]);
         const PIXEL_AT = (cellX, cellY) => {
             const OUT = new Uint8Array(4);
-            GL.readPixels(cellX * 4 + 2, 16 - (cellY * 4 + 2) - 1, 1, 1, GL.RGBA, GL.UNSIGNED_BYTE, OUT);
+            GL.readPixels(
+                cellX * 4 + 2,
+                16 - (cellY * 4 + 2) - 1,
+                1,
+                1,
+                GL.RGBA,
+                GL.UNSIGNED_BYTE,
+                OUT,
+            );
             return [...OUT];
         };
         const DRAW = (region) => {
@@ -175,7 +196,11 @@ try {
             assert.ok(CLOSE(CELL.got, CELL.want), `WebGL ${CELL.got} != grid ${CELL.want}`);
         }
     }
-    assert.notDeepEqual(RESULT.FIRST[2].got, RESULT.SECOND[2].got, '모래가 움직인 뒤 텍스처가 갱신돼야 합니다.');
+    assert.notDeepEqual(
+        RESULT.FIRST[2].got,
+        RESULT.SECOND[2].got,
+        '모래가 움직인 뒤 텍스처가 갱신돼야 합니다.',
+    );
     assert.equal(RESULT.state, 'ready');
     assert.deepEqual(ERRORS, []);
     console.log(JSON.stringify({ status: 'PASS', cells: RESULT.SECOND.length }));

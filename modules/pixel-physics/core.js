@@ -147,7 +147,13 @@ function dsin(x) {
         (1 +
             Q *
                 (-1 / 6 +
-                    Q * (1 / 120 + Q * (-1 / 5040 + Q * (1 / 362880 + Q * (-1 / 39916800 + Q * (1 / 6227020800)))))))
+                    Q *
+                        (1 / 120 +
+                            Q *
+                                (-1 / 5040 +
+                                    Q *
+                                        (1 / 362880 +
+                                            Q * (-1 / 39916800 + Q * (1 / 6227020800)))))))
     );
 }
 function dcos(x) {
@@ -243,7 +249,15 @@ class PixelWorld {
         this._stk = null;
         this._sk = null;
         this._skId = 0; // 붕괴/파편화 작업 버퍼
-        this.frag = { minCells: 3, maxPieces: 6, jitter: 1.6, kick: 0.35, hardening: 1.5, maxGen: 3, maxBodies: 70 };
+        this.frag = {
+            minCells: 3,
+            maxPieces: 6,
+            jitter: 1.6,
+            kick: 0.35,
+            hardening: 1.5,
+            maxGen: 3,
+            maxBodies: 70,
+        };
     }
     rand() {
         let t = (this.seed += 0x6d2b79f5);
@@ -297,12 +311,17 @@ class PixelWorld {
             this.S[i] = m.slow;
             this.NS[i] = m.noSwap ? 1 : 0;
             this.PU[i] = m.push ?? m.density; // PU: 분사 운동량 밀도 (기체는 밀도가 낮아 push로 따로 지정)
-            this.ST[i] = i !== 0 && m.kind === 'solid' && !(m.body && m.body.blocks === false) ? 1 : 0;
+            this.ST[i] =
+                i !== 0 && m.kind === 'solid' && !(m.body && m.body.blocks === false) ? 1 : 0;
             this.FL[i] = m.flicker ? 1 : 0;
             this.AN[i] = (m.anchor ?? m.indestructible) ? 1 : 0;
             this.SW[i] = m.body && m.body.swim ? 1 : 0;
             this.BL[i] =
-                m.body && m.body.blocks != null ? +m.body.blocks : m.kind === 'solid' || m.kind === 'powder' ? 1 : 0;
+                m.body && m.body.blocks != null
+                    ? +m.body.blocks
+                    : m.kind === 'solid' || m.kind === 'powder'
+                      ? 1
+                      : 0;
             m.rx = m.reactions.map((r) => ({
                 w: [].concat(r.with).map((n) => this.id[n]),
                 chance: r.chance ?? 1,
@@ -374,7 +393,12 @@ class PixelWorld {
                     O.push([dx, dy]);
                 }
             }
-            O.sort((p, q) => p[0] * p[0] + p[1] * p[1] - (q[0] * q[0] + q[1] * q[1]) || p[1] - q[1] || p[0] - q[0]);
+            O.sort(
+                (p, q) =>
+                    p[0] * p[0] + p[1] * p[1] - (q[0] * q[0] + q[1] * q[1]) ||
+                    p[1] - q[1] ||
+                    p[0] - q[0],
+            );
             PixelWorld._OFF = O;
         }
         for (const [DX, DY] of PixelWorld._OFF) {
@@ -421,7 +445,10 @@ class PixelWorld {
                 P_VALUE.vy *= 0.97;
             }
             P_VALUE.t++; // 기체 발사체는 중력 대신 살짝 뜨고 공기저항으로 빨리 느려짐
-            const N_VALUE = Math.max(1, Math.ceil(Math.max(Math.abs(P_VALUE.vx), Math.abs(P_VALUE.vy))));
+            const N_VALUE = Math.max(
+                1,
+                Math.ceil(Math.max(Math.abs(P_VALUE.vx), Math.abs(P_VALUE.vy))),
+            );
             let cx0 = Math.floor(P_VALUE.x),
                 cy0 = Math.floor(P_VALUE.y),
                 px = P_VALUE.ex,
@@ -459,7 +486,13 @@ class PixelWorld {
                     const HB = this.bridge.bodies[this.gown[CY * W_VALUE + CX] - 1]; // 강체의 유령 셀에 부딪힘: 맞은 지점에 충격량을 줘서 밀고 회전시킴
                     if (HB) {
                         const M_VALUE = this._jetMass(P_VALUE);
-                        this.bridge.applyImpulseAt(HB, CX + 0.5, CY + 0.5, P_VALUE.vx * M_VALUE, P_VALUE.vy * M_VALUE);
+                        this.bridge.applyImpulseAt(
+                            HB,
+                            CX + 0.5,
+                            CY + 0.5,
+                            P_VALUE.vx * M_VALUE,
+                            P_VALUE.vy * M_VALUE,
+                        );
                     }
                     this._drop(px, py, P_VALUE.id);
                     dead = true;
@@ -716,7 +749,11 @@ class PixelWorld {
      */
     writeRegion(x, y, w, h, cells, life = null) {
         this._region(x, y, w, h);
-        if (!(cells instanceof Uint8Array) || cells.length !== w * h || (life && life.length !== w * h)) {
+        if (
+            !(cells instanceof Uint8Array) ||
+            cells.length !== w * h ||
+            (life && life.length !== w * h)
+        ) {
             throw new RangeError('cells와 life는 길이 w*h인 Uint8Array여야 합니다.');
         }
         if (this.dirty) {
@@ -768,11 +805,19 @@ class PixelWorld {
         const SIDE = Math.min(this.w, this.h),
             MARGIN = margin ?? SIDE >> 2,
             STEP = step ?? Math.max(16, Math.min(32, (SIDE - 2 * MARGIN) & ~15));
-        if (!Number.isInteger(MARGIN) || MARGIN < 0 || !Number.isInteger(STEP) || STEP < 16 || STEP % 16) {
+        if (
+            !Number.isInteger(MARGIN) ||
+            MARGIN < 0 ||
+            !Number.isInteger(STEP) ||
+            STEP < 16 ||
+            STEP % 16
+        ) {
             throw new RangeError('margin은 0 이상 정수, step은 16 이상의 16의 배수여야 합니다.');
         }
         if (STEP > SIDE - 2 * MARGIN) {
-            throw new RangeError(`step(${STEP}) <= min(w,h) - 2*margin(${SIDE - 2 * MARGIN})이어야 합니다.`);
+            throw new RangeError(
+                `step(${STEP}) <= min(w,h) - 2*margin(${SIDE - 2 * MARGIN})이어야 합니다.`,
+            );
         }
         this.stream = { margin: MARGIN, step: STEP };
     }
@@ -853,7 +898,13 @@ class PixelWorld {
         shiftPlane(this.chunkTick, CW, CH, dx / 16, dy / 16, this.time);
         this.originX += dx;
         this.originY += dy;
-        const OUT = { originX: this.originX, originY: this.originY, entities: [], bodies: [], projectiles: 0 },
+        const OUT = {
+                originX: this.originX,
+                originY: this.originY,
+                entities: [],
+                bodies: [],
+                projectiles: 0,
+            },
             INSIDE = (o) => o.x >= 0 && o.x < W && o.y >= 0 && o.y < H;
         for (const E of this.bodies) {
             E.x -= dx;
@@ -872,7 +923,9 @@ class PixelWorld {
             P.ey -= dy;
         }
         // 발사체 규칙은 _jets와 같습니다: 좌우와 아래로 나가면 사라지고, 위로 나간 것은 계속 납니다.
-        this.proj = this.proj.filter((jet) => Math.floor(jet.x) >= 0 && Math.floor(jet.x) < W && Math.floor(jet.y) < H);
+        this.proj = this.proj.filter(
+            (jet) => Math.floor(jet.x) >= 0 && Math.floor(jet.x) < W && Math.floor(jet.y) < H,
+        );
         OUT.projectiles = BEFORE - this.proj.length;
         if (this.bridge) {
             this.bridge.shift(dx, dy, (id) => {
@@ -928,7 +981,11 @@ class PixelWorld {
                     D_VALUE = HYP(DX, DY) || 1;
                 if (D_VALUE < R) {
                     const DV = 3 * (1 - D_VALUE / R) * H_VALUE.mass;
-                    bValue.applyImpulse(H_VALUE, (DX / D_VALUE) * DV, (DY / D_VALUE) * DV - 0.3 * H_VALUE.mass);
+                    bValue.applyImpulse(
+                        H_VALUE,
+                        (DX / D_VALUE) * DV,
+                        (DY / D_VALUE) * DV - 0.3 * H_VALUE.mass,
+                    );
                 }
             }
         });
@@ -1020,7 +1077,10 @@ class PixelWorld {
                 }
                 if (energy * (1 - D_VALUE / (r + 1)) > M_VALUE.strength) {
                     const DB = M_VALUE.blast && M_VALUE.blast.debris;
-                    this.setCell(I, DB && this.rand() < (M_VALUE.blast.debrisChance ?? 0.35) ? this.id[DB] : 0);
+                    this.setCell(
+                        I,
+                        DB && this.rand() < (M_VALUE.blast.debrisChance ?? 0.35) ? this.id[DB] : 0,
+                    );
                     n++;
                 }
             }
@@ -1316,7 +1376,11 @@ class PixelWorld {
             LY = -PX * SI + PY * CO + SRC.oy - 0.5;
         const K_VALUE = Math.max(
             2,
-            Math.min(F.maxPieces, 2 + Math.floor(e / D_VALUE.strength - 1), (N_VALUE / (F.minCells * 2)) | 0),
+            Math.min(
+                F.maxPieces,
+                2 + Math.floor(e / D_VALUE.strength - 1),
+                (N_VALUE / (F.minCells * 2)) | 0,
+            ),
         );
         const SEEDS = [];
         let bi = 0,
@@ -1336,7 +1400,11 @@ class PixelWorld {
                 const C_VALUE = CELLS[this.rnd(N_VALUE)];
                 let m = 1e9;
                 for (const Q of SEEDS) {
-                    m = Math.min(m, (C_VALUE.x - Q.x) * (C_VALUE.x - Q.x) + (C_VALUE.y - Q.y) * (C_VALUE.y - Q.y));
+                    m = Math.min(
+                        m,
+                        (C_VALUE.x - Q.x) * (C_VALUE.x - Q.x) +
+                            (C_VALUE.y - Q.y) * (C_VALUE.y - Q.y),
+                    );
                 }
                 if (m > bs) {
                     bs = m;
@@ -1392,7 +1460,9 @@ class PixelWorld {
             if (COMP.length < F.minCells) {
                 // 너무 작음 → 파편 재료 가루
                 for (const C_VALUE of COMP) {
-                    const DB = (this.mats[C_VALUE.t].blast && this.mats[C_VALUE.t].blast.debris) || D_VALUE.debris;
+                    const DB =
+                        (this.mats[C_VALUE.t].blast && this.mats[C_VALUE.t].blast.debris) ||
+                        D_VALUE.debris;
                     if (!DB) {
                         continue;
                     }
@@ -1408,7 +1478,10 @@ class PixelWorld {
                 }
                 continue;
             }
-            const ST_VALUE = D_VALUE.strength != null ? D_VALUE.strength * F.hardening : this._strengthOf(COMP),
+            const ST_VALUE =
+                    D_VALUE.strength != null
+                        ? D_VALUE.strength * F.hardening
+                        : this._strengthOf(COMP),
                 P_VALUE = this.spawnCells(COMP, {
                     x: GX,
                     y: GY,
@@ -1589,7 +1662,10 @@ class PixelWorld {
             for (let x = R_VALUE.xa; x <= R_VALUE.xb; x++) {
                 const PX = x + 0.5 - h.x,
                     PY = R_VALUE.y + 0.5 - h.y,
-                    T = MAP.get(Math.floor(-PX * SI + PY * CO + h.oy) * 65536 + Math.floor(PX * CO + PY * SI + h.ox));
+                    T = MAP.get(
+                        Math.floor(-PX * SI + PY * CO + h.oy) * 65536 +
+                            Math.floor(PX * CO + PY * SI + h.ox),
+                    );
                 if (T) {
                     TGT.push({ x, y: R_VALUE.y, t: T });
                 }
@@ -1843,7 +1919,13 @@ class PixelWorld {
                 for (let x = R_VALUE.xa; x <= R_VALUE.xb; x++) {
                     const I = Y * W_VALUE + x,
                         T = G[I];
-                    if (T && T !== GID && this.K[T] > 0 && this._eject(I, x, Y) && this.K[T] === 2) {
+                    if (
+                        T &&
+                        T !== GID &&
+                        this.K[T] > 0 &&
+                        this._eject(I, x, Y) &&
+                        this.K[T] === 2
+                    ) {
                         ej = T;
                     }
                 }
@@ -1977,13 +2059,19 @@ class PixelWorld {
                 Y0 = E.y - E.hy - 0.5,
                 Y1 = E.y + E.hy + 0.5;
             for (const H_VALUE of this.bridge.bodies) {
-                if (this.time - (H_VALUE.data.born ?? -99) < 10 || !bodyHit(this.bridge, H_VALUE, X0, Y0, X1, Y1)) {
+                if (
+                    this.time - (H_VALUE.data.born ?? -99) < 10 ||
+                    !bodyHit(this.bridge, H_VALUE, X0, Y0, X1, Y1)
+                ) {
                     continue;
                 }
                 const DX = E.x - H_VALUE.x,
                     DY = E.y - H_VALUE.y,
                     DD = HYP(DX, DY) || 1,
-                    EN = H_VALUE.mass * Math.max(0, (H_VALUE.vx * DX + H_VALUE.vy * DY) / DD) * this.impactScale; // 강체가 엔티티 쪽으로 향하는 속도만 (엔티티가 걸어 들어가는 속도는 제외)
+                    EN =
+                        H_VALUE.mass *
+                        Math.max(0, (H_VALUE.vx * DX + H_VALUE.vy * DY) / DD) *
+                        this.impactScale; // 강체가 엔티티 쪽으로 향하는 속도만 (엔티티가 걸어 들어가는 속도는 제외)
                 if (EN > 8 && this.time >= (E.data.rock || 0)) {
                     E.data.rock = this.time + 20;
                     const K_VALUE = H_VALUE.mass / (H_VALUE.mass + E.mass);
@@ -2089,7 +2177,10 @@ class PixelWorld {
                 }
             }
         }
-        return !!(M_VALUE.react && M_VALUE.react({ world: this, x, y, i, n: N_VALUE, other: C_VALUE, self: t }));
+        return !!(
+            M_VALUE.react &&
+            M_VALUE.react({ world: this, x, y, i, n: N_VALUE, other: C_VALUE, self: t })
+        );
     }
     _step(x, y) {
         const { w: W_VALUE, h: H_VALUE, g: G } = this,
@@ -2115,7 +2206,11 @@ class PixelWorld {
                     this._mv(I, I - W_VALUE);
                     return;
                 }
-                if (x + D_VALUE >= 0 && x + D_VALUE < W_VALUE && this._ok(T, G[I - W_VALUE + D_VALUE])) {
+                if (
+                    x + D_VALUE >= 0 &&
+                    x + D_VALUE < W_VALUE &&
+                    this._ok(T, G[I - W_VALUE + D_VALUE])
+                ) {
                     this._mv(I, I - W_VALUE + D_VALUE);
                     return;
                 }
@@ -2132,7 +2227,11 @@ class PixelWorld {
             }
             for (let a = 0; a < 2; a++) {
                 const S_VALUE = a ? -D_VALUE : D_VALUE;
-                if (x + S_VALUE >= 0 && x + S_VALUE < W_VALUE && this._ok(T, G[I + W_VALUE + S_VALUE])) {
+                if (
+                    x + S_VALUE >= 0 &&
+                    x + S_VALUE < W_VALUE &&
+                    this._ok(T, G[I + W_VALUE + S_VALUE])
+                ) {
                     this._mv(I, I + W_VALUE + S_VALUE);
                     return;
                 }
@@ -2390,7 +2489,12 @@ class MatterBridge extends PhysicsBridge {
     _make(h, d) {
         // 형상별 바디 생성. 항상 원점(복합체는 격자 좌표) 기준의 정해진 위치에서 만들고, 포즈는 addBody가 나중에 적용 → 복원 시 질량/관성이 비트 단위로 같음
         const M = this.M,
-            O = { density: d.density, friction: d.friction, restitution: d.restitution, frictionAir: 0.005 };
+            O = {
+                density: d.density,
+                friction: d.friction,
+                restitution: d.restitution,
+                frictionAir: 0.005,
+            };
         let b;
         if (d.kind === 'circle') {
             b = M.Bodies.circle(0, 0, d.r, O);
@@ -2482,7 +2586,10 @@ class MatterBridge extends PhysicsBridge {
         }
         const C_VALUE = Math.cos(A),
             S_VALUE = Math.sin(A);
-        M.Body.setPosition(B_VALUE, { x: o.x + OX * C_VALUE - OY * S_VALUE, y: o.y + OX * S_VALUE + OY * C_VALUE });
+        M.Body.setPosition(B_VALUE, {
+            x: o.x + OX * C_VALUE - OY * S_VALUE,
+            y: o.y + OX * S_VALUE + OY * C_VALUE,
+        });
         if (o.vx || o.vy) {
             M.Body.setVelocity(B_VALUE, { x: o.vx || 0, y: o.vy || 0 });
         }
@@ -2515,7 +2622,9 @@ class MatterBridge extends PhysicsBridge {
     } // 임의 볼록 다각형: verts [{x,y}..]
     getPolys(h) {
         const B_VALUE = h.body;
-        return B_VALUE.parts.length > 1 ? B_VALUE.parts.slice(1).map((p) => p.vertices) : [B_VALUE.vertices];
+        return B_VALUE.parts.length > 1
+            ? B_VALUE.parts.slice(1).map((p) => p.vertices)
+            : [B_VALUE.vertices];
     }
     getBounds(h) {
         const BD = h.body.bounds;
@@ -2639,7 +2748,10 @@ class MatterBridge extends PhysicsBridge {
     applyImpulse(h, jx, jy) {
         const B_VALUE = h.body,
             V = B_VALUE.velocity;
-        this.M.Body.setVelocity(B_VALUE, { x: V.x + jx / B_VALUE.mass, y: V.y + jy / B_VALUE.mass });
+        this.M.Body.setVelocity(B_VALUE, {
+            x: V.x + jx / B_VALUE.mass,
+            y: V.y + jy / B_VALUE.mass,
+        });
     }
     setVelocity(h, vx, vy) {
         this.M.Body.setVelocity(h.body, { x: vx, y: vy });
@@ -2751,7 +2863,11 @@ class MatterBridge extends PhysicsBridge {
             asp: b.angularSpeed,
             dt: b.deltaTime,
             pi: { x: b.positionImpulse.x, y: b.positionImpulse.y },
-            ci: { x: b.constraintImpulse.x, y: b.constraintImpulse.y, a: b.constraintImpulse.angle }, // 엔진이 틱 사이에 들고 가는 워밍 임펄스
+            ci: {
+                x: b.constraintImpulse.x,
+                y: b.constraintImpulse.y,
+                a: b.constraintImpulse.angle,
+            }, // 엔진이 틱 사이에 들고 가는 워밍 임펄스
             parts: b.parts.length > 1 ? b.parts.slice(1).map(SP) : [],
         }); // 복합체는 모든 부품의 정점/축/경계도 저장
         return {
@@ -2776,7 +2892,15 @@ class MatterBridge extends PhysicsBridge {
                 j,
                 a: j.a,
                 b: j.b,
-                d: { ax: j.ax, ay: j.ay, bx: j.bx, by: j.by, len: j.len, stiff: j.stiff, damp: j.damp },
+                d: {
+                    ax: j.ax,
+                    ay: j.ay,
+                    bx: j.bx,
+                    by: j.by,
+                    len: j.len,
+                    stiff: j.stiff,
+                    damp: j.damp,
+                },
                 k: {
                     ax: j.c.pointA.x,
                     ay: j.c.pointA.y,
@@ -3059,7 +3183,10 @@ class Body {
                 if (O === this || O.dead || O.sensor || !O.solid) {
                     continue;
                 }
-                if (Math.abs(x - O.x) < this.hx + O.hx - 0.01 && Math.abs(y - O.y) < this.hy + O.hy - 0.01) {
+                if (
+                    Math.abs(x - O.x) < this.hx + O.hx - 0.01 &&
+                    Math.abs(y - O.y) < this.hy + O.hy - 0.01
+                ) {
                     this._eg = O;
                     return 3;
                 }
@@ -3216,12 +3343,14 @@ class Body {
                     }
                     if (!ok) {
                         if (RH) {
-                            const V = (this.mass * this.vx + RH.mass * RH.vx) / (this.mass + RH.mass);
+                            const V =
+                                (this.mass * this.vx + RH.mass * RH.vx) / (this.mass + RH.mass);
                             wValue.bridge.setVelocity(RH, V, RH.vy);
                             this.vx = V;
                         } // 강체 밀기: 운동량 공유, 무거울수록 느려짐
                         else if (EH) {
-                            const V = (this.mass * this.vx + EH.mass * EH.vx) / (this.mass + EH.mass);
+                            const V =
+                                (this.mass * this.vx + EH.mass * EH.vx) / (this.mass + EH.mass);
                             EH.vx = V;
                             this.vx = V;
                         } // 엔티티 밀기도 운동량 공유
@@ -3245,7 +3374,13 @@ class Body {
                         if (K_VALUE === 2) {
                             const B = wValue.bridge;
                             this._ride = this._rg;
-                            B.applyForce(this._rg, this.x, this.y + this.hy, 0, this.mass * B.gravityScale);
+                            B.applyForce(
+                                this._rg,
+                                this.x,
+                                this.y + this.hy,
+                                0,
+                                this.mass * B.gravityScale,
+                            );
                         } else if (K_VALUE === 3) {
                             this._ride = this._eg;
                         }
@@ -3275,7 +3410,10 @@ class Body {
         // 5) 상태이상 틱
         for (const K_VALUE in this.status) {
             const S_VALUE = wValue.statuses[K_VALUE] || {};
-            if (S_VALUE.clearedBy && S_VALUE.clearedBy.some((nm) => (CNT.get(wValue.id[nm]) || 0) / (n || 1) >= 0.3)) {
+            if (
+                S_VALUE.clearedBy &&
+                S_VALUE.clearedBy.some((nm) => (CNT.get(wValue.id[nm]) || 0) / (n || 1) >= 0.3)
+            ) {
                 delete this.status[K_VALUE];
                 continue;
             }
@@ -3300,4 +3438,13 @@ class Body {
     }
 }
 
-export { PixelWorld, Body, PhysicsBridge, MatterBridge, installDeterministicTrig, hashCell, HYP as hyp, NOW as now };
+export {
+    PixelWorld,
+    Body,
+    PhysicsBridge,
+    MatterBridge,
+    installDeterministicTrig,
+    hashCell,
+    HYP as hyp,
+    NOW as now,
+};

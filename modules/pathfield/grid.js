@@ -120,14 +120,22 @@ export class PathGrid {
         this.rows = Math.ceil(positiveNumber(options.height, 'height') / this.cellSize);
         this.size = this.cols * this.rows;
         if (this.size > MAX_CELLS) {
-            throw new RangeError(`PathGrid would need more than ${MAX_CELLS} cells; use a larger cellSize.`);
+            throw new RangeError(
+                `PathGrid would need more than ${MAX_CELLS} cells; use a larger cellSize.`,
+            );
         }
         if (options.cellCost != null && typeof options.cellCost !== 'function') {
             throw new TypeError('PathGrid cellCost must be a function.');
         }
         this.maxCellCost = options.maxCellCost ?? 1;
-        if (!Number.isInteger(this.maxCellCost) || this.maxCellCost < 1 || this.maxCellCost > MAX_CELL_COST) {
-            throw new RangeError(`PathGrid maxCellCost must be an integer in [1, ${MAX_CELL_COST}].`);
+        if (
+            !Number.isInteger(this.maxCellCost) ||
+            this.maxCellCost < 1 ||
+            this.maxCellCost > MAX_CELL_COST
+        ) {
+            throw new RangeError(
+                `PathGrid maxCellCost must be an integer in [1, ${MAX_CELL_COST}].`,
+            );
         }
         if (options.cellCost != null && options.maxCellCost == null) {
             throw new TypeError('PathGrid cellCost needs maxCellCost.');
@@ -142,8 +150,14 @@ export class PathGrid {
 
     /** 좌표가 든 칸의 번호. 격자 밖은 가장자리 칸으로 자릅니다. 좌표는 NaN이 아니어야 합니다. */
     cellAt(x, y) {
-        const COL = Math.min(this.cols - 1, Math.max(0, Math.floor((x - this.originX) / this.cellSize))),
-            ROW = Math.min(this.rows - 1, Math.max(0, Math.floor((y - this.originY) / this.cellSize)));
+        const COL = Math.min(
+                this.cols - 1,
+                Math.max(0, Math.floor((x - this.originX) / this.cellSize)),
+            ),
+            ROW = Math.min(
+                this.rows - 1,
+                Math.max(0, Math.floor((y - this.originY) / this.cellSize)),
+            );
         return ROW * this.cols + COL;
     }
 
@@ -218,7 +232,11 @@ export class PathGrid {
         if (!this.isOpen(NEXT)) {
             return -1;
         }
-        if (DX !== 0 && DY !== 0 && (!this.isOpen(row * this.cols + NX) || !this.isOpen(NY * this.cols + col))) {
+        if (
+            DX !== 0 &&
+            DY !== 0 &&
+            (!this.isOpen(row * this.cols + NX) || !this.isOpen(NY * this.cols + col))
+        ) {
             return -1;
         }
         if (this.#passableEdge) {
@@ -289,8 +307,16 @@ export class PathGrid {
             const EDGE_COL0 = Math.max(0, COL0 - 1),
                 EDGE_COL1 = Math.min(this.cols - 1, COL1 + 1);
             for (let row = Math.max(0, ROW0 - 1); row <= Math.min(this.rows - 1, ROW1 + 1); row++) {
-                this.#edgeKnown.fill(0, row * this.cols + EDGE_COL0, row * this.cols + EDGE_COL1 + 1);
-                this.#edgeOpen.fill(0, row * this.cols + EDGE_COL0, row * this.cols + EDGE_COL1 + 1);
+                this.#edgeKnown.fill(
+                    0,
+                    row * this.cols + EDGE_COL0,
+                    row * this.cols + EDGE_COL1 + 1,
+                );
+                this.#edgeOpen.fill(
+                    0,
+                    row * this.cols + EDGE_COL0,
+                    row * this.cols + EDGE_COL1 + 1,
+                );
             }
         }
         this.revision++;
@@ -310,7 +336,9 @@ export class PathGrid {
      */
     takeChangedRects(out) {
         if (!(out instanceof Int32Array) || out.length < MAX_CHANGED_RECTS * 4) {
-            throw new TypeError(`PathGrid.takeChangedRects needs an Int32Array of at least ${MAX_CHANGED_RECTS * 4}.`);
+            throw new TypeError(
+                `PathGrid.takeChangedRects needs an Int32Array of at least ${MAX_CHANGED_RECTS * 4}.`,
+            );
         }
         const COUNT = this.#changedCount;
         out.set(this.#changed.subarray(0, COUNT * 4));
@@ -323,7 +351,12 @@ export class PathGrid {
     #recordChange(minCol, minRow, maxCol, maxRow) {
         const LIST = this.#changed;
         for (let i = 0; i < this.#changedCount * 4; i += 4) {
-            if (LIST[i] <= minCol && LIST[i + 1] <= minRow && LIST[i + 2] >= maxCol && LIST[i + 3] >= maxRow) {
+            if (
+                LIST[i] <= minCol &&
+                LIST[i + 1] <= minRow &&
+                LIST[i + 2] >= maxCol &&
+                LIST[i + 3] >= maxRow
+            ) {
                 return;
             }
         }
@@ -403,9 +436,15 @@ export class PathGrid {
     openCellsWithin(x, y, outerRadius, innerRadius = 0, accept = null, out = []) {
         out.length = 0;
         const COL0 = Math.max(0, Math.floor((x - outerRadius - this.originX) / this.cellSize)),
-            COL1 = Math.min(this.cols - 1, Math.floor((x + outerRadius - this.originX) / this.cellSize)),
+            COL1 = Math.min(
+                this.cols - 1,
+                Math.floor((x + outerRadius - this.originX) / this.cellSize),
+            ),
             ROW0 = Math.max(0, Math.floor((y - outerRadius - this.originY) / this.cellSize)),
-            ROW1 = Math.min(this.rows - 1, Math.floor((y + outerRadius - this.originY) / this.cellSize));
+            ROW1 = Math.min(
+                this.rows - 1,
+                Math.floor((y + outerRadius - this.originY) / this.cellSize),
+            );
         for (let row = ROW0; row <= ROW1; row++) {
             for (let col = COL0; col <= COL1; col++) {
                 const CELL = row * this.cols + col,

@@ -26,7 +26,13 @@ function createScene() {
     const WORLD = new PixelWorld(200, 120, { seed: 7 });
     WORLD.define({ name: 'stone', kind: 'solid', color: [110, 112, 122], strength: 50 });
     WORLD.define({ name: 'sand', kind: 'powder', density: 15, color: [222, 190, 110] });
-    WORLD.define({ name: 'water', kind: 'liquid', density: 10, dispersion: 5, color: [60, 120, 220] });
+    WORLD.define({
+        name: 'water',
+        kind: 'liquid',
+        density: 10,
+        dispersion: 5,
+        color: [60, 120, 220],
+    });
     WORLD.rect(0, 100, 199, 119, 'stone');
     WORLD.rect(60, 70, 100, 74, 'stone');
     WORLD.rect(78, 74, 82, 100, 'stone');
@@ -126,7 +132,11 @@ console.log(
     assert.ok(SOURCE.bridge.joints.length > 0 && SOURCE.bridge.bodies.some((h) => h.cells));
     const SAVED = (adapter) => adapter.saveInto(new ByteBuffer()).copy();
     TARGET_ADAPTER.load(SAVED(SOURCE_ADAPTER));
-    assert.deepEqual(SAVED(TARGET_ADAPTER), SAVED(SOURCE_ADAPTER), '복원 직후 바이트가 같아야 합니다.');
+    assert.deepEqual(
+        SAVED(TARGET_ADAPTER),
+        SAVED(SOURCE_ADAPTER),
+        '복원 직후 바이트가 같아야 합니다.',
+    );
     for (let tick = 28; tick < 300; tick++) {
         const CONTEXT = { tick, inputs: [{ input: FRAMES[tick].inputs[0].input }] };
         SOURCE_ADAPTER.step(CONTEXT);
@@ -154,7 +164,11 @@ console.log(
 
 // 격자 snapshot 형식: 큰 정지 월드는 크게 줄고, 줄지 않는 잡음 격자는 원본으로 저장되며, 손상된 구간은 거부됩니다.
 {
-    const CODEC = createValueCodec({ maxBytes: 64 << 20, maxEntries: 1 << 22, omitUndefined: true });
+    const CODEC = createValueCodec({
+        maxBytes: 64 << 20,
+        maxEntries: 1 << 22,
+        omitUndefined: true,
+    });
     const BIG = new PixelWorld(1280, 720, { seed: 2 });
     BIG.define({ name: 'stone', kind: 'solid', color: [110, 112, 122] });
     BIG.define({ name: 'sand', kind: 'powder', density: 15, color: [222, 190, 110] });
@@ -164,7 +178,10 @@ console.log(
         BIG.tick();
     }
     const BIG_BYTES = savePixelWorld(BIG);
-    assert.ok(BIG_BYTES.length < 200 * 1024, '큰 월드 snapshot이 줄지 않았습니다: ' + BIG_BYTES.length);
+    assert.ok(
+        BIG_BYTES.length < 200 * 1024,
+        '큰 월드 snapshot이 줄지 않았습니다: ' + BIG_BYTES.length,
+    );
     const BEFORE_HASH = BIG.hash();
     loadPixelWorld(BIG, BIG_BYTES);
     assert.equal(BIG.hash(), BEFORE_HASH);
@@ -173,10 +190,20 @@ console.log(
     const NOISY = new PixelWorld(64, 64, { seed: 3 });
     NOISY.define({ name: 'stone', kind: 'solid', color: [110, 112, 122] });
     NOISY.define({ name: 'sand', kind: 'powder', density: 15, color: [222, 190, 110] });
-    NOISY.define({ name: 'water', kind: 'liquid', density: 10, dispersion: 5, color: [60, 120, 220] });
+    NOISY.define({
+        name: 'water',
+        kind: 'liquid',
+        density: 10,
+        dispersion: 5,
+        color: [60, 120, 220],
+    });
     for (let y = 0; y < 64; y++) {
         for (let x = 0; x < 64; x++) {
-            NOISY.set(x, y, ['stone', 'sand', 'water', 'empty'][(x * 7 + y * 13 + ((x * y) % 5)) % 4]);
+            NOISY.set(
+                x,
+                y,
+                ['stone', 'sand', 'water', 'empty'][(x * 7 + y * 13 + ((x * y) % 5)) % 4],
+            );
         }
     }
     const NOISY_BYTES = savePixelWorld(NOISY);

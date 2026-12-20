@@ -45,8 +45,10 @@ export function validateStarRollbackAdapter(adapter) {
               adapter.exportConfirmed === undefined
             : typeof adapter.saveGraph === 'function' &&
               typeof adapter.loadGraph === 'function' &&
-              (adapter.estimateGraphBytes === undefined || typeof adapter.estimateGraphBytes === 'function') &&
-              (adapter.exportConfirmed === undefined || typeof adapter.exportConfirmed === 'function') &&
+              (adapter.estimateGraphBytes === undefined ||
+                  typeof adapter.estimateGraphBytes === 'function') &&
+              (adapter.exportConfirmed === undefined ||
+                  typeof adapter.exportConfirmed === 'function') &&
               adapter.reuseHistoryBuffers !== true);
     if (!VALID) {
         throw new TypeError(
@@ -128,7 +130,10 @@ export class StarRollbackReplica {
             throw new TypeError('Star rollback requires a local ID and deterministic callbacks');
         }
         this.#graphMode = validateStarRollbackAdapter(adapter);
-        if (!Number.isSafeInteger(confirmedSnapshotIntervalTicks) || confirmedSnapshotIntervalTicks < 1) {
+        if (
+            !Number.isSafeInteger(confirmedSnapshotIntervalTicks) ||
+            confirmedSnapshotIntervalTicks < 1
+        ) {
             throw new RangeError('Missing or invalid confirmed snapshot interval');
         }
         this.#confirmedSnapshotIntervalTicks = confirmedSnapshotIntervalTicks;
@@ -143,7 +148,9 @@ export class StarRollbackReplica {
             ...region,
             step: (frame) => {
                 if (!this.#sealed) {
-                    throw new Error('Drive a star rollback replica through MultiplayerController.advanceFrame');
+                    throw new Error(
+                        'Drive a star rollback replica through MultiplayerController.advanceFrame',
+                    );
                 }
                 this.#sealed.push(frame);
             },
@@ -159,7 +166,10 @@ export class StarRollbackReplica {
             throw new TypeError('Reservation target resolver requires reserved star input');
         }
         this.#resolveReservationTick = resolveReservationTick;
-        if (resolvePredictionTarget !== undefined && typeof resolvePredictionTarget !== 'function') {
+        if (
+            resolvePredictionTarget !== undefined &&
+            typeof resolvePredictionTarget !== 'function'
+        ) {
             throw new TypeError('Invalid prediction target resolver');
         }
         this.#resolvePredictionTarget = resolvePredictionTarget;
@@ -204,7 +214,10 @@ export class StarRollbackReplica {
         if (this.#resolvePredictionTarget) {
             return this.#predictionReady;
         }
-        return this.#primeHeadroomTicks === 0 || this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks;
+        return (
+            this.#primeHeadroomTicks === 0 ||
+            this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks
+        );
     }
 
     get failed() {
@@ -248,7 +261,9 @@ export class StarRollbackReplica {
             const GRAPH = this.#adapter.saveGraph();
             const SIZE = this.#adapter.estimateGraphBytes?.(GRAPH);
             if (this.#adapter.estimateGraphBytes && (!Number.isFinite(SIZE) || SIZE < 0)) {
-                throw new TypeError('estimateGraphBytes must return a nonnegative finite byte estimate');
+                throw new TypeError(
+                    'estimateGraphBytes must return a nonnegative finite byte estimate',
+                );
             }
             const LIMIT = this.#maxGraphHistoryBytes ?? this.#maxHistoryBytes;
             const BYTES = Math.ceil(SIZE ?? 0);
@@ -327,7 +342,10 @@ export class StarRollbackReplica {
     /** Cold path only: export the exact applied terminal boundary, rather than the periodic grid anchor. */
     saveExactConfirmed(expectedBoundary) {
         this.#checkIdle();
-        if (!Number.isSafeInteger(expectedBoundary) || expectedBoundary !== this.confirmedBoundary) {
+        if (
+            !Number.isSafeInteger(expectedBoundary) ||
+            expectedBoundary !== this.confirmedBoundary
+        ) {
             return null;
         }
         this.resetPrediction();
@@ -337,7 +355,9 @@ export class StarRollbackReplica {
         if (this.#graphMode && typeof this.#adapter.exportConfirmed !== 'function') {
             throw new Error('Graph rollback exact export requires adapter.exportConfirmed');
         }
-        const BYTES = this.#graphMode ? this.#adapter.exportConfirmed(this.#adapter.saveGraph()) : this.#adapter.save();
+        const BYTES = this.#graphMode
+            ? this.#adapter.exportConfirmed(this.#adapter.saveGraph())
+            : this.#adapter.save();
         if (!(BYTES instanceof Uint8Array)) {
             throw new TypeError('Exact export must return Uint8Array bytes');
         }
@@ -353,7 +373,9 @@ export class StarRollbackReplica {
         if (!this.#snapshot) {
             this.#capture();
         }
-        const BYTES = this.#graphMode ? this.#adapter.exportConfirmed(this.#snapshot.graph) : this.#snapshot.bytes;
+        const BYTES = this.#graphMode
+            ? this.#adapter.exportConfirmed(this.#snapshot.graph)
+            : this.#snapshot.bytes;
         if (!(BYTES instanceof Uint8Array)) {
             throw new TypeError('exportConfirmed must return Uint8Array bytes');
         }
@@ -386,17 +408,22 @@ export class StarRollbackReplica {
                 return false;
             }
             const OUTBOUND = Uint8Array.from(OWNED);
-            if ((RESERVED ? send(sequence, OUTBOUND, REQUESTED) : send(sequence, OUTBOUND)) !== true) {
+            if (
+                (RESERVED ? send(sequence, OUTBOUND, REQUESTED) : send(sequence, OUTBOUND)) !== true
+            ) {
                 return false;
             }
             this.#lastSubmitted = sequence;
             if (this.#resolveReservationTick) {
                 this.#lastReservedTick = REQUESTED;
             }
-            const TICK = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+            const TICK = RESERVED
+                ? REQUESTED
+                : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
             const LIMIT = this.confirmedBoundary + this.#window;
             // A seal can open the next live tick before the next frame applies it.
-            const AT_LIVE_LIMIT = this.#primeHeadroomTicks > 0 && TICK === this.#tick && TICK === LIMIT;
+            const AT_LIVE_LIMIT =
+                this.#primeHeadroomTicks > 0 && TICK === this.#tick && TICK === LIMIT;
             if (
                 (TICK >= LIMIT && !AT_LIVE_LIMIT) ||
                 TICK >= this.#replica.stopTick ||
@@ -480,7 +507,9 @@ export class StarRollbackReplica {
         if (
             tick <= BUFFER.skippedThrough ||
             (order !== undefined && order !== COMMANDS.length) ||
-            COMMANDS.some((command) => command.playerId === playerId && command.sequence === sequence)
+            COMMANDS.some(
+                (command) => command.playerId === playerId && command.sequence === sequence,
+            )
         ) {
             return false;
         }
@@ -518,7 +547,9 @@ export class StarRollbackReplica {
         for (const COMMAND of LOCAL) {
             if (
                 !ACCEPTED.some(
-                    (accepted) => accepted.playerId === this.#playerId && accepted.sequence === COMMAND.sequence,
+                    (accepted) =>
+                        accepted.playerId === this.#playerId &&
+                        accepted.sequence === COMMAND.sequence,
                 )
             ) {
                 COMMANDS.push(COMMAND);
@@ -643,7 +674,10 @@ export class StarRollbackReplica {
             localTick: this.#tick,
             sealedThrough: this.#replica.sealedThrough,
             confirmedBoundary: this.confirmedBoundary,
-            defaultTargetTick: Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, maxTargetTick),
+            defaultTargetTick: Math.min(
+                this.#replica.sealedThrough + this.#primeHeadroomTicks,
+                maxTargetTick,
+            ),
             maxTargetTick,
         });
         if (!Number.isSafeInteger(NEXT) || NEXT < 0) {
@@ -669,7 +703,12 @@ export class StarRollbackReplica {
 
     #replayConfirmedTail(boundary, repairTick) {
         while (this.#tick < boundary) {
-            this.#apply(this.#tick, this.#confirmedCommands[this.#tick - this.#anchorTick], false, true);
+            this.#apply(
+                this.#tick,
+                this.#confirmedCommands[this.#tick - this.#anchorTick],
+                false,
+                true,
+            );
             // 한 번의 실제 보정에서 선택한 확정 경계 하나만 복구한다.
             if (this.#tick === repairTick) {
                 this.#capture();
@@ -762,7 +801,9 @@ export class StarRollbackReplica {
         if (!Number.isFinite(now) || now < this.#lastFrameAt) {
             throw new RangeError('Invalid star rollback frame clock');
         }
-        const RESET = recovering && (this.#tick > this.confirmedBoundary || this.#pending.size > 0 || this.#accepted);
+        const RESET =
+            recovering &&
+            (this.#tick > this.confirmedBoundary || this.#pending.size > 0 || this.#accepted);
         const RESET_CHANGED = RESET && this.resetPrediction();
         this.#lastFrameAt = now;
         this.#busy = true;
@@ -788,7 +829,10 @@ export class StarRollbackReplica {
             let from = Math.min(this.#dirtyFrom, TARGET < this.#tick ? TARGET : Infinity);
             let lastConfirmedSequence = -1;
             for (const { tick: TICK, commands: COMMANDS } of SEALED) {
-                if (TICK < this.#tick && !equalCommands(this.#predicted.get(TICK) ?? EMPTY, COMMANDS)) {
+                if (
+                    TICK < this.#tick &&
+                    !equalCommands(this.#predicted.get(TICK) ?? EMPTY, COMMANDS)
+                ) {
                     from = Math.min(from, TICK);
                 }
                 lastConfirmedSequence = this.#lastLocalSequence(COMMANDS, lastConfirmedSequence);
@@ -834,7 +878,10 @@ export class StarRollbackReplica {
                     }
                 }
                 for (const FRAME of SEALED) {
-                    this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
+                    this.#onConfirmed?.({
+                        tick: FRAME.tick,
+                        commands: FRAME.commands.map(copyCommand),
+                    });
                 }
             }
             let count = SEALED.length;
@@ -846,9 +893,15 @@ export class StarRollbackReplica {
                 this.#replica.advance(this.#replica.sealedThrough, 1)
             ) {
                 const FRAME = SEALED.at(-1);
-                this.#retirePending(this.confirmedBoundary, this.#lastLocalSequence(FRAME.commands));
+                this.#retirePending(
+                    this.confirmedBoundary,
+                    this.#lastLocalSequence(FRAME.commands),
+                );
                 this.#advanceConfirmed(FRAME.tick, FRAME.commands);
-                this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
+                this.#onConfirmed?.({
+                    tick: FRAME.tick,
+                    commands: FRAME.commands.map(copyCommand),
+                });
                 changed = true;
                 count++;
             }
@@ -860,9 +913,15 @@ export class StarRollbackReplica {
                 !recovering &&
                 (this.#replica.group.players.includes(this.#playerId) ||
                     this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1));
-            const MAX_TARGET = Math.min(this.confirmedBoundary + this.#window, this.#replica.stopTick);
+            const MAX_TARGET = Math.min(
+                this.confirmedBoundary + this.#window,
+                this.#replica.stopTick,
+            );
             const PREDICTION_TARGET = CAN_PREDICT ? this.#predictionTarget(now, MAX_TARGET) : null;
-            if ((this.#primeHeadroomTicks > 0 || this.#resolvePredictionTarget) && PREDICTION_TARGET !== null) {
+            if (
+                (this.#primeHeadroomTicks > 0 || this.#resolvePredictionTarget) &&
+                PREDICTION_TARGET !== null
+            ) {
                 const FLOOR = this.#resolvePredictionTarget
                     ? PREDICTION_TARGET
                     : Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, MAX_TARGET);
@@ -885,12 +944,15 @@ export class StarRollbackReplica {
                 this.#tick >= this.#replica.sealedThrough &&
                 this.#tick < this.#replica.stopTick &&
                 this.#tick - this.confirmedBoundary < this.#window &&
-                (IMMEDIATE_INPUT || this.#nextPredictionAt === null || this.#nextPredictionAt <= now) &&
+                (IMMEDIATE_INPUT ||
+                    this.#nextPredictionAt === null ||
+                    this.#nextPredictionAt <= now) &&
                 (count === 0 || nowMs() - START < budgetMs)
             ) {
                 const DUE = this.#nextPredictionAt;
                 this.#nextPredictionAt =
-                    (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
+                    (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) +
+                    this.#tickMs;
                 this.#advancePrediction();
                 changed = true;
                 count++;

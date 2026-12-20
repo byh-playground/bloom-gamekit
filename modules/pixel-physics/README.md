@@ -107,12 +107,26 @@ const ADAPTER = {
 격자(`PixelWorld(w, h)`)는 항상 고정 크기 **창** 하나이고, 큰 세계는 게임이 소유한 맵 데이터입니다. 절대 좌표 = `originX/originY + 창 좌표`이며, 창이 맵 위를 움직입니다. 예제: [열린 월드(로켓)](https://htmlpreview.github.io/?https://github.com/byh-playground/bloom-gamekit/blob/previews/pixel-physics-open-world.html) · [소스](./examples/open-world.html).
 
 ```js
-const WORLD = new PixelWorld(320, 240, { originX: -160, originY: -140, stream: { margin: 88, step: 32 } });
+const WORLD = new PixelWorld(320, 240, {
+    originX: -160,
+    originY: -140,
+    stream: { margin: 88, step: 32 },
+});
 // 맵 데이터에서 읽기: rect = {world, x0, y0, x1, y1, originX, originY} (창 좌표 사각형, 절대 = origin + 창 좌표)
 const load = (rect) =>
-    rect.world.writeRegion(rect.x0, rect.y0, w, h, cellsFromMap(rect.originX + rect.x0, rect.originY + rect.y0, w, h));
+    rect.world.writeRegion(
+        rect.x0,
+        rect.y0,
+        w,
+        h,
+        cellsFromMap(rect.originX + rect.x0, rect.originY + rect.y0, w, h),
+    );
 const evict = (rect) =>
-    saveToMap(rect.originX + rect.x0, rect.originY + rect.y0, rect.world.readRegion(rect.x0, rect.y0, w, h));
+    saveToMap(
+        rect.originX + rect.x0,
+        rect.originY + rect.y0,
+        rect.world.readRegion(rect.x0, rect.y0, w, h),
+    );
 // 틱이 끝난 뒤 초점(절대 좌표)을 알려 주면, 여유 구간을 벗어났을 때만 창을 옮깁니다.
 const MOVED = WORLD.scrollTo(WORLD.originX + rocket.x, WORLD.originY + rocket.y, { load, evict });
 ```

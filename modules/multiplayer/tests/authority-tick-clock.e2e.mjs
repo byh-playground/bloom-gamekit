@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MultiplayerController, createAuthorityTickClock } from '../../../dist/multiplayer.js';
 
-const GROUP = { id: 'authority-clock', epoch: 1, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
+const GROUP = {
+    id: 'authority-clock',
+    epoch: 1,
+    hostId: 'relay',
+    hostKind: 'server',
+    players: ['a', 'b'],
+};
 
 function createFixture(resolveReservationTick, resolvePredictionTarget, localPlayerId = 'a') {
     const ONLINE = new MultiplayerController({
@@ -37,7 +43,8 @@ function createFixture(resolveReservationTick, resolvePredictionTarget, localPla
 test('one selected target is used for host acceptance and local prediction; sent sequence cannot be reused', () => {
     let selected = 2;
     const { ONLINE, HOST, WORLD, STATE } = createFixture(() => selected);
-    const SEND = (sequence, payload, tick) => tick === 2 && HOST.reserve('a', sequence, payload, tick) === 'accepted';
+    const SEND = (sequence, payload, tick) =>
+        tick === 2 && HOST.reserve('a', sequence, payload, tick) === 'accepted';
     assert.equal(WORLD.submitLocal(1, Uint8Array.of(7), SEND), true);
     selected = 1;
     let sends = 0;
@@ -169,7 +176,9 @@ test('host seal keeps adaptive and unmodified peers identical after a stale cloc
     now = 150;
     assert.equal(CLOCK.readEstimate(now), null);
     assert.equal(
-        ADAPTIVE.WORLD.submitLocal(2, Uint8Array.of(9), () => assert.fail('stale clock must not send')),
+        ADAPTIVE.WORLD.submitLocal(2, Uint8Array.of(9), () =>
+            assert.fail('stale clock must not send'),
+        ),
         false,
     );
     assert.equal(HOST.reserve('b', 1, Uint8Array.of(3), 1), 'accepted');

@@ -157,7 +157,11 @@ function floodMarks(grid, start) {
     assert.deepEqual([STRAIGHT_COST, DIAGONAL_COST, UNREACHED], [10, 14, 0x7fffffff]);
     const OPEN = gridFrom(['...', '...', '...']),
         OPEN_FINDER = new RouteFinder(OPEN);
-    assert.deepEqual(exactCosts(OPEN, [4]), [14, 10, 14, 10, 0, 10, 14, 10, 14], '가운데에서 직선 10, 대각 14');
+    assert.deepEqual(
+        exactCosts(OPEN, [4]),
+        [14, 10, 14, 10, 0, 10, 14, 10, 14],
+        '가운데에서 직선 10, 대각 14',
+    );
     OPEN_FINDER.find(0, [8]);
     assert.equal(OPEN_FINDER.cost, 28, '대각 두 걸음');
 
@@ -169,7 +173,13 @@ function floodMarks(grid, start) {
 // ---------- 1b. 칸 비용: 걸음 = 기본 비용 · 두 칸 비용의 평균, 더 빨리 도착하는 길(시간 = 비용) ----------
 {
     assert.deepEqual(
-        [stepCost(0, 1, 1), stepCost(4, 1, 1), stepCost(0, 1, 2), stepCost(5, 2, 1), stepCost(3, 2, 2)],
+        [
+            stepCost(0, 1, 1),
+            stepCost(4, 1, 1),
+            stepCost(0, 1, 2),
+            stepCost(5, 2, 1),
+            stepCost(3, 2, 2),
+        ],
         [10, 14, 15, 21, 20],
     );
     // 가운데 가로 띠(행 2)가 물(비용 2)이고 맨 왼쪽 열(열 0)만 다리(비용 1)입니다. ~는 물, .은 땅.
@@ -223,12 +233,19 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
         [17, 0, 34],
         '밖은 가장자리 칸',
     );
-    assert.deepEqual([GRID.centerX(17), GRID.centerY(17), GRID.colOf(17), GRID.rowOf(17)], [35, 25, 3, 2]);
+    assert.deepEqual(
+        [GRID.centerX(17), GRID.centerY(17), GRID.colOf(17), GRID.rowOf(17)],
+        [35, 25, 3, 2],
+    );
     assert.equal(GRID.isOpen(8), false);
     assert.equal(GRID.isOpen(8), false, '막힌 칸은 계속 막힘');
     assert.equal(GRID.isOpen(0), true);
     assert.deepEqual(CALLS, [8, 0], '통과 판정은 칸마다 한 번만, 칸 중심으로');
-    assert.equal(GRID.isOpen(-1) || GRID.isOpen(35) || GRID.isOpen(NaN), false, '격자 밖 번호는 막힘');
+    assert.equal(
+        GRID.isOpen(-1) || GRID.isOpen(35) || GRID.isOpen(NaN),
+        false,
+        '격자 밖 번호는 막힘',
+    );
     // 방향 규칙: 동·남·서·북·남동·남서·북서·북동. 모서리 가로지르기와 가장자리 처리.
     assert.deepEqual(
         [0, 1, 2, 3, 4, 5, 6, 7].map((direction) => GRID.stepCell(0, 0, direction)),
@@ -239,7 +256,12 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     assert.equal(GRID.stepCell(6, 3, 5), -1, '(6,3)→(5,4): (5,3)이 막혀 모서리를 가로지름');
     // 판정이 바뀐 뒤: invalidate()를 부를 때까지는 기억이 남는다.
     let wall = true;
-    const SWITCHED = new PathGrid({ width: 20, height: 10, cellSize: 10, passable: (x) => x < 10 || !wall });
+    const SWITCHED = new PathGrid({
+        width: 20,
+        height: 10,
+        cellSize: 10,
+        passable: (x) => x < 10 || !wall,
+    });
     assert.equal(SWITCHED.isOpen(1), false);
     wall = false;
     assert.equal(SWITCHED.isOpen(1), false, '기억이 남아 있어 아직 막힘');
@@ -275,7 +297,11 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
 {
     const GRID = gridFrom(['.....', '.###.', '.###.', '.###.', '.....']);
     assert.equal(GRID.nearestOpen(0), 0, '열린 칸은 자기 자신');
-    assert.equal(GRID.nearestOpen(12), 2, '가운데에서 거리 제곱이 같은 4칸 중 훑는 순서가 먼저인 위쪽');
+    assert.equal(
+        GRID.nearestOpen(12),
+        2,
+        '가운데에서 거리 제곱이 같은 4칸 중 훑는 순서가 먼저인 위쪽',
+    );
     assert.equal(GRID.nearestOpen(12, 1), -1, '고리를 넘지 않음');
     assert.equal(GRID.nearestOpen(99), -1);
 
@@ -300,7 +326,11 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     assert.throws(() => new PathGrid({ ...OK, cellSize: 0 }), RangeError);
     assert.throws(() => new PathGrid({ ...OK, width: NaN }), RangeError);
     assert.throws(() => new PathGrid({ ...OK, originX: Infinity }), RangeError);
-    assert.throws(() => new PathGrid({ ...OK, cellCost: () => 2 }), TypeError, 'cellCost는 maxCellCost와 함께');
+    assert.throws(
+        () => new PathGrid({ ...OK, cellCost: () => 2 }),
+        TypeError,
+        'cellCost는 maxCellCost와 함께',
+    );
     assert.throws(() => new PathGrid({ ...OK, maxCellCost: 0 }), RangeError);
     assert.throws(() => new PathGrid({ ...OK, maxCellCost: 1.5 }), RangeError);
     assert.throws(() => new PathGrid({ ...OK, maxCellCost: 255 }), RangeError);
@@ -317,7 +347,11 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     assert.throws(() => new PortalGraph(BIG), RangeError, '청크 안 비용이 16비트를 넘음');
     assert.ok(new PortalGraph(BIG, { chunkSize: 8 }), '청크를 줄이면 들어감');
     assert.throws(() => new PathGrid({ ...OK, cells: 3 }), TypeError, '알 수 없는 옵션');
-    assert.throws(() => new PathGrid({ ...OK, width: 1e9, height: 1e9 }), RangeError, '칸이 너무 많음');
+    assert.throws(
+        () => new PathGrid({ ...OK, width: 1e9, height: 1e9 }),
+        RangeError,
+        '칸이 너무 많음',
+    );
 }
 
 // ---------- 7. 원점이 0이 아닌 격자 ----------
@@ -331,7 +365,10 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
         passable: () => true,
     });
     assert.deepEqual([GRID.cols, GRID.rows], [4, 2]);
-    assert.deepEqual([GRID.cellAt(-15, 105), GRID.cellAt(15, 115), GRID.centerX(5), GRID.centerY(5)], [0, 7, -5, 115]);
+    assert.deepEqual(
+        [GRID.cellAt(-15, 105), GRID.cellAt(15, 115), GRID.centerX(5), GRID.centerY(5)],
+        [0, 7, -5, 115],
+    );
     assert.deepEqual(GRID.openCellsWithin(-15, 105, 0.5), [0]);
 }
 
@@ -451,11 +488,19 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     };
     const WAYPOINTS = FINDER.waypoints(PATH);
     assert.deepEqual(TO_CELLS(WAYPOINTS), ['0,4', '4,4', '4,2', '0,2', '0,0']);
-    assert.deepEqual(TO_CELLS(FINDER.waypoints(PATH, LINE_CLEAR)), ['0,4', '4,4', '4,2', '0,2', '0,0'], '벽이 다 막음');
+    assert.deepEqual(
+        TO_CELLS(FINDER.waypoints(PATH, LINE_CLEAR)),
+        ['0,4', '4,4', '4,2', '0,2', '0,0'],
+        '벽이 다 막음',
+    );
     const OPEN = gridFrom(['......', '......', '......', '......']),
         OPEN_FINDER = new RouteFinder(OPEN),
         OPEN_PATH = OPEN_FINDER.find(0, [23]);
-    assert.deepEqual(OPEN_PATH, [0, 7, 14, 21, 22, 23], '빈 격자: 대각 먼저(동률은 f → h → 칸 번호)');
+    assert.deepEqual(
+        OPEN_PATH,
+        [0, 7, 14, 21, 22, 23],
+        '빈 격자: 대각 먼저(동률은 f → h → 칸 번호)',
+    );
     assert.deepEqual(OPEN_FINDER.waypoints(OPEN_PATH), [0, 21, 23]);
     assert.deepEqual(
         OPEN_FINDER.waypoints(OPEN_PATH, () => true),
@@ -468,7 +513,11 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     assert.equal(FINDER.advance(WAYPOINTS, 0, 5, 45, 1), 1, '첫 웨이포인트 위');
     assert.equal(FINDER.advance(WAYPOINTS, 0, 20, 45, 1), 0, '아직 멀다');
     assert.equal(FINDER.advance(WAYPOINTS, 1, 44, 45, 2), 2);
-    assert.equal(FINDER.advance(WAYPOINTS, 0, 20, 45, 0, LINE_CLEAR), 1, '(4,4)는 보이고 (4,2)는 벽 너머');
+    assert.equal(
+        FINDER.advance(WAYPOINTS, 0, 20, 45, 0, LINE_CLEAR),
+        1,
+        '(4,4)는 보이고 (4,2)는 벽 너머',
+    );
     assert.equal(FINDER.advance(WAYPOINTS, 3, 5, 45, 1), 3, '되돌아가지 않음');
     assert.equal(FINDER.advance(WAYPOINTS, 99, 5, 45), 4, '마지막에서 멈춤');
 
@@ -489,11 +538,19 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     WALLS.add(5);
     assert.equal(OPEN_FINDER.remainingClear(ROUTE, 0, 5, 5, SEGMENT_CLEAR), true, '경로 밖의 벽');
     WALLS.add(22);
-    assert.equal(OPEN_FINDER.remainingClear(ROUTE, 0, 5, 5, SEGMENT_CLEAR), false, '남은 경로 위의 벽');
+    assert.equal(
+        OPEN_FINDER.remainingClear(ROUTE, 0, 5, 5, SEGMENT_CLEAR),
+        false,
+        '남은 경로 위의 벽',
+    );
     WALLS.clear();
     WALLS.add(7);
     assert.equal(OPEN_FINDER.remainingClear(ROUTE, 0, 5, 5, SEGMENT_CLEAR), false);
-    assert.equal(OPEN_FINDER.remainingClear(ROUTE, 2, 50, 35, SEGMENT_CLEAR), true, '지나간 구간의 벽은 보지 않음');
+    assert.equal(
+        OPEN_FINDER.remainingClear(ROUTE, 2, 50, 35, SEGMENT_CLEAR),
+        true,
+        '지나간 구간의 벽은 보지 않음',
+    );
     assert.equal(OPEN_FINDER.remainingClear([], 0, 5, 5, SEGMENT_CLEAR), false, '빈 경로');
     assert.throws(() => OPEN_FINDER.remainingClear(ROUTE, 0, 5, 5), TypeError);
 
@@ -501,7 +558,10 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     const FIRST = FINDER.find(CELL_OF(GRID, 6, 4), [0, CELL_OF(GRID, 0, 4)]).slice();
     FINDER.find(CELL_OF(GRID, 2, 2), [0]);
     assert.deepEqual(FINDER.find(CELL_OF(GRID, 6, 4), [0, CELL_OF(GRID, 0, 4)]), FIRST);
-    assert.deepEqual(new RouteFinder(gridFrom(MAZE)).find(CELL_OF(GRID, 6, 4), [0, CELL_OF(GRID, 0, 4)]), FIRST);
+    assert.deepEqual(
+        new RouteFinder(gridFrom(MAZE)).find(CELL_OF(GRID, 6, 4), [0, CELL_OF(GRID, 0, 4)]),
+        FIRST,
+    );
     const OUT = [99];
     assert.equal(FINDER.find(0, [0], {}, OUT), OUT, '호출자의 out을 비우고 채움');
     assert.deepEqual(OUT, [0]);
@@ -527,7 +587,13 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
             ],
         }));
     const MAKE = (circles) => {
-        const FIELD = new ObstacleField({ width: SIDE, height: SIDE, fixedPoint: 100, polygons: WALLS, circles });
+        const FIELD = new ObstacleField({
+            width: SIDE,
+            height: SIDE,
+            fixedPoint: 100,
+            polygons: WALLS,
+            circles,
+        });
         const GRID = new PathGrid({
             width: SIDE,
             height: SIDE,
@@ -544,7 +610,12 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
             OUT.push(COUNT);
             for (let i = 0; i < COUNT; i++) {
                 const NODE = graph.chunkNode(chunk, i);
-                OUT.push(NODE, graph.nodeCell(NODE), graph.nodeCell(graph.nodePeer(NODE)), graph.nodeCrossCost(NODE));
+                OUT.push(
+                    NODE,
+                    graph.nodeCell(NODE),
+                    graph.nodeCell(graph.nodePeer(NODE)),
+                    graph.nodeCrossCost(NODE),
+                );
                 for (let j = 0; j < COUNT; j++) {
                     OUT.push(graph.edgeCost(chunk, i, j));
                 }
@@ -581,7 +652,12 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
         ];
         const EXPECTED = new Set();
         for (const C of CHANGED) {
-            LIVE.grid.invalidateRect(C.x - C.r - PAD, C.y - C.r - PAD, C.x + C.r + PAD, C.y + C.r + PAD);
+            LIVE.grid.invalidateRect(
+                C.x - C.r - PAD,
+                C.y - C.r - PAD,
+                C.x + C.r + PAD,
+                C.y + C.r + PAD,
+            );
             // 격자가 기록한 칸 사각형을 한 칸 넓힌 범위와 겹치는 청크만 다시 만듭니다.
             const COL0 = Math.max(0, Math.floor((C.x - C.r - PAD) / CELL) - 1),
                 COL1 = Math.min(LIVE.grid.cols - 1, Math.floor((C.x + C.r + PAD) / CELL) + 1),
@@ -605,18 +681,36 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
             [...EXPECTED].sort((a, b) => a - b),
             '겹치는 청크만 다시 만듦',
         );
-        assert.deepEqual(DESCRIBE(LIVE.graph), DESCRIBE(MAKE(CIRCLES).graph), '국소 무효화 = 처음부터');
-        for (const START of [LEFT, RIGHT, LIVE.grid.cellAt(300, 1500), LIVE.grid.cellAt(1500, 1700)]) {
+        assert.deepEqual(
+            DESCRIBE(LIVE.graph),
+            DESCRIBE(MAKE(CIRCLES).graph),
+            '국소 무효화 = 처음부터',
+        );
+        for (const START of [
+            LEFT,
+            RIGHT,
+            LIVE.grid.cellAt(300, 1500),
+            LIVE.grid.cellAt(1500, 1700),
+        ]) {
             const MARKS = floodMarks(LIVE.grid, START);
             const OWN = LIVE.graph.component(START);
             for (let cell = 0; cell < LIVE.grid.size; cell++) {
-                assert.equal(OWN >= 0 && LIVE.graph.component(cell) === OWN, MARKS[cell] === 1, '성분 = 실제 연결');
+                assert.equal(
+                    OWN >= 0 && LIVE.graph.component(cell) === OWN,
+                    MARKS[cell] === 1,
+                    '성분 = 실제 연결',
+                );
             }
         }
         previous = CIRCLES;
     }
     LIVE.field.setCircles([GAP]);
-    LIVE.grid.invalidateRect(GAP.x - GAP.r - PAD, GAP.y - GAP.r - PAD, GAP.x + GAP.r + PAD, GAP.y + GAP.r + PAD);
+    LIVE.grid.invalidateRect(
+        GAP.x - GAP.r - PAD,
+        GAP.y - GAP.r - PAD,
+        GAP.x + GAP.r + PAD,
+        GAP.y + GAP.r + PAD,
+    );
     assert.notEqual(
         LIVE.graph.component(LEFT),
         LIVE.graph.component(RIGHT),
@@ -656,7 +750,13 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
             { id: 3, x: 1300, y: 400, r: 60 },
         ];
     const MAKE = (circles, options = {}) => {
-        const FIELD = new ObstacleField({ width: SIDE, height: SIDE, fixedPoint: 100, polygons: WALLS, circles });
+        const FIELD = new ObstacleField({
+            width: SIDE,
+            height: SIDE,
+            fixedPoint: 100,
+            polygons: WALLS,
+            circles,
+        });
         const GRID = new PathGrid({
             width: SIDE,
             height: SIDE,
@@ -686,7 +786,9 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     const ANSWERS = (world, order) => {
         const OUT = [];
         for (const G of order) {
-            const FIELD = world.graph.goal(G, 0) ?? world.graph.setGoal(G, 0, CELLS_OF_GOAL(world.grid, GOALS[G]));
+            const FIELD =
+                world.graph.goal(G, 0) ??
+                world.graph.setGoal(G, 0, CELLS_OF_GOAL(world.grid, GOALS[G]));
             OUT[G] = PROBES.map((p) => FIELD.distance(p) + ':' + FIELD.lowestNeighbor(p)).join(',');
         }
         return OUT;
@@ -706,7 +808,11 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
         for (const START of PROBES) {
             const COST = FIELD.distance(START);
             // (1) 값이 유한 ⇔ 목표 칸과 같은 성분
-            assert.equal(COST !== UNREACHED, GOAL_COMPONENTS.has(SPLIT.graph.component(START)), '유한 ⇔ 같은 성분');
+            assert.equal(
+                COST !== UNREACHED,
+                GOAL_COMPONENTS.has(SPLIT.graph.component(START)),
+                '유한 ⇔ 같은 성분',
+            );
             if (COST === UNREACHED) {
                 unreachable++;
                 assert.deepEqual(FIELD.descend(START, 8, []), [], '닿지 않으면 빈 내려가기');
@@ -728,7 +834,11 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
             }
             assert.equal(FIELD.lowestNeighbor(cell), -1, '목표 칸에서 멈춤');
             assert.ok(CELLS.includes(cell), '목표 칸에 닿음');
-            assert.deepEqual(FIELD.descend(START, WALK.length + 5, []), WALK, 'descend = lowestNeighbor 따라가기');
+            assert.deepEqual(
+                FIELD.descend(START, WALK.length + 5, []),
+                WALK,
+                'descend = lowestNeighbor 따라가기',
+            );
             // (3) 상한이고 비율이 못박은 값 이하
             assert.ok(FINDER.find(START, CELLS), 'A*도 닿음');
             assert.ok(COST >= FINDER.cost, '값 ≥ 정확한 최단 비용');
@@ -756,7 +866,11 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     }
     assert.deepEqual(BACKWARD, EXPECTED_ANSWERS, '목표·탐침 순서를 뒤집어도 같음');
     const ONE = MAKE([...BASE_CIRCLES, GAP], { goalCapacity: 1 });
-    assert.deepEqual(ANSWERS(ONE, [4, 0, 3, 1, 2]), EXPECTED_ANSWERS, '용량 1로 계속 밀어내도 같음');
+    assert.deepEqual(
+        ANSWERS(ONE, [4, 0, 3, 1, 2]),
+        EXPECTED_ANSWERS,
+        '용량 1로 계속 밀어내도 같음',
+    );
     assert.equal(ONE.graph.goalCount, 1);
     assert.equal(ONE.graph.goal(4, 0), null, '밀려난 목표는 없음');
 
@@ -776,11 +890,24 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
             ...CIRCLES.filter((c) => !previous.includes(c)),
             ...previous.filter((c) => !CIRCLES.includes(c)),
         ]) {
-            LIVE.grid.invalidateRect(C.x - C.r - PAD, C.y - C.r - PAD, C.x + C.r + PAD, C.y + C.r + PAD);
+            LIVE.grid.invalidateRect(
+                C.x - C.r - PAD,
+                C.y - C.r - PAD,
+                C.x + C.r + PAD,
+                C.y + C.r + PAD,
+            );
         }
-        assert.throws(() => HELD.distance(PROBES[0]), Error, '구조가 바뀌면 들고 있던 유동장은 버려짐');
+        assert.throws(
+            () => HELD.distance(PROBES[0]),
+            Error,
+            '구조가 바뀌면 들고 있던 유동장은 버려짐',
+        );
         assert.equal(LIVE.graph.goalCount, 0, '구조가 바뀌면 보관소를 비움');
-        assert.deepEqual(ANSWERS(LIVE, ORDER), ANSWERS(MAKE(CIRCLES), ORDER), '국소 무효화 = 처음부터');
+        assert.deepEqual(
+            ANSWERS(LIVE, ORDER),
+            ANSWERS(MAKE(CIRCLES), ORDER),
+            '국소 무효화 = 처음부터',
+        );
         previous = CIRCLES;
     }
 
@@ -806,10 +933,16 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
             height: SIDE,
             cellSize: CELL,
             passable: (x, y) => !(x > 300 && x < 340 && y < 700),
-            cellCost: (x, y) => (y > RIVER_Y0 && y < RIVER_Y1 && !(x > DRY.minX && x < DRY.maxX) ? 2 : 1),
+            cellCost: (x, y) =>
+                y > RIVER_Y0 && y < RIVER_Y1 && !(x > DRY.minX && x < DRY.maxX) ? 2 : 1,
             maxCellCost: 2,
         });
-        return { dry: DRY, grid: GRID, graph: new PortalGraph(GRID), finder: new RouteFinder(GRID) };
+        return {
+            dry: DRY,
+            grid: GRID,
+            graph: new PortalGraph(GRID),
+            finder: new RouteFinder(GRID),
+        };
     };
     const GOAL_CELLS = (grid) => grid.openCellsWithin(480, 880, 40);
     const PROBES = [];
@@ -860,10 +993,19 @@ const MAZE = ['.......', '.#####.', '.....#.', '####.#.', '.......'];
     ]) {
         ANSWERS(LIVE);
         const OLD = LIVE.dry;
-        LIVE.grid.invalidateRect(Math.min(OLD.minX, MIN_X), RIVER_Y0, Math.max(OLD.maxX, MAX_X), RIVER_Y1);
+        LIVE.grid.invalidateRect(
+            Math.min(OLD.minX, MIN_X),
+            RIVER_Y0,
+            Math.max(OLD.maxX, MAX_X),
+            RIVER_Y1,
+        );
         LIVE.dry.minX = MIN_X;
         LIVE.dry.maxX = MAX_X;
-        assert.equal(ANSWERS(LIVE), ANSWERS(MAKE(MIN_X, MAX_X)), '비용 변경의 국소 무효화 = 처음부터');
+        assert.equal(
+            ANSWERS(LIVE),
+            ANSWERS(MAKE(MIN_X, MAX_X)),
+            '비용 변경의 국소 무효화 = 처음부터',
+        );
     }
     console.log('pathfield weighted ok', reachable, worstRatio.toFixed(4));
 }

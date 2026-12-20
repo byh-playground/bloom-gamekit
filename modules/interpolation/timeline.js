@@ -1,5 +1,12 @@
 import { bufferInterval, intervalAt, retainRemoved } from './intervals.js';
-import { compileSchema, displayClock, finite, ordinal, readValues, readResetFields } from './schema.js';
+import {
+    compileSchema,
+    displayClock,
+    finite,
+    ordinal,
+    readValues,
+    readResetFields,
+} from './schema.js';
 import { evaluate, fraction, retarget } from './tracks.js';
 import { BoundedPlayhead } from './playhead.js';
 
@@ -108,7 +115,10 @@ export class InterpolationTimeline {
             throw new Error('terminal presentation requires a bounded clock');
         }
         this.#now = nowMs;
-        return this.#playhead.terminalEnd !== null && this.#playhead.sample(nowMs) >= this.#playhead.terminalEnd;
+        return (
+            this.#playhead.terminalEnd !== null &&
+            this.#playhead.sample(nowMs) >= this.#playhead.terminalEnd
+        );
     }
     /**
      * Accept one complete authoritative snapshot. Returns false for obsolete packets.
@@ -120,7 +130,9 @@ export class InterpolationTimeline {
      */
     accept(packet, nowMs) {
         // bounded 시계는 표본을 넣을 시각을 고릅니다(BoundedPlayhead.captureAt). 표시 시계를 밀지 않는 것이 기본입니다.
-        nowMs = this.#playhead ? this.#playhead.captureAt(this.#now, this.#clock(nowMs)) : this.#clock(nowMs);
+        nowMs = this.#playhead
+            ? this.#playhead.captureAt(this.#now, this.#clock(nowMs))
+            : this.#clock(nowMs);
         if (!packet || typeof packet !== 'object') {
             throw new TypeError('packet must be an object');
         }
@@ -131,7 +143,10 @@ export class InterpolationTimeline {
         if (!['continuous', 'reset', 'load', 'rollback'].includes(MODE)) {
             throw new TypeError('unknown snapshot mode');
         }
-        if (REVISION < this.#revision || (REVISION === this.#revision && SEQUENCE <= this.#sequence)) {
+        if (
+            REVISION < this.#revision ||
+            (REVISION === this.#revision && SEQUENCE <= this.#sequence)
+        ) {
             return false;
         }
         const CHANGED_REVISION = REVISION !== this.#revision;
@@ -149,7 +164,12 @@ export class InterpolationTimeline {
         }
         const NEXT = new Map();
         const ORIGIN = CHANGED_REVISION ? nowMs - TIME_MS : this.#origin;
-        const PLAYHEAD_PLAN = this.#playhead?.prepare(TIME_MS, nowMs, CHANGED_REVISION, MODE !== 'continuous');
+        const PLAYHEAD_PLAN = this.#playhead?.prepare(
+            TIME_MS,
+            nowMs,
+            CHANGED_REVISION,
+            MODE !== 'continuous',
+        );
         if (PLAYHEAD_PLAN && (!Number.isFinite(ORIGIN) || !Number.isFinite(PLAYHEAD_PLAN.time))) {
             throw new RangeError('bounded presentation clock overflow');
         }
@@ -165,7 +185,10 @@ export class InterpolationTimeline {
                 throw new TypeError('teleport must be boolean');
             }
             const TARGET = readValues(this.#fields, ENTITY.values);
-            const INITIAL = ENTITY.initialValues === undefined ? null : readValues(this.#fields, ENTITY.initialValues);
+            const INITIAL =
+                ENTITY.initialValues === undefined
+                    ? null
+                    : readValues(this.#fields, ENTITY.initialValues);
             const RESET_FIELDS = readResetFields(this.#fieldIndices, ENTITY.resetFields);
             const OLD = this.#tracks.get(ENTITY.id);
             const SNAP = MODE !== 'continuous' || ENTITY.teleport === true;
@@ -216,7 +239,9 @@ export class InterpolationTimeline {
                 timeMs: TIME_MS,
                 nowMs: PLAYHEAD_PLAN
                     ? ORIGIN +
-                      (this.#playhead.rate === 0 ? TIME_MS - this.#delayMs - this.#stepMs : PLAYHEAD_PLAN.time) +
+                      (this.#playhead.rate === 0
+                          ? TIME_MS - this.#delayMs - this.#stepMs
+                          : PLAYHEAD_PLAN.time) +
                       this.#delayMs
                     : nowMs,
                 delayMs: this.#delayMs,
@@ -264,14 +289,19 @@ export class InterpolationTimeline {
         if (!track || track.generation !== generation) {
             return false;
         }
-        const SAMPLE_AT = this.#playhead ? this.#origin + this.#displayTime(nowMs) : nowMs - this.#delayMs;
+        const SAMPLE_AT = this.#playhead
+            ? this.#origin + this.#displayTime(nowMs)
+            : nowMs - this.#delayMs;
         if (this.#delayMs > 0) {
             track = intervalAt(track, SAMPLE_AT);
             if (!track) {
                 return false;
             }
         }
-        const ALPHA = track.durationMs === 0 ? 1 : fraction(track, SAMPLE_AT, track.durationMs ?? this.#stepMs);
+        const ALPHA =
+            track.durationMs === 0
+                ? 1
+                : fraction(track, SAMPLE_AT, track.durationMs ?? this.#stepMs);
         for (let i = 0; i < this.#fields.length; i++) {
             const FIELD = this.#fields[i];
             out[FIELD[0]] =

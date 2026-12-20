@@ -1,7 +1,12 @@
 import { bufferInterval, commitInterval, intervalAt, retainRemoved } from './intervals.js';
 import { capturePath, pointAt, samplePath } from './path.js';
 import { RenderObject } from './render-object.js';
-import { compileRenderSchema, captureRenderData, writeRenderFields, writeRenderModel } from './render-schema.js';
+import {
+    compileRenderSchema,
+    captureRenderData,
+    writeRenderFields,
+    writeRenderModel,
+} from './render-schema.js';
 import { displayClock, finite, ordinal } from './schema.js';
 import { evaluate } from './tracks.js';
 import { BoundedPlayhead } from './playhead.js';
@@ -23,7 +28,9 @@ function copyFields(values, out = []) {
     return out;
 }
 function matchesLiveTrack(track, generation, plan) {
-    return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
+    return (
+        track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt)
+    );
 }
 // A spare never crosses identity/generation/schema. Keep its identity for an old #models WeakMap owner, but
 // release world/model/path references and invalidate every cache that used the interval or array identity.
@@ -79,7 +86,14 @@ export class PresentationRuntime {
     #pausedAt = null;
 
     /** @param {{stepMs:number, delayMs?:number, adaptiveMaxDelayMs?:number, clock?:'fixed'|'bounded', snapDistance?:number, extrapolation?:{fields:string[],maxMs:number}}} options */
-    constructor({ stepMs, snapDistance, extrapolation, delayMs = 0, adaptiveMaxDelayMs, clock = 'fixed' } = {}) {
+    constructor({
+        stepMs,
+        snapDistance,
+        extrapolation,
+        delayMs = 0,
+        adaptiveMaxDelayMs,
+        clock = 'fixed',
+    } = {}) {
         this.#stepMs = finite(stepMs, 'stepMs');
         this.#delayMs = finite(delayMs, 'delayMs');
         if (!['fixed', 'bounded'].includes(clock)) {
@@ -94,9 +108,12 @@ export class PresentationRuntime {
                 finite(adaptiveMaxDelayMs, 'adaptiveMaxDelayMs') < delayMs ||
                 adaptiveMaxDelayMs > stepMs * 16)
         ) {
-            throw new RangeError('adaptiveMaxDelayMs requires bounded clock and must be between delayMs and 16 steps');
+            throw new RangeError(
+                'adaptiveMaxDelayMs requires bounded clock and must be between delayMs and 16 steps',
+            );
         }
-        this.#playhead = clock === 'bounded' ? new BoundedPlayhead(stepMs, delayMs, adaptiveMaxDelayMs) : null;
+        this.#playhead =
+            clock === 'bounded' ? new BoundedPlayhead(stepMs, delayMs, adaptiveMaxDelayMs) : null;
         if (delayMs < 0 || delayMs > stepMs * 16) {
             throw new RangeError('delayMs must be between 0 and 16 steps');
         }
@@ -139,7 +156,9 @@ export class PresentationRuntime {
     }
     get headroomFeedback() {
         const FEEDBACK = this.#playhead?.pacing?.feedback;
-        return FEEDBACK ? { reserveFloorMs: FEEDBACK.floorMs, starvationEpisodes: FEEDBACK.episodes } : null;
+        return FEEDBACK
+            ? { reserveFloorMs: FEEDBACK.floorMs, starvationEpisodes: FEEDBACK.episodes }
+            : null;
     }
 
     #displayTime(nowMs) {
@@ -223,13 +242,21 @@ export class PresentationRuntime {
             const TRACK = this.#tracks.get(id),
                 PREVIEW = this.#preview.get(id),
                 SELECTED =
-                    PREVIEW && PREVIEW.generation === generation && this.#previewSelection.get(id) === generation,
+                    PREVIEW &&
+                    PREVIEW.generation === generation &&
+                    this.#previewSelection.get(id) === generation,
                 MODEL = structuredClone(model),
                 PATH = [];
             if (TRACK.plan.path && !SELECTED) {
                 FRAME.pathInto(id, generation, PATH);
             }
-            const ITEM = { generation, model: MODEL, path: PATH, hasPath: !!TRACK.plan.path, selected: !!SELECTED };
+            const ITEM = {
+                generation,
+                model: MODEL,
+                path: PATH,
+                hasPath: !!TRACK.plan.path,
+                selected: !!SELECTED,
+            };
             ITEMS.set(id, ITEM);
             MODELS.set(MODEL, ITEM);
         });
@@ -299,7 +326,12 @@ export class PresentationRuntime {
                         ? FROZEN.values.slice()
                         : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)),
                     RESET = new Set();
-                inferStateResets(PREVIEW.plan.policies, FROZEN ?? PREVIEW.target, TRACK.target, RESET);
+                inferStateResets(
+                    PREVIEW.plan.policies,
+                    FROZEN ?? PREVIEW.target,
+                    TRACK.target,
+                    RESET,
+                );
                 for (const I of RESET) {
                     FROM[I] = TRACK.target.values[I];
                 }
@@ -402,19 +434,30 @@ export class PresentationRuntime {
                 AUTHORITY.generation !== ENTITY.generation ||
                 AUTHORITY.plan !== PLAN
             ) {
-                throw new TypeError('preview must match a live authoritative render identity and schema');
+                throw new TypeError(
+                    'preview must match a live authoritative render identity and schema',
+                );
             }
             const DATA = captureRenderData(PLAN, ENTITY.source),
                 OLD = this.#preview.get(ENTITY.id);
-            const INITIAL = ENTITY.initialSource ? captureRenderData(PLAN, ENTITY.initialSource) : AUTHORITY.target;
+            const INITIAL = ENTITY.initialSource
+                ? captureRenderData(PLAN, ENTITY.initialSource)
+                : AUTHORITY.target;
             const SAME = OLD && OLD.generation === ENTITY.generation && OLD.plan === PLAN;
             const PAUSED = this.#pausedView?.items.get(ENTITY.id),
-                FROZEN = PAUSED?.generation === ENTITY.generation ? captureRenderData(PLAN, PAUSED.model) : null,
+                FROZEN =
+                    PAUSED?.generation === ENTITY.generation
+                        ? captureRenderData(PLAN, PAUSED.model)
+                        : null,
                 FROM = FROZEN
                     ? FROZEN.values.slice()
                     : SAME
                       ? PLAN.fields.map((_, i) =>
-                            this.#value(OLD, i, OLD.releaseTimeMs === undefined ? nowMs : this.#displayTime(nowMs)),
+                            this.#value(
+                                OLD,
+                                i,
+                                OLD.releaseTimeMs === undefined ? nowMs : this.#displayTime(nowMs),
+                            ),
                         )
                       : PLAN.fields.map((_, i) => this.#value(AUTHORITY, i, nowMs));
             // Preview uses receipt time, but STATE_KEY still marks a semantic boundary.
@@ -465,7 +508,8 @@ export class PresentationRuntime {
     }
     isModel(value) {
         if (this.#pausedView) {
-            const ITEM = value && typeof value === 'object' ? this.#pausedView.models.get(value) : null;
+            const ITEM =
+                value && typeof value === 'object' ? this.#pausedView.models.get(value) : null;
             return !!ITEM && ITEM.model === value;
         }
         const OWNER = value && this.#models.get(value);
@@ -499,7 +543,9 @@ export class PresentationRuntime {
         // bounded 시계는 표본을 넣을 시각을 고릅니다(BoundedPlayhead.captureAt). 표시 시계를 밀지 않는 것이 기본입니다.
         const OBSERVED_AT = this.#clock(nowMs);
         const RECEIVED_AT =
-            this.#playhead?.pacing && receivedAtMs !== null ? finite(receivedAtMs, 'receivedAtMs') : null;
+            this.#playhead?.pacing && receivedAtMs !== null
+                ? finite(receivedAtMs, 'receivedAtMs')
+                : null;
         nowMs = this.#playhead ? this.#playhead.captureAt(this.#now, OBSERVED_AT) : OBSERVED_AT;
         if (!packet || typeof packet !== 'object') {
             throw new TypeError('packet must be an object');
@@ -511,7 +557,10 @@ export class PresentationRuntime {
         if (!['continuous', 'reset', 'load', 'rollback'].includes(MODE)) {
             throw new TypeError('unknown capture mode');
         }
-        if (REVISION < this.#revision || (REVISION === this.#revision && SEQUENCE <= this.#sequence)) {
+        if (
+            REVISION < this.#revision ||
+            (REVISION === this.#revision && SEQUENCE <= this.#sequence)
+        ) {
             return false;
         }
         const CHANGED = REVISION !== this.#revision;
@@ -528,7 +577,12 @@ export class PresentationRuntime {
             throw new TypeError('entities must be an array');
         }
         const ORIGIN = CHANGED ? nowMs - TIME_MS : this.#origin;
-        const PLAYHEAD_PLAN = this.#playhead?.prepare(TIME_MS, nowMs, CHANGED, MODE !== 'continuous');
+        const PLAYHEAD_PLAN = this.#playhead?.prepare(
+            TIME_MS,
+            nowMs,
+            CHANGED,
+            MODE !== 'continuous',
+        );
         if (PLAYHEAD_PLAN && (!Number.isFinite(ORIGIN) || !Number.isFinite(PLAYHEAD_PLAN.time))) {
             throw new RangeError('bounded presentation clock overflow');
         }
@@ -563,33 +617,46 @@ export class PresentationRuntime {
                     SAMPLE_TIME_MS = TERMINAL ? finite(ENTITY.endTimeMs, 'endTimeMs') : TIME_MS;
                 if (TERMINAL) {
                     if (!this.#delayMs || MODE !== 'continuous' || ENTITY.teleport) {
-                        throw new TypeError('terminal samples require continuous delayed presentation');
+                        throw new TypeError(
+                            'terminal samples require continuous delayed presentation',
+                        );
                     }
                     const FLOOR = CHANGED ? TIME_MS - this.#stepMs : this.#timeMs;
                     if (SAMPLE_TIME_MS < FLOOR || SAMPLE_TIME_MS > TIME_MS) {
-                        throw new RangeError('endTimeMs must be inside the current capture interval');
+                        throw new RangeError(
+                            'endTimeMs must be inside the current capture interval',
+                        );
                     }
                     if (!SAME) {
                         if (!ENTITY.initialSource || ENTITY.initialTimeMs === undefined) {
-                            throw new TypeError('a new terminal identity requires initialSource and initialTimeMs');
+                            throw new TypeError(
+                                'a new terminal identity requires initialSource and initialTimeMs',
+                            );
                         }
                         const START = finite(ENTITY.initialTimeMs, 'initialTimeMs');
                         if (START < FLOOR || START >= SAMPLE_TIME_MS) {
-                            throw new RangeError('terminal birth must precede its end inside the capture interval');
+                            throw new RangeError(
+                                'terminal birth must precede its end inside the capture interval',
+                            );
                         }
                     }
                 }
                 preparing = REUSABLE;
                 if (this.#extrapolation) {
                     for (const FIELD of PLAN.fields) {
-                        if (this.#extrapolation.fields.has(FIELD.name) && !isLinearField(FIELD.code)) {
+                        if (
+                            this.#extrapolation.fields.has(FIELD.name) &&
+                            !isLinearField(FIELD.code)
+                        ) {
                             throw new TypeError('extrapolation requires LINEAR: ' + FIELD.name);
                         }
                     }
                 }
                 const TARGET = captureRenderData(PLAN, SOURCE, REUSABLE?.target);
                 const INITIAL =
-                    ENTITY.initialSource === undefined ? null : captureRenderData(PLAN, ENTITY.initialSource);
+                    ENTITY.initialSource === undefined
+                        ? null
+                        : captureRenderData(PLAN, ENTITY.initialSource);
                 const RESET = this.#delayMs ? (REUSABLE?.heldFields ?? new Set()) : RESET_FIELDS;
                 if (!this.#delayMs) {
                     RESET.clear();
@@ -609,7 +676,9 @@ export class PresentationRuntime {
                 const SNAP =
                     MODE !== 'continuous' ||
                     ENTITY.teleport === true ||
-                    (!!SAME && !TERMINAL && positionDiscontinuity(PLAN.policies, OLD, TARGET, this.#snapDistance));
+                    (!!SAME &&
+                        !TERMINAL &&
+                        positionDiscontinuity(PLAN.policies, OLD, TARGET, this.#snapDistance));
                 if (
                     this.#delayMs &&
                     SAME &&
@@ -674,7 +743,9 @@ export class PresentationRuntime {
                             typeof VALUE === 'number' &&
                             typeof OLD.target.values[i] === 'number' &&
                             (!PREVIEW || PREVIEW.generation !== GENERATION),
-                        PREVIOUS_VALUE = USE_PREVIOUS_VALUE ? this.#value(OLD, i, nowMs) : undefined;
+                        PREVIOUS_VALUE = USE_PREVIOUS_VALUE
+                            ? this.#value(OLD, i, nowMs)
+                            : undefined;
                     if (REUSE_FROM && !USE_PREVIOUS_VALUE) {
                         FROM[i] = VALUE;
                     }
@@ -691,7 +762,9 @@ export class PresentationRuntime {
                         typeof VALUE === 'number'
                     ) {
                         if (!Number.isFinite(FROM[i] - VALUE)) {
-                            throw new RangeError('extrapolation correction overflow: ' + FIELD.name);
+                            throw new RangeError(
+                                'extrapolation correction overflow: ' + FIELD.name,
+                            );
                         }
                     }
                     if (
@@ -717,7 +790,8 @@ export class PresentationRuntime {
                             if (DELTA > 0) {
                                 const DISTANCE = VALUE - OLD.target.values[i];
                                 VELOCITY[i] = !Number.isFinite(DELTA)
-                                    ? (VALUE / 2 - OLD.target.values[i] / 2) / (TIME_MS / 2 - OLD.timeMs / 2)
+                                    ? (VALUE / 2 - OLD.target.values[i] / 2) /
+                                      (TIME_MS / 2 - OLD.timeMs / 2)
                                     : !Number.isFinite(DISTANCE)
                                       ? ((VALUE / 2 - OLD.target.values[i] / 2) / DELTA) * 2
                                       : DISTANCE / DELTA;
@@ -725,10 +799,14 @@ export class PresentationRuntime {
                                 VELOCITY[i] = OLD.velocity[i];
                             }
                             if (!Number.isFinite(VELOCITY[i])) {
-                                throw new RangeError('extrapolation velocity overflow: ' + FIELD.name);
+                                throw new RangeError(
+                                    'extrapolation velocity overflow: ' + FIELD.name,
+                                );
                             }
                             if (!Number.isFinite(FROM[i] - VALUE)) {
-                                throw new RangeError('extrapolation correction overflow: ' + FIELD.name);
+                                throw new RangeError(
+                                    'extrapolation correction overflow: ' + FIELD.name,
+                                );
                             }
                         }
                     }
@@ -739,7 +817,8 @@ export class PresentationRuntime {
                     MODEL = SAME ? OLD.model : {},
                     // 같은 액터의 새 revision도 숫자 작업 배열은 공유할 수 있다.
                     // 첫 표본이 모든 칸을 덮어쓴다. 외부 모델은 위에서 새로 만든다.
-                    SAMPLE_VALUES = SAME || (MATCHES && PLAN.flatNumeric) ? OLD.sampleValues : undefined;
+                    SAMPLE_VALUES =
+                        SAME || (MATCHES && PLAN.flatNumeric) ? OLD.sampleValues : undefined;
                 TRACK.id = ENTITY.id;
                 TRACK.generation = GENERATION;
                 TRACK.plan = PLAN;
@@ -761,8 +840,12 @@ export class PresentationRuntime {
                         delayMs: this.#delayMs,
                         continuous: SAME && !SNAP,
                         reset: SNAP,
-                        resetAt: PLAYHEAD_PLAN ? ORIGIN + PLAYHEAD_PLAN.time : nowMs - this.#delayMs,
-                        seeded: !SNAP && (!!INITIAL || PLAN.policies.origins.some((i) => i !== undefined)),
+                        resetAt: PLAYHEAD_PLAN
+                            ? ORIGIN + PLAYHEAD_PLAN.time
+                            : nowMs - this.#delayMs,
+                        seeded:
+                            !SNAP &&
+                            (!!INITIAL || PLAN.policies.origins.some((i) => i !== undefined)),
                         initialTimeMs: ENTITY.initialTimeMs,
                         deferHistory: true,
                     });
@@ -774,7 +857,11 @@ export class PresentationRuntime {
                     TRACK.initialShapes = PLAN.flatNumeric
                         ? TARGET.shapes
                         : copyFields(
-                              SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
+                              SAME && !SNAP
+                                  ? OLD.target.shapes
+                                  : !SNAP && INITIAL
+                                    ? INITIAL.shapes
+                                    : TARGET.shapes,
                               TRACK.initialShapes,
                           );
                     // Shape and descendants are one state. Holding only the old shape with reset
@@ -790,7 +877,12 @@ export class PresentationRuntime {
                             }
                         }
                     }
-                    const PRIOR = SAME && !SNAP ? OLD.target.values : !SNAP && INITIAL ? INITIAL.values : TARGET.values;
+                    const PRIOR =
+                        SAME && !SNAP
+                            ? OLD.target.values
+                            : !SNAP && INITIAL
+                              ? INITIAL.values
+                              : TARGET.values;
                     for (const INDEX of TRACK.heldFields) {
                         FROM[INDEX] = PRIOR[INDEX];
                     }
@@ -833,7 +925,8 @@ export class PresentationRuntime {
             throw error;
         }
         if (this.#delayMs) {
-            const HISTORY_LIMIT = Math.ceil((this.#playhead?.historyDelayMs ?? this.#delayMs) / this.#stepMs) + 2;
+            const HISTORY_LIMIT =
+                Math.ceil((this.#playhead?.historyDelayMs ?? this.#delayMs) / this.#stepMs) + 2;
             for (const TRACK of NEXT.values()) {
                 const OLD = TRACK.previous;
                 if (OLD) {
@@ -843,7 +936,9 @@ export class PresentationRuntime {
                 // now that validation is complete, keeping the new revision's model detached.
                 const RETIRED =
                     commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ??
-                    (CHANGED && matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : undefined);
+                    (CHANGED && matchesLiveTrack(OLD, TRACK.generation, TRACK.plan)
+                        ? OLD
+                        : undefined);
                 if (RETIRED) {
                     retireInterval(RETIRED);
                 }
@@ -968,7 +1063,12 @@ export class PresentationRuntime {
         const FIELD = track.plan.fields[index],
             FROM = track.from[index],
             TO = track.target.values[index];
-        if (FROM == null || TO == null || FIELD.kind === 'discrete' || track.heldFields?.has(index)) {
+        if (
+            FROM == null ||
+            TO == null ||
+            FIELD.kind === 'discrete' ||
+            track.heldFields?.has(index)
+        ) {
             return track.buffered && now < track.at + track.durationMs ? FROM : TO;
         }
         const ALPHA = fraction(track, now, track.durationMs ?? this.#stepMs);
@@ -1010,10 +1110,15 @@ export class PresentationRuntime {
             this.#previewSources.delete(preview.source);
             preview = null;
         }
-        if (preview && preview.generation === generation && this.#previewSelection.get(id) === generation) {
+        if (
+            preview &&
+            preview.generation === generation &&
+            this.#previewSelection.get(id) === generation
+        ) {
             if (
                 preview.sampledAt !== nowMs ||
-                (preview.releaseTimeMs !== undefined && preview.sampledPlayheadRevision !== this.#playheadRevision)
+                (preview.releaseTimeMs !== undefined &&
+                    preview.sampledPlayheadRevision !== this.#playheadRevision)
             ) {
                 const VALUES = (preview.sampleValues ??= new Array(preview.plan.fields.length));
                 for (let i = 0; i < VALUES.length; i++) {
@@ -1038,7 +1143,10 @@ export class PresentationRuntime {
             this.#now = nowMs;
             return null;
         }
-        if (TRACK.sampledAt !== nowMs || (this.#playhead && TRACK.sampledPlayheadRevision !== this.#playheadRevision)) {
+        if (
+            TRACK.sampledAt !== nowMs ||
+            (this.#playhead && TRACK.sampledPlayheadRevision !== this.#playheadRevision)
+        ) {
             const VALUES = (TRACK.sampleValues ??= new Array(TRACK.plan.fields.length)),
                 HOLD = INTERVAL.buffered && AT < INTERVAL.at + INTERVAL.durationMs,
                 PATH = TRACK.plan.path;
@@ -1061,7 +1169,10 @@ export class PresentationRuntime {
                 VALUES[PATH.x] = POINT.x;
                 VALUES[PATH.y] = POINT.y;
             }
-            if (!MOVING_ONLY || !writeRenderFields(TRACK.plan, TRACK.model, VALUES, INTERVAL.movingWrites)) {
+            if (
+                !MOVING_ONLY ||
+                !writeRenderFields(TRACK.plan, TRACK.model, VALUES, INTERVAL.movingWrites)
+            ) {
                 writeRenderModel(
                     TRACK.plan,
                     TRACK.model,
@@ -1084,8 +1195,10 @@ export class PresentationRuntime {
     modelFor(source, nowMs) {
         nowMs = this.#clock(nowMs);
         if (this.#pausedView) {
-            const MODEL = source && typeof source === 'object' ? this.#pausedView.models.get(source) : null;
-            const PREVIEW = source && typeof source === 'object' ? this.#previewSources.get(source) : null,
+            const MODEL =
+                source && typeof source === 'object' ? this.#pausedView.models.get(source) : null;
+            const PREVIEW =
+                    source && typeof source === 'object' ? this.#previewSources.get(source) : null,
                 OWNER =
                     PREVIEW && this.#previewSelection.get(PREVIEW.id) === PREVIEW.generation
                         ? PREVIEW
@@ -1100,7 +1213,8 @@ export class PresentationRuntime {
             const OWNER = this.#models.get(source);
             return this.sample(OWNER.id, OWNER.generation, nowMs);
         }
-        const PREVIEW = source && typeof source === 'object' ? this.#previewSources.get(source) : null;
+        const PREVIEW =
+            source && typeof source === 'object' ? this.#previewSources.get(source) : null;
         if (PREVIEW && this.#previewSelection.get(PREVIEW.id) === PREVIEW.generation) {
             return this.sample(PREVIEW.id, PREVIEW.generation, nowMs);
         }
@@ -1188,7 +1302,9 @@ export class PresentationRuntime {
                         throw new Error('Declare renderPath before reading a path');
                     }
                     if (ITEM.selected) {
-                        throw new Error('Preview path is not supported; attach visuals to the selected model');
+                        throw new Error(
+                            'Preview path is not supported; attach visuals to the selected model',
+                        );
                     }
                     for (let i = 0; i < ITEM.path.length; i++) {
                         Object.assign(out[i] ?? (out[i] = {}), ITEM.path[i]);
@@ -1197,7 +1313,11 @@ export class PresentationRuntime {
                     return out;
                 }
                 const TRACK = this.#tracks.get(id);
-                if (!TRACK || TRACK.generation !== generation || !this.sample(id, generation, nowMs)) {
+                if (
+                    !TRACK ||
+                    TRACK.generation !== generation ||
+                    !this.sample(id, generation, nowMs)
+                ) {
                     out.length = 0;
                     return out;
                 }
@@ -1205,9 +1325,16 @@ export class PresentationRuntime {
                     throw new Error('Declare renderPath before reading a path');
                 }
                 if (this.#preview.has(id) && this.#previewSelection.get(id) === generation) {
-                    throw new Error('Preview path is not supported; attach visuals to the selected model');
+                    throw new Error(
+                        'Preview path is not supported; attach visuals to the selected model',
+                    );
                 }
-                return samplePath(TRACK.path, this.#displayTime(nowMs), TRACK.plan.path.durationMs, out);
+                return samplePath(
+                    TRACK.path,
+                    this.#displayTime(nowMs),
+                    TRACK.plan.path.durationMs,
+                    out,
+                );
             },
         });
     }

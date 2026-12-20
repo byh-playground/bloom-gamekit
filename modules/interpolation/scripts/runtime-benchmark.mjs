@@ -14,7 +14,9 @@ const ARGS = process.argv.slice(2),
     FRAMES = FRAMES_AT >= 0 ? Number(ARGS.splice(FRAMES_AT, 2)[1]) : 3,
     [COUNT = 1000, TICKS = 120] = ARGS.map(Number);
 const { PresentationRuntime: PRESENTATION_RUNTIME, RenderObject: R } = await import(
-    DIST ? pathToFileURL(path.join(DIST, 'interpolation.js')).href : '../../../dist/interpolation.js'
+    DIST
+        ? pathToFileURL(path.join(DIST, 'interpolation.js')).href
+        : '../../../dist/interpolation.js'
 );
 const SCHEMA = {
     generation: R.STATE_KEY,

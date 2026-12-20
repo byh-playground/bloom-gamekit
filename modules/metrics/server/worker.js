@@ -26,7 +26,15 @@ const MAX_TEXT_LENGTH = 200;
 const DEV_HOSTS = Object.freeze(['localhost', '127.0.0.1', '[::1]']);
 // user_agent의 로봇 표시: 검색·미리보기 로봇(Googlebot/·bingbot/·Discordbot/·Slackbot-·TelegramBot (like TwitterBot)·
 // facebookexternalhit 등)과 헤드리스·스크립트 클라이언트. 'cubot'(휴대폰 기종) 같은 이름에 걸리지 않게 'bot' 뒤 구분자를 봅니다.
-const BOT_UA_SQL = ['%bot/%', '%bot-%', '%bot)%', '%crawler%', '%spider%', '%facebookexternalhit%', '%HeadlessChrome%']
+const BOT_UA_SQL = [
+    '%bot/%',
+    '%bot-%',
+    '%bot)%',
+    '%crawler%',
+    '%spider%',
+    '%facebookexternalhit%',
+    '%HeadlessChrome%',
+]
     .concat(['%Lighthouse%', '%PhantomJS%', '%curl/%', '%python%', '%Go-http-client%'])
     .map((pattern) => `s.user_agent LIKE '${pattern}'`)
     .join(' OR ');
@@ -104,7 +112,12 @@ function findBatchError(batch) {
         }
         if (
             EVENT.type === 'event' &&
-            !(isName(EVENT.category) && isName(EVENT.target) && isName(EVENT.action) && isRecord(EVENT.props))
+            !(
+                isName(EVENT.category) &&
+                isName(EVENT.target) &&
+                isName(EVENT.action) &&
+                isRecord(EVENT.props)
+            )
         ) {
             return 'event';
         }
@@ -145,7 +158,10 @@ function networkOf(ip) {
     const [HEAD, TAIL] = ip.split('::');
     const LEFT = HEAD ? HEAD.split(':') : [];
     const RIGHT = TAIL ? TAIL.split(':') : [];
-    const GROUPS = TAIL === undefined ? LEFT : [...LEFT, ...Array(8 - LEFT.length - RIGHT.length).fill('0'), ...RIGHT];
+    const GROUPS =
+        TAIL === undefined
+            ? LEFT
+            : [...LEFT, ...Array(8 - LEFT.length - RIGHT.length).fill('0'), ...RIGHT];
     return (
         GROUPS.slice(0, 4)
             .map((group) => parseInt(group || '0', 16).toString(16))
@@ -168,8 +184,12 @@ async function readConnection(request, env) {
             false,
             ['sign'],
         );
-        const SIGNATURE = new Uint8Array(await crypto.subtle.sign('HMAC', KEY, ENCODER.encode(networkOf(IP))));
-        ipKey = Array.from(SIGNATURE.subarray(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        const SIGNATURE = new Uint8Array(
+            await crypto.subtle.sign('HMAC', KEY, ENCODER.encode(networkOf(IP))),
+        );
+        ipKey = Array.from(SIGNATURE.subarray(0, 16), (byte) =>
+            byte.toString(16).padStart(2, '0'),
+        ).join('');
     }
     const CF = request.cf ?? {};
     return {
@@ -221,7 +241,9 @@ async function receiveBatch(request, env) {
     }
     const CONNECTION = await readConnection(request, env);
     // 회선(접속 키)마다 횟수 제한(wrangler.toml [[ratelimits]], Cloudflare 위치마다 근사치). 정상 게임은 분당 약 2배치입니다.
-    const { success: WITHIN_LIMIT } = await env.BATCH_LIMIT.limit({ key: CONNECTION.ipKey ?? 'no-ip' });
+    const { success: WITHIN_LIMIT } = await env.BATCH_LIMIT.limit({
+        key: CONNECTION.ipKey ?? 'no-ip',
+    });
     if (!WITHIN_LIMIT) {
         return reply(429, { error: 'rate' });
     }
@@ -274,7 +296,14 @@ async function receiveBatch(request, env) {
         env.DB.prepare(
             `INSERT OR IGNORE INTO batches (session_id, seq, received_at, play_ms, events)
              SELECT ?1, ?3, ?4, ?5, ?6 WHERE ${SAME_GAME}`,
-        ).bind(SESSION_ID, GAME, batch.seq, RECEIVED_AT, batch.playMs, JSON.stringify(batch.events)),
+        ).bind(
+            SESSION_ID,
+            GAME,
+            batch.seq,
+            RECEIVED_AT,
+            batch.playMs,
+            JSON.stringify(batch.events),
+        ),
     ];
     for (const MATCH of batch.matches) {
         // 멀티플레이는 참가자마다 같은 matchId로 보냅니다. 먼저 도착한 하나만 남깁니다.
@@ -298,7 +327,9 @@ async function receiveBatch(request, env) {
             ),
         );
     }
-    STATEMENTS.push(env.DB.prepare('SELECT game FROM sessions WHERE session_id = ?1').bind(SESSION_ID));
+    STATEMENTS.push(
+        env.DB.prepare('SELECT game FROM sessions WHERE session_id = ?1').bind(SESSION_ID),
+    );
     const RESULTS = await env.DB.batch(STATEMENTS);
     if (RESULTS.at(-1).results[0]?.game !== GAME) {
         return reply(409, { error: 'session-game' });
@@ -339,7 +370,10 @@ async function hasStatsKey(request, env) {
 /** 구분마다 그 구분의 행으로 값을 만듭니다. 행이 없는 구분도 빈 값으로 채웁니다. */
 function byAudience(rows, read) {
     return Object.fromEntries(
-        AUDIENCES.map((audience) => [audience, read(rows.filter((row) => row.audience === audience))]),
+        AUDIENCES.map((audience) => [
+            audience,
+            read(rows.filter((row) => row.audience === audience)),
+        ]),
     );
 }
 
@@ -360,7 +394,9 @@ function sumBy(rows, key) {
 /** in_range·per_session을 앞에 둔 조회들을 한 번에 실행합니다. 원본만 저장하므로 값은 모두 조회 때 계산합니다. */
 function queryInRange(env, identity, since, sqls) {
     return env.DB.batch(
-        sqls.map((sql) => env.DB.prepare(`WITH ${IN_RANGE_SQL}${sql}`).bind(identity.game, identity.build, since)),
+        sqls.map((sql) =>
+            env.DB.prepare(`WITH ${IN_RANGE_SQL}${sql}`).bind(identity.game, identity.build, since),
+        ),
     );
 }
 
@@ -430,7 +466,10 @@ function readCompletion(rows, matches) {
     return Object.fromEntries(
         MODES.map((mode) => {
             const [STARTED, ENDED] = [STARTS[mode] ?? 0, matches[mode] ?? 0];
-            return [mode, { starts: STARTED, matches: ENDED, rate: STARTED ? ENDED / STARTED : null }];
+            return [
+                mode,
+                { starts: STARTED, matches: ENDED, rate: STARTED ? ENDED / STARTED : null },
+            ];
         }),
     );
 }
@@ -517,7 +556,9 @@ async function readDaily(url, env) {
         })),
         countries: byAudience(COUNTRIES.results, (rows) => countBy(rows, 'country', 'sessions')),
         contexts: byAudience(CONTEXTS.results, (rows) =>
-            Object.fromEntries(['locale', 'viewport', 'touch'].map((key) => [key, sumBy(rows, key)])),
+            Object.fromEntries(
+                ['locale', 'viewport', 'touch'].map((key) => [key, sumBy(rows, key)]),
+            ),
         ),
         events: EVENT_COUNTS,
         completion: Object.fromEntries(
@@ -536,7 +577,9 @@ async function readDaily(url, env) {
 async function readWhoami(request, env) {
     const CONNECTION = await readConnection(request, env);
     const OWNER = CONNECTION.ipKey
-        ? await env.DB.prepare('SELECT label FROM owners WHERE ip_key = ?1').bind(CONNECTION.ipKey).first()
+        ? await env.DB.prepare('SELECT label FROM owners WHERE ip_key = ?1')
+              .bind(CONNECTION.ipKey)
+              .first()
         : null;
     return reply(200, {
         ipKey: CONNECTION.ipKey,

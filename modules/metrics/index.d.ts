@@ -44,7 +44,11 @@ export class InputLogRecorder extends MatchRecorder {
 }
 export class SessionReplayRecorder extends MatchRecorder {
     /** rollback `Session` 또는 `recordReplay: true`인 `RoomSession`. */
-    constructor(options: MatchRecorderOptions & { session: { exportReplay(): { seed: unknown; players: unknown[] } } });
+    constructor(
+        options: MatchRecorderOptions & {
+            session: { exportReplay(): { seed: unknown; players: unknown[] } };
+        },
+    );
 }
 
 export interface MetricsEvent {
@@ -98,7 +102,10 @@ export interface Metrics {
     track(category: string, target: string, action: string, props?: Record<string, unknown>): void;
     /** 시작 이벤트 match:<mode>:start({ matchId })를 남기고 같은 matchId로 끝을 남길 recorder를 돌려줍니다. */
     beginMatch(options?: BeginMatchOptions): MatchRecorder;
-    beginMatch<R extends MatchRecorder, O>(options: BeginMatchOptions<O>, Recorder: new (options: O) => R): R;
+    beginMatch<R extends MatchRecorder, O>(
+        options: BeginMatchOptions<O>,
+        Recorder: new (options: O) => R,
+    ): R;
     /** beginMatch가 돌려준 recorder로 경기 하나에 한 번. */
     recordMatch(recorder: MatchRecorder, summary?: Record<string, unknown>): Promise<void>;
     flush(): Promise<void>;

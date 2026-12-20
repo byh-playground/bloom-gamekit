@@ -9,7 +9,13 @@ function requireBytes(payload) {
  * simulation time, player sequence, transport or input encoding. Call flush() for analog changes.
  * submit(payload) must return true on local send acceptance. A rejected edge is reported, never replayed.
  */
-export function createMultiplayerInputBridge({ actions, readHeld, encodeEdge = () => null, submit, onRejected } = {}) {
+export function createMultiplayerInputBridge({
+    actions,
+    readHeld,
+    encodeEdge = () => null,
+    submit,
+    onRejected,
+} = {}) {
     if (
         typeof actions?.subscribe !== 'function' ||
         typeof readHeld !== 'function' ||
@@ -17,7 +23,9 @@ export function createMultiplayerInputBridge({ actions, readHeld, encodeEdge = (
         typeof submit !== 'function' ||
         typeof onRejected !== 'function'
     ) {
-        throw new TypeError('Input bridge requires action subscription, codec, submission and rejection callbacks');
+        throw new TypeError(
+            'Input bridge requires action subscription, codec, submission and rejection callbacks',
+        );
     }
     let last = null;
     let disposed = false;
@@ -36,7 +44,10 @@ export function createMultiplayerInputBridge({ actions, readHeld, encodeEdge = (
         }
         const PAYLOAD = readHeld();
         requireBytes(PAYLOAD);
-        if (last?.length === PAYLOAD.length && last.every((value, index) => value === PAYLOAD[index])) {
+        if (
+            last?.length === PAYLOAD.length &&
+            last.every((value, index) => value === PAYLOAD[index])
+        ) {
             return true;
         }
         const COPY = PAYLOAD.slice();

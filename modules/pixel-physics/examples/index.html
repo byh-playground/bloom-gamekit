@@ -166,7 +166,10 @@
     <body>
         <main>
             <h1>PixelPhysics 라이브러리 + 플랫포머 예제</h1>
-            <p>이동 ← → / A D, 점프·수영 Space / W, 캔버스를 클릭·드래그해 도구를 씁니다(터치는 아래 버튼).</p>
+            <p>
+                이동 ← → / A D, 점프·수영 Space / W, 캔버스를 클릭·드래그해 도구를 씁니다(터치는
+                아래 버튼).
+            </p>
             <div class="stage"><canvas id="c"></canvas><canvas id="o"></canvas></div>
             <div id="pad">
                 <div><button id="tl">◀</button><button id="tr">▶</button></div>
@@ -174,21 +177,25 @@
             </div>
             <div class="bar" id="tools"></div>
             <div class="bar">
-                <button id="reset">다시 시작</button><button id="dbg" title="G">디버그 오버레이</button
-                ><button id="det">결정성 검사</button><button id="bench">벤치마크</button><span id="hud"></span>
+                <button id="reset">다시 시작</button
+                ><button id="dbg" title="G">디버그 오버레이</button
+                ><button id="det">결정성 검사</button><button id="bench">벤치마크</button
+                ><span id="hud"></span>
             </div>
             <details>
                 <summary>도구와 규칙 설명</summary>
                 <p>
-                    이동 ← → / A D, 점프·수영 Space / W (짧게 누르면 낮게, 길게 누르면 높게). 도구 1 곡괭이, 2 폭탄, 3
-                    유체 발사(다시 누르면 물/기름/산성/용암/공기/증기/연기 전환 — 기체는 제트팩: 아래로 뿜으면 떠오르고
-                    연료가 닳으며 땅에서 충전됨, 마우스 방향으로 쏘고 캐릭터가 그쪽을 보며, 유체 밀도에 비례한
-                    반발력으로 뒤로 밀리고 맞은 상자·몬스터도 밀려남), 4 사각형 발사(다시 누르면 나무/돌/철 전환) —
-                    상자는 밀고 올라탈 수 있고, 빠르게 떨어지거나 날아오는 상자에 맞으면 피해를 입습니다. 물에 뜬 상자
-                    위에서는 내 체중에 가라앉기도 합니다. 상자가 물에 들어가면 수면이 오르고, 모래는 상자 위에 쌓여
-                    무게로 상자를 누릅니다(물에 뜬 상자에 모래를 쌓으면 가라앉음) — 캔버스를 클릭하거나 드래그. 캐릭터와
-                    몬스터는 격자(저해상도)가 아니라 고해상도 오버레이 위에 벡터로 그립니다. 열쇠를 먹고 문(노란색)
-                    앞으로 가면 열립니다. 오른쪽 끝 깃발이 목표입니다.
+                    이동 ← → / A D, 점프·수영 Space / W (짧게 누르면 낮게, 길게 누르면 높게). 도구 1
+                    곡괭이, 2 폭탄, 3 유체 발사(다시 누르면 물/기름/산성/용암/공기/증기/연기 전환 —
+                    기체는 제트팩: 아래로 뿜으면 떠오르고 연료가 닳으며 땅에서 충전됨, 마우스
+                    방향으로 쏘고 캐릭터가 그쪽을 보며, 유체 밀도에 비례한 반발력으로 뒤로 밀리고
+                    맞은 상자·몬스터도 밀려남), 4 사각형 발사(다시 누르면 나무/돌/철 전환) — 상자는
+                    밀고 올라탈 수 있고, 빠르게 떨어지거나 날아오는 상자에 맞으면 피해를 입습니다.
+                    물에 뜬 상자 위에서는 내 체중에 가라앉기도 합니다. 상자가 물에 들어가면 수면이
+                    오르고, 모래는 상자 위에 쌓여 무게로 상자를 누릅니다(물에 뜬 상자에 모래를
+                    쌓으면 가라앉음) — 캔버스를 클릭하거나 드래그. 캐릭터와 몬스터는
+                    격자(저해상도)가 아니라 고해상도 오버레이 위에 벡터로 그립니다. 열쇠를 먹고
+                    문(노란색) 앞으로 가면 열립니다. 오른쪽 끝 깃발이 목표입니다.
                 </p>
             </details>
             <div id="stat"></div>
@@ -212,7 +219,12 @@
 
             // --- 재료 정의: 이동 종류는 kind, 반응은 선언(reactions) 또는 콜백(react)
             function defineAll(w) {
-                w.define({ name: 'bedrock', kind: 'solid', color: [60, 62, 70], indestructible: true });
+                w.define({
+                    name: 'bedrock',
+                    kind: 'solid',
+                    color: [60, 62, 70],
+                    indestructible: true,
+                });
                 w.define({
                     name: 'stone',
                     kind: 'solid',
@@ -221,7 +233,12 @@
                     blast: { debris: 'sand' },
                     rigid: { density: 0.006 },
                 }); // rigid.density: 붕괴/파편 강체가 되었을 때의 밀도
-                w.define({ name: 'iron', kind: 'solid', color: [92, 100, 116], rigid: { density: 0.015 } }); // 강도 없음: 안 깎이고 안 부서짐
+                w.define({
+                    name: 'iron',
+                    kind: 'solid',
+                    color: [92, 100, 116],
+                    rigid: { density: 0.015 },
+                }); // 강도 없음: 안 깎이고 안 부서짐
                 w.define({ name: 'sand', kind: 'powder', density: 15, color: [222, 190, 110] });
                 w.define({
                     name: 'water',
@@ -353,13 +370,26 @@
                     blast: { burn: 'fire' }, // 물이 닿으면 위로 자람 (콜백 예제)
                     react(c) {
                         const W_VALUE = c.world;
-                        if (c.other === W_VALUE.id.water && W_VALUE.get(c.x, c.y - 1) === 0 && W_VALUE.rand() < 0.03) {
+                        if (
+                            c.other === W_VALUE.id.water &&
+                            W_VALUE.get(c.x, c.y - 1) === 0 &&
+                            W_VALUE.rand() < 0.03
+                        ) {
                             W_VALUE.set(c.x, c.y - 1, 'plant');
                         }
                     },
                 });
-                w.define({ name: 'door', kind: 'solid', color: [200, 170, 50], indestructible: true });
-                w.defineStatus('burn', { damage: 0.25, emit: { material: 'fire', chance: 0.3 }, clearedBy: ['water'] });
+                w.define({
+                    name: 'door',
+                    kind: 'solid',
+                    color: [200, 170, 50],
+                    indestructible: true,
+                });
+                w.defineStatus('burn', {
+                    damage: 0.25,
+                    emit: { material: 'fire', chance: 0.3 },
+                    clearedBy: ['water'],
+                });
             }
             defineAll(WORLD);
 
@@ -399,7 +429,13 @@
                         density: T.density,
                         vx,
                         vy,
-                        data: { type, mat: type, born: WORLD.time, strength: T.strength, debris: 'rubble' },
+                        data: {
+                            type,
+                            mat: type,
+                            born: WORLD.time,
+                            strength: T.strength,
+                            debris: 'rubble',
+                        },
                     }; // data.mat: 파편화 때 이 재료의 셀로 나뉨
                 return shape === 'circle'
                     ? BRIDGE.addCircle({ r: 3.4, ...O })
@@ -411,7 +447,9 @@
                 const DX = MOUSE.x - player.x,
                     DY = MOUSE.y - player.y,
                     D_VALUE = hyp(DX, DY); // 마우스가 있으면 마우스 방향, 없으면 캐릭터가 보는 방향
-                return MOUSE.seen && D_VALUE > 1 ? [DX / D_VALUE, DY / D_VALUE] : [player.data.face || 1, -0.15];
+                return MOUSE.seen && D_VALUE > 1
+                    ? [DX / D_VALUE, DY / D_VALUE]
+                    : [player.data.face || 1, -0.15];
             }
             function shoot() {
                 const [AX, AY] = aim(),
@@ -544,7 +582,14 @@
                     BRIDGE.addJoint({ a: PL[0], ax: -1.6, ay: 0, bx: 138.2, by: 99.2 });
                     BRIDGE.addJoint({ a: PL[3], ax: 1.6, ay: 0, bx: 150.8, by: 99.2 });
                     for (let i = 0; i < 3; i++) {
-                        BRIDGE.addJoint({ a: PL[i], ax: 1.6, ay: 0, b: PL[i + 1], bx: -1.6, by: 0 });
+                        BRIDGE.addJoint({
+                            a: PL[i],
+                            ax: 1.6,
+                            ay: 0,
+                            b: PL[i + 1],
+                            bx: -1.6,
+                            by: 0,
+                        });
                     }
                 }
                 WORLD.markAllDirty();
@@ -589,13 +634,22 @@
                         player.impulse(Math.sign(player.x - B_VALUE.x) * 1.5, -1);
                     }
                 };
-                B_VALUE.onDeath = () => WORLD.paint(Math.round(B_VALUE.x), Math.round(B_VALUE.y), 2, 'smoke');
+                B_VALUE.onDeath = () =>
+                    WORLD.paint(Math.round(B_VALUE.x), Math.round(B_VALUE.y), 2, 'smoke');
                 WORLD.addEntity(B_VALUE);
             }
 
             // --- 입력
             const KEYS = { l: 0, r: 0, u: 0 },
-                KM = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', Space: 'u' };
+                KM = {
+                    ArrowLeft: 'l',
+                    KeyA: 'l',
+                    ArrowRight: 'r',
+                    KeyD: 'r',
+                    ArrowUp: 'u',
+                    KeyW: 'u',
+                    Space: 'u',
+                };
             addEventListener('keydown', (e) => {
                 const K = KM[e.code];
                 if (K) {
@@ -653,7 +707,9 @@
                 }
             });
             CV.addEventListener('pointermove', mpos);
-            ['pointerup', 'pointercancel'].forEach((n) => CV.addEventListener(n, () => (MOUSE.down = false)));
+            ['pointerup', 'pointercancel'].forEach((n) =>
+                CV.addEventListener(n, () => (MOUSE.down = false)),
+            );
             let tool = 1,
                 cool = 0;
             const NAMES = ['', '곡괭이', '폭탄', '유체 발사', '강체 발사'];
@@ -729,7 +785,8 @@
                     c.moveTo(0.6 * s, 1.5 * s);
                     c.lineTo(0.6 * s - SW * 1.1 * s, 3.1 * s);
                     c.stroke();
-                    const FL = Math.min(2.5, Math.abs(b.vx) * 3 + (b.ground ? 0 : Math.abs(b.vy))) * s;
+                    const FL =
+                        Math.min(2.5, Math.abs(b.vx) * 3 + (b.ground ? 0 : Math.abs(b.vy))) * s;
                     c.fillStyle = '#d94a4a';
                     c.beginPath();
                     c.moveTo(-0.9 * s, -1.2 * s); // 망토
@@ -847,7 +904,8 @@
                 for (const P of WORLD.proj) {
                     const M = WORLD.mats[P.id];
                     if (WORLD.K[P.id] === 3) {
-                        c.fillStyle = 'rgba(' + M.color + ',' + Math.max(0.1, 0.6 - P.t * 0.02) + ')';
+                        c.fillStyle =
+                            'rgba(' + M.color + ',' + Math.max(0.1, 0.6 - P.t * 0.02) + ')';
                         c.beginPath();
                         c.arc(P.x * s, P.y * s, Math.min(2.4, 0.8 + P.t * 0.1) * s, 0, 7);
                         c.fill();
@@ -889,7 +947,8 @@
                     IM = CX.createImageData(CV_VALUE.width, CV_VALUE.height),
                     PX = new Uint32Array(IM.data.buffer);
                 for (const Q of h.cells) {
-                    PX[(Q.y - y0) * CV_VALUE.width + Q.x - x0] = WORLD.PAL[Q.t * 8 + ((Q.x * 7 + Q.y * 13) & 7)];
+                    PX[(Q.y - y0) * CV_VALUE.width + Q.x - x0] =
+                        WORLD.PAL[Q.t * 8 + ((Q.x * 7 + Q.y * 13) & 7)];
                 }
                 CX.putImageData(IM, 0, 0);
                 return (h._spr = { cv: CV_VALUE, x0, y0 });
@@ -1049,7 +1108,9 @@
                             c.fillRect(X_VALUE, Y_VALUE, Z, Z);
                         }
                         c.strokeStyle =
-                            WORLD.time - WORLD.chunkTick[K] < 20 ? 'rgba(255,70,70,.9)' : 'rgba(255,255,255,.1)';
+                            WORLD.time - WORLD.chunkTick[K] < 20
+                                ? 'rgba(255,70,70,.9)'
+                                : 'rgba(255,255,255,.1)';
                         c.strokeRect(X_VALUE + 0.5, Y_VALUE + 0.5, Z - 1, Z - 1);
                     }
                 }
@@ -1067,10 +1128,21 @@
                     for (const H_VALUE of BRIDGE.bodies) {
                         c.fillStyle = 'rgba(0,200,255,.35)';
                         for (const R_VALUE of H_VALUE._rows || []) {
-                            c.fillRect(R_VALUE.xa * s, R_VALUE.y * s, (R_VALUE.xb - R_VALUE.xa + 1) * s, s);
+                            c.fillRect(
+                                R_VALUE.xa * s,
+                                R_VALUE.y * s,
+                                (R_VALUE.xb - R_VALUE.xa + 1) * s,
+                                s,
+                            );
                         }
                         const WGT = H_VALUE.mass * BRIDGE.gravityScale; // 무게 대비 힘의 비 (1이면 무게와 같음)
-                        arrow(c, H_VALUE.x * s, H_VALUE.y * s, (-(H_VALUE.dbg || 0) / WGT) * 6 * s, '#4af');
+                        arrow(
+                            c,
+                            H_VALUE.x * s,
+                            H_VALUE.y * s,
+                            (-(H_VALUE.dbg || 0) / WGT) * 6 * s,
+                            '#4af',
+                        );
                         arrow(
                             c,
                             H_VALUE.x * s,
@@ -1114,13 +1186,33 @@
                     data: { born: -99, strength: 30, debris: 'rubble' },
                 });
                 B.addBox({ x: 90, y: 70, w: 6, h: 6, density: 0.015, vx: 2, data: { born: -99 } });
-                const H_VALUE = B.addBox({ x: 140, y: 90, w: 6, h: 6, density: 0.006, data: { born: -99 } });
+                const H_VALUE = B.addBox({
+                    x: 140,
+                    y: 90,
+                    w: 6,
+                    h: 6,
+                    density: 0.006,
+                    data: { born: -99 },
+                });
                 B.addPin(H_VALUE, 140, 60, 0, -3, 28, 0.9);
                 W_VALUE.enableCollapse();
                 W_VALUE.rect(150, 70, 170, 75, 'stone');
                 W_VALUE.rect(159, 76, 161, 99, 'wood'); // 붕괴 + 파편화 + 굳히기 경로 포함
-                B.addCircle({ x: 30, y: 80, r: 3.4, density: 0.0015, data: { born: -99, mat: 'wood', strength: 30 } });
-                B.addPolygon({ x: 45, y: 80, sides: 6, r: 3.8, density: 0.006, data: { born: -99 } });
+                B.addCircle({
+                    x: 30,
+                    y: 80,
+                    r: 3.4,
+                    density: 0.0015,
+                    data: { born: -99, mat: 'wood', strength: 30 },
+                });
+                B.addPolygon({
+                    x: 45,
+                    y: 80,
+                    sides: 6,
+                    r: 3.8,
+                    density: 0.006,
+                    data: { born: -99 },
+                });
                 const PL = [0, 1].map((i) =>
                     B.addBox({
                         x: 170 + i * 3.2,
@@ -1237,7 +1329,9 @@
                 );
             }
             function statText() {
-                const N = BRIDGE ? [...BRIDGE.statics.values()].reduce((a, b) => a + b.length, 0) : 0;
+                const N = BRIDGE
+                    ? [...BRIDGE.statics.values()].reduce((a, b) => a + b.length, 0)
+                    : 0;
                 return (
                     '활성 청크 ' +
                     WORLD.stats.active +
@@ -1286,7 +1380,14 @@
                         }
                     }
                 }
-                if (hasKey && !doorOpen && !player.dead && player.x > 122 && player.x < 130 && player.y > 86) {
+                if (
+                    hasKey &&
+                    !doorOpen &&
+                    !player.dead &&
+                    player.x > 122 &&
+                    player.x < 130 &&
+                    player.y > 86
+                ) {
                     WORLD.rect(130, 88, 133, 99, 'empty');
                     doorOpen = true;
                 }

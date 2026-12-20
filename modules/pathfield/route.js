@@ -54,7 +54,9 @@ export class RouteFinder {
             scale *= 2;
         }
         if (MAX_G + MAX_H >= 0x7fffffff || (MAX_G + MAX_H + 1) * scale > Number.MAX_SAFE_INTEGER) {
-            throw new RangeError('RouteFinder grid is too large for exact integer costs; use a larger cellSize.');
+            throw new RangeError(
+                'RouteFinder grid is too large for exact integer costs; use a larger cellSize.',
+            );
         }
         this.#hScale = scale;
         this.#seen = new Uint32Array(SIZE);
@@ -165,7 +167,10 @@ export class RouteFinder {
                     continue;
                 }
                 const TOTAL =
-                    COST + (UNIFORM ? DIRECTION_COST[direction] : stepCost(direction, CELL_COST, GRID.costOf(NEXT)));
+                    COST +
+                    (UNIFORM
+                        ? DIRECTION_COST[direction]
+                        : stepCost(direction, CELL_COST, GRID.costOf(NEXT)));
                 if (SEEN[NEXT] !== STAMP) {
                     const NEXT_COL = NEXT % COLS;
                     SEEN[NEXT] = STAMP;
@@ -227,7 +232,14 @@ export class RouteFinder {
             anchor = out[0];
         for (let i = 1; i < out.length - 1; i++) {
             const NEXT = out[i + 1];
-            if (!lineClear(GRID.centerX(anchor), GRID.centerY(anchor), GRID.centerX(NEXT), GRID.centerY(NEXT))) {
+            if (
+                !lineClear(
+                    GRID.centerX(anchor),
+                    GRID.centerY(anchor),
+                    GRID.centerX(NEXT),
+                    GRID.centerY(NEXT),
+                )
+            ) {
                 anchor = out[i];
                 out[kept++] = anchor;
             }
@@ -371,7 +383,10 @@ export class RouteFinder {
             if (child + 1 < SIZE) {
                 const LEFT_KEY = KEY[HEAP[child]],
                     RIGHT_KEY = KEY[HEAP[child + 1]];
-                if (RIGHT_KEY < LEFT_KEY || (RIGHT_KEY === LEFT_KEY && HEAP[child + 1] < HEAP[child])) {
+                if (
+                    RIGHT_KEY < LEFT_KEY ||
+                    (RIGHT_KEY === LEFT_KEY && HEAP[child + 1] < HEAP[child])
+                ) {
                     child++;
                 }
             }

@@ -35,7 +35,10 @@ export async function runFrameChecks(page) {
         ENEMY.add(SHADOW);
         ACTORS.create(PLAYER, { mode: 'predicted' });
         const TICK = (sequence) =>
-            CLOCK.capture({ revision: 0, sequence, timeMs: sequence * 50, entities: ACTORS.capture() }, sequence * 50);
+            CLOCK.capture(
+                { revision: 0, sequence, timeMs: sequence * 50, entities: ACTORS.capture() },
+                sequence * 50,
+            );
         TICK(0);
         MOB.position.x = SHADOW.x = PLAYER.x = 3;
         MOB.rotation.y = 1.5;
@@ -44,20 +47,28 @@ export async function runFrameChecks(page) {
         for (const I of [1, 2]) {
             ACTORS.present(CLOCK.frame(50 + (I * 1000) / 60), () => {
                 CHECK(
-                    Math.abs(MOB.position.x - I) < 1e-6 && Math.abs(MOB.rotation.y - I * 0.5) < 1e-6,
+                    Math.abs(MOB.position.x - I) < 1e-6 &&
+                        Math.abs(MOB.rotation.y - I * 0.5) < 1e-6,
                     '20 TPS position and heading advance at 60 Hz',
                 );
                 CHECK(
-                    Math.abs(SHADOW.x - I) < 1e-6 && Math.abs(SHADOW.rotation) > 3 && PLAYER.x === 3,
+                    Math.abs(SHADOW.x - I) < 1e-6 &&
+                        Math.abs(SHADOW.rotation) > 3 &&
+                        PLAYER.x === 3,
                     'sprite follows shortest arc and predicted input remains current',
                 );
             });
-            CHECK(MOB.position.x === 3 && SHADOW.rotation === -3, 'simulation restored after drawing');
+            CHECK(
+                MOB.position.x === 3 && SHADOW.rotation === -3,
+                'simulation restored after drawing',
+            );
         }
         ENEMY.reset();
         MOB.position.x = 90;
         TICK(2);
-        ACTORS.present(CLOCK.frame(101), () => CHECK(MOB.position.x === 90, 'teleport resets all tracks'));
+        ACTORS.present(CLOCK.frame(101), () =>
+            CHECK(MOB.position.x === 90, 'teleport resets all tracks'),
+        );
         // 같은 방의 연속 보정은 기존 세대로 새 자세를 표시한다. 과거 모델은 다시 유효해지지 않는다.
         const LIVING = ACTORS.capture()[0];
         const MOB_SOURCE = LIVING.source;
@@ -68,7 +79,13 @@ export async function runFrameChecks(page) {
             MOB.rotation.y = REVISION * 0.25;
             const NOW = 102 + REVISION;
             CLOCK.capture(
-                { revision: REVISION, sequence: 0, timeMs: 50, mode: 'reset', entities: ACTORS.capture() },
+                {
+                    revision: REVISION,
+                    sequence: 0,
+                    timeMs: 50,
+                    mode: 'reset',
+                    entities: ACTORS.capture(),
+                },
                 NOW,
             );
             const FRAME = CLOCK.frame(NOW);
@@ -76,10 +93,19 @@ export async function runFrameChecks(page) {
                 LIVING.generation === MOB_GENERATION && LIVING.source === MOB_SOURCE,
                 'correction keeps the live actor',
             );
-            CHECK(FRAME.modelFor(OLD_MOB) === null, 'old model stays invalid across repeated corrections');
-            CHECK(ACTORS.modelFor(FRAME, MOB).x === 80 - REVISION, 'new revision publishes the corrected value');
+            CHECK(
+                FRAME.modelFor(OLD_MOB) === null,
+                'old model stays invalid across repeated corrections',
+            );
+            CHECK(
+                ACTORS.modelFor(FRAME, MOB).x === 80 - REVISION,
+                'new revision publishes the corrected value',
+            );
             ACTORS.present(FRAME, () => {
-                CHECK(MOB.position.x === 80 - REVISION && MOB.rotation.y === REVISION * 0.25, 'corrected pose snaps');
+                CHECK(
+                    MOB.position.x === 80 - REVISION && MOB.rotation.y === REVISION * 0.25,
+                    'corrected pose snaps',
+                );
                 MOB.rotation.y = -1;
             });
             CHECK(MOB.rotation.y === REVISION * 0.25, 'draw changes are restored after correction');
@@ -98,7 +124,9 @@ export async function runFrameChecks(page) {
         CHECK(CORRECTION.sample(8, 40) === 13, 'stale timestamps never increase the offset');
         CORRECTION.correct(13, 2, 50);
         CHECK(
-            CORRECTION.sample(2, 50) === 13 && CORRECTION.sample(5, 100) === 10.5 && CORRECTION.sample(6, 150) === 6,
+            CORRECTION.sample(2, 50) === 13 &&
+                CORRECTION.sample(5, 100) === 10.5 &&
+                CORRECTION.sample(6, 150) === 6,
             'repeated corrections maintain continuity and end exactly at the evolving target',
         );
         CORRECTION.correct(6, 12, 150);
@@ -121,7 +149,11 @@ export async function runFrameChecks(page) {
             stepMs: 100,
             delayMs: 200,
         });
-        const EMPTY_CLOCK = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' }),
+        const EMPTY_CLOCK = new PRESENTATION_RUNTIME({
+                stepMs: 100,
+                delayMs: 200,
+                clock: 'bounded',
+            }),
             EMPTY_SCALARS = new INTERPOLATION_TIMELINE({
                 stepMs: 100,
                 delayMs: 200,
@@ -146,20 +178,38 @@ export async function runFrameChecks(page) {
                 EMPTY_SCALARS.displayTime(300) === -200,
             'first capture initializes a paused epoch without advancing it',
         );
-        const EXTREME_CLOCK = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' });
-        EXTREME_CLOCK.capture({ revision: 0, sequence: 0, timeMs: 0, mode: 'reset', entities: [] }, -1e308);
+        const EXTREME_CLOCK = new PRESENTATION_RUNTIME({
+            stepMs: 100,
+            delayMs: 200,
+            clock: 'bounded',
+        });
+        EXTREME_CLOCK.capture(
+            { revision: 0, sequence: 0, timeMs: 0, mode: 'reset', entities: [] },
+            -1e308,
+        );
         EXTREME_CLOCK.setRate(0, -1e308);
         CHECK(
             EXTREME_CLOCK.frame(1e308).timeMs === 0,
             'a paused finite clock never multiplies overflowing elapsed time by zero',
         );
-        const FIRST_CONTINUOUS = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' }),
+        const FIRST_CONTINUOUS = new PRESENTATION_RUNTIME({
+                stepMs: 100,
+                delayMs: 200,
+                clock: 'bounded',
+            }),
             FIRST_RESET = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' }),
             FIRST_PACKET = {
                 revision: 0,
                 sequence: 0,
                 timeMs: 0,
-                entities: [{ id: 'first', generation: 0, type: Shot, source: { x: 50, y: 0, color: 'red' } }],
+                entities: [
+                    {
+                        id: 'first',
+                        generation: 0,
+                        type: Shot,
+                        source: { x: 50, y: 0, color: 'red' },
+                    },
+                ],
             };
         FIRST_CONTINUOUS.capture(FIRST_PACKET, 0);
         FIRST_RESET.capture({ ...FIRST_PACKET, mode: 'reset' }, 0);
@@ -175,7 +225,14 @@ export async function runFrameChecks(page) {
                 revision: 0,
                 sequence: 1,
                 timeMs: 100,
-                entities: [{ id: 'first', generation: 0, type: Shot, source: { x: 100, y: 0, color: 'red' } }],
+                entities: [
+                    {
+                        id: 'first',
+                        generation: 0,
+                        type: Shot,
+                        source: { x: 100, y: 0, color: 'red' },
+                    },
+                ],
             },
             100,
         );
@@ -186,10 +243,21 @@ export async function runFrameChecks(page) {
                 FIRST_RESET.frame(150).sample('first', 0).x === 75,
             'after a reset the latest-first clock follows the next target smoothly without moving backward',
         );
-        const SHOT = (x) => ({ id: 'b', generation: 0, type: Shot, source: { x, y: 0, color: 'red' } });
+        const SHOT = (x) => ({
+            id: 'b',
+            generation: 0,
+            type: Shot,
+            source: { x, y: 0, color: 'red' },
+        });
         const JITTER = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' });
-        JITTER.capture({ revision: 0, sequence: 0, timeMs: 0, mode: 'reset', entities: [SHOT(0)] }, 0);
-        CHECK(JITTER.frame(130).sample('b', 0).x === 0, 'no motion is invented before the first late sample');
+        JITTER.capture(
+            { revision: 0, sequence: 0, timeMs: 0, mode: 'reset', entities: [SHOT(0)] },
+            0,
+        );
+        CHECK(
+            JITTER.frame(130).sample('b', 0).x === 0,
+            'no motion is invented before the first late sample',
+        );
         JITTER.capture({ revision: 0, sequence: 1, timeMs: 100, entities: [SHOT(100)] }, 130);
         CHECK(
             JITTER.frame(130).sample('b', 0).x === 0 && JITTER.frame(160).sample('b', 0).x === 30,
@@ -227,7 +295,9 @@ export async function runFrameChecks(page) {
             clockShown = SHOWN;
         }
         CHECK(
-            CLOCK_STEPS.length === 27 && CLOCK_STEPS.every((step) => step === 16) && clockShown === 446,
+            CLOCK_STEPS.length === 27 &&
+                CLOCK_STEPS.every((step) => step === 16) &&
+                clockShown === 446,
             'display time advances by exactly the frame interval while tick-due captures are newer than the frame timestamp: ' +
                 JSON.stringify(CLOCK_STEPS),
         );
@@ -248,7 +318,10 @@ export async function runFrameChecks(page) {
             delayMs: 50,
             clock: 'bounded',
         });
-        CLOCKED_SCALAR.accept({ revision: 0, sequence: 0, timeMs: 0, mode: 'reset', entities: [] }, 500);
+        CLOCKED_SCALAR.accept(
+            { revision: 0, sequence: 0, timeMs: 0, mode: 'reset', entities: [] },
+            500,
+        );
         CLOCKED_SCALAR.accept({ revision: 0, sequence: 1, timeMs: 50, entities: [] }, 550);
         // 세 번째 표본은 마지막 프레임(550) 뒤에 나옵니다. 그때 표시는 아직 흐르는 중이라 표시 시계에 넣고,
         // 표시는 프레임 시각만큼 그대로 이어집니다.
@@ -263,7 +336,13 @@ export async function runFrameChecks(page) {
         const CONSISTENT = new PRESENTATION_RUNTIME({ stepMs: 50, delayMs: 50, clock: 'bounded' }),
             CONSISTENT_PUT = (sequence, nowMs, entities) =>
                 CONSISTENT.capture(
-                    { revision: 0, sequence, timeMs: sequence * 50, mode: sequence ? 'continuous' : 'reset', entities },
+                    {
+                        revision: 0,
+                        sequence,
+                        timeMs: sequence * 50,
+                        mode: sequence ? 'continuous' : 'reset',
+                        entities,
+                    },
                     nowMs,
                 );
         CONSISTENT_PUT(0, 0, [SHOT(0)]);
@@ -301,7 +380,9 @@ export async function runFrameChecks(page) {
             BUNDLE_OUT = {},
             BUNDLE_AT = (nowMs) => {
                 const TIME = BUNDLE.displayTime(nowMs);
-                return BUNDLE.sampleInto('u', 0, nowMs, BUNDLE_OUT) && BUNDLE_OUT.x === TIME ? TIME : NaN;
+                return BUNDLE.sampleInto('u', 0, nowMs, BUNDLE_OUT) && BUNDLE_OUT.x === TIME
+                    ? TIME
+                    : NaN;
             };
         BUNDLE_PUT(0, 0);
         const BUNDLE_START = BUNDLE_AT(0);
@@ -310,13 +391,18 @@ export async function runFrameChecks(page) {
         }
         const BUNDLE_SHOWN = BUNDLE_AT(90);
         CHECK(
-            BUNDLE_START === 0 && BUNDLE_SHOWN === 150 && BUNDLE_AT(90) === 150 && BUNDLE_AT(120) === 170,
+            BUNDLE_START === 0 &&
+                BUNDLE_SHOWN === 150 &&
+                BUNDLE_AT(90) === 150 &&
+                BUNDLE_AT(120) === 170,
             'a burst keeps display time and pose at one point, drops only display debt beyond the buffer, and never moves backward: ' +
                 BUNDLE_SHOWN,
         );
         // finish는 같은 시각의 표시를 바꾸지 않고, 남은 구간과 꼬리를 그대로 진행합니다.
         CHECK(
-            BUNDLE.finish({ tailMs: 50 }, 120) && BUNDLE_AT(120) === 170 && BUNDLE.displayTime(1000) === 300,
+            BUNDLE.finish({ tailMs: 50 }, 120) &&
+                BUNDLE_AT(120) === 170 &&
+                BUNDLE.displayTime(1000) === 300,
             'finish keeps the displayed time at the same clock and then plays the remaining interval and tail',
         );
         // 프레임 없이 표본만 40개 이어져도(숨은 탭) 표시 시각은 뒤로 가지 않고 자세와 같은 시점입니다.
@@ -339,17 +425,29 @@ export async function runFrameChecks(page) {
                 i * 50,
             );
             if (i === 0) {
-                CHECK(HIDDEN.displayTime(0) === 0, 'the first reset sample is displayed at its own time');
+                CHECK(
+                    HIDDEN.displayTime(0) === 0,
+                    'the first reset sample is displayed at its own time',
+                );
             }
         }
         CHECK(
-            HIDDEN.displayTime(0) === 1900 && HIDDEN.sampleInto('u', 0, 0, HIDDEN_OUT) && HIDDEN_OUT.x === 1900,
+            HIDDEN.displayTime(0) === 1900 &&
+                HIDDEN.sampleInto('u', 0, 0, HIDDEN_OUT) &&
+                HIDDEN_OUT.x === 1900,
             'samples without frames keep only the latest buffered window and never move the display backward',
         );
         // 과거 시각은 크기와 상관없이 지금 표시 시계로 읽습니다.
-        CHECK(HIDDEN.displayTime(-20000) === 1900, 'a far past time reads the current display clock');
+        CHECK(
+            HIDDEN.displayTime(-20000) === 1900,
+            'a far past time reads the current display clock',
+        );
         const FIXED_COMPARISON = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200 }),
-            LATEST_COMPARISON = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' });
+            LATEST_COMPARISON = new PRESENTATION_RUNTIME({
+                stepMs: 100,
+                delayMs: 200,
+                clock: 'bounded',
+            });
         for (let i = 0; i <= 10; i++) {
             const PACKET = {
                 revision: 0,
@@ -392,7 +490,10 @@ export async function runFrameChecks(page) {
             });
             for (const CLOCK of [DIRECT, STAGED, ADAPTIVE]) {
                 CLOCK.capture(PACKET(0, 0), 1000);
-                CHECK(CLOCK.frame(1000).captureDeadlineMs(100) === null, 'reset needs the next sample immediately');
+                CHECK(
+                    CLOCK.frame(1000).captureDeadlineMs(100) === null,
+                    'reset needs the next sample immediately',
+                );
                 CLOCK.capture(PACKET(1, 100), 1100);
             }
             const BEFORE = STAGED.frame(1130);
@@ -406,7 +507,8 @@ export async function runFrameChecks(page) {
                 'deadline uses simulation history floor and returns an absolute frame time',
             );
             CHECK(
-                FIXED_FRAME.captureDeadlineMs(1100) === null && ADAPTIVE.frame(1130).captureDeadlineMs(200) === null,
+                FIXED_FRAME.captureDeadlineMs(1100) === null &&
+                    ADAPTIVE.frame(1130).captureDeadlineMs(200) === null,
                 'fixed and adaptive clocks do not offer a staging deadline',
             );
             let invalid = false;
@@ -432,10 +534,16 @@ export async function runFrameChecks(page) {
                 }
                 const A = DIRECT.frame(NOW),
                     B = STAGED.frame(NOW);
-                CHECK(A.timeMs === B.timeMs && A.sample('b', 0).x === B.sample('b', 0).x, 'split paths stay aligned');
+                CHECK(
+                    A.timeMs === B.timeMs && A.sample('b', 0).x === B.sample('b', 0).x,
+                    'split paths stay aligned',
+                );
             }
             const PRIOR = STAGED.frame(1300);
-            CHECK(PRIOR.captureDeadlineMs(300) === null, 'the display has reached the latest sample');
+            CHECK(
+                PRIOR.captureDeadlineMs(300) === null,
+                'the display has reached the latest sample',
+            );
             STAGED.capture({ ...PACKET(0, 1000), revision: 1, mode: 'rollback' }, 1300);
             let expired = false;
             try {
@@ -443,7 +551,10 @@ export async function runFrameChecks(page) {
             } catch (error) {
                 expired = error.message === 'Presentation frame expired';
             }
-            CHECK(expired && STAGED.frame(1300).captureDeadlineMs(1100) === null, 'revision drops the old deadline');
+            CHECK(
+                expired && STAGED.frame(1300).captureDeadlineMs(1100) === null,
+                'revision drops the old deadline',
+            );
             DIRECT.setRate(0, 1250);
             CHECK(DIRECT.frame(1250).captureDeadlineMs(300) === null, 'pause cannot defer');
             DIRECT.setRate(2, 1250);
@@ -472,7 +583,9 @@ export async function runFrameChecks(page) {
         const BOUNDED_PATH = [];
         boundedFrame.pathInto('b', 0, BOUNDED_PATH);
         CHECK(
-            boundedFrame.timeMs === 150 && boundedFrame.sample('b', 0).x === 150 && BOUNDED_PATH.at(-1).x === 150,
+            boundedFrame.timeMs === 150 &&
+                boundedFrame.sample('b', 0).x === 150 &&
+                BOUNDED_PATH.at(-1).x === 150,
             'the delayed arrival continues smoothly and path shares the displayed clock',
         );
         CHECK(
@@ -481,27 +594,45 @@ export async function runFrameChecks(page) {
         );
         BOUNDED_PUT(3, 300, 1410, [SHOT(300)]);
         CHECK(
-            BOUNDED.frame(1410).sample('b', 0).x === 200 && BOUNDED.frame(1460).sample('b', 0).x === 250,
+            BOUNDED.frame(1410).sample('b', 0).x === 200 &&
+                BOUNDED.frame(1460).sample('b', 0).x === 250,
             'successive slow ticks do not snap to the new target',
         );
         BOUNDED_PUT(4, 400, 1620, []);
         CHECK(
-            BOUNDED.frame(1620).sample('b', 0)?.x === 300 && BOUNDED.frame(1720).sample('b', 0) === null,
+            BOUNDED.frame(1620).sample('b', 0)?.x === 300 &&
+                BOUNDED.frame(1720).sample('b', 0) === null,
             'removal uses the same bounded display clock',
         );
-        const BURST = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded', snapDistance: 500 });
+        const BURST = new PRESENTATION_RUNTIME({
+            stepMs: 100,
+            delayMs: 200,
+            clock: 'bounded',
+            snapDistance: 500,
+        });
         BURST.capture({ revision: 0, sequence: 0, timeMs: 0, entities: [SHOT(0)] }, 0);
         // 표시 시계는 프레임이 흘립니다: 표본을 받기 전에 그 시각의 프레임을 읽습니다.
         BURST.frame(200);
         for (let i = 1; i <= 12; i++) {
-            BURST.capture({ revision: 0, sequence: i, timeMs: i * 100, entities: [SHOT(i * 100)] }, 200);
+            BURST.capture(
+                { revision: 0, sequence: i, timeMs: i * 100, entities: [SHOT(i * 100)] },
+                200,
+            );
         }
         const BURST_FRAME = BURST.frame(200);
         CHECK(
             BURST_FRAME.timeMs === 900 && BURST_FRAME.sample('b', 0).x === 900,
             'catch-up omits stale display debt without skipping authoritative captures',
         );
-        BURST.capture({ revision: 0, sequence: 13, timeMs: 1300, entities: [{ ...SHOT(3000), teleport: true }] }, 200);
+        BURST.capture(
+            {
+                revision: 0,
+                sequence: 13,
+                timeMs: 1300,
+                entities: [{ ...SHOT(3000), teleport: true }],
+            },
+            200,
+        );
         const BURST_TELEPORT_FRAME = BURST.frame(200),
             BURST_PATH = [];
         BURST_TELEPORT_FRAME.pathInto('b', 0, BURST_PATH);
@@ -522,16 +653,30 @@ export async function runFrameChecks(page) {
                 BURST_PATH[0].x === 5000,
             'distance snap during catch-up stays visible without restoring the old path',
         );
-        BURST.capture({ revision: 1, sequence: 0, timeMs: 100, mode: 'rollback', entities: [SHOT(100)] }, 300);
-        CHECK(BURST.frame(300).sample('b', 0).x === 100, 'rollback starts a new bounded clock epoch');
+        BURST.capture(
+            { revision: 1, sequence: 0, timeMs: 100, mode: 'rollback', entities: [SHOT(100)] },
+            300,
+        );
+        CHECK(
+            BURST.frame(300).sample('b', 0).x === 100,
+            'rollback starts a new bounded clock epoch',
+        );
         const PAUSED = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' }),
             PAUSE_SOURCE = { x: 0, y: 0, color: 'red' },
-            PAUSE_SHOT = (generation = 0) => ({ id: 'p', generation, type: Shot, source: PAUSE_SOURCE });
+            PAUSE_SHOT = (generation = 0) => ({
+                id: 'p',
+                generation,
+                type: Shot,
+                source: PAUSE_SOURCE,
+            });
         for (let i = 0; i <= 2; i++) {
             PAUSE_SOURCE.x = i * 100;
             // 표시 시계는 프레임이 흘립니다: 표본을 받기 전에 그 시각의 프레임을 읽습니다.
             PAUSED.frame(i * 100);
-            PAUSED.capture({ revision: 0, sequence: i, timeMs: i * 100, entities: [PAUSE_SHOT()] }, i * 100);
+            PAUSED.capture(
+                { revision: 0, sequence: i, timeMs: i * 100, entities: [PAUSE_SHOT()] },
+                i * 100,
+            );
         }
         const BEFORE_PAUSE = PAUSED.frame(300),
             BEFORE_PATH = [];
@@ -599,16 +744,31 @@ export async function runFrameChecks(page) {
         );
         const SPEEDS = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' });
         for (let i = 0; i <= 10; i++) {
-            SPEEDS.capture({ revision: 0, sequence: i, timeMs: i * 100, entities: [SHOT(i * 100)] }, 0);
+            SPEEDS.capture(
+                { revision: 0, sequence: i, timeMs: i * 100, entities: [SHOT(i * 100)] },
+                0,
+            );
         }
         SPEEDS.setRate(0.5, 0);
-        CHECK(SPEEDS.frame(100).timeMs === 750, 'half-speed advances in canonical simulation milliseconds');
+        CHECK(
+            SPEEDS.frame(100).timeMs === 750,
+            'half-speed advances in canonical simulation milliseconds',
+        );
         SPEEDS.setRate(1, 100);
-        CHECK(SPEEDS.frame(150).timeMs === 800, 'normal speed continues without resetting the playhead');
+        CHECK(
+            SPEEDS.frame(150).timeMs === 800,
+            'normal speed continues without resetting the playhead',
+        );
         SPEEDS.setRate(2, 150);
-        CHECK(SPEEDS.frame(175).timeMs === 850, 'double speed advances the same simulation-time clock');
+        CHECK(
+            SPEEDS.frame(175).timeMs === 850,
+            'double speed advances the same simulation-time clock',
+        );
         SPEEDS.setRate(4, 175);
-        CHECK(SPEEDS.frame(187.5).timeMs === 900, 'quadruple speed advances the same simulation-time clock');
+        CHECK(
+            SPEEDS.frame(187.5).timeMs === 900,
+            'quadruple speed advances the same simulation-time clock',
+        );
         SPEEDS.setRate(0, 187.5);
         CHECK(
             SPEEDS.frame(1000).timeMs === 900 && SPEEDS.frame(1000).sample('b', 0).x === 900,
@@ -850,7 +1010,10 @@ export async function runFrameChecks(page) {
                 ],
             },
         ]);
-        CHECK(RUNTIME.frame(150).sample('shot', 0) === null, 'birth hidden before its display time');
+        CHECK(
+            RUNTIME.frame(150).sample('shot', 0) === null,
+            'birth hidden before its display time',
+        );
         CAPTURE(2, 200, [
             {
                 id: 'shot',
@@ -871,15 +1034,23 @@ export async function runFrameChecks(page) {
             model.x === 0 && model.y === 5 && model.color === 'red' && PATH.at(-1).y === 5,
             'birth first interval and path share a clock',
         );
-        CHECK(!('secret' in model) && Object.getPrototypeOf(model) === Object.prototype, 'detached declared data');
+        CHECK(
+            !('secret' in model) && Object.getPrototypeOf(model) === Object.prototype,
+            'detached declared data',
+        );
         frame = RUNTIME.frame(275);
         model = frame.sample('shot', 0);
         frame.pathInto('shot', 0, PATH);
         CHECK(
-            model.x === 5 && model.y === 10 && PATH.some((p) => p.timeMs === 50 && p.x === 0 && p.y === 10),
+            model.x === 5 &&
+                model.y === 10 &&
+                PATH.some((p) => p.timeMs === 50 && p.x === 0 && p.y === 10),
             'within-tick corner retained',
         );
-        CHECK(PATH.every((p) => p.timeMs <= 75) && PATH.at(-1).x === model.x, 'no future path; exact body endpoint');
+        CHECK(
+            PATH.every((p) => p.timeMs <= 75) && PATH.at(-1).x === model.x,
+            'no future path; exact body endpoint',
+        );
         let expired = false;
         try {
             const OLD = frame;
@@ -1054,7 +1225,11 @@ export async function runFrameChecks(page) {
         );
         const SELECTED = LOCAL.frame(50).sample('local', 0);
         CHECK(SELECTED.x === 5, 'local preview is immediate despite delayed authority');
-        const BOUNDED_LOCAL = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' }),
+        const BOUNDED_LOCAL = new PRESENTATION_RUNTIME({
+                stepMs: 100,
+                delayMs: 200,
+                clock: 'bounded',
+            }),
             BOUNDED_OWNER = { x: 0, y: 0 },
             BOUNDED_PREVIEW = { x: 20, y: 0 };
         BOUNDED_LOCAL.capture(
@@ -1098,10 +1273,15 @@ export async function runFrameChecks(page) {
         );
         const HANDOFF_DONE = BOUNDED_LOCAL.frame(480);
         CHECK(
-            HANDOFF_DONE.sample('local', 0).x === 10 && HANDOFF_DONE.modelFor(BOUNDED_PREVIEW) === null,
+            HANDOFF_DONE.sample('local', 0).x === 10 &&
+                HANDOFF_DONE.modelFor(BOUNDED_PREVIEW) === null,
             'preview handoff completes when the bounded display reaches authority',
         );
-        const PAUSED_PREVIEW = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' }),
+        const PAUSED_PREVIEW = new PRESENTATION_RUNTIME({
+                stepMs: 100,
+                delayMs: 200,
+                clock: 'bounded',
+            }),
             PAUSED_PREVIEW_SOURCE = { x: 0, y: 0 };
         PAUSED_PREVIEW.capture(
             {
@@ -1137,13 +1317,20 @@ export async function runFrameChecks(page) {
         CHECK(PAUSED_PREVIEW.frame(120).sample('a', 0).x === 12, 'preview at pause boundary');
         PAUSED_PREVIEW.setRate(0, 120);
         PAUSED_PREVIEW.releasePreview(300);
-        CHECK(PAUSED_PREVIEW.frame(300).sample('a', 0).x === 12, 'paused preview does not advance on wall time');
+        CHECK(
+            PAUSED_PREVIEW.frame(300).sample('a', 0).x === 12,
+            'paused preview does not advance on wall time',
+        );
         PAUSED_PREVIEW.setRate(1, 300);
         CHECK(
             PAUSED_PREVIEW.frame(300).sample('a', 0).x === 12,
             'preview release during pause resumes from the actual frozen pose without a jump',
         );
-        const CONTINUING_PREVIEW = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' }),
+        const CONTINUING_PREVIEW = new PRESENTATION_RUNTIME({
+                stepMs: 100,
+                delayMs: 200,
+                clock: 'bounded',
+            }),
             CONTINUING_OWNER = { x: 0, y: 0 };
         CONTINUING_PREVIEW.capture(
             {
@@ -1176,9 +1363,15 @@ export async function runFrameChecks(page) {
             },
             110,
         );
-        CHECK(CONTINUING_PREVIEW.frame(120).sample('a', 0).x === 12, 'preview is moving before pause');
+        CHECK(
+            CONTINUING_PREVIEW.frame(120).sample('a', 0).x === 12,
+            'preview is moving before pause',
+        );
         CONTINUING_PREVIEW.setRate(0, 120);
-        CHECK(CONTINUING_PREVIEW.frame(300).sample('a', 0).x === 12, 'active preview is frozen while paused');
+        CHECK(
+            CONTINUING_PREVIEW.frame(300).sample('a', 0).x === 12,
+            'active preview is frozen while paused',
+        );
         CONTINUING_PREVIEW.setRate(1, 300);
         CHECK(
             CONTINUING_PREVIEW.frame(300).sample('a', 0).x === 12 &&
@@ -1197,21 +1390,30 @@ export async function runFrameChecks(page) {
             },
             400,
         );
-        CHECK(CONTINUING_PREVIEW.frame(500).sample('a', 0).x === 14, 'new paused preview keeps the frozen frame');
+        CHECK(
+            CONTINUING_PREVIEW.frame(500).sample('a', 0).x === 14,
+            'new paused preview keeps the frozen frame',
+        );
         CONTINUING_PREVIEW.setRate(1, 500);
         CHECK(
             CONTINUING_PREVIEW.frame(500).sample('a', 0).x === 14 &&
                 CONTINUING_PREVIEW.frame(550).sample('a', 0).x === 22,
             'new preview received during pause starts from the frozen pose on resume',
         );
-        const SAME_TIME_PREVIEW = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, clock: 'bounded' });
+        const SAME_TIME_PREVIEW = new PRESENTATION_RUNTIME({
+            stepMs: 100,
+            delayMs: 200,
+            clock: 'bounded',
+        });
         const SAME_TIME_PUT = (i) =>
             SAME_TIME_PREVIEW.capture(
                 {
                     revision: 0,
                     sequence: i,
                     timeMs: i * 100,
-                    entities: [{ id: 'u', generation: 0, type: Actor, source: { x: i * 100, y: 0 } }],
+                    entities: [
+                        { id: 'u', generation: 0, type: Actor, source: { x: i * 100, y: 0 } },
+                    ],
                 },
                 200,
             );
@@ -1233,7 +1435,8 @@ export async function runFrameChecks(page) {
         SAME_TIME_PREVIEW.releasePreview(200);
         const PREVIEW_BEFORE_CAPTURE = SAME_TIME_PREVIEW.frame(200);
         CHECK(
-            PREVIEW_BEFORE_CAPTURE.timeMs === 700 && PREVIEW_BEFORE_CAPTURE.sample('u', 0).x === 900,
+            PREVIEW_BEFORE_CAPTURE.timeMs === 700 &&
+                PREVIEW_BEFORE_CAPTURE.sample('u', 0).x === 900,
             'preview is sampled on its bounded handoff clock',
         );
         SAME_TIME_PUT(11);
@@ -1349,7 +1552,10 @@ export async function runFrameChecks(page) {
         const READ = (now) => {
             const F = ATTACK.frame(now),
                 P = F.sample('a', 0);
-            CHECK(F.modelFor(A) === P && F.modelFor(P) === P, 'same display time uses same attack model');
+            CHECK(
+                F.modelFor(A) === P && F.modelFor(P) === P,
+                'same display time uses same attack model',
+            );
             return P;
         };
         let p = READ(250);
@@ -1361,9 +1567,15 @@ export async function runFrameChecks(page) {
                 p.optional.x === 3,
             'object to null retains complete old state while body moves',
         );
-        CHECK(Number.isFinite(1 - p.pending.left / p.pending.total), 'pending attack/muzzle charge stays finite');
+        CHECK(
+            Number.isFinite(1 - p.pending.left / p.pending.total),
+            'pending attack/muzzle charge stays finite',
+        );
         p = READ(300);
-        CHECK(p.pending === null && p.optional === null, 'object to null switches exactly at display boundary');
+        CHECK(
+            p.pending === null && p.optional === null,
+            'object to null switches exactly at display boundary',
+        );
         A.x = 30;
         A.pending = {
             left: 0.5,
@@ -1378,7 +1590,10 @@ export async function runFrameChecks(page) {
         CHECK(READ(399).pending === null, 'null to object stays null until its display boundary');
         p = READ(400);
         CHECK(
-            p.pending.left === 0.3 && p.pending.total === 0.4 && p.pending.tip.x === 9 && !('optional' in p),
+            p.pending.left === 0.3 &&
+                p.pending.total === 0.4 &&
+                p.pending.tip.x === 9 &&
+                !('optional' in p),
             'null to object publishes complete target, missing shape preserved',
         );
         p = READ(450);
@@ -1388,7 +1603,10 @@ export async function runFrameChecks(page) {
         );
         p = READ(500);
         CHECK(
-            p.pending.target === 4 && p.pending.left === 0.5 && p.pending.tip === null && p.optional.x === 7,
+            p.pending.target === 4 &&
+                p.pending.left === 0.5 &&
+                p.pending.tip === null &&
+                p.optional.x === 7,
             'new keyed state and optional structure arrive together',
         );
         const SEEDED = new PRESENTATION_RUNTIME({
@@ -1511,7 +1729,10 @@ export async function runFrameChecks(page) {
             'preview release corrects its local pose without resurrecting buffered attack state',
         );
         p = RELEASED.frame(200).sample('a', 0);
-        CHECK(p.x === 10 && p.pending === null, 'released authority reaches its original display boundary');
+        CHECK(
+            p.x === 10 && p.pending === null,
+            'released authority reaches its original display boundary',
+        );
         // A malformed later entity must leave an already displayed, warmed-up history usable; the next valid
         // packet with the same sequence can recover without replacing the live model or its path.
         const RECOVERING = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 100 });
@@ -1556,7 +1777,10 @@ export async function runFrameChecks(page) {
         );
         for (let i = 11; i <= 24; i++) {
             CHECK(
-                RECOVERING.capture({ revision: 0, sequence: i, timeMs: i * 100, entities: [SHOT(i * 10)] }, i * 100),
+                RECOVERING.capture(
+                    { revision: 0, sequence: i, timeMs: i * 100, entities: [SHOT(i * 10)] },
+                    i * 100,
+                ),
                 'valid retry and captures without intervening draws are accepted',
             );
         }
@@ -1569,9 +1793,15 @@ export async function runFrameChecks(page) {
         {
             // Repeated revisions can reuse retired storage before continuous history ever fills.
             const REVISIONS = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 100 });
-            REVISIONS.capture({ revision: 0, sequence: 0, timeMs: 100, mode: 'reset', entities: [SHOT(10)] }, 100);
+            REVISIONS.capture(
+                { revision: 0, sequence: 0, timeMs: 100, mode: 'reset', entities: [SHOT(10)] },
+                100,
+            );
             const FIRST_MODEL = REVISIONS.frame(100).sample('b', 0);
-            REVISIONS.capture({ revision: 1, sequence: 0, timeMs: 0, mode: 'rollback', entities: [SHOT(30)] }, 150);
+            REVISIONS.capture(
+                { revision: 1, sequence: 0, timeMs: 0, mode: 'rollback', entities: [SHOT(30)] },
+                150,
+            );
             const ROLLBACK_FRAME = REVISIONS.frame(150),
                 ROLLBACK_MODEL = ROLLBACK_FRAME.sample('b', 0),
                 ROLLBACK_PATH = [];
@@ -1580,10 +1810,19 @@ export async function runFrameChecks(page) {
                 ROLLBACK_MODEL.x === 30 && !REVISIONS.isModel(FIRST_MODEL) && FIRST_MODEL.x === 10,
                 'rollback replaces the model while leaving the retired model object untouched',
             );
-            const LOAD = { revision: 2, sequence: 0, timeMs: 20, mode: 'load', entities: [SHOT(45)] };
+            const LOAD = {
+                revision: 2,
+                sequence: 0,
+                timeMs: 20,
+                mode: 'load',
+                entities: [SHOT(45)],
+            };
             let invalidLoad = false;
             try {
-                REVISIONS.capture({ ...LOAD, entities: [...LOAD.entities, { ...SHOT(NaN), id: 'bad' }] }, 200);
+                REVISIONS.capture(
+                    { ...LOAD, entities: [...LOAD.entities, { ...SHOT(NaN), id: 'bad' }] },
+                    200,
+                );
             } catch (error) {
                 invalidLoad = error instanceof TypeError;
             }
@@ -1612,9 +1851,23 @@ export async function runFrameChecks(page) {
         }
         {
             // Final samples use their own simulation time and ordinary history/path sampling.
-            const LIFETIME = new PRESENTATION_RUNTIME({ stepMs: 100, delayMs: 200, snapDistance: 20 });
-            const PACKET = (sequence, entities) => ({ revision: 0, sequence, timeMs: sequence * 100, entities });
-            const BODY = (id, x) => ({ id, generation: 0, type: Shot, source: { x, y: 0, color: 'red' } });
+            const LIFETIME = new PRESENTATION_RUNTIME({
+                stepMs: 100,
+                delayMs: 200,
+                snapDistance: 20,
+            });
+            const PACKET = (sequence, entities) => ({
+                revision: 0,
+                sequence,
+                timeMs: sequence * 100,
+                entities,
+            });
+            const BODY = (id, x) => ({
+                id,
+                generation: 0,
+                type: Shot,
+                source: { x, y: 0, color: 'red' },
+            });
             LIFETIME.capture({ ...PACKET(0, [BODY('long', 0)]), mode: 'reset' }, 0);
             LIFETIME.capture(PACKET(1, [BODY('long', 100)]), 100);
             const SHORT = {
@@ -1631,7 +1884,10 @@ export async function runFrameChecks(page) {
                 invalidTerminal = error instanceof RangeError;
             }
             CHECK(invalidTerminal, 'terminal time outside the packet is rejected before commit');
-            CHECK(LIFETIME.capture(PACKET(2, [LONG, SHORT]), 200), 'valid retry accepts both terminal lifetimes');
+            CHECK(
+                LIFETIME.capture(PACKET(2, [LONG, SHORT]), 200),
+                'valid retry accepts both terminal lifetimes',
+            );
             LIFETIME.capture(PACKET(3, []), 300);
             CHECK(
                 LIFETIME.frame(309).sample('short', 0) === null &&
@@ -1662,13 +1918,28 @@ export async function runFrameChecks(page) {
                 ]),
                 50,
             );
-            CHECK(BURST.frame(75).sample('burst', 0).x === 40, 'single-tick lifetime follows bounded replay rate');
+            CHECK(
+                BURST.frame(75).sample('burst', 0).x === 40,
+                'single-tick lifetime follows bounded replay rate',
+            );
             BURST.setRate(0, 75);
-            CHECK(BURST.frame(100).sample('burst', 0).x === 40, 'pause freezes a terminal interval');
+            CHECK(
+                BURST.frame(100).sample('burst', 0).x === 40,
+                'pause freezes a terminal interval',
+            );
             BURST.setRate(2, 100);
-            CHECK(BURST.frame(115).sample('burst', 0) === null, 'resume reaches the exact terminal boundary');
-            BURST.capture({ revision: 1, sequence: 0, timeMs: 0, mode: 'rollback', entities: [] }, 120);
-            CHECK(BURST.frame(120).sample('burst', 0) === null, 'rollback discards abandoned terminal lifetimes');
+            CHECK(
+                BURST.frame(115).sample('burst', 0) === null,
+                'resume reaches the exact terminal boundary',
+            );
+            BURST.capture(
+                { revision: 1, sequence: 0, timeMs: 0, mode: 'rollback', entities: [] },
+                120,
+            );
+            CHECK(
+                BURST.frame(120).sample('burst', 0) === null,
+                'rollback discards abandoned terminal lifetimes',
+            );
         }
         return {
             captureDeadline: 'PASS',

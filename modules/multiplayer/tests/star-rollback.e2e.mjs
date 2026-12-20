@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { createCowComponent } from '../../../dist/deterministic.js';
 import { MultiplayerController } from '../../../dist/multiplayer.js';
 
-const GROUP = { id: 'star-rollback', epoch: 1, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
+const GROUP = {
+    id: 'star-rollback',
+    epoch: 1,
+    hostId: 'relay',
+    hostKind: 'server',
+    players: ['a', 'b'],
+};
 function controller(rollback) {
     return new MultiplayerController({
         protocol: 'star-rollback-verification',
@@ -53,7 +59,9 @@ function controller(rollback) {
     ONLINE.advanceFrame({ now: 51, replica: WORLD });
     assert.equal(WORLD.confirmedBoundary, 2);
     assert.equal(value, 3);
-    console.log('Star rollback receipts: synchronous in-send rejection queues and cancels prediction PASS');
+    console.log(
+        'Star rollback receipts: synchronous in-send rejection queues and cancels prediction PASS',
+    );
 }
 
 // A world whose snapshot is a large object graph predicts from graphs instead
@@ -131,7 +139,11 @@ function controller(rollback) {
 // 회복을 예측한 뒤 두 틱 동안 독 피해를 받는다. 서버가 회복 없이 첫 틱을
 // 확정하면 합류자는 보정된 첫 틱을, 기존 플레이어는 재예측한 두 번째 틱을 본다.
 {
-    const ONLINE = controller({ windowTicks: 3, reservationLeadTicks: 0, confirmedSnapshotIntervalTicks: 1 });
+    const ONLINE = controller({
+        windowTicks: 3,
+        reservationLeadTicks: 0,
+        confirmedSnapshotIntervalTicks: 1,
+    });
     const HOST = ONLINE.createHost({ group: GROUP });
     const HP = createCowComponent({ capacity: 4, blockSize: 2, ArrayType: Uint8Array });
     for (let id = 0; id < 4; id++) {
@@ -183,7 +195,9 @@ function controller(rollback) {
     assert.equal(exportsRequested, 1);
     assert.equal(WORLD.resetPrediction(), true);
     assert.deepEqual([HP.get(0), potions], [55, 1]);
-    console.log('Star rollback COW: corrected potion, replayed poison and confirmed-only join PASS');
+    console.log(
+        'Star rollback COW: corrected potion, replayed poison and confirmed-only join PASS',
+    );
 }
 
 // 예측하면서 두 틱씩 확정한다. 먼저 표시한 효과, 중간 합류 요청, 뒤늦은
@@ -243,7 +257,8 @@ function controller(rollback) {
             confirmed: CONFIRMED,
             corrections: CORRECTIONS,
             effects: EFFECTS,
-            advance: (now, recovering = false) => ONLINE.advanceFrame({ now, replica: WORLD, recovering }),
+            advance: (now, recovering = false) =>
+                ONLINE.advanceFrame({ now, replica: WORLD, recovering }),
             read: () => ({ ...state }),
         };
     }
@@ -281,7 +296,10 @@ function controller(rollback) {
     assert.deepEqual(P.saves, [0, 1, 2, 3, 4, 5, 6, 4, 7, 8]); // 4만 보충하고 5·6은 건너뛴다.
     assert.deepEqual(JOINER.saves, [2, 3, 4]); // 합류 시점의 첫 기준점과 새로 확정한 두 틱.
     assert.throws(() => controller({ confirmedSnapshotIntervalTicks: 0 }), RangeError);
-    assert.throws(() => controller({ confirmedSnapshotIntervalTicks: 3, checksumIntervalTicks: 5 }), RangeError);
+    assert.throws(
+        () => controller({ confirmedSnapshotIntervalTicks: 3, checksumIntervalTicks: 5 }),
+        RangeError,
+    );
     for (const LIMIT of [1, 2]) {
         const SMALL = new MultiplayerController({
             protocol: 'small-journal',
@@ -314,7 +332,11 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
     }
     const STORAGE =
         MODE === 'graph'
-            ? { saveGraph: capture, loadGraph: (graph) => (state = { ...graph }), exportConfirmed: encode }
+            ? {
+                  saveGraph: capture,
+                  loadGraph: (graph) => (state = { ...graph }),
+                  exportConfirmed: encode,
+              }
             : {
                   reuseHistoryBuffers: MODE === 'reused-bytes',
                   save: () => encode(capture()),
@@ -393,7 +415,11 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
         { tick: 3, score: 12 }, // 보정 중 새로 확정할 3번 경계 하나만 저장
         { tick: 6, score: 34 },
     ]);
-    console.log('Star rollback default: no speculative replay saves; shared confirmed snapshots', MODE, 'PASS');
+    console.log(
+        'Star rollback default: no speculative replay saves; shared confirmed snapshots',
+        MODE,
+        'PASS',
+    );
 }
 
 // 7틱에 들어온 플레이어가 절대 경계 9·12·15를 미리 지난다.
@@ -446,7 +472,11 @@ function promotionMatch(mode, options = {}) {
                   loadGraph: restore,
                   estimateGraphBytes: () => 2,
                   exportConfirmed(graph) {
-                      assert.equal(graph, GRAPHS.get(graph.tick), '승격할 때 새 그래프를 만들지 않는다');
+                      assert.equal(
+                          graph,
+                          GRAPHS.get(graph.tick),
+                          '승격할 때 새 그래프를 만들지 않는다',
+                      );
                       return encode(graph);
                   },
               }
@@ -592,7 +622,11 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
     const FULL = promotionMatch(MODE, { maxHistoryBytes: 7 });
     assert.throws(() => FULL.advance(0), { code: 'history-capacity', requiredBytes: 8 });
     assert.equal(FULL.world.failed, true);
-    console.log('Star snapshot promotion: no save-only replay, one repair, reset and retained budget', MODE, 'PASS');
+    console.log(
+        'Star snapshot promotion: no save-only replay, one repair, reset and retained budget',
+        MODE,
+        'PASS',
+    );
 }
 
 // 7틱에 입장했어도 첫 정규 저장은 9다. 8틱 멤버십을 적용한 뒤 9틱을 승격한다.
@@ -658,7 +692,9 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
     assert.equal(WORLD.resetPrediction(), true);
     assert.deepEqual(state, { tick: 11, score: 16 });
     assert.deepEqual(SAVES, [7, 9, 12, 12, 15]);
-    console.log('Star confirmed interval: retained join graph, sealed membership tail and exact reset PASS');
+    console.log(
+        'Star confirmed interval: retained join graph, sealed membership tail and exact reset PASS',
+    );
 }
 
 // 강제 무효화로 재실행하는 도중 새로 수락된 명령도 즉시 처리한다.
@@ -729,8 +765,13 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
         snapshotBytes: 200,
     });
     assert.equal(WORLD.failed, true);
-    assert.throws(() => WORLD.rejectReservation({ sequence: 0, tick: 0, status: 'late' }), /failed/);
-    console.log('Star rollback graphs: estimate budget fails explicitly, failed receipts still throw PASS');
+    assert.throws(
+        () => WORLD.rejectReservation({ sequence: 0, tick: 0, status: 'late' }),
+        /failed/,
+    );
+    console.log(
+        'Star rollback graphs: estimate budget fails explicitly, failed receipts still throw PASS',
+    );
 }
 
 // Graph estimates get their own budget: maxGraphHistoryBytes may exceed the
@@ -739,7 +780,11 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
 // this; nothing here allocates the declared sizes.
 {
     const MIB = 1024 * 1024;
-    const ONLINE = controller({ windowTicks: 12, reservationLeadTicks: 0, maxGraphHistoryBytes: 192 * MIB });
+    const ONLINE = controller({
+        windowTicks: 12,
+        reservationLeadTicks: 0,
+        maxGraphHistoryBytes: 192 * MIB,
+    });
     assert.equal(ONLINE.settings.rollback.maxHistoryBytes, 64 * MIB);
     assert.equal(ONLINE.settings.rollback.maxGraphHistoryBytes, 192 * MIB);
     let value = 0;
@@ -766,7 +811,9 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
         snapshotBytes: 200 * MIB,
     });
     assert.equal(WORLD.failed, true);
-    console.log('Star rollback graphs: maxGraphHistoryBytes past 64 MiB allowed, overflow fails explicitly PASS');
+    console.log(
+        'Star rollback graphs: maxGraphHistoryBytes past 64 MiB allowed, overflow fails explicitly PASS',
+    );
 }
 
 // The byte budget keeps its 64 MiB cap, the graph budget caps at 512 MiB, and
@@ -774,8 +821,15 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
 {
     const MIB = 1024 * 1024;
     assert.throws(() => controller({ windowTicks: 3, maxHistoryBytes: 64 * MIB + 1 }), RangeError);
-    assert.throws(() => controller({ windowTicks: 3, maxGraphHistoryBytes: 512 * MIB + 1 }), RangeError);
-    const ONLINE = controller({ windowTicks: 3, reservationLeadTicks: 0, maxGraphHistoryBytes: 512 * MIB });
+    assert.throws(
+        () => controller({ windowTicks: 3, maxGraphHistoryBytes: 512 * MIB + 1 }),
+        RangeError,
+    );
+    const ONLINE = controller({
+        windowTicks: 3,
+        reservationLeadTicks: 0,
+        maxGraphHistoryBytes: 512 * MIB,
+    });
     assert.throws(
         () =>
             ONLINE.createRollbackReplica({
@@ -787,12 +841,18 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
     );
     // Unset, the graph budget follows maxHistoryBytes (no settings entry).
     assert.equal('maxGraphHistoryBytes' in controller({ windowTicks: 3 }).settings.rollback, false);
-    console.log('Star rollback budgets: byte cap kept, graph cap 512 MiB, byte-adapter misconfiguration rejected PASS');
+    console.log(
+        'Star rollback budgets: byte cap kept, graph cap 512 MiB, byte-adapter misconfiguration rejected PASS',
+    );
 }
 
 // Handoff asks for the exact applied cutoff even between retained checkpoint grid points.
 {
-    const ONLINE = controller({ windowTicks: 4, reservationLeadTicks: 0, confirmedSnapshotIntervalTicks: 4 });
+    const ONLINE = controller({
+        windowTicks: 4,
+        reservationLeadTicks: 0,
+        confirmedSnapshotIntervalTicks: 4,
+    });
     const HOST = ONLINE.createHost({ group: GROUP });
     let value = 0;
     const WORLD = ONLINE.createRollbackReplica({
@@ -817,5 +877,7 @@ for (const MODE of ['graph', 'bytes', 'reused-bytes']) {
     assert.deepEqual(WORLD.saveExactConfirmed(2), { tick: 2, bytes: Uint8Array.of(2) });
     assert.equal(WORLD.tick, 2);
     assert.deepEqual(WORLD.saveConfirmed(), { tick: 0, bytes: Uint8Array.of(0) });
-    console.log('Star rollback cutover: exact confirmed export between grids without retaining extra snapshots PASS');
+    console.log(
+        'Star rollback cutover: exact confirmed export between grids without retaining extra snapshots PASS',
+    );
 }

@@ -11,7 +11,10 @@ export class BoundedPlayhead {
         this.stepMs = stepMs;
         this.delayMs = delayMs;
         this.historyDelayMs = adaptiveMaxDelayMs ?? delayMs;
-        this.pacing = adaptiveMaxDelayMs === undefined ? null : new AdaptivePacing(stepMs, delayMs, adaptiveMaxDelayMs);
+        this.pacing =
+            adaptiveMaxDelayMs === undefined
+                ? null
+                : new AdaptivePacing(stepMs, delayMs, adaptiveMaxDelayMs);
         this.latest = -Infinity;
         this.time = 0;
         this.wall = 0;
@@ -39,13 +42,22 @@ export class BoundedPlayhead {
             return null;
         }
         const DEADLINE = this.nextTickNeededAt();
-        if (!Number.isFinite(DEADLINE) || DEADLINE <= nowMs || this.sample(nowMs) < this.#historyFloor(nextTimeMs)) {
+        if (
+            !Number.isFinite(DEADLINE) ||
+            DEADLINE <= nowMs ||
+            this.sample(nowMs) < this.#historyFloor(nextTimeMs)
+        ) {
             return null;
         }
         return DEADLINE;
     }
     observeFrame(nowMs, waitingForTick) {
-        if (!this.pacing || waitingForTick === undefined || this.rate !== 1 || this.terminalEnd !== null) {
+        if (
+            !this.pacing ||
+            waitingForTick === undefined ||
+            this.rate !== 1 ||
+            this.terminalEnd !== null
+        ) {
             return;
         }
         this.pacing.feedback.observe(nowMs, waitingForTick ? this.nextTickNeededAt() : null);
@@ -57,7 +69,10 @@ export class BoundedPlayhead {
         if (this.rate === 0) {
             return this.time;
         }
-        return Math.min(this.terminalEnd ?? this.latest, this.time + (nowMs - this.wall) * this.effectiveRate);
+        return Math.min(
+            this.terminalEnd ?? this.latest,
+            this.time + (nowMs - this.wall) * this.effectiveRate,
+        );
     }
     // 표본을 넣을 시각. displayMs는 지금 표시 시계(마지막으로 읽은 프레임 시각), nowMs는 표본이 나온 시각
     // (틱 예정 시각·수신 시각, displayMs보다 과거가 아닌 값)입니다.

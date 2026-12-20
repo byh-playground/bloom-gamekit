@@ -113,7 +113,10 @@ export function inferFieldResets(policies, previous, target, timeMs, reset) {
         const TOLERANCE =
             1e-6 * CLOCK.unitsPerMs +
             Number.EPSILON * 16 * Math.max(1, FROM, TO) +
-            Number.EPSILON * 16 * Math.max(Math.abs(timeMs), Math.abs(previous.timeMs)) * CLOCK.unitsPerMs;
+            Number.EPSILON *
+                16 *
+                Math.max(Math.abs(timeMs), Math.abs(previous.timeMs)) *
+                CLOCK.unitsPerMs;
         if (Math.abs(TO - EXPECTED) > TOLERANCE) {
             for (const INDEX of CLOCK.scope) {
                 reset.add(INDEX);
