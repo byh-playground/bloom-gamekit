@@ -11,7 +11,12 @@ const TIME = (value, name) => {
     return value;
 };
 function displayOptions(value) {
-    if (!value || typeof value !== 'object' || !Number.isFinite(value.stepMs) || value.stepMs <= 0) {
+    if (
+        !value ||
+        typeof value !== 'object' ||
+        !Number.isFinite(value.stepMs) ||
+        value.stepMs <= 0
+    ) {
         throw new RangeError('display.stepMs must be positive milliseconds');
     }
     TIME(value.maxLatenessMs, 'display.maxLatenessMs');
@@ -41,7 +46,13 @@ export function presentationEventKey(event) {
     if (typeof event.kind !== 'string' || !event.kind) {
         throw new TypeError('kind required');
     }
-    return JSON.stringify([event.tick, event.sequence, event.entityId, event.generation, event.kind]);
+    return JSON.stringify([
+        event.tick,
+        event.sequence,
+        event.entityId,
+        event.generation,
+        event.kind,
+    ]);
 }
 /** Presentation order of due records: display time, then tick, then sequence. */
 function compareDue(a, b) {
@@ -53,7 +64,13 @@ function compareDue(a, b) {
 }
 /** Resource journal, not simulation history. Clock is explicit and independent of tick rate. */
 export class PresentationEventQueue {
-    constructor({ adapters, retentionTicks = 120, maxPending = 100000, nowMs = 0, display = null } = {}) {
+    constructor({
+        adapters,
+        retentionTicks = 120,
+        maxPending = 100000,
+        nowMs = 0,
+        display = null,
+    } = {}) {
         if (!adapters || typeof adapters !== 'object') {
             throw new TypeError('adapters required');
         }
@@ -114,7 +131,12 @@ export class PresentationEventQueue {
     /** Select display scheduling after handshake, before any event or authority confirmation. */
     configureDisplay(display) {
         this._ready();
-        if (this.display || this.records.size || this.confirmedTick !== -1 || this.rollbackFrom !== null) {
+        if (
+            this.display ||
+            this.records.size ||
+            this.confirmedTick !== -1 ||
+            this.rollbackFrom !== null
+        ) {
             throw new Error('display scheduling must be configured before events or confirmation');
         }
         this.display = displayOptions(display);
@@ -276,7 +298,9 @@ export class PresentationEventQueue {
             throw new RangeError('policy must be confirmed or speculative');
         }
         if (POLICY === 'speculative' && ADAPTER.reversible !== true) {
-            throw new Error('speculation requires reversible resources; played one-shot sounds cannot be unplayed');
+            throw new Error(
+                'speculation requires reversible resources; played one-shot sounds cannot be unplayed',
+            );
         }
         let delivery = null,
             requestedDuration = event.durationMs,
@@ -285,7 +309,9 @@ export class PresentationEventQueue {
             const CLASSIFICATION = this.display.classify ? this.display.classify(event) : null;
             if (
                 this.display.classify &&
-                (!CLASSIFICATION || typeof CLASSIFICATION !== 'object' || Array.isArray(CLASSIFICATION))
+                (!CLASSIFICATION ||
+                    typeof CLASSIFICATION !== 'object' ||
+                    Array.isArray(CLASSIFICATION))
             ) {
                 throw new TypeError('display.classify must return an object');
             }
@@ -302,8 +328,13 @@ export class PresentationEventQueue {
         }
         const DELIVERY = delivery,
             REQUESTED_DURATION = requestedDuration;
-        if (this.display && (!Number.isFinite(phase) || phase < 0 || phase > 1 || (event.tick === 0 && phase !== 1))) {
-            throw new RangeError('display phase must be between zero and one within a positive tick');
+        if (
+            this.display &&
+            (!Number.isFinite(phase) || phase < 0 || phase > 1 || (event.tick === 0 && phase !== 1))
+        ) {
+            throw new RangeError(
+                'display phase must be between zero and one within a positive tick',
+            );
         }
         const EVENT_TIME = this.display ? (event.tick - 1 + phase) * this.display.stepMs : null;
         if (this.display && !Number.isFinite(EVENT_TIME)) {
@@ -366,7 +397,12 @@ export class PresentationEventQueue {
                     this._start(record);
                 }
             }
-            if (record.confirmed && record.state === 'pending' && this.display && record.delivery === 'confirmation') {
+            if (
+                record.confirmed &&
+                record.state === 'pending' &&
+                this.display &&
+                record.delivery === 'confirmation'
+            ) {
                 this._start(record);
             } else if (record.confirmed && record.state === 'pending' && this.display) {
                 if (this.display.active) {
@@ -481,7 +517,11 @@ export class PresentationEventQueue {
                 RECORD.confirmed = true;
                 if (RECORD.state === 'starting' && this.display && !WAS_CONFIRMED) {
                     RECORD.confirmOnStart = true;
-                } else if (RECORD.state === 'pending' && this.display && RECORD.delivery === 'confirmation') {
+                } else if (
+                    RECORD.state === 'pending' &&
+                    this.display &&
+                    RECORD.delivery === 'confirmation'
+                ) {
                     this._start(RECORD);
                 } else if (RECORD.state === 'pending' && this.display && !this.display.active) {
                     this._stop(RECORD, 'hidden');
@@ -491,7 +531,11 @@ export class PresentationEventQueue {
                 } else if (RECORD.state === 'pending') {
                     this._start(RECORD);
                 }
-                if (this.display && RECORD.state === 'active' && (!WAS_CONFIRMED || RECORD.confirmOnStart)) {
+                if (
+                    this.display &&
+                    RECORD.state === 'active' &&
+                    (!WAS_CONFIRMED || RECORD.confirmOnStart)
+                ) {
                     RECORD.confirmOnStart = true;
                     RECORD.adapter.confirm?.(RECORD.handle, RECORD.event);
                     RECORD.confirmOnStart = false;
@@ -629,7 +673,9 @@ export class PresentationEventQueue {
                 const EVENT_MS = RECORD.presentationTimeMs;
                 // Both tick→time and presentation clock arithmetic can round at fractional TPS.
                 const ROUNDING =
-                    Math.max(Math.abs(EVENT_MS), Math.abs(frame.timeMs), DISPLAY.stepMs) * Number.EPSILON * 4;
+                    Math.max(Math.abs(EVENT_MS), Math.abs(frame.timeMs), DISPLAY.stepMs) *
+                    Number.EPSILON *
+                    4;
                 if (EVENT_MS <= frame.timeMs + ROUNDING) {
                     let at = DUE.length;
                     DUE.push(RECORD);
@@ -649,7 +695,10 @@ export class PresentationEventQueue {
                 }
                 const EVENT_MS = RECORD.presentationTimeMs,
                     AGE_MS = Math.max(0, frame.timeMs - EVENT_MS);
-                if (AGE_MS > DISPLAY.maxLatenessMs || (RECORD.durationMs > 0 && AGE_MS >= RECORD.durationMs)) {
+                if (
+                    AGE_MS > DISPLAY.maxLatenessMs ||
+                    (RECORD.durationMs > 0 && AGE_MS >= RECORD.durationMs)
+                ) {
                     this._stop(RECORD, 'expired');
                     this.stats.expired++;
                     continue;

@@ -89,12 +89,15 @@
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed / 4294967296;
     };
-    const PLACEMENTS = Array.from({ length: ACTORS_PER_SPECIES * SPECIES.length }, (_unused, index) => ({
-        species: index % SPECIES.length,
-        player: Math.floor(index / SPECIES.length),
-        x: 40 + RANDOM() * (WIDTH - 80),
-        y: 40 + RANDOM() * (HEIGHT - 80),
-    }));
+    const PLACEMENTS = Array.from(
+        { length: ACTORS_PER_SPECIES * SPECIES.length },
+        (_unused, index) => ({
+            species: index % SPECIES.length,
+            player: Math.floor(index / SPECIES.length),
+            x: 40 + RANDOM() * (WIDTH - 80),
+            y: 40 + RANDOM() * (HEIGHT - 80),
+        }),
+    );
     const DRAW_FRAME = (timeMs, shapes) => {
         CONTEXT.beginFrame({ width: WIDTH, height: HEIGHT, clearColor: [0.06, 0.1, 0.14, 1] });
         const STARTED = performance.now();

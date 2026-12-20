@@ -27,7 +27,8 @@ const IMAGES = Object.freeze({
     share: 'pwa/share.png',
 });
 // 커밋에 고정된 gamekit 배포물은 바뀌지 않으므로 cache-first가 안전합니다.
-const GAMEKIT_URL = /https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@[0-9a-f]{40}\/[A-Za-z0-9._/-]+/;
+const GAMEKIT_URL =
+    /https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@[0-9a-f]{40}\/[A-Za-z0-9._/-]+/;
 const TEXT_FILE = /\.(?:html?|m?js|css|json|webmanifest|svg|txt)$/i;
 const OPTION_KEYS = new Set([
     'chromium',
@@ -76,10 +77,15 @@ const CANONICAL = (path, bytes) => {
 };
 // 따옴표가 덜 필요한 쪽으로 감쌉니다. Prettier(html)와 같은 규칙이라 게임의 format이 따옴표를 바꾸지 않습니다.
 const ATTRIBUTE = (value) => {
-    const TEXT = String(value).replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]);
+    const TEXT = String(value).replace(
+        /[&<>]/g,
+        (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char],
+    );
     const DOUBLE = (TEXT.match(/"/g) ?? []).length;
     const SINGLE = (TEXT.match(/'/g) ?? []).length;
-    return DOUBLE > SINGLE ? `'${TEXT.replace(/'/g, '&apos;')}'` : `"${TEXT.replace(/"/g, '&quot;')}"`;
+    return DOUBLE > SINGLE
+        ? `'${TEXT.replace(/'/g, '&apos;')}'`
+        : `"${TEXT.replace(/"/g, '&quot;')}"`;
 };
 
 function fail(message) {
@@ -115,7 +121,10 @@ function readOptions(options) {
             fail(`${KEY} must be a non-empty string`);
         }
     }
-    if (options.maskableIcon !== undefined && (typeof options.maskableIcon !== 'string' || !options.maskableIcon)) {
+    if (
+        options.maskableIcon !== undefined &&
+        (typeof options.maskableIcon !== 'string' || !options.maskableIcon)
+    ) {
         fail('maskableIcon must be a non-empty string when given');
     }
     for (const KEY of ['themeColor', 'backgroundColor']) {
@@ -126,7 +135,10 @@ function readOptions(options) {
     if (typeof options.check !== 'boolean') {
         fail('check must be true or false');
     }
-    if (options.crossOriginIsolation !== undefined && typeof options.crossOriginIsolation !== 'boolean') {
+    if (
+        options.crossOriginIsolation !== undefined &&
+        typeof options.crossOriginIsolation !== 'boolean'
+    ) {
         fail('crossOriginIsolation must be true or false when given');
     }
     let site;
@@ -162,7 +174,10 @@ async function readSource(cwd, path, label) {
 async function rasterize(chromium, sources, jobs) {
     const BROWSER = await chromium.launch();
     try {
-        const PAGE = await BROWSER.newPage({ viewport: { width: 64, height: 64 }, deviceScaleFactor: 1 });
+        const PAGE = await BROWSER.newPage({
+            viewport: { width: 64, height: 64 },
+            deviceScaleFactor: 1,
+        });
         for (const [LABEL, { svg: SVG, aspect: ASPECT }] of Object.entries(sources)) {
             const PROBLEM = await PAGE.evaluate(
                 ({ svg, aspect }) => {
@@ -248,7 +263,9 @@ function headBlock(html, tags) {
         html.indexOf(MARKER_START, START + 1) >= 0 ||
         html.indexOf(MARKER_END, END + 1) >= 0
     ) {
-        fail(`html needs exactly one "${MARKER_START}" followed by one "${MARKER_END}" inside <head>`);
+        fail(
+            `html needs exactly one "${MARKER_START}" followed by one "${MARKER_END}" inside <head>`,
+        );
     }
     const HEAD_END = html.search(/<\/head\s*>/i);
     if (HEAD_END < 0 || END > HEAD_END) {
@@ -261,14 +278,20 @@ function headBlock(html, tags) {
         /<link\b[^>]*\brel\s*=\s*["']?(?:manifest|icon|apple-touch-icon)\b[^>]*>|<meta\b[^>]*\b(?:name\s*=\s*["']?(?:theme-color|description|apple-mobile-web-app-title|twitter:[\w:-]+)|property\s*=\s*["']?og:[\w:-]+)\b[^>]*>/gi,
     );
     if (CONFLICTS) {
-        fail(`remove these tags outside the bloom-pwa markers (they are generated): ${CONFLICTS.join(' ')}`);
+        fail(
+            `remove these tags outside the bloom-pwa markers (they are generated): ${CONFLICTS.join(' ')}`,
+        );
     }
     const EOL = html.includes('\r\n') ? '\r\n' : '\n';
     const INDENT = BEFORE.slice(BEFORE.lastIndexOf('\n') + 1);
     if (INDENT.trim() !== '') {
         fail(`"${MARKER_START}" must be on its own line`);
     }
-    return [BEFORE + MARKER_START, ...tags.map((tag) => INDENT + tag), INDENT + MARKER_END + AFTER].join(EOL);
+    return [
+        BEFORE + MARKER_START,
+        ...tags.map((tag) => INDENT + tag),
+        INDENT + MARKER_END + AFTER,
+    ].join(EOL);
 }
 
 // sw.js 본문입니다. 함수 소스를 그대로 sw.js에 써서 설정(config)과 함께 실행합니다.
@@ -295,7 +318,12 @@ function serviceWorker(config) {
                     .then((keys) =>
                         Promise.all(
                             keys
-                                .filter((key) => key.startsWith(PREFIX) && key !== RUNTIME && key !== GAMEKIT_CACHE)
+                                .filter(
+                                    (key) =>
+                                        key.startsWith(PREFIX) &&
+                                        key !== RUNTIME &&
+                                        key !== GAMEKIT_CACHE,
+                                )
                                 .map((key) => caches.delete(key)),
                         ),
                     ),
@@ -385,7 +413,11 @@ function serviceWorker(config) {
         // dedicated workers created by this game's top-level entry, not other
         // controlled paths (e.g. an archived release) or cross-origin assets.
         const CLIENT = event.clientId && (await self.clients.get(event.clientId));
-        if (CLIENT?.type !== 'window' || CLIENT.frameType === 'nested' || !isolationEntry(new URL(CLIENT.url))) {
+        if (
+            CLIENT?.type !== 'window' ||
+            CLIENT.frameType === 'nested' ||
+            !isolationEntry(new URL(CLIENT.url))
+        ) {
             return response;
         }
         return isolateResponse(response, false);
@@ -405,7 +437,11 @@ function serviceWorker(config) {
                 isolationEntry(ADDRESS);
             if (ISOLATED_NAVIGATION) {
                 event.respondWith(RESULT.then((response) => isolateResponse(response, TOP_LEVEL)));
-            } else if (ISOLATION && REQUEST.destination === 'worker' && ADDRESS.pathname.startsWith(SCOPE.pathname)) {
+            } else if (
+                ISOLATION &&
+                REQUEST.destination === 'worker' &&
+                ADDRESS.pathname.startsWith(SCOPE.pathname)
+            ) {
                 event.respondWith(RESULT.then((response) => isolateEntryWorker(event, response)));
             } else {
                 event.respondWith(RESULT);
@@ -460,18 +496,38 @@ export async function buildPwa(options) {
 
     const SOURCES = {
         icon: { svg: await readSource(CWD, ICON, 'icon'), aspect: 1 },
-        share: { svg: await readSource(CWD, SHARE, 'share'), aspect: SHARE_SIZE.width / SHARE_SIZE.height },
+        share: {
+            svg: await readSource(CWD, SHARE, 'share'),
+            aspect: SHARE_SIZE.width / SHARE_SIZE.height,
+        },
     };
     if (MASKABLE_ICON !== undefined) {
-        SOURCES.maskableIcon = { svg: await readSource(CWD, MASKABLE_ICON, 'maskableIcon'), aspect: 1 };
+        SOURCES.maskableIcon = {
+            svg: await readSource(CWD, MASKABLE_ICON, 'maskableIcon'),
+            aspect: 1,
+        };
     }
     // maskable과 apple-touch-icon은 불투명한 같은 구성입니다(iOS는 투명 영역을 검게 칠합니다).
     const OPAQUE = SOURCES.maskableIcon
         ? { svg: SOURCES.maskableIcon.svg, inset: 1 }
         : { svg: SOURCES.icon.svg, inset: MASKABLE_SAFE_ZONE };
     const PNG = await rasterize(CHROMIUM, SOURCES, [
-        { file: IMAGES.icon192, svg: SOURCES.icon.svg, width: 192, height: 192, background: null, inset: 1 },
-        { file: IMAGES.icon512, svg: SOURCES.icon.svg, width: 512, height: 512, background: null, inset: 1 },
+        {
+            file: IMAGES.icon192,
+            svg: SOURCES.icon.svg,
+            width: 192,
+            height: 192,
+            background: null,
+            inset: 1,
+        },
+        {
+            file: IMAGES.icon512,
+            svg: SOURCES.icon.svg,
+            width: 512,
+            height: 512,
+            background: null,
+            inset: 1,
+        },
         { file: IMAGES.maskable, ...OPAQUE, width: 512, height: 512, background: BACKGROUND_COLOR },
         { file: IMAGES.apple, ...OPAQUE, width: 180, height: 180, background: BACKGROUND_COLOR },
         { file: IMAGES.share, svg: SOURCES.share.svg, ...SHARE_SIZE, background: null, inset: 1 },
@@ -494,9 +550,24 @@ export async function buildPwa(options) {
                     background_color: BACKGROUND_COLOR,
                     theme_color: THEME_COLOR,
                     icons: [
-                        { src: IMAGES.icon192, sizes: '192x192', type: 'image/png', purpose: 'any' },
-                        { src: IMAGES.icon512, sizes: '512x512', type: 'image/png', purpose: 'any' },
-                        { src: IMAGES.maskable, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+                        {
+                            src: IMAGES.icon192,
+                            sizes: '192x192',
+                            type: 'image/png',
+                            purpose: 'any',
+                        },
+                        {
+                            src: IMAGES.icon512,
+                            sizes: '512x512',
+                            type: 'image/png',
+                            purpose: 'any',
+                        },
+                        {
+                            src: IMAGES.maskable,
+                            sizes: '512x512',
+                            type: 'image/png',
+                            purpose: 'maskable',
+                        },
                     ],
                 },
                 null,
@@ -534,7 +605,12 @@ export async function buildPwa(options) {
     const CONFIG = {
         gamekit: `^${GAMEKIT_URL.source}$`,
         ...(CROSS_ORIGIN_ISOLATION
-            ? { isolation: { pathname: new URL(SCOPE, SITE_URL).pathname, capability: ISOLATION_CAPABILITY } }
+            ? {
+                  isolation: {
+                      pathname: new URL(SCOPE, SITE_URL).pathname,
+                      capability: ISOLATION_CAPABILITY,
+                  },
+              }
             : {}),
     };
     OUTPUTS.set(
@@ -562,7 +638,9 @@ export async function buildPwa(options) {
     CHANGED.sort();
     if (CHECK) {
         if (CHANGED.length > 0) {
-            fail(`generated PWA files are out of date; run the generator without check: ${CHANGED.join(', ')}`);
+            fail(
+                `generated PWA files are out of date; run the generator without check: ${CHANGED.join(', ')}`,
+            );
         }
     } else {
         for (const FILE of CHANGED) {

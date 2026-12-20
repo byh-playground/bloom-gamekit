@@ -56,7 +56,11 @@ function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
     const ID = identifier(group.id);
     const EPOCH = integer(group.epoch, 'epoch');
     const HOST_ID = identifier(group.hostId);
-    if (!Array.isArray(group.players) || !group.players.length || group.players.length > maxPlayers) {
+    if (
+        !Array.isArray(group.players) ||
+        !group.players.length ||
+        group.players.length > maxPlayers
+    ) {
         throw new RangeError('Invalid region roster size');
     }
     const PLAYERS = group.players.map(identifier).sort();
@@ -187,13 +191,21 @@ export class RegionInputHost {
         const LIMIT = HOST.#limits;
         const MAX_SIZE = Math.min(
             16 * 1024 * 1024,
-            4096 + LIMIT.maxPlayers * 3200 + LIMIT.maxPendingCommands * (4 * LIMIT.maxPayloadBytes + 1024),
+            4096 +
+                LIMIT.maxPlayers * 3200 +
+                LIMIT.maxPendingCommands * (4 * LIMIT.maxPayloadBytes + 1024),
         );
-        if (typeof raw !== 'string' || raw.length > MAX_SIZE || !/^[0-9a-f]{64}$/.test(sha256 ?? '')) {
+        if (
+            typeof raw !== 'string' ||
+            raw.length > MAX_SIZE ||
+            !/^[0-9a-f]{64}$/.test(sha256 ?? '')
+        ) {
             throw new TypeError('Invalid region recovery proof');
         }
         const HASH = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
-        const ACTUAL = [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+        const ACTUAL = [...new Uint8Array(HASH)]
+            .map((byte) => byte.toString(16).padStart(2, '0'))
+            .join('');
         if (ACTUAL !== sha256) {
             throw new Error('Region recovery digest mismatch');
         }
@@ -262,7 +274,12 @@ export class RegionInputHost {
             ) {
                 throw new RangeError('Invalid region recovery pending command');
             }
-            integer(SEQUENCE, 'pending sequence', (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1, HIGH);
+            integer(
+                SEQUENCE,
+                'pending sequence',
+                (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1,
+                HIGH,
+            );
             PENDING_SEQUENCES.set(PLAYER_ID, SEQUENCE);
             this.#pending.push({
                 tick: TICK,
@@ -305,7 +322,14 @@ export class RegionInputHost {
         if (tick >= this.#stopTick) {
             throw new RangeError('Region admission crosses stop boundary');
         }
-        return authorizeAdmission(this.#players, this.#group, this.#limits.maxPlayers, playerId, tick, this.#nextTick);
+        return authorizeAdmission(
+            this.#players,
+            this.#group,
+            this.#limits.maxPlayers,
+            playerId,
+            tick,
+            this.#nextTick,
+        );
     }
 
     isPlayerActive(playerId, tick = this.#nextTick) {
@@ -426,7 +450,13 @@ export class RegionInputHost {
         if (packet.version !== REGION_SYNC_VERSION) {
             throw new Error('Region protocol version mismatch');
         }
-        return this.reserve(senderId, packet.sequence, packet.payload, packet.executeTick, onAccepted);
+        return this.reserve(
+            senderId,
+            packet.sequence,
+            packet.payload,
+            packet.executeTick,
+            onAccepted,
+        );
     }
 
     // Network requests are fenced in both directions by the group and epoch.
@@ -500,7 +530,15 @@ export class RegionInputReplica {
     #playoutFeedback = null;
     #lastFrameAt = -Infinity;
 
-    constructor({ group, tick = 0, step, options, admissions = [], allowPartialFirstBatch = false, playout = {} }) {
+    constructor({
+        group,
+        tick = 0,
+        step,
+        options,
+        admissions = [],
+        allowPartialFirstBatch = false,
+        playout = {},
+    }) {
         this.#limits = limits(options);
         const {
             mode: MODE = 'immediate',
@@ -509,7 +547,12 @@ export class RegionInputReplica {
             maxReserveTicks: MAX_RESERVE,
             maxSteps: MAX_STEPS,
         } = playout;
-        if (MODE === 'immediate' && TICK_MS === undefined && RESERVE === undefined && MAX_RESERVE === undefined) {
+        if (
+            MODE === 'immediate' &&
+            TICK_MS === undefined &&
+            RESERVE === undefined &&
+            MAX_RESERVE === undefined
+        ) {
             this.#playout = {
                 mode: MODE,
                 maxSteps: integer(
@@ -519,11 +562,21 @@ export class RegionInputReplica {
                     this.#limits.maxBufferedTicks,
                 ),
             };
-        } else if (MODE === 'buffered' && Number.isFinite(TICK_MS) && TICK_MS > 0 && MAX_STEPS === undefined) {
+        } else if (
+            MODE === 'buffered' &&
+            Number.isFinite(TICK_MS) &&
+            TICK_MS > 0 &&
+            MAX_STEPS === undefined
+        ) {
             this.#playout = {
                 mode: MODE,
                 tickMs: TICK_MS,
-                reserveTicks: integer(RESERVE ?? 1, 'playout reserveTicks', 0, this.#limits.maxBufferedTicks - 1),
+                reserveTicks: integer(
+                    RESERVE ?? 1,
+                    'playout reserveTicks',
+                    0,
+                    this.#limits.maxBufferedTicks - 1,
+                ),
             };
             if (MAX_RESERVE !== undefined) {
                 const BASE_RESERVE = this.#playout.reserveTicks;
@@ -533,7 +586,11 @@ export class RegionInputReplica {
                     BASE_RESERVE,
                     this.#limits.maxBufferedTicks - 1,
                 );
-                this.#playoutFeedback = new HeadroomFeedback(TICK_MS, BASE_RESERVE * TICK_MS, CAP * TICK_MS);
+                this.#playoutFeedback = new HeadroomFeedback(
+                    TICK_MS,
+                    BASE_RESERVE * TICK_MS,
+                    CAP * TICK_MS,
+                );
             }
         } else {
             throw new RangeError('Invalid region playout options');
@@ -549,7 +606,14 @@ export class RegionInputReplica {
             throw new TypeError('Invalid region snapshot options');
         }
         for (const { playerId: PLAYER_ID, tick: ACTIVATION_TICK } of admissions) {
-            authorizeAdmission(this.#players, this.#group, this.#limits.maxPlayers, PLAYER_ID, ACTIVATION_TICK, 0);
+            authorizeAdmission(
+                this.#players,
+                this.#group,
+                this.#limits.maxPlayers,
+                PLAYER_ID,
+                ACTIVATION_TICK,
+                0,
+            );
         }
         this.#allowPartialFirstBatch = allowPartialFirstBatch;
         this.#sealedThrough = this.#tick;
@@ -772,7 +836,10 @@ export class RegionInputReplica {
             if (this.#tick < this.#stopTick) {
                 this.#missingFrameTickAt ??= DEADLINE;
             }
-            this.#playoutFeedback?.observe(nowMs, this.#tick < this.#stopTick ? this.#missingFrameTickAt : null);
+            this.#playoutFeedback?.observe(
+                nowMs,
+                this.#tick < this.#stopTick ? this.#missingFrameTickAt : null,
+            );
             this.#nextFrameTickAt = null;
             return 0;
         }
@@ -798,7 +865,12 @@ export class RegionInputReplica {
         this.#assertIdle();
         integer(targetTick, 'target tick', this.#tick);
         integer(maxSteps, 'max steps', 1, this.#limits.maxBufferedTicks);
-        const END = Math.min(targetTick, this.#sealedThrough, this.#stopTick, this.#tick + maxSteps);
+        const END = Math.min(
+            targetTick,
+            this.#sealedThrough,
+            this.#stopTick,
+            this.#tick + maxSteps,
+        );
         let count = 0;
         this.#advancing = true;
         try {
@@ -864,7 +936,8 @@ export function createRegionTransition({ id, tick, sources, targets }) {
 
     for (const ENTRY of sources) {
         const GROUP = SOURCE_GROUPS.get(ENTRY.group.id);
-        const REPORTER = ENTRY.reporterId ?? (GROUP.hostKind === 'server' ? GROUP.players[0] : GROUP.hostId);
+        const REPORTER =
+            ENTRY.reporterId ?? (GROUP.hostKind === 'server' ? GROUP.players[0] : GROUP.hostId);
         if (!GROUP.players.includes(REPORTER)) {
             throw new Error('Invalid source reporter');
         }
@@ -928,7 +1001,11 @@ export function createRegionTransition({ id, tick, sources, targets }) {
         },
         confirmSource(sourceId, reporterId, boundaryTick) {
             assertPreparing();
-            if (REPORTERS.get(sourceId) !== reporterId || boundaryTick !== tick || !SOURCE_GROUPS.has(sourceId)) {
+            if (
+                REPORTERS.get(sourceId) !== reporterId ||
+                boundaryTick !== tick ||
+                !SOURCE_GROUPS.has(sourceId)
+            ) {
                 throw new Error('Invalid source boundary acknowledgement');
             }
             CONFIRMED.add(sourceId);
@@ -937,7 +1014,8 @@ export function createRegionTransition({ id, tick, sources, targets }) {
             const GROUP = getTarget(targetId);
             const IDS = TARGET_SOURCES.get(targetId);
             return (
-                IDS.length !== 1 || GROUP.players.some((player) => !SOURCE_GROUPS.get(IDS[0]).players.includes(player))
+                IDS.length !== 1 ||
+                GROUP.players.some((player) => !SOURCE_GROUPS.get(IDS[0]).players.includes(player))
             );
         },
         // The game provides boundary state (local reference or received snapshot).
@@ -992,7 +1070,9 @@ export function createRegionTransition({ id, tick, sources, targets }) {
             assertPreparing();
             if (
                 CONFIRMED.size !== SOURCE_GROUPS.size ||
-                [...TARGET_GROUPS.values()].some((group) => READY.get(group.id).size !== REQUIRED.get(group.id).size)
+                [...TARGET_GROUPS.values()].some(
+                    (group) => READY.get(group.id).size !== REQUIRED.get(group.id).size,
+                )
             ) {
                 throw new Error('Transition is not ready');
             }

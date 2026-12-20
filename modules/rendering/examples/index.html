@@ -151,13 +151,23 @@
     <main>
         <h1>렌더링 예제</h1>
         <div class="tabs" role="tablist" aria-label="렌더링 예제">
-            <button id="tab-vector" type="button" role="tab" aria-controls="panel-vector">벡터</button>
-            <button id="tab-atlas" type="button" role="tab" aria-controls="panel-atlas">아틀라스</button>
-            <button id="tab-materials" type="button" role="tab" aria-controls="panel-materials">재질</button>
+            <button id="tab-vector" type="button" role="tab" aria-controls="panel-vector">
+                벡터
+            </button>
+            <button id="tab-atlas" type="button" role="tab" aria-controls="panel-atlas">
+                아틀라스
+            </button>
+            <button id="tab-materials" type="button" role="tab" aria-controls="panel-materials">
+                재질
+            </button>
             <button id="tab-pbr" type="button" role="tab" aria-controls="panel-pbr">2D PBR</button>
-            <button id="tab-paint" type="button" role="tab" aria-controls="panel-paint">그라디언트</button>
+            <button id="tab-paint" type="button" role="tab" aria-controls="panel-paint">
+                그라디언트
+            </button>
             <button id="tab-face" type="button" role="tab" aria-controls="panel-face">표정</button>
-            <button id="tab-three" type="button" role="tab" aria-controls="panel-three">three.js</button>
+            <button id="tab-three" type="button" role="tab" aria-controls="panel-three">
+                three.js
+            </button>
         </div>
 
         <section id="panel-vector" role="tabpanel" aria-labelledby="tab-vector" hidden>
@@ -166,32 +176,42 @@
             <p id="stats-vector" aria-live="polite"></p>
             <ul>
                 <li>두 빨간 다각형은 그룹으로 한 번에 합성해서 겹친 곳이 진해지지 않습니다.</li>
-                <li>글자는 미리 구운 비트맵 아틀라스에서 그립니다. 런타임 글꼴 래스터화는 없습니다.</li>
+                <li>
+                    글자는 미리 구운 비트맵 아틀라스에서 그립니다. 런타임 글꼴 래스터화는 없습니다.
+                </li>
             </ul>
         </section>
 
         <section id="panel-atlas" role="tabpanel" aria-labelledby="tab-atlas" hidden>
             <p>
-                스프라이트 시트가 여러 장이어도 모두 한 텍스처 어레이의 영역이라서, 도형을 사이사이에 끼워도 한 번에
-                그립니다.
+                스프라이트 시트가 여러 장이어도 모두 한 텍스처 어레이의 영역이라서, 도형을
+                사이사이에 끼워도 한 번에 그립니다.
             </p>
             <div class="controls">
                 <button id="atlas-sprites" type="button" aria-pressed="true">스프라이트만</button>
-                <button id="atlas-mixed" type="button" aria-pressed="false">도형 끼워 그리기</button>
+                <button id="atlas-mixed" type="button" aria-pressed="false">
+                    도형 끼워 그리기
+                </button>
             </div>
             <canvas id="canvas-atlas" width="720" height="400"></canvas>
             <p id="stats-atlas" aria-live="polite"></p>
             <ul>
-                <li>시트 4장은 장치가 가진 어레이 하나의 영역 4개이며, 스프라이트는 시트를 번갈아 가며 그립니다.</li>
-                <li>두 번째 방식은 스프라이트마다 앞에 사각형을 그려도 같은 그리기 호출에 들어갑니다.</li>
+                <li>
+                    시트 4장은 장치가 가진 어레이 하나의 영역 4개이며, 스프라이트는 시트를 번갈아
+                    가며 그립니다.
+                </li>
+                <li>
+                    두 번째 방식은 스프라이트마다 앞에 사각형을 그려도 같은 그리기 호출에
+                    들어갑니다.
+                </li>
                 <li>블렌드나 클리핑 방식이 바뀌면 그리기 호출이 나뉩니다.</li>
             </ul>
         </section>
 
         <section id="panel-materials" role="tabpanel" aria-labelledby="tab-materials" hidden>
             <p>
-                털실과 스케치는 메시의 재질이라서, 몇 개를 그려도 그리기 호출은 한 번이고 개체마다 시간이 달라도
-                그렇습니다.
+                털실과 스케치는 메시의 재질이라서, 몇 개를 그려도 그리기 호출은 한 번이고 개체마다
+                시간이 달라도 그렇습니다.
             </p>
             <div class="controls">
                 <button id="materials-small" type="button" aria-pressed="true">적게</button>
@@ -203,19 +223,21 @@
             <p id="stats-materials" aria-live="polite"></p>
             <ul>
                 <li>
-                    한 개체는 털실 표면과 스케치 표면이 든 메시 하나이고, 스케치의 일렁임은 개체마다 시간이 다릅니다.
+                    한 개체는 털실 표면과 스케치 표면이 든 메시 하나이고, 스케치의 일렁임은 개체마다
+                    시간이 다릅니다.
                 </li>
                 <li>움직임을 끄거나 시스템이 동작 줄이기를 요청하면 한 장면만 그립니다.</li>
                 <li>
-                    SVG에서 만드는 에셋은 <code>vector-assets</code>의 <code>createVectorActor</code>가 같은 재질을
-                    씁니다.
+                    SVG에서 만드는 에셋은 <code>vector-assets</code>의
+                    <code>createVectorActor</code>가 같은 재질을 씁니다.
                 </li>
             </ul>
         </section>
 
         <section id="panel-pbr" role="tabpanel" aria-labelledby="tab-pbr" hidden>
             <p>
-                세라믹 · 금속 · 발광 회로와 바닥이 같은 광원을 공유합니다. 화면을 누르거나 드래그해 광원을 이동하세요.
+                세라믹 · 금속 · 발광 회로와 바닥이 같은 광원을 공유합니다. 화면을 누르거나 드래그해
+                광원을 이동하세요.
             </p>
             <div class="pbr-stage">
                 <canvas
@@ -269,7 +291,9 @@
                         <option value="32">32</option>
                     </select>
                 </label>
-                <label><input id="pbr-cull-lights" type="checkbox" checked /> 화면 밖 광원 제외</label>
+                <label
+                    ><input id="pbr-cull-lights" type="checkbox" checked /> 화면 밖 광원 제외</label
+                >
                 <label><input id="pbr-tiles" type="checkbox" /> Tiled Forward</label>
                 <label
                     >광원 범위 <output id="pbr-radius-value">460</output
@@ -374,17 +398,26 @@
                 <div><canvas id="pbr-map-emissive" width="96" height="96"></canvas>Emissive</div>
             </div>
             <ul>
-                <li>장면 draw는 ceil(인스턴스 / 2,048), sRGB 출력은 1회, Bloom은 저해상도 3회 추가됩니다.</li>
-                <li>재질 테이블로 168B(높이 포함) 대신 56B/instance를 제출합니다. 그림자도 같은 형식을 사용합니다.</li>
-                <li>맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼 합계입니다.</li>
                 <li>
-                    LDR은 1을 초과한 광량이 잘리고 HDR은 보존합니다. 비교용 두 출력 경로를 미리 준비하므로 예약량은 두
-                    경로의 합계입니다. 월드 그림자는 캐스터 높이 맵 1장을 만들고 주광원만 검사합니다. 자체 그림자와 중복
-                    계산하지 않습니다.
+                    장면 draw는 ceil(인스턴스 / 2,048), sRGB 출력은 1회, Bloom은 저해상도 3회
+                    추가됩니다.
                 </li>
                 <li>
-                    PBR/Lit/Unlit은 로딩 때 컴파일하고 동일한 재질과 버퍼를 공유합니다. CPU 제출 시간과 지원 기기의
-                    비동기 GPU timer는 별도로 표시합니다.
+                    재질 테이블로 168B(높이 포함) 대신 56B/instance를 제출합니다. 그림자도 같은
+                    형식을 사용합니다.
+                </li>
+                <li>
+                    맵 전환은 사용자 조작 때만 재질을 다시 올립니다. GPU 예약량은 텍스처와 버퍼
+                    합계입니다.
+                </li>
+                <li>
+                    LDR은 1을 초과한 광량이 잘리고 HDR은 보존합니다. 비교용 두 출력 경로를 미리
+                    준비하므로 예약량은 두 경로의 합계입니다. 월드 그림자는 캐스터 높이 맵 1장을
+                    만들고 주광원만 검사합니다. 자체 그림자와 중복 계산하지 않습니다.
+                </li>
+                <li>
+                    PBR/Lit/Unlit은 로딩 때 컴파일하고 동일한 재질과 버퍼를 공유합니다. CPU 제출
+                    시간과 지원 기기의 비동기 GPU timer는 별도로 표시합니다.
                 </li>
             </ul>
         </section>
@@ -413,12 +446,17 @@
             <p id="stats-face" aria-live="polite"></p>
             <ul>
                 <li>왼쪽 얼굴 13개를 눌러 오른쪽에서 크게 봅니다.</li>
-                <li>작은 얼굴은 한 번 구워 둔 이미지로, 이미지가 늘어나는 큰 얼굴은 경로로 그립니다.</li>
+                <li>
+                    작은 얼굴은 한 번 구워 둔 이미지로, 이미지가 늘어나는 큰 얼굴은 경로로 그립니다.
+                </li>
                 <li>몸이 눌리거나 기울면 점 세 개를 따라 얼굴이 같이 움직입니다.</li>
             </ul>
         </section>
         <section id="panel-three" role="tabpanel" aria-labelledby="tab-three" hidden>
-            <p>three.js 장면에서 모양이 다른 물체 여럿과 투명도가 다른 표시 여럿을 각각 한 번에 그립니다(three-kit).</p>
+            <p>
+                three.js 장면에서 모양이 다른 물체 여럿과 투명도가 다른 표시 여럿을 각각 한 번에
+                그립니다(three-kit).
+            </p>
             <div class="controls">
                 <button id="three-play" type="button" aria-pressed="true">움직임</button>
                 <button id="three-more" type="button" aria-pressed="false">표시 늘리기</button>
@@ -427,16 +465,18 @@
             <p id="stats-three" aria-live="polite"></p>
             <ul>
                 <li>
-                    물체 16개는 따로 움직이고 하나씩 돌아가며 빛나지만 <code>RigidBatch</code> 하나라 그리기 호출은 한
-                    번입니다.
+                    물체 16개는 따로 움직이고 하나씩 돌아가며 빛나지만
+                    <code>RigidBatch</code> 하나라 그리기 호출은 한 번입니다.
                 </li>
                 <li>
-                    바닥 표시는 고리·점·네모가 섞이고 투명도가 저마다 달라도 <code>InstanceLayer</code> 한 번입니다.
-                    늘려도 같습니다.
+                    바닥 표시는 고리·점·네모가 섞이고 투명도가 저마다 달라도
+                    <code>InstanceLayer</code> 한 번입니다. 늘려도 같습니다.
                 </li>
                 <li>
-                    three.js는 예제가 r180을 불러와 넘깁니다. 셰이더 컴파일과 버퍼·텍스처 올리기는 시작할 때
-                    <code>warmUp</code>으로 미리 끝냅니다. 처음 보이는 바닥 표시도 GPU 할당이 늘지 않습니다.
+                    three.js는 예제가 r180을 불러와 넘깁니다. 셰이더 컴파일과 버퍼·텍스처 올리기는
+                    시작할 때
+                    <code>warmUp</code>으로 미리 끝냅니다. 처음 보이는 바닥 표시도 GPU 할당이 늘지
+                    않습니다.
                 </li>
             </ul>
         </section>

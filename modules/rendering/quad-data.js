@@ -32,7 +32,11 @@ export function validateQuads({
     if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
         throw new RangeError('alpha must be in [0,1]');
     }
-    if (!Number.isFinite(depthWriteAlphaThreshold) || depthWriteAlphaThreshold < 0 || depthWriteAlphaThreshold > 1) {
+    if (
+        !Number.isFinite(depthWriteAlphaThreshold) ||
+        depthWriteAlphaThreshold < 0 ||
+        depthWriteAlphaThreshold > 1
+    ) {
         throw new RangeError('depthWriteAlphaThreshold must be in [0,1]');
     }
     if (!color || color.length !== 4) {

@@ -1,8 +1,18 @@
 import { TextureAtlasArray } from './texture-atlas.js';
 import { createPbrAtlas, loadPbrAtlas } from './pbr-atlas.js';
-import { pbr2dVertex, pbr2dFragment, pbr2dWorldVertex, WORLD_HEIGHT_FRAGMENT } from './pbr2d-shader.js';
+import {
+    pbr2dVertex,
+    pbr2dFragment,
+    pbr2dWorldVertex,
+    WORLD_HEIGHT_FRAGMENT,
+} from './pbr2d-shader.js';
 import { poseRendererOf } from './pose-renderer.js';
-import { Pbr2DLightGrid, prepareLightProjection, projectedPointBounds, offscreenLight } from './pbr2d-light-grid.js';
+import {
+    Pbr2DLightGrid,
+    prepareLightProjection,
+    projectedPointBounds,
+    offscreenLight,
+} from './pbr2d-light-grid.js';
 
 // PERF: 한 파츠당 40 float = 160B/frame. 2,000개 × 60fps = 19.2MB/s CPU→GPU 제출량(이론값).
 // 기존 6 × 84B/quad와 비교한 제출량이며 GPU 시간/FPS가 아니다.
@@ -26,9 +36,18 @@ const CORNERS = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
 const QUAD_INDICES = Uint16Array.of(0, 1, 2, 2, 1, 3);
 const ATTRIBUTES = [
     { name: 'a_corner', size: 2, offset: 0 },
-    ...['axes', 'origin', 'albedo', 'normal', 'ormh', 'emissive', 'layers', 'color', 'pbr', 'emission'].map(
-        (name, i) => ({ name: 'i_' + name, size: 4, offset: i * 16, source: 'instance' }),
-    ),
+    ...[
+        'axes',
+        'origin',
+        'albedo',
+        'normal',
+        'ormh',
+        'emissive',
+        'layers',
+        'color',
+        'pbr',
+        'emission',
+    ].map((name, i) => ({ name: 'i_' + name, size: 4, offset: i * 16, source: 'instance' })),
 ];
 const TABLE_ATTRIBUTES = [
     { name: 'a_corner', size: 2, offset: 0 },
@@ -82,7 +101,9 @@ const POSE_PROGRAM_UNIFORMS = {
 const POSED_UNIFORMS = { ...UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 const UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 function reliefAttributes(attributes, offset, enabled) {
-    return enabled ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }] : attributes;
+    return enabled
+        ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }]
+        : attributes;
 }
 
 function lightUniforms(uniforms, tiled, spots, environment) {
@@ -90,7 +111,9 @@ function lightUniforms(uniforms, tiled, spots, environment) {
         ...uniforms,
         ...(tiled ? { u_tileMasks: '1i', u_tileSize: '1f', u_useTiles: '1i' } : {}),
         ...(spots ? { u_spotAxisOuter: '4fv', u_spotInner: '1fv' } : {}),
-        ...(environment ? { u_envSharp: '4f', u_envBlur: '4f', u_envInfo: '3f', u_envDiffuse: '3f' } : {}),
+        ...(environment
+            ? { u_envSharp: '4f', u_envBlur: '4f', u_envInfo: '3f', u_envDiffuse: '3f' }
+            : {}),
     };
 }
 
@@ -102,7 +125,9 @@ function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
         ...uniforms,
         u_heightStrength: '1f',
         ...(maxShadowSteps ? { u_shadowSteps: '1i', u_shadowBias: '1f' } : {}),
-        ...(maxWorldSteps ? { u_worldMap: '1i', u_worldBounds: '4f', u_worldSettings: '4f', u_worldSteps: '1i' } : {}),
+        ...(maxWorldSteps
+            ? { u_worldMap: '1i', u_worldBounds: '4f', u_worldSettings: '4f', u_worldSteps: '1i' }
+            : {}),
     };
 }
 
@@ -172,7 +197,9 @@ function prepareAlbedo(source) {
             continue;
         }
         for (let channel = 0; channel < 3; channel++) {
-            DATA[i + channel] = Math.round(255 * linearToSrgb(srgbToLinear(DATA[i + channel] / 255) * A));
+            DATA[i + channel] = Math.round(
+                255 * linearToSrgb(srgbToLinear(DATA[i + channel] / 255) * A),
+            );
         }
     }
     return { width: source.width, height: source.height, data: DATA };
@@ -283,7 +310,9 @@ export class Pbr2DRenderer {
                 worldShadows.width > device.maxTextureSize ||
                 worldShadows.height > device.maxTextureSize)
         ) {
-            throw new RangeError('World shadows require heightLighting and a valid map size / maxSteps');
+            throw new RangeError(
+                'World shadows require heightLighting and a valid map size / maxSteps',
+            );
         }
         if (lightingProfile !== 'pbr' && lightingProfile !== 'sprite') {
             throw new TypeError('lightingProfile must be pbr or sprite');
@@ -294,7 +323,9 @@ export class Pbr2DRenderer {
             lightingModels.some((model) => !LIGHTING_MODELS.includes(model)) ||
             new Set(lightingModels).size !== lightingModels.length
         ) {
-            throw new TypeError('lightingModels must be a nonempty unique list of pbr, lit, relief or unlit');
+            throw new TypeError(
+                'lightingModels must be a nonempty unique list of pbr, lit, relief or unlit',
+            );
         }
         const HAS_LIGHTING = lightingModels.some((model) => model !== 'unlit');
         if (typeof spotLights !== 'boolean' || (spotLights && !HAS_LIGHTING)) {
@@ -324,7 +355,8 @@ export class Pbr2DRenderer {
             !Number.isSafeInteger(materialCapacity) ||
             materialCapacity < 0 ||
             materialCapacity > device.maxTextureSize ||
-            (materialCapacity > 0 && device.maxTextureSize < TABLE_TEXELS + (heightLighting ? 1 : 0))
+            (materialCapacity > 0 &&
+                device.maxTextureSize < TABLE_TEXELS + (heightLighting ? 1 : 0))
         ) {
             throw new RangeError('Invalid PBR material table capacity');
         }
@@ -336,9 +368,17 @@ export class Pbr2DRenderer {
             BASE_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : ATTRIBUTES,
             STATIC_ATTRIBUTES = reliefAttributes(BASE_ATTRIBUTES, BASE_STRIDE, STREAM_RELIEF),
             ANIMATED_ATTRIBUTES = gpuPoses
-                ? reliefAttributes(poseAttributes(BASE_ATTRIBUTES, POSE_OFFSET * 4), BASE_STRIDE, STREAM_RELIEF)
+                ? reliefAttributes(
+                      poseAttributes(BASE_ATTRIBUTES, POSE_OFFSET * 4),
+                      BASE_STRIDE,
+                      STREAM_RELIEF,
+                  )
                 : null;
-        if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
+        if (
+            !Number.isSafeInteger(maxInstances) ||
+            maxInstances < 1 ||
+            maxInstances * STRIDE > device.maxBufferBytes
+        ) {
             throw new RangeError('Invalid PBR instance capacity');
         }
         if (!Number.isSafeInteger(maxLights) || maxLights < 1 || maxLights > 32) {
@@ -351,7 +391,8 @@ export class Pbr2DRenderer {
                     (MAX_WORLD_STEPS ? 1 : 0) +
                     (TABLE ? 1 : 0) +
                     (TILED ? 1 : 0) ||
-            device.maxVertexAttributes < (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)
+            device.maxVertexAttributes <
+                (gpuPoses ? ANIMATED_ATTRIBUTES.length : STATIC_ATTRIBUTES.length)
         ) {
             throw new Error('Insufficient GPU texture units or vertex attributes for PBR sprites');
         }
@@ -365,7 +406,9 @@ export class Pbr2DRenderer {
                     spotLights ||
                     environment))
         ) {
-            throw new RangeError('Canvas PBR does not support unlit, height, shadow, tile, spot or environment');
+            throw new RangeError(
+                'Canvas PBR does not support unlit, height, shadow, tile, spot or environment',
+            );
         }
         this.canvasComposite = canvasComposite;
         this.device = device;
@@ -389,7 +432,9 @@ export class Pbr2DRenderer {
         this.materials = new Map();
         this.materialCapacity = materialCapacity;
         this.materialTable = null;
-        this.materialRow = TABLE ? new Float32Array((TABLE_TEXELS + (heightLighting ? 1 : 0)) * 4) : null;
+        this.materialRow = TABLE
+            ? new Float32Array((TABLE_TEXELS + (heightLighting ? 1 : 0)) * 4)
+            : null;
         this.freeMaterialRows = TABLE
             ? Array.from({ length: materialCapacity }, (_, i) => materialCapacity - 1 - i)
             : null;
@@ -443,7 +488,10 @@ export class Pbr2DRenderer {
                 this.environmentDiffuse = Float32Array.from(environment.diffuse ?? BLACK);
             }
             if (TABLE) {
-                this.materialTable = device.createDataTexture(this.materialRow.length / 4, materialCapacity);
+                this.materialTable = device.createDataTexture(
+                    this.materialRow.length / 4,
+                    materialCapacity,
+                );
             }
             if (TILED) {
                 this.lightGrid = new Pbr2DLightGrid(device, tiledLights);
@@ -475,7 +523,12 @@ export class Pbr2DRenderer {
                                 ? UNLIT_UNIFORMS
                                 : canvasComposite
                                   ? { ...UNIFORMS, u_canvasAlphaCutoff: '1f' }
-                                  : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                                  : reliefUniforms(
+                                        UNIFORMS,
+                                        heightLighting,
+                                        maxShadowSteps,
+                                        MAX_WORLD_STEPS,
+                                    ),
                             TABLE,
                         ),
                         TILED && !UNLIT,
@@ -496,7 +549,12 @@ export class Pbr2DRenderer {
                                     ? UNLIT_POSED_UNIFORMS
                                     : canvasComposite
                                       ? { ...POSED_UNIFORMS, u_canvasAlphaCutoff: '1f' }
-                                      : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                                      : reliefUniforms(
+                                            POSED_UNIFORMS,
+                                            heightLighting,
+                                            maxShadowSteps,
+                                            MAX_WORLD_STEPS,
+                                        ),
                                 TABLE,
                             ),
                             TILED && !UNLIT,
@@ -536,13 +594,18 @@ export class Pbr2DRenderer {
                         stride: 8,
                         instanceStride: this.worldInstanceFloats * 4,
                         attributes: poseAttributes(WORLD_ATTRIBUTES, this.worldPoseOffset * 4),
-                        uniforms: materialUniforms({ ...WORLD_UNIFORMS, ...POSE_PROGRAM_UNIFORMS }, TABLE),
+                        uniforms: materialUniforms(
+                            { ...WORLD_UNIFORMS, ...POSE_PROGRAM_UNIFORMS },
+                            TABLE,
+                        ),
                     });
                 }
             }
             this.cornerBuffer = device.createVertexBuffer({ capacityBytes: CORNERS.byteLength });
             this.indexBuffer = device.createIndexBuffer({ capacityBytes: QUAD_INDICES.byteLength });
-            this.instanceBuffer = device.createVertexBuffer({ capacityBytes: this.staging.byteLength });
+            this.instanceBuffer = device.createVertexBuffer({
+                capacityBytes: this.staging.byteLength,
+            });
             device.uploadVertices(this.cornerBuffer, CORNERS);
             device.uploadIndices(this.indexBuffer, QUAD_INDICES);
         } catch (error) {
@@ -785,7 +848,9 @@ export class Pbr2DRenderer {
         const HEIGHT_SCALE = range(factors.heightScale ?? 0, 0, 1, 'heightScale'),
             SHADOW_STRENGTH = range(factors.selfShadowStrength ?? 1, 0, 1, 'selfShadowStrength');
         if (HEIGHT_SCALE > 0 && (!this.heightLighting || !textures.ormh)) {
-            throw new TypeError('A height-enabled renderer and ORMH map are required for heightScale');
+            throw new TypeError(
+                'A height-enabled renderer and ORMH map are required for heightScale',
+            );
         }
         const ROW = this.materialTable ? this.freeMaterialRows.at(-1) : -1;
         if (ROW === undefined) {
@@ -800,7 +865,9 @@ export class Pbr2DRenderer {
                 const ATLAS = this._atlas(i === 0 || i === 3 ? 'srgb' : 'data');
                 const REGION = ATLAS.allocate(WIDTH, HEIGHT);
                 REGIONS[i] = REGION;
-                ATLAS.upload(REGION, i === 0 ? prepareAlbedo(ALBEDO) : MAPS[i], { extendEdges: true });
+                ATLAS.upload(REGION, i === 0 ? prepareAlbedo(ALBEDO) : MAPS[i], {
+                    extendEdges: true,
+                });
             }
             if (this.materialTable) {
                 // Store pixel origins (two per texel), layers and immutable factors, not per-frame UVs.
@@ -894,7 +961,9 @@ export class Pbr2DRenderer {
                 'light position/direction',
             );
             if (DIRECTIONAL && Math.hypot(POSITION[0], POSITION[1], POSITION[2]) < 0.0001) {
-                throw new RangeError('Directional light must have a nonzero direction towards the light');
+                throw new RangeError(
+                    'Directional light must have a nonzero direction towards the light',
+                );
             }
             const COLOR = vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, 'light color');
             const INTENSITY = range(LIGHT.intensity ?? 1, 0, 65504, 'light intensity');
@@ -907,13 +976,19 @@ export class Pbr2DRenderer {
                     throw new RangeError('Spot direction must be nonzero');
                 }
                 inner = Math.fround(
-                    Math.cos(range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, 'spot inner angle')),
+                    Math.cos(
+                        range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, 'spot inner angle'),
+                    ),
                 );
                 outer = Math.fround(
-                    Math.cos(range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, 'spot outer angle')),
+                    Math.cos(
+                        range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, 'spot outer angle'),
+                    ),
                 );
                 if (inner <= outer) {
-                    throw new RangeError('Spot inner angle must be smaller than outer angle at float precision');
+                    throw new RangeError(
+                        'Spot inner angle must be smaller than outer angle at float precision',
+                    );
                 }
             }
             if (clip && !DIRECTIONAL) {
@@ -923,7 +998,9 @@ export class Pbr2DRenderer {
                 }
             }
             if (count >= this.maxLights) {
-                throw new RangeError('Visible light list exceeds the configured PBR light capacity');
+                throw new RangeError(
+                    'Visible light list exceeds the configured PBR light capacity',
+                );
             }
             const OFFSET = count * 4;
             this.lightPositions.set(POSITION, OFFSET);
@@ -998,13 +1075,22 @@ export class Pbr2DRenderer {
             POSE_OFFSET = worldPass ? this.worldPoseOffset : this.poseOffset;
         if (instance.pose != null) {
             if (!owner) {
-                throw new TypeError('GPU posed PBR instances require gpuPoses:true and a prepared pose');
+                throw new TypeError(
+                    'GPU posed PBR instances require gpuPoses:true and a prepared pose',
+                );
             }
             const DRAW = owner.resolve(instance.pose, PROGRAM_RESOLVE),
                 PART = instance.part,
                 RECT = vector(instance.localRect, 4, -1e12, 1e12, 'pose localRect');
-            if (DRAW.kind !== 'program' || !Number.isInteger(PART) || PART < 0 || PART >= DRAW.partCount) {
-                throw new TypeError('A prepared GPU keyframe pose and valid part index are required');
+            if (
+                DRAW.kind !== 'program' ||
+                !Number.isInteger(PART) ||
+                PART < 0 ||
+                PART >= DRAW.partCount
+            ) {
+                throw new TypeError(
+                    'A prepared GPU keyframe pose and valid part index are required',
+                );
             }
             if (RECT[2] <= 0 || RECT[3] <= 0) {
                 throw new RangeError('Pose localRect extents must be positive');
@@ -1020,7 +1106,12 @@ export class Pbr2DRenderer {
         OUT.set(MATRIX, offset);
         OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, 'sprite height');
         OUT[offset + 7] = range(instance.opacity ?? 1, 0, 1, 'sprite opacity');
-        const EMISSION_SCALE = range(instance.emissiveIntensity ?? 1, 0, 65504, 'sprite emissive intensity');
+        const EMISSION_SCALE = range(
+            instance.emissiveIntensity ?? 1,
+            0,
+            65504,
+            'sprite emissive intensity',
+        );
         if (this.materialTable) {
             OUT[offset + 8] = x;
             OUT[offset + 9] = y;
@@ -1083,7 +1174,11 @@ export class Pbr2DRenderer {
             projection,
             lightingModel = this.lightingModels[0],
             lights = EMPTY_LIGHTS,
-            ambient = lightingModel === 'relief' ? (lights?.length ? SPRITE_FILL : NEUTRAL_FILL) : BLACK,
+            ambient = lightingModel === 'relief'
+                ? lights?.length
+                    ? SPRITE_FILL
+                    : NEUTRAL_FILL
+                : BLACK,
             environmentIntensity = this.environmentInfo && lightingModel !== 'relief' ? 1 : 0,
             cullLights = this.lightGrid !== null,
             useTiles = this.lightGrid !== null,
@@ -1098,7 +1193,9 @@ export class Pbr2DRenderer {
         this._ready();
         if (this.canvasComposite) {
             if (!this.device.active || this.device.activeRenderTarget || target || !canvasDepth) {
-                throw new Error('Canvas PBR requires an active default framebuffer and canvasDepth');
+                throw new Error(
+                    'Canvas PBR requires an active default framebuffer and canvasDepth',
+                );
             }
             const {
                 test: TEST = true,
@@ -1152,11 +1249,17 @@ export class Pbr2DRenderer {
         } else if (environmentIntensity !== 0) {
             throw new TypeError('Environment lighting must be prepared at renderer construction');
         }
-        if (typeof cullLights !== 'boolean' || typeof useTiles !== 'boolean' || (useTiles && !this.lightGrid)) {
+        if (
+            typeof cullLights !== 'boolean' ||
+            typeof useTiles !== 'boolean' ||
+            (useTiles && !this.lightGrid)
+        ) {
             throw new TypeError('Invalid light culling / tiled grid selection');
         }
         const CLIP =
-            (cullLights || useTiles) && prepareLightProjection(PROJECTION, this.lightClip) ? this.lightClip : null;
+            (cullLights || useTiles) && prepareLightProjection(PROJECTION, this.lightClip)
+                ? this.lightClip
+                : null;
         this._lights(lights, cullLights ? CLIP : null);
         this._resetTileStats();
         if (!SHADOW_STEPS.includes(shadowSteps) || shadowSteps > this.maxShadowSteps) {
@@ -1178,7 +1281,9 @@ export class Pbr2DRenderer {
                 (this.worldFrame !== this.device.stats.frame ||
                     this.worldCommand.uniforms.u_heightStrength !== this.uniforms.u_heightStrength)
             ) {
-                throw new Error('Build the world height map in this frame with matching heightStrength');
+                throw new Error(
+                    'Build the world height map in this frame with matching heightStrength',
+                );
             }
             this.uniforms.u_worldSteps = worldShadowSteps;
             this.worldSettings[1] = range(worldShadowBias, 0, 1e6, 'worldShadowBias');
@@ -1247,7 +1352,8 @@ export class Pbr2DRenderer {
                     throw new TypeError('Ordered PBR commands require an instance');
                 }
                 const NEXT_OPTIONS = COMMAND.options;
-                const NEXT_OWNER = this.gpuPoses && INSTANCE.pose != null ? poseRendererOf(INSTANCE.pose) : null;
+                const NEXT_OWNER =
+                    this.gpuPoses && INSTANCE.pose != null ? poseRendererOf(INSTANCE.pose) : null;
                 if (RUN.length) {
                     if (options !== NEXT_OPTIONS) {
                         FLUSH('options');
@@ -1278,10 +1384,15 @@ export class Pbr2DRenderer {
      * No second instance buffer. One albedo read and optional ORMH read per covered pixel.
      * Receivers outside bounds and sub-texel/thin occluders can miss shadows. No per-light map allocation.
      */
-    prepareWorldShadows(casters, { bounds, maxHeight, heightStrength = 1, alphaCutoff = 0.5 } = {}) {
+    prepareWorldShadows(
+        casters,
+        { bounds, maxHeight, heightStrength = 1, alphaCutoff = 0.5 } = {},
+    ) {
         this._ready();
         if (!this.maxWorldSteps || !this.device.active || this.device.activeRenderTarget) {
-            throw new Error('World shadow preparation requires an enabled active frame before the scene target');
+            throw new Error(
+                'World shadow preparation requires an enabled active frame before the scene target',
+            );
         }
         if (!Array.isArray(casters)) {
             throw new TypeError('World shadow casters must be an array');
@@ -1334,7 +1445,9 @@ export class Pbr2DRenderer {
                 }
                 const OWNER = poseRendererOf(INSTANCE.pose);
                 if (!OWNER || OWNER.device !== this.device || (owner && owner !== OWNER)) {
-                    throw new TypeError('One live GPU pose owner from the same device is required per PBR draw');
+                    throw new TypeError(
+                        'One live GPU pose owner from the same device is required per PBR draw',
+                    );
                 }
                 if (!owner) {
                     owner = OWNER;
@@ -1354,7 +1467,8 @@ export class Pbr2DRenderer {
         const COMMAND = owner ? posedCommand : staticCommand;
         COMMAND.textures[0] = this.colorAtlas.texture;
         if (!unlit) {
-            const DATA = this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
+            const DATA =
+                this.dataAtlas && !this.dataAtlas.disposed ? this.dataAtlas : this.colorAtlas;
             COMMAND.textures[1] = DATA.texture;
             this.dataTexel[0] = 1 / DATA.width;
             this.dataTexel[1] = 1 / DATA.height;
@@ -1398,7 +1512,10 @@ export class Pbr2DRenderer {
             for (let i = 0; i < COUNT; i++) {
                 this._write(instances[start + i], i * SUBMIT_FLOATS, owner, worldPass);
             }
-            this.device.uploadVertices(this.instanceBuffer, this.staging.subarray(0, COUNT * SUBMIT_FLOATS));
+            this.device.uploadVertices(
+                this.instanceBuffer,
+                this.staging.subarray(0, COUNT * SUBMIT_FLOATS),
+            );
             COMMAND.instances = COUNT;
             this.device.draw(COMMAND);
             draws++;

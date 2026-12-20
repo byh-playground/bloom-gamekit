@@ -22,7 +22,9 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
     </div>`);
         const RESULT = await PAGE.evaluate(
             async ({ moduleURL }) => {
-                const { WebGLDevice: WEB_GL_DEVICE, MeshRenderer: MESH_RENDERER } = await import(moduleURL);
+                const { WebGLDevice: WEB_GL_DEVICE, MeshRenderer: MESH_RENDERER } = await import(
+                    moduleURL
+                );
                 const CANVAS_MAP = Object.fromEntries(
                     [
                         'overlapReference',
@@ -32,7 +34,8 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
                         'disjointReference',
                         'disjointCandidate',
                     ].map((id) => {
-                        const CANVAS = document.getElementById(id) ?? document.createElement('canvas');
+                        const CANVAS =
+                            document.getElementById(id) ?? document.createElement('canvas');
                         if (!CANVAS.id) {
                             CANVAS.id = id;
                             CANVAS.style.display = 'none';
@@ -56,7 +59,19 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
                 for (let triangle = 0; triangle < 3; triangle++) {
                     for (let corner = 0; corner < 3; corner++) {
                         const AT = (triangle * 3 + corner) * 11;
-                        GEOMETRY.set([POINTS[corner][0], POINTS[corner][1], ...COLORS[triangle], 0, 0, 0, 0, 0], AT);
+                        GEOMETRY.set(
+                            [
+                                POINTS[corner][0],
+                                POINTS[corner][1],
+                                ...COLORS[triangle],
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                            ],
+                            AT,
+                        );
                     }
                 }
                 for (const [ID, CANVAS] of Object.entries(CANVAS_MAP)) {
@@ -121,7 +136,15 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
                     MESHES.flush('frameEnd');
                     DEVICE.gl.finish();
                     const PIXELS = new Uint8Array(64 * 64 * 4);
-                    DEVICE.gl.readPixels(0, 0, 64, 64, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                    DEVICE.gl.readPixels(
+                        0,
+                        0,
+                        64,
+                        64,
+                        DEVICE.gl.RGBA,
+                        DEVICE.gl.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
                     OUTPUT[ID] = {
                         pixels: [...PIXELS],
                         draws: MESHES.stats().draws,
@@ -145,12 +168,16 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
                     const AT = ((63 - y) * 64 + x) * 4;
                     return pixels.slice(AT, AT + 4);
                 };
-                const MISMATCH = (a, b) => a.reduce((sum, value, i) => sum + Number(value !== b[i]), 0);
+                const MISMATCH = (a, b) =>
+                    a.reduce((sum, value, i) => sum + Number(value !== b[i]), 0);
                 return {
                     overlap: {
                         referencePixel: PIXEL_AT(OUTPUT.overlapReference.pixels, 18, 12),
                         candidatePixel: PIXEL_AT(OUTPUT.overlapCandidate.pixels, 18, 12),
-                        pixelMismatch: MISMATCH(OUTPUT.overlapReference.pixels, OUTPUT.overlapCandidate.pixels),
+                        pixelMismatch: MISMATCH(
+                            OUTPUT.overlapReference.pixels,
+                            OUTPUT.overlapCandidate.pixels,
+                        ),
                         referenceDraws: OUTPUT.overlapReference.draws,
                         candidateDraws: OUTPUT.overlapCandidate.draws,
                         overlapBoundaries: OUTPUT.overlapCandidate.overlapBoundaries,
@@ -158,7 +185,10 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
                         drawDispatchReasons: OUTPUT.overlapCandidate.drawDispatchReasons,
                     },
                     nonAdjacent: {
-                        pixelMismatch: MISMATCH(OUTPUT.nonAdjacentReference.pixels, OUTPUT.nonAdjacentCandidate.pixels),
+                        pixelMismatch: MISMATCH(
+                            OUTPUT.nonAdjacentReference.pixels,
+                            OUTPUT.nonAdjacentCandidate.pixels,
+                        ),
                         referenceDraws: OUTPUT.nonAdjacentReference.draws,
                         candidateDraws: OUTPUT.nonAdjacentCandidate.draws,
                         overlapBoundaries: OUTPUT.nonAdjacentCandidate.overlapBoundaries,
@@ -172,7 +202,10 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
                         safeBatches: OUTPUT.disjointCandidate.safeBatches,
                         batchedInstances: OUTPUT.disjointCandidate.batchedInstances,
                         drawsSaved: OUTPUT.disjointCandidate.drawsSaved,
-                        pixelMismatch: MISMATCH(OUTPUT.disjointReference.pixels, OUTPUT.disjointCandidate.pixels),
+                        pixelMismatch: MISMATCH(
+                            OUTPUT.disjointReference.pixels,
+                            OUTPUT.disjointCandidate.pixels,
+                        ),
                         leftPixel: PIXEL_AT(OUTPUT.disjointCandidate.pixels, 18, 12),
                         rightPixel: PIXEL_AT(OUTPUT.disjointCandidate.pixels, 50, 12),
                         flushReasons: OUTPUT.disjointCandidate.flushReasons,
@@ -187,17 +220,31 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
                 moduleURL,
             },
         );
-        assert.equal(RESULT.overlap.pixelMismatch, 0, `overlap pixels differ: ${JSON.stringify(RESULT.overlap)}`);
+        assert.equal(
+            RESULT.overlap.pixelMismatch,
+            0,
+            `overlap pixels differ: ${JSON.stringify(RESULT.overlap)}`,
+        );
         assert.equal(RESULT.overlap.referenceDraws, 4);
         assert.equal(
             RESULT.overlap.candidateDraws,
             4,
             'overlapping mixed-alpha units keep their original per-unit run order',
         );
-        assert.ok(RESULT.overlap.overlapBoundaries >= 1, 'overlap is reported as a safe batch boundary');
-        assert.equal(RESULT.overlap.flushReasons.alphaOverlap, 1, 'overlap is a reported batch boundary reason');
+        assert.ok(
+            RESULT.overlap.overlapBoundaries >= 1,
+            'overlap is reported as a safe batch boundary',
+        );
         assert.equal(
-            Object.values(RESULT.overlap.drawDispatchReasons).reduce((sum, count) => sum + count, 0),
+            RESULT.overlap.flushReasons.alphaOverlap,
+            1,
+            'overlap is a reported batch boundary reason',
+        );
+        assert.equal(
+            Object.values(RESULT.overlap.drawDispatchReasons).reduce(
+                (sum, count) => sum + count,
+                0,
+            ),
             RESULT.overlap.candidateDraws,
             'dispatch reasons classify every actual device.draw call',
         );
@@ -215,10 +262,17 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
         assert.equal(RESULT.nonAdjacent.overlapBoundaries, 1);
         assert.equal(RESULT.nonAdjacent.flushReasons.alphaOverlap, 1);
         assert.equal(
-            Object.values(RESULT.nonAdjacent.drawDispatchReasons).reduce((sum, count) => sum + count, 0),
+            Object.values(RESULT.nonAdjacent.drawDispatchReasons).reduce(
+                (sum, count) => sum + count,
+                0,
+            ),
             RESULT.nonAdjacent.candidateDraws,
         );
-        assert.equal(RESULT.disjoint.pixelMismatch, 0, `disjoint pixels differ: ${JSON.stringify(RESULT.disjoint)}`);
+        assert.equal(
+            RESULT.disjoint.pixelMismatch,
+            0,
+            `disjoint pixels differ: ${JSON.stringify(RESULT.disjoint)}`,
+        );
         assert.equal(RESULT.disjoint.referenceDraws, 4);
         if (RESULT.instanced) {
             assert.equal(
@@ -231,7 +285,10 @@ export async function exerciseAlphaRunBatching(browser, moduleURL, screenshotPat
             assert.equal(RESULT.disjoint.batchedInstances, 2);
             assert.equal(RESULT.disjoint.drawsSaved, 2);
             assert.equal(
-                Object.values(RESULT.disjoint.drawDispatchReasons).reduce((sum, count) => sum + count, 0),
+                Object.values(RESULT.disjoint.drawDispatchReasons).reduce(
+                    (sum, count) => sum + count,
+                    0,
+                ),
                 RESULT.disjoint.candidateDraws,
             );
             assert.equal(RESULT.disjoint.flushReasons.frameEnd, 1);

@@ -98,7 +98,11 @@ export class PostProcess2D {
         if (!device?.createRenderTarget || device.state !== 'ready' || device.active) {
             throw new TypeError('A ready WebGLDevice outside a frame is required');
         }
-        if (typeof hdr !== 'boolean' || ![0, 0.25, 0.5].includes(bloomScale) || (bloomScale > 0 && !hdr)) {
+        if (
+            typeof hdr !== 'boolean' ||
+            ![0, 0.25, 0.5].includes(bloomScale) ||
+            (bloomScale > 0 && !hdr)
+        ) {
             throw new RangeError('Bloom requires HDR and scale 0.25 or 0.5; use 0 to disable');
         }
         if (hdr && !device.halfFloatRenderTargetsSupported) {
@@ -117,7 +121,9 @@ export class PostProcess2D {
         this.pipelines = [];
         this.disposed = false;
         try {
-            this.target = device.createRenderTarget(width, height, { format: hdr ? 'rgba16f' : 'rgba' });
+            this.target = device.createRenderTarget(width, height, {
+                format: hdr ? 'rgba16f' : 'rgba',
+            });
             this.buffer = device.createVertexBuffer({ capacityBytes: QUAD.byteLength });
             device.uploadVertices(this.buffer, QUAD);
             this.resolveCommand = this._command(
@@ -145,7 +151,13 @@ export class PostProcess2D {
                 this.vertical = [0, 1 / H];
                 this.bloomCommand = this._command(
                     resolveFragment(true),
-                    { u_scene: '1i', u_exposure: '1f', u_tone: '1i', u_bloom: '1i', u_bloomIntensity: '1f' },
+                    {
+                        u_scene: '1i',
+                        u_exposure: '1f',
+                        u_tone: '1i',
+                        u_bloom: '1i',
+                        u_bloomIntensity: '1f',
+                    },
                     [this.target, this.bloomA],
                     { u_scene: 0, u_exposure: 1, u_tone: 0, u_bloom: 1, u_bloomIntensity: 0 },
                 );
@@ -166,7 +178,14 @@ export class PostProcess2D {
             uniforms,
         });
         this.pipelines.push(PIPELINE);
-        return { pipeline: PIPELINE, buffer: this.buffer, count: 6, uniforms: values, textures, blend: false };
+        return {
+            pipeline: PIPELINE,
+            buffer: this.buffer,
+            count: 6,
+            uniforms: values,
+            textures,
+            blend: false,
+        };
     }
 
     _pass(target, command) {
@@ -186,10 +205,23 @@ export class PostProcess2D {
      * (4 + 5 + 5 samples per scaled pixel), plus one bloom sample per output pixel.
      * Cost is independent of sprite/light counts; actual GPU time depends on resolution/device.
      */
-    resolve({ exposure = 1, toneMapping = 'none', bloomIntensity = 0, bloomThreshold = 1, bloomKnee = 0.5 } = {}) {
+    resolve({
+        exposure = 1,
+        toneMapping = 'none',
+        bloomIntensity = 0,
+        bloomThreshold = 1,
+        bloomKnee = 0.5,
+    } = {}) {
         const DEVICE = this.device;
-        if (this.disposed || DEVICE.state !== 'ready' || !DEVICE.active || DEVICE.activeRenderTarget) {
-            throw new Error('Resolve requires a live active frame with the default framebuffer bound');
+        if (
+            this.disposed ||
+            DEVICE.state !== 'ready' ||
+            !DEVICE.active ||
+            DEVICE.activeRenderTarget
+        ) {
+            throw new Error(
+                'Resolve requires a live active frame with the default framebuffer bound',
+            );
         }
         if (!DEVICE.isRenderTargetAvailable(this.target)) {
             throw new Error('Scene target is unavailable');

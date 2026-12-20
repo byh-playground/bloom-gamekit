@@ -21,7 +21,9 @@ export function validatePaintRegionData(data, vertexCount, indices) {
         !(data.indices instanceof Uint16Array) ||
         data.indices.length !== vertexCount
     ) {
-        throw new TypeError('Named paint regions require 1..8 unique names and one Uint16 index per vertex');
+        throw new TypeError(
+            'Named paint regions require 1..8 unique names and one Uint16 index per vertex',
+        );
     }
     data.names.forEach(validatePaintRegionName);
     if (data.indices.some((index) => index > data.names.length)) {

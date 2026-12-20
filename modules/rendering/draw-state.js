@@ -10,7 +10,14 @@ const DEPTH_FUNCTION_NAMES = Object.freeze([
     'always',
 ]);
 export const DEPTH_FUNCTION_CODES = new Map(DEPTH_FUNCTION_NAMES.map((name, code) => [name, code]));
-const BLEND_NAMES = Object.freeze(['source-over', 'lighter', 'straight-alpha', 'copy', 'source-in', 'destination-in']);
+const BLEND_NAMES = Object.freeze([
+    'source-over',
+    'lighter',
+    'straight-alpha',
+    'copy',
+    'source-in',
+    'destination-in',
+]);
 const BLEND_CODES = new Map(BLEND_NAMES.map((name, code) => [name, code]));
 /**
  * Depth state as one integer below 32: bit 0 depth test, bit 1 depth write, bits 2..4 the depth function code (0..7).
@@ -26,13 +33,23 @@ export function blendDepthStateCode(test, write, func, blend) {
 /** The device depth policy of each depth state code, one frozen object per code. */
 export const DEPTH_POLICIES = Object.freeze(
     Array.from({ length: 32 }, (_, code) =>
-        Object.freeze({ test: (code & 1) === 1, write: (code & 2) === 2, func: DEPTH_FUNCTION_NAMES[code >> 2] }),
+        Object.freeze({
+            test: (code & 1) === 1,
+            write: (code & 2) === 2,
+            func: DEPTH_FUNCTION_NAMES[code >> 2],
+        }),
     ),
 );
 // Stencil-equal policies by reference value (0..255), created when first used.
 const STENCIL_EQUAL = new Array(256).fill(null);
 export function stencilEqual(ref) {
-    return (STENCIL_EQUAL[ref] ??= Object.freeze({ func: 'equal', ref, mask: 255, writeMask: 0, pass: 'keep' }));
+    return (STENCIL_EQUAL[ref] ??= Object.freeze({
+        func: 'equal',
+        ref,
+        mask: 255,
+        writeMask: 0,
+        pass: 'keep',
+    }));
 }
 /** Whether every value of `values` equals the same index of `other`. */
 export function sameValues(values, other) {

@@ -6,12 +6,18 @@
  */
 export function getRegionCatchUpProgress({ startTick, appliedTick, targetTick }) {
     if (
-        ![startTick, appliedTick, targetTick].every((tick) => Number.isSafeInteger(tick) && tick >= 0) ||
+        ![startTick, appliedTick, targetTick].every(
+            (tick) => Number.isSafeInteger(tick) && tick >= 0,
+        ) ||
         targetTick <= startTick
     ) {
         return null;
     }
     const TOTAL_TICKS = targetTick - startTick;
     const COMPLETED_TICKS = Math.max(0, Math.min(TOTAL_TICKS, appliedTick - startTick));
-    return { completedTicks: COMPLETED_TICKS, totalTicks: TOTAL_TICKS, fraction: COMPLETED_TICKS / TOTAL_TICKS };
+    return {
+        completedTicks: COMPLETED_TICKS,
+        totalTicks: TOTAL_TICKS,
+        fraction: COMPLETED_TICKS / TOTAL_TICKS,
+    };
 }

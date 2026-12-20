@@ -1,5 +1,10 @@
 // A new explicit session is required to replenish a spent recovery attempt.
-export function createSingleRegionRecovery({ timeoutMs, onTimeout, schedule = setTimeout, cancel = clearTimeout }) {
+export function createSingleRegionRecovery({
+    timeoutMs,
+    onTimeout,
+    schedule = setTimeout,
+    cancel = clearTimeout,
+}) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || typeof onTimeout !== 'function') {
         throw new TypeError('Invalid region recovery policy');
     }

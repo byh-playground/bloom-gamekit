@@ -80,7 +80,12 @@ function remapEntries(entries, lookup) {
 }
 
 function renderHtml(html, assets, base, mapTag, map) {
-    const [MATCHED, OPENING, , CLOSING] = mapTag ?? ['', '<script type="importmap">', '', '</script>'];
+    const [MATCHED, OPENING, , CLOSING] = mapTag ?? [
+        '',
+        '<script type="importmap">',
+        '',
+        '</script>',
+    ];
     const LOOKUP = (url) => assets.get(localKey(url, base));
     // Old derived aliases are recognizable by their self-path; authored bare
     // aliases and deliberately remapped paths remain owned by the game.
@@ -99,7 +104,9 @@ function renderHtml(html, assets, base, mapTag, map) {
         LOOKUP,
     );
     const INTEGRITY = Object.fromEntries(
-        Object.entries(map.integrity ?? {}).filter(([url]) => !RELEASE_URL.test(url) || !url.startsWith('.')),
+        Object.entries(map.integrity ?? {}).filter(
+            ([url]) => !RELEASE_URL.test(url) || !url.startsWith('.'),
+        ),
     );
     for (const RESOURCE of assets.values()) {
         if (/\.m?js$/.test(RESOURCE.path)) {
@@ -118,8 +125,13 @@ function renderHtml(html, assets, base, mapTag, map) {
     const EOL = html.includes('\r\n') ? '\r\n' : '\n';
     const INDEX =
         mapTag?.index ??
-        [...cleanHtml(html).matchAll(RESOURCE_TAG)].find(([tag]) => resource(tag)?.kind === 'module')?.index;
-    const INDENT = INDEX === undefined ? '' : html.slice(html.lastIndexOf('\n', INDEX) + 1, INDEX).match(/^\s*/)[0];
+        [...cleanHtml(html).matchAll(RESOURCE_TAG)].find(
+            ([tag]) => resource(tag)?.kind === 'module',
+        )?.index;
+    const INDENT =
+        INDEX === undefined
+            ? ''
+            : html.slice(html.lastIndexOf('\n', INDEX) + 1, INDEX).match(/^\s*/)[0];
     const NEXT_MAP = {
         ...map,
         imports: IMPORTS,
@@ -135,7 +147,11 @@ function renderHtml(html, assets, base, mapTag, map) {
     let amended = html;
     if (mapTag && JSON.stringify(map) !== JSON.stringify(NEXT_MAP)) {
         amended = html.replace(MATCHED, () => BODY);
-    } else if (!mapTag && INDEX !== undefined && (Object.keys(IMPORTS).length || Object.keys(INTEGRITY).length)) {
+    } else if (
+        !mapTag &&
+        INDEX !== undefined &&
+        (Object.keys(IMPORTS).length || Object.keys(INTEGRITY).length)
+    ) {
         amended = html.slice(0, INDEX) + BODY + EOL + INDENT + html.slice(INDEX);
     }
     return amended.replace(RESOURCE_TAG, (tag) => resourceTag(tag, LOOKUP));
@@ -147,8 +163,13 @@ function immutableFilename(file, hash) {
 }
 
 export async function releaseHtml(html, { htmlPath, outDir, assetDirectories = [] }) {
-    if (!Array.isArray(assetDirectories) || assetDirectories.some((path) => typeof path !== 'string' || !path.trim())) {
-        throw new Error('buildPwaRelease: assetDirectories must list local served JS/CSS directories');
+    if (
+        !Array.isArray(assetDirectories) ||
+        assetDirectories.some((path) => typeof path !== 'string' || !path.trim())
+    ) {
+        throw new Error(
+            'buildPwaRelease: assetDirectories must list local served JS/CSS directories',
+        );
     }
     if (!within(outDir, htmlPath)) {
         throw new Error('buildPwaRelease: html must be inside out');
@@ -181,7 +202,9 @@ export async function releaseHtml(html, { htmlPath, outDir, assetDirectories = [
     const HASH = createHash('sha256');
     const ASSETS = new Map();
     const DIGEST_ROOT =
-        DIRECTORIES.length === 1 && [...FILES].every((file) => within(DIRECTORIES[0], file)) ? DIRECTORIES[0] : outDir;
+        DIRECTORIES.length === 1 && [...FILES].every((file) => within(DIRECTORIES[0], file))
+            ? DIRECTORIES[0]
+            : outDir;
     for (const FILE of [...FILES].sort()) {
         const PATH = href(relative(dirname(htmlPath), FILE));
         const KEY = relative(DIGEST_ROOT, FILE).split(sep).join('/');
@@ -191,7 +214,11 @@ export async function releaseHtml(html, { htmlPath, outDir, assetDirectories = [
         const INTEGRITY = 'sha256-' + DIGEST.digest('base64');
         const IMMUTABLE = immutableFilename(PATH, HEX);
         HASH.update(KEY + '\0').update(INTEGRITY + '\0');
-        ASSETS.set(localKey(PATH, PAGE), { path: PATH, integrity: INTEGRITY, immutable: IMMUTABLE });
+        ASSETS.set(localKey(PATH, PAGE), {
+            path: PATH,
+            integrity: INTEGRITY,
+            immutable: IMMUTABLE,
+        });
     }
     const RELEASE = HASH.digest('hex').slice(0, 24);
     for (const ASSET of ASSETS.values()) {
@@ -202,17 +229,29 @@ export async function releaseHtml(html, { htmlPath, outDir, assetDirectories = [
 
 /** Write/check release URLs without launching Chromium or changing other PWA files. */
 export async function buildPwaRelease({ html, out, assetDirectories, check }) {
-    if (typeof html !== 'string' || !html || typeof out !== 'string' || !out || typeof check !== 'boolean') {
+    if (
+        typeof html !== 'string' ||
+        !html ||
+        typeof out !== 'string' ||
+        !out ||
+        typeof check !== 'boolean'
+    ) {
         throw new Error('buildPwaRelease: html, out and check are required');
     }
     const HTML_PATH = resolve(html);
     const BEFORE = await readFile(HTML_PATH, 'utf8');
-    const AFTER = await releaseHtml(BEFORE, { htmlPath: HTML_PATH, outDir: resolve(out), assetDirectories });
+    const AFTER = await releaseHtml(BEFORE, {
+        htmlPath: HTML_PATH,
+        outDir: resolve(out),
+        assetDirectories,
+    });
     if (BEFORE === AFTER) {
         return { changed: [] };
     }
     if (check) {
-        throw new Error('buildPwaRelease: generated release URLs are out of date; run in write mode');
+        throw new Error(
+            'buildPwaRelease: generated release URLs are out of date; run in write mode',
+        );
     }
     await writeFile(HTML_PATH, AFTER);
     return { changed: [html] };

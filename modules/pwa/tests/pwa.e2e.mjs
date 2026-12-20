@@ -108,14 +108,19 @@ const SERVER = createServer(async (request, response) => {
         return;
     }
     try {
-        const BYTES = await readFile(resolve(SITE, '.' + (PATH.endsWith('/') ? PATH + 'index.html' : PATH)));
+        const BYTES = await readFile(
+            resolve(SITE, '.' + (PATH.endsWith('/') ? PATH + 'index.html' : PATH)),
+        );
         const ETAG = `"${createHash('sha256').update(BYTES).digest('hex').slice(0, 16)}"`;
         const HEADERS = { 'cache-control': 'max-age=600', etag: ETAG };
         if (request.headers['if-none-match'] === ETAG) {
             response.writeHead(304, HEADERS).end();
             return;
         }
-        response.writeHead(200, { ...HEADERS, 'content-type': TYPES[extname(PATH)] ?? 'text/html' });
+        response.writeHead(200, {
+            ...HEADERS,
+            'content-type': TYPES[extname(PATH)] ?? 'text/html',
+        });
         response.end(BYTES);
     } catch {
         response.writeHead(404).end();
@@ -142,7 +147,10 @@ async function verifyIsolation(browser, origin) {
     await mkdir(resolve(PATH, 'stable/v1'), { recursive: true });
     await cp(resolve(SITE, 'src'), resolve(PATH, 'src'), { recursive: true });
     await writeFile(resolve(PATH, 'index.html'), HTML);
-    await writeFile(resolve(PATH, 'stable/v1/index.html'), '<!doctype html><title>Stable fixture</title>');
+    await writeFile(
+        resolve(PATH, 'stable/v1/index.html'),
+        '<!doctype html><title>Stable fixture</title>',
+    );
     await writeFile(
         resolve(PATH, 'src/isolation-worker.js'),
         'postMessage({ isolated: crossOriginIsolated, shared: typeof SharedArrayBuffer });',
@@ -151,12 +159,15 @@ async function verifyIsolation(browser, origin) {
         page.evaluate(
             () =>
                 new Promise((resolve, reject) => {
-                    const WORKER = new Worker('/sample/src/isolation-worker.js', { type: 'module' });
+                    const WORKER = new Worker('/sample/src/isolation-worker.js', {
+                        type: 'module',
+                    });
                     WORKER.onmessage = ({ data }) => {
                         WORKER.terminate();
                         resolve(data);
                     };
-                    WORKER.onerror = () => reject(new Error('Dedicated worker was blocked by embedder policy'));
+                    WORKER.onerror = () =>
+                        reject(new Error('Dedicated worker was blocked by embedder policy'));
                 }),
         );
 
@@ -166,7 +177,9 @@ async function verifyIsolation(browser, origin) {
     const UPGRADE_CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
     const UPGRADE_PAGE = await UPGRADE_CONTEXT.newPage();
     await UPGRADE_PAGE.goto(ENTRY);
-    await UPGRADE_PAGE.waitForFunction(() => navigator.serviceWorker.controller && window.__prepareIsolation);
+    await UPGRADE_PAGE.waitForFunction(
+        () => navigator.serviceWorker.controller && window.__prepareIsolation,
+    );
     assert.equal(await UPGRADE_PAGE.evaluate(() => crossOriginIsolated), false);
     // Start the handshake before the running controller has the opted-in script.
     await UPGRADE_PAGE.evaluate(() => {
@@ -175,7 +188,9 @@ async function verifyIsolation(browser, origin) {
     const ISOLATION_OPTIONS = { ...BASE, crossOriginIsolation: true };
     assert.deepEqual((await BUILD_PWA(ISOLATION_OPTIONS)).changed, ['sw.js']);
     assert.deepEqual((await BUILD_PWA({ ...ISOLATION_OPTIONS, check: true })).changed, []);
-    await UPGRADE_PAGE.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+    await UPGRADE_PAGE.evaluate(async () =>
+        (await navigator.serviceWorker.getRegistration()).update(),
+    );
     assert.equal(await UPGRADE_PAGE.evaluate(() => window.__isolationPending), true);
     const [UPGRADED, RELOAD_RESULTS] = await Promise.all([
         UPGRADE_PAGE.waitForNavigation(),
@@ -187,7 +202,9 @@ async function verifyIsolation(browser, origin) {
     assert.equal(await UPGRADE_PAGE.evaluate(() => crossOriginIsolated), true);
     assert.deepEqual(await READ_WORKER(UPGRADE_PAGE), { isolated: true, shared: 'function' });
 
-    const PREVIEW_RESPONSE = UPGRADE_PAGE.waitForResponse((response) => response.url() === `${ENTRY}?preview=1`);
+    const PREVIEW_RESPONSE = UPGRADE_PAGE.waitForResponse(
+        (response) => response.url() === `${ENTRY}?preview=1`,
+    );
     await UPGRADE_PAGE.evaluate(() => {
         const IFRAME = document.createElement('iframe');
         IFRAME.id = 'title-preview';
@@ -197,7 +214,10 @@ async function verifyIsolation(browser, origin) {
     const PREVIEW = await PREVIEW_RESPONSE;
     assert.equal(PREVIEW.headers()['cross-origin-embedder-policy'], 'require-corp');
     assert.equal(PREVIEW.headers()['cross-origin-opener-policy'], undefined);
-    await UPGRADE_PAGE.frameLocator('#title-preview').locator('#version').filter({ hasText: 'two' }).waitFor();
+    await UPGRADE_PAGE.frameLocator('#title-preview')
+        .locator('#version')
+        .filter({ hasText: 'two' })
+        .waitFor();
     const FRAME = UPGRADE_PAGE.frame({ url: `${ENTRY}?preview=1` });
     assert.equal(await FRAME.evaluate(() => window.__prepareIsolation(100)), false);
 
@@ -209,7 +229,10 @@ async function verifyIsolation(browser, origin) {
         (response) => response.url() === ENTRY + 'src/isolation-worker.js',
     );
     assert.deepEqual(await READ_WORKER(UPGRADE_PAGE), { isolated: false, shared: 'undefined' });
-    assert.equal((await STABLE_WORKER_RESPONSE).headers()['cross-origin-embedder-policy'], undefined);
+    assert.equal(
+        (await STABLE_WORKER_RESPONSE).headers()['cross-origin-embedder-policy'],
+        undefined,
+    );
     await UPGRADE_CONTEXT.close();
 
     const COLD_CONTEXT = await browser.newContext({ serviceWorkers: 'allow' });
@@ -218,10 +241,17 @@ async function verifyIsolation(browser, origin) {
     assert.equal(COLD_FIRST.headers()['cross-origin-opener-policy'], undefined);
     assert.equal(await COLD_PAGE.evaluate(() => crossOriginIsolated), false);
     assert.equal(await COLD_PAGE.evaluate(() => window.__prepareIsolation()), true);
-    await Promise.all([COLD_PAGE.waitForNavigation(), COLD_PAGE.evaluate(() => window.__reloadForIsolation())]);
+    await Promise.all([
+        COLD_PAGE.waitForNavigation(),
+        COLD_PAGE.evaluate(() => window.__reloadForIsolation()),
+    ]);
     assert.equal(await COLD_PAGE.evaluate(() => crossOriginIsolated), true);
     assert.equal(await COLD_PAGE.evaluate(() => window.__prepareIsolation()), false);
-    await waitForCache(COLD_PAGE, async () => (await caches.match(location.href)) != null, 'isolated entry document');
+    await waitForCache(
+        COLD_PAGE,
+        async () => (await caches.match(location.href)) != null,
+        'isolated entry document',
+    );
     assert.equal(
         await COLD_PAGE.evaluate(async () =>
             (await caches.match(location.href)).headers.get('Cross-Origin-Embedder-Policy'),
@@ -238,7 +268,9 @@ async function verifyIsolation(browser, origin) {
     const OFFLINE = await COLD_PAGE.reload();
     assert.equal(OFFLINE.headers()['cross-origin-embedder-policy'], 'require-corp');
     assert.equal(await COLD_PAGE.evaluate(() => crossOriginIsolated), true);
-    await COLD_PAGE.waitForFunction(() => document.querySelector('#version')?.textContent === 'two');
+    await COLD_PAGE.waitForFunction(
+        () => document.querySelector('#version')?.textContent === 'two',
+    );
     assert.deepEqual(await READ_WORKER(COLD_PAGE), { isolated: true, shared: 'function' });
     await COLD_CONTEXT.close();
     return {
@@ -287,19 +319,31 @@ async function verifySimulationRelease(browser, origin) {
         );
     const RELEASE = { html: HTML_PATH, out: PATH, check: false };
     await REJECTS(
-        BUILD_SIMULATION({ ...SDK, host: { ...SDK.host, sha256: '0'.repeat(64) }, runtime: RUNTIME(4) }),
+        BUILD_SIMULATION({
+            ...SDK,
+            host: { ...SDK.host, sha256: '0'.repeat(64) },
+            runtime: RUNTIME(4),
+        }),
         /hash mismatch/,
     );
     await REJECTS(
-        BUILD_SIMULATION({ ...SDK, runtime: Buffer.from("export { fn } from './unversioned.js';") }),
+        BUILD_SIMULATION({
+            ...SDK,
+            runtime: Buffer.from("export { fn } from './unversioned.js';"),
+        }),
         /simulation runtime must be bundled/,
     );
     const ONE = await BUILD_SIMULATION({ ...SDK, runtime: RUNTIME(4) });
     assert.equal(ONE.changed.length, 4);
-    assert.deepEqual((await BUILD_SIMULATION({ ...SDK, runtime: RUNTIME(4), check: true })).changed, []);
+    assert.deepEqual(
+        (await BUILD_SIMULATION({ ...SDK, runtime: RUNTIME(4), check: true })).changed,
+        [],
+    );
     await BUILD_RELEASE(RELEASE);
     const BEFORE = await readFile(HTML_PATH, 'utf8');
-    const FIRST_RUNTIME = (await readFile(ENTRY, 'utf8')).match(/simulation-runtime-[a-f0-9]{64}[.]js/)[0];
+    const FIRST_RUNTIME = (await readFile(ENTRY, 'utf8')).match(
+        /simulation-runtime-[a-f0-9]{64}[.]js/,
+    )[0];
     const CONTEXT = await browser.newContext();
     const PAGE = await CONTEXT.newPage();
     await PAGE.goto(origin + '/simulation/');
@@ -307,12 +351,17 @@ async function verifySimulationRelease(browser, origin) {
     await BUILD_SIMULATION({ ...SDK, runtime: RUNTIME(8) });
     await BUILD_RELEASE(RELEASE);
     const AFTER = await readFile(HTML_PATH, 'utf8');
-    assert.notEqual(BEFORE.match(/release=[a-f0-9]{24}/)[0], AFTER.match(/release=[a-f0-9]{24}/)[0]);
+    assert.notEqual(
+        BEFORE.match(/release=[a-f0-9]{24}/)[0],
+        AFTER.match(/release=[a-f0-9]{24}/)[0],
+    );
     await REJECTS(readFile(resolve(PATH, 'assets/worker', FIRST_RUNTIME)), /ENOENT/);
     await PAGE.reload();
     await PAGE.locator('#version').filter({ hasText: 'transfer:8' }).waitFor();
     await CONTEXT.close();
-    const SECOND_RUNTIME = (await readFile(ENTRY, 'utf8')).match(/simulation-runtime-[a-f0-9]{64}[.]js/)[0];
+    const SECOND_RUNTIME = (await readFile(ENTRY, 'utf8')).match(
+        /simulation-runtime-[a-f0-9]{64}[.]js/,
+    )[0];
     await writeFile(resolve(PATH, 'assets/worker', SECOND_RUNTIME), RUNTIME(4));
     await REJECTS(BUILD_RELEASE(RELEASE), /simulation bundle does not match its content-hash URL/);
     return { workerOnlyChange: true, actualWorkerLoad: true, tamperRejected: true };
@@ -323,7 +372,10 @@ async function verifyReleaseUpdate(browser, origin) {
     const DIRECTORY = resolve(SITE, PREFIX, 'src');
     const ENTRY = origin + '/' + PREFIX;
     const HTML_PATH = PREFIX + 'index.html';
-    const LEGACY_HTML = HTML.replace('<p id="version">loading</p>', '<p id="version">loading</p><p id="old-only"></p>');
+    const LEGACY_HTML = HTML.replace(
+        '<p id="version">loading</p>',
+        '<p id="version">loading</p><p id="old-only"></p>',
+    );
     const CURRENT_HTML = HTML.replace(
         '<title>PWA sample</title>',
         '<title>PWA sample</title><link rel="stylesheet" href="./src/app.css">',
@@ -386,7 +438,11 @@ async function verifyReleaseUpdate(browser, origin) {
         cutReleaseModules = true;
         await PAGE.reload();
         await CACHE_COLD;
-        assert.equal(await PAGE.textContent('#version'), 'loading', 'old full-URL cache is not substituted');
+        assert.equal(
+            await PAGE.textContent('#version'),
+            'loading',
+            'old full-URL cache is not substituted',
+        );
         cutReleaseModules = false;
         await PAGE.reload();
         await PAGE.waitForFunction(() => document.querySelector('#version').textContent === 'two!');
@@ -444,7 +500,10 @@ async function verifyStaticEntries(browser, origin) {
     assert.ok(!BUNDLE.includes('?release='));
     await PAGE.reload();
     assert.equal(await PAGE.evaluate(() => window.stage), 'bundle');
-    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><link rel="stylesheet" href="./nested.css">');
+    await writeFile(
+        resolve(SITE, HTML_PATH),
+        '<!doctype html><link rel="stylesheet" href="./nested.css">',
+    );
     await writeFile(resolve(DIRECTORY, 'nested.css'), '@import "./other.css";');
     await REJECTS(BUILD_RELEASE(CONFIG), /CSS @import is unsupported/);
     await writeFile(
@@ -453,11 +512,23 @@ async function verifyStaticEntries(browser, origin) {
             '<script type="module">import "pkg/leaf.js";</script>',
     );
     await REJECTS(BUILD_RELEASE(CONFIG), /mutable local import-map prefix/);
-    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><script>import("./leaf.js");</script>');
-    await REJECTS(BUILD_RELEASE(CONFIG), /local dynamic imports in classic scripts require a module entry/);
-    await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><script src="./classic.js"></script>');
+    await writeFile(
+        resolve(SITE, HTML_PATH),
+        '<!doctype html><script>import("./leaf.js");</script>',
+    );
+    await REJECTS(
+        BUILD_RELEASE(CONFIG),
+        /local dynamic imports in classic scripts require a module entry/,
+    );
+    await writeFile(
+        resolve(SITE, HTML_PATH),
+        '<!doctype html><script src="./classic.js"></script>',
+    );
     await writeFile(resolve(DIRECTORY, 'classic.js'), 'import("./leaf.js");');
-    await REJECTS(BUILD_RELEASE(CONFIG), /local dynamic imports in classic scripts require a module entry/);
+    await REJECTS(
+        BUILD_RELEASE(CONFIG),
+        /local dynamic imports in classic scripts require a module entry/,
+    );
     await PAGE.close();
     return { inlineWithoutMap: true, verifiedBundle: true, missingDependencyRejected: true };
 }
@@ -540,7 +611,10 @@ try {
 
     // 2-1. 게임의 Prettier가 head를 다시 써도(`/>`·printWidth 줄바꿈) check가 통과하고 생성기가 덮어쓰지 않는다.
     const BLOCK = (html) =>
-        html.slice(html.indexOf('<!-- bloom-pwa:start -->'), html.indexOf('<!-- bloom-pwa:end -->'));
+        html.slice(
+            html.indexOf('<!-- bloom-pwa:start -->'),
+            html.indexOf('<!-- bloom-pwa:end -->'),
+        );
     assert.equal(
         BLOCK(await PRETTIER(PAGE_HTML, { parser: 'html', printWidth: 200, tabWidth: 4 })),
         BLOCK(PAGE_HTML),
@@ -559,13 +633,21 @@ try {
     // 3. 원본이 바뀌면 check는 쓰지 않고 던진다. 잘못된 설정도 기본값 없이 던진다.
     await writeFile(resolve(SITE, 'assets/icon.svg'), ICON('#ef476f'));
     REPORT.staleCheck = await REJECTS(BUILD_PWA(OPTIONS(true)), /out of date.*pwa\/icon-192\.png/);
-    assert.ok(SNAPSHOT.get('pwa/icon-192.png').equals(await readFile(resolve(SITE, 'pwa/icon-192.png'))));
+    assert.ok(
+        SNAPSHOT.get('pwa/icon-192.png').equals(await readFile(resolve(SITE, 'pwa/icon-192.png'))),
+    );
     await writeFile(resolve(SITE, 'assets/icon.svg'), ICON('#118ab2'));
     assert.deepEqual((await BUILD_PWA(OPTIONS(true))).changed, []);
     const MISSING = { ...OPTIONS(true), themeColor: undefined };
     await REJECTS(BUILD_PWA(MISSING), /themeColor must be a #rrggbb color/);
-    await REJECTS(BUILD_PWA({ ...OPTIONS(true), precache: ['index.html'] }), /unknown option "precache"/);
-    await REJECTS(BUILD_PWA({ ...OPTIONS(true), share: 'assets/icon.svg' }), /share SVG viewBox must have aspect/);
+    await REJECTS(
+        BUILD_PWA({ ...OPTIONS(true), precache: ['index.html'] }),
+        /unknown option "precache"/,
+    );
+    await REJECTS(
+        BUILD_PWA({ ...OPTIONS(true), share: 'assets/icon.svg' }),
+        /share SVG viewBox must have aspect/,
+    );
 
     // 4. 실제 Chromium 첫 방문: worker가 페이지를 제어하고, 설치 때 받는 파일(precache)이 없다.
     await new Promise((done) => SERVER.listen(0, '127.0.0.1', done));
@@ -577,7 +659,11 @@ try {
     // 이전 precache 캐시(이 scope)와 다른 게임(다른 scope)의 캐시를 미리 만든다.
     await PAGE.goto(ORIGIN + '/assets/share.svg');
     await PAGE.evaluate(() =>
-        Promise.all(['bloom-pwa:/:0123456789abcdef', 'bloom-pwa:/other/:runtime'].map((name) => caches.open(name))),
+        Promise.all(
+            ['bloom-pwa:/:0123456789abcdef', 'bloom-pwa:/other/:runtime'].map((name) =>
+                caches.open(name),
+            ),
+        ),
     );
     SERVED.length = 0;
     await PAGE.goto(ORIGIN + '/');
@@ -588,7 +674,9 @@ try {
                 if (navigator.serviceWorker.controller) {
                     done();
                 } else {
-                    navigator.serviceWorker.addEventListener('controllerchange', done, { once: true });
+                    navigator.serviceWorker.addEventListener('controllerchange', done, {
+                        once: true,
+                    });
                 }
             }),
     );
@@ -606,23 +694,44 @@ try {
         ['/', '/src/main.js', '/src/pwa.js', '/src/version.js'],
         'install downloads nothing',
     );
-    assert.ok(!REPORT.firstVisit.caches.includes('bloom-pwa:/:0123456789abcdef'), 'old precache cache is deleted');
-    assert.ok(REPORT.firstVisit.caches.includes('bloom-pwa:/other/:runtime'), 'other scope cache is kept');
-    assert.ok(!REPORT.firstVisit.caches.some((name) => /^bloom-pwa:\/:[0-9a-f]{16}$/.test(name)), 'no precache');
+    assert.ok(
+        !REPORT.firstVisit.caches.includes('bloom-pwa:/:0123456789abcdef'),
+        'old precache cache is deleted',
+    );
+    assert.ok(
+        REPORT.firstVisit.caches.includes('bloom-pwa:/other/:runtime'),
+        'other scope cache is kept',
+    );
+    assert.ok(
+        !REPORT.firstVisit.caches.some((name) => /^bloom-pwa:\/:[0-9a-f]{16}$/.test(name)),
+        'no precache',
+    );
     assert.equal(
-        await PAGE.evaluate(async () => (await navigator.serviceWorker.getRegistration()).updateViaCache),
+        await PAGE.evaluate(
+            async () => (await navigator.serviceWorker.getRegistration()).updateViaCache,
+        ),
         'none',
     );
 
     // 5. 배포가 파일을 바꾸면 새로고침 한 번에 새 버전이 열린다. sw.js는 다시 생성할 필요가 없다.
     await writeFile(resolve(SITE, 'src/version.js'), "export const VERSION = 'two';\n");
     await REJECTS(BUILD_PWA(OPTIONS(true)), /out of date.*index\.html/);
-    assert.deepEqual((await BUILD_PWA(OPTIONS(false))).changed, ['index.html'], 'only HTML version URLs change');
+    assert.deepEqual(
+        (await BUILD_PWA(OPTIONS(false))).changed,
+        ['index.html'],
+        'only HTML version URLs change',
+    );
     await PAGE.reload();
     await PAGE.waitForFunction(() => document.querySelector('#version').textContent !== 'loading');
     REPORT.afterDeploy = await PAGE.textContent('#version');
-    assert.equal(REPORT.afterDeploy, 'two', 'one reload serves the deployed file despite max-age=600');
-    REPORT.waiting = await PAGE.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()).waiting);
+    assert.equal(
+        REPORT.afterDeploy,
+        'two',
+        'one reload serves the deployed file despite max-age=600',
+    );
+    REPORT.waiting = await PAGE.evaluate(
+        async () => !!(await navigator.serviceWorker.getRegistration()).waiting,
+    );
     assert.equal(REPORT.waiting, false);
 
     // 6. 오프라인 새로고침은 마지막으로 읽은 버전을 캐시에서 연다. 고정 gamekit 주소는 cache-first다.
@@ -639,7 +748,10 @@ try {
     await CONTEXT.setOffline(true);
     await PAGE.reload();
     await PAGE.waitForFunction(() => document.querySelector('#version').textContent !== 'loading');
-    REPORT.offline = [await PAGE.textContent('#version'), await PAGE.evaluate(() => window.__probe())];
+    REPORT.offline = [
+        await PAGE.textContent('#version'),
+        await PAGE.evaluate(() => window.__probe()),
+    ];
     assert.deepEqual(REPORT.offline, ['two', 'gamekit']);
     await CONTEXT.close();
 
@@ -651,7 +763,9 @@ try {
     await BLOCKED_PAGE.goto(ORIGIN + '/');
     await BLOCKED_PAGE.waitForFunction(() => window.__events?.length > 0);
     REPORT.blocked = await BLOCKED_PAGE.evaluate(() => [...window.__events]);
-    assert.deepEqual(REPORT.blocked, ['error:service worker registration was blocked by the browser']);
+    assert.deepEqual(REPORT.blocked, [
+        'error:service worker registration was blocked by the browser',
+    ]);
     assert.deepEqual(PAGE_ERRORS, []);
     assert.equal(await BLOCKED_PAGE.evaluate(() => window.__prepareIsolation(50)), false);
     await BLOCKED.close();

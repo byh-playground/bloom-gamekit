@@ -27,7 +27,9 @@ function makeGpuTimer(gl) {
                 return;
             }
             if (pending && gl.getQueryParameter(QUERY, gl.QUERY_RESULT_AVAILABLE)) {
-                ms = gl.getParameter(EXT.GPU_DISJOINT_EXT) ? null : gl.getQueryParameter(QUERY, gl.QUERY_RESULT) / 1e6;
+                ms = gl.getParameter(EXT.GPU_DISJOINT_EXT)
+                    ? null
+                    : gl.getQueryParameter(QUERY, gl.QUERY_RESULT) / 1e6;
                 pending = false;
             }
             if (!pending && now - last >= 250) {
@@ -78,7 +80,12 @@ export function startPbr(canvas, statsElement) {
     // Example-only comparison: prepare both output paths before first interaction. A game needs only one.
     const LDR = new PostProcess2D(DEVICE, { width: WIDTH, height: HEIGHT }),
         HDR = DEVICE.halfFloatRenderTargetsSupported
-            ? new PostProcess2D(DEVICE, { width: WIDTH, height: HEIGHT, hdr: true, bloomScale: 0.25 })
+            ? new PostProcess2D(DEVICE, {
+                  width: WIDTH,
+                  height: HEIGHT,
+                  hdr: true,
+                  bloomScale: 0.25,
+              })
             : null;
     field('output').value = HDR ? 'hdr' : 'ldr';
     field('output').querySelector('[value="hdr"]').disabled = !HDR;
@@ -88,7 +95,11 @@ export function startPbr(canvas, statsElement) {
         INSTANCES = [],
         CASTERS = [],
         SHADOW_BOUNDS = [0, 0, WIDTH, HEIGHT],
-        POOL = Array.from({ length: MAX_COUNT }, () => ({ material: null, matrix: [1, 0, 0, 1, 0, 0], z: 0 })),
+        POOL = Array.from({ length: MAX_COUNT }, () => ({
+            material: null,
+            matrix: [1, 0, 0, 1, 0, 0],
+            z: 0,
+        })),
         AMBIENT = [0.24, 0.24, 0.24],
         WHITE = [1, 1, 1],
         NO_LIGHTS = [],
@@ -224,7 +235,8 @@ export function startPbr(canvas, statsElement) {
             const LIGHT = LIGHT_POOL[i];
             LIGHT.position[2] = Z;
             LIGHT.radius = RADIUS;
-            LIGHT.intensity = i === 0 ? INTENSITY : INTENSITY / Math.max(4, Math.sqrt(lightCount) * 2);
+            LIGHT.intensity =
+                i === 0 ? INTENSITY : INTENSITY / Math.max(4, Math.sqrt(lightCount) * 2);
             LIGHTS[i] = LIGHT;
         }
         field('height-value').textContent = String(Z);
@@ -255,11 +267,17 @@ export function startPbr(canvas, statsElement) {
             : 'Forward ' + PBR.lightStats.active;
         field('tile-upload').textContent = PBR.lightStats.tileUploadBytes + ' B';
         field('upload').textContent = (STATS.bufferBytes / 1024).toFixed(1) + ' KiB';
-        field('memory').textContent = ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + ' MiB';
+        field('memory').textContent =
+            ((STATS.gpuTextureBytes + STATS.gpuBufferBytes) / 1048576).toFixed(2) + ' MiB';
         field('cpu').textContent = EXAMPLE.cpuSubmitMs.toFixed(2) + ' ms';
         field('gpu').textContent =
-            timer.ms === null ? (timer.supported ? '계측 중' : '미지원') : timer.ms.toFixed(2) + ' ms';
-        field('fps').textContent = auto && frameInterval > 0 ? (1000 / frameInterval).toFixed(0) + ' FPS' : '정지';
+            timer.ms === null
+                ? timer.supported
+                    ? '계측 중'
+                    : '미지원'
+                : timer.ms.toFixed(2) + ' ms';
+        field('fps').textContent =
+            auto && frameInterval > 0 ? (1000 / frameInterval).toFixed(0) + ' FPS' : '정지';
     }
 
     function drawFrame(now = performance.now(), force = true) {
@@ -273,14 +291,22 @@ export function startPbr(canvas, statsElement) {
         PRIMARY.position[0] = MAIN_POS[0];
         PRIMARY.position[1] = MAIN_POS[1];
         const MODE = field('mode').value,
-            MODEL = MODE === 'lit' ? 'pbr' : MODE === 'fast' ? 'lit' : MODE === 'relief' ? 'relief' : 'unlit',
+            MODEL =
+                MODE === 'lit'
+                    ? 'pbr'
+                    : MODE === 'fast'
+                      ? 'lit'
+                      : MODE === 'relief'
+                        ? 'relief'
+                        : 'unlit',
             LIT = isLit(),
             EFFECTS = MODE !== 'albedo',
             POST = field('output').value === 'hdr' && HDR ? HDR : LDR,
             START = performance.now();
         const RELIEF = LIT && field('ormh').checked ? Number(field('relief').value) : 0;
         const WORLD_STEPS = LIT && lightCount > 0 ? Number(field('world-steps').value) : 0;
-        const STEPS = RELIEF > 0 && lightCount > 0 && !WORLD_STEPS ? Number(field('shadow-steps').value) : 0;
+        const STEPS =
+            RELIEF > 0 && lightCount > 0 && !WORLD_STEPS ? Number(field('shadow-steps').value) : 0;
         field('environment').disabled = !LIT;
         field('ambient').disabled = MODEL === 'relief';
         field('environment-value').textContent = Number(field('environment').value).toFixed(2);
@@ -409,7 +435,15 @@ export function startPbr(canvas, statsElement) {
         },
         readPixel(x, y) {
             const PIXEL = new Uint8Array(4);
-            DEVICE.gl.readPixels(x, HEIGHT - 1 - y, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXEL);
+            DEVICE.gl.readPixels(
+                x,
+                HEIGHT - 1 - y,
+                1,
+                1,
+                DEVICE.gl.RGBA,
+                DEVICE.gl.UNSIGNED_BYTE,
+                PIXEL,
+            );
             return [...PIXEL];
         },
         dispose() {
@@ -438,9 +472,16 @@ export function startPbr(canvas, statsElement) {
                 rebuildMaterials();
                 layout();
             } else if (
-                ['lights', 'height', 'intensity', 'ambient', 'radius', 'light-type', 'spot-aim', 'spot-angle'].includes(
-                    NAME,
-                )
+                [
+                    'lights',
+                    'height',
+                    'intensity',
+                    'ambient',
+                    'radius',
+                    'light-type',
+                    'spot-aim',
+                    'spot-angle',
+                ].includes(NAME)
             ) {
                 setLights();
             }

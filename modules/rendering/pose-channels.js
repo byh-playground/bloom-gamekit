@@ -73,7 +73,10 @@ function channelValue(data, headerTexel, timeMs) {
         }
         if (timeMs < END) {
             const FRACTION = (timeMs - START) / (END - START);
-            return data[OFFSET] + (data[OFFSET + 1] - data[OFFSET]) * easedAmount(data[OFFSET + 4], FRACTION);
+            return (
+                data[OFFSET] +
+                (data[OFFSET + 1] - data[OFFSET]) * easedAmount(data[OFFSET + 4], FRACTION)
+            );
         }
         value = data[OFFSET + 1];
     }
@@ -119,7 +122,12 @@ export function compilePoseChannels(metadata) {
         if (PART.parent !== null && !INDICES.has(PART.parent)) {
             throw new TypeError(`Unknown vector part parent: ${PART.parent}`);
         }
-        DATA.push(PART.pivot[0], PART.pivot[1], PART.parent === null ? -1 : INDICES.get(PART.parent), 0);
+        DATA.push(
+            PART.pivot[0],
+            PART.pivot[1],
+            PART.parent === null ? -1 : INDICES.get(PART.parent),
+            0,
+        );
     }
     for (let index = 0; index < PART_COUNT; index++) {
         const SEEN = new Set([index]);
@@ -147,11 +155,21 @@ export function compilePoseChannels(metadata) {
         let previousTime = -Infinity;
         for (const FRAME of FRAMES) {
             const TIME = requireFinite(FRAME?.timeMs, `clip ${NAME} keyframe timeMs`);
-            if (TIME <= previousTime || !FRAME.parts || typeof FRAME.parts !== 'object' || Array.isArray(FRAME.parts)) {
+            if (
+                TIME <= previousTime ||
+                !FRAME.parts ||
+                typeof FRAME.parts !== 'object' ||
+                Array.isArray(FRAME.parts)
+            ) {
                 throw new TypeError(`Invalid clip keyframe: ${NAME}`);
             }
             for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
-                if (!INDICES.has(PART_ID) || !POSE || typeof POSE !== 'object' || Array.isArray(POSE)) {
+                if (
+                    !INDICES.has(PART_ID) ||
+                    !POSE ||
+                    typeof POSE !== 'object' ||
+                    Array.isArray(POSE)
+                ) {
                     throw new TypeError(`Invalid clip part pose: ${NAME}/${PART_ID}`);
                 }
                 if (!Object.keys(POSE).length) {
@@ -163,7 +181,9 @@ export function compilePoseChannels(metadata) {
                     }
                     requireFinite(VALUE, `clip ${NAME}/${PART_ID}/${FIELD}`);
                     if (FIELD === 'opacity' && (VALUE < 0 || VALUE > 1)) {
-                        throw new RangeError(`Clip part opacity must be in [0,1]: ${NAME}/${PART_ID}`);
+                        throw new RangeError(
+                            `Clip part opacity must be in [0,1]: ${NAME}/${PART_ID}`,
+                        );
                     }
                 }
             }
@@ -198,7 +218,9 @@ export function compilePoseChannels(metadata) {
                     if (CHANNEL.segments.length >= MAX_SEGMENTS && reason === null) {
                         reason = `channel ${PART_ID}.${FIELD} exceeds ${MAX_SEGMENTS} segments`;
                     }
-                    const FROM = CHANNEL.segments.length ? CHANNEL.segments.at(-1)[1] : CHANNEL.initial;
+                    const FROM = CHANNEL.segments.length
+                        ? CHANNEL.segments.at(-1)[1]
+                        : CHANNEL.initial;
                     CHANNEL.segments.push([FROM, TARGET, START, FRAME.timeMs, CODE]);
                 }
             }
@@ -225,7 +247,13 @@ export function compilePoseChannels(metadata) {
             }
         }
         if (reason !== null) {
-            CLIPS[NAME] = { supported: false, reason, durationMs: DURATION, loop: CLIP.loop, headerBase: -1 };
+            CLIPS[NAME] = {
+                supported: false,
+                reason,
+                durationMs: DURATION,
+                loop: CLIP.loop,
+                headerBase: -1,
+            };
             continue;
         }
         const HEADER_BASE = DATA.length / 4;
@@ -241,7 +269,13 @@ export function compilePoseChannels(metadata) {
                 DATA.push(FROM, TARGET, START, END, CODE, 0, 0, 0);
             }
         }
-        CLIPS[NAME] = { supported: true, reason: null, durationMs: DURATION, loop: CLIP.loop, headerBase: HEADER_BASE };
+        CLIPS[NAME] = {
+            supported: true,
+            reason: null,
+            durationMs: DURATION,
+            loop: CLIP.loop,
+            headerBase: HEADER_BASE,
+        };
     }
     return {
         partCount: PART_COUNT,

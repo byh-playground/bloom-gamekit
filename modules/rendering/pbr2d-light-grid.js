@@ -50,12 +50,18 @@ export class Pbr2DLightGrid {
             height < 1 ||
             ![16, 32, 64, 128].includes(tileSize)
         ) {
-            throw new RangeError('Tiled lights require a valid target size and tileSize 16/32/64/128');
+            throw new RangeError(
+                'Tiled lights require a valid target size and tileSize 16/32/64/128',
+            );
         }
         const COLUMNS = Math.ceil(width / tileSize),
             ROWS = Math.ceil(height / tileSize),
             TILES = COLUMNS * ROWS;
-        if (COLUMNS > device.maxTextureSize || ROWS > device.maxTextureSize || TILES * 16 > device.maxBufferBytes) {
+        if (
+            COLUMNS > device.maxTextureSize ||
+            ROWS > device.maxTextureSize ||
+            TILES * 16 > device.maxBufferBytes
+        ) {
             throw new RangeError('Tiled light grid exceeds device capacity');
         }
         this.device = device;
@@ -118,10 +124,22 @@ export class Pbr2DLightGrid {
             if (offscreenLight(this.bounds)) {
                 continue;
             }
-            const LEFT = Math.max(0, Math.floor(((this.bounds[0] + 1) * 0.5 * width) / this.tileSize)),
-                RIGHT = Math.min(COLS - 1, Math.floor(((this.bounds[2] + 1) * 0.5 * width) / this.tileSize)),
-                BOTTOM = Math.max(0, Math.floor(((this.bounds[1] + 1) * 0.5 * height) / this.tileSize)),
-                TOP = Math.min(ROWS - 1, Math.floor(((this.bounds[3] + 1) * 0.5 * height) / this.tileSize)),
+            const LEFT = Math.max(
+                    0,
+                    Math.floor(((this.bounds[0] + 1) * 0.5 * width) / this.tileSize),
+                ),
+                RIGHT = Math.min(
+                    COLS - 1,
+                    Math.floor(((this.bounds[2] + 1) * 0.5 * width) / this.tileSize),
+                ),
+                BOTTOM = Math.max(
+                    0,
+                    Math.floor(((this.bounds[1] + 1) * 0.5 * height) / this.tileSize),
+                ),
+                TOP = Math.min(
+                    ROWS - 1,
+                    Math.floor(((this.bounds[3] + 1) * 0.5 * height) / this.tileSize),
+                ),
                 BIT = 1 << i;
             if (LEFT > RIGHT || BOTTOM > TOP) {
                 continue;

@@ -49,7 +49,19 @@ export async function exerciseMeshAlphaDepthWrite(page, moduleURL = '/dist/rende
                     POINT = POINTS[corner],
                     COLOR = COLORS[triangle];
                 VERTICES.set(
-                    [POINT[0], POINT[1], COLOR[0], COLOR[1], COLOR[2], COLOR[3], 0, 0, 0, 0, triangle === 2 ? 1 : 0],
+                    [
+                        POINT[0],
+                        POINT[1],
+                        COLOR[0],
+                        COLOR[1],
+                        COLOR[2],
+                        COLOR[3],
+                        0,
+                        0,
+                        0,
+                        0,
+                        triangle === 2 ? 1 : 0,
+                    ],
                     AT,
                 );
             }
@@ -100,10 +112,13 @@ export async function exerciseMeshAlphaDepthWrite(page, moduleURL = '/dist/rende
             const ORDERED_RUNS = FRAME(() => MESHES.drawMesh(MESH, OPAQUE_OPTIONS));
             CHECK(
                 ORDERED_RUNS.draws === 3,
-                'mixed opacity becomes three adjacent original-order runs: ' + JSON.stringify(ORDERED_RUNS),
+                'mixed opacity becomes three adjacent original-order runs: ' +
+                    JSON.stringify(ORDERED_RUNS),
             );
             CHECK(
-                ORDERED_RUNS.pixel[0] <= 2 && ORDERED_RUNS.pixel[1] <= 2 && ORDERED_RUNS.pixel[2] >= 253,
+                ORDERED_RUNS.pixel[0] <= 2 &&
+                    ORDERED_RUNS.pixel[1] <= 2 &&
+                    ORDERED_RUNS.pixel[2] >= 253,
                 'translucent green remains between the two opaque source triangles; opaque-first sorting would change this pixel: ' +
                     JSON.stringify(ORDERED_RUNS),
             );
@@ -120,8 +135,11 @@ export async function exerciseMeshAlphaDepthWrite(page, moduleURL = '/dist/rende
                 });
             });
             CHECK(
-                EXPRESSION_ALPHA.pixel[0] >= 253 && EXPRESSION_ALPHA.pixel[1] <= 2 && EXPRESSION_ALPHA.pixel[2] <= 2,
-                'selected transparent expression indices do not write depth: ' + JSON.stringify(EXPRESSION_ALPHA),
+                EXPRESSION_ALPHA.pixel[0] >= 253 &&
+                    EXPRESSION_ALPHA.pixel[1] <= 2 &&
+                    EXPRESSION_ALPHA.pixel[2] <= 2,
+                'selected transparent expression indices do not write depth: ' +
+                    JSON.stringify(EXPRESSION_ALPHA),
             );
             const PART_OPACITY = FRAME(() => {
                 MESHES.drawMesh(MESH, {
@@ -197,8 +215,11 @@ export async function exerciseMeshAlphaDepthWrite(page, moduleURL = '/dist/rende
                 });
             });
             CHECK(
-                FORCE_COLOR.pixel[0] >= 253 && FORCE_COLOR.pixel[1] <= 2 && FORCE_COLOR.pixel[2] <= 2,
-                'forceColor replaces authored vertex alpha before classification: ' + JSON.stringify(FORCE_COLOR),
+                FORCE_COLOR.pixel[0] >= 253 &&
+                    FORCE_COLOR.pixel[1] <= 2 &&
+                    FORCE_COLOR.pixel[2] <= 2,
+                'forceColor replaces authored vertex alpha before classification: ' +
+                    JSON.stringify(FORCE_COLOR),
             );
             const THRESHOLD_BOUNDARY = FRAME(() => {
                 MESHES.drawMesh(MESH, {
@@ -213,7 +234,11 @@ export async function exerciseMeshAlphaDepthWrite(page, moduleURL = '/dist/rende
                     depth: 0.4,
                 });
             });
-            NEAR(THRESHOLD_BOUNDARY.pixel, [0, 128, 0, 255], 'alpha exactly at threshold writes depth');
+            NEAR(
+                THRESHOLD_BOUNDARY.pixel,
+                [0, 128, 0, 255],
+                'alpha exactly at threshold writes depth',
+            );
             const LEGACY_WHOLE_MESH = FRAME(() => {
                 MESHES.drawMesh(MESH, {
                     projection: PROJECTION,
@@ -253,7 +278,8 @@ export async function exerciseMeshAlphaDepthWrite(page, moduleURL = '/dist/rende
             });
             CHECK(
                 LEGACY_NO_WRITE.pixel[2] >= 253 && LEGACY_NO_WRITE.pixel[1] <= 2,
-                'legacy depthWrite:false preserves painter-order visibility: ' + JSON.stringify(LEGACY_NO_WRITE),
+                'legacy depthWrite:false preserves painter-order visibility: ' +
+                    JSON.stringify(LEGACY_NO_WRITE),
             );
             let invalidThresholdRejected = false;
             CHECK(
@@ -305,7 +331,10 @@ export async function exerciseMeshAlphaDepthWrite(page, moduleURL = '/dist/rende
             );
             LOSS.restoreContext();
             await RESTORED;
-            CHECK(DEVICE.state === 'ready' && MESHES.state === 'ready', 'device and alpha-aware mesh restore');
+            CHECK(
+                DEVICE.state === 'ready' && MESHES.state === 'ready',
+                'device and alpha-aware mesh restore',
+            );
             const AFTER_RESTORE = FRAME(() => {
                 MESHES.drawMesh(MESH, {
                     ...OPAQUE_OPTIONS,
@@ -319,8 +348,11 @@ export async function exerciseMeshAlphaDepthWrite(page, moduleURL = '/dist/rende
                 });
             });
             CHECK(
-                AFTER_RESTORE.pixel[0] >= 253 && AFTER_RESTORE.pixel[1] <= 2 && AFTER_RESTORE.pixel[2] <= 2,
-                'restored expression index buffer is classified and drawn: ' + JSON.stringify(AFTER_RESTORE),
+                AFTER_RESTORE.pixel[0] >= 253 &&
+                    AFTER_RESTORE.pixel[1] <= 2 &&
+                    AFTER_RESTORE.pixel[2] <= 2,
+                'restored expression index buffer is classified and drawn: ' +
+                    JSON.stringify(AFTER_RESTORE),
             );
             MESHES.dispose();
             const DISPOSED = MESHES.stats();

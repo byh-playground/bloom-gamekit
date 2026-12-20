@@ -113,7 +113,9 @@ export function startMaterials(canvas, statsElement) {
             CONTEXT.beginFrame({ width: WIDTH, height: HEIGHT, clearColor: [0.06, 0.1, 0.14, 1] });
             for (let i = 0; i < count; i++) {
                 const X = ((i % COLUMNS) + 0.5) * (WIDTH / COLUMNS) - (PAIR_WIDTH / 2) * SCALE,
-                    Y = (Math.floor(i / COLUMNS) + 0.5) * (HEIGHT / ROWS) - (PAIR_HEIGHT / 2) * SCALE;
+                    Y =
+                        (Math.floor(i / COLUMNS) + 0.5) * (HEIGHT / ROWS) -
+                        (PAIR_HEIGHT / 2) * SCALE;
                 MESHES.drawMesh(MESH, {
                     projection: PROJECTION,
                     matrix: [SCALE, 0, 0, SCALE, X, Y],
@@ -160,7 +162,15 @@ export function startMaterials(canvas, statsElement) {
         },
         readPixels() {
             const PIXELS = new Uint8Array(WIDTH * HEIGHT * 4);
-            DEVICE.gl.readPixels(0, 0, WIDTH, HEIGHT, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+            DEVICE.gl.readPixels(
+                0,
+                0,
+                WIDTH,
+                HEIGHT,
+                DEVICE.gl.RGBA,
+                DEVICE.gl.UNSIGNED_BYTE,
+                PIXELS,
+            );
             return PIXELS;
         },
         dispose() {

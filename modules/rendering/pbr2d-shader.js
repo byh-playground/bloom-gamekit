@@ -16,7 +16,12 @@ vec4 materialAt(int column) {
 }
 `;
 
-export function pbr2dVertex(posed = false, heightLighting = false, materialTable = false, canvasComposite = false) {
+export function pbr2dVertex(
+    posed = false,
+    heightLighting = false,
+    materialTable = false,
+    canvasComposite = false,
+) {
     return `#version 300 es
 precision highp float;
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}

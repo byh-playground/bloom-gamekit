@@ -13,7 +13,11 @@ import {
 import { PoseRenderer } from './pose-renderer.js';
 import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 import { MAX_PAINT_REGIONS, packPaintRegions, validatePaintRegionData } from './paint-regions.js';
-import { MATERIAL_KIND, MATERIAL_RECORD_FLOATS, MAX_MATERIAL_SURFACES } from './yarn-material-record.js';
+import {
+    MATERIAL_KIND,
+    MATERIAL_RECORD_FLOATS,
+    MAX_MATERIAL_SURFACES,
+} from './yarn-material-record.js';
 import { STITCH_FIELD_SIZE, materialFragment, stitchFieldPixels } from './yarn-material.js';
 const IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
 const ZERO_MORPH = Object.freeze([0, 0]);
@@ -115,7 +119,9 @@ varying vec2 v_local; varying vec4 v_material; varying highp float v_time;`
           ')' +
           (morphCount > 1 ? '+a_morph.zw*(i_params.y' + (PART_POSE ? '+pose.y' : '') + ')' : '')
         : 'a_position';
-    const STROKE_INPUTS = nonScalingStroke ? 'attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;' : '';
+    const STROKE_INPUTS = nonScalingStroke
+        ? 'attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;'
+        : '';
     const STROKE_VARYING = clipped && nonScalingStroke ? 'uniform mat3 u_inverseProjection;' : '';
     const STROKE_POSITION = nonScalingStroke
         ? `
@@ -232,7 +238,13 @@ function gpuVertexStream(vertices, regions, materials) {
             PACKED[next++] = regions[index];
         }
         if (materials) {
-            PACKED.set(materials.subarray(index * MATERIAL_VERTEX_FLOATS, (index + 1) * MATERIAL_VERTEX_FLOATS), next);
+            PACKED.set(
+                materials.subarray(
+                    index * MATERIAL_VERTEX_FLOATS,
+                    (index + 1) * MATERIAL_VERTEX_FLOATS,
+                ),
+                next,
+            );
         }
     }
     return PACKED;
@@ -268,7 +280,13 @@ function invertMatrix4(matrix) {
             matrix[4 + row],
             matrix[8 + row],
             matrix[12 + row],
-            ...(row === 0 ? [1, 0, 0, 0] : row === 1 ? [0, 1, 0, 0] : row === 2 ? [0, 0, 1, 0] : [0, 0, 0, 1]),
+            ...(row === 0
+                ? [1, 0, 0, 0]
+                : row === 1
+                  ? [0, 1, 0, 0]
+                  : row === 2
+                    ? [0, 0, 1, 0]
+                    : [0, 0, 0, 1]),
         ],
     );
     for (let column = 0; column < 4; column++) {
@@ -279,7 +297,9 @@ function invertMatrix4(matrix) {
             }
         }
         if (!Number.isFinite(ROWS[pivot][column]) || Math.abs(ROWS[pivot][column]) < 1e-12) {
-            throw new RangeError('Clipped non-scaling strokes require an invertible viewProjection');
+            throw new RangeError(
+                'Clipped non-scaling strokes require an invertible viewProjection',
+            );
         }
         [ROWS[column], ROWS[pivot]] = [ROWS[pivot], ROWS[column]];
         const DIVISOR = ROWS[column][column];
@@ -304,7 +324,8 @@ function invertMatrix4(matrix) {
     return INVERSE;
 }
 function invertProjection(projection) {
-    const [A_LOCAL, D_LOCAL, G_LOCAL, B_LOCAL, E_LOCAL, H_LOCAL, C_LOCAL, F_LOCAL, I_LOCAL] = projection;
+    const [A_LOCAL, D_LOCAL, G_LOCAL, B_LOCAL, E_LOCAL, H_LOCAL, C_LOCAL, F_LOCAL, I_LOCAL] =
+        projection;
     const A = E_LOCAL * I_LOCAL - F_LOCAL * H_LOCAL,
         B = F_LOCAL * G_LOCAL - D_LOCAL * I_LOCAL,
         C = D_LOCAL * H_LOCAL - E_LOCAL * G_LOCAL,
@@ -398,7 +419,16 @@ function meshPartBounds(vertices, partCount, morphCount) {
         if (!Number.isFinite(BOUND.minX)) {
             BOUND.minX = BOUND.minY = BOUND.maxX = BOUND.maxY = 0;
         }
-        for (const KEY of ['minDx0', 'minDy0', 'maxDx0', 'maxDy0', 'minDx1', 'minDy1', 'maxDx1', 'maxDy1']) {
+        for (const KEY of [
+            'minDx0',
+            'minDy0',
+            'maxDx0',
+            'maxDy0',
+            'minDx1',
+            'minDy1',
+            'maxDx1',
+            'maxDy1',
+        ]) {
             if (!Number.isFinite(BOUND[KEY])) {
                 BOUND[KEY] = 0;
             }
@@ -448,10 +478,17 @@ export class MeshRenderer {
         if (maxInstances * 64 > device.maxBufferBytes) {
             throw new RangeError('Mesh instance buffer exceeds device byte limit');
         }
-        this.maxPlanes = Math.max(1, Math.min(32, device.gl.getParameter(device.gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 2));
+        this.maxPlanes = Math.max(
+            1,
+            Math.min(32, device.gl.getParameter(device.gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 2),
+        );
         this.instanced = device.instancingSupported === true;
         this.ordered = orderedMeshQuads
-            ? new OrderedTriangleBatch(device, { maxInstances, maxMeshBytes, maxPlanes: this.maxPlanes })
+            ? new OrderedTriangleBatch(device, {
+                  maxInstances,
+                  maxMeshBytes,
+                  maxPlanes: this.maxPlanes,
+              })
             : null;
         this.instances = new Float32Array(maxInstances * 16);
         this.instanceBuffer = this.instanced
@@ -665,7 +702,12 @@ export class MeshRenderer {
         if (poseMode === 1) {
             UNIFORMS.u_poseTexture = '1i';
         } else if (poseMode === 2) {
-            Object.assign(UNIFORMS, { u_program: '1i', u_state: '1i', u_overrides: '1i', u_programWidth: '1i' });
+            Object.assign(UNIFORMS, {
+                u_program: '1i',
+                u_state: '1i',
+                u_overrides: '1i',
+                u_programWidth: '1i',
+            });
         } else if (mesh.partCount > 1) {
             UNIFORMS['u_parts[0]'] = '4fv';
         }
@@ -711,7 +753,13 @@ export class MeshRenderer {
             attributes: [
                 ...(mesh.paintRegionNames ? [{ name: 'a_paintRegion', size: 1, offset: 44 }] : []),
                 ...(mesh.materials
-                    ? [{ name: 'a_material', size: 4, offset: 44 + (mesh.paintRegionNames ? 4 : 0) }]
+                    ? [
+                          {
+                              name: 'a_material',
+                              size: 4,
+                              offset: 44 + (mesh.paintRegionNames ? 4 : 0),
+                          },
+                      ]
                     : []),
                 ...(mesh.hasNonScalingStroke
                     ? ATTRIBUTES.filter((attribute) => attribute.name !== 'a_morph')
@@ -725,7 +773,11 @@ export class MeshRenderer {
                           },
                       ]
                     : []),
-                ...(this.instanced ? (worldMode ? WORLD_INSTANCE_ATTRIBUTES : INSTANCE_ATTRIBUTES) : []),
+                ...(this.instanced
+                    ? worldMode
+                        ? WORLD_INSTANCE_ATTRIBUTES
+                        : INSTANCE_ATTRIBUTES
+                    : []),
                 ...(this.instanced && mesh.materials ? [MATERIAL_INSTANCE_ATTRIBUTE] : []),
             ],
             uniforms: UNIFORMS,
@@ -736,7 +788,8 @@ export class MeshRenderer {
     createMesh(data) {
         this._ready();
         const INDICES = data?.indices;
-        const EXPRESSION_INDICES = data?.expressionIndices === undefined ? {} : data.expressionIndices;
+        const EXPRESSION_INDICES =
+            data?.expressionIndices === undefined ? {} : data.expressionIndices;
         const INDEX_VARIANTS = data?.indexVariants === undefined ? {} : data.indexVariants;
         const NON_SCALING_STROKE = data?.nonScalingStroke ?? false;
         if (
@@ -798,11 +851,18 @@ export class MeshRenderer {
             }
             if (
                 i % 11 === 10 &&
-                (!Number.isSafeInteger(data.vertices[i]) || data.vertices[i] < 0 || data.vertices[i] >= data.partCount)
+                (!Number.isSafeInteger(data.vertices[i]) ||
+                    data.vertices[i] < 0 ||
+                    data.vertices[i] >= data.partCount)
             ) {
                 throw new RangeError('Mesh part index outside partCount');
             }
-            if (i % 11 >= 6 + data.morphCount * 2 && i % 11 < 10 && data.vertices[i] !== 0 && !NON_SCALING_STROKE) {
+            if (
+                i % 11 >= 6 + data.morphCount * 2 &&
+                i % 11 < 10 &&
+                data.vertices[i] !== 0 &&
+                !NON_SCALING_STROKE
+            ) {
                 throw new RangeError('Mesh deltas exceed declared morphCount');
             }
         }
@@ -826,13 +886,16 @@ export class MeshRenderer {
             if (
                 !(MATERIALS?.vertices instanceof Float32Array) ||
                 !(MATERIALS.table instanceof Float32Array) ||
-                MATERIALS.vertices.length !== (data.vertices.length / 11) * MATERIAL_VERTEX_FLOATS ||
+                MATERIALS.vertices.length !==
+                    (data.vertices.length / 11) * MATERIAL_VERTEX_FLOATS ||
                 !Number.isSafeInteger(SURFACES) ||
                 SURFACES < 1 ||
                 SURFACES > MAX_MATERIAL_SURFACES ||
                 MATERIALS.table.some((n) => !Number.isFinite(n))
             ) {
-                throw new TypeError('Mesh materials need a per-vertex stream and a table of 1..16 surfaces');
+                throw new TypeError(
+                    'Mesh materials need a per-vertex stream and a table of 1..16 surfaces',
+                );
             }
             for (let at = 0; at < MATERIALS.vertices.length; at += MATERIAL_VERTEX_FLOATS) {
                 const KIND = MATERIALS.vertices[at],
@@ -857,13 +920,17 @@ export class MeshRenderer {
             });
         }
         const PAINT_INDICES = data.paintRegions?.indices,
-            BUFFER_STRIDE = 11 + (PAINT_INDICES ? 1 : 0) + (ownedMaterials ? MATERIAL_VERTEX_FLOATS : 0);
+            BUFFER_STRIDE =
+                11 + (PAINT_INDICES ? 1 : 0) + (ownedMaterials ? MATERIAL_VERTEX_FLOATS : 0);
         const GPU_VERTEX_BYTES = (data.vertices.length / 11) * BUFFER_STRIDE * 4;
-        const UPLOAD_BYTE_LENGTH = GPU_VERTEX_BYTES + (INDICES?.byteLength ?? 0) + VARIANT_BYTE_LENGTH;
+        const UPLOAD_BYTE_LENGTH =
+            GPU_VERTEX_BYTES + (INDICES?.byteLength ?? 0) + VARIANT_BYTE_LENGTH;
         const BYTE_LENGTH =
             UPLOAD_BYTE_LENGTH +
             (PAINT_INDICES || ownedMaterials ? data.vertices.byteLength : 0) +
-            (ownedMaterials ? ownedMaterials.vertices.byteLength + ownedMaterials.table.byteLength : 0);
+            (ownedMaterials
+                ? ownedMaterials.vertices.byteLength + ownedMaterials.table.byteLength
+                : 0);
         if (this.meshes.size >= this.maxMeshes || this.bytes + BYTE_LENGTH > this.maxMeshBytes) {
             throw new RangeError('Retained mesh budget exceeded');
         }
@@ -950,7 +1017,9 @@ export class MeshRenderer {
             morphCount: data.morphCount,
             strideFloats: 11,
             bufferStrideFloats: BUFFER_STRIDE,
-            paintRegionNames: data.paintRegions ? Object.freeze(data.paintRegions.names.slice()) : null,
+            paintRegionNames: data.paintRegions
+                ? Object.freeze(data.paintRegions.names.slice())
+                : null,
             materials: ownedMaterials,
             instanceFloats: ownedMaterials ? MATERIAL_INSTANCE_FLOATS : PLAIN_INSTANCE_FLOATS,
             hasNonScalingStroke: NON_SCALING_STROKE,
@@ -978,7 +1047,10 @@ export class MeshRenderer {
         if (!this.meshes.has(mesh)) {
             return false;
         }
-        if (this.pending?.mesh === mesh || (this.alphaQueueCount && this.alphaQueueState.mesh === mesh)) {
+        if (
+            this.pending?.mesh === mesh ||
+            (this.alphaQueueCount && this.alphaQueueState.mesh === mesh)
+        ) {
             this.flush('deleteMesh');
         }
         this.ordered?.release(mesh);
@@ -1023,7 +1095,12 @@ export class MeshRenderer {
         this.paintState = SIZE ? this.paintScratch.slice(0, SIZE) : null;
     }
     _screenBounds(mesh, matrices, instanceIndex, projection, morph) {
-        if (mesh.hasNonScalingStroke || projection[2] !== 0 || projection[5] !== 0 || Math.abs(projection[8]) < 1e-12) {
+        if (
+            mesh.hasNonScalingStroke ||
+            projection[2] !== 0 ||
+            projection[5] !== 0 ||
+            Math.abs(projection[8]) < 1e-12
+        ) {
             return null;
         }
         const WIDTH = this.device.activeRenderTarget?.width ?? this.device.canvas.width;
@@ -1074,7 +1151,8 @@ export class MeshRenderer {
                         PART_Y = PB * X + PD * Y + PF;
                     const WORLD_X = M0 * PART_X + M2 * PART_Y + M4,
                         WORLD_Y = M1 * PART_X + M3 * PART_Y + M5;
-                    const CLIP_X = projection[0] * WORLD_X + projection[3] * WORLD_Y + projection[6],
+                    const CLIP_X =
+                            projection[0] * WORLD_X + projection[3] * WORLD_Y + projection[6],
                         CLIP_Y = projection[1] * WORLD_X + projection[4] * WORLD_Y + projection[7];
                     const PX = ((CLIP_X / projection[8] + 1) * WIDTH) / 2,
                         PY = ((1 - CLIP_Y / projection[8]) * HEIGHT) / 2;
@@ -1112,7 +1190,16 @@ export class MeshRenderer {
             GROUP.maxY = Math.max(GROUP.maxY, bounds.maxY);
         }
     }
-    _alphaQueueMatches(mesh, projection, clip, stencilRef, depthTest, depthFunc, indexVariant, runs) {
+    _alphaQueueMatches(
+        mesh,
+        projection,
+        clip,
+        stencilRef,
+        depthTest,
+        depthFunc,
+        indexVariant,
+        runs,
+    ) {
         const STATE = this.alphaQueueState;
         if (!STATE) {
             return true;
@@ -1167,7 +1254,8 @@ export class MeshRenderer {
         const INDEX_BUFFER_VARIANT =
             STATE.indexVariant === null
                 ? null
-                : (MESH.indexVariants.get(STATE.indexVariant) ?? MESH.expressionIndices.get(STATE.indexVariant));
+                : (MESH.indexVariants.get(STATE.indexVariant) ??
+                  MESH.expressionIndices.get(STATE.indexVariant));
         const PROJECTION = STATE.projection,
             CLIP = STATE.clip,
             PIPELINE = this._pipeline(MESH, CLIP.count > 0),
@@ -1214,7 +1302,8 @@ export class MeshRenderer {
                 stencil: STATE.stencilRef === null ? false : stencilEqual(STATE.stencilRef),
             });
             this.metrics.draws++;
-            this.metrics.drawDispatchReasons[reason] = (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
+            this.metrics.drawDispatchReasons[reason] =
+                (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
             this.metrics.alphaRunSafeRunDraws++;
             if (MESH.partCount > 1) {
                 this.metrics.partUniformBytesSubmitted += PARTS.byteLength;
@@ -1250,7 +1339,16 @@ export class MeshRenderer {
             const RUNS = this._materialRuns(mesh, options.indexVariant ?? null);
             if (RUNS.length > 1) {
                 for (const RUN of RUNS) {
-                    this._drawMeshRange(mesh, options, matrices, count, prefixes, RUN.first, RUN.count, !RUN.edge);
+                    this._drawMeshRange(
+                        mesh,
+                        options,
+                        matrices,
+                        count,
+                        prefixes,
+                        RUN.first,
+                        RUN.count,
+                        !RUN.edge,
+                    );
                 }
                 return;
             }
@@ -1261,7 +1359,18 @@ export class MeshRenderer {
      * Writes one alpha-depth instance into queue slot `slot`. A method rather than a closure inside _drawMeshRange: the
      * closure captured the draw's parameters, which gave every draw call (alpha-depth or not) a heap context.
      */
-    _writeAlphaInstance(slot, matrices, i, morph, alpha, color, forceColor, whiteFlash, depth, singlePart) {
+    _writeAlphaInstance(
+        slot,
+        matrices,
+        i,
+        morph,
+        alpha,
+        color,
+        forceColor,
+        whiteFlash,
+        depth,
+        singlePart,
+    ) {
         const PART = this.partScratch;
         const OFFSET = i * 6;
         let m0 = matrices[OFFSET];
@@ -1320,7 +1429,8 @@ export class MeshRenderer {
             const VARIANT =
                 indexVariant === null
                     ? null
-                    : (mesh.indexVariants.get(indexVariant) ?? mesh.expressionIndices.get(indexVariant));
+                    : (mesh.indexVariants.get(indexVariant) ??
+                      mesh.expressionIndices.get(indexVariant));
             const INDICES = VARIANT ? VARIANT.indices : mesh.indices,
                 COUNT = VARIANT ? VARIANT.count : mesh.count;
             runs = [];
@@ -1395,20 +1505,29 @@ export class MeshRenderer {
         if (
             indexVariant !== null &&
             (typeof indexVariant !== 'string' ||
-                (!mesh.expressionIndices.has(indexVariant) && !mesh.indexVariants.has(indexVariant)))
+                (!mesh.expressionIndices.has(indexVariant) &&
+                    !mesh.indexVariants.has(indexVariant)))
         ) {
             throw new TypeError('Known mesh index variant required');
         }
         if (!this.device.active) {
             throw new Error('beginFrame required');
         }
-        if (stencilRef !== null && (!Number.isSafeInteger(stencilRef) || stencilRef < 0 || stencilRef > 255)) {
+        if (
+            stencilRef !== null &&
+            (!Number.isSafeInteger(stencilRef) || stencilRef < 0 || stencilRef > 255)
+        ) {
             throw new RangeError('stencilRef must be null or in [0,255]');
         }
         if (stencilRef !== null && !this.device.activeStencilAvailable) {
             throw new Error('A stencil-tested mesh requires an active stencil attachment');
         }
-        if (!Number.isSafeInteger(count) || count < 1 || !matrices || matrices.length !== count * 6) {
+        if (
+            !Number.isSafeInteger(count) ||
+            count < 1 ||
+            !matrices ||
+            matrices.length !== count * 6
+        ) {
             throw new TypeError('Packed mesh instance matrices required');
         }
         for (let i = 0; i < matrices.length; i++) {
@@ -1418,7 +1537,11 @@ export class MeshRenderer {
         }
         const WORLD_MODE = viewProjection !== undefined || worldMatrix !== undefined;
         if (WORLD_MODE) {
-            if (projection !== undefined || viewProjection === undefined || worldMatrix === undefined) {
+            if (
+                projection !== undefined ||
+                viewProjection === undefined ||
+                worldMatrix === undefined
+            ) {
                 throw new TypeError(
                     '3D mesh draws require viewProjection and worldMatrix and cannot include projection',
                 );
@@ -1436,7 +1559,9 @@ export class MeshRenderer {
         if (mesh.hasNonScalingStroke) {
             if (strokeViewport === null) {
                 if (this.device.activeRenderTarget) {
-                    throw new Error('A strokeViewport is required for non-scaling strokes rendered to a render target');
+                    throw new Error(
+                        'A strokeViewport is required for non-scaling strokes rendered to a render target',
+                    );
                 }
                 strokeSize = [this.device.canvas.clientWidth, this.device.canvas.clientHeight];
             } else {
@@ -1449,7 +1574,9 @@ export class MeshRenderer {
                 Number.isFinite(strokeSize[1]) &&
                 strokeSize[1] > 0
             )) {
-                throw new RangeError('Non-scaling strokes require a positive CSS-pixel viewport size');
+                throw new RangeError(
+                    'Non-scaling strokes require a positive CSS-pixel viewport size',
+                );
             }
             if (!WORLD_MODE) {
                 inverseStrokeProjection = invertProjection(projection);
@@ -1468,12 +1595,16 @@ export class MeshRenderer {
         }
         if (
             depthWriteAlphaThreshold !== null &&
-            (!Number.isFinite(depthWriteAlphaThreshold) || depthWriteAlphaThreshold < 0 || depthWriteAlphaThreshold > 1)
+            (!Number.isFinite(depthWriteAlphaThreshold) ||
+                depthWriteAlphaThreshold < 0 ||
+                depthWriteAlphaThreshold > 1)
         ) {
             throw new RangeError('depthWriteAlphaThreshold must be in [0,1]');
         }
         if (WORLD_MODE && depthWriteAlphaThreshold !== null) {
-            throw new TypeError('depthWriteAlphaThreshold is currently supported only for 2D mesh draws');
+            throw new TypeError(
+                'depthWriteAlphaThreshold is currently supported only for 2D mesh draws',
+            );
         }
         if (mesh.materials && depthWriteAlphaThreshold !== null) {
             throw new TypeError('Meshes with materials do not support depthWriteAlphaThreshold');
@@ -1517,15 +1648,19 @@ export class MeshRenderer {
             throw new TypeError('indexRange must be [firstIndex, triangleAlignedCount]');
         }
         if (indexRange !== null && depthWriteAlphaThreshold !== null) {
-            throw new TypeError('indexRange is currently supported only for ordinary ordered mesh draws');
+            throw new TypeError(
+                'indexRange is currently supported only for ordinary ordered mesh draws',
+            );
         }
         const CLIP = clipPlanes(clips, this.maxPlanes);
         const VARIANT =
             indexVariant === null
                 ? null
-                : (mesh.indexVariants.get(indexVariant) ?? mesh.expressionIndices.get(indexVariant));
+                : (mesh.indexVariants.get(indexVariant) ??
+                  mesh.expressionIndices.get(indexVariant));
         const FIRST_INDEX = rangeFirst >= 0 ? rangeFirst : (indexRange?.[0] ?? 0),
-            INDEX_COUNT = rangeFirst >= 0 ? rangeCount : (indexRange?.[1] ?? VARIANT?.count ?? mesh.count);
+            INDEX_COUNT =
+                rangeFirst >= 0 ? rangeCount : (indexRange?.[1] ?? VARIANT?.count ?? mesh.count);
         if (FIRST_INDEX + INDEX_COUNT > (VARIANT?.count ?? mesh.count)) {
             throw new RangeError('indexRange exceeds the selected mesh index data');
         }
@@ -1538,7 +1673,10 @@ export class MeshRenderer {
         }
         packParts(parts, mesh.partCount, this.partScratch);
         for (let i = 0; i < mesh.partCount; i++) {
-            if (depth + this.partScratch[i * 12 + 11] < -1 || depth + this.partScratch[i * 12 + 11] > 1) {
+            if (
+                depth + this.partScratch[i * 12 + 11] < -1 ||
+                depth + this.partScratch[i * 12 + 11] > 1
+            ) {
                 throw new RangeError('combined mesh and part depth must be in [-1,1]');
             }
         }
@@ -1552,7 +1690,9 @@ export class MeshRenderer {
             !depthWrite &&
             !prefixCount &&
             !forceColorPrefixCount &&
-            (POSE_DRAW?.kind === 'program' || POSE_DRAW?.gpu === true || (!POSE_DRAW && mesh.partCount === 1))
+            (POSE_DRAW?.kind === 'program' ||
+                POSE_DRAW?.gpu === true ||
+                (!POSE_DRAW && mesh.partCount === 1))
         ) {
             this._flushNative('orderedBoundary');
             // One reusable record carries the draw to the ordered batch, which reads it before returning.
@@ -1608,7 +1748,8 @@ export class MeshRenderer {
                             ? 'transformMode'
                             : PENDING.indexVariant !== indexVariant
                               ? 'indexVariant'
-                              : PENDING.firstIndex !== FIRST_INDEX || PENDING.indexCount !== INDEX_COUNT
+                              : PENDING.firstIndex !== FIRST_INDEX ||
+                                  PENDING.indexCount !== INDEX_COUNT
                                 ? 'indexRange'
                                 : PENDING.clip.key !== CLIP.key
                                   ? 'clip'
@@ -1789,7 +1930,10 @@ export class MeshRenderer {
                         this.metrics.alphaRunSignatureBoundaries++;
                         this._flushAlphaQueue('alphaSignature');
                     }
-                    if (this.alphaQueueCount && this._boundsOverlap(BOUNDS, this.alphaQueueBounds)) {
+                    if (
+                        this.alphaQueueCount &&
+                        this._boundsOverlap(BOUNDS, this.alphaQueueBounds)
+                    ) {
                         this.metrics.alphaRunOverlapBoundaries++;
                         this._flushAlphaQueue('alphaOverlap');
                     }
@@ -1877,7 +2021,8 @@ export class MeshRenderer {
                               ? 'transformMode'
                               : CURRENT.indexVariant !== indexVariant
                                 ? 'indexVariant'
-                                : CURRENT.firstIndex !== FIRST_INDEX || CURRENT.indexCount !== INDEX_COUNT
+                                : CURRENT.firstIndex !== FIRST_INDEX ||
+                                    CURRENT.indexCount !== INDEX_COUNT
                                   ? 'indexRange'
                                   : CURRENT.clip.key !== CLIP.key
                                     ? 'clip'
@@ -1891,7 +2036,8 @@ export class MeshRenderer {
                                               (strokeSize[0] !== CURRENT.strokeSize?.[0] ||
                                                   strokeSize[1] !== CURRENT.strokeSize?.[1])
                                             ? 'strokeViewport'
-                                            : mesh.partCount > 1 && !sameValues(CURRENT.parts, this.partScratch)
+                                            : mesh.partCount > 1 &&
+                                                !sameValues(CURRENT.parts, this.partScratch)
                                               ? 'parts'
                                               : this.count === this.maxInstances
                                                 ? 'capacity'
@@ -1962,7 +2108,15 @@ export class MeshRenderer {
             DATA[AT + 15] = depth + (SINGLE_PART ? PART[11] : 0);
         }
     }
-    _collectAlphaDepthRuns(mesh, indices, triangleCount, threshold, opacity, forceColor, indexVariant) {
+    _collectAlphaDepthRuns(
+        mesh,
+        indices,
+        triangleCount,
+        threshold,
+        opacity,
+        forceColor,
+        indexVariant,
+    ) {
         let cache = this.alphaRunCache.get(mesh);
         if (!cache) {
             cache = new Map();
@@ -1992,10 +2146,12 @@ export class MeshRenderer {
                 let write = true;
                 for (let corner = 0; corner < 3; corner++) {
                     const INDEX_OFFSET = triangle * 3 + corner,
-                        VERTEX_OFFSET = (indices ? indices[INDEX_OFFSET] : INDEX_OFFSET) * mesh.strideFloats;
+                        VERTEX_OFFSET =
+                            (indices ? indices[INDEX_OFFSET] : INDEX_OFFSET) * mesh.strideFloats;
                     const PART_INDEX = mesh.vertices[VERTEX_OFFSET + 10];
                     const VERTEX_ALPHA = forceColor ? 1 : mesh.vertices[VERTEX_OFFSET + 5];
-                    const EFFECTIVE_ALPHA = opacity * VERTEX_ALPHA * this.partScratch[PART_INDEX * 12 + 10];
+                    const EFFECTIVE_ALPHA =
+                        opacity * VERTEX_ALPHA * this.partScratch[PART_INDEX * 12 + 10];
                     if (EFFECTIVE_ALPHA <= 0 || EFFECTIVE_ALPHA < threshold) {
                         write = false;
                         break;
@@ -2070,7 +2226,10 @@ export class MeshRenderer {
         }
         if (!this.instanced) {
             for (let j = 0; j < 4; j++) {
-                UNIFORMS[['i_row0', 'i_row1', 'i_color', 'i_params'][j]] = this.instances.subarray(j * 4, j * 4 + 4);
+                UNIFORMS[['i_row0', 'i_row1', 'i_color', 'i_params'][j]] = this.instances.subarray(
+                    j * 4,
+                    j * 4 + 4,
+                );
             }
         } else {
             const INSTANCE = this.instances.subarray(0, 16);
@@ -2174,7 +2333,8 @@ export class MeshRenderer {
         const VARIANT =
             INDEX_VARIANT === null
                 ? null
-                : (MESH.indexVariants.get(INDEX_VARIANT) ?? MESH.expressionIndices.get(INDEX_VARIANT));
+                : (MESH.indexVariants.get(INDEX_VARIANT) ??
+                  MESH.expressionIndices.get(INDEX_VARIANT));
         this.planes.fill(0);
         if (CLIP.values) {
             this.planes.set(CLIP.values);
@@ -2247,7 +2407,10 @@ export class MeshRenderer {
         const INSTANCE_FLOATS = MESH.instanceFloats;
         const INSTANCE_DATA = this._instanceData(MESH);
         if (this.instanced) {
-            this.device.uploadVertices(this.instanceBuffer, INSTANCE_DATA.subarray(0, this.count * INSTANCE_FLOATS));
+            this.device.uploadVertices(
+                this.instanceBuffer,
+                INSTANCE_DATA.subarray(0, this.count * INSTANCE_FLOATS),
+            );
             this.device.draw({
                 pipeline: PIPELINE,
                 buffer: MESH.buffer,
@@ -2263,7 +2426,8 @@ export class MeshRenderer {
             });
             this.metrics.instanceBytesUploaded += this.count * INSTANCE_FLOATS * 4;
             this.metrics.draws++;
-            this.metrics.drawDispatchReasons[reason] = (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
+            this.metrics.drawDispatchReasons[reason] =
+                (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
             if (MESH.partCount > 1 && !POSE_TEXTURE) {
                 this.metrics.partUniformBytesSubmitted += PARTS.byteLength;
             }
@@ -2287,7 +2451,8 @@ export class MeshRenderer {
                     stencil: STENCIL_REF === null ? false : stencilEqual(STENCIL_REF),
                 });
                 this.metrics.draws++;
-                this.metrics.drawDispatchReasons[reason] = (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
+                this.metrics.drawDispatchReasons[reason] =
+                    (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
                 if (MESH.partCount > 1) {
                     this.metrics.partUniformBytesSubmitted += PARTS.byteLength;
                 }
@@ -2399,7 +2564,9 @@ export class MeshRenderer {
     }
     _ready() {
         if (this.state !== 'ready' || this.disposed) {
-            throw new Error(`MeshRenderer is ${this.state}${this.failure ? ': ' + this.failure : ''}`);
+            throw new Error(
+                `MeshRenderer is ${this.state}${this.failure ? ': ' + this.failure : ''}`,
+            );
         }
     }
     beginFrame() {

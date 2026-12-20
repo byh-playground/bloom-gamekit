@@ -128,13 +128,20 @@ export function createRegionCommandInbox({ replica, onCommand = () => {} }) {
             }
             const VIEW = new DataView(data.buffer, data.byteOffset, data.byteLength);
             const COUNT = VIEW.getUint16(5);
-            if (VIEW.getUint32(1) !== replica.group.epoch || !COUNT || COUNT > LIMITS.maxBufferedCommands) {
+            if (
+                VIEW.getUint32(1) !== replica.group.epoch ||
+                !COUNT ||
+                COUNT > LIMITS.maxBufferedCommands
+            ) {
                 return false;
             }
             const ROWS = [];
             try {
                 readCommandRows(data, VIEW, WIDE, COUNT, replica, (command, order) => {
-                    if (command.tick >= replica.sealedThrough && order < LIMITS.maxPendingCommands) {
+                    if (
+                        command.tick >= replica.sealedThrough &&
+                        order < LIMITS.maxPendingCommands
+                    ) {
                         ROWS.push({ ...command, order });
                     }
                 });

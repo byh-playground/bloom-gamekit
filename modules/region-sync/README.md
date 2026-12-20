@@ -9,7 +9,11 @@
 ## 쓰는 모양
 
 ```js
-import { createRegionInputHost, createRegionInputReplica, createRegionTransition } from './vendor/region-sync.js';
+import {
+    createRegionInputHost,
+    createRegionInputReplica,
+    createRegionTransition,
+} from './vendor/region-sync.js';
 
 const GROUP = { id: 'region-1', epoch: 0, hostId: 'a', players: ['a', 'b'] };
 const HOST = createRegionInputHost({ group: GROUP, tick: 100 });

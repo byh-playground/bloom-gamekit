@@ -1,4 +1,11 @@
-import { InstanceLayer, PartList, RenderStats, RigidBatch, mergeShapes, warmUp } from '/dist/three-kit.js';
+import {
+    InstanceLayer,
+    PartList,
+    RenderStats,
+    RigidBatch,
+    mergeShapes,
+    warmUp,
+} from '/dist/three-kit.js';
 
 // three-kit은 three.js를 import하지 않고 받습니다. 게임처럼 예제가 고정한 버전을 불러와 넘깁니다(발배구와 같은 r180).
 // 탭을 처음 열 때만 받습니다.
@@ -34,7 +41,9 @@ function buildScene(three) {
             PARTS.box(0.5, 0.08, 0.08, 0x203040, 0, 0, 0.3);
         }
     }
-    const MATERIAL = BATCH.glowMaterial(new three.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }));
+    const MATERIAL = BATCH.glowMaterial(
+        new three.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }),
+    );
     BATCH.mesh(PARTS.build(), MATERIAL);
     SCENE.add(BATCH.root);
 
@@ -43,7 +52,11 @@ function buildScene(three) {
         dot: new three.CircleGeometry(0.1, 12),
         square: new three.PlaneGeometry(0.22, 0.22),
     });
-    const LAYER = new InstanceLayer(three, { geometry: MARKS.geometry, capacity: MANY, side: three.DoubleSide });
+    const LAYER = new InstanceLayer(three, {
+        geometry: MARKS.geometry,
+        capacity: MANY,
+        side: three.DoubleSide,
+    });
     SCENE.add(LAYER.mesh);
     return { scene: SCENE, batch: BATCH, material: MATERIAL, marks: MARKS, layer: LAYER };
 }
@@ -51,7 +64,13 @@ function buildScene(three) {
 // GPU 자원 할당(버퍼·텍스처 만들기)만 센다. 내용 갱신(bufferSubData·texSubImage2D)은 매 프레임 일어나는 정상 동작이라 세지 않는다.
 function countAllocations(gl) {
     const COUNTER = { value: 0 };
-    for (const NAME of ['createBuffer', 'bufferData', 'createTexture', 'texStorage2D', 'texImage2D']) {
+    for (const NAME of [
+        'createBuffer',
+        'bufferData',
+        'createTexture',
+        'texStorage2D',
+        'texImage2D',
+    ]) {
         const ORIGINAL = gl[NAME].bind(gl);
         gl[NAME] = (...args) => {
             COUNTER.value++;
@@ -160,7 +179,11 @@ export function startThreeKit(canvas, stats) {
         for (let i = 0; i < EXAMPLE.instances; i++) {
             const SPIRAL = i * 0.37;
             const RADIUS = 0.4 + ((i * 2.71) % 1) * (RING_RADIUS + 1.2);
-            w.position.set(Math.cos(SPIRAL) * RADIUS, 0.01 + i * 0.00002, Math.sin(SPIRAL) * RADIUS);
+            w.position.set(
+                Math.cos(SPIRAL) * RADIUS,
+                0.01 + i * 0.00002,
+                Math.sin(SPIRAL) * RADIUS,
+            );
             w.scale.setScalar(0.8 + (i % 5) * 0.15);
             MATRIX.compose(w.position, w.flat, w.scale);
             COLOR.setHSL((i * 0.061) % 1, 0.7, 0.62);

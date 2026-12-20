@@ -38,7 +38,10 @@ export function createDesyncVote({ retainTicks = 4 } = {}) {
         const RANKED = [...GROUPS.entries()].sort((a, b) => b[1].length - a[1].length);
         const REPORTED = reports.size;
         const CLEAR_LEAD = RANKED.length === 1 || RANKED[1][1].length < RANKED[0][1].length;
-        if (REPORTED < streamingCount && !(CLEAR_LEAD && RANKED[0][1].length > streamingCount / 2)) {
+        if (
+            REPORTED < streamingCount &&
+            !(CLEAR_LEAD && RANKED[0][1].length > streamingCount / 2)
+        ) {
             return null;
         }
         // 동률이면 가장 먼저 보고한 해시가 기준이 되고 나머지가 소수입니다.
@@ -51,7 +54,9 @@ export function createDesyncVote({ retainTicks = 4 } = {}) {
         }
         const MAJORITY_HASH = majorityHash;
         const MAJORITY = majority;
-        const MINORITY = [...reports.entries()].filter(([, hash]) => hash !== MAJORITY_HASH).map(([peerId]) => peerId);
+        const MINORITY = [...reports.entries()]
+            .filter(([, hash]) => hash !== MAJORITY_HASH)
+            .map(([peerId]) => peerId);
         return { tick, hash: MAJORITY_HASH, majority: MAJORITY, minority: MINORITY };
     }
 

@@ -11,7 +11,9 @@ const SOCKETS = {
 const BODY = {
     sourcePath: 'example blob',
     metadata: {
-        sockets: Object.fromEntries(Object.entries(SOCKETS).map(([id, point]) => [id, { part: 'body', point }])),
+        sockets: Object.fromEntries(
+            Object.entries(SOCKETS).map(([id, point]) => [id, { part: 'body', point }]),
+        ),
     },
 };
 const BODY_RADIUS = 56;
@@ -32,7 +34,10 @@ function createActor() {
         pose: POSE,
         getSocket(id) {
             const [X, Y] = SOCKETS[id];
-            return { x: POSE[0] * X + POSE[2] * Y + POSE[4], y: POSE[1] * X + POSE[3] * Y + POSE[5] };
+            return {
+                x: POSE[0] * X + POSE[2] * Y + POSE[4],
+                y: POSE[1] * X + POSE[3] * Y + POSE[5],
+            };
         },
         set(timeMs, phase) {
             const T = timeMs / 420 + phase;
@@ -88,7 +93,13 @@ export function startFace(canvas, statsElement) {
         drawn: { images: 0, paths: 0 },
         drawFrame(atMs = timeMs) {
             timeMs = atMs;
-            if (!CONTEXT.beginFrame({ width: WIDTH, height: HEIGHT, clearColor: [0.06, 0.1, 0.14, 1] })) {
+            if (
+                !CONTEXT.beginFrame({
+                    width: WIDTH,
+                    height: HEIGHT,
+                    clearColor: [0.06, 0.1, 0.14, 1],
+                })
+            ) {
                 return false;
             }
             let images = 0,
@@ -106,7 +117,13 @@ export function startFace(canvas, statsElement) {
                 }
                 COUNT(DRAW_BLOB(FACE, [GRID_SCALE, 0, 0, GRID_SCALE, X, Y], INDEX));
             }
-            COUNT(DRAW_BLOB(FACE_IDS[selected], [PREVIEW.scale, 0, 0, PREVIEW.scale, PREVIEW.x, PREVIEW.y], selected));
+            COUNT(
+                DRAW_BLOB(
+                    FACE_IDS[selected],
+                    [PREVIEW.scale, 0, 0, PREVIEW.scale, PREVIEW.x, PREVIEW.y],
+                    selected,
+                ),
+            );
             CONTEXT.endFrame();
             EXAMPLE.drawn = { images, paths };
             statsElement.textContent = `표정 ${FACE_IDS[selected]} · 이미지로 ${images}개 · 경로로 ${paths}개 · 그리기 호출 ${DEVICE.stats.drawCalls}회`;
@@ -141,7 +158,15 @@ export function startFace(canvas, statsElement) {
         },
         readPixels() {
             const PIXELS = new Uint8Array(WIDTH * HEIGHT * 4);
-            DEVICE.gl.readPixels(0, 0, WIDTH, HEIGHT, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+            DEVICE.gl.readPixels(
+                0,
+                0,
+                WIDTH,
+                HEIGHT,
+                DEVICE.gl.RGBA,
+                DEVICE.gl.UNSIGNED_BYTE,
+                PIXELS,
+            );
             return PIXELS;
         },
         dispose() {
@@ -153,7 +178,9 @@ export function startFace(canvas, statsElement) {
     };
     PLAY.setAttribute('aria-pressed', String(playing));
     PLAY.addEventListener('click', () => EXAMPLE.setPlaying(!playing));
-    NEXT.addEventListener('click', () => EXAMPLE.select(FACE_IDS[(selected + 1) % FACE_IDS.length]));
+    NEXT.addEventListener('click', () =>
+        EXAMPLE.select(FACE_IDS[(selected + 1) % FACE_IDS.length]),
+    );
     CHEEK.addEventListener('click', () => {
         cheek = (cheek + 1) % CHEEK_COLORS.length;
         CHEEK.setAttribute('aria-pressed', String(cheek > 0));

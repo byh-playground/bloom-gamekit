@@ -200,12 +200,18 @@ export class PoseRenderer {
             throw new RangeError('Pose instance rows exceed GPU texture capacity');
         }
         this._boundary();
-        const CAPACITY = Math.min(this.device.maxTextureSize, Math.max(32, this.capacity * 2, required));
+        const CAPACITY = Math.min(
+            this.device.maxTextureSize,
+            Math.max(32, this.capacity * 2, required),
+        );
         const STATE = new Float32Array(CAPACITY * 8);
         const OVERRIDES = new Float32Array(CAPACITY * OVERRIDE_WIDTH * 4);
         // PERF: GPU-only sprites never reserve the CPU matrix plane (48 RGBA32F texels = 768B/row).
         // A consumer that explicitly selects CPU retains its existing loading-time reservation.
-        const CPU = this.cpuData || this.backend === 'cpu' ? new Float32Array(CAPACITY * POSE_WIDTH * 4) : null;
+        const CPU =
+            this.cpuData || this.backend === 'cpu'
+                ? new Float32Array(CAPACITY * POSE_WIDTH * 4)
+                : null;
         if (this.capacity) {
             STATE.set(this.stateData);
             OVERRIDES.set(this.overrideData);
@@ -217,7 +223,9 @@ export class PoseRenderer {
         let overrideTexture = null;
         try {
             stateTexture = this.device.createDataTexture(2, CAPACITY, { data: STATE });
-            overrideTexture = this.device.createDataTexture(OVERRIDE_WIDTH, CAPACITY, { data: OVERRIDES });
+            overrideTexture = this.device.createDataTexture(OVERRIDE_WIDTH, CAPACITY, {
+                data: OVERRIDES,
+            });
         } catch (error) {
             for (const TEXTURE of [stateTexture, overrideTexture]) {
                 if (TEXTURE) {
@@ -363,7 +371,10 @@ export class PoseRenderer {
         }
         const STATE_CHANGED = stateChanged,
             BASE_CHANGED = baseChanged;
-        if ((STATE_CHANGED || BASE_CHANGED || RECORD.mode !== 'gpu') && RECORD.usedFrame === this.device.stats.frame) {
+        if (
+            (STATE_CHANGED || BASE_CHANGED || RECORD.mode !== 'gpu') &&
+            RECORD.usedFrame === this.device.stats.frame
+        ) {
             this._boundary();
         }
         if (STATE_CHANGED) {
@@ -428,7 +439,9 @@ export class PoseRenderer {
             throw new Error('Prepare a player pose before drawing');
         }
         if (RECORD.mode === 'cpu' && !this.cpuTexture) {
-            this.cpuTexture = this.device.createDataTexture(POSE_WIDTH, this.capacity, { data: this.cpuData });
+            this.cpuTexture = this.device.createDataTexture(POSE_WIDTH, this.capacity, {
+                data: this.cpuData,
+            });
             this.dirty.cpu.clear();
         }
         const PART_COUNT = this.sources.get(RECORD.source).program.partCount;
@@ -459,7 +472,11 @@ export class PoseRenderer {
             OUT.kind = 'program';
             OUT.gpu = false;
             OUT.texture = this.programTexture;
-            OUT.textures = this._textureList(this.programTexture, this.stateTexture, this.overrideTexture);
+            OUT.textures = this._textureList(
+                this.programTexture,
+                this.stateTexture,
+                this.overrideTexture,
+            );
             OUT.programWidth = this.programTexture.width;
             return OUT;
         }
@@ -475,7 +492,11 @@ export class PoseRenderer {
         const LISTS = (this.textureLists ??= []);
         for (let i = 0; i < LISTS.length; i++) {
             const LIST = LISTS[i];
-            if (LIST[0] === a && LIST.length === (b ? 3 : 1) && (!b || (LIST[1] === b && LIST[2] === c))) {
+            if (
+                LIST[0] === a &&
+                LIST.length === (b ? 3 : 1) &&
+                (!b || (LIST[1] === b && LIST[2] === c))
+            ) {
                 return LIST;
             }
         }
@@ -498,7 +519,8 @@ export class PoseRenderer {
         }
     }
     _fallback(reason) {
-        this.frameMetrics.fallbackReasons[reason] = (this.frameMetrics.fallbackReasons[reason] ?? 0) + 1;
+        this.frameMetrics.fallbackReasons[reason] =
+            (this.frameMetrics.fallbackReasons[reason] ?? 0) + 1;
     }
     recordFallback(reason) {
         this.frameMetrics.uniformDrawInstances++;
@@ -525,7 +547,10 @@ export class PoseRenderer {
         for (let i = 0; i < dirty.size; i++) {
             const RECORD = this.rows[dirty.rows[i]];
             if (RECORD.mode === 'gpu') {
-                this.matrixCache.markDirty(RECORD.row, this.sources.get(RECORD.source).program.partCount);
+                this.matrixCache.markDirty(
+                    RECORD.row,
+                    this.sources.get(RECORD.source).program.partCount,
+                );
             }
         }
     }
@@ -548,7 +573,13 @@ export class PoseRenderer {
             this._markMatrixRows(this.dirty.override);
         }
         if (this.cpuTexture) {
-            this._uploadRows('cpuData', this.dirty.cpu, this.cpuTexture, POSE_WIDTH, 'cpuPoseUploadBytes');
+            this._uploadRows(
+                'cpuData',
+                this.dirty.cpu,
+                this.cpuTexture,
+                POSE_WIDTH,
+                'cpuPoseUploadBytes',
+            );
         }
         this._uploadRows('stateData', this.dirty.state, this.stateTexture, 2, 'stateUploadBytes');
         this._uploadRows(
@@ -580,7 +611,8 @@ export class PoseRenderer {
             fallbackReasons: { ...this.frameMetrics.fallbackReasons },
             totalDrawInstances: TOTAL,
             cpuFallbackRatio: TOTAL
-                ? (this.frameMetrics.cpuDrawInstances + this.frameMetrics.uniformDrawInstances) / TOTAL
+                ? (this.frameMetrics.cpuDrawInstances + this.frameMetrics.uniformDrawInstances) /
+                  TOTAL
                 : 0,
             liveInstances: this.instances.size,
             sources: this.sources.size,
@@ -590,7 +622,9 @@ export class PoseRenderer {
             stateBytes: this.capacity * (8 + OVERRIDE_WIDTH * 4) * 4,
             cpuPoseBytes: this.cpuTexture ? POSE_WIDTH * this.capacity * 16 : 0,
             cpuPoseStagingBytes: this.cpuData?.byteLength ?? 0,
-            programBytes: this.programTexture ? this.programTexture.width * this.programTexture.height * 16 : 0,
+            programBytes: this.programTexture
+                ? this.programTexture.width * this.programTexture.height * 16
+                : 0,
         };
     }
     dispose() {

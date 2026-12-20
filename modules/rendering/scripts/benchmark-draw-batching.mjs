@@ -28,18 +28,25 @@ const SERVER = createServer(async (req, res) => {
 await new Promise((done) => SERVER.listen(0, '127.0.0.1', done));
 const BROWSER = await chromium.launch({
     headless: true,
-    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+        : {}),
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 try {
     const PAGE = await BROWSER.newPage({ viewport: { width: 1000, height: 700 } });
     const ERRORS = [];
     PAGE.on('pageerror', (error) => ERRORS.push(error.message));
-    await PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/rendering/benchmarks/draw-batching.html`);
+    await PAGE.goto(
+        `http://127.0.0.1:${SERVER.address().port}/modules/rendering/benchmarks/draw-batching.html`,
+    );
     await PAGE.waitForFunction(() => window.drawBatchingBenchmark?.ready, null, { timeout: 60000 });
-    const RESULT = await PAGE.evaluate(({ shapes }) => window.drawBatchingBenchmark.run({ shapes }), {
-        shapes: SHAPES,
-    });
+    const RESULT = await PAGE.evaluate(
+        ({ shapes }) => window.drawBatchingBenchmark.run({ shapes }),
+        {
+            shapes: SHAPES,
+        },
+    );
     if (ERRORS.length) {
         throw new Error(ERRORS.join('\n'));
     }

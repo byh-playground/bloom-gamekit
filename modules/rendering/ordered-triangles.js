@@ -1,7 +1,16 @@
-import { VECTOR_FRAGMENT_VARYINGS, VECTOR_VERTEX_FLOATS, vectorFragmentShader } from './vector-shader.js';
+import {
+    VECTOR_FRAGMENT_VARYINGS,
+    VECTOR_VERTEX_FLOATS,
+    vectorFragmentShader,
+} from './vector-shader.js';
 import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 import { clipPlanes } from './clip-planes.js';
-import { blendDepthStateCode as stateCode, DEPTH_POLICIES, sameFloat32, stencilEqual } from './draw-state.js';
+import {
+    blendDepthStateCode as stateCode,
+    DEPTH_POLICIES,
+    sameFloat32,
+    stencilEqual,
+} from './draw-state.js';
 import { packPaintRegions } from './paint-regions.js';
 import { validateQuads } from './quad-data.js';
 
@@ -79,12 +88,22 @@ export class OrderedTriangleBatch {
         this.maxPlanes = maxPlanes;
         this.commandCapacity = Math.min(device.maxTextureSize, maxInstances * 4);
         this.triangleCapacity = Math.min(maxInstances * 128, Math.floor(device.maxBufferBytes / 8));
-        this.geometryWidth = Math.min(GEOMETRY_WIDTH, device.maxTextureSize, Math.floor((maxMeshBytes * 2) / 16));
-        this.maxGeometryTexels = Math.min((maxMeshBytes * 2) / 16, this.geometryWidth * device.maxTextureSize, 2 ** 24);
+        this.geometryWidth = Math.min(
+            GEOMETRY_WIDTH,
+            device.maxTextureSize,
+            Math.floor((maxMeshBytes * 2) / 16),
+        );
+        this.maxGeometryTexels = Math.min(
+            (maxMeshBytes * 2) / 16,
+            this.geometryWidth * device.maxTextureSize,
+            2 ** 24,
+        );
         this.commands = new Float32Array(this.commandCapacity * COMMAND_FLOATS);
         this.vertexCapacity = Math.min(65535, Math.floor(device.maxBufferBytes / 8));
         if (this.vertexCapacity < 4 || this.triangleCapacity < 2) {
-            throw new RangeError('Ordered mesh/quads require room for four references and two triangles');
+            throw new RangeError(
+                'Ordered mesh/quads require room for four references and two triangles',
+            );
         }
         this.vectorTexels = 1;
         this.vectorWidth = Math.min(GEOMETRY_WIDTH, device.maxTextureSize);
@@ -232,7 +251,9 @@ export class OrderedTriangleBatch {
         for (let i = 0; i < VERTICES; i++) {
             const AT = (START + i * 3) * 4;
             DATA.set(mesh.vertices.subarray(i * 11, i * 11 + 11), AT);
-            DATA[AT + 11] = mesh.paintRegionNames ? mesh.gpuVertices[i * mesh.bufferStrideFloats + 11] : 0;
+            DATA[AT + 11] = mesh.paintRegionNames
+                ? mesh.gpuVertices[i * mesh.bufferStrideFloats + 11]
+                : 0;
         }
         const OFFSETS = new Map();
         for (const [NAME, SET] of SETS) {
@@ -256,9 +277,16 @@ export class OrderedTriangleBatch {
                 indices = [];
             };
             for (let i = 0; i < SET.count; i += 3) {
-                const TRIANGLE = [SET.indices?.[i] ?? i, SET.indices?.[i + 1] ?? i + 1, SET.indices?.[i + 2] ?? i + 2];
+                const TRIANGLE = [
+                    SET.indices?.[i] ?? i,
+                    SET.indices?.[i + 1] ?? i + 1,
+                    SET.indices?.[i + 2] ?? i + 2,
+                ];
                 const ADDED = new Set(TRIANGLE.filter((index) => !mapping.has(index))).size;
-                if (mapping.size + ADDED > this.vertexCapacity || indices.length + 3 > this.indices.length) {
+                if (
+                    mapping.size + ADDED > this.vertexCapacity ||
+                    indices.length + 3 > this.indices.length
+                ) {
                     COMMIT();
                 }
                 for (const INDEX of TRIANGLE) {
@@ -273,7 +301,9 @@ export class OrderedTriangleBatch {
         }
         if (GROW || !this.geometryTexture) {
             const PREVIOUS = this.geometryTexture;
-            this.geometryTexture = this.device.createDataTexture(this.geometryWidth, HEIGHT, { data: DATA });
+            this.geometryTexture = this.device.createDataTexture(this.geometryWidth, HEIGHT, {
+                data: DATA,
+            });
             if (PREVIOUS) {
                 this.device.deleteTexture(PREVIOUS);
             }
@@ -343,7 +373,8 @@ export class OrderedTriangleBatch {
                 !sameFloat32(options.projection, PENDING.projection) ||
                 (owner &&
                     PENDING.owner &&
-                    (owner !== PENDING.owner || !sameTextures(pose.textures, PENDING.poseTextures))))
+                    (owner !== PENDING.owner ||
+                        !sameTextures(pose.textures, PENDING.poseTextures))))
         ) {
             this.flush('state');
         }
@@ -352,7 +383,9 @@ export class OrderedTriangleBatch {
             NEXT.clipKey = CLIP_KEY;
             NEXT.stateCode = STATE;
             NEXT.projection =
-                options.projection.length === 9 ? NEXT.projection3 : new Float32Array(options.projection.length);
+                options.projection.length === 9
+                    ? NEXT.projection3
+                    : new Float32Array(options.projection.length);
             NEXT.projection.set(options.projection);
             NEXT.clip = CLIP;
             NEXT.stencilRef = STENCIL_REF;
@@ -532,7 +565,8 @@ export class OrderedTriangleBatch {
             while (end < count) {
                 let same = true;
                 for (let field = 4; same && field < VECTOR_VERTEX_FLOATS; field++) {
-                    same = vertices[SOURCE + field] === vertices[end * VECTOR_VERTEX_FLOATS + field];
+                    same =
+                        vertices[SOURCE + field] === vertices[end * VECTOR_VERTEX_FLOATS + field];
                 }
                 if (!same) {
                     break;
@@ -614,7 +648,8 @@ export class OrderedTriangleBatch {
             (PREVIOUS.references.length < references.length ||
                 PREVIOUS.indices.length < indices.length ||
                 PREVIOUS.commandTexture.height < rows ||
-                (vectorRows && (!PREVIOUS.vectorTexture || PREVIOUS.vectorTexture.height < vectorRows)))
+                (vectorRows &&
+                    (!PREVIOUS.vectorTexture || PREVIOUS.vectorTexture.height < vectorRows)))
         ) {
             this._deleteSlot(KEY);
         }
@@ -637,7 +672,10 @@ export class OrderedTriangleBatch {
             ? Math.min(this.device.maxTextureSize, 2 ** Math.ceil(Math.log2(vectorRows)))
             : 0;
         const BYTES =
-            (REFERENCE_BYTES + INDEX_BYTES + COMMAND_WIDTH * COMMAND_ROWS * 16 + this.vectorWidth * VECTOR_ROWS * 16) *
+            (REFERENCE_BYTES +
+                INDEX_BYTES +
+                COMMAND_WIDTH * COMMAND_ROWS * 16 +
+                this.vectorWidth * VECTOR_ROWS * 16) *
             2;
         if (BYTES > this.maxSlotBytes) {
             throw new RangeError('Ordered batch topology exceeds its retained byte budget');
@@ -647,13 +685,17 @@ export class OrderedTriangleBatch {
         }
         const ALLOCATED = [];
         try {
-            const REFERENCE_BUFFER = this.device.createVertexBuffer({ capacityBytes: REFERENCE_BYTES });
+            const REFERENCE_BUFFER = this.device.createVertexBuffer({
+                capacityBytes: REFERENCE_BYTES,
+            });
             ALLOCATED.push(() => this.device.deleteVertexBuffer(REFERENCE_BUFFER));
             const INDEX_BUFFER = this.device.createIndexBuffer({ capacityBytes: INDEX_BYTES });
             ALLOCATED.push(() => this.device.deleteIndexBuffer(INDEX_BUFFER));
             const COMMAND_TEXTURE = this.device.createDataTexture(COMMAND_WIDTH, COMMAND_ROWS);
             ALLOCATED.push(() => this.device.deleteTexture(COMMAND_TEXTURE));
-            const VECTOR_TEXTURE = VECTOR_ROWS ? this.device.createDataTexture(this.vectorWidth, VECTOR_ROWS) : null;
+            const VECTOR_TEXTURE = VECTOR_ROWS
+                ? this.device.createDataTexture(this.vectorWidth, VECTOR_ROWS)
+                : null;
             if (VECTOR_TEXTURE) {
                 ALLOCATED.push(() => this.device.deleteTexture(VECTOR_TEXTURE));
             }
@@ -698,12 +740,21 @@ export class OrderedTriangleBatch {
         const SLOT = this._slot(REFERENCES, INDICES, ROWS, VECTOR_ROWS);
         if (VECTOR_ROWS) {
             const DATA = this.vectorVertices.subarray(0, VECTOR_ROWS * this.vectorWidth * 4);
-            DEVICE.updateDataTexture(SLOT.vectorTexture, DATA, { width: this.vectorWidth, height: VECTOR_ROWS });
+            DEVICE.updateDataTexture(SLOT.vectorTexture, DATA, {
+                width: this.vectorWidth,
+                height: VECTOR_ROWS,
+            });
             this.metrics.vectorBytes += DATA.byteLength;
         }
         // A frame keeps each ordered chunk's own resources: later chunks never overwrite data still in use.
-        DEVICE.updateDataTexture(SLOT.commandTexture, COMMANDS, { width: COMMAND_WIDTH, height: ROWS });
-        let same = SLOT.valid && SLOT.referenceCount === REFERENCES.length && SLOT.indexCount === INDICES.length;
+        DEVICE.updateDataTexture(SLOT.commandTexture, COMMANDS, {
+            width: COMMAND_WIDTH,
+            height: ROWS,
+        });
+        let same =
+            SLOT.valid &&
+            SLOT.referenceCount === REFERENCES.length &&
+            SLOT.indexCount === INDICES.length;
         for (let i = 0; same && i < REFERENCES.length; i++) {
             same = REFERENCES[i] === SLOT.references[i];
         }

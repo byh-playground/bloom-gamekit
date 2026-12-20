@@ -11,7 +11,10 @@ function paeth(a, b, c) {
 }
 
 async function inflate(chunks, length) {
-    const READER = new Blob(chunks).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+    const READER = new Blob(chunks)
+        .stream()
+        .pipeThrough(new DecompressionStream('deflate'))
+        .getReader();
     const DATA = new Uint8Array(length);
     let offset = 0;
     try {
@@ -75,7 +78,9 @@ export async function decodeDataPng(buffer) {
                 BYTES[START + 11] !== 0 ||
                 BYTES[START + 12] !== 0
             ) {
-                throw new TypeError('PNG data maps require non-interlaced 8-bit grayscale, RGB, GA or RGBA');
+                throw new TypeError(
+                    'PNG data maps require non-interlaced 8-bit grayscale, RGB, GA or RGBA',
+                );
             }
         } else if (!channels) {
             throw new TypeError('Missing PNG header');

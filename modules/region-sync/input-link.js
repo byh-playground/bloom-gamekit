@@ -40,7 +40,10 @@ function createWire(session, maxPacketBytes) {
 
     function unpack(data, length, alternateLength) {
         const FRAME = CODEC.decode(data);
-        if (!Array.isArray(FRAME) || (FRAME.length !== length && FRAME.length !== alternateLength)) {
+        if (
+            !Array.isArray(FRAME) ||
+            (FRAME.length !== length && FRAME.length !== alternateLength)
+        ) {
             throw new TypeError('Invalid region wire frame');
         }
         if (FRAME[1] !== GROUP.id || FRAME[2] !== GROUP.epoch) {
@@ -124,7 +127,12 @@ function createWire(session, maxPacketBytes) {
                 fromTick: FRAME[3],
                 toTick: FRAME[4],
                 commands: FRAME[5].map((row) => {
-                    if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[1]) || row[1] < 0) {
+                    if (
+                        !Array.isArray(row) ||
+                        row.length !== 4 ||
+                        !Number.isInteger(row[1]) ||
+                        row[1] < 0
+                    ) {
                         throw new TypeError('Invalid region wire command');
                     }
                     const PLAYER_ID = session.playerIdAt(row[1]);
@@ -190,7 +198,12 @@ export function createRegionInputRelay({
         },
         attach(playerId, transport) {
             transportCheck(transport);
-            if (closed || !host.isPlayerActive(playerId) || playerId === host.group.hostId || LINKS.has(playerId)) {
+            if (
+                closed ||
+                !host.isPlayerActive(playerId) ||
+                playerId === host.group.hostId ||
+                LINKS.has(playerId)
+            ) {
                 throw new Error('Invalid or duplicate region input link');
             }
             const LINK = { transport, unsubscribe: null };
@@ -204,7 +217,9 @@ export function createRegionInputRelay({
                         const PACKET = WIRE.readInput(data);
                         if (PACKET && Object.hasOwn(PACKET, 'executeTick')) {
                             let accepted;
-                            const CAPTURE = onReservedCommand ? (command) => (accepted = command) : undefined;
+                            const CAPTURE = onReservedCommand
+                                ? (command) => (accepted = command)
+                                : undefined;
                             const STATUS = host.receiveReservation(playerId, PACKET, CAPTURE);
                             let sent = true;
                             try {
@@ -215,7 +230,11 @@ export function createRegionInputRelay({
                                 if (STATUS !== null) {
                                     sent =
                                         transport.send(
-                                            WIRE.reservation(PACKET.sequence, PACKET.executeTick, STATUS),
+                                            WIRE.reservation(
+                                                PACKET.sequence,
+                                                PACKET.executeTick,
+                                                STATUS,
+                                            ),
                                         ) !== false;
                                 }
                             }

@@ -26,7 +26,9 @@ function safeSource(source) {
         URL_LOCAL.password ||
         URL_LOCAL.hash
     ) {
-        throw new TypeError('font URL must be an absolute HTTP(S) URL without credentials or fragment');
+        throw new TypeError(
+            'font URL must be an absolute HTTP(S) URL without credentials or fragment',
+        );
     }
     if (typeof source.version !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(source.version)) {
         throw new TypeError('font version must be an explicit immutable identifier');
@@ -107,10 +109,21 @@ async function decodeAsset(bytes) {
     }
     exactKeys(
         asset,
-        ['format', 'generatedBy', 'provenance', 'atlas', 'glyphs', 'missingCodePoints', 'packedMaskBase64'],
+        [
+            'format',
+            'generatedBy',
+            'provenance',
+            'atlas',
+            'glyphs',
+            'missingCodePoints',
+            'packedMaskBase64',
+        ],
         'font asset',
     );
-    if (asset.format !== ASSET_FORMAT || asset.generatedBy !== 'modules/rendering/scripts/generate-font-atlas.mjs') {
+    if (
+        asset.format !== ASSET_FORMAT ||
+        asset.generatedBy !== 'modules/rendering/scripts/generate-font-atlas.mjs'
+    ) {
         throw new Error('font asset format or generator version is unsupported');
     }
     exactKeys(
@@ -152,7 +165,8 @@ async function decodeAsset(bytes) {
         RUNTIME_RGBA_BYTES !== WIDTH * HEIGHT * 4 ||
         !Number.isSafeInteger(PACKED_MASK_BYTES) ||
         PACKED_MASK_BYTES < 1 ||
-        asset.atlas.colorFormat !== 'R8 glyph coverage mask; renderer expands to white RGBA bytes at startup' ||
+        asset.atlas.colorFormat !==
+            'R8 glyph coverage mask; renderer expands to white RGBA bytes at startup' ||
         asset.atlas.codec !==
             'PackBits RLE: literal token 0..127 is token+1 bytes; run token 128..255 repeats next byte (token&127)+3 times' ||
         !SHA256.test(asset.atlas.maskSHA256) ||
@@ -178,7 +192,10 @@ async function decodeAsset(bytes) {
         throw new Error('font glyph inventory differs from the published 750-codepoint version');
     }
     const PACKED = decodeBase64(asset.packedMaskBase64);
-    if (PACKED.length !== PACKED_MASK_BYTES || (await digest(PACKED)) !== asset.atlas.packedMaskSHA256) {
+    if (
+        PACKED.length !== PACKED_MASK_BYTES ||
+        (await digest(PACKED)) !== asset.atlas.packedMaskSHA256
+    ) {
         throw new Error('font packed mask hash or length is invalid');
     }
     const MASK = unpackMask(PACKED, MASK_DECODED_BYTES);
@@ -227,7 +244,10 @@ function loadDecoded(source, onProgress) {
                 throw new Error(`font request failed (${RESPONSE.status || RESPONSE.type})`);
             }
             const DECLARED_LENGTH = Number(RESPONSE.headers.get('content-length'));
-            const TOTAL = Number.isSafeInteger(DECLARED_LENGTH) && DECLARED_LENGTH > 0 ? DECLARED_LENGTH : source.bytes;
+            const TOTAL =
+                Number.isSafeInteger(DECLARED_LENGTH) && DECLARED_LENGTH > 0
+                    ? DECLARED_LENGTH
+                    : source.bytes;
             const READER = RESPONSE.body?.getReader();
             let bytes;
             if (READER) {
@@ -265,7 +285,9 @@ function loadDecoded(source, onProgress) {
                 });
             }
             if (bytes.byteLength !== source.bytes) {
-                throw new Error(`font byte length mismatch: expected ${source.bytes}, received ${bytes.byteLength}`);
+                throw new Error(
+                    `font byte length mismatch: expected ${source.bytes}, received ${bytes.byteLength}`,
+                );
             }
             EMIT({
                 phase: 'verify',
@@ -391,7 +413,8 @@ export class FontAssetLoader {
             const CANCELLATION = new Promise((_, reject) => {
                 this._rejectCancel = reject;
                 if (this._signal) {
-                    abortListener = () => reject(new DOMException('Font loading aborted', 'AbortError'));
+                    abortListener = () =>
+                        reject(new DOMException('Font loading aborted', 'AbortError'));
                     this._signal.addEventListener('abort', abortListener, {
                         once: true,
                     });

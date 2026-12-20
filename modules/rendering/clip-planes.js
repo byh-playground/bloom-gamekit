@@ -97,7 +97,9 @@ export function clipPlanes(clips, maxPlanes) {
         }
         const SIGN = area >= 0 ? 1 : -1;
         if (scratch.length < length + POLYGON.length * 3) {
-            const NEXT = new Float64Array(Math.max(scratch.length * 2, length + POLYGON.length * 3));
+            const NEXT = new Float64Array(
+                Math.max(scratch.length * 2, length + POLYGON.length * 3),
+            );
             NEXT.set(scratch.subarray(0, length));
             scratch = NEXT;
         }

@@ -50,7 +50,9 @@ export async function exerciseMeshDepth(page, moduleURL = '/dist/rendering.js') 
             ],
             [0, 0, 1, 1],
         );
-        const PARTS = MESHES.createMesh(MESH_BUILDER.combine([RED_BUILDER.build(), BLUE_BUILDER.build()]));
+        const PARTS = MESHES.createMesh(
+            MESH_BUILDER.combine([RED_BUILDER.build(), BLUE_BUILDER.build()]),
+        );
         const PROJECTION = [2 / 64, 0, 0, 0, -2 / 64, 0, -1, 1, 1];
         const GL = DEVICE.gl;
         const READ = () => {
@@ -158,7 +160,9 @@ export async function exerciseMeshDepth(page, moduleURL = '/dist/rendering.js') 
                 'mesh depth policy is explicit at the end of its pass',
             );
             CHECK(
-                INTERLEAVED_PIXEL[0] >= 253 && INTERLEAVED_PIXEL[1] >= 253 && INTERLEAVED_PIXEL[2] <= 2,
+                INTERLEAVED_PIXEL[0] >= 253 &&
+                    INTERLEAVED_PIXEL[1] >= 253 &&
+                    INTERLEAVED_PIXEL[2] <= 2,
                 'vector pass paints above a depth-tested mesh on the same default framebuffer: ' +
                     JSON.stringify(REPORT),
             );
@@ -171,7 +175,9 @@ export async function exerciseMeshDepth(page, moduleURL = '/dist/rendering.js') 
                 'per-part depth reaches the shader: ' + JSON.stringify(REPORT),
             );
             CHECK(
-                MESHES.stats().draws === 1 && MESHES.stats().instances === 1 && REPORT.glError === 0,
+                MESHES.stats().draws === 1 &&
+                    MESHES.stats().instances === 1 &&
+                    REPORT.glError === 0,
                 'part-depth fixture draws once without WebGL errors: ' + JSON.stringify(REPORT),
             );
             let rejectsDepthOutsideClip = false;

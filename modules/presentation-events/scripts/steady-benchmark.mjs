@@ -1,7 +1,9 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const { PresentationEventQueue: PRESENTATION_EVENT_QUEUE } = await import(
-    process.argv[2] ? pathToFileURL(resolve(process.argv[2])) : new URL('../index.js', import.meta.url)
+    process.argv[2]
+        ? pathToFileURL(resolve(process.argv[2]))
+        : new URL('../index.js', import.meta.url)
 );
 const MEDIAN = (values) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
 for (const EVENTS_PER_TICK of [1, 200]) {

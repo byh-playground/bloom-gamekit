@@ -19,7 +19,10 @@ async function loadColorImage(url) {
     const CONTEXT = CANVAS.getContext('2d', { willReadFrequently: true });
     CONTEXT.drawImage(IMAGE, 0, 0);
     const DATA = CONTEXT.getImageData(0, 0, CANVAS.width, CANVAS.height).data;
-    return { image: IMAGE, plane: { width: CANVAS.width, height: CANVAS.height, data: new Uint8Array(DATA.buffer) } };
+    return {
+        image: IMAGE,
+        plane: { width: CANVAS.width, height: CANVAS.height, data: new Uint8Array(DATA.buffer) },
+    };
 }
 
 async function loadDataMap(url) {
@@ -52,7 +55,9 @@ export async function loadPbrMaps({ albedo, normal, ormh, orm, height, emissive,
         onLoad?.('albedo');
         return result;
     });
-    const DATA = Object.entries({ normal, ormh, orm, height, emissive }).filter(([, url]) => url != null);
+    const DATA = Object.entries({ normal, ormh, orm, height, emissive }).filter(
+        ([, url]) => url != null,
+    );
     const [ALBEDO, LOADED] = await Promise.all([
         COLOR,
         Promise.all(

@@ -20,7 +20,8 @@ export function hasOpaqueCoverage(geometry, { indexVariant = null } = {}) {
     }
     let indices = geometry.indices;
     if (indexVariant !== null) {
-        indices = geometry.expressionIndices?.[indexVariant] ?? geometry.indexVariants?.[indexVariant];
+        indices =
+            geometry.expressionIndices?.[indexVariant] ?? geometry.indexVariants?.[indexVariant];
         if (!(indices instanceof Uint16Array)) {
             throw new TypeError('A known mesh expression or index variant is required');
         }
@@ -234,7 +235,10 @@ function split(polygon, a, b) {
     let previousDistance = DISTANCE(previous);
     for (const CURRENT of polygon) {
         const DISTANCE_NOW = DISTANCE(CURRENT);
-        if ((previousDistance < 0n && DISTANCE_NOW > 0n) || (previousDistance > 0n && DISTANCE_NOW < 0n)) {
+        if (
+            (previousDistance < 0n && DISTANCE_NOW > 0n) ||
+            (previousDistance > 0n && DISTANCE_NOW < 0n)
+        ) {
             const INTERSECTION = intersection(previous, CURRENT, previousDistance, DISTANCE_NOW);
             INSIDE.push(INTERSECTION);
             OUTSIDE.push(INTERSECTION);

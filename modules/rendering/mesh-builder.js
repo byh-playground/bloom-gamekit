@@ -55,7 +55,11 @@ export class MeshBuilder {
     }
     /** Each target is the same authored triangle/color sequence with different positions, not a sampled time cache. */
     build({ morphs = [] } = {}) {
-        if (!Array.isArray(morphs) || morphs.length > 2 || morphs.some((m) => !(m instanceof MeshBuilder))) {
+        if (
+            !Array.isArray(morphs) ||
+            morphs.length > 2 ||
+            morphs.some((m) => !(m instanceof MeshBuilder))
+        ) {
             throw new TypeError('At most two MeshBuilder morph targets required');
         }
         const BASE = this.vertices,
@@ -99,14 +103,17 @@ export class MeshBuilder {
                     !(geometry.vertices instanceof Float32Array) ||
                     geometry.vertices.length < 33 ||
                     geometry.vertices.length % 11 ||
-                    (geometry.nonScalingStroke !== undefined && typeof geometry.nonScalingStroke !== 'boolean') ||
+                    (geometry.nonScalingStroke !== undefined &&
+                        typeof geometry.nonScalingStroke !== 'boolean') ||
                     (geometry.nonScalingStroke && geometry.morphCount !== 0) ||
                     (geometry.indices !== undefined &&
                         (!(geometry.indices instanceof Uint16Array) ||
                             geometry.indices.length < 3 ||
                             geometry.indices.length % 3 ||
                             geometry.vertices.length / 11 > 0x10000 ||
-                            geometry.indices.some((index) => index >= geometry.vertices.length / 11))) ||
+                            geometry.indices.some(
+                                (index) => index >= geometry.vertices.length / 11,
+                            ))) ||
                     (geometry.indices === undefined && geometry.vertices.length % 33) ||
                     !Number.isSafeInteger(geometry.morphCount) ||
                     geometry.morphCount < 0 ||
@@ -123,9 +130,13 @@ export class MeshBuilder {
                 'MeshBuilder geometries must fit within 16 parts, use the 11-float schema, and cannot flatten painter-order indexVariants',
             );
         }
-        const VERTEX_COUNT = geometries.reduce((count, geometry) => count + geometry.vertices.length / 11, 0);
+        const VERTEX_COUNT = geometries.reduce(
+            (count, geometry) => count + geometry.vertices.length / 11,
+            0,
+        );
         const INDEX_COUNT = geometries.reduce(
-            (count, geometry) => count + (geometry.indices?.length ?? geometry.vertices.length / 11),
+            (count, geometry) =>
+                count + (geometry.indices?.length ?? geometry.vertices.length / 11),
             0,
         );
         if (VERTEX_COUNT > 0x10000) {
@@ -147,7 +158,9 @@ export class MeshBuilder {
         const EXPRESSION_INDICES = Object.create(null);
         const PART_COUNT = geometries.reduce((count, geometry) => count + geometry.partCount, 0);
         const MORPH_COUNT = Math.max(...geometries.map((geometry) => geometry.morphCount));
-        const NON_SCALING_STROKE = geometries.some((geometry) => geometry.nonScalingStroke === true);
+        const NON_SCALING_STROKE = geometries.some(
+            (geometry) => geometry.nonScalingStroke === true,
+        );
         if (NON_SCALING_STROKE && MORPH_COUNT) {
             throw new TypeError('Non-scaling strokes cannot be combined with vertex morph targets');
         }

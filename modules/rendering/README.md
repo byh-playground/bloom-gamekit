@@ -11,7 +11,12 @@
 
 ```js
 // yarn-mayhem/src/main.js (줄임)
-const device = new WebGLDevice(canvas, { alpha: true, antialias: true, depth: false, stencil: false });
+const device = new WebGLDevice(canvas, {
+    alpha: true,
+    antialias: true,
+    depth: false,
+    stencil: false,
+});
 const context = new VectorContext(device, {
     mesh: { maxMeshes: 8, maxMeshBytes: 16 * 1024 * 1024, maxInstances: 2048 },
 });
@@ -371,7 +376,14 @@ const program = compilePoseChannels({
 const meshes = context.acquireMeshRenderer();
 const source = meshes.createPoseSource(program);
 const actor = meshes.createPoseInstance(source);
-const defaults = program.partIds.map(() => ({ x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1 }));
+const defaults = program.partIds.map(() => ({
+    x: 0,
+    y: 0,
+    rotation: 0,
+    scaleX: 1,
+    scaleY: 1,
+    opacity: 1,
+}));
 const pose = meshes.preparePose(actor, {
     clipName: 'wave',
     elapsedMs: displayTimeMs,
@@ -381,7 +393,15 @@ const pose = meshes.preparePose(actor, {
 });
 if (!pose) throw new Error('GPU sprite pose unavailable');
 context.preparePoses(); // prepare every actor first, then flush pose updates once
-context.drawQuads({ layer: region.layer, filter: region.filter, uvRects, localRects, parts, pose, matrix });
+context.drawQuads({
+    layer: region.layer,
+    filter: region.filter,
+    uvRects,
+    localRects,
+    parts,
+    pose,
+    matrix,
+});
 // On shutdown: meshes.deletePoseInstance(actor); meshes.deletePoseSource(source).
 ```
 
@@ -418,7 +438,13 @@ import { WebGLDevice, VectorContext } from './rendering.js';
 import { CameraViewport } from './camera.js';
 const device = new WebGLDevice(canvas);
 const ctx = new VectorContext(device);
-const camera = new CameraViewport({ width: 720, height: 400, dpr: devicePixelRatio, x: 360, y: 200 });
+const camera = new CameraViewport({
+    width: 720,
+    height: 400,
+    dpr: devicePixelRatio,
+    x: 360,
+    y: 200,
+});
 camera.resizeCanvas(canvas); // backing store = CSS 크기 × DPR
 const icon = device.textureAtlas.allocate(32, 32, { filter: 'nearest' });
 device.textureAtlas.upload(icon, iconCanvas);
@@ -499,7 +525,9 @@ ctx.fill();
 `VectorContext.createClipPath(flatXY,{rule})`는 활성 프레임 밖에서 보관되는 단일 윤곽 clip을 만듭니다. 평탄한 입력은 작성된 점 순서를 유지하고, 삼각분할은 만들 때 한 번 일어나며, mask 삼각형은 보관되었다가 context 복원 뒤 다시 올라갑니다. 윤곽은 점이 최대 256개이고, 단순하며 자기 교차가 없고 퇴화하지 않아야 하며, 연속된 중복 점이 없어야 합니다. 지금의 보관 clip은 구멍이나 여러 윤곽을 받지 않습니다. 살아 있는 clip 핸들은 최대 64개, 보관 삼각형 데이터는 최대 16 MiB이며, 분할된 mask는 삼각형을 최대 16,384개 가질 수 있습니다.
 
 ```js
-const eggClip = ctx.createClipPath(new Float32Array([18, 12, 82, 12, 92, 44, 82, 78, 18, 78, 8, 44])); // create outside beginFrame()
+const eggClip = ctx.createClipPath(
+    new Float32Array([18, 12, 82, 12, 92, 44, 82, 78, 18, 78, 8, 44]),
+); // create outside beginFrame()
 ctx.beginFrame();
 ctx.clipPath(eggClip, { transform: [1, 0, 0, 1, 4, 0] });
 ctx.drawMesh(eggMesh);
@@ -533,7 +561,10 @@ Bound는 mesh를 만들 때 보관한 부품별 범위에서 계산하며, 렌�
 import { WebGLDevice, VectorContext, PrimitivePainter } from './rendering.js';
 const device = new WebGLDevice(canvas, { depth: false, stencil: false });
 const ctx = new VectorContext(device, { glyphAtlas, onError: reportRenderError });
-const primitive = new PrimitivePainter(ctx, { point: transformArtPoint, alphaMultiplier: () => artAlpha });
+const primitive = new PrimitivePainter(ctx, {
+    point: transformArtPoint,
+    alphaMultiplier: () => artAlpha,
+});
 if (ctx.beginFrame({ width: canvas.width, height: canvas.height, clearColor: [0, 0, 0, 0] })) {
     ctx.fillStyle = 'rgba(32, 78, 54, .8)';
     ctx.beginPath();
@@ -633,7 +664,12 @@ vector.beginPath();
 vector.moveTo(80, 200);
 vector.quadraticCurveTo(160, 130, 240, 200);
 vector.stroke([0.3, 0.9, 0.6, 1], 3);
-vector.fillText('label', 200, 250, { fontSize: 18, align: 'center', baseline: 'alphabetic', color: [1, 1, 1, 1] });
+vector.fillText('label', 200, 250, {
+    fontSize: 18,
+    align: 'center',
+    baseline: 'alphabetic',
+    color: [1, 1, 1, 1],
+});
 vector.flush();
 device.endFrame();
 ```

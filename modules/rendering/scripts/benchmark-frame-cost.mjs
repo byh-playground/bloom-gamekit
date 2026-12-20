@@ -13,10 +13,13 @@ const LABEL = process.argv[2] ?? 'unlabeled';
 const GPU = process.argv[3] === 'low' ? 'low' : 'high';
 const REPORT_PATH = resolve(ROOT, 'project/docs/rendering-benchmark.json');
 const RENDERING =
-    'data:text/javascript;base64,' + (await readFile(resolve(ROOT, 'dist/rendering.js'))).toString('base64');
+    'data:text/javascript;base64,' +
+    (await readFile(resolve(ROOT, 'dist/rendering.js'))).toString('base64');
 const BROWSER = await chromium.launch({
     headless: true,
-    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+        : {}),
     args: [
         ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
         '--ignore-gpu-blocklist',
@@ -66,7 +69,10 @@ try {
                 for (let y = 0; y < 7; y++) {
                     for (let x = 0; x < 5; x++) {
                         if (BITMAP[char][y] & (1 << (4 - x))) {
-                            GLYPH_DATA.set([255, 255, 255, 255], (y * CHARS.length * 6 + index * 6 + x) * 4);
+                            GLYPH_DATA.set(
+                                [255, 255, 255, 255],
+                                (y * CHARS.length * 6 + index * 6 + x) * 4,
+                            );
                         }
                     }
                 }
@@ -112,7 +118,10 @@ try {
             });
             const SPRITE = SPRITES.createActor({ clip: 'still' });
             const PLACES = (count, size) =>
-                Array.from({ length: count }, () => [RANDOM() * (WIDTH - size), RANDOM() * (HEIGHT - size)]);
+                Array.from({ length: count }, () => [
+                    RANDOM() * (WIDTH - size),
+                    RANDOM() * (HEIGHT - size),
+                ]);
             const POLYGONS = PLACES(400, 60).map(([x, y]) => ({
                 x,
                 y,
@@ -285,7 +294,11 @@ try {
             };
             const MEASURE = async (draw) => {
                 const FRAME = () => {
-                    CONTEXT.beginFrame({ width: WIDTH, height: HEIGHT, clearColor: [0.06, 0.1, 0.14, 1] });
+                    CONTEXT.beginFrame({
+                        width: WIDTH,
+                        height: HEIGHT,
+                        clearColor: [0.06, 0.1, 0.14, 1],
+                    });
                     draw();
                     return CONTEXT.endFrame();
                 };

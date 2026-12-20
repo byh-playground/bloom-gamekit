@@ -81,20 +81,26 @@ export function createSpriteAnimation(context, region, definition) {
             SOURCE_X + WIDTH > SOURCE_WIDTH ||
             SOURCE_Y + HEIGHT > SOURCE_HEIGHT
         ) {
-            throw new RangeError('Sprite frame, its gutter, or its trim exceeds its region/source viewport');
+            throw new RangeError(
+                'Sprite frame, its gutter, or its trim exceeds its region/source viewport',
+            );
         }
         if (!Number.isFinite(PIVOT_X) || !Number.isFinite(PIVOT_Y)) {
             throw new TypeError('Sprite pivot coordinates must be finite');
         }
         if (!Number.isFinite(DURATION_MS) || DURATION_MS <= 0 || DURATION_MS > 1_000_000_000) {
-            throw new RangeError('Sprite frame durationMs must be positive and at most 1,000,000,000');
+            throw new RangeError(
+                'Sprite frame durationMs must be positive and at most 1,000,000,000',
+            );
         }
         const LEFT = SOURCE_X - PIVOT_X;
         const TOP = SOURCE_Y - PIVOT_Y;
         // Rendered content is stored upside down: its first row is the region's bottom texture row.
         const BOTTOM_UP = TEXTURE_ORIGIN === 'bottom-left';
         const U0 = (region.x + X) / ATLAS_WIDTH;
-        const V0 = BOTTOM_UP ? (region.y + REGION_HEIGHT - Y) / ATLAS_HEIGHT : (region.y + Y) / ATLAS_HEIGHT;
+        const V0 = BOTTOM_UP
+            ? (region.y + REGION_HEIGHT - Y) / ATLAS_HEIGHT
+            : (region.y + Y) / ATLAS_HEIGHT;
         const V_HEIGHT = (BOTTOM_UP ? -HEIGHT : HEIGHT) / ATLAS_HEIGHT;
         FRAME_RECTS.push(
             Object.freeze({
@@ -122,7 +128,11 @@ export function createSpriteAnimation(context, region, definition) {
     }
     const CLIPS = new Map();
     for (const [NAME, INPUT] of Object.entries(INPUT_CLIPS)) {
-        if (!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(NAME) || !INPUT || typeof INPUT !== 'object') {
+        if (
+            !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(NAME) ||
+            !INPUT ||
+            typeof INPUT !== 'object'
+        ) {
             throw new TypeError('Valid named sprite clips are required');
         }
         if (!Array.isArray(INPUT.frames) || !INPUT.frames.length || INPUT.frames.length > 4096) {
@@ -200,14 +210,23 @@ export function createSpriteAnimation(context, region, definition) {
             const ELAPSED = (timeMs) => {
                 ACTOR_READY();
                 CLOCK(timeMs);
-                const VALUE = Math.max(0, offsetMs + (paused ? 0 : (timeMs - anchorMs) * playbackRate));
+                const VALUE = Math.max(
+                    0,
+                    offsetMs + (paused ? 0 : (timeMs - anchorMs) * playbackRate),
+                );
                 if (!Number.isFinite(VALUE)) {
                     throw new RangeError('Sprite elapsed time exceeds finite milliseconds');
                 }
                 return VALUE;
             };
             // draw() fills these two records each call: one sample result and one quad submission.
-            const DRAW_SAMPLE = { clip: '', frameIndex: 0, frame: null, elapsedMs: 0, finished: false };
+            const DRAW_SAMPLE = {
+                clip: '',
+                frameIndex: 0,
+                frame: null,
+                elapsedMs: 0,
+                finished: false,
+            };
             const DRAW_QUADS = {
                 uvRects: null,
                 localRects: null,
@@ -245,7 +264,8 @@ export function createSpriteAnimation(context, region, definition) {
                     out.frameIndex = FRAME_INDEX;
                     out.frame = FRAMES[FRAME_INDEX];
                     out.elapsedMs = ELAPSED_MS;
-                    out.finished = selectedClip.loop === 'once' && ELAPSED_MS >= selectedClip.durationMs;
+                    out.finished =
+                        selectedClip.loop === 'once' && ELAPSED_MS >= selectedClip.durationMs;
                     return out;
                 },
                 /**
@@ -269,7 +289,11 @@ export function createSpriteAnimation(context, region, definition) {
                     try {
                         context.drawQuads(DRAW_QUADS);
                     } finally {
-                        DRAW_QUADS.matrix = DRAW_QUADS.color = DRAW_QUADS.parts = DRAW_QUADS.pose = undefined;
+                        DRAW_QUADS.matrix =
+                            DRAW_QUADS.color =
+                            DRAW_QUADS.parts =
+                            DRAW_QUADS.pose =
+                                undefined;
                     }
                     return SAMPLE;
                 },

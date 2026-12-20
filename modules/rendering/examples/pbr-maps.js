@@ -39,7 +39,12 @@ function heightAt(kind, x, y) {
 }
 
 export function makePbrMaps(kind) {
-    const MAPS = { albedo: plane(SIZE), normal: plane(SIZE), ormh: plane(SIZE), emissive: plane(SIZE) };
+    const MAPS = {
+        albedo: plane(SIZE),
+        normal: plane(SIZE),
+        ormh: plane(SIZE),
+        emissive: plane(SIZE),
+    };
     const STEP = 2 / SIZE;
     for (let y = 0; y < SIZE; y++) {
         for (let x = 0; x < SIZE; x++) {
@@ -96,9 +101,15 @@ export function makePbrMaps(kind) {
                 }
             }
             MAPS.albedo.data.set([byte(red), byte(green), byte(blue), byte(alpha)], I);
-            MAPS.normal.data.set([byte(0.5 - DX / LEN / 2), byte(0.5 + DY / LEN / 2), byte(0.5 + 0.5 / LEN), 255], I);
+            MAPS.normal.data.set(
+                [byte(0.5 - DX / LEN / 2), byte(0.5 + DY / LEN / 2), byte(0.5 + 0.5 / LEN), 255],
+                I,
+            );
             MAPS.ormh.data.set([byte(ao), byte(rough), byte(metal), byte(H)], I);
-            MAPS.emissive.data.set([byte(emission * 0.12), byte(emission * 0.95), byte(emission), 255], I);
+            MAPS.emissive.data.set(
+                [byte(emission * 0.12), byte(emission * 0.95), byte(emission), 255],
+                I,
+            );
         }
     }
     return MAPS;
@@ -135,7 +146,8 @@ export function makePbrEnvironment() {
                     SKY = 1 - smooth(0.38, 0.78, V),
                     WINDOW = blurred
                         ? Math.exp(-((U - 0.46) ** 2 + (V - 0.35) ** 2) / 0.045)
-                        : smooth(0.17, 0.08, Math.abs(U - 0.46)) * smooth(0.22, 0.16, Math.abs(V - 0.35)),
+                        : smooth(0.17, 0.08, Math.abs(U - 0.46)) *
+                          smooth(0.22, 0.16, Math.abs(V - 0.35)),
                     I = (y * WIDTH + x) * 4;
                 DATA[I] = byte(0.16 + SKY * 0.38 + WINDOW * 0.46);
                 DATA[I + 1] = byte(0.12 + SKY * 0.48 + WINDOW * 0.4);

@@ -59,7 +59,15 @@ export function startPaint(canvas, statsElement) {
         },
         readPixels() {
             const PIXELS = new Uint8Array(WIDTH * HEIGHT * 4);
-            DEVICE.gl.readPixels(0, 0, WIDTH, HEIGHT, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+            DEVICE.gl.readPixels(
+                0,
+                0,
+                WIDTH,
+                HEIGHT,
+                DEVICE.gl.RGBA,
+                DEVICE.gl.UNSIGNED_BYTE,
+                PIXELS,
+            );
             return PIXELS;
         },
         dispose() {

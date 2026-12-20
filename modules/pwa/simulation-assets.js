@@ -2,7 +2,11 @@ import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
-import { assertStandaloneSimulationRuntime, SIMULATION_ASSET_MARKER, within } from './release-graph.js';
+import {
+    assertStandaloneSimulationRuntime,
+    SIMULATION_ASSET_MARKER,
+    within,
+} from './release-graph.js';
 
 const GENERATED = /^(simulation-host(?:-worker)?|simulation-runtime)-[0-9a-f]{64}[.]js$/;
 
@@ -46,7 +50,15 @@ async function readOptional(file) {
 }
 
 /** Publish an already bundled same-origin simulation runtime beside a verified GameKit host and worker. */
-export async function buildPwaSimulationAssets({ out, assetDirectory, entry, runtime, host, worker, check = false }) {
+export async function buildPwaSimulationAssets({
+    out,
+    assetDirectory,
+    entry,
+    runtime,
+    host,
+    worker,
+    check = false,
+}) {
     if (typeof out !== 'string' || !out || typeof check !== 'boolean') {
         throw new TypeError('Expected out and check');
     }
@@ -70,7 +82,9 @@ export async function buildPwaSimulationAssets({ out, assetDirectory, entry, run
             '',
         ].join('\n'),
     );
-    const FILES = new Map([HOST, WORKER, RUNTIME].map(({ name, bytes }) => [resolve(DIRECTORY, name), bytes]));
+    const FILES = new Map(
+        [HOST, WORKER, RUNTIME].map(({ name, bytes }) => [resolve(DIRECTORY, name), bytes]),
+    );
     FILES.set(ENTRY, ENTRY_BYTES);
     if (!check) {
         await mkdir(DIRECTORY, { recursive: true });

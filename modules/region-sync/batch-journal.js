@@ -1,5 +1,10 @@
 // A catch-up window retains only complete, authoritative wire batches in one epoch.
-export function createRegionBatchJournal({ group, maxTicks = 120, maxPackets = 120, maxBytes = 2 * 1024 * 1024 } = {}) {
+export function createRegionBatchJournal({
+    group,
+    maxTicks = 120,
+    maxPackets = 120,
+    maxBytes = 2 * 1024 * 1024,
+} = {}) {
     if (
         typeof group?.id !== 'string' ||
         !group.id.length ||
@@ -61,9 +66,13 @@ export function createRegionBatchJournal({ group, maxTicks = 120, maxPackets = 1
             if (tick === throughTick) {
                 return [];
             }
-            const FIRST = ENTRIES.findIndex((entry) => entry.fromTick <= tick && tick < entry.toTick);
+            const FIRST = ENTRIES.findIndex(
+                (entry) => entry.fromTick <= tick && tick < entry.toTick,
+            );
             // No states before the retained window, after the watermark or before the first append.
-            return FIRST === -1 ? null : ENTRIES.slice(FIRST).map((entry) => Uint8Array.from(entry.bytes));
+            return FIRST === -1
+                ? null
+                : ENTRIES.slice(FIRST).map((entry) => Uint8Array.from(entry.bytes));
         },
     });
 }

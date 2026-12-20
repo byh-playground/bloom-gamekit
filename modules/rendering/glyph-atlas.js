@@ -35,7 +35,10 @@ export class GlyphAtlas {
         positive(unitsPerEm, 'unitsPerEm');
         nonNegative(ascent, 'ascent');
         nonNegative(descent, 'descent');
-        if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray) || data.length !== width * height * 4) {
+        if (
+            !(data instanceof Uint8Array || data instanceof Uint8ClampedArray) ||
+            data.length !== width * height * 4
+        ) {
             throw new TypeError('data must contain width*height*4 RGBA bytes');
         }
         if (!glyphs || typeof glyphs !== 'object') {
@@ -81,7 +84,8 @@ export class GlyphAtlas {
         positive(fontSize, 'fontSize');
         validateAlign(align);
         const GLYPHS = this._resolve(text);
-        const WIDTH = (GLYPHS.reduce((sum, glyph) => sum + glyph.advance, 0) * fontSize) / this.unitsPerEm;
+        const WIDTH =
+            (GLYPHS.reduce((sum, glyph) => sum + glyph.advance, 0) * fontSize) / this.unitsPerEm;
         return {
             width: WIDTH,
             ascent: (this.ascent * fontSize) / this.unitsPerEm,
@@ -98,7 +102,13 @@ export class GlyphAtlas {
      * `drawGlyphQuad(region, x, y, width, height, uv, color)`.
      */
     fillText(textOrRenderer, xOrText, yOrX, optionsOrY = {}, drawGlyphOrOptions = {}) {
-        const ARGS = normalizeDrawArguments(textOrRenderer, xOrText, yOrX, optionsOrY, drawGlyphOrOptions);
+        const ARGS = normalizeDrawArguments(
+            textOrRenderer,
+            xOrText,
+            yOrX,
+            optionsOrY,
+            drawGlyphOrOptions,
+        );
         return this._draw('fill', ARGS.text, ARGS.x, ARGS.y, ARGS.options, ARGS.drawGlyph);
     }
 
@@ -108,9 +118,18 @@ export class GlyphAtlas {
      * `lineWidth` is in destination units.
      */
     strokeText(textOrRenderer, xOrText, yOrX, optionsOrY = {}, drawGlyphOrOptions = {}) {
-        const ARGS = normalizeDrawArguments(textOrRenderer, xOrText, yOrX, optionsOrY, drawGlyphOrOptions);
+        const ARGS = normalizeDrawArguments(
+            textOrRenderer,
+            xOrText,
+            yOrX,
+            optionsOrY,
+            drawGlyphOrOptions,
+        );
         const { text: TEXT, x: X, y: Y, options: OPTIONS, drawGlyph: DRAW_GLYPH } = ARGS;
-        const { lineWidth: LINE_WIDTH = 1, strokeColor: STROKE_COLOR = OPTIONS.color ?? [0, 0, 0, 1] } = OPTIONS;
+        const {
+            lineWidth: LINE_WIDTH = 1,
+            strokeColor: STROKE_COLOR = OPTIONS.color ?? [0, 0, 0, 1],
+        } = OPTIONS;
         positive(LINE_WIDTH, 'lineWidth');
         validateColor(STROKE_COLOR, 'strokeColor');
         return this._draw(
@@ -148,7 +167,14 @@ export class GlyphAtlas {
         const SCALE = FONT_SIZE / this.unitsPerEm;
         const ADVANCE = RESOLVED.reduce((sum, glyph) => sum + glyph.advance, 0) * SCALE;
         let penX = x - (ALIGN === 'center' ? ADVANCE / 2 : ALIGN === 'right' ? ADVANCE : 0);
-        const BASELINE_Y = baselineOffset(BASELINE, FONT_SIZE, this.unitsPerEm, this.ascent, this.descent, y);
+        const BASELINE_Y = baselineOffset(
+            BASELINE,
+            FONT_SIZE,
+            this.unitsPerEm,
+            this.ascent,
+            this.descent,
+            y,
+        );
         const OFFSETS = lineWidth
             ? [
                   [-1, -1],
@@ -204,7 +230,9 @@ export class GlyphAtlas {
                     glyph = this.glyphs.get(this.replacement.codePointAt(0));
                 }
                 if (!glyph) {
-                    throw new RangeError(`missing glyph U+${CHARACTER.codePointAt(0).toString(16).toUpperCase()}`);
+                    throw new RangeError(
+                        `missing glyph U+${CHARACTER.codePointAt(0).toString(16).toUpperCase()}`,
+                    );
                 }
             }
             RESULT.push(glyph);
@@ -317,7 +345,9 @@ function validateGlyph(value, atlasWidth, atlasHeight, codePoint) {
         Y + HEIGHT > atlasHeight ||
         ADVANCE < 0
     ) {
-        throw new RangeError(`glyph U+${codePoint.toString(16)} has invalid atlas bounds or advance`);
+        throw new RangeError(
+            `glyph U+${codePoint.toString(16)} has invalid atlas bounds or advance`,
+        );
     }
     return Object.freeze({
         codePoint,
@@ -344,7 +374,9 @@ function baselineOffset(baseline, fontSize, units, ascent, descent, y) {
         case 'ideographic':
             return y - descent * SCALE;
         default:
-            throw new RangeError('baseline must be top, hanging, middle, alphabetic, ideographic, or bottom');
+            throw new RangeError(
+                'baseline must be top, hanging, middle, alphabetic, ideographic, or bottom',
+            );
     }
 }
 function validateAlign(value) {

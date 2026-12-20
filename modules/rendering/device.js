@@ -37,7 +37,15 @@ const UNIFORMS = new Set([
     'matrix3fv',
     'matrix4fv',
 ]);
-const BLENDS = new Set(['source-over', 'straight-alpha', 'copy', 'lighter', 'source-in', 'destination-in', 'max']);
+const BLENDS = new Set([
+    'source-over',
+    'straight-alpha',
+    'copy',
+    'lighter',
+    'source-in',
+    'destination-in',
+    'max',
+]);
 const ALL_COLOR = Object.freeze([true, true, true, true]);
 // How a declared uniform's value reaches GL: a matrix, one array or scalar argument, or 2..4 scalar components.
 const UNIFORM_MATRIX = 0;
@@ -99,7 +107,9 @@ function compile(gl, type, source) {
  * Shader outputs select explicit premultiplied or straight-alpha blending per draw.
  */
 function overlaps(a, b) {
-    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    return (
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    );
 }
 
 export class WebGLDevice {
@@ -164,15 +174,25 @@ export class WebGLDevice {
         this.instancingSupported = true;
         this.floatRenderTargetsSupported = !!this.gl.getExtension('EXT_color_buffer_float');
         this.halfFloatRenderTargetsSupported =
-            this.floatRenderTargetsSupported || !!this.gl.getExtension('EXT_color_buffer_half_float');
+            this.floatRenderTargetsSupported ||
+            !!this.gl.getExtension('EXT_color_buffer_half_float');
         this.vertexArray = this.gl.createVertexArray();
         if (!this.vertexArray) {
             throw new Error('Vertex array allocation failed');
         }
         this.maxVertexAttributes = this.gl.getParameter(this.gl.MAX_VERTEX_ATTRIBS);
-        this.vertexLayout = { valid: false, pipeline: null, buffer: null, instances: null, elements: null };
+        this.vertexLayout = {
+            valid: false,
+            pipeline: null,
+            buffer: null,
+            instances: null,
+            elements: null,
+        };
         this._resetVertexSlots();
-        this.maxTextures = Math.min(maxTextures, this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS));
+        this.maxTextures = Math.min(
+            maxTextures,
+            this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS),
+        );
         this.maxTextureSize = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
         this.maxArrayTextureLayers = this.gl.getParameter(this.gl.MAX_ARRAY_TEXTURE_LAYERS);
         this.depthAvailable = !!this.gl.getContextAttributes().depth;
@@ -240,7 +260,8 @@ export class WebGLDevice {
                 this.arrayTextureUnits.clear();
                 this.floatRenderTargetsSupported = !!this.gl.getExtension('EXT_color_buffer_float');
                 this.halfFloatRenderTargetsSupported =
-                    this.floatRenderTargetsSupported || !!this.gl.getExtension('EXT_color_buffer_half_float');
+                    this.floatRenderTargetsSupported ||
+                    !!this.gl.getExtension('EXT_color_buffer_half_float');
                 this.maxTextures = Math.min(
                     this.requestedMaxTextures,
                     this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS),
@@ -387,7 +408,14 @@ export class WebGLDevice {
                     GL.bindBuffer(GL.ARRAY_BUFFER, SOURCE.gpu);
                     boundBuffer = SOURCE.gpu;
                 }
-                GL.vertexAttribPointer(LOCATION, ATTRIBUTE.size, GL.FLOAT, false, STRIDE, ATTRIBUTE.offset);
+                GL.vertexAttribPointer(
+                    LOCATION,
+                    ATTRIBUTE.size,
+                    GL.FLOAT,
+                    false,
+                    STRIDE,
+                    ATTRIBUTE.offset,
+                );
                 SLOT.buffer = SOURCE.gpu;
                 SLOT.size = ATTRIBUTE.size;
                 SLOT.stride = STRIDE;
@@ -427,7 +455,9 @@ export class WebGLDevice {
 
     _ready() {
         if (this.state !== 'ready') {
-            throw new Error(`WebGLDevice is ${this.state}${this.failure ? `: ${this.failure}` : ''}`);
+            throw new Error(
+                `WebGLDevice is ${this.state}${this.failure ? `: ${this.failure}` : ''}`,
+            );
         }
     }
     get activeStencilAvailable() {
@@ -476,10 +506,25 @@ export class WebGLDevice {
                 record.uniformSetters.set(
                     NAME,
                     TYPE.startsWith('matrix')
-                        ? { location: LOCATION, shape: UNIFORM_MATRIX, method: `uniformMatrix${TYPE[6]}fv`, size: 0 }
+                        ? {
+                              location: LOCATION,
+                              shape: UNIFORM_MATRIX,
+                              method: `uniformMatrix${TYPE[6]}fv`,
+                              size: 0,
+                          }
                         : TYPE.endsWith('v') || TYPE[0] === '1'
-                          ? { location: LOCATION, shape: UNIFORM_DIRECT, method: `uniform${TYPE}`, size: 0 }
-                          : { location: LOCATION, shape: UNIFORM_SPREAD, method: `uniform${TYPE}`, size: +TYPE[0] },
+                          ? {
+                                location: LOCATION,
+                                shape: UNIFORM_DIRECT,
+                                method: `uniform${TYPE}`,
+                                size: 0,
+                            }
+                          : {
+                                location: LOCATION,
+                                shape: UNIFORM_SPREAD,
+                                method: `uniform${TYPE}`,
+                                size: +TYPE[0],
+                            },
                 );
             }
             record.gpu = program;
@@ -725,7 +770,9 @@ export class WebGLDevice {
     }
     _source(source, format, premultiplied, raw = false) {
         if (source === this.canvas) {
-            throw new TypeError('Use copyFrameToTexture for GPU frame composition, not canvas upload');
+            throw new TypeError(
+                'Use copyFrameToTexture for GPU frame composition, not canvas upload',
+            );
         }
         if (typeof premultiplied !== 'boolean') {
             throw new TypeError('premultiplied must be boolean');
@@ -742,9 +789,12 @@ export class WebGLDevice {
         }
         if (
             raw &&
-            (premultiplied || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray))
+            (premultiplied ||
+                !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray))
         ) {
-            throw new TypeError('Data and sRGB arrays require raw RGBA byte planes without alpha premultiplication');
+            throw new TypeError(
+                'Data and sRGB arrays require raw RGBA byte planes without alpha premultiplication',
+            );
         }
         let retained = source;
         if (source.data !== undefined) {
@@ -852,7 +902,14 @@ export class WebGLDevice {
             this._resetUnpackState();
             if (record.target === 'array') {
                 const INTERNAL = record.contentKind === 'srgb' ? GL.SRGB8_ALPHA8 : GL.RGBA8;
-                GL.texStorage3D(GL.TEXTURE_2D_ARRAY, 1, INTERNAL, record.width, record.height, record.layers);
+                GL.texStorage3D(
+                    GL.TEXTURE_2D_ARRAY,
+                    1,
+                    INTERNAL,
+                    record.width,
+                    record.height,
+                    record.layers,
+                );
                 for (let layer = 0; layer < record.layers; layer++) {
                     this._uploadLayer(record, layer);
                 }
@@ -862,7 +919,11 @@ export class WebGLDevice {
                         record.source instanceof Uint8Array ||
                         record.source instanceof Float32Array,
                     FORMAT =
-                        record.copyFormat === 'rgb' ? GL.RGB : record.format === 'luminance' ? GL.LUMINANCE : GL.RGBA,
+                        record.copyFormat === 'rgb'
+                            ? GL.RGB
+                            : record.format === 'luminance'
+                              ? GL.LUMINANCE
+                              : GL.RGBA,
                     INTERNAL =
                         record.copyFormat === 'rgb'
                             ? GL.RGB8
@@ -954,7 +1015,10 @@ export class WebGLDevice {
             LAYER = record.layerSources[layer];
         if (LAYER !== null) {
             // DOM sources are premultiplied by the browser on upload; byte planes already carry their alpha form.
-            GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !(LAYER.source instanceof Uint8Array));
+            GL.pixelStorei(
+                GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL,
+                !(LAYER.source instanceof Uint8Array),
+            );
             GL.texSubImage3D(
                 GL.TEXTURE_2D_ARRAY,
                 0,
@@ -1045,7 +1109,13 @@ export class WebGLDevice {
                     record.layer,
                 );
             } else {
-                GL.framebufferTexture2D(GL.FRAMEBUFFER, GL.COLOR_ATTACHMENT0, GL.TEXTURE_2D, record.gpu, 0);
+                GL.framebufferTexture2D(
+                    GL.FRAMEBUFFER,
+                    GL.COLOR_ATTACHMENT0,
+                    GL.TEXTURE_2D,
+                    record.gpu,
+                    0,
+                );
             }
             if (record.stencil) {
                 stencilBuffer = GL.createRenderbuffer();
@@ -1053,8 +1123,18 @@ export class WebGLDevice {
                     throw new Error('Render target stencil allocation failed');
                 }
                 GL.bindRenderbuffer(GL.RENDERBUFFER, stencilBuffer);
-                GL.renderbufferStorage(GL.RENDERBUFFER, GL.STENCIL_INDEX8, record.width, record.height);
-                GL.framebufferRenderbuffer(GL.FRAMEBUFFER, GL.STENCIL_ATTACHMENT, GL.RENDERBUFFER, stencilBuffer);
+                GL.renderbufferStorage(
+                    GL.RENDERBUFFER,
+                    GL.STENCIL_INDEX8,
+                    record.width,
+                    record.height,
+                );
+                GL.framebufferRenderbuffer(
+                    GL.FRAMEBUFFER,
+                    GL.STENCIL_ATTACHMENT,
+                    GL.RENDERBUFFER,
+                    stencilBuffer,
+                );
             }
             const STATUS = GL.checkFramebufferStatus(GL.FRAMEBUFFER);
             if (STATUS !== GL.FRAMEBUFFER_COMPLETE) {
@@ -1129,7 +1209,8 @@ export class WebGLDevice {
         this.stats.textureCount = this.textures.size;
         this.stats.renderTargetCount = this.renderTargets.size;
         this.stats.gpuTextureBytes += this._textureBytes(RECORD);
-        this.stats.gpuRenderTargetBytes += this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
+        this.stats.gpuRenderTargetBytes +=
+            this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
         return HANDLE;
     }
     /**
@@ -1170,7 +1251,11 @@ export class WebGLDevice {
      * Copies `source` into the rectangle (x, y, width, height) of `target`, measured from the target's bottom-left,
      * with linear filtering when the sizes differ. A 2:1 copy averages exactly each 2x2 texel footprint.
      */
-    blitRenderTarget(source, target, { x = 0, y = 0, width = target.width, height = target.height } = {}) {
+    blitRenderTarget(
+        source,
+        target,
+        { x = 0, y = 0, width = target.width, height = target.height } = {},
+    ) {
         this._ready();
         if (!this.active) {
             throw new Error('beginFrame required');
@@ -1217,7 +1302,10 @@ export class WebGLDevice {
         if (!RECORD.available) {
             throw new Error('Render target is unavailable after context restoration');
         }
-        if (this.activeRenderTarget === handle || this.renderTargetStack.some((entry) => entry.handle === handle)) {
+        if (
+            this.activeRenderTarget === handle ||
+            this.renderTargetStack.some((entry) => entry.handle === handle)
+        ) {
             throw new Error('Render target is already bound');
         }
         const GL = this.gl;
@@ -1255,7 +1343,10 @@ export class WebGLDevice {
         if (!RECORD) {
             return false;
         }
-        if (this.renderTargetStack.some((entry) => entry.handle === handle) || this.activeRenderTarget === handle) {
+        if (
+            this.renderTargetStack.some((entry) => entry.handle === handle) ||
+            this.activeRenderTarget === handle
+        ) {
             throw new Error('Cannot delete a bound render target');
         }
         this.gl.deleteFramebuffer(RECORD.framebuffer);
@@ -1347,7 +1438,9 @@ export class WebGLDevice {
         integer(layer, 'layer', 0, R.layers - 1);
         const NEXT = this._source(source, 'rgba', premultiplied, R.contentKind !== 'image');
         if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
-            throw new RangeError('Layer source must supply every pixel at the array width and height');
+            throw new RangeError(
+                'Layer source must supply every pixel at the array width and height',
+            );
         }
         const PREVIOUS = R.layerSources[layer],
             PREVIOUS_REGIONS = R.layerRegions[layer];
@@ -1390,7 +1483,10 @@ export class WebGLDevice {
         }
         const REGION = { x, y, width: NEXT.width, height: NEXT.height, source: NEXT.source },
             PREVIOUS = R.layerRegions[layer];
-        R.layerRegions[layer] = [...PREVIOUS.flatMap((r) => this._subtractRegion(r, REGION)), REGION];
+        R.layerRegions[layer] = [
+            ...PREVIOUS.flatMap((r) => this._subtractRegion(r, REGION)),
+            REGION,
+        ];
         try {
             this._bindTexture(0, R);
             this.boundTextureCount = Math.max(1, this.boundTextureCount);
@@ -1481,7 +1577,10 @@ export class WebGLDevice {
         this._ready();
         integer(width, 'data texture width', 1, this.maxTextureSize);
         integer(height, 'data texture height', 1, this.maxTextureSize);
-        if (data !== null && (!(data instanceof Float32Array) || data.length !== width * height * 4)) {
+        if (
+            data !== null &&
+            (!(data instanceof Float32Array) || data.length !== width * height * 4)
+        ) {
             throw new TypeError('RGBA32F data must match the texture dimensions');
         }
         const RECORD = {
@@ -1502,7 +1601,11 @@ export class WebGLDevice {
         return HANDLE;
     }
     /** Updates a packed subregion and retains the full pixel plane for context restoration. */
-    updateDataTexture(handle, data, { x = 0, y = 0, width = handle.width, height = handle.height } = {}) {
+    updateDataTexture(
+        handle,
+        data,
+        { x = 0, y = 0, width = handle.width, height = handle.height } = {},
+    ) {
         this._ready();
         const R = this._handle(this.textures, handle, 'data texture');
         if (R.format !== 'rgba32f' || this.renderTargets.has(handle)) {
@@ -1532,13 +1635,20 @@ export class WebGLDevice {
             }
         }
         for (let row = 0; row < height; row++) {
-            R.source.set(data.subarray(row * width * 4, (row + 1) * width * 4), ((y + row) * R.width + x) * 4);
+            R.source.set(
+                data.subarray(row * width * 4, (row + 1) * width * 4),
+                ((y + row) * R.width + x) * 4,
+            );
         }
         this.stats.textureUploads++;
         this.stats.textureBytes += data.byteLength;
     }
     /** Full source remains restoration authority; region describes only bytes changed since prior upload. */
-    updateTexture(handle, source, { x = 0, y = 0, width = handle.width, height = handle.height } = {}) {
+    updateTexture(
+        handle,
+        source,
+        { x = 0, y = 0, width = handle.width, height = handle.height } = {},
+    ) {
         this._ready();
         const R = this._handle(this.textures, handle, 'texture');
         if (this.renderTargets.has(handle)) {
@@ -1582,7 +1692,10 @@ export class WebGLDevice {
                 }
                 for (let row = 0; row < height; row++) {
                     const START = ((y + row) * R.width + x) * COMPONENTS;
-                    this.regionBytes.set(pixels.subarray(START, START + width * COMPONENTS), row * width * COMPONENTS);
+                    this.regionBytes.set(
+                        pixels.subarray(START, START + width * COMPONENTS),
+                        row * width * COMPONENTS,
+                    );
                 }
                 pixels = this.regionBytes;
             }
@@ -1618,7 +1731,17 @@ export class WebGLDevice {
         this.boundTextureCount = Math.max(1, this.boundTextureCount);
         GL.pixelStorei(GL.UNPACK_ALIGNMENT, 1);
         if (pixels instanceof Uint8Array) {
-            GL.texSubImage2D(GL.TEXTURE_2D, 0, x, y, width, height, FORMAT, GL.UNSIGNED_BYTE, pixels);
+            GL.texSubImage2D(
+                GL.TEXTURE_2D,
+                0,
+                x,
+                y,
+                width,
+                height,
+                FORMAT,
+                GL.UNSIGNED_BYTE,
+                pixels,
+            );
         } else {
             GL.texSubImage2D(GL.TEXTURE_2D, 0, x, y, FORMAT, GL.UNSIGNED_BYTE, pixels);
         }
@@ -1648,7 +1771,11 @@ export class WebGLDevice {
         }
         integer(x, 'x');
         integer(y, 'y');
-        if (R.format !== 'rgba' || x + R.width > this.canvas.width || y + R.height > this.canvas.height) {
+        if (
+            R.format !== 'rgba' ||
+            x + R.width > this.canvas.width ||
+            y + R.height > this.canvas.height
+        ) {
             throw new RangeError('Framebuffer copy outside bounds');
         }
         const GL = this.gl;
@@ -1656,7 +1783,17 @@ export class WebGLDevice {
         this.boundTextureCount = Math.max(1, this.boundTextureCount);
         let allocated = false;
         if (!GL.getContextAttributes().alpha && R.copyFormat !== 'rgb') {
-            GL.texImage2D(GL.TEXTURE_2D, 0, GL.RGB8, R.width, R.height, 0, GL.RGB, GL.UNSIGNED_BYTE, null);
+            GL.texImage2D(
+                GL.TEXTURE_2D,
+                0,
+                GL.RGB8,
+                R.width,
+                R.height,
+                0,
+                GL.RGB,
+                GL.UNSIGNED_BYTE,
+                null,
+            );
             R.copyFormat = 'rgb';
             allocated = true;
             this.stats.gpuTextureBytes -= R.width * R.height;
@@ -1681,7 +1818,10 @@ export class WebGLDevice {
         if (this.renderTargets.has(handle)) {
             throw new Error('Use deleteRenderTarget for render targets');
         }
-        if (R.target === 'array' && [...this.renderTargets.values()].some((target) => target.arrayRecord === R)) {
+        if (
+            R.target === 'array' &&
+            [...this.renderTargets.values()].some((target) => target.arrayRecord === R)
+        ) {
             throw new Error('Delete the texture array layer targets first');
         }
         this.gl.deleteTexture(R.gpu);
@@ -1974,7 +2114,11 @@ export class WebGLDevice {
             GL.depthMask(DEPTH_WRITE);
             if (stencil) {
                 GL.enable(GL.STENCIL_TEST);
-                GL.stencilFunc(GL[FUNCTIONS[stencil.func ?? 'always']], stencil.ref ?? 0, stencil.mask ?? 255);
+                GL.stencilFunc(
+                    GL[FUNCTIONS[stencil.func ?? 'always']],
+                    stencil.ref ?? 0,
+                    stencil.mask ?? 255,
+                );
                 GL.stencilMask(stencil.writeMask ?? 255);
                 GL.stencilOp(
                     GL[OPERATIONS[stencil.fail ?? 'keep']],
@@ -1990,7 +2134,13 @@ export class WebGLDevice {
             GL.disable(GL.SCISSOR_TEST);
             if (P.instanced) {
                 if (ELEMENTS) {
-                    GL.drawElementsInstanced(GL.TRIANGLES, count, GL.UNSIGNED_SHORT, first * 2, instances);
+                    GL.drawElementsInstanced(
+                        GL.TRIANGLES,
+                        count,
+                        GL.UNSIGNED_SHORT,
+                        first * 2,
+                        instances,
+                    );
                 } else {
                     GL.drawArraysInstanced(GL.TRIANGLES, first, count, instances);
                 }

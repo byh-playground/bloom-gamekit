@@ -14,7 +14,8 @@ export async function exerciseRendererInterleaving(page, moduleURL = '/dist/rend
         });
         const CONTEXT = new VECTOR_CONTEXT(DEVICE);
         const VERTICES = new Float32Array([
-            24, 24, 0, 0, 1, 1, 0, 0, 0, 0, 0, 40, 24, 0, 0, 1, 1, 0, 0, 0, 0, 0, 32, 40, 0, 0, 1, 1, 0, 0, 0, 0, 0,
+            24, 24, 0, 0, 1, 1, 0, 0, 0, 0, 0, 40, 24, 0, 0, 1, 1, 0, 0, 0, 0, 0, 32, 40, 0, 0, 1,
+            1, 0, 0, 0, 0, 0,
         ]);
         const MESH = CONTEXT.createMesh({
             vertices: VERTICES,
@@ -112,7 +113,9 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
                 PATTERN = {
                     width: 2,
                     height: 2,
-                    data: new Uint8Array([255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0]),
+                    data: new Uint8Array([
+                        255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0,
+                    ]),
                 };
             ATLAS.upload(REGION, PATTERN, { premultiplied: true });
             ATLAS.upload(
@@ -122,14 +125,27 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
             );
             const GEOMETRY = (points, colors, palette = false) => ({
                     vertices: Float32Array.from(
-                        points.flatMap((point, index) => [...point, ...colors[index], 0, 0, 0, 0, 0]),
+                        points.flatMap((point, index) => [
+                            ...point,
+                            ...colors[index],
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                        ]),
                     ),
                     strideFloats: 11,
                     partCount: 1,
                     morphCount: 0,
                     indices: Uint16Array.from(points.length === 4 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2]),
                     ...(palette
-                        ? { paintRegions: { names: ['body'], indices: new Uint16Array(points.length).fill(1) } }
+                        ? {
+                              paintRegions: {
+                                  names: ['body'],
+                                  indices: new Uint16Array(points.length).fill(1),
+                              },
+                          }
                         : {}),
                 }),
                 QUAD = [
@@ -180,13 +196,21 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
                         matrix: [1, 0, 0, 1, x, y],
                         ...options,
                     }),
-                OUTER = CTX.createClipPath(Float32Array.of(4, 4, 60, 4, 60, 20, 28, 20, 28, 60, 4, 60)),
-                INNER = CTX.createClipPath(Float32Array.of(8, 8, 54, 8, 54, 16, 20, 16, 20, 54, 8, 54)),
+                OUTER = CTX.createClipPath(
+                    Float32Array.of(4, 4, 60, 4, 60, 20, 28, 20, 28, 60, 4, 60),
+                ),
+                INNER = CTX.createClipPath(
+                    Float32Array.of(8, 8, 54, 8, 54, 16, 20, 16, 20, 54, 8, 54),
+                ),
                 READ = () => {
                     const FRAME = CTX.endFrame();
                     GL.readPixels(0, 0, 64, 64, GL.RGBA, GL.UNSIGNED_BYTE, PIXELS);
                     CHECK(GL.getError() === GL.NO_ERROR, CONFIG.name + ': no WebGL error');
-                    return { pixels: Array.from(PIXELS), draws: FRAME.drawCalls, ordered: MESHES.stats().ordered };
+                    return {
+                        pixels: Array.from(PIXELS),
+                        draws: FRAME.drawCalls,
+                        ordered: MESHES.stats().ordered,
+                    };
                 },
                 BEGIN = () => {
                     CTX.beginFrame({ width: 64, height: 64, clearColor: [0, 0, 0, 1] });
@@ -195,7 +219,8 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
                     CTX.forceColor = null;
                     CTX.filter = 'none';
                 },
-                SAMPLE = (frame, x, y) => frame.pixels.slice(((63 - y) * 64 + x) * 4, ((63 - y) * 64 + x) * 4 + 4);
+                SAMPLE = (frame, x, y) =>
+                    frame.pixels.slice(((63 - y) * 64 + x) * 4, ((63 - y) * 64 + x) * 4 + 4);
             const BATCH = () => {
                 BEGIN();
                 const LIST = [
@@ -306,17 +331,28 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
                     SAME(SAMPLE(FRAME, 8, 8), [255, 0, 0, 255]),
                     CONFIG.name + ': earlier quad keeps pre-upload texels',
                 );
-                CHECK(SAME(SAMPLE(FRAME, 40, 8), [0, 255, 0, 255]), CONFIG.name + ': later quad uses updated texels');
+                CHECK(
+                    SAME(SAMPLE(FRAME, 40, 8), [0, 255, 0, 255]),
+                    CONFIG.name + ': later quad uses updated texels',
+                );
                 return FRAME;
             };
             const STENCIL = () => {
                 BEGIN();
                 CTX.save();
                 CTX.clipPath(OUTER);
-                DRAW(A, 0, 0, { matrix: [2, 0, 0, 2, 0, 0], color: [0, 0, 1, 1], forceColor: true });
+                DRAW(A, 0, 0, {
+                    matrix: [2, 0, 0, 2, 0, 0],
+                    color: [0, 0, 1, 1],
+                    forceColor: true,
+                });
                 CTX.save();
                 CTX.clipPath(INNER);
-                DRAW(B, 0, 0, { matrix: [2, 0, 0, 2, 0, 0], color: [1, 0, 0, 1], forceColor: true });
+                DRAW(B, 0, 0, {
+                    matrix: [2, 0, 0, 2, 0, 0],
+                    color: [1, 0, 0, 1],
+                    forceColor: true,
+                });
                 CTX.drawRegion(WHITE, 10, 10, 32, 32);
                 CTX.restore();
                 CTX.restore();
@@ -325,11 +361,16 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
                     SAME(SAMPLE(FRAME, 12, 12), [255, 255, 255, 255]),
                     CONFIG.name + ': queued nested stencil paint survives restore',
                 );
-                CHECK(SAME(SAMPLE(FRAME, 48, 48), [0, 0, 0, 255]), CONFIG.name + ': concave notch remains empty');
+                CHECK(
+                    SAME(SAMPLE(FRAME, 48, 48), [0, 0, 0, 255]),
+                    CONFIG.name + ': concave notch remains empty',
+                );
                 return FRAME;
             };
             const SCENES = { batch: BATCH, paint: PAINT, mutation: MUTATION, stencil: STENCIL },
-                BEFORE = Object.fromEntries(Object.entries(SCENES).map(([name, draw]) => [name, draw()]));
+                BEFORE = Object.fromEntries(
+                    Object.entries(SCENES).map(([name, draw]) => [name, draw()]),
+                );
             // Lose a context with queued commands too; the restored frame must not replay that discarded paint.
             BEGIN();
             DRAW(A, 0, 0, { color: [1, 0, 1, 1], forceColor: true });
@@ -355,7 +396,9 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
             const RESTORED = EVENT('webglcontextrestored');
             LOSS.restoreContext();
             await RESTORED;
-            const AFTER = Object.fromEntries(Object.entries(SCENES).map(([name, draw]) => [name, draw()]));
+            const AFTER = Object.fromEntries(
+                Object.entries(SCENES).map(([name, draw]) => [name, draw()]),
+            );
             for (const NAME of Object.keys(SCENES)) {
                 CHECK(
                     SAME(BEFORE[NAME].pixels, AFTER[NAME].pixels),
@@ -365,7 +408,9 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
             let indexBoundary = null;
             if (CONFIG.name !== 'capacity-one') {
                 // Use the public default capacity: a smaller triangle budget would split before index 0xffff.
-                const BOUNDARY = new VECTOR_CONTEXT(DEVICE, { mesh: { orderedMeshQuads: CONFIG.orderedMeshQuads } }),
+                const BOUNDARY = new VECTOR_CONTEXT(DEVICE, {
+                        mesh: { orderedMeshQuads: CONFIG.orderedMeshQuads },
+                    }),
                     VERTICES = new Float32Array(65532 * 11);
                 for (let index = 0; index < 65532; index++) {
                     const AT = index * 11;
@@ -403,7 +448,10 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
                     SAME(SAMPLE(indexBoundary, 36, 52), [255, 255, 255, 255]),
                     CONFIG.name + ': quad second triangle is not a Uint16 primitive restart',
                 );
-                CHECK(GL.getError() === GL.NO_ERROR, CONFIG.name + ': large mesh/quad leaves no WebGL error');
+                CHECK(
+                    GL.getError() === GL.NO_ERROR,
+                    CONFIG.name + ': large mesh/quad leaves no WebGL error',
+                );
                 BOUNDARY.dispose();
             }
             RESULTS.push({ name: CONFIG.name, frames: BEFORE, restored: true, indexBoundary });
@@ -423,7 +471,8 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
             }
             CHECK(
                 RESULT.frames.paint.ordered.vectorTriangles > 0,
-                RESULT.name + ': body/shape/image interleaving uses the ordered vector-triangle path',
+                RESULT.name +
+                    ': body/shape/image interleaving uses the ordered vector-triangle path',
             );
             CHECK(
                 RESULT.frames.batch.draws < REFERENCE.frames.batch.draws,
@@ -438,7 +487,10 @@ async function exerciseOrderedMeshQuads(page, moduleURL) {
             RESULTS[1].indexBoundary.ordered.flushReasons.capacity >= 1,
             'The reserved Uint16 restart index forces a capacity flush before the quad',
         );
-        CHECK(RESULTS[1].frames.batch.draws === 1, 'A/quad/B/quad/A/quad/B/quad share one ordered draw');
+        CHECK(
+            RESULTS[1].frames.batch.draws === 1,
+            'A/quad/B/quad/A/quad/B/quad share one ordered draw',
+        );
         CHECK(
             RESULTS[2].frames.batch.draws === 2,
             'One-instance capacity splits after four ordered commands without losing order',

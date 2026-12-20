@@ -34,7 +34,10 @@ function select(name) {
         BUTTON.setAttribute('aria-selected', String(SELECTED));
         BUTTON.tabIndex = SELECTED ? 0 : -1;
     }
-    EXAMPLES[name] ??= TABS[name](document.querySelector(`#canvas-${name}`), document.querySelector(`#stats-${name}`));
+    EXAMPLES[name] ??= TABS[name](
+        document.querySelector(`#canvas-${name}`),
+        document.querySelector(`#stats-${name}`),
+    );
     EXAMPLES[name].resume?.();
     current = name;
     history.replaceState(null, '', `#${name}`);

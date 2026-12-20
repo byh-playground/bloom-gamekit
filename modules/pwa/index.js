@@ -18,7 +18,11 @@ export function registerPwa(options = {}) {
             throw new TypeError(`registerPwa unknown option "${KEY}"`);
         }
     }
-    const { serviceWorker: SERVICE_WORKER, onError: ON_ERROR, onInstallable: ON_INSTALLABLE } = options;
+    const {
+        serviceWorker: SERVICE_WORKER,
+        onError: ON_ERROR,
+        onInstallable: ON_INSTALLABLE,
+    } = options;
     if (typeof SERVICE_WORKER !== 'string' || SERVICE_WORKER === '') {
         throw new TypeError('registerPwa serviceWorker must be the sw.js URL');
     }

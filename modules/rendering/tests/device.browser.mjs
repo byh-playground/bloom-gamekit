@@ -442,7 +442,12 @@ export async function exerciseWebGLDevice(page) {
         D.bindRenderTarget(TARGET);
         D.clear({ color: [0, 0, 0, 0] });
         D.unbindRenderTarget(TARGET);
-        IMAGE_DELTA(BEFORE_GPU_ONLY, 0, 0, 'numeric data, empty render target and GPU copy excluded');
+        IMAGE_DELTA(
+            BEFORE_GPU_ONLY,
+            0,
+            0,
+            'numeric data, empty render target and GPU copy excluded',
+        );
         D.deleteRenderTarget(TARGET);
         // A real DOM image upload precedes the next numeric pose-plane update on the same device.
         // RGB must remain numeric data even when the fourth component is zero or fractional.
@@ -460,9 +465,18 @@ export async function exerciseWebGLDevice(page) {
             });
             D.uploadVertices(ARENA, quad(0, 1, 0, 0.75));
             D.draw({ ...COMMAND, textures: [NUMERIC, SECOND], blend: false });
-            NEAR(PIXEL(), [128, 64, 191, 255], 'DOM/byte image upload cannot premultiply numeric RGBA');
+            NEAR(
+                PIXEL(),
+                [128, 64, 191, 255],
+                'DOM/byte image upload cannot premultiply numeric RGBA',
+            );
         }
-        IMAGE_DELTA(BEFORE_INTERLEAVE, 3, 12, 'interleaved DOM/byte image uploads exclude numeric updates');
+        IMAGE_DELTA(
+            BEFORE_INTERLEAVE,
+            3,
+            12,
+            'interleaved DOM/byte image uploads exclude numeric updates',
+        );
         D.draw({ ...COMMAND, textures: [COPIED, SECOND], blend: false });
         D.deleteTexture(NUMERIC);
         NEAR(PIXEL(), [128, 0, 0, 255], 'framebuffer remains after GPU copy');
@@ -524,7 +538,10 @@ export async function exerciseWebGLDevice(page) {
                 D.copyFrameToTexture(COPIED);
                 D.endFrame();
             }
-            CHECK(productionErrorPolls === 0, 'steady production upload/copy must not poll GL errors');
+            CHECK(
+                productionErrorPolls === 0,
+                'steady production upload/copy must not poll GL errors',
+            );
         } finally {
             GL.getError = NATIVE_GET_ERROR;
         }
@@ -678,7 +695,9 @@ export async function exerciseWebGLDevice(page) {
         D.dispose();
         D.dispose();
         deviceProbe.canvas.remove();
-        return D.state === 'disposed' && D.stats.pipelineCount === 0 && D.stats.gpuBufferBytes === 0;
+        return (
+            D.state === 'disposed' && D.stats.pipelineCount === 0 && D.stats.gpuBufferBytes === 0
+        );
     });
     assert.equal(RESULT.disposed, true);
     return RESULT;
@@ -727,7 +746,8 @@ export async function exerciseVectorRenderer(page) {
             'gpuBufferBytes',
             'gpuRenderTargetBytes',
         ];
-        const RESOURCE_SNAPSHOT = () => Object.fromEntries(RESOURCE_KEYS.map((key) => [key, DEVICE.stats[key]]));
+        const RESOURCE_SNAPSHOT = () =>
+            Object.fromEntries(RESOURCE_KEYS.map((key) => [key, DEVICE.stats[key]]));
         const RESOURCE_BASELINE = RESOURCE_SNAPSHOT();
         const RENDERER = new VECTOR_RENDERER(DEVICE, {
             glyphAtlas: ATLAS,
@@ -744,17 +764,22 @@ export async function exerciseVectorRenderer(page) {
             groupUniforms: Object.keys(GROUP_RECORD.uniforms).sort(),
             sameVertex: ATLAS_RECORD.vertex === GROUP_RECORD.vertex,
             sameStride: ATLAS_RECORD.stride === GROUP_RECORD.stride && GROUP_RECORD.stride === 84,
-            sameAttributes: JSON.stringify(ATLAS_RECORD.attributes) === JSON.stringify(GROUP_RECORD.attributes),
+            sameAttributes:
+                JSON.stringify(ATLAS_RECORD.attributes) === JSON.stringify(GROUP_RECORD.attributes),
         };
         if (
             PIPELINE_DESCRIPTORS.count !== 3 ||
-            JSON.stringify(PIPELINE_DESCRIPTORS.atlasUniforms) !== JSON.stringify(EXPECTED_UNIFORMS) ||
-            JSON.stringify(PIPELINE_DESCRIPTORS.groupUniforms) !== JSON.stringify(EXPECTED_UNIFORMS) ||
+            JSON.stringify(PIPELINE_DESCRIPTORS.atlasUniforms) !==
+                JSON.stringify(EXPECTED_UNIFORMS) ||
+            JSON.stringify(PIPELINE_DESCRIPTORS.groupUniforms) !==
+                JSON.stringify(EXPECTED_UNIFORMS) ||
             !PIPELINE_DESCRIPTORS.sameVertex ||
             !PIPELINE_DESCRIPTORS.sameStride ||
             !PIPELINE_DESCRIPTORS.sameAttributes
         ) {
-            throw new Error(`unexpected vector pipeline descriptors: ${JSON.stringify(PIPELINE_DESCRIPTORS)}`);
+            throw new Error(
+                `unexpected vector pipeline descriptors: ${JSON.stringify(PIPELINE_DESCRIPTORS)}`,
+            );
         }
         const PIXEL = (x, y) => {
             const P = new Uint8Array(4);
@@ -914,7 +939,10 @@ export async function exerciseVectorRenderer(page) {
                                   : 'unexpected',
                         count: command.count,
                         uniformKeys: Object.keys(command.uniforms).sort(),
-                        sampler: command.textures[0] === DEVICE.textureAtlas.texture ? 'atlas-array' : 'group-target',
+                        sampler:
+                            command.textures[0] === DEVICE.textureAtlas.texture
+                                ? 'atlas-array'
+                                : 'group-target',
                     });
                 }
                 return ORIGINAL_DRAW.call(this, command);
@@ -1009,7 +1037,9 @@ export async function exerciseVectorRenderer(page) {
             BATCHED_FIXTURE = FRAME_FIXTURE(false),
             FIXTURE_MATCH =
                 UNBATCHED_FIXTURE.pixels.length === BATCHED_FIXTURE.pixels.length &&
-                UNBATCHED_FIXTURE.pixels.every((value, index) => value === BATCHED_FIXTURE.pixels[index]);
+                UNBATCHED_FIXTURE.pixels.every(
+                    (value, index) => value === BATCHED_FIXTURE.pixels[index],
+                );
         if (!FIXTURE_MATCH) {
             throw new Error('batching changed whole-frame fixture pixels');
         }
@@ -1108,7 +1138,8 @@ export async function exerciseVectorRenderer(page) {
         const FAILURE_CLEANUP = {
             originalError: constructionError === EXPECTED_FAILURE,
             pipelineCalls: createPipelineCalls,
-            resourcesRestored: JSON.stringify(RESOURCE_SNAPSHOT()) === JSON.stringify(FAILURE_BASELINE),
+            resourcesRestored:
+                JSON.stringify(RESOURCE_SNAPSHOT()) === JSON.stringify(FAILURE_BASELINE),
             listenersAdded: ADDED_LISTENERS.length,
             listenersRemoved: REMOVED_LISTENERS.length,
             listenersMatched:
@@ -1169,7 +1200,9 @@ export async function exerciseVectorRenderer(page) {
         };
     });
     assert.ok(
-        Math.abs(RESULT.overlap[0] - 128) <= 3 && RESULT.overlap[1] <= 2 && Math.abs(RESULT.overlap[2] - 127) <= 3,
+        Math.abs(RESULT.overlap[0] - 128) <= 3 &&
+            RESULT.overlap[1] <= 2 &&
+            Math.abs(RESULT.overlap[2] - 127) <= 3,
         'overlapping opaque polygons must be composited once at group opacity .5',
     );
     assert.ok(
@@ -1191,7 +1224,11 @@ export async function exerciseVectorRenderer(page) {
         RESULT.label[0] > 200 && RESULT.label[1] > 200 && RESULT.label[2] > 200,
         'prebaked glyph atlas produces WebGL text pixels',
     );
-    assert.deepEqual(RESULT.clipped, [0, 0, 255, 255], 'clip rectangles exclude geometry beyond their bounds');
+    assert.deepEqual(
+        RESULT.clipped,
+        [0, 0, 255, 255],
+        'clip rectangles exclude geometry beyond their bounds',
+    );
     assert.deepEqual(RESULT.hole, [0, 0, 255, 255], 'evenodd tessellation preserves path holes');
     assert.equal(RESULT.measure.width, 8);
     assert.equal(RESULT.stats.renderTargetCount, 2);
@@ -1291,8 +1328,10 @@ export async function exerciseVectorRenderer(page) {
                     FIXTURE.pixels.every((value, index) => value === P.fixturePixels[index]),
                 pipelinesUsed: new Set(FIXTURE.draws.map(({ role }) => role)).size === 2,
                 handlesStable:
-                    P.renderer.pipeline === P.pipelineHandles[0] && P.renderer.groupPipeline === P.pipelineHandles[1],
-                resourcesStable: JSON.stringify(P.resourceSnapshot()) === JSON.stringify(P.restorationResources),
+                    P.renderer.pipeline === P.pipelineHandles[0] &&
+                    P.renderer.groupPipeline === P.pipelineHandles[1],
+                resourcesStable:
+                    JSON.stringify(P.resourceSnapshot()) === JSON.stringify(P.restorationResources),
                 restores: P.device.stats.restores,
                 error: P.device.gl.getError(),
             };
@@ -1324,8 +1363,10 @@ export async function exerciseVectorRenderer(page) {
                 FIXTURE.pixels.every((value, index) => value === P.fixturePixels[index]),
             pipelinesUsed: new Set(FIXTURE.draws.map(({ role }) => role)).size === 2,
             handlesStable:
-                P.renderer.pipeline === P.pipelineHandles[0] && P.renderer.groupPipeline === P.pipelineHandles[1],
-            resourcesStable: JSON.stringify(P.resourceSnapshot()) === JSON.stringify(P.restorationResources),
+                P.renderer.pipeline === P.pipelineHandles[0] &&
+                P.renderer.groupPipeline === P.pipelineHandles[1],
+            resourcesStable:
+                JSON.stringify(P.resourceSnapshot()) === JSON.stringify(P.restorationResources),
             restores: P.device.stats.restores,
             error: P.device.gl.getError(),
         };
@@ -1341,8 +1382,10 @@ export async function exerciseVectorRenderer(page) {
         P.gradientRegion.atlas.release(P.gradientRegion);
         P.renderer.dispose();
         P.renderer.dispose();
-        const RENDERER_BASELINE_RESTORED = JSON.stringify(P.resourceSnapshot()) === JSON.stringify(P.resourceBaseline);
-        const ATLAS_RETAINED = !P.atlas.disposed && P.device.textures.has(P.device.textureAtlas.texture);
+        const RENDERER_BASELINE_RESTORED =
+            JSON.stringify(P.resourceSnapshot()) === JSON.stringify(P.resourceBaseline);
+        const ATLAS_RETAINED =
+            !P.atlas.disposed && P.device.textures.has(P.device.textureAtlas.texture);
         P.atlas.dispose();
         const EMPTY = Object.values(P.resourceSnapshot()).every((value) => value === 0);
         P.device.dispose();
@@ -1545,9 +1588,17 @@ async function exerciseDepthStream(page) {
     assert.deepEqual(RESULT.opaque.near, [255, 0, 0, 255]);
     assert.deepEqual(RESULT.opaque.far, [0, 0, 255, 255]);
     for (const IMAGE of [RESULT.image, RESULT.restored]) {
-        assert.equal(IMAGE.drawCalls, 1, 'Image and primitive depths remain in the same stream draw');
+        assert.equal(
+            IMAGE.drawCalls,
+            1,
+            'Image and primitive depths remain in the same stream draw',
+        );
         assert.deepEqual(IMAGE.opaque, [255, 0, 0, 255]);
-        assert.deepEqual(IMAGE.clear, [0, 0, 255, 255], 'Transparent image pixels never record depth');
+        assert.deepEqual(
+            IMAGE.clear,
+            [0, 0, 255, 255],
+            'Transparent image pixels never record depth',
+        );
     }
     assert.deepEqual(RESULT.saved, [0.25, true, true, 'less']);
     assert.deepEqual(RESULT.reset, [0, false, false, 'lequal']);
@@ -1565,7 +1616,8 @@ async function exerciseDepthStream(page) {
 /** Prepared images keep their pixels and triangle stream across fast, clipped and tiny-capacity submissions. */
 async function exerciseQuadStream(page) {
     const RESULT = await page.evaluate(async () => {
-        const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } = await import('/dist/rendering.js');
+        const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } =
+            await import('/dist/rendering.js');
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
         document.body.append(CANVAS);
@@ -1585,7 +1637,9 @@ async function exerciseQuadStream(page) {
             {
                 width: 2,
                 height: 2,
-                data: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]),
+                data: new Uint8Array([
+                    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+                ]),
             },
             { premultiplied: true },
         );
@@ -1599,9 +1653,12 @@ async function exerciseQuadStream(page) {
                 partCount: 1,
                 // One identity part, followed by six constant channel headers: x, y, rotation, sx, sy, alpha.
                 data: new Float32Array([
-                    0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0,
+                    0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+                    1, 0,
                 ]),
-                clips: { still: { supported: true, headerBase: 1, durationMs: 1000, loop: 'repeat' } },
+                clips: {
+                    still: { supported: true, headerBase: 1, durationMs: 1000, loop: 'repeat' },
+                },
             },
             SOURCE = MESHES.createPoseSource(PROGRAM),
             INSTANCE = MESHES.createPoseInstance(SOURCE),
@@ -1661,8 +1718,42 @@ async function exerciseQuadStream(page) {
                         matrix: [0.9, 0.1, 0.12, 1, 1, 1],
                         color: [0.8, 0.7, 0.6, 1],
                         alpha: 0.75,
-                        uvRects: Float32Array.of(U, V, UW, VH, U, V, UW, VH, U + UW, V, -UW, VH, U, V + VH, UW, -VH),
-                        localRects: Float32Array.of(4, 4, 14, 14, 36, 4, -14, 14, 4, 36, 14, -14, 36, 36, -14, -14),
+                        uvRects: Float32Array.of(
+                            U,
+                            V,
+                            UW,
+                            VH,
+                            U,
+                            V,
+                            UW,
+                            VH,
+                            U + UW,
+                            V,
+                            -UW,
+                            VH,
+                            U,
+                            V + VH,
+                            UW,
+                            -VH,
+                        ),
+                        localRects: Float32Array.of(
+                            4,
+                            4,
+                            14,
+                            14,
+                            36,
+                            4,
+                            -14,
+                            14,
+                            4,
+                            36,
+                            14,
+                            -14,
+                            36,
+                            36,
+                            -14,
+                            -14,
+                        ),
                     });
                 }
                 const STATS = context.endFrame(),
@@ -1684,7 +1775,8 @@ async function exerciseQuadStream(page) {
             MIXED = FRAME(CTX, false, true),
             MIXED_CLIPPED = FRAME(CTX, true, true),
             SAME = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]),
-            PIXEL = (frame, x, y) => frame.pixels.slice(((63 - y) * 64 + x) * 4, ((63 - y) * 64 + x) * 4 + 4),
+            PIXEL = (frame, x, y) =>
+                frame.pixels.slice(((63 - y) * 64 + x) * 4, ((63 - y) * 64 + x) * 4 + 4),
             REPORT = {
                 fastMatchesClipPixels: SAME(FAST.pixels, CLIPPED.pixels),
                 fastMatchesClipVertices: SAME(FAST.vertices, CLIPPED.vertices),
@@ -1711,15 +1803,35 @@ async function exerciseQuadStream(page) {
         CANVAS.remove();
         return REPORT;
     });
-    assert.equal(RESULT.fastMatchesClipPixels, true, 'Transformed negative local/UV extents keep original pixels');
-    assert.equal(RESULT.fastMatchesClipVertices, true, 'Unclipped fast path emits the same original vertex data');
-    assert.equal(RESULT.tinyMatchesPixels, true, 'A three-vertex capacity preserves the complete quad');
-    assert.equal(RESULT.tinyMatchesVertices, true, 'Triangle capacity boundaries never reorder quad vertices');
+    assert.equal(
+        RESULT.fastMatchesClipPixels,
+        true,
+        'Transformed negative local/UV extents keep original pixels',
+    );
+    assert.equal(
+        RESULT.fastMatchesClipVertices,
+        true,
+        'Unclipped fast path emits the same original vertex data',
+    );
+    assert.equal(
+        RESULT.tinyMatchesPixels,
+        true,
+        'A three-vertex capacity preserves the complete quad',
+    );
+    assert.equal(
+        RESULT.tinyMatchesVertices,
+        true,
+        'Triangle capacity boundaries never reorder quad vertices',
+    );
     assert.equal(RESULT.tinyDraws, 8);
     assert.equal(RESULT.tinySubmittedVertices, 24);
     assert.equal(RESULT.fastDraws, 1);
     assert.equal(RESULT.vertexStride, 84);
-    assert.equal(RESULT.mixedMatchesClipPixels, true, 'A following unclipped quad leaves the earlier pose clip');
+    assert.equal(
+        RESULT.mixedMatchesClipPixels,
+        true,
+        'A following unclipped quad leaves the earlier pose clip',
+    );
     assert.equal(RESULT.mixedMatchesClipVertices, true);
     assert.deepEqual(RESULT.posedInside, [255, 0, 0, 255]);
     assert.deepEqual(RESULT.posedOutside, [0, 0, 0, 255]);
@@ -1733,7 +1845,9 @@ async function exerciseQuadStream(page) {
 /** Shared immutable font fetch/decode, per-device texture ownership, failure, retry, and cancel path. */
 export async function exerciseFontAssetLoader(page, origin) {
     const MANIFEST = JSON.parse(await (await fetch(`${origin}/dist/manifest.json`)).text());
-    const FONT_ENTRY = MANIFEST.assets.find((asset) => asset.file === 'assets/fonts/noto-sans-kr-700-v1.json');
+    const FONT_ENTRY = MANIFEST.assets.find(
+        (asset) => asset.file === 'assets/fonts/noto-sans-kr-700-v1.json',
+    );
     assert.ok(FONT_ENTRY, 'published manifest contains the fixed font asset');
     const SOURCE = {
         url: `${origin}/dist/${FONT_ENTRY.file}`,
@@ -1775,7 +1889,10 @@ export async function exerciseFontAssetLoader(page, origin) {
                     PHASES_A.includes('ready'),
                 'font readiness reports download, verification, decode, and ready phases',
             );
-            CHECK(PHASES_B.includes('ready'), 'concurrent consumer receives shared readiness progress');
+            CHECK(
+                PHASES_B.includes('ready'),
+                'concurrent consumer receives shared readiness progress',
+            );
             CHECK(ATLAS_A.glyphs.size === 750, 'loaded font exposes the pinned glyph inventory');
             const CANVAS2 = document.createElement('canvas');
             CANVAS2.width = CANVAS2.height = 8;
@@ -1794,7 +1911,10 @@ export async function exerciseFontAssetLoader(page, origin) {
             B.dispose();
             CHECK(DEVICE.stats.textureCount === 0, 'last lease releases shared texture');
             C.dispose();
-            CHECK(DEVICE2.stats.textureCount === 0, 'second device texture is released independently');
+            CHECK(
+                DEVICE2.stats.textureCount === 0,
+                'second device texture is released independently',
+            );
             let mismatch;
             try {
                 await new FONT_ASSET_LOADER(DEVICE, {
@@ -1805,7 +1925,10 @@ export async function exerciseFontAssetLoader(page, origin) {
             } catch (error) {
                 mismatch = error;
             }
-            CHECK(mismatch?.message.includes('SHA-256 mismatch'), 'outer font hash mismatch is rejected');
+            CHECK(
+                mismatch?.message.includes('SHA-256 mismatch'),
+                'outer font hash mismatch is rejected',
+            );
             let corsError;
             const CORS_URL = new URL(source.url);
             CORS_URL.hostname = 'localhost';
@@ -1818,7 +1941,10 @@ export async function exerciseFontAssetLoader(page, origin) {
             } catch (error) {
                 corsError = error;
             }
-            CHECK(corsError, 'a real cross-origin response without Access-Control-Allow-Origin is rejected');
+            CHECK(
+                corsError,
+                'a real cross-origin response without Access-Control-Allow-Origin is rejected',
+            );
             const RETRY = new FONT_ASSET_LOADER(DEVICE, {
                 ...source,
                 url: `${origin}/__font-retry`,
@@ -1830,7 +1956,10 @@ export async function exerciseFontAssetLoader(page, origin) {
             } catch (error) {
                 firstFailure = error;
             }
-            CHECK(RETRY.state === 'error' && firstFailure, 'failed HTTP request reports an error state');
+            CHECK(
+                RETRY.state === 'error' && firstFailure,
+                'failed HTTP request reports an error state',
+            );
             const RETRIED = new FONT_ASSET_LOADER(DEVICE, {
                 ...source,
                 url: `${origin}/__font-retry`,
@@ -1851,7 +1980,10 @@ export async function exerciseFontAssetLoader(page, origin) {
             } catch (error) {
                 cancelled = error.name === 'AbortError';
             }
-            CHECK(cancelled && PENDING.state === 'cancelled', 'cancelled loader never becomes ready');
+            CHECK(
+                cancelled && PENDING.state === 'cancelled',
+                'cancelled loader never becomes ready',
+            );
             PENDING.dispose();
             DEVICE.dispose();
             DEVICE2.dispose();

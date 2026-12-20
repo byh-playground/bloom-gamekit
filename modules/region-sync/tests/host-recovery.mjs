@@ -62,7 +62,11 @@ test('a recovered empty boundary keeps the sequence high-water of already sealed
     assert.equal(HOST.submit('A', 13, BYTE), 2);
     HOST.seal(3);
     const RAW = HOST.captureRecovery();
-    const COPY = await RegionInputHost.restoreRecovery(RAW, { group: GROUP, nextTick: 3, sha256: digest(RAW) });
+    const COPY = await RegionInputHost.restoreRecovery(RAW, {
+        group: GROUP,
+        nextTick: 3,
+        sha256: digest(RAW),
+    });
     assert.equal(COPY.submit('A', 13, BYTE), false);
     assert.equal(COPY.submit('A', 14, BYTE), 5);
     assert.equal(HOST.submit('A', 14, BYTE), 5);
@@ -74,13 +78,22 @@ test('rejects mutated bytes, wrong expected epoch or cursor, and invalid canonic
     const PROOF = { ...BASE, sha256: digest(RAW) };
     const TAMPERED = RAW.replace('42', '43');
     await assert.rejects(RegionInputHost.restoreRecovery(TAMPERED, PROOF), /digest mismatch/);
-    await assert.rejects(RegionInputHost.restoreRecovery(RAW, { ...PROOF, group: { ...GROUP, epoch: 5 } }), /epoch/);
-    await assert.rejects(RegionInputHost.restoreRecovery(RAW, { ...PROOF, nextTick: 4 }), /boundary/);
+    await assert.rejects(
+        RegionInputHost.restoreRecovery(RAW, { ...PROOF, group: { ...GROUP, epoch: 5 } }),
+        /epoch/,
+    );
+    await assert.rejects(
+        RegionInputHost.restoreRecovery(RAW, { ...PROOF, nextTick: 4 }),
+        /boundary/,
+    );
 
     const MUTATED = JSON.parse(RAW);
     MUTATED.pending[0][3][0] = 300;
     const BAD = JSON.stringify(MUTATED);
-    await assert.rejects(RegionInputHost.restoreRecovery(BAD, { ...BASE, sha256: digest(BAD) }), /pending byte/);
+    await assert.rejects(
+        RegionInputHost.restoreRecovery(BAD, { ...BASE, sha256: digest(BAD) }),
+        /pending byte/,
+    );
 
     const NONCANONICAL = RAW + '\n';
     await assert.rejects(

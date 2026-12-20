@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const ASSET_PATH = path.join(ROOT, 'modules/rendering/assets/fonts/noto-sans-kr-700-v1.json');
-const INVENTORY_PATH = path.join(ROOT, 'modules/rendering/assets/fonts/noto-sans-kr-700-v1.inventory.json');
+const INVENTORY_PATH = path.join(
+    ROOT,
+    'modules/rendering/assets/fonts/noto-sans-kr-700-v1.inventory.json',
+);
 const FONT_FAMILY = 'Noto Sans KR',
     FONT_SIZE = 32,
     CELL = 48,
@@ -44,7 +47,9 @@ function packMask(mask) {
     return Uint8Array.from(PACKED);
 }
 const INVENTORY_BYTES = await readFile(INVENTORY_PATH);
-const CANONICAL_INVENTORY_BYTES = Buffer.from(INVENTORY_BYTES.toString('utf8').replace(/\r\n/g, '\n'));
+const CANONICAL_INVENTORY_BYTES = Buffer.from(
+    INVENTORY_BYTES.toString('utf8').replace(/\r\n/g, '\n'),
+);
 const INVENTORY = JSON.parse(INVENTORY_BYTES.toString('utf8'));
 if (
     INVENTORY.schemaVersion !== 1 ||
@@ -52,9 +57,13 @@ if (
     !Array.isArray(INVENTORY.codePoints) ||
     INVENTORY.codePoints.length !== 750 ||
     new Set(INVENTORY.codePoints).size !== 750 ||
-    INVENTORY.codePoints.some((value) => !Number.isSafeInteger(value) || value < 0 || value > 0x10ffff)
+    INVENTORY.codePoints.some(
+        (value) => !Number.isSafeInteger(value) || value < 0 || value > 0x10ffff,
+    )
 ) {
-    throw new Error('The pinned font inventory must contain its exact 750 unique Unicode code points.');
+    throw new Error(
+        'The pinned font inventory must contain its exact 750 unique Unicode code points.',
+    );
 }
 const CHARS = INVENTORY.codePoints.map((value) => String.fromCodePoint(value));
 const BROWSER = await chromium.launch({
@@ -134,7 +143,9 @@ try {
             }
             let binary = '';
             for (let offset = 0; offset < MASK.length; offset += 0x8000) {
-                binary += String.fromCharCode(...MASK.subarray(offset, Math.min(MASK.length, offset + 0x8000)));
+                binary += String.fromCharCode(
+                    ...MASK.subarray(offset, Math.min(MASK.length, offset + 0x8000)),
+                );
             }
             return {
                 width: CANVAS.width,
@@ -190,7 +201,8 @@ try {
                 playwrightVersion: '1.63.0',
                 browser: RASTER.browser,
             },
-            originalBudmoriCorpusSourceSHA256: 'fb0eeb2d0c8529f090bc13d9e0f8f55801764abcfea71a1e77397181cd666bde',
+            originalBudmoriCorpusSourceSHA256:
+                'fb0eeb2d0c8529f090bc13d9e0f8f55801764abcfea71a1e77397181cd666bde',
         },
         atlas: {
             width: RASTER.width,
@@ -216,7 +228,9 @@ try {
             runtimeRgbaBytes: MASK.byteLength * 4,
         },
         glyphs: RASTER.glyphs,
-        missingCodePoints: RASTER.missing.map((value) => `U+${value.toString(16).toUpperCase().padStart(4, '0')}`),
+        missingCodePoints: RASTER.missing.map(
+            (value) => `U+${value.toString(16).toUpperCase().padStart(4, '0')}`,
+        ),
         packedMaskBase64: Buffer.from(PACKED_MASK).toString('base64'),
     };
     let output;
