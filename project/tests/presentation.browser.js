@@ -5,7 +5,8 @@ export async function runPresentationChecks(page) {
             OrthographicProjection: ORTHOGRAPHIC_PROJECTION,
             CollisionBoom: COLLISION_BOOM,
         } = await import('/dist/camera.js');
-        const { PresentationEventQueue: PRESENTATION_EVENT_QUEUE } = await import('/dist/presentation-events.js');
+        const { PresentationEventQueue: PRESENTATION_EVENT_QUEUE } =
+            await import('/dist/presentation-events.js');
         const {
             PresentationRuntime: RUNTIME,
             RenderObject: RENDER_OBJECT,
@@ -17,7 +18,8 @@ export async function runPresentationChecks(page) {
             PerformanceProfiler: PERFORMANCE_PROFILER,
             copyDiagnostic: COPY_DIAGNOSTIC,
         } = await import('/dist/debug-tools.js');
-        const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } = await import('/dist/rendering.js');
+        const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } =
+            await import('/dist/rendering.js');
         const CHECK = (condition, message) => {
             if (!condition) {
                 throw Error(message);
@@ -31,7 +33,11 @@ export async function runPresentationChecks(page) {
             STARTED = [],
             CLOCK_QUEUE = new PRESENTATION_EVENT_QUEUE({
                 display: { stepMs: 100, maxLatenessMs: 200 },
-                adapters: { flash: { start: (event, time) => STARTED.push([event.tick, event.sequence, time]) } },
+                adapters: {
+                    flash: {
+                        start: (event, time) => STARTED.push([event.tick, event.sequence, time]),
+                    },
+                },
             }),
             CAPTURE_CLOCK = (tick, now, mode = 'continuous') =>
                 VIEW.capture(
@@ -40,7 +46,9 @@ export async function runPresentationChecks(page) {
                         sequence: tick,
                         timeMs: tick * 100,
                         mode,
-                        entities: [{ id: 'u', generation: 0, type: ClockActor, source: { x: tick * 100 } }],
+                        entities: [
+                            { id: 'u', generation: 0, type: ClockActor, source: { x: tick * 100 } },
+                        ],
                     },
                     now,
                 ),
@@ -59,11 +67,16 @@ export async function runPresentationChecks(page) {
         CLOCK_QUEUE.present(VIEW.frame(0));
         CAPTURE_CLOCK(1, 100);
         CLOCK_QUEUE.present(VIEW.frame(100));
-        CHECK(STARTED.length === 0, 'confirmed effect waits for the same display clock as the actor');
+        CHECK(
+            STARTED.length === 0,
+            'confirmed effect waits for the same display clock as the actor',
+        );
         let clockFrame = VIEW.frame(200);
         CLOCK_QUEUE.present(clockFrame);
         CHECK(
-            clockFrame.timeMs === 100 && clockFrame.sample('u', 0).x === 100 && STARTED.length === 1,
+            clockFrame.timeMs === 100 &&
+                clockFrame.sample('u', 0).x === 100 &&
+                STARTED.length === 1,
             'body and effect reach the same tick in the same frame',
         );
         EMIT_CLOCK(1, 1);
@@ -82,7 +95,10 @@ export async function runPresentationChecks(page) {
         CLOCK_QUEUE.confirmThrough(3);
         clockFrame = VIEW.frame(500);
         CLOCK_QUEUE.present(clockFrame);
-        CHECK(clockFrame.timeMs === 150 && STARTED.length === 2, 'hidden event stays silent and half rate is shared');
+        CHECK(
+            clockFrame.timeMs === 150 && STARTED.length === 2,
+            'hidden event stays silent and half rate is shared',
+        );
         VIEW.setRate(2, 500);
         clockFrame = VIEW.frame(575);
         CLOCK_QUEUE.present(clockFrame);
@@ -101,7 +117,8 @@ export async function runPresentationChecks(page) {
                 display: {
                     stepMs: 100,
                     maxLatenessMs: 200,
-                    classify: (event) => (event.kind === 'notice' ? { delivery: 'confirmation', durationMs: 0 } : {}),
+                    classify: (event) =>
+                        event.kind === 'notice' ? { delivery: 'confirmation', durationMs: 0 } : {},
                 },
                 adapters: {
                     flash: {
@@ -126,8 +143,22 @@ export async function runPresentationChecks(page) {
             },
             0,
         );
-        TERMINAL_QUEUE.emit({ tick: 9, sequence: 0, entityId: 'last', generation: 0, kind: 'flash', durationMs: 300 });
-        TERMINAL_QUEUE.emit({ tick: 9, sequence: 1, entityId: 'last', generation: 0, kind: 'flash', durationMs: 1000 });
+        TERMINAL_QUEUE.emit({
+            tick: 9,
+            sequence: 0,
+            entityId: 'last',
+            generation: 0,
+            kind: 'flash',
+            durationMs: 300,
+        });
+        TERMINAL_QUEUE.emit({
+            tick: 9,
+            sequence: 1,
+            entityId: 'last',
+            generation: 0,
+            kind: 'flash',
+            durationMs: 1000,
+        });
         TERMINAL_QUEUE.emit({
             tick: 20,
             sequence: 2,
@@ -146,8 +177,14 @@ export async function runPresentationChecks(page) {
             unboundedTailRejected = true;
         }
         CHECK(unboundedTailRejected, 'terminal effect playback must have a finite bound');
-        CHECK(TERMINAL_VIEW.finish({ tailMs: 400 }, 0), 'a bounded replay may begin a finite terminal tail');
-        CHECK(!TERMINAL_VIEW.finish({ tailMs: 400 }, 0), 'repeating terminal finish cannot extend its deadline');
+        CHECK(
+            TERMINAL_VIEW.finish({ tailMs: 400 }, 0),
+            'a bounded replay may begin a finite terminal tail',
+        );
+        CHECK(
+            !TERMINAL_VIEW.finish({ tailMs: 400 }, 0),
+            'repeating terminal finish cannot extend its deadline',
+        );
         let terminalFrame = TERMINAL_VIEW.frame(100);
         TERMINAL_QUEUE.present(terminalFrame);
         CHECK(
@@ -174,13 +211,28 @@ export async function runPresentationChecks(page) {
                 terminalFrame.sample('last', 0).x === 42 &&
                 terminalFrame.terminalComplete &&
                 TERMINAL_LOG.filter((entry) => entry[0] === 'start').length === 2 &&
-                TERMINAL_LOG.filter((entry) => entry[0] === 'stop' && entry[1] === 'hidden').length === 2 &&
+                TERMINAL_LOG.filter((entry) => entry[0] === 'stop' && entry[1] === 'hidden')
+                    .length === 2 &&
                 TERMINAL_QUEUE.active.size === 0,
             'tail releases active effects and discards future visuals at the finite horizon',
         );
         TERMINAL_QUEUE.present(terminalFrame);
-        TERMINAL_QUEUE.emit({ tick: 10, sequence: 3, entityId: 'last', generation: 0, kind: 'flash', durationMs: 0 });
-        TERMINAL_QUEUE.emit({ tick: 10, sequence: 4, entityId: 'last', generation: 0, kind: 'notice', durationMs: 0 });
+        TERMINAL_QUEUE.emit({
+            tick: 10,
+            sequence: 3,
+            entityId: 'last',
+            generation: 0,
+            kind: 'flash',
+            durationMs: 0,
+        });
+        TERMINAL_QUEUE.emit({
+            tick: 10,
+            sequence: 4,
+            entityId: 'last',
+            generation: 0,
+            kind: 'notice',
+            durationMs: 0,
+        });
         TERMINAL_QUEUE.confirmThrough(10);
         CHECK(
             TERMINAL_LOG.filter((entry) => entry[0] === 'start').length === 2 &&
@@ -206,7 +258,9 @@ export async function runPresentationChecks(page) {
         );
         terminalFrame = TERMINAL_VIEW.frame(1500);
         CHECK(
-            terminalFrame.timeMs === 200 && !terminalFrame.terminalComplete && terminalFrame.sample('last', 0).x === 11,
+            terminalFrame.timeMs === 200 &&
+                !terminalFrame.terminalComplete &&
+                terminalFrame.sample('last', 0).x === 11,
             'a new replay epoch clears the old terminal tail',
         );
         TERMINAL_QUEUE.setPresentationActive(true);
@@ -226,7 +280,9 @@ export async function runPresentationChecks(page) {
                 revision: 0,
                 sequence: 0,
                 timeMs: 0,
-                entities: [{ id: 'a', generation: 0, type: PreviewTailActor, source: PREVIEW_SOURCE }],
+                entities: [
+                    { id: 'a', generation: 0, type: PreviewTailActor, source: PREVIEW_SOURCE },
+                ],
             },
             0,
         );
@@ -236,7 +292,9 @@ export async function runPresentationChecks(page) {
                 revision: 0,
                 sequence: 1,
                 timeMs: 100,
-                entities: [{ id: 'a', generation: 0, type: PreviewTailActor, source: PREVIEW_SOURCE }],
+                entities: [
+                    { id: 'a', generation: 0, type: PreviewTailActor, source: PREVIEW_SOURCE },
+                ],
             },
             100,
         );
@@ -248,7 +306,9 @@ export async function runPresentationChecks(page) {
                 timeMs: 110,
                 phaseStartMs: 100,
                 stepMs: 100,
-                entities: [{ id: 'a', generation: 0, type: PreviewTailActor, source: { x: 20, y: 0 } }],
+                entities: [
+                    { id: 'a', generation: 0, type: PreviewTailActor, source: { x: 20, y: 0 } },
+                ],
             },
             110,
         );
@@ -266,7 +326,8 @@ export async function runPresentationChecks(page) {
         PREVIEW_TAIL.setRate(1, 200);
         const RESUMED_TERMINAL = PREVIEW_TAIL.frame(200);
         CHECK(
-            RESUMED_TERMINAL.timeMs === 20 && Math.abs(RESUMED_TERMINAL.sample('a', 0).x - 2) < 1e-9,
+            RESUMED_TERMINAL.timeMs === 20 &&
+                Math.abs(RESUMED_TERMINAL.sample('a', 0).x - 2) < 1e-9,
             'terminal resume does not jump from stale preview',
         );
         const PAUSED_REMOVAL = new RUNTIME({ stepMs: 100, delayMs: 100, clock: 'bounded' });
@@ -275,7 +336,9 @@ export async function runPresentationChecks(page) {
                 revision: 0,
                 sequence: 0,
                 timeMs: 0,
-                entities: [{ id: 'a', generation: 0, type: PreviewTailActor, source: { x: 0, y: 0 } }],
+                entities: [
+                    { id: 'a', generation: 0, type: PreviewTailActor, source: { x: 0, y: 0 } },
+                ],
             },
             0,
         );
@@ -284,13 +347,18 @@ export async function runPresentationChecks(page) {
                 revision: 0,
                 sequence: 1,
                 timeMs: 100,
-                entities: [{ id: 'a', generation: 0, type: PreviewTailActor, source: { x: 10, y: 0 } }],
+                entities: [
+                    { id: 'a', generation: 0, type: PreviewTailActor, source: { x: 10, y: 0 } },
+                ],
             },
             100,
         );
         PAUSED_REMOVAL.setRate(0, 120);
         for (let tick = 2; tick <= 10; tick++) {
-            PAUSED_REMOVAL.capture({ revision: 0, sequence: tick, timeMs: tick * 100, entities: [] }, tick * 100);
+            PAUSED_REMOVAL.capture(
+                { revision: 0, sequence: tick, timeMs: tick * 100, entities: [] },
+                tick * 100,
+            );
         }
         PAUSED_REMOVAL.finish({ tailMs: 400 }, 1000);
         const REMOVED_FRAME = PAUSED_REMOVAL.frame(1000);
@@ -298,7 +366,12 @@ export async function runPresentationChecks(page) {
             REMOVED_FRAME.timeMs === 20 && Math.abs(REMOVED_FRAME.sample('a', 0).x - 2) < 1e-9,
             'terminal finish retains the paused actor even if later authority removed it',
         );
-        const SCALAR = new TIMELINE({ schema: { x: 'number' }, stepMs: 100, delayMs: 200, clock: 'bounded' }),
+        const SCALAR = new TIMELINE({
+                schema: { x: 'number' },
+                stepMs: 100,
+                delayMs: 200,
+                clock: 'bounded',
+            }),
             SCALAR_POSE = {};
         SCALAR.accept(
             {
@@ -401,7 +474,10 @@ export async function runPresentationChecks(page) {
         const DRAW_BOOM_FRAME = async (clearDistance, elapsedMs) => {
             await new Promise((resolve) => requestAnimationFrame(resolve));
             const DISTANCE = BOOM.update(6, clearDistance, elapsedMs);
-            CHECK(DISTANCE <= Math.min(6, clearDistance), 'boom never exceeds the current probe clearance');
+            CHECK(
+                DISTANCE <= Math.min(6, clearDistance),
+                'boom never exceeds the current probe clearance',
+            );
             CAMERA.setCamera({
                 zoom: 3 / DISTANCE,
             });
@@ -437,11 +513,20 @@ export async function runPresentationChecks(page) {
             return DISTANCE;
         };
         CHECK((await DRAW_BOOM_FRAME(2, 0)) === 2, 'new wall retracts even while paused');
-        CHECK((await DRAW_BOOM_FRAME(4, 70)) === 2, 'brief corner clearance holds the nearest point');
+        CHECK(
+            (await DRAW_BOOM_FRAME(4, 70)) === 2,
+            'brief corner clearance holds the nearest point',
+        );
         CHECK((await DRAW_BOOM_FRAME(2, 70)) === 2, 'nearest corner re-observation refreshes hold');
-        CHECK((await DRAW_BOOM_FRAME(6, 100)) === 2, 'camera stays held immediately after leaving the corner');
+        CHECK(
+            (await DRAW_BOOM_FRAME(6, 100)) === 2,
+            'camera stays held immediately after leaving the corner',
+        );
         const RECOVERED = await DRAW_BOOM_FRAME(6, 230);
-        CHECK(Math.abs(RECOVERED - 4) < 1e-10, 'only time after the hold contributes to camera recovery');
+        CHECK(
+            Math.abs(RECOVERED - 4) < 1e-10,
+            'only time after the hold contributes to camera recovery',
+        );
         CHECK((await DRAW_BOOM_FRAME(1, 0)) === 1, 'a second wall safely interrupts recovery');
         BOOM.reset(6);
         CHECK((await DRAW_BOOM_FRAME(6, 0)) === 6, 'restart discards the old wall hold');
@@ -611,7 +696,10 @@ export async function runPresentationChecks(page) {
         DISPLAY_QUEUE.emit(REWOUND);
         CHECK(
             DISPLAY_LOG.filter((entry) => entry[0] === 'start' && entry[1] === 4).length === 1 &&
-                DISPLAY_LOG.some((entry) => entry[0] === 'stop' && entry[1] === 4 && entry[2] === 'timeline-reset'),
+                DISPLAY_LOG.some(
+                    (entry) =>
+                        entry[0] === 'stop' && entry[1] === 4 && entry[2] === 'timeline-reset',
+                ),
             'rollback display epoch releases active visuals without replaying confirmed identity',
         );
         const SPECULATIVE = { ...DISPLAY_EVENT, tick: 5, sequence: 5, policy: 'speculative' };
@@ -623,7 +711,9 @@ export async function runPresentationChecks(page) {
         DISPLAY_QUEUE.present({ revision: 1, timeMs: 500 });
         CHECK(
             DISPLAY_LOG.filter((entry) => entry[0] === 'start' && entry[1] === 5).length === 2 &&
-                DISPLAY_LOG.some((entry) => entry[0] === 'stop' && entry[1] === 5 && entry[2] === 'cancelled'),
+                DISPLAY_LOG.some(
+                    (entry) => entry[0] === 'stop' && entry[1] === 5 && entry[2] === 'cancelled',
+                ),
             'rollback cancels and later valid speculative event restarts',
         );
         DISPLAY_QUEUE.dispose();
@@ -672,7 +762,10 @@ export async function runPresentationChecks(page) {
         } catch (error) {
             classificationThrow = error;
         }
-        CHECK(classificationThrow === CLASSIFICATION_ERROR && HIDDEN_QUEUE.size === 0, 'classifier error is atomic');
+        CHECK(
+            classificationThrow === CLASSIFICATION_ERROR && HIDDEN_QUEUE.size === 0,
+            'classifier error is atomic',
+        );
         HIDDEN_QUEUE.emit(HIDDEN_EVENT);
         let identityPolicyRejected = false;
         try {
@@ -680,7 +773,10 @@ export async function runPresentationChecks(page) {
         } catch {
             identityPolicyRejected = true;
         }
-        CHECK(identityPolicyRejected && HIDDEN_QUEUE.size === 1, 'stable event identity cannot change delivery policy');
+        CHECK(
+            identityPolicyRejected && HIDDEN_QUEUE.size === 1,
+            'stable event identity cannot change delivery policy',
+        );
         HIDDEN_QUEUE.confirmThrough(1);
         HIDDEN_QUEUE.setPresentationActive(false);
         for (let tick = 2; tick <= 200; tick++) {
@@ -716,7 +812,9 @@ export async function runPresentationChecks(page) {
         }
         CHECK(lateConfigRejected, 'display policy cannot change after events or confirmation');
         HIDDEN_QUEUE.dispose();
-        const HANDSHAKE_QUEUE = new PRESENTATION_EVENT_QUEUE({ adapters: { frame: { start() {} } } });
+        const HANDSHAKE_QUEUE = new PRESENTATION_EVENT_QUEUE({
+            adapters: { frame: { start() {} } },
+        });
         HANDSHAKE_QUEUE.emit(HIDDEN_EVENT);
         let handshakeRaceRejected = false;
         try {
@@ -801,7 +899,8 @@ export async function runPresentationChecks(page) {
         SPEC_QUEUE.confirmThrough(1);
         SPEC_QUEUE.confirmThrough(1);
         CHECK(
-            specConfirmFailure === SPEC_CONFIRM_ERROR && SPEC_CONFIRM_LOG.join(',') === 'start,confirm,confirm',
+            specConfirmFailure === SPEC_CONFIRM_ERROR &&
+                SPEC_CONFIRM_LOG.join(',') === 'start,confirm,confirm',
             'failed confirmation retries the same speculative resource without restarting it',
         );
         SPEC_QUEUE.dispose();
@@ -816,7 +915,12 @@ export async function runPresentationChecks(page) {
                     },
                 },
             }),
-            HIDDEN_SPEC_EVENT = { ...HIDDEN_EVENT, tick: 10, policy: 'speculative', durationMs: 1000 };
+            HIDDEN_SPEC_EVENT = {
+                ...HIDDEN_EVENT,
+                tick: 10,
+                policy: 'speculative',
+                durationMs: 1000,
+            };
         HIDDEN_SPEC_QUEUE.emit(HIDDEN_SPEC_EVENT);
         HIDDEN_SPEC_QUEUE.present({ revision: 0, timeMs: 1000 });
         HIDDEN_SPEC_QUEUE.setPresentationActive(false);
@@ -856,7 +960,9 @@ export async function runPresentationChecks(page) {
             BOUNDARY_AGES = [],
             BOUNDARY_QUEUE = new PRESENTATION_EVENT_QUEUE({
                 display: { stepMs: BOUNDARY_STEP, maxLatenessMs: BOUNDARY_STEP },
-                adapters: { frame: { start: (_event, _timeMs, ageMs) => BOUNDARY_AGES.push(ageMs) } },
+                adapters: {
+                    frame: { start: (_event, _timeMs, ageMs) => BOUNDARY_AGES.push(ageMs) },
+                },
             });
         BOUNDARY_QUEUE.emit({ ...HIDDEN_EVENT, tick: 29 });
         BOUNDARY_QUEUE.confirmThrough(29);
@@ -908,7 +1014,11 @@ export async function runPresentationChecks(page) {
         PHASE_QUEUE.dispose();
         const CORRECTION_AGES = [],
             CORRECTION_QUEUE = new PRESENTATION_EVENT_QUEUE({
-                display: { stepMs: 100, maxLatenessMs: 200, classify: (event) => ({ phase: event.payload.phase }) },
+                display: {
+                    stepMs: 100,
+                    maxLatenessMs: 200,
+                    classify: (event) => ({ phase: event.payload.phase }),
+                },
                 adapters: {
                     frame: {
                         reversible: true,
@@ -945,8 +1055,14 @@ export async function runPresentationChecks(page) {
                 adapters: {
                     frame: {
                         start(event) {
-                            CHECK(START_QUEUE.finish(event), 'finish during start must be accepted once');
-                            CHECK(!START_QUEUE.finish(event), 'repeated finish during start is ignored');
+                            CHECK(
+                                START_QUEUE.finish(event),
+                                'finish during start must be accepted once',
+                            );
+                            CHECK(
+                                !START_QUEUE.finish(event),
+                                'repeated finish during start is ignored',
+                            );
                             if (failDuringStart) {
                                 failDuringStart = false;
                                 throw START_FAILURE;
@@ -1065,11 +1181,14 @@ export async function runPresentationChecks(page) {
         try {
             REENTRANT_FRAME_QUEUE.present(REENTRANT_FRAME);
         } catch (error) {
-            reentrantFrameRejected = error.message === 'presentation frame is already being processed';
+            reentrantFrameRejected =
+                error.message === 'presentation frame is already being processed';
         }
         REENTRANT_FRAME_QUEUE.present(REENTRANT_FRAME);
         CHECK(
-            reentrantFrameRejected && reentrantAttempts === 2 && REENTRANT_FRAME_QUEUE.active.size === 1,
+            reentrantFrameRejected &&
+                reentrantAttempts === 2 &&
+                REENTRANT_FRAME_QUEUE.active.size === 1,
             'reentrant frame processing fails fast, then retries the pending effect without leaking a handle',
         );
         REENTRANT_FRAME_QUEUE.dispose();
@@ -1083,11 +1202,17 @@ export async function runPresentationChecks(page) {
         QUEUE.beginRollback(6);
         QUEUE.endRollback();
         QUEUE.emit(LONG_HIT);
-        CHECK(starts === 4 && HUD.stats.nodes === 2, 'cancelled speculative identity restarts its visible resource');
+        CHECK(
+            starts === 4 && HUD.stats.nodes === 2,
+            'cancelled speculative identity restarts its visible resource',
+        );
         QUEUE.confirmThrough(20);
         QUEUE.collect();
         QUEUE.update(500);
-        CHECK(HUD.stats.nodes === 2, 'retention cutoff must not remove a long-running confirmed label');
+        CHECK(
+            HUD.stats.nodes === 2,
+            'retention cutoff must not remove a long-running confirmed label',
+        );
         const PROFILER = new PERFORMANCE_PROFILER({
             capacity: 3,
             maxStages: 2,
@@ -1148,7 +1273,9 @@ export async function runPresentationChecks(page) {
             }),
         );
         CHECK(
-            RING.total === 1 && RING.snapshot().blockerCount === 1 && !RING.format().includes('private'),
+            RING.total === 1 &&
+                RING.snapshot().blockerCount === 1 &&
+                !RING.format().includes('private'),
             'global diagnostics redacted and remain blocking by default',
         );
         RING.report('save recovered', {
@@ -1177,7 +1304,9 @@ export async function runPresentationChecks(page) {
             textarea: TEXTAREA,
         });
         CHECK(
-            !COPY.copied && COPY.method === 'selection' && TEXTAREA.selectionEnd === TEXTAREA.value.length,
+            !COPY.copied &&
+                COPY.method === 'selection' &&
+                TEXTAREA.selectionEnd === TEXTAREA.value.length,
             'manual copy remains selected and truthful',
         );
         const EXTERNAL = document.createElement('span');
@@ -1196,7 +1325,9 @@ export async function runPresentationChecks(page) {
         HUD.update();
         HUD.remove('external');
         CHECK(
-            EXTERNAL.textContent === 'original' && EXTERNAL.style.color === 'red' && !EXTERNAL.style.position,
+            EXTERNAL.textContent === 'original' &&
+                EXTERNAL.style.color === 'red' &&
+                !EXTERNAL.style.position,
             'external DOM state restored',
         );
         const ORIGINAL_PARENT = document.createElement('div');

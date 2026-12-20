@@ -19,7 +19,9 @@ try {
     if (!PUBLIC_MODE) {
         await buildPreviews(ROOT);
         server = createServer(async (req, res) => {
-            const NAME = new URL(req.url, 'http://localhost').pathname.slice(1).replace(/\.html$/, '');
+            const NAME = new URL(req.url, 'http://localhost').pathname
+                .slice(1)
+                .replace(/\.html$/, '');
             if (!NAMES.has(NAME)) {
                 res.writeHead(404).end();
                 return;
@@ -42,7 +44,9 @@ try {
         const PAGE = await browser.newPage();
         const ERRORS = [];
         PAGE.on('pageerror', (error) => ERRORS.push(error.message));
-        const URL_LOCAL = PUBLIC_MODE ? previewURL(NAME) : `http://127.0.0.1:${server.address().port}/${NAME}.html`;
+        const URL_LOCAL = PUBLIC_MODE
+            ? previewURL(NAME)
+            : `http://127.0.0.1:${server.address().port}/${NAME}.html`;
         await PAGE.goto(URL_LOCAL, {
             waitUntil: 'domcontentloaded',
             timeout: 45000,
@@ -85,16 +89,26 @@ try {
         if (NAME === 'vector-raster-comparison') {
             await PAGE.waitForFunction(() => globalThis.__rasterComparison.ready);
             assert.equal(await PAGE.evaluate(() => globalThis.__rasterComparison.error), null);
-            assert.equal(await PAGE.evaluate(() => globalThis.__rasterComparison.snapshot.count), 1);
+            assert.equal(
+                await PAGE.evaluate(() => globalThis.__rasterComparison.snapshot.count),
+                1,
+            );
         }
         if (NAME === 'work-scheduler') {
             await PAGE.click('#tick');
-            assert.equal(await PAGE.locator('#output').evaluate((output) => JSON.parse(output.textContent).tick), 1);
+            assert.equal(
+                await PAGE.locator('#output').evaluate(
+                    (output) => JSON.parse(output.textContent).tick,
+                ),
+                1,
+            );
             // 행동 탭: 멀리 있는 적에게는 돌진을 고르고, 그 공격이 예열 → 발동 → 회복으로 진행합니다.
             await PAGE.click('#tab-behavior');
             await PAGE.click('#behavior-far');
             const BEHAVIOR = () =>
-                PAGE.locator('#behavior-output').evaluate((output) => JSON.parse(output.textContent));
+                PAGE.locator('#behavior-output').evaluate((output) =>
+                    JSON.parse(output.textContent),
+                );
             await PAGE.click('#behavior-tick');
             assert.deepEqual((await BEHAVIOR()).attack, { id: 'charge', phase: 'windup' });
             await PAGE.click('#behavior-tick');
@@ -105,9 +119,14 @@ try {
             // 기하 탭: 벽 앞에서 멈춤·사영·조정이 서로 다른 끝 자리를 냅니다(마우스 누르기, 화살표 키, 방식 선택, 이동 적용).
             await PAGE.click('#tab-geometry');
             const GEOMETRY = () =>
-                PAGE.locator('#geometry-output').evaluate((output) => JSON.parse(output.textContent));
+                PAGE.locator('#geometry-output').evaluate((output) =>
+                    JSON.parse(output.textContent),
+                );
             const CANVAS_BOX = await PAGE.locator('#geometry-canvas').boundingBox();
-            const AT = (box, x, y) => [box.x + (x / 480) * box.width, box.y + (y / 320) * box.height];
+            const AT = (box, x, y) => [
+                box.x + (x / 480) * box.width,
+                box.y + (y / 320) * box.height,
+            ];
             await PAGE.mouse.click(...AT(CANVAS_BOX, 440, 200));
             const CLICKED = (await GEOMETRY()).target;
             assert.ok(
@@ -138,13 +157,24 @@ try {
             });
             try {
                 const TOUCH_PAGE = await TOUCH_CONTEXT.newPage();
-                await TOUCH_PAGE.goto(URL_LOCAL + '#tab=geometry', { waitUntil: 'domcontentloaded', timeout: 45000 });
+                await TOUCH_PAGE.goto(URL_LOCAL + '#tab=geometry', {
+                    waitUntil: 'domcontentloaded',
+                    timeout: 45000,
+                });
                 await TOUCH_PAGE.waitForFunction(() => !!globalThis.geometryExample);
                 const TOUCH_BOX = await TOUCH_PAGE.locator('#geometry-canvas').boundingBox();
-                assert.ok(TOUCH_BOX.x >= 0 && TOUCH_BOX.x + TOUCH_BOX.width <= 390, 'canvas fits the width');
-                assert.ok(TOUCH_BOX.y + TOUCH_BOX.height <= 844, 'canvas is inside the first screen');
                 assert.ok(
-                    await TOUCH_PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+                    TOUCH_BOX.x >= 0 && TOUCH_BOX.x + TOUCH_BOX.width <= 390,
+                    'canvas fits the width',
+                );
+                assert.ok(
+                    TOUCH_BOX.y + TOUCH_BOX.height <= 844,
+                    'canvas is inside the first screen',
+                );
+                assert.ok(
+                    await TOUCH_PAGE.evaluate(
+                        () => document.documentElement.scrollWidth <= innerWidth,
+                    ),
                     'no horizontal scroll',
                 );
                 assert.ok(
@@ -167,11 +197,14 @@ try {
             }
             // 포털 탭: 건물을 놓으면 겹치는 청크만 다시 만들고, 벽의 틈을 막으면 양쪽이 다른 성분이 되며, 지우면 다시 이어집니다.
             await PAGE.click('#tab-portal');
-            const PORTAL = () => PAGE.locator('#portal-output').evaluate((output) => JSON.parse(output.textContent));
+            const PORTAL = () =>
+                PAGE.locator('#portal-output').evaluate((output) => JSON.parse(output.textContent));
             const ALL_ARRIVED = () =>
                 PAGE.waitForFunction(
                     () => {
-                        const OUT = JSON.parse(document.querySelector('#portal-output').textContent);
+                        const OUT = JSON.parse(
+                            document.querySelector('#portal-output').textContent,
+                        );
                         return OUT.units > 0 && OUT.arrived === OUT.units;
                     },
                     null,
@@ -182,17 +215,23 @@ try {
             let portal = await PORTAL();
             assert.ok(portal.settledNodes > 0, '포털 노드의 추상 거리를 확정함');
             assert.ok(
-                portal.nearChunks.length > 0 && portal.nearChunks.length < portal.chunks[0] * portal.chunks[1],
+                portal.nearChunks.length > 0 &&
+                    portal.nearChunks.length < portal.chunks[0] * portal.chunks[1],
                 '유닛이 지나간 청크만 계산함',
             );
             await PAGE.click('#portal-send');
             await PAGE.click('#portal-exact');
             portal = await PORTAL();
-            assert.ok(portal.worstRatio >= 1 && portal.worstRatio <= 1.15, '유동장 값 ÷ A* 최단 비용');
+            assert.ok(
+                portal.worstRatio >= 1 && portal.worstRatio <= 1.15,
+                '유동장 값 ÷ A* 최단 비용',
+            );
             await PAGE.click('#portal-exact');
             await PAGE.click('#portal-goal-mode');
             await PAGE.locator('#portal-canvas').scrollIntoViewIfNeeded();
-            await PAGE.mouse.click(...AT(await PAGE.locator('#portal-canvas').boundingBox(), 60, 290));
+            await PAGE.mouse.click(
+                ...AT(await PAGE.locator('#portal-canvas').boundingBox(), 60, 290),
+            );
             assert.deepEqual((await PORTAL()).goal, [60, 290], '목표 정하기로 누른 곳이 목표');
             await ALL_ARRIVED();
             await PAGE.click('#portal-goal-mode');
@@ -227,7 +266,9 @@ try {
             );
             // 버튼을 누르며 화면이 움직였을 수 있으므로 캔버스 위치를 다시 읽습니다.
             await PAGE.locator('#portal-canvas').scrollIntoViewIfNeeded();
-            await PAGE.mouse.click(...AT(await PAGE.locator('#portal-canvas').boundingBox(), 240, 296));
+            await PAGE.mouse.click(
+                ...AT(await PAGE.locator('#portal-canvas').boundingBox(), 240, 296),
+            );
             portal = await PORTAL();
             assert.equal(portal.leftRightConnected, true, '틈의 건물을 지우면 다시 이어짐');
             await PAGE.locator('#portal-canvas').focus();
@@ -262,13 +303,24 @@ try {
             });
             try {
                 const TOUCH_PAGE = await PORTAL_TOUCH.newPage();
-                await TOUCH_PAGE.goto(URL_LOCAL + '#tab=portal', { waitUntil: 'domcontentloaded', timeout: 45000 });
+                await TOUCH_PAGE.goto(URL_LOCAL + '#tab=portal', {
+                    waitUntil: 'domcontentloaded',
+                    timeout: 45000,
+                });
                 await TOUCH_PAGE.waitForFunction(() => !!globalThis.portalExample);
                 const TOUCH_BOX = await TOUCH_PAGE.locator('#portal-canvas').boundingBox();
-                assert.ok(TOUCH_BOX.x >= 0 && TOUCH_BOX.x + TOUCH_BOX.width <= 390, 'canvas fits the width');
-                assert.ok(TOUCH_BOX.y + TOUCH_BOX.height <= 844, 'portal canvas is inside the first screen');
                 assert.ok(
-                    await TOUCH_PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+                    TOUCH_BOX.x >= 0 && TOUCH_BOX.x + TOUCH_BOX.width <= 390,
+                    'canvas fits the width',
+                );
+                assert.ok(
+                    TOUCH_BOX.y + TOUCH_BOX.height <= 844,
+                    'portal canvas is inside the first screen',
+                );
+                assert.ok(
+                    await TOUCH_PAGE.evaluate(
+                        () => document.documentElement.scrollWidth <= innerWidth,
+                    ),
                     'no horizontal scroll',
                 );
                 assert.ok(
@@ -297,8 +349,11 @@ try {
                     ...AT(await TOUCH_PAGE.locator('#portal-canvas').boundingBox(), 400, 280),
                 );
                 assert.deepEqual(
-                    (await TOUCH_PAGE.locator('#portal-output').evaluate((output) => JSON.parse(output.textContent)))
-                        .goal,
+                    (
+                        await TOUCH_PAGE.locator('#portal-output').evaluate((output) =>
+                            JSON.parse(output.textContent),
+                        )
+                    ).goal,
                     [400, 280],
                     'tap goal',
                 );
@@ -307,7 +362,8 @@ try {
             }
             // 시야 탭: 벽 뒤 땅은 정찰(xray)로만 보이고, 벽의 틈에서는 보이며, 언덕에 오르면 언덕과 땅이 모두 보입니다.
             await PAGE.click('#tab-vision');
-            const VISION = () => PAGE.locator('#vision-output').evaluate((output) => JSON.parse(output.textContent));
+            const VISION = () =>
+                PAGE.locator('#vision-output').evaluate((output) => JSON.parse(output.textContent));
             const VISION_BOX = await PAGE.locator('#vision-canvas').boundingBox();
             await PAGE.mouse.click(...AT(VISION_BOX, 50, 170));
             let view = await VISION();
@@ -320,10 +376,17 @@ try {
             await PAGE.click('#vision-reset');
             await PAGE.click('#vision-xray');
             view = await VISION();
-            assert.deepEqual([view.observer.level, view.seen], ['xray', { ground: true, hill: false }]);
+            assert.deepEqual(
+                [view.observer.level, view.seen],
+                ['xray', { ground: true, hill: false }],
+            );
             await PAGE.click('#vision-xray');
             await PAGE.evaluate(() => globalThis.visionExample.moveTo(190, 50));
-            assert.deepEqual((await VISION()).seen, { ground: true, hill: false }, '벽의 틈에서는 벽 뒤 땅이 보인다');
+            assert.deepEqual(
+                (await VISION()).seen,
+                { ground: true, hill: false },
+                '벽의 틈에서는 벽 뒤 땅이 보인다',
+            );
             await PAGE.evaluate(() => globalThis.visionExample.moveTo(310, 130));
             view = await VISION();
             assert.deepEqual(
@@ -349,13 +412,24 @@ try {
             });
             try {
                 const TOUCH_PAGE = await VISION_TOUCH.newPage();
-                await TOUCH_PAGE.goto(URL_LOCAL + '#tab=vision', { waitUntil: 'domcontentloaded', timeout: 45000 });
+                await TOUCH_PAGE.goto(URL_LOCAL + '#tab=vision', {
+                    waitUntil: 'domcontentloaded',
+                    timeout: 45000,
+                });
                 await TOUCH_PAGE.waitForFunction(() => !!globalThis.visionExample);
                 const TOUCH_BOX = await TOUCH_PAGE.locator('#vision-canvas').boundingBox();
-                assert.ok(TOUCH_BOX.x >= 0 && TOUCH_BOX.x + TOUCH_BOX.width <= 390, 'canvas fits the width');
-                assert.ok(TOUCH_BOX.y + TOUCH_BOX.height <= 844, 'canvas is inside the first screen');
                 assert.ok(
-                    await TOUCH_PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+                    TOUCH_BOX.x >= 0 && TOUCH_BOX.x + TOUCH_BOX.width <= 390,
+                    'canvas fits the width',
+                );
+                assert.ok(
+                    TOUCH_BOX.y + TOUCH_BOX.height <= 844,
+                    'canvas is inside the first screen',
+                );
+                assert.ok(
+                    await TOUCH_PAGE.evaluate(
+                        () => document.documentElement.scrollWidth <= innerWidth,
+                    ),
                     'no horizontal scroll',
                 );
                 assert.ok(
@@ -375,9 +449,15 @@ try {
             // 접촉 탭: 예산과 상관없이 벽 관통은 0이고, 예산 0이면 몸끼리 하나도 풀지 않아 겹치며, 무제한이면 건너뛴 쌍이 없습니다.
             await PAGE.click('#tab-contacts');
             await PAGE.click('#contacts-run');
-            assert.equal(await PAGE.getAttribute('#contacts-run', 'aria-pressed'), 'false', '자동 실행 멈춤');
+            assert.equal(
+                await PAGE.getAttribute('#contacts-run', 'aria-pressed'),
+                'false',
+                '자동 실행 멈춤',
+            );
             const CONTACTS = () =>
-                PAGE.locator('#contacts-output').evaluate((output) => JSON.parse(output.textContent));
+                PAGE.locator('#contacts-output').evaluate((output) =>
+                    JSON.parse(output.textContent),
+                );
             for (const [INDEX, LABEL] of [
                 [0, '0'],
                 [1, '16'],
@@ -414,25 +494,40 @@ try {
             });
             try {
                 const TOUCH_PAGE = await CONTACTS_TOUCH.newPage();
-                await TOUCH_PAGE.goto(URL_LOCAL + '#tab=contacts', { waitUntil: 'domcontentloaded', timeout: 45000 });
+                await TOUCH_PAGE.goto(URL_LOCAL + '#tab=contacts', {
+                    waitUntil: 'domcontentloaded',
+                    timeout: 45000,
+                });
                 await TOUCH_PAGE.waitForFunction(() => !!globalThis.contactsExample);
                 await TOUCH_PAGE.tap('#contacts-run');
                 const TOUCH_BOX = await TOUCH_PAGE.locator('#contacts-canvas').boundingBox();
-                assert.ok(TOUCH_BOX.x >= 0 && TOUCH_BOX.x + TOUCH_BOX.width <= 390, 'canvas fits the width');
-                assert.ok(TOUCH_BOX.y + TOUCH_BOX.height <= 844, 'canvas is inside the first screen');
                 assert.ok(
-                    await TOUCH_PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+                    TOUCH_BOX.x >= 0 && TOUCH_BOX.x + TOUCH_BOX.width <= 390,
+                    'canvas fits the width',
+                );
+                assert.ok(
+                    TOUCH_BOX.y + TOUCH_BOX.height <= 844,
+                    'canvas is inside the first screen',
+                );
+                assert.ok(
+                    await TOUCH_PAGE.evaluate(
+                        () => document.documentElement.scrollWidth <= innerWidth,
+                    ),
                     'no horizontal scroll',
                 );
                 assert.equal(
                     await TOUCH_PAGE.locator('[role="tab"]').evaluateAll(
-                        (tabs) => new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top))).size,
+                        (tabs) =>
+                            new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top)))
+                                .size,
                     ),
                     1,
                     'tabs stay on one line',
                 );
                 assert.ok(
-                    await TOUCH_PAGE.locator('#panel-contacts button, #contacts-budget').evaluateAll((controls) =>
+                    await TOUCH_PAGE.locator(
+                        '#panel-contacts button, #contacts-budget',
+                    ).evaluateAll((controls) =>
                         controls.every((control) => control.getBoundingClientRect().height >= 56),
                     ),
                     'touch controls are at least 56px tall',
@@ -451,7 +546,8 @@ try {
         }
         if (NAME === 'bm') {
             // 실제 광고 호출 없이 계약만 확인합니다: 광고 스크립트는 막고 adBreak와 google.ima를 가짜로 둡니다.
-            const READ = (page) => page.locator('#output').evaluate((output) => JSON.parse(output.textContent));
+            const READ = (page) =>
+                page.locator('#output').evaluate((output) => JSON.parse(output.textContent));
             const FAKE_ADS = () => {
                 globalThis.adConfig = (options) => options.onReady?.();
                 globalThis.adBreak = (options) => {
@@ -525,14 +621,19 @@ try {
             };
             for (const TOUCH of [false, true]) {
                 const CONTEXT = await browser.newContext(
-                    TOUCH ? { hasTouch: true, isMobile: true, viewport: { width: 375, height: 812 } } : {},
+                    TOUCH
+                        ? { hasTouch: true, isMobile: true, viewport: { width: 375, height: 812 } }
+                        : {},
                 );
-                await CONTEXT.route('https://pagead2.googlesyndication.com/**', (route) => route.fulfill({ body: '' }));
+                await CONTEXT.route('https://pagead2.googlesyndication.com/**', (route) =>
+                    route.fulfill({ body: '' }),
+                );
                 const BM_PAGE = await CONTEXT.newPage();
                 await BM_PAGE.addInitScript(FAKE_ADS);
                 await BM_PAGE.goto(URL_LOCAL, { waitUntil: 'domcontentloaded', timeout: 45000 });
                 await BM_PAGE.waitForFunction(() => !!window.bmExample);
-                const PRESS = (selector) => (TOUCH ? BM_PAGE.tap(selector) : BM_PAGE.click(selector));
+                const PRESS = (selector) =>
+                    TOUCH ? BM_PAGE.tap(selector) : BM_PAGE.click(selector);
                 const WAIT_OUTPUT = (check) =>
                     BM_PAGE.waitForFunction(
                         (source) =>
@@ -551,7 +652,9 @@ try {
                 await PRESS('#connect');
                 await WAIT_OUTPUT('output.sdkReady === true');
                 assert.equal(
-                    await BM_PAGE.evaluate(() => !!document.querySelector('script[data-adbreak-test="on"]')),
+                    await BM_PAGE.evaluate(
+                        () => !!document.querySelector('script[data-adbreak-test="on"]'),
+                    ),
                     true,
                 );
                 await PRESS('#rewarded');
@@ -565,7 +668,10 @@ try {
                 await WAIT_OUTPUT('output.sdkReady === true');
                 await PRESS('#rewarded');
                 await WAIT_OUTPUT('output.rewards === 2');
-                assert.match(await BM_PAGE.evaluate(() => globalThis.__imaTag), /single_ad_samples.*correlator=\d+/);
+                assert.match(
+                    await BM_PAGE.evaluate(() => globalThis.__imaTag),
+                    /single_ad_samples.*correlator=\d+/,
+                );
                 await BM_PAGE.evaluate(() => (globalThis.__imaMode = 'skip'));
                 await PRESS('#rewarded');
                 await WAIT_OUTPUT("output.last?.status === 'dismissed'");
@@ -575,7 +681,9 @@ try {
                 await WAIT_OUTPUT("output.last?.status === 'unavailable'");
                 assert.equal(await BM_PAGE.locator('body > div[style*="fixed"]').count(), 0);
                 assert.equal(
-                    await BM_PAGE.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+                    await BM_PAGE.evaluate(
+                        () => document.documentElement.scrollWidth <= window.innerWidth,
+                    ),
                     true,
                 );
                 if (TOUCH) {
@@ -597,7 +705,10 @@ try {
         if (NAME === 'audio') {
             await PAGE.click('#tap');
             await PAGE.click('#confirmed');
-            assert.equal(await PAGE.evaluate(() => audioExample.player.snapshot().state), 'running');
+            assert.equal(
+                await PAGE.evaluate(() => audioExample.player.snapshot().state),
+                'running',
+            );
         }
         if (NAME === 'emotes') {
             await PAGE.setViewportSize({ width: 360, height: 740 });
@@ -611,11 +722,15 @@ try {
             await PAGE.keyboard.press('Enter');
             await PAGE.keyboard.press('Enter');
             await PAGE.waitForSelector('#a .b .bubble [aria-label="공 줘"]');
-            assert.ok(await PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            assert.ok(
+                await PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+            );
         }
         if (NAME === 'navigation') {
             await PAGE.click('#wiki');
-            await PAGE.waitForFunction(() => document.querySelector('#screen').textContent.startsWith('wiki/'));
+            await PAGE.waitForFunction(() =>
+                document.querySelector('#screen').textContent.startsWith('wiki/'),
+            );
         }
         if (NAME === 'scenario') {
             await PAGE.click('#play');
@@ -635,25 +750,39 @@ try {
             assert.equal(await PAGE.evaluate(() => renderingExamples.atlas.drawCalls), 1);
             await PAGE.click('#atlas-mixed');
             assert.equal(await PAGE.evaluate(() => renderingExamples.atlas.drawCalls), 1);
-            assert.equal(await PAGE.evaluate(() => renderingExamples.atlas.device.gl.getError()), 0);
+            assert.equal(
+                await PAGE.evaluate(() => renderingExamples.atlas.device.gl.getError()),
+                0,
+            );
             await PAGE.click('#tab-materials');
             await PAGE.waitForFunction(() => Boolean(renderingExamples.materials));
             assert.equal(await PAGE.evaluate(() => renderingExamples.materials.draws), 1);
             await PAGE.click('#tab-paint');
             await PAGE.waitForFunction(() => Boolean(renderingExamples.paint));
-            assert.equal(await PAGE.evaluate(() => renderingExamples.paint.device.gl.getError()), 0);
+            assert.equal(
+                await PAGE.evaluate(() => renderingExamples.paint.device.gl.getError()),
+                0,
+            );
             // 표정 탭: 작은 얼굴 13개는 구운 이미지로, 확대된 선택 얼굴은 경로로 그리고, 표정을 바꿔도 그 구성이 같습니다.
             await PAGE.click('#tab-face');
             await PAGE.waitForFunction(() => Boolean(renderingExamples.face));
-            assert.deepEqual(await PAGE.evaluate(() => renderingExamples.face.drawn), { images: 13, paths: 1 });
+            assert.deepEqual(await PAGE.evaluate(() => renderingExamples.face.drawn), {
+                images: 13,
+                paths: 1,
+            });
             await PAGE.click('#face-next');
             assert.equal(await PAGE.evaluate(() => renderingExamples.face.selected), 'happy');
-            assert.deepEqual(await PAGE.evaluate(() => renderingExamples.face.drawn), { images: 13, paths: 1 });
+            assert.deepEqual(await PAGE.evaluate(() => renderingExamples.face.drawn), {
+                images: 13,
+                paths: 1,
+            });
             assert.equal(await PAGE.evaluate(() => renderingExamples.face.device.gl.getError()), 0);
             // three.js 탭(three-kit, three r180을 CDN에서 받음): 물체 16개 + 바닥 표시는 표시 수와 무관하게 2 draw이고,
             // 미리 컴파일한 뒤 플레이 중 새 프로그램이 없고, warmUp 뒤 숨겨 둔 바닥 표시를 처음 그려도 새 GPU 버퍼·텍스처 할당이 없습니다.
             await PAGE.click('#tab-three');
-            await PAGE.waitForFunction(() => renderingExamples.three?.drawCalls > 0, null, { timeout: 30000 });
+            await PAGE.waitForFunction(() => renderingExamples.three?.drawCalls > 0, null, {
+                timeout: 30000,
+            });
             const THREE_TAB = () =>
                 PAGE.evaluate(() => {
                     const EXAMPLE = renderingExamples.three;
@@ -669,12 +798,17 @@ try {
             await PAGE.waitForFunction(() => renderingExamples.three.instances === 480);
             await PAGE.waitForTimeout(300);
             assert.deepEqual(await THREE_TAB(), [2, 2, 0, 0]);
-            assert.equal(await PAGE.evaluate(() => renderingExamples.three.renderer.getContext().getError()), 0);
+            assert.equal(
+                await PAGE.evaluate(() => renderingExamples.three.renderer.getContext().getError()),
+                0,
+            );
         }
         if (NAME === 'rollback-reference') {
             await PAGE.click('#start');
             await PAGE.waitForFunction(
-                () => reference.diagnostics.peers.length === 2 && reference.diagnostics.peers.every((p) => p.tick > 5),
+                () =>
+                    reference.diagnostics.peers.length === 2 &&
+                    reference.diagnostics.peers.every((p) => p.tick > 5),
                 null,
                 {
                     timeout: 20000,
@@ -682,11 +816,17 @@ try {
             );
             await PAGE.click('[data-player="a"][data-command="2"]');
             await PAGE.click('#compare');
-            await PAGE.waitForFunction(() => document.querySelector('#comparison').dataset.result === 'matched', null, {
-                timeout: 15000,
-            });
+            await PAGE.waitForFunction(
+                () => document.querySelector('#comparison').dataset.result === 'matched',
+                null,
+                {
+                    timeout: 15000,
+                },
+            );
             assert.equal(
-                await PAGE.evaluate(() => reference.diagnostics.connections.filter((x) => x === 'connected').length),
+                await PAGE.evaluate(
+                    () => reference.diagnostics.connections.filter((x) => x === 'connected').length,
+                ),
                 2,
             );
             await PAGE.click('#stop');

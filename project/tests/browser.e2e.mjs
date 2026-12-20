@@ -82,10 +82,16 @@ const SERVER = createServer(async (req, res) => {
                 '.json': 'application/json',
             }[extname(PATH)] ?? 'application/octet-stream',
         );
-        if (PATHNAME === '/dist/assets/fonts/noto-sans-kr-700-v1.json' && req.headers.host?.startsWith('127.0.0.1:')) {
+        if (
+            PATHNAME === '/dist/assets/fonts/noto-sans-kr-700-v1.json' &&
+            req.headers.host?.startsWith('127.0.0.1:')
+        ) {
             sharedFontRequests++;
         }
-        if (PATHNAME.startsWith('/dist/assets/fonts/') && !req.headers.host?.startsWith('localhost:')) {
+        if (
+            PATHNAME.startsWith('/dist/assets/fonts/') &&
+            !req.headers.host?.startsWith('localhost:')
+        ) {
             res.setHeader('Access-Control-Allow-Origin', '*');
         }
         res.end(await readFile(PATH));
@@ -105,8 +111,12 @@ const REPORT = {
     deterministicRandomness: DETERMINISTIC_RANDOMNESS,
     deterministicRandomnessJobs: DETERMINISTIC_RANDOMNESS_JOBS,
 };
-REPORT.stages.push('deterministic PRD mean, variance, failure streaks, seeded replay, and state restore');
-REPORT.stages.push('bounded PRD job chunk invariance, capture/restore, and aggregate-only completion');
+REPORT.stages.push(
+    'deterministic PRD mean, variance, failure streaks, seeded replay, and state restore',
+);
+REPORT.stages.push(
+    'bounded PRD job chunk invariance, capture/restore, and aggregate-only completion',
+);
 try {
     browser = await chromium.launch({
         headless: true,
@@ -130,7 +140,9 @@ try {
         ERRORS.push(error.message);
         console.error('Browser runtime:', error.stack ?? error.message);
     });
-    await PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/interpolation/examples/index.html`);
+    await PAGE.goto(
+        `http://127.0.0.1:${SERVER.address().port}/modules/interpolation/examples/index.html`,
+    );
     await PAGE.waitForFunction(() => window.demo?.diagnostics.frames >= 30);
     assert.equal(await PAGE.evaluate(() => demo.renderer.stats().backend), 'webgl2');
     const CLOCK_CHECK = await PAGE.evaluate(async () => {
@@ -141,7 +153,8 @@ try {
             FramePacer: FRAME_PACER,
             PresentationStages: PRESENTATION_STAGES,
         } = await import('/dist/simloop.js');
-        const { InterpolationTimeline: INTERPOLATION_TIMELINE } = await import('/dist/interpolation.js');
+        const { InterpolationTimeline: INTERPOLATION_TIMELINE } =
+            await import('/dist/interpolation.js');
         let rejected = false;
         try {
             CLOCK_RATES({
@@ -248,7 +261,8 @@ try {
         FAIL_LOOP.frame(0);
         const PAINTS_BEFORE_FAILURE = failedPaints;
         FAIL_LOOP.frame(100);
-        const FRAME_PASSED = FRAME_TICKS === 2 && framePaints === 2 && failedPaints === PAINTS_BEFORE_FAILURE;
+        const FRAME_PASSED =
+            FRAME_TICKS === 2 && framePaints === 2 && failedPaints === PAINTS_BEFORE_FAILURE;
         // 전투와 별도로 두 프레임에 걸쳐 새 화면을 준비한다. 밀린 틱과 시점 이동도 같은 경계를 쓴다.
         const VIEWS = [],
             PREPARATIONS = [],
@@ -309,7 +323,11 @@ try {
         // 표본이 차기 전: 120 Hz 첫 15프레임을 모두 그립니다.
         const PACER_WARMUP = PACED(60, STEADY(120, 15)).drawn.length;
         // 1초 간격 15회(추정 1000 ms) 뒤 60 Hz 복귀: 복귀 뒤 12프레임을 모두 그립니다.
-        const PACER_RETURN = PACED(60, [...STEADY(60, 60), ...Array(15).fill(1000), ...STEADY(60, 12)]).drawn.length;
+        const PACER_RETURN = PACED(60, [
+            ...STEADY(60, 60),
+            ...Array(15).fill(1000),
+            ...STEADY(60, 12),
+        ]).drawn.length;
         // 경계(약 117 Hz): 간격 8.53 ↔ 8.56 ms를 117프레임마다 번갈아도 k가 2로 유지됩니다.
         const BOUNDARY_PACER = new FRAME_PACER({ minHz: 60 }),
             BOUNDARY_STRIDES = new Set();
@@ -774,9 +792,11 @@ try {
             });
             visibleAllowed = true;
             FIRE(1000);
-            const NO_HIDDEN_CATCHUP = VISIBLE_LOOP.simulationTimeMs === 1000 && VISIBLE_SESSION.tick === 0;
+            const NO_HIDDEN_CATCHUP =
+                VISIBLE_LOOP.simulationTimeMs === 1000 && VISIBLE_SESSION.tick === 0;
             FIRE(1100);
-            visibilityPassed = NO_HIDDEN_CATCHUP && VISIBLE_SESSION.tick === 1 && VISIBLE_SESSION.released === 1;
+            visibilityPassed =
+                NO_HIDDEN_CATCHUP && VISIBLE_SESSION.tick === 1 && VISIBLE_SESSION.released === 1;
             VISIBLE_LOOP.stop();
         } finally {
             if (VISIBILITY_DESCRIPTOR) {
@@ -821,7 +841,14 @@ try {
             advances: ADVANCES,
             caughtUp: CAUGHT_UP,
             framePassed: FRAME_PASSED,
-            stages: [DEFERRED, HIDDEN_UNTIL_PUBLISHED, PUBLISHED, PREPARATIONS, VIEWS, STAGES.pending],
+            stages: [
+                DEFERRED,
+                HIDDEN_UNTIL_PUBLISHED,
+                PUBLISHED,
+                PREPARATIONS,
+                VIEWS,
+                STAGES.pending,
+            ],
             frameLimit: FRAME_LIMIT,
             x: X,
             end: OUT.x,
@@ -892,8 +919,12 @@ try {
     const FRAME_PAGE = await browser.newPage();
     const FRAME_ERRORS = [];
     FRAME_PAGE.on('pageerror', (e) => FRAME_ERRORS.push(e.message));
-    await FRAME_PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/interpolation/examples/frame.html`);
-    await FRAME_PAGE.waitForFunction(() => document.querySelector('#status').textContent.includes('displayed: 1'));
+    await FRAME_PAGE.goto(
+        `http://127.0.0.1:${SERVER.address().port}/modules/interpolation/examples/frame.html`,
+    );
+    await FRAME_PAGE.waitForFunction(() =>
+        document.querySelector('#status').textContent.includes('displayed: 1'),
+    );
     await FRAME_PAGE.locator('#rollback').click();
     await FRAME_PAGE.locator('#spawn').click();
     assert.deepEqual(FRAME_ERRORS, []);
@@ -902,7 +933,9 @@ try {
     await PAGE.keyboard.down('KeyD');
     await PAGE.waitForFunction((x) => demo.diagnostics.authorityX > x + 25, INITIAL_X);
     await PAGE.keyboard.up('KeyD');
-    await PAGE.waitForFunction(() => Math.abs(demo.diagnostics.poseX - demo.diagnostics.authorityX) < 0.1);
+    await PAGE.waitForFunction(
+        () => Math.abs(demo.diagnostics.poseX - demo.diagnostics.authorityX) < 0.1,
+    );
     REPORT.stages.push('real DOM keyboard → 100ms authority → interpolation → WebGL rAF movement');
 
     // Several render-time samples cannot erase a down/up entirely between simulation ticks.
@@ -928,11 +961,16 @@ try {
     await PAGE.keyboard.down('ArrowRight');
     assert.equal(await PAGE.evaluate(() => demo.actions.sample('right').held), false);
     await PAGE.keyboard.up('ArrowRight');
-    REPORT.stages.push('quick tap survives render samples until fixed-step consume; editable UI excluded');
+    REPORT.stages.push(
+        'quick tap survives render samples until fixed-step consume; editable UI excluded',
+    );
     const BOUNDS = await PAGE.locator('canvas').boundingBox();
     await PAGE.touchscreen.tap(BOUNDS.x + BOUNDS.width * 0.72, BOUNDS.y + BOUNDS.height * 0.6);
     const ROLL_BEFORE_TOUCH = await PAGE.evaluate(() => demo.diagnostics.rolls);
-    await PAGE.touchscreen.tap(BOUNDS.x + BOUNDS.width * 0.72 + 2, BOUNDS.y + BOUNDS.height * 0.6 + 2);
+    await PAGE.touchscreen.tap(
+        BOUNDS.x + BOUNDS.width * 0.72 + 2,
+        BOUNDS.y + BOUNDS.height * 0.6 + 2,
+    );
     await PAGE.waitForFunction((n) => demo.diagnostics.rolls > n, ROLL_BEFORE_TOUCH);
     await PAGE.keyboard.down('KeyW');
     await PAGE.evaluate(() => window.dispatchEvent(new Event('blur')));
@@ -966,7 +1004,11 @@ try {
     });
     assert.equal(REPORT.scene.error, 0);
     assert.equal(REPORT.scene.stats.textureUploads, 0);
-    assert.equal(REPORT.scene.stats.drawCalls, 1, 'the composed example draws its frame in one stream draw');
+    assert.equal(
+        REPORT.scene.stats.drawCalls,
+        1,
+        'the composed example draws its frame in one stream draw',
+    );
     assert.ok(REPORT.scene.stats.vertices > 500);
     assert.ok(REPORT.scene.stats.uploadedBytes > 0);
     REPORT.scenePixels = await PAGE.evaluate(
@@ -976,7 +1018,15 @@ try {
                     const R = demo.renderer,
                         GL = R.device.gl,
                         PIXELS = new Uint8Array(R.canvas.width * R.canvas.height * 4);
-                    GL.readPixels(0, 0, R.canvas.width, R.canvas.height, GL.RGBA, GL.UNSIGNED_BYTE, PIXELS);
+                    GL.readPixels(
+                        0,
+                        0,
+                        R.canvas.width,
+                        R.canvas.height,
+                        GL.RGBA,
+                        GL.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
                     let colored = 0;
                     for (let i = 0; i < PIXELS.length; i += 4) {
                         if (PIXELS[i + 1] > 100 || PIXELS[i + 2] > 120) {
@@ -990,13 +1040,20 @@ try {
                 }),
             ),
     );
-    assert.ok(REPORT.scenePixels.colored > 100, 'composed input/interpolation example must draw visible geometry');
+    assert.ok(
+        REPORT.scenePixels.colored > 100,
+        'composed input/interpolation example must draw visible geometry',
+    );
     assert.equal(REPORT.scenePixels.error, 0);
     await PAGE.evaluate(() => demo.pause());
 
     // Continue the same built-bundle/browser flow with focused pixel/lifecycle probes.
     REPORT.rendererInterleaving = await exerciseRendererInterleaving(PAGE);
-    assert.deepEqual(REPORT.rendererInterleaving.redVector, [255, 0, 0, 255], 'vector fill before the mesh');
+    assert.deepEqual(
+        REPORT.rendererInterleaving.redVector,
+        [255, 0, 0, 255],
+        'vector fill before the mesh',
+    );
     assert.deepEqual(
         REPORT.rendererInterleaving.blueMesh,
         [0, 0, 255, 255],
@@ -1007,7 +1064,11 @@ try {
         [0, 255, 0, 255],
         'vector stream rebinds after MeshRenderer changes WebGL state',
     );
-    assert.equal(REPORT.rendererInterleaving.glError, 0, 'interleaved draw stream leaves no WebGL error');
+    assert.equal(
+        REPORT.rendererInterleaving.glError,
+        0,
+        'interleaved draw stream leaves no WebGL error',
+    );
     REPORT.stages.push(
         'VectorContext stream and MeshRenderer interleave ordered draws on one WebGL2 canvas with clean state and expected pixels',
     );
@@ -1017,13 +1078,23 @@ try {
         0,
         'combined SVG geometry is pixel-identical to ordered individual draws',
     );
-    assert.equal(REPORT.orderedAssetBatch.batched.draws, 1, 'compatible ordered assets submit in one draw');
+    assert.equal(
+        REPORT.orderedAssetBatch.batched.draws,
+        1,
+        'compatible ordered assets submit in one draw',
+    );
     REPORT.stages.push(
         'MeshBuilder.combine batches painter-ordered asset geometries with per-part transforms, opacity, and shared clipping',
     );
     REPORT.meshDepth = await exerciseMeshDepth(PAGE);
-    assert.equal(REPORT.meshDepth.glError, 0, 'per-instance/per-part depth leaves a clean WebGL state');
-    REPORT.stages.push('MeshRenderer depth and transparent painter order compose with a following vector stream pass');
+    assert.equal(
+        REPORT.meshDepth.glError,
+        0,
+        'per-instance/per-part depth leaves a clean WebGL state',
+    );
+    REPORT.stages.push(
+        'MeshRenderer depth and transparent painter order compose with a following vector stream pass',
+    );
     REPORT.meshAlphaDepthWrite = await exerciseMeshAlphaDepthWrite(PAGE);
     assert.deepEqual(REPORT.meshAlphaDepthWrite.orderedRuns.pixel, [0, 0, 255, 255]);
     assert.deepEqual(REPORT.meshAlphaDepthWrite.partOpacity.pixel, [0, 0, 255, 255]);
@@ -1069,13 +1140,17 @@ try {
         1,
         'circles, ellipses, rectangles, lines, alpha and plane clips share one stream draw',
     );
-    assert.ok(REPORT.primitiveShapes.uploadedBytes > 0, 'warm primitive frames upload the vertex stream');
+    assert.ok(
+        REPORT.primitiveShapes.uploadedBytes > 0,
+        'warm primitive frames upload the vertex stream',
+    );
     assert.equal(REPORT.primitiveShapes.glError, 0);
     REPORT.stages.push(
         'analytic primitives in the vector stream draw circles, ellipses, rectangles, and capped lines with order, clips, alpha, and transforms',
     );
     REPORT.rendering = await PAGE.evaluate(async () => {
-        const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } = await import('/dist/rendering.js');
+        const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } =
+            await import('/dist/rendering.js');
         const { CameraViewport: CAMERA_VIEWPORT } = await import('/dist/camera.js');
         const CHECK = (condition, message) => {
             if (!condition) {
@@ -1090,7 +1165,13 @@ try {
         const CANVAS = document.createElement('canvas');
         CANVAS.style.cssText = 'width:64px;height:64px';
         document.body.append(CANVAS);
-        const CAMERA = new CAMERA_VIEWPORT({ width: 64, height: 64, dpr: 2, x: 32, y: 32 }).resizeCanvas(CANVAS);
+        const CAMERA = new CAMERA_VIEWPORT({
+            width: 64,
+            height: 64,
+            dpr: 2,
+            x: 32,
+            y: 32,
+        }).resizeCanvas(CANVAS);
         const DEVICE = new WEB_GL_DEVICE(CANVAS, {
             antialias: false,
             preserveDrawingBuffer: true,
@@ -1143,7 +1224,11 @@ try {
         NEAR(TEXTURE_ALPHA, [128, 0, 127, 255], 'byte region must be premultiplied exactly once');
         const IMAGE = document.createElement('canvas');
         IMAGE.width = IMAGE.height = 1;
-        IMAGE.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray([255, 0, 0, 128]), 1, 1), 0, 0);
+        IMAGE.getContext('2d').putImageData(
+            new ImageData(new Uint8ClampedArray([255, 0, 0, 128]), 1, 1),
+            0,
+            0,
+        );
         const DOM_REGION = ATLAS.allocate(1, 1, { filter: 'nearest' });
         ATLAS.upload(DOM_REGION, IMAGE);
         FRAME(BLUE, () => IMAGE_AT(DOM_REGION, 32, 32, 32, 32));
@@ -1167,8 +1252,15 @@ try {
         });
         NEAR(PIXEL(32, 32), [128, 127, 0, 255], 'regions and fills keep transparent painter order');
         NEAR(PIXEL(17, 32), [0, 255, 0, 255], 'outer opaque layer');
-        CHECK(ORDER_STATS.drawCalls === 1, `regions and fills share one stream draw: ${ORDER_STATS.drawCalls}`);
-        const QUAD = BYTES(2, 2, [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]);
+        CHECK(
+            ORDER_STATS.drawCalls === 1,
+            `regions and fills share one stream draw: ${ORDER_STATS.drawCalls}`,
+        );
+        const QUAD = BYTES(
+            2,
+            2,
+            [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255],
+        );
         FRAME([0, 0, 0, 0], () => IMAGE_AT(QUAD, 32, 32, 40, 40));
         NEAR(PIXEL(20, 20), [255, 0, 0, 255], 'region top-left');
         NEAR(PIXEL(44, 20), [0, 255, 0, 255], 'region top-right');
@@ -1177,7 +1269,10 @@ try {
         const LINEAR = BYTES(3, 1, [255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0], 'linear');
         FRAME(BLUE, () => IMAGE_AT(LINEAR, 32, 32, 48, 20));
         const FILTERED = PIXEL(24, 32);
-        CHECK(FILTERED[0] > 60 && FILTERED[0] < 200 && FILTERED[1] <= 2, `filtered fringe: ${FILTERED}`);
+        CHECK(
+            FILTERED[0] > 60 && FILTERED[0] < 200 && FILTERED[1] <= 2,
+            `filtered fringe: ${FILTERED}`,
+        );
         // Updating a region with queued draws first submits them; the next draw sees the update.
         FRAME(BLUE, () => {
             IMAGE_AT(HALF_RED, 16, 32, 20, 20);
@@ -1198,7 +1293,10 @@ try {
             STATS.drawCalls === 1 && STATS.textureUploads === 0 && STATS.uploadedBytes > 0,
             `steady frame is one stream draw without texture uploads: ${JSON.stringify(STATS)}`,
         );
-        CHECK(DEVICE.stats.bufferAllocations === ALLOCATIONS, 'steady frames reuse the stream buffer');
+        CHECK(
+            DEVICE.stats.bufferAllocations === ALLOCATIONS,
+            'steady frames reuse the stream buffer',
+        );
         CAMERA.setCamera({
             x: 12,
             y: 24,
@@ -1209,7 +1307,10 @@ try {
             WORLD = {};
         CAMERA.planeToScreenInto(15, 28, SCREEN);
         CAMERA.screenToPlaneInto(SCREEN.x, SCREEN.y, WORLD);
-        CHECK(Math.abs(WORLD.x - 15) < 1e-6 && Math.abs(WORLD.y - 28) < 1e-6, 'camera inverse roundtrip');
+        CHECK(
+            Math.abs(WORLD.x - 15) < 1e-6 && Math.abs(WORLD.y - 28) < 1e-6,
+            'camera inverse roundtrip',
+        );
         FRAME([0, 0, 0, 0], () => {
             RECT(12, 24, 2, 2, GREEN);
             RECT(16, 24, 2, 2, GREEN);
@@ -1254,9 +1355,17 @@ try {
         await PAGE.waitForFunction(() => renderProbe.device.state === 'lost');
         assert.equal(await PAGE.evaluate(() => renderProbe.context.beginFrame()), false);
         await PAGE.evaluate(() => renderProbe.loss.restoreContext());
-        await PAGE.waitForFunction(() => renderProbe.device.state === 'ready' && renderProbe.context.state === 'ready');
+        await PAGE.waitForFunction(
+            () => renderProbe.device.state === 'ready' && renderProbe.context.state === 'ready',
+        );
         const RESTORED = await PAGE.evaluate(() => {
-            const { camera: CAMERA, region: REGION, pixel: PIXEL, frame: FRAME, imageAt: IMAGE_AT } = renderProbe;
+            const {
+                camera: CAMERA,
+                region: REGION,
+                pixel: PIXEL,
+                frame: FRAME,
+                imageAt: IMAGE_AT,
+            } = renderProbe;
             CAMERA.setCamera({
                 x: 32,
                 y: 32,
@@ -1271,12 +1380,15 @@ try {
         });
         assert.deepEqual(RESTORED.pixel, [0, 255, 0, 255]);
         assert.equal(RESTORED.error, 0);
-        REPORT.stages.push('WEBGL_lose_context → skipped lost frame → stream, pipeline and atlas region restoration');
+        REPORT.stages.push(
+            'WEBGL_lose_context → skipped lost frame → stream, pipeline and atlas region restoration',
+        );
     } else {
         REPORT.stages.push('WEBGL_lose_context unavailable: restoration not executed');
     }
     REPORT.input = await PAGE.evaluate(async () => {
-        const { ActionState: ACTION_STATE, createDOMInput: CREATE_DOM_INPUT } = await import('/dist/input.js');
+        const { ActionState: ACTION_STATE, createDOMInput: CREATE_DOM_INPUT } =
+            await import('/dist/input.js');
         const CHECK = (condition, message) => {
             if (!condition) {
                 throw new Error(message);
@@ -1327,7 +1439,10 @@ try {
         );
         STATE.consume();
         DISPATCH('pointercancel', 101, 0);
-        CHECK(STATE.sample('hold').held && !STATE.sample('hold').released, 'second touch still holds action');
+        CHECK(
+            STATE.sample('hold').held && !STATE.sample('hold').released,
+            'second touch still holds action',
+        );
         CANVAS.dispatchEvent(
             new KeyboardEvent('keydown', {
                 code: 'KeyQ',
@@ -1337,7 +1452,10 @@ try {
         DISPATCH('lostpointercapture', 102, 0);
         CHECK(STATE.sample('hold').held, 'keyboard source survives pointer cancel');
         window.dispatchEvent(new Event('blur'));
-        CHECK(!STATE.sample('hold').held && STATE.sample('hold').released, 'blur releases remaining source');
+        CHECK(
+            !STATE.sample('hold').held && STATE.sample('hold').released,
+            'blur releases remaining source',
+        );
         CHECK(
             POINTER_EVENTS.map((event) => `${event.type}:${event.pointerId}`).join(',') ===
                 'down:101,down:102,cancel:101,cancel:102',
@@ -1348,10 +1466,16 @@ try {
             'callback original DOM event and CSS sample',
         );
         CHECK(RELEASES.includes('blur'), 'callback blur reason');
-        CHECK(CHANGES.join(',') === 'pressed,released', 'effective input change is immediate and deduplicated');
+        CHECK(
+            CHANGES.join(',') === 'pressed,released',
+            'effective input change is immediate and deduplicated',
+        );
         STATE.pulse('hold');
         STATE.pulse('hold');
-        CHECK(CHANGES.join(',') === 'pressed,released,pulse,pulse', 'each pulse is observed before consume');
+        CHECK(
+            CHANGES.join(',') === 'pressed,released,pulse,pulse',
+            'each pulse is observed before consume',
+        );
         UNSUBSCRIBE();
         STATE.pulse('hold');
         CHECK(CHANGES.length === 4, 'unsubscribed input observer receives nothing');
@@ -1366,7 +1490,10 @@ try {
                 bubbles: true,
             }),
         );
-        CHECK(!STATE.sample('hold').held && !STATE.sample('hold').pressed, 'dispose removes listeners');
+        CHECK(
+            !STATE.sample('hold').held && !STATE.sample('hold').pressed,
+            'dispose removes listeners',
+        );
         return {
             coordinates: POSITION,
             multisource: true,
@@ -1405,7 +1532,10 @@ try {
         ['save', exerciseSave],
         ['workScheduler', exerciseBudgetedScheduler],
         ['reusableMeshes', (p) => exerciseReusableMeshes(p)],
-        ['fontAssets', (p) => exerciseFontAssetLoader(p, `http://127.0.0.1:${SERVER.address().port}`)],
+        [
+            'fontAssets',
+            (p) => exerciseFontAssetLoader(p, `http://127.0.0.1:${SERVER.address().port}`),
+        ],
     ]) {
         try {
             REPORT[NAME] = await CHECK(PAGE);
@@ -1445,12 +1575,14 @@ try {
     assert.equal(ERRORS.length, 0, ERRORS.join('\n'));
     assert.equal(MODULE_ERRORS.length, 0, MODULE_ERRORS.join('\n'));
     assert.deepEqual(
-        REPORT.reusableMeshes?.scenes.map(({ backend, legacyExtensionMasked, legacyExtensionQueries, antialias }) => [
-            backend,
-            legacyExtensionMasked,
-            legacyExtensionQueries,
-            antialias,
-        ]),
+        REPORT.reusableMeshes?.scenes.map(
+            ({ backend, legacyExtensionMasked, legacyExtensionQueries, antialias }) => [
+                backend,
+                legacyExtensionMasked,
+                legacyExtensionQueries,
+                antialias,
+            ],
+        ),
         [
             ['webgl2-core-instanced-mesh', false, 0, false],
             ['webgl2-core-instanced-mesh', true, 0, false],
@@ -1496,7 +1628,8 @@ try {
         };
     });
     assert.ok(
-        REPORT.vectorExample.pixels[0] > 100 && REPORT.vectorExample.pixels[0] > REPORT.vectorExample.pixels[1] * 3,
+        REPORT.vectorExample.pixels[0] > 100 &&
+            REPORT.vectorExample.pixels[0] > REPORT.vectorExample.pixels[1] * 3,
         'native example has group-composited red pixels',
     );
     assert.equal(REPORT.vectorExample.error, 0);
@@ -1510,15 +1643,26 @@ try {
     REPORT.pbrExample = [];
     for (const [NAME, OPTIONS] of [
         ['desktop', { viewport: { width: 1000, height: 700 } }],
-        ['touch', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
+        [
+            'touch',
+            {
+                viewport: { width: 390, height: 844 },
+                hasTouch: true,
+                isMobile: true,
+                deviceScaleFactor: 2,
+            },
+        ],
     ]) {
         const EXAMPLES_PAGE = await browser.newPage(OPTIONS),
             EXAMPLES_ERRORS = [];
         EXAMPLES_PAGE.on('pageerror', (error) => EXAMPLES_ERRORS.push(error.message));
-        const PRESS = (selector) => (NAME === 'touch' ? EXAMPLES_PAGE.tap(selector) : EXAMPLES_PAGE.click(selector));
+        const PRESS = (selector) =>
+            NAME === 'touch' ? EXAMPLES_PAGE.tap(selector) : EXAMPLES_PAGE.click(selector);
         const CHECK_LAYOUT = async (tab) => {
             const LAYOUT = await EXAMPLES_PAGE.evaluate((tabName) => {
-                const CANVAS_RECT = document.querySelector(`#canvas-${tabName}`).getBoundingClientRect();
+                const CANVAS_RECT = document
+                    .querySelector(`#canvas-${tabName}`)
+                    .getBoundingClientRect();
                 return {
                     horizontalOverflow: document.documentElement.scrollWidth - window.innerWidth,
                     canvasBottom: CANVAS_RECT.bottom,
@@ -1529,7 +1673,10 @@ try {
                 };
             }, tab);
             assert.ok(LAYOUT.horizontalOverflow <= 0, `${NAME} ${tab}: no horizontal scroll`);
-            assert.ok(LAYOUT.canvasBottom <= LAYOUT.viewportHeight, `${NAME} ${tab}: canvas inside the first screen`);
+            assert.ok(
+                LAYOUT.canvasBottom <= LAYOUT.viewportHeight,
+                `${NAME} ${tab}: canvas inside the first screen`,
+            );
             assert.ok(
                 LAYOUT.buttonHeights.every((height) => height >= 56),
                 `${NAME} ${tab}: buttons are at least 56px tall`,
@@ -1550,10 +1697,22 @@ try {
             glError: window.renderingExamples.atlas.device.gl.getError(),
         }));
         assert.equal(MIXED_RESULT.mode, 'mixed', `${NAME}: mode button switches`);
-        assert.equal(ARRAY_RESULT.drawCalls, 1, `${NAME}: 240 sprites from 4 atlas regions in one draw call`);
-        assert.equal(MIXED_RESULT.drawCalls, 1, `${NAME}: 240 interleaved rectangles keep the single draw call`);
+        assert.equal(
+            ARRAY_RESULT.drawCalls,
+            1,
+            `${NAME}: 240 sprites from 4 atlas regions in one draw call`,
+        );
+        assert.equal(
+            MIXED_RESULT.drawCalls,
+            1,
+            `${NAME}: 240 interleaved rectangles keep the single draw call`,
+        );
         assert.equal(MIXED_RESULT.glError, 0);
-        assert.notDeepEqual(ARRAY_RESULT.pixels, MIXED_RESULT.pixels, `${NAME}: interleaved rectangles are visible`);
+        assert.notDeepEqual(
+            ARRAY_RESULT.pixels,
+            MIXED_RESULT.pixels,
+            `${NAME}: interleaved rectangles are visible`,
+        );
         REPORT.textureArrayExample.push({
             name: NAME,
             arrayDrawCalls: ARRAY_RESULT.drawCalls,
@@ -1573,11 +1732,18 @@ try {
                 REPEAT = (EXAMPLE.drawFrame(0), [...EXAMPLE.readPixels()]),
                 LATER = (EXAMPLE.drawFrame(400), [...EXAMPLE.readPixels()]);
             document.querySelector('#materials-large').click();
-            const LARGE = { draws: EXAMPLE.draws, surfaces: EXAMPLE.surfaces, count: EXAMPLE.count };
+            const LARGE = {
+                draws: EXAMPLE.draws,
+                surfaces: EXAMPLE.surfaces,
+                count: EXAMPLE.count,
+            };
             const BACKGROUND = [15, 26, 36];
             let covered = 0;
             for (let i = 0; i < FIRST.length; i += 4) {
-                if (Math.abs(FIRST[i] - BACKGROUND[0]) + Math.abs(FIRST[i + 1] - BACKGROUND[1]) > 12) {
+                if (
+                    Math.abs(FIRST[i] - BACKGROUND[0]) + Math.abs(FIRST[i + 1] - BACKGROUND[1]) >
+                    12
+                ) {
                     covered++;
                 }
             }
@@ -1591,13 +1757,26 @@ try {
                 glError: GL.getError(),
             };
         });
-        assert.equal(MATERIALS_RESULT.small.draws, 1, `${NAME}: yarn and sketch actors are one draw`);
+        assert.equal(
+            MATERIALS_RESULT.small.draws,
+            1,
+            `${NAME}: yarn and sketch actors are one draw`,
+        );
         assert.equal(MATERIALS_RESULT.large.draws, 1, `${NAME}: more actors stay one draw`);
-        assert.ok(MATERIALS_RESULT.large.surfaces > MATERIALS_RESULT.small.surfaces, `${NAME}: count button applies`);
+        assert.ok(
+            MATERIALS_RESULT.large.surfaces > MATERIALS_RESULT.small.surfaces,
+            `${NAME}: count button applies`,
+        );
         assert.ok(MATERIALS_RESULT.covered > 2000, `${NAME}: material surfaces cover real pixels`);
         assert.ok(MATERIALS_RESULT.deterministic, `${NAME}: the same time draws the same pixels`);
-        assert.ok(MATERIALS_RESULT.timeChangesPixels, `${NAME}: per-actor time animates the sketch edge`);
-        assert.ok(MATERIALS_RESULT.text.includes('그리기 호출 1회'), `${NAME}: the page reports one draw`);
+        assert.ok(
+            MATERIALS_RESULT.timeChangesPixels,
+            `${NAME}: per-actor time animates the sketch edge`,
+        );
+        assert.ok(
+            MATERIALS_RESULT.text.includes('그리기 호출 1회'),
+            `${NAME}: the page reports one draw`,
+        );
         assert.equal(MATERIALS_RESULT.glError, 0);
         REPORT.materialsExample.push({ name: NAME, ...MATERIALS_RESULT });
 
@@ -1624,11 +1803,24 @@ try {
             RESULT.glError = EXAMPLE.device.gl.getError();
             return RESULT;
         });
-        assert.ok(PAINT_RESULT.linearLeft[0] > PAINT_RESULT.linearLeft[2], `${NAME}: gradient starts red`);
-        assert.ok(PAINT_RESULT.linearRight[2] > PAINT_RESULT.linearRight[0], `${NAME}: gradient ends blue`);
+        assert.ok(
+            PAINT_RESULT.linearLeft[0] > PAINT_RESULT.linearLeft[2],
+            `${NAME}: gradient starts red`,
+        );
+        assert.ok(
+            PAINT_RESULT.linearRight[2] > PAINT_RESULT.linearRight[0],
+            `${NAME}: gradient ends blue`,
+        );
         assert.ok(PAINT_RESULT.inside[1] > 100, `${NAME}: the concave clip keeps its shape`);
-        assert.deepEqual(PAINT_RESULT.notch.slice(0, 3), [15, 26, 36], `${NAME}: the notch stays clipped away`);
-        assert.ok(PAINT_RESULT.unclippedNotch[1] > 100, `${NAME}: without the clip the notch is painted`);
+        assert.deepEqual(
+            PAINT_RESULT.notch.slice(0, 3),
+            [15, 26, 36],
+            `${NAME}: the notch stays clipped away`,
+        );
+        assert.ok(
+            PAINT_RESULT.unclippedNotch[1] > 100,
+            `${NAME}: without the clip the notch is painted`,
+        );
         assert.equal(PAINT_RESULT.clipped, false);
         assert.equal(PAINT_RESULT.glError, 0);
         REPORT.paintExample.push({ name: NAME, ...PAINT_RESULT });
@@ -1642,10 +1834,18 @@ try {
             return { first: FIRST, before: BEFORE };
         });
         await EXAMPLES_PAGE.selectOption('#pbr-mode', 'albedo');
-        const ALBEDO_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(120, 200));
-        assert.notDeepEqual(ALBEDO_PIXEL, PBR_RESULT.first, 'PBR lighting changes the material pixels');
+        const ALBEDO_PIXEL = await EXAMPLES_PAGE.evaluate(() =>
+            window.renderingExamples.pbr.readPixel(120, 200),
+        );
+        assert.notDeepEqual(
+            ALBEDO_PIXEL,
+            PBR_RESULT.first,
+            'PBR lighting changes the material pixels',
+        );
         await EXAMPLES_PAGE.selectOption('#pbr-mode', 'fast');
-        const FAST_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(120, 200));
+        const FAST_PIXEL = await EXAMPLES_PAGE.evaluate(() =>
+            window.renderingExamples.pbr.readPixel(120, 200),
+        );
         assert.notDeepEqual(FAST_PIXEL, ALBEDO_PIXEL, 'Lit responds to lights');
         assert.match(await EXAMPLES_PAGE.locator('#pbr-lighting-model').textContent(), /Phong/);
         await EXAMPLES_PAGE.selectOption('#pbr-mode', 'unlit');
@@ -1659,9 +1859,13 @@ try {
         assert.equal(await EXAMPLES_PAGE.isChecked('#pbr-normal'), false);
         await PRESS('#pbr-normal');
         await EXAMPLES_PAGE.selectOption('#pbr-output', 'ldr');
-        const LDR_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(600, 200));
+        const LDR_PIXEL = await EXAMPLES_PAGE.evaluate(() =>
+            window.renderingExamples.pbr.readPixel(600, 200),
+        );
         await EXAMPLES_PAGE.selectOption('#pbr-output', 'hdr');
-        const HDR_PIXEL = await EXAMPLES_PAGE.evaluate(() => window.renderingExamples.pbr.readPixel(600, 200));
+        const HDR_PIXEL = await EXAMPLES_PAGE.evaluate(() =>
+            window.renderingExamples.pbr.readPixel(600, 200),
+        );
         assert.notDeepEqual(HDR_PIXEL, LDR_PIXEL, 'HDR output retains bright emission and bloom');
         await EXAMPLES_PAGE.selectOption('#pbr-shadow-steps', '0');
         assert.match(await EXAMPLES_PAGE.locator('#pbr-shadow-cost').textContent(), /꺼짐/);
@@ -1678,7 +1882,11 @@ try {
         await PRESS('#pbr-tiles');
         const CHANGED = await EXAMPLES_PAGE.evaluate(() => {
             const EXAMPLE = window.renderingExamples.pbr;
-            return { count: EXAMPLE.count, lights: EXAMPLE.activeLights, error: EXAMPLE.device.gl.getError() };
+            return {
+                count: EXAMPLE.count,
+                lights: EXAMPLE.activeLights,
+                error: EXAMPLE.device.gl.getError(),
+            };
         });
         assert.deepEqual(CHANGED, { count: 100, lights: 4, error: 0 });
         await EXAMPLES_PAGE.selectOption('#pbr-count', '4');
@@ -1715,11 +1923,17 @@ try {
     );
     await PREVIEW_PAGE.waitForFunction(() => window.inputPreviewDemo?.diagnostics.frames > 10);
     await PREVIEW_PAGE.locator('canvas').focus();
-    const NEXT_BOUNDARY = await PREVIEW_PAGE.evaluate(() => inputPreviewDemo.diagnostics.authorityTick);
-    await PREVIEW_PAGE.waitForFunction((t) => inputPreviewDemo.diagnostics.authorityTick > t, NEXT_BOUNDARY, {
-        timeout: 1500,
-        polling: 'raf',
-    });
+    const NEXT_BOUNDARY = await PREVIEW_PAGE.evaluate(
+        () => inputPreviewDemo.diagnostics.authorityTick,
+    );
+    await PREVIEW_PAGE.waitForFunction(
+        (t) => inputPreviewDemo.diagnostics.authorityTick > t,
+        NEXT_BOUNDARY,
+        {
+            timeout: 1500,
+            polling: 'raf',
+        },
+    );
     const BEFORE_PREVIEW = await PREVIEW_PAGE.evaluate(() => window.inputPreviewDemo.diagnostics);
     await PREVIEW_PAGE.evaluate(() => {
         window.inputEventAt = performance.now();
@@ -1740,7 +1954,9 @@ try {
         },
     );
     const FIRST_RESPONSE = await PREVIEW_PAGE.evaluate(() => window.inputPreviewDemo.diagnostics);
-    const INPUT_TO_DISPLAY_MS = await PREVIEW_PAGE.evaluate(() => performance.now() - window.inputEventAt);
+    const INPUT_TO_DISPLAY_MS = await PREVIEW_PAGE.evaluate(
+        () => performance.now() - window.inputEventAt,
+    );
     assert.ok(
         FIRST_RESPONSE.authorityX < BEFORE_PREVIEW.authorityX + 8,
         'preview responds before delayed authority confirmation',
@@ -1771,7 +1987,11 @@ try {
         SMOOTH_HOLD.slice(1).every((x, i) => Math.abs(x - SMOOTH_HOLD[i]) < 20),
         'preview does not jump a whole simulation step per RAF',
     );
-    assert.equal(FIRST_RESPONSE.remoteX, 575, 'remote authoritative identity is not replaced by local prediction');
+    assert.equal(
+        FIRST_RESPONSE.remoteX,
+        575,
+        'remote authoritative identity is not replaced by local prediction',
+    );
     assert.ok(
         INPUT_TO_DISPLAY_MS < 400,
         `local response did not reach its first sampled render within 400ms: ${INPUT_TO_DISPLAY_MS}ms`,
@@ -1780,7 +2000,15 @@ try {
         const { renderer: RENDERER } = window.inputPreviewDemo,
             GL = RENDERER.device.gl,
             PIXELS = new Uint8Array(RENDERER.canvas.width * RENDERER.canvas.height * 4);
-        GL.readPixels(0, 0, RENDERER.canvas.width, RENDERER.canvas.height, GL.RGBA, GL.UNSIGNED_BYTE, PIXELS);
+        GL.readPixels(
+            0,
+            0,
+            RENDERER.canvas.width,
+            RENDERER.canvas.height,
+            GL.RGBA,
+            GL.UNSIGNED_BYTE,
+            PIXELS,
+        );
         let green = 0;
         for (let i = 0; i < PIXELS.length; i += 4) {
             if (PIXELS[i + 1] > 180 && PIXELS[i] < 90 && PIXELS[i + 2] > 70) {
@@ -1848,10 +2076,14 @@ try {
     );
     await PREVIEW_PAGE.evaluate(() => window.inputPreviewDemo.diagnostics.displayedX);
     await PREVIEW_PAGE.keyboard.press('Space');
-    await PREVIEW_PAGE.waitForFunction(() => inputPreviewDemo.diagnostics.displayFlash > 0.1, undefined, {
-        timeout: 1500,
-        polling: 'raf',
-    });
+    await PREVIEW_PAGE.waitForFunction(
+        () => inputPreviewDemo.diagnostics.displayFlash > 0.1,
+        undefined,
+        {
+            timeout: 1500,
+            polling: 'raf',
+        },
+    );
     await PREVIEW_PAGE.waitForFunction(
         () => window.inputPreviewDemo.diagnostics.confirmedCommandSequence > 0,
         undefined,
@@ -1860,7 +2092,9 @@ try {
             polling: 'raf',
         },
     );
-    const CAPTURE_METADATA = await PREVIEW_PAGE.evaluate(() => inputPreviewDemo.session.localInputState);
+    const CAPTURE_METADATA = await PREVIEW_PAGE.evaluate(
+        () => inputPreviewDemo.session.localInputState,
+    );
     assert.equal(
         CAPTURE_METADATA.capture.executeTick - CAPTURE_METADATA.capture.captureTick,
         2,
@@ -1876,7 +2110,9 @@ try {
         0,
         'detached fork tick/command guards reject compressed gaps or changed execution T',
     );
-    const BEFORE_DIRECTION_SWITCH = await PREVIEW_PAGE.evaluate(() => window.inputPreviewDemo.diagnostics.displayedX);
+    const BEFORE_DIRECTION_SWITCH = await PREVIEW_PAGE.evaluate(
+        () => window.inputPreviewDemo.diagnostics.displayedX,
+    );
     await PREVIEW_PAGE.evaluate(() =>
         document.querySelector('canvas').dispatchEvent(
             new KeyboardEvent('keydown', {
@@ -1901,22 +2137,28 @@ try {
             }),
         ),
     );
-    const ROLL_COUNT_BEFORE = await PREVIEW_PAGE.evaluate(() => window.inputPreviewDemo.diagnostics.lastConfirm);
+    const ROLL_COUNT_BEFORE = await PREVIEW_PAGE.evaluate(
+        () => window.inputPreviewDemo.diagnostics.lastConfirm,
+    );
     await PREVIEW_PAGE.evaluate(() => window.inputPreviewDemo.forceCollision());
     await PREVIEW_PAGE.waitForFunction(() => window.inputPreviewDemo.diagnostics.displayedX > 650, {
         timeout: 1500,
     });
     await PREVIEW_PAGE.waitForFunction(
         () =>
-            Math.abs(window.inputPreviewDemo.diagnostics.displayedX - window.inputPreviewDemo.diagnostics.authorityX) <
-            2,
+            Math.abs(
+                window.inputPreviewDemo.diagnostics.displayedX -
+                    window.inputPreviewDemo.diagnostics.authorityX,
+            ) < 2,
         {
             timeout: 1500,
         },
     );
     await PREVIEW_PAGE.locator('#preview').uncheck();
     await PREVIEW_PAGE.locator('canvas').focus();
-    const OFF_AUTHORITY_BEFORE = await PREVIEW_PAGE.evaluate(() => window.inputPreviewDemo.diagnostics.authorityX);
+    const OFF_AUTHORITY_BEFORE = await PREVIEW_PAGE.evaluate(
+        () => window.inputPreviewDemo.diagnostics.authorityX,
+    );
     await PREVIEW_PAGE.evaluate(() =>
         document.querySelector('canvas').dispatchEvent(
             new KeyboardEvent('keydown', {
@@ -1987,9 +2229,12 @@ try {
     );
     await PREVIEW_PAGE.evaluate(() => window.inputPreviewDemo.dispose());
     REPORT.manualOwnerRelease = await PREVIEW_PAGE.evaluate(async () => {
-        const { createLoop: CREATE_LOOP, LocalInputPreview: LOCAL_INPUT_PREVIEW } = await import('/dist/simloop.js');
-        const { createSession: CREATE_SESSION, profiles: PROFILES } = await import('/dist/rollback.js');
-        const { ActionState: ACTION_STATE, createDOMInput: CREATE_DOM_INPUT } = await import('/dist/input.js');
+        const { createLoop: CREATE_LOOP, LocalInputPreview: LOCAL_INPUT_PREVIEW } =
+            await import('/dist/simloop.js');
+        const { createSession: CREATE_SESSION, profiles: PROFILES } =
+            await import('/dist/rollback.js');
+        const { ActionState: ACTION_STATE, createDOMInput: CREATE_DOM_INPUT } =
+            await import('/dist/input.js');
         const STATE = {
                 x: 0,
                 tick: 0,
@@ -2233,7 +2478,9 @@ try {
                 SESSION.localInputState.capture.input[0] !== 0 ||
                 SESSION.localInputState.executedInput[0] !== 0
             ) {
-                throw Error('manual owner retained stale held cache after the reserved release frame');
+                throw Error(
+                    'manual owner retained stale held cache after the reserved release frame',
+                );
             }
             if (
                 STATE.edges !== 1 ||
@@ -2272,7 +2519,9 @@ try {
                     STATE.edges !== PREVIOUS_EDGES + 1 ||
                     SESSION.localInputState.executedCommandSequence !== STATE.edges
                 ) {
-                    throw Error(BOUNDARY + ' lost or duplicated an observed edge before tick consumption');
+                    throw Error(
+                        BOUNDARY + ' lost or duplicated an observed edge before tick consumption',
+                    );
                 }
                 if (STATE.x !== HELD_X) {
                     throw Error(BOUNDARY + ' restored stale held input');
@@ -2408,7 +2657,15 @@ try {
             MESHES.flush();
             DEVICE.endFrame();
             const PIXELS = new Uint8Array(CANVAS.width * CANVAS.height * 4);
-            DEVICE.gl.readPixels(0, 0, CANVAS.width, CANVAS.height, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+            DEVICE.gl.readPixels(
+                0,
+                0,
+                CANVAS.width,
+                CANVAS.height,
+                DEVICE.gl.RGBA,
+                DEVICE.gl.UNSIGNED_BYTE,
+                PIXELS,
+            );
             return PIXELS;
         };
         const FIRST = CAPTURE(987.5),
@@ -2438,8 +2695,15 @@ try {
     });
     assert.equal(SKETCH_PIXEL_PARITY.glError, 0);
     assert.equal(SKETCH_PIXEL_PARITY.morphCount, 2);
-    assert.ok(SKETCH_PIXEL_PARITY.changedChannels > 0, 'animated sketch morphs change actual WebGL pixels');
-    assert.equal(SKETCH_PIXEL_PARITY.repeatedChannels, 0, 'the same sketch time reproduces identical WebGL pixels');
+    assert.ok(
+        SKETCH_PIXEL_PARITY.changedChannels > 0,
+        'animated sketch morphs change actual WebGL pixels',
+    );
+    assert.equal(
+        SKETCH_PIXEL_PARITY.repeatedChannels,
+        0,
+        'the same sketch time reproduces identical WebGL pixels',
+    );
     assert.equal(VECTOR_ASSET_ERRORS.length, 0, VECTOR_ASSET_ERRORS.join('\n'));
     await VECTOR_ASSET_PAGE.evaluate(() => {
         const DEMO = window.vectorAssetDemo;
@@ -2525,13 +2789,25 @@ try {
     });
     const STARTUP_ERRORS = [];
     STARTUP_PAGE.on('pageerror', (error) => STARTUP_ERRORS.push(error.message));
-    await STARTUP_PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/interpolation/examples/index.html`);
+    await STARTUP_PAGE.goto(
+        `http://127.0.0.1:${SERVER.address().port}/modules/interpolation/examples/index.html`,
+    );
     const LOADED_STARTUP = await STARTUP_PAGE.evaluate(
-        async ({ expectedSha256, nodeGeometrySha256, legacyNodeGeometrySha256, lowQualityExpected, sourcePath }) => {
-            const { createVectorAssetLoader: CREATE_VECTOR_ASSET_LOADER, VECTOR_ASSET_QUALITY_PRESETS } =
-                await import('/dist/vector-assets-loader.js');
-            const { createVectorActor: CREATE_VECTOR_ACTOR } = await import('/dist/vector-assets.js');
-            const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } = await import('/dist/rendering.js');
+        async ({
+            expectedSha256,
+            nodeGeometrySha256,
+            legacyNodeGeometrySha256,
+            lowQualityExpected,
+            sourcePath,
+        }) => {
+            const {
+                createVectorAssetLoader: CREATE_VECTOR_ASSET_LOADER,
+                VECTOR_ASSET_QUALITY_PRESETS,
+            } = await import('/dist/vector-assets-loader.js');
+            const { createVectorActor: CREATE_VECTOR_ACTOR } =
+                await import('/dist/vector-assets.js');
+            const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } =
+                await import('/dist/rendering.js');
             const URL_LOCAL = '/modules/vector-assets/assets/seed-scout.svg';
             const LOADER = CREATE_VECTOR_ASSET_LOADER({
                 maxEntries: 2,
@@ -2546,14 +2822,18 @@ try {
                 LOADER.load(URL_LOCAL, OPTIONS),
             ]);
             if (COMPILED_ASSET !== SAME_COMPILED_ASSET || LOADER.size !== 1) {
-                throw new Error('Concurrent SVG startup loads did not share the cached compilation');
+                throw new Error(
+                    'Concurrent SVG startup loads did not share the cached compilation',
+                );
             }
             const EXPLICIT_DEFAULT_ASSET = await LOADER.load(URL_LOCAL, {
                 ...OPTIONS,
                 ...VECTOR_ASSET_QUALITY_PRESETS.standard,
             });
             if (EXPLICIT_DEFAULT_ASSET !== COMPILED_ASSET) {
-                throw new Error('Explicit standard SVG quality did not normalize to the shared cache key');
+                throw new Error(
+                    'Explicit standard SVG quality did not normalize to the shared cache key',
+                );
             }
             const COARSE_ARC_OPTIONS = {
                 ...OPTIONS,
@@ -2567,20 +2847,26 @@ try {
                 COARSE_ARC_ASSET === COMPILED_ASSET ||
                 LOADER.size !== 2
             ) {
-                throw new Error('Distinct stroke arc quality did not use its own cached compilation');
+                throw new Error(
+                    'Distinct stroke arc quality did not use its own cached compilation',
+                );
             }
             if (
                 COMPILED_ASSET.compilerOptions.curveSegments !== 4 ||
                 COMPILED_ASSET.compilerOptions.strokeArcDivisions !== 2 ||
                 COARSE_ARC_ASSET.compilerOptions.strokeArcDivisions !== 8
             ) {
-                throw new Error('Browser loader did not record the standard or selected stroke arc quality');
+                throw new Error(
+                    'Browser loader did not record the standard or selected stroke arc quality',
+                );
             }
             if (
                 JSON.stringify(Array.from(COMPILED_ASSET.geometry.indices)) ===
                 JSON.stringify(Array.from(COARSE_ARC_ASSET.geometry.indices))
             ) {
-                throw new Error('Non-default round stroke arc quality produced the default triangle list');
+                throw new Error(
+                    'Non-default round stroke arc quality produced the default triangle list',
+                );
             }
             if (COMPILED_ASSET.sourceSha256 !== expectedSha256 || 'sourcePaths' in COMPILED_ASSET) {
                 throw new Error('Loaded SVG hash or default debug-data policy is incorrect');
@@ -2607,7 +2893,9 @@ try {
                     new TextEncoder().encode(JSON.stringify(CANONICAL(COMPILED_ASSET.geometry))),
                 ),
             );
-            const BROWSER_GEOMETRY_SHA256 = [...DIGEST].map((value) => value.toString(16).padStart(2, '0')).join('');
+            const BROWSER_GEOMETRY_SHA256 = [...DIGEST]
+                .map((value) => value.toString(16).padStart(2, '0'))
+                .join('');
             if (BROWSER_GEOMETRY_SHA256 !== nodeGeometrySha256) {
                 throw new Error('Browser and Node SVG compiler geometry differ');
             }
@@ -2626,7 +2914,9 @@ try {
                 .map((value) => value.toString(16).padStart(2, '0'))
                 .join('');
             if (LEGACY_GEOMETRY_SHA256 !== legacyNodeGeometrySha256) {
-                throw new Error('Explicit 16/12 browser quality differs from the preserved Node geometry');
+                throw new Error(
+                    'Explicit 16/12 browser quality differs from the preserved Node geometry',
+                );
             }
             const LOW_QUALITY_RESULTS = [];
             let previousQualityAsset = COMPILED_ASSET;
@@ -2640,14 +2930,21 @@ try {
                     LOADER.load(URL_LOCAL, QUALITY_OPTIONS),
                     LOADER.load(URL_LOCAL, QUALITY_OPTIONS),
                 ]);
-                if (QUALITY_ASSET !== SAME_QUALITY_ASSET || QUALITY_ASSET === previousQualityAsset) {
-                    throw new Error(`Low SVG quality ${VALUE}/${VALUE} did not use its own stable cache entry`);
+                if (
+                    QUALITY_ASSET !== SAME_QUALITY_ASSET ||
+                    QUALITY_ASSET === previousQualityAsset
+                ) {
+                    throw new Error(
+                        `Low SVG quality ${VALUE}/${VALUE} did not use its own stable cache entry`,
+                    );
                 }
                 if (
                     !QUALITY_ASSET.geometry.vertices.every(Number.isFinite) ||
                     QUALITY_ASSET.geometry.indices.length % 3
                 ) {
-                    throw new Error(`Low SVG quality ${VALUE}/${VALUE} produced invalid triangle buffers`);
+                    throw new Error(
+                        `Low SVG quality ${VALUE}/${VALUE} produced invalid triangle buffers`,
+                    );
                 }
                 const QUALITY_DIGEST = new Uint8Array(
                     await crypto.subtle.digest(
@@ -2659,7 +2956,9 @@ try {
                     .map((number) => number.toString(16).padStart(2, '0'))
                     .join('');
                 if (QUALITY_GEOMETRY_SHA256 !== GEOMETRY_SHA256) {
-                    throw new Error(`Browser and Node geometry differ at low quality ${VALUE}/${VALUE}`);
+                    throw new Error(
+                        `Browser and Node geometry differ at low quality ${VALUE}/${VALUE}`,
+                    );
                 }
                 LOW_QUALITY_RESULTS.push({
                     value: VALUE,
@@ -2784,13 +3083,17 @@ try {
     });
     const CENTERED_ERRORS = [];
     CENTERED_PAGE.on('pageerror', (error) => CENTERED_ERRORS.push(error.message));
-    await CENTERED_PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/interpolation/examples/index.html`);
+    await CENTERED_PAGE.goto(
+        `http://127.0.0.1:${SERVER.address().port}/modules/interpolation/examples/index.html`,
+    );
     const CENTERED_RESULT = await CENTERED_PAGE.evaluate(
         async ({ sourcePath, sourceSha256, nodeGeometrySha256 }) => {
             const { createVectorAssetLoader: CREATE_VECTOR_ASSET_LOADER } =
                 await import('/dist/vector-assets-loader.js');
-            const { createVectorActor: CREATE_VECTOR_ACTOR } = await import('/dist/vector-assets.js');
-            const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } = await import('/dist/rendering.js');
+            const { createVectorActor: CREATE_VECTOR_ACTOR } =
+                await import('/dist/vector-assets.js');
+            const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } =
+                await import('/dist/rendering.js');
             const URL_LOCAL = '/modules/vector-assets/tests/centered-viewbox.svg';
             const LOADER = CREATE_VECTOR_ASSET_LOADER({
                 maxEntries: 4,
@@ -2809,7 +3112,9 @@ try {
                 NORMALIZED_ASSET.sourceSha256 !== sourceSha256 ||
                 JSON.stringify(NORMALIZED_ASSET.viewBox) !== JSON.stringify([-36, -40, 72, 80])
             ) {
-                throw new Error('Centered SVG result did not retain the original byte digest and viewBox');
+                throw new Error(
+                    'Centered SVG result did not retain the original byte digest and viewBox',
+                );
             }
             const CANONICAL = (value) => {
                 if (ArrayBuffer.isView(value)) {
@@ -2829,7 +3134,10 @@ try {
             };
             const DIGEST = async (value) => {
                 const BYTES = new Uint8Array(
-                    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(CANONICAL(value)))),
+                    await crypto.subtle.digest(
+                        'SHA-256',
+                        new TextEncoder().encode(JSON.stringify(CANONICAL(value))),
+                    ),
                 );
                 return [...BYTES].map((item) => item.toString(16).padStart(2, '0')).join('');
             };
@@ -2869,8 +3177,12 @@ try {
             METADATA_NODE.textContent = JSON.stringify(METADATA);
             const NORMALIZED_TEXT = new XMLSerializer().serializeToString(SVG_DOCUMENT);
             const NORMALIZED_BYTES = new TextEncoder().encode(NORMALIZED_TEXT);
-            const NORMALIZED_DIGEST = new Uint8Array(await crypto.subtle.digest('SHA-256', NORMALIZED_BYTES));
-            const NORMALIZED_HASH = [...NORMALIZED_DIGEST].map((item) => item.toString(16).padStart(2, '0')).join('');
+            const NORMALIZED_DIGEST = new Uint8Array(
+                await crypto.subtle.digest('SHA-256', NORMALIZED_BYTES),
+            );
+            const NORMALIZED_HASH = [...NORMALIZED_DIGEST]
+                .map((item) => item.toString(16).padStart(2, '0'))
+                .join('');
             const BLOB_URL = URL.createObjectURL(
                 new Blob([NORMALIZED_BYTES], {
                     type: 'image/svg+xml',
@@ -2889,8 +3201,13 @@ try {
             if ((await DIGEST(referenceAsset.geometry)) !== nodeGeometrySha256) {
                 throw new Error('Legacy-normalized SVG reference geometry differs');
             }
-            if (JSON.stringify(NORMALIZED_ASSET.metadata) !== JSON.stringify(referenceAsset.metadata)) {
-                throw new Error('Centered compiler changed parts, pivots, sockets, or non-empty clip poses');
+            if (
+                JSON.stringify(NORMALIZED_ASSET.metadata) !==
+                JSON.stringify(referenceAsset.metadata)
+            ) {
+                throw new Error(
+                    'Centered compiler changed parts, pivots, sockets, or non-empty clip poses',
+                );
             }
             if (
                 JSON.stringify(NORMALIZED_ASSET.metadata.parts.map((part) => part.pivot)) !==
@@ -2902,7 +3219,10 @@ try {
             ) {
                 throw new Error('Centered part pivots were not preserved');
             }
-            if (JSON.stringify(NORMALIZED_ASSET.metadata.sockets.grip.point) !== JSON.stringify([-12, -18])) {
+            if (
+                JSON.stringify(NORMALIZED_ASSET.metadata.sockets.grip.point) !==
+                JSON.stringify([-12, -18])
+            ) {
                 throw new Error('Centered socket coordinates were not preserved');
             }
             const CANVAS = window.document.createElement('canvas');
@@ -2940,7 +3260,15 @@ try {
                 MESHES.flush();
                 DEVICE.endFrame();
                 const PIXELS = new Uint8Array(200 * 220 * 4);
-                DEVICE.gl.readPixels(0, 0, 200, 220, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                DEVICE.gl.readPixels(
+                    0,
+                    0,
+                    200,
+                    220,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    PIXELS,
+                );
                 return PIXELS;
             };
             const FRAME_HASHES = [];
@@ -2952,7 +3280,9 @@ try {
                 const COMPILED_PIXELS = CAPTURE(NORMALIZED_ACTOR, TIME_MS);
                 const LEGACY_PIXELS = CAPTURE(REFERENCE_ACTOR, TIME_MS);
                 if (COMPILED_PIXELS.some((channel, index) => channel !== LEGACY_PIXELS[index])) {
-                    throw new Error(`Centered SVG WebGL pixels differ from the previous normalizer at ${TIME_MS}ms`);
+                    throw new Error(
+                        `Centered SVG WebGL pixels differ from the previous normalizer at ${TIME_MS}ms`,
+                    );
                 }
                 FRAME_HASHES.push(await DIGEST(COMPILED_PIXELS));
                 for (let index = 0; index < COMPILED_PIXELS.length; index += 4) {
