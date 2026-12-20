@@ -69,7 +69,9 @@ export interface SimulationPacketTransport extends Transport, SimulationPacketEn
     close(): void;
 }
 
-export function createSimulationPacketTransport(options: SimulationPacketOptions): SimulationPacketTransport;
+export function createSimulationPacketTransport(
+    options: SimulationPacketOptions,
+): SimulationPacketTransport;
 export function bindSimulationPacketTransport(
     options: SimulationPacketOptions & {
         transport: Transport;

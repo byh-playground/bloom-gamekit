@@ -17,7 +17,10 @@ import { createStore } from '../../../dist/store.js';
 import { createBm } from '../../../dist/bm.js';
 const STORE = createStore({ adapter: paymentsAdapter });
 await STORE.refresh();
-const BM = createBm({ adapter: adsAdapter, suppress: (type) => type === 'interstitial' && STORE.owns('no_ads') });
+const BM = createBm({
+    adapter: adsAdapter,
+    suppress: (type) => type === 'interstitial' && STORE.owns('no_ads'),
+});
 const RESULT = await STORE.purchase('no_ads');
 if (RESULT.status === 'purchased') hideAds();
 ```

@@ -125,7 +125,10 @@ const GROUP = { id: 'region', epoch: 5, hostId: 'relay', hostKind: 'server', pla
 const HOST = createRegionInputHost({ group: GROUP });
 assert.equal(HOST.submit('relay', 0, Uint8Array.of(9)), false);
 const ERRORS = [];
-const RELAY = createRegionInputRelay({ host: HOST, onPeerError: (_error, playerId) => ERRORS.push(playerId) });
+const RELAY = createRegionInputRelay({
+    host: HOST,
+    onPeerError: (_error, playerId) => ERRORS.push(playerId),
+});
 const CLIENTS = new Map();
 for (const PLAYER of PLAYERS) {
     const LINK = pair();
@@ -140,7 +143,11 @@ for (const PLAYER of PLAYERS) {
         },
     });
     RELAY.attach(PLAYER, LINK.a);
-    const CLIENT = createRegionInputClient({ replica: REPLICA, localPlayerId: PLAYER, transport: LINK.b });
+    const CLIENT = createRegionInputClient({
+        replica: REPLICA,
+        localPlayerId: PLAYER,
+        transport: LINK.b,
+    });
     CLIENTS.set(PLAYER, { client: CLIENT, replica: REPLICA, link: LINK, total: () => total });
 }
 assert.equal(CLIENTS.get('alice').client.submit(0, Uint8Array.of(3)), true);
@@ -193,7 +200,13 @@ for (const ENTRY of CLIENTS.values()) {
 console.log('External rollback relay and input-only server host: PASS');
 
 async function verifyImmediateInput() {
-    const GROUP = { id: 'immediate', epoch: 0, hostId: 'relay', hostKind: 'server', players: ['a', 'b'] };
+    const GROUP = {
+        id: 'immediate',
+        epoch: 0,
+        hostId: 'relay',
+        hostKind: 'server',
+        players: ['a', 'b'],
+    };
     const HOST = createRegionInputHost({ group: GROUP, options: { inputDelayTicks: 0 } });
     const RELAY = createRegionInputRelay({ host: HOST });
     const CLIENTS = GROUP.players.map((localPlayerId) => {
@@ -206,7 +219,11 @@ async function verifyImmediateInput() {
             },
         });
         RELAY.attach(localPlayerId, LINK.a);
-        const CLIENT = createRegionInputClient({ replica: REPLICA, localPlayerId, transport: LINK.b });
+        const CLIENT = createRegionInputClient({
+            replica: REPLICA,
+            localPlayerId,
+            transport: LINK.b,
+        });
         return { link: LINK, replica: REPLICA, client: CLIENT, applied: APPLIED };
     });
     const PLAYER = CLIENTS[0];
@@ -268,7 +285,9 @@ async function verifyImmediateInput() {
             ENTRY.link.b.close();
         }
     }
-    console.log('Immediate input before seal; ordered edges, held dedupe, release and rejection: PASS');
+    console.log(
+        'Immediate input before seal; ordered edges, held dedupe, release and rejection: PASS',
+    );
 }
 await verifyImmediateInput();
 
@@ -287,7 +306,9 @@ async function verifyMultiplayerAdmission() {
     });
     HTTP.listen(0, '127.0.0.1');
     await once(HTTP, 'listening');
-    const PROBE = createHttpMultiplayerProbe({ url: `http://127.0.0.1:${HTTP.address().port}/health` });
+    const PROBE = createHttpMultiplayerProbe({
+        url: `http://127.0.0.1:${HTTP.address().port}/health`,
+    });
     const VERSIONED_GATE = createMultiplayerAvailability({ ...LOCAL, probe: PROBE });
     const LEGACY_GATE = createMultiplayerAvailability({ ...LEGACY, probe: PROBE });
     try {
@@ -304,9 +325,18 @@ async function verifyMultiplayerAdmission() {
         ];
         for (const [BODY, EXPECTED_VERSIONED, EXPECTED_LEGACY] of CASES) {
             report = BODY;
-            const [VERSIONED, UNVERSIONED] = await Promise.all([VERSIONED_GATE.check(), LEGACY_GATE.check()]);
-            assert.deepEqual(VERSIONED, { status: EXPECTED_VERSIONED, canJoin: EXPECTED_VERSIONED === 'ready' });
-            assert.deepEqual(UNVERSIONED, { status: EXPECTED_LEGACY, canJoin: EXPECTED_LEGACY === 'ready' });
+            const [VERSIONED, UNVERSIONED] = await Promise.all([
+                VERSIONED_GATE.check(),
+                LEGACY_GATE.check(),
+            ]);
+            assert.deepEqual(VERSIONED, {
+                status: EXPECTED_VERSIONED,
+                canJoin: EXPECTED_VERSIONED === 'ready',
+            });
+            assert.deepEqual(UNVERSIONED, {
+                status: EXPECTED_LEGACY,
+                canJoin: EXPECTED_LEGACY === 'ready',
+            });
         }
         assert.equal(matchesMultiplayerVersion(LOCAL, { ...LOCAL }), true);
         for (const REMOTE of [OTHER_VERSION, OTHER_PROTOCOL, LEGACY, undefined]) {

@@ -1,4 +1,11 @@
-import { nostrOrder, nostrBytesToNumber, nostrToHex, nostrFromHex, nostrPublicKey, nostrSign } from './nostr-crypto.js';
+import {
+    nostrOrder,
+    nostrBytesToNumber,
+    nostrToHex,
+    nostrFromHex,
+    nostrPublicKey,
+    nostrSign,
+} from './nostr-crypto.js';
 import { integer } from '../deterministic/utilities.js';
 import { createSave as CREATE_SAVE, SaveError as SAVE_ERROR } from '../save/index.js';
 const HEX32 = /^[0-9a-f]{64}$/;
@@ -81,7 +88,8 @@ const IDENTITY_SAVE = ({ adapter, key }, { namespace, room }) => ({
             !Number.isSafeInteger(VALUE.expiresAt) ||
             VALUE.expiresAt - VALUE.createdAt > DAY_MS ||
             (VALUE.sessionId !== null &&
-                (typeof VALUE.sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(VALUE.sessionId))) ||
+                (typeof VALUE.sessionId !== 'string' ||
+                    !/^[A-Za-z0-9_-]{1,128}$/.test(VALUE.sessionId))) ||
             !Array.isArray(VALUE.players) ||
             VALUE.players.length > 5 ||
             VALUE.players.some((id) => !HEX32.test(id)) ||

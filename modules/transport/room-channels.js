@@ -49,7 +49,12 @@ export function createRoomChannels({ onError, onSendFailure }) {
     }
     function flush() {
         const CHANNEL = appChannel;
-        while (CHANNEL && queue.length && CHANNEL.readyState === 'open' && CHANNEL.bufferedAmount < APP_HIGH_WATER) {
+        while (
+            CHANNEL &&
+            queue.length &&
+            CHANNEL.readyState === 'open' &&
+            CHANNEL.bufferedAmount < APP_HIGH_WATER
+        ) {
             const FRAME = queue.shift();
             queuedBytes -= FRAME.length;
             try {
@@ -121,13 +126,21 @@ export function createRoomChannels({ onError, onSendFailure }) {
         attach({ inputs, control, app }) {
             const CARRIER = new WebRTCTransport({ inputChannel: inputs, controlChannel: control });
             netcode = CARRIER;
-            unsubscribeNetcode = CARRIER.subscribe((packet) => deliver(NETCODE_LISTENERS, packet, 'listener'));
+            unsubscribeNetcode = CARRIER.subscribe((packet) =>
+                deliver(NETCODE_LISTENERS, packet, 'listener'),
+            );
             app.binaryType = 'arraybuffer';
             app.bufferedAmountLowThreshold = APP_LOW_WATER;
             app.onbufferedamountlow = flush;
             app.onmessage = (event) => {
-                if (!(event.data instanceof ArrayBuffer) || event.data.byteLength > APP_MESSAGE_LIMIT) {
-                    onError('app-frame', new TypeError('app frames must be binary and at most ' + APP_MESSAGE_LIMIT));
+                if (
+                    !(event.data instanceof ArrayBuffer) ||
+                    event.data.byteLength > APP_MESSAGE_LIMIT
+                ) {
+                    onError(
+                        'app-frame',
+                        new TypeError('app frames must be binary and at most ' + APP_MESSAGE_LIMIT),
+                    );
                     return;
                 }
                 deliver(APP_LISTENERS, new Uint8Array(event.data), 'listener');

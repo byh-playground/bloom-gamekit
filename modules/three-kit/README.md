@@ -82,7 +82,11 @@ const ground = mergeShapes(THREE, {
     ring: new THREE.RingGeometry(0.3, 0.34, 40),
     dot: new THREE.CircleGeometry(0.16, 28),
 });
-const marks = new InstanceLayer(THREE, { geometry: ground.geometry, capacity: 48, side: THREE.DoubleSide });
+const marks = new InstanceLayer(THREE, {
+    geometry: ground.geometry,
+    capacity: 48,
+    side: THREE.DoubleSide,
+});
 scene.add(marks.mesh);
 marks.begin();
 marks.add(matrix, color, 0.6, ground.shapes.ring); // 프레임마다
@@ -115,7 +119,9 @@ scene.add(batch.root);
 const parts = new PartList(THREE);
 parts.body = batch.add();
 parts.box(0.3, 0.5, 0.2, 0xd04040, 0, 1, 0);
-const material = batch.glowMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+const material = batch.glowMaterial(
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
+);
 batch.mesh(parts.build(), material);
 batch.bone(0).position.set(x, y, z); // 프레임마다 뼈를 움직임
 batch.setGlow(0, 0.4); // 이 부위만 emissive 가산(재컴파일 없음)

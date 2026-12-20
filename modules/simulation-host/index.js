@@ -1,7 +1,14 @@
-import { createSharedFrameLane, createSharedFrameReader, createTransferFrameReader } from './frame-lanes.js';
+import {
+    createSharedFrameLane,
+    createSharedFrameReader,
+    createTransferFrameReader,
+} from './frame-lanes.js';
 import { bindSimulationEndpoint, readSimulationError, WIRE_VERSION } from './runtime.js';
 export { installSimulationWorker } from './runtime.js';
-export { bindSimulationPacketTransport, createSimulationPacketTransport } from './packet-transport.js';
+export {
+    bindSimulationPacketTransport,
+    createSimulationPacketTransport,
+} from './packet-transport.js';
 
 const MODES = ['shared', 'transfer', 'inline'];
 const CLOSE_TIMEOUT_MS = 500;
@@ -60,7 +67,9 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
                 return;
             }
             const CLEANUP_ERROR = dispose();
-            const FAILURE = CLEANUP_ERROR ? new AggregateError([error, CLEANUP_ERROR], error.message) : error;
+            const FAILURE = CLEANUP_ERROR
+                ? new AggregateError([error, CLEANUP_ERROR], error.message)
+                : error;
             if (PREVIOUS === 'running' || PREVIOUS === 'closing') {
                 options.onError(FAILURE);
             } else {
@@ -77,7 +86,9 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
                 return true;
             },
             readFrame(visit) {
-                return phase === 'running' && !handlingBoundary && reader.read(visit, handledBoundary);
+                return (
+                    phase === 'running' && !handlingBoundary && reader.read(visit, handledBoundary)
+                );
             },
             close() {
                 if (closePromise) {
@@ -171,7 +182,9 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
                     try {
                         const RESULT = options.onEvent(data.event);
                         if (typeof RESULT?.then === 'function') {
-                            throw new TypeError('Simulation frame boundary must be applied synchronously');
+                            throw new TypeError(
+                                'Simulation frame boundary must be applied synchronously',
+                            );
                         }
                         handledBoundary = data.boundary;
                     } catch (error) {
@@ -186,7 +199,8 @@ function connect(port, stop, mode, options, markStarted, canTransfer = mode === 
         };
         port.onmessageerror = () => fail(new Error('Simulation message could not be decoded'));
         if ('onerror' in port) {
-            port.onerror = (event) => fail(event.error ?? new Error(event.message || 'Simulation worker failed'));
+            port.onerror = (event) =>
+                fail(event.error ?? new Error(event.message || 'Simulation worker failed'));
         }
     });
 }
@@ -261,8 +275,16 @@ export async function createSimulationHost({
         throw new TypeError('Simulation runtime must have a browser module URL');
     }
     const CAN_WORKER = workerUrl != null && typeof globalThis.Worker === 'function';
-    const CAN_SHARE = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function';
-    const OPTIONS = { frameBytes, onEvent, onError, init, startupTimeoutMs, runtimeModuleUrl: RUNTIME_URL.href };
+    const CAN_SHARE =
+        globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function';
+    const OPTIONS = {
+        frameBytes,
+        onEvent,
+        onError,
+        init,
+        startupTimeoutMs,
+        runtimeModuleUrl: RUNTIME_URL.href,
+    };
     const FALLBACK = mode === 'auto' ? MODES : [mode];
     let failure;
     for (const CANDIDATE of FALLBACK) {

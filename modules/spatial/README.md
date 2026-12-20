@@ -11,7 +11,14 @@
 
 ```js
 // rally-frontier/src/sim/strategy-sim.js (줄임)
-sim.unitSpatial = new UniformGrid({ cellSize, width, height, outside: 'clamp', groups: 3, track: 'index' });
+sim.unitSpatial = new UniformGrid({
+    cellSize,
+    width,
+    height,
+    outside: 'clamp',
+    groups: 3,
+    track: 'index',
+});
 // 틱마다 다시 채움
 this.unitSpatial.clear();
 for (let i = 0; i < this.units.length; i++) {

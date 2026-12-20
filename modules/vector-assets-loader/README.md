@@ -11,7 +11,9 @@
 
 ```js
 // yarn-mayhem/src/main.js (줄임)
-const sourceManifest = await (await fetch(new URL('assets/active-theme/manifest.json', document.baseURI))).json();
+const sourceManifest = await (
+    await fetch(new URL('assets/active-theme/manifest.json', document.baseURI))
+).json();
 const loader = createVectorAssetLoader({ maxEntries: 8 });
 const loadedAssets = await Promise.all(
     sourceManifest.assets.map(async (item) => [

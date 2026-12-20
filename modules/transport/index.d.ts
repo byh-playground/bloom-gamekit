@@ -68,7 +68,11 @@ export interface NostrOptions {
 }
 export interface NostrSigningIdentity {
     readonly id: string;
-    sign(hash: Uint8Array, auxiliary: Uint8Array, cryptoImpl: Crypto): Uint8Array | Promise<Uint8Array>;
+    sign(
+        hash: Uint8Array,
+        auxiliary: Uint8Array,
+        cryptoImpl: Crypto,
+    ): Uint8Array | Promise<Uint8Array>;
     close(): void;
 }
 export interface NostrSignaler extends Signaler {
@@ -113,7 +117,9 @@ export interface LocalSignalerOptions {
     identity?: NostrSigningIdentity;
 }
 /** 같은 페이지의 방 연결끼리만 신호를 주고받는 전달자. 릴레이·서명·네트워크가 없습니다. */
-export function createLocalSignaler(options: LocalSignalerOptions): Promise<Signaler & { readonly room: string }>;
+export function createLocalSignaler(
+    options: LocalSignalerOptions,
+): Promise<Signaler & { readonly room: string }>;
 export interface RoomOptions {
     role: 'host' | 'join';
     /** 네 자리 숫자. host가 생략하면 무작위로 정합니다. */
@@ -318,7 +324,11 @@ export interface DynamicRoom extends RoomTransport {
     readonly peerConnections: ReadonlyMap<PlayerId, RTCPeerConnection>;
     readonly resumed: boolean;
     readonly resumePeerId: PlayerId | null;
-    readonly metrics: Readonly<{ activePeerCount: number; pendingPeerCount: number; signalBacklogBytes: number }>;
+    readonly metrics: Readonly<{
+        activePeerCount: number;
+        pendingPeerCount: number;
+        signalBacklogBytes: number;
+    }>;
     /** 같은 capability 수명 안에서만 동일 signaling identity를 유지한다. */
     reconnect(peerId: PlayerId): Promise<Transport>;
     disconnect(peerId: PlayerId): boolean;
@@ -413,7 +423,9 @@ export interface WorkerWebSocketHandle extends EventTarget {
     send(data: string | ArrayBuffer | ArrayBufferView | Blob): void;
     close(code?: number, reason?: string): void;
     /** Copies a contiguous prefix only. Every original message is still delivered normally. */
-    pollEarlyFrames(accept: (bytes: ArrayBuffer, arrivalEpochMs: number, sequence: number) => boolean | void): number;
+    pollEarlyFrames(
+        accept: (bytes: ArrayBuffer, arrivalEpochMs: number, sequence: number) => boolean | void,
+    ): number;
 }
 /** Returns null when the Worker or required cross-origin isolation is unavailable at setup. */
 export function createWorkerWebSocket(
@@ -446,7 +458,8 @@ export const CHANNEL_JOIN_CLOSE_CODES: Readonly<{
     invalidSession: 4410;
     retryLater: 1013;
 }>;
-export type ChannelCloseOutcome = 'version-mismatch' | 'invalid-session' | 'retry-later' | 'connection-lost';
+export type ChannelCloseOutcome =
+    'version-mismatch' | 'invalid-session' | 'retry-later' | 'connection-lost';
 export function classifyChannelClose(code: number): ChannelCloseOutcome;
 
 export type MultiplayerAvailabilityState = Readonly<{
@@ -454,7 +467,10 @@ export type MultiplayerAvailabilityState = Readonly<{
     canJoin: boolean;
 }>;
 export type MultiplayerHealthProbe = (input: { signal: AbortSignal }) => unknown | Promise<unknown>;
-export function matchesMultiplayerVersion(local: { protocol: string; version?: string }, remote?: unknown): boolean;
+export function matchesMultiplayerVersion(
+    local: { protocol: string; version?: string },
+    remote?: unknown,
+): boolean;
 export function createMultiplayerAvailability(options: {
     probe: MultiplayerHealthProbe;
     protocol: string;
@@ -508,7 +524,10 @@ export type GuestProfile = Readonly<{ displayId: string; nickname: string }>;
 /** Four-character guest tag with a leading #; null for an invalid profile displayId. */
 export function formatGuestDisplayTag(displayId: unknown): string | null;
 export function parseGuestProfile(value: unknown): GuestProfile | null;
-export type GuestNicknameWords = Readonly<{ adjectives: readonly string[]; nouns: readonly string[] }>;
+export type GuestNicknameWords = Readonly<{
+    adjectives: readonly string[];
+    nouns: readonly string[];
+}>;
 export type GuestNicknameOptions = {
     locale?: string;
     wordList?: GuestNicknameWords;
@@ -527,7 +546,11 @@ export function createGuestProfile(
 };
 export function exchangeGuestProfiles(options: {
     profile: GuestProfile;
-    send(packet: { scope: 'bloom-guest-profile/2'; kind: 'hello' | 'reply'; profile: GuestProfile }): boolean;
+    send(packet: {
+        scope: 'bloom-guest-profile/2';
+        kind: 'hello' | 'reply';
+        profile: GuestProfile;
+    }): boolean;
     subscribe(listener: (packet: unknown) => void): () => void;
     signal?: AbortSignal;
     timeoutMs?: number;

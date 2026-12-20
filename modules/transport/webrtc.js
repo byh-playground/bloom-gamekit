@@ -2,7 +2,12 @@ import { CHUNK_SIZE, TYPE, HEADER } from '../_rollback-shared/protocol.js';
 import { integer, bytes } from '../deterministic/utilities.js';
 /** Transport capability adapter. Channel reliability is independent of ordering. */
 export class WebRTCTransport {
-    constructor({ inputChannel, controlChannel, highWaterMark = 262144, lowWaterMark = 65536 } = {}) {
+    constructor({
+        inputChannel,
+        controlChannel,
+        highWaterMark = 262144,
+        lowWaterMark = 65536,
+    } = {}) {
         if (!controlChannel || typeof controlChannel.send !== 'function') {
             throw new TypeError('controlChannel');
         }
@@ -47,7 +52,10 @@ export class WebRTCTransport {
             CHANNEL.binaryType = 'arraybuffer';
             CHANNEL.bufferedAmountLowThreshold = lowWaterMark;
             CHANNEL.addEventListener('message', this._onMessage);
-            CHANNEL.addEventListener('open', (this._onStatus = this._onStatus ?? (() => this._notifyStatus())));
+            CHANNEL.addEventListener(
+                'open',
+                (this._onStatus = this._onStatus ?? (() => this._notifyStatus())),
+            );
             CHANNEL.addEventListener('close', this._onStatus);
             CHANNEL.addEventListener(
                 'error',
@@ -111,8 +119,14 @@ export class WebRTCTransport {
         }
         const TYPE_LOCAL = B.length >= HEADER ? B[5] : 0;
         const CHANNEL =
-            TYPE_LOCAL === TYPE.INPUT || TYPE_LOCAL === TYPE.CLOCK ? this.inputChannel : this.controlChannel;
-        if (this.closed || CHANNEL.readyState !== 'open' || this.bufferedAmount + B.length > this.highWaterMark) {
+            TYPE_LOCAL === TYPE.INPUT || TYPE_LOCAL === TYPE.CLOCK
+                ? this.inputChannel
+                : this.controlChannel;
+        if (
+            this.closed ||
+            CHANNEL.readyState !== 'open' ||
+            this.bufferedAmount + B.length > this.highWaterMark
+        ) {
             return false;
         }
         try {
@@ -242,7 +256,12 @@ export function createWebRTCPeer({
     });
     const SEND = (message) => Promise.resolve(signaler.send(remoteId, message));
     const MAYBE_READY = () => {
-        if (disposed || settled || inputChannel?.readyState !== 'open' || controlChannel?.readyState !== 'open') {
+        if (
+            disposed ||
+            settled ||
+            inputChannel?.readyState !== 'open' ||
+            controlChannel?.readyState !== 'open'
+        ) {
             return;
         }
         clearTimeout(timer);
@@ -336,7 +355,8 @@ export function createWebRTCPeer({
                     await pc.setRemoteDescription(MESSAGE.description);
                     await FLUSH_ICE();
                 } else if (MESSAGE?.type === 'ice') {
-                    const CANDIDATES = MESSAGE.candidates ?? (MESSAGE.candidate ? [MESSAGE.candidate] : []);
+                    const CANDIDATES =
+                        MESSAGE.candidates ?? (MESSAGE.candidate ? [MESSAGE.candidate] : []);
                     if (!Array.isArray(CANDIDATES) || CANDIDATES.length > 128) {
                         throw new RangeError('ICE candidate batch');
                     }
@@ -355,7 +375,10 @@ export function createWebRTCPeer({
             })
             .catch(FAIL);
     });
-    timer = setTimeout(() => FAIL(new Error('P2P connection timeout')), integer(timeoutMs, 'timeoutMs', 1, 120000));
+    timer = setTimeout(
+        () => FAIL(new Error('P2P connection timeout')),
+        integer(timeoutMs, 'timeoutMs', 1, 120000),
+    );
     if (initiator) {
         CHANNEL(
             pc.createDataChannel('inputs', {

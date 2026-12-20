@@ -135,7 +135,9 @@ export function nostrFromHex(nostrHex) {
     return Uint8Array.from(nostrHex.match(/../g), (nostrByte) => parseInt(nostrByte, 16));
 }
 function nostrConcat(...nostrParts) {
-    const NOSTR_BYTES = new Uint8Array(nostrParts.reduce((nostrSize, nostrPart) => nostrSize + nostrPart.length, 0));
+    const NOSTR_BYTES = new Uint8Array(
+        nostrParts.reduce((nostrSize, nostrPart) => nostrSize + nostrPart.length, 0),
+    );
     let nostrOffset = 0;
     for (const NOSTR_PART of nostrParts) {
         NOSTR_BYTES.set(NOSTR_PART, nostrOffset);
@@ -149,7 +151,9 @@ export function nostrRequireCrypto(nostrCryptoImpl, nostrRandom = false) {
         typeof nostrCryptoImpl.subtle.digest !== 'function' ||
         (nostrRandom && typeof nostrCryptoImpl.getRandomValues !== 'function')
     ) {
-        throw new Error('Nostr signaling requires WebCrypto SHA-256 and secure randomness (use HTTPS)');
+        throw new Error(
+            'Nostr signaling requires WebCrypto SHA-256 and secure randomness (use HTTPS)',
+        );
     }
 }
 export async function nostrHash(nostrBytes, nostrCryptoImpl) {
@@ -196,7 +200,11 @@ export async function nostrVerify(nostrSignature, nostrMessage, nostrPublic, nos
         nostrBytesToNumber(
             await nostrTaggedHash(
                 'BIP0340/challenge',
-                nostrConcat(NOSTR_SIGNATURE_COPY.subarray(0, 32), NOSTR_PUBLIC_COPY, NOSTR_MESSAGE_COPY),
+                nostrConcat(
+                    NOSTR_SIGNATURE_COPY.subarray(0, 32),
+                    NOSTR_PUBLIC_COPY,
+                    NOSTR_MESSAGE_COPY,
+                ),
                 nostrCryptoImpl,
             ),
         ) % NOSTR_ORDER;
@@ -219,9 +227,14 @@ export async function nostrSign(nostrMessage, nostrSecret, nostrAuxiliary, nostr
             throw new RangeError('Invalid secp256k1 secret');
         }
         const NOSTR_POINT = nostrAffine(nostrMultiply(NOSTR_SCALAR));
-        const NOSTR_NORMALIZED_SECRET = NOSTR_POINT[1] & 1n ? NOSTR_ORDER - NOSTR_SCALAR : NOSTR_SCALAR;
+        const NOSTR_NORMALIZED_SECRET =
+            NOSTR_POINT[1] & 1n ? NOSTR_ORDER - NOSTR_SCALAR : NOSTR_SCALAR;
         const NOSTR_PUBLIC = nostrNumberToBytes(NOSTR_POINT[0]);
-        const NOSTR_AUXILIARY_HASH = await nostrTaggedHash('BIP0340/aux', NOSTR_AUXILIARY_COPY, nostrCryptoImpl);
+        const NOSTR_AUXILIARY_HASH = await nostrTaggedHash(
+            'BIP0340/aux',
+            NOSTR_AUXILIARY_COPY,
+            nostrCryptoImpl,
+        );
         nostrMaskedSecret = nostrNumberToBytes(NOSTR_NORMALIZED_SECRET);
         for (let nostrIndex = 0; nostrIndex < 32; nostrIndex++) {
             nostrMaskedSecret[nostrIndex] ^= NOSTR_AUXILIARY_HASH[nostrIndex];
@@ -238,7 +251,8 @@ export async function nostrSign(nostrMessage, nostrSecret, nostrAuxiliary, nostr
             throw new Error('BIP340 nonce generation failed');
         }
         const NOSTR_NONCE_POINT = nostrAffine(nostrMultiply(NOSTR_NONCE));
-        const NOSTR_NORMALIZED_NONCE = NOSTR_NONCE_POINT[1] & 1n ? NOSTR_ORDER - NOSTR_NONCE : NOSTR_NONCE;
+        const NOSTR_NORMALIZED_NONCE =
+            NOSTR_NONCE_POINT[1] & 1n ? NOSTR_ORDER - NOSTR_NONCE : NOSTR_NONCE;
         const NOSTR_R = nostrNumberToBytes(NOSTR_NONCE_POINT[0]);
         const NOSTR_CHALLENGE =
             nostrBytesToNumber(
@@ -251,10 +265,15 @@ export async function nostrSign(nostrMessage, nostrSecret, nostrAuxiliary, nostr
         const NOSTR_SIGNATURE = nostrConcat(
             NOSTR_R,
             nostrNumberToBytes(
-                nostrMod(NOSTR_NORMALIZED_NONCE + NOSTR_CHALLENGE * NOSTR_NORMALIZED_SECRET, NOSTR_ORDER),
+                nostrMod(
+                    NOSTR_NORMALIZED_NONCE + NOSTR_CHALLENGE * NOSTR_NORMALIZED_SECRET,
+                    NOSTR_ORDER,
+                ),
             ),
         );
-        if (!(await nostrVerify(NOSTR_SIGNATURE, NOSTR_MESSAGE_COPY, NOSTR_PUBLIC, nostrCryptoImpl))) {
+        if (
+            !(await nostrVerify(NOSTR_SIGNATURE, NOSTR_MESSAGE_COPY, NOSTR_PUBLIC, nostrCryptoImpl))
+        ) {
             throw new Error('BIP340 signature self-check failed');
         }
         return NOSTR_SIGNATURE;

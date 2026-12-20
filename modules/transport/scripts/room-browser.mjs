@@ -16,7 +16,10 @@ try {
     assert.deepEqual(ERRORS, []);
     assert.equal(RESULT.passed, true);
     await mkdir(resolve(root, 'test-results/transport'), { recursive: true });
-    await writeFile(resolve(root, 'test-results/transport/room-report.json'), JSON.stringify(RESULT, null, 2) + '\n');
+    await writeFile(
+        resolve(root, 'test-results/transport/room-report.json'),
+        JSON.stringify(RESULT, null, 2) + '\n',
+    );
     console.log(JSON.stringify(RESULT, null, 2));
 } finally {
     await browser?.close();

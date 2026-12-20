@@ -1,4 +1,9 @@
-import type { FrameHitchRule, FrameMetrics, FrameTraceRule, NumericFrameSnapshot } from '../debug-tools/index.js';
+import type {
+    FrameHitchRule,
+    FrameMetrics,
+    FrameTraceRule,
+    NumericFrameSnapshot,
+} from '../debug-tools/index.js';
 
 /** three.js 네임스페이스(`import * as THREE from 'three'`). 모듈은 three를 import하지 않고 이 값을 받습니다. */
 export type Three = any;

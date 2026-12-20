@@ -156,7 +156,15 @@
             max,
         });
         const NODES = [
-            NODE('pulse', '펄스 회로', 'ϟ', 'amber', 25, [], '연구소의 기본 회로. 공격과 방어 장치를 연결합니다.'),
+            NODE(
+                'pulse',
+                '펄스 회로',
+                'ϟ',
+                'amber',
+                25,
+                [],
+                '연구소의 기본 회로. 공격과 방어 장치를 연결합니다.',
+            ),
             NODE(
                 'boost',
                 '출력 증폭',
@@ -167,8 +175,24 @@
                 '현재 단계마다 모든 펄스의 위력이 25% 증가합니다.',
                 2,
             ),
-            NODE('shield', '보호막', '⛨', 'aqua', 35, ['pulse'], '장치 하나에 받는 피해를 막는 보호막을 투사합니다.'),
-            NODE('alloy', '경량 합금', '◆', 'aqua', 30, ['pulse'], '새 장치의 내구도를 20% 높입니다.'),
+            NODE(
+                'shield',
+                '보호막',
+                '⛨',
+                'aqua',
+                35,
+                ['pulse'],
+                '장치 하나에 받는 피해를 막는 보호막을 투사합니다.',
+            ),
+            NODE(
+                'alloy',
+                '경량 합금',
+                '◆',
+                'aqua',
+                30,
+                ['pulse'],
+                '새 장치의 내구도를 20% 높입니다.',
+            ),
             NODE(
                 'relay',
                 '신호 중계',
@@ -178,7 +202,15 @@
                 ['boost', 'shield'],
                 '증폭 회로와 보호막을 연결해 보호 범위를 넓힙니다.',
             ),
-            NODE('repair', '자동 수리', '✚', 'aqua', 45, ['alloy'], '손상된 장치를 주기적으로 수리합니다.'),
+            NODE(
+                'repair',
+                '자동 수리',
+                '✚',
+                'aqua',
+                45,
+                ['alloy'],
+                '손상된 장치를 주기적으로 수리합니다.',
+            ),
             NODE(
                 'core',
                 '예비 코어',
@@ -188,8 +220,24 @@
                 ['relay', 'repair'],
                 '전력이 끊겨도 저장된 에너지로 회로를 다시 켭니다.',
             ),
-            NODE('drone', '탐사기', '✦', 'violet', 25, [], '새 지역의 지형과 이상 신호를 조사합니다.'),
-            NODE('scan', '정밀 탐색', '⌖', 'violet', 45, ['drone'], '탐사기가 지나가는 길의 매장 자원을 표시합니다.'),
+            NODE(
+                'drone',
+                '탐사기',
+                '✦',
+                'violet',
+                25,
+                [],
+                '새 지역의 지형과 이상 신호를 조사합니다.',
+            ),
+            NODE(
+                'scan',
+                '정밀 탐색',
+                '⌖',
+                'violet',
+                45,
+                ['drone'],
+                '탐사기가 지나가는 길의 매장 자원을 표시합니다.',
+            ),
             NODE('cargo', '운반기', '▣', 'green', 30, [], '발견한 자원을 연구소로 운반합니다.'),
             NODE(
                 'dispatch',
@@ -292,7 +340,8 @@
                 text: {
                     branch: () => '전체 연구',
                     name: (node) => node.name,
-                    state: (state, node, level) => LABELS[state] + (node.max > 1 ? ' · ' + level + '/' + node.max : ''),
+                    state: (state, node, level) =>
+                        LABELS[state] + (node.max > 1 ? ' · ' + level + '/' + node.max : ''),
                     buy: (state, _node, check) =>
                         state === 'available' ? '연구하기 · ' + check.cost + '점' : LABELS[state],
                     reason: (state) => (state === 'locked' ? '연결된 선행 연구를 완료하세요.' : ''),
@@ -322,7 +371,12 @@
         };
 
         mount();
-        window.techTreeDemo = { tree: () => tree, navigation: NAVIGATION, levels: LEVELS, state: STATE };
+        window.techTreeDemo = {
+            tree: () => tree,
+            navigation: NAVIGATION,
+            levels: LEVELS,
+            state: STATE,
+        };
         addEventListener(
             'pagehide',
             () => {

@@ -227,7 +227,10 @@ export function startInputPreviewDemo(canvas, status) {
                             throw Error('Detached replay compressed a tick gap');
                         }
                         for (const COMMAND of ctx.commands) {
-                            if (COMMAND.executeTick !== undefined && COMMAND.executeTick !== forkTick) {
+                            if (
+                                COMMAND.executeTick !== undefined &&
+                                COMMAND.executeTick !== forkTick
+                            ) {
                                 throw Error('Canonical command executed at wrong preview tick');
                             }
                         }

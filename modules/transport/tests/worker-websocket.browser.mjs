@@ -5,7 +5,10 @@ import { chromium } from 'playwright';
 import { WebSocketServer } from 'ws';
 
 const SOURCE = await readFile(new URL('../worker-websocket.js', import.meta.url), 'utf8');
-const ADMISSION_SOURCE = await readFile(new URL('../multiplayer-availability.js', import.meta.url), 'utf8');
+const ADMISSION_SOURCE = await readFile(
+    new URL('../multiplayer-availability.js', import.meta.url),
+    'utf8',
+);
 const SOCKETS = new WebSocketServer({ noServer: true });
 const SERVER = createServer((request, response) => {
     if (request.url !== '/plain') {
@@ -65,10 +68,16 @@ try {
     const URL = `http://127.0.0.1:${SERVER.address().port}`;
     await PAGE.goto(URL);
     const REPORT = await PAGE.evaluate(async () => {
-        const { createWorkerWebSocket: CREATE_WORKER_WEBSOCKET } = await import('/worker-websocket.js');
-        const { classifyChannelClose: CLASSIFY_CHANNEL_CLOSE } = await import('/multiplayer-availability.js');
+        const { createWorkerWebSocket: CREATE_WORKER_WEBSOCKET } =
+            await import('/worker-websocket.js');
+        const { classifyChannelClose: CLASSIFY_CHANNEL_CLOSE } =
+            await import('/multiplayer-availability.js');
         function execute(command, size) {
-            const SOCKET = CREATE_WORKER_WEBSOCKET('/ws', { mirrorKinds: [252, 253], slots: 3, slotBytes: 8 });
+            const SOCKET = CREATE_WORKER_WEBSOCKET('/ws', {
+                mirrorKinds: [252, 253],
+                slots: 3,
+                slotBytes: 8,
+            });
             SOCKET.binaryType = 'arraybuffer';
             const NORMAL = [];
             const POLLED = [];
@@ -91,7 +100,10 @@ try {
             let openState;
             let closingState;
             return new Promise((resolve, reject) => {
-                const TIMER = setTimeout(() => reject(new Error('Worker WebSocket scenario timeout')), 7000);
+                const TIMER = setTimeout(
+                    () => reject(new Error('Worker WebSocket scenario timeout')),
+                    7000,
+                );
                 SOCKET.addEventListener('open', () => {
                     openState = SOCKET.readyState;
                     if (command === 'echo') {
@@ -113,7 +125,10 @@ try {
                 });
                 SOCKET.addEventListener('error', () => reject(new Error('Worker socket failed')));
                 SOCKET.addEventListener('message', (event) => {
-                    const VALUE = typeof event.data === 'string' ? event.data : [...new Uint8Array(event.data)];
+                    const VALUE =
+                        typeof event.data === 'string'
+                            ? event.data
+                            : [...new Uint8Array(event.data)];
                     NORMAL.push([event.workerSequence, VALUE, event.workerArrivalEpochMs]);
                     if (event.data === 'control') {
                         queueMicrotask(() => {
@@ -149,12 +164,20 @@ try {
         const DENIED = await new Promise((resolve, reject) => {
             const SOCKET = CREATE_WORKER_WEBSOCKET('/denied');
             const EVENTS = [];
-            const TIMER = setTimeout(() => reject(new Error('Worker error scenario timeout')), 7000);
+            const TIMER = setTimeout(
+                () => reject(new Error('Worker error scenario timeout')),
+                7000,
+            );
             SOCKET.addEventListener('error', () => EVENTS.push('error'));
             SOCKET.addEventListener('close', ({ code }) => {
                 clearTimeout(TIMER);
                 EVENTS.push('close');
-                resolve({ events: EVENTS, code, state: SOCKET.readyState, outcome: CLASSIFY_CHANNEL_CLOSE(code) });
+                resolve({
+                    events: EVENTS,
+                    code,
+                    state: SOCKET.readyState,
+                    outcome: CLASSIFY_CHANNEL_CLOSE(code),
+                });
             });
         });
         const ADMISSION = await Promise.all(
@@ -162,7 +185,10 @@ try {
                 (status) =>
                     new Promise((resolve, reject) => {
                         const SOCKET = CREATE_WORKER_WEBSOCKET('/close/' + status);
-                        const TIMER = setTimeout(() => reject(new Error('Channel close scenario timeout')), 7000);
+                        const TIMER = setTimeout(
+                            () => reject(new Error('Channel close scenario timeout')),
+                            7000,
+                        );
                         SOCKET.addEventListener('close', ({ code }) => {
                             clearTimeout(TIMER);
                             resolve([code, CLASSIFY_CHANNEL_CLOSE(code)]);
@@ -231,7 +257,12 @@ try {
         [2, 2],
         [3, 3],
     ]);
-    assert.deepEqual(DENIED, { events: ['error', 'close'], code: 1006, state: 3, outcome: 'connection-lost' });
+    assert.deepEqual(DENIED, {
+        events: ['error', 'close'],
+        code: 1006,
+        state: 3,
+        outcome: 'connection-lost',
+    });
     assert.deepEqual(ADMISSION, [
         [4409, 'version-mismatch'],
         [4410, 'invalid-session'],
@@ -241,8 +272,12 @@ try {
     await PAGE.goto(`${URL}/plain`);
     assert(
         await PAGE.evaluate(async () => {
-            const { createWorkerWebSocket: CREATE_WORKER_WEBSOCKET } = await import('/worker-websocket.js');
-            return !crossOriginIsolated && CREATE_WORKER_WEBSOCKET('/ws', { mirrorKinds: [252] }) === null;
+            const { createWorkerWebSocket: CREATE_WORKER_WEBSOCKET } =
+                await import('/worker-websocket.js');
+            return (
+                !crossOriginIsolated &&
+                CREATE_WORKER_WEBSOCKET('/ws', { mirrorKinds: [252] }) === null
+            );
         }),
     );
     console.log(

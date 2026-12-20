@@ -5,7 +5,10 @@ import {
     createNostrSignaler,
     createWebRTCPeer,
 } from '../../../dist/transport.js';
-import { localStorageAdapter as LOCAL_STORAGE_ADAPTER, memoryAdapter as MEMORY_ADAPTER } from '../../../dist/save.js';
+import {
+    localStorageAdapter as LOCAL_STORAGE_ADAPTER,
+    memoryAdapter as MEMORY_ADAPTER,
+} from '../../../dist/save.js';
 import { createRoomSession, profiles } from '../../../dist/rollback.js';
 import { createValueCodec } from '../../../dist/deterministic.js';
 import { playReplay } from '../../../dist/replay.js';
@@ -44,7 +47,9 @@ class LocalRelay extends EventTarget {
             queueMicrotask(() => {
                 this.deliver(['OK', EVENT.id, true, '']);
                 for (const SOCKET of LocalRelay.sockets) {
-                    if (SOCKET.filter?.['#d']?.includes(EVENT.tags.find((t) => t[0] === 'd')?.[1])) {
+                    if (
+                        SOCKET.filter?.['#d']?.includes(EVENT.tags.find((t) => t[0] === 'd')?.[1])
+                    ) {
                         SOCKET.deliver(['EVENT', SOCKET.subscription, EVENT]);
                     }
                 }
@@ -114,7 +119,10 @@ function actor(prepared = false, available = false, assignments = new Map()) {
                 }
                 if (e.type === 'rollback') {
                     assert(e.from >= 0 && e.from <= e.target, 'global rollback range'); // Membership restores a canonical boundary and resets the journal at commit; only discard its speculative tail.
-                    const FROM = e.reason === 'membership' ? Math.max(e.from, journal.confirmedTick + 1) : e.from;
+                    const FROM =
+                        e.reason === 'membership'
+                            ? Math.max(e.from, journal.confirmedTick + 1)
+                            : e.from;
                     journal.beginRollback(FROM);
                     rollingBack = true;
                 }
@@ -179,7 +187,10 @@ function actor(prepared = false, available = false, assignments = new Map()) {
                 state.leaves += left.length;
             },
             step({ tick, membershipEpoch, inputs, recovering }) {
-                assert(tick === state.tick && membershipEpoch === state.epoch, 'global tick/epoch regression');
+                assert(
+                    tick === state.tick && membershipEpoch === state.epoch,
+                    'global tick/epoch regression',
+                );
                 assert(
                     JSON.stringify(inputs.map((i) => i.playerId)) ===
                         JSON.stringify(available ? state.activePlayers : state.players),
@@ -191,7 +202,10 @@ function actor(prepared = false, available = false, assignments = new Map()) {
                         assert(C.executeTick === tick, 'command execution metadata');
                         const SCHEDULED = assignments.get(FRAME.playerId + ':' + C.sequence);
                         if (SCHEDULED !== undefined) {
-                            assert(SCHEDULED === tick, 'initial reservation tick changed across reconnect');
+                            assert(
+                                SCHEDULED === tick,
+                                'initial reservation tick changed across reconnect',
+                            );
                         }
                         state.commands.push(FRAME.playerId + ':' + C.sequence + ':' + C.payload[0]);
                         if (!recovering) {
@@ -254,7 +268,8 @@ function actor(prepared = false, available = false, assignments = new Map()) {
                 saves++;
                 return CODEC.encode(state);
             });
-        ACTOR.adapter.prepareSnapshotJob = (data, context) => JOB(() => TOKEN(CODEC.decode(data), context));
+        ACTOR.adapter.prepareSnapshotJob = (data, context) =>
+            JOB(() => TOKEN(CODEC.decode(data), context));
         ACTOR.adapter.loadPreparedSnapshot = (key, context) => {
             const OWNED = TOKENS.get(key);
             assert(OWNED && SAME(OWNED.context, context), 'owned token binding');
@@ -264,7 +279,10 @@ function actor(prepared = false, available = false, assignments = new Map()) {
         ACTOR.adapter.prepareMembershipJob = (change, context) => {
             const ORIGINAL = state;
             return JOB(() => {
-                assert(state === ORIGINAL && state.tick === change.tick, 'no live mutation during prepared job');
+                assert(
+                    state === ORIGINAL && state.tick === change.tick,
+                    'no live mutation during prepared job',
+                );
                 const CANDIDATE = structuredClone(state);
                 CANDIDATE.epoch = change.epoch;
                 CANDIDATE.players = [...change.players];
@@ -331,7 +349,9 @@ async function resumeRecordScenario(namespace) {
     const FLAKY = {
         channelName: null,
         transact: (key, body) =>
-            failing ? Promise.reject(new Error('resume write fixture failure')) : SESSION.transact(key, body),
+            failing
+                ? Promise.reject(new Error('resume write fixture failure'))
+                : SESSION.transact(key, body),
     };
     const FAILING = await HOST({ adapter: FLAKY, key: KEY + ':failing' });
     await SLEEP(50);
@@ -351,7 +371,12 @@ async function resumeRecordScenario(namespace) {
     FAILING.close();
     sessionStorage.removeItem(KEY);
     sessionStorage.removeItem(KEY + ':failing');
-    return { isolatedUnchanged: true, brokenRejected: true, resetFresh: true, writeFailure: FAILURE.type };
+    return {
+        isolatedUnchanged: true,
+        brokenRejected: true,
+        resetFresh: true,
+        writeFailure: FAILURE.type,
+    };
 }
 export async function runDynamicRoomScenario({
     prepared = false,
@@ -454,7 +479,11 @@ export async function runDynamicRoomScenario({
             },
             onEvent: (e) => {
                 A.event(e, ROOM.localPlayerId);
-                if (['membership-committed', 'membership-failed', 'partition-failed'].includes(e.type)) {
+                if (
+                    ['membership-committed', 'membership-failed', 'partition-failed'].includes(
+                        e.type,
+                    )
+                ) {
                     EVENTS.push(e);
                 }
             },
@@ -469,7 +498,10 @@ export async function runDynamicRoomScenario({
                 if (!S.closed && !INTERRUPTED.has(S)) {
                     const BEFORE = S.metrics.bootstrapTicks;
                     S.poll();
-                    maxCatchupPerPulse = Math.max(maxCatchupPerPulse, S.metrics.bootstrapTicks - BEFORE);
+                    maxCatchupPerPulse = Math.max(
+                        maxCatchupPerPulse,
+                        S.metrics.bootstrapTicks - BEFORE,
+                    );
                     if (!S.closed && S.tick < target && !S.resimulating) {
                         S.advance(new Uint8Array([1]));
                     }
@@ -522,7 +554,10 @@ export async function runDynamicRoomScenario({
         const ACTIVE = SESSIONS.filter((s) => !s.closed);
         target = Math.max(...ACTIVE.map((s) => s.tick));
         await until(
-            () => ACTIVE.every((s) => s.tick === target && s.confirmedTick + 1 >= target && !s.resimulating),
+            () =>
+                ACTIVE.every(
+                    (s) => s.tick === target && s.confirmedTick + 1 >= target && !s.resimulating,
+                ),
             'checkpoint ' + label,
         );
         const HASHES = ACTIVE.map((s) => s.getStateHash());
@@ -550,7 +585,10 @@ export async function runDynamicRoomScenario({
                 () => JOINED.ready && host.players.length === i + 1 && !host._transition,
                 'sequential join ' + (i + 1),
             );
-            await until(() => SESSIONS.every((s) => s.tick >= host.baseTick + 25), 'post admission advance');
+            await until(
+                () => SESSIONS.every((s) => s.tick >= host.baseTick + 25),
+                'post admission advance',
+            );
             await checkpoint('players-' + (i + 1));
             if (i === 1 && simulationMode === 'rollback' && !available) {
                 INTERRUPTED.add(SESSIONS[1]);
@@ -559,14 +597,19 @@ export async function runDynamicRoomScenario({
                     () => ACTORS[0].state().commands.some((c) => c.endsWith(':99')),
                     'predicted command before reconnect',
                 );
-                assert(host.confirmedTick + 1 < host.tick, 'handoff actually has an unconfirmed tail');
+                assert(
+                    host.confirmedTick + 1 < host.tick,
+                    'handoff actually has an unconfirmed tail',
+                );
                 const RECONNECT = ROOMS[0].reconnect(ROOMS[1].localPlayerId);
                 INTERRUPTED.clear();
                 await RECONNECT;
                 await until(() => SESSIONS.every((s) => s.ready), 'predicted command reconnect');
                 await checkpoint('predicted-command-handoff');
                 assert(
-                    ACTORS.every((a) => a.state().commands.filter((c) => c.endsWith(':99')).length === 1),
+                    ACTORS.every(
+                        (a) => a.state().commands.filter((c) => c.endsWith(':99')).length === 1,
+                    ),
                     'predicted command lost or duplicated',
                 );
                 handoffCommands++;
@@ -589,7 +632,10 @@ export async function runDynamicRoomScenario({
             );
             await ROOMS[0].reconnect(ROOMS[2].localPlayerId);
             INTERRUPTED.clear();
-            await until(() => SESSIONS.every((s) => s.ready && s.activePlayers.length === 5), 'dynamic guest return');
+            await until(
+                () => SESSIONS.every((s) => s.ready && s.activePlayers.length === 5),
+                'dynamic guest return',
+            );
             await checkpoint('available-guest-return');
             INTERRUPTED.add(host);
             prior = SESSIONS[1].tick;
@@ -640,19 +686,26 @@ export async function runDynamicRoomScenario({
         const OLD_GUEST = SESSIONS[2],
             GUEST_ID = OLD_GUEST.localPlayerId;
         OLD_GUEST.queueCommand(new Uint8Array([9]));
-        await until(() => ACTORS[0].state().commands.length === 5 + handoffCommands, 'pre-refresh command');
+        await until(
+            () => ACTORS[0].state().commands.length === 5 + handoffCommands,
+            'pre-refresh command',
+        );
         OLD_GUEST.close();
         const RESUMED_GUEST = await add('join', 2);
         assert(RESUMED_GUEST.localPlayerId === GUEST_ID, 'refresh identity changed');
         await until(() => RESUMED_GUEST.ready && !host._transition, 'guest refresh admission');
         RESUMED_GUEST.queueCommand(new Uint8Array([8]));
-        await until(() => ACTORS[0].state().commands.length === 6 + handoffCommands, 'post-refresh command');
+        await until(
+            () => ACTORS[0].state().commands.length === 6 + handoffCommands,
+            'post-refresh command',
+        );
         await checkpoint('guest-refresh');
         let gracefulGuestReentry = null;
         if (!available && !prepared && !paced && simulationMode === 'lockstep') {
             const PRE_LEAVE_SESSIONS = SESSIONS.filter((s) => !s.closed);
             assert(PRE_LEAVE_SESSIONS.length === 5, 'guest leave starts at full room capacity');
-            RESUMED_GUEST._startedAt = RESUMED_GUEST.clock() - RESUMED_GUEST.membership.transitionTimeoutMs - 1;
+            RESUMED_GUEST._startedAt =
+                RESUMED_GUEST.clock() - RESUMED_GUEST.membership.transitionTimeoutMs - 1;
             const ORIGINAL_SEND = RESUMED_GUEST._send.bind(RESUMED_GUEST);
             let duplicatedCommitAck = false;
             RESUMED_GUEST._send = (to, op, detail = {}) => {
@@ -667,7 +720,10 @@ export async function runDynamicRoomScenario({
                 () => ({ resolved: true }),
                 (error) => ({ error }),
             );
-            assert(RESUMED_GUEST.leave() === DEPARTURE, 'duplicate leave calls share one operation');
+            assert(
+                RESUMED_GUEST.leave() === DEPARTURE,
+                'duplicate leave calls share one operation',
+            );
             try {
                 await until(
                     () =>
@@ -699,7 +755,9 @@ export async function runDynamicRoomScenario({
                     () =>
                         REENTRY.ready &&
                         host.players.length === 5 &&
-                        SESSIONS.filter((s) => !s.closed).every((s) => s.ready && s.players.length === 5),
+                        SESSIONS.filter((s) => !s.closed).every(
+                            (s) => s.ready && s.players.length === 5,
+                        ),
                     'same-room guest re-entry',
                 );
                 await checkpoint('graceful-guest-rejoined');
@@ -721,7 +779,10 @@ export async function runDynamicRoomScenario({
         host.close();
         host = await add('host', 0);
         assert(host.localPlayerId === OLD_HOST_ID, 'coordinator refresh identity changed');
-        await until(() => host.ready && SESSIONS.filter((s) => !s.closed).every((s) => s.ready), 'coordinator refresh');
+        await until(
+            () => host.ready && SESSIONS.filter((s) => !s.closed).every((s) => s.ready),
+            'coordinator refresh',
+        );
         await checkpoint('coordinator-refresh');
         // Collect physical RTC traffic while all ten mesh edges still exist.
         let bytesSent = 0;
@@ -749,7 +810,10 @@ export async function runDynamicRoomScenario({
         );
         await DEPARTING;
         const PRIOR = Math.max(...SESSIONS.filter((s) => !s.closed).map((s) => s.tick));
-        await until(() => SESSIONS.filter((s) => !s.closed).every((s) => s.tick >= PRIOR + 25), 'successor simulation');
+        await until(
+            () => SESSIONS.filter((s) => !s.closed).every((s) => s.tick >= PRIOR + 25),
+            'successor simulation',
+        );
         await checkpoint('coordinator-left');
         const EXPECTED_JOINS = gracefulGuestReentry ? 6 : 5;
         const EXPECTED_LEAVES = gracefulGuestReentry ? 2 : 1;
@@ -770,12 +834,22 @@ export async function runDynamicRoomScenario({
                       end = SEGMENT.baseTick + SEGMENT.tick;
                       const PLAYED = playReplay({ adapter: actor().adapter, replay: SEGMENT });
                       assert(
-                          PLAYED.tick === SEGMENT.tick && PLAYED.hash === SEGMENT.hash && !SEGMENT.truncated,
+                          PLAYED.tick === SEGMENT.tick &&
+                              PLAYED.hash === SEGMENT.hash &&
+                              !SEGMENT.truncated,
                           'replay segment epoch ' + SEGMENT.membershipEpoch,
                       );
                   }
-                  assert(end === s.confirmedTick + 1, 'last replay segment reaches the confirmed tick');
-                  return SEGMENTS.map((x) => [x.membershipEpoch, x.baseTick, x.tick, x.inputChanges.length]);
+                  assert(
+                      end === s.confirmedTick + 1,
+                      'last replay segment reaches the confirmed tick',
+                  );
+                  return SEGMENTS.map((x) => [
+                      x.membershipEpoch,
+                      x.baseTick,
+                      x.tick,
+                      x.inputChanges.length,
+                  ]);
               });
         return {
             replaySegments: REPLAY_SEGMENTS,

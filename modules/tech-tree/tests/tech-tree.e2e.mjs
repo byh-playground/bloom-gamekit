@@ -117,13 +117,17 @@ window.__startReady = true;
 
 const SERVER = createServer(async (request, response) => {
     const PATH = new URL(request.url, 'http://local').pathname;
-    const FILE = { '/navigation.js': 'dist/navigation.js', '/tech-tree.js': 'dist/tech-tree.js' }[PATH];
+    const FILE = { '/navigation.js': 'dist/navigation.js', '/tech-tree.js': 'dist/tech-tree.js' }[
+        PATH
+    ];
     if (FILE) {
         response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
         response.end(await readFile(resolve(ROOT, FILE)));
         return;
     }
-    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(PAGE);
+    response
+        .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        .end(PAGE);
 });
 const SETTLE = (ms = 320) => new Promise((done) => setTimeout(done, ms));
 let browser;
@@ -143,7 +147,10 @@ try {
         return { context: CONTEXT, page: PAGE_NOW, errors: ERRORS };
     }
     const STATES = (page, ids) =>
-        page.evaluate((list) => Object.fromEntries(list.map((id) => [id, window.__tree().stateOf(id)])), ids);
+        page.evaluate(
+            (list) => Object.fromEntries(list.map((id) => [id, window.__tree().stateOf(id)])),
+            ids,
+        );
 
     // 1. 폰(390x844 터치): 작은 트리도 제스처로 움직이며, 노드는 손가락 크기이고 스크롤·지도 위 도구 버튼이 없다.
     let run = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
@@ -187,7 +194,9 @@ try {
     assert.equal(await page.locator('.tt-title').textContent(), 'N-needleJoin');
     assert.equal(await page.locator('.tt-body').textContent(), 'detail needleJoin');
     assert.deepEqual(
-        await page.locator('.tt-req').evaluateAll((chips) => chips.map((chip) => [chip.textContent, chip.dataset.met])),
+        await page
+            .locator('.tt-req')
+            .evaluateAll((chips) => chips.map((chip) => [chip.textContent, chip.dataset.met])),
         [
             ['need N-needleTempo', 'false'],
             ['need N-needleSplit', 'false'],
@@ -200,16 +209,29 @@ try {
     assert.equal(await page.locator('.tt-buy').isDisabled(), false);
     await page.locator('.tt-buy').tap();
     assert.deepEqual(await page.evaluate(() => window.__buys), ['needlePower']);
-    assert.deepEqual(await STATES(page, ['needlePower', 'needleTempo', 'needleSplit', 'needleJoin', 'speed']), {
-        needlePower: 'owned',
-        needleTempo: 'waiting',
-        needleSplit: 'waiting',
-        needleJoin: 'locked',
-        speed: 'locked',
-    });
-    assert.equal(await page.locator('.tt-buy').isDisabled(), true, 'owned node cannot be bought again');
-    assert.equal(await page.locator('.tt-node[data-id="needleTempo"] .tt-badge').textContent(), 'waiting 0/1');
-    assert.equal(await page.locator('.tt-edge[data-from="needlePower"]').first().getAttribute('data-met'), 'true');
+    assert.deepEqual(
+        await STATES(page, ['needlePower', 'needleTempo', 'needleSplit', 'needleJoin', 'speed']),
+        {
+            needlePower: 'owned',
+            needleTempo: 'waiting',
+            needleSplit: 'waiting',
+            needleJoin: 'locked',
+            speed: 'locked',
+        },
+    );
+    assert.equal(
+        await page.locator('.tt-buy').isDisabled(),
+        true,
+        'owned node cannot be bought again',
+    );
+    assert.equal(
+        await page.locator('.tt-node[data-id="needleTempo"] .tt-badge').textContent(),
+        'waiting 0/1',
+    );
+    assert.equal(
+        await page.locator('.tt-edge[data-from="needlePower"]').first().getAttribute('data-met'),
+        'true',
+    );
 
     // 3. 분류 탭과 다른 분류의 선행 조건: 선이 아니라 칩으로 읽고, 칩을 누르면 그 분류로 간다.
     await page.locator('.tt-tab').nth(1).tap();
@@ -217,7 +239,9 @@ try {
     assert.equal(await page.locator('.tt-node').count(), 3);
     await page.locator('.tt-node[data-id="speed"]').tap();
     assert.deepEqual(
-        await page.locator('.tt-req').evaluateAll((chips) => chips.map((chip) => [chip.textContent, chip.dataset.met])),
+        await page
+            .locator('.tt-req')
+            .evaluateAll((chips) => chips.map((chip) => [chip.textContent, chip.dataset.met])),
         [
             ['need N-recharge', 'false'],
             ['ok N-needlePower', 'true'],
@@ -245,7 +269,10 @@ try {
     await run.context.close();
 
     // 5. 넘치는 분류(폰): 손가락 크기를 지킨 채 줌/팬이 되고 스크롤은 생기지 않는다. 작게 줄인 노드를 누르면 키워서 보여 준다.
-    run = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, '/#/tech/b0');
+    run = await open(
+        { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+        '/#/tech/b0',
+    );
     ({ page } = run);
     view = await page.evaluate(() => window.__view());
     assert.equal(view.pan, 'on', 'big branch overflows into zoom/pan');
@@ -255,13 +282,17 @@ try {
         [0, 0, 'clip', 0],
         'overflow is software pan, not native scroll',
     );
-    const ROOT_AT = await page.evaluate(() => ({ box: window.__rect('b0'), view: window.__viewRect() }));
+    const ROOT_AT = await page.evaluate(() => ({
+        box: window.__rect('b0'),
+        view: window.__viewRect(),
+    }));
     assert.ok(
         Math.abs(ROOT_AT.box.x + ROOT_AT.box.w / 2 - (ROOT_AT.view.x + ROOT_AT.view.w / 2)) <= 8,
         'portrait first view centers the root across the width',
     );
     assert.ok(
-        ROOT_AT.box.x >= ROOT_AT.view.x && ROOT_AT.box.x + ROOT_AT.box.w <= ROOT_AT.view.x + ROOT_AT.view.w,
+        ROOT_AT.box.x >= ROOT_AT.view.x &&
+            ROOT_AT.box.x + ROOT_AT.box.w <= ROOT_AT.view.x + ROOT_AT.view.w,
         'root is visible',
     );
     const PHONE_EDGES = await page.evaluate(() => window.__edgeHits());
@@ -273,15 +304,22 @@ try {
     assert.ok(START_BOX.w >= 56, `initial node is touchable (${START_BOX.w})`);
     const VIEW_BOX = await page.evaluate(() => window.__viewRect());
     const CDP = await run.context.newCDPSession(page);
-    const TOUCH = (type, points) => CDP.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+    const TOUCH = (type, points) =>
+        CDP.send('Input.dispatchTouchEvent', { type, touchPoints: points });
     const CENTER = { x: VIEW_BOX.x + VIEW_BOX.w / 2, y: VIEW_BOX.y + VIEW_BOX.h / 2 };
     // 한 손가락 끌기 = 이동, 끝난 뒤 클릭으로 선택이 바뀌지 않는다.
-    const BEFORE_DRAG = await page.evaluate(() => ({ view: window.__view(), selected: window.__tree().selected }));
+    const BEFORE_DRAG = await page.evaluate(() => ({
+        view: window.__view(),
+        selected: window.__tree().selected,
+    }));
     await TOUCH('touchStart', [{ x: CENTER.x, y: CENTER.y, id: 1 }]);
     await TOUCH('touchMove', [{ x: CENTER.x - 60, y: CENTER.y, id: 1 }]);
     await TOUCH('touchMove', [{ x: CENTER.x - 120, y: CENTER.y, id: 1 }]);
     await TOUCH('touchEnd', []);
-    const AFTER_DRAG = await page.evaluate(() => ({ view: window.__view(), selected: window.__tree().selected }));
+    const AFTER_DRAG = await page.evaluate(() => ({
+        view: window.__view(),
+        selected: window.__tree().selected,
+    }));
     assert.ok(AFTER_DRAG.view.tx < BEFORE_DRAG.view.tx - 60, 'one-finger drag pans');
     await SETTLE(250);
     assert.equal(
@@ -301,7 +339,10 @@ try {
         { x: CENTER.x + 80, y: CENTER.y, id: 2 },
     ]);
     await TOUCH('touchEnd', []);
-    assert.ok((await page.evaluate(() => window.__view().scale)) > SCALE_BEFORE * 1.3, 'pinch zooms in');
+    assert.ok(
+        (await page.evaluate(() => window.__view().scale)) > SCALE_BEFORE * 1.3,
+        'pinch zooms in',
+    );
     // 지도에 포커스한 Home은 루트 시작 위치를 복원하고, 두 손가락 오므리기로 최소 배율까지 줄인다.
     await page.locator('.tt-view').focus();
     await page.keyboard.press('Home');
@@ -318,12 +359,20 @@ try {
     await TOUCH('touchEnd', []);
     await SETTLE();
     const SMALLEST = await page.evaluate(() => window.__view());
-    assert.ok(SMALLEST.scale < FITTED.scale && SMALLEST.scale > 0.2, 'zoom out stops at the overview scale');
+    assert.ok(
+        SMALLEST.scale < FITTED.scale && SMALLEST.scale > 0.2,
+        'zoom out stops at the overview scale',
+    );
     const SMALL_ID = await page.evaluate(() => {
         const VIEW = window.__viewRect();
         return [...document.querySelectorAll('.tt-node')].find((node) => {
             const BOX = node.getBoundingClientRect();
-            return BOX.x >= VIEW.x && BOX.y >= VIEW.y && BOX.right <= VIEW.x + VIEW.w && BOX.bottom <= VIEW.y + VIEW.h;
+            return (
+                BOX.x >= VIEW.x &&
+                BOX.y >= VIEW.y &&
+                BOX.right <= VIEW.x + VIEW.w &&
+                BOX.bottom <= VIEW.y + VIEW.h
+            );
         })?.dataset.id;
     });
     assert.ok(SMALL_ID, 'the zoomed-out view contains a tappable node');
@@ -332,7 +381,10 @@ try {
     await page.locator(`.tt-node[data-id="${SMALL_ID}"]`).tap();
     await SETTLE();
     assert.equal(await page.evaluate(() => window.__tree().selected), SMALL_ID);
-    const GROWN = await page.evaluate((id) => ({ box: window.__rect(id), view: window.__viewRect() }), SMALL_ID);
+    const GROWN = await page.evaluate(
+        (id) => ({ box: window.__rect(id), view: window.__viewRect() }),
+        SMALL_ID,
+    );
     assert.ok(GROWN.box.w >= 55.5, `selecting a tiny node grows it to touch size (${GROWN.box.w})`);
     assert.ok(
         GROWN.box.x >= GROWN.view.x && GROWN.box.x + GROWN.box.w <= GROWN.view.x + GROWN.view.w,
@@ -350,10 +402,16 @@ try {
     assert.equal(await page.locator('.bloom-tech').getAttribute('data-layout'), 'wide');
     const DETAIL_BOX = await page.locator('.tt-detail').boundingBox();
     const D_VIEW = await page.evaluate(() => window.__viewRect());
-    assert.ok(DETAIL_BOX.y >= D_VIEW.y + D_VIEW.h - 1, 'detail stays below the view on desktop too');
+    assert.ok(
+        DETAIL_BOX.y >= D_VIEW.y + D_VIEW.h - 1,
+        'detail stays below the view on desktop too',
+    );
     await page.locator('.tt-tab').nth(2).click();
     assert.equal(await page.evaluate(() => window.__view().pan), 'on');
-    const D_ROOT = await page.evaluate(() => ({ box: window.__rect('b0'), view: window.__viewRect() }));
+    const D_ROOT = await page.evaluate(() => ({
+        box: window.__rect('b0'),
+        view: window.__viewRect(),
+    }));
     assert.ok(
         D_ROOT.box.x >= D_ROOT.view.x &&
             D_ROOT.box.y >= D_ROOT.view.y &&
@@ -383,11 +441,18 @@ try {
     await page.mouse.up();
     const M_AFTER = await page.evaluate(() => window.__view());
     assert.ok(M_AFTER.tx !== M_BEFORE.tx || M_AFTER.ty !== M_BEFORE.ty, 'mouse drag pans');
-    assert.deepEqual([M_AFTER.scrollLeft, M_AFTER.scrollTop], [0, 0], 'drag and focus never scroll natively');
+    assert.deepEqual(
+        [M_AFTER.scrollLeft, M_AFTER.scrollTop],
+        [0, 0],
+        'drag and focus never scroll natively',
+    );
     // 키보드 포커스가 화면 밖 노드로 가면 보이는 곳으로 옮긴다.
     await page.locator('.tt-node[data-id="b15"]').focus();
     await SETTLE();
-    const B15 = await page.evaluate(() => ({ box: window.__rect('b15'), view: window.__viewRect() }));
+    const B15 = await page.evaluate(() => ({
+        box: window.__rect('b15'),
+        view: window.__viewRect(),
+    }));
     assert.ok(
         B15.box.x >= B15.view.x - 1 && B15.box.x + B15.box.w <= B15.view.x + B15.view.w + 1,
         'focused node is revealed',
@@ -397,7 +462,10 @@ try {
     await page.evaluate(() => window.__tree().select('b15'));
     await page.locator('.tt-view').focus();
     await page.keyboard.press('Home');
-    const HOME_ROOT = await page.evaluate(() => ({ box: window.__rect('b0'), view: window.__viewRect() }));
+    const HOME_ROOT = await page.evaluate(() => ({
+        box: window.__rect('b0'),
+        view: window.__viewRect(),
+    }));
     assert.ok(
         Math.abs(HOME_ROOT.box.x - HOME_ROOT.view.x - 16) < 1,
         'Home restores the root even when a deep node is selected',
@@ -431,11 +499,20 @@ try {
                 window.__start({ rootPosition: position });
             }, POSITION);
             await SETTLE(40);
-            const AT = await page.evaluate(() => ({ root: window.__rect('b0'), view: window.__viewRect() }));
+            const AT = await page.evaluate(() => ({
+                root: window.__rect('b0'),
+                view: window.__viewRect(),
+            }));
             const EXPECT_X = AT.view.x + (AT.view.w - AT.root.w) * X + 16 * (1 - 2 * X);
             const EXPECT_Y = AT.view.y + (AT.view.h - AT.root.h) * Y + 16 * (1 - 2 * Y);
-            assert.ok(Math.abs(AT.root.x - EXPECT_X) < 1, `${SIZE.width}px ${POSITION} root x: ${JSON.stringify(AT)}`);
-            assert.ok(Math.abs(AT.root.y - EXPECT_Y) < 1, `${SIZE.width}px ${POSITION} root y: ${JSON.stringify(AT)}`);
+            assert.ok(
+                Math.abs(AT.root.x - EXPECT_X) < 1,
+                `${SIZE.width}px ${POSITION} root x: ${JSON.stringify(AT)}`,
+            );
+            assert.ok(
+                Math.abs(AT.root.y - EXPECT_Y) < 1,
+                `${SIZE.width}px ${POSITION} root y: ${JSON.stringify(AT)}`,
+            );
         }
         const DETAIL = await page.locator('.tt-detail').boundingBox();
         const VIEW = await page.locator('.tt-view').boundingBox();
@@ -455,7 +532,10 @@ try {
     await page.mouse.move(SMALL_VIEW.x + SMALL_VIEW.w / 2, SMALL_VIEW.y + SMALL_VIEW.h / 2);
     await page.mouse.wheel(0, -200);
     await SETTLE(80);
-    assert.ok(await page.evaluate((before) => window.__view().scale > before, BEFORE_WHEEL), 'small trees can zoom in');
+    assert.ok(
+        await page.evaluate((before) => window.__view().scale > before, BEFORE_WHEEL),
+        'small trees can zoom in',
+    );
     await page.locator('.tt-view').focus();
     await page.keyboard.press('Home');
     const BEFORE_KEY = await page.evaluate(() => window.__view());
@@ -482,7 +562,13 @@ try {
             }
         };
         const BASE = (extra) => () => window.__make(extra);
-        const NODE = (id, requires, extra = {}) => ({ id, branch: 'x', requires, max: 1, ...extra });
+        const NODE = (id, requires, extra = {}) => ({
+            id,
+            branch: 'x',
+            requires,
+            max: 1,
+            ...extra,
+        });
         return {
             cycle: CATCH(BASE({ nodes: [NODE('a', ['b']), NODE('b', ['a'])] })),
             unknown: CATCH(BASE({ nodes: [NODE('a', ['zzz'])] })),
@@ -538,7 +624,11 @@ try {
             })
         );
     };
-    assert.equal(await page.evaluate(ALL_VISIBLE), false, 'default view still reveals the linked node at reading size');
+    assert.equal(
+        await page.evaluate(ALL_VISIBLE),
+        false,
+        'default view still reveals the linked node at reading size',
+    );
     await page.evaluate(() => {
         window.__tree().dispose();
         const ROOT = document.querySelector('#tech');
@@ -548,20 +638,35 @@ try {
     });
     await page.waitForFunction(ALL_VISIBLE);
     assert.equal(await page.locator('.tt-node[aria-pressed=true]').getAttribute('data-id'), 'b14');
-    assert.ok((await page.evaluate(() => window.__rect('b14'))).w < 56, 'overview fits below the default touch size');
+    assert.ok(
+        (await page.evaluate(() => window.__rect('b14'))).w < 56,
+        'overview fits below the default touch size',
+    );
     await page.locator('.tt-node[data-id="b2"]').tap();
     assert.equal(await page.locator('.tt-title').textContent(), 'N-b2');
-    assert.equal(await page.evaluate(ALL_VISIBLE), true, 'tapping a visible node keeps the overview');
+    assert.equal(
+        await page.evaluate(ALL_VISIBLE),
+        true,
+        'tapping a visible node keeps the overview',
+    );
     await page.locator('.tt-req').tap();
     assert.equal(await page.locator('.tt-title').textContent(), 'N-b0');
-    assert.equal(await page.evaluate(ALL_VISIBLE), true, 'opening a visible prerequisite keeps the overview');
+    assert.equal(
+        await page.evaluate(ALL_VISIBLE),
+        true,
+        'opening a visible prerequisite keeps the overview',
+    );
     await page.setViewportSize({ width: 740, height: 360 });
     await page.waitForFunction(ALL_VISIBLE);
     const BEFORE_ZOOM = await page.evaluate(() => window.__view().scale);
     await page.locator('.tt-view').press('+');
     assert.ok((await page.evaluate(() => window.__view().scale)) > BEFORE_ZOOM);
     await page.locator('.tt-view').press('Home');
-    assert.equal(await page.evaluate(ALL_VISIBLE), true, 'Home returns to the whole tree after user zoom');
+    assert.equal(
+        await page.evaluate(ALL_VISIBLE),
+        true,
+        'Home returns to the whole tree after user zoom',
+    );
     await page.locator('.tt-view').press('+');
     await page.evaluate(() => window.__tree().fit());
     assert.equal(await page.evaluate(ALL_VISIBLE), true, 'fit also restores the whole tree');
@@ -570,7 +675,11 @@ try {
         TREE.dispose();
         TREE.fit();
     });
-    assert.equal(await page.locator('.tt-node').count(), 0, 'fit after disposal leaves the tree removed');
+    assert.equal(
+        await page.locator('.tt-node').count(),
+        0,
+        'fit after disposal leaves the tree removed',
+    );
     assert.deepEqual(run.errors, []);
     await run.context.close();
 
@@ -615,7 +724,16 @@ try {
                         nodeSize: 64,
                         positions: POSITIONS,
                         minSpacing: 14,
-                        regions: [{ label: 'Core research', x: 8, y: 8, width: 496, height: 314, tone: 'core' }],
+                        regions: [
+                            {
+                                label: 'Core research',
+                                x: 8,
+                                y: 8,
+                                width: 496,
+                                height: 314,
+                                tone: 'core',
+                            },
+                        ],
                     },
                     renderIcon(node) {
                         const ICON = document.createElement('span');
@@ -669,14 +787,19 @@ try {
         assert.ok(BOUNDS.x >= VIEW_BOX.x && BOUNDS.y >= VIEW_BOX.y);
         assert.ok(BOUNDS.x + BOUNDS.width <= VIEW_BOX.x + VIEW_BOX.width + 1);
         assert.ok(BOUNDS.y + BOUNDS.height <= VIEW_BOX.y + VIEW_BOX.height + 1);
-        const PORTS = await VIEWPORT.locator('svg .tt-edge[data-from="core"]').evaluateAll((paths) =>
-            paths.map((path) => {
-                const POINT = path.getPointAtLength(0);
-                return [POINT.x, POINT.y];
-            }),
+        const PORTS = await VIEWPORT.locator('svg .tt-edge[data-from="core"]').evaluateAll(
+            (paths) =>
+                paths.map((path) => {
+                    const POINT = path.getPointAtLength(0);
+                    return [POINT.x, POINT.y];
+                }),
         );
         assert.equal(PORTS.length, 3);
-        assert.equal(new Set(PORTS.map((port) => port.join(','))).size, 3, 'three separate departure ports');
+        assert.equal(
+            new Set(PORTS.map((port) => port.join(','))).size,
+            3,
+            'three separate departure ports',
+        );
         await POPOVER.getByRole('button', { name: 'Research', exact: true }).click();
         assert.deepEqual(await page.evaluate(() => window.__buys), ['core']);
         assert.equal(await READY.count(), 0);
@@ -686,9 +809,12 @@ try {
             window.__tree().notifyPurchase('core', 1);
             window.__tree().notifyPurchase('core', 1);
         });
-        assert.deepEqual(await page.evaluate(() => window.__explorerCues.filter(([kind]) => kind === 'purchase')), [
-            ['purchase', 'core'],
-        ]);
+        assert.deepEqual(
+            await page.evaluate(() =>
+                window.__explorerCues.filter(([kind]) => kind === 'purchase'),
+            ),
+            [['purchase', 'core']],
+        );
         if (MOBILE) {
             assert.equal(await page.locator('.tt-fit').isVisible(), false);
             await MINIMAP.click();
@@ -734,7 +860,9 @@ try {
                     const { shaft: SHAFT, segments: SEGMENTS } = SHAFTS.find(
                         ({ shaft }) => shaft.dataset.from === FROM && shaft.dataset.to === TO,
                     );
-                    const PULSE = SVG.querySelector('.tt-edge-pulse[data-from="' + FROM + '"][data-to="' + TO + '"]');
+                    const PULSE = SVG.querySelector(
+                        '.tt-edge-pulse[data-from="' + FROM + '"][data-to="' + TO + '"]',
+                    );
                     const [TIP, LEFT, RIGHT] = COMMANDS(arrow).map(({ point }) => point);
                     const BASE = [(LEFT[0] + RIGHT[0]) / 2, (LEFT[1] + RIGHT[1]) / 2];
                     const AXIS = Number(Math.abs(TIP[1] - BASE[1]) > Math.abs(TIP[0] - BASE[0]));
@@ -773,7 +901,9 @@ try {
                             const NEXT = SEGMENTS[i + 1]?.from;
                             const TRIMMED = Math.abs(ROOT - SPAN) <= TOLERANCE;
                             if (!NEXT) {
-                                return TRIMMED && (TIP[AXIS] - TARGET_LIMIT) * DIRECTION <= TOLERANCE;
+                                return (
+                                    TRIMMED && (TIP[AXIS] - TARGET_LIMIT) * DIRECTION <= TOLERANCE
+                                );
                             }
                             const LIMIT = !TRIMMED
                                 ? end[AXIS]
@@ -801,19 +931,38 @@ try {
                         insideTargetOutline: INSIDE_TARGET_OUTLINE,
                         active: SHAFT.dataset.active === 'true',
                         arrowAbovePulse:
-                            Boolean(PULSE.compareDocumentPosition(arrow) & Node.DOCUMENT_POSITION_FOLLOWING) &&
-                            PULSE.getAttribute('d') === SHAFT.getAttribute('d'),
+                            Boolean(
+                                PULSE.compareDocumentPosition(arrow) &
+                                Node.DOCUMENT_POSITION_FOLLOWING,
+                            ) && PULSE.getAttribute('d') === SHAFT.getAttribute('d'),
                         shape: arrow.getAttribute('d'),
                     };
                 }),
             };
         });
-        assert.deepEqual(RESULT.edges.map(({ name }) => name).sort(), ['boost→relay', 'pulse→boost']);
+        assert.deepEqual(RESULT.edges.map(({ name }) => name).sort(), [
+            'boost→relay',
+            'pulse→boost',
+        ]);
         for (const EDGE of RESULT.edges) {
-            assert.ok(EDGE.aligned, EDGE.name + ' head lies on a forward straight run at ' + RESULT.scale);
-            assert.equal(EDGE.coversCrossing, false, EDGE.name + ' head leaves crossing gaps readable');
-            assert.equal(EDGE.insideTargetOutline, false, EDGE.name + ' tip clears the selected node outline');
-            assert.ok(EDGE.active && EDGE.arrowAbovePulse, EDGE.name + ' highlight preserves the arrow layer');
+            assert.ok(
+                EDGE.aligned,
+                EDGE.name + ' head lies on a forward straight run at ' + RESULT.scale,
+            );
+            assert.equal(
+                EDGE.coversCrossing,
+                false,
+                EDGE.name + ' head leaves crossing gaps readable',
+            );
+            assert.equal(
+                EDGE.insideTargetOutline,
+                false,
+                EDGE.name + ' tip clears the selected node outline',
+            );
+            assert.ok(
+                EDGE.active && EDGE.arrowAbovePulse,
+                EDGE.name + ' highlight preserves the arrow layer',
+            );
         }
         return RESULT;
     }
@@ -853,7 +1002,10 @@ try {
         const FIT_NODE_WIDTH = (await BOOST.boundingBox()).width;
         const VIEW_BOX = await VIEW.boundingBox();
         const READY_BOX = await BOOST_READY.boundingBox();
-        assert.ok(READY_BOX.y + READY_BOX.height <= VIEW_BOX.y, 'research choices are above the map');
+        assert.ok(
+            READY_BOX.y + READY_BOX.height <= VIEW_BOX.y,
+            'research choices are above the map',
+        );
         assert.ok(
             await EXAMPLE.evaluate(
                 () =>
@@ -868,7 +1020,10 @@ try {
             await EXAMPLE.waitForFunction(() => document.activeElement.matches('.tt-close-detail'));
             await CLOSE.press('Escape');
             assert.equal(await DETAIL.isVisible(), false);
-            assert.equal(await BOOST_READY.evaluate((button) => document.activeElement === button), true);
+            assert.equal(
+                await BOOST_READY.evaluate((button) => document.activeElement === button),
+                true,
+            );
         }
 
         await USE(BOOST_READY);
@@ -879,7 +1034,10 @@ try {
             const FOCUSED = await inspectHighlightedArrows(EXAMPLE);
             await VIEW.press('Home');
             const OVERVIEW = await inspectHighlightedArrows(EXAMPLE);
-            assert.ok(OVERVIEW.scale < FOCUSED.scale, 'selection reveal zooms in from the phone overview');
+            assert.ok(
+                OVERVIEW.scale < FOCUSED.scale,
+                'selection reveal zooms in from the phone overview',
+            );
             let previous = OVERVIEW;
             for (let i = 0; i < 6; i += 1) {
                 await VIEW.press('+');
@@ -894,26 +1052,51 @@ try {
                 await VIEW.press('-');
                 previous = await inspectHighlightedArrows(EXAMPLE);
             }
-            assert.deepEqual(previous, OVERVIEW, 'zooming back restores the same highlighted arrow geometry');
+            assert.deepEqual(
+                previous,
+                OVERVIEW,
+                'zooming back restores the same highlighted arrow geometry',
+            );
             await USE(BOOST_READY);
             await DETAIL.waitFor();
         }
         assert.equal(await BOOST.getAttribute('aria-pressed'), 'true');
-        assert.equal(await POINTS.innerText(), '110 포인트', 'selecting research does not spend points');
-        assert.equal(await BOOST_READY.locator('.tt-icon').innerHTML(), await BOOST.locator('.tt-icon').innerHTML());
-        assert.equal(await DETAIL.locator('.tt-icon').innerHTML(), await BOOST.locator('.tt-icon').innerHTML());
+        assert.equal(
+            await POINTS.innerText(),
+            '110 포인트',
+            'selecting research does not spend points',
+        );
+        assert.equal(
+            await BOOST_READY.locator('.tt-icon').innerHTML(),
+            await BOOST.locator('.tt-icon').innerHTML(),
+        );
+        assert.equal(
+            await DETAIL.locator('.tt-icon').innerHTML(),
+            await BOOST.locator('.tt-icon').innerHTML(),
+        );
         const DETAIL_BOX = await DETAIL.boundingBox();
-        assert.ok(DETAIL_BOX.x >= VIEW_BOX.x && DETAIL_BOX.y >= VIEW_BOX.y, 'the detail is inside the map');
+        assert.ok(
+            DETAIL_BOX.x >= VIEW_BOX.x && DETAIL_BOX.y >= VIEW_BOX.y,
+            'the detail is inside the map',
+        );
         assert.ok(DETAIL_BOX.x + DETAIL_BOX.width <= VIEW_BOX.x + VIEW_BOX.width + 1);
         assert.ok(DETAIL_BOX.y + DETAIL_BOX.height <= VIEW_BOX.y + VIEW_BOX.height + 1);
         const BUY = DETAIL.locator('.tt-buy');
         assert.match(await BUY.innerText(), /40\s*점/);
         await USE(BUY);
         assert.equal(await POINTS.innerText(), '70 포인트');
-        assert.equal(await BOOST_READY.count(), 0, 'the next 80-point level is not available with 70 points');
+        assert.equal(
+            await BOOST_READY.count(),
+            0,
+            'the next 80-point level is not available with 70 points',
+        );
         assert.equal(await BOOST.getAttribute('aria-pressed'), 'true');
         assert.match(await DETAIL.locator('.tt-level').innerText(), /1\s*\/\s*2/);
-        assert.deepEqual(await VIEW.boundingBox(), VIEW_BOX, 'buying leaves the map area unchanged');
+        assert.deepEqual(
+            await VIEW.boundingBox(),
+            VIEW_BOX,
+            'buying leaves the map area unchanged',
+        );
 
         assert.equal(await FIT.isVisible(), !MOBILE);
         assert.equal(await MINIMAP.isVisible(), true);
@@ -921,7 +1104,10 @@ try {
         assert.equal(await DETAIL.isVisible(), false);
         assert.equal(await MINIMAP.isVisible(), false);
         assert.equal(await BOOST.getAttribute('aria-pressed'), 'true');
-        assert.ok(Math.abs((await BOOST.boundingBox()).width - FIT_NODE_WIDTH) < 1, 'restores the fitted scale');
+        assert.ok(
+            Math.abs((await BOOST.boundingBox()).width - FIT_NODE_WIDTH) < 1,
+            'restores the fitted scale',
+        );
 
         await USE(EXAMPLE.locator('#reset'));
         assert.equal(await POINTS.innerText(), '110 포인트');

@@ -5,11 +5,16 @@ import { chromium } from 'playwright';
 
 const FILES = new Map([
     ['/dist/simulation-host.js', new URL('../../../dist/simulation-host.js', import.meta.url)],
-    ['/dist/simulation-host-worker.js', new URL('../../../dist/simulation-host-worker.js', import.meta.url)],
+    [
+        '/dist/simulation-host-worker.js',
+        new URL('../../../dist/simulation-host-worker.js', import.meta.url),
+    ],
     ['/fixtures/runtime-fixture.js', new URL('./runtime-fixture.js', import.meta.url)],
     ['/fixtures/worker-fixture.js', new URL('./worker-fixture.js', import.meta.url)],
 ]);
-const ASSETS = new Map(await Promise.all([...FILES].map(async ([path, file]) => [path, await readFile(file)])));
+const ASSETS = new Map(
+    await Promise.all([...FILES].map(async ([path, file]) => [path, await readFile(file)])),
+);
 const SERVER = createServer((request, response) => {
     const { pathname: PATHNAME } = new URL(request.url, 'http://127.0.0.1');
     response.setHeader('Cache-Control', 'no-store');
@@ -74,7 +79,10 @@ try {
                 };
             }
             if (kind === 'no-worker') {
-                Object.defineProperty(globalThis, 'Worker', { value: undefined, configurable: true });
+                Object.defineProperty(globalThis, 'Worker', {
+                    value: undefined,
+                    configurable: true,
+                });
             } else if (STARTUP_FAILURE || kind === 'no-transfer') {
                 const NATIVE_WORKER = globalThis.Worker;
                 Object.defineProperty(globalThis, 'Worker', {
@@ -99,7 +107,8 @@ try {
                 ...(STARTUP_FAILURE || kind === 'delayed-worker'
                     ? {
                           workerUrl:
-                              '/fixtures/worker-fixture.js?' + (kind === 'version-mismatch' ? 'legacy=1' : 'delayed=1'),
+                              '/fixtures/worker-fixture.js?' +
+                              (kind === 'version-mismatch' ? 'legacy=1' : 'delayed=1'),
                       }
                     : {}),
                 runtimeModuleUrl: '/fixtures/runtime-fixture.js',
@@ -115,13 +124,23 @@ try {
                 HOST.readFrame((storage) => {
                     const VIEW = bytes(storage);
                     BUFFER_KINDS.add(
-                        typeof SharedArrayBuffer === 'function' && VIEW.buffer instanceof SharedArrayBuffer
+                        typeof SharedArrayBuffer === 'function' &&
+                            VIEW.buffer instanceof SharedArrayBuffer
                             ? 'shared'
                             : 'transfer',
                     );
                     const DATA = new DataView(VIEW.buffer, VIEW.byteOffset, VIEW.byteLength);
-                    frame = [DATA.getUint32(0), DATA.getUint32(4), DATA.getUint32(8), DATA.getUint32(12)];
-                    if (VIEW.byteLength !== 16 || (frame[0] ^ frame[1]) >>> 0 !== frame[2] || frame[3] !== 0xabcdefff) {
+                    frame = [
+                        DATA.getUint32(0),
+                        DATA.getUint32(4),
+                        DATA.getUint32(8),
+                        DATA.getUint32(12),
+                    ];
+                    if (
+                        VIEW.byteLength !== 16 ||
+                        (frame[0] ^ frame[1]) >>> 0 !== frame[2] ||
+                        frame[3] !== 0xabcdefff
+                    ) {
                         throw new Error('Frame torn or wrong capacity');
                     }
                 });
@@ -138,7 +157,11 @@ try {
                 }
                 for (let sequence = 0; sequence < 5; sequence += 1) {
                     HOST.send({ type: 'step', sequence, input: [3, 1, 4, 1, 5][sequence] });
-                    await until(() => EVENTS.some((event) => event.type === 'applied' && event.sequence === sequence));
+                    await until(() =>
+                        EVENTS.some(
+                            (event) => event.type === 'applied' && event.sequence === sequence,
+                        ),
+                    );
                     await until(() => {
                         READ();
                         return frame?.[0] === sequence + 1;
@@ -151,7 +174,9 @@ try {
                 await until(() => EVENTS.some((event) => event.type === 'drained'));
                 READ();
                 HOST.send({ type: 'step', sequence: 5, input: 19 });
-                await until(() => EVENTS.some((event) => event.type === 'applied' && event.sequence === 5));
+                await until(() =>
+                    EVENTS.some((event) => event.type === 'applied' && event.sequence === 5),
+                );
                 const LAST_FRAME = await until(() => {
                     READ();
                     return frame?.[0] === 166 ? frame : null;
@@ -259,7 +284,11 @@ try {
         }
         await new Promise((resolve) => setTimeout(resolve, 150));
         await host?.close();
-        return { inlineStarts: globalThis.inlineFixtureStarts ?? 0, errors: ERRORS, events: EVENTS };
+        return {
+            inlineStarts: globalThis.inlineFixtureStarts ?? 0,
+            errors: ERRORS,
+            events: EVENTS,
+        };
     });
     assert.equal(FAILURE.inlineStarts, 0);
     assert.deepEqual(FAILURE.events, [{ type: 'started', threaded: true, seed: 42 }]);
@@ -283,7 +312,11 @@ try {
             while (!ERRORS.length && performance.now() < DEADLINE) {
                 await new Promise((resolve) => setTimeout(resolve, 10));
             }
-            return { mode: HOST.mode, inlineStarts: globalThis.inlineFixtureStarts ?? 0, errors: ERRORS };
+            return {
+                mode: HOST.mode,
+                inlineStarts: globalThis.inlineFixtureStarts ?? 0,
+                errors: ERRORS,
+            };
         } finally {
             await HOST.close();
         }
@@ -336,7 +369,11 @@ try {
             let duringNotice = false;
             function read() {
                 return host.readFrame((view) => {
-                    const TICK = new DataView(view.buffer, view.byteOffset, view.byteLength).getUint32(0);
+                    const TICK = new DataView(
+                        view.buffer,
+                        view.byteOffset,
+                        view.byteLength,
+                    ).getUint32(0);
                     TRACE.push(['frame', TICK, scene]);
                 });
             }
@@ -418,7 +455,9 @@ try {
             );
             assert.deepEqual(RESULT.trace.at(-1), ['frame', 2, 'new']);
             assert.ok(
-                RESULT.trace.every(([type, tick, scene]) => type !== 'frame' || tick !== 1 || scene === 'middle'),
+                RESULT.trace.every(
+                    ([type, tick, scene]) => type !== 'frame' || tick !== 1 || scene === 'middle',
+                ),
             );
         }
     }

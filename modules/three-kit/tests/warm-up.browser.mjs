@@ -32,7 +32,9 @@ export async function exerciseWarmUp(page) {
             const RESTORED =
                 RENDERER.getRenderTarget() === BACK &&
                 GL.isEnabled(GL.SCISSOR_TEST) &&
-                BACK.scissor.equals(new THREE.Vector4().fromArray(GL.getParameter(GL.SCISSOR_BOX))) &&
+                BACK.scissor.equals(
+                    new THREE.Vector4().fromArray(GL.getParameter(GL.SCISSOR_BOX)),
+                ) &&
                 !SCRATCH.scissorTest &&
                 SCRATCH.scissor.equals(new THREE.Vector4(1, 1, 2, 2)) &&
                 !ACTOR.visible &&

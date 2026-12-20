@@ -1,5 +1,7 @@
 // One deterministic authority used by both the module Worker and inline fallback.
-const THREADED = typeof globalThis.WorkerGlobalScope !== 'undefined' && self instanceof globalThis.WorkerGlobalScope;
+const THREADED =
+    typeof globalThis.WorkerGlobalScope !== 'undefined' &&
+    self instanceof globalThis.WorkerGlobalScope;
 if (new URL(import.meta.url).searchParams.has('slow')) {
     await new Promise((resolve) => setTimeout(resolve, 200));
 }

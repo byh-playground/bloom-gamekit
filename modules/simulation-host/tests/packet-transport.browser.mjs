@@ -5,11 +5,16 @@ import { chromium } from 'playwright';
 
 const FILES = new Map([
     ['/dist/simulation-host.js', new URL('../../../dist/simulation-host.js', import.meta.url)],
-    ['/dist/simulation-host-worker.js', new URL('../../../dist/simulation-host-worker.js', import.meta.url)],
+    [
+        '/dist/simulation-host-worker.js',
+        new URL('../../../dist/simulation-host-worker.js', import.meta.url),
+    ],
     ['/dist/deterministic.js', new URL('../../../dist/deterministic.js', import.meta.url)],
     ['/runtime.js', new URL('./packet-runtime-fixture.js', import.meta.url)],
 ]);
-const ASSETS = new Map(await Promise.all([...FILES].map(async ([path, file]) => [path, await readFile(file)])));
+const ASSETS = new Map(
+    await Promise.all([...FILES].map(async ([path, file]) => [path, await readFile(file)])),
+);
 const LOOPBACK = process.env.GAMEKIT_PACKET_CARRIER === 'loopback';
 const SERVER = createServer((request, response) => {
     const PATH = request.url;
@@ -46,8 +51,10 @@ try {
         await PAGE.goto('http://127.0.0.1:' + SERVER.address().port + PATH);
         const RESULT = await PAGE.evaluate(
             async ({ mode, loopback }) => {
-                const { bindSimulationPacketTransport: BIND_PACKET, createSimulationHost: CREATE_HOST } =
-                    await import('/dist/simulation-host.js');
+                const {
+                    bindSimulationPacketTransport: BIND_PACKET,
+                    createSimulationHost: CREATE_HOST,
+                } = await import('/dist/simulation-host.js');
                 const { createValueCodec: CREATE_CODEC } = await import('/dist/deterministic.js');
                 const CODEC = CREATE_CODEC({ format: 'binary' });
                 const WAIT = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -172,7 +179,9 @@ try {
                             },
                         },
                     });
-                    await until(() => EVENTS.some((e) => e.type === 'status' && e.state === 'open'));
+                    await until(() =>
+                        EVENTS.some((e) => e.type === 'status' && e.state === 'open'),
+                    );
                     HOST.send({ type: 'send', id: 'peer-a:1', first: [1, 2, 3], second: [4, 5] });
                     await until(() => EVENTS.some((e) => e.type === 'credit'));
                     const BEFORE = REMOTE_PACKETS.length;
@@ -196,7 +205,9 @@ try {
                         kind: 'state',
                         state: 'closed',
                     });
-                    await until(() => EVENTS.some((e) => e.type === 'status' && e.state === 'closed'));
+                    await until(() =>
+                        EVENTS.some((e) => e.type === 'status' && e.state === 'closed'),
+                    );
                     CARRIER.send(PEER, new Uint8Array([100]));
                     await until(() => RECEIPTS.includes(2));
                     HOST.send({ type: 'close-link', id: 'peer-a:1' });
@@ -241,7 +252,9 @@ try {
         );
         assert.deepEqual(RESULT.faults, []);
         console.log(
-            (LOOPBACK ? 'MessageChannel loopback' : 'RTC') + ' packet path, credit/ordered drain and close: ' + MODE,
+            (LOOPBACK ? 'MessageChannel loopback' : 'RTC') +
+                ' packet path, credit/ordered drain and close: ' +
+                MODE,
         );
         await PAGE.close();
     }

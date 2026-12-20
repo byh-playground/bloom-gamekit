@@ -140,7 +140,8 @@ export function createExplorerUI({ map, text, explorer, onLocate, onFit }) {
     function applyView({ overview, scale, tx, ty, width, height }) {
         FIT.hidden =
             overview ||
-            (!explorer.showFitOnMobile && (map.clientWidth <= 600 || WIN.matchMedia('(pointer: coarse)').matches));
+            (!explorer.showFitOnMobile &&
+                (map.clientWidth <= 600 || WIN.matchMedia('(pointer: coarse)').matches));
         MINI.hidden = overview;
         if (!overview) {
             CAMERA.setAttribute('x', -tx / scale);
@@ -177,7 +178,8 @@ export function createExplorerUI({ map, text, explorer, onLocate, onFit }) {
                 button.dataset.id = NODE.id;
                 button.append(explorerIcon(DOC, explorer, NODE));
                 const COPY = element(DOC, 'span', 'tt-ready-copy', button);
-                element(DOC, 'span', 'tt-ready-name', COPY).textContent = text.shortName?.(NODE) ?? text.name(NODE);
+                element(DOC, 'span', 'tt-ready-name', COPY).textContent =
+                    text.shortName?.(NODE) ?? text.name(NODE);
                 element(DOC, 'span', 'tt-ready-cost', COPY);
                 button.onclick = (event) => onLocate(NODE.id, button, event.detail === 0);
                 BUTTONS.set(NODE.id, button);
@@ -217,21 +219,32 @@ function overlap(a, b) {
 
 export function positionExplorerDetail(detail, pointer, map, anchor, otherNodes, controls) {
     const BOX = map.getBoundingClientRect();
-    if (anchor.x + anchor.w <= 0 || anchor.x >= BOX.width || anchor.y + anchor.h <= 0 || anchor.y >= BOX.height) {
+    if (
+        anchor.x + anchor.w <= 0 ||
+        anchor.x >= BOX.width ||
+        anchor.y + anchor.h <= 0 ||
+        anchor.y >= BOX.height
+    ) {
         detail.style.visibility = 'hidden';
         pointer.hidden = true;
         return;
     }
     const CHROME = controls.map((control) => {
         const RECT = control.getBoundingClientRect();
-        return { x: RECT.left - BOX.left - 5, y: RECT.top - BOX.top - 5, w: RECT.width + 10, h: RECT.height + 10 };
+        return {
+            x: RECT.left - BOX.left - 5,
+            y: RECT.top - BOX.top - 5,
+            w: RECT.width + 10,
+            h: RECT.height + 10,
+        };
     });
     detail.style.maxHeight = '';
     const W = detail.offsetWidth;
     const H = detail.offsetHeight;
     const CX = anchor.x + anchor.w / 2;
     const CY = anchor.y + anchor.h / 2;
-    const CENTERED = (target, size, extent) => Math.min(extent - size - GUTTER, Math.max(GUTTER, target - size / 2));
+    const CENTERED = (target, size, extent) =>
+        Math.min(extent - size - GUTTER, Math.max(GUTTER, target - size / 2));
     const PLACEMENT = (side, h) => {
         const X =
             side === 'right'

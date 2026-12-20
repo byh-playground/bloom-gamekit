@@ -49,7 +49,11 @@ function runWorker() {
             const ORDER = ++sequence;
             const BINARY = data instanceof ArrayBuffer;
             if (SHARED && ORDER <= 0x7fffffff) {
-                if (BINARY && data.byteLength <= SHARED.slotBytes && ORDER - Atomics.load(META, 1) <= SHARED.count) {
+                if (
+                    BINARY &&
+                    data.byteLength <= SHARED.slotBytes &&
+                    ORDER - Atomics.load(META, 1) <= SHARED.count
+                ) {
                     const BYTES = new Uint8Array(data);
                     if (MIRROR[BYTES[0]]) {
                         const SLOT = (ORDER - 1) % SHARED.count;
@@ -77,7 +81,11 @@ function runWorker() {
                 socket.send(message.data);
             }
             const BUFFERED_AMOUNT = socket?.bufferedAmount ?? 0;
-            self.postMessage({ kind: 'sent', bytes: message.bytes, bufferedAmount: BUFFERED_AMOUNT });
+            self.postMessage({
+                kind: 'sent',
+                bytes: message.bytes,
+                bufferedAmount: BUFFERED_AMOUNT,
+            });
             if (BUFFERED_AMOUNT > 0 && drainTimer === null) {
                 drainTimer = setTimeout(observeDrain, 16);
             }
@@ -145,7 +153,11 @@ class WorkerWebSocket extends EventTarget {
 
     #releaseReadCursor() {
         if (this.#ring) {
-            Atomics.store(this.#ring.meta, 1, Math.min(SEQUENCE_LIMIT, Math.max(this.#delivered, this.#polled)));
+            Atomics.store(
+                this.#ring.meta,
+                1,
+                Math.min(SEQUENCE_LIMIT, Math.max(this.#delivered, this.#polled)),
+            );
         }
     }
 
@@ -284,7 +296,10 @@ class WorkerWebSocket extends EventTarget {
 }
 
 /** Create one Worker-owned WebSocket, optionally mirroring selected binary frame kinds. */
-export function createWorkerWebSocket(url, { mirrorKinds = [], slots = 32, slotBytes = 4096 } = {}) {
+export function createWorkerWebSocket(
+    url,
+    { mirrorKinds = [], slots = 32, slotBytes = 4096 } = {},
+) {
     if (
         !Array.isArray(mirrorKinds) ||
         !mirrorKinds.every((kind) => Number.isInteger(kind) && kind >= 0 && kind <= 255)
@@ -304,7 +319,8 @@ export function createWorkerWebSocket(url, { mirrorKinds = [], slots = 32, slotB
     if (
         typeof Worker !== 'function' ||
         typeof URL.createObjectURL !== 'function' ||
-        (mirrorKinds.length && (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer !== 'function'))
+        (mirrorKinds.length &&
+            (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer !== 'function'))
     ) {
         return null;
     }
@@ -322,14 +338,20 @@ export function createWorkerWebSocket(url, { mirrorKinds = [], slots = 32, slotB
     try {
         const RING = mirrorKinds.length
             ? {
-                  meta: new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * (2 + slots * 2))),
-                  arrivals: new Float64Array(new SharedArrayBuffer(Float64Array.BYTES_PER_ELEMENT * slots)),
+                  meta: new Int32Array(
+                      new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * (2 + slots * 2)),
+                  ),
+                  arrivals: new Float64Array(
+                      new SharedArrayBuffer(Float64Array.BYTES_PER_ELEMENT * slots),
+                  ),
                   payloads: new Uint8Array(new SharedArrayBuffer(slots * slotBytes)),
                   count: slots,
                   slotBytes,
               }
             : null;
-        workerUrl = URL.createObjectURL(new Blob([`(${runWorker.toString()})();`], { type: 'text/javascript' }));
+        workerUrl = URL.createObjectURL(
+            new Blob([`(${runWorker.toString()})();`], { type: 'text/javascript' }),
+        );
         worker = new Worker(workerUrl);
         return new WorkerWebSocket(worker, ADDRESS.href, RING, mirrorKinds);
     } catch {

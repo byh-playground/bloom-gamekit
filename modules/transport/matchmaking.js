@@ -142,7 +142,11 @@ export function findOneToOneRoom({
                     version,
                 };
                 send({ type: 'accept', matchId: frame.matchId });
-            } else if (frame?.type === 'start' && assignment && frame.matchId === assignment.matchId) {
+            } else if (
+                frame?.type === 'start' &&
+                assignment &&
+                frame.matchId === assignment.matchId
+            ) {
                 stop(null, assignment);
             } else if (frame?.type === 'ended') {
                 stop(frame.reason);

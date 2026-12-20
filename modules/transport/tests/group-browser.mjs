@@ -1,4 +1,8 @@
-import { createNostrGroupRoom, createNostrSignaler, createWebRTCPeer } from '../../../dist/transport.js';
+import {
+    createNostrGroupRoom,
+    createNostrSignaler,
+    createWebRTCPeer,
+} from '../../../dist/transport.js';
 import { createSession, profiles } from '../../../dist/rollback.js';
 import { createLoop } from '../../../dist/simloop.js';
 import { playReplay } from '../../../dist/replay.js';
@@ -40,7 +44,9 @@ class LocalRelay extends EventTarget {
             queueMicrotask(() => {
                 this.deliver(['OK', EVENT.id, true, '']);
                 for (const SOCKET of LocalRelay.sockets) {
-                    if (SOCKET.filter?.['#d']?.includes(EVENT.tags.find((t) => t[0] === 'd')?.[1])) {
+                    if (
+                        SOCKET.filter?.['#d']?.includes(EVENT.tags.find((t) => t[0] === 'd')?.[1])
+                    ) {
                         SOCKET.deliver(['EVENT', SOCKET.subscription, EVENT]);
                     }
                 }
@@ -68,7 +74,8 @@ function adapter(n) {
                 state = new Int32Array(b.slice().buffer);
             },
             validateSnapshot: (b, { tick }) =>
-                b.length === 16800 && new DataView(b.buffer, b.byteOffset, b.byteLength).getInt32(0, true) === tick,
+                b.length === 16800 &&
+                new DataView(b.buffer, b.byteOffset, b.byteLength).getInt32(0, true) === tick,
             step({ tick, inputs }) {
                 if (state[0] !== tick) {
                     throw Error('adapter tick');
@@ -223,7 +230,8 @@ async function scenario(playerCount, topology, signal, publicRelay = false) {
                             if (e.type === 'group-failed') {
                                 DOLLAR('status').textContent = e.reason;
                             } else if (e.type.startsWith('group-')) {
-                                DOLLAR('status').textContent = `${playerCount}인 ${topology} · ${e.type}`;
+                                DOLLAR('status').textContent =
+                                    `${playerCount}인 ${topology} · ${e.type}`;
                             }
                         },
                     }),
@@ -235,7 +243,8 @@ async function scenario(playerCount, topology, signal, publicRelay = false) {
             throw FAILURE.reason;
         }
         const CONNECTIONS = rooms.reduce((sum, r) => sum + r.peerConnections.size, 0),
-            EXPECTED = topology === 'mesh' ? playerCount * (playerCount - 1) : 2 * (playerCount - 1);
+            EXPECTED =
+                topology === 'mesh' ? playerCount * (playerCount - 1) : 2 * (playerCount - 1);
         if (CONNECTIONS !== EXPECTED) {
             throw Error('physical topology mismatch');
         }
@@ -316,7 +325,9 @@ async function scenario(playerCount, topology, signal, publicRelay = false) {
                         }),
                 );
             }
-            if (sessions.every((s) => s.tick === 240 && s.confirmedTick >= 239 && !s.resimulating)) {
+            if (
+                sessions.every((s) => s.tick === 240 && s.confirmedTick >= 239 && !s.resimulating)
+            ) {
                 break;
             }
             if (frame % 60 === 0) {

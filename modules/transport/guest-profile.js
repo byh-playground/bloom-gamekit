@@ -127,7 +127,9 @@ export function generateGuestNickname({
 }
 
 function isDisplayId(value) {
-    return typeof value === 'string' && value.length === DISPLAY_ID_LENGTH && DISPLAY_ID.test(value);
+    return (
+        typeof value === 'string' && value.length === DISPLAY_ID_LENGTH && DISPLAY_ID.test(value)
+    );
 }
 
 /** The default guest label suffix, including its #. Not an identity or invitation code. */
@@ -176,9 +178,17 @@ export function createGuestProfile({
             const ID = RECORD?.displayId;
             const LEGACY = typeof ID === 'string' && ID.length === 6 && LEGACY_DISPLAY_ID.test(ID);
             // Only local records migrate. The public parser and P2P accept four characters only.
-            const PROFILE = parseGuestProfile(LEGACY ? { ...RECORD, displayId: ID.slice(-DISPLAY_ID_LENGTH) } : RECORD);
+            const PROFILE = parseGuestProfile(
+                LEGACY ? { ...RECORD, displayId: ID.slice(-DISPLAY_ID_LENGTH) } : RECORD,
+            );
             return PROFILE
-                ? { profile: { ...PROFILE, initialNickname: cleanNickname(RECORD.initialNickname) }, legacy: LEGACY }
+                ? {
+                      profile: {
+                          ...PROFILE,
+                          initialNickname: cleanNickname(RECORD.initialNickname),
+                      },
+                      legacy: LEGACY,
+                  }
                 : null;
         } catch {
             return null;
@@ -200,7 +210,10 @@ export function createGuestProfile({
         return generateGuestNickname({ locale, wordList, crypto });
     }
     function display(profile) {
-        return Object.freeze({ displayId: profile.displayId, nickname: profile.nickname || profile.initialNickname });
+        return Object.freeze({
+            displayId: profile.displayId,
+            nickname: profile.nickname || profile.initialNickname,
+        });
     }
     function get() {
         const FOUND = read();

@@ -25,17 +25,24 @@ async function rejects(promise, code, label) {
     try {
         await promise;
     } catch (error) {
-        assert(error.code === code, `${label}: expected code ${code}, got ${error.code} (${error.message})`);
+        assert(
+            error.code === code,
+            `${label}: expected code ${code}, got ${error.code} (${error.message})`,
+        );
         return error;
     }
     throw new Error(`${label}: expected rejection ${code}`);
 }
 // rollback 패킷 12바이트 머리글의 5번 바이트가 종류입니다. 2는 입력(unordered 채널), 1은 제어(ordered 채널).
 function packet(kind, tag) {
-    return Uint8Array.from({ length: 16 }, (_, index) => (index === 5 ? kind : index === 0 ? tag : 0));
+    return Uint8Array.from({ length: 16 }, (_, index) =>
+        index === 5 ? kind : index === 0 ? tag : 0,
+    );
 }
 function frame(index) {
-    return Uint8Array.from({ length: 65536 }, (_, offset) => (offset < 4 ? (index >> (offset * 8)) & 255 : 7));
+    return Uint8Array.from({ length: 65536 }, (_, offset) =>
+        offset < 4 ? (index >> (offset * 8)) & 255 : 7,
+    );
 }
 function frameIndex(data) {
     return data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
@@ -161,11 +168,15 @@ export async function runRoomScenario() {
     };
     try {
         // 1. host와 guest가 같은 코드로 만나 열린다. guest는 host의 방 코드 확인이 끝나기 전부터 찾는다.
-        const [HOST, GUEST] = await Promise.all([open('host', { room: '4821' }), open('join', { room: '4821' })]);
+        const [HOST, GUEST] = await Promise.all([
+            open('host', { room: '4821' }),
+            open('join', { room: '4821' }),
+        ]);
         await Promise.all([HOST.room.opened, GUEST.room.opened]);
         assert(bothOpen(HOST, GUEST, 1), 'both open at generation 1');
         assert(
-            /^[0-9a-f]{32}$/.test(HOST.room.sessionId) && HOST.room.sessionId === GUEST.room.sessionId,
+            /^[0-9a-f]{32}$/.test(HOST.room.sessionId) &&
+                HOST.room.sessionId === GUEST.room.sessionId,
             'shared sessionId',
         );
         same(
@@ -174,7 +185,8 @@ export async function runRoomScenario() {
             'player ids',
         );
         assert(
-            HOST.room.peerId === GUEST.signaling.wrapper.id && GUEST.room.peerId === HOST.signaling.wrapper.id,
+            HOST.room.peerId === GUEST.signaling.wrapper.id &&
+                GUEST.room.peerId === HOST.signaling.wrapper.id,
             'peer ids',
         );
         same(
@@ -204,9 +216,16 @@ export async function runRoomScenario() {
         for (let index = 0; index < FRAMES; index++) {
             assert(HOST.room.app.send(frame(index)), 'queued app frame ' + index);
         }
-        assert(HOST.room.app.bufferedAmount > 512 * 1024, 'frames beyond the high-water mark wait in the send queue');
+        assert(
+            HOST.room.app.bufferedAmount > 512 * 1024,
+            'frames beyond the high-water mark wait in the send queue',
+        );
         await until(() => GUEST.app.length === SENT_BEFORE + FRAMES, 'queued frames delivered');
-        same(GUEST.app.slice(SENT_BEFORE).map(frameIndex), [...Array(FRAMES).keys()], 'queued frames keep their order');
+        same(
+            GUEST.app.slice(SENT_BEFORE).map(frameIndex),
+            [...Array(FRAMES).keys()],
+            'queued frames keep their order',
+        );
         await until(() => HOST.room.app.bufferedAmount === 0, 'send queue drained');
         let oversize;
         try {
@@ -230,16 +249,24 @@ export async function runRoomScenario() {
         const SESSION = HOST.room.sessionId;
         const PEER_COUNT = negotiations();
         GUEST.room.peerConnection.close();
-        await until(() => bothOpen(HOST, GUEST, 2), 'reconnect after the guest closed its connection');
+        await until(
+            () => bothOpen(HOST, GUEST, 2),
+            'reconnect after the guest closed its connection',
+        );
         same(HOST.states, ['open', 'interrupted', 'open'], 'host state history');
         same(GUEST.states, ['open', 'interrupted', 'open'], 'guest state history');
         assert(
             HOST.room.transport === HOST_TRANSPORT && HOST.room.app === HOST_APP,
             'transport and app channel survive',
         );
-        assert(HOST.room.sessionId === SESSION && GUEST.room.sessionId === SESSION, 'session survives the reconnect');
+        assert(
+            HOST.room.sessionId === SESSION && GUEST.room.sessionId === SESSION,
+            'session survives the reconnect',
+        );
         assert(negotiations() === PEER_COUNT + 2, 'one new connection per side');
-        const LOSS = HOST.events.find((event) => event.type === 'state' && event.state === 'interrupted');
+        const LOSS = HOST.events.find(
+            (event) => event.type === 'state' && event.state === 'interrupted',
+        );
         assert(
             typeof LOSS.reason === 'string' && LOSS.previous === 'open' && LOSS.generation === 1,
             'loss reason is reported',
@@ -250,10 +277,18 @@ export async function runRoomScenario() {
         // 4. 릴레이가 늦게·중복 배달한 옛 협상 신호는 버려진다.
         const SIGNALS = (wire) => wire.signaling.sent.map((entry) => entry);
         const OLD = {
-            offer: SIGNALS(HOST).find((entry) => entry.message.type === 'offer' && entry.message.serial === 1),
-            answer: SIGNALS(GUEST).find((entry) => entry.message.type === 'answer' && entry.message.serial === 1),
-            hostIce: SIGNALS(HOST).find((entry) => entry.message.type === 'ice' && entry.message.serial === 1),
-            guestIce: SIGNALS(GUEST).find((entry) => entry.message.type === 'ice' && entry.message.serial === 1),
+            offer: SIGNALS(HOST).find(
+                (entry) => entry.message.type === 'offer' && entry.message.serial === 1,
+            ),
+            answer: SIGNALS(GUEST).find(
+                (entry) => entry.message.type === 'answer' && entry.message.serial === 1,
+            ),
+            hostIce: SIGNALS(HOST).find(
+                (entry) => entry.message.type === 'ice' && entry.message.serial === 1,
+            ),
+            guestIce: SIGNALS(GUEST).find(
+                (entry) => entry.message.type === 'ice' && entry.message.serial === 1,
+            ),
             firstHello: SIGNALS(GUEST).find((entry) => entry.message.type === 'discover'),
             lostHello: SIGNALS(GUEST).find(
                 (entry) => entry.message.type === 'discover' && entry.message.accepted === 1,
@@ -283,10 +318,15 @@ export async function runRoomScenario() {
 
         // 5. host 쪽에서 끊기, 그리고 앱이 reconnect()로 직접 다시 열기.
         HOST.room.peerConnection.close();
-        await until(() => bothOpen(HOST, GUEST, 3), 'reconnect after the host closed its connection');
+        await until(
+            () => bothOpen(HOST, GUEST, 3),
+            'reconnect after the host closed its connection',
+        );
         assert(GUEST.room.reconnect({ reason: 'manual' }) === true, 'reconnect() accepted');
         await until(() => bothOpen(HOST, GUEST, 4), 'reconnect() brings the link back');
-        const MANUAL = GUEST.events.find((event) => event.type === 'state' && event.reason === 'manual');
+        const MANUAL = GUEST.events.find(
+            (event) => event.type === 'state' && event.reason === 'manual',
+        );
         assert(
             MANUAL?.state === 'interrupted' && MANUAL.forced === true,
             'reconnect() reason is reported as a state event',
@@ -300,12 +340,20 @@ export async function runRoomScenario() {
 
         // 6. offer가 자기 ICE 후보보다 늦게 도착해도(릴레이 순서 뒤바뀜) 후보는 버려지지 않고 그 협상에 쓰인다.
         HOST.signaling.offerDelayMs = 400;
-        assert(GUEST.room.reconnect({ reason: 'early-ice' }) === true, 'reconnect for the early-ICE step');
+        assert(
+            GUEST.room.reconnect({ reason: 'early-ice' }) === true,
+            'reconnect for the early-ICE step',
+        );
         await until(() => bothOpen(HOST, GUEST, 5), 'reconnect with a delayed offer');
         HOST.signaling.offerDelayMs = 0;
-        const LAST_OFFER = HOST.signaling.sent.findLast((entry) => entry.message.type === 'offer').message;
+        const LAST_OFFER = HOST.signaling.sent.findLast(
+            (entry) => entry.message.type === 'offer',
+        ).message;
         const SENT_CANDIDATES = HOST.signaling.sent
-            .filter((entry) => entry.message.type === 'ice' && entry.message.serial === LAST_OFFER.serial)
+            .filter(
+                (entry) =>
+                    entry.message.type === 'ice' && entry.message.serial === LAST_OFFER.serial,
+            )
             .reduce((total, entry) => total + entry.message.candidates.length, 0);
         assert(SENT_CANDIDATES > 0, 'the host gathered candidates');
         assert(
@@ -319,7 +367,10 @@ export async function runRoomScenario() {
         const BEFORE_OUTAGE = negotiations();
         HOST.signaling.outage = GUEST.signaling.outage = true;
         HOST.room.peerConnection.close();
-        await until(() => HOST.room.state === 'interrupted' && GUEST.room.state === 'interrupted', 'both interrupted');
+        await until(
+            () => HOST.room.state === 'interrupted' && GUEST.room.state === 'interrupted',
+            'both interrupted',
+        );
         await SLEEP(1500);
         assert(
             HOST.room.state === 'interrupted' && GUEST.room.state === 'interrupted',
@@ -336,8 +387,15 @@ export async function runRoomScenario() {
         assert(negotiations() === BEFORE_OUTAGE, 'no negotiation without signaling');
         HOST.signaling.outage = GUEST.signaling.outage = false;
         await until(() => bothOpen(HOST, GUEST, 6), 'recovery after the outage');
-        assert(HOST.signaling.created >= 2 && GUEST.signaling.created >= 2, 'the signaler was rebuilt');
-        same([HOST.signaling.wrapper.id, GUEST.signaling.wrapper.id], IDS, 'the rebuilt signalers keep the identity');
+        assert(
+            HOST.signaling.created >= 2 && GUEST.signaling.created >= 2,
+            'the signaler was rebuilt',
+        );
+        same(
+            [HOST.signaling.wrapper.id, GUEST.signaling.wrapper.id],
+            IDS,
+            'the rebuilt signalers keep the identity',
+        );
         await exchange(HOST, GUEST, 4);
         STEP('signaling-outage');
 
@@ -352,11 +410,21 @@ export async function runRoomScenario() {
             ['failed', 'failed', 'version-mismatch'],
             'guest failed',
         );
-        await until(() => MISMATCH_HOST.events.some((event) => event.type === 'version-mismatch'), 'host notified');
+        await until(
+            () => MISMATCH_HOST.events.some((event) => event.type === 'version-mismatch'),
+            'host notified',
+        );
         const NOTICE = MISMATCH_HOST.events.find((event) => event.type === 'version-mismatch');
-        same([NOTICE.kind, NOTICE.local, NOTICE.remote], ['version', 'sim-A', 'sim-B'], 'host notice');
+        same(
+            [NOTICE.kind, NOTICE.local, NOTICE.remote],
+            ['version', 'sim-A', 'sim-B'],
+            'host notice',
+        );
         assert(MISMATCH_HOST.room.state === 'connecting', 'host keeps waiting');
-        assert(negotiations() === PEERS_BEFORE_MISMATCH, 'no connection is attempted between mismatched versions');
+        assert(
+            negotiations() === PEERS_BEFORE_MISMATCH,
+            'no connection is attempted between mismatched versions',
+        );
         const RIGHT = await open('join', { room: '4822', version: 'sim-A' });
         await Promise.all([MISMATCH_HOST.room.opened, RIGHT.room.opened]);
         assert(bothOpen(MISMATCH_HOST, RIGHT, 1), 'matching guest connects to the waiting host');
@@ -367,9 +435,16 @@ export async function runRoomScenario() {
         await rejects(LONELY.room.opened, 'timeout', 'lonely guest');
         same([LONELY.room.state, LONELY.room.failure.reason], ['failed', 'timeout'], 'timed out');
         const WAITING = await open('host', { room: '4823' });
-        const CLASH = await rejects(open('host', { room: '4823' }), 'room-in-use', 'duplicate host');
+        const CLASH = await rejects(
+            open('host', { room: '4823' }),
+            'room-in-use',
+            'duplicate host',
+        );
         assert(/already in use/.test(CLASH.message), 'duplicate host message');
-        assert(LONELY.room.reconnect() === true && LONELY.room.failure === null, 'a failed room can be reopened');
+        assert(
+            LONELY.room.reconnect() === true && LONELY.room.failure === null,
+            'a failed room can be reopened',
+        );
         await Promise.all([LONELY.room.opened, WAITING.room.opened]);
         assert(bothOpen(LONELY, WAITING, 1), 'reopened guest connects');
         STEP('timeout-and-revive');
@@ -377,10 +452,16 @@ export async function runRoomScenario() {
         // 9-2. collisionCheckMs: 0이면 host가 같은 코드의 다른 host를 기다리지 않고 바로 돌아와 guest와 연결된다.
         const FAST_STARTED = performance.now();
         const FAST_HOST = await open('host', { room: '4824', collisionCheckMs: 0 });
-        assert(performance.now() - FAST_STARTED < 1000, 'a host without the collision check returns at once');
+        assert(
+            performance.now() - FAST_STARTED < 1000,
+            'a host without the collision check returns at once',
+        );
         const FAST_GUEST = await open('join', { room: '4824' });
         await Promise.all([FAST_HOST.room.opened, FAST_GUEST.room.opened]);
-        assert(bothOpen(FAST_HOST, FAST_GUEST, 1), 'the pair connects without waiting for the check');
+        assert(
+            bothOpen(FAST_HOST, FAST_GUEST, 1),
+            'the pair connects without waiting for the check',
+        );
         STEP('no-collision-check');
 
         // 10. close()는 재연결을 일으키지 않는다. 상대는 interrupted로 알아채고, 닫은 쪽은 신호도 연결도 만들지 않는다.
@@ -393,7 +474,8 @@ export async function runRoomScenario() {
             'guest closed',
         );
         assert(
-            GUEST.room.app.send(Uint8Array.of(1)) === false && GUEST.room.transport.send(packet(1, 1)) === false,
+            GUEST.room.app.send(Uint8Array.of(1)) === false &&
+                GUEST.room.transport.send(packet(1, 1)) === false,
             'sends fail after close',
         );
         assert(GUEST.room.reconnect() === false, 'closed room cannot reconnect');
@@ -410,9 +492,15 @@ export async function runRoomScenario() {
             'a pinned host ignores a stranger',
         );
         const OLD_PEER = HOST.room.peerId;
-        assert(HOST.room.reconnect({ reason: 'replace-guest', newPeer: true }) === true, 'newPeer reconnect accepted');
+        assert(
+            HOST.room.reconnect({ reason: 'replace-guest', newPeer: true }) === true,
+            'newPeer reconnect accepted',
+        );
         await until(
-            () => HOST.room.state === 'open' && REPLACEMENT.room.state === 'open' && HOST.room.generation === 7,
+            () =>
+                HOST.room.state === 'open' &&
+                REPLACEMENT.room.state === 'open' &&
+                HOST.room.generation === 7,
             'replacement guest connects',
         );
         assert(
@@ -429,7 +517,11 @@ export async function runRoomScenario() {
             HOST.signaling.sent.length === HOST_SENT && negotiations() === PEERS_AT_REPLACEMENT,
             'closing the other side stops it too',
         );
-        same(HOST.states.slice(-3), ['interrupted', 'open', 'closed'], 'host history ends open then closed');
+        same(
+            HOST.states.slice(-3),
+            ['interrupted', 'open', 'closed'],
+            'host history ends open then closed',
+        );
         assert(REPLACEMENT.room.state === 'interrupted', 'the remaining guest notices');
         STEP('close');
 
@@ -438,7 +530,9 @@ export async function runRoomScenario() {
         }
         await SLEEP(100);
         assert(
-            PEERS.every((peer) => peer.connectionState === 'closed' || peer.signalingState === 'closed'),
+            PEERS.every(
+                (peer) => peer.connectionState === 'closed' || peer.signalingState === 'closed',
+            ),
             'every connection is closed',
         );
         REPORT.negotiations = negotiations();

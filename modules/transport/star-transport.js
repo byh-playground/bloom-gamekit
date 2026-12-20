@@ -39,7 +39,11 @@ export function createStarTransports({
         HOST = players.indexOf(hostPlayerId),
         IS_HOST = LOCAL === HOST;
     const REQUIRED = IS_HOST ? players.filter((id) => id !== localPlayerId) : [hostPlayerId];
-    if (REQUIRED.some((id) => !physicalTransports.get(id)?.subscribe || !physicalTransports.get(id)?.send)) {
+    if (
+        REQUIRED.some(
+            (id) => !physicalTransports.get(id)?.subscribe || !physicalTransports.get(id)?.send,
+        )
+    ) {
         throw new TypeError('missing star physical transport');
     }
     const TAG = hashBytes(new TextEncoder().encode(sessionId)),
@@ -138,10 +142,17 @@ export function createStarTransports({
     function enqueue(id, frames, forwarded) {
         const SIZE = frames.reduce((n, b) => n + b.length, 0),
             Q = QUEUES.get(id);
-        if (closed || !Q || (physicalTransports.get(id).state && physicalTransports.get(id).state !== 'open')) {
+        if (
+            closed ||
+            !Q ||
+            (physicalTransports.get(id).state && physicalTransports.get(id).state !== 'open')
+        ) {
             return false;
         }
-        if (STATS.queuedBytes + SIZE > maxQueuedBytes || STATS.queuedFrames + frames.length > 4096) {
+        if (
+            STATS.queuedBytes + SIZE > maxQueuedBytes ||
+            STATS.queuedFrames + frames.length > 4096
+        ) {
             if (forwarded) {
                 fail('star forwarding queue capacity');
             }
@@ -163,7 +174,8 @@ export function createStarTransports({
         return !closed;
     }
     function deliver(from, id, payload, lane) {
-        const ACTUAL_LANE = payload.length > 5 && [TYPE.INPUT, TYPE.CLOCK].includes(payload[5]) ? payload[5] : 1;
+        const ACTUAL_LANE =
+            payload.length > 5 && [TYPE.INPUT, TYPE.CLOCK].includes(payload[5]) ? payload[5] : 1;
         if (ACTUAL_LANE !== lane) {
             reject();
             return;
@@ -288,7 +300,9 @@ export function createStarTransports({
     const TIMER = setInterval(pump, 16);
     TIMER.unref?.();
     const TRANSPORTS = new Map();
-    for (const REMOTE of externalHost && IS_HOST ? [] : players.filter((id) => id !== localPlayerId)) {
+    for (const REMOTE of externalHost && IS_HOST
+        ? []
+        : players.filter((id) => id !== localPlayerId)) {
         LISTENERS.set(REMOTE, new Set());
         STATUS_LISTENERS.set(REMOTE, new Set());
         const PHYSICAL = IS_HOST ? REMOTE : hostPlayerId;
@@ -307,7 +321,10 @@ export function createStarTransports({
                 sequence = (sequence + 1) >>> 0 || 1;
                 const ID = sequence,
                     FRAMES = [];
-                const LANE = PAYLOAD.length > 5 && [TYPE.INPUT, TYPE.CLOCK].includes(PAYLOAD[5]) ? PAYLOAD[5] : 1;
+                const LANE =
+                    PAYLOAD.length > 5 && [TYPE.INPUT, TYPE.CLOCK].includes(PAYLOAD[5])
+                        ? PAYLOAD[5]
+                        : 1;
                 for (let offset = 0; offset < PAYLOAD.length; offset += STAR_PAYLOAD) {
                     const LENGTH = Math.min(STAR_PAYLOAD, PAYLOAD.length - offset),
                         B = new Uint8Array(STAR_HEADER + LENGTH),

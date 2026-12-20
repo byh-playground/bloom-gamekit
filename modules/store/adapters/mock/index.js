@@ -8,7 +8,14 @@
  * @param {number} [options.latencyMs=0] 각 호출이 끝나기까지의 시간
  */
 export function createMockStoreAdapter({
-    products = [{ id: 'no_ads', title: '광고 제거', type: 'non-consumable', price: { amount: 3900, currency: 'KRW' } }],
+    products = [
+        {
+            id: 'no_ads',
+            title: '광고 제거',
+            type: 'non-consumable',
+            price: { amount: 3900, currency: 'KRW' },
+        },
+    ],
     initialEntitlements = [],
     outcomes = [],
     serverConfirms = true,

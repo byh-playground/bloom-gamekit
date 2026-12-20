@@ -86,7 +86,9 @@ export async function createLocalSignaler({
             const COPY = JSON.parse(JSON.stringify(message));
             for (const [PEER_ID, PEER] of LOCAL_BUSES.get(KEY) ?? []) {
                 if (PEER_ID !== ID && (to === '*' || to === PEER_ID)) {
-                    queueMicrotask(() => PEER.deliver({ from: ID, to, message: JSON.parse(JSON.stringify(COPY)) }));
+                    queueMicrotask(() =>
+                        PEER.deliver({ from: ID, to, message: JSON.parse(JSON.stringify(COPY)) }),
+                    );
                 }
             }
         },

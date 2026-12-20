@@ -82,7 +82,13 @@ export class UniformGrid<Item = number> {
         group?: number,
     ): Out;
     /** Same as `queryRect(x - radius, y - radius, x + radius, y + radius, ...)`: candidates, not an exact distance test. */
-    queryCircle<Out extends Item[]>(x: number, y: number, radius: number, out: Out, group?: number): Out;
+    queryCircle<Out extends Item[]>(
+        x: number,
+        y: number,
+        radius: number,
+        out: Out,
+        group?: number,
+    ): Out;
     /**
      * Same candidates and order as `queryRect`, written from the start of an integer array (`Int32Array` etc.); returns
      * the count. For integer items (`track` false or `'index'`); does not reallocate when result sizes vary. Throws
@@ -119,19 +125,36 @@ export class UniformGrid<Item = number> {
      * Writes the cell range a rectangle covers to `out` as [x0, y0, x1, y1], cut to the world ('clamp' clamps to the
      * edge cells). False when it covers no cell (outside the world, NaN on an 'overflow' grid).
      */
-    cellRange(minX: number, minY: number, maxX: number, maxY: number, out: Int32Array | number[]): boolean;
+    cellRange(
+        minX: number,
+        minY: number,
+        maxX: number,
+        maxY: number,
+        out: Int32Array | number[],
+    ): boolean;
 
     /** Number of cells in a ring: 1 for ring 0, `8 * ring` otherwise. */
     ringCellCount(ring: number): number;
     /** The `index`th cell of a ring (-1 outside the grid), in the order `queryCellRing` reads them. */
     ringCell(centerX: number, centerY: number, ring: number, index: number): number;
     /** Fills `out` with the items of every cell of one ring around a cell, in `ringCell` order. */
-    queryCellRing<Out extends Item[]>(centerX: number, centerY: number, ring: number, out: Out): Out;
+    queryCellRing<Out extends Item[]>(
+        centerX: number,
+        centerY: number,
+        ring: number,
+        out: Out,
+    ): Out;
     /**
      * Smallest distance from (x, y) to any item in a cell outside the square of cells reaching `ring` around
      * (centerX, centerY). Edges of the grid have no outside. `Infinity` when nothing is outside.
      */
-    distanceToOutsideRing(x: number, y: number, centerX: number, centerY: number, ring: number): number;
+    distanceToOutsideRing(
+        x: number,
+        y: number,
+        centerX: number,
+        centerY: number,
+        ring: number,
+    ): number;
     /**
      * Visits the items of the cells inside the rectangle ring by ring around (x, y)'s cell and stops once the next
      * ring cannot beat the distance `visit` last returned. Correct when items sit exactly in their center cell.
@@ -183,7 +206,14 @@ export class BoundsGrid {
      * Inserts an item with the bounds [minX, maxX] x [minY, maxY]. The insertion order is the result order of queries.
      * `id` is a non-negative integer, inserted at most once per `clear`.
      */
-    insert(id: number, minX: number, minY: number, maxX: number, maxY: number, viewMask?: number): void;
+    insert(
+        id: number,
+        minX: number,
+        minY: number,
+        maxX: number,
+        maxY: number,
+        viewMask?: number,
+    ): void;
     /**
      * Fills `out` (cleared first) with the ids whose bounds overlap or touch the given box, in insertion order, once
      * each. `view >= 0` looks only at that partial list; `afterId` keeps only larger ids (use the caller's own id to

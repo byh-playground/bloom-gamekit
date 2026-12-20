@@ -82,7 +82,10 @@ function validateLoadOptions(url, options) {
     if (typeof SOURCE_PATH !== 'string' || SOURCE_PATH.length < 1 || SOURCE_PATH.length > 2048) {
         throw new TypeError('sourcePath must be a nonempty string of at most 2048 characters');
     }
-    if (EXPECTED_SHA256 !== undefined && (typeof EXPECTED_SHA256 !== 'string' || !SHA256.test(EXPECTED_SHA256))) {
+    if (
+        EXPECTED_SHA256 !== undefined &&
+        (typeof EXPECTED_SHA256 !== 'string' || !SHA256.test(EXPECTED_SHA256))
+    ) {
         throw new TypeError('expectedSha256 must be a lowercase SHA-256 digest');
     }
     if (!Number.isSafeInteger(MAX_BYTES) || MAX_BYTES < 1 || MAX_BYTES > MAX_SOURCE_BYTES) {
@@ -91,7 +94,11 @@ function validateLoadOptions(url, options) {
     if (!Number.isSafeInteger(CURVE_SEGMENTS) || CURVE_SEGMENTS < 1 || CURVE_SEGMENTS > 64) {
         throw new RangeError('curveSegments must be an integer from 1 to 64');
     }
-    if (!Number.isSafeInteger(STROKE_ARC_DIVISIONS) || STROKE_ARC_DIVISIONS < 1 || STROKE_ARC_DIVISIONS > 64) {
+    if (
+        !Number.isSafeInteger(STROKE_ARC_DIVISIONS) ||
+        STROKE_ARC_DIVISIONS < 1 ||
+        STROKE_ARC_DIVISIONS > 64
+    ) {
         throw new RangeError('strokeArcDivisions must be an integer from 1 to 64');
     }
     if (typeof INCLUDE_SOURCE_PATHS !== 'boolean') {
@@ -115,7 +122,10 @@ function validateLoadOptions(url, options) {
  * Creates a startup loader for original SVG assets. Successful compilations are
  * shared by key and retained in a bounded LRU cache; no per-frame work occurs.
  */
-export function createVectorAssetLoader({ fetch: fetcher = globalThis.fetch, maxEntries = 64 } = {}) {
+export function createVectorAssetLoader({
+    fetch: fetcher = globalThis.fetch,
+    maxEntries = 64,
+} = {}) {
     if (typeof fetcher !== 'function') {
         throw new TypeError('A browser fetch function is required');
     }
@@ -156,7 +166,9 @@ export function createVectorAssetLoader({ fetch: fetcher = globalThis.fetch, max
         const PENDING = (async () => {
             const RESPONSE = await fetcher(input);
             if (!RESPONSE?.ok) {
-                throw new Error(`Unable to load SVG ${URL_LOCAL}: HTTP ${RESPONSE?.status ?? 'unknown'}`);
+                throw new Error(
+                    `Unable to load SVG ${URL_LOCAL}: HTTP ${RESPONSE?.status ?? 'unknown'}`,
+                );
             }
             if (disposed) {
                 throw new Error('Vector asset loader is disposed');
@@ -167,7 +179,9 @@ export function createVectorAssetLoader({ fetch: fetcher = globalThis.fetch, max
                 throw new Error('Web Crypto SHA-256 is required to compile browser SVG assets');
             }
             const DIGEST = new Uint8Array(await CRYPTO_PROVIDER.subtle.digest('SHA-256', BYTES));
-            const SOURCE_SHA256 = [...DIGEST].map((value) => value.toString(16).padStart(2, '0')).join('');
+            const SOURCE_SHA256 = [...DIGEST]
+                .map((value) => value.toString(16).padStart(2, '0'))
+                .join('');
             if (SETTINGS.expectedSha256 && SOURCE_SHA256 !== SETTINGS.expectedSha256) {
                 throw new Error(
                     `SVG SHA-256 mismatch for ${URL_LOCAL}: expected ${SETTINGS.expectedSha256}, received ${SOURCE_SHA256}`,

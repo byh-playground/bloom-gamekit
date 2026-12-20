@@ -1,11 +1,19 @@
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { Color, Path, Shape, ShapeGeometry, SRGBColorSpace } from 'three';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
-import { VECTOR_ASSET_COMPILER_VERSION, VECTOR_ASSET_SCHEMA_VERSION, validateAssetMetadata } from './schema.js';
+import {
+    VECTOR_ASSET_COMPILER_VERSION,
+    VECTOR_ASSET_SCHEMA_VERSION,
+    validateAssetMetadata,
+} from './schema.js';
 import { VECTOR_ASSET_QUALITY_PRESETS } from './quality-presets.js';
 import { svgPaintRegion, SVG_PAINT_REGION_ATTRIBUTE } from './paint-regions.js';
 import { MAX_PAINT_REGIONS } from '../rendering/paint-regions.js';
-import { appendSurfaceVertices, surfaceGeometry, validateStyle } from '../rendering/yarn-geometry.js';
+import {
+    appendSurfaceVertices,
+    surfaceGeometry,
+    validateStyle,
+} from '../rendering/yarn-geometry.js';
 import { MAX_MATERIAL_SURFACES, materialRecord } from '../rendering/yarn-material-record.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAX_SOURCE_BYTES = 512 * 1024;
@@ -48,7 +56,15 @@ const ATTRIBUTES = new Set([
     'display',
     SVG_PAINT_REGION_ATTRIBUTE,
 ]);
-const GRADIENT_ATTRIBUTES = new Set(['id', 'gradientUnits', 'spreadMethod', 'x1', 'y1', 'x2', 'y2']);
+const GRADIENT_ATTRIBUTES = new Set([
+    'id',
+    'gradientUnits',
+    'spreadMethod',
+    'x1',
+    'y1',
+    'x2',
+    'y2',
+]);
 const STOP_ATTRIBUTES = new Set(['id', 'offset', 'stop-color', 'stop-opacity']);
 const ELEMENTS = new Set([
     'svg',
@@ -104,7 +120,9 @@ function validateTransform(value) {
             .split(/[\s,]+/)
             .filter(Boolean);
         const EXPECTED = LENGTHS[MATCH[1]];
-        const VALID_COUNT = Array.isArray(EXPECTED) ? EXPECTED.includes(ARGS.length) : ARGS.length === EXPECTED;
+        const VALID_COUNT = Array.isArray(EXPECTED)
+            ? EXPECTED.includes(ARGS.length)
+            : ARGS.length === EXPECTED;
         if (!VALID_COUNT || ARGS.some((argument) => !NUMBER.test(argument))) {
             throw new TypeError('Invalid SVG transform arguments');
         }
@@ -122,14 +140,20 @@ function gradientCoordinate(value, units, name) {
         }[name];
     if (units === 'objectBoundingBox') {
         const PERCENT = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(RAW);
-        const NUMBER_LOCAL = PERCENT ? Number(PERCENT[1]) / 100 : NUMBER.test(RAW) ? Number(RAW) : NaN;
+        const NUMBER_LOCAL = PERCENT
+            ? Number(PERCENT[1]) / 100
+            : NUMBER.test(RAW)
+              ? Number(RAW)
+              : NaN;
         if (!Number.isFinite(NUMBER_LOCAL) || NUMBER_LOCAL < 0 || NUMBER_LOCAL > 1) {
             throw new RangeError('objectBoundingBox gradient ' + name + ' must be in [0,1]');
         }
         return NUMBER_LOCAL;
     }
     if (!NUMBER.test(RAW) || !Number.isFinite(Number(RAW))) {
-        throw new TypeError('userSpaceOnUse gradient ' + name + ' must be a unitless CSS pixel number');
+        throw new TypeError(
+            'userSpaceOnUse gradient ' + name + ' must be a unitless CSS pixel number',
+        );
     }
     return Number(RAW);
 }
@@ -176,7 +200,11 @@ function parseGradientDefinitions(root, ids) {
             }
             const RAW_OFFSET = child.getAttribute('offset') || '0';
             const PERCENT = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(RAW_OFFSET);
-            const OFFSET = PERCENT ? Number(PERCENT[1]) / 100 : NUMBER.test(RAW_OFFSET) ? Number(RAW_OFFSET) : NaN;
+            const OFFSET = PERCENT
+                ? Number(PERCENT[1]) / 100
+                : NUMBER.test(RAW_OFFSET)
+                  ? Number(RAW_OFFSET)
+                  : NaN;
             const COLOR_TEXT = child.getAttribute('stop-color') || '#000000';
             const OPACITY_TEXT = child.getAttribute('stop-opacity') || '1';
             if (
@@ -187,12 +215,19 @@ function parseGradientDefinitions(root, ids) {
             ) {
                 throw new RangeError('linearGradient stop offsets must be nondecreasing in [0,1]');
             }
-            if (!NUMBER.test(OPACITY_TEXT) || Number(OPACITY_TEXT) < 0 || Number(OPACITY_TEXT) > 1) {
+            if (
+                !NUMBER.test(OPACITY_TEXT) ||
+                Number(OPACITY_TEXT) < 0 ||
+                Number(OPACITY_TEXT) > 1
+            ) {
                 throw new RangeError('stop-opacity must be in [0,1]');
             }
             let color;
             try {
-                color = colorComponents(new Color().setStyle(COLOR_TEXT, SRGBColorSpace), Number(OPACITY_TEXT));
+                color = colorComponents(
+                    new Color().setStyle(COLOR_TEXT, SRGBColorSpace),
+                    Number(OPACITY_TEXT),
+                );
             } catch {
                 throw new TypeError('Unsupported linearGradient stop color: ' + COLOR_TEXT);
             }
@@ -244,13 +279,20 @@ function collectIds(root) {
             }
             const NAME = node.nodeName;
             if (NAME === 'script' || NAME === 'foreignObject' || NAME === 'image') {
-                throw new TypeError('Script, foreignObject, and raster image elements are not supported');
+                throw new TypeError(
+                    'Script, foreignObject, and raster image elements are not supported',
+                );
             }
             if (!ELEMENTS.has(NAME) || (node.namespaceURI && node.namespaceURI !== SVG_NS)) {
                 throw new TypeError('Unsupported SVG element or namespace: ' + NAME);
             }
-            if (NAME === 'metadata' && (node.parentNode !== root || node.getAttribute('id') !== 'vector-asset')) {
-                throw new TypeError('Only the direct JSON metadata#vector-asset element is supported');
+            if (
+                NAME === 'metadata' &&
+                (node.parentNode !== root || node.getAttribute('id') !== 'vector-asset')
+            ) {
+                throw new TypeError(
+                    'Only the direct JSON metadata#vector-asset element is supported',
+                );
             }
             if (NAME === 'defs' && node.parentNode !== root) {
                 throw new TypeError('SVG defs must be a direct child of the root');
@@ -262,7 +304,11 @@ function collectIds(root) {
                 throw new TypeError('stop must be inside linearGradient');
             }
             const ALLOWED_ATTRIBUTES =
-                NAME === 'linearGradient' ? GRADIENT_ATTRIBUTES : NAME === 'stop' ? STOP_ATTRIBUTES : ATTRIBUTES;
+                NAME === 'linearGradient'
+                    ? GRADIENT_ATTRIBUTES
+                    : NAME === 'stop'
+                      ? STOP_ATTRIBUTES
+                      : ATTRIBUTES;
             for (let i = 0; i < node.attributes.length; i++) {
                 const ATTRIBUTE = node.attributes.item(i),
                     KEY = ATTRIBUTE.name,
@@ -273,7 +319,8 @@ function collectIds(root) {
                     }
                     continue;
                 }
-                const GRADIENT_PAINT = KEY === 'fill' && /^url\(\s*#[A-Za-z_][A-Za-z0-9_.:-]{0,127}\s*\)$/.test(VALUE);
+                const GRADIENT_PAINT =
+                    KEY === 'fill' && /^url\(\s*#[A-Za-z_][A-Za-z0-9_.:-]{0,127}\s*\)$/.test(VALUE);
                 if (
                     !ALLOWED_ATTRIBUTES.has(KEY) ||
                     /^on/i.test(KEY) ||
@@ -298,7 +345,9 @@ function collectIds(root) {
                         throw new TypeError('Unsupported SVG vector-effect: ' + VALUE);
                     }
                     if (NAME !== 'line') {
-                        throw new TypeError('Non-scaling strokes currently support only <line> elements');
+                        throw new TypeError(
+                            'Non-scaling strokes currently support only <line> elements',
+                        );
                     }
                 }
                 if (KEY === 'id') {
@@ -350,11 +399,19 @@ function collectIds(root) {
                     throw new TypeError('Only linearGradient spreadMethod=pad is supported');
                 }
                 if (NAME === 'linearGradient' && ['x1', 'y1', 'x2', 'y2'].includes(KEY)) {
-                    gradientCoordinate(VALUE, node.getAttribute('gradientUnits') || 'objectBoundingBox', KEY);
+                    gradientCoordinate(
+                        VALUE,
+                        node.getAttribute('gradientUnits') || 'objectBoundingBox',
+                        KEY,
+                    );
                 }
                 if (NAME === 'stop' && KEY === 'offset') {
                     const PERCENT = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(VALUE);
-                    const OFFSET = PERCENT ? Number(PERCENT[1]) / 100 : NUMBER.test(VALUE) ? Number(VALUE) : NaN;
+                    const OFFSET = PERCENT
+                        ? Number(PERCENT[1]) / 100
+                        : NUMBER.test(VALUE)
+                          ? Number(VALUE)
+                          : NaN;
                     if (!Number.isFinite(OFFSET) || OFFSET < 0 || OFFSET > 1) {
                         throw new RangeError('linearGradient offset must be in [0,1]');
                     }
@@ -367,7 +424,11 @@ function collectIds(root) {
                     }
                 }
             }
-        } else if (node.nodeType === 3 && node.parentNode?.nodeName !== 'metadata' && node.nodeValue.trim()) {
+        } else if (
+            node.nodeType === 3 &&
+            node.parentNode?.nodeName !== 'metadata' &&
+            node.nodeValue.trim()
+        ) {
             throw new TypeError('SVG text outside the JSON metadata block is not supported');
         } else if (node.nodeType === 10 || node.nodeType === 7) {
             throw new TypeError('SVG doctypes and processing instructions are not supported');
@@ -459,7 +520,12 @@ function normalizeCenteredViewBoxInput(root, metadata) {
                 continue;
             }
             for (const [PART, POSE] of Object.entries(POSES)) {
-                if (POSE && typeof POSE === 'object' && !Array.isArray(POSE) && Object.keys(POSE).length === 0) {
+                if (
+                    POSE &&
+                    typeof POSE === 'object' &&
+                    !Array.isArray(POSE) &&
+                    Object.keys(POSE).length === 0
+                ) {
                     delete POSES[PART];
                 }
             }
@@ -485,7 +551,16 @@ function appendTriangles(vertices, geometry, rgba, partIndex) {
         for (let corner = 0; corner < 3; corner++) {
             const AT = triangle + corner;
             const VERTEX = INDEX ? INDEX.getX(AT) : AT;
-            vertices.push(POSITION.getX(VERTEX), POSITION.getY(VERTEX), ...rgba, 0, 0, 0, 0, partIndex);
+            vertices.push(
+                POSITION.getX(VERTEX),
+                POSITION.getY(VERTEX),
+                ...rgba,
+                0,
+                0,
+                0,
+                0,
+                partIndex,
+            );
         }
     }
 }
@@ -512,7 +587,9 @@ function shapeBounds(shapes, inverseTransform = null) {
     for (const SHAPE of shapes) {
         const POINTS = SHAPE.extractPoints(24);
         for (const POINT of [...POINTS.shape, ...POINTS.holes.flat()]) {
-            const LOCAL = inverseTransform ? inverseTransformedPoint(inverseTransform, POINT) : POINT;
+            const LOCAL = inverseTransform
+                ? inverseTransformedPoint(inverseTransform, POINT)
+                : POINT;
             BOUNDS.minX = Math.min(BOUNDS.minX, LOCAL.x);
             BOUNDS.maxX = Math.max(BOUNDS.maxX, LOCAL.x);
             BOUNDS.minY = Math.min(BOUNDS.minY, LOCAL.y);
@@ -539,8 +616,11 @@ function gradientColorAtT(gradient, t) {
         const RIGHT = gradient.stops[index],
             LEFT = gradient.stops[index - 1];
         if (t <= RIGHT.offset) {
-            const AMOUNT = RIGHT.offset === LEFT.offset ? 1 : (t - LEFT.offset) / (RIGHT.offset - LEFT.offset);
-            return LEFT.color.map((value, channel) => value + (RIGHT.color[channel] - value) * AMOUNT);
+            const AMOUNT =
+                RIGHT.offset === LEFT.offset ? 1 : (t - LEFT.offset) / (RIGHT.offset - LEFT.offset);
+            return LEFT.color.map(
+                (value, channel) => value + (RIGHT.color[channel] - value) * AMOUNT,
+            );
         }
     }
     return gradient.stops.at(-1).color;
@@ -590,7 +670,16 @@ function clipGradientPolygon(polygon, sampler, level, keepAbove) {
     }
     return OUTPUT;
 }
-function appendGradientShape(vertices, shape, gradient, bounds, transform, opacity, partIndex, curveSegments) {
+function appendGradientShape(
+    vertices,
+    shape,
+    gradient,
+    bounds,
+    transform,
+    opacity,
+    partIndex,
+    curveSegments,
+) {
     const GEOMETRY = new ShapeGeometry(shape, curveSegments),
         POSITION = GEOMETRY.attributes.position,
         INDEX = GEOMETRY.index;
@@ -658,7 +747,10 @@ function inRing(point, ring) {
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         const A = ring[i],
             B = ring[j];
-        if (A.y > point.y !== B.y > point.y && point.x < ((B.x - A.x) * (point.y - A.y)) / (B.y - A.y) + A.x) {
+        if (
+            A.y > point.y !== B.y > point.y &&
+            point.x < ((B.x - A.x) * (point.y - A.y)) / (B.y - A.y) + A.x
+        ) {
             inside = !inside;
         }
     }
@@ -816,7 +908,8 @@ function clipTriangleToTriangle(subject, clip) {
     return polygon;
 }
 function emitClippedTriangle(vertices, points, rgba, partIndex, info, colorAt = null) {
-    const EMIT = (point) => emitStyleVertex(vertices, point, colorAt ? colorAt(point) : rgba, partIndex);
+    const EMIT = (point) =>
+        emitStyleVertex(vertices, point, colorAt ? colorAt(point) : rgba, partIndex);
     const TWICE_AREA = Math.abs(cross(points[0], points[1], points[2]));
     if (TWICE_AREA < 1e-8) {
         return;
@@ -827,7 +920,12 @@ function emitClippedTriangle(vertices, points, rgba, partIndex, info, colorAt = 
         }
         return;
     }
-    const { triangles: TRIANGLES, cells: CELLS, cellSize: CELL_SIZE, cellKey: CELL_KEY } = info.clipMesh;
+    const {
+        triangles: TRIANGLES,
+        cells: CELLS,
+        cellSize: CELL_SIZE,
+        cellKey: CELL_KEY,
+    } = info.clipMesh;
     const BOUNDS = {
         minX: Math.min(...points.map((point) => point.x)),
         maxX: Math.max(...points.map((point) => point.x)),
@@ -886,9 +984,9 @@ function appendYarnTriangle(vertices, points, rgba, partIndex, info, colorAt) {
     const VALUES = points.map(GRADIENT_T),
         LOW = Math.min(...VALUES),
         HIGH = Math.max(...VALUES);
-    const CUTS = [...new Set(STOPS.filter((offset) => offset > LOW + 1e-9 && offset < HIGH - 1e-9))].sort(
-        (a, b) => a - b,
-    );
+    const CUTS = [
+        ...new Set(STOPS.filter((offset) => offset > LOW + 1e-9 && offset < HIGH - 1e-9)),
+    ].sort((a, b) => a - b);
     if (!CUTS.length) {
         EMIT(points);
         return;
@@ -1246,7 +1344,9 @@ function compileYarnStyle(
             POINT = SOURCE_METRIC.at(U);
         const DISPLACEMENT =
             RELIEF *
-            (Math.sin(Math.PI * U * LOBES) ** 2 * 0.85 + 0.18 * Math.sin(U * Math.PI * 4 + style.seed) + 0.1) *
+            (Math.sin(Math.PI * U * LOBES) ** 2 * 0.85 +
+                0.18 * Math.sin(U * Math.PI * 4 + style.seed) +
+                0.1) *
             (0.8 + 0.2 * Math.sin(U * Math.PI * 6 + style.seed * 0.7));
         SCALLOPS.push({
             x: POINT.x + POINT.nx * DISPLACEMENT,
@@ -1272,7 +1372,8 @@ function compileYarnStyle(
         if (!gradient) {
             return null;
         }
-        const SAMPLER = (point) => yarnTint(gradientColorAtT(gradient, GRADIENT_T(point)), tint, opacity * alpha);
+        const SAMPLER = (point) =>
+            yarnTint(gradientColorAtT(gradient, GRADIENT_T(point)), tint, opacity * alpha);
         SAMPLER.gradientT = GRADIENT_T;
         SAMPLER.gradientStops = gradient.stops.map((stop) => stop.offset);
         return SAMPLER;
@@ -1288,7 +1389,16 @@ function compileYarnStyle(
     const FIBER_COLOR = YARN_COLOR(0.22, style.fiberOpacity),
         FIBER_LIGHT_COLOR = YARN_COLOR(0.38, style.fiberOpacity * 0.7);
     if (gradient) {
-        appendGradientShape(vertices, OUTLINE, gradient, gradientBounds, transform, opacity, partIndex, curveSegments);
+        appendGradientShape(
+            vertices,
+            OUTLINE,
+            gradient,
+            gradientBounds,
+            transform,
+            opacity,
+            partIndex,
+            curveSegments,
+        );
     } else {
         const FILL = new ShapeGeometry(OUTLINE, curveSegments);
         appendTriangles(vertices, FILL, yarnTint(BASE_COLOR, 0, opacity), partIndex);
@@ -1314,7 +1424,15 @@ function compileYarnStyle(
             y: B0.y - B0.ny * DEPTH,
         };
         const LOOP = quadraticPoints(START, CONTROL, END, 6);
-        appendYarnStroke(vertices, LOOP, EDGE_WIDTH * 0.8, yarnTint(DARK, 0, 0.7), partIndex, null, EDGE_DARK_COLOR);
+        appendYarnStroke(
+            vertices,
+            LOOP,
+            EDGE_WIDTH * 0.8,
+            yarnTint(DARK, 0, 0.7),
+            partIndex,
+            null,
+            EDGE_DARK_COLOR,
+        );
         appendYarnStroke(vertices, LOOP, EDGE_WIDTH * 0.56, YARN, partIndex, null, EDGE_MAIN_COLOR);
         appendYarnStroke(
             vertices,
@@ -1349,11 +1467,24 @@ function compileYarnStyle(
             const NX = x / RX,
                 NY = y / RY;
             return {
-                x: INFO.center.x + (CURVED ? (Math.sin(CLAMP(NX, -1.35, 1.35) * 1.1) / Math.sin(1.1)) * RX : x),
+                x:
+                    INFO.center.x +
+                    (CURVED ? (Math.sin(CLAMP(NX, -1.35, 1.35) * 1.1) / Math.sin(1.1)) * RX : x),
                 y: INFO.center.y + y + (CURVED ? RY * 0.13 * NX * NX * (1 - NY * 0.24) : 0),
             };
         };
-        const DRAW_CELL_CURVE = (x, y, ax, ay, data, rgba, width, offsetX = 0, offsetY = 0, colorAt = null) => {
+        const DRAW_CELL_CURVE = (
+            x,
+            y,
+            ax,
+            ay,
+            data,
+            rgba,
+            width,
+            offsetX = 0,
+            offsetY = 0,
+            colorAt = null,
+        ) => {
             const POINTS = cubicPoints(
                 {
                     x: x + ax * data[0],
@@ -1384,9 +1515,13 @@ function compileYarnStyle(
                         (column + 0.5) * SX +
                         (YARN_RANDOM(style.seed, row * COLUMNS + column, 71) - 0.5) * SX * JITTER;
                 const Y =
-                    -RY + (row + 0.5) * SY + (YARN_RANDOM(style.seed, row * COLUMNS + column, 39) - 0.5) * SY * JITTER;
-                const AX = SX * (1 + (YARN_RANDOM(style.seed, row * COLUMNS + column, 57) - 0.5) * JITTER);
-                const AY = SY * (1 + (YARN_RANDOM(style.seed, row * COLUMNS + column, 91) - 0.5) * JITTER);
+                    -RY +
+                    (row + 0.5) * SY +
+                    (YARN_RANDOM(style.seed, row * COLUMNS + column, 39) - 0.5) * SY * JITTER;
+                const AX =
+                    SX * (1 + (YARN_RANDOM(style.seed, row * COLUMNS + column, 57) - 0.5) * JITTER);
+                const AY =
+                    SY * (1 + (YARN_RANDOM(style.seed, row * COLUMNS + column, 91) - 0.5) * JITTER);
                 const UNDER = [-0.48, -0.46, -0.22, -0.57, 0.22, -0.57, 0.48, -0.46];
                 const LEFT_LOOP = [-0.34, -0.36, -0.32, -0.06, -0.18, 0.17, -0.025, 0.34];
                 const RIGHT_LOOP = [0.34, -0.36, 0.32, -0.06, 0.18, 0.17, 0.025, 0.34];
@@ -1417,7 +1552,18 @@ function compileYarnStyle(
                     );
                 }
                 for (const LOOP of [LEFT_LOOP, RIGHT_LOOP]) {
-                    DRAW_CELL_CURVE(X, Y, AX, AY, LOOP, YARN, STROKE_WIDTH * 0.89, 0, 0, STITCH_COLOR);
+                    DRAW_CELL_CURVE(
+                        X,
+                        Y,
+                        AX,
+                        AY,
+                        LOOP,
+                        YARN,
+                        STROKE_WIDTH * 0.89,
+                        0,
+                        0,
+                        STITCH_COLOR,
+                    );
                 }
                 for (const LOOP of [LEFT_LOOP, RIGHT_LOOP]) {
                     DRAW_CELL_CURVE(
@@ -1466,9 +1612,14 @@ function compileYarnStyle(
         }
     }
     if (style.fiber !== false) {
-        const FIBER_COUNT = Math.min(style.fiberMax, Math.round(EDGE.length / (style.fiberSpacing ?? 4)));
+        const FIBER_COUNT = Math.min(
+            style.fiberMax,
+            Math.round(EDGE.length / (style.fiberSpacing ?? 4)),
+        );
         for (let index = 0; index < FIBER_COUNT; index++) {
-            const AT = EDGE.at((index + 0.22 + YARN_RANDOM(style.seed, index, 22) * 0.48) / FIBER_COUNT);
+            const AT = EDGE.at(
+                (index + 0.22 + YARN_RANDOM(style.seed, index, 22) * 0.48) / FIBER_COUNT,
+            );
             const LENGTH =
                 Math.min(style.fiberLength, (Math.min(INFO.width, INFO.height) / 2) * 0.24) *
                 (0.45 + YARN_RANDOM(style.seed, index, 5) * 0.95);
@@ -1541,11 +1692,14 @@ function resampleClosed(points, count) {
 function sketchContour(info, style, phase) {
     const SOURCE = resampleClosed(info.contour, 96);
     return SOURCE.map((point, index) => {
-        const AMOUNT = (seeded(style.seed, index, 0x70 + phase * 0x100) - 0.5) * 2 * style.amplitude;
+        const AMOUNT =
+            (seeded(style.seed, index, 0x70 + phase * 0x100) - 0.5) * 2 * style.amplitude;
         const DX = point.x - info.center.x,
             DY = point.y - info.center.y,
             LENGTH = Math.hypot(DX, DY) || 1;
-        const WAVE = Math.sin((index / SOURCE.length) * Math.PI * 2 * style.frequency + phase * 2.0943951);
+        const WAVE = Math.sin(
+            (index / SOURCE.length) * Math.PI * 2 * style.frequency + phase * 2.0943951,
+        );
         const OFFSET = AMOUNT * (0.55 + WAVE * 0.45);
         return {
             x: point.x + (DX / LENGTH) * OFFSET,
@@ -1620,7 +1774,9 @@ function appendShaderSurface(
         );
     }
     if (table.length >= MAX_MATERIAL_SURFACES) {
-        throw new RangeError('An SVG supports at most ' + MAX_MATERIAL_SURFACES + ' shader-backed surfaces');
+        throw new RangeError(
+            'An SVG supports at most ' + MAX_MATERIAL_SURFACES + ' shader-backed surfaces',
+        );
     }
     const GEOMETRY = new ShapeGeometry(shape, curveSegments),
         POSITION = GEOMETRY.attributes.position,
@@ -1732,12 +1888,24 @@ function appendNonScalingLine(vertices, start, end, rgba, partIndex, width, line
             for (let i = 0; i < arcDivisions; i++) {
                 const A = FIRST_ANGLE + (i * Math.PI) / arcDivisions,
                     B = FIRST_ANGLE + ((i + 1) * Math.PI) / arcDivisions;
-                TRIANGLE([ALONG, 0, 0], [ALONG, Math.cos(A), Math.sin(A)], [ALONG, Math.cos(B), Math.sin(B)]);
+                TRIANGLE(
+                    [ALONG, 0, 0],
+                    [ALONG, Math.cos(A), Math.sin(A)],
+                    [ALONG, Math.cos(B), Math.sin(B)],
+                );
             }
         }
     }
 }
-function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegments, strokeArcDivisions) {
+function compilePaths(
+    paths,
+    partIndices,
+    _parts,
+    metadata,
+    gradients,
+    curveSegments,
+    strokeArcDivisions,
+) {
     const VERTICES = [],
         MATERIAL_VERTICES = [],
         MATERIAL_TABLE = [],
@@ -1751,7 +1919,11 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
     let expandedRegions = null;
     let hasNonScalingStroke = false;
     const STYLED = new Map((metadata.styles ?? []).map((style) => [style.target, style]));
-    const MORPH_COUNT = metadata.styles?.some((style) => style.kind === 'sketch' && style.backend !== 'shader') ? 2 : 0;
+    const MORPH_COUNT = metadata.styles?.some(
+        (style) => style.kind === 'sketch' && style.backend !== 'shader',
+    )
+        ? 2
+        : 0;
     for (const PATH of paths) {
         const SOURCE_NODE = PATH.userData?.node;
         if (!SOURCE_NODE?.getAttribute?.('id')) {
@@ -1762,22 +1934,36 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
         const OVERALL_OPACITY = STYLE.opacity ?? 1;
         const AUTHORED_STYLE = STYLED.get(SOURCE_NODE.getAttribute('id'));
         if (AUTHORED_STYLE && (STYLE.fill === undefined || STYLE.fill === 'none')) {
-            throw new TypeError('Authored yarn/sketch styles require an SVG fill: ' + AUTHORED_STYLE.target);
+            throw new TypeError(
+                'Authored yarn/sketch styles require an SVG fill: ' + AUTHORED_STYLE.target,
+            );
         }
         const FILL_GRADIENT =
-            STYLE.fill !== undefined && STYLE.fill !== 'none' ? resolveGradientPaint(STYLE.fill, gradients) : null;
+            STYLE.fill !== undefined && STYLE.fill !== 'none'
+                ? resolveGradientPaint(STYLE.fill, gradients)
+                : null;
         const FILL_OPACITY = (STYLE.fillOpacity ?? 1) * OVERALL_OPACITY;
         const SHAPES = STYLE.fill !== undefined && STYLE.fill !== 'none' ? PATH.toShapes() : [];
         const GRADIENT_BOUNDS =
             FILL_GRADIENT && SHAPES.length
-                ? shapeBounds(SHAPES, FILL_GRADIENT.units === 'objectBoundingBox' ? PATH.userData.transform : null)
+                ? shapeBounds(
+                      SHAPES,
+                      FILL_GRADIENT.units === 'objectBoundingBox' ? PATH.userData.transform : null,
+                  )
                 : null;
-        const STYLE_COLOR = FILL_GRADIENT ? colorFromComponents(gradientColorAtT(FILL_GRADIENT, 0.53)) : PATH.color;
+        const STYLE_COLOR = FILL_GRADIENT
+            ? colorFromComponents(gradientColorAtT(FILL_GRADIENT, 0.53))
+            : PATH.color;
         const MESH_FIRST = VERTICES.length / 11;
         const REGION = svgPaintRegion(SOURCE_NODE);
         let regionIndex = 0;
         if (REGION !== null) {
-            if (AUTHORED_STYLE || FILL_GRADIENT || !SHAPES.length || !SOURCE_NODE.getAttribute('fill')) {
+            if (
+                AUTHORED_STYLE ||
+                FILL_GRADIENT ||
+                !SHAPES.length ||
+                !SOURCE_NODE.getAttribute('fill')
+            ) {
                 throw new TypeError('Paint regions require an unstyled solid fill: ' + REGION);
             }
             if (!REGION_NAMES.includes(REGION)) {
@@ -1792,7 +1978,8 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
         if (AUTHORED_STYLE?.backend === 'shader') {
             if (SHAPES.length !== 1) {
                 throw new TypeError(
-                    'Shader-backed yarn/sketch style requires one connected filled shape: ' + AUTHORED_STYLE.target,
+                    'Shader-backed yarn/sketch style requires one connected filled shape: ' +
+                        AUTHORED_STYLE.target,
                 );
             }
             if (FILL_OPACITY > 0) {
@@ -1815,7 +2002,8 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
         } else if (AUTHORED_STYLE?.kind === 'yarn') {
             if (SHAPES.length !== 1) {
                 throw new TypeError(
-                    'Authored yarn style currently requires one connected filled shape: ' + AUTHORED_STYLE.target,
+                    'Authored yarn style currently requires one connected filled shape: ' +
+                        AUTHORED_STYLE.target,
                 );
             }
             if (FILL_OPACITY > 0) {
@@ -1848,7 +2036,12 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
                         );
                     } else {
                         const GEOMETRY = new ShapeGeometry(SHAPE, curveSegments);
-                        appendTriangles(VERTICES, GEOMETRY, colorComponents(PATH.color, FILL_OPACITY), PART_INDEX);
+                        appendTriangles(
+                            VERTICES,
+                            GEOMETRY,
+                            colorComponents(PATH.color, FILL_OPACITY),
+                            PART_INDEX,
+                        );
                         GEOMETRY.dispose();
                     }
                 }
@@ -1856,11 +2049,19 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
             if (AUTHORED_STYLE) {
                 if (SHAPES.length !== 1) {
                     throw new TypeError(
-                        'Authored sketch style currently requires one connected filled shape: ' + AUTHORED_STYLE.target,
+                        'Authored sketch style currently requires one connected filled shape: ' +
+                            AUTHORED_STYLE.target,
                     );
                 }
                 if (FILL_OPACITY > 0) {
-                    compileSketchStyle(VERTICES, AUTHORED_STYLE, SHAPES[0], STYLE_COLOR, FILL_OPACITY, PART_INDEX);
+                    compileSketchStyle(
+                        VERTICES,
+                        AUTHORED_STYLE,
+                        SHAPES[0],
+                        STYLE_COLOR,
+                        FILL_OPACITY,
+                        PART_INDEX,
+                    );
                 }
             }
         }
@@ -1868,18 +2069,27 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
         if (STYLE.stroke !== undefined && STYLE.stroke !== 'none' && STYLE.strokeWidth > 0) {
             const OPACITY = (STYLE.strokeOpacity ?? 1) * OVERALL_OPACITY;
             if (OPACITY > 0) {
-                const RGBA = colorComponents(new Color().setStyle(STYLE.stroke, SRGBColorSpace), OPACITY);
+                const RGBA = colorComponents(
+                    new Color().setStyle(STYLE.stroke, SRGBColorSpace),
+                    OPACITY,
+                );
                 const VECTOR_EFFECT = SOURCE_NODE.getAttribute('vector-effect') || 'none';
                 if (VECTOR_EFFECT === 'non-scaling-stroke') {
                     if (MORPH_COUNT) {
-                        throw new TypeError('Non-scaling strokes cannot be combined with vertex morph targets');
+                        throw new TypeError(
+                            'Non-scaling strokes cannot be combined with vertex morph targets',
+                        );
                     }
                     if (SOURCE_NODE.nodeName !== 'line' || PATH.subPaths.length !== 1) {
-                        throw new TypeError('Non-scaling strokes currently support one straight <line> per shape');
+                        throw new TypeError(
+                            'Non-scaling strokes currently support one straight <line> per shape',
+                        );
                     }
                     const POINTS = PATH.subPaths[0].getPoints(1);
                     if (POINTS.length !== 2) {
-                        throw new TypeError('Non-scaling strokes currently support straight <line> geometry only');
+                        throw new TypeError(
+                            'Non-scaling strokes currently support straight <line> geometry only',
+                        );
                     }
                     appendNonScalingLine(
                         VERTICES,
@@ -1934,7 +2144,11 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
     const WORDS = new Uint32Array(EXPANDED.buffer, EXPANDED.byteOffset, EXPANDED.length);
     const EXPANDED_MATERIALS = MATERIAL_TABLE.length ? new Float32Array(MATERIAL_VERTICES) : null,
         MATERIAL_WORDS = EXPANDED_MATERIALS
-            ? new Uint32Array(EXPANDED_MATERIALS.buffer, EXPANDED_MATERIALS.byteOffset, EXPANDED_MATERIALS.length)
+            ? new Uint32Array(
+                  EXPANDED_MATERIALS.buffer,
+                  EXPANDED_MATERIALS.byteOffset,
+                  EXPANDED_MATERIALS.length,
+              )
             : null,
         UNIQUE_MATERIALS = EXPANDED_MATERIALS ? [] : null;
     for (let offset = 0; offset < EXPANDED.length; offset += STRIDE_FLOATS) {
@@ -1943,7 +2157,9 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
             KEY =
                 WORDS.subarray(offset, offset + STRIDE_FLOATS).join(',') +
                 (REGION_NAMES.length ? ':' + REGION_INDEX : '') +
-                (MATERIAL_WORDS ? ':' + MATERIAL_WORDS.subarray(MATERIAL_AT, MATERIAL_AT + 4).join(',') : '');
+                (MATERIAL_WORDS
+                    ? ':' + MATERIAL_WORDS.subarray(MATERIAL_AT, MATERIAL_AT + 4).join(',')
+                    : '');
         let index = VERTEX_IDS.get(KEY);
         if (index === undefined) {
             index = UNIQUE_VERTICES.length / STRIDE_FLOATS;
@@ -1980,7 +2196,9 @@ function compilePaths(paths, partIndices, _parts, metadata, gradients, curveSegm
             ? {
                   materials: {
                       vertices: new Float32Array(UNIQUE_MATERIALS),
-                      table: Float32Array.from(MATERIAL_TABLE.flatMap((record) => Array.from(record))),
+                      table: Float32Array.from(
+                          MATERIAL_TABLE.flatMap((record) => Array.from(record)),
+                      ),
                   },
               }
             : {}),
@@ -2016,7 +2234,10 @@ function compileExpressionIndices(geometry, metadata) {
                 B = geometry.indices[offset + 1],
                 C = geometry.indices[offset + 2];
             const PART = geometry.vertices[A * 11 + 10];
-            if (geometry.vertices[B * 11 + 10] !== PART || geometry.vertices[C * 11 + 10] !== PART) {
+            if (
+                geometry.vertices[B * 11 + 10] !== PART ||
+                geometry.vertices[C * 11 + 10] !== PART
+            ) {
                 throw new TypeError('Compiled SVG triangle crosses authored part boundaries');
             }
             if (VISIBLE[PART]) {
@@ -2086,7 +2307,11 @@ function withoutMetadata(document) {
         NODES.item(i).removeAttribute('display');
     }
     for (let child = ROOT.firstChild; child; child = child.nextSibling) {
-        if (child.nodeType === 1 && child.nodeName === 'metadata' && child.getAttribute('id') === 'vector-asset') {
+        if (
+            child.nodeType === 1 &&
+            child.nodeName === 'metadata' &&
+            child.getAttribute('id') === 'vector-asset'
+        ) {
             ROOT.removeChild(child);
             break;
         }
@@ -2153,13 +2378,19 @@ function installSvgLoaderSelectors(document) {
     };
     INSTALL(document.documentElement);
 }
-export function compileVectorAssetCore(svgBytes, sourcePath = 'asset.svg', options = {}, sourceSha256) {
+export function compileVectorAssetCore(
+    svgBytes,
+    sourcePath = 'asset.svg',
+    options = {},
+    sourceSha256,
+) {
     if (
         options === null ||
         typeof options !== 'object' ||
         Array.isArray(options) ||
         Object.keys(options).some(
-            (key) => !['curveSegments', 'normalizeCenteredViewBox', 'strokeArcDivisions'].includes(key),
+            (key) =>
+                !['curveSegments', 'normalizeCenteredViewBox', 'strokeArcDivisions'].includes(key),
         )
     ) {
         throw new TypeError(
@@ -2177,7 +2408,11 @@ export function compileVectorAssetCore(svgBytes, sourcePath = 'asset.svg', optio
         options.strokeArcDivisions === undefined
             ? VECTOR_ASSET_QUALITY_PRESETS.standard.strokeArcDivisions
             : options.strokeArcDivisions;
-    if (!Number.isSafeInteger(STROKE_ARC_DIVISIONS) || STROKE_ARC_DIVISIONS < 1 || STROKE_ARC_DIVISIONS > 64) {
+    if (
+        !Number.isSafeInteger(STROKE_ARC_DIVISIONS) ||
+        STROKE_ARC_DIVISIONS < 1 ||
+        STROKE_ARC_DIVISIONS > 64
+    ) {
         throw new RangeError('strokeArcDivisions must be an integer from 1 to 64');
     }
     const NORMALIZE_CENTERED_VIEW_BOX = options.normalizeCenteredViewBox ?? false;
@@ -2203,7 +2438,9 @@ export function compileVectorAssetCore(svgBytes, sourcePath = 'asset.svg', optio
         throw new TypeError('SVG source must be valid UTF-8');
     }
     if (text.includes('\u0000') || /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(text)) {
-        throw new TypeError('SVG doctypes, entities, stylesheets, and non-UTF-8 input are not supported');
+        throw new TypeError(
+            'SVG doctypes, entities, stylesheets, and non-UTF-8 input are not supported',
+        );
     }
     const ORIGINAL = parseXml(text, 'source');
     const ROOT = ORIGINAL.documentElement;
@@ -2248,7 +2485,9 @@ export function compileVectorAssetCore(svgBytes, sourcePath = 'asset.svg', optio
     const SOURCE_PATHS = compileSourcePaths(PATHS, PART_INDICES, METADATA.parts);
     const PAINTED_IDS = new Set(PATHS.map((path) => path.userData.node.getAttribute('id')));
     const SHAPE_NODES = [...IDS.values()].filter((node) =>
-        ['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'].includes(node.nodeName),
+        ['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'].includes(
+            node.nodeName,
+        ),
     );
     if (SHAPE_NODES.some((node) => !PAINTED_IDS.has(node.getAttribute('id')))) {
         throw new TypeError('An authored shape id was not preserved by SVGLoader');

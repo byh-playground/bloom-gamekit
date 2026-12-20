@@ -26,7 +26,12 @@ export function createSimulationRuntime(io) {
                 const LINK = LINKS.get(command.id);
                 const FIRST = LINK.send(new Uint8Array(command.first));
                 const SECOND = LINK.send(new Uint8Array(command.second));
-                io.emit({ type: 'credit', first: FIRST, second: SECOND, pending: LINK.bufferedAmount });
+                io.emit({
+                    type: 'credit',
+                    first: FIRST,
+                    second: SECOND,
+                    pending: LINK.bufferedAmount,
+                });
             } else {
                 LINKS.get(command.id)?.receive(command);
             }

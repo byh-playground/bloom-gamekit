@@ -53,7 +53,16 @@ export interface TechText {
 }
 
 export type TechRootPosition =
-    'auto' | 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+    | 'auto'
+    | 'center'
+    | 'top'
+    | 'bottom'
+    | 'left'
+    | 'right'
+    | 'top-left'
+    | 'top-right'
+    | 'bottom-left'
+    | 'bottom-right';
 
 export type TechPortSide = 'top' | 'bottom' | 'left' | 'right';
 
@@ -63,8 +72,20 @@ export interface TechExplorerLayout {
     nodeSize: number;
     /** 모든 노드의 좌측 위 위치. */
     positions: Readonly<Record<string, { x: number; y: number }>>;
-    regions?: ReadonlyArray<{ label: string; x: number; y: number; width: number; height: number; tone?: string }>;
-    ports?: ReadonlyArray<{ from: string; to: string; fromSide: TechPortSide; toSide: TechPortSide }>;
+    regions?: ReadonlyArray<{
+        label: string;
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        tone?: string;
+    }>;
+    ports?: ReadonlyArray<{
+        from: string;
+        to: string;
+        fromSide: TechPortSide;
+        toSide: TechPortSide;
+    }>;
     /** 평행 연결선 중심 사이의 최소 거리. 지도 좌표 단위입니다. */
     minSpacing?: number;
 }

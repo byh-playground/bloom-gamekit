@@ -40,9 +40,14 @@ export async function createNostrGroupRoom({
         throw new Error('group room aborted');
     }
     const RANDOM = () =>
-        [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((v) => v.toString(16).padStart(2, '0')).join('');
+        [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
+            .map((v) => v.toString(16).padStart(2, '0'))
+            .join('');
     if (!room && role === 'host') {
-        room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+        room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(
+            4,
+            '0',
+        );
     }
     if (!/^\d{4}$/.test(room ?? '')) {
         throw new TypeError('four-digit room');
@@ -307,7 +312,9 @@ export async function createNostrGroupRoom({
             }
         }
         function wantedPeers() {
-            return roster.filter((id) => id !== SELF && (topology === 'mesh' || SELF === host || id === host));
+            return roster.filter(
+                (id) => id !== SELF && (topology === 'mesh' || SELF === host || id === host),
+            );
         }
         function scopedSignaler(remote) {
             return {
@@ -405,7 +412,11 @@ export async function createNostrGroupRoom({
                     if (disposed) {
                         return;
                     }
-                    if ([...PEERS.values()].some((p) => p.transport.state && p.transport.state !== 'open')) {
+                    if (
+                        [...PEERS.values()].some(
+                            (p) => p.transport.state && p.transport.state !== 'open',
+                        )
+                    ) {
                         throw new Error('group transport not open');
                     }
                     if (topology === 'star') {
@@ -414,7 +425,9 @@ export async function createNostrGroupRoom({
                             localPlayerId: SELF,
                             hostPlayerId: host,
                             sessionId,
-                            physicalTransports: new Map([...PEERS].map(([id, p]) => [id, p.transport])),
+                            physicalTransports: new Map(
+                                [...PEERS].map(([id, p]) => [id, p.transport]),
+                            ),
                             onError: fail,
                         });
                     }
@@ -493,7 +506,12 @@ export async function createNostrGroupRoom({
             }
             const { from: FROM, to: TO, message: M } = envelope;
             if (['offer', 'answer', 'ice', 'bye'].includes(M.type)) {
-                if (!roster || TO !== SELF || M.groupSession !== sessionId || !wantedPeers().includes(FROM)) {
+                if (
+                    !roster ||
+                    TO !== SELF ||
+                    M.groupSession !== sessionId ||
+                    !wantedPeers().includes(FROM)
+                ) {
                     return;
                 }
                 const SET = SUBSCRIBERS.get(FROM);
@@ -528,7 +546,12 @@ export async function createNostrGroupRoom({
                 }
                 return;
             }
-            if (role === 'join' && M.op === 'hello' && M.host === FROM && groupRoomId(M.sessionId)) {
+            if (
+                role === 'join' &&
+                M.op === 'hello' &&
+                M.host === FROM &&
+                groupRoomId(M.sessionId)
+            ) {
                 if (host && (host !== FROM || sessionId !== M.sessionId)) {
                     return;
                 }

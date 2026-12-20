@@ -17,7 +17,13 @@ export class RenderStats {
         this.info = renderer.info;
         this.info.autoReset = false;
         /** 기록을 담는 debug-tools FrameMetrics. 카운터는 drawCalls·triangles·programs·textures 뒤에 게임 counters입니다. */
-        this.metrics = new FrameMetrics({ capacity, stages, counters: [...COUNTERS, ...counters], hitch, trace });
+        this.metrics = new FrameMetrics({
+            capacity,
+            stages,
+            counters: [...COUNTERS, ...counters],
+            hitch,
+            trace,
+        });
     }
 
     /** 프레임 시작: 제출 카운터를 0으로 되돌리고 시간 재기를 시작합니다. 앞 프레임이 end() 없이 끝났으면 먼저 닫습니다. */
@@ -52,7 +58,12 @@ export class RenderStats {
         }
         const ROUND = (value) => Math.round(value * 10) / 10;
         const { intervalMs: INTERVAL } = SNAPSHOT;
-        const { drawCalls: DRAWS, triangles: TRIANGLES, programs: PROGRAMS, textures: TEXTURES } = SNAPSHOT.counts;
+        const {
+            drawCalls: DRAWS,
+            triangles: TRIANGLES,
+            programs: PROGRAMS,
+            textures: TEXTURES,
+        } = SNAPSHOT.counts;
         return `render frames=${SNAPSHOT.retainedFrames} fps=${ROUND(SNAPSHOT.fps ?? 0)} intervalMs p50=${ROUND(INTERVAL.p50)} p95=${ROUND(INTERVAL.p95)} max=${ROUND(INTERVAL.max)} drawCalls mean=${Math.round(DRAWS.mean)} max=${DRAWS.max} triangles max=${TRIANGLES.max} programs=${PROGRAMS.max} textures=${TEXTURES.max}`;
     }
 }
@@ -76,7 +87,12 @@ export class RenderStats {
 export function warmUp(renderer, scene, camera, { target = null } = {}) {
     const UNDO = [];
     const RENDER = renderer.info.render;
-    const COUNTS = { calls: RENDER.calls, triangles: RENDER.triangles, points: RENDER.points, lines: RENDER.lines };
+    const COUNTS = {
+        calls: RENDER.calls,
+        triangles: RENDER.triangles,
+        points: RENDER.points,
+        lines: RENDER.lines,
+    };
     const TARGET = renderer.getRenderTarget();
     const FACE = renderer.getActiveCubeFace();
     const LEVEL = renderer.getActiveMipmapLevel();

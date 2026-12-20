@@ -57,7 +57,11 @@ WebRTC 바이너리 전송과 Nostr 방·시그널링을 제공합니다. 게임
 import { createNostrRoom } from './transport.js';
 import { createSession } from './rollback.js';
 
-const room = await createNostrRoom({ role: 'host', namespace: 'my-game', version: String(SIM_VERSION) });
+const room = await createNostrRoom({
+    role: 'host',
+    namespace: 'my-game',
+    version: String(SIM_VERSION),
+});
 showCode(room.room); // host가 코드를 생략하면 무작위로 정해 줍니다. join은 room: '1234'를 넘깁니다.
 await room.opened; // 처음 열릴 때까지. 실패하면 `code`가 이유인 오류(timeout·version-mismatch …)로 거절합니다.
 
@@ -401,7 +405,11 @@ controller.abort(); // 취소 또는 열린 방 종료.
 가입 없이 상대를 알아보게 할 때 사용합니다. 게임에서 1대1 메뉴를 열 때 아래 객체를 한 번 만들고, 닉네임 저장 시 같은 객체를 사용합니다. 자동 매칭과 수동 초대 모두 **기존 P2P 앱 채널이 열린 뒤** 같은 API로 서로의 표시 정보를 받습니다.
 
 ```js
-import { createGuestProfile, exchangeGuestProfiles, formatGuestDisplayTag } from './vendor/transport.js';
+import {
+    createGuestProfile,
+    exchangeGuestProfiles,
+    formatGuestDisplayTag,
+} from './vendor/transport.js';
 
 const profile = createGuestProfile({ gameCode: 'numori', locale: 'ko' });
 const mine = profile.get(); // 예: { displayId: 'K2M9', nickname: '말랑한 수달' }

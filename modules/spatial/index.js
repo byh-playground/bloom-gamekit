@@ -14,7 +14,16 @@ const MAX_CELL_COUNT = 1 << 24;
 const MAX_ITEM_INDEX = (1 << 24) - 1;
 const MAX_VIEWS = 30;
 const EMPTY = Object.freeze([]);
-const UNIFORM_OPTIONS = ['cellSize', 'width', 'height', 'originX', 'originY', 'outside', 'groups', 'track'];
+const UNIFORM_OPTIONS = [
+    'cellSize',
+    'width',
+    'height',
+    'originX',
+    'originY',
+    'outside',
+    'groups',
+    'track',
+];
 const BOUNDS_OPTIONS = ['cellSize', 'width', 'height', 'originX', 'originY', 'maxCells', 'views'];
 
 function assertOptions(options, allowed, owner) {
@@ -59,7 +68,9 @@ function readLayout(options, owner) {
         COLS = Math.ceil(WIDTH / CELL_SIZE),
         ROWS = Math.ceil(HEIGHT / CELL_SIZE);
     if (COLS * ROWS > MAX_CELL_COUNT) {
-        throw new RangeError(`${owner} would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
+        throw new RangeError(
+            `${owner} would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`,
+        );
     }
     return {
         cellSize: CELL_SIZE,
@@ -159,7 +170,9 @@ export class UniformGrid {
             throw new TypeError("UniformGrid track must be false, 'index' or 'identity'.");
         }
         if (GROUPS > 0 && (options.outside === 'overflow' || TRACK === 'identity')) {
-            throw new TypeError("UniformGrid groups need outside 'clamp' and track false or 'index'.");
+            throw new TypeError(
+                "UniformGrid groups need outside 'clamp' and track false or 'index'.",
+            );
         }
         this.cellSize = LAYOUT.cellSize;
         this.width = options.width;
@@ -179,7 +192,8 @@ export class UniformGrid {
         this.#maxRow = this.rows - 1;
         this.#worldMaxX = this.originX + this.cols * this.cellSize;
         this.#worldMaxY = this.originY + this.rows * this.cellSize;
-        this.#mode = TRACK === 'index' ? MODE_INDEX : TRACK === 'identity' ? MODE_IDENTITY : MODE_UNTRACKED;
+        this.#mode =
+            TRACK === 'index' ? MODE_INDEX : TRACK === 'identity' ? MODE_IDENTITY : MODE_UNTRACKED;
         // 마지막 칸 번호(cellTotal)는 세계 밖 항목을 담는 보관 칸입니다.
         this.#cells = new Array(this.cellTotal + 1);
         this.#touched = new Uint8Array(this.cellTotal + 1);
@@ -416,7 +430,8 @@ export class UniformGrid {
         if (previous === KEY && target === current) {
             if (KEY === this.cellTotal) {
                 // 세계 밖 항목의 질의 판정은 마지막으로 받은 좌표를 씁니다.
-                const SLOT = this.#mode === MODE_INDEX ? this.#slotOf[item] : this.#cells[KEY].indexOf(item);
+                const SLOT =
+                    this.#mode === MODE_INDEX ? this.#slotOf[item] : this.#cells[KEY].indexOf(item);
                 this.#overflowX[SLOT] = x;
                 this.#overflowY[SLOT] = y;
             }
@@ -466,18 +481,41 @@ export class UniformGrid {
     queryRect(minX, minY, maxX, maxY, out, group = NONE) {
         out.length = 0;
         if (this.#plain && group < 0) {
-            this.#collectPlain(this.cellX(minX), this.cellY(minY), this.cellX(maxX), this.cellY(maxY), out);
+            this.#collectPlain(
+                this.cellX(minX),
+                this.cellY(minY),
+                this.cellX(maxX),
+                this.cellY(maxY),
+                out,
+            );
             return out;
         }
         const BUCKETS = this.#bucketsFor(group);
         if (this.#clamp) {
-            this.#collectCells(BUCKETS, this.cellX(minX), this.cellY(minY), this.cellX(maxX), this.cellY(maxY), out);
+            this.#collectCells(
+                BUCKETS,
+                this.cellX(minX),
+                this.cellY(minY),
+                this.cellX(maxX),
+                this.cellY(maxY),
+                out,
+            );
             return out;
         }
-        if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+        if (
+            !Number.isFinite(minX) ||
+            !Number.isFinite(minY) ||
+            !Number.isFinite(maxX) ||
+            !Number.isFinite(maxY)
+        ) {
             return out;
         }
-        if (maxX >= this.originX && maxY >= this.originY && minX < this.#worldMaxX && minY < this.#worldMaxY) {
+        if (
+            maxX >= this.originX &&
+            maxY >= this.originY &&
+            minX < this.#worldMaxX &&
+            minY < this.#worldMaxY
+        ) {
             this.#collectCells(
                 BUCKETS,
                 Math.max(0, this.cellX(minX)),
@@ -503,10 +541,18 @@ export class UniformGrid {
      */
     queryRectInto(minX, minY, maxX, maxY, out, group = NONE) {
         if (this.#mode === MODE_IDENTITY) {
-            throw new TypeError("UniformGrid queryRectInto needs integer items (track false or 'index').");
+            throw new TypeError(
+                "UniformGrid queryRectInto needs integer items (track false or 'index').",
+            );
         }
         if (this.#plain && group < 0) {
-            return this.#collectPlainInto(this.cellX(minX), this.cellY(minY), this.cellX(maxX), this.cellY(maxY), out);
+            return this.#collectPlainInto(
+                this.cellX(minX),
+                this.cellY(minY),
+                this.cellX(maxX),
+                this.cellY(maxY),
+                out,
+            );
         }
         const BUCKETS = this.#bucketsFor(group);
         if (this.#clamp) {
@@ -519,11 +565,21 @@ export class UniformGrid {
                 out,
             );
         }
-        if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+        if (
+            !Number.isFinite(minX) ||
+            !Number.isFinite(minY) ||
+            !Number.isFinite(maxX) ||
+            !Number.isFinite(maxY)
+        ) {
             return 0;
         }
         let count = 0;
-        if (maxX >= this.originX && maxY >= this.originY && minX < this.#worldMaxX && minY < this.#worldMaxY) {
+        if (
+            maxX >= this.originX &&
+            maxY >= this.originY &&
+            minX < this.#worldMaxX &&
+            minY < this.#worldMaxY
+        ) {
             count = this.#collectCellsInto(
                 BUCKETS,
                 Math.max(0, this.cellX(minX)),
@@ -606,8 +662,18 @@ export class UniformGrid {
     cellRange(minX, minY, maxX, maxY, out) {
         if (
             !this.#clamp &&
-            (!(Number.isFinite(minX) && Number.isFinite(minY) && Number.isFinite(maxX) && Number.isFinite(maxY)) ||
-                !(maxX >= this.originX && maxY >= this.originY && minX < this.#worldMaxX && minY < this.#worldMaxY))
+            (!(
+                Number.isFinite(minX) &&
+                Number.isFinite(minY) &&
+                Number.isFinite(maxX) &&
+                Number.isFinite(maxY)
+            ) ||
+                !(
+                    maxX >= this.originX &&
+                    maxY >= this.originY &&
+                    minX < this.#worldMaxX &&
+                    minY < this.#worldMaxY
+                ))
         ) {
             return false;
         }
@@ -642,7 +708,9 @@ export class UniformGrid {
                 cellY = centerY - ring + 1 + Math.floor(INNER / 2);
             }
         }
-        return cellX >= 0 && cellY >= 0 && cellX < this.cols && cellY < this.rows ? cellY * this.cols + cellX : NONE;
+        return cellX >= 0 && cellY >= 0 && cellX < this.cols && cellY < this.rows
+            ? cellY * this.cols + cellX
+            : NONE;
     }
 
     /**
@@ -706,7 +774,10 @@ export class UniformGrid {
     visitNearestFirst(x, y, minX, minY, maxX, maxY, visit) {
         if (
             !this.#clamp &&
-            (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY))
+            (!Number.isFinite(minX) ||
+                !Number.isFinite(minY) ||
+                !Number.isFinite(maxX) ||
+                !Number.isFinite(maxY))
         ) {
             return;
         }
@@ -721,7 +792,10 @@ export class UniformGrid {
             ITEMS = this.#plainItems;
         if (
             this.#clamp ||
-            (maxX >= this.originX && maxY >= this.originY && minX < this.#worldMaxX && minY < this.#worldMaxY)
+            (maxX >= this.originX &&
+                maxY >= this.originY &&
+                minX < this.#worldMaxX &&
+                minY < this.#worldMaxY)
         ) {
             const X0 = Math.max(0, this.cellX(minX)),
                 Y0 = Math.max(0, this.cellY(minY)),
@@ -784,7 +858,9 @@ export class UniformGrid {
 
     #keyOf(item) {
         if (this.#mode === MODE_INDEX) {
-            return (item | 0) === item && item >= 0 && item < this.#cellOf.length ? this.#cellOf[item] : NONE;
+            return (item | 0) === item && item >= 0 && item < this.#cellOf.length
+                ? this.#cellOf[item]
+                : NONE;
         }
         const KEY = this.#itemCells.get(item);
         return KEY === undefined ? NONE : KEY;
@@ -792,7 +868,9 @@ export class UniformGrid {
 
     #assertTracked(method) {
         if (this.#mode === MODE_UNTRACKED) {
-            throw new TypeError(`UniformGrid.${method} needs the track option ('index' or 'identity').`);
+            throw new TypeError(
+                `UniformGrid.${method} needs the track option ('index' or 'identity').`,
+            );
         }
     }
 
@@ -822,12 +900,16 @@ export class UniformGrid {
         if (!Number.isFinite(x) || !Number.isFinite(y)) {
             return this.cellTotal;
         }
-        return CX < 0 || CY < 0 || CX >= this.cols || CY >= this.rows ? this.cellTotal : CY * this.cols + CX;
+        return CX < 0 || CY < 0 || CX >= this.cols || CY >= this.rows
+            ? this.cellTotal
+            : CY * this.cols + CX;
     }
 
     #reserve(item) {
         if ((item | 0) !== item || item < 0 || item > MAX_ITEM_INDEX) {
-            throw new RangeError(`UniformGrid track 'index' needs an integer item from 0 to ${MAX_ITEM_INDEX}.`);
+            throw new RangeError(
+                `UniformGrid track 'index' needs an integer item from 0 to ${MAX_ITEM_INDEX}.`,
+            );
         }
         if (item >= this.#top) {
             if (item >= this.#cellOf.length) {
@@ -1286,7 +1368,15 @@ export class BoundsGrid {
 
     /** 넣어 둔 id의 경계 상자와 겹치는 항목을 queryBounds와 같은 순서로 채웁니다(자기 자신 포함). */
     queryOverlaps(id, out, view = NONE, afterId = NONE) {
-        return this.queryBounds(this.#minX[id], this.#minY[id], this.#maxX[id], this.#maxY[id], out, view, afterId);
+        return this.queryBounds(
+            this.#minX[id],
+            this.#minY[id],
+            this.#maxX[id],
+            this.#maxY[id],
+            out,
+            view,
+            afterId,
+        );
     }
 
     #cellX(x) {
@@ -1303,7 +1393,12 @@ export class BoundsGrid {
         if (id <= afterId) {
             return;
         }
-        if (maxX < this.#minX[id] || this.#maxX[id] < minX || maxY < this.#minY[id] || this.#maxY[id] < minY) {
+        if (
+            maxX < this.#minX[id] ||
+            this.#maxX[id] < minX ||
+            maxY < this.#minY[id] ||
+            this.#maxY[id] < minY
+        ) {
             return;
         }
         out.push(id);

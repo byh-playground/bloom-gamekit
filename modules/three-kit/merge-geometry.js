@@ -33,7 +33,13 @@ export function mergeColored(three, parts) {
         PAINT = new three.Color();
     let vertexOffset = 0,
         indexOffset = 0;
-    for (const { geometry: GEOMETRY, color: COLOR = 0xffffff, matrix: MATRIX, body: BODY, uvRect: UV_RECT } of parts) {
+    for (const {
+        geometry: GEOMETRY,
+        color: COLOR = 0xffffff,
+        matrix: MATRIX,
+        body: BODY,
+        uvRect: UV_RECT,
+    } of parts) {
         const POSITION = GEOMETRY.getAttribute('position'),
             NORMAL = GEOMETRY.getAttribute('normal'),
             UV = GEOMETRY.getAttribute('uv'),
@@ -46,7 +52,8 @@ export function mergeColored(three, parts) {
             const AT = (vertexOffset + i) * 3;
             POINT.fromBufferAttribute(POSITION, i);
             if (SKINNED) {
-                SKIN_INDEX[(vertexOffset + i) * 4] = typeof BODY === 'function' ? BODY(POINT) : BODY;
+                SKIN_INDEX[(vertexOffset + i) * 4] =
+                    typeof BODY === 'function' ? BODY(POINT) : BODY;
                 SKIN_WEIGHT[(vertexOffset + i) * 4] = 1;
             }
             if (UVS) {

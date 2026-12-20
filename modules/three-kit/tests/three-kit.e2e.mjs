@@ -52,7 +52,10 @@ for (let i = 0; i < BOX_VERTICES * 3; i += 3) {
     B.fromBufferAttribute(POSITION, INDEX.getX(i + 1));
     C.fromBufferAttribute(POSITION, INDEX.getX(i + 2));
     FACE.crossVectors(EDGE1.subVectors(B, A), EDGE2.subVectors(C, A));
-    assert.ok(FACE.dot(new THREE.Vector3().fromBufferAttribute(NORMAL, IA)) > 0, `삼각형 ${i / 3}의 감김`);
+    assert.ok(
+        FACE.dot(new THREE.Vector3().fromBufferAttribute(NORMAL, IA)) > 0,
+        `삼각형 ${i / 3}의 감김`,
+    );
 }
 assert.ok(INDEX.count > BOX_VERTICES, '상자 둘 + 구의 삼각형');
 const MATERIAL = BATCH.glowMaterial(new THREE.MeshStandardMaterial({ vertexColors: true }));
@@ -62,12 +65,18 @@ assert.throws(() => BATCH.add(), /mesh\(\)를 만든 뒤/);
 
 // (2) 일부 도형에만 물체 번호
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
-assert.throws(() => mergeColored(THREE, [{ geometry: CUBE, body: 0 }, { geometry: CUBE }]), /body가 일부 도형에만/);
+assert.throws(
+    () => mergeColored(THREE, [{ geometry: CUBE, body: 0 }, { geometry: CUBE }]),
+    /body가 일부 도형에만/,
+);
 
 // (3) 실제 내장 셰이더에 주입
 const STANDARD = SHADER('physical');
 MATERIAL.onBeforeCompile(STANDARD);
-assert.match(STANDARD.vertexShader, /uniform vec4 rigidGlow\[1\];[\s\S]*#include <skinbase_vertex>\n\tint rigidBody/);
+assert.match(
+    STANDARD.vertexShader,
+    /uniform vec4 rigidGlow\[1\];[\s\S]*#include <skinbase_vertex>\n\tint rigidBody/,
+);
 assert.match(STANDARD.fragmentShader, /totalEmissiveRadiance = emissive \+ vec3\(vRigidGlow\)/);
 BATCH.setGlow(BODIES[2], 0.5);
 assert.equal(STANDARD.uniforms.rigidGlow.value[2], 0.5);
@@ -91,13 +100,21 @@ const LAYER = new InstanceLayer(THREE, {
 });
 const BASIC = SHADER('basic');
 LAYER.material.onBeforeCompile(BASIC);
-assert.match(BASIC.vertexShader, /attribute float instanceShape;[\s\S]*abs\(aShape - instanceShape\) > 0\.5/);
+assert.match(
+    BASIC.vertexShader,
+    /attribute float instanceShape;[\s\S]*abs\(aShape - instanceShape\) > 0\.5/,
+);
 assert.deepEqual(INJECTED, [true], '소비자 주입은 레이어 주입 뒤에 한 번');
 assert.equal(LAYER.material.customProgramCacheKey(), 'three-kit-instance:shaped:blend:mask');
 
 // (4) 주입 대상이 없으면 오류
 assert.throws(
-    () => LAYER.material.onBeforeCompile({ uniforms: {}, vertexShader: 'void main() {}', fragmentShader: '' }),
+    () =>
+        LAYER.material.onBeforeCompile({
+            uniforms: {},
+            vertexShader: 'void main() {}',
+            fragmentShader: '',
+        }),
     /주입 대상 "#include <begin_vertex>"이 없습니다/,
 );
 assert.throws(
@@ -150,7 +167,10 @@ const LIT = new InstanceLayer(THREE, {
 const LIT_SHADER = SHADER('physical');
 LIT.material.onBeforeCompile(LIT_SHADER);
 assert.equal(LIT_SHADER.uniforms.custom.value, 1);
-assert.match(LIT_SHADER.vertexShader, /attribute vec3 instanceEmissive;[\s\S]*vInstanceEmissive = instanceEmissive;/);
+assert.match(
+    LIT_SHADER.vertexShader,
+    /attribute vec3 instanceEmissive;[\s\S]*vInstanceEmissive = instanceEmissive;/,
+);
 assert.match(
     LIT_SHADER.fragmentShader,
     /totalEmissiveRadiance = vInstanceEmissive;[\s\S]*#include <emissivemap_fragment>/,
@@ -230,7 +250,11 @@ for (const FAIL of [false, true]) {
     );
     assert.equal(HIDDEN_MESH.visible, false);
     assert.equal(HIDDEN_MESH.frustumCulled, true);
-    assert.deepEqual([INFO.render.calls, INFO.render.triangles], [3, 30], '준비용 그리기는 통계에 남지 않습니다');
+    assert.deepEqual(
+        [INFO.render.calls, INFO.render.triangles],
+        [3, 30],
+        '준비용 그리기는 통계에 남지 않습니다',
+    );
 }
 assert.equal(INFO.render.frame, 9, '프레임 번호는 되돌리지 않습니다');
 
@@ -262,7 +286,10 @@ assert.equal(INFO.render.frame, 9, '프레임 번호는 되돌리지 않습니�
     assert.deepEqual(TARGET.position.toArray(), [7, 5, 4]);
     assert.deepEqual(TARGET.scale.toArray(), [1.5, 3, 4.5]);
     const SHORTEST = new THREE.Quaternion().setFromAxisAngle(YAW, THREE.MathUtils.degToRad(20));
-    assert.ok(TARGET.quaternion.angleTo(SHORTEST) < 1e-7, '359° to 1° takes the shortest arc around the moving target');
+    assert.ok(
+        TARGET.quaternion.angleTo(SHORTEST) < 1e-7,
+        '359° to 1° takes the shortest arc around the moving target',
+    );
 
     const REANCHOR = TARGET.clone(false);
     TARGET.position.set(12, 15, 17);
@@ -300,7 +327,9 @@ assert.equal(INFO.render.frame, 9, '프레임 번호는 되돌리지 않습니�
     TARGET.position.set(5, 6, 7);
     TARGET.quaternion.setFromAxisAngle(Z, Math.PI / 5);
     const MOVING = TARGET.quaternion.clone();
-    const EXPECTED = MOVING.clone().multiply(new THREE.Quaternion().setFromAxisAngle(Y, Math.PI / 6));
+    const EXPECTED = MOVING.clone().multiply(
+        new THREE.Quaternion().setFromAxisAngle(Y, Math.PI / 6),
+    );
     assert.equal(CORRECTION.apply(TARGET, 50), true);
     assert.deepEqual(TARGET.position.toArray(), [5, 6, 7]);
     assert.ok(TARGET.quaternion.angleTo(EXPECTED) < 1e-7);
@@ -328,7 +357,10 @@ assert.equal(INFO.render.frame, 9, '프레임 번호는 되돌리지 않습니�
     const TEMPLATE = new THREE.MeshStandardMaterial({ color: 0x112233 });
     const FIRST = new THREE.Mesh(GEOMETRY, TEMPLATE.clone());
     const SECOND = new THREE.Mesh(GEOMETRY, TEMPLATE.clone());
-    const TRANSPARENT = new THREE.Mesh(GEOMETRY, new THREE.MeshStandardMaterial({ transparent: true }));
+    const TRANSPARENT = new THREE.Mesh(
+        GEOMETRY,
+        new THREE.MeshStandardMaterial({ transparent: true }),
+    );
     const DIFFERENT = new THREE.Mesh(GEOMETRY, TEMPLATE.clone());
     SECOND.position.x = 2;
     SECOND.material.color.setHex(0xfef08a);

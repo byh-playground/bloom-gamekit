@@ -3,7 +3,10 @@ function sameVector(a, b) {
 }
 
 function sameOrientation(a, b) {
-    return (a.w === b.w && sameVector(a, b)) || (a.w === -b.w && a.x === -b.x && a.y === -b.y && a.z === -b.z);
+    return (
+        (a.w === b.w && sameVector(a, b)) ||
+        (a.w === -b.w && a.x === -b.x && a.y === -b.y && a.z === -b.z)
+    );
 }
 
 /** Smooth a render-only correction against a moving Three.js pose. */
@@ -66,7 +69,12 @@ export function createPoseCorrection(three, { durationMs = 100, position = true 
                 baseRotation.copy(target.quaternion);
                 rotationOffset.copy(baseRotation).invert().multiply(shownRotation).normalize();
                 if (rotationOffset.w < 0) {
-                    rotationOffset.set(-rotationOffset.x, -rotationOffset.y, -rotationOffset.z, -rotationOffset.w);
+                    rotationOffset.set(
+                        -rotationOffset.x,
+                        -rotationOffset.y,
+                        -rotationOffset.z,
+                        -rotationOffset.w,
+                    );
                 }
             }
             return translating || rotating || scaling;

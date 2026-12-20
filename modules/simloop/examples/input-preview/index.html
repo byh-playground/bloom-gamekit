@@ -35,22 +35,28 @@
     </style>
     <h1>Detached local-input preview</h1>
     <p>
-        Move with A/D or ←/→; press Space for an edge-triggered roll. The local fork uses the same simulation update as
-        authority but advances immediately. Authority confirms after a short delay. The green unit is the selected local
-        preview; the blue unit is a remote authoritative track.
+        Move with A/D or ←/→; press Space for an edge-triggered roll. The local fork uses the same
+        simulation update as authority but advances immediately. Authority confirms after a short
+        delay. The green unit is the selected local preview; the blue unit is a remote authoritative
+        track.
     </p>
     <canvas width="720" height="240" tabindex="0" aria-label="Input preview demonstration"></canvas>
     <div>
         <label><input id="preview" type="checkbox" checked /> Enable local preview</label
-        ><button id="collision">Confirm collision correction</button><button id="gap">Simulate clock gap</button
-        ><button id="restart">Restart / rebase</button>
+        ><button id="collision">Confirm collision correction</button
+        ><button id="gap">Simulate clock gap</button><button id="restart">Restart / rebase</button>
     </div>
     <pre id="status">Loading…</pre>
     <script type="module">
         import { startInputPreviewDemo } from './demo.js';
-        const DEMO = startInputPreviewDemo(document.querySelector('canvas'), document.querySelector('#status'));
+        const DEMO = startInputPreviewDemo(
+            document.querySelector('canvas'),
+            document.querySelector('#status'),
+        );
         window.inputPreviewDemo = DEMO;
-        document.querySelector('#preview').addEventListener('change', (event) => DEMO.setPreview(event.target.checked));
+        document
+            .querySelector('#preview')
+            .addEventListener('change', (event) => DEMO.setPreview(event.target.checked));
         document.querySelector('#collision').addEventListener('click', () => DEMO.forceCollision());
         document.querySelector('#gap').addEventListener('click', () => DEMO.clockGap());
         document.querySelector('#restart').addEventListener('click', () => DEMO.restart());

@@ -78,13 +78,18 @@ export function bindSimulationEndpoint(port) {
         try {
             close();
         } finally {
-            const ORIGINAL = error instanceof Error ? error : new Error(String(error), { cause: error });
+            const ORIGINAL =
+                error instanceof Error ? error : new Error(String(error), { cause: error });
             try {
                 POST({ kind: 'error', error: ORIGINAL });
             } catch {
                 POST({
                     kind: 'error',
-                    original: { name: ORIGINAL.name, message: ORIGINAL.message, stack: ORIGINAL.stack },
+                    original: {
+                        name: ORIGINAL.name,
+                        message: ORIGINAL.message,
+                        stack: ORIGINAL.stack,
+                    },
                 });
             }
         }
@@ -109,7 +114,10 @@ export function bindSimulationEndpoint(port) {
                 writer = data.shared
                     ? createSharedFrameWriter(data.shared)
                     : createTransferFrameWriter(data.frameBytes, (buffer) => {
-                          POST({ kind: 'frame', buffer, boundary: frameBoundary }, CAN_TRANSFER ? [buffer] : []);
+                          POST(
+                              { kind: 'frame', buffer, boundary: frameBoundary },
+                              CAN_TRANSFER ? [buffer] : [],
+                          );
                       });
                 phase = 'loading';
                 const MODULE = await import(data.runtimeModuleUrl);
@@ -126,7 +134,9 @@ export function bindSimulationEndpoint(port) {
                 phase = 'starting';
                 runtime = createRuntime(IO, data.init);
                 if (typeof runtime?.command !== 'function' || typeof runtime.close !== 'function') {
-                    throw new TypeError('Simulation factory must synchronously return command and close methods');
+                    throw new TypeError(
+                        'Simulation factory must synchronously return command and close methods',
+                    );
                 }
                 phase = 'running';
                 POST({ kind: 'ready' });

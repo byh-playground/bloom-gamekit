@@ -3,7 +3,12 @@
 // 분류(branch)마다 선행 깊이로 층을 나누고, 루트의 시작 위치를 맞춥니다. 크기와 무관하게 제스처로 줌/팬하며,
 // 분류·상세·구매 영역은 지도 아래에 분리합니다(브라우저 스크롤이 생기지 않습니다).
 
-import { createExplorerUI, explorerIcon, EXPLORER_STYLE, positionExplorerDetail } from './explorer-ui.js';
+import {
+    createExplorerUI,
+    explorerIcon,
+    EXPLORER_STYLE,
+    positionExplorerDetail,
+} from './explorer-ui.js';
 import { edgeGraphics, planSpacedEdges } from './spaced-edges.js';
 
 const NODE = 72;
@@ -14,7 +19,16 @@ const TOUCH_MIN = 56;
 const MAX_SCALE = 1.6;
 const DRAG_START = 6;
 const STATES = Object.freeze(['owned', 'locked', 'available', 'waiting']);
-const TEXT_KEYS = Object.freeze(['branch', 'name', 'state', 'buy', 'reason', 'prerequisite', 'level', 'map']);
+const TEXT_KEYS = Object.freeze([
+    'branch',
+    'name',
+    'state',
+    'buy',
+    'reason',
+    'prerequisite',
+    'level',
+    'map',
+]);
 const ROOT_POSITIONS = Object.freeze({
     center: [0.5, 0.5],
     top: [0.5, 0],
@@ -71,7 +85,10 @@ function readExplorerLayout(explorer, nodes) {
         fail('explorer requires layout and renderIcon');
     }
     const { width: WIDTH, height: HEIGHT, nodeSize: SIZE } = CONFIG;
-    if (![WIDTH, HEIGHT, SIZE].every((value) => Number.isFinite(value) && value > 0) || !CONFIG.positions) {
+    if (
+        ![WIDTH, HEIGHT, SIZE].every((value) => Number.isFinite(value) && value > 0) ||
+        !CONFIG.positions
+    ) {
         fail('explorer layout requires width, height, nodeSize and positions');
     }
     const POSITIONS = new Map();
@@ -105,7 +122,11 @@ function readOptions(options) {
     if (typeof options.screen !== 'string' || options.screen === '') {
         fail('screen must be a non-empty string');
     }
-    if (options.initialView !== undefined && options.initialView !== 'root' && options.initialView !== 'fit') {
+    if (
+        options.initialView !== undefined &&
+        options.initialView !== 'root' &&
+        options.initialView !== 'fit'
+    ) {
         fail('initialView must be root or fit');
     }
     if (
@@ -116,7 +137,10 @@ function readOptions(options) {
         fail('rootPosition must be auto, center, top, bottom, left, right or a corner');
     }
     const NAV = options.navigation;
-    if (!NAV || ['snapshot', 'replace', 'subscribe'].some((name) => typeof NAV[name] !== 'function')) {
+    if (
+        !NAV ||
+        ['snapshot', 'replace', 'subscribe'].some((name) => typeof NAV[name] !== 'function')
+    ) {
         fail('navigation must provide snapshot, replace and subscribe');
     }
     for (const KEY of ['level', 'canBuy', 'onBuy', 'renderNode', 'renderDetail']) {
@@ -186,7 +210,10 @@ function layoutBranch(nodes, orientation) {
                 node.id,
                 PARENTS.length === 0
                     ? 0
-                    : 1 + Math.max(...PARENTS.map((id) => DEPTH_OF(nodes.find((n) => n.id === id)))),
+                    : 1 +
+                          Math.max(
+                              ...PARENTS.map((id) => DEPTH_OF(nodes.find((n) => n.id === id))),
+                          ),
             );
         }
         return DEPTH.get(node.id);
@@ -218,7 +245,10 @@ function layoutBranch(nodes, orientation) {
         layer.forEach((node, index) => {
             const MAIN_AT = PAD + depth * (NODE + GAP_MAIN);
             const CROSS_AT = PAD + START + index * (NODE + GAP_CROSS);
-            POSITIONS.set(node.id, orientation === 'down' ? { x: CROSS_AT, y: MAIN_AT } : { x: MAIN_AT, y: CROSS_AT });
+            POSITIONS.set(
+                node.id,
+                orientation === 'down' ? { x: CROSS_AT, y: MAIN_AT } : { x: MAIN_AT, y: CROSS_AT },
+            );
         });
     });
     const SIZE =
@@ -230,7 +260,9 @@ function layoutBranch(nodes, orientation) {
         const START = PAD + (CROSS - EXTENT(layer.length)) / 2;
         return [
             START - GAP_CROSS / 2,
-            ...layer.map((_node, index) => START + index * (NODE + GAP_CROSS) + NODE + GAP_CROSS / 2),
+            ...layer.map(
+                (_node, index) => START + index * (NODE + GAP_CROSS) + NODE + GAP_CROSS / 2,
+            ),
         ];
     });
     return { positions: POSITIONS, depth: DEPTH, gaps: GAPS, ...SIZE };
@@ -241,7 +273,13 @@ function layoutBranch(nodes, orientation) {
  */
 export function createTechTree(options) {
     const BY_ID = readOptions(options);
-    const { root: ROOT, screen: SCREEN, navigation: NAVIGATION, nodes: NODES, text: TEXT } = options;
+    const {
+        root: ROOT,
+        screen: SCREEN,
+        navigation: NAVIGATION,
+        nodes: NODES,
+        text: TEXT,
+    } = options;
     const EXPLORER = options.explorer;
     const FIXED_LAYOUT = EXPLORER === undefined ? null : readExplorerLayout(EXPLORER, NODES);
     const NODE_SIZE = FIXED_LAYOUT?.nodeSize ?? NODE;
@@ -408,7 +446,12 @@ export function createTechTree(options) {
         const SELECTED = NODE_BUTTONS.get(selected);
         const VIEW_BOX = VIEW.getBoundingClientRect();
         const RECT = SELECTED.getBoundingClientRect();
-        const ANCHOR = { x: RECT.left - VIEW_BOX.left, y: RECT.top - VIEW_BOX.top, w: RECT.width, h: RECT.height };
+        const ANCHOR = {
+            x: RECT.left - VIEW_BOX.left,
+            y: RECT.top - VIEW_BOX.top,
+            w: RECT.width,
+            h: RECT.height,
+        };
         const POSITION = layout.positions.get(selected);
         const CURRENT_SCALE = RECT.width / NODE_SIZE;
         const OTHER_NODES = [...layout.positions]
@@ -418,9 +461,20 @@ export function createTechTree(options) {
                 y: ANCHOR.y + (node.y - POSITION.y) * CURRENT_SCALE,
                 w: ANCHOR.w,
                 h: ANCHOR.h,
-                weight: BY_ID.get(selected).requires.includes(id) || BY_ID.get(id).requires.includes(selected) ? 2 : 1,
+                weight:
+                    BY_ID.get(selected).requires.includes(id) ||
+                    BY_ID.get(id).requires.includes(selected)
+                        ? 2
+                        : 1,
             }));
-        positionExplorerDetail(DETAIL, DETAIL_POINTER, MAP, ANCHOR, OTHER_NODES, EXPLORER_UI.obstacles());
+        positionExplorerDetail(
+            DETAIL,
+            DETAIL_POINTER,
+            MAP,
+            ANCHOR,
+            OTHER_NODES,
+            EXPLORER_UI.obstacles(),
+        );
         if (focusDetail && DETAIL.style.visibility !== 'hidden') {
             focusDetail = false;
             CLOSE.focus({ preventScroll: true });
@@ -541,7 +595,11 @@ export function createTechTree(options) {
     }
     function fitScale(width, height) {
         if (EXPLORER) {
-            return Math.min(1, Math.max(1, width - 16) / layout.width, Math.max(1, height - 16) / layout.height);
+            return Math.min(
+                1,
+                Math.max(1, width - 16) / layout.width,
+                Math.max(1, height - 16) / layout.height,
+            );
         }
         return Math.min(1, width / layout.width, height / layout.height);
     }
@@ -588,7 +646,10 @@ export function createTechTree(options) {
         const WIDTH = Math.max(...ROOTS.map((position) => position.x)) + NODE - MIN_X;
         const HEIGHT = Math.max(...ROOTS.map((position) => position.y)) + NODE - MIN_Y;
         const POSITION = options.rootPosition ?? 'auto';
-        const [AX, AY] = ROOT_POSITIONS[POSITION === 'auto' ? (orientation === 'down' ? 'top' : 'left') : POSITION];
+        const [AX, AY] =
+            ROOT_POSITIONS[
+                POSITION === 'auto' ? (orientation === 'down' ? 'top' : 'left') : POSITION
+            ];
         tx = (VW - WIDTH * scale) * AX + PAD * (1 - 2 * AX) - MIN_X * scale;
         ty = (VH - HEIGHT * scale) * AY + PAD * (1 - 2 * AY) - MIN_Y * scale;
         applyView(animate);
@@ -612,7 +673,14 @@ export function createTechTree(options) {
         const LEFT = tx + POSITION.x * scale;
         const TOP = ty + POSITION.y * scale;
         const SIZE = NODE_SIZE * scale;
-        if (!force && (KEEP_OVERVIEW || !SMALL) && LEFT >= 0 && TOP >= 0 && LEFT + SIZE <= VW && TOP + SIZE <= VH) {
+        if (
+            !force &&
+            (KEEP_OVERVIEW || !SMALL) &&
+            LEFT >= 0 &&
+            TOP >= 0 &&
+            LEFT + SIZE <= VW &&
+            TOP + SIZE <= VH
+        ) {
             return;
         }
         if (KEEP_OVERVIEW) {
@@ -627,7 +695,9 @@ export function createTechTree(options) {
                 return ORIGIN;
             }
             const SHOWN = world * scale;
-            return extent >= SHOWN ? (extent - SHOWN) / 2 : Math.min(8, Math.max(extent - SHOWN - 8, ORIGIN));
+            return extent >= SHOWN
+                ? (extent - SHOWN) / 2
+                : Math.min(8, Math.max(extent - SHOWN - 8, ORIGIN));
         };
         tx = CENTER(VW, layout.width, POSITION.x);
         ty = CENTER(VH, layout.height, POSITION.y);
@@ -658,7 +728,8 @@ export function createTechTree(options) {
         const DOWN = orientation === 'down';
         const AT = (cross, main) => (DOWN ? `${cross} ${main}` : `${main} ${cross}`);
         const MAIN_START = (depth) => PAD + depth * (NODE + GAP_MAIN);
-        const CROSS_OF = (id) => (DOWN ? layout.positions.get(id).x : layout.positions.get(id).y) + NODE / 2;
+        const CROSS_OF = (id) =>
+            (DOWN ? layout.positions.get(id).x : layout.positions.get(id).y) + NODE / 2;
         const FROM_DEPTH = layout.depth.get(from);
         const TO_DEPTH = layout.depth.get(to);
         const FROM_CROSS = CROSS_OF(from);
@@ -673,7 +744,9 @@ export function createTechTree(options) {
             currentMain = main;
         };
         for (let depth = FROM_DEPTH + 1; depth < TO_DEPTH; depth++) {
-            const WANT = FROM_CROSS + ((TO_CROSS - FROM_CROSS) * (depth - FROM_DEPTH)) / (TO_DEPTH - FROM_DEPTH);
+            const WANT =
+                FROM_CROSS +
+                ((TO_CROSS - FROM_CROSS) * (depth - FROM_DEPTH)) / (TO_DEPTH - FROM_DEPTH);
             const LANE = layout.gaps[depth].reduce((best, gap) =>
                 Math.abs(gap - WANT) < Math.abs(best - WANT) ? gap : best,
             );
@@ -792,7 +865,10 @@ export function createTechTree(options) {
                 CHIP.dataset.id = ID;
                 CHIP.onclick = (event) => {
                     if (EXPLORER) {
-                        locate(ID, { opener: NODE_BUTTONS.get(NODE_DEF.id), keyboard: event.detail === 0 });
+                        locate(ID, {
+                            opener: NODE_BUTTONS.get(NODE_DEF.id),
+                            keyboard: event.detail === 0,
+                        });
                     } else {
                         select(ID, { reveal: true });
                     }
@@ -805,7 +881,9 @@ export function createTechTree(options) {
             CHIP.dataset.met = String(MET);
             CHIP.textContent = TEXT.prerequisite(REQUIRED, MET);
         }
-        LEVEL.textContent = EXPLORER ? TEXT.state(STATE, NODE_DEF, LEVEL_NOW) : TEXT.level(NODE_DEF, LEVEL_NOW);
+        LEVEL.textContent = EXPLORER
+            ? TEXT.state(STATE, NODE_DEF, LEVEL_NOW)
+            : TEXT.level(NODE_DEF, LEVEL_NOW);
         REASON.textContent = TEXT.reason(STATE, NODE_DEF, CHECK);
         BUY.textContent = TEXT.buy(STATE, NODE_DEF, CHECK);
         if (EXPLORER) {
@@ -944,7 +1022,10 @@ export function createTechTree(options) {
         if (POINTERS.size >= 2 && pinch) {
             viewMode = 'manual';
             const MIDDLE = MID();
-            const NEXT = Math.min(MAX_SCALE, Math.max(minScale, (pinch.scale * MIDDLE.gap) / pinch.gap));
+            const NEXT = Math.min(
+                MAX_SCALE,
+                Math.max(minScale, (pinch.scale * MIDDLE.gap) / pinch.gap),
+            );
             tx = MIDDLE.x - ((pinch.x - tx) * NEXT) / scale;
             ty = MIDDLE.y - ((pinch.y - ty) * NEXT) / scale;
             scale = NEXT;

@@ -19,7 +19,11 @@ function injectInstanceData(shader, shaped) {
         }`,
     );
     shader.fragmentShader = replaceShaderChunk(
-        replaceShaderChunk(shader.fragmentShader, 'void main() {', 'varying float vInstanceOpacity;\nvoid main() {'),
+        replaceShaderChunk(
+            shader.fragmentShader,
+            'void main() {',
+            'varying float vInstanceOpacity;\nvoid main() {',
+        ),
         'vec4 diffuseColor = vec4( diffuse, opacity );',
         'vec4 diffuseColor = vec4( diffuse, opacity * vInstanceOpacity );',
     );
@@ -119,16 +123,29 @@ export class InstanceLayer {
         } = {},
     ) {
         if (!geometry?.isBufferGeometry || !Number.isSafeInteger(capacity) || capacity < 1) {
-            throw new TypeError('InstanceLayer: geometry(BufferGeometry)와 1 이상의 정수 capacity가 필요합니다');
+            throw new TypeError(
+                'InstanceLayer: geometry(BufferGeometry)와 1 이상의 정수 capacity가 필요합니다',
+            );
         }
-        if (extend !== undefined && (typeof extend.key !== 'string' || typeof extend.inject !== 'function')) {
+        if (
+            extend !== undefined &&
+            (typeof extend.key !== 'string' || typeof extend.inject !== 'function')
+        ) {
             throw new TypeError('InstanceLayer: extend는 { key: string, inject(shader) }입니다');
         }
-        if (material !== undefined && !material?.isMeshStandardMaterial && !material?.isMeshBasicMaterial) {
-            throw new TypeError('InstanceLayer: material은 MeshBasicMaterial 또는 MeshStandardMaterial이어야 합니다');
+        if (
+            material !== undefined &&
+            !material?.isMeshStandardMaterial &&
+            !material?.isMeshBasicMaterial
+        ) {
+            throw new TypeError(
+                'InstanceLayer: material은 MeshBasicMaterial 또는 MeshStandardMaterial이어야 합니다',
+            );
         }
         if (instanceEmissive && !material?.isMeshStandardMaterial) {
-            throw new TypeError('InstanceLayer: instanceEmissive에는 MeshStandardMaterial이 필요합니다');
+            throw new TypeError(
+                'InstanceLayer: instanceEmissive에는 MeshStandardMaterial이 필요합니다',
+            );
         }
         const SHAPED = Boolean(geometry.getAttribute('aShape'));
         const MATERIAL = material
@@ -143,7 +160,9 @@ export class InstanceLayer {
               });
         MATERIAL.color.setHex(0xffffff);
         const BASE_COMPILE = material?.onBeforeCompile;
-        const BASE_KEY = material ? `:material:${material.customProgramCacheKey()}:${instanceEmissive}` : '';
+        const BASE_KEY = material
+            ? `:material:${material.customProgramCacheKey()}:${instanceEmissive}`
+            : '';
         MATERIAL.onBeforeCompile = (shader, renderer) => {
             BASE_COMPILE?.call(MATERIAL, shader, renderer);
             injectInstanceData(shader, SHAPED);
@@ -166,14 +185,21 @@ export class InstanceLayer {
         this.geometry = OWN;
         this.material = MATERIAL;
         this.mesh = new three.InstancedMesh(OWN, MATERIAL, capacity);
-        this.mesh.instanceColor = new three.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+        this.mesh.instanceColor = new three.InstancedBufferAttribute(
+            new Float32Array(capacity * 3),
+            3,
+        );
         this.opacity = new three.InstancedBufferAttribute(new Float32Array(capacity), 1);
         OWN.setAttribute('instanceOpacity', this.opacity);
-        this.shape = SHAPED ? new three.InstancedBufferAttribute(new Float32Array(capacity), 1) : null;
+        this.shape = SHAPED
+            ? new three.InstancedBufferAttribute(new Float32Array(capacity), 1)
+            : null;
         if (this.shape) {
             OWN.setAttribute('instanceShape', this.shape);
         }
-        this.emissive = instanceEmissive ? new three.InstancedBufferAttribute(new Float32Array(capacity * 3), 3) : null;
+        this.emissive = instanceEmissive
+            ? new three.InstancedBufferAttribute(new Float32Array(capacity * 3), 3)
+            : null;
         this.baseEmissive = instanceEmissive
             ? MATERIAL.emissive.clone().multiplyScalar(MATERIAL.emissiveIntensity)
             : null;

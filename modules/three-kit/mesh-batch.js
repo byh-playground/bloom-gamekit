@@ -274,7 +274,11 @@ export class MeshBatch {
     }
 
     getStats() {
-        return { registered: this.#entries.size, ...this.#stats, skipped: Object.fromEntries(this.#skipped) };
+        return {
+            registered: this.#entries.size,
+            ...this.#stats,
+            skipped: Object.fromEntries(this.#skipped),
+        };
     }
 
     dispose() {

@@ -20,7 +20,9 @@ function assertLayout(frameBytes, slots) {
 /** Allocate a structured-cloneable lane for exactly one writer and one reader. */
 export function createSharedFrameLane(frameBytes, slots = 3) {
     assertLayout(frameBytes, slots);
-    const META = new Int32Array(new SharedArrayBuffer((slots + SLOT_OFFSET) * Int32Array.BYTES_PER_ELEMENT));
+    const META = new Int32Array(
+        new SharedArrayBuffer((slots + SLOT_OFFSET) * Int32Array.BYTES_PER_ELEMENT),
+    );
     Atomics.store(META, LATEST, NO_FRAME);
     return {
         metadata: META.buffer,
@@ -32,7 +34,13 @@ export function createSharedFrameLane(frameBytes, slots = 3) {
 }
 
 function sharedViews(lane) {
-    const { metadata: METADATA, storage: STORAGE, barriers: BARRIERS, frameBytes: FRAME_BYTES, slots: SLOTS } = lane;
+    const {
+        metadata: METADATA,
+        storage: STORAGE,
+        barriers: BARRIERS,
+        frameBytes: FRAME_BYTES,
+        slots: SLOTS,
+    } = lane;
     assertLayout(FRAME_BYTES, SLOTS);
     if (
         typeof SharedArrayBuffer !== 'function' ||
@@ -48,7 +56,10 @@ function sharedViews(lane) {
     return {
         meta: new Int32Array(METADATA),
         barriers: new Float64Array(BARRIERS),
-        views: Array.from({ length: SLOTS }, (_, slot) => new Uint8Array(STORAGE, slot * FRAME_BYTES, FRAME_BYTES)),
+        views: Array.from(
+            { length: SLOTS },
+            (_, slot) => new Uint8Array(STORAGE, slot * FRAME_BYTES, FRAME_BYTES),
+        ),
     };
 }
 
@@ -165,7 +176,9 @@ export function createTransferFrameWriter(frameBytes, post, slots = 3) {
                 post(BUFFER);
             } catch (error) {
                 outstanding--;
-                AVAILABLE.push(BUFFER.byteLength === frameBytes ? BUFFER : new ArrayBuffer(frameBytes));
+                AVAILABLE.push(
+                    BUFFER.byteLength === frameBytes ? BUFFER : new ArrayBuffer(frameBytes),
+                );
                 throw error;
             }
             return true;

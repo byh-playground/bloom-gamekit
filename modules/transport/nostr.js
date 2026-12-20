@@ -13,7 +13,15 @@ import {
 } from './nostr-crypto.js';
 const NOSTR_HEX32 = /^[0-9a-f]{64}$/;
 const NOSTR_HEX64 = /^[0-9a-f]{128}$/;
-const NOSTR_SIGNAL_TYPES = new Set(['discover', 'presence', 'offer', 'answer', 'ice', 'bye', 'group']);
+const NOSTR_SIGNAL_TYPES = new Set([
+    'discover',
+    'presence',
+    'offer',
+    'answer',
+    'ice',
+    'bye',
+    'group',
+]);
 const NOSTR_CONTENT_LIMIT = 128 * 1024;
 const NOSTR_FRESH_SECONDS = 120;
 const NOSTR_FUTURE_SECONDS = 30;
@@ -61,7 +69,11 @@ export async function createNostrSignaler({
     if (typeof room !== 'string' || !/^\d{4}$/.test(room)) {
         throw new TypeError('room must contain exactly four ASCII digits');
     }
-    if (typeof namespace !== 'string' || namespace.trim().length === 0 || nostrEncoder.encode(namespace).length > 128) {
+    if (
+        typeof namespace !== 'string' ||
+        namespace.trim().length === 0 ||
+        nostrEncoder.encode(namespace).length > 128
+    ) {
         throw new TypeError('namespace must be a nonempty string of at most 128 UTF-8 bytes');
     }
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120000) {
@@ -93,7 +105,9 @@ export async function createNostrSignaler({
                     NOSTR_URL.password ||
                     NOSTR_URL.hash
                 ) {
-                    throw new TypeError('Relays must be ws:// or wss:// URLs without credentials or fragments');
+                    throw new TypeError(
+                        'Relays must be ws:// or wss:// URLs without credentials or fragments',
+                    );
                 }
                 return NOSTR_URL.href;
             }),
@@ -102,7 +116,9 @@ export async function createNostrSignaler({
     const NOSTR_RANDOM = (nostrLength) => cryptoImpl.getRandomValues(new Uint8Array(nostrLength));
     if (
         identity &&
-        (!NOSTR_HEX32.test(identity.id) || typeof identity.sign !== 'function' || typeof identity.close !== 'function')
+        (!NOSTR_HEX32.test(identity.id) ||
+            typeof identity.sign !== 'function' ||
+            typeof identity.close !== 'function')
     ) {
         throw new TypeError('Nostr identity capability');
     }
@@ -200,7 +216,9 @@ export async function createNostrSignaler({
         ) {
             nostrFinishPublication(
                 nostrEventId,
-                new Error(`No Nostr relay accepted the event: ${NOSTR_PUBLICATION.failures.join('; ')}`),
+                new Error(
+                    `No Nostr relay accepted the event: ${NOSTR_PUBLICATION.failures.join('; ')}`,
+                ),
             );
         }
     }
@@ -251,7 +269,11 @@ export async function createNostrSignaler({
                 const NOSTR_RESULT = NOSTR_HANDLER(nostrEnvelope);
                 if (NOSTR_RESULT && typeof NOSTR_RESULT.then === 'function') {
                     Promise.resolve(NOSTR_RESULT).catch((nostrError) =>
-                        NOSTR_STATUS('error', null, nostrError?.message || 'Signaling subscriber failed'),
+                        NOSTR_STATUS(
+                            'error',
+                            null,
+                            nostrError?.message || 'Signaling subscriber failed',
+                        ),
                     );
                 }
             } catch (nostrError) {
@@ -307,7 +329,9 @@ export async function createNostrSignaler({
                     nostrTag.length > 0 &&
                     nostrTag.length <= 4 &&
                     nostrTag.every(
-                        (nostrValue) => typeof nostrValue === 'string' && nostrEncoder.encode(nostrValue).length <= 256,
+                        (nostrValue) =>
+                            typeof nostrValue === 'string' &&
+                            nostrEncoder.encode(nostrValue).length <= 256,
                     ),
             )
         ) {
@@ -340,14 +364,16 @@ export async function createNostrSignaler({
         if (
             nostrContent.to === '*'
                 ? NOSTR_RECIPIENT_TAGS.length !== 0
-                : NOSTR_RECIPIENT_TAGS.length !== 1 || NOSTR_RECIPIENT_TAGS[0][1] !== nostrContent.to
+                : NOSTR_RECIPIENT_TAGS.length !== 1 ||
+                  NOSTR_RECIPIENT_TAGS[0][1] !== nostrContent.to
         ) {
             return;
         }
         const MEASURED_NOW = nowMs();
         verificationTokens = Math.min(
             verificationBurst,
-            verificationTokens + (Math.max(0, MEASURED_NOW - verificationAt) * maxVerificationsPerSecond) / 1000,
+            verificationTokens +
+                (Math.max(0, MEASURED_NOW - verificationAt) * maxVerificationsPerSecond) / 1000,
         );
         verificationAt = MEASURED_NOW;
         if (verificationTokens < 1) {
@@ -399,11 +425,19 @@ export async function createNostrSignaler({
             NOSTR_VERIFYING.delete(nostrEvent.id);
             const ELAPSED = nowMs() - MEASURED_NOW;
             VERIFICATION_METRICS.totalVerificationMs += ELAPSED;
-            VERIFICATION_METRICS.maxVerificationMs = Math.max(VERIFICATION_METRICS.maxVerificationMs, ELAPSED);
+            VERIFICATION_METRICS.maxVerificationMs = Math.max(
+                VERIFICATION_METRICS.maxVerificationMs,
+                ELAPSED,
+            );
         }
     }
     function nostrHandleMessage(nostrState, nostrData) {
-        if (nostrClosed || nostrState.failed || typeof nostrData !== 'string' || nostrData.length > 1024 * 1024) {
+        if (
+            nostrClosed ||
+            nostrState.failed ||
+            typeof nostrData !== 'string' ||
+            nostrData.length > 1024 * 1024
+        ) {
             return;
         }
         let nostrFrame;
@@ -440,7 +474,10 @@ export async function createNostrSignaler({
                     try {
                         nostrState.socket.send(NOSTR_PUBLICATION.frame);
                     } catch (nostrError) {
-                        nostrFailRelay(nostrState, nostrError?.message || 'Fallback publication failed');
+                        nostrFailRelay(
+                            nostrState,
+                            nostrError?.message || 'Fallback publication failed',
+                        );
                     }
                 }
             }
@@ -466,7 +503,10 @@ export async function createNostrSignaler({
                 nostrFinishPublication(nostrFrame[1]);
                 NOSTR_STATUS('published', nostrState.url);
             } else {
-                nostrFailRelay(nostrState, nostrFrame[3].slice(0, 256) || 'Relay rejected the event');
+                nostrFailRelay(
+                    nostrState,
+                    nostrFrame[3].slice(0, 256) || 'Relay rejected the event',
+                );
             }
         } else if (
             nostrFrame[0] === 'CLOSED' &&
@@ -474,7 +514,10 @@ export async function createNostrSignaler({
             nostrFrame[1] === NOSTR_SUBSCRIPTION &&
             typeof nostrFrame[2] === 'string'
         ) {
-            nostrFailRelay(nostrState, `Relay ended the signaling subscription: ${nostrFrame[2].slice(0, 256)}`);
+            nostrFailRelay(
+                nostrState,
+                `Relay ended the signaling subscription: ${nostrFrame[2].slice(0, 256)}`,
+            );
         } else if (nostrFrame[0] === 'NOTICE' && typeof nostrFrame[1] === 'string') {
             NOSTR_STATUS('notice', nostrState.url, nostrFrame[1].slice(0, 256));
         }
@@ -583,9 +626,15 @@ export async function createNostrSignaler({
             };
             NOSTR_STATE.remove.push(
                 nostrListen(NOSTR_SOCKET, 'open', NOSTR_OPEN),
-                nostrListen(NOSTR_SOCKET, 'message', (nostrEvent) => nostrHandleMessage(NOSTR_STATE, nostrEvent.data)),
-                nostrListen(NOSTR_SOCKET, 'error', () => nostrFailRelay(NOSTR_STATE, 'Nostr WebSocket error')),
-                nostrListen(NOSTR_SOCKET, 'close', () => nostrFailRelay(NOSTR_STATE, 'Nostr relay disconnected')),
+                nostrListen(NOSTR_SOCKET, 'message', (nostrEvent) =>
+                    nostrHandleMessage(NOSTR_STATE, nostrEvent.data),
+                ),
+                nostrListen(NOSTR_SOCKET, 'error', () =>
+                    nostrFailRelay(NOSTR_STATE, 'Nostr WebSocket error'),
+                ),
+                nostrListen(NOSTR_SOCKET, 'close', () =>
+                    nostrFailRelay(NOSTR_STATE, 'Nostr relay disconnected'),
+                ),
             );
             if (NOSTR_SOCKET.readyState === 1) {
                 NOSTR_OPEN();
@@ -625,7 +674,10 @@ export async function createNostrSignaler({
             }
             if (
                 !NOSTR_STATES.some(
-                    (nostrState) => nostrState.ready && !nostrState.failed && nostrState.socket.readyState === 1,
+                    (nostrState) =>
+                        nostrState.ready &&
+                        !nostrState.failed &&
+                        nostrState.socket.readyState === 1,
                 )
             ) {
                 throw new Error('No live Nostr relays');
@@ -702,7 +754,12 @@ export async function createNostrSignaler({
                     NOSTR_EVENT.sig = nostrToHex(
                         await (identity
                             ? identity.sign(NOSTR_HASH_BYTES, NOSTR_AUXILIARY, cryptoImpl)
-                            : nostrSign(NOSTR_HASH_BYTES, NOSTR_SECRET, NOSTR_AUXILIARY, cryptoImpl)),
+                            : nostrSign(
+                                  NOSTR_HASH_BYTES,
+                                  NOSTR_SECRET,
+                                  NOSTR_AUXILIARY,
+                                  cryptoImpl,
+                              )),
                     );
                 } finally {
                     NOSTR_AUXILIARY.fill(0);
@@ -712,7 +769,10 @@ export async function createNostrSignaler({
                     throw new Error('Nostr signaler closed');
                 }
                 const NOSTR_AVAILABLE = NOSTR_STATES.filter(
-                    (nostrState) => nostrState.ready && !nostrState.failed && nostrState.socket.readyState === 1,
+                    (nostrState) =>
+                        nostrState.ready &&
+                        !nostrState.failed &&
+                        nostrState.socket.readyState === 1,
                 );
                 if (NOSTR_AVAILABLE.length === 0) {
                     throw new Error('No live Nostr relays');
@@ -734,7 +794,9 @@ export async function createNostrSignaler({
                         () =>
                             nostrFinishPublication(
                                 NOSTR_EVENT.id,
-                                new Error('Nostr publication timed out without a positive relay OK'),
+                                new Error(
+                                    'Nostr publication timed out without a positive relay OK',
+                                ),
                             ),
                         timeoutMs,
                     );
@@ -745,7 +807,10 @@ export async function createNostrSignaler({
                         try {
                             NOSTR_STATE.socket.send(NOSTR_FRAME);
                         } catch (nostrError) {
-                            nostrFailRelay(NOSTR_STATE, nostrError?.message || 'Nostr publication failed');
+                            nostrFailRelay(
+                                NOSTR_STATE,
+                                nostrError?.message || 'Nostr publication failed',
+                            );
                         }
                     }
                 });

@@ -42,7 +42,10 @@ export class PresentationStages {
         if (this.#busy) {
             throw new Error('recursive presentation');
         }
-        if (!Number.isFinite(frameTimeMs) || (nextTickNeededAtMs !== null && !Number.isFinite(nextTickNeededAtMs))) {
+        if (
+            !Number.isFinite(frameTimeMs) ||
+            (nextTickNeededAtMs !== null && !Number.isFinite(nextTickNeededAtMs))
+        ) {
             throw new TypeError('presentation timestamp');
         }
         if (nextTickNeededAtMs === null || frameTimeMs >= nextTickNeededAtMs) {

@@ -10,7 +10,9 @@ const SERVER = await serveRepository({
     port: PORT,
 });
 console.log(`N인 WebRTC 검사: http://127.0.0.1:${SERVER.address().port}${INDEX_PATH}`);
-console.log('같은 브라우저의 실제 RTC 검사입니다. 기본 릴레이 대역은 공개 릴레이/NAT 검증이 아닙니다.');
+console.log(
+    '같은 브라우저의 실제 RTC 검사입니다. 기본 릴레이 대역은 공개 릴레이/NAT 검증이 아닙니다.',
+);
 for (const SIGNAL of ['SIGINT', 'SIGTERM']) {
     process.once(SIGNAL, () => SERVER.close());
 }

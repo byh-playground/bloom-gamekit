@@ -43,7 +43,9 @@ function copyInput(input, seen = new Set()) {
         return input.slice();
     }
     if (input instanceof DataView) {
-        return new DataView(input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength));
+        return new DataView(
+            input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength),
+        );
     }
     if (ArrayBuffer.isView(input)) {
         return new input.constructor(input);
@@ -55,7 +57,8 @@ function copyInput(input, seen = new Set()) {
         Array.isArray(input) ||
         (input &&
             typeof input === 'object' &&
-            (Object.getPrototypeOf(input) === Object.prototype || Object.getPrototypeOf(input) === null))
+            (Object.getPrototypeOf(input) === Object.prototype ||
+                Object.getPrototypeOf(input) === null))
     ) {
         if (seen.has(input)) {
             throw new TypeError('preview input cannot contain cycles');
@@ -209,7 +212,8 @@ export class LocalInputPreview {
         }
         if (
             presentation &&
-            (typeof presentation.selectPreview !== 'function' || typeof presentation.capturePreview !== 'function')
+            (typeof presentation.selectPreview !== 'function' ||
+                typeof presentation.capturePreview !== 'function')
         ) {
             throw new TypeError('presentation preview capability');
         }
@@ -318,7 +322,8 @@ export class LocalInputPreview {
         }
         if (
             checkpoint.phaseStartMs !== undefined &&
-            (!Number.isFinite(checkpoint.phaseStartMs) || checkpoint.phaseStartMs > checkpoint.timeMs)
+            (!Number.isFinite(checkpoint.phaseStartMs) ||
+                checkpoint.phaseStartMs > checkpoint.timeMs)
         ) {
             throw new RangeError('checkpoint phaseStartMs must not exceed timeMs');
         }
@@ -328,16 +333,23 @@ export class LocalInputPreview {
         }
         if (
             checkpoint.continuationKey !== undefined &&
-            (typeof checkpoint.continuationKey !== 'string' || checkpoint.continuationKey.length > 65536)
+            (typeof checkpoint.continuationKey !== 'string' ||
+                checkpoint.continuationKey.length > 65536)
         ) {
             throw new TypeError('checkpoint continuationKey');
         }
         const CHANGED_REVISION = this.#revision >= 0 && checkpoint.revision !== this.#revision;
-        if (CHANGED_REVISION && !['rollback', 'load', 'reset', 'teleport', 'join', 'resync'].includes(MODE)) {
+        if (
+            CHANGED_REVISION &&
+            !['rollback', 'load', 'reset', 'teleport', 'join', 'resync'].includes(MODE)
+        ) {
             throw new RangeError('new preview revision requires an explicit lifecycle mode');
         }
         for (const KEY of ['confirmedSequence', 'confirmedCommandSequence']) {
-            if (checkpoint[KEY] !== undefined && (!Number.isSafeInteger(checkpoint[KEY]) || checkpoint[KEY] < 0)) {
+            if (
+                checkpoint[KEY] !== undefined &&
+                (!Number.isSafeInteger(checkpoint[KEY]) || checkpoint[KEY] < 0)
+            ) {
                 throw new RangeError('checkpoint ' + KEY);
             }
         }
@@ -364,7 +376,8 @@ export class LocalInputPreview {
                         checkpoint.confirmedCommandSequence === undefined
                             ? input.commands
                             : input.commands.filter(
-                                  (command) => command.sequence > checkpoint.confirmedCommandSequence,
+                                  (command) =>
+                                      command.sequence > checkpoint.confirmedCommandSequence,
                               ),
                 }));
         }
@@ -479,14 +492,17 @@ export class LocalInputPreview {
         this.#pending = this.#pending
             .filter(
                 (input) =>
-                    input.executeTick >= checkpoint.tick && input.executeTick - checkpoint.tick < this.#maxFutureTicks,
+                    input.executeTick >= checkpoint.tick &&
+                    input.executeTick - checkpoint.tick < this.#maxFutureTicks,
             )
             .map((input) => ({
                 ...input,
                 commands:
                     checkpoint.confirmedCommandSequence === undefined
                         ? input.commands
-                        : input.commands.filter((command) => command.sequence > checkpoint.confirmedCommandSequence),
+                        : input.commands.filter(
+                              (command) => command.sequence > checkpoint.confirmedCommandSequence,
+                          ),
             }));
         this.#forecast = this.#forecast.filter((step) => step.tick >= checkpoint.tick);
         this.#tick = checkpoint.tick;
@@ -497,13 +513,18 @@ export class LocalInputPreview {
         this.#phaseStartMs = checkpoint.phaseStartMs ?? checkpoint.timeMs;
         this.#generation++;
         this.#continuationKey = checkpoint.continuationKey;
-        this.#confirmedCommandSequence = checkpoint.confirmedCommandSequence ?? this.#confirmedCommandSequence;
+        this.#confirmedCommandSequence =
+            checkpoint.confirmedCommandSequence ?? this.#confirmedCommandSequence;
         this.#confirmedOnlySteps = 0;
         this.#forkCurrent = this.#forkTick === this.#tick && !this.#pending.length;
         this.#clockGap = false;
         this.#metrics.continuedCheckpoints++;
         if (!this.#pending.length && !this.#observed) {
-            if (this.#forecast.some((step) => step.kind === 'observed' && step.tick >= checkpoint.tick)) {
+            if (
+                this.#forecast.some(
+                    (step) => step.kind === 'observed' && step.tick >= checkpoint.tick,
+                )
+            ) {
                 this.#publish(checkpoint.timeMs);
             } else {
                 this.#presentation?.clearPreview?.();
@@ -542,7 +563,8 @@ export class LocalInputPreview {
         }
         if (
             checkpoint.confirmedCommandSequence !== undefined &&
-            (!Number.isSafeInteger(checkpoint.confirmedCommandSequence) || checkpoint.confirmedCommandSequence < 0)
+            (!Number.isSafeInteger(checkpoint.confirmedCommandSequence) ||
+                checkpoint.confirmedCommandSequence < 0)
         ) {
             throw new RangeError('checkpoint confirmedCommandSequence');
         }
@@ -613,7 +635,11 @@ export class LocalInputPreview {
             epoch,
             timeMs,
         })) {
-            if (NAME === 'timeMs' ? !Number.isFinite(VALUE) : !Number.isSafeInteger(VALUE) || VALUE < 0) {
+            if (
+                NAME === 'timeMs'
+                    ? !Number.isFinite(VALUE)
+                    : !Number.isSafeInteger(VALUE) || VALUE < 0
+            ) {
                 throw new RangeError('preview submission ' + NAME);
             }
         }
@@ -622,7 +648,10 @@ export class LocalInputPreview {
             this.#clear();
             return false;
         }
-        const FUTURE_END = Math.max(this.#tick, ...this.#pending.map((frame) => frame.executeTick + 1));
+        const FUTURE_END = Math.max(
+            this.#tick,
+            ...this.#pending.map((frame) => frame.executeTick + 1),
+        );
         if (tick < this.#tick || FUTURE_END - this.#tick + 1 > this.#maxFutureTicks) {
             this.#metrics.rejectedHorizon++;
             this.#clear();
@@ -668,7 +697,10 @@ export class LocalInputPreview {
         for (let i = this.#forecast.length - 1; i >= 0; i--) {
             const STEP = this.#forecast[i];
             if (STEP.kind === 'observed' && STEP.tick >= tick) {
-                if (equalInput(STEP.input, OWNED.input) && equalCommands(STEP.commands, OWNED.commands)) {
+                if (
+                    equalInput(STEP.input, OWNED.input) &&
+                    equalCommands(STEP.commands, OWNED.commands)
+                ) {
                     this.#observed = OWNED;
                     STEP.sequence = OWNED.sequence;
                     this.#metrics.forecastReuses++;
@@ -709,7 +741,12 @@ export class LocalInputPreview {
             this.#publish(timeMs);
             return true;
         }
-        if (!conflictingObserved && tick === this.#tick && this.#fork && this.#forkTick > this.#tick) {
+        if (
+            !conflictingObserved &&
+            tick === this.#tick &&
+            this.#fork &&
+            this.#forkTick > this.#tick
+        ) {
             const STARTED = performance.now(),
                 STEP_INPUT = copyInput(OWNED.input),
                 STEP_COMMANDS = copyInput(OWNED.commands),
@@ -780,7 +817,9 @@ export class LocalInputPreview {
             FORECAST.kind = 'pending';
         }
         if (Number.isSafeInteger(capture.boundaryTick)) {
-            this.#pending = this.#pending.filter((frame) => frame.executeTick >= capture.boundaryTick);
+            this.#pending = this.#pending.filter(
+                (frame) => frame.executeTick >= capture.boundaryTick,
+            );
         }
         this.#observed = null;
         if (this.#pending.length > this.#maxPending) {
@@ -823,7 +862,9 @@ export class LocalInputPreview {
         }
         if (this.#snapshotTick !== this.#tick) {
             if (!this.#captureSnapshot) {
-                throw new Error('A fresh authoritative snapshot is required to rebase the preview fork');
+                throw new Error(
+                    'A fresh authoritative snapshot is required to rebase the preview fork',
+                );
             }
             const CAPTURED = this.#captureSnapshot(),
                 CLONED_AT = performance.now();
@@ -924,7 +965,8 @@ export class LocalInputPreview {
             this.#metrics.replayBytes += byteLength(ENTRY.input) + byteLength(ENTRY.commands);
         }
         this.#forkTick = tick + (this.#observed ? 1 : 0);
-        this.#forkCurrent = this.#forkTick === this.#tick && !this.#pending.length && !this.#observed;
+        this.#forkCurrent =
+            this.#forkTick === this.#tick && !this.#pending.length && !this.#observed;
         if (this.#pending.length || this.#observed) {
             this.#publish(timeMs);
         }

@@ -129,7 +129,11 @@ export function createLoop({
         cached = {
             input: INPUT.slice?.() ?? structuredClone(INPUT),
             commands: HELD,
-            predict: !PACKET || SAMPLED.predict !== false || HELD.length > 0 || inputPreview?.active === true,
+            predict:
+                !PACKET ||
+                SAMPLED.predict !== false ||
+                HELD.length > 0 ||
+                inputPreview?.active === true,
             continuationKey: PACKET ? SAMPLED.continuationKey : undefined,
             sequence: ++inputSequence,
         };
@@ -146,7 +150,13 @@ export function createLoop({
                 PENDING[i].sequence = SUBMISSION.commandSequences[i];
             }
         }
-        if (inputPreview && PACKET && SAMPLED.predict === false && !HELD.length && !inputPreview.active) {
+        if (
+            inputPreview &&
+            PACKET &&
+            SAMPLED.predict === false &&
+            !HELD.length &&
+            !inputPreview.active
+        ) {
             inputPreview.cancelObservation?.(Math.max(timestamp, performance.now()));
         } else if (inputPreview?.enabled !== false && inputPreview) {
             try {
@@ -310,7 +320,11 @@ export function createLoop({
                 OBSERVE_INPUT(timestamp);
             }
             let work = 0;
-            while (!session.closed && !session.resimulating && work < session.profile.maxCatchupSteps) {
+            while (
+                !session.closed &&
+                !session.resimulating &&
+                work < session.profile.maxCatchupSteps
+            ) {
                 // Scalar capability avoids allocating a complete metrics snapshot per pacing read.
                 const PACE = session.pace ?? session.metrics.pace;
                 if (accumulator + 1e-7 < QUANTUM * PACE) {
@@ -346,7 +360,9 @@ export function createLoop({
                     Object.hasOwn(SAMPLED, 'input');
                 const INPUT_VALUE = PACKET ? SAMPLED.input : SAMPLED;
                 const INPUT =
-                    inputPreview && inputPreview.enabled !== false && ArrayBuffer.isView(INPUT_VALUE)
+                    inputPreview &&
+                    inputPreview.enabled !== false &&
+                    ArrayBuffer.isView(INPUT_VALUE)
                         ? new INPUT_VALUE.constructor(INPUT_VALUE)
                         : INPUT_VALUE;
                 if (PACKET) {
@@ -523,7 +539,8 @@ export function createLoop({
         get nextDeadlineMs() {
             return last === undefined
                 ? null
-                : last + Math.max(0, QUANTUM * (session.pace ?? session.metrics.pace) - accumulator);
+                : last +
+                      Math.max(0, QUANTUM * (session.pace ?? session.metrics.pace) - accumulator);
         },
         start: START,
         stop: STOP,

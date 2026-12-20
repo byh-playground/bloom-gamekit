@@ -43,7 +43,11 @@ function subscribeTo(listeners, listener) {
 }
 
 /** Create the worker-side rollback Transport. Only byte/lifecycle messages cross this boundary. */
-export function createSimulationPacketTransport({ id, post, maxInFlightBytes = DEFAULT_LIMIT } = {}) {
+export function createSimulationPacketTransport({
+    id,
+    post,
+    maxInFlightBytes = DEFAULT_LIMIT,
+} = {}) {
     checkOptions(id, post, maxInFlightBytes);
     const PACKETS = new Set();
     const STATUS = new Set();
@@ -79,7 +83,11 @@ export function createSimulationPacketTransport({ id, post, maxInFlightBytes = D
                 return false;
             }
             const BYTES = packetBytes(packet);
-            if (!BYTES.length || PENDING.size >= MESSAGE_LIMIT || pendingBytes + BYTES.length > maxInFlightBytes) {
+            if (
+                !BYTES.length ||
+                PENDING.size >= MESSAGE_LIMIT ||
+                pendingBytes + BYTES.length > maxInFlightBytes
+            ) {
                 return false;
             }
             const SEQ = ++next;
@@ -167,7 +175,11 @@ export function bindSimulationPacketTransport({
     onError = () => {},
 } = {}) {
     checkOptions(id, post, maxInFlightBytes);
-    if (!transport || typeof transport.send !== 'function' || typeof transport.subscribe !== 'function') {
+    if (
+        !transport ||
+        typeof transport.send !== 'function' ||
+        typeof transport.subscribe !== 'function'
+    ) {
         throw new TypeError('Simulation packet transport requires a carrier');
     }
     const QUEUE = [];
@@ -233,7 +245,10 @@ export function bindSimulationPacketTransport({
             const NOW = performance.now();
             waitingSince ??= NOW;
             if (NOW - waitingSince >= MAX_STALL_MS) {
-                finish('failed', new Error('Simulation packet carrier did not accept queued bytes'));
+                finish(
+                    'failed',
+                    new Error('Simulation packet carrier did not accept queued bytes'),
+                );
                 return;
             }
             retrySend();
@@ -253,7 +268,11 @@ export function bindSimulationPacketTransport({
                 return;
             }
             const BYTES = packetBytes(packet);
-            if (!BYTES.length || INGRESS.size >= MESSAGE_LIMIT || inboundBytes + BYTES.length > maxInFlightBytes) {
+            if (
+                !BYTES.length ||
+                INGRESS.size >= MESSAGE_LIMIT ||
+                inboundBytes + BYTES.length > maxInFlightBytes
+            ) {
                 finish('failed', new RangeError('Simulation packet receive credit exhausted'));
                 return;
             }
@@ -294,7 +313,11 @@ export function bindSimulationPacketTransport({
                 }
             } else if (!closed && message.kind === 'send') {
                 const BYTES = packetBytes(message.bytes);
-                if (!BYTES.length || QUEUE.length >= MESSAGE_LIMIT || pendingBytes + BYTES.length > maxInFlightBytes) {
+                if (
+                    !BYTES.length ||
+                    QUEUE.length >= MESSAGE_LIMIT ||
+                    pendingBytes + BYTES.length > maxInFlightBytes
+                ) {
                     finish('failed', new RangeError('Simulation packet exceeded its link credit'));
                     return true;
                 }

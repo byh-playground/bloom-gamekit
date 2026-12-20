@@ -90,7 +90,11 @@ export class RigidBatch {
                 `${SKIN_BASE}\n\tint rigidBody = int(skinIndex.x);\n\tvRigidGlow = rigidGlow[rigidBody / 4][rigidBody % 4];`,
             );
             shader.fragmentShader = replaceShaderChunk(
-                replaceShaderChunk(shader.fragmentShader, MAIN, `varying float vRigidGlow;\n${MAIN}`),
+                replaceShaderChunk(
+                    shader.fragmentShader,
+                    MAIN,
+                    `varying float vRigidGlow;\n${MAIN}`,
+                ),
                 EMISSIVE,
                 'vec3 totalEmissiveRadiance = emissive + vec3(vRigidGlow);',
             );

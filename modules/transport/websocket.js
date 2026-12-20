@@ -116,7 +116,10 @@ export function createWebSocketTransport({
             if (!DATA.length || DATA.length > maxMessageBytes) {
                 throw new RangeError('WebSocket message size');
             }
-            if (state() !== 'open' || (socket.bufferedAmount ?? 0) + DATA.length > maxBufferedBytes) {
+            if (
+                state() !== 'open' ||
+                (socket.bufferedAmount ?? 0) + DATA.length > maxBufferedBytes
+            ) {
                 return false;
             }
             try {

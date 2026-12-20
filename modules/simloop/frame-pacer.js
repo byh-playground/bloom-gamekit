@@ -51,7 +51,10 @@ export class FramePacer {
             throw new TypeError('frame timestamp');
         }
         this.#observe(timestampMs);
-        const DUE_MS = Math.min((this.#stride - STRIDE_LEAD) * this.#refreshMs, TARGET_LEAD * this.#targetMs);
+        const DUE_MS = Math.min(
+            (this.#stride - STRIDE_LEAD) * this.#refreshMs,
+            TARGET_LEAD * this.#targetMs,
+        );
         if (timestampMs - this.#drawnAt < DUE_MS) {
             return false;
         }

@@ -43,7 +43,9 @@ export function createStore({ adapter, purchaseTimeoutMs = 300000 } = {}) {
         typeof adapter.purchase !== 'function' ||
         typeof adapter.entitlements !== 'function'
     ) {
-        throw new TypeError('store adapter must provide id, list(), purchase() and entitlements().');
+        throw new TypeError(
+            'store adapter must provide id, list(), purchase() and entitlements().',
+        );
     }
     if (!Number.isFinite(purchaseTimeoutMs) || purchaseTimeoutMs <= 0) {
         throw new RangeError('store purchaseTimeoutMs must be a positive finite number.');
@@ -180,7 +182,10 @@ export function createStore({ adapter, purchaseTimeoutMs = 300000 } = {}) {
             }
             busy = true;
             try {
-                const OUTCOME = await withTimeout(Promise.resolve(adapter.purchase(productId)), purchaseTimeoutMs);
+                const OUTCOME = await withTimeout(
+                    Promise.resolve(adapter.purchase(productId)),
+                    purchaseTimeoutMs,
+                );
                 if (!PURCHASE_OUTCOMES.includes(OUTCOME)) {
                     RESULT.reason = 'invalid-outcome';
                 } else if (OUTCOME === 'purchased') {
@@ -189,7 +194,8 @@ export function createStore({ adapter, purchaseTimeoutMs = 300000 } = {}) {
                         RESULT.status = 'purchased';
                     } else {
                         RESULT.status = 'pending';
-                        RESULT.reason = REFRESHED.status === 'ok' ? 'not-confirmed' : 'refresh-failed';
+                        RESULT.reason =
+                            REFRESHED.status === 'ok' ? 'not-confirmed' : 'refresh-failed';
                     }
                 } else {
                     RESULT.status = OUTCOME;

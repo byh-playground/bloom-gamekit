@@ -1,7 +1,14 @@
 import { PROTOCOL_VERSION } from '../_rollback-shared/protocol.js';
 import { integer } from '../deterministic/utilities.js';
 import { createNostrSignaler } from './nostr.js';
-import { nostrBytesToNumber, nostrEncoder, nostrOrder, nostrPublicKey, nostrSign, nostrToHex } from './nostr-crypto.js';
+import {
+    nostrBytesToNumber,
+    nostrEncoder,
+    nostrOrder,
+    nostrPublicKey,
+    nostrSign,
+    nostrToHex,
+} from './nostr-crypto.js';
 import { createRoomChannels } from './room-channels.js';
 import { DEFAULT_ICE } from './webrtc.js';
 // 같은 방 코드를 쓰는 다른 프로토콜(고정·동적·공개 방)과 신호가 섞이지 않게 하는 신호 네임스페이스 접미사.
@@ -114,14 +121,21 @@ export async function createNostrRoom({
     if (typeof onStatus !== 'function' || typeof signalerFactory !== 'function') {
         throw new TypeError('room adapter factories');
     }
-    if (typeof globalThis.RTCPeerConnection !== 'function' || rtcConfig === null || typeof rtcConfig !== 'object') {
+    if (
+        typeof globalThis.RTCPeerConnection !== 'function' ||
+        rtcConfig === null ||
+        typeof rtcConfig !== 'object'
+    ) {
         throw new TypeError('WebRTC capability and rtcConfig object required');
     }
     if (signal?.aborted) {
         throw new Error('room aborted');
     }
     if (!room && role === 'host') {
-        room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+        room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(
+            4,
+            '0',
+        );
     }
     if (!/^\d{4}$/.test(room ?? '')) {
         throw new TypeError('four-digit room');
@@ -216,7 +230,9 @@ export async function createNostrRoom({
         if (closed || !signalingEnabled || !VALID) {
             SIGNALER?.close?.();
             if (!closed && signalingEnabled) {
-                throw new TypeError('room signaler capability: the signaler must use the identity it is given');
+                throw new TypeError(
+                    'room signaler capability: the signaler must use the identity it is given',
+                );
             }
             throw new Error('room aborted');
         }
@@ -302,7 +318,12 @@ export async function createNostrRoom({
         } else {
             publish(
                 remoteId ?? '*',
-                { type: 'discover', ...HELLO, accepted: lastOffer.serial, acceptedFrom: lastOffer.peer },
+                {
+                    type: 'discover',
+                    ...HELLO,
+                    accepted: lastOffer.serial,
+                    acceptedFrom: lastOffer.peer,
+                },
                 'pulse',
             );
         }
@@ -367,7 +388,10 @@ export async function createNostrRoom({
         for (const CHANNEL of Object.values(NEG.channels)) {
             CHANNEL.onopen = CHANNEL.onclose = CHANNEL.onerror = null;
         }
-        NEG.pc.onicecandidate = NEG.pc.onconnectionstatechange = NEG.pc.oniceconnectionstatechange = null;
+        NEG.pc.onicecandidate =
+            NEG.pc.onconnectionstatechange =
+            NEG.pc.oniceconnectionstatechange =
+                null;
         NEG.pc.ondatachannel = null;
         try {
             NEG.pc.close();
@@ -408,7 +432,12 @@ export async function createNostrRoom({
         }
     }
     function reconnect({ reason = 'manual', newPeer = false } = {}) {
-        if (typeof reason !== 'string' || reason.length < 1 || reason.length > 64 || typeof newPeer !== 'boolean') {
+        if (
+            typeof reason !== 'string' ||
+            reason.length < 1 ||
+            reason.length > 64 ||
+            typeof newPeer !== 'boolean'
+        ) {
             throw new TypeError('reconnect options');
         }
         if (closed) {
@@ -450,7 +479,9 @@ export async function createNostrRoom({
         IDENTITY.release();
         claim?.resolve();
         if (!everOpened) {
-            openedWaiter.reject(Object.assign(new Error('room closed: ' + reason), { code: reason }));
+            openedWaiter.reject(
+                Object.assign(new Error('room closed: ' + reason), { code: reason }),
+            );
         }
         setState('closed', { reason });
         CHANNELS.close();
@@ -489,7 +520,11 @@ export async function createNostrRoom({
         return NEG;
     }
     function bindChannel(neg, channel) {
-        if (neg !== current || !CHANNEL_LABELS.includes(channel.label) || neg.channels[channel.label]) {
+        if (
+            neg !== current ||
+            !CHANNEL_LABELS.includes(channel.label) ||
+            neg.channels[channel.label]
+        ) {
             channel.close();
             return;
         }
@@ -540,7 +575,10 @@ export async function createNostrRoom({
             if (!neg.graceTimer) {
                 neg.graceTimer = setTimeout(() => {
                     neg.graceTimer = 0;
-                    if (neg === current && ['disconnected', 'failed', 'closed'].includes(neg.pc.connectionState)) {
+                    if (
+                        neg === current &&
+                        ['disconnected', 'failed', 'closed'].includes(neg.pc.connectionState)
+                    ) {
                         lose(neg, 'rtc-disconnected');
                     }
                 }, disconnectGraceMs);
@@ -618,7 +656,9 @@ export async function createNostrRoom({
         if (message.protocol !== PROTOCOL_VERSION) {
             return { kind: 'protocol', local: PROTOCOL_VERSION, remote: message.protocol };
         }
-        return message.version === version ? null : { kind: 'version', local: version, remote: message.version };
+        return message.version === version
+            ? null
+            : { kind: 'version', local: version, remote: message.version };
     }
     function reportMismatch(peerId, mismatch) {
         const KEY = `${peerId}:${mismatch.kind}:${mismatch.remote}`;
@@ -635,7 +675,9 @@ export async function createNostrRoom({
         if (MESSAGE === null || typeof MESSAGE !== 'object' || typeof FROM !== 'string') {
             return;
         }
-        chain = chain.then(() => handleSignal(FROM, MESSAGE)).catch((error) => reportError('signal', error));
+        chain = chain
+            .then(() => handleSignal(FROM, MESSAGE))
+            .catch((error) => reportError('signal', error));
     }
     function handleSignal(from, message) {
         if (closed || !signalingEnabled) {
@@ -722,7 +764,11 @@ export async function createNostrRoom({
             return;
         }
         const MISMATCH = mismatchOf(message);
-        if (MISMATCH === undefined || !IS_SERIAL(message.serial) || !SESSION_ID.test(message.sessionId ?? '')) {
+        if (
+            MISMATCH === undefined ||
+            !IS_SERIAL(message.serial) ||
+            !SESSION_ID.test(message.sessionId ?? '')
+        ) {
             return;
         }
         if (MISMATCH) {
@@ -769,7 +815,13 @@ export async function createNostrRoom({
     }
     async function onAnswer(from, message) {
         const NEG = current;
-        if (!HOST || !NEG?.initiator || from !== remoteId || message.serial !== NEG.serial || NEG.remoteSet) {
+        if (
+            !HOST ||
+            !NEG?.initiator ||
+            from !== remoteId ||
+            message.serial !== NEG.serial ||
+            NEG.remoteSet
+        ) {
             return;
         }
         if (!description(message.description, 'answer')) {
@@ -783,7 +835,11 @@ export async function createNostrRoom({
     }
     async function onIce(from, message) {
         const CANDIDATES = message.candidates;
-        if (!IS_SERIAL(message.serial) || !Array.isArray(CANDIDATES) || CANDIDATES.length > ICE_BATCH_LIMIT) {
+        if (
+            !IS_SERIAL(message.serial) ||
+            !Array.isArray(CANDIDATES) ||
+            CANDIDATES.length > ICE_BATCH_LIMIT
+        ) {
             return;
         }
         const NEG = current;
@@ -798,7 +854,12 @@ export async function createNostrRoom({
         // offer보다 먼저 도착한 후보는 그 협상이 시작될 때를 위해 잠시 보관합니다. 더 오래된 협상의 후보는 버립니다.
         const NEWER = lastOffer.peer !== from || message.serial > lastOffer.serial;
         const KEY = `${from}:${message.serial}`;
-        if (!HOST && NEWER && !(remoteId && from !== remoteId) && (EARLY_ICE.has(KEY) || EARLY_ICE.size < 8)) {
+        if (
+            !HOST &&
+            NEWER &&
+            !(remoteId && from !== remoteId) &&
+            (EARLY_ICE.has(KEY) || EARLY_ICE.size < 8)
+        ) {
             const KEPT = EARLY_ICE.get(KEY) ?? [];
             if (KEPT.length + CANDIDATES.length <= ICE_BUFFER_LIMIT) {
                 EARLY_ICE.set(KEY, [...KEPT, ...CANDIDATES]);
@@ -823,9 +884,12 @@ export async function createNostrRoom({
                 throw new Error('room aborted');
             }
             if (collided) {
-                throw Object.assign(new Error('room code is already in use; choose another four-digit code'), {
-                    code: 'room-in-use',
-                });
+                throw Object.assign(
+                    new Error('room code is already in use; choose another four-digit code'),
+                    {
+                        code: 'room-in-use',
+                    },
+                );
             }
         }
     } catch (error) {

@@ -65,7 +65,12 @@ export interface LoopInputSubmission {
     boundaryTick: number;
     epoch: number;
     timeMs: number;
-    commands: Array<{ observationId?: number; sequence: number; executeTick: number; payload: Bytes }>;
+    commands: Array<{
+        observationId?: number;
+        sequence: number;
+        executeTick: number;
+        payload: Bytes;
+    }>;
 }
 export interface ObservingLoop {
     start(): void;
@@ -146,7 +151,10 @@ export class LocalInputPreview {
         },
     ): boolean;
     commit(
-        capture: NonNullable<LocalInputState['capture']> & { boundaryTick?: number; predict?: boolean },
+        capture: NonNullable<LocalInputState['capture']> & {
+            boundaryTick?: number;
+            predict?: boolean;
+        },
         nowMs: number,
     ): boolean;
     cancelObservation(nowMs: number): void;
@@ -171,7 +179,13 @@ export function createLoop<S extends LoopSession>(options: {
         reason?: 'clock-gap' | 'input-dt-clamp' | 'backlog-overflow' | 'drop-policy';
     }) => void;
     getInput?: () =>
-        Bytes | { input: Bytes; commands?: Array<{ payload: Bytes }>; continuationKey?: string; predict?: boolean };
+        | Bytes
+        | {
+              input: Bytes;
+              commands?: Array<{ payload: Bytes }>;
+              continuationKey?: string;
+              predict?: boolean;
+          };
     beforeFrame?: (timestamp: number) => void;
     canAdvance?: () => boolean;
     canObserveInput?: () => boolean;
@@ -185,7 +199,12 @@ export function createLoop<S extends LoopSession>(options: {
     inputPreview?: Pick<LocalInputPreview, 'observe' | 'commit' | 'clear' | 'enabled'> &
         Partial<Pick<LocalInputPreview, 'clockGap'>>;
     /** frameTimeMs: 이 그리기의 화면 프레임 시각. 표시 frame(nowMs)에 그대로 넘깁니다. loop.render()를 프레임 없이 먼저 부르면 null. */
-    render?: (context: { session: S; alpha: number; resimulating: boolean; frameTimeMs: number | null }) => void;
+    render?: (context: {
+        session: S;
+        alpha: number;
+        resimulating: boolean;
+        frameTimeMs: number | null;
+    }) => void;
     onError?: (error: unknown) => void;
     onInputRelease?: () => void;
     requestFrame?: (callback: FrameRequestCallback) => number;
@@ -198,7 +217,12 @@ export function createDeadlineScheduler(options: {
     now?: () => number;
     setTimer?: (callback: () => void, delayMs: number) => unknown;
     clearTimer?: (handle: unknown) => void;
-    onGap?: (gap: { elapsedMs: number; droppedTicks: number; timestamp: number; scheduledAtMs: number }) => void;
+    onGap?: (gap: {
+        elapsedMs: number;
+        droppedTicks: number;
+        timestamp: number;
+        scheduledAtMs: number;
+    }) => void;
 }): {
     start(): void;
     stop(): void;
@@ -208,7 +232,11 @@ export function createDeadlineScheduler(options: {
     readonly deadlineMs: number | null;
 };
 
-export function clockRates(options: { baseHz: number; tickRate: number; inputHz: number }): Readonly<{
+export function clockRates(options: {
+    baseHz: number;
+    tickRate: number;
+    inputHz: number;
+}): Readonly<{
     baseHz: number;
     tickRate: number;
     inputHz: number;
@@ -223,7 +251,11 @@ export class PresentationStages<Source, Prepared> {
     /** 원본 참조를 맡긴다. 중복 등록은 오류다. */
     enqueue(source: Source): void;
     /** 보간 마감 전에는 틱과 겹치지 않는 프레임마다 한 단계만 진행한다. 게시한 호출만 true다. */
-    frame(frameTimeMs: number, nextTickNeededAtMs: number | null, options?: { advanced?: boolean }): boolean;
+    frame(
+        frameTimeMs: number,
+        nextTickNeededAtMs: number | null,
+        options?: { advanced?: boolean },
+    ): boolean;
     /** 원본을 변경하기 전에 남은 단계를 완료한다. */
     flush(): boolean;
     cancel(): void;

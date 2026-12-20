@@ -55,12 +55,21 @@ function endpoints(edges, positions, size, spacing, cornerMargin) {
             const ALONG = side % 2 === 0 ? 'y' : 'x';
             const ACROSS = ALONG === 'x' ? 'y' : 'x';
             group.sort(
-                (a, b) => a.other[ALONG] - b.other[ALONG] || a.other[ACROSS] - b.other[ACROSS] || a.edge - b.edge,
+                (a, b) =>
+                    a.other[ALONG] - b.other[ALONG] ||
+                    a.other[ACROSS] - b.other[ACROSS] ||
+                    a.edge - b.edge,
             );
             group.forEach(({ edge, which }, index) => {
                 const OFFSET = Math.ceil(size / 2 + (index - (group.length - 1) / 2) * spacing);
                 if (OFFSET < cornerMargin || OFFSET > size - cornerMargin) {
-                    fail('too many ' + SIDES[side] + ' ports on node ' + ID + ' for the requested clearance');
+                    fail(
+                        'too many ' +
+                            SIDES[side] +
+                            ' ports on node ' +
+                            ID +
+                            ' for the requested clearance',
+                    );
                 }
                 const PORTS = [
                     [X + size, Y + OFFSET],
@@ -96,7 +105,9 @@ class Frontier {
     earlier(a, b, c, index) {
         const PRIORITY = this.priorities[index];
         const COST = this.costs[index];
-        return a < PRIORITY || (a === PRIORITY && (b < COST || (b === COST && c < this.states[index])));
+        return (
+            a < PRIORITY || (a === PRIORITY && (b < COST || (b === COST && c < this.states[index])))
+        );
     }
 
     move(from, to) {
@@ -242,7 +253,11 @@ function makeGrid(columns, rows, boxes, step) {
         OPEN.fill(1, x * rows + BORDER, (x + 1) * rows - BORDER);
     }
     for (const { x: X, y: Y, size: SIZE } of boxes) {
-        for (let x = Math.max(0, X - NODE_MARGIN + 1); x < Math.min(columns, X + SIZE + NODE_MARGIN); x += 1) {
+        for (
+            let x = Math.max(0, X - NODE_MARGIN + 1);
+            x < Math.min(columns, X + SIZE + NODE_MARGIN);
+            x += 1
+        ) {
             OPEN.fill(
                 0,
                 x * rows + Math.max(0, Y - NODE_MARGIN + 1),
@@ -285,8 +300,16 @@ function attemptRoutes(edges, ends, order, grid) {
     }
 
     function corner(x, y, owner) {
-        for (let xx = Math.max(0, x - CORNER_RADIUS); xx <= Math.min(COLUMNS - 1, x + CORNER_RADIUS); xx += 1) {
-            for (let yy = Math.max(0, y - CORNER_RADIUS); yy <= Math.min(ROWS - 1, y + CORNER_RADIUS); yy += 1) {
+        for (
+            let xx = Math.max(0, x - CORNER_RADIUS);
+            xx <= Math.min(COLUMNS - 1, x + CORNER_RADIUS);
+            xx += 1
+        ) {
+            for (
+                let yy = Math.max(0, y - CORNER_RADIUS);
+                yy <= Math.min(ROWS - 1, y + CORNER_RADIUS);
+                yy += 1
+            ) {
                 addOwner(CORNERS, xx * ROWS + yy, owner);
             }
         }
@@ -312,7 +335,11 @@ function attemptRoutes(edges, ends, order, grid) {
         const END = outward(TO.point, TO.side, LEAD);
         const START_AXIS = FROM.side % 2;
         const END_AXIS = TO.side % 2;
-        if (![START, END].every(([x, y]) => x >= 0 && x < COLUMNS && y >= 0 && y < ROWS && OPEN[x * ROWS + y] === 1)) {
+        if (
+            ![START, END].every(
+                ([x, y]) => x >= 0 && x < COLUMNS && y >= 0 && y < ROWS && OPEN[x * ROWS + y] === 1,
+            )
+        ) {
             return null;
         }
         const HEAD = axisCell(START[0], START[1], START_AXIS);
@@ -428,7 +455,15 @@ function inputEdges(edges, ports, positions) {
  * 노드와 간선의 원본은 소비자 게임이 줍니다. 탐색은 배치가 바뀔 때만 실행되고,
  * 간격이 안 나오는 배치에는 경로를 포개는 대신 명시적으로 여유 공간을 요청합니다.
  */
-export function planSpacedEdges({ width, height, nodeSize, positions, edges, ports = [], minSpacing = 14 }) {
+export function planSpacedEdges({
+    width,
+    height,
+    nodeSize,
+    positions,
+    edges,
+    ports = [],
+    minSpacing = 14,
+}) {
     const ENTRIES = positions instanceof Map ? [...positions] : Object.entries(positions);
     const VALUES = [width, height, nodeSize, ...ENTRIES.flatMap(([, p]) => [p.x, p.y])];
     if (
@@ -439,7 +474,9 @@ export function planSpacedEdges({ width, height, nodeSize, positions, edges, por
         !Number.isSafeInteger(minSpacing) ||
         minSpacing <= 0
     ) {
-        fail('expected positive integer layout dimensions, node size ≥ 16, integer positions and clearance');
+        fail(
+            'expected positive integer layout dimensions, node size ≥ 16, integer positions and clearance',
+        );
     }
     if (ENTRIES.some(([, point]) => point.x + nodeSize > width || point.y + nodeSize > height)) {
         fail('node outside the layout');
@@ -487,7 +524,9 @@ export function planSpacedEdges({ width, height, nodeSize, positions, edges, por
         }));
         return { routes: ROUTES, crossings: CROSSES, minSpacing };
     }
-    fail('routes cannot maintain clearance; increase the space around nodes or change edge port sides');
+    fail(
+        'routes cannot maintain clearance; increase the space around nodes or change edge port sides',
+    );
 }
 
 function gapsFor(plan, scale, selected) {
@@ -587,7 +626,10 @@ function drawArrow(spans, destination, scale, active, selectedTarget) {
         const Y = END_Y - DY * INSET;
         const BASE_X = X - DX * LENGTH;
         const BASE_Y = Y - DY * LENGTH;
-        const HALF_WIDTH = Math.min((active ? 2.5 : 2.1) / scale, Math.max(1.15 / scale, LENGTH * 0.5));
+        const HALF_WIDTH = Math.min(
+            (active ? 2.5 : 2.1) / scale,
+            Math.max(1.15 / scale, LENGTH * 0.5),
+        );
         const AFTER = spans[i + 1];
         // Keep an inline direction cue connected through the next turn. At a node or
         // a crossing gap, end the shaft at the base so it cannot project past the tip.

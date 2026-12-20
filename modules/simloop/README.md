@@ -221,10 +221,26 @@ const preview = new LocalInputPreview({
     maxFutureTicks: 8,
     maxAgeMs: 250,
 });
-preview.reconcile({ snapshot: confirmedSnapshot, revision, tick, epoch, confirmedSequence, timeMs, mode: 'reset' });
+preview.reconcile({
+    snapshot: confirmedSnapshot,
+    revision,
+    tick,
+    epoch,
+    confirmedSequence,
+    timeMs,
+    mode: 'reset',
+});
 const loop = createLoop({ session, inputPreview: preview, getInput, render });
 // 실제 확정 표본이 도착할 때 해당 detached checkpoint를 다시 제공
-preview.reconcile({ snapshot, revision, tick, epoch, confirmedSequence, timeMs, mode: 'continuous' });
+preview.reconcile({
+    snapshot,
+    revision,
+    tick,
+    epoch,
+    confirmedSequence,
+    timeMs,
+    mode: 'continuous',
+});
 ```
 
 `createLoop`은 일반 입력 bytes 또는 `{input, commands:[{payload}]}` sample을 받습니다. 둘 다 **같은 getInput/sample 경로**에서 왔으며, packet의 각 command는 `session.queueCommand(payload)`로 한 번 제출하고 SDK가 반환한 원래 command sequence와 detached payload를 그 tick의 fork step context에 함께 전달합니다. input submission sequence와 SDK command sequence는 별도 namespace로 확인·보관합니다. commands가 있는 packet은 해당 session이 `queueCommand`를 제공해야 합니다. 기존 raw-bytes `getInput`은 그대로 동작합니다. pending 이력은 기본 최대 8개이며 tick horizon도 기본 8, 확인 snapshot의 유효 기간은 기본 250ms입니다. epoch/lifecycle reset·blur·visibility 숨김·stop은 prediction을 지웁니다. 큰 clock gap에서는 선택 capability의 `clockGap()`이 표시 preview만 해제하고, 다음 정확한 tick·input·remote continuation key 확인을 통과한 경우에만 기존 fork를 이어갑니다. 불일치하면 새 authority snapshot으로 rebase하고 `clockGap()`이 없는 capability는 기존처럼 clear합니다. load/reset/teleport/join/resync는 pending 입력을 버리고 새 checkpoint를 요구하며 rollback은 확인된 input/command sequence까지 제거한 뒤 나머지를 checkpoint부터 재생합니다. 재활성화와 lifecycle 이후에는 새로운 확인 checkpoint를 reconcile하세요.

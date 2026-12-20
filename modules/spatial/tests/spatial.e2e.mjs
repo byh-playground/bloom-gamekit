@@ -18,12 +18,24 @@ import { BoundsGrid, UniformGrid } from '../../../dist/spatial.js';
         [4, -5, -5],
         [5, 100, 100],
     ].forEach(([item, x, y]) => GRID.insert(item, x, y));
-    assert.deepEqual(GRID.queryRect(0, 0, 40, 30, OUT), [4, 0, 3, 1, 2, 5], '칸 번호 순서, 칸 안은 삽입 순서');
+    assert.deepEqual(
+        GRID.queryRect(0, 0, 40, 30, OUT),
+        [4, 0, 3, 1, 2, 5],
+        '칸 번호 순서, 칸 안은 삽입 순서',
+    );
     assert.deepEqual(GRID.queryRect(10, 0, 19, 9, OUT), [0, 3]);
     assert.deepEqual(GRID.queryCircle(35, 25, 1, OUT), [2, 5], '원은 외접 사각형이 덮는 칸의 후보');
-    assert.deepEqual([GRID.cellX(-1e9), GRID.cellX(1e9), GRID.cellY(15)], [0, 3, 1], 'clamp는 가장자리 칸');
+    assert.deepEqual(
+        [GRID.cellX(-1e9), GRID.cellX(1e9), GRID.cellY(15)],
+        [0, 3, 1],
+        'clamp는 가장자리 칸',
+    );
     assert.deepEqual([...GRID.usedCells], [1, 4, 11, 0], '사용한 칸은 첫 사용 순');
-    assert.deepEqual(GRID.itemsInCellOrder(OUT), [4, 0, 3, 1, 2, 5], '모든 칸을 칸 번호 순서로 한 번에');
+    assert.deepEqual(
+        GRID.itemsInCellOrder(OUT),
+        [4, 0, 3, 1, 2, 5],
+        '모든 칸을 칸 번호 순서로 한 번에',
+    );
     assert.deepEqual(GRID.cellItems(1), [0, 3]);
     assert.deepEqual(GRID.cellItems(11), [2, 5]);
     assert.deepEqual(GRID.cellItems(7), []);
@@ -46,7 +58,13 @@ import { BoundsGrid, UniformGrid } from '../../../dist/spatial.js';
 }
 {
     // 추적하는 격자: 뺄 때 마지막 항목이 그 자리로 옮겨 오고, 옮겨진 항목은 새 칸 끝에 붙는다.
-    const GRID = new UniformGrid({ cellSize: 10, width: 40, height: 30, outside: 'clamp', track: 'index' });
+    const GRID = new UniformGrid({
+        cellSize: 10,
+        width: 40,
+        height: 30,
+        outside: 'clamp',
+        track: 'index',
+    });
     const OUT = [];
     [0, 1, 2, 3].forEach((item) => GRID.insert(item, 1, 1));
     GRID.remove(0);
@@ -59,7 +77,11 @@ import { BoundsGrid, UniformGrid } from '../../../dist/spatial.js';
     GRID.move(3, 25, 25);
     assert.deepEqual(GRID.queryRect(0, 0, 40, 30, OUT), [2, 1, 3]);
     GRID.insert(2, 35, 25);
-    assert.deepEqual(GRID.queryRect(0, 0, 40, 30, OUT), [1, 3, 2], '있는 항목 insert는 빼고 끝에 다시 넣음');
+    assert.deepEqual(
+        GRID.queryRect(0, 0, 40, 30, OUT),
+        [1, 3, 2],
+        '있는 항목 insert는 빼고 끝에 다시 넣음',
+    );
     assert.deepEqual(
         [GRID.has(0), GRID.has(2), GRID.keyOf(2), GRID.keyAt(35, 25), GRID.keyOf(99)],
         [false, true, 11, 11, -1],
@@ -69,7 +91,14 @@ import { BoundsGrid, UniformGrid } from '../../../dist/spatial.js';
 }
 {
     // 구분(group): 구분별 버킷도 같은 규칙으로 따라간다.
-    const GRID = new UniformGrid({ cellSize: 10, width: 40, height: 30, outside: 'clamp', groups: 2, track: 'index' });
+    const GRID = new UniformGrid({
+        cellSize: 10,
+        width: 40,
+        height: 30,
+        outside: 'clamp',
+        groups: 2,
+        track: 'index',
+    });
     const OUT = [];
     [0, 1, 2, 3, 4].forEach((item) => GRID.insert(item, 1, 1, item % 2));
     assert.deepEqual(GRID.queryRect(0, 0, 9, 9, OUT, 1), [1, 3]);
@@ -101,20 +130,38 @@ import { BoundsGrid, UniformGrid } from '../../../dist/spatial.js';
     const NAMES = (list) => list.map((item) => item.name).join('');
     assert.equal(NAMES(GRID.queryRect(-20, -10, 20, 20, OUT)), 'ac', '세계 밖 항목은 사각형 밖');
     assert.equal(NAMES(GRID.queryRect(90, 90, 110, 110, OUT)), 'b');
-    assert.equal(NAMES(GRID.queryRect(-1e9, -1e9, 1e9, 1e9, OUT)), 'ac' + 'b', '유한한 사각형 안의 세계 밖 항목');
+    assert.equal(
+        NAMES(GRID.queryRect(-1e9, -1e9, 1e9, 1e9, OUT)),
+        'ac' + 'b',
+        '유한한 사각형 안의 세계 밖 항목',
+    );
     assert.deepEqual(GRID.queryRect(NaN, 0, 1, 1, OUT), [], '유한하지 않은 사각형은 빈 결과');
     assert.equal(GRID.keyAt(100, 100), GRID.cellTotal);
     assert.equal(GRID.keyOf(ITEMS[1]), GRID.cellTotal);
     ITEMS[1].moved = true;
     GRID.move(ITEMS[1], 0, 0);
-    assert.equal(NAMES(GRID.queryRect(-1, -1, 1, 1, OUT)), 'cb', '세계 안으로 돌아오면 칸으로(같은 칸의 c도 후보)');
-    assert.equal(GRID.cellX(-1000) < 0 && GRID.cellX(1000) >= GRID.cols, true, 'overflow는 칸 번호를 자르지 않음');
+    assert.equal(
+        NAMES(GRID.queryRect(-1, -1, 1, 1, OUT)),
+        'cb',
+        '세계 안으로 돌아오면 칸으로(같은 칸의 c도 후보)',
+    );
+    assert.equal(
+        GRID.cellX(-1000) < 0 && GRID.cellX(1000) >= GRID.cols,
+        true,
+        'overflow는 칸 번호를 자르지 않음',
+    );
     assert.equal(GRID.remove(ITEMS[3]), true);
     assert.equal(GRID.remove(ITEMS[3]), false);
 }
 {
     // 고리 순서: 첫 행·마지막 행을 열마다 (첫 행, 마지막 행)으로, 이어서 첫 열·마지막 열을 행마다 (첫 열, 마지막 열)로.
-    const GRID = new UniformGrid({ cellSize: 1, width: 5, height: 5, outside: 'overflow', track: 'index' });
+    const GRID = new UniformGrid({
+        cellSize: 1,
+        width: 5,
+        height: 5,
+        outside: 'overflow',
+        track: 'index',
+    });
     const OUT = [];
     for (let key = 0; key < 25; key++) {
         GRID.insert(key, (key % 5) + 0.5, Math.floor(key / 5) + 0.5);
@@ -127,15 +174,28 @@ import { BoundsGrid, UniformGrid } from '../../../dist/spatial.js';
         const KEY = GRID.ringCell(2, 2, 1, i);
         VIA_CELLS.push(...GRID.cellItems(KEY));
     }
-    assert.deepEqual(VIA_CELLS, [6, 16, 7, 17, 8, 18, 11, 13], 'ringCell은 queryCellRing과 같은 순서');
-    assert.deepEqual([GRID.ringCellCount(0), GRID.ringCellCount(3), GRID.ringCell(0, 0, 1, 0)], [1, 24, -1]);
+    assert.deepEqual(
+        VIA_CELLS,
+        [6, 16, 7, 17, 8, 18, 11, 13],
+        'ringCell은 queryCellRing과 같은 순서',
+    );
+    assert.deepEqual(
+        [GRID.ringCellCount(0), GRID.ringCellCount(3), GRID.ringCell(0, 0, 1, 0)],
+        [1, 24, -1],
+    );
     // 고리 바깥 거리: 1칸 고리 밖은 네 방향 모두 1.5, 2칸 고리는 격자를 다 덮어 바깥이 없다.
     assert.equal(GRID.distanceToOutsideRing(2.5, 2.5, 2, 2, 1), 1.5);
     assert.equal(GRID.distanceToOutsideRing(2.5, 2.5, 2, 2, 2), Infinity);
 }
 {
     // 최근접 우선 순회: 가까운 고리에서 최근접을 찾으면 먼 고리의 항목은 보지 않는다.
-    const GRID = new UniformGrid({ cellSize: 1, width: 20, height: 20, outside: 'overflow', track: 'identity' });
+    const GRID = new UniformGrid({
+        cellSize: 1,
+        width: 20,
+        height: 20,
+        outside: 'overflow',
+        track: 'identity',
+    });
     const POINTS = [
         { id: 1, x: 10.5, y: 10.5 }, // 기준 칸 안
         { id: 2, x: 11.2, y: 10.5 }, // 이웃 칸
@@ -163,7 +223,11 @@ import { BoundsGrid, UniformGrid } from '../../../dist/spatial.js';
     GRID.insert(2, 12, 0, 14, 4, 0b10);
     GRID.insert(9, 40, 40, 90, 90, 0b11); // 칸이 많아 큰 항목
     GRID.insert(7, 8, 3, 12, 12, 0b00);
-    assert.deepEqual(GRID.queryBounds(0, 0, 30, 30, OUT), [5, 2, 7], '삽입 순서(id 순서가 아님), 겹침만');
+    assert.deepEqual(
+        GRID.queryBounds(0, 0, 30, 30, OUT),
+        [5, 2, 7],
+        '삽입 순서(id 순서가 아님), 겹침만',
+    );
     assert.deepEqual(GRID.queryBounds(0, 0, 100, 100, OUT), [5, 2, 9, 7], '큰 질의도 같은 순서');
     assert.deepEqual(GRID.queryBounds(45, 45, 46, 46, OUT), [9], '큰 항목은 어느 칸에서든 찾음');
     assert.deepEqual(GRID.queryOverlaps(5, OUT), [5, 2, 7]);
@@ -174,8 +238,16 @@ import { BoundsGrid, UniformGrid } from '../../../dist/spatial.js';
     assert.equal(GRID.size, 4);
     GRID.clear();
     assert.deepEqual(GRID.queryBounds(0, 0, 100, 100, OUT), []);
-    assert.throws(() => new BoundsGrid({ cellSize: 10, width: 100, height: 100, cell: 1 }), TypeError, '모르는 옵션');
-    assert.throws(() => new UniformGrid({ cellSize: 10, width: 100, height: 100 }), TypeError, 'outside 필수');
+    assert.throws(
+        () => new BoundsGrid({ cellSize: 10, width: 100, height: 100, cell: 1 }),
+        TypeError,
+        '모르는 옵션',
+    );
+    assert.throws(
+        () => new UniformGrid({ cellSize: 10, width: 100, height: 100 }),
+        TypeError,
+        'outside 필수',
+    );
 }
 
 // ---------- 2. 두 게임의 호출 흐름 ----------
@@ -269,7 +341,12 @@ function createRallyGrids() {
                 MAX_CX = COARSE.cellX(Math.max(segX[i], A.fx) + reach),
                 MIN_CY = COARSE.cellY(Math.min(segY[i], A.fy) - reach),
                 MAX_CY = COARSE.cellY(Math.max(segY[i], A.fy) + reach);
-            SWEPT.queryOverlaps(i, out, attackerSide === 0 || attackerSide === 1 ? attackerSide : -1, i);
+            SWEPT.queryOverlaps(
+                i,
+                out,
+                attackerSide === 0 || attackerSide === 1 ? attackerSide : -1,
+                i,
+            );
             let write = 0;
             for (let k = 0; k < out.length; k++) {
                 const J = out[k],
@@ -340,7 +417,8 @@ function createFarmGrid() {
         visitNearestFirst: (x, y, minX, minY, maxX, maxY, visit) =>
             GRID.visitNearestFirst(x, y, minX, minY, maxX, maxY, visit),
         queryCellRing: (cx, cy, ring, out) => GRID.queryCellRing(cx, cy, ring, out),
-        distanceToOutsideRing: (x, y, cx, cy, ring) => GRID.distanceToOutsideRing(x, y, cx, cy, ring),
+        distanceToOutsideRing: (x, y, cx, cy, ring) =>
+            GRID.distanceToOutsideRing(x, y, cx, cy, ring),
         cellX: (x) => GRID.cellX(x),
         cellY: (y) => GRID.cellY(y),
     };
@@ -400,7 +478,12 @@ function rallyFlow(grids, digest) {
             side,
             alive: RANDOM() > 0.04,
             radius: Math.round((8 + RANDOM() * 22) * FP),
-            x: side === 0 ? 100 + RANDOM() * 400 : side === 1 ? 700 + RANDOM() * 400 : COORD(WORLD.width, UNIT_CELL),
+            x:
+                side === 0
+                    ? 100 + RANDOM() * 400
+                    : side === 1
+                      ? 700 + RANDOM() * 400
+                      : COORD(WORLD.width, UNIT_CELL),
             y: side === 2 ? COORD(WORLD.height, UNIT_CELL) : 100 + RANDOM() * 520,
         };
         U.fx = Math.round(U.x * FP);
@@ -472,7 +555,10 @@ function rallyFlow(grids, digest) {
             grids.collisionReset(UNITS, maxRadius);
             for (let i = 0; i < UNITS.length; i++) {
                 if (UNITS[i].alive && RADII[i] > 0) {
-                    digest.list(grids.collisionCandidates(UNITS[i].fx, UNITS[i].fy, RADII[i], OUT), 1);
+                    digest.list(
+                        grids.collisionCandidates(UNITS[i].fx, UNITS[i].fy, RADII[i], OUT),
+                        1,
+                    );
                 }
             }
         }
@@ -481,13 +567,24 @@ function rallyFlow(grids, digest) {
         let travelMax = 0;
         for (let i = 0; i < UNITS.length; i++) {
             if (RADII[i] > 0) {
-                travelMax = Math.max(travelMax, Math.ceil(Math.hypot(UNITS[i].fx - SEG_X[i], UNITS[i].fy - SEG_Y[i])));
+                travelMax = Math.max(
+                    travelMax,
+                    Math.ceil(Math.hypot(UNITS[i].fx - SEG_X[i], UNITS[i].fy - SEG_Y[i])),
+                );
             }
         }
         for (let i = 0; i < UNITS.length; i++) {
             if (UNITS[i].alive && RADII[i] > 0) {
                 digest.list(
-                    grids.sweptQuery(i, UNITS, SEG_X, SEG_Y, RADII[i] + maxRadius + travelMax, UNITS[i].side, OUT),
+                    grids.sweptQuery(
+                        i,
+                        UNITS,
+                        SEG_X,
+                        SEG_Y,
+                        RADII[i] + maxRadius + travelMax,
+                        UNITS[i].side,
+                        OUT,
+                    ),
                     2,
                 );
             }
@@ -563,17 +660,32 @@ function farmFlow(grid, digest) {
             let nearest = null,
                 nearestDistance = Infinity;
             fullBoxItems += grid.queryAABB(ME.x - 10, ME.y - 10, ME.x + 10, ME.y + 10, OUT).length;
-            grid.visitNearestFirst(ME.x, ME.y, ME.x - 10, ME.y - 10, ME.x + 10, ME.y + 10, (candidate) => {
-                visitedItems++;
-                if (candidate !== ME && Number.isFinite(candidate.x) && Number.isFinite(candidate.y)) {
-                    const DISTANCE = Math.hypot(candidate.x - ME.x, candidate.y - ME.y);
-                    if (DISTANCE < nearestDistance || (DISTANCE === nearestDistance && candidate.id < nearest.id)) {
-                        nearest = candidate;
-                        nearestDistance = DISTANCE;
+            grid.visitNearestFirst(
+                ME.x,
+                ME.y,
+                ME.x - 10,
+                ME.y - 10,
+                ME.x + 10,
+                ME.y + 10,
+                (candidate) => {
+                    visitedItems++;
+                    if (
+                        candidate !== ME &&
+                        Number.isFinite(candidate.x) &&
+                        Number.isFinite(candidate.y)
+                    ) {
+                        const DISTANCE = Math.hypot(candidate.x - ME.x, candidate.y - ME.y);
+                        if (
+                            DISTANCE < nearestDistance ||
+                            (DISTANCE === nearestDistance && candidate.id < nearest.id)
+                        ) {
+                            nearest = candidate;
+                            nearestDistance = DISTANCE;
+                        }
                     }
-                }
-                return nearestDistance;
-            });
+                    return nearestDistance;
+                },
+            );
             digest.add(nearest ? nearest.id : 0);
         }
         // 먹이 탐색: 고리를 하나씩 넓히며 최근접이 다음 고리 바깥 거리보다 가까우면 멈춘다.
@@ -591,13 +703,17 @@ function farmFlow(grid, digest) {
                     const DISTANCE = Math.hypot(FOOD.x - ME.x, FOOD.y - ME.y);
                     if (
                         FOOD !== ME &&
-                        (DISTANCE < nearestDistance || (DISTANCE === nearestDistance && FOOD.id < nearest.id))
+                        (DISTANCE < nearestDistance ||
+                            (DISTANCE === nearestDistance && FOOD.id < nearest.id))
                     ) {
                         nearest = FOOD;
                         nearestDistance = DISTANCE;
                     }
                 }
-                if (nearest && nearestDistance < grid.distanceToOutsideRing(ME.x, ME.y, CX, CY, ring)) {
+                if (
+                    nearest &&
+                    nearestDistance < grid.distanceToOutsideRing(ME.x, ME.y, CX, CY, ring)
+                ) {
                     break;
                 }
             }
@@ -609,15 +725,24 @@ function farmFlow(grid, digest) {
 
 // 원본 격자 구현(rally-frontier·budmori-io)으로 같은 흐름을 돌려 얻은 값입니다. 모듈을 바꿔 이 값이 달라지면
 // 두 게임의 질의 결과나 순서가 달라진다는 뜻입니다.
-const EXPECTED = { rally: { value: 1601672843, count: 156627 }, farm: { value: 2900572170, count: 5594 } };
+const EXPECTED = {
+    rally: { value: 1601672843, count: 156627 },
+    farm: { value: 2900572170, count: 5594 },
+};
 
 const RALLY = new Digest();
 rallyFlow(createRallyGrids(), RALLY);
 const FARM_DIGEST = new Digest();
 const FARM_STATS = farmFlow(createFarmGrid(), FARM_DIGEST);
-assert.ok(FARM_STATS.visitedItems < FARM_STATS.fullBoxItems / 2, '최근접 순회가 사각형 전체의 절반도 읽지 않음');
+assert.ok(
+    FARM_STATS.visitedItems < FARM_STATS.fullBoxItems / 2,
+    '최근접 순회가 사각형 전체의 절반도 읽지 않음',
+);
 assert.deepEqual(
-    { rally: { value: RALLY.value, count: RALLY.count }, farm: { value: FARM_DIGEST.value, count: FARM_DIGEST.count } },
+    {
+        rally: { value: RALLY.value, count: RALLY.count },
+        farm: { value: FARM_DIGEST.value, count: FARM_DIGEST.count },
+    },
     EXPECTED,
 );
 console.log('spatial scenario ok', RALLY.value.toString(16), FARM_DIGEST.value.toString(16));

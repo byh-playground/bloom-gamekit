@@ -59,7 +59,9 @@ export async function exerciseOrderedMeshBatch(page) {
         FAR.visible = true;
 
         const BATCH = new ORDERED_BATCH(THREE, RENDERER, SCENE);
-        const REGISTERED = [FAR, MID_FAR, MID_NEAR, NEAR].every((object) => BATCH.register(object, TEMPLATE));
+        const REGISTERED = [FAR, MID_FAR, MID_NEAR, NEAR].every((object) =>
+            BATCH.register(object, TEMPLATE),
+        );
         SCENE.onBeforeRender = (_renderer, _scene, camera) => BATCH.prepare(camera);
         const ORDERED = frame();
         BARRIER.position.z = 3;
@@ -111,9 +113,19 @@ export async function exerciseOrderedMeshBatch(page) {
         };
     });
     assert.equal(RESULT.registered, true);
-    assert.deepEqual(RESULT.calls, { native: 5, ordered: 3, moved: 2, hidden: 3, unregistered: 4, disposed: 5 });
+    assert.deepEqual(RESULT.calls, {
+        native: 5,
+        ordered: 3,
+        moved: 2,
+        hidden: 3,
+        unregistered: 4,
+        disposed: 5,
+    });
     assert.deepEqual(RESULT.runs, { ordered: [2, 2], moved: [4], hidden: [2], disposed: [] });
-    assert.ok(Object.values(RESULT.pixels).every(Boolean), 'Readback must match normal alpha sorting in every case');
+    assert.ok(
+        Object.values(RESULT.pixels).every(Boolean),
+        'Readback must match normal alpha sorting in every case',
+    );
     assert.equal(RESULT.glError, 0);
     return RESULT;
 }

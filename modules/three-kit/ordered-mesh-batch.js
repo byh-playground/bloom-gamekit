@@ -52,16 +52,25 @@ export class OrderedMeshBatch {
             material.blending !== this.three.NormalBlending ||
             SOURCE.stencilWrite ||
             material.stencilWrite ||
-            (SOURCE.side === this.three.DoubleSide && (!SOURCE.forceSinglePass || !material.forceSinglePass))
+            (SOURCE.side === this.three.DoubleSide &&
+                (!SOURCE.forceSinglePass || !material.forceSinglePass))
         ) {
             return false;
         }
         const MASK = mesh.layers.mask;
         let group = this.#groups.find(
-            (item) => item.geometry === mesh.geometry && item.material === material && item.mask === MASK,
+            (item) =>
+                item.geometry === mesh.geometry && item.material === material && item.mask === MASK,
         );
         if (!group) {
-            group = { geometry: mesh.geometry, material, mask: MASK, layers: [], used: 0, count: 0 };
+            group = {
+                geometry: mesh.geometry,
+                material,
+                mask: MASK,
+                layers: [],
+                used: 0,
+                count: 0,
+            };
             this.#groups.push(group);
         }
         group.count++;

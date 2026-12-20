@@ -25,7 +25,9 @@ export function matchesMultiplayerVersion(local, remote) {
         local.protocol.length > 0 &&
         local.protocol === remote?.protocol &&
         (local.version === undefined ||
-            (typeof local.version === 'string' && local.version.length > 0 && local.version === remote.version))
+            (typeof local.version === 'string' &&
+                local.version.length > 0 &&
+                local.version === remote.version))
     );
 }
 
@@ -75,14 +77,20 @@ export function createMultiplayerAvailability({ probe, protocol, version, timeou
         let timer;
         const CANCEL = () => CONTROLLER.abort();
         const STOPPED = new Promise((resolve) => {
-            CONTROLLER.signal.addEventListener('abort', () => resolve('unavailable'), { once: true });
+            CONTROLLER.signal.addEventListener('abort', () => resolve('unavailable'), {
+                once: true,
+            });
             timer = setTimeout(CANCEL, timeoutMs);
         });
         const REPORT = Promise.resolve()
             .then(() => probe({ signal: CONTROLLER.signal }))
             .then(
                 (report) => {
-                    if (!report || typeof report.protocol !== 'string' || typeof report.available !== 'boolean') {
+                    if (
+                        !report ||
+                        typeof report.protocol !== 'string' ||
+                        typeof report.available !== 'boolean'
+                    ) {
                         return 'unavailable';
                     }
                     if (!matchesMultiplayerVersion(EXPECTED, report)) {
