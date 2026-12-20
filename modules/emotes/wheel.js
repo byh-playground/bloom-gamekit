@@ -34,7 +34,9 @@ function layout(x, y, buttons) {
     let best;
     for (let radius = MIN_RADIUS; radius <= Math.max(MIN_RADIUS, WIDTH, HEIGHT); radius += 4) {
         const ARC = arcAt(x, y, radius, WIDTH, HEIGHT);
-        const STEP = ARC.full ? (2 * Math.PI) / buttons.length : ARC.span / Math.max(1, buttons.length - 1);
+        const STEP = ARC.full
+            ? (2 * Math.PI) / buttons.length
+            : ARC.span / Math.max(1, buttons.length - 1);
         const SPACE = 2 * radius * Math.sin(Math.min(Math.PI, STEP) / 2);
         if (!best || SPACE > best.space) {
             best = { radius, space: SPACE, step: STEP, start: ARC.start };
@@ -52,7 +54,11 @@ function layout(x, y, buttons) {
         button.style.top = y + DY * RADIUS + 'px';
         button.style.setProperty('--gk-ray-angle', ANGLE + Math.PI / 2 + 'rad');
         button.style.setProperty('--gk-ray-length', RADIUS + 'px');
-        return { dx: DX, dy: DY, minDot: Math.cos(Math.min(Math.PI / 2, Math.max(STEP / 2, 0.25))) - 1e-9 };
+        return {
+            dx: DX,
+            dy: DY,
+            minDot: Math.cos(Math.min(Math.PI / 2, Math.max(STEP / 2, 0.25))) - 1e-9,
+        };
     });
 }
 

@@ -86,7 +86,10 @@ export class CameraViewport {
         zoom = 1,
         rotation = 0,
     } = {}) {
-        if (typeof projection?.projectInto !== 'function' || typeof projection?.groundInto !== 'function') {
+        if (
+            typeof projection?.projectInto !== 'function' ||
+            typeof projection?.groundInto !== 'function'
+        ) {
             throw new TypeError('projection contract required');
         }
         this.projection = projection;
@@ -114,7 +117,13 @@ export class CameraViewport {
             rotation,
         });
     }
-    setViewport({ width = this.width, height = this.height, dpr = this.dpr, left = this.left, top = this.top } = {}) {
+    setViewport({
+        width = this.width,
+        height = this.height,
+        dpr = this.dpr,
+        left = this.left,
+        top = this.top,
+    } = {}) {
         POSITIVE(width, 'width');
         POSITIVE(height, 'height');
         POSITIVE(dpr, 'dpr');
@@ -131,7 +140,12 @@ export class CameraViewport {
         this.backingHeight = Math.max(1, Math.round(height * dpr));
         return this;
     }
-    setCamera({ x = this.camera.x, y = this.camera.y, zoom = this.camera.zoom, rotation = this.camera.rotation } = {}) {
+    setCamera({
+        x = this.camera.x,
+        y = this.camera.y,
+        zoom = this.camera.zoom,
+        rotation = this.camera.rotation,
+    } = {}) {
         FINITE(x, 'x');
         FINITE(y, 'y');
         POSITIVE(zoom, 'zoom');
@@ -207,7 +221,8 @@ export class CameraViewport {
         const DX = x - this.camera.x,
             DY = y - this.camera.y;
         out.x = (this._cos * DX + this._sin * DY) * this.camera.zoom + this.width / 2 + this.shakeX;
-        out.y = (-this._sin * DX + this._cos * DY) * this.camera.zoom + this.height / 2 + this.shakeY;
+        out.y =
+            (-this._sin * DX + this._cos * DY) * this.camera.zoom + this.height / 2 + this.shakeY;
         return out;
     }
     screenToPlaneInto(x, y, out) {

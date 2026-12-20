@@ -27,7 +27,14 @@ function crashFixture() {
     const RESERVATION = OLD.reserve().ticket;
     at = 1200;
     const RAW = OLD.captureRecovery({ roomId: 'raid', epoch: 3 });
-    const REQUEST = { roomId: 'raid', epoch: 3, nextEpoch: 4, cutoffAt: at, sha256: digest(RAW), options: OPTIONS };
+    const REQUEST = {
+        roomId: 'raid',
+        epoch: 3,
+        nextEpoch: 4,
+        cutoffAt: at,
+        sha256: digest(RAW),
+        options: OPTIONS,
+    };
     return {
         active: ACTIVE,
         connection: CONNECTION,
@@ -79,9 +86,15 @@ test('elapsed downtime consumes old held and reservation time, and failed owner 
 
 test('wrong epochs, existing digest tampering and stale connection token reuse fail closed', async () => {
     const F = crashFixture();
-    await assert.rejects(restoreChannelSeats(F.raw, { ...F.request, nextEpoch: 3 }), /newer fenced epoch/);
+    await assert.rejects(
+        restoreChannelSeats(F.raw, { ...F.request, nextEpoch: 3 }),
+        /newer fenced epoch/,
+    );
     await assert.rejects(restoreChannelSeats(F.raw, { ...F.request, epoch: 2 }), /epoch/);
-    await assert.rejects(restoreChannelSeats(F.raw.replace('key-1', 'key-X'), F.request), /digest mismatch/);
+    await assert.rejects(
+        restoreChannelSeats(F.raw.replace('key-1', 'key-X'), F.request),
+        /digest mismatch/,
+    );
     const MUTATED = JSON.parse(F.raw);
     MUTATED.entries[1][0] = MUTATED.entries[0][0];
     const BAD = JSON.stringify(MUTATED);

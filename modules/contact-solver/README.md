@@ -63,9 +63,20 @@ for (let i = 0; i < n; i++) this.commitBody(bodies, i, units[i]);
 
 ```js
 import { ObstacleField, SurfaceMotion } from './geometry.js';
-import { ACTIVE, DYNAMIC, PAIRS, SEPARATE, SOFT, SOLID, ContactEvent, ContactSolver } from './contact-solver.js';
+import {
+    ACTIVE,
+    DYNAMIC,
+    PAIRS,
+    SEPARATE,
+    SOFT,
+    SOLID,
+    ContactEvent,
+    ContactSolver,
+} from './contact-solver.js';
 
-const SURFACE = new SurfaceMotion(new ObstacleField({ width, height, fixedPoint: 100, polygons, circles }));
+const SURFACE = new SurfaceMotion(
+    new ObstacleField({ width, height, fixedPoint: 100, polygons, circles }),
+);
 const SOLVER = new ContactSolver({
     surface: SURFACE, // 게임이 이동·길찾기에 이미 쓰는 지형을 그대로 주입
     fixedPoint: 100,

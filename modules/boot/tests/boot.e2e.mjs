@@ -31,12 +31,30 @@ const FILES = {
         "const LAZY = await import('./lazy.js');",
         'window.__appRan = [chain(), LEAVES.length, LAZY.lazy, TEMPLATE.length > 0, RE.test("x")].join(":");',
     ],
-    'graph/chain/c1.js': ["import { chain as next } from './c2.js';", "export const chain = () => 'c1>' + next();"],
-    'graph/chain/c2.js': ["import { chain as next } from './c3.js';", "export const chain = () => 'c2>' + next();"],
-    'graph/chain/c3.js': ["import { chain as next } from './c4.js';", "export const chain = () => 'c3>' + next();"],
-    'graph/chain/c4.js': ["import { chain as next } from './c5.js';", "export const chain = () => 'c4>' + next();"],
-    'graph/chain/c5.js': ["import { chain as next } from './c6.js';", "export const chain = () => 'c5>' + next();"],
-    'graph/chain/c6.js': ["import { shared } from '../shared.js';", "export const chain = () => 'c6' + shared;"],
+    'graph/chain/c1.js': [
+        "import { chain as next } from './c2.js';",
+        "export const chain = () => 'c1>' + next();",
+    ],
+    'graph/chain/c2.js': [
+        "import { chain as next } from './c3.js';",
+        "export const chain = () => 'c2>' + next();",
+    ],
+    'graph/chain/c3.js': [
+        "import { chain as next } from './c4.js';",
+        "export const chain = () => 'c3>' + next();",
+    ],
+    'graph/chain/c4.js': [
+        "import { chain as next } from './c5.js';",
+        "export const chain = () => 'c4>' + next();",
+    ],
+    'graph/chain/c5.js': [
+        "import { chain as next } from './c6.js';",
+        "export const chain = () => 'c5>' + next();",
+    ],
+    'graph/chain/c6.js': [
+        "import { shared } from '../shared.js';",
+        "export const chain = () => 'c6' + shared;",
+    ],
     'graph/shared.js': ["export const shared = '!';"],
     'graph/reexport.js': ["export * from './re/r1.js';", "export { r2 } from './re/r2.js';"],
     'graph/re/r1.js': ["import '../shared.js';", 'export const r1 = 1;'],
@@ -85,16 +103,26 @@ const SERVER = createServer(async (request, response) => {
         return;
     }
     if (PATH === '/') {
-        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page);
+        response
+            .writeHead(200, {
+                'content-type': 'text/html; charset=utf-8',
+                'cache-control': 'no-store',
+            })
+            .end(page);
         return;
     }
     try {
-        const BYTES = await readFile(PATH === '/boot.js' ? resolve(ROOT, 'dist/boot.js') : resolve(SITE, '.' + PATH));
+        const BYTES = await readFile(
+            PATH === '/boot.js' ? resolve(ROOT, 'dist/boot.js') : resolve(SITE, '.' + PATH),
+        );
         if (PATH !== '/boot.js') {
             REQUESTS.set(PATH, (REQUESTS.get(PATH) ?? 0) + 1);
             await new Promise((done) => setTimeout(done, DELAY_MS));
         }
-        response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+        response.writeHead(200, {
+            'content-type': 'text/javascript; charset=utf-8',
+            'cache-control': 'no-store',
+        });
         response.end(BYTES);
     } catch {
         REQUESTS.set(PATH, (REQUESTS.get(PATH) ?? 0) + 1);
@@ -132,7 +160,10 @@ try {
         /unresolved import in broken\/entry\.js: broken\/missing\.js/,
     );
     await writeFile(resolve(SITE, 'broken/bare.js'), "import 'lodash';\n");
-    assert.throws(() => LIST_MODULE_GRAPH({ root: SITE, entry: 'broken/bare.js' }), /unsupported specifier/);
+    assert.throws(
+        () => LIST_MODULE_GRAPH({ root: SITE, entry: 'broken/bare.js' }),
+        /unsupported specifier/,
+    );
     // 계산된 import()의 l2~l5는 목록 밖이므로 브라우저가 import 시점에 요청한다. 목록 전체를 미리 읽게 하려면 문자열로 쓴다.
     const PRELOAD = [...LIST, ...[2, 3, 4, 5].map((n) => `graph/leaves/l${n}.js`)];
 
@@ -178,7 +209,11 @@ try {
     assert.equal(RESULT.bar, 1);
     assert.equal(RESULT.label, 'work 4/4 · 100%');
     assert.deepEqual(RESULT.after, Object.fromEntries(PRELOAD.map((file) => ['/' + file, 1])));
-    assert.deepEqual(Object.fromEntries(REQUESTS), RESULT.after, 'import() after preload must not request modules');
+    assert.deepEqual(
+        Object.fromEntries(REQUESTS),
+        RESULT.after,
+        'import() after preload must not request modules',
+    );
     await PAGE.close();
 
     // 3. 실패: 없는 파일이 섞이면 나머지는 끝까지 세고 preloadModules가 던지며, fail 뒤 상태는 고정된다.

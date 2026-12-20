@@ -48,7 +48,12 @@ export class ExactRoomCutover {
             return false;
         }
         const CHALLENGE = Object.freeze({ roomId: OWNER.roomId, epoch: OWNER.epoch, nonce: NONCE });
-        this.#state = { phase: 'requested', owner: OWNER, challenge: CHALLENGE, until: this.#now() + this.#timeout };
+        this.#state = {
+            phase: 'requested',
+            owner: OWNER,
+            challenge: CHALLENGE,
+            until: this.#now() + this.#timeout,
+        };
         if (!this.#port.sendChallenge(OWNER, CHALLENGE)) {
             this.#state = { phase: 'open' };
             return false;
@@ -95,14 +100,27 @@ export class ExactRoomCutover {
         if (!PROOF || !this.#port.fenceOwner(OWNER)) {
             return null;
         }
-        const BOUNDARY = Object.freeze({ roomId: OWNER.roomId, epoch: OWNER.epoch, through: closure.through });
-        this.#state = { phase: 'frozen', boundary: BOUNDARY, proof: PROOF, until: this.#now() + this.#timeout };
+        const BOUNDARY = Object.freeze({
+            roomId: OWNER.roomId,
+            epoch: OWNER.epoch,
+            through: closure.through,
+        });
+        this.#state = {
+            phase: 'frozen',
+            boundary: BOUNDARY,
+            proof: PROOF,
+            until: this.#now() + this.#timeout,
+        };
         return BOUNDARY;
     }
 
     async resume(nextEpoch) {
         const STATE = this.#state;
-        if (STATE.phase !== 'frozen' || !Number.isSafeInteger(nextEpoch) || nextEpoch <= STATE.boundary.epoch) {
+        if (
+            STATE.phase !== 'frozen' ||
+            !Number.isSafeInteger(nextEpoch) ||
+            nextEpoch <= STATE.boundary.epoch
+        ) {
             return Object.freeze({ status: 'unavailable' });
         }
         this.#state = { phase: 'restoring' };
@@ -115,7 +133,12 @@ export class ExactRoomCutover {
                 throw new Error('Room cutover deadline elapsed');
             }
             const CANDIDATE = Promise.resolve(
-                this.#port.prepareSuccessor(STATE.boundary, nextEpoch, STATE.proof, CONTROLLER.signal),
+                this.#port.prepareSuccessor(
+                    STATE.boundary,
+                    nextEpoch,
+                    STATE.proof,
+                    CONTROLLER.signal,
+                ),
             ).then((candidate) => {
                 if (CONTROLLER.signal.aborted) {
                     candidate?.abort?.();

@@ -113,14 +113,26 @@ export function exercisePseudoRandomDistribution() {
     SEQUENTIAL.dispose();
     BATCH.dispose();
 
-    assert.throws(() => new PseudoRandomDistribution({ probability: -0.1, rng: new SeededPRNG(1) }), RangeError);
-    assert.throws(() => new PseudoRandomDistribution({ probability: 1.1, rng: new SeededPRNG(1) }), RangeError);
-    assert.throws(() => new PseudoRandomDistribution({ probability: 0.00001, rng: new SeededPRNG(1) }), RangeError);
+    assert.throws(
+        () => new PseudoRandomDistribution({ probability: -0.1, rng: new SeededPRNG(1) }),
+        RangeError,
+    );
+    assert.throws(
+        () => new PseudoRandomDistribution({ probability: 1.1, rng: new SeededPRNG(1) }),
+        RangeError,
+    );
+    assert.throws(
+        () => new PseudoRandomDistribution({ probability: 0.00001, rng: new SeededPRNG(1) }),
+        RangeError,
+    );
     const MINIMUM = new PseudoRandomDistribution({ probability: 0.0001, rng: new SeededPRNG(1) });
     assert.equal(MINIMUM.probability, 0.0001);
     MINIMUM.dispose();
     assert.throws(() => new PseudoRandomDistribution({ probability: 0.02, rng: {} }), TypeError);
-    const INVALID_COUNT = new PseudoRandomDistribution({ probability: 0.02, rng: new SeededPRNG(1) });
+    const INVALID_COUNT = new PseudoRandomDistribution({
+        probability: 0.02,
+        rng: new SeededPRNG(1),
+    });
     assert.throws(() => INVALID_COUNT.rollMany(1.5), RangeError);
     INVALID_COUNT.dispose();
     const INVALID_RANDOM = new PseudoRandomDistribution({
@@ -228,7 +240,10 @@ export function exercisePseudoRandomDistributionJobs() {
         DISTRIBUTION.dispose();
     }
 
-    const EMPTY_DISTRIBUTION = new PseudoRandomDistribution({ probability: 0.02, rng: new SeededPRNG(7) });
+    const EMPTY_DISTRIBUTION = new PseudoRandomDistribution({
+        probability: 0.02,
+        rng: new SeededPRNG(7),
+    });
     const EMPTY_JOB = EMPTY_DISTRIBUTION.createRollJob(0);
     const EMPTY_PROGRESS = EMPTY_JOB.step(1);
     assert.equal(EMPTY_PROGRESS.done, true);
@@ -268,12 +283,18 @@ export function exercisePseudoRandomDistributionJobs() {
     CHANGING_A.dispose();
     CHANGING_B.dispose();
 
-    const NON_RESUMABLE = new PseudoRandomDistribution({ probability: 0.02, rng: { nextUint32: () => 0 } });
+    const NON_RESUMABLE = new PseudoRandomDistribution({
+        probability: 0.02,
+        rng: { nextUint32: () => 0 },
+    });
     assert.throws(() => NON_RESUMABLE.createRollJob(1), /writable own property/);
     NON_RESUMABLE.dispose();
 
     const INVALID_RESTORE_RNG = new SeededPRNG(123);
-    const INVALID_RESTORE = new PseudoRandomDistribution({ probability: 0.04, rng: INVALID_RESTORE_RNG });
+    const INVALID_RESTORE = new PseudoRandomDistribution({
+        probability: 0.04,
+        rng: INVALID_RESTORE_RNG,
+    });
     const BEFORE_STATE = INVALID_RESTORE.capture();
     const BEFORE_RNG_STATE = INVALID_RESTORE_RNG.state;
     const SOURCE_RNG = new SeededPRNG(456);
@@ -282,7 +303,10 @@ export function exercisePseudoRandomDistributionJobs() {
     SOURCE_JOB.step(1);
     const SOURCE_STATE = SOURCE_JOB.capture();
     const INVALID_STATE = { ...SOURCE_STATE, remainingTrials: SOURCE_STATE.remainingTrials - 1 };
-    assert.throws(() => INVALID_RESTORE.restoreRollJob(INVALID_STATE), /inconsistent trial counters/);
+    assert.throws(
+        () => INVALID_RESTORE.restoreRollJob(INVALID_STATE),
+        /inconsistent trial counters/,
+    );
     assert.deepEqual(INVALID_RESTORE.capture(), BEFORE_STATE);
     assert.equal(INVALID_RESTORE_RNG.state, BEFORE_RNG_STATE);
     SOURCE_JOB.dispose();

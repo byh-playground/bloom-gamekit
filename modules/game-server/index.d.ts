@@ -30,7 +30,10 @@ export function createAuthoritativeSession<Id, Input, Packet, Snapshot>(
     options: AuthoritativeSessionOptions<Id, Input, Packet, Snapshot>,
 ): AuthoritativeSession<Id, Packet, Snapshot>;
 
-export function createStarRelayClock(options: { tickRate: number; inputRelayHz?: number }): Readonly<{
+export function createStarRelayClock(options: {
+    tickRate: number;
+    inputRelayHz?: number;
+}): Readonly<{
     sealHz: number;
     inputRelayHz: number;
     tickMs: number;
@@ -73,7 +76,9 @@ export interface ChannelSeatOptions {
     token?(): string;
 }
 export type ChannelSeatResumeResult =
-    { status: 'resumed'; connection: string } | { status: 'already-connected' } | { status: 'invalid-session' };
+    | { status: 'resumed'; connection: string }
+    | { status: 'already-connected' }
+    | { status: 'invalid-session' };
 
 export interface ChannelSeats {
     readonly size: number;
@@ -116,7 +121,11 @@ export function restoreChannelSeats(
 export type RoomCutoverBoundary = Readonly<{ roomId: string; epoch: number; through: number }>;
 export type RoomCutoverChallenge = Readonly<{ roomId: string; epoch: number; nonce: string }>;
 export type RoomCutoverClosure = RoomCutoverBoundary & RoomCutoverChallenge;
-export type RoomCutoverOwner<Identity> = Readonly<{ roomId: string; epoch: number; identity: Identity }>;
+export type RoomCutoverOwner<Identity> = Readonly<{
+    roomId: string;
+    epoch: number;
+    identity: Identity;
+}>;
 export interface ExactRoomCutoverPort<Identity, Proof, Closure extends RoomCutoverClosure> {
     readOwner(): RoomCutoverOwner<Identity> | null;
     sendChallenge(owner: RoomCutoverOwner<Identity>, challenge: RoomCutoverChallenge): boolean;
@@ -127,9 +136,15 @@ export interface ExactRoomCutoverPort<Identity, Proof, Closure extends RoomCutov
         nextEpoch: number,
         proof: Proof,
         signal: AbortSignal,
-    ): ({ publish(): boolean; abort?(): void } | null) | Promise<{ publish(): boolean; abort?(): void } | null>;
+    ):
+        | ({ publish(): boolean; abort?(): void } | null)
+        | Promise<{ publish(): boolean; abort?(): void } | null>;
 }
-export class ExactRoomCutover<Identity, Proof, Closure extends RoomCutoverClosure = RoomCutoverClosure> {
+export class ExactRoomCutover<
+    Identity,
+    Proof,
+    Closure extends RoomCutoverClosure = RoomCutoverClosure,
+> {
     constructor(options: {
         port: ExactRoomCutoverPort<Identity, Proof, Closure>;
         now(): number;
@@ -153,14 +168,19 @@ export function createChannelDirectory(options: {
     mode?: 'single' | 'auto';
     nextChannelId?(): string;
     placements?: ChannelRoute[];
-    selectInstance?(candidates: { id: string; channels: number; maxChannels: number }[]): string | undefined;
+    selectInstance?(
+        candidates: { id: string; channels: number; maxChannels: number }[],
+    ): string | undefined;
 }): {
     ready: Promise<void>;
     registerInstance(port: ChannelInstancePort): Promise<void>;
     setAccepting(instanceId: string, accepting: boolean): Promise<boolean>;
     assign(options?: {
         previousChannelId?: string;
-    }): Promise<({ status: 'assigned'; route: ChannelRoute } & ChannelLease) | { status: 'full' | 'unavailable' }>;
+    }): Promise<
+        | ({ status: 'assigned'; route: ChannelRoute } & ChannelLease)
+        | { status: 'full' | 'unavailable' }
+    >;
     route(channelId: string): ChannelRoute | null;
     list(): ChannelRoute[];
     retire(channelId: string): Promise<boolean>;
@@ -186,7 +206,12 @@ export function createOneToOneMatchmaker(options: {
     connect(
         socket: Pick<
             WebSocket,
-            'addEventListener' | 'removeEventListener' | 'readyState' | 'bufferedAmount' | 'send' | 'close'
+            | 'addEventListener'
+            | 'removeEventListener'
+            | 'readyState'
+            | 'bufferedAmount'
+            | 'send'
+            | 'close'
         >,
         options?: { playerId?: string },
     ): boolean;

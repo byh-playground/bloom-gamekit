@@ -30,7 +30,11 @@ function firstDiff(a, b, path) {
 // snapshot(replica): 비교 가능한 plain data. events: 틱별 이벤트 배열
 // (명령·멤버십을 게임이 원하는 형태로). compareEvery로 비교 주기 조절.
 export function runReplicaEquivalence({ create, step, snapshot, events, compareEvery = 1 }) {
-    if (typeof create !== 'function' || typeof step !== 'function' || typeof snapshot !== 'function') {
+    if (
+        typeof create !== 'function' ||
+        typeof step !== 'function' ||
+        typeof snapshot !== 'function'
+    ) {
         throw new TypeError('create, step, and snapshot callbacks are required');
     }
     if (!Array.isArray(events)) {

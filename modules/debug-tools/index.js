@@ -37,7 +37,10 @@ export function redactDiagnostic(value, limit = 1600) {
                 '[redacted]',
             )
             .replace(/\b(?:https?|blob|file):[^\r\n)\]<>"']+/gi, '[source]')
-            .replace(/(?:[A-Za-z]:[\\/]|\/(?!\/)[A-Za-z0-9_.~-]+\/)[^\r\n)\]<>"']*/g, '[local source]')
+            .replace(
+                /(?:[A-Za-z]:[\\/]|\/(?!\/)[A-Za-z0-9_.~-]+\/)[^\r\n)\]<>"']*/g,
+                '[local source]',
+            )
             .replace(/\b(?:Bearer\s+\S+|sk-[A-Za-z0-9_-]+)/gi, '[redacted]')
             .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
             // eslint-disable-next-line no-control-regex -- Strip non-printable control characters from diagnostic text.
@@ -101,14 +104,17 @@ export class DiagnosticRing {
                 fatal: SEVERITY === 'fatal',
                 origin: redactDiagnostic(origin, 64),
                 message: redactDiagnostic(
-                    typeof error === 'string' ? error : (FIELD(error, 'message') ?? 'Non-text error omitted'),
+                    typeof error === 'string'
+                        ? error
+                        : (FIELD(error, 'message') ?? 'Non-text error omitted'),
                     500,
                 ),
                 stack: redactDiagnostic(FIELD(error, 'stack'), 1800),
                 source: redactDiagnostic(source, 160),
                 line: Number.isSafeInteger(line) && line >= 0 ? line : 0,
                 column: Number.isSafeInteger(column) && column >= 0 ? column : 0,
-                workerTimeMs: Number.isFinite(workerTimeMs) && workerTimeMs >= 0 ? workerTimeMs : null,
+                workerTimeMs:
+                    Number.isFinite(workerTimeMs) && workerTimeMs >= 0 ? workerTimeMs : null,
                 cause: redactDiagnostic(
                     typeof cause === 'string' && cause
                         ? cause
@@ -453,29 +459,31 @@ export class PerformanceProfiler {
             },
             (_, index) => this.frames[(this.frameStart + index) % this.capacity],
         );
-        const FRAMES = RETAINED.slice(RETAINED.length - Math.min(limit, RETAINED.length)).map((frame) => ({
-            sequence: frame.sequence,
-            durationMs: frame.durationMs,
-            meta: {
-                ...frame.meta,
-            },
-            stages: Object.fromEntries(
-                Object.entries(frame.stages).map(([name, value]) => [
-                    name,
-                    {
-                        ms: value.ms,
-                        calls: value.calls,
-                        maxMs: value.maxMs,
-                        metadata: {
-                            ...value.metadata,
+        const FRAMES = RETAINED.slice(RETAINED.length - Math.min(limit, RETAINED.length)).map(
+            (frame) => ({
+                sequence: frame.sequence,
+                durationMs: frame.durationMs,
+                meta: {
+                    ...frame.meta,
+                },
+                stages: Object.fromEntries(
+                    Object.entries(frame.stages).map(([name, value]) => [
+                        name,
+                        {
+                            ms: value.ms,
+                            calls: value.calls,
+                            maxMs: value.maxMs,
+                            metadata: {
+                                ...value.metadata,
+                            },
                         },
-                    },
-                ]),
-            ),
-            counts: {
-                ...frame.counts,
-            },
-        }));
+                    ]),
+                ),
+                counts: {
+                    ...frame.counts,
+                },
+            }),
+        );
         const STAGE_VALUES = new Map();
         for (const FRAME of RETAINED) {
             for (const [NAME, STAGE] of Object.entries(FRAME.stages)) {
@@ -491,7 +499,9 @@ export class PerformanceProfiler {
             frames: FRAMES,
             summary: {
                 frames: PROFILE_SUMMARY(RETAINED.map((frame) => frame.durationMs)),
-                stages: Object.fromEntries([...STAGE_VALUES].map(([name, values]) => [name, PROFILE_SUMMARY(values)])),
+                stages: Object.fromEntries(
+                    [...STAGE_VALUES].map(([name, values]) => [name, PROFILE_SUMMARY(values)]),
+                ),
             },
         };
     }
@@ -549,7 +559,11 @@ export class ReplayTimeline {
                 throw new RangeError(`invalid replay ${NAME}`);
             }
         }
-        if (STATE.firstTick > STATE.lastTick || STATE.tick < STATE.firstTick || STATE.tick > STATE.lastTick) {
+        if (
+            STATE.firstTick > STATE.lastTick ||
+            STATE.tick < STATE.firstTick ||
+            STATE.tick > STATE.lastTick
+        ) {
             throw new RangeError('invalid replay bounds');
         }
         out.tick = STATE.tick;

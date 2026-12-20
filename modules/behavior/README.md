@@ -22,7 +22,11 @@ export const UNIT_INTENT = new BehaviorTree(
                 return true;
             }),
         ),
-        guard('merge material', ({ world, unit }) => world.isMergeTaskMaterial(unit), action('wait for merge', HOLD)),
+        guard(
+            'merge material',
+            ({ world, unit }) => world.isMergeTaskMaterial(unit),
+            action('wait for merge', HOLD),
+        ),
     ]),
 );
 

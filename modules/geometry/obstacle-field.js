@@ -3,7 +3,13 @@
 // (지형·건물·절벽)와 누가 무시되는지는 게임이 정하고, 이 클래스는 기하만 계산합니다.
 import { BoundsIndex } from './bounds-index.js';
 import { CONTACT_MAX_EDGE, CONTACT_MAX_OBSTACLE } from './contact.js';
-import { assignBounds, clamp, pointInSimplePolygon, pointSegmentDistance, segmentDistance } from './math.js';
+import {
+    assignBounds,
+    clamp,
+    pointInSimplePolygon,
+    pointSegmentDistance,
+    segmentDistance,
+} from './math.js';
 
 // nearestOpen이 훑는 32방향. Math.cos·sin 값을 한 번만 계산해 둡니다(같은 값이라 결과는 같습니다).
 const RING_COS = new Float64Array(32),
@@ -90,7 +96,10 @@ export class ObstacleField {
         if (!(fixedPoint > 0) || !Number.isFinite(fixedPoint)) {
             throw new RangeError('ObstacleField fixedPoint must be a positive finite number.');
         }
-        if (ignoreAll !== null && (typeof ignoreAll?.keep !== 'function' || !Number.isSafeInteger(ignoreAll.id))) {
+        if (
+            ignoreAll !== null &&
+            (typeof ignoreAll?.keep !== 'function' || !Number.isSafeInteger(ignoreAll.id))
+        ) {
             throw new TypeError('ObstacleField ignoreAll must be {id: integer, keep(circle)}.');
         }
         this.width = width;
@@ -112,11 +121,15 @@ export class ObstacleField {
         }
         const ITEMS = this.polygons.items;
         if (ITEMS.length > CONTACT_MAX_OBSTACLE + 1) {
-            throw new RangeError(`ObstacleField supports at most ${CONTACT_MAX_OBSTACLE + 1} polygons.`);
+            throw new RangeError(
+                `ObstacleField supports at most ${CONTACT_MAX_OBSTACLE + 1} polygons.`,
+            );
         }
         for (let i = 0; i < ITEMS.length; i++) {
             if (ITEMS[i].points.length > CONTACT_MAX_EDGE + 1) {
-                throw new RangeError(`ObstacleField polygon ${i} has more than ${CONTACT_MAX_EDGE + 1} points.`);
+                throw new RangeError(
+                    `ObstacleField polygon ${i} has more than ${CONTACT_MAX_EDGE + 1} points.`,
+                );
             }
         }
         // 다각형이 하나도 없으면 다각형 검사는 항상 통과입니다(월드 경계 검사 포함, 아래 polygonCircleClear 참고).
@@ -241,7 +254,9 @@ export class ObstacleField {
                 if (
                     D < bestD &&
                     this.polygonCircleClear(QX, QY, r) &&
-                    (exterior ? this.pointClear(QX, QY, r, exteriorIgnore) : !accept || accept(QX, QY))
+                    (exterior
+                        ? this.pointClear(QX, QY, r, exteriorIgnore)
+                        : !accept || accept(QX, QY))
                 ) {
                     out.x = QX;
                     out.y = QY;
@@ -313,7 +328,12 @@ export class ObstacleField {
         ) {
             throw new RangeError('ObstacleField radii must be finite, non-negative and ordered.');
         }
-        if (x < innerRadius || y < innerRadius || x > this.width - innerRadius || y > this.height - innerRadius) {
+        if (
+            x < innerRadius ||
+            y < innerRadius ||
+            x > this.width - innerRadius ||
+            y > this.height - innerRadius
+        ) {
             return 0;
         }
         let outerClear = !(

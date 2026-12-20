@@ -1,7 +1,9 @@
 /** The eight state faces, in definition order. */
-export type StateFaceId = 'neutral' | 'happy' | 'focused' | 'attack' | 'surprised' | 'hurt' | 'hungry' | 'dead';
+export type StateFaceId =
+    'neutral' | 'happy' | 'focused' | 'attack' | 'surprised' | 'hurt' | 'hungry' | 'dead';
 /** Five idle looks of the neutral state; `temperament-N` is index N of TEMPERAMENT_FACES. */
-export type TemperamentFaceId = 'temperament-0' | 'temperament-1' | 'temperament-2' | 'temperament-3' | 'temperament-4';
+export type TemperamentFaceId =
+    'temperament-0' | 'temperament-1' | 'temperament-2' | 'temperament-3' | 'temperament-4';
 export type FaceId = StateFaceId | TemperamentFaceId;
 
 export const STATE_FACES: readonly StateFaceId[];
@@ -15,7 +17,15 @@ export type Point = readonly [x: number, y: number];
 export type PathCommand =
     | readonly [command: 'M' | 'L', x: number, y: number]
     | readonly [command: 'Q', cx: number, cy: number, x: number, y: number]
-    | readonly [command: 'C', c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number]
+    | readonly [
+          command: 'C',
+          c1x: number,
+          c1y: number,
+          c2x: number,
+          c2y: number,
+          x: number,
+          y: number,
+      ]
     | readonly [command: 'Z'];
 export interface FillOperation {
     fill: string;
@@ -53,14 +63,21 @@ export function ellipsePath(cx: number, cy: number, rx: number, ry: number): Pat
 /** Throws RangeError for an id outside FACE_IDS. */
 export function faceParts(faceId: FaceId): FaceParts;
 /** `gap` is the eye distance (one eye-gap unit); `origins` are the left eye, right eye and mouth points. */
-export function facePartPlacement(anchor: FaceAnchor): { gap: number; origins: [Point, Point, Point] };
+export function facePartPlacement(anchor: FaceAnchor): {
+    gap: number;
+    origins: [Point, Point, Point];
+};
 /** The two cheek ellipses as [cx, cy, rx, ry]. */
 export function cheekEllipses(
     anchor: FaceAnchor,
     cheeks: CheekLook,
 ): [[number, number, number, number], [number, number, number, number]];
 /** The whole face as draw operations in the body's canvas, one operation per colour. */
-export function buildFace(faceId: FaceId, anchor: FaceAnchor, cheekColor?: string | null): DrawOperation[];
+export function buildFace(
+    faceId: FaceId,
+    anchor: FaceAnchor,
+    cheekColor?: string | null,
+): DrawOperation[];
 /** The same face as SVG `<path>` markup, for portraits that are plain SVG images. */
 export function faceSvg(faceId: FaceId, anchor: FaceAnchor, cheekColor?: string | null): string;
 
@@ -128,7 +145,11 @@ export interface FaceContext extends ImageContext, PathContext {
 }
 
 /** Draws operations as paths on the current transform. Sets lineCap, lineJoin, globalAlpha and the styles. */
-export function drawOperations(ctx: PathContext, operations: readonly DrawOperation[], alpha?: number): void;
+export function drawOperations(
+    ctx: PathContext,
+    operations: readonly DrawOperation[],
+    alpha?: number,
+): void;
 /** A body's face as paths on the current transform (which maps the body's canvas). Cached per body, face and colour. */
 export function drawFacePaths(
     ctx: PathContext,

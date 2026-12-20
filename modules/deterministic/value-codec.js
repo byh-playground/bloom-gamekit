@@ -90,7 +90,10 @@ export function createValueCodec({
         });
     let textScratch = new Uint8Array(0);
     function decodeText(bytes) {
-        if (typeof SharedArrayBuffer !== 'function' || !(bytes.buffer instanceof SharedArrayBuffer)) {
+        if (
+            typeof SharedArrayBuffer !== 'function' ||
+            !(bytes.buffer instanceof SharedArrayBuffer)
+        ) {
             return DECODER.decode(bytes);
         }
         // TextDecoder rejects SharedArrayBuffer-backed views in browsers. Copy only
@@ -99,7 +102,9 @@ export function createValueCodec({
             return DECODER.decode(bytes.slice());
         }
         if (textScratch.length < bytes.byteLength) {
-            textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, textScratch.length * 2)));
+            textScratch = new Uint8Array(
+                Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, textScratch.length * 2)),
+            );
         }
         textScratch.set(bytes);
         return DECODER.decode(textScratch.subarray(0, bytes.byteLength));
@@ -181,7 +186,11 @@ export function createValueCodec({
             }
         }
         data = ENCODER.encode(value);
-        if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
+        if (
+            data.length <= 256 &&
+            STRING_CACHE.size < 1024 &&
+            cachedStringBytes + data.length <= 131072
+        ) {
             STRING_CACHE.set(value, data);
             cachedStringBytes += data.length;
         }
@@ -217,7 +226,11 @@ export function createValueCodec({
         if (!OUT) {
             encoding = true;
         }
-        let bytes = OUT ? OUT.bytes : !NESTED && scratch ? scratch : new Uint8Array(Math.min(1024, maxBytes));
+        let bytes = OUT
+            ? OUT.bytes
+            : !NESTED && scratch
+              ? scratch
+              : new Uint8Array(Math.min(1024, maxBytes));
         const START = OUT ? OUT.length : 0;
         let offset = START;
         let view = new DataView(bytes.buffer);
@@ -491,7 +504,10 @@ export function createValueCodec({
                         if (KIND >= FLOAT_KIND_START) {
                             for (let i = 0; i < COUNT; i++) {
                                 const ELEMENT = ARRAY[i];
-                                if (!Number.isFinite(ELEMENT) || (ELEMENT === 0 && 1 / ELEMENT < 0)) {
+                                if (
+                                    !Number.isFinite(ELEMENT) ||
+                                    (ELEMENT === 0 && 1 / ELEMENT < 0)
+                                ) {
                                     throw new TypeError('Noncanonical typed array number');
                                 }
                             }
@@ -502,7 +518,10 @@ export function createValueCodec({
                     const ARRAY = new TYPE(COUNT);
                     for (let i = 0; i < COUNT; i++) {
                         const ELEMENT = VIEW[GET](offset, true);
-                        if (KIND >= FLOAT_KIND_START && (!Number.isFinite(ELEMENT) || Object.is(ELEMENT, -0))) {
+                        if (
+                            KIND >= FLOAT_KIND_START &&
+                            (!Number.isFinite(ELEMENT) || Object.is(ELEMENT, -0))
+                        ) {
                             throw new TypeError('Noncanonical typed array number');
                         }
                         ARRAY[i] = ELEMENT;

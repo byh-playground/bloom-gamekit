@@ -35,7 +35,11 @@ function solverFor(field, options = {}) {
 }
 
 // 몸 하나 채우기. v는 월드/초, dynamic이면 충격 속도, 아니면 조향 변위로 넣습니다.
-function put(bodies, i, { x, y, vx = 0, vy = 0, r = 10, m = 100, side = 0, dynamic = true, key = i }) {
+function put(
+    bodies,
+    i,
+    { x, y, vx = 0, vy = 0, r = 10, m = 100, side = 0, dynamic = true, key = i },
+) {
     bodies.x[i] = Math.round(x * FP);
     bodies.y[i] = Math.round(y * FP);
     bodies.steerX[i] = bodies.x[i] + (dynamic ? 0 : Math.round(vx * DT * FP));
@@ -53,7 +57,13 @@ function put(bodies, i, { x, y, vx = 0, vy = 0, r = 10, m = 100, side = 0, dynam
     bodies.flags[i] = ACTIVE | PAIRS | SEPARATE | (dynamic ? DYNAMIC : 0);
 }
 
-const OPEN = new ObstacleField({ width: 1000, height: 600, fixedPoint: FP, polygons: [], circles: [] });
+const OPEN = new ObstacleField({
+    width: 1000,
+    height: 600,
+    fixedPoint: FP,
+    polygons: [],
+    circles: [],
+});
 
 // ---------- 1. 질량비 교환: 무거운 몸(900)이 서 있는 가벼운 조향 몸(100)을 정면으로 ----------
 {
@@ -110,14 +120,18 @@ const OPEN = new ObstacleField({ width: 1000, height: 600, fixedPoint: FP, polyg
         SOLVER.end();
         RESULTS.push({ order: ORDER.join(' '), x: Array.from(B.x.subarray(0, 6)) });
     }
-    assert.equal(RESULTS[0].order.split(' ').slice(0, 4).join(' '), '2,-1@0.0000 3,-1@0.0000 0,1@0.0000 4,5@0.0000');
+    assert.equal(
+        RESULTS[0].order.split(' ').slice(0, 4).join(' '),
+        '2,-1@0.0000 3,-1@0.0000 0,1@0.0000 4,5@0.0000',
+    );
     assert.deepEqual(RESULTS[1], RESULTS[0], '칸 크기 64');
     assert.deepEqual(RESULTS[2], RESULTS[0], '칸 크기 1000');
 }
 
 // ---------- 3. 예산을 넘은 쌍은 겹친 채 지나가고 separate()가 풉니다 ----------
 {
-    const DISTANCE = (bodies) => Math.hypot(bodies.x[1] - bodies.x[0], bodies.y[1] - bodies.y[0]) / FP;
+    const DISTANCE = (bodies) =>
+        Math.hypot(bodies.x[1] - bodies.x[0], bodies.y[1] - bodies.y[0]) / FP;
     for (const BUDGET of [0, 1]) {
         const SOLVER = solverFor(OPEN, { pairBudget: BUDGET }),
             B = SOLVER.begin(2, DT),
@@ -227,7 +241,14 @@ const OPEN = new ObstacleField({ width: 1000, height: 600, fixedPoint: FP, polyg
         for (let tick = 0; tick < 30; tick++) {
             const B = SOLVER.begin(STATE.length, DT);
             STATE.forEach((s, i) => {
-                put(B, i, { ...s, x: s.fx / FP, y: s.fy / FP, vx: s.vx, vy: s.vy, dynamic: s.dynamic });
+                put(B, i, {
+                    ...s,
+                    x: s.fx / FP,
+                    y: s.fy / FP,
+                    vx: s.vx,
+                    vy: s.vy,
+                    dynamic: s.dynamic,
+                });
                 B.x[i] = s.fx;
                 B.y[i] = s.fy;
                 B.steerX[i] = s.dynamic ? s.fx : s.fx + Math.round(s.vx * DT * FP);
@@ -284,7 +305,10 @@ const OPEN = new ObstacleField({ width: 1000, height: 600, fixedPoint: FP, polyg
         RUNS[BUDGET] = FIRST;
     }
     assert.equal(RUNS[0].pairs, 0, '예산 0: 몸끼리는 하나도 풀지 않음');
-    assert.ok(RUNS[16].skipped > 0 && RUNS[Infinity].skipped === 0, '예산 16은 넘친 쌍을 건너뜀, 무제한은 없음');
+    assert.ok(
+        RUNS[16].skipped > 0 && RUNS[Infinity].skipped === 0,
+        '예산 16은 넘친 쌍을 건너뜀, 무제한은 없음',
+    );
     assert.ok(RUNS[Infinity].pairs > RUNS[16].pairs, '무제한이 더 많이 풂');
     assert.notEqual(RUNS[0].hash, RUNS[Infinity].hash, '예산이 결과를 바꿈');
     console.log(

@@ -46,7 +46,10 @@ export class CollisionBoom {
         NONNEGATIVE(clearDistance, 'clearDistance');
         NONNEGATIVE(elapsedMs, 'elapsedMs');
         const TARGET = Math.min(desiredDistance, clearDistance);
-        if (TARGET < this._distance || (TARGET === this._distance && clearDistance < desiredDistance)) {
+        if (
+            TARGET < this._distance ||
+            (TARGET === this._distance && clearDistance < desiredDistance)
+        ) {
             this._distance = TARGET;
             this._holdRemainingMs = this._holdMs;
             return this._distance;
@@ -55,7 +58,9 @@ export class CollisionBoom {
         this._holdRemainingMs = Math.max(0, this._holdRemainingMs - elapsedMs);
         if (RELEASE_MS > 0) {
             const ALPHA =
-                this._releaseHalfLifeMs === 0 ? 1 : -Math.expm1((-Math.LN2 * RELEASE_MS) / this._releaseHalfLifeMs);
+                this._releaseHalfLifeMs === 0
+                    ? 1
+                    : -Math.expm1((-Math.LN2 * RELEASE_MS) / this._releaseHalfLifeMs);
             this._distance = Math.min(TARGET, this._distance + (TARGET - this._distance) * ALPHA);
         }
         return this._distance;

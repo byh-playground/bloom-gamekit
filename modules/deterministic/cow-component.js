@@ -20,14 +20,21 @@ const NUMERIC_ARRAYS = new Set([
  * @param {number} [options.blockSize=32] 블록당 슬롯 수 (바이트 수가 아님)
  * @param {Function} [options.ArrayType=Float64Array] Number 기반 TypedArray 생성자
  */
-export function createCowComponent({ capacity, width = 1, blockSize = 32, ArrayType: arrayType = Float64Array }) {
+export function createCowComponent({
+    capacity,
+    width = 1,
+    blockSize = 32,
+    ArrayType: arrayType = Float64Array,
+}) {
     if (!NUMERIC_ARRAYS.has(arrayType)) {
         throw new TypeError('ArrayType must be a numeric TypedArray constructor');
     }
     const BYTE_LENGTH = capacity * width * arrayType.BYTES_PER_ELEMENT;
     for (const SIZE of [capacity, width, blockSize, BYTE_LENGTH]) {
         if (!Number.isSafeInteger(SIZE) || SIZE < 1) {
-            throw new RangeError('Component dimensions and byte length must be positive safe integers');
+            throw new RangeError(
+                'Component dimensions and byte length must be positive safe integers',
+            );
         }
     }
 

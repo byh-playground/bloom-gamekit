@@ -109,7 +109,11 @@ function sampleWait(distribution, rng) {
 
 function captureRandomState(rng) {
     const STATE_DESCRIPTOR = Object.getOwnPropertyDescriptor(rng, 'state');
-    if (!STATE_DESCRIPTOR || !Object.hasOwn(STATE_DESCRIPTOR, 'value') || !STATE_DESCRIPTOR.writable) {
+    if (
+        !STATE_DESCRIPTOR ||
+        !Object.hasOwn(STATE_DESCRIPTOR, 'value') ||
+        !STATE_DESCRIPTOR.writable
+    ) {
         throw new TypeError('resumable jobs require rng.state to be a writable own property');
     }
     return integer(STATE_DESCRIPTOR.value, 'rng.state', 0, 0xffffffff);
@@ -136,11 +140,14 @@ function parseDistributionState(state) {
     if (
         ((PROBABILITY === 0 || PROBABILITY === 1) && PENDING_TRIALS !== 0) ||
         (PENDING_TRIALS > 0 && FAILURES === 0) ||
-        (PROBABILITY > 0 && PROBABILITY < 1 && PENDING_TRIALS > Math.max(1, Math.ceil(1 / COEFFICIENT) - FAILURES))
+        (PROBABILITY > 0 &&
+            PROBABILITY < 1 &&
+            PENDING_TRIALS > Math.max(1, Math.ceil(1 / COEFFICIENT) - FAILURES))
     ) {
         throw new RangeError('state contains an invalid pending wait');
     }
-    const DISTRIBUTION = PROBABILITY > 0 && PROBABILITY < 1 ? createWaitDistribution(COEFFICIENT, 0) : null;
+    const DISTRIBUTION =
+        PROBABILITY > 0 && PROBABILITY < 1 ? createWaitDistribution(COEFFICIENT, 0) : null;
     const CONDITIONED_DISTRIBUTION =
         PROBABILITY > 0 && PROBABILITY < 1 && FAILURES > 0 && PENDING_TRIALS === 0
             ? createWaitDistribution(COEFFICIENT, FAILURES)
@@ -329,7 +336,9 @@ export class PseudoRandomDistribution {
         const NEXT_PROBABILITY = validateProbability(probability);
         const COEFFICIENT = coefficientFor(NEXT_PROBABILITY);
         const DISTRIBUTION =
-            NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1 ? createWaitDistribution(COEFFICIENT, 0) : null;
+            NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1
+                ? createWaitDistribution(COEFFICIENT, 0)
+                : null;
         const CONDITIONED_DISTRIBUTION =
             NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1 && this.#failures > 0
                 ? createWaitDistribution(COEFFICIENT, this.#failures)
@@ -344,7 +353,8 @@ export class PseudoRandomDistribution {
         if (this.#failures * this.#coefficient >= 1) {
             return 1;
         }
-        const DISTRIBUTION = this.#failures === 0 ? this.#distribution : this.#conditionedDistribution;
+        const DISTRIBUTION =
+            this.#failures === 0 ? this.#distribution : this.#conditionedDistribution;
         if (!DISTRIBUTION) {
             throw new Error('conditioned wait distribution is unavailable');
         }
@@ -367,7 +377,9 @@ export class PseudoRandomDistribution {
             this.#failures = 0;
             this.#pendingTrials = 0;
             this.#conditionedDistribution = null;
-            return includeProgress ? { trialsConsumed: draws, successes: draws, unitsUsed: 1 } : draws;
+            return includeProgress
+                ? { trialsConsumed: draws, successes: draws, unitsUsed: 1 }
+                : draws;
         }
 
         let remaining = draws;
@@ -390,7 +402,9 @@ export class PseudoRandomDistribution {
             this.#conditionedDistribution = null;
             successes++;
         }
-        return includeProgress ? { trialsConsumed: draws - remaining, successes, unitsUsed } : successes;
+        return includeProgress
+            ? { trialsConsumed: draws - remaining, successes, unitsUsed }
+            : successes;
     }
 
     #createRollJobCursor(progress) {

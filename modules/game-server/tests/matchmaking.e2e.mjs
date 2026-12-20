@@ -10,13 +10,18 @@ const SERVER = createServer((request, response) => {
     if (request.url === '/transport.js') {
         response.writeHead(200, { 'content-type': 'application/javascript' }).end(BUNDLE);
     } else {
-        response.writeHead(200, { 'content-type': 'text/html' }).end('<title>Matchmaking scenario</title>');
+        response
+            .writeHead(200, { 'content-type': 'text/html' })
+            .end('<title>Matchmaking scenario</title>');
     }
 });
 SERVER.listen(0, '127.0.0.1');
 await once(SERVER, 'listening');
 const ORIGIN = `http://127.0.0.1:${SERVER.address().port}`;
-const ENDPOINT = attachMatchmakingEndpoint(SERVER, { games: ['numori', 'volley'], origins: [ORIGIN] });
+const ENDPOINT = attachMatchmakingEndpoint(SERVER, {
+    games: ['numori', 'volley'],
+    origins: [ORIGIN],
+});
 const BROWSER = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 try {
     const PAGE = await BROWSER.newPage();
@@ -30,7 +35,11 @@ try {
         } = await import('/transport.js');
         const URL = `ws://${location.host}/matchmaking`;
         const OPTIONS = { url: URL, gameCode: 'numori', version: 'v1' };
-        const ROOM_OPTIONS = { signalerFactory: LOCAL_SIGNALER, rtcConfig: { iceServers: [] }, collisionCheckMs: 0 };
+        const ROOM_OPTIONS = {
+            signalerFactory: LOCAL_SIGNALER,
+            rtcConfig: { iceServers: [] },
+            collisionCheckMs: 0,
+        };
         const LEGACY = await INVITE_ROOM({
             ...ROOM_OPTIONS,
             room: '1234',
@@ -59,7 +68,9 @@ try {
             let appDelivered = false;
             if (fullRtc) {
                 await Promise.all([A.room.opened, B.room.opened]);
-                const PACKET = new Promise((resolve) => B.room.app.subscribe((bytes) => resolve(bytes[0] === 42)));
+                const PACKET = new Promise((resolve) =>
+                    B.room.app.subscribe((bytes) => resolve(bytes[0] === 42)),
+                );
                 A.room.app.send(Uint8Array.of(42));
                 appDelivered = await PACKET;
             }
@@ -68,7 +79,8 @@ try {
                 sameMatch: A.matchId === B.matchId,
                 sameRoom: A.room.room === B.room.room,
                 actualRoles: [A.room.role, B.room.role].sort(),
-                stableApi: typeof A.room.reconnect === 'function' && typeof B.room.app.send === 'function',
+                stableApi:
+                    typeof A.room.reconnect === 'function' && typeof B.room.app.send === 'function',
                 pairedSignaling: Boolean(A.room.peerId && B.room.peerId),
                 manualInviteIsolated: LEGACY.peerId === null && !LEGACY.closed,
                 appDelivered,
@@ -90,7 +102,9 @@ try {
         appDelivered: process.env.GAMEKIT_MATCHMAKING_RTC === '1',
     });
     assert.equal(ENDPOINT.size, 0);
-    console.log('Browser: automatic invite handoff to existing Room, peer discovery, manual room isolated PASS');
+    console.log(
+        'Browser: automatic invite handoff to existing Room, peer discovery, manual room isolated PASS',
+    );
 } finally {
     await BROWSER.close();
     ENDPOINT.close();

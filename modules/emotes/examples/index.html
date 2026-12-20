@@ -215,7 +215,9 @@
         };
 
         function createView(localId, name) {
-            const VIEW = document.querySelector('template').content.firstElementChild.cloneNode(true);
+            const VIEW = document
+                .querySelector('template')
+                .content.firstElementChild.cloneNode(true);
             VIEW.id = localId;
             const TITLE = VIEW.querySelector('h2');
             TITLE.id = 'title-' + localId;

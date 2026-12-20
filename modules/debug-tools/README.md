@@ -38,7 +38,9 @@ await debug.done;
 
 ```js
 // rally-frontier/scripts/debug-scene.cjs (to-be, 줄임): 게임 쪽 실행기는 설정만 넘기는 얇은 파일
-const { runDebugScene } = await import(pathToFileURL(path.join(cacheDirectory(root), 'debug-scene.mjs')).href);
+const { runDebugScene } = await import(
+    pathToFileURL(path.join(cacheDirectory(root), 'debug-scene.mjs')).href
+);
 await runDebugScene({
     chromium, // 게임의 Playwright. 모듈은 번들하지 않는다
     argv: process.argv.slice(2),
@@ -116,7 +118,10 @@ RAF 간격은 다음 beginFrame에서 직전 샘플에 확정하므로 느린 �
 
 ```js
 // 발배구가 붙일 모양(to-be, 줄임). RenderStats는 three-kit의 FrameMetrics 감싸개입니다.
-this.renderStats = new RenderStats(this.renderer, { stages: ['sim', 'render'], counters: ['jump', 'kick'] });
+this.renderStats = new RenderStats(this.renderer, {
+    stages: ['sim', 'render'],
+    counters: ['jump', 'kick'],
+});
 // 프레임 루프
 stats.begin();
 stats.metrics.stage('sim', simMs);
@@ -124,7 +129,10 @@ if (jumpedThisFrame) stats.metrics.count('jump');
 stats.metrics.stage('render', renderMs);
 stats.end();
 // 탭이 숨겨졌다 돌아올 때
-document.addEventListener('visibilitychange', () => document.hidden || stats.metrics.skipInterval());
+document.addEventListener(
+    'visibilitychange',
+    () => document.hidden || stats.metrics.skipInterval(),
+);
 // 진단 복사
 lines.push(view.renderStats.line(), view.renderStats.metrics.hitchText());
 ```
@@ -182,7 +190,11 @@ installDebugHost({
         battle({ units, enemy }) {
             // units, enemy는 주소에 적힌 문자열 그대로입니다.
             const GAME = startMatch({ seed: 42, units: Number(units), enemy });
-            return { step: () => GAME.step(), render: () => draw(GAME), state: () => ({ score: GAME.score }) };
+            return {
+                step: () => GAME.step(),
+                render: () => draw(GAME),
+                state: () => ({ score: GAME.score }),
+            };
         },
     },
 });
@@ -210,7 +222,7 @@ installDebugHost({
 
 ## 명령줄 실행기 (`dist/debug-scene.mjs`)
 
-`runDebugScene({ chromium, argv, root, serve, ready?, fields?, viewport? })`가 주소 하나를 헤드리스 Chromium으로 열고 `__bloomDebug.ready || error`를 기다린 뒤 결과를 출력하고, 실행 기록 배열로 resolve합니다. 시험이 아닙니다(판정·종료 코드 규칙 없음, 오류만 reject). 형식은 [scene-runner.d.ts](./scene-runner.d.ts)에 있습니다. 브라우저 번들과 같은 버전 태그에 고정해 내려받습니다(예: `https://raw.githubusercontent.com/byh-playground/bloom-gamekit/0.69.6/debug-scene.mjs`, manifest.json에 SHA-256). 버전은 쓰는 게임이 고정한 GameKit 태그와 맞추고, dist 커밋 해시는 보조 정보로만 남깁니다.
+`runDebugScene({ chromium, argv, root, serve, ready?, fields?, viewport? })`가 주소 하나를 헤드리스 Chromium으로 열고 `__bloomDebug.ready || error`를 기다린 뒤 결과를 출력하고, 실행 기록 배열로 resolve합니다. 시험이 아닙니다(판정·종료 코드 규칙 없음, 오류만 reject). 형식은 [scene-runner.d.ts](./scene-runner.d.ts)에 있습니다. 브라우저 번들과 같은 버전 태그에 고정해 내려받습니다(예: `https://raw.githubusercontent.com/byh-playground/bloom-gamekit/0.69.7/debug-scene.mjs`, manifest.json에 SHA-256). 버전은 쓰는 게임이 고정한 GameKit 태그와 맞추고, dist 커밋 해시는 보조 정보로만 남깁니다.
 
 - 게임이 넘기는 것: Playwright `chromium`(모듈은 Playwright를 번들하거나 찾지 않습니다), `serve(checkout) → { url, route?(page), close() }`(체크아웃 하나의 로컬 서버와 고정 GameKit 파일을 로컬로 돌리는 route), 선택 `ready`(로딩 화면이 걷혔는지 같은 페이지 조건), `fields`(비교 표에 넣을 state 경로, 점 구분), `viewport`.
 - 명령줄: `"<주소의 ?debug=1& 뒤>" [--ticks N] [--state <json>] [--capture out.png] [--compare <체크아웃>] [--compare-query "<주소>"] [--repeat N] [--heap] [--gpu] [--json]`.

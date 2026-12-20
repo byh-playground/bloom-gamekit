@@ -27,7 +27,12 @@ function freezePerformanceNow() {
     }
     let virtual = EPOCH_MS;
     const VIRTUAL_NOW = () => virtual;
-    const SET = (now) => Object.defineProperty(PERFORMANCE, 'now', { configurable: true, writable: true, value: now });
+    const SET = (now) =>
+        Object.defineProperty(PERFORMANCE, 'now', {
+            configurable: true,
+            writable: true,
+            value: now,
+        });
     SET(VIRTUAL_NOW);
     clockFrozen = true;
     let restored = false;
@@ -42,7 +47,9 @@ function freezePerformanceNow() {
             advance(ms) {
                 LIVE();
                 if (!Number.isFinite(ms) || ms < 0) {
-                    throw new RangeError(`clock advance must be a finite non-negative number: ${ms}`);
+                    throw new RangeError(
+                        `clock advance must be a finite non-negative number: ${ms}`,
+                    );
                 }
                 virtual += ms;
             },
@@ -76,7 +83,11 @@ function freezePerformanceNow() {
  * restores `performance.now` on dispose or failure. Without `debug` nothing is installed and nothing is replaced.
  * On any failure `ready` stays false and `error` holds the message.
  */
-export function installDebugHost({ scenes, search = globalThis.location?.search ?? '', target = globalThis } = {}) {
+export function installDebugHost({
+    scenes,
+    search = globalThis.location?.search ?? '',
+    target = globalThis,
+} = {}) {
     const QUERY = new URLSearchParams(search);
     if (!QUERY.has('debug')) {
         return null;

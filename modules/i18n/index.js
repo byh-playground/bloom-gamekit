@@ -11,7 +11,13 @@ function fail(message) {
  * 요청(?lang=) → 저장한 선택 → 브라우저 언어(주 언어 부분, ko-KR → ko) → fallback 순으로 지원 언어 하나를 고릅니다.
  * @param {{ locales: string[], fallback: string, requested?: string | null, saved?: string | null, languages?: string[] }} options
  */
-export function resolveLocale({ locales, fallback, requested = null, saved = null, languages = [] }) {
+export function resolveLocale({
+    locales,
+    fallback,
+    requested = null,
+    saved = null,
+    languages = [],
+}) {
     for (const CANDIDATE of [requested, saved]) {
         if (locales.includes(CANDIDATE)) {
             return CANDIDATE;
@@ -54,7 +60,11 @@ export function createLocale({
     if (Object.keys(rest).length > 0) {
         fail(`unknown option ${Object.keys(rest)[0]}`);
     }
-    if (!Array.isArray(locales) || locales.length === 0 || new Set(locales).size !== locales.length) {
+    if (
+        !Array.isArray(locales) ||
+        locales.length === 0 ||
+        new Set(locales).size !== locales.length
+    ) {
         fail('locales must be a non-empty array of unique codes');
     }
     if (!locales.includes(fallback)) {

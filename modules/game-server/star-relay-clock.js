@@ -11,7 +11,9 @@ export function createStarRelayClock({ tickRate, inputRelayHz = tickRate * 2 } =
         inputRelayHz < tickRate ||
         inputRelayHz % tickRate !== 0
     ) {
-        throw new RangeError('The input relay rate must be a positive integer multiple of tickRate');
+        throw new RangeError(
+            'The input relay rate must be a positive integer multiple of tickRate',
+        );
     }
 
     const PULSES_PER_TICK = inputRelayHz / tickRate;
@@ -44,7 +46,8 @@ export function createStarRelayClock({ tickRate, inputRelayHz = tickRate * 2 } =
                 // The reliable link must see the queued commands before the first due seal.
                 forwardInputs();
                 const PULSES = phase + (due % PULSES_PER_TICK);
-                const SEALS = Math.floor(due / PULSES_PER_TICK) + Math.floor(PULSES / PULSES_PER_TICK);
+                const SEALS =
+                    Math.floor(due / PULSES_PER_TICK) + Math.floor(PULSES / PULSES_PER_TICK);
                 phase = PULSES % PULSES_PER_TICK;
                 for (let i = 0; i < SEALS; i++) {
                     sealTick();

@@ -178,7 +178,15 @@ export class ContactSolver {
     /** 기본 응답의 반발 계수(표면 반사·쌍 교환·조향 미끄러짐의 안쪽 속도 제거). */
     restitution;
     /** 지난 스텝의 계수. `begin`이 비웁니다. */
-    stats = { surfaceContacts: 0, pairContacts: 0, skippedPairs: 0, casts: 0, groups: 0, softMoves: 0, hardMoves: 0 };
+    stats = {
+        surfaceContacts: 0,
+        pairContacts: 0,
+        skippedPairs: 0,
+        casts: 0,
+        groups: 0,
+        softMoves: 0,
+        hardMoves: 0,
+    };
 
     #surface;
     #fp;
@@ -285,7 +293,12 @@ export class ContactSolver {
             }
         }
         const SURFACE = options.surface;
-        if (!SURFACE || typeof SURFACE.cast !== 'function' || typeof SURFACE.solve !== 'function' || !SURFACE.field) {
+        if (
+            !SURFACE ||
+            typeof SURFACE.cast !== 'function' ||
+            typeof SURFACE.solve !== 'function' ||
+            !SURFACE.field
+        ) {
             throw new TypeError('ContactSolver surface must be a geometry SurfaceMotion.');
         }
         this.#surface = SURFACE;
@@ -296,7 +309,11 @@ export class ContactSolver {
         this.#cellSize = finitePositive(options.cellSize, 'cellSize');
         this.pairBudget = options.pairBudget;
         this.#checkBudget();
-        this.maxZeroTimeRepeats = integerOption(options.maxZeroTimeRepeats, 'maxZeroTimeRepeats', 1);
+        this.maxZeroTimeRepeats = integerOption(
+            options.maxZeroTimeRepeats,
+            'maxZeroTimeRepeats',
+            1,
+        );
         this.restitution = options.restitution ?? 0;
         if (!(this.restitution >= 0) || !Number.isFinite(this.restitution)) {
             throw new RangeError('ContactSolver restitution must be a finite number >= 0.');
@@ -325,7 +342,9 @@ export class ContactSolver {
     setRelations(groups, table) {
         integerOption(groups, 'relation groups', 1);
         if (groups > 256 || !table || table.length !== groups * groups) {
-            throw new RangeError('ContactSolver relations need groups <= 256 and a groups × groups table.');
+            throw new RangeError(
+                'ContactSolver relations need groups <= 256 and a groups × groups table.',
+            );
         }
         const COPY = new Uint8Array(groups * groups);
         for (let a = 0; a < groups; a++) {
@@ -552,7 +571,9 @@ export class ContactSolver {
             NX = ev.nx,
             NY = ev.ny;
         if (J < 0 || (moveI && !(B.flags[I] & DYNAMIC)) || (moveJ && !(B.flags[J] & DYNAMIC))) {
-            throw new TypeError('ContactSolver.bounce needs a pair whose moving bodies are DYNAMIC.');
+            throw new TypeError(
+                'ContactSolver.bounce needs a pair whose moving bodies are DYNAMIC.',
+            );
         }
         ev.handled = true;
         const CLOSING = (B.vx[I] - B.vx[J]) * NX + (B.vy[I] - B.vy[J]) * NY;
@@ -566,7 +587,11 @@ export class ContactSolver {
                 continue;
             }
             const K = side === 0 ? I : J,
-                CHANGE = -(1 + (side === 0 ? restitutionI : restitutionJ)) * CLOSING * SHARE * (side === 0 ? 1 : -1);
+                CHANGE =
+                    -(1 + (side === 0 ? restitutionI : restitutionJ)) *
+                    CLOSING *
+                    SHARE *
+                    (side === 0 ? 1 : -1);
             B.vx[K] += CHANGE * NX;
             B.vy[K] += CHANGE * NY;
             this.#setImpact(K, B.vx[K], B.vy[K]);
@@ -929,7 +954,10 @@ export class ContactSolver {
                 if (B.radius[i] > this.#maxRadius) {
                     this.#maxRadius = B.radius[i];
                 }
-                this.#speedBound = Math.max(this.#speedBound, Math.sqrt(B.vx[i] * B.vx[i] + B.vy[i] * B.vy[i]));
+                this.#speedBound = Math.max(
+                    this.#speedBound,
+                    Math.sqrt(B.vx[i] * B.vx[i] + B.vy[i] * B.vy[i]),
+                );
             }
         }
         // 기록 풀 전체를 빈 목록으로.
@@ -1007,7 +1035,9 @@ export class ContactSolver {
         for (let b = 0; b < N; b++) {
             let mark = INVOLVED[b] === STAMP;
             for (let c = this.#head[b]; !mark && c >= 0; c = this.#cNext[c]) {
-                mark = INVOLVED[this.#cI[c]] === STAMP || (this.#cJ[c] >= 0 && INVOLVED[this.#cJ[c]] === STAMP);
+                mark =
+                    INVOLVED[this.#cI[c]] === STAMP ||
+                    (this.#cJ[c] >= 0 && INVOLVED[this.#cJ[c]] === STAMP);
             }
             RECAST[b] = mark ? STAMP : 0;
         }
@@ -1136,7 +1166,9 @@ export class ContactSolver {
         }
         // 다른 몸은 격자에 틱 시작 자리로 있고 그 뒤 최대 speedBound · END만큼 움직였습니다(격자 한 칸 반올림 여유 2/FP).
         // 도달 거리를 정수 격자로 올림해 질의합니다(후보가 늘 수만 있고 결과는 후보 순서·여분과 무관).
-        const REACH = Math.ceil((SPEED * SPAN + this.#speedBound * END + B.radius[i] + this.#maxRadius) * FP + 2),
+        const REACH = Math.ceil(
+                (SPEED * SPAN + this.#speedBound * END + B.radius[i] + this.#maxRadius) * FP + 2,
+            ),
             CANDIDATES = this.#candidates,
             COUNT = this.#grid.queryRectInto(
                 B.x[i] - REACH,
@@ -1163,11 +1195,21 @@ export class ContactSolver {
             DYNAMIC_I = FLAGS & DYNAMIC;
         for (let k = 0; k < COUNT; k++) {
             const J = CANDIDATES[k];
-            if (J === i || !(B.flags[J] & PAIRS) || RELATIONS[ROW + B.group[J]] !== SOLID || this.#separated(i, J)) {
+            if (
+                J === i ||
+                !(B.flags[J] & PAIRS) ||
+                RELATIONS[ROW + B.group[J]] !== SOLID ||
+                this.#separated(i, J)
+            ) {
                 continue;
             }
             const DYNAMIC_J = B.flags[J] & DYNAMIC,
-                A = (DYNAMIC_I ? 1 : 0) === (DYNAMIC_J ? 1 : 0) ? Math.min(i, J) : DYNAMIC_I ? i : J,
+                A =
+                    (DYNAMIC_I ? 1 : 0) === (DYNAMIC_J ? 1 : 0)
+                        ? Math.min(i, J)
+                        : DYNAMIC_I
+                          ? i
+                          : J,
                 O = A === i ? J : i,
                 AX = B.x[A] / FP + VX[A] * (NOW - BASE[A]),
                 AY = B.y[A] / FP + VY[A] * (NOW - BASE[A]),
@@ -1254,7 +1296,18 @@ export class ContactSolver {
             LIST = this.#slideList.clear(),
             OUT = this.#slideOut;
         LIST.add(nx, ny, 0, key);
-        SurfaceContactGeometry.slide(VX, VY, LIST, Math.hypot(VX, VY), true, VX, VY, B.key[i], null, OUT);
+        SurfaceContactGeometry.slide(
+            VX,
+            VY,
+            LIST,
+            Math.hypot(VX, VY),
+            true,
+            VX,
+            VY,
+            B.key[i],
+            null,
+            OUT,
+        );
         let sx = Math.round(OUT.x * FP),
             sy = Math.round(OUT.y * FP);
         const INWARD_SPEED = sx * nx + sy * ny;
@@ -1329,7 +1382,10 @@ export class ContactSolver {
             RESULT = this.#motion;
         this.#separationGridFresh = false;
         for (let i = 0; i < B.count; i++) {
-            if (!(B.flags[i] & SEPARATE) || (B.x[i] === this.#stageX[i] && B.y[i] === this.#stageY[i])) {
+            if (
+                !(B.flags[i] & SEPARATE) ||
+                (B.x[i] === this.#stageX[i] && B.y[i] === this.#stageY[i])
+            ) {
                 continue;
             }
             this.#surface.solve(
@@ -1543,7 +1599,11 @@ export class ContactSolver {
                     continue;
                 }
                 const MIN = R[i] + R[J];
-                if (Math.abs(B.x[i] - B.x[J]) > MIN || Math.abs(B.y[i] - B.y[J]) > MIN || this.#separated(i, J)) {
+                if (
+                    Math.abs(B.x[i] - B.x[J]) > MIN ||
+                    Math.abs(B.y[i] - B.y[J]) > MIN ||
+                    this.#separated(i, J)
+                ) {
                     continue;
                 }
                 const OWNER = this.#owner(i, J);
@@ -1580,8 +1640,14 @@ export class ContactSolver {
                 ny = Math.trunc((DY * NORMAL_SCALE) / distance);
             }
             const PEN = MIN - distance + 1;
-            B.x[I] = Math.min(Math.max(B.x[I] + Math.trunc((nx * PEN) / NORMAL_SCALE), R[I]), WIDTH - R[I]);
-            B.y[I] = Math.min(Math.max(B.y[I] + Math.trunc((ny * PEN) / NORMAL_SCALE), R[I]), HEIGHT - R[I]);
+            B.x[I] = Math.min(
+                Math.max(B.x[I] + Math.trunc((nx * PEN) / NORMAL_SCALE), R[I]),
+                WIDTH - R[I],
+            );
+            B.y[I] = Math.min(
+                Math.max(B.y[I] + Math.trunc((ny * PEN) / NORMAL_SCALE), R[I]),
+                HEIGHT - R[I],
+            );
             changed++;
         }
         if (changed) {

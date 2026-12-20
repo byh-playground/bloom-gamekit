@@ -4,7 +4,13 @@ export function createChannelSeats(options) {
 }
 
 function createSeats(
-    { capacity, reservationMs = 12_000, reconnectMs = 30_000, now = Date.now, token = () => crypto.randomUUID() },
+    {
+        capacity,
+        reservationMs = 12_000,
+        reconnectMs = 30_000,
+        now = Date.now,
+        token = () => crypto.randomUUID(),
+    },
     entries = [],
 ) {
     if (
@@ -84,7 +90,9 @@ function createSeats(
         },
         claim(ticket) {
             sweep(now());
-            return SEATS.get(ticket)?.phase === 'reserved' ? { connection: activate(ticket) } : null;
+            return SEATS.get(ticket)?.phase === 'reserved'
+                ? { connection: activate(ticket) }
+                : null;
         },
         tryResume,
         resume(ticket) {
@@ -114,7 +122,12 @@ function validSeatToken(value) {
 }
 
 function assertSeatBoundary(roomId, epoch, cutoffAt) {
-    if (!validSeatToken(roomId) || !Number.isSafeInteger(epoch) || epoch < 0 || !Number.isFinite(cutoffAt)) {
+    if (
+        !validSeatToken(roomId) ||
+        !Number.isSafeInteger(epoch) ||
+        epoch < 0 ||
+        !Number.isFinite(cutoffAt)
+    ) {
         throw new RangeError('Invalid seat recovery boundary');
     }
 }
@@ -155,7 +168,11 @@ function recoverSeatEntries(entries, capacity, cutoffAt, reconnectMs, reservatio
             SEATS.set(
                 TICKET,
                 EXPIRY > restoredAt
-                    ? { phase: PHASE, expiresAt: EXPIRY, retiredConnection: CONNECTION ?? undefined }
+                    ? {
+                          phase: PHASE,
+                          expiresAt: EXPIRY,
+                          retiredConnection: CONNECTION ?? undefined,
+                      }
                     : null,
             );
         } else {
@@ -170,7 +187,10 @@ function recoverSeatEntries(entries, capacity, cutoffAt, reconnectMs, reservatio
  * The authenticated caller must prove the original cutoff is exact and fence the original owner before restore.
  * The digest must not come from the same untrusted candidate bytes. Clocks must share the same time basis.
  */
-export async function restoreChannelSeats(raw, { roomId, epoch, nextEpoch, cutoffAt, sha256, options }) {
+export async function restoreChannelSeats(
+    raw,
+    { roomId, epoch, nextEpoch, cutoffAt, sha256, options },
+) {
     assertSeatBoundary(roomId, epoch, cutoffAt);
     if (!Number.isSafeInteger(nextEpoch) || nextEpoch <= epoch) {
         throw new RangeError('Seat recovery requires a newer fenced epoch');
@@ -188,7 +208,9 @@ export async function restoreChannelSeats(raw, { roomId, epoch, nextEpoch, cutof
         throw new TypeError('Invalid seat recovery proof');
     }
     const HASH = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
-    const ACTUAL = [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const ACTUAL = [...new Uint8Array(HASH)]
+        .map((byte) => byte.toString(16).padStart(2, '0'))
+        .join('');
     if (ACTUAL !== sha256) {
         throw new Error('Seat recovery digest mismatch');
     }
@@ -315,7 +337,9 @@ export function createChannelDirectory({
                         continue;
                     }
                     try {
-                        const LEASE = await HOSTS.get(ROUTE.instanceId).port.reserve(ROUTE.channelId);
+                        const LEASE = await HOSTS.get(ROUTE.instanceId).port.reserve(
+                            ROUTE.channelId,
+                        );
                         if (LEASE) {
                             return { status: 'assigned', route: ROUTE, ...LEASE };
                         }
@@ -343,7 +367,8 @@ export function createChannelDirectory({
                     : OPENING.get(previousChannelId);
                 if (PREVIOUS_HOST?.accepting && PREVIOUS_HOST.port.reserveIfReset) {
                     try {
-                        const ROUTE = PREVIOUS_ROUTE ?? (await open(previousChannelId, PREVIOUS_HOST));
+                        const ROUTE =
+                            PREVIOUS_ROUTE ?? (await open(previousChannelId, PREVIOUS_HOST));
                         const LEASE = await PREVIOUS_HOST.port.reserveIfReset(ROUTE.channelId);
                         if (LEASE) {
                             return { status: 'assigned', route: ROUTE, ...LEASE };
@@ -370,7 +395,9 @@ export function createChannelDirectory({
                 try {
                     const ROUTE = await open(nextChannelId(), HOST);
                     const LEASE = await HOST.port.reserve(ROUTE.channelId);
-                    return LEASE ? { status: 'assigned', route: ROUTE, ...LEASE } : { status: 'full' };
+                    return LEASE
+                        ? { status: 'assigned', route: ROUTE, ...LEASE }
+                        : { status: 'full' };
                 } catch {
                     return { status: 'unavailable' };
                 }

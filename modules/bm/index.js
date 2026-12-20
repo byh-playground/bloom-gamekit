@@ -72,7 +72,9 @@ export function createBm({
         rewardedPerSession: REWARDED_CAP = Infinity,
     } = policy;
     if (!Number.isFinite(COOLDOWN_MS) || COOLDOWN_MS < 0) {
-        throw new RangeError('bm policy.interstitialCooldownMs must be a non-negative finite number.');
+        throw new RangeError(
+            'bm policy.interstitialCooldownMs must be a non-negative finite number.',
+        );
     }
     checkCount(INTERSTITIAL_CAP, 'interstitialPerSession');
     checkCount(REWARDED_CAP, 'rewardedPerSession');
@@ -157,7 +159,10 @@ export function createBm({
         emit('adstart', { type, placement });
         const RESULT = { status: 'error', type, placement };
         try {
-            const OUTCOME = await withTimeout(Promise.resolve(adapter.show(placement, type)), showTimeoutMs);
+            const OUTCOME = await withTimeout(
+                Promise.resolve(adapter.show(placement, type)),
+                showTimeoutMs,
+            );
             if (OUTCOMES[type].includes(OUTCOME)) {
                 RESULT.status = OUTCOME;
             } else {

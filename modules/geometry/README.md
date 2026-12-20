@@ -136,7 +136,18 @@ if (SweptCircleContact.cast(rx, ry, vx, vy, r, SweptCircleContact.policies.relat
         HIT.ny = fallbackY;
     }
     LIST.clear().add(HIT.nx, HIT.ny, 0, contactKey(CONTACT_USER, otherNumber));
-    SurfaceContactGeometry.slide(vx * (1 - HIT.t), vy * (1 - HIT.t), LIST, budget, true, gx, gy, pairKey, null, SLID);
+    SurfaceContactGeometry.slide(
+        vx * (1 - HIT.t),
+        vy * (1 - HIT.t),
+        LIST,
+        budget,
+        true,
+        gx,
+        gy,
+        pairKey,
+        null,
+        SLID,
+    );
 }
 ```
 

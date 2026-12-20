@@ -136,7 +136,8 @@ export interface DiagnosticTextarea {
     select(): void;
 }
 export type CopyDiagnosticResult =
-    { copied: true; method: 'clipboard' } | { copied: false; method: 'selection' | 'text'; text: string };
+    | { copied: true; method: 'clipboard' }
+    | { copied: false; method: 'selection' | 'text'; text: string };
 export function copyDiagnostic(
     text: string,
     options?: {
@@ -363,7 +364,10 @@ export interface DebugHost {
     /** `options` reaches the scene's `state` as given. */
     state(
         options?: unknown,
-    ): { scene: string | null; params: Record<string, string>; tick: number } & Record<string, unknown>;
+    ): { scene: string | null; params: Record<string, string>; tick: number } & Record<
+        string,
+        unknown
+    >;
     hash(): unknown;
     /** Disposes the scene and restores `performance.now` if the scene froze it. */
     dispose(): void;
@@ -372,7 +376,10 @@ export interface DebugHost {
 export function installDebugHost(options: {
     scenes: Record<
         string,
-        (params: Record<string, string>, context: DebugSceneContext) => DebugScene | void | Promise<DebugScene | void>
+        (
+            params: Record<string, string>,
+            context: DebugSceneContext,
+        ) => DebugScene | void | Promise<DebugScene | void>
     >;
     search?: string;
     target?: object;

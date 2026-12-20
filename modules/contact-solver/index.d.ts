@@ -141,7 +141,13 @@ export class ContactSolver {
     /** DYNAMIC 몸의 표면 반사. */
     reflect(ev: ContactEvent, restitution: number): void;
     /** stuck 쌍에서 표시한 DYNAMIC 몸만 상대 접근 속도를 반사(둘 다면 반씩). 붙지 않음. */
-    bounce(ev: ContactEvent, moveI: boolean, moveJ: boolean, restitutionI: number, restitutionJ?: number): void;
+    bounce(
+        ev: ContactEvent,
+        moveI: boolean,
+        moveJ: boolean,
+        restitutionI: number,
+        restitutionJ?: number,
+    ): void;
     /** 게임이 vx·vy·flags를 직접 고친 몸을 지금 묶음 끝에 다시 cast. */
     touched(i: number): void;
     /** 남은 접촉을 기본 응답으로 풀고 모든 몸을 dt까지 옮긴 뒤 지형 밖으로 복구. */

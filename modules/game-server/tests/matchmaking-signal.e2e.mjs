@@ -8,7 +8,8 @@ const ORIGIN = 'http://localhost:8080';
 const SERVER = createServer();
 SERVER.listen(0, '127.0.0.1');
 await once(SERVER, 'listening');
-const URL = process.env.MATCHMAKING_TEST_URL ?? `ws://127.0.0.1:${SERVER.address().port}/matchmaking`;
+const URL =
+    process.env.MATCHMAKING_TEST_URL ?? `ws://127.0.0.1:${SERVER.address().port}/matchmaking`;
 const LOCAL = process.env.MATCHMAKING_TEST_URL
     ? null
     : attachMatchmakingEndpoint(SERVER, { games: ['numori', 'volley'], origins: [ORIGIN] });

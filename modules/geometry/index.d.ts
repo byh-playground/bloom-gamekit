@@ -16,7 +16,14 @@ export interface Bounds {
 /** 단순 다각형(자기 교차 없음) 안인지 짝수-홀수 규칙으로 판정합니다. 꼭짓점이 3개 미만이면 false, 경계 위는 정해지지 않습니다. */
 export function pointInSimplePolygon(x: number, y: number, points: Point[]): boolean;
 /** 점에서 선분 AB까지의 최단 거리. */
-export function pointSegmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number;
+export function pointSegmentDistance(
+    px: number,
+    py: number,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+): number;
 /** 점에서 폴리라인까지의 최단 거리. 선분이 없으면 1e9. */
 export function pointPolylineDistance(px: number, py: number, points: Point[]): number;
 /** 선분 AB와 CD의 교차(끝점 접촉 포함). 평행하면 겹쳐 있어도 false. */
@@ -53,7 +60,13 @@ export function segmentTouchesRect(
     y1: number,
 ): boolean;
 /** 다각형 가장자리 중 하나라도 직사각형에 닿는지. */
-export function polygonTouchesRect(points: Point[], x0: number, y0: number, x1: number, y1: number): boolean;
+export function polygonTouchesRect(
+    points: Point[],
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+): boolean;
 /** 두 다각형이 겹치는지(한쪽 꼭짓점이 다른 쪽 안이거나 가장자리 사이 거리 0.001 미만). */
 export function polygonsOverlap(a: Point[], b: Point[]): boolean;
 /** 두 다각형 가장자리끼리 닿거나 0.001 안으로 가까운지. */
@@ -79,7 +92,10 @@ export function polylineToRibbonPolygon(
     clampFn?: ((point: Point) => Point) | null,
 ): Point[];
 /** 두 점 사이의 거리. 좌표가 없거나 NaN이면 0으로 칩니다. */
-export function pointDistance(a: Partial<Point> | null | undefined, b: Partial<Point> | null | undefined): number;
+export function pointDistance(
+    a: Partial<Point> | null | undefined,
+    b: Partial<Point> | null | undefined,
+): number;
 /** `items` 중 `point`에 가장 가까운 것까지의 거리. 항목이 없으면 Infinity. */
 export function nearestPointDistance(
     point: Partial<Point> | null | undefined,
@@ -129,7 +145,12 @@ export const CONTACT_MAX_EDGE: number;
  * 접촉 키 = kind·2^50 + obstacle·2^22 + edge·4 + part (< 2^52, 안전 정수). 작을수록 같은 시각 동률에서 앞서고
  * 접촉 목록에서 먼저 옵니다.
  */
-export function contactKey(kind: 0 | 1 | 2 | 3, obstacle: number, edge?: number, part?: number): number;
+export function contactKey(
+    kind: 0 | 1 | 2 | 3,
+    obstacle: number,
+    edge?: number,
+    part?: number,
+): number;
 /**
  * 기본 동률 순위: (tieKey 하위·상위 32비트, contactKey 하위·상위 32비트, sign > 0 ? 1 : 0)의 FNV-1a를 murmur3 fmix32로
  * 마무리한 부호 없는 32비트 정수. 음수·비정수·안전 범위 밖 입력은 TypeError.
@@ -153,7 +174,10 @@ export class ContactHit {
     degenerate: boolean;
 }
 /** 더 이른(같은 시각 1e-10 안이면 키가 작은) 접촉. 둘 다 없으면 null. */
-export function earlierContact<T extends { t: number; key: number }>(best: T | null, hit: T | null): T | null;
+export function earlierContact<T extends { t: number; key: number }>(
+    best: T | null,
+    hit: T | null,
+): T | null;
 
 /** 접촉 하나: 법선·깊이·키(+ 다각형이면 거리, 원 장애물이면 그 원). */
 export class SurfaceContact {
@@ -173,7 +197,14 @@ export class ContactList {
     count: number;
     clear(): this;
     /** 끝에 하나 넣고 그 객체를 돌려줍니다. */
-    add(nx: number, ny: number, depth?: number, key?: number, distance?: number, obstacle?: unknown): SurfaceContact;
+    add(
+        nx: number,
+        ny: number,
+        depth?: number,
+        key?: number,
+        distance?: number,
+        obstacle?: unknown,
+    ): SurfaceContact;
 }
 
 /** 접촉 판정 정책. 사용자 정책도 같은 필드를 갖추면 됩니다. */
@@ -196,7 +227,10 @@ export interface CastOut {
 }
 
 export class SweptCircleContact {
-    static readonly policies: Readonly<{ surface: Readonly<SweptCirclePolicy>; relative: Readonly<SweptCirclePolicy> }>;
+    static readonly policies: Readonly<{
+        surface: Readonly<SweptCirclePolicy>;
+        relative: Readonly<SweptCirclePolicy>;
+    }>;
     /**
      * 원점의 점이 상대 위치 (rx, ry)에서 속도 (vx, vy)로 반지름 r인 원에 처음 들어가면 true이고 `out`에 t·법선·degenerate를
      * 씁니다. 닿지 않으면 false이고 `out`은 그대로입니다.
@@ -214,7 +248,15 @@ export class SweptCircleContact {
 
 export class SurfaceContactGeometry {
     /** 선분 AB 위에서 (x, y)에 가장 가까운 점을 `out`에 씁니다. */
-    static closest<T extends Point>(ax: number, ay: number, bx: number, by: number, x: number, y: number, out: T): T;
+    static closest<T extends Point>(
+        ax: number,
+        ay: number,
+        bx: number,
+        by: number,
+        x: number,
+        y: number,
+        out: T,
+    ): T;
     /** 정적 원에 닿으면 true이고 `out`에 t·법선·`key`·`obstacle`을 씁니다. */
     static circleCast(
         x: number,
@@ -311,7 +353,10 @@ export interface ObstacleFieldOptions<
 }
 
 /** 정적 장애물 장: 다각형 + 원 + 월드 경계. 자리·선분 통과 가능 여부를 답합니다. `ignoreId`는 원 id(정수) 또는 null입니다. */
-export class ObstacleField<P extends PolygonObstacle = PolygonObstacle, C extends CircleObstacle = CircleObstacle> {
+export class ObstacleField<
+    P extends PolygonObstacle = PolygonObstacle,
+    C extends CircleObstacle = CircleObstacle,
+> {
     constructor(options: ObstacleFieldOptions<P, C>);
     readonly width: number;
     readonly height: number;
@@ -325,7 +370,14 @@ export class ObstacleField<P extends PolygonObstacle = PolygonObstacle, C extend
     /** 원 장애물 목록을 통째로 바꾸고 `version`을 올립니다(색인 버퍼는 재사용). 목록은 복사하지 않습니다. */
     setCircles(circles: C[]): void;
     /** 돌려주는 배열은 재사용하므로 다음 조회 때 덮어씁니다. */
-    obstacles(x0: number, y0: number, x1: number, y1: number, pad: number, ignoreId: number | null): C[];
+    obstacles(
+        x0: number,
+        y0: number,
+        x1: number,
+        y1: number,
+        pad: number,
+        ignoreId: number | null,
+    ): C[];
     /** 다각형과 월드 경계만 본 원의 자리 검사. 다각형이 없으면 항상 true. */
     polygonCircleClear(x: number, y: number, r?: number): boolean;
     /** 다각형과 월드 경계만 본 선분 이동 검사. 다각형이 없으면 항상 true. */
@@ -358,7 +410,14 @@ export class ObstacleField<P extends PolygonObstacle = PolygonObstacle, C extend
         outerRadius: number,
         ignoreId?: number | null,
     ): 0 | 1 | 2;
-    departureClear(x: number, y: number, tx: number, ty: number, r: number, ignoreId?: number | null): boolean;
+    departureClear(
+        x: number,
+        y: number,
+        tx: number,
+        ty: number,
+        r: number,
+        ignoreId?: number | null,
+    ): boolean;
     /** 다각형·원 모두 빈 가장 가까운 자리를 `out`에 쓰고 true. 없으면 false. */
     nearestExterior(x: number, y: number, r: number, ignoreId: number | null, out: Point): boolean;
 }
@@ -395,7 +454,14 @@ export type SolveMode = 'steer' | 'stop' | 'project';
 export class SurfaceMotion<Body extends object = object> {
     constructor(field: ObstacleField, options?: SurfaceMotionOptions);
     readonly field: ObstacleField;
-    clear(x: number, y: number, tx: number, ty: number, r: number, ignoreId?: number | null): boolean;
+    clear(
+        x: number,
+        y: number,
+        tx: number,
+        ty: number,
+        r: number,
+        ignoreId?: number | null,
+    ): boolean;
     /** 지금 닿았거나 `epsilon`(기본 2/fixedPoint) 안의 접촉을 키 순서로 `list`에 채웁니다(먼저 비움). */
     contacts(
         x: number,
@@ -406,7 +472,15 @@ export class SurfaceMotion<Body extends object = object> {
         epsilon?: number,
     ): ContactList;
     /** 가장 먼저 닿는 접촉. 닿으면 true이고 `out`에 씁니다. */
-    cast(x: number, y: number, vx: number, vy: number, r: number, ignoreId: number | null, out: ContactHit): boolean;
+    cast(
+        x: number,
+        y: number,
+        vx: number,
+        vy: number,
+        r: number,
+        ignoreId: number | null,
+        out: ContactHit,
+    ): boolean;
     /** 겹친 원을 가장 가까운 빈 자리로 옮겨 `out`에 씁니다(못 옮기면 제자리). */
     recover<T extends Point>(x: number, y: number, r: number, ignoreId: number | null, out: T): T;
     /** `whole`이면 끝까지 갈 수 있을 때만 `out`을 쓰고 true, 아니면 갈 수 있는 끝까지 쓰고 true. */

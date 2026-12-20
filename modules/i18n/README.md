@@ -45,7 +45,10 @@ export const LOCALE = createLocale({
 // 화면 문구: 정의할 때 모든 짝을 검사합니다.
 export const CLUB = LOCALE.messages({
     title: { ko: '팀 관리', en: 'Team' },
-    drawJoined: { ko: ({ name }) => `${name} 선수가 팀에 합류했어요.`, en: ({ name }) => `${name} joined the team.` },
+    drawJoined: {
+        ko: ({ name }) => `${name} 선수가 팀에 합류했어요.`,
+        en: ({ name }) => `${name} joined the team.`,
+    },
 });
 CLUB.drawJoined({ name: card.name });
 

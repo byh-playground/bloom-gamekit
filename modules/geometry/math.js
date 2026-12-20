@@ -17,7 +17,8 @@ export function pointInSimplePolygon(x, y, points) {
     for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
         const A = points[i],
             B = points[j];
-        const HIT = A.y > y !== B.y > y && x < ((B.x - A.x) * (y - A.y)) / (B.y - A.y || 1e-9) + A.x;
+        const HIT =
+            A.y > y !== B.y > y && x < ((B.x - A.x) * (y - A.y)) / (B.y - A.y || 1e-9) + A.x;
         if (HIT) {
             inside = !inside;
         }
@@ -41,7 +42,17 @@ export function pointSegmentDistance(px, py, ax, ay, bx, by) {
 export function pointPolylineDistance(px, py, points) {
     let best = 1e9;
     for (let i = 0; i < points.length - 1; i++) {
-        best = Math.min(best, pointSegmentDistance(px, py, points[i].x, points[i].y, points[i + 1].x, points[i + 1].y));
+        best = Math.min(
+            best,
+            pointSegmentDistance(
+                px,
+                py,
+                points[i].x,
+                points[i].y,
+                points[i + 1].x,
+                points[i + 1].y,
+            ),
+        );
     }
     return best;
 }
@@ -78,7 +89,12 @@ export function segmentDistance(ax, ay, bx, by, cx, cy, dx, dy) {
 
 /** 선분이 닫힌 직사각형에 닿는지(분리축 판정, 거의 닿음도 닿음으로 칩니다). */
 export function segmentTouchesRect(ax, ay, bx, by, x0, y0, x1, y1) {
-    if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) {
+    if (
+        Math.max(ax, bx) < x0 ||
+        Math.min(ax, bx) > x1 ||
+        Math.max(ay, by) < y0 ||
+        Math.min(ay, by) > y1
+    ) {
         return false;
     }
     const DX = bx - ax,

@@ -19,7 +19,9 @@ const FACE_PART_PIXELS = 128;
 const CHEEK_PIXELS = 64;
 const MAX_DISPLAY_TO_IMAGE_SCALE = 0.5;
 // A unit circle squashed to each cheek when drawn; white so withColor gives it the cheek colour.
-const CHEEK_OPERATIONS = Object.freeze([{ fill: '#ffffff', opacity: 1, path: ellipsePath(0, 0, 1, 1) }]);
+const CHEEK_OPERATIONS = Object.freeze([
+    { fill: '#ffffff', opacity: 1, path: ellipsePath(0, 0, 1, 1) },
+]);
 
 function tracePath(target, path) {
     for (const [COMMAND, ...N] of path) {
@@ -120,7 +122,13 @@ function rasterise(operations, pixelsPerUnit) {
             C.stroke(PATH);
         }
     }
-    return { canvas: CANVAS, x: X, y: Y, width: WIDTH / pixelsPerUnit, height: HEIGHT / pixelsPerUnit };
+    return {
+        canvas: CANVAS,
+        x: X,
+        y: Y,
+        width: WIDTH / pixelsPerUnit,
+        height: HEIGHT / pixelsPerUnit,
+    };
 }
 
 // Draw operations baked into images on the device's texture atlas, uploaded once outside game frames. The device
@@ -208,10 +216,16 @@ export class FaceOverlay {
         for (const FACE of faces) {
             const PARTS = faceParts(FACE);
             for (const OPERATIONS of [...PARTS.eyes, PARTS.mouth]) {
-                PICTURES.set(OPERATIONS, { operations: OPERATIONS, pixelsPerUnit: FACE_PART_PIXELS });
+                PICTURES.set(OPERATIONS, {
+                    operations: OPERATIONS,
+                    pixelsPerUnit: FACE_PART_PIXELS,
+                });
             }
         }
-        PICTURES.set(CHEEK_OPERATIONS, { operations: CHEEK_OPERATIONS, pixelsPerUnit: CHEEK_PIXELS / 2 });
+        PICTURES.set(CHEEK_OPERATIONS, {
+            operations: CHEEK_OPERATIONS,
+            pixelsPerUnit: CHEEK_PIXELS / 2,
+        });
         this.images = new OperationImages(ctx, PICTURES);
     }
     // True while baked images can be drawn: prepared, the context ready, not disposed.
@@ -242,7 +256,10 @@ export class FaceOverlay {
     }
     drawImages(anchor, faceId, alpha, cheekColor, pixelsPerUnit) {
         const { gap: GAP, origins: ORIGINS } = facePartPlacement(anchor);
-        if (GAP * pixelsPerUnit > FACE_PART_PIXELS * MAX_DISPLAY_TO_IMAGE_SCALE || !this.images.ready) {
+        if (
+            GAP * pixelsPerUnit > FACE_PART_PIXELS * MAX_DISPLAY_TO_IMAGE_SCALE ||
+            !this.images.ready
+        ) {
             return false;
         }
         const PARTS = faceParts(faceId),

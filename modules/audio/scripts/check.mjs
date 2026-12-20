@@ -23,7 +23,8 @@ const ASSERT = (b, m) => {
 };
 async function verifySkipped(page, label) {
     const RESULT = await page.evaluate(async (label) => {
-        const { PresentationEventQueue: PRESENTATION_EVENT_QUEUE } = await import('/dist/presentation-events.js'),
+        const { PresentationEventQueue: PRESENTATION_EVENT_QUEUE } =
+                await import('/dist/presentation-events.js'),
             PLAYER = audioExample.player;
         const BEFORE = PLAYER.snapshot().played;
         const JOURNAL = new PRESENTATION_EVENT_QUEUE({
@@ -80,7 +81,10 @@ try {
             if (!FILE.startsWith(path.resolve(ROOT) + path.sep)) {
                 throw Error('path');
             }
-            res.setHeader('Content-Type', FILE.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8');
+            res.setHeader(
+                'Content-Type',
+                FILE.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8',
+            );
             res.end(await fs.readFile(FILE));
         } catch {
             res.writeHead(404).end();
@@ -98,7 +102,9 @@ try {
     REPORT.browser = await browser.version();
     const PAGE = await browser.newPage();
     PAGE.on('pageerror', (e) => REPORT.errors.push(String(e)));
-    await PAGE.goto('http://127.0.0.1:' + server.address().port + '/modules/audio/examples/index.html');
+    await PAGE.goto(
+        'http://127.0.0.1:' + server.address().port + '/modules/audio/examples/index.html',
+    );
     await PAGE.waitForFunction(() => window.audioExample);
     ASSERT(
         (await PAGE.evaluate(() => audioExample.player.snapshot())).state === 'locked',
@@ -191,7 +197,9 @@ try {
             'Offline output/end cleanup',
         );
     }
-    REPORT.checks.push('Offline real tone/noise/registered AudioBuffer, finite samples and dense peak');
+    REPORT.checks.push(
+        'Offline real tone/noise/registered AudioBuffer, finite samples and dense peak',
+    );
     REPORT.offlineVariation = await PAGE.evaluate(async () => {
         const {
             makeNoise: MAKE_NOISE,
@@ -303,7 +311,8 @@ try {
                 { fadeMs: 1 },
             );
             const OUT = await CONTEXT.startRendering();
-            TEXTURE['bandpassCrossings' + CENTER] = CROSSINGS(OUT.getChannelData(0), 0.2, 0.8) / 0.6;
+            TEXTURE['bandpassCrossings' + CENTER] =
+                CROSSINGS(OUT.getChannelData(0), 0.2, 0.8) / 0.6;
         }
         for (const OFFSET of [0, 700]) {
             const CONTEXT = new OfflineAudioContext(2, 48000, 48000),
@@ -337,7 +346,14 @@ try {
             RENDER_BED(
                 CONTEXT,
                 MIX.input,
-                NOISE_BED([{ kind: 'noise', hz: 1500, gain: 0.4, lfos: DEPTH ? [{ hz: 5, depth: DEPTH }] : [] }]),
+                NOISE_BED([
+                    {
+                        kind: 'noise',
+                        hz: 1500,
+                        gain: 0.4,
+                        lfos: DEPTH ? [{ hz: 5, depth: DEPTH }] : [],
+                    },
+                ]),
                 MAKE_NOISE(CONTEXT, 2000),
                 { fadeMs: 1 },
             );
@@ -427,14 +443,24 @@ try {
                         kind: 'buffer',
                         bufferId: 'step',
                         gain: 0.5,
-                        ...(WITH ? { compressor: { threshold: -35, ratio: 8, attackMs: 5, releaseMs: 100 } } : {}),
+                        ...(WITH
+                            ? {
+                                  compressor: {
+                                      threshold: -35,
+                                      ratio: 8,
+                                      attackMs: 5,
+                                      releaseMs: 100,
+                                  },
+                              }
+                            : {}),
                     },
                 ]),
                 MAKE_NOISE(CONTEXT),
                 { buffers: new Map([['step', STEP]]), fadeMs: 1 },
             );
             const OUT = (await CONTEXT.startRendering()).getChannelData(0);
-            LEVELED[WITH ? 'withDb' : 'withoutDb'] = 20 * Math.log10(RMS(OUT, 1.3, 1.9) / RMS(OUT, 0.3, 0.9));
+            LEVELED[WITH ? 'withDb' : 'withoutDb'] =
+                20 * Math.log10(RMS(OUT, 1.3, 1.9) / RMS(OUT, 0.3, 0.9));
         }
         for (const BAD of [
             { threshold: 5, ratio: 4 },
@@ -452,7 +478,8 @@ try {
                 );
                 LEVELED.badAccepted = true;
             } catch (error) {
-                LEVELED.badRejected = (LEVELED.badRejected ?? 0) + (error instanceof RangeError ? 1 : 0);
+                LEVELED.badRejected =
+                    (LEVELED.badRejected ?? 0) + (error instanceof RangeError ? 1 : 0);
             }
         }
         // 로우컷: 작은 스피커가 못 내고 찌그러짐만 만드는 초저음을 걷어 낸다. 40Hz는 크게 줄고 400Hz는 그대로 지난다.
@@ -512,7 +539,14 @@ try {
                 RENDER_BED(
                     CONTEXT,
                     MIX.input,
-                    NOISE_BED([{ kind: 'buffer', bufferId: 'tone', gain: 0.25, ...(bands ? { eq: bands } : {}) }]),
+                    NOISE_BED([
+                        {
+                            kind: 'buffer',
+                            bufferId: 'tone',
+                            gain: 0.25,
+                            ...(bands ? { eq: bands } : {}),
+                        },
+                    ]),
                     MAKE_NOISE(CONTEXT),
                     { buffers: new Map([['tone', TONE_BUFFER]]), fadeMs: 1 },
                 );
@@ -528,7 +562,11 @@ try {
             EQUALIZER.highShelfLow = await RATIO(300, HIGH_SHELF);
             EQUALIZER.lowShelfBottom = await RATIO(40, LOW_SHELF);
             EQUALIZER.lowShelfTop = await RATIO(2000, LOW_SHELF);
-            const BANDS_9 = Array.from({ length: 9 }, () => ({ type: 'peaking', hz: 1000, gainDb: 1 }));
+            const BANDS_9 = Array.from({ length: 9 }, () => ({
+                type: 'peaking',
+                hz: 1000,
+                gainDb: 1,
+            }));
             for (const BAD of [
                 [{ type: 'bogus', hz: 1000, gainDb: 1 }],
                 [{ type: 'peaking', hz: 1000, gainDb: 40 }],
@@ -547,7 +585,8 @@ try {
                     );
                     EQUALIZER.badAccepted = true;
                 } catch (error) {
-                    EQUALIZER.badRejected = (EQUALIZER.badRejected ?? 0) + (error instanceof RangeError ? 1 : 0);
+                    EQUALIZER.badRejected =
+                        (EQUALIZER.badRejected ?? 0) + (error instanceof RangeError ? 1 : 0);
                 }
             }
         }
@@ -574,7 +613,10 @@ try {
         );
         const UP = V.crossings[1200] / V.crossings[0],
             DOWN = V.crossings[-1200] / V.crossings[0];
-        ASSERT(UP > 1.8 && UP < 2.2 && DOWN > 0.45 && DOWN < 0.55, 'Detune did not shift pitch by the requested cents');
+        ASSERT(
+            UP > 1.8 && UP < 2.2 && DOWN > 0.45 && DOWN < 0.55,
+            'Detune did not shift pitch by the requested cents',
+        );
         const T = V.texture;
         ASSERT(
             T.bandpassCrossings2000 / T.bandpassCrossings500 > 2.5 &&
@@ -609,7 +651,10 @@ try {
         );
         const LV = V.leveled;
         ASSERT(
-            LV.withoutDb > 24 && LV.withDb < LV.withoutDb - 8 && LV.badRejected === 4 && !LV.badAccepted,
+            LV.withoutDb > 24 &&
+                LV.withDb < LV.withoutDb - 8 &&
+                LV.badRejected === 4 &&
+                !LV.badAccepted,
             'Layer compressor did not even out the level or accepted a bad setting',
         );
         const U = V.buffered;
@@ -656,9 +701,15 @@ try {
             state: audioExample.player.snapshot(),
         };
     });
-    ASSERT(REPORT.live.state.state === 'running' && REPORT.live.peak > 1e-5, 'Live graph stayed silent');
+    ASSERT(
+        REPORT.live.state.state === 'running' && REPORT.live.peak > 1e-5,
+        'Live graph stayed silent',
+    );
     await PAGE.waitForTimeout(300);
-    ASSERT((await PAGE.evaluate(() => audioExample.player.snapshot())).voices === 0, 'Natural ended leaked voice');
+    ASSERT(
+        (await PAGE.evaluate(() => audioExample.player.snapshot())).voices === 0,
+        'Natural ended leaked voice',
+    );
     REPORT.checks.push('Actual gesture unlock and nonzero live analyser; natural ended cleanup');
     REPORT.liveBed = await PAGE.evaluate(async () => {
         const P = audioExample.player;
@@ -756,7 +807,9 @@ try {
             REPORT.journal.active === 0,
         'Confirmed SFX replayed/retained',
     );
-    REPORT.checks.push('Existing confirmed journal adapter: duplicate one-shot not replayed; natural finish');
+    REPORT.checks.push(
+        'Existing confirmed journal adapter: duplicate one-shot not replayed; natural finish',
+    );
     await PAGE.locator('#dense').click();
     REPORT.dense = await PAGE.evaluate(() => audioExample.player.snapshot());
     REPORT.skippedBudget = await verifySkipped(PAGE, 'budget');
@@ -768,7 +821,10 @@ try {
         'Budget/priority failed',
     );
     await PAGE.waitForTimeout(450);
-    ASSERT((await PAGE.evaluate(() => audioExample.player.snapshot())).voices === 0, 'Dense voices retained');
+    ASSERT(
+        (await PAGE.evaluate(() => audioExample.player.snapshot())).voices === 0,
+        'Dense voices retained',
+    );
     REPORT.checks.push('Category/global voice budget, drops and higher-priority admission');
     await PAGE.locator('#mute').click();
     await PAGE.locator('#tap').click();
@@ -788,7 +844,9 @@ try {
     await PAGE.waitForFunction(() => window.audioExample);
     REPORT.restored = await PAGE.evaluate(() => audioExample.player.snapshot());
     ASSERT(
-        REPORT.restored.muted && Math.abs(REPORT.restored.volume - 0.33) < 1e-9 && REPORT.restored.state === 'locked',
+        REPORT.restored.muted &&
+            Math.abs(REPORT.restored.volume - 0.33) < 1e-9 &&
+            REPORT.restored.state === 'locked',
         'Volume/mute not restored or context created on reload',
     );
     REPORT.checks.push('Mute is measured silent; master controls persist; reload stays locked');
@@ -798,10 +856,15 @@ try {
     await PAGE.evaluate(() => audioExample.player.context.suspend());
     await PAGE.waitForTimeout(30);
     REPORT.suspended = await PAGE.evaluate(() => audioExample.player.snapshot());
-    ASSERT(REPORT.suspended.state === 'suspended' && REPORT.suspended.voices === 0, 'Suspension retained voices');
+    ASSERT(
+        REPORT.suspended.state === 'suspended' && REPORT.suspended.voices === 0,
+        'Suspension retained voices',
+    );
     await PAGE.locator('#tap').click();
     await PAGE.waitForFunction(
-        () => audioExample.player.snapshot().state === 'running' && audioExample.player.snapshot().played >= 2,
+        () =>
+            audioExample.player.snapshot().state === 'running' &&
+            audioExample.player.snapshot().played >= 2,
         null,
         {
             timeout: 5000,
@@ -824,7 +887,10 @@ try {
             },
         };
     });
-    ASSERT(REPORT.resumed.state.state === 'running' && REPORT.resumed.meter.peak > 1e-5, 'Gesture resume silent');
+    ASSERT(
+        REPORT.resumed.state.state === 'running' && REPORT.resumed.meter.peak > 1e-5,
+        'Gesture resume silent',
+    );
     REPORT.checks.push(
         'Actual AudioContext suspend clears voices; next gesture resumes same context without stale playback',
     );
@@ -861,7 +927,9 @@ try {
         await new Promise((r) => server.close(r));
     }
     REPORT.elapsedMs = Date.now() - STARTED;
-    const OUTPUT = process.env.AUDIO_REPORT_PATH || path.join(os.tmpdir(), 'gamekit-audio-' + STARTED + '.json');
+    const OUTPUT =
+        process.env.AUDIO_REPORT_PATH ||
+        path.join(os.tmpdir(), 'gamekit-audio-' + STARTED + '.json');
     await fs.writeFile(OUTPUT, JSON.stringify(REPORT, null, 2) + '\n');
     console.log(
         JSON.stringify({

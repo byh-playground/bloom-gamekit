@@ -165,7 +165,10 @@ export class CheckpointHistory {
             }
         }
         const NEXT =
-            this.byteLength - expiredBytes - (this.records.get(state.tick)?.bytes.length ?? 0) + state.bytes.length;
+            this.byteLength -
+            expiredBytes -
+            (this.records.get(state.tick)?.bytes.length ?? 0) +
+            state.bytes.length;
         if (NEXT > this.maxBytes) {
             throw Object.assign(new RangeError('checkpoint history byte budget'), {
                 code: 'history-capacity',

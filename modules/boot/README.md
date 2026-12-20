@@ -120,7 +120,9 @@ bindBootProgress(BOOT, {
     progress: document.getElementById('loading-progress'),
     label: document.getElementById('loading-label'),
     text: (state) =>
-        state.failed ? '시작하지 못했습니다' : `${LABELS[state.stage] ?? ''} ${Math.round(state.overall * 100)}%`,
+        state.failed
+            ? '시작하지 못했습니다'
+            : `${LABELS[state.stage] ?? ''} ${Math.round(state.overall * 100)}%`,
 });
 try {
     // manifest 경로는 페이지 기준이므로 import도 같은 페이지 기준 URL을 씁니다.
@@ -142,18 +144,25 @@ try {
 `boot.js` 자신은 먼저 받아야 하므로 게임이 한 파일만 직접 검증해 import하고, 나머지는 `importPinnedModules`에 맡깁니다.
 
 ```js
-// lock = { version: '0.69.6', modules: { rendering: { file: 'rendering.js', sha256 }, ... } }
+// lock = { version: '0.69.7', modules: { rendering: { file: 'rendering.js', sha256 }, ... } }
 // version은 게임이 고정한 GameKit 버전 태그입니다. dist 커밋 해시는 lock에 남기더라도 보조 정보일 뿐 고정 수단이 아닙니다.
 const BASE = `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@${lock.version}/`;
 const { boot: BOOT_ENTRY, ...REST } = lock.modules;
-const { createBoot, bindBootProgress } = await importOneVerified(BASE + BOOT_ENTRY.file, BOOT_ENTRY.sha256); // 게임 코드
+const { createBoot, bindBootProgress } = await importOneVerified(
+    BASE + BOOT_ENTRY.file,
+    BOOT_ENTRY.sha256,
+); // 게임 코드
 const BOOT = createBoot({
     stages: [
         { id: 'sdk', weight: 3 },
         { id: 'art', weight: 5 },
     ],
 });
-bindBootProgress(BOOT, { progress, label, text: (state) => `게임 모듈 ${state.completed}/${state.total}` });
+bindBootProgress(BOOT, {
+    progress,
+    label,
+    text: (state) => `게임 모듈 ${state.completed}/${state.total}`,
+});
 const SDK = await BOOT.importPinnedModules({ base: BASE, modules: REST }, { stage: 'sdk' }); // SDK.rendering.WebGLDevice …
 ```
 

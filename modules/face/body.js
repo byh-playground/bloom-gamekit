@@ -14,7 +14,9 @@ export function faceAnchor(compiled) {
             POINT = (id) => {
                 const SOCKET = SOCKETS[id];
                 if (!SOCKET) {
-                    throw new Error('Body is missing face socket ' + id + ' (' + compiled.sourcePath + ')');
+                    throw new Error(
+                        'Body is missing face socket ' + id + ' (' + compiled.sourcePath + ')',
+                    );
                 }
                 return SOCKET.point;
             };

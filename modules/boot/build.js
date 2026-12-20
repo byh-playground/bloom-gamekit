@@ -177,7 +177,10 @@ function moduleSpecifiers(source, file) {
         if (IS(TOKEN, 'w', 'import')) {
             if (IS(NEXT, 'p', '(')) {
                 // 계산된 지정자는 빌드 시점에 알 수 없으므로 목록에 넣지 않습니다.
-                if (IS(TOKENS[i + 2], 's') && (IS(TOKENS[i + 3], 'p', ')') || IS(TOKENS[i + 3], 'p', ','))) {
+                if (
+                    IS(TOKENS[i + 2], 's') &&
+                    (IS(TOKENS[i + 3], 'p', ')') || IS(TOKENS[i + 3], 'p', ','))
+                ) {
                     FOUND.push(TOKENS[i + 2].v);
                 }
             } else if (IS(NEXT, 's')) {
@@ -238,7 +241,10 @@ export function listModuleGraph({ root, entry, ...rest }) {
     for (let index = 0; index < ORDER.length; index++) {
         const FILE = ORDER[index];
         const FILE_URL = new URL(FILE, ROOT_URL);
-        for (const SPECIFIER of moduleSpecifiers(readFileSync(fileURLToPath(FILE_URL), 'utf8'), FILE)) {
+        for (const SPECIFIER of moduleSpecifiers(
+            readFileSync(fileURLToPath(FILE_URL), 'utf8'),
+            FILE,
+        )) {
             if (EXTERNAL.test(SPECIFIER)) {
                 continue;
             }

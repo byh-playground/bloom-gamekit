@@ -140,7 +140,15 @@ export class SurfaceMotion {
         const POLYGONS = FIELD.polygons.query(x, y, x, y, r + epsilon),
             POLYGON_INDEX = FIELD.polygons.found;
         for (let k = 0; k < POLYGONS.length; k++) {
-            SurfaceContactGeometry.polygonContacts(x, y, r, POLYGONS[k].points, POLYGON_INDEX[k], epsilon, list);
+            SurfaceContactGeometry.polygonContacts(
+                x,
+                y,
+                r,
+                POLYGONS[k].points,
+                POLYGON_INDEX[k],
+                epsilon,
+                list,
+            );
         }
         const CIRCLES = FIELD.obstacles(x, y, x, y, r + epsilon, ignoreId);
         for (let k = 0; k < CIRCLES.length; k++) {
@@ -344,7 +352,12 @@ export class SurfaceMotion {
             const ITEMS = LIST.items;
             for (let i = 0; i < LIST.count; i++) {
                 const C = ITEMS[i];
-                this.#consider(LIST, QUANTUM, C.nx * (C.depth + QUANTUM), C.ny * (C.depth + QUANTUM));
+                this.#consider(
+                    LIST,
+                    QUANTUM,
+                    C.nx * (C.depth + QUANTUM),
+                    C.ny * (C.depth + QUANTUM),
+                );
             }
             for (let i = 0; i < LIST.count; i++) {
                 for (let j = i + 1; j < LIST.count; j++) {
@@ -356,7 +369,12 @@ export class SurfaceMotion {
                     }
                     const AD = A.depth + QUANTUM,
                         BD = B.depth + QUANTUM;
-                    this.#consider(LIST, QUANTUM, (AD * B.ny - A.ny * BD) / DEN, (A.nx * BD - AD * B.nx) / DEN);
+                    this.#consider(
+                        LIST,
+                        QUANTUM,
+                        (AD * B.ny - A.ny * BD) / DEN,
+                        (A.nx * BD - AD * B.nx) / DEN,
+                    );
                 }
             }
             if (this.#deltaBest === Infinity || Math.sqrt(this.#deltaBest) > remaining + 1e-7) {
@@ -386,7 +404,18 @@ export class SurfaceMotion {
     advance(x, y, tx, ty, r, ignoreId, whole, out) {
         const END_X = this.round(tx),
             END_Y = this.round(ty);
-        if (this.field.segmentClear(x, y, END_X, END_Y, r, ignoreId, !whole && (x !== END_X || y !== END_Y), 0)) {
+        if (
+            this.field.segmentClear(
+                x,
+                y,
+                END_X,
+                END_Y,
+                r,
+                ignoreId,
+                !whole && (x !== END_X || y !== END_Y),
+                0,
+            )
+        ) {
             out.x = END_X;
             out.y = END_Y;
             return true;
@@ -548,7 +577,13 @@ export class SurfaceMotion {
             this.solve(x, y, x, y, r, ignoreId, 'project', tieKey, out);
             return true;
         }
-        if (S.verified && S.ignoreId === ignoreId && S.signature === this.field.version && S.x === x && S.y === y) {
+        if (
+            S.verified &&
+            S.ignoreId === ignoreId &&
+            S.signature === this.field.version &&
+            S.x === x &&
+            S.y === y
+        ) {
             return false;
         }
         this.solve(S.x, S.y, x, y, r, ignoreId, 'project', tieKey, out);

@@ -11,7 +11,9 @@
             "startedAt": "2026-10-10T12:48:58.032Z",
             "scenario": "unlock → live waveform → confirmed journal → dense budget → mute/save → reload/resume → disposal",
             "errors": [],
-            "checks": ["Offline real tone/noise/registered AudioBuffer, finite samples and dense peak"],
+            "checks": [
+                "Offline real tone/noise/registered AudioBuffer, finite samples and dense peak"
+            ],
             "browser": "155.0.4283.45",
             "offline": [
                 {

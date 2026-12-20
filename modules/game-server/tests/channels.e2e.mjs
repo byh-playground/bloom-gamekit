@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { createChannelDirectory, createMemoryChannelInstance, createRelayRuntime } from '../../../dist/game-server.js';
+import {
+    createChannelDirectory,
+    createMemoryChannelInstance,
+    createRelayRuntime,
+} from '../../../dist/game-server.js';
 
 let now = 1000;
 let sequence = 0;
@@ -92,7 +96,8 @@ async function serveHost(id, maxChannels) {
 }
 
 function seat(entry) {
-    return HOSTS.find((host) => host.id === entry.route.instanceId).get(entry.route.channelId).seats;
+    return HOSTS.find((host) => host.id === entry.route.instanceId).get(entry.route.channelId)
+        .seats;
 }
 function claim(entry) {
     assert.equal(entry.status, 'assigned');
@@ -197,12 +202,18 @@ try {
     assert.equal((await SINGLE.assign(SOLO_REENTRY)).status, 'full');
     await SINGLE.setAccepting(C.id, true);
 
-    const SOLO_ENTRIES = await Promise.all(Array.from({ length: 9 }, () => SINGLE.assign(SOLO_REENTRY)));
+    const SOLO_ENTRIES = await Promise.all(
+        Array.from({ length: 9 }, () => SINGLE.assign(SOLO_REENTRY)),
+    );
     assert.deepEqual(
         SOLO_ENTRIES.map((entry) => entry.status),
         [...Array(8).fill('assigned'), 'full'],
     );
-    assert(SOLO_ENTRIES.slice(0, 8).every((entry) => entry.route.channelId === SOLO_REENTRY.previousChannelId));
+    assert(
+        SOLO_ENTRIES.slice(0, 8).every(
+            (entry) => entry.route.channelId === SOLO_REENTRY.previousChannelId,
+        ),
+    );
     assert.equal(SINGLE.list().length, 1);
 
     const D = await serveHost('node-d', 2);
@@ -239,7 +250,9 @@ try {
     assert.equal((await LEGACY.assign({ previousChannelId: 'unknown' })).status, 'assigned');
 
     console.log('24 concurrent admissions: 3 channels across 2 HTTP instances, no overbooking');
-    console.log('Original-channel reconnect, single slot race, expiry, retirement, tick isolation: PASS');
+    console.log(
+        'Original-channel reconnect, single slot race, expiry, retirement, tick isolation: PASS',
+    );
     console.log('Expired reentry, live battle avoidance, reset reuse, and legacy port: PASS');
 } finally {
     for (const { runtime: RUNTIME } of ROUTES.values()) {

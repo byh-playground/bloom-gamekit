@@ -1,7 +1,9 @@
 /** One text in every supported locale, side by side. A function member owns its locale's word order and particles. */
 export type TextPair = Record<string, string | ((values: any) => string)>;
 /** A validated message table. Reading a key that is not in the table throws. */
-export type Messages<T extends Record<string, TextPair>> = { readonly [K in keyof T]: (values?: object) => string };
+export type Messages<T extends Record<string, TextPair>> = {
+    readonly [K in keyof T]: (values?: object) => string;
+};
 export interface Locale {
     /** The page locale, decided once when created. */
     readonly locale: string;
@@ -17,7 +19,10 @@ export interface Locale {
     /** Grouped number in the page locale. */
     number(value: number): string;
     /** Picks `forms[Intl.PluralRules(locale).select(count)]`, falling back to `forms.other`. */
-    plural(count: number, forms: { other: string } & Partial<Record<Intl.LDMLPluralRule, string>>): string;
+    plural(
+        count: number,
+        forms: { other: string } & Partial<Record<Intl.LDMLPluralRule, string>>,
+    ): string;
 }
 /** `?<param>=` → saved choice → first matching browser language (primary subtag) → `fallback`. */
 export function resolveLocale(options: {

@@ -47,7 +47,10 @@ export async function exerciseDebugHost(page) {
                             options,
                             // Times read inside realTime come from the real clock, far below the virtual epoch.
                             ...(options?.times
-                                ? { times: TIMES.length, real: TIMES.every((time) => time < 10_000_000) }
+                                ? {
+                                      times: TIMES.length,
+                                      real: TIMES.every((time) => time < 10_000_000),
+                                  }
                                 : {}),
                         }),
                     };
@@ -142,7 +145,11 @@ export async function exerciseDebugHost(page) {
     assert.equal('times' in FIRST.plain, false);
     assert.deepEqual(SECOND.state, FIRST.state, 'the same address gives the same state');
     assert.equal(SECOND.pixels, FIRST.pixels, 'and the same picture');
-    assert.equal(FIRST.restored && SECOND.restored, true, 'dispose puts the real performance.now back');
+    assert.equal(
+        FIRST.restored && SECOND.restored,
+        true,
+        'dispose puts the real performance.now back',
+    );
     assert.deepEqual(
         R.clock.failed,
         { ready: false, restored: true },

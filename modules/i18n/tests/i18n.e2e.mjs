@@ -54,7 +54,9 @@ const SERVER = createServer(async (request, response) => {
         response.end(await readFile(resolve(ROOT, 'dist/i18n.js')));
         return;
     }
-    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(PAGE);
+    response
+        .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+        .end(PAGE);
 });
 let browser;
 try {
@@ -75,7 +77,11 @@ try {
         const PAGE_NOW = await CONTEXT.newPage();
         await PAGE_NOW.goto(ORIGIN + path);
         await PAGE_NOW.waitForFunction(() => window.__result);
-        return { context: CONTEXT, page: PAGE_NOW, result: await PAGE_NOW.evaluate(() => window.__result) };
+        return {
+            context: CONTEXT,
+            page: PAGE_NOW,
+            result: await PAGE_NOW.evaluate(() => window.__result),
+        };
     }
 
     // 1. 브라우저 언어(ko-KR → ko): 문구·정적 문구·<html lang>·조사가 든 함수 문구가 한국어다.
@@ -95,7 +101,10 @@ try {
     assert.match(run.result.pageTypo, /unknown message titel/);
 
     // 2. choose: 저장하고 ?lang=en으로 새로고침한다.
-    await Promise.all([run.page.waitForURL(/\?lang=en$/), run.page.evaluate(() => window.__choose('en'))]);
+    await Promise.all([
+        run.page.waitForURL(/\?lang=en$/),
+        run.page.evaluate(() => window.__choose('en')),
+    ]);
     await run.page.waitForFunction(() => window.__result);
     const CHOSEN = await run.page.evaluate(() => window.__result);
     assert.equal(CHOSEN.locale, 'en');
@@ -117,12 +126,18 @@ try {
     // 4. 격리 장면: 저장한 선택(en)을 읽지 않고, choose도 저장하지 않는다(주소로만 바뀐다).
     run = await open('/?iso=1', { saved: 'en' });
     assert.equal(run.result.locale, 'ko');
-    await Promise.all([run.page.waitForURL(/lang=en/), run.page.evaluate(() => window.__choose('en'))]);
+    await Promise.all([
+        run.page.waitForURL(/lang=en/),
+        run.page.evaluate(() => window.__choose('en')),
+    ]);
     await run.page.waitForFunction(() => window.__result);
     assert.equal(await run.page.evaluate(() => window.__result.locale), 'en');
     assert.equal(await run.page.evaluate(() => localStorage.getItem('game:locale')), 'en'); // 처음 심은 값 그대로
     await run.page.evaluate(() => localStorage.removeItem('game:locale'));
-    await Promise.all([run.page.waitForURL(/lang=ko/), run.page.evaluate(() => window.__choose('ko'))]);
+    await Promise.all([
+        run.page.waitForURL(/lang=ko/),
+        run.page.evaluate(() => window.__choose('ko')),
+    ]);
     await run.page.waitForFunction(() => window.__result);
     assert.equal(await run.page.evaluate(() => localStorage.getItem('game:locale')), null);
     await run.context.close();

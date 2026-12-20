@@ -81,7 +81,9 @@ function validBedEq(eq) {
                 typeof band === 'object' &&
                 EQ_TYPES.includes(band.type) &&
                 IN_RANGE(band.hz, 20, 20000) &&
-                (band.type === 'notch' ? band.gainDb === undefined : IN_RANGE(band.gainDb, -24, 24)) &&
+                (band.type === 'notch'
+                    ? band.gainDb === undefined
+                    : IN_RANGE(band.gainDb, -24, 24)) &&
                 (band.q === undefined || IN_RANGE(band.q, 0.1, 18)),
         )
     );
@@ -110,12 +112,16 @@ function validateBed(recipe) {
         if (
             (LAYER.kind !== 'noise' && LAYER.kind !== 'buffer') ||
             (LAYER.kind === 'buffer' && (typeof LAYER.bufferId !== 'string' || !LAYER.bufferId)) ||
-            ((LAYER.kind === 'noise' || LAYER.type !== undefined) && (!Number.isFinite(LAYER.hz) || LAYER.hz <= 0)) ||
+            ((LAYER.kind === 'noise' || LAYER.type !== undefined) &&
+                (!Number.isFinite(LAYER.hz) || LAYER.hz <= 0)) ||
             !Number.isFinite(LAYER.gain) ||
             LAYER.gain < 0 ||
             LAYER.gain > 1 ||
             !BED_FILTERS.includes(LAYER.type ?? 'lowpass') ||
-            !(LAYER.q === undefined || (Number.isFinite(LAYER.q) && LAYER.q > 0 && LAYER.q <= 30)) ||
+            !(
+                LAYER.q === undefined ||
+                (Number.isFinite(LAYER.q) && LAYER.q > 0 && LAYER.q <= 30)
+            ) ||
             !Number.isFinite(LAYER.pan ?? 0) ||
             Math.abs(LAYER.pan ?? 0) > 1 ||
             !Number.isFinite(LAYER.offsetMs ?? 0) ||
@@ -151,7 +157,9 @@ function clampPan(value) {
     return Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
 }
 function clampDetune(value) {
-    return Number.isFinite(value) ? Math.max(-MAX_DETUNE_CENTS, Math.min(MAX_DETUNE_CENTS, value)) : 0;
+    return Number.isFinite(value)
+        ? Math.max(-MAX_DETUNE_CENTS, Math.min(MAX_DETUNE_CENTS, value))
+        : 0;
 }
 // Moves an AudioParam from its current value to target over rampMs (instantly when rampMs <= 0).
 function rampParam(param, target, rampMs, now) {
@@ -164,7 +172,11 @@ function rampParam(param, target, rampMs, now) {
     param.linearRampToValueAtTime(target, now + rampMs / 1000);
 }
 export function makeNoise(context, noiseMs = AUDIO_DEFAULTS.synthesis.noiseMs) {
-    const BUFFER = context.createBuffer(1, Math.round((context.sampleRate * noiseMs) / 1000), context.sampleRate),
+    const BUFFER = context.createBuffer(
+            1,
+            Math.round((context.sampleRate * noiseMs) / 1000),
+            context.sampleRate,
+        ),
         DATA = BUFFER.getChannelData(0);
     let seed = 213341;
     for (let i = 0; i < DATA.length; i++) {
@@ -258,7 +270,10 @@ export function renderSound(
             source.type = LAYER.type;
             source.detune.value = CENTS;
             source.frequency.setValueAtTime(LAYER.hz, START);
-            source.frequency.exponentialRampToValueAtTime(Math.max(synthesis.minHz, LAYER.end), START + DURATION);
+            source.frequency.exponentialRampToValueAtTime(
+                Math.max(synthesis.minHz, LAYER.end),
+                START + DURATION,
+            );
             source.connect(GAIN);
         }
         GAIN.gain.setValueAtTime(0, START);
@@ -300,7 +315,14 @@ export function renderBed(
     destination,
     recipe,
     buffer,
-    { at = context.currentTime, scale = 1, level = 1, fadeMs = 0, buffers = new Map(), onEnded = () => {} } = {},
+    {
+        at = context.currentTime,
+        scale = 1,
+        level = 1,
+        fadeMs = 0,
+        buffers = new Map(),
+        onEnded = () => {},
+    } = {},
 ) {
     validateBed(recipe);
     for (const LAYER of recipe.layers) {
@@ -323,7 +345,10 @@ export function renderBed(
     for (const LAYER of recipe.layers) {
         // A noise layer always has a filter; a buffer layer (music, loops) has one only when a type is given.
         const SOURCE = context.createBufferSource(),
-            FILTER = LAYER.kind === 'noise' || LAYER.type !== undefined ? context.createBiquadFilter() : null,
+            FILTER =
+                LAYER.kind === 'noise' || LAYER.type !== undefined
+                    ? context.createBiquadFilter()
+                    : null,
             SAMPLE = LAYER.kind === 'buffer' ? buffers.get(LAYER.bufferId) : buffer,
             GAIN = context.createGain(),
             LFOS = LAYER.lfos ?? [],
@@ -360,7 +385,8 @@ export function renderBed(
             if (BAND.gainDb !== undefined) {
                 EQ_FILTER.gain.value = BAND.gainDb;
             }
-            EQ_FILTER.Q.value = BAND.q ?? (BAND.type === 'peaking' || BAND.type === 'notch' ? 1 : 0.7071);
+            EQ_FILTER.Q.value =
+                BAND.q ?? (BAND.type === 'peaking' || BAND.type === 'notch' ? 1 : 0.7071);
             tail.connect(EQ_FILTER);
             tail = EQ_FILTER;
             NODES.push(EQ_FILTER);
@@ -503,7 +529,9 @@ export function audioSettings(config = AUDIO_DEFAULTS) {
                 Object.keys(data.categories).some((name) => !(name in CATEGORIES)) ||
                 Object.keys(CATEGORIES).some((name) => !UNIT(data.categories[name]))
             ) {
-                throw new TypeError('audio settings must hold volume, muted and every category volume in 0..1');
+                throw new TypeError(
+                    'audio settings must hold volume, muted and every category volume in 0..1',
+                );
             }
         },
     };
@@ -518,7 +546,11 @@ function lowestVoice(voices, category) {
         if (category !== null && VOICE.category !== category) {
             continue;
         }
-        if (!low || VOICE.priority - low.priority < 0 || (VOICE.priority === low.priority && VOICE.at - low.at < 0)) {
+        if (
+            !low ||
+            VOICE.priority - low.priority < 0 ||
+            (VOICE.priority === low.priority && VOICE.at - low.at < 0)
+        ) {
             low = VOICE;
         }
     }
@@ -539,7 +571,11 @@ export class AudioPlayer {
             },
         };
         this.config = config;
-        if (!Number.isSafeInteger(config.maxVoices) || config.maxVoices < 1 || config.maxVoices > 64) {
+        if (
+            !Number.isSafeInteger(config.maxVoices) ||
+            config.maxVoices < 1 ||
+            config.maxVoices > 64
+        ) {
             throw new RangeError('maxVoices must be 1..64');
         }
         for (const C of Object.values(config.categories)) {
@@ -571,7 +607,9 @@ export class AudioPlayer {
         this.disposed = false;
         this.beds = new Map();
         this.buffers = new Map();
-        this.categoryVolumes = new Map(Object.entries(config.categories).map(([name, c]) => [name, c.volume]));
+        this.categoryVolumes = new Map(
+            Object.entries(config.categories).map(([name, c]) => [name, c.volume]),
+        );
         this.context = null;
         this.mix = null;
         this.noise = null;
@@ -589,7 +627,9 @@ export class AudioPlayer {
         };
         if (config.settings !== null) {
             if (!config.settings?.data || typeof config.settings.update !== 'function') {
-                throw new TypeError('settings must be a loaded save from createSave(audioSettings(config))');
+                throw new TypeError(
+                    'settings must be a loaded save from createSave(audioSettings(config))',
+                );
             }
             if (typeof config.onSaveError !== 'function') {
                 throw new TypeError('onSaveError is required with settings');
@@ -676,12 +716,18 @@ export class AudioPlayer {
         if (SETTINGS === null) {
             return Promise.resolve();
         }
-        const NEXT = { volume: this.volume, muted: this.muted, categories: Object.fromEntries(this.categoryVolumes) };
+        const NEXT = {
+            volume: this.volume,
+            muted: this.muted,
+            categories: Object.fromEntries(this.categoryVolumes),
+        };
         return SETTINGS.update((draft) => {
             if (
                 draft.volume === NEXT.volume &&
                 draft.muted === NEXT.muted &&
-                Object.entries(NEXT.categories).every(([name, value]) => draft.categories[name] === value)
+                Object.entries(NEXT.categories).every(
+                    ([name, value]) => draft.categories[name] === value,
+                )
             ) {
                 return false;
             }
@@ -760,7 +806,10 @@ export class AudioPlayer {
         const CATEGORY = this.config.categories[RECIPE.category],
             PRIORITY = RECIPE.priority ?? CATEGORY.priority,
             NOW = this.context.currentTime * 1000;
-        if (NOW - (this.lastCategory.get(RECIPE.category) ?? -Infinity) < (RECIPE.gapMs ?? CATEGORY.gapMs)) {
+        if (
+            NOW - (this.lastCategory.get(RECIPE.category) ?? -Infinity) <
+            (RECIPE.gapMs ?? CATEGORY.gapMs)
+        ) {
             this.metrics.dropped++;
             return null;
         }

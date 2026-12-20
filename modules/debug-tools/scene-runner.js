@@ -12,7 +12,9 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const ANGLE = Object.freeze({
-    swiftshader: Object.freeze({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }),
+    swiftshader: Object.freeze({
+        args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+    }),
     gpu: Object.freeze({
         args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu'],
         ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
@@ -79,7 +81,11 @@ function readArguments(argv) {
 // 같은 커밋이라도 작업 트리에 미커밋 변경이 있으면 다른 코드입니다. 표에 둘 다 보입니다.
 function describeCheckout(root) {
     const GIT = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-    return { root, commit: GIT(['rev-parse', '--short', 'HEAD']), dirty: GIT(['status', '--porcelain']) !== '' };
+    return {
+        root,
+        commit: GIT(['rev-parse', '--short', 'HEAD']),
+        dirty: GIT(['status', '--porcelain']) !== '',
+    };
 }
 
 // 표본 힙 프로파일러가 구간 동안 할당한 바이트(이미 수거된 것 포함)를 추정합니다.
@@ -102,7 +108,10 @@ async function sampleAllocation(cdp, operation) {
 }
 
 async function runScene(browser, side, options, capture, { viewport, ready }) {
-    const CONTEXT = await browser.newContext({ ...(viewport ? { viewport } : {}), deviceScaleFactor: 1 });
+    const CONTEXT = await browser.newContext({
+        ...(viewport ? { viewport } : {}),
+        deviceScaleFactor: 1,
+    });
     const PAGE = await CONTEXT.newPage(),
         PAGE_ERRORS = [];
     PAGE.on('pageerror', (error) => PAGE_ERRORS.push(error.message));
@@ -112,10 +121,14 @@ async function runScene(browser, side, options, capture, { viewport, ready }) {
         await PAGE.goto(`${URL_TEXT}${URL_TEXT.includes('?') ? '&' : '?'}debug=1&${side.query}`, {
             waitUntil: 'domcontentloaded',
         });
-        await PAGE.waitForFunction(() => globalThis.__bloomDebug?.error || globalThis.__bloomDebug?.ready, null, {
-            timeout: 600_000,
-            polling: 100,
-        });
+        await PAGE.waitForFunction(
+            () => globalThis.__bloomDebug?.error || globalThis.__bloomDebug?.ready,
+            null,
+            {
+                timeout: 600_000,
+                polling: 100,
+            },
+        );
         const ERROR = await PAGE.evaluate(() => globalThis.__bloomDebug.error);
         if (ERROR) {
             throw new Error(ERROR);
@@ -142,7 +155,10 @@ async function runScene(browser, side, options, capture, { viewport, ready }) {
         } else if (options.ticks) {
             await STEP(options.ticks);
         }
-        const STATE = await PAGE.evaluate((state) => globalThis.__bloomDebug.state(state), options.state);
+        const STATE = await PAGE.evaluate(
+            (state) => globalThis.__bloomDebug.state(state),
+            options.state,
+        );
         const HASH = await PAGE.evaluate(() => globalThis.__bloomDebug.hash());
         if (capture) {
             mkdirSync(dirname(capture), { recursive: true });
@@ -175,7 +191,11 @@ const PICK = (value, path) => path.split('.').reduce((item, key) => item?.[key],
  * @param {{width: number, height: number}} [options.viewport]
  */
 export async function runDebugScene({ chromium, argv, root, serve, ready, fields = [], viewport }) {
-    if (typeof chromium?.launch !== 'function' || typeof serve !== 'function' || typeof root !== 'string') {
+    if (
+        typeof chromium?.launch !== 'function' ||
+        typeof serve !== 'function' ||
+        typeof root !== 'string'
+    ) {
         throw new TypeError('runDebugScene needs chromium, root and serve');
     }
     const OPTIONS = readArguments(argv);
@@ -240,7 +260,9 @@ export async function runDebugScene({ chromium, argv, root, serve, ready, fields
                 run: `${run.side} #${run.round}`,
                 hash: run.hash,
                 ...Object.fromEntries(fields.map((field) => [field, PICK(run.state, field)])),
-                ...(run.heap ? { 'heap B/tick': run.heap.perTickBytes, 'render B': run.heap.renderBytes } : {}),
+                ...(run.heap
+                    ? { 'heap B/tick': run.heap.perTickBytes, 'render B': run.heap.renderBytes }
+                    : {}),
                 ...(run.pageErrors ? { pageErrors: run.pageErrors.length } : {}),
             })),
         );

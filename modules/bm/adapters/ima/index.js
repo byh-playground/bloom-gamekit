@@ -40,8 +40,13 @@ export function createImaAdapter({
     resumeLabel = '광고 계속 보기',
     closeLabel = '광고 닫기',
 } = {}) {
-    if (typeof adTagUrl !== 'function' && !(typeof adTagUrl === 'string' && adTagUrl.startsWith('https://'))) {
-        throw new TypeError('ima adTagUrl must be an https URL string or a function returning one.');
+    if (
+        typeof adTagUrl !== 'function' &&
+        !(typeof adTagUrl === 'string' && adTagUrl.startsWith('https://'))
+    ) {
+        throw new TypeError(
+            'ima adTagUrl must be an https URL string or a function returning one.',
+        );
     }
     for (const [NAME, VALUE] of [
         ['loadTimeoutMs', loadTimeoutMs],
@@ -156,43 +161,46 @@ export function createImaAdapter({
                 CONTAINER.initialize();
                 const LOADER = new IMA.AdsLoader(CONTAINER);
                 LOADER.addEventListener(IMA.AdErrorEvent.Type.AD_ERROR, failed);
-                LOADER.addEventListener(IMA.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, (event) => {
-                    try {
-                        manager = event.getAdsManager(VIDEO);
-                        const TYPES = IMA.AdEvent.Type;
-                        manager.addEventListener(IMA.AdErrorEvent.Type.AD_ERROR, failed);
-                        manager.addEventListener(TYPES.STARTED, () => {
-                            started = true;
-                            clearTimeout(timer);
-                            timer = setTimeout(() => finish('error'), playTimeoutMs);
-                        });
-                        manager.addEventListener(TYPES.PAUSED, () => {
-                            paused = true;
-                            RESUME.hidden = false;
-                        });
-                        for (const NAME of [TYPES.RESUMED, TYPES.STARTED]) {
-                            manager.addEventListener(NAME, () => {
-                                paused = false;
-                                RESUME.hidden = true;
+                LOADER.addEventListener(
+                    IMA.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED,
+                    (event) => {
+                        try {
+                            manager = event.getAdsManager(VIDEO);
+                            const TYPES = IMA.AdEvent.Type;
+                            manager.addEventListener(IMA.AdErrorEvent.Type.AD_ERROR, failed);
+                            manager.addEventListener(TYPES.STARTED, () => {
+                                started = true;
+                                clearTimeout(timer);
+                                timer = setTimeout(() => finish('error'), playTimeoutMs);
                             });
+                            manager.addEventListener(TYPES.PAUSED, () => {
+                                paused = true;
+                                RESUME.hidden = false;
+                            });
+                            for (const NAME of [TYPES.RESUMED, TYPES.STARTED]) {
+                                manager.addEventListener(NAME, () => {
+                                    paused = false;
+                                    RESUME.hidden = true;
+                                });
+                            }
+                            manager.addEventListener(TYPES.COMPLETE, () => finish(completed()));
+                            manager.addEventListener(TYPES.SKIPPED, () => finish('dismissed'));
+                            manager.addEventListener(TYPES.USER_CLOSE, () => finish('dismissed'));
+                            // 응답에 유효한 광고가 없으면 이 이벤트만 옵니다.
+                            manager.addEventListener(TYPES.ALL_ADS_COMPLETED, () =>
+                                finish(started ? completed() : 'unavailable'),
+                            );
+                            globalThis.addEventListener('resize', onResize);
+                            globalThis.addEventListener('focus', onReturn);
+                            document.addEventListener('visibilitychange', onReturn);
+                            manager.init(WIDTH, HEIGHT);
+                            manager.start();
+                        } catch {
+                            // VAST 응답이 잘못되면 init/start가 던질 수 있습니다. 광고가 시작되지 않은 경우입니다.
+                            failed();
                         }
-                        manager.addEventListener(TYPES.COMPLETE, () => finish(completed()));
-                        manager.addEventListener(TYPES.SKIPPED, () => finish('dismissed'));
-                        manager.addEventListener(TYPES.USER_CLOSE, () => finish('dismissed'));
-                        // 응답에 유효한 광고가 없으면 이 이벤트만 옵니다.
-                        manager.addEventListener(TYPES.ALL_ADS_COMPLETED, () =>
-                            finish(started ? completed() : 'unavailable'),
-                        );
-                        globalThis.addEventListener('resize', onResize);
-                        globalThis.addEventListener('focus', onReturn);
-                        document.addEventListener('visibilitychange', onReturn);
-                        manager.init(WIDTH, HEIGHT);
-                        manager.start();
-                    } catch {
-                        // VAST 응답이 잘못되면 init/start가 던질 수 있습니다. 광고가 시작되지 않은 경우입니다.
-                        failed();
-                    }
-                });
+                    },
+                );
                 timer = setTimeout(() => finish('unavailable'), loadTimeoutMs);
                 const REQUEST = new IMA.AdsRequest();
                 const TAG = typeof adTagUrl === 'function' ? adTagUrl(placement, type) : adTagUrl;

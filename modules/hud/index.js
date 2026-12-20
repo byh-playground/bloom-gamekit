@@ -22,7 +22,10 @@ export function resolveAnchorInto(camera, anchor, out) {
         throw new RangeError('margin outside viewport');
     }
     out.onScreen =
-        out.x >= MARGIN && out.x <= camera.width - MARGIN && out.y >= MARGIN && out.y <= camera.height - MARGIN;
+        out.x >= MARGIN &&
+        out.x <= camera.width - MARGIN &&
+        out.y >= MARGIN &&
+        out.y <= camera.height - MARGIN;
     out.visible = anchor.visible !== false && (anchor.clamp === true || out.onScreen);
     if (anchor.clamp === true) {
         out.x = Math.max(MARGIN, Math.min(camera.width - MARGIN, out.x));

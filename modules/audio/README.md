@@ -14,8 +14,15 @@
 ```js
 // bloom-takraw/src/runtime/audio.js (줄임)
 import { AudioPlayer, audioSettings } from '@bloom-gamekit/audio';
-const soundSettings = createSave({ ...audioSettings(TAKRAW_RUNTIME.audio), adapter: saveAdapter('settings') });
-audio = new AudioPlayer({ ...TAKRAW_RUNTIME.audio, settings: soundSettings, onSaveError: soundSaveFailed });
+const soundSettings = createSave({
+    ...audioSettings(TAKRAW_RUNTIME.audio),
+    adapter: saveAdapter('settings'),
+});
+audio = new AudioPlayer({
+    ...TAKRAW_RUNTIME.audio,
+    settings: soundSettings,
+    onSaveError: soundSaveFailed,
+});
 audio.unlock().then((ok) => ok && startBgm()); // 실제 제스처 안에서
 audio.startBed('bgm', { level: bgmLevel(), fadeMs: TAKRAW_RUNTIME.bgm.fadeMs });
 

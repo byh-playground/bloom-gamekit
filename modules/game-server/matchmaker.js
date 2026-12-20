@@ -115,8 +115,14 @@ export function createOneToOneMatchmaker({
                 QUEUES.delete(KEY);
             }
             const MATCH_ID = crypto.randomUUID();
-            const ROOM_CODE = String(crypto.getRandomValues(new Uint32Array(1))[0] % 10_000).padStart(4, '0');
-            const INVITE = { matchId: MATCH_ID, roomCode: ROOM_CODE, namespace: `${frame.gameCode}:match:${MATCH_ID}` };
+            const ROOM_CODE = String(
+                crypto.getRandomValues(new Uint32Array(1))[0] % 10_000,
+            ).padStart(4, '0');
+            const INVITE = {
+                matchId: MATCH_ID,
+                roomCode: ROOM_CODE,
+                namespace: `${frame.gameCode}:match:${MATCH_ID}`,
+            };
             CANDIDATE.peer = { other: client, role: 'host', invite: INVITE };
             client.peer = { other: CANDIDATE, role: 'join', invite: INVITE };
             for (const MEMBER of [CANDIDATE, client]) {
@@ -146,7 +152,11 @@ export function createOneToOneMatchmaker({
         if (!CLIENTS.has(client)) {
             return;
         }
-        if (typeof data !== 'string' || data.length > FRAME_LIMIT || ++client.packets > PACKET_LIMIT) {
+        if (
+            typeof data !== 'string' ||
+            data.length > FRAME_LIMIT ||
+            ++client.packets > PACKET_LIMIT
+        ) {
             end(client, 'invalid-frame');
             return;
         }
@@ -161,7 +171,11 @@ export function createOneToOneMatchmaker({
             end(client, 'cancelled');
         } else if (!client.key && frame?.type === 'join') {
             queue(client, frame);
-        } else if (client.peer && frame?.type === 'accept' && frame.matchId === client.peer.invite.matchId) {
+        } else if (
+            client.peer &&
+            frame?.type === 'accept' &&
+            frame.matchId === client.peer.invite.matchId
+        ) {
             client.ready = true;
             if (client.peer.other.ready) {
                 const OTHER = client.peer.other;

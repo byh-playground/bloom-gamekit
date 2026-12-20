@@ -18,14 +18,19 @@ const TYPES = {
 // 체크아웃 하나의 저장소 루트를 그대로 내보냅니다. 비교 쪽 체크아웃에서도 그 체크아웃의 dist를 씁니다.
 async function serve(root) {
     const SERVER = createServer(async (request, response) => {
-        const FILE = resolve(root, '.' + decodeURIComponent(new URL(request.url, 'http://local').pathname));
+        const FILE = resolve(
+            root,
+            '.' + decodeURIComponent(new URL(request.url, 'http://local').pathname),
+        );
         if (!FILE.startsWith(root + sep)) {
             response.writeHead(403).end();
             return;
         }
         try {
             const BYTES = await readFile(FILE);
-            response.writeHead(200, { 'content-type': TYPES[extname(FILE)] ?? 'application/octet-stream' });
+            response.writeHead(200, {
+                'content-type': TYPES[extname(FILE)] ?? 'application/octet-stream',
+            });
             response.end(BYTES);
         } catch {
             response.writeHead(404).end();
@@ -39,7 +44,9 @@ async function serve(root) {
 }
 
 const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
-const { runDebugScene: RUN_DEBUG_SCENE } = await import(pathToFileURL(join(ROOT, 'dist', 'debug-scene.mjs')).href);
+const { runDebugScene: RUN_DEBUG_SCENE } = await import(
+    pathToFileURL(join(ROOT, 'dist', 'debug-scene.mjs')).href
+);
 await RUN_DEBUG_SCENE({
     chromium,
     argv: process.argv.slice(2),

@@ -22,7 +22,10 @@ assert.equal(CODEC.decode(CODEC.encode(new Int32Array(0))).length, 0);
 const A = CODEC.encode([new Float64Array([1.25, 2.5]), { z: new Int16Array([7]) }]);
 assert.deepEqual(CODEC.encode([new Float64Array([1.25, 2.5]), { z: new Int16Array([7]) }]), A);
 // subarray는 보이는 범위만 인코딩
-assert.deepEqual([...CODEC.decode(CODEC.encode(new Int32Array([1, 2, 3, 4]).subarray(1, 3)))], [2, 3]);
+assert.deepEqual(
+    [...CODEC.decode(CODEC.encode(new Int32Array([1, 2, 3, 4]).subarray(1, 3)))],
+    [2, 3],
+);
 // 정규성: -0은 0으로, 비유한 값은 인코딩 거부
 const NEG_ZERO = CODEC.decode(CODEC.encode(new Float64Array([-0])));
 assert.ok(Object.is(NEG_ZERO[0], 0));
@@ -56,7 +59,10 @@ assert.throws(() => jsonCodec.encode({ a: new Int32Array(1) }), TypeError);
 // omitUndefined: 기본은 거부, 옵션이면 키를 건너뜀(배열 항목은 여전히 거부)
 assert.throws(() => binaryCodec.encode({ a: undefined }), TypeError);
 const OMIT = createValueCodec({ omitUndefined: true });
-assert.deepEqual(OMIT.decode(OMIT.encode({ a: undefined, b: 1, c: { d: undefined } })), { b: 1, c: {} });
+assert.deepEqual(OMIT.decode(OMIT.encode({ a: undefined, b: 1, c: { d: undefined } })), {
+    b: 1,
+    c: {},
+});
 assert.deepEqual(OMIT.encode({ a: undefined, b: 1 }), OMIT.encode({ b: 1 }));
 assert.throws(() => OMIT.encode([undefined]), TypeError);
 assert.throws(() => createValueCodec({ omitUndefined: 1 }), TypeError);

@@ -24,7 +24,10 @@ export const SHOTS = Object.freeze({
         kind: '프레이밍',
         horizon: 231,
         look: '장소와 인물의 위치 관계를 넓게 보여준다.',
-        subjects: [subject(357, 388, 0.64, 'midground'), subject(637, 330, 0.49, 'background', '피사체 B')],
+        subjects: [
+            subject(357, 388, 0.64, 'midground'),
+            subject(637, 330, 0.49, 'background', '피사체 B'),
+        ],
     },
     two: {
         ko: '투 숏',
@@ -32,7 +35,10 @@ export const SHOTS = Object.freeze({
         kind: '프레이밍',
         horizon: 190,
         look: '두 피사체를 한 프레임에 나란히 담는다.',
-        subjects: [subject(310, 509, 1.48, 'midground'), subject(654, 509, 1.48, 'midground', '피사체 B')],
+        subjects: [
+            subject(310, 509, 1.48, 'midground'),
+            subject(654, 509, 1.48, 'midground', '피사체 B'),
+        ],
     },
     ots: {
         ko: '어깨 너머 숏',
@@ -40,7 +46,10 @@ export const SHOTS = Object.freeze({
         kind: '시점',
         horizon: 189,
         look: '전경 인물 A의 어깨 너머로 중경 인물 B를 본다. A는 프레임 가장자리에서 일부 잘린다.',
-        subjects: [subject(39, 537, 2.85, 'foreground'), subject(631, 462, 1.43, 'midground', '피사체 B')],
+        subjects: [
+            subject(39, 537, 2.85, 'foreground'),
+            subject(631, 462, 1.43, 'midground', '피사체 B'),
+        ],
     },
     close: {
         ko: '클로즈업',
@@ -92,7 +101,11 @@ export function escapeHtml(value) {
 }
 export function makeComposition(preset) {
     const TEMPLATE = SHOTS[preset];
-    return { preset, showBackground: true, subjects: TEMPLATE.subjects.map((item) => ({ ...item })) };
+    return {
+        preset,
+        showBackground: true,
+        subjects: TEMPLATE.subjects.map((item) => ({ ...item })),
+    };
 }
 export function defaultSubject(index) {
     return subject(480, 420, 1, 'midground', `피사체 ${index + 1}`);
@@ -144,7 +157,11 @@ function dimensions(item, preset) {
 function order(composition) {
     return composition.subjects
         .map((item, index) => ({ item, index }))
-        .sort((a, b) => LAYER_KEYS.indexOf(a.item.layer) - LAYER_KEYS.indexOf(b.item.layer) || a.item.y - b.item.y);
+        .sort(
+            (a, b) =>
+                LAYER_KEYS.indexOf(a.item.layer) - LAYER_KEYS.indexOf(b.item.layer) ||
+                a.item.y - b.item.y,
+        );
 }
 export function hitSubject(composition, [x, y]) {
     const ENTRY = order(composition)
@@ -190,6 +207,8 @@ export function compositionCopy(composition) {
         return '';
     }
     const SPEC = SHOTS[composition.preset];
-    const LAYOUT = composition.subjects.map((item) => `${item.name || '피사체'} · ${LAYERS[item.layer]}`).join(' / ');
+    const LAYOUT = composition.subjects
+        .map((item) => `${item.name || '피사체'} · ${LAYERS[item.layer]}`)
+        .join(' / ');
     return `<dt>숏 프리셋 · ${SPEC.kind}</dt><dd><strong>${SPEC.ko} (${SPEC.en})</strong><br>${SPEC.look}</dd><dt>배치 · 깊이</dt><dd>${escapeHtml(LAYOUT || '표시된 피사체 없음')}</dd>`;
 }

@@ -183,7 +183,9 @@ export class StateMachine {
         for (const [NAME, STATE] of COMPILED) {
             for (const TARGET of STATE.to) {
                 if (!COMPILED.has(TARGET)) {
-                    throw new RangeError(`StateMachine ${NAME} leads to undefined state ${TARGET}.`);
+                    throw new RangeError(
+                        `StateMachine ${NAME} leads to undefined state ${TARGET}.`,
+                    );
                 }
             }
         }

@@ -81,7 +81,11 @@ Wrangler가 `BLOOM_RELAY_COMMIT`에 배포 소스 SHA를 주입합니다. 게임
 ```js
 // createCloudflareRelayAdapter의 readHealth 예시
 function readHealth(core, env) {
-    return { ...COMPATIBILITY, available: env.RELAY_ENABLED === '1', commit: env.BLOOM_RELAY_COMMIT };
+    return {
+        ...COMPATIBILITY,
+        available: env.RELAY_ENABLED === '1',
+        commit: env.BLOOM_RELAY_COMMIT,
+    };
 }
 ```
 

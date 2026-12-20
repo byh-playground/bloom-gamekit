@@ -215,7 +215,10 @@ function drawBlocking() {
 function setTool(next) {
     tool = next;
     for (const ITEM of TOOL_BUTTONS) {
-        ITEM.setAttribute('aria-pressed', String(ITEM.dataset.tool === tool || Number(ITEM.dataset.color) === color));
+        ITEM.setAttribute(
+            'aria-pressed',
+            String(ITEM.dataset.tool === tool || Number(ITEM.dataset.color) === color),
+        );
     }
     drawBlocking();
 }
@@ -230,7 +233,9 @@ function syncComposition() {
     if (!COMPOSITION && tool === 'move') {
         setTool('pen');
     }
-    byId('preset-summary').textContent = SPEC ? `${SPEC.ko} · ${SPEC.look}` : '용어를 고르면 기본 구도가 잡혀요.';
+    byId('preset-summary').textContent = SPEC
+        ? `${SPEC.ko} · ${SPEC.look}`
+        : '용어를 고르면 기본 구도가 잡혀요.';
     PRESET_BUTTON.textContent = SPEC ? '숏 바꾸기' : '숏 고르기';
     byId('proxy-tools').hidden = !COMPOSITION && !PREVIOUS_LAYOUTS.has(current());
     byId('add-proxy').hidden = byId('background').hidden = !COMPOSITION;
@@ -246,7 +251,10 @@ function syncComposition() {
     drawBlocking();
 }
 function rememberLayout() {
-    PREVIOUS_LAYOUTS.set(current(), current().composition ? structuredClone(current().composition) : undefined);
+    PREVIOUS_LAYOUTS.set(
+        current(),
+        current().composition ? structuredClone(current().composition) : undefined,
+    );
 }
 function layoutEdited() {
     syncComposition();
@@ -372,7 +380,10 @@ function point(event) {
     function axis(fraction, extent) {
         return Math.round(Math.max(0, Math.min(1, fraction)) * extent);
     }
-    return [axis((event.clientX - BOX.left) / BOX.width, WIDTH), axis((event.clientY - BOX.top) / BOX.height, HEIGHT)];
+    return [
+        axis((event.clientX - BOX.left) / BOX.width, WIDTH),
+        axis((event.clientY - BOX.top) / BOX.height, HEIGHT),
+    ];
 }
 CANVAS.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || draft || placement || !event.isPrimary) {
@@ -385,7 +396,14 @@ CANVAS.addEventListener('pointerdown', (event) => {
         syncComposition();
         if (activeProxy >= 0) {
             const ITEM = COMPOSITION.subjects[activeProxy];
-            placement = { id: event.pointerId, item: ITEM, start: START, x: ITEM.x, y: ITEM.y, moved: false };
+            placement = {
+                id: event.pointerId,
+                item: ITEM,
+                start: START,
+                x: ITEM.x,
+                y: ITEM.y,
+                moved: false,
+            };
             CANVAS.setPointerCapture(event.pointerId);
         }
         return;
@@ -516,7 +534,9 @@ function hasWork() {
     return Boolean(
         board.title ||
         board.shots.length > 1 ||
-        Object.entries(current()).some(([key, value]) => (key === 'strokes' ? value.length : value)),
+        Object.entries(current()).some(([key, value]) =>
+            key === 'strokes' ? value.length : value,
+        ),
     );
 }
 function replace(next) {
@@ -549,7 +569,11 @@ byId('file').onchange = async (event) => {
             status('보드를 열었어요. 그림과 메모를 이어서 편집할 수 있어요.');
         }
     } catch (error) {
-        status(error instanceof SyntaxError ? '컷노트에서 내보낸 파일인지 확인해 주세요.' : error.message);
+        status(
+            error instanceof SyntaxError
+                ? '컷노트에서 내보낸 파일인지 확인해 주세요.'
+                : error.message,
+        );
     }
 };
 function makeFile() {
@@ -558,7 +582,9 @@ function makeFile() {
         .replace(/[^\p{L}\p{N} _-]+/gu, '')
         .trim()
         .slice(0, 56);
-    return new File([handoffHtml(board)], `${TITLE || 'storyboard'}-컷노트.html`, { type: 'text/html' });
+    return new File([handoffHtml(board)], `${TITLE || 'storyboard'}-컷노트.html`, {
+        type: 'text/html',
+    });
 }
 function download(file) {
     const URL_VALUE = URL.createObjectURL(file);
@@ -573,7 +599,9 @@ function download(file) {
 }
 byId('export').onclick = () => download(makeFile());
 if (typeof navigator.canShare === 'function' && typeof navigator.share === 'function') {
-    const CAN_SHARE = navigator.canShare({ files: [new File([''], 'storyboard.html', { type: 'text/html' })] });
+    const CAN_SHARE = navigator.canShare({
+        files: [new File([''], 'storyboard.html', { type: 'text/html' })],
+    });
     if (CAN_SHARE) {
         byId('share').hidden = false;
         byId('share').onclick = async () => {

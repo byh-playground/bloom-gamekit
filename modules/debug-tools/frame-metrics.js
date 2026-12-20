@@ -49,7 +49,13 @@ export class FrameMetrics {
         stages = [],
         counters = [],
         now = () => performance.now(),
-        hitch: { capacity: hitchCapacity = 24, ms = 100, medianFactor = 2.5, maxMs = 1000, before = 3 } = {},
+        hitch: {
+            capacity: hitchCapacity = 24,
+            ms = 100,
+            medianFactor = 2.5,
+            maxMs = 1000,
+            before = 3,
+        } = {},
         trace: {
             counters: traceCounters = [],
             capacity: traceCapacity = 8,
@@ -57,7 +63,12 @@ export class FrameMetrics {
             after: traceAfter = 10,
         } = {},
     } = {}) {
-        if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 3600 || typeof now !== 'function') {
+        if (
+            !Number.isSafeInteger(capacity) ||
+            capacity < 1 ||
+            capacity > 3600 ||
+            typeof now !== 'function'
+        ) {
             throw new RangeError('Invalid frame metric capacity or clock');
         }
         if (
@@ -77,12 +88,20 @@ export class FrameMetrics {
         this.stages = names(stages);
         this.counters = names(counters);
         this.stageIndex = new Map(this.stages.map((name, index) => [name, index + 3]));
-        this.counterIndex = new Map(this.counters.map((name, index) => [name, index + 3 + this.stages.length]));
+        this.counterIndex = new Map(
+            this.counters.map((name, index) => [name, index + 3 + this.stages.length]),
+        );
         this.stride = 3 + this.stages.length + this.counters.length;
         this.samples = new Float64Array(this.stride * capacity);
         this.current = new Float64Array(this.stride);
         this.now = now;
-        this.hitchRule = Object.freeze({ capacity: hitchCapacity, ms, medianFactor, maxMs, before });
+        this.hitchRule = Object.freeze({
+            capacity: hitchCapacity,
+            ms,
+            medianFactor,
+            maxMs,
+            before,
+        });
         this.hitchRows = new Float64Array(hitchCapacity * (1 + before) * this.stride);
         this.hitchInfo = new Float64Array(hitchCapacity * HITCH_INFO);
         this.intervalWindow = new Float64Array(MEDIAN_WINDOW);
@@ -113,7 +132,9 @@ export class FrameMetrics {
         });
         this.traceColumns = Int32Array.from(TRACE_NAMES, (name) => this.counterIndex.get(name));
         this.traceRowsPerSlot = traceBefore + 1 + traceAfter;
-        this.traceRows = new Float64Array(this.traceRule.capacity * this.traceRowsPerSlot * this.stride);
+        this.traceRows = new Float64Array(
+            this.traceRule.capacity * this.traceRowsPerSlot * this.stride,
+        );
         this.traceInfo = new Float64Array(this.traceRule.capacity * TRACE_INFO);
         this.clear();
     }
@@ -149,7 +170,10 @@ export class FrameMetrics {
         this.skipNext = true;
     }
     beginFrame(timestampMs) {
-        if (!Number.isFinite(timestampMs) || (this.lastTimestampMs !== null && timestampMs < this.lastTimestampMs)) {
+        if (
+            !Number.isFinite(timestampMs) ||
+            (this.lastTimestampMs !== null && timestampMs < this.lastTimestampMs)
+        ) {
             throw new RangeError('Frame timestamp must be finite and monotonic');
         }
         if (this.active) {
@@ -341,7 +365,8 @@ export class FrameMetrics {
         const RULE = this.hitchRule,
             RESULT = [];
         for (let offset = 0; offset < this.hitchSize; offset++) {
-            const SLOT = (this.hitchWrite - this.hitchSize + offset + RULE.capacity) % RULE.capacity,
+            const SLOT =
+                    (this.hitchWrite - this.hitchSize + offset + RULE.capacity) % RULE.capacity,
                 INFO = SLOT * HITCH_INFO,
                 SEQUENCE = this.hitchInfo[INFO],
                 ROWS = SLOT * (1 + RULE.before) * this.stride,
@@ -391,7 +416,10 @@ export class FrameMetrics {
                 LINES.push(
                     '  before ' +
                         HITCH.before
-                            .map((frame) => `#${frame.sequence} ${ROUND_MS(frame.intervalMs)}ms${VALUES(frame)}`)
+                            .map(
+                                (frame) =>
+                                    `#${frame.sequence} ${ROUND_MS(frame.intervalMs)}ms${VALUES(frame)}`,
+                            )
                             .join(' | '),
                 );
             }
@@ -406,7 +434,8 @@ export class FrameMetrics {
         const RULE = this.traceRule,
             RESULT = [];
         for (let offset = 0; offset < this.traceSize; offset++) {
-            const SLOT = (this.traceWrite - this.traceSize + offset + RULE.capacity) % RULE.capacity,
+            const SLOT =
+                    (this.traceWrite - this.traceSize + offset + RULE.capacity) % RULE.capacity,
                 INFO = SLOT * TRACE_INFO,
                 FIRST = this.traceInfo[INFO],
                 MARK = this.traceInfo[INFO + 1],
@@ -432,7 +461,8 @@ export class FrameMetrics {
                 medianMs: MEDIAN,
                 maxIntervalMs: MAX,
                 maxFactor: MEDIAN > 0 ? MAX / MEDIAN : 0,
-                doubledIntervals: MEDIAN > 0 ? INTERVALS.filter((value) => value >= MEDIAN * 1.8).length : 0,
+                doubledIntervals:
+                    MEDIAN > 0 ? INTERVALS.filter((value) => value >= MEDIAN * 1.8).length : 0,
                 frames: FRAMES,
             });
         }
@@ -508,7 +538,8 @@ export class FrameMetrics {
         }
         const FRAMES = [];
         for (let offset = 0; offset < this.size; offset++) {
-            const INDEX = ((this.write - this.size + offset + this.capacity) % this.capacity) * this.stride;
+            const INDEX =
+                ((this.write - this.size + offset + this.capacity) % this.capacity) * this.stride;
             FRAMES.push(this.readRow(this.samples, INDEX, this.sequence - this.size + offset + 1));
         }
         const INTERVALS = FRAMES.map((frame) => frame.intervalMs).filter((value) => value > 0),
@@ -524,10 +555,16 @@ export class FrameMetrics {
             intervalMs: summary(INTERVALS),
             cpuMs: summary(FRAMES.map((frame) => frame.cpuMs)),
             stagesMs: Object.fromEntries(
-                this.stages.map((name) => [name, summary(FRAMES.map((frame) => frame.stagesMs[name]))]),
+                this.stages.map((name) => [
+                    name,
+                    summary(FRAMES.map((frame) => frame.stagesMs[name])),
+                ]),
             ),
             counts: Object.fromEntries(
-                this.counters.map((name) => [name, summary(FRAMES.map((frame) => frame.counts[name]))]),
+                this.counters.map((name) => [
+                    name,
+                    summary(FRAMES.map((frame) => frame.counts[name])),
+                ]),
             ),
             hitchTotal: this.hitchTotal,
             hitches: this.hitches(),

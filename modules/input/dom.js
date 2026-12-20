@@ -41,7 +41,10 @@ function gestureOptions(value) {
         doubleTapSlop: value.doubleTapSlop ?? 32,
     };
     for (const NAME of ['tap', 'doubleTap']) {
-        if (RESULT[NAME] !== undefined && (typeof RESULT[NAME] !== 'string' || !RESULT[NAME].length)) {
+        if (
+            RESULT[NAME] !== undefined &&
+            (typeof RESULT[NAME] !== 'string' || !RESULT[NAME].length)
+        ) {
             throw new TypeError(`gestures.${NAME} must be a nonempty action name`);
         }
     }
@@ -116,12 +119,18 @@ export function createDOMInput({
         !DOC?.addEventListener ||
         !keyboardTarget?.addEventListener
     ) {
-        throw new TypeError('target needs a DOM ownerDocument; keyboardTarget must be an EventTarget');
+        throw new TypeError(
+            'target needs a DOM ownerDocument; keyboardTarget must be an EventTarget',
+        );
     }
     if (!(state instanceof ActionState)) {
         throw new TypeError('state must be an ActionState');
     }
-    if (typeof excludeTarget !== 'string' && typeof excludeTarget !== 'function' && excludeTarget !== false) {
+    if (
+        typeof excludeTarget !== 'string' &&
+        typeof excludeTarget !== 'function' &&
+        excludeTarget !== false
+    ) {
         throw new TypeError('excludeTarget must be a selector, predicate or false');
     }
     if (typeof preventDefault !== 'boolean') {
@@ -165,7 +174,9 @@ export function createDOMInput({
         }
     };
     const INSIDE = (event) =>
-        event.composedPath?.().includes(target) || event.target === target || target.contains?.(event.target);
+        event.composedPath?.().includes(target) ||
+        event.target === target ||
+        target.contains?.(event.target);
     const EXCLUDED = (event) => {
         if (excludeTarget === false || excludeTarget === '') {
             return false;
@@ -396,7 +407,12 @@ export function createDOMInput({
         if (!canceled) {
             PREVENT(event);
         }
-        NOTIFY_POINTER(canceled ? 'cancel' : 'up', RECORD, event, canceled ? 'pointercancel' : undefined);
+        NOTIFY_POINTER(
+            canceled ? 'cancel' : 'up',
+            RECORD,
+            event,
+            canceled ? 'pointercancel' : undefined,
+        );
         if (!GESTURE) {
             return;
         }
@@ -423,7 +439,8 @@ export function createDOMInput({
             lastTap.pointerType === RECORD.pointerType &&
             GAP >= 0 &&
             GAP <= GESTURE.doubleTapMs &&
-            Math.hypot(event.clientX - lastTap.clientX, event.clientY - lastTap.clientY) <= GESTURE.doubleTapSlop;
+            Math.hypot(event.clientX - lastTap.clientX, event.clientY - lastTap.clientY) <=
+                GESTURE.doubleTapSlop;
         const TYPE = DOUBLE ? 'doubleTap' : 'tap';
         const ACTION = GESTURE[TYPE];
         lastTap = DOUBLE

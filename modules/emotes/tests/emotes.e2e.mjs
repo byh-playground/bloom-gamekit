@@ -108,9 +108,18 @@ try {
 
     await touch('touchStart', START);
     const TEASE = await center('#a footer [data-emote="2"]');
-    await touch('touchMove', { x: START.x + (TEASE.x - START.x) * 0.3, y: START.y + (TEASE.y - START.y) * 0.3 });
+    await touch('touchMove', {
+        x: START.x + (TEASE.x - START.x) * 0.3,
+        y: START.y + (TEASE.y - START.y) * 0.3,
+    });
     await PAGE.waitForSelector('#a footer [data-emote="2"][data-selected="true"]');
-    assert.deepEqual(await PAGE.locator('#a footer [data-emote]').allTextContents(), ['👋', '😜', '👍', '😆', '🥲']);
+    assert.deepEqual(await PAGE.locator('#a footer [data-emote]').allTextContents(), [
+        '👋',
+        '😜',
+        '👍',
+        '😆',
+        '🥲',
+    ]);
     await touch('touchEnd');
     await PAGE.waitForSelector('#b aside:first-child [data-emote="2"][aria-label="메롱"]');
     assert.equal(await PAGE.locator('#a aside:first-child [data-emote="2"]').count(), 1);
@@ -193,7 +202,9 @@ try {
     });
     assert.equal(await PAGE.locator('aside [data-emote], footer button').count(), 0);
     assert.deepEqual(ERRORS, []);
-    console.log('Emotes: WebRTC touch and mouse drag, cancellation, expiry, duplicate, mute and cleanup passed.');
+    console.log(
+        'Emotes: WebRTC touch and mouse drag, cancellation, expiry, duplicate, mute and cleanup passed.',
+    );
 } finally {
     await browser?.close();
     await new Promise((done) => SERVER.close(done));

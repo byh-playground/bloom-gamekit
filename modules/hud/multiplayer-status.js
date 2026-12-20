@@ -115,9 +115,15 @@ export class MultiplayerStatus {
         const BACKLOG = DIFFERENCE(RECEIVED, APPLIED);
         const BEHIND = DIFFERENCE(SERVER, APPLIED);
         const DISPLAY = data.interpolated === false ? APPLIED : (this.lastFrame?.display ?? null);
-        const BUFFER_MS = DIFFERENCE(APPLIED, DISPLAY) === null ? null : DIFFERENCE(APPLIED, DISPLAY) * this.tickMs;
+        const BUFFER_MS =
+            DIFFERENCE(APPLIED, DISPLAY) === null
+                ? null
+                : DIFFERENCE(APPLIED, DISPLAY) * this.tickMs;
         const ARRIVAL_AGE_MS = N(data.arrivalAgeMs);
-        const FRAME_WINDOW = Math.min(this.frames.length, this.frameCount - (PREV?.frameCount ?? this.frameCount));
+        const FRAME_WINDOW = Math.min(
+            this.frames.length,
+            this.frameCount - (PREV?.frameCount ?? this.frameCount),
+        );
         const FRAME_GAPS = [];
         for (let i = 0; i < FRAME_WINDOW; i++) {
             FRAME_GAPS.push(this.frames[(this.frameIndex - 1 - i) % this.frames.length]);
@@ -131,7 +137,9 @@ export class MultiplayerStatus {
                 : null;
         const FPS = SECONDS ? (this.frameCount - PREV.frameCount) / SECONDS : null;
         const STOPPED = PHASE !== 'playing' ? PHASE : null;
-        const HEADROOM = STOPPED ? null : measureTickHeadroom(now, data.needsTickAtMs, BACKLOG ?? 0);
+        const HEADROOM = STOPPED
+            ? null
+            : measureTickHeadroom(now, data.needsTickAtMs, BACKLOG ?? 0);
         const GATE = SAME_AUTHORITY ? data.server.gate : null;
         const STALLED_FRAME = FRAME_P99_MS !== null && FRAME_P99_MS >= 50;
         const STALLED_ARRIVAL = ARRIVAL_AGE_MS !== null && ARRIVAL_AGE_MS >= this.tickMs * 2.5;
@@ -164,7 +172,9 @@ export class MultiplayerStatus {
             next = 'serverSlow';
         } else if (
             BACKLOG === 0 &&
-            (HEADROOM !== null ? HEADROOM < 0 : STALLED_ARRIVAL && (this.holding || data.interpolated === false))
+            (HEADROOM !== null
+                ? HEADROOM < 0
+                : STALLED_ARRIVAL && (this.holding || data.interpolated === false))
         ) {
             next = 'tickWait';
         } else if (STALLED_ARRIVAL) {
@@ -177,7 +187,10 @@ export class MultiplayerStatus {
             this.votes = 0;
         }
         this.votes++;
-        const IMMEDIATE = STOPPED || CHANGED || ['catchingUp', 'tickWait', 'reportWait', 'syncing'].includes(next);
+        const IMMEDIATE =
+            STOPPED ||
+            CHANGED ||
+            ['catchingUp', 'tickWait', 'reportWait', 'syncing'].includes(next);
         const STATE = IMMEDIATE || this.votes >= 2 ? next : (this.current?.state ?? 'healthy');
         this.previous = {
             now,
@@ -321,7 +334,10 @@ export function mountMultiplayerStatusBadge(root, { locale = 'ko', styles = true
     let dict = locale === 'ko' ? KO : EN;
     function updateHeadroom(value) {
         const AMOUNT = Number.isFinite(value) ? Math.round(value) : null;
-        const LABEL = AMOUNT === null ? '—' : `${AMOUNT > 0 ? '+' : AMOUNT < 0 ? '−' : ''}${Math.abs(AMOUNT)}ms`;
+        const LABEL =
+            AMOUNT === null
+                ? '—'
+                : `${AMOUNT > 0 ? '+' : AMOUNT < 0 ? '−' : ''}${Math.abs(AMOUNT)}ms`;
         headroomText = LABEL;
         REPLACE(HEADROOM_TEXT, `TH ${LABEL}`);
         REPLACE(PAIRS.at(-1)[1], LABEL);

@@ -98,13 +98,21 @@ PR에서는 자격증명 없이 Worker 번들을 검사합니다. main에서는 
 채널마다 독립된 서버 런타임을 만들되, 실행 인스턴스 하나가 여러 채널을 호스팅할 수 있습니다. 한 채널의 공간 영역 분리/병합에는 쓰지 않습니다. 핀모리에서 채널당 정원 8명은 게임 설정이며 인스턴스당 채널 수·전체 채널 상한과 별개입니다.
 
 ```js
-import { createChannelDirectory, createMemoryChannelInstance, createRelayRuntime } from './vendor/game-server.js';
+import {
+    createChannelDirectory,
+    createMemoryChannelInstance,
+    createRelayRuntime,
+} from './vendor/game-server.js';
 
 const node = createMemoryChannelInstance({
     id: 'node-a',
     maxChannels: 2,
     seatOptions: { capacity: 8, reservationMs: 12_000, reconnectMs: 30_000 },
-    createChannel: (id) => createRelayRuntime({ tickMs: 100, createCore: () => createPinmoriRelay({ channelId: id }) }),
+    createChannel: (id) =>
+        createRelayRuntime({
+            tickMs: 100,
+            createCore: () => createPinmoriRelay({ channelId: id }),
+        }),
 });
 const directory = createChannelDirectory({
     instances: [node],

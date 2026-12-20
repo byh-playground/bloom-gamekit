@@ -23,7 +23,9 @@ export function triangulatePolygon(points) {
     }, 0);
     const SIGN = AREA >= 0 ? 1 : -1;
     const CONVEX = points.every(
-        (p, i) => crossAt(p, points[(i + 1) % points.length], points[(i + 2) % points.length]) * SIGN >= -1e-7,
+        (p, i) =>
+            crossAt(p, points[(i + 1) % points.length], points[(i + 2) % points.length]) * SIGN >=
+            -1e-7,
     );
     const INDICES = points.map((_, i) => i),
         TRIANGLES = [];

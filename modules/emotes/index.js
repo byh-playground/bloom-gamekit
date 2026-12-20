@@ -113,8 +113,10 @@ export function mountEmotes({
         return true;
     }
     for (const ITEM of items) {
-        const CHOICE = button(ITEM.label, renderIcon(ITEM, { target: 'wheel', playerId: options.localId }), () =>
-            play(ITEM.id),
+        const CHOICE = button(
+            ITEM.label,
+            renderIcon(ITEM, { target: 'wheel', playerId: options.localId }),
+            () => play(ITEM.id),
         );
         CHOICE.dataset.emote = ITEM.id;
         PANEL.append(CHOICE);
@@ -122,7 +124,9 @@ export function mountEmotes({
     ROOT.append(STYLE, TOGGLE, PANEL, MUTE);
     ROOT.addEventListener('pointerdown', (event) => event.stopPropagation());
     ROOT.addEventListener('click', (event) => event.stopPropagation());
-    const WHEEL = installWheel(TOGGLE, PANEL, Array.from(PANEL.children), (index) => play(items[index].id));
+    const WHEEL = installWheel(TOGGLE, PANEL, Array.from(PANEL.children), (index) =>
+        play(items[index].id),
+    );
     setMuted(false);
     controls.append(ROOT);
     function destroy() {

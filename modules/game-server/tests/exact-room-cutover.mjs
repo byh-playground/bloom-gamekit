@@ -5,7 +5,14 @@ import { ExactRoomCutover } from '../exact-room-cutover.js';
 function fixture(carrier = JSON) {
     let time = 10;
     const OWNER = { roomId: 'live-room', identity: {}, epoch: 7 };
-    const STATE = { current: OWNER, stopped: null, challenge: null, publications: 0, cancellations: 0, fences: 0 };
+    const STATE = {
+        current: OWNER,
+        stopped: null,
+        challenge: null,
+        publications: 0,
+        cancellations: 0,
+        fences: 0,
+    };
     const PORT = {
         readOwner: () => STATE.current,
         sendChallenge(_owner, challenge) {
@@ -41,7 +48,12 @@ function fixture(carrier = JSON) {
             };
         },
     };
-    const POLICY = new ExactRoomCutover({ port: PORT, now: () => time, nonce: () => 'challenge', timeoutMs: 20 });
+    const POLICY = new ExactRoomCutover({
+        port: PORT,
+        now: () => time,
+        nonce: () => 'challenge',
+        timeoutMs: 20,
+    });
     return {
         state: STATE,
         owner: OWNER,
@@ -73,7 +85,11 @@ for (const [LABEL, CARRIER] of [
         assert.equal(F.policy.accept(F.owner.identity, { ...CLOSED, epoch: 8 }), null);
         assert.equal(F.policy.accept(F.owner.identity, { ...CLOSED, nonce: 'stale' }), null);
         assert.equal(F.policy.accept(F.owner.identity, { ...CLOSED, tail: 'missing' }), null);
-        assert.deepEqual(F.policy.accept(F.owner.identity, CLOSED), { roomId: 'live-room', epoch: 7, through: 31 });
+        assert.deepEqual(F.policy.accept(F.owner.identity, CLOSED), {
+            roomId: 'live-room',
+            epoch: 7,
+            through: 31,
+        });
         assert.equal(F.policy.accept(F.owner.identity, CLOSED), null);
         assert.equal((await F.policy.resume(7)).status, 'unavailable');
         const [FIRST, SECOND] = await Promise.all([F.policy.resume(8), F.policy.resume(8)]);
@@ -104,7 +120,13 @@ test('a late prepared successor cannot publish and is cleaned up', async () => {
         });
     F.policy.request();
     F.state.stopped = 31;
-    assert.ok(F.policy.accept(F.owner.identity, { ...F.state.challenge, through: 31, tail: 'canonical-anchor' }));
+    assert.ok(
+        F.policy.accept(F.owner.identity, {
+            ...F.state.challenge,
+            through: 31,
+            tail: 'canonical-anchor',
+        }),
+    );
     assert.equal((await F.policy.resume(8)).status, 'failed-closed');
     release({
         publish: () => {

@@ -160,7 +160,8 @@
         SETTINGS.load().then(
             () => start(SETTINGS),
             (error) => {
-                document.querySelector('#status').textContent = `설정을 읽지 못했습니다: ${error.message}`;
+                document.querySelector('#status').textContent =
+                    `설정을 읽지 못했습니다: ${error.message}`;
             },
         );
         function start(settings) {
@@ -168,7 +169,8 @@
                 ...CONFIG,
                 settings,
                 onSaveError: (error) => {
-                    document.querySelector('#status').textContent = `설정을 저장하지 못했습니다: ${error.message}`;
+                    document.querySelector('#status').textContent =
+                        `설정을 저장하지 못했습니다: ${error.message}`;
                 },
             });
             let tick = 0;
@@ -180,9 +182,15 @@
                 },
             });
             const STATUS = () => {
-                document.querySelector('#status').textContent = JSON.stringify(PLAYER.snapshot(), null, 2);
+                document.querySelector('#status').textContent = JSON.stringify(
+                    PLAYER.snapshot(),
+                    null,
+                    2,
+                );
                 document.querySelector('#volume').value = Math.round(PLAYER.volume * 100);
-                document.querySelector('#mute').textContent = PLAYER.muted ? '음소거 해제' : '음소거';
+                document.querySelector('#mute').textContent = PLAYER.muted
+                    ? '음소거 해제'
+                    : '음소거';
             };
             document.querySelector('#tap').onclick = async () => {
                 await PLAYER.unlock();
@@ -256,12 +264,16 @@
                         const NOTE = Math.floor((i / RATE) * 4) % 3,
                             T = (i / RATE) % 0.5;
                         DATA[i] =
-                            Math.sin(2 * Math.PI * [261.6, 329.6, 392][NOTE] * (i / RATE)) * 0.4 * Math.exp(-T * 4);
+                            Math.sin(2 * Math.PI * [261.6, 329.6, 392][NOTE] * (i / RATE)) *
+                            0.4 *
+                            Math.exp(-T * 4);
                     }
                     PLAYER.setBuffer('demo-loop', BUFFER);
                     loop = PLAYER.startBed('loop', { level: 0.8, fadeMs: 400 });
                 }
-                document.querySelector('#loop').textContent = loop ? '음원 루프 끄기' : '음원 루프 켜기';
+                document.querySelector('#loop').textContent = loop
+                    ? '음원 루프 끄기'
+                    : '음원 루프 켜기';
                 STATUS();
             };
             document.querySelector('#swell').onclick = () => {

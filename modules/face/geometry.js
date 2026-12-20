@@ -44,7 +44,9 @@ export function operationBox(operation) {
     return BOX;
 }
 const STYLE_OF = (operation) =>
-    operation.fill ? 'f' + operation.fill + '/' + operation.opacity : 's' + operation.stroke + '/' + operation.width;
+    operation.fill
+        ? 'f' + operation.fill + '/' + operation.opacity
+        : 's' + operation.stroke + '/' + operation.width;
 const OVERLAPS = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 
 // One draw per colour: an operation joins the nearest earlier one of its style unless an operation drawn
@@ -52,7 +54,10 @@ const OVERLAPS = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a
 function mergeByStyle(operations) {
     const MERGED = [];
     for (const OPERATION of operations) {
-        const ENTRY = { operation: { ...OPERATION, path: [...OPERATION.path] }, box: operationBox(OPERATION) },
+        const ENTRY = {
+                operation: { ...OPERATION, path: [...OPERATION.path] },
+                box: operationBox(OPERATION),
+            },
             STYLE = STYLE_OF(OPERATION);
         let target = null;
         for (let index = MERGED.length - 1; index >= 0; index--) {
@@ -123,9 +128,18 @@ class FacePen {
     }
     glints(rx = 1, big = 0.3, small = 0.14, dy = 0) {
         for (const EYE of this.eyes) {
-            this.fill(EYE, ellipsePath(-0.3 * U * rx, dy * U - 0.35 * U, U * big, U * big), GLINT_COLOR);
+            this.fill(
+                EYE,
+                ellipsePath(-0.3 * U * rx, dy * U - 0.35 * U, U * big, U * big),
+                GLINT_COLOR,
+            );
             if (small) {
-                this.fill(EYE, ellipsePath(0.35 * U * rx, dy * U + 0.3 * U, U * small, U * small), GLINT_COLOR, 0.8);
+                this.fill(
+                    EYE,
+                    ellipsePath(0.35 * U * rx, dy * U + 0.3 * U, U * small, U * small),
+                    GLINT_COLOR,
+                    0.8,
+                );
             }
         }
     }
@@ -316,7 +330,12 @@ const TEMPERAMENT_DEFINITIONS = [
         pen.cheeks(1.15);
         pen.fill(pen.eyes[0], ellipsePath(0, 0, U * 1.1, U * 1.26), EYE_COLOR);
         pen.fill(pen.eyes[0], ellipsePath(-U * 0.3, -U * 0.4, U * 0.4, U * 0.4), GLINT_COLOR);
-        pen.fill(pen.eyes[0], ellipsePath(U * 0.35, U * 0.4, U * 0.17, U * 0.17), GLINT_COLOR, 0.85);
+        pen.fill(
+            pen.eyes[0],
+            ellipsePath(U * 0.35, U * 0.4, U * 0.17, U * 0.17),
+            GLINT_COLOR,
+            0.85,
+        );
         pen.arcUp(1, 1.2);
         pen.openMouth(W * 0.75, U * 1.4, true);
     },
@@ -337,7 +356,9 @@ const DEFINITIONS = new Map([
 ]);
 
 export const STATE_FACES = Object.freeze(Object.keys(STATE_DEFINITIONS));
-export const TEMPERAMENT_FACES = Object.freeze(TEMPERAMENT_DEFINITIONS.map((_define, index) => TEMPERAMENT_ID(index)));
+export const TEMPERAMENT_FACES = Object.freeze(
+    TEMPERAMENT_DEFINITIONS.map((_define, index) => TEMPERAMENT_ID(index)),
+);
 export const FACE_IDS = Object.freeze([...STATE_FACES, ...TEMPERAMENT_FACES]);
 
 function buildFaceParts(faceId) {
@@ -413,7 +434,9 @@ export function buildFace(faceId, anchor, cheekColor = null) {
 // SVG markup of the same face, for portraits that are plain SVG images.
 export function faceSvg(faceId, anchor, cheekColor = null) {
     const D = (path) =>
-        path.map(([command, ...numbers]) => command + numbers.map((n) => +n.toFixed(2)).join(' ')).join('');
+        path
+            .map(([command, ...numbers]) => command + numbers.map((n) => +n.toFixed(2)).join(' '))
+            .join('');
     return buildFace(faceId, anchor, cheekColor)
         .map((op) =>
             op.fill

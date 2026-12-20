@@ -5,7 +5,11 @@ import { createOneToOneMatchmaker } from '../index.js';
 
 export function attachMatchmakingEndpoint(server, { origins, ...options }) {
     const MATCHMAKER = createOneToOneMatchmaker(options);
-    const WEBSOCKETS = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
+    const WEBSOCKETS = new WebSocketServer({
+        noServer: true,
+        maxPayload: 2048,
+        perMessageDeflate: false,
+    });
     function upgrade(request, socket, head) {
         if (request.url !== '/matchmaking' || !origins.includes(request.headers.origin)) {
             socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');

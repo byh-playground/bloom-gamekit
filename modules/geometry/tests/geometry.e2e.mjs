@@ -41,9 +41,17 @@ const L_SHAPE = [
 assert.equal(pointInSimplePolygon(5, 5, L_SHAPE), true);
 assert.equal(pointInSimplePolygon(15, 15, L_SHAPE), false, 'L자의 오목한 안쪽은 밖입니다.');
 assert.equal(pointInSimplePolygon(5, 15, L_SHAPE), true);
-assert.equal(pointInSimplePolygon(1, 1, L_SHAPE.slice(0, 2)), false, '꼭짓점 3개 미만은 항상 false입니다.');
+assert.equal(
+    pointInSimplePolygon(1, 1, L_SHAPE.slice(0, 2)),
+    false,
+    '꼭짓점 3개 미만은 항상 false입니다.',
+);
 assert.equal(pointSegmentDistance(5, 5, 0, 0, 10, 0), 5);
-assert.equal(pointSegmentDistance(13, 4, 0, 0, 10, 0), 5, '선분 끝 너머의 점은 끝점과의 거리입니다.');
+assert.equal(
+    pointSegmentDistance(13, 4, 0, 0, 10, 0),
+    5,
+    '선분 끝 너머의 점은 끝점과의 거리입니다.',
+);
 assert.equal(segmentsIntersect(0, 0, 10, 10, 0, 10, 10, 0), true);
 assert.equal(segmentsIntersect(0, 0, 10, 0, 0, 3, 10, 3), false, '평행한 선분은 교차가 아닙니다.');
 assert.equal(segmentDistance(0, 0, 10, 0, 0, 3, 10, 3), 3);
@@ -228,7 +236,14 @@ assert.deepEqual(
     [100, 220, contactKey(CONTACT_CIRCLE, HUT_ID), HUT_ID],
 );
 // 와일드카드: -1은 방벽이 아닌 오두막을 무시하고 방벽(망루)은 계속 막습니다. 특정 id는 그 건물만 무시합니다.
-assert.deepEqual(MOVED(MOTION.solve(100, 190, 100, 240, 10, ANY, 'stop', 0, OUT)), [100, 240, true, false, null, null]);
+assert.deepEqual(MOVED(MOTION.solve(100, 190, 100, 240, 10, ANY, 'stop', 0, OUT)), [
+    100,
+    240,
+    true,
+    false,
+    null,
+    null,
+]);
 assert.deepEqual(MOVED(MOTION.solve(100, 190, 100, 240, 10, HUT_ID, 'stop', 0, OUT)), [
     100,
     240,
@@ -243,7 +258,13 @@ const LIST = new ContactList();
 MOTION.contacts(190, 100, 10, null, LIST);
 assert.equal(LIST.count, 1);
 assert.deepEqual(
-    [LIST.items[0].nx + 0, LIST.items[0].ny + 0, LIST.items[0].depth, LIST.items[0].key, LIST.items[0].distance],
+    [
+        LIST.items[0].nx + 0,
+        LIST.items[0].ny + 0,
+        LIST.items[0].depth,
+        LIST.items[0].key,
+        LIST.items[0].distance,
+    ],
     [-1, 0, 0, WALL_FACE, 10],
 );
 const HIT = new ContactHit();
@@ -289,8 +310,14 @@ for (const [PREFER, Y] of [
     [1, 30],
     [-1, 170],
 ]) {
-    const BY_RANK = new SurfaceMotion(FIELD, { tieRank: (_tieKey, _contactKey, sign) => (sign === PREFER ? 0 : 1) });
-    assert.equal(BY_RANK.solve(150, 100, 260, 100, 10, null, 'steer', 1, OUT).y, Y, `sign ${PREFER} 우선`);
+    const BY_RANK = new SurfaceMotion(FIELD, {
+        tieRank: (_tieKey, _contactKey, sign) => (sign === PREFER ? 0 : 1),
+    });
+    assert.equal(
+        BY_RANK.solve(150, 100, 260, 100, 10, null, 'steer', 1, OUT).y,
+        Y,
+        `sign ${PREFER} 우선`,
+    );
 }
 // 같은 입력은 항상 같은 출력.
 const AGAIN = new MotionResult();
@@ -302,13 +329,21 @@ assert.deepEqual(
 // 체크포인트: 확인된 자리에서 외부 힘이 벽 안으로 밀면 마지막 확인 자리부터 다시 풀어 벽 앞에 세웁니다.
 const BODY = {};
 MOTION.remember(BODY, 150, 100, true);
-assert.equal(MOTION.constrain(BODY, 150, 100, 10, null, 0, OUT), false, '움직이지 않았으면 다시 풀지 않습니다.');
+assert.equal(
+    MOTION.constrain(BODY, 150, 100, 10, null, 0, OUT),
+    false,
+    '움직이지 않았으면 다시 풀지 않습니다.',
+);
 assert.equal(MOTION.constrain(BODY, 215, 100, 10, null, 3, OUT), true);
 assert.deepEqual(MOVED(OUT), [190, 100, true, true, WALL_FACE, 0.6153846153846154]);
 MOTION.remember(BODY, 190, 100, true);
 assert.equal(MOTION.constrain(BODY, 190, 100, 10, null, 0, OUT), false);
 FIELD.setCircles(FIELD.circles.slice());
-assert.equal(MOTION.constrain(BODY, 190, 100, 10, null, 0, OUT), true, '장애물이 바뀌면 같은 자리도 다시 확인합니다.');
+assert.equal(
+    MOTION.constrain(BODY, 190, 100, 10, null, 0, OUT),
+    true,
+    '장애물이 바뀌면 같은 자리도 다시 확인합니다.',
+);
 // 이동 단계가 바뀌면(forgetAll) 기록이 있어도 처음부터 다시 풉니다.
 MOTION.remember(BODY, 190, 100, true);
 MOTION.forgetAll();
@@ -316,7 +351,10 @@ assert.equal(MOTION.constrain(BODY, 190, 100, 10, null, 0, OUT), true);
 
 // 접촉 단위 함수: 정면 접촉과 상대 이동.
 const SWEPT = new ContactHit();
-assert.equal(SweptCircleContact.cast(-5, 0, 10, 0, 1, SweptCircleContact.policies.surface, SWEPT), true);
+assert.equal(
+    SweptCircleContact.cast(-5, 0, 10, 0, 1, SweptCircleContact.policies.surface, SWEPT),
+    true,
+);
 assert.deepEqual([SWEPT.t, SWEPT.nx + 0, SWEPT.ny + 0, SWEPT.degenerate], [0.4, -1, 0, false]);
 assert.equal(
     SweptCircleContact.cast(-5, 0, -10, 0, 1, SweptCircleContact.policies.surface, SWEPT),
@@ -324,7 +362,10 @@ assert.equal(
     '멀어지는 이동은 접촉이 아닙니다.',
 );
 // 겹친 채 중심이 거의 같으면 법선을 정할 수 없어 degenerate로 알립니다(대체 법선은 호출자 몫).
-assert.equal(SweptCircleContact.cast(1e-7, 0, -1, 0, 1, SweptCircleContact.policies.relative, SWEPT), true);
+assert.equal(
+    SweptCircleContact.cast(1e-7, 0, -1, 0, 1, SweptCircleContact.policies.relative, SWEPT),
+    true,
+);
 assert.deepEqual([SWEPT.t, SWEPT.nx + 0, SWEPT.ny + 0, SWEPT.degenerate], [0, 1, 0, true]);
 const VEC = { x: 0, y: 0 };
 LIST.clear().add(0, 1);
@@ -338,11 +379,23 @@ assert.deepEqual([VEC.x + 0, VEC.y + 0], [0, 4]);
 assert.throws(() => new ObstacleField({ width: 10, height: 10, fixedPoint: 0 }), RangeError);
 assert.throws(() => new ObstacleField({ width: 0, height: 10, fixedPoint: 100 }), RangeError);
 assert.throws(
-    () => new ObstacleField({ width: 10, height: 10, fixedPoint: 100, circles: [{ id: 'hut', x: 5, y: 5, r: 1 }] }),
+    () =>
+        new ObstacleField({
+            width: 10,
+            height: 10,
+            fixedPoint: 100,
+            circles: [{ id: 'hut', x: 5, y: 5, r: 1 }],
+        }),
     RangeError,
 );
 assert.throws(
-    () => new ObstacleField({ width: 10, height: 10, fixedPoint: 100, ignoreAll: { id: '*', keep: () => true } }),
+    () =>
+        new ObstacleField({
+            width: 10,
+            height: 10,
+            fixedPoint: 100,
+            ignoreAll: { id: '*', keep: () => true },
+        }),
     TypeError,
 );
 console.log('geometry ok');

@@ -157,17 +157,17 @@ simloop는 틱 주기와 렌더 분리를 맡고, 권위 시뮬레이션의 실�
 
 ## 사용 방법
 
-공개 배포 모듈은 JavaScript ESM입니다. [배포 브랜치](https://github.com/byh-playground/bloom-gamekit/tree/dist)에서 필요한 모듈을 확인하고 **버전 태그로 고정합니다. 커밋 해시 고정은 금지**합니다. 해시로 고정하면 몇 버전인지 읽을 수 없습니다. 태그 이름은 `v` 없이 `0.69.6` 형식이며, 한 번 단 태그는 옮기지 않습니다.
+공개 배포 모듈은 JavaScript ESM입니다. [배포 브랜치](https://github.com/byh-playground/bloom-gamekit/tree/dist)에서 필요한 모듈을 확인하고 **버전 태그로 고정합니다. 커밋 해시 고정은 금지**합니다. 해시로 고정하면 몇 버전인지 읽을 수 없습니다. 태그 이름은 `v` 없이 `0.69.7` 형식이며, 한 번 단 태그는 옮기지 않습니다.
 
 ```js
-import { createLoop } from 'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.69.6/simloop.js';
+import { createLoop } from 'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.69.7/simloop.js';
 ```
 
 importmap이나 `gamekit.lock.json`을 손으로 적지 말고 생성 도구를 쓰세요. 버전 태그 형태의 URL만 내놓고 해시·브랜치는 거부합니다.
 
 ```sh
-node project/gamekit-pin.mjs 0.69.6 simloop audio        # importmap JSON
-node project/gamekit-pin.mjs --lock 0.69.6 simloop audio # gamekit.lock.json 뼈대
+node project/gamekit-pin.mjs 0.69.7 simloop audio        # importmap JSON
+node project/gamekit-pin.mjs --lock 0.69.7 simloop audio # gamekit.lock.json 뼈대
 ```
 
 vendor 방식으로 파일을 레포에 넣는 게임도 lock 파일의 `version` 필드를 태그 이름과 일치시키고, 커밋·파일 해시는 보조 정보로만 남깁니다. 모듈별 사용법과 옵션은 위 표의 README를 참고하세요. 배포 파일과 SHA-256은 [manifest.json](https://github.com/byh-playground/bloom-gamekit/blob/dist/manifest.json)에서 확인할 수 있습니다.

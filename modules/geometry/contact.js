@@ -47,7 +47,12 @@ function mixWord(h, word) {
 // sign 양수면 1)로 나눠 FNV-1a로 섞고 murmur3 fmix32로 마무리한 부호 없는 32비트 정수입니다. 정수 연산만 쓰므로
 // 플랫폼과 무관합니다. 바꾸면 결과가 달라지는 계약입니다.
 export function defaultTieRank(tieKey, contactKeyValue, sign) {
-    if (!Number.isSafeInteger(tieKey) || tieKey < 0 || !Number.isSafeInteger(contactKeyValue) || contactKeyValue < 0) {
+    if (
+        !Number.isSafeInteger(tieKey) ||
+        tieKey < 0 ||
+        !Number.isSafeInteger(contactKeyValue) ||
+        contactKeyValue < 0
+    ) {
         throw new TypeError(
             `tieRank needs non-negative safe integers (tieKey ${tieKey}, contactKey ${contactKeyValue}).`,
         );
@@ -84,7 +89,10 @@ export class ContactHit {
 
 /** 더 이른(같은 시각이면 키가 작은) 접촉을 고릅니다. 시각 동률은 1e-10 안쪽입니다. */
 export function earlierContact(best, hit) {
-    return hit && (!best || hit.t < best.t - 1e-10 || (Math.abs(hit.t - best.t) <= 1e-10 && hit.key < best.key))
+    return hit &&
+        (!best ||
+            hit.t < best.t - 1e-10 ||
+            (Math.abs(hit.t - best.t) <= 1e-10 && hit.key < best.key))
         ? hit
         : best;
 }
@@ -208,7 +216,11 @@ export class SweptCircleContact {
                 return false;
             }
             const DISC = RADIAL * RADIAL - AA * C;
-            if (policy.includeTangent ? DISC < policy.discriminantEpsilon : DISC <= policy.discriminantEpsilon) {
+            if (
+                policy.includeTangent
+                    ? DISC < policy.discriminantEpsilon
+                    : DISC <= policy.discriminantEpsilon
+            ) {
                 return false;
             }
             if (DISTANCE_POLICY && RADIAL >= 0) {
@@ -246,7 +258,23 @@ function offerCircle(best, x, y, vx, vy, cx, cy, r, key, obstacle, scratch) {
 
 // 선분 a-b(양 끝 원 포함)의 접촉을 비어 있는 `best`에 채웁니다. `testStart`·`testEnd`가 false인 끝 원은 건너뜁니다
 // (다각형에서 이웃 변이 같은 꼭짓점을 이미 본 경우). 키: 변 = key, 시작 = key + 1, 끝 = key + 2. 길이가 0인 변은 시작 원 하나를 key로.
-export function castEdgeInto(best, x, y, vx, vy, ax, ay, bx, by, r, key, slack, testStart, testEnd, scratch) {
+export function castEdgeInto(
+    best,
+    x,
+    y,
+    vx,
+    vy,
+    ax,
+    ay,
+    bx,
+    by,
+    r,
+    key,
+    slack,
+    testStart,
+    testEnd,
+    scratch,
+) {
     const DX = bx - ax,
         DY = by - ay,
         LEN = Math.hypot(DX, DY);

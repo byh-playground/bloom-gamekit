@@ -9,7 +9,12 @@ export function createCloudflareMatchmakingAdapter({
     selectPool = () => 'matchmaking-v1',
     ...options
 }) {
-    if (typeof durableObjectBase !== 'function' || !binding || !Array.isArray(origins) || !origins.length) {
+    if (
+        typeof durableObjectBase !== 'function' ||
+        !binding ||
+        !Array.isArray(origins) ||
+        !origins.length
+    ) {
         throw new TypeError('Invalid matchmaking adapter options');
     }
     const ALLOWED = new Set(origins);
@@ -23,7 +28,8 @@ export function createCloudflareMatchmakingAdapter({
         }
         if (
             pathname === path &&
-            (request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
+            (request.method !== 'GET' ||
+                request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
         ) {
             return new Response('WebSocket required', { status: 426 });
         }

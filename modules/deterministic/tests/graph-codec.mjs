@@ -20,7 +20,9 @@ assert.equal(RESTORED.self, RESTORED);
 assert.ok(RESTORED.active[0].tags instanceof Set);
 
 // undefined·NaN·Infinity 보존과 정규 인코딩(키 순서 무관).
-const SPECIAL = parseStateGraph(stringifyStateGraph({ a: undefined, b: NaN, c: Infinity, d: -Infinity }));
+const SPECIAL = parseStateGraph(
+    stringifyStateGraph({ a: undefined, b: NaN, c: Infinity, d: -Infinity }),
+);
 assert.equal(SPECIAL.a, undefined);
 assert.ok(Number.isNaN(SPECIAL.b));
 assert.equal(SPECIAL.c, Infinity);
@@ -41,12 +43,19 @@ const STEP = (replica, tick, events) => {
         replica.sum += EVENT.add ?? 0;
     }
 };
-const SNAPSHOT = (replica) => ({ tick: replica.tick, members: [...replica.members], sum: replica.sum });
-const EVENTS = [[{ join: 'a' }], [{ add: 2 }], [{ join: 'b' }, { add: 3 }]];
-assert.deepEqual(runReplicaEquivalence({ create: MAKE, step: STEP, snapshot: SNAPSHOT, events: EVENTS }), {
-    ok: true,
-    ticks: 3,
+const SNAPSHOT = (replica) => ({
+    tick: replica.tick,
+    members: [...replica.members],
+    sum: replica.sum,
 });
+const EVENTS = [[{ join: 'a' }], [{ add: 2 }], [{ join: 'b' }, { add: 3 }]];
+assert.deepEqual(
+    runReplicaEquivalence({ create: MAKE, step: STEP, snapshot: SNAPSHOT, events: EVENTS }),
+    {
+        ok: true,
+        ticks: 3,
+    },
+);
 let calls = 0;
 const DIVERGENT = runReplicaEquivalence({
     create: () => ({ value: calls++ }),

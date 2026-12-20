@@ -1,13 +1,18 @@
 export async function exerciseFrameMetrics(page) {
     return page.evaluate(async () => {
         const { FrameMetrics: FRAME_METRICS } = await import('/dist/debug-tools.js'),
-            { WebGLDevice: DEVICE_TYPE, VectorContext: CONTEXT_TYPE } = await import('/dist/rendering.js'),
+            { WebGLDevice: DEVICE_TYPE, VectorContext: CONTEXT_TYPE } =
+                await import('/dist/rendering.js'),
             CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
         document.body.append(CANVAS);
         const DEVICE = new DEVICE_TYPE(CANVAS, { preserveDrawingBuffer: true }),
             CONTEXT = new CONTEXT_TYPE(DEVICE),
-            METRICS = new FRAME_METRICS({ capacity: 4, stages: ['render'], counters: ['draws', 'fills', 'uploads'] });
+            METRICS = new FRAME_METRICS({
+                capacity: 4,
+                stages: ['render'],
+                counters: ['draws', 'fills', 'uploads'],
+            });
         for (let index = 0; index < 8; index++) {
             const TIME = await new Promise(requestAnimationFrame);
             METRICS.beginFrame(TIME);
@@ -44,7 +49,9 @@ export async function exerciseFrameMetrics(page) {
             !(REPORT.windowMs > 0) ||
             REPORT.stagesMs.render.max < 0
         ) {
-            throw new Error('WebGL scene diagnostics lost pixels, bounded history or matching frame counters');
+            throw new Error(
+                'WebGL scene diagnostics lost pixels, bounded history or matching frame counters',
+            );
         }
         CONTEXT.dispose();
         DEVICE.dispose();
@@ -96,7 +103,9 @@ export async function exerciseFrameMetrics(page) {
             !HITCH_TEXT.includes('#21 16.7ms render=2 jump=1 draws=28') ||
             HITCH_TEXT.includes('jump=0')
         ) {
-            throw new Error('FrameMetrics lost the retained hitch, its preceding counters or the short text');
+            throw new Error(
+                'FrameMetrics lost the retained hitch, its preceding counters or the short text',
+            );
         }
         // 표시 추적: 기준에 못 미치는 한 프레임 빠짐도 점프 앞 2·뒤 10프레임과 함께 남고, 진행 중 kick은 새 추적이 아니며,
         // 탭 숨김(skipInterval)이 낀 추적은 버리지 않고 gap으로 표시한다.
@@ -140,7 +149,8 @@ export async function exerciseFrameMetrics(page) {
             TRACES[0].sequence !== 21 ||
             TRACES[0].marks !== 2 ||
             TRACES[0].open ||
-            TRACES[0].frames.map((frame) => frame.offset).join() !== '-2,-1,0,1,2,3,4,5,6,7,8,9,10' ||
+            TRACES[0].frames.map((frame) => frame.offset).join() !==
+                '-2,-1,0,1,2,3,4,5,6,7,8,9,10' ||
             TRACES[0].doubledIntervals !== 1 ||
             Math.round(TRACES[0].maxFactor) !== 2 ||
             !TRACES[1].open ||
@@ -152,7 +162,9 @@ export async function exerciseFrameMetrics(page) {
             !TRACE_TEXT.includes('| +1 gap cpu=2') ||
             TRACE_TEXT.includes('draws=28 |')
         ) {
-            throw new Error('FrameMetrics lost the marked frame trace, its following frames or the short text');
+            throw new Error(
+                'FrameMetrics lost the marked frame trace, its following frames or the short text',
+            );
         }
         TRACE_METRICS.clear();
         if (TRACE_METRICS.traces().length || TRACE_METRICS.traceTotal) {

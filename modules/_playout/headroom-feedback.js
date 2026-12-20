@@ -55,7 +55,8 @@ export class HeadroomFeedback {
             if (DURATION >= Math.max(25, this.stepMs / 4)) {
                 this.episodes++;
                 const REPEATED = this.previousEnd !== null && now - this.previousEnd <= REPEAT_MS;
-                const CAN_RAISE = this.lastRaisedAt === null || now - this.lastRaisedAt >= this.stepMs * 10;
+                const CAN_RAISE =
+                    this.lastRaisedAt === null || now - this.lastRaisedAt >= this.stepMs * 10;
                 if (REPEATED) {
                     this.lastRepeatAt = now;
                 }
@@ -63,7 +64,8 @@ export class HeadroomFeedback {
                 if (REPEATED && CAN_RAISE && DURATION <= this.maxAdjustableWaitMs) {
                     this.floorMs = Math.min(
                         this.maxMs,
-                        this.floorMs + Math.min(this.maxIncreaseMs, Math.max(this.incrementMs, DURATION / 2)),
+                        this.floorMs +
+                            Math.min(this.maxIncreaseMs, Math.max(this.incrementMs, DURATION / 2)),
                     );
                     this.lastRaisedAt = now;
                 }

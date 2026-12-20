@@ -143,7 +143,9 @@ export function createBoot({ stages, onChange = null, ...rest }) {
                 return;
             }
             settled = 'failed';
-            emit(state.stage, { failed: error instanceof Error ? error : new Error(String(error)) });
+            emit(state.stage, {
+                failed: error instanceof Error ? error : new Error(String(error)),
+            });
         },
         async preloadModules(urls, { stage, ...extra } = {}) {
             if (Object.keys(extra).length > 0) {
@@ -163,7 +165,9 @@ export function createBoot({ stages, onChange = null, ...rest }) {
                     FAILURES.push(href);
                 }
             };
-            await Promise.all(HREFS.map((href) => (MODULEPRELOAD() ? preloadLink : preloadFetch)(href, DONE)));
+            await Promise.all(
+                HREFS.map((href) => (MODULEPRELOAD() ? preloadLink : preloadFetch)(href, DONE)),
+            );
             if (FAILURES.length > 0) {
                 fail(`module preload failed (${FAILURES.length}/${HREFS.length}): ${FAILURES[0]}`);
             }
@@ -181,7 +185,11 @@ export function createBoot({ stages, onChange = null, ...rest }) {
             }
             const ENTRIES = Object.entries(MODULES ?? {});
             for (const [NAME, ENTRY] of ENTRIES) {
-                if (typeof ENTRY?.file !== 'string' || !ENTRY.file || !/^[a-f0-9]{64}$/.test(ENTRY.sha256 ?? '')) {
+                if (
+                    typeof ENTRY?.file !== 'string' ||
+                    !ENTRY.file ||
+                    !/^[a-f0-9]{64}$/.test(ENTRY.sha256 ?? '')
+                ) {
                     fail(`importPinnedModules entry ${NAME} needs file and a lowercase hex sha256`);
                 }
             }
@@ -190,7 +198,10 @@ export function createBoot({ stages, onChange = null, ...rest }) {
             const LOADED = await Promise.all(
                 ENTRIES.map(async ([name, entry]) => {
                     try {
-                        const NAMESPACE = await importVerified(new URL(entry.file, BASE).href, entry.sha256);
+                        const NAMESPACE = await importVerified(
+                            new URL(entry.file, BASE).href,
+                            entry.sha256,
+                        );
                         BOOT.advance(stage);
                         return [name, NAMESPACE];
                     } catch (error) {
@@ -200,7 +211,9 @@ export function createBoot({ stages, onChange = null, ...rest }) {
                 }),
             );
             if (FAILURES.length > 0) {
-                fail(`pinned module import failed (${FAILURES.length}/${ENTRIES.length}): ${FAILURES[0]}`);
+                fail(
+                    `pinned module import failed (${FAILURES.length}/${ENTRIES.length}): ${FAILURES[0]}`,
+                );
             }
             return Object.freeze(Object.fromEntries(LOADED));
         },
@@ -216,8 +229,9 @@ async function importVerified(href, sha256) {
         throw new Error(`HTTP ${RESPONSE.status} ${href}`);
     }
     const BYTES = await RESPONSE.arrayBuffer();
-    const DIGEST = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', BYTES)), (byte) =>
-        byte.toString(16).padStart(2, '0'),
+    const DIGEST = Array.from(
+        new Uint8Array(await crypto.subtle.digest('SHA-256', BYTES)),
+        (byte) => byte.toString(16).padStart(2, '0'),
     ).join('');
     if (DIGEST !== sha256) {
         throw new Error(`SHA-256 mismatch ${href}`);
@@ -231,7 +245,8 @@ async function importVerified(href, sha256) {
 }
 
 let modulepreload = null;
-const MODULEPRELOAD = () => (modulepreload ??= document.createElement('link').relList.supports('modulepreload'));
+const MODULEPRELOAD = () =>
+    (modulepreload ??= document.createElement('link').relList.supports('modulepreload'));
 
 // 문서의 module map에 넣으므로 같은 URL의 import()는 네트워크를 다시 쓰지 않습니다. load는 그 파일 하나의 수신·파싱 완료입니다.
 function preloadLink(href, done) {
@@ -267,7 +282,10 @@ async function preloadFetch(href, done) {
  * `이름 · P%`, 끝나면 `done`(있을 때), 실패하면 오류 문장입니다. 첫 단계가 시작되기 전에는 글자 요소를 건드리지 않습니다.
  * 반환한 함수를 부르면 이후 갱신을 멈춥니다. 요소는 지우거나 숨기지 않습니다.
  */
-export function bindBootProgress(boot, { progress, label = null, text = null, labels = null, done = null, ...rest }) {
+export function bindBootProgress(
+    boot,
+    { progress, label = null, text = null, labels = null, done = null, ...rest },
+) {
     if (Object.keys(rest).length > 0) {
         fail(`unknown bindBootProgress option ${Object.keys(rest)[0]}`);
     }
@@ -282,7 +300,8 @@ export function bindBootProgress(boot, { progress, label = null, text = null, la
     }
     if (
         labels !== null &&
-        (typeof labels !== 'object' || Object.values(labels).some((name) => typeof name !== 'string'))
+        (typeof labels !== 'object' ||
+            Object.values(labels).some((name) => typeof name !== 'string'))
     ) {
         fail('labels must map stage ids to strings');
     }

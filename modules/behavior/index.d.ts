@@ -4,7 +4,10 @@ export interface BehaviorNode<Context = unknown> {
 }
 
 /** A leaf: `run` returns true when it took the actor's turn, false to let the next sibling try. */
-export function action<Context>(name: string, run: (context: Context) => boolean): BehaviorNode<Context>;
+export function action<Context>(
+    name: string,
+    run: (context: Context) => boolean,
+): BehaviorNode<Context>;
 /** Evaluates `child` only while `test` (a read-only query) holds. */
 export function guard<Context>(
     name: string,
@@ -12,7 +15,10 @@ export function guard<Context>(
     child: BehaviorNode<Context>,
 ): BehaviorNode<Context>;
 /** Tries children in order and stops at the first that takes the turn. */
-export function selector<Context>(name: string, children: BehaviorNode<Context>[]): BehaviorNode<Context>;
+export function selector<Context>(
+    name: string,
+    children: BehaviorNode<Context>[],
+): BehaviorNode<Context>;
 
 export type BehaviorShape = string | { [name: string]: BehaviorShape | BehaviorShape[] };
 

@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const RESULTS_DIRECTORY = fileURLToPath(new URL('../../../test-results/rollback/', import.meta.url));
+const RESULTS_DIRECTORY = fileURLToPath(
+    new URL('../../../test-results/rollback/', import.meta.url),
+);
 const ITERATIONS = 100000,
     RESULTS = [];
 const SIGNED = (value) => {

@@ -1,15 +1,28 @@
 import { MAX_TICK, runSimulationFrame, copyFrame } from '../_rollback-shared/protocol.js';
 import { StateHistory } from '../_rollback-shared/history.js';
-import { integer, bytes, equalBytes, hashBytes, compareIds, ByteBuffer, saveSnapshot } from './utilities.js';
+import {
+    integer,
+    bytes,
+    equalBytes,
+    hashBytes,
+    compareIds,
+    ByteBuffer,
+    saveSnapshot,
+} from './utilities.js';
 
 /** A mismatch between the forward execution and a real load/resimulation. */
 export class DeterminismError extends Error {
     constructor({ tick, checkpointTick, expected, actual, inputs }) {
         let offset = 0;
-        while (offset < Math.min(expected.length, actual.length) && expected[offset] === actual[offset]) {
+        while (
+            offset < Math.min(expected.length, actual.length) &&
+            expected[offset] === actual[offset]
+        ) {
             offset++;
         }
-        super(`Determinism mismatch at state S[${tick}], first byte ${offset}, checkpoint S[${checkpointTick}]`);
+        super(
+            `Determinism mismatch at state S[${tick}], first byte ${offset}, checkpoint S[${checkpointTick}]`,
+        );
         this.name = 'DeterminismError';
         this.code = 'determinism-mismatch';
         this.tick = tick;
@@ -45,7 +58,9 @@ export class SyncTestSession {
     } = {}) {
         if (
             !adapter ||
-            ['saveInto', 'load', 'step', 'validateSnapshot'].some((key) => typeof adapter[key] !== 'function')
+            ['saveInto', 'load', 'step', 'validateSnapshot'].some(
+                (key) => typeof adapter[key] !== 'function',
+            )
         ) {
             throw new TypeError('Simulation Adapter capabilities');
         }
@@ -144,7 +159,10 @@ export class SyncTestSession {
         }
         const ORDERED = [...inputs].sort((a, b) => compareIds(a.playerId, b.playerId));
         return ORDERED.map((frame, index) => {
-            if (frame.playerId !== this.players[index] || bytes(frame.input).length !== this.inputSize) {
+            if (
+                frame.playerId !== this.players[index] ||
+                bytes(frame.input).length !== this.inputSize
+            ) {
                 throw new TypeError('player/inputSize');
             }
             const COMMANDS = frame.commands ?? [];
@@ -319,7 +337,9 @@ function checkSyncTestAbort(signal) {
         if (signal.reason instanceof Error) {
             throw signal.reason;
         }
-        const ERROR = new Error(signal.reason === undefined ? 'Synctest aborted' : String(signal.reason));
+        const ERROR = new Error(
+            signal.reason === undefined ? 'Synctest aborted' : String(signal.reason),
+        );
         ERROR.name = 'AbortError';
         throw ERROR;
     }

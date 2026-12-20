@@ -368,7 +368,12 @@ export function decodeReplayFrames({ inputChanges, commands, players, inputSize,
         if (CURRENT.some((x) => !x)) {
             throw new Error('replay input changes');
         }
-        const INPUTS = players.map((playerId, i) => ({ playerId, input: CURRENT[i], commands: [], predicted: false }));
+        const INPUTS = players.map((playerId, i) => ({
+            playerId,
+            input: CURRENT[i],
+            commands: [],
+            predicted: false,
+        }));
         for (; c < commands.length && commands[c].tick === t; c++) {
             const { tick: OMITTED_TICK, playerId: PLAYER_ID, ...COMMAND } = commands[c];
             COMMAND.payload = bytes(COMMAND.payload);

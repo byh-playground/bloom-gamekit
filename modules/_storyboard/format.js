@@ -1,4 +1,11 @@
-import { WIDTH, HEIGHT, parseComposition, escapeHtml, compositionSvg, compositionCopy } from './composition.js';
+import {
+    WIDTH,
+    HEIGHT,
+    parseComposition,
+    escapeHtml,
+    compositionSvg,
+    compositionCopy,
+} from './composition.js';
 export { WIDTH, HEIGHT };
 export const COLORS = ['#23392e', '#c34829', '#235ba0'];
 export const MAX_FILE = 12 * 1024 * 1024;
@@ -50,7 +57,12 @@ function readMemo(shot) {
 }
 export function parseBoard(raw) {
     const DATA = JSON.parse(EMBED.exec(raw)?.[1] ?? raw);
-    if (DATA?.format !== VERSION || !Array.isArray(DATA.shots) || !DATA.shots.length || DATA.shots.length > MAX_SHOTS) {
+    if (
+        DATA?.format !== VERSION ||
+        !Array.isArray(DATA.shots) ||
+        !DATA.shots.length ||
+        DATA.shots.length > MAX_SHOTS
+    ) {
         throw new Error('컷노트에서 내보낸 형식이 아니에요.');
     }
     return {
@@ -74,7 +86,11 @@ export function parseBoard(raw) {
                     ) {
                         throw new Error('획 형식을 확인해 주세요.');
                     }
-                    return { tool: stroke.tool, color: stroke.color, points: stroke.points.map(readPoint) };
+                    return {
+                        tool: stroke.tool,
+                        color: stroke.color,
+                        points: stroke.points.map(readPoint),
+                    };
                 }),
             };
         }),

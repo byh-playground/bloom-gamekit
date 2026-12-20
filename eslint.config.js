@@ -29,8 +29,10 @@ const CORE_FILES = [
     'modules/rollback/core.js',
     'modules/rollback/availability.js',
 ];
-const CORE_BOUNDARY_MESSAGE = 'Core runtime must not depend on DOM, storage or presentation adapters.';
-const CORE_ADAPTER_IMPORT = '(?:^|/)(?:rendering|hud|navigation)(?:/|$)|(?:^|/)(?:dom|storage)(?:\\.[cm]?js)?$';
+const CORE_BOUNDARY_MESSAGE =
+    'Core runtime must not depend on DOM, storage or presentation adapters.';
+const CORE_ADAPTER_IMPORT =
+    '(?:^|/)(?:rendering|hud|navigation)(?:/|$)|(?:^|/)(?:dom|storage)(?:\\.[cm]?js)?$';
 const CORE_ADAPTER_SELECTOR = CORE_ADAPTER_IMPORT.replaceAll('/', '\\u002F');
 
 export default [
@@ -110,7 +112,11 @@ export default [
     },
     {
         name: 'gamekit/browser-scenarios',
-        files: ['project/tests/**/*.{js,mjs}', 'modules/**/tests/*.{js,mjs}', 'modules/**/scripts/*.mjs'],
+        files: [
+            'project/tests/**/*.{js,mjs}',
+            'modules/**/tests/*.{js,mjs}',
+            'modules/**/scripts/*.mjs',
+        ],
         // Playwright evaluate callbacks execute in the browser.
         languageOptions: { globals: GLOBALS.browser },
     },
@@ -130,7 +136,15 @@ export default [
             ],
             'no-restricted-imports': [
                 'error',
-                { patterns: [{ regex: CORE_ADAPTER_IMPORT, caseSensitive: true, message: CORE_BOUNDARY_MESSAGE }] },
+                {
+                    patterns: [
+                        {
+                            regex: CORE_ADAPTER_IMPORT,
+                            caseSensitive: true,
+                            message: CORE_BOUNDARY_MESSAGE,
+                        },
+                    ],
+                },
             ],
             'no-restricted-syntax': [
                 'error',

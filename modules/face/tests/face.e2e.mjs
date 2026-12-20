@@ -156,7 +156,9 @@ const SERVER = createServer(async (request, response) => {
         if (PATH === '/') {
             response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(PAGE);
         } else if (PATH === '/body.svg') {
-            response.writeHead(200, { 'content-type': 'image/svg+xml' }).end(await readFile(resolve(ROOT, BODY_SVG)));
+            response
+                .writeHead(200, { 'content-type': 'image/svg+xml' })
+                .end(await readFile(resolve(ROOT, BODY_SVG)));
         } else if (/^\/dist\/[a-z-]+\.js$/.test(PATH)) {
             response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
             response.end(await readFile(resolve(ROOT, PATH.slice(1))));
@@ -173,7 +175,9 @@ try {
     await new Promise((done) => SERVER.listen(0, '127.0.0.1', done));
     browser = await chromium.launch({
         headless: true,
-        ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+        ...(process.env.CHROMIUM_EXECUTABLE_PATH
+            ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+            : {}),
         args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
     });
     const PAGE_NOW = await browser.newPage();
@@ -187,7 +191,10 @@ try {
     assert.equal(R.faceCount, 13);
     assert.deepEqual(R.built, Array(13).fill(true));
     assert.equal(R.unknownFace, 'RangeError: Unknown face: sleepy');
-    assert.match(R.missingSocket, /^Error: Body is missing face socket face-eye-left \(no-face\.svg\)$/);
+    assert.match(
+        R.missingSocket,
+        /^Error: Body is missing face socket face-eye-left \(no-face\.svg\)$/,
+    );
     // 2. 굽기 전에는 경로(false)로 그린다.
     assert.deepEqual(R.beforePrepare, { ready: false, returned: false });
     // 3. 한 번 구우면 13표정×3부위 + 볼 1장이 아틀라스 영역이고, 같은 표정은 이미지(true)로 그려진다.
@@ -199,13 +206,22 @@ try {
     assert.ok(R.baked.eyeBody[0] > 120, `body under the eye is not dark: ${R.baked.eyeBody}`);
     // 4. 이미지와 경로는 같은 얼굴이다: 얼굴 픽셀 중 크게 다른 것은 극히 일부.
     assert.ok(R.equivalence.faceChanged > 150);
-    assert.ok(R.equivalence.imageVsPaths < R.equivalence.faceChanged * 0.25, JSON.stringify(R.equivalence));
+    assert.ok(
+        R.equivalence.imageVsPaths < R.equivalence.faceChanged * 0.25,
+        JSON.stringify(R.equivalence),
+    );
     // 5. 표정과 볼 색을 바꾸면 그림이 바뀐다.
-    assert.ok(R.looks.happyVsNeutral > 100 && R.looks.blueVsDefaultCheeks > 50, JSON.stringify(R.looks));
+    assert.ok(
+        R.looks.happyVsNeutral > 100 && R.looks.blueVsDefaultCheeks > 50,
+        JSON.stringify(R.looks),
+    );
     // 6. 확대하면 경로(false)로 그리고 눈은 여전히 짙은 잉크 색이다.
     assert.equal(R.zoomed.returned, false);
     assert.ok(R.zoomed.changedPixels > 1000, `zoomed face pixels: ${R.zoomed.changedPixels}`);
-    assert.ok(R.zoomed.eye[0] < 100 && R.zoomed.eye[1] < 70, `zoomed eye is dark ink: ${R.zoomed.eye}`);
+    assert.ok(
+        R.zoomed.eye[0] < 100 && R.zoomed.eye[1] < 70,
+        `zoomed eye is dark ink: ${R.zoomed.eye}`,
+    );
     assert.equal(R.glError, 0);
 
     // 7. 컨텍스트 소실: 소실 중에는 이미지를 그릴 수 없고(프레임도 건너뛴다), 복구 뒤에는 다시 굽지 않고도 같은 그림이다.
@@ -220,7 +236,13 @@ try {
     await PAGE_NOW.evaluate(() => window.__phase.restore());
     await PAGE_NOW.waitForFunction(() => window.__phase.state() === 'ready');
     const RESTORED = await PAGE_NOW.evaluate(() => window.__phase.afterRestore());
-    assert.deepEqual(RESTORED, { state: 'ready', ready: true, returned: true, sameAsBefore: 0, glError: 0 });
+    assert.deepEqual(RESTORED, {
+        state: 'ready',
+        ready: true,
+        returned: true,
+        sameAsBefore: 0,
+        glError: 0,
+    });
 
     // 8~9. 일부 표정만 굽기, 정리.
     const END = await PAGE_NOW.evaluate(() => window.__phase.finish());

@@ -93,12 +93,18 @@ export class SyncTestSession {
     readonly checkedTicks: number;
     readonly resimulatedTicks: number;
     readonly metrics: SyncTestMetrics;
-    advance(inputs: LocalTestInput[]): { tick: number; checkedTicks: number; resimulatedTicks: number };
+    advance(inputs: LocalTestInput[]): {
+        tick: number;
+        checkedTicks: number;
+        resimulatedTicks: number;
+    };
     getStateHash(): number | undefined;
     close(): void;
 }
 export function createSyncTestSession(options: SyncTestOptions): SyncTestSession;
-export function runSyncTest(options: SyncTestOptions & { frames: { tick: number; inputs: LocalTestInput[] }[] }): {
+export function runSyncTest(
+    options: SyncTestOptions & { frames: { tick: number; inputs: LocalTestInput[] }[] },
+): {
     tick: number;
     checkedTicks: number;
     resimulatedTicks: number;
@@ -111,7 +117,13 @@ export function runSyncTestAsync(
         yieldControl?: () => void | Promise<void>;
         signal?: AbortSignal;
     },
-): Promise<{ tick: number; checkedTicks: number; resimulatedTicks: number; hash: number; metrics: SyncTestMetrics }>;
+): Promise<{
+    tick: number;
+    checkedTicks: number;
+    resimulatedTicks: number;
+    hash: number;
+    metrics: SyncTestMetrics;
+}>;
 export class SeededPRNG {
     constructor(seed?: number);
     state: number;
@@ -243,7 +255,14 @@ export const fixedPoint: Readonly<{
 export type CodecTypedArray =
     Int8Array | Int16Array | Uint16Array | Int32Array | Uint32Array | Float32Array | Float64Array;
 export type CodecValue =
-    null | boolean | number | string | Uint8Array | CodecTypedArray | CodecValue[] | { [key: string]: CodecValue };
+    | null
+    | boolean
+    | number
+    | string
+    | Uint8Array
+    | CodecTypedArray
+    | CodecValue[]
+    | { [key: string]: CodecValue };
 export interface ValueCodec {
     readonly format: 'binary' | 'json';
     /** 새 bytes 복사본. */

@@ -53,7 +53,9 @@ export class BoundsIndex {
         const COLS = col1 - col0 + 1,
             ROWS = row1 - row0 + 1;
         if (!(COLS * ROWS <= MAX_CELLS)) {
-            throw new RangeError(`BoundsIndex would need ${COLS} × ${ROWS} cells; use a larger cell.`);
+            throw new RangeError(
+                `BoundsIndex would need ${COLS} × ${ROWS} cells; use a larger cell.`,
+            );
         }
         this.#cols = COLS;
         this.#rows = ROWS;
@@ -76,7 +78,11 @@ export class BoundsIndex {
             const B = items[i],
                 X0 = Math.floor(B.minX / CELL) - col0,
                 X1 = Math.floor(B.maxX / CELL) - col0;
-            for (let y = Math.floor(B.minY / CELL) - row0; y <= Math.floor(B.maxY / CELL) - row0; y++) {
+            for (
+                let y = Math.floor(B.minY / CELL) - row0;
+                y <= Math.floor(B.maxY / CELL) - row0;
+                y++
+            ) {
                 for (let x = X0; x <= X1; x++) {
                     START[y * COLS + x + 1]++;
                     total++;
@@ -94,7 +100,11 @@ export class BoundsIndex {
             const B = items[i],
                 X0 = Math.floor(B.minX / CELL) - col0,
                 X1 = Math.floor(B.maxX / CELL) - col0;
-            for (let y = Math.floor(B.minY / CELL) - row0; y <= Math.floor(B.maxY / CELL) - row0; y++) {
+            for (
+                let y = Math.floor(B.minY / CELL) - row0;
+                y <= Math.floor(B.maxY / CELL) - row0;
+                y++
+            ) {
                 for (let x = X0; x <= X1; x++) {
                     // 놓을 때 시작 위치를 한 칸씩 밀고, 다 놓은 뒤 한 칸 되돌립니다.
                     ENTRIES[START[y * COLS + x]++] = i;

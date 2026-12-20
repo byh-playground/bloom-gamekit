@@ -37,7 +37,9 @@ export function createGoogleAdsAdapter({
         throw new TypeError("google-ads clientId must look like 'ca-pub-123456789'.");
     }
     if (!INTERSTITIAL_TYPES.includes(interstitialType)) {
-        throw new TypeError(`google-ads interstitialType must be one of ${INTERSTITIAL_TYPES.join(', ')}.`);
+        throw new TypeError(
+            `google-ads interstitialType must be one of ${INTERSTITIAL_TYPES.join(', ')}.`,
+        );
     }
     let ready = false;
     let readyPromise = null;

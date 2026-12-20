@@ -16,7 +16,9 @@
 ```js
 // bloom-takraw/src/presentation/impact.js (줄임): 틱·sequence로 시드를 만들어 양쪽이 같은 효과 난수
 import { SeededPRNG, statelessRandom } from '@bloom-gamekit/deterministic';
-const rng = new SeededPRNG(statelessRandom(this.seed, (payload.tick * 16 + payload.sequence) >>> 0));
+const rng = new SeededPRNG(
+    statelessRandom(this.seed, (payload.tick * 16 + payload.sequence) >>> 0),
+);
 const unit = () => rng.nextUint32() / 4294967296;
 
 // rally-frontier/src/session/game-session.js (줄임): 기록한 입력으로 synctest

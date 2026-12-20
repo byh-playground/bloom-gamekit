@@ -2,7 +2,9 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 // Optional source path permits the same workload against a baseline revision.
 const { PerformanceProfiler: PERFORMANCE_PROFILER } = await import(
-    process.argv[2] ? pathToFileURL(resolve(process.argv[2])) : new URL('../index.js', import.meta.url)
+    process.argv[2]
+        ? pathToFileURL(resolve(process.argv[2]))
+        : new URL('../index.js', import.meta.url)
 );
 const MEDIAN = (values) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
 function measure(operation) {
