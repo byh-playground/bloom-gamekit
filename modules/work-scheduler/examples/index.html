@@ -101,19 +101,33 @@
         }
     </style>
     <div class="tabs" role="tablist">
-        <button role="tab" id="tab-budget" aria-selected="true" aria-controls="panel-budget">작업 예산</button>
-        <button role="tab" id="tab-behavior" aria-selected="false" aria-controls="panel-behavior">행동</button>
-        <button role="tab" id="tab-geometry" aria-selected="false" aria-controls="panel-geometry">기하</button>
-        <button role="tab" id="tab-portal" aria-selected="false" aria-controls="panel-portal">포털</button>
-        <button role="tab" id="tab-vision" aria-selected="false" aria-controls="panel-vision">시야</button>
-        <button role="tab" id="tab-contacts" aria-selected="false" aria-controls="panel-contacts">접촉</button>
-        <button role="tab" id="tab-frame" aria-selected="false" aria-controls="panel-frame">프레임 제한</button>
+        <button role="tab" id="tab-budget" aria-selected="true" aria-controls="panel-budget">
+            작업 예산
+        </button>
+        <button role="tab" id="tab-behavior" aria-selected="false" aria-controls="panel-behavior">
+            행동
+        </button>
+        <button role="tab" id="tab-geometry" aria-selected="false" aria-controls="panel-geometry">
+            기하
+        </button>
+        <button role="tab" id="tab-portal" aria-selected="false" aria-controls="panel-portal">
+            포털
+        </button>
+        <button role="tab" id="tab-vision" aria-selected="false" aria-controls="panel-vision">
+            시야
+        </button>
+        <button role="tab" id="tab-contacts" aria-selected="false" aria-controls="panel-contacts">
+            접촉
+        </button>
+        <button role="tab" id="tab-frame" aria-selected="false" aria-controls="panel-frame">
+            프레임 제한
+        </button>
     </div>
     <section id="panel-budget" role="tabpanel" aria-labelledby="tab-budget">
         <h1>비긴급 탐색 작업 분산</h1>
         <p>
-            버튼 한 번이 논리 tick 한 번입니다. 각 tick은 정해진 수의 후보만 검사하고, 급한 작업일수록 자주 차례가
-            옵니다.
+            버튼 한 번이 논리 tick 한 번입니다. 각 tick은 정해진 수의 후보만 검사하고, 급한
+            작업일수록 자주 차례가 옵니다.
         </p>
         <ul>
             <li>tick 하나의 예산은 후보 7개, urgent·standard·low는 4:2:1 비율로 순환합니다.</li>
@@ -126,11 +140,14 @@
     <section id="panel-behavior" role="tabpanel" aria-labelledby="tab-behavior" hidden>
         <h1>행동트리는 결정, 상태 기계는 실행</h1>
         <p>
-            보스가 비어 있을 때 행동트리가 할 일을 하나 고르고, 고른 공격은 상태 기계가 예열 → 발동 → 회복으로
-            진행합니다.
+            보스가 비어 있을 때 행동트리가 할 일을 하나 고르고, 고른 공격은 상태 기계가 예열 → 발동
+            → 회복으로 진행합니다.
         </p>
         <ul>
-            <li>적이 내려찍기 거리 안이면 내려찍기, 돌진 거리 안이고 돌진이 준비됐으면 돌진, 아니면 걸어갑니다.</li>
+            <li>
+                적이 내려찍기 거리 안이면 내려찍기, 돌진 거리 안이고 돌진이 준비됐으면 돌진, 아니면
+                걸어갑니다.
+            </li>
             <li>돌진은 쓰고 나면 재사용 대기가 돕니다. 버튼 한 번이 논리 tick 한 번입니다.</li>
         </ul>
         <button id="behavior-tick">논리 tick 실행</button>
@@ -146,16 +163,17 @@
     <section id="panel-geometry" role="tabpanel" aria-labelledby="tab-geometry" hidden>
         <h1>원은 벽에 닿으면 면을 따라 미끄러집니다</h1>
         <p>
-            캔버스를 누르거나 끌어 목표를 정하세요. 파란 원이 목표로 가다 벽·건물·경계에 닿으면 어디까지 가는지 세 가지
-            방식으로 보여 줍니다.
+            캔버스를 누르거나 끌어 목표를 정하세요. 파란 원이 목표로 가다 벽·건물·경계에 닿으면
+            어디까지 가는지 세 가지 방식으로 보여 줍니다.
         </p>
         <ul>
             <li>
-                멈춤은 닿는 자리에서 서고, 사영은 접촉면 방향만큼만, 조정은 남은 거리를 속도 그대로 면을 따라 갑니다.
+                멈춤은 닿는 자리에서 서고, 사영은 접촉면 방향만큼만, 조정은 남은 거리를 속도 그대로
+                면을 따라 갑니다.
             </li>
             <li>
-                선택한 방식의 끝 자리를 "이동 적용"으로 새 시작 자리로 삼습니다. 화살표 키로 목표를 조금씩 옮길 수
-                있습니다.
+                선택한 방식의 끝 자리를 "이동 적용"으로 새 시작 자리로 삼습니다. 화살표 키로 목표를
+                조금씩 옮길 수 있습니다.
             </li>
             <li>실선은 닿을 때까지의 길이고, 점선은 닿은 자리와 끝 자리를 잇는 길잡이입니다.</li>
         </ul>
@@ -169,7 +187,9 @@
         ></canvas>
         <div>
             <button id="geometry-mode-stop" data-mode="stop" aria-pressed="false">멈춤</button>
-            <button id="geometry-mode-project" data-mode="project" aria-pressed="false">사영</button>
+            <button id="geometry-mode-project" data-mode="project" aria-pressed="false">
+                사영
+            </button>
             <button id="geometry-mode-steer" data-mode="steer" aria-pressed="true">조정</button>
             <button id="geometry-apply">이동 적용</button>
             <button id="geometry-reset">처음으로</button>
@@ -179,22 +199,23 @@
     <section id="panel-portal" role="tabpanel" aria-labelledby="tab-portal" hidden>
         <h1>유닛이 묻는 청크만 계산해 목표로 내려갑니다</h1>
         <p>
-            파란 유닛들이 초록 목표로 내려갑니다. 유닛이 선 청크만 길을 계산하고, 건물을 놓으면 그 둘레 청크만 다시
-            만듭니다.
+            파란 유닛들이 초록 목표로 내려갑니다. 유닛이 선 청크만 길을 계산하고, 건물을 놓으면 그
+            둘레 청크만 다시 만듭니다.
         </p>
         <ul>
             <li>
-                밝은 칸은 계산한 청크(밝을수록 목표에 가까움), 푸른 빗금은 이웃 경계 값만 빌려 준 청크입니다. 노란 점은
-                목표까지 거리를 확정한 포털, 흰 테두리 점은 후보로만 닿은 포털입니다.
+                밝은 칸은 계산한 청크(밝을수록 목표에 가까움), 푸른 빗금은 이웃 경계 값만 빌려 준
+                청크입니다. 노란 점은 목표까지 거리를 확정한 포털, 흰 테두리 점은 후보로만 닿은
+                포털입니다.
             </li>
             <li>
-                캔버스를 누르면 건물을 놓거나 지웁니다(주황 = 다시 만든 청크). "목표 정하기"를 켜면 누른 곳이 목표가
-                됩니다. "정확한 길"은 A*로 찾은 최단 경로(보라)를 겹쳐 그립니다. 화살표 키로 십자 표시를 옮기고 Enter로
-                누릅니다.
+                캔버스를 누르면 건물을 놓거나 지웁니다(주황 = 다시 만든 청크). "목표 정하기"를 켜면
+                누른 곳이 목표가 됩니다. "정확한 길"은 A*로 찾은 최단 경로(보라)를 겹쳐 그립니다.
+                화살표 키로 십자 표시를 옮기고 Enter로 누릅니다.
             </li>
             <li>
-                "강"을 켜면 오른쪽에 물(지나는 데 두 배 걸림)이 흐릅니다. 유닛은 다리로 돌아가는 쪽이 더 빠를 때만
-                다리로 가고, 다리가 멀면 물을 건넙니다.
+                "강"을 켜면 오른쪽에 물(지나는 데 두 배 걸림)이 흐릅니다. 유닛은 다리로 돌아가는
+                쪽이 더 빠를 때만 다리로 가고, 다리가 멀면 물을 건넙니다.
             </li>
         </ul>
         <canvas
@@ -219,13 +240,19 @@
     <section id="panel-vision" role="tabpanel" aria-labelledby="tab-vision" hidden>
         <h1>관찰자는 자기보다 높은 땅과 벽 너머를 보지 못합니다</h1>
         <p>
-            캔버스를 누르거나 끌어 파란 관찰자를 옮기세요. 밝은 칸이 보이는 칸이고, 두 대상은 보이면 초록 아니면
-            빨강입니다.
+            캔버스를 누르거나 끌어 파란 관찰자를 옮기세요. 밝은 칸이 보이는 칸이고, 두 대상은 보이면
+            초록 아니면 빨강입니다.
         </p>
         <ul>
-            <li>언덕(굵은 테두리)에 올라서면 땅과 언덕이 모두 보이고, 땅에서는 언덕 칸도 그 너머도 보이지 않습니다.</li>
+            <li>
+                언덕(굵은 테두리)에 올라서면 땅과 언덕이 모두 보이고, 땅에서는 언덕 칸도 그 너머도
+                보이지 않습니다.
+            </li>
             <li>갈색 칸은 막힌 곳입니다. 막힌 곳 바로 뒤는 가려지고, 틈으로는 보입니다.</li>
-            <li>정찰은 막힌 곳과 높이를 무시하고 반경 안을 모두 봅니다. 화살표 키는 한 칸씩 옮깁니다.</li>
+            <li>
+                정찰은 막힌 곳과 높이를 무시하고 반경 안을 모두 봅니다. 화살표 키는 한 칸씩
+                옮깁니다.
+            </li>
         </ul>
         <canvas
             id="vision-canvas"
@@ -236,7 +263,9 @@
             aria-label="벽과 언덕이 있는 지형에서 관찰자가 보는 칸"
         ></canvas>
         <div>
-            <button id="vision-radius-short" data-radius="80" aria-pressed="false">짧게 보기</button>
+            <button id="vision-radius-short" data-radius="80" aria-pressed="false">
+                짧게 보기
+            </button>
             <button id="vision-radius-long" data-radius="160" aria-pressed="true">멀리 보기</button>
             <button id="vision-xray" aria-pressed="false">정찰</button>
             <button id="vision-reset">처음으로</button>
@@ -245,10 +274,19 @@
     </section>
     <section id="panel-contacts" role="tabpanel" aria-labelledby="tab-contacts" hidden>
         <h1>벽은 언제나 막고, 몸끼리는 예산만큼만 풉니다</h1>
-        <p>두 무리가 벽 틈에서 부딪칩니다. 지형 접촉은 예산과 상관없이 모두 풀어 벽을 뚫는 몸이 없습니다.</p>
+        <p>
+            두 무리가 벽 틈에서 부딪칩니다. 지형 접촉은 예산과 상관없이 모두 풀어 벽을 뚫는 몸이
+            없습니다.
+        </p>
         <ul>
-            <li>틱마다 푸는 적 쌍 수가 예산을 넘으면 그 쌍은 겹친 채 지나가고(빨강), 틱 끝 겹침 풀기가 밀어냅니다.</li>
-            <li>갈색 큰 원은 무거운 구르는 몸입니다. 캔버스를 누르면 가장 가까운 것을 그쪽으로 굴립니다.</li>
+            <li>
+                틱마다 푸는 적 쌍 수가 예산을 넘으면 그 쌍은 겹친 채 지나가고(빨강), 틱 끝 겹침
+                풀기가 밀어냅니다.
+            </li>
+            <li>
+                갈색 큰 원은 무거운 구르는 몸입니다. 캔버스를 누르면 가장 가까운 것을 그쪽으로
+                굴립니다.
+            </li>
         </ul>
         <canvas
             id="contacts-canvas"
@@ -258,7 +296,9 @@
             role="img"
             aria-label="벽 틈에서 두 무리와 무거운 구르는 몸이 부딪치는 장면"
         ></canvas>
-        <label for="contacts-budget">몸-몸 예산: <strong id="contacts-budget-label">16</strong></label>
+        <label for="contacts-budget"
+            >몸-몸 예산: <strong id="contacts-budget-label">16</strong></label
+        >
         <input id="contacts-budget" type="range" min="0" max="3" step="1" value="1" />
         <div>
             <button id="contacts-run" aria-pressed="true">자동 실행</button>
@@ -270,12 +310,13 @@
     <section id="panel-frame" role="tabpanel" aria-labelledby="tab-frame" hidden>
         <h1>화면 주사의 정수 배로만 그립니다</h1>
         <p>
-            화면 주사율을 고르면 그 간격의 프레임 시각 2초분을 simloop <code>FramePacer({ minHz: 60 })</code>에 넣어,
-            어느 프레임을 그리는지 보여 줍니다.
+            화면 주사율을 고르면 그 간격의 프레임 시각 2초분을 simloop
+            <code>FramePacer({ minHz: 60 })</code>에 넣어, 어느 프레임을 그리는지 보여 줍니다.
         </p>
         <ul>
             <li>
-                60 fps 이상을 지키는 가장 큰 정수 k를 골라 화면 주사 k번마다 한 번 그립니다. 그린 간격이 모두 같습니다.
+                60 fps 이상을 지키는 가장 큰 정수 k를 골라 화면 주사 k번마다 한 번 그립니다. 그린
+                간격이 모두 같습니다.
             </li>
             <li>처음 15프레임은 주사 간격을 재는 동안이라 모두 그립니다.</li>
         </ul>
@@ -301,7 +342,14 @@
             }),
             ACTORS = [
                 { id: 'low', generation: 1, alive: true, priority: 0, cursor: 0, target: null },
-                { id: 'standard', generation: 1, alive: true, priority: 1, cursor: 0, target: null },
+                {
+                    id: 'standard',
+                    generation: 1,
+                    alive: true,
+                    priority: 1,
+                    cursor: 0,
+                    target: null,
+                },
                 { id: 'urgent', generation: 1, alive: true, priority: 2, cursor: 0, target: null },
             ],
             CANDIDATES = Array.from({ length: 30 }, (_, index) => ({
@@ -391,7 +439,13 @@
         render();
     </script>
     <script type="module">
-        import { BehaviorTree, StateMachine, action, guard, selector } from '../../../dist/behavior.js';
+        import {
+            BehaviorTree,
+            StateMachine,
+            action,
+            guard,
+            selector,
+        } from '../../../dist/behavior.js';
 
         // 수치는 이 예제의 것입니다. 거리 단위는 화면 칸, 시간 단위는 논리 tick입니다.
         const ATTACKS = {
@@ -406,7 +460,8 @@
                 states: {
                     windup: {
                         to: ['active'],
-                        update: (attack) => (attack.elapsed >= ATTACKS[attack.id].windup ? 'active' : null),
+                        update: (attack) =>
+                            attack.elapsed >= ATTACKS[attack.id].windup ? 'active' : null,
                     },
                     active: {
                         to: ['recover'],
@@ -457,7 +512,10 @@
                         action('charge', (boss) => START(boss, 'charge')),
                     ),
                     action('walk', (boss) => {
-                        boss.x += Math.min(WALK, Math.max(0, DISTANCE(boss) - ATTACKS.slam.reach / 2));
+                        boss.x += Math.min(
+                            WALK,
+                            Math.max(0, DISTANCE(boss) - ATTACKS.slam.reach / 2),
+                        );
                         return true;
                     }),
                 ]),
@@ -508,10 +566,14 @@
         render();
 
         // 탭. 주소로 같은 탭을 다시 엽니다. 예: #tab=behavior
-        const TABS = [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.id.slice('tab-'.length));
+        const TABS = [...document.querySelectorAll('[role="tab"]')].map((tab) =>
+            tab.id.slice('tab-'.length),
+        );
         function selectTab(name) {
             for (const TAB of TABS) {
-                document.querySelector('#tab-' + TAB).setAttribute('aria-selected', String(TAB === name));
+                document
+                    .querySelector('#tab-' + TAB)
+                    .setAttribute('aria-selected', String(TAB === name));
                 document.querySelector('#panel-' + TAB).hidden = TAB !== name;
             }
         }
@@ -566,7 +628,11 @@
                 mover: { ...START },
                 target: { x: 440, y: 200 },
                 mode: 'steer',
-                results: { stop: new MotionResult(), project: new MotionResult(), steer: new MotionResult() },
+                results: {
+                    stop: new MotionResult(),
+                    project: new MotionResult(),
+                    steer: new MotionResult(),
+                },
             };
 
         function solveAll() {
@@ -601,7 +667,9 @@
             CONTEXT.clearRect(0, 0, WORLD.width, WORLD.height);
             for (const POLYGON of FIELD.polygons.items) {
                 CONTEXT.beginPath();
-                POLYGON.points.forEach((p, i) => (i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y)));
+                POLYGON.points.forEach((p, i) =>
+                    i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y),
+                );
                 CONTEXT.closePath();
                 CONTEXT.fillStyle = '#2a3d49';
                 CONTEXT.fill();
@@ -646,7 +714,14 @@
                 CONTEXT.lineTo(RESULT.x, RESULT.y);
                 CONTEXT.stroke();
                 CONTEXT.setLineDash([]);
-                circle(RESULT.x, RESULT.y, RADIUS, SELECTED ? COLOR + '66' : null, COLOR, SELECTED ? 3 : 1.5);
+                circle(
+                    RESULT.x,
+                    RESULT.y,
+                    RADIUS,
+                    SELECTED ? COLOR + '66' : null,
+                    COLOR,
+                    SELECTED ? 3 : 1.5,
+                );
             }
             circle(STATE.mover.x, STATE.mover.y, RADIUS, '#2b6f86', '#6cb2e8');
         }
@@ -654,13 +729,19 @@
         function render() {
             solveAll();
             draw();
-            const SUMMARY = (result) => ({ x: result.x, y: result.y, hit: result.hit ? result.contact.key : null });
+            const SUMMARY = (result) => ({
+                x: result.x,
+                y: result.y,
+                hit: result.hit ? result.contact.key : null,
+            });
             document.querySelector('#geometry-output').textContent = JSON.stringify(
                 {
                     mode: STATE.mode,
                     mover: STATE.mover,
                     target: STATE.target,
-                    results: Object.fromEntries(Object.keys(MODES).map((mode) => [mode, SUMMARY(STATE.results[mode])])),
+                    results: Object.fromEntries(
+                        Object.keys(MODES).map((mode) => [mode, SUMMARY(STATE.results[mode])]),
+                    ),
                 },
                 null,
                 2,
@@ -697,7 +778,12 @@
             }
         });
         CANVAS.addEventListener('keydown', (event) => {
-            const STEP = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[event.key];
+            const STEP = {
+                ArrowLeft: [-10, 0],
+                ArrowRight: [10, 0],
+                ArrowUp: [0, -10],
+                ArrowDown: [0, 10],
+            }[event.key];
             if (STEP) {
                 event.preventDefault();
                 setTarget(STATE.target.x + STEP[0], STATE.target.y + STEP[1]);
@@ -868,7 +954,9 @@
         // 느린 기기에서도 같은 빠르기로 보이도록 지난 화면 이후 흐른 시간만큼(1/60초당 한 걸음, 최대 12걸음) 걷습니다.
         let lastFrame = 0;
         function frame(time) {
-            const STEPS = lastFrame ? Math.min(12, Math.max(1, Math.round((time - lastFrame) / (1000 / 60)))) : 1;
+            const STEPS = lastFrame
+                ? Math.min(12, Math.max(1, Math.round((time - lastFrame) / (1000 / 60))))
+                : 1;
             lastFrame = time;
             if (STATE.running && !document.querySelector('#panel-portal').hidden) {
                 step(STEPS);
@@ -905,7 +993,9 @@
                 Y = Math.round(Math.min(WORLD.height, Math.max(0, y))),
                 HIT = STATE.circles.find((c) => Math.hypot(c.x - X, c.y - Y) <= c.r),
                 CIRCLE = HIT ?? { id: STATE.nextId++, x: X, y: Y, r: BUILDING };
-            STATE.circles = HIT ? STATE.circles.filter((c) => c !== HIT) : [...STATE.circles, CIRCLE];
+            STATE.circles = HIT
+                ? STATE.circles.filter((c) => c !== HIT)
+                : [...STATE.circles, CIRCLE];
             OBSTACLES.setCircles(STATE.circles);
             invalidateAround(CIRCLE);
             rebuild();
@@ -939,7 +1029,9 @@
             CONTEXT.strokeStyle = color;
             CONTEXT.lineWidth = width;
             CONTEXT.beginPath();
-            cells.forEach((cell, i) => (i ? CONTEXT.lineTo(...centerOf(cell)) : CONTEXT.moveTo(...centerOf(cell))));
+            cells.forEach((cell, i) =>
+                i ? CONTEXT.lineTo(...centerOf(cell)) : CONTEXT.moveTo(...centerOf(cell)),
+            );
             CONTEXT.stroke();
         }
 
@@ -965,7 +1057,12 @@
                 } else {
                     CONTEXT.fillStyle = '#13212a';
                 }
-                CONTEXT.fillRect(GRID.colOf(cell) * CELL, GRID.rowOf(cell) * CELL, CELL - 1, CELL - 1);
+                CONTEXT.fillRect(
+                    GRID.colOf(cell) * CELL,
+                    GRID.rowOf(cell) * CELL,
+                    CELL - 1,
+                    CELL - 1,
+                );
             }
             const SPAN = GRAPH.chunkSize * CELL;
             for (let chunk = 0; chunk < GRAPH.chunkCount; chunk++) {
@@ -996,21 +1093,34 @@
                     CONTEXT.fillRect(X, Y, W, H);
                 }
                 CONTEXT.setLineDash(CHANGE === 1 ? [6, 4] : []);
-                CONTEXT.strokeStyle = CHANGE === 2 ? '#e0a458' : CHANGE === 1 ? '#e6d36a' : '#5d7480';
+                CONTEXT.strokeStyle =
+                    CHANGE === 2 ? '#e0a458' : CHANGE === 1 ? '#e6d36a' : '#5d7480';
                 CONTEXT.lineWidth = CHANGE ? 3 : 1.5;
                 CONTEXT.strokeRect(X + 1.5, Y + 1.5, W - 3, H - 3);
                 CONTEXT.setLineDash([]);
             }
             if (STATE.water) {
                 CONTEXT.fillStyle = 'rgba(70, 140, 230, 0.35)';
-                CONTEXT.fillRect(WATER.x0, WATER.y0, WATER.bridgeX0 - WATER.x0, WATER.y1 - WATER.y0);
+                CONTEXT.fillRect(
+                    WATER.x0,
+                    WATER.y0,
+                    WATER.bridgeX0 - WATER.x0,
+                    WATER.y1 - WATER.y0,
+                );
                 CONTEXT.strokeStyle = '#d9c9a0';
                 CONTEXT.lineWidth = 2;
-                CONTEXT.strokeRect(WATER.bridgeX0, WATER.y0, WATER.x1 - WATER.bridgeX0 - 1, WATER.y1 - WATER.y0);
+                CONTEXT.strokeRect(
+                    WATER.bridgeX0,
+                    WATER.y0,
+                    WATER.x1 - WATER.bridgeX0 - 1,
+                    WATER.y1 - WATER.y0,
+                );
             }
             for (const POLYGON of OBSTACLES.polygons.items) {
                 CONTEXT.beginPath();
-                POLYGON.points.forEach((p, i) => (i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y)));
+                POLYGON.points.forEach((p, i) =>
+                    i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y),
+                );
                 CONTEXT.closePath();
                 CONTEXT.strokeStyle = '#8fa6b3';
                 CONTEXT.lineWidth = 2;
@@ -1032,8 +1142,12 @@
                     for (let i = 0; i < COUNT; i++) {
                         for (let j = i + 1; j < COUNT; j++) {
                             if (GRAPH.edgeCost(chunk, i, j) > 0) {
-                                CONTEXT.moveTo(...centerOf(GRAPH.nodeCell(GRAPH.chunkNode(chunk, i))));
-                                CONTEXT.lineTo(...centerOf(GRAPH.nodeCell(GRAPH.chunkNode(chunk, j))));
+                                CONTEXT.moveTo(
+                                    ...centerOf(GRAPH.nodeCell(GRAPH.chunkNode(chunk, i))),
+                                );
+                                CONTEXT.lineTo(
+                                    ...centerOf(GRAPH.nodeCell(GRAPH.chunkNode(chunk, j))),
+                                );
                             }
                         }
                     }
@@ -1070,7 +1184,11 @@
                 if (STATE.exact) {
                     const AT = GRID.nearestOpen(GRID.cellAt(UNIT.x, UNIT.y), 2);
                     if (AT >= 0 && flow.distance(AT) !== UNREACHED) {
-                        polyline([AT, ...flow.descend(AT, 400, PATH)], 'rgba(224, 164, 88, 0.9)', 2);
+                        polyline(
+                            [AT, ...flow.descend(AT, 400, PATH)],
+                            'rgba(224, 164, 88, 0.9)',
+                            2,
+                        );
                         const ROUTE_CELLS = FINDER.find(AT, GOAL_CELLS, {}, ROUTE);
                         if (ROUTE_CELLS) {
                             polyline(ROUTE_CELLS, 'rgba(184, 140, 232, 0.9)', 1.5);
@@ -1142,7 +1260,10 @@
                     const AT = GRID.nearestOpen(GRID.cellAt(UNIT.x, UNIT.y), 2),
                         COST = AT < 0 ? UNREACHED : FIELD.distance(AT);
                     if (COST !== UNREACHED && COST > 0 && FINDER.find(AT, GOAL_CELLS, {}, ROUTE)) {
-                        worst = Math.max(worst ?? 1, Math.round((COST / FINDER.cost) * 1000) / 1000);
+                        worst = Math.max(
+                            worst ?? 1,
+                            Math.round((COST / FINDER.cost) * 1000) / 1000,
+                        );
                     }
                 }
             }
@@ -1164,17 +1285,27 @@
                     components: GRAPH.componentCount,
                     // 왼쪽 위 칸과 오른쪽 위 칸이 같은 성분인가(가운데 벽의 틈을 막으면 false).
                     water: STATE.water,
-                    leftRightConnected: GRAPH.component(GRID.cellAt(12, 12)) === GRAPH.component(GRID.cellAt(468, 12)),
+                    leftRightConnected:
+                        GRAPH.component(GRID.cellAt(12, 12)) ===
+                        GRAPH.component(GRID.cellAt(468, 12)),
                     prepareMs: STATE.prepareMs,
                     stats: GRAPH.stats,
                 },
                 null,
                 2,
             );
-            document.querySelector('#portal-edges').setAttribute('aria-pressed', String(STATE.edges));
-            document.querySelector('#portal-exact').setAttribute('aria-pressed', String(STATE.exact));
-            document.querySelector('#portal-goal-mode').setAttribute('aria-pressed', String(STATE.goalMode));
-            document.querySelector('#portal-water').setAttribute('aria-pressed', String(STATE.water));
+            document
+                .querySelector('#portal-edges')
+                .setAttribute('aria-pressed', String(STATE.edges));
+            document
+                .querySelector('#portal-exact')
+                .setAttribute('aria-pressed', String(STATE.exact));
+            document
+                .querySelector('#portal-goal-mode')
+                .setAttribute('aria-pressed', String(STATE.goalMode));
+            document
+                .querySelector('#portal-water')
+                .setAttribute('aria-pressed', String(STATE.water));
         }
 
         // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다.
@@ -1187,9 +1318,12 @@
             press(X, Y);
         });
         CANVAS.addEventListener('keydown', (event) => {
-            const STEP = { ArrowLeft: [-CELL, 0], ArrowRight: [CELL, 0], ArrowUp: [0, -CELL], ArrowDown: [0, CELL] }[
-                event.key
-            ];
+            const STEP = {
+                ArrowLeft: [-CELL, 0],
+                ArrowRight: [CELL, 0],
+                ArrowUp: [0, -CELL],
+                ArrowDown: [0, CELL],
+            }[event.key];
             if (STEP) {
                 event.preventDefault();
                 STATE.cursor = {
@@ -1218,14 +1352,18 @@
             STATE.edges = !STATE.edges;
             render();
         });
-        document.querySelector('#portal-gap').addEventListener('click', () => toggleAt(GAP.x, GAP.y));
+        document
+            .querySelector('#portal-gap')
+            .addEventListener('click', () => toggleAt(GAP.x, GAP.y));
         // 칸 비용이 바뀐 곳도 통과 판정처럼 그 사각형만 알립니다.
         function setWater(on) {
             STATE.water = on;
             GRID.invalidateRect(WATER.x0, WATER.y0, WATER.x1, WATER.y1);
             rebuild();
         }
-        document.querySelector('#portal-water').addEventListener('click', () => setWater(!STATE.water));
+        document
+            .querySelector('#portal-water')
+            .addEventListener('click', () => setWater(!STATE.water));
         document.querySelector('#portal-reset').addEventListener('click', () => {
             const REMOVED = STATE.circles;
             STATE.circles = [];
@@ -1398,7 +1536,10 @@
             2,
         );
         for (const BUTTON of document.querySelectorAll('[data-radius]')) {
-            BUTTON.setAttribute('aria-pressed', String(Number(BUTTON.dataset.radius) === STATE.radius));
+            BUTTON.setAttribute(
+                'aria-pressed',
+                String(Number(BUTTON.dataset.radius) === STATE.radius),
+            );
         }
         document.querySelector('#vision-xray').setAttribute('aria-pressed', String(STATE.xray));
     }
@@ -1428,9 +1569,12 @@
         }
     });
     CANVAS.addEventListener('keydown', (event) => {
-        const STEP = { ArrowLeft: [-CELL, 0], ArrowRight: [CELL, 0], ArrowUp: [0, -CELL], ArrowDown: [0, CELL] }[
-            event.key
-        ];
+        const STEP = {
+            ArrowLeft: [-CELL, 0],
+            ArrowRight: [CELL, 0],
+            ArrowUp: [0, -CELL],
+            ArrowDown: [0, CELL],
+        }[event.key];
         if (STEP) {
             event.preventDefault();
             moveTo(STATE.x + STEP[0], STATE.y + STEP[1]);
@@ -1512,7 +1656,10 @@
         SLIDER = document.querySelector('#contacts-budget'),
         RUN = document.querySelector('#contacts-run');
     // 진영 0·1: 같은 진영끼리 SOFT(접촉 큐 밖, 겹침 풀기에서 일부만 밀어냄), 적끼리 SOLID. 구르는 몸(그룹 2)은 모두와 SOLID.
-    SOLVER.setRelations(3, Uint8Array.of(SOFT, SOLID, SOLID, SOLID, SOFT, SOLID, SOLID, SOLID, SOLID));
+    SOLVER.setRelations(
+        3,
+        Uint8Array.of(SOFT, SOLID, SOLID, SOLID, SOFT, SOLID, SOLID, SOLID, SOLID),
+    );
 
     // 게임 엔티티 상태가 원본입니다. 틱마다 몸 열로 옮기고 결과를 되돌려 받습니다.
     let state;
@@ -1525,7 +1672,15 @@
                 X = Math.round(SIDE === 0 ? 20 + RANDOM() * 190 : 270 + RANDOM() * 190),
                 Y = Math.round(15 + RANDOM() * 290);
             if (FIELD.pointClear(X, Y, SOLDIER_RADIUS + 1, null)) {
-                BODIES.push({ x: X * FP, y: Y * FP, group: SIDE, r: SOLDIER_RADIUS, m: 100, laneY: Y, back: false });
+                BODIES.push({
+                    x: X * FP,
+                    y: Y * FP,
+                    group: SIDE,
+                    r: SOLDIER_RADIUS,
+                    m: 100,
+                    laneY: Y,
+                    back: false,
+                });
             }
         }
         for (const [X, Y, VX, VY] of [
@@ -1533,7 +1688,15 @@
             [380, 210, -400, 0],
             [60, 30, 300, 260],
         ]) {
-            BODIES.push({ x: X * FP, y: Y * FP, group: ROLLER, r: ROLLER_RADIUS, m: 1600, ivx: VX * FP, ivy: VY * FP });
+            BODIES.push({
+                x: X * FP,
+                y: Y * FP,
+                group: ROLLER,
+                r: ROLLER_RADIUS,
+                m: 1600,
+                ivx: VX * FP,
+                ivy: VY * FP,
+            });
         }
         for (const BODY of BODIES) {
             BODY.ivx ??= 0;
@@ -1542,7 +1705,15 @@
             BODY.ry = 0;
             BODY.dynamic = BODY.group === ROLLER;
         }
-        state = { tick: 0, bodies: BODIES, overlaps: [], last: null, wallPenetrations: 0, tickMs: [], random: RANDOM };
+        state = {
+            tick: 0,
+            bodies: BODIES,
+            overlaps: [],
+            last: null,
+            wallPenetrations: 0,
+            tickMs: [],
+            random: RANDOM,
+        };
     }
 
     // 병사는 반대편으로 가려고 가까운 틈을 지나 끝까지 걷고, 끝에 닿으면 돌아서 다시 틈을 지나 돌아옵니다.
@@ -1554,7 +1725,9 @@
         if (!ARRIVED) {
             const GAP_Y = Math.abs(Y - 110) < Math.abs(Y - 210) ? 110 : 210;
             // 틈 높이에 맞춰 벽 앞으로 간 뒤 틈을 지나갑니다.
-            return Math.abs(Y - GAP_Y) > 8 ? [RIGHT ? 214 : 266, GAP_Y] : [RIGHT ? 272 : 208, GAP_Y];
+            return Math.abs(Y - GAP_Y) > 8
+                ? [RIGHT ? 214 : 266, GAP_Y]
+                : [RIGHT ? 272 : 208, GAP_Y];
         }
         const GOAL_X = RIGHT ? 455 : 25;
         if (Math.abs(X - GOAL_X) < 12) {
@@ -1604,7 +1777,11 @@
             B.group[i] = body.group;
             B.z[i] = 0;
             B.softCap[i] = Math.round(body.r * FP * 0.25);
-            B.flags[i] = ACTIVE | PAIRS | (body.dynamic ? DYNAMIC : 0) | (body.group === ROLLER ? 0 : SEPARATE);
+            B.flags[i] =
+                ACTIVE |
+                PAIRS |
+                (body.dynamic ? DYNAMIC : 0) |
+                (body.group === ROLLER ? 0 : SEPARATE);
         });
         // 구르는 몸의 응답은 게임 규칙입니다: 벽에 튕기고(반발 0.6), 맞은 병사는 세 배로 밀려납니다.
         while (SOLVER.next(EV)) {
@@ -1684,7 +1861,11 @@
         if (state.tickMs.length > 20) {
             state.tickMs.shift();
         }
-        state.last = { ...STATS, overlapsBeforeSeparate: OVERLAPS.length, overlapsAfterSeparate: AFTER };
+        state.last = {
+            ...STATS,
+            overlapsBeforeSeparate: OVERLAPS.length,
+            overlapsAfterSeparate: AFTER,
+        };
         render();
     }
 
@@ -1709,7 +1890,9 @@
         CONTEXT.clearRect(0, 0, WORLD.width, WORLD.height);
         for (const POLYGON of FIELD.polygons.items) {
             CONTEXT.beginPath();
-            POLYGON.points.forEach((p, i) => (i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y)));
+            POLYGON.points.forEach((p, i) =>
+                i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y),
+            );
             CONTEXT.closePath();
             CONTEXT.fillStyle = '#2a3d49';
             CONTEXT.fill();
@@ -1727,7 +1910,13 @@
                 disc(X, Y, BODY.r, '#7a5232', '#d19a62', 2);
             } else {
                 // 흰 테두리 = 맞아서 밀려나는 중(동적 몸)
-                disc(X, Y, BODY.r, BODY.group === 0 ? '#3d8fb0' : '#c97a45', BODY.dynamic ? '#ffffff' : '#091117');
+                disc(
+                    X,
+                    Y,
+                    BODY.r,
+                    BODY.group === 0 ? '#3d8fb0' : '#c97a45',
+                    BODY.dynamic ? '#ffffff' : '#091117',
+                );
             }
         }
         // 예산에 걸려 겹친 채 끝난 쌍(겹침 풀기 전 자리)을 빨갛게 둘러 이어 줍니다. 표시 시계로 깜박입니다.
@@ -1808,7 +1997,12 @@
     });
     // 키보드: 화살표로 첫 구르는 몸을 그 방향으로 굴립니다.
     CANVAS.addEventListener('keydown', (event) => {
-        const ANGLE = { ArrowRight: 0, ArrowDown: Math.PI / 2, ArrowLeft: Math.PI, ArrowUp: -Math.PI / 2 }[event.key];
+        const ANGLE = {
+            ArrowRight: 0,
+            ArrowDown: Math.PI / 2,
+            ArrowLeft: Math.PI,
+            ArrowUp: -Math.PI / 2,
+        }[event.key];
         if (ANGLE !== undefined) {
             event.preventDefault();
             launch(state.bodies[SOLDIERS], ANGLE);
@@ -1869,7 +2063,14 @@
                 MARKS.push(DRAW ? '■' : '·');
             }
         }
-        return { hz, stride: PACER.stride, refreshMs: PACER.refreshMs, intervalMs, fps: drawn, marks: MARKS.join('') };
+        return {
+            hz,
+            stride: PACER.stride,
+            refreshMs: PACER.refreshMs,
+            intervalMs,
+            fps: drawn,
+            marks: MARKS.join(''),
+        };
     }
     function show(hz) {
         const RESULT = run(hz);

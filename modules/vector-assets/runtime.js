@@ -1,6 +1,10 @@
 import { createTimeline } from 'animejs/timeline';
 import { validateCompiledAsset } from './schema.js';
-import { compilePoseChannels, samplePartTransform, samplePoseChannels } from '../rendering/pose-channels.js';
+import {
+    compilePoseChannels,
+    samplePartTransform,
+    samplePoseChannels,
+} from '../rendering/pose-channels.js';
 const IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
 const WHITE = Object.freeze([1, 1, 1, 1]);
 const NO_CLIPS = Object.freeze([]);
@@ -121,7 +125,10 @@ function authoredMorphInto(sketch, displayTimeMs, out) {
         out[1] = 0;
         return out;
     }
-    const PHASE = ((((displayTimeMs % sketch.periodMs) + sketch.periodMs) % sketch.periodMs) / sketch.periodMs) * 3;
+    const PHASE =
+        ((((displayTimeMs % sketch.periodMs) + sketch.periodMs) % sketch.periodMs) /
+            sketch.periodMs) *
+        3;
     const SEGMENT = Math.floor(PHASE),
         AMOUNT = PHASE - SEGMENT;
     if (SEGMENT === 0) {
@@ -143,7 +150,9 @@ function blendPoses(from, to, amount, partIds) {
             B = to.get(ID) ?? DEFAULT_POSE;
         OUTPUT.set(
             ID,
-            Object.fromEntries(POSE_FIELDS.map((field) => [field, A[field] + (B[field] - A[field]) * amount])),
+            Object.fromEntries(
+                POSE_FIELDS.map((field) => [field, A[field] + (B[field] - A[field]) * amount]),
+            ),
         );
     }
     return OUTPUT;
@@ -198,7 +207,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             throw new Error('Vector asset is disposed');
         }
     };
-    const CREATE_ACTOR = ({ clip = Object.keys(CLIPS)[0], startedAtMs = 0 } = {}, release = null) => {
+    const CREATE_ACTOR = (
+        { clip = Object.keys(CLIPS)[0], startedAtMs = 0 } = {},
+        release = null,
+    ) => {
         REQUIRE_READY();
         if (!Object.hasOwn(CLIPS, clip)) {
             throw new TypeError(`Unknown vector clip: ${clip}`);
@@ -209,9 +221,14 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             TIMELINES.set(NAME, buildClipTimeline(DEFINITION, METADATA.parts));
         }
         const EXPRESSION_PARTS = new Set(
-            Object.values(METADATA.expressions).flatMap((expression) => [...expression.show, ...expression.hide]),
+            Object.values(METADATA.expressions).flatMap((expression) => [
+                ...expression.show,
+                ...expression.hide,
+            ]),
         );
-        const VISIBLE = new Map(METADATA.parts.map((part) => [part.id, !EXPRESSION_PARTS.has(part.id)]));
+        const VISIBLE = new Map(
+            METADATA.parts.map((part) => [part.id, !EXPRESSION_PARTS.has(part.id)]),
+        );
         const BASE_POSE = new Map(
             METADATA.parts.map((part) => [
                 part.id,
@@ -393,7 +410,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             if (playback.durationMs === 0 || ELAPSED >= playback.durationMs) {
                 return HAS_OPACITY_CHANNEL(playback.to, timeMs);
             }
-            return HAS_OPACITY_CHANNEL(playback.from, timeMs) || HAS_OPACITY_CHANNEL(playback.to, timeMs);
+            return (
+                HAS_OPACITY_CHANNEL(playback.from, timeMs) ||
+                HAS_OPACITY_CHANNEL(playback.to, timeMs)
+            );
         };
         const ENSURE_CURRENT_POSE = () => {
             if (sampledTimeMs !== displayTimeMs || sampledPlaybackRevision !== playbackRevision) {
@@ -458,7 +478,9 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             const CURRENT = BASE_POSE.get(id);
             for (const [FIELD, VALUE] of Object.entries(pose)) {
                 if (!POSE_FIELDS.includes(FIELD) || !Number.isFinite(VALUE)) {
-                    throw new TypeError('Part base poses accept only finite authored numeric pose fields');
+                    throw new TypeError(
+                        'Part base poses accept only finite authored numeric pose fields',
+                    );
                 }
                 if (FIELD === 'opacity' && (VALUE < 0 || VALUE > 1)) {
                     throw new RangeError('Part opacity must be in [0,1]');
@@ -526,7 +548,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                 const DEFINITION = METADATA.parts[PART_INDICES.get(id)];
                 const POSE = effectivePose(BASE_POSE.get(id), currentPose.get(id));
                 const LOCAL = localMatrix(DEFINITION.pivot, POSE);
-                const MATRIX = DEFINITION.parent === null ? LOCAL : multiply(RESOLVE_PART(DEFINITION.parent), LOCAL);
+                const MATRIX =
+                    DEFINITION.parent === null
+                        ? LOCAL
+                        : multiply(RESOLVE_PART(DEFINITION.parent), LOCAL);
                 OUTPUT.set(id, MATRIX);
                 return MATRIX;
             };
@@ -593,8 +618,12 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             let parent = part;
             while (parent) {
                 parentVisible &&= VISIBLE.get(parent.id) !== false;
-                opacity *= effectivePose(BASE_POSE.get(parent.id), currentPose.get(parent.id)).opacity;
-                parent = parent.parent === null ? null : METADATA.parts[PART_INDICES.get(parent.parent)];
+                opacity *= effectivePose(
+                    BASE_POSE.get(parent.id),
+                    currentPose.get(parent.id),
+                ).opacity;
+                parent =
+                    parent.parent === null ? null : METADATA.parts[PART_INDICES.get(parent.parent)];
             }
             return {
                 transform: matrices.get(part.id),
@@ -662,7 +691,8 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                     PREPARED_RECORD.revision = poseRevision;
                     PREPARED_RECORD.frame = FRAME;
                     PREPARED_RECORD.restores = RESTORES;
-                    PREPARED_RECORD.gpuUnavailable = meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
+                    PREPARED_RECORD.gpuUnavailable =
+                        meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
                     PREPARED_RECORD.excludedMask = EXCLUDED_MASK;
                     PREPARED_RECORD.handle = handle;
                 } else {
@@ -755,7 +785,9 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             OPTIONS.strokeViewport = strokeViewport;
             OPTIONS.timeMs = displayTimeMs;
             OPTIONS.indexVariant =
-                !visibilityOverridden && compiledAsset.geometry.expressionIndices?.[expression] ? expression : null;
+                !visibilityOverridden && compiledAsset.geometry.expressionIndices?.[expression]
+                    ? expression
+                    : null;
             if (POSE) {
                 OPTIONS.pose = POSE;
                 OPTIONS.parts = undefined;
@@ -763,7 +795,9 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                 OPTIONS.depthWriteAlphaThreshold = undefined;
             } else {
                 if (!POSE_INSTANCE || ALPHA_DEPTH) {
-                    meshRenderer.recordPoseFallback?.(ALPHA_DEPTH ? 'alphaDepthClassification' : 'uniformPose');
+                    meshRenderer.recordPoseFallback?.(
+                        ALPHA_DEPTH ? 'alphaDepthClassification' : 'uniformPose',
+                    );
                 }
                 const RESOLVED = WORLD_MATRICES();
                 OPTIONS.pose = undefined;
@@ -804,15 +838,22 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
          * instanced draws of one retained pose.
          */
         const DRAW = (options = {}) => {
-            const { outlineExpression: OUTLINE_EXPRESSION = null, instances: INSTANCES = null } = options;
+            const { outlineExpression: OUTLINE_EXPRESSION = null, instances: INSTANCES = null } =
+                options;
             if (OUTLINE_EXPRESSION === null) {
                 return DRAW_ONE(options);
             }
-            if (!INSTANCES || INSTANCES.prefixCount < 1 || INSTANCES.prefixCount >= INSTANCES.count) {
+            if (
+                !INSTANCES ||
+                INSTANCES.prefixCount < 1 ||
+                INSTANCES.prefixCount >= INSTANCES.count
+            ) {
                 throw new TypeError('outlineExpression requires silhouette instances');
             }
             if (visibilityOverridden) {
-                throw new TypeError('outlineExpression cannot be combined with setPartVisible overrides');
+                throw new TypeError(
+                    'outlineExpression cannot be combined with setPartVisible overrides',
+                );
             }
             const BODY_EXPRESSION = expression,
                 OUTLINES = INSTANCES.prefixCount;
@@ -849,7 +890,12 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             const ACTIVE = GPU_CLIP();
             const EFFECTIVE = ACTIVE ? PARTIAL_POSE(id, ACTIVE) : WORLD_MATRICES().parts[INDEX];
             const AUTHORED = ACTIVE
-                ? samplePoseChannels(POSE_PROGRAM, ACTIVE.name, displayTimeMs - ACTIVE.startedAtMs, INDEX)
+                ? samplePoseChannels(
+                      POSE_PROGRAM,
+                      ACTIVE.name,
+                      displayTimeMs - ACTIVE.startedAtMs,
+                      INDEX,
+                  )
                 : currentPose.get(id);
             return {
                 ...AUTHORED,

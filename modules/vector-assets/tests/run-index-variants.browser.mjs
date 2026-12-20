@@ -39,7 +39,10 @@ const INPUT = {
     partCount: PART_COUNT,
     expressionIndices: EXPRESSION_INDICES,
     indexVariants: Object.fromEntries(
-        Object.entries(compiledAsset.geometry.expressionIndices).map(([name, value]) => [name, Array.from(value)]),
+        Object.entries(compiledAsset.geometry.expressionIndices).map(([name, value]) => [
+            name,
+            Array.from(value),
+        ]),
     ),
     paintOrder: compiledAsset.paintOrder,
 };

@@ -15,7 +15,11 @@ let curveSegmentsSeen = false;
 let strokeArcDivisionsSeen = false;
 for (let index = 0; index < ARGS.length; index++) {
     const ARGUMENT = ARGS[index];
-    if (ARGUMENT === '--output' || ARGUMENT === '--curve-segments' || ARGUMENT === '--stroke-arc-divisions') {
+    if (
+        ARGUMENT === '--output' ||
+        ARGUMENT === '--curve-segments' ||
+        ARGUMENT === '--stroke-arc-divisions'
+    ) {
         const VALUE = ARGS[++index];
         if (!VALUE || VALUE.startsWith('--')) {
             throw new TypeError(ARGUMENT + ' requires a value');
@@ -40,7 +44,9 @@ for (let index = 0; index < ARGS.length; index++) {
                 throw new TypeError('--stroke-arc-divisions may be supplied once');
             }
             if (!/^\d+$/.test(VALUE)) {
-                throw new TypeError('--stroke-arc-divisions must be a decimal integer from 1 to 64');
+                throw new TypeError(
+                    '--stroke-arc-divisions must be a decimal integer from 1 to 64',
+                );
             }
             strokeArcDivisionsSeen = true;
             strokeArcDivisions = Number(VALUE);

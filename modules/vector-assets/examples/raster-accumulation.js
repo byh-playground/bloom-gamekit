@@ -13,7 +13,11 @@ export function createAccumulation() {
         append(key, label, result) {
             const MODES = result.methods.map((method) => method.mode);
             let condition = CONDITIONS.get(key);
-            if (condition && JSON.stringify(condition.methods.map((method) => method.mode)) !== JSON.stringify(MODES)) {
+            if (
+                condition &&
+                JSON.stringify(condition.methods.map((method) => method.mode)) !==
+                    JSON.stringify(MODES)
+            ) {
                 // Reverse sampling order is allowed; changing enabled paths under
                 // one condition key is not.
                 if (
@@ -45,8 +49,13 @@ export function createAccumulation() {
             for (const MODE of MODES) {
                 const METHOD = result.methods.find((method) => method.mode === MODE);
                 const STORED = condition.methods.find((method) => method.mode === MODE);
-                if (!METHOD || STORED.cpu.length + METHOD.raw.cpuTotalMs.length > ACCUMULATION_LIMIT) {
-                    throw new RangeError('Accumulation limit reached; reset or choose another condition');
+                if (
+                    !METHOD ||
+                    STORED.cpu.length + METHOD.raw.cpuTotalMs.length > ACCUMULATION_LIMIT
+                ) {
+                    throw new RangeError(
+                        'Accumulation limit reached; reset or choose another condition',
+                    );
                 }
             }
             for (const METHOD of result.methods) {
@@ -104,7 +113,9 @@ export function createAccumulation() {
                         observedStatuses: method.gpuStatuses.join(', '),
                         invalidRounds: method.invalidGpuRounds,
                     },
-                    fps: method.intervals.length ? 1000 / summarizeSamples(method.intervals).mean : null,
+                    fps: method.intervals.length
+                        ? 1000 / summarizeSamples(method.intervals).mean
+                        : null,
                 })),
             }));
         },

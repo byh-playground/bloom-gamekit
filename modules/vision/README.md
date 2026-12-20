@@ -22,7 +22,8 @@ this.visionMapCache = VisionMap.sample({
 // rally-frontier/src/sim/entities.js (줄임): 진영마다 VisionField 하나
 if (field?.map !== map) field = fields[side] = new VisionField(map);
 field.begin();
-for (const u of units) field.observe(EntityKey.number(u.id) * 8 + VisibilityPolicy.UNIT, u.x, u.y, sight, level, xray);
+for (const u of units)
+    field.observe(EntityKey.number(u.id) * 8 + VisibilityPolicy.UNIT, u.x, u.y, sight, level, xray);
 field.end();
 // 읽기 (strategy-sim.js)
 field.visibleAt(x, y, this.terrainLevelAt(x, y));

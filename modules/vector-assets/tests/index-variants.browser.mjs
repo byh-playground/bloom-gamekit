@@ -17,7 +17,12 @@ export async function exercisePr15IndexVariants(page, moduleURL, input) {
                 maxInstances: 8,
             });
             const MAP = (values) =>
-                Object.fromEntries(Object.entries(values).map(([name, indices]) => [name, Uint16Array.from(indices)]));
+                Object.fromEntries(
+                    Object.entries(values).map(([name, indices]) => [
+                        name,
+                        Uint16Array.from(indices),
+                    ]),
+                );
             const MESH = MESHES.createMesh({
                 vertices: Float32Array.from(input.vertices),
                 indices: Uint16Array.from(input.indices),
@@ -57,7 +62,15 @@ export async function exercisePr15IndexVariants(page, moduleURL, input) {
                 draw();
                 MESHES.flush();
                 const PIXELS = new Uint8Array(200 * 200 * 4);
-                DEVICE.gl.readPixels(0, 0, 200, 200, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                DEVICE.gl.readPixels(
+                    0,
+                    0,
+                    200,
+                    200,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    PIXELS,
+                );
                 const DRAWS = MESHES.stats().draws,
                     GL_ERROR = DEVICE.gl.getError();
                 DEVICE.endFrame();
@@ -114,7 +127,12 @@ export async function exercisePr15IndexVariants(page, moduleURL, input) {
                     painterRangeDraws: ORDERED_MESH_RANGES.draws,
                     painterPixelMismatch,
                     expressionPixelDifference,
-                    glErrors: [BASE.glError, ORDERED_MESH_RANGES.glError, EXPRESSION.glError, EXPRESSION_HAPPY.glError],
+                    glErrors: [
+                        BASE.glError,
+                        ORDERED_MESH_RANGES.glError,
+                        EXPRESSION.glError,
+                        EXPRESSION_HAPPY.glError,
+                    ],
                     retainedBytes: MESH.byteLength,
                 };
                 if (
@@ -124,7 +142,9 @@ export async function exercisePr15IndexVariants(page, moduleURL, input) {
                     REPORT.painterRangeDraws !== 2 ||
                     REPORT.glErrors.some((error) => error !== 0)
                 ) {
-                    throw new Error('PR15 named index variant pixel check failed: ' + JSON.stringify(REPORT));
+                    throw new Error(
+                        'PR15 named index variant pixel check failed: ' + JSON.stringify(REPORT),
+                    );
                 }
                 const GPU_BYTES_BEFORE_DELETE = DEVICE.stats.gpuBufferBytes;
                 if (
@@ -132,7 +152,9 @@ export async function exercisePr15IndexVariants(page, moduleURL, input) {
                     MESHES.stats().retainedBytes !== 0 ||
                     DEVICE.stats.gpuBufferBytes >= GPU_BYTES_BEFORE_DELETE
                 ) {
-                    throw new Error('Named variant buffers were not released with the retained mesh');
+                    throw new Error(
+                        'Named variant buffers were not released with the retained mesh',
+                    );
                 }
                 return REPORT;
             } finally {

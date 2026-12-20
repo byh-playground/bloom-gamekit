@@ -1,5 +1,9 @@
 import { WebGLDevice, VectorContext, createSpriteAnimation } from '/dist/rendering.js';
-import { createVectorActor, createVectorRasterAtlas, createVectorSpriteAtlas } from '/dist/vector-assets.js';
+import {
+    createVectorActor,
+    createVectorRasterAtlas,
+    createVectorSpriteAtlas,
+} from '/dist/vector-assets.js';
 import { createVectorAssetLoader } from '/dist/vector-assets-loader.js';
 import { seedScout, seedScoutSvg } from '../seed-scout-raster-comparison.compiled.js';
 import { runComparison } from './raster-benchmark.js';
@@ -121,7 +125,8 @@ function setPartEnabled(value) {
         MODE_INPUT.value = 'split2';
     }
     STATE.benchmark = null;
-    document.querySelector('.benchmark-results').textContent = 'Enabled paths changed. Run the comparison again.';
+    document.querySelector('.benchmark-results').textContent =
+        'Enabled paths changed. Run the comparison again.';
     if (PART_INPUT.checked) {
         // Baking requires an active render frame, never an input event.
         STATE.atlasResolution = 0;
@@ -197,7 +202,9 @@ function showAccumulation() {
                 for (const VALUE of [
                     `${PATH_LABELS[METHOD.mode]} · ${LABEL}`,
                     COUNT,
-                    ...['mean', 'p50', 'p95', 'p99', 'max'].map((field) => benchmarkValue(STATS[field], '')),
+                    ...['mean', 'p50', 'p95', 'p99', 'max'].map((field) =>
+                        benchmarkValue(STATS[field], ''),
+                    ),
                     STATS.count ? String(STATS.overBudgetCount) : 'not measured',
                     `${(METHOD.measuredDurationMs / 1000).toFixed(2)} s / ${benchmarkValue(METHOD.fps, ' FPS')}`,
                 ]) {
@@ -211,7 +218,8 @@ function showAccumulation() {
         RESULTS.append(TITLE, TABLE);
     }
     if (!RESULTS.childNodes.length) {
-        RESULTS.textContent = 'No accumulated samples. Start to collect balanced full-viewport rounds.';
+        RESULTS.textContent =
+            'No accumulated samples. Start to collect balanced full-viewport rounds.';
     }
 }
 
@@ -235,7 +243,8 @@ async function startAccumulation({ maxRounds = 100 } = {}) {
         throw new Error('Wait for preparation or the current comparison to finish');
     }
     if (CLIP_INPUT.value !== 'transform-repeat' || MIXED_INPUT.checked) {
-        BY_ID('accumulation-status').textContent = 'Select transform-repeat and turn off mixed motion.';
+        BY_ID('accumulation-status').textContent =
+            'Select transform-repeat and turn off mixed motion.';
         return ACCUMULATION.snapshot();
     }
     const KEY = benchmarkConfigKey();
@@ -268,7 +277,8 @@ async function startAccumulation({ maxRounds = 100 } = {}) {
         for (let round = 0; round < maxRounds; round++) {
             const PREVIOUS = ACCUMULATION.snapshot().find((entry) => entry.key === KEY);
             if ((PREVIOUS?.methods[0].measuredFrames ?? 0) >= ACCUMULATION_LIMIT) {
-                STATUS_TEXT.textContent = '6,000 exact samples per path reached. Reset or choose another condition.';
+                STATUS_TEXT.textContent =
+                    '6,000 exact samples per path reached. Reset or choose another condition.';
                 break;
             }
             const ORDER = comparisonModes();
@@ -287,9 +297,13 @@ async function startAccumulation({ maxRounds = 100 } = {}) {
                 throw new DOMException('Conditions changed', 'AbortError');
             }
             const HISTORY = ACCUMULATION.append(KEY, LABEL, RESULT);
-            STATE.benchmark = { key: KEY, methods: HISTORY.find((entry) => entry.key === KEY).methods };
+            STATE.benchmark = {
+                key: KEY,
+                methods: HISTORY.find((entry) => entry.key === KEY).methods,
+            };
             showAccumulation();
-            STATUS_TEXT.textContent = 'Round saved. Initial preparation and 30 warmup frames per path excluded.';
+            STATUS_TEXT.textContent =
+                'Round saved. Initial preparation and 30 warmup frames per path excluded.';
         }
     } catch (error) {
         STATUS_TEXT.textContent =
@@ -497,7 +511,10 @@ function createGpuTimer(gl) {
                 DISCARD_DISJOINT();
                 return this.result;
             }
-            while (PENDING.length && gl.getQueryParameter(PENDING[0].query, gl.QUERY_RESULT_AVAILABLE)) {
+            while (
+                PENDING.length &&
+                gl.getQueryParameter(PENDING[0].query, gl.QUERY_RESULT_AVAILABLE)
+            ) {
                 const ENTRY = PENDING.shift();
                 const GPU_MS = gl.getQueryParameter(ENTRY.query, gl.QUERY_RESULT) / 1e6;
                 gl.deleteQuery(ENTRY.query);
@@ -605,7 +622,10 @@ function synchronizePlayers() {
     while (PLAYERS.length < COUNT) {
         const INDEX = PLAYERS.length;
         const CLIP = clipFor(INDEX);
-        const PLAYER = createVectorActor(CONTEXT, compiled, { clip: CLIP, startedAtMs: -phaseFor(INDEX, CLIP) });
+        const PLAYER = createVectorActor(CONTEXT, compiled, {
+            clip: CLIP,
+            startedAtMs: -phaseFor(INDEX, CLIP),
+        });
         PLAYER.setExpression(EXPRESSION_INPUT.value);
         PLAYERS.push(PLAYER);
     }
@@ -670,7 +690,8 @@ function cameraLayout(side, width, height, points) {
     const SCALE = SIZE / Math.max(viewBox[2], viewBox[3]);
     const POSITIONS = new Array(COUNT);
     for (let i = 0; i < COUNT; i++) {
-        const CENTER_X = PANEL_X + MARGIN_X + (SINGLE ? 0.5 : points[i][0]) * (PANEL_WIDTH - 2 * MARGIN_X);
+        const CENTER_X =
+            PANEL_X + MARGIN_X + (SINGLE ? 0.5 : points[i][0]) * (PANEL_WIDTH - 2 * MARGIN_X);
         const CENTER_Y = MARGIN_Y + (SINGLE ? 0.5 : points[i][1]) * (height - 2 * MARGIN_Y);
         POSITIONS[i] = [
             SCALE,
@@ -687,7 +708,8 @@ function cameraLayout(side, width, height, points) {
 function synchronizeTimeControl() {
     const CLIP = compiled.metadata.clips[CLIP_INPUT.value];
     const DURATION = CLIP.durationMs * (CLIP.loop === 'alternate' ? 2 : 1);
-    const DISPLAY_TIME = CLIP.loop === 'once' ? Math.min(DURATION, STATE.timeMs) : STATE.timeMs % DURATION;
+    const DISPLAY_TIME =
+        CLIP.loop === 'once' ? Math.min(DURATION, STATE.timeMs) : STATE.timeMs % DURATION;
     TIME_INPUT.max = String(DURATION);
     TIME_INPUT.value = String(Math.max(0, Math.round(DISPLAY_TIME)));
     BY_ID('time-value').value = `${Math.round(DISPLAY_TIME)} / ${DURATION} ms`;
@@ -861,7 +883,9 @@ function ensureAtlas() {
             candidate.dispose();
         }
         STATE.bakeCpuMs = performance.now() - STARTED;
-        setStatus(`같은 SVG ${compiled.sourceSha256.slice(0, 12)} · 래스터 부위 그림 ${RESOLUTION}px`);
+        setStatus(
+            `같은 SVG ${compiled.sourceSha256.slice(0, 12)} · 래스터 부위 그림 ${RESOLUTION}px`,
+        );
     } catch (error) {
         candidate?.dispose();
         STATE.atlasReason = error.message;
@@ -992,7 +1016,8 @@ function ensureSpriteSets(forceAll = false) {
     }
     if (PREPARATION.completed === PREPARATION.total) {
         PREPARATION.status =
-            PREPARATION.entries.every((entry) => entry.ready) && (!PART_INPUT.checked || STATE.atlas)
+            PREPARATION.entries.every((entry) => entry.ready) &&
+            (!PART_INPUT.checked || STATE.atlas)
                 ? 'ready'
                 : 'degraded';
         const FIRST_FAILURE = PREPARATION.entries.find((entry) => !entry.ready);
@@ -1017,7 +1042,8 @@ function spriteKey(clip, expression = EXPRESSION_INPUT.value) {
 
 function qualitySnapshot() {
     const GEOMETRY = compiled.geometry;
-    const EXPRESSION_INDICES = GEOMETRY.expressionIndices?.[EXPRESSION_INPUT.value] ?? GEOMETRY.indices;
+    const EXPRESSION_INDICES =
+        GEOMETRY.expressionIndices?.[EXPRESSION_INPUT.value] ?? GEOMETRY.indices;
     const EXPRESSION_BYTES = Object.values(GEOMETRY.expressionIndices ?? {}).reduce(
         (sum, indices) => sum + indices.byteLength,
         0,
@@ -1033,20 +1059,27 @@ function qualitySnapshot() {
         loadWallMs: STATE.loadWallMs,
         sourceVertexCount: GEOMETRY.vertices.length / 11,
         expressionTriangles: EXPRESSION_INDICES.length / 3,
-        cpuSourceGeometryBytes: GEOMETRY.vertices.byteLength + GEOMETRY.indices.byteLength + EXPRESSION_BYTES,
+        cpuSourceGeometryBytes:
+            GEOMETRY.vertices.byteLength + GEOMETRY.indices.byteLength + EXPRESSION_BYTES,
     };
 }
 
 function tradeoffSnapshot(submitMs, gpuMs, atlasStats, spriteSets, deviceStats) {
     const QUALITY = qualitySnapshot();
-    const SELECTED_SPRITE = STATE.spriteSets.get(spriteKey(CLIP_INPUT.value, EXPRESSION_INPUT.value));
+    const SELECTED_SPRITE = STATE.spriteSets.get(
+        spriteKey(CLIP_INPUT.value, EXPRESSION_INPUT.value),
+    );
     const BENCHMARK = STATE.benchmark?.key === benchmarkConfigKey() ? STATE.benchmark : null;
     const PATHS = {};
     for (const SIDE of comparisonModes()) {
         const METHOD = BENCHMARK?.methods.find((entry) => entry.mode === SIDE);
         const FULL_PATH = MODE_INPUT.value === SIDE;
         PATHS[SIDE] = {
-            scope: METHOD ? 'sequential' : FULL_PATH ? 'current full viewport' : 'not individually measured',
+            scope: METHOD
+                ? 'sequential'
+                : FULL_PATH
+                  ? 'current full viewport'
+                  : 'not individually measured',
             uniqueVerticesPerActor:
                 SIDE === 'vector'
                     ? QUALITY.sourceVertexCount
@@ -1064,7 +1097,9 @@ function tradeoffSnapshot(submitMs, gpuMs, atlasStats, spriteSets, deviceStats) 
                           : null
                       : 2,
             drawCalls: METHOD?.drawCalls?.p50 ?? null,
-            liveDrawCalls: FULL_PATH ? deviceStats.drawCalls - STATE.renderBaseline.drawCalls : null,
+            liveDrawCalls: FULL_PATH
+                ? deviceStats.drawCalls - STATE.renderBaseline.drawCalls
+                : null,
             fps: METHOD?.fps ?? null,
             liveFps: FULL_PATH ? STATE.fps : null,
             submitMsP50: METHOD?.submitMs.p50 ?? null,
@@ -1075,7 +1110,11 @@ function tradeoffSnapshot(submitMs, gpuMs, atlasStats, spriteSets, deviceStats) 
             liveGpuMs: FULL_PATH ? gpuMs : null,
             gpuStatus:
                 METHOD?.gpuMs.status ??
-                (FULL_PATH ? (gpuMs === null ? 'pending or unsupported' : 'available') : 'not individually measured'),
+                (FULL_PATH
+                    ? gpuMs === null
+                        ? 'pending or unsupported'
+                        : 'available'
+                    : 'not individually measured'),
             logicalRgbaBytes:
                 SIDE === 'vector'
                     ? 0
@@ -1090,7 +1129,9 @@ function tradeoffSnapshot(submitMs, gpuMs, atlasStats, spriteSets, deviceStats) 
                       : spriteSets.length
                         ? spriteSets.reduce((sum, entry) => sum + entry.bakeCpuMs, 0)
                         : null,
-            submittedTriangles: FULL_PATH ? (deviceStats.vertices - STATE.renderBaseline.vertices) / 3 : null,
+            submittedTriangles: FULL_PATH
+                ? (deviceStats.vertices - STATE.renderBaseline.vertices) / 3
+                : null,
         };
     }
     return {
@@ -1112,7 +1153,9 @@ function showTradeoffTable(tradeoff, quality) {
     BY_ID('quality-metrics').textContent =
         `${quality.key} · curve ${quality.curveSegments} / stroke arc ${quality.strokeArcDivisions} · ${quality.loadStatus} · loader compilations ${quality.compileCount} · ${quality.loadWallMs === null ? 'build-precompiled or cached; compile wall time not separately measured' : `first loader call (fetch + SHA + compile) ${quality.loadWallMs.toFixed(1)} ms`}`;
     const FORMAT = (value, suffix = '') =>
-        value === null || value === undefined ? 'not measured' : `${Number(value).toLocaleString()}${suffix}`;
+        value === null || value === undefined
+            ? 'not measured'
+            : `${Number(value).toLocaleString()}${suffix}`;
     const ROWS = [
         ['Unique geometry vertices / actor', 'uniqueVerticesPerActor'],
         ['Geometry triangles / actor', 'geometryTrianglesPerActor'],
@@ -1192,7 +1235,9 @@ function drawSpriteActors(positions) {
     const PIXELS_PER_UNIT = Number(RESOLUTION_INPUT.value) / Math.max(viewBox[2], viewBox[3]);
     for (let i = 0; i < PLAYERS.length; i++) {
         const VECTOR_PLAYER = PLAYERS[i];
-        const ENTRY = STATE.spriteSets.get(spriteKey(VECTOR_PLAYER.currentClip, VECTOR_PLAYER.currentExpression));
+        const ENTRY = STATE.spriteSets.get(
+            spriteKey(VECTOR_PLAYER.currentClip, VECTOR_PLAYER.currentExpression),
+        );
         const OPTIONS = { matrix: positions[i] };
         if (!ENTRY?.resource) {
             CONTEXT.drawVectorActor(VECTOR_PLAYER, OPTIONS);
@@ -1219,21 +1264,33 @@ function drawSpriteActors(positions) {
     return { spriteDraws, vectorFallbacks, reasons: [...REASONS] };
 }
 
-function writeMetrics(cpuMs, animationMs, submitMs, pathCpuMs, rasterResult, spriteResult, updateReadout = true) {
+function writeMetrics(
+    cpuMs,
+    animationMs,
+    submitMs,
+    pathCpuMs,
+    rasterResult,
+    spriteResult,
+    updateReadout = true,
+) {
     const POSES = MESHES.poseStats();
     const MESH_STATS = MESHES.stats();
     const ATLAS_STATS = STATE.atlas?.stats ?? null;
     const GPU = timer.result;
     const DEVICE_STATS = DEVICE.stats;
     const VECTOR_TRIANGLES =
-        (compiled.geometry.expressionIndices?.[EXPRESSION_INPUT.value]?.length ?? compiled.geometry.indices.length) / 3;
+        (compiled.geometry.expressionIndices?.[EXPRESSION_INPUT.value]?.length ??
+            compiled.geometry.indices.length) / 3;
     const SPRITE_SETS = [...STATE.spriteSets.values()];
     const SPRITE_BYTES = SPRITE_SETS.reduce((sum, entry) => sum + entry.plannedBytes, 0);
     const SPRITE_ALLOCATED_BYTES = SPRITE_SETS.reduce(
         (sum, entry) => sum + (entry.baker?.stats.allocatedBytes ?? 0),
         0,
     );
-    const SPRITE_FRAMES = SPRITE_SETS.reduce((sum, entry) => sum + (entry.baker?.stats?.frameCount ?? 0), 0);
+    const SPRITE_FRAMES = SPRITE_SETS.reduce(
+        (sum, entry) => sum + (entry.baker?.stats?.frameCount ?? 0),
+        0,
+    );
     const SPRITE_BAKE_MS = SPRITE_SETS.reduce((sum, entry) => sum + entry.bakeCpuMs, 0);
     const PREPARATION = STATE.preparation;
     const GPU_CURRENT =
@@ -1265,7 +1322,8 @@ function writeMetrics(cpuMs, animationMs, submitMs, pathCpuMs, rasterResult, spr
         BY_ID('sprite-label').textContent = spriteResult.vectorFallbacks
             ? `전체 스프라이트 · 벡터 대체 ${spriteResult.vectorFallbacks}/${PLAYERS.length}`
             : '전체 스프라이트';
-        const GPU_TEXT = GPU_MS === null ? GPU.condition : `${GPU_MS.toFixed(2)} ms (${GPU.condition})`;
+        const GPU_TEXT =
+            GPU_MS === null ? GPU.condition : `${GPU_MS.toFixed(2)} ms (${GPU.condition})`;
         const BENCHMARK_CURRENT = STATE.benchmark?.key === benchmarkConfigKey();
         for (const [SIDE, CARD] of [
             ['vector', BY_ID('vector-card')],
@@ -1275,9 +1333,12 @@ function writeMetrics(cpuMs, animationMs, submitMs, pathCpuMs, rasterResult, spr
             if (!comparisonModes().includes(SIDE)) {
                 continue;
             }
-            const METHOD = BENCHMARK_CURRENT ? STATE.benchmark.methods.find((item) => item.mode === SIDE) : null;
+            const METHOD = BENCHMARK_CURRENT
+                ? STATE.benchmark.methods.find((item) => item.mode === SIDE)
+                : null;
             if (METHOD) {
-                CARD.querySelector('.fps').textContent = `Sequential ${benchmarkValue(METHOD.fps, ' FPS')}`;
+                CARD.querySelector('.fps').textContent =
+                    `Sequential ${benchmarkValue(METHOD.fps, ' FPS')}`;
                 CARD.querySelector('.cpu-label').textContent = 'Submit p50 / p95';
                 CARD.querySelector('.cpu').textContent =
                     `${benchmarkValue(METHOD.submitMs.p50)} / ${benchmarkValue(METHOD.submitMs.p95)}`;
@@ -1289,16 +1350,22 @@ function writeMetrics(cpuMs, animationMs, submitMs, pathCpuMs, rasterResult, spr
                         : `${GPU_STATS.status} (${COVERAGE})`;
             } else {
                 CARD.querySelector('.fps').textContent =
-                    STATE.fps === null ? 'Shared RAF unavailable' : `Shared RAF ${STATE.fps.toFixed(1)} FPS`;
+                    STATE.fps === null
+                        ? 'Shared RAF unavailable'
+                        : `Shared RAF ${STATE.fps.toFixed(1)} FPS`;
                 // Split calls can flush the previous path's pending mesh. Only
                 // a full-viewport submission includes its own final flush.
                 const FULL_PATH = MODE_INPUT.value === SIDE;
-                CARD.querySelector('.cpu-label').textContent = FULL_PATH ? 'Live submit (incl. flush)' : 'CPU timing';
+                CARD.querySelector('.cpu-label').textContent = FULL_PATH
+                    ? 'Live submit (incl. flush)'
+                    : 'CPU timing';
                 CARD.querySelector('.cpu').textContent = FULL_PATH
                     ? `${submitMs.toFixed(2)} ms`
                     : 'Use sequential comparison';
                 CARD.querySelector('.gpu').textContent =
-                    GPU_MS !== null && MODE_INPUT.value === SIDE ? `${GPU_MS.toFixed(2)} ms` : 'unavailable';
+                    GPU_MS !== null && MODE_INPUT.value === SIDE
+                        ? `${GPU_MS.toFixed(2)} ms`
+                        : 'unavailable';
             }
         }
         FRAME_METRICS.textContent =
@@ -1450,7 +1517,9 @@ function render(now, forcePreparation = false, updateReadout = true) {
         }
         timer.poll();
         if (STATE.previousFrameMs !== null && STATE.playing) {
-            STATE.timeMs += Math.max(0, Math.min(80, now - STATE.previousFrameMs)) * Number(PLAYBACK_RATE_INPUT.value);
+            STATE.timeMs +=
+                Math.max(0, Math.min(80, now - STATE.previousFrameMs)) *
+                Number(PLAYBACK_RATE_INPUT.value);
             const CLIP = compiled.metadata.clips[CLIP_INPUT.value];
             if (CLIP.loop === 'once' && STATE.timeMs >= CLIP.durationMs) {
                 STATE.timeMs = CLIP.durationMs;
@@ -1492,7 +1561,10 @@ function render(now, forcePreparation = false, updateReadout = true) {
             scheduleNextFrame();
             return;
         }
-        STATE.renderBaseline = { drawCalls: DEVICE.stats.drawCalls, vertices: DEVICE.stats.vertices };
+        STATE.renderBaseline = {
+            drawCalls: DEVICE.stats.drawCalls,
+            vertices: DEVICE.stats.vertices,
+        };
         const QUERY = timer.begin({
             frame: ++STATE.frameOrdinal,
             mode: MODE_INPUT.value,
@@ -1514,7 +1586,9 @@ function render(now, forcePreparation = false, updateReadout = true) {
             MODE === 'sprite'
                 ? PLAYERS.filter(
                       (player) =>
-                          !STATE.spriteSets.get(spriteKey(player.currentClip, player.currentExpression))?.resource,
+                          !STATE.spriteSets.get(
+                              spriteKey(player.currentClip, player.currentExpression),
+                          )?.resource,
                   )
                 : PLAYERS;
         for (const PLAYER of VECTOR_PLAYERS) {
@@ -1554,10 +1628,26 @@ function render(now, forcePreparation = false, updateReadout = true) {
         CONTEXT.endFrame();
         const CPU_MS = Math.max(0, performance.now() - STARTED - PREPARATION_MS);
         if (!STATE.autoRender || now >= nextReadoutMs || !STATE.ready) {
-            writeMetrics(CPU_MS, ANIMATION_MS, SUBMIT_MS, PATH_CPU_MS, RASTER_RESULT, SPRITE_RESULT, updateReadout);
+            writeMetrics(
+                CPU_MS,
+                ANIMATION_MS,
+                SUBMIT_MS,
+                PATH_CPU_MS,
+                RASTER_RESULT,
+                SPRITE_RESULT,
+                updateReadout,
+            );
             nextReadoutMs = now + 250;
         } else {
-            writeMetrics(CPU_MS, ANIMATION_MS, SUBMIT_MS, PATH_CPU_MS, RASTER_RESULT, SPRITE_RESULT, false);
+            writeMetrics(
+                CPU_MS,
+                ANIMATION_MS,
+                SUBMIT_MS,
+                PATH_CPU_MS,
+                RASTER_RESULT,
+                SPRITE_RESULT,
+                false,
+            );
         }
         STATE.ready = true;
     } catch (error) {
@@ -1768,7 +1858,9 @@ globalThis.__rasterComparison = {
         setAutoRender(false);
         setScene(state.scene);
         MODE_INPUT.value =
-            !PART_INPUT.checked && ['raster', 'split', 'split3'].includes(state.mode) ? 'split2' : state.mode;
+            !PART_INPUT.checked && ['raster', 'split', 'split3'].includes(state.mode)
+                ? 'split2'
+                : state.mode;
         COUNT_INPUT.value = String(state.count);
         setPixelSize(state.pixelSize);
         setSpread(state.spread);
@@ -1790,7 +1882,10 @@ globalThis.__rasterComparison = {
     },
     get preparation() {
         return STATE.preparation
-            ? { ...STATE.preparation, entries: STATE.preparation.entries.map((entry) => ({ ...entry })) }
+            ? {
+                  ...STATE.preparation,
+                  entries: STATE.preparation.entries.map((entry) => ({ ...entry })),
+              }
             : null;
     },
     dispose: disposeComparison,

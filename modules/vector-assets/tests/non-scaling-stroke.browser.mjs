@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeometry, screenshotPath) {
+export async function exerciseNonScalingStroke(
+    browser,
+    moduleURL,
+    compiledGeometry,
+    screenshotPath,
+) {
     const PAGE = await browser.newPage({
         viewport: {
             width: 420,
@@ -18,7 +23,9 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
     <p>1.5 CSS px · retained SVG line · DPR 2 · non-uniform part transform</p><canvas></canvas>`);
         const RESULT = await PAGE.evaluate(
             async ({ moduleURL, geometry, screenshotPath: _screenshotPath }) => {
-                const { WebGLDevice: WEB_GL_DEVICE, MeshRenderer: MESH_RENDERER } = await import(moduleURL);
+                const { WebGLDevice: WEB_GL_DEVICE, MeshRenderer: MESH_RENDERER } = await import(
+                    moduleURL
+                );
                 const CANVAS = document.querySelector('canvas');
                 const DEVICE = new WEB_GL_DEVICE(CANVAS, {
                     alpha: true,
@@ -84,7 +91,8 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
                                 Y = height - (py + 0.5) / dpr;
                             highestY = Math.max(highestY, Y);
                             const T = ((X - start.x) * DX + (Y - start.y) * DY) / (LENGTH * LENGTH);
-                            const DISTANCE = Math.abs(DX * (start.y - Y) - (start.x - X) * DY) / LENGTH;
+                            const DISTANCE =
+                                Math.abs(DX * (start.y - Y) - (start.x - X) * DY) / LENGTH;
                             if (T >= WINDOW_START && T <= WINDOW_END && DISTANCE <= 4) {
                                 alpha += VALUE;
                             }
@@ -99,7 +107,15 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
                 };
                 const RENDER = (
                     name,
-                    { width = 160, height = 100, dpr = 1, zoom = 1, part = IDENTITY, alpha = 1, clips = [] } = {},
+                    {
+                        width = 160,
+                        height = 100,
+                        dpr = 1,
+                        zoom = 1,
+                        part = IDENTITY,
+                        alpha = 1,
+                        clips = [],
+                    } = {},
                 ) => {
                     CANVAS.style.width = `${width}px`;
                     CANVAS.style.height = `${height}px`;
@@ -128,7 +144,15 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
                     RENDERER.flush();
                     const GL = DEVICE.gl,
                         PIXELS = new Uint8Array(BACKING_WIDTH * BACKING_HEIGHT * 4);
-                    GL.readPixels(0, 0, BACKING_WIDTH, BACKING_HEIGHT, GL.RGBA, GL.UNSIGNED_BYTE, PIXELS);
+                    GL.readPixels(
+                        0,
+                        0,
+                        BACKING_WIDTH,
+                        BACKING_HEIGHT,
+                        GL.RGBA,
+                        GL.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
                     DEVICE.endFrame();
                     const START_LOCAL = TRANSFORMED(20, 50, part),
                         END_LOCAL = TRANSFORMED(80, 50, part);
@@ -211,7 +235,15 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
                 });
                 RENDERER.flush();
                 const TARGET_PIXELS = new Uint8Array(320 * 200 * 4);
-                DEVICE.gl.readPixels(0, 0, 320, 200, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, TARGET_PIXELS);
+                DEVICE.gl.readPixels(
+                    0,
+                    0,
+                    320,
+                    200,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    TARGET_PIXELS,
+                );
                 DEVICE.unbindRenderTarget(RENDER_TARGET);
                 DEVICE.endFrame();
                 const OFFSCREEN = {
@@ -220,8 +252,18 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
                         160,
                         100,
                         2,
-                        SCREEN(TRANSFORMED(20, 50, IDENTITY_PART), PROJECTION_FOR(160, 100), 160, 100),
-                        SCREEN(TRANSFORMED(80, 50, IDENTITY_PART), PROJECTION_FOR(160, 100), 160, 100),
+                        SCREEN(
+                            TRANSFORMED(20, 50, IDENTITY_PART),
+                            PROJECTION_FOR(160, 100),
+                            160,
+                            100,
+                        ),
+                        SCREEN(
+                            TRANSFORMED(80, 50, IDENTITY_PART),
+                            PROJECTION_FOR(160, 100),
+                            160,
+                            100,
+                        ),
                     ).cssWidth,
                 };
                 const CLIPPED = RENDER('clipped-expanded-edge', {
@@ -280,10 +322,14 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
                                     return resolve();
                                 }
                                 if (RENDERER.stats().state === 'failed') {
-                                    return reject(new Error('MeshRenderer failed during WebGL restore'));
+                                    return reject(
+                                        new Error('MeshRenderer failed during WebGL restore'),
+                                    );
                                 }
                                 if (performance.now() > DEADLINE) {
-                                    return reject(new Error('WebGL context ' + state + ' timed out'));
+                                    return reject(
+                                        new Error('WebGL context ' + state + ' timed out'),
+                                    );
                                 }
                                 requestAnimationFrame(POLL);
                             };
@@ -309,7 +355,9 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
                     part: [1.3, 0.4, -0.8, 0.5, 65, -20],
                     dpr: 2,
                 });
-                await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                await new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                );
                 await document.fonts.ready;
                 // The enclosing Playwright call saves the canvas and caption as one reviewable image.
                 const REPORT = {
@@ -402,12 +450,19 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
             RESULT.clippedMaxY <= 50.75,
             `expanded stroke pixels must still obey the clip polygon (max y=${RESULT.clippedMaxY})`,
         );
-        assert.ok(RESULT.clippedPixelCount > 0, 'the clipped stroke keeps its portion inside the clip polygon');
+        assert.ok(
+            RESULT.clippedPixelCount > 0,
+            'the clipped stroke keeps its portion inside the clip polygon',
+        );
         assert.ok(
             RESULT.halfAlphaMaximum <= 129 && RESULT.halfAlphaMaximum >= 120,
             'stroke alpha remains part of the normal premultiplied blend path',
         );
-        assert.equal(RESULT.geometryUploadsAtCreation, 1, 'the retained line uploads its static geometry once');
+        assert.equal(
+            RESULT.geometryUploadsAtCreation,
+            1,
+            'the retained line uploads its static geometry once',
+        );
         assert.equal(
             RESULT.geometryUploadsAfterFrames,
             0,
@@ -419,7 +474,10 @@ export async function exerciseNonScalingStroke(browser, moduleURL, compiledGeome
             'the browser provides WEBGL_lose_context for the retained-mesh restore check',
         );
         assert.equal(RESULT.restored.state, 'ready');
-        assert.ok(Math.abs(RESULT.restored.width - 1.5) < 0.28, 'restored mesh keeps its screen-space stroke width');
+        assert.ok(
+            Math.abs(RESULT.restored.width - 1.5) < 0.28,
+            'restored mesh keeps its screen-space stroke width',
+        );
         if (PAGE_ERRORS.length) {
             throw new Error('WebGL non-scaling stroke page errors: ' + PAGE_ERRORS.join('; '));
         }

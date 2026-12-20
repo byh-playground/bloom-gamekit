@@ -15,7 +15,9 @@ const MODULES = readdirSync(resolve(ROOT, 'modules'), { withFileTypes: true })
 const FAILURES = [];
 for (const NAME of MODULES) {
     if (!README.includes(`](./modules/${NAME}/README.md)`)) {
-        FAILURES.push(`루트 README 표에 ${NAME} 링크가 없습니다: [${NAME}](./modules/${NAME}/README.md)`);
+        FAILURES.push(
+            `루트 README 표에 ${NAME} 링크가 없습니다: [${NAME}](./modules/${NAME}/README.md)`,
+        );
     }
 }
 // 대표 사례는 소비 게임 main 링크가 표준입니다. 커밋 해시 고정은 과거 요구 근거 같은 역사 기록에만 쓰고
@@ -30,11 +32,17 @@ const SHORT_HASH_LINK =
 function isCalendarDate(text) {
     const [YEAR, MONTH, DAY] = text.split('-').map(Number);
     const DATE = new Date(Date.UTC(YEAR, MONTH - 1, DAY));
-    return DATE.getUTCFullYear() === YEAR && DATE.getUTCMonth() === MONTH - 1 && DATE.getUTCDate() === DAY;
+    return (
+        DATE.getUTCFullYear() === YEAR &&
+        DATE.getUTCMonth() === MONTH - 1 &&
+        DATE.getUTCDate() === DAY
+    );
 }
 function checkShortHashLinks(name, text) {
     for (const [, HASH] of text.matchAll(SHORT_HASH_LINK)) {
-        FAILURES.push(`${name} README 본문에 단축 해시 링크가 있습니다: ${HASH} (40자 permalink로 바꾸세요)`);
+        FAILURES.push(
+            `${name} README 본문에 단축 해시 링크가 있습니다: ${HASH} (40자 permalink로 바꾸세요)`,
+        );
     }
 }
 checkShortHashLinks('루트', README);

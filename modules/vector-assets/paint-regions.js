@@ -1,4 +1,8 @@
-import { MAX_PAINT_REGIONS, packPaintRegions, validatePaintRegionName } from '../rendering/paint-regions.js';
+import {
+    MAX_PAINT_REGIONS,
+    packPaintRegions,
+    validatePaintRegionName,
+} from '../rendering/paint-regions.js';
 
 export const SVG_PAINT_REGION_ATTRIBUTE = 'data-paint-region';
 
@@ -16,7 +20,9 @@ export function applySvgPaintRegions(root, overrides) {
         throw new TypeError('An original SVG root element is required');
     }
     const OUTPUT = root.cloneNode(true),
-        SHAPES = [...OUTPUT.getElementsByTagName('*')].filter((node) => svgPaintRegion(node) !== null),
+        SHAPES = [...OUTPUT.getElementsByTagName('*')].filter(
+            (node) => svgPaintRegion(node) !== null,
+        ),
         NAMES = [...new Set(SHAPES.map(svgPaintRegion))];
     if (NAMES.length > MAX_PAINT_REGIONS) {
         throw new RangeError('An SVG supports at most eight paint regions');
@@ -24,7 +30,9 @@ export function applySvgPaintRegions(root, overrides) {
     const PAINT = packPaintRegions(NAMES, overrides, new Float32Array((NAMES.length + 1) * 4));
     // Validate before mutating so an invalid later region cannot leave a partially edited SVG.
     for (const NODE of SHAPES) {
-        if (!['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline'].includes(NODE.localName)) {
+        if (
+            !['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline'].includes(NODE.localName)
+        ) {
             throw new TypeError('A paint region must name an authored filled shape');
         }
         const STYLE = NODE.getAttribute('style') || '',

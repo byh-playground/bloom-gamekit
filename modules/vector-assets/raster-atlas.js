@@ -183,7 +183,12 @@ function bakeRasterAtlas(
     ) {
         throw new TypeError('A VectorContext is required');
     }
-    if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0 || !Number.isSafeInteger(padding) || padding < 1) {
+    if (
+        !Number.isFinite(pixelsPerUnit) ||
+        pixelsPerUnit <= 0 ||
+        !Number.isSafeInteger(padding) ||
+        padding < 1
+    ) {
         throw new TypeError('A positive pixel scale and padding are required');
     }
     const ATLAS = DEVICE.textureAtlas;
@@ -204,8 +209,10 @@ function bakeRasterAtlas(
     }
     if (!unsupportedReason) {
         for (const RUN of RUNS) {
-            RUN.tileWidth = Math.max(1, Math.ceil((RUN.maxX - RUN.minX) * pixelsPerUnit)) + padding * 2;
-            RUN.tileHeight = Math.max(1, Math.ceil((RUN.maxY - RUN.minY) * pixelsPerUnit)) + padding * 2;
+            RUN.tileWidth =
+                Math.max(1, Math.ceil((RUN.maxX - RUN.minX) * pixelsPerUnit)) + padding * 2;
+            RUN.tileHeight =
+                Math.max(1, Math.ceil((RUN.maxY - RUN.minY) * pixelsPerUnit)) + padding * 2;
             if (!Number.isSafeInteger(RUN.tileWidth) || !Number.isSafeInteger(RUN.tileHeight)) {
                 unsupportedReason = 'atlasLimit';
                 break;
@@ -219,8 +226,14 @@ function bakeRasterAtlas(
         ? null
         : packRuns(
               RUNS,
-              Math.min(ATLAS.width - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / BAKE_SCALE)),
-              Math.min(ATLAS.height - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / BAKE_SCALE)),
+              Math.min(
+                  ATLAS.width - ATLAS.gutter * 2,
+                  Math.floor(DEVICE.maxTextureSize / BAKE_SCALE),
+              ),
+              Math.min(
+                  ATLAS.height - ATLAS.gutter * 2,
+                  Math.floor(DEVICE.maxTextureSize / BAKE_SCALE),
+              ),
           );
     if (!unsupportedReason && !PACKED) {
         unsupportedReason = 'atlasLimit';
@@ -296,10 +309,14 @@ function bakeRasterAtlas(
                 region.width + ATLAS.gutter * 2,
                 region.height + ATLAS.gutter * 2,
             );
-            bakeTarget = DEVICE.createRenderTarget(PACKED.width * BAKE_SCALE, PACKED.height * BAKE_SCALE, {
-                format: 'rgba',
-                filter: 'linear',
-            });
+            bakeTarget = DEVICE.createRenderTarget(
+                PACKED.width * BAKE_SCALE,
+                PACKED.height * BAKE_SCALE,
+                {
+                    format: 'rgba',
+                    filter: 'linear',
+                },
+            );
             DEVICE.bindRenderTarget(bakeTarget);
             bound = true;
             DEVICE.clear({ color: [0, 0, 0, 0] });
@@ -393,7 +410,11 @@ function bakeRasterAtlas(
         if (RESULT.backend !== 'raster') {
             return FALLBACK(actor, options, RESULT.reason);
         }
-        const { excludeParts: EXCLUDE_PARTS = null, matrix: MATRIX = IDENTITY_MATRIX, ...DRAW_OPTIONS } = options;
+        const {
+            excludeParts: EXCLUDE_PARTS = null,
+            matrix: MATRIX = IDENTITY_MATRIX,
+            ...DRAW_OPTIONS
+        } = options;
         const POSE = actor.preparePose({ excludeParts: EXCLUDE_PARTS });
         if (!POSE) {
             return FALLBACK(actor, options, 'poseUnavailable');
@@ -437,7 +458,10 @@ function bakeRasterAtlas(
         get stats() {
             return {
                 baked: Boolean(
-                    !disposed && !asset.disposed && target && bakedRestores === (DEVICE.stats.restores ?? 0),
+                    !disposed &&
+                    !asset.disposed &&
+                    target &&
+                    bakedRestores === (DEVICE.stats.restores ?? 0),
                 ),
                 disposed,
                 reason: unsupportedReason ?? (lastFailure ? 'bakeFailed' : null),

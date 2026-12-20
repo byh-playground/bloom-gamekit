@@ -1,6 +1,7 @@
 export async function exerciseBudgetedScheduler(page) {
     return page.evaluate(async () => {
-        const { createBudgetedScheduler: CREATE_SCHEDULER } = await import('/dist/work-scheduler.js'),
+        const { createBudgetedScheduler: CREATE_SCHEDULER } =
+                await import('/dist/work-scheduler.js'),
             { FrameMetrics: FRAME_METRICS_TYPE } = await import('/dist/debug-tools.js');
         function check(condition, message) {
             if (!condition) {
@@ -43,7 +44,10 @@ export async function exerciseBudgetedScheduler(page) {
             EVENTS.join(',') === 'urgent,standard,urgent,low,urgent,standard,urgent',
             'priority wheel lost its stable 4:2:1 service order',
         );
-        check(COUNTS.low === 1 && COUNTS.standard === 2 && COUNTS.urgent === 4, 'priority share was incorrect');
+        check(
+            COUNTS.low === 1 && COUNTS.standard === 2 && COUNTS.urgent === 4,
+            'priority share was incorrect',
+        );
         check(FAIR.metrics.lastTickBudgetExhausted, 'budget exhaustion was not reported');
 
         const MERGED = FAIR.enqueue({
@@ -56,7 +60,10 @@ export async function exerciseBudgetedScheduler(page) {
         });
         check(MERGED === false && FAIR.metrics.jobsMerged === 1, 'duplicate key was not coalesced');
         check(FAIR.cancelOwner(OWNERS.low) === 1, 'owner cancellation did not remove its job');
-        check(FAIR.cancel('urgent') && FAIR.cancel('standard'), 'key cancellation did not remove active jobs');
+        check(
+            FAIR.cancel('urgent') && FAIR.cancel('standard'),
+            'key cancellation did not remove active jobs',
+        );
         check(FAIR.metrics.queueDepth === 0, 'cancelled jobs remain queued');
         FAIR.dispose();
 
@@ -100,7 +107,10 @@ export async function exerciseBudgetedScheduler(page) {
         );
         check(RESUME.tick(10) === 2 && cursor === 2, 'scan did not pause at the tick budget');
         check(RESUME.tick(11) === 2 && cursor === 4, 'scan did not resume at its saved cursor');
-        check(originalCompletions === 4 && mergedCompletions === 0, 'merged completion ownership changed');
+        check(
+            originalCompletions === 4 && mergedCompletions === 0,
+            'merged completion ownership changed',
+        );
         check(RESUME.metrics.jobsCompleted === 1, 'completed job counter was incorrect');
         RESUME.dispose();
 
@@ -131,7 +141,10 @@ export async function exerciseBudgetedScheduler(page) {
         FRAME_METRICS.count('search.budgetExhausted', Number(FIRST.lastTickBudgetExhausted));
         FRAME_METRICS.endFrame();
         check(lateRuns === 0, 'work enqueued from a callback ran in the same tick');
-        check(FIRST.queueDepth === 1 && FIRST.pendingJobs === 0, 'pending work was not carried to the next tick');
+        check(
+            FIRST.queueDepth === 1 && FIRST.pendingJobs === 0,
+            'pending work was not carried to the next tick',
+        );
         FRAME_METRICS.beginFrame(16);
         LATE.tick(21);
         const SECOND = LATE.metrics;
@@ -140,7 +153,10 @@ export async function exerciseBudgetedScheduler(page) {
         FRAME_METRICS.count('search.budgetExhausted', Number(SECOND.lastTickBudgetExhausted));
         FRAME_METRICS.endFrame();
         const FRAME = FRAME_METRICS.snapshot({ limit: 2, slowLimit: 2 });
-        check(lateRuns === 1 && SECOND.lastTickWaitingTicks === 1, 'next-tick work or waiting age was incorrect');
+        check(
+            lateRuns === 1 && SECOND.lastTickWaitingTicks === 1,
+            'next-tick work or waiting age was incorrect',
+        );
         check(
             FRAME.counts['search.units'].total === 2 &&
                 FRAME.counts['search.waitTicks'].total === 1 &&

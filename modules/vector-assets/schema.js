@@ -1,5 +1,9 @@
 import { validatePaintRegionData } from '../rendering/paint-regions.js';
-import { MATERIAL_KIND, MATERIAL_RECORD_FLOATS, MAX_MATERIAL_SURFACES } from '../rendering/yarn-material-record.js';
+import {
+    MATERIAL_KIND,
+    MATERIAL_RECORD_FLOATS,
+    MAX_MATERIAL_SURFACES,
+} from '../rendering/yarn-material-record.js';
 export const VECTOR_ASSET_SCHEMA_VERSION = 1;
 export const VECTOR_ASSET_COMPILER_VERSION = '0.12.0';
 const ACCEPTED_COMPILER_VERSIONS = new Set([
@@ -15,7 +19,14 @@ const ACCEPTED_COMPILER_VERSIONS = new Set([
     '0.11.0',
     VECTOR_ASSET_COMPILER_VERSION,
 ]);
-export const NUMERIC_POSE_FIELDS = Object.freeze(['x', 'y', 'rotation', 'scaleX', 'scaleY', 'opacity']);
+export const NUMERIC_POSE_FIELDS = Object.freeze([
+    'x',
+    'y',
+    'rotation',
+    'scaleX',
+    'scaleY',
+    'opacity',
+]);
 const EASINGS = new Set([
     'linear',
     'inSine',
@@ -30,7 +41,9 @@ const EASINGS = new Set([
 ]);
 const IS_OBJECT = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const EXACT_KEYS = (value, keys) =>
-    IS_OBJECT(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+    IS_OBJECT(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => Object.hasOwn(value, key));
 const FINITE = (value) => typeof value === 'number' && Number.isFinite(value);
 function requireId(value, name) {
     if (typeof value !== 'string' || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(value)) {
@@ -43,7 +56,15 @@ function requirePoint(value, name) {
     }
 }
 export function validateAssetMetadata(metadata, idNodes) {
-    const METADATA_KEYS = ['schemaVersion', 'id', 'defaultExpression', 'parts', 'expressions', 'sockets', 'clips'];
+    const METADATA_KEYS = [
+        'schemaVersion',
+        'id',
+        'defaultExpression',
+        'parts',
+        'expressions',
+        'sockets',
+        'clips',
+    ];
     if (
         !IS_OBJECT(metadata) ||
         ![METADATA_KEYS.length, METADATA_KEYS.length + 1].includes(Object.keys(metadata).length) ||
@@ -64,7 +85,9 @@ export function validateAssetMetadata(metadata, idNodes) {
         }
         requireId(PART.id, 'part id');
         if (PARTS.has(PART.id) || !idNodes.has(PART.id) || idNodes.get(PART.id).nodeName !== 'g') {
-            throw new TypeError('part id must uniquely target an authored SVG g element: ' + PART.id);
+            throw new TypeError(
+                'part id must uniquely target an authored SVG g element: ' + PART.id,
+            );
         }
         if (PART.parent !== null) {
             requireId(PART.parent, 'part parent');
@@ -141,7 +164,9 @@ export function validateAssetMetadata(metadata, idNodes) {
                     idNodes.get(STYLE.target).nodeName,
                 )
             ) {
-                throw new TypeError('Style targets must uniquely reference an authored SVG shape: ' + STYLE.target);
+                throw new TypeError(
+                    'Style targets must uniquely reference an authored SVG shape: ' + STYLE.target,
+                );
             }
             TARGETS.add(STYLE.target);
             if (STYLE.kind === 'yarn') {
@@ -162,13 +187,22 @@ export function validateAssetMetadata(metadata, idNodes) {
                     'fiberOpacity',
                     'fiberMax',
                 ];
-                const OPTIONAL = ['fiberSpacing', 'curved', 'pattern', 'detail', 'fiber', 'backend'];
+                const OPTIONAL = [
+                    'fiberSpacing',
+                    'curved',
+                    'pattern',
+                    'detail',
+                    'fiber',
+                    'backend',
+                ];
                 if (
                     !IS_OBJECT(STYLE) ||
                     REQUIRED.some((key) => !Object.hasOwn(STYLE, key)) ||
                     Object.keys(STYLE).some((key) => ![...REQUIRED, ...OPTIONAL].includes(key))
                 ) {
-                    throw new TypeError('Yarn style fields are incomplete or unsupported: ' + STYLE.target);
+                    throw new TypeError(
+                        'Yarn style fields are incomplete or unsupported: ' + STYLE.target,
+                    );
                 }
                 for (const KEY of [
                     'stitchWidth',
@@ -230,12 +264,20 @@ export function validateAssetMetadata(metadata, idNodes) {
                     REQUIRED.some((key) => !Object.hasOwn(STYLE, key)) ||
                     Object.keys(STYLE).some((key) => ![...REQUIRED, 'backend'].includes(key))
                 ) {
-                    throw new TypeError('Sketch style fields are incomplete or unsupported: ' + STYLE.target);
+                    throw new TypeError(
+                        'Sketch style fields are incomplete or unsupported: ' + STYLE.target,
+                    );
                 }
                 if (STYLE.backend !== undefined && STYLE.backend !== 'shader') {
                     throw new TypeError('Sketch backend supports only the explicit shader value');
                 }
-                for (const KEY of ['amplitude', 'frequency', 'echoWidth', 'hatchSpacing', 'hatchWidth']) {
+                for (const KEY of [
+                    'amplitude',
+                    'frequency',
+                    'echoWidth',
+                    'hatchSpacing',
+                    'hatchWidth',
+                ]) {
                     if (!FINITE(STYLE[KEY]) || STYLE[KEY] <= 0) {
                         throw new RangeError('Sketch ' + KEY + ' must be positive');
                     }
@@ -283,7 +325,9 @@ export function validateAssetMetadata(metadata, idNodes) {
             !Array.isArray(CLIP.keyframes) ||
             CLIP.keyframes.length < 2
         ) {
-            throw new TypeError('clip fields, duration, loop, easing, or keyframes are unsupported: ' + NAME);
+            throw new TypeError(
+                'clip fields, duration, loop, easing, or keyframes are unsupported: ' + NAME,
+            );
         }
         let previousTime = -1;
         for (const FRAME of CLIP.keyframes) {
@@ -298,7 +342,9 @@ export function validateAssetMetadata(metadata, idNodes) {
             }
             for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
                 if (!PARTS.has(PART_ID) || !IS_OBJECT(POSE) || !Object.keys(POSE).length) {
-                    throw new TypeError('keyframe targets an unknown part or empty pose: ' + PART_ID);
+                    throw new TypeError(
+                        'keyframe targets an unknown part or empty pose: ' + PART_ID,
+                    );
                 }
                 for (const [FIELD, VALUE] of Object.entries(POSE)) {
                     if (!NUMERIC_POSE_FIELDS.includes(FIELD) || !FINITE(VALUE)) {
@@ -330,7 +376,8 @@ export function validateCompiledAsset(asset) {
         asset.geometry.vertices.length < 33 ||
         asset.geometry.vertices.length % 11 ||
         asset.geometry.strideFloats !== 11 ||
-        (asset.geometry.nonScalingStroke !== undefined && typeof asset.geometry.nonScalingStroke !== 'boolean') ||
+        (asset.geometry.nonScalingStroke !== undefined &&
+            typeof asset.geometry.nonScalingStroke !== 'boolean') ||
         (asset.geometry.nonScalingStroke && asset.geometry.morphCount !== 0) ||
         asset.geometry.partCount !== asset.metadata.parts?.length ||
         ![0, 2].includes(asset.geometry.morphCount)
@@ -354,7 +401,9 @@ export function validateCompiledAsset(asset) {
     }
     validatePaintRegionData(asset.geometry.paintRegions, VERTEX_COUNT, INDICES);
     if (
-        ['0.8.0', '0.9.0', '0.10.0', VECTOR_ASSET_COMPILER_VERSION].includes(asset.compilerVersion) &&
+        ['0.8.0', '0.9.0', '0.10.0', VECTOR_ASSET_COMPILER_VERSION].includes(
+            asset.compilerVersion,
+        ) &&
         asset.compilerOptions === undefined
     ) {
         throw new TypeError('Current SVG compiler options are required');
@@ -373,7 +422,8 @@ export function validateCompiledAsset(asset) {
             !Number.isSafeInteger(asset.compilerOptions.curveSegments) ||
             asset.compilerOptions.curveSegments < 1 ||
             asset.compilerOptions.curveSegments > 64 ||
-            (CENTERED_VIEW_BOX_VERSION && typeof asset.compilerOptions.normalizeCenteredViewBox !== 'boolean') ||
+            (CENTERED_VIEW_BOX_VERSION &&
+                typeof asset.compilerOptions.normalizeCenteredViewBox !== 'boolean') ||
             (ROUND_STROKE_VERSION &&
                 (!Number.isSafeInteger(asset.compilerOptions.strokeArcDivisions) ||
                     asset.compilerOptions.strokeArcDivisions < 1 ||
@@ -414,7 +464,10 @@ export function validateCompiledAsset(asset) {
         }
     }
     if (asset.geometry.paintRegions) {
-        for (const VARIANT of [...Object.values(EXPRESSION_INDICES ?? {}), ...Object.values(INDEX_VARIANTS ?? {})]) {
+        for (const VARIANT of [
+            ...Object.values(EXPRESSION_INDICES ?? {}),
+            ...Object.values(INDEX_VARIANTS ?? {}),
+        ]) {
             validatePaintRegionData(asset.geometry.paintRegions, VERTEX_COUNT, VARIANT);
         }
     }
@@ -438,9 +491,13 @@ export function validateCompiledAsset(asset) {
         ) {
             throw new TypeError('Invalid compiled SVG materials');
         }
-        const SHADER_STYLES = (asset.metadata.styles ?? []).filter((style) => style.backend === 'shader');
+        const SHADER_STYLES = (asset.metadata.styles ?? []).filter(
+            (style) => style.backend === 'shader',
+        );
         if (!SHADER_STYLES.length) {
-            throw new TypeError('Compiled SVG materials need a shader-backed style in the metadata');
+            throw new TypeError(
+                'Compiled SVG materials need a shader-backed style in the metadata',
+            );
         }
         for (let at = 0; at < MATERIALS.vertices.length; at += 4) {
             const KIND = MATERIALS.vertices[at],

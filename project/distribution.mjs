@@ -139,7 +139,9 @@ export function parseManifest(bytes) {
                 !SHA256.test(entry.sha256),
         )
     ) {
-        throw new Error('manifest는 고정된 모듈·font asset 목록과 크기·SHA-256을 정확한 순서로 포함해야 합니다.');
+        throw new Error(
+            'manifest는 고정된 모듈·font asset 목록과 크기·SHA-256을 정확한 순서로 포함해야 합니다.',
+        );
     }
     // 중복 JSON key·비표준 인코딩·불필요한 메타데이터도 canonical bytes 비교로 거부합니다.
     if (!Buffer.from(SERIALIZE_MANIFEST(manifest)).equals(Buffer.from(bytes))) {

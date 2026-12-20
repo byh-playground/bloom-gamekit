@@ -14,7 +14,9 @@ const BASELINE = resolve(process.argv[2]),
 // Accept both the pinned pre-restructure baseline and the module-first source tree.
 const LOAD = (root, path) => {
     const LEGACY = path.replace(/^modules\/([^/]+)\//, 'packages/$1/src/');
-    return import(pathToFileURL(resolve(root, existsSync(resolve(root, path)) ? path : LEGACY)).href);
+    return import(
+        pathToFileURL(resolve(root, existsSync(resolve(root, path)) ? path : LEGACY)).href
+    );
 };
 const BEFORE_EVENTS = await LOAD(BASELINE, 'modules/presentation-events/index.js');
 const AFTER_EVENTS = await LOAD(CURRENT, 'modules/presentation-events/index.js');
@@ -250,7 +252,10 @@ function pacing(oldLoop, newLoop) {
         let snapshots = 0;
         let steps = 0;
         if (instrument) {
-            const GETTER = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(SESSION), 'metrics').get;
+            const GETTER = Object.getOwnPropertyDescriptor(
+                Object.getPrototypeOf(SESSION),
+                'metrics',
+            ).get;
             Object.defineProperty(SESSION, 'metrics', {
                 get() {
                     snapshots++;
@@ -321,7 +326,10 @@ console.log(
         {
             baseline: BASELINE,
             current: CURRENT,
-            presentation: presentation(BEFORE_EVENTS.PresentationEventQueue, AFTER_EVENTS.PresentationEventQueue),
+            presentation: presentation(
+                BEFORE_EVENTS.PresentationEventQueue,
+                AFTER_EVENTS.PresentationEventQueue,
+            ),
             pacing: pacing(BEFORE_LOOP.createLoop, AFTER_LOOP.createLoop),
         },
         null,

@@ -45,7 +45,11 @@ function validateOrders(orders, modes) {
         throw new TypeError('At least one benchmark mode order is required');
     }
     for (const ORDER of orders) {
-        if (!Array.isArray(ORDER) || ORDER.length !== modes.length || new Set(ORDER).size !== modes.length) {
+        if (
+            !Array.isArray(ORDER) ||
+            ORDER.length !== modes.length ||
+            new Set(ORDER).size !== modes.length
+        ) {
             throw new TypeError('Each benchmark order must contain each enabled path once');
         }
         if (ORDER.some((mode) => !MODES.includes(mode) || !modes.includes(mode))) {
@@ -63,7 +67,11 @@ function assertGraphics(bridge) {
 
 function assertPrepared(frame, baseline, mode, count, sourceTimeMs) {
     const PREPARATION = frame.preparation;
-    if (!PREPARATION || PREPARATION.status !== 'ready' || PREPARATION.generation !== baseline.generation) {
+    if (
+        !PREPARATION ||
+        PREPARATION.status !== 'ready' ||
+        PREPARATION.generation !== baseline.generation
+    ) {
         throw new Error(`Prepared atlas changed during ${mode} benchmark`);
     }
     if (
@@ -84,7 +92,10 @@ function assertPrepared(frame, baseline, mode, count, sourceTimeMs) {
     if (!Number.isSafeInteger(frame.renderDrawCalls) || frame.renderDrawCalls < 0) {
         throw new Error('Post-preparation render draw-call count is unavailable');
     }
-    if (baseline.partEnabled && (!frame.atlas?.baked || frame.atlas.bakeCount !== baseline.partBakeCount)) {
+    if (
+        baseline.partEnabled &&
+        (!frame.atlas?.baked || frame.atlas.bakeCount !== baseline.partBakeCount)
+    ) {
         throw new Error(`Part atlas rebaked during ${mode} benchmark`);
     }
     if (!baseline.partEnabled && frame.atlas) {
@@ -109,17 +120,27 @@ function assertPrepared(frame, baseline, mode, count, sourceTimeMs) {
         frame.layout?.positionSignature !== baseline.positionSignature ||
         Math.abs(frame.timeMs - sourceTimeMs) > 1e-6
     ) {
-        throw new Error(`Benchmark source, layout, viewport, or display time changed during ${mode} sampling`);
+        throw new Error(
+            `Benchmark source, layout, viewport, or display time changed during ${mode} sampling`,
+        );
     }
     if (mode === 'vector' && frame.poses?.gpuDrawInstances !== count) {
-        throw new Error(`Vector GPU pose backend unavailable: ${frame.poses?.gpuDrawInstances ?? 'missing'}/${count}`);
+        throw new Error(
+            `Vector GPU pose backend unavailable: ${frame.poses?.gpuDrawInstances ?? 'missing'}/${count}`,
+        );
     }
-    if (mode === 'raster' && (frame.rasterResult?.rasterDraws !== count || frame.rasterResult.vectorFallbacks)) {
+    if (
+        mode === 'raster' &&
+        (frame.rasterResult?.rasterDraws !== count || frame.rasterResult.vectorFallbacks)
+    ) {
         throw new Error(
             `Raster backend unavailable for ${frame.clip}: ${frame.rasterResult?.reasons?.join(', ') || 'missing draws'}`,
         );
     }
-    if (mode === 'sprite' && (frame.spriteResult?.spriteDraws !== count || frame.spriteResult.vectorFallbacks)) {
+    if (
+        mode === 'sprite' &&
+        (frame.spriteResult?.spriteDraws !== count || frame.spriteResult.vectorFallbacks)
+    ) {
         throw new Error(
             `Sprite backend unavailable for ${frame.clip}: ${frame.spriteResult?.reasons?.join(', ') || 'missing draws'}`,
         );
@@ -224,11 +245,18 @@ export async function runComparison(
         bridge.drainGpuSamples();
         const INITIAL = bridge.renderOnce({ timeMs: 500 });
         assertGraphics(bridge);
-        if (INITIAL.preparation?.status !== 'ready' || INITIAL.preparation.completed !== INITIAL.preparation.total) {
-            throw new Error(`Initial atlas manifest is not ready: ${INITIAL.preparation?.status ?? 'missing'}`);
+        if (
+            INITIAL.preparation?.status !== 'ready' ||
+            INITIAL.preparation.completed !== INITIAL.preparation.total
+        ) {
+            throw new Error(
+                `Initial atlas manifest is not ready: ${INITIAL.preparation?.status ?? 'missing'}`,
+            );
         }
         if (INITIAL.preparation.entries.some((entry) => !entry.ready || entry.bakeCount !== 1)) {
-            throw new Error('Initial atlas manifest contains an unavailable or repeatedly baked entry');
+            throw new Error(
+                'Initial atlas manifest contains an unavailable or repeatedly baked entry',
+            );
         }
         for (const VALUE of [INITIAL.imageTexUploadCount, INITIAL.imageTexUploadBytes]) {
             if (!Number.isSafeInteger(VALUE) || VALUE < 0) {
@@ -273,7 +301,13 @@ export async function runComparison(
                 onProgress?.({ mode: MODE, phase: 'warmup' });
                 bridge.setMode(MODE);
                 let previousTimestamp = null;
-                const RAW = { frameIntervalsMs: [], cpuTotalMs: [], submitMs: [], frames: [], gpuSamples: [] };
+                const RAW = {
+                    frameIntervalsMs: [],
+                    cpuTotalMs: [],
+                    submitMs: [],
+                    frames: [],
+                    gpuSamples: [],
+                };
                 const SCOPE = { mode: MODE, raw: RAW };
                 for (let index = 0; index < warmupFrames + sampleFrames; index++) {
                     const TIMESTAMP = await NEXT_FRAME(signal);
@@ -283,7 +317,10 @@ export async function runComparison(
                     }
                     assertGraphics(bridge);
                     const DISPLAY_TIME_MS = 500 + (index - warmupFrames) * DISPLAY_STEP_MS;
-                    const FRAME = bridge.renderOnce({ timeMs: DISPLAY_TIME_MS, updateReadout: false });
+                    const FRAME = bridge.renderOnce({
+                        timeMs: DISPLAY_TIME_MS,
+                        updateReadout: false,
+                    });
                     assertGraphics(bridge);
                     assertPrepared(FRAME, BASELINE, MODE, CONFIG.count, DISPLAY_TIME_MS);
                     if (index >= warmupFrames) {
@@ -330,7 +367,8 @@ export async function runComparison(
                 timerEnd = COLLECT_GPU();
             }
         }
-        const DISCARDED_COUNT = (timerEnd?.discardedCount ?? 0) - (TIMER_START?.discardedCount ?? 0);
+        const DISCARDED_COUNT =
+            (timerEnd?.discardedCount ?? 0) - (TIMER_START?.discardedCount ?? 0);
         for (const ROUND of ROUNDS) {
             for (const METHOD of ROUND.methods) {
                 const RAW = METHOD.raw;
@@ -354,7 +392,9 @@ export async function runComparison(
                     submitMs: summarizeSamples(RAW.submitMs),
                     drawCalls: summarizeSamples(RAW.frames.map((frame) => frame.drawCalls)),
                     gpuMs: {
-                        ...(GPU_STATUS === 'available' ? summarizeSamples(GPU_VALUES) : { p50: null, p95: null }),
+                        ...(GPU_STATUS === 'available'
+                            ? summarizeSamples(GPU_VALUES)
+                            : { p50: null, p95: null }),
                         count: GPU_VALUES.length,
                         expectedCount: sampleFrames,
                         coverage: GPU_VALUES.length / sampleFrames,

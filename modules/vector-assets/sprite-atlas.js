@@ -15,7 +15,10 @@ function sampleFrames(clip, interval) {
         const START = index * interval,
             DURATION = Math.min(interval, clip.durationMs - START);
         return {
-            timeMs: clip.loop === 'once' && index === COUNT - 1 ? clip.durationMs : START + DURATION / 2,
+            timeMs:
+                clip.loop === 'once' && index === COUNT - 1
+                    ? clip.durationMs
+                    : START + DURATION / 2,
             durationMs: DURATION,
         };
     });
@@ -35,8 +38,14 @@ function sampledBounds(actor, geometry, samples) {
             if (!POSE.visible || POSE.opacity <= 0) {
                 continue;
             }
-            const X = VERTICES[offset] + VERTICES[offset + 6] * POSE.morph[0] + VERTICES[offset + 8] * POSE.morph[1],
-                Y = VERTICES[offset + 1] + VERTICES[offset + 7] * POSE.morph[0] + VERTICES[offset + 9] * POSE.morph[1],
+            const X =
+                    VERTICES[offset] +
+                    VERTICES[offset + 6] * POSE.morph[0] +
+                    VERTICES[offset + 8] * POSE.morph[1],
+                Y =
+                    VERTICES[offset + 1] +
+                    VERTICES[offset + 7] * POSE.morph[0] +
+                    VERTICES[offset + 9] * POSE.morph[1],
                 M = POSE.transform,
                 TX = M[0] * X + M[2] * Y + M[4],
                 TY = M[1] * X + M[3] * Y + M[5];
@@ -67,7 +76,17 @@ function packFrames(count, tileWidth, tileHeight, maxWidth, maxHeight) {
     return best;
 }
 
-function spriteDefinition(clipName, clip, samples, packed, contentWidth, contentHeight, padding, bounds, ppu) {
+function spriteDefinition(
+    clipName,
+    clip,
+    samples,
+    packed,
+    contentWidth,
+    contentHeight,
+    padding,
+    bounds,
+    ppu,
+) {
     const FRAMES = samples.map((sample, index) => ({
         x: (index % packed.columns) * (contentWidth + padding * 2) + padding,
         y: Math.floor(index / packed.columns) * (contentHeight + padding * 2) + padding,
@@ -170,7 +189,11 @@ function bakeSpriteAtlas(
     // Capture and validate named RGB values before caching; caller mutation must
     // never recolour a later bake or its context-restoration bake.
     const PAINT_NAMES = GEOMETRY.paintRegions?.names ?? [],
-        PAINT = packPaintRegions(PAINT_NAMES, paintRegions, new Float32Array((PAINT_NAMES.length + 1) * 4)),
+        PAINT = packPaintRegions(
+            PAINT_NAMES,
+            paintRegions,
+            new Float32Array((PAINT_NAMES.length + 1) * 4),
+        ),
         CAPTURED_PAINT = Object.fromEntries(
             PAINT_NAMES.flatMap((name, index) => {
                 const AT = (index + 1) * 4;
@@ -198,7 +221,10 @@ function bakeSpriteAtlas(
         let reason = null;
         if (GEOMETRY.materials) {
             reason = 'shaderSurfaces';
-        } else if (GEOMETRY.morphCount && compiledAsset.metadata.styles?.some((style) => style.kind === 'sketch')) {
+        } else if (
+            GEOMETRY.morphCount &&
+            compiledAsset.metadata.styles?.some((style) => style.kind === 'sketch')
+        ) {
             reason = 'timeDependentMorph';
         } else if (GEOMETRY.nonScalingStroke) {
             reason = 'nonScalingStroke';
@@ -217,8 +243,12 @@ function bakeSpriteAtlas(
         if (!reason && !BOUNDS) {
             reason = 'emptyFrames';
         }
-        const CONTENT_WIDTH = BOUNDS ? Math.max(1, Math.ceil((BOUNDS.maxX - BOUNDS.minX) * pixelsPerUnit)) : 0,
-            CONTENT_HEIGHT = BOUNDS ? Math.max(1, Math.ceil((BOUNDS.maxY - BOUNDS.minY) * pixelsPerUnit)) : 0,
+        const CONTENT_WIDTH = BOUNDS
+                ? Math.max(1, Math.ceil((BOUNDS.maxX - BOUNDS.minX) * pixelsPerUnit))
+                : 0,
+            CONTENT_HEIGHT = BOUNDS
+                ? Math.max(1, Math.ceil((BOUNDS.maxY - BOUNDS.minY) * pixelsPerUnit))
+                : 0,
             TILE_WIDTH = CONTENT_WIDTH + padding * 2,
             TILE_HEIGHT = CONTENT_HEIGHT + padding * 2;
         const PACKED = reason
@@ -227,8 +257,14 @@ function bakeSpriteAtlas(
                   SAMPLES.length,
                   TILE_WIDTH,
                   TILE_HEIGHT,
-                  Math.min(ATLAS.width - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / supersample)),
-                  Math.min(ATLAS.height - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / supersample)),
+                  Math.min(
+                      ATLAS.width - ATLAS.gutter * 2,
+                      Math.floor(DEVICE.maxTextureSize / supersample),
+                  ),
+                  Math.min(
+                      ATLAS.height - ATLAS.gutter * 2,
+                      Math.floor(DEVICE.maxTextureSize / supersample),
+                  ),
               );
         if (!reason && !PACKED) {
             reason = 'atlasLimit';
@@ -292,7 +328,11 @@ function bakeSpriteAtlas(
             return { backend: 'vector', reason: 'frameUnavailable' };
         }
         const RESTORES = DEVICE.stats.restores ?? 0;
-        if (record.target && record.bakedRestores === RESTORES && DEVICE.isRenderTargetAvailable(record.target)) {
+        if (
+            record.target &&
+            record.bakedRestores === RESTORES &&
+            DEVICE.isRenderTargetAvailable(record.target)
+        ) {
             return { backend: 'sprite', reason: null };
         }
         if (record.failedFrame === DEVICE.stats.frame && record.failedRestores === RESTORES) {
@@ -380,10 +420,14 @@ function bakeSpriteAtlas(
                     });
                     break;
                 }
-                const TARGET = DEVICE.createRenderTarget(record.packed.width * scale, record.packed.height * scale, {
-                    format: 'rgba',
-                    filter: 'linear',
-                });
+                const TARGET = DEVICE.createRenderTarget(
+                    record.packed.width * scale,
+                    record.packed.height * scale,
+                    {
+                        format: 'rgba',
+                        filter: 'linear',
+                    },
+                );
                 TRANSIENTS.add(TARGET);
                 DEVICE.blitRenderTarget(source, TARGET);
                 DEVICE.deleteRenderTarget(source);
@@ -479,7 +523,8 @@ function bakeSpriteAtlas(
                 sampleIntervalMs,
                 sampleTimesMs: record.samples?.map((sample) => sample.timeMs) ?? [],
                 sampleDurationsMs: record.samples?.map((sample) => sample.durationMs) ?? [],
-                sampledDurationMs: record.samples?.reduce((sum, sample) => sum + sample.durationMs, 0) ?? 0,
+                sampledDurationMs:
+                    record.samples?.reduce((sum, sample) => sum + sample.durationMs, 0) ?? 0,
                 frameCount: record.samples?.length ?? 0,
                 atlasWidth: record.packed?.width ?? 0,
                 atlasHeight: record.packed?.height ?? 0,

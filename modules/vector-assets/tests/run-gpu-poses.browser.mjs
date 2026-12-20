@@ -22,14 +22,19 @@ for (const FILE of FIXTURES) {
         id: ASSET.metadata.id,
         sourceSha256: ASSET.sourceSha256,
         module:
-            'data:text/javascript;base64,' + Buffer.from(compiledAssetModuleSource(ASSET, 'asset')).toString('base64'),
+            'data:text/javascript;base64,' +
+            Buffer.from(compiledAssetModuleSource(ASSET, 'asset')).toString('base64'),
     });
 }
-const RENDERING = 'data:text/javascript;base64,' + (await readFile('dist/rendering.js')).toString('base64');
-const VECTOR_ASSETS = 'data:text/javascript;base64,' + (await readFile('dist/vector-assets.js')).toString('base64');
+const RENDERING =
+    'data:text/javascript;base64,' + (await readFile('dist/rendering.js')).toString('base64');
+const VECTOR_ASSETS =
+    'data:text/javascript;base64,' + (await readFile('dist/vector-assets.js')).toString('base64');
 const BROWSER = await chromium.launch({
     headless: true,
-    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+        : {}),
     ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
 });
 const CACHE_COMPARISON = process.argv.includes('--compare-cache');
@@ -40,17 +45,24 @@ const RESULTS = [];
 const ERRORS = [];
 const SOURCE_HEAD = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const SOURCE_DIRTY =
-    execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8' }).trim().length > 0;
+    execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+        encoding: 'utf8',
+    }).trim().length > 0;
 try {
     for (const BACKEND of BACKENDS) {
-        const PAGE = await BROWSER.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
+        const PAGE = await BROWSER.newPage({
+            viewport: { width: 800, height: 600 },
+            deviceScaleFactor: 1,
+        });
         PAGE.on('pageerror', (error) => ERRORS.push(error.stack));
         await PAGE.setContent('<canvas width="800" height="600"></canvas>');
         const RESULT = await PAGE.evaluate(
             async ({ rendering, vectors, assets, backend }) => {
                 const R = await import(rendering);
                 const V = await import(vectors);
-                const COMPILED = await Promise.all(assets.map(async (asset) => (await import(asset.module)).asset));
+                const COMPILED = await Promise.all(
+                    assets.map(async (asset) => (await import(asset.module)).asset),
+                );
                 const CANVAS = document.querySelector('canvas');
                 const DEVICE = new R.WebGLDevice(CANVAS, {
                     alpha: false,
@@ -60,10 +72,18 @@ try {
                 });
                 const CONTEXT = new R.VectorContext(DEVICE, {
                     mesh: {
-                        poseBackend: ['cached', 'no-float-cache', 'restored-no-float-cache'].includes(backend)
+                        poseBackend: [
+                            'cached',
+                            'no-float-cache',
+                            'restored-no-float-cache',
+                        ].includes(backend)
                             ? 'auto'
                             : backend,
-                        orderedMeshQuads: ['cached', 'no-float-cache', 'restored-no-float-cache'].includes(backend),
+                        orderedMeshQuads: [
+                            'cached',
+                            'no-float-cache',
+                            'restored-no-float-cache',
+                        ].includes(backend),
                     },
                 });
                 const MESHES = CONTEXT.acquireMeshRenderer();
@@ -122,7 +142,10 @@ try {
                         // Grow the row atlas while an earlier visible mesh is queued.
                         const FIRST = PLAYERS[0].player;
                         FIRST.seek(TIME);
-                        CONTEXT.drawVectorActor(FIRST, { matrix: [0.13, 0, 0, 0.13, 15, 10], alpha: 0.65 });
+                        CONTEXT.drawVectorActor(FIRST, {
+                            matrix: [0.13, 0, 0, 0.13, 15, 10],
+                            alpha: 0.65,
+                        });
                         for (let i = 20; i < 80; i++) {
                             addPlayer(i);
                         }
@@ -151,26 +174,42 @@ try {
                         const PLAYER = ENTRY.player;
                         const META = COMPILED[ENTRY.assetIndex].metadata;
                         if (frame === 2) {
-                            PLAYER.transitionTo(ENTRY.names[(i + 1) % ENTRY.names.length], 100 + i * 0.2, 180);
+                            PLAYER.transitionTo(
+                                ENTRY.names[(i + 1) % ENTRY.names.length],
+                                100 + i * 0.2,
+                                180,
+                            );
                         }
                         if (frame === 3) {
-                            PLAYER.transitionTo(ENTRY.names[(i + 2) % ENTRY.names.length], 220 + i * 0.15, 220);
+                            PLAYER.transitionTo(
+                                ENTRY.names[(i + 2) % ENTRY.names.length],
+                                220 + i * 0.15,
+                                220,
+                            );
                         }
                         PLAYER.seek(TIME);
-                        PLAYER.setExpression(Object.keys(META.expressions)[i % Object.keys(META.expressions).length]);
+                        PLAYER.setExpression(
+                            Object.keys(META.expressions)[i % Object.keys(META.expressions).length],
+                        );
                         PLAYER.setBasePose(META.parts[0].id, {
                             x: Math.sin(TIME * 0.003 + i) * 1.5,
                             rotation: Math.sin(TIME * 0.002 + i) * 0.025,
                             scaleX: frame === 6 && i % 7 === 0 ? 0 : 1 + (i % 3) * 0.01,
-                            scaleY: (frame === 6 || frame === 7) && i % 7 === 0 ? 0 : 1 - (i % 2) * 0.01,
+                            scaleY:
+                                (frame === 6 || frame === 7) && i % 7 === 0
+                                    ? 0
+                                    : 1 - (i % 2) * 0.01,
                             opacity: i % 6 === 0 ? 0.8 : 1,
                         });
                         if (META.parts.length > 2 && i % 9 === 0) {
                             PLAYER.setPartVisible(META.parts[1].id, frame % 2 === 0);
                         }
-                        const EXCLUDED = frame === 4 && i % 8 === 0 ? new Set([META.parts[0].id]) : null;
+                        const EXCLUDED =
+                            frame === 4 && i % 8 === 0 ? new Set([META.parts[0].id]) : null;
                         const CULLED = (frame === 2 || frame === 3) && i % 5 === 0;
-                        const HANDLE = CULLED ? null : PLAYER.preparePose({ excludeParts: EXCLUDED });
+                        const HANDLE = CULLED
+                            ? null
+                            : PLAYER.preparePose({ excludeParts: EXCLUDED });
                         PREPARED.push({ handle: HANDLE, excluded: EXCLUDED, culled: CULLED });
                         CLOCKS.push(PLAYER.currentTimeMs);
                     }
@@ -202,7 +241,15 @@ try {
                         const TARGET = CACHE.target;
                         const DATA = new Float32Array(TARGET.width * TARGET.height * 4);
                         DEVICE.bindRenderTarget(TARGET);
-                        DEVICE.gl.readPixels(0, 0, TARGET.width, TARGET.height, DEVICE.gl.RGBA, DEVICE.gl.FLOAT, DATA);
+                        DEVICE.gl.readPixels(
+                            0,
+                            0,
+                            TARGET.width,
+                            TARGET.height,
+                            DEVICE.gl.RGBA,
+                            DEVICE.gl.FLOAT,
+                            DATA,
+                        );
                         DEVICE.unbindRenderTarget(TARGET);
                         matrixMaxError = 0;
                         for (let i = 0; i < PLAYERS.length; i++) {
@@ -251,7 +298,15 @@ try {
                             const SOCKET = ENTRY.player.getSocket(SOCKET_ID);
                             CONTEXT.fillStyle = '#c34b617f';
                             CONTEXT.beginPath();
-                            CONTEXT.ellipse(X + SOCKET.x * SCALE, Y + SOCKET.y * SCALE, 4, 2, 0, 0, Math.PI * 2);
+                            CONTEXT.ellipse(
+                                X + SOCKET.x * SCALE,
+                                Y + SOCKET.y * SCALE,
+                                4,
+                                2,
+                                0,
+                                0,
+                                Math.PI * 2,
+                            );
                             CONTEXT.fill();
                         }
                         CONTEXT.strokeStyle = '#415c78aa';
@@ -264,17 +319,29 @@ try {
                     CONTEXT.endFrame();
                     const GL = DEVICE.gl;
                     const PIXELS = new Uint8Array(CANVAS.width * CANVAS.height * 4);
-                    GL.readPixels(0, 0, CANVAS.width, CANVAS.height, GL.RGBA, GL.UNSIGNED_BYTE, PIXELS);
+                    GL.readPixels(
+                        0,
+                        0,
+                        CANVAS.width,
+                        CANVAS.height,
+                        GL.RGBA,
+                        GL.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
                     let binary = '';
                     for (let i = 0; i < PIXELS.length; i += 32768) {
                         binary += String.fromCharCode(...PIXELS.subarray(i, i + 32768));
                     }
                     const POSE_STATS = MESHES.poseStats();
                     if (POSE_STATS.flushRecordVisits !== PREPARED_STATS.flushRecordVisits) {
-                        throw new Error('Drawing unchanged prepared poses must not rescan the atlas');
+                        throw new Error(
+                            'Drawing unchanged prepared poses must not rescan the atlas',
+                        );
                     }
                     if (POSE_STATS.cpuPoseUploadBytes !== PREPARED_STATS.cpuPoseUploadBytes) {
-                        throw new Error('Drawing unchanged prepared CPU poses must not upload rows again');
+                        throw new Error(
+                            'Drawing unchanged prepared CPU poses must not upload rows again',
+                        );
                     }
                     FRAMES.push({
                         width: CANVAS.width,
@@ -284,7 +351,10 @@ try {
                         stats: POSE_STATS,
                         matrixMaxError,
                         glError: GL.getError(),
-                        fullSamples: PLAYERS.reduce((total, entry) => total + entry.player.poseMetrics.fullSamples, 0),
+                        fullSamples: PLAYERS.reduce(
+                            (total, entry) => total + entry.player.poseMetrics.fullSamples,
+                            0,
+                        ),
                     });
                     if (frame === 6) {
                         const EXTENSION = GL.getExtension('WEBGL_lose_context');
@@ -301,7 +371,9 @@ try {
                             CANVAS.addEventListener('webglcontextlost', resolve, { once: true }),
                         );
                         const RESTORED = new Promise((resolve) =>
-                            CANVAS.addEventListener('webglcontextrestored', resolve, { once: true }),
+                            CANVAS.addEventListener('webglcontextrestored', resolve, {
+                                once: true,
+                            }),
                         );
                         if (backend === 'auto') {
                             // Emulate retained pixels lagging staged CPU state after an interrupted upload.
@@ -315,14 +387,19 @@ try {
                         await Promise.race([
                             RESTORED,
                             new Promise((_resolve, reject) =>
-                                setTimeout(() => reject(new Error('Context restoration timed out')), 10000),
+                                setTimeout(
+                                    () => reject(new Error('Context restoration timed out')),
+                                    10000,
+                                ),
                             ),
                         ]);
                         if (DEVICE.state !== 'ready') {
                             throw new Error('Device did not restore: ' + DEVICE.state);
                         }
                         if (backend === 'auto') {
-                            FAULTS.restoredStateRefresh = [...MESHES.poseRenderer.instances.values()]
+                            FAULTS.restoredStateRefresh = [
+                                ...MESHES.poseRenderer.instances.values(),
+                            ]
                                 .filter((record) => record.mode === 'gpu')
                                 .every(
                                     (record) =>
@@ -369,7 +446,9 @@ try {
                         throw new Error('Source release must not allocate');
                     };
                     try {
-                        const FIRST_ASSET_ACTORS = PLAYERS.filter((entry) => entry.assetIndex === 0);
+                        const FIRST_ASSET_ACTORS = PLAYERS.filter(
+                            (entry) => entry.assetIndex === 0,
+                        );
                         FIRST_ASSET_ACTORS.forEach((entry) => entry.player.dispose());
                         FAULTS.sourceReleaseNoAllocation =
                             FIRST_ASSET_ACTORS.every((entry) => entry.player.disposed) &&
@@ -395,7 +474,10 @@ try {
                         FAULTS.programRebuildRollback =
                             POSES.sources.size === BEFORE_SOURCES.length &&
                             POSES.programTexture === PROGRAM_TEXTURE &&
-                            BEFORE_SOURCES.every(({ handle, offset }) => POSES.sources.get(handle)?.offset === offset);
+                            BEFORE_SOURCES.every(
+                                ({ handle, offset }) =>
+                                    POSES.sources.get(handle)?.offset === offset,
+                            );
                     } finally {
                         DEVICE.createDataTexture = CREATE;
                     }
@@ -435,10 +517,14 @@ try {
                 );
             }
             assert.ok(
-                RESULT.frames[4].stats.gpuDrawInstances > 0 && RESULT.frames[4].stats.cpuDrawInstances === 0,
+                RESULT.frames[4].stats.gpuDrawInstances > 0 &&
+                    RESULT.frames[4].stats.cpuDrawInstances === 0,
                 'completed transitions must return to GPU without resetting clocks',
             );
-            assert.ok(RESULT.frames[7].stats.gpuDrawInstances > 0, 'restored supported context must resume GPU poses');
+            assert.ok(
+                RESULT.frames[7].stats.gpuDrawInstances > 0,
+                'restored supported context must resume GPU poses',
+            );
             assert.deepEqual(RESULT.faults, {
                 uploadDirtyRetained: true,
                 restoredStateRefresh: true,
@@ -448,9 +534,18 @@ try {
             });
         }
         if (RESULT.backend === 'cached') {
-            assert.ok(RESULT.frames[0].stats.gpuDrawInstances > 0, 'cached backend still executes GPU poses');
-            assert.ok(RESULT.frames[0].stats.matrixCache?.passes > 0, 'cached backend actually computes GPU matrices');
-            assert.ok(RESULT.frames[7].stats.matrixCache?.passes > 0, 'restored cache rebuilds GPU matrices');
+            assert.ok(
+                RESULT.frames[0].stats.gpuDrawInstances > 0,
+                'cached backend still executes GPU poses',
+            );
+            assert.ok(
+                RESULT.frames[0].stats.matrixCache?.passes > 0,
+                'cached backend actually computes GPU matrices',
+            );
+            assert.ok(
+                RESULT.frames[7].stats.matrixCache?.passes > 0,
+                'restored cache rebuilds GPU matrices',
+            );
             for (const FRAME of [2, 3]) {
                 assert.ok(
                     RESULT.frames[FRAME].stats.cpuDrawInstances > 0,
@@ -459,13 +554,20 @@ try {
             }
         }
         if (RESULT.backend === 'restored-no-float-cache') {
-            assert.ok(RESULT.frames[0].stats.matrixCache?.passes > 0, 'float cache is used before capability loss');
+            assert.ok(
+                RESULT.frames[0].stats.matrixCache?.passes > 0,
+                'float cache is used before capability loss',
+            );
             assert.equal(
                 RESULT.frames[7].stats.matrixCache?.available,
                 false,
                 'restored unavailable float target is explicit',
             );
-            assert.equal(RESULT.frames[7].stats.matrixCache?.passes, 0, 'unavailable restored target is never bound');
+            assert.equal(
+                RESULT.frames[7].stats.matrixCache?.passes,
+                0,
+                'unavailable restored target is never bound',
+            );
             assert.ok(
                 RESULT.frames[7].stats.gpuDrawInstances > 0,
                 'restored capability loss retains direct GPU evaluation',
@@ -489,9 +591,17 @@ try {
                     'capability mask remains explicit after restore',
                 );
             }
-            assert.ok(RESULT.frames[0].stats.gpuDrawInstances > 0, 'missing float target keeps direct GPU evaluation');
+            assert.ok(
+                RESULT.frames[0].stats.gpuDrawInstances > 0,
+                'missing float target keeps direct GPU evaluation',
+            );
         }
-        assert.deepEqual(RESULT.afterDispose, { buffers: 0, textures: 0, targets: 0, pipelines: 0 });
+        assert.deepEqual(RESULT.afterDispose, {
+            buffers: 0,
+            textures: 0,
+            targets: 0,
+            pipelines: 0,
+        });
         for (let frame = 0; frame < RESULT.frames.length; frame++) {
             const ACTUAL = RESULT.frames[frame];
             const REFERENCE = RESULTS[0].frames[frame];
@@ -499,10 +609,18 @@ try {
             if (ACTUAL.matrixMaxError !== null) {
                 assert.ok(
                     ACTUAL.matrixMaxError <= 0.001,
-                    JSON.stringify({ backend: RESULT.backend, frame, matrixMaxError: ACTUAL.matrixMaxError }),
+                    JSON.stringify({
+                        backend: RESULT.backend,
+                        frame,
+                        matrixMaxError: ACTUAL.matrixMaxError,
+                    }),
                 );
             }
-            assert.deepEqual(ACTUAL.clocks, REFERENCE.clocks, 'Backend changes cannot reset player clocks');
+            assert.deepEqual(
+                ACTUAL.clocks,
+                REFERENCE.clocks,
+                'Backend changes cannot reset player clocks',
+            );
             const A = Buffer.from(ACTUAL.pixels, 'base64');
             const B = REFERENCE_PIXELS[frame];
             assert.equal(A.length, B.length);
@@ -541,7 +659,9 @@ try {
             };
             DIFFERENCES.push(COMPARISON);
             assert.ok(
-                COMPARISON.changedFraction <= 0.001 && maximum <= 64 && COMPARISON.meanAbsoluteChannelError <= 0.05,
+                COMPARISON.changedFraction <= 0.001 &&
+                    maximum <= 64 &&
+                    COMPARISON.meanAbsoluteChannelError <= 0.05,
                 JSON.stringify(COMPARISON),
             );
             delete ACTUAL.pixels;

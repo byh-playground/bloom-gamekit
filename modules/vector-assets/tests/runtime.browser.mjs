@@ -4,7 +4,10 @@ import { performance } from 'node:perf_hooks';
 import { compileVectorAssetFile } from '../compiler.js';
 
 /** Exercises the compiled SVG through GameKit's real WebGL 2 device and retained mesh renderer. */
-export async function exerciseVectorAssets(page, { includePopulationTimingDiagnostics = false } = {}) {
+export async function exerciseVectorAssets(
+    page,
+    { includePopulationTimingDiagnostics = false } = {},
+) {
     const COMPILE_START = performance.now();
     const REFERENCE_ASSET = await compileVectorAssetFile(
         'modules/vector-assets/assets/seed-scout.svg',
@@ -92,7 +95,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
         await WAIT_FRAME();
         const EXPRESSION_VARIANT_RESTORED_AFTER_OVERRIDE = SUBMITTED_VARIANTS.at(-1) === 'happy';
         const BODY = DEMO.actor.getPartPose('body');
-        const SOURCE_BODY = DEMO.sourceSvg.querySelector('[data-vector-part="body"]').getAttribute('transform');
+        const SOURCE_BODY = DEMO.sourceSvg
+            .querySelector('[data-vector-part="body"]')
+            .getAttribute('transform');
         const SOURCE_MATRIX = SOURCE_BODY.slice(7, -1).split(/[ ,]+/).map(Number);
         const STAGES = [...document.querySelectorAll('.stage')].map((stage) => {
             const RECT = stage.getBoundingClientRect();
@@ -110,9 +115,15 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             sourceSha256: DEMO.sourceSvg ? DEMO.compiledAsset.sourceSha256 : '',
             sourceBodyPoseMatches:
                 SOURCE_MATRIX.length === 6 &&
-                SOURCE_MATRIX.every((value, index) => Math.abs(value - BODY.transform[index]) <= 0.006),
-            happyShown: DEMO.sourceSvg.querySelector('[data-vector-part="face-happy"]').style.display !== 'none',
-            neutralHidden: DEMO.sourceSvg.querySelector('[data-vector-part="face-neutral"]').style.display === 'none',
+                SOURCE_MATRIX.every(
+                    (value, index) => Math.abs(value - BODY.transform[index]) <= 0.006,
+                ),
+            happyShown:
+                DEMO.sourceSvg.querySelector('[data-vector-part="face-happy"]').style.display !==
+                'none',
+            neutralHidden:
+                DEMO.sourceSvg.querySelector('[data-vector-part="face-neutral"]').style.display ===
+                'none',
             expressionIndexVariantUsed: EXPRESSION_INDEX_VARIANT_USED,
             explicitVisibilityUsesFullGeometry: EXPLICIT_VISIBILITY_USES_FULL_GEOMETRY,
             expressionVariantRestoredAfterOverride: EXPRESSION_VARIANT_RESTORED_AFTER_OVERRIDE,
@@ -120,7 +131,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             compiledTriangles: DEMO.mesh.indices.length / 3,
             visibleTriangles: DEMO.lastFrame.topology.visibleTriangles,
             uniqueEdges: DEMO.topology.uniqueEdges,
-            webglBackend: DEMO.device.instancingSupported ? 'WebGL 2 + core instancing' : 'WebGL 2 + per-draw uniforms',
+            webglBackend: DEMO.device.instancingSupported
+                ? 'WebGL 2 + core instancing'
+                : 'WebGL 2 + per-draw uniforms',
             drawCalls: DEMO.lastFrame.gamekit.device.drawCalls,
             meshBytes: DEMO.mesh.byteLength,
             sourceMetrics: document.querySelector('#source-metrics').textContent,
@@ -168,7 +181,11 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
     assert.equal(PANEL_STATE.expression, 'happy');
     assert.equal(PANEL_STATE.zoom, 1.5);
     assert.match(PANEL_STATE.sourceSha256, /^[a-f0-9]{64}$/);
-    assert.equal(PANEL_STATE.sourceBodyPoseMatches, true, 'the source SVG view uses the same authored part pose');
+    assert.equal(
+        PANEL_STATE.sourceBodyPoseMatches,
+        true,
+        'the source SVG view uses the same authored part pose',
+    );
     assert.equal(PANEL_STATE.happyShown, true);
     assert.equal(PANEL_STATE.neutralHidden, true);
     assert.equal(
@@ -187,7 +204,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
         'selecting a new expression restores the matching index variant',
     );
     assert.equal(PANEL_STATE.triangles, PANEL_STATE.compiledTriangles);
-    assert.ok(PANEL_STATE.visibleTriangles > 0 && PANEL_STATE.visibleTriangles < PANEL_STATE.triangles);
+    assert.ok(
+        PANEL_STATE.visibleTriangles > 0 && PANEL_STATE.visibleTriangles < PANEL_STATE.triangles,
+    );
     assert.ok(PANEL_STATE.uniqueEdges > PANEL_STATE.triangles);
     assert.match(PANEL_STATE.webglBackend, /^WebGL 2/);
     assert.ok(
@@ -289,10 +308,15 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 const { extension: EXTENSION, query: QUERY } = record;
                 EXTENSION.endQueryEXT(EXTENSION.TIME_ELAPSED_EXT);
                 device.gl.finish();
-                const READY = EXTENSION.getQueryObjectEXT(QUERY, EXTENSION.QUERY_RESULT_AVAILABLE_EXT);
+                const READY = EXTENSION.getQueryObjectEXT(
+                    QUERY,
+                    EXTENSION.QUERY_RESULT_AVAILABLE_EXT,
+                );
                 const DISJOINT = device.gl.getParameter(EXTENSION.GPU_DISJOINT_EXT);
                 const ELAPSED_NS =
-                    READY && !DISJOINT ? EXTENSION.getQueryObjectEXT(QUERY, EXTENSION.QUERY_RESULT_EXT) : null;
+                    READY && !DISJOINT
+                        ? EXTENSION.getQueryObjectEXT(QUERY, EXTENSION.QUERY_RESULT_EXT)
+                        : null;
                 EXTENSION.deleteQueryEXT(QUERY);
                 return {
                     elapsedNs: ELAPSED_NS,
@@ -358,8 +382,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 'styleless assets preserve the public two-weight part pose with default zero morph values',
             );
             ASSERT_THAT(
-                STATIC_PART_POSES.every((pose, index) => index === 0 || pose.morph !== STATIC_PART_POSES[0].morph) &&
-                    !Object.isFrozen(STATIC_PART_POSES[0].morph),
+                STATIC_PART_POSES.every(
+                    (pose, index) => index === 0 || pose.morph !== STATIC_PART_POSES[0].morph,
+                ) && !Object.isFrozen(STATIC_PART_POSES[0].morph),
                 'public styleless part poses keep independent mutable zero-morph tuples',
             );
             const DETACHED_BODY = PLAYER.getPartPose('body'),
@@ -414,7 +439,15 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             };
             const PIXEL = (x, y) => {
                 const DATA = new Uint8Array(4);
-                DEVICE.gl.readPixels(x, 219 - y, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, DATA);
+                DEVICE.gl.readPixels(
+                    x,
+                    219 - y,
+                    1,
+                    1,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    DATA,
+                );
                 return [...DATA];
             };
             const ORIGINAL_DRAW_MESH = MESHES.drawMesh;
@@ -443,7 +476,15 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 `SVG body color reaches WebGL pixels: ${BODY_PIXEL}`,
             );
             const CPU_REFERENCE_PIXELS = new Uint8Array(200 * 220 * 4);
-            DEVICE.gl.readPixels(0, 0, 200, 220, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, CPU_REFERENCE_PIXELS);
+            DEVICE.gl.readPixels(
+                0,
+                0,
+                200,
+                220,
+                DEVICE.gl.RGBA,
+                DEVICE.gl.UNSIGNED_BYTE,
+                CPU_REFERENCE_PIXELS,
+            );
             const GPU_CANVAS = document.createElement('canvas');
             GPU_CANVAS.width = 200;
             GPU_CANVAS.height = 220;
@@ -466,7 +507,15 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             const GPU_POSE_STATS = GPU_MESHES.poseStats();
             const GPU_PLAYER_METRICS = GPU_PLAYER.poseMetrics;
             const GPU_PIXELS = new Uint8Array(CPU_REFERENCE_PIXELS.length);
-            GPU_DEVICE.gl.readPixels(0, 0, 200, 220, GPU_DEVICE.gl.RGBA, GPU_DEVICE.gl.UNSIGNED_BYTE, GPU_PIXELS);
+            GPU_DEVICE.gl.readPixels(
+                0,
+                0,
+                200,
+                220,
+                GPU_DEVICE.gl.RGBA,
+                GPU_DEVICE.gl.UNSIGNED_BYTE,
+                GPU_PIXELS,
+            );
             let gpuPixelDifferences = 0;
             for (let index = 0; index < GPU_PIXELS.length; index++) {
                 if (Math.abs(GPU_PIXELS[index] - CPU_REFERENCE_PIXELS[index]) > 2) {
@@ -494,7 +543,11 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 PLAYER.setBasePose('body', POSE);
                 GPU_PLAYER.setBasePose('body', POSE);
                 PAINT([PLAYER], 0);
-                GPU_DEVICE.beginFrame({ width: 200, height: 220, clearColor: [0.875, 0.91, 0.8, 1] });
+                GPU_DEVICE.beginFrame({
+                    width: 200,
+                    height: 220,
+                    clearColor: [0.875, 0.91, 0.8, 1],
+                });
                 GPU_MESHES.beginFrame();
                 GPU_PLAYER.seek(0).draw({ projection: PROJECTION });
                 GPU_MESHES.flush();
@@ -519,7 +572,10 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                     `zero-scale part collapses and restores CPU/GPU pixels: ${SCALE}/${CPU_PIXEL}/${GPU_PIXEL}`,
                 );
                 const SOCKET = GPU_PLAYER.getSocket('mouth');
-                ASSERT_THAT(Number.isFinite(SOCKET.x) && Number.isFinite(SOCKET.y), 'collapsed sockets remain finite');
+                ASSERT_THAT(
+                    Number.isFinite(SOCKET.x) && Number.isFinite(SOCKET.y),
+                    'collapsed sockets remain finite',
+                );
                 ASSERT_THAT(
                     GPU_DEVICE.gl.getError() === 0 && DEVICE.gl.getError() === 0,
                     'zero-scale draws leave clean GL state',
@@ -567,7 +623,15 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 });
                 MESHES.flush();
                 const PIXELS = new Uint8Array(200 * 220 * 4);
-                DEVICE.gl.readPixels(0, 0, 200, 220, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                DEVICE.gl.readPixels(
+                    0,
+                    0,
+                    200,
+                    220,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    PIXELS,
+                );
                 const FRAME = {
                     pixels: PIXELS,
                     mesh: MESHES.stats(),
@@ -616,7 +680,10 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 BATCH_EXCLUSION_OPTIONS = SUBMITTED_EXCLUSION_OPTIONS.slice(BATCH_OPTIONS_START);
             DEVICE.endFrame();
             MESHES.drawMesh = ORIGINAL_EXCLUSION_DRAW_MESH;
-            const BODY_EXCLUDED_DRAW = CAPTURE_PLAYER_DRAW({ ...FULL_DRAW_OPTIONS, excludeParts: new Set(['body']) });
+            const BODY_EXCLUDED_DRAW = CAPTURE_PLAYER_DRAW({
+                ...FULL_DRAW_OPTIONS,
+                excludeParts: new Set(['body']),
+            });
             const BODY_AND_SPROUT_EXCLUDED_DRAW = CAPTURE_PLAYER_DRAW({
                 ...FULL_DRAW_OPTIONS,
                 excludeParts: new Set(['body', 'sprout']),
@@ -624,10 +691,14 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             let childPixelsRemaining = 0;
             for (let offset = 0; offset < BODY_EXCLUDED_DRAW.pixels.length; offset += 4) {
                 if (
-                    BODY_EXCLUDED_DRAW.pixels[offset] !== BODY_AND_SPROUT_EXCLUDED_DRAW.pixels[offset] ||
-                    BODY_EXCLUDED_DRAW.pixels[offset + 1] !== BODY_AND_SPROUT_EXCLUDED_DRAW.pixels[offset + 1] ||
-                    BODY_EXCLUDED_DRAW.pixels[offset + 2] !== BODY_AND_SPROUT_EXCLUDED_DRAW.pixels[offset + 2] ||
-                    BODY_EXCLUDED_DRAW.pixels[offset + 3] !== BODY_AND_SPROUT_EXCLUDED_DRAW.pixels[offset + 3]
+                    BODY_EXCLUDED_DRAW.pixels[offset] !==
+                        BODY_AND_SPROUT_EXCLUDED_DRAW.pixels[offset] ||
+                    BODY_EXCLUDED_DRAW.pixels[offset + 1] !==
+                        BODY_AND_SPROUT_EXCLUDED_DRAW.pixels[offset + 1] ||
+                    BODY_EXCLUDED_DRAW.pixels[offset + 2] !==
+                        BODY_AND_SPROUT_EXCLUDED_DRAW.pixels[offset + 2] ||
+                    BODY_EXCLUDED_DRAW.pixels[offset + 3] !==
+                        BODY_AND_SPROUT_EXCLUDED_DRAW.pixels[offset + 3]
                 ) {
                     childPixelsRemaining++;
                 }
@@ -638,7 +709,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                     BODY_AND_SPROUT_EXCLUDED_DRAW.glError === 0,
                 'excluding parent body for one draw preserves visible child sprout pixels in the CPU reference',
             );
-            const BODY_PART_INDEX = SEED_SCOUT_METADATA.parts.findIndex((part) => part.id === 'body'),
+            const BODY_PART_INDEX = SEED_SCOUT_METADATA.parts.findIndex(
+                    (part) => part.id === 'body',
+                ),
                 FACE_PART_INDICES = SEED_SCOUT_METADATA.parts
                     .map((part, index) => (EXCLUDED_FACE_PARTS.has(part.id) ? index : -1))
                     .filter((index) => index >= 0),
@@ -652,12 +725,19 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 FULL_BODY_PIXEL = PIXEL_AT(FULL_FACE_DRAW.pixels, 100, 112),
                 OUTLINE_BODY_PIXEL = PIXEL_AT(OUTLINE_FACE_DRAW.pixels, 100, 112);
             let excludedFacePixelDifferences = 0;
-            for (let pixelOffset = 0; pixelOffset < FULL_FACE_DRAW.pixels.length; pixelOffset += 4) {
+            for (
+                let pixelOffset = 0;
+                pixelOffset < FULL_FACE_DRAW.pixels.length;
+                pixelOffset += 4
+            ) {
                 if (
                     FULL_FACE_DRAW.pixels[pixelOffset] !== OUTLINE_FACE_DRAW.pixels[pixelOffset] ||
-                    FULL_FACE_DRAW.pixels[pixelOffset + 1] !== OUTLINE_FACE_DRAW.pixels[pixelOffset + 1] ||
-                    FULL_FACE_DRAW.pixels[pixelOffset + 2] !== OUTLINE_FACE_DRAW.pixels[pixelOffset + 2] ||
-                    FULL_FACE_DRAW.pixels[pixelOffset + 3] !== OUTLINE_FACE_DRAW.pixels[pixelOffset + 3]
+                    FULL_FACE_DRAW.pixels[pixelOffset + 1] !==
+                        OUTLINE_FACE_DRAW.pixels[pixelOffset + 1] ||
+                    FULL_FACE_DRAW.pixels[pixelOffset + 2] !==
+                        OUTLINE_FACE_DRAW.pixels[pixelOffset + 2] ||
+                    FULL_FACE_DRAW.pixels[pixelOffset + 3] !==
+                        OUTLINE_FACE_DRAW.pixels[pixelOffset + 3]
                 ) {
                     excludedFacePixelDifferences++;
                 }
@@ -685,14 +765,20 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             ASSERT_THAT(
                 FULL_FACE_PARTS[BODY_PART_INDEX].visible &&
                     FACE_PART_INDICES.some(
-                        (index) => FULL_FACE_PARTS[index].visible && !OUTLINE_FACE_PARTS[index].visible,
+                        (index) =>
+                            FULL_FACE_PARTS[index].visible && !OUTLINE_FACE_PARTS[index].visible,
                     ) &&
                     FACE_PART_INDICES.every((index) => !OUTLINE_FACE_PARTS[index].visible) &&
                     FULL_FACE_PARTS[BODY_PART_INDEX].transform.every(
-                        (value, index) => value === OUTLINE_FACE_PARTS[BODY_PART_INDEX].transform[index],
+                        (value, index) =>
+                            value === OUTLINE_FACE_PARTS[BODY_PART_INDEX].transform[index],
                     ) &&
-                    FACE_PART_INDICES.every((index) => !BATCH_EXCLUSION_OPTIONS[0].parts[index].visible) &&
-                    FACE_PART_INDICES.every((index) => !BATCH_EXCLUSION_OPTIONS[1].parts[index].visible) &&
+                    FACE_PART_INDICES.every(
+                        (index) => !BATCH_EXCLUSION_OPTIONS[0].parts[index].visible,
+                    ) &&
+                    FACE_PART_INDICES.every(
+                        (index) => !BATCH_EXCLUSION_OPTIONS[1].parts[index].visible,
+                    ) &&
                     FACE_PART_INDICES.some((index) => BATCH_FULL_FACE_PARTS[index].visible) &&
                     BATCH_EXCLUSION_OPTIONS.every(
                         (options) =>
@@ -724,7 +810,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             const UNDER_HOLE_PIXEL = PIXEL(80, 48);
             PLAYER.setPartVisible('leaf-left', true);
             ASSERT_THAT(
-                HOLE_PIXEL.every((channel, index) => Math.abs(channel - UNDER_HOLE_PIXEL[index]) <= 2),
+                HOLE_PIXEL.every(
+                    (channel, index) => Math.abs(channel - UNDER_HOLE_PIXEL[index]) <= 2,
+                ),
                 `evenodd compound leaf hole matches its visible under-layer: ${HOLE_PIXEL}/${UNDER_HOLE_PIXEL}`,
             );
             ASSERT_THAT(
@@ -732,7 +820,8 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 'real WebGL draw and GL error check',
             );
             ASSERT_THAT(
-                INITIAL_FRAME.mesh.geometryUploads === 0 && INITIAL_FRAME.mesh.geometryBytesUploaded === 0,
+                INITIAL_FRAME.mesh.geometryUploads === 0 &&
+                    INITIAL_FRAME.mesh.geometryBytesUploaded === 0,
                 'asset geometry was uploaded only at resource creation',
             );
             ASSERT_THAT(
@@ -768,7 +857,10 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 morphCount: ASSET_MESH.morphCount,
                 indices: ASSET_MESH.indices,
                 expressionIndices: Object.fromEntries(
-                    [...ASSET_MESH.expressionIndices].map(([name, variant]) => [name, variant.indices]),
+                    [...ASSET_MESH.expressionIndices].map(([name, variant]) => [
+                        name,
+                        variant.indices,
+                    ]),
                 ),
             };
             try {
@@ -805,7 +897,10 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             const EXPANDED_VERTICES = new Float32Array(ASSET_MESH.indices.length * 11);
             for (let i = 0; i < ASSET_MESH.indices.length; i++) {
                 EXPANDED_VERTICES.set(
-                    ASSET_MESH.vertices.subarray(ASSET_MESH.indices[i] * 11, ASSET_MESH.indices[i] * 11 + 11),
+                    ASSET_MESH.vertices.subarray(
+                        ASSET_MESH.indices[i] * 11,
+                        ASSET_MESH.indices[i] * 11 + 11,
+                    ),
                     i * 11,
                 );
             }
@@ -834,7 +929,15 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 MESHES.flush();
                 DEVICE.endFrame();
                 const PIXELS = new Uint8Array(200 * 220 * 4);
-                DEVICE.gl.readPixels(0, 0, 200, 220, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                DEVICE.gl.readPixels(
+                    0,
+                    0,
+                    200,
+                    220,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    PIXELS,
+                );
                 return {
                     pixels: PIXELS,
                     glError: DEVICE.gl.getError(),
@@ -849,7 +952,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 }
             }
             ASSERT_THAT(
-                INDEXED_CAPTURE.glError === 0 && EXPANDED_CAPTURE.glError === 0 && pixelMismatch === 0,
+                INDEXED_CAPTURE.glError === 0 &&
+                    EXPANDED_CAPTURE.glError === 0 &&
+                    pixelMismatch === 0,
                 `indexed and expanded retained geometry render the same pixels (${pixelMismatch} channel differences)`,
             );
             const INDEXED_PARITY = {
@@ -927,12 +1032,24 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 startedAtMs: 1000,
             });
             BOUNDARY_PLAYER.transitionTo('bounce', 1000, 200);
-            const DIRECT_SOURCE_MAPS = MAP_CONSTRUCTIONS_DURING(() => IDLE_PROBE.seek(1100).partPoses());
-            const DIRECT_TARGET_MAPS = MAP_CONSTRUCTIONS_DURING(() => BOUNCE_PROBE.seek(1100).partPoses());
-            const BEFORE_START_MAPS = MAP_CONSTRUCTIONS_DURING(() => BOUNDARY_PLAYER.seek(999).partPoses());
-            const AT_START_MAPS = MAP_CONSTRUCTIONS_DURING(() => BOUNDARY_PLAYER.seek(1000).partPoses());
-            const ACTIVE_TRANSITION_MAPS = MAP_CONSTRUCTIONS_DURING(() => BOUNDARY_PLAYER.seek(1100).partPoses());
-            const COMPLETED_TRANSITION_MAPS = MAP_CONSTRUCTIONS_DURING(() => BOUNDARY_PLAYER.seek(1200).partPoses());
+            const DIRECT_SOURCE_MAPS = MAP_CONSTRUCTIONS_DURING(() =>
+                IDLE_PROBE.seek(1100).partPoses(),
+            );
+            const DIRECT_TARGET_MAPS = MAP_CONSTRUCTIONS_DURING(() =>
+                BOUNCE_PROBE.seek(1100).partPoses(),
+            );
+            const BEFORE_START_MAPS = MAP_CONSTRUCTIONS_DURING(() =>
+                BOUNDARY_PLAYER.seek(999).partPoses(),
+            );
+            const AT_START_MAPS = MAP_CONSTRUCTIONS_DURING(() =>
+                BOUNDARY_PLAYER.seek(1000).partPoses(),
+            );
+            const ACTIVE_TRANSITION_MAPS = MAP_CONSTRUCTIONS_DURING(() =>
+                BOUNDARY_PLAYER.seek(1100).partPoses(),
+            );
+            const COMPLETED_TRANSITION_MAPS = MAP_CONSTRUCTIONS_DURING(() =>
+                BOUNDARY_PLAYER.seek(1200).partPoses(),
+            );
             const BEFORE_TRANSITION = BOUNDARY_PLAYER.seek(999).getPartPose('body');
             const AT_TRANSITION_START = BOUNDARY_PLAYER.seek(1000).getPartPose('body');
             const AT_TRANSITION_END = BOUNDARY_PLAYER.seek(1200).getPartPose('body');
@@ -975,11 +1092,13 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 'a zero-duration transition keeps its source before its start',
             );
             ASSERT_THAT(
-                MAP_CONSTRUCTIONS_DURING(() => ZERO_DURATION_PLAYER.seek(1000).partPoses()) === DIRECT_TARGET_MAPS,
+                MAP_CONSTRUCTIONS_DURING(() => ZERO_DURATION_PLAYER.seek(1000).partPoses()) ===
+                    DIRECT_TARGET_MAPS,
                 'a zero-duration transition samples only its target at the start boundary',
             );
             ASSERT_THAT(
-                JSON.stringify(ZERO_DURATION_PLAYER.seek(1000).getPartPose('body')) === JSON.stringify(BOUNCE_AT_START),
+                JSON.stringify(ZERO_DURATION_PLAYER.seek(1000).getPartPose('body')) ===
+                    JSON.stringify(BOUNCE_AT_START),
                 'a zero-duration transition selects its target at the start boundary',
             );
             const OVERLAPPING_PLAYER = MAKE_ACTOR({
@@ -1010,7 +1129,11 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 startedAtMs: 0,
             });
             for (let index = 0; index < 16; index++) {
-                COMPLETED_CHAIN_PROBE.transitionTo(index % 2 ? 'idle' : 'bounce', 1000 + index * 300, 100);
+                COMPLETED_CHAIN_PROBE.transitionTo(
+                    index % 2 ? 'idle' : 'bounce',
+                    1000 + index * 300,
+                    100,
+                );
             }
             const SETTLED_TIME = 1000 + 15 * 300 + 500;
             const SIMPLE_SEEK_MAP_CONSTRUCTIONS = MAP_CONSTRUCTIONS_DURING(() =>
@@ -1025,7 +1148,10 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             );
             PLAYER.seek(300);
             const TRANSFORMED_SOCKET = PLAYER.getSocket('mouth');
-            ASSERT_THAT(!NEAR(TRANSFORMED_SOCKET.y, 146), 'part rotation/scale/translation transforms visual socket');
+            ASSERT_THAT(
+                !NEAR(TRANSFORMED_SOCKET.y, 146),
+                'part rotation/scale/translation transforms visual socket',
+            );
             PLAYER.setExpression('happy');
             ASSERT_THAT(
                 PLAYER.currentExpression === 'happy' &&
@@ -1043,7 +1169,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 opacity: 0.5,
             });
             const FADED_CHILD = PLAYER.partPoses().find(
-                (part) => part.index === SEED_SCOUT_METADATA.parts.findIndex((item) => item.id === 'face-neutral'),
+                (part) =>
+                    part.index ===
+                    SEED_SCOUT_METADATA.parts.findIndex((item) => item.id === 'face-neutral'),
             );
             ASSERT_THAT(
                 NEAR(FADED_CHILD.opacity, 0.5 * PLAYER.getPartPose('body').opacity),
@@ -1052,11 +1180,16 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             PAINT([PLAYER], 300);
             const FADED_SHELL_PIXEL = PIXEL(100, 90);
             ASSERT_THAT(
-                FADED_SHELL_PIXEL.some((channel, index) => Math.abs(channel - OPAQUE_SHELL_PIXEL[index]) > 2),
+                FADED_SHELL_PIXEL.some(
+                    (channel, index) => Math.abs(channel - OPAQUE_SHELL_PIXEL[index]) > 2,
+                ),
                 `per-part opacity changes actual WebGL pixels: ${OPAQUE_SHELL_PIXEL}/${FADED_SHELL_PIXEL}`,
             );
             PLAYER.setPartVisible('body', false);
-            ASSERT_THAT(!PLAYER.getPartPose('face-neutral').visible, 'parent visibility hides descendants');
+            ASSERT_THAT(
+                !PLAYER.getPartPose('face-neutral').visible,
+                'parent visibility hides descendants',
+            );
             PLAYER.setPartVisible('body', true);
             PLAYER.setBasePose('body', {
                 opacity: 1,
@@ -1111,7 +1244,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                     7 + Math.floor(i / 20) * 10,
                 ]);
                 let cpuStart = includePopulationTimingDiagnostics ? performance.now() : null;
-                const COLD_QUERY = includePopulationTimingDiagnostics ? BEGIN_GPU_QUERY(DEVICE) : null;
+                const COLD_QUERY = includePopulationTimingDiagnostics
+                    ? BEGIN_GPU_QUERY(DEVICE)
+                    : null;
                 DEVICE.beginFrame({
                     width: 200,
                     height: 220,
@@ -1128,7 +1263,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 const SUBMIT_CPU_MS = cpuStart === null ? null : performance.now() - cpuStart;
                 MESHES.flush();
                 DEVICE.endFrame();
-                const COLD_GPU_TIME_NS = includePopulationTimingDiagnostics ? END_GPU_QUERY(DEVICE, COLD_QUERY) : null;
+                const COLD_GPU_TIME_NS = includePopulationTimingDiagnostics
+                    ? END_GPU_QUERY(DEVICE, COLD_QUERY)
+                    : null;
                 const FIRST_DRAW = {
                         ...MESHES.stats(),
                     },
@@ -1136,7 +1273,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                         ...DEVICE.stats,
                     };
                 cpuStart = includePopulationTimingDiagnostics ? performance.now() : null;
-                const WARM_QUERY = includePopulationTimingDiagnostics ? BEGIN_GPU_QUERY(DEVICE) : null;
+                const WARM_QUERY = includePopulationTimingDiagnostics
+                    ? BEGIN_GPU_QUERY(DEVICE)
+                    : null;
                 DEVICE.beginFrame({
                     width: 200,
                     height: 220,
@@ -1153,7 +1292,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 const WARM_CPU_MS = cpuStart === null ? null : performance.now() - cpuStart;
                 MESHES.flush();
                 DEVICE.endFrame();
-                const WARM_GPU_TIME_NS = includePopulationTimingDiagnostics ? END_GPU_QUERY(DEVICE, WARM_QUERY) : null;
+                const WARM_GPU_TIME_NS = includePopulationTimingDiagnostics
+                    ? END_GPU_QUERY(DEVICE, WARM_QUERY)
+                    : null;
                 const WARM = {
                         ...MESHES.stats(),
                     },
@@ -1258,7 +1399,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                     });
                     distinctPoseCount = Math.min(distinctPoseCount || COUNT, POSE_KEYS.size);
                     const CPU_START = includePopulationTimingDiagnostics ? performance.now() : null;
-                    const QUERY = includePopulationTimingDiagnostics ? BEGIN_GPU_QUERY(DEVICE) : null;
+                    const QUERY = includePopulationTimingDiagnostics
+                        ? BEGIN_GPU_QUERY(DEVICE)
+                        : null;
                     DEVICE.beginFrame({
                         width: 200,
                         height: 220,
@@ -1274,7 +1417,9 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                     const CPU_SUBMIT_MS = CPU_START === null ? null : performance.now() - CPU_START;
                     MESHES.flush();
                     DEVICE.endFrame();
-                    const GPU_TIME = includePopulationTimingDiagnostics ? END_GPU_QUERY(DEVICE, QUERY) : null;
+                    const GPU_TIME = includePopulationTimingDiagnostics
+                        ? END_GPU_QUERY(DEVICE, QUERY)
+                        : null;
                     const MESH_STATS = {
                             ...MESHES.stats(),
                         },
@@ -1309,7 +1454,10 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                         partUniformBytesSubmitted: MESH_STATS.partUniformBytesSubmitted,
                         glError: GL_ERROR,
                     });
-                    ASSERT_THAT(GL_ERROR === 0, `independent ${COUNT}-actor frame has no WebGL error`);
+                    ASSERT_THAT(
+                        GL_ERROR === 0,
+                        `independent ${COUNT}-actor frame has no WebGL error`,
+                    );
                 }
                 for (const ACTOR of ACTORS) {
                     ACTOR.seek(1000);
@@ -1353,13 +1501,22 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 'absolute seek changes the authored animated pose',
             );
             ASSERT_THAT(
-                OBSERVED_VARIANTS.length === 2 && OBSERVED_VARIANTS.every((name) => name === 'happy'),
+                OBSERVED_VARIANTS.length === 2 &&
+                    OBSERVED_VARIANTS.every((name) => name === 'happy'),
                 'seek and clip animation keep selecting the same authored expression indices',
             );
             OBSERVED_VARIANTS.length = 0;
             PAINT([PLAYER], 375);
             const PIXELS_BEFORE_RESTORE = new Uint8Array(200 * 220 * 4);
-            DEVICE.gl.readPixels(0, 0, 200, 220, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS_BEFORE_RESTORE);
+            DEVICE.gl.readPixels(
+                0,
+                0,
+                200,
+                220,
+                DEVICE.gl.RGBA,
+                DEVICE.gl.UNSIGNED_BYTE,
+                PIXELS_BEFORE_RESTORE,
+            );
             const LOSS = DEVICE.gl.getExtension('WEBGL_lose_context');
             ASSERT_THAT(
                 Boolean(LOSS),
@@ -1399,7 +1556,15 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             );
             const AFTER_RESTORE = PAINT([PLAYER], 375);
             const PIXELS_AFTER_RESTORE = new Uint8Array(200 * 220 * 4);
-            DEVICE.gl.readPixels(0, 0, 200, 220, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS_AFTER_RESTORE);
+            DEVICE.gl.readPixels(
+                0,
+                0,
+                200,
+                220,
+                DEVICE.gl.RGBA,
+                DEVICE.gl.UNSIGNED_BYTE,
+                PIXELS_AFTER_RESTORE,
+            );
             let restorePixelMismatch = 0;
             for (let index = 0; index < PIXELS_BEFORE_RESTORE.length; index++) {
                 if (PIXELS_BEFORE_RESTORE[index] !== PIXELS_AFTER_RESTORE[index]) {
@@ -1407,12 +1572,17 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                 }
             }
             ASSERT_THAT(
-                OBSERVED_VARIANTS.at(-1) === 'happy' && AFTER_RESTORE.glError === 0 && restorePixelMismatch === 0,
+                OBSERVED_VARIANTS.at(-1) === 'happy' &&
+                    AFTER_RESTORE.glError === 0 &&
+                    restorePixelMismatch === 0,
                 `restored expression index buffer draws the same pixels (${restorePixelMismatch} channel differences)`,
             );
             MESHES.drawMesh = DRAW_MESH;
             const EXPRESSION_TARGETS = new Set(
-                Object.values(SEED_SCOUT_METADATA.expressions).flatMap((item) => [...item.show, ...item.hide]),
+                Object.values(SEED_SCOUT_METADATA.expressions).flatMap((item) => [
+                    ...item.show,
+                    ...item.hide,
+                ]),
             );
             const EXPRESSION_VISIBLE = new Set(
                 SEED_SCOUT_METADATA.expressions[SEED_SCOUT_METADATA.defaultExpression].show,
@@ -1459,7 +1629,11 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
                                     continue;
                                 }
                                 CONTEXT.moveTo(...SUBPATH.points[0]);
-                                for (let pointIndex = 1; pointIndex < SUBPATH.points.length; pointIndex++) {
+                                for (
+                                    let pointIndex = 1;
+                                    pointIndex < SUBPATH.points.length;
+                                    pointIndex++
+                                ) {
                                     CONTEXT.lineTo(...SUBPATH.points[pointIndex]);
                                 }
                                 if (SUBPATH.closed) {
@@ -1516,13 +1690,17 @@ export async function exerciseVectorAssets(page, { includePopulationTimingDiagno
             const OLD_MESH_COUNT = MESHES.stats().meshCount,
                 OLD_BUFFER_BYTES = DEVICE.stats.gpuBufferBytes;
             const DISPOSED_PLAYER = PLAYER;
-            ASSERT_THAT(DISPOSED_PLAYER.dispose() && !DISPOSED_PLAYER.dispose(), 'actor disposes once');
+            ASSERT_THAT(
+                DISPOSED_PLAYER.dispose() && !DISPOSED_PLAYER.dispose(),
+                'actor disposes once',
+            );
             for (const ACTOR of LIVE_ACTORS) {
                 ACTOR.dispose();
             }
             LIVE_ACTORS.clear();
             ASSERT_THAT(
-                MESHES.stats().meshCount === OLD_MESH_COUNT - 1 && MESHES.stats().retainedBytes === 0,
+                MESHES.stats().meshCount === OLD_MESH_COUNT - 1 &&
+                    MESHES.stats().retainedBytes === 0,
                 'disposing the last actor releases exactly the shared retained geometry',
             );
             ASSERT_THAT(

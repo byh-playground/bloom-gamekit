@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { compileVectorAsset, compileVectorAssetFile, VECTOR_ASSET_QUALITY_PRESETS } from '../compiler.js';
+import {
+    compileVectorAsset,
+    compileVectorAssetFile,
+    VECTOR_ASSET_QUALITY_PRESETS,
+} from '../compiler.js';
 import { createVectorAssetLoader } from '../browser-loader.js';
 import { validateCompiledAsset } from '../schema.js';
 import { compilePoseChannels, samplePartTransform } from '../../rendering/pose-channels.js';
@@ -20,7 +24,8 @@ assert.deepEqual(VECTOR_ASSET_QUALITY_PRESETS, {
     },
 });
 assert.ok(
-    Object.isFrozen(VECTOR_ASSET_QUALITY_PRESETS) && Object.values(VECTOR_ASSET_QUALITY_PRESETS).every(Object.isFrozen),
+    Object.isFrozen(VECTOR_ASSET_QUALITY_PRESETS) &&
+        Object.values(VECTOR_ASSET_QUALITY_PRESETS).every(Object.isFrozen),
     'named quality presets and their option objects are immutable',
 );
 const ASSET = await compileVectorAssetFile(SOURCE_PATH, SOURCE_PATH);
@@ -68,14 +73,22 @@ const [BROWSER_CORE_ASSET, SHARED_BROWSER_CORE_ASSET] = await Promise.all([
     LOADER.load('/startup/seed-scout.svg', LOAD_OPTIONS),
 ]);
 assert.equal(loaderFetches, 1, 'same-key concurrent browser startup requests share one fetch');
-assert.equal(BROWSER_CORE_ASSET, SHARED_BROWSER_CORE_ASSET, 'same-key startup requests share one compile result');
+assert.equal(
+    BROWSER_CORE_ASSET,
+    SHARED_BROWSER_CORE_ASSET,
+    'same-key startup requests share one compile result',
+);
 assert.equal(LOADER.size, 1, 'successful startup compile is retained in the bounded cache');
 assert.deepEqual(
     BROWSER_CORE_ASSET.geometry,
     ASSET.geometry,
     'browser loader and Node compiler core emit identical geometry',
 );
-assert.equal(BROWSER_CORE_ASSET.sourceSha256, ASSET.sourceSha256, 'browser Web Crypto digest matches Node SHA-256');
+assert.equal(
+    BROWSER_CORE_ASSET.sourceSha256,
+    ASSET.sourceSha256,
+    'browser Web Crypto digest matches Node SHA-256',
+);
 assert.deepEqual(
     BROWSER_CORE_ASSET.compilerOptions,
     {
@@ -85,7 +98,11 @@ assert.deepEqual(
     },
     'browser loader records the shared standard quality defaults',
 );
-assert.equal('sourcePaths' in BROWSER_CORE_ASSET, false, 'browser runtime omits optional debug paths by default');
+assert.equal(
+    'sourcePaths' in BROWSER_CORE_ASSET,
+    false,
+    'browser runtime omits optional debug paths by default',
+);
 const DEBUG_ASSET = await LOADER.load('/startup/seed-scout.svg', {
     ...LOAD_OPTIONS,
     includeSourcePaths: true,
@@ -159,7 +176,11 @@ assert.equal(
     'same non-default arc quality shares the in-flight compilation',
 );
 assert.equal(strokeLoaderFetches, 2, 'a changed stroke quality uses a distinct loader cache key');
-assert.equal(STROKE_LOADER.size, 2, 'both default and custom stroke tessellations fit the bounded cache');
+assert.equal(
+    STROKE_LOADER.size,
+    2,
+    'both default and custom stroke tessellations fit the bounded cache',
+);
 assert.deepEqual(DEFAULT_STROKE_LOAD.compilerOptions, {
     curveSegments: 4,
     normalizeCenteredViewBox: false,
@@ -216,7 +237,11 @@ const [CURVE_THREE, SAME_CURVE_THREE] = await Promise.all([
         curveSegments: 3,
     }),
 ]);
-assert.equal(CURVE_THREE, SAME_CURVE_THREE, 'the same low curve quality reuses its cached browser-loader compile');
+assert.equal(
+    CURVE_THREE,
+    SAME_CURVE_THREE,
+    'the same low curve quality reuses its cached browser-loader compile',
+);
 const ARC_THREE = await QUALITY_LOADER.load('/startup/seed-scout.svg', {
     sourcePath: SOURCE_PATH,
     strokeArcDivisions: 3,
@@ -226,8 +251,16 @@ const CURVE_AND_ARC_THREE = await QUALITY_LOADER.load('/startup/seed-scout.svg',
     curveSegments: 3,
     strokeArcDivisions: 3,
 });
-assert.notEqual(CURVE_THREE, ARC_THREE, 'strokeArcDivisions remains part of the browser-loader cache key');
-assert.notEqual(CURVE_THREE, CURVE_AND_ARC_THREE, 'curveSegments remains part of the browser-loader cache key');
+assert.notEqual(
+    CURVE_THREE,
+    ARC_THREE,
+    'strokeArcDivisions remains part of the browser-loader cache key',
+);
+assert.notEqual(
+    CURVE_THREE,
+    CURVE_AND_ARC_THREE,
+    'curveSegments remains part of the browser-loader cache key',
+);
 assert.equal(qualityLoaderFetches, 3, 'only distinct quality contracts fetch and compile');
 for (const CURVE_SEGMENTS of [0, 65, 8.5]) {
     await assert.rejects(
@@ -357,7 +390,11 @@ for (const VALUE of [0, 1.5, 65]) {
         'compiled asset schema rejects invalid stroke subdivisions',
     );
 }
-assert.equal(ASSET.compilerOptions.curveSegments, 4, 'the standard curve quality is recorded in compiled output');
+assert.equal(
+    ASSET.compilerOptions.curveSegments,
+    4,
+    'the standard curve quality is recorded in compiled output',
+);
 assert.equal(
     ASSET.compilerOptions.normalizeCenteredViewBox,
     false,
@@ -383,7 +420,10 @@ assert.notDeepEqual(
     'the requested standard default uses a deliberately lower retained tessellation',
 );
 assert.equal(ASSET.geometry.strideFloats, 11);
-assert.ok(ASSET.geometry.indices instanceof Uint16Array, 'SVG compiler retains unique vertices and triangle indices');
+assert.ok(
+    ASSET.geometry.indices instanceof Uint16Array,
+    'SVG compiler retains unique vertices and triangle indices',
+);
 assert.equal(ASSET.geometry.indices.length % 3, 0);
 assert.ok(
     ASSET.geometry.indices.length / (ASSET.geometry.vertices.length / 11) > 2.5,
@@ -430,7 +470,8 @@ for (const CURVE_SEGMENTS of [1, 2, 3, 64]) {
         `${CURVE_SEGMENTS} curve segments produce only finite vertex buffers`,
     );
     assert.ok(
-        BOUNDARY_ASSET.geometry.indices instanceof Uint16Array && BOUNDARY_ASSET.geometry.indices.length % 3 === 0,
+        BOUNDARY_ASSET.geometry.indices instanceof Uint16Array &&
+            BOUNDARY_ASSET.geometry.indices.length % 3 === 0,
         `${CURVE_SEGMENTS} curve segments preserve complete triangle indices`,
     );
 }
@@ -491,7 +532,11 @@ const COARSE_ARC_ASSET = compileVectorAsset(SOURCE, SOURCE_PATH, {
     strokeArcDivisions: 8,
 });
 assert.equal(COARSE_ARC_ASSET.compilerOptions.strokeArcDivisions, 8);
-assert.notDeepEqual(COARSE_ARC_ASSET.geometry, ASSET.geometry, 'round joins and caps use the selected arc subdivision');
+assert.notDeepEqual(
+    COARSE_ARC_ASSET.geometry,
+    ASSET.geometry,
+    'round joins and caps use the selected arc subdivision',
+);
 for (const STROKE_ARC_DIVISIONS of [1, 2, 3, 64]) {
     const BOUNDARY_ASSET = compileVectorAsset(SOURCE, SOURCE_PATH, {
         strokeArcDivisions: STROKE_ARC_DIVISIONS,
@@ -507,7 +552,8 @@ for (const STROKE_ARC_DIVISIONS of [1, 2, 3, 64]) {
         `${STROKE_ARC_DIVISIONS} stroke arc divisions produce only finite vertex buffers`,
     );
     assert.ok(
-        BOUNDARY_ASSET.geometry.indices instanceof Uint16Array && BOUNDARY_ASSET.geometry.indices.length % 3 === 0,
+        BOUNDARY_ASSET.geometry.indices instanceof Uint16Array &&
+            BOUNDARY_ASSET.geometry.indices.length % 3 === 0,
         `${STROKE_ARC_DIVISIONS} stroke arc divisions preserve complete triangle indices`,
     );
 }
@@ -597,10 +643,17 @@ assert.throws(
 );
 const NON_SCALING_STROKE_SOURCE_PATH = 'modules/vector-assets/tests/non-scaling-stroke.svg';
 const NON_SCALING_STROKE_SOURCE_BYTES = await readFile(NON_SCALING_STROKE_SOURCE_PATH);
-const NON_SCALING_DEFAULT_ASSET = compileVectorAsset(NON_SCALING_STROKE_SOURCE_BYTES, NON_SCALING_STROKE_SOURCE_PATH);
-const NON_SCALING_ARC8_ASSET = compileVectorAsset(NON_SCALING_STROKE_SOURCE_BYTES, NON_SCALING_STROKE_SOURCE_PATH, {
-    strokeArcDivisions: 8,
-});
+const NON_SCALING_DEFAULT_ASSET = compileVectorAsset(
+    NON_SCALING_STROKE_SOURCE_BYTES,
+    NON_SCALING_STROKE_SOURCE_PATH,
+);
+const NON_SCALING_ARC8_ASSET = compileVectorAsset(
+    NON_SCALING_STROKE_SOURCE_BYTES,
+    NON_SCALING_STROKE_SOURCE_PATH,
+    {
+        strokeArcDivisions: 8,
+    },
+);
 assert.deepEqual(
     compileVectorAsset(NON_SCALING_STROKE_SOURCE_BYTES, NON_SCALING_STROKE_SOURCE_PATH, {
         curveSegments: 4,
@@ -675,7 +728,11 @@ const INVALID_ARC_CLI = spawnSync(
         maxBuffer: 1024 * 1024,
     },
 );
-assert.notEqual(INVALID_ARC_CLI.status, 0, 'CLI rejects stroke arc values below the documented boundary');
+assert.notEqual(
+    INVALID_ARC_CLI.status,
+    0,
+    'CLI rejects stroke arc values below the documented boundary',
+);
 const INVALID_CLI = spawnSync(
     process.execPath,
     ['modules/vector-assets/scripts/compile.mjs', SOURCE_PATH, '--curve-segments', '0'],
@@ -688,7 +745,12 @@ assert.notEqual(INVALID_CLI.status, 0, 'CLI rejects values below the documented 
 for (const CURVE_SEGMENTS of [1, 2, 3, 64]) {
     const RESULT = spawnSync(
         process.execPath,
-        ['modules/vector-assets/scripts/compile.mjs', SOURCE_PATH, '--curve-segments', String(CURVE_SEGMENTS)],
+        [
+            'modules/vector-assets/scripts/compile.mjs',
+            SOURCE_PATH,
+            '--curve-segments',
+            String(CURVE_SEGMENTS),
+        ],
         {
             encoding: 'utf8',
             maxBuffer: 1024 * 1024,
@@ -704,7 +766,12 @@ for (const CURVE_SEGMENTS of [1, 2, 3, 64]) {
 for (const VALUE of [1.5, 65]) {
     const RESULT = spawnSync(
         process.execPath,
-        ['modules/vector-assets/scripts/compile.mjs', SOURCE_PATH, '--curve-segments', String(VALUE)],
+        [
+            'modules/vector-assets/scripts/compile.mjs',
+            SOURCE_PATH,
+            '--curve-segments',
+            String(VALUE),
+        ],
         {
             encoding: 'utf8',
             maxBuffer: 1024 * 1024,
@@ -736,7 +803,12 @@ for (const STROKE_ARC_DIVISIONS of [1, 2, 3, 64]) {
 for (const VALUE of [1.5, 65]) {
     const RESULT = spawnSync(
         process.execPath,
-        ['modules/vector-assets/scripts/compile.mjs', SOURCE_PATH, '--stroke-arc-divisions', String(VALUE)],
+        [
+            'modules/vector-assets/scripts/compile.mjs',
+            SOURCE_PATH,
+            '--stroke-arc-divisions',
+            String(VALUE),
+        ],
         {
             encoding: 'utf8',
             maxBuffer: 1024 * 1024,
@@ -753,7 +825,11 @@ for (const ARGS of [['8.5'], ['0x10'], ['8', '--curve-segments', '9']]) {
             maxBuffer: 1024 * 1024,
         },
     );
-    assert.notEqual(RESULT.status, 0, `CLI rejects malformed tessellation arguments: ${ARGS.join(' ')}`);
+    assert.notEqual(
+        RESULT.status,
+        0,
+        `CLI rejects malformed tessellation arguments: ${ARGS.join(' ')}`,
+    );
 }
 const SPARSE_EXPRESSION_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><metadata id="vector-asset">${JSON.stringify(
     {
@@ -804,7 +880,10 @@ const SPARSE_EXPRESSION_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="20
         },
     },
 )}</metadata><g id="body"><rect id="body-shape" x="0" y="0" width="20" height="20" fill="#f00"/><g id="eyes"><circle id="eyes-shape" cx="10" cy="10" r="3" fill="#00f"/></g></g></svg>`;
-const SPARSE_EXPRESSION_ASSET = compileVectorAsset(Buffer.from(SPARSE_EXPRESSION_SVG), 'sparse-expression-fixture.svg');
+const SPARSE_EXPRESSION_ASSET = compileVectorAsset(
+    Buffer.from(SPARSE_EXPRESSION_SVG),
+    'sparse-expression-fixture.svg',
+);
 const EYES_PART = SPARSE_EXPRESSION_ASSET.metadata.parts.findIndex((part) => part.id === 'eyes');
 assert.ok(
     [...SPARSE_EXPRESSION_ASSET.geometry.expressionIndices.default].some(
@@ -815,8 +894,13 @@ assert.ok(
 const CENTERED_SOURCE = await readFile('modules/vector-assets/tests/centered-viewbox.svg');
 const CENTERED_TEXT = CENTERED_SOURCE.toString('utf8');
 const CENTERED_ROOT = /<svg\b[^>]*>/.exec(CENTERED_TEXT)?.[0];
-const CENTERED_METADATA_BLOCK = /<metadata\s+id="vector-asset">([\s\S]*?)<\/metadata>/.exec(CENTERED_TEXT);
-assert.ok(CENTERED_ROOT && CENTERED_METADATA_BLOCK, 'centered fixture has a root viewport and vector metadata');
+const CENTERED_METADATA_BLOCK = /<metadata\s+id="vector-asset">([\s\S]*?)<\/metadata>/.exec(
+    CENTERED_TEXT,
+);
+assert.ok(
+    CENTERED_ROOT && CENTERED_METADATA_BLOCK,
+    'centered fixture has a root viewport and vector metadata',
+);
 const CENTERED_VIEW_BOX = CENTERED_ROOT.match(/\bviewBox="([^"]+)"/)?.[1]
     .trim()
     .split(/[\s,]+/)
@@ -825,16 +909,27 @@ const NORMALIZED_METADATA = JSON.parse(CENTERED_METADATA_BLOCK[1]);
 for (const CLIP of Object.values(NORMALIZED_METADATA.clips)) {
     for (const FRAME of CLIP.keyframes) {
         for (const [PART, POSE] of Object.entries(FRAME.parts)) {
-            if (POSE && typeof POSE === 'object' && !Array.isArray(POSE) && Object.keys(POSE).length === 0) {
+            if (
+                POSE &&
+                typeof POSE === 'object' &&
+                !Array.isArray(POSE) &&
+                Object.keys(POSE).length === 0
+            ) {
                 delete FRAME.parts[PART];
             }
         }
     }
 }
 const QUOTE = String.fromCharCode(34);
-const NORMALIZED_ROOT = CENTERED_ROOT.replace(/\bwidth="[^"]+"/, `width=${QUOTE}${CENTERED_VIEW_BOX[2]}${QUOTE}`)
+const NORMALIZED_ROOT = CENTERED_ROOT.replace(
+    /\bwidth="[^"]+"/,
+    `width=${QUOTE}${CENTERED_VIEW_BOX[2]}${QUOTE}`,
+)
     .replace(/\bheight="[^"]+"/, `height=${QUOTE}${CENTERED_VIEW_BOX[3]}${QUOTE}`)
-    .replace(/\bviewBox="[^"]+"/, `viewBox=${QUOTE}0 0 ${CENTERED_VIEW_BOX[2]} ${CENTERED_VIEW_BOX[3]}${QUOTE}`);
+    .replace(
+        /\bviewBox="[^"]+"/,
+        `viewBox=${QUOTE}0 0 ${CENTERED_VIEW_BOX[2]} ${CENTERED_VIEW_BOX[3]}${QUOTE}`,
+    );
 const NORMALIZED_SOURCE = CENTERED_TEXT.replace(CENTERED_ROOT, NORMALIZED_ROOT).replace(
     CENTERED_METADATA_BLOCK[0],
     `<metadata id=${QUOTE}vector-asset${QUOTE}>${JSON.stringify(NORMALIZED_METADATA)}</metadata>`,
@@ -950,8 +1045,16 @@ await assert.rejects(
     }),
     /SHA-256 mismatch/,
 );
-assert.equal(BAD_CENTERED_LOADER.size, 0, 'an incorrect original-byte hash rejects before normalization and caching');
-assert.equal(centeredLoaderFetches, 2, 'a distinct compiler normalization mode receives its own fetch/compile key');
+assert.equal(
+    BAD_CENTERED_LOADER.size,
+    0,
+    'an incorrect original-byte hash rejects before normalization and caching',
+);
+assert.equal(
+    centeredLoaderFetches,
+    2,
+    'a distinct compiler normalization mode receives its own fetch/compile key',
+);
 CENTERED_LOADER.dispose();
 BAD_CENTERED_LOADER.dispose();
 const COMBINED_ASSET_GEOMETRY = MeshBuilder.combine([ASSET.geometry, ASSET.geometry]);
@@ -981,8 +1084,15 @@ assert.ok(ASSET.metadata.sockets.mouth);
 const YARN_ASSET = await compileVectorAssetFile('modules/vector-assets/assets/yarn-fox.svg');
 const SKETCH_ASSET = await compileVectorAssetFile('modules/vector-assets/assets/sketch-fox.svg');
 assert.equal(YARN_ASSET.metadata.styles[0].kind, 'yarn');
-assert.equal(YARN_ASSET.geometry.morphCount, 0, 'yarn stitches/fibers are static retained vector geometry');
-assert.ok(YARN_ASSET.geometry.vertices.byteLength < 4_000_000, 'yarn texture stays bounded as vector triangles');
+assert.equal(
+    YARN_ASSET.geometry.morphCount,
+    0,
+    'yarn stitches/fibers are static retained vector geometry',
+);
+assert.ok(
+    YARN_ASSET.geometry.vertices.byteLength < 4_000_000,
+    'yarn texture stays bounded as vector triangles',
+);
 assert.equal(YARN_ASSET.geometry.indices.length % 3, 0);
 assert.ok(
     YARN_ASSET.geometry.vertices.some((value, index) => index % 11 === 2 && value > 0.9) &&
@@ -994,9 +1104,15 @@ assert.ok(
     'gradient stop alpha reaches the compiled mesh',
 );
 assert.equal(SKETCH_ASSET.metadata.styles[0].kind, 'sketch');
-assert.equal(SKETCH_ASSET.geometry.morphCount, 2, 'sketch boil compiles two deterministic morph targets');
+assert.equal(
+    SKETCH_ASSET.geometry.morphCount,
+    2,
+    'sketch boil compiles two deterministic morph targets',
+);
 assert.ok(
-    SKETCH_ASSET.geometry.vertices.some((value, index) => index % 11 === 6 && Math.abs(value) > 1e-6),
+    SKETCH_ASSET.geometry.vertices.some(
+        (value, index) => index % 11 === 6 && Math.abs(value) > 1e-6,
+    ),
     'sketch mesh contains authored morph deltas',
 );
 const SKETCH_AGAIN = await compileVectorAssetFile('modules/vector-assets/assets/sketch-fox.svg');
@@ -1006,7 +1122,10 @@ assert.deepEqual(
     'sketch geometry generation is deterministic',
 );
 const SHADER_SURFACE_SVG = await readFile('modules/vector-assets/tests/world-shader.svg', 'utf8');
-const SHADER_SURFACE_ASSET = compileVectorAsset(Buffer.from(SHADER_SURFACE_SVG), 'shader-surface-fixture.svg');
+const SHADER_SURFACE_ASSET = compileVectorAsset(
+    Buffer.from(SHADER_SURFACE_SVG),
+    'shader-surface-fixture.svg',
+);
 validateCompiledAsset(SHADER_SURFACE_ASSET);
 assert.equal(SHADER_SURFACE_ASSET.compilerVersion, '0.12.0');
 assert.equal(
@@ -1014,8 +1133,16 @@ assert.equal(
     0,
     'shader-backed sketch/yarn do not generate dynamic mesh morph data',
 );
-assert.equal(SHADER_SURFACE_ASSET.geometry.shaderSurfaces, undefined, 'surfaces are mesh triangles, not a second list');
-assert.equal(SHADER_SURFACE_ASSET.geometry.drawOrder, undefined, 'painter order is the index order');
+assert.equal(
+    SHADER_SURFACE_ASSET.geometry.shaderSurfaces,
+    undefined,
+    'surfaces are mesh triangles, not a second list',
+);
+assert.equal(
+    SHADER_SURFACE_ASSET.geometry.drawOrder,
+    undefined,
+    'painter order is the index order',
+);
 const MATERIALS = SHADER_SURFACE_ASSET.geometry.materials;
 assert.equal(MATERIALS.table.length, 20, 'one surface is one five-vec4 record');
 assert.equal(
@@ -1024,9 +1151,11 @@ assert.equal(
     'every vertex has a material record',
 );
 // Ordinary rectangles paint before and after the surface; the surface is a fill run followed by its edge strip.
-const KIND_OF_TRIANGLE = (triangle) => MATERIALS.vertices[SHADER_SURFACE_ASSET.geometry.indices[triangle * 3] * 4];
-const TRIANGLE_KINDS = Array.from({ length: SHADER_SURFACE_ASSET.geometry.indices.length / 3 }, (_, index) =>
-    KIND_OF_TRIANGLE(index),
+const KIND_OF_TRIANGLE = (triangle) =>
+    MATERIALS.vertices[SHADER_SURFACE_ASSET.geometry.indices[triangle * 3] * 4];
+const TRIANGLE_KINDS = Array.from(
+    { length: SHADER_SURFACE_ASSET.geometry.indices.length / 3 },
+    (_, index) => KIND_OF_TRIANGLE(index),
 );
 assert.deepEqual(TRIANGLE_KINDS.slice(0, 2), [0, 0], 'ordinary geometry paints before the surface');
 assert.deepEqual(TRIANGLE_KINDS.slice(-2), [0, 0], 'ordinary geometry paints after the surface');
@@ -1065,7 +1194,10 @@ const SHADER_ONLY_SVG = SHADER_SURFACE_SVG.replace(/\s*<rect id="under"[^>]*\/>/
     /\s*<rect id="over"[^>]*\/>/,
     '',
 );
-const SHADER_ONLY_ASSET = compileVectorAsset(Buffer.from(SHADER_ONLY_SVG), 'shader-only-fixture.svg');
+const SHADER_ONLY_ASSET = compileVectorAsset(
+    Buffer.from(SHADER_ONLY_SVG),
+    'shader-only-fixture.svg',
+);
 validateCompiledAsset(SHADER_ONLY_ASSET);
 assert.ok(
     SHADER_ONLY_ASSET.geometry.vertices.length >= 33 &&
@@ -1078,13 +1210,17 @@ assert.ok(
 assert.throws(
     () =>
         compileVectorAsset(
-            Buffer.from(SHADER_SURFACE_SVG.replace('"backend":"shader"', '"backend":"software-fallback"')),
+            Buffer.from(
+                SHADER_SURFACE_SVG.replace('"backend":"shader"', '"backend":"software-fallback"'),
+            ),
             'unsupported-style-backend.svg',
         ),
     /backend/i,
     'unsupported style backends fail instead of silently selecting baked triangles',
 );
-const NON_SCALING_LINE = await compileVectorAssetFile('modules/vector-assets/tests/non-scaling-stroke.svg');
+const NON_SCALING_LINE = await compileVectorAssetFile(
+    'modules/vector-assets/tests/non-scaling-stroke.svg',
+);
 const LEGACY_NON_SCALING_LINE = await compileVectorAssetFile(
     'modules/vector-assets/tests/non-scaling-stroke.svg',
     'modules/vector-assets/tests/non-scaling-stroke.svg',
@@ -1094,9 +1230,21 @@ const LEGACY_NON_SCALING_LINE = await compileVectorAssetFile(
     },
 );
 validateCompiledAsset(NON_SCALING_LINE);
-assert.equal(NON_SCALING_LINE.geometry.nonScalingStroke, true, 'non-scaling line stroke metadata is retained');
-assert.equal(NON_SCALING_LINE.geometry.morphCount, 0, 'non-scaling stroke does not repurpose morph data');
-assert.equal(NON_SCALING_LINE.geometry.strideFloats, 11, 'the existing mesh record layout remains unchanged');
+assert.equal(
+    NON_SCALING_LINE.geometry.nonScalingStroke,
+    true,
+    'non-scaling line stroke metadata is retained',
+);
+assert.equal(
+    NON_SCALING_LINE.geometry.morphCount,
+    0,
+    'non-scaling stroke does not repurpose morph data',
+);
+assert.equal(
+    NON_SCALING_LINE.geometry.strideFloats,
+    11,
+    'the existing mesh record layout remains unchanged',
+);
 assert.equal(
     NON_SCALING_LINE.geometry.indices.length,
     24,
@@ -1120,7 +1268,10 @@ for (let index = 0; index < NON_SCALING_LINE.geometry.vertices.length; index += 
         continue;
     }
     lineVertexCount++;
-    assert.ok(Math.abs(TANGENT_LENGTH - 1) < 1e-6, 'each expanded line vertex retains a normalized tangent');
+    assert.ok(
+        Math.abs(TANGENT_LENGTH - 1) < 1e-6,
+        'each expanded line vertex retains a normalized tangent',
+    );
     const RADIUS = Math.hypot(
         NON_SCALING_LINE.geometry.vertices[index + 8],
         NON_SCALING_LINE.geometry.vertices[index + 9],
@@ -1134,11 +1285,19 @@ assert.ok(
     lineVertexCount > 0 && fillVertexCount > 0,
     'one retained vector mesh can carry both non-scaling lines and ordinary SVG fills',
 );
-const NON_SCALING_SOURCE = await readFile('modules/vector-assets/tests/non-scaling-stroke.svg', 'utf8');
+const NON_SCALING_SOURCE = await readFile(
+    'modules/vector-assets/tests/non-scaling-stroke.svg',
+    'utf8',
+);
 assert.throws(
     () =>
         compileVectorAsset(
-            Buffer.from(NON_SCALING_SOURCE.replace('<line id="crack"', '<path id="crack" d="M20 50 L80 50"')),
+            Buffer.from(
+                NON_SCALING_SOURCE.replace(
+                    '<line id="crack"',
+                    '<path id="crack" d="M20 50 L80 50"',
+                ),
+            ),
             'unsupported-vector-effect.svg',
         ),
     /only <line>/i,
@@ -1172,19 +1331,33 @@ assert.equal(
     'square caps keep a two-triangle static line body beside the fill triangles',
 );
 assert.ok(
-    SQUARE_CAP_ASSET.geometry.vertices.some((value, index) => index % 11 === 8 && Math.abs(value) >= 0.75),
+    SQUARE_CAP_ASSET.geometry.vertices.some(
+        (value, index) => index % 11 === 8 && Math.abs(value) >= 0.75,
+    ),
     'square caps extend their retained geometry by half the authored width',
 );
 const REJECT = (fragment, message, replacement = '') => {
     assert.throws(
-        () => compileVectorAsset(Buffer.from(SOURCE.toString('utf8').replace(fragment, replacement)), 'invalid.svg'),
+        () =>
+            compileVectorAsset(
+                Buffer.from(SOURCE.toString('utf8').replace(fragment, replacement)),
+                'invalid.svg',
+            ),
         message,
     );
 };
 REJECT('<g id="body">', /metadata|part|id/i, '<g id="body-renamed">');
 REJECT('<g id="body">', /Script|foreignObject|raster/i, '<script>alert(1)</script><g id="body">');
-REJECT('<g id="body">', /Script|foreignObject|raster/i, '<foreignObject></foreignObject><g id="body">');
-REJECT('<g id="body">', /Script|foreignObject|raster/i, '<image href="data:image/png;base64,AA=="/><g id="body">');
+REJECT(
+    '<g id="body">',
+    /Script|foreignObject|raster/i,
+    '<foreignObject></foreignObject><g id="body">',
+);
+REJECT(
+    '<g id="body">',
+    /Script|foreignObject|raster/i,
+    '<image href="data:image/png;base64,AA=="/><g id="body">',
+);
 REJECT('<g id="body">', /external reference/i, '<g id="body" data="https://example.test/art.svg">');
 REJECT('<g id="body">', /Unsupported SVG element/i, '<text id="unsupported">x</text><g id="body">');
 REJECT('id="body-outline"', /unique/i, 'id="body"');
@@ -1209,8 +1382,12 @@ for (let index = 0; index < YARN_VERTICES.length; index += 11) {
         });
     }
 }
-const LEFT_EDGE_RED = DARK_EDGE_SAMPLES.filter((sample) => sample.x < 15).map((sample) => sample.red);
-const RIGHT_EDGE_RED = DARK_EDGE_SAMPLES.filter((sample) => sample.x > 85).map((sample) => sample.red);
+const LEFT_EDGE_RED = DARK_EDGE_SAMPLES.filter((sample) => sample.x < 15).map(
+    (sample) => sample.red,
+);
+const RIGHT_EDGE_RED = DARK_EDGE_SAMPLES.filter((sample) => sample.x > 85).map(
+    (sample) => sample.red,
+);
 assert.ok(
     LEFT_EDGE_RED.length && RIGHT_EDGE_RED.length,
     'the yarn edge fixtures produce dark pass vertices on both gradient ends',
@@ -1221,7 +1398,9 @@ assert.ok(
 );
 let gradientBandsChecked = 0;
 for (let index = 0; index < YARN_EDGE_ASSET.geometry.indices.length; index += 3) {
-    const VERTICES = [0, 1, 2].map((corner) => YARN_EDGE_ASSET.geometry.indices[index + corner] * 11);
+    const VERTICES = [0, 1, 2].map(
+        (corner) => YARN_EDGE_ASSET.geometry.indices[index + corner] * 11,
+    );
     if (!VERTICES.every((vertex) => Math.abs(YARN_VERTICES[vertex + 5] - 0.7) < 0.01)) {
         continue;
     }
@@ -1237,10 +1416,18 @@ const YARN_ALPHA_SOURCE = YARN_EDGE_SOURCE.replace(
     'offset="0" stop-color="#ffffff"',
     'offset="0" stop-color="#ffffff" stop-opacity="1"',
 )
-    .replace('offset="0.53" stop-color="#888888"', 'offset="0.53" stop-color="#888888" stop-opacity="0.5"')
-    .replace('offset="1" stop-color="#000000"', 'offset="1" stop-color="#000000" stop-opacity="0.25"');
-const YARN_ALPHA_VERTICES = compileVectorAsset(Buffer.from(YARN_ALPHA_SOURCE), 'yarn-gradient-alpha.svg').geometry
-    .vertices;
+    .replace(
+        'offset="0.53" stop-color="#888888"',
+        'offset="0.53" stop-color="#888888" stop-opacity="0.5"',
+    )
+    .replace(
+        'offset="1" stop-color="#000000"',
+        'offset="1" stop-color="#000000" stop-opacity="0.25"',
+    );
+const YARN_ALPHA_VERTICES = compileVectorAsset(
+    Buffer.from(YARN_ALPHA_SOURCE),
+    'yarn-gradient-alpha.svg',
+).geometry.vertices;
 const LEFT_DARK_ALPHA = [],
     RIGHT_DARK_ALPHA = [];
 for (let index = 0; index < YARN_ALPHA_VERTICES.length; index += 11) {
@@ -1260,7 +1447,11 @@ assert.ok(
     'yarn thread alpha follows authored stop-opacity across the gradient',
 );
 assert.throws(
-    () => compileVectorAsset(Buffer.from(YARN_SOURCE.replace('"fiberMax":155', '"fiberMax":999')), 'invalid.svg'),
+    () =>
+        compileVectorAsset(
+            Buffer.from(YARN_SOURCE.replace('"fiberMax":155', '"fiberMax":999')),
+            'invalid.svg',
+        ),
     /fiberMax/i,
 );
 assert.throws(
@@ -1275,10 +1466,10 @@ assert.throws(
     () =>
         compileVectorAsset(
             Buffer.from(
-                YARN_SOURCE.replace('<linearGradient id="yarn-gradient"', '<radialGradient id="yarn-gradient"').replace(
-                    '</linearGradient>',
-                    '</radialGradient>',
-                ),
+                YARN_SOURCE.replace(
+                    '<linearGradient id="yarn-gradient"',
+                    '<radialGradient id="yarn-gradient"',
+                ).replace('</linearGradient>', '</radialGradient>'),
             ),
             'invalid.svg',
         ),
@@ -1331,22 +1522,35 @@ const GRADIENT_METADATA = JSON.stringify({
     },
 });
 const GRADIENT_FIXTURE = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><metadata id="vector-asset">${GRADIENT_METADATA}</metadata><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.53" stop-color="#888888"/><stop offset="1" stop-color="#000000" stop-opacity="0.25"/></linearGradient></defs><g id="body"><path id="ring" fill="url(#g)" fill-opacity="0.6" opacity="0.5" fill-rule="evenodd" d="M10 10 H90 V90 H10 Z M30 30 V70 H70 V30 Z"/></g></svg>`;
-const GRADIENT_FIXTURE_ASSET = compileVectorAsset(Buffer.from(GRADIENT_FIXTURE), 'gradient-alpha.svg');
+const GRADIENT_FIXTURE_ASSET = compileVectorAsset(
+    Buffer.from(GRADIENT_FIXTURE),
+    'gradient-alpha.svg',
+);
 const CURVED_GRADIENT_FIXTURE = GRADIENT_FIXTURE.replace(
     'd="M10 10 H90 V90 H10 Z M30 30 V70 H70 V30 Z"',
     'd="M10 50 Q10 10 50 10 Q90 10 90 50 Q90 90 50 90 Q10 90 10 50 Z"',
 );
-const CURVED_GRADIENT16 = compileVectorAsset(Buffer.from(CURVED_GRADIENT_FIXTURE), 'curved-gradient.svg', {
-    curveSegments: 16,
-});
-const CURVED_GRADIENT8 = compileVectorAsset(Buffer.from(CURVED_GRADIENT_FIXTURE), 'curved-gradient.svg', {
-    curveSegments: 8,
-});
+const CURVED_GRADIENT16 = compileVectorAsset(
+    Buffer.from(CURVED_GRADIENT_FIXTURE),
+    'curved-gradient.svg',
+    {
+        curveSegments: 16,
+    },
+);
+const CURVED_GRADIENT8 = compileVectorAsset(
+    Buffer.from(CURVED_GRADIENT_FIXTURE),
+    'curved-gradient.svg',
+    {
+        curveSegments: 8,
+    },
+);
 assert.ok(
     CURVED_GRADIENT8.geometry.indices.length < CURVED_GRADIENT16.geometry.indices.length,
     'curveSegments also controls gradient-fill tessellation without moving gradient object bounds',
 );
-const RING_ALPHA = [...GRADIENT_FIXTURE_ASSET.geometry.vertices].filter((_, index) => index % 11 === 5);
+const RING_ALPHA = [...GRADIENT_FIXTURE_ASSET.geometry.vertices].filter(
+    (_, index) => index % 11 === 5,
+);
 assert.ok(
     Math.min(...RING_ALPHA) >= 0.074 && Math.max(...RING_ALPHA) <= 0.301,
     'fill opacity, element opacity, and stop alpha multiply at vertices',
@@ -1368,8 +1572,12 @@ const TRANSFORMED_GRADIENT_ASSET = compileVectorAsset(
     'gradient-transformed.svg',
 );
 assert.ok(
-    TRANSFORMED_GRADIENT_ASSET.geometry.vertices.some((value, index) => index % 11 === 0 && value > 90) &&
-        TRANSFORMED_GRADIENT_ASSET.geometry.vertices.some((value, index) => index % 11 === 1 && value > 90),
+    TRANSFORMED_GRADIENT_ASSET.geometry.vertices.some(
+        (value, index) => index % 11 === 0 && value > 90,
+    ) &&
+        TRANSFORMED_GRADIENT_ASSET.geometry.vertices.some(
+            (value, index) => index % 11 === 1 && value > 90,
+        ),
     'objectBoundingBox gradient target bounds are transformed with the path instead of using a world-axis-aligned box',
 );
 const EXPRESSION_VARIANT_BYTES = Object.values(ASSET.geometry.expressionIndices).reduce(
@@ -1383,7 +1591,9 @@ console.log(
         compiledVertices: ASSET.geometry.vertices.length / 11,
         expressionVariantBytes: EXPRESSION_VARIANT_BYTES,
         compiledBytes:
-            ASSET.geometry.vertices.byteLength + ASSET.geometry.indices.byteLength + EXPRESSION_VARIANT_BYTES,
+            ASSET.geometry.vertices.byteLength +
+            ASSET.geometry.indices.byteLength +
+            EXPRESSION_VARIANT_BYTES,
         expandedBytes: ASSET.geometry.indices.length * 44,
         checks: [
             'DOMParser round trip preserves metadata and all DOM ids',

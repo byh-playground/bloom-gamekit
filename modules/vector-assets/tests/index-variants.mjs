@@ -30,8 +30,16 @@ function compileSemanticExpressionIndices(asset) {
         for (let offset = 0; offset < INDICES.length; offset += 3) {
             const [A, B, C] = INDICES.subarray(offset, offset + 3);
             const PART = VERTICES[A * 11 + 10];
-            assert.equal(VERTICES[B * 11 + 10], PART, 'fixture triangle keeps a single authored part');
-            assert.equal(VERTICES[C * 11 + 10], PART, 'fixture triangle keeps a single authored part');
+            assert.equal(
+                VERTICES[B * 11 + 10],
+                PART,
+                'fixture triangle keeps a single authored part',
+            );
+            assert.equal(
+                VERTICES[C * 11 + 10],
+                PART,
+                'fixture triangle keeps a single authored part',
+            );
             if (VISIBLE[PART]) {
                 RETAINED.push(A, B, C);
             }
@@ -64,7 +72,12 @@ assert.throws(
     'createVectorActor rejects the unmodified PR15 asset during initialization',
 );
 assert.equal(pr15Asset.compilerVersion, '0.6.0');
-assert.deepEqual(Object.keys(pr15Asset.metadata.expressions), ['neutral', 'happy', 'surprised', 'angry']);
+assert.deepEqual(Object.keys(pr15Asset.metadata.expressions), [
+    'neutral',
+    'happy',
+    'surprised',
+    'angry',
+]);
 assert.deepEqual(Object.keys(pr15Asset.geometry.expressionIndices), ['paint_0', 'paint_1']);
 const { expressionIndices: PAINTER_RANGES, ...PR15_GEOMETRY } = pr15Asset.geometry;
 const MIGRATED_ASSET = {
@@ -166,7 +179,11 @@ assert.equal(RENDERER.lastOptions.indexVariant, 'happy');
 ACTOR.setPartVisible('face-happy', false).draw({
     projection: [1, 0, 0, 0, 1, 0, 0, 0, 1],
 });
-assert.equal(RENDERER.lastOptions.indexVariant, null, 'manual part visibility disables semantic index optimization');
+assert.equal(
+    RENDERER.lastOptions.indexVariant,
+    null,
+    'manual part visibility disables semantic index optimization',
+);
 assert.equal(capturedDraws, 3);
 ACTOR.dispose();
 assert.equal(deleted, true, 'the last actor of a compiled SVG releases its GPU mesh');

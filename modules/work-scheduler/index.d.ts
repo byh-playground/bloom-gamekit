@@ -29,7 +29,11 @@ export interface BudgetedSchedulerRequest<Result = unknown> {
     /** O(1) game-owned validity check before work and before result delivery. */
     isValid?(): boolean;
     /** Keep bounded; validate the result and perform any atomic reservation here. */
-    onComplete?(completion: { key: SchedulerKey; owner: unknown; result: Result | undefined }): void;
+    onComplete?(completion: {
+        key: SchedulerKey;
+        owner: unknown;
+        result: Result | undefined;
+    }): void;
 }
 
 export interface BudgetedSchedulerMetrics {

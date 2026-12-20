@@ -5,7 +5,9 @@ import { compileVectorAssetFile } from '../compiler.js';
 import { exerciseNonScalingStroke } from './non-scaling-stroke.browser.mjs';
 const ROOT = resolve('.');
 const EXECUTABLE_PATH = process.env.CHROMIUM_EXECUTABLE_PATH ?? chromium.executablePath();
-const ASSET = await compileVectorAssetFile(resolve(ROOT, 'modules/vector-assets/tests/non-scaling-stroke.svg'));
+const ASSET = await compileVectorAssetFile(
+    resolve(ROOT, 'modules/vector-assets/tests/non-scaling-stroke.svg'),
+);
 const GEOMETRY = {
     ...ASSET.geometry,
     vertices: Array.from(ASSET.geometry.vertices),

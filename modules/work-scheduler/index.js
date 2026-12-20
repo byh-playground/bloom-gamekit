@@ -22,8 +22,14 @@ export function createBudgetedScheduler(options = {}) {
     if (!Number.isSafeInteger(UNITS_PER_TICK) || UNITS_PER_TICK < 1) {
         throw new RangeError('unitsPerTick must be a positive safe integer');
     }
-    if (!Number.isSafeInteger(QUANTUM_UNITS) || QUANTUM_UNITS < 1 || QUANTUM_UNITS > UNITS_PER_TICK) {
-        throw new RangeError('quantumUnits must be a positive safe integer no greater than unitsPerTick');
+    if (
+        !Number.isSafeInteger(QUANTUM_UNITS) ||
+        QUANTUM_UNITS < 1 ||
+        QUANTUM_UNITS > UNITS_PER_TICK
+    ) {
+        throw new RangeError(
+            'quantumUnits must be a positive safe integer no greater than unitsPerTick',
+        );
     }
     if (typeof NOW !== 'function') {
         throw new TypeError('now must be a function');
@@ -268,7 +274,8 @@ export function createBudgetedScheduler(options = {}) {
         if (job.firstServed) {
             return;
         }
-        const WAIT_TICKS = job.enqueuedAtTick === null ? 0 : Math.max(0, tickId - job.enqueuedAtTick);
+        const WAIT_TICKS =
+            job.enqueuedAtTick === null ? 0 : Math.max(0, tickId - job.enqueuedAtTick);
         job.firstServed = true;
         STATS.waitedJobs++;
         STATS.waitingTicksTotal += WAIT_TICKS;
@@ -289,7 +296,9 @@ export function createBudgetedScheduler(options = {}) {
             value.unitsUsed > maxUnits
         ) {
             retire(job, 'cancelled');
-            throw new TypeError('step() must return {done, unitsUsed} within its supplied maxUnits');
+            throw new TypeError(
+                'step() must return {done, unitsUsed} within its supplied maxUnits',
+            );
         }
         return value;
     }
@@ -398,7 +407,11 @@ export function createBudgetedScheduler(options = {}) {
 
     function tick(tickId) {
         assertUsable();
-        if (!Number.isSafeInteger(tickId) || tickId < 0 || (lastTickId !== null && tickId <= lastTickId)) {
+        if (
+            !Number.isSafeInteger(tickId) ||
+            tickId < 0 ||
+            (lastTickId !== null && tickId <= lastTickId)
+        ) {
             throw new RangeError('tickId must be a strictly increasing non-negative safe integer');
         }
         if (ticking) {
@@ -463,7 +476,8 @@ export function createBudgetedScheduler(options = {}) {
                     JOB.onComplete({ key: JOB.key, owner: JOB.owner, result: result.result });
                 }
             }
-            STATS.lastTickBudgetExhausted = STATS.lastTickUnits === UNITS_PER_TICK && eligibleRemaining > 0;
+            STATS.lastTickBudgetExhausted =
+                STATS.lastTickUnits === UNITS_PER_TICK && eligibleRemaining > 0;
             if (STATS.lastTickBudgetExhausted) {
                 STATS.budgetExhaustions++;
             }
@@ -532,7 +546,8 @@ export function createBudgetedScheduler(options = {}) {
                 activeByPriority: Object.freeze(ACTIVE_BY_PRIORITY),
                 unitsProcessed: STATS.unitsProcessed,
                 throughputUnitsPerTick: STATS.ticks ? STATS.unitsProcessed / STATS.ticks : 0,
-                throughputUnitsPerSecond: STATS.totalTickMs > 0 ? (STATS.unitsProcessed * 1000) / STATS.totalTickMs : 0,
+                throughputUnitsPerSecond:
+                    STATS.totalTickMs > 0 ? (STATS.unitsProcessed * 1000) / STATS.totalTickMs : 0,
                 waitedJobs: STATS.waitedJobs,
                 waitingTicksTotal: STATS.waitingTicksTotal,
                 averageWaitTicks: STATS.waitedJobs ? STATS.waitingTicksTotal / STATS.waitedJobs : 0,

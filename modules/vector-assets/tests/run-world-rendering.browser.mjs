@@ -12,7 +12,9 @@ const EXECUTABLE_PATH =
         'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     ].find((path) => existsSync(path)) ??
     chromium.executablePath();
-const ASSET = await compileVectorAssetFile(resolve(ROOT, 'modules/vector-assets/tests/world-shader.svg'));
+const ASSET = await compileVectorAssetFile(
+    resolve(ROOT, 'modules/vector-assets/tests/world-shader.svg'),
+);
 const GEOMETRY = ASSET.geometry;
 const COMPILED = {
     ...ASSET,
@@ -21,13 +23,22 @@ const COMPILED = {
         vertices: Array.from(GEOMETRY.vertices),
         indices: Array.from(GEOMETRY.indices),
         expressionIndices: Object.fromEntries(
-            Object.entries(GEOMETRY.expressionIndices ?? {}).map(([key, value]) => [key, Array.from(value)]),
+            Object.entries(GEOMETRY.expressionIndices ?? {}).map(([key, value]) => [
+                key,
+                Array.from(value),
+            ]),
         ),
         indexVariants: Object.fromEntries(
-            Object.entries(GEOMETRY.indexVariants ?? {}).map(([key, value]) => [key, Array.from(value)]),
+            Object.entries(GEOMETRY.indexVariants ?? {}).map(([key, value]) => [
+                key,
+                Array.from(value),
+            ]),
         ),
         materials: GEOMETRY.materials
-            ? { vertices: Array.from(GEOMETRY.materials.vertices), table: Array.from(GEOMETRY.materials.table) }
+            ? {
+                  vertices: Array.from(GEOMETRY.materials.vertices),
+                  table: Array.from(GEOMETRY.materials.table),
+              }
             : undefined,
     },
 };

@@ -142,16 +142,22 @@ export class VisionMap {
         this.rows = Math.ceil(this.height / this.cellSize);
         const SIZE = this.cols * this.rows;
         if (SIZE > MAX_CELL_COUNT) {
-            throw new RangeError(`VisionMap would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
+            throw new RangeError(
+                `VisionMap would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`,
+            );
         }
         if (!isLevelArray(options.level) || options.level.length !== SIZE) {
-            throw new TypeError(`VisionMap level must be an integer typed array of cols * rows (${SIZE}) cells.`);
+            throw new TypeError(
+                `VisionMap level must be an integer typed array of cols * rows (${SIZE}) cells.`,
+            );
         }
         if (
             options.blocked !== undefined &&
             (!(options.blocked instanceof Uint8Array) || options.blocked.length !== SIZE)
         ) {
-            throw new TypeError(`VisionMap blocked must be a Uint8Array of cols * rows (${SIZE}) cells.`);
+            throw new TypeError(
+                `VisionMap blocked must be a Uint8Array of cols * rows (${SIZE}) cells.`,
+            );
         }
         this.level = options.level;
         this.blocked = options.blocked ?? new Uint8Array(SIZE);
@@ -186,7 +192,9 @@ export class VisionMap {
             COLS = Math.ceil(WIDTH / CELL_SIZE),
             ROWS = Math.ceil(HEIGHT / CELL_SIZE);
         if (COLS * ROWS > MAX_CELL_COUNT) {
-            throw new RangeError(`VisionMap would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
+            throw new RangeError(
+                `VisionMap would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`,
+            );
         }
         const LEVEL = new Int8Array(COLS * ROWS),
             BLOCKED = new Uint8Array(COLS * ROWS);
@@ -196,14 +204,26 @@ export class VisionMap {
                     Y = Math.min(HEIGHT, (row + 0.5) * CELL_SIZE),
                     CELL = row * COLS + col,
                     LEVEL_HERE = options.levelAt(X, Y);
-                if (!Number.isInteger(LEVEL_HERE) || LEVEL_HERE < LEVEL_MIN || LEVEL_HERE > LEVEL_MAX) {
-                    throw new RangeError(`VisionMap.sample levelAt(${X}, ${Y}) must be an integer from -128 to 127.`);
+                if (
+                    !Number.isInteger(LEVEL_HERE) ||
+                    LEVEL_HERE < LEVEL_MIN ||
+                    LEVEL_HERE > LEVEL_MAX
+                ) {
+                    throw new RangeError(
+                        `VisionMap.sample levelAt(${X}, ${Y}) must be an integer from -128 to 127.`,
+                    );
                 }
                 LEVEL[CELL] = LEVEL_HERE;
                 BLOCKED[CELL] = options.blockedAt?.(X, Y) ? 1 : 0;
             }
         }
-        return new VisionMap({ width: WIDTH, height: HEIGHT, cellSize: CELL_SIZE, level: LEVEL, blocked: BLOCKED });
+        return new VisionMap({
+            width: WIDTH,
+            height: HEIGHT,
+            cellSize: CELL_SIZE,
+            level: LEVEL,
+            blocked: BLOCKED,
+        });
     }
 
     /** 좌표의 칸 번호(`row * cols + col`). 월드 밖은 가장자리 칸이고, NaN은 NaN입니다. */
@@ -302,7 +322,12 @@ export class VisionField {
         if (!Number.isSafeInteger(id)) {
             throw new TypeError(`VisionField observer id must be a safe integer (got ${id}).`);
         }
-        if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) {
+        if (
+            typeof x !== 'number' ||
+            typeof y !== 'number' ||
+            !Number.isFinite(x) ||
+            !Number.isFinite(y)
+        ) {
             throw new RangeError('VisionField observer x and y must be finite numbers.');
         }
         if (typeof radius !== 'number' || !(radius >= 0) || !(radius <= MAX_RADIUS)) {
@@ -426,7 +451,13 @@ export class VisionField {
     //  보임 = 막히지 않았고(원점 칸 자체도) 원점이 아니면 관찰자보다 높지 않은 칸. xray는 모두 보임.
     //  통과 = 보임. 보이지 않는 칸에서 길이 끊깁니다. 결과는 record의 칸 버퍼(모자랄 때만 키움)에 씁니다.
     #paint(record, origin, radius, level, xray) {
-        const { cols: COLS, rows: ROWS, level: LEVELS, blocked: BLOCKED, cellSize: CELL_SIZE } = this.map,
+        const {
+                cols: COLS,
+                rows: ROWS,
+                level: LEVELS,
+                blocked: BLOCKED,
+                cellSize: CELL_SIZE,
+            } = this.map,
             REACH = radius / CELL_SIZE,
             REACH2 = REACH * REACH,
             TABLE = offsetsFor(Math.ceil(REACH));

@@ -84,11 +84,18 @@ const TARGETS = [
 ];
 export async function buildDistribution(root) {
     const BUNDLES = new Map();
-    for (const { name: NAME, file: FILE_NAME, entry: ENTRY, owners: OWNERS, node: NODE } of TARGETS) {
+    for (const {
+        name: NAME,
+        file: FILE_NAME,
+        entry: ENTRY,
+        owners: OWNERS,
+        node: NODE,
+    } of TARGETS) {
         // PixelPhysics의 명시적 웹 의존성만 허용하며 나머지는 외부 import가 없습니다.
         // Node 도구는 node: 내장 모듈만 import합니다.
         const EXTERNAL_IMPORTS = NAME === 'pixel-physics' ? [MATTER_URL] : [];
-        const ALLOWED_IMPORT = (path) => EXTERNAL_IMPORTS.includes(path) || (NODE && path.startsWith('node:'));
+        const ALLOWED_IMPORT = (path) =>
+            EXTERNAL_IMPORTS.includes(path) || (NODE && path.startsWith('node:'));
         const RESULT = await build({
             absWorkingDir: root,
             entryPoints: [ENTRY],
@@ -110,7 +117,10 @@ export async function buildDistribution(root) {
                           {
                               name: 'matter-web-runtime',
                               setup(b) {
-                                  b.onResolve({ filter: /^matter-js$/ }, () => ({ path: MATTER_URL, external: true }));
+                                  b.onResolve({ filter: /^matter-js$/ }, () => ({
+                                      path: MATTER_URL,
+                                      external: true,
+                                  }));
                               },
                           },
                       ]
@@ -118,7 +128,11 @@ export async function buildDistribution(root) {
             logOverride: {
                 // Boot loads verified bytes. Simulation Host loads the same explicit game runtime URL
                 // from either its window or worker entry; the game is not a dependency of either bundle.
-                'unsupported-dynamic-import': ['boot', 'simulation-host', 'simulation-host-worker'].includes(NAME)
+                'unsupported-dynamic-import': [
+                    'boot',
+                    'simulation-host',
+                    'simulation-host-worker',
+                ].includes(NAME)
                     ? 'debug'
                     : 'error',
                 'unsupported-require-call': 'error',
@@ -129,14 +143,17 @@ export async function buildDistribution(root) {
             RESULT.outputFiles.length !== 1 ||
             OUTPUTS.length !== 1 ||
             (!NODE && OUTPUTS[0].imports.length !== EXTERNAL_IMPORTS.length) ||
-            OUTPUTS[0].imports.some((entry) => entry.kind !== 'import-statement' || !ALLOWED_IMPORT(entry.path))
+            OUTPUTS[0].imports.some(
+                (entry) => entry.kind !== 'import-statement' || !ALLOWED_IMPORT(entry.path),
+            )
         ) {
             throw new Error(`배포물은 선언한 의존성만 가진 ${FILE_NAME} 하나여야 합니다.`);
         }
         for (const INPUT of Object.keys(RESULT.metafile.inputs)) {
             const OWNED = OWNERS.some(
                 (owner) =>
-                    INPUT.startsWith(`modules/${owner}/`) && !INPUT.slice(`modules/${owner}/`.length).includes('/'),
+                    INPUT.startsWith(`modules/${owner}/`) &&
+                    !INPUT.slice(`modules/${owner}/`.length).includes('/'),
             );
             // esbuild reports a package's real path when node_modules is symlinked
             // into an isolated worktree (for example ../node_modules/animejs/...).
@@ -146,13 +163,17 @@ export async function buildDistribution(root) {
                 return INPUT.startsWith(PACKAGE_PATH) || INPUT.includes('/' + PACKAGE_PATH);
             });
             const GENERATED_ASSET = NAME === 'vector-assets' && INPUT.startsWith('vector-asset:');
-            const PAINT_CONTRACT = SHARED_PAINT_SOURCE.has(NAME) && INPUT === 'modules/rendering/paint-regions.js';
-            const SURFACE_CONTRACT = SHARED_PAINT_SOURCE.has(NAME) && SHARED_SURFACE_SOURCE.has(INPUT);
+            const PAINT_CONTRACT =
+                SHARED_PAINT_SOURCE.has(NAME) && INPUT === 'modules/rendering/paint-regions.js';
+            const SURFACE_CONTRACT =
+                SHARED_PAINT_SOURCE.has(NAME) && SHARED_SURFACE_SOURCE.has(INPUT);
             // Reuse the retained textured quad for offline atlas reduction;
             // never bundle Device/renderer initialization into vector-assets.
-            const SPRITE_PREPARATION = NAME === 'vector-assets' && INPUT === 'modules/rendering/sprite-animation.js';
+            const SPRITE_PREPARATION =
+                NAME === 'vector-assets' && INPUT === 'modules/rendering/sprite-animation.js';
             // Both artwork-independent sprite rigs and vector actors share this numeric pose format.
-            const POSE_CONTRACT = NAME === 'vector-assets' && INPUT === 'modules/rendering/pose-channels.js';
+            const POSE_CONTRACT =
+                NAME === 'vector-assets' && INPUT === 'modules/rendering/pose-channels.js';
             if (
                 !OWNED &&
                 !PACKAGE_OWNED &&

@@ -17,7 +17,8 @@ const SOURCE_BYTES = await readFile(resolve(ROOT, 'modules/vector-assets/assets/
 const RENDERING_BUNDLE = await readFile(resolve(ROOT, 'dist/rendering.js'));
 const RENDERING_MODULE_URL = 'data:text/javascript;base64,' + RENDERING_BUNDLE.toString('base64');
 const VECTOR_ASSETS_BUNDLE = await readFile(resolve(ROOT, 'dist/vector-assets.js'));
-const VECTOR_ASSETS_MODULE_URL = 'data:text/javascript;base64,' + VECTOR_ASSETS_BUNDLE.toString('base64');
+const VECTOR_ASSETS_MODULE_URL =
+    'data:text/javascript;base64,' + VECTOR_ASSETS_BUNDLE.toString('base64');
 const EXECUTABLE_PATH = process.env.CHROMIUM_EXECUTABLE_PATH ?? chromium.executablePath();
 const BROWSER = await chromium.launch({
     headless: true,
@@ -65,15 +66,20 @@ try {
         const SOURCE_STAGE = document.querySelector('#source-stage').getBoundingClientRect();
         return {
             sourceLoaded: Boolean(
-                DEMO?.sourceSvg && SVG?.querySelectorAll('path,rect,circle,ellipse,line,polyline,polygon').length,
+                DEMO?.sourceSvg &&
+                SVG?.querySelectorAll('path,rect,circle,ellipse,line,polyline,polygon').length,
             ),
             sourceVisible: Boolean(
-                SVG && getComputedStyle(SVG).display !== 'none' && SOURCE_STAGE.width > 0 && SOURCE_STAGE.height > 0,
+                SVG &&
+                getComputedStyle(SVG).display !== 'none' &&
+                SOURCE_STAGE.width > 0 &&
+                SOURCE_STAGE.height > 0,
             ),
             sourceMetrics: document.querySelector('#source-metrics').textContent,
             webglNotice: document.querySelector('#gamekit-metrics').textContent,
             webglNoticeVisible:
-                document.querySelector('#gamekit-metrics').closest('.panel').id === 'gamekit-stage' ||
+                document.querySelector('#gamekit-metrics').closest('.panel').id ===
+                    'gamekit-stage' ||
                 document
                     .querySelector('#gamekit-stage')
                     .closest('.panel')
@@ -85,12 +91,14 @@ try {
     assert.equal(
         FALLBACK.sourceLoaded,
         true,
-        'the remote source SVG is loaded independently before WebGL initialization: ' + JSON.stringify(FALLBACK),
+        'the remote source SVG is loaded independently before WebGL initialization: ' +
+            JSON.stringify(FALLBACK),
     );
     assert.equal(
         FALLBACK.sourceVisible,
         true,
-        'the source SVG remains visible in a browser with WebGL disabled: ' + JSON.stringify(FALLBACK),
+        'the source SVG remains visible in a browser with WebGL disabled: ' +
+            JSON.stringify(FALLBACK),
     );
     assert.match(
         FALLBACK.sourceMetrics,
@@ -123,9 +131,13 @@ try {
     const ERRORS = [];
     PAGE.on('pageerror', (error) => ERRORS.push(error.message));
     await PAGE.goto(pathToFileURL(resolve(ROOT, 'dist/previews/vector-assets.html')).href);
-    await PAGE.waitForFunction(() => Boolean(window.vectorAssetDemo?.ready || window.vectorAssetDemo?.error), null, {
-        timeout: 15000,
-    });
+    await PAGE.waitForFunction(
+        () => Boolean(window.vectorAssetDemo?.ready || window.vectorAssetDemo?.error),
+        null,
+        {
+            timeout: 15000,
+        },
+    );
     const EXAMPLE_ERROR = await PAGE.evaluate(() => window.vectorAssetDemo?.error ?? null);
     if (EXAMPLE_ERROR) {
         throw new Error('Example initialization failed: ' + EXAMPLE_ERROR);
@@ -173,10 +185,16 @@ try {
             vertices: Array.from(WORLD_GEOMETRY.vertices),
             indices: Array.from(WORLD_GEOMETRY.indices),
             expressionIndices: Object.fromEntries(
-                Object.entries(WORLD_GEOMETRY.expressionIndices ?? {}).map(([key, value]) => [key, Array.from(value)]),
+                Object.entries(WORLD_GEOMETRY.expressionIndices ?? {}).map(([key, value]) => [
+                    key,
+                    Array.from(value),
+                ]),
             ),
             indexVariants: Object.fromEntries(
-                Object.entries(WORLD_GEOMETRY.indexVariants ?? {}).map(([key, value]) => [key, Array.from(value)]),
+                Object.entries(WORLD_GEOMETRY.indexVariants ?? {}).map(([key, value]) => [
+                    key,
+                    Array.from(value),
+                ]),
             ),
             materials: WORLD_GEOMETRY.materials
                 ? {
@@ -194,9 +212,13 @@ try {
         resolve(EVIDENCE_DIRECTORY, 'digmory-world-vector.png'),
     );
     await PAGE.locator('#style-comparison').click();
-    await PAGE.waitForFunction(() => window.vectorAssetDemo?.styleReady || window.vectorAssetDemo?.styleError, null, {
-        timeout: 15000,
-    });
+    await PAGE.waitForFunction(
+        () => window.vectorAssetDemo?.styleReady || window.vectorAssetDemo?.styleError,
+        null,
+        {
+            timeout: 15000,
+        },
+    );
     const STYLE_ERROR = await PAGE.evaluate(() => window.vectorAssetDemo?.styleError ?? null);
     if (STYLE_ERROR) {
         throw new Error('Style sample initialization failed: ' + STYLE_ERROR);
@@ -224,7 +246,15 @@ try {
             DEMO.renderStyleSamples(time);
             const GL = SKETCH.device.gl,
                 PIXELS = new Uint8Array(SKETCH.canvas.width * SKETCH.canvas.height * 4);
-            GL.readPixels(0, 0, SKETCH.canvas.width, SKETCH.canvas.height, GL.RGBA, GL.UNSIGNED_BYTE, PIXELS);
+            GL.readPixels(
+                0,
+                0,
+                SKETCH.canvas.width,
+                SKETCH.canvas.height,
+                GL.RGBA,
+                GL.UNSIGNED_BYTE,
+                PIXELS,
+            );
             return PIXELS;
         };
         const SKETCH_PIXELS_FIRST = PIXELS_AT(987.5),
@@ -255,8 +285,10 @@ try {
             ),
             deterministicAbsoluteSeek: FIRST === REPEATED,
             changedBetweenSamples: FIRST !== MIDDLE,
-            deterministicPartMorphSeek: JSON.stringify(MORPH_FIRST) === JSON.stringify(MORPH_REPEATED),
-            partMorphChangesWithDisplayTime: JSON.stringify(MORPH_FIRST) !== JSON.stringify(MORPH_LATER),
+            deterministicPartMorphSeek:
+                JSON.stringify(MORPH_FIRST) === JSON.stringify(MORPH_REPEATED),
+            partMorphChangesWithDisplayTime:
+                JSON.stringify(MORPH_FIRST) !== JSON.stringify(MORPH_LATER),
             sketchPixelDifference,
             sketchPixelRepeatDifference,
             partMorphWeights: MORPH_FIRST,
@@ -268,16 +300,51 @@ try {
         return RESULT;
     });
     assert.deepEqual(STYLES.ids, ['yarn-fox', 'sketch-fox']);
-    assert.deepEqual(STYLES.visibleSources, [true, true], 'each source SVG appears beside its compiled GameKit render');
+    assert.deepEqual(
+        STYLES.visibleSources,
+        [true, true],
+        'each source SVG appears beside its compiled GameKit render',
+    );
     assert.equal(STYLES.renderedCanvases, 2);
-    assert.equal(STYLES.actualWebGL, true, 'both authored style samples render through GameKit WebGL');
-    assert.equal(STYLES.deterministicAbsoluteSeek, true, 'rollback/seek recreates the exact same authored pose');
-    assert.equal(STYLES.changedBetweenSamples, true, 'the authored clip changes as display time moves');
-    assert.equal(STYLES.deterministicPartMorphSeek, true, 'part-level morph weights reproduce after rollback seek');
-    assert.equal(STYLES.partMorphChangesWithDisplayTime, true, 'part-level morph weights follow absolute display time');
-    assert.ok(STYLES.sketchPixelDifference > 0, 'animated sketch morphs change actual WebGL pixels');
-    assert.equal(STYLES.sketchPixelRepeatDifference, 0, 'the same sketch timestamp reproduces the same WebGL pixels');
-    assert.deepEqual(STYLES.morphCounts, [0, 2], 'only the sketch clip declares two fixed-topology targets');
+    assert.equal(
+        STYLES.actualWebGL,
+        true,
+        'both authored style samples render through GameKit WebGL',
+    );
+    assert.equal(
+        STYLES.deterministicAbsoluteSeek,
+        true,
+        'rollback/seek recreates the exact same authored pose',
+    );
+    assert.equal(
+        STYLES.changedBetweenSamples,
+        true,
+        'the authored clip changes as display time moves',
+    );
+    assert.equal(
+        STYLES.deterministicPartMorphSeek,
+        true,
+        'part-level morph weights reproduce after rollback seek',
+    );
+    assert.equal(
+        STYLES.partMorphChangesWithDisplayTime,
+        true,
+        'part-level morph weights follow absolute display time',
+    );
+    assert.ok(
+        STYLES.sketchPixelDifference > 0,
+        'animated sketch morphs change actual WebGL pixels',
+    );
+    assert.equal(
+        STYLES.sketchPixelRepeatDifference,
+        0,
+        'the same sketch timestamp reproduces the same WebGL pixels',
+    );
+    assert.deepEqual(
+        STYLES.morphCounts,
+        [0, 2],
+        'only the sketch clip declares two fixed-topology targets',
+    );
     REPORT.styles = STYLES;
     await PAGE.locator('#style-dialog-close').click();
     const DISPOSED = await PAGE.evaluate(() => {
@@ -292,12 +359,18 @@ try {
     assert.deepEqual(DISPOSED.states, ['disposed', 'disposed']);
     assert.equal(DISPOSED.liveAssets, 0);
     await PAGE.locator('#style-comparison').click();
-    await PAGE.waitForFunction(() => window.vectorAssetDemo?.styleReady || window.vectorAssetDemo?.styleError, null, {
-        timeout: 15000,
-    });
+    await PAGE.waitForFunction(
+        () => window.vectorAssetDemo?.styleReady || window.vectorAssetDemo?.styleError,
+        null,
+        {
+            timeout: 15000,
+        },
+    );
     const RECREATED = await PAGE.evaluate(() => ({
         count: window.vectorAssetDemo.styleInstances.length,
-        devicesReady: window.vectorAssetDemo.styleInstances.every((item) => item.device.state === 'ready'),
+        devicesReady: window.vectorAssetDemo.styleInstances.every(
+            (item) => item.device.state === 'ready',
+        ),
     }));
     assert.deepEqual(
         RECREATED,

@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-export async function exerciseWorldVectorRendering(browser, renderingURL, vectorAssetsURL, compiled, screenshotPath) {
+export async function exerciseWorldVectorRendering(
+    browser,
+    renderingURL,
+    vectorAssetsURL,
+    compiled,
+    screenshotPath,
+) {
     const PAGE = await browser.newPage({
         viewport: {
             width: 360,
@@ -28,16 +34,14 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                         vertices: Float32Array.from(compiled.geometry.vertices),
                         indices: Uint16Array.from(compiled.geometry.indices),
                         expressionIndices: Object.fromEntries(
-                            Object.entries(compiled.geometry.expressionIndices ?? {}).map(([key, value]) => [
-                                key,
-                                Uint16Array.from(value),
-                            ]),
+                            Object.entries(compiled.geometry.expressionIndices ?? {}).map(
+                                ([key, value]) => [key, Uint16Array.from(value)],
+                            ),
                         ),
                         indexVariants: Object.fromEntries(
-                            Object.entries(compiled.geometry.indexVariants ?? {}).map(([key, value]) => [
-                                key,
-                                Uint16Array.from(value),
-                            ]),
+                            Object.entries(compiled.geometry.indexVariants ?? {}).map(
+                                ([key, value]) => [key, Uint16Array.from(value)],
+                            ),
                         ),
                         materials: compiled.geometry.materials
                             ? {
@@ -77,7 +81,24 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                 });
                 const MESH_UPLOADS_AT_CREATION = MESHES.stats().geometryUploads;
                 PLAYER.seek(50);
-                const VP = Float32Array.of(2 / 240, 0, 0, 0, 0, -2 / 180, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1);
+                const VP = Float32Array.of(
+                    2 / 240,
+                    0,
+                    0,
+                    0,
+                    0,
+                    -2 / 180,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    -1,
+                    1,
+                    0,
+                    1,
+                );
                 const MODEL = (centerX, size, angle = 0.12) => {
                     const SX = size / 100,
                         SY = (size * 0.82) / 100,
@@ -178,7 +199,11 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                     // The actor reuses one submission record per draw, so keep the values this draw submitted.
                     ORDERED_DRAW_EVENTS.push({
                         kind: 'mesh',
-                        options: { alpha: options.alpha, clips: options.clips, timeMs: options.timeMs },
+                        options: {
+                            alpha: options.alpha,
+                            clips: options.clips,
+                            timeMs: options.timeMs,
+                        },
                     });
                     return ORIGINAL_EXCLUSION_DRAW_MESH.call(this, mesh, options);
                 };
@@ -208,7 +233,10 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                     INCLUDED_DRAW_EVENTS.length === 1 &&
                     INCLUDED_MESH_DRAWS === 1 &&
                     INCLUDED_MESH_OPTIONS.every(
-                        (options) => options.alpha === 0.625 && options.clips === CLIPS && options.timeMs === 50,
+                        (options) =>
+                            options.alpha === 0.625 &&
+                            options.clips === CLIPS &&
+                            options.timeMs === 50,
                     ) &&
                     INCLUDED_DRAW_ERROR === 0;
                 ORDERED_DRAW_EVENTS.length = 0;
@@ -235,7 +263,9 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                     DEVICE.gl.UNSIGNED_BYTE,
                     EXCLUDED_PIXELS,
                 );
-                const EXCLUDED_BODY_DRAW_SUPPRESSED = EXCLUDED_PIXELS.every((value, at) => at % 4 !== 3 || value === 0);
+                const EXCLUDED_BODY_DRAW_SUPPRESSED = EXCLUDED_PIXELS.every(
+                    (value, at) => at % 4 !== 3 || value === 0,
+                );
                 DEVICE.endFrame();
                 ORDERED_DRAW_EVENTS.length = 0;
                 DEVICE.beginFrame({
@@ -316,7 +346,8 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                 }
                 MESHES.flush();
                 const CLIP_LIMIT_PREFLIGHT =
-                    /Clipping exceeds/.test(clipLimitError) && MESHES.stats().draws === CLIP_LIMIT_BEFORE;
+                    /Clipping exceeds/.test(clipLimitError) &&
+                    MESHES.stats().draws === CLIP_LIMIT_BEFORE;
                 DEVICE.endFrame();
                 MESHES.drawMesh = ORIGINAL_EXCLUSION_DRAW_MESH;
                 const EXCLUSION_STATE_PRESERVED =
@@ -373,12 +404,14 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                     clearColor: [0, 0, 0, 0],
                 });
                 MESHES.beginFrame();
-                const DEPTH_PARTS = PLAYER.partPoses().map(({ transform, morph, opacity, visible }) => ({
-                    transform,
-                    morph,
-                    opacity,
-                    visible,
-                }));
+                const DEPTH_PARTS = PLAYER.partPoses().map(
+                    ({ transform, morph, opacity, visible }) => ({
+                        transform,
+                        morph,
+                        opacity,
+                        visible,
+                    }),
+                );
                 MESHES.drawMesh(DATA_MESH, {
                     viewProjection: VP,
                     worldMatrix: MODEL(26, 24),
@@ -414,7 +447,8 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                 const DEPTH_AT = ((CANVAS.height - 1 - 90) * CANVAS.width + 26) * 4,
                     DEPTH_PIXEL = Array.from(DEPTH_PIXELS.subarray(DEPTH_AT, DEPTH_AT + 4));
                 const SAMPLE = (x, y) => {
-                    const AT = ((CANVAS.height - 1 - Math.floor(y)) * CANVAS.width + Math.floor(x)) * 4;
+                    const AT =
+                        ((CANVAS.height - 1 - Math.floor(y)) * CANVAS.width + Math.floor(x)) * 4;
                     return Array.from(PIXELS.subarray(AT, AT + 4));
                 };
                 const SCREEN = (center, size, localX, localY, angle = 0.12) => {
@@ -514,7 +548,11 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                                     return resolve();
                                 }
                                 if (MESHES.stats().state === 'failed' || performance.now() > END) {
-                                    return reject(new Error('WebGL retained SVG context ' + expected + ' failed'));
+                                    return reject(
+                                        new Error(
+                                            'WebGL retained SVG context ' + expected + ' failed',
+                                        ),
+                                    );
                                 }
                                 requestAnimationFrame(POLL);
                             };
@@ -532,7 +570,9 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
                         ),
                     );
                 }
-                await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                await new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                );
                 window.__worldVectorTest = {
                     dispose() {
                         PLAYER.dispose();
@@ -585,8 +625,15 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
             RESULT.over[1] > RESULT.over[0] && RESULT.over[3] > 240,
             'post-surface SVG geometry paints above the shader surface',
         );
-        assert.equal(RESULT.clipped[3], 0, 'one shared world-space clip follows both differently transformed actors');
-        assert.ok(RESULT.fallbackWorldDraw[3] > 0, 'assets without draw-order metadata accept 3D world transforms');
+        assert.equal(
+            RESULT.clipped[3],
+            0,
+            'one shared world-space clip follows both differently transformed actors',
+        );
+        assert.ok(
+            RESULT.fallbackWorldDraw[3] > 0,
+            'assets without draw-order metadata accept 3D world transforms',
+        );
         assert.ok(
             RESULT.depthPixel[2] > RESULT.depthPixel[0] * 2,
             'depth testing keeps the nearer world-space mesh when a farther draw is submitted later',
@@ -596,12 +643,30 @@ export async function exerciseWorldVectorRendering(browser, renderingURL, vector
             true,
             'shared clip capacity is rejected before any painter-order geometry is submitted',
         );
-        assert.equal(RESULT.glError, 0, 'WebGL reports no error after the mixed 3D painter-order draw');
-        assert.equal(RESULT.materialSurfaces, 1, 'the shader surface is one entry of the shared material table');
+        assert.equal(
+            RESULT.glError,
+            0,
+            'WebGL reports no error after the mixed 3D painter-order draw',
+        );
+        assert.equal(
+            RESULT.materialSurfaces,
+            1,
+            'the shader surface is one entry of the shared material table',
+        );
         assert.equal(RESULT.plainActorDraws, 1, 'an actor with a yarn surface is one mesh draw');
-        assert.ok(RESULT.splitActorDraws > 1, 'depth writes draw the fill and edge runs separately');
-        assert.equal(RESULT.splitDifferences, 0, 'the fill and edge runs keep the painter order of the single draw');
-        assert.ok(RESULT.restoredPixel?.[3] > 0, 'the retained SVG mesh and surface redraw after context restoration');
+        assert.ok(
+            RESULT.splitActorDraws > 1,
+            'depth writes draw the fill and edge runs separately',
+        );
+        assert.equal(
+            RESULT.splitDifferences,
+            0,
+            'the fill and edge runs keep the painter order of the single draw',
+        );
+        assert.ok(
+            RESULT.restoredPixel?.[3] > 0,
+            'the retained SVG mesh and surface redraw after context restoration',
+        );
         if (ERRORS.length) {
             throw new Error('3D vector browser page errors: ' + ERRORS.join('; '));
         }

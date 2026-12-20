@@ -37,14 +37,23 @@ for (const FILE of [
 }
 const BROWSER = await chromium.launch({
     headless: true,
-    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+        : {}),
     ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
 });
 try {
-    const PAGE = await BROWSER.newPage({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: 1 });
+    const PAGE = await BROWSER.newPage({
+        viewport: { width: 1100, height: 720 },
+        deviceScaleFactor: 1,
+    });
     PAGE.on('pageerror', (error) => ERRORS.push(error.stack));
-    await PAGE.goto(pathToFileURL(resolve(ROOT, 'dist/previews/vector-raster-comparison.html')).href);
-    await PAGE.waitForFunction(() => globalThis.__rasterComparison?.ready, null, { timeout: 30000 });
+    await PAGE.goto(
+        pathToFileURL(resolve(ROOT, 'dist/previews/vector-raster-comparison.html')).href,
+    );
+    await PAGE.waitForFunction(() => globalThis.__rasterComparison?.ready, null, {
+        timeout: 30000,
+    });
     const BOOT = await PAGE.evaluate(() => {
         globalThis.__rasterComparison.setPartEnabled(true);
         return globalThis.__rasterComparison.renderOnce({ timeMs: 0 });
@@ -81,7 +90,8 @@ try {
                         const SETUP_COMPLETE_WALL_MS = performance.now() - SETUP_START;
                         for (let frame = 0; frame < 30; frame++) {
                             BRIDGE.renderOnce({
-                                timeMs: clip === 'bounce' ? (frame * 16.6667) % 500 : frame * 16.6667,
+                                timeMs:
+                                    clip === 'bounce' ? (frame * 16.6667) % 500 : frame * 16.6667,
                             });
                             await new Promise((resolve) => setTimeout(resolve, 16));
                         }
@@ -90,7 +100,10 @@ try {
                         for (let frame = 0; frame < 60; frame++) {
                             SAMPLES.push(
                                 BRIDGE.renderOnce({
-                                    timeMs: clip === 'bounce' ? (frame * 16.6667) % 500 : 500 + frame * 16.6667,
+                                    timeMs:
+                                        clip === 'bounce'
+                                            ? (frame * 16.6667) % 500
+                                            : 500 + frame * 16.6667,
                                 }),
                             );
                             await new Promise((resolve) => setTimeout(resolve, 16));
@@ -107,8 +120,13 @@ try {
                             initial: INITIAL,
                             setupCompleteWallMs: SETUP_COMPLETE_WALL_MS,
                             samples: SAMPLES,
-                            gpuSamples: BRIDGE.drainGpuSamples().filter((sample) => MEASURED_FRAMES.has(sample.frame)),
-                            glError: document.querySelector('canvas').getContext('webgl2').getError(),
+                            gpuSamples: BRIDGE.drainGpuSamples().filter((sample) =>
+                                MEASURED_FRAMES.has(sample.frame),
+                            ),
+                            glError: document
+                                .querySelector('canvas')
+                                .getContext('webgl2')
+                                .getError(),
                         };
                     },
                     { mode: MODE, count: COUNT, clip: CLIP },
@@ -127,13 +145,20 @@ try {
                             sample.atlas.bakeCount !== RUN.initial.atlas.bakeCount ||
                             sample.sprite.sets.some(
                                 (entry, index) =>
-                                    entry.stats?.bakeCount !== RUN.initial.sprite.sets[index].stats?.bakeCount,
+                                    entry.stats?.bakeCount !==
+                                    RUN.initial.sprite.sets[index].stats?.bakeCount,
                             ),
                     )
                 ) {
-                    throw new Error('Steady playback changed a prepared atlas or uploaded image data');
+                    throw new Error(
+                        'Steady playback changed a prepared atlas or uploaded image data',
+                    );
                 }
-                if (RUN.samples.some((sample) => sample.canvasWidth !== 1100 || sample.canvasHeight !== 360)) {
+                if (
+                    RUN.samples.some(
+                        (sample) => sample.canvasWidth !== 1100 || sample.canvasHeight !== 360,
+                    )
+                ) {
                     throw new Error('Render dimensions changed across comparison paths');
                 }
                 if (/SwiftShader/i.test(RUN.initial.renderer)) {
@@ -143,13 +168,17 @@ try {
                     CLIP === 'transform-repeat' &&
                     RUN.samples.some((sample) =>
                         MODE === 'raster'
-                            ? sample.rasterResult.rasterDraws !== COUNT || sample.rasterResult.vectorFallbacks !== 0
+                            ? sample.rasterResult.rasterDraws !== COUNT ||
+                              sample.rasterResult.vectorFallbacks !== 0
                             : MODE === 'sprite'
-                              ? sample.spriteResult.spriteDraws !== COUNT || sample.spriteResult.vectorFallbacks !== 0
+                              ? sample.spriteResult.spriteDraws !== COUNT ||
+                                sample.spriteResult.vectorFallbacks !== 0
                               : sample.poses.gpuDrawInstances !== COUNT,
                     )
                 ) {
-                    throw new Error('Representative comparison did not use its actual rendering backend');
+                    throw new Error(
+                        'Representative comparison did not use its actual rendering backend',
+                    );
                 }
                 console.log(`${CLIP} ${COUNT} ${ROUND} ${MODE} complete`);
             }
@@ -195,7 +224,9 @@ try {
     }));
     const REPORT = {
         sourceHead: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-        sourceDirty: Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()),
+        sourceDirty: Boolean(
+            execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
+        ),
         hashes: HASHES,
         browser: BROWSER.version(),
         boot: BOOT,

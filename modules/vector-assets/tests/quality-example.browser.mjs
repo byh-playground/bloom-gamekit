@@ -40,7 +40,8 @@ export async function exerciseVectorAssetQualityExample(
         sourceSha256: window.vectorAssetDemo.sourceSha256,
         metadataId: window.vectorAssetDemo.compiledAsset?.metadata?.id,
         curveSegments: window.vectorAssetDemo.compiledAsset?.compilerOptions?.curveSegments,
-        strokeArcDivisions: window.vectorAssetDemo.compiledAsset?.compilerOptions?.strokeArcDivisions,
+        strokeArcDivisions:
+            window.vectorAssetDemo.compiledAsset?.compilerOptions?.strokeArcDivisions,
         triangles: window.vectorAssetDemo.topology.triangles,
         sourceSvgPresent: Boolean(document.querySelector('#source-svg')),
         sourceShapeCount: document.querySelectorAll(
@@ -48,14 +49,29 @@ export async function exerciseVectorAssetQualityExample(
         ).length,
         error: window.vectorAssetDemo.error || document.querySelector('#status').textContent,
     }));
-    assert.equal(FARMPEA.sourceLoaded, true, 'the real public Farmpea URL loads through browser CORS');
+    assert.equal(
+        FARMPEA.sourceLoaded,
+        true,
+        'the real public Farmpea URL loads through browser CORS',
+    );
     assert.equal(FARMPEA.sourceUrl, FARMPEA_URL);
-    assert.equal(FARMPEA.sourceSha256, FARMPEA_SHA256, 'the public SVG bytes match the immutable original');
+    assert.equal(
+        FARMPEA.sourceSha256,
+        FARMPEA_SHA256,
+        'the public SVG bytes match the immutable original',
+    );
     assert.equal(FARMPEA.metadataId, 'budmori-pea');
     assert.equal(FARMPEA.curveSegments, 4);
     assert.equal(FARMPEA.strokeArcDivisions, 2);
-    assert.equal(FARMPEA.sourceSvgPresent, true, 'the sanitized original SVG is displayed in the source panel');
-    assert.ok(FARMPEA.sourceShapeCount > 0, 'the source panel contains actual sanitized SVG shapes');
+    assert.equal(
+        FARMPEA.sourceSvgPresent,
+        true,
+        'the sanitized original SVG is displayed in the source panel',
+    );
+    assert.ok(
+        FARMPEA.sourceShapeCount > 0,
+        'the source panel contains actual sanitized SVG shapes',
+    );
     await mkdir('test-results', {
         recursive: true,
     });
@@ -66,18 +82,32 @@ export async function exerciseVectorAssetQualityExample(
 
     // Use a deterministic local fixture for the tessellation interaction comparisons.
     await page.goto(previewURL + '?fixture=seed-scout');
-    await page.waitForFunction(() => window.vectorAssetDemo?.ready && window.vectorAssetDemo?.sourceLoaded, null, {
-        timeout: 15000,
-    });
+    await page.waitForFunction(
+        () => window.vectorAssetDemo?.ready && window.vectorAssetDemo?.sourceLoaded,
+        null,
+        {
+            timeout: 15000,
+        },
+    );
     const INITIAL = await page.evaluate(() => ({
         sourceSha256: window.vectorAssetDemo.sourceSha256,
         triangles: window.vectorAssetDemo.topology.triangles,
         curveSegments: window.vectorAssetDemo.compiledAsset.compilerOptions.curveSegments,
         strokeArcDivisions: window.vectorAssetDemo.compiledAsset.compilerOptions.strokeArcDivisions,
     }));
-    assert.equal(INITIAL.sourceSha256, EXPECTED_SHA256, 'the sample source is rendered from the exact fixture bytes');
-    assert.equal(INITIAL.curveSegments, 4, 'the initial curve preset is the shared standard 4/2 setting');
-    const SHARED_PRESETS = await page.evaluate(() => window.vectorAssetRuntime.VECTOR_ASSET_QUALITY_PRESETS);
+    assert.equal(
+        INITIAL.sourceSha256,
+        EXPECTED_SHA256,
+        'the sample source is rendered from the exact fixture bytes',
+    );
+    assert.equal(
+        INITIAL.curveSegments,
+        4,
+        'the initial curve preset is the shared standard 4/2 setting',
+    );
+    const SHARED_PRESETS = await page.evaluate(
+        () => window.vectorAssetRuntime.VECTOR_ASSET_QUALITY_PRESETS,
+    );
     assert.deepEqual(
         SHARED_PRESETS,
         {
@@ -115,7 +145,9 @@ export async function exerciseVectorAssetQualityExample(
     const PRESET_VALUES = await page
         .locator('.quality-presets')
         .evaluateAll((groups) =>
-            groups.map((group) => [...group.querySelectorAll('button')].map((button) => button.dataset.qualityValue)),
+            groups.map((group) =>
+                [...group.querySelectorAll('button')].map((button) => button.dataset.qualityValue),
+            ),
         );
     assert.deepEqual(
         PRESET_VALUES,
@@ -161,7 +193,11 @@ export async function exerciseVectorAssetQualityExample(
     });
     assert.match(COPY.status, /Loader options copied/);
     const COPIED_OPTIONS = JSON.parse(COPY.text);
-    assert.equal(COPIED_OPTIONS.sourcePath, RAW_URL, 'GitHub blob URL is normalized to the matching raw URL');
+    assert.equal(
+        COPIED_OPTIONS.sourcePath,
+        RAW_URL,
+        'GitHub blob URL is normalized to the matching raw URL',
+    );
     assert.equal(COPIED_OPTIONS.maxBytes, 512 * 1024);
     assert.equal(COPIED_OPTIONS.curveSegments, 3, 'copy reflects the typed tessellation value');
     assert.equal(COPIED_OPTIONS.strokeArcDivisions, 2);
@@ -179,7 +215,9 @@ export async function exerciseVectorAssetQualityExample(
             timeout: 15000,
         },
     );
-    const HIGH_QUALITY_TRIANGLES = await page.evaluate(() => window.vectorAssetDemo.topology.triangles);
+    const HIGH_QUALITY_TRIANGLES = await page.evaluate(
+        () => window.vectorAssetDemo.topology.triangles,
+    );
     await page.locator('[data-quality-target="curve-segments"][data-quality-value="8"]').click();
     await page.waitForFunction(
         () => window.vectorAssetDemo?.compiledAsset?.compilerOptions?.curveSegments === 8,
@@ -203,8 +241,13 @@ export async function exerciseVectorAssetQualityExample(
         Number.isFinite(COARSE.compileMs) && COARSE.compileMs >= 0,
         'the compile/hash measurement is reported separately from fetch',
     );
-    assert.ok(Number.isFinite(COARSE.fetchMs) && COARSE.fetchMs >= 0, 'the source fetch timing is reported');
-    await page.locator('[data-quality-target="stroke-arc-divisions"][data-quality-value="1"]').click();
+    assert.ok(
+        Number.isFinite(COARSE.fetchMs) && COARSE.fetchMs >= 0,
+        'the source fetch timing is reported',
+    );
+    await page
+        .locator('[data-quality-target="stroke-arc-divisions"][data-quality-value="1"]')
+        .click();
     await page.waitForFunction(
         () => window.vectorAssetDemo?.compiledAsset?.compilerOptions?.strokeArcDivisions === 1,
         null,
@@ -245,14 +288,20 @@ export async function exerciseVectorAssetQualityExample(
         actualSize: document.querySelector('#display-size-value').textContent,
         triangles: window.vectorAssetDemo.topology.triangles,
     }));
-    assert.equal(DISPLAY.actualSize, '300 px', 'display-size control represents actual rendered CSS pixels');
+    assert.equal(
+        DISPLAY.actualSize,
+        '300 px',
+        'display-size control represents actual rendered CSS pixels',
+    );
     assert.equal(DISPLAY.triangles, ARC_TRIANGLES, 'display sizing changes no compiled geometry');
     const PREVIOUS_SHA = SPLIT_OPTIONS.sourceSha256;
     for (const INVALID_CURVE_SEGMENTS of ['0', '1.5', '65']) {
         await page.locator('#curve-segments').fill(INVALID_CURVE_SEGMENTS);
         await page.locator('#load-asset').click();
         await page.waitForFunction(() =>
-            document.querySelector('#status').textContent.includes('whole number from 1 through 64'),
+            document
+                .querySelector('#status')
+                .textContent.includes('whole number from 1 through 64'),
         );
         assert.equal(
             await page.evaluate(() => window.vectorAssetDemo.sourceSha256),
@@ -262,7 +311,9 @@ export async function exerciseVectorAssetQualityExample(
     }
     await page.locator('#asset-url').fill('file:///tmp/outside.svg');
     await page.locator('#load-asset').click();
-    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Only HTTP(S)'));
+    await page.waitForFunction(() =>
+        document.querySelector('#status').textContent.includes('Only HTTP(S)'),
+    );
     assert.equal(
         await page.evaluate(() => window.vectorAssetDemo.sourceSha256),
         PREVIOUS_SHA,

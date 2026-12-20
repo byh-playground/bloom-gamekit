@@ -28,7 +28,13 @@ function mapFrom(rows) {
             }
         });
     });
-    return new VisionMap({ width: COLS * 10, height: rows.length * 10, cellSize: 10, level: LEVEL, blocked: BLOCKED });
+    return new VisionMap({
+        width: COLS * 10,
+        height: rows.length * 10,
+        cellSize: 10,
+        level: LEVEL,
+        blocked: BLOCKED,
+    });
 }
 
 // 보이는 칸은 'o', 막힌 칸은 '#'(막혔는데 보이면 '@'), 보이지 않는 높은 칸은 '^', 보이지 않는 나머지는 '.'입니다.
@@ -39,7 +45,15 @@ function picture(map, field, targetLevel) {
         for (let c = 0; c < map.cols; c++) {
             const AT = r * map.cols + c;
             const SEEN = field.visibleAt(c * 10 + 5, r * 10 + 5, targetLevel);
-            line += map.blocked[AT] ? (SEEN ? '@' : '#') : SEEN ? 'o' : map.level[AT] > 0 ? '^' : '.';
+            line += map.blocked[AT]
+                ? SEEN
+                    ? '@'
+                    : '#'
+                : SEEN
+                  ? 'o'
+                  : map.level[AT] > 0
+                    ? '^'
+                    : '.';
         }
         OUT.push(line);
     }
@@ -67,7 +81,11 @@ function picture(map, field, targetLevel) {
     );
     assert.equal(FIELD.visibleAt(-500, -500, 0), false, '월드 밖은 가장자리 칸을 읽는다');
     update(FIELD, [{ id: 1, x: 45, y: 45, radius: 0, level: 0 }]);
-    assert.deepEqual(picture(OPEN, FIELD, 0).join(''), '.'.repeat(81), '반경 0은 자기 칸도 비추지 않는다');
+    assert.deepEqual(
+        picture(OPEN, FIELD, 0).join(''),
+        '.'.repeat(81),
+        '반경 0은 자기 칸도 비추지 않는다',
+    );
 }
 {
     const WALL = mapFrom([
@@ -127,17 +145,29 @@ function picture(map, field, targetLevel) {
     assert.equal(TOP.visibleAt(15, 5, 1), true, '언덕 위 관찰자는 높이 1 대상을 본다');
     assert.equal(GROUND.ceilingAt(15, 5), 0);
     assert.equal(TOP.ceilingAt(15, 5), 1);
-    assert.equal(GROUND.ceilingAt(125, 35), -Infinity, '언덕 뒤의 가려진 칸은 비추는 관찰자가 없다');
+    assert.equal(
+        GROUND.ceilingAt(125, 35),
+        -Infinity,
+        '언덕 뒤의 가려진 칸은 비추는 관찰자가 없다',
+    );
     // 막힌 칸에 선 관찰자는 아무것도 비추지 않습니다(xray는 예외).
     const WALLED = mapFrom(['.....', '..#..', '.....']);
-    const IN_WALL = update(new VisionField(WALLED), [{ id: 5, x: 25, y: 15, radius: 100, level: 0 }]);
+    const IN_WALL = update(new VisionField(WALLED), [
+        { id: 5, x: 25, y: 15, radius: 100, level: 0 },
+    ]);
     assert.deepEqual(picture(WALLED, IN_WALL, 0).join(''), '.....' + '..#..' + '.....');
 }
 {
     // xray는 막힌 칸과 높이를 무시하고 반경 안의 모든 칸을 모든 높이에서 봅니다.
     const HILL = mapFrom(['.....111.....', '.....111.....', '..#..111.....']);
-    const FIELD = update(new VisionField(HILL), [{ id: 6, x: 25, y: 15, radius: 60, level: 9, xray: true }]);
-    assert.deepEqual(picture(HILL, FIELD, 100), ['oooooooo.....', 'ooooooooo....', 'oo@ooooo.....']);
+    const FIELD = update(new VisionField(HILL), [
+        { id: 6, x: 25, y: 15, radius: 60, level: 9, xray: true },
+    ]);
+    assert.deepEqual(picture(HILL, FIELD, 100), [
+        'oooooooo.....',
+        'ooooooooo....',
+        'oo@ooooo.....',
+    ]);
     assert.equal(FIELD.ceilingAt(75, 15), Infinity);
     assert.equal(FIELD.visibleAt(75, 15, 1000), true);
     assert.equal(FIELD.ceilingAt(115, 15), -Infinity, '반경 밖');
@@ -246,25 +276,59 @@ function picture(map, field, targetLevel) {
         TypeError,
         '래스터 길이',
     );
-    assert.throws(() => new VisionMap({ width: 30, height: 20, cellSize: 10, level: new Float32Array(6) }), TypeError);
-    assert.throws(() => new VisionMap({ width: 30, height: 20, cellSize: 0, level: new Int8Array(6) }), RangeError);
     assert.throws(
-        () => new VisionMap({ width: 30, height: 20, cellSize: 10, level: new Int8Array(6), extra: 1 }),
+        () => new VisionMap({ width: 30, height: 20, cellSize: 10, level: new Float32Array(6) }),
         TypeError,
     );
-    assert.throws(() => VisionMap.sample({ width: 30, height: 20, cellSize: 10, levelAt: () => 1.5 }), RangeError);
-    assert.throws(() => VisionMap.sample({ width: 30, height: 20, cellSize: 10, levelAt: () => 200 }), RangeError);
+    assert.throws(
+        () => new VisionMap({ width: 30, height: 20, cellSize: 0, level: new Int8Array(6) }),
+        RangeError,
+    );
+    assert.throws(
+        () =>
+            new VisionMap({
+                width: 30,
+                height: 20,
+                cellSize: 10,
+                level: new Int8Array(6),
+                extra: 1,
+            }),
+        TypeError,
+    );
+    assert.throws(
+        () => VisionMap.sample({ width: 30, height: 20, cellSize: 10, levelAt: () => 1.5 }),
+        RangeError,
+    );
+    assert.throws(
+        () => VisionMap.sample({ width: 30, height: 20, cellSize: 10, levelAt: () => 200 }),
+        RangeError,
+    );
     assert.throws(() => update(FIELD, [{ id: 1, x: NaN, y: 0, radius: 5, level: 0 }]), RangeError);
     assert.throws(() => update(FIELD, [{ id: 1, x: 0, y: 0, radius: -1, level: 0 }]), RangeError);
-    assert.throws(() => update(FIELD, [{ id: 1, x: 0, y: 0, radius: Infinity, level: 0 }]), RangeError);
-    assert.throws(() => update(FIELD, [{ id: 1, x: 0, y: 0, radius: 5 }]), TypeError, '높이 층 없음');
-    assert.throws(() => update(FIELD, [{ id: 'a', x: 0, y: 0, radius: 5, level: 0 }]), TypeError, 'id는 정수');
+    assert.throws(
+        () => update(FIELD, [{ id: 1, x: 0, y: 0, radius: Infinity, level: 0 }]),
+        RangeError,
+    );
+    assert.throws(
+        () => update(FIELD, [{ id: 1, x: 0, y: 0, radius: 5 }]),
+        TypeError,
+        '높이 층 없음',
+    );
+    assert.throws(
+        () => update(FIELD, [{ id: 'a', x: 0, y: 0, radius: 5, level: 0 }]),
+        TypeError,
+        'id는 정수',
+    );
     assert.throws(() => FIELD.visibleAt(0, 0), TypeError, '대상 높이 층을 생략할 수 없다');
     assert.doesNotThrow(
         () => update(FIELD, [{ id: 6, x: 0, y: 0, radius: 5, xray: true }]),
         'xray는 level이 필요 없다',
     );
-    assert.throws(() => new VisionField(MAP).observe(1, 0, 0, 5, 0), TypeError, 'begin 없이 observe');
+    assert.throws(
+        () => new VisionField(MAP).observe(1, 0, 0, 5, 0),
+        TypeError,
+        'begin 없이 observe',
+    );
     assert.throws(() => new VisionField(MAP).end(), TypeError, 'begin 없이 end');
     // 잘못된 관찰자에서 던지면 그 앞의 관찰자는 이미 반영돼 있고, 다음 begin부터 다시 하면 됩니다.
     update(FIELD, [{ id: 1, x: 5, y: 5, radius: 15, level: 0 }]);
@@ -316,7 +380,13 @@ function runScene(createField) {
             }
         }
     }
-    const FIELD = createField({ cols: COLS, rows: ROWS, cellSize: CELL, level: LEVEL, blocked: BLOCKED });
+    const FIELD = createField({
+        cols: COLS,
+        rows: ROWS,
+        cellSize: CELL,
+        level: LEVEL,
+        blocked: BLOCKED,
+    });
     function levelOf(x, y) {
         const COL = Math.min(COLS - 1, Math.max(0, Math.floor(x / CELL))),
             ROW = Math.min(ROWS - 1, Math.max(0, Math.floor(y / CELL)));
@@ -383,7 +453,15 @@ function runScene(createField) {
 const SCENE_HASH = '33b8c2f5';
 const MODULE_HASH = runScene(
     ({ cols, rows, cellSize, level, blocked }) =>
-        new VisionField(new VisionMap({ width: cols * cellSize, height: rows * cellSize, cellSize, level, blocked })),
+        new VisionField(
+            new VisionMap({
+                width: cols * cellSize,
+                height: rows * cellSize,
+                cellSize,
+                level,
+                blocked,
+            }),
+        ),
 );
 assert.equal(MODULE_HASH, SCENE_HASH, `scene hash ${MODULE_HASH}`);
 console.log('vision e2e ok');

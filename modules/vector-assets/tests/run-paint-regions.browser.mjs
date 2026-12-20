@@ -14,9 +14,16 @@ const ORIGINAL = new XMLSerializer().serializeToString(ROOT);
 const UI_SOURCES = PALETTES.map((palette) =>
     new XMLSerializer().serializeToString(applySvgPaintRegions(ROOT, palette)),
 );
-assert.equal(new XMLSerializer().serializeToString(ROOT), ORIGINAL, 'UI helper preserves the reusable source');
+assert.equal(
+    new XMLSerializer().serializeToString(ROOT),
+    ORIGINAL,
+    'UI helper preserves the reusable source',
+);
 const ASSETS = [SOURCE, ...UI_SOURCES].map((source) =>
-    compileVectorAsset(source, 'named-paint-scout.svg', { curveSegments: 16, strokeArcDivisions: 8 }),
+    compileVectorAsset(source, 'named-paint-scout.svg', {
+        curveSegments: 16,
+        strokeArcDivisions: 8,
+    }),
 );
 const PLAIN = compileVectorAsset(SOURCE.replace(/ data-paint-region="[^"]+"/g, ''), 'plain.svg', {
     curveSegments: 16,
@@ -32,7 +39,10 @@ for (let i = 0; i < PLAIN.geometry.indices.length; i++) {
     }
 }
 assert.throws(() => applySvgPaintRegions(ROOT, { missing: [1, 0, 0] }), /Unknown paint region/);
-assert.throws(() => applySvgPaintRegions(ROOT, { cheeks: [1, 0, 0, 0.5] }), /three finite channels/);
+assert.throws(
+    () => applySvgPaintRegions(ROOT, { cheeks: [1, 0, 0, 0.5] }),
+    /three finite channels/,
+);
 assert.throws(
     () => compileVectorAsset(SOURCE.replace('data-paint-region="badge"', 'data-paint-region=""')),
     /stable name/,
@@ -59,7 +69,9 @@ const SERVER = http.createServer((_request, response) => {
 });
 await new Promise((resolve) => SERVER.listen(0, '127.0.0.1', resolve));
 const BROWSER = await chromium.launch({
-    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+        : {}),
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 const DEADLINE = setTimeout(() => BROWSER.close(), 180000);
@@ -68,19 +80,35 @@ const RESULTS = [];
 const ERRORS = [];
 try {
     for (const BACKEND of ['uniform', 'auto', 'cpu']) {
-        const PAGE = await BROWSER.newPage({ viewport: { width: 520, height: 330 }, deviceScaleFactor: 1 });
+        const PAGE = await BROWSER.newPage({
+            viewport: { width: 520, height: 330 },
+            deviceScaleFactor: 1,
+        });
         PAGE.on('pageerror', (error) => ERRORS.push(error.message));
         await PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/`);
         await PAGE.setContent(
             '<style>body{margin:16px;background:#fff;font:14px sans-serif}canvas{display:block;width:480px;height:100px;border:1px solid #aaa}.sources{display:flex}.sources svg{width:160px;height:100px}p{margin:8px 0}</style><p>GPU: red + green / blue / original</p><canvas width="480" height="100"></canvas><p>Original SVG with the same named fills</p><div class="sources"></div>',
         );
         const RESULT = await PAGE.evaluate(
-            async ({ rendering, vectors, loader, assets, source, uiSources, palettes, backend }) => {
+            async ({
+                rendering,
+                vectors,
+                loader,
+                assets,
+                source,
+                uiSources,
+                palettes,
+                backend,
+            }) => {
                 const R = await import(rendering),
                     V = await import(vectors),
-                    COMPILED = await Promise.all(assets.map(async (asset) => (await import(asset)).asset));
+                    COMPILED = await Promise.all(
+                        assets.map(async (asset) => (await import(asset)).asset),
+                    );
                 const L = await import(loader),
-                    LOADER = L.createVectorAssetLoader({ fetch: async () => new Response(source, { status: 200 }) }),
+                    LOADER = L.createVectorAssetLoader({
+                        fetch: async () => new Response(source, { status: 200 }),
+                    }),
                     BROWSER_COMPILED = await LOADER.load('named-paint-scout.svg', {
                         sourcePath: 'named-paint-scout.svg',
                         expectedSha256: COMPILED[0].sourceSha256,
@@ -88,14 +116,16 @@ try {
                         strokeArcDivisions: 8,
                     });
                 if (
-                    BROWSER_COMPILED.geometry.vertices.length !== COMPILED[0].geometry.vertices.length ||
+                    BROWSER_COMPILED.geometry.vertices.length !==
+                        COMPILED[0].geometry.vertices.length ||
                     !BROWSER_COMPILED.geometry.vertices.every(
                         (value, index) => value === COMPILED[0].geometry.vertices[index],
                     ) ||
                     JSON.stringify(BROWSER_COMPILED.geometry.paintRegions.names) !==
                         JSON.stringify(COMPILED[0].geometry.paintRegions.names) ||
                     !BROWSER_COMPILED.geometry.paintRegions.indices.every(
-                        (value, index) => value === COMPILED[0].geometry.paintRegions.indices[index],
+                        (value, index) =>
+                            value === COMPILED[0].geometry.paintRegions.indices[index],
                     )
                 ) {
                     throw new Error('Browser/Node named fill compiler mismatch');
@@ -112,15 +142,22 @@ try {
                     }),
                     CTX = new R.VectorContext(DEVICE, { mesh: { poseBackend: backend } }),
                     MESHES = CTX.acquireMeshRenderer(),
-                    ACTUAL = Array.from({ length: 3 }, () => V.createVectorActor(CTX, COMPILED[0], { clip: 'idle' })),
-                    REFERENCES = COMPILED.slice(1).map((asset) => V.createVectorActor(CTX, asset, { clip: 'idle' })),
+                    ACTUAL = Array.from({ length: 3 }, () =>
+                        V.createVectorActor(CTX, COMPILED[0], { clip: 'idle' }),
+                    ),
+                    REFERENCES = COMPILED.slice(1).map((asset) =>
+                        V.createVectorActor(CTX, asset, { clip: 'idle' }),
+                    ),
                     PROJECTION = new Float32Array([2 / 480, 0, 0, 0, -2 / 100, 0, -1, 1, 1]);
                 const CHECK = (value, message) => {
                     if (!value) {
                         throw new Error(message);
                     }
                 };
-                const SVG_ROOT = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
+                const SVG_ROOT = new DOMParser().parseFromString(
+                    source,
+                    'image/svg+xml',
+                ).documentElement;
                 const ORIGINAL = new XMLSerializer().serializeToString(SVG_ROOT);
                 for (let i = 0; i < palettes.length; i++) {
                     const COLOURED = V.applySvgPaintRegions(SVG_ROOT, palettes[i]);
@@ -150,7 +187,13 @@ try {
                 function frame(
                     players,
                     paints,
-                    { expression = 'neutral', motion = 'idle', time = 0, world = false, ...options } = {},
+                    {
+                        expression = 'neutral',
+                        motion = 'idle',
+                        time = 0,
+                        world = false,
+                        ...options
+                    } = {},
                 ) {
                     DEVICE.beginFrame({ width: 480, height: 100, clearColor: [0, 0, 0, 0] });
                     MESHES.beginFrame();
@@ -163,7 +206,24 @@ try {
                         players[i].draw({
                             ...(world
                                 ? {
-                                      viewProjection: [2 / 480, 0, 0, 0, 0, -2 / 100, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1],
+                                      viewProjection: [
+                                          2 / 480,
+                                          0,
+                                          0,
+                                          0,
+                                          0,
+                                          -2 / 100,
+                                          0,
+                                          0,
+                                          0,
+                                          0,
+                                          1,
+                                          0,
+                                          -1,
+                                          1,
+                                          0,
+                                          1,
+                                      ],
                                       worldMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
                                   }
                                 : { projection: PROJECTION }),
@@ -174,7 +234,15 @@ try {
                     }
                     MESHES.flush();
                     const PIXELS = new Uint8Array(480 * 100 * 4);
-                    DEVICE.gl.readPixels(0, 0, 480, 100, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                    DEVICE.gl.readPixels(
+                        0,
+                        0,
+                        480,
+                        100,
+                        DEVICE.gl.RGBA,
+                        DEVICE.gl.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
                     const GL_ERROR = DEVICE.gl.getError();
                     DEVICE.endFrame();
                     CHECK(GL_ERROR === DEVICE.gl.NO_ERROR, 'WebGL GL_ERROR ' + GL_ERROR);
@@ -185,7 +253,13 @@ try {
                     {},
                     { expression: 'happy' },
                     { motion: 'walk', time: 125 },
-                    { motion: 'walk', time: 500, expression: 'happy', color: [0.8, 0.9, 1, 0.7], alpha: 0.6 },
+                    {
+                        motion: 'walk',
+                        time: 500,
+                        expression: 'happy',
+                        color: [0.8, 0.9, 1, 0.7],
+                        alpha: 0.6,
+                    },
                     { whiteFlash: true },
                     { forceColor: true, color: [0.2, 0.5, 0.9, 0.4] },
                     {
@@ -218,11 +292,15 @@ try {
                     const EXPECTED = frame(REFERENCES, [null, null, null], OPTIONS),
                         ACTUAL_PIXELS = frame(ACTUAL, palettes, OPTIONS);
                     for (let i = 0; i < ACTUAL_PIXELS.length; i++) {
-                        maxDifference = Math.max(maxDifference, Math.abs(ACTUAL_PIXELS[i] - EXPECTED[i]));
+                        maxDifference = Math.max(
+                            maxDifference,
+                            Math.abs(ACTUAL_PIXELS[i] - EXPECTED[i]),
+                        );
                     }
                     CHECK(
                         maxDifference <= 1,
-                        'Named RGB override changed original alpha, stroke, expression or geometry: ' + maxDifference,
+                        'Named RGB override changed original alpha, stroke, expression or geometry: ' +
+                            maxDifference,
                     );
                     if (backend === 'auto') {
                         const POSE_STATS = MESHES.poseStats();
@@ -258,28 +336,45 @@ try {
                 ACTUAL[0].draw({ projection: PROJECTION, paintRegions: MUTABLE });
                 let rejected = false;
                 try {
-                    ACTUAL[1].draw({ projection: PROJECTION, paintRegions: { missing: [1, 0, 0] } });
+                    ACTUAL[1].draw({
+                        projection: PROJECTION,
+                        paintRegions: { missing: [1, 0, 0] },
+                    });
                 } catch (error) {
                     rejected = /Unknown paint region/.test(error.message);
                 }
-                CHECK(rejected, 'Unknown runtime region rejected without changing the queued palette');
+                CHECK(
+                    rejected,
+                    'Unknown runtime region rejected without changing the queued palette',
+                );
                 MUTABLE.cheeks[0] = 0;
                 MUTABLE.cheeks[2] = 1;
                 MESHES.flush();
                 const CAPTURED = new Uint8Array(480 * 100 * 4);
-                DEVICE.gl.readPixels(0, 0, 480, 100, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, CAPTURED);
+                DEVICE.gl.readPixels(
+                    0,
+                    0,
+                    480,
+                    100,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    CAPTURED,
+                );
                 DEVICE.endFrame();
                 const EXPECTED_CAPTURE = frame(REFERENCES, [null, null, null]);
                 CHECK(
                     CAPTURED.every(
                         (value, index) =>
-                            Math.floor(index / 4) % 480 >= 160 || Math.abs(value - EXPECTED_CAPTURE[index]) <= 1,
+                            Math.floor(index / 4) % 480 >= 160 ||
+                            Math.abs(value - EXPECTED_CAPTURE[index]) <= 1,
                     ),
                     'Queued draw captured RGB values before caller mutation',
                 );
                 const CAPTURE_PIXELS = frame(ACTUAL, palettes);
                 CHECK(
-                    CAPTURE_PIXELS.every((value, index) => Math.abs(value - EXPECTED_CAPTURE[index]) <= 1),
+                    CAPTURE_PIXELS.every(
+                        (value, index) => Math.abs(value - EXPECTED_CAPTURE[index]) <= 1,
+                    ),
                     'Independent player palettes',
                 );
                 // The same named fills must survive sampled sprite preparation,
@@ -306,8 +401,14 @@ try {
                 const REFERENCE_ATLAS = V.createVectorSpriteAtlas(CTX, COMPILED[1], {
                     ...ATLAS_OPTIONS,
                 });
-                CHECK(ATLAS.stats.cacheKey === SHARED_ATLAS.stats.cacheKey, 'Equivalent paint values share cache');
-                CHECK(ATLAS.stats.cacheKey !== OTHER_ATLAS.stats.cacheKey, 'Distinct paint values isolate cache');
+                CHECK(
+                    ATLAS.stats.cacheKey === SHARED_ATLAS.stats.cacheKey,
+                    'Equivalent paint values share cache',
+                );
+                CHECK(
+                    ATLAS.stats.cacheKey !== OTHER_ATLAS.stats.cacheKey,
+                    'Distinct paint values isolate cache',
+                );
                 CHECK(
                     ATLAS.stats.bakeWorkingBytes === ATLAS.stats.atlasBytes * 21,
                     'Supersampling peak includes all live targets',
@@ -316,7 +417,10 @@ try {
                     ...ATLAS_OPTIONS,
                     pixelsPerUnit: 100000,
                 });
-                CHECK(LIMITED.stats.reason === 'atlasLimit', 'High-resolution preparation respects MAX_TEXTURE_SIZE');
+                CHECK(
+                    LIMITED.stats.reason === 'atlasLimit',
+                    'High-resolution preparation respects MAX_TEXTURE_SIZE',
+                );
                 CHECK(LIMITED.region === null, 'Rejected preparation allocates no image');
                 LIMITED.dispose();
                 MUTABLE_BAKE_PAINT.cheeks[0] = 0;
@@ -343,8 +447,19 @@ try {
                     PLAYER.draw({ timeMs: 0 });
                     CTX.flush();
                     const PIXELS = new Uint8Array(480 * 100 * 4);
-                    DEVICE.gl.readPixels(0, 0, 480, 100, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
-                    CHECK(DEVICE.gl.getError() === DEVICE.gl.NO_ERROR, 'Named-fill sprite GL error');
+                    DEVICE.gl.readPixels(
+                        0,
+                        0,
+                        480,
+                        100,
+                        DEVICE.gl.RGBA,
+                        DEVICE.gl.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
+                    CHECK(
+                        DEVICE.gl.getError() === DEVICE.gl.NO_ERROR,
+                        'Named-fill sprite GL error',
+                    );
                     PLAYER.dispose();
                     ANIMATION.dispose();
                     CTX.endFrame();
@@ -353,13 +468,21 @@ try {
                 const EXPECTED_BAKE = bakedPixels(REFERENCE_ATLAS),
                     PAINTED_BAKE = bakedPixels(ATLAS);
                 CHECK(
-                    PAINTED_BAKE.every((value, index) => Math.abs(value - EXPECTED_BAKE[index]) <= 1),
+                    PAINTED_BAKE.every(
+                        (value, index) => Math.abs(value - EXPECTED_BAKE[index]) <= 1,
+                    ),
                     'Sampled sprite matches separately recoloured original; captures caller values',
                 );
                 const BAKE_COUNT = ATLAS.stats.bakeCount;
                 bakedPixels(SHARED_ATLAS);
-                CHECK(ATLAS.region === SHARED_ATLAS.region, 'Equivalent paint shares prepared atlas region');
-                CHECK(ATLAS.stats.bakeCount === BAKE_COUNT, 'Repeated playback preparation does not rebake');
+                CHECK(
+                    ATLAS.region === SHARED_ATLAS.region,
+                    'Equivalent paint shares prepared atlas region',
+                );
+                CHECK(
+                    ATLAS.stats.bakeCount === BAKE_COUNT,
+                    'Repeated playback preparation does not rebake',
+                );
                 const FAULT_ATLAS = V.createVectorSpriteAtlas(CTX, COMPILED[0], {
                     ...ATLAS_OPTIONS,
                     padding: 3,
@@ -375,11 +498,26 @@ try {
                 CTX.beginFrame({ width: 480, height: 100 });
                 const TARGETS_BEFORE_FAULT = DEVICE.renderTargets.size,
                     MESHES_BEFORE_FAULT = MESHES.meshes.size;
-                CHECK(FAULT_ATLAS.bake().reason === 'bakeFailed', 'Preparation allocation failure is explicit');
-                CHECK(DEVICE.renderTargets.size === TARGETS_BEFORE_FAULT, 'Failed preparation releases image targets');
-                CHECK(MESHES.meshes.size === MESHES_BEFORE_FAULT, 'Failed preparation releases reduction mesh');
-                CHECK(FAULT_ATLAS.stats.allocatedBytes === 0, 'Failed preparation retains no image bytes');
-                CHECK(DEVICE.activeRenderTarget === null, 'Failed preparation restores framebuffer');
+                CHECK(
+                    FAULT_ATLAS.bake().reason === 'bakeFailed',
+                    'Preparation allocation failure is explicit',
+                );
+                CHECK(
+                    DEVICE.renderTargets.size === TARGETS_BEFORE_FAULT,
+                    'Failed preparation releases image targets',
+                );
+                CHECK(
+                    MESHES.meshes.size === MESHES_BEFORE_FAULT,
+                    'Failed preparation releases reduction mesh',
+                );
+                CHECK(
+                    FAULT_ATLAS.stats.allocatedBytes === 0,
+                    'Failed preparation retains no image bytes',
+                );
+                CHECK(
+                    DEVICE.activeRenderTarget === null,
+                    'Failed preparation restores framebuffer',
+                );
                 DEVICE.createRenderTarget = CREATE_TARGET;
                 CTX.endFrame();
                 bakedPixels(FAULT_ATLAS);
@@ -423,13 +561,17 @@ try {
                 const RESTORED_PIXELS = frame(ACTUAL, palettes),
                     EXPECTED_RESTORED = frame(REFERENCES, [null, null, null]);
                 CHECK(
-                    RESTORED_PIXELS.every((value, index) => Math.abs(value - EXPECTED_RESTORED[index]) <= 1),
+                    RESTORED_PIXELS.every(
+                        (value, index) => Math.abs(value - EXPECTED_RESTORED[index]) <= 1,
+                    ),
                     'Restored named fills match originals',
                 );
                 const RESTORED_BAKE = bakedPixels(ATLAS),
                     REFERENCE_REBAKE = bakedPixels(REFERENCE_ATLAS);
                 CHECK(
-                    RESTORED_BAKE.every((value, index) => Math.abs(value - REFERENCE_REBAKE[index]) <= 1),
+                    RESTORED_BAKE.every(
+                        (value, index) => Math.abs(value - REFERENCE_REBAKE[index]) <= 1,
+                    ),
                     'Restored sprite retains captured paint values',
                 );
                 CHECK(ATLAS.stats.bakeCount === BAKE_COUNT + 1, 'Restore explicitly rebakes once');
@@ -447,11 +589,22 @@ try {
                 CONTEXT.globalCompositeOperation = 'lighter';
                 CONTEXT.fillRect(400, 0, 20, 20);
                 CONTEXT.restore();
-                CHECK(CONTEXT.globalCompositeOperation === 'source-over', 'Additive save/restore preserved');
+                CHECK(
+                    CONTEXT.globalCompositeOperation === 'source-over',
+                    'Additive save/restore preserved',
+                );
                 CONTEXT.fillRect(410, 0, 10, 20);
                 CONTEXT.endFrame();
                 const BLEND_PIXELS = new Uint8Array(480 * 100 * 4);
-                DEVICE.gl.readPixels(0, 0, 480, 100, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, BLEND_PIXELS);
+                DEVICE.gl.readPixels(
+                    0,
+                    0,
+                    480,
+                    100,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    BLEND_PIXELS,
+                );
                 CHECK(
                     Math.abs(BLEND_PIXELS[(95 * 480 + 405) * 4] - 128) <= 1,
                     'Additive blend preserved after named mesh submission',
@@ -466,10 +619,20 @@ try {
                     draw();
                     CONTEXT.endFrame();
                     const PIXELS = new Uint8Array(480 * 100 * 4);
-                    DEVICE.gl.readPixels(0, 0, 480, 100, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                    DEVICE.gl.readPixels(
+                        0,
+                        0,
+                        480,
+                        100,
+                        DEVICE.gl.RGBA,
+                        DEVICE.gl.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
                     return PIXELS;
                 };
-                const SHIFTED = READ_FRAME(() => CONTEXT.drawVectorActor(ACTUAL[0], { matrix: [1, 0, 0, 1, 200, 0] })),
+                const SHIFTED = READ_FRAME(() =>
+                        CONTEXT.drawVectorActor(ACTUAL[0], { matrix: [1, 0, 0, 1, 200, 0] }),
+                    ),
                     CAMERA = READ_FRAME(() => {
                         CONTEXT.save();
                         CONTEXT.setTransform(1, 0, 0, 1, 200, 0);
@@ -477,7 +640,8 @@ try {
                         CONTEXT.restore();
                     });
                 CHECK(
-                    SHIFTED.some((value) => value !== 0) && SHIFTED.every((value, index) => value === CAMERA[index]),
+                    SHIFTED.some((value) => value !== 0) &&
+                        SHIFTED.every((value, index) => value === CAMERA[index]),
                     'Actor matrix composes with the context transform',
                 );
                 const HALF = READ_FRAME(() => {
@@ -486,7 +650,9 @@ try {
                     CONTEXT.drawVectorActor(ACTUAL[0]);
                     CONTEXT.restore();
                 });
-                const EXPLICIT_HALF = READ_FRAME(() => CONTEXT.drawVectorActor(ACTUAL[0], { alpha: 0.5 }));
+                const EXPLICIT_HALF = READ_FRAME(() =>
+                    CONTEXT.drawVectorActor(ACTUAL[0], { alpha: 0.5 }),
+                );
                 CHECK(
                     HALF.every((value, index) => Math.abs(value - EXPLICIT_HALF[index]) <= 1),
                     'Actor honors the context globalAlpha',
@@ -498,9 +664,14 @@ try {
                     depthWriteAlphaThreshold: 0.999,
                 });
                 CONTEXT.endFrame();
-                CHECK(DEVICE.gl.getError() === 0, 'Actor draw accepts depthWriteAlphaThreshold on the CPU pose path');
+                CHECK(
+                    DEVICE.gl.getError() === 0,
+                    'Actor draw accepts depthWriteAlphaThreshold on the CPU pose path',
+                );
                 // The actor silhouette is one ordered batch: outline first, then the unchanged body on top.
-                const PLAIN = READ_FRAME(() => CONTEXT.drawVectorActor(ACTUAL[0], { matrix: [1, 0, 0, 1, 40, 0] })),
+                const PLAIN = READ_FRAME(() =>
+                        CONTEXT.drawVectorActor(ACTUAL[0], { matrix: [1, 0, 0, 1, 40, 0] }),
+                    ),
                     OUTLINED = READ_FRAME(() =>
                         CONTEXT.drawVectorActorSilhouette(ACTUAL[0], {
                             matrix: [1, 0, 0, 1, 40, 0],
@@ -513,11 +684,16 @@ try {
                 for (let at = 0; at < PLAIN.length; at += 4) {
                     if (PLAIN[at + 3] > 250) {
                         CHECK(
-                            [0, 1, 2, 3].every((k) => Math.abs(OUTLINED[at + k] - PLAIN[at + k]) <= 1),
+                            [0, 1, 2, 3].every(
+                                (k) => Math.abs(OUTLINED[at + k] - PLAIN[at + k]) <= 1,
+                            ),
                             'Silhouette keeps the opaque body pixels unchanged',
                         );
                     } else if (PLAIN[at + 3] === 0 && OUTLINED[at + 3] > 200) {
-                        CHECK(OUTLINED[at] + OUTLINED[at + 1] + OUTLINED[at + 2] === 0, 'Silhouette outline is black');
+                        CHECK(
+                            OUTLINED[at] + OUTLINED[at + 1] + OUTLINED[at + 2] === 0,
+                            'Silhouette outline is black',
+                        );
                         outlinePixels++;
                     }
                 }
@@ -533,11 +709,16 @@ try {
                         outlineExpression: 'happy',
                     }),
                 );
-                CHECK(ACTUAL[0].expression === BODY_EXPRESSION, 'outlineExpression restores the body expression');
+                CHECK(
+                    ACTUAL[0].expression === BODY_EXPRESSION,
+                    'outlineExpression restores the body expression',
+                );
                 for (let at = 0; at < PLAIN.length; at += 4) {
                     if (PLAIN[at + 3] > 250) {
                         CHECK(
-                            [0, 1, 2, 3].every((k) => Math.abs(EXPRESSION_OUTLINED[at + k] - PLAIN[at + k]) <= 1),
+                            [0, 1, 2, 3].every(
+                                (k) => Math.abs(EXPRESSION_OUTLINED[at + k] - PLAIN[at + k]) <= 1,
+                            ),
                             'Outline expression keeps the body pixels',
                         );
                     }
@@ -559,19 +740,29 @@ try {
                 CONTEXT.preparePoses();
                 CHECK(typeof V.holdVectorAsset === 'function', 'holdVectorAsset is exported');
                 const HELD = V.holdVectorAsset(CONTEXT, COMPILED[0]);
-                CHECK(HELD.release() === true && HELD.release() === false, 'A hold is released once');
+                CHECK(
+                    HELD.release() === true && HELD.release() === false,
+                    'A hold is released once',
+                );
                 let unknownOptionError = null;
                 try {
-                    V.createVectorSpriteAtlas(CTX, COMPILED[0], { ...ATLAS_OPTIONS, maxAtlasBytes: 1 });
+                    V.createVectorSpriteAtlas(CTX, COMPILED[0], {
+                        ...ATLAS_OPTIONS,
+                        maxAtlasBytes: 1,
+                    });
                 } catch (error) {
                     unknownOptionError = error;
                 }
-                CHECK(/Unknown option: maxAtlasBytes/.test(unknownOptionError?.message ?? ''), 'Unknown atlas option');
+                CHECK(
+                    /Unknown option: maxAtlasBytes/.test(unknownOptionError?.message ?? ''),
+                    'Unknown atlas option',
+                );
                 const CONTEXT_REFERENCE = frame(ACTUAL, palettes);
                 CHECK(
                     BLEND_PIXELS.every(
                         (value, index) =>
-                            Math.floor(index / 4) % 480 >= 160 || Math.abs(value - CONTEXT_REFERENCE[index]) <= 1,
+                            Math.floor(index / 4) % 480 >= 160 ||
+                            Math.abs(value - CONTEXT_REFERENCE[index]) <= 1,
                     ),
                     'VectorContext forwards the same named fill contract',
                 );
@@ -587,7 +778,10 @@ try {
                 for (const ACTOR of [...ACTUAL, ...REFERENCES]) {
                     ACTOR.dispose();
                 }
-                CHECK(MESHES.meshes.size === 0 && MESHES.bytes === 0, 'Dispose releases retained mesh resources');
+                CHECK(
+                    MESHES.meshes.size === 0 && MESHES.bytes === 0,
+                    'Dispose releases retained mesh resources',
+                );
                 CTX.dispose();
                 DEVICE.dispose();
                 return {

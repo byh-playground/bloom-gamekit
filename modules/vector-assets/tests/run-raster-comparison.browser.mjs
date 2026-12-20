@@ -33,7 +33,11 @@ const ROUND_FIXTURE = (status) => ({
     })),
 });
 ACCUMULATOR_CHECK.append('same', 'same condition', ROUND_FIXTURE('partial'));
-const ACCUMULATED_CHECK = ACCUMULATOR_CHECK.append('same', 'same condition', ROUND_FIXTURE('disjoint'));
+const ACCUMULATED_CHECK = ACCUMULATOR_CHECK.append(
+    'same',
+    'same condition',
+    ROUND_FIXTURE('disjoint'),
+);
 assert.equal(ACCUMULATED_CHECK[0].methods[0].measuredFrames, 6);
 assert.equal(ACCUMULATED_CHECK[0].methods[0].gpuMs.count, 1);
 assert.equal(ACCUMULATED_CHECK[0].methods[0].gpuMs.expectedCount, 6);
@@ -55,8 +59,16 @@ const SOURCE = 'modules/vector-assets/assets/seed-scout.svg';
 const COMPILED = await compileVectorAssetFile(SOURCE, SOURCE);
 const LOOP_SOURCE = 'modules/vector-assets/assets/seed-scout-raster-comparison.svg';
 const LOOP_FIXTURE = await compileVectorAssetFile(LOOP_SOURCE, LOOP_SOURCE);
-assert.deepEqual(LOOP_FIXTURE.geometry, COMPILED.geometry, 'Comparison fixture preserves original SVG geometry');
-assert.deepEqual(LOOP_FIXTURE.metadata.clips.bounce, COMPILED.metadata.clips.bounce, 'Original once clip is unchanged');
+assert.deepEqual(
+    LOOP_FIXTURE.geometry,
+    COMPILED.geometry,
+    'Comparison fixture preserves original SVG geometry',
+);
+assert.deepEqual(
+    LOOP_FIXTURE.metadata.clips.bounce,
+    COMPILED.metadata.clips.bounce,
+    'Original once clip is unchanged',
+);
 assert.deepEqual(LOOP_FIXTURE.metadata.clips['transform-repeat'], {
     ...COMPILED.metadata.clips.bounce,
     loop: 'repeat',
@@ -66,11 +78,14 @@ const SKETCH_COMPILED = await compileVectorAssetFile(SKETCH_SOURCE, SKETCH_SOURC
 const SHADER_SOURCE = 'modules/vector-assets/tests/world-shader.svg';
 const SHADER_COMPILED = await compileVectorAssetFile(SHADER_SOURCE, SHADER_SOURCE);
 const RENDERING_URL =
-    'data:text/javascript;base64,' + (await readFile(resolve(ROOT, 'dist/rendering.js'))).toString('base64');
+    'data:text/javascript;base64,' +
+    (await readFile(resolve(ROOT, 'dist/rendering.js'))).toString('base64');
 const VECTOR_URL =
-    'data:text/javascript;base64,' + (await readFile(resolve(ROOT, 'dist/vector-assets.js'))).toString('base64');
+    'data:text/javascript;base64,' +
+    (await readFile(resolve(ROOT, 'dist/vector-assets.js'))).toString('base64');
 const ASSET_URL =
-    'data:text/javascript;base64,' + Buffer.from(compiledAssetModuleSource(COMPILED, 'asset')).toString('base64');
+    'data:text/javascript;base64,' +
+    Buffer.from(compiledAssetModuleSource(COMPILED, 'asset')).toString('base64');
 const SKETCH_URL =
     'data:text/javascript;base64,' +
     Buffer.from(compiledAssetModuleSource(SKETCH_COMPILED, 'asset')).toString('base64');
@@ -80,7 +95,9 @@ const SHADER_URL =
 await buildPreviews(ROOT);
 const BROWSER = await chromium.launch({
     headless: true,
-    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+        : {}),
     ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
 });
 const ERRORS = [];
@@ -97,10 +114,16 @@ try {
     PREVIEW_PAGE.on('pageerror', (error) => ERRORS.push('preview: ' + SCRUB(error.stack)));
     PREVIEW_PAGE.on('console', (message) => {
         if (message.type() === 'warning' || message.type() === 'error') {
-            CONSOLE_MESSAGES.push({ stage: 'preview', type: message.type(), text: SCRUB(message.text()) });
+            CONSOLE_MESSAGES.push({
+                stage: 'preview',
+                type: message.type(),
+                text: SCRUB(message.text()),
+            });
         }
     });
-    await PREVIEW_PAGE.goto(pathToFileURL(resolve(ROOT, 'dist/previews/vector-raster-comparison.html')).href);
+    await PREVIEW_PAGE.goto(
+        pathToFileURL(resolve(ROOT, 'dist/previews/vector-raster-comparison.html')).href,
+    );
     await PREVIEW_PAGE.waitForFunction(
         () => window.__rasterComparison?.ready || window.__rasterComparison?.error,
         null,
@@ -207,7 +230,12 @@ try {
                     }
                 }
             }
-            PREWARM_CASES.push({ resolution: RESOLUTION, interval: INTERVAL, baseline: BASELINE, switches: SWITCHES });
+            PREWARM_CASES.push({
+                resolution: RESOLUTION,
+                interval: INTERVAL,
+                baseline: BASELINE,
+                switches: SWITCHES,
+            });
         }
         DEMO.setMode('vector');
         DEMO.setClip('transform-repeat');
@@ -317,7 +345,9 @@ try {
                 foreground++;
                 let channelMax = 0;
                 for (let channel = 0; channel < 4; channel++) {
-                    const DELTA = Math.abs(vector.pixels[offset + channel] - raster.pixels[offset + channel]);
+                    const DELTA = Math.abs(
+                        vector.pixels[offset + channel] - raster.pixels[offset + channel],
+                    );
                     difference += DELTA;
                     channelMax = Math.max(channelMax, DELTA);
                 }
@@ -432,13 +462,19 @@ try {
             partBytes: BASIC_FRAME.preparation.partAtlasBytes,
             rasterDraws: BASIC_FRAME.rasterResult.rasterDraws,
             methods: BASIC_MEASUREMENT.methods.map((method) => method.mode),
-            historyModes: BASIC_HISTORY.map((condition) => condition.methods.map((method) => method.mode)),
+            historyModes: BASIC_HISTORY.map((condition) =>
+                condition.methods.map((method) => method.mode),
+            ),
             historyKeys: BASIC_HISTORY.map((condition) => JSON.parse(condition.key).paths),
             partCardDisplay: getComputedStyle(document.getElementById('raster-card')).display,
-            stableGeneration: BEFORE_RESELECT.preparation.generation === AFTER_RESELECT.preparation.generation,
-            stableImages: BEFORE_RESELECT.imageTexUploadCount === AFTER_RESELECT.imageTexUploadCount,
+            stableGeneration:
+                BEFORE_RESELECT.preparation.generation === AFTER_RESELECT.preparation.generation,
+            stableImages:
+                BEFORE_RESELECT.imageTexUploadCount === AFTER_RESELECT.imageTexUploadCount,
             stableBakeCounts:
-                JSON.stringify(BEFORE_RESELECT.preparation.entries.map((entry) => entry.bakeCount)) ===
+                JSON.stringify(
+                    BEFORE_RESELECT.preparation.entries.map((entry) => entry.bakeCount),
+                ) ===
                 JSON.stringify(AFTER_RESELECT.preparation.entries.map((entry) => entry.bakeCount)),
         };
         document.getElementById('accumulate-reset').click();
@@ -450,7 +486,11 @@ try {
         return {
             frames: FRAMES,
             liveHud: LIVE_HUD,
-            pathSelection: { defaults: DEFAULT_PATHS, advanced: ADVANCED_PATHS, basic: BASIC_PATHS },
+            pathSelection: {
+                defaults: DEFAULT_PATHS,
+                advanced: ADVANCED_PATHS,
+                basic: BASIC_PATHS,
+            },
             sameResolution: SAME_RESOLUTION,
             opacity: OPACITY,
             prewarmCases: PREWARM_CASES,
@@ -498,7 +538,9 @@ try {
     assert.equal(preview.pathSelection.basic.stableBakeCounts, true);
     for (const HUD of preview.liveHud) {
         assert.ok(
-            HUD.frameText.startsWith(HUD.mode.startsWith('split') ? 'Shared visible paths' : 'Current full viewport'),
+            HUD.frameText.startsWith(
+                HUD.mode.startsWith('split') ? 'Shared visible paths' : 'Current full viewport',
+            ),
         );
         for (const CARD of HUD.cards) {
             if (HUD.mode === CARD.side) {
@@ -542,7 +584,9 @@ try {
             new Set(['neutral', 'happy', 'surprised']),
         );
         assert.ok(PREPARATION.entries.every((entry) => entry.ready && entry.bakeCount === 1));
-        assert.ok(PREPARATION.allocatedBytes > 0 && PREPARATION.allocatedBytes <= PREPARATION.budgetBytes);
+        assert.ok(
+            PREPARATION.allocatedBytes > 0 && PREPARATION.allocatedBytes <= PREPARATION.budgetBytes,
+        );
         assert.ok(Number.isSafeInteger(CASE.baseline.imageTexUploadCount));
         assert.ok(Number.isSafeInteger(CASE.baseline.imageTexUploadBytes));
         const BAKE_COUNTS = PREPARATION.entries.map((entry) => entry.bakeCount);
@@ -553,7 +597,11 @@ try {
             assert.equal(SWITCH.vectorFallbacks, 0, LABEL);
             assert.equal(SWITCH.preparationStatus, 'ready', LABEL);
             assert.equal(SWITCH.generation, PREPARATION.generation, LABEL);
-            assert.deepEqual(SWITCH.bakeCounts, BAKE_COUNTS, `${LABEL}: no bake during prepared playback`);
+            assert.deepEqual(
+                SWITCH.bakeCounts,
+                BAKE_COUNTS,
+                `${LABEL}: no bake during prepared playback`,
+            );
             assert.equal(
                 SWITCH.imageTexUploadCount,
                 CASE.baseline.imageTexUploadCount,
@@ -581,8 +629,14 @@ try {
         preview.layoutCases.one.layout.positions,
         preview.layoutCases.hundred.layout.positions.slice(0, 1),
     );
-    assert.deepEqual(preview.layoutCases.hundred.layout.positions, preview.layoutCases.fiveHundred.layout.positions);
-    assert.deepEqual(preview.layoutCases.fiveHundred.layout.positions, preview.layoutCases.thousand.layout.positions);
+    assert.deepEqual(
+        preview.layoutCases.hundred.layout.positions,
+        preview.layoutCases.fiveHundred.layout.positions,
+    );
+    assert.deepEqual(
+        preview.layoutCases.fiveHundred.layout.positions,
+        preview.layoutCases.thousand.layout.positions,
+    );
     for (const CACHE of preview.layoutCases.caches) {
         assert.deepEqual(
             CACHE,
@@ -617,7 +671,11 @@ try {
     );
     for (const FRAME of [QUALITY.low, QUALITY.high, QUALITY.standardAfter]) {
         assert.equal(FRAME.quality.strokeArcDivisions, 2);
-        assert.equal(FRAME.quality.compileWallMs, null, 'Loader does not claim a compiler-only duration');
+        assert.equal(
+            FRAME.quality.compileWallMs,
+            null,
+            'Loader does not claim a compiler-only duration',
+        );
         assert.equal(FRAME.quality.loadStatus, 'ready');
         assert.equal(
             FRAME.sourceSha256,
@@ -630,27 +688,53 @@ try {
             'Quality switch preserves scene and animation state',
         );
         assert.equal(FRAME.vectorGpuPoses, 100);
-        assert.equal(FRAME.tradeoff.activeCpuSourceGeometryBytes, FRAME.quality.cpuSourceGeometryBytes);
-        assert.equal(FRAME.tradeoff.paths.vector.uniqueVerticesPerActor, FRAME.quality.sourceVertexCount);
+        assert.equal(
+            FRAME.tradeoff.activeCpuSourceGeometryBytes,
+            FRAME.quality.cpuSourceGeometryBytes,
+        );
+        assert.equal(
+            FRAME.tradeoff.paths.vector.uniqueVerticesPerActor,
+            FRAME.quality.sourceVertexCount,
+        );
         assert.equal(FRAME.tradeoff.paths.vector.logicalRgbaBytes, 0);
         assert.equal(FRAME.tradeoff.paths.vector.initialPrepareMs, null);
         assert.ok(FRAME.tradeoff.paths.raster.logicalRgbaBytes > 0);
         assert.ok(FRAME.tradeoff.paths.sprite.logicalRgbaBytes > 0);
-        assert.equal(FRAME.cache.imageTexUploadCount, QUALITY.standardBefore.cache.imageTexUploadCount);
-        assert.equal(FRAME.cache.imageTexUploadBytes, QUALITY.standardBefore.cache.imageTexUploadBytes);
+        assert.equal(
+            FRAME.cache.imageTexUploadCount,
+            QUALITY.standardBefore.cache.imageTexUploadCount,
+        );
+        assert.equal(
+            FRAME.cache.imageTexUploadBytes,
+            QUALITY.standardBefore.cache.imageTexUploadBytes,
+        );
     }
     assert.ok(QUALITY.low.quality.loadWallMs > 0);
     assert.ok(QUALITY.high.quality.loadWallMs > 0);
     assert.ok(QUALITY.high.quality.sourceVertexCount > QUALITY.low.quality.sourceVertexCount);
     assert.ok(QUALITY.high.quality.expressionTriangles > QUALITY.low.quality.expressionTriangles);
-    assert.ok(QUALITY.high.quality.cpuSourceGeometryBytes > QUALITY.low.quality.cpuSourceGeometryBytes);
-    assert.ok(QUALITY.standardAfter.quality.sourceVertexCount >= QUALITY.low.quality.sourceVertexCount);
-    assert.ok(QUALITY.standardAfter.quality.sourceVertexCount <= QUALITY.high.quality.sourceVertexCount);
+    assert.ok(
+        QUALITY.high.quality.cpuSourceGeometryBytes > QUALITY.low.quality.cpuSourceGeometryBytes,
+    );
+    assert.ok(
+        QUALITY.standardAfter.quality.sourceVertexCount >= QUALITY.low.quality.sourceVertexCount,
+    );
+    assert.ok(
+        QUALITY.standardAfter.quality.sourceVertexCount <= QUALITY.high.quality.sourceVertexCount,
+    );
     assert.equal(QUALITY.low.cache.compileCount, QUALITY.standardBefore.cache.compileCount + 1);
     assert.equal(QUALITY.high.cache.compileCount, QUALITY.low.cache.compileCount + 1);
     assert.equal(QUALITY.standardAfter.cache.compileCount, QUALITY.high.cache.compileCount);
-    assert.deepEqual(QUALITY.highReselected.cache, QUALITY.high.cache, 'Reselecting high does not recompile or rebake');
-    assert.deepEqual(QUALITY.highNormalFrame.cache, QUALITY.high.cache, 'Ordinary frames do not recompile or rebake');
+    assert.deepEqual(
+        QUALITY.highReselected.cache,
+        QUALITY.high.cache,
+        'Reselecting high does not recompile or rebake',
+    );
+    assert.deepEqual(
+        QUALITY.highNormalFrame.cache,
+        QUALITY.high.cache,
+        'Ordinary frames do not recompile or rebake',
+    );
     assert.equal(QUALITY.paths.length, 2);
     for (const PATH of QUALITY.paths) {
         assert.ok(['low', 'high'].includes(PATH.preset));
@@ -708,17 +792,26 @@ try {
         assert.ok(METHOD.cpuTotalMs.p50 >= 0 && METHOD.cpuTotalMs.p95 >= 0);
         assert.ok(METHOD.submitMs.p50 >= 0 && METHOD.submitMs.p95 >= 0);
         assert.ok(
-            ['available', 'partial', 'unsupported', 'pending', 'unavailable', 'disjoint'].includes(METHOD.gpuMs.status),
+            ['available', 'partial', 'unsupported', 'pending', 'unavailable', 'disjoint'].includes(
+                METHOD.gpuMs.status,
+            ),
         );
     }
     await PREVIEW_PAGE.close();
 
-    const PAGE = await BROWSER.newPage({ viewport: { width: 384, height: 384 }, deviceScaleFactor: 1 });
+    const PAGE = await BROWSER.newPage({
+        viewport: { width: 384, height: 384 },
+        deviceScaleFactor: 1,
+    });
     directPage = PAGE;
     PAGE.on('pageerror', (error) => ERRORS.push('direct: ' + SCRUB(error.stack)));
     PAGE.on('console', (message) => {
         if (message.type() === 'warning' || message.type() === 'error') {
-            CONSOLE_MESSAGES.push({ stage: 'direct', type: message.type(), text: SCRUB(message.text()) });
+            CONSOLE_MESSAGES.push({
+                stage: 'direct',
+                type: message.type(),
+                text: SCRUB(message.text()),
+            });
         }
     });
     await PAGE.setContent('<canvas width="384" height="384"></canvas>');
@@ -742,7 +835,10 @@ try {
                 CONTEXT = new R.VectorContext(DEVICE),
                 MESHES = CONTEXT.acquireMeshRenderer(),
                 PLAYER = V.createVectorActor(CONTEXT, COMPILED_ASSET, { clip: 'bounce' }),
-                ATLAS = V.createVectorRasterAtlas(CONTEXT, COMPILED_ASSET, { pixelsPerUnit: 4, padding: 2 }),
+                ATLAS = V.createVectorRasterAtlas(CONTEXT, COMPILED_ASSET, {
+                    pixelsPerUnit: 4,
+                    padding: 2,
+                }),
                 GL = DEVICE.gl;
             let stage = 'initial-assets';
             const CHECK_GL = (label) => {
@@ -782,7 +878,12 @@ try {
                 }
                 GL.disable(GL.SCISSOR_TEST);
             };
-            const BEGIN = (background, width = WIDTH, height = HEIGHT, label = `frame:${background}`) => {
+            const BEGIN = (
+                background,
+                width = WIDTH,
+                height = HEIGHT,
+                label = `frame:${background}`,
+            ) => {
                 STAGE(label);
                 CONTEXT.beginFrame({
                     width,
@@ -817,7 +918,10 @@ try {
                 BEGIN(background, WIDTH, HEIGHT, `${kind}:${background}:zoom${zoom}`);
                 PLAYER.seek(130);
                 const DRAW_OPTIONS = { projection: PROJECTION, matrix: MATRIX(zoom), ...options };
-                const RESULT = kind === 'raster' ? ATLAS.draw(PLAYER, DRAW_OPTIONS) : PLAYER.draw(DRAW_OPTIONS);
+                const RESULT =
+                    kind === 'raster'
+                        ? ATLAS.draw(PLAYER, DRAW_OPTIONS)
+                        : PLAYER.draw(DRAW_OPTIONS);
                 const PIXELS = END();
                 return { result: RESULT, pixels: PIXELS, poses: MESHES.poseStats() };
             };
@@ -924,22 +1028,35 @@ try {
             PLAYER.setBasePose(COMPILED_ASSET.metadata.parts[0].id, { opacity: 1 });
             FALLBACKS.globalOpacity = RENDER('raster', 'black', 1, { alpha: 0.5 }).result;
             FALLBACKS.colorOpacity = RENDER('raster', 'black', 1, { color: [1, 1, 1, 0.5] }).result;
-            const LIMIT = V.createVectorRasterAtlas(CONTEXT, COMPILED_ASSET, { pixelsPerUnit: 100000 });
+            const LIMIT = V.createVectorRasterAtlas(CONTEXT, COMPILED_ASSET, {
+                pixelsPerUnit: 100000,
+            });
             BEGIN('black');
-            FALLBACKS.atlasLimit = LIMIT.draw(PLAYER, { projection: PROJECTION, matrix: MATRIX(1) });
+            FALLBACKS.atlasLimit = LIMIT.draw(PLAYER, {
+                projection: PROJECTION,
+                matrix: MATRIX(1),
+            });
             END();
             LIMIT.dispose();
             const ORIGINAL_CREATE = DEVICE.createTextureLayerTarget;
             DEVICE.createTextureLayerTarget = () => {
                 throw new Error('Injected raster target allocation failure');
             };
-            const FAULT_ATLAS = V.createVectorRasterAtlas(CONTEXT, COMPILED_ASSET, { pixelsPerUnit: 3 });
+            const FAULT_ATLAS = V.createVectorRasterAtlas(CONTEXT, COMPILED_ASSET, {
+                pixelsPerUnit: 3,
+            });
             BEGIN('black');
-            FALLBACKS.bakeFailed = FAULT_ATLAS.draw(PLAYER, { projection: PROJECTION, matrix: MATRIX(1) });
+            FALLBACKS.bakeFailed = FAULT_ATLAS.draw(PLAYER, {
+                projection: PROJECTION,
+                matrix: MATRIX(1),
+            });
             END();
             DEVICE.createTextureLayerTarget = ORIGINAL_CREATE;
             BEGIN('black');
-            const RECOVERED = FAULT_ATLAS.draw(PLAYER, { projection: PROJECTION, matrix: MATRIX(1) });
+            const RECOVERED = FAULT_ATLAS.draw(PLAYER, {
+                projection: PROJECTION,
+                matrix: MATRIX(1),
+            });
             END();
             FAULT_ATLAS.dispose();
             window.__rasterPartial = {
@@ -972,7 +1089,11 @@ try {
                 sourceDurationMs: COMPILED_ASSET.metadata.clips.bounce.durationMs,
                 backend: SPRITE_BAKE.backend,
             };
-            const SPRITE = R.createSpriteAnimation(CONTEXT, SPRITE_BAKER.region, SPRITE_BAKER.definition);
+            const SPRITE = R.createSpriteAnimation(
+                CONTEXT,
+                SPRITE_BAKER.region,
+                SPRITE_BAKER.definition,
+            );
             CHECK_GL('after create seed sprite');
 
             const SPRITE_PLAYER = SPRITE.createActor({ clip: 'bounce' }),
@@ -1034,7 +1155,9 @@ try {
                     sampleIntervalMs: 300,
                     pixelsPerUnit: 4,
                 }),
-                SKETCH_PLAYER = V.createVectorActor(CONTEXT, SKETCH_COMPILED_ASSET, { clip: 'idle' });
+                SKETCH_PLAYER = V.createVectorActor(CONTEXT, SKETCH_COMPILED_ASSET, {
+                    clip: 'idle',
+                });
             CHECK_GL('after sketch-baker-plan');
             BEGIN('black');
             const SKETCH_BAKE = SKETCH_BAKER.bake();
@@ -1042,7 +1165,10 @@ try {
             const EMPTY_SKETCH_BACKGROUND = BACKGROUND('black');
             BEGIN('black');
             SKETCH_PLAYER.seek(450);
-            SKETCH_PLAYER.draw({ projection: PROJECTION, matrix: MATRIX_FOR(SKETCH_COMPILED_ASSET.viewBox, 1) });
+            SKETCH_PLAYER.draw({
+                projection: PROJECTION,
+                matrix: MATRIX_FOR(SKETCH_COMPILED_ASSET.viewBox, 1),
+            });
             const SKETCH_VECTOR = END();
             const SKETCH_COMPARISON = {
                 backend: SKETCH_BAKE.backend,
@@ -1052,7 +1178,11 @@ try {
                 frameCount: SKETCH_BAKER.stats.frameCount,
                 bakeCount: SKETCH_BAKER.stats.bakeCount,
                 allocatedBytes: SKETCH_BAKER.stats.allocatedBytes,
-                vectorForegroundPixels: COMPARE(EMPTY_SKETCH_BACKGROUND, SKETCH_VECTOR, SKETCH_VECTOR).foregroundPixels,
+                vectorForegroundPixels: COMPARE(
+                    EMPTY_SKETCH_BACKGROUND,
+                    SKETCH_VECTOR,
+                    SKETCH_VECTOR,
+                ).foregroundPixels,
             };
             SKETCH_PLAYER.dispose();
             SKETCH_BAKER.dispose();
@@ -1078,7 +1208,12 @@ try {
             CONTEXT.endFrame();
             const BEFORE_RESTORE = ATLAS.stats.bakeCount;
             const LOSE = GL.getExtension('WEBGL_lose_context');
-            let restore = { supported: Boolean(LOSE), before: BEFORE_RESTORE, after: null, backend: null };
+            let restore = {
+                supported: Boolean(LOSE),
+                before: BEFORE_RESTORE,
+                after: null,
+                backend: null,
+            };
             if (LOSE) {
                 const RESTORED = new Promise((resolve) =>
                     CANVAS.addEventListener('webglcontextrestored', resolve, { once: true }),
@@ -1088,7 +1223,9 @@ try {
                 LOSE.restoreContext();
                 await Promise.race([
                     RESTORED,
-                    new Promise((_, reject) => setTimeout(() => reject(new Error('Context restore timed out')), 8000)),
+                    new Promise((_, reject) =>
+                        setTimeout(() => reject(new Error('Context restore timed out')), 8000),
+                    ),
                 ]);
                 await new Promise((resolve) => setTimeout(resolve, 0));
                 BEGIN('black');
@@ -1096,7 +1233,11 @@ try {
                 const SPRITE_RESULT = SPRITE_BAKER.bake();
                 END();
                 BEGIN('black');
-                SPRITE_PLAYER.draw({ timeMs: SAMPLE_TIME, projection: PROJECTION, matrix: SPRITE_MATRIX });
+                SPRITE_PLAYER.draw({
+                    timeMs: SAMPLE_TIME,
+                    projection: PROJECTION,
+                    matrix: SPRITE_MATRIX,
+                });
                 const RESTORED_SPRITE_PIXELS = END();
                 restore = {
                     supported: true,
@@ -1105,7 +1246,11 @@ try {
                     backend: RESULT.backend,
                     spriteBackend: SPRITE_RESULT.backend,
                     spriteBakeCount: SPRITE_BAKER.stats.bakeCount,
-                    spritePixels: COMPARE(EMPTY_SPRITE_BACKGROUND, SPRITE_PIXELS, RESTORED_SPRITE_PIXELS),
+                    spritePixels: COMPARE(
+                        EMPTY_SPRITE_BACKGROUND,
+                        SPRITE_PIXELS,
+                        RESTORED_SPRITE_PIXELS,
+                    ),
                 };
             }
             SPRITE_PLAYER.dispose();
@@ -1178,7 +1323,13 @@ try {
     }
     assert.ok(direct.expressionComparisons.every((comparison) => comparison.faceVisible !== false));
     assert.equal(direct.expressionComparisons.at(-1).childStillVisible, true);
-    for (const REASON of ['opacityChannel', 'baseOpacity', 'globalOpacity', 'atlasLimit', 'bakeFailed']) {
+    for (const REASON of [
+        'opacityChannel',
+        'baseOpacity',
+        'globalOpacity',
+        'atlasLimit',
+        'bakeFailed',
+    ]) {
         assert.equal(direct.fallbacks[REASON]?.reason, REASON);
     }
     assert.equal(direct.fallbacks.colorOpacity.reason, 'globalOpacity');
@@ -1192,11 +1343,17 @@ try {
     assert.equal(direct.spriteCache.frameCount, 4);
     assert.equal(direct.spriteComparison.frameIndex, 1);
     assert.ok(direct.spriteComparison.foregroundPixels > 100);
-    assert.ok(direct.spriteComparison.meanForegroundChannelError <= 5, JSON.stringify(direct.spriteComparison));
+    assert.ok(
+        direct.spriteComparison.meanForegroundChannelError <= 5,
+        JSON.stringify(direct.spriteComparison),
+    );
     assert.equal(direct.spriteEndComparison.frameIndex, direct.spriteCache.frameCount - 1);
     assert.equal(direct.spriteEndComparison.sampleTimeMs, direct.spriteCache.sourceDurationMs);
     assert.ok(direct.spriteEndComparison.foregroundPixels > 100);
-    assert.ok(direct.spriteEndComparison.meanForegroundChannelError <= 5, JSON.stringify(direct.spriteEndComparison));
+    assert.ok(
+        direct.spriteEndComparison.meanForegroundChannelError <= 5,
+        JSON.stringify(direct.spriteEndComparison),
+    );
     assert.equal(direct.sketchComparison.backend, 'vector');
     assert.equal(direct.sketchComparison.reason, 'timeDependentMorph');
     assert.equal(direct.sketchComparison.texture, null);
@@ -1228,7 +1385,9 @@ try {
     const REPORT = {
         sourceHead: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
         sourceDirty: Boolean(
-            execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8' }).trim(),
+            execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+                encoding: 'utf8',
+            }).trim(),
         ),
         sourceSha256: COMPILED.sourceSha256,
         execution:
@@ -1246,7 +1405,10 @@ try {
         consoleMessages: CONSOLE_MESSAGES,
     };
     await mkdir(resolve(ROOT, 'test-results'), { recursive: true });
-    await writeFile(resolve(ROOT, 'test-results/raster-comparison.json'), JSON.stringify(REPORT, null, 2));
+    await writeFile(
+        resolve(ROOT, 'test-results/raster-comparison.json'),
+        JSON.stringify(REPORT, null, 2),
+    );
     console.log(JSON.stringify(REPORT, null, 2));
 } catch (error) {
     const STAGE = directPage
@@ -1262,11 +1424,18 @@ try {
         consoleMessages: CONSOLE_MESSAGES,
         preview,
         directScene: direct,
-        debug: directPage ? await directPage.evaluate(() => window.__rasterDebug ?? null).catch(() => null) : null,
-        partial: directPage ? await directPage.evaluate(() => window.__rasterPartial ?? null).catch(() => null) : null,
+        debug: directPage
+            ? await directPage.evaluate(() => window.__rasterDebug ?? null).catch(() => null)
+            : null,
+        partial: directPage
+            ? await directPage.evaluate(() => window.__rasterPartial ?? null).catch(() => null)
+            : null,
     };
     await mkdir(resolve(ROOT, 'test-results'), { recursive: true });
-    await writeFile(resolve(ROOT, 'test-results/raster-comparison-failure.json'), JSON.stringify(FAILURE, null, 2));
+    await writeFile(
+        resolve(ROOT, 'test-results/raster-comparison-failure.json'),
+        JSON.stringify(FAILURE, null, 2),
+    );
     error.message = `Raster comparison failed at ${STAGE}: ${FAILURE.message}`;
     error.stack = `Error: ${error.message}\nSee test-results/raster-comparison-failure.json for the scrubbed diagnostic stack.`;
     throw error;

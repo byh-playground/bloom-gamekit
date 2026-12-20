@@ -15,7 +15,9 @@ export async function compileVectorAssetFile(svgPath, sourcePath = 'asset.svg', 
 }
 function javascriptValue(value) {
     if (value instanceof Float32Array || value instanceof Uint16Array) {
-        const BYTES = Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64');
+        const BYTES = Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString(
+            'base64',
+        );
         const CONSTRUCTOR = value instanceof Float32Array ? 'Float32Array' : 'Uint16Array';
         return (
             '(()=>{const b=atob(' +
