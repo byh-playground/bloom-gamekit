@@ -90,15 +90,25 @@ export async function exerciseSave(page) {
             ),
             preserved: localStorage.getItem(`${PREFIX}team`),
         };
-        RESULT.reset = { data: await BROKEN.reset(), locked: BROKEN.locked, revision: BROKEN.revision };
+        RESULT.reset = {
+            data: await BROKEN.reset(),
+            locked: BROKEN.locked,
+            revision: BROKEN.revision,
+        };
         await BROKEN.update((draft) => {
             draft.credits = 2;
         });
         RESULT.reset.stored = JSON.parse(localStorage.getItem(`${PREFIX}team`));
         RESULT.resetReadable = { data: await MEMORY.reset(), revision: MEMORY.revision };
-        localStorage.setItem(`${PREFIX}team`, JSON.stringify({ schema: 9, revision: 0, name: 'x', credits: 1 }));
+        localStorage.setItem(
+            `${PREFIX}team`,
+            JSON.stringify({ schema: 9, revision: 0, name: 'x', credits: 1 }),
+        );
         RESULT.future = await CATCH(CREATE_SAVE(OPTIONS(LOCAL_STORAGE({ prefix: PREFIX }))).load());
-        localStorage.setItem(`${PREFIX}team`, JSON.stringify({ schema: 1, revision: 3, name: 'red', gold: 5 }));
+        localStorage.setItem(
+            `${PREFIX}team`,
+            JSON.stringify({ schema: 1, revision: 3, name: 'red', gold: 5 }),
+        );
         const MIGRATED = CREATE_SAVE(
             OPTIONS(LOCAL_STORAGE({ prefix: PREFIX }), {
                 version: 2,
@@ -110,7 +120,12 @@ export async function exerciseSave(page) {
             revision: MIGRATED.revision,
             stored: JSON.parse(localStorage.getItem(`${PREFIX}team`)),
         };
-        const MALFORMED_OLD = JSON.stringify({ schema: 1, revision: 7, name: 'red', gold: 'broken' });
+        const MALFORMED_OLD = JSON.stringify({
+            schema: 1,
+            revision: 7,
+            name: 'red',
+            gold: 'broken',
+        });
         localStorage.setItem(`${PREFIX}team`, MALFORMED_OLD);
         const MIGRATION_ERROR = new TypeError('old gold must be an integer'),
             FAILED_MIGRATION = CREATE_SAVE(
@@ -162,9 +177,18 @@ export async function exerciseSave(page) {
         { error: 'conflict', notices: [1], data: { name: 'blue', credits: 10 } },
         'the stale tab is told and writes nothing',
     );
-    assert.deepEqual(R.afterReload, { b: { name: 'blue', credits: 8 }, a: { name: 'blue', credits: 8 }, revision: 2 });
+    assert.deepEqual(R.afterReload, {
+        b: { name: 'blue', credits: 8 },
+        a: { name: 'blue', credits: 8 },
+        revision: 2,
+    });
     assert.equal(R.closed, 'closed');
-    assert.deepEqual(R.unreadable, { load: 'unreadable', locked: true, update: 'unreadable', preserved: '{broken' });
+    assert.deepEqual(R.unreadable, {
+        load: 'unreadable',
+        locked: true,
+        update: 'unreadable',
+        preserved: '{broken',
+    });
     assert.deepEqual(
         R.reset,
         {

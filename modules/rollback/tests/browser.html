@@ -66,8 +66,8 @@
     </style>
     <h1>Rollback netcode · real WebRTC check</h1>
     <p>
-        Two browser pages exchange binary packets over real RTCPeerConnections. The simulation is compared with an
-        offline integer oracle.
+        Two browser pages exchange binary packets over real RTCPeerConnections. The simulation is
+        compared with an offline integer oracle.
     </p>
     <div id="status">Waiting for the browser verification script.</div>
     <div class="cards">
@@ -121,7 +121,8 @@
                     }
                     targetState[5]++;
                     targetState[6] += COMMAND.payload[0] + index * 100;
-                    targetState[7] = (Math.imul(targetState[7], 31) + COMMAND.sequence + COMMAND.payload[0]) | 0;
+                    targetState[7] =
+                        (Math.imul(targetState[7], 31) + COMMAND.sequence + COMMAND.payload[0]) | 0;
                 }
             }
             targetState[4]++;
@@ -132,14 +133,25 @@
                     if (capture) {
                         SIMULATION_COST.saves++;
                     }
-                    out.write(new Uint8Array(targetState.buffer, targetState.byteOffset, targetState.byteLength));
+                    out.write(
+                        new Uint8Array(
+                            targetState.buffer,
+                            targetState.byteOffset,
+                            targetState.byteLength,
+                        ),
+                    );
                 },
                 load(bytes) {
                     if (bytes.byteLength !== targetState.byteLength) {
                         throw new Error('Invalid snapshot shape');
                     }
                     targetState.set(
-                        new Int32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)),
+                        new Int32Array(
+                            bytes.buffer.slice(
+                                bytes.byteOffset,
+                                bytes.byteOffset + bytes.byteLength,
+                            ),
+                        ),
                     );
                 },
                 validateSnapshot: (bytes) => bytes.byteLength === targetState.byteLength,
@@ -147,7 +159,9 @@
                     simulate(targetState, frame);
                     if (capture) {
                         SIMULATION_COST.steps++;
-                        SIMULATION_COST.predicted += frame.inputs.filter((input) => input.predicted).length;
+                        SIMULATION_COST.predicted += frame.inputs.filter(
+                            (input) => input.predicted,
+                        ).length;
                         SIMULATION_COST.resimulated += Number(!!frame.resimulating);
                         TICK_RATES.add(frame.tickRate);
                         for (const INPUT_FRAME of frame.inputs) {
@@ -340,7 +354,10 @@
                 const SAVES_BEFORE_REPORT = SIMULATION_COST.saves;
                 const UNIQUE_COMMANDS = [
                     ...new Map(
-                        EXECUTED_COMMANDS.map((command) => [`${command.playerId}:${command.sequence}`, command]),
+                        EXECUTED_COMMANDS.map((command) => [
+                            `${command.playerId}:${command.sequence}`,
+                            command,
+                        ]),
                     ).values(),
                 ];
                 const EXPECTED = new Int32Array(8);
@@ -352,7 +369,8 @@
                             playerId,
                             input: input(playerId, tick),
                             commands: UNIQUE_COMMANDS.filter(
-                                (command) => command.playerId === playerId && command.executeTick === tick,
+                                (command) =>
+                                    command.playerId === playerId && command.executeTick === tick,
                             ).map((command) => ({
                                 ...command,
                                 payload: new Uint8Array(command.payload),
@@ -370,7 +388,8 @@
                         inputChannel.readyState === 'open' &&
                         controlChannel.readyState === 'open' &&
                         peer.connectionState === 'connected',
-                    inputChannelUnreliable: inputChannel.ordered === false && inputChannel.maxRetransmits === 0,
+                    inputChannelUnreliable:
+                        inputChannel.ordered === false && inputChannel.maxRetransmits === 0,
                     controlChannelReliable: controlChannel.ordered === true,
                     oracle: [...EXPECTED].every((value, index) => value === STATE[index]),
                     fixedTickRate: TICK_RATES.size === 1 && TICK_RATES.has(60),
@@ -391,7 +410,8 @@
                             session.metrics.recoveries === 0),
                     lockstepSparseSnapshots:
                         mode !== 'lockstep' ||
-                        SAVES_BEFORE_REPORT === 1 + Math.floor(target / session.profile.checksumInterval),
+                        SAVES_BEFORE_REPORT ===
+                            1 + Math.floor(target / session.profile.checksumInterval),
                 };
                 const PASSED = Object.values(CHECKS).every(Boolean);
                 const STATUS = document.getElementById('status');

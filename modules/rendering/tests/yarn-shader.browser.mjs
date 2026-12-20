@@ -167,7 +167,17 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                             LEFT = 12 + (SIZE + 24) / 2 - 80 * SCALE,
                             TOP = 12 + (SIZE + 24) / 2 - 90 * SCALE;
                         const TRANSFORM = [SCALE, 0, 0, SCALE, LEFT, TOP];
-                        const PROJECTION = [2 / (SIZE + 24), 0, 0, 0, -2 / (SIZE + 24), 0, -1, 1, 1];
+                        const PROJECTION = [
+                            2 / (SIZE + 24),
+                            0,
+                            0,
+                            0,
+                            -2 / (SIZE + 24),
+                            0,
+                            -1,
+                            1,
+                            1,
+                        ];
                         SURFACES.drawSurface(SURFACE, {
                             projection: PROJECTION,
                             transform: TRANSFORM,
@@ -232,7 +242,8 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                                 }
                             }
                         }
-                        const OUTSIDE_AT = (CANVAS.height - 2) * CANVAS.width * 4 + (CANVAS.width - 2) * 4;
+                        const OUTSIDE_AT =
+                            (CANVAS.height - 2) * CANVAS.width * 4 + (CANVAS.width - 2) * 4;
                         const OUTSIDE = PIXELS[OUTSIDE_AT + 3];
                         return {
                             size: SIZE,
@@ -271,7 +282,10 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                             ...RENDER(),
                             state: SURFACES.stats().state,
                         };
-                        if (!SURFACES.deleteSurface(SURFACE) || SURFACES.stats().surfaceCount !== 0) {
+                        if (
+                            !SURFACES.deleteSurface(SURFACE) ||
+                            SURFACES.stats().surfaceCount !== 0
+                        ) {
                             throw new Error('Surface disposal failed');
                         }
                         SURFACES.dispose();
@@ -280,7 +294,10 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                         }
                         DEVICE.dispose();
                     } else {
-                        if (!SURFACES.deleteSurface(SURFACE) || SURFACES.stats().surfaceCount !== 0) {
+                        if (
+                            !SURFACES.deleteSurface(SURFACE) ||
+                            SURFACES.stats().surfaceCount !== 0
+                        ) {
                             throw new Error('Surface disposal failed');
                         }
                         SURFACES.dispose();
@@ -291,7 +308,8 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                     const CANVAS = document.createElement('canvas');
                     CANVAS.width = 220;
                     CANVAS.height = 140;
-                    CANVAS.style.cssText = 'display:block;margin:12px auto;background:#fffdf4;border:1px solid #b9c3aa';
+                    CANVAS.style.cssText =
+                        'display:block;margin:12px auto;background:#fffdf4;border:1px solid #b9c3aa';
                     document.body.append(CANVAS);
                     const DEVICE = new WEB_GL_DEVICE(CANVAS, {
                         alpha: true,
@@ -306,12 +324,14 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                         }),
                         SURFACES = MAKE_SURFACES(DEVICE, CTX);
                     const QUAD = Float32Array.from([
-                        5, 5, 0.82, 0.48, 0.28, 1, 105, 5, 0.82, 0.48, 0.28, 1, 105, 105, 0.82, 0.48, 0.28, 1, 5, 5,
-                        0.82, 0.48, 0.28, 1, 105, 105, 0.82, 0.48, 0.28, 1, 5, 105, 0.82, 0.48, 0.28, 1,
+                        5, 5, 0.82, 0.48, 0.28, 1, 105, 5, 0.82, 0.48, 0.28, 1, 105, 105, 0.82,
+                        0.48, 0.28, 1, 5, 5, 0.82, 0.48, 0.28, 1, 105, 105, 0.82, 0.48, 0.28, 1, 5,
+                        105, 0.82, 0.48, 0.28, 1,
                     ]);
                     const OUTLINE = Float32Array.from([5, 5, 105, 5, 105, 105, 5, 105]),
                         EDGE_COLORS = Float32Array.from([
-                            0.86, 0.57, 0.34, 1, 0.78, 0.43, 0.25, 1, 0.7, 0.36, 0.2, 1, 0.82, 0.49, 0.29, 1,
+                            0.86, 0.57, 0.34, 1, 0.78, 0.43, 0.25, 1, 0.7, 0.36, 0.2, 1, 0.82, 0.49,
+                            0.29, 1,
                         ]);
                     const STYLE = {
                         kind: 'yarn',
@@ -346,7 +366,15 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                     const PROJECTION = [2 / 220, 0, 0, 0, -2 / 140, 0, -1, 1, 1],
                         PIXEL = (x, y) => {
                             const P = new Uint8Array(4);
-                            DEVICE.gl.readPixels(x, 139 - y, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, P);
+                            DEVICE.gl.readPixels(
+                                x,
+                                139 - y,
+                                1,
+                                1,
+                                DEVICE.gl.RGBA,
+                                DEVICE.gl.UNSIGNED_BYTE,
+                                P,
+                            );
                             return [...P];
                         };
                     const DRAW_CLIPPED = () => {
@@ -419,7 +447,9 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                             clearColor: [0, 0, 0, 0],
                         });
                         if (CTX.stencilRef !== 1) {
-                            throw new Error('retained stencil ref did not survive context restoration');
+                            throw new Error(
+                                'retained stencil ref did not survive context restoration',
+                            );
                         }
                         SURFACES.drawSurface(SURFACE, {
                             projection: PROJECTION,
@@ -446,10 +476,13 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                         }),
                         NO_STENCIL_SURFACES = MAKE_SURFACES(NO_STENCIL);
                     const TINY_FILL = Float32Array.from([
-                            0, 0, 0.5, 0.5, 0.5, 1, 10, 0, 0.5, 0.5, 0.5, 1, 10, 10, 0.5, 0.5, 0.5, 1,
+                            0, 0, 0.5, 0.5, 0.5, 1, 10, 0, 0.5, 0.5, 0.5, 1, 10, 10, 0.5, 0.5, 0.5,
+                            1,
                         ]),
                         TINY_OUTLINE = Float32Array.from([0, 0, 10, 0, 10, 10, 0, 10]),
-                        TINY_COLORS = Float32Array.from([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+                        TINY_COLORS = Float32Array.from([
+                            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                        ]);
                     const TINY = NO_STENCIL_SURFACES.createSurface({
                         fillVertices: TINY_FILL,
                         outline: TINY_OUTLINE,
@@ -489,7 +522,8 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                         restoredPixels,
                         missingStencilRejected,
                         invalidStencilRefRejected,
-                        disposed: DEVICE.stats.gpuBufferBytes === 0 && DEVICE.stats.textureCount === 0,
+                        disposed:
+                            DEVICE.stats.gpuBufferBytes === 0 && DEVICE.stats.textureCount === 0,
                     };
                 }
                 {
@@ -554,7 +588,15 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                     });
                     DEVICE.endFrame();
                     const PIXELS = new Uint8Array(140 * 140 * 4);
-                    DEVICE.gl.readPixels(0, 0, 140, 140, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                    DEVICE.gl.readPixels(
+                        0,
+                        0,
+                        140,
+                        140,
+                        DEVICE.gl.RGBA,
+                        DEVICE.gl.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
                     const REDS = [];
                     for (let y = 40; y < 100; y++) {
                         for (let x = 40; x < 100; x++) {
@@ -566,7 +608,10 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                     SURFACES.deleteSurface(SURFACE);
                     SURFACES.dispose();
                     DEVICE.dispose();
-                    SAMPLES.sketchHatch = { median: MEDIAN, hatchedFraction: HATCHED / REDS.length };
+                    SAMPLES.sketchHatch = {
+                        median: MEDIAN,
+                        hatchedFraction: HATCHED / REDS.length,
+                    };
                 }
                 {
                     const CANVAS = document.createElement('canvas');
@@ -612,7 +657,15 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
                     });
                     DEVICE.endFrame();
                     const PIXELS = new Uint8Array(140 * 140 * 4);
-                    DEVICE.gl.readPixels(0, 0, 140, 140, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
+                    DEVICE.gl.readPixels(
+                        0,
+                        0,
+                        140,
+                        140,
+                        DEVICE.gl.RGBA,
+                        DEVICE.gl.UNSIGNED_BYTE,
+                        PIXELS,
+                    );
                     // readPixels rows start at the bottom of the framebuffer; y here is the drawn top-down y.
                     const COVERED = (x0, x1, y0, y1) => {
                         let count = 0;
@@ -644,8 +697,15 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
             const SAMPLE = RESULT[NAME];
             assert.ok(SAMPLE.covered > 120, `${NAME}: surface pixels should be visible`);
             assert.ok(SAMPLE.varied > 40, `${NAME}: shader should produce multiple yarn colors`);
-            assert.ok(SAMPLE.dark > 0, `${NAME}: dark yarn grooves should render (observed ${SAMPLE.dark})`);
-            assert.equal(SAMPLE.outside, 0, `${NAME}: clip should leave outside pixels transparent`);
+            assert.ok(
+                SAMPLE.dark > 0,
+                `${NAME}: dark yarn grooves should render (observed ${SAMPLE.dark})`,
+            );
+            assert.equal(
+                SAMPLE.outside,
+                0,
+                `${NAME}: clip should leave outside pixels transparent`,
+            );
             assert.equal(SAMPLE.drawCalls, 2, `${NAME}: fill and contour strip draw once each`);
             assert.ok(SAMPLE.meshVertices < 1000, `${NAME}: retained vertices must stay bounded`);
         }
@@ -665,7 +725,11 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
             RESULT.stencil.upperArm[3] > 0 && RESULT.stencil.leftArm[3] > 0,
             `concave stencil keeps both Yarn arms: ${JSON.stringify(RESULT.stencil)}`,
         );
-        assert.equal(RESULT.stencil.notch[3], 0, 'Yarn fill and contour stay inside the concave stencil notch');
+        assert.equal(
+            RESULT.stencil.notch[3],
+            0,
+            'Yarn fill and contour stay inside the concave stencil notch',
+        );
         assert.ok(
             RESULT.stencil.unclippedAfter[3] > 0,
             'stencilRef null explicitly disables the previous stencil state',
@@ -681,7 +745,11 @@ export async function exerciseYarnShader(browser, moduleURL, screenshotPath) {
             true,
             'stencil clipping without an attachment fails explicitly',
         );
-        assert.equal(RESULT.stencil.invalidStencilRefRejected, true, 'stencil refs outside [0,255] fail explicitly');
+        assert.equal(
+            RESULT.stencil.invalidStencilRefRejected,
+            true,
+            'stencil refs outside [0,255] fail explicitly',
+        );
         assert.equal(RESULT.stencil.disposed, true);
         if (RESULT.stencil.restored) {
             assert.ok(RESULT.stencil.restoredPixels.upperArm[3] > 0);

@@ -20,7 +20,10 @@ function placeOnShelves(layers, width, height, paddedWidth, paddedHeight) {
 }
 
 /** Plans the minimum initial layers for regions allocated in the given order, without creating a GPU texture. */
-export function estimateTextureAtlasLayers(regions, { width = 2048, height = 1024, gutter = 1 } = {}) {
+export function estimateTextureAtlasLayers(
+    regions,
+    { width = 2048, height = 1024, gutter = 1 } = {},
+) {
     if (!Array.isArray(regions)) {
         throw new TypeError('regions must be an array');
     }
@@ -62,7 +65,14 @@ export function estimateTextureAtlasLayers(regions, { width = 2048, height = 102
 export class TextureAtlasArray {
     constructor(
         device,
-        { width = 2048, height = 1024, layers = 2, gutter = 1, filter = 'linear', contentKind = 'image' } = {},
+        {
+            width = 2048,
+            height = 1024,
+            layers = 2,
+            gutter = 1,
+            filter = 'linear',
+            contentKind = 'image',
+        } = {},
     ) {
         if (!device?.createTextureArray || !device.updateTextureRegion) {
             throw new TypeError('A WebGLDevice with texture arrays is required');
@@ -90,7 +100,12 @@ export class TextureAtlasArray {
         if (filter !== 'nearest' && filter !== 'linear') {
             throw new TypeError('filter must be nearest or linear');
         }
-        if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
+        if (
+            !Number.isSafeInteger(width) ||
+            !Number.isSafeInteger(height) ||
+            width < 1 ||
+            height < 1
+        ) {
             throw new RangeError('Region size must be positive integers');
         }
         const G = this.gutter,
@@ -172,20 +187,41 @@ export class TextureAtlasArray {
             ) {
                 throw new RangeError('Upload rectangle must lie inside the region');
             }
-            this.device.updateTextureRegion(this.texture, region.layer, region.x + x, region.y + y, source, {
-                premultiplied,
-            });
+            this.device.updateTextureRegion(
+                this.texture,
+                region.layer,
+                region.x + x,
+                region.y + y,
+                source,
+                {
+                    premultiplied,
+                },
+            );
             return;
         }
         if (source.data === undefined) {
             if (extendEdges) {
                 throw new TypeError('extendEdges requires RGBA byte data');
             }
-            this.device.updateTextureRegion(this.texture, region.layer, region.x, region.y, source, { premultiplied });
+            this.device.updateTextureRegion(
+                this.texture,
+                region.layer,
+                region.x,
+                region.y,
+                source,
+                { premultiplied },
+            );
             return;
         }
         if (!G) {
-            this.device.updateTextureRegion(this.texture, region.layer, region.x, region.y, source, { premultiplied });
+            this.device.updateTextureRegion(
+                this.texture,
+                region.layer,
+                region.x,
+                region.y,
+                source,
+                { premultiplied },
+            );
             return;
         }
         const PW = region.width + G * 2,
@@ -233,7 +269,14 @@ export class TextureAtlasArray {
         const G = this.gutter,
             PW = region.width + G * 2,
             PH = region.height + G * 2;
-        this.device.clearTextureRegion(this.texture, region.layer, region.paddedX, region.paddedY, PW, PH);
+        this.device.clearTextureRegion(
+            this.texture,
+            region.layer,
+            region.paddedX,
+            region.paddedY,
+            PW,
+            PH,
+        );
         const KEY = `${PW}x${PH}`;
         if (!this.free.has(KEY)) {
             this.free.set(KEY, []);

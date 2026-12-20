@@ -19,7 +19,12 @@ export function createScenario({
     }
     definition = structuredClone(definition);
     const { tickRate: TICK_RATE, endTick: END_TICK, loop: REPEAT = false } = definition;
-    if (!Number.isFinite(TICK_RATE) || TICK_RATE <= 0 || !Number.isSafeInteger(END_TICK) || END_TICK < 1) {
+    if (
+        !Number.isFinite(TICK_RATE) ||
+        TICK_RATE <= 0 ||
+        !Number.isSafeInteger(END_TICK) ||
+        END_TICK < 1
+    ) {
         throw new RangeError('tickRate/endTick');
     }
     const DT_MS = 1000 / TICK_RATE;

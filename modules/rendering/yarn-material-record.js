@@ -1,7 +1,13 @@
 // The data contract of mesh materials, shared by the vector-assets compiler (which writes it) and the mesh renderer
 // (which uploads it). No GL and no shader source.
 /** Per-vertex material kind (first material float). 0 is an ordinary mesh vertex. */
-export const MATERIAL_KIND = Object.freeze({ none: 0, yarnFill: 1, yarnEdge: 2, sketchFill: 3, sketchEdge: 4 });
+export const MATERIAL_KIND = Object.freeze({
+    none: 0,
+    yarnFill: 1,
+    yarnEdge: 2,
+    sketchFill: 3,
+    sketchEdge: 4,
+});
 /** One surface of the material table is five vec4: bounds, then the four effect vectors. */
 export const MATERIAL_RECORD_FLOATS = 20;
 export const MAX_MATERIAL_SURFACES = 16;
@@ -11,7 +17,12 @@ export function materialRecord(style, bounds, contourLength) {
     const YARN = style.kind === 'yarn';
     const STITCH_PATTERN = style.pattern !== false;
     const EFFECT0 = YARN
-        ? [style.seed, style.stitchWidth, style.stitchHeight, (STITCH_PATTERN ? 1 : -1) * style.thickness]
+        ? [
+              style.seed,
+              style.stitchWidth,
+              style.stitchHeight,
+              (STITCH_PATTERN ? 1 : -1) * style.thickness,
+          ]
         : [style.seed, style.periodMs, style.frequency, 0];
     const EFFECT1 = YARN
         ? [style.irregularity, style.contrast, style.edgeSpacing, style.edgeWidth]

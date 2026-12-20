@@ -11,8 +11,17 @@
 
 ```js
 // meow-tumble/src/main.js (줄임)
-const adapter = params.get('save') === 'memory' ? memoryAdapter() : localStorageAdapter({ prefix: 'meow-tumble/' });
-legacySave = createSave({ adapter, key: 'legacy', version: 1, create: defaultLegacy, validate: validateLegacy });
+const adapter =
+    params.get('save') === 'memory'
+        ? memoryAdapter()
+        : localStorageAdapter({ prefix: 'meow-tumble/' });
+legacySave = createSave({
+    adapter,
+    key: 'legacy',
+    version: 1,
+    create: defaultLegacy,
+    validate: validateLegacy,
+});
 try {
     await legacySave.load();
 } catch (error) {

@@ -154,7 +154,9 @@ function duel(burst, { idle = false, desync = false } = {}) {
                 false,
             );
         }
-        const CORRECTIONS = EVENTS.filter((event) => event.type === 'reconciled' && !event.maintenance);
+        const CORRECTIONS = EVENTS.filter(
+            (event) => event.type === 'reconciled' && !event.maintenance,
+        );
         assert.ok(CORRECTIONS.some((event) => event.restoredFrom < event.from));
         assert.equal(CORRECTIONS.length, HOST.metrics.rollbacks + GUEST.metrics.rollbacks);
         for (const [INDEX, SESSION] of SESSIONS.entries()) {
@@ -181,7 +183,11 @@ function duel(burst, { idle = false, desync = false } = {}) {
         );
 
         const BOOT = HOST.exportConfirmedBootstrap();
-        assert.deepEqual(MATCHES[0].read(), EXPECTED, '합류용 과거 조회가 현재 상태를 바꾸면 안 된다');
+        assert.deepEqual(
+            MATCHES[0].read(),
+            EXPECTED,
+            '합류용 과거 조회가 현재 상태를 바꾸면 안 된다',
+        );
         assert.equal(BOOT.tick, END);
         assert.equal(BOOT.checkpoint.tick % PERIOD, 0);
         assert.deepEqual(
@@ -191,7 +197,11 @@ function duel(burst, { idle = false, desync = false } = {}) {
         assert.equal(BOOT.frames.at(-1).inputs[1].commands[0].payload[0], 37);
         assert.equal(GUEST.verifyConfirmedBootstrap(BOOT), true);
         const NEWCOMER = createMatch();
-        const JOIN = createBootstrapReplay({ adapter: NEWCOMER, bootstrap: BOOT, maxCatchupSteps: 1 });
+        const JOIN = createBootstrapReplay({
+            adapter: NEWCOMER,
+            bootstrap: BOOT,
+            maxCatchupSteps: 1,
+        });
         for (let i = BOOT.checkpoint.tick; i < END; i++) {
             const ROW = JOIN.pulse();
             assert.equal(ROW.tick, i + 1);
@@ -244,7 +254,9 @@ assert.deepEqual(duel(1), duel(4));
 // 예측이 맞은 송신자는 상태를 다시 실행하거나 저장해서는 안 된다.
 assert.deepEqual(duel(1, { idle: true }), duel(4, { idle: true }));
 duel(4, { desync: true });
-console.log('P2P confirmed checkpoints: delayed inputs, burst replay, hash, late join and recovery PASS');
+console.log(
+    'P2P confirmed checkpoints: delayed inputs, burst replay, hash, late join and recovery PASS',
+);
 
 // 1인 연습 경기를 이전 체크포인트보다 길게 진행한다. 녹화는 5틱에서 잘리고,
 // 마지막까지 진행한 뒤에도 그 5틱의 해시로 재생을 검증할 수 있어야 한다.
@@ -267,7 +279,11 @@ console.log('P2P confirmed checkpoints: delayed inputs, burst replay, hash, late
         recordReplay: true,
     };
     function start(settings) {
-        return createSession({ ...OPTIONS, profile: { ...PROFILE, ...settings }, adapter: createMatch() });
+        return createSession({
+            ...OPTIONS,
+            profile: { ...PROFILE, ...settings },
+            adapter: createMatch(),
+        });
     }
     for (const INVALID of [0, -1, 1.5, 15]) {
         assert.throws(() => start({ confirmedSnapshotIntervalTicks: INVALID }), RangeError);
@@ -278,7 +294,12 @@ console.log('P2P confirmed checkpoints: delayed inputs, burst replay, hash, late
 
     // 세대가 7에서 시작해도 첫 정상 저장은 전역 9, 다음은 12여야 한다.
     const OFFSET_MATCH = createMatch();
-    const OFFSET = createSession({ ...OPTIONS, profile: PROFILE, adapter: OFFSET_MATCH, snapshotTickOffset: 7 });
+    const OFFSET = createSession({
+        ...OPTIONS,
+        profile: PROFILE,
+        adapter: OFFSET_MATCH,
+        snapshotTickOffset: 7,
+    });
     for (let i = 0; i < 6; i++) {
         OFFSET.advance(Uint8Array.of(0));
     }
@@ -296,11 +317,16 @@ console.log('P2P confirmed checkpoints: delayed inputs, burst replay, hash, late
         const REPLAY = SESSION.exportReplay();
         assert.equal(REPLAY.truncated, true);
         assert.equal(REPLAY.tick, 5);
-        assert.deepEqual(playReplay({ adapter: createMatch(), replay: REPLAY }), { tick: 5, hash: REPLAY.hash });
+        assert.deepEqual(playReplay({ adapter: createMatch(), replay: REPLAY }), {
+            tick: 5,
+            hash: REPLAY.hash,
+        });
     } finally {
         SESSION.close();
     }
-    console.log('P2P confirmed checkpoints: bounded history, invalid profiles and truncated replay PASS');
+    console.log(
+        'P2P confirmed checkpoints: bounded history, invalid profiles and truncated replay PASS',
+    );
 }
 
 // 최신 입력 묶음 하나로 여러 경계를 건넌다. 지연되고 손실되는 입력 채널과
@@ -415,4 +441,6 @@ function partialCorrection(first) {
 }
 partialCorrection(5);
 partialCorrection(10);
-console.log('P2P promotion: no rewind on match, one checksum-first repair and common recovery PASS');
+console.log(
+    'P2P promotion: no rewind on match, one checksum-first repair and common recovery PASS',
+);

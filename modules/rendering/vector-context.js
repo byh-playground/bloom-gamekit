@@ -153,7 +153,9 @@ export function normalizeColor(value) {
         const ALPHA =
             FIELDS[3] === undefined
                 ? 1
-                : clamp(FIELDS[3].endsWith('%') ? parseFloat(FIELDS[3]) / 100 : parseFloat(FIELDS[3]));
+                : clamp(
+                      FIELDS[3].endsWith('%') ? parseFloat(FIELDS[3]) / 100 : parseFloat(FIELDS[3]),
+                  );
         const OUT = [...FIELDS.slice(0, 3).map(CHANNEL), ALPHA];
         if (OUT.some(Number.isNaN)) {
             throw new TypeError(`Invalid CSS color: ${value}`);
@@ -176,7 +178,11 @@ export function normalizeColor(value) {
             A =
                 FIELDS[3] === undefined
                     ? 1
-                    : clamp(FIELDS[3].endsWith('%') ? parseFloat(FIELDS[3]) / 100 : parseFloat(FIELDS[3]));
+                    : clamp(
+                          FIELDS[3].endsWith('%')
+                              ? parseFloat(FIELDS[3]) / 100
+                              : parseFloat(FIELDS[3]),
+                      );
         const F = (n) => {
             const K = (n + H * 12) % 12;
             return L - S * Math.min(L, 1 - L) * Math.max(-1, Math.min(K - 3, 9 - K, 1));
@@ -317,7 +323,9 @@ class RadialGradient {
             const Q = clamp((T - lo.offset) / (hi.offset - lo.offset || 1)),
                 ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * Q;
             for (let k = 0; k < 3; k++) {
-                DATA[i * 4 + k] = Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * Q) * ALPHA * 255);
+                DATA[i * 4 + k] = Math.round(
+                    (lo.color[k] + (hi.color[k] - lo.color[k]) * Q) * ALPHA * 255,
+                );
             }
             DATA[i * 4 + 3] = Math.round(ALPHA * 255);
         }
@@ -349,7 +357,9 @@ class LinearGradient {
             throw new RangeError('Invalid gradient stop');
         }
         if (this.stops.length >= MAX_LINEAR_GRADIENT_STOPS) {
-            throw new RangeError(`Linear gradients support at most ${MAX_LINEAR_GRADIENT_STOPS} color stops`);
+            throw new RangeError(
+                `Linear gradients support at most ${MAX_LINEAR_GRADIENT_STOPS} color stops`,
+            );
         }
         const STOP = {
             offset,
@@ -397,7 +407,9 @@ class LinearGradient {
             const ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * q,
                 AT = i * 4;
             for (let k = 0; k < 3; k++) {
-                DATA[AT + k] = Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255);
+                DATA[AT + k] = Math.round(
+                    (lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255,
+                );
             }
             DATA[AT + 3] = Math.round(ALPHA * 255);
         }
@@ -641,7 +653,9 @@ export class VectorContext {
     }
     set filter(v) {
         if (v !== 'none' && v !== 'brightness(0) invert(1)') {
-            throw new RangeError('VectorContext supports only none and brightness(0) invert(1) filters');
+            throw new RangeError(
+                'VectorContext supports only none and brightness(0) invert(1) filters',
+            );
         }
         this._filter = v;
     }
@@ -651,7 +665,9 @@ export class VectorContext {
     set globalCompositeOperation(v) {
         this._frame();
         if (v !== 'source-over' && v !== 'lighter') {
-            throw new RangeError('VectorContext supports only source-over and lighter composite operations');
+            throw new RangeError(
+                'VectorContext supports only source-over and lighter composite operations',
+            );
         }
         this.vector.setBlend(v);
         this._composite = v;
@@ -789,7 +805,11 @@ export class VectorContext {
         this.rampCache.clear();
         this.gradientTextures.clear();
     }
-    beginFrame({ width = this.canvas.width, height = this.canvas.height, clearColor = [0, 0, 0, 0] } = {}) {
+    beginFrame({
+        width = this.canvas.width,
+        height = this.canvas.height,
+        clearColor = [0, 0, 0, 0],
+    } = {}) {
         if (this.active) {
             throw new Error('endFrame is required before beginFrame');
         }
@@ -1169,7 +1189,10 @@ export class VectorContext {
         if (!PATH || (PATH.type !== 'ellipse' && PATH.type !== 'rect')) {
             return false;
         }
-        if (this._fillStyle instanceof RadialGradient || this._fillStyle instanceof LinearGradient) {
+        if (
+            this._fillStyle instanceof RadialGradient ||
+            this._fillStyle instanceof LinearGradient
+        ) {
             return false;
         }
         if (PATH.type === 'ellipse' && (!PATH.rx || !PATH.ry)) {
@@ -1179,28 +1202,30 @@ export class VectorContext {
             return true;
         }
         const TYPE = PATH.type === 'ellipse' ? 0 : 1;
-        return this._submitPrimitive(this._primitiveTransform(PATH), this._paintScratch(this._fillStyle), [
-            TYPE,
-            0,
-            0,
-            0,
-        ]);
+        return this._submitPrimitive(
+            this._primitiveTransform(PATH),
+            this._paintScratch(this._fillStyle),
+            [TYPE, 0, 0, 0],
+        );
     }
     _tryPrimitiveStroke(width) {
         const PATH = this.primitivePath;
-        if (!PATH || this._strokeStyle instanceof RadialGradient || this._strokeStyle instanceof LinearGradient) {
+        if (
+            !PATH ||
+            this._strokeStyle instanceof RadialGradient ||
+            this._strokeStyle instanceof LinearGradient
+        ) {
             return false;
         }
         if (PATH.type === 'ellipse') {
             if (!PATH.rx || !PATH.ry) {
                 return false;
             }
-            return this._submitPrimitive(this._primitiveTransform(PATH), this._paintScratch(this._strokeStyle), [
-                0,
-                1,
-                width,
-                0,
-            ]);
+            return this._submitPrimitive(
+                this._primitiveTransform(PATH),
+                this._paintScratch(this._strokeStyle),
+                [0, 1, width, 0],
+            );
         }
         if (PATH.type === 'rect') {
             if (!PATH.w || !PATH.h) {
@@ -1247,7 +1272,12 @@ export class VectorContext {
                 (PATH.start[0] + PATH.end[0]) / 2,
                 (PATH.start[1] + PATH.end[1]) / 2,
             ];
-            return this._submitPrimitive(MATRIX, this._paintScratch(this._strokeStyle), [2, 1, width, CAP]);
+            return this._submitPrimitive(MATRIX, this._paintScratch(this._strokeStyle), [
+                2,
+                1,
+                width,
+                CAP,
+            ]);
         }
         return false;
     }
@@ -1288,12 +1318,17 @@ export class VectorContext {
         const M = this.vector.matrix,
             WIDTH = this._lineWidth * Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3])),
             GRADIENT =
-                this._strokeStyle instanceof RadialGradient || this._strokeStyle instanceof LinearGradient
+                this._strokeStyle instanceof RadialGradient ||
+                this._strokeStyle instanceof LinearGradient
                     ? this._gradientPaint(this._strokeStyle)
                     : null,
             PAINT = GRADIENT ? GRADIENT.color : this._paintScratch(this._strokeStyle),
             // One reused style record: the renderer reads it before stroke() returns.
-            STYLE = (this._strokeStyleRecord ??= { lineCap: 'butt', lineJoin: 'miter', miterLimit: 10 }),
+            STYLE = (this._strokeStyleRecord ??= {
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                miterLimit: 10,
+            }),
             DASH = this._lineDash;
         STYLE.lineCap = this._lineCap;
         STYLE.lineJoin = this._lineJoin;
@@ -1338,8 +1373,14 @@ export class VectorContext {
                     }
                     const STOP = Math.min(LENGTH, at + remaining);
                     if (index % 2 === 0) {
-                        V.moveTo(A.x + ((B.x - A.x) * at) / LENGTH, A.y + ((B.y - A.y) * at) / LENGTH);
-                        V.lineTo(A.x + ((B.x - A.x) * STOP) / LENGTH, A.y + ((B.y - A.y) * STOP) / LENGTH);
+                        V.moveTo(
+                            A.x + ((B.x - A.x) * at) / LENGTH,
+                            A.y + ((B.y - A.y) * at) / LENGTH,
+                        );
+                        V.lineTo(
+                            A.x + ((B.x - A.x) * STOP) / LENGTH,
+                            A.y + ((B.y - A.y) * STOP) / LENGTH,
+                        );
                     }
                     remaining -= STOP - at;
                     at = STOP;
@@ -1521,7 +1562,8 @@ export class VectorContext {
             MEASURED = this.glyphAtlas.measureText(String(text), {
                 fontSize: FONT_SIZE,
             }).width,
-            SCALE = maxWidth && Number.isFinite(maxWidth) ? Math.min(1, maxWidth / (MEASURED || 1)) : 1;
+            SCALE =
+                maxWidth && Number.isFinite(maxWidth) ? Math.min(1, maxWidth / (MEASURED || 1)) : 1;
         if (SCALE !== 1) {
             this.vector.save();
             this.vector.translate(x, y);
@@ -1640,7 +1682,11 @@ export class VectorContext {
                 this.vector.flush();
             }
             // Reused quad, state and matrix records: the ordered batch copies every value before returning.
-            const MATRIX = composeAffineInto(this.vector.matrix, options.matrix ?? IDENTITY, (this._quadMatrix ??= [])),
+            const MATRIX = composeAffineInto(
+                    this.vector.matrix,
+                    options.matrix ?? IDENTITY,
+                    (this._quadMatrix ??= []),
+                ),
                 QUADS = (this._orderedQuads ??= {}),
                 STATE = (this._orderedQuadState ??= {});
             QUADS.layer = options.layer;
@@ -1667,7 +1713,13 @@ export class VectorContext {
             try {
                 this.meshRenderer.drawOrderedQuads(QUADS, STATE, MATRIX);
             } finally {
-                QUADS.uvRects = QUADS.localRects = QUADS.matrix = QUADS.color = QUADS.parts = QUADS.pose = null;
+                QUADS.uvRects =
+                    QUADS.localRects =
+                    QUADS.matrix =
+                    QUADS.color =
+                    QUADS.parts =
+                    QUADS.pose =
+                        null;
                 STATE.clips = null;
             }
         } else {
@@ -1680,7 +1732,14 @@ export class VectorContext {
      * current transform, in the same stream draw as the surrounding paint. `source` (`[x, y, width, height]` region
      * pixels) selects part of the region. Uses `globalAlpha`, white flash and `forceColor` like other paint.
      */
-    drawRegion(region, x, y, width = region?.width, height = region?.height, { source = null } = {}) {
+    drawRegion(
+        region,
+        x,
+        y,
+        width = region?.width,
+        height = region?.height,
+        { source = null } = {},
+    ) {
         if (!region?.atlas?.regions?.has(region) || region.atlas !== this.device.textureAtlas) {
             throw new TypeError('A live region of the device texture atlas is required');
         }
@@ -1696,7 +1755,14 @@ export class VectorContext {
         finite(SY, 'drawRegion value');
         finite(SW, 'drawRegion value');
         finite(SH, 'drawRegion value');
-        if (SX < 0 || SY < 0 || SW <= 0 || SH <= 0 || SX + SW > region.width || SY + SH > region.height) {
+        if (
+            SX < 0 ||
+            SY < 0 ||
+            SW <= 0 ||
+            SH <= 0 ||
+            SX + SW > region.width ||
+            SY + SH > region.height
+        ) {
             throw new RangeError('source must lie inside the region');
         }
         // Both quad paths copy the rectangles into their own buffers before returning, so one scratch pair serves
@@ -1798,7 +1864,14 @@ export class VectorContext {
      */
     drawVectorActorSilhouette(
         actor,
-        { matrix = null, color = 'black', width, radius = 128, outlineScale = null, ...options } = {},
+        {
+            matrix = null,
+            color = 'black',
+            width,
+            radius = 128,
+            outlineScale = null,
+            ...options
+        } = {},
     ) {
         this._frame();
         if (typeof actor?.draw !== 'function') {
@@ -1807,16 +1880,19 @@ export class VectorContext {
         if (options.viewProjection !== undefined || options.worldMatrix !== undefined) {
             throw new TypeError('Actor silhouettes are 2D only');
         }
-        return this._silhouette({ transform: matrix, color, width, radius, outlineScale }, (instances) => {
-            const PARAMS = this._actorParams(options);
-            PARAMS.projection = instances.projection;
-            PARAMS.instances = instances;
-            try {
-                actor.draw(PARAMS);
-            } finally {
-                this._releaseActorParams(PARAMS);
-            }
-        });
+        return this._silhouette(
+            { transform: matrix, color, width, radius, outlineScale },
+            (instances) => {
+                const PARAMS = this._actorParams(options);
+                PARAMS.projection = instances.projection;
+                PARAMS.instances = instances;
+                try {
+                    actor.draw(PARAMS);
+                } finally {
+                    this._releaseActorParams(PARAMS);
+                }
+            },
+        );
     }
     /** Silhouette instance transforms for the current context transform; `submit` appends them as one draw. */
     _silhouette({ transform, color, width, radius, outlineScale }, submit) {
@@ -1837,7 +1913,9 @@ export class VectorContext {
             if (!outline) {
                 outline = normalizeColor(color);
                 if (this._silhouetteColorCache.size === 16) {
-                    this._silhouetteColorCache.delete(this._silhouetteColorCache.keys().next().value);
+                    this._silhouetteColorCache.delete(
+                        this._silhouetteColorCache.keys().next().value,
+                    );
                 }
                 this._silhouetteColorCache.set(color, outline);
             }
@@ -1846,8 +1924,13 @@ export class VectorContext {
         }
         const OUTLINE_INSTANCES = outlineScale === null ? 9 : 1,
             COUNT = OUTLINE_INSTANCES + 1,
-            MATRICES = outlineScale === null ? this._silhouetteMatrices : this._scaledSilhouetteMatrices;
-        const BOUNDS = this.groupBounds(0, 0, Math.max(radius + width, radius * (outlineScale ?? 1)));
+            MATRICES =
+                outlineScale === null ? this._silhouetteMatrices : this._scaledSilhouetteMatrices;
+        const BOUNDS = this.groupBounds(
+            0,
+            0,
+            Math.max(radius + width, radius * (outlineScale ?? 1)),
+        );
         return this.withGroupOpacity(
             this._globalAlpha,
             () => {
@@ -1866,7 +1949,10 @@ export class VectorContext {
                 let te = 0;
                 let tf = 0;
                 if (transform) {
-                    if (transform.length !== 6 || Array.from(transform).some((n) => !Number.isFinite(n))) {
+                    if (
+                        transform.length !== 6 ||
+                        Array.from(transform).some((n) => !Number.isFinite(n))
+                    ) {
                         throw new TypeError('Six finite transform values required');
                     }
                     [ta, tb, tc, td, te, tf] = transform;
@@ -1914,7 +2000,9 @@ export class VectorContext {
             : this.vector.stencilDepth || null;
         PARAMS.depth = Object.hasOwn(options, 'depth') ? options.depth : this.depth;
         PARAMS.depthTest = Object.hasOwn(options, 'depthTest') ? options.depthTest : this.depthTest;
-        PARAMS.depthWrite = Object.hasOwn(options, 'depthWrite') ? options.depthWrite : this.depthWrite;
+        PARAMS.depthWrite = Object.hasOwn(options, 'depthWrite')
+            ? options.depthWrite
+            : this.depthWrite;
         PARAMS.depthFunc = Object.hasOwn(options, 'depthFunc') ? options.depthFunc : this.depthFunc;
         PARAMS.projection = options.projection;
         PARAMS.viewProjection = options.viewProjection;
@@ -1933,8 +2021,18 @@ export class VectorContext {
         return PARAMS;
     }
     _releaseActorParams(params) {
-        params.clips = params.projection = params.viewProjection = params.worldMatrix = params.matrix = undefined;
-        params.paintRegions = params.excludeParts = params.instances = params.color = params.strokeViewport = undefined;
+        params.clips =
+            params.projection =
+            params.viewProjection =
+            params.worldMatrix =
+            params.matrix =
+                undefined;
+        params.paintRegions =
+            params.excludeParts =
+            params.instances =
+            params.color =
+            params.strokeViewport =
+                undefined;
     }
     /** Submit a vector actor after earlier paint, without flushing a compatible mesh run. */
     drawVectorActor(actor, options = EMPTY_OPTIONS) {
@@ -1943,7 +2041,8 @@ export class VectorContext {
             throw new TypeError('A vector actor is required');
         }
         this.vector.flush();
-        const WORLD_MODE = options.viewProjection !== undefined || options.worldMatrix !== undefined,
+        const WORLD_MODE =
+                options.viewProjection !== undefined || options.worldMatrix !== undefined,
             PARAMS = this._actorParams(options);
         if (!WORLD_MODE) {
             // The actor's matrix composes with the context transform (the camera), as drawMesh's transform does.
@@ -2015,7 +2114,12 @@ export class VectorContext {
         return true;
     }
     deferDeleteStaticMesh(mesh) {
-        if (!mesh || mesh.context !== this || !this.staticMeshes.has(mesh) || this.deferredMeshes.includes(mesh)) {
+        if (
+            !mesh ||
+            mesh.context !== this ||
+            !this.staticMeshes.has(mesh) ||
+            this.deferredMeshes.includes(mesh)
+        ) {
             return false;
         }
         this.deferredMeshes.push(mesh);
@@ -2023,7 +2127,14 @@ export class VectorContext {
     }
     drawStaticMesh(
         mesh,
-        { pipeline, projection, uniforms = {}, textures = [], blend = 'source-over', depth = null } = {},
+        {
+            pipeline,
+            projection,
+            uniforms = {},
+            textures = [],
+            blend = 'source-over',
+            depth = null,
+        } = {},
     ) {
         this._frame();
         if (!mesh || mesh.context !== this || !this.staticMeshes.has(mesh) || !pipeline) {
@@ -2120,7 +2231,10 @@ export class PrimitivePainter {
         }
         const CTX = this.context,
             OLD_ALPHA = CTX.globalAlpha ?? 1,
-            MUL = typeof this.alphaMultiplier === 'function' ? this.alphaMultiplier() : this.alphaMultiplier;
+            MUL =
+                typeof this.alphaMultiplier === 'function'
+                    ? this.alphaMultiplier()
+                    : this.alphaMultiplier;
         CTX.globalAlpha = OLD_ALPHA * clamp(MUL);
         try {
             if (typeof CTX.fillTriangleFan === 'function') {
@@ -2202,7 +2316,12 @@ export class PrimitivePainter {
             SIN = Math.sin(angle),
             CORNER = (dx, dy) => [centerX + dx * COS - dy * SIN, centerY + dx * SIN + dy * COS];
         this.poly(
-            [CORNER(-HALF_W, -HALF_H), CORNER(HALF_W, -HALF_H), CORNER(HALF_W, HALF_H), CORNER(-HALF_W, HALF_H)],
+            [
+                CORNER(-HALF_W, -HALF_H),
+                CORNER(HALF_W, -HALF_H),
+                CORNER(HALF_W, HALF_H),
+                CORNER(-HALF_W, HALF_H),
+            ],
             paint,
         );
     }
@@ -2233,7 +2352,10 @@ function unitDirections(sides, rotation) {
             {
                 length: sides,
             },
-            (_, i) => [Math.cos(rotation + (i / sides) * TAU), Math.sin(rotation + (i / sides) * TAU)],
+            (_, i) => [
+                Math.cos(rotation + (i / sides) * TAU),
+                Math.sin(rotation + (i / sides) * TAU),
+            ],
         );
         PRIMITIVE_DIRECTIONS.set(KEY, unit);
     }

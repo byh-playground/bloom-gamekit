@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 const SERVER = createServer(async (req, res) => {
     try {
-        const PATH = resolve(ROOT, '.' + decodeURIComponent(new URL(req.url, 'http://localhost').pathname));
+        const PATH = resolve(
+            ROOT,
+            '.' + decodeURIComponent(new URL(req.url, 'http://localhost').pathname),
+        );
         if (!PATH.startsWith(ROOT + sep)) {
             res.writeHead(403).end();
             return;
@@ -43,9 +46,12 @@ try {
     const PAGE = await browser.newPage();
     const ERRORS = [];
     PAGE.on('pageerror', (error) => ERRORS.push(error.message));
-    await PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/rollback/tests/browser.html`);
+    await PAGE.goto(
+        `http://127.0.0.1:${SERVER.address().port}/modules/rollback/tests/browser.html`,
+    );
     const RESULT = await PAGE.evaluate(async () => {
-        const { createRoomSession: CREATE_ROOM_SESSION, profiles: PROFILES } = await import('/dist/rollback.js');
+        const { createRoomSession: CREATE_ROOM_SESSION, profiles: PROFILES } =
+            await import('/dist/rollback.js');
         const { playReplay: PLAY_REPLAY } = await import('/dist/replay.js');
         const CREATE_WORLD = () => ({
             position: 0,
@@ -65,7 +71,14 @@ try {
                 },
                 saveInto(out) {
                     saveCalls++;
-                    out.write(Uint8Array.of(world.position, world.tick, world.commands, world.memberships));
+                    out.write(
+                        Uint8Array.of(
+                            world.position,
+                            world.tick,
+                            world.commands,
+                            world.memberships,
+                        ),
+                    );
                 },
                 load(bytes) {
                     loadCalls++;
@@ -147,7 +160,10 @@ try {
         const RECORDED_SAVES_BEFORE_EXPORT = RECORDED_ADAPTER.saveCalls;
         const ROOM_REPLAY = RECORDED.exportReplay();
         const PLAYED_WORLD = CREATE_WORLD();
-        const PLAYED = PLAY_REPLAY({ adapter: MAKE_ADAPTER(PLAYED_WORLD), replay: ROOM_REPLAY.segments[0] });
+        const PLAYED = PLAY_REPLAY({
+            adapter: MAKE_ADAPTER(PLAYED_WORLD),
+            replay: ROOM_REPLAY.segments[0],
+        });
         RECORDED.close();
         let replayWithoutOptInRejected = false;
         try {
@@ -171,7 +187,9 @@ try {
             REGULAR_SAVE = SAVED(REGULAR_ADAPTER);
         FAST_WORLD.position = 0;
         FAST_ADAPTER.load(FAST_SAVE);
-        const EXPLICIT_LOAD_STILL_WORKS = SAVED(FAST_ADAPTER).every((byte, index) => byte === FAST_SAVE[index]);
+        const EXPLICIT_LOAD_STILL_WORKS = SAVED(FAST_ADAPTER).every(
+            (byte, index) => byte === FAST_SAVE[index],
+        );
         let rollbackRejected = false;
         let onlineRejected = false;
         try {
@@ -272,9 +290,21 @@ try {
         'same input and commands produce the same world in the shared simulation path',
     );
     assert.equal(RESULT.explicitSaveEqual, true, 'explicit save bytes agree');
-    assert.equal(RESULT.explicitLoadStillWorks, true, 'app-owned explicit save/load remains available');
-    assert.equal(RESULT.beforeExplicitSave.fastSaveCalls, 0, 'fast path never calls adapter.saveInto internally');
-    assert.equal(RESULT.beforeExplicitSave.fastLoadCalls, 0, 'fast path never calls adapter.load internally');
+    assert.equal(
+        RESULT.explicitLoadStillWorks,
+        true,
+        'app-owned explicit save/load remains available',
+    );
+    assert.equal(
+        RESULT.beforeExplicitSave.fastSaveCalls,
+        0,
+        'fast path never calls adapter.saveInto internally',
+    );
+    assert.equal(
+        RESULT.beforeExplicitSave.fastLoadCalls,
+        0,
+        'fast path never calls adapter.load internally',
+    );
     assert.equal(RESULT.beforeExplicitSave.fastHash, undefined, 'fast path exposes no state hash');
     for (const KEY of [
         'snapshotSaves',
@@ -300,8 +330,16 @@ try {
         true,
         'default local session still provides a state hash',
     );
-    assert.equal(RESULT.beforeExplicitSave.fastCommandSequence, 8, 'fast path executes all commands');
-    assert.equal(RESULT.beforeExplicitSave.regularCommandSequence, 8, 'default path executes all commands');
+    assert.equal(
+        RESULT.beforeExplicitSave.fastCommandSequence,
+        8,
+        'fast path executes all commands',
+    );
+    assert.equal(
+        RESULT.beforeExplicitSave.regularCommandSequence,
+        8,
+        'default path executes all commands',
+    );
     assert.equal(RESULT.rollbackRejected, true, 'fast path rejects rollback profiles');
     assert.equal(RESULT.onlineRejected, true, 'fast path rejects online rooms');
     assert.equal(
@@ -309,11 +347,19 @@ try {
         true,
         'a failed fast-path step becomes fatal without hidden save/load calls',
     );
-    assert.equal(RESULT.replay.savesBeforeExport, 1, 'recorded fast path saves only the initial state');
+    assert.equal(
+        RESULT.replay.savesBeforeExport,
+        1,
+        'recorded fast path saves only the initial state',
+    );
     assert.equal(RESULT.replay.segments, 1, 'local room has one replay segment');
     assert.equal(RESULT.replay.tick, 12, 'recorded fast path keeps every executed tick');
     assert.equal(RESULT.replay.truncated, false, 'recorded fast path replay is complete');
-    assert.equal(RESULT.replay.inputChangeBytes, 12, 'four input changes of one byte each are stored');
+    assert.equal(
+        RESULT.replay.inputChangeBytes,
+        12,
+        'four input changes of one byte each are stored',
+    );
     assert.deepEqual(
         RESULT.replay.commands,
         [
@@ -322,9 +368,17 @@ try {
         ],
         'commands keep their execute tick',
     );
-    assert.deepEqual(RESULT.replay.played, { tick: 12, hash: RESULT.replay.hash }, 'replay reproduces the hash');
+    assert.deepEqual(
+        RESULT.replay.played,
+        { tick: 12, hash: RESULT.replay.hash },
+        'replay reproduces the hash',
+    );
     assert.equal(RESULT.replay.sameWorld, true, 'replay reproduces the world');
-    assert.equal(RESULT.replay.withoutOptInRejected, true, 'fast path without recordReplay has no replay');
+    assert.equal(
+        RESULT.replay.withoutOptInRejected,
+        true,
+        'fast path without recordReplay has no replay',
+    );
     console.log(
         JSON.stringify({
             status: 'PASS',

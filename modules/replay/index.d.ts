@@ -20,7 +20,11 @@ export interface Replay {
     hash: number;
     truncated: boolean;
 }
-export function playReplay(options: { adapter: SimulationAdapter; replay: Replay; simulationVersion?: string }): {
+export function playReplay(options: {
+    adapter: SimulationAdapter;
+    replay: Replay;
+    simulationVersion?: string;
+}): {
     tick: number;
     hash: number;
 };

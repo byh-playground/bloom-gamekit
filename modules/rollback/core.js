@@ -41,14 +41,16 @@ function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) 
     }
     // Already captured commands can occupy every delayed slot as well as the
     // waiting queue. Importing them must not silently discard valid edge input.
-    const MAX_COMMANDS = profile.maxPendingCommands * (profile.maxInputDelayTicks + profile.stateHistorySize + 2);
+    const MAX_COMMANDS =
+        profile.maxPendingCommands * (profile.maxInputDelayTicks + profile.stateHistorySize + 2);
     if (!Array.isArray(state.commands) || state.commands.length > MAX_COMMANDS) {
         throw new RangeError('local command capacity');
     }
     const MAX_PAYLOAD = Math.min(profile.maxCommandBytes, CHUNK_SIZE - 1024 - inputSize - 6);
     const MAX_BYTES =
         profile.maxPendingCommands * MAX_PAYLOAD +
-        (profile.maxInputDelayTicks + profile.stateHistorySize + 1) * (CHUNK_SIZE - 1024 - inputSize);
+        (profile.maxInputDelayTicks + profile.stateHistorySize + 1) *
+            (CHUNK_SIZE - 1024 - inputSize);
     let previous = executedSequence;
     let previousTick = -1;
     let size = 0;
@@ -58,7 +60,11 @@ function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) 
             throw new RangeError('local command order');
         }
         const PAYLOAD = bytes(command.payload, 'local command payload');
-        if (!PAYLOAD.length || PAYLOAD.length > MAX_PAYLOAD || (size += PAYLOAD.length) > MAX_BYTES) {
+        if (
+            !PAYLOAD.length ||
+            PAYLOAD.length > MAX_PAYLOAD ||
+            (size += PAYLOAD.length) > MAX_BYTES
+        ) {
             throw new RangeError('local command capacity');
         }
         const EXECUTE_TICK = integer(command.executeTick, 'reserved execution tick', 0, MAX_TICK);
@@ -75,7 +81,10 @@ function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) 
     });
     let inputTick = -1;
     const FRAMES = state.inputs ?? [];
-    if (!Array.isArray(FRAMES) || FRAMES.length > profile.stateHistorySize * 4 + profile.maxInputDelayTicks + 1) {
+    if (
+        !Array.isArray(FRAMES) ||
+        FRAMES.length > profile.stateHistorySize * 4 + profile.maxInputDelayTicks + 1
+    ) {
         throw new RangeError('reserved input capacity');
     }
     const INPUTS = FRAMES.map((frame) => {
@@ -90,7 +99,12 @@ function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) 
             input: INPUT_LOCAL.slice(),
         };
     });
-    const SEALED_THROUGH = integer(state.sealedThrough ?? -1, 'sealed input boundary', -1, MAX_TICK);
+    const SEALED_THROUGH = integer(
+        state.sealedThrough ?? -1,
+        'sealed input boundary',
+        -1,
+        MAX_TICK,
+    );
     return {
         sequence: SEQUENCE,
         lastInput: LAST_INPUT.slice(),
@@ -124,7 +138,10 @@ function executedSequences(previous, inputs) {
             if (next === previous) {
                 next = new Map(previous);
             }
-            next.set(FRAME.playerId, Math.max(next.get(FRAME.playerId), FRAME.commands[c].sequence));
+            next.set(
+                FRAME.playerId,
+                Math.max(next.get(FRAME.playerId), FRAME.commands[c].sequence),
+            );
         }
     }
     return next;
@@ -133,12 +150,20 @@ function executedSequences(previous, inputs) {
 const NO_COMMANDS = Object.freeze([]);
 const NO_PAYLOADS = Object.freeze([]);
 // 입력 보관 구간의 두 저장 주기와 구간 직전 복원점 하나를 예산에 반영한다.
-function retainedStateLimit({ mode, stateHistorySize, checksumInterval, confirmedSnapshotIntervalTicks }) {
+function retainedStateLimit({
+    mode,
+    stateHistorySize,
+    checksumInterval,
+    confirmedSnapshotIntervalTicks,
+}) {
     if (mode === 'lockstep') {
         return Math.ceil(stateHistorySize / checksumInterval) + 2;
     }
     // 세대 시작점, 주기 경계, 복구 시기 차이로 남은 이전 복원점을 포함한다.
-    return Math.min(stateHistorySize, Math.ceil(stateHistorySize / confirmedSnapshotIntervalTicks) + 1);
+    return Math.min(
+        stateHistorySize,
+        Math.ceil(stateHistorySize / confirmedSnapshotIntervalTicks) + 1,
+    );
 }
 export function resolveSnapshotInterval(profile) {
     const PERIOD = profile.confirmedSnapshotIntervalTicks;
@@ -231,7 +256,10 @@ function profileOf(profile) {
     ]) {
         integer(P[FIELD], FIELD, 0, 65535);
     }
-    if (P.minInputDelayTicks > P.baseInputDelayTicks || P.baseInputDelayTicks > P.maxInputDelayTicks) {
+    if (
+        P.minInputDelayTicks > P.baseInputDelayTicks ||
+        P.baseInputDelayTicks > P.maxInputDelayTicks
+    ) {
         throw new RangeError('input delay bounds');
     }
     if (P.peerTimeoutMs <= P.peerInterruptMs) {
@@ -250,10 +278,17 @@ function profileOf(profile) {
     if (P.stateHistorySize > 8192) {
         throw new RangeError('stateHistorySize capacity (8192)');
     }
-    if (P.tickRate > 240 || P.maxCommandBytes > CHUNK_SIZE - 1024 || P.maxSnapshotBytes > 64 * 1024 * 1024) {
+    if (
+        P.tickRate > 240 ||
+        P.maxCommandBytes > CHUNK_SIZE - 1024 ||
+        P.maxSnapshotBytes > 64 * 1024 * 1024
+    ) {
         throw new RangeError('profile size limit');
     }
-    if (!['hold', 'neutral'].includes(P.predictionPolicy) && typeof P.predictionPolicy !== 'function') {
+    if (
+        !['hold', 'neutral'].includes(P.predictionPolicy) &&
+        typeof P.predictionPolicy !== 'function'
+    ) {
         throw new TypeError('predictionPolicy');
     }
     if (!['none', 'hold', 'dilation'].includes(P.pacingPolicy) || P.stallPolicy !== 'wait') {
@@ -347,7 +382,9 @@ export class RollbackSession {
         }
         if (
             !adapter ||
-            ['saveInto', 'load', 'step', 'validateSnapshot'].some((n) => typeof adapter[n] !== 'function')
+            ['saveInto', 'load', 'step', 'validateSnapshot'].some(
+                (n) => typeof adapter[n] !== 'function',
+            )
         ) {
             throw new TypeError('Simulation Adapter must save, load, step, validateSnapshot');
         }
@@ -362,12 +399,19 @@ export class RollbackSession {
         this._clock = clock;
         this.profile = profileOf(profile);
         this._interval = this.profile.confirmedSnapshotIntervalTicks;
-        this._snapshotTickOffset = this._interval ? integer(snapshotTickOffset, 'snapshotTickOffset', 0, MAX_TICK) : 0;
+        this._snapshotTickOffset = this._interval
+            ? integer(snapshotTickOffset, 'snapshotTickOffset', 0, MAX_TICK)
+            : 0;
         this.adapter = adapter;
         this.onEvent = onEvent;
         this.localFastPath = localFastPath;
-        if (localFastPath && (this.players.length !== 1 || this.profile.mode !== 'lockstep' || boundaryToken)) {
-            throw new TypeError('local fast path requires one-player lockstep without a recovery boundary');
+        if (
+            localFastPath &&
+            (this.players.length !== 1 || this.profile.mode !== 'lockstep' || boundaryToken)
+        ) {
+            throw new TypeError(
+                'local fast path requires one-player lockstep without a recovery boundary',
+            );
         }
         this.authorityPlayerId = authorityPlayerId ?? this.players[0];
         if (!this.players.includes(this.authorityPlayerId)) {
@@ -382,7 +426,9 @@ export class RollbackSession {
         this.closed = false;
         this._failure = null;
         this._history = this.localFastPath ? null : this._newHistory();
-        this._inputWriter = this.localFastPath ? null : new Writer(CHUNK_SIZE * this.players.length);
+        this._inputWriter = this.localFastPath
+            ? null
+            : new Writer(CHUNK_SIZE * this.players.length);
         // adapter.saveInto가 매번 쓰는 버퍼. 보관할 때만 정확한 크기로 복사합니다.
         this._snapshotBuffer = new ByteBuffer();
         this._inputs = this.players.map(() => new Map());
@@ -506,12 +552,15 @@ export class RollbackSession {
             }
             const REQUIRED_BYTES = INITIAL.length * retainedStateLimit(this.profile);
             if (REQUIRED_BYTES > this.profile.maxHistoryBytes) {
-                throw Object.assign(new RangeError('initial snapshot cannot fill retained history byte budget'), {
-                    code: 'history-capacity',
-                    snapshotBytes: INITIAL.length,
-                    requiredBytes: REQUIRED_BYTES,
-                    maxHistoryBytes: this.profile.maxHistoryBytes,
-                });
+                throw Object.assign(
+                    new RangeError('initial snapshot cannot fill retained history byte budget'),
+                    {
+                        code: 'history-capacity',
+                        snapshotBytes: INITIAL.length,
+                        requiredBytes: REQUIRED_BYTES,
+                        maxHistoryBytes: this.profile.maxHistoryBytes,
+                    },
+                );
             }
             this._initialState = BOUNDARY ? INITIAL : INITIAL.slice();
             const INITIAL_RECORD = {
@@ -539,7 +588,8 @@ export class RollbackSession {
                     inputSize,
                     authorityPlayerId: this.authorityPlayerId,
                     mode: this.profile.mode,
-                    baseInputDelayTicks: this.profile.mode === 'lockstep' ? this.profile.baseInputDelayTicks : null,
+                    baseInputDelayTicks:
+                        this.profile.mode === 'lockstep' ? this.profile.baseInputDelayTicks : null,
                     checksumInterval: this.profile.checksumInterval,
                     ...(this._interval
                         ? {
@@ -610,9 +660,14 @@ export class RollbackSession {
             inputDelay: this.inputDelay,
             commandSequence: this._commandSequence,
             executedInput: this._localExecutedInput?.slice() ?? null,
-            replayInput: (this._inputs[this._local].get(this.tick)?.input ?? this._localExecutedInput)?.slice() ?? null,
+            replayInput:
+                (
+                    this._inputs[this._local].get(this.tick)?.input ?? this._localExecutedInput
+                )?.slice() ?? null,
             executedCommandSequence:
-                this.profile.mode === 'lockstep' ? this._commandSequences.get(this.localPlayerId) : null,
+                this.profile.mode === 'lockstep'
+                    ? this._commandSequences.get(this.localPlayerId)
+                    : null,
             captures: this._localCaptures.map((c) => ({
                 ...c,
                 input: c.input.slice(),
@@ -754,20 +809,27 @@ export class RollbackSession {
     // 정상 진행에서만 N틱 격자에 임시 저장한다. 확정 경계가 따라오면 같은 객체가
     // 그대로 유효해진다. 입력이 일치할 때 저장을 위해 월드를 되감지 않는다.
     _checkpointDue(tick) {
-        return (tick + this._snapshotTickOffset) % (this._interval ?? this.profile.checksumInterval) === 0;
+        return (
+            (tick + this._snapshotTickOffset) %
+                (this._interval ?? this.profile.checksumInterval) ===
+            0
+        );
     }
     _repairTick(from, target) {
         const THROUGH = Math.min(target, this.confirmedTick + 1);
         const CHECK = this._boundaryAtOrBefore(THROUGH, this.profile.checksumInterval);
         const PREFERRED = CHECK > 0 ? this._boundaryAtOrBefore(CHECK, this._interval) : 0;
-        const REPAIR = PREFERRED > from ? PREFERRED : this._boundaryAtOrBefore(THROUGH, this._interval);
+        const REPAIR =
+            PREFERRED > from ? PREFERRED : this._boundaryAtOrBefore(THROUGH, this._interval);
         return REPAIR > from ? REPAIR : -1;
     }
     _baseAt(tick) {
         return this._history.atOrBefore(tick);
     }
     _checkpointOffer(tick) {
-        const MASK = new Uint8Array(Math.ceil(Math.min(tick + 1, this.profile.stateHistorySize) / 8));
+        const MASK = new Uint8Array(
+            Math.ceil(Math.min(tick + 1, this.profile.stateHistorySize) / 8),
+        );
         for (const STATE of this._history.slots) {
             const DELTA = tick - STATE.tick;
             if (DELTA >= 0 && DELTA < this.profile.stateHistorySize) {
@@ -950,13 +1012,18 @@ export class RollbackSession {
         if (peer.transportState === 'closed' || peer.transportState === 'failed') {
             return;
         }
-        const DELTA = peer.lastReceivedSequence === null ? 1 : (sequence - peer.lastReceivedSequence) >>> 0;
+        const DELTA =
+            peer.lastReceivedSequence === null ? 1 : (sequence - peer.lastReceivedSequence) >>> 0;
         if (DELTA === 0 || DELTA >= 0x80000000) {
             return;
         }
         peer.lastReceivedSequence = sequence;
         peer.lastReceivedAt = now;
-        this._peerTransition(peer, 'connected', peer.connectionState === 'connecting' ? null : 'peer-resumed');
+        this._peerTransition(
+            peer,
+            'connected',
+            peer.connectionState === 'connecting' ? null : 'peer-resumed',
+        );
     }
     _peerLiveness(peer, now) {
         if (peer.transportState === 'closed' || peer.transportState === 'failed') {
@@ -1010,7 +1077,11 @@ export class RollbackSession {
         if (this._failure) {
             throw new Error('session failed: ' + this._failure.type);
         }
-        if (peerId === this.localPlayerId || !this.players.includes(peerId) || this._peers.has(peerId)) {
+        if (
+            peerId === this.localPlayerId ||
+            !this.players.includes(peerId) ||
+            this._peers.has(peerId)
+        ) {
             throw new TypeError('peerId already attached or outside roster');
         }
         if (typeof transport?.send !== 'function' || typeof transport.subscribe !== 'function') {
@@ -1139,12 +1210,17 @@ export class RollbackSession {
             if (PEER.ready) {
                 const ONE_WAY_MS = PEER.rtt / 2,
                     JITTER_MARGIN_MS = (PEER.jitter / 2) * this.profile.inputJitterMultiplier;
-                const LEAD = (ONE_WAY_MS + JITTER_MARGIN_MS + this.profile.inputSafetyMarginMs) * RATE;
+                const LEAD =
+                    (ONE_WAY_MS + JITTER_MARGIN_MS + this.profile.inputSafetyMarginMs) * RATE;
                 const AGE =
                     PEER.clockSequence === null
                         ? 0
-                        : Math.min(Math.max(0, now - PEER.clockAt), this.profile.heartbeatMs * 2) * RATE;
-                const REMOTE_TICK = PEER.clockSequence === null ? this.tick : PEER.tick + AGE + (PEER.rtt / 2) * RATE;
+                        : Math.min(Math.max(0, now - PEER.clockAt), this.profile.heartbeatMs * 2) *
+                          RATE;
+                const REMOTE_TICK =
+                    PEER.clockSequence === null
+                        ? this.tick
+                        : PEER.tick + AGE + (PEER.rtt / 2) * RATE;
                 const PEER_LEAD_TICKS = Math.ceil(Math.floor(REMOTE_TICK) + LEAD - this.tick);
                 delay = Math.max(delay, Math.ceil(LEAD), PEER_LEAD_TICKS);
                 details?.push({
@@ -1190,7 +1266,8 @@ export class RollbackSession {
         }
         if (
             !Array.isArray(commands) ||
-            (commands.length > 0 && this._pendingCommands.length + commands.length > this.profile.maxPendingCommands)
+            (commands.length > 0 &&
+                this._pendingCommands.length + commands.length > this.profile.maxPendingCommands)
         ) {
             throw new RangeError('command capacity');
         }
@@ -1200,7 +1277,11 @@ export class RollbackSession {
                   const VALUE = bytes(payload);
                   if (
                       !VALUE.length ||
-                      VALUE.length > Math.min(this.profile.maxCommandBytes, CHUNK_SIZE - 1024 - this.inputSize - 6)
+                      VALUE.length >
+                          Math.min(
+                              this.profile.maxCommandBytes,
+                              CHUNK_SIZE - 1024 - this.inputSize - 6,
+                          )
                   ) {
                       throw new RangeError('command capacity');
                   }
@@ -1228,7 +1309,11 @@ export class RollbackSession {
             }
         }
         const TICK = integer(
-            Math.max(this.tick + DELAY, this._through[this._local] + 1, this._lastReservedTick(-Infinity)),
+            Math.max(
+                this.tick + DELAY,
+                this._through[this._local] + 1,
+                this._lastReservedTick(-Infinity),
+            ),
             'input reservation tick',
             0,
             MAX_TICK,
@@ -1277,7 +1362,12 @@ export class RollbackSession {
                     target + 1,
                     'command reservation horizon',
                     0,
-                    Math.min(MAX_TICK, this.tick + this.profile.stateHistorySize * 4 + this.profile.maxInputDelayTicks),
+                    Math.min(
+                        MAX_TICK,
+                        this.tick +
+                            this.profile.stateHistorySize * 4 +
+                            this.profile.maxInputDelayTicks,
+                    ),
                 );
                 frame = FRAME_AT(target);
             }
@@ -1307,7 +1397,12 @@ export class RollbackSession {
         };
     }
     _publishReservation(frame) {
-        frame.revision = integer(++this._reservationRevision, 'input reservation revision', 1, MAX_TICK);
+        frame.revision = integer(
+            ++this._reservationRevision,
+            'input reservation revision',
+            1,
+            MAX_TICK,
+        );
         frame.packet = null;
         this._localReservations.set(frame.tick, frame);
         this._metrics.inputReservations++;
@@ -1373,7 +1468,12 @@ export class RollbackSession {
         for (let n = 0; n < COUNT; n++) {
             const SEQUENCE = r.u32(),
                 LENGTH = r.u16();
-            if (!SEQUENCE || SEQUENCE <= previous || !LENGTH || LENGTH > this.profile.maxCommandBytes) {
+            if (
+                !SEQUENCE ||
+                SEQUENCE <= previous ||
+                !LENGTH ||
+                LENGTH > this.profile.maxCommandBytes
+            ) {
                 throw new RangeError('input reservation command order');
             }
             previous = SEQUENCE;
@@ -1400,14 +1500,20 @@ export class RollbackSession {
         }
         for (const COMMAND of COMMANDS) {
             const KNOWN = peer.reservedCommands.get(COMMAND.sequence);
-            if (KNOWN && (KNOWN.executeTick !== TICK || !equalBytes(KNOWN.payload, COMMAND.payload))) {
+            if (
+                KNOWN &&
+                (KNOWN.executeTick !== TICK || !equalBytes(KNOWN.payload, COMMAND.payload))
+            ) {
                 throw new Error('reserved command is immutable');
             }
         }
         if (
             PRIOR &&
             PRIOR.commands.some(
-                (c) => !COMMANDS.some((n) => n.sequence === c.sequence && equalBytes(n.payload, c.payload)),
+                (c) =>
+                    !COMMANDS.some(
+                        (n) => n.sequence === c.sequence && equalBytes(n.payload, c.payload),
+                    ),
             )
         ) {
             throw new Error('reserved command cannot be removed');
@@ -1446,7 +1552,11 @@ export class RollbackSession {
         const COMMANDS = new Map();
         const INCLUDE = (command) => {
             const PRIOR = COMMANDS.get(command.sequence);
-            if (PRIOR && (PRIOR.executeTick !== command.executeTick || !equalBytes(PRIOR.payload, command.payload))) {
+            if (
+                PRIOR &&
+                (PRIOR.executeTick !== command.executeTick ||
+                    !equalBytes(PRIOR.payload, command.payload))
+            ) {
                 throw new Error('conflicting local command sequence');
             }
             if (!PRIOR) {
@@ -1501,7 +1611,8 @@ export class RollbackSession {
         if (this.resimulating) {
             throw new Error('confirmed command boundary is unavailable');
         }
-        let sequences = tick === this.tick ? this._commandSequences : this._history.get(tick)?.commandSequences;
+        let sequences =
+            tick === this.tick ? this._commandSequences : this._history.get(tick)?.commandSequences;
         if (!sequences) {
             const BASE = this._history.atOrBefore(tick);
             if (BASE) {
@@ -1529,7 +1640,12 @@ export class RollbackSession {
         return Object.fromEntries(sequences);
     }
     setInputDelay(ticks) {
-        integer(ticks, 'input delay', this.profile.minInputDelayTicks, this.profile.maxInputDelayTicks);
+        integer(
+            ticks,
+            'input delay',
+            this.profile.minInputDelayTicks,
+            this.profile.maxInputDelayTicks,
+        );
         this._requestedInputDelay = ticks;
         if (ticks > this.inputDelay) {
             this._applyInputDelay(ticks);
@@ -1619,7 +1735,9 @@ export class RollbackSession {
             return;
         }
         const RECEIPT = this.submitInput(new Uint8Array(this.inputSize));
-        let held = this._inputs[this._local].get(this._through[this._local])?.input ?? this._lastLocalInput;
+        let held =
+            this._inputs[this._local].get(this._through[this._local])?.input ??
+            this._lastLocalInput;
         for (let t = this._through[this._local] + 1; t <= RECEIPT.executeTick; t++) {
             held = this._sealLocal(t, held);
         }
@@ -1740,10 +1858,16 @@ export class RollbackSession {
                 sent += DATA.length;
             }
         }
-        if (this._incomingSnapshot && now - this._incomingSnapshot.started > this.profile.recoveryTimeoutMs) {
+        if (
+            this._incomingSnapshot &&
+            now - this._incomingSnapshot.started > this.profile.recoveryTimeoutMs
+        ) {
             this._rejectSnapshot('snapshot timeout');
         }
-        if (this._requestedRecovery && now - this._requestedRecovery.at > this.profile.recoveryTimeoutMs) {
+        if (
+            this._requestedRecovery &&
+            now - this._requestedRecovery.at > this.profile.recoveryTimeoutMs
+        ) {
             this._requestedRecovery = null;
             this._event('recovery-timeout');
             this._recoveryExhausted('timeout');
@@ -1803,8 +1927,11 @@ export class RollbackSession {
                 if (!equalBytes(HELLO_LOCAL, this._hello)) {
                     const EXPECTED = JSON.parse(decoder.decode(this._hello)),
                         RECEIVED = JSON.parse(decoder.decode(HELLO_LOCAL));
-                    const FIELDS = [...new Set([...Object.keys(EXPECTED), ...Object.keys(RECEIVED ?? {})])].filter(
-                        (field) => JSON.stringify(EXPECTED[field]) !== JSON.stringify(RECEIVED?.[field]),
+                    const FIELDS = [
+                        ...new Set([...Object.keys(EXPECTED), ...Object.keys(RECEIVED ?? {})]),
+                    ].filter(
+                        (field) =>
+                            JSON.stringify(EXPECTED[field]) !== JSON.stringify(RECEIVED?.[field]),
                     );
                     if (!FIELDS.length) {
                         throw new Error('noncanonical HELLO');
@@ -1856,7 +1983,10 @@ export class RollbackSession {
                     throw new RangeError('input reservation acknowledgement');
                 }
                 PEER.reservationAcks ??= new Map();
-                PEER.reservationAcks.set(TICK, Math.max(PEER.reservationAcks.get(TICK) ?? 0, REVISION));
+                PEER.reservationAcks.set(
+                    TICK,
+                    Math.max(PEER.reservationAcks.get(TICK) ?? 0, REVISION),
+                );
             } else if (TYPE_LOCAL === TYPE.CLOCK) {
                 this._receiveClock(PEER, R, SEQUENCE, now);
             } else if (TYPE_LOCAL === TYPE.HASH) {
@@ -1895,7 +2025,11 @@ export class RollbackSession {
             this._peerAlive(PEER, SEQUENCE, now);
             // 복구 응답 대기 중에도 앞선 입력 패킷이 확정 경계를 넘길 수 있다.
             // 같은 poll에서 뒤따르는 후보가 미처리 보정 때문에 거절되지 않게 한다.
-            if (this.resimulating && !this._replaying && (!this._requestedRecovery || this._interval)) {
+            if (
+                this.resimulating &&
+                !this._replaying &&
+                (!this._requestedRecovery || this._interval)
+            ) {
                 this._rollback();
             }
             return true;
@@ -1919,7 +2053,8 @@ export class RollbackSession {
             COUNT > 128 ||
             SIZE !== this.inputSize ||
             FIRST + COUNT - 1 > MAX_TICK ||
-            FIRST + COUNT > this.tick + this.profile.stateHistorySize * 4 + this.profile.maxInputDelayTicks + 1
+            FIRST + COUNT >
+                this.tick + this.profile.stateHistorySize * 4 + this.profile.maxInputDelayTicks + 1
         ) {
             throw new RangeError('input timeline');
         }
@@ -1943,7 +2078,12 @@ export class RollbackSession {
             for (let i = 0; i < N; i++) {
                 const SEQUENCE = r.u32(),
                     LEN = r.u16();
-                if (!SEQUENCE || SEQUENCE <= previous || !LEN || LEN > this.profile.maxCommandBytes) {
+                if (
+                    !SEQUENCE ||
+                    SEQUENCE <= previous ||
+                    !LEN ||
+                    LEN > this.profile.maxCommandBytes
+                ) {
                     throw new RangeError('command shape/order');
                 }
                 previous = SEQUENCE;
@@ -1975,7 +2115,8 @@ export class RollbackSession {
                 const RESERVED = peer.reservedCommands?.get(COMMAND.sequence);
                 if (
                     RESERVED &&
-                    (RESERVED.executeTick !== FIRST + i || !equalBytes(RESERVED.payload, COMMAND.payload))
+                    (RESERVED.executeTick !== FIRST + i ||
+                        !equalBytes(RESERVED.payload, COMMAND.payload))
                 ) {
                     throw new Error('canonical command moved its reserved tick');
                 }
@@ -2006,7 +2147,8 @@ export class RollbackSession {
         peer.ack = Math.max(peer.ack, ACK);
         if (
             peer.progressSequence === undefined ||
-            ((sequence - peer.progressSequence) >>> 0 < 0x80000000 && sequence !== peer.progressSequence)
+            ((sequence - peer.progressSequence) >>> 0 < 0x80000000 &&
+                sequence !== peer.progressSequence)
         ) {
             peer.progressSequence = sequence;
             peer.tick = SIM_TICK;
@@ -2074,7 +2216,13 @@ export class RollbackSession {
         if (REPLY > 1) {
             throw new RangeError('clock reply flag');
         }
-        if (TICK > MAX_TICK + 1 || CONFIRMED < -1 || CONFIRMED > ACK || ACK < -1 || ACK > this._through[this._local]) {
+        if (
+            TICK > MAX_TICK + 1 ||
+            CONFIRMED < -1 ||
+            CONFIRMED > ACK ||
+            ACK < -1 ||
+            ACK > this._through[this._local]
+        ) {
             throw new RangeError('clock/ack');
         }
         const FRESH =
@@ -2087,7 +2235,8 @@ export class RollbackSession {
         peer.confirmed = CONFIRMED;
         if (
             peer.progressSequence === undefined ||
-            ((sequence - peer.progressSequence) >>> 0 < 0x80000000 && sequence !== peer.progressSequence)
+            ((sequence - peer.progressSequence) >>> 0 < 0x80000000 &&
+                sequence !== peer.progressSequence)
         ) {
             peer.progressSequence = sequence;
             peer.tick = TICK;
@@ -2229,7 +2378,10 @@ export class RollbackSession {
                 ? this._inputHash
                 : this._hashInputFrame(TICK, inputs, this._inputHash);
             const COMMAND_SEQUENCES = executedSequences(this._commandSequences, inputs);
-            if (!this.localFastPath && (resimulating ? TICK + 1 === repairTick : this._checkpointDue(TICK + 1))) {
+            if (
+                !this.localFastPath &&
+                (resimulating ? TICK + 1 === repairTick : this._checkpointDue(TICK + 1))
+            ) {
                 const STATE = this._save();
                 this._history.put({
                     tick: TICK + 1,
@@ -2318,7 +2470,10 @@ export class RollbackSession {
                 this._rollbackFrom = Infinity;
                 this._metrics.rollbacks++;
                 this._window.rollback++;
-                this._metrics.maxRollbackDepth = Math.max(this._metrics.maxRollbackDepth, TARGET - FROM);
+                this._metrics.maxRollbackDepth = Math.max(
+                    this._metrics.maxRollbackDepth,
+                    TARGET - FROM,
+                );
                 this._window.depth = Math.max(this._window.depth, TARGET - FROM);
                 // from은 수정할 첫 이벤트다. 이전 확정 틱의 효과를 다시 취소하지 않는다.
                 const RANGE = {
@@ -2330,7 +2485,9 @@ export class RollbackSession {
                 replayTicks(FROM, TARGET, (tick) => {
                     // 변경 전 예측을 재평가하면 사용자 예측기가 다른 결과를 낼 수 있다.
                     const INPUTS =
-                        tick < CHANGED && tick > this.confirmedTick ? this._used.get(tick) : this._resolve(tick);
+                        tick < CHANGED && tick > this.confirmedTick
+                            ? this._used.get(tick)
+                            : this._resolve(tick);
                     this._step(INPUTS, true, tick < CHANGED, REPAIR);
                     this._metrics.resimulatedTicks++;
                 });
@@ -2431,7 +2588,8 @@ export class RollbackSession {
         const PREDICTED = predicted;
         const MIN_ACK = this._minAck();
         if (
-            (PREDICTED && this.tick - (this.confirmedTick + 1) >= this.profile.rollbackWindowTicks) ||
+            (PREDICTED &&
+                this.tick - (this.confirmedTick + 1) >= this.profile.rollbackWindowTicks) ||
             this._through[this._local] - MIN_ACK >= this.profile.stateHistorySize * 4
         ) {
             this._metrics.stalls++;
@@ -2489,13 +2647,17 @@ export class RollbackSession {
         const W = this._window;
         const LATE_RATE = W.received ? W.late / W.received : 0;
         this._metrics.lateInputRate = this._metrics.lateInputRate * 0.75 + LATE_RATE * 0.25;
-        this._metrics.rollbackFrequency = this._metrics.rollbackFrequency * 0.75 + (W.rollback / SECONDS) * 0.25;
-        this._metrics.stallFrequency = this._metrics.stallFrequency * 0.75 + (W.stall / SECONDS) * 0.25;
+        this._metrics.rollbackFrequency =
+            this._metrics.rollbackFrequency * 0.75 + (W.rollback / SECONDS) * 0.25;
+        this._metrics.stallFrequency =
+            this._metrics.stallFrequency * 0.75 + (W.stall / SECONDS) * 0.25;
         const COST = W.costSamples ? W.cost / W.costSamples : 0;
         this._metrics.resimulationCostMs = this._metrics.resimulationCostMs * 0.75 + COST * 0.25;
         if (this.profile.adaptiveInputDelay && this.profile.inputScheduling === 'configured') {
             const MEASURED = Math.ceil(
-                ((this._metrics.smoothedRTT / 2 + 2 * this._metrics.jitter) * this.profile.tickRate) / 1000,
+                ((this._metrics.smoothedRTT / 2 + 2 * this._metrics.jitter) *
+                    this.profile.tickRate) /
+                    1000,
             );
             const PRESSURE =
                 this._metrics.lateInputRate > 0.1 ||
@@ -2504,11 +2666,18 @@ export class RollbackSession {
                 this._metrics.stallFrequency > 2 ||
                 this._metrics.resimulationCostMs > 1000 / this.profile.tickRate;
             if (PRESSURE || MEASURED > this.inputDelay + 1) {
-                this.setInputDelay(Math.min(this.profile.maxInputDelayTicks, Math.max(this.inputDelay + 1, MEASURED)));
+                this.setInputDelay(
+                    Math.min(
+                        this.profile.maxInputDelayTicks,
+                        Math.max(this.inputDelay + 1, MEASURED),
+                    ),
+                );
                 this._stableWindows = 0;
             } else if (W.advances > 0 && !W.late && !W.stall && MEASURED <= this.inputDelay - 1) {
                 if (++this._stableWindows >= 3) {
-                    this.setInputDelay(Math.max(this.profile.minInputDelayTicks, this.inputDelay - 1));
+                    this.setInputDelay(
+                        Math.max(this.profile.minInputDelayTicks, this.inputDelay - 1),
+                    );
                     this._stableWindows = 0;
                 }
             } else {
@@ -2517,7 +2686,8 @@ export class RollbackSession {
         }
         if (this.profile.pacingPolicy === 'dilation') {
             const DRIFT = this._frameAdvantage(now);
-            const TARGET = Math.abs(DRIFT) < 0.5 ? 1 : Math.max(0.98, Math.min(1.05, 1 + DRIFT * 0.005));
+            const TARGET =
+                Math.abs(DRIFT) < 0.5 ? 1 : Math.max(0.98, Math.min(1.05, 1 + DRIFT * 0.005));
             const CHANGE = Math.max(-0.005, Math.min(0.005, (TARGET - this._pace) * 0.2));
             this._pace = Math.max(0.98, Math.min(1.05, this._pace + CHANGE));
         }
@@ -2625,7 +2795,10 @@ export class RollbackSession {
                     if (this._roomRecovery) {
                         this._roomRecovery(TICK);
                         PEER.hashes.delete(TICK);
-                    } else if (this.localPlayerId === this.authorityPlayerId || this.requestResync(TICK)) {
+                    } else if (
+                        this.localPlayerId === this.authorityPlayerId ||
+                        this.requestResync(TICK)
+                    ) {
                         PEER.hashes.delete(TICK);
                     }
                 } else {
@@ -2720,7 +2893,9 @@ export class RollbackSession {
         if (CHECKPOINT_TICK > this.confirmedBoundary) {
             throw new Error('unconfirmed bootstrap checkpoint');
         }
-        const BASE = this._interval ? this._stateAt(CHECKPOINT_TICK) : this._history.get(CHECKPOINT_TICK);
+        const BASE = this._interval
+            ? this._stateAt(CHECKPOINT_TICK)
+            : this._history.get(CHECKPOINT_TICK);
         if (
             !BASE ||
             BASE.tick > this.confirmedBoundary ||
@@ -2761,7 +2936,10 @@ export class RollbackSession {
                 throw new Error('resume command sequence conflicts with retained agreement');
             }
         }
-        if (bootstrap.tick === this.confirmedBoundary && bootstrap.hash !== this.getStateHash(bootstrap.tick)) {
+        if (
+            bootstrap.tick === this.confirmedBoundary &&
+            bootstrap.hash !== this.getStateHash(bootstrap.tick)
+        ) {
             throw new Error('resume final state conflicts with confirmed boundary');
         }
         return true;
@@ -2957,7 +3135,11 @@ export class RollbackSession {
         return true;
     }
     _commitSnapshot(candidate) {
-        if (this.resimulating || !this._history.get(candidate.tick) || hashBytes(candidate.bytes) !== candidate.hash) {
+        if (
+            this.resimulating ||
+            !this._history.get(candidate.tick) ||
+            hashBytes(candidate.bytes) !== candidate.hash
+        ) {
             this._rejectSnapshot('expired or corrupt candidate');
             return;
         }

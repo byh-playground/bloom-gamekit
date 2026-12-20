@@ -12,7 +12,12 @@ export async function exercisePbr2DOrdered(page) {
         const SIZE = 32;
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = SIZE;
-        const DEVICE = new DEVICE_CLASS(CANVAS, { alpha: false, antialias: false, depth: false, stencil: false });
+        const DEVICE = new DEVICE_CLASS(CANVAS, {
+            alpha: false,
+            antialias: false,
+            depth: false,
+            stencil: false,
+        });
         const PBR = new PBR_CLASS(DEVICE, {
             maxInstances: 3,
             lightingModels: ['pbr', 'unlit'],
@@ -52,7 +57,11 @@ export async function exercisePbr2DOrdered(page) {
         const RED = material(255, 0, 0);
         const GREEN = material(0, 255, 0);
         const BLUE = material(0, 0, 255);
-        const SPRITE = (material, x = 3, opacity = 0.55) => ({ material, matrix: [24, 0, 0, 24, x, 4], opacity });
+        const SPRITE = (material, x = 3, opacity = 0.55) => ({
+            material,
+            matrix: [24, 0, 0, 24, x, 4],
+            opacity,
+        });
         const POSED = ({ pose }, material, x) => ({
             material,
             matrix: [1, 0, 0, 1, x, 6],
@@ -108,7 +117,10 @@ export async function exercisePbr2DOrdered(page) {
         }
         const DIRECT = frame(COMMANDS, false);
         const ORDERED = frame(COMMANDS, true);
-        const REORDERED = frame([...COMMANDS.filter((command) => command.options === LIT), COMMANDS[4]], false);
+        const REORDERED = frame(
+            [...COMMANDS.filter((command) => command.options === LIT), COMMANDS[4]],
+            false,
+        );
         for (const { owner: OWNER, source: SOURCE, pose: POSE } of [A, B]) {
             OWNER.deleteInstance(POSE);
             OWNER.deleteSource(SOURCE);
@@ -132,7 +144,11 @@ export async function exercisePbr2DOrdered(page) {
         RESULT.direct.pixels,
         'Adjacent batching preserves the framebuffer exactly',
     );
-    assert.notDeepEqual(RESULT.reordered.pixels, RESULT.direct.pixels, 'Grouping across A–B–A changes visible overlap');
+    assert.notDeepEqual(
+        RESULT.reordered.pixels,
+        RESULT.direct.pixels,
+        'Grouping across A–B–A changes visible overlap',
+    );
     assert.equal(RESULT.ordered.error, 0);
     assert.equal(RESULT.direct.error, 0);
     assert.equal(RESULT.reordered.error, 0);

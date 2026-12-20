@@ -32,8 +32,8 @@ const POINTS = [
     [-14, 14],
 ];
 const FILL = new Float32Array([
-    0, 0, 0.82, 0.48, 0.28, 1, -20, 0, 0.74, 0.4, 0.22, 1, 0, 0, 0.82, 0.48, 0.28, 1, 0, -20, 0.88, 0.55, 0.33, 1, 0, 0,
-    0.82, 0.48, 0.28, 1, 20, 0, 0.7, 0.36, 0.2, 1,
+    0, 0, 0.82, 0.48, 0.28, 1, -20, 0, 0.74, 0.4, 0.22, 1, 0, 0, 0.82, 0.48, 0.28, 1, 0, -20, 0.88,
+    0.55, 0.33, 1, 0, 0, 0.82, 0.48, 0.28, 1, 20, 0, 0.7, 0.36, 0.2, 1,
 ]);
 const OUTLINE = Float32Array.from(POINTS.flat());
 const EDGE_COLORS = new Float32Array(
@@ -54,10 +54,16 @@ const DUPLICATED = [0, 1, 1, 2, 3, 4, 5, 6, 7, 0];
 const NORMALIZED = buildYarnSurfaceGeometry({
     fillVertices: FILL,
     outline: Float32Array.from(DUPLICATED.flatMap((i) => POINTS[i])),
-    edgeColors: Float32Array.from(DUPLICATED.flatMap((i) => Array.from(EDGE_COLORS.subarray(i * 4, i * 4 + 4)))),
+    edgeColors: Float32Array.from(
+        DUPLICATED.flatMap((i) => Array.from(EDGE_COLORS.subarray(i * 4, i * 4 + 4))),
+    ),
     style: STYLE,
 });
-assert.deepEqual(NORMALIZED.vertices, BASE.vertices, 'duplicate contour vertices retain matching gradient colors');
+assert.deepEqual(
+    NORMALIZED.vertices,
+    BASE.vertices,
+    'duplicate contour vertices retain matching gradient colors',
+);
 assert.ok(BASE.vertices.length > FILL.length);
 assert.equal(BASE.fillCount, FILL.length / 6);
 assert.equal(BASE.edgeCount, POINTS.length * 6);
@@ -89,8 +95,16 @@ for (const CHANGED of [
         edgeColors: EDGE_COLORS,
         style: CHANGED,
     });
-    assert.equal(GEOMETRY.vertices.length, BASE.vertices.length, 'effect density must not add retained mesh vertices');
-    assert.equal(GEOMETRY.edgeCount, BASE.edgeCount, 'contour strip topology is independent of stitch/fiber density');
+    assert.equal(
+        GEOMETRY.vertices.length,
+        BASE.vertices.length,
+        'effect density must not add retained mesh vertices',
+    );
+    assert.equal(
+        GEOMETRY.edgeCount,
+        BASE.edgeCount,
+        'contour strip topology is independent of stitch/fiber density',
+    );
 }
 assert.throws(
     () =>
@@ -168,7 +182,11 @@ const SKETCH = buildYarnSurfaceGeometry({
     edgeColors: EDGE_COLORS,
     style: SKETCH_STYLE,
 });
-assert.equal(SKETCH.vertices.length, BASE.vertices.length, 'sketch shader uses the same fixed contour mesh');
+assert.equal(
+    SKETCH.vertices.length,
+    BASE.vertices.length,
+    'sketch shader uses the same fixed contour mesh',
+);
 console.log(
     JSON.stringify({
         yarnSurfaceVertices: BASE.vertices.length / 9,

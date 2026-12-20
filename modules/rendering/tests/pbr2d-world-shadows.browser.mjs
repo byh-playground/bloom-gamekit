@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 /** Two overlapping casters project across a separate receiver; light movement reverses the shadow. */
 export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
     const RESULT = await page.evaluate(async (materialCapacity) => {
-        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: PBR_CLASS } = await import('/dist/rendering.js');
+        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: PBR_CLASS } =
+            await import('/dist/rendering.js');
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
         const DEVICE = new DEVICE_CLASS(CANVAS, {
@@ -27,7 +28,11 @@ export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
         const TARGET = DEVICE.createRenderTarget(64, 64);
         const PROJECTION = Float32Array.of(2 / 64, 0, 0, 0, -2 / 64, 0, -1, 1, 1);
         const BOUNDS = [0, 0, 64, 64];
-        const PLANE = (r, g, b, a = 255) => ({ width: 1, height: 1, data: Uint8Array.of(r, g, b, a) });
+        const PLANE = (r, g, b, a = 255) => ({
+            width: 1,
+            height: 1,
+            data: Uint8Array.of(r, g, b, a),
+        });
         const FLOOR = PBR.createMaterial({ textures: { albedo: PLANE(220, 220, 220) } });
         const BLOCK = PBR.createMaterial({ textures: { albedo: PLANE(220, 220, 220) } });
         const CLEAR = PBR.createMaterial({ textures: { albedo: PLANE(255, 255, 255, 0) } });
@@ -40,9 +45,20 @@ export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
         const LOW = { ...HIGH, z: 4 };
         const HOLE = { ...HIGH, material: CLEAR };
         const HILL = { ...HIGH, material: RELIEF, z: 0 };
-        const RIGHT = { type: 'directional', direction: [1, 0, 0.5], intensity: 3, castShadow: true };
+        const RIGHT = {
+            type: 'directional',
+            direction: [1, 0, 0.5],
+            intensity: 3,
+            castShadow: true,
+        };
         const LEFT = { ...RIGHT, direction: [-1, 0, 0.5] };
-        const POINT = { type: 'point', position: [56, 32, 24], radius: 100, intensity: 4, castShadow: true };
+        const POINT = {
+            type: 'point',
+            position: [56, 32, 24],
+            radius: 100,
+            intensity: 4,
+            castShadow: true,
+        };
         const SPOT = {
             ...POINT,
             type: 'spot',
@@ -99,16 +115,30 @@ export async function exercisePbr2DWorldShadows(page, materialCapacity = 0) {
         DEVICE.dispose();
         return RESULTS;
     }, materialCapacity);
-    assert.ok(RESULT.off.left[0] > RESULT.right.left[0] + 20, 'Separate caster shadows a lower receiver');
+    assert.ok(
+        RESULT.off.left[0] > RESULT.right.left[0] + 20,
+        'Separate caster shadows a lower receiver',
+    );
     assert.equal(RESULT.right.right[0], RESULT.off.right[0]);
     assert.equal(RESULT.right.upper[0], RESULT.off.upper[0]);
-    assert.deepEqual(RESULT.reversed, RESULT.right, 'Maximum height does not depend on caster order');
+    assert.deepEqual(
+        RESULT.reversed,
+        RESULT.right,
+        'Maximum height does not depend on caster order',
+    );
     assert.ok(RESULT.left.right[0] < RESULT.off.right[0], 'Shadow follows the light');
     assert.ok(RESULT.point.left[0] < RESULT.pointOff.left[0], 'Point rays stop at the light');
     assert.ok(RESULT.spot.left[0] < RESULT.spotOff.left[0], 'Spot shadow follows the point ray');
-    assert.deepEqual(RESULT.spotUnselected, RESULT.spotOff, 'Spot type bit does not enable world shadows');
+    assert.deepEqual(
+        RESULT.spotUnselected,
+        RESULT.spotOff,
+        'Spot type bit does not enable world shadows',
+    );
     assert.deepEqual(RESULT.transparent, RESULT.off);
-    assert.ok(RESULT.hill.left[0] < RESULT.hillFlat.left[0], 'ORMH height contributes to the caster map');
+    assert.ok(
+        RESULT.hill.left[0] < RESULT.hillFlat.left[0],
+        'ORMH height contributes to the caster map',
+    );
     assert.deepEqual(RESULT.hillFlat, RESULT.off);
     assert.deepEqual(RESULT.unselected, RESULT.off);
     assert.deepEqual(RESULT.raised, RESULT.off, 'Higher receiver remains lit');

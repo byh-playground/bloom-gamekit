@@ -48,7 +48,9 @@ try {
         await PAGE.click('#techClose');
         await PAGE.click('#wikiOpen');
         await PAGE.goBack();
-        await PAGE.waitForFunction(() => !document.querySelector('#wikiPanel').classList.contains('open'));
+        await PAGE.waitForFunction(
+            () => !document.querySelector('#wikiPanel').classList.contains('open'),
+        );
         await PAGE.goForward();
         await PAGE.waitForSelector('#wikiPanel.open');
         await PAGE.reload();
@@ -61,8 +63,9 @@ try {
         const CHILD = () => PAGE.frames().find((f) => f.url().includes('?preview='));
         await PAGE.waitForFunction(
             () =>
-                document.querySelector('#previewViewport iframe')?.contentWindow.__bloomImpulse?.preview?.snapshot()
-                    .tick > 10,
+                document
+                    .querySelector('#previewViewport iframe')
+                    ?.contentWindow.__bloomImpulse?.preview?.snapshot().tick > 10,
         );
         await PAGE.click('#previewToggle');
         const PAUSED = await CHILD().evaluate(() => __bloomImpulse.preview.snapshot());
@@ -70,12 +73,15 @@ try {
         assert.deepEqual(await CHILD().evaluate(() => __bloomImpulse.preview.snapshot()), PAUSED);
         await PAGE.click('#previewToggle');
         await PAGE.waitForTimeout(100);
-        assert.ok((await CHILD().evaluate(() => __bloomImpulse.preview.snapshot())).tick > PAUSED.tick);
+        assert.ok(
+            (await CHILD().evaluate(() => __bloomImpulse.preview.snapshot())).tick > PAUSED.tick,
+        );
         await PAGE.click('#previewReplay');
         await PAGE.waitForFunction(
             () =>
-                document.querySelector('#previewViewport iframe')?.contentWindow.__bloomImpulse?.preview?.snapshot()
-                    .tick > 0,
+                document
+                    .querySelector('#previewViewport iframe')
+                    ?.contentWindow.__bloomImpulse?.preview?.snapshot().tick > 0,
         );
         await PAGE.click('#previewClose');
         assert.equal(await PAGE.locator('#previewViewport iframe').count(), 0);
@@ -85,8 +91,9 @@ try {
         await PAGE.waitForSelector('#introPanel:not([hidden])');
         await PAGE.waitForFunction(
             () =>
-                document.querySelector('#introViewport iframe')?.contentWindow.__bloomImpulse?.intro?.snapshot().tick >
-                2,
+                document
+                    .querySelector('#introViewport iframe')
+                    ?.contentWindow.__bloomImpulse?.intro?.snapshot().tick > 2,
         );
         await PAGE.click('#introReplay');
         await PAGE.click('#introClose');

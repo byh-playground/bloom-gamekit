@@ -26,7 +26,9 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
         const RESULT = await PAGE.evaluate(
             async ({ moduleURL }) => {
                 const CHECKPOINT = (name) => console.log(`checkpoint: ${name}`);
-                const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } = await import(moduleURL);
+                const { WebGLDevice: WEB_GL_DEVICE, VectorContext: VECTOR_CONTEXT } = await import(
+                    moduleURL
+                );
                 CHECKPOINT('module imported');
                 const GRADIENT_SAMPLES = {};
                 const GRADIENT_CANVASES = [];
@@ -241,7 +243,12 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
                         DEVICE.gl.UNSIGNED_BYTE,
                         GL_PIXELS,
                     );
-                    const NATIVE_PIXELS = REF.getImageData(0, 0, REFERENCE.width, REFERENCE.height).data;
+                    const NATIVE_PIXELS = REF.getImageData(
+                        0,
+                        0,
+                        REFERENCE.width,
+                        REFERENCE.height,
+                    ).data;
                     let compared = 0;
                     let maxDiff = 0;
                     let totalDiff = 0;
@@ -261,12 +268,18 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
                             const GL_AT = ((CANVAS.height - 1 - y) * CANVAS.width + x) * 4,
                                 REF_AT = (y * CANVAS.width + x) * 4;
                             for (let k = 0; k < 4; k++) {
-                                const DIFF = Math.abs(GL_PIXELS[GL_AT + k] - NATIVE_PIXELS[REF_AT + k]);
+                                const DIFF = Math.abs(
+                                    GL_PIXELS[GL_AT + k] - NATIVE_PIXELS[REF_AT + k],
+                                );
                                 maxDiff = Math.max(maxDiff, DIFF);
                                 totalDiff += DIFF;
                                 compared++;
                             }
-                            if (ELLIPSE_EDGE < 0.8 && NATIVE_PIXELS[REF_AT + 3] === 255 && GL_PIXELS[GL_AT + 3] === 0) {
+                            if (
+                                ELLIPSE_EDGE < 0.8 &&
+                                NATIVE_PIXELS[REF_AT + 3] === 255 &&
+                                GL_PIXELS[GL_AT + 3] === 0
+                            ) {
                                 notchOrBackgroundMismatch++;
                             }
                         }
@@ -341,7 +354,9 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
                 };
                 DEVICE.uploadVertices = function (buffer, data) {
                     if (buffer === VECTOR.buffer) {
-                        VECTOR_UPLOADS.push(data.byteLength / DEVICE.pipelines.get(VECTOR.pipeline).stride);
+                        VECTOR_UPLOADS.push(
+                            data.byteLength / DEVICE.pipelines.get(VECTOR.pipeline).stride,
+                        );
                     }
                     return ORIGINAL_UPLOAD.call(this, buffer, data);
                 };
@@ -367,7 +382,9 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
                 const CLIP160 = CTX.createClipPath(Float32Array.from(AUTHORED), {
                     rule: 'evenodd',
                 });
-                const INNER = CTX.createClipPath(new Float32Array([30, 25, 55, 25, 55, 40, 30, 40]));
+                const INNER = CTX.createClipPath(
+                    new Float32Array([30, 25, 55, 25, 55, 40, 30, 40]),
+                );
                 const MESH_VERTICES = [];
                 for (const [X, Y] of [
                     [5, 5],
@@ -476,7 +493,9 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
                 CTX.save();
                 CTX.beginPath();
                 for (let i = 0; i < 160; i++) {
-                    i ? CTX.lineTo(CONVEX160[i * 2], CONVEX160[i * 2 + 1]) : CTX.moveTo(CONVEX160[0], CONVEX160[1]);
+                    i
+                        ? CTX.lineTo(CONVEX160[i * 2], CONVEX160[i * 2 + 1])
+                        : CTX.moveTo(CONVEX160[0], CONVEX160[1]);
                 }
                 CTX.closePath();
                 CTX.clip();
@@ -524,7 +543,10 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
                 if (LOSS) {
                     const EVENT_WITHIN = (type, trigger) =>
                         new Promise((resolve, reject) => {
-                            const TIMER = setTimeout(() => reject(new Error(`Timed out waiting for ${type}`)), 20000);
+                            const TIMER = setTimeout(
+                                () => reject(new Error(`Timed out waiting for ${type}`)),
+                                20000,
+                            );
                             CANVAS.addEventListener(
                                 type,
                                 () => {
@@ -619,13 +641,22 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
                 `${NAME}: premultiplied alpha stop ${SAMPLE.alphaMid}`,
             );
             assert.ok(SAMPLE.strokeMid[3] > 0, `${NAME}: gradient stroke has covered pixels`);
-            assert.ok(SAMPLE.transformedCoverage[3] > 0, `${NAME}: transformed fill has covered pixels`);
+            assert.ok(
+                SAMPLE.transformedCoverage[3] > 0,
+                `${NAME}: transformed fill has covered pixels`,
+            );
             assert.equal(SAMPLE.error, 0);
         }
         for (const [NAME, SAMPLE] of Object.entries(RESULT.radialComparisons)) {
             assert.equal(SAMPLE.size, NAME === 'radial-mobile' ? 47 : 74);
-            assert.ok(SAMPLE.compared > 1000, `${NAME}: compare actual rendered pixels against native Canvas2D`);
-            assert.ok(SAMPLE.maxDiff <= 10 && SAMPLE.meanDiff <= 2.5, `${NAME}: two-circle gradient pixel parity`);
+            assert.ok(
+                SAMPLE.compared > 1000,
+                `${NAME}: compare actual rendered pixels against native Canvas2D`,
+            );
+            assert.ok(
+                SAMPLE.maxDiff <= 10 && SAMPLE.meanDiff <= 2.5,
+                `${NAME}: two-circle gradient pixel parity`,
+            );
             assert.equal(
                 SAMPLE.notchOrBackgroundMismatch,
                 0,
@@ -637,8 +668,11 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
                 `${NAME}: identical circles paint nothing per the Canvas radial-gradient algorithm`,
             );
             assert.ok(
-                SAMPLE.radialStrokePixel[3] > 0 && (SAMPLE.radialStrokePixel[0] > 0 || SAMPLE.radialStrokePixel[2] > 0),
-                NAME + ': transformed radial gradient stroke paints pixels ' + JSON.stringify(SAMPLE.radialStrokePixel),
+                SAMPLE.radialStrokePixel[3] > 0 &&
+                    (SAMPLE.radialStrokePixel[0] > 0 || SAMPLE.radialStrokePixel[2] > 0),
+                NAME +
+                    ': transformed radial gradient stroke paints pixels ' +
+                    JSON.stringify(SAMPLE.radialStrokePixel),
             );
             assert.equal(SAMPLE.glError, 0);
         }
@@ -667,15 +701,27 @@ export async function exerciseVectorGradientClip(browser, moduleURL, screenshotP
             'each ordered vector submission uploads its matching vertex count',
         );
         assert.equal(CLIP_TRACE.submissions, CLIP_TRACE.draws.length);
-        assert.deepEqual(CLIP_TRACE.draws[0].uniformKeys, ['u_depthWrite', 'u_projection', 'u_texture']);
-        assert.equal(CLIP_TRACE.draws[0].stencil?.func, 'equal', 'the batch keeps the active stencil test');
+        assert.deepEqual(CLIP_TRACE.draws[0].uniformKeys, [
+            'u_depthWrite',
+            'u_projection',
+            'u_texture',
+        ]);
+        assert.equal(
+            CLIP_TRACE.draws[0].stencil?.func,
+            'equal',
+            'the batch keeps the active stencil test',
+        );
         assert.equal(RESULT.selfIntersectionRejected, true);
         assert.equal(RESULT.dynamicConcaveRejected, true);
         assert.equal(RESULT.savedClipDeletionRejected, true);
         assert.equal(RESULT.gradientStopLimitRejected, true);
         assert.equal(RESULT.clipPointLimitRejected, true);
         assert.equal(RESULT.missingStencilRejected, true);
-        assert.equal(RESULT.authoredConvexCount, 160, 'dynamic convex clip preserves all 160 authored points');
+        assert.equal(
+            RESULT.authoredConvexCount,
+            160,
+            'dynamic convex clip preserves all 160 authored points',
+        );
         if (RESULT.restored) {
             assert.ok(
                 RESULT.restorePixel[0] > 240 && RESULT.restorePixel[1] < 8,

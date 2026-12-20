@@ -121,7 +121,9 @@ for (const ENTITIES of [1, 155, 1000]) {
         }
     }
     assert.ok(
-        [...SAMPLES_LOCAL.rollback, ...SAMPLES_LOCAL.lockstep].every((x) => x.hash === SAMPLES_LOCAL.rollback[0].hash),
+        [...SAMPLES_LOCAL.rollback, ...SAMPLES_LOCAL.lockstep].every(
+            (x) => x.hash === SAMPLES_LOCAL.rollback[0].hash,
+        ),
     );
     RESULTS.push({
         entities: ENTITIES,
@@ -129,7 +131,9 @@ for (const ENTITIES of [1, 155, 1000]) {
             Object.entries(SAMPLES_LOCAL).map(([mode, values]) => [
                 mode,
                 {
-                    median: Object.fromEntries(Object.keys(values[0]).map((k) => [k, MEDIAN(values.map((x) => x[k]))])),
+                    median: Object.fromEntries(
+                        Object.keys(values[0]).map((k) => [k, MEDIAN(values.map((x) => x[k]))]),
+                    ),
                     samples: values,
                 },
             ]),

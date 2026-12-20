@@ -38,7 +38,10 @@ export async function exerciseOrderedAssetBatch(page, moduleURL = '/dist/renderi
             morphs: [QUAD([0, 0, 1, 1], 2, 2)],
         });
         const INDIVIDUAL = [RED_DATA, GREEN_DATA, BLUE_DATA].map((data) => MESHES.createMesh(data));
-        const COMBINED_DATA = MESH_BUILDER.combine([MESH_BUILDER.combine([RED_DATA, GREEN_DATA]), BLUE_DATA]);
+        const COMBINED_DATA = MESH_BUILDER.combine([
+            MESH_BUILDER.combine([RED_DATA, GREEN_DATA]),
+            BLUE_DATA,
+        ]);
         const COMBINED = MESHES.createMesh(COMBINED_DATA);
         const PROJECTION = [2 / 64, 0, 0, 0, -2 / 64, 0, -1, 1, 1];
         const CLIPS = [

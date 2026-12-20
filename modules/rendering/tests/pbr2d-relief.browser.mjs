@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 /** A raised stripe casts a local shadow, but never samples beyond the current material frame. */
 export async function exercisePbr2DRelief(page) {
     const RESULT = await page.evaluate(async () => {
-        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: PBR_CLASS } = await import('/dist/rendering.js');
+        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: PBR_CLASS } =
+            await import('/dist/rendering.js');
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
         const DEVICE = new DEVICE_CLASS(CANVAS, {
@@ -50,7 +51,12 @@ export async function exercisePbr2DRelief(page) {
             },
             factors: { heightScale: 0.5 },
         });
-        const RIGHT = { type: 'directional', direction: [1, 0, 0.35], intensity: 3, selfShadow: true };
+        const RIGHT = {
+            type: 'directional',
+            direction: [1, 0, 0.35],
+            intensity: 3,
+            selfShadow: true,
+        };
         const LEFT = { ...RIGHT, direction: [-1, 0, 0.35] };
         const POINT = { type: 'point', position: [32, 32, 30], radius: 24, intensity: 2 };
         function pixel(x, y) {
@@ -64,7 +70,11 @@ export async function exercisePbr2DRelief(page) {
             }
             DEVICE.bindRenderTarget(TARGET);
             DEVICE.clear({ color: [0, 0, 0, 1] });
-            PBR.draw([{ material, matrix, frame: crop }], { target: TARGET, projection: PROJECTION, ...options });
+            PBR.draw([{ material, matrix, frame: crop }], {
+                target: TARGET,
+                projection: PROJECTION,
+                ...options,
+            });
             const PIXELS = { left: pixel(16, 32), right: pixel(48, 32), center: pixel(32, 32) };
             DEVICE.unbindRenderTarget(TARGET);
             DEVICE.endFrame();
@@ -92,10 +102,16 @@ export async function exercisePbr2DRelief(page) {
     assert.ok(RESULT.right.left[0] > 0, 'Ambient remains visible');
     assert.equal(RESULT.right.right[0], RESULT.off.right[0]);
     assert.ok(RESULT.left.right[0] < RESULT.off.right[0], 'Shadow follows the light direction');
-    assert.ok(RESULT.mirror.right[0] > RESULT.mirror.left[0], 'Mirrored local coordinates follow the world light');
+    assert.ok(
+        RESULT.mirror.right[0] > RESULT.mirror.left[0],
+        'Mirrored local coordinates follow the world light',
+    );
     assert.deepEqual(RESULT.noShadowLight, RESULT.off);
     assert.deepEqual(RESULT.noHeight, RESULT.off);
-    assert.ok(RESULT.crop.left[0] > RESULT.right.left[0], 'Crop cannot sample the adjacent raised stripe');
+    assert.ok(
+        RESULT.crop.left[0] > RESULT.right.left[0],
+        'Crop cannot sample the adjacent raised stripe',
+    );
     assert.ok(RESULT.glow.left[2] > RESULT.right.left[2], 'Emission is not shadowed');
     assert.equal(RESULT.low.center[0], 0, 'Flat surface lies outside point radius');
     assert.ok(RESULT.high.center[0] > 0, 'Raised surface enters point radius');

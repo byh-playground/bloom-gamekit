@@ -65,7 +65,10 @@ function adapter(cooperative = false) {
         validateSnapshot: (data, context) => {
             try {
                 const CANDIDATE = CODEC.decode(data);
-                return CANDIDATE.tick === context.tick && CANDIDATE.players.every((id) => typeof id === 'string');
+                return (
+                    CANDIDATE.tick === context.tick &&
+                    CANDIDATE.players.every((id) => typeof id === 'string')
+                );
             } catch {
                 return false;
             }
@@ -620,7 +623,8 @@ window.setupLatency = async (id, players, rates) => {
         },
     );
     const MARKER_ROWS = new Map();
-    const PUBLISHED_ENTITIES = () => (rates.remote ? [...ENTITIES(UNIT), ...MARKERS] : ENTITIES(UNIT));
+    const PUBLISHED_ENTITIES = () =>
+        rates.remote ? [...ENTITIES(UNIT), ...MARKERS] : ENTITIES(UNIT);
     const ENTITIES = (source) => [
             {
                 id,
@@ -705,7 +709,10 @@ window.setupLatency = async (id, players, rates) => {
         if (rates.remote) {
             for (const MARKER of MARKERS) {
                 MARKER.source.x =
-                    MARKER.baseX + (state.commands.some((c) => Number(c.split(':')[2]) === MARKER.marker) ? 24 : 0);
+                    MARKER.baseX +
+                    (state.commands.some((c) => Number(c.split(':')[2]) === MARKER.marker)
+                        ? 24
+                        : 0);
             }
         }
         PRESENTATION.capture(
@@ -763,7 +770,10 @@ window.setupLatency = async (id, players, rates) => {
             if (rates.remote) {
                 for (const MARKER of MARKERS) {
                     const MEASURED = REMOTE_TRACES.get(MARKER.marker);
-                    if (MARKER_ROWS.has(MARKER.marker) && (!MEASURED || MEASURED.screen !== undefined)) {
+                    if (
+                        MARKER_ROWS.has(MARKER.marker) &&
+                        (!MEASURED || MEASURED.screen !== undefined)
+                    ) {
                         continue;
                     }
                     const PIXELS = new Uint8Array(64 * 4);
@@ -781,7 +791,12 @@ window.setupLatency = async (id, players, rates) => {
                         MARKER_ROWS.set(MARKER.marker, PIXELS);
                     }
                     const TRACE = REMOTE_TRACES.get(MARKER.marker);
-                    if (TRACE && PRIOR && TRACE.screen === undefined && PIXELS.some((v, i) => v !== PRIOR[i])) {
+                    if (
+                        TRACE &&
+                        PRIOR &&
+                        TRACE.screen === undefined &&
+                        PIXELS.some((v, i) => v !== PRIOR[i])
+                    ) {
                         TRACE.screen = performance.now();
                     }
                 }
@@ -791,7 +806,10 @@ window.setupLatency = async (id, players, rates) => {
             DEVICE.gl.readPixels(0, 48, 640, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, NEXT);
             const TRACE = TRACES.get(observation);
             if (TRACE) {
-                if (TRACE.screen === undefined && NEXT.some((value, i) => value !== TRACE.priorPixels[i])) {
+                if (
+                    TRACE.screen === undefined &&
+                    NEXT.some((value, i) => value !== TRACE.priorPixels[i])
+                ) {
                     TRACE.screen = performance.now();
                 }
                 if (
@@ -933,10 +951,13 @@ window.setupLatency = async (id, players, rates) => {
                 V.getUint32(0, true) === 0x314b4252 &&
                 [2, 3, 8].includes(data[5])
             ) {
-                const EXTRA = FAULTS.jitter.length ? FAULTS.jitter[FAULTS.packetIndex++ % FAULTS.jitter.length] : 0;
+                const EXTRA = FAULTS.jitter.length
+                    ? FAULTS.jitter[FAULTS.packetIndex++ % FAULTS.jitter.length]
+                    : 0;
                 const WAIT = Math.max(
                     0,
-                    Math.max(FAULTS.deliveryAt, performance.now() + FAULTS.delayMs + EXTRA) - performance.now(),
+                    Math.max(FAULTS.deliveryAt, performance.now() + FAULTS.delayMs + EXTRA) -
+                        performance.now(),
                 );
                 FAULTS.deliveryAt = performance.now() + WAIT;
                 const OWNED = data.slice(),
@@ -1087,7 +1108,10 @@ window.setupLatency = async (id, players, rates) => {
         return PACKETS.map((data) => ({
             type: data[5],
             tick: new DataView(data.buffer, data.byteOffset).getUint32(12, true),
-            revision: data[5] === 8 ? new DataView(data.buffer, data.byteOffset).getUint32(16, true) : null,
+            revision:
+                data[5] === 8
+                    ? new DataView(data.buffer, data.byteOffset).getUint32(16, true)
+                    : null,
         }));
     };
     window.networkDelay = (ms, jitter = []) => {

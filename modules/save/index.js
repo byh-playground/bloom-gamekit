@@ -65,11 +65,19 @@ export function createSave({ adapter, key, version, create, validate, migrate = 
             validate(CREATED);
             return { record: RECORD(CREATED, version, 0), write: true };
         }
-        if (!stored || typeof stored !== 'object' || !INTEGER(stored.schema) || !INTEGER(stored.revision)) {
+        if (
+            !stored ||
+            typeof stored !== 'object' ||
+            !INTEGER(stored.schema) ||
+            !INTEGER(stored.revision)
+        ) {
             throw new SaveError('unreadable', 'saved record has no schema or revision');
         }
         if (stored.schema > version) {
-            throw new SaveError('unreadable', `saved schema ${stored.schema} is newer than ${version}`);
+            throw new SaveError(
+                'unreadable',
+                `saved schema ${stored.schema} is newer than ${version}`,
+            );
         }
         let data = DATA(stored);
         for (let schema = stored.schema; schema < version; schema++) {
@@ -79,7 +87,11 @@ export function createSave({ adapter, key, version, create, validate, migrate = 
             try {
                 data = migrate[schema](data);
             } catch (error) {
-                throw new SaveError('unreadable', `saved record failed migration from schema ${schema}`, error);
+                throw new SaveError(
+                    'unreadable',
+                    `saved record failed migration from schema ${schema}`,
+                    error,
+                );
             }
         }
         try {
@@ -88,7 +100,10 @@ export function createSave({ adapter, key, version, create, validate, migrate = 
             throw new SaveError('unreadable', 'saved record failed validation', error);
         }
         const MIGRATED = stored.schema !== version;
-        return { record: RECORD(data, version, stored.revision + (MIGRATED ? 1 : 0)), write: MIGRATED };
+        return {
+            record: RECORD(data, version, stored.revision + (MIGRATED ? 1 : 0)),
+            write: MIGRATED,
+        };
     };
     const QUEUE = (operation) => {
         const RUN = pending.then(() => {
@@ -175,7 +190,11 @@ export function createSave({ adapter, key, version, create, validate, migrate = 
                 const CREATED = create();
                 validate(CREATED);
                 const RECORD_RESET = await adapter.transact(key, (stored) => ({
-                    value: RECORD(CREATED, version, INTEGER(stored?.revision) ? stored.revision + 1 : 0),
+                    value: RECORD(
+                        CREATED,
+                        version,
+                        INTEGER(stored?.revision) ? stored.revision + 1 : 0,
+                    ),
                     write: true,
                 }));
                 SAVE.locked = false;
@@ -199,7 +218,11 @@ export function createSave({ adapter, key, version, create, validate, migrate = 
 }
 
 /** 브라우저 IndexedDB의 `store` 객체 저장소에 키별 레코드를 둡니다. 읽기·쓰기는 한 트랜잭션입니다. */
-export function indexedDbAdapter({ database, store = 'records', indexedDB = globalThis.indexedDB } = {}) {
+export function indexedDbAdapter({
+    database,
+    store = 'records',
+    indexedDB = globalThis.indexedDB,
+} = {}) {
     if (!indexedDB) {
         throw new SaveError('storage', 'IndexedDB is not available');
     }
@@ -212,8 +235,10 @@ export function indexedDbAdapter({ database, store = 'records', indexedDB = glob
                     REQUEST.result.createObjectStore(store);
                 }
             };
-            REQUEST.onblocked = () => reject(new SaveError('storage', 'IndexedDB open is blocked by another tab'));
-            REQUEST.onerror = () => reject(new SaveError('storage', 'IndexedDB open failed', REQUEST.error));
+            REQUEST.onblocked = () =>
+                reject(new SaveError('storage', 'IndexedDB open is blocked by another tab'));
+            REQUEST.onerror = () =>
+                reject(new SaveError('storage', 'IndexedDB open failed', REQUEST.error));
             REQUEST.onsuccess = () => {
                 const DB = REQUEST.result;
                 DB.onversionchange = () => {
@@ -300,7 +325,9 @@ export function localStorageAdapter({ prefix = '', storage = globalThis.localSto
                 } catch (error) {
                     throw new SaveError(
                         'storage',
-                        error?.name === 'QuotaExceededError' ? 'storage quota exceeded' : 'localStorage write failed',
+                        error?.name === 'QuotaExceededError'
+                            ? 'storage quota exceeded'
+                            : 'localStorage write failed',
                         error,
                     );
                 }

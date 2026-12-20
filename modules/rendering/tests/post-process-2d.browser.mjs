@@ -22,7 +22,11 @@ export async function exercisePostProcess2D(page) {
         const LDR = new POST_CLASS(DEVICE, { width: 64, height: 64 });
         const HDR = new POST_CLASS(DEVICE, { width: 64, height: 64, hdr: true, bloomScale: 0.5 });
         const PROJECTION = Float32Array.of(2 / 64, 0, 0, 0, -2 / 64, 0, -1, 1, 1);
-        const PLANE = (r, g, b, a = 255) => ({ width: 1, height: 1, data: Uint8Array.of(r, g, b, a) });
+        const PLANE = (r, g, b, a = 255) => ({
+            width: 1,
+            height: 1,
+            data: Uint8Array.of(r, g, b, a),
+        });
         const GLOW = PBR.createMaterial({
             textures: { albedo: PLANE(0, 0, 0, 128), emissive: PLANE(255, 128, 0) },
             factors: { emissiveIntensity: 6 },

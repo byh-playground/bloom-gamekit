@@ -12,7 +12,12 @@ export async function exercisePbr2DPoses(page, materialCapacity = 0) {
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
         document.body.append(CANVAS);
-        const DEVICE = new DEVICE_CLASS(CANVAS, { alpha: false, antialias: false, depth: false, stencil: false });
+        const DEVICE = new DEVICE_CLASS(CANVAS, {
+            alpha: false,
+            antialias: false,
+            depth: false,
+            stencil: false,
+        });
         const POSES = new POSE_CLASS(DEVICE);
         const PBR = new PBR_CLASS(DEVICE, {
             gpuPoses: true,
@@ -56,18 +61,31 @@ export async function exercisePbr2DPoses(page, materialCapacity = 0) {
             scaleY: 1,
             opacity: 1,
         }));
-        const OPTIONS = { clipName: 'rotate', basePoses: BASE, visible: [true, true], morph: [0, 0] };
+        const OPTIONS = {
+            clipName: 'rotate',
+            basePoses: BASE,
+            visible: [true, true],
+            morph: [0, 0],
+        };
         const PLANE = (r, g, b) => ({ width: 1, height: 1, data: Uint8Array.of(r, g, b, 255) });
         const BODY = PBR.createMaterial({ textures: { albedo: PLANE(0, 0, 255) } });
         const ARM = PBR.createMaterial({
             textures: { albedo: PLANE(255, 255, 255), normal: PLANE(255, 128, 180) },
         });
         const STATIC = { material: BODY, matrix: [4, 0, 0, 4, 0, 0] };
-        const FIRST = { material: ARM, matrix: [1, 0, 0, 1, 32, 16], pose: A, part: 1, localRect: [0, -8, 16, 16] };
+        const FIRST = {
+            material: ARM,
+            matrix: [1, 0, 0, 1, 32, 16],
+            pose: A,
+            part: 1,
+            localRect: [0, -8, 16, 16],
+        };
         const SECOND = { ...FIRST, matrix: [1, 0, 0, 1, 32, 48], pose: B };
         const GROUND = { material: BODY, matrix: [64, 0, 0, 64, 0, 0] };
         const CASTER = { ...FIRST, z: 24 };
-        const CAST_LIGHT = [{ type: 'directional', direction: [1, 0, 0.5], intensity: 2, castShadow: true }];
+        const CAST_LIGHT = [
+            { type: 'directional', direction: [1, 0, 0.5], intensity: 2, castShadow: true },
+        ];
         const WHITE = [1, 1, 1];
         const SIDE = [{ type: 'directional', direction: [1, 0, 0], intensity: 2 }];
         function pixel(x, y) {
@@ -75,7 +93,16 @@ export async function exercisePbr2DPoses(page, materialCapacity = 0) {
             DEVICE.gl.readPixels(x, 63 - y, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, DATA);
             return [...DATA];
         }
-        function frame(instances, aTime, bTime, ambient, lights, visible = true, cast = false, model = 'pbr') {
+        function frame(
+            instances,
+            aTime,
+            bTime,
+            ambient,
+            lights,
+            visible = true,
+            cast = false,
+            model = 'pbr',
+        ) {
             if (!DEVICE.beginFrame()) {
                 throw new Error('PBR pose frame failed');
             }
@@ -100,7 +127,13 @@ export async function exercisePbr2DPoses(page, materialCapacity = 0) {
                 worldShadowSteps: cast ? 16 : 0,
                 worldShadowBias: 0.25,
             });
-            const PIXELS = [pixel(40, 16), pixel(24, 16), pixel(40, 48), pixel(24, 48), pixel(2, 2)];
+            const PIXELS = [
+                pixel(40, 16),
+                pixel(24, 16),
+                pixel(40, 48),
+                pixel(24, 48),
+                pixel(2, 2),
+            ];
             DEVICE.unbindRenderTarget(TARGET);
             DEVICE.endFrame();
             return { pixels: PIXELS, error: DEVICE.gl.getError() };
@@ -158,12 +191,23 @@ export async function exercisePbr2DPoses(page, materialCapacity = 0) {
     assert.equal(RESULT.lit.pixels[3][0], 0, 'Rotated normal faces away');
     assert.ok(RESULT.fast.pixels[0][0] > 30, 'Lit GPU pose rotates normal');
     assert.equal(RESULT.fast.pixels[3][0], 0);
-    assert.deepEqual(RESULT.unlit.pixels, RESULT.first.pixels, 'Unlit GPU pose shares the same transform');
+    assert.deepEqual(
+        RESULT.unlit.pixels,
+        RESULT.first.pixels,
+        'Unlit GPU pose shares the same transform',
+    );
     assert.equal(RESULT.hidden.pixels[0][3], 0, 'Pose visibility is applied');
     assert.equal(RESULT.hidden.pixels[2][0], 255);
     assert.equal(RESULT.static.pixels[4][2], 255, 'Static rendering remains available');
-    assert.ok(RESULT.castLeft.pixels[0][2] > RESULT.castRight.pixels[0][2] + 20, 'Animated caster rotates its shadow');
-    assert.deepEqual(RESULT.castLeft.pixels[0], RESULT.castHidden.pixels[0], 'Hidden caster does not block light');
+    assert.ok(
+        RESULT.castLeft.pixels[0][2] > RESULT.castRight.pixels[0][2] + 20,
+        'Animated caster rotates its shadow',
+    );
+    assert.deepEqual(
+        RESULT.castLeft.pixels[0],
+        RESULT.castHidden.pixels[0],
+        'Hidden caster does not block light',
+    );
     for (const ROW of Object.values(RESULT)) {
         assert.equal(ROW.error, 0);
     }

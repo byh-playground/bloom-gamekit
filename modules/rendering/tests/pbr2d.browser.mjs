@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 /** Shared-light scene with real texture arrays, ordered alpha and context restoration. */
 export async function exercisePbr2D(page, materialCapacity = 0) {
     const RESULT = await page.evaluate(async (materialCapacity) => {
-        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: RENDERER_CLASS } = await import('/dist/rendering.js');
+        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: RENDERER_CLASS } =
+            await import('/dist/rendering.js');
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
         document.body.append(CANVAS);
@@ -32,7 +33,11 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
         const BLACK = [0, 0, 0];
         const MATRIX = [64, 0, 0, 64, 0, 0];
         const MIRROR = [-64, 0, 0, 64, 64, 0];
-        const PLANE = (r, g, b, a = 255) => ({ width: 1, height: 1, data: Uint8Array.of(r, g, b, a) });
+        const PLANE = (r, g, b, a = 255) => ({
+            width: 1,
+            height: 1,
+            data: Uint8Array.of(r, g, b, a),
+        });
         const PLAIN = RENDERER.createMaterial({ textures: { albedo: PLANE(128, 128, 128) } });
         const OCCLUDED = RENDERER.createMaterial({
             textures: { albedo: PLANE(128, 128, 128), ormh: PLANE(128, 255, 0, 0) },
@@ -48,8 +53,16 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
         });
         const SIDE_LIGHT = [{ type: 'directional', direction: [1, 0, 0] }];
         const POINT_LIGHT = [{ type: 'point', position: [32, 32, 20], radius: 48, intensity: 2 }];
-        const DISTANT_LIGHT = [{ type: 'point', position: [128, 128, 20], radius: 48, intensity: 2 }];
-        function render(instances, ambient = WHITE, lights = [], lightingModel = 'pbr', environmentIntensity = 0) {
+        const DISTANT_LIGHT = [
+            { type: 'point', position: [128, 128, 20], radius: 48, intensity: 2 },
+        ];
+        function render(
+            instances,
+            ambient = WHITE,
+            lights = [],
+            lightingModel = 'pbr',
+            environmentIntensity = 0,
+        ) {
             if (!DEVICE.beginFrame()) {
                 throw new Error('Unexpected lost context');
             }
@@ -115,7 +128,11 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
             DEVICE.beginFrame();
             DEVICE.bindRenderTarget(TARGET);
             DEVICE.clear({ color: [0, 0, 0, 0] });
-            SPRITE.draw([{ material: SPRITE_MATERIAL, matrix }], { target: TARGET, projection: PROJECTION, lights });
+            SPRITE.draw([{ material: SPRITE_MATERIAL, matrix }], {
+                target: TARGET,
+                projection: PROJECTION,
+                lights,
+            });
             const PIXELS = new Uint8Array(4);
             DEVICE.gl.readPixels(32, 32, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, PIXELS);
             DEVICE.unbindRenderTarget(TARGET);
@@ -128,11 +145,25 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
         SPRITE.dispose();
         const SHEET = RENDERER.createMaterial({
             textures: {
-                albedo: { width: 2, height: 1, data: Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 255) },
+                albedo: {
+                    width: 2,
+                    height: 1,
+                    data: Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 255),
+                },
             },
         });
-        RESULTS.crop = render([{ material: SHEET, matrix: MATRIX, frame: [1, 0, 1, 1] }], WHITE, [], 'unlit');
-        RESULTS.dimEmission = render([{ material: GLOW, matrix: MATRIX, emissiveIntensity: 0.5 }], BLACK, [], 'unlit');
+        RESULTS.crop = render(
+            [{ material: SHEET, matrix: MATRIX, frame: [1, 0, 1, 1] }],
+            WHITE,
+            [],
+            'unlit',
+        );
+        RESULTS.dimEmission = render(
+            [{ material: GLOW, matrix: MATRIX, emissiveIntensity: 0.5 }],
+            BLACK,
+            [],
+            'unlit',
+        );
         RENDERER.releaseMaterial(SHEET);
         const REPLACED = RENDERER.createMaterial({ textures: { albedo: PLANE(255, 255, 0) } });
         RESULTS.reused = render([{ material: REPLACED, matrix: MATRIX }], WHITE, [], 'unlit');
@@ -141,7 +172,13 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
             textures: { albedo: PLANE(255, 255, 255) },
             factors: { metallic: 1, roughness: 1 },
         });
-        RESULTS.environmentRough = render([{ material: ROUGH, matrix: MATRIX }], BLACK, [], 'pbr', 1);
+        RESULTS.environmentRough = render(
+            [{ material: ROUGH, matrix: MATRIX }],
+            BLACK,
+            [],
+            'pbr',
+            1,
+        );
         RENDERER.releaseMaterial(ROUGH);
         const SHINY = RENDERER.createMaterial({
             textures: { albedo: PLANE(255, 255, 255) },
@@ -190,7 +227,10 @@ export async function exercisePbr2D(page, materialCapacity = 0) {
     near(RESULT.unlitAlpha.pixel, RESULT.alpha.pixel);
     near(RESULT.spriteAlbedo.pixel, [55, 30, 13, 255]);
     near(RESULT.spriteBack.pixel, [44, 24, 10, 255]);
-    assert.ok(RESULT.spriteFront.pixel[0] > RESULT.spriteAlbedo.pixel[0], 'Relief brightens the light-facing normal');
+    assert.ok(
+        RESULT.spriteFront.pixel[0] > RESULT.spriteAlbedo.pixel[0],
+        'Relief brightens the light-facing normal',
+    );
     near(RESULT.crop.pixel, [0, 255, 0, 255]);
     near(RESULT.dimEmission.pixel, [0, 14, 64, 255]);
     near(RESULT.reused.pixel, [255, 255, 0, 255]);

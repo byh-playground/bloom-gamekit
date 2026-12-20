@@ -71,7 +71,8 @@ try {
     assert.match(STOPPED.backend, /WebGL/);
     // An embedded game reports readiness by message, and a closed player cancels preparation.
     const EMBEDDED = await PAGE.evaluate(async () => {
-        const { mountScenarioFrame: MOUNT, createScenario: CREATE } = await import('/modules/scenario/index.js');
+        const { mountScenarioFrame: MOUNT, createScenario: CREATE } =
+            await import('/modules/scenario/index.js');
         const HOST = document.createElement('div');
         document.body.append(HOST);
         const FRAME = MOUNT({
@@ -131,7 +132,11 @@ try {
         });
         const POST_LOAD_READY = await POST_LOAD.ready;
         POST_LOAD.dispose();
-        const CANCEL = MOUNT({ container: HOST, src: '/scenario-frame-ready', prepare: () => new Promise(() => {}) });
+        const CANCEL = MOUNT({
+            container: HOST,
+            src: '/scenario-frame-ready',
+            prepare: () => new Promise(() => {}),
+        });
         CANCEL.dispose();
         const CANCELLED = await CANCEL.ready;
         let timeout = false;
@@ -211,7 +216,8 @@ try {
     });
     // A card switch reuses the same prepared WebGL surface and cancels the prior scene.
     const REUSED = await PAGE.evaluate(async () => {
-        const { createScenarioSurface: CREATE_SURFACE } = await import('/modules/scenario/index.js');
+        const { createScenarioSurface: CREATE_SURFACE } =
+            await import('/modules/scenario/index.js');
         const FIRST_HOST = document.createElement('div');
         const SECOND_HOST = document.createElement('div');
         document.body.append(FIRST_HOST, SECOND_HOST);
@@ -378,7 +384,8 @@ try {
         detachedAfterClose: true,
     });
     const FIRST_FRAME = await PAGE.evaluate(async () => {
-        const { createScenarioSurface: CREATE_SURFACE } = await import('/modules/scenario/index.js');
+        const { createScenarioSurface: CREATE_SURFACE } =
+            await import('/modules/scenario/index.js');
         const CONTAINER = document.createElement('div');
         document.body.append(CONTAINER);
         const CANVAS = document.createElement('canvas');
@@ -435,7 +442,8 @@ try {
         });
         const LIVE_PRESENTED = await LIVE.presented;
         LIVE.setActive(false);
-        const VISIBLE_WHILE_PAUSED = !HIDDEN() && CANVAS.style.getPropertyPriority('visibility') === 'important';
+        const VISIBLE_WHILE_PAUSED =
+            !HIDDEN() && CANVAS.style.getPropertyPriority('visibility') === 'important';
         const CLOSED = HOST.mount({ container: CONTAINER, scene: 'closed', active: true });
         await CLOSED.ready;
         SIGNALS.get('live')();
@@ -527,7 +535,9 @@ try {
     const COPY = await PAGE.evaluate(() => ({
         close: document.querySelector('#bloom-showcase [data-action=close]').textContent,
         play: document.querySelector('#bloom-showcase [data-action=play]').textContent,
-        lang: new URL(document.querySelector('#bloom-showcase iframe').src).searchParams.get('lang'),
+        lang: new URL(document.querySelector('#bloom-showcase iframe').src).searchParams.get(
+            'lang',
+        ),
     }));
     assert.deepEqual(COPY, { close: 'Close', play: 'Play now', lang: 'en' });
     const REJECTED = await PAGE.evaluate(async () => {

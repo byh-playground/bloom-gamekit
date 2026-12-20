@@ -180,11 +180,13 @@ export async function exerciseVectorContext(page) {
         };
     });
     assert.ok(
-        Math.abs(RESULT.pixels.groupOuter[0] - 128) <= 3 && Math.abs(RESULT.pixels.groupOuter[2] - 127) <= 3,
+        Math.abs(RESULT.pixels.groupOuter[0] - 128) <= 3 &&
+            Math.abs(RESULT.pixels.groupOuter[2] - 127) <= 3,
         'group opacity applies once to a path fill',
     );
     assert.ok(
-        Math.abs(RESULT.pixels.groupOverlap[0] - 128) <= 3 && Math.abs(RESULT.pixels.groupOverlap[2] - 127) <= 3,
+        Math.abs(RESULT.pixels.groupOverlap[0] - 128) <= 3 &&
+            Math.abs(RESULT.pixels.groupOverlap[2] - 127) <= 3,
         'overlapping fills composite once inside a group',
     );
     assert.deepEqual(
@@ -203,7 +205,10 @@ export async function exerciseVectorContext(page) {
             fanBounds: RESULT.fanBounds,
         }),
     );
-    assert.ok(RESULT.pixels.dash[0] > 240 && RESULT.pixels.dash[1] > 240, 'dashed path paints in its on interval');
+    assert.ok(
+        RESULT.pixels.dash[0] > 240 && RESULT.pixels.dash[1] > 240,
+        'dashed path paints in its on interval',
+    );
     assert.deepEqual(RESULT.pixels.dashGap, [0, 0, 255, 255]);
     assert.ok(RESULT.pixels.roundCap[0] > 240, 'round line cap extends beyond the endpoint');
     assert.ok(
@@ -214,9 +219,17 @@ export async function exerciseVectorContext(page) {
     assert.deepEqual(RESULT.pixels.staticMesh, [255, 0, 0, 255]);
     assert.equal(RESULT.error, 0);
     assert.equal(RESULT.stencilAvailable, false, 'stencil:false is honored by the WebGL2 context');
-    assert.equal(RESULT.textureBytes, 64 * 64 * 4, 'opacity group allocates only RGBA8 when stencil is absent');
+    assert.equal(
+        RESULT.textureBytes,
+        64 * 64 * 4,
+        'opacity group allocates only RGBA8 when stencil is absent',
+    );
     assert.ok(RESULT.stats.vertices > 0 && RESULT.stats.drawCalls > 0);
-    assert.equal(RESULT.batched.drawCalls, 1, 'adjacent fills and stroke share one vector stream draw');
+    assert.equal(
+        RESULT.batched.drawCalls,
+        1,
+        'adjacent fills and stroke share one vector stream draw',
+    );
     assert.ok(RESULT.batched.uploadedBytes > 0, 'all authored shapes reach the vertex stream');
     assert.deepEqual(RESULT.batchPixel, [0, 0, 255, 255], 'instance batch preserves painter order');
     assert.deepEqual(RESULT.strokePixel, [255, 255, 255, 255]);

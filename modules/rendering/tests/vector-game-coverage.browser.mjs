@@ -239,7 +239,8 @@ export async function exerciseVectorGameCoverage(page) {
             RADIAL_LIFETIME.at(-1).cacheAfterEnd = CTX.stats().activeGradientTextureCount;
             RADIAL_LIFETIME.at(-1).textureBaseline = TEXTURE_BASELINE;
         }
-        const DISPOSED_GRADIENT_PIXELS_CLEARED = GRADIENT.pixels === null && FLASH_GRADIENT.pixels === null;
+        const DISPOSED_GRADIENT_PIXELS_CLEARED =
+            GRADIENT.pixels === null && FLASH_GRADIENT.pixels === null;
         window.vectorGameCoverageProbe = {
             device: DEVICE,
             vector: VECTOR,
@@ -275,7 +276,11 @@ export async function exerciseVectorGameCoverage(page) {
             RESULT.pixels.gradientMiddle[1] > RESULT.pixels.gradientMiddle[2],
         'radial gradient ramp refreshes after adding a stop',
     );
-    assert.deepEqual(RESULT.pixels.gradientOuter, [0, 0, 0, 0], 'transparent gradient stop preserves zero alpha');
+    assert.deepEqual(
+        RESULT.pixels.gradientOuter,
+        [0, 0, 0, 0],
+        'transparent gradient stop preserves zero alpha',
+    );
     assert.ok(
         RESULT.pixels.whiteGradient.every((c) => Math.abs(c - 144) <= 5),
         'white flash turns RGB white while preserving gradient alpha',
@@ -292,7 +297,11 @@ export async function exerciseVectorGameCoverage(page) {
         0,
         'native Canvas2D primitive target matches the authored fan reference pixel-for-pixel',
     );
-    assert.equal(RESULT.canvasGpuUploads, 0, 'native UI paint target does not upload or rasterize through WebGL');
+    assert.equal(
+        RESULT.canvasGpuUploads,
+        0,
+        'native UI paint target does not upload or rasterize through WebGL',
+    );
     assert.ok(
         RESULT.radialLifetime.length === 16 &&
             RESULT.radialLifetime.every(
@@ -303,12 +312,17 @@ export async function exerciseVectorGameCoverage(page) {
             ) &&
             [0, 4, 8, 12].every(
                 (i) =>
-                    RESULT.radialLifetime[i + 3].textureAfterEnd === RESULT.radialLifetime[i].textureBaseline &&
+                    RESULT.radialLifetime[i + 3].textureAfterEnd ===
+                        RESULT.radialLifetime[i].textureBaseline &&
                     RESULT.radialLifetime[i + 3].cacheAfterEnd === 0,
             ),
         `gradient handles are reused for repeated fills and released at every frame boundary: ${JSON.stringify(RESULT.radialLifetime)}`,
     );
-    assert.equal(RESULT.disposedGradientPixelsCleared, true, 'frame eviction releases retained CPU ramps');
+    assert.equal(
+        RESULT.disposedGradientPixelsCleared,
+        true,
+        'frame eviction releases retained CPU ramps',
+    );
     RESULT.restored = await page.evaluate(() => {
         const P = vectorGameCoverageProbe;
         P.ctx.beginFrame();
@@ -344,7 +358,10 @@ export async function exerciseVectorGameCoverage(page) {
                 P.ctx.fillStyle = P.gradient;
                 P.ctx.fillRect(0, 0, 16, 16);
                 P.ctx.endFrame();
-                return P.device.stats.imageTexUploadCount - UPLOADS_BEFORE === 1 && P.device.gl.getError() === 0;
+                return (
+                    P.device.stats.imageTexUploadCount - UPLOADS_BEFORE === 1 &&
+                    P.device.gl.getError() === 0
+                );
             }),
             true,
         );

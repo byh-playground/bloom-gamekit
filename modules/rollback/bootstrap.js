@@ -1,4 +1,9 @@
-import { CHUNK_SIZE, MAX_TICK, defaults, runSimulationFrame } from '../_rollback-shared/protocol.js';
+import {
+    CHUNK_SIZE,
+    MAX_TICK,
+    defaults,
+    runSimulationFrame,
+} from '../_rollback-shared/protocol.js';
 import {
     bytes,
     compareIds,
@@ -32,7 +37,11 @@ function validateBootstrap(bootstrap, limits, expected, deferCheckpointHash = fa
     const TICK_RATE = integer(bootstrap.tickRate, 'bootstrap tickRate', 1, 240);
     const SEED = integer(bootstrap.seed, 'bootstrap seed');
     const SIMULATION_VERSION = bootstrap.simulationVersion;
-    if (typeof SIMULATION_VERSION !== 'string' || !SIMULATION_VERSION.length || SIMULATION_VERSION.length > 128) {
+    if (
+        typeof SIMULATION_VERSION !== 'string' ||
+        !SIMULATION_VERSION.length ||
+        SIMULATION_VERSION.length > 128
+    ) {
         throw new TypeError('bootstrap simulationVersion');
     }
     const PLAYERS = roster(bootstrap.players, 'bootstrap players');
@@ -50,7 +59,10 @@ function validateBootstrap(bootstrap, limits, expected, deferCheckpointHash = fa
         throw new TypeError('bootstrap command sequences roster');
     }
     const COMMAND_SEQUENCES = Object.fromEntries(
-        PLAYERS.map((id) => [id, integer(PROVIDED_SEQUENCES[id], 'bootstrap command sequence boundary')]),
+        PLAYERS.map((id) => [
+            id,
+            integer(PROVIDED_SEQUENCES[id], 'bootstrap command sequence boundary'),
+        ]),
     );
     for (const FIELD of ['simulationVersion', 'inputSize', 'tickRate', 'seed']) {
         if (expected[FIELD] !== undefined && expected[FIELD] !== bootstrap[FIELD]) {
@@ -107,14 +119,20 @@ function validateBootstrap(bootstrap, limits, expected, deferCheckpointHash = fa
             if (INPUT.length !== INPUT_SIZE) {
                 throw new RangeError('bootstrap inputSize');
             }
-            if (!Array.isArray(inputFrame.commands) || inputFrame.commands.length > limits.maxPendingCommands) {
+            if (
+                !Array.isArray(inputFrame.commands) ||
+                inputFrame.commands.length > limits.maxPendingCommands
+            ) {
                 throw new RangeError('bootstrap command count');
             }
             let commandBytes = 0;
             totalBytes += INPUT_SIZE;
             const COMMANDS = Array.from(inputFrame.commands, (command) => {
                 const SEQUENCE = integer(command?.sequence, 'bootstrap command sequence', 1);
-                if (SEQUENCE <= SEQUENCES.get(PLAYERS[player]) || command.executeTick !== FRAME_TICK) {
+                if (
+                    SEQUENCE <= SEQUENCES.get(PLAYERS[player]) ||
+                    command.executeTick !== FRAME_TICK
+                ) {
                     throw new Error('bootstrap command order/tick');
                 }
                 SEQUENCES.set(PLAYERS[player], SEQUENCE);
@@ -202,7 +220,9 @@ export function createBootstrapReplay({
 } = {}) {
     if (
         !adapter ||
-        ['saveInto', 'load', 'step', 'validateSnapshot'].some((name) => typeof adapter[name] !== 'function')
+        ['saveInto', 'load', 'step', 'validateSnapshot'].some(
+            (name) => typeof adapter[name] !== 'function',
+        )
     ) {
         throw new TypeError('Simulation Adapter must saveInto, load, step, validateSnapshot');
     }
@@ -284,12 +304,17 @@ export function createBootstrapReplay({
     // Shape, ordering, capacity and checkpoint hash checks above cannot load a
     // malformed candidate into the game. Validation also precedes the first load.
     const PREPARED_PATH =
-        typeof adapter.prepareSnapshot === 'function' && typeof adapter.loadPreparedSnapshot === 'function';
+        typeof adapter.prepareSnapshot === 'function' &&
+        typeof adapter.loadPreparedSnapshot === 'function';
     // prepareSnapshot must perform all existing validation, including canonical
     // byte round-trip equivalence, and bind its owned state to this exact context.
-    const PREPARED = PREPARED_PATH ? adapter.prepareSnapshot(CANDIDATE.checkpoint.bytes.slice(), CONTEXT(tick)) : null;
+    const PREPARED = PREPARED_PATH
+        ? adapter.prepareSnapshot(CANDIDATE.checkpoint.bytes.slice(), CONTEXT(tick))
+        : null;
     if (
-        PREPARED_PATH ? !PREPARED : adapter.validateSnapshot(CANDIDATE.checkpoint.bytes.slice(), CONTEXT(tick)) !== true
+        PREPARED_PATH
+            ? !PREPARED
+            : adapter.validateSnapshot(CANDIDATE.checkpoint.bytes.slice(), CONTEXT(tick)) !== true
     ) {
         throw new Error('adapter rejected bootstrap checkpoint');
     }
@@ -363,7 +388,10 @@ export function createBootstrapReplay({
                     if (!UNCHANGED && hashBytes(FINAL) !== CANDIDATE.hash) {
                         throw new Error('bootstrap final hash mismatch');
                     }
-                    if (!UNCHANGED && adapter.validateSnapshot(FINAL.slice(), CONTEXT(tick)) !== true) {
+                    if (
+                        !UNCHANGED &&
+                        adapter.validateSnapshot(FINAL.slice(), CONTEXT(tick)) !== true
+                    ) {
                         throw new Error('adapter rejected bootstrap final state');
                     }
                     status = 'done';
@@ -512,9 +540,15 @@ function createCooperativeReplay({
                 if (phase === 'checkpoint-hash') {
                     do {
                         const END = Math.min(candidate.checkpoint.bytes.length, hashOffset + 65536);
-                        hash = hashBytes(candidate.checkpoint.bytes.subarray(hashOffset, END), hash);
+                        hash = hashBytes(
+                            candidate.checkpoint.bytes.subarray(hashOffset, END),
+                            hash,
+                        );
                         hashOffset = END;
-                    } while (hashOffset < candidate.checkpoint.bytes.length && clock() - STARTED < maxCatchupMs);
+                    } while (
+                        hashOffset < candidate.checkpoint.bytes.length &&
+                        clock() - STARTED < maxCatchupMs
+                    );
                     if (hashOffset === candidate.checkpoint.bytes.length) {
                         if (hash !== candidate.checkpoint.hash) {
                             throw new Error('bootstrap checkpoint hash mismatch');

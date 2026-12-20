@@ -1,10 +1,19 @@
-import { compareIds, equalIds, hashBytes, integer, ByteBuffer, saveSnapshot } from '../deterministic/utilities.js';
+import {
+    compareIds,
+    equalIds,
+    hashBytes,
+    integer,
+    ByteBuffer,
+    saveSnapshot,
+} from '../deterministic/utilities.js';
 import { createBootstrapReplay } from './bootstrap.js';
 const SORTED = (ids) => [...ids].sort(compareIds);
 // 결정 인증서처럼 JSON 값 의미(undefined 생략 등)로 비교해야 하는 드문 경로에만 씁니다. ID 배열은 equalIds.
 const EQUAL = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const NONCE = () =>
-    [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
+    [...crypto.getRandomValues(new Uint8Array(16))]
+        .map((n) => n.toString(16).padStart(2, '0'))
+        .join('');
 const BRANCH_VALID = (value) => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 export function availabilityConfig(value = {}) {
     const CONFIG = {
@@ -32,7 +41,14 @@ export function availabilityConfig(value = {}) {
         stepEmaAlpha: 0.1,
         ...value.autoTransfer,
     });
-    for (const KEY of ['heartbeatMs', 'silenceMs', 'inputGraceMs', 'resumeGapMs', 'roundTimeoutMs', 'retryMs']) {
+    for (const KEY of [
+        'heartbeatMs',
+        'silenceMs',
+        'inputGraceMs',
+        'resumeGapMs',
+        'roundTimeoutMs',
+        'retryMs',
+    ]) {
         integer(CONFIG[KEY], KEY, 1);
     }
     if (CONFIG.silenceMs < CONFIG.heartbeatMs * 2 || CONFIG.inputGraceMs < CONFIG.heartbeatMs * 2) {
@@ -46,7 +62,8 @@ export function availabilityConfig(value = {}) {
             if (
                 !Number.isFinite(N) ||
                 N < 0 ||
-                (['intervalMs', 'minTenureMs', 'minSamples'].includes(KEY) && (!Number.isSafeInteger(N) || N < 1))
+                (['intervalMs', 'minTenureMs', 'minSamples'].includes(KEY) &&
+                    (!Number.isSafeInteger(N) || N < 1))
             ) {
                 throw new RangeError('autoTransfer ' + KEY);
             }
@@ -85,9 +102,13 @@ export class Availability {
             branch: this.branch,
             coordinatorId: this.session.coordinatorId,
             activePlayers: [...this.session.activePlayers],
-            suspendedPlayers: this.session.players.filter((id) => !this.session.activePlayers.includes(id)),
+            suspendedPlayers: this.session.players.filter(
+                (id) => !this.session.activePlayers.includes(id),
+            ),
             recoveryRequired: this.recovering,
-            availabilityDeadlineMs: this.round ? this.round.started + this.config.roundTimeoutMs : null,
+            availabilityDeadlineMs: this.round
+                ? this.round.started + this.config.roundTimeoutMs
+                : null,
             simulationStepMs: this.stepMs,
             simulationSamples: this.samples,
             availabilityPeers: [...this.peers].map(([peerId, observation]) => ({
@@ -121,7 +142,10 @@ export class Availability {
             anchorId: this.anchorId,
             retainedBoundary:
                 !!S._suspendedBootstrap ||
-                (!!S._core && !S._core.failure && !S._core.resimulating && S._core.confirmedBoundary >= 0),
+                (!!S._core &&
+                    !S._core.failure &&
+                    !S._core.resimulating &&
+                    S._core.confirmedBoundary >= 0),
             activePlayers: [...S.activePlayers],
             pumping: now - this.lastAdvance <= this.config.inputGraceMs,
             eligible: !this.recovering && now - this.lastAdvance <= this.config.inputGraceMs,
@@ -221,7 +245,11 @@ export class Availability {
                     S._applyMembership(S._transition);
                 }
             }
-            if (ROUND.leader === S.localPlayerId && ROUND.votes.size === ROUND.participants.length && !ROUND.decision) {
+            if (
+                ROUND.leader === S.localPlayerId &&
+                ROUND.votes.size === ROUND.participants.length &&
+                !ROUND.decision
+            ) {
                 const CHOICE = this.choose(ROUND);
                 ROUND.decision = {
                     ...CHOICE,
@@ -287,10 +315,12 @@ export class Availability {
         ) {
             this.lastEvaluation = now;
             const SCORE = (v) =>
-                v.rtt * CONFIG.rttWeight + v.jitter * CONFIG.jitterWeight + v.stepMs * CONFIG.stepWeight;
-            const CANDIDATES = ELIGIBLE.filter((id) => SUMMARIES.get(id).samples >= CONFIG.minSamples).sort(
-                (a, b) => SCORE(SUMMARIES.get(a)) - SCORE(SUMMARIES.get(b)) || compareIds(a, b),
-            );
+                v.rtt * CONFIG.rttWeight +
+                v.jitter * CONFIG.jitterWeight +
+                v.stepMs * CONFIG.stepWeight;
+            const CANDIDATES = ELIGIBLE.filter(
+                (id) => SUMMARIES.get(id).samples >= CONFIG.minSamples,
+            ).sort((a, b) => SCORE(SUMMARIES.get(a)) - SCORE(SUMMARIES.get(b)) || compareIds(a, b));
             const CURRENT = SUMMARIES.get(S.coordinatorId),
                 BEST = CANDIDATES[0];
             if (
@@ -350,7 +380,10 @@ export class Availability {
         let majority;
         for (const BY_HASH of GROUPS.values()) {
             for (const IDS of BY_HASH.values()) {
-                if (IDS.length > S.players.length / 2 && (!majority || IDS.length > majority.length)) {
+                if (
+                    IDS.length > S.players.length / 2 &&
+                    (!majority || IDS.length > majority.length)
+                ) {
                     majority = IDS;
                 }
             }
@@ -360,12 +393,18 @@ export class Availability {
         const LATEST_TICK = Math.max(...votes.map(([, v]) => v.tick));
         // After *all* pumps paused, prefer the furthest retained progress. The
         // shared coordinator breaks an equal-tick tie, not a stale branch's lead.
-        const ANCHOR = votes.find(([id, v]) => id === this.anchorId && (!ALL_RESUMED || v.tick === LATEST_TICK))?.[0];
+        const ANCHOR = votes.find(
+            ([id, v]) => id === this.anchorId && (!ALL_RESUMED || v.tick === LATEST_TICK),
+        )?.[0];
         if (!donor) {
-            donor = ANCHOR ?? votes.sort((a, b) => b[1].tick - a[1].tick || compareIds(a[0], b[0]))[0][0];
+            donor =
+                ANCHOR ??
+                votes.sort((a, b) => b[1].tick - a[1].tick || compareIds(a[0], b[0]))[0][0];
         }
         const V = round.votes.get(donor),
-            ACTIVE_PLAYERS = SORTED([...round.votes].filter(([, value]) => value.pumping).map(([id]) => id));
+            ACTIVE_PLAYERS = SORTED(
+                [...round.votes].filter(([, value]) => value.pumping).map(([id]) => id),
+            );
         const COORDINATOR_ID =
             round.transferTo && ACTIVE_PLAYERS.includes(round.transferTo)
                 ? round.transferTo
@@ -380,7 +419,11 @@ export class Availability {
             hash: V.hash,
             coordinatorId: COORDINATOR_ID,
             activePlayers: ACTIVE_PLAYERS,
-            basis: MAJORITY ? 'roster-majority' : ANCHOR ? 'responsive-coordinator' : 'active-branch',
+            basis: MAJORITY
+                ? 'roster-majority'
+                : ANCHOR
+                  ? 'responsive-coordinator'
+                  : 'active-branch',
             votes: MAJORITY?.length ?? 0,
             rosterSize: S.players.length,
         };
@@ -402,11 +445,16 @@ export class Availability {
                 m.activePlayers.length > S.membership.maxPlayers ||
                 typeof m.eligible !== 'boolean' ||
                 typeof m.retainedBoundary !== 'boolean' ||
-                ['stepMs', 'rtt', 'jitter', 'samples', 'inputIdleMs'].some((k) => !Number.isFinite(m[k]) || m[k] < 0)
+                ['stepMs', 'rtt', 'jitter', 'samples', 'inputIdleMs'].some(
+                    (k) => !Number.isFinite(m[k]) || m[k] < 0,
+                )
             ) {
                 throw new Error('invalid availability observation');
             }
-            if (!S.players.includes(m.coordinatorId) || m.activePlayers.some((id) => !S.players.includes(id))) {
+            if (
+                !S.players.includes(m.coordinatorId) ||
+                m.activePlayers.some((id) => !S.players.includes(id))
+            ) {
                 return;
             }
             this.peers.set(from, {
@@ -429,7 +477,10 @@ export class Availability {
             if (S._transition && !S._transition.availability) {
                 return;
             }
-            if (this.round?.id === m.round || (this.round && compareIds(this.round.leader, from) <= 0)) {
+            if (
+                this.round?.id === m.round ||
+                (this.round && compareIds(this.round.leader, from) <= 0)
+            ) {
                 return;
             }
             this.cancel();
@@ -522,9 +573,13 @@ export class Availability {
             const EXPECTED = this.choose(ROUND),
                 D = m.decision;
             if (
-                !EQUAL(EXPECTED, Object.fromEntries(Object.keys(EXPECTED).map((k) => [k, D?.[k]]))) ||
+                !EQUAL(
+                    EXPECTED,
+                    Object.fromEntries(Object.keys(EXPECTED).map((k) => [k, D?.[k]])),
+                ) ||
                 D.branch !== ROUND.id ||
-                D.epoch !== Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1 ||
+                D.epoch !==
+                    Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1 ||
                 D.epoch > 65534
             ) {
                 throw new Error('availability decision certificate');
@@ -612,11 +667,17 @@ export class Availability {
                 ROUND.pendingCommit = m;
                 return;
             }
-            if ([...ROUND.staged.values()].some((hash) => hash !== m.hash) || S._transition.postHash !== m.hash) {
+            if (
+                [...ROUND.staged.values()].some((hash) => hash !== m.hash) ||
+                S._transition.postHash !== m.hash
+            ) {
                 throw new Error('availability commit certificate');
             }
             const TR = S._transition;
-            if (ROUND.reason === 'auto-transfer' || ROUND.participants.length === S.players.length) {
+            if (
+                ROUND.reason === 'auto-transfer' ||
+                ROUND.participants.length === S.players.length
+            ) {
                 this.anchorId = TR.proposal.coordinatorId;
             }
             this.branch = TR.proposal.branch;
@@ -631,7 +692,8 @@ export class Availability {
             }
             // Losing branches discard their pending intent as well as executed progress.
             TR.discardCommands =
-                ROUND.votes.get(S.localPlayerId).branch !== ROUND.votes.get(ROUND.decision.donor).branch ||
+                ROUND.votes.get(S.localPlayerId).branch !==
+                    ROUND.votes.get(ROUND.decision.donor).branch ||
                 (ROUND.votes.get(S.localPlayerId).tick === ROUND.decision.tick &&
                     ROUND.votes.get(S.localPlayerId).hash !== ROUND.decision.hash);
             const PREVIOUS_COORDINATOR = S.coordinatorId;
@@ -665,7 +727,11 @@ export class Availability {
             R.pendingCheckpoint = null;
             this.handle(P.from, P.message, now);
         }
-        if (R?.pendingCommit && R.staged.size === R.participants.length && this.session._transition?.applied) {
+        if (
+            R?.pendingCommit &&
+            R.staged.size === R.participants.length &&
+            this.session._transition?.applied
+        ) {
             const M = R.pendingCommit;
             R.pendingCommit = null;
             this.handle(R.leader, M, now);

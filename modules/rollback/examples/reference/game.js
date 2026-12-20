@@ -93,7 +93,9 @@ export function stepWorld(world, { tick, inputs }, stepMs, emit = () => {}) {
         throw Error('Game snapshot/tick boundary');
     }
     const SECONDS = stepMs / 1000;
-    for (const FRAME of [...inputs].sort((a, b) => (a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0))) {
+    for (const FRAME of [...inputs].sort((a, b) =>
+        a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0,
+    )) {
         const A = world.actors[FRAME.playerId];
         if (!A) {
             throw Error('Unknown input owner');
@@ -174,14 +176,18 @@ export function stepWorld(world, { tick, inputs }, stepMs, emit = () => {}) {
             }
         }
         const DASH = A.action?.kind === 'dash';
-        A.x = Math.max(35, Math.min(WIDTH - 35, A.x + (DASH ? Math.cos(A.angle) * 310 : AXIS * 110) * SECONDS));
+        A.x = Math.max(
+            35,
+            Math.min(WIDTH - 35, A.x + (DASH ? Math.cos(A.angle) * 310 : AXIS * 110) * SECONDS),
+        );
         if (A.action) {
             A.action.left = Math.max(0, A.action.left - stepMs);
             if (A.action.left === 0) {
                 if (A.action.kind === 'fire') {
                     const TARGET = world.players.find((id) => id !== A.id) ?? A.id,
                         B = world.actors[TARGET];
-                    const ANGLE_LOCAL = TARGET === A.id ? A.angle : Math.atan2(B.y - A.y, B.x - A.x);
+                    const ANGLE_LOCAL =
+                        TARGET === A.id ? A.angle : Math.atan2(B.y - A.y, B.x - A.x);
                     world.shots = world.shots.filter((s) => s.owner !== A.id);
                     world.shots.push({
                         id: 'shot:' + A.id,
@@ -258,7 +264,8 @@ export function createGame(stepMs, emit = () => {}) {
             }
         },
         applyMembership: (change) => membership(world, change),
-        step: (frame) => stepWorld(world, frame, stepMs, frame.recovering || frame.replaying ? () => {} : emit),
+        step: (frame) =>
+            stepWorld(world, frame, stepMs, frame.recovering || frame.replaying ? () => {} : emit),
     };
 }
 export function entities(world) {

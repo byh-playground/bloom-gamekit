@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 /** Shared light grid preserves actual rendered pixels, including tile boundaries and bit 31. */
 export async function exercisePbr2DLightGrid(page) {
     const RESULT = await page.evaluate(async () => {
-        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: PBR_CLASS } = await import('/dist/rendering.js');
+        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: PBR_CLASS } =
+            await import('/dist/rendering.js');
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;
         const DEVICE = new DEVICE_CLASS(CANVAS, {
@@ -46,13 +47,26 @@ export async function exercisePbr2DLightGrid(page) {
         const VISIBLE = [DIRECTIONAL, EDGE, POINT, RIGHT];
         const MANY = [...Array.from({ length: 32 }, () => FAR), ...VISIBLE];
         const BIT31 = [...Array.from({ length: 31 }, () => FAR), POINT];
-        function frame(lights, cullLights, useTiles, projection = PROJECTION, lightingModel = 'pbr') {
+        function frame(
+            lights,
+            cullLights,
+            useTiles,
+            projection = PROJECTION,
+            lightingModel = 'pbr',
+        ) {
             if (!DEVICE.beginFrame()) {
                 throw new Error('Light grid frame unavailable');
             }
             DEVICE.bindRenderTarget(TARGET);
             DEVICE.clear({ color: [0, 0, 0, 1] });
-            PBR.draw(INSTANCES, { target: TARGET, projection, lights, cullLights, useTiles, lightingModel });
+            PBR.draw(INSTANCES, {
+                target: TARGET,
+                projection,
+                lights,
+                cullLights,
+                useTiles,
+                lightingModel,
+            });
             const PIXELS = [];
             for (const [X, Y] of [
                 [2, 32],
@@ -66,7 +80,15 @@ export async function exercisePbr2DLightGrid(page) {
                 [60, 60],
             ]) {
                 const DATA = new Uint8Array(4);
-                DEVICE.gl.readPixels(X, 63 - Y, 1, 1, DEVICE.gl.RGBA, DEVICE.gl.UNSIGNED_BYTE, DATA);
+                DEVICE.gl.readPixels(
+                    X,
+                    63 - Y,
+                    1,
+                    1,
+                    DEVICE.gl.RGBA,
+                    DEVICE.gl.UNSIGNED_BYTE,
+                    DATA,
+                );
                 PIXELS.push([...DATA]);
             }
             DEVICE.unbindRenderTarget(TARGET);
@@ -107,11 +129,25 @@ export async function exercisePbr2DLightGrid(page) {
     same(RESULT.litForward, RESULT.litTiled);
     same(RESULT.spotForward, RESULT.spotTiled);
     assert.equal(RESULT.spotForward.pixels[0][0], 0, 'Outside cone is dark');
-    assert.deepEqual(RESULT.spotForward.pixels[4], RESULT.spotPoint.pixels[4], 'Inner cone retains point intensity');
-    assert.ok(RESULT.spotForward.pixels[5][0] > 0 && RESULT.spotForward.pixels[5][0] < RESULT.spotPoint.pixels[5][0]);
-    assert.ok(RESULT.spotTurned.pixels[5][0] > RESULT.spotForward.pixels[5][0], 'Cone follows direction');
+    assert.deepEqual(
+        RESULT.spotForward.pixels[4],
+        RESULT.spotPoint.pixels[4],
+        'Inner cone retains point intensity',
+    );
+    assert.ok(
+        RESULT.spotForward.pixels[5][0] > 0 &&
+            RESULT.spotForward.pixels[5][0] < RESULT.spotPoint.pixels[5][0],
+    );
+    assert.ok(
+        RESULT.spotTurned.pixels[5][0] > RESULT.spotForward.pixels[5][0],
+        'Cone follows direction',
+    );
     assert.equal(RESULT.cull.stats.culled, 32, 'Only fully offscreen candidates are removed');
-    assert.equal(RESULT.cull.stats.active, 4, 'The offscreen center whose radius touches the view remains');
+    assert.equal(
+        RESULT.cull.stats.active,
+        4,
+        'The offscreen center whose radius touches the view remains',
+    );
     assert.equal(RESULT.tiled.stats.tiled, true);
     assert.equal(RESULT.projectiveFallback.stats.tiled, false);
     assert.equal(RESULT.bit31Tiled.stats.active, 32);

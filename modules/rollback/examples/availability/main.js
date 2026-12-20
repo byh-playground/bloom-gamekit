@@ -31,7 +31,8 @@ function display() {
 }
 async function connect(role) {
     document.querySelector('#host').disabled = document.querySelector('#join').disabled = true;
-    document.querySelector('#simulation').disabled = document.querySelector('#policy').disabled = true;
+    document.querySelector('#simulation').disabled = document.querySelector('#policy').disabled =
+        true;
     try {
         room = await createNostrDynamicRoom({
             role,
@@ -94,7 +95,10 @@ async function connect(role) {
             adapter: ADAPTER,
             inputSize: 1,
             simulationVersion: 'availability-example-v1',
-            profile: document.querySelector('#simulation').value === 'rollback' ? profiles.action : profiles.lockstep,
+            profile:
+                document.querySelector('#simulation').value === 'rollback'
+                    ? profiles.action
+                    : profiles.lockstep,
             membership: {
                 maxPlayers: 4,
             },
@@ -111,7 +115,8 @@ async function connect(role) {
         });
         loop = createLoop({
             session,
-            getInput: () => new Uint8Array([KEYS.has('ArrowLeft') ? 1 : KEYS.has('ArrowRight') ? 2 : 0]),
+            getInput: () =>
+                new Uint8Array([KEYS.has('ArrowLeft') ? 1 : KEYS.has('ArrowRight') ? 2 : 0]),
             render: display,
             onInputRelease: () => KEYS.clear(),
             onError: (error) => {
@@ -141,7 +146,9 @@ async function connect(role) {
     } catch (error) {
         STATUS.textContent = error.message;
         room?.close();
-        document.querySelector('#simulation').disabled = document.querySelector('#policy').disabled = false;
+        document.querySelector('#simulation').disabled = document.querySelector(
+            '#policy',
+        ).disabled = false;
         document.querySelector('#host').disabled = document.querySelector('#join').disabled = false;
     }
 }

@@ -43,7 +43,10 @@ async function launchBrowser(chromium) {
 const SERVER = createServer(async (request, response) => {
     try {
         const PATHNAME = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-        const PATH = resolve(ROOT, `.${PATHNAME === '/' ? '/modules/rollback/tests/browser.html' : PATHNAME}`);
+        const PATH = resolve(
+            ROOT,
+            `.${PATHNAME === '/' ? '/modules/rollback/tests/browser.html' : PATHNAME}`,
+        );
         if (PATH !== ROOT && !PATH.startsWith(`${ROOT}${sep}`)) {
             response.writeHead(403).end('Forbidden');
             return;
@@ -91,7 +94,11 @@ try {
     const ADDRESS = SERVER.address();
     const URL_LOCAL = `http://127.0.0.1:${ADDRESS.port}/modules/rollback/tests/browser.html`;
     await Promise.all(pages.map((page) => page.goto(URL_LOCAL)));
-    assert.deepEqual(BROWSER_ERRORS, [], 'both browser pages must load the ES module without errors');
+    assert.deepEqual(
+        BROWSER_ERRORS,
+        [],
+        'both browser pages must load the ES module without errors',
+    );
     await Promise.all(
         pages.map((page) =>
             page.waitForFunction(() => Boolean(window.harness), null, {
@@ -372,20 +379,27 @@ try {
             relayedCandidates += CANDIDATES[0].length + CANDIDATES[1].length;
             await Promise.all(
                 pages.map((page, index) =>
-                    page.evaluate((values) => window.harness.addCandidates(values), CANDIDATES[1 - index]),
+                    page.evaluate(
+                        (values) => window.harness.addCandidates(values),
+                        CANDIDATES[1 - index],
+                    ),
                 ),
             );
             if (
-                (await Promise.all(pages.map((page) => page.evaluate(() => window.harness.channelsOpen())))).every(
-                    Boolean,
-                )
+                (
+                    await Promise.all(
+                        pages.map((page) => page.evaluate(() => window.harness.channelsOpen())),
+                    )
+                ).every(Boolean)
             ) {
                 break;
             }
             assert.ok(Date.now() < CONNECT_DEADLINE, 'real WebRTC DataChannels did not open');
             await new Promise((resolveWaiting) => setTimeout(resolveWaiting, 25));
         }
-        await Promise.all(pages.map((page) => page.evaluate((mode) => window.harness.start(mode), MODE)));
+        await Promise.all(
+            pages.map((page) => page.evaluate((mode) => window.harness.start(mode), MODE)),
+        );
         // The command is queued once before frame commitment, then transported with inputs.
         await pages[0].evaluate(() => window.harness.command([17]));
         const PLAY_DEADLINE = Date.now() + TIMEOUT;
@@ -410,7 +424,10 @@ try {
             ) {
                 break;
             }
-            assert.ok(Date.now() < PLAY_DEADLINE, `sessions did not settle: ${JSON.stringify(snapshots)}`);
+            assert.ok(
+                Date.now() < PLAY_DEADLINE,
+                `sessions did not settle: ${JSON.stringify(snapshots)}`,
+            );
             if (round % 8 === 0) {
                 await new Promise((resolveWaiting) => setTimeout(resolveWaiting, 5));
             }
@@ -421,12 +438,16 @@ try {
             await new Promise((resolveWaiting) => setTimeout(resolveWaiting, 5));
         }
         const PEERS = await Promise.all(
-            pages.map((page) => page.evaluate((target) => window.harness.report(target), TARGET_TICK)),
+            pages.map((page) =>
+                page.evaluate((target) => window.harness.report(target), TARGET_TICK),
+            ),
         );
         const MODE_REPORT = {
             mode: MODE,
             passed:
-                PEERS.every((peer) => peer.passed) && PEERS[0].hash === PEERS[1].hash && BROWSER_ERRORS.length === 0,
+                PEERS.every((peer) => peer.passed) &&
+                PEERS[0].hash === PEERS[1].hash &&
+                BROWSER_ERRORS.length === 0,
             transport: 'two real RTCPeerConnections in separate browser contexts',
             relayedCandidates,
             peers: PEERS,
@@ -441,17 +462,26 @@ try {
         await mkdir(RESULTS_DIRECTORY, {
             recursive: true,
         });
-        await writeFile(resolve(RESULTS_DIRECTORY, 'browser-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+        await writeFile(
+            resolve(RESULTS_DIRECTORY, 'browser-report.json'),
+            `${JSON.stringify(report, null, 2)}\n`,
+        );
         await Promise.all(
             pages.map((page, index) =>
                 page.screenshot({
-                    path: resolve(RESULTS_DIRECTORY, `browser-${MODE}-peer-${index ? 'b' : 'a'}.png`),
+                    path: resolve(
+                        RESULTS_DIRECTORY,
+                        `browser-${MODE}-peer-${index ? 'b' : 'a'}.png`,
+                    ),
                     fullPage: true,
                 }),
             ),
         );
         assert.ok(relayedCandidates > 0, 'ICE candidates were relayed through the Node harness');
-        assert.ok(MODE_REPORT.passed, `real ${MODE} WebRTC verification failed: ${JSON.stringify(report)}`);
+        assert.ok(
+            MODE_REPORT.passed,
+            `real ${MODE} WebRTC verification failed: ${JSON.stringify(report)}`,
+        );
         console.log(
             JSON.stringify(
                 {

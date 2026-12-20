@@ -64,7 +64,12 @@ export interface SimulationAdapter {
 export type PredictionPolicy =
     | 'hold'
     | 'neutral'
-    | ((context: { playerId: PlayerId; tick: number; previousInput: Uint8Array; lastConfirmedTick: number }) => Bytes);
+    | ((context: {
+          playerId: PlayerId;
+          tick: number;
+          previousInput: Uint8Array;
+          lastConfirmedTick: number;
+      }) => Bytes);
 export interface Profile {
     /** Core defaults to rollback; RoomSession defaults to lockstep. Lockstep waits for all inputs and stores periodic checkpoints. */
     mode?: 'rollback' | 'lockstep';
@@ -109,7 +114,14 @@ export const CHUNK_SIZE: number;
 export const MAX_TICK: number;
 export const profiles: Readonly<Record<'action' | 'rts' | 'lockstep', Readonly<Profile>>>;
 export type SessionStatus =
-    'synchronizing' | 'running' | 'interrupted' | 'disconnected' | 'recovering' | 'resimulating' | 'failed' | 'closed';
+    | 'synchronizing'
+    | 'running'
+    | 'interrupted'
+    | 'disconnected'
+    | 'recovering'
+    | 'resimulating'
+    | 'failed'
+    | 'closed';
 export type PeerConnectionState = 'connecting' | 'connected' | 'interrupted' | 'disconnected';
 export interface PeerState {
     peerId: PlayerId;
@@ -134,7 +146,13 @@ export interface SessionFailure {
 }
 export type SessionEvent = { tick: number } & (
     | SessionFailure
-    | { type: 'version-mismatch'; peerId: PlayerId; field: 'protocol'; expected: number; received: number }
+    | {
+          type: 'version-mismatch';
+          peerId: PlayerId;
+          field: 'protocol';
+          expected: number;
+          received: number;
+      }
     | { type: 'peer-ready'; peerId: PlayerId }
     | {
           type: 'peer-interrupted' | 'peer-disconnected' | 'peer-timeout' | 'peer-resumed';
@@ -153,7 +171,13 @@ export type SessionEvent = { tick: number } & (
           commands: Array<{ sequence: number; executeTick: number }>;
           schedule?: InputSchedule;
       }
-    | { type: 'input-received'; peerId: PlayerId; executeTick: number; revision: number; provisional: true }
+    | {
+          type: 'input-received';
+          peerId: PlayerId;
+          executeTick: number;
+          revision: number;
+          provisional: true;
+      }
     | {
           type: 'rollback' | 'reconciled';
           from: number;
@@ -378,7 +402,10 @@ export class RollbackSession {
     getStateHash(tick?: number): number | undefined;
     getPeerState(peerId: PlayerId): Readonly<PeerState> | undefined;
     /** 기본 목표는 confirmedBoundary. checkpoint.tick이 목표보다 이르면 frames를 순서대로 재생한다. */
-    exportConfirmedBootstrap(options?: { tick?: number; checkpointAtOrBefore?: number }): ConfirmedBootstrap;
+    exportConfirmedBootstrap(options?: {
+        tick?: number;
+        checkpointAtOrBefore?: number;
+    }): ConfirmedBootstrap;
     verifyConfirmedBootstrap(bootstrap: ConfirmedBootstrap): boolean;
     /** Copies commands at/after fromTick (default confirmedBoundary), including predicted execution. */
     exportLocalCommandState(options?: { fromTick?: number }): LocalCommandState;
@@ -426,7 +453,10 @@ export interface RoomSimulationAdapter extends SimulationAdapter {
     applyMembership(context: MembershipContext): unknown;
     /** live state를 유지한 채 detached branch에 변경을 적용하고 완전 검증한다.
      * bytes는 canonical encoding, prepared는 그 bytes와 context에 묶인 일회용 token이다. */
-    prepareMembership?(change: MembershipContext, context: SnapshotContext): { bytes: Uint8Array; prepared: object };
+    prepareMembership?(
+        change: MembershipContext,
+        context: SnapshotContext,
+    ): { bytes: Uint8Array; prepared: object };
     prepareMembershipJob?(
         change: MembershipContext,
         context: SnapshotContext,
@@ -457,7 +487,9 @@ export interface RoomSessionEvent {
 }
 export interface RoomSessionOptions {
     /** strict 기본. available은 재결합 시 한 분기의 진행을 버릴 수 있다. */
-    availability?: Partial<AvailabilityOptions> & { autoTransfer?: Partial<CoordinatorTransferOptions> };
+    availability?: Partial<AvailabilityOptions> & {
+        autoTransfer?: Partial<CoordinatorTransferOptions>;
+    };
     /** strict local lockstep에서 SDK 내부 snapshot/checkpoint/hash/replay 생성을 생략한다. 앱의 adapter 저장 기능은 그대로 쓴다. */
     localFastPath?: boolean;
     /** 확정 입력을 기록해 exportReplay()로 내보낸다(기본 false). localFastPath와 함께 쓰면 초기 save 한 번이 늘고, available 가용성과는 쓸 수 없다. */
@@ -505,7 +537,13 @@ export interface AvailabilityOptions {
 export type RoomSessionStatus =
     SessionStatus | 'joining' | 'membership' | 'catching-up' | 'suspended' | 'resynchronizing';
 export interface RoomAdvanceResult {
-    status: AdvanceResult['status'] | 'joining' | 'membership' | 'catching-up' | 'suspended' | 'resynchronizing';
+    status:
+        | AdvanceResult['status']
+        | 'joining'
+        | 'membership'
+        | 'catching-up'
+        | 'suspended'
+        | 'resynchronizing';
     tick: number;
     failure?: Readonly<SessionFailure> | RoomSessionFailure | null;
 }
@@ -573,7 +611,9 @@ export class RoomSession {
     readonly baseTick: number;
     readonly roomOwnerId: PlayerId;
     readonly activePlayers: readonly PlayerId[];
-    readonly availability: Readonly<AvailabilityOptions & { autoTransfer: Readonly<CoordinatorTransferOptions> }>;
+    readonly availability: Readonly<
+        AvailabilityOptions & { autoTransfer: Readonly<CoordinatorTransferOptions> }
+    >;
     readonly tick: number;
     readonly confirmedTick: number;
     readonly inputDelay: number;

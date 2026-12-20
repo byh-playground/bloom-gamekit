@@ -36,7 +36,8 @@ export function validateStyle(style) {
         'hatchWidth',
         'hatchOpacity',
     ];
-    const FIELDS = style.kind === 'yarn' ? YARN_REQUIRED : style.kind === 'sketch' ? SKETCH_REQUIRED : null;
+    const FIELDS =
+        style.kind === 'yarn' ? YARN_REQUIRED : style.kind === 'sketch' ? SKETCH_REQUIRED : null;
     if (!FIELDS || FIELDS.some((key) => !Number.isFinite(style[key]))) {
         throw new TypeError('Unsupported or incomplete SVG surface style');
     }
@@ -77,7 +78,11 @@ export function validateStyle(style) {
             }
         }
     } else {
-        if (!Number.isSafeInteger(style.periodMs) || style.periodMs < 16 || style.periodMs > 10000) {
+        if (
+            !Number.isSafeInteger(style.periodMs) ||
+            style.periodMs < 16 ||
+            style.periodMs > 10000
+        ) {
             throw new RangeError('Sketch periodMs must be 16..10000');
         }
         for (const KEY of ['amplitude', 'frequency', 'echoWidth', 'hatchSpacing', 'hatchWidth']) {
@@ -93,7 +98,11 @@ export function validateStyle(style) {
     }
 }
 function normalizeOutline(outline, sourceIndices) {
-    if (!(outline instanceof Float32Array || Array.isArray(outline)) || outline.length < 8 || outline.length % 2) {
+    if (
+        !(outline instanceof Float32Array || Array.isArray(outline)) ||
+        outline.length < 8 ||
+        outline.length % 2
+    ) {
         throw new TypeError('Closed SVG contour must contain at least four x/y points');
     }
     const POINTS = [];
@@ -108,7 +117,10 @@ function normalizeOutline(outline, sourceIndices) {
             sourceIndices?.push(i / 2);
         }
     }
-    if (POINTS.length > 4 && Math.hypot(POINTS[0][0] - POINTS.at(-1)[0], POINTS[0][1] - POINTS.at(-1)[1]) < 1e-6) {
+    if (
+        POINTS.length > 4 &&
+        Math.hypot(POINTS[0][0] - POINTS.at(-1)[0], POINTS[0][1] - POINTS.at(-1)[1]) < 1e-6
+    ) {
         POINTS.pop();
         sourceIndices?.pop();
     }
@@ -118,8 +130,14 @@ function normalizeOutline(outline, sourceIndices) {
     return POINTS;
 }
 export function surfaceGeometry(fillVertices, outline, edgeColors, style) {
-    if (!(fillVertices instanceof Float32Array) || fillVertices.length < 18 || fillVertices.length % 18) {
-        throw new TypeError('Filled surface requires complete triangles in a six-float position/color layout');
+    if (
+        !(fillVertices instanceof Float32Array) ||
+        fillVertices.length < 18 ||
+        fillVertices.length % 18
+    ) {
+        throw new TypeError(
+            'Filled surface requires complete triangles in a six-float position/color layout',
+        );
     }
     const SOURCE_INDICES = [],
         POINTS = normalizeOutline(outline, SOURCE_INDICES);
@@ -130,13 +148,18 @@ export function surfaceGeometry(fillVertices, outline, edgeColors, style) {
     ) {
         throw new TypeError('edgeColors must contain one RGBA color per contour point');
     }
-    if (edgeColors && edgeColors.some((value) => !Number.isFinite(value) || value < 0 || value > 1)) {
+    if (
+        edgeColors &&
+        edgeColors.some((value) => !Number.isFinite(value) || value < 0 || value > 1)
+    ) {
         throw new RangeError('edgeColors must contain finite RGBA values in [0,1]');
     }
     if (edgeColors && edgeColors.length !== POINTS.length * 4) {
         const ORIGINAL_COLORS = edgeColors;
         edgeColors = Float32Array.from(
-            SOURCE_INDICES.flatMap((index) => Array.from(ORIGINAL_COLORS.subarray(index * 4, index * 4 + 4))),
+            SOURCE_INDICES.flatMap((index) =>
+                Array.from(ORIGINAL_COLORS.subarray(index * 4, index * 4 + 4)),
+            ),
         );
     }
     for (let i = 0; i < fillVertices.length; i++) {
@@ -195,7 +218,8 @@ export function surfaceGeometry(fillVertices, outline, edgeColors, style) {
               return Float32Array.from(POINTS.flatMap(() => COLOR));
           })();
     const EDGE_WIDTH = style.kind === 'yarn' ? style.edgeWidth : style.amplitude + style.echoWidth;
-    const FIBER_LENGTH = style.kind === 'yarn' && style.fiber !== false ? style.fiberLength : EDGE_WIDTH;
+    const FIBER_LENGTH =
+        style.kind === 'yarn' && style.fiber !== false ? style.fiberLength : EDGE_WIDTH;
     const FILL_RECORDS = new Float32Array((fillVertices.length / 6) * STRIDE_FLOATS);
     let write = 0;
     for (let i = 0; i < fillVertices.length; i += 6) {
@@ -221,7 +245,10 @@ export function surfaceGeometry(fillVertices, outline, edgeColors, style) {
             mx /= MITER_LENGTH;
             my /= MITER_LENGTH;
         }
-        const DENOMINATOR = Math.max(0.25, Math.abs(mx * CURRENT[0] * WINDING + my * CURRENT[1] * WINDING));
+        const DENOMINATOR = Math.max(
+            0.25,
+            Math.abs(mx * CURRENT[0] * WINDING + my * CURRENT[1] * WINDING),
+        );
         const SCALE = Math.min(4, 1 / DENOMINATOR);
         RING.push([mx * SCALE, my * SCALE]);
     }
@@ -241,7 +268,14 @@ export function surfaceGeometry(fillVertices, outline, edgeColors, style) {
                 NORMAL = RING[pointIndex],
                 X = POINT[0] + ECHO_X + NORMAL[0] * distance,
                 Y = POINT[1] + ECHO_Y + NORMAL[1] * distance;
-            EDGE_RECORDS.push(X, Y, ...COLOR_AT(pointIndex), 1, CUMULATIVE[pointIndex] / total, distance);
+            EDGE_RECORDS.push(
+                X,
+                Y,
+                ...COLOR_AT(pointIndex),
+                1,
+                CUMULATIVE[pointIndex] / total,
+                distance,
+            );
         };
         EMIT(i, -EDGE_WIDTH);
         EMIT(i, FIBER_LENGTH);
@@ -269,7 +303,14 @@ export function surfaceGeometry(fillVertices, outline, edgeColors, style) {
  * Appends one surface as ordinary mesh vertices (11 floats each) plus the matching material records (4 floats each):
  * the fill triangles first, then the contour strip.
  */
-export function appendSurfaceVertices(vertices, materials, surface, surfaceIndex, style, partIndex) {
+export function appendSurfaceVertices(
+    vertices,
+    materials,
+    surface,
+    surfaceIndex,
+    style,
+    partIndex,
+) {
     const YARN = style.kind === 'yarn';
     // surfaceGeometry records are x, y, r, g, b, a, edge flag, distance along, distance across.
     for (let record = 0; record < surface.fillCount + surface.edgeCount; record++) {
@@ -338,5 +379,10 @@ export function buildYarnSurfaceMesh(surfaces) {
 /** Exposed for exact bounded-geometry assertions; it never creates per-stitch or per-fiber vertices. */
 export function buildYarnSurfaceGeometry(options) {
     validateStyle(options?.style);
-    return surfaceGeometry(options.fillVertices, options.outline, options.edgeColors, options.style);
+    return surfaceGeometry(
+        options.fillVertices,
+        options.outline,
+        options.edgeColors,
+        options.style,
+    );
 }

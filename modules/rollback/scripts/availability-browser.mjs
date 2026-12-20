@@ -50,7 +50,9 @@ async function until(pages, predicate, label, timeout = 18000) {
     throw new Error(
         label +
             ' timeout: ' +
-            JSON.stringify(await Promise.all(pages.map((p) => p.evaluate(() => window.diagnostics())))),
+            JSON.stringify(
+                await Promise.all(pages.map((p) => p.evaluate(() => window.diagnostics()))),
+            ),
     );
 }
 async function room(count, available = true, transfer = false, cooperative = false, rates = null) {
@@ -65,7 +67,9 @@ async function room(count, available = true, transfer = false, cooperative = fal
         }
         const PAGE = await OWNER.newPage();
         PAGE.on('pageerror', (e) => ERRORS.push(e.message));
-        await PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/rollback/tests/availability-browser.html`);
+        await PAGE.goto(
+            `http://127.0.0.1:${SERVER.address().port}/modules/rollback/tests/availability-browser.html`,
+        );
         await PAGE.waitForFunction(() => typeof window.setup === 'function');
         if (rates?.remote) {
             const CDP = await OWNER.newCDPSession(PAGE);
@@ -107,8 +111,9 @@ async function room(count, available = true, transfer = false, cooperative = fal
     await until(
         PAGES,
         (values) =>
-            values.every((s) => s.tick >= 15 && s.status === 'running' && s.activePlayers.length === count) &&
-            new Set(values.map((s) => s.branch)).size === 1,
+            values.every(
+                (s) => s.tick >= 15 && s.status === 'running' && s.activePlayers.length === count,
+            ) && new Set(values.map((s) => s.branch)).size === 1,
         'initial play',
     );
     return {
@@ -122,8 +127,9 @@ async function checkpoint(pages, label, resume = true) {
     await until(
         pages,
         (values) =>
-            values.every((s) => s.status === 'running' && s.activePlayers.length === pages.length) &&
-            new Set(values.map((s) => s.branch)).size === 1,
+            values.every(
+                (s) => s.status === 'running' && s.activePlayers.length === pages.length,
+            ) && new Set(values.map((s) => s.branch)).size === 1,
         label + ' reconnect ready',
     );
     const VALUES = await snapshots(pages),
@@ -133,7 +139,11 @@ async function checkpoint(pages, label, resume = true) {
         pages,
         (values) =>
             values.every(
-                (s) => s.tick === TICK && s.confirmedTick + 1 >= TICK && !s.resimulating && s.status === 'running',
+                (s) =>
+                    s.tick === TICK &&
+                    s.confirmedTick + 1 >= TICK &&
+                    !s.resimulating &&
+                    s.status === 'running',
             ),
         label,
     );
@@ -220,13 +230,18 @@ try {
             if (RATES.policy) {
                 await Promise.all(
                     PAIR.pages.map((p) =>
-                        p.evaluate(() => window.networkDelay(35, [0, 0, 3, 0, 0, 12, 0, 0, 0, 80, 0, 0])),
+                        p.evaluate(() =>
+                            window.networkDelay(35, [0, 0, 3, 0, 0, 12, 0, 0, 0, 80, 0, 0]),
+                        ),
                     ),
                 );
                 const WARM = await snapshots(PAIR.pages);
                 await until(
                     PAIR.pages,
-                    (v) => v.every((s, i) => s.tick >= WARM[i].tick + 20 && s.metrics.smoothedRTT > 40),
+                    (v) =>
+                        v.every(
+                            (s, i) => s.tick >= WARM[i].tick + 20 && s.metrics.smoothedRTT > 40,
+                        ),
                     'network estimate warmup',
                 );
             }
@@ -251,7 +266,10 @@ try {
                         },
                     );
                     await PAIR.pages[1].waitForFunction(
-                        (id) => window.latencyReport().remoteTraces.some((t) => t.id === id && t.screen !== undefined),
+                        (id) =>
+                            window
+                                .latencyReport()
+                                .remoteTraces.some((t) => t.id === id && t.screen !== undefined),
                         id,
                         {
                             timeout: 6000,
@@ -260,7 +278,9 @@ try {
                 }
                 await checkpoint(PAIR.pages, 'remote application ' + RATES.simulationHz, false);
                 const CLOCK_AFTER = await HOST.evaluate(() => window.synchronizeClock());
-                const PEERS = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
+                const PEERS = await Promise.all(
+                    PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())),
+                );
                 assert.ok(PEERS.every((p) => !p.failure));
                 assert.ok(
                     PEERS.every((p) => p.visibility === 'visible' && p.focused),
@@ -309,7 +329,9 @@ try {
                     });
                     await HOST.evaluate(() => window.inputFault('reverse'));
                     await checkpoint(PAIR.pages, 'reserved T after delay growth', false);
-                    const BEFORE = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
+                    const BEFORE = await Promise.all(
+                        PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())),
+                    );
                     const SUBMITTED = BEFORE[0].traces.find((t) => t.id === 9);
                     assert.ok(
                         BEFORE.every((p) =>
@@ -321,7 +343,9 @@ try {
                     );
                     await HOST.evaluate(() => window.inputFault('reverse'));
                     await SLEEP(250);
-                    const AFTER = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
+                    const AFTER = await Promise.all(
+                        PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())),
+                    );
                     assert.deepEqual(
                         AFTER.map((p) => p.sessionMetrics.rollbacks),
                         BEFORE.map((p) => p.sessionMetrics.rollbacks),
@@ -352,7 +376,9 @@ try {
                 await SLEEP(73 + ((id * 17) % 51));
             }
             await checkpoint(PAIR.pages, 'latency final ' + RATES.simulationHz, false);
-            const PEERS = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
+            const PEERS = await Promise.all(
+                PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())),
+            );
             assert.ok(PEERS.every((p) => !p.failure));
             assert.equal(PEERS[0].hash, PEERS[1].hash);
             assert.equal(PEERS[0].commands.length, 24);
@@ -398,10 +424,16 @@ try {
             if (!process.env.INPUT_BASELINE_DIST) {
                 await HOST.evaluate(() => window.inputFault('protocol1'));
                 await PAIR.pages[1].waitForFunction(() =>
-                    window.snapshot().events.some((e) => e.type === 'version-mismatch' && e.field === 'protocol'),
+                    window
+                        .snapshot()
+                        .events.some(
+                            (e) => e.type === 'version-mismatch' && e.field === 'protocol',
+                        ),
                 );
             }
-            const FAULT_PEERS = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
+            const FAULT_PEERS = await Promise.all(
+                PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())),
+            );
             assert.equal(FAULT_PEERS[0].hash, FAULT_PEERS[1].hash);
             assert.deepEqual(
                 FAULT_PEERS[0].commands,
@@ -434,7 +466,10 @@ try {
             recursive: true,
         });
         await writeFile(
-            resolve(ROOT, 'test-results/rollback/input-latency-' + process.env.INPUT_LATENCY + '.json'),
+            resolve(
+                ROOT,
+                'test-results/rollback/input-latency-' + process.env.INPUT_LATENCY + '.json',
+            ),
             JSON.stringify(REPORT, null, 2),
         );
         console.log(
@@ -481,7 +516,10 @@ try {
         await SLEEP(700);
         const AFTER_RENDER_STOP = await snapshots(TWO.pages);
         AFTER_RENDER_STOP.forEach((s, i) => {
-            assert.ok(s.tick >= BEFORE_RENDER_STOP[i].tick + 6, 'timer/RTC progress with rendering stopped');
+            assert.ok(
+                s.tick >= BEFORE_RENDER_STOP[i].tick + 6,
+                'timer/RTC progress with rendering stopped',
+            );
             assert.equal(s.renderedFrames, BEFORE_RENDER_STOP[i].renderedFrames);
         });
         RESULTS.push({
@@ -509,7 +547,10 @@ try {
         await SLEEP(2100);
         const HIDDEN = await GUEST.evaluate(() => document.hidden);
         const AFTER_BACKGROUND = (await HOST.evaluate(() => window.snapshot())).tick;
-        assert.ok(AFTER_BACKGROUND > BEFORE_BACKGROUND + 10, 'foreground ticks progress while other tab is background');
+        assert.ok(
+            AFTER_BACKGROUND > BEFORE_BACKGROUND + 10,
+            'foreground ticks progress while other tab is background',
+        );
         RESULTS.push({
             label: 'background tab',
             visibilityStatus: HIDDEN ? 'PASS' : 'environment-blocked',
@@ -546,7 +587,11 @@ try {
             'inactive guest',
         );
         await HOST.locator('#move').click();
-        await until([HOST], (v) => v[0].state.commands.includes('A:1:7'), 'active input while guest frozen');
+        await until(
+            [HOST],
+            (v) => v[0].state.commands.includes('A:1:7'),
+            'active input while guest frozen',
+        );
         await GUEST_CDP.send('Emulation.setScriptExecutionDisabled', {
             value: false,
         });
@@ -601,7 +646,9 @@ try {
         console.log(
             JSON.stringify({
                 label: 'room-wide pause before resume',
-                peers: await Promise.all(TWO.pages.map((p) => p.evaluate(() => window.diagnostics()))),
+                peers: await Promise.all(
+                    TWO.pages.map((p) => p.evaluate(() => window.diagnostics())),
+                ),
             }),
         );
         await HOST.evaluate(() => {
@@ -614,13 +661,18 @@ try {
         });
         await until(
             [HOST],
-            (v) => v[0].tick >= HELD_TICK + 10 && v[0].status === 'running' && v[0].activePlayers.length === 1,
+            (v) =>
+                v[0].tick >= HELD_TICK + 10 &&
+                v[0].status === 'running' &&
+                v[0].activePlayers.length === 1,
             'foreground resume with slow retained voter',
         );
         RESULTS.push({
             label: 'room-wide gap; slow voter confirms checkpoint without input',
             fault: 'fixture timer interval 1000ms, not natural browser throttling',
-            diagnostics: await Promise.all(TWO.pages.map((p) => p.evaluate(() => window.diagnostics()))),
+            diagnostics: await Promise.all(
+                TWO.pages.map((p) => p.evaluate(() => window.diagnostics())),
+            ),
         });
         await GUEST.evaluate(() => {
             window.setPulseInterval(50);
@@ -629,7 +681,10 @@ try {
         await checkpoint(TWO.pages, 'room-wide resume state');
         const COOPERATIVE = await snapshots(TWO.pages);
         for (const PEER of COOPERATIVE) {
-            assert.ok(PEER.membershipInstalls > 0, 'cooperative availability prepared state committed');
+            assert.ok(
+                PEER.membershipInstalls > 0,
+                'cooperative availability prepared state committed',
+            );
             assert.ok(
                 PEER.membershipInstalls <= PEER.membershipJobs,
                 'only completed recovery jobs install; canceled rounds may leave unused tokens',
@@ -648,7 +703,12 @@ try {
         RESULTS.push({
             label: 'cooperative membership through guest/coordinator/room-wide resume',
             peers: COOPERATIVE.map(
-                ({ membershipJobs, membershipInstalls, membershipPrepareMs, maxBoundaryTaskMs }) => ({
+                ({
+                    membershipJobs,
+                    membershipInstalls,
+                    membershipPrepareMs,
+                    maxBoundaryTaskMs,
+                }) => ({
                     membershipJobs,
                     membershipInstalls,
                     membershipPrepareMs,
@@ -663,7 +723,9 @@ try {
         await closeRoom(TWO);
         const FOUR = await room(4);
         await Promise.all(
-            FOUR.pages.map((p, i) => p.evaluate((ids) => window.block(ids, true), i === 3 ? ['A', 'B', 'C'] : ['D'])),
+            FOUR.pages.map((p, i) =>
+                p.evaluate((ids) => window.block(ids, true), i === 3 ? ['A', 'B', 'C'] : ['D']),
+            ),
         );
         const CRASH_AT = Math.max(...(await snapshots(FOUR.pages.slice(0, 3))).map((s) => s.tick));
         await until(
@@ -673,7 +735,10 @@ try {
         );
         await Promise.all(
             FOUR.pages.map((p, i) =>
-                p.evaluate((ids) => window.block(ids, false, true), i === 3 ? ['A', 'B', 'C'] : ['D']),
+                p.evaluate(
+                    (ids) => window.block(ids, false, true),
+                    i === 3 ? ['A', 'B', 'C'] : ['D'],
+                ),
             ),
         );
         await checkpoint(FOUR.pages, 'one peer transport reconnect');
@@ -693,7 +758,10 @@ try {
         );
         await Promise.all(
             FOUR.pages.map((p, i) =>
-                p.evaluate((ids) => window.block(ids, false, true), i < 2 ? ['C', 'D'] : ['A', 'B']),
+                p.evaluate(
+                    (ids) => window.block(ids, false, true),
+                    i < 2 ? ['C', 'D'] : ['A', 'B'],
+                ),
             ),
         );
         await checkpoint(FOUR.pages, 'partition rejoin discards losing branch and stale traffic');
@@ -722,7 +790,11 @@ try {
             diagnostic: await AUTO.pages[0].evaluate(() => window.diagnostics()),
         });
         await AUTO.pages[1].evaluate(() => window.resumePump());
-        await until(AUTO.pages, (v) => v.every((s) => s.coordinatorId === 'B'), 'quality coordinator transfer');
+        await until(
+            AUTO.pages,
+            (v) => v.every((s) => s.coordinatorId === 'B'),
+            'quality coordinator transfer',
+        );
         await checkpoint(AUTO.pages, 'automatic transfer checkpoint');
         RESULTS.push({
             label: 'automatic transfer',
@@ -736,7 +808,9 @@ try {
             const MISMATCH = await room(COUNT),
                 INITIAL = (await snapshots(MISMATCH.pages))[1],
                 BOUNDARY = INITIAL.baseTick + 40;
-            await Promise.all(MISMATCH.pages.map((p) => p.evaluate((t) => window.setTarget(t), BOUNDARY)));
+            await Promise.all(
+                MISMATCH.pages.map((p) => p.evaluate((t) => window.setTarget(t), BOUNDARY)),
+            );
             await MISMATCH.pages[0].evaluate((t) => window.corruptAt(t - 1), BOUNDARY);
             const EXPECTED_BASIS = COUNT === 3 ? 'roster-majority' : 'responsive-coordinator';
             const RESOLVED = await until(
@@ -746,7 +820,9 @@ try {
                         (s) =>
                             s.tick === BOUNDARY &&
                             s.status === 'running' &&
-                            s.events.some((e) => e.type === 'branch-selected' && e.basis === EXPECTED_BASIS),
+                            s.events.some(
+                                (e) => e.type === 'branch-selected' && e.basis === EXPECTED_BASIS,
+                            ),
                     ) &&
                     new Set(v.map((s) => s.branch)).size === 1 &&
                     new Set(v.map((s) => s.hash)).size === 1,
@@ -773,7 +849,11 @@ try {
         await SLEEP(1000);
         const HELD = (await snapshots([STRICT.pages[0]]))[0].tick;
         await SLEEP(2100);
-        assert.equal((await snapshots([STRICT.pages[0]]))[0].tick, HELD, 'strict holds absent input');
+        assert.equal(
+            (await snapshots([STRICT.pages[0]]))[0].tick,
+            HELD,
+            'strict holds absent input',
+        );
         await STRICT_GUEST_CDP.send('Emulation.setScriptExecutionDisabled', {
             value: false,
         });

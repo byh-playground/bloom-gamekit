@@ -52,7 +52,8 @@ try {
     await Promise.all(
         PAGES.map((page) =>
             page.waitForFunction(
-                () => Object.values(reference.diagnostics.peers[0].counts).every((c) => c.fire === 1),
+                () =>
+                    Object.values(reference.diagnostics.peers[0].counts).every((c) => c.fire === 1),
                 null,
                 {
                     timeout: 15000,
@@ -60,7 +61,9 @@ try {
             ),
         ),
     );
-    const DIAGNOSTICS = await Promise.all(PAGES.map((page) => page.evaluate(() => reference.diagnostics)));
+    const DIAGNOSTICS = await Promise.all(
+        PAGES.map((page) => page.evaluate(() => reference.diagnostics)),
+    );
     DIAGNOSTICS.forEach((d) => assert.deepEqual(d.errors, []));
     assert.deepEqual(ERRORS, []);
     assert.deepEqual(DIAGNOSTICS[0].peers[0].counts, DIAGNOSTICS[1].peers[0].counts);
@@ -76,7 +79,10 @@ try {
     await mkdir(resultsDirectory, {
         recursive: true,
     });
-    await writeFile(resolve(resultsDirectory, 'live-room-report.json'), JSON.stringify(REPORT, null, 2));
+    await writeFile(
+        resolve(resultsDirectory, 'live-room-report.json'),
+        JSON.stringify(REPORT, null, 2),
+    );
     console.log(JSON.stringify(REPORT));
     await Promise.all(PAGES.map((page) => page.click('#stop')));
 } finally {

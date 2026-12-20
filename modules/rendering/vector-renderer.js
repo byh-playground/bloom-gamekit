@@ -11,7 +11,9 @@ import { poseRendererOf } from './pose-renderer.js';
 import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 
 /** Initial atlas regions reserved by each VectorRenderer, in allocation order. */
-export const VECTOR_RENDERER_ATLAS_REGIONS = Object.freeze([Object.freeze({ width: 1, height: 1 })]);
+export const VECTOR_RENDERER_ATLAS_REGIONS = Object.freeze([
+    Object.freeze({ width: 1, height: 1 }),
+]);
 
 const IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
 const EMPTY_OPTIONS = Object.freeze({});
@@ -24,7 +26,16 @@ const PRIMITIVE_CORNERS = Object.freeze([-1, -1, 1, -1, 1, 1, -1, 1]);
 // uv 2, color 4, paint (atlas layer, white flash, mode, nearest) 4, radial parameters 4, ramp rectangle 4, clip-space depth 1.
 // Mode 4 is a posed sprite corner: position is the part-local corner, radial holds the entity matrix a,b,c,d and
 // the ramp rectangle holds its e,f plus the pose row and part, so the vertex shader evaluates the keyframes.
-const DEPTH_FUNCTIONS = new Set(['never', 'less', 'equal', 'lequal', 'greater', 'notequal', 'gequal', 'always']);
+const DEPTH_FUNCTIONS = new Set([
+    'never',
+    'less',
+    'equal',
+    'lequal',
+    'greater',
+    'notequal',
+    'gequal',
+    'always',
+]);
 const VERTEX_BYTES = VERTEX_FLOATS * 4;
 const MODE_POSED = 4;
 // Round joins and caps are arcs whose chord may deviate from the true circle by at most this many pixels, so thin
@@ -163,7 +174,9 @@ function sortEdgesByMinY(order, scratch, count, edges) {
                 at = start;
             while (left < MIDDLE && right < END) {
                 // Take the right run only when strictly smaller, which keeps equal keys in their original order.
-                if (edges[source[right] * EDGE_FLOATS + 5] < edges[source[left] * EDGE_FLOATS + 5]) {
+                if (
+                    edges[source[right] * EDGE_FLOATS + 5] < edges[source[left] * EDGE_FLOATS + 5]
+                ) {
                     target[at++] = source[right++];
                 } else {
                     target[at++] = source[left++];
@@ -363,7 +376,11 @@ function clipContour(points, rule) {
     if (rule !== 'nonzero' && rule !== 'evenodd') {
         throw new TypeError('clip rule must be nonzero or evenodd');
     }
-    if (!(points instanceof Float32Array) && !(points instanceof Float64Array) && !Array.isArray(points)) {
+    if (
+        !(points instanceof Float32Array) &&
+        !(points instanceof Float64Array) &&
+        !Array.isArray(points)
+    ) {
         throw new TypeError('Clip contour must be a flat numeric array of x/y pairs');
     }
     if (points.length % 2) {
@@ -420,8 +437,16 @@ function clipContour(points, rule) {
                 O2 = ORIENT(A, B, D),
                 O3 = ORIENT(C, D, A),
                 O4 = ORIENT(C, D, B);
-            if ((O1 * O2 < 0 && O3 * O4 < 0) || ON(A, B, C) || ON(A, B, D) || ON(C, D, A) || ON(C, D, B)) {
-                throw new RangeError('Retained clip contours must be simple and non-self-intersecting');
+            if (
+                (O1 * O2 < 0 && O3 * O4 < 0) ||
+                ON(A, B, C) ||
+                ON(A, B, D) ||
+                ON(C, D, A) ||
+                ON(C, D, B)
+            ) {
+                throw new RangeError(
+                    'Retained clip contours must be simple and non-self-intersecting',
+                );
             }
         }
     }
@@ -633,7 +658,17 @@ export class VectorRenderer {
         };
         this.canvas.addEventListener('webglcontextlost', this.onLost);
         this.canvas.addEventListener('webglcontextrestored', this.onRestored);
-        this.projection = new Float32Array([2 / this.canvas.width, 0, 0, 0, -2 / this.canvas.height, 0, -1, 1, 1]);
+        this.projection = new Float32Array([
+            2 / this.canvas.width,
+            0,
+            0,
+            0,
+            -2 / this.canvas.height,
+            0,
+            -1,
+            1,
+            1,
+        ]);
         this.groupPipeline = null;
         try {
             this.groupPipeline = device.createPipeline({
@@ -816,8 +851,16 @@ export class VectorRenderer {
             let x;
             let y;
             if (cubic) {
-                x = Q * Q * Q * START.x + 3 * Q * Q * T * P0X + 3 * Q * T * T * P1X + T * T * T * P2X;
-                y = Q * Q * Q * START.y + 3 * Q * Q * T * P0Y + 3 * Q * T * T * P1Y + T * T * T * P2Y;
+                x =
+                    Q * Q * Q * START.x +
+                    3 * Q * Q * T * P0X +
+                    3 * Q * T * T * P1X +
+                    T * T * T * P2X;
+                y =
+                    Q * Q * Q * START.y +
+                    3 * Q * Q * T * P0Y +
+                    3 * Q * T * T * P1Y +
+                    T * T * T * P2Y;
             } else {
                 x = Q * Q * START.x + 2 * Q * T * P0X + T * T * P1X;
                 y = Q * Q * START.y + 2 * Q * T * P0Y + T * T * P1Y;
@@ -952,10 +995,15 @@ export class VectorRenderer {
             throw new RangeError('Dynamic convex clips support at most 1024 authored points');
         }
         if (!convexContour(contour)) {
-            throw new RangeError('clip() accepts convex contours; create a retained ClipPath for concave contours');
+            throw new RangeError(
+                'clip() accepts convex contours; create a retained ClipPath for concave contours',
+            );
         }
         const AREA = contour.reduce(
-            (sum, p, i) => sum + p.x * contour[(i + 1) % contour.length].y - contour[(i + 1) % contour.length].x * p.y,
+            (sum, p, i) =>
+                sum +
+                p.x * contour[(i + 1) % contour.length].y -
+                contour[(i + 1) % contour.length].x * p.y,
             0,
         );
         if (Math.abs(AREA) < 1e-9) {
@@ -1016,10 +1064,16 @@ export class VectorRenderer {
             return;
         }
         if (CONTOURS.length !== 1) {
-            throw new RangeError('clip() accepts one contour; use a retained ClipPath for multi-contour geometry');
+            throw new RangeError(
+                'clip() accepts one contour; use a retained ClipPath for multi-contour geometry',
+            );
         }
         const CONTOUR = CONTOURS[0];
-        if (CONTOUR.length > 3 && CONTOUR[0].x === CONTOUR.at(-1).x && CONTOUR[0].y === CONTOUR.at(-1).y) {
+        if (
+            CONTOUR.length > 3 &&
+            CONTOUR[0].x === CONTOUR.at(-1).x &&
+            CONTOUR[0].y === CONTOUR.at(-1).y
+        ) {
             CONTOUR.pop();
         }
         this._addConvexClip(CONTOUR);
@@ -1069,8 +1123,12 @@ export class VectorRenderer {
         }
         const REFERENCED =
             this.stencilClips.some((entry) => entry.handle === handle) ||
-            this.stack.some((state) => state.stencilClips.some((entry) => entry.handle === handle)) ||
-            this.groups.some((group) => group.stencilClips?.some((entry) => entry.handle === handle));
+            this.stack.some((state) =>
+                state.stencilClips.some((entry) => entry.handle === handle),
+            ) ||
+            this.groups.some((group) =>
+                group.stencilClips?.some((entry) => entry.handle === handle),
+            );
         if (REFERENCED) {
             throw new Error('Remove a ClipPath from every saved clip stack before deleting it');
         }
@@ -1086,7 +1144,9 @@ export class VectorRenderer {
             throw new TypeError('ClipPath owned by this VectorRenderer is required');
         }
         if (!this.device.activeStencilAvailable) {
-            throw new Error('Concave ClipPath requires an active stencil attachment; no fallback is available');
+            throw new Error(
+                'Concave ClipPath requires an active stencil attachment; no fallback is available',
+            );
         }
         if (this.stencilClips.length >= 255) {
             throw new RangeError('At most 255 nested stencil ClipPaths are supported');
@@ -1184,13 +1244,16 @@ export class VectorRenderer {
         for (const CLIP of this.clips) {
             let orientation = 0;
             for (let i = 0; i < CLIP.length; i++) {
-                orientation += CLIP[i].x * CLIP[(i + 1) % CLIP.length].y - CLIP[(i + 1) % CLIP.length].x * CLIP[i].y;
+                orientation +=
+                    CLIP[i].x * CLIP[(i + 1) % CLIP.length].y -
+                    CLIP[(i + 1) % CLIP.length].x * CLIP[i].y;
             }
             const DIRECTION = orientation >= 0 ? 1 : -1;
             for (let i = 0; i < CLIP.length; i++) {
                 const P = CLIP[i],
                     Q = CLIP[(i + 1) % CLIP.length],
-                    SIDE = (v) => DIRECTION * ((Q.x - P.x) * (v.y - P.y) - (Q.y - P.y) * (v.x - P.x)),
+                    SIDE = (v) =>
+                        DIRECTION * ((Q.x - P.x) * (v.y - P.y) - (Q.y - P.y) * (v.x - P.x)),
                     OUT = [];
                 let prev = poly.at(-1);
                 let pv = SIDE(prev);
@@ -1231,7 +1294,10 @@ export class VectorRenderer {
             this.batchSerial = this.clipSerial;
         }
         if ((this.count + vertexCount) * VERTEX_FLOATS > this.vertices.length) {
-            const SIZE = Math.min(this.maxVertices, Math.max(this.count + vertexCount, this.count * 2));
+            const SIZE = Math.min(
+                this.maxVertices,
+                Math.max(this.count + vertexCount, this.count * 2),
+            );
             const NEXT = new Float32Array(SIZE * VERTEX_FLOATS);
             NEXT.set(this.vertices.subarray(0, this.count * VERTEX_FLOATS));
             this.vertices = NEXT;
@@ -1335,15 +1401,19 @@ export class VectorRenderer {
             !this.poseBatch &&
             !this.activeTarget &&
             !this.device.activeRenderTarget &&
-            this.submitTriangles?.(this.vertices.subarray(0, this.count * VERTEX_FLOATS), this.count, {
-                projection: this.projection,
-                clips: [],
-                stencilRef: this.stencilDepth || null,
-                depthTest: this.depthTest,
-                depthWrite: this.depthWrite,
-                depthFunc: this.depthFunc,
-                blend: this.blend,
-            })
+            this.submitTriangles?.(
+                this.vertices.subarray(0, this.count * VERTEX_FLOATS),
+                this.count,
+                {
+                    projection: this.projection,
+                    clips: [],
+                    stencilRef: this.stencilDepth || null,
+                    depthTest: this.depthTest,
+                    depthWrite: this.depthWrite,
+                    depthFunc: this.depthFunc,
+                    blend: this.blend,
+                },
+            )
         ) {
             this.count = 0;
             return;
@@ -1360,7 +1430,10 @@ export class VectorRenderer {
                 this.planeScratch.set(POSED.planes);
             }
         }
-        this.device.uploadVertices(this.buffer, this.vertices.subarray(0, this.count * VERTEX_FLOATS));
+        this.device.uploadVertices(
+            this.buffer,
+            this.vertices.subarray(0, this.count * VERTEX_FLOATS),
+        );
         // Reused call, uniform and texture records: device.draw reads them before returning.
         const CALL = this.submitCall,
             TEXTURES = this.submitTextures;
@@ -1384,7 +1457,11 @@ export class VectorRenderer {
             CALL.uniforms = UNIFORMS;
             TEXTURES.push(this.activeTarget ?? this.atlas.texture);
         }
-        CALL.pipeline = POSED ? this.posePipeline : this.activeTarget ? this.groupPipeline : this.pipeline;
+        CALL.pipeline = POSED
+            ? this.posePipeline
+            : this.activeTarget
+              ? this.groupPipeline
+              : this.pipeline;
         CALL.buffer = this.buffer;
         CALL.count = this.count;
         CALL.textures = TEXTURES;
@@ -1525,7 +1602,13 @@ export class VectorRenderer {
                     const AT = (corner === 0 ? 0 : corner + triangle) * 2,
                         X = PRIMITIVE_CORNERS[AT],
                         Y = PRIMITIVE_CORNERS[AT + 1];
-                    this._writeVertex(M[0] * X + M[2] * Y + M[4], M[1] * X + M[3] * Y + M[5], X, Y, color);
+                    this._writeVertex(
+                        M[0] * X + M[2] * Y + M[4],
+                        M[1] * X + M[3] * Y + M[5],
+                        X,
+                        Y,
+                        color,
+                    );
                 }
             }
             return;
@@ -1537,8 +1620,16 @@ export class VectorRenderer {
             [-1, 1],
         ];
         const WORLD = CORNERS.map((corner) => point(M, corner[0], corner[1]));
-        this._emitTriangle(WORLD[0], WORLD[1], WORLD[2], color, [CORNERS[0], CORNERS[1], CORNERS[2]]);
-        this._emitTriangle(WORLD[0], WORLD[2], WORLD[3], color, [CORNERS[0], CORNERS[2], CORNERS[3]]);
+        this._emitTriangle(WORLD[0], WORLD[1], WORLD[2], color, [
+            CORNERS[0],
+            CORNERS[1],
+            CORNERS[2],
+        ]);
+        this._emitTriangle(WORLD[0], WORLD[2], WORLD[3], color, [
+            CORNERS[0],
+            CORNERS[2],
+            CORNERS[3],
+        ]);
     }
     /**
      * Draws atlas rectangles in painter order. Run i places `localRects[i]` (x, y, width, height) on the current
@@ -1578,7 +1669,13 @@ export class VectorRenderer {
         try {
             validateQuads(CHECK);
         } finally {
-            CHECK.uvRects = CHECK.localRects = CHECK.matrix = CHECK.color = CHECK.parts = CHECK.pose = null;
+            CHECK.uvRects =
+                CHECK.localRects =
+                CHECK.matrix =
+                CHECK.color =
+                CHECK.parts =
+                CHECK.pose =
+                    null;
         }
         const TINT = this.quadTint,
             M = composeInto(this.matrix, matrix, this.quadMatrix),
@@ -1729,7 +1826,12 @@ export class VectorRenderer {
                 (BATCH.planeKey !== PLANES.key && BATCH.planeCount + PLANES.count > 0))
         ) {
             this._submit();
-        } else if (!BATCH && this.count && PLANES.count > 0 && this.batchSerial !== this.clipSerial) {
+        } else if (
+            !BATCH &&
+            this.count &&
+            PLANES.count > 0 &&
+            this.batchSerial !== this.clipSerial
+        ) {
             // CPU-clipped vertices of an earlier clip would be cut by this clip's planes.
             this._submit();
         }
@@ -1782,7 +1884,9 @@ export class VectorRenderer {
             gradient.radialParams.length !== 4 ||
             gradient.radialParams.some((value) => !Number.isFinite(value))
         ) {
-            throw new TypeError('valid two-circle radial gradient texture and transform are required');
+            throw new TypeError(
+                'valid two-circle radial gradient texture and transform are required',
+            );
         }
         this._setPaint(gradient.region, {
             radial: true,
@@ -1871,7 +1975,9 @@ export class VectorRenderer {
         }
         const HALF = width / 2,
             ARC_STEP =
-                HALF > ARC_TOLERANCE ? Math.min(Math.PI / 2, 2 * Math.acos(1 - ARC_TOLERANCE / HALF)) : Math.PI / 2;
+                HALF > ARC_TOLERANCE
+                    ? Math.min(Math.PI / 2, 2 * Math.acos(1 - ARC_TOLERANCE / HALF))
+                    : Math.PI / 2;
         for (let s = 0; s < this.path.length; s++) {
             const SOURCE = this.path[s];
             // Contour x, y pairs without consecutive repeats; then per segment its unit direction and half-width normal.
@@ -1897,7 +2003,9 @@ export class VectorRenderer {
                 continue;
             }
             const CLOSED =
-                length > 2 && POINTS[0] === POINTS[(length - 1) * 2] && POINTS[1] === POINTS[(length - 1) * 2 + 1];
+                length > 2 &&
+                POINTS[0] === POINTS[(length - 1) * 2] &&
+                POINTS[1] === POINTS[(length - 1) * 2 + 1];
             if (CLOSED) {
                 length--;
             }
@@ -1927,7 +2035,8 @@ export class VectorRenderer {
                 if (!DIR_X && !DIR_Y) {
                     continue;
                 }
-                const EXTEND = !CLOSED && lineCap === 'square' && (i === 0 || i === COUNT - 1) ? HALF : 0,
+                const EXTEND =
+                        !CLOSED && lineCap === 'square' && (i === 0 || i === COUNT - 1) ? HALF : 0,
                     AX = POINTS[A] - DIR_X * EXTEND,
                     AY = POINTS[A + 1] - DIR_Y * EXTEND,
                     BX = POINTS[B] + DIR_X * EXTEND,
@@ -2037,7 +2146,9 @@ export class VectorRenderer {
                 const CAP_STEPS = Math.max(2, Math.ceil(Math.PI / ARC_STEP));
                 for (let cap = 0; cap < 2; cap++) {
                     const SEGMENT = cap === 0 ? 0 : (COUNT - 1) * 2,
-                        ANGLE = Math.atan2(DIRS[SEGMENT + 1], DIRS[SEGMENT]) + (cap === 0 ? Math.PI : 0),
+                        ANGLE =
+                            Math.atan2(DIRS[SEGMENT + 1], DIRS[SEGMENT]) +
+                            (cap === 0 ? Math.PI : 0),
                         // As before, the end cap of a one-segment line (segment index 0) is centred on the first
                         // point; kept unchanged so the drawn output stays the same.
                         V = SEGMENT === 0 ? 0 : (length - 1) * 2,
@@ -2184,7 +2295,8 @@ export class VectorRenderer {
         }
         const DEPTH = this.groups.filter((g) => !g.direct).length;
         let target = this.groupTargets[DEPTH];
-        const ALLOCATION = (n) => Math.min(this.device.maxTextureSize, 2 ** Math.ceil(Math.log2(n))),
+        const ALLOCATION = (n) =>
+                Math.min(this.device.maxTextureSize, 2 ** Math.ceil(Math.log2(n))),
             NEED_W = ALLOCATION(WIDTH),
             NEED_H = ALLOCATION(HEIGHT),
             NEED_STENCIL = this.device.stencilAvailable;

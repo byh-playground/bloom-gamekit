@@ -52,7 +52,11 @@ export class RoomSession {
         localFastPath = false,
         recordReplay = false,
     } = {}) {
-        if (!['local', 'online'].includes(mode) || !ID_VALID(localPlayerId) || !ID_VALID(sessionId)) {
+        if (
+            !['local', 'online'].includes(mode) ||
+            !ID_VALID(localPlayerId) ||
+            !ID_VALID(sessionId)
+        ) {
             throw new TypeError('room session identity/mode');
         }
         if (typeof localFastPath !== 'boolean' || typeof recordReplay !== 'boolean') {
@@ -114,7 +118,12 @@ export class RoomSession {
         }
         integer(this.membership.maxCatchupSteps, 'maxCatchupSteps', 1, 8192);
         integer(this.membership.maxPlayers, 'maxPlayers', 1, 8);
-        integer(this.membership.maxTransferBytes, 'maxTransferBytes', CHUNK_SIZE, 128 * 1024 * 1024);
+        integer(
+            this.membership.maxTransferBytes,
+            'maxTransferBytes',
+            CHUNK_SIZE,
+            128 * 1024 * 1024,
+        );
         const SIMULATION_MODE = profile.mode ?? 'lockstep';
         if (localFastPath && (mode !== 'local' || SIMULATION_MODE !== 'lockstep')) {
             throw new TypeError('localFastPath requires a local lockstep RoomSession');
@@ -123,7 +132,8 @@ export class RoomSession {
             ...(SIMULATION_MODE === 'rollback' ? profiles.action : profiles.lockstep),
             ...profile,
             mode: SIMULATION_MODE,
-            adaptiveInputDelay: SIMULATION_MODE === 'rollback' ? (profile.adaptiveInputDelay ?? true) : false,
+            adaptiveInputDelay:
+                SIMULATION_MODE === 'rollback' ? (profile.adaptiveInputDelay ?? true) : false,
         };
         // 합류 대기 중에는 아직 core가 없다. 생략한 간격도 같은 규칙으로 정해 계약을 비교한다.
         const INTERVAL = resolveSnapshotInterval(PROFILE);
@@ -269,11 +279,15 @@ export class RoomSession {
         return this.baseTick + (this._core?.tick ?? 0);
     }
     get confirmedTick() {
-        return this._core ? this.baseTick + Math.min(this._core.tick - 1, this._core.confirmedTick) : this.baseTick - 1;
+        return this._core
+            ? this.baseTick + Math.min(this._core.tick - 1, this._core.confirmedTick)
+            : this.baseTick - 1;
     }
     // 예측이 빗나가면 해당 구간의 임시 저장본이 폐기되어 확정본 간격이 N보다 길 수 있다.
     get _bootstrapSuffixLimit() {
-        return this.profile.mode === 'rollback' ? this.profile.stateHistorySize : this.profile.checksumInterval;
+        return this.profile.mode === 'rollback'
+            ? this.profile.stateHistorySize
+            : this.profile.checksumInterval;
     }
     get inputDelay() {
         return this._core?.inputDelay ?? this.profile.baseInputDelayTicks;
@@ -372,7 +386,10 @@ export class RoomSession {
         ) {
             return 'resynchronizing';
         }
-        if (!this.activePlayers.includes(this.localPlayerId) && this.players.includes(this.localPlayerId)) {
+        if (
+            !this.activePlayers.includes(this.localPlayerId) &&
+            this.players.includes(this.localPlayerId)
+        ) {
             return 'suspended';
         }
         if (this._transition?.replay) {
@@ -385,7 +402,9 @@ export class RoomSession {
     }
     get metrics() {
         const CORE = this._core?.metrics ?? {};
-        const SUMS = Object.fromEntries(Object.entries(this._totals).map(([k, v]) => [k, v + (CORE[k] ?? 0)]));
+        const SUMS = Object.fromEntries(
+            Object.entries(this._totals).map(([k, v]) => [k, v + (CORE[k] ?? 0)]),
+        );
         return {
             ...CORE,
             ...SUMS,
@@ -397,7 +416,10 @@ export class RoomSession {
             pendingAdmissions: this._admissionQueue.size,
             controlIncomingBytes: this._incomingBytes,
             controlQueuedBytes: [...this._links.values()].reduce((n, l) => n + l.queuedBytes, 0),
-            controlReceivingBytes: [...this._links.values()].reduce((n, l) => n + (l.incoming?.bytes.length ?? 0), 0),
+            controlReceivingBytes: [...this._links.values()].reduce(
+                (n, l) => n + (l.incoming?.bytes.length ?? 0),
+                0,
+            ),
         };
     }
     getPeerState(id) {
@@ -506,16 +528,20 @@ export class RoomSession {
                       saveJob: () => A.saveJob(),
                   }
                 : {}),
-            ...(typeof A.prepareSnapshotJob === 'function' && typeof A.loadPreparedSnapshot === 'function'
+            ...(typeof A.prepareSnapshotJob === 'function' &&
+            typeof A.loadPreparedSnapshot === 'function'
                 ? {
-                      prepareSnapshotJob: (data, context) => A.prepareSnapshotJob(data, CONTEXT_AT(context)),
+                      prepareSnapshotJob: (data, context) =>
+                          A.prepareSnapshotJob(data, CONTEXT_AT(context)),
                       loadPreparedSnapshot: (prepared, context) =>
                           A.loadPreparedSnapshot(prepared, CONTEXT_AT(context)),
                   }
                 : {}),
-            ...(typeof A.prepareSnapshot === 'function' && typeof A.loadPreparedSnapshot === 'function'
+            ...(typeof A.prepareSnapshot === 'function' &&
+            typeof A.loadPreparedSnapshot === 'function'
                 ? {
-                      prepareSnapshot: (data, context) => A.prepareSnapshot(data, CONTEXT_AT(context)),
+                      prepareSnapshot: (data, context) =>
+                          A.prepareSnapshot(data, CONTEXT_AT(context)),
                       loadPreparedSnapshot: (prepared, context) =>
                           A.loadPreparedSnapshot(prepared, CONTEXT_AT(context)),
                   }
@@ -592,7 +618,9 @@ export class RoomSession {
                 tickOffset: 0,
             };
             if (commandState.commands.some((c) => c.executeTick < 0)) {
-                throw new Error('reserved command precedes accepted boundary; resynchronization required');
+                throw new Error(
+                    'reserved command precedes accepted boundary; resynchronization required',
+                );
             }
         }
         const OPTIONS = {
@@ -608,7 +636,9 @@ export class RoomSession {
             adapter: this._adapter(),
             localCommandState: commandState,
             initialCommandSequences: commandSequences
-                ? Object.fromEntries(this.activePlayers.map((id) => [id, commandSequences[id] ?? 0]))
+                ? Object.fromEntries(
+                      this.activePlayers.map((id) => [id, commandSequences[id] ?? 0]),
+                  )
                 : undefined,
             clock: this.clock,
             recordReplay: this.recordReplay,
@@ -704,7 +734,11 @@ export class RoomSession {
                     VIEW.setUint32(0, BRANCH_MAGIC, true);
                     ENVELOPE[4] = 1;
                     ENVELOPE[5] = FRAGMENTED ? 1 : OUT[5];
-                    VIEW.setUint32(8, new DataView(OUT.buffer, OUT.byteOffset).getUint32(8, true), true);
+                    VIEW.setUint32(
+                        8,
+                        new DataView(OUT.buffer, OUT.byteOffset).getUint32(8, true),
+                        true,
+                    );
                     VIEW.setUint32(12, offset, true);
                     VIEW.setUint32(16, OUT.length, true);
                     ENVELOPE.set(SESSION._availability.wireBranch, 20);
@@ -732,7 +766,12 @@ export class RoomSession {
         }
     }
     _attach(id, transport) {
-        if (!ID_VALID(id) || id === this.localPlayerId || !transport?.send || !transport.subscribe) {
+        if (
+            !ID_VALID(id) ||
+            id === this.localPlayerId ||
+            !transport?.send ||
+            !transport.subscribe
+        ) {
             return;
         }
         const OLD = this._links.get(id);
@@ -774,7 +813,11 @@ export class RoomSession {
         const TR = this._transition;
         return (
             !!TR &&
-            (TR.proposal.reason === 'reconnect' || !!TR.stageJob || !!TR.preparedState || TR.applied || !!TR.replay)
+            (TR.proposal.reason === 'reconnect' ||
+                !!TR.stageJob ||
+                !!TR.preparedState ||
+                TR.applied ||
+                !!TR.replay)
         );
     }
     _receiveWire(id, link, raw) {
@@ -852,12 +895,21 @@ export class RoomSession {
                 if (EPOCH === this.epoch && link.coreReceive && !this._boundaryFrozen()) {
                     // core는 같은 세대 tag를 헤더에서 확인하고 필요한 필드만 복사해 읽습니다.
                     link.coreReceive(data);
-                } else if (EPOCH === this.epoch + 1 && this._transition && link.future.length < 64) {
+                } else if (
+                    EPOCH === this.epoch + 1 &&
+                    this._transition &&
+                    link.future.length < 64
+                ) {
                     link.future.push(data.slice());
                 }
                 return;
             }
-            if (MAGIC_LOCAL !== ROOM_MAGIC || data.length < WIRE_HEADER || data[4] !== 1 || data[5] !== 0) {
+            if (
+                MAGIC_LOCAL !== ROOM_MAGIC ||
+                data.length < WIRE_HEADER ||
+                data[4] !== 1 ||
+                data[5] !== 0
+            ) {
                 throw new Error('room wire protocol');
             }
             const SERIAL = VIEW.getUint32(8, true),
@@ -867,7 +919,11 @@ export class RoomSession {
             if (this._availability && SERIAL <= link.lastControlSerial) {
                 return;
             }
-            if (!TOTAL || TOTAL > this.membership.maxTransferBytes || OFFSET + data.length - WIRE_HEADER > TOTAL) {
+            if (
+                !TOTAL ||
+                TOTAL > this.membership.maxTransferBytes ||
+                OFFSET + data.length - WIRE_HEADER > TOTAL
+            ) {
                 throw new Error('room wire capacity');
             }
             if (OFFSET === 0) {
@@ -908,7 +964,9 @@ export class RoomSession {
                 // A frozen browser can deliver many heartbeat tasks before its first poll.
                 // Keep one newest observation per sender, within the same queue budget.
                 if (this._availability && VALUE?.op === 'availability-activity') {
-                    const PREVIOUS = this._incoming.findIndex((m) => m.from === id && m.value?.op === VALUE.op);
+                    const PREVIOUS = this._incoming.findIndex(
+                        (m) => m.from === id && m.value?.op === VALUE.op,
+                    );
                     if (PREVIOUS >= 0) {
                         this._incomingBytes -= this._incoming[PREVIOUS].size;
                         this._incoming.splice(PREVIOUS, 1);
@@ -1003,7 +1061,11 @@ export class RoomSession {
         }
     }
     _proposal(joined, left, reason, resumingId = null) {
-        if (this._transition || this._availability?.round || this.localPlayerId !== this.coordinatorId) {
+        if (
+            this._transition ||
+            this._availability?.round ||
+            this.localPlayerId !== this.coordinatorId
+        ) {
             throw new Error('membership coordinator busy');
         }
         if (left.includes(this.localPlayerId)) {
@@ -1022,7 +1084,10 @@ export class RoomSession {
             this.close();
             return;
         }
-        if (PLAYERS.length > this.membership.maxPlayers || new Set(PLAYERS).size !== PLAYERS.length) {
+        if (
+            PLAYERS.length > this.membership.maxPlayers ||
+            new Set(PLAYERS).size !== PLAYERS.length
+        ) {
             throw new Error('room capacity');
         }
         const PROPOSAL = {
@@ -1086,7 +1151,9 @@ export class RoomSession {
         if (
             !['join', 'leave', 'reconnect'].includes(proposal.reason) ||
             (proposal.reason === 'reconnect' &&
-                (!proposal.oldPlayers.includes(proposal.resumingId) || proposal.joined.length || proposal.left.length))
+                (!proposal.oldPlayers.includes(proposal.resumingId) ||
+                    proposal.joined.length ||
+                    proposal.left.length))
         ) {
             throw new Error('membership reason');
         }
@@ -1099,7 +1166,10 @@ export class RoomSession {
             proposal.players.some((id) => !ID_VALID(id)) ||
             !proposal.players.includes(proposal.coordinatorId) ||
             !equalIds(
-                ORDERED([...proposal.oldPlayers.filter((id) => !proposal.left.includes(id)), ...proposal.joined]),
+                ORDERED([
+                    ...proposal.oldPlayers.filter((id) => !proposal.left.includes(id)),
+                    ...proposal.joined,
+                ]),
                 proposal.players,
             ) ||
             proposal.joined.some((id) => proposal.oldPlayers.includes(id)) ||
@@ -1171,7 +1241,8 @@ export class RoomSession {
             this._availability.handle(from, m, this.clock());
             return;
         }
-        const PARTICIPANT = this.players.includes(from) || this._transition?.participants.includes(from);
+        const PARTICIPANT =
+            this.players.includes(from) || this._transition?.participants.includes(from);
         if (!PARTICIPANT && m?.op !== 'join') {
             this._stats.rejectedMessages++;
             return;
@@ -1234,7 +1305,12 @@ export class RoomSession {
             });
             return;
         }
-        if (m.op === 'retire' && this._departing && from === this.coordinatorId && m.epoch === this.epoch) {
+        if (
+            m.op === 'retire' &&
+            this._departing &&
+            from === this.coordinatorId &&
+            m.epoch === this.epoch
+        ) {
             this._retireApproved = true;
             return;
         }
@@ -1273,7 +1349,11 @@ export class RoomSession {
             this._admissionQueue.set(from, this.clock());
             return;
         }
-        if (m.op === 'leave-request' && this.localPlayerId === this.coordinatorId && this.players.includes(from)) {
+        if (
+            m.op === 'leave-request' &&
+            this.localPlayerId === this.coordinatorId &&
+            this.players.includes(from)
+        ) {
             if (!this._transition && !this._availability?.round) {
                 this._proposal([], [from], 'leave');
             } else {
@@ -1338,7 +1418,10 @@ export class RoomSession {
             TR.target = m.tick;
             if (TR.proposal.reason === 'reconnect') {
                 TR.donor = m.donor;
-                if (!TR.proposal.oldPlayers.includes(TR.donor) || TR.donor === TR.proposal.resumingId) {
+                if (
+                    !TR.proposal.oldPlayers.includes(TR.donor) ||
+                    TR.donor === TR.proposal.resumingId
+                ) {
                     throw new Error('invalid resume donor');
                 }
                 if (this.localPlayerId === TR.donor) {
@@ -1422,7 +1505,11 @@ export class RoomSession {
         ) {
             this._beginBootstrap(TR, m);
         } else if (m.op === 'install' && from === this.coordinatorId && this._core && !TR.applied) {
-            if (m.tick !== TR.target || this.tick < TR.target || this.confirmedTick + 1 < TR.target) {
+            if (
+                m.tick !== TR.target ||
+                this.tick < TR.target ||
+                this.confirmedTick + 1 < TR.target
+            ) {
                 throw new Error('membership installation boundary');
             }
             this._applyMembership(TR);
@@ -1487,7 +1574,9 @@ export class RoomSession {
             maxCatchupMs: this.membership.snapshotBudgetMs,
             maxSnapshotBytes: this.profile.maxSnapshotBytes,
             maxSuffixTicks:
-                tr.proposal.reason === 'reconnect' ? this.profile.stateHistorySize : this._bootstrapSuffixLimit,
+                tr.proposal.reason === 'reconnect'
+                    ? this.profile.stateHistorySize
+                    : this._bootstrapSuffixLimit,
             maxCommandBytes: this.profile.maxCommandBytes,
             maxPendingCommands: this.profile.maxPendingCommands,
             maxReplayBytes: this.membership.maxTransferBytes,
@@ -1564,7 +1653,11 @@ export class RoomSession {
                 },
                 this._membershipContext(tr),
             );
-            if (!tr.stageJob || typeof tr.stageJob.pulse !== 'function' || typeof tr.stageJob.cancel !== 'function') {
+            if (
+                !tr.stageJob ||
+                typeof tr.stageJob.pulse !== 'function' ||
+                typeof tr.stageJob.cancel !== 'function'
+            ) {
                 throw new TypeError('membership preparation job');
             }
             return;
@@ -1842,7 +1935,11 @@ export class RoomSession {
                 !(this._availability && this.room?.resumed) &&
                 (!this._joinSent || now - this._lastJoinAt >= this.membership.joinRetryMs)
             ) {
-                if (this.room?.resumed && this.localPlayerId === this.coordinatorId && this._links.size) {
+                if (
+                    this.room?.resumed &&
+                    this.localPlayerId === this.coordinatorId &&
+                    this._links.size
+                ) {
                     this._joinSent = true;
                     this._proposal([], [], 'reconnect', this.localPlayerId);
                 } else if (this._links.has(this.coordinatorId)) {
@@ -1933,12 +2030,18 @@ export class RoomSession {
                 this._pulseMembershipPreparation(TR);
             }
             for (const [ID, LINK] of this._links) {
-                if (LINK.incoming && now - LINK.incoming.startedAt >= this.membership.transitionTimeoutMs) {
+                if (
+                    LINK.incoming &&
+                    now - LINK.incoming.startedAt >= this.membership.transitionTimeoutMs
+                ) {
                     throw new Error('room transfer timeout: ' + ID);
                 }
             }
             for (const LINK of this._links.values()) {
-                if (LINK.branchIncoming && now - LINK.branchIncoming.at >= this.membership.transitionTimeoutMs) {
+                if (
+                    LINK.branchIncoming &&
+                    now - LINK.branchIncoming.at >= this.membership.transitionTimeoutMs
+                ) {
                     LINK.branchIncoming = null;
                 }
             }
@@ -1962,7 +2065,12 @@ export class RoomSession {
             this._flush();
             for (const [ID, DEADLINE] of this._retirePeers) {
                 const LINK = this._links.get(ID);
-                if (LINK && LINK.transport.state !== 'closed' && LINK.transport.state !== 'failed' && now < DEADLINE) {
+                if (
+                    LINK &&
+                    LINK.transport.state !== 'closed' &&
+                    LINK.transport.state !== 'failed' &&
+                    now < DEADLINE
+                ) {
                     continue;
                 }
                 LINK?.unsubscribe?.();
@@ -2032,7 +2140,10 @@ export class RoomSession {
             this._availability?.round ||
             this._availability?.recovering ||
             this._availability?.requested === 'state-mismatch' ||
-            (TR && (TR.proposal.reason === 'reconnect' || TR.target === null || this.tick >= TR.target))
+            (TR &&
+                (TR.proposal.reason === 'reconnect' ||
+                    TR.target === null ||
+                    this.tick >= TR.target))
         ) {
             return {
                 status: this.status,

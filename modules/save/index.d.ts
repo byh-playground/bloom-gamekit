@@ -9,7 +9,10 @@ export interface SaveAdapter {
      * Reads the stored value, lets `body` decide, and writes `value` when `write` is true, as one step.
      * A value that cannot be decoded reaches `body` as a `SaveError('unreadable')` instead of being thrown.
      */
-    transact(key: string, body: (stored: unknown) => { value: object; write: boolean }): Promise<object>;
+    transact(
+        key: string,
+        body: (stored: unknown) => { value: object; write: boolean },
+    ): Promise<object>;
     close?(): void;
 }
 export interface Save<T extends object> {
@@ -35,7 +38,11 @@ export function createSave<T extends object>(options: {
     /** `migrate[n]` turns schema n data into schema n + 1. */
     migrate?: Record<number, (data: any) => any>;
 }): Save<T>;
-export function indexedDbAdapter(options: { database: string; store?: string; indexedDB?: IDBFactory }): SaveAdapter;
+export function indexedDbAdapter(options: {
+    database: string;
+    store?: string;
+    indexedDB?: IDBFactory;
+}): SaveAdapter;
 export function localStorageAdapter(options?: { prefix?: string; storage?: Storage }): SaveAdapter;
 /** Records are stored shapes: game data plus `schema` and `revision`. */
 export function memoryAdapter(records?: Record<string, object>): SaveAdapter;

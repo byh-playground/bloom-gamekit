@@ -45,7 +45,10 @@ let stitchFieldCache = null;
 function stitchSegmentDistance(px, py, a, b) {
     const DX = b[0] - a[0],
         DY = b[1] - a[1];
-    const T = Math.max(0, Math.min(1, ((px - a[0]) * DX + (py - a[1]) * DY) / Math.max(DX * DX + DY * DY, 1e-6)));
+    const T = Math.max(
+        0,
+        Math.min(1, ((px - a[0]) * DX + (py - a[1]) * DY) / Math.max(DX * DX + DY * DY, 1e-6)),
+    );
     return Math.hypot(px - (a[0] + DX * T), py - (a[1] + DY * T));
 }
 // A cubic is measured as the five-segment polyline the shader used before the field.
@@ -83,7 +86,12 @@ export function stitchFieldPixels() {
             const QX = -STITCH_FIELD_EXTENT + ((i + 0.5) / N) * STITCH_FIELD_EXTENT * 2,
                 QY = -STITCH_FIELD_EXTENT + ((j + 0.5) / N) * STITCH_FIELD_EXTENT * 2;
             const AT = (j * N + i) * 4;
-            DATA[AT] = PACK(Math.min(stitchPolylineDistance(LEFT, QX, QY), stitchPolylineDistance(RIGHT, QX, QY)));
+            DATA[AT] = PACK(
+                Math.min(
+                    stitchPolylineDistance(LEFT, QX, QY),
+                    stitchPolylineDistance(RIGHT, QX, QY),
+                ),
+            );
             DATA[AT + 1] = PACK(stitchPolylineDistance(UNDER, QX, QY));
             DATA[AT + 2] = PACK(
                 Math.min(

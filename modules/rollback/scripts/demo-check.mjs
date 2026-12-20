@@ -42,7 +42,9 @@ try {
         };
     });
     page.on('pageerror', (e) => ERRORS.push(e.message));
-    await page.goto(process.env.REFERENCE_URL ?? `http://127.0.0.1:${SERVER.address().port}${demoPath}`);
+    await page.goto(
+        process.env.REFERENCE_URL ?? `http://127.0.0.1:${SERVER.address().port}${demoPath}`,
+    );
     const READ = () => page.evaluate(() => reference.diagnostics);
     const HEALTHY = async () => {
         const D = await READ();
@@ -54,7 +56,9 @@ try {
         await page.selectOption('#tps', String(tps));
         await page.click('#start');
         await page.waitForFunction(
-            () => reference.diagnostics.peers.length === 2 && reference.diagnostics.peers.every((p) => p.tick > 5),
+            () =>
+                reference.diagnostics.peers.length === 2 &&
+                reference.diagnostics.peers.every((p) => p.tick > 5),
             null,
             {
                 timeout: 20000,
@@ -67,9 +71,13 @@ try {
     };
     const COMPARE = async () => {
         await page.click('#compare');
-        await page.waitForFunction(() => document.querySelector('#comparison').dataset.result === 'matched', null, {
-            timeout: 15000,
-        });
+        await page.waitForFunction(
+            () => document.querySelector('#comparison').dataset.result === 'matched',
+            null,
+            {
+                timeout: 15000,
+            },
+        );
         const D = await page.evaluate(() => reference.lastComparison);
         assert.equal(D.peers[0].hash, D.peers[1].hash);
         await HEALTHY();
@@ -93,7 +101,12 @@ try {
         for (const VIEW of ['local', 'remote']) {
             const XS = MOVEMENT.filter((f) => f.view === VIEW).map((f) => f.x);
             assert(
-                XS.some((x, i) => i && Math.abs(x - XS[i - 1]) > 0.01 && Math.abs(x - XS[i - 1]) < 110 / tps - 0.01),
+                XS.some(
+                    (x, i) =>
+                        i &&
+                        Math.abs(x - XS[i - 1]) > 0.01 &&
+                        Math.abs(x - XS[i - 1]) < 110 / tps - 0.01,
+                ),
                 `${tps} ${VIEW}: ordinary movement remains interpolated`,
             );
             assert(
@@ -139,7 +152,11 @@ try {
             const MIDDLE = XS.filter((x) => Math.abs(x - FROM) > 1e-4 && Math.abs(x - TO) > 1e-4);
             const ARRIVAL = XS.findIndex((x) => Math.abs(x - TO) < 1e-4);
             assert(ARRIVAL >= 0, `${VIEW}: destination displayed`);
-            assert.deepEqual(MIDDLE, [], `${tps} ${VIEW}: no intermediate teleport body, including reconcile/release`);
+            assert.deepEqual(
+                MIDDLE,
+                [],
+                `${tps} ${VIEW}: no intermediate teleport body, including reconcile/release`,
+            );
             assert(
                 XS.slice(ARRIVAL).every((x) => Math.abs(x - TO) < 1e-4),
                 `${VIEW}: old display history never returns after arrival`,
@@ -216,7 +233,10 @@ try {
         assert.equal(P.stats.duplicateSounds, 0);
         assert.equal(P.stats.duplicateParticles, 0);
         assert.equal(P.stats.soundStarts, 4);
-        assert.equal(new Set(P.commands.map((c) => c.owner + ':' + c.sequence)).size, P.commands.length);
+        assert.equal(
+            new Set(P.commands.map((c) => c.owner + ':' + c.sequence)).size,
+            P.commands.length,
+        );
         for (const C of P.commands) {
             const SUBMIT = P.submissions
                 .flatMap((s) => s.commands)
@@ -243,8 +263,14 @@ try {
                 p.actors.b.action === null,
         ),
     );
-    assert(REPORT.first.peers.every((p) => p.actors.b.shotGeneration === 2 && p.actors.a.teleportSerial === 1));
-    REPORT.checks.push('teleport, expired shot ID reused with new generation, same-frame path/target assertions');
+    assert(
+        REPORT.first.peers.every(
+            (p) => p.actors.b.shotGeneration === 2 && p.actors.a.teleportSerial === 1,
+        ),
+    );
+    REPORT.checks.push(
+        'teleport, expired shot ID reused with new generation, same-frame path/target assertions',
+    );
     await page.click('#stop');
     assert.equal((await READ()).peers.length, 0);
     await START(30);
@@ -289,7 +315,10 @@ try {
     await mkdir(resultsDirectory, {
         recursive: true,
     });
-    await writeFile(resolve(resultsDirectory, 'reference-example-report.json'), JSON.stringify(REPORT, null, 2));
+    await writeFile(
+        resolve(resultsDirectory, 'reference-example-report.json'),
+        JSON.stringify(REPORT, null, 2),
+    );
     console.log(JSON.stringify(REPORT));
     await browser?.close();
     await new Promise((r) => SERVER.close(r));

@@ -4,7 +4,11 @@ import assert from 'node:assert/strict';
 export async function exercisePbrAtlas(page) {
     const RESULT = await page.evaluate(async () => {
         const SDK = await import('/dist/rendering.js');
-        const { WebGLDevice: DEVICE_CLASS, Pbr2DRenderer: RENDERER_CLASS, loadPbrMaps: LOAD_MAPS } = SDK;
+        const {
+            WebGLDevice: DEVICE_CLASS,
+            Pbr2DRenderer: RENDERER_CLASS,
+            loadPbrMaps: LOAD_MAPS,
+        } = SDK;
         const PREFIX = 'data:image/png;base64,';
         const ALBEDO =
             PREFIX +

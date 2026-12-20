@@ -8,7 +8,9 @@ const BYTES = await readFile('dist/rendering.js');
 const MODULE_URL = 'data:text/javascript;base64,' + BYTES.toString('base64');
 const BROWSER = await chromium.launch({
     headless: true,
-    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+        : {}),
     ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
 });
 try {
@@ -17,7 +19,9 @@ try {
     PAGE.on('pageerror', (error) => ERRORS.push(error.stack));
     await PAGE.setContent('<canvas width="64" height="64"></canvas>');
     const RESULT = await PAGE.evaluate(async (url) => {
-        const { WebGLDevice: WEB_GL_DEVICE, TextureAtlasArray: TEXTURE_ATLAS_ARRAY } = await import(url);
+        const { WebGLDevice: WEB_GL_DEVICE, TextureAtlasArray: TEXTURE_ATLAS_ARRAY } = await import(
+            url
+        );
         const CHECK = (condition, message) => {
             if (!condition) {
                 throw new Error(message);
@@ -30,7 +34,12 @@ try {
             checkGLErrors: true,
             retainImagePixels: true,
         });
-        const ATLAS = new TEXTURE_ATLAS_ARRAY(DEVICE, { width: 32, height: 32, layers: 2, gutter: 1 });
+        const ATLAS = new TEXTURE_ATLAS_ARRAY(DEVICE, {
+            width: 32,
+            height: 32,
+            layers: 2,
+            gutter: 1,
+        });
         const SOLID = (width, height, color) => {
             const DATA = new Uint8Array(width * height * 4);
             for (let i = 0; i < width * height; i++) {
@@ -66,7 +75,10 @@ try {
         const BEFORE = SNAPSHOT();
         CHECK(BEFORE.a.join() === '255,0,0,255', 'Region keeps its own pixels');
         CHECK(BEFORE.aGutter[3] === 0, 'Gutter stays transparent without extendEdges');
-        CHECK(BEFORE.bGutter.join() === '0,255,0,255', 'extendEdges replicates the edge into the gutter');
+        CHECK(
+            BEFORE.bGutter.join() === '0,255,0,255',
+            'extendEdges replicates the edge into the gutter',
+        );
         CHECK(BEFORE.cGutterAbove.join() === '0,0,255,255', '1-row ramp extends vertically');
         let full = null;
         try {
@@ -81,7 +93,10 @@ try {
         CHECK(ATLAS.release(A) && !ATLAS.release(A), 'Release is idempotent');
         CHECK(READ(OLD.layer, OLD.x + 1, OLD.y + 1)[3] === 0, 'Released pixels are cleared');
         const REUSED = ATLAS.allocate(4, 4);
-        CHECK(REUSED.layer === OLD.layer && REUSED.x === OLD.x && REUSED.y === OLD.y, 'Same-size rectangle reused');
+        CHECK(
+            REUSED.layer === OLD.layer && REUSED.x === OLD.x && REUSED.y === OLD.y,
+            'Same-size rectangle reused',
+        );
         ATLAS.upload(REUSED, SOLID(4, 4, [9, 9, 9, 255]));
         // Native recovery must preserve untouched pixels and snapshots of generated Canvas art.
         const DOM = document.createElement('canvas');
@@ -103,7 +118,11 @@ try {
         DOM.width = 4;
         const EXT = DEVICE.gl.getExtension('WEBGL_lose_context');
         const LOST = new Promise((resolve) =>
-            CANVAS.addEventListener('webglcontextlost', (event) => (event.preventDefault(), resolve()), { once: true }),
+            CANVAS.addEventListener(
+                'webglcontextlost',
+                (event) => (event.preventDefault(), resolve()),
+                { once: true },
+            ),
         );
         EXT.loseContext();
         CHECK(!DEVICE.beginFrame(), 'Native context loss blocks drawing before the event');
@@ -114,9 +133,15 @@ try {
         );
         EXT.restoreContext();
         await RESTORED;
-        CHECK(JSON.stringify(RECOVERY_PIXELS()) === JSON.stringify(BEFORE_RECOVERY), 'Recovery preserves pixels');
+        CHECK(
+            JSON.stringify(RECOVERY_PIXELS()) === JSON.stringify(BEFORE_RECOVERY),
+            'Recovery preserves pixels',
+        );
         CHECK(DEVICE.stats.losses === 1 && DEVICE.stats.restores === 1, 'Recovery counters');
-        CHECK(READ(B.layer, B.x - 1, B.y).join() === '0,255,0,255', 'Restore replays gutter extension');
+        CHECK(
+            READ(B.layer, B.x - 1, B.y).join() === '0,255,0,255',
+            'Restore replays gutter extension',
+        );
         CHECK(DEVICE.gl.getError() === DEVICE.gl.NO_ERROR, 'No GL error');
         return { checks: 'ok', stats: ATLAS.stats };
     }, MODULE_URL);

@@ -11,17 +11,24 @@ const MODULE_URL = 'data:text/javascript;base64,' + RENDERING_BYTES.toString('ba
 const PROVENANCE = {
     sourceHead: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     sourceDirty:
-        execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8' }).trim().length > 0,
+        execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+            encoding: 'utf8',
+        }).trim().length > 0,
     renderingSha256: createHash('sha256').update(RENDERING_BYTES).digest('hex'),
 };
 const BROWSER = await chromium.launch({
     headless: true,
-    ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
+    ...(process.env.CHROMIUM_EXECUTABLE_PATH
+        ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH }
+        : {}),
     ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
 });
 let report = { status: 'FAIL', provenance: { ...PROVENANCE, browserVersion: BROWSER.version() } };
 try {
-    const PAGE = await BROWSER.newPage({ viewport: { width: 160, height: 128 }, deviceScaleFactor: 1 });
+    const PAGE = await BROWSER.newPage({
+        viewport: { width: 160, height: 128 },
+        deviceScaleFactor: 1,
+    });
     const ERRORS = [];
     PAGE.on('pageerror', (error) => ERRORS.push(error.stack));
     await PAGE.setContent('<canvas width="128" height="128"></canvas>');
@@ -56,7 +63,9 @@ try {
         const GL = DEVICE.gl;
         const INFO = GL.getExtension('WEBGL_debug_renderer_info');
         const HARDWARE = {
-            renderer: INFO ? GL.getParameter(INFO.UNMASKED_RENDERER_WEBGL) : GL.getParameter(GL.RENDERER),
+            renderer: INFO
+                ? GL.getParameter(INFO.UNMASKED_RENDERER_WEBGL)
+                : GL.getParameter(GL.RENDERER),
             vendor: INFO ? GL.getParameter(INFO.UNMASKED_VENDOR_WEBGL) : GL.getParameter(GL.VENDOR),
             version: GL.getParameter(GL.VERSION),
         };
@@ -151,8 +160,14 @@ try {
                 'sprite animation retains no GPU geometry and borrows its atlas region',
             );
             const SAMPLE = {};
-            CHECK(first.sampleInto(-100, SAMPLE).frameIndex === 0, 'negative time clamps to first frame');
-            CHECK(first.sampleInto(50, SAMPLE).frameIndex === 1, 'exact frame boundary selects next frame');
+            CHECK(
+                first.sampleInto(-100, SAMPLE).frameIndex === 0,
+                'negative time clamps to first frame',
+            );
+            CHECK(
+                first.sampleInto(50, SAMPLE).frameIndex === 1,
+                'exact frame boundary selects next frame',
+            );
             CHECK(first.sampleInto(150, SAMPLE).frameIndex === 0, 'loop wraps on total duration');
             CHECK(
                 first.sampleInto(1_500_000_075, SAMPLE).frameIndex === 1,
@@ -160,12 +175,14 @@ try {
             );
             second.setClip('once', 0);
             CHECK(
-                second.sampleInto(500, SAMPLE).frameIndex === 1 && second.sampleInto(500, SAMPLE).finished,
+                second.sampleInto(500, SAMPLE).frameIndex === 1 &&
+                    second.sampleInto(500, SAMPLE).finished,
                 'once holds last frame',
             );
             second.setClip('loop', 50);
             CHECK(
-                first.sampleInto(75, SAMPLE).frameIndex === 1 && second.sampleInto(75, SAMPLE).frameIndex === 0,
+                first.sampleInto(75, SAMPLE).frameIndex === 1 &&
+                    second.sampleInto(75, SAMPLE).frameIndex === 0,
                 'independent phase',
             );
             first.setPaused(true, 75);
@@ -173,7 +190,10 @@ try {
             first.setRate(2, 1000).setPaused(false, 1000);
             CHECK(first.sampleInto(1020, SAMPLE).frameIndex === 1, 'rate change preserves phase');
             first.seek(0, 1050);
-            CHECK(first.sampleInto(1050, SAMPLE).frameIndex === 0, 'absolute-time seek scrubs to first frame');
+            CHECK(
+                first.sampleInto(1050, SAMPLE).frameIndex === 0,
+                'absolute-time seek scrubs to first frame',
+            );
             first.seek(75, 75);
             first.setRate(1, 75);
             const PIXEL = (x, y) => {
@@ -222,10 +242,24 @@ try {
             );
             const LOCALS = Float32Array.of(-1, -1, 2, 2, 1, 0, 1, 1);
             const PARTS = Float32Array.of(0, 1);
-            CHECK(CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }), 'posed sprite frame');
-            const POSE_OPTIONS = { clipName: 'move', basePoses: BASE, visible: [true, true], morph: [0, 0] };
-            CHECK(MESHES.preparePose(POSE_A, { ...POSE_OPTIONS, elapsedMs: 100 }), 'first GPU pose available');
-            CHECK(MESHES.preparePose(POSE_B, { ...POSE_OPTIONS, elapsedMs: 0 }), 'second GPU pose available');
+            CHECK(
+                CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }),
+                'posed sprite frame',
+            );
+            const POSE_OPTIONS = {
+                clipName: 'move',
+                basePoses: BASE,
+                visible: [true, true],
+                morph: [0, 0],
+            };
+            CHECK(
+                MESHES.preparePose(POSE_A, { ...POSE_OPTIONS, elapsedMs: 100 }),
+                'first GPU pose available',
+            );
+            CHECK(
+                MESHES.preparePose(POSE_B, { ...POSE_OPTIONS, elapsedMs: 0 }),
+                'second GPU pose available',
+            );
             CTX.preparePoses();
             for (const [POSE, Y] of [
                 [POSE_A, 24],
@@ -255,7 +289,10 @@ try {
             const AU = ALPHA_REGION.uvRect;
             const ALPHA_UVS = Float32Array.of(AU[0], AU[1], AU[2], AU[3]);
             const ALPHA_RECT = Float32Array.of(0, 0, 64, 32);
-            CHECK(CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }), 'alpha depth frame');
+            CHECK(
+                CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }),
+                'alpha depth frame',
+            );
             CTX.depthTest = true;
             CTX.depthWrite = true;
             CTX.depth = -0.4;
@@ -288,10 +325,24 @@ try {
             CTX.fillRect(0, 0, 128, 32);
             const ALPHA_FRAME = CTX.endFrame();
             NEAR(PIXEL(16, 16), [255, 0, 0, 255], 'opaque foreground keeps depth');
-            NEAR(PIXEL(48, 16), [0, 0, 255, 255], 'threshold lets background show through a low-alpha halo');
-            NEAR(PIXEL(112, 16), [8, 0, 0, 255], 'default threshold preserves existing depth behavior');
-            CHECK(ALPHA_FRAME.drawCalls === 1, 'different thresholds and vector shapes remain in one batch');
-            CHECK(CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 1, 1] }), 'alpha color frame');
+            NEAR(
+                PIXEL(48, 16),
+                [0, 0, 255, 255],
+                'threshold lets background show through a low-alpha halo',
+            );
+            NEAR(
+                PIXEL(112, 16),
+                [8, 0, 0, 255],
+                'default threshold preserves existing depth behavior',
+            );
+            CHECK(
+                ALPHA_FRAME.drawCalls === 1,
+                'different thresholds and vector shapes remain in one batch',
+            );
+            CHECK(
+                CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 1, 1] }),
+                'alpha color frame',
+            );
             CTX.depthWrite = false;
             CTX.drawQuads({
                 layer: ALPHA_REGION.layer,
@@ -301,14 +352,24 @@ try {
                 depthWriteAlphaThreshold: 0.05,
             });
             CTX.endFrame();
-            NEAR(PIXEL(48, 16), [8, 0, 247, 255], 'transparent color survives when depth writes are disabled');
+            NEAR(
+                PIXEL(48, 16),
+                [8, 0, 247, 255],
+                'transparent color survives when depth writes are disabled',
+            );
             const ALPHA_SOURCE = MESHES.createPoseSource(PROGRAM);
             const ALPHA_POSE = MESHES.createPoseInstance(ALPHA_SOURCE);
-            CHECK(CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }), 'posed alpha frame');
+            CHECK(
+                CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }),
+                'posed alpha frame',
+            );
             CTX.depthTest = true;
             CTX.depthWrite = true;
             CTX.depth = -0.4;
-            CHECK(MESHES.preparePose(ALPHA_POSE, { ...POSE_OPTIONS, elapsedMs: 0 }), 'alpha GPU pose available');
+            CHECK(
+                MESHES.preparePose(ALPHA_POSE, { ...POSE_OPTIONS, elapsedMs: 0 }),
+                'alpha GPU pose available',
+            );
             CTX.preparePoses();
             CTX.drawQuads({
                 layer: ALPHA_REGION.layer,
@@ -325,7 +386,10 @@ try {
             const POSED_ALPHA_FRAME = CTX.endFrame();
             NEAR(PIXEL(16, 16), [255, 0, 0, 255], 'posed opaque foreground keeps depth');
             NEAR(PIXEL(48, 16), [0, 0, 255, 255], 'posed low-alpha halo cannot occlude background');
-            CHECK(POSED_ALPHA_FRAME.drawCalls === 1, 'posed sprite and vector shape stay in one batch');
+            CHECK(
+                POSED_ALPHA_FRAME.drawCalls === 1,
+                'posed sprite and vector shape stay in one batch',
+            );
             MESHES.deletePoseInstance(ALPHA_POSE);
             MESHES.deletePoseSource(ALPHA_SOURCE);
             CTX.depthTest = false;
@@ -342,7 +406,10 @@ try {
                 [1, 1, 1, 1],
             );
             const WHITE_MESH = ORDERED_MESHES.createMesh(BUILDER.build());
-            CHECK(ORDERED.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }), 'ordered alpha frame');
+            CHECK(
+                ORDERED.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }),
+                'ordered alpha frame',
+            );
             ORDERED.depthTest = true;
             ORDERED.depthWrite = true;
             ORDERED.depth = -0.4;
@@ -359,9 +426,16 @@ try {
             ORDERED.fillRect(0, 0, 128, 32);
             const ORDERED_FRAME = ORDERED.endFrame();
             NEAR(PIXEL(16, 16), [255, 0, 0, 255], 'ordered opaque foreground keeps depth');
-            NEAR(PIXEL(48, 16), [0, 0, 255, 255], 'ordered low-alpha halo cannot occlude background');
+            NEAR(
+                PIXEL(48, 16),
+                [0, 0, 255, 255],
+                'ordered low-alpha halo cannot occlude background',
+            );
             const ORDERED_THRESHOLD_DRAWS = ORDERED_FRAME.drawCalls;
-            CHECK(ORDERED.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }), 'ordered baseline frame');
+            CHECK(
+                ORDERED.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }),
+                'ordered baseline frame',
+            );
             ORDERED.depthTest = true;
             ORDERED.depthWrite = true;
             ORDERED.depth = -0.4;
@@ -385,7 +459,11 @@ try {
             DEVICE.textureAtlas.release(ALPHA_REGION);
             const DRAW_SCENE = (timeMs) => {
                 CHECK(
-                    CTX.beginFrame({ width: CANVAS.width, height: CANVAS.height, clearColor: [0, 0, 0, 1] }),
+                    CTX.beginFrame({
+                        width: CANVAS.width,
+                        height: CANVAS.height,
+                        clearColor: [0, 0, 0, 1],
+                    }),
                     'frame available',
                 );
                 first.draw({ timeMs, matrix: [16, 0, 0, 16, 24, 24] });
@@ -404,11 +482,17 @@ try {
             NEAR(BEFORE.first, [0, 128, 0, 255], 'second atlas frame alpha blends premultiplied');
             NEAR(BEFORE.second, [255, 0, 0, 255], 'independent first atlas frame');
             NEAR(BEFORE.trimOutside, [0, 0, 0, 255], 'trim and pivot place quad correctly');
-            CHECK(BEFORE.gutterEdge[0] === 0 && BEFORE.gutterEdge[2] === 0, 'linear edge cannot bleed other frame');
+            CHECK(
+                BEFORE.gutterEdge[0] === 0 && BEFORE.gutterEdge[2] === 0,
+                'linear edge cannot bleed other frame',
+            );
             CHECK(COLD.drawCalls === 1, 'different atlas frames share one stream draw');
             third = sprite.createActor({ clip: 'large' });
             const ROTATED_MATRIX = [0, 16, -16, 0, 100, 50];
-            CHECK(CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }), 'mixed frame available');
+            CHECK(
+                CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }),
+                'mixed frame available',
+            );
             first.draw({ timeMs: 75, matrix: [16, 0, 0, 16, 64, 64] });
             second.draw({ timeMs: 75, matrix: [16, 0, 0, 16, 64, 64] });
             third.draw({ timeMs: 75, matrix: ROTATED_MATRIX });
@@ -416,14 +500,23 @@ try {
             CHECK(GL.getError() === GL.NO_ERROR, 'mixed sprite frame GL error');
             CHECK(MIXED_FRAME.drawCalls === 1, 'mixed trim, size, and UV rects share one batch');
             NEAR(PIXEL(64, 64), [255, 0, 0, 255], 'opaque later frame preserves painter order');
-            NEAR(PIXEL(100, 50), [0, 0, 255, 255], 'rotated, differently trimmed frame uses its own local rect');
+            NEAR(
+                PIXEL(100, 50),
+                [0, 0, 255, 255],
+                'rotated, differently trimmed frame uses its own local rect',
+            );
             NEAR(PIXEL(124, 50), [0, 0, 0, 255], 'trimmed frame outside remains transparent');
-            CHECK(ROTATED_MATRIX.join(',') === '0,16,-16,0,100,50', 'caller matrix remains unchanged');
+            CHECK(
+                ROTATED_MATRIX.join(',') === '0,16,-16,0,100,50',
+                'caller matrix remains unchanged',
+            );
             const DOM_SHEET = document.createElement('canvas');
             DOM_SHEET.width = DOM_SHEET.height = 2;
             DOM_SHEET.getContext('2d').putImageData(
                 new ImageData(
-                    new Uint8ClampedArray([0, 0, 255, 255, 255, 255, 0, 255, 255, 0, 0, 255, 0, 255, 255, 255]),
+                    new Uint8ClampedArray([
+                        0, 0, 255, 255, 255, 255, 0, 255, 255, 0, 0, 255, 0, 255, 255, 255,
+                    ]),
                     2,
                     2,
                 ),
@@ -437,7 +530,10 @@ try {
                 clips: { still: { frames: [0], loop: 'once' } },
             });
             const DOM_ACTOR = DOM_SPRITE.createActor();
-            CHECK(CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }), 'DOM frame available');
+            CHECK(
+                CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }),
+                'DOM frame available',
+            );
             DOM_ACTOR.draw({ timeMs: 0, matrix: [16, 0, 0, 16, 88, 80] });
             CTX.endFrame();
             const DOM_SAMPLES = { topLeft: PIXEL(96, 88), bottomLeft: PIXEL(96, 104) };
@@ -452,7 +548,9 @@ try {
             NEAR(PIXEL(24, 24), BEFORE.first, 'resize preserves atlas UVs');
             const EXTENSION = GL.getExtension('WEBGL_lose_context');
             CHECK(EXTENSION, 'context loss extension required');
-            const LOST = new Promise((resolve) => CANVAS.addEventListener('webglcontextlost', resolve, { once: true }));
+            const LOST = new Promise((resolve) =>
+                CANVAS.addEventListener('webglcontextlost', resolve, { once: true }),
+            );
             const RESTORED = new Promise((resolve) =>
                 CANVAS.addEventListener('webglcontextrestored', resolve, { once: true }),
             );
@@ -462,15 +560,23 @@ try {
             EXTENSION.restoreContext();
             await Promise.race([
                 RESTORED,
-                new Promise((_resolve, reject) => setTimeout(() => reject(new Error('Restore timed out')), 10000)),
+                new Promise((_resolve, reject) =>
+                    setTimeout(() => reject(new Error('Restore timed out')), 10000),
+                ),
             ]);
             CHECK(DEVICE.state === 'ready', 'WebGL2 device restored');
             DRAW_SCENE(75);
             const AFTER = { first: PIXEL(24, 24), second: PIXEL(72, 24) };
             NEAR(AFTER.first, BEFORE.first, 'atlas region restored');
             NEAR(AFTER.second, BEFORE.second, 'second actor phase restored');
-            CHECK(CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }), 'restored posed frame');
-            CHECK(MESHES.preparePose(POSE_A, { ...POSE_OPTIONS, elapsedMs: 100 }), 'GPU pose restored');
+            CHECK(
+                CTX.beginFrame({ width: 128, height: 128, clearColor: [0, 0, 0, 1] }),
+                'restored posed frame',
+            );
+            CHECK(
+                MESHES.preparePose(POSE_A, { ...POSE_OPTIONS, elapsedMs: 100 }),
+                'GPU pose restored',
+            );
             CTX.preparePoses();
             CTX.drawQuads({
                 layer: REGION.layer,
@@ -482,7 +588,11 @@ try {
                 matrix: [16, 0, 0, 16, 24, 24],
             });
             CTX.endFrame();
-            NEAR(PIXEL(64, 32), [0, 0, 255, 255], 'restored sprite pose still reaches its keyframe');
+            NEAR(
+                PIXEL(64, 32),
+                [0, 0, 255, 255],
+                'restored sprite pose still reaches its keyframe',
+            );
             MESHES.deletePoseInstance(POSE_A);
             MESHES.deletePoseInstance(POSE_B);
             MESHES.deletePoseSource(SOURCE);
@@ -494,7 +604,10 @@ try {
                 'sprite disposal leaves the borrowed atlas region alive',
             );
             CTX.dispose();
-            CHECK(DEVICE.textureAtlas.regions.has(REGION), 'borrowed region survives context disposal');
+            CHECK(
+                DEVICE.textureAtlas.regions.has(REGION),
+                'borrowed region survives context disposal',
+            );
             DEVICE.textureAtlas.release(REGION);
             const COUNTS = {
                 buffers: DEVICE.buffers.size,

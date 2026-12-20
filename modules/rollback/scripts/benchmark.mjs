@@ -64,7 +64,10 @@ for (const PROFILE_NAME of ['rts', 'action']) {
             assert.equal(VIEW.getUint32(0, true), STEPS);
             COSTS.sort((a, b) => a - b);
             const INTERVAL = SESSION.profile.confirmedSnapshotIntervalTicks ?? 1;
-            const SLOTS = Math.min(PROFILE.stateHistorySize, Math.ceil(PROFILE.stateHistorySize / INTERVAL) + 1);
+            const SLOTS = Math.min(
+                PROFILE.stateHistorySize,
+                Math.ceil(PROFILE.stateHistorySize / INTERVAL) + 1,
+            );
             const HASH = SESSION.getStateHash(),
                 ROW = {
                     version: VERSION,
@@ -88,7 +91,10 @@ for (const PROFILE_NAME of ['rts', 'action']) {
 }
 for (const RESULT of RESULTS.filter((r) => r.version === 'current')) {
     const BASELINE = RESULTS.find(
-        (r) => r.version !== 'current' && r.profile === RESULT.profile && r.snapshotBytes === RESULT.snapshotBytes,
+        (r) =>
+            r.version !== 'current' &&
+            r.profile === RESULT.profile &&
+            r.snapshotBytes === RESULT.snapshotBytes,
     );
     if (BASELINE) {
         assert.equal(RESULT.hash, BASELINE.hash, 'Optimization preserves exact simulation result');

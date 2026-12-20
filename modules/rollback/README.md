@@ -31,8 +31,13 @@ this.netcodeSession = RallyNetcode.createSession({
     adapter: this.simulationAdapter,
     clock: () => this.netcodeNow,
 });
-this.netcodeSession.attachTransport(peerId, { send: (bytes) => this.transport.sendNetcode(bytes) /* … */ });
-this.netcodeLoop = RallyNetcode.createLoop({ session: this.netcodeSession, getInput: () => this.neutralInput });
+this.netcodeSession.attachTransport(peerId, {
+    send: (bytes) => this.transport.sendNetcode(bytes) /* … */,
+});
+this.netcodeLoop = RallyNetcode.createLoop({
+    session: this.netcodeSession,
+    getInput: () => this.neutralInput,
+});
 ```
 
 `createRoomSession` 예: [meow-tumble `src/main.js`](https://github.com/byh-playground/meow-tumble/blob/main/src/main.js), [bloom-digmori `src/runtime/app.js`](https://github.com/byh-playground/bloom-digmori/blob/main/src/runtime/app.js) (2026-12-19 main 확인).
@@ -279,7 +284,12 @@ const session = createRoomSession({
     seed: 1,
     inputSize: 8,
     profile: { ...profiles.lockstep, baseInputDelayTicks: room ? 2 : 0 },
-    membership: { maxPlayers: 5, transitionTimeoutMs: 15000, reconnectGraceMs: 10000, maxCatchupSteps: 4 },
+    membership: {
+        maxPlayers: 5,
+        transitionTimeoutMs: 15000,
+        reconnectGraceMs: 10000,
+        maxCatchupSteps: 4,
+    },
     adapter: {
         saveInto,
         load,

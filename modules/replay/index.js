@@ -1,6 +1,14 @@
-import { REPLAY_FORMAT_VERSION, decodeReplayFrames, runSimulationFrame } from '../_rollback-shared/protocol.js';
+import {
+    REPLAY_FORMAT_VERSION,
+    decodeReplayFrames,
+    runSimulationFrame,
+} from '../_rollback-shared/protocol.js';
 import { bytes, hashBytes, ByteBuffer, saveSnapshot } from '../deterministic/utilities.js';
-export function playReplay({ adapter, replay, simulationVersion = replay?.simulationVersion } = {}) {
+export function playReplay({
+    adapter,
+    replay,
+    simulationVersion = replay?.simulationVersion,
+} = {}) {
     if (
         replay?.version !== REPLAY_FORMAT_VERSION ||
         replay.simulationVersion !== simulationVersion ||
@@ -23,7 +31,9 @@ export function playReplay({ adapter, replay, simulationVersion = replay?.simula
             })),
             resimulating: true,
             replaying: true,
-            ...(replay.membershipEpoch === undefined ? {} : { membershipEpoch: replay.membershipEpoch }),
+            ...(replay.membershipEpoch === undefined
+                ? {}
+                : { membershipEpoch: replay.membershipEpoch }),
         });
     }
     return {

@@ -1,6 +1,10 @@
 import { RoomSession, profiles } from '../../../../dist/rollback.js';
 import { createNostrDynamicRoom, createWebRTCPeer } from '../../../../dist/transport.js';
-import { createLoop, createDeadlineScheduler, LocalInputPreview } from '../../../../dist/simloop.js';
+import {
+    createLoop,
+    createDeadlineScheduler,
+    LocalInputPreview,
+} from '../../../../dist/simloop.js';
 import { PresentationRuntime } from '../../../../dist/interpolation.js';
 import { PresentationEventQueue } from '../../../../dist/presentation-events.js';
 import { Actor, codec, createGame, stepWorld, entities, WIDTH, HEIGHT } from './game.js';
@@ -298,7 +302,14 @@ function installPeer(room, tps) {
                         PEER.submission.shift();
                     }
                 }
-                if (['fatal', 'version-mismatch', 'handshake-mismatch', 'desync-unrecoverable'].includes(e.type)) {
+                if (
+                    [
+                        'fatal',
+                        'version-mismatch',
+                        'handshake-mismatch',
+                        'desync-unrecoverable',
+                    ].includes(e.type)
+                ) {
                     throw Error(e.type);
                 }
             } catch (error) {
@@ -377,7 +388,8 @@ function installPeer(room, tps) {
             // Authority teleport discards buffered history immediately. The same serial
             // is a STATE_KEY in Actor, so detached local preview also cuts its pose.
             if (e.id.startsWith('actor:')) {
-                e.teleport = PEER.teleports.has(e.id) && PEER.teleports.get(e.id) !== A.teleportSerial;
+                e.teleport =
+                    PEER.teleports.has(e.id) && PEER.teleports.get(e.id) !== A.teleportSerial;
                 PEER.teleports.set(e.id, A.teleportSerial);
             }
             if (RESET) {
@@ -423,7 +435,8 @@ function installPeer(room, tps) {
             inputHz: 60,
         },
         canAdvance: () => PEER.session.tick < stopAt,
-        canObserveInput: () => PEER.session.ready && !PEER.session.resimulating && PEER.publishedTick >= 0,
+        canObserveInput: () =>
+            PEER.session.ready && !PEER.session.resimulating && PEER.publishedTick >= 0,
         getInput: () => ({
             input: Uint8Array.of(DEVICE.axis),
             commands: DEVICE.commands.splice(0).map((n) => ({
@@ -461,7 +474,9 @@ function installPeer(room, tps) {
             });
             publish();
             if (!PEER.inRollback && PEER.session.confirmedTick >= 0) {
-                PEER.journal.confirmThrough(Math.min(PEER.session.confirmedTick, PEER.session.tick - 1));
+                PEER.journal.confirmThrough(
+                    Math.min(PEER.session.confirmedTick, PEER.session.tick - 1),
+                );
             }
         },
         onGap() {
@@ -489,7 +504,8 @@ function drawPeer(peer) {
         }),
     );
     const LOCAL = MODELS.get('actor:' + peer.id)?.m;
-    const SELECTED = peer.preview.active || peer.preview.pendingCount > 0 || DEVICES.get(peer.id)?.axis !== 0;
+    const SELECTED =
+        peer.preview.active || peer.preview.pendingCount > 0 || DEVICES.get(peer.id)?.axis !== 0;
     if (SELECTED) {
         peer.stats.previewFrames++;
     }
@@ -507,7 +523,11 @@ function drawPeer(peer) {
     CTX.save();
     CTX.translate(0, INDEX * (HEIGHT + 38));
     CTX.fillStyle = '#8c9eb7';
-    CTX.fillText(`참가자 ${peer.id.slice(0, 8)}가 보는 세계 · ${SELECTED ? '로컬 preview' : 'authority'}`, 16, 18);
+    CTX.fillText(
+        `참가자 ${peer.id.slice(0, 8)}가 보는 세계 · ${SELECTED ? '로컬 preview' : 'authority'}`,
+        16,
+        18,
+    );
     CTX.translate(0, 28);
     CTX.strokeStyle = '#33455d';
     CTX.strokeRect(15, 15, WIDTH - 30, HEIGHT - 30);
@@ -631,7 +651,9 @@ function controls(running) {
         DOLLAR(ID).disabled = running;
     }
     DOLLAR('stop').disabled = !running;
-    document.querySelectorAll('[data-command], [data-axis], #compare, #delay').forEach((e) => (e.disabled = !running));
+    document
+        .querySelectorAll('[data-command], [data-axis], #compare, #delay')
+        .forEach((e) => (e.disabled = !running));
 }
 function release() {
     for (const P of peers) {
@@ -712,7 +734,9 @@ async function start() {
             return;
         }
         CANVAS.height = (HEIGHT + 38) * peers.length;
-        document.querySelectorAll('[data-player="b"]').forEach((e) => (e.hidden = MODE !== 'local'));
+        document
+            .querySelectorAll('[data-player="b"]')
+            .forEach((e) => (e.hidden = MODE !== 'local'));
         STATUS(`${TPS} TPS · 입력 60Hz / RAF 표시 · 방 ${ROOM} · 실행 중 TPS 변경 불가`);
         animation = requestAnimationFrame(render);
     } catch (e) {
@@ -751,7 +775,9 @@ document.querySelectorAll('[data-axis]').forEach((b) => {
 });
 document
     .querySelectorAll('[data-command]')
-    .forEach((b) => (b.onclick = () => observe(b.dataset.player, undefined, Number(b.dataset.command))));
+    .forEach(
+        (b) => (b.onclick = () => observe(b.dataset.player, undefined, Number(b.dataset.command))),
+    );
 const KEYS = {
     ArrowLeft: ['a', 1],
     ArrowRight: ['a', 2],
@@ -815,7 +841,10 @@ DOLLAR('compare').onclick = async () => {
         serial === COMPARISON_SERIAL &&
         performance.now() < DEADLINE &&
         !peers.every(
-            (p) => p.session.tick === TARGET && p.session.confirmedTick >= TARGET - 1 && !p.session.resimulating,
+            (p) =>
+                p.session.tick === TARGET &&
+                p.session.confirmedTick >= TARGET - 1 &&
+                !p.session.resimulating,
         )
     ) {
         await new Promise((r) => setTimeout(r, 20));

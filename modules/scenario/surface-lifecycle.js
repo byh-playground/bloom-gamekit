@@ -75,7 +75,11 @@ export function createScenarioSurface({ createSurface, prepare } = {}) {
 
         function restoreVisibility() {
             if (visibility) {
-                SURFACE.element.style.setProperty('visibility', visibility.value, visibility.priority);
+                SURFACE.element.style.setProperty(
+                    'visibility',
+                    visibility.value,
+                    visibility.priority,
+                );
                 visibility = null;
             }
         }

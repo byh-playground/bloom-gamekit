@@ -9,7 +9,12 @@ export function mountScenarioFrame({
     loadMessage = 'scenario frame load failed',
     timeoutMessage = 'scenario frame readiness timed out',
 } = {}) {
-    if (!container || typeof container.append !== 'function' || !src || typeof configure !== 'function') {
+    if (
+        !container ||
+        typeof container.append !== 'function' ||
+        !src ||
+        typeof configure !== 'function'
+    ) {
         throw new TypeError('scenario frame container/src');
     }
     if (prepare !== undefined && typeof prepare !== 'function') {
@@ -41,7 +46,9 @@ export function mountScenarioFrame({
     // A consumer may report ready before the iframe's load event. Keep `loaded`
     // independently live until load, error, or disposal settles it.
     LOADED.then(CLEAN_LOAD_LISTENERS, CLEAN_LOAD_LISTENERS);
-    const CANCELLED = new Promise((resolve) => SIGNAL.addEventListener('abort', () => resolve(false), { once: true }));
+    const CANCELLED = new Promise((resolve) =>
+        SIGNAL.addEventListener('abort', () => resolve(false), { once: true }),
+    );
     let finished = false;
     const TIMEOUT = new Promise((_, reject) => {
         const START = () => {
@@ -70,11 +77,18 @@ export function mountScenarioFrame({
     try {
         configure(FRAME);
         // Register a message-based readiness listener before navigation can begin.
-        const PREPARED = prepare ? Promise.resolve(prepare({ frame: FRAME, loaded: LOADED, signal: SIGNAL })) : LOADED;
+        const PREPARED = prepare
+            ? Promise.resolve(prepare({ frame: FRAME, loaded: LOADED, signal: SIGNAL }))
+            : LOADED;
         FRAME.src = src;
         container.append(FRAME);
         const LOAD_FAILURE = LOADED.then(() => new Promise(() => {}));
-        ready = Promise.race([PREPARED.then(() => !SIGNAL.aborted), LOAD_FAILURE, CANCELLED, TIMEOUT])
+        ready = Promise.race([
+            PREPARED.then(() => !SIGNAL.aborted),
+            LOAD_FAILURE,
+            CANCELLED,
+            TIMEOUT,
+        ])
             .catch((error) => {
                 dispose();
                 throw error;

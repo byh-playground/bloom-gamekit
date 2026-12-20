@@ -15,7 +15,9 @@ if (!process.env.RALLY_HTML) {
 const HTML_PATH = path.resolve(process.env.RALLY_HTML),
     GAME_ROOT = fs.realpathSync(path.dirname(HTML_PATH));
 const CURRENT_HTML = fs.readFileSync(HTML_PATH, 'utf8');
-const LEGACY_PATH = process.env.RALLY_BASELINE_HTML ? path.resolve(process.env.RALLY_BASELINE_HTML) : null;
+const LEGACY_PATH = process.env.RALLY_BASELINE_HTML
+    ? path.resolve(process.env.RALLY_BASELINE_HTML)
+    : null;
 const LEGACY_HTML = LEGACY_PATH ? fs.readFileSync(LEGACY_PATH, 'utf8') : null;
 const SDK_SOURCE = fs.readFileSync(path.join(ROOT, 'dist/rollback.js'), 'utf8');
 const DETERMINISTIC_SOURCE = fs.readFileSync(path.join(ROOT, 'dist/deterministic.js'), 'utf8');
@@ -83,7 +85,9 @@ async function prepare(html, name, assetRoot = GAME_ROOT) {
                     body: 'Not found',
                 });
             }
-            const FILE = fs.realpathSync(path.resolve(assetRoot, decodeURIComponent(PATHNAME.slice('/game/'.length))));
+            const FILE = fs.realpathSync(
+                path.resolve(assetRoot, decodeURIComponent(PATHNAME.slice('/game/'.length))),
+            );
             if (!FILE.startsWith(assetRoot + path.sep)) {
                 return route.fulfill({
                     status: 403,
@@ -114,11 +118,17 @@ async function prepare(html, name, assetRoot = GAME_ROOT) {
     if (name === 'current') {
         await PAGE.evaluate(async (hasBaseline) => {
             window.__newSDK = await import('/candidate.mjs');
-            ({ hashBytes: window.__hashBytes, ByteBuffer: window.__ByteBuffer } = await import('/deterministic.mjs'));
+            ({ hashBytes: window.__hashBytes, ByteBuffer: window.__ByteBuffer } =
+                await import('/deterministic.mjs'));
             window.__baselineSDK = hasBaseline ? await import('/baseline.mjs') : null;
             const Q = window.__rallyPerf;
-            if (typeof Q.RallySimulationAdapter !== 'function' || typeof Q.RallyCommandCodec?.encode !== 'function') {
-                throw Error('RALLY_HTML must provide RallySimulationAdapter and RallyCommandCodec.encode');
+            if (
+                typeof Q.RallySimulationAdapter !== 'function' ||
+                typeof Q.RallyCommandCodec?.encode !== 'function'
+            ) {
+                throw Error(
+                    'RALLY_HTML must provide RallySimulationAdapter and RallyCommandCodec.encode',
+                );
             }
         }, Boolean(BASELINE_SOURCE));
     }
@@ -388,7 +398,8 @@ async function measurePaired({ count, steps, warmup }) {
                             SIDE,
                             'swordsman',
                             SIM.world.width * 0.5 + (((i - 60) % 16) - 7.5) * 40,
-                            SIM.world.height * 0.5 + (SIDE === 0 ? 1 : -1) * (240 + Math.floor((i - 60) / 16) * 40),
+                            SIM.world.height * 0.5 +
+                                (SIDE === 0 ? 1 : -1) * (240 + Math.floor((i - 60) / 16) * 40),
                         );
                     }
                 }
@@ -558,13 +569,16 @@ try {
                 const MODES = round ? ORDERED.reverse() : ORDERED,
                     GROUP = [];
                 for (const MODE of MODES) {
-                    const RESULT = await (MODE === 'raw-legacy' ? LEGACY : CURRENT).evaluate(measure, {
-                        mode: MODE,
-                        count: COUNT,
-                        steps: STEPS,
-                        warmup: WARMUP,
-                        round,
-                    });
+                    const RESULT = await (MODE === 'raw-legacy' ? LEGACY : CURRENT).evaluate(
+                        measure,
+                        {
+                            mode: MODE,
+                            count: COUNT,
+                            steps: STEPS,
+                            warmup: WARMUP,
+                            round,
+                        },
+                    );
                     RESULTS.push(RESULT);
                     GROUP.push(RESULT);
                     console.log(JSON.stringify(RESULT));
@@ -587,7 +601,10 @@ try {
         recursive: true,
     });
     fs.writeFileSync(
-        path.join(resultsDirectory, PAIRED ? 'rally-paired-benchmark.json' : 'rally-benchmark.json'),
+        path.join(
+            resultsDirectory,
+            PAIRED ? 'rally-paired-benchmark.json' : 'rally-benchmark.json',
+        ),
         JSON.stringify(
             {
                 htmlPath: HTML_PATH,

@@ -149,7 +149,8 @@ function execute(win, event, custom) {
             const T = index / TOTAL;
             const U = SHAPE === 'line' ? 0.24 + T * 0.5 : 0.51 + Math.cos(T * Math.PI * 2) * 0.1;
             const V = SHAPE === 'line' ? 0.6 - T * 0.26 : 0.47 + Math.sin(T * Math.PI * 2) * 0.14;
-            const PHASE = index === 0 ? 'pointerdown' : index === TOTAL ? 'pointerup' : 'pointermove';
+            const PHASE =
+                index === 0 ? 'pointerdown' : index === TOTAL ? 'pointerup' : 'pointermove';
             if (!point(win, event.selector, PHASE, U, V)) {
                 return false;
             }
@@ -210,7 +211,13 @@ export function installShowcase({
     if (new URLSearchParams(location.search).get(DEMO_PARAMETER) === '1') {
         return null;
     }
-    if (!title || !launcher || !Array.isArray(timeline) || durationMs < 1000 || !Object.hasOwn(TEXT, locale)) {
+    if (
+        !title ||
+        !launcher ||
+        !Array.isArray(timeline) ||
+        durationMs < 1000 ||
+        !Object.hasOwn(TEXT, locale)
+    ) {
         throw new TypeError('showcase configuration');
     }
     const T = TEXT[locale];
@@ -396,7 +403,10 @@ export function installShowcase({
                     },
                     render({ timeMs }) {
                         const ELAPSED = Math.min(durationMs, timeMs);
-                        TIME.textContent = T.time(Math.floor(ELAPSED / 1000), Math.ceil(durationMs / 1000));
+                        TIME.textContent = T.time(
+                            Math.floor(ELAPSED / 1000),
+                            Math.ceil(durationMs / 1000),
+                        );
                         PROGRESS.style.width = Math.min(100, (ELAPSED / durationMs) * 100) + '%';
                     },
                     pause() {

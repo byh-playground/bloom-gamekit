@@ -42,7 +42,9 @@ try {
     });
     const PAGE = await browser.newPage();
     PAGE.on('pageerror', (e) => ERRORS.push(e.message));
-    await PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/transport/tests/dynamic-browser.html`);
+    await PAGE.goto(
+        `http://127.0.0.1:${SERVER.address().port}/modules/transport/tests/dynamic-browser.html`,
+    );
     await PAGE.waitForFunction(() => typeof window.runDynamicRoomScenario === 'function');
     const STRICT = await PAGE.evaluate(() =>
         window.runDynamicRoomScenario({
