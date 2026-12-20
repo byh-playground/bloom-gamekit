@@ -29,7 +29,8 @@ export async function publishPreviews({ root, remote, sourceSha, env = process.e
         }
         return RESULT.stdout.trim();
     };
-    const HEAD = (branch) => GIT(['ls-remote', '--heads', remote, `refs/heads/${branch}`]).split(/\s+/)[0] || null;
+    const HEAD = (branch) =>
+        GIT(['ls-remote', '--heads', remote, `refs/heads/${branch}`]).split(/\s+/)[0] || null;
     try {
         if (GIT(['rev-parse', 'HEAD']) !== sourceSha) {
             throw new Error('Preview source SHA mismatch');
@@ -46,7 +47,10 @@ export async function publishPreviews({ root, remote, sourceSha, env = process.e
         }
         GIT(['read-tree', '--empty']);
         for (const FILE of [...EXAMPLES.map(([name]) => `${name}.html`), 'index.html']) {
-            const BLOB = GIT(['hash-object', '-w', '--stdin'], await readFile(resolve(root, 'dist/previews', FILE)));
+            const BLOB = GIT(
+                ['hash-object', '-w', '--stdin'],
+                await readFile(resolve(root, 'dist/previews', FILE)),
+            );
             GIT(['update-index', '--add', '--cacheinfo', `100644,${BLOB},${FILE}`]);
         }
         const TREE = GIT(['write-tree']);

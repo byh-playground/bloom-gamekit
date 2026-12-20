@@ -1,4 +1,9 @@
-## v0.69.6 (릴리스 후보)
+## v0.69.7 (릴리스 후보)
+
+- Prettier 설정을 공통 기준(폭 100, LF)으로 맞추고 전체 소스를 재포맷합니다. 공개 API·wire·저장 형식과 실행 의미는 바뀌지 않으며, 재포맷 전후 AST 동일성을 확인했습니다.
+- 소스 줄바꿈이 dist 바이트에 반영되어 배포물 해시가 바뀌므로 PATCH를 올립니다. 기존 게임의 고정 버전은 자동 갱신하지 않습니다.
+
+## v0.69.6 (2026-12-18)
 
 - [멀티플레이 권위 클록](../../modules/multiplayer/README.md)에 입력 예약 틱과 예측 상한을 전송 어댑터가 주입할 수 있는 선택형 계약을 추가합니다. 클록 추정값은 확정이 아닙니다. 새 샘플이 없으면 새 예측만 멈추고, 도착한 확정 입력은 계속 처리합니다.
 - 기존 스타 어댑터에는 새 정책을 넣지 않으므로 기본 전진·마감·스냅샷, 명령 wire와 저장 형식은 유지됩니다. 운영 게임이 새 GameKit을 사용할 때만 해당 버전을 고정합니다.
@@ -1117,7 +1122,11 @@ createNostrPublicRoom({ ...options, resume: { storage: sessionStorage, key, life
 import { localStorageAdapter, memoryAdapter } from './save.js';
 createNostrPublicRoom({
     ...options,
-    resume: { adapter: localStorageAdapter({ storage: sessionStorage, prefix: 'my-game:' }), key, lifetimeMs },
+    resume: {
+        adapter: localStorageAdapter({ storage: sessionStorage, prefix: 'my-game:' }),
+        key,
+        lifetimeMs,
+    },
 });
 // 격리 장면
 createNostrPublicRoom({ ...options, resume: { adapter: memoryAdapter() } });
@@ -1251,7 +1260,10 @@ if (!STORE.owns('no_ads')) {
     await BM.showInterstitial('next');
 }
 // 이후: 한 번 연결하면 canShow와 showInterstitial이 함께 막힌다
-const BM = createBm({ adapter, suppress: (type) => type === 'interstitial' && STORE.owns('no_ads') });
+const BM = createBm({
+    adapter,
+    suppress: (type) => type === 'interstitial' && STORE.owns('no_ads'),
+});
 ```
 
 - 시험: 임시 Node 점검으로 서버 확인 후에만 보유 처리, 미확인 시 pending, 취소·계약 밖 결과·어댑터 예외, 시간 초과 후 잠금 해제와 refresh 복구, 중복 구매·동시 구매 차단, 다른 기기 구매 복원, 변경 이벤트, `suppress`의 막기·예외 처리를 확인하고 제거했습니다. 예제 페이지와 고정 E2E는 추가하지 않았습니다.
@@ -1274,7 +1286,9 @@ const BM = createBm({ adapter, suppress: (type) => type === 'interstitial' && ST
 - 정책: 전면 쿨다운(기본 60초), 세션당 상한, 동시 광고 하나, 응답 없는 어댑터의 시간 초과, 사용자 입력 직후가 아닌 호출 차단.
 
 ```js
-const BM = createBm({ adapter: createGoogleAdsAdapter({ clientId: 'ca-pub-123456789', testMode: true }) });
+const BM = createBm({
+    adapter: createGoogleAdsAdapter({ clientId: 'ca-pub-123456789', testMode: true }),
+});
 const RESULT = await BM.showRewarded('entry'); // 클릭 핸들러 안에서
 if (RESULT.status === 'rewarded') {
     startRun();
@@ -1343,7 +1357,10 @@ if (RESULT.status === 'rewarded') {
 ```js
 player.setBuffer('bgm', await context.decodeAudioData(await (await fetch(url)).arrayBuffer()));
 config.beds = {
-    bgm: { category: 'music', layers: [{ kind: 'buffer', bufferId: 'bgm', gain: 0.8, type: 'highpass', hz: 250 }] },
+    bgm: {
+        category: 'music',
+        layers: [{ kind: 'buffer', bufferId: 'bgm', gain: 0.8, type: 'highpass', hz: 250 }],
+    },
 };
 const bgm = player.startBed('bgm', { level: 1, fadeMs: 1500 });
 bgm.setLevel(0.5, 300); // 일시정지에서 낮춤
@@ -1389,7 +1406,10 @@ player.start('kick', strength, {
 });
 
 config.beds = {
-    crowd: { category: 'ambience', layers: [{ kind: 'noise', hz: 900, gain: 0.1, lfoHz: 0.35, lfoDepth: 0.4 }] },
+    crowd: {
+        category: 'ambience',
+        layers: [{ kind: 'noise', hz: 900, gain: 0.1, lfoHz: 0.35, lfoDepth: 0.4 }],
+    },
 };
 await player.unlock();
 const crowd = player.startBed('crowd', { level: 0.6, fadeMs: 600 });
@@ -1440,7 +1460,11 @@ bloom-bounko 에셋 5종으로도 같습니다(200개: 이전 43.0 → 이후 4.
 ```js
 // 이전: 외곽선 8방향을 게임이 직접 반복 (각 호출이 포즈 준비와 draw 제출)
 for (const [dx, dy] of OFFSETS)
-    ctx.drawVectorActor(actor, { matrix: translate(dx * w, dy * w, local), color: black, forceColor: true });
+    ctx.drawVectorActor(actor, {
+        matrix: translate(dx * w, dy * w, local),
+        color: black,
+        forceColor: true,
+    });
 ctx.drawVectorActor(actor, { matrix: local });
 
 // 이후
@@ -1459,7 +1483,12 @@ ctx.drawVectorActorSilhouette(actor, { matrix: local, color: '#000', width: 3, r
 ```js
 // 이전: 카메라를 액터 호출마다 직접 곱함
 camera.applyToContext(ctx);
-ctx.drawVectorActor(actor, { matrix: multiply(cameraMatrix, local), alpha: ctx.globalAlpha, color, forceColor });
+ctx.drawVectorActor(actor, {
+    matrix: multiply(cameraMatrix, local),
+    alpha: ctx.globalAlpha,
+    color,
+    forceColor,
+});
 
 // 이후
 camera.applyToContext(ctx);

@@ -110,10 +110,15 @@ export async function buildPreviews(root) {
                     {
                         name: 'vector-asset-example',
                         setup(b) {
-                            b.onResolve({ filter: /^\.\.\/seed-scout-raster-comparison\.compiled\.js$/ }, (args) =>
-                                /[\\/]examples[\\/]raster-comparison\.js$/.test(args.importer)
-                                    ? { path: 'seed-scout-raster-comparison', namespace: 'vector-asset-example' }
-                                    : null,
+                            b.onResolve(
+                                { filter: /^\.\.\/seed-scout-raster-comparison\.compiled\.js$/ },
+                                (args) =>
+                                    /[\\/]examples[\\/]raster-comparison\.js$/.test(args.importer)
+                                        ? {
+                                              path: 'seed-scout-raster-comparison',
+                                              namespace: 'vector-asset-example',
+                                          }
+                                        : null,
                             );
                             b.onResolve(
                                 {
@@ -163,7 +168,10 @@ export async function buildPreviews(root) {
                                                         readFile(SVG_PATH, 'utf8'),
                                                     ]);
                                                     return (
-                                                        compiledAssetModuleSource(COMPILED, 'seedScout') +
+                                                        compiledAssetModuleSource(
+                                                            COMPILED,
+                                                            'seedScout',
+                                                        ) +
                                                         `export const seedScoutSvg = ${JSON.stringify(SOURCE)};\n`
                                                     );
                                                 })()
@@ -200,7 +208,9 @@ export async function buildPreviews(root) {
     await writeFile(
         resolve(OUTPUT, 'index.html'),
         '<!doctype html><meta charset="utf-8"><title>GameKit examples</title><h1>GameKit HTML previews</h1><ul>' +
-            EXAMPLES.map(([name]) => `<li><a href="${PREVIEW_URL(name)}">${name}</a></li>`).join('') +
+            EXAMPLES.map(([name]) => `<li><a href="${PREVIEW_URL(name)}">${name}</a></li>`).join(
+                '',
+            ) +
             '</ul>',
     );
     console.log(`Built ${EXAMPLES.length} HTML previews`);

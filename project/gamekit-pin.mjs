@@ -16,7 +16,9 @@ const CDN_BASE = 'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit';
 export function normalizeVersion(input) {
     const VERSION = String(input ?? '').replace(/^v/u, '');
     if (!VERSION_PATTERN.test(VERSION)) {
-        throw new Error(`버전 태그 형식이 아닙니다: "${input}". 해시·브랜치가 아닌 0.69.2 같은 버전 태그를 넣으세요.`);
+        throw new Error(
+            `버전 태그 형식이 아닙니다: "${input}". 해시·브랜치가 아닌 0.69.2 같은 버전 태그를 넣으세요.`,
+        );
     }
     return VERSION;
 }

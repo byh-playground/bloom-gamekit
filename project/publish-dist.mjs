@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BUNDLE_FILE_NAME, MANIFEST_FILE, SHA256, readVerifiedDistribution } from './distribution.mjs';
+import {
+    BUNDLE_FILE_NAME,
+    MANIFEST_FILE,
+    SHA256,
+    readVerifiedDistribution,
+} from './distribution.mjs';
 import { VERSION } from '../modules/_rollback-shared/version.js';
 import { inspectRelease } from './release.mjs';
 import { publishPreviews } from './publish-previews.mjs';
@@ -123,9 +128,14 @@ export async function publishDist({
         if (parent !== null) {
             ARGS.push('-p', parent);
         }
-        const HASHES = MANIFEST.modules.map(({ file, sha256 }) => `Bundle-SHA256: ${file} ${sha256}`).join('\n');
+        const HASHES = MANIFEST.modules
+            .map(({ file, sha256 }) => `Bundle-SHA256: ${file} ${sha256}`)
+            .join('\n');
         const ASSET_METADATA = MANIFEST.assets
-            .map(({ file, bytes, sha256 }) => `Asset-SHA256: ${file} ${sha256}\nAsset-Bytes: ${file} ${bytes}`)
+            .map(
+                ({ file, bytes, sha256 }) =>
+                    `Asset-SHA256: ${file} ${sha256}\nAsset-Bytes: ${file} ${bytes}`,
+            )
             .join('\n');
         const COMMIT = UNCHANGED
             ? parent
@@ -142,11 +152,20 @@ export async function publishDist({
             throw new Error('dist가 다른 실행에서 변경되었습니다. 덮어쓰지 않고 중단합니다.');
         }
         // force/force-with-lease를 사용하지 않습니다. 경합은 non-fast-forward로 실패합니다.
-        GIT(['push', '--atomic', remote, `${COMMIT}:refs/heads/dist`, `${COMMIT}:refs/tags/${RELEASE.tag}`]);
+        GIT([
+            'push',
+            '--atomic',
+            remote,
+            `${COMMIT}:refs/heads/dist`,
+            `${COMMIT}:refs/tags/${RELEASE.tag}`,
+        ]);
         if (REMOTE_HEAD('dist') !== COMMIT) {
             throw new Error('원격 dist의 commit을 확인할 수 없습니다.');
         }
-        if (GIT(['ls-remote', '--refs', remote, `refs/tags/${RELEASE.tag}`]).split(/\s+/)[0] !== COMMIT) {
+        if (
+            GIT(['ls-remote', '--refs', remote, `refs/tags/${RELEASE.tag}`]).split(/\s+/)[0] !==
+            COMMIT
+        ) {
             throw new Error('Release tag verification failed');
         }
         return {
@@ -208,7 +227,9 @@ async function main() {
             sourceSha: GITHUB_SHA,
             env: ENV,
         });
-        console.log(`previews: ${PREVIEWS.status}${PREVIEWS.commit ? ` (${PREVIEWS.commit})` : ''}`);
+        console.log(
+            `previews: ${PREVIEWS.status}${PREVIEWS.commit ? ` (${PREVIEWS.commit})` : ''}`,
+        );
     }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

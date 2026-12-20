@@ -57,7 +57,10 @@ const SUITES = {
         'modules/transport/scripts/dynamic-room-browser.mjs',
         'modules/transport/scripts/room-browser.mjs',
     ],
-    room: ['modules/rollback/scripts/room-modes-browser.mjs', 'modules/rollback/scripts/availability-browser.mjs'],
+    room: [
+        'modules/rollback/scripts/room-modes-browser.mjs',
+        'modules/rollback/scripts/availability-browser.mjs',
+    ],
     availability: ['modules/rollback/scripts/availability-browser.mjs'],
     demo: ['modules/rollback/scripts/demo-check.mjs'],
     live: ['modules/rollback/scripts/live-room-check.mjs'],
@@ -112,7 +115,9 @@ for (const SIGNAL of ['SIGINT', 'SIGTERM']) {
 async function run(file) {
     const REMAINING = BUDGET_MS - (performance.now() - STARTED);
     if (REMAINING <= 0) {
-        throw new Error('Scenario verification exceeded 180 seconds; unfinished coverage is NOT PASS');
+        throw new Error(
+            'Scenario verification exceeded 180 seconds; unfinished coverage is NOT PASS',
+        );
     }
     console.log('Scenario:', file);
     await new Promise((resolve, reject) => {

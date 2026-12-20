@@ -26,7 +26,10 @@ function visitBindings(pattern, visit) {
             break;
         case 'ObjectPattern':
             for (const PROPERTY of pattern.properties) {
-                visitBindings(PROPERTY.type === 'RestElement' ? PROPERTY.argument : PROPERTY.value, visit);
+                visitBindings(
+                    PROPERTY.type === 'RestElement' ? PROPERTY.argument : PROPERTY.value,
+                    visit,
+                );
             }
             break;
     }
@@ -38,9 +41,11 @@ const BINDING_NAMES = {
         docs: { description: 'Apply the project naming convention to declared bindings.' },
         schema: [],
         messages: {
-            constant: 'Const binding "{{name}}" must use UPPER_SNAKE_CASE, including local values and functions.',
+            constant:
+                'Const binding "{{name}}" must use UPPER_SNAKE_CASE, including local values and functions.',
             variable: 'Let binding "{{name}}" must use camelCase.',
-            parameter: 'Parameter "{{name}}" must use camelCase; an unused parameter may have an underscore prefix.',
+            parameter:
+                'Parameter "{{name}}" must use camelCase; an unused parameter may have an underscore prefix.',
             function: 'Function declaration "{{name}}" must use lowerCamelCase.',
             class: 'Class declaration "{{name}}" must use PascalCase.',
         },
@@ -67,7 +72,9 @@ const BINDING_NAMES = {
             },
             ':function'(node) {
                 for (const PARAMETER of node.params) {
-                    visitBindings(PARAMETER, (identifier) => checkName(identifier, PARAMETER_NAME, 'parameter'));
+                    visitBindings(PARAMETER, (identifier) =>
+                        checkName(identifier, PARAMETER_NAME, 'parameter'),
+                    );
                 }
                 if (node.type === 'FunctionDeclaration') {
                     checkName(node.id, VARIABLE_NAME, 'function');
@@ -125,7 +132,12 @@ const INLINE_SCRIPTS = {
                 continue;
             }
             const TYPE = MATCH[1].match(/\btype\s*=\s*["']([^"']+)["']/iu)?.[1];
-            if (TYPE && !['module', 'text/javascript', 'application/javascript'].includes(TYPE.toLowerCase())) {
+            if (
+                TYPE &&
+                !['module', 'text/javascript', 'application/javascript'].includes(
+                    TYPE.toLowerCase(),
+                )
+            ) {
                 continue;
             }
             const START = MATCH.index + MATCH[0].indexOf('>') + 1;

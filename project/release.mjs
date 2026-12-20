@@ -44,7 +44,11 @@ export function inspectRelease({ git, remote, version = VERSION, files }) {
 }
 async function main() {
     const ROOT = fileURLToPath(new URL('../', import.meta.url));
-    const { bundles: BUNDLES, assets: ASSETS, manifestBytes: MANIFEST_BYTES } = await readVerifiedDistribution(ROOT);
+    const {
+        bundles: BUNDLES,
+        assets: ASSETS,
+        manifestBytes: MANIFEST_BYTES,
+    } = await readVerifiedDistribution(ROOT);
     const GIT = (args, input) => {
         const RESULT = spawnSync('git', args, {
             cwd: ROOT,
@@ -62,7 +66,9 @@ async function main() {
         remote: 'https://github.com/byh-playground/bloom-gamekit.git',
         files: [...BUNDLES, ...ASSETS, [MANIFEST_FILE, MANIFEST_BYTES]],
     });
-    console.log(`${RELEASE.tag}: ${RELEASE.commit ? `existing bytes verified (${RELEASE.commit})` : 'new release'}`);
+    console.log(
+        `${RELEASE.tag}: ${RELEASE.commit ? `existing bytes verified (${RELEASE.commit})` : 'new release'}`,
+    );
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     main().catch((error) => {
