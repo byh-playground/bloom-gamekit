@@ -134,6 +134,16 @@ function stamped(tag, name, path, integrity) {
         : CLEAN.replace(/^<link/i, '<link data-gamekit-preload');
 }
 export function renderHtml(html, loader, manifest) {
+    // A blocking dependency can separate a preload from its script by an
+    // entire retry cycle. Give each executable entry one request owner.
+    const BOOTS = new Set();
+    resources(html, ({ module, link, path }) => {
+        if (module && !link && path) {
+            BOOTS.add(manifest.entries[path]);
+        }
+    });
+    manifest.boots = [...BOOTS];
+    manifest.preloads = manifest.preloads.filter((path) => !BOOTS.has(path));
     const LINKS = new Set(manifest.preloads);
     let grouped = 0;
     let deferred;
@@ -159,6 +169,12 @@ export function renderHtml(html, loader, manifest) {
         }
         if (!output) {
             return;
+        }
+        if (link && BOOTS.has(output)) {
+            if (attrs.has('data-community-entry')) {
+                throw Error('Community activation cannot also run at document boot');
+            }
+            return '';
         }
         if (link) {
             LINKS.delete(output);

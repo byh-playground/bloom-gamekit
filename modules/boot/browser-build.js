@@ -280,7 +280,9 @@ export async function verifyBrowserRelease({ outDir, community = false }) {
         throw Error('Missing or duplicate loader, release marker or Community entry');
     }
     if (
-        [...Object.values(DATA.entries), ...DATA.preloads].some((p) => !LINKS.has(p)) ||
+        DATA.boots.some((p) => !SCRIPTS.has(p) || LINKS.has(p)) ||
+        DATA.preloads.some((p) => !LINKS.has(p)) ||
+        Object.values(DATA.entries).some((p) => !LINKS.has(p) && !SCRIPTS.has(p)) ||
         (DATA.classicFile && !SCRIPTS.has(DATA.classicFile))
     ) {
         throw Error('Missing browser preload or classic script');
