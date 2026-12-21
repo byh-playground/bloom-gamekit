@@ -204,3 +204,26 @@ export function createOneToOneMatchmaker(options: {
     ): boolean;
     close(): void;
 };
+
+export function createPartyChains(options: { capacity: number }): {
+    members(id: string): readonly string[];
+    canConnect(a: string, b: string): boolean;
+    connect(a: string, b: string): boolean;
+    leave(id: string): boolean;
+    dissolve(id: string): boolean;
+};
+export function createReadyRoom(options: { members: string[]; countdownMs?: number; now?: () => number }): {
+    toggle(id: string): boolean;
+    unready(id: string): boolean;
+    leave(id: string): boolean;
+    reset(): void;
+    start(): boolean;
+    snapshot(): { members: string[]; ready: string[]; remainingMs: number | null };
+};
+export interface RoomProfile {
+    minPlayers: number;
+    maxPlayers: number;
+    actions: string[];
+    startAction?: string;
+}
+export function selectRoomProfile<T extends RoomProfile>(rooms: T[], count: number): T | null;
