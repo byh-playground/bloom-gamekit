@@ -107,3 +107,7 @@ export { createOneToOneMatchmaker } from './matchmaker.js';
 export { ExactRoomCutover } from './exact-room-cutover.js';
 
 export { createMeshIdentity } from './mesh-identity.js';
+
+export { createPartyChains } from './party-chain.js';
+export { createReadyRoom } from './ready-room.js';
+export { selectRoomProfile } from './room-profile.js';

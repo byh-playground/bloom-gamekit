@@ -172,3 +172,9 @@ export default worker;
 Wrangler에서 `MATCHMAKING`을 `MatchmakingPool` 클래스에 바인딩하고 신규 클래스라면 `new_sqlite_classes` 마이그레이션을 선언합니다. 기본 라우트는 `/matchmaking`, 기본 풀은 한 개입니다. 기존 멀티 월드 릴레이는 별개입니다.
 
 수동 시나리오: `npm run build` 후 `node modules/game-server/tests/matchmaking-signal.e2e.mjs`(실제 웹소켓) 및 `node modules/game-server/tests/matchmaking.e2e.mjs`(브라우저의 기존 방 인계). ICE 후보를 수집할 수 있는 환경에서는 `GAMEKIT_MATCHMAKING_RTC=1`로 같은 브라우저 시나리오에서 데이터 채널까지 검증합니다. 상시 CI에 새 검수를 추가하지 않습니다.
+
+## 파티와 인원별 대기방
+
+- `createPartyChains({capacity})`는 양 끝끼리만 연결하는 순서를 관리합니다. 인증된 ID를 사용해 `canConnect(a,b)`로 검사하고 수락 시 `connect(a,b)`로 다시 검증합니다. `members(id)`는 혼자일 때도 본인을 포함합니다. `leave(id)`는 본인만 빼고 나머지 순서를 유지합니다. 공동 입장 성공 시 `dissolve(id)`로 해제합니다.
+- `selectRoomProfile(rooms,count)`는 게임의 `{minPlayers,maxPlayers,actions,startAction?}` 중 일치하는 항목을 고릅니다. 범위가 겹치거나 인원에 맞는 항목이 없으면 null입니다. `ready`를 노출하는 방은 시작할 게임 동작을 `startAction`으로 지정하며 같은 동작을 장판에 중복 노출하지 않습니다. 게임에 실제로 등록된 동작과 권한은 소비자가 검사합니다.
+- `createReadyRoom({members,countdownMs:3000,now:Date.now})`는 처음에 전원 준비 해제 상태입니다. `toggle(id)`는 장판에 새로 들어설 때만 호출합니다. 장비 화면은 `unready(id)`, 퇴장은 `leave(id)`를 사용합니다. 서버가 `snapshot()`의 members, ready, remainingMs를 전송하고 남은 시간이 끝나면 `start()`가 true일 때 한 번만 실행합니다. 입장 실패 및 게임 복귀 시 `reset()`으로 재사용합니다. 타이머·연결·방 식별자와 자리 예약은 호스트가 소유합니다.
