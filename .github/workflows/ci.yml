@@ -40,6 +40,11 @@ jobs:
               run: npm ci --ignore-scripts --no-audit --no-fund
             - name: Build independent bundles
               run: npm run build
+            - name: Check staged game bundles and browser loading
+              run: |
+                  node modules/boot/tests/browser-build.mjs
+                  GAMEKIT_CHROME="$(command -v google-chrome)" node modules/boot/tests/browser-loader.mjs
+                  GAMEKIT_CHROME="$(command -v google-chrome)" node modules/boot/tests/showcase-load.mjs
             - name: Verify confirmed-only snapshots and rollback replay on built bundles
               run: |
                   node modules/multiplayer/tests/star-rollback.e2e.mjs

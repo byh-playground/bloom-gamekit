@@ -4,6 +4,8 @@
 
 ## 언제 쓰나
 
+- 신규·기존 게임의 브라우저 코드를 배포용으로 묶고, 마을에서 선택한 게임을 실행 전에 준비할 때 [공통 배포 절차](#browser-release)를 사용합니다.
+
 - 게임 시작 로딩에서 **실제 완료 개수 기반의 전체 진행률**을 보여 주고 싶을 때(단계·가중치만 게임이 정함).
 - 게임 모듈 그래프를 한 번에 `modulepreload`해 import waterfall을 없애고 싶을 때(`listModuleGraph` + `preloadModules`).
 - dist commit에 고정한 GameKit 파일을 받아 **SHA-256을 확인한 뒤 import**하고 싶을 때(`importPinnedModules`, Worker에서도 동작).
@@ -167,3 +169,23 @@ const SDK = await BOOT.importPinnedModules({ base: BASE, modules: REST }, { stag
 ## 시험
 
 `modules/boot/tests/boot.e2e.mjs`(core 목록). 함정 문법을 섞은 약 20개 fixture 그래프에서 `listModuleGraph`의 순서·제외·없는 파일/bare 지정자 오류를 확인하고, 요청마다 40ms 지연을 둔 서버와 헤드리스 Chromium에서 n/N이 1씩 N/N까지, overall 단조 증가 후 1, `<progress>`·label 표시, preload 뒤 `import()`의 추가 모듈 요청 0, 없는 파일이 섞인 실패 경로를 확인합니다. 시간 성능은 측정하지 않습니다.
+
+<a id="browser-release"></a>
+
+## 브라우저 게임 배포와 사전 로딩
+
+PM-016에 따라 게임별 원본을 별도 게시 폴더에 복사하고 Worker 자산을 먼저 생성합니다. 고정된 같은 GameKit 릴리스에서 `browser-build.mjs`와 `browser-loader.js`를 내려받고 도구 옆에 `esbuild@0.28.2`를 설치합니다. 소스 폴더에서 직접 실행하지 않습니다.
+
+```sh
+node .browser-kit/browser-build.mjs stage site browser.json
+# 필요한 경우 이 시점에 site의 PWA 릴리스와 무결성 정보를 생성합니다.
+node .browser-kit/browser-build.mjs verify site browser.json
+```
+
+Node에서 `stageBrowserRelease({outDir, ...config})`와 `verifyBrowserRelease({outDir, ...config})`를 호출해도 됩니다. PR과 게시 시 모두 검증하고, 성공한 폴더만 게시합니다. 생성된 `gamekit-app/`과 `gamekit-release.json`도 함께 게시합니다. 진입점, 청크, 무결성, 로더 중 하나라도 빠진 게시본은 거부합니다.
+
+- 독립 게임의 일반적인 모듈 진입점은 HTML에서 자동으로 찾습니다. 추가 모듈은 `entries`, 별도 파일을 유지해야 하는 Worker 등은 `external`에 게시 폴더 상대 경로 배열로 지정합니다.
+- 커뮤니티 게임은 `{"community":true}`를 지정합니다. 실행 모듈은 `<link rel="modulepreload" data-community-entry href="./src/main.js">` 하나로 선언합니다. 원본에서 로더가 필요하면 첫 사전 로딩보다 앞에 `<script data-gamekit-source src="./src/community/browser-loader.js"></script>`를 둡니다. 빌드가 이 위치 표시를 공통 로더로 대체합니다.
+- 전역 변수를 공유하는 연속된 일반 스크립트는 `classic`에 순서대로 지정합니다. `classic: true`는 로컬 defer 스크립트를 사용합니다. Worker 실행 영역과 브라우저 실행 영역을 분리합니다.
+- 브라우저는 실행 모듈과 정적 의존 청크를 미리 받습니다. 호출자가 지정한 실제 실행 시점에 `window.BloomGameLoader.importGame(link.href)`로 불러옵니다. 한 문서에서 같은 주소는 한 번만 평가합니다.
+- 모듈 사전 로딩과 시작 스크립트의 전송 실패 중 일시적 상태만 같은 주소와 무결성으로 한 번 재시도합니다. 실행 예외와 무결성 불일치는 재실행하지 않습니다. 직접 처리하는 부팅 실패는 `reportFailure(error)`로 알립니다. `failure`와 `bloom-game-load-error`로 오류를 확인할 수 있습니다. 쇼케이스는 준비 신호를 기다리는 동안 시연 문서의 실패를 즉시 전달합니다.

@@ -70,8 +70,11 @@ const TARGETS = [
     ...MODULES.map((name) => ({
         name,
         file: `${name}.js`,
-        entry: `modules/${SOURCE_DIRS[name] ?? name}/index.js`,
-        owners: [SOURCE_DIRS[name] ?? name, ...(SDK_DEPENDENCIES[name] ?? [])],
+        entry:
+            name === 'browser-loader'
+                ? 'modules/boot/browser-loader.js'
+                : `modules/${SOURCE_DIRS[name] ?? name}/index.js`,
+        owners: [name === 'browser-loader' ? 'boot' : (SOURCE_DIRS[name] ?? name), ...(SDK_DEPENDENCIES[name] ?? [])],
         node: false,
     })),
     ...NODE_TOOLS.map(({ name, source }) => ({
@@ -94,7 +97,7 @@ export async function buildDistribution(root) {
             entryPoints: [ENTRY],
             outfile: `dist/${FILE_NAME}`,
             bundle: true,
-            format: 'esm',
+            format: NAME === 'browser-loader' ? 'iife' : 'esm',
             platform: NODE ? 'node' : 'browser',
             target: 'es2022',
             charset: 'utf8',
@@ -118,7 +121,12 @@ export async function buildDistribution(root) {
             logOverride: {
                 // Boot loads verified bytes. Simulation Host loads the same explicit game runtime URL
                 // from either its window or worker entry; the game is not a dependency of either bundle.
-                'unsupported-dynamic-import': ['boot', 'simulation-host', 'simulation-host-worker'].includes(NAME)
+                'unsupported-dynamic-import': [
+                    'boot',
+                    'browser-loader',
+                    'simulation-host',
+                    'simulation-host-worker',
+                ].includes(NAME)
                     ? 'debug'
                     : 'error',
                 'unsupported-require-call': 'error',
