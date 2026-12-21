@@ -1,4 +1,8 @@
-## v0.69.7 (릴리스 후보)
+## v0.69.8 (릴리스 후보)
+
+- [채널 배정](../../modules/game-server/README.md)에 파티 인원 전체를 한 채널에 예약하는 기능을 추가했습니다. 남은 자리가 부족하면 다음 채널을 검사합니다. 각자 일회용 입장권을 받고, 공동 취소 시 미사용 예약만 반환합니다. 개인 배정과 기존 재접속 경로는 유지합니다.
+
+## v0.69.7 (2026-12-21)
 
 - [transport](../../modules/transport/README.md)의 RTC 연결과 직접 전송, [game-server](../../modules/game-server/README.md)의 좌석 기반 신호 라우팅, [multiplayer](../../modules/multiplayer/README.md)의 명령 확정 목록과 누락 복구를 공개합니다. 게임은 입력 크기와 검증 정책을 제공합니다. 기존 전송 방식은 변경하지 않습니다.
 

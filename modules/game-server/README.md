@@ -126,6 +126,12 @@ const entry = await directory.assign(); // assigned, full, unavailable
 
 고정 입장 시나리오: `npm run build && node modules/game-server/tests/channels.e2e.mjs`. 상시 CI 워크플로에는 추가하지 않습니다.
 
+### 같은 채널에 파티 좌석 예약
+
+- 서버가 확인한 파티 인원으로 `await directory.assign({ partySize: 2 })`를 호출합니다. 크기는 2 이상의 안전한 정수입니다. 성공은 `{ status: 'assigned', route, tickets, expiresAt }`, 실패는 `full` 또는 `unavailable`입니다. 이전 채널을 지정했다면 해당 채널을 건너뜁니다. 파티 요청은 개인 예약 API를 호출하지 않습니다.
+- 인스턴스의 `reserveParty(channelId, size)`는 해당 채널에서 게임별 입장 조건을 확인하고 `seats.reserveParty(size)`를 한 번 호출합니다. 정원이 부족하면 자리 변경 없이 `null`을 반환합니다. 성공하면 티켓마다 좌석 하나를 예약하며 전부 같은 만료 시각을 가집니다. `createMemoryChannelInstance`는 이 포트를 기본 제공합니다.
+- 서버는 각 참가자에게 본인 티켓만 전달합니다. `claim(ticket)`은 개인별로 한 번만 성공합니다. 일괄 예약과 실제 연결은 별개입니다. 취소 시 채널 소유자가 `seats.cancelParty(tickets)`로 아직 예약 중인 자리만 반환합니다. 반환값은 해제한 자리 수입니다. 이미 연결한 참가자의 퇴장과 파티 준비 완료 시점은 게임이 처리합니다. RPC 응답 손실로 회수하지 못한 예약은 `reservationMs`에 따라 만료됩니다.
+
 ## Mesh 좌석 확인과 WebRTC 신호 전달
 
 방마다 `createMeshIdentity({ roomId, authority, authSeat, socketForSeat, send, signalType })`를 하나 만듭니다. 서버가 인증한 제어 소켓을 기준으로 신호의 발신자를 결정합니다. `authority()`는 현재 확정 권한을 가진 `{ roomId, epoch, socket }` 또는 권한이 없으면 `null`을 반환합니다. `authSeat(socket)`과 `socketForSeat(controlSeat)`는 현재 연결을 양방향으로 조회하며 미등록 값은 `undefined`를 반환합니다.

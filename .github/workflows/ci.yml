@@ -50,7 +50,7 @@ jobs:
                   node modules/region-sync/tests/region-sync.e2e.mjs
                   node modules/transport/tests/relay.e2e.mjs
             - name: Verify exact room cutover source contracts
-              run: node --test modules/region-sync/tests/host-recovery.mjs modules/game-server/tests/channel-seat-recovery.mjs modules/game-server/tests/exact-room-cutover.mjs
+              run: node --test modules/game-server/tests/channels.e2e.mjs modules/region-sync/tests/host-recovery.mjs modules/game-server/tests/channel-seat-recovery.mjs modules/game-server/tests/exact-room-cutover.mjs
             - name: Build standalone HTML previews
               run: npm run build:previews
             - name: Verify rendering browser scenarios on PBR changes

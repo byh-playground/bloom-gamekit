@@ -65,6 +65,10 @@ export interface ChannelLease {
     ticket: string;
     expiresAt: number;
 }
+export interface PartyLease {
+    tickets: string[];
+    expiresAt: number;
+}
 export interface ChannelSeatOptions {
     capacity: number;
     reservationMs?: number;
@@ -78,6 +82,8 @@ export type ChannelSeatResumeResult =
 export interface ChannelSeats {
     readonly size: number;
     reserve(): ChannelLease | null;
+    reserveParty(size: number): PartyLease | null;
+    cancelParty(tickets: readonly string[]): number;
     claim(ticket: string): { connection: string } | null;
     tryResume(ticket: string): ChannelSeatResumeResult;
     resume(ticket: string): { connection: string } | null;
@@ -93,6 +99,7 @@ export interface ChannelInstancePort {
     maxChannels: number;
     open(channelId: string): void | Promise<void>;
     reserve(channelId: string): ChannelLease | null | Promise<ChannelLease | null>;
+    reserveParty?(channelId: string, size: number): PartyLease | null | Promise<PartyLease | null>;
     reserveIfReset?(channelId: string): ChannelLease | null | Promise<ChannelLease | null>;
     retire(channelId: string): boolean | Promise<boolean>;
 }
@@ -158,6 +165,10 @@ export function createChannelDirectory(options: {
     ready: Promise<void>;
     registerInstance(port: ChannelInstancePort): Promise<void>;
     setAccepting(instanceId: string, accepting: boolean): Promise<boolean>;
+    assign(options: {
+        partySize: number;
+        previousChannelId?: string;
+    }): Promise<({ status: 'assigned'; route: ChannelRoute } & PartyLease) | { status: 'full' | 'unavailable' }>;
     assign(options?: {
         previousChannelId?: string;
     }): Promise<({ status: 'assigned'; route: ChannelRoute } & ChannelLease) | { status: 'full' | 'unavailable' }>;
@@ -171,6 +182,7 @@ export function createMemoryChannelInstance<Runtime extends { close(): void }>(o
     createChannel(channelId: string): Runtime;
     seatOptions: ChannelSeatOptions;
 }): ChannelInstancePort & {
+    reserveParty(channelId: string, size: number): PartyLease | null;
     get(channelId: string): { runtime: Runtime; seats: ChannelSeats } | null;
 };
 
