@@ -5,6 +5,43 @@ import { createChannelDirectory, createMemoryChannelInstance, createRelayRuntime
 
 let now = 1000;
 let sequence = 0;
+// A single vacancy must never split a party. Exercise a competing admission,
+// a cancelled trip and the expiry boundary with the published channel adapter.
+{
+    let at = 1000;
+    const INSTANCE = createMemoryChannelInstance({
+        id: 'plaza',
+        maxChannels: 2,
+        seatOptions: { capacity: 3, reservationMs: 100, now: () => at },
+        createChannel: () => ({ close() {} }),
+    });
+    const DIRECTORY = createChannelDirectory({
+        instances: [INSTANCE],
+        maxChannels: 2,
+        placements: ['a', 'b'].map((channelId) => ({ channelId, instanceId: INSTANCE.id })),
+    });
+    await DIRECTORY.ready;
+    const A = INSTANCE.get('a').seats,
+        B = INSTANCE.get('b').seats;
+    A.claim(A.reserve().ticket);
+    A.claim(A.reserve().ticket);
+    const [PAIR, FULL] = await Promise.all([DIRECTORY.assign({ partySize: 2 }), DIRECTORY.assign({ partySize: 2 })]);
+    assert.equal(PAIR.route.channelId, 'b');
+    assert.equal(FULL.status, 'full');
+    assert.equal(A.size, 2);
+    assert.equal(B.size, 2);
+    assert.equal(new Set(PAIR.tickets).size, 2);
+    assert.equal(B.cancelParty(PAIR.tickets), 2);
+    const RETRY = await DIRECTORY.assign({ partySize: 2 });
+    assert.ok(B.claim(RETRY.tickets[0]));
+    assert.equal(B.claim(RETRY.tickets[0]), null);
+    assert.equal(B.cancelParty(RETRY.tickets), 1);
+    const LAST = await DIRECTORY.assign({ partySize: 2 });
+    at = LAST.expiresAt;
+    assert.equal(B.claim(LAST.tickets[1]), null);
+    assert.equal(B.size, 1);
+    console.log('Party admission: atomic routing, contention, rollback, single use and TTL PASS');
+}
 const SERVERS = [];
 const HOSTS = [];
 const ROUTES = new Map();

@@ -3,6 +3,12 @@ export function createChannelSeats(options) {
     return createSeats(options);
 }
 
+function assertPartySize(size) {
+    if (!Number.isSafeInteger(size) || size < 2) {
+        throw new RangeError('A party must contain at least two players');
+    }
+}
+
 function createSeats(
     { capacity, reservationMs = 12_000, reconnectMs = 30_000, now = Date.now, token = () => crypto.randomUUID() },
     entries = [],
@@ -24,6 +30,31 @@ function createSeats(
                 SEATS.delete(KEY);
             }
         }
+    }
+    function reserveParty(size) {
+        assertPartySize(size);
+        const AT = now();
+        sweep(AT);
+        if (size > capacity - SEATS.size) {
+            return null;
+        }
+        // Issue every ticket before publishing any seat. The issuer may throw or repeat a token.
+        const TICKETS = new Set();
+        for (let i = 0; i < size; i++) {
+            const TICKET = token();
+            if (!validSeatToken(TICKET) || SEATS.has(TICKET) || TICKETS.has(TICKET)) {
+                throw new Error('Invalid or duplicate seat ticket');
+            }
+            TICKETS.add(TICKET);
+        }
+        const EXPIRES_AT = AT + reservationMs;
+        for (const TICKET of TICKETS) {
+            SEATS.set(TICKET, { phase: 'reserved', expiresAt: EXPIRES_AT });
+        }
+        return { tickets: [...TICKETS], expiresAt: EXPIRES_AT };
+    }
+    function cancel(ticket) {
+        return SEATS.get(ticket)?.phase === 'reserved' && SEATS.delete(ticket);
     }
     function activate(key) {
         const CONNECTION = token();
@@ -82,6 +113,20 @@ function createSeats(
             SEATS.set(TICKET, { phase: 'reserved', expiresAt: EXPIRES_AT });
             return { ticket: TICKET, expiresAt: EXPIRES_AT };
         },
+        reserveParty,
+        cancelParty(tickets) {
+            if (!Array.isArray(tickets)) {
+                throw new TypeError('Expected a list of party tickets');
+            }
+            sweep(now());
+            let count = 0;
+            for (const TICKET of tickets) {
+                if (cancel(TICKET)) {
+                    count++;
+                }
+            }
+            return count;
+        },
         claim(ticket) {
             sweep(now());
             return SEATS.get(ticket)?.phase === 'reserved' ? { connection: activate(ticket) } : null;
@@ -103,9 +148,7 @@ function createSeats(
             }
             return true;
         },
-        cancel(ticket) {
-            return SEATS.get(ticket)?.phase === 'reserved' && SEATS.delete(ticket);
-        },
+        cancel,
     };
 }
 
@@ -242,6 +285,7 @@ export function createChannelDirectory({
             !Number.isSafeInteger(port.maxChannels) ||
             port.maxChannels < 1 ||
             ['open', 'reserve', 'retire'].some((name) => typeof port[name] !== 'function') ||
+            (port.reserveParty !== undefined && typeof port.reserveParty !== 'function') ||
             (port.reserveIfReset !== undefined && typeof port.reserveIfReset !== 'function')
         ) {
             throw new TypeError('Invalid channel instance');
@@ -305,9 +349,33 @@ export function createChannelDirectory({
                 return true;
             });
         },
-        assign({ previousChannelId } = {}) {
+        assign({ previousChannelId, partySize } = {}) {
             return serialized(async () => {
                 await READY;
+                const PARTY = partySize !== undefined;
+                if (PARTY) {
+                    assertPartySize(partySize);
+                }
+                async function reserve(port, channelId) {
+                    if (!PARTY) {
+                        return port.reserve(channelId);
+                    }
+                    const LEASE = await port.reserveParty(channelId, partySize);
+                    if (LEASE === null) {
+                        return null;
+                    }
+                    const TICKETS = LEASE?.tickets;
+                    if (
+                        !Array.isArray(TICKETS) ||
+                        TICKETS.length !== partySize ||
+                        new Set(TICKETS).size !== partySize ||
+                        !TICKETS.every(validSeatToken) ||
+                        !Number.isFinite(LEASE.expiresAt)
+                    ) {
+                        throw new Error('Invalid party lease');
+                    }
+                    return { tickets: TICKETS, expiresAt: LEASE.expiresAt };
+                }
                 const PREVIOUS_ROUTE = CHANNELS.get(previousChannelId);
                 let unavailable = false;
                 for (const ROUTE of CHANNELS.values()) {
@@ -315,7 +383,7 @@ export function createChannelDirectory({
                         continue;
                     }
                     try {
-                        const LEASE = await HOSTS.get(ROUTE.instanceId).port.reserve(ROUTE.channelId);
+                        const LEASE = await reserve(HOSTS.get(ROUTE.instanceId).port, ROUTE.channelId);
                         if (LEASE) {
                             return { status: 'assigned', route: ROUTE, ...LEASE };
                         }
@@ -329,7 +397,7 @@ export function createChannelDirectory({
                     }
                     try {
                         const ROUTE = await open(CHANNEL_ID, HOST);
-                        const LEASE = await HOST.port.reserve(CHANNEL_ID);
+                        const LEASE = await reserve(HOST.port, CHANNEL_ID);
                         if (LEASE) {
                             return { status: 'assigned', route: ROUTE, ...LEASE };
                         }
@@ -341,7 +409,7 @@ export function createChannelDirectory({
                 const PREVIOUS_HOST = PREVIOUS_ROUTE
                     ? HOSTS.get(PREVIOUS_ROUTE.instanceId)
                     : OPENING.get(previousChannelId);
-                if (PREVIOUS_HOST?.accepting && PREVIOUS_HOST.port.reserveIfReset) {
+                if (!PARTY && PREVIOUS_HOST?.accepting && PREVIOUS_HOST.port.reserveIfReset) {
                     try {
                         const ROUTE = PREVIOUS_ROUTE ?? (await open(previousChannelId, PREVIOUS_HOST));
                         const LEASE = await PREVIOUS_HOST.port.reserveIfReset(ROUTE.channelId);
@@ -353,12 +421,18 @@ export function createChannelDirectory({
                     }
                 }
                 const CANDIDATES = [...HOSTS.values()]
-                    .filter(({ port, count, accepting }) => accepting && count < port.maxChannels)
+                    .filter(
+                        ({ port, count, accepting }) =>
+                            accepting && count < port.maxChannels && (!PARTY || port.reserveParty),
+                    )
                     .map(({ port, count }) => ({
                         id: port.id,
                         channels: count,
                         maxChannels: port.maxChannels,
                     }));
+                if (PARTY && !CANDIDATES.length && ![...HOSTS.values()].some(({ port }) => port.reserveParty)) {
+                    return { status: 'unavailable' };
+                }
                 if (CHANNELS.size + OPENING.size >= LIMIT || !CANDIDATES.length) {
                     return { status: unavailable ? 'unavailable' : 'full' };
                 }
@@ -369,7 +443,7 @@ export function createChannelDirectory({
                 }
                 try {
                     const ROUTE = await open(nextChannelId(), HOST);
-                    const LEASE = await HOST.port.reserve(ROUTE.channelId);
+                    const LEASE = await reserve(HOST.port, ROUTE.channelId);
                     return LEASE ? { status: 'assigned', route: ROUTE, ...LEASE } : { status: 'full' };
                 } catch {
                     return { status: 'unavailable' };
@@ -407,6 +481,13 @@ export function createMemoryChannelInstance({ id, maxChannels, createChannel, se
         throw new RangeError('Invalid instance capacity');
     }
     const CHANNELS = new Map();
+    function seatsOf(channelId) {
+        const CHANNEL = CHANNELS.get(channelId);
+        if (!CHANNEL) {
+            throw new Error('Channel unavailable');
+        }
+        return CHANNEL.seats;
+    }
     return {
         id,
         maxChannels,
@@ -424,11 +505,10 @@ export function createMemoryChannelInstance({ id, maxChannels, createChannel, se
             return CHANNELS.get(channelId) ?? null;
         },
         reserve(channelId) {
-            const CHANNEL = CHANNELS.get(channelId);
-            if (!CHANNEL) {
-                throw new Error('Channel unavailable');
-            }
-            return CHANNEL.seats.reserve();
+            return seatsOf(channelId).reserve();
+        },
+        reserveParty(channelId, size) {
+            return seatsOf(channelId).reserveParty(size);
         },
         retire(channelId) {
             const CHANNEL = CHANNELS.get(channelId);
