@@ -176,7 +176,7 @@
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.69.6";
+  var VERSION = "0.69.7";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
@@ -4658,23 +4658,23 @@
         throw new RangeError("Invalid codec limit");
       }
     }
-    const ENCODER22 = new TextEncoder(), DECODER22 = new TextDecoder("utf-8", {
+    const ENCODER23 = new TextEncoder(), DECODER23 = new TextDecoder("utf-8", {
       fatal: true,
       ignoreBOM: true
     });
     let textScratch = new Uint8Array(0);
     function decodeText(bytes22) {
       if (typeof SharedArrayBuffer !== "function" || !(bytes22.buffer instanceof SharedArrayBuffer)) {
-        return DECODER22.decode(bytes22);
+        return DECODER23.decode(bytes22);
       }
       if (bytes22.byteLength > SCRATCH_LIMIT) {
-        return DECODER22.decode(bytes22.slice());
+        return DECODER23.decode(bytes22.slice());
       }
       if (textScratch.length < bytes22.byteLength) {
         textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes22.byteLength, textScratch.length * 2)));
       }
       textScratch.set(bytes22);
-      return DECODER22.decode(textScratch.subarray(0, bytes22.byteLength));
+      return DECODER23.decode(textScratch.subarray(0, bytes22.byteLength));
     }
     function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
       count: 0
@@ -4692,7 +4692,7 @@
         return Object.is(value, -0) ? 0 : value;
       }
       if (typeof value === "string") {
-        if (DECODER22.decode(ENCODER22.encode(value)) !== value) {
+        if (DECODER23.decode(ENCODER23.encode(value)) !== value) {
           throw new TypeError("Invalid Unicode string");
         }
         return value;
@@ -4746,7 +4746,7 @@
           throw new TypeError("Invalid Unicode string");
         }
       }
-      data = ENCODER22.encode(value);
+      data = ENCODER23.encode(value);
       if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
         STRING_CACHE.set(value, data);
         cachedStringBytes += data.length;
@@ -4768,7 +4768,7 @@
     function encodeTo(value, out) {
       const OUT = out;
       if (format === "json") {
-        const BYTES = ENCODER22.encode(JSON.stringify(normalize(value)));
+        const BYTES = ENCODER23.encode(JSON.stringify(normalize(value)));
         if (BYTES.length > maxBytes) {
           throw new RangeError("Codec byte budget exceeded");
         }
@@ -7291,7 +7291,7 @@
       resolve = yes;
       reject = no;
     });
-    const CLOSE = () => {
+    const CLOSE2 = () => {
       if (disposed) {
         return;
       }
@@ -7299,7 +7299,7 @@
       clearTimeout(timer);
       clearTimeout(iceTimer);
       unsubscribe?.();
-      signal?.removeEventListener("abort", CLOSE);
+      signal?.removeEventListener("abort", CLOSE2);
       transport?.close();
       pc.close();
       if (!settled) {
@@ -7316,9 +7316,9 @@
         settled = true;
         reject(error);
       }
-      CLOSE();
+      CLOSE2();
     };
-    signal?.addEventListener("abort", CLOSE, {
+    signal?.addEventListener("abort", CLOSE2, {
       once: true
     });
     const SEND = (message) => Promise.resolve(signaler.send(remoteId, message));
@@ -7338,7 +7338,7 @@
       resolve({
         transport,
         peerConnection: pc,
-        close: CLOSE
+        close: CLOSE2
       });
     };
     const CHANNEL = (value) => {
@@ -7430,7 +7430,7 @@
             }
           }
         } else if (MESSAGE?.type === "bye") {
-          CLOSE();
+          CLOSE2();
         }
       }).catch(FAIL);
     });
@@ -10050,6 +10050,9 @@
       ]
     }
   });
+  var CHUNK_BYTES = 12 * 1024;
+  var ENCODER22 = new TextEncoder();
+  var DECODER22 = new TextDecoder("utf-8", { fatal: true });
 
   // dist/deterministic.js
   function integer3(value, name, min = 0, max = 4294967295) {
@@ -10153,23 +10156,23 @@
         throw new RangeError("Invalid codec limit");
       }
     }
-    const ENCODER22 = new TextEncoder(), DECODER22 = new TextDecoder("utf-8", {
+    const ENCODER23 = new TextEncoder(), DECODER23 = new TextDecoder("utf-8", {
       fatal: true,
       ignoreBOM: true
     });
     let textScratch = new Uint8Array(0);
     function decodeText(bytes22) {
       if (typeof SharedArrayBuffer !== "function" || !(bytes22.buffer instanceof SharedArrayBuffer)) {
-        return DECODER22.decode(bytes22);
+        return DECODER23.decode(bytes22);
       }
       if (bytes22.byteLength > SCRATCH_LIMIT2) {
-        return DECODER22.decode(bytes22.slice());
+        return DECODER23.decode(bytes22.slice());
       }
       if (textScratch.length < bytes22.byteLength) {
         textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT2, Math.max(bytes22.byteLength, textScratch.length * 2)));
       }
       textScratch.set(bytes22);
-      return DECODER22.decode(textScratch.subarray(0, bytes22.byteLength));
+      return DECODER23.decode(textScratch.subarray(0, bytes22.byteLength));
     }
     function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
       count: 0
@@ -10187,7 +10190,7 @@
         return Object.is(value, -0) ? 0 : value;
       }
       if (typeof value === "string") {
-        if (DECODER22.decode(ENCODER22.encode(value)) !== value) {
+        if (DECODER23.decode(ENCODER23.encode(value)) !== value) {
           throw new TypeError("Invalid Unicode string");
         }
         return value;
@@ -10241,7 +10244,7 @@
           throw new TypeError("Invalid Unicode string");
         }
       }
-      data = ENCODER22.encode(value);
+      data = ENCODER23.encode(value);
       if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
         STRING_CACHE.set(value, data);
         cachedStringBytes += data.length;
@@ -10263,7 +10266,7 @@
     function encodeTo(value, out) {
       const OUT = out;
       if (format === "json") {
-        const BYTES = ENCODER22.encode(JSON.stringify(normalize(value)));
+        const BYTES = ENCODER23.encode(JSON.stringify(normalize(value)));
         if (BYTES.length > maxBytes) {
           throw new RangeError("Codec byte budget exceeded");
         }
