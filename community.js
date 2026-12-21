@@ -406,7 +406,12 @@ function openCommunityShowcase(connection, { src, title, tips, ready, start }) {
       return;
     }
     try {
-      if (!ready(FRAME.contentWindow)) {
+      const DEMO_WINDOW = FRAME.contentWindow;
+      const FAILURE = DEMO_WINDOW?.BloomGameLoader?.failure;
+      if (FAILURE) {
+        throw FAILURE;
+      }
+      if (!DEMO_WINDOW || DEMO_WINDOW.location.href === "about:blank" || !ready(DEMO_WINDOW)) {
         animation = requestAnimationFrame(poll);
         return;
       }
@@ -424,16 +429,10 @@ function openCommunityShowcase(connection, { src, title, tips, ready, start }) {
       }
     }
   }
-  FRAME.addEventListener(
-    "load",
-    () => {
-      animation = requestAnimationFrame(poll);
-    },
-    { once: true, signal: SIGNAL }
-  );
   FRAME.src = DEMO.href;
   document.body.append(ROOT);
   ROOT.showModal();
+  animation = requestAnimationFrame(poll);
 }
 
 // modules/community/index.js
