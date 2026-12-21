@@ -61,11 +61,11 @@ function retainRemoved(next, previous, { origin, timeMs, nowMs, delayMs }) {
   if (!delayMs) {
     return;
   }
-  for (const [ID, OLD] of previous) {
-    if (!next.has(ID)) {
+  for (const [ID2, OLD] of previous) {
+    if (!next.has(ID2)) {
       const REMOVED_AT = Number.isFinite(OLD.removedAt) ? OLD.removedAt : origin + timeMs;
       if (nowMs - delayMs < REMOVED_AT) {
-        next.set(ID, {
+        next.set(ID2, {
           ...OLD,
           removedAt: REMOVED_AT
         });
@@ -1346,9 +1346,9 @@ var PresentationRuntime = class {
     }
     this.#frameSerial++;
     this.#previewSelection = NEXT;
-    for (const ID of this.#preview.keys()) {
-      if (!NEXT.has(ID) || NEXT.get(ID) !== this.#preview.get(ID).generation) {
-        this.#preview.delete(ID);
+    for (const ID2 of this.#preview.keys()) {
+      if (!NEXT.has(ID2) || NEXT.get(ID2) !== this.#preview.get(ID2).generation) {
+        this.#preview.delete(ID2);
       }
     }
   }
@@ -1361,21 +1361,21 @@ var PresentationRuntime = class {
   releasePreview(nowMs) {
     nowMs = this.#clock(nowMs);
     if (this.#delayMs) {
-      for (const [ID, PREVIEW] of this.#preview) {
+      for (const [ID2, PREVIEW] of this.#preview) {
         if (PREVIEW.releaseAt !== void 0) {
           continue;
         }
-        const TRACK = this.#tracks.get(ID);
+        const TRACK = this.#tracks.get(ID2);
         if (!TRACK || TRACK.generation !== PREVIEW.generation) {
           continue;
         }
-        const PAUSED = this.#pausedView?.items.get(ID), FROZEN = PAUSED?.generation === PREVIEW.generation ? captureRenderData(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
+        const PAUSED = this.#pausedView?.items.get(ID2), FROZEN = PAUSED?.generation === PREVIEW.generation ? captureRenderData(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
         inferStateResets(PREVIEW.plan.policies, FROZEN ?? PREVIEW.target, TRACK.target, RESET);
         for (const I of RESET) {
           FROM[I] = TRACK.target.values[I];
         }
         const DISPLAY_TIME = this.#playhead ? this.#displayTime(nowMs) : null, RELEASE_AT = this.#playhead ? Infinity : Math.max(nowMs, this.#origin + TRACK.timeMs + this.#delayMs), START = this.#playhead ? DISPLAY_TIME : nowMs, END = this.#playhead ? Math.max(DISPLAY_TIME, TRACK.timeMs) : RELEASE_AT;
-        this.#preview.set(ID, {
+        this.#preview.set(ID2, {
           ...PREVIEW,
           from: FROM,
           target: TRACK.target,
@@ -1390,8 +1390,8 @@ var PresentationRuntime = class {
       this.#now = nowMs;
       return;
     }
-    for (const [ID, PREVIEW] of this.#preview) {
-      const TRACK = this.#tracks.get(ID);
+    for (const [ID2, PREVIEW] of this.#preview) {
+      const TRACK = this.#tracks.get(ID2);
       if (!TRACK || TRACK.generation !== PREVIEW.generation) {
         continue;
       }
@@ -2031,8 +2031,8 @@ var PresentationRuntime = class {
       forEach: (visit) => {
         CHECK();
         if (this.#pausedView) {
-          for (const [ID, ITEM] of this.#pausedView.items) {
-            visit(ITEM.model, ID, ITEM.generation);
+          for (const [ID2, ITEM] of this.#pausedView.items) {
+            visit(ITEM.model, ID2, ITEM.generation);
           }
           return;
         }
@@ -2327,7 +2327,7 @@ function limits(options = {}) {
   return Object.freeze(RESULT);
 }
 function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
-  const ID = identifier(group.id);
+  const ID2 = identifier(group.id);
   const EPOCH = integer(group.epoch, "epoch");
   const HOST_ID = identifier(group.hostId);
   if (!Array.isArray(group.players) || !group.players.length || group.players.length > maxPlayers) {
@@ -2339,7 +2339,7 @@ function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
     throw new TypeError("Invalid region roster");
   }
   return Object.freeze({
-    id: ID,
+    id: ID2,
     epoch: EPOCH,
     hostId: HOST_ID,
     ...HOST_KIND === "server" ? { hostKind: HOST_KIND } : {},
@@ -2476,20 +2476,20 @@ var RegionInputHost = class _RegionInputHost {
     if (!Array.isArray(ADMISSIONS) || !Array.isArray(SEQUENCES) || !Array.isArray(RESERVED_THROUGH) || !Array.isArray(PENDING) || ADMISSIONS.length > LIMIT.maxPlayers - this.#players.ids.length || SEQUENCES.length > LIMIT.maxPlayers || RESERVED_THROUGH.length !== (LIMIT.reservationWindowTicks ? SEQUENCES.length : 0) || PENDING.length > LIMIT.maxPendingCommands) {
       throw new TypeError("Invalid region recovery state");
     }
-    for (const [ID, TICK2] of ADMISSIONS) {
-      authorizeAdmission(this.#players, this.#group, LIMIT.maxPlayers, ID, TICK2, 0);
+    for (const [ID2, TICK2] of ADMISSIONS) {
+      authorizeAdmission(this.#players, this.#group, LIMIT.maxPlayers, ID2, TICK2, 0);
     }
-    for (const [ID, SEQUENCE] of SEQUENCES) {
-      if (!this.isPlayerActive(ID) || this.#sequences.has(ID)) {
+    for (const [ID2, SEQUENCE] of SEQUENCES) {
+      if (!this.isPlayerActive(ID2) || this.#sequences.has(ID2)) {
         throw new RangeError("Invalid recovery high-water player");
       }
-      this.#sequences.set(ID, integer(SEQUENCE, "recovery sequence"));
+      this.#sequences.set(ID2, integer(SEQUENCE, "recovery sequence"));
     }
-    for (const [ID, TICK2] of RESERVED_THROUGH) {
-      if (!this.#sequences.has(ID) || this.#reservedThrough.has(ID)) {
+    for (const [ID2, TICK2] of RESERVED_THROUGH) {
+      if (!this.#sequences.has(ID2) || this.#reservedThrough.has(ID2)) {
         throw new RangeError("Invalid recovery reservation player");
       }
-      this.#reservedThrough.set(ID, integer(TICK2, "recovery reservation"));
+      this.#reservedThrough.set(ID2, integer(TICK2, "recovery reservation"));
     }
     const PENDING_SEQUENCES = /* @__PURE__ */ new Map();
     for (const [TICK2, PLAYER_ID, SEQUENCE, PAYLOAD] of PENDING) {
@@ -2507,8 +2507,8 @@ var RegionInputHost = class _RegionInputHost {
         payload: Uint8Array.from(PAYLOAD, (byte) => integer(byte, "pending byte", 0, 255))
       });
     }
-    for (const [ID, SEQUENCE] of PENDING_SEQUENCES) {
-      if (this.#sequences.get(ID) !== SEQUENCE) {
+    for (const [ID2, SEQUENCE] of PENDING_SEQUENCES) {
+      if (this.#sequences.get(ID2) !== SEQUENCE) {
         throw new RangeError("Incomplete region recovery pending sequence");
       }
     }
@@ -4665,7 +4665,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.69.6";
+var VERSION = "0.69.7";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -6578,8 +6578,8 @@ var RollbackSession = class {
     this._send(peer, W.finish());
   }
   _sendClock(peer, now, replyTo) {
-    const ID = this._nextSequence();
-    const W = beginPacket(TYPE.CLOCK, ID, this._wireTag);
+    const ID2 = this._nextSequence();
+    const W = beginPacket(TYPE.CLOCK, ID2, this._wireTag);
     W.u32(this.tick);
     W.i32(this.confirmedTick);
     W.i32(this._through[peer.index]);
@@ -6588,7 +6588,7 @@ var RollbackSession = class {
     const DATA = W.finish();
     if (this._send(peer, DATA)) {
       if (replyTo === void 0) {
-        peer.pendingPings.set(ID, now);
+        peer.pendingPings.set(ID2, now);
         peer.lastSent = now;
       }
       while (peer.pendingPings.size > 32) {
@@ -7522,17 +7522,17 @@ var RollbackSession = class {
         throw new Error("resume input suffix shape");
       }
       for (let p = 0; p < this.players.length; p++) {
-        const ID = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK2);
-        if (INCOMING?.playerId !== ID || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK2 < this.confirmedBoundary || ID === this.localPlayerId) || KNOWN && !frameEqual(KNOWN, INCOMING)) {
+        const ID2 = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK2);
+        if (INCOMING?.playerId !== ID2 || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK2 < this.confirmedBoundary || ID2 === this.localPlayerId) || KNOWN && !frameEqual(KNOWN, INCOMING)) {
           throw new Error("resume input conflicts with retained agreement");
         }
         for (const COMMAND of INCOMING.commands) {
-          SEQUENCES.set(ID, Math.max(SEQUENCES.get(ID), COMMAND.sequence));
+          SEQUENCES.set(ID2, Math.max(SEQUENCES.get(ID2), COMMAND.sequence));
         }
       }
     }
-    for (const ID of this.players) {
-      if (bootstrap.commandSequences?.[ID] !== SEQUENCES.get(ID)) {
+    for (const ID2 of this.players) {
+      if (bootstrap.commandSequences?.[ID2] !== SEQUENCES.get(ID2)) {
         throw new Error("resume command sequence conflicts with retained agreement");
       }
     }
@@ -9811,6 +9811,491 @@ function createAuthorityTickClock({
   });
 }
 
+// modules/multiplayer/mesh-command-wire.js
+var FORMAT = 1;
+var HEADER_BYTES2 = 13;
+var DIGEST_BYTES = 32;
+var MAX_ROWS = 256;
+var MAX_SEQUENCE_BYTES = 8;
+var MAX_MANIFEST_BYTES = HEADER_BYTES2 + MAX_ROWS * (1 + MAX_SEQUENCE_BYTES) + DIGEST_BYTES;
+var UINT32_MAX = 4294967295;
+function uint(value, max) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > max) {
+    throw new RangeError("Mesh command wire integer outside range");
+  }
+  return value;
+}
+function checkMeshPayloadBytes(payloadBytes) {
+  if (!Number.isInteger(payloadBytes) || payloadBytes < 1 || payloadBytes > 65535) {
+    throw new RangeError("Mesh payloadBytes must fit a nonempty region command");
+  }
+}
+function assertPayload(payload, payloadBytes) {
+  if (!(payload instanceof Uint8Array) || payload.length !== payloadBytes) {
+    throw new TypeError("Mesh command payload length mismatch");
+  }
+}
+function varUintLength(value) {
+  uint(value, Number.MAX_SAFE_INTEGER);
+  let bytes2 = 1;
+  while (value >= 128) {
+    value = Math.floor(value / 128);
+    bytes2 += 1;
+  }
+  return bytes2;
+}
+function writeSequence(bytes2, start, sequence) {
+  while (sequence >= 128) {
+    bytes2[start++] = sequence % 128 + 128;
+    sequence = Math.floor(sequence / 128);
+  }
+  bytes2[start++] = sequence;
+  return start;
+}
+function readSequence(bytes2, start) {
+  let sequence = 0;
+  let multiplier = 1;
+  for (let at = start; at < Math.min(bytes2.length, start + MAX_SEQUENCE_BYTES); at += 1) {
+    const VALUE = bytes2[at];
+    sequence += (VALUE & 127) * multiplier;
+    if (VALUE < 128) {
+      uint(sequence, Number.MAX_SAFE_INTEGER);
+      if (at + 1 - start !== varUintLength(sequence)) {
+        throw new Error("Non-canonical mesh sequence");
+      }
+      return { sequence, end: at + 1 };
+    }
+    multiplier *= 128;
+  }
+  throw new Error("Incomplete mesh sequence");
+}
+function checkRefs(rows) {
+  if (!Array.isArray(rows) || rows.length > MAX_ROWS) {
+    throw new RangeError("Mesh seal rows");
+  }
+  const SEEN = /* @__PURE__ */ new Set();
+  for (const { playerIndex: PLAYER_INDEX, sequence: SEQUENCE } of rows) {
+    uint(PLAYER_INDEX, 255);
+    uint(SEQUENCE, Number.MAX_SAFE_INTEGER);
+    const KEY = PLAYER_INDEX + ":" + SEQUENCE;
+    if (SEEN.has(KEY)) {
+      throw new Error("Duplicate mesh reference");
+    }
+    SEEN.add(KEY);
+  }
+}
+function envelope({ epoch, tick, rows }) {
+  uint(epoch, UINT32_MAX);
+  uint(tick, UINT32_MAX - 1);
+  checkRefs(rows);
+  const ROWS_BYTES = rows.reduce((size, { sequence }) => size + 1 + varUintLength(sequence), 0);
+  const HEADER2 = new Uint8Array(HEADER_BYTES2 + ROWS_BYTES);
+  const VIEW = new DataView(HEADER2.buffer);
+  VIEW.setUint8(0, FORMAT);
+  VIEW.setUint32(1, epoch);
+  VIEW.setUint32(5, tick);
+  VIEW.setUint16(9, rows.length);
+  VIEW.setUint16(11, ROWS_BYTES);
+  let at = HEADER_BYTES2;
+  for (const { playerIndex: PLAYER_INDEX, sequence: SEQUENCE } of rows) {
+    HEADER2[at++] = PLAYER_INDEX;
+    at = writeSequence(HEADER2, at, SEQUENCE);
+  }
+  return HEADER2;
+}
+function readEnvelope(frame, epoch) {
+  if (!(frame instanceof Uint8Array) || frame.length < HEADER_BYTES2) {
+    throw new Error("Truncated mesh manifest");
+  }
+  const VIEW = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  if (VIEW.getUint8(0) !== FORMAT || VIEW.getUint32(1) !== epoch) {
+    throw new Error("Mesh manifest version or epoch mismatch");
+  }
+  const TICK2 = uint(VIEW.getUint32(5), UINT32_MAX - 1);
+  const COUNT = uint(VIEW.getUint16(9), MAX_ROWS);
+  const END = HEADER_BYTES2 + VIEW.getUint16(11);
+  if (frame.length !== END + (COUNT ? DIGEST_BYTES : 0)) {
+    throw new Error("Incorrect mesh manifest size");
+  }
+  const HEADER2 = frame.subarray(0, END);
+  let at = HEADER_BYTES2;
+  const ROWS = [];
+  for (let i = 0; i < COUNT; i += 1) {
+    if (at >= END) {
+      throw new Error("Incomplete mesh slot");
+    }
+    const PLAYER_INDEX = HEADER2[at++];
+    const { sequence: SEQUENCE, end: NEXT } = readSequence(HEADER2, at);
+    ROWS.push({ playerIndex: PLAYER_INDEX, sequence: SEQUENCE });
+    at = NEXT;
+  }
+  if (at !== END) {
+    throw new Error("Trailing mesh references");
+  }
+  checkRefs(ROWS);
+  return { tick: TICK2, rows: ROWS, header: HEADER2, digest: frame.subarray(END) };
+}
+async function digestFor(header, payloads, payloadBytes) {
+  if (payloads.length === 0) {
+    return new Uint8Array();
+  }
+  const BYTES = new Uint8Array(header.length + payloads.length * payloadBytes);
+  BYTES.set(header);
+  payloads.forEach((payload, i) => {
+    assertPayload(payload, payloadBytes);
+    BYTES.set(payload, header.length + i * payloadBytes);
+  });
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", BYTES));
+}
+async function encodeMeshCommandManifest({ epoch, tick, rows, payloadBytes }) {
+  checkMeshPayloadBytes(payloadBytes);
+  const HEADER2 = envelope({ epoch, tick, rows });
+  const DIGEST = await digestFor(
+    HEADER2,
+    rows.map(({ payload }) => payload),
+    payloadBytes
+  );
+  const FRAME = new Uint8Array(HEADER2.length + DIGEST.length);
+  FRAME.set(HEADER2);
+  FRAME.set(DIGEST, HEADER2.length);
+  return FRAME;
+}
+async function reconstructMeshCommandManifest({ frame, epoch, getPayload, getExactPayloads, payloadBytes }) {
+  checkMeshPayloadBytes(payloadBytes);
+  const { tick: TICK2, rows: ROWS, header: HEADER2, digest: DIGEST } = readEnvelope(frame, epoch);
+  const VERIFY = async (payloads2) => {
+    if (!Array.isArray(payloads2) || payloads2.length !== ROWS.length || payloads2.some((payload) => !payload)) {
+      return false;
+    }
+    const ACTUAL = await digestFor(HEADER2, payloads2, payloadBytes);
+    return ACTUAL.every((byte, i) => byte === DIGEST[i]);
+  };
+  let payloads = ROWS.map(({ playerIndex, sequence }) => getPayload(TICK2, playerIndex, sequence));
+  if (!await VERIFY(payloads)) {
+    payloads = await getExactPayloads(TICK2);
+    if (!await VERIFY(payloads)) {
+      throw new Error("Exact host manifest repair failed");
+    }
+  }
+  return {
+    tick: TICK2,
+    commands: ROWS.map((row, order) => ({
+      tick: TICK2,
+      ...row,
+      order,
+      payload: payloads[order].slice()
+    }))
+  };
+}
+
+// modules/multiplayer/mesh-command-receiver.js
+var MAX_PENDING = 512;
+var MAX_WAITING_SEALS = 24;
+var MAX_LOOKAHEAD_TICKS = 36;
+var ID = (tick, index, sequence) => tick + ":" + index + ":" + sequence;
+var MeshCommandReceiver = class {
+  #epoch;
+  #readBinding;
+  #payloadBytes;
+  #validCommand;
+  #deliverProvisional;
+  #deliverCanonical;
+  #requestExact;
+  #pending = /* @__PURE__ */ new Map();
+  #queue = Promise.resolve();
+  #queued = 0;
+  #cursor;
+  #closed = false;
+  constructor({
+    epoch,
+    startTick,
+    readBinding,
+    deliverProvisional,
+    deliverCanonical,
+    requestExact,
+    payloadBytes,
+    validCommand
+  }) {
+    checkMeshPayloadBytes(payloadBytes);
+    this.#payloadBytes = payloadBytes;
+    this.#validCommand = validCommand;
+    if (typeof validCommand !== "function" || !Number.isSafeInteger(epoch) || epoch > 4294967295 || epoch < 0 || !Number.isSafeInteger(startTick) || startTick < 0 || typeof readBinding !== "function" || typeof deliverProvisional !== "function" || typeof deliverCanonical !== "function" || typeof requestExact !== "function") {
+      throw new TypeError("Invalid mesh receiver adapter");
+    }
+    this.#epoch = epoch;
+    this.#cursor = startTick;
+    this.#readBinding = readBinding;
+    this.#deliverProvisional = deliverProvisional;
+    this.#deliverCanonical = deliverCanonical;
+    this.#requestExact = requestExact;
+  }
+  direct(sender, { tick, sequence, payload } = {}) {
+    if (this.#closed || !Number.isSafeInteger(tick) || tick < this.#cursor || tick - this.#cursor >= MAX_LOOKAHEAD_TICKS || !Number.isSafeInteger(sequence) || sequence < 0 || !(payload instanceof Uint8Array) || payload.length !== this.#payloadBytes || !this.#validCommand(payload)) {
+      return false;
+    }
+    const BINDING = this.#readBinding(sender);
+    if (!BINDING || BINDING.epoch !== this.#epoch || !Number.isInteger(BINDING.playerIndex) || BINDING.playerIndex < 0 || BINDING.playerIndex > 255 || !Number.isSafeInteger(BINDING.activeAt) || tick < BINDING.activeAt) {
+      return false;
+    }
+    const { playerIndex: PLAYER_INDEX } = BINDING;
+    const KEY = ID(tick, PLAYER_INDEX, sequence);
+    if (this.#pending.has(KEY) || this.#pending.size >= MAX_PENDING) {
+      return false;
+    }
+    const ROW = { tick, playerIndex: PLAYER_INDEX, sequence, payload: Uint8Array.from(payload) };
+    this.#pending.set(KEY, ROW);
+    this.#deliverProvisional({ ...ROW, payload: ROW.payload.slice() });
+    return true;
+  }
+  seal(frame) {
+    if (this.#closed) {
+      return Promise.resolve(false);
+    }
+    if (!(frame instanceof Uint8Array) || frame.length > MAX_MANIFEST_BYTES || this.#queued >= MAX_WAITING_SEALS) {
+      this.close();
+      return Promise.reject(new Error("Mesh seal receiver capacity or frame error"));
+    }
+    const MESSAGE = Uint8Array.from(frame);
+    this.#queued++;
+    this.#queue = this.#queue.then(async () => {
+      if (this.#closed) {
+        return false;
+      }
+      const { tick: TICK2, commands: COMMANDS } = await reconstructMeshCommandManifest({
+        frame: MESSAGE,
+        payloadBytes: this.#payloadBytes,
+        epoch: this.#epoch,
+        getPayload: (at, playerIndex, sequence) => this.#pending.get(ID(at, playerIndex, sequence))?.payload,
+        getExactPayloads: (at) => {
+          if (at !== this.#cursor || this.#closed) {
+            throw new Error("Unexpected mesh seal boundary");
+          }
+          return this.#requestExact(at);
+        }
+      });
+      if (this.#closed) {
+        return false;
+      }
+      if (TICK2 !== this.#cursor) {
+        throw new Error("Noncontiguous mesh seal");
+      }
+      if (COMMANDS.length) {
+        this.#deliverCanonical(encodeRegionCommands(this.#epoch, COMMANDS));
+      }
+      this.#deliverCanonical(encodeRegionCommandSeal(this.#epoch, TICK2, TICK2 + 1, COMMANDS.length));
+      this.#cursor++;
+      for (const [KEY, ROW] of this.#pending) {
+        if (ROW.tick <= TICK2) {
+          this.#pending.delete(KEY);
+        }
+      }
+      return true;
+    }).catch((error) => {
+      this.close();
+      throw error;
+    }).finally(() => {
+      this.#queued--;
+    });
+    return this.#queue;
+  }
+  close() {
+    this.#closed = true;
+    this.#pending.clear();
+  }
+};
+
+// modules/multiplayer/mesh-host-command-port.js
+var MAX_REPAIR_HISTORY = 24;
+var MAX_OUTGOING = 24;
+var MESH_CANONICAL_TAG = 251;
+function tagged(bytes2) {
+  const FRAME = new Uint8Array(bytes2.length + 1);
+  FRAME[0] = MESH_CANONICAL_TAG;
+  FRAME.set(bytes2, 1);
+  return FRAME;
+}
+var MeshHostCommandPort = class {
+  #sessions = /* @__PURE__ */ new Map();
+  #journal = /* @__PURE__ */ new Map();
+  #serial = Promise.resolve();
+  #generation = 0;
+  #onSeat;
+  #local;
+  #payloadBytes;
+  #sendLocal;
+  #prefix;
+  #connectionOf;
+  constructor({ onSeat = () => {
+  }, payloadBytes, sendLocal, messagePrefix, connectionOf } = {}) {
+    checkMeshPayloadBytes(payloadBytes);
+    if (typeof sendLocal !== "function" || typeof messagePrefix !== "string" || !messagePrefix || typeof connectionOf !== "function" || typeof onSeat !== "function") {
+      throw new TypeError("Invalid mesh host adapter");
+    }
+    this.#payloadBytes = payloadBytes;
+    this.#sendLocal = sendLocal;
+    this.#prefix = messagePrefix;
+    this.#connectionOf = connectionOf;
+    this.#onSeat = onSeat;
+  }
+  startLocal(peer) {
+    this.#local = peer;
+  }
+  startGuest(peer, group, boundary, send) {
+    const SOCKET = peer.socket;
+    if (!SOCKET || !Number.isSafeInteger(boundary) || this.#sessions.has(SOCKET)) {
+      return;
+    }
+    this.#sessions.set(SOCKET, {
+      boundary,
+      epoch: group.epoch,
+      lastRepair: boundary - 1,
+      queued: 0
+    });
+    if (!send({ type: this.#prefix + "-stream", groupId: group.id, epoch: group.epoch, boundary })) {
+      SOCKET.close(1012, "Mesh stream unavailable");
+    }
+  }
+  acceptProvisional(command, epoch) {
+    this.localAccepted(command, epoch);
+    return true;
+  }
+  checkpointProvisional() {
+    return [];
+  }
+  localAccepted(command, epoch) {
+    if (!this.#local?.socket) {
+      return;
+    }
+    this.#sendLocal(this.#local, {
+      type: this.#prefix + "-local-provisional",
+      epoch,
+      ...command,
+      payload: [...command.payload]
+    });
+  }
+  pong(at, host) {
+    return {
+      type: "pong",
+      at,
+      ...host ? {
+        authority: {
+          epoch: host.group.epoch,
+          tick: host.nextTick
+        }
+      } : {}
+    };
+  }
+  seatActivated(peer, info) {
+    this.#onSeat(peer.socket, {
+      ...info,
+      playerId: peer.id,
+      activeAt: peer.activation,
+      connection: this.#connectionOf(peer)
+    });
+  }
+  seal({ group, canonical: packet, playerIndex }) {
+    const { epoch: EPOCH } = group;
+    const TICK2 = packet.fromTick;
+    const ROWS = packet.commands.map(({ playerId, sequence, payload }) => ({
+      playerIndex: playerIndex(playerId),
+      sequence,
+      payload: payload.slice()
+    }));
+    this.#journal.set(TICK2, { epoch: EPOCH, rows: ROWS });
+    while (this.#journal.size > MAX_REPAIR_HISTORY) {
+      this.#journal.delete(this.#journal.keys().next().value);
+    }
+    const G = this.#generation;
+    const OUTGOING = [];
+    this.#serial = this.#serial.then(async () => {
+      if (G !== this.#generation || !OUTGOING.length) {
+        return;
+      }
+      const BYTES = tagged(
+        await encodeMeshCommandManifest({
+          epoch: EPOCH,
+          tick: TICK2,
+          rows: ROWS,
+          payloadBytes: this.#payloadBytes
+        })
+      );
+      if (G !== this.#generation) {
+        return;
+      }
+      for (const { socket: SOCKET, stream: STREAM, send: SEND } of OUTGOING) {
+        if (this.#sessions.get(SOCKET) !== STREAM) {
+          continue;
+        }
+        STREAM.queued--;
+        if (!SEND(BYTES)) {
+          SOCKET.close(1012, "Mesh manifest unavailable");
+        }
+      }
+    }).catch(() => {
+      for (const { socket: SOCKET, stream: STREAM } of OUTGOING) {
+        if (this.#sessions.get(SOCKET) === STREAM) {
+          SOCKET.close(1012, "Mesh manifest invalid");
+        }
+      }
+    });
+    return (peer, send) => {
+      if (peer === this.#local) {
+        const EXACT = ROWS.map((row, order) => ({ tick: TICK2, ...row, order }));
+        if (!EXACT.length || send(encodeRegionCommands(EPOCH, EXACT))) {
+          send(encodeRegionCommandSeal(EPOCH, TICK2, TICK2 + 1, EXACT.length));
+        }
+        return true;
+      }
+      const { socket: SOCKET } = peer;
+      const STREAM = this.#sessions.get(SOCKET);
+      if (STREAM?.epoch !== EPOCH || TICK2 < STREAM.boundary) {
+        return false;
+      }
+      if (STREAM.queued >= MAX_OUTGOING) {
+        SOCKET.close(1012, "Mesh transport backlog");
+      } else {
+        STREAM.queued++;
+        OUTGOING.push({ socket: SOCKET, stream: STREAM, send });
+      }
+      return true;
+    };
+  }
+  receive(peer, request, send) {
+    if (request?.type !== this.#prefix + "-repair") {
+      return false;
+    }
+    const STREAM = this.#sessions.get(peer.socket);
+    const STORED = this.#journal.get(request.tick);
+    if (!STREAM || !Number.isSafeInteger(request.tick) || request.epoch !== STREAM.epoch || STORED?.epoch !== STREAM.epoch || request.tick <= STREAM.lastRepair || request.tick < STREAM.boundary) {
+      return true;
+    }
+    STREAM.lastRepair = request.tick;
+    send({
+      type: this.#prefix + "-exact",
+      epoch: STREAM.epoch,
+      tick: request.tick,
+      payloads: STORED.rows.map(({ payload }) => [...payload])
+    });
+    return true;
+  }
+  detach(socket) {
+    this.#sessions.delete(socket);
+    if (this.#local?.socket === socket) {
+      this.#local = null;
+    }
+  }
+  reset() {
+    this.#generation++;
+    this.#local = null;
+    this.#sessions.clear();
+    this.#journal.clear();
+    this.#serial = Promise.resolve();
+  }
+};
+function createMeshHostCommandPort(options) {
+  return new MeshHostCommandPort(options);
+}
+
 // modules/multiplayer/index.js
 function number(value, label, min, max) {
   if (!Number.isFinite(value) || value < min || value > max) {
@@ -10318,6 +10803,8 @@ var MultiplayerController = class {
 export {
   ActorRegistry,
   CorrectionOffset,
+  MESH_CANONICAL_TAG,
+  MeshCommandReceiver,
   MultiplayerController,
   PresentationRuntime,
   REGION_COMMAND_FRAME,
@@ -10333,6 +10820,7 @@ export {
   createAuthorityTickClock,
   createCheckpointCatchUp,
   createDesyncVote,
+  createMeshHostCommandPort,
   createMultiplayerInputBridge,
   createRegionBatchJournal,
   createRegionCommandDispatcher,
@@ -10343,7 +10831,9 @@ export {
   createRegionInputReplica,
   createRegionTransition,
   createSingleRegionRecovery,
+  encodeMeshCommandManifest,
   encodeRegionCommandSeal,
   encodeRegionCommands,
-  getRegionCatchUpProgress
+  getRegionCatchUpProgress,
+  reconstructMeshCommandManifest
 };

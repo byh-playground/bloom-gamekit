@@ -1161,6 +1161,119 @@ var ExactRoomCutover = class {
   }
 };
 
+// modules/game-server/mesh-identity.js
+var SIGNAL_MAX = 65536;
+var SIGNALS = /* @__PURE__ */ new Set(["offer", "answer", "ice", "bye"]);
+function identifier(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 128;
+}
+function validBinding(data) {
+  return identifier(data?.controlSeat) && identifier(data?.playerId) && Number.isSafeInteger(data?.index) && data.index >= 0 && data.index < 256 && Number.isSafeInteger(data?.connection) && data.connection > 0 && Number.isSafeInteger(data.activeAt) && data.activeAt >= 0;
+}
+var MeshIdentity = class {
+  #authority;
+  #roomId;
+  #authSeat;
+  #socketForSeat;
+  #send;
+  #signalType;
+  #epoch = null;
+  #bindings = /* @__PURE__ */ new Map();
+  constructor({ authority, roomId, authSeat, socketForSeat, send, signalType = "mesh-signal" }) {
+    this.#authority = authority;
+    this.#roomId = roomId;
+    this.#authSeat = authSeat;
+    this.#socketForSeat = socketForSeat;
+    this.#send = send;
+    this.#signalType = signalType;
+  }
+  #current() {
+    const OWNER = this.#authority();
+    if (!OWNER || OWNER.roomId !== this.#roomId || !Number.isSafeInteger(OWNER.epoch) || OWNER.epoch < 1 || this.#epoch !== null && OWNER.epoch < this.#epoch) {
+      return null;
+    }
+    if (OWNER.epoch !== this.#epoch) {
+      this.#bindings.clear();
+      this.#epoch = OWNER.epoch;
+    }
+    return OWNER;
+  }
+  bind(ownerSocket, packet) {
+    const ACTIVE = this.#current();
+    if (!ACTIVE || ACTIVE.socket !== ownerSocket || packet?.roomId !== this.#roomId || packet.epoch !== this.#epoch || !validBinding(packet.binding)) {
+      return false;
+    }
+    const NEXT = packet.binding;
+    if (this.#authSeat(this.#socketForSeat(NEXT.controlSeat)) !== NEXT.controlSeat) {
+      return false;
+    }
+    const OLD = this.#bindings.get(NEXT.controlSeat);
+    if (OLD && (NEXT.connection <= OLD.connection || NEXT.playerId !== OLD.playerId || NEXT.index !== OLD.index)) {
+      return false;
+    }
+    for (const ENTRY of this.#bindings.values()) {
+      if (ENTRY.controlSeat !== NEXT.controlSeat && (ENTRY.playerId === NEXT.playerId || ENTRY.index === NEXT.index)) {
+        return false;
+      }
+    }
+    this.#bindings.set(
+      NEXT.controlSeat,
+      Object.freeze({
+        controlSeat: NEXT.controlSeat,
+        playerId: NEXT.playerId,
+        index: NEXT.index,
+        connection: NEXT.connection,
+        activeAt: NEXT.activeAt,
+        active: true
+      })
+    );
+    return true;
+  }
+  signal(socket, packet) {
+    if (!this.#current() || packet?.roomId !== this.#roomId || packet.epoch !== this.#epoch || !SIGNALS.has(packet.message?.type) || !identifier(packet.to)) {
+      return false;
+    }
+    const FROM = this.#authSeat(socket);
+    const SOURCE = this.#bindings.get(FROM);
+    const DESTINATION = this.#bindings.get(packet.to);
+    if (!SOURCE?.active || !DESTINATION?.active || SOURCE === DESTINATION || this.#socketForSeat(FROM) !== socket || SOURCE.connection !== packet.fromConnection || DESTINATION.connection !== packet.toConnection || packet.message.type === "offer" && SOURCE.index >= DESTINATION.index || packet.message.type === "answer" && SOURCE.index <= DESTINATION.index || JSON.stringify(packet.message).length > SIGNAL_MAX) {
+      return false;
+    }
+    const TARGET = this.#socketForSeat(DESTINATION.controlSeat);
+    if (!TARGET || this.#authSeat(TARGET) !== DESTINATION.controlSeat) {
+      return false;
+    }
+    return this.#send(TARGET, {
+      type: this.#signalType,
+      roomId: this.#roomId,
+      epoch: this.#epoch,
+      from: SOURCE.controlSeat,
+      to: DESTINATION.controlSeat,
+      fromConnection: SOURCE.connection,
+      toConnection: DESTINATION.connection,
+      message: packet.message
+    });
+  }
+  unbind(socket, connection) {
+    if (!this.#current()) {
+      return false;
+    }
+    const SEAT = this.#authSeat(socket);
+    const ENTRY = this.#bindings.get(SEAT);
+    if (!ENTRY || ENTRY.connection !== connection || this.#socketForSeat(SEAT) !== socket) {
+      return false;
+    }
+    this.#bindings.set(SEAT, Object.freeze({ ...ENTRY, active: false }));
+    return true;
+  }
+  snapshot() {
+    return this.#current() ? [...this.#bindings.values()].filter((entry) => entry.active).sort((a, b) => a.index - b.index) : [];
+  }
+};
+function createMeshIdentity(options) {
+  return new MeshIdentity(options);
+}
+
 // modules/game-server/index.js
 function createAuthoritativeSession({
   world,
@@ -1252,6 +1365,7 @@ export {
   createChannelDirectory,
   createChannelSeats,
   createMemoryChannelInstance,
+  createMeshIdentity,
   createOneToOneMatchmaker,
   createRelayRuntime,
   createStarRelayClock,

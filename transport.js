@@ -369,7 +369,7 @@ function createWebRTCPeer({
     resolve = yes;
     reject = no;
   });
-  const CLOSE = () => {
+  const CLOSE2 = () => {
     if (disposed) {
       return;
     }
@@ -377,7 +377,7 @@ function createWebRTCPeer({
     clearTimeout(timer);
     clearTimeout(iceTimer);
     unsubscribe?.();
-    signal?.removeEventListener("abort", CLOSE);
+    signal?.removeEventListener("abort", CLOSE2);
     transport?.close();
     pc.close();
     if (!settled) {
@@ -394,9 +394,9 @@ function createWebRTCPeer({
       settled = true;
       reject(error);
     }
-    CLOSE();
+    CLOSE2();
   };
-  signal?.addEventListener("abort", CLOSE, {
+  signal?.addEventListener("abort", CLOSE2, {
     once: true
   });
   const SEND = (message) => Promise.resolve(signaler.send(remoteId, message));
@@ -416,7 +416,7 @@ function createWebRTCPeer({
     resolve({
       transport,
       peerConnection: pc,
-      close: CLOSE
+      close: CLOSE2
     });
   };
   const CHANNEL = (value) => {
@@ -508,7 +508,7 @@ function createWebRTCPeer({
           }
         }
       } else if (MESSAGE?.type === "bye") {
-        CLOSE();
+        CLOSE2();
       }
     }).catch(FAIL);
   });
@@ -6151,9 +6151,9 @@ function runWorker() {
     socket.onmessage = ({ data, origin }) => {
       const ARRIVAL = performance.timeOrigin + performance.now();
       const ORDER = ++sequence;
-      const BINARY = data instanceof ArrayBuffer;
+      const BINARY2 = data instanceof ArrayBuffer;
       if (SHARED && ORDER <= 2147483647) {
-        if (BINARY && data.byteLength <= SHARED.slotBytes && ORDER - Atomics.load(META, 1) <= SHARED.count) {
+        if (BINARY2 && data.byteLength <= SHARED.slotBytes && ORDER - Atomics.load(META, 1) <= SHARED.count) {
           const BYTES = new Uint8Array(data);
           if (MIRROR[BYTES[0]]) {
             const SLOT = (ORDER - 1) % SHARED.count;
@@ -6167,7 +6167,7 @@ function runWorker() {
       }
       self.postMessage(
         { kind: "message", data, origin, workerArrivalEpochMs: ARRIVAL, order: ORDER },
-        BINARY ? [data] : []
+        BINARY2 ? [data] : []
       );
     };
   }
@@ -6770,11 +6770,11 @@ function cleanNickname(value) {
   if (typeof value !== "string" || value.length > 64) {
     return null;
   }
-  const TEXT = value.normalize("NFC");
-  if (!NICKNAME_CHARS.test(TEXT) || /[\r\n\u2028\u2029]/u.test(TEXT)) {
+  const TEXT2 = value.normalize("NFC");
+  if (!NICKNAME_CHARS.test(TEXT2) || /[\r\n\u2028\u2029]/u.test(TEXT2)) {
     return null;
   }
-  const NICKNAME = TEXT.trim().replace(/ +/g, " ");
+  const NICKNAME = TEXT2.trim().replace(/ +/g, " ");
   if ([...NICKNAME].length > NICKNAME_MAX || NICKNAME && !/[\p{L}\p{N}]/u.test(NICKNAME)) {
     return null;
   }
@@ -6964,8 +6964,372 @@ function exchangeGuestProfiles({ profile, send, subscribe, signal, timeoutMs = 5
     }
   });
 }
+
+// modules/transport/mesh-socket.js
+var CHUNK_BYTES = 12 * 1024;
+var HEADER_BYTES = 5;
+var TEXT = 1;
+var BINARY = 2;
+var CLOSE = 3;
+var MORE = 128;
+var ENCODER2 = new TextEncoder();
+var DECODER2 = new TextDecoder("utf-8", { fatal: true });
+var RtcRelaySocket = class extends EventTarget {
+  #channel;
+  #maxBytes;
+  #incoming = null;
+  #closed = false;
+  binaryType = "arraybuffer";
+  constructor(channel, snapshotBytes) {
+    super();
+    if (!channel.ordered || channel.maxRetransmits != null || channel.maxPacketLifeTime != null) {
+      throw new TypeError("Relay requires an ordered, reliable data channel");
+    }
+    if (!Number.isSafeInteger(snapshotBytes) || snapshotBytes < 1 || snapshotBytes > 2147483647) {
+      throw new RangeError("Invalid relay snapshot size");
+    }
+    this.#maxBytes = snapshotBytes * 2;
+    this.#channel = channel;
+    channel.binaryType = "arraybuffer";
+    channel.addEventListener("message", this.#receive);
+    channel.addEventListener("close", this.#disconnect);
+    channel.addEventListener("error", this.#disconnect);
+  }
+  get readyState() {
+    if (this.#closed) {
+      return 3;
+    }
+    return { connecting: 0, open: 1, closing: 2, closed: 3 }[this.#channel.readyState] ?? 3;
+  }
+  get bufferedAmount() {
+    return this.#channel.bufferedAmount;
+  }
+  send(data) {
+    if (typeof data === "string") {
+      this.#write(TEXT, ENCODER2.encode(data));
+    } else if (data instanceof Uint8Array) {
+      this.#write(BINARY, data);
+    } else if (data instanceof ArrayBuffer) {
+      this.#write(BINARY, new Uint8Array(data));
+    } else {
+      throw new TypeError("Unsupported relay frame");
+    }
+  }
+  #write(type, bytes2) {
+    const COUNT = Math.max(1, Math.ceil(bytes2.length / CHUNK_BYTES));
+    if (this.readyState !== 1) {
+      throw new Error("Relay channel is not open");
+    }
+    if (this.bufferedAmount + bytes2.length + COUNT * HEADER_BYTES > this.#maxBytes) {
+      throw new Error("Relay channel backpressure");
+    }
+    for (let i = 0; i < COUNT; i++) {
+      const PART = bytes2.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES);
+      const FRAME = new Uint8Array(HEADER_BYTES + PART.length);
+      FRAME[0] = type | (i + 1 < COUNT ? MORE : 0);
+      new DataView(FRAME.buffer).setUint32(1, bytes2.length);
+      FRAME.set(PART, HEADER_BYTES);
+      this.#channel.send(FRAME);
+    }
+  }
+  #receive = ({ data }) => {
+    try {
+      const FRAME = new Uint8Array(data);
+      if (FRAME.length < HEADER_BYTES || FRAME.length > CHUNK_BYTES + HEADER_BYTES) {
+        throw new Error("Invalid relay frame length");
+      }
+      const TYPE2 = FRAME[0] & ~MORE;
+      const MORE_PARTS = Boolean(FRAME[0] & MORE);
+      const SIZE = new DataView(FRAME.buffer).getUint32(1);
+      if (TYPE2 !== TEXT && TYPE2 !== BINARY && TYPE2 !== CLOSE || SIZE > this.#maxBytes) {
+        throw new Error("Invalid relay frame header");
+      }
+      const PENDING = this.#incoming ??= { type: TYPE2, bytes: new Uint8Array(SIZE), used: 0 };
+      const PART = FRAME.subarray(HEADER_BYTES);
+      const END = PENDING.used + PART.length;
+      if (PENDING.type !== TYPE2 || PENDING.bytes.length !== SIZE || END > SIZE || MORE_PARTS !== END < SIZE || MORE_PARTS && PART.length !== CHUNK_BYTES) {
+        throw new Error("Invalid relay continuation");
+      }
+      PENDING.bytes.set(PART, PENDING.used);
+      PENDING.used = END;
+      if (MORE_PARTS) {
+        return;
+      }
+      this.#incoming = null;
+      if (TYPE2 === CLOSE) {
+        const { code: CODE, reason: REASON } = JSON.parse(DECODER2.decode(PENDING.bytes));
+        if (!Number.isInteger(CODE) || CODE < 1e3 || CODE > 4999 || typeof REASON !== "string" || REASON.length > 120) {
+          throw new Error("Invalid relay close frame");
+        }
+        this.#finish(CODE, REASON);
+      } else {
+        const MESSAGE = TYPE2 === TEXT ? DECODER2.decode(PENDING.bytes) : PENDING.bytes.buffer;
+        this.dispatchEvent(new MessageEvent("message", { data: MESSAGE }));
+      }
+    } catch {
+      this.close(1008, "Invalid relay frame");
+    }
+  };
+  #disconnect = () => this.#finish(1006, "");
+  close(code = 1e3, reason = "") {
+    if (this.#closed) {
+      return;
+    }
+    try {
+      this.#write(CLOSE, ENCODER2.encode(JSON.stringify({ code, reason })));
+    } catch {
+    }
+    this.#finish(code, reason);
+  }
+  #finish(code, reason) {
+    if (this.#closed) {
+      return;
+    }
+    this.#closed = true;
+    this.#incoming = null;
+    this.#channel.removeEventListener("message", this.#receive);
+    this.#channel.removeEventListener("close", this.#disconnect);
+    this.#channel.removeEventListener("error", this.#disconnect);
+    this.#channel.close();
+    const EVENT = new Event("close");
+    Object.assign(EVENT, { code, reason });
+    queueMicrotask(() => this.dispatchEvent(EVENT));
+  }
+};
+
+// modules/transport/mesh-fleet.js
+var MESH_DIRECT_TAG = 250;
+var HEADER_BYTES2 = 13;
+function encodeMeshDirect({ tick, sequence, payload }, { payloadBytes, validPayload }) {
+  if (!Number.isSafeInteger(tick) || tick < 0 || tick > 4294967295 || !Number.isSafeInteger(sequence) || sequence < 0 || !(payload instanceof Uint8Array) || payload.length !== payloadBytes || !validPayload(payload)) {
+    return null;
+  }
+  const OUTPUT = new Uint8Array(HEADER_BYTES2 + payloadBytes);
+  const VIEW = new DataView(OUTPUT.buffer);
+  VIEW.setUint8(0, MESH_DIRECT_TAG);
+  VIEW.setUint32(1, tick);
+  VIEW.setFloat64(5, sequence);
+  OUTPUT.set(payload, HEADER_BYTES2);
+  return OUTPUT;
+}
+function readMeshDirect(frame, { payloadBytes, validPayload }) {
+  if (!(frame instanceof Uint8Array) || frame.length !== HEADER_BYTES2 + payloadBytes || frame[0] !== MESH_DIRECT_TAG) {
+    return null;
+  }
+  const VIEW = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  const SEQUENCE = VIEW.getFloat64(5);
+  const PAYLOAD = frame.slice(HEADER_BYTES2);
+  if (!Number.isSafeInteger(SEQUENCE) || SEQUENCE < 0 || !validPayload(PAYLOAD)) {
+    return null;
+  }
+  return { sequence: SEQUENCE, tick: VIEW.getUint32(1), payload: PAYLOAD };
+}
+async function openMeshRtcPeer({
+  id,
+  epoch,
+  remoteId,
+  initiator,
+  send,
+  subscribe,
+  signal,
+  rtcConfig,
+  signalType,
+  snapshotBytes
+}) {
+  const PEER = await createWebRTCPeer({
+    initiator,
+    remoteId,
+    rtcConfig,
+    signal,
+    signaler: {
+      id,
+      async send(to, message) {
+        if (!await send({ type: signalType, epoch, to, message })) {
+          throw new Error("Mesh signaling route unavailable");
+        }
+      },
+      subscribe(onSignal) {
+        return subscribe((packet) => {
+          if (packet?.type === signalType && packet.epoch === epoch && packet.from === remoteId && packet.to === id) {
+            onSignal(packet);
+          }
+        });
+      }
+    }
+  });
+  const CHANNEL = PEER.transport.controlChannel;
+  try {
+    const SOCKET = new RtcRelaySocket(CHANNEL, snapshotBytes);
+    CHANNEL.addEventListener("close", PEER.close, { once: true });
+    return {
+      socket: SOCKET,
+      channel: CHANNEL,
+      close: PEER.close,
+      async readPayloadBytes() {
+        const STATS = await PEER.peerConnection.getStats();
+        for (const ROW of STATS.values()) {
+          if (ROW.type === "data-channel" && ROW.label === "control") {
+            return ROW.bytesSent ?? 0;
+          }
+        }
+        return 0;
+      }
+    };
+  } catch (error) {
+    PEER.close();
+    throw error;
+  }
+}
+var MeshPeerFleet = class {
+  #send;
+  #hostSend;
+  #receiveDirect;
+  #local;
+  #edges = /* @__PURE__ */ new Map();
+  #signaling = /* @__PURE__ */ new Set();
+  #host;
+  #peerOptions;
+  #codec;
+  constructor({ send, hostSend, receiveDirect, rtcConfig, signalType, snapshotBytes, payloadBytes, validPayload }) {
+    if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 1 || typeof validPayload !== "function") {
+      throw new TypeError("Invalid mesh payload contract");
+    }
+    if (!signalType || !Number.isSafeInteger(snapshotBytes) || snapshotBytes < 1 || [send, hostSend, receiveDirect].some((fn) => typeof fn !== "function")) {
+      throw new TypeError("Invalid mesh peer options");
+    }
+    this.#send = send;
+    this.#hostSend = hostSend;
+    this.#receiveDirect = receiveDirect;
+    this.#peerOptions = { rtcConfig, signalType, snapshotBytes };
+    this.#codec = { payloadBytes, validPayload };
+  }
+  #connect(local, other) {
+    const CONTROLLER = new AbortController();
+    const EDGE = { binding: other, controller: CONTROLLER };
+    this.#edges.set(other.controlSeat, EDGE);
+    void openMeshRtcPeer({
+      ...this.#peerOptions,
+      id: local.controlSeat,
+      remoteId: other.controlSeat,
+      epoch: local.epoch,
+      initiator: local.playerIndex < other.playerIndex,
+      signal: CONTROLLER.signal,
+      send: (packet) => this.#send({
+        ...packet,
+        roomId: local.roomId,
+        fromConnection: local.connection,
+        toConnection: other.connection
+      }),
+      subscribe: (callback) => {
+        const LISTENER = (packet) => {
+          if (packet.roomId === local.roomId && packet.fromConnection === other.connection && packet.toConnection === local.connection) {
+            callback(packet);
+          }
+        };
+        this.#signaling.add(LISTENER);
+        return () => this.#signaling.delete(LISTENER);
+      }
+    }).then(
+      ({ socket, close }) => {
+        if (CONTROLLER.signal.aborted || this.#edges.get(other.controlSeat) !== EDGE) {
+          close();
+          return;
+        }
+        const RECEIVE = ({ data }) => {
+          if (this.#edges.get(other.controlSeat) !== EDGE || typeof data === "string") {
+            return;
+          }
+          const INPUT = readMeshDirect(new Uint8Array(data), this.#codec);
+          if (INPUT) {
+            this.#receiveDirect(EDGE.binding, INPUT);
+          }
+        };
+        EDGE.socket = socket;
+        EDGE.close = () => {
+          socket.removeEventListener("message", RECEIVE);
+          close();
+        };
+        socket.addEventListener("message", RECEIVE);
+      },
+      () => {
+      }
+    );
+  }
+  roster({ roomId, epoch, seats, you, host }) {
+    if (!roomId || !Array.isArray(seats) || !Number.isSafeInteger(epoch)) {
+      return null;
+    }
+    const ACTIVE = new Map(
+      seats.map((seat) => [seat.controlSeat, { ...seat, epoch, roomId, playerIndex: seat.index }])
+    );
+    const NEXT = ACTIVE.get(you) ?? null;
+    if (this.#local && (this.#local.roomId !== roomId || this.#local.epoch !== epoch || this.#local.controlSeat !== you || this.#host !== host || !NEXT || NEXT.connection !== this.#local.connection)) {
+      this.close();
+    }
+    this.#local = NEXT;
+    this.#host = host;
+    for (const [ID, ENTRY] of this.#edges) {
+      const CURRENT = ACTIVE.get(ID);
+      if (CURRENT && ENTRY.binding.connection === CURRENT.connection) {
+        ENTRY.binding = CURRENT;
+        continue;
+      }
+      ENTRY.controller.abort();
+      ENTRY.close?.();
+      this.#edges.delete(ID);
+    }
+    if (NEXT && you !== host) {
+      for (const [ID, SLOT] of ACTIVE) {
+        if (ID !== you && ID !== host && !this.#edges.has(ID)) {
+          this.#connect(NEXT, SLOT);
+        }
+      }
+    }
+    return { local: NEXT, owner: ACTIVE.get(host) };
+  }
+  signal(packet) {
+    for (const LISTENER of this.#signaling) {
+      LISTENER(packet);
+    }
+  }
+  publish(input) {
+    if (!this.#local) {
+      return false;
+    }
+    const FRAME = encodeMeshDirect(input, this.#codec);
+    if (!FRAME) {
+      return false;
+    }
+    this.#receiveDirect(this.#local, input);
+    if (this.#local.controlSeat === this.#host) {
+      this.#hostSend(FRAME);
+    } else {
+      for (const { socket: SOCKET } of this.#edges.values()) {
+        if (SOCKET?.readyState === 1) {
+          try {
+            SOCKET.send(FRAME);
+          } catch {
+          }
+        }
+      }
+    }
+    return true;
+  }
+  close() {
+    this.#local = null;
+    this.#host = null;
+    for (const { controller: CONTROLLER, close: CLOSE2 } of this.#edges.values()) {
+      CONTROLLER.abort();
+      CLOSE2?.();
+    }
+    this.#edges.clear();
+    this.#signaling.clear();
+  }
+};
 export {
   CHANNEL_JOIN_CLOSE_CODES,
+  MeshPeerFleet,
+  RtcRelaySocket,
   WebRTCTransport,
   checkOneToOneQueue,
   classifyChannelClose,
@@ -6983,11 +7347,14 @@ export {
   createWebRTCPeer,
   createWebSocketTransport,
   createWorkerWebSocket,
+  encodeMeshDirect,
   exchangeGuestProfiles,
   findOneToOneRoom,
   formatGuestDisplayTag,
   generateGuestNickname,
   matchesMultiplayerVersion,
   NOSTR_CRYPTO as nostrCrypto,
-  parseGuestProfile
+  openMeshRtcPeer,
+  parseGuestProfile,
+  readMeshDirect
 };

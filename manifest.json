@@ -59,11 +59,11 @@
     },
     {
       "file": "transport.js",
-      "sha256": "f9a50846ff8d4f2010ac6d5151632fd9a7676f8a2b6961e997815a6179e3f074"
+      "sha256": "47e23087f4171e1b12e43cba0fb0abc961fd169f5114f9adacdd6865f7b7aa5f"
     },
     {
       "file": "game-server.js",
-      "sha256": "4177660ea3cdbab2451ab2f6abf09c7a017c097806ea6e1cb2a1a77b395cbcbc"
+      "sha256": "076b0cd7ad7eacf6ef2e00b87dd05b8f529ca4830aad78ea59808c209b3cdb37"
     },
     {
       "file": "game-server-cloudflare.js",
@@ -75,7 +75,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "5f2a23045d7d9352c15cca0d9554f19621e8556c87a3687481d23bff83e704f3"
+      "sha256": "2b981f23c8e2b34c482329224359306fea8b03ca015b492ce7cf6e16079ebac2"
     },
     {
       "file": "replay.js",
@@ -83,7 +83,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "a5fe3827a716a5356d0bfef441923cb089c7274c502a8ceaf3e57a46407644a5"
+      "sha256": "d6f8e474b1ded9c30d07535d32cdde71209844354dcde5a82efd437da1fe4eaf"
     },
     {
       "file": "camera.js",
