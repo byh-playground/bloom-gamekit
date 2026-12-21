@@ -140,6 +140,14 @@ function stamped(tag, name, path, integrity) {
   return name === "src" ? CLEAN.replace(/^<script/i, "<script data-gamekit-boot") : CLEAN.replace(/^<link/i, "<link data-gamekit-preload");
 }
 function renderHtml(html, loader, manifest) {
+  const BOOTS = /* @__PURE__ */ new Set();
+  resources(html, ({ module, link, path }) => {
+    if (module && !link && path) {
+      BOOTS.add(manifest.entries[path]);
+    }
+  });
+  manifest.boots = [...BOOTS];
+  manifest.preloads = manifest.preloads.filter((path) => !BOOTS.has(path));
   const LINKS = new Set(manifest.preloads);
   let grouped = 0;
   let deferred;
@@ -165,6 +173,12 @@ function renderHtml(html, loader, manifest) {
     }
     if (!output) {
       return;
+    }
+    if (link && BOOTS.has(output)) {
+      if (attrs.has("data-community-entry")) {
+        throw Error("Community activation cannot also run at document boot");
+      }
+      return "";
     }
     if (link) {
       LINKS.delete(output);
@@ -440,7 +454,7 @@ async function verifyBrowserRelease({ outDir, community = false }) {
   if (loaders !== 1 || marker !== 1 || games !== Number(community || DATA.community)) {
     throw Error("Missing or duplicate loader, release marker or Community entry");
   }
-  if ([...Object.values(DATA.entries), ...DATA.preloads].some((p) => !LINKS.has(p)) || DATA.classicFile && !SCRIPTS.has(DATA.classicFile)) {
+  if (DATA.boots.some((p) => !SCRIPTS.has(p) || LINKS.has(p)) || DATA.preloads.some((p) => !LINKS.has(p)) || Object.values(DATA.entries).some((p) => !LINKS.has(p) && !SCRIPTS.has(p)) || DATA.classicFile && !SCRIPTS.has(DATA.classicFile)) {
     throw Error("Missing browser preload or classic script");
   }
   for (const [PATH, HASH] of Object.entries(DATA.files)) {
