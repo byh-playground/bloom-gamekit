@@ -1,0 +1,16 @@
+# Community
+
+**대표 사례:** 쓰는 게임이 아직 없습니다. (2026-12-21 확인)
+
+마을 SDK의 실행 컨텍스트와 게임의 연결 계층 사이에서 사용합니다. 이 모듈은 게임을 실행하거나 공개 방을 검색하지 않습니다.
+
+## 1대1 대전
+
+- `createCommunityDuel(connection)`은 두 명의 실행 컨텍스트를 검사하고 `role`, `room`, `namespace`, `collisionCheckMs`, `signalerFactory`를 반환합니다. 표시용 네 자리 숫자로 권한을 판정하지 않습니다. 게임의 기존 `createNostrRoom` 또는 `createNostrDynamicRoom`에 이 옵션을 전달하세요. 동적 방은 `maxPlayers: 2`와 해당 실행 안에서만 유지할 신원을 사용합니다.
+- 호스트는 시작 시 `createDuelRelay(roomId,key,participants,send)`를 한 번 생성합니다. 전달 함수에 인증한 참가자와 `{roomId,key,packet}`을 넘깁니다. 상대의 소켓으로만 표준 신호와 동적 방 제어 메시지를 보냅니다. 실행 종료·이탈·취소 시 전달 함수를 폐기합니다. 게임 입력은 WebRTC에서만 교환합니다.
+
+## 다인 전용 채널
+
+- 게임 서버는 `createPartyLobby({protocol,version,maxPartySize,validateMeta,negotiate,assign,cancel,onError})`로 대기실을 만들고 승인한 WebSocket을 넘깁니다. 참여 키는 임시 권한이므로 저장하거나 로그로 남기지 않습니다. 참가 순번은 중복되지 않아야 하며 정원은 2~20명입니다.
+- 모든 사람이 접속하면 순번별 메타데이터를 `negotiate`로 전달합니다. 전원 준비 시 `assign(value,size)`는 한 번에 `{status:'assigned',channel,tickets}`를 반환합니다. 채널을 공개 배정 목록에서 분리하고 각자에게만 일회용 좌석을 제공합니다. 입장 전 취소되면 `cancel(value,lease)`로 미사용 좌석을 정리합니다. 게임이 예약 만료를 보장해야 합니다.
+- 클라이언트는 `await openParty({healthUrl,party,protocol,version,meta,signal,onAbort})`로 같은 호스트의 `/party`에 연결하고 `negotiated`를 읽습니다. 로딩을 끝낸 뒤 `await reserve()`의 채널·개인 티켓으로 입장하며 실제 참가가 확인되면 `await admitted()` 후 플레이를 시작합니다. 실패 시 `close()`하고 대기방으로 복귀합니다. 기본 제한은 서버 40초, 클라이언트 42초입니다.

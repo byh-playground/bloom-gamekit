@@ -19,6 +19,7 @@ export const MODULES = Object.freeze([
     'pathfield',
     'vision',
     'transport',
+    'community',
     'game-server',
     'game-server-cloudflare',
     'region-sync',
