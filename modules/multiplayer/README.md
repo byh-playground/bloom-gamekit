@@ -330,3 +330,14 @@ clock.observe({ epoch: ownerEpoch, tick: pong.nextTick, sentAtMs, receivedAtMs }
 실행 속도까지 권위 클록에 맞추려면 같은 팩토리에 선택적으로 `resolvePredictionTarget`을 넘깁니다. 콜백은 `{ nowMs, localTick, sealedThrough, confirmedBoundary, defaultTargetTick, maxTargetTick }`을 받고 목표 **exclusive** 틱 또는 `null`을 돌려줍니다. 실제 전진은 기존 프레임 실행 횟수·CPU 예산·롤백 창 내에서만 이루어집니다. 이미 목표보다 앞선 클라는 새 예측만 잠시 멈추며, 추정값 때문에 상태를 되돌리지 않습니다. 확정 입력 수신·재실행·확정 상태 전진은 목표 유무와 관계없이 기존대로 처리합니다. 이 옵션을 쓴 복제본은 유효 목표에 도달했을 때 `primed`가 참입니다.
 
 같은 RTT여도 송신·수신 경로가 비대칭이면 중간 지점 추정이 실제 권위 시각과 어긋날 수 있습니다. 따라서 추정은 인증된 표본과 창으로 제한하고 서버의 승인 여부를 대체하지 않습니다. 새 표본에서 전진이 허용될 때 이미 예약한 로컬 입력을 반영할 최소 예측 목표는 확보하되, 앞서가거나 표본이 만료된 상태에선 예측 한도 또는 대기를 우회하지 않습니다.
+
+## Mesh 입력의 확정과 복구
+
+호스트의 `RegionInputHost`가 수락과 순서를 결정합니다. 참가자는 직송 입력으로 예측하고 호스트가 보낸 목록으로 틱을 확정합니다. 양쪽은 같은 고정 입력 크기 `payloadBytes`(1~65535)와 프로토콜을 사용해야 합니다. 이 크기는 패킷에 실리지 않습니다.
+
+1. 호스트에서 `createMeshHostCommandPort({ payloadBytes, messagePrefix, sendLocal, connectionOf, onSeat })`를 만듭니다. `sendLocal(peer, message)`는 같은 탭의 예측 입력을 전달하고 `connectionOf(peer)`는 연결 세대를 반환합니다. 선택적 `onSeat(socket, info)`가 좌석 활성화를 받습니다. `startLocal(peer)`로 로컬 좌석을 지정하고 원격 좌석은 체크포인트와 확정 기록 전송 후 `startGuest(peer, group, boundary, send)`로 등록합니다. `send`는 전송 성공 시 true를 반환합니다.
+2. 마감마다 `seal({ group, canonical, playerIndex })`가 반환한 함수를 같은 호출 스택에서 각 수신자의 `(peer, send)`로 호출합니다. `canonical`은 한 틱의 `fromTick`과 수락한 `commands`를 담습니다. 원격 수신자에게는 `MESH_CANONICAL_TAG` 뒤에 순서와 입력 검증값을 보냅니다. 제어 메시지 이름에는 `messagePrefix` 뒤에 `-stream`, `-local-provisional`, `-repair`, `-exact`를 붙입니다.
+3. 참가자는 `new MeshCommandReceiver({ epoch, startTick, payloadBytes, validCommand, readBinding, deliverProvisional, deliverCanonical, requestExact })`를 만듭니다. `direct(sender, { tick, sequence, payload })`는 `validCommand(payload)`와 인증된 연결에서 얻은 `readBinding(sender)`의 `{ epoch, playerIndex, activeAt }`를 검사하고 예측 명령을 전달합니다. 태그를 제거한 바이트는 순서대로 `await receiver.seal(frame)`에 전달합니다. 확정 결과는 기존 명령·마감 프레임으로 전달됩니다.
+4. 입력이 빠지거나 검증값이 다르면 `requestExact(tick)`가 동일 권위 세대의 호스트에 해당 틱의 원본만 요청해 `Uint8Array[]`를 반환합니다. 호스트는 `receive(peer, { type, epoch, tick }, send)`로 최근 24개 마감의 복구를 처리합니다. 어댑터는 요청 시간을 제한하고 실패 시 세션을 정리합니다. 수신기는 대기 입력 512개와 마감 24개까지 보관합니다. 퇴장 시 수신기의 `close()`와 호스트의 `detach(socket)`을 호출하고 세대 교체 시 포트를 `reset()`합니다.
+
+독립적으로 목록을 처리할 때는 `encodeMeshCommandManifest({ epoch, tick, rows, payloadBytes })`에 확정 순서의 `{ playerIndex, sequence, payload }` 배열을 전달하고, `reconstructMeshCommandManifest({ frame, epoch, payloadBytes, getPayload, getExactPayloads })`에서 `getPayload(tick, playerIndex, sequence)`로 직송 입력을 조회합니다. `getExactPayloads(tick)`는 위의 원본 요청과 같은 계약입니다.

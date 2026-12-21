@@ -606,3 +606,7 @@ export class MultiplayerController {
         this.resetDiagnostics();
     }
 }
+
+export { encodeMeshCommandManifest, reconstructMeshCommandManifest } from './mesh-command-wire.js';
+export { MeshCommandReceiver } from './mesh-command-receiver.js';
+export { createMeshHostCommandPort, MESH_CANONICAL_TAG } from './mesh-host-command-port.js';

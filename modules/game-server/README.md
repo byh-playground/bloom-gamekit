@@ -126,6 +126,14 @@ const entry = await directory.assign(); // assigned, full, unavailable
 
 고정 입장 시나리오: `npm run build && node modules/game-server/tests/channels.e2e.mjs`. 상시 CI 워크플로에는 추가하지 않습니다.
 
+## Mesh 좌석 확인과 WebRTC 신호 전달
+
+방마다 `createMeshIdentity({ roomId, authority, authSeat, socketForSeat, send, signalType })`를 하나 만듭니다. 서버가 인증한 제어 소켓을 기준으로 신호의 발신자를 결정합니다. `authority()`는 현재 확정 권한을 가진 `{ roomId, epoch, socket }` 또는 권한이 없으면 `null`을 반환합니다. `authSeat(socket)`과 `socketForSeat(controlSeat)`는 현재 연결을 양방향으로 조회하며 미등록 값은 `undefined`를 반환합니다.
+
+- `bind(ownerSocket, { roomId, epoch, binding })`은 현재 호스트가 보낸 `{ controlSeat, playerId, index, connection, activeAt }`을 등록합니다. 같은 방 세대에서는 좌석별 플레이어와 인덱스(0~255)가 고정되며 재접속 시 연결 번호를 올립니다. 방 세대는 1부터 증가하고 세대 변경 시 기존 등록을 비웁니다.
+- `signal(socket, { roomId, epoch, to, fromConnection, toConnection, message })`은 양쪽의 활성 좌석과 연결 번호를 확인한 뒤 `send(targetSocket, packet)`의 결과를 반환합니다. 거절하면 `false`입니다. 발신 좌석은 `packet.from`에, `signalType`(기본 `mesh-signal`)은 `packet.type`에 넣습니다. 낮은 인덱스가 offer를 보내며 높은 쪽은 answer로 응답합니다. ice와 bye는 양방향입니다.
+- `unbind(socket, connection)`은 소켓 등록을 제거하기 전에 호출합니다. 같은 세대에서 인덱스와 연결 번호는 보존하고 `snapshot()`은 활성 좌석만 인덱스순으로 반환합니다.
+
 ## 여러 게임의 공용 1:1 매칭 서버
 
 `createOneToOneMatchmaker({ games: ['numori', 'foot-volleyball'] })`가 웹소켓 대기열과 기존 초대방 배정만 맡습니다. **게임 코드 + 호환 버전 + 모드**가 완전히 같은 대기열에서 먼저 들어온 두 명을 짝짓습니다. 클라이언트는 [transport의 `connectOneToOneMatch`](../transport/README.md#공용-11-매칭-연결)를 사용합니다.
