@@ -25,3 +25,6 @@ export {
     generateGuestNickname,
     parseGuestProfile,
 } from './guest-profile.js';
+
+export { MeshPeerFleet, encodeMeshDirect, readMeshDirect, openMeshRtcPeer } from './mesh-fleet.js';
+export { RtcRelaySocket } from './mesh-socket.js';

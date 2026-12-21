@@ -423,3 +423,13 @@ const peer = await exchangeGuestProfiles({
 - 저장 범위는 같은 브라우저의 동일 출처와 게임 코드입니다. 닉네임 변경은 ID를 바꾸지 않습니다. 다른 브라우저·기기 또는 사이트 데이터 삭제 시에는 새 ID이며, 저장 차단 환경에서는 프로필 객체가 살아 있는 동안만 유지됩니다.
 - 프로필은 P2P 연결된 상대에게만 전달합니다. 매처는 기존처럼 게임 코드·호환 버전·모드만 받습니다. 짧은 ID는 겹칠 수 있고 상대가 자가 선언한 표시 정보이므로 로그인·전적·신고·제재·매칭 중복 방지·룸 재접속 키로 사용하지 않습니다.
 - 교환은 JSON 객체를 주고받는 열린 앱 채널 위에서 한 번 실행합니다. SDK의 바이너리 채널을 그대로 쓰면 게임의 JSON 인코딩/디코딩 어댑터를 넘깁니다. 상대 미지원·잘못된 프로필·전송 실패로 받지 못하면 `null`이며, 기본 상한은 5초입니다. 명시 취소는 신호의 사유로 거절되고 구독은 해제됩니다. 같은 상대와 재대전할 때는 그 연결에서 이미 받은 프로필을 재사용합니다.
+
+## 브라우저 호스트와 게스트 간 직접 입력 전송
+
+이미 승인된 채널에서 호스트 연결은 유지하고 게스트끼리만 추가 연결을 만듭니다. 채널의 인증된 시그널링 경로가 보낸 사람과 좌석 세대를 확인해야 합니다. 입력의 최종 수락과 순서, 누락 복구는 상위 세션이 맡습니다.
+
+- `openMeshRtcPeer({ id, remoteId, epoch, initiator, send, subscribe, signal, rtcConfig, signalType, snapshotBytes })`는 신호 종류와 세대, 발신자, 수신자를 대조하고 `{ socket, channel, close, readPayloadBytes }`를 반환합니다. `send`는 전달에 성공하면 true를 반환하고 `subscribe`는 구독 해제 함수를 반환합니다.
+- `new RtcRelaySocket(channel, snapshotBytes)`은 신뢰성 있는 순서 보장 채널에서 문자열과 바이너리를 12 KiB 단위로 분할·재조립합니다. 수신 메시지 크기와 송신 대기량(헤더 포함)의 상한은 각각 `snapshotBytes * 2`바이트입니다.
+- `new MeshPeerFleet({ send, hostSend, receiveDirect, rtcConfig, signalType, snapshotBytes, payloadBytes, validPayload })`의 `roster({ roomId, epoch, seats, you, host })`에 승인된 좌석 목록을 넘깁니다. 각 좌석에 `controlSeat, connection, index, playerId, activeAt`을 둡니다. `you`와 `host`는 제어 좌석 ID입니다. `signal(packet)`에 인증된 신호를 전달합니다. 방·세대·호스트 변경이나 좌석 연결 교체 시 이전 연결을 닫습니다. 종료할 때 `close()`를 호출합니다.
+- `publish({ tick, sequence, payload })`는 자신을 포함한 직접 입력을 `receiveDirect(binding, input)`으로 전달하고 게스트는 열린 다른 게스트 연결, 호스트는 `hostSend(frame)`으로 전파합니다. 반환값 true는 로컬 입력 처리 성공만 의미합니다. 게스트의 호스트 대상 입력 전송은 별도로 유지합니다.
+- `encodeMeshDirect(input, contract)`와 `readMeshDirect(frame, contract)`는 `{ payloadBytes, validPayload }`로 고정 길이와 내용을 검사합니다. 형식은 태그 250, uint32 틱, float64 안전 정수 순번(빅엔디언), 입력 바이트 순입니다. 잘못된 프레임은 null을 반환합니다.

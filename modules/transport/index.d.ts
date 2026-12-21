@@ -532,3 +532,82 @@ export function exchangeGuestProfiles(options: {
     signal?: AbortSignal;
     timeoutMs?: number;
 }): Promise<GuestProfile | null>;
+
+export interface MeshDirectInput {
+    tick: number;
+    sequence: number;
+    payload: Uint8Array;
+}
+export interface MeshPayloadContract {
+    payloadBytes: number;
+    validPayload(payload: Uint8Array): boolean;
+}
+export function encodeMeshDirect(input: MeshDirectInput, contract: MeshPayloadContract): Uint8Array | null;
+export function readMeshDirect(frame: Uint8Array, contract: MeshPayloadContract): MeshDirectInput | null;
+export class RtcRelaySocket extends EventTarget {
+    constructor(channel: RTCDataChannel, snapshotBytes: number);
+    binaryType: 'arraybuffer';
+    readonly readyState: number;
+    readonly bufferedAmount: number;
+    send(data: string | Uint8Array | ArrayBuffer): void;
+    close(code?: number, reason?: string): void;
+}
+export interface MeshRtcConfig {
+    signalType: string;
+    snapshotBytes: number;
+    rtcConfig?: RTCConfiguration;
+}
+export interface MeshSignal extends SignalEnvelope {
+    type: string;
+    epoch: number;
+}
+export interface MeshRtcOptions extends MeshRtcConfig {
+    id: string;
+    remoteId: string;
+    epoch: number;
+    initiator: boolean;
+    signal?: AbortSignal;
+    send(packet: Omit<MeshSignal, 'from'>): boolean | Promise<boolean>;
+    subscribe(listener: (packet: MeshSignal) => void): () => void;
+}
+export function openMeshRtcPeer(options: MeshRtcOptions): Promise<{
+    socket: RtcRelaySocket;
+    channel: RTCDataChannel;
+    close(): void;
+    readPayloadBytes(): Promise<number>;
+}>;
+export interface MeshSeat {
+    controlSeat: string;
+    connection: number;
+    index: number;
+    playerId: string;
+    activeAt: number;
+}
+export interface MeshSeatBinding extends MeshSeat {
+    epoch: number;
+    roomId: string;
+    playerIndex: number;
+}
+export interface MeshPeerSignal extends MeshSignal {
+    roomId: string;
+    fromConnection: number;
+    toConnection: number;
+}
+export interface MeshPeerFleetOptions extends MeshRtcConfig, MeshPayloadContract {
+    send(packet: Omit<MeshPeerSignal, 'from'>): boolean | Promise<boolean>;
+    hostSend(frame: Uint8Array): void;
+    receiveDirect(binding: MeshSeatBinding, input: MeshDirectInput): void;
+}
+export class MeshPeerFleet {
+    constructor(options: MeshPeerFleetOptions);
+    roster(packet: {
+        roomId: string;
+        epoch: number;
+        seats: readonly MeshSeat[];
+        you: string;
+        host: string;
+    }): { local: MeshSeatBinding | null; owner: MeshSeatBinding | undefined } | null;
+    signal(packet: MeshPeerSignal): void;
+    publish(input: MeshDirectInput): boolean;
+    close(): void;
+}

@@ -105,3 +105,5 @@ export {
 export { createOneToOneMatchmaker } from './matchmaker.js';
 
 export { ExactRoomCutover } from './exact-room-cutover.js';
+
+export { createMeshIdentity } from './mesh-identity.js';
