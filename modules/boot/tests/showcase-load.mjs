@@ -8,10 +8,14 @@ try {
     PAGE.setDefaultTimeout(6000);
     const MODULE = await readFile('dist/community.js');
     const LOADER = await readFile('dist/browser-loader.js', 'utf8');
+    let recoveringHits = 0;
     await PAGE.route('https://show.test/**', (route) => {
         const PATH = new URL(route.request().url()).pathname;
         if (PATH === '/community.js') {
             return route.fulfill({ contentType: 'text/javascript', body: MODULE });
+        }
+        if (PATH === '/unavailable' || (PATH === '/recovering' && (recoveringHits += 1) === 1)) {
+            return route.fulfill({ status: 503, contentType: 'text/html', body: '<body>down</body>' });
         }
         const SCRIPT =
             PATH === '/failure' ? "BloomGameLoader.reportFailure(new Error('module failed'))" : 'window.started=true';
@@ -48,7 +52,7 @@ try {
                     },
                     ready() {
                         // The panel shows immediately; a failed demo keeps the
-                        // caption and reports in the stage instead of failing.
+                        // caption and reports in the STAGE instead of failing.
                         const STAGE = document
                             .querySelector('[data-community-showcase]')
                             .firstElementChild.shadowRoot.querySelector('.loading').textContent;
@@ -71,6 +75,80 @@ try {
         assert.equal(STATUS.VISIBLE, true);
         assert.equal(await PAGE.locator('[data-community-showcase]').count(), 0);
     }
+    // A ready check that throws is "not ready yet"; an HTTP error document
+    // reports failure instead of staying on the preparing message; reopening
+    // after a failure retries from a clean document.
+    const EXTRA = await PAGE.evaluate(async () => {
+        const { createCommunityShowcase: CREATE_SHOWCASE } = await import('/community.js');
+        const OPEN = (showcase) =>
+            new Promise((done) => {
+                let deactivate;
+                showcase.open({
+                    surface: 'panel',
+                    action: 'showcase',
+                    signal: new AbortController().signal,
+                    onClose() {},
+                    onDeactivate(callback) {
+                        deactivate = callback;
+                    },
+                    ready: () => done(deactivate),
+                    fail: () => done(null),
+                });
+            });
+        const STAGE = () =>
+            document.querySelector('[data-community-showcase]').firstElementChild.shadowRoot.querySelector('.loading');
+        const WAIT = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        let throws = 0;
+        const FLAKY = CREATE_SHOWCASE({
+            src: '/success',
+            title: 'Sample',
+            tips: ['Move'],
+            ready: (win) => {
+                throws += 1;
+                if (throws < 4) {
+                    throw new Error('not yet');
+                }
+                return win.started;
+            },
+        });
+        FLAKY.preload();
+        await WAIT(2000);
+        const FLAKY_LIVE = Boolean(
+            document
+                .querySelector('[data-community-showcase]')
+                .firstElementChild.shadowRoot.querySelector('iframe[data-live]'),
+        );
+        await FLAKY.dispose();
+
+        const DOWN = CREATE_SHOWCASE({ src: '/unavailable', title: 'Sample', tips: ['Move'], ready: () => false });
+        DOWN.preload();
+        await WAIT(2000);
+        const DOWN_STAGE = STAGE().textContent;
+        await DOWN.dispose();
+
+        const RETRY = CREATE_SHOWCASE({
+            src: '/recovering',
+            title: 'Sample',
+            tips: ['Move'],
+            ready: (win) => win.started,
+        });
+        RETRY.preload();
+        await WAIT(1500);
+        const FAILED_STAGE = STAGE().textContent;
+        const FIRST_CLOSE = await OPEN(RETRY);
+        await FIRST_CLOSE();
+        const SECOND_CLOSE = await OPEN(RETRY);
+        await WAIT(2000);
+        const RETRIED_STAGE = STAGE().hidden ? 'live' : STAGE().textContent;
+        await SECOND_CLOSE();
+        await RETRY.dispose();
+        return { flakyLive: FLAKY_LIVE, downStage: DOWN_STAGE, failedStage: FAILED_STAGE, retriedStage: RETRIED_STAGE };
+    });
+    assert.equal(EXTRA.flakyLive, true);
+    assert.equal(EXTRA.downStage, 'The demo could not be loaded.');
+    assert.equal(EXTRA.failedStage, 'The demo could not be loaded.');
+    assert.equal(EXTRA.retriedStage, 'live');
     console.log('Showcase preloads at room entry, opens instantly, stays resident, and reports demo failures');
 } finally {
     await BROWSER.close();
