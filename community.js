@@ -346,7 +346,23 @@ function localized(value) {
   }
   return TEXT;
 }
-function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
+function showcaseTitle(value) {
+  if (!value || typeof value !== "object" || typeof value.ko !== "string" || !value.ko.trim() || typeof value.en !== "string" || !value.en.trim()) {
+    throw new TypeError("Expected a showcase title as a { ko, en } pair");
+  }
+  return localized(value);
+}
+var SHOWCASE_READY_ATTRIBUTE = "data-showcase-ready";
+var DEFAULT_READY = (win) => win.document?.documentElement?.dataset.showcaseReady === "1";
+var SHOWCASE_DEFAULT_SRC = "./?showcaseDemo=1";
+function createCommunityShowcase({
+  src = SHOWCASE_DEFAULT_SRC,
+  title,
+  tips,
+  ready = DEFAULT_READY,
+  start,
+  poster
+}) {
   if (!Array.isArray(tips) || tips.length === 0 || typeof ready !== "function" || typeof src !== "string" || !src) {
     throw new TypeError("Expected a live Community showcase");
   }
@@ -358,7 +374,7 @@ function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
   if (DEMO.origin !== location.origin || DEMO.searchParams.has("bloomCommunity")) {
     throw new Error("Expected an isolated same-origin demo");
   }
-  const CAPTION = localized(title);
+  const CAPTION = showcaseTitle(title);
   const LINES = tips.map(localized);
   const ROOT = document.createElement("div");
   ROOT.dataset.communityShowcase = "";
@@ -687,6 +703,8 @@ function createDuelRelay(roomId, key, participants, send) {
   };
 }
 export {
+  SHOWCASE_DEFAULT_SRC,
+  SHOWCASE_READY_ATTRIBUTE,
   createCommunityDuel,
   createCommunityShowcase,
   createDuelRelay,

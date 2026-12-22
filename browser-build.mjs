@@ -80,6 +80,7 @@ function stripSourceLoader(html) {
 }
 function readRoots(html, entries, classic, community) {
   const ROOTS = new Set(entries.map(relativeCode));
+  const DOCUMENT_ROOTS = /* @__PURE__ */ new Set();
   const SCRIPTS = [];
   const MAP = /* @__PURE__ */ Object.create(null);
   let count = 0;
@@ -103,10 +104,12 @@ function readRoots(html, entries, classic, community) {
     }
     if (module && path) {
       ROOTS.add(path);
+      DOCUMENT_ROOTS.add(path);
     }
     if (inline) {
       matchInline(content, (p) => {
         ROOTS.add(p);
+        DOCUMENT_ROOTS.add(p);
       });
     }
     if (isClassic && (classic === true || classic.includes(path))) {
@@ -125,7 +128,13 @@ function readRoots(html, entries, classic, community) {
   if (!SCRIPTS.length && !ROOTS.size || ROOTS.has(null)) {
     throw Error("Missing local browser entries");
   }
-  return { roots: [...ROOTS], classic: SCRIPTS, map: MAP, community: count === 1 };
+  return {
+    roots: [...ROOTS],
+    documentRoots: [...DOCUMENT_ROOTS],
+    classic: SCRIPTS,
+    map: MAP,
+    community: count === 1
+  };
 }
 function stamped(tag, name, path, integrity) {
   const CLEAN = tag.replace(ATTRIBUTE, (text, key) => {
@@ -147,7 +156,6 @@ function renderHtml(html, loader, manifest) {
     }
   });
   manifest.boots = [...BOOTS];
-  manifest.preloads = manifest.preloads.filter((path) => !BOOTS.has(path));
   const LINKS = new Set(manifest.preloads);
   let grouped = 0;
   let deferred;
@@ -174,11 +182,8 @@ function renderHtml(html, loader, manifest) {
     if (!output) {
       return;
     }
-    if (link && BOOTS.has(output)) {
-      if (attrs.has("data-community-entry")) {
-        throw Error("Community activation cannot also run at document boot");
-      }
-      return "";
+    if (link && BOOTS.has(output) && attrs.has("data-community-entry")) {
+      throw Error("Community activation cannot also run at document boot");
     }
     if (link) {
       LINKS.delete(output);
@@ -364,7 +369,9 @@ async function buildBrowserRelease({
     for (const [FILE, INFO] of Object.entries(RECORDS)) {
       if (PLAN.roots.includes(INFO.entryPoint)) {
         DATA.entries[INFO.entryPoint] = FILE;
-        preload(FILE);
+        if (PLAN.documentRoots.includes(INFO.entryPoint)) {
+          preload(FILE);
+        }
       }
     }
     if (Object.keys(DATA.entries).length !== PLAN.roots.length) {
@@ -454,7 +461,7 @@ async function verifyBrowserRelease({ outDir, community = false }) {
   if (loaders !== 1 || marker !== 1 || games !== Number(community || DATA.community)) {
     throw Error("Missing or duplicate loader, release marker or Community entry");
   }
-  if (DATA.boots.some((p) => !SCRIPTS.has(p) || LINKS.has(p)) || DATA.preloads.some((p) => !LINKS.has(p)) || Object.values(DATA.entries).some((p) => !LINKS.has(p) && !SCRIPTS.has(p)) || DATA.classicFile && !SCRIPTS.has(DATA.classicFile)) {
+  if (DATA.boots.some((p) => !SCRIPTS.has(p)) || DATA.preloads.some((p) => !LINKS.has(p)) || DATA.classicFile && !SCRIPTS.has(DATA.classicFile)) {
     throw Error("Missing browser preload or classic script");
   }
   for (const [PATH, HASH] of Object.entries(DATA.files)) {

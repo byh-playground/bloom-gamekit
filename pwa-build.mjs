@@ -6130,8 +6130,17 @@ function renderHtml(html, assets, base, mapTag, map) {
     ),
     LOOKUP
   );
+  const MANAGED_PATHS = new Set(
+    [...assets.values()].filter((resource2) => /\.m?js$/.test(resource2.path)).map((resource2) => resource2.path)
+  );
   const INTEGRITY = Object.fromEntries(
-    Object.entries(map.integrity ?? {}).filter(([url]) => !RELEASE_URL.test(url) || !url.startsWith("."))
+    Object.entries(map.integrity ?? {}).filter(([url]) => {
+      if (!url.startsWith(".")) {
+        return true;
+      }
+      const PATH = url.replace(RELEASE_URL, "");
+      return !MANAGED_PATHS.has(PATH) && !(/\.m?js$/.test(PATH) && DIGEST_FILENAME.test(PATH));
+    })
   );
   for (const RESOURCE of assets.values()) {
     if (/\.m?js$/.test(RESOURCE.path)) {
@@ -6254,7 +6263,7 @@ var IMAGES = Object.freeze({
   apple: "pwa/apple-touch-icon.png",
   share: "pwa/share.png"
 });
-var GAMEKIT_URL = /https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@[0-9a-f]{40}\/[A-Za-z0-9._/-]+/;
+var GAMEKIT_URL = /https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@(?:\d+\.\d+\.\d+|[0-9a-f]{40})\/[A-Za-z0-9._/-]+/;
 var TEXT_FILE = /\.(?:html?|m?js|css|json|webmanifest|svg|txt)$/i;
 var OPTION_KEYS = /* @__PURE__ */ new Set([
   "chromium",
