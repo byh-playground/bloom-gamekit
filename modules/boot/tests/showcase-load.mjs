@@ -59,13 +59,16 @@ try {
                     },
                 });
             });
+            const VISIBLE =
+                getComputedStyle(document.querySelector('[data-community-showcase]')).visibility === 'visible';
             await dispose();
             const RESIDENT = document.querySelectorAll('[data-community-showcase]').length;
             await SHOWCASE.dispose();
-            return { RESULT, RESIDENT };
+            return { RESULT, RESIDENT, VISIBLE };
         }, PATH);
         assert.equal(STATUS.RESULT, PATH === 'success' ? 'success' : 'The demo could not be loaded.');
         assert.equal(STATUS.RESIDENT, 1);
+        assert.equal(STATUS.VISIBLE, true);
         assert.equal(await PAGE.locator('[data-community-showcase]').count(), 0);
     }
     console.log('Showcase preloads at room entry, opens instantly, stays resident, and reports demo failures');
