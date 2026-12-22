@@ -257,6 +257,39 @@ POST.resolve({ exposure: 1, toneMapping: 'filmic', bloomIntensity: 0.65 });
 - `bloomScale:0`은 Bloom 자원과 파이프라인을 만들지 않습니다. HDR에서 0.25/0.5를 지정하면 두 RGBA16F 타깃과 셰이더를 미리 준비하며, `bloomIntensity:0`일 때 해당 패스를 실행하지 않습니다. 강도·노출·tone 설정은 uniform으로 갱신합니다.
 - PERF: 1080p RGBA8 scene 7.91MiB, RGBA16F 15.82MiB; Bloom 1/4 해상도 1.98MiB, 1/2 해상도 7.91MiB(두 장 합계). 출력 draw 1회, Bloom 활성 시 저해상도 draw 3회 추가. 광원/오브젝트 수와 무관합니다. GPU ms는 실제 기기 계측 필요. 리사이즈는 프레임 밖에서 dispose 후 재생성합니다.
 
+#### 시각 저점 프리셋과 그레이딩
+
+새 게임은 후처리를 직접 조립하지 말고 품질 티어 프리셋에서 시작합니다. `resolvePostProcessPreset(device, { tier, width, height, devicePixelRatio, overrides })`가 기기 판정까지 끝낸 설정 객체를 돌려줍니다. 기본 티어는 `med`(HDR + 블룸 0.25 스케일·강도 0.35 + filmic + 약한 비네팅, DPR 상한 2)이고, HDR 미지원 기기는 `low`(RGBA8 + 톤매핑만, DPR 상한 1.5)로 강제 폴백하며, 백킹 픽셀이 2.5Mpx를 넘으면 `high`(블룸 0.5, 그레인 허용)를 `med`로 캡합니다. 프리셋 객체는 생성자 옵션(`hdr`, `bloomScale`)과 resolve 옵션을 한데 담고 있어 같은 객체를 양쪽에 넘기면 되고, 게임은 `overrides`로 필요한 값만 덮습니다. `maxDpr`·`particleLimit`·`trailLimit`은 호출자 예산이며 resolve는 모르는 키를 무시합니다.
+
+```js
+const PRESET = resolvePostProcessPreset(device, {
+    tier: 'med',
+    width: cssWidth,
+    height: cssHeight,
+    devicePixelRatio: window.devicePixelRatio,
+});
+const POST = new PostProcess2D(device, {
+    width: Math.round(cssWidth * PRESET.dpr),
+    height: Math.round(cssHeight * PRESET.dpr),
+    hdr: PRESET.hdr,
+    bloomScale: PRESET.bloomScale,
+});
+// 프레임마다 (피격 순간에만 chromaticAberration을 올리는 식으로 덮어쓸 수 있습니다):
+POST.resolve({ ...PRESET, chromaticAberration: hitFlash * 6 });
+```
+
+resolve 그레이딩 옵션은 전부 중립 기본값이라 기존 호출의 출력 픽셀은 바뀌지 않습니다: `vignette`(0..1, 모서리 감쇠), `chromaticAberration`(화면 가장자리 기준 px 오프셋, 0이면 장면 샘플 1회 유지, 양수일 때만 3회), `saturation`·`contrast`(1 기준 배수), `splitTone`(0..1, 그림자는 차갑게·하이라이트는 따뜻하게), `grain`(0..1, 프레임마다 시드가 바뀌는 해시 노이즈). 전부 기존 resolve 셰이더 uniform이라 패스가 늘지 않습니다.
+
+#### 기존 게임 마이그레이션 순서
+
+후처리를 켜는 것은 색 파이프라인 전환입니다. 장면 타깃은 선형 값을 담고 resolve가 톤매핑 후 sRGB로 인코딩하므로, 지금까지 화면 sRGB 감각으로 고른 색은 그대로 넣으면 물이 빠지거나 이중 인코딩됩니다. 아래 순서로 게임마다 전후 캡처를 나란히 놓고 판정하세요.
+
+1. **장면만 타깃으로**: UI를 제외한 월드 렌더를 `POST.target`에 그리고, UI는 resolve 뒤에 기존 경로로 그립니다. 이 단계에서 `toneMapping: 'none'`, 블룸 0으로 캡처해 기존 화면과 같은지 먼저 확인합니다. 다르면 장면 쪽 색이 이미 sRGB 인코딩돼 들어오는 것이니, 색 상수를 선형으로 되돌리는 작업이 먼저입니다.
+2. **톤매핑**: `filmic`을 켜고 노출(`exposure`)로 전체 밝기를 맞춥니다. 하이라이트가 눌리는 대신 밝은 발광이 블룸으로 번질 여유가 생깁니다.
+3. **블룸**: 강도 0.35에서 시작해 발광 재질만 번지는지 봅니다. 장면 전체가 번지면 threshold를 올리거나 발광 강도를 재질 쪽에서 내립니다.
+4. **그레이딩**: 비네팅·채도·대비·스플릿톤은 마지막에 조금씩. 색이 어긋난 원인을 그레이딩으로 덮으면 다음 게임에서 재현이 안 됩니다.
+5. **비용 확인**: 같은 장면에서 후처리 on/off 프레임 시간을 비교합니다. 게이트는 med 기준 모바일 후처리 GPU 2.0ms 이하, fps 하락 5% 이하이며, DPR 상한 2가 전제입니다.
+
 ### GPU 파츠 포즈 (선택)
 
 `new Pbr2DRenderer(device, { gpuPoses: true })`는 같은 장치의 `PoseRenderer.prepare`가 반환한 GPU keyframe pose handle을 사용합니다. 스프라이트 전용 소비자는 `PoseRenderer`를 직접 생성하고 `VectorContext`/`MeshRenderer`를 생성하지 않습니다. 메시도 사용하는 기존 소비자의 `MeshRenderer.preparePose` 핸들도 동일한 소유자 계약으로 제출할 수 있습니다. 로딩 단계에서 렌더러·재질·pose source·instance를 생성하고 첫 상태를 준비합니다. 두 PBR 셰이더는 생성자에서 컴파일하며, 플레이 중에는 pose 상태만 갱신합니다. 먼저 모든 캐릭터를 prepare하고, 파츠마다 `{ material, matrix, pose, part, localRect, frame }`를 제출합니다. matrix는 actor의 월드 변환, localRect는 파츠의 로컬 위치와 크기 `[x,y,w,h]`, part는 compiled pose의 인덱스입니다. frame은 재질 시트의 crop이고 생략 가능합니다.

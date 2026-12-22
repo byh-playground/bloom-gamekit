@@ -13,4 +13,5 @@ export { TextureAtlasArray, estimateTextureAtlasLayers } from './texture-atlas.j
 export { FontAssetLoader } from './font-assets.js';
 export { Pbr2DRenderer } from './pbr2d-renderer.js';
 export { PostProcess2D } from './post-process-2d.js';
+export { POST_PROCESS_QUALITY_PRESETS, resolvePostProcessPreset } from './post-process-presets.js';
 export { loadPbrMaps } from './pbr-atlas.js';
