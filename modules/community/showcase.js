@@ -6,6 +6,30 @@ function localized(value) {
     return TEXT;
 }
 
+// The one title format: a Korean/English pair, each side the product name
+// with an optional ' · description' suffix. A bare string hides which
+// language it is, so it is rejected instead of guessed.
+function showcaseTitle(value) {
+    if (
+        !value ||
+        typeof value !== 'object' ||
+        typeof value.ko !== 'string' ||
+        !value.ko.trim() ||
+        typeof value.en !== 'string' ||
+        !value.en.trim()
+    ) {
+        throw new TypeError('Expected a showcase title as a { ko, en } pair');
+    }
+    return localized(value);
+}
+
+// The one ready convention: the demo document sets this lightweight flag on
+// its root element once its first real frame is playing. Polling it never
+// builds a diagnostics object, and every game signals readiness the same way.
+export const SHOWCASE_READY_ATTRIBUTE = 'data-showcase-ready';
+const DEFAULT_READY = (win) => win.document?.documentElement?.dataset.showcaseReady === '1';
+export const SHOWCASE_DEFAULT_SRC = './?showcaseDemo=1';
+
 // The showcase demo starts loading when the player enters the room, not when
 // the showcase pad is stepped on. The frame lives in its final container from
 // the start (moving an iframe reloads it), hidden until opened, so opening is
@@ -13,7 +37,14 @@ function localized(value) {
 // tips render immediately on open; a demo that is still loading fills in
 // behind them. Closing stops the demonstration but keeps the document
 // resident for an instant reopen; dispose releases it before the game starts.
-export function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
+export function createCommunityShowcase({
+    src = SHOWCASE_DEFAULT_SRC,
+    title,
+    tips,
+    ready = DEFAULT_READY,
+    start,
+    poster,
+}) {
     if (!Array.isArray(tips) || tips.length === 0 || typeof ready !== 'function' || typeof src !== 'string' || !src) {
         throw new TypeError('Expected a live Community showcase');
     }
@@ -25,7 +56,7 @@ export function createCommunityShowcase({ src, title, tips, ready, start, poster
     if (DEMO.origin !== location.origin || DEMO.searchParams.has('bloomCommunity')) {
         throw new Error('Expected an isolated same-origin demo');
     }
-    const CAPTION = localized(title);
+    const CAPTION = showcaseTitle(title);
     const LINES = tips.map(localized);
     const ROOT = document.createElement('div');
     ROOT.dataset.communityShowcase = '';

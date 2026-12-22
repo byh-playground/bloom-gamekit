@@ -37,7 +37,7 @@ try {
     );
     const ARGS = await stage(HEAD + MAP + GAME + MAIN + '<script type="module">await import("./src/a.js")</script>');
     const DATA = await buildBrowserRelease({ ...ARGS, community: true });
-    assert.equal(DATA.preloads.length, 2);
+    assert.equal(DATA.preloads.length, 3);
     assert.deepEqual(DATA.boots, [DATA.entries['src/a.js']]);
     const INDEX = join(ARGS.outDir, 'index.html');
     const TEXT = await readFile(INDEX, 'utf8');
@@ -79,7 +79,10 @@ try {
     );
     const SINGLE = await buildBrowserRelease(DUPLICATE);
     assert.deepEqual(SINGLE.boots, [SINGLE.entries['src/a.js']]);
-    assert.ok(!SINGLE.preloads.includes(SINGLE.boots[0]));
+    assert.ok(SINGLE.preloads.includes(SINGLE.boots[0]));
+    const LAZY = await buildBrowserRelease({ ...(await stage(MAIN)), entries: ['src/worker.js'] });
+    assert.ok(LAZY.entries['src/worker.js']);
+    assert.ok(!LAZY.preloads.includes(LAZY.entries['src/worker.js']));
     const CLASSIC = await stage('<script defer src="./one.js"></script><script defer src="./two.js"></script>');
     const GROUP = await buildBrowserRelease({ ...CLASSIC, classic: true });
     assert.match(await readFile(join(CLASSIC.outDir, GROUP.classicFile), 'utf8'), /order=\[1\][\s\S]*order\.push/u);

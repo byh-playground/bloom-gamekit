@@ -189,7 +189,9 @@ export async function buildBrowserRelease({
         for (const [FILE, INFO] of Object.entries(RECORDS)) {
             if (PLAN.roots.includes(INFO.entryPoint)) {
                 DATA.entries[INFO.entryPoint] = FILE;
-                preload(FILE);
+                if (PLAN.documentRoots.includes(INFO.entryPoint)) {
+                    preload(FILE);
+                }
             }
         }
         if (Object.keys(DATA.entries).length !== PLAN.roots.length) {
@@ -280,9 +282,8 @@ export async function verifyBrowserRelease({ outDir, community = false }) {
         throw Error('Missing or duplicate loader, release marker or Community entry');
     }
     if (
-        DATA.boots.some((p) => !SCRIPTS.has(p) || LINKS.has(p)) ||
+        DATA.boots.some((p) => !SCRIPTS.has(p)) ||
         DATA.preloads.some((p) => !LINKS.has(p)) ||
-        Object.values(DATA.entries).some((p) => !LINKS.has(p) && !SCRIPTS.has(p)) ||
         (DATA.classicFile && !SCRIPTS.has(DATA.classicFile))
     ) {
         throw Error('Missing browser preload or classic script');

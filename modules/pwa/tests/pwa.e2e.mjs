@@ -308,6 +308,8 @@ async function verifySimulationRelease(browser, origin) {
     await BUILD_RELEASE(RELEASE);
     const AFTER = await readFile(HTML_PATH, 'utf8');
     assert.notEqual(BEFORE.match(/release=[a-f0-9]{24}/)[0], AFTER.match(/release=[a-f0-9]{24}/)[0]);
+    assert.ok(BEFORE.includes(FIRST_RUNTIME), 'first runtime integrity entry is generated');
+    assert.ok(!AFTER.includes(FIRST_RUNTIME), 'renamed hash asset leaves no stale integrity entry');
     await REJECTS(readFile(resolve(PATH, 'assets/worker', FIRST_RUNTIME)), /ENOENT/);
     await PAGE.reload();
     await PAGE.locator('#version').filter({ hasText: 'transfer:8' }).waitFor();
@@ -434,14 +436,27 @@ async function verifyStaticEntries(browser, origin) {
     const CONTENT = "window.stage = 'bundle';";
     const HASH = createHash('sha256').update(CONTENT).digest('hex').slice(0, 12);
     await writeFile(resolve(DIRECTORY, 'app-' + HASH + '.js'), CONTENT);
+    const STALE = './app-' + '0'.repeat(12) + '.js';
+    const AUTHORED = {
+        [STALE]: 'sha256-stale',
+        'https://cdn.example.test/lib.js': 'sha256-remote',
+        './authored.js': 'sha256-local',
+    };
     await writeFile(
         resolve(SITE, HTML_PATH),
-        '<!doctype html><script type="module" src="./app-' + HASH + '.js"></script>',
+        '<!doctype html><script type="importmap">' +
+            JSON.stringify({ integrity: AUTHORED }) +
+            '</script><script type="module" src="./app-' +
+            HASH +
+            '.js"></script>',
     );
     await BUILD_RELEASE(CONFIG);
     const BUNDLE = await readFile(resolve(SITE, HTML_PATH), 'utf8');
     assert.ok(BUNDLE.includes('src="./app-' + HASH + '.js" integrity='));
     assert.ok(!BUNDLE.includes('?release='));
+    assert.ok(!BUNDLE.includes(STALE), 'stale hash integrity entry is pruned');
+    assert.ok(BUNDLE.includes('"https://cdn.example.test/lib.js": "sha256-remote"'), 'remote integrity is kept');
+    assert.ok(BUNDLE.includes('"./authored.js": "sha256-local"'), 'unmanaged local integrity is kept');
     await PAGE.reload();
     assert.equal(await PAGE.evaluate(() => window.stage), 'bundle');
     await writeFile(resolve(SITE, HTML_PATH), '<!doctype html><link rel="stylesheet" href="./nested.css">');

@@ -10,7 +10,8 @@ try {
     const LOADER = await readFile('dist/browser-loader.js', 'utf8');
     let recoveringHits = 0;
     await PAGE.route('https://show.test/**', (route) => {
-        const PATH = new URL(route.request().url()).pathname;
+        const DEMO_URL = new URL(route.request().url());
+        const PATH = DEMO_URL.pathname;
         if (PATH === '/community.js') {
             return route.fulfill({ contentType: 'text/javascript', body: MODULE });
         }
@@ -18,10 +19,15 @@ try {
             return route.fulfill({ status: 503, contentType: 'text/html', body: '<body>down</body>' });
         }
         const SCRIPT =
-            PATH === '/failure' ? "BloomGameLoader.reportFailure(new Error('module failed'))" : 'window.started=true';
+            PATH === '/failure'
+                ? "BloomGameLoader.reportFailure(new Error('module failed'))"
+                : "window.started=true;document.documentElement.dataset.showcaseReady='1'";
         return route.fulfill({
             contentType: 'text/html',
-            body: PATH === '/' ? '<body></body>' : `<script>${LOADER}</script><script>${SCRIPT}</script>`,
+            body:
+                PATH === '/' && !DEMO_URL.searchParams.has('showcaseDemo')
+                    ? '<body></body>'
+                    : `<script>${LOADER}</script><script>${SCRIPT}</script>`,
         });
     });
     await PAGE.goto('https://show.test/');
@@ -30,7 +36,7 @@ try {
             const { createCommunityShowcase: CREATE_SHOWCASE } = await import('/community.js');
             const SHOWCASE = CREATE_SHOWCASE({
                 src: '/' + path,
-                title: 'Sample',
+                title: { ko: '샘플', en: 'Sample' },
                 tips: ['Move'],
                 ready: (win) => win.started,
             });
@@ -102,7 +108,7 @@ try {
         let throws = 0;
         const FLAKY = CREATE_SHOWCASE({
             src: '/success',
-            title: 'Sample',
+            title: { ko: '샘플', en: 'Sample' },
             tips: ['Move'],
             ready: (win) => {
                 throws += 1;
@@ -121,7 +127,12 @@ try {
         );
         await FLAKY.dispose();
 
-        const DOWN = CREATE_SHOWCASE({ src: '/unavailable', title: 'Sample', tips: ['Move'], ready: () => false });
+        const DOWN = CREATE_SHOWCASE({
+            src: '/unavailable',
+            title: { ko: '샘플', en: 'Sample' },
+            tips: ['Move'],
+            ready: () => false,
+        });
         DOWN.preload();
         await WAIT(2000);
         const DOWN_STAGE = STAGE().textContent;
@@ -129,7 +140,7 @@ try {
 
         const RETRY = CREATE_SHOWCASE({
             src: '/recovering',
-            title: 'Sample',
+            title: { ko: '샘플', en: 'Sample' },
             tips: ['Move'],
             ready: (win) => win.started,
         });
@@ -149,6 +160,34 @@ try {
     assert.equal(EXTRA.downStage, 'The demo could not be loaded.');
     assert.equal(EXTRA.failedStage, 'The demo could not be loaded.');
     assert.equal(EXTRA.retriedStage, 'live');
+    // Defaults: no src and no ready callback. The demo loads from
+    // ./?showcaseDemo=1 and readiness is the dataset flag alone. A bare
+    // string title is rejected; the { ko, en } pair is the one format.
+    const DEFAULTS = await PAGE.evaluate(async () => {
+        const { createCommunityShowcase: CREATE_SHOWCASE } = await import('/community.js');
+        let stringTitleRejected = false;
+        try {
+            CREATE_SHOWCASE({ title: 'Sample', tips: ['Move'] });
+        } catch {
+            stringTitleRejected = true;
+        }
+        const SHOWCASE = CREATE_SHOWCASE({ title: { ko: '샘플', en: 'Sample' }, tips: ['Move'] });
+        SHOWCASE.preload();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const FRAME = document
+            .querySelector('[data-community-showcase]')
+            .firstElementChild.shadowRoot.querySelector('iframe');
+        const RESULT = {
+            stringTitleRejected,
+            src: FRAME.src,
+            live: FRAME.hasAttribute('data-live'),
+        };
+        await SHOWCASE.dispose();
+        return RESULT;
+    });
+    assert.equal(DEFAULTS.stringTitleRejected, true);
+    assert.equal(DEFAULTS.src, 'https://show.test/?showcaseDemo=1');
+    assert.equal(DEFAULTS.live, true);
     console.log('Showcase preloads at room entry, opens instantly, stays resident, and reports demo failures');
 } finally {
     await BROWSER.close();
