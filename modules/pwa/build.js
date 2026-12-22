@@ -26,8 +26,9 @@ const IMAGES = Object.freeze({
     apple: 'pwa/apple-touch-icon.png',
     share: 'pwa/share.png',
 });
-// 커밋에 고정된 gamekit 배포물은 바뀌지 않으므로 cache-first가 안전합니다.
-const GAMEKIT_URL = /https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@[0-9a-f]{40}\/[A-Za-z0-9._/-]+/;
+// 버전 태그(또는 과거 커밋 해시)에 고정된 gamekit 배포물은 바뀌지 않으므로 cache-first가 안전합니다.
+const GAMEKIT_URL =
+    /https:\/\/cdn\.jsdelivr\.net\/gh\/byh-playground\/bloom-gamekit@(?:\d+\.\d+\.\d+|[0-9a-f]{40})\/[A-Za-z0-9._/-]+/;
 const TEXT_FILE = /\.(?:html?|m?js|css|json|webmanifest|svg|txt)$/i;
 const OPTION_KEYS = new Set([
     'chromium',

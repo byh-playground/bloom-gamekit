@@ -98,8 +98,22 @@ function renderHtml(html, assets, base, mapTag, map) {
         ),
         LOOKUP,
     );
+    // Generated local entries (?release= URLs and content-hash filenames) are
+    // rebuilt from the current asset set below, so drop the previous copies:
+    // a renamed hash asset would otherwise leave its old integrity entry
+    // behind on every regeneration. Authored entries survive: remote and
+    // root-absolute URLs, plus plain local paths this run does not manage.
+    const MANAGED_PATHS = new Set(
+        [...assets.values()].filter((resource) => /\.m?js$/.test(resource.path)).map((resource) => resource.path),
+    );
     const INTEGRITY = Object.fromEntries(
-        Object.entries(map.integrity ?? {}).filter(([url]) => !RELEASE_URL.test(url) || !url.startsWith('.')),
+        Object.entries(map.integrity ?? {}).filter(([url]) => {
+            if (!url.startsWith('.')) {
+                return true;
+            }
+            const PATH = url.replace(RELEASE_URL, '');
+            return !MANAGED_PATHS.has(PATH) && !(/\.m?js$/.test(PATH) && DIGEST_FILENAME.test(PATH));
+        }),
     );
     for (const RESOURCE of assets.values()) {
         if (/\.m?js$/.test(RESOURCE.path)) {
