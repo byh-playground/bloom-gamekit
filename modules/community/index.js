@@ -121,4 +121,4 @@ export function createDuelRelay(roomId, key, participants, send) {
 
 export { createPartyLobby, openParty } from './party.js';
 
-export { openCommunityShowcase } from './showcase.js';
+export { createCommunityShowcase } from './showcase.js';

@@ -23,35 +23,52 @@ try {
     await PAGE.goto('https://show.test/');
     for (const PATH of ['failure', 'success']) {
         const STATUS = await PAGE.evaluate(async (path) => {
-            const { openCommunityShowcase: OPEN_SHOWCASE } = await import('/community.js');
+            const { createCommunityShowcase: CREATE_SHOWCASE } = await import('/community.js');
+            const SHOWCASE = CREATE_SHOWCASE({
+                src: '/' + path,
+                title: 'Sample',
+                tips: ['Move'],
+                ready: (win) => win.started,
+            });
+            // Room entry preloads the demo before the pad is stepped on.
+            SHOWCASE.preload();
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            const PRELOADED = document
+                .querySelector('[data-community-showcase]')
+                .firstElementChild.shadowRoot.querySelector('iframe')?.contentWindow?.started;
             let dispose;
             const RESULT = await new Promise((done) => {
-                OPEN_SHOWCASE(
-                    {
-                        surface: 'panel',
-                        action: 'showcase',
-                        signal: new AbortController().signal,
-                        onClose() {},
-                        onDeactivate(callback) {
-                            dispose = callback;
-                        },
-                        ready() {
-                            done('success');
-                        },
-                        fail() {
-                            done('failure');
-                        },
+                SHOWCASE.open({
+                    surface: 'panel',
+                    action: 'showcase',
+                    signal: new AbortController().signal,
+                    onClose() {},
+                    onDeactivate(callback) {
+                        dispose = callback;
                     },
-                    { src: '/' + path, title: 'Sample', tips: ['Move'], ready: (win) => win.started },
-                );
+                    ready() {
+                        // The panel shows immediately; a failed demo keeps the
+                        // caption and reports in the stage instead of failing.
+                        const STAGE = document
+                            .querySelector('[data-community-showcase]')
+                            .firstElementChild.shadowRoot.querySelector('.loading').textContent;
+                        done(path === 'success' ? (PRELOADED ? 'success' : 'not-preloaded') : STAGE);
+                    },
+                    fail() {
+                        done('panel-failed');
+                    },
+                });
             });
             await dispose();
-            return RESULT;
+            const RESIDENT = document.querySelectorAll('[data-community-showcase]').length;
+            await SHOWCASE.dispose();
+            return { RESULT, RESIDENT };
         }, PATH);
-        assert.equal(STATUS, PATH);
-        assert.equal(await PAGE.locator('dialog').count(), 0);
+        assert.equal(STATUS.RESULT, PATH === 'success' ? 'success' : 'The demo could not be loaded.');
+        assert.equal(STATUS.RESIDENT, 1);
+        assert.equal(await PAGE.locator('[data-community-showcase]').count(), 0);
     }
-    console.log('Showcase reports demo resource failures and opens a fresh demo after close');
+    console.log('Showcase preloads at room entry, opens instantly, stays resident, and reports demo failures');
 } finally {
     await BROWSER.close();
 }
