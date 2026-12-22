@@ -355,6 +355,36 @@ function showcaseTitle(value) {
 var SHOWCASE_READY_ATTRIBUTE = "data-showcase-ready";
 var DEFAULT_READY = (win) => win.document?.documentElement?.dataset.showcaseReady === "1";
 var SHOWCASE_DEFAULT_SRC = "./?showcaseDemo=1";
+var SHOWCASE_PAUSED_ATTRIBUTE = "data-showcase-paused";
+var SHOWCASE_PAUSE_EVENT = "bloom-showcase-pause";
+var SHOWCASE_RESUME_EVENT = "bloom-showcase-resume";
+function bindShowcasePause({ pause, resume } = {}) {
+  if (typeof pause !== "function" || typeof resume !== "function") {
+    throw new TypeError("Expected showcase pause and resume callbacks");
+  }
+  let paused = document.documentElement.dataset.showcasePaused === "1";
+  const ON_PAUSE = () => {
+    if (!paused) {
+      paused = true;
+      pause();
+    }
+  };
+  const ON_RESUME = () => {
+    if (paused) {
+      paused = false;
+      resume();
+    }
+  };
+  window.addEventListener(SHOWCASE_PAUSE_EVENT, ON_PAUSE);
+  window.addEventListener(SHOWCASE_RESUME_EVENT, ON_RESUME);
+  if (paused) {
+    pause();
+  }
+  return () => {
+    window.removeEventListener(SHOWCASE_PAUSE_EVENT, ON_PAUSE);
+    window.removeEventListener(SHOWCASE_RESUME_EVENT, ON_RESUME);
+  };
+}
 function createCommunityShowcase({
   src = SHOWCASE_DEFAULT_SRC,
   title,
@@ -436,6 +466,19 @@ function createCommunityShowcase({
   function stopPolling() {
     clearInterval(timer);
     timer = 0;
+  }
+  function signalDemo(paused) {
+    const DEMO_WINDOW = FRAME.contentWindow;
+    const ROOT_ELEMENT = DEMO_WINDOW?.document?.documentElement;
+    if (!DEMO_WINDOW || !ROOT_ELEMENT) {
+      return;
+    }
+    if (paused) {
+      ROOT_ELEMENT.dataset.showcasePaused = "1";
+    } else {
+      delete ROOT_ELEMENT.dataset.showcasePaused;
+    }
+    DEMO_WINDOW.dispatchEvent(new DEMO_WINDOW.CustomEvent(paused ? SHOWCASE_PAUSE_EVENT : SHOWCASE_RESUME_EVENT));
   }
   function sized() {
     const RECT = ROOT.getBoundingClientRect();
@@ -538,7 +581,10 @@ function createCommunityShowcase({
     state = "ready";
     showLoading();
     if (opened) {
+      signalDemo(false);
       void begin();
+    } else {
+      signalDemo(true);
     }
   }
   function preload() {
@@ -573,6 +619,9 @@ function createCommunityShowcase({
     connection.onDeactivate(async () => {
       opened = false;
       hide();
+      if (state === "ready") {
+        signalDemo(true);
+      }
       await endDemo();
     });
     const ON_KEY = (event) => {
@@ -593,6 +642,7 @@ function createCommunityShowcase({
     }
     connection.ready();
     if (state === "ready") {
+      signalDemo(false);
       void begin();
     } else {
       preload();
@@ -704,7 +754,11 @@ function createDuelRelay(roomId, key, participants, send) {
 }
 export {
   SHOWCASE_DEFAULT_SRC,
+  SHOWCASE_PAUSED_ATTRIBUTE,
+  SHOWCASE_PAUSE_EVENT,
   SHOWCASE_READY_ATTRIBUTE,
+  SHOWCASE_RESUME_EVENT,
+  bindShowcasePause,
   createCommunityDuel,
   createCommunityShowcase,
   createDuelRelay,
