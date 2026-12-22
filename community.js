@@ -373,8 +373,9 @@ function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
   SHADOW.innerHTML = `<style>
         :host{display:grid;height:100%;grid-template-rows:minmax(0,1fr) auto;color:#f6f8ff;font:500 14px/1.45 system-ui,sans-serif;text-align:left;letter-spacing:normal}
         .stage{position:relative;min-height:0}
-        iframe{width:100%;height:100%;border:none;pointer-events:none;display:block;background:#101c2f}
-        .loading{position:absolute;inset:0;display:grid;place-items:center;color:#b9c8e8}
+        iframe{width:100%;height:100%;border:none;pointer-events:none;display:block;background:#101c2f;visibility:hidden}
+        iframe[data-live]{visibility:visible}
+        .loading{position:absolute;inset:0;display:grid;place-items:center;color:#b9c8e8;background:#101c2f}
         .loading[hidden]{display:none}
         .poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
         .poster[hidden]{display:none}
@@ -402,63 +403,126 @@ function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
   let state = "idle";
   let timer = 0;
   let cleanup = null;
-  let starting = false;
+  let opened = false;
+  let navigated = false;
+  let deadline = 0;
+  let lastError = null;
+  let lifecycle = Promise.resolve();
   function showLoading() {
     LOADING.hidden = state === "ready";
     POSTER_IMAGE.hidden = !POSTER || state === "ready";
+    if (state === "ready") {
+      FRAME.dataset.live = "";
+    } else {
+      delete FRAME.dataset.live;
+    }
   }
   function stopPolling() {
     clearInterval(timer);
     timer = 0;
   }
-  async function begin() {
-    if (starting || cleanup) {
-      return;
-    }
-    starting = true;
-    try {
-      const DISPOSE = await start?.(FRAME.contentWindow);
-      if (state === "disposed") {
-        await DISPOSE?.();
+  function sized() {
+    const RECT = ROOT.getBoundingClientRect();
+    return RECT.width > 0 && RECT.height > 0;
+  }
+  function begin() {
+    lifecycle = lifecycle.then(async () => {
+      if (cleanup || state !== "ready") {
         return;
       }
-      cleanup = DISPOSE ?? null;
-    } catch (error) {
-      fail(error);
-    } finally {
-      starting = false;
-    }
+      try {
+        const DISPOSE = await start?.(FRAME.contentWindow);
+        if (state === "disposed" || !opened) {
+          await DISPOSE?.();
+          return;
+        }
+        cleanup = DISPOSE ?? null;
+      } catch (error) {
+        fail(error);
+      }
+    });
+    return lifecycle;
+  }
+  function endDemo() {
+    lifecycle = lifecycle.then(async () => {
+      const DISPOSE = cleanup;
+      cleanup = null;
+      await DISPOSE?.();
+    });
+    return lifecycle;
   }
   function fail(error) {
-    if (state === "disposed") {
+    if (state === "disposed" || state === "failed") {
       return;
     }
     state = "failed";
     stopPolling();
-    showLoading();
     console.error(error);
+    showLoading();
     LOADING.hidden = false;
     LOADING.textContent = navigator.language?.startsWith("ko") ? "시연을 불러오지 못했어요." : "The demo could not be loaded.";
   }
+  function navigate() {
+    navigated = false;
+    lastError = null;
+    deadline = Date.now() + 3e4;
+    FRAME.src = DEMO.href;
+  }
+  FRAME.addEventListener("load", () => {
+    if (state !== "loading" || !FRAME.src || FRAME.src === "about:blank") {
+      return;
+    }
+    const ENTRY = FRAME.contentWindow?.performance?.getEntriesByType?.("navigation")?.find((entry) => entry.name === DEMO.href);
+    if (ENTRY && ENTRY.responseStatus >= 400) {
+      fail(new Error(`Showcase demo responded ${ENTRY.responseStatus}`));
+      return;
+    }
+    navigated = true;
+    poll();
+  });
   function poll() {
     if (state !== "loading") {
+      return;
+    }
+    if (!FRAME.src || FRAME.src === "about:blank") {
+      if (sized()) {
+        navigate();
+      } else if (opened && Date.now() > deadline) {
+        fail(lastError ?? new Error("Showcase host frame has no size"));
+      }
+      return;
+    }
+    if (!navigated) {
+      if (Date.now() > deadline) {
+        fail(lastError ?? new Error("Showcase demo did not load"));
+      }
       return;
     }
     try {
       const DEMO_WINDOW = FRAME.contentWindow;
       const FAILURE = DEMO_WINDOW?.BloomGameLoader?.failure;
       if (FAILURE) {
-        throw FAILURE;
-      }
-      if (!DEMO_WINDOW || DEMO_WINDOW.location.href === "about:blank" || !ready(DEMO_WINDOW)) {
+        fail(FAILURE);
         return;
       }
-      stopPolling();
-      state = "ready";
-      showLoading();
-      void begin();
+      if (!DEMO_WINDOW || DEMO_WINDOW.location.href === "about:blank" || !ready(DEMO_WINDOW)) {
+        if (Date.now() > deadline) {
+          fail(lastError ?? new Error("Showcase demo did not become ready"));
+        }
+        return;
+      }
     } catch (error) {
-      fail(error);
+      lastError = error;
+      if (Date.now() > deadline) {
+        fail(error);
+      }
+      return;
+    }
+    stopPolling();
+    state = "ready";
+    showLoading();
+    if (opened) {
+      void begin();
     }
   }
   function preload() {
@@ -471,7 +535,11 @@ function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
     if (!ROOT.isConnected) {
       document.body.append(ROOT);
     }
-    FRAME.src = DEMO.href;
+    if (FRAME.src && FRAME.src !== "about:blank") {
+      navigated = false;
+      FRAME.src = "about:blank";
+    }
+    deadline = Date.now() + 3e4;
     stopPolling();
     timer = setInterval(poll, 100);
     poll();
@@ -487,10 +555,9 @@ function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
     connection.signal.throwIfAborted();
     connection.onClose(connection.requestReturn);
     connection.onDeactivate(async () => {
+      opened = false;
       hide();
-      const DISPOSE = cleanup;
-      cleanup = null;
-      await DISPOSE?.();
+      await endDemo();
     });
     const ON_KEY = (event) => {
       if (event.key === "Escape") {
@@ -504,6 +571,10 @@ function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
     }
     ROOT.style.setProperty("visibility", "visible", "important");
     ROOT.inert = false;
+    opened = true;
+    if (state === "loading" && (!FRAME.src || FRAME.src === "about:blank")) {
+      deadline = Date.now() + 3e4;
+    }
     connection.ready();
     if (state === "ready") {
       void begin();
@@ -516,11 +587,10 @@ function createCommunityShowcase({ src, title, tips, ready, start, poster }) {
       return;
     }
     state = "disposed";
+    opened = false;
     stopPolling();
-    const DISPOSE = cleanup;
-    cleanup = null;
     try {
-      await DISPOSE?.();
+      await endDemo();
     } finally {
       ROOT.remove();
     }
