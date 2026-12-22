@@ -152,7 +152,7 @@ export function createCommunityShowcase({ src, title, tips, ready, start, poster
         poll();
     }
     function hide() {
-        ROOT.style.visibility = 'hidden';
+        ROOT.style.setProperty('visibility', 'hidden', 'important');
         ROOT.inert = true;
     }
     function open(connection) {
@@ -177,7 +177,7 @@ export function createCommunityShowcase({ src, title, tips, ready, start, poster
         if (!ROOT.isConnected) {
             document.body.append(ROOT);
         }
-        ROOT.style.visibility = 'visible';
+        ROOT.style.setProperty('visibility', 'visible', 'important');
         ROOT.inert = false;
         // The panel itself is ready the moment it is shown, like a game-owned
         // panel. A preloaded demo is already playing; one still loading fills
