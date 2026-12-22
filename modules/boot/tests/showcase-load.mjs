@@ -188,6 +188,45 @@ try {
     assert.equal(DEFAULTS.stringTitleRejected, true);
     assert.equal(DEFAULTS.src, 'https://show.test/?showcaseDemo=1');
     assert.equal(DEFAULTS.live, true);
+    // Pause convention: a ready demo behind a closed panel is paused, opening
+    // resumes it, closing pauses it again. The flag and the event both fire.
+    const PAUSE = await PAGE.evaluate(async () => {
+        const { createCommunityShowcase: CREATE_SHOWCASE } = await import('/community.js');
+        const SHOWCASE = CREATE_SHOWCASE({ title: { ko: '샘플', en: 'Sample' }, tips: ['Move'] });
+        SHOWCASE.preload();
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const FRAME = document
+            .querySelector('[data-community-showcase]')
+            .firstElementChild.shadowRoot.querySelector('iframe');
+        const DEMO = FRAME.contentWindow;
+        const EVENTS = [];
+        DEMO.addEventListener('bloom-showcase-pause', () => EVENTS.push('pause'));
+        DEMO.addEventListener('bloom-showcase-resume', () => EVENTS.push('resume'));
+        const PAUSED_WHILE_CLOSED = DEMO.document.documentElement.dataset.showcasePaused === '1';
+        let deactivate;
+        await new Promise((done) => {
+            SHOWCASE.open({
+                surface: 'panel',
+                action: 'showcase',
+                signal: new AbortController().signal,
+                onClose() {},
+                onDeactivate(callback) {
+                    deactivate = callback;
+                },
+                ready: done,
+                fail: done,
+            });
+        });
+        const PAUSED_WHILE_OPEN = DEMO.document.documentElement.dataset.showcasePaused === '1';
+        await deactivate();
+        const PAUSED_AFTER_CLOSE = DEMO.document.documentElement.dataset.showcasePaused === '1';
+        await SHOWCASE.dispose();
+        return { PAUSED_WHILE_CLOSED, PAUSED_WHILE_OPEN, PAUSED_AFTER_CLOSE, EVENTS };
+    });
+    assert.equal(PAUSE.PAUSED_WHILE_CLOSED, true);
+    assert.equal(PAUSE.PAUSED_WHILE_OPEN, false);
+    assert.equal(PAUSE.PAUSED_AFTER_CLOSE, true);
+    assert.deepEqual(PAUSE.EVENTS, ['resume', 'pause']);
     console.log('Showcase preloads at room entry, opens instantly, stays resident, and reports demo failures');
 } finally {
     await BROWSER.close();

@@ -30,6 +30,49 @@ export const SHOWCASE_READY_ATTRIBUTE = 'data-showcase-ready';
 const DEFAULT_READY = (win) => win.document?.documentElement?.dataset.showcaseReady === '1';
 export const SHOWCASE_DEFAULT_SRC = './?showcaseDemo=1';
 
+// The one pause convention: a preloaded demo that nobody is watching must not
+// keep simulating and rendering behind the room. The host sets this flag on
+// the demo document root and dispatches the matching event whenever the
+// panel opens or closes; the demo binds it once with bindShowcasePause and
+// stops its loop while paused. Ready-then-paused keeps the first frame
+// prepared, so opening still shows the demonstration immediately.
+export const SHOWCASE_PAUSED_ATTRIBUTE = 'data-showcase-paused';
+export const SHOWCASE_PAUSE_EVENT = 'bloom-showcase-pause';
+export const SHOWCASE_RESUME_EVENT = 'bloom-showcase-resume';
+
+// Demo-side receiver. Call once when the demo loop starts; pause/resume run
+// on every host signal, and an already-paused document pauses immediately so
+// a demo that boots behind a closed panel never runs unwatched. Returns an
+// unbind function. Outside a showcase the flag is never set, so binding is
+// harmless on a direct visit.
+export function bindShowcasePause({ pause, resume } = {}) {
+    if (typeof pause !== 'function' || typeof resume !== 'function') {
+        throw new TypeError('Expected showcase pause and resume callbacks');
+    }
+    let paused = document.documentElement.dataset.showcasePaused === '1';
+    const ON_PAUSE = () => {
+        if (!paused) {
+            paused = true;
+            pause();
+        }
+    };
+    const ON_RESUME = () => {
+        if (paused) {
+            paused = false;
+            resume();
+        }
+    };
+    window.addEventListener(SHOWCASE_PAUSE_EVENT, ON_PAUSE);
+    window.addEventListener(SHOWCASE_RESUME_EVENT, ON_RESUME);
+    if (paused) {
+        pause();
+    }
+    return () => {
+        window.removeEventListener(SHOWCASE_PAUSE_EVENT, ON_PAUSE);
+        window.removeEventListener(SHOWCASE_RESUME_EVENT, ON_RESUME);
+    };
+}
+
 // The showcase demo starts loading when the player enters the room, not when
 // the showcase pad is stepped on. The frame lives in its final container from
 // the start (moving an iframe reloads it), hidden until opened, so opening is
@@ -127,6 +170,21 @@ export function createCommunityShowcase({
     function stopPolling() {
         clearInterval(timer);
         timer = 0;
+    }
+    // Pause convention (see bindShowcasePause): flag first so a demo that
+    // binds late still sees the state, then the event for live listeners.
+    function signalDemo(paused) {
+        const DEMO_WINDOW = FRAME.contentWindow;
+        const ROOT_ELEMENT = DEMO_WINDOW?.document?.documentElement;
+        if (!DEMO_WINDOW || !ROOT_ELEMENT) {
+            return;
+        }
+        if (paused) {
+            ROOT_ELEMENT.dataset.showcasePaused = '1';
+        } else {
+            delete ROOT_ELEMENT.dataset.showcasePaused;
+        }
+        DEMO_WINDOW.dispatchEvent(new DEMO_WINDOW.CustomEvent(paused ? SHOWCASE_PAUSE_EVENT : SHOWCASE_RESUME_EVENT));
     }
     function sized() {
         const RECT = ROOT.getBoundingClientRect();
@@ -245,7 +303,11 @@ export function createCommunityShowcase({
         state = 'ready';
         showLoading();
         if (opened) {
+            signalDemo(false);
             void begin();
+        } else {
+            // Prepared but unwatched: pause until the pad is stepped on.
+            signalDemo(true);
         }
     }
     function preload() {
@@ -282,6 +344,9 @@ export function createCommunityShowcase({
         connection.onDeactivate(async () => {
             opened = false;
             hide();
+            if (state === 'ready') {
+                signalDemo(true);
+            }
             await endDemo();
         });
         const ON_KEY = (event) => {
@@ -305,6 +370,7 @@ export function createCommunityShowcase({
         // in behind the caption, and a failed preload retries now.
         connection.ready();
         if (state === 'ready') {
+            signalDemo(false);
             void begin();
         } else {
             preload();
