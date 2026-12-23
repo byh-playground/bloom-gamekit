@@ -1,14 +1,21 @@
-// Visual-floor quality tiers for PostProcess2D. A preset is a flat option bag: constructor fields
-// (hdr, bloomScale) and resolve fields (toneMapping, bloomIntensity, vignette, ...) sit side by side,
-// so a game passes the same object to both and overrides only the values it cares about.
-// Extra fields (maxDpr, particleLimit, trailLimit, shadowLimit) are budgets for the caller, not resolve inputs;
+// Visual-floor quality tiers: one tier object for the whole visual floor, not just post-processing.
+// A preset is a flat option bag: PostProcess2D constructor fields (hdr, bloomScale) and resolve
+// fields (toneMapping, bloomIntensity, vignette, ...) sit side by side, so a game passes the same
+// object to both and overrides only the values it cares about. The budget fields (maxDpr,
+// particleLimit, trailLimit, shadowLimit) are read by the caller and by the particles/blob-shadow
+// constructors, which accept the preset duck-typed and never import rendering.
+// Ownership: the tier table lives in rendering because rendering is the base layer every visual
+// module already sits on; putting it in particles or blob-shadow would force the others to import
+// a sibling for three numbers. The name says visual floor, not post-process, for the same reason:
+// renaming back or splitting budgets into per-module presets would give one tier decision three
+// owners. (Renamed from POST_PROCESS_QUALITY_PRESETS/resolvePostProcessPreset in 0.70.0.)
 // paperTexture stays 0 in every tier: the paper overlay is an opt-in finish, never a default look.
 // resolve ignores unknown keys. Values follow the Phase 0 tier table: med is the mobile default
 // (HDR + quarter-resolution bloom at the long-proven 0.35 intensity, DPR capped at 2 because
 // full-resolution post cost grows with DPR squared), low keeps tone mapping on an RGBA8 target,
 // high widens bloom and allows grain. Chromatic aberration stays 0 in every tier: it is a
 // per-hit parameter the game raises briefly, not a standing look.
-export const POST_PROCESS_QUALITY_PRESETS = Object.freeze({
+export const VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
     low: Object.freeze({
         tier: 'low',
         hdr: false,
@@ -92,12 +99,12 @@ const MAX_HIGH_BACKING_PIXELS = 2_500_000;
  * @returns {object} A mutable copy: preset fields plus requestedTier and the capped dpr.
  *     HDR fallbacks win over overrides, so the result is always constructible on this device.
  */
-export function resolvePostProcessPreset(
+export function resolveVisualFloorPreset(
     device,
     { tier = 'med', width, height, devicePixelRatio = 1, overrides } = {},
 ) {
-    if (!Object.hasOwn(POST_PROCESS_QUALITY_PRESETS, tier)) {
-        throw new TypeError('Unknown post process quality tier: ' + tier);
+    if (!Object.hasOwn(VISUAL_FLOOR_QUALITY_PRESETS, tier)) {
+        throw new TypeError('Unknown visual floor quality tier: ' + tier);
     }
     if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
         throw new RangeError('devicePixelRatio is out of range');
@@ -108,12 +115,12 @@ export function resolvePostProcessPreset(
         effective = 'low';
     }
     if (effective === 'high' && Number.isFinite(width) && Number.isFinite(height)) {
-        const DPR = Math.min(devicePixelRatio, POST_PROCESS_QUALITY_PRESETS.high.maxDpr);
+        const DPR = Math.min(devicePixelRatio, VISUAL_FLOOR_QUALITY_PRESETS.high.maxDpr);
         if (width * height * DPR * DPR > MAX_HIGH_BACKING_PIXELS) {
             effective = 'med';
         }
     }
-    const PRESET = { ...POST_PROCESS_QUALITY_PRESETS[effective], ...(overrides ?? {}) };
+    const PRESET = { ...VISUAL_FLOOR_QUALITY_PRESETS[effective], ...(overrides ?? {}) };
     PRESET.tier = effective;
     PRESET.requestedTier = tier;
     if (!HDR_SUPPORTED && PRESET.hdr) {

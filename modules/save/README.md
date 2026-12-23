@@ -36,7 +36,7 @@ legacySave.update((draft) => {
 게임 저장 레코드 하나(키 하나)를 읽고, 이관하고, 검증하고, 다른 탭과의 충돌을 감지하는 순수 ESM 모듈입니다. 레코드의 의미·기본값·검증 규칙·이관 내용은 게임이 소유합니다. 저장소는 어댑터로 바꿔 끼웁니다: IndexedDB, localStorage, 메모리.
 
 ```js
-import { createSave, indexedDbAdapter, memoryAdapter } from '@bloom-gamekit/save';
+import { createSave, indexedDbAdapter, memoryAdapter } from '@gamekit/save';
 
 const CLUB = createSave({
     adapter: indexedDbAdapter({ database: 'bloom-takraw-club', store: 'club' }),

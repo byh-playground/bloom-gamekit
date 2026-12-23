@@ -10,7 +10,7 @@
 
 ```js
 // bloom-takraw/src/presentation/impact.js (줄임)
-import { ObjectPool } from '@bloom-gamekit/object-pool';
+import { ObjectPool } from '@gamekit/object-pool';
 this.pool = new ObjectPool(
     () => this.createNode(),
     (node) => this.resetNode(node),

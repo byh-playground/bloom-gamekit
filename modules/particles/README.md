@@ -11,7 +11,7 @@
 ## 쓰는 모양
 
 ```js
-import { ParticleSystem, screenViewInto } from '@bloom-gamekit/particles';
+import { ParticleSystem, screenViewInto } from '@gamekit/particles';
 
 // 품질 티어 프리셋의 particleLimit·trailLimit이 그대로 예산이 된다
 const particles = new ParticleSystem(device, { preset: resolvedPreset });
@@ -39,7 +39,7 @@ post.resolve({ ...preset });
 adapter와 같은 이벤트에 걸면 플래시+히트스톱+스파크가 한 번에 난다.
 
 ```js
-import { createParticleHitAdapter } from '@bloom-gamekit/particles';
+import { createParticleHitAdapter } from '@gamekit/particles';
 
 const queue = new PresentationEventQueue({
     adapters: {
@@ -50,6 +50,7 @@ const queue = new PresentationEventQueue({
 
 예제: [examples/index.html](./examples/index.html) — 때리기(히트스톱+플래시+스파크),
 폭발, 먼지, 대시 트레일을 후처리 블룸과 함께 본다.
+표준 연동 형태는 신규 게임 템플릿의 [visual-floor.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/visual-floor.js)와 [main.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/main.js)가 원본입니다.
 
 ## 쓰지 말아야 할 때
 

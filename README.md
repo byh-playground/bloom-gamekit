@@ -171,7 +171,7 @@ simloop는 틱 주기와 렌더 분리를 맡고, 권위 시뮬레이션의 실�
 import { createLoop } from 'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@0.69.6/simloop.js';
 ```
 
-importmap이나 `gamekit.lock.json`을 손으로 적지 말고 생성 도구를 쓰세요. 버전 태그 형태의 URL만 내놓고 해시·브랜치는 거부합니다.
+importmap이나 `gamekit.lock.json`을 손으로 적지 말고 생성 도구를 쓰세요. 버전 태그 형태의 URL만 내놓고 해시·브랜치는 거부합니다. importmap 지정자의 표준 형태는 `@gamekit/<모듈>`이며, 모듈 README의 사용 예제도 이 형태를 씁니다.
 
 ```sh
 node project/gamekit-pin.mjs 0.69.6 simloop audio        # importmap JSON

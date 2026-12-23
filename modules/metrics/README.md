@@ -13,7 +13,7 @@
 
 ```js
 // bloom-takraw/src/runtime.js (줄임)
-import { createMetrics, HttpAdapter, MemoryAdapter, SessionReplayRecorder } from '@bloom-gamekit/metrics';
+import { createMetrics, HttpAdapter, MemoryAdapter, SessionReplayRecorder } from '@gamekit/metrics';
 const metrics = createMetrics({
     game: 'bloom-takraw',
     version: TAKRAW_VERSION,
@@ -88,7 +88,7 @@ METRICS.beginMatch({ mode: 'watch', record: false });
 새 세션에서 게임에 지표를 붙일 때 이 순서를 따릅니다. 배경 결정은 D-203(자체 수집 + 결정론 경기 기록, 백엔드는 어댑터), D-204(Cloudflare Workers + D1), D-205(범용 코어 + 경우별 구현체 클래스)입니다.
 
 1. **세션 종류를 확인합니다.** 게임이 쓰는 실행 경로에 맞는 기록 클래스를 고릅니다(아래 "경기 기록" 표). `createRoomSession`을 쓰는 게임(bloom-takraw 등)은 `recordReplay: true`로 만들고 `SessionReplayRecorder`를 씁니다(혼자 하기 `localFastPath`도 같음). 게임에서 입력을 따로 모으지 않습니다. 기록이 없는 실행 경로가 생기면 게임 우회 대신 rollback 모듈부터 고칩니다(작업 흐름 "모듈 개선 → 게임 반영").
-2. **import map에 고정 주소를 넣습니다.** `@bloom-gamekit/metrics` → `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@<dist-commit>/metrics.js`. 게임의 `gamekit.lock.json`에 URL·SHA-256을 다른 모듈과 같은 dist commit으로 적습니다. branch 주소는 쓰지 않습니다.
+2. **import map에 고정 주소를 넣습니다.** `@gamekit/metrics` → `https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit@<dist-commit>/metrics.js`. 게임의 `gamekit.lock.json`에 URL·SHA-256을 다른 모듈과 같은 dist commit으로 적습니다. branch 주소는 쓰지 않습니다.
 3. **부팅 때 한 번 만듭니다.** 내 플레이는 서버가 접속 키로 나중에 거르므로 게임 쪽 표시는 없습니다("개발자 본인 플레이 분리"). `game`은 저장소 이름, `version`은 게임 빌드 버전입니다. 서버 주소는 아래 "운영"의 배포 주소입니다. 시험·격리 장면(주소 옵션의 디버그 장면 등)은 `MemoryAdapter`로 바꿔 실제 집계에 섞이지 않게 합니다. `locale`에는 게임이 고른 화면 언어 코드를 넘깁니다(브라우저 언어 목록이 아님).
 4. **이벤트는 사람이 한 행동과 화면 전환만 보냅니다.** 경기 시작은 `track`으로 보내지 않고 `beginMatch`가 `match:<mode>:start`(props `{ matchId }`)를 보냅니다(`/daily` 완주율의 분모). category는 화면·기능(`menu`, `match`, `shop`, `ad`), target은 대상(`start`, `rally`, `no_ads`), action은 동사(`click`, `start`, `end`, `buy`)입니다. 매 tick·매 프레임 값은 보내지 않습니다. 경기 중 수치는 경기 끝 summary에 넣고, 나머지는 결정론 기록에서 다시 계산합니다.
 5. **경기마다 기록합니다.** 경기가 시작될 때(재경기 포함, 경기마다 한 번) `beginMatch(options, Recorder)`로 recorder를 받고, `InputLogRecorder`는 확정 tick마다 `input`을 넣습니다(예측·재시뮬레이션 입력 제외). 경기 끝에 `recordMatch(recorder, summary)`를 부릅니다. 멀티플레이는 모든 참가자가 시작할 때 계산할 수 있는 같은 `matchId`(예: 방 sessionId + epoch + 그 세대의 경기 순번)를 넘깁니다. 끝을 기록하지 않는 모드는 `record: false`로 시작합니다.

@@ -7,8 +7,8 @@ export async function exercisePostProcess2D(page) {
             WebGLDevice: DEVICE_CLASS,
             Pbr2DRenderer: PBR_CLASS,
             PostProcess2D: POST_CLASS,
-            POST_PROCESS_QUALITY_PRESETS: PRESETS,
-            resolvePostProcessPreset: RESOLVE_PRESET,
+            VISUAL_FLOOR_QUALITY_PRESETS: PRESETS,
+            resolveVisualFloorPreset: RESOLVE_PRESET,
         } = await import('/dist/rendering.js');
         const CANVAS = document.createElement('canvas');
         CANVAS.width = CANVAS.height = 64;

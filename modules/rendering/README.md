@@ -259,10 +259,12 @@ POST.resolve({ exposure: 1, toneMapping: 'filmic', bloomIntensity: 0.65 });
 
 #### 시각 저점 프리셋과 그레이딩
 
-새 게임은 후처리를 직접 조립하지 말고 품질 티어 프리셋에서 시작합니다. `resolvePostProcessPreset(device, { tier, width, height, devicePixelRatio, overrides })`가 기기 판정까지 끝낸 설정 객체를 돌려줍니다. 기본 티어는 `med`(HDR + 블룸 0.25 스케일·강도 0.35 + filmic + 약한 비네팅, DPR 상한 2)이고, HDR 미지원 기기는 `low`(RGBA8 + 톤매핑만, DPR 상한 1.5)로 강제 폴백하며, 백킹 픽셀이 2.5Mpx를 넘으면 `high`(블룸 0.5, 그레인 허용)를 `med`로 캡합니다. 프리셋 객체는 생성자 옵션(`hdr`, `bloomScale`)과 resolve 옵션을 한데 담고 있어 같은 객체를 양쪽에 넘기면 되고, 게임은 `overrides`로 필요한 값만 덮습니다. `maxDpr`·`particleLimit`·`trailLimit`·`shadowLimit`은 호출자 예산이며 resolve는 모르는 키를 무시합니다.
+새 게임은 후처리를 직접 조립하지 말고 품질 티어 프리셋에서 시작합니다. `resolveVisualFloorPreset(device, { tier, width, height, devicePixelRatio, overrides })`가 기기 판정까지 끝낸 설정 객체를 돌려줍니다. 기본 티어는 `med`(HDR + 블룸 0.25 스케일·강도 0.35 + filmic + 약한 비네팅, DPR 상한 2)이고, HDR 미지원 기기는 `low`(RGBA8 + 톤매핑만, DPR 상한 1.5)로 강제 폴백하며, 백킹 픽셀이 2.5Mpx를 넘으면 `high`(블룸 0.5, 그레인 허용)를 `med`로 캡합니다. 프리셋 객체는 생성자 옵션(`hdr`, `bloomScale`)과 resolve 옵션을 한데 담고 있어 같은 객체를 양쪽에 넘기면 되고, 게임은 `overrides`로 필요한 값만 덮습니다.
+
+프리셋은 후처리 전용이 아니라 시각 저점 전체의 티어 객체입니다. `maxDpr`·`particleLimit`·`trailLimit`·`shadowLimit`은 호출자 예산이며, [particles](../particles/README.md)·[blob-shadow](../blob-shadow/README.md) 생성자에 같은 객체를 넘기면 예산으로 읽습니다(두 모듈은 rendering을 import하지 않고 duck-typed로 읽습니다). 티어 표가 rendering에 있는 이유는 rendering이 시각 모듈 전부의 기반 층이라서이며, 예산을 모듈별 프리셋으로 쪼개면 티어 결정의 소유자가 셋으로 갈라집니다. 0.70.0에서 `POST_PROCESS_QUALITY_PRESETS`·`resolvePostProcessPreset`을 지금 이름으로 바꿨습니다(비호환 변경, 별칭 없음). 표준 연동 형태는 신규 게임 템플릿의 [visual-floor.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/visual-floor.js)가 원본입니다.
 
 ```js
-const PRESET = resolvePostProcessPreset(device, {
+const PRESET = resolveVisualFloorPreset(device, {
     tier: 'med',
     width: cssWidth,
     height: cssHeight,

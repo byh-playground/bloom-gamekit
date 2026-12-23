@@ -11,7 +11,7 @@
 ## 쓰는 모양
 
 ```js
-import { JuiceActor } from '@bloom-gamekit/juice';
+import { JuiceActor } from '@gamekit/juice';
 
 // 객체 수명과 함께 하나씩 소유한다
 const juice = new JuiceActor({ breathing: 0.025, tilt: 0.16 });
@@ -29,7 +29,7 @@ draw(out, { whiteFlash: juice.whiteFlash });
 예측 타격이 취소되면 연출도 함께 걷힌다.
 
 ```js
-import { createJuiceHitAdapter } from '@bloom-gamekit/juice';
+import { createJuiceHitAdapter } from '@gamekit/juice';
 
 const queue = new PresentationEventQueue({
     adapters: {
@@ -39,6 +39,7 @@ const queue = new PresentationEventQueue({
 ```
 
 예제: [examples/index.html](./examples/index.html) — 오른쪽 객체를 때리면 그 객체만 멈추고 왼쪽은 계속 움직인다.
+표준 연동 형태는 신규 게임 템플릿의 [visual-floor.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/visual-floor.js)와 [main.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/main.js)가 원본입니다.
 
 ## 쓰지 말아야 할 때
 
@@ -77,6 +78,8 @@ const queue = new PresentationEventQueue({
 - `new JuiceActor({flashMs=90, hitstopMs=60, blendMs=50, squash=0.28, breathing=0, breathingRateHz=0.25, tilt=0, tiltSpeedForMax=300})`
     - `triggerHit({flashMs, hitstopMs, squash})`: 타격 시작. 이미 붙잡혀 있으면 남은 시간을
       늘리기만 하고 붙잡힌 포즈는 바꾸지 않는다. 스쿼시는 히트스톱이 풀린 뒤 보인다.
+    - `triggerSquash(amount)`: 스쿼시만 준다(착지·점프·반동). 타격이 아닌 충격에
+      `triggerHit`을 flashMs·hitstopMs 0으로 우회 호출하지 않는다.
     - `cancelHit()`: 예측 타격 롤백 취소용. 붙잡힘·플래시·스쿼시를 즉시 걷는다.
     - `setVelocity(vx)`: 기울기 목표 설정(tilt 옵션이 0이면 무시).
     - `update(dtMs, pose, out)`: 표시 포즈를 out에 쓴다. pose 채널은

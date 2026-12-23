@@ -283,7 +283,7 @@ export class PostProcess2D {
      * the branch so it costs no pass and no sample). paperScale multiplies the
      * pattern frequency in backing pixels; pass 1/dpr to keep a constant CSS size.
      * A quality preset object from
-     * resolvePostProcessPreset can be passed directly; unknown keys are ignored.
+     * resolveVisualFloorPreset can be passed directly; unknown keys are ignored.
      * PERF: always one full-resolution sRGB pass; optional bloom adds exactly 3 scaled draws
      * (4 + 5 + 5 samples per scaled pixel), plus one bloom sample per output pixel.
      * Grading adds no pass; chromaticAberration > 0 raises scene samples from 1 to 3 for that frame.

@@ -89,7 +89,7 @@
     <script type="module">
         import { BlobShadowBatch } from '../index.js';
         import { screenViewInto } from '../../particles/index.js';
-        import { PostProcess2D, WebGLDevice, resolvePostProcessPreset } from '../../rendering/index.js';
+        import { PostProcess2D, WebGLDevice, resolveVisualFloorPreset } from '../../rendering/index.js';
 
         const CANVAS = document.getElementById('stage');
         const STATUS = document.getElementById('status');
@@ -97,7 +97,7 @@
         const H = CANVAS.height;
         const GROUND = Math.round(H * 0.82);
         const DEVICE = new WebGLDevice(CANVAS, { alpha: false, depth: false, stencil: false, antialias: false });
-        const PRESET = resolvePostProcessPreset(DEVICE, { tier: 'med', width: W, height: H, devicePixelRatio: 1 });
+        const PRESET = resolveVisualFloorPreset(DEVICE, { tier: 'med', width: W, height: H, devicePixelRatio: 1 });
         const POST = new PostProcess2D(DEVICE, { width: W, height: H, hdr: PRESET.hdr, bloomScale: PRESET.bloomScale });
         const SHADOWS = new BlobShadowBatch(DEVICE, { preset: PRESET });
         const VIEW = screenViewInto(W, H);

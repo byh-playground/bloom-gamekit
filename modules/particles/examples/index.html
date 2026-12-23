@@ -86,7 +86,7 @@
     <script type="module">
         import { ParticleSystem, screenViewInto } from '../index.js';
         import { JuiceActor } from '../../juice/index.js';
-        import { PostProcess2D, WebGLDevice, resolvePostProcessPreset } from '../../rendering/index.js';
+        import { PostProcess2D, WebGLDevice, resolveVisualFloorPreset } from '../../rendering/index.js';
 
         const CANVAS = document.getElementById('stage');
         const STATUS = document.getElementById('status');
@@ -94,7 +94,7 @@
         const H = CANVAS.height;
         const GROUND = H * 0.84;
         const DEVICE = new WebGLDevice(CANVAS, { alpha: false, depth: false, stencil: false, antialias: false });
-        const PRESET = resolvePostProcessPreset(DEVICE, { tier: 'med', width: W, height: H, devicePixelRatio: 1 });
+        const PRESET = resolveVisualFloorPreset(DEVICE, { tier: 'med', width: W, height: H, devicePixelRatio: 1 });
         const POST = new PostProcess2D(DEVICE, { width: W, height: H, hdr: PRESET.hdr, bloomScale: PRESET.bloomScale });
         const PARTICLES = new ParticleSystem(DEVICE, { preset: PRESET });
         const VIEW = screenViewInto(W, H);
