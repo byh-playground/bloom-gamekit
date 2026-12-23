@@ -77,13 +77,14 @@ const FINITE = (n, label) => {
     }
 };
 function rgba(value) {
+    // Linear radiance: RGB may exceed 1 for HDR bloom; alpha stays in [0,1].
     if (!value || value.length !== 4) {
-        throw new TypeError('RGBA channels must be in [0,1]');
+        throw new TypeError('RGBA paint requires finite RGB >= 0 and alpha in [0,1]');
     }
     for (let i = 0; i < 4; i++) {
         const N = value[i];
-        if (!Number.isFinite(N) || N < 0 || N > 1) {
-            throw new TypeError('RGBA channels must be in [0,1]');
+        if (!Number.isFinite(N) || N < 0 || (i === 3 && N > 1)) {
+            throw new TypeError('RGBA paint requires finite RGB >= 0 and alpha in [0,1]');
         }
     }
     return value;
@@ -2091,20 +2092,26 @@ export class VectorRenderer {
     fillText(text, x, y, options = {}) {
         this._frame();
         if (!this.glyphAtlas) {
-            throw new Error('GlyphAtlas is not configured');
+            throw new Error(
+                'GlyphAtlas is not configured: pass glyphAtlas to new VectorRenderer(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)',
+            );
         }
         return this.glyphAtlas.fillText(this, text, x, y, options);
     }
     strokeText(text, x, y, options = {}) {
         this._frame();
         if (!this.glyphAtlas) {
-            throw new Error('GlyphAtlas is not configured');
+            throw new Error(
+                'GlyphAtlas is not configured: pass glyphAtlas to new VectorRenderer(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)',
+            );
         }
         return this.glyphAtlas.strokeText(this, text, x, y, options);
     }
     measureText(text, options = {}) {
         if (!this.glyphAtlas) {
-            throw new Error('GlyphAtlas is not configured');
+            throw new Error(
+                'GlyphAtlas is not configured: pass glyphAtlas to new VectorRenderer(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)',
+            );
         }
         return this.glyphAtlas.measureText(text, options);
     }

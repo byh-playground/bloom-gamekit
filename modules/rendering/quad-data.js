@@ -36,11 +36,11 @@ export function validateQuads({
         throw new RangeError('depthWriteAlphaThreshold must be in [0,1]');
     }
     if (!color || color.length !== 4) {
-        throw new TypeError('RGBA channels must be in [0,1]');
+        throw new TypeError('RGBA color requires finite RGB >= 0 and alpha in [0,1]');
     }
     for (let i = 0; i < 4; i++) {
-        if (!Number.isFinite(color[i]) || color[i] < 0 || color[i] > 1) {
-            throw new TypeError('RGBA channels must be in [0,1]');
+        if (!Number.isFinite(color[i]) || color[i] < 0 || (i === 3 && color[i] > 1)) {
+            throw new TypeError('RGBA color requires finite RGB >= 0 and alpha in [0,1]');
         }
     }
     if (parts !== null && pose === null) {

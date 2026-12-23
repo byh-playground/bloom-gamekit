@@ -112,8 +112,18 @@ export function normalizeColor(value) {
             throw new TypeError('RGBA paint must have four channels');
         }
         const OUT = Array.from(value);
-        if (OUT.some((v) => !Number.isFinite(v) || v < 0 || v > 1)) {
-            throw new RangeError('RGBA channels must be in [0,1]');
+        // Array paint is linear radiance: RGB may exceed 1 to cross the bloom
+        // threshold in an HDR target. Alpha is an opacity ratio and stays in [0,1].
+        // CSS string colours below keep CSS semantics and clamp to [0,1].
+        if (
+            OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0) ||
+            !Number.isFinite(OUT[3]) ||
+            OUT[3] < 0 ||
+            OUT[3] > 1
+        ) {
+            throw new RangeError(
+                'RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and alpha in [0,1]',
+            );
         }
         return OUT;
     }
@@ -317,7 +327,10 @@ class RadialGradient {
             const Q = clamp((T - lo.offset) / (hi.offset - lo.offset || 1)),
                 ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * Q;
             for (let k = 0; k < 3; k++) {
-                DATA[i * 4 + k] = Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * Q) * ALPHA * 255);
+                DATA[i * 4 + k] = Math.min(
+                    255,
+                    Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * Q) * ALPHA * 255),
+                );
             }
             DATA[i * 4 + 3] = Math.round(ALPHA * 255);
         }
@@ -397,7 +410,7 @@ class LinearGradient {
             const ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * q,
                 AT = i * 4;
             for (let k = 0; k < 3; k++) {
-                DATA[AT + k] = Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255);
+                DATA[AT + k] = Math.min(255, Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255));
             }
             DATA[AT + 3] = Math.round(ALPHA * 255);
         }
@@ -1512,7 +1525,9 @@ export class VectorContext {
     }
     measureText(text) {
         if (!this.glyphAtlas) {
-            throw new Error('GlyphAtlas is not configured');
+            throw new Error(
+                'GlyphAtlas is not configured: pass glyphAtlas to new VectorContext(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)',
+            );
         }
         return this.glyphAtlas.measureText(String(text), {
             fontSize: this._fontSize(),
@@ -1523,7 +1538,9 @@ export class VectorContext {
         this._frame();
         this.meshRenderer?.paintBoundary('vectorBoundary');
         if (!this.glyphAtlas) {
-            throw new Error('GlyphAtlas is not configured');
+            throw new Error(
+                'GlyphAtlas is not configured: pass glyphAtlas to new VectorContext(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)',
+            );
         }
         const COLOR = this._paint(this._fillStyle),
             FONT_SIZE = this._fontSize(),
@@ -1556,7 +1573,9 @@ export class VectorContext {
         this._frame();
         this.meshRenderer?.paintBoundary('vectorBoundary');
         if (!this.glyphAtlas) {
-            throw new Error('GlyphAtlas is not configured');
+            throw new Error(
+                'GlyphAtlas is not configured: pass glyphAtlas to new VectorContext(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)',
+            );
         }
         const SCALE =
             maxWidth && Number.isFinite(maxWidth)
@@ -2142,7 +2161,7 @@ export class PrimitivePainter {
                 return;
             }
             const RGBA = normalizeColor(paint);
-            CTX.fillStyle = `rgba(${Math.round(RGBA[0] * 255)},${Math.round(RGBA[1] * 255)},${Math.round(RGBA[2] * 255)},${RGBA[3]})`;
+            CTX.fillStyle = `rgba(${Math.min(255, Math.round(RGBA[0] * 255))},${Math.min(255, Math.round(RGBA[1] * 255))},${Math.min(255, Math.round(RGBA[2] * 255))},${RGBA[3]})`;
             CTX.beginPath();
             const A = this.point(points[0][0], points[0][1]);
             for (let i = 1; i < points.length - 1; i++) {
