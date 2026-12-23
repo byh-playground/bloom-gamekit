@@ -12,7 +12,7 @@
 ## 쓰는 모양
 
 ```js
-import { BlobShadowBatch } from '@bloom-gamekit/blob-shadow';
+import { BlobShadowBatch } from '@gamekit/blob-shadow';
 
 // 품질 티어 프리셋의 shadowLimit이 그대로 예산이 된다
 const shadows = new BlobShadowBatch(device, { preset: resolvedPreset });
@@ -34,7 +34,7 @@ post.resolve({ ...preset });
 Canvas2D 게임은 수치 코어와 페인터만 씁니다.
 
 ```js
-import { blobShadowInto, drawBlobShadow2D } from '@bloom-gamekit/blob-shadow';
+import { blobShadowInto, drawBlobShadow2D } from '@gamekit/blob-shadow';
 
 const shadow = blobShadowInto({ x, y: groundY, height, radius }, scratch);
 drawBlobShadow2D(context, shadow); // 카메라 변환을 그대로 받는다
@@ -42,6 +42,7 @@ drawBlobShadow2D(context, shadow); // 카메라 변환을 그대로 받는다
 
 예제: [examples/index.html](./examples/index.html) — 통통 튀는 친구들, 점프,
 그림자/종이 질감 토글, 무리 300으로 예산 초과 표시까지 본다.
+표준 연동 형태는 신규 게임 템플릿의 [visual-floor.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/visual-floor.js)와 [main.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/main.js)가 원본입니다.
 
 ## 쓰지 말아야 할 때
 

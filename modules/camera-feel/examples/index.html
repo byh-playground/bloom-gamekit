@@ -372,12 +372,8 @@
 
             PARTICLES.update(DT);
             if (DEVICE.beginFrame({ clearColor: [0, 0, 0, 0] })) {
-                // 스파크도 같은 표시 오프셋을 받는다(회전은 작아 생략).
-                const Z = FEEL_OUT.zoomScale;
-                VIEW[0] = (2 / W) * Z;
-                VIEW[4] = (-2 / H) * Z;
-                VIEW[6] = -Z + (2 * FEEL_OUT.shakeX) / W;
-                VIEW[7] = Z - (2 * FEEL_OUT.shakeY) / H;
+                // 스파크도 같은 표시 오프셋을 받는다(회전 포함 표준 합성).
+                FEEL.displayScreenViewInto(W, H, VIEW, { feelOut: FEEL_OUT });
                 PARTICLES.draw(VIEW);
                 DEVICE.endFrame();
             }

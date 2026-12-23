@@ -77,6 +77,16 @@ export async function exerciseJuice(page) {
         CONTEXT.filter = 'none';
         CONTEXT.endFrame();
         OUT.contextFlash.legacyOff = CONTEXT.whiteFlash;
+        // landing squash: no flash, no hold, scale dips then recovers
+        const LANDER = new ACTOR_CLASS();
+        LANDER.update(16, { x: 0 }, POSE);
+        LANDER.triggerSquash(0.35);
+        let minScaleY = 1;
+        for (let i = 0; i < 30; i++) {
+            LANDER.update(16, { x: 0 }, POSE);
+            minScaleY = Math.min(minScaleY, POSE.scaleY);
+        }
+        OUT.landing = { minScaleY, holding: LANDER.holding, flash: LANDER.flash, scaleY: POSE.scaleY };
         return OUT;
     });
     for (const [START, END] of RESULT.easingEnds) {
@@ -102,5 +112,9 @@ export async function exerciseJuice(page) {
         restored: true,
         legacyOff: false,
     });
+    assert.ok(RESULT.landing.minScaleY < 0.9, 'triggerSquash squashes on landing');
+    assert.equal(RESULT.landing.holding, false, 'triggerSquash does not hold the pose');
+    assert.equal(RESULT.landing.flash, 0, 'triggerSquash does not flash');
+    assert.ok(Math.abs(RESULT.landing.scaleY - 1) < 0.05, 'landing squash recovers');
     return RESULT;
 }

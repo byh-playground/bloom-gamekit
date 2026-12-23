@@ -15,7 +15,7 @@
 
 ```js
 // bloom-takraw/src/presentation/impact.js (줄임): 틱·sequence로 시드를 만들어 양쪽이 같은 효과 난수
-import { SeededPRNG, statelessRandom } from '@bloom-gamekit/deterministic';
+import { SeededPRNG, statelessRandom } from '@gamekit/deterministic';
 const rng = new SeededPRNG(statelessRandom(this.seed, (payload.tick * 16 + payload.sequence) >>> 0));
 const unit = () => rng.nextUint32() / 4294967296;
 
@@ -90,7 +90,7 @@ console.log(vitals.copiedBytes); // 12 (재실행까지 포함한 누적 비용)
 시간의 뜻을 가진 값(주기·지속·지연·쿨다운·창)은 ms로 적고 틱 수는 한 곳에서만 정합니다([DEV-035](https://github.com/byh-playground/bloom-reference/blob/main/rules/development.md#time-in-ms)). **계산 자리마다 누적 코드를 직접 쓰지 말고 이 도우미를 부릅니다.** 같은 누적·이월 규칙을 자리마다 다시 짜면 반올림·0 초기화·부동소수 누적 같은 실수가 자리마다 따로 생깁니다.
 
 ```js
-import { tickTime } from '@bloom-gamekit/deterministic';
+import { tickTime } from '@gamekit/deterministic';
 
 const time = tickTime({ tickRate: config.tickRate }); // 틱 수는 여기 한 곳(clockRates() 결과도 그대로 받음)
 

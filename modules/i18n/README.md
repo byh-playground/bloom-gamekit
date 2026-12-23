@@ -10,7 +10,7 @@
 
 ```js
 // bloom-takraw/src/i18n/locale.js
-import { createLocale } from '@bloom-gamekit/i18n';
+import { createLocale } from '@gamekit/i18n';
 const query = new URLSearchParams(location.search);
 const LOCALE = createLocale({
     locales: ['ko', 'en'],
@@ -32,7 +32,7 @@ const LOCALE = createLocale({
 페이지 언어 결정과 화면 문구를 맡는 순수 ESM 모듈입니다. 문구 원본은 TextPair로, 모든 지원 언어를 한 객체에 나란히 둡니다. 번역 사전 파일과 키 문자열이 따로 없습니다. 언어는 페이지를 읽을 때 한 번 정합니다. 바꾸면 저장한 뒤 새로고침하므로 실행 중 다시 번역하는 경로가 없습니다.
 
 ```js
-import { createLocale } from '@bloom-gamekit/i18n';
+import { createLocale } from '@gamekit/i18n';
 
 // 게임에 한 곳(src/i18n.js)
 export const LOCALE = createLocale({

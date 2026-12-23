@@ -11,7 +11,7 @@ export async function exerciseBlobShadow(page) {
         const {
             WebGLDevice: DEVICE_CLASS,
             PostProcess2D: POST_CLASS,
-            POST_PROCESS_QUALITY_PRESETS: PRESETS,
+            VISUAL_FLOOR_QUALITY_PRESETS: PRESETS,
         } = await import('/dist/rendering.js');
         const OUT = {};
 

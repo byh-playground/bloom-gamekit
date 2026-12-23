@@ -29,6 +29,7 @@ const NON_NEGATIVE = (n, name) => {
     return n;
 };
 const CLAMP = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const IDENTITY_TRANSFORM = Object.freeze([1, 0, 0, 1, 0, 0]);
 
 // 결정론 해시: (seed, channel, lattice) -> [-1, 1). 정수 연산만 써서
 // 플랫폼·프레임 분할과 무관하게 같은 값을 낸다.
@@ -290,6 +291,42 @@ export class CameraFeel {
         out[3] = SB * base[2] + SD * base[3];
         out[4] = SA * base[4] + SC * base[5] + SE;
         out[5] = SB * base[4] + SD * base[5] + SF;
+        return out;
+    }
+    /**
+     * 화면 픽셀 공간 장면용 표시 전용 합성: particles·blob-shadow가 받는
+     * mat3 뷰(화면 px → 클립)에 흔들림·회전·줌 배율을 얹어 out에 쓴다.
+     * 장면 본체에 displayTransformInto를 적용했다면 파티클·그림자도 같은
+     * 오프셋을 받아야 화면이 한 몸으로 움직인다. 이 합성을 게임마다
+     * 손으로 풀면 회전이 빠지거나 부호가 갈라지므로 표준 형태를 여기 둔다.
+     * width·height는 backing px, pixelRatio는 backing/CSS 비율이다.
+     * 월드 좌표 장면은 게임이 자기 뷰 행렬에 같은 순서(표시 오프셋을
+     * 화면 공간에서 마지막에)로 합성한다.
+     */
+    displayScreenViewInto(width, height, out = new Float32Array(9), { pixelRatio = 1, feelOut = null } = {}) {
+        if (!(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) {
+            throw new RangeError('width and height must be positive');
+        }
+        if (!out || out.length < 9) {
+            throw new TypeError('out must hold 9 numbers');
+        }
+        // S: backing px 공간의 표시 오프셋(affine 6개). 최종 뷰 = C · S,
+        // C는 px → 클립 변환 [2/w, 0, -1; 0, -2/h, 1]이다.
+        const S = this.displayTransformInto(IDENTITY_TRANSFORM, (this._screenScratch ??= new Array(6)), {
+            centerX: width / pixelRatio / 2,
+            centerY: height / pixelRatio / 2,
+            pixelRatio,
+            feelOut,
+        });
+        out[0] = (2 / width) * S[0];
+        out[1] = (-2 / height) * S[1];
+        out[2] = 0;
+        out[3] = (2 / width) * S[2];
+        out[4] = (-2 / height) * S[3];
+        out[5] = 0;
+        out[6] = (2 / width) * S[4] - 1;
+        out[7] = (-2 / height) * S[5] + 1;
+        out[8] = 1;
         return out;
     }
 }

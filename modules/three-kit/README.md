@@ -47,15 +47,7 @@ Three.js WebGLRenderer의 기본 반투명 정렬을 사용하는 장면에서 �
 ```js
 // bloom-takraw/src/presentation/view.js (줄임)
 import * as THREE from 'three'; // 게임이 고정한 three.js. 모듈은 three를 import하지 않습니다.
-import {
-    RenderStats,
-    warmUp,
-    waitForGpu,
-    InstanceLayer,
-    mergeShapes,
-    RigidBatch,
-    PartList,
-} from '@bloom-gamekit/three-kit';
+import { RenderStats, warmUp, waitForGpu, InstanceLayer, mergeShapes, RigidBatch, PartList } from '@gamekit/three-kit';
 
 // 렌더 통계: 후처리로 render()를 여러 번 불러도 프레임 합계
 const stats = new RenderStats(renderer);

@@ -11,8 +11,8 @@
 ## 쓰는 모양
 
 ```js
-import { CameraFeel } from '@bloom-gamekit/camera-feel';
-import { CameraViewport } from '@bloom-gamekit/camera';
+import { CameraFeel } from '@gamekit/camera-feel';
+import { CameraViewport } from '@gamekit/camera';
 
 const feel = new CameraFeel({ seed: 7 });
 const viewport = new CameraViewport({ width, height, dpr });
@@ -50,7 +50,7 @@ context.setTransform(...matrix);
 한 이벤트에서 난다.
 
 ```js
-import { createJuiceHitAdapter } from '@bloom-gamekit/juice';
+import { createJuiceHitAdapter } from '@gamekit/juice';
 
 const hitAdapter = createJuiceHitAdapter({
     actorFor: (entityId) => actors.get(entityId)?.juice ?? null,
@@ -65,6 +65,7 @@ const hitAdapter = createJuiceHitAdapter({
 
 예제: [examples/index.html](./examples/index.html) — 달리는 친구를 룩어헤드/데드존으로 따라가고,
 때리면 히트스톱+플래시+스파크+쉐이크+줌 펀치가 한 번에 난다. 흔들림 끄기 토글 포함.
+표준 연동 형태는 신규 게임 템플릿의 [visual-floor.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/visual-floor.js)와 [main.js](https://github.com/byh-playground/bloom-reference/blob/main/examples/game-template/src/main.js)가 원본입니다.
 
 ## 쓰지 말아야 할 때
 
@@ -111,6 +112,10 @@ const hitAdapter = createJuiceHitAdapter({
       데드존 안이면 카메라 중심을 그대로 돌려준다.
     - `displayTransformInto(base, out, {centerX, centerY, pixelRatio, feelOut})`:
       `viewport.transformInto` 결과 뒤에 화면 중심 기준 오프셋을 합성한 6개 변환.
+    - `displayScreenViewInto(width, height, out, {pixelRatio, feelOut})`: 화면 픽셀 공간
+      장면에서 [particles](../particles/README.md)·[blob-shadow](../blob-shadow/README.md)가
+      받는 mat3 뷰에 같은 표시 오프셋을 합성한다. 장면 본체와 파티클·그림자가 한 몸으로
+      움직이는 표준 형태이며, 합성을 게임마다 손으로 풀지 않는다.
     - `setEnabled(bool)` / `setMotionScale(0..1)` / `reset()`: 아래 접근성 참조.
     - `trauma`: 현재 trauma(0..1). `active`: 흔들림이 실제로 나가는지.
 - `applyShakeToViewport(viewport, feelOut)`: 대안 경로. x·y만 `setShake`에 넣는다.

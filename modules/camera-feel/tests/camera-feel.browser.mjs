@@ -137,6 +137,13 @@ export async function exerciseCameraFeel(page) {
             shake: Math.hypot(SCRATCH.shakeX, SCRATCH.shakeY),
             zoomScale: SCRATCH.zoomScale,
         };
+        // 화면 공간 mat3 합성: 항등이면 screenView와 같고, 흔들리면 중심이 shake만큼 이동한다
+        const IDLE = new FEEL_CLASS({ seed: 5 });
+        OUT.screenViewIdentity = [...IDLE.displayScreenViewInto(800, 500, new Float32Array(9), { pixelRatio: 2 })];
+        const VIEW = SHAKEN.displayScreenViewInto(1600, 1000, new Float32Array(9), { pixelRatio: 2, feelOut: SCRATCH });
+        // 중심 px(800,500)를 뷰로 보내면 클립 좌표가 shake·zoom만큼 중심에서 벗어난다
+        OUT.screenViewCenter = [VIEW[0] * 800 + VIEW[3] * 500 + VIEW[6], VIEW[1] * 800 + VIEW[4] * 500 + VIEW[7]];
+        OUT.screenViewShake = [SCRATCH.shakeX, SCRATCH.shakeY, SCRATCH.zoomScale];
         return OUT;
     });
     assert.equal(RESULT.deterministic, true, 'same seed and time gives same waveform');
@@ -169,5 +176,15 @@ export async function exerciseCameraFeel(page) {
     assert.equal(RESULT.onHit.holding, true, 'onHit: hitstop started');
     assert.ok(RESULT.onHit.trauma > 0.5 && RESULT.onHit.shake > 0, 'onHit: shake started');
     assert.ok(RESULT.onHit.zoomScale > 1, 'onHit: punch started');
+    assert.deepEqual(
+        RESULT.screenViewIdentity.map((v) => Number(v.toFixed(6))),
+        [0.0025, 0, 0, 0, -0.004, 0, -1, 1, 1],
+        'displayScreenViewInto identity equals screen view',
+    );
+    assert.ok(
+        Math.abs(RESULT.screenViewCenter[0] - (RESULT.screenViewShake[0] * 2 * 2) / 1600) < 0.02 &&
+            Math.abs(RESULT.screenViewCenter[1] + (RESULT.screenViewShake[1] * 2 * 2) / 1000) < 0.02,
+        'displayScreenViewInto moves center by shake (rotation is small)',
+    );
     return RESULT;
 }
