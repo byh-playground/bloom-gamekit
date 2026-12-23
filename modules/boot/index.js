@@ -332,5 +332,3 @@ export function yieldFrame() {
         const FRAME = requestAnimationFrame(() => setTimeout(DONE, 0));
     });
 }
-
-export { LOAD_MODES, normalizeLoadMode, scheduleLoad } from './load-mode.js';

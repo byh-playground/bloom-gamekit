@@ -1,5 +1,3 @@
-import { normalizeLoadMode, scheduleLoad } from '../boot/load-mode.js';
-
 function localized(value) {
     const TEXT = typeof value === 'string' ? value : value?.[navigator.language?.startsWith('ko') ? 'ko' : 'en'];
     if (typeof TEXT !== 'string' || !TEXT.trim()) {
@@ -152,7 +150,10 @@ export function createCommunityShowcase({
     // size. The panel, caption and tips still show instantly on open; only
     // the demonstration fills in once it can boot at a real size.
     let state = 'idle';
-    let scheduled = null;
+    // Settles the in-flight preload() callers: 'ready' once the demo is
+    // ready, 'failed' on failure or dispose. Never rejects, so a caller
+    // awaiting it on a loading screen always proceeds.
+    let pending = null;
     let timer = 0;
     let cleanup = null;
     let opened = false;
@@ -219,11 +220,17 @@ export function createCommunityShowcase({
         });
         return lifecycle;
     }
+    function settlePending(result) {
+        const WAITING = pending;
+        pending = null;
+        WAITING?.resolve(result);
+    }
     function fail(error) {
         if (state === 'disposed' || state === 'failed') {
             return;
         }
         state = 'failed';
+        settlePending('failed');
         stopPolling();
         // A failed demo never replaces the panel: the caption and tips stay,
         // the stage reports the failure, and reopening retries the demo.
@@ -304,6 +311,7 @@ export function createCommunityShowcase({
         }
         stopPolling();
         state = 'ready';
+        settlePending('ready');
         showLoading();
         if (opened) {
             signalDemo(false);
@@ -313,28 +321,27 @@ export function createCommunityShowcase({
             signalDemo(true);
         }
     }
-    // Preparation is background work: idle by default so the demo boot peak
-    // lands on frame spare capacity while walking. Opening the panel is the
-    // full path and promotes a waiting idle preparation immediately.
-    function preload({ mode } = {}) {
-        const MODE = normalizeLoadMode(mode, 'idle');
-        if (state === 'loading') {
-            if (MODE === 'full') {
-                scheduled?.promote();
-            }
-            return;
+    // Preparation starts immediately: callers preload behind a loading
+    // screen (building entry), so the demo is fully ready before the room
+    // runs and no boot peak lands on gameplay frames. The returned promise
+    // resolves 'ready' when the demo is ready and 'failed' when it fails or
+    // is disposed; it never rejects. An already-ready demo resolves at once.
+    function preload() {
+        if (state === 'ready') {
+            return Promise.resolve('ready');
         }
-        if (state === 'ready' || state === 'disposed') {
-            return;
+        if (state === 'disposed') {
+            return Promise.resolve('failed');
         }
-        state = 'loading';
-        scheduled = scheduleLoad(MODE, () => {
-            scheduled = null;
-            if (state === 'loading') {
-                startLoading();
-            }
-        });
-        scheduled.promise.catch(() => {});
+        if (state !== 'loading') {
+            state = 'loading';
+            pending = {};
+            pending.promise = new Promise((resolve) => {
+                pending.resolve = resolve;
+            });
+            startLoading();
+        }
+        return pending.promise;
     }
     function startLoading() {
         LOADING.textContent = navigator.language?.startsWith('ko') ? '시연 준비 중…' : 'Preparing the demo…';
@@ -395,7 +402,7 @@ export function createCommunityShowcase({
             signalDemo(false);
             void begin();
         } else {
-            preload({ mode: 'full' });
+            void preload();
         }
     }
     async function dispose() {
@@ -404,8 +411,7 @@ export function createCommunityShowcase({
         }
         state = 'disposed';
         opened = false;
-        scheduled?.cancel();
-        scheduled = null;
+        settlePending('failed');
         stopPolling();
         try {
             await endDemo();

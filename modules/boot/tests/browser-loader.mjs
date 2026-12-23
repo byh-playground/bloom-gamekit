@@ -119,7 +119,7 @@ async function sharedChunk() {
         await PAGE.close();
     }
 }
-async function loadModes() {
+async function immediatePreload() {
     const PAGE = await BROWSER.newPage();
     await PAGE.route(ORIGIN + '/**', async (route) => {
         const URL = route.request().url();
@@ -136,22 +136,28 @@ async function loadModes() {
         await PAGE.goto(ORIGIN);
         const OUTCOME = await PAGE.evaluate(async (path) => {
             const LOADER = window.BloomGameLoader;
-            const IDLE = LOADER.importGame(path, { mode: 'idle' });
-            const FULL = LOADER.importGame(path);
-            if (IDLE !== FULL) {
-                throw new Error('Expected promotion to share the import');
+            // preload starts immediately and fetches without evaluating.
+            await LOADER.preload(path);
+            const EXECUTIONS_AFTER_PRELOAD = window.executions ?? 0;
+            const RUN = LOADER.importGame(path);
+            if (RUN !== LOADER.importGame(path)) {
+                throw new Error('Expected shared import');
             }
-            const MODULE = await FULL;
-            return { release: MODULE.release, executions: window.executions };
+            const MODULE = await RUN;
+            return {
+                release: MODULE.release,
+                executionsAfterPreload: EXECUTIONS_AFTER_PRELOAD,
+                executions: window.executions,
+            };
         }, PATH);
-        assert.deepEqual(OUTCOME, { release: ORIGIN + PATH, executions: 1 });
-        console.log('PASS idle import promoted by full request');
+        assert.deepEqual(OUTCOME, { release: ORIGIN + PATH, executionsAfterPreload: 0, executions: 1 });
+        console.log('PASS preload fetches immediately without evaluating, import shares one execution');
     } finally {
         await PAGE.close();
     }
 }
 try {
-    await loadModes();
+    await immediatePreload();
     await sharedChunk();
     await scenario({}, { executions: 1, failure: false, requests: 1 });
     await scenario({ status: 503 }, { executions: 1, failure: false, requests: 2 });

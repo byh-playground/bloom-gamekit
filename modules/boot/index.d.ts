@@ -64,13 +64,3 @@ export function bindBootProgress(
 ): () => void;
 /** Resolves after the next paint opportunity, or after 80ms when rAF is paused (hidden tab). */
 export function yieldFrame(): Promise<void>;
-export type LoadMode = 'full' | 'idle';
-export const LOAD_MODES: readonly LoadMode[];
-export function normalizeLoadMode(mode?: LoadMode | null, fallback?: LoadMode): LoadMode;
-export interface ScheduledLoad<T> {
-    promise: Promise<T>;
-    readonly started: boolean;
-    promote(): void;
-    cancel(): boolean;
-}
-export function scheduleLoad<T>(mode: LoadMode, start: () => T | Promise<T>): ScheduledLoad<T>;
