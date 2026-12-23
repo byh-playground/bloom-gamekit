@@ -40,9 +40,10 @@ try {
                 tips: ['Move'],
                 ready: (win) => win.started,
             });
-            // Room entry preloads the demo before the pad is stepped on.
-            SHOWCASE.preload();
-            await new Promise((resolve) => setTimeout(resolve, 500));
+            // Room entry preloads the demo before the pad is stepped on. The
+            // promise resolves (never rejects) with the preparation outcome.
+            const PRELOAD_OUTCOME = await SHOWCASE.preload();
+            const REPEAT_OUTCOME = await SHOWCASE.preload();
             const PRELOADED = document
                 .querySelector('[data-community-showcase]')
                 .firstElementChild.shadowRoot.querySelector('iframe')?.contentWindow?.started;
@@ -74,9 +75,13 @@ try {
             await dispose();
             const RESIDENT = document.querySelectorAll('[data-community-showcase]').length;
             await SHOWCASE.dispose();
-            return { RESULT, RESIDENT, VISIBLE };
+            return { RESULT, RESIDENT, VISIBLE, PRELOAD_OUTCOME, REPEAT_OUTCOME };
         }, PATH);
         assert.equal(STATUS.RESULT, PATH === 'success' ? 'success' : 'The demo could not be loaded.');
+        assert.equal(STATUS.PRELOAD_OUTCOME, PATH === 'success' ? 'ready' : 'failed');
+        // Already ready resolves 'ready' at once; a failed demo retries on
+        // the next preload, which here fails the same way.
+        assert.equal(STATUS.REPEAT_OUTCOME, PATH === 'success' ? 'ready' : 'failed');
         assert.equal(STATUS.RESIDENT, 1);
         assert.equal(STATUS.VISIBLE, true);
         assert.equal(await PAGE.locator('[data-community-showcase]').count(), 0);
@@ -118,8 +123,7 @@ try {
                 return win.started;
             },
         });
-        FLAKY.preload();
-        await WAIT(2000);
+        const FLAKY_OUTCOME = await FLAKY.preload();
         const FLAKY_LIVE = Boolean(
             document
                 .querySelector('[data-community-showcase]')
@@ -133,10 +137,23 @@ try {
             tips: ['Move'],
             ready: () => false,
         });
-        DOWN.preload();
-        await WAIT(2000);
+        const DOWN_OUTCOME = await DOWN.preload();
         const DOWN_STAGE = STAGE().textContent;
         await DOWN.dispose();
+
+        // Disposing while preparation is still pending resolves the waiting
+        // preload as 'failed' instead of leaving it hanging.
+        const ABANDONED = CREATE_SHOWCASE({
+            src: '/success',
+            title: { ko: '샘플', en: 'Sample' },
+            tips: ['Move'],
+            ready: () => false,
+        });
+        const ABANDONED_OUTCOME = ABANDONED.preload();
+        await WAIT(300);
+        await ABANDONED.dispose();
+        const DISPOSED_OUTCOME = await ABANDONED_OUTCOME;
+        const AFTER_DISPOSE_OUTCOME = await ABANDONED.preload();
 
         const RETRY = CREATE_SHOWCASE({
             src: '/recovering',
@@ -144,8 +161,7 @@ try {
             tips: ['Move'],
             ready: (win) => win.started,
         });
-        RETRY.preload();
-        await WAIT(1500);
+        const RETRY_OUTCOME = await RETRY.preload();
         const FAILED_STAGE = STAGE().textContent;
         const FIRST_CLOSE = await OPEN(RETRY);
         await FIRST_CLOSE();
@@ -154,9 +170,24 @@ try {
         const RETRIED_STAGE = STAGE().hidden ? 'live' : STAGE().textContent;
         await SECOND_CLOSE();
         await RETRY.dispose();
-        return { flakyLive: FLAKY_LIVE, downStage: DOWN_STAGE, failedStage: FAILED_STAGE, retriedStage: RETRIED_STAGE };
+        return {
+            flakyLive: FLAKY_LIVE,
+            flakyOutcome: FLAKY_OUTCOME,
+            downStage: DOWN_STAGE,
+            downOutcome: DOWN_OUTCOME,
+            disposedOutcome: DISPOSED_OUTCOME,
+            afterDisposeOutcome: AFTER_DISPOSE_OUTCOME,
+            failedStage: FAILED_STAGE,
+            retryOutcome: RETRY_OUTCOME,
+            retriedStage: RETRIED_STAGE,
+        };
     });
     assert.equal(EXTRA.flakyLive, true);
+    assert.equal(EXTRA.flakyOutcome, 'ready');
+    assert.equal(EXTRA.downOutcome, 'failed');
+    assert.equal(EXTRA.disposedOutcome, 'failed');
+    assert.equal(EXTRA.afterDisposeOutcome, 'failed');
+    assert.equal(EXTRA.retryOutcome, 'failed');
     assert.equal(EXTRA.downStage, 'The demo could not be loaded.');
     assert.equal(EXTRA.failedStage, 'The demo could not be loaded.');
     assert.equal(EXTRA.retriedStage, 'live');
@@ -172,12 +203,12 @@ try {
             stringTitleRejected = true;
         }
         const SHOWCASE = CREATE_SHOWCASE({ title: { ko: '샘플', en: 'Sample' }, tips: ['Move'] });
-        SHOWCASE.preload();
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const OUTCOME = await SHOWCASE.preload();
         const FRAME = document
             .querySelector('[data-community-showcase]')
             .firstElementChild.shadowRoot.querySelector('iframe');
         const RESULT = {
+            outcome: OUTCOME,
             stringTitleRejected,
             src: FRAME.src,
             live: FRAME.hasAttribute('data-live'),
@@ -188,13 +219,13 @@ try {
     assert.equal(DEFAULTS.stringTitleRejected, true);
     assert.equal(DEFAULTS.src, 'https://show.test/?showcaseDemo=1');
     assert.equal(DEFAULTS.live, true);
+    assert.equal(DEFAULTS.outcome, 'ready');
     // Pause convention: a ready demo behind a closed panel is paused, opening
     // resumes it, closing pauses it again. The flag and the event both fire.
     const PAUSE = await PAGE.evaluate(async () => {
         const { createCommunityShowcase: CREATE_SHOWCASE } = await import('/community.js');
         const SHOWCASE = CREATE_SHOWCASE({ title: { ko: '샘플', en: 'Sample' }, tips: ['Move'] });
-        SHOWCASE.preload();
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await SHOWCASE.preload();
         const FRAME = document
             .querySelector('[data-community-showcase]')
             .firstElementChild.shadowRoot.querySelector('iframe');
