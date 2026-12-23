@@ -14706,12 +14706,23 @@ uniform float u_exposure;
 uniform int u_tone;
 uniform vec2 u_texel;
 uniform vec4 u_grade;
-uniform vec3 u_fx;
+uniform vec4 u_fx;
+uniform float u_paperScale;
 ${bloom ? "uniform highp sampler2D u_bloom; uniform float u_bloomIntensity;" : ""}
 in vec2 v_uv;
 out vec4 fragColor;
 vec3 scene(vec2 uv) {
     return clamp(texture(u_scene, uv).rgb, 0.0, 65504.0);
+}
+float paperHash(vec2 cell) {
+    return fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+}
+float paperNoise(vec2 p) {
+    vec2 cell = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(paperHash(cell), paperHash(cell + vec2(1.0, 0.0)), u.x),
+               mix(paperHash(cell + vec2(0.0, 1.0)), paperHash(cell + vec2(1.0, 1.0)), u.x), u.y);
 }
 void main() {
     vec3 c;
@@ -14747,6 +14758,16 @@ void main() {
     if (u_fx.y > 0.0) {
         float hash = fract(sin(dot(gl_FragCoord.xy + u_fx.z, vec2(12.9898, 78.233))) * 43758.5453);
         c = clamp(c + (hash - 0.5) * u_fx.y, 0.0, 1.0);
+    }
+    if (u_fx.w > 0.0) {
+        // Paper texture overlay (opt-in, default 0): static screen-space value noise,
+        // two octaves plus stretched fiber streaks. It does not move with the world;
+        // it is a surface finish over flat vector color, not a world texture.
+        vec2 p = gl_FragCoord.xy * u_paperScale;
+        float grain = paperNoise(p * 0.32) * 0.62 + paperNoise(p * 1.35) * 0.38;
+        float fiber = paperNoise(vec2(p.x * 0.07, p.y * 1.9));
+        float m = (grain - 0.5) * 0.17 + (fiber - 0.5) * 0.07;
+        c = clamp(c * (1.0 + m * u_fx.w) + m * u_fx.w * 0.22, 0.0, 1.0);
     }
     vec3 encoded = mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
     fragColor = vec4(encoded, 1.0);
@@ -14807,7 +14828,8 @@ var PostProcess2D = class {
           u_tone: "1i",
           u_texel: "2fv",
           u_grade: "4fv",
-          u_fx: "3fv"
+          u_fx: "4fv",
+          u_paperScale: "1f"
         },
         [this.target],
         {
@@ -14816,7 +14838,8 @@ var PostProcess2D = class {
           u_tone: 0,
           u_texel: this.texel,
           u_grade: [1, 1, 0, 0],
-          u_fx: [0, 0, 0]
+          u_fx: [0, 0, 0, 0],
+          u_paperScale: 1
         }
       );
       if (bloomScale) {
@@ -14843,7 +14866,8 @@ var PostProcess2D = class {
             u_tone: "1i",
             u_texel: "2fv",
             u_grade: "4fv",
-            u_fx: "3fv",
+            u_fx: "4fv",
+            u_paperScale: "1f",
             u_bloom: "1i",
             u_bloomIntensity: "1f"
           },
@@ -14854,7 +14878,8 @@ var PostProcess2D = class {
             u_tone: 0,
             u_texel: this.texel,
             u_grade: [1, 1, 0, 0],
-            u_fx: [0, 0, 0],
+            u_fx: [0, 0, 0, 0],
+            u_paperScale: 1,
             u_bloom: 1,
             u_bloomIntensity: 0
           }
@@ -14892,7 +14917,11 @@ var PostProcess2D = class {
    * Grading options are display-referred and default to neutral: vignette 0..1 darkens corners,
    * chromaticAberration is a radial pixel offset at the screen edge (raise briefly on hit, else 0),
    * saturation/contrast are multipliers around 1, splitTone 0..1 tints shadows cool and highlights
-   * warm, grain 0..1 adds animated hash noise. A quality preset object from
+   * warm, grain 0..1 adds animated hash noise, paperTexture 0..1 adds a static
+   * screen-space paper overlay (opt-in only; every preset keeps it 0, and 0 skips
+   * the branch so it costs no pass and no sample). paperScale multiplies the
+   * pattern frequency in backing pixels; pass 1/dpr to keep a constant CSS size.
+   * A quality preset object from
    * resolvePostProcessPreset can be passed directly; unknown keys are ignored.
    * PERF: always one full-resolution sRGB pass; optional bloom adds exactly 3 scaled draws
    * (4 + 5 + 5 samples per scaled pixel), plus one bloom sample per output pixel.
@@ -14910,7 +14939,9 @@ var PostProcess2D = class {
     saturation = 1,
     contrast = 1,
     splitTone = 0,
-    grain = 0
+    grain = 0,
+    paperTexture = 0,
+    paperScale = 1
   } = {}) {
     const DEVICE = this.device;
     if (this.disposed || DEVICE.state !== "ready" || !DEVICE.active || DEVICE.activeRenderTarget) {
@@ -14932,6 +14963,8 @@ var PostProcess2D = class {
     range2(contrast, 0, 4, "contrast");
     range2(splitTone, 0, 1, "splitTone");
     range2(grain, 0, 1, "grain");
+    range2(paperTexture, 0, 1, "paperTexture");
+    range2(paperScale, 0.05, 8, "paperScale");
     if (bloomIntensity > 0 && (!this.bloomA || !this.bloomB || !DEVICE.isRenderTargetAvailable(this.bloomA) || !DEVICE.isRenderTargetAvailable(this.bloomB))) {
       throw new Error("Bloom targets must be available and prepared before the frame");
     }
@@ -14963,6 +14996,8 @@ var PostProcess2D = class {
     GRADE[3] = vignette;
     FX[0] = chromaticAberration;
     FX[1] = grain;
+    FX[3] = paperTexture;
+    command.uniforms.u_paperScale = paperScale;
     if (grain > 0) {
       this.grainSeed = (this.grainSeed + 1) % 1024;
       FX[2] = this.grainSeed;
@@ -15009,9 +15044,11 @@ var POST_PROCESS_QUALITY_PRESETS = Object.freeze({
     contrast: 1,
     splitTone: 0,
     grain: 0,
+    paperTexture: 0,
     maxDpr: 1.5,
     particleLimit: 500,
-    trailLimit: 8
+    trailLimit: 8,
+    shadowLimit: 128
   }),
   med: Object.freeze({
     tier: "med",
@@ -15028,9 +15065,11 @@ var POST_PROCESS_QUALITY_PRESETS = Object.freeze({
     contrast: 1,
     splitTone: 0,
     grain: 0,
+    paperTexture: 0,
     maxDpr: 2,
     particleLimit: 2e3,
-    trailLimit: 24
+    trailLimit: 24,
+    shadowLimit: 256
   }),
   high: Object.freeze({
     tier: "high",
@@ -15047,9 +15086,11 @@ var POST_PROCESS_QUALITY_PRESETS = Object.freeze({
     contrast: 1,
     splitTone: 0,
     grain: 0.015,
+    paperTexture: 0,
     maxDpr: 2,
     particleLimit: 6e3,
-    trailLimit: 64
+    trailLimit: 64,
+    shadowLimit: 512
   })
 });
 var MAX_HIGH_BACKING_PIXELS = 25e5;
