@@ -1,0 +1,127 @@
+# particles
+
+**대표 사례:** 쓰는 게임이 아직 없습니다. (2026-12-23 확인)
+
+## 언제 쓰나
+
+- 착지 먼지·피격 스파크·폭발처럼 리소스 없이 코드만으로 화면 생동감을 채우고 싶을 때.
+- 대시·투사체 뒤에 리본 트레일(잔상)을 붙이고 싶을 때.
+- 밝은 파티클이 후처리 블룸으로 번지게 하고 싶을 때(선형 HDR 장면 안에서 그린다).
+
+## 쓰는 모양
+
+```js
+import { ParticleSystem, screenViewInto } from '@bloom-gamekit/particles';
+
+// 품질 티어 프리셋의 particleLimit·trailLimit이 그대로 예산이 된다
+const particles = new ParticleSystem(device, { preset: resolvedPreset });
+
+// 타격·착지·폭발 이벤트에서 버스트를 뿌린다
+particles.spawn('hitSpark', x, y);
+particles.spawn('explosion', x, y, { count: 140 });
+
+// 객체와 함께 소유하는 트레일
+const trail = particles.createTrail('dash');
+trail.push(unit.x, unit.y); // 매 프레임
+trail.release(); // 객체가 사라지면 잔상만 페이드아웃
+
+// 매 프레임: 표현 시간을 전진시키고, 장면 타깃 안에서 그린다
+particles.update(dtMs);
+device.bindRenderTarget(post.target);
+// ... 장면 그리기 ...
+particles.draw(screenViewInto(width, height, viewScratch));
+device.unbindRenderTarget(post.target);
+post.resolve({ ...preset });
+```
+
+롤백 게임은 [presentation-events](../presentation-events/README.md) adapter로 연결한다.
+예측 버스트가 취소되면 그 그룹을 거칠게 지운다. [juice](../juice/README.md) 타격
+adapter와 같은 이벤트에 걸면 플래시+히트스톱+스파크가 한 번에 난다.
+
+```js
+import { createParticleHitAdapter } from '@bloom-gamekit/particles';
+
+const queue = new PresentationEventQueue({
+    adapters: {
+        hit: createParticleHitAdapter({ system: particles, positionFor: (id) => units.get(id) }),
+    },
+});
+```
+
+예제: [examples/index.html](./examples/index.html) — 때리기(히트스톱+플래시+스파크),
+폭발, 먼지, 대시 트레일을 후처리 블룸과 함께 본다.
+
+## 쓰지 말아야 할 때
+
+| 이런 일                  | 대신                                                               |
+| ------------------------ | ------------------------------------------------------------------ |
+| 판정에 쓰는 투사체·충돌  | 시뮬레이션입니다. 파티클은 표현 전용이라 위치를 되읽을 수 없습니다 |
+| 객체 동결·플래시·스쿼시  | [juice](../juice/README.md)                                        |
+| 스프라이트 텍스처 파티클 | 아직 없습니다. 도형+그라데이션 셰이더만으로 그립니다               |
+| 화면 전체 흔들림         | camera-feel(예정)                                                  |
+
+## 상세
+
+### 경계 (재사용 전제)
+
+- **계산은 GPU다.** 파티클은 롤백 정밀도가 중요하지 않은 항목이라 성능을 우선한다
+  (2026-12-23 사용자 확정). 스폰 파라미터를 데이터 텍스처에 한 번 쓰고 정점
+  셰이더가 시간 기반 해석식으로 위치를 계산한다. 프레임마다 CPU 시뮬레이션과
+  인스턴스 업로드가 없고, 스폰할 때만 텍셀 영역을 부분 업로드한다.
+- **운동은 닫힌 형태만 된다.** 등가속(중력) + 지수 항력 + 씨앗 흔들림까지다.
+  충돌·파티클 간 상호작용·수명 중간 힘 변경은 없다. 필요하면 짧은 수명
+  버스트를 다시 뿌려 근사한다.
+- **프레임버퍼를 소유하지 않는다.** 선형 HDR 장면 타깃 안에서 그리면 색값
+  1 초과가 블룸 임계를 넘고, 후처리 resolve 뒤에 그리면 화면 공간 효과가
+  된다. 색은 선형 premultiplied 값으로 해석한다.
+- **시간은 표현 시간 누적이다.** `update(dtMs)`를 멈추면 파티클도 멈춘다.
+  객체 단위 히트스톱(juice)과는 무관하다. 누적 1시간마다 기준점을 당겨
+  float32 정밀도를 지킨다.
+- **예산은 생성 시 고정이다.** 상한은 품질 티어 표(low 500 / med 2,000 /
+  high 6,000, 트레일 8 / 24 / 64)를 따른다. 초과 스폰은 우선순위가 같거나
+  낮은 오래된 파티클부터 밀어내고, 밀어낼 수 없으면 거부한다. 어느 쪽이든
+  `stats.evicted`·`stats.rejected`로 드러나므로 조용히 사라지지 않는다.
+- **트레일은 게임이 객체와 함께 소유한다.** 점 이력은 입력 데이터라 CPU에
+  두고 리본 정점만 프레임마다 만든다(트레일 수십 개 규모). 객체가 사라지면
+  `release()`로 잔상만 페이드아웃시키고, `cancel()`은 즉시 지운다.
+- **롤백 취소는 그룹 단위 거친 취소다.** `spawn`이 돌려준 그룹 id로
+  `cancelGroup`하면 그 버스트를 지금 지운다. 이미 밀려나 재사용된 슬롯은
+  건드리지 않는다. 확정된 버스트는 수명대로 사라진다.
+
+### API
+
+- `new ParticleSystem(device, {capacity, trailCapacity, preset, random})`:
+  device는 프레임 밖의 준비된 WebGLDevice. `preset`에 후처리 프리셋 객체를
+  넘기면 `particleLimit`·`trailLimit`을 예산으로 쓴다. `random`은 스폰
+  무작위 함수 주입(테스트용).
+- `spawn(spec, x, y, overrides)` → 그룹 id. spec은 프리셋 이름
+  (`landingDust`·`hitSpark`·`explosion`) 또는 스펙 객체.
+  `count·lifeMs·speed·size·sizeEnd·spin`은 숫자 또는 `[min, max]` 구간,
+  `angle·spread`는 라디안, `gravity`는 `[x, y]` 또는 y 스칼라,
+  `drag`는 1/s, `color·colorEnd`는 선형 `[r, g, b]`,
+  `alpha·alphaEnd`, `shape`는 `circle|spark|square|ring`,
+  `blend`는 `alpha|additive`, `stretch`는 속도 방향 늘어남,
+  `wobble`은 흔들림 폭, `originJitter`는 원점 흩뿌림 반경,
+  `priority`는 예산 초과 시 보호 순위(높을수록 보호).
+- `cancelGroup(group)` → 지운 개수. `clear()`는 전부 지운다(통계 유지).
+- `createTrail(spec, overrides)` → 트레일 또는 예산 초과 시 `null`.
+  프리셋 `dash`·`projectile`, 옵션 `width·lifeMs·color·alpha·blend·minDistance`.
+  트레일은 `push(x, y)`·`release()`·`cancel()`·`alive`.
+- `update(dtMs)`: 표현 시간 전진과 트레일 만료.
+- `draw(view)` → draw 수. view는 월드→클립 mat3(열 우선 9개).
+  화면 픽셀 좌표면 `screenViewInto(width, height, out)`.
+  트레일 → 알파 파티클 → 가산 파티클 순서로 최대 4 draw.
+- `stats`: `{alive, capacity, spawned, evicted, rejected, trails, trailCapacity, trailRejected}`.
+- `PARTICLE_PRESETS`, `TRAIL_PRESETS`: 프리셋 원본(동결 객체).
+- `createParticleHitAdapter({system, preset, positionFor, onSpawn})`:
+  PresentationEventQueue adapter. `event.payload`의 `preset·x·y·overrides`를
+  쓰고, 취소(stop) 시 그룹을 지운다. reversible이라 speculative에도 쓴다.
+- `dispose()`: 프레임 밖에서 GPU 자원을 해제한다.
+
+### 비용
+
+- 프레임당 CPU: 시간 누적과 트레일 리본 생성뿐이다. 파티클 수와 무관하다.
+- GPU: 알파/가산 각 1 draw, 인스턴스는 예산 상한만큼 정점 셰이더가 돌고
+  죽은 파티클은 접혀서 fragment 비용이 없다. 스폰 시 업로드는 파티클당
+  96바이트(텍셀 6개) 부분 업로드다.
+- 메모리: 데이터 텍스처가 상한 × 96바이트(med 192KiB, high 576KiB).

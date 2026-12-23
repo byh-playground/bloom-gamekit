@@ -40,6 +40,8 @@ const SDK_DEPENDENCIES = {
     'game-server-cloudflare': ['game-server'],
     // RenderStats는 debug-tools FrameMetrics를 소스로 포함합니다. three.js는 게임이 인자로 넘기며 번들에 넣지 않습니다.
     'three-kit': ['debug-tools'],
+    // 트레일 슬롯 재사용에 ObjectPool을 소스로 포함합니다.
+    particles: ['object-pool'],
 };
 const BUNDLED_PACKAGES = {
     // Only the Node PWA generator parses local ESM syntax; runtime dist/pwa.js has no parser.
