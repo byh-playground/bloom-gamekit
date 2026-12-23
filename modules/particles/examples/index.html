@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="ko">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>particles · GPU 파티클·트레일 · BLOOM GameKit</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            background: #101a26;
+            color: #f2f7ee;
+            font:
+                16px/1.45 system-ui,
+                sans-serif;
+            display: grid;
+            min-height: 100svh;
+            place-items: center;
+        }
+        main {
+            width: min(94vw, 720px);
+            padding: 16px 0;
+        }
+        h1 {
+            margin: 0 0 4px;
+            font-size: clamp(22px, 5vw, 30px);
+        }
+        p {
+            margin: 0 0 12px;
+            color: #b9c9b4;
+            font-size: 14px;
+            word-break: keep-all;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 10;
+            background: #16222f;
+            border-radius: 16px;
+            touch-action: manipulation;
+        }
+        .row {
+            display: flex;
+            gap: 10px;
+            margin-top: 12px;
+            flex-wrap: wrap;
+        }
+        button {
+            min-height: 56px;
+            flex: 1 1 120px;
+            padding: 0 14px;
+            font: inherit;
+            font-weight: 700;
+            color: #17301c;
+            background: #ffd95e;
+            border: 0;
+            border-radius: 14px;
+            cursor: pointer;
+        }
+        button.secondary {
+            background: #dcead2;
+        }
+        #status {
+            margin-top: 10px;
+            font-size: 14px;
+            color: #dcead2;
+            min-height: 1.45em;
+        }
+    </style>
+    <main>
+        <h1>particles — GPU 파티클·트레일</h1>
+        <p>
+            때리면 객체만 멈추고(히트스톱) 번쩍이며 스파크가 튑니다. 밝은 파티클은 선형 HDR 장면 안에서 그려져 후처리
+            블룸으로 번집니다. 화면을 누르면 그 자리에서 폭발합니다.
+        </p>
+        <canvas id="stage" width="960" height="600"></canvas>
+        <div class="row">
+            <button id="hit" type="button">때리기</button>
+            <button id="explode" class="secondary" type="button">폭발</button>
+            <button id="dust" class="secondary" type="button">착지 먼지</button>
+            <button id="dash" class="secondary" type="button">대시</button>
+        </div>
+        <div id="status" role="status"></div>
+    </main>
+    <script type="module">
+        import { ParticleSystem, screenViewInto } from '../index.js';
+        import { JuiceActor } from '../../juice/index.js';
+        import { PostProcess2D, WebGLDevice, resolvePostProcessPreset } from '../../rendering/index.js';
+
+        const CANVAS = document.getElementById('stage');
+        const STATUS = document.getElementById('status');
+        const W = CANVAS.width;
+        const H = CANVAS.height;
+        const GROUND = H * 0.84;
+        const DEVICE = new WebGLDevice(CANVAS, { alpha: false, depth: false, stencil: false, antialias: false });
+        const PRESET = resolvePostProcessPreset(DEVICE, { tier: 'med', width: W, height: H, devicePixelRatio: 1 });
+        const POST = new PostProcess2D(DEVICE, { width: W, height: H, hdr: PRESET.hdr, bloomScale: PRESET.bloomScale });
+        const PARTICLES = new ParticleSystem(DEVICE, { preset: PRESET });
+        const VIEW = screenViewInto(W, H);
+
+        // 장면 배경·바닥·친구를 한 번에 그리는 예제 전용 셰이더. 색은 선형 값이다.
+        const SCENE = DEVICE.createPipeline({
+            vertex: `#version 300 es
+                in vec2 a_corner;
+                out vec2 v_pos;
+                void main() {
+                    v_pos = vec2((a_corner.x * 0.5 + 0.5) * ${W}.0, (0.5 - a_corner.y * 0.5) * ${H}.0);
+                    gl_Position = vec4(a_corner, 0.0, 1.0);
+                }`,
+            fragment: `#version 300 es
+                precision highp float;
+                in vec2 v_pos;
+                uniform vec4 u_orb;
+                uniform float u_flash;
+                out vec4 fragColor;
+                void main() {
+                    vec3 color = mix(vec3(0.012, 0.03, 0.055), vec3(0.05, 0.11, 0.16), 1.0 - v_pos.y / ${H}.0);
+                    if (v_pos.y > ${GROUND}.0) {
+                        color = vec3(0.05, 0.14, 0.05);
+                    }
+                    vec2 q = (v_pos - u_orb.xy) / u_orb.zw;
+                    float d = length(q);
+                    if (d < 1.0) {
+                        vec3 body = mix(vec3(0.85, 0.38, 0.1), vec3(2.2, 2.2, 2.2), u_flash);
+                        color = mix(color, body, smoothstep(1.0, 0.92, d));
+                        vec2 eyeL = (v_pos - (u_orb.xy + vec2(-0.32, -0.12) * u_orb.zw)) / (0.09 * u_orb.zw);
+                        vec2 eyeR = (v_pos - (u_orb.xy + vec2(0.32, -0.12) * u_orb.zw)) / (0.09 * u_orb.zw);
+                        float eyes = smoothstep(1.0, 0.7, min(length(eyeL), length(eyeR)));
+                        color = mix(color, vec3(0.02, 0.02, 0.03), eyes * (1.0 - u_flash));
+                        vec2 cheekL = (v_pos - (u_orb.xy + vec2(-0.55, 0.18) * u_orb.zw)) / (0.16 * u_orb.zw);
+                        vec2 cheekR = (v_pos - (u_orb.xy + vec2(0.55, 0.18) * u_orb.zw)) / (0.16 * u_orb.zw);
+                        float cheeks = smoothstep(1.0, 0.3, min(length(cheekL), length(cheekR)));
+                        color = mix(color, vec3(0.95, 0.35, 0.25), cheeks * 0.55 * (1.0 - u_flash));
+                    }
+                    fragColor = vec4(color, 1.0);
+                }`,
+            stride: 8,
+            attributes: [{ name: 'a_corner', size: 2, offset: 0 }],
+            uniforms: { u_orb: '4f', u_flash: '1f' },
+        });
+        const QUAD = DEVICE.createVertexBuffer({ capacityBytes: 48 });
+        DEVICE.uploadVertices(QUAD, Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1));
+
+        const FRIEND = {
+            x: W * 0.5,
+            vx: 150,
+            phase: 0,
+            juice: new JuiceActor({ breathing: 0.025, tilt: 0.14, tiltSpeedForMax: 220 }),
+            pose: { x: W * 0.5, y: GROUND - 78, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 },
+            out: {},
+            dashMs: 0,
+            trail: null,
+        };
+        // 화면을 가로지르는 투사체와 그 트레일
+        const SHOT = { x: -40, y: H * 0.3, vx: 420, trail: PARTICLES.createTrail('projectile') };
+
+        function hit() {
+            const OUT = FRIEND.out;
+            FRIEND.juice.triggerHit({ hitstopMs: 150, flashMs: 170, squash: 0.34 });
+            PARTICLES.spawn('hitSpark', OUT.x ?? FRIEND.x, (OUT.y ?? GROUND - 78) - 30);
+            STATUS.textContent = '타격 — 객체만 멈추고 스파크가 튀었는지 보세요.';
+        }
+        function explode(x = FRIEND.x, y = GROUND - 120) {
+            PARTICLES.spawn('explosion', x, y);
+            PARTICLES.spawn('hitSpark', x, y, { count: 26 });
+            STATUS.textContent = '폭발 — 밝은 파티클이 블룸으로 번지는지 보세요.';
+        }
+        function dust() {
+            PARTICLES.spawn('landingDust', FRIEND.x, GROUND - 4, { count: 22 });
+            STATUS.textContent = '착지 먼지 — 알파 블렌딩이라 블룸 없이 부드럽게 퍼집니다.';
+        }
+        function dash() {
+            if (FRIEND.dashMs > 0) {
+                return;
+            }
+            FRIEND.dashMs = 420;
+            FRIEND.trail = PARTICLES.createTrail('dash');
+            STATUS.textContent = '대시 — 뒤에 잔상이 남고 객체가 지나가도 페이드아웃됩니다.';
+        }
+        document.getElementById('hit').addEventListener('click', hit);
+        document.getElementById('explode').addEventListener('click', () => explode());
+        document.getElementById('dust').addEventListener('click', dust);
+        document.getElementById('dash').addEventListener('click', dash);
+        CANVAS.addEventListener('pointerdown', (event) => {
+            const RECT = CANVAS.getBoundingClientRect();
+            explode(((event.clientX - RECT.left) / RECT.width) * W, ((event.clientY - RECT.top) / RECT.height) * H);
+        });
+
+        let last = performance.now();
+        let statusTick = 0;
+        function frame(now) {
+            const DT = Math.max(0, Math.min(50, now - last));
+            last = now;
+            if (!FRIEND.juice.holding) {
+                const SPEED = FRIEND.dashMs > 0 ? 760 : 150;
+                FRIEND.x += ((FRIEND.vx > 0 ? SPEED : -SPEED) * DT) / 1000;
+                FRIEND.phase += DT / 130;
+                if (FRIEND.x < 150 || FRIEND.x > W - 150) {
+                    FRIEND.vx *= -1;
+                    FRIEND.x = Math.max(150, Math.min(W - 150, FRIEND.x));
+                }
+            }
+            if (FRIEND.dashMs > 0) {
+                FRIEND.dashMs -= DT;
+                FRIEND.trail?.push(FRIEND.x, GROUND - 78);
+                if (FRIEND.dashMs <= 0) {
+                    FRIEND.trail?.release();
+                    FRIEND.trail = null;
+                    dust();
+                }
+            }
+            FRIEND.pose.x = FRIEND.x;
+            FRIEND.pose.phase = FRIEND.phase;
+            FRIEND.juice.setVelocity(FRIEND.vx);
+            FRIEND.juice.update(DT, FRIEND.pose, FRIEND.out);
+            SHOT.x += (SHOT.vx * DT) / 1000;
+            SHOT.y = H * 0.3 + Math.sin(now / 420) * 46;
+            if (SHOT.x > W + 60) {
+                SHOT.x = -40;
+                SHOT.trail?.release();
+                SHOT.trail = PARTICLES.createTrail('projectile');
+            }
+            SHOT.trail?.push(SHOT.x, SHOT.y);
+            PARTICLES.update(DT);
+            if (DEVICE.beginFrame({ clearColor: [0, 0, 0, 1] })) {
+                DEVICE.bindRenderTarget(POST.target);
+                DEVICE.clear({ color: [0.01, 0.02, 0.04, 1] });
+                const OUT = FRIEND.out;
+                DEVICE.draw({
+                    pipeline: SCENE,
+                    buffer: QUAD,
+                    count: 6,
+                    uniforms: {
+                        u_orb: [OUT.x, OUT.y - Math.abs(Math.sin(OUT.phase)) * 12, 72 * OUT.scaleX, 82 * OUT.scaleY],
+                        u_flash: Math.min(1, OUT.flash),
+                    },
+                    blend: false,
+                });
+                PARTICLES.draw(VIEW);
+                DEVICE.unbindRenderTarget(POST.target);
+                POST.resolve({ ...PRESET });
+                DEVICE.endFrame();
+            }
+            statusTick += DT;
+            if (statusTick > 600) {
+                statusTick = 0;
+                const S = PARTICLES.stats;
+                STATUS.textContent = `파티클 ${S.alive}/${S.capacity} · 트레일 ${S.trails}/${S.trailCapacity} · 밀려남 ${S.evicted} · 거부 ${S.rejected}`;
+            }
+            requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+
+        // 캡처·검증용 훅
+        window.__particlesDemo = {
+            hit,
+            explode: () => explode(),
+            dust,
+            dash,
+            state: () => ({
+                stats: PARTICLES.stats,
+                holding: FRIEND.juice.holding,
+                flash: Number((FRIEND.out.flash ?? 0).toFixed(2)),
+                tier: PRESET.tier,
+            }),
+        };
+    </script>
+</html>

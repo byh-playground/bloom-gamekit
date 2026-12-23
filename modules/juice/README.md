@@ -47,7 +47,7 @@ const queue = new PresentationEventQueue({
 | 시뮬레이션 시간·판정 정지 | 아닙니다. juice는 표시 포즈만 붙잡고 판정은 그대로 진행합니다    |
 | 화면 전체 흔들림·줌       | camera-feel(예정). `createJuiceHitAdapter`의 `onHit` 훅으로 연결 |
 | 틱 사이 위치 보간         | [interpolation](../interpolation/README.md)                      |
-| 파티클·트레일             | particles(예정)                                                  |
+| 파티클·트레일             | [particles](../particles/README.md)                              |
 
 ## 상세
 
