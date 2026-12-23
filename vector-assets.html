@@ -10958,9 +10958,11 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       contrast: 1,
       splitTone: 0,
       grain: 0,
+      paperTexture: 0,
       maxDpr: 1.5,
       particleLimit: 500,
-      trailLimit: 8
+      trailLimit: 8,
+      shadowLimit: 128
     }),
     med: Object.freeze({
       tier: "med",
@@ -10977,9 +10979,11 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       contrast: 1,
       splitTone: 0,
       grain: 0,
+      paperTexture: 0,
       maxDpr: 2,
       particleLimit: 2e3,
-      trailLimit: 24
+      trailLimit: 24,
+      shadowLimit: 256
     }),
     high: Object.freeze({
       tier: "high",
@@ -10996,9 +11000,11 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       contrast: 1,
       splitTone: 0,
       grain: 0.015,
+      paperTexture: 0,
       maxDpr: 2,
       particleLimit: 6e3,
-      trailLimit: 64
+      trailLimit: 64,
+      shadowLimit: 512
     })
   });
 
