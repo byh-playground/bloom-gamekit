@@ -1,0 +1,263 @@
+// modules/camera-feel/index.js
+var FINITE = (n, name) => {
+  if (!Number.isFinite(n)) {
+    throw new TypeError(`${name} must be finite`);
+  }
+  return n;
+};
+var NON_NEGATIVE = (n, name) => {
+  FINITE(n, name);
+  if (n < 0) {
+    throw new RangeError(`${name} must be non-negative`);
+  }
+  return n;
+};
+var CLAMP = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+function hashNoise(seed, channel, lattice) {
+  let h = (seed | 0) ^ Math.imul(channel + 1, 2654435761) ^ Math.imul(lattice | 0, 2246822507);
+  h = Math.imul(h ^ h >>> 13, 3266489909);
+  h ^= h >>> 16;
+  return (h >>> 0) / 2147483648 - 1;
+}
+function noise1d(seed, channel, t) {
+  const SAMPLE = (x) => {
+    const LATTICE = Math.floor(x);
+    const FRAC = x - LATTICE;
+    const SMOOTH = FRAC * FRAC * (3 - 2 * FRAC);
+    const A = hashNoise(seed, channel, LATTICE);
+    const B = hashNoise(seed, channel, LATTICE + 1);
+    return A + (B - A) * SMOOTH;
+  };
+  return (SAMPLE(t) + 0.5 * SAMPLE(t * 2.13 + 17.31)) / 1.5;
+}
+var CameraFeel = class {
+  constructor({
+    seed = 1,
+    maxOffsetX = 18,
+    maxOffsetY = 14,
+    maxRotation = 0.035,
+    frequencyHz = 24,
+    decayPerSecond = 1.4,
+    traumaExponent = 2,
+    enabled = true,
+    motionScale = 1,
+    lookaheadMs = 220,
+    maxLookahead = 120,
+    deadzoneX = 48,
+    deadzoneY = 32,
+    punchStiffness = 260,
+    punchDamping = 16
+  } = {}) {
+    this.seed = FINITE(seed, "seed") | 0;
+    this.maxOffsetX = NON_NEGATIVE(maxOffsetX, "maxOffsetX");
+    this.maxOffsetY = NON_NEGATIVE(maxOffsetY, "maxOffsetY");
+    this.maxRotation = NON_NEGATIVE(maxRotation, "maxRotation");
+    this.frequencyHz = NON_NEGATIVE(frequencyHz, "frequencyHz");
+    this.decayPerSecond = NON_NEGATIVE(decayPerSecond, "decayPerSecond");
+    if (!(traumaExponent > 0)) {
+      throw new RangeError("traumaExponent must be positive");
+    }
+    this.traumaExponent = traumaExponent;
+    this.lookaheadMs = NON_NEGATIVE(lookaheadMs, "lookaheadMs");
+    this.maxLookahead = NON_NEGATIVE(maxLookahead, "maxLookahead");
+    this.deadzoneX = NON_NEGATIVE(deadzoneX, "deadzoneX");
+    this.deadzoneY = NON_NEGATIVE(deadzoneY, "deadzoneY");
+    this.punchStiffness = NON_NEGATIVE(punchStiffness, "punchStiffness");
+    this.punchDamping = NON_NEGATIVE(punchDamping, "punchDamping");
+    this.enabled = enabled !== false;
+    this.motionScale = CLAMP(FINITE(motionScale, "motionScale"), 0, 1);
+    this.trauma = 0;
+    this._timeMs = 0;
+    this._punchValue = 0;
+    this._punchVelocity = 0;
+    this._out = { shakeX: 0, shakeY: 0, rotation: 0, zoomScale: 1, trauma: 0 };
+  }
+  /** 흔들림이 실제로 화면에 나가는지 (꺼짐·모션 0이면 항등 출력). */
+  get active() {
+    return this.enabled && this.motionScale > 0;
+  }
+  /**
+   * trauma를 더한다(0..1로 캡). 진폭은 trauma^traumaExponent라 작은 타격은
+   * 약하게, 큰 타격만 강하게 흔들린다. 꺼진 상태에서는 쌓지 않는다
+   * (다시 켤 때 갑자기 흔들리지 않게).
+   */
+  addTrauma(amount) {
+    FINITE(amount, "amount");
+    if (this.active) {
+      this.trauma = CLAMP(this.trauma + amount, 0, 1);
+    }
+    return this.trauma;
+  }
+  /**
+   * 줌 펀치: 표시 배율만 잠깐 키웠다 스프링으로 되돌린다.
+   * 실제 zoom 상태와 bounds/줌 제한은 게임 소유이며 건드리지 않는다.
+   * amount>0이면 확대 펀치, amount<0이면 축소 펀치(bounds 밖이 보일 수 있어
+   * zoomScale은 0.85 아래로 내려가지 않는다).
+   */
+  punch(amount = 0.06) {
+    FINITE(amount, "amount");
+    if (this.active) {
+      this._punchVelocity += amount * Math.sqrt(Math.max(1, this.punchStiffness));
+    }
+    return this;
+  }
+  /**
+   * 흔들림 끄기 스위치. 모션 민감 사용자·쇼케이스 시연용이다.
+   * 끄면 trauma·펀치를 즉시 걷어 항등 출력으로 만든다.
+   * prefers-reduced-motion 같은 플랫폼 신호는 게임이 읽어 넘긴다
+   * (이 모듈은 DOM을 모른다).
+   */
+  setEnabled(enabled) {
+    this.enabled = enabled !== false;
+    if (!this.enabled) {
+      this.reset();
+    }
+    return this;
+  }
+  /** 사용자 설정용 흔들림 세기 0..1. 0이면 끈 것과 같은 항등 출력이다. */
+  setMotionScale(scale) {
+    this.motionScale = CLAMP(FINITE(scale, "motionScale"), 0, 1);
+    if (this.motionScale === 0) {
+      this.reset();
+    }
+    return this;
+  }
+  /** trauma·펀치·표현 시간을 초기화한다(장면 전환·텔레포트용). */
+  reset() {
+    this.trauma = 0;
+    this._punchValue = 0;
+    this._punchVelocity = 0;
+    this._out.shakeX = 0;
+    this._out.shakeY = 0;
+    this._out.rotation = 0;
+    this._out.zoomScale = 1;
+    this._out.trauma = 0;
+    return this;
+  }
+  /**
+   * dtMs만큼 연출을 전진시키고 표시 오프셋을 out에 쓴다.
+   * out: { shakeX, shakeY }(CSS px), rotation(rad), zoomScale(배율), trauma(0..1).
+   * 꺼졌거나 motionScale이 0이면 항등값(0, 0, 0, 1)을 쓴다.
+   */
+  update(dtMs, out = {}) {
+    NON_NEGATIVE(dtMs, "dtMs");
+    if (!this.active) {
+      out.shakeX = 0;
+      out.shakeY = 0;
+      out.rotation = 0;
+      out.zoomScale = 1;
+      out.trauma = 0;
+      this._out = out === this._out ? out : Object.assign(this._out, out);
+      return out;
+    }
+    this._timeMs += dtMs;
+    this.trauma = Math.max(0, this.trauma - this.decayPerSecond * dtMs / 1e3);
+    let remaining = dtMs / 1e3;
+    while (remaining > 0) {
+      const STEP = Math.min(remaining, 1 / 240);
+      const ACCEL = -this.punchStiffness * this._punchValue - this.punchDamping * this._punchVelocity;
+      this._punchVelocity += ACCEL * STEP;
+      this._punchValue += this._punchVelocity * STEP;
+      remaining -= STEP;
+    }
+    if (Math.abs(this._punchValue) < 1e-5 && Math.abs(this._punchVelocity) < 1e-4) {
+      this._punchValue = 0;
+      this._punchVelocity = 0;
+    }
+    const AMPLITUDE = Math.pow(this.trauma, this.traumaExponent) * this.motionScale;
+    const T = this._timeMs / 1e3 * this.frequencyHz;
+    out.shakeX = noise1d(this.seed, 0, T) * this.maxOffsetX * AMPLITUDE;
+    out.shakeY = noise1d(this.seed, 1, T) * this.maxOffsetY * AMPLITUDE;
+    out.rotation = noise1d(this.seed, 2, T) * this.maxRotation * AMPLITUDE;
+    out.zoomScale = CLAMP(1 + this._punchValue * this.motionScale, 0.85, 1.3);
+    out.trauma = this.trauma;
+    if (out !== this._out) {
+      Object.assign(this._out, out);
+    }
+    return out;
+  }
+  /**
+   * 추적 목표점을 out에 쓴다. 추적 자체(반감기 보간)는 CameraViewport.follow
+   * 몫이라 여기서 다시 구현하지 않는다. 무상태 계산이라 호출 순서와 무관하다.
+   *
+   * - 룩어헤드: 목표를 속도 방향으로 lookaheadMs만큼 앞당기되 maxLookahead로 캡.
+   *   속도는 평면 단위/초다. lookahead·deadzone 단위도 평면 단위라
+   *   미터 단위 게임은 작은 값으로 조정한다.
+   * - 데드존: 앞당긴 목표가 카메라 중심 기준 데드존 안이면 중심을 그대로
+   *   돌려줘 카메라가 움직이지 않는다. 밖이면 데드존 경계까지만 당긴 점을
+   *   돌려줘 최소한만 움직인다.
+   */
+  followTargetInto({ cameraX, cameraY, targetX, targetY, velocityX = 0, velocityY = 0 } = {}, out = {}) {
+    FINITE(cameraX, "cameraX");
+    FINITE(cameraY, "cameraY");
+    FINITE(targetX, "targetX");
+    FINITE(targetY, "targetY");
+    FINITE(velocityX, "velocityX");
+    FINITE(velocityY, "velocityY");
+    let aimX = targetX + velocityX * this.lookaheadMs / 1e3;
+    let aimY = targetY + velocityY * this.lookaheadMs / 1e3;
+    const LEAD_X = aimX - targetX;
+    const LEAD_Y = aimY - targetY;
+    const LEAD_LENGTH = Math.hypot(LEAD_X, LEAD_Y);
+    if (LEAD_LENGTH > this.maxLookahead && LEAD_LENGTH > 0) {
+      const SCALE = this.maxLookahead / LEAD_LENGTH;
+      aimX = targetX + LEAD_X * SCALE;
+      aimY = targetY + LEAD_Y * SCALE;
+    }
+    const DX = aimX - cameraX;
+    const DY = aimY - cameraY;
+    out.x = cameraX + (Math.abs(DX) <= this.deadzoneX ? 0 : DX - Math.sign(DX) * this.deadzoneX);
+    out.y = cameraY + (Math.abs(DY) <= this.deadzoneY ? 0 : DY - Math.sign(DY) * this.deadzoneY);
+    return out;
+  }
+  /**
+   * 표시 전용 합성(기본 경로): CameraViewport.transformInto가 만든 기본
+   * 변환(base, Canvas setTransform 순서 6개) 뒤에 화면 중심 기준
+   * 흔들림·회전·줌 배율을 얹은 변환을 out에 쓴다.
+   * viewport의 shake는 0으로 두므로 입력 역변환은 흔들리지 않는다.
+   * centerX·centerY는 CSS px, pixelRatio는 backing/CSS 비율
+   * (viewport.backingWidth / viewport.width)이다.
+   * 마지막 update 출력을 쓰며, feelOut을 넘기면 그 값을 쓴다.
+   */
+  displayTransformInto(base, out = new Array(6), { centerX = 0, centerY = 0, pixelRatio = 1, feelOut = null } = {}) {
+    if (!base || base.length < 6) {
+      throw new TypeError("base transform must have 6 numbers");
+    }
+    FINITE(centerX, "centerX");
+    FINITE(centerY, "centerY");
+    if (!(pixelRatio > 0) || !Number.isFinite(pixelRatio)) {
+      throw new RangeError("pixelRatio must be positive");
+    }
+    const FEEL = feelOut ?? this._out;
+    const COS = Math.cos(FEEL.rotation) * FEEL.zoomScale;
+    const SIN = Math.sin(FEEL.rotation) * FEEL.zoomScale;
+    const CX = (centerX + FEEL.shakeX) * pixelRatio;
+    const CY = (centerY + FEEL.shakeY) * pixelRatio;
+    const OX = centerX * pixelRatio;
+    const OY = centerY * pixelRatio;
+    const SA = COS;
+    const SB = SIN;
+    const SC = -SIN;
+    const SD = COS;
+    const SE = CX - (SA * OX + SC * OY);
+    const SF = CY - (SB * OX + SD * OY);
+    out[0] = SA * base[0] + SC * base[1];
+    out[1] = SB * base[0] + SD * base[1];
+    out[2] = SA * base[2] + SC * base[3];
+    out[3] = SB * base[2] + SD * base[3];
+    out[4] = SA * base[4] + SC * base[5] + SE;
+    out[5] = SB * base[4] + SD * base[5] + SF;
+    return out;
+  }
+};
+function applyShakeToViewport(viewport, feelOut) {
+  if (typeof viewport?.setShake !== "function") {
+    throw new TypeError("viewport.setShake required");
+  }
+  viewport.setShake(FINITE(feelOut?.shakeX, "feelOut.shakeX"), FINITE(feelOut?.shakeY, "feelOut.shakeY"));
+  return viewport;
+}
+export {
+  CameraFeel,
+  applyShakeToViewport
+};
