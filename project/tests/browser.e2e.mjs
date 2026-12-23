@@ -25,6 +25,7 @@ import { exerciseWarmUp } from '../../modules/three-kit/tests/warm-up.browser.mj
 import { exercisePbr2DRelief } from '../../modules/rendering/tests/pbr2d-relief.browser.mjs';
 import { exercisePbr2DWorldShadows } from '../../modules/rendering/tests/pbr2d-world-shadows.browser.mjs';
 import { exercisePostProcess2D } from '../../modules/rendering/tests/post-process-2d.browser.mjs';
+import { exerciseJuice } from '../../modules/juice/tests/juice.browser.mjs';
 import { exerciseReusableMeshes } from '../../modules/rendering/tests/mesh.browser.mjs';
 import { exerciseRendererInterleaving } from '../../modules/rendering/tests/interop.browser.mjs';
 import { exerciseOrderedAssetBatch } from '../../modules/rendering/tests/ordered-batch.browser.mjs';
@@ -1399,6 +1400,7 @@ try {
         ['pbr2dWorldShadows', (p) => exercisePbr2DWorldShadows(p)],
         ['pbr2dTableWorldShadows', (p) => exercisePbr2DWorldShadows(p, 8)],
         ['postProcess2D', exercisePostProcess2D],
+        ['juice', exerciseJuice],
         ['vectorRenderer', exerciseVectorRenderer],
         ['frameMetrics', exerciseFrameMetrics],
         ['debugHost', exerciseDebugHost],
