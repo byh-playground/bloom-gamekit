@@ -1,0 +1,347 @@
+// BlobShadow: 비PBR 게임용 부드러운 타원 접지 그림자 (표현 전용).
+//
+// 경계 (재사용 전제, Phase 5 구조 결정):
+// - rendering 확장이 아니라 독립 모듈이다. rendering은 렌더러 코어
+//   (WebGLDevice·Vector/PBR/PostProcess)이고, blob shadow는 높이 감쇠·
+//   정렬 계약 같은 표현 정책이라 juice·particles·camera-feel과 같은 층이다.
+//   번들이 분리돼 안 쓰는 게임은 비용이 0이다.
+// - 렌더러 결합은 세 층이다. (1) 수치 코어 blobShadowInto는 렌더러를 모른다.
+//   (2) BlobShadowBatch는 WebGLDevice를 주입받아(particles 패턴, rendering을
+//   import하지 않음) 인스턴싱 쿼드 1 draw로 그린다. (3) drawBlobShadow2D는
+//   Canvas2D 게임용 페인터다. three-kit 등 다른 렌더러는 수치 코어만 가져간다.
+// - PBR heightfield 그림자(Pbr2DRenderer의 자체 그림자·월드 높이맵)와 역할이
+//   다르다. 그쪽은 광원과 높이맵으로 실제 차폐를 계산하고, 이쪽은 광원 없이
+//   "지면 위에 떠 있다"는 접지감만 만든다. PBR 장면에 둘을 겹치면 이중
+//   그림자가 되므로 PBR 게임은 heightfield만 쓰고, 스프라이트·벡터·Canvas2D
+//   게임이 blob을 쓴다.
+// - 정렬 계약: 그림자는 바닥 패스에서 한 번에 그린다(배경 뒤, 액터 앞).
+//   모듈은 정렬하지 않는다. 그림자는 지면 평면에 누워 있어 y-sort 대상이
+//   아니고, 겹친 그림자가 알파 누적으로 더 어두워지는 것이 의도다. 액터와
+//   번갈아 그리면 앞 액터의 그림자가 뒤 액터의 발을 덮으므로 금지다.
+// - 시뮬레이션·결정론에 닿지 않는다. 높이는 게임이 표시 포즈에서 넘기는
+//   값이고, 모듈은 시계도 상태도 소유하지 않는다(배치 버퍼 제외).
+
+const FINITE = (n, name) => {
+    if (!Number.isFinite(n)) {
+        throw new TypeError(`${name} must be finite`);
+    }
+    return n;
+};
+const NON_NEGATIVE = (n, name) => {
+    FINITE(n, name);
+    if (n < 0) {
+        throw new RangeError(`${name} must be non-negative`);
+    }
+    return n;
+};
+const CLAMP = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const COLOR = (value, name) => {
+    if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
+        throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+    }
+    return value;
+};
+
+// 이보다 옅으면 그릴 가치가 없다(채움 비용만 든다). visible=false로 알린다.
+const MIN_VISIBLE_ALPHA = 0.004;
+
+/**
+ * 액터 표시 포즈를 접지 그림자 타원으로 바꾼다. 무상태·할당 없음(out 재사용 시).
+ *
+ * 높이 감쇠 규칙 (되돌리기 비싼 기본값이라 여기 고정한다):
+ *   fade = 1 / (1 + height / heightScale)
+ *   alpha = baseAlpha * fade            (height=heightScale에서 절반)
+ *   반경 배율 = 1 + maxGrowth * (1-fade) (유계 성장, 무한히 퍼지지 않음)
+ *   softness = baseSoftness + softnessGain * (1-fade) (높을수록 경계가 흐려짐)
+ *   중심 오프셋 = 광원 반대 방향(lightX, lightY) * height * lightOffset
+ * heightScale 기본값은 radius*2.2라 액터 크기에 비례한다. 단위는 전부 게임
+ * 단위(예제는 px)이며 x·y는 지면 접지점(발밑)이다. height는 그 위로 뜬
+ * 높이로, 점프·비행·낙하 표시 포즈에서 게임이 계산해 넘긴다.
+ *
+ * out: { x, y, radiusX, radiusY, alpha, softness, visible }
+ * softness는 반경 중 알파가 떨어지는 비율(0=딱딱한 경계, 1=중심부터 페이드).
+ */
+export function blobShadowInto(
+    {
+        x,
+        y,
+        height = 0,
+        radius,
+        radiusY = null,
+        squash = 0.42,
+        alpha = 0.44,
+        softness = 0.55,
+        heightScale = null,
+        maxGrowth = 0.9,
+        softnessGain = 0.35,
+        lightX = 0,
+        lightY = 0,
+        lightOffset = 0.35,
+    } = {},
+    out = {},
+) {
+    FINITE(x, 'x');
+    FINITE(y, 'y');
+    NON_NEGATIVE(height, 'height');
+    if (!(radius > 0) || !Number.isFinite(radius)) {
+        throw new RangeError('radius must be positive');
+    }
+    const BASE_RADIUS_Y = radiusY === null ? radius * NON_NEGATIVE(squash, 'squash') : NON_NEGATIVE(radiusY, 'radiusY');
+    const SCALE = heightScale === null ? radius * 2.2 : heightScale;
+    if (!(SCALE > 0) || !Number.isFinite(SCALE)) {
+        throw new RangeError('heightScale must be positive');
+    }
+    NON_NEGATIVE(maxGrowth, 'maxGrowth');
+    NON_NEGATIVE(softnessGain, 'softnessGain');
+    FINITE(lightX, 'lightX');
+    FINITE(lightY, 'lightY');
+    NON_NEGATIVE(lightOffset, 'lightOffset');
+    const FADE = 1 / (1 + height / SCALE);
+    const GROWTH = 1 + maxGrowth * (1 - FADE);
+    out.x = x + lightX * height * lightOffset;
+    out.y = y + lightY * height * lightOffset;
+    out.radiusX = radius * GROWTH;
+    out.radiusY = BASE_RADIUS_Y * GROWTH;
+    out.alpha = CLAMP(FINITE(alpha, 'alpha'), 0, 1) * FADE;
+    out.softness = CLAMP(CLAMP(FINITE(softness, 'softness'), 0, 1) + softnessGain * (1 - FADE), 0, 1);
+    out.visible = out.alpha >= MIN_VISIBLE_ALPHA && out.radiusX > 0 && out.radiusY > 0;
+    return out;
+}
+
+// 인스턴스 배치: a_shadow(center.xy, radii.xy) + a_tint(rgb, alpha) + a_soft.
+const INSTANCE_FLOATS = 9;
+const QUAD = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
+const VERTEX = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+in vec4 a_shadow;
+in vec4 a_tint;
+in float a_soft;
+uniform mat3 u_view;
+out vec2 v_local;
+out vec4 v_tint;
+out float v_soft;
+void main() {
+    v_local = a_corner;
+    v_tint = a_tint;
+    v_soft = a_soft;
+    vec2 world = a_shadow.xy + a_corner * a_shadow.zw;
+    gl_Position = vec4((u_view * vec3(world, 1.0)).xy, 0.0, 1.0);
+}
+`;
+const FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 v_local;
+in vec4 v_tint;
+in float v_soft;
+out vec4 fragColor;
+void main() {
+    float d = length(v_local);
+    // 중심부는 평평하게 유지하고 바깥 softness 비율에서만 떨어뜨린다.
+    // pow로 중심 밀도를 높여 접지점이 또렷하게 읽히게 한다.
+    float falloff = pow(smoothstep(1.0, 1.0 - max(v_soft, 0.001), d), 1.2);
+    float alpha = v_tint.a * falloff;
+    if (alpha <= 0.001) {
+        discard;
+    }
+    // 선형 premultiplied: 어두운 색이라 사실상 곱셈 어둡히기 + 약한 색조다.
+    fragColor = vec4(v_tint.rgb * alpha, alpha);
+}
+`;
+
+/**
+ * WebGL 배치: 프레임마다 begin() → add()/addActor() → draw(view) 즉시 모드.
+ * capacity는 생성 시 고정 예산이다(품질 티어 프리셋 shadowLimit).
+ * 초과분은 버리되 stats.dropped로 드러난다. 조용히 사라지지 않는다.
+ * 색은 선형 값이며 기본값은 차가운 어둠(푸른 기)이다. 장면 타깃 안에서
+ * 바닥 패스로 그리면 후처리 톤매핑을 함께 받는다.
+ */
+export class BlobShadowBatch {
+    constructor(device, { capacity, preset = null, color = [0.012, 0.014, 0.035] } = {}) {
+        if (!device?.createPipeline || device.state !== 'ready' || device.active) {
+            throw new TypeError('A ready WebGLDevice outside a frame is required');
+        }
+        const LIMIT = capacity ?? preset?.shadowLimit ?? 256;
+        if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
+            throw new RangeError('capacity must be a positive integer');
+        }
+        this.device = device;
+        this.capacity = LIMIT;
+        this.color = COLOR(color, 'color').slice();
+        this._data = new Float32Array(LIMIT * INSTANCE_FLOATS);
+        this._count = 0;
+        this._dropped = 0;
+        this._drawn = 0;
+        this._scratch = {};
+        this._disposed = false;
+        this._restoreCount = device.stats?.restores ?? 0;
+        try {
+            this._quadBuffer = device.createVertexBuffer({ capacityBytes: QUAD.byteLength });
+            device.uploadVertices(this._quadBuffer, QUAD);
+            this._instanceBuffer = device.createVertexBuffer({ capacityBytes: this._data.byteLength });
+            this._pipeline = device.createPipeline({
+                vertex: VERTEX,
+                fragment: FRAGMENT,
+                stride: 8,
+                instanceStride: INSTANCE_FLOATS * 4,
+                attributes: [
+                    { name: 'a_corner', size: 2, offset: 0 },
+                    { name: 'a_shadow', size: 4, offset: 0, source: 'instance' },
+                    { name: 'a_tint', size: 4, offset: 16, source: 'instance' },
+                    { name: 'a_soft', size: 1, offset: 32, source: 'instance' },
+                ],
+                uniforms: { u_view: 'matrix3fv' },
+            });
+        } catch (error) {
+            this.dispose();
+            throw error;
+        }
+    }
+    /** 예산 사용 현황. dropped가 늘면 티어·capacity를 올릴 신호다. */
+    get stats() {
+        return { count: this._count, capacity: this.capacity, dropped: this._dropped, drawn: this._drawn };
+    }
+    /** 새 프레임 수집 시작. 이전 프레임 그림자는 버린다. */
+    begin() {
+        this._assertUsable();
+        this._count = 0;
+        return this;
+    }
+    /**
+     * blobShadowInto 결과 하나를 넣는다. 보이지 않는 그림자는 조용히 건너뛰고
+     * (false), 예산 초과는 dropped를 세고 false를 돌려준다.
+     * color를 넘기면 이 그림자만 선형 [r,g,b]로 바꾼다.
+     */
+    add(shadow, color = null) {
+        this._assertUsable();
+        if (!shadow?.visible) {
+            return false;
+        }
+        if (this._count >= this.capacity) {
+            this._dropped += 1;
+            return false;
+        }
+        const TINT = color === null ? this.color : COLOR(color, 'color');
+        const AT = this._count * INSTANCE_FLOATS;
+        this._data[AT] = FINITE(shadow.x, 'shadow.x');
+        this._data[AT + 1] = FINITE(shadow.y, 'shadow.y');
+        this._data[AT + 2] = NON_NEGATIVE(shadow.radiusX, 'shadow.radiusX');
+        this._data[AT + 3] = NON_NEGATIVE(shadow.radiusY, 'shadow.radiusY');
+        this._data[AT + 4] = TINT[0];
+        this._data[AT + 5] = TINT[1];
+        this._data[AT + 6] = TINT[2];
+        this._data[AT + 7] = CLAMP(FINITE(shadow.alpha, 'shadow.alpha'), 0, 1);
+        this._data[AT + 8] = CLAMP(FINITE(shadow.softness, 'shadow.softness'), 0, 1);
+        this._count += 1;
+        return true;
+    }
+    /** 액터 포즈를 바로 넣는 지름길. 옵션은 blobShadowInto와 같다. */
+    addActor(pose, color = null) {
+        return this.add(blobShadowInto(pose, this._scratch), color);
+    }
+    /**
+     * 활성 프레임 안에서 바닥 패스로 그린다. view는 월드→클립 mat3(열 우선
+     * 9개)이며 화면 픽셀 좌표면 particles의 screenViewInto와 같은 모양이다.
+     * 그림자가 없으면 draw 없이 0을 돌려준다.
+     */
+    draw(view) {
+        this._assertUsable();
+        if (!this.device.active) {
+            throw new Error('draw requires an active frame');
+        }
+        if (!view || view.length !== 9 || ![...view].every(Number.isFinite)) {
+            throw new TypeError('view must be a mat3 of 9 finite numbers');
+        }
+        if (this._count === 0) {
+            return 0;
+        }
+        const RESTORES = this.device.stats?.restores ?? 0;
+        if (RESTORES !== this._restoreCount) {
+            this.device.uploadVertices(this._quadBuffer, QUAD);
+            this._restoreCount = RESTORES;
+        }
+        this.device.uploadVertices(this._instanceBuffer, this._data.subarray(0, this._count * INSTANCE_FLOATS));
+        this.device.draw({
+            pipeline: this._pipeline,
+            buffer: this._quadBuffer,
+            instanceBuffer: this._instanceBuffer,
+            instances: this._count,
+            count: 6,
+            uniforms: { u_view: view },
+            blend: 'source-over',
+        });
+        this._drawn += this._count;
+        return 1;
+    }
+    dispose() {
+        if (this._disposed) {
+            return;
+        }
+        if (this.device.active) {
+            throw new Error('Dispose blob shadows outside a frame');
+        }
+        this._disposed = true;
+        if (this._pipeline) {
+            this.device.deletePipeline(this._pipeline);
+        }
+        if (this._quadBuffer) {
+            this.device.deleteVertexBuffer(this._quadBuffer);
+        }
+        if (this._instanceBuffer) {
+            this.device.deleteVertexBuffer(this._instanceBuffer);
+        }
+    }
+    _assertUsable() {
+        if (this._disposed) {
+            throw new Error('BlobShadowBatch is disposed');
+        }
+    }
+}
+
+// Canvas2D 단위 그라데이션 캐시: softness를 1/32로 양자화해 ctx별로 재사용한다.
+// 그라데이션은 채우는 시점의 변환을 받으므로 단위 원 기준으로 한 번만 만든다.
+const GRADIENT_CACHE = new WeakMap();
+
+/**
+ * Canvas2D 페인터. shadow는 blobShadowInto 결과, rgb는 sRGB 0..255 삼중값이다.
+ * 현재 변환(카메라)을 그대로 받으므로 게임이 쓰는 좌표계에서 호출한다.
+ * 보이지 않는 그림자는 아무것도 그리지 않는다.
+ */
+export function drawBlobShadow2D(context, shadow, { rgb = [16, 18, 38] } = {}) {
+    if (!context?.createRadialGradient || !context?.save) {
+        throw new TypeError('A CanvasRenderingContext2D is required');
+    }
+    if (!shadow?.visible) {
+        return false;
+    }
+    if (!Array.isArray(rgb) || rgb.length !== 3 || !rgb.every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) {
+        throw new TypeError('rgb must be [r, g, b] in 0..255');
+    }
+    const SOFT_KEY = Math.round(CLAMP(shadow.softness, 0, 1) * 32);
+    const COLOR_KEY = `${rgb[0]},${rgb[1]},${rgb[2]}`;
+    let perContext = GRADIENT_CACHE.get(context);
+    if (!perContext) {
+        perContext = new Map();
+        GRADIENT_CACHE.set(context, perContext);
+    }
+    const KEY = `${COLOR_KEY}/${SOFT_KEY}`;
+    let gradient = perContext.get(KEY);
+    if (!gradient) {
+        const SOFT = SOFT_KEY / 32;
+        gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+        gradient.addColorStop(0, `rgba(${COLOR_KEY},1)`);
+        gradient.addColorStop(Math.max(0, 1 - SOFT), `rgba(${COLOR_KEY},0.82)`);
+        gradient.addColorStop(1, `rgba(${COLOR_KEY},0)`);
+        perContext.set(KEY, gradient);
+    }
+    context.save();
+    context.translate(shadow.x, shadow.y);
+    context.scale(shadow.radiusX, shadow.radiusY);
+    context.globalAlpha = CLAMP(shadow.alpha, 0, 1);
+    context.fillStyle = gradient;
+    context.beginPath();
+    context.arc(0, 0, 1, 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+    return true;
+}

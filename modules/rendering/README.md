@@ -259,7 +259,7 @@ POST.resolve({ exposure: 1, toneMapping: 'filmic', bloomIntensity: 0.65 });
 
 #### 시각 저점 프리셋과 그레이딩
 
-새 게임은 후처리를 직접 조립하지 말고 품질 티어 프리셋에서 시작합니다. `resolvePostProcessPreset(device, { tier, width, height, devicePixelRatio, overrides })`가 기기 판정까지 끝낸 설정 객체를 돌려줍니다. 기본 티어는 `med`(HDR + 블룸 0.25 스케일·강도 0.35 + filmic + 약한 비네팅, DPR 상한 2)이고, HDR 미지원 기기는 `low`(RGBA8 + 톤매핑만, DPR 상한 1.5)로 강제 폴백하며, 백킹 픽셀이 2.5Mpx를 넘으면 `high`(블룸 0.5, 그레인 허용)를 `med`로 캡합니다. 프리셋 객체는 생성자 옵션(`hdr`, `bloomScale`)과 resolve 옵션을 한데 담고 있어 같은 객체를 양쪽에 넘기면 되고, 게임은 `overrides`로 필요한 값만 덮습니다. `maxDpr`·`particleLimit`·`trailLimit`은 호출자 예산이며 resolve는 모르는 키를 무시합니다.
+새 게임은 후처리를 직접 조립하지 말고 품질 티어 프리셋에서 시작합니다. `resolvePostProcessPreset(device, { tier, width, height, devicePixelRatio, overrides })`가 기기 판정까지 끝낸 설정 객체를 돌려줍니다. 기본 티어는 `med`(HDR + 블룸 0.25 스케일·강도 0.35 + filmic + 약한 비네팅, DPR 상한 2)이고, HDR 미지원 기기는 `low`(RGBA8 + 톤매핑만, DPR 상한 1.5)로 강제 폴백하며, 백킹 픽셀이 2.5Mpx를 넘으면 `high`(블룸 0.5, 그레인 허용)를 `med`로 캡합니다. 프리셋 객체는 생성자 옵션(`hdr`, `bloomScale`)과 resolve 옵션을 한데 담고 있어 같은 객체를 양쪽에 넘기면 되고, 게임은 `overrides`로 필요한 값만 덮습니다. `maxDpr`·`particleLimit`·`trailLimit`·`shadowLimit`은 호출자 예산이며 resolve는 모르는 키를 무시합니다.
 
 ```js
 const PRESET = resolvePostProcessPreset(device, {
@@ -278,7 +278,7 @@ const POST = new PostProcess2D(device, {
 POST.resolve({ ...PRESET, chromaticAberration: hitFlash * 6 });
 ```
 
-resolve 그레이딩 옵션은 전부 중립 기본값이라 기존 호출의 출력 픽셀은 바뀌지 않습니다: `vignette`(0..1, 모서리 감쇠), `chromaticAberration`(화면 가장자리 기준 px 오프셋, 0이면 장면 샘플 1회 유지, 양수일 때만 3회), `saturation`·`contrast`(1 기준 배수), `splitTone`(0..1, 그림자는 차갑게·하이라이트는 따뜻하게), `grain`(0..1, 프레임마다 시드가 바뀌는 해시 노이즈). 전부 기존 resolve 셰이더 uniform이라 패스가 늘지 않습니다.
+resolve 그레이딩 옵션은 전부 중립 기본값이라 기존 호출의 출력 픽셀은 바뀌지 않습니다: `vignette`(0..1, 모서리 감쇠), `chromaticAberration`(화면 가장자리 기준 px 오프셋, 0이면 장면 샘플 1회 유지, 양수일 때만 3회), `saturation`·`contrast`(1 기준 배수), `splitTone`(0..1, 그림자는 차갑게·하이라이트는 따뜻하게), `grain`(0..1, 프레임마다 시드가 바뀌는 해시 노이즈), `paperTexture`(0..1, 정적 화면 공간 종이 질감 오버레이)와 `paperScale`(패턴 주파수 배수, CSS 크기 고정에는 1/dpr). `paperTexture`는 선택 옵션이라 전 티어 프리셋이 0으로 고정하고, 0이면 분기를 건너뛰어 패스·샘플 비용이 없습니다. 월드와 함께 움직이지 않는 화면 표면 질감이며, 월드 공간 질감이 필요한 게임은 자기 재질로 그립니다. 전부 기존 resolve 셰이더 uniform이라 패스가 늘지 않습니다.
 
 #### 기존 게임 마이그레이션 순서
 
