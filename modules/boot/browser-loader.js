@@ -1,5 +1,94 @@
+// This file is copied verbatim into games as a classic script, so the load
+// mode scheduler (modules/boot/load-mode.js) is inlined here. Keep in sync.
+// Load modes: who waits for whom.
+//
+// 'full' is the path the player is waiting on (starting a game, opening the
+// showcase): it starts immediately. 'idle' is background preparation
+// (approach preload, showcase demo preparation): it starts only when the
+// frame has spare capacity, so its load peak does not stack onto walking or
+// rendering. The loading module owns the timing; callers only declare a mode.
+//
+// Promotion: a full request for work that is still waiting idle starts it
+// now. Work that already started is never interrupted or replayed. An idle
+// wait can be cancelled before it starts; a started load cannot.
+const LOAD_MODES = Object.freeze(['full', 'idle']);
+
+function normalizeLoadMode(mode, fallback = 'full') {
+    const RESOLVED = mode ?? fallback;
+    if (!LOAD_MODES.includes(RESOLVED)) {
+        throw new TypeError(`Expected a load mode of ${LOAD_MODES.join(' or ')}`);
+    }
+    return RESOLVED;
+}
+
+// Schedule `start` under `mode`. Returns the load promise plus promote()
+// (idle wait -> start now) and cancel() (drop an idle wait that has not
+// started; returns whether it cancelled).
+function scheduleLoad(mode, start) {
+    const RESOLVED = normalizeLoadMode(mode);
+    if (typeof start !== 'function') {
+        throw new TypeError('Expected a load start function');
+    }
+    let started = false;
+    let cancelled = false;
+    let idleId = null;
+    let timer = null;
+    let resolvePromise;
+    let rejectPromise;
+    const PROMISE = new Promise((resolve, reject) => {
+        resolvePromise = resolve;
+        rejectPromise = reject;
+    });
+    function clearWait() {
+        if (idleId !== null && typeof cancelIdleCallback === 'function') {
+            cancelIdleCallback(idleId);
+        }
+        idleId = null;
+        clearTimeout(timer);
+        timer = null;
+    }
+    function begin() {
+        if (started || cancelled) {
+            return;
+        }
+        started = true;
+        clearWait();
+        Promise.resolve().then(start).then(resolvePromise, rejectPromise);
+    }
+    if (RESOLVED === 'full') {
+        begin();
+    } else if (typeof requestIdleCallback === 'function') {
+        // The timeout caps the wait so preparation still finishes while the
+        // player walks, even on a busy frame budget.
+        idleId = requestIdleCallback(begin, { timeout: 1500 });
+    } else {
+        timer = setTimeout(begin, 100);
+    }
+    return Object.freeze({
+        promise: PROMISE,
+        get started() {
+            return started;
+        },
+        promote() {
+            begin();
+        },
+        cancel() {
+            if (started || cancelled) {
+                return false;
+            }
+            cancelled = true;
+            clearWait();
+            rejectPromise(new DOMException('Idle load cancelled', 'AbortError'));
+            return true;
+        },
+    });
+}
+
 // Inject before the entry links. Native modulepreload keeps the exact release
 // URL, import map and SRI; no blob execution, cache busting or document reload.
+// Load modes: importGame defaults to 'full' (the player is waiting);
+// preload defaults to 'idle' (background preparation starts on frame spare
+// capacity). A full request promotes a waiting idle load of the same entry.
 const LIFETIME = new AbortController();
 const OPTIONS = { capture: true, signal: LIFETIME.signal };
 const PRELOADS = new Map();
@@ -109,15 +198,42 @@ async function activate(url) {
     }
 }
 
-function importGame(url) {
+function importGame(url, { mode } = {}) {
     const ENTRY = new URL(url, document.baseURI);
     if (ENTRY.origin !== location.origin || ENTRY.hash) {
         return Promise.reject(new Error('Invalid game entry'));
     }
+    const MODE = normalizeLoadMode(mode, 'full');
     if (!IMPORTS.has(ENTRY.href)) {
-        IMPORTS.set(ENTRY.href, activate(ENTRY.href));
+        IMPORTS.set(
+            ENTRY.href,
+            scheduleLoad(MODE, () => activate(ENTRY.href)),
+        );
+    } else if (MODE === 'full') {
+        IMPORTS.get(ENTRY.href).promote();
     }
-    return IMPORTS.get(ENTRY.href);
+    return IMPORTS.get(ENTRY.href).promise;
+}
+
+// Background preparation of an entry graph without evaluating it. Idle by
+// default; a later full importGame of the same entry promotes the wait.
+function preload(url, { mode } = {}) {
+    const ENTRY = new URL(url, document.baseURI);
+    if (ENTRY.origin !== location.origin || ENTRY.hash) {
+        return Promise.reject(new Error('Invalid game entry'));
+    }
+    const MODE = normalizeLoadMode(mode, 'idle');
+    return scheduleLoad(MODE, () => {
+        let link = document.querySelector(`link[rel="modulepreload"][href="${ENTRY.href}"]`);
+        if (!link) {
+            link = document.createElement('link');
+            link.rel = 'modulepreload';
+            link.href = ENTRY.href;
+            link.dataset.gamekitPreload = '';
+            document.head.append(link);
+        }
+        return watch(link).promise;
+    }).promise;
 }
 
 document.addEventListener('load', settle, OPTIONS);
@@ -137,6 +253,7 @@ window.addEventListener(
 );
 window.BloomGameLoader = Object.freeze({
     importGame,
+    preload,
     reportFailure,
     get failure() {
         return failure;

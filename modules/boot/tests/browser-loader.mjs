@@ -119,7 +119,39 @@ async function sharedChunk() {
         await PAGE.close();
     }
 }
+async function loadModes() {
+    const PAGE = await BROWSER.newPage();
+    await PAGE.route(ORIGIN + '/**', async (route) => {
+        const URL = route.request().url();
+        if (URL === ORIGIN + '/') {
+            await route.fulfill({
+                contentType: 'text/html',
+                body: '<html><head><script>' + LOADER + '</script></head><body></body></html>',
+            });
+            return;
+        }
+        await route.fulfill({ contentType: 'text/javascript', body: BODY });
+    });
+    try {
+        await PAGE.goto(ORIGIN);
+        const OUTCOME = await PAGE.evaluate(async (path) => {
+            const LOADER = window.BloomGameLoader;
+            const IDLE = LOADER.importGame(path, { mode: 'idle' });
+            const FULL = LOADER.importGame(path);
+            if (IDLE !== FULL) {
+                throw new Error('Expected promotion to share the import');
+            }
+            const MODULE = await FULL;
+            return { release: MODULE.release, executions: window.executions };
+        }, PATH);
+        assert.deepEqual(OUTCOME, { release: ORIGIN + PATH, executions: 1 });
+        console.log('PASS idle import promoted by full request');
+    } finally {
+        await PAGE.close();
+    }
+}
 try {
+    await loadModes();
     await sharedChunk();
     await scenario({}, { executions: 1, failure: false, requests: 1 });
     await scenario({ status: 503 }, { executions: 1, failure: false, requests: 2 });
