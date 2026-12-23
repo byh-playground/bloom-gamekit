@@ -1,70 +1,3 @@
-// modules/boot/load-mode.js
-var LOAD_MODES = Object.freeze(["full", "idle"]);
-function normalizeLoadMode(mode, fallback = "full") {
-  const RESOLVED = mode ?? fallback;
-  if (!LOAD_MODES.includes(RESOLVED)) {
-    throw new TypeError(`Expected a load mode of ${LOAD_MODES.join(" or ")}`);
-  }
-  return RESOLVED;
-}
-function scheduleLoad(mode, start) {
-  const RESOLVED = normalizeLoadMode(mode);
-  if (typeof start !== "function") {
-    throw new TypeError("Expected a load start function");
-  }
-  let started = false;
-  let cancelled = false;
-  let idleId = null;
-  let timer = null;
-  let resolvePromise;
-  let rejectPromise;
-  const PROMISE = new Promise((resolve, reject) => {
-    resolvePromise = resolve;
-    rejectPromise = reject;
-  });
-  function clearWait() {
-    if (idleId !== null && typeof cancelIdleCallback === "function") {
-      cancelIdleCallback(idleId);
-    }
-    idleId = null;
-    clearTimeout(timer);
-    timer = null;
-  }
-  function begin() {
-    if (started || cancelled) {
-      return;
-    }
-    started = true;
-    clearWait();
-    Promise.resolve().then(start).then(resolvePromise, rejectPromise);
-  }
-  if (RESOLVED === "full") {
-    begin();
-  } else if (typeof requestIdleCallback === "function") {
-    idleId = requestIdleCallback(begin, { timeout: 1500 });
-  } else {
-    timer = setTimeout(begin, 100);
-  }
-  return Object.freeze({
-    promise: PROMISE,
-    get started() {
-      return started;
-    },
-    promote() {
-      begin();
-    },
-    cancel() {
-      if (started || cancelled) {
-        return false;
-      }
-      cancelled = true;
-      clearWait();
-      rejectPromise(new DOMException("Idle load cancelled", "AbortError"));
-      return true;
-    }
-  });
-}
-
 // modules/boot/index.js
 function fail(message) {
   throw new Error(`boot: ${message}`);
@@ -368,10 +301,7 @@ function yieldFrame() {
   });
 }
 export {
-  LOAD_MODES,
   bindBootProgress,
   createBoot,
-  normalizeLoadMode,
-  scheduleLoad,
   yieldFrame
 };
