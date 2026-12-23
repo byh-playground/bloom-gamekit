@@ -357,8 +357,8 @@ function validateColor(value, name) {
         throw new TypeError(`${name} must be [r,g,b,a]`);
     }
     for (let i = 0; i < 4; i++) {
-        if (!Number.isFinite(value[i]) || value[i] < 0 || value[i] > 1) {
-            throw new RangeError(`${name} channels must be in [0,1]`);
+        if (!Number.isFinite(value[i]) || value[i] < 0 || (i === 3 && value[i] > 1)) {
+            throw new RangeError(`${name} requires finite RGB >= 0 and alpha in [0,1]`);
         }
     }
 }

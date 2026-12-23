@@ -61,15 +61,12 @@ export function packPaintRegions(names, overrides, output) {
             RGB.length !== 3 ||
             !Number.isFinite(RGB[0]) ||
             RGB[0] < 0 ||
-            RGB[0] > 1 ||
             !Number.isFinite(RGB[1]) ||
             RGB[1] < 0 ||
-            RGB[1] > 1 ||
             !Number.isFinite(RGB[2]) ||
-            RGB[2] < 0 ||
-            RGB[2] > 1
+            RGB[2] < 0
         ) {
-            throw new RangeError('Paint region RGB must contain three finite channels in [0,1]');
+            throw new RangeError('Paint region RGB must contain three finite channels >= 0');
         }
         const AT = (INDEX + 1) * 4;
         output.set(RGB, AT);

@@ -470,7 +470,7 @@ if (ctx.beginFrame({ clearColor: [0.03, 0.05, 0.08, 1] })) {
 }
 ```
 
-색은 CSS 문자열이나 straight-alpha `[r,g,b,a]`(각 채널 `[0,1]`)이며, 셰이더 경계에서 premultiplied alpha로 바꿔 ONE/ONE_MINUS_SRC_ALPHA로 합성합니다. **호출 순서가 painter order**이고 렌더러는 재정렬하지 않습니다. y-sort·그림자/body/HUD 순서는 게임이 정합니다.
+색은 CSS 문자열이나 straight-alpha `[r,g,b,a]`이며, 셰이더 경계에서 premultiplied alpha로 바꿔 ONE/ONE_MINUS_SRC_ALPHA로 합성합니다. 배열 RGB는 선형 휘도라 유한한 0 이상이면 1을 넘어도 됩니다. HDR 타깃(`PostProcess2D`)에서는 블룸 임계값(기본 1)을 넘는 발광을 이렇게 표현하고, RGBA8 타깃에서는 1 위가 클립됩니다. 알파는 불투명도 비율이라 `[0,1]`로 유지하고, 음수·NaN·무한대는 거부합니다. CSS 문자열은 CSS 의미대로 `[0,1]`로 클램프되는 LDR 표기입니다. 그라디언트 스톱은 바이트 램프로 구워져 1에서 클립되므로 HDR 발광은 단색 paint로 표현하세요. **호출 순서가 painter order**이고 렌더러는 재정렬하지 않습니다. y-sort·그림자/body/HUD 순서는 게임이 정합니다.
 
 `drawRegion(region, x, y, width, height, { source })`는 Canvas `drawImage`처럼 왼쪽 위 기준으로 아틀라스 영역을 그립니다. `source: [x, y, width, height]`는 영역 안 일부 픽셀을 고릅니다. `device.textureAtlas.upload(region, source, { x, y })`는 영역보다 작은 바이트·DOM 소스를 영역 안 오프셋에 올려 바뀐 부분만 갱신합니다. 프레임 중 이미 올린 영역을 다시 올리거나 해제하면 그 전에 쌓인 draw를 먼저 제출하므로, 앞선 그림은 이전 픽셀을 유지합니다. 새 영역의 첫 업로드는 제출하지 않아 draw가 나뉘지 않습니다. ImageBitmap은 알파 방식을 검사할 수 없어 거부합니다.
 

@@ -67,9 +67,10 @@ const PLAIN_INSTANCE_UNIFORMS = Object.freeze(['i_row0', 'i_row1', 'i_color', 'i
 const WORLD_INSTANCE_UNIFORMS = Object.freeze(['i_row0', 'i_row1', 'i_row2', 'i_params']);
 const PLAIN_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...PLAIN_INSTANCE_UNIFORMS, 'i_extra']);
 const WORLD_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...WORLD_INSTANCE_UNIFORMS, 'i_extra']);
-function unitChannels(rgba) {
+function radianceChannels(rgba) {
+    // Linear radiance: RGB may exceed 1 for HDR bloom; alpha stays in [0,1].
     for (let i = 0; i < rgba.length; i++) {
-        if (rgba[i] < 0 || rgba[i] > 1) {
+        if (!Number.isFinite(rgba[i]) || rgba[i] < 0 || (i === 3 && rgba[i] > 1)) {
             return false;
         }
     }
@@ -793,8 +794,8 @@ export class MeshRenderer {
             throw new TypeError('Mesh values must be finite');
         }
         for (let i = 0; i < data.vertices.length; i++) {
-            if (i % 11 >= 2 && i % 11 < 6 && (data.vertices[i] < 0 || data.vertices[i] > 1)) {
-                throw new RangeError('Mesh RGBA channels must be in [0,1]');
+            if (i % 11 >= 2 && i % 11 < 6 && (data.vertices[i] < 0 || (i % 11 === 5 && data.vertices[i] > 1))) {
+                throw new RangeError('Mesh RGBA requires RGB >= 0 and alpha in [0,1]');
             }
             if (
                 i % 11 === 10 &&
@@ -1457,8 +1458,8 @@ export class MeshRenderer {
                 inverseViewProjection = invertMatrix4(viewProjection);
             }
         }
-        if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1 || !unitChannels(color)) {
-            throw new RangeError('RGBA/alpha in [0,1] required');
+        if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1 || !radianceChannels(color)) {
+            throw new RangeError('RGBA color requires finite RGB >= 0, alpha in [0,1]');
         }
         if (!Number.isFinite(depth) || depth < -1 || depth > 1) {
             throw new RangeError('depth must be in [-1,1]');
@@ -1496,8 +1497,8 @@ export class MeshRenderer {
         }
         if (prefixColor !== null) {
             finiteArray(prefixColor, 4, 'prefix color');
-            if (!unitChannels(prefixColor)) {
-                throw new RangeError('RGBA channels must be in [0,1]');
+            if (!radianceChannels(prefixColor)) {
+                throw new RangeError('RGBA color requires finite RGB >= 0 and alpha in [0,1]');
             }
         }
         if (WORLD_MODE && (prefixCount || forceColorPrefixCount)) {
