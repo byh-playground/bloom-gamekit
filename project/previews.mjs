@@ -22,6 +22,7 @@ export const EXAMPLES = [
     ['bm', 'modules/bm/examples/index.html'],
     ['audio', 'modules/audio/examples/index.html'],
     ['emotes', 'modules/emotes/examples/index.html'],
+    ['juice', 'modules/juice/examples/index.html'],
     ['navigation', 'modules/navigation/examples/index.html'],
     ['tech-tree', 'modules/tech-tree/examples/index.html'],
     ['rendering', 'modules/rendering/examples/index.html'],
