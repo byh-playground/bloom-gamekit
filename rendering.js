@@ -2241,11 +2241,11 @@ function validateQuads({
     throw new RangeError("depthWriteAlphaThreshold must be in [0,1]");
   }
   if (!color || color.length !== 4) {
-    throw new TypeError("RGBA channels must be in [0,1]");
+    throw new TypeError("RGBA color requires finite RGB >= 0 and alpha in [0,1]");
   }
   for (let i = 0; i < 4; i++) {
-    if (!Number.isFinite(color[i]) || color[i] < 0 || color[i] > 1) {
-      throw new TypeError("RGBA channels must be in [0,1]");
+    if (!Number.isFinite(color[i]) || color[i] < 0 || i === 3 && color[i] > 1) {
+      throw new TypeError("RGBA color requires finite RGB >= 0 and alpha in [0,1]");
     }
   }
   if (parts !== null && pose === null) {
@@ -3336,12 +3336,12 @@ var FINITE = (n, label) => {
 };
 function rgba(value) {
   if (!value || value.length !== 4) {
-    throw new TypeError("RGBA channels must be in [0,1]");
+    throw new TypeError("RGBA paint requires finite RGB >= 0 and alpha in [0,1]");
   }
   for (let i = 0; i < 4; i++) {
     const N = value[i];
-    if (!Number.isFinite(N) || N < 0 || N > 1) {
-      throw new TypeError("RGBA channels must be in [0,1]");
+    if (!Number.isFinite(N) || N < 0 || i === 3 && N > 1) {
+      throw new TypeError("RGBA paint requires finite RGB >= 0 and alpha in [0,1]");
     }
   }
   return value;
@@ -5079,20 +5079,26 @@ var VectorRenderer = class {
   fillText(text, x, y, options = {}) {
     this._frame();
     if (!this.glyphAtlas) {
-      throw new Error("GlyphAtlas is not configured");
+      throw new Error(
+        "GlyphAtlas is not configured: pass glyphAtlas to new VectorRenderer(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)"
+      );
     }
     return this.glyphAtlas.fillText(this, text, x, y, options);
   }
   strokeText(text, x, y, options = {}) {
     this._frame();
     if (!this.glyphAtlas) {
-      throw new Error("GlyphAtlas is not configured");
+      throw new Error(
+        "GlyphAtlas is not configured: pass glyphAtlas to new VectorRenderer(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)"
+      );
     }
     return this.glyphAtlas.strokeText(this, text, x, y, options);
   }
   measureText(text, options = {}) {
     if (!this.glyphAtlas) {
-      throw new Error("GlyphAtlas is not configured");
+      throw new Error(
+        "GlyphAtlas is not configured: pass glyphAtlas to new VectorRenderer(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)"
+      );
     }
     return this.glyphAtlas.measureText(text, options);
   }
@@ -5368,8 +5374,8 @@ function packPaintRegions(names, overrides, output) {
     if (INDEX < 0) {
       throw new TypeError("Unknown paint region: " + NAME);
     }
-    if (!(Array.isArray(RGB) || RGB instanceof Float32Array) || RGB.length !== 3 || !Number.isFinite(RGB[0]) || RGB[0] < 0 || RGB[0] > 1 || !Number.isFinite(RGB[1]) || RGB[1] < 0 || RGB[1] > 1 || !Number.isFinite(RGB[2]) || RGB[2] < 0 || RGB[2] > 1) {
-      throw new RangeError("Paint region RGB must contain three finite channels in [0,1]");
+    if (!(Array.isArray(RGB) || RGB instanceof Float32Array) || RGB.length !== 3 || !Number.isFinite(RGB[0]) || RGB[0] < 0 || !Number.isFinite(RGB[1]) || RGB[1] < 0 || !Number.isFinite(RGB[2]) || RGB[2] < 0) {
+      throw new RangeError("Paint region RGB must contain three finite channels >= 0");
     }
     const AT = (INDEX + 1) * 4;
     output.set(RGB, AT);
@@ -6411,9 +6417,9 @@ var PLAIN_INSTANCE_UNIFORMS = Object.freeze(["i_row0", "i_row1", "i_color", "i_p
 var WORLD_INSTANCE_UNIFORMS = Object.freeze(["i_row0", "i_row1", "i_row2", "i_params"]);
 var PLAIN_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...PLAIN_INSTANCE_UNIFORMS, "i_extra"]);
 var WORLD_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...WORLD_INSTANCE_UNIFORMS, "i_extra"]);
-function unitChannels(rgba2) {
+function radianceChannels(rgba2) {
   for (let i = 0; i < rgba2.length; i++) {
-    if (rgba2[i] < 0 || rgba2[i] > 1) {
+    if (!Number.isFinite(rgba2[i]) || rgba2[i] < 0 || i === 3 && rgba2[i] > 1) {
       return false;
     }
   }
@@ -6990,8 +6996,8 @@ var MeshRenderer = class {
       throw new TypeError("Mesh values must be finite");
     }
     for (let i = 0; i < data.vertices.length; i++) {
-      if (i % 11 >= 2 && i % 11 < 6 && (data.vertices[i] < 0 || data.vertices[i] > 1)) {
-        throw new RangeError("Mesh RGBA channels must be in [0,1]");
+      if (i % 11 >= 2 && i % 11 < 6 && (data.vertices[i] < 0 || i % 11 === 5 && data.vertices[i] > 1)) {
+        throw new RangeError("Mesh RGBA requires RGB >= 0 and alpha in [0,1]");
       }
       if (i % 11 === 10 && (!Number.isSafeInteger(data.vertices[i]) || data.vertices[i] < 0 || data.vertices[i] >= data.partCount)) {
         throw new RangeError("Mesh part index outside partCount");
@@ -7528,8 +7534,8 @@ var MeshRenderer = class {
         inverseViewProjection = invertMatrix4(viewProjection);
       }
     }
-    if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1 || !unitChannels(color)) {
-      throw new RangeError("RGBA/alpha in [0,1] required");
+    if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1 || !radianceChannels(color)) {
+      throw new RangeError("RGBA color requires finite RGB >= 0, alpha in [0,1]");
     }
     if (!Number.isFinite(depth) || depth < -1 || depth > 1) {
       throw new RangeError("depth must be in [-1,1]");
@@ -7557,8 +7563,8 @@ var MeshRenderer = class {
     }
     if (prefixColor !== null) {
       finiteArray2(prefixColor, 4, "prefix color");
-      if (!unitChannels(prefixColor)) {
-        throw new RangeError("RGBA channels must be in [0,1]");
+      if (!radianceChannels(prefixColor)) {
+        throw new RangeError("RGBA color requires finite RGB >= 0 and alpha in [0,1]");
       }
     }
     if (WORLD_MODE && (prefixCount || forceColorPrefixCount)) {
@@ -8506,8 +8512,10 @@ function normalizeColor(value) {
       throw new TypeError("RGBA paint must have four channels");
     }
     const OUT = Array.from(value);
-    if (OUT.some((v) => !Number.isFinite(v) || v < 0 || v > 1)) {
-      throw new RangeError("RGBA channels must be in [0,1]");
+    if (OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0) || !Number.isFinite(OUT[3]) || OUT[3] < 0 || OUT[3] > 1) {
+      throw new RangeError(
+        "RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and alpha in [0,1]"
+      );
     }
     return OUT;
   }
@@ -8676,7 +8684,10 @@ var RadialGradient = class {
       }
       const Q = clamp((T - lo.offset) / (hi.offset - lo.offset || 1)), ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * Q;
       for (let k = 0; k < 3; k++) {
-        DATA[i * 4 + k] = Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * Q) * ALPHA * 255);
+        DATA[i * 4 + k] = Math.min(
+          255,
+          Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * Q) * ALPHA * 255)
+        );
       }
       DATA[i * 4 + 3] = Math.round(ALPHA * 255);
     }
@@ -8754,7 +8765,7 @@ var LinearGradient = class {
       }
       const ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * q, AT = i * 4;
       for (let k = 0; k < 3; k++) {
-        DATA[AT + k] = Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255);
+        DATA[AT + k] = Math.min(255, Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255));
       }
       DATA[AT + 3] = Math.round(ALPHA * 255);
     }
@@ -9808,7 +9819,9 @@ var VectorContext = class {
   }
   measureText(text) {
     if (!this.glyphAtlas) {
-      throw new Error("GlyphAtlas is not configured");
+      throw new Error(
+        "GlyphAtlas is not configured: pass glyphAtlas to new VectorContext(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)"
+      );
     }
     return this.glyphAtlas.measureText(String(text), {
       fontSize: this._fontSize(),
@@ -9819,7 +9832,9 @@ var VectorContext = class {
     this._frame();
     this.meshRenderer?.paintBoundary("vectorBoundary");
     if (!this.glyphAtlas) {
-      throw new Error("GlyphAtlas is not configured");
+      throw new Error(
+        "GlyphAtlas is not configured: pass glyphAtlas to new VectorContext(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)"
+      );
     }
     const COLOR = this._paint(this._fillStyle), FONT_SIZE = this._fontSize(), ALIGN = this._align(), BASELINE = this._textBaseline, MEASURED = this.glyphAtlas.measureText(String(text), {
       fontSize: FONT_SIZE
@@ -9847,7 +9862,9 @@ var VectorContext = class {
     this._frame();
     this.meshRenderer?.paintBoundary("vectorBoundary");
     if (!this.glyphAtlas) {
-      throw new Error("GlyphAtlas is not configured");
+      throw new Error(
+        "GlyphAtlas is not configured: pass glyphAtlas to new VectorContext(device, { glyphAtlas }) before using text APIs (see the rendering README GlyphAtlas section)"
+      );
     }
     const SCALE = maxWidth && Number.isFinite(maxWidth) ? Math.min(
       1,
@@ -10373,7 +10390,7 @@ var PrimitivePainter = class {
         return;
       }
       const RGBA = normalizeColor(paint);
-      CTX.fillStyle = `rgba(${Math.round(RGBA[0] * 255)},${Math.round(RGBA[1] * 255)},${Math.round(RGBA[2] * 255)},${RGBA[3]})`;
+      CTX.fillStyle = `rgba(${Math.min(255, Math.round(RGBA[0] * 255))},${Math.min(255, Math.round(RGBA[1] * 255))},${Math.min(255, Math.round(RGBA[2] * 255))},${RGBA[3]})`;
       CTX.beginPath();
       const A = this.point(points[0][0], points[0][1]);
       for (let i = 1; i < points.length - 1; i++) {
@@ -11948,8 +11965,8 @@ function validateColor2(value, name) {
     throw new TypeError(`${name} must be [r,g,b,a]`);
   }
   for (let i = 0; i < 4; i++) {
-    if (!Number.isFinite(value[i]) || value[i] < 0 || value[i] > 1) {
-      throw new RangeError(`${name} channels must be in [0,1]`);
+    if (!Number.isFinite(value[i]) || value[i] < 0 || i === 3 && value[i] > 1) {
+      throw new RangeError(`${name} requires finite RGB >= 0 and alpha in [0,1]`);
     }
   }
 }
