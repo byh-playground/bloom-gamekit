@@ -259,8 +259,19 @@
         this._blendLeftMs = 0;
       }
       if (squash !== 0) {
-        this._squashSpring.impulse(squash * 14);
+        this.triggerSquash(squash);
       }
+      return this;
+    }
+    /**
+     * 스쿼시만 준다(착지·점프·반동). 타격이 아닌 충격에 triggerHit을
+     * flashMs·hitstopMs 0으로 우회 호출하지 않게 분리한 진입점이다.
+     * amount>0이면 납작하게 눌리고 스프링이 되돌리며 출렁인다.
+     * 히트스톱 중에는 update가 스프링을 멈추므로 풀린 뒤에야 보인다.
+     */
+    triggerSquash(amount = this.squashAmount) {
+      FINITE(amount, "amount");
+      this._squashSpring.impulse(amount * 14);
       return this;
     }
     /** 예측 타격이 롤백으로 취소될 때. 붙잡힘·플래시·스쿼시를 즉시 걷는다. */

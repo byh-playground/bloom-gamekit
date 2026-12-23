@@ -113,6 +113,7 @@
     return n;
   };
   var CLAMP = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  var IDENTITY_TRANSFORM = Object.freeze([1, 0, 0, 1, 0, 0]);
   function hashNoise(seed, channel, lattice) {
     let h = (seed | 0) ^ Math.imul(channel + 1, 2654435761) ^ Math.imul(lattice | 0, 2246822507);
     h = Math.imul(h ^ h >>> 13, 3266489909);
@@ -347,6 +348,40 @@
       out[3] = SB * base[2] + SD * base[3];
       out[4] = SA * base[4] + SC * base[5] + SE;
       out[5] = SB * base[4] + SD * base[5] + SF;
+      return out;
+    }
+    /**
+     * 화면 픽셀 공간 장면용 표시 전용 합성: particles·blob-shadow가 받는
+     * mat3 뷰(화면 px → 클립)에 흔들림·회전·줌 배율을 얹어 out에 쓴다.
+     * 장면 본체에 displayTransformInto를 적용했다면 파티클·그림자도 같은
+     * 오프셋을 받아야 화면이 한 몸으로 움직인다. 이 합성을 게임마다
+     * 손으로 풀면 회전이 빠지거나 부호가 갈라지므로 표준 형태를 여기 둔다.
+     * width·height는 backing px, pixelRatio는 backing/CSS 비율이다.
+     * 월드 좌표 장면은 게임이 자기 뷰 행렬에 같은 순서(표시 오프셋을
+     * 화면 공간에서 마지막에)로 합성한다.
+     */
+    displayScreenViewInto(width, height, out = new Float32Array(9), { pixelRatio = 1, feelOut = null } = {}) {
+      if (!(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) {
+        throw new RangeError("width and height must be positive");
+      }
+      if (!out || out.length < 9) {
+        throw new TypeError("out must hold 9 numbers");
+      }
+      const S = this.displayTransformInto(IDENTITY_TRANSFORM, this._screenScratch ??= new Array(6), {
+        centerX: width / pixelRatio / 2,
+        centerY: height / pixelRatio / 2,
+        pixelRatio,
+        feelOut
+      });
+      out[0] = 2 / width * S[0];
+      out[1] = -2 / height * S[1];
+      out[2] = 0;
+      out[3] = 2 / width * S[2];
+      out[4] = -2 / height * S[3];
+      out[5] = 0;
+      out[6] = 2 / width * S[4] - 1;
+      out[7] = -2 / height * S[5] + 1;
+      out[8] = 1;
       return out;
     }
   };
@@ -769,8 +804,19 @@
         this._blendLeftMs = 0;
       }
       if (squash !== 0) {
-        this._squashSpring.impulse(squash * 14);
+        this.triggerSquash(squash);
       }
+      return this;
+    }
+    /**
+     * 스쿼시만 준다(착지·점프·반동). 타격이 아닌 충격에 triggerHit을
+     * flashMs·hitstopMs 0으로 우회 호출하지 않게 분리한 진입점이다.
+     * amount>0이면 납작하게 눌리고 스프링이 되돌리며 출렁인다.
+     * 히트스톱 중에는 update가 스프링을 멈추므로 풀린 뒤에야 보인다.
+     */
+    triggerSquash(amount = this.squashAmount) {
+      FINITE3(amount, "amount");
+      this._squashSpring.impulse(amount * 14);
       return this;
     }
     /** 예측 타격이 롤백으로 취소될 때. 붙잡힘·플래시·스쿼시를 즉시 걷는다. */
@@ -4332,8 +4378,8 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
   var QUAD2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
   var TONES = Object.freeze({ none: 0, reinhard: 1, filmic: 2 });
 
-  // modules/rendering/post-process-presets.js
-  var POST_PROCESS_QUALITY_PRESETS = Object.freeze({
+  // modules/rendering/visual-floor-presets.js
+  var VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
     low: Object.freeze({
       tier: "low",
       hdr: false,
@@ -4651,11 +4697,7 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
     }
     PARTICLES.update(DT);
     if (DEVICE.beginFrame({ clearColor: [0, 0, 0, 0] })) {
-      const Z = FEEL_OUT.zoomScale;
-      VIEW[0] = 2 / W * Z;
-      VIEW[4] = -2 / H * Z;
-      VIEW[6] = -Z + 2 * FEEL_OUT.shakeX / W;
-      VIEW[7] = Z - 2 * FEEL_OUT.shakeY / H;
+      FEEL.displayScreenViewInto(W, H, VIEW, { feelOut: FEEL_OUT });
       PARTICLES.draw(VIEW);
       DEVICE.endFrame();
     }
