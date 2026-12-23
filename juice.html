@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="ko">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>juice · 타격감 연출 · BLOOM GameKit</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            background: #14202e;
+            color: #f2f7ee;
+            font:
+                16px/1.45 system-ui,
+                sans-serif;
+            display: grid;
+            min-height: 100svh;
+            place-items: center;
+        }
+        main {
+            width: min(94vw, 720px);
+            padding: 16px 0;
+        }
+        h1 {
+            margin: 0 0 4px;
+            font-size: clamp(22px, 5vw, 30px);
+        }
+        p {
+            margin: 0 0 12px;
+            color: #b9c9b4;
+            font-size: 14px;
+            word-break: keep-all;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 10;
+            background: linear-gradient(#bfe3f2 0 62%, #8fce7a 62% 100%);
+            border-radius: 16px;
+        }
+        .row {
+            display: flex;
+            gap: 10px;
+            margin-top: 12px;
+            flex-wrap: wrap;
+        }
+        button {
+            min-height: 56px;
+            flex: 1 1 140px;
+            padding: 0 16px;
+            font: inherit;
+            font-weight: 700;
+            color: #17301c;
+            background: #ffd95e;
+            border: 0;
+            border-radius: 14px;
+            cursor: pointer;
+        }
+        button.secondary {
+            background: #dcead2;
+        }
+        #status {
+            margin-top: 10px;
+            font-size: 14px;
+            color: #dcead2;
+            min-height: 1.45em;
+        }
+    </style>
+    <main>
+        <h1>juice — 객체 단위 타격감</h1>
+        <p>
+            오른쪽 친구를 때리면 그 객체만 잠깐 멈추고(히트스톱) 하얗게 번쩍이며 찌그러졌다 출렁입니다. 왼쪽 친구와 배경
+            시간은 그대로 흘러갑니다. 시간·시계와 무관한 객체 단위 연출입니다.
+        </p>
+        <canvas id="stage" width="960" height="600"></canvas>
+        <div class="row">
+            <button id="hit" type="button">오른쪽 때리기</button>
+            <button id="hitBoth" class="secondary" type="button">둘 다 때리기</button>
+            <button id="reset" class="secondary" type="button">리셋</button>
+        </div>
+        <div id="status" role="status"></div>
+    </main>
+    <script>
+(() => {
+  // modules/juice/index.js
+  var FINITE = (n, name) => {
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return n;
+  };
+  var NON_NEGATIVE = (n, name) => {
+    FINITE(n, name);
+    if (n < 0) {
+      throw new RangeError(`${name} must be non-negative`);
+    }
+    return n;
+  };
+  var CLAMP01 = (n) => Math.min(1, Math.max(0, n));
+  var POSE_FIELDS = Object.freeze(["x", "y", "z", "rotation", "scaleX", "scaleY", "phase"]);
+  var POSE_DEFAULTS = Object.freeze({ x: 0, y: 0, z: 0, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 });
+  function readPose(pose, out) {
+    for (const FIELD of POSE_FIELDS) {
+      const VALUE = pose?.[FIELD];
+      out[FIELD] = VALUE === void 0 ? POSE_DEFAULTS[FIELD] : FINITE(VALUE, `pose.${FIELD}`);
+    }
+    return out;
+  }
+  var EASINGS = Object.freeze({
+    linear: (t) => CLAMP01(t),
+    easeInCubic: (t) => {
+      const U = CLAMP01(t);
+      return U * U * U;
+    },
+    easeOutCubic: (t) => {
+      const U = 1 - CLAMP01(t);
+      return 1 - U * U * U;
+    },
+    easeInOutCubic: (t) => {
+      const U = CLAMP01(t);
+      return U < 0.5 ? 4 * U * U * U : 1 - Math.pow(-2 * U + 2, 3) / 2;
+    },
+    easeOutBack: (t) => {
+      const U = CLAMP01(t) - 1;
+      return 1 + 2.70158 * U * U * U + 1.70158 * U * U;
+    },
+    easeOutElastic: (t) => {
+      const U = CLAMP01(t);
+      if (U === 0 || U === 1) {
+        return U;
+      }
+      return Math.pow(2, -10 * U) * Math.sin((U * 10 - 0.75) * (2 * Math.PI) / 3) + 1;
+    }
+  });
+  var Spring = class {
+    constructor({ value = 0, target = value, stiffness = 170, damping = 14 } = {}) {
+      this.value = FINITE(value, "value");
+      this.target = FINITE(target, "target");
+      this.stiffness = NON_NEGATIVE(stiffness, "stiffness");
+      this.damping = NON_NEGATIVE(damping, "damping");
+      this.velocity = 0;
+    }
+    setTarget(target) {
+      this.target = FINITE(target, "target");
+      return this;
+    }
+    /** 속도를 직접 준다(타격 임펄스 등). */
+    impulse(velocity) {
+      this.velocity += FINITE(velocity, "velocity");
+      return this;
+    }
+    snap(value = this.target) {
+      this.value = FINITE(value, "value");
+      this.velocity = 0;
+      return this;
+    }
+    /** dtMs만큼 전진하고 현재 값을 돌려준다. 큰 dt는 잘게 쪼개 안정성을 지킨다. */
+    update(dtMs) {
+      let remaining = NON_NEGATIVE(dtMs, "dtMs") / 1e3;
+      while (remaining > 0) {
+        const STEP = Math.min(remaining, 1 / 240);
+        const ACCEL = this.stiffness * (this.target - this.value) - this.damping * this.velocity;
+        this.velocity += ACCEL * STEP;
+        this.value += this.velocity * STEP;
+        remaining -= STEP;
+      }
+      return this.value;
+    }
+    /** 목표 근처에서 사실상 멈췄는지. */
+    get settled() {
+      return Math.abs(this.target - this.value) < 1e-4 && Math.abs(this.velocity) < 1e-3;
+    }
+  };
+  function squashScaleInto(amount, out = {}) {
+    FINITE(amount, "amount");
+    const CLAMPED = Math.min(0.9, Math.max(-0.9, amount));
+    out.scaleX = 1 + CLAMPED;
+    out.scaleY = 1 / (1 + CLAMPED);
+    return out;
+  }
+  function breathingScaleInto(timeMs, { rateHz = 0.25, amount = 0.02 } = {}, out = {}) {
+    FINITE(timeMs, "timeMs");
+    NON_NEGATIVE(rateHz, "rateHz");
+    FINITE(amount, "amount");
+    const WAVE = Math.sin(timeMs / 1e3 * rateHz * 2 * Math.PI) * amount;
+    out.scaleX = 1 - WAVE;
+    out.scaleY = 1 + WAVE;
+    return out;
+  }
+  function tiltForVelocity(vx, { maxTilt = 0.18, speedForMax = 300 } = {}) {
+    FINITE(vx, "vx");
+    NON_NEGATIVE(maxTilt, "maxTilt");
+    if (!(speedForMax > 0)) {
+      throw new RangeError("speedForMax must be positive");
+    }
+    return Math.max(-maxTilt, Math.min(maxTilt, vx / speedForMax * maxTilt));
+  }
+  var JuiceActor = class {
+    constructor({
+      flashMs = 90,
+      hitstopMs = 60,
+      blendMs = 50,
+      squash = 0.28,
+      breathing = 0,
+      breathingRateHz = 0.25,
+      tilt = 0,
+      tiltSpeedForMax = 300
+    } = {}) {
+      this.flashMs = NON_NEGATIVE(flashMs, "flashMs");
+      this.hitstopMs = NON_NEGATIVE(hitstopMs, "hitstopMs");
+      this.blendMs = NON_NEGATIVE(blendMs, "blendMs");
+      this.squashAmount = FINITE(squash, "squash");
+      this.breathing = FINITE(breathing, "breathing");
+      this.breathingRateHz = NON_NEGATIVE(breathingRateHz, "breathingRateHz");
+      this.tiltAmount = NON_NEGATIVE(tilt, "tilt");
+      this.tiltSpeedForMax = tiltSpeedForMax;
+      this.flash = 0;
+      this._flashLeftMs = 0;
+      this._flashTotalMs = 0;
+      this._holdLeftMs = 0;
+      this._capturePending = false;
+      this._held = { ...POSE_DEFAULTS };
+      this._blendLeftMs = 0;
+      this._blendFrom = { ...POSE_DEFAULTS };
+      this._squashSpring = new Spring({ stiffness: 320, damping: 13 });
+      this._tiltSpring = new Spring({ stiffness: 120, damping: 16 });
+      this._timeMs = 0;
+      this._pose = { ...POSE_DEFAULTS };
+      this._scale = { scaleX: 1, scaleY: 1 };
+    }
+    /** 히트스톱으로 표시 포즈가 붙잡혀 있는지. */
+    get holding() {
+      return this._capturePending || this._holdLeftMs > 0;
+    }
+    /** 불리언 플래시만 받는 렌더러용. */
+    get whiteFlash() {
+      return this.flash > 0;
+    }
+    /**
+     * 타격 연출을 시작한다. 이미 붙잡혀 있으면 남은 시간을 늘리기만 하고
+     * 붙잡힌 포즈는 바꾸지 않는다(움직이는 포즈로 갈아타면 튄다).
+     * 옵션으로 이번 타격만 지속시간·세기를 덮을 수 있다.
+     */
+    triggerHit({ flashMs = this.flashMs, hitstopMs = this.hitstopMs, squash = this.squashAmount } = {}) {
+      NON_NEGATIVE(flashMs, "flashMs");
+      NON_NEGATIVE(hitstopMs, "hitstopMs");
+      FINITE(squash, "squash");
+      if (flashMs > 0) {
+        this._flashTotalMs = flashMs;
+        this._flashLeftMs = flashMs;
+        this.flash = 1;
+      }
+      if (hitstopMs > 0) {
+        if (!this.holding) {
+          this._capturePending = true;
+        }
+        this._holdLeftMs = Math.max(this._holdLeftMs, hitstopMs);
+        this._blendLeftMs = 0;
+      }
+      if (squash !== 0) {
+        this._squashSpring.impulse(squash * 14);
+      }
+      return this;
+    }
+    /** 예측 타격이 롤백으로 취소될 때. 붙잡힘·플래시·스쿼시를 즉시 걷는다. */
+    cancelHit() {
+      this._capturePending = false;
+      this._holdLeftMs = 0;
+      this._blendLeftMs = 0;
+      this._flashLeftMs = 0;
+      this.flash = 0;
+      this._squashSpring.snap(0);
+      return this;
+    }
+    /** 이동 속도(게임 단위/s)를 기울기 목표로 준다. tilt 옵션이 0이면 무시된다. */
+    setVelocity(vx) {
+      if (this.tiltAmount > 0) {
+        this._tiltSpring.setTarget(
+          tiltForVelocity(vx, { maxTilt: this.tiltAmount, speedForMax: this.tiltSpeedForMax })
+        );
+      }
+      return this;
+    }
+    /**
+     * dtMs만큼 연출을 전진시키고 표시 포즈를 out에 쓴다.
+     * pose는 게임이 보간한 현재 포즈이며 바꾸지 않는다.
+     */
+    update(dtMs, pose, out = {}) {
+      NON_NEGATIVE(dtMs, "dtMs");
+      const CURRENT = readPose(pose, this._pose);
+      if (this._capturePending) {
+        Object.assign(this._held, CURRENT);
+        this._capturePending = false;
+      }
+      if (this._flashLeftMs > 0) {
+        this._flashLeftMs = Math.max(0, this._flashLeftMs - dtMs);
+        this.flash = this._flashTotalMs > 0 ? this._flashLeftMs / this._flashTotalMs : 0;
+      }
+      let base = CURRENT;
+      if (this._holdLeftMs > 0) {
+        this._holdLeftMs -= dtMs;
+        base = this._held;
+        if (this._holdLeftMs <= 0) {
+          this._holdLeftMs = 0;
+          Object.assign(this._blendFrom, this._held);
+          this._blendLeftMs = this.blendMs;
+        }
+      } else if (this._blendLeftMs > 0) {
+        this._blendLeftMs = Math.max(0, this._blendLeftMs - dtMs);
+        const T = this.blendMs > 0 ? 1 - this._blendLeftMs / this.blendMs : 1;
+        const K = EASINGS.easeInOutCubic(T);
+        for (const FIELD of POSE_FIELDS) {
+          out[FIELD] = this._blendFrom[FIELD] + (CURRENT[FIELD] - this._blendFrom[FIELD]) * K;
+        }
+        base = null;
+      }
+      if (base) {
+        for (const FIELD of POSE_FIELDS) {
+          out[FIELD] = base[FIELD];
+        }
+      }
+      if (!this.holding) {
+        this._timeMs += dtMs;
+        this._squashSpring.update(dtMs);
+        this._tiltSpring.update(dtMs);
+      }
+      const SQUASH = squashScaleInto(this._squashSpring.value, this._scale);
+      out.scaleX *= SQUASH.scaleX;
+      out.scaleY *= SQUASH.scaleY;
+      if (this.breathing !== 0 && !this.holding) {
+        const BREATH = breathingScaleInto(
+          this._timeMs,
+          { rateHz: this.breathingRateHz, amount: this.breathing },
+          this._scale
+        );
+        out.scaleX *= BREATH.scaleX;
+        out.scaleY *= BREATH.scaleY;
+      }
+      out.rotation += this._tiltSpring.value;
+      out.flash = this.flash;
+      return out;
+    }
+  };
+
+  // modules/juice/examples/modules/juice/examples/index.html
+  var CANVAS = document.getElementById("stage");
+  var CTX = CANVAS.getContext("2d");
+  var STATUS = document.getElementById("status");
+  var W = CANVAS.width;
+  var H = CANVAS.height;
+  var GROUND = H * 0.82;
+  function makeFriend(x, color, cheek) {
+    return {
+      x,
+      vx: 130,
+      phase: Math.random() * 6,
+      color,
+      cheek,
+      juice: new JuiceActor({ breathing: 0.025, tilt: 0.16, tiltSpeedForMax: 160 }),
+      pose: { x, y: GROUND, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 },
+      out: {}
+    };
+  }
+  var FRIENDS = [makeFriend(W * 0.28, "#ffb84d", "#ff8a5c"), makeFriend(W * 0.72, "#7ec8e3", "#5aa7c7")];
+  FRIENDS[1].vx = -130;
+  var hits = 0;
+  function hit(friend) {
+    friend.juice.triggerHit({ hitstopMs: 140, flashMs: 160, squash: 0.34 });
+    hits += 1;
+    STATUS.textContent = `타격 ${hits}회 — 맞은 객체만 멈췄는지 보세요.`;
+  }
+  document.getElementById("hit").addEventListener("click", () => hit(FRIENDS[1]));
+  document.getElementById("hitBoth").addEventListener("click", () => FRIENDS.forEach(hit));
+  document.getElementById("reset").addEventListener("click", () => {
+    hits = 0;
+    FRIENDS.forEach((friend) => friend.juice.cancelHit());
+    STATUS.textContent = "리셋했어요.";
+  });
+  CANVAS.addEventListener("pointerdown", (event) => {
+    const RECT = CANVAS.getBoundingClientRect();
+    const X = (event.clientX - RECT.left) / RECT.width * W;
+    hit(X < W / 2 ? FRIENDS[0] : FRIENDS[1]);
+  });
+  function drawFriend(friend) {
+    const OUT = friend.out;
+    const R = 74;
+    CTX.save();
+    CTX.fillStyle = "rgba(40,70,40,0.25)";
+    CTX.beginPath();
+    CTX.ellipse(OUT.x, GROUND + 16, R * 0.95 * OUT.scaleX, 16, 0, 0, Math.PI * 2);
+    CTX.fill();
+    CTX.translate(OUT.x, OUT.y);
+    CTX.rotate(OUT.rotation);
+    CTX.scale(OUT.scaleX, OUT.scaleY);
+    const BOB = Math.abs(Math.sin(OUT.phase)) * 14;
+    CTX.translate(0, -BOB);
+    CTX.fillStyle = friend.color;
+    CTX.beginPath();
+    CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+    CTX.fill();
+    CTX.strokeStyle = "#4d9b47";
+    CTX.lineWidth = 7;
+    CTX.lineCap = "round";
+    CTX.beginPath();
+    CTX.moveTo(0, -R * 1.78);
+    CTX.quadraticCurveTo(4, -R * 2.02, 22, -R * 2.06);
+    CTX.stroke();
+    CTX.fillStyle = "#67c25e";
+    CTX.beginPath();
+    CTX.ellipse(30, -R * 2.08, 20, 11, -0.5, 0, Math.PI * 2);
+    CTX.fill();
+    CTX.fillStyle = friend.cheek;
+    for (const SIDE of [-1, 1]) {
+      CTX.beginPath();
+      CTX.ellipse(SIDE * R * 0.52, -R * 0.72, 15, 10, 0, 0, Math.PI * 2);
+      CTX.fill();
+    }
+    CTX.fillStyle = "#26303a";
+    for (const SIDE of [-1, 1]) {
+      CTX.beginPath();
+      CTX.ellipse(SIDE * R * 0.3, -R * 0.95, 7, 10, 0, 0, Math.PI * 2);
+      CTX.fill();
+    }
+    CTX.strokeStyle = "#26303a";
+    CTX.lineWidth = 5;
+    CTX.beginPath();
+    CTX.arc(0, -R * 0.78, 13, 0.15 * Math.PI, 0.85 * Math.PI);
+    CTX.stroke();
+    if (OUT.flash > 0) {
+      CTX.globalAlpha = Math.min(1, OUT.flash);
+      CTX.fillStyle = "#ffffff";
+      CTX.beginPath();
+      CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+      CTX.fill();
+      CTX.globalAlpha = 1;
+    }
+    CTX.restore();
+  }
+  var last = performance.now();
+  function frame(now) {
+    const DT = Math.max(0, Math.min(50, now - last));
+    last = now;
+    CTX.clearRect(0, 0, W, H);
+    CTX.fillStyle = "rgba(255,255,255,0.75)";
+    for (const [CX, CY, CR] of [
+      [150, 90, 46],
+      [205, 80, 34],
+      [780, 70, 40],
+      [830, 62, 28]
+    ]) {
+      CTX.beginPath();
+      CTX.arc(CX, CY, CR, 0, Math.PI * 2);
+      CTX.fill();
+    }
+    for (const FRIEND of FRIENDS) {
+      if (!FRIEND.juice.holding) {
+        FRIEND.x += FRIEND.vx * DT / 1e3;
+        FRIEND.phase += DT / 130;
+        if (FRIEND.x < 130 || FRIEND.x > W - 130) {
+          FRIEND.vx *= -1;
+          FRIEND.x = Math.max(130, Math.min(W - 130, FRIEND.x));
+        }
+      }
+      FRIEND.pose.x = FRIEND.x;
+      FRIEND.pose.phase = FRIEND.phase;
+      FRIEND.juice.setVelocity(FRIEND.vx);
+      FRIEND.juice.update(DT, FRIEND.pose, FRIEND.out);
+      drawFriend(FRIEND);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__juiceDemo = {
+    hitRight: () => hit(FRIENDS[1]),
+    state: () => FRIENDS.map((friend) => ({
+      x: Math.round(friend.out.x ?? friend.x),
+      flash: Number((friend.out.flash ?? 0).toFixed(2)),
+      holding: friend.juice.holding,
+      scaleX: Number((friend.out.scaleX ?? 1).toFixed(2))
+    }))
+  };
+})();
+
+</script>
+</html>

@@ -9539,6 +9539,17 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       this._filter = v;
     }
+    // Hit flash의 명시 API. CSS filter 문자열을 직접 만지는 대신 이걸 쓴다.
+    // 기존 filter 경로는 호환을 위해 그대로 둔다. save/restore에 포함된다.
+    get whiteFlash() {
+      return this._filter === "brightness(0) invert(1)";
+    }
+    set whiteFlash(v) {
+      if (typeof v !== "boolean") {
+        throw new TypeError("whiteFlash must be boolean");
+      }
+      this._filter = v ? "brightness(0) invert(1)" : "none";
+    }
     get globalCompositeOperation() {
       return this._composite;
     }
