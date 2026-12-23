@@ -79,7 +79,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "bbfb5ce3ab588234f966a7eadf7b689e102fe7d9088610d017bd43a0f8fb2f72"
+      "sha256": "a2098f2fdb00a33360cbcb71cb2254705c7ff74e058b4e96554f3bc059e69814"
     },
     {
       "file": "replay.js",
@@ -87,7 +87,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "e7bfcaf4f111c755559dda62e31e71231ef49d6024ee6ea7170040d839fbed85"
+      "sha256": "a563bc2d2e22f9e8ee4fe268916542b89c92a13cbe12090d001c8b60d055bc84"
     },
     {
       "file": "camera.js",
@@ -214,6 +214,10 @@
       "sha256": "d60d90ebe38b0b30b9509ba8d3cfe22edbca3148f9484872924fb0c940841499"
     },
     {
+      "file": "quality.js",
+      "sha256": "482bc093b3ff9abde5dfe0aa8fed4b2702704f2c78c3151f2985d098c50cae19"
+    },
+    {
       "file": "pwa-build.mjs",
       "sha256": "d9d8ac0cf89eb8d977e74eb105af270b814b1e9f204c6a90d8d52eb7b99917ff"
     },
@@ -228,6 +232,10 @@
     {
       "file": "debug-scene.mjs",
       "sha256": "639d8b5f8fef382ce26d0c92485c731baf5b8212a93b4374df8f2b7ef982b90c"
+    },
+    {
+      "file": "quality-gate.mjs",
+      "sha256": "d030579b58fd523f581b9922c100619aa2c8f2a8a430a4c9dee96752ab8a260a"
     }
   ],
   "assets": [
