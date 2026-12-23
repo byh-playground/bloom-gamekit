@@ -14922,7 +14922,7 @@ var PostProcess2D = class {
    * the branch so it costs no pass and no sample). paperScale multiplies the
    * pattern frequency in backing pixels; pass 1/dpr to keep a constant CSS size.
    * A quality preset object from
-   * resolvePostProcessPreset can be passed directly; unknown keys are ignored.
+   * resolveVisualFloorPreset can be passed directly; unknown keys are ignored.
    * PERF: always one full-resolution sRGB pass; optional bloom adds exactly 3 scaled draws
    * (4 + 5 + 5 samples per scaled pixel), plus one bloom sample per output pixel.
    * Grading adds no pass; chromaticAberration > 0 raises scene samples from 1 to 3 for that frame.
@@ -15027,8 +15027,8 @@ var PostProcess2D = class {
   }
 };
 
-// modules/rendering/post-process-presets.js
-var POST_PROCESS_QUALITY_PRESETS = Object.freeze({
+// modules/rendering/visual-floor-presets.js
+var VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
   low: Object.freeze({
     tier: "low",
     hdr: false,
@@ -15094,9 +15094,9 @@ var POST_PROCESS_QUALITY_PRESETS = Object.freeze({
   })
 });
 var MAX_HIGH_BACKING_PIXELS = 25e5;
-function resolvePostProcessPreset(device, { tier = "med", width, height, devicePixelRatio = 1, overrides } = {}) {
-  if (!Object.hasOwn(POST_PROCESS_QUALITY_PRESETS, tier)) {
-    throw new TypeError("Unknown post process quality tier: " + tier);
+function resolveVisualFloorPreset(device, { tier = "med", width, height, devicePixelRatio = 1, overrides } = {}) {
+  if (!Object.hasOwn(VISUAL_FLOOR_QUALITY_PRESETS, tier)) {
+    throw new TypeError("Unknown visual floor quality tier: " + tier);
   }
   if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
     throw new RangeError("devicePixelRatio is out of range");
@@ -15107,12 +15107,12 @@ function resolvePostProcessPreset(device, { tier = "med", width, height, deviceP
     effective = "low";
   }
   if (effective === "high" && Number.isFinite(width) && Number.isFinite(height)) {
-    const DPR = Math.min(devicePixelRatio, POST_PROCESS_QUALITY_PRESETS.high.maxDpr);
+    const DPR = Math.min(devicePixelRatio, VISUAL_FLOOR_QUALITY_PRESETS.high.maxDpr);
     if (width * height * DPR * DPR > MAX_HIGH_BACKING_PIXELS) {
       effective = "med";
     }
   }
-  const PRESET = { ...POST_PROCESS_QUALITY_PRESETS[effective], ...overrides ?? {} };
+  const PRESET = { ...VISUAL_FLOOR_QUALITY_PRESETS[effective], ...overrides ?? {} };
   PRESET.tier = effective;
   PRESET.requestedTier = tier;
   if (!HDR_SUPPORTED && PRESET.hdr) {
@@ -15132,13 +15132,13 @@ export {
   GlyphAtlas,
   MeshBuilder,
   MeshRenderer,
-  POST_PROCESS_QUALITY_PRESETS,
   Pbr2DRenderer,
   PoseRenderer,
   PostProcess2D,
   PrimitivePainter,
   TextureAtlasArray,
   VECTOR_RENDERER_ATLAS_REGIONS,
+  VISUAL_FLOOR_QUALITY_PRESETS,
   VectorContext,
   VectorRenderer,
   WebGLDevice,
@@ -15149,5 +15149,5 @@ export {
   estimateTextureAtlasLayers,
   hasOpaqueCoverage,
   loadPbrMaps,
-  resolvePostProcessPreset
+  resolveVisualFloorPreset
 };
