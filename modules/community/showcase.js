@@ -1,3 +1,5 @@
+import { normalizeLoadMode, scheduleLoad } from '../boot/load-mode.js';
+
 function localized(value) {
     const TEXT = typeof value === 'string' ? value : value?.[navigator.language?.startsWith('ko') ? 'ko' : 'en'];
     if (typeof TEXT !== 'string' || !TEXT.trim()) {
@@ -150,6 +152,7 @@ export function createCommunityShowcase({
     // size. The panel, caption and tips still show instantly on open; only
     // the demonstration fills in once it can boot at a real size.
     let state = 'idle';
+    let scheduled = null;
     let timer = 0;
     let cleanup = null;
     let opened = false;
@@ -310,11 +313,30 @@ export function createCommunityShowcase({
             signalDemo(true);
         }
     }
-    function preload() {
-        if (state === 'loading' || state === 'ready' || state === 'disposed') {
+    // Preparation is background work: idle by default so the demo boot peak
+    // lands on frame spare capacity while walking. Opening the panel is the
+    // full path and promotes a waiting idle preparation immediately.
+    function preload({ mode } = {}) {
+        const MODE = normalizeLoadMode(mode, 'idle');
+        if (state === 'loading') {
+            if (MODE === 'full') {
+                scheduled?.promote();
+            }
+            return;
+        }
+        if (state === 'ready' || state === 'disposed') {
             return;
         }
         state = 'loading';
+        scheduled = scheduleLoad(MODE, () => {
+            scheduled = null;
+            if (state === 'loading') {
+                startLoading();
+            }
+        });
+        scheduled.promise.catch(() => {});
+    }
+    function startLoading() {
         LOADING.textContent = navigator.language?.startsWith('ko') ? '시연 준비 중…' : 'Preparing the demo…';
         showLoading();
         if (!ROOT.isConnected) {
@@ -373,7 +395,7 @@ export function createCommunityShowcase({
             signalDemo(false);
             void begin();
         } else {
-            preload();
+            preload({ mode: 'full' });
         }
     }
     async function dispose() {
@@ -382,6 +404,8 @@ export function createCommunityShowcase({
         }
         state = 'disposed';
         opened = false;
+        scheduled?.cancel();
+        scheduled = null;
         stopPolling();
         try {
             await endDemo();

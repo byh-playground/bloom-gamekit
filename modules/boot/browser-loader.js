@@ -1,5 +1,10 @@
+import { normalizeLoadMode, scheduleLoad } from './load-mode.js';
+
 // Inject before the entry links. Native modulepreload keeps the exact release
 // URL, import map and SRI; no blob execution, cache busting or document reload.
+// Load modes: importGame defaults to 'full' (the player is waiting);
+// preload defaults to 'idle' (background preparation starts on frame spare
+// capacity). A full request promotes a waiting idle load of the same entry.
 const LIFETIME = new AbortController();
 const OPTIONS = { capture: true, signal: LIFETIME.signal };
 const PRELOADS = new Map();
@@ -109,15 +114,42 @@ async function activate(url) {
     }
 }
 
-function importGame(url) {
+function importGame(url, { mode } = {}) {
     const ENTRY = new URL(url, document.baseURI);
     if (ENTRY.origin !== location.origin || ENTRY.hash) {
         return Promise.reject(new Error('Invalid game entry'));
     }
+    const MODE = normalizeLoadMode(mode, 'full');
     if (!IMPORTS.has(ENTRY.href)) {
-        IMPORTS.set(ENTRY.href, activate(ENTRY.href));
+        IMPORTS.set(
+            ENTRY.href,
+            scheduleLoad(MODE, () => activate(ENTRY.href)),
+        );
+    } else if (MODE === 'full') {
+        IMPORTS.get(ENTRY.href).promote();
     }
-    return IMPORTS.get(ENTRY.href);
+    return IMPORTS.get(ENTRY.href).promise;
+}
+
+// Background preparation of an entry graph without evaluating it. Idle by
+// default; a later full importGame of the same entry promotes the wait.
+function preload(url, { mode } = {}) {
+    const ENTRY = new URL(url, document.baseURI);
+    if (ENTRY.origin !== location.origin || ENTRY.hash) {
+        return Promise.reject(new Error('Invalid game entry'));
+    }
+    const MODE = normalizeLoadMode(mode, 'idle');
+    return scheduleLoad(MODE, () => {
+        let link = document.querySelector(`link[rel="modulepreload"][href="${ENTRY.href}"]`);
+        if (!link) {
+            link = document.createElement('link');
+            link.rel = 'modulepreload';
+            link.href = ENTRY.href;
+            link.dataset.gamekitPreload = '';
+            document.head.append(link);
+        }
+        return watch(link).promise;
+    }).promise;
 }
 
 document.addEventListener('load', settle, OPTIONS);
@@ -137,6 +169,7 @@ window.addEventListener(
 );
 window.BloomGameLoader = Object.freeze({
     importGame,
+    preload,
     reportFailure,
     get failure() {
         return failure;

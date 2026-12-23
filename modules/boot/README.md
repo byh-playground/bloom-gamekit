@@ -189,3 +189,20 @@ Node에서 `stageBrowserRelease({outDir, ...config})`와 `verifyBrowserRelease({
 - 전역 변수를 공유하는 연속된 일반 스크립트는 `classic`에 순서대로 지정합니다. `classic: true`는 로컬 defer 스크립트를 사용합니다. Worker 실행 영역과 브라우저 실행 영역을 분리합니다.
 - 브라우저는 실행 모듈과 정적 의존 청크를 미리 받습니다. 호출자가 지정한 실제 실행 시점에 `window.BloomGameLoader.importGame(link.href)`로 불러옵니다. 한 문서에서 같은 주소는 한 번만 평가합니다.
 - 모듈 사전 로딩과 시작 스크립트의 전송 실패 중 일시적 상태만 같은 주소와 무결성으로 한 번 재시도합니다. 실행 예외와 무결성 불일치는 재실행하지 않습니다. 직접 처리하는 부팅 실패는 `reportFailure(error)`로 알립니다. `failure`와 `bloom-game-load-error`로 오류를 확인할 수 있습니다. 쇼케이스는 준비 신호를 기다리는 동안 시연 문서의 실패를 즉시 전달합니다.
+
+## 로딩 모드 (full / idle)
+
+로딩 방식은 호출부가 아니라 로딩 모듈이 소유합니다. 호출부는 모드만 선언합니다.
+
+- `full`: 유저가 기다리는 경로(게임 실행, 쇼케이스 열기). 즉시 시작합니다. `importGame(url)` 기본값입니다.
+- `idle`: 배경 준비 경로(approach 프리로드, 쇼케이스 준비). 프레임 여유(`requestIdleCallback`, 상한 1.5초)에 맞춰 시작해 로딩 피크가 이동·렌더와 겹치지 않게 합니다. `preload(url)`와 쇼케이스 `preload()` 기본값입니다.
+- 승격: idle로 대기 중인 같은 대상에 full 요청이 오면 즉시 시작합니다. 이미 시작된 로드는 중단·재실행하지 않습니다.
+- 취소: idle 대기는 시작 전에만 취소할 수 있습니다(`scheduleLoad(...).cancel()`).
+
+```js
+BloomGameLoader.preload('./entry.js'); // idle 준비
+await BloomGameLoader.importGame('./entry.js'); // full 실행, 대기 중이면 승격
+import { scheduleLoad } from '@bloom-gamekit/boot';
+const job = scheduleLoad('idle', () => prepare());
+job.promote(); // 유저가 장판을 밟음
+```
