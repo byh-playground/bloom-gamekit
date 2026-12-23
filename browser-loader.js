@@ -1,5 +1,70 @@
 (() => {
   // modules/boot/browser-loader.js
+  var LOAD_MODES = Object.freeze(["full", "idle"]);
+  function normalizeLoadMode(mode, fallback = "full") {
+    const RESOLVED = mode ?? fallback;
+    if (!LOAD_MODES.includes(RESOLVED)) {
+      throw new TypeError(`Expected a load mode of ${LOAD_MODES.join(" or ")}`);
+    }
+    return RESOLVED;
+  }
+  function scheduleLoad(mode, start) {
+    const RESOLVED = normalizeLoadMode(mode);
+    if (typeof start !== "function") {
+      throw new TypeError("Expected a load start function");
+    }
+    let started = false;
+    let cancelled = false;
+    let idleId = null;
+    let timer = null;
+    let resolvePromise;
+    let rejectPromise;
+    const PROMISE = new Promise((resolve, reject) => {
+      resolvePromise = resolve;
+      rejectPromise = reject;
+    });
+    function clearWait() {
+      if (idleId !== null && typeof cancelIdleCallback === "function") {
+        cancelIdleCallback(idleId);
+      }
+      idleId = null;
+      clearTimeout(timer);
+      timer = null;
+    }
+    function begin() {
+      if (started || cancelled) {
+        return;
+      }
+      started = true;
+      clearWait();
+      Promise.resolve().then(start).then(resolvePromise, rejectPromise);
+    }
+    if (RESOLVED === "full") {
+      begin();
+    } else if (typeof requestIdleCallback === "function") {
+      idleId = requestIdleCallback(begin, { timeout: 1500 });
+    } else {
+      timer = setTimeout(begin, 100);
+    }
+    return Object.freeze({
+      promise: PROMISE,
+      get started() {
+        return started;
+      },
+      promote() {
+        begin();
+      },
+      cancel() {
+        if (started || cancelled) {
+          return false;
+        }
+        cancelled = true;
+        clearWait();
+        rejectPromise(new DOMException("Idle load cancelled", "AbortError"));
+        return true;
+      }
+    });
+  }
   var LIFETIME = new AbortController();
   var OPTIONS = { capture: true, signal: LIFETIME.signal };
   var PRELOADS = /* @__PURE__ */ new Map();
@@ -97,15 +162,39 @@
       throw error;
     }
   }
-  function importGame(url) {
+  function importGame(url, { mode } = {}) {
     const ENTRY = new URL(url, document.baseURI);
     if (ENTRY.origin !== location.origin || ENTRY.hash) {
       return Promise.reject(new Error("Invalid game entry"));
     }
+    const MODE = normalizeLoadMode(mode, "full");
     if (!IMPORTS.has(ENTRY.href)) {
-      IMPORTS.set(ENTRY.href, activate(ENTRY.href));
+      IMPORTS.set(
+        ENTRY.href,
+        scheduleLoad(MODE, () => activate(ENTRY.href))
+      );
+    } else if (MODE === "full") {
+      IMPORTS.get(ENTRY.href).promote();
     }
-    return IMPORTS.get(ENTRY.href);
+    return IMPORTS.get(ENTRY.href).promise;
+  }
+  function preload(url, { mode } = {}) {
+    const ENTRY = new URL(url, document.baseURI);
+    if (ENTRY.origin !== location.origin || ENTRY.hash) {
+      return Promise.reject(new Error("Invalid game entry"));
+    }
+    const MODE = normalizeLoadMode(mode, "idle");
+    return scheduleLoad(MODE, () => {
+      let link = document.querySelector(`link[rel="modulepreload"][href="${ENTRY.href}"]`);
+      if (!link) {
+        link = document.createElement("link");
+        link.rel = "modulepreload";
+        link.href = ENTRY.href;
+        link.dataset.gamekitPreload = "";
+        document.head.append(link);
+      }
+      return watch(link).promise;
+    }).promise;
   }
   document.addEventListener("load", settle, OPTIONS);
   document.addEventListener("error", settle, OPTIONS);
@@ -124,6 +213,7 @@
   );
   window.BloomGameLoader = Object.freeze({
     importGame,
+    preload,
     reportFailure,
     get failure() {
       return failure;

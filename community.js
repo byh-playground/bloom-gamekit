@@ -338,6 +338,73 @@ function createTrip(size, { negotiate, assign, cancel, onError, timeoutMs, relea
   };
 }
 
+// modules/boot/load-mode.js
+var LOAD_MODES = Object.freeze(["full", "idle"]);
+function normalizeLoadMode(mode, fallback = "full") {
+  const RESOLVED = mode ?? fallback;
+  if (!LOAD_MODES.includes(RESOLVED)) {
+    throw new TypeError(`Expected a load mode of ${LOAD_MODES.join(" or ")}`);
+  }
+  return RESOLVED;
+}
+function scheduleLoad(mode, start) {
+  const RESOLVED = normalizeLoadMode(mode);
+  if (typeof start !== "function") {
+    throw new TypeError("Expected a load start function");
+  }
+  let started = false;
+  let cancelled = false;
+  let idleId = null;
+  let timer = null;
+  let resolvePromise;
+  let rejectPromise;
+  const PROMISE = new Promise((resolve, reject) => {
+    resolvePromise = resolve;
+    rejectPromise = reject;
+  });
+  function clearWait() {
+    if (idleId !== null && typeof cancelIdleCallback === "function") {
+      cancelIdleCallback(idleId);
+    }
+    idleId = null;
+    clearTimeout(timer);
+    timer = null;
+  }
+  function begin() {
+    if (started || cancelled) {
+      return;
+    }
+    started = true;
+    clearWait();
+    Promise.resolve().then(start).then(resolvePromise, rejectPromise);
+  }
+  if (RESOLVED === "full") {
+    begin();
+  } else if (typeof requestIdleCallback === "function") {
+    idleId = requestIdleCallback(begin, { timeout: 1500 });
+  } else {
+    timer = setTimeout(begin, 100);
+  }
+  return Object.freeze({
+    promise: PROMISE,
+    get started() {
+      return started;
+    },
+    promote() {
+      begin();
+    },
+    cancel() {
+      if (started || cancelled) {
+        return false;
+      }
+      cancelled = true;
+      clearWait();
+      rejectPromise(new DOMException("Idle load cancelled", "AbortError"));
+      return true;
+    }
+  });
+}
+
 // modules/community/showcase.js
 function localized(value) {
   const TEXT = typeof value === "string" ? value : value?.[navigator.language?.startsWith("ko") ? "ko" : "en"];
@@ -447,6 +514,7 @@ function createCommunityShowcase({
   LOADING.textContent = navigator.language?.startsWith("ko") ? "시연 준비 중…" : "Preparing the demo…";
   FRAME.title = CAPTION;
   let state = "idle";
+  let scheduled = null;
   let timer = 0;
   let cleanup = null;
   let opened = false;
@@ -587,11 +655,28 @@ function createCommunityShowcase({
       signalDemo(true);
     }
   }
-  function preload() {
-    if (state === "loading" || state === "ready" || state === "disposed") {
+  function preload({ mode } = {}) {
+    const MODE = normalizeLoadMode(mode, "idle");
+    if (state === "loading") {
+      if (MODE === "full") {
+        scheduled?.promote();
+      }
+      return;
+    }
+    if (state === "ready" || state === "disposed") {
       return;
     }
     state = "loading";
+    scheduled = scheduleLoad(MODE, () => {
+      scheduled = null;
+      if (state === "loading") {
+        startLoading();
+      }
+    });
+    scheduled.promise.catch(() => {
+    });
+  }
+  function startLoading() {
     LOADING.textContent = navigator.language?.startsWith("ko") ? "시연 준비 중…" : "Preparing the demo…";
     showLoading();
     if (!ROOT.isConnected) {
@@ -645,7 +730,7 @@ function createCommunityShowcase({
       signalDemo(false);
       void begin();
     } else {
-      preload();
+      preload({ mode: "full" });
     }
   }
   async function dispose() {
@@ -654,6 +739,8 @@ function createCommunityShowcase({
     }
     state = "disposed";
     opened = false;
+    scheduled?.cancel();
+    scheduled = null;
     stopPolling();
     try {
       await endDemo();
