@@ -28,6 +28,7 @@ import { exercisePostProcess2D } from '../../modules/rendering/tests/post-proces
 import { exerciseJuice } from '../../modules/juice/tests/juice.browser.mjs';
 import { exerciseParticles } from '../../modules/particles/tests/particles.browser.mjs';
 import { exerciseCameraFeel } from '../../modules/camera-feel/tests/camera-feel.browser.mjs';
+import { exerciseBlobShadow } from '../../modules/blob-shadow/tests/blob-shadow.browser.mjs';
 import { exerciseReusableMeshes } from '../../modules/rendering/tests/mesh.browser.mjs';
 import { exerciseRendererInterleaving } from '../../modules/rendering/tests/interop.browser.mjs';
 import { exerciseOrderedAssetBatch } from '../../modules/rendering/tests/ordered-batch.browser.mjs';
@@ -1405,6 +1406,7 @@ try {
         ['juice', exerciseJuice],
         ['particles', exerciseParticles],
         ['cameraFeel', exerciseCameraFeel],
+        ['blobShadow', exerciseBlobShadow],
         ['vectorRenderer', exerciseVectorRenderer],
         ['frameMetrics', exerciseFrameMetrics],
         ['debugHost', exerciseDebugHost],

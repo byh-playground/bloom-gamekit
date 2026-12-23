@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="ko">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>blob-shadow · 접지 그림자·종이 질감 · BLOOM GameKit</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            background: #14201a;
+            color: #f2f7ee;
+            font:
+                16px/1.45 system-ui,
+                sans-serif;
+            display: grid;
+            min-height: 100svh;
+            place-items: center;
+        }
+        main {
+            width: min(94vw, 720px);
+            padding: 16px 0;
+        }
+        h1 {
+            margin: 0 0 4px;
+            font-size: clamp(22px, 5vw, 30px);
+        }
+        p {
+            margin: 0 0 12px;
+            color: #b9c9b4;
+            font-size: 14px;
+            word-break: keep-all;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 10;
+            background: #1d2b22;
+            border-radius: 16px;
+            touch-action: manipulation;
+        }
+        .row {
+            display: flex;
+            gap: 10px;
+            margin-top: 12px;
+            flex-wrap: wrap;
+        }
+        button {
+            min-height: 56px;
+            flex: 1 1 120px;
+            padding: 0 14px;
+            font: inherit;
+            font-weight: 700;
+            color: #17301c;
+            background: #ffd95e;
+            border: 0;
+            border-radius: 14px;
+            cursor: pointer;
+        }
+        button.secondary {
+            background: #dcead2;
+        }
+        button[aria-pressed='false'] {
+            opacity: 0.55;
+        }
+        #status {
+            margin-top: 10px;
+            font-size: 14px;
+            color: #dcead2;
+            min-height: 1.45em;
+        }
+    </style>
+    <main>
+        <h1>blob-shadow — 접지 그림자·종이 질감</h1>
+        <p>
+            친구들이 통통 튈 때 그림자가 높이에 따라 옅어지고 퍼집니다. 점프하면 발밑 그림자로 착지 지점을 읽을 수
+            있습니다. 종이 질감은 기본값이 아닌 선택 옵션이라 켤 때만 비용이 듭니다. 화면을 누르면 점프합니다.
+        </p>
+        <canvas id="stage" width="960" height="600"></canvas>
+        <div class="row">
+            <button id="jump" type="button">점프</button>
+            <button id="shadow" class="secondary" type="button" aria-pressed="true">그림자</button>
+            <button id="paper" class="secondary" type="button" aria-pressed="false">종이 질감</button>
+            <button id="crowd" class="secondary" type="button" aria-pressed="false">무리 300</button>
+        </div>
+        <div id="status" role="status"></div>
+    </main>
+    <script type="module">
+        import { BlobShadowBatch } from '../index.js';
+        import { screenViewInto } from '../../particles/index.js';
+        import { PostProcess2D, WebGLDevice, resolvePostProcessPreset } from '../../rendering/index.js';
+
+        const CANVAS = document.getElementById('stage');
+        const STATUS = document.getElementById('status');
+        const W = CANVAS.width;
+        const H = CANVAS.height;
+        const GROUND = Math.round(H * 0.82);
+        const DEVICE = new WebGLDevice(CANVAS, { alpha: false, depth: false, stencil: false, antialias: false });
+        const PRESET = resolvePostProcessPreset(DEVICE, { tier: 'med', width: W, height: H, devicePixelRatio: 1 });
+        const POST = new PostProcess2D(DEVICE, { width: W, height: H, hdr: PRESET.hdr, bloomScale: PRESET.bloomScale });
+        const SHADOWS = new BlobShadowBatch(DEVICE, { preset: PRESET });
+        const VIEW = screenViewInto(W, H);
+
+        // 배경·바닥만 그리는 예제 전용 셰이더. 색은 선형 값이다.
+        const BACKGROUND = DEVICE.createPipeline({
+            vertex: `#version 300 es
+                in vec2 a_corner;
+                out vec2 v_pos;
+                void main() {
+                    v_pos = vec2((a_corner.x * 0.5 + 0.5) * ${W}.0, (0.5 - a_corner.y * 0.5) * ${H}.0);
+                    gl_Position = vec4(a_corner, 0.0, 1.0);
+                }`,
+            fragment: `#version 300 es
+                precision highp float;
+                in vec2 v_pos;
+                out vec4 fragColor;
+                void main() {
+                    vec3 color = mix(vec3(0.10, 0.20, 0.30), vec3(0.35, 0.55, 0.62), 1.0 - v_pos.y / ${H}.0);
+                    // 먼 언덕
+                    float hill = ${GROUND}.0 - 46.0 - 26.0 * sin(v_pos.x * 0.006 + 1.2);
+                    if (v_pos.y > hill) {
+                        color = vec3(0.16, 0.34, 0.20);
+                    }
+                    if (v_pos.y > ${GROUND}.0) {
+                        float band = smoothstep(0.0, 90.0, v_pos.y - ${GROUND}.0);
+                        color = mix(vec3(0.30, 0.52, 0.24), vec3(0.20, 0.40, 0.18), band);
+                        // 잔디 결
+                        float blade = sin(v_pos.x * 1.7 + sin(v_pos.y * 0.9) * 3.0);
+                        color *= 1.0 + blade * 0.035;
+                    }
+                    fragColor = vec4(color, 1.0);
+                }`,
+            stride: 8,
+            attributes: [{ name: 'a_corner', size: 2, offset: 0 }],
+            uniforms: {},
+        });
+        const QUAD = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
+        const QUAD_BUFFER = DEVICE.createVertexBuffer({ capacityBytes: QUAD.byteLength });
+        DEVICE.uploadVertices(QUAD_BUFFER, QUAD);
+
+        // 친구 몸통 인스턴스: 중심·반경 + 선형 색. 그림자와 같은 순서로 그린다.
+        const MAX_BODIES = 320;
+        const BODY_FLOATS = 7;
+        const BODY_DATA = new Float32Array(MAX_BODIES * BODY_FLOATS);
+        const BODY_BUFFER = DEVICE.createVertexBuffer({ capacityBytes: BODY_DATA.byteLength });
+        const BODIES = DEVICE.createPipeline({
+            vertex: `#version 300 es
+                precision highp float;
+                in vec2 a_corner;
+                in vec4 a_body;
+                in vec3 a_color;
+                uniform mat3 u_view;
+                out vec2 v_local;
+                out vec3 v_color;
+                void main() {
+                    v_local = a_corner;
+                    v_color = a_color;
+                    vec2 world = a_body.xy + a_corner * a_body.zw;
+                    gl_Position = vec4((u_view * vec3(world, 1.0)).xy, 0.0, 1.0);
+                }`,
+            fragment: `#version 300 es
+                precision highp float;
+                in vec2 v_local;
+                in vec3 v_color;
+                out vec4 fragColor;
+                void main() {
+                    float d = length(v_local);
+                    if (d > 1.0) discard;
+                    vec3 color = v_color * (0.82 + 0.30 * max(0.0, -v_local.y));
+                    float eye = min(length((v_local - vec2(-0.32, -0.14)) / 0.10),
+                                    length((v_local - vec2(0.32, -0.14)) / 0.10));
+                    color = mix(color, vec3(0.015, 0.015, 0.025), smoothstep(1.0, 0.65, eye));
+                    float cheek = min(length((v_local - vec2(-0.56, 0.20)) / 0.17),
+                                      length((v_local - vec2(0.56, 0.20)) / 0.17));
+                    color = mix(color, vec3(0.90, 0.32, 0.22), smoothstep(1.0, 0.25, cheek) * 0.5);
+                    float alpha = smoothstep(1.0, 0.94, d);
+                    fragColor = vec4(color * alpha, alpha);
+                }`,
+            stride: 8,
+            instanceStride: BODY_FLOATS * 4,
+            attributes: [
+                { name: 'a_corner', size: 2, offset: 0 },
+                { name: 'a_body', size: 4, offset: 0, source: 'instance' },
+                { name: 'a_color', size: 3, offset: 16, source: 'instance' },
+            ],
+            uniforms: { u_view: 'matrix3fv' },
+        });
+
+        const FRIENDS = [
+            { x: 0.16, radius: 44, color: [0.85, 0.38, 0.1], bounce: 26, rate: 2.1, phase: 0.0 },
+            { x: 0.34, radius: 34, color: [0.2, 0.55, 0.85], bounce: 64, rate: 1.6, phase: 1.4 },
+            { x: 0.52, radius: 52, hero: true, color: [0.95, 0.72, 0.16], bounce: 12, rate: 2.6, phase: 2.8 },
+            { x: 0.7, radius: 30, color: [0.55, 0.35, 0.9], bounce: 110, rate: 1.25, phase: 0.7 },
+            { x: 0.86, radius: 40, color: [0.25, 0.75, 0.45], bounce: 40, rate: 1.9, phase: 4.1 },
+        ];
+        const CROWD = Array.from({ length: 300 }, (_, i) => ({
+            x: 0.03 + ((i * 0.6180339887) % 1) * 0.94,
+            row: (i * 7 + Math.floor(i / 13)) % 5,
+            radius: 13 + ((i * 29) % 12),
+            color: [
+                [0.85, 0.38, 0.1],
+                [0.2, 0.55, 0.85],
+                [0.95, 0.72, 0.16],
+                [0.55, 0.35, 0.9],
+                [0.25, 0.75, 0.45],
+            ][i % 5],
+            bounce: 18 + ((i * 41) % 70),
+            rate: 1.4 + ((i * 17) % 10) / 8,
+            phase: (i * 0.618) % 6.28,
+        }));
+
+        let shadowOn = true;
+        let paperOn = false;
+        let crowdOn = false;
+        let jumpHeight = 0;
+        let jumpVelocity = 0;
+        const JUMP = () => {
+            if (jumpHeight <= 0) {
+                jumpVelocity = 620;
+            }
+        };
+        const TOGGLE = (id, apply) => {
+            const BUTTON = document.getElementById(id);
+            BUTTON.addEventListener('click', () => {
+                const NEXT = BUTTON.getAttribute('aria-pressed') !== 'true';
+                BUTTON.setAttribute('aria-pressed', String(NEXT));
+                apply(NEXT);
+            });
+        };
+        document.getElementById('jump').addEventListener('click', JUMP);
+        CANVAS.addEventListener('pointerdown', JUMP);
+        TOGGLE('shadow', (on) => (shadowOn = on));
+        TOGGLE('paper', (on) => (paperOn = on));
+        TOGGLE('crowd', (on) => (crowdOn = on));
+
+        let last = performance.now();
+        let elapsed = 0;
+        const FRAME = (now) => {
+            const DT_MS = Math.min(50, now - last);
+            last = now;
+            elapsed += DT_MS / 1000;
+            if (jumpHeight > 0 || jumpVelocity > 0) {
+                jumpVelocity -= 1500 * (DT_MS / 1000);
+                jumpHeight = Math.max(0, jumpHeight + jumpVelocity * (DT_MS / 1000));
+                if (jumpHeight === 0) {
+                    jumpVelocity = 0;
+                }
+            }
+            const ACTORS = crowdOn
+                ? CROWD.map((c) => ({ ...c, groundY: GROUND + 8 + c.row * 17 }))
+                : FRIENDS.map((f, i) => ({ ...f, groundY: GROUND + 26 + (i % 2) * 30 }));
+            // 뒤쪽(작은 groundY)부터 그려 앞 친구가 뒤 친구를 덮는다.
+            ACTORS.sort((a, b) => a.groundY - b.groundY);
+
+            DEVICE.beginFrame({ clearColor: [0.02, 0.04, 0.05, 1] });
+            DEVICE.bindRenderTarget(POST.target);
+            DEVICE.draw({ pipeline: BACKGROUND, buffer: QUAD_BUFFER, count: 6, uniforms: {}, blend: false });
+
+            // 바닥 패스: 그림자 전부 먼저, 몸통은 그 다음. 모듈은 정렬하지 않는다.
+            SHADOWS.begin();
+            let bodyCount = 0;
+            for (const ACTOR of ACTORS) {
+                const BOUNCE = Math.abs(Math.sin(elapsed * ACTOR.rate + ACTOR.phase)) * ACTOR.bounce;
+                const IS_HERO = !crowdOn && ACTOR.hero;
+                const HEIGHT = BOUNCE + (IS_HERO ? jumpHeight : 0);
+                const GROUND_X = ACTOR.x * W;
+                if (shadowOn) {
+                    SHADOWS.addActor({
+                        x: GROUND_X,
+                        y: ACTOR.groundY,
+                        height: HEIGHT,
+                        radius: ACTOR.radius * 0.92,
+                        lightX: 0.45,
+                        lightY: 0.12,
+                    });
+                }
+                const SQUASH = HEIGHT < 4 ? 0.88 : 1;
+                const AT = bodyCount * BODY_FLOATS;
+                BODY_DATA[AT] = GROUND_X;
+                BODY_DATA[AT + 1] = ACTOR.groundY - HEIGHT - ACTOR.radius * SQUASH;
+                BODY_DATA[AT + 2] = ACTOR.radius / SQUASH;
+                BODY_DATA[AT + 3] = ACTOR.radius * SQUASH;
+                BODY_DATA[AT + 4] = ACTOR.color[0];
+                BODY_DATA[AT + 5] = ACTOR.color[1];
+                BODY_DATA[AT + 6] = ACTOR.color[2];
+                bodyCount += 1;
+            }
+            const SHADOW_DRAWS = SHADOWS.draw(VIEW);
+            DEVICE.uploadVertices(BODY_BUFFER, BODY_DATA.subarray(0, bodyCount * BODY_FLOATS));
+            DEVICE.draw({
+                pipeline: BODIES,
+                buffer: QUAD_BUFFER,
+                instanceBuffer: BODY_BUFFER,
+                instances: bodyCount,
+                count: 6,
+                uniforms: { u_view: VIEW },
+                blend: 'source-over',
+            });
+            DEVICE.unbindRenderTarget(POST.target);
+            POST.resolve({ ...PRESET, paperTexture: paperOn ? 0.85 : 0 });
+            DEVICE.endFrame();
+
+            const STATS = SHADOWS.stats;
+            STATUS.textContent =
+                `그림자 ${STATS.count}/${STATS.capacity}개 · draw ${SHADOW_DRAWS}회` +
+                (STATS.dropped > 0 ? ` · 예산 초과로 버린 누적 ${STATS.dropped}개` : '') +
+                ` · 종이 질감 ${paperOn ? '켜짐(선택 옵션)' : '꺼짐(기본값)'}` +
+                (jumpHeight > 0 ? ` · 점프 높이 ${Math.round(jumpHeight)}px` : '');
+            requestAnimationFrame(FRAME);
+        };
+        requestAnimationFrame(FRAME);
+    </script>
+</html>

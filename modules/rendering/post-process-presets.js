@@ -1,7 +1,8 @@
 // Visual-floor quality tiers for PostProcess2D. A preset is a flat option bag: constructor fields
 // (hdr, bloomScale) and resolve fields (toneMapping, bloomIntensity, vignette, ...) sit side by side,
 // so a game passes the same object to both and overrides only the values it cares about.
-// Extra fields (maxDpr, particleLimit, trailLimit) are budgets for the caller, not resolve inputs;
+// Extra fields (maxDpr, particleLimit, trailLimit, shadowLimit) are budgets for the caller, not resolve inputs;
+// paperTexture stays 0 in every tier: the paper overlay is an opt-in finish, never a default look.
 // resolve ignores unknown keys. Values follow the Phase 0 tier table: med is the mobile default
 // (HDR + quarter-resolution bloom at the long-proven 0.35 intensity, DPR capped at 2 because
 // full-resolution post cost grows with DPR squared), low keeps tone mapping on an RGBA8 target,
@@ -23,9 +24,11 @@ export const POST_PROCESS_QUALITY_PRESETS = Object.freeze({
         contrast: 1,
         splitTone: 0,
         grain: 0,
+        paperTexture: 0,
         maxDpr: 1.5,
         particleLimit: 500,
         trailLimit: 8,
+        shadowLimit: 128,
     }),
     med: Object.freeze({
         tier: 'med',
@@ -42,9 +45,11 @@ export const POST_PROCESS_QUALITY_PRESETS = Object.freeze({
         contrast: 1,
         splitTone: 0,
         grain: 0,
+        paperTexture: 0,
         maxDpr: 2,
         particleLimit: 2000,
         trailLimit: 24,
+        shadowLimit: 256,
     }),
     high: Object.freeze({
         tier: 'high',
@@ -61,9 +66,11 @@ export const POST_PROCESS_QUALITY_PRESETS = Object.freeze({
         contrast: 1,
         splitTone: 0,
         grain: 0.015,
+        paperTexture: 0,
         maxDpr: 2,
         particleLimit: 6000,
         trailLimit: 64,
+        shadowLimit: 512,
     }),
 });
 
