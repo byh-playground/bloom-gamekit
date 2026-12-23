@@ -58,7 +58,7 @@ const queue = new PresentationEventQueue({
 | 판정에 쓰는 투사체·충돌  | 시뮬레이션입니다. 파티클은 표현 전용이라 위치를 되읽을 수 없습니다 |
 | 객체 동결·플래시·스쿼시  | [juice](../juice/README.md)                                        |
 | 스프라이트 텍스처 파티클 | 아직 없습니다. 도형+그라데이션 셰이더만으로 그립니다               |
-| 화면 전체 흔들림         | camera-feel(예정)                                                  |
+| 화면 전체 흔들림         | [camera-feel](../camera-feel/README.md)                            |
 
 ## 상세
 

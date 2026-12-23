@@ -24,6 +24,7 @@ export const EXAMPLES = [
     ['emotes', 'modules/emotes/examples/index.html'],
     ['juice', 'modules/juice/examples/index.html'],
     ['particles', 'modules/particles/examples/index.html'],
+    ['camera-feel', 'modules/camera-feel/examples/index.html'],
     ['navigation', 'modules/navigation/examples/index.html'],
     ['tech-tree', 'modules/tech-tree/examples/index.html'],
     ['rendering', 'modules/rendering/examples/index.html'],

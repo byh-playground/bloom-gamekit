@@ -319,7 +319,7 @@ export class JuiceActor {
  * actorFor(entityId, event)가 그 객체의 JuiceActor를 돌려주면(없으면 null)
  * 타격 이벤트에서 플래시+히트스톱+스쿼시를 시작하고, 롤백으로 예측
  * 이벤트가 취소되면(stop) 연출을 걷는다. reversible이라 speculative
- * 이벤트에도 쓸 수 있다. 화면 쉐이크는 camera-feel(Phase 4) 몫이라
+ * 이벤트에도 쓸 수 있다. 화면 쉐이크는 camera-feel 몫이라
  * onHit 훅으로만 열어 둔다.
  * event.payload의 flashMs·hitstopMs·squash가 있으면 이번 타격 값으로 쓴다.
  */

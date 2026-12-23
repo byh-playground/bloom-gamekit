@@ -30,6 +30,7 @@ export const MODULES = Object.freeze([
     'presentation-events',
     'juice',
     'particles',
+    'camera-feel',
     'hud',
     'emotes',
     'debug-tools',
