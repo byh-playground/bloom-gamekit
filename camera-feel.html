@@ -1,0 +1,4681 @@
+<!doctype html>
+<html lang="ko">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>camera-feel · trauma 쉐이크·줌 펀치·룩어헤드 · BLOOM GameKit</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            background: #14202e;
+            color: #f2f7ee;
+            font:
+                16px/1.45 system-ui,
+                sans-serif;
+            display: grid;
+            min-height: 100svh;
+            place-items: center;
+        }
+        main {
+            width: min(94vw, 720px);
+            padding: 16px 0;
+        }
+        h1 {
+            margin: 0 0 4px;
+            font-size: clamp(22px, 5vw, 30px);
+        }
+        p {
+            margin: 0 0 12px;
+            color: #b9c9b4;
+            font-size: 14px;
+            word-break: keep-all;
+        }
+        .stage {
+            position: relative;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 10;
+            border-radius: 16px;
+        }
+        #world {
+            background: #8fce7a;
+            touch-action: manipulation;
+        }
+        #fx {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+        .row {
+            display: flex;
+            gap: 10px;
+            margin-top: 12px;
+            flex-wrap: wrap;
+        }
+        button {
+            min-height: 56px;
+            flex: 1 1 120px;
+            padding: 0 14px;
+            font: inherit;
+            font-weight: 700;
+            color: #17301c;
+            background: #ffd95e;
+            border: 0;
+            border-radius: 14px;
+            cursor: pointer;
+        }
+        button.secondary {
+            background: #dcead2;
+        }
+        #status {
+            margin-top: 10px;
+            font-size: 14px;
+            color: #dcead2;
+            min-height: 1.45em;
+        }
+    </style>
+    <main>
+        <h1>camera-feel — 흔들림·줌·룩어헤드</h1>
+        <p>
+            달리는 친구를 룩어헤드/데드존으로 따라갑니다. 때리면 히트스톱+플래시+스파크+쉐이크+줌 펀치가 한 번에 납니다.
+            흔들림은 화면에만 얹혀 탭 판정 좌표는 움직이지 않습니다.
+        </p>
+        <div class="stage">
+            <canvas id="world" width="960" height="600"></canvas>
+            <canvas id="fx" width="960" height="600"></canvas>
+        </div>
+        <div class="row">
+            <button id="hit" type="button">때리기</button>
+            <button id="explode" class="secondary" type="button">폭발</button>
+            <button id="motion" class="secondary" type="button">흔들림 끄기</button>
+            <button id="guide" class="secondary" type="button">데드존 표시</button>
+        </div>
+        <div id="status" role="status"></div>
+    </main>
+    <script>
+(() => {
+  // modules/camera-feel/index.js
+  var FINITE = (n, name) => {
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return n;
+  };
+  var NON_NEGATIVE = (n, name) => {
+    FINITE(n, name);
+    if (n < 0) {
+      throw new RangeError(`${name} must be non-negative`);
+    }
+    return n;
+  };
+  var CLAMP = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  function hashNoise(seed, channel, lattice) {
+    let h = (seed | 0) ^ Math.imul(channel + 1, 2654435761) ^ Math.imul(lattice | 0, 2246822507);
+    h = Math.imul(h ^ h >>> 13, 3266489909);
+    h ^= h >>> 16;
+    return (h >>> 0) / 2147483648 - 1;
+  }
+  function noise1d(seed, channel, t) {
+    const SAMPLE = (x) => {
+      const LATTICE = Math.floor(x);
+      const FRAC = x - LATTICE;
+      const SMOOTH = FRAC * FRAC * (3 - 2 * FRAC);
+      const A = hashNoise(seed, channel, LATTICE);
+      const B = hashNoise(seed, channel, LATTICE + 1);
+      return A + (B - A) * SMOOTH;
+    };
+    return (SAMPLE(t) + 0.5 * SAMPLE(t * 2.13 + 17.31)) / 1.5;
+  }
+  var CameraFeel = class {
+    constructor({
+      seed = 1,
+      maxOffsetX = 18,
+      maxOffsetY = 14,
+      maxRotation = 0.035,
+      frequencyHz = 24,
+      decayPerSecond = 1.4,
+      traumaExponent = 2,
+      enabled = true,
+      motionScale = 1,
+      lookaheadMs = 220,
+      maxLookahead = 120,
+      deadzoneX = 48,
+      deadzoneY = 32,
+      punchStiffness = 260,
+      punchDamping = 16
+    } = {}) {
+      this.seed = FINITE(seed, "seed") | 0;
+      this.maxOffsetX = NON_NEGATIVE(maxOffsetX, "maxOffsetX");
+      this.maxOffsetY = NON_NEGATIVE(maxOffsetY, "maxOffsetY");
+      this.maxRotation = NON_NEGATIVE(maxRotation, "maxRotation");
+      this.frequencyHz = NON_NEGATIVE(frequencyHz, "frequencyHz");
+      this.decayPerSecond = NON_NEGATIVE(decayPerSecond, "decayPerSecond");
+      if (!(traumaExponent > 0)) {
+        throw new RangeError("traumaExponent must be positive");
+      }
+      this.traumaExponent = traumaExponent;
+      this.lookaheadMs = NON_NEGATIVE(lookaheadMs, "lookaheadMs");
+      this.maxLookahead = NON_NEGATIVE(maxLookahead, "maxLookahead");
+      this.deadzoneX = NON_NEGATIVE(deadzoneX, "deadzoneX");
+      this.deadzoneY = NON_NEGATIVE(deadzoneY, "deadzoneY");
+      this.punchStiffness = NON_NEGATIVE(punchStiffness, "punchStiffness");
+      this.punchDamping = NON_NEGATIVE(punchDamping, "punchDamping");
+      this.enabled = enabled !== false;
+      this.motionScale = CLAMP(FINITE(motionScale, "motionScale"), 0, 1);
+      this.trauma = 0;
+      this._timeMs = 0;
+      this._punchValue = 0;
+      this._punchVelocity = 0;
+      this._out = { shakeX: 0, shakeY: 0, rotation: 0, zoomScale: 1, trauma: 0 };
+    }
+    /** 흔들림이 실제로 화면에 나가는지 (꺼짐·모션 0이면 항등 출력). */
+    get active() {
+      return this.enabled && this.motionScale > 0;
+    }
+    /**
+     * trauma를 더한다(0..1로 캡). 진폭은 trauma^traumaExponent라 작은 타격은
+     * 약하게, 큰 타격만 강하게 흔들린다. 꺼진 상태에서는 쌓지 않는다
+     * (다시 켤 때 갑자기 흔들리지 않게).
+     */
+    addTrauma(amount) {
+      FINITE(amount, "amount");
+      if (this.active) {
+        this.trauma = CLAMP(this.trauma + amount, 0, 1);
+      }
+      return this.trauma;
+    }
+    /**
+     * 줌 펀치: 표시 배율만 잠깐 키웠다 스프링으로 되돌린다.
+     * 실제 zoom 상태와 bounds/줌 제한은 게임 소유이며 건드리지 않는다.
+     * amount>0이면 확대 펀치, amount<0이면 축소 펀치(bounds 밖이 보일 수 있어
+     * zoomScale은 0.85 아래로 내려가지 않는다).
+     */
+    punch(amount = 0.06) {
+      FINITE(amount, "amount");
+      if (this.active) {
+        this._punchVelocity += amount * Math.sqrt(Math.max(1, this.punchStiffness));
+      }
+      return this;
+    }
+    /**
+     * 흔들림 끄기 스위치. 모션 민감 사용자·쇼케이스 시연용이다.
+     * 끄면 trauma·펀치를 즉시 걷어 항등 출력으로 만든다.
+     * prefers-reduced-motion 같은 플랫폼 신호는 게임이 읽어 넘긴다
+     * (이 모듈은 DOM을 모른다).
+     */
+    setEnabled(enabled) {
+      this.enabled = enabled !== false;
+      if (!this.enabled) {
+        this.reset();
+      }
+      return this;
+    }
+    /** 사용자 설정용 흔들림 세기 0..1. 0이면 끈 것과 같은 항등 출력이다. */
+    setMotionScale(scale) {
+      this.motionScale = CLAMP(FINITE(scale, "motionScale"), 0, 1);
+      if (this.motionScale === 0) {
+        this.reset();
+      }
+      return this;
+    }
+    /** trauma·펀치·표현 시간을 초기화한다(장면 전환·텔레포트용). */
+    reset() {
+      this.trauma = 0;
+      this._punchValue = 0;
+      this._punchVelocity = 0;
+      this._out.shakeX = 0;
+      this._out.shakeY = 0;
+      this._out.rotation = 0;
+      this._out.zoomScale = 1;
+      this._out.trauma = 0;
+      return this;
+    }
+    /**
+     * dtMs만큼 연출을 전진시키고 표시 오프셋을 out에 쓴다.
+     * out: { shakeX, shakeY }(CSS px), rotation(rad), zoomScale(배율), trauma(0..1).
+     * 꺼졌거나 motionScale이 0이면 항등값(0, 0, 0, 1)을 쓴다.
+     */
+    update(dtMs, out = {}) {
+      NON_NEGATIVE(dtMs, "dtMs");
+      if (!this.active) {
+        out.shakeX = 0;
+        out.shakeY = 0;
+        out.rotation = 0;
+        out.zoomScale = 1;
+        out.trauma = 0;
+        this._out = out === this._out ? out : Object.assign(this._out, out);
+        return out;
+      }
+      this._timeMs += dtMs;
+      this.trauma = Math.max(0, this.trauma - this.decayPerSecond * dtMs / 1e3);
+      let remaining = dtMs / 1e3;
+      while (remaining > 0) {
+        const STEP = Math.min(remaining, 1 / 240);
+        const ACCEL = -this.punchStiffness * this._punchValue - this.punchDamping * this._punchVelocity;
+        this._punchVelocity += ACCEL * STEP;
+        this._punchValue += this._punchVelocity * STEP;
+        remaining -= STEP;
+      }
+      if (Math.abs(this._punchValue) < 1e-5 && Math.abs(this._punchVelocity) < 1e-4) {
+        this._punchValue = 0;
+        this._punchVelocity = 0;
+      }
+      const AMPLITUDE = Math.pow(this.trauma, this.traumaExponent) * this.motionScale;
+      const T = this._timeMs / 1e3 * this.frequencyHz;
+      out.shakeX = noise1d(this.seed, 0, T) * this.maxOffsetX * AMPLITUDE;
+      out.shakeY = noise1d(this.seed, 1, T) * this.maxOffsetY * AMPLITUDE;
+      out.rotation = noise1d(this.seed, 2, T) * this.maxRotation * AMPLITUDE;
+      out.zoomScale = CLAMP(1 + this._punchValue * this.motionScale, 0.85, 1.3);
+      out.trauma = this.trauma;
+      if (out !== this._out) {
+        Object.assign(this._out, out);
+      }
+      return out;
+    }
+    /**
+     * 추적 목표점을 out에 쓴다. 추적 자체(반감기 보간)는 CameraViewport.follow
+     * 몫이라 여기서 다시 구현하지 않는다. 무상태 계산이라 호출 순서와 무관하다.
+     *
+     * - 룩어헤드: 목표를 속도 방향으로 lookaheadMs만큼 앞당기되 maxLookahead로 캡.
+     *   속도는 평면 단위/초다. lookahead·deadzone 단위도 평면 단위라
+     *   미터 단위 게임은 작은 값으로 조정한다.
+     * - 데드존: 앞당긴 목표가 카메라 중심 기준 데드존 안이면 중심을 그대로
+     *   돌려줘 카메라가 움직이지 않는다. 밖이면 데드존 경계까지만 당긴 점을
+     *   돌려줘 최소한만 움직인다.
+     */
+    followTargetInto({ cameraX, cameraY, targetX, targetY, velocityX = 0, velocityY = 0 } = {}, out = {}) {
+      FINITE(cameraX, "cameraX");
+      FINITE(cameraY, "cameraY");
+      FINITE(targetX, "targetX");
+      FINITE(targetY, "targetY");
+      FINITE(velocityX, "velocityX");
+      FINITE(velocityY, "velocityY");
+      let aimX = targetX + velocityX * this.lookaheadMs / 1e3;
+      let aimY = targetY + velocityY * this.lookaheadMs / 1e3;
+      const LEAD_X = aimX - targetX;
+      const LEAD_Y = aimY - targetY;
+      const LEAD_LENGTH = Math.hypot(LEAD_X, LEAD_Y);
+      if (LEAD_LENGTH > this.maxLookahead && LEAD_LENGTH > 0) {
+        const SCALE = this.maxLookahead / LEAD_LENGTH;
+        aimX = targetX + LEAD_X * SCALE;
+        aimY = targetY + LEAD_Y * SCALE;
+      }
+      const DX = aimX - cameraX;
+      const DY = aimY - cameraY;
+      out.x = cameraX + (Math.abs(DX) <= this.deadzoneX ? 0 : DX - Math.sign(DX) * this.deadzoneX);
+      out.y = cameraY + (Math.abs(DY) <= this.deadzoneY ? 0 : DY - Math.sign(DY) * this.deadzoneY);
+      return out;
+    }
+    /**
+     * 표시 전용 합성(기본 경로): CameraViewport.transformInto가 만든 기본
+     * 변환(base, Canvas setTransform 순서 6개) 뒤에 화면 중심 기준
+     * 흔들림·회전·줌 배율을 얹은 변환을 out에 쓴다.
+     * viewport의 shake는 0으로 두므로 입력 역변환은 흔들리지 않는다.
+     * centerX·centerY는 CSS px, pixelRatio는 backing/CSS 비율
+     * (viewport.backingWidth / viewport.width)이다.
+     * 마지막 update 출력을 쓰며, feelOut을 넘기면 그 값을 쓴다.
+     */
+    displayTransformInto(base, out = new Array(6), { centerX = 0, centerY = 0, pixelRatio = 1, feelOut = null } = {}) {
+      if (!base || base.length < 6) {
+        throw new TypeError("base transform must have 6 numbers");
+      }
+      FINITE(centerX, "centerX");
+      FINITE(centerY, "centerY");
+      if (!(pixelRatio > 0) || !Number.isFinite(pixelRatio)) {
+        throw new RangeError("pixelRatio must be positive");
+      }
+      const FEEL2 = feelOut ?? this._out;
+      const COS = Math.cos(FEEL2.rotation) * FEEL2.zoomScale;
+      const SIN = Math.sin(FEEL2.rotation) * FEEL2.zoomScale;
+      const CX = (centerX + FEEL2.shakeX) * pixelRatio;
+      const CY = (centerY + FEEL2.shakeY) * pixelRatio;
+      const OX = centerX * pixelRatio;
+      const OY = centerY * pixelRatio;
+      const SA = COS;
+      const SB = SIN;
+      const SC = -SIN;
+      const SD = COS;
+      const SE = CX - (SA * OX + SC * OY);
+      const SF = CY - (SB * OX + SD * OY);
+      out[0] = SA * base[0] + SC * base[1];
+      out[1] = SB * base[0] + SD * base[1];
+      out[2] = SA * base[2] + SC * base[3];
+      out[3] = SB * base[2] + SD * base[3];
+      out[4] = SA * base[4] + SC * base[5] + SE;
+      out[5] = SB * base[4] + SD * base[5] + SF;
+      return out;
+    }
+  };
+
+  // modules/camera/index.js
+  var FINITE2 = (n, name) => {
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return n;
+  };
+  var POSITIVE = (n, name) => {
+    FINITE2(n, name);
+    if (n <= 0) {
+      throw new RangeError(`${name} must be positive`);
+    }
+    return n;
+  };
+  var OrthographicProjection = class {
+    constructor(options = {}) {
+      this.configure({
+        degrees: 40,
+        pixel2to1: false,
+        ...options
+      });
+    }
+    configure({ degrees = this._degrees, pixel2to1 = this.pixel2to1 } = {}) {
+      FINITE2(degrees, "degrees");
+      if (degrees <= 0 || degrees > 90) {
+        throw new RangeError("degrees must be (0,90]");
+      }
+      if (typeof pixel2to1 !== "boolean") {
+        throw new TypeError("pixel2to1 must be boolean");
+      }
+      this._degrees = degrees;
+      this.pixel2to1 = pixel2to1;
+      this.K = pixel2to1 ? 0.5 : Math.sin(degrees * Math.PI / 180);
+      this.H = Math.sqrt(Math.max(0, 1 - this.K * this.K));
+      this.degrees = Math.asin(this.K) * 180 / Math.PI;
+      return this;
+    }
+    projectInto(x, y, z, out) {
+      FINITE2(x, "x");
+      FINITE2(y, "y");
+      FINITE2(z, "z");
+      out.x = x;
+      out.y = y * this.K - z * this.H;
+      out.depth = y * this.H + z * this.K;
+      return out;
+    }
+    groundInto(x, y, out, z = 0) {
+      FINITE2(x, "x");
+      FINITE2(y, "y");
+      FINITE2(z, "z");
+      out.x = x;
+      out.y = (y + z * this.H) / this.K;
+      out.z = z;
+      return out;
+    }
+    depth(y, z = 0) {
+      return FINITE2(y, "y") * this.H + FINITE2(z, "z") * this.K;
+    }
+    angle(angle) {
+      FINITE2(angle, "angle");
+      return Math.atan2(Math.sin(angle) * this.K, Math.cos(angle));
+    }
+    intentInto(x, y, out) {
+      FINITE2(x, "x");
+      FINITE2(y, "y");
+      const MAGNITUDE = Math.min(1, Math.hypot(x, y)), WY = y / this.K, LENGTH = Math.hypot(x, WY);
+      out.x = LENGTH ? x / LENGTH * MAGNITUDE : 0;
+      out.y = LENGTH ? WY / LENGTH * MAGNITUDE : 0;
+      return out;
+    }
+  };
+  var CameraViewport = class {
+    constructor({
+      projection = new OrthographicProjection(),
+      width = 1,
+      height = 1,
+      dpr = 1,
+      left = 0,
+      top = 0,
+      x = 0,
+      y = 0,
+      zoom = 1,
+      rotation = 0
+    } = {}) {
+      if (typeof projection?.projectInto !== "function" || typeof projection?.groundInto !== "function") {
+        throw new TypeError("projection contract required");
+      }
+      this.projection = projection;
+      this.camera = {
+        x: 0,
+        y: 0,
+        zoom: 1,
+        rotation: 0
+      };
+      this._point = {};
+      this._matrix = new Array(6);
+      this.shakeX = 0;
+      this.shakeY = 0;
+      this.setViewport({
+        width,
+        height,
+        dpr,
+        left,
+        top
+      });
+      this.setCamera({
+        x,
+        y,
+        zoom,
+        rotation
+      });
+    }
+    setViewport({ width = this.width, height = this.height, dpr = this.dpr, left = this.left, top = this.top } = {}) {
+      POSITIVE(width, "width");
+      POSITIVE(height, "height");
+      POSITIVE(dpr, "dpr");
+      POSITIVE(width * dpr, "backing width");
+      POSITIVE(height * dpr, "backing height");
+      FINITE2(left, "left");
+      FINITE2(top, "top");
+      this.width = width;
+      this.height = height;
+      this.dpr = dpr;
+      this.left = left;
+      this.top = top;
+      this.backingWidth = Math.max(1, Math.round(width * dpr));
+      this.backingHeight = Math.max(1, Math.round(height * dpr));
+      return this;
+    }
+    setCamera({ x = this.camera.x, y = this.camera.y, zoom = this.camera.zoom, rotation = this.camera.rotation } = {}) {
+      FINITE2(x, "x");
+      FINITE2(y, "y");
+      POSITIVE(zoom, "zoom");
+      FINITE2(rotation, "rotation");
+      Object.assign(this.camera, {
+        x,
+        y,
+        zoom,
+        rotation
+      });
+      this._cos = Math.cos(rotation);
+      this._sin = Math.sin(rotation);
+      return this;
+    }
+    setShake(x = 0, y = 0) {
+      this.shakeX = FINITE2(x, "x");
+      this.shakeY = FINITE2(y, "y");
+      return this;
+    }
+    /** Caller chooses target and duration. This modifies presentation only; no random source or authority. */
+    follow(x, y, elapsedMs, halfLifeMs = 0) {
+      FINITE2(x, "x");
+      FINITE2(y, "y");
+      FINITE2(elapsedMs, "elapsedMs");
+      FINITE2(halfLifeMs, "halfLifeMs");
+      if (elapsedMs < 0 || halfLifeMs < 0) {
+        throw new RangeError("follow times must be nonnegative");
+      }
+      const A = halfLifeMs === 0 ? 1 : -Math.expm1(-Math.LN2 * elapsedMs / halfLifeMs);
+      return this.setCamera({
+        x: this.camera.x + (x - this.camera.x) * A,
+        y: this.camera.y + (y - this.camera.y) * A
+      });
+    }
+    /**
+     * World plane to canvas backing pixels as six affine floats in Canvas `setTransform(a, b, c, d, e, f)` order,
+     * with zoom, rotation, shake and the backing scale folded in.
+     */
+    transformInto(out) {
+      const C = this.camera, SX = this.backingWidth / this.width, SY = this.backingHeight / this.height, A = SX * this._cos * C.zoom, CC = SX * this._sin * C.zoom, B = -SY * this._sin * C.zoom, D = SY * this._cos * C.zoom;
+      out[0] = A;
+      out[1] = B;
+      out[2] = CC;
+      out[3] = D;
+      out[4] = SX * (this.width / 2 + this.shakeX) - A * C.x - CC * C.y;
+      out[5] = SY * (this.height / 2 + this.shakeY) - B * C.x - D * C.y;
+      return out;
+    }
+    /** Sets the context transform for this frame (`VectorContext` or Canvas2D). */
+    applyToContext(context) {
+      context.setTransform(...this.transformInto(this._matrix));
+      return this;
+    }
+    /** Sizes the canvas backing store to the viewport times dpr; CSS size stays with the page. */
+    resizeCanvas(canvas) {
+      if (canvas.width !== this.backingWidth) {
+        canvas.width = this.backingWidth;
+      }
+      if (canvas.height !== this.backingHeight) {
+        canvas.height = this.backingHeight;
+      }
+      return this;
+    }
+    planeToScreenInto(x, y, out) {
+      FINITE2(x, "x");
+      FINITE2(y, "y");
+      const DX = x - this.camera.x, DY = y - this.camera.y;
+      out.x = (this._cos * DX + this._sin * DY) * this.camera.zoom + this.width / 2 + this.shakeX;
+      out.y = (-this._sin * DX + this._cos * DY) * this.camera.zoom + this.height / 2 + this.shakeY;
+      return out;
+    }
+    screenToPlaneInto(x, y, out) {
+      FINITE2(x, "x");
+      FINITE2(y, "y");
+      const DX = (x - this.width / 2 - this.shakeX) / this.camera.zoom, DY = (y - this.height / 2 - this.shakeY) / this.camera.zoom;
+      out.x = this._cos * DX - this._sin * DY + this.camera.x;
+      out.y = this._sin * DX + this._cos * DY + this.camera.y;
+      return out;
+    }
+    worldToScreenInto(x, y, z, out) {
+      this.projection.projectInto(x, y, z, this._point);
+      return this.planeToScreenInto(this._point.x, this._point.y, out);
+    }
+    clientToScreenInto(x, y, out) {
+      out.x = FINITE2(x, "x") - this.left;
+      out.y = FINITE2(y, "y") - this.top;
+      return out;
+    }
+    screenToClientInto(x, y, out) {
+      out.x = FINITE2(x, "x") + this.left;
+      out.y = FINITE2(y, "y") + this.top;
+      return out;
+    }
+    screenToBackingInto(x, y, out) {
+      out.x = FINITE2(x, "x") * this.backingWidth / this.width;
+      out.y = FINITE2(y, "y") * this.backingHeight / this.height;
+      return out;
+    }
+    /** Exact flat inverse, or caller terrain intersection hook (returns boolean). No hidden iterative solver. */
+    screenToGroundInto(x, y, out, { z = 0, intersect = null } = {}) {
+      this.screenToPlaneInto(x, y, this._point);
+      if (intersect !== null) {
+        if (typeof intersect !== "function") {
+          throw new TypeError("intersect must be a function");
+        }
+        return intersect(this._point.x, this._point.y, this.projection, out);
+      }
+      this.projection.groundInto(this._point.x, this._point.y, out, z);
+      return true;
+    }
+  };
+
+  // modules/juice/index.js
+  var FINITE3 = (n, name) => {
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return n;
+  };
+  var NON_NEGATIVE2 = (n, name) => {
+    FINITE3(n, name);
+    if (n < 0) {
+      throw new RangeError(`${name} must be non-negative`);
+    }
+    return n;
+  };
+  var CLAMP01 = (n) => Math.min(1, Math.max(0, n));
+  var POSE_FIELDS = Object.freeze(["x", "y", "z", "rotation", "scaleX", "scaleY", "phase"]);
+  var POSE_DEFAULTS = Object.freeze({ x: 0, y: 0, z: 0, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 });
+  function readPose(pose, out) {
+    for (const FIELD of POSE_FIELDS) {
+      const VALUE = pose?.[FIELD];
+      out[FIELD] = VALUE === void 0 ? POSE_DEFAULTS[FIELD] : FINITE3(VALUE, `pose.${FIELD}`);
+    }
+    return out;
+  }
+  var EASINGS = Object.freeze({
+    linear: (t) => CLAMP01(t),
+    easeInCubic: (t) => {
+      const U = CLAMP01(t);
+      return U * U * U;
+    },
+    easeOutCubic: (t) => {
+      const U = 1 - CLAMP01(t);
+      return 1 - U * U * U;
+    },
+    easeInOutCubic: (t) => {
+      const U = CLAMP01(t);
+      return U < 0.5 ? 4 * U * U * U : 1 - Math.pow(-2 * U + 2, 3) / 2;
+    },
+    easeOutBack: (t) => {
+      const U = CLAMP01(t) - 1;
+      return 1 + 2.70158 * U * U * U + 1.70158 * U * U;
+    },
+    easeOutElastic: (t) => {
+      const U = CLAMP01(t);
+      if (U === 0 || U === 1) {
+        return U;
+      }
+      return Math.pow(2, -10 * U) * Math.sin((U * 10 - 0.75) * (2 * Math.PI) / 3) + 1;
+    }
+  });
+  var Spring = class {
+    constructor({ value = 0, target = value, stiffness = 170, damping = 14 } = {}) {
+      this.value = FINITE3(value, "value");
+      this.target = FINITE3(target, "target");
+      this.stiffness = NON_NEGATIVE2(stiffness, "stiffness");
+      this.damping = NON_NEGATIVE2(damping, "damping");
+      this.velocity = 0;
+    }
+    setTarget(target) {
+      this.target = FINITE3(target, "target");
+      return this;
+    }
+    /** 속도를 직접 준다(타격 임펄스 등). */
+    impulse(velocity) {
+      this.velocity += FINITE3(velocity, "velocity");
+      return this;
+    }
+    snap(value = this.target) {
+      this.value = FINITE3(value, "value");
+      this.velocity = 0;
+      return this;
+    }
+    /** dtMs만큼 전진하고 현재 값을 돌려준다. 큰 dt는 잘게 쪼개 안정성을 지킨다. */
+    update(dtMs) {
+      let remaining = NON_NEGATIVE2(dtMs, "dtMs") / 1e3;
+      while (remaining > 0) {
+        const STEP = Math.min(remaining, 1 / 240);
+        const ACCEL = this.stiffness * (this.target - this.value) - this.damping * this.velocity;
+        this.velocity += ACCEL * STEP;
+        this.value += this.velocity * STEP;
+        remaining -= STEP;
+      }
+      return this.value;
+    }
+    /** 목표 근처에서 사실상 멈췄는지. */
+    get settled() {
+      return Math.abs(this.target - this.value) < 1e-4 && Math.abs(this.velocity) < 1e-3;
+    }
+  };
+  function squashScaleInto(amount, out = {}) {
+    FINITE3(amount, "amount");
+    const CLAMPED = Math.min(0.9, Math.max(-0.9, amount));
+    out.scaleX = 1 + CLAMPED;
+    out.scaleY = 1 / (1 + CLAMPED);
+    return out;
+  }
+  function breathingScaleInto(timeMs, { rateHz = 0.25, amount = 0.02 } = {}, out = {}) {
+    FINITE3(timeMs, "timeMs");
+    NON_NEGATIVE2(rateHz, "rateHz");
+    FINITE3(amount, "amount");
+    const WAVE = Math.sin(timeMs / 1e3 * rateHz * 2 * Math.PI) * amount;
+    out.scaleX = 1 - WAVE;
+    out.scaleY = 1 + WAVE;
+    return out;
+  }
+  function tiltForVelocity(vx, { maxTilt = 0.18, speedForMax = 300 } = {}) {
+    FINITE3(vx, "vx");
+    NON_NEGATIVE2(maxTilt, "maxTilt");
+    if (!(speedForMax > 0)) {
+      throw new RangeError("speedForMax must be positive");
+    }
+    return Math.max(-maxTilt, Math.min(maxTilt, vx / speedForMax * maxTilt));
+  }
+  var JuiceActor = class {
+    constructor({
+      flashMs = 90,
+      hitstopMs = 60,
+      blendMs = 50,
+      squash = 0.28,
+      breathing = 0,
+      breathingRateHz = 0.25,
+      tilt = 0,
+      tiltSpeedForMax = 300
+    } = {}) {
+      this.flashMs = NON_NEGATIVE2(flashMs, "flashMs");
+      this.hitstopMs = NON_NEGATIVE2(hitstopMs, "hitstopMs");
+      this.blendMs = NON_NEGATIVE2(blendMs, "blendMs");
+      this.squashAmount = FINITE3(squash, "squash");
+      this.breathing = FINITE3(breathing, "breathing");
+      this.breathingRateHz = NON_NEGATIVE2(breathingRateHz, "breathingRateHz");
+      this.tiltAmount = NON_NEGATIVE2(tilt, "tilt");
+      this.tiltSpeedForMax = tiltSpeedForMax;
+      this.flash = 0;
+      this._flashLeftMs = 0;
+      this._flashTotalMs = 0;
+      this._holdLeftMs = 0;
+      this._capturePending = false;
+      this._held = { ...POSE_DEFAULTS };
+      this._blendLeftMs = 0;
+      this._blendFrom = { ...POSE_DEFAULTS };
+      this._squashSpring = new Spring({ stiffness: 320, damping: 13 });
+      this._tiltSpring = new Spring({ stiffness: 120, damping: 16 });
+      this._timeMs = 0;
+      this._pose = { ...POSE_DEFAULTS };
+      this._scale = { scaleX: 1, scaleY: 1 };
+    }
+    /** 히트스톱으로 표시 포즈가 붙잡혀 있는지. */
+    get holding() {
+      return this._capturePending || this._holdLeftMs > 0;
+    }
+    /** 불리언 플래시만 받는 렌더러용. */
+    get whiteFlash() {
+      return this.flash > 0;
+    }
+    /**
+     * 타격 연출을 시작한다. 이미 붙잡혀 있으면 남은 시간을 늘리기만 하고
+     * 붙잡힌 포즈는 바꾸지 않는다(움직이는 포즈로 갈아타면 튄다).
+     * 옵션으로 이번 타격만 지속시간·세기를 덮을 수 있다.
+     */
+    triggerHit({ flashMs = this.flashMs, hitstopMs = this.hitstopMs, squash = this.squashAmount } = {}) {
+      NON_NEGATIVE2(flashMs, "flashMs");
+      NON_NEGATIVE2(hitstopMs, "hitstopMs");
+      FINITE3(squash, "squash");
+      if (flashMs > 0) {
+        this._flashTotalMs = flashMs;
+        this._flashLeftMs = flashMs;
+        this.flash = 1;
+      }
+      if (hitstopMs > 0) {
+        if (!this.holding) {
+          this._capturePending = true;
+        }
+        this._holdLeftMs = Math.max(this._holdLeftMs, hitstopMs);
+        this._blendLeftMs = 0;
+      }
+      if (squash !== 0) {
+        this._squashSpring.impulse(squash * 14);
+      }
+      return this;
+    }
+    /** 예측 타격이 롤백으로 취소될 때. 붙잡힘·플래시·스쿼시를 즉시 걷는다. */
+    cancelHit() {
+      this._capturePending = false;
+      this._holdLeftMs = 0;
+      this._blendLeftMs = 0;
+      this._flashLeftMs = 0;
+      this.flash = 0;
+      this._squashSpring.snap(0);
+      return this;
+    }
+    /** 이동 속도(게임 단위/s)를 기울기 목표로 준다. tilt 옵션이 0이면 무시된다. */
+    setVelocity(vx) {
+      if (this.tiltAmount > 0) {
+        this._tiltSpring.setTarget(
+          tiltForVelocity(vx, { maxTilt: this.tiltAmount, speedForMax: this.tiltSpeedForMax })
+        );
+      }
+      return this;
+    }
+    /**
+     * dtMs만큼 연출을 전진시키고 표시 포즈를 out에 쓴다.
+     * pose는 게임이 보간한 현재 포즈이며 바꾸지 않는다.
+     */
+    update(dtMs, pose, out = {}) {
+      NON_NEGATIVE2(dtMs, "dtMs");
+      const CURRENT = readPose(pose, this._pose);
+      if (this._capturePending) {
+        Object.assign(this._held, CURRENT);
+        this._capturePending = false;
+      }
+      if (this._flashLeftMs > 0) {
+        this._flashLeftMs = Math.max(0, this._flashLeftMs - dtMs);
+        this.flash = this._flashTotalMs > 0 ? this._flashLeftMs / this._flashTotalMs : 0;
+      }
+      let base = CURRENT;
+      if (this._holdLeftMs > 0) {
+        this._holdLeftMs -= dtMs;
+        base = this._held;
+        if (this._holdLeftMs <= 0) {
+          this._holdLeftMs = 0;
+          Object.assign(this._blendFrom, this._held);
+          this._blendLeftMs = this.blendMs;
+        }
+      } else if (this._blendLeftMs > 0) {
+        this._blendLeftMs = Math.max(0, this._blendLeftMs - dtMs);
+        const T = this.blendMs > 0 ? 1 - this._blendLeftMs / this.blendMs : 1;
+        const K = EASINGS.easeInOutCubic(T);
+        for (const FIELD of POSE_FIELDS) {
+          out[FIELD] = this._blendFrom[FIELD] + (CURRENT[FIELD] - this._blendFrom[FIELD]) * K;
+        }
+        base = null;
+      }
+      if (base) {
+        for (const FIELD of POSE_FIELDS) {
+          out[FIELD] = base[FIELD];
+        }
+      }
+      if (!this.holding) {
+        this._timeMs += dtMs;
+        this._squashSpring.update(dtMs);
+        this._tiltSpring.update(dtMs);
+      }
+      const SQUASH = squashScaleInto(this._squashSpring.value, this._scale);
+      out.scaleX *= SQUASH.scaleX;
+      out.scaleY *= SQUASH.scaleY;
+      if (this.breathing !== 0 && !this.holding) {
+        const BREATH = breathingScaleInto(
+          this._timeMs,
+          { rateHz: this.breathingRateHz, amount: this.breathing },
+          this._scale
+        );
+        out.scaleX *= BREATH.scaleX;
+        out.scaleY *= BREATH.scaleY;
+      }
+      out.rotation += this._tiltSpring.value;
+      out.flash = this.flash;
+      return out;
+    }
+  };
+  function createJuiceHitAdapter({ actorFor, onHit = null } = {}) {
+    if (typeof actorFor !== "function") {
+      throw new TypeError("actorFor must be a function");
+    }
+    return {
+      reversible: true,
+      start(event) {
+        const ACTOR = actorFor(event.entityId, event);
+        if (!ACTOR) {
+          return null;
+        }
+        const PAYLOAD = event.payload ?? {};
+        ACTOR.triggerHit({
+          flashMs: PAYLOAD.flashMs,
+          hitstopMs: PAYLOAD.hitstopMs,
+          squash: PAYLOAD.squash
+        });
+        onHit?.(event, ACTOR);
+        return ACTOR;
+      },
+      stop(actor) {
+        actor?.cancelHit();
+      }
+    };
+  }
+
+  // modules/object-pool/index.js
+  var ObjectPool = class {
+    #create;
+    #reset;
+    #max;
+    #free = [];
+    /**
+     * 설정은 생성할 때만 검사합니다. 객체의 소유권/타입은 호출자가 보장합니다.
+     * @param {() => T} create 새 객체를 반환하는 factory
+     * @param {((item: T) => void) | null} [reset=null] 반납 시 상태/외부 참조 정리
+     * @param {number} [max=256] 보관할 유휴 객체 수의 상한 (활성 개수 제한 아님)
+     */
+    constructor(create, reset = null, max = 256) {
+      if (typeof create !== "function") {
+        throw new TypeError("ObjectPool create must be a function.");
+      }
+      if (reset !== null && typeof reset !== "function") {
+        throw new TypeError("ObjectPool reset must be a function or null.");
+      }
+      if (!Number.isSafeInteger(max) || max < 0) {
+        throw new RangeError("ObjectPool max must be a non-negative safe integer.");
+      }
+      this.#create = create;
+      this.#reset = reset;
+      this.#max = max;
+    }
+    /** @returns {T} 유휴 객체 또는 새 객체. 대여 뒤 필요한 초기화는 호출자가 수행합니다. */
+    acquire() {
+      return this.#free.length ? this.#free.pop() : this.#create();
+    }
+    /**
+     * 이 풀에서 대여한 객체를 정확히 한 번 반납합니다. 이후 참조 사용은 금지합니다.
+     * null/undefined는 무시합니다. reset은 상한 초과로 버리는 객체에도 실행합니다.
+     * @param {T | null | undefined} item
+     */
+    release(item) {
+      if (item == null) {
+        return;
+      }
+      if (this.#reset) {
+        this.#reset(item);
+      }
+      if (this.#free.length < this.#max) {
+        this.#free.push(item);
+      }
+    }
+    /** 유휴 참조만 비웁니다. 대여 중인 객체를 reset/회수하거나 풀을 폐기하지 않습니다. */
+    clear() {
+      this.#free.length = 0;
+    }
+  };
+
+  // modules/particles/index.js
+  var FINITE4 = (n, name) => {
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return n;
+  };
+  var NON_NEGATIVE3 = (n, name) => {
+    FINITE4(n, name);
+    if (n < 0) {
+      throw new RangeError(`${name} must be non-negative`);
+    }
+    return n;
+  };
+  var POSITIVE_INT = (n, name) => {
+    if (!Number.isSafeInteger(n) || n < 1) {
+      throw new RangeError(`${name} must be a positive integer`);
+    }
+    return n;
+  };
+  var RANGE = (value, random, name) => {
+    if (Array.isArray(value)) {
+      const [MIN, MAX] = value;
+      FINITE4(MIN, name);
+      FINITE4(MAX, name);
+      return MIN + (MAX - MIN) * random();
+    }
+    return FINITE4(value, name);
+  };
+  var COLOR = (value, name) => {
+    if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
+      throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+    }
+    return value;
+  };
+  var SHAPES = Object.freeze({ circle: 0, spark: 1, square: 2, ring: 3 });
+  var BLENDS = Object.freeze({ alpha: 0, additive: 1 });
+  var TEXELS_PER_PARTICLE = 6;
+  var REBASE_MS = 36e5;
+  var PARTICLE_PRESETS = Object.freeze({
+    landingDust: Object.freeze({
+      count: 14,
+      lifeMs: [350, 700],
+      speed: [30, 110],
+      angle: -Math.PI / 2,
+      spread: Math.PI * 0.9,
+      gravity: [0, -60],
+      drag: 2.2,
+      size: [7, 14],
+      sizeEnd: [16, 26],
+      color: [0.55, 0.48, 0.38],
+      colorEnd: [0.45, 0.4, 0.33],
+      alpha: 0.4,
+      alphaEnd: 0,
+      shape: "circle",
+      blend: "alpha",
+      originJitter: 10
+    }),
+    hitSpark: Object.freeze({
+      count: 16,
+      lifeMs: [140, 320],
+      speed: [160, 460],
+      spread: Math.PI * 2,
+      gravity: [0, 500],
+      drag: 1.2,
+      size: [2.5, 4],
+      sizeEnd: [0.5, 1],
+      color: [2.6, 1.7, 0.55],
+      colorEnd: [1.8, 0.5, 0.12],
+      alpha: 1,
+      alphaEnd: 0,
+      shape: "spark",
+      blend: "additive",
+      stretch: 3.2,
+      priority: 1
+    }),
+    explosion: Object.freeze({
+      count: 90,
+      lifeMs: [400, 1100],
+      speed: [40, 380],
+      spread: Math.PI * 2,
+      gravity: [0, 160],
+      drag: 1.6,
+      size: [5, 13],
+      sizeEnd: [1, 3],
+      color: [2.8, 1.35, 0.4],
+      colorEnd: [0.9, 0.18, 0.05],
+      alpha: 1,
+      alphaEnd: 0,
+      shape: "circle",
+      blend: "additive",
+      wobble: 26,
+      priority: 2,
+      originJitter: 8
+    })
+  });
+  var TRAIL_PRESETS = Object.freeze({
+    dash: Object.freeze({
+      width: 16,
+      lifeMs: 260,
+      color: [0.55, 0.85, 1.6],
+      alpha: 0.55,
+      blend: "additive",
+      minDistance: 6
+    }),
+    projectile: Object.freeze({
+      width: 7,
+      lifeMs: 420,
+      color: [1.9, 1.15, 0.4],
+      alpha: 0.8,
+      blend: "additive",
+      minDistance: 4
+    })
+  });
+  function screenViewInto(width, height, out = new Float32Array(9)) {
+    if (!(width > 0) || !(height > 0)) {
+      throw new RangeError("width and height must be positive");
+    }
+    out.set([2 / width, 0, 0, 0, -2 / height, 0, -1, 1, 1]);
+    return out;
+  }
+  var PARTICLE_VERTEX = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+in float a_instance;
+uniform highp sampler2D u_params;
+uniform float u_time;
+uniform float u_blend;
+uniform int u_perRow;
+uniform mat3 u_view;
+out vec2 v_uv;
+out vec4 v_color;
+out float v_shape;
+vec4 param(int slot, int index) {
+    int col = (slot % u_perRow) * ${TEXELS_PER_PARTICLE} + index;
+    return texelFetch(u_params, ivec2(col, slot / u_perRow), 0);
+}
+void main() {
+    int slot = gl_InstanceID;
+    vec4 p0 = param(slot, 0);
+    vec4 p1 = param(slot, 1);
+    vec4 p2 = param(slot, 2);
+    vec4 p3 = param(slot, 3);
+    vec4 p4 = param(slot, 4);
+    vec4 p5 = param(slot, 5);
+    float age = u_time - p1.x;
+    float life = p1.y;
+    if (life <= 0.0 || age < 0.0 || age > life || p5.y != u_blend) {
+        gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
+        v_uv = vec2(0.0);
+        v_color = vec4(0.0);
+        v_shape = 0.0;
+        return;
+    }
+    float t = age / life;
+    vec2 origin = p0.xy;
+    vec2 velocity0 = p0.zw;
+    vec2 gravity = p4.xy;
+    float drag = p4.z;
+    vec2 pos;
+    vec2 velocity;
+    if (drag < 0.0001) {
+        pos = origin + velocity0 * age + 0.5 * gravity * age * age;
+        velocity = velocity0 + gravity * age;
+    } else {
+        float decay = exp(-drag * age);
+        float travelled = (1.0 - decay) / drag;
+        pos = origin + velocity0 * travelled + gravity * (age / drag - travelled / drag);
+        velocity = velocity0 * decay + gravity * travelled;
+    }
+    // 씨앗 흔들림: 슬롯과 탄생 시각 해시로 파티클마다 다른 위상을 만든다.
+    float seed = fract(sin(float(slot) * 12.9898 + p1.x * 78.233) * 43758.5453);
+    float wobble = p4.w;
+    if (wobble > 0.0) {
+        float phase = seed * 6.2831853 + age * (5.0 + seed * 5.0);
+        pos += vec2(sin(phase), cos(phase * 0.9)) * wobble * t;
+    }
+    float size = mix(p1.z, p1.w, t);
+    float rotation = seed * 6.2831853 + p5.z * age;
+    vec2 scale = vec2(size);
+    if (p5.w > 0.0 && dot(velocity, velocity) > 1.0) {
+        // 늘어남: 속도 방향으로 길게. 스파크가 선처럼 보인다.
+        rotation = atan(velocity.y, velocity.x);
+        scale = vec2(size * p5.w, size);
+    }
+    float c = cos(rotation);
+    float s = sin(rotation);
+    vec2 local = a_corner * scale;
+    vec2 world = pos + vec2(local.x * c - local.y * s, local.x * s + local.y * c);
+    vec3 clip = u_view * vec3(world, 1.0);
+    gl_Position = vec4(clip.xy, 0.0, 1.0);
+    v_uv = a_corner;
+    v_color = vec4(mix(p2.rgb, p3.rgb, t), mix(p2.a, p3.a, t));
+    v_shape = p5.x;
+}
+`;
+  var PARTICLE_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+in vec4 v_color;
+in float v_shape;
+out vec4 fragColor;
+void main() {
+    float d = length(v_uv);
+    float a;
+    if (v_shape < 0.5) {
+        // circle: 부드러운 원형 그라데이션
+        a = smoothstep(1.0, 0.15, d);
+    } else if (v_shape < 1.5) {
+        // spark: 가로로 긴 다이아몬드
+        a = smoothstep(1.0, 0.0, abs(v_uv.x)) * smoothstep(1.0, 0.0, abs(v_uv.y) * 2.2);
+    } else if (v_shape < 2.5) {
+        // square: 모서리가 부드러운 사각형
+        vec2 q = abs(v_uv);
+        a = smoothstep(1.0, 0.75, max(q.x, q.y));
+    } else {
+        // ring: 퍼지는 고리
+        a = smoothstep(0.32, 0.0, abs(d - 0.68));
+    }
+    a *= v_color.a;
+    if (a <= 0.001) {
+        discard;
+    }
+    fragColor = vec4(v_color.rgb * a, a);
+}
+`;
+  var TRAIL_VERTEX = `#version 300 es
+precision highp float;
+in vec2 a_pos;
+in vec4 a_color;
+in float a_edge;
+uniform mat3 u_view;
+out vec4 v_color;
+out float v_edge;
+void main() {
+    vec3 clip = u_view * vec3(a_pos, 1.0);
+    gl_Position = vec4(clip.xy, 0.0, 1.0);
+    v_color = a_color;
+    v_edge = a_edge;
+}
+`;
+  var TRAIL_FRAGMENT = `#version 300 es
+precision highp float;
+in vec4 v_color;
+in float v_edge;
+out vec4 fragColor;
+void main() {
+    float a = v_color.a * (1.0 - abs(v_edge));
+    if (a <= 0.001) {
+        discard;
+    }
+    fragColor = vec4(v_color.rgb * a, a);
+}
+`;
+  var QUAD = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
+  var TRAIL_MAX_POINTS = 64;
+  var ParticleTrail = class {
+    constructor(system) {
+      this._system = system;
+      this._points = new Float32Array(TRAIL_MAX_POINTS * 2);
+      this._birthMs = new Float64Array(TRAIL_MAX_POINTS);
+      this._head = 0;
+      this._count = 0;
+      this._released = false;
+      this.width = 8;
+      this.lifeMs = 300;
+      this.color = [1, 1, 1];
+      this.alpha = 0.6;
+      this.blend = 1;
+      this.minDistance = 4;
+    }
+    /** 아직 그릴 잔상이 남아 있는지. */
+    get alive() {
+      return this._count > 0;
+    }
+    push(x, y) {
+      FINITE4(x, "x");
+      FINITE4(y, "y");
+      if (this._released) {
+        return this;
+      }
+      if (this._count > 0) {
+        const LAST = (this._head + this._count - 1) % TRAIL_MAX_POINTS;
+        const DX = x - this._points[LAST * 2];
+        const DY = y - this._points[LAST * 2 + 1];
+        if (DX * DX + DY * DY < this.minDistance * this.minDistance) {
+          return this;
+        }
+      }
+      const AT = (this._head + this._count) % TRAIL_MAX_POINTS;
+      this._points[AT * 2] = x;
+      this._points[AT * 2 + 1] = y;
+      this._birthMs[AT] = this._system._nowMs;
+      if (this._count < TRAIL_MAX_POINTS) {
+        this._count += 1;
+      } else {
+        this._head = (this._head + 1) % TRAIL_MAX_POINTS;
+      }
+      return this;
+    }
+    /** 새 점을 받지 않고 남은 잔상만 수명대로 사라지게 한다. */
+    release() {
+      this._released = true;
+      return this;
+    }
+    /** 잔상까지 즉시 지우고 슬롯을 반납한다. */
+    cancel() {
+      this._count = 0;
+      this._released = true;
+      this._system._recycleTrail(this);
+      return this;
+    }
+    _expire(nowMs) {
+      while (this._count > 0 && nowMs - this._birthMs[this._head] > this.lifeMs) {
+        this._head = (this._head + 1) % TRAIL_MAX_POINTS;
+        this._count -= 1;
+      }
+    }
+    _reset() {
+      this._head = 0;
+      this._count = 0;
+      this._released = false;
+    }
+  };
+  var ParticleSystem = class {
+    constructor(device, { capacity, trailCapacity, preset = null, random = Math.random } = {}) {
+      if (!device?.createPipeline || !device?.createDataTexture || device.state !== "ready" || device.active) {
+        throw new TypeError("A ready WebGLDevice outside a frame is required");
+      }
+      if (typeof random !== "function") {
+        throw new TypeError("random must be a function");
+      }
+      this.device = device;
+      this.capacity = POSITIVE_INT(capacity ?? preset?.particleLimit ?? 2e3, "capacity");
+      this.trailCapacity = POSITIVE_INT(trailCapacity ?? preset?.trailLimit ?? 24, "trailCapacity");
+      this._random = random;
+      this._nowMs = 0;
+      this._cursor = 0;
+      this._highWater = 0;
+      this._nextGroup = 1;
+      this._spawned = 0;
+      this._evicted = 0;
+      this._rejected = 0;
+      this._trailRejected = 0;
+      this._disposed = false;
+      this._deathMs = new Float64Array(this.capacity);
+      this._birthMs = new Float64Array(this.capacity);
+      this._priority = new Uint8Array(this.capacity);
+      this._group = new Int32Array(this.capacity);
+      const MAX_TEXTURE = device.maxTextureSize ?? 2048;
+      this._perRow = Math.max(1, Math.min(128, Math.floor(MAX_TEXTURE / TEXELS_PER_PARTICLE)));
+      this._rows = Math.ceil(this.capacity / this._perRow);
+      this._texWidth = this._perRow * TEXELS_PER_PARTICLE;
+      this._shadow = new Float32Array(this._texWidth * this._rows * 4);
+      this._trails = [];
+      this._trailPool = new ObjectPool(
+        () => new ParticleTrail(this),
+        (trail) => trail._reset(),
+        this.trailCapacity
+      );
+      this._trailVertices = new Float32Array(this.trailCapacity * (TRAIL_MAX_POINTS - 1) * 6 * 7);
+      this._restoreCount = device.stats?.restores ?? 0;
+      try {
+        this._params = device.createDataTexture(this._texWidth, this._rows, { data: this._shadow });
+        this._quadBuffer = device.createVertexBuffer({ capacityBytes: QUAD.byteLength });
+        device.uploadVertices(this._quadBuffer, QUAD);
+        this._instanceBuffer = device.createVertexBuffer({ capacityBytes: this.capacity * 4 });
+        device.uploadVertices(this._instanceBuffer, new Float32Array(this.capacity));
+        this._trailBuffer = device.createVertexBuffer({ capacityBytes: this._trailVertices.byteLength });
+        this._particlePipeline = device.createPipeline({
+          vertex: PARTICLE_VERTEX,
+          fragment: PARTICLE_FRAGMENT,
+          stride: 8,
+          instanceStride: 4,
+          attributes: [
+            { name: "a_corner", size: 2, offset: 0 },
+            { name: "a_instance", size: 1, offset: 0, source: "instance" }
+          ],
+          uniforms: { u_params: "1i", u_time: "1f", u_blend: "1f", u_perRow: "1i", u_view: "matrix3fv" }
+        });
+        this._trailPipeline = device.createPipeline({
+          vertex: TRAIL_VERTEX,
+          fragment: TRAIL_FRAGMENT,
+          stride: 28,
+          attributes: [
+            { name: "a_pos", size: 2, offset: 0 },
+            { name: "a_color", size: 4, offset: 8 },
+            { name: "a_edge", size: 1, offset: 24 }
+          ],
+          uniforms: { u_view: "matrix3fv" }
+        });
+      } catch (error) {
+        this.dispose();
+        throw error;
+      }
+    }
+    /** 예산 사용 현황. evicted·rejected가 늘면 프리셋 개수나 티어를 조정할 신호다. */
+    get stats() {
+      let alive = 0;
+      for (let slot = 0; slot < this.capacity; slot++) {
+        if (this._deathMs[slot] > this._nowMs && this._birthMs[slot] <= this._nowMs) {
+          alive += 1;
+        }
+      }
+      return {
+        alive,
+        capacity: this.capacity,
+        spawned: this._spawned,
+        evicted: this._evicted,
+        rejected: this._rejected,
+        trails: this._trails.length,
+        trailCapacity: this.trailCapacity,
+        trailRejected: this._trailRejected
+      };
+    }
+    /**
+     * 버스트 하나를 뿌리고 그룹 id를 돌려준다(취소용). spec은 프리셋 이름
+     * 또는 스펙 객체이며 overrides가 그 위에 덮인다.
+     * count·lifeMs·speed·size·sizeEnd·spin은 숫자 또는 [min, max] 구간이다.
+     * angle·spread는 라디안, gravity는 [x, y] 또는 y 스칼라, drag는 1/s,
+     * color·colorEnd는 선형 [r, g, b](1 초과 시 블룸), shape는
+     * circle|spark|square|ring, blend는 alpha|additive다.
+     */
+    spawn(spec, x, y, overrides = {}) {
+      this._assertUsable();
+      FINITE4(x, "x");
+      FINITE4(y, "y");
+      const BASE2 = typeof spec === "string" ? PARTICLE_PRESETS[spec] : spec;
+      if (!BASE2 || typeof BASE2 !== "object") {
+        throw new RangeError(`unknown particle preset: ${spec}`);
+      }
+      const S = { ...BASE2, ...overrides };
+      const COUNT = POSITIVE_INT(Math.round(RANGE(S.count ?? 12, this._random, "count")), "count");
+      const SHAPE = SHAPES[S.shape ?? "circle"];
+      if (SHAPE === void 0) {
+        throw new RangeError(`unknown particle shape: ${S.shape}`);
+      }
+      const BLEND = BLENDS[S.blend ?? "alpha"];
+      if (BLEND === void 0) {
+        throw new RangeError(`unknown particle blend: ${S.blend}`);
+      }
+      const COLOR0 = COLOR(S.color ?? [1, 1, 1], "color");
+      const COLOR1 = COLOR(S.colorEnd ?? COLOR0, "colorEnd");
+      const GRAVITY = Array.isArray(S.gravity) ? S.gravity : [0, S.gravity ?? 0];
+      FINITE4(GRAVITY[0], "gravity[0]");
+      FINITE4(GRAVITY[1], "gravity[1]");
+      const ANGLE = FINITE4(S.angle ?? -Math.PI / 2, "angle");
+      const SPREAD = NON_NEGATIVE3(S.spread ?? Math.PI * 2, "spread");
+      const DRAG = NON_NEGATIVE3(S.drag ?? 0, "drag");
+      const ALPHA0 = FINITE4(S.alpha ?? 1, "alpha");
+      const ALPHA1 = FINITE4(S.alphaEnd ?? 0, "alphaEnd");
+      const STRETCH = NON_NEGATIVE3(S.stretch ?? 0, "stretch");
+      const WOBBLE = NON_NEGATIVE3(S.wobble ?? 0, "wobble");
+      const JITTER = NON_NEGATIVE3(S.originJitter ?? 0, "originJitter");
+      const PRIORITY = Math.min(255, Math.max(0, Math.round(S.priority ?? 0)));
+      const GROUP = this._nextGroup;
+      this._nextGroup += 1;
+      const WRITTEN = [];
+      for (let i = 0; i < COUNT; i++) {
+        const SLOT = this._takeSlot(PRIORITY, GROUP);
+        if (SLOT < 0) {
+          this._rejected += COUNT - i;
+          break;
+        }
+        const LIFE_MS = Math.max(1, RANGE(S.lifeMs ?? 500, this._random, "lifeMs"));
+        const SPEED = RANGE(S.speed ?? 120, this._random, "speed");
+        const DIRECTION = ANGLE + (this._random() - 0.5) * SPREAD;
+        const SIZE0 = Math.max(0, RANGE(S.size ?? 6, this._random, "size"));
+        const SIZE1 = Math.max(0, RANGE(S.sizeEnd ?? SIZE0, this._random, "sizeEnd"));
+        const SPIN = RANGE(S.spin ?? 0, this._random, "spin");
+        const OX = x + (this._random() - 0.5) * 2 * JITTER;
+        const OY = y + (this._random() - 0.5) * 2 * JITTER;
+        this._writeSlot(SLOT, [
+          OX,
+          OY,
+          Math.cos(DIRECTION) * SPEED,
+          Math.sin(DIRECTION) * SPEED,
+          this._nowMs / 1e3,
+          LIFE_MS / 1e3,
+          SIZE0,
+          SIZE1,
+          COLOR0[0],
+          COLOR0[1],
+          COLOR0[2],
+          ALPHA0,
+          COLOR1[0],
+          COLOR1[1],
+          COLOR1[2],
+          ALPHA1,
+          GRAVITY[0],
+          GRAVITY[1],
+          DRAG,
+          WOBBLE,
+          SHAPE,
+          BLEND,
+          SPIN,
+          STRETCH
+        ]);
+        this._birthMs[SLOT] = this._nowMs;
+        this._deathMs[SLOT] = this._nowMs + LIFE_MS;
+        this._priority[SLOT] = PRIORITY;
+        this._group[SLOT] = GROUP;
+        this._spawned += 1;
+        WRITTEN.push(SLOT);
+      }
+      this._uploadSlots(WRITTEN);
+      return GROUP;
+    }
+    /**
+     * 그룹 파티클을 거칠게 취소한다(롤백 예측 취소용). 이미 밀려나
+     * 재사용된 슬롯은 건드리지 않는다. 정밀한 되돌림이 아니라
+     * "그 버스트를 지금 지운다" 수준이며 그걸로 충분하다는 전제다.
+     */
+    cancelGroup(group) {
+      this._assertUsable();
+      const WRITTEN = [];
+      for (let slot = 0; slot < this.capacity; slot++) {
+        if (this._group[slot] === group && this._deathMs[slot] > this._nowMs) {
+          this._deathMs[slot] = this._nowMs;
+          const AT = this._slotOffset(slot) + 4;
+          this._shadow[AT + 1] = 0;
+          WRITTEN.push(slot);
+        }
+      }
+      this._uploadSlots(WRITTEN);
+      return WRITTEN.length;
+    }
+    /** 트레일 슬롯을 빌린다. 예산이 차면 null을 돌려주고 stats에 남긴다. */
+    createTrail(spec = "dash", overrides = {}) {
+      this._assertUsable();
+      const BASE2 = typeof spec === "string" ? TRAIL_PRESETS[spec] : spec;
+      if (!BASE2 || typeof BASE2 !== "object") {
+        throw new RangeError(`unknown trail preset: ${spec}`);
+      }
+      if (this._trails.length >= this.trailCapacity) {
+        this._trailRejected += 1;
+        return null;
+      }
+      const S = { ...BASE2, ...overrides };
+      const BLEND = BLENDS[S.blend ?? "additive"];
+      if (BLEND === void 0) {
+        throw new RangeError(`unknown trail blend: ${S.blend}`);
+      }
+      const TRAIL = this._trailPool.acquire();
+      TRAIL.width = NON_NEGATIVE3(S.width ?? 8, "width");
+      TRAIL.lifeMs = Math.max(1, NON_NEGATIVE3(S.lifeMs ?? 300, "lifeMs"));
+      TRAIL.color = [...COLOR(S.color ?? [1, 1, 1], "color")];
+      TRAIL.alpha = FINITE4(S.alpha ?? 0.6, "alpha");
+      TRAIL.blend = BLEND;
+      TRAIL.minDistance = NON_NEGATIVE3(S.minDistance ?? 4, "minDistance");
+      this._trails.push(TRAIL);
+      return TRAIL;
+    }
+    /** 표현 시간을 전진시킨다. 멈추면 파티클도 멈춘다. */
+    update(dtMs) {
+      this._assertUsable();
+      this._nowMs += NON_NEGATIVE3(dtMs, "dtMs");
+      if (this._nowMs > REBASE_MS) {
+        this._rebase();
+      }
+      for (let i = this._trails.length - 1; i >= 0; i--) {
+        const TRAIL = this._trails[i];
+        TRAIL._expire(this._nowMs);
+        if (TRAIL._released && TRAIL._count === 0) {
+          this._trails.splice(i, 1);
+          this._trailPool.release(TRAIL);
+        }
+      }
+      return this;
+    }
+    /**
+     * 활성 프레임 안에서 그린다. view는 월드→클립 mat3(열 우선 9개)이며
+     * 화면 픽셀 좌표면 screenViewInto를 쓴다. 트레일 → 알파 파티클 →
+     * 가산 파티클 순서로 최대 4 draw다.
+     */
+    draw(view) {
+      this._assertUsable();
+      if (!this.device.active) {
+        throw new Error("draw requires an active frame");
+      }
+      if (!view || view.length !== 9 || ![...view].every(Number.isFinite)) {
+        throw new TypeError("view must be a mat3 of 9 finite numbers");
+      }
+      const RESTORES = this.device.stats?.restores ?? 0;
+      if (RESTORES !== this._restoreCount) {
+        this.device.uploadVertices(this._quadBuffer, QUAD);
+        this.device.uploadVertices(this._instanceBuffer, new Float32Array(this.capacity));
+        this._restoreCount = RESTORES;
+      }
+      let draws = 0;
+      draws += this._drawTrails(view);
+      if (this._highWater > 0) {
+        for (const BLEND of [0, 1]) {
+          this.device.draw({
+            pipeline: this._particlePipeline,
+            buffer: this._quadBuffer,
+            instanceBuffer: this._instanceBuffer,
+            instances: this._highWater,
+            count: 6,
+            uniforms: {
+              u_params: 0,
+              u_time: this._nowMs / 1e3,
+              u_blend: BLEND,
+              u_perRow: this._perRow,
+              u_view: view
+            },
+            textures: [this._params],
+            blend: BLEND === 1 ? "lighter" : "source-over"
+          });
+          draws += 1;
+        }
+      }
+      return draws;
+    }
+    /** 모든 파티클과 트레일을 지운다(장면 전환용). 누적 통계는 유지한다. */
+    clear() {
+      this._assertUsable();
+      this._deathMs.fill(0);
+      this._group.fill(0);
+      for (let slot = 0; slot < this.capacity; slot++) {
+        this._shadow[this._slotOffset(slot) + 5] = 0;
+      }
+      this.device.updateDataTexture(this._params, this._shadow);
+      for (const TRAIL of this._trails) {
+        this._trailPool.release(TRAIL);
+      }
+      this._trails.length = 0;
+      this._cursor = 0;
+      this._highWater = 0;
+      return this;
+    }
+    dispose() {
+      if (this._disposed) {
+        return;
+      }
+      if (this.device.active) {
+        throw new Error("Dispose particles outside a frame");
+      }
+      this._disposed = true;
+      if (this._particlePipeline) {
+        this.device.deletePipeline(this._particlePipeline);
+      }
+      if (this._trailPipeline) {
+        this.device.deletePipeline(this._trailPipeline);
+      }
+      if (this._quadBuffer) {
+        this.device.deleteVertexBuffer(this._quadBuffer);
+      }
+      if (this._instanceBuffer) {
+        this.device.deleteVertexBuffer(this._instanceBuffer);
+      }
+      if (this._trailBuffer) {
+        this.device.deleteVertexBuffer(this._trailBuffer);
+      }
+      if (this._params) {
+        this.device.deleteTexture(this._params);
+      }
+    }
+    _assertUsable() {
+      if (this._disposed) {
+        throw new Error("ParticleSystem is disposed");
+      }
+    }
+    _slotOffset(slot) {
+      const ROW = Math.floor(slot / this._perRow);
+      const COL = slot % this._perRow * TEXELS_PER_PARTICLE;
+      return (ROW * this._texWidth + COL) * 4;
+    }
+    _writeSlot(slot, values) {
+      this._shadow.set(values, this._slotOffset(slot));
+    }
+    // 쓴 슬롯들을 행 구간으로 묶어 부분 업로드한다.
+    _uploadSlots(slots) {
+      if (!slots.length) {
+        return;
+      }
+      const SORTED = [...slots].sort((a, b) => a - b);
+      let start = SORTED[0];
+      let previous = SORTED[0];
+      const FLUSH = (from, to) => {
+        const ROW = Math.floor(from / this._perRow);
+        const COL = from % this._perRow * TEXELS_PER_PARTICLE;
+        const WIDTH = (to - from + 1) * TEXELS_PER_PARTICLE;
+        const AT = (ROW * this._texWidth + COL) * 4;
+        this.device.updateDataTexture(this._params, this._shadow.subarray(AT, AT + WIDTH * 4), {
+          x: COL,
+          y: ROW,
+          width: WIDTH,
+          height: 1
+        });
+      };
+      for (let i = 1; i < SORTED.length; i++) {
+        const SLOT = SORTED[i];
+        const SAME_ROW = Math.floor(SLOT / this._perRow) === Math.floor(previous / this._perRow);
+        if (SLOT !== previous + 1 || !SAME_ROW) {
+          FLUSH(start, previous);
+          start = SLOT;
+        }
+        previous = SLOT;
+      }
+      FLUSH(start, previous);
+    }
+    // 링 커서에서 출발해 죽은 슬롯이나 우선순위가 같거나 낮은 슬롯을 찾는다.
+    // 같은 버스트가 방금 쓴 슬롯은 밀어내지 않는다(버스트가 자기 자신을 먹는 것 방지).
+    _takeSlot(priority, group) {
+      for (let step = 0; step < this.capacity; step++) {
+        const SLOT = (this._cursor + step) % this.capacity;
+        const ALIVE = this._deathMs[SLOT] > this._nowMs;
+        if (ALIVE && this._group[SLOT] === group) {
+          continue;
+        }
+        if (!ALIVE || this._priority[SLOT] <= priority) {
+          if (ALIVE) {
+            this._evicted += 1;
+          }
+          this._cursor = (SLOT + 1) % this.capacity;
+          this._highWater = Math.max(this._highWater, SLOT + 1);
+          return SLOT;
+        }
+      }
+      return -1;
+    }
+    _recycleTrail(trail) {
+      const AT = this._trails.indexOf(trail);
+      if (AT >= 0) {
+        this._trails.splice(AT, 1);
+        this._trailPool.release(trail);
+      }
+    }
+    _rebase() {
+      const OFFSET_MS = this._nowMs;
+      this._nowMs = 0;
+      for (let slot = 0; slot < this.capacity; slot++) {
+        this._birthMs[slot] -= OFFSET_MS;
+        this._deathMs[slot] -= OFFSET_MS;
+        this._shadow[this._slotOffset(slot) + 4] -= OFFSET_MS / 1e3;
+      }
+      for (const TRAIL of this._trails) {
+        for (let i = 0; i < TRAIL._count; i++) {
+          TRAIL._birthMs[(TRAIL._head + i) % TRAIL_MAX_POINTS] -= OFFSET_MS;
+        }
+      }
+      this.device.updateDataTexture(this._params, this._shadow);
+    }
+    _drawTrails(view) {
+      let vertexCount = 0;
+      const RANGES = [];
+      for (const BLEND of [0, 1]) {
+        const START = vertexCount;
+        for (const TRAIL of this._trails) {
+          if (TRAIL.blend !== BLEND || TRAIL._count < 2) {
+            continue;
+          }
+          vertexCount = this._buildRibbon(TRAIL, vertexCount);
+        }
+        if (vertexCount > START) {
+          RANGES.push({ blend: BLEND, first: START, count: vertexCount - START });
+        }
+      }
+      if (!vertexCount) {
+        return 0;
+      }
+      this.device.uploadVertices(this._trailBuffer, this._trailVertices.subarray(0, vertexCount * 7));
+      for (const RANGE2 of RANGES) {
+        this.device.draw({
+          pipeline: this._trailPipeline,
+          buffer: this._trailBuffer,
+          first: RANGE2.first,
+          count: RANGE2.count,
+          uniforms: { u_view: view },
+          blend: RANGE2.blend === 1 ? "lighter" : "source-over"
+        });
+      }
+      return RANGES.length;
+    }
+    _buildRibbon(trail, vertexCount) {
+      const COUNT = trail._count;
+      const POINT = (i) => {
+        const AT = (trail._head + i) % TRAIL_MAX_POINTS;
+        return { x: trail._points[AT * 2], y: trail._points[AT * 2 + 1], birth: trail._birthMs[AT] };
+      };
+      const EDGES = [];
+      for (let i = 0; i < COUNT; i++) {
+        const P = POINT(i);
+        const PREV = POINT(Math.max(0, i - 1));
+        const NEXT = POINT(Math.min(COUNT - 1, i + 1));
+        let dx = NEXT.x - PREV.x;
+        let dy = NEXT.y - PREV.y;
+        const LENGTH = Math.hypot(dx, dy) || 1;
+        dx /= LENGTH;
+        dy /= LENGTH;
+        const AGE_FRACTION = Math.min(1, Math.max(0, (this._nowMs - P.birth) / trail.lifeMs));
+        const HALF_WIDTH = trail.width / 2 * (1 - AGE_FRACTION * 0.75);
+        EDGES.push({
+          lx: P.x - dy * HALF_WIDTH,
+          ly: P.y + dx * HALF_WIDTH,
+          rx: P.x + dy * HALF_WIDTH,
+          ry: P.y - dx * HALF_WIDTH,
+          alpha: trail.alpha * (1 - AGE_FRACTION)
+        });
+      }
+      const WRITE = (x, y, alpha, edge) => {
+        const AT = vertexCount * 7;
+        this._trailVertices[AT] = x;
+        this._trailVertices[AT + 1] = y;
+        this._trailVertices[AT + 2] = trail.color[0];
+        this._trailVertices[AT + 3] = trail.color[1];
+        this._trailVertices[AT + 4] = trail.color[2];
+        this._trailVertices[AT + 5] = alpha;
+        this._trailVertices[AT + 6] = edge;
+        vertexCount += 1;
+      };
+      for (let i = 0; i + 1 < COUNT; i++) {
+        const A = EDGES[i];
+        const B = EDGES[i + 1];
+        WRITE(A.lx, A.ly, A.alpha, -1);
+        WRITE(A.rx, A.ry, A.alpha, 1);
+        WRITE(B.lx, B.ly, B.alpha, -1);
+        WRITE(B.lx, B.ly, B.alpha, -1);
+        WRITE(A.rx, A.ry, A.alpha, 1);
+        WRITE(B.rx, B.ry, B.alpha, 1);
+      }
+      return vertexCount;
+    }
+  };
+
+  // modules/rendering/texture-atlas.js
+  function placeOnShelves(layers, width, height, paddedWidth, paddedHeight) {
+    for (let layer = 0; layer < layers.length; layer++) {
+      const STATE = layers[layer];
+      for (const SHELF of STATE.shelves) {
+        if (SHELF.height >= paddedHeight && SHELF.x + paddedWidth <= width) {
+          const X = SHELF.x;
+          SHELF.x += paddedWidth;
+          return { layer, x: X, y: SHELF.y };
+        }
+      }
+      if (paddedWidth <= width && STATE.usedHeight + paddedHeight <= height) {
+        const SHELF = { y: STATE.usedHeight, height: paddedHeight, x: paddedWidth };
+        STATE.shelves.push(SHELF);
+        STATE.usedHeight += paddedHeight;
+        return { layer, x: 0, y: SHELF.y };
+      }
+    }
+    return null;
+  }
+  var TextureAtlasArray = class {
+    constructor(device, { width = 2048, height = 1024, layers = 2, gutter = 1, filter = "linear", contentKind = "image" } = {}) {
+      if (!device?.createTextureArray || !device.updateTextureRegion) {
+        throw new TypeError("A WebGLDevice with texture arrays is required");
+      }
+      if (!Number.isSafeInteger(gutter) || gutter < 0) {
+        throw new RangeError("gutter must be a non-negative integer");
+      }
+      this.device = device;
+      this.gutter = gutter;
+      this.width = width;
+      this.height = height;
+      this.contentKind = contentKind;
+      this.texture = device.createTextureArray(width, height, layers, { filter, contentKind });
+      this.layerShelves = Array.from({ length: layers }, () => ({ shelves: [], usedHeight: 0 }));
+      this.free = /* @__PURE__ */ new Map();
+      this.regions = /* @__PURE__ */ new Set();
+      this.written = /* @__PURE__ */ new WeakSet();
+      this.disposed = false;
+    }
+    /** Reserves width x height content pixels. Returns the content rectangle, its normalized `uvRect` and its sampling `filter`
+     * (`nearest` snaps the lookup to texel centers in the shader, since the array has one hardware filter). */
+    allocate(width, height, { filter = "linear" } = {}) {
+      this._live();
+      if (filter !== "nearest" && filter !== "linear") {
+        throw new TypeError("filter must be nearest or linear");
+      }
+      if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
+        throw new RangeError("Region size must be positive integers");
+      }
+      const G = this.gutter, PW = width + G * 2, PH = height + G * 2, KEY = `${PW}x${PH}`, REUSED = this.free.get(KEY)?.pop();
+      if (REUSED) {
+        return this._region(REUSED.layer, REUSED.x, REUSED.y, width, height, filter);
+      }
+      const PLACEMENT = placeOnShelves(this.layerShelves, this.width, this.height, PW, PH);
+      if (PLACEMENT) {
+        return this._region(PLACEMENT.layer, PLACEMENT.x, PLACEMENT.y, width, height, filter);
+      }
+      throw new RangeError("Texture atlas array is full");
+    }
+    _region(layer, paddedX, paddedY, width, height, filter) {
+      const G = this.gutter, REGION = Object.freeze({
+        layer,
+        x: paddedX + G,
+        y: paddedY + G,
+        width,
+        height,
+        filter,
+        atlas: this,
+        paddedX,
+        paddedY,
+        uvRect: Object.freeze([
+          (paddedX + G) / this.width,
+          (paddedY + G) / this.height,
+          width / this.width,
+          height / this.height
+        ])
+      });
+      this.regions.add(REGION);
+      return REGION;
+    }
+    /**
+     * Writes the region's pixels. `source` is a DOM image/canvas or `{ width, height, data }` RGBA bytes. A source
+     * of the region size fills it; a smaller source at content offset `x`, `y` updates only that rectangle.
+     * With `extendEdges`, a whole-region byte source also fills the gutter with its edge pixels (clamp-to-edge look).
+     */
+    upload(region, source, { premultiplied = false, extendEdges = false, x = 0, y = 0 } = {}) {
+      this._live();
+      if (!this.regions.has(region)) {
+        throw new TypeError("A live region from this atlas is required");
+      }
+      if (this.contentKind !== "image") {
+        const DATA = source?.data;
+        if (premultiplied || !(DATA instanceof Uint8Array || DATA instanceof Uint8ClampedArray) || DATA.length !== source.width * source.height * 4) {
+          throw new TypeError("Data and sRGB atlases require raw RGBA byte planes");
+        }
+      }
+      if (this.written.has(region) && this.device.active) {
+        this.device.flushBatchers("atlasRegionUpdate");
+      }
+      this.written.add(region);
+      const G = this.gutter, WIDTH = source?.naturalWidth ?? source?.width, HEIGHT = source?.naturalHeight ?? source?.height;
+      if (x !== 0 || y !== 0 || WIDTH !== region.width || HEIGHT !== region.height) {
+        if (extendEdges) {
+          throw new TypeError("extendEdges requires a whole-region upload");
+        }
+        if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || !(x + WIDTH <= region.width) || !(y + HEIGHT <= region.height)) {
+          throw new RangeError("Upload rectangle must lie inside the region");
+        }
+        this.device.updateTextureRegion(this.texture, region.layer, region.x + x, region.y + y, source, {
+          premultiplied
+        });
+        return;
+      }
+      if (source.data === void 0) {
+        if (extendEdges) {
+          throw new TypeError("extendEdges requires RGBA byte data");
+        }
+        this.device.updateTextureRegion(this.texture, region.layer, region.x, region.y, source, { premultiplied });
+        return;
+      }
+      if (!G) {
+        this.device.updateTextureRegion(this.texture, region.layer, region.x, region.y, source, { premultiplied });
+        return;
+      }
+      const PW = region.width + G * 2, PH = region.height + G * 2, PADDED = new Uint8Array(PW * PH * 4);
+      for (let y2 = 0; y2 < PH; y2++) {
+        for (let x2 = 0; x2 < PW; x2++) {
+          const SX = x2 - G, SY = y2 - G;
+          const INSIDE = SX >= 0 && SY >= 0 && SX < region.width && SY < region.height;
+          if (!INSIDE && !extendEdges) {
+            continue;
+          }
+          const FROM = (Math.min(region.height - 1, Math.max(0, SY)) * region.width + Math.min(region.width - 1, Math.max(0, SX))) * 4;
+          PADDED.set(source.data.subarray(FROM, FROM + 4), (y2 * PW + x2) * 4);
+        }
+      }
+      this.device.updateTextureRegion(
+        this.texture,
+        region.layer,
+        region.paddedX,
+        region.paddedY,
+        { width: PW, height: PH, data: PADDED },
+        { premultiplied }
+      );
+    }
+    /**
+     * Frees the region. Its pixels are cleared and the rectangle is reused for the next same-size allocation; when
+     * the last region goes, the array itself is deleted and the device creates a fresh one on next use.
+     */
+    release(region) {
+      if (this.disposed || !this.regions.delete(region)) {
+        return false;
+      }
+      if (!this.regions.size) {
+        this.dispose();
+        return true;
+      }
+      if (this.device.active) {
+        this.device.flushBatchers("atlasRegionRelease");
+      }
+      const G = this.gutter, PW = region.width + G * 2, PH = region.height + G * 2;
+      this.device.clearTextureRegion(this.texture, region.layer, region.paddedX, region.paddedY, PW, PH);
+      const KEY = `${PW}x${PH}`;
+      if (!this.free.has(KEY)) {
+        this.free.set(KEY, []);
+      }
+      this.free.get(KEY).push({ layer: region.layer, x: region.paddedX, y: region.paddedY });
+      return true;
+    }
+    get stats() {
+      return {
+        layers: this.layerShelves.length,
+        liveRegions: this.regions.size,
+        bytes: this.width * this.height * 4 * this.layerShelves.length
+      };
+    }
+    _live() {
+      if (this.disposed) {
+        throw new Error("TextureAtlasArray is disposed");
+      }
+    }
+    dispose() {
+      if (this.disposed) {
+        return false;
+      }
+      this.disposed = true;
+      this.regions.clear();
+      this.device.textureAtlasDisposed(this);
+      return true;
+    }
+  };
+
+  // modules/rendering/device.js
+  var FUNCTIONS = Object.freeze({
+    never: "NEVER",
+    less: "LESS",
+    equal: "EQUAL",
+    lequal: "LEQUAL",
+    greater: "GREATER",
+    notequal: "NOTEQUAL",
+    gequal: "GEQUAL",
+    always: "ALWAYS"
+  });
+  var OPERATIONS = Object.freeze({
+    keep: "KEEP",
+    zero: "ZERO",
+    replace: "REPLACE",
+    increment: "INCR",
+    decrement: "DECR",
+    invert: "INVERT",
+    "increment-wrap": "INCR_WRAP",
+    "decrement-wrap": "DECR_WRAP"
+  });
+  var UNIFORMS = /* @__PURE__ */ new Set([
+    "1f",
+    "2f",
+    "3f",
+    "4f",
+    "1i",
+    "2i",
+    "3i",
+    "4i",
+    "1iv",
+    "1fv",
+    "2fv",
+    "3fv",
+    "4fv",
+    "matrix3fv",
+    "matrix4fv"
+  ]);
+  var BLENDS2 = /* @__PURE__ */ new Set(["source-over", "straight-alpha", "copy", "lighter", "source-in", "destination-in", "max"]);
+  var ALL_COLOR = Object.freeze([true, true, true, true]);
+  var UNIFORM_MATRIX = 0;
+  var UNIFORM_DIRECT = 1;
+  var UNIFORM_SPREAD = 2;
+  var NO_UNIFORMS = Object.freeze({});
+  var NO_TEXTURES = Object.freeze([]);
+  var STENCIL_OPERATION_KEYS = Object.freeze(["fail", "zfail", "pass"]);
+  var STENCIL_INTEGER_KEYS = Object.freeze(["ref", "mask", "writeMask"]);
+  function integer(n, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
+    if (!Number.isSafeInteger(n) || n < min || n > max) {
+      throw new RangeError(`${name}: ${min}..${max}`);
+    }
+  }
+  function finiteArray(value, count, name) {
+    if (!value || value.length !== count || !Array.from(value).every(Number.isFinite)) {
+      throw new TypeError(`${name} needs ${count} finite numbers`);
+    }
+  }
+  function normalizeShader(source, fragment) {
+    if (/^\s*#version\s+300\s+es\b/.test(source)) {
+      return source.trimStart();
+    }
+    if (/^\s*#version\s+100\b/.test(source)) {
+      source = source.replace(/^\s*#version\s+100[^\r\n]*(?:\r?\n|$)/, "");
+    } else if (/^\s*#version\b/.test(source)) {
+      throw new Error("Only GLSL ES 100 and 300 shaders are supported");
+    }
+    let converted = source.replace(/^\s*#extension\s+GL_OES_standard_derivatives\s*:\s*enable\s*$/gm, "").replace(/\battribute\b/g, "in").replace(/\bvarying\b/g, fragment ? "in" : "out").replace(/\btexture2D\b/g, "texture").replace(/\btextureCube\b/g, "texture");
+    if (fragment) {
+      converted = converted.replace(/\bgl_FragColor\b/g, "_deviceFragColor");
+      return `#version 300 es
+precision mediump float;
+out vec4 _deviceFragColor;
+${converted}`;
+    }
+    return `#version 300 es
+${converted}`;
+  }
+  function compile(gl, type, source) {
+    const SHADER = gl.createShader(type);
+    if (!SHADER) {
+      throw new Error("Shader allocation failed");
+    }
+    gl.shaderSource(SHADER, normalizeShader(source, type === gl.FRAGMENT_SHADER));
+    gl.compileShader(SHADER);
+    if (!gl.getShaderParameter(SHADER, gl.COMPILE_STATUS)) {
+      const MESSAGE = gl.getShaderInfoLog(SHADER);
+      gl.deleteShader(SHADER);
+      throw new Error(`Shader compilation failed: ${MESSAGE}`);
+    }
+    return SHADER;
+  }
+  function overlaps(a, b) {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  }
+  var WebGLDevice = class {
+    constructor(canvas, {
+      alpha = false,
+      antialias = true,
+      depth = true,
+      stencil = true,
+      preserveDrawingBuffer = false,
+      powerPreference = "default",
+      failIfMajorPerformanceCaveat = false,
+      checkGLErrors = false,
+      retainImagePixels = false,
+      maxTextures = 8,
+      maxBufferBytes = 128 * 1024 * 1024,
+      textureAtlas = {}
+    } = {}) {
+      if (!canvas?.getContext || !canvas?.addEventListener) {
+        throw new TypeError("canvas required");
+      }
+      if (!["default", "low-power", "high-performance"].includes(powerPreference)) {
+        throw new TypeError("Invalid WebGL powerPreference");
+      }
+      if (typeof failIfMajorPerformanceCaveat !== "boolean") {
+        throw new TypeError("failIfMajorPerformanceCaveat must be boolean");
+      }
+      if (typeof checkGLErrors !== "boolean") {
+        throw new TypeError("checkGLErrors must be boolean");
+      }
+      if (typeof retainImagePixels !== "boolean") {
+        throw new TypeError("retainImagePixels must be boolean");
+      }
+      this.checkGLErrors = checkGLErrors;
+      this.retainImagePixels = retainImagePixels;
+      if (textureAtlas.contentKind !== void 0 && textureAtlas.contentKind !== "image") {
+        throw new TypeError("The shared vector texture atlas requires image content");
+      }
+      this.textureAtlasOptions = { ...textureAtlas };
+      this._textureAtlas = null;
+      this.batchers = /* @__PURE__ */ new Set();
+      integer(maxTextures, "maxTextures", 1, 32);
+      integer(maxBufferBytes, "maxBufferBytes", 4);
+      this.canvas = canvas;
+      this.maxBufferBytes = maxBufferBytes;
+      this.requestedMaxTextures = maxTextures;
+      this.gl = canvas.getContext("webgl2", {
+        alpha,
+        antialias,
+        depth,
+        stencil,
+        premultipliedAlpha: true,
+        preserveDrawingBuffer,
+        powerPreference,
+        failIfMajorPerformanceCaveat
+      });
+      if (!this.gl) {
+        throw new Error("WebGL 2 required");
+      }
+      this.instancingSupported = true;
+      this.floatRenderTargetsSupported = !!this.gl.getExtension("EXT_color_buffer_float");
+      this.halfFloatRenderTargetsSupported = this.floatRenderTargetsSupported || !!this.gl.getExtension("EXT_color_buffer_half_float");
+      this.vertexArray = this.gl.createVertexArray();
+      if (!this.vertexArray) {
+        throw new Error("Vertex array allocation failed");
+      }
+      this.maxVertexAttributes = this.gl.getParameter(this.gl.MAX_VERTEX_ATTRIBS);
+      this.vertexLayout = { valid: false, pipeline: null, buffer: null, instances: null, elements: null };
+      this._resetVertexSlots();
+      this.maxTextures = Math.min(maxTextures, this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS));
+      this.maxTextureSize = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
+      this.maxArrayTextureLayers = this.gl.getParameter(this.gl.MAX_ARRAY_TEXTURE_LAYERS);
+      this.depthAvailable = !!this.gl.getContextAttributes().depth;
+      this.stencilAvailable = !!this.gl.getContextAttributes().stencil;
+      this.state = "ready";
+      this.failure = null;
+      this.active = false;
+      this.boundTextureCount = 0;
+      this.arrayTextureUnits = /* @__PURE__ */ new Set();
+      this.pipelines = /* @__PURE__ */ new Map();
+      this.buffers = /* @__PURE__ */ new Map();
+      this.textures = /* @__PURE__ */ new Map();
+      this.renderTargets = /* @__PURE__ */ new Map();
+      this.renderTargetStack = [];
+      this.activeRenderTarget = null;
+      this.stats = {
+        frame: 0,
+        vectorFlushCalls: 0,
+        vectorSubmissions: 0,
+        spriteRuns: 0,
+        pathTessellations: 0,
+        pathStrokeBuilds: 0,
+        meshCreates: 0,
+        drawCalls: 0,
+        instancedDrawCalls: 0,
+        vertexLayoutHits: 0,
+        vertexLayoutUpdates: 0,
+        vertexAttributeWrites: 0,
+        vertices: 0,
+        bufferUploads: 0,
+        bufferBytes: 0,
+        textureUploads: 0,
+        textureBytes: 0,
+        imageTexUploadCount: 0,
+        regionClears: 0,
+        imageTexUploadBytes: 0,
+        frameCopies: 0,
+        bufferAllocations: 0,
+        gpuBufferBytes: 0,
+        gpuRenderTargetBytes: 0,
+        gpuTextureBytes: 0,
+        pipelineCount: 0,
+        bufferCount: 0,
+        textureCount: 0,
+        renderTargetCount: 0,
+        losses: 0,
+        restores: 0,
+        restoreFailures: 0
+      };
+      this.onLost = (event) => {
+        event.preventDefault();
+        this.active = false;
+        this.renderTargetStack.length = 0;
+        this.activeRenderTarget = null;
+        this.invalidateVertexLayout();
+        this.state = "lost";
+        this.stats.losses++;
+      };
+      this.onRestored = () => {
+        if (this.state === "disposed") {
+          return;
+        }
+        try {
+          this.boundTextureCount = 0;
+          this.arrayTextureUnits.clear();
+          this.floatRenderTargetsSupported = !!this.gl.getExtension("EXT_color_buffer_float");
+          this.halfFloatRenderTargetsSupported = this.floatRenderTargetsSupported || !!this.gl.getExtension("EXT_color_buffer_half_float");
+          this.maxTextures = Math.min(
+            this.requestedMaxTextures,
+            this.gl.getParameter(this.gl.MAX_TEXTURE_IMAGE_UNITS)
+          );
+          this.maxTextureSize = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
+          this.maxArrayTextureLayers = this.gl.getParameter(this.gl.MAX_ARRAY_TEXTURE_LAYERS);
+          this.maxVertexAttributes = this.gl.getParameter(this.gl.MAX_VERTEX_ATTRIBS);
+          this._resetVertexSlots();
+          this.invalidateVertexLayout();
+          this.depthAvailable = !!this.gl.getContextAttributes().depth;
+          this.stencilAvailable = !!this.gl.getContextAttributes().stencil;
+          this.vertexArray = this.gl.createVertexArray();
+          if (!this.vertexArray) {
+            throw new Error("Vertex array allocation failed");
+          }
+          for (const RECORD of this.pipelines.values()) {
+            this._pipeline(RECORD);
+          }
+          for (const RECORD of this.buffers.values()) {
+            RECORD.gpu = this.gl.createBuffer();
+            if (!RECORD.gpu) {
+              throw new Error("Buffer allocation failed");
+            }
+            this.gl.bindBuffer(RECORD.target, RECORD.gpu);
+            this.gl.bufferData(RECORD.target, RECORD.capacity, this.gl.DYNAMIC_DRAW);
+            RECORD.used = 0;
+            this.stats.bufferAllocations++;
+          }
+          for (const RECORD of this.textures.values()) {
+            RECORD.gpu = null;
+            this._texture(RECORD);
+          }
+          for (const RECORD of this.renderTargets.values()) {
+            RECORD.framebuffer = null;
+            RECORD.stencilBuffer = null;
+            if (RECORD.format === "rgba32f" && !this.floatRenderTargetsSupported || RECORD.format === "rgba16f" && !this.halfFloatRenderTargetsSupported) {
+              RECORD.available = false;
+              continue;
+            }
+            try {
+              this._renderTarget(RECORD);
+              RECORD.available = true;
+            } catch (error) {
+              if (RECORD.format !== "rgba32f" && RECORD.format !== "rgba16f") {
+                throw error;
+              }
+              RECORD.available = false;
+            }
+          }
+          this.state = "ready";
+          this.failure = null;
+          this.stats.restores++;
+        } catch (error) {
+          this.state = "failed";
+          this.failure = error.message;
+          this.stats.restoreFailures++;
+          this._deleteGPU();
+        }
+      };
+      canvas.addEventListener("webglcontextlost", this.onLost);
+      canvas.addEventListener("webglcontextrestored", this.onRestored);
+    }
+    _resetVertexSlots() {
+      this.vertexSlots = Array.from({ length: this.maxVertexAttributes }, () => ({
+        enabled: false,
+        used: false,
+        buffer: null,
+        size: 0,
+        stride: 0,
+        offset: 0,
+        divisor: 0
+      }));
+    }
+    /** Only the device-owned VAO is cached. Raw GL code should use its own VAO or invalidate this one. */
+    invalidateVertexLayout() {
+      const LAYOUT = this.vertexLayout;
+      LAYOUT.valid = false;
+      LAYOUT.pipeline = LAYOUT.buffer = LAYOUT.instances = LAYOUT.elements = null;
+      for (const SLOT of this.vertexSlots) {
+        SLOT.buffer = null;
+      }
+    }
+    /**
+     * PERF: a repeated (program, vertex, instance, index) layout needs no attribute pointer/divisor calls.
+     * On layout switches only changed slots are written. First draw after invalidation re-establishes all slots.
+     * No extra VAO/GPU allocation. Does not cache global blend/depth/stencil/texture/uniform state.
+     */
+    _bindVertexLayout(pipeline, buffer, instances, elements) {
+      const LAYOUT = this.vertexLayout;
+      if (LAYOUT.valid && LAYOUT.pipeline === pipeline && LAYOUT.buffer === buffer && LAYOUT.instances === instances && LAYOUT.elements === elements) {
+        this.stats.vertexLayoutHits++;
+        return;
+      }
+      const GL = this.gl, SLOTS = this.vertexSlots, WAS_VALID = LAYOUT.valid;
+      LAYOUT.valid = false;
+      let writes = 0;
+      for (let i = 0; i < SLOTS.length; i++) {
+        const SLOT = SLOTS[i];
+        SLOT.used = false;
+        if (!WAS_VALID) {
+          GL.vertexAttribDivisor(i, 0);
+          GL.disableVertexAttribArray(i);
+          SLOT.enabled = false;
+          SLOT.buffer = null;
+          SLOT.divisor = 0;
+          writes += 2;
+        }
+      }
+      let boundBuffer = null;
+      for (const ATTRIBUTE of pipeline.locations) {
+        const LOCATION = ATTRIBUTE.location;
+        if (LOCATION < 0) {
+          continue;
+        }
+        const IS_INSTANCE = ATTRIBUTE.source === "instance", SOURCE = IS_INSTANCE ? instances : buffer, STRIDE = IS_INSTANCE ? pipeline.instanceStride : pipeline.stride, DIVISOR = IS_INSTANCE ? 1 : 0, SLOT = SLOTS[LOCATION];
+        SLOT.used = true;
+        if (!SLOT.enabled) {
+          GL.enableVertexAttribArray(LOCATION);
+          SLOT.enabled = true;
+          writes++;
+        }
+        if (SLOT.buffer !== SOURCE.gpu || SLOT.size !== ATTRIBUTE.size || SLOT.stride !== STRIDE || SLOT.offset !== ATTRIBUTE.offset) {
+          if (boundBuffer !== SOURCE.gpu) {
+            GL.bindBuffer(GL.ARRAY_BUFFER, SOURCE.gpu);
+            boundBuffer = SOURCE.gpu;
+          }
+          GL.vertexAttribPointer(LOCATION, ATTRIBUTE.size, GL.FLOAT, false, STRIDE, ATTRIBUTE.offset);
+          SLOT.buffer = SOURCE.gpu;
+          SLOT.size = ATTRIBUTE.size;
+          SLOT.stride = STRIDE;
+          SLOT.offset = ATTRIBUTE.offset;
+          writes++;
+        }
+        if (SLOT.divisor !== DIVISOR) {
+          GL.vertexAttribDivisor(LOCATION, DIVISOR);
+          SLOT.divisor = DIVISOR;
+          writes++;
+        }
+      }
+      for (let i = 0; i < SLOTS.length; i++) {
+        const SLOT = SLOTS[i];
+        if (!SLOT.used && SLOT.enabled) {
+          GL.disableVertexAttribArray(i);
+          SLOT.enabled = false;
+          writes++;
+          if (SLOT.divisor !== 0) {
+            GL.vertexAttribDivisor(i, 0);
+            SLOT.divisor = 0;
+            writes++;
+          }
+        }
+      }
+      if (!WAS_VALID || LAYOUT.elements !== elements) {
+        GL.bindBuffer(GL.ELEMENT_ARRAY_BUFFER, elements?.gpu ?? null);
+      }
+      LAYOUT.pipeline = pipeline;
+      LAYOUT.buffer = buffer;
+      LAYOUT.instances = instances;
+      LAYOUT.elements = elements;
+      LAYOUT.valid = true;
+      this.stats.vertexLayoutUpdates++;
+      this.stats.vertexAttributeWrites += writes;
+    }
+    _ready() {
+      if (this.state !== "ready") {
+        throw new Error(`WebGLDevice is ${this.state}${this.failure ? `: ${this.failure}` : ""}`);
+      }
+    }
+    get activeStencilAvailable() {
+      if (!this.stencilAvailable) {
+        return false;
+      }
+      if (!this.activeRenderTarget) {
+        return true;
+      }
+      return this.renderTargets.get(this.activeRenderTarget)?.stencil === true;
+    }
+    _handle(map, handle, name) {
+      const RECORD = map.get(handle);
+      if (!RECORD) {
+        throw new Error(`Unknown/deleted ${name}`);
+      }
+      return RECORD;
+    }
+    _pipeline(record) {
+      const GL = this.gl;
+      let vertex;
+      let fragment;
+      let program;
+      try {
+        vertex = compile(GL, GL.VERTEX_SHADER, record.vertex);
+        fragment = compile(GL, GL.FRAGMENT_SHADER, record.fragment);
+        program = GL.createProgram();
+        if (!program) {
+          throw new Error("Program allocation failed");
+        }
+        GL.attachShader(program, vertex);
+        GL.attachShader(program, fragment);
+        GL.linkProgram(program);
+        if (!GL.getProgramParameter(program, GL.LINK_STATUS)) {
+          throw new Error(`Program link failed: ${GL.getProgramInfoLog(program)}`);
+        }
+        record.locations = record.attributes.map((attribute) => ({
+          ...attribute,
+          location: GL.getAttribLocation(program, attribute.name)
+        }));
+        record.uniformSetters = /* @__PURE__ */ new Map();
+        for (const NAME of Object.keys(record.uniforms)) {
+          const TYPE = record.uniforms[NAME], LOCATION = GL.getUniformLocation(program, NAME);
+          record.uniformSetters.set(
+            NAME,
+            TYPE.startsWith("matrix") ? { location: LOCATION, shape: UNIFORM_MATRIX, method: `uniformMatrix${TYPE[6]}fv`, size: 0 } : TYPE.endsWith("v") || TYPE[0] === "1" ? { location: LOCATION, shape: UNIFORM_DIRECT, method: `uniform${TYPE}`, size: 0 } : { location: LOCATION, shape: UNIFORM_SPREAD, method: `uniform${TYPE}`, size: +TYPE[0] }
+          );
+        }
+        record.gpu = program;
+      } catch (error) {
+        if (program) {
+          GL.deleteProgram(program);
+        }
+        throw error;
+      } finally {
+        if (vertex) {
+          GL.deleteShader(vertex);
+        }
+        if (fragment) {
+          GL.deleteShader(fragment);
+        }
+      }
+    }
+    /** Attributes use interleaved FLOAT components and byte offsets in their vertex/instance source. */
+    createPipeline({ vertex, fragment, stride, instanceStride = 0, attributes, uniforms = {} }) {
+      this._ready();
+      if (typeof vertex !== "string" || typeof fragment !== "string") {
+        throw new TypeError("Shader sources required");
+      }
+      integer(stride, "stride", 4, 255);
+      if (stride % 4) {
+        throw new RangeError("stride must align to FLOAT");
+      }
+      integer(instanceStride, "instanceStride", 0, 255);
+      if (instanceStride % 4) {
+        throw new RangeError("instanceStride must align to FLOAT");
+      }
+      if (!Array.isArray(attributes) || !attributes.length) {
+        throw new TypeError("attributes required");
+      }
+      const NAMES = /* @__PURE__ */ new Set();
+      for (const A of attributes) {
+        if (!A || typeof A.name !== "string" || !A.name || NAMES.has(A.name)) {
+          throw new TypeError("Unique attribute names required");
+        }
+        NAMES.add(A.name);
+        integer(A.size, "attribute size", 1, 4);
+        const SOURCE = A.source ?? "vertex";
+        if (SOURCE !== "vertex" && SOURCE !== "instance") {
+          throw new TypeError("attribute source must be vertex or instance");
+        }
+        const SOURCE_STRIDE = SOURCE === "instance" ? instanceStride : stride;
+        if (!SOURCE_STRIDE) {
+          throw new RangeError("instance attributes require instanceStride");
+        }
+        integer(A.offset, "attribute offset", 0, SOURCE_STRIDE - 4);
+        if (A.offset % 4 || A.offset + A.size * 4 > SOURCE_STRIDE) {
+          throw new RangeError("attribute outside source stride");
+        }
+      }
+      if (!uniforms || typeof uniforms !== "object") {
+        throw new TypeError("uniform descriptors required");
+      }
+      for (const TYPE of Object.values(uniforms)) {
+        if (!UNIFORMS.has(TYPE)) {
+          throw new TypeError(`Unsupported uniform ${TYPE}`);
+        }
+      }
+      const RECORD = {
+        vertex,
+        fragment,
+        stride,
+        instanceStride,
+        instanced: attributes.some((a) => a.source === "instance"),
+        attributes: attributes.map((a) => ({
+          ...a,
+          source: a.source ?? "vertex"
+        })),
+        uniforms: {
+          ...uniforms
+        },
+        gpu: null
+      };
+      this._pipeline(RECORD);
+      const HANDLE = Object.freeze({
+        stride,
+        instanceStride
+      });
+      this.pipelines.set(HANDLE, RECORD);
+      this.stats.pipelineCount = this.pipelines.size;
+      return HANDLE;
+    }
+    deletePipeline(handle) {
+      const R = this.pipelines.get(handle);
+      if (!R) {
+        return false;
+      }
+      this.invalidateVertexLayout();
+      this.gl.useProgram(null);
+      this.gl.deleteProgram(R.gpu);
+      this.pipelines.delete(handle);
+      this.stats.pipelineCount = this.pipelines.size;
+      return true;
+    }
+    createVertexBuffer({ capacityBytes = 0 } = {}) {
+      this._ready();
+      integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
+      if (capacityBytes % 4) {
+        throw new RangeError("capacityBytes must align to FLOAT");
+      }
+      const GL = this.gl, GPU = GL.createBuffer();
+      if (!GPU) {
+        throw new Error("Buffer allocation failed");
+      }
+      GL.bindBuffer(GL.ARRAY_BUFFER, GPU);
+      GL.bufferData(GL.ARRAY_BUFFER, capacityBytes, GL.DYNAMIC_DRAW);
+      const HANDLE = Object.freeze({});
+      this.buffers.set(HANDLE, {
+        gpu: GPU,
+        target: GL.ARRAY_BUFFER,
+        capacity: capacityBytes,
+        used: 0
+      });
+      this.stats.bufferAllocations++;
+      this.stats.gpuBufferBytes += capacityBytes;
+      this.stats.bufferCount = this.buffers.size;
+      return HANDLE;
+    }
+    createIndexBuffer({ capacityBytes = 0 } = {}) {
+      this._ready();
+      integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
+      if (capacityBytes % 2) {
+        throw new RangeError("Index buffer capacity must align to UNSIGNED_SHORT");
+      }
+      const GL = this.gl, GPU = GL.createBuffer();
+      if (!GPU) {
+        throw new Error("Index buffer allocation failed");
+      }
+      GL.bindVertexArray(null);
+      GL.bindBuffer(GL.ELEMENT_ARRAY_BUFFER, GPU);
+      GL.bufferData(GL.ELEMENT_ARRAY_BUFFER, capacityBytes, GL.DYNAMIC_DRAW);
+      const HANDLE = Object.freeze({});
+      this.buffers.set(HANDLE, {
+        gpu: GPU,
+        target: GL.ELEMENT_ARRAY_BUFFER,
+        capacity: capacityBytes,
+        used: 0
+      });
+      this.stats.bufferAllocations++;
+      this.stats.gpuBufferBytes += capacityBytes;
+      this.stats.bufferCount = this.buffers.size;
+      return HANDLE;
+    }
+    /** View is uploaded synchronously, never copied into another CPU arena or retained. */
+    uploadVertices(handle, data) {
+      this._ready();
+      const R = this._handle(this.buffers, handle, "buffer");
+      if (R.target !== this.gl.ARRAY_BUFFER || !(data instanceof Float32Array)) {
+        throw new TypeError("An ARRAY_BUFFER and Float32Array are required");
+      }
+      if (data.byteLength > this.maxBufferBytes) {
+        throw new RangeError("Stream exceeds maxBufferBytes");
+      }
+      const GL = this.gl;
+      GL.bindBuffer(GL.ARRAY_BUFFER, R.gpu);
+      if (data.byteLength > R.capacity) {
+        let capacity = Math.max(4, R.capacity);
+        while (capacity < data.byteLength) {
+          capacity = Math.min(this.maxBufferBytes, capacity * 2);
+        }
+        GL.bufferData(GL.ARRAY_BUFFER, capacity, GL.DYNAMIC_DRAW);
+        this.stats.gpuBufferBytes += capacity - R.capacity;
+        R.capacity = capacity;
+        this.stats.bufferAllocations++;
+      }
+      if (data.byteLength) {
+        GL.bufferSubData(GL.ARRAY_BUFFER, 0, data);
+        this.stats.bufferUploads++;
+        this.stats.bufferBytes += data.byteLength;
+      }
+      R.used = data.byteLength;
+    }
+    uploadIndices(handle, data) {
+      this._ready();
+      const R = this._handle(this.buffers, handle, "index buffer");
+      if (R.target !== this.gl.ELEMENT_ARRAY_BUFFER || !(data instanceof Uint16Array)) {
+        throw new TypeError("An ELEMENT_ARRAY_BUFFER and Uint16Array are required");
+      }
+      if (data.byteLength > this.maxBufferBytes) {
+        throw new RangeError("Index stream exceeds maxBufferBytes");
+      }
+      const GL = this.gl;
+      GL.bindVertexArray(null);
+      GL.bindBuffer(GL.ELEMENT_ARRAY_BUFFER, R.gpu);
+      if (data.byteLength > R.capacity) {
+        let capacity = Math.max(2, R.capacity);
+        while (capacity < data.byteLength) {
+          capacity = Math.min(
+            this.maxBufferBytes,
+            this.maxBufferBytes % 2 ? this.maxBufferBytes - 1 : this.maxBufferBytes,
+            capacity * 2
+          );
+        }
+        GL.bufferData(GL.ELEMENT_ARRAY_BUFFER, capacity, GL.DYNAMIC_DRAW);
+        this.stats.gpuBufferBytes += capacity - R.capacity;
+        R.capacity = capacity;
+        this.stats.bufferAllocations++;
+      }
+      if (data.byteLength) {
+        GL.bufferSubData(GL.ELEMENT_ARRAY_BUFFER, 0, data);
+        this.stats.bufferUploads++;
+        this.stats.bufferBytes += data.byteLength;
+      }
+      R.used = data.byteLength;
+    }
+    deleteVertexBuffer(handle) {
+      return this._deleteBuffer(handle, this.gl.ARRAY_BUFFER);
+    }
+    deleteIndexBuffer(handle) {
+      return this._deleteBuffer(handle, this.gl.ELEMENT_ARRAY_BUFFER);
+    }
+    _deleteBuffer(handle, target) {
+      const R = this.buffers.get(handle);
+      if (!R) {
+        return false;
+      }
+      if (R.target !== target) {
+        throw new TypeError("Buffer target does not match delete operation");
+      }
+      const GL = this.gl;
+      this.invalidateVertexLayout();
+      if (this.state === "ready" && this.vertexArray && !GL.isContextLost()) {
+        const PREVIOUS_VERTEX_ARRAY = GL.getParameter(GL.VERTEX_ARRAY_BINDING);
+        try {
+          GL.bindVertexArray(this.vertexArray);
+          GL.deleteBuffer(R.gpu);
+        } finally {
+          GL.bindVertexArray(PREVIOUS_VERTEX_ARRAY);
+        }
+      } else {
+        GL.deleteBuffer(R.gpu);
+      }
+      this.buffers.delete(handle);
+      this.stats.gpuBufferBytes -= R.capacity;
+      this.stats.bufferCount = this.buffers.size;
+      return true;
+    }
+    _source(source, format, premultiplied, raw = false) {
+      if (source === this.canvas) {
+        throw new TypeError("Use copyFrameToTexture for GPU frame composition, not canvas upload");
+      }
+      if (typeof premultiplied !== "boolean") {
+        throw new TypeError("premultiplied must be boolean");
+      }
+      if (Object.prototype.toString.call(source) === "[object ImageBitmap]") {
+        throw new TypeError("ImageBitmap alpha mode is not inspectable");
+      }
+      const WIDTH = source?.naturalWidth ?? source?.width, HEIGHT = source?.naturalHeight ?? source?.height;
+      integer(WIDTH, "texture width", 1, this.maxTextureSize);
+      integer(HEIGHT, "texture height", 1, this.maxTextureSize);
+      if (format !== "rgba" && format !== "luminance") {
+        throw new TypeError("texture format must be rgba or luminance");
+      }
+      if (raw && (premultiplied || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray))) {
+        throw new TypeError("Data and sRGB arrays require raw RGBA byte planes without alpha premultiplication");
+      }
+      let retained = source;
+      if (source.data !== void 0) {
+        const DATA = source.data, COMPONENTS = format === "rgba" ? 4 : 1;
+        if (DATA !== null && (!(DATA instanceof Uint8Array || DATA instanceof Uint8ClampedArray) || DATA.length !== WIDTH * HEIGHT * COMPONENTS)) {
+          throw new TypeError("Texture byte count does not match dimensions/format");
+        }
+        retained = DATA === null ? null : new Uint8Array(DATA);
+        if (retained && format === "rgba" && !premultiplied && !raw) {
+          for (let i = 0; i < retained.length; i += 4) {
+            const ALPHA = retained[i + 3] / 255;
+            retained[i] = Math.round(retained[i] * ALPHA);
+            retained[i + 1] = Math.round(retained[i + 1] * ALPHA);
+            retained[i + 2] = Math.round(retained[i + 2] * ALPHA);
+          }
+        }
+      } else if (format !== "rgba" || premultiplied) {
+        throw new TypeError("DOM sources require rgba and premultiplied:false");
+      } else if (this.retainImagePixels) {
+        retained = this._snapshotImage(source, WIDTH, HEIGHT);
+      }
+      return {
+        source: retained,
+        width: WIDTH,
+        height: HEIGHT,
+        format,
+        premultiplied
+      };
+    }
+    /** Capture pixels on the asset upload path, never from the device's framebuffer. */
+    _snapshotImage(source, width, height) {
+      const DOC = this.canvas.ownerDocument;
+      if (!DOC?.createElement) {
+        throw new Error("Image snapshots require canvas.ownerDocument");
+      }
+      const COPY = DOC.createElement("canvas");
+      COPY.width = width;
+      COPY.height = height;
+      try {
+        const CONTEXT = COPY.getContext("2d", { willReadFrequently: true });
+        if (!CONTEXT) {
+          throw new Error("Image snapshot Canvas2D unavailable");
+        }
+        CONTEXT.drawImage(source, 0, 0, width, height);
+        const PIXELS = CONTEXT.getImageData(0, 0, width, height).data;
+        const BYTES = new Uint8Array(PIXELS.buffer, PIXELS.byteOffset, PIXELS.byteLength);
+        for (let i = 0; i < BYTES.length; i += 4) {
+          const ALPHA = BYTES[i + 3] / 255;
+          BYTES[i] = Math.round(BYTES[i] * ALPHA);
+          BYTES[i + 1] = Math.round(BYTES[i + 1] * ALPHA);
+          BYTES[i + 2] = Math.round(BYTES[i + 2] * ALPHA);
+        }
+        return BYTES;
+      } finally {
+        COPY.width = COPY.height = 0;
+      }
+    }
+    /** Keep only unaffected pixels of a superseded patch; retained regions never overlap. */
+    _subtractRegion(previous, next) {
+      if (!overlaps(previous, next)) {
+        return [previous];
+      }
+      const LEFT = Math.max(previous.x, next.x), TOP = Math.max(previous.y, next.y), RIGHT = Math.min(previous.x + previous.width, next.x + next.width), BOTTOM = Math.min(previous.y + previous.height, next.y + next.height), X_END = previous.x + previous.width, Y_END = previous.y + previous.height;
+      const PIECES = [
+        [previous.x, previous.y, previous.width, TOP - previous.y],
+        [previous.x, BOTTOM, previous.width, Y_END - BOTTOM],
+        [previous.x, TOP, LEFT - previous.x, BOTTOM - TOP],
+        [RIGHT, TOP, X_END - RIGHT, BOTTOM - TOP]
+      ].filter(([, , width, height]) => width > 0 && height > 0);
+      if (!PIECES.length) {
+        return [];
+      }
+      const PIXELS = previous.source instanceof Uint8Array ? previous.source : this._snapshotImage(previous.source, previous.width, previous.height);
+      return PIECES.map(([x, y, width, height]) => {
+        const SOURCE = new Uint8Array(width * height * 4);
+        for (let row = 0; row < height; row++) {
+          const START = ((y - previous.y + row) * previous.width + x - previous.x) * 4;
+          SOURCE.set(PIXELS.subarray(START, START + width * 4), row * width * 4);
+        }
+        return { x, y, width, height, source: SOURCE };
+      });
+    }
+    _texture(record) {
+      const GL = this.gl;
+      record.gpu = GL.createTexture();
+      if (!record.gpu) {
+        throw new Error("Texture allocation failed");
+      }
+      try {
+        this._bindTexture(0, record);
+        this.boundTextureCount = Math.max(1, this.boundTextureCount);
+        this._resetUnpackState();
+        if (record.target === "array") {
+          const INTERNAL = record.contentKind === "srgb" ? GL.SRGB8_ALPHA8 : GL.RGBA8;
+          GL.texStorage3D(GL.TEXTURE_2D_ARRAY, 1, INTERNAL, record.width, record.height, record.layers);
+          for (let layer = 0; layer < record.layers; layer++) {
+            this._uploadLayer(record, layer);
+          }
+        } else {
+          const PIXELS = record.source === null || record.source instanceof Uint8Array || record.source instanceof Float32Array, FORMAT = record.copyFormat === "rgb" ? GL.RGB : record.format === "luminance" ? GL.LUMINANCE : GL.RGBA, INTERNAL = record.copyFormat === "rgb" ? GL.RGB8 : record.format === "rgba32f" ? GL.RGBA32F : record.format === "rgba16f" ? GL.RGBA16F : record.format === "rgba" ? GL.RGBA8 : GL.LUMINANCE, TYPE = record.format === "rgba32f" ? GL.FLOAT : record.format === "rgba16f" ? GL.HALF_FLOAT : GL.UNSIGNED_BYTE;
+          GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !PIXELS);
+          if (PIXELS) {
+            GL.texImage2D(
+              GL.TEXTURE_2D,
+              0,
+              INTERNAL,
+              record.width,
+              record.height,
+              0,
+              FORMAT,
+              TYPE,
+              record.source
+            );
+          } else {
+            GL.texImage2D(GL.TEXTURE_2D, 0, INTERNAL, FORMAT, TYPE, record.source);
+          }
+        }
+        this._filter(record.filter, record);
+        GL.texParameteri(this._glTarget(record), GL.TEXTURE_WRAP_S, GL.CLAMP_TO_EDGE);
+        GL.texParameteri(this._glTarget(record), GL.TEXTURE_WRAP_T, GL.CLAMP_TO_EDGE);
+        const ERROR = GL.getError();
+        if (ERROR !== GL.NO_ERROR) {
+          throw new Error(`Texture upload error ${ERROR}`);
+        }
+        this.stats.textureUploads++;
+        this.stats.textureBytes += this._textureBytes(record);
+        if (record.kind === "image" && record.source !== null) {
+          this.stats.imageTexUploadCount++;
+          this.stats.imageTexUploadBytes += this._textureBytes(record);
+        }
+      } catch (error) {
+        GL.deleteTexture(record.gpu);
+        record.gpu = null;
+        throw error;
+      }
+    }
+    /** WebGL binding point of a texture record; the record's target is the only place that decides it. */
+    _glTarget(record) {
+      return record.target === "array" ? this.gl.TEXTURE_2D_ARRAY : this.gl.TEXTURE_2D;
+    }
+    /** Binds a record to a texture unit; leaves that unit active. */
+    _bindTexture(unit, record) {
+      const GL = this.gl;
+      GL.activeTexture(GL.TEXTURE0 + unit);
+      GL.bindTexture(this._glTarget(record), record.gpu);
+      if (record.target === "array") {
+        this.arrayTextureUnits.add(unit);
+      }
+    }
+    /** Pixel-unpack state every CPU upload assumes; premultiply is set per upload. */
+    _resetUnpackState() {
+      const GL = this.gl;
+      GL.bindBuffer(GL.PIXEL_UNPACK_BUFFER, null);
+      GL.pixelStorei(GL.UNPACK_ALIGNMENT, 1);
+      GL.pixelStorei(GL.UNPACK_ROW_LENGTH, 0);
+      GL.pixelStorei(GL.UNPACK_SKIP_PIXELS, 0);
+      GL.pixelStorei(GL.UNPACK_SKIP_ROWS, 0);
+      GL.pixelStorei(GL.UNPACK_FLIP_Y_WEBGL, false);
+      GL.pixelStorei(GL.UNPACK_COLORSPACE_CONVERSION_WEBGL, GL.NONE);
+    }
+    /** Clears the 2D binding point, and the array binding point only if this device bound an array to the unit. */
+    _unbindTextureUnit(unit) {
+      const GL = this.gl;
+      GL.activeTexture(GL.TEXTURE0 + unit);
+      GL.bindTexture(GL.TEXTURE_2D, null);
+      if (this.arrayTextureUnits.delete(unit)) {
+        GL.bindTexture(GL.TEXTURE_2D_ARRAY, null);
+      }
+    }
+    /** Uploads one retained layer of the array bound to the active unit; empty layers stay transparent. */
+    _uploadLayer(record, layer) {
+      const GL = this.gl, LAYER = record.layerSources[layer];
+      if (LAYER !== null) {
+        GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !(LAYER.source instanceof Uint8Array));
+        GL.texSubImage3D(
+          GL.TEXTURE_2D_ARRAY,
+          0,
+          0,
+          0,
+          layer,
+          record.width,
+          record.height,
+          1,
+          GL.RGBA,
+          GL.UNSIGNED_BYTE,
+          LAYER.source
+        );
+        this.stats.textureUploads++;
+        this.stats.textureBytes += record.width * record.height * 4;
+        this.stats.imageTexUploadCount++;
+        this.stats.imageTexUploadBytes += record.width * record.height * 4;
+      }
+      for (const REGION of record.layerRegions[layer]) {
+        this._uploadRegion(layer, REGION);
+      }
+    }
+    /** Uploads one retained rectangle of the array bound to the active unit. */
+    _uploadRegion(layer, region) {
+      const GL = this.gl;
+      GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !(region.source instanceof Uint8Array));
+      GL.texSubImage3D(
+        GL.TEXTURE_2D_ARRAY,
+        0,
+        region.x,
+        region.y,
+        layer,
+        region.width,
+        region.height,
+        1,
+        GL.RGBA,
+        GL.UNSIGNED_BYTE,
+        region.source
+      );
+      this.stats.textureUploads++;
+      this.stats.textureBytes += region.width * region.height * 4;
+      this.stats.imageTexUploadCount++;
+      this.stats.imageTexUploadBytes += region.width * region.height * 4;
+    }
+    _textureBytes(record) {
+      return record.width * record.height * (record.layers ?? 1) * (record.copyFormat === "rgb" ? 3 : record.format === "rgba32f" ? 16 : record.format === "rgba16f" ? 8 : record.format === "rgba" ? 4 : 1);
+    }
+    _filter(filter, record) {
+      if (filter !== "nearest" && filter !== "linear") {
+        throw new TypeError("filter must be nearest or linear");
+      }
+      const GL = this.gl, TARGET2 = this._glTarget(record), VALUE = filter === "nearest" ? GL.NEAREST : GL.LINEAR;
+      GL.texParameteri(TARGET2, GL.TEXTURE_MIN_FILTER, VALUE);
+      GL.texParameteri(TARGET2, GL.TEXTURE_MAG_FILTER, VALUE);
+    }
+    _renderTarget(record) {
+      const GL = this.gl, PREVIOUS = GL.getParameter(GL.FRAMEBUFFER_BINDING), PREVIOUS_RENDERBUFFER = GL.getParameter(GL.RENDERBUFFER_BINDING), FRAMEBUFFER_LOCAL = GL.createFramebuffer();
+      let stencilBuffer = null;
+      if (!FRAMEBUFFER_LOCAL) {
+        throw new Error("Render target framebuffer allocation failed");
+      }
+      try {
+        GL.bindFramebuffer(GL.FRAMEBUFFER, FRAMEBUFFER_LOCAL);
+        if (record.arrayRecord) {
+          GL.framebufferTextureLayer(
+            GL.FRAMEBUFFER,
+            GL.COLOR_ATTACHMENT0,
+            record.arrayRecord.gpu,
+            0,
+            record.layer
+          );
+        } else {
+          GL.framebufferTexture2D(GL.FRAMEBUFFER, GL.COLOR_ATTACHMENT0, GL.TEXTURE_2D, record.gpu, 0);
+        }
+        if (record.stencil) {
+          stencilBuffer = GL.createRenderbuffer();
+          if (!stencilBuffer) {
+            throw new Error("Render target stencil allocation failed");
+          }
+          GL.bindRenderbuffer(GL.RENDERBUFFER, stencilBuffer);
+          GL.renderbufferStorage(GL.RENDERBUFFER, GL.STENCIL_INDEX8, record.width, record.height);
+          GL.framebufferRenderbuffer(GL.FRAMEBUFFER, GL.STENCIL_ATTACHMENT, GL.RENDERBUFFER, stencilBuffer);
+        }
+        const STATUS2 = GL.checkFramebufferStatus(GL.FRAMEBUFFER);
+        if (STATUS2 !== GL.FRAMEBUFFER_COMPLETE) {
+          throw new Error(`Render target framebuffer incomplete: ${STATUS2}`);
+        }
+        record.framebuffer = FRAMEBUFFER_LOCAL;
+        record.stencilBuffer = stencilBuffer;
+      } catch (error) {
+        GL.deleteFramebuffer(FRAMEBUFFER_LOCAL);
+        if (stencilBuffer) {
+          GL.deleteRenderbuffer(stencilBuffer);
+        }
+        throw error;
+      } finally {
+        GL.bindFramebuffer(GL.FRAMEBUFFER, PREVIOUS);
+        GL.bindRenderbuffer(GL.RENDERBUFFER, PREVIOUS_RENDERBUFFER);
+      }
+    }
+    /** Creates a reusable RGBA texture/FBO pair; the handle is also a draw texture. */
+    createRenderTarget(width, height, { format = "rgba", filter, stencil = false } = {}) {
+      this._ready();
+      integer(width, "render target width", 1, this.maxTextureSize);
+      integer(height, "render target height", 1, this.maxTextureSize);
+      filter = filter ?? (format === "rgba32f" ? "nearest" : "linear");
+      if (filter !== "nearest" && filter !== "linear") {
+        throw new TypeError("filter must be nearest or linear");
+      }
+      if (typeof stencil !== "boolean") {
+        throw new TypeError("stencil must be boolean");
+      }
+      if (stencil && !this.stencilAvailable) {
+        throw new Error("Context has no stencil buffer");
+      }
+      if (format !== "rgba" && format !== "rgba16f" && format !== "rgba32f") {
+        throw new TypeError("render target format must be rgba, rgba16f or rgba32f");
+      }
+      if (format === "rgba16f" && !this.halfFloatRenderTargetsSupported) {
+        throw new Error("RGBA16F render targets require a half-float color buffer extension");
+      }
+      if (format === "rgba32f" && !this.floatRenderTargetsSupported) {
+        throw new Error("EXT_color_buffer_float required for RGBA32F render targets");
+      }
+      const RECORD = {
+        kind: "renderTarget",
+        width,
+        height,
+        format,
+        premultiplied: true,
+        source: null,
+        filter,
+        stencil,
+        gpu: null,
+        framebuffer: null,
+        stencilBuffer: null,
+        available: true
+      };
+      this._texture(RECORD);
+      try {
+        this._renderTarget(RECORD);
+      } catch (error) {
+        this.gl.deleteTexture(RECORD.gpu);
+        RECORD.gpu = null;
+        throw error;
+      }
+      const HANDLE = Object.freeze({
+        width,
+        height,
+        stencil
+      });
+      this.textures.set(HANDLE, RECORD);
+      this.renderTargets.set(HANDLE, RECORD);
+      this.stats.textureCount = this.textures.size;
+      this.stats.renderTargetCount = this.renderTargets.size;
+      this.stats.gpuTextureBytes += this._textureBytes(RECORD);
+      this.stats.gpuRenderTargetBytes += this._textureBytes(RECORD) + width * height * (stencil ? 1 : 0);
+      return HANDLE;
+    }
+    /**
+     * Renders into one layer of a texture array. The handle works with bind/unbindRenderTarget but is not a draw
+     * texture: draw the array and select the layer. Contents are empty after context restoration, so the producer
+     * repaints them. The array stays owned by the caller and must outlive the target.
+     */
+    createTextureLayerTarget(array, layer) {
+      this._ready();
+      const ARRAY = this._handle(this.textures, array, "texture array");
+      if (ARRAY.target !== "array") {
+        throw new TypeError("A texture array is required");
+      }
+      if (ARRAY.contentKind !== "image") {
+        throw new TypeError("Only image arrays support render target layers");
+      }
+      integer(layer, "layer", 0, ARRAY.layers - 1);
+      const RECORD = {
+        kind: "renderTarget",
+        arrayRecord: ARRAY,
+        layer,
+        width: ARRAY.width,
+        height: ARRAY.height,
+        format: "rgba",
+        premultiplied: true,
+        stencil: false,
+        framebuffer: null,
+        stencilBuffer: null,
+        available: true
+      };
+      this._renderTarget(RECORD);
+      const HANDLE = Object.freeze({ width: ARRAY.width, height: ARRAY.height, layer });
+      this.renderTargets.set(HANDLE, RECORD);
+      this.stats.renderTargetCount = this.renderTargets.size;
+      return HANDLE;
+    }
+    /**
+     * Copies `source` into the rectangle (x, y, width, height) of `target`, measured from the target's bottom-left,
+     * with linear filtering when the sizes differ. A 2:1 copy averages exactly each 2x2 texel footprint.
+     */
+    blitRenderTarget(source, target, { x = 0, y = 0, width = target.width, height = target.height } = {}) {
+      this._ready();
+      if (!this.active) {
+        throw new Error("beginFrame required");
+      }
+      const FROM = this._handle(this.renderTargets, source, "render target"), TO = this._handle(this.renderTargets, target, "render target");
+      integer(x, "blit x", 0, TO.width - 1);
+      integer(y, "blit y", 0, TO.height - 1);
+      integer(width, "blit width", 1, TO.width - x);
+      integer(height, "blit height", 1, TO.height - y);
+      if (!FROM.available || !TO.available || FROM === TO) {
+        throw new Error("Blit needs two distinct available render targets");
+      }
+      const GL = this.gl, PREVIOUS = GL.getParameter(GL.FRAMEBUFFER_BINDING);
+      GL.bindFramebuffer(GL.READ_FRAMEBUFFER, FROM.framebuffer);
+      GL.bindFramebuffer(GL.DRAW_FRAMEBUFFER, TO.framebuffer);
+      GL.blitFramebuffer(
+        0,
+        0,
+        FROM.width,
+        FROM.height,
+        x,
+        y,
+        x + width,
+        y + height,
+        GL.COLOR_BUFFER_BIT,
+        width === FROM.width && height === FROM.height ? GL.NEAREST : GL.LINEAR
+      );
+      GL.bindFramebuffer(GL.FRAMEBUFFER, PREVIOUS);
+    }
+    /** Float targets can become unavailable after restore while ordinary rendering stays ready. */
+    isRenderTargetAvailable(handle) {
+      const R = this._handle(this.renderTargets, handle, "render target");
+      return this.state === "ready" && R.available === true;
+    }
+    /** Binds a target inside an active frame. Bindings may nest and must unwind in LIFO order. */
+    bindRenderTarget(handle) {
+      this._ready();
+      if (!this.active) {
+        throw new Error("beginFrame required");
+      }
+      const RECORD = this._handle(this.renderTargets, handle, "render target");
+      if (!RECORD.available) {
+        throw new Error("Render target is unavailable after context restoration");
+      }
+      if (this.activeRenderTarget === handle || this.renderTargetStack.some((entry) => entry.handle === handle)) {
+        throw new Error("Render target is already bound");
+      }
+      const GL = this.gl;
+      this.renderTargetStack.push({
+        handle: this.activeRenderTarget,
+        framebuffer: GL.getParameter(GL.FRAMEBUFFER_BINDING),
+        viewport: GL.getParameter(GL.VIEWPORT)
+      });
+      GL.bindFramebuffer(GL.FRAMEBUFFER, RECORD.framebuffer);
+      GL.viewport(0, 0, RECORD.width, RECORD.height);
+      this.activeRenderTarget = handle;
+      return handle;
+    }
+    /** Completes the target pass and restores the previous framebuffer and viewport. */
+    unbindRenderTarget(handle) {
+      this._ready();
+      if (!this.active) {
+        throw new Error("beginFrame required");
+      }
+      if (!this.renderTargetStack.length) {
+        throw new Error("No render target is bound");
+      }
+      if (handle !== void 0 && handle !== this.activeRenderTarget) {
+        throw new Error("Render targets must be unbound in LIFO order");
+      }
+      const PREVIOUS = this.renderTargetStack.pop(), GL = this.gl;
+      GL.bindFramebuffer(GL.FRAMEBUFFER, PREVIOUS.framebuffer);
+      GL.viewport(...PREVIOUS.viewport);
+      this.activeRenderTarget = PREVIOUS.handle;
+      return this.activeRenderTarget;
+    }
+    deleteRenderTarget(handle) {
+      const RECORD = this.renderTargets.get(handle);
+      if (!RECORD) {
+        return false;
+      }
+      if (this.renderTargetStack.some((entry) => entry.handle === handle) || this.activeRenderTarget === handle) {
+        throw new Error("Cannot delete a bound render target");
+      }
+      this.gl.deleteFramebuffer(RECORD.framebuffer);
+      if (RECORD.arrayRecord) {
+        this.renderTargets.delete(handle);
+        this.stats.renderTargetCount = this.renderTargets.size;
+        return true;
+      }
+      if (RECORD.stencilBuffer) {
+        this.gl.deleteRenderbuffer(RECORD.stencilBuffer);
+      }
+      this.gl.deleteTexture(RECORD.gpu);
+      this.renderTargets.delete(handle);
+      this.textures.delete(handle);
+      this.stats.textureCount = this.textures.size;
+      this.stats.renderTargetCount = this.renderTargets.size;
+      this.stats.gpuTextureBytes -= this._textureBytes(RECORD);
+      this.stats.gpuRenderTargetBytes -= this._textureBytes(RECORD) + RECORD.width * RECORD.height * (RECORD.stencil ? 1 : 0);
+      return true;
+    }
+    createTexture(source, { format = "rgba", premultiplied = false, filter = "linear" } = {}) {
+      this._ready();
+      if (filter !== "nearest" && filter !== "linear") {
+        throw new TypeError("Invalid filter");
+      }
+      const RECORD = {
+        ...this._source(source, format, premultiplied),
+        kind: "image",
+        filter,
+        gpu: null
+      };
+      this._texture(RECORD);
+      const HANDLE = Object.freeze({
+        width: RECORD.width,
+        height: RECORD.height
+      });
+      this.textures.set(HANDLE, RECORD);
+      this.stats.textureCount = this.textures.size;
+      this.stats.gpuTextureBytes += this._textureBytes(RECORD);
+      return HANDLE;
+    }
+    /**
+     * One TEXTURE_2D_ARRAY of equally sized RGBA layers, bound as a single sampler2DArray. Every layer is allocated
+     * up front, so memory is width * height * 4 * layers regardless of how much of each layer an atlas fills;
+     * unused layers and unused layer area stay transparent.
+     */
+    createTextureArray(width, height, layers, { filter = "linear", contentKind = "image" } = {}) {
+      this._ready();
+      integer(width, "texture array width", 1, this.maxTextureSize);
+      integer(height, "texture array height", 1, this.maxTextureSize);
+      integer(layers, "texture array layers", 1, this.maxArrayTextureLayers);
+      if (contentKind !== "image" && contentKind !== "data" && contentKind !== "srgb") {
+        throw new TypeError("Texture array contentKind must be image, data or srgb");
+      }
+      if (filter !== "nearest" && filter !== "linear") {
+        throw new TypeError("Invalid filter");
+      }
+      const RECORD = {
+        kind: "imageArray",
+        contentKind,
+        target: "array",
+        width,
+        height,
+        layers,
+        layerSources: new Array(layers).fill(null),
+        layerRegions: Array.from({ length: layers }, () => []),
+        format: "rgba",
+        premultiplied: contentKind === "image",
+        source: null,
+        filter,
+        gpu: null
+      };
+      this._texture(RECORD);
+      const HANDLE = Object.freeze({ width, height, layers });
+      this.textures.set(HANDLE, RECORD);
+      this.stats.textureCount = this.textures.size;
+      this.stats.gpuTextureBytes += this._textureBytes(RECORD);
+      return HANDLE;
+    }
+    /** Replaces one whole layer; the source must have the array's width and height. */
+    updateTextureLayer(handle, layer, source, { premultiplied = false } = {}) {
+      this._ready();
+      const R = this._handle(this.textures, handle, "texture array");
+      if (R.target !== "array") {
+        throw new TypeError("A texture array is required");
+      }
+      integer(layer, "layer", 0, R.layers - 1);
+      const NEXT = this._source(source, "rgba", premultiplied, R.contentKind !== "image");
+      if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
+        throw new RangeError("Layer source must supply every pixel at the array width and height");
+      }
+      const PREVIOUS = R.layerSources[layer], PREVIOUS_REGIONS = R.layerRegions[layer];
+      R.layerSources[layer] = NEXT;
+      R.layerRegions[layer] = [];
+      try {
+        this._bindTexture(0, R);
+        this.boundTextureCount = Math.max(1, this.boundTextureCount);
+        this._resetUnpackState();
+        this._uploadLayer(R, layer);
+        if (this.checkGLErrors) {
+          const ERROR = this.gl.getError();
+          if (ERROR !== this.gl.NO_ERROR) {
+            throw new Error(`Texture layer upload error ${ERROR}`);
+          }
+        }
+      } catch (error) {
+        R.layerSources[layer] = PREVIOUS;
+        R.layerRegions[layer] = PREVIOUS_REGIONS;
+        throw error;
+      }
+    }
+    /**
+     * Writes a rectangle inside one layer without touching the rest, so many small images (glyph pages, gradient
+     * ramps, a 1x1 white texel) share a layer. The source is retained and replayed after context restoration; a
+     * rectangle replaces only the pixels it covers.
+     */
+    updateTextureRegion(handle, layer, x, y, source, { premultiplied = false } = {}) {
+      this._ready();
+      const R = this._handle(this.textures, handle, "texture array");
+      if (R.target !== "array") {
+        throw new TypeError("A texture array is required");
+      }
+      integer(layer, "layer", 0, R.layers - 1);
+      integer(x, "region x", 0, R.width - 1);
+      integer(y, "region y", 0, R.height - 1);
+      const NEXT = this._source(source, "rgba", premultiplied, R.contentKind !== "image");
+      if (NEXT.source === null || x + NEXT.width > R.width || y + NEXT.height > R.height) {
+        throw new RangeError("Region must be fully supplied and inside the layer");
+      }
+      const REGION = { x, y, width: NEXT.width, height: NEXT.height, source: NEXT.source }, PREVIOUS = R.layerRegions[layer];
+      R.layerRegions[layer] = [...PREVIOUS.flatMap((r) => this._subtractRegion(r, REGION)), REGION];
+      try {
+        this._bindTexture(0, R);
+        this.boundTextureCount = Math.max(1, this.boundTextureCount);
+        this._resetUnpackState();
+        this._uploadRegion(layer, REGION);
+        if (this.checkGLErrors) {
+          const ERROR = this.gl.getError();
+          if (ERROR !== this.gl.NO_ERROR) {
+            throw new Error(`Texture region upload error ${ERROR}`);
+          }
+        }
+      } catch (error) {
+        R.layerRegions[layer] = PREVIOUS;
+        throw error;
+      }
+    }
+    /** Forgets a retained rectangle and makes its pixels transparent so a later owner starts clean. */
+    clearTextureRegion(handle, layer, x, y, width, height) {
+      this._ready();
+      const R = this._handle(this.textures, handle, "texture array");
+      if (R.target !== "array") {
+        throw new TypeError("A texture array is required");
+      }
+      integer(layer, "layer", 0, R.layers - 1);
+      integer(width, "region width", 1, R.width);
+      integer(height, "region height", 1, R.height);
+      const IMAGE_UPLOADS = this.stats.imageTexUploadCount, IMAGE_BYTES = this.stats.imageTexUploadBytes;
+      this.updateTextureRegion(
+        handle,
+        layer,
+        x,
+        y,
+        { width, height, data: new Uint8Array(width * height * 4) },
+        { premultiplied: R.contentKind === "image" }
+      );
+      this.stats.imageTexUploadCount = IMAGE_UPLOADS;
+      this.stats.imageTexUploadBytes = IMAGE_BYTES;
+      this.stats.regionClears++;
+      if (R.layerSources[layer] === null) {
+        R.layerRegions[layer] = R.layerRegions[layer].filter(
+          (r) => !(r.x === x && r.y === y && r.width === width && r.height === height)
+        );
+      }
+    }
+    /**
+     * A renderer that queues draws registers its flush here, so a shared GPU resource that is about to change
+     * (pose rows, data textures) first submits everything already queued against its old contents.
+     * Returns the function that unregisters it.
+     */
+    registerBatcher(flush) {
+      if (typeof flush !== "function") {
+        throw new TypeError("A flush function is required");
+      }
+      this.batchers.add(flush);
+      return () => this.batchers.delete(flush);
+    }
+    flushBatchers(reason) {
+      for (const FLUSH of this.batchers) {
+        FLUSH(reason);
+      }
+    }
+    /**
+     * The device's shared image atlas (SSOT): vector fills, gradients and glyphs allocate regions here, so every
+     * vector draw samples one TEXTURE_2D_ARRAY. Created on first use from the `textureAtlas` device option.
+     */
+    get textureAtlas() {
+      this._ready();
+      this._textureAtlas ??= new TextureAtlasArray(this, this.textureAtlasOptions);
+      return this._textureAtlas;
+    }
+    /** Called by the atlas when it is disposed: deletes its array and lets the next user create a fresh atlas. */
+    textureAtlasDisposed(atlas) {
+      if (this._textureAtlas === atlas) {
+        this._textureAtlas = null;
+      }
+      if (this.state === "ready" && this.textures.has(atlas.texture)) {
+        this.deleteTexture(atlas.texture);
+      }
+    }
+    isTextureArray(handle) {
+      return this._handle(this.textures, handle, "texture").target === "array";
+    }
+    /** Retained RGBA32F pixels; usable for sampling without float render-target support. */
+    createDataTexture(width, height, { data = null } = {}) {
+      this._ready();
+      integer(width, "data texture width", 1, this.maxTextureSize);
+      integer(height, "data texture height", 1, this.maxTextureSize);
+      if (data !== null && (!(data instanceof Float32Array) || data.length !== width * height * 4)) {
+        throw new TypeError("RGBA32F data must match the texture dimensions");
+      }
+      const RECORD = {
+        kind: "numeric",
+        width,
+        height,
+        format: "rgba32f",
+        premultiplied: false,
+        source: data === null ? new Float32Array(width * height * 4) : new Float32Array(data),
+        filter: "nearest",
+        gpu: null
+      };
+      this._texture(RECORD);
+      const HANDLE = Object.freeze({ width, height });
+      this.textures.set(HANDLE, RECORD);
+      this.stats.textureCount = this.textures.size;
+      this.stats.gpuTextureBytes += this._textureBytes(RECORD);
+      return HANDLE;
+    }
+    /** Updates a packed subregion and retains the full pixel plane for context restoration. */
+    updateDataTexture(handle, data, { x = 0, y = 0, width = handle.width, height = handle.height } = {}) {
+      this._ready();
+      const R = this._handle(this.textures, handle, "data texture");
+      if (R.format !== "rgba32f" || this.renderTargets.has(handle)) {
+        throw new TypeError("A CPU-owned RGBA32F data texture is required");
+      }
+      integer(x, "x");
+      integer(y, "y");
+      integer(width, "width", 1);
+      integer(height, "height", 1);
+      if (x + width > R.width || y + height > R.height) {
+        throw new RangeError("Data texture region outside bounds");
+      }
+      if (!(data instanceof Float32Array) || data.length !== width * height * 4) {
+        throw new TypeError("RGBA32F region data must match dimensions");
+      }
+      const GL = this.gl;
+      this._bindTexture(0, R);
+      this.boundTextureCount = Math.max(1, this.boundTextureCount);
+      this._resetUnpackState();
+      GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      GL.texSubImage2D(GL.TEXTURE_2D, 0, x, y, width, height, GL.RGBA, GL.FLOAT, data);
+      if (this.checkGLErrors) {
+        const ERROR = GL.getError();
+        if (ERROR !== GL.NO_ERROR) {
+          throw new Error(`Data texture update error ${ERROR}`);
+        }
+      }
+      for (let row = 0; row < height; row++) {
+        R.source.set(data.subarray(row * width * 4, (row + 1) * width * 4), ((y + row) * R.width + x) * 4);
+      }
+      this.stats.textureUploads++;
+      this.stats.textureBytes += data.byteLength;
+    }
+    /** Full source remains restoration authority; region describes only bytes changed since prior upload. */
+    updateTexture(handle, source, { x = 0, y = 0, width = handle.width, height = handle.height } = {}) {
+      this._ready();
+      const R = this._handle(this.textures, handle, "texture");
+      if (this.renderTargets.has(handle)) {
+        throw new Error("Render targets cannot be updated from CPU pixels");
+      }
+      if (R.format === "rgba32f") {
+        throw new TypeError("Use updateDataTexture for RGBA32F pixels");
+      }
+      if (R.target === "array") {
+        throw new TypeError("Use updateTextureLayer for texture arrays");
+      }
+      integer(x, "x");
+      integer(y, "y");
+      integer(width, "width", 1);
+      integer(height, "height", 1);
+      if (x + width > R.width || y + height > R.height) {
+        throw new RangeError("Texture region outside bounds");
+      }
+      const NEXT = this._source(source, R.format, R.premultiplied);
+      if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
+        throw new RangeError("Update requires matching full source");
+      }
+      if (R.copyFormat) {
+        const REPLACEMENT = { ...NEXT, kind: R.kind, filter: R.filter, gpu: null };
+        this._texture(REPLACEMENT);
+        this.gl.deleteTexture(R.gpu);
+        this.stats.gpuTextureBytes += this._textureBytes(REPLACEMENT) - this._textureBytes(R);
+        Object.assign(R, REPLACEMENT);
+        delete R.copyFormat;
+        return;
+      }
+      const GL = this.gl, FORMAT = R.format === "rgba" ? GL.RGBA : GL.LUMINANCE;
+      let pixels = NEXT.source;
+      if (pixels instanceof Uint8Array) {
+        const COMPONENTS = R.format === "rgba" ? 4 : 1;
+        if (x || y || width !== R.width || height !== R.height) {
+          const NEEDED = width * height * COMPONENTS;
+          if (!this.regionBytes || this.regionBytes.length !== NEEDED) {
+            this.regionBytes = new Uint8Array(NEEDED);
+          }
+          for (let row = 0; row < height; row++) {
+            const START = ((y + row) * R.width + x) * COMPONENTS;
+            this.regionBytes.set(pixels.subarray(START, START + width * COMPONENTS), row * width * COMPONENTS);
+          }
+          pixels = this.regionBytes;
+        }
+        GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      } else {
+        if (x || y || width !== R.width || height !== R.height) {
+          if (!this.regionCanvas) {
+            const DOC = this.canvas.ownerDocument;
+            if (!DOC?.createElement) {
+              throw new Error("DOM region uploads require canvas.ownerDocument");
+            }
+            this.regionCanvas = DOC.createElement("canvas");
+            this.regionContext = this.regionCanvas.getContext("2d");
+            if (!this.regionContext) {
+              throw new Error("Asset-region Canvas2D unavailable");
+            }
+          }
+          const C = this.regionCanvas, Q = this.regionContext;
+          if (C.width !== width || C.height !== height) {
+            C.width = width;
+            C.height = height;
+          } else {
+            Q.clearRect(0, 0, width, height);
+          }
+          Q.drawImage(NEXT.source, x, y, width, height, 0, 0, width, height);
+          pixels = C;
+        }
+        GL.pixelStorei(GL.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      }
+      this._bindTexture(0, R);
+      GL.bindBuffer(GL.PIXEL_UNPACK_BUFFER, null);
+      this.boundTextureCount = Math.max(1, this.boundTextureCount);
+      GL.pixelStorei(GL.UNPACK_ALIGNMENT, 1);
+      if (pixels instanceof Uint8Array) {
+        GL.texSubImage2D(GL.TEXTURE_2D, 0, x, y, width, height, FORMAT, GL.UNSIGNED_BYTE, pixels);
+      } else {
+        GL.texSubImage2D(GL.TEXTURE_2D, 0, x, y, FORMAT, GL.UNSIGNED_BYTE, pixels);
+      }
+      if (this.checkGLErrors) {
+        const ERROR = GL.getError();
+        if (ERROR !== GL.NO_ERROR) {
+          throw new Error(`Texture update error ${ERROR}`);
+        }
+      }
+      R.source = NEXT.source;
+      this.stats.textureUploads++;
+      this.stats.textureBytes += width * height * (R.format === "rgba" ? 4 : 1);
+      if (R.kind === "image") {
+        this.stats.imageTexUploadCount++;
+        this.stats.imageTexUploadBytes += width * height * (R.format === "rgba" ? 4 : 1);
+      }
+    }
+    /** Copies the resolved framebuffer on-GPU. Recopy after restore; pixels are not CPU-retained. */
+    copyFrameToTexture(handle, { x = 0, y = 0 } = {}) {
+      this._ready();
+      const R = this._handle(this.textures, handle, "texture");
+      if (this.renderTargets.has(handle)) {
+        throw new Error("Render targets cannot be copied from the default framebuffer");
+      }
+      if (R.target === "array") {
+        throw new TypeError("Texture arrays cannot receive a framebuffer copy");
+      }
+      integer(x, "x");
+      integer(y, "y");
+      if (R.format !== "rgba" || x + R.width > this.canvas.width || y + R.height > this.canvas.height) {
+        throw new RangeError("Framebuffer copy outside bounds");
+      }
+      const GL = this.gl;
+      this._bindTexture(0, R);
+      this.boundTextureCount = Math.max(1, this.boundTextureCount);
+      let allocated = false;
+      if (!GL.getContextAttributes().alpha && R.copyFormat !== "rgb") {
+        GL.texImage2D(GL.TEXTURE_2D, 0, GL.RGB8, R.width, R.height, 0, GL.RGB, GL.UNSIGNED_BYTE, null);
+        R.copyFormat = "rgb";
+        allocated = true;
+        this.stats.gpuTextureBytes -= R.width * R.height;
+        this.stats.textureUploads++;
+        this.stats.textureBytes += R.width * R.height * 3;
+      }
+      GL.copyTexSubImage2D(GL.TEXTURE_2D, 0, 0, 0, x, y, R.width, R.height);
+      if (allocated || this.checkGLErrors) {
+        const ERROR = GL.getError();
+        if (ERROR !== GL.NO_ERROR) {
+          throw new Error(`Framebuffer copy error ${ERROR}`);
+        }
+      }
+      R.source = null;
+      this.stats.frameCopies++;
+    }
+    deleteTexture(handle) {
+      const R = this.textures.get(handle);
+      if (!R) {
+        return false;
+      }
+      if (this.renderTargets.has(handle)) {
+        throw new Error("Use deleteRenderTarget for render targets");
+      }
+      if (R.target === "array" && [...this.renderTargets.values()].some((target) => target.arrayRecord === R)) {
+        throw new Error("Delete the texture array layer targets first");
+      }
+      this.gl.deleteTexture(R.gpu);
+      this.textures.delete(handle);
+      this.stats.gpuTextureBytes -= this._textureBytes(R);
+      this.stats.textureCount = this.textures.size;
+      return true;
+    }
+    beginFrame({
+      width = this.canvas.width,
+      height = this.canvas.height,
+      clearColor = [0, 0, 0, 0],
+      clearDepth = 1,
+      clearStencil = 0
+    } = {}) {
+      if (this.state === "lost" || this.state === "ready" && this.gl.isContextLost()) {
+        return false;
+      }
+      this._ready();
+      if (this.active) {
+        throw new Error("endFrame required");
+      }
+      integer(width, "width", 1);
+      integer(height, "height", 1);
+      const GL = this.gl, LIMIT = GL.getParameter(GL.MAX_VIEWPORT_DIMS);
+      if (width > LIMIT[0] || height > LIMIT[1]) {
+        throw new RangeError("Viewport exceeds WebGL limit");
+      }
+      if (this.canvas.width !== width) {
+        this.canvas.width = width;
+      }
+      if (this.canvas.height !== height) {
+        this.canvas.height = height;
+      }
+      GL.bindFramebuffer(GL.FRAMEBUFFER, null);
+      GL.viewport(0, 0, width, height);
+      this.renderTargetStack.length = 0;
+      this.activeRenderTarget = null;
+      this.invalidateVertexLayout();
+      this.stats.frame++;
+      for (const NAME of [
+        "vectorFlushCalls",
+        "vectorSubmissions",
+        "spriteRuns",
+        "pathTessellations",
+        "pathStrokeBuilds",
+        "meshCreates",
+        "drawCalls",
+        "instancedDrawCalls",
+        "vertexLayoutHits",
+        "vertexLayoutUpdates",
+        "vertexAttributeWrites",
+        "vertices",
+        "bufferUploads",
+        "bufferBytes",
+        "textureUploads",
+        "textureBytes",
+        "frameCopies"
+      ]) {
+        this.stats[NAME] = 0;
+      }
+      this.active = true;
+      this.clear({
+        color: clearColor,
+        depth: clearDepth,
+        stencil: clearStencil
+      });
+      return true;
+    }
+    clear({ color, depth, stencil } = {}) {
+      this._ready();
+      const GL = this.gl;
+      let flags = 0;
+      if (color !== void 0) {
+        finiteArray(color, 4, "clear color");
+        GL.colorMask(true, true, true, true);
+        GL.clearColor(...color);
+        flags |= GL.COLOR_BUFFER_BIT;
+      }
+      if (depth !== void 0) {
+        if (!Number.isFinite(depth) || depth < 0 || depth > 1) {
+          throw new RangeError("clear depth 0..1");
+        }
+        GL.depthMask(true);
+        GL.clearDepth(depth);
+        flags |= GL.DEPTH_BUFFER_BIT;
+      }
+      if (stencil !== void 0) {
+        integer(stencil, "clear stencil", 0, 255);
+        GL.stencilMask(255);
+        GL.clearStencil(stencil);
+        flags |= GL.STENCIL_BUFFER_BIT;
+      }
+      GL.disable(GL.SCISSOR_TEST);
+      GL.clear(flags);
+    }
+    /** Full pass state is explicit per draw; no state leakage between game materials. */
+    draw({
+      pipeline,
+      buffer,
+      indexBuffer,
+      instanceBuffer,
+      instances = 1,
+      first = 0,
+      count,
+      uniforms = NO_UNIFORMS,
+      textures = NO_TEXTURES,
+      blend = "source-over",
+      depth = false,
+      stencil = false,
+      colorMask = ALL_COLOR,
+      filter
+    } = {}) {
+      this._ready();
+      if (!this.active) {
+        throw new Error("beginFrame required");
+      }
+      const P = this._handle(this.pipelines, pipeline, "pipeline"), B = this._handle(this.buffers, buffer, "buffer");
+      if (B.target !== this.gl.ARRAY_BUFFER) {
+        throw new TypeError("A vertex buffer is required");
+      }
+      integer(first, "first");
+      integer(count, "count");
+      const ELEMENTS = indexBuffer === void 0 || indexBuffer === null ? null : this._handle(this.buffers, indexBuffer, "index buffer");
+      if (ELEMENTS) {
+        if (ELEMENTS.target !== this.gl.ELEMENT_ARRAY_BUFFER || ELEMENTS.used % 2 || first + count > ELEMENTS.used / 2) {
+          throw new RangeError("draw exceeds uploaded indices");
+        }
+      } else if (first + count > B.used / P.stride) {
+        throw new RangeError("draw exceeds uploaded vertices");
+      }
+      integer(instances, "instances", 1);
+      let instanceRecord;
+      if (P.instanced) {
+        instanceRecord = this._handle(this.buffers, instanceBuffer, "instance buffer");
+        if (instanceRecord.target !== this.gl.ARRAY_BUFFER) {
+          throw new TypeError("An instance vertex buffer is required");
+        }
+        if (instances > instanceRecord.used / P.instanceStride) {
+          throw new RangeError("draw exceeds uploaded instances");
+        }
+      } else if (instances !== 1) {
+        throw new RangeError("Multiple instances require instance attributes");
+      }
+      if (!Number.isSafeInteger(count * instances)) {
+        throw new RangeError("draw vertex count exceeds safe integer range");
+      }
+      const HAS_DEPTH = !(depth === false || depth == null);
+      if (HAS_DEPTH && depth !== true && (typeof depth !== "object" || Array.isArray(depth))) {
+        throw new TypeError("depth must be false or a depth policy object");
+      }
+      const DEPTH_TEST = HAS_DEPTH ? depth === true ? true : depth.test ?? true : false, DEPTH_WRITE = HAS_DEPTH ? depth === true ? true : depth.write ?? true : false, DEPTH_FUNC = HAS_DEPTH && depth !== true ? depth.func ?? "lequal" : "lequal";
+      if (HAS_DEPTH && (typeof DEPTH_TEST !== "boolean" || typeof DEPTH_WRITE !== "boolean")) {
+        throw new TypeError("depth.test and depth.write must be booleans");
+      }
+      if ((DEPTH_TEST || DEPTH_WRITE) && (this.activeRenderTarget || !this.depthAvailable)) {
+        throw new Error("The active framebuffer has no depth attachment");
+      }
+      if (stencil && !this.activeStencilAvailable) {
+        throw new Error("The active framebuffer has no stencil attachment");
+      }
+      if (blend !== false && !BLENDS2.has(blend)) {
+        throw new TypeError("Unsupported blend");
+      }
+      if (HAS_DEPTH && !Object.hasOwn(FUNCTIONS, DEPTH_FUNC)) {
+        throw new TypeError("Unsupported depth function");
+      }
+      if (stencil) {
+        if (!FUNCTIONS[stencil.func ?? "always"]) {
+          throw new TypeError("Unsupported stencil function");
+        }
+        for (let i = 0; i < STENCIL_OPERATION_KEYS.length; i++) {
+          if (!OPERATIONS[stencil[STENCIL_OPERATION_KEYS[i]] ?? "keep"]) {
+            throw new TypeError("Unsupported stencil operation");
+          }
+        }
+        for (let i = 0; i < STENCIL_INTEGER_KEYS.length; i++) {
+          const KEY = STENCIL_INTEGER_KEYS[i];
+          integer(stencil[KEY] ?? (KEY === "ref" ? 0 : 255), KEY, 0, 255);
+        }
+      }
+      if (!colorMask || colorMask.length !== 4 || typeof colorMask[0] !== "boolean" || typeof colorMask[1] !== "boolean" || typeof colorMask[2] !== "boolean" || typeof colorMask[3] !== "boolean") {
+        throw new TypeError("colorMask must contain booleans");
+      }
+      if (!Array.isArray(textures) || textures.length > this.maxTextures) {
+        throw new RangeError("Too many textures");
+      }
+      for (let i = 0; i < textures.length; i++) {
+        const HANDLE = textures[i];
+        this._handle(this.textures, HANDLE, "texture");
+        if (HANDLE === this.activeRenderTarget) {
+          throw new Error("Cannot sample the active render target");
+        }
+      }
+      if (filter !== void 0 && filter !== "nearest" && filter !== "linear") {
+        throw new TypeError("Unsupported filter");
+      }
+      const GL = this.gl;
+      GL.useProgram(P.gpu);
+      GL.bindVertexArray(this.vertexArray);
+      try {
+        this._bindVertexLayout(P, B, instanceRecord ?? null, ELEMENTS);
+        const SETTERS = P.uniformSetters;
+        for (const NAME in uniforms) {
+          if (!Object.hasOwn(uniforms, NAME)) {
+            continue;
+          }
+          const SETTER = SETTERS.get(NAME);
+          if (!SETTER) {
+            throw new TypeError(`Undeclared uniform ${NAME}`);
+          }
+          const LOCATION = SETTER.location;
+          if (LOCATION === null) {
+            continue;
+          }
+          const VALUE = uniforms[NAME];
+          if (SETTER.shape === UNIFORM_MATRIX) {
+            GL[SETTER.method](LOCATION, false, VALUE);
+          } else if (SETTER.shape === UNIFORM_DIRECT) {
+            GL[SETTER.method](LOCATION, VALUE);
+          } else if (SETTER.size === 2) {
+            GL[SETTER.method](LOCATION, VALUE[0], VALUE[1]);
+          } else if (SETTER.size === 3) {
+            GL[SETTER.method](LOCATION, VALUE[0], VALUE[1], VALUE[2]);
+          } else {
+            GL[SETTER.method](LOCATION, VALUE[0], VALUE[1], VALUE[2], VALUE[3]);
+          }
+        }
+        const TEXTURE_UNITS = Math.max(this.boundTextureCount, textures.length);
+        for (let i = 0; i < TEXTURE_UNITS; i++) {
+          if (i < textures.length) {
+            const R = this.textures.get(textures[i]);
+            this._bindTexture(i, R);
+            this._filter(filter ?? R.filter, R);
+          } else {
+            this._unbindTextureUnit(i);
+          }
+        }
+        if (TEXTURE_UNITS) {
+          GL.activeTexture(GL.TEXTURE0);
+        }
+        this.boundTextureCount = textures.length;
+        if (blend === false) {
+          GL.disable(GL.BLEND);
+        } else {
+          GL.enable(GL.BLEND);
+          GL.blendEquation(blend === "max" ? GL.MAX : GL.FUNC_ADD);
+          if (blend === "max") {
+            GL.blendFunc(GL.ONE, GL.ONE);
+          } else if (blend === "source-over") {
+            GL.blendFunc(GL.ONE, GL.ONE_MINUS_SRC_ALPHA);
+          } else if (blend === "straight-alpha") {
+            GL.blendFunc(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA);
+          } else if (blend === "copy") {
+            GL.blendFunc(GL.ONE, GL.ZERO);
+          } else if (blend === "lighter") {
+            GL.blendFunc(GL.ONE, GL.ONE);
+          } else if (blend === "source-in") {
+            GL.blendFunc(GL.DST_ALPHA, GL.ZERO);
+          } else {
+            GL.blendFunc(GL.ZERO, GL.SRC_ALPHA);
+          }
+        }
+        if (DEPTH_TEST) {
+          GL.enable(GL.DEPTH_TEST);
+          GL.depthFunc(GL[FUNCTIONS[DEPTH_FUNC]]);
+        } else {
+          GL.disable(GL.DEPTH_TEST);
+        }
+        GL.depthMask(DEPTH_WRITE);
+        if (stencil) {
+          GL.enable(GL.STENCIL_TEST);
+          GL.stencilFunc(GL[FUNCTIONS[stencil.func ?? "always"]], stencil.ref ?? 0, stencil.mask ?? 255);
+          GL.stencilMask(stencil.writeMask ?? 255);
+          GL.stencilOp(
+            GL[OPERATIONS[stencil.fail ?? "keep"]],
+            GL[OPERATIONS[stencil.zfail ?? "keep"]],
+            GL[OPERATIONS[stencil.pass ?? "keep"]]
+          );
+        } else {
+          GL.disable(GL.STENCIL_TEST);
+        }
+        GL.colorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+        GL.disable(GL.CULL_FACE);
+        GL.disable(GL.DITHER);
+        GL.disable(GL.SCISSOR_TEST);
+        if (P.instanced) {
+          if (ELEMENTS) {
+            GL.drawElementsInstanced(GL.TRIANGLES, count, GL.UNSIGNED_SHORT, first * 2, instances);
+          } else {
+            GL.drawArraysInstanced(GL.TRIANGLES, first, count, instances);
+          }
+          this.stats.instancedDrawCalls++;
+        } else if (ELEMENTS) {
+          GL.drawElements(GL.TRIANGLES, count, GL.UNSIGNED_SHORT, first * 2);
+        } else {
+          GL.drawArrays(GL.TRIANGLES, first, count);
+        }
+      } finally {
+        GL.bindVertexArray(null);
+      }
+      this.stats.drawCalls++;
+      this.stats.vertices += count * instances;
+    }
+    endFrame() {
+      this._ready();
+      if (!this.active) {
+        throw new Error("beginFrame required");
+      }
+      if (this.renderTargetStack.length) {
+        throw new Error("Unbind render targets before endFrame");
+      }
+      this.active = false;
+      return this.stats;
+    }
+    _deleteGPU() {
+      const GL = this.gl;
+      if (GL.isContextLost()) {
+        return;
+      }
+      GL.useProgram(null);
+      GL.bindVertexArray(null);
+      GL.deleteVertexArray(this.vertexArray);
+      this.vertexArray = null;
+      GL.bindBuffer(GL.ARRAY_BUFFER, null);
+      GL.bindBuffer(GL.ELEMENT_ARRAY_BUFFER, null);
+      GL.bindRenderbuffer(GL.RENDERBUFFER, null);
+      for (let i = 0; i < this.maxTextures; i++) {
+        this._unbindTextureUnit(i);
+      }
+      GL.activeTexture(GL.TEXTURE0);
+      for (const R of this.pipelines.values()) {
+        GL.deleteProgram(R.gpu);
+      }
+      for (const R of this.buffers.values()) {
+        GL.deleteBuffer(R.gpu);
+      }
+      for (const R of this.renderTargets.values()) {
+        GL.deleteFramebuffer(R.framebuffer);
+        if (R.stencilBuffer) {
+          GL.deleteRenderbuffer(R.stencilBuffer);
+        }
+      }
+      for (const R of this.textures.values()) {
+        GL.deleteTexture(R.gpu);
+      }
+    }
+    dispose() {
+      if (this.state === "disposed") {
+        return;
+      }
+      this.canvas.removeEventListener("webglcontextlost", this.onLost);
+      this.canvas.removeEventListener("webglcontextrestored", this.onRestored);
+      this._deleteGPU();
+      this.invalidateVertexLayout();
+      this.vertexArray = null;
+      this.pipelines.clear();
+      this.buffers.clear();
+      this.textures.clear();
+      this.renderTargets.clear();
+      this.renderTargetStack.length = 0;
+      this.activeRenderTarget = null;
+      this.regionCanvas = this.regionContext = this.regionBytes = null;
+      if (this._textureAtlas) {
+        this._textureAtlas.disposed = true;
+        this._textureAtlas = null;
+      }
+      this.stats.pipelineCount = this.stats.bufferCount = this.stats.textureCount = this.stats.renderTargetCount = this.stats.gpuBufferBytes = this.stats.gpuRenderTargetBytes = this.stats.gpuTextureBytes = 0;
+      this.active = false;
+      this.state = "disposed";
+    }
+  };
+
+  // modules/rendering/vector-shader.js
+  var VECTOR_VERTEX_FLOATS = 21;
+  var VECTOR_FRAGMENT_VARYINGS = "varying highp vec2 v_uv; varying vec4 v_color; varying highp vec4 v_paint; varying highp vec4 v_radial; varying highp vec4 v_rect;";
+  var VECTOR_FRAGMENT_FINISH = "float a=texel.a*v_color.a;float cutoff=fract(v_paint.x)/0.49;if(u_depthWrite>0.5&&a<=cutoff)discard;vec3 rgb=v_paint.y>1.5?v_color.rgb*a:mix(texel.rgb*v_color.rgb*v_color.a,vec3(a),v_paint.y);gl_FragColor=vec4(rgb,a);";
+  var PRIMITIVE_OUTSIDE = `bool primitiveOutside(vec2 l,vec4 p,vec4 m){
+  float kind=p.x,stroke=p.y,width=p.z,option=p.w;
+  if(kind<0.5){
+    if(stroke<0.5)return length(l)>1.0;
+    float ql=length(l);vec2 n=ql>0.000001?l/ql:vec2(1.0,0.0);float det=m.x*m.w-m.y*m.z;
+    vec2 g=vec2(m.w*n.x-m.z*n.y,-m.y*n.x+m.x*n.y)/max(abs(det),0.000001);
+    return abs((ql-1.0)/max(length(g),0.000001))>width*0.5;
+  }
+  if(kind<1.5){
+    if(stroke<0.5)return max(abs(l.x),abs(l.y))>1.0;
+    float sx=length(vec2(m.x,m.z));float sy=length(vec2(m.y,m.w));
+    if(option>0.5){
+      float ox=1.0+width/(2.0*max(sx,0.000001));float oy=1.0+width/(2.0*max(sy,0.000001));
+      float ix=max(0.0,1.0-width/(2.0*max(sx,0.000001)));float iy=max(0.0,1.0-width/(2.0*max(sy,0.000001)));
+      return max(abs(l.x)/ox,abs(l.y)/oy)>1.0||max(abs(l.x)/max(ix,0.000001),abs(l.y)/max(iy,0.000001))<1.0;
+    }
+    vec2 q=(abs(l)-vec2(1.0))*vec2(sx,sy);float sd=length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0);
+    return abs(sd)>width*0.5;
+  }
+  float halfLength=length(vec2(m.x,m.z));float halfWidth=length(vec2(m.y,m.w));
+  float x=l.x*halfLength;float y=l.y*halfWidth;float center=halfLength-(option>0.5?halfWidth:0.0);float d;
+  if(option<0.5)d=max(abs(x)-center,abs(y)-halfWidth);
+  else if(option<1.5)d=max(abs(x)-center-halfWidth,abs(y)-halfWidth);
+  else d=length(vec2(max(abs(x)-center,0.0),y))-halfWidth;
+  return d>0.0;
+}`;
+  function vectorFragmentShader(planes, meshes = false) {
+    const PLANES = planes ? `varying highp vec2 v_position; uniform vec3 u_planes[${planes}]; uniform int u_planeCount;` : "";
+    const CLIP = planes ? `for(int i=0;i<${planes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}` : "";
+    const MESH = meshes ? "if(v_paint.z< -0.5){if(u_depthWrite>0.5&&v_color.a<=0.0)discard;gl_FragColor=v_color;return;}" : "";
+    return `precision mediump float; precision mediump sampler2DArray; uniform sampler2DArray u_texture;uniform float u_depthWrite;
+${VECTOR_FRAGMENT_VARYINGS}${PLANES}
+float radialParameter(vec2 q){
+  vec2 d=v_radial.xy;float r0=v_radial.z,dr=v_radial.w;
+  float a=dot(d,d)-dr*dr,b=-2.0*(dot(q,d)+r0*dr),c=dot(q,q)-r0*r0;
+  if(abs(a)<0.000001){if(abs(b)<0.000001)return -10000.0;float t=-c/b;return r0+dr*t>0.0?t:-10000.0;}
+  float discriminant=b*b-4.0*a*c;if(discriminant<0.0)return -10000.0;
+  float root=sqrt(max(discriminant,0.0)),t0=(-b-root)/(2.0*a),t1=(-b+root)/(2.0*a),chosen=-10000.0;
+  if(r0+dr*t0>0.0)chosen=t0;if(r0+dr*t1>0.0)chosen=max(chosen,t1);return chosen;
+}
+${PRIMITIVE_OUTSIDE}
+void main(){${CLIP}${MESH}if(v_paint.z>4.5){if(primitiveOutside(v_uv,v_radial,v_rect)||(u_depthWrite>0.5&&v_color.a<=0.0))discard;gl_FragColor=vec4(v_color.rgb*v_color.a,v_color.a);return;}
+if(v_paint.z>1.5&&v_paint.z<2.5)discard;vec2 uv=v_uv;
+if(v_paint.z>2.5){uv=v_rect.xy+vec2(clamp(v_uv.x,0.0,1.0),0.5)*v_rect.zw;}
+else if(v_paint.z>0.5){float t=radialParameter(v_uv);if(t< -1000.0)discard;uv=v_rect.xy+vec2(clamp(t,0.0,1.0),0.5)*v_rect.zw;}
+if(v_paint.w>0.5){vec2 size=vec2(textureSize(u_texture,0).xy);uv=(floor(uv*size)+0.5)/size;}
+vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_FINISH}}`;
+  }
+
+  // modules/rendering/quad-data.js
+  var IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
+  var WHITE = Object.freeze([1, 1, 1, 1]);
+
+  // modules/rendering/draw-state.js
+  var DEPTH_FUNCTION_NAMES = Object.freeze([
+    "never",
+    "less",
+    "equal",
+    "lequal",
+    "greater",
+    "notequal",
+    "gequal",
+    "always"
+  ]);
+  var DEPTH_FUNCTION_CODES = new Map(DEPTH_FUNCTION_NAMES.map((name, code) => [name, code]));
+  var BLEND_NAMES = Object.freeze(["source-over", "lighter", "straight-alpha", "copy", "source-in", "destination-in"]);
+  var BLEND_CODES = new Map(BLEND_NAMES.map((name, code) => [name, code]));
+  var DEPTH_POLICIES = Object.freeze(
+    Array.from(
+      { length: 32 },
+      (_, code) => Object.freeze({ test: (code & 1) === 1, write: (code & 2) === 2, func: DEPTH_FUNCTION_NAMES[code >> 2] })
+    )
+  );
+  var STENCIL_EQUAL = new Array(256).fill(null);
+
+  // modules/rendering/clip-planes.js
+  var EMPTY_CLIP = Object.freeze({
+    key: 0,
+    values: null,
+    count: 0
+  });
+  var ZERO_AREA_CLIP = Object.freeze({
+    key: 1,
+    values: Object.freeze([0, 0, -1]),
+    count: 1
+  });
+  var HASH_VIEW = new Float64Array(1);
+  var HASH_WORDS = new Uint32Array(HASH_VIEW.buffer);
+  var scratch = new Float64Array(96);
+
+  // modules/rendering/pose-shader.js
+  var POSE_PROGRAM_FUNCTIONS = `uniform sampler2D u_program;uniform sampler2D u_state;uniform sampler2D u_overrides;uniform int u_programWidth;
+// GLSL ES permits low-accuracy native trigonometry. Large SVG pivots amplify that error.
+// Reduce to [-pi/2,pi/2] and evaluate sine/cosine through degree 11/12 polynomials.
+vec2 poseSinCos(float angle){
+ float x=angle-floor(angle/6.283185307179586+0.5)*6.283185307179586;float signCos=1.0;
+ if(x>1.5707963267948966){x=3.141592653589793-x;signCos=-1.0;}
+ else if(x< -1.5707963267948966){x=-3.141592653589793-x;signCos=-1.0;}
+ float z=x*x;
+ float s=x+x*z*(-1.0/6.0+z*(1.0/120.0+z*(-1.0/5040.0+z*(1.0/362880.0-z/39916800.0))));
+ float c=1.0+z*(-1.0/2.0+z*(1.0/24.0+z*(-1.0/720.0+z*(1.0/40320.0+z*(-1.0/3628800.0+z/479001600.0)))));
+ return vec2(c*signCos,s);}
+vec4 poseData(int base,int at){int i=at+base;return texelFetch(u_program,ivec2(i%u_programWidth,i/u_programWidth),0);}
+float poseChannel(int base,int header,float time){vec4 h=poseData(base,header);float value=h.z;
+ for(int i=0;i<64;i++){if(i>=int(h.y))break;vec4 s=poseData(base,int(h.x)+i*2);if(time<s.z)break;
+ if(time>=s.w){value=s.y;continue;}float t=clamp((time-s.z)/(s.w-s.z),0.0,1.0);float ease=poseData(base,int(h.x)+i*2+1).x;
+ if(ease>1.5)t=1.0-(1.0-t)*(1.0-t);else if(ease>0.5)t=0.5-0.5*poseSinCos(3.141592653589793*t).x;
+ value=mix(s.x,s.y,t);break;}return value;}
+mat3 poseLocal(int base,int part,int header,float time,int row,out float opacity){
+ vec4 b0=texelFetch(u_overrides,ivec2(part*2,row),0);vec4 b1=texelFetch(u_overrides,ivec2(part*2+1,row),0);
+ int at=header+part*6;vec2 translation=b0.xy+vec2(poseChannel(base,at,time),poseChannel(base,at+1,time));
+ float rotation=b0.z+poseChannel(base,at+2,time);float sx=b0.w*poseChannel(base,at+3,time);float sy=b1.x*poseChannel(base,at+4,time);
+ vec2 cs=poseSinCos(rotation);float c=cs.x;float s=cs.y;vec2 x=vec2(c,s)*sx;vec2 y=vec2(-s,c)*sy;vec2 pivot=poseData(base,part).xy;
+ opacity=b1.y*b1.z*poseChannel(base,at+5,time);return mat3(vec3(x,0.0),vec3(y,0.0),vec3(pivot+translation-x*pivot.x-y*pivot.y,1.0));}
+void poseEval(int part,int row,out vec4 row0,out vec4 row1,out vec4 pose){
+ vec4 playback=texelFetch(u_state,ivec2(0,row),0);vec4 morph=texelFetch(u_state,ivec2(1,row),0);
+ int base=int(morph.w);float time;
+ if(playback.z<0.5)time=clamp(playback.y,0.0,playback.w);
+ else if(playback.z<1.5)time=mod(playback.y,playback.w);
+ else{float point=mod(playback.y,playback.w*2.0);time=point<=playback.w?point:playback.w*2.0-point;}
+ mat3 matrix=mat3(1.0);float alpha=1.0;int current=part;
+ for(int depth=0;depth<16;depth++){if(current<0)break;float opacity;mat3 m=poseLocal(base,current,int(playback.x),time,row,opacity);matrix=m*matrix;alpha*=opacity;current=int(poseData(base,current).z);}
+ if((int(morph.z)&(1<<part))!=0)alpha=0.0;
+ row0=vec4(matrix[0][0],matrix[1][0],matrix[2][0],0.0);row1=vec4(matrix[0][1],matrix[1][1],matrix[2][1],0.0);pose=vec4(morph.xy,alpha,0.0);}
+`;
+
+  // modules/rendering/pose-matrix-cache.js
+  var CORNERS = Float32Array.of(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+  var FRAGMENT = `precision highp float;precision highp int;precision highp sampler2D;
+${POSE_PROGRAM_FUNCTIONS}
+void main(){int column=int(gl_FragCoord.x);int row=int(gl_FragCoord.y);
+vec4 row0;vec4 row1;vec4 pose;poseEval(column/3,row,row0,row1,pose);
+int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
+
+  // modules/rendering/pose-renderer.js
+  var MAX_PARTS = 16;
+  var POSE_WIDTH = MAX_PARTS * 3;
+  var OVERRIDE_WIDTH = MAX_PARTS * 2;
+
+  // modules/rendering/vector-renderer.js
+  var VECTOR_RENDERER_ATLAS_REGIONS = Object.freeze([Object.freeze({ width: 1, height: 1 })]);
+  var IDENTITY2 = Object.freeze([1, 0, 0, 1, 0, 0]);
+  var EMPTY_OPTIONS = Object.freeze({});
+  var BLACK = Object.freeze([0, 0, 0, 1]);
+  var NO_RADIAL = Object.freeze([0, 0, 0, 0]);
+  var PRIMITIVE_CORNERS = Object.freeze([-1, -1, 1, -1, 1, 1, -1, 1]);
+  var VERTEX_BYTES = VECTOR_VERTEX_FLOATS * 4;
+  var POSED_CORNER = `if(a_paint.z>3.5&&a_paint.z<4.5){vec4 row0;vec4 row1;vec4 pose;
+poseEval(int(a_rect.w+0.5),int(a_rect.z+0.5),row0,row1,pose);
+vec2 q=vec2(dot(row0.xy,a_position)+row0.z,dot(row1.xy,a_position)+row1.z);
+position=vec2(a_radial.x*q.x+a_radial.z*q.y+a_rect.x,a_radial.y*q.x+a_radial.w*q.y+a_rect.y);
+color.a*=pose.z;paint.z=0.0;radial=vec4(0.0);rect=vec4(0.0);}`;
+  function vertexShader(posed) {
+    return `attribute vec2 a_position; attribute vec2 a_uv; attribute vec4 a_color; attribute vec4 a_paint; attribute vec4 a_radial; attribute vec4 a_rect; attribute float a_depth;
+uniform mat3 u_projection; ${VECTOR_FRAGMENT_VARYINGS}${posed ? " varying highp vec2 v_position;" : ""}
+${posed ? POSE_PROGRAM_FUNCTIONS : ""}
+void main(){vec2 position=a_position;vec4 color=a_color;vec4 paint=a_paint;vec4 radial=a_radial;vec4 rect=a_rect;
+${posed ? POSED_CORNER : ""}
+vec3 p=u_projection*vec3(position,1.0);gl_Position=vec4(p.xy,a_depth,1.0);${posed ? "v_position=position;" : ""}v_uv=a_uv;v_color=color;v_paint=paint;v_radial=radial;v_rect=rect;}`;
+  }
+  var VERTEX = vertexShader(false);
+  var FRAGMENT2 = vectorFragmentShader(0);
+  var GROUP_FRAGMENT = `precision mediump float; uniform sampler2D u_texture;uniform float u_depthWrite;
+${VECTOR_FRAGMENT_VARYINGS}
+void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
+  var PROGRAM_RESOLVE = Object.freeze({ program: true });
+  var EDGE_FLOATS = 7;
+  var TESSELLATION = {
+    edges: new Float64Array(EDGE_FLOATS * 64),
+    ys: new Float64Array(128),
+    ySortScratch: new Float64Array(128),
+    starts: new Int32Array(64),
+    sortScratch: new Int32Array(64),
+    active: [],
+    keys: new Float64Array(64),
+    out: new Float64Array(12 * 64)
+  };
+
+  // modules/rendering/ordered-triangles.js
+  var WHITE2 = Object.freeze([1, 1, 1, 1]);
+  var NO_MORPH = Object.freeze([0, 0]);
+  var NO_CLIPS = Object.freeze([]);
+  var IDENTITY_AFFINE = Object.freeze([1, 0, 0, 1, 0, 0]);
+  var COMMAND_WIDTH = 32;
+  var COMMAND_FLOATS = COMMAND_WIDTH * 4;
+  var VERTEX2 = `attribute vec2 a_reference;
+uniform sampler2D u_geometry;uniform sampler2D u_commands;uniform sampler2D u_vectors;uniform int u_geometryWidth;uniform int u_vectorWidth;
+uniform mat3 u_projection;
+${VECTOR_FRAGMENT_VARYINGS}varying highp vec2 v_position;
+${POSE_PROGRAM_FUNCTIONS}
+vec4 geometry(int at){return texelFetch(u_geometry,ivec2(at%u_geometryWidth,at/u_geometryWidth),0);}
+vec4 vectorData(int at){return texelFetch(u_vectors,ivec2(at%u_vectorWidth,at/u_vectorWidth),0);}
+vec4 command(int at){int i=int(a_reference.y)+at;return texelFetch(u_commands,ivec2(i%${COMMAND_WIDTH},i/${COMMAND_WIDTH}),0);}
+void main(){vec4 m0=command(0);vec4 m1=command(1);vec4 tint=command(2);vec4 params=command(3);vec4 meta=command(4);
+vec2 p;vec4 color;float partDepth=0.0;v_uv=vec2(0.0);v_paint=vec4(0.0,0.0,-1.0,0.0);v_radial=vec4(0.0);v_rect=vec4(0.0);
+if(meta.x>1.5){int index=int(a_reference.x);vec4 g0=vectorData(index);
+v_radial=command(6);v_rect=command(7);v_paint=command(5);v_color=tint;
+v_uv=g0.zw;v_position=g0.xy;vec3 projected=u_projection*vec3(g0.xy,1.0);gl_Position=vec4(projected.xy,params.w,1.0);return;}
+if(meta.x<0.5){
+ int index=int(a_reference.x);
+ vec4 g0=geometry(index);vec4 g1=geometry(index+1);vec4 g2=geometry(index+2);
+ vec4 authored=vec4(g0.zw,g1.xy);vec4 paint=command(8+int(g2.w));authored.rgb=mix(authored.rgb,paint.rgb,paint.a);
+ vec4 row0=vec4(1.0,0.0,0.0,0.0);vec4 row1=vec4(0.0,1.0,0.0,0.0);vec4 pose=vec4(0.0,0.0,1.0,0.0);
+ if(meta.z>1.5){int part=int(g2.z)*3;int row=int(meta.y);
+ row0=texelFetch(u_program,ivec2(part,row),0);row1=texelFetch(u_program,ivec2(part+1,row),0);pose=texelFetch(u_program,ivec2(part+2,row),0);}
+ else if(meta.z>0.5)poseEval(int(g2.z),int(meta.y),row0,row1,pose);
+ vec2 weights=meta.z>0.5?pose.xy:params.xy;
+ vec2 local=g0.xy;if(meta.w>0.5)local+=g1.zw*weights.x;if(meta.w>1.5)local+=g2.xy*weights.y;
+ p=vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)));partDepth=pose.w;
+ color=mix(authored*tint,tint,m1.w);color.a*=m0.w*pose.z;color.rgb=mix(color.rgb,vec3(1.0),params.z);
+ // Mesh colour is premultiplied at each vertex, before interpolation, exactly as MeshRenderer.
+ color.rgb*=color.a;
+}else{
+ float corner=-a_reference.x-1.0;
+ vec2 c=corner<0.5?vec2(0.0):corner<1.5?vec2(1.0,0.0):corner<2.5?vec2(1.0):vec2(0.0,1.0);
+ vec4 rect=command(5);vec4 uv=command(6);vec4 paint=command(7);p=rect.xy+c*rect.zw;
+ v_uv=uv.xy+c*uv.zw;v_paint=vec4(paint.x,params.z>0.5?1.0:m1.w>0.5?2.0:0.0,0.0,paint.y);
+ color=tint;color.a*=m0.w;
+}
+vec2 world=vec2(dot(m0.xyz,vec3(p,1.0)),dot(m1.xyz,vec3(p,1.0)));vec3 projected=u_projection*vec3(world,1.0);
+v_position=world;v_color=color;
+// Ordinary atlas quads use the vector stream's affine projection contract; meshes retain homogeneous w.
+float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partDepth)*w,w);
+}`;
+
+  // modules/rendering/yarn-material-record.js
+  var MATERIAL_KIND = Object.freeze({ none: 0, yarnFill: 1, yarnEdge: 2, sketchFill: 3, sketchEdge: 4 });
+
+  // modules/rendering/yarn-material.js
+  var STITCH_FIELD_EXTENT = 0.8;
+  var STITCH_FIELD_MAX_DISTANCE = 0.25;
+  var YARN_FRAGMENT_BODY = `
+vec3 shadeYarnFill(vec3 base) {
+  float stitchWidth = abs(u_effect0.y), stitchHeight = u_effect0.z;
+  if (u_effect0.w < 0.0 || stitchWidth <= 0.0 || stitchHeight <= 0.0) return base;
+  float cols = max(2.0, ceil(u_bounds.z / stitchWidth));
+  float rows = max(2.0, ceil(u_bounds.w / stitchHeight));
+  float sx = u_bounds.z / cols, sy = u_bounds.w / rows;
+  vec2 local = v_local;
+  if (u_effect3.z > 0.5) {
+    float rx = max(u_bounds.z * 0.5, 0.0001), ry = max(u_bounds.w * 0.5, 0.0001);
+    float nx = clamp((local.x - (u_bounds.x + rx)) / rx, -1.35, 1.35);
+    float ny = (local.y - (u_bounds.y + ry)) / ry;
+    local.x += (sin(nx * 1.1) / 0.89120736 - nx) * rx;
+    local.y += ry * 0.13 * nx * nx * (1.0 - ny * 0.24);
+  }
+  vec2 cell = (local - u_bounds.xy) / vec2(sx, sy);
+  vec2 index = floor(cell);
+  float jitterX = (hashCell(index, 71.0) - 0.5) * u_effect1.x;
+  float jitterY = (hashCell(index, 39.0) - 0.5) * u_effect1.x;
+  float scaleX = 1.0 + (hashCell(index, 57.0) - 0.5) * u_effect1.x;
+  float scaleY = 1.0 + (hashCell(index, 91.0) - 0.5) * u_effect1.x;
+  vec2 p = (fract(cell) - vec2(0.5 + jitterX, 0.5 + jitterY)) / vec2(scaleX, scaleY);
+  p *= vec2(sx, sy);
+  float stroke = min(sx, sy) * (abs(u_effect0.w) / stitchHeight);
+  vec2 cellSize = vec2(sx, sy);
+  float fieldScale = ${STITCH_FIELD_MAX_DISTANCE.toFixed(4)} * sqrt(sx * sy);
+  vec2 qBase = p / cellSize;
+  vec2 grooveShift = vec2(0.0, stroke * 0.06) / cellSize;
+  vec2 lightShift = vec2(stroke * 0.14, stroke * 0.13) / cellSize;
+  vec4 fieldMain = texture2D(u_stitchField, (qBase + ${STITCH_FIELD_EXTENT.toFixed(4)}) / ${(STITCH_FIELD_EXTENT * 2).toFixed(4)});
+  vec4 fieldGroove = texture2D(u_stitchField, (qBase - grooveShift + ${STITCH_FIELD_EXTENT.toFixed(4)}) / ${(STITCH_FIELD_EXTENT * 2).toFixed(4)});
+  vec4 fieldLight = texture2D(u_stitchField, (qBase + lightShift + ${STITCH_FIELD_EXTENT.toFixed(4)}) / ${(STITCH_FIELD_EXTENT * 2).toFixed(4)});
+  float under = lineMask(fieldGroove.g * fieldScale, stroke*0.5) * 0.5;
+  float groove = lineMask(fieldGroove.r * fieldScale, stroke*1.08) * 0.85;
+  float yarn = lineMask(fieldMain.r * fieldScale, stroke*0.89);
+  float light = lineMask(fieldLight.r * fieldScale, stroke*0.34) * 0.57;
+  float twist = 0.0;
+  if (mod(index.x + index.y, 2.0) < 1.0) {
+    twist = lineMask(fieldMain.b * fieldScale, stroke*0.075) * 0.5;
+  }
+  vec3 dark = tintTo(base,-0.28), grooveColor = tintTo(base,-u_effect1.y);
+  vec3 yarnColor = tintTo(base,0.10), highlight = tintTo(base,0.38);
+  vec3 color = mix(base,dark,under);
+  color = mix(color,grooveColor,groove);
+  color = mix(color,yarnColor,yarn);
+  color = mix(color,highlight,max(light*0.57,twist));
+  return color;
+}
+void shadeYarnEdge(inout vec3 rgb, float alpha) {
+  float radial = v_material.w;
+  float along = v_material.z * u_effect3.y;
+  float edgeWidth = u_effect1.w;
+  float lobe = fract(along / max(u_effect1.z, 0.001));
+  float relief = min(u_effect3.w, edgeWidth * 0.75);
+  float wave = sin(lobe * 6.2831853) * relief * 0.35;
+  float seam = lineMask(abs(radial - wave),edgeWidth*0.56);
+  float seamDark = lineMask(abs(radial - wave - edgeWidth*0.06),edgeWidth*0.8)*0.7;
+  float seamLight = lineMask(abs(radial - wave + edgeWidth*0.09),edgeWidth*0.17)*0.55;
+  float spacing = max(u_effect2.x,0.001);
+  float fiberIndex = floor(along / spacing);
+  float jitter = hashCell(vec2(fiberIndex,0.0),22.0);
+  float start = spacing * (fiberIndex + 0.22 + jitter * 0.48);
+  float randomLength = 0.45 + hashCell(vec2(fiberIndex,0.0),5.0) * 0.95;
+  float lengthLimit = min(u_effect2.y,max(u_bounds.z,u_bounds.w)*0.12)*randomLength;
+  float lean = (hashCell(vec2(fiberIndex,0.0),14.0)-0.5)*lengthLimit*1.5;
+  float alongDistance = abs(along - start - lean * clamp(radial/max(lengthLimit,0.001),0.0,1.0));
+  float fiber = 0.0;
+  if (u_effect3.x > 0.0 && fiberIndex < u_effect3.x && radial >= 0.0 && radial <= lengthLimit) {
+    fiber = lineMask(alongDistance,u_effect2.z);
+  }
+  float coverage = max(max(seam,seamDark*0.6),max(seamLight,fiber*u_effect2.w));
+  if (coverage < 0.012) discard;
+  vec3 dark=tintTo(rgb,-0.28), yarn=tintTo(rgb,0.10), light=tintTo(rgb,0.38);
+  rgb=mix(rgb,dark,seamDark*0.7);
+  rgb=mix(rgb,yarn,seam);
+  rgb=mix(rgb,light,max(seamLight,fiber*0.7));
+  float outAlpha=alpha*coverage;
+  gl_FragColor=vec4(rgb*outAlpha,outAlpha);
+}`;
+
+  // modules/rendering/mesh-renderer.js
+  var IDENTITY3 = Object.freeze([1, 0, 0, 1, 0, 0]);
+  var ZERO_MORPH = Object.freeze([0, 0]);
+  var WHITE3 = Object.freeze([1, 1, 1, 1]);
+  var INSTANCE_ATTRIBUTES = ["i_row0", "i_row1", "i_color", "i_params"].map((name, i) => ({
+    name,
+    size: 4,
+    offset: i * 16,
+    source: "instance"
+  }));
+  var WORLD_INSTANCE_ATTRIBUTES = ["i_row0", "i_row1", "i_row2", "i_params"].map((name, i) => ({
+    name,
+    size: 4,
+    offset: i * 16,
+    source: "instance"
+  }));
+  var NO_TEXTURES2 = Object.freeze([]);
+  var NO_CLIPS2 = Object.freeze([]);
+  var EMPTY_OPTIONS2 = Object.freeze({});
+  var PLAIN_INSTANCE_UNIFORMS = Object.freeze(["i_row0", "i_row1", "i_color", "i_params"]);
+  var WORLD_INSTANCE_UNIFORMS = Object.freeze(["i_row0", "i_row1", "i_row2", "i_params"]);
+  var PLAIN_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...PLAIN_INSTANCE_UNIFORMS, "i_extra"]);
+  var WORLD_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...WORLD_INSTANCE_UNIFORMS, "i_extra"]);
+
+  // modules/rendering/vector-context.js
+  var TAU = Math.PI * 2;
+  var SILHOUETTE_OFFSETS = Object.freeze(
+    Array.from(
+      {
+        length: 8
+      },
+      (_, i) => Object.freeze([Math.cos(i * TAU / 8), Math.sin(i * TAU / 8)])
+    )
+  );
+  var IDENTITY4 = Object.freeze([1, 0, 0, 1, 0, 0]);
+  var WHITE4 = Object.freeze([1, 1, 1, 1]);
+  var EMPTY_OPTIONS3 = Object.freeze({});
+  var EMPTY_PRIMITIVE = Object.freeze({ type: "empty" });
+  var NAMED = Object.freeze({
+    black: "#000000",
+    white: "#ffffff",
+    red: "#ff0000",
+    green: "#008000",
+    blue: "#0000ff",
+    yellow: "#ffff00",
+    orange: "#ffa500",
+    purple: "#800080",
+    pink: "#ffc0cb",
+    gray: "#808080",
+    grey: "#808080",
+    silver: "#c0c0c0",
+    maroon: "#800000",
+    olive: "#808000",
+    lime: "#00ff00",
+    aqua: "#00ffff",
+    cyan: "#00ffff",
+    teal: "#008080",
+    navy: "#000080",
+    fuchsia: "#ff00ff",
+    magenta: "#ff00ff",
+    rebeccapurple: "#663399",
+    transparent: "#00000000"
+  });
+
+  // modules/rendering/sprite-animation.js
+  var EMPTY_OPTIONS4 = Object.freeze({});
+
+  // modules/rendering/pose-channels.js
+  var FIELDS = Object.freeze(["x", "y", "rotation", "scaleX", "scaleY", "opacity"]);
+  var DEFAULTS = Object.freeze([0, 0, 0, 1, 1, 1]);
+  var EASE_CODES = Object.freeze({ linear: 0, inOutSine: 1, outQuad: 2 });
+
+  // modules/rendering/data-png.js
+  var MAX_PIXELS = 4096 * 4096;
+
+  // modules/rendering/pbr2d-renderer.js
+  var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
+  var WORLD_STEPS = Object.freeze([0, 8, 16, 32]);
+  var CLEAR_HEIGHT = Object.freeze([0, 0, 0, 0]);
+  var LIGHTING_MODELS = Object.freeze(["pbr", "lit", "relief", "unlit"]);
+  var DEFAULT_MODELS = Object.freeze(["pbr"]);
+  var SPRITE_MODELS = Object.freeze(["relief"]);
+  var NEUTRAL_FILL = Object.freeze([1, 1, 1]);
+  var SPRITE_FILL = Object.freeze([0.8, 0.8, 0.8]);
+  var PROGRAM_RESOLVE2 = Object.freeze({ program: true });
+  var CORNERS2 = Float32Array.of(0, 0, 1, 0, 0, 1, 1, 1);
+  var QUAD_INDICES = Uint16Array.of(0, 1, 2, 2, 1, 3);
+  var ATTRIBUTES = [
+    { name: "a_corner", size: 2, offset: 0 },
+    ...["axes", "origin", "albedo", "normal", "ormh", "emissive", "layers", "color", "pbr", "emission"].map(
+      (name, i) => ({ name: "i_" + name, size: 4, offset: i * 16, source: "instance" })
+    )
+  ];
+  var UNIFORMS2 = {
+    u_projection: "matrix3fv",
+    u_colors: "1i",
+    u_data: "1i",
+    u_colorTexel: "2f",
+    u_dataTexel: "2f",
+    u_ambient: "3f",
+    u_lightCount: "1i",
+    u_lightPositionRadius: "4fv",
+    u_lightColorType: "4fv"
+  };
+  var UNLIT_UNIFORMS = {
+    u_projection: "matrix3fv",
+    u_colors: "1i",
+    u_colorTexel: "2f"
+  };
+  var POSE_PROGRAM_UNIFORMS = {
+    u_program: "1i",
+    u_state: "1i",
+    u_overrides: "1i",
+    u_programWidth: "1i"
+  };
+  var POSED_UNIFORMS = { ...UNIFORMS2, ...POSE_PROGRAM_UNIFORMS };
+  var UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
+  var WHITE5 = Object.freeze([1, 1, 1, 1]);
+  var WHITE_RGB = Object.freeze([1, 1, 1]);
+  var BLACK2 = Object.freeze([0, 0, 0]);
+  var EMPTY_LIGHTS = Object.freeze([]);
+
+  // modules/rendering/post-process-2d.js
+  var QUAD2 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+  var TONES = Object.freeze({ none: 0, reinhard: 1, filmic: 2 });
+
+  // modules/rendering/post-process-presets.js
+  var POST_PROCESS_QUALITY_PRESETS = Object.freeze({
+    low: Object.freeze({
+      tier: "low",
+      hdr: false,
+      bloomScale: 0,
+      bloomIntensity: 0,
+      bloomThreshold: 1,
+      bloomKnee: 0.5,
+      exposure: 1,
+      toneMapping: "filmic",
+      vignette: 0.18,
+      chromaticAberration: 0,
+      saturation: 1,
+      contrast: 1,
+      splitTone: 0,
+      grain: 0,
+      maxDpr: 1.5,
+      particleLimit: 500,
+      trailLimit: 8
+    }),
+    med: Object.freeze({
+      tier: "med",
+      hdr: true,
+      bloomScale: 0.25,
+      bloomIntensity: 0.35,
+      bloomThreshold: 1,
+      bloomKnee: 0.5,
+      exposure: 1,
+      toneMapping: "filmic",
+      vignette: 0.22,
+      chromaticAberration: 0,
+      saturation: 1,
+      contrast: 1,
+      splitTone: 0,
+      grain: 0,
+      maxDpr: 2,
+      particleLimit: 2e3,
+      trailLimit: 24
+    }),
+    high: Object.freeze({
+      tier: "high",
+      hdr: true,
+      bloomScale: 0.5,
+      bloomIntensity: 0.35,
+      bloomThreshold: 1,
+      bloomKnee: 0.5,
+      exposure: 1,
+      toneMapping: "filmic",
+      vignette: 0.22,
+      chromaticAberration: 0,
+      saturation: 1,
+      contrast: 1,
+      splitTone: 0,
+      grain: 0.015,
+      maxDpr: 2,
+      particleLimit: 6e3,
+      trailLimit: 64
+    })
+  });
+
+  // modules/camera-feel/examples/modules/camera-feel/examples/index.html
+  var W = 960;
+  var H = 600;
+  var WORLD = document.getElementById("world");
+  var CTX = WORLD.getContext("2d");
+  var STATUS = document.getElementById("status");
+  var DEVICE = new WebGLDevice(document.getElementById("fx"), {
+    alpha: true,
+    depth: false,
+    stencil: false,
+    antialias: false
+  });
+  var PARTICLES = new ParticleSystem(DEVICE, { capacity: 2e3, trailCapacity: 8 });
+  var VIEW = screenViewInto(W, H);
+  var VIEWPORT = new CameraViewport({
+    projection: new OrthographicProjection({ degrees: 90 }),
+    width: W,
+    height: H,
+    dpr: 1,
+    x: 0,
+    y: 0,
+    zoom: 1
+  });
+  var REDUCED = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  var FEEL = new CameraFeel({ seed: 7, enabled: !REDUCED });
+  var FRIEND = {
+    x: -260,
+    y: 40,
+    vx: 240,
+    phase: 0,
+    juice: new JuiceActor({ breathing: 0.025, tilt: 0.14, tiltSpeedForMax: 260 }),
+    pose: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 },
+    out: {}
+  };
+  var hits = 0;
+  var showGuide = false;
+  var SCREEN = {};
+  var HIT_ADAPTER = createJuiceHitAdapter({
+    actorFor: () => FRIEND.juice,
+    onHit: (event) => {
+      const PAYLOAD = event.payload ?? {};
+      FEEL.addTrauma(PAYLOAD.trauma ?? 0.6);
+      FEEL.punch(PAYLOAD.punch ?? 0.06);
+      VIEWPORT.planeToScreenInto(FRIEND.out.x ?? FRIEND.x, (FRIEND.out.y ?? FRIEND.y) - 60, SCREEN);
+      PARTICLES.spawn(
+        PAYLOAD.preset ?? "hitSpark",
+        SCREEN.x,
+        SCREEN.y,
+        PAYLOAD.overrides ?? { count: 24, size: [4, 6.5] }
+      );
+    }
+  });
+  function hit(payload = {}) {
+    HIT_ADAPTER.start({
+      entityId: 1,
+      payload: { hitstopMs: 140, flashMs: 160, squash: 0.34, ...payload }
+    });
+    hits += 1;
+    STATUS.textContent = FEEL.active ? `타격 ${hits}회 — 화면이 흔들리고 줌인되는지 보세요.` : `타격 ${hits}회 — 흔들림이 꺼져 있어 화면은 고정됩니다.`;
+  }
+  function explode() {
+    hit({ trauma: 1, punch: 0.1, preset: "explosion", overrides: { count: 90 } });
+  }
+  var MOTION_BUTTON = document.getElementById("motion");
+  function syncMotionButton() {
+    MOTION_BUTTON.textContent = FEEL.enabled ? "흔들림 끄기" : "흔들림 켜기";
+  }
+  syncMotionButton();
+  if (REDUCED) {
+    STATUS.textContent = "모션 줄이기 설정이라 흔들림이 꺼진 상태로 시작합니다.";
+  }
+  document.getElementById("hit").addEventListener("click", () => hit());
+  document.getElementById("explode").addEventListener("click", explode);
+  MOTION_BUTTON.addEventListener("click", () => {
+    FEEL.setEnabled(!FEEL.enabled);
+    syncMotionButton();
+    STATUS.textContent = FEEL.enabled ? "흔들림을 켰습니다." : "흔들림을 껐습니다. 때려도 화면은 고정됩니다.";
+  });
+  document.getElementById("guide").addEventListener("click", () => {
+    showGuide = !showGuide;
+    STATUS.textContent = showGuide ? "가운데 상자가 데드존, 점이 룩어헤드 목표입니다." : "데드존 표시를 껐습니다.";
+  });
+  WORLD.addEventListener("pointerdown", () => hit());
+  window.addEventListener("keydown", (event) => {
+    if (event.code === "Space") {
+      event.preventDefault();
+      hit();
+    } else if (event.code === "KeyE") {
+      explode();
+    }
+  });
+  function hash(n) {
+    let h = Math.imul(n + 1, 2654435761);
+    h = Math.imul(h ^ h >>> 13, 3266489909);
+    return ((h ^ h >>> 16) >>> 0) / 4294967296;
+  }
+  function drawWorld() {
+    const CAM = VIEWPORT.camera;
+    const LEFT = CAM.x - W / 2 - 90;
+    const TOP = CAM.y - H / 2 - 90;
+    const GRADIENT = CTX.createLinearGradient(0, TOP, 0, TOP + H + 180);
+    GRADIENT.addColorStop(0, "#a8dc8f");
+    GRADIENT.addColorStop(1, "#6fb85e");
+    CTX.fillStyle = GRADIENT;
+    CTX.fillRect(LEFT, TOP, W + 180, H + 180);
+    CTX.fillStyle = "#e8d9a8";
+    CTX.fillRect(LEFT, 26, W + 180, 96);
+    CTX.fillStyle = "rgba(160,130,70,0.35)";
+    for (let x = Math.floor(LEFT / 90) * 90; x < LEFT + W + 180; x += 90) {
+      CTX.fillRect(x, 26, 4, 96);
+    }
+    for (let i = Math.floor(LEFT / 170); i < (LEFT + W + 180) / 170; i++) {
+      const X = i * 170 + hash(i * 3) * 90;
+      const Y = -190 + hash(i * 3 + 1) * 110;
+      CTX.fillStyle = "#7a5230";
+      CTX.fillRect(X - 7, Y, 14, 44);
+      CTX.fillStyle = "#3f8f4f";
+      CTX.beginPath();
+      CTX.arc(X, Y - 26, 44, 0, Math.PI * 2);
+      CTX.arc(X - 34, Y - 4, 30, 0, Math.PI * 2);
+      CTX.arc(X + 34, Y - 4, 30, 0, Math.PI * 2);
+      CTX.fill();
+      CTX.fillStyle = "rgba(255,255,255,0.25)";
+      CTX.beginPath();
+      CTX.arc(X - 14, Y - 42, 16, 0, Math.PI * 2);
+      CTX.fill();
+      const FX = i * 170 + hash(i * 5 + 2) * 140;
+      const FY = 170 + hash(i * 5 + 3) * 90;
+      CTX.fillStyle = ["#ff8fab", "#ffd95e", "#ffffff"][Math.abs(i) % 3];
+      for (let p = 0; p < 5; p++) {
+        const A = p / 5 * Math.PI * 2;
+        CTX.beginPath();
+        CTX.arc(FX + Math.cos(A) * 9, FY + Math.sin(A) * 9, 7, 0, Math.PI * 2);
+        CTX.fill();
+      }
+      CTX.fillStyle = "#f4a259";
+      CTX.beginPath();
+      CTX.arc(FX, FY, 6, 0, Math.PI * 2);
+      CTX.fill();
+    }
+  }
+  function drawFriend() {
+    const OUT = FRIEND.out;
+    const R = 62;
+    CTX.save();
+    CTX.fillStyle = "rgba(40,70,40,0.25)";
+    CTX.beginPath();
+    CTX.ellipse(OUT.x, FRIEND.y + 58, R * 0.95 * OUT.scaleX, 14, 0, 0, Math.PI * 2);
+    CTX.fill();
+    CTX.translate(OUT.x, OUT.y);
+    CTX.rotate(OUT.rotation);
+    CTX.scale(OUT.scaleX, OUT.scaleY);
+    CTX.translate(0, -Math.abs(Math.sin(OUT.phase)) * 12);
+    CTX.fillStyle = "#ffb84d";
+    CTX.beginPath();
+    CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+    CTX.fill();
+    CTX.strokeStyle = "#4d9b47";
+    CTX.lineWidth = 6;
+    CTX.lineCap = "round";
+    CTX.beginPath();
+    CTX.moveTo(0, -R * 1.78);
+    CTX.quadraticCurveTo(4, -R * 2.02, 20, -R * 2.06);
+    CTX.stroke();
+    CTX.fillStyle = "#67c25e";
+    CTX.beginPath();
+    CTX.ellipse(27, -R * 2.08, 18, 10, -0.5, 0, Math.PI * 2);
+    CTX.fill();
+    CTX.fillStyle = "#ff8a5c";
+    for (const SIDE of [-1, 1]) {
+      CTX.beginPath();
+      CTX.ellipse(SIDE * R * 0.52, -R * 0.72, 13, 9, 0, 0, Math.PI * 2);
+      CTX.fill();
+    }
+    CTX.fillStyle = "#26303a";
+    for (const SIDE of [-1, 1]) {
+      CTX.beginPath();
+      CTX.ellipse(SIDE * R * 0.3, -R * 0.95, 6, 9, 0, 0, Math.PI * 2);
+      CTX.fill();
+    }
+    CTX.strokeStyle = "#26303a";
+    CTX.lineWidth = 5;
+    CTX.beginPath();
+    CTX.arc(0, -R * 0.78, 12, 0.15 * Math.PI, 0.85 * Math.PI);
+    CTX.stroke();
+    if (OUT.flash > 0) {
+      CTX.globalAlpha = Math.min(1, OUT.flash);
+      CTX.fillStyle = "#ffffff";
+      CTX.beginPath();
+      CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+      CTX.fill();
+      CTX.globalAlpha = 1;
+    }
+    CTX.restore();
+  }
+  var FEEL_OUT = {};
+  var TARGET = {};
+  var BASE = new Array(6);
+  var MATRIX = new Array(6);
+  var last = performance.now();
+  function frame(now) {
+    const DT = Math.max(0, Math.min(50, now - last));
+    last = now;
+    if (!FRIEND.juice.holding) {
+      FRIEND.x += FRIEND.vx * DT / 1e3;
+      FRIEND.phase += DT / 120;
+      if (FRIEND.x < -760 || FRIEND.x > 760) {
+        FRIEND.vx *= -1;
+        FRIEND.x = Math.max(-760, Math.min(760, FRIEND.x));
+      }
+    }
+    FRIEND.pose.x = FRIEND.x;
+    FRIEND.pose.y = FRIEND.y + 52;
+    FRIEND.pose.phase = FRIEND.phase;
+    FRIEND.juice.setVelocity(FRIEND.vx);
+    FRIEND.juice.update(DT, FRIEND.pose, FRIEND.out);
+    FEEL.followTargetInto(
+      {
+        cameraX: VIEWPORT.camera.x,
+        cameraY: VIEWPORT.camera.y,
+        targetX: FRIEND.x,
+        targetY: FRIEND.y,
+        velocityX: FRIEND.juice.holding ? 0 : FRIEND.vx,
+        velocityY: 0
+      },
+      TARGET
+    );
+    VIEWPORT.follow(TARGET.x, TARGET.y, DT, 140);
+    FEEL.update(DT, FEEL_OUT);
+    FEEL.displayTransformInto(VIEWPORT.transformInto(BASE), MATRIX, {
+      centerX: W / 2,
+      centerY: H / 2,
+      pixelRatio: 1
+    });
+    CTX.setTransform(...MATRIX);
+    drawWorld();
+    drawFriend();
+    if (showGuide) {
+      CTX.setTransform(1, 0, 0, 1, 0, 0);
+      CTX.strokeStyle = "rgba(20,40,60,0.65)";
+      CTX.lineWidth = 2;
+      CTX.setLineDash([8, 6]);
+      CTX.strokeRect(W / 2 - FEEL.deadzoneX, H / 2 - FEEL.deadzoneY, FEEL.deadzoneX * 2, FEEL.deadzoneY * 2);
+      CTX.setLineDash([]);
+      VIEWPORT.planeToScreenInto(TARGET.x, TARGET.y, SCREEN);
+      CTX.fillStyle = "#17301c";
+      CTX.beginPath();
+      CTX.arc(SCREEN.x, SCREEN.y, 6, 0, Math.PI * 2);
+      CTX.fill();
+    }
+    PARTICLES.update(DT);
+    if (DEVICE.beginFrame({ clearColor: [0, 0, 0, 0] })) {
+      const Z = FEEL_OUT.zoomScale;
+      VIEW[0] = 2 / W * Z;
+      VIEW[4] = -2 / H * Z;
+      VIEW[6] = -Z + 2 * FEEL_OUT.shakeX / W;
+      VIEW[7] = Z - 2 * FEEL_OUT.shakeY / H;
+      PARTICLES.draw(VIEW);
+      DEVICE.endFrame();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__cameraFeelDemo = {
+    hit,
+    explode,
+    setGuide: (on) => {
+      showGuide = on !== false;
+    },
+    state: () => ({
+      friendX: Math.round(FRIEND.x),
+      cameraX: Math.round(VIEWPORT.camera.x),
+      targetX: Math.round(TARGET.x),
+      trauma: Number(FEEL.trauma.toFixed(3)),
+      shakeX: Number((FEEL_OUT.shakeX ?? 0).toFixed(2)),
+      shakeY: Number((FEEL_OUT.shakeY ?? 0).toFixed(2)),
+      zoomScale: Number((FEEL_OUT.zoomScale ?? 1).toFixed(3)),
+      holding: FRIEND.juice.holding,
+      flash: Number((FRIEND.out.flash ?? 0).toFixed(2)),
+      enabled: FEEL.enabled
+    })
+  };
+})();
+
+</script>
+</html>
