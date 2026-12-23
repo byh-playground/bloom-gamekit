@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="ko">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>camera-feel · trauma 쉐이크·줌 펀치·룩어헤드 · BLOOM GameKit</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            background: #14202e;
+            color: #f2f7ee;
+            font:
+                16px/1.45 system-ui,
+                sans-serif;
+            display: grid;
+            min-height: 100svh;
+            place-items: center;
+        }
+        main {
+            width: min(94vw, 720px);
+            padding: 16px 0;
+        }
+        h1 {
+            margin: 0 0 4px;
+            font-size: clamp(22px, 5vw, 30px);
+        }
+        p {
+            margin: 0 0 12px;
+            color: #b9c9b4;
+            font-size: 14px;
+            word-break: keep-all;
+        }
+        .stage {
+            position: relative;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 10;
+            border-radius: 16px;
+        }
+        #world {
+            background: #8fce7a;
+            touch-action: manipulation;
+        }
+        #fx {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+        .row {
+            display: flex;
+            gap: 10px;
+            margin-top: 12px;
+            flex-wrap: wrap;
+        }
+        button {
+            min-height: 56px;
+            flex: 1 1 120px;
+            padding: 0 14px;
+            font: inherit;
+            font-weight: 700;
+            color: #17301c;
+            background: #ffd95e;
+            border: 0;
+            border-radius: 14px;
+            cursor: pointer;
+        }
+        button.secondary {
+            background: #dcead2;
+        }
+        #status {
+            margin-top: 10px;
+            font-size: 14px;
+            color: #dcead2;
+            min-height: 1.45em;
+        }
+    </style>
+    <main>
+        <h1>camera-feel — 흔들림·줌·룩어헤드</h1>
+        <p>
+            달리는 친구를 룩어헤드/데드존으로 따라갑니다. 때리면 히트스톱+플래시+스파크+쉐이크+줌 펀치가 한 번에 납니다.
+            흔들림은 화면에만 얹혀 탭 판정 좌표는 움직이지 않습니다.
+        </p>
+        <div class="stage">
+            <canvas id="world" width="960" height="600"></canvas>
+            <canvas id="fx" width="960" height="600"></canvas>
+        </div>
+        <div class="row">
+            <button id="hit" type="button">때리기</button>
+            <button id="explode" class="secondary" type="button">폭발</button>
+            <button id="motion" class="secondary" type="button">흔들림 끄기</button>
+            <button id="guide" class="secondary" type="button">데드존 표시</button>
+        </div>
+        <div id="status" role="status"></div>
+    </main>
+    <script type="module">
+        import { CameraFeel } from '../index.js';
+        import { CameraViewport, OrthographicProjection } from '../../camera/index.js';
+        import { JuiceActor, createJuiceHitAdapter } from '../../juice/index.js';
+        import { ParticleSystem, screenViewInto } from '../../particles/index.js';
+        import { WebGLDevice } from '../../rendering/index.js';
+
+        const W = 960;
+        const H = 600;
+        const WORLD = document.getElementById('world');
+        const CTX = WORLD.getContext('2d');
+        const STATUS = document.getElementById('status');
+        const DEVICE = new WebGLDevice(document.getElementById('fx'), {
+            alpha: true,
+            depth: false,
+            stencil: false,
+            antialias: false,
+        });
+        const PARTICLES = new ParticleSystem(DEVICE, { capacity: 2000, trailCapacity: 8 });
+        const VIEW = screenViewInto(W, H);
+
+        const VIEWPORT = new CameraViewport({
+            projection: new OrthographicProjection({ degrees: 90 }),
+            width: W,
+            height: H,
+            dpr: 1,
+            x: 0,
+            y: 0,
+            zoom: 1,
+        });
+        // 모션 민감 설정이면 처음부터 흔들림을 끈다 (플랫폼 신호는 게임이 읽는다).
+        const REDUCED = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+        const FEEL = new CameraFeel({ seed: 7, enabled: !REDUCED });
+        const FRIEND = {
+            x: -260,
+            y: 40,
+            vx: 240,
+            phase: 0,
+            juice: new JuiceActor({ breathing: 0.025, tilt: 0.14, tiltSpeedForMax: 260 }),
+            pose: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 },
+            out: {},
+        };
+        let hits = 0;
+        let showGuide = false;
+        const SCREEN = {};
+
+        // juice onHit 훅 연결: 타격 한 번에 히트스톱+플래시(juice) + 스파크(particles) + 쉐이크·펀치(camera-feel).
+        const HIT_ADAPTER = createJuiceHitAdapter({
+            actorFor: () => FRIEND.juice,
+            onHit: (event) => {
+                const PAYLOAD = event.payload ?? {};
+                FEEL.addTrauma(PAYLOAD.trauma ?? 0.6);
+                FEEL.punch(PAYLOAD.punch ?? 0.06);
+                VIEWPORT.planeToScreenInto(FRIEND.out.x ?? FRIEND.x, (FRIEND.out.y ?? FRIEND.y) - 60, SCREEN);
+                PARTICLES.spawn(
+                    PAYLOAD.preset ?? 'hitSpark',
+                    SCREEN.x,
+                    SCREEN.y,
+                    PAYLOAD.overrides ?? { count: 24, size: [4, 6.5] },
+                );
+            },
+        });
+        function hit(payload = {}) {
+            HIT_ADAPTER.start({
+                entityId: 1,
+                payload: { hitstopMs: 140, flashMs: 160, squash: 0.34, ...payload },
+            });
+            hits += 1;
+            STATUS.textContent = FEEL.active
+                ? `타격 ${hits}회 — 화면이 흔들리고 줌인되는지 보세요.`
+                : `타격 ${hits}회 — 흔들림이 꺼져 있어 화면은 고정됩니다.`;
+        }
+        function explode() {
+            hit({ trauma: 1, punch: 0.1, preset: 'explosion', overrides: { count: 90 } });
+        }
+        const MOTION_BUTTON = document.getElementById('motion');
+        function syncMotionButton() {
+            MOTION_BUTTON.textContent = FEEL.enabled ? '흔들림 끄기' : '흔들림 켜기';
+        }
+        syncMotionButton();
+        if (REDUCED) {
+            STATUS.textContent = '모션 줄이기 설정이라 흔들림이 꺼진 상태로 시작합니다.';
+        }
+        document.getElementById('hit').addEventListener('click', () => hit());
+        document.getElementById('explode').addEventListener('click', explode);
+        MOTION_BUTTON.addEventListener('click', () => {
+            FEEL.setEnabled(!FEEL.enabled);
+            syncMotionButton();
+            STATUS.textContent = FEEL.enabled ? '흔들림을 켰습니다.' : '흔들림을 껐습니다. 때려도 화면은 고정됩니다.';
+        });
+        document.getElementById('guide').addEventListener('click', () => {
+            showGuide = !showGuide;
+            STATUS.textContent = showGuide
+                ? '가운데 상자가 데드존, 점이 룩어헤드 목표입니다.'
+                : '데드존 표시를 껐습니다.';
+        });
+        WORLD.addEventListener('pointerdown', () => hit());
+        window.addEventListener('keydown', (event) => {
+            if (event.code === 'Space') {
+                event.preventDefault();
+                hit();
+            } else if (event.code === 'KeyE') {
+                explode();
+            }
+        });
+
+        // 월드 장식: 인덱스 해시로 고정 배치한다(예제 전용, 시뮬레이션 아님).
+        function hash(n) {
+            let h = Math.imul(n + 1, 0x9e3779b1);
+            h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+            return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        }
+        function drawWorld() {
+            const CAM = VIEWPORT.camera;
+            const LEFT = CAM.x - W / 2 - 90;
+            const TOP = CAM.y - H / 2 - 90;
+            const GRADIENT = CTX.createLinearGradient(0, TOP, 0, TOP + H + 180);
+            GRADIENT.addColorStop(0, '#a8dc8f');
+            GRADIENT.addColorStop(1, '#6fb85e');
+            CTX.fillStyle = GRADIENT;
+            CTX.fillRect(LEFT, TOP, W + 180, H + 180);
+            // 달리는 길
+            CTX.fillStyle = '#e8d9a8';
+            CTX.fillRect(LEFT, 26, W + 180, 96);
+            CTX.fillStyle = 'rgba(160,130,70,0.35)';
+            for (let x = Math.floor(LEFT / 90) * 90; x < LEFT + W + 180; x += 90) {
+                CTX.fillRect(x, 26, 4, 96);
+            }
+            // 나무·꽃·돌
+            for (let i = Math.floor(LEFT / 170); i < (LEFT + W + 180) / 170; i++) {
+                const X = i * 170 + hash(i * 3) * 90;
+                const Y = -190 + hash(i * 3 + 1) * 110;
+                CTX.fillStyle = '#7a5230';
+                CTX.fillRect(X - 7, Y, 14, 44);
+                CTX.fillStyle = '#3f8f4f';
+                CTX.beginPath();
+                CTX.arc(X, Y - 26, 44, 0, Math.PI * 2);
+                CTX.arc(X - 34, Y - 4, 30, 0, Math.PI * 2);
+                CTX.arc(X + 34, Y - 4, 30, 0, Math.PI * 2);
+                CTX.fill();
+                CTX.fillStyle = 'rgba(255,255,255,0.25)';
+                CTX.beginPath();
+                CTX.arc(X - 14, Y - 42, 16, 0, Math.PI * 2);
+                CTX.fill();
+                const FX = i * 170 + hash(i * 5 + 2) * 140;
+                const FY = 170 + hash(i * 5 + 3) * 90;
+                CTX.fillStyle = ['#ff8fab', '#ffd95e', '#ffffff'][Math.abs(i) % 3];
+                for (let p = 0; p < 5; p++) {
+                    const A = (p / 5) * Math.PI * 2;
+                    CTX.beginPath();
+                    CTX.arc(FX + Math.cos(A) * 9, FY + Math.sin(A) * 9, 7, 0, Math.PI * 2);
+                    CTX.fill();
+                }
+                CTX.fillStyle = '#f4a259';
+                CTX.beginPath();
+                CTX.arc(FX, FY, 6, 0, Math.PI * 2);
+                CTX.fill();
+            }
+        }
+        function drawFriend() {
+            const OUT = FRIEND.out;
+            const R = 62;
+            CTX.save();
+            CTX.fillStyle = 'rgba(40,70,40,0.25)';
+            CTX.beginPath();
+            CTX.ellipse(OUT.x, FRIEND.y + 58, R * 0.95 * OUT.scaleX, 14, 0, 0, Math.PI * 2);
+            CTX.fill();
+            CTX.translate(OUT.x, OUT.y);
+            CTX.rotate(OUT.rotation);
+            CTX.scale(OUT.scaleX, OUT.scaleY);
+            CTX.translate(0, -Math.abs(Math.sin(OUT.phase)) * 12);
+            CTX.fillStyle = '#ffb84d';
+            CTX.beginPath();
+            CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+            CTX.fill();
+            CTX.strokeStyle = '#4d9b47';
+            CTX.lineWidth = 6;
+            CTX.lineCap = 'round';
+            CTX.beginPath();
+            CTX.moveTo(0, -R * 1.78);
+            CTX.quadraticCurveTo(4, -R * 2.02, 20, -R * 2.06);
+            CTX.stroke();
+            CTX.fillStyle = '#67c25e';
+            CTX.beginPath();
+            CTX.ellipse(27, -R * 2.08, 18, 10, -0.5, 0, Math.PI * 2);
+            CTX.fill();
+            CTX.fillStyle = '#ff8a5c';
+            for (const SIDE of [-1, 1]) {
+                CTX.beginPath();
+                CTX.ellipse(SIDE * R * 0.52, -R * 0.72, 13, 9, 0, 0, Math.PI * 2);
+                CTX.fill();
+            }
+            CTX.fillStyle = '#26303a';
+            for (const SIDE of [-1, 1]) {
+                CTX.beginPath();
+                CTX.ellipse(SIDE * R * 0.3, -R * 0.95, 6, 9, 0, 0, Math.PI * 2);
+                CTX.fill();
+            }
+            CTX.strokeStyle = '#26303a';
+            CTX.lineWidth = 5;
+            CTX.beginPath();
+            CTX.arc(0, -R * 0.78, 12, 0.15 * Math.PI, 0.85 * Math.PI);
+            CTX.stroke();
+            if (OUT.flash > 0) {
+                CTX.globalAlpha = Math.min(1, OUT.flash);
+                CTX.fillStyle = '#ffffff';
+                CTX.beginPath();
+                CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+                CTX.fill();
+                CTX.globalAlpha = 1;
+            }
+            CTX.restore();
+        }
+
+        const FEEL_OUT = {};
+        const TARGET = {};
+        const BASE = new Array(6);
+        const MATRIX = new Array(6);
+        let last = performance.now();
+        function frame(now) {
+            const DT = Math.max(0, Math.min(50, now - last));
+            last = now;
+            if (!FRIEND.juice.holding) {
+                FRIEND.x += (FRIEND.vx * DT) / 1000;
+                FRIEND.phase += DT / 120;
+                if (FRIEND.x < -760 || FRIEND.x > 760) {
+                    FRIEND.vx *= -1;
+                    FRIEND.x = Math.max(-760, Math.min(760, FRIEND.x));
+                }
+            }
+            FRIEND.pose.x = FRIEND.x;
+            FRIEND.pose.y = FRIEND.y + 52;
+            FRIEND.pose.phase = FRIEND.phase;
+            FRIEND.juice.setVelocity(FRIEND.vx);
+            FRIEND.juice.update(DT, FRIEND.pose, FRIEND.out);
+
+            // 룩어헤드/데드존 목표점 → CameraViewport.follow (추적은 viewport 몫)
+            FEEL.followTargetInto(
+                {
+                    cameraX: VIEWPORT.camera.x,
+                    cameraY: VIEWPORT.camera.y,
+                    targetX: FRIEND.x,
+                    targetY: FRIEND.y,
+                    velocityX: FRIEND.juice.holding ? 0 : FRIEND.vx,
+                    velocityY: 0,
+                },
+                TARGET,
+            );
+            VIEWPORT.follow(TARGET.x, TARGET.y, DT, 140);
+
+            // 표시 전용 합성: shake는 화면에만 얹히고 입력 역변환은 흔들리지 않는다.
+            FEEL.update(DT, FEEL_OUT);
+            FEEL.displayTransformInto(VIEWPORT.transformInto(BASE), MATRIX, {
+                centerX: W / 2,
+                centerY: H / 2,
+                pixelRatio: 1,
+            });
+            CTX.setTransform(...MATRIX);
+            drawWorld();
+            drawFriend();
+            if (showGuide) {
+                CTX.setTransform(1, 0, 0, 1, 0, 0);
+                CTX.strokeStyle = 'rgba(20,40,60,0.65)';
+                CTX.lineWidth = 2;
+                CTX.setLineDash([8, 6]);
+                CTX.strokeRect(W / 2 - FEEL.deadzoneX, H / 2 - FEEL.deadzoneY, FEEL.deadzoneX * 2, FEEL.deadzoneY * 2);
+                CTX.setLineDash([]);
+                VIEWPORT.planeToScreenInto(TARGET.x, TARGET.y, SCREEN);
+                CTX.fillStyle = '#17301c';
+                CTX.beginPath();
+                CTX.arc(SCREEN.x, SCREEN.y, 6, 0, Math.PI * 2);
+                CTX.fill();
+            }
+
+            PARTICLES.update(DT);
+            if (DEVICE.beginFrame({ clearColor: [0, 0, 0, 0] })) {
+                // 스파크도 같은 표시 오프셋을 받는다(회전은 작아 생략).
+                const Z = FEEL_OUT.zoomScale;
+                VIEW[0] = (2 / W) * Z;
+                VIEW[4] = (-2 / H) * Z;
+                VIEW[6] = -Z + (2 * FEEL_OUT.shakeX) / W;
+                VIEW[7] = Z - (2 * FEEL_OUT.shakeY) / H;
+                PARTICLES.draw(VIEW);
+                DEVICE.endFrame();
+            }
+            requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+
+        // 캡처·검증용 훅
+        window.__cameraFeelDemo = {
+            hit,
+            explode,
+            setGuide: (on) => {
+                showGuide = on !== false;
+            },
+            state: () => ({
+                friendX: Math.round(FRIEND.x),
+                cameraX: Math.round(VIEWPORT.camera.x),
+                targetX: Math.round(TARGET.x),
+                trauma: Number(FEEL.trauma.toFixed(3)),
+                shakeX: Number((FEEL_OUT.shakeX ?? 0).toFixed(2)),
+                shakeY: Number((FEEL_OUT.shakeY ?? 0).toFixed(2)),
+                zoomScale: Number((FEEL_OUT.zoomScale ?? 1).toFixed(3)),
+                holding: FRIEND.juice.holding,
+                flash: Number((FRIEND.out.flash ?? 0).toFixed(2)),
+                enabled: FEEL.enabled,
+            }),
+        };
+    </script>
+</html>

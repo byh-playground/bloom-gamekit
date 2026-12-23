@@ -27,6 +27,7 @@ import { exercisePbr2DWorldShadows } from '../../modules/rendering/tests/pbr2d-w
 import { exercisePostProcess2D } from '../../modules/rendering/tests/post-process-2d.browser.mjs';
 import { exerciseJuice } from '../../modules/juice/tests/juice.browser.mjs';
 import { exerciseParticles } from '../../modules/particles/tests/particles.browser.mjs';
+import { exerciseCameraFeel } from '../../modules/camera-feel/tests/camera-feel.browser.mjs';
 import { exerciseReusableMeshes } from '../../modules/rendering/tests/mesh.browser.mjs';
 import { exerciseRendererInterleaving } from '../../modules/rendering/tests/interop.browser.mjs';
 import { exerciseOrderedAssetBatch } from '../../modules/rendering/tests/ordered-batch.browser.mjs';
@@ -1403,6 +1404,7 @@ try {
         ['postProcess2D', exercisePostProcess2D],
         ['juice', exerciseJuice],
         ['particles', exerciseParticles],
+        ['cameraFeel', exerciseCameraFeel],
         ['vectorRenderer', exerciseVectorRenderer],
         ['frameMetrics', exerciseFrameMetrics],
         ['debugHost', exerciseDebugHost],
