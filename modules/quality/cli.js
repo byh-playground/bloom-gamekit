@@ -7,7 +7,10 @@ import { pathToFileURL } from 'node:url';
 import { evaluateBands, formatBandReport } from './bands.js';
 import { shuffleCaptures, scoreCaptureOrder } from './capture-sort.js';
 
+import { evaluateMotionTrace } from './motion.js';
+
 const USAGE = `사용법:
+  quality-gate motion --contract <contract.json> --trace <trace.json>
   quality-gate bands --bands <bands.json> --measurements <measurements.json> [--json]
   quality-gate shuffle --captures <captures.json> --seed <정수>
   quality-gate score --captures <captures.json> --order <id,id,...>
@@ -44,6 +47,11 @@ function readJson(path, label) {
 export function runQualityGate(args) {
     const [COMMAND, ...REST] = args;
     const PARSED = parseArgs(REST);
+    if (COMMAND === 'motion') {
+        const REPORT = evaluateMotionTrace(readJson(PARSED.contract, '--contract'), readJson(PARSED.trace, '--trace'));
+        console.log(JSON.stringify(REPORT, null, 2));
+        return REPORT.status === 'pass' ? 0 : 1;
+    }
     if (COMMAND === 'bands') {
         const BANDS = readJson(PARSED.bands, '--bands');
         const MEASUREMENTS = readJson(PARSED.measurements, '--measurements');

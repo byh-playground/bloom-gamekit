@@ -18,6 +18,7 @@ const SUITES = {
         'modules/deterministic/tests/graph-codec.mjs',
         'modules/input/tests/axis-codec.mjs',
         'modules/quality/tests/quality.mjs',
+        'modules/quality/tests/motion.mjs',
         'project/previews.mjs',
         'modules/rollback/scripts/local-fastpath-browser.mjs',
         'project/tests/browser.e2e.mjs',
