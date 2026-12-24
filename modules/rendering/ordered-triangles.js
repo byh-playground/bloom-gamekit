@@ -8,7 +8,6 @@ import { validateQuads } from './quad-data.js';
 // Retained indexed geometry and compact vertex references, never expanded posed vertices or baked body images.
 // Command texels: matrix/alpha, matrix/force, color, morph/flash/depth, mode/pose, rect, UV, atlas/filter,
 // then the nine optional paint-region colours. The remaining texels pad to a power-of-two row.
-const WHITE = Object.freeze([1, 1, 1, 1]);
 const NO_MORPH = Object.freeze([0, 0]);
 const NO_CLIPS = Object.freeze([]);
 const IDENTITY_AFFINE = Object.freeze([1, 0, 0, 1, 0, 0]);
@@ -478,7 +477,7 @@ export class OrderedTriangleBatch {
         }
     }
     drawQuads(options, state, matrix) {
-        validateQuads(options);
+        const NORMALIZED = validateQuads(options);
         const COUNT = options.uvRects.length / 4;
         for (let i = 0; i < COUNT; i++) {
             this._reserve(4, 6, 32);
@@ -486,9 +485,9 @@ export class OrderedTriangleBatch {
             const AT = this._command(
                 matrix,
                 0,
-                options.color ?? WHITE,
+                NORMALIZED.color,
                 NO_MORPH,
-                options.alpha ?? 1,
+                NORMALIZED.alpha,
                 null,
                 options.forceColor,
                 options.whiteFlash,

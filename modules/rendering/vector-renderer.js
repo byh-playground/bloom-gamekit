@@ -5,6 +5,7 @@ import {
     vectorFragmentShader as fragmentShader,
 } from './vector-shader.js';
 import { validateQuads } from './quad-data.js';
+import { clampAlpha, clampRgba } from './alpha-contract.js';
 import { stencilEqual } from './draw-state.js';
 import { clipPlanes } from './clip-planes.js';
 import { poseRendererOf } from './pose-renderer.js';
@@ -77,17 +78,9 @@ const FINITE = (n, label) => {
     }
 };
 function rgba(value) {
-    // Linear radiance: RGB may exceed 1 for HDR bloom; alpha stays in [0,1].
-    if (!value || value.length !== 4) {
-        throw new TypeError('RGBA paint requires finite RGB >= 0 and alpha in [0,1]');
-    }
-    for (let i = 0; i < 4; i++) {
-        const N = value[i];
-        if (!Number.isFinite(N) || N < 0 || (i === 3 && N > 1)) {
-            throw new TypeError('RGBA paint requires finite RGB >= 0 and alpha in [0,1]');
-        }
-    }
-    return value;
+    // Linear radiance: RGB may exceed 1 for HDR bloom. A finite alpha
+    // overshoot clamps to [0,1]; NaN/Infinity and negative RGB throw.
+    return clampRgba(value, 'VectorRenderer paint');
 }
 function point(m, x, y) {
     return {
@@ -1247,8 +1240,7 @@ export class VectorRenderer {
         return clipPlanes(this.clips, this.maxClipPlanes).key === BATCH.planeKey;
     }
     _emitTriangle(a, b, c, color, uv = null) {
-        rgba(color);
-        this._emit(a, b, c, color, uv);
+        this._emit(a, b, c, rgba(color), uv);
     }
     /**
      * Emits one triangle; the caller has validated `color`. Without a clip, uv or gradient (the common case of every
@@ -1488,9 +1480,9 @@ export class VectorRenderer {
      * Fills or strokes one analytic primitive: `matrix` maps the local square [-1,1]^2 to screen space (the caller
      * has applied the current transform) and `params` is [kind (0 ellipse, 1 rectangle, 2 line), stroke, width, option].
      */
-    drawPrimitive({ matrix, color, params }) {
+    drawPrimitive({ matrix, color: colorValue, params }) {
         this._frame();
-        rgba(color);
+        const COLOR = rgba(colorValue);
         if (matrix?.length !== 6 || params?.length !== 4) {
             throw new TypeError('drawPrimitive requires a 6-value matrix and 4 parameters');
         }
@@ -1526,7 +1518,7 @@ export class VectorRenderer {
                     const AT = (corner === 0 ? 0 : corner + triangle) * 2,
                         X = PRIMITIVE_CORNERS[AT],
                         Y = PRIMITIVE_CORNERS[AT + 1];
-                    this._writeVertex(M[0] * X + M[2] * Y + M[4], M[1] * X + M[3] * Y + M[5], X, Y, color);
+                    this._writeVertex(M[0] * X + M[2] * Y + M[4], M[1] * X + M[3] * Y + M[5], X, Y, COLOR);
                 }
             }
             return;
@@ -1538,8 +1530,8 @@ export class VectorRenderer {
             [-1, 1],
         ];
         const WORLD = CORNERS.map((corner) => point(M, corner[0], corner[1]));
-        this._emitTriangle(WORLD[0], WORLD[1], WORLD[2], color, [CORNERS[0], CORNERS[1], CORNERS[2]]);
-        this._emitTriangle(WORLD[0], WORLD[2], WORLD[3], color, [CORNERS[0], CORNERS[2], CORNERS[3]]);
+        this._emitTriangle(WORLD[0], WORLD[1], WORLD[2], COLOR, [CORNERS[0], CORNERS[1], CORNERS[2]]);
+        this._emitTriangle(WORLD[0], WORLD[2], WORLD[3], COLOR, [CORNERS[0], CORNERS[2], CORNERS[3]]);
     }
     /**
      * Draws atlas rectangles in painter order. Run i places `localRects[i]` (x, y, width, height) on the current
@@ -1576,18 +1568,19 @@ export class VectorRenderer {
         CHECK.parts = parts;
         CHECK.pose = pose;
         CHECK.depthWriteAlphaThreshold = depthWriteAlphaThreshold;
+        let normalized;
         try {
-            validateQuads(CHECK);
+            normalized = validateQuads(CHECK);
         } finally {
             CHECK.uvRects = CHECK.localRects = CHECK.matrix = CHECK.color = CHECK.parts = CHECK.pose = null;
         }
         const TINT = this.quadTint,
             M = composeInto(this.matrix, matrix, this.quadMatrix),
             TEMPLATE = this.paintTemplate;
-        TINT[0] = color[0];
-        TINT[1] = color[1];
-        TINT[2] = color[2];
-        TINT[3] = color[3] * alpha;
+        TINT[0] = normalized.color[0];
+        TINT[1] = normalized.color[1];
+        TINT[2] = normalized.color[2];
+        TINT[3] = normalized.color[3] * normalized.alpha;
         this._beginVertexPaint(whiteFlash);
         TEMPLATE.fill(0);
         TEMPLATE[0] = layer + depthWriteAlphaThreshold * 0.49;
@@ -1792,10 +1785,7 @@ export class VectorRenderer {
         });
         this.device.stats.pathTessellations++;
         const VERTEX_COUNT = tessellate(this.path, gradient.rule ?? 'nonzero');
-        if (VERTEX_COUNT) {
-            rgba(gradient.color);
-        }
-        this._emitTessellation(VERTEX_COUNT, gradient.color);
+        this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? rgba(gradient.color) : gradient.color);
     }
     fillLinearGradient(gradient) {
         this._frame();
@@ -1811,10 +1801,7 @@ export class VectorRenderer {
             gradient,
         });
         const VERTEX_COUNT = tessellate(this.path, gradient.rule ?? 'nonzero');
-        if (VERTEX_COUNT) {
-            rgba(gradient.color);
-        }
-        this._emitTessellation(VERTEX_COUNT, gradient.color);
+        this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? rgba(gradient.color) : gradient.color);
     }
     /** Emits the triangles the last tessellate() call left in its output buffer. */
     _emitTessellation(vertexCount, color) {
@@ -1858,7 +1845,7 @@ export class VectorRenderer {
         });
         this.device.stats.pathStrokeBuilds++;
         const TRIANGLE = this.triangle;
-        rgba(colorValue);
+        colorValue = rgba(colorValue);
         if (!Number.isFinite(width) || width <= 0) {
             throw new RangeError('line width must be positive');
         }
@@ -2149,9 +2136,7 @@ export class VectorRenderer {
     }
     beginGroup(opacity = 1, bounds = null) {
         this._frame();
-        if (!Number.isFinite(opacity) || opacity < 0 || opacity > 1) {
-            throw new RangeError('group opacity must be in [0,1]');
-        }
+        opacity = clampAlpha(opacity, 'group opacity');
         this._submit();
         if (opacity === 1) {
             this.groups.push({
