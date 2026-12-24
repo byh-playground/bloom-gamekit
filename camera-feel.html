@@ -1995,6 +1995,33 @@ void main() {
     }
   };
 
+  // modules/rendering/alpha-contract.js
+  var LOCAL_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "[::1]", "::1", ""]);
+  var strict = false;
+  var dev = typeof location === "object" && location !== null && (location.protocol === "file:" || LOCAL_HOSTS.has(location.hostname));
+  var COUNTERS = {
+    alphaClamps: 0,
+    frameRecoveries: 0
+  };
+  var WARNED = /* @__PURE__ */ new Set();
+  function warnOnce(key, message) {
+    if (!dev || WARNED.has(key)) {
+      return;
+    }
+    WARNED.add(key);
+    console.warn(`[GameKit rendering] ${message}`, new Error().stack);
+  }
+  function noteFrameRecovery(site) {
+    if (strict) {
+      throw new Error("endFrame is required before beginFrame (strict rendering contract)");
+    }
+    COUNTERS.frameRecoveries++;
+    warnOnce(
+      `frame:${site}`,
+      `${site} beginFrame recovered a frame left open by an earlier drawing error. The frame that threw was discarded; fix the drawing error. Enable strict mode with configureRenderingContract({ strict: true }) to throw instead.`
+    );
+  }
+
   // modules/rendering/device.js
   var FUNCTIONS = Object.freeze({
     never: "NEVER",
@@ -3584,7 +3611,10 @@ ${converted}`;
       }
       this._ready();
       if (this.active) {
-        throw new Error("endFrame required");
+        noteFrameRecovery("WebGLDevice");
+        this.active = false;
+        this.renderTargetStack.length = 0;
+        this.activeRenderTarget = null;
       }
       integer(width, "width", 1);
       integer(height, "height", 1);
@@ -4120,7 +4150,6 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
   };
 
   // modules/rendering/ordered-triangles.js
-  var WHITE2 = Object.freeze([1, 1, 1, 1]);
   var NO_MORPH = Object.freeze([0, 0]);
   var NO_CLIPS = Object.freeze([]);
   var IDENTITY_AFFINE = Object.freeze([1, 0, 0, 1, 0, 0]);
@@ -4255,7 +4284,7 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
   // modules/rendering/mesh-renderer.js
   var IDENTITY3 = Object.freeze([1, 0, 0, 1, 0, 0]);
   var ZERO_MORPH = Object.freeze([0, 0]);
-  var WHITE3 = Object.freeze([1, 1, 1, 1]);
+  var WHITE2 = Object.freeze([1, 1, 1, 1]);
   var INSTANCE_ATTRIBUTES = ["i_row0", "i_row1", "i_color", "i_params"].map((name, i) => ({
     name,
     size: 4,
@@ -4287,7 +4316,7 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
     )
   );
   var IDENTITY4 = Object.freeze([1, 0, 0, 1, 0, 0]);
-  var WHITE4 = Object.freeze([1, 1, 1, 1]);
+  var WHITE3 = Object.freeze([1, 1, 1, 1]);
   var EMPTY_OPTIONS3 = Object.freeze({});
   var EMPTY_PRIMITIVE = Object.freeze({ type: "empty" });
   var NAMED = Object.freeze({
@@ -4369,7 +4398,7 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
   };
   var POSED_UNIFORMS = { ...UNIFORMS2, ...POSE_PROGRAM_UNIFORMS };
   var UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
-  var WHITE5 = Object.freeze([1, 1, 1, 1]);
+  var WHITE4 = Object.freeze([1, 1, 1, 1]);
   var WHITE_RGB = Object.freeze([1, 1, 1]);
   var BLACK2 = Object.freeze([0, 0, 0]);
   var EMPTY_LIGHTS = Object.freeze([]);
