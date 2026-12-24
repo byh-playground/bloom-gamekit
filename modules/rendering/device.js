@@ -1,4 +1,5 @@
 import { TextureAtlasArray } from './texture-atlas.js';
+import { noteFrameRecovery } from './alpha-contract.js';
 /** Programmable WebGL 2 resource/stream/pass core. Game owns geometry and materials. */
 const FUNCTIONS = Object.freeze({
     never: 'NEVER',
@@ -1702,7 +1703,13 @@ export class WebGLDevice {
         }
         this._ready();
         if (this.active) {
-            throw new Error('endFrame required');
+            // A drawing throw left the previous frame open. Discard it and
+            // recover instead of failing every later frame; strict mode
+            // throws the old error. Normal flow still requires endFrame.
+            noteFrameRecovery('WebGLDevice');
+            this.active = false;
+            this.renderTargetStack.length = 0;
+            this.activeRenderTarget = null;
         }
         integer(width, 'width', 1);
         integer(height, 'height', 1);

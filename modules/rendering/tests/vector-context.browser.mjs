@@ -253,6 +253,61 @@ export async function exerciseVectorContext(page) {
             red: true,
         });
     }
+    // Alpha overshoot from animation math clamps instead of throwing, and a
+    // frame left open by a drawing throw recovers on the next beginFrame
+    // instead of failing every later frame. Strict mode restores the throws.
+    RESULT.contract = await page.evaluate(async () => {
+        const { configureRenderingContract: CONFIGURE, renderingContractStats: STATS } =
+            await import('/dist/rendering.js');
+        const P = vectorContextProbe;
+        const BEFORE = STATS();
+        CONFIGURE({ dev: false, strict: false });
+        P.ctx.beginFrame({ clearColor: [0, 0, 0, 1] });
+        P.ctx.fillStyle = [1, 0, 0, 1.01];
+        P.ctx.fillRect(0, 0, 64, 64);
+        P.ctx.endFrame();
+        const PIXEL = new Uint8Array(4);
+        P.device.gl.readPixels(32, 32, 1, 1, P.device.gl.RGBA, P.device.gl.UNSIGNED_BYTE, PIXEL);
+        // Simulate a drawing throw mid-frame: frame stays open, next beginFrame recovers.
+        P.ctx.beginFrame({ clearColor: [0, 1, 0, 1] });
+        const RECOVERED = P.ctx.beginFrame({ clearColor: [0, 0, 1, 1] });
+        P.ctx.endFrame();
+        let strictAlpha = false;
+        let strictFrame = false;
+        CONFIGURE({ strict: true });
+        try {
+            P.ctx.beginFrame({ clearColor: [0, 0, 0, 1] });
+            P.ctx.fillStyle = [1, 0, 0, 1.01];
+            P.ctx.fillRect(0, 0, 8, 8);
+        } catch {
+            strictAlpha = true;
+        }
+        try {
+            P.ctx.beginFrame();
+        } catch {
+            strictFrame = true;
+        }
+        CONFIGURE({ strict: false });
+        P.ctx.beginFrame({ clearColor: [0, 0, 0, 1] });
+        P.ctx.endFrame();
+        const AFTER = STATS();
+        return {
+            pixel: [...PIXEL],
+            recovered: RECOVERED,
+            clamps: AFTER.alphaClamps - BEFORE.alphaClamps,
+            recoveries: AFTER.frameRecoveries - BEFORE.frameRecoveries,
+            strictAlpha,
+            strictFrame,
+            error: P.device.gl.getError(),
+        };
+    });
+    assert.deepEqual(RESULT.contract.pixel, [255, 0, 0, 255], 'alpha overshoot clamps to opaque');
+    assert.equal(RESULT.contract.recovered, true, 'beginFrame recovers a frame left open by a drawing throw');
+    assert.ok(RESULT.contract.clamps >= 1, 'alpha clamp is counted');
+    assert.ok(RESULT.contract.recoveries >= 1, 'frame recovery is counted');
+    assert.equal(RESULT.contract.strictAlpha, true, 'strict mode throws on alpha overshoot');
+    assert.equal(RESULT.contract.strictFrame, true, 'strict mode throws on an unclosed frame');
+    assert.equal(RESULT.contract.error, 0);
     RESULT.disposed = await page.evaluate(() => {
         const P = vectorContextProbe;
         P.ctx.dispose();

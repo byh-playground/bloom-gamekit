@@ -1,4 +1,5 @@
 import { normalizeColor } from './vector-context.js';
+import { clampAlpha } from './alpha-contract.js';
 const INDEX_NAME = /^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/;
 const IS_INDEX_MAP = (map, vertexCount) =>
     map !== null &&
@@ -34,11 +35,8 @@ export class MeshBuilder {
         if (!points || points.length < 3) {
             return;
         }
-        if (!Number.isFinite(this.globalAlpha) || this.globalAlpha < 0 || this.globalAlpha > 1) {
-            throw new RangeError('globalAlpha must be in [0,1]');
-        }
         const COLOR = normalizeColor(paint);
-        COLOR[3] *= this.globalAlpha;
+        COLOR[3] *= clampAlpha(this.globalAlpha, 'MeshBuilder globalAlpha');
         if (this.vertices.length / 6 + (points.length - 2) * 3 > this.maxVertices) {
             throw new RangeError('MeshBuilder vertex capacity exceeded');
         }

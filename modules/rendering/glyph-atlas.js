@@ -1,3 +1,5 @@
+import { clampRgba } from './alpha-contract.js';
+
 /**
  * Prebaked, single-channel-font-style glyph metrics over an RGBA WebGL atlas.
  * Glyph drawing is delegated to a renderer callback so VectorRenderer can apply
@@ -112,7 +114,7 @@ export class GlyphAtlas {
         const { text: TEXT, x: X, y: Y, options: OPTIONS, drawGlyph: DRAW_GLYPH } = ARGS;
         const { lineWidth: LINE_WIDTH = 1, strokeColor: STROKE_COLOR = OPTIONS.color ?? [0, 0, 0, 1] } = OPTIONS;
         positive(LINE_WIDTH, 'lineWidth');
-        validateColor(STROKE_COLOR, 'strokeColor');
+        const CLAMPED_STROKE = validateColor(STROKE_COLOR, 'strokeColor');
         return this._draw(
             'stroke',
             TEXT,
@@ -120,7 +122,7 @@ export class GlyphAtlas {
             Y,
             {
                 ...OPTIONS,
-                color: STROKE_COLOR,
+                color: CLAMPED_STROKE,
             },
             DRAW_GLYPH,
             LINE_WIDTH,
@@ -142,7 +144,7 @@ export class GlyphAtlas {
         } = options;
         positive(FONT_SIZE, 'fontSize');
         validateAlign(ALIGN);
-        validateColor(COLOR, 'color');
+        const CLAMPED_COLOR = validateColor(COLOR, 'color');
         const [RU, RV, RW, RH] = this.region.uvRect;
         const RESOLVED = this._resolve(text);
         const SCALE = FONT_SIZE / this.unitsPerEm;
@@ -178,7 +180,7 @@ export class GlyphAtlas {
                         v0: RV + (GLYPH.y / this.height) * RH,
                         u1: RU + ((GLYPH.x + GLYPH.width) / this.width) * RW,
                         v1: RV + ((GLYPH.y + GLYPH.height) / this.height) * RH,
-                        color: COLOR,
+                        color: CLAMPED_COLOR,
                         operation: lineWidth ? 'stroke' : operation,
                     });
                 }
@@ -356,11 +358,7 @@ function validateColor(value, name) {
     if (!value || value.length !== 4) {
         throw new TypeError(`${name} must be [r,g,b,a]`);
     }
-    for (let i = 0; i < 4; i++) {
-        if (!Number.isFinite(value[i]) || value[i] < 0 || (i === 3 && value[i] > 1)) {
-            throw new RangeError(`${name} requires finite RGB >= 0 and alpha in [0,1]`);
-        }
-    }
+    return clampRgba(value, name);
 }
 function validateText(text) {
     if (typeof text !== 'string') {

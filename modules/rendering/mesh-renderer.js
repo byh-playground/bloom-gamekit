@@ -1,4 +1,5 @@
 import { MESH_DETAIL } from './mesh-detail.js';
+import { clampAlpha, clampRgba } from './alpha-contract.js';
 import { VECTOR_VERTEX_FLOATS } from './vector-shader.js';
 import { OrderedTriangleBatch } from './ordered-triangles.js';
 import { clipPlanes } from './clip-planes.js';
@@ -67,14 +68,10 @@ const PLAIN_INSTANCE_UNIFORMS = Object.freeze(['i_row0', 'i_row1', 'i_color', 'i
 const WORLD_INSTANCE_UNIFORMS = Object.freeze(['i_row0', 'i_row1', 'i_row2', 'i_params']);
 const PLAIN_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...PLAIN_INSTANCE_UNIFORMS, 'i_extra']);
 const WORLD_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...WORLD_INSTANCE_UNIFORMS, 'i_extra']);
-function radianceChannels(rgba) {
-    // Linear radiance: RGB may exceed 1 for HDR bloom; alpha stays in [0,1].
-    for (let i = 0; i < rgba.length; i++) {
-        if (!Number.isFinite(rgba[i]) || rgba[i] < 0 || (i === 3 && rgba[i] > 1)) {
-            return false;
-        }
-    }
-    return true;
+function radianceChannels(rgba, site) {
+    // Linear radiance: RGB may exceed 1 for HDR bloom. A finite alpha
+    // overshoot clamps to [0,1]; NaN/Infinity and negative RGB throw.
+    return clampRgba(rgba, site);
 }
 function shader(
     instanced,
@@ -331,10 +328,7 @@ function packParts(parts, count, output) {
             MORPH = PART?.morph ?? ZERO_MORPH;
         finiteArray(M, 6, 'part transform');
         finiteArray(MORPH, 2, 'part morph');
-        const OPACITY = PART?.opacity ?? 1;
-        if (!Number.isFinite(OPACITY) || OPACITY < 0 || OPACITY > 1) {
-            throw new RangeError('part opacity must be in [0,1]');
-        }
+        const OPACITY = clampAlpha(PART?.opacity ?? 1, 'mesh part opacity');
         const AT = i * 12;
         output[AT] = M[0];
         output[AT + 1] = M[2];
@@ -794,8 +788,8 @@ export class MeshRenderer {
             throw new TypeError('Mesh values must be finite');
         }
         for (let i = 0; i < data.vertices.length; i++) {
-            if (i % 11 >= 2 && i % 11 < 6 && (data.vertices[i] < 0 || (i % 11 === 5 && data.vertices[i] > 1))) {
-                throw new RangeError('Mesh RGBA requires RGB >= 0 and alpha in [0,1]');
+            if (i % 11 >= 2 && i % 11 < 5 && data.vertices[i] < 0) {
+                throw new RangeError('Mesh RGBA requires finite RGB >= 0 and a finite alpha');
             }
             if (
                 i % 11 === 10 &&
@@ -868,8 +862,11 @@ export class MeshRenderer {
         if (this.meshes.size >= this.maxMeshes || this.bytes + BYTE_LENGTH > this.maxMeshBytes) {
             throw new RangeError('Retained mesh budget exceeded');
         }
-        const VERTICES = data.vertices.slice(),
-            GPU_VERTICES = gpuVertexStream(VERTICES, PAINT_INDICES, ownedMaterials?.vertices),
+        const VERTICES = data.vertices.slice();
+        for (let i = 5; i < VERTICES.length; i += 11) {
+            VERTICES[i] = clampAlpha(VERTICES[i], 'mesh vertex alpha');
+        }
+        const GPU_VERTICES = gpuVertexStream(VERTICES, PAINT_INDICES, ownedMaterials?.vertices),
             OWNED_INDICES = INDICES?.slice(),
             BUFFER = this.device.createVertexBuffer({
                 capacityBytes: GPU_VERTICES.byteLength,
@@ -1458,9 +1455,8 @@ export class MeshRenderer {
                 inverseViewProjection = invertMatrix4(viewProjection);
             }
         }
-        if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1 || !radianceChannels(color)) {
-            throw new RangeError('RGBA color requires finite RGB >= 0, alpha in [0,1]');
-        }
+        alpha = clampAlpha(alpha, 'mesh draw alpha');
+        color = radianceChannels(color, 'mesh draw color');
         if (!Number.isFinite(depth) || depth < -1 || depth > 1) {
             throw new RangeError('depth must be in [-1,1]');
         }
@@ -1497,9 +1493,7 @@ export class MeshRenderer {
         }
         if (prefixColor !== null) {
             finiteArray(prefixColor, 4, 'prefix color');
-            if (!radianceChannels(prefixColor)) {
-                throw new RangeError('RGBA color requires finite RGB >= 0 and alpha in [0,1]');
-            }
+            prefixColor = radianceChannels(prefixColor, 'mesh prefix color');
         }
         if (WORLD_MODE && (prefixCount || forceColorPrefixCount)) {
             throw new TypeError('Per-instance color prefixes are not supported for 3D mesh draws');

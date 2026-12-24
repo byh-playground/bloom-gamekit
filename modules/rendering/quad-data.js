@@ -1,3 +1,4 @@
+import { clampAlpha, clampRgba } from './alpha-contract.js';
 // Frozen defaults: validation only reads them.
 const IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]),
     WHITE = Object.freeze([1, 1, 1, 1]);
@@ -29,23 +30,18 @@ export function validateQuads({
     allFinite(uvRects);
     allFinite(localRects);
     allFinite(matrix);
-    if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
-        throw new RangeError('alpha must be in [0,1]');
-    }
     if (!Number.isFinite(depthWriteAlphaThreshold) || depthWriteAlphaThreshold < 0 || depthWriteAlphaThreshold > 1) {
         throw new RangeError('depthWriteAlphaThreshold must be in [0,1]');
-    }
-    if (!color || color.length !== 4) {
-        throw new TypeError('RGBA color requires finite RGB >= 0 and alpha in [0,1]');
-    }
-    for (let i = 0; i < 4; i++) {
-        if (!Number.isFinite(color[i]) || color[i] < 0 || (i === 3 && color[i] > 1)) {
-            throw new TypeError('RGBA color requires finite RGB >= 0 and alpha in [0,1]');
-        }
     }
     if (parts !== null && pose === null) {
         throw new TypeError('parts require a pose');
     }
+    // Finite alpha overshoot clamps (counted, dev-warned); callers must use
+    // the returned values, the caller's arrays are never mutated.
+    return {
+        alpha: clampAlpha(alpha, 'drawQuads alpha'),
+        color: clampRgba(color, 'drawQuads color'),
+    };
 }
 function allFinite(list) {
     for (let i = 0; i < list.length; i++) {

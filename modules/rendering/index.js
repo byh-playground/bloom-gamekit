@@ -1,4 +1,5 @@
 export { WebGLDevice } from './device.js';
+export { configureRenderingContract, renderingContractStats } from './alpha-contract.js';
 export { VectorRenderer, VECTOR_RENDERER_ATLAS_REGIONS } from './vector-renderer.js';
 export { VectorContext, PrimitivePainter } from './vector-context.js';
 export { MeshBuilder } from './mesh-builder.js';

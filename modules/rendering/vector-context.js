@@ -1,4 +1,5 @@
 import { VectorRenderer } from './vector-renderer.js';
+import { clampAlpha, noteFrameRecovery } from './alpha-contract.js';
 import { MeshRenderer } from './mesh-renderer.js';
 const TAU = Math.PI * 2;
 const MAX_LINEAR_GRADIENT_STOPS = 32;
@@ -113,18 +114,16 @@ export function normalizeColor(value) {
         }
         const OUT = Array.from(value);
         // Array paint is linear radiance: RGB may exceed 1 to cross the bloom
-        // threshold in an HDR target. Alpha is an opacity ratio and stays in [0,1].
-        // CSS string colours below keep CSS semantics and clamp to [0,1].
-        if (
-            OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0) ||
-            !Number.isFinite(OUT[3]) ||
-            OUT[3] < 0 ||
-            OUT[3] > 1
-        ) {
+        // threshold in an HDR target. Alpha is an opacity ratio: a finite
+        // overshoot from animation math clamps to [0,1] (counted, warned once
+        // per entrance in dev), while NaN/Infinity still throw. CSS string
+        // colours below keep CSS semantics and clamp to [0,1].
+        if (OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0)) {
             throw new RangeError(
-                'RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and alpha in [0,1]',
+                'RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and a finite alpha',
             );
         }
+        OUT[3] = clampAlpha(OUT[3], 'normalizeColor');
         return OUT;
     }
     let text = String(value ?? 'black')
@@ -557,8 +556,7 @@ export class VectorContext {
         return this._globalAlpha;
     }
     set globalAlpha(v) {
-        finite(v, 'globalAlpha');
-        this._globalAlpha = clamp(v);
+        this._globalAlpha = clampAlpha(v, 'globalAlpha');
     }
     get fillStyle() {
         return this._fillStyle;
@@ -815,7 +813,17 @@ export class VectorContext {
     }
     beginFrame({ width = this.canvas.width, height = this.canvas.height, clearColor = [0, 0, 0, 0] } = {}) {
         if (this.active) {
-            throw new Error('endFrame is required before beginFrame');
+            // A drawing throw left the previous frame open. Discard it and
+            // recover instead of failing every later frame; strict mode
+            // throws the old error. Normal flow still requires endFrame.
+            noteFrameRecovery('VectorContext');
+            this.active = false;
+            this.vector.count = 0;
+            try {
+                this.device.endFrame();
+            } catch {
+                // The device frame is discarded either way; recovery continues.
+            }
         }
         if (this.state === 'lost' || this.device.state === 'lost') {
             return false;
@@ -2151,7 +2159,7 @@ export class PrimitivePainter {
         const CTX = this.context,
             OLD_ALPHA = CTX.globalAlpha ?? 1,
             MUL = typeof this.alphaMultiplier === 'function' ? this.alphaMultiplier() : this.alphaMultiplier;
-        CTX.globalAlpha = OLD_ALPHA * clamp(MUL);
+        CTX.globalAlpha = OLD_ALPHA * clampAlpha(MUL, 'PrimitivePainter alphaMultiplier');
         try {
             if (typeof CTX.fillTriangleFan === 'function') {
                 CTX.fillTriangleFan(
