@@ -1,3 +1,7 @@
+## v0.76.0 (2026-12-27)
+
+- [동작 학습](../../modules/motion-training/README.md)과 [동작 추론](../../modules/motion-matching/README.md)을 분리하고, 태권도 미트 실험에서 좌우 선택과 목표 궤적, 모델별 접촉 결과를 비교합니다.
+
 ## v0.75.0 (2026-12-26)
 
 - [게임 지표](../../modules/metrics/README.md)에 운영 세션용 `createGameMetrics`와 월드 관리자용 집계 조회를 추가했습니다. 기존 수집 계약은 그대로 유지합니다.
