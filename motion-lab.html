@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="ko">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>동작 신경망 연구소 · BLOOM</title>
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: #eff2ed;
+                color: #182c29;
+                font:
+                    15px system-ui,
+                    sans-serif;
+            }
+            main {
+                max-width: 1140px;
+                margin: auto;
+                padding: 24px;
+            }
+            header,
+            section,
+            nav,
+            .row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+            }
+            header {
+                margin-bottom: 20px;
+            }
+            small {
+                color: #467669;
+                font-weight: 750;
+                letter-spacing: 0.08em;
+            }
+            h1 {
+                font-size: clamp(22px, 3vw, 34px);
+                margin: 4px 0;
+                letter-spacing: -0.05em;
+            }
+            h2 {
+                font-size: 18px;
+                margin: 0;
+            }
+            p {
+                line-height: 1.5;
+                margin: 8px 0;
+            }
+            article {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) 310px;
+                gap: 16px;
+            }
+            aside,
+            .panel {
+                border-radius: 20px;
+                background: #fff;
+                padding: 18px;
+                min-width: 0;
+            }
+            canvas {
+                width: 100%;
+                display: block;
+                touch-action: none;
+                cursor: crosshair;
+                border-radius: 16px;
+                background: #102c2b;
+            }
+            .panel {
+                padding: 10px;
+                align-self: start;
+            }
+            section {
+                padding: 12px;
+                flex-wrap: wrap;
+            }
+            button,
+            select,
+            .file {
+                background: #e8efeb;
+                color: #163e35;
+                min-height: 56px;
+                border: 0;
+                border-radius: 12px;
+                padding: 0 15px;
+                font: inherit;
+                font-weight: 650;
+                cursor: pointer;
+                max-width: 100%;
+            }
+            button:hover,
+            .file:hover {
+                background: #d4e7dc;
+            }
+            button.primary {
+                background: #126855;
+                color: white;
+            }
+            button:disabled {
+                opacity: 0.55;
+            }
+            nav > * {
+                flex: 1;
+            }
+            input[type='range'] {
+                width: 100%;
+                accent-color: #19765e;
+                min-height: 34px;
+                margin: 0;
+            }
+            label {
+                display: block;
+                margin-top: 10px;
+            }
+            select {
+                width: 100%;
+                margin: 7px 0;
+            }
+            .file {
+                display: grid;
+                place-items: center;
+            }
+            output {
+                font-weight: 700;
+                color: #126855;
+                font-variant-numeric: tabular-nums;
+            }
+            hr {
+                border: 0;
+                border-top: 1px solid #dee6de;
+                margin: 16px 0;
+            }
+            #scores {
+                font: 14px/1.8 system-ui;
+                font-variant-numeric: tabular-nums;
+            }
+            #scores div {
+                background: linear-gradient(90deg, #def2e8 var(--score), transparent 0);
+                padding: 3px 8px;
+                border-radius: 6px;
+                margin: 4px 0;
+            }
+            #stats {
+                font-size: 14px;
+                color: #49665d;
+            }
+            #status {
+                font-weight: 700;
+            }
+            .time {
+                padding: 0 12px;
+            }
+            .hint {
+                color: #526960;
+                font-size: 14px;
+                padding: 0 12px;
+            }
+            @media (max-width: 820px) {
+                article {
+                    grid-template-columns: 1fr;
+                }
+                main {
+                    padding: 12px;
+                }
+                header {
+                    margin-bottom: 10px;
+                }
+                section {
+                    padding: 8px;
+                }
+                nav {
+                    gap: 6px;
+                }
+                button,
+                .file {
+                    padding: 0 9px;
+                    font-size: 14px;
+                }
+                aside {
+                    padding: 14px;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header>
+                <div>
+                    <small>BLOOM / GAMEKIT</small>
+                    <h1>동작 신경망 연구소</h1>
+                </div>
+                <strong>태권도</strong>
+            </header>
+            <article>
+                <div class="panel">
+                    <canvas width="1200" height="900" aria-label="미트를 놓을 위치를 누르세요"></canvas>
+                    <section>
+                        <span id="status" aria-live="polite">모델 학습 중…</span><button id="play">다시 차기</button>
+                    </section>
+                    <div class="time">
+                        <input id="time" type="range" min="0" max="100" value="0" aria-label="동작 프레임" />
+                    </div>
+                    <p class="hint">화면을 눌러 미트를 옮기세요. 시간을 끌면 자세를 한 장씩 볼 수 있어요.</p>
+                    <section>
+                        <button id="slow">속도 ×1</button><button id="trace">궤적 숨기기</button
+                        ><button id="reset">위치 초기화</button>
+                    </section>
+                </div>
+                <aside>
+                    <h2>동작 후보</h2>
+                    <div id="scores"></div>
+                    <select aria-label="동작 선택" id="forced">
+                        <option value="">자동 선택</option>
+                    </select>
+                    <label
+                        >왼발 하중 <output id="loadValue"></output
+                        ><input type="range" id="load" value="50" min="0" max="100"
+                    /></label>
+                    <label
+                        >미트 깊이 <output id="depthValue"></output
+                        ><input type="range" id="depth" min="-45" max="45" value="12"
+                    /></label>
+                    <hr />
+                    <h2>모델 비교</h2>
+                    <p id="stats"></p>
+                    <nav>
+                        <select aria-label="은닉층 크기" id="width">
+                            <option>12</option>
+                            <option selected>48</option>
+                            <option>96</option></select
+                        ><button class="primary" id="train">다시 학습</button>
+                    </nav>
+                    <nav><button id="save">모델 저장</button><button id="open">모델 열기</button></nav>
+                    <input id="file" type="file" accept=".json" hidden />
+                </aside>
+            </article>
+            <p class="hint">고정 골반 · 두 관절 모터 실험. 미트 중심에서 발끝까지 12 cm 이내면 접촉으로 기록합니다.</p>
+        </main>
+        <script>
+(() => {
+  // modules/motion-matching/examples/taekwondo.js
+  var CLIPS = [
+    { id: "front", label: "앞차기", durationMs: 600, contact: 0.55, x: 0.6, y: 0.14, z: 0 },
+    { id: "round", label: "돌려차기", durationMs: 750, contact: 0.61, x: 0.63, y: 0.48, z: 0.28 },
+    { id: "side", label: "옆차기", durationMs: 750, contact: 0.58, x: 0.89, y: 0.1, z: 0.16 },
+    { id: "axe", label: "내려차기", durationMs: 900, contact: 0.68, x: 0.42, y: 0.72, z: 0 }
+  ];
+
+  // modules/motion-matching/examples/lab.js
+  var BY_ID = (id) => document.getElementById(id);
+  var CANVAS = document.querySelector("canvas");
+  var CTX = CANVAS.getContext("2d");
+  var SOURCE = '(() => {\n  // modules/kinematics/index.js\n  function solveTwoBone(root, target, pole, upper, lower = upper) {\n    if (!(upper > 0 && lower > 0 && Number.isFinite(upper + lower))) {\n      throw new RangeError("\\uBF08 \\uAE38\\uC774\\uB294 \\uC720\\uD55C\\uD55C \\uC591\\uC218\\uC5EC\\uC57C \\uD569\\uB2C8\\uB2E4.");\n    }\n    const DX = target.x - root.x;\n    const DY = target.y - root.y;\n    const DZ = target.z - root.z;\n    const SQUARED = DX * DX + DY * DY + DZ * DZ;\n    const DISTANCE = Math.sqrt(SQUARED);\n    const MIN = Math.abs(upper - lower);\n    const MAX = upper + lower;\n    if (DISTANCE === 0) {\n      const NORM = Math.hypot(pole.x, pole.y, pole.z);\n      const X = NORM ? pole.x / NORM : 1;\n      const Y = NORM ? pole.y / NORM : 0;\n      const Z = NORM ? pole.z / NORM : 0;\n      return {\n        joint: offset(root, X, Y, Z, upper < lower ? -upper : upper),\n        end: offset(root, X, Y, Z, MIN),\n        reachable: MIN === 0\n      };\n    }\n    if (DISTANCE >= MAX || DISTANCE <= MIN) {\n      const REACH = DISTANCE >= MAX ? MAX : MIN;\n      const SIGN = DISTANCE <= MIN && lower > upper ? -1 : 1;\n      return {\n        joint: offset(root, DX, DY, DZ, SIGN * upper / DISTANCE),\n        end: REACH === DISTANCE ? { ...target } : offset(root, DX, DY, DZ, REACH / DISTANCE),\n        reachable: REACH === DISTANCE\n      };\n    }\n    const FRACTION = upper === lower ? 0.5 : (SQUARED + (upper - lower) * (upper + lower)) / (2 * SQUARED);\n    const RADIUS = Math.sqrt(Math.max(0, upper * upper - SQUARED * FRACTION * FRACTION));\n    const DOT = (DX * pole.x + DY * pole.y + DZ * pole.z) / SQUARED;\n    let x = pole.x - DOT * DX;\n    let y = pole.y - DOT * DY;\n    let z = pole.z - DOT * DZ;\n    let norm = Math.hypot(x, y, z);\n    if (norm <= 1e-10 * Math.hypot(pole.x, pole.y, pole.z)) {\n      if (Math.abs(DX) > Math.abs(DZ)) {\n        x = -DY;\n        y = DX;\n        z = 0;\n      } else {\n        x = 0;\n        y = -DZ;\n        z = DY;\n      }\n      norm = Math.hypot(x, y, z);\n    }\n    const CENTER = offset(root, DX, DY, DZ, FRACTION);\n    return { joint: offset(CENTER, x, y, z, RADIUS / norm), end: { ...target }, reachable: true };\n  }\n  function offset(origin, x, y, z, scale) {\n    return { x: origin.x + x * scale, y: origin.y + y * scale, z: origin.z + z * scale };\n  }\n\n  // modules/motion-training/index.js\n  function fit(rows, width, lambda, random) {\n    const N = rows[0].x.length, M = rows[0].y.length;\n    const ARRAY = (n, f) => Array.from({ length: n }, (_, i) => f(i));\n    const AVG = (f) => rows.reduce((sum, r) => sum + f(r.x), 0) / rows.length;\n    const MEAN = ARRAY(N, (i) => AVG((x) => x[i]));\n    const SCALE = ARRAY(N, (i) => Math.sqrt(AVG((x) => (x[i] - MEAN[i]) ** 2)) || 1);\n    const HIDDEN = ARRAY(width, () => ARRAY(N + 1, () => (random() * 2 - 1) * 1.2));\n    const K = width + 1;\n    const MATRIX = ARRAY(K, () => new Float64Array(K + M));\n    function features(x) {\n      const INPUT = x.map((v, i) => (v - MEAN[i]) / SCALE[i]);\n      return [...HIDDEN.map((row) => Math.tanh(INPUT.reduce((s, v, i) => s + v * row[i], row[N]))), 1];\n    }\n    for (const { x: X, y: Y } of rows) {\n      const H = features(X);\n      for (let i = 0; i < K; i++) {\n        const ROW = MATRIX[i];\n        for (let j = 0; j < K; j++) {\n          ROW[j] += H[i] * H[j];\n        }\n        for (let j = 0; j < M; j++) {\n          ROW[K + j] += H[i] * Y[j];\n        }\n      }\n    }\n    for (let i = 0; i < K; i++) {\n      MATRIX[i][i] += lambda;\n    }\n    for (let i = 0; i < K; i++) {\n      const ROW = MATRIX[i], PIVOT = ROW[i];\n      if (!(PIVOT > 0)) {\n        throw new Error("\\uD559\\uC2B5 \\uC218\\uCE58 \\uC624\\uB958");\n      }\n      for (let k = i; k < K + M; k++) {\n        ROW[k] /= PIVOT;\n      }\n      for (let j = 0; j < K; j++) {\n        if (i === j) {\n          continue;\n        }\n        const FACTOR = MATRIX[j][i];\n        for (let k = i; k < K + M; k++) {\n          MATRIX[j][k] -= FACTOR * ROW[k];\n        }\n      }\n    }\n    const WEIGHTS = ARRAY(M, (j) => ARRAY(K, (i) => MATRIX[i][K + j]));\n    if (!WEIGHTS.flat().every(Number.isFinite)) {\n      throw new Error("\\uD559\\uC2B5 \\uC2E4\\uD328");\n    }\n    return { mean: MEAN, scale: SCALE, hidden: HIDDEN, weights: WEIGHTS };\n  }\n  function trainMotion({ clips, features, channels, projector, stepper, decompressor }, { seed = 42, width = 48, lambda = 1e-3 } = {}) {\n    if (!Number.isSafeInteger(seed) || !Number.isInteger(width) || width < 1 || width > 512 || !Number.isFinite(lambda) || lambda <= 0) {\n      throw new RangeError("\\uD559\\uC2B5 \\uC124\\uC815 \\uC624\\uB958");\n    }\n    let value = seed >>> 0;\n    function random() {\n      value = Math.imul(1664525, value) + 1013904223 >>> 0;\n      return value / 4294967296;\n    }\n    const COUNT = clips.length;\n    function train2(rows, n, m) {\n      if (!n || !m || !rows.length || !rows.every(({ x, y }) => x.length === n && y.length === m && [...x, ...y].every(Number.isFinite))) {\n        throw new TypeError("\\uD559\\uC2B5 \\uD45C\\uBCF8 \\uC624\\uB958");\n      }\n      return fit(rows, width, lambda, random);\n    }\n    return {\n      version: 1,\n      clips,\n      features,\n      channels,\n      training: { seed, width, lambda, samples: [projector.length, stepper.length, decompressor.length] },\n      projector: train2(projector, features.length, 2 * COUNT),\n      stepper: train2(stepper, COUNT + 2, 1),\n      decompressor: train2(decompressor, COUNT + 1, channels.length)\n    };\n  }\n  function sampleClips(clips, pose, steps = 100) {\n    if (!Number.isInteger(steps) || steps < 2) {\n      throw new RangeError("\\uD45C\\uBCF8 \\uAC04\\uACA9 \\uC624\\uB958");\n    }\n    const STEPPER = [], DECOMPRESSOR = [];\n    clips.forEach((clip, i) => {\n      for (let j = 0; j <= steps; j++) {\n        const PHASE = j / steps, X = [...clips.map((_, k) => Number(i === k)), PHASE];\n        DECOMPRESSOR.push({ x: X, y: pose(clip, PHASE) });\n        const LEFT = Math.max(0, clip.contact - PHASE);\n        for (const FACTOR of [0.5, 0.75, 1, 1.25, 1.5]) {\n          const TIME = LEFT * FACTOR;\n          STEPPER.push({ x: [...X, TIME], y: [1 + Math.max(-0.5, Math.min(0.5, (LEFT - TIME) * 2))] });\n        }\n      }\n    });\n    return { stepper: STEPPER, decompressor: DECOMPRESSOR };\n  }\n\n  // modules/motion-matching/index.js\n  function vector(values, size) {\n    if (!Array.isArray(values) || values.length !== size || !values.every(Number.isFinite)) {\n      throw new TypeError("\\uC785\\uB825 \\uCC28\\uC6D0 \\uB610\\uB294 \\uC720\\uD55C\\uAC12 \\uC624\\uB958");\n    }\n  }\n  function network(net, n, m) {\n    const { mean: MEAN, scale: SCALE, hidden: HIDDEN, weights: WEIGHTS } = net;\n    vector(MEAN, n);\n    vector(SCALE, n);\n    if (!SCALE.every((v) => v > 0) || !Array.isArray(HIDDEN) || !HIDDEN.length || !Array.isArray(WEIGHTS) || WEIGHTS.length !== m) {\n      throw new TypeError("\\uBAA8\\uB378 \\uCC28\\uC6D0 \\uC624\\uB958");\n    }\n    for (const ROW of HIDDEN) {\n      vector(ROW, n + 1);\n    }\n    for (const ROW of WEIGHTS) {\n      vector(ROW, HIDDEN.length + 1);\n    }\n    const X = new Float64Array(n), H = new Float64Array(HIDDEN.length);\n    function linear(row, features) {\n      let sum = row[features.length];\n      for (let j = 0; j < features.length; j++) {\n        sum += row[j] * features[j];\n      }\n      return sum;\n    }\n    return (input) => {\n      vector(input, n);\n      for (let j = 0; j < n; j++) {\n        X[j] = (input[j] - MEAN[j]) / SCALE[j];\n      }\n      for (let i = 0; i < H.length; i++) {\n        H[i] = Math.tanh(linear(HIDDEN[i], X));\n      }\n      const OUTPUT = WEIGHTS.map((row) => linear(row, H));\n      vector(OUTPUT, m);\n      return OUTPUT;\n    };\n  }\n  function unit(x) {\n    return Math.min(1, Math.max(0, x));\n  }\n  function createMatcher(model2) {\n    const { clips: CLIPS2, features: FEATURES2, channels: CHANNELS2 } = model2;\n    if (model2.version !== 1 || ![FEATURES2, CHANNELS2, CLIPS2.map((c) => c.id)].every(\n      (list) => Array.isArray(list) && list.length && list.every((x) => typeof x === "string" && x.length) && new Set(list).size === list.length\n    ) || !CLIPS2.every(\n      (c) => Number.isFinite(c.durationMs) && c.durationMs > 0 && c.contact > 0 && c.contact < 1 && Number.isFinite(c.contact)\n    )) {\n      throw new TypeError("\\uB3D9\\uC791 \\uC2A4\\uD0A4\\uB9C8 \\uC624\\uB958");\n    }\n    const COUNT = CLIPS2.length;\n    const PROJECT = network(model2.projector, FEATURES2.length, COUNT * 2);\n    const STEP = network(model2.stepper, COUNT + 2, 1);\n    const POSE = network(model2.decompressor, COUNT + 1, CHANNELS2.length);\n    function encode(state) {\n      const I = CLIPS2.findIndex((c) => c.id === state.id);\n      if (I < 0 || !Number.isFinite(state.phase) || unit(state.phase) !== state.phase) {\n        throw new RangeError("\\uB3D9\\uC791 \\uC0C1\\uD0DC \\uC624\\uB958");\n      }\n      return [...CLIPS2.map((_, j) => Number(j === I)), state.phase];\n    }\n    function sample(state) {\n      return POSE(encode(state));\n    }\n    function rank(query) {\n      const VALUES = PROJECT(query);\n      return CLIPS2.map((clip, i) => ({\n        id: clip.id,\n        score: VALUES[i],\n        phase: Math.min(clip.contact * 0.95, unit(VALUES[COUNT + i]))\n      })).sort((a, b) => b.score - a.score);\n    }\n    function advance(state, remainingMs, dtMs) {\n      if (![remainingMs, dtMs].every((x) => Number.isFinite(x) && x >= 0)) {\n        throw new RangeError("\\uC2DC\\uAC04 \\uB2E8\\uC704\\uB294 \\uC591\\uC758 ms \\uB610\\uB294 0");\n      }\n      const INPUT = encode(state);\n      const CLIP = CLIPS2.find((c) => c.id === state.id);\n      const RATE = STEP([...INPUT, remainingMs / CLIP.durationMs])[0];\n      return {\n        id: state.id,\n        phase: unit(state.phase + dtMs * Math.max(0.5, Math.min(1.5, RATE)) / CLIP.durationMs)\n      };\n    }\n    return { rank, sample, advance };\n  }\n\n  // modules/motion-matching/examples/taekwondo.js\n  var CLIPS = [\n    { id: "front", label: "\\uC55E\\uCC28\\uAE30", durationMs: 600, contact: 0.55, x: 0.6, y: 0.14, z: 0 },\n    { id: "round", label: "\\uB3CC\\uB824\\uCC28\\uAE30", durationMs: 750, contact: 0.61, x: 0.63, y: 0.48, z: 0.28 },\n    { id: "side", label: "\\uC606\\uCC28\\uAE30", durationMs: 750, contact: 0.58, x: 0.89, y: 0.1, z: 0.16 },\n    { id: "axe", label: "\\uB0B4\\uB824\\uCC28\\uAE30", durationMs: 900, contact: 0.68, x: 0.42, y: 0.72, z: 0 }\n  ];\n  var CHANNELS = ["forward", "up", "lateral", "lean", "chamber"];\n  var FEATURES = ["forward", "up", "lateral", "load"];\n  var LENGTH = 0.5;\n  var REST = { x: 0.18, y: -0.96, z: 0.1 };\n  function reference(clip, t) {\n    const U = Math.min(1, t / clip.contact);\n    const EXTEND = Math.sin(U * Math.PI / 2) ** 2;\n    const RETURN = t <= clip.contact ? 1 : Math.cos((t - clip.contact) / (1 - clip.contact) * Math.PI / 2) ** 2;\n    const REACH = EXTEND * RETURN;\n    const BEND = Math.sin(Math.PI * U) ** 2;\n    const ARC = clip.id === "axe" ? Math.sin(Math.PI * U ** 2) ** 2 * 0.74 : BEND * 0.39;\n    return [\n      REST.x + (clip.x - REST.x) * REACH - 0.12 * BEND,\n      REST.y + (clip.y - REST.y) * REACH + ARC,\n      REST.z + (clip.z - REST.z) * REACH + (clip.id === "round" ? 0.38 : 0) * BEND,\n      -0.28 * REACH * clip.x,\n      BEND\n    ];\n  }\n  function leg(point, bend) {\n    const { joint: J, end: E } = solveTwoBone({ x: 0, y: 0, z: 0 }, point, { x: 1, y: 1, z: bend }, LENGTH);\n    return [Math.atan2(J.x, -J.y), Math.atan2(E.x - J.x, J.y - E.y), J.z, E.z - J.z];\n  }\n  function motor() {\n    const Q = leg(REST, 0), V = Q.map(() => 0);\n    return (point, bend) => {\n      const GOAL = leg(point, bend);\n      for (let i = 0; i < Q.length; i++) {\n        const ERROR = i < 2 ? Math.atan2(Math.sin(GOAL[i] - Q[i]), Math.cos(GOAL[i] - Q[i])) : GOAL[i] - Q[i];\n        V[i] += Math.max(-300, Math.min(300, 900 * ERROR - 50 * V[i])) / 120;\n        Q[i] += V[i] / 120;\n      }\n      const BONE = (a, z) => {\n        const R = Math.sqrt(Math.max(0, LENGTH ** 2 - z ** 2));\n        return { x: Math.sin(a) * R, y: -Math.cos(a) * R, z };\n      };\n      const KNEE = BONE(Q[0], Q[2]), SHIN = BONE(Q[1], Q[3]);\n      return { knee: KNEE, foot: { x: KNEE.x + SHIN.x, y: KNEE.y + SHIN.y, z: KNEE.z + SHIN.z } };\n    };\n  }\n  var DIST = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);\n  function teacher() {\n    const CONTACTS = CLIPS.map((c) => {\n      const DRIVE = motor();\n      let foot;\n      for (let i = 0; i <= Math.round(c.durationMs * c.contact * 0.12); i++) {\n        const [X, Y, Z, , BEND] = reference(c, i / (c.durationMs * 0.12));\n        foot = DRIVE({ x: X, y: Y, z: Z }, BEND).foot;\n      }\n      return foot;\n    });\n    return ([x, y, z, load]) => [\n      ...CONTACTS.map((p) => 1 - DIST(p, { x, y, z }) - 0.32 * load),\n      ...CLIPS.map((c) => 0.12 * c.contact * (1 - load))\n    ];\n  }\n  function train(width = 48) {\n    const LABEL = teacher(), PROJECTOR = [];\n    for (let i = 0; i < 1800; i++) {\n      const X = [\n        0.15 + i * 31 % 101 / 100,\n        -0.4 + i * 17 % 103 / 75,\n        i * 23 % 107 / 100 - 0.53,\n        i % 11 / 10\n      ];\n      PROJECTOR.push({ x: X, y: LABEL(X) });\n    }\n    return trainMotion(\n      {\n        features: FEATURES,\n        channels: CHANNELS,\n        clips: CLIPS,\n        projector: PROJECTOR,\n        ...sampleClips(CLIPS, reference)\n      },\n      { width }\n    );\n  }\n  function attempt(model2, target, load = 0.5, forced = "") {\n    const MATCH = createMatcher(model2);\n    const RANKED = [1, -1].flatMap(\n      (side) => MATCH.rank([target.x, target.y, target.z * side, side === 1 ? load : 1 - load]).map((c) => ({\n        ...c,\n        side\n      }))\n    ).sort((a, b) => b.score - a.score);\n    let state = RANKED.find((c) => !forced || forced === c.id);\n    const { side: SIDE } = state;\n    const CLIP = model2.clips.find((c) => c.id === state.id);\n    const DRIVE = motor(), FRAMES = [];\n    const CONTACT = MATCH.sample({ id: state.id, phase: CLIP.contact });\n    const DELTA = [target.x - CONTACT[0], target.y - CONTACT[1], target.z * SIDE - CONTACT[2]];\n    const SCALE = Math.min(1, 0.28 / Math.max(1e-3, Math.hypot(...DELTA)));\n    const INITIAL = state.phase;\n    for (let i = 0; i <= Math.ceil(CLIP.durationMs * 0.24); i++) {\n      const [X, Y, Z, LEAN, BEND] = MATCH.sample(state);\n      const BLEND = SCALE * Math.max(0, 1 - Math.abs(state.phase - CLIP.contact) / 0.32) ** 2;\n      const AIM = { x: X + DELTA[0] * BLEND, y: Y + DELTA[1] * BLEND, z: Z + DELTA[2] * BLEND };\n      const { foot: FOOT, knee: KNEE } = DRIVE(AIM, BEND);\n      for (const POINT of [FOOT, KNEE, AIM]) {\n        POINT.z *= SIDE;\n      }\n      FRAMES.push({ foot: FOOT, knee: KNEE, aim: AIM, lean: LEAN, phase: state.phase, error: DIST(FOOT, target) });\n      if (state.phase === 1) {\n        break;\n      }\n      state = MATCH.advance(\n        state,\n        Math.max(0, (CLIP.contact - INITIAL) * CLIP.durationMs - i * 1e3 / 120),\n        1e3 / 120\n      );\n    }\n    const BEST = FRAMES.reduce((a, b) => a.error <= b.error ? a : b);\n    return { clip: CLIP, side: SIDE, frames: FRAMES, ranked: RANKED, error: BEST.error, hit: BEST.error <= 0.12 };\n  }\n  function evaluate(model2) {\n    const LABEL = teacher();\n    let correct = 0, hits = 0, error = 0, pose = 0;\n    const COUNT = 80;\n    for (let i = 0; i < COUNT; i++) {\n      const TARGET = { x: 0.32 + i % 10 * 0.065, y: -0.12 + Math.floor(i / 10) * 0.115, z: i % 2 ? 0.16 : -0.16 };\n      const RESULT = attempt(model2, TARGET, 0.35);\n      const SCORES = [1, -1].flatMap(\n        (side) => LABEL([TARGET.x, TARGET.y, TARGET.z * side, side === 1 ? 0.35 : 0.65]).slice(0, CLIPS.length)\n      );\n      const BEST = SCORES.indexOf(Math.max(...SCORES));\n      correct += Number(\n        CLIPS[BEST % CLIPS.length].id === RESULT.clip.id && (BEST < CLIPS.length ? 1 : -1) === RESULT.side\n      );\n      hits += Number(RESULT.hit);\n      error += RESULT.error;\n      const C = CLIPS[i % CLIPS.length], T = (i + 0.5) / COUNT;\n      const P = createMatcher(model2).sample({ id: C.id, phase: T });\n      pose += reference(C, T).reduce((s, v, j) => s + Math.abs(v - P[j]), 0) / P.length;\n    }\n    return { count: COUNT, agreement: correct / COUNT, hits, meanError: error / COUNT, poseMae: pose / COUNT };\n  }\n  function validateModel(model2) {\n    for (const [KEY, EXPECTED] of Object.entries({ features: FEATURES, channels: CHANNELS, clips: CLIPS })) {\n      if (JSON.stringify(model2[KEY]) !== JSON.stringify(EXPECTED)) {\n        throw new Error("\\uD0DC\\uAD8C\\uB3C4 \\uD559\\uC2B5 \\uADDC\\uACA9\\uC774 \\uB2E4\\uB985\\uB2C8\\uB2E4");\n      }\n    }\n    if (![12, 48, 96].includes(model2.training.width) || ![model2.projector, model2.stepper, model2.decompressor].every((n) => n.hidden.length === model2.training.width)) {\n      throw new Error("\\uC9C0\\uC6D0\\uD558\\uC9C0 \\uC54A\\uB294 \\uBAA8\\uB378 \\uD06C\\uAE30");\n    }\n    createMatcher(model2);\n  }\n\n  // modules/motion-matching/examples/worker.js\n  var model;\n  var stats;\n  var baseline;\n  self.onmessage = ({ data }) => {\n    try {\n      if (data.width || Object.hasOwn(data, "model")) {\n        const NEXT = Object.hasOwn(data, "model") ? data.model : train(data.width);\n        validateModel(NEXT);\n        const METRICS = evaluate(NEXT);\n        baseline ??= evaluate(train(12));\n        model = NEXT;\n        stats = METRICS;\n      }\n      if (data.save) {\n        self.postMessage({ model });\n        return;\n      }\n      const RESULT = attempt(model, data.target, data.load, data.forced);\n      self.postMessage({ stats, baseline, width: model.training.width, ...RESULT });\n    } catch (error) {\n      self.postMessage({ failure: error.message });\n    }\n  };\n})();\n';
+  var URL_WORKER = SOURCE ? URL.createObjectURL(new Blob([SOURCE], { type: "text/javascript" })) : "./worker.js";
+  var WORKER = new Worker(URL_WORKER, { type: "module" });
+  var TIME = BY_ID("time");
+  var STATUS = BY_ID("status");
+  var DEFAULT = { x: 0.7, y: 0.38, z: 0.12 };
+  var target = { ...DEFAULT };
+  var result;
+  var animation;
+  var slow = false;
+  var trace = true;
+  var SCALE = 345;
+  var OX = 480;
+  var OY = 462;
+  function map(p) {
+    return [OX + SCALE * p.x, OY - SCALE * p.y];
+  }
+  function line(points, color, width, dash = []) {
+    CTX.beginPath();
+    CTX.setLineDash(dash);
+    CTX.strokeStyle = color;
+    CTX.lineWidth = width;
+    CTX.lineCap = "round";
+    CTX.lineJoin = "round";
+    for (const [X, Y] of points) {
+      CTX.lineTo(X, Y);
+    }
+    CTX.stroke();
+    CTX.setLineDash([]);
+  }
+  function dot(p, r, color) {
+    CTX.beginPath();
+    CTX.arc(...p, r, 0, Math.PI * 2);
+    CTX.fillStyle = color;
+    CTX.fill();
+  }
+  function label(s, x, y, color = "#e3f6ea") {
+    CTX.fillStyle = color;
+    CTX.font = "bold 31px system-ui";
+    CTX.fillText(s, x, y);
+  }
+  function draw(i) {
+    const FRAME = result.frames[i], HIP = [OX, OY], M = map(target);
+    TIME.value = i;
+    CTX.fillStyle = "#102c2b";
+    CTX.fillRect(0, 0, 1200, 900);
+    for (let k = -6; k <= 9; k++) {
+      line(
+        [
+          [OX + k * 80, 80],
+          [OX + k * 80, 805]
+        ],
+        "#21413d",
+        2
+      );
+    }
+    for (let k = 0; k < 10; k++) {
+      line(
+        [
+          [0, OY + (k - 5) * 80],
+          [1200, OY + (k - 5) * 80]
+        ],
+        "#21413d",
+        2
+      );
+    }
+    line(
+      [
+        [0, 805],
+        [1200, 805]
+      ],
+      "#74988a",
+      4
+    );
+    label(result.clip.label + "  /  " + (result.side === 1 ? "왼발" : "오른발"), 40, 58);
+    label(Math.round(i * 1e3 / 120) + " ms", 988, 58);
+    const SHOULDER = [OX + FRAME.lean * 340, OY - 215];
+    const WHITE = "#f0f3e8", DARK = "#91b7b2", GREEN = "#6be0b3", GOLD = "#ffd273";
+    line([HIP, [465, 621], [426, 782]], DARK, 52);
+    line(
+      [
+        [420, 787],
+        [475, 787]
+      ],
+      DARK,
+      30
+    );
+    line([HIP, SHOULDER], WHITE, 102);
+    dot([SHOULDER[0], SHOULDER[1] - 93], 51, "#e7b995");
+    line(
+      [
+        [SHOULDER[0] - 38, 224],
+        [SHOULDER[0] + 40, 224]
+      ],
+      "#0e1e21",
+      22
+    );
+    line([SHOULDER, [SHOULDER[0] + 54, 365], [SHOULDER[0] + 100, 244]], DARK, 40);
+    dot([SHOULDER[0] + 100, 236], 27, WHITE);
+    line(
+      [
+        [OX - 51, OY - 28],
+        [OX + 48, OY - 28]
+      ],
+      "#15222a",
+      26
+    );
+    line([HIP, map(FRAME.knee), map(FRAME.foot)], WHITE, 55);
+    dot(map(FRAME.knee), 17, "#41b48c");
+    if (trace) {
+      for (const F of result.frames.filter((_, j) => j % 14 === 0)) {
+        line([HIP, map(F.knee), map(F.foot)], "#92e0c142", 7);
+      }
+      line(
+        result.frames.map((f) => map(f.aim)),
+        GOLD,
+        5,
+        [10, 12]
+      );
+      line(
+        result.frames.slice(0, i + 1).map((f) => map(f.foot)),
+        GREEN,
+        7
+      );
+      label("목표 자세", 42, 865, GOLD);
+      label("실제 발끝", 240, 865, GREEN);
+    }
+    dot(M, 0.12 * SCALE, FRAME.error <= 0.12 ? GREEN : "#ff815a");
+    dot(M, 26, "#142a29");
+    dot(M, 10, "#ffb18e");
+    dot(map(FRAME.foot), 22, GREEN);
+    label("간격 " + Math.round(FRAME.error * 100) + " cm", 925, 865);
+  }
+  function play() {
+    if (!result) {
+      return;
+    }
+    cancelAnimationFrame(animation);
+    const START = performance.now();
+    function tick(now) {
+      const I = Math.max(0, Math.min(result.frames.length - 1, Math.floor((now - START) * 0.12 / (slow ? 4 : 1))));
+      draw(I);
+      if (I < result.frames.length - 1) {
+        animation = requestAnimationFrame(tick);
+      }
+    }
+    animation = requestAnimationFrame(tick);
+  }
+  function send(extra = {}) {
+    cancelAnimationFrame(animation);
+    BY_ID("loadValue").textContent = BY_ID("load").value + "%";
+    target.z = Number(BY_ID("depth").value) / 100;
+    BY_ID("depthValue").textContent = Math.round(target.z * 100) + " cm";
+    WORKER.postMessage({ target, load: Number(BY_ID("load").value) / 100, forced: BY_ID("forced").value, ...extra });
+  }
+  function fail(message) {
+    STATUS.textContent = message;
+    BY_ID("train").disabled = false;
+  }
+  WORKER.onerror = () => fail("학습 워커 실행 실패");
+  WORKER.onmessage = ({ data }) => {
+    if (data.failure) {
+      fail(data.failure);
+      return;
+    }
+    if (data.model) {
+      const A = document.createElement("a");
+      A.href = URL.createObjectURL(new Blob([JSON.stringify(data.model)], { type: "application/json" }));
+      A.download = "taekwondo.json";
+      A.click();
+      setTimeout(() => URL.revokeObjectURL(A.href), 1e3);
+      return;
+    }
+    result = data;
+    TIME.max = result.frames.length - 1;
+    STATUS.textContent = (data.hit ? "접촉" : "빗나감") + " · 최소 거리 " + (data.error * 100).toFixed(1) + " cm";
+    BY_ID("scores").replaceChildren();
+    for (const C of CLIPS) {
+      const R = data.ranked.find((r) => r.id === C.id), D = document.createElement("div");
+      D.className = "row";
+      D.style.setProperty("--score", Math.max(0, R.score * 100) + "%");
+      D.textContent = C.label + " · " + (R.side === 1 ? "왼발" : "오른발") + "  " + R.score.toFixed(3);
+      BY_ID("scores").append(D);
+    }
+    const S = data.stats;
+    BY_ID("stats").textContent = "고정 표적 " + S.count + "개 · 기준 12노드 " + data.baseline.hits + "회 → 현재 " + data.width + "노드 " + S.hits + "회 접촉 · 평균 오차 " + (S.meanError * 100).toFixed(1) + " cm · 교사 일치 " + (100 * S.agreement).toFixed(1) + "%";
+    BY_ID("train").disabled = false;
+    play();
+  };
+  for (const C of CLIPS) {
+    BY_ID("forced").add(new Option(C.label, C.id));
+  }
+  CANVAS.onpointerdown = (e) => {
+    const B = CANVAS.getBoundingClientRect();
+    target.x = ((e.clientX - B.left) * 1200 / B.width - OX) / SCALE;
+    target.y = (OY - (e.clientY - B.top) * 900 / B.height) / SCALE;
+    send();
+  };
+  BY_ID("play").onclick = play;
+  BY_ID("reset").onclick = () => {
+    target = { ...DEFAULT };
+    BY_ID("depth").value = 12;
+    BY_ID("load").value = 50;
+    BY_ID("forced").value = "";
+    send();
+  };
+  BY_ID("slow").onclick = () => {
+    slow = !slow;
+    BY_ID("slow").textContent = slow ? "속도 ×0.25" : "속도 ×1";
+    play();
+  };
+  BY_ID("trace").onclick = () => {
+    trace = !trace;
+    BY_ID("trace").textContent = trace ? "궤적 숨기기" : "궤적 표시";
+    if (result) {
+      draw(Number(TIME.value));
+    }
+  };
+  TIME.oninput = () => {
+    cancelAnimationFrame(animation);
+    if (result) {
+      draw(Number(TIME.value));
+    }
+  };
+  for (const ID of ["load", "depth", "forced"]) {
+    BY_ID(ID).onchange = () => send();
+  }
+  BY_ID("train").onclick = () => {
+    BY_ID("train").disabled = true;
+    STATUS.textContent = "학습 중…";
+    send({ width: Number(BY_ID("width").value) });
+  };
+  BY_ID("save").onclick = () => WORKER.postMessage({ save: true });
+  BY_ID("open").onclick = () => BY_ID("file").click();
+  BY_ID("file").onchange = async (e) => {
+    try {
+      const FILE = e.target.files[0];
+      if (!FILE) {
+        return;
+      }
+      if (FILE.size > 2e6) {
+        throw new Error("모델 크기 초과");
+      }
+      send({ model: JSON.parse(await FILE.text()) });
+    } catch {
+      fail("모델 파일을 확인하세요");
+    } finally {
+      e.target.value = "";
+    }
+  };
+  send({ width: 48 });
+})();
+
+</script>
+    </body>
+</html>
