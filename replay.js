@@ -1,3 +1,30 @@
+// modules/_rollback-shared/replay-changes.js
+function* replayChanges({ inputChanges, inputSize, players, tick }) {
+  if (!(inputChanges instanceof Uint8Array) || !Number.isSafeInteger(inputSize) || inputSize < 0 || !Array.isArray(players) || !players.length || !Number.isSafeInteger(tick) || tick < 0) {
+    throw new Error("replay segment");
+  }
+  let at = 0;
+  let next = 0;
+  while (at < inputChanges.length) {
+    for (let shift = 0; ; shift += 7) {
+      if (at >= inputChanges.length || shift > 49) {
+        throw new Error("replay delta");
+      }
+      const B = inputChanges[at++];
+      next += (B & 127) * 2 ** shift;
+      if (B < 128) {
+        break;
+      }
+    }
+    const PLAYER = inputChanges[at++];
+    if (next >= tick || PLAYER === void 0 || PLAYER >= players.length || at + inputSize > inputChanges.length) {
+      throw new Error("replay input changes");
+    }
+    yield { tick: next, player: PLAYER, input: inputChanges.slice(at, at + inputSize) };
+    at += inputSize;
+  }
+}
+
 // modules/deterministic/utilities.js
 function integer(value, name, min = 0, max = 4294967295) {
   if (!Number.isSafeInteger(value) || value < min || value > max) {
@@ -251,28 +278,10 @@ function copyCommands(commands) {
   return OUT;
 }
 function decodeReplayFrames({ inputChanges, commands, players, inputSize, tick }) {
-  const DATA = bytes(inputChanges), CURRENT = players.map(() => null), FRAMES = [];
-  let at = 0, next = 0;
-  const READ = () => {
-    if (at >= DATA.length) {
-      return null;
-    }
-    let delta = 0;
-    for (let shift = 0; ; shift += 7) {
-      const B = DATA[at++];
-      delta += (B & 127) * 2 ** shift;
-      if (B < 128) {
-        break;
-      }
-    }
-    const P = DATA[at++];
-    if (P >= players.length || at + inputSize > DATA.length) {
-      throw new Error("replay input changes");
-    }
-    next += delta;
-    at += inputSize;
-    return { tick: next, player: P, input: DATA.slice(at - inputSize, at) };
-  };
+  const CURRENT = players.map(() => null);
+  const FRAMES = [];
+  const CHANGES = replayChanges({ inputChanges: bytes(inputChanges), players, inputSize, tick });
+  const READ = () => CHANGES.next().value;
   let pending = READ();
   let c = 0;
   for (let t = 0; t < tick; t++) {
@@ -324,5 +333,6 @@ function playReplay({ adapter, replay, simulationVersion = replay?.simulationVer
   };
 }
 export {
-  playReplay
+  playReplay,
+  replayChanges
 };

@@ -447,6 +447,11 @@ function createMetrics({
     }
   };
 }
+function createGameMetrics({ game, version, locale, live = false }) {
+  const ONLINE = live === true && !navigator.webdriver && location.protocol === "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const ADAPTER = ONLINE ? new HttpAdapter("https://bloom-metrics.byh-playground.workers.dev") : new MemoryAdapter();
+  return createMetrics({ game, version, locale, adapter: ADAPTER });
+}
 export {
   HttpAdapter,
   InputLogRecorder,
@@ -459,6 +464,7 @@ export {
   MetricsAdapter,
   SCHEMA_VERSION,
   SessionReplayRecorder,
+  createGameMetrics,
   createMetrics,
   reviveBytes
 };
