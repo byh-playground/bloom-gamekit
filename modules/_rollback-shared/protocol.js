@@ -1,3 +1,4 @@
+import { replayChanges } from './replay-changes.js';
 import { bytes, equalBytes } from '../deterministic/utilities.js';
 export { VERSION } from './version.js';
 // 기존 기록의 형식 식별자입니다. SDK 표시 버전 변경으로 저장 기록을 무효화하지 않습니다.
@@ -333,31 +334,10 @@ export class ReplayLog {
     }
 }
 export function decodeReplayFrames({ inputChanges, commands, players, inputSize, tick }) {
-    const DATA = bytes(inputChanges),
-        CURRENT = players.map(() => null),
-        FRAMES = [];
-    let at = 0,
-        next = 0;
-    const READ = () => {
-        if (at >= DATA.length) {
-            return null;
-        }
-        let delta = 0;
-        for (let shift = 0; ; shift += 7) {
-            const B = DATA[at++];
-            delta += (B & 0x7f) * 2 ** shift;
-            if (B < 0x80) {
-                break;
-            }
-        }
-        const P = DATA[at++];
-        if (P >= players.length || at + inputSize > DATA.length) {
-            throw new Error('replay input changes');
-        }
-        next += delta;
-        at += inputSize;
-        return { tick: next, player: P, input: DATA.slice(at - inputSize, at) };
-    };
+    const CURRENT = players.map(() => null);
+    const FRAMES = [];
+    const CHANGES = replayChanges({ inputChanges: bytes(inputChanges), players, inputSize, tick });
+    const READ = () => CHANGES.next().value;
     let pending = READ();
     let c = 0;
     for (let t = 0; t < tick; t++) {

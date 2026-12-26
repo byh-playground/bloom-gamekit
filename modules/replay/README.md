@@ -40,3 +40,7 @@ replay는 연속 확정 입력의 기록입니다. 입력은 바뀐 tick만 `inp
 ## SDK 버전과 기록 형식
 
 SDK 제품 버전은 내부 공유 version.js 한 곳에서 관리합니다. replay.version은 기존 기록을 그대로 읽기 위한 REPLAY_FORMAT_VERSION 식별자이며 SDK 표시 버전과 분리합니다. simulationVersion은 게임 규칙·snapshot 호환성을 게임이 정의합니다. SDK 버전이 같다는 이유만으로 멀티플레이나 게임 리플레이 호환성을 보장하지 않습니다.
+
+## 입력 탐색
+
+`replayChanges(segment)`는 전체 프레임을 만들지 않고 변경된 입력의 tick, 참가자 순번(player), 입력 바이트(input)를 순서대로 반환합니다. 월드 시간축과 `playReplay`가 같은 형식 판독기를 사용합니다. 직렬화된 바이트는 지표 모듈의 reviveBytes로 복원한 뒤 전달합니다. 입력이 잘리거나 종료 tick 범위를 벗어나면 중단합니다.

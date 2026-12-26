@@ -1,3 +1,4 @@
+export { replayChanges } from '../_rollback-shared/replay-changes.js';
 import { REPLAY_FORMAT_VERSION, decodeReplayFrames, runSimulationFrame } from '../_rollback-shared/protocol.js';
 import { bytes, hashBytes, ByteBuffer, saveSnapshot } from '../deterministic/utilities.js';
 export function playReplay({ adapter, replay, simulationVersion = replay?.simulationVersion } = {}) {

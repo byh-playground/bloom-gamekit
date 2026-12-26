@@ -9,6 +9,22 @@
 - 세션·플레이 시간·이벤트와 경기마다의 결정론 기록(시드 + 입력)을 **자체 수집 서버**(Cloudflare Workers + D1)로 모으고 싶을 때.
 - 시험·시연·디버그에서는 서버로 보내지 않고 메모리에만 두고 싶을 때(`MemoryAdapter`).
 
+## 월드 관리 프로젝트 연결
+
+1. 월드 저장소 ID를 그대로 사용합니다. 운영 수집을 시작할 게임만 수집 서버의 `ALLOWED_GAMES`에 등록하세요. 월드는 게임 목록과 수집 허용 목록의 교집합을 자동으로 읽습니다. 관리 등급은 이 허용 목록을 바꾸지 않습니다.
+2. 출시 진입점에서 한 번 생성합니다. `live`는 기본값이 false입니다. 자동 시험과 로컬 미리보기, 디버그·쇼케이스는 운영 수집에서 분리합니다. 기존 `createMetrics` 사용 게임은 두 번째 세션을 생성하지 않습니다.
+
+```js
+import { createGameMetrics, SessionReplayRecorder } from '@gamekit/metrics';
+const metrics = createGameMetrics({ game, version, locale, live: production && !isolated });
+const recorder = metrics.beginMatch({ session, mode, matchId }, SessionReplayRecorder);
+await metrics.recordMatch(recorder, { winner });
+await metrics.dispose(); // 게임을 닫을 때 한 번
+```
+
+3. 세션에 `recordReplay: true`를 지정하고 확정된 경기만 기록합니다. 온라인 참가자끼리 같은 matchId를 사용합니다. 이름·채팅·접속 정보는 입력이나 명령에 넣지 않습니다. 실제 경기 화면은 당시 빌드와 일치하는 시뮬레이터가 필요합니다. 중도 종료 기록과 확정되지 않은 입력을 임의로 보충하지 않습니다.
+4. 로컬 D1에서 수집과 재생을 확인한 뒤 [월드 지표](https://bloom-world-admin.byh-playground.workers.dev/metrics)에서 수집 상태를 확인합니다. 수집 허용은 실제 경기 도착을 보장하지 않습니다.
+
 ## 쓰는 모양
 
 ```js
@@ -217,38 +233,53 @@ METRICS.beginMatch({ mode: 'watch', record: false });
 
 ### 조회 키
 
-`/stats`·`/daily`는 `Authorization: Bearer <STATS_KEY>` 헤더가 있어야 합니다. `STATS_KEY`는 Worker 비밀값이고(값은 어디에도 적지 않음), 서버는 두 값의 SHA-256을 일정 시간 비교(`crypto.subtle.timingSafeEqual`)합니다. 키를 주소에 싣지 않습니다(주소는 브라우저 기록·서버 로그에 남음). 비밀값이 없는 배포는 조회를 열어 두지 않고 500(`stats-key`), 헤더가 없거나 틀리면 401(`unauthorized`)입니다. `/whoami`는 키 없이 열려 있습니다.
+`/stats`·`/daily`는 `Authorization: Bearer <METRICS_READ_SECRET>` 헤더가 있어야 합니다. `METRICS_READ_SECRET`는 Worker 비밀값이고(값은 어디에도 적지 않음), 서버는 두 값의 SHA-256을 일정 시간 비교(`crypto.subtle.timingSafeEqual`)합니다. 키를 주소에 싣지 않습니다(주소는 브라우저 기록·서버 로그에 남음). 비밀값이 없는 배포는 조회를 열어 두지 않고 500(`stats-key`), 헤더가 없거나 틀리면 401(`unauthorized`)입니다. `/whoami`는 키 없이 열려 있습니다.
 
-    curl -H "Authorization: Bearer $STATS_KEY" "https://bloom-metrics.byh-playground.workers.dev/daily?game=bloom-takraw&days=7"
+    curl -H "Authorization: Bearer $METRICS_READ_SECRET" "https://bloom-metrics.byh-playground.workers.dev/daily?game=bloom-takraw&days=7"
+
+### BLOOM World 관리자 집계
+
+월드 관리자 Worker는 Cloudflare 서비스 바인딩으로 `bloom-metrics`의 이름 있는 진입점 `MetricsReader`를 호출합니다. 관리자 인증은 호출하는 Worker가 먼저 확인합니다. 바인딩만으로 집계를 읽을 수 있으므로 신뢰하는 관리자 Worker에만 연결합니다. 수집 서버를 먼저 배포한 다음 관리자 Worker의 바인딩에 `service = "bloom-metrics"`와 `entrypoint = "MetricsReader"`를 지정합니다. 공개 HTTP의 조회 키와 D1 바인딩은 수집 서버에만 둡니다.
+
+- `await reader.games()`는 `ALLOWED_GAMES`의 게임 ID 배열을 돌려줍니다. 테스트용 ID도 포함하므로 월드는 등록한 프로젝트와 대조합니다.
+- `await reader.report({ game, days, build })`는 허용된 게임 한 개에 대해 `{ stats, daily }`를 돌려줍니다. `days`는 오늘을 포함한 한국 시간 기준 1~90일의 정수이며 생략하면 30일입니다. `build`를 생략하거나 `null`로 두면 전체 빌드를 합칩니다. 범위나 게임이 잘못되면 조회 전에 거절합니다.
+- HTTP의 `/stats`와 `/daily`가 쓰는 집계 기준으로 `users`, `owner`, `dev`, `bot`을 구분합니다. 월드에서는 소유자 회선 이름별 집계(`owner.keys`)를 조회하지 않습니다. 집계 응답에는 원본 회선 키, 세션 ID, 입력 기록이 들어가지 않습니다.
+
+### 월드의 경기 리플레이
+
+- `await reader.listReplays({ game, days, build, audience, cursor })`는 `{ items, nextCursor }`를 반환합니다. 집계와 같은 세션 시작일과 빌드를 적용하고, `audience`는 기본 `users`이며 `owner`, `dev`, `bot`도 각각 지정할 수 있습니다. 기록이 있는 경기만 수신 시각과 경기 ID의 내림차순으로 한 번에 최대 20개씩 읽습니다. 각 항목에는 경기 ID(`id`), 모드(`mode`), 빌드(`build`), 서버 수신 시각(`recordedAt`, epoch ms), 리플레이 JSON의 UTF-8 크기(`bytes`)만 있습니다.
+- 첫 조회에서는 `cursor`를 생략합니다. 다음 페이지는 같은 조건에 `nextCursor`를 그대로 넣어 요청하고, 이 값이 `null`이면 마지막 페이지입니다. 조회 조건이 바뀌거나 한국 시간 날짜가 넘어간 경우를 포함해 잘못된 커서는 `{ error: 'cursor' }`로 알립니다.
+- `await reader.replay({ game, id })`는 해당 게임 한 경기의 `{ id, mode, build, recordedAt, replay }`를 반환합니다. `replay`는 저장한 JSON 그대로이며 바이트는 `$bytes` 형식입니다. 기록이 없거나 해당 게임의 경기가 아니면 `null`입니다. 별도 세션 정보, 원본 이벤트, 회선 키를 붙이지 않습니다. 저장된 입력을 해석하고 재생할 때는 해당 게임과 빌드의 규칙을 사용합니다.
+- 위 두 메서드는 관리자 Worker의 서비스 바인딩에서만 호출합니다. 공개 HTTP 경로에서는 리플레이를 제공하지 않습니다.
 
 ### 운영
 
-| 항목            | 값                                                                                                                    |
-| --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 배포 주소       | `https://bloom-metrics.byh-playground.workers.dev`                                                                    |
-| Cloudflare 계정 | byh020907@naver.com (account `deaa8cb49d25379de875c00c445503fd`, 무료 플랜)                                           |
-| D1              | `bloom-metrics` (`0f0db294-6c6e-44f0-b39a-d6e297f48e0d`, APAC)                                                        |
-| workers.dev     | 하위 도메인 `byh-playground`                                                                                          |
-| 비밀값          | `IP_KEY_SECRET` (Worker secret, 값은 어디에도 적지 않음. 바꾸지 않음), `STATS_KEY` (조회 키, 값은 어디에도 적지 않음) |
+| 항목            | 값                                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 배포 주소       | `https://bloom-metrics.byh-playground.workers.dev`                                                                              |
+| Cloudflare 계정 | byh020907@naver.com (account `deaa8cb49d25379de875c00c445503fd`, 무료 플랜)                                                     |
+| D1              | `bloom-metrics` (`0f0db294-6c6e-44f0-b39a-d6e297f48e0d`, APAC)                                                                  |
+| workers.dev     | 하위 도메인 `byh-playground`                                                                                                    |
+| 비밀값          | `IP_KEY_SECRET` (Worker secret, 값은 어디에도 적지 않음. 바꾸지 않음), `METRICS_READ_SECRET` (조회 키, 값은 어디에도 적지 않음) |
 
 계정 가입·이메일 인증·`wrangler login` 승인은 사용자가 합니다. 로그인이 된 PC에서는 아래 명령을 에이전트가 실행합니다. 모든 명령은 `modules/metrics/server`에서 `-c wrangler.toml`로 실행합니다.
 
 - 서버 코드·protocol.js를 바꾼 PR: 머지 전에 `npx wrangler deploy -c wrangler.toml`. 새 필드를 쓰는 게임 빌드보다 서버가 먼저 나갑니다("버전 관리").
 - D1 표를 바꾼 PR: `npx wrangler d1 migrations create bloom-metrics <이름> -c wrangler.toml`로 다음 번호 파일을 만들고, 로컬 고정 시나리오를 통과한 뒤 `npx wrangler d1 migrations apply bloom-metrics --remote -c wrangler.toml`. 남은 파일은 `npx wrangler d1 migrations list bloom-metrics --remote -c wrangler.toml`로 봅니다. `DROP`·`DELETE`가 든 파일은 사용자 확인 뒤에만 적용합니다.
 - 비밀값은 처음 한 번만 `npx wrangler secret put IP_KEY_SECRET -c wrangler.toml`(표준 입력으로 임의 값)로 넣었습니다. 다시 넣으면 접속 키가 모두 바뀝니다.
-- 조회 키는 `npx wrangler secret put STATS_KEY -c wrangler.toml`로 넣습니다(값은 사용자가 정함). 바꿔도 저장된 원본에는 영향이 없고 조회하는 쪽의 키만 바꾸면 됩니다.
+- 조회 키는 `npx wrangler secret put METRICS_READ_SECRET -c wrangler.toml`로 넣습니다(값은 사용자가 정함). 바꿔도 저장된 원본에는 영향이 없고 조회하는 쪽의 키만 바꾸면 됩니다.
 - 원본 확인: `npx wrangler d1 execute bloom-metrics --remote -c wrangler.toml --json --command "SELECT game, COUNT(*) AS sessions FROM sessions GROUP BY game"`. 사용량은 Cloudflare 대시보드의 Workers·D1 화면에서 봅니다.
 - 배포 확인은 `gamekit-deploy-check` 같은 검사 전용 game 이름으로 보내고 확인한 뒤 그 행을 지웁니다. 게임 이름으로 시험 데이터를 보내지 않습니다.
 
 ### 로컬 실행
 
     npx wrangler d1 migrations apply bloom-metrics --local -c modules/metrics/server/wrangler.toml
-    npx wrangler dev -c modules/metrics/server/wrangler.toml --var IP_KEY_SECRET:local --var STATS_KEY:local
+    npx wrangler dev -c modules/metrics/server/wrangler.toml --var IP_KEY_SECRET:local --var METRICS_READ_SECRET:local
 
 `http://127.0.0.1:8787`에서 실제 Workers 런타임(workerd)과 로컬 D1(SQLite)로 돕니다. 로컬에서는 요청의 `CF-Connecting-IP` 헤더가 그대로 들어가 다른 회선을 흉내 낼 수 있습니다(운영은 Cloudflare가 덮어씀). Windows에서 `--persist-to`를 쓸 때는 짧은 경로를 줍니다(D1 파일 경로가 길면 내부 오류가 납니다).
 
 ## 범위
 
-대시보드·퍼널 화면, 날짜별 재방문(코호트) 표, 경기 기록 재계산 도구, 오프라인 보관(localStorage)는 없습니다. 실제로 필요한 게임을 붙일 때 추가합니다. 보내기 인증은 게임 페이지에 비밀을 둘 수 없어 하지 않고 "보내기 방어"로 피해를 줄입니다.
+관리자 대시보드는 BLOOM World에서 제공합니다. 이 모듈에 퍼널 화면, 날짜별 재방문(코호트) 표, 경기 기록 재계산 도구, 오프라인 보관(localStorage)는 없습니다. 실제로 필요한 게임을 붙일 때 추가합니다. 보내기 인증은 게임 페이지에 비밀을 둘 수 없어 하지 않고 "보내기 방어"로 피해를 줄입니다.
 
 [고정 시나리오](./tests/metrics.e2e.mjs)(`npm test` core 목록)는 운영과 같은 migrations를 로컬 D1에 적용해 기록을 확인하고 `wrangler dev`를 띄운 뒤 bm 예제 '지표' 탭을 데스크톱(마우스)과 터치 에뮬레이션에서 누릅니다: 잘못된 배치 400·413과 CORS, Origin 없음·목록 밖 출처·등록 안 된 게임 403, 조회 키 없음·틀림 401 → 조회 키 입력·세션 시작·랠리 3번(첫 랠리에서 경기 시작)·경기 끝 → 서버 집계 → 탭 숨김(에뮬레이션: headless Chromium은 숨김을 바꾸지 못해 `visibilityState`만 바꿈) 중 플레이 시간 정지와 beacon → 실제 페이지 이동의 `session_end` beacon → "내 접속 키 보기" → D1 행을 직접 읽어 플레이 시간·경기 기록·접속 키 확인 → 다른 회선의 itch.io 배치만 `users`, 같은 sessionId의 다른 게임 배치 409, 로봇 user_agent·보인 적 없는 세션은 `bot` → rollback `Session` 두 참가자가 같은 matchId로 `beginMatch`·`recordMatch`하면 경기 한 행·완주율 시작 1 → 저장된 replay로 같은 hash 재계산 → 접속 키를 `owners`에 넣으면 지난 세션·경기가 `owner`로 소급. IPv6 같은 /64 한 키도 봅니다. 횟수 제한(429)은 시나리오에 넣지 않았습니다. 실기기·실제 탭 전환·배포된 Cloudflare는 확인하지 않습니다.
