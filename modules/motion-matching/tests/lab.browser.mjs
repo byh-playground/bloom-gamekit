@@ -15,10 +15,20 @@ try {
         });
         const ERRORS = [];
         PAGE.on('pageerror', (e) => ERRORS.push(e.message));
-        if (process.argv.includes('--preview')) {
-            await PAGE.setContent(await readFile('dist/previews/motion-lab.html', 'utf8'));
-        } else {
-            await PAGE.setContent((await readFile(ROOT + 'index.html', 'utf8')).replace(/<script[^>]+><\/script>/, ''));
+        const PREVIEW = process.argv.includes('--preview');
+        const HTML = PREVIEW
+            ? await readFile('dist/previews/motion-lab.html', 'utf8')
+            : (await readFile(ROOT + 'index.html', 'utf8')).replace(/<script[^>]+><\/script>/, '');
+        await PAGE.route('http://localhost/lab', (route) =>
+            route.fulfill({ contentType: 'text/html; charset=utf-8', body: HTML }),
+        );
+        PAGE.on('console', (msg) => {
+            if (msg.type() === 'error') {
+                console.error(msg.text());
+            }
+        });
+        await PAGE.goto('http://localhost/lab');
+        if (!PREVIEW) {
             await PAGE.addScriptTag({
                 content:
                     'globalThis.__motionLabSource=' +
@@ -27,7 +37,12 @@ try {
                     (await BUNDLE('lab.js')),
             });
         }
-        await PAGE.waitForSelector('#stats:not(:empty)', { timeout: 8000 });
+        try {
+            await PAGE.waitForSelector('#stats:not(:empty)', { timeout: 8000 });
+        } catch (error) {
+            console.error(ERRORS, await PAGE.textContent('#status'));
+            throw error;
+        }
         assert.ok(await PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         const BOX = await PAGE.locator('canvas').boundingBox();
         const TAP = async (x, y) => (MOBILE ? PAGE.touchscreen.tap(x, y) : PAGE.mouse.click(x, y));
