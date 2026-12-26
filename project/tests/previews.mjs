@@ -67,6 +67,9 @@ try {
                     'pixel-physics-side-battle': 'sideBattle',
                     bm: 'bmExample',
                 };
+                if (name === 'motion-lab') {
+                    return !!document.querySelector('#stats')?.textContent;
+                }
                 if (name === 'work-scheduler') {
                     return !!document.querySelector('#output')?.textContent;
                 }

@@ -11,6 +11,7 @@
         "lint": "eslint .",
         "check": "npm run format:check && npm run lint && node project/check-module-index.mjs",
         "build": "node project/build.mjs",
+        "motion:train": "node modules/motion-matching/scripts/train.mjs",
         "vector-assets:compile": "node modules/vector-assets/scripts/compile.mjs",
         "test:vector-assets": "node modules/vector-assets/tests/compiler.mjs && npm run build && npm run build:previews && node modules/vector-assets/tests/run-browser.mjs",
         "test:vector-assets:world-rendering": "node modules/vector-assets/tests/run-world-rendering.browser.mjs",

@@ -11,6 +11,7 @@ const SUITES = {
     ],
     previews: ['project/tests/previews.mjs'],
     core: [
+        'modules/motion-matching/tests/lab.browser.mjs',
         'modules/vector-assets/tests/compiler.mjs',
         'modules/rendering/tests/paint-regions.mjs',
         'modules/deterministic/tests/hash-bytes.mjs',

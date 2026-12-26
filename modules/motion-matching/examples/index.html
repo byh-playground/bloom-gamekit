@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ko">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>동작 신경망 연구소 · BLOOM</title>
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: #eff2ed;
+                color: #182c29;
+                font:
+                    15px system-ui,
+                    sans-serif;
+            }
+            main {
+                max-width: 1140px;
+                margin: auto;
+                padding: 24px;
+            }
+            header,
+            section,
+            nav,
+            .row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+            }
+            header {
+                margin-bottom: 20px;
+            }
+            small {
+                color: #467669;
+                font-weight: 750;
+                letter-spacing: 0.08em;
+            }
+            h1 {
+                font-size: clamp(22px, 3vw, 34px);
+                margin: 4px 0;
+                letter-spacing: -0.05em;
+            }
+            h2 {
+                font-size: 18px;
+                margin: 0;
+            }
+            p {
+                line-height: 1.5;
+                margin: 8px 0;
+            }
+            article {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) 310px;
+                gap: 16px;
+            }
+            aside,
+            .panel {
+                border-radius: 20px;
+                background: #fff;
+                padding: 18px;
+                min-width: 0;
+            }
+            canvas {
+                width: 100%;
+                display: block;
+                touch-action: none;
+                cursor: crosshair;
+                border-radius: 16px;
+                background: #102c2b;
+            }
+            .panel {
+                padding: 10px;
+                align-self: start;
+            }
+            section {
+                padding: 12px;
+                flex-wrap: wrap;
+            }
+            button,
+            select,
+            .file {
+                background: #e8efeb;
+                color: #163e35;
+                min-height: 56px;
+                border: 0;
+                border-radius: 12px;
+                padding: 0 15px;
+                font: inherit;
+                font-weight: 650;
+                cursor: pointer;
+                max-width: 100%;
+            }
+            button:hover,
+            .file:hover {
+                background: #d4e7dc;
+            }
+            button.primary {
+                background: #126855;
+                color: white;
+            }
+            button:disabled {
+                opacity: 0.55;
+            }
+            nav > * {
+                flex: 1;
+            }
+            input[type='range'] {
+                width: 100%;
+                accent-color: #19765e;
+                min-height: 34px;
+                margin: 0;
+            }
+            label {
+                display: block;
+                margin-top: 10px;
+            }
+            select {
+                width: 100%;
+                margin: 7px 0;
+            }
+            .file {
+                display: grid;
+                place-items: center;
+            }
+            output {
+                font-weight: 700;
+                color: #126855;
+                font-variant-numeric: tabular-nums;
+            }
+            hr {
+                border: 0;
+                border-top: 1px solid #dee6de;
+                margin: 16px 0;
+            }
+            #scores {
+                font: 14px/1.8 system-ui;
+                font-variant-numeric: tabular-nums;
+            }
+            #scores div {
+                background: linear-gradient(90deg, #def2e8 var(--score), transparent 0);
+                padding: 3px 8px;
+                border-radius: 6px;
+                margin: 4px 0;
+            }
+            #stats {
+                font-size: 14px;
+                color: #49665d;
+            }
+            #status {
+                font-weight: 700;
+            }
+            .time {
+                padding: 0 12px;
+            }
+            .hint {
+                color: #526960;
+                font-size: 14px;
+                padding: 0 12px;
+            }
+            @media (max-width: 820px) {
+                article {
+                    grid-template-columns: 1fr;
+                }
+                main {
+                    padding: 12px;
+                }
+                header {
+                    margin-bottom: 10px;
+                }
+                section {
+                    padding: 8px;
+                }
+                nav {
+                    gap: 6px;
+                }
+                button,
+                .file {
+                    padding: 0 9px;
+                    font-size: 14px;
+                }
+                aside {
+                    padding: 14px;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header>
+                <div>
+                    <small>BLOOM / GAMEKIT</small>
+                    <h1>동작 신경망 연구소</h1>
+                </div>
+                <strong>태권도</strong>
+            </header>
+            <article>
+                <div class="panel">
+                    <canvas width="1200" height="900" aria-label="미트를 놓을 위치를 누르세요"></canvas>
+                    <section>
+                        <span id="status" aria-live="polite">모델 학습 중…</span><button id="play">다시 차기</button>
+                    </section>
+                    <div class="time">
+                        <input id="time" type="range" min="0" max="100" value="0" aria-label="동작 프레임" />
+                    </div>
+                    <p class="hint">화면을 눌러 미트를 옮기세요. 시간을 끌면 자세를 한 장씩 볼 수 있어요.</p>
+                    <section>
+                        <button id="slow">속도 ×1</button><button id="trace">궤적 숨기기</button
+                        ><button id="reset">위치 초기화</button>
+                    </section>
+                </div>
+                <aside>
+                    <h2>동작 후보</h2>
+                    <div id="scores"></div>
+                    <select aria-label="동작 선택" id="forced">
+                        <option value="">자동 선택</option>
+                    </select>
+                    <label
+                        >왼발 하중 <output id="loadValue"></output
+                        ><input type="range" id="load" value="50" min="0" max="100"
+                    /></label>
+                    <label
+                        >미트 깊이 <output id="depthValue"></output
+                        ><input type="range" id="depth" min="-45" max="45" value="12"
+                    /></label>
+                    <hr />
+                    <h2>모델 비교</h2>
+                    <p id="stats"></p>
+                    <nav>
+                        <select aria-label="은닉층 크기" id="width">
+                            <option>12</option>
+                            <option selected>48</option>
+                            <option>96</option></select
+                        ><button class="primary" id="train">다시 학습</button>
+                    </nav>
+                    <nav><button id="save">모델 저장</button><button id="open">모델 열기</button></nav>
+                    <input id="file" type="file" accept=".json" hidden />
+                </aside>
+            </article>
+            <p class="hint">고정 골반 · 두 관절 모터 실험. 미트 중심에서 발끝까지 12 cm 이내면 접촉으로 기록합니다.</p>
+        </main>
+        <script type="module" src="./lab.js"></script>
+    </body>
+</html>
