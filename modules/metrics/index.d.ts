@@ -105,3 +105,7 @@ export interface Metrics {
     dispose(): Promise<void>;
 }
 export function createMetrics(options: MetricsOptions): Metrics;
+/** BLOOM 수집 서버 연결. 운영 사용자 세션에서는 live를 true로 지정합니다. */
+export function createGameMetrics(
+    options: Pick<MetricsOptions, 'game' | 'version' | 'locale'> & { live?: boolean },
+): Metrics;

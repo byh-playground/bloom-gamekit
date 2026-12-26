@@ -502,3 +502,22 @@ export function createMetrics({
         },
     };
 }
+
+/**
+ * BLOOM 게임의 공통 수집 연결. 운영 빌드에서만 live를 명시합니다.
+ * 로컬 미리보기와 자동화에서는 게임이 live를 켜도 외부 전송이 없습니다.
+ * @param {object} options
+ * @param {string} options.game 월드 저장소 ID
+ * @param {string} options.version 제품 버전
+ * @param {string} [options.locale] 화면 언어
+ * @param {boolean} [options.live=false] 실제 사용자 세션에서만 true
+ */
+export function createGameMetrics({ game, version, locale, live = false }) {
+    const ONLINE =
+        live === true &&
+        !navigator.webdriver &&
+        location.protocol === 'https:' &&
+        !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    const ADAPTER = ONLINE ? new HttpAdapter('https://bloom-metrics.byh-playground.workers.dev') : new MemoryAdapter();
+    return createMetrics({ game, version, locale, adapter: ADAPTER });
+}

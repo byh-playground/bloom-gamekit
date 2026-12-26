@@ -24,3 +24,7 @@ export function playReplay(options: { adapter: SimulationAdapter; replay: Replay
     tick: number;
     hash: number;
 };
+
+export function replayChanges(
+    segment: Pick<Replay, 'inputChanges' | 'players' | 'tick' | 'inputSize'>,
+): IterableIterator<{ tick: number; player: number; input: Uint8Array }>;

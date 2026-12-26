@@ -19,9 +19,9 @@ const SERVER_DIR = resolve(ROOT, 'modules/metrics/server');
 const WRANGLER = resolve(ROOT, 'node_modules/wrangler/bin/wrangler.js');
 const GAME = 'gamekit-example';
 const SECRET = 'e2e-secret';
-// 조회 키(운영은 Worker 비밀값 STATS_KEY). 조회는 Authorization 헤더로만 보냅니다.
-const STATS_KEY = 'e2e-stats-key';
-const AUTH = { Authorization: 'Bearer ' + STATS_KEY };
+// 조회 키(운영은 Worker 비밀값 METRICS_READ_SECRET). 조회는 Authorization 헤더로만 보냅니다.
+const METRICS_READ_SECRET = 'e2e-stats-key';
+const AUTH = { Authorization: 'Bearer ' + METRICS_READ_SECRET };
 const STARTED = performance.now();
 // 배포물을 그대로 씁니다(npm run build 필요). dist/metrics.js는 createMetrics 전에는 document를 읽지 않습니다.
 const { reviveBytes: REVIVE_BYTES } = await import(pathToFileURL(resolve(ROOT, 'dist/metrics.js')).href);
@@ -137,7 +137,7 @@ try {
             '--var',
             'IP_KEY_SECRET:' + SECRET,
             '--var',
-            'STATS_KEY:' + STATS_KEY,
+            'METRICS_READ_SECRET:' + METRICS_READ_SECRET,
             // 등록된 게임 이름만 받습니다. 시험은 예제 이름과 멀티플레이 확인용 이름을 씁니다.
             '--var',
             'ALLOWED_GAMES:gamekit-example,gamekit-e2e',
@@ -233,6 +233,23 @@ try {
         const ERRORS = [];
         PAGE.on('pageerror', (error) => ERRORS.push(error.message));
         await PAGE.goto(PAGE_URL);
+        const ISOLATED = await PAGE.evaluate(async () => {
+            const SDK = await import('/dist/metrics.js');
+            const SEND = SDK.MemoryAdapter.prototype.send;
+            const BATCHES = [];
+            SDK.MemoryAdapter.prototype.send = async function (body) {
+                BATCHES.push(JSON.parse(body));
+            };
+            try {
+                const CLIENT = SDK.createGameMetrics({ game: 'gamekit-example', version: 'test', live: true });
+                CLIENT.track('screen', 'play', 'enter');
+                await CLIENT.dispose();
+                return BATCHES.some((batch) => batch.events.some((event) => event.action === 'enter'));
+            } finally {
+                SDK.MemoryAdapter.prototype.send = SEND;
+            }
+        });
+        assert.equal(ISOLATED, true, 'local QA does not transmit gameplay to production');
         await PAGE.waitForSelector('#panel-metrics:not([hidden])');
         // 세션 시작 전부터 페이지 시계를 고정합니다. 플레이 시간·heartbeat·플러시 간격을 실제 시간 없이 진행합니다.
         await PAGE.clock.install({ time: new Date('2026-11-04T00:00:00Z') });
@@ -251,7 +268,7 @@ try {
         assert.ok(LAYOUT.overflow <= 0, `${NAME}: no horizontal scroll`);
         assert.ok(LAYOUT.shortest >= 56, `${NAME}: buttons are at least 56px tall`);
 
-        await PAGE.fill('#metrics-stats-key', STATS_KEY);
+        await PAGE.fill('#metrics-stats-key', METRICS_READ_SECRET);
         await PRESS('#metrics-connect');
         for (let hit = 0; hit < 3; hit++) {
             await PRESS('#metrics-hit');
