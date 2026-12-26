@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
 import {
     SCHEMA_VERSION,
     EVENT_TYPES,
@@ -56,7 +57,7 @@ const LINES_NOTE = 'lines are IP networks, not people';
  * 쓰지 않는 CTE는 계산되지 않으므로 batches가 필요 없는 조회는 in_range만 읽습니다(D1 읽기 행).
  */
 const IN_RANGE_SQL = `in_range AS MATERIALIZED (
-        SELECT s.session_id, s.ip_key, s.country, ${AUDIENCE_SQL} AS audience, ${DAY_SQL} AS day
+        SELECT s.session_id, s.build, s.ip_key, s.country, ${AUDIENCE_SQL} AS audience, ${DAY_SQL} AS day
         FROM sessions s LEFT JOIN owners o ON o.ip_key = s.ip_key
         WHERE s.game = ?1 AND (?2 IS NULL OR s.build = ?2) AND s.started_at >= ?3),
     per_session AS (
@@ -306,33 +307,30 @@ async function receiveBatch(request, env) {
     return reply(200, { ok: true });
 }
 
-function readIdentity(url) {
-    const GAME = url.searchParams.get('game');
-    const BUILD = url.searchParams.get('build');
-    return isName(GAME) && (BUILD === null || isName(BUILD)) ? { game: GAME, build: BUILD } : null;
+function readIdentity(game, build) {
+    return isName(game) && (build === null || isName(build)) ? { game, build } : null;
 }
 
 /** 조회 기간: 최근 days일(KST, 오늘 포함, 1~90, 기본 30). 맞지 않으면 null. since는 그 첫날 0시(KST)의 epoch ms입니다. */
-function readRange(url) {
-    const DAYS = Number(url.searchParams.get('days') ?? 30);
-    if (!Number.isSafeInteger(DAYS) || DAYS < 1 || DAYS > MAX_DAYS) {
+function readRange(days) {
+    if (!Number.isSafeInteger(days) || days < 1 || days > MAX_DAYS) {
         return null;
     }
     const TODAY = Math.floor((Date.now() + KST_OFFSET_MS) / DAY_MS);
-    return { days: DAYS, since: (TODAY - DAYS + 1) * DAY_MS - KST_OFFSET_MS };
+    return { days, since: (TODAY - days + 1) * DAY_MS - KST_OFFSET_MS };
 }
 
 async function digestOf(text) {
     return crypto.subtle.digest('SHA-256', ENCODER.encode(text));
 }
 
-/** `Authorization: Bearer <STATS_KEY>`인지. 길이가 같은 해시끼리 일정 시간 비교(Workers의 timingSafeEqual)합니다. */
+/** `Authorization: Bearer <METRICS_READ_SECRET>`인지. 길이가 같은 해시끼리 일정 시간 비교(Workers의 timingSafeEqual)합니다. */
 async function hasStatsKey(request, env) {
     const TOKEN = /^Bearer (.+)$/.exec(request.headers.get('Authorization') ?? '')?.[1];
     if (TOKEN === undefined) {
         return false;
     }
-    const [GIVEN, EXPECTED] = await Promise.all([digestOf(TOKEN), digestOf(env.STATS_KEY)]);
+    const [GIVEN, EXPECTED] = await Promise.all([digestOf(TOKEN), digestOf(env.METRICS_READ_SECRET)]);
     return crypto.subtle.timingSafeEqual(GIVEN, EXPECTED);
 }
 
@@ -364,17 +362,9 @@ function queryInRange(env, identity, since, sqls) {
     );
 }
 
-async function readStats(url, env) {
-    const IDENTITY = readIdentity(url);
-    if (!IDENTITY) {
-        return reply(400, { error: 'identity' });
-    }
-    const RANGE = readRange(url);
-    if (!RANGE) {
-        return reply(400, { error: 'days' });
-    }
+async function readStats(identity, range, env, includeOwnerKeys = false) {
     // 경기는 그 경기를 처음 보낸 세션의 구분을 따릅니다. 재방문 회선은 기간 안 서로 다른 날(KST) 2일 이상 온 회선입니다.
-    const [SESSIONS, LINES, MATCHES, OWNERS] = await queryInRange(env, IDENTITY, RANGE.since, [
+    const QUERIES = [
         ` SELECT audience, COUNT(*) AS sessions, AVG(play_ms) AS avgPlayMs, AVG(wall_ms) AS avgWallMs
          FROM per_session GROUP BY audience`,
         ` SELECT audience, COUNT(*) AS lines, SUM(days >= 2) AS returningLines FROM (
@@ -383,14 +373,19 @@ async function readStats(url, env) {
          GROUP BY audience`,
         ` SELECT p.audience, COUNT(*) AS matches FROM matches m JOIN in_range p ON p.session_id = m.session_id
          GROUP BY p.audience`,
-        ` SELECT o.label, COUNT(*) AS sessions FROM in_range p JOIN owners o ON o.ip_key = p.ip_key
-         GROUP BY o.label`,
-    ]);
+    ];
+    if (includeOwnerKeys) {
+        QUERIES.push(
+            ` SELECT o.label, COUNT(*) AS sessions FROM in_range p JOIN owners o ON o.ip_key = p.ip_key
+             GROUP BY o.label`,
+        );
+    }
+    const [SESSIONS, LINES, MATCHES, OWNERS] = await queryInRange(env, identity, range.since, QUERIES);
     const BODY = {
-        game: IDENTITY.game,
-        build: IDENTITY.build,
-        days: RANGE.days,
-        since: RANGE.since,
+        game: identity.game,
+        build: identity.build,
+        days: range.days,
+        since: range.since,
         note: LINES_NOTE,
         ...byAudience(SESSIONS.results, ([row]) => ({
             sessions: row?.sessions ?? 0,
@@ -408,8 +403,10 @@ async function readStats(url, env) {
         BODY[ROW.audience].matches = ROW.matches;
     }
     // 소유자 회선 이름(owners.label)별 세션 수: 어느 회선의 플레이가 빠졌는지 확인합니다.
-    BODY.owner.keys = countBy(OWNERS.results, 'label', 'sessions');
-    return reply(200, BODY);
+    if (includeOwnerKeys) {
+        BODY.owner.keys = countBy(OWNERS.results, 'label', 'sessions');
+    }
+    return BODY;
 }
 
 /**
@@ -439,17 +436,9 @@ function readCompletion(rows, matches) {
  * 최근 days일(KST, 오늘 포함, 상한 90)의 날짜·구분별 값과 기간 합계(국가·이벤트·경기 완주율).
  * 새 회선은 그 회선을 이 게임에서 처음 본 날로 셉니다(기간 밖 세션까지 봅니다).
  */
-async function readDaily(url, env) {
-    const IDENTITY = readIdentity(url);
-    if (!IDENTITY) {
-        return reply(400, { error: 'identity' });
-    }
-    const RANGE = readRange(url);
-    if (!RANGE) {
-        return reply(400, { error: 'days' });
-    }
-    const { days: DAYS, since: SINCE } = RANGE;
-    const [DAILY, COUNTRIES, EVENTS, MODES, CONTEXTS] = await queryInRange(env, IDENTITY, SINCE, [
+async function readDaily(identity, range, env) {
+    const { days: DAYS, since: SINCE } = range;
+    const [DAILY, COUNTRIES, EVENTS, MODES, CONTEXTS] = await queryInRange(env, identity, SINCE, [
         `, first_seen AS (
              SELECT ${AUDIENCE_SQL} AS audience, s.ip_key, MIN(${DAY_SQL}) AS day
              FROM sessions s LEFT JOIN owners o ON o.ip_key = s.ip_key
@@ -497,9 +486,9 @@ async function readDaily(url, env) {
     ]);
     const EVENT_COUNTS = byAudience(EVENTS.results, (rows) => countBy(rows, 'name', 'count'));
     const MATCH_COUNTS = byAudience(MODES.results, (rows) => countBy(rows, 'mode', 'matches'));
-    return reply(200, {
-        game: IDENTITY.game,
-        build: IDENTITY.build,
+    return {
+        game: identity.game,
+        build: identity.build,
         days: DAYS,
         since: SINCE,
         timeZone: 'Asia/Seoul',
@@ -529,7 +518,7 @@ async function readDaily(url, env) {
                 ),
             ]),
         ),
-    });
+    };
 }
 
 /** 지금 요청한 회선의 접속 키와 접속 정보. 소유자는 이 키를 owners에 넣어 자기 플레이를 집계에서 뺍니다. */
@@ -548,6 +537,112 @@ async function readWhoami(request, env) {
     });
 }
 
+const REPLAY_PAGE = 20;
+// 저장 시 JSON.stringify(replay ?? null)로 기록하므로 미기록 경기는 항상 문자열 'null'입니다.
+const HAS_REPLAY_SQL = "m.replay IS NOT NULL AND m.replay <> 'null'";
+
+function readReportQuery(env, { game, days = 30, build = null }) {
+    const IDENTITY = readIdentity(game, build);
+    const RANGE = readRange(days);
+    if (!IDENTITY || !RANGE || !listOf(env.ALLOWED_GAMES).has(game)) {
+        throw new TypeError('Invalid metrics query');
+    }
+    return { identity: IDENTITY, range: RANGE };
+}
+
+// 커서는 정렬 위치와 조회 조건을 묶습니다. 권한은 서비스 바인딩이, 게임 범위는 매 조회의 SQL이 제한합니다.
+async function replayCursor(scope, { recordedAt, id }) {
+    const HASH = await digestOf(JSON.stringify([scope, recordedAt, id]));
+    const TAG = btoa(String.fromCharCode(...new Uint8Array(HASH)));
+    const BYTES = ENCODER.encode(JSON.stringify([recordedAt, id, TAG]));
+    return btoa(String.fromCharCode(...BYTES))
+        .replaceAll('+', '-')
+        .replaceAll('/', '_')
+        .replace(/=+$/, '');
+}
+
+async function cursorPosition(scope, value) {
+    if (typeof value !== 'string' || !/^[\w-]{1,640}$/.test(value)) {
+        return null;
+    }
+    let parts;
+    try {
+        const RAW = atob(value.replaceAll('-', '+').replaceAll('_', '/'));
+        parts = JSON.parse(new TextDecoder().decode(Uint8Array.from(RAW, (char) => char.charCodeAt(0))));
+    } catch {
+        return null;
+    }
+    if (!Array.isArray(parts) || !isCount(parts[0]) || !isName(parts[1])) {
+        return null;
+    }
+    const POSITION = { recordedAt: parts[0], id: parts[1] };
+    return (await replayCursor(scope, POSITION)) === value ? POSITION : null;
+}
+
+// 월드의 관리자 Worker만 지정된 서비스 바인딩으로 호출합니다. 공개 HTTP 경로에는 연결하지 않습니다.
+export class MetricsReader extends WorkerEntrypoint {
+    games() {
+        return [...listOf(this.env.ALLOWED_GAMES)];
+    }
+
+    async listReplays({ game, days, build, audience = 'users', cursor = null }) {
+        const { identity: IDENTITY, range: RANGE } = readReportQuery(this.env, { game, days, build });
+        if (!AUDIENCES.includes(audience)) {
+            throw new TypeError('Invalid metrics audience');
+        }
+        const SCOPE = [IDENTITY, RANGE, audience];
+        const POSITION = cursor === null ? null : await cursorPosition(SCOPE, cursor);
+        if (cursor !== null && !POSITION) {
+            return { error: 'cursor' };
+        }
+        // recorded_at은 배치 단위로 같을 수 있으므로 match_id를 두 번째 정렬 키로 사용합니다.
+        const { results: ITEMS } = await this.env.DB.prepare(
+            `WITH ${IN_RANGE_SQL}
+             SELECT m.match_id AS id, m.mode, p.build, m.recorded_at AS recordedAt,
+                    length(CAST(m.replay AS BLOB)) AS bytes
+             FROM matches m JOIN in_range p ON p.session_id = m.session_id
+             WHERE p.audience = ?4 AND ${HAS_REPLAY_SQL}
+               AND (?5 IS NULL OR (m.recorded_at, m.match_id) < (?5, ?6))
+             ORDER BY m.recorded_at DESC, m.match_id DESC LIMIT ?7`,
+        )
+            .bind(
+                IDENTITY.game,
+                IDENTITY.build,
+                RANGE.since,
+                audience,
+                POSITION?.recordedAt ?? null,
+                POSITION?.id ?? null,
+                REPLAY_PAGE + 1,
+            )
+            .all();
+        const PAGE = ITEMS.slice(0, REPLAY_PAGE);
+        return { items: PAGE, nextCursor: ITEMS.length > REPLAY_PAGE ? await replayCursor(SCOPE, PAGE.at(-1)) : null };
+    }
+
+    async replay({ game, id }) {
+        if (!isName(game) || !listOf(this.env.ALLOWED_GAMES).has(game) || !isName(id)) {
+            throw new TypeError('Invalid replay query');
+        }
+        const ROW = await this.env.DB.prepare(
+            `SELECT m.match_id AS id, m.mode, s.build, m.recorded_at AS recordedAt, m.replay
+             FROM matches m JOIN sessions s ON s.session_id = m.session_id
+             WHERE s.game = ?1 AND m.match_id = ?2 AND ${HAS_REPLAY_SQL}`,
+        )
+            .bind(game, id)
+            .first();
+        return ROW ? { ...ROW, replay: JSON.parse(ROW.replay) } : null;
+    }
+
+    async report(query) {
+        const { identity: IDENTITY, range: RANGE } = readReportQuery(this.env, query);
+        const [STATS, DAILY] = await Promise.all([
+            readStats(IDENTITY, RANGE, this.env),
+            readDaily(IDENTITY, RANGE, this.env),
+        ]);
+        return { stats: STATS, daily: DAILY };
+    }
+}
+
 export default {
     async fetch(request, env) {
         const URL_VALUE = new URL(request.url);
@@ -564,13 +659,22 @@ export default {
         const READ = { '/stats': readStats, '/daily': readDaily }[URL_VALUE.pathname];
         if (READ && request.method === 'GET') {
             // 조회 키가 설정되지 않은 배포는 열어 두지 않고 거절합니다.
-            if (!env.STATS_KEY) {
+            if (!env.METRICS_READ_SECRET) {
                 return reply(500, { error: 'stats-key' });
             }
             if (!(await hasStatsKey(request, env))) {
                 return reply(401, { error: 'unauthorized' });
             }
-            return READ(URL_VALUE, env);
+            const PARAMS = URL_VALUE.searchParams;
+            const IDENTITY = readIdentity(PARAMS.get('game'), PARAMS.get('build'));
+            if (!IDENTITY) {
+                return reply(400, { error: 'identity' });
+            }
+            const RANGE = readRange(Number(PARAMS.get('days') ?? 30));
+            if (!RANGE) {
+                return reply(400, { error: 'days' });
+            }
+            return reply(200, await READ(IDENTITY, RANGE, env, true));
         }
         if (URL_VALUE.pathname === '/whoami' && request.method === 'GET') {
             return readWhoami(request, env);
