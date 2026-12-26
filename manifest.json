@@ -79,7 +79,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "0656ce0e9b305fb5a5f27892d6adbd1f7c3842d7f634f29897a5bd017f5c63e6"
+      "sha256": "c946c639ece2c140079b30f4ccc09e5fa52407e1b2edb4eaa3d2e543b83bff09"
     },
     {
       "file": "replay.js",
@@ -87,7 +87,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "0e3332d16d64a36dc957c07bcbd5ebde1c65bdf13a364cc8a8a69c583623750f"
+      "sha256": "9f3b36ed08e3c2d1081a75c7d6f3a39ed4d6b29221ab32d9400c6a926b32ba70"
     },
     {
       "file": "camera.js",
@@ -160,6 +160,14 @@
     {
       "file": "kinematics.js",
       "sha256": "102882cc9f197e6e0d2df508cc5aa1a7ed59eb9b71b38ebdc72b5107cdb2dbe8"
+    },
+    {
+      "file": "motion-training.js",
+      "sha256": "6a6c31465eafee40c92083a39071c67c9964f208156fa9d6b0152cd24bf80ffe"
+    },
+    {
+      "file": "motion-matching.js",
+      "sha256": "763ccc7b994a7a760d12d0aa2d2e286c8d505e565710e1bcbe67de9dea8020a0"
     },
     {
       "file": "procedural-motion.js",
