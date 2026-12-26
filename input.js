@@ -681,11 +681,29 @@ function createAxisInputCodec({ axes = 2, buttons = [] } = {}) {
     }
   };
 }
+
+// modules/input/gestures.js
+function angleDelta(current, previous) {
+  const DIFFERENCE = current - previous;
+  return Math.atan2(Math.sin(DIFFERENCE), Math.cos(DIFFERENCE));
+}
+function dragInto(startX, startY, x, y, limit, out) {
+  if (!(limit >= 0)) {
+    throw new RangeError("limit must be non-negative");
+  }
+  out.dx = x - startX;
+  out.dy = y - startY;
+  out.distance = Math.hypot(out.dx, out.dy);
+  out.scale = out.distance > limit ? limit / out.distance : 1;
+  return out;
+}
 export {
   ActionState,
+  angleDelta,
   createAxisInputCodec,
   createDOMInput,
   dequantizeAxis,
+  dragInto,
   pointerPositionInto,
   quantizeAxis
 };

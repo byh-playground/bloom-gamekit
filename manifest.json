@@ -19,7 +19,7 @@
     },
     {
       "file": "input.js",
-      "sha256": "53bbd42847f98041c2a1ca5ca07f943a46b7a08d854df4c87eef6875d24f3eaa"
+      "sha256": "7cc493422795042cf504b4a30004d947c4ef972040645b3b1660242aedcb4e76"
     },
     {
       "file": "deterministic.js",
@@ -79,7 +79,7 @@
     },
     {
       "file": "multiplayer.js",
-      "sha256": "7d4c317ce13293e2dbc1d63ba4d2b2758232cc7e3a95dea978562754ff52ca0e"
+      "sha256": "89e8f228d133b268493d36be41a2b29c619486a24c837c2d30f1a604ce3436f6"
     },
     {
       "file": "replay.js",
@@ -87,7 +87,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "94208174b2af98e6d306e86c10d54992851f403796d4c8886a3c4feb9f327533"
+      "sha256": "c7fb596b94043a56cbef1b23e759c5ebfd399ad2cc64d5c2b5ade9cc18597cf8"
     },
     {
       "file": "camera.js",
@@ -148,6 +148,30 @@
     {
       "file": "contact-solver.js",
       "sha256": "33ded82f094647c2fb3fbaf30fea0138c034e3cde9d46bf12b91a4e5b5648bf0"
+    },
+    {
+      "file": "motion.js",
+      "sha256": "a2a029eb07431586bbd046270e49477251161cc37a448a6ad24eeb604f7253f2"
+    },
+    {
+      "file": "constraints.js",
+      "sha256": "655b28eddbbddf86ea0ed919cdb710ff1aab1c70a99c527f08041438699aba09"
+    },
+    {
+      "file": "kinematics.js",
+      "sha256": "102882cc9f197e6e0d2df508cc5aa1a7ed59eb9b71b38ebdc72b5107cdb2dbe8"
+    },
+    {
+      "file": "procedural-motion.js",
+      "sha256": "7f650dd56126618215e50068b8f94f4a1dda6c7e878cd2c8d2b7839025d9a370"
+    },
+    {
+      "file": "steering.js",
+      "sha256": "8bf3e5e49fd1549b5641472bded46ff757a8480eaceac84eb46f19fccfcc1181"
+    },
+    {
+      "file": "soft-body.js",
+      "sha256": "b2647c6fe3466723f7b4912164d3bee80a39c0810f8de337694d1a411a81b12e"
     },
     {
       "file": "pixel-physics.js",
