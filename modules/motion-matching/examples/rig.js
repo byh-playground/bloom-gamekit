@@ -10,7 +10,7 @@ export const MITT_RADIUS = 0.11;
 export const REST = V(0.18, -0.89, 0.155);
 const Q = (axis, radians) => new Quaternion().setFromAxisAngle(axis, radians);
 const AIM = (a, b) => new Quaternion().setFromUnitVectors(Y, b.clone().sub(a).normalize());
-function pose(channels, side, proportion = 0.5) {
+export function pose(channels, side, proportion = 0.5, stride) {
     const [X, H, Z, LEAN, YAW, PIVOT, POLE, ROLL, SHIFT, GUARD] = channels;
     const TURN = Q(Y, side * YAW);
     const BASE = V(SHIFT * 0.08, HEIGHT - 0.045 * SHIFT, -side * 0.11 * SHIFT);
@@ -27,6 +27,9 @@ function pose(channels, side, proportion = 0.5) {
         const ATTACK = SIGN === side;
         const HIP = BASE.clone().add(V(0, 0, 0.1 * SIGN).applyQuaternion(TURN));
         const ANKLE = ATTACK ? V(X, HEIGHT + H, Z * side) : V(-0.12, 0.049, -side * 0.155);
+        if (stride) {
+            stride(ANKLE, SIGN, ATTACK);
+        }
         const BEND = ATTACK ? V(1, Math.cos(POLE), side * Math.sin(POLE) * 1.7) : V(1, 0.4, -side * 0.22);
         const IK = solveTwoBone(HIP, ANKLE, BEND, 0.94 * proportion, 0.94 * (1 - proportion));
         const KNEE = V().copy(IK.joint),
@@ -82,27 +85,7 @@ export function simulate(samples, side, target, options = {}) {
         const PAD = BALL
             ? WORLD.createCollider(SHAPE.setMass(0.32).setRestitution(0.42), BALL)
             : WORLD.createCollider(SHAPE.setTranslation(target.x, target.y + HEIGHT, target.z).setSensor(true));
-        const BODIES = [];
-        for (const [I, P] of START.entries()) {
-            const BODY = WORLD.createRigidBody(
-                RAPIER.RigidBodyDesc.dynamic()
-                    .setTranslation(...P.center.toArray())
-                    .setRotation(P.rotation)
-                    .setCanSleep(false),
-            );
-            WORLD.createCollider(
-                RAPIER.ColliderDesc.capsule(Math.max(0.001, P.length / 2 - P.radius * 0.55), P.radius)
-                    .setMass(I < 2 ? 8 : 2)
-                    .setCollisionGroups(I === 5 ? 0x10006 : 0x10002)
-                    .setFriction(0.85),
-                BODY,
-            );
-            if (P.parent >= 0) {
-                const JOINT = RAPIER.JointData.spherical(local(START[P.parent], P.anchor), local(P, P.anchor));
-                WORLD.createImpulseJoint(JOINT, BODIES[P.parent], BODY, true);
-            }
-            BODIES.push(BODY);
-        }
+        const BODIES = createRig(WORLD, START);
         const FRAMES = [];
         let errorZ = 0,
             velocityZ = 0;
@@ -125,24 +108,7 @@ export function simulate(samples, side, target, options = {}) {
             }
 
             const GOALS = pose(CHANNELS, side, options.proportion);
-            for (const [I, B] of BODIES.entries()) {
-                const GOAL = GOALS[I];
-                const DELTA = GOAL.rotation.clone().multiply(new Quaternion().copy(B.rotation()).invert());
-                const OMEGA = V(DELTA.x, DELTA.y, DELTA.z)
-                    .multiplyScalar(96 * (DELTA.w < 0 ? -1 : 1))
-                    .clampLength(0, 28);
-                const VELOCITY = GOAL.center.clone().sub(B.translation()).multiplyScalar(43).clampLength(0, 12);
-                const CONTROL = VELOCITY.sub(B.linvel()).multiplyScalar(B.mass() * 0.6);
-                if (I === 1) {
-                    CONTROL.z *= 0.12;
-                    CONTROL.z += RESIDUAL;
-                }
-                if (I === 0) {
-                    CONTROL.z -= RESIDUAL;
-                }
-                B.applyImpulse(CONTROL, true);
-                B.setAngvel(V().copy(B.angvel()).lerp(OMEGA, 0.65), true);
-            }
+            driveRig(BODIES, GOALS, RESIDUAL);
             WORLD.step();
             const LAST = errorZ;
             errorZ = CHEST.translation().z - GOALS[1].center.z;
@@ -191,5 +157,60 @@ export function simulate(samples, side, target, options = {}) {
         return FRAMES;
     } finally {
         WORLD.free();
+    }
+}
+
+export function createRig(world, start, both = false) {
+    const BODIES = [];
+    for (const [I, P] of start.entries()) {
+        const BODY = world.createRigidBody(
+            RAPIER.RigidBodyDesc.dynamic()
+                .setTranslation(...P.center.toArray())
+                .setRotation(P.rotation)
+                .setCanSleep(false),
+        );
+        world.createCollider(
+            RAPIER.ColliderDesc.capsule(Math.max(0.001, P.length / 2 - P.radius * 0.55), P.radius)
+                .setMass(I < 2 ? 8 : 2)
+                .setCollisionGroups(I === 5 || (both && I === 8) ? 0x10006 : 0x10002)
+                .setFriction(0.85),
+            BODY,
+        );
+        if (P.parent >= 0) {
+            const JOINT = RAPIER.JointData.spherical(local(start[P.parent], P.anchor), local(P, P.anchor));
+            world.createImpulseJoint(JOINT, BODIES[P.parent], BODY, true);
+        }
+        BODIES.push(BODY);
+    }
+    return BODIES;
+}
+export function driveRig(bodies, goals, residual, axis) {
+    for (const [I, B] of bodies.entries()) {
+        const GOAL = goals[I];
+        const DELTA = GOAL.rotation.clone().multiply(new Quaternion().copy(B.rotation()).invert());
+        const OMEGA = V(DELTA.x, DELTA.y, DELTA.z)
+            .multiplyScalar(96 * (DELTA.w < 0 ? -1 : 1))
+            .clampLength(0, 28);
+        const VELOCITY = GOAL.center.clone().sub(B.translation()).multiplyScalar(43).clampLength(0, 12);
+        const CONTROL = VELOCITY.sub(B.linvel()).multiplyScalar(B.mass() * 0.6);
+        if (I === 1) {
+            if (!axis) {
+                CONTROL.z *= 0.12;
+            }
+            if (axis) {
+                CONTROL.addScaledVector(axis, residual);
+            } else {
+                CONTROL.z += residual;
+            }
+        }
+        if (I === 0) {
+            if (axis) {
+                CONTROL.addScaledVector(axis, -residual);
+            } else {
+                CONTROL.z -= residual;
+            }
+        }
+        B.applyImpulse(CONTROL, true);
+        B.setAngvel(V().copy(B.angvel()).lerp(OMEGA, 0.65), true);
     }
 }

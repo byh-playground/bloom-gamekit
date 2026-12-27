@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ko">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+        <title>BLOOM 태권도 · 자유 연습</title>
+        <style>
+            * {
+                box-sizing: border-box;
+                user-select: none;
+                -webkit-user-select: none;
+                touch-action: none;
+            }
+            body {
+                margin: 0;
+                background: #16253a;
+                color: #fff8df;
+                font:
+                    700 15px system-ui,
+                    'Noto Sans KR',
+                    sans-serif;
+                overflow: hidden;
+            }
+            canvas {
+                display: block;
+                width: 100vw;
+                height: 100dvh;
+                cursor: crosshair;
+                outline: 0;
+            }
+            header,
+            footer,
+            #result,
+            #cue,
+            #aim,
+            #touch {
+                position: fixed;
+                pointer-events: none;
+            }
+            header {
+                inset: max(18px, env(safe-area-inset-top)) 2.6vw auto;
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 10px;
+            }
+            .brand,
+            .score,
+            button,
+            footer {
+                display: flex;
+                align-items: center;
+                background: #11203af2;
+                box-shadow: 0 3px 0 #080e2440;
+            }
+            .brand {
+                padding: 9px 19px 9px 10px;
+                border-radius: 16px;
+                gap: 12px;
+            }
+            .brand svg {
+                width: 43px;
+                height: 43px;
+            }
+            small {
+                display: block;
+                color: #fbc164;
+                font-size: 11px;
+                letter-spacing: 0.18em;
+                font-weight: 850;
+            }
+            h1 {
+                font-size: 21px;
+                margin: 0;
+                letter-spacing: -0.06em;
+            }
+            nav {
+                display: flex;
+                gap: 9px;
+            }
+            button {
+                border: 0;
+                justify-content: center;
+                color: inherit;
+                border-radius: 16px;
+                width: 56px;
+                height: 56px;
+                pointer-events: auto;
+                cursor: pointer;
+                font: inherit;
+            }
+            button:hover,
+            button:active {
+                background: #314866;
+            }
+            button svg {
+                width: 23px;
+                height: 23px;
+                fill: none;
+                stroke: currentColor;
+                stroke-width: 2;
+                stroke-linecap: round;
+                stroke-linejoin: round;
+            }
+            .score {
+                border-radius: 16px;
+                padding: 0 19px;
+                gap: 14px;
+                font-size: 14px;
+            }
+            #hits {
+                font: italic 900 32px/1 system-ui;
+                color: #ffbe50;
+                min-width: 2ch;
+                text-align: center;
+            }
+            footer {
+                bottom: max(22px, env(safe-area-inset-bottom));
+                left: 50%;
+                transform: translateX(-50%);
+                padding: 13px 22px;
+                gap: 22px;
+                border-radius: 16px;
+                white-space: nowrap;
+            }
+            footer span {
+                display: flex;
+                align-items: center;
+                gap: 5px;
+                font-size: 14px;
+            }
+            kbd {
+                font: 800 13px system-ui;
+                background: #fff8df;
+                color: #202844;
+                min-width: 24px;
+                text-align: center;
+                padding: 3px 6px;
+                border-radius: 5px;
+                box-shadow: 0 2px 0 #a09c95;
+            }
+            .mouse {
+                width: 17px;
+                height: 24px;
+                border-radius: 10px;
+                border: 2px solid;
+                position: relative;
+                margin-right: 3px;
+            }
+            .mouse:before {
+                content: '';
+                position: absolute;
+                top: 1px;
+                left: 1px;
+                width: 5px;
+                height: 8px;
+                background: #ffc24c;
+                border-radius: 6px 0 0;
+            }
+            #result {
+                top: 14%;
+                left: 50%;
+                transform: translateX(-50%);
+                font-size: 18px;
+                border-radius: 24px;
+                padding: 9px 19px;
+                background: #132442eb;
+                white-space: nowrap;
+            }
+            #result[data-kind='hit'] {
+                background: #ffca58;
+                color: #152039;
+            }
+            #cue {
+                transform: translate(-50%, -110%);
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                white-space: nowrap;
+                color: #13243b;
+                font-size: 14px;
+                filter: drop-shadow(0 2px 2px #4a210e24);
+            }
+            #cue span {
+                background: #ffda71;
+                padding: 7px 13px;
+                border-radius: 10px;
+            }
+            #cue:after {
+                content: '';
+                border: 7px solid transparent;
+                border-top: 8px solid #ffda71;
+            }
+            #aim {
+                width: 28px;
+                height: 28px;
+                border: 2px solid white;
+                border-radius: 50%;
+                transform: translate(-50%, -50%);
+                box-shadow: 0 0 0 2px #23345999;
+                display: grid;
+                place-items: center;
+            }
+            #aim:before {
+                content: '';
+                background: #ffca4e;
+                width: 6px;
+                height: 6px;
+                border-radius: 50%;
+            }
+            #aim[hidden],
+            #result:empty,
+            #cue[hidden],
+            #touch {
+                display: none;
+            }
+            #touch {
+                bottom: max(18px, env(safe-area-inset-bottom));
+                left: 6%;
+                right: 6%;
+                align-items: center;
+                justify-content: space-between;
+            }
+            #stick {
+                width: 106px;
+                height: 106px;
+                background: #16253a66;
+                border: 2px solid #fff6;
+                border-radius: 100%;
+                pointer-events: auto;
+                display: grid;
+                place-items: center;
+            }
+            #stick i {
+                width: 50px;
+                height: 50px;
+                border-radius: 50%;
+                background: #ffffffe0;
+            }
+            #jump {
+                border-radius: 50%;
+                width: 76px;
+                height: 76px;
+                color: #16253a;
+                background: #ffca58;
+            }
+            #touch span {
+                text-shadow: 0 2px 5px #123;
+            }
+            @media (pointer: coarse), (max-width: 690px) {
+                footer {
+                    display: none;
+                }
+                #touch {
+                    display: flex;
+                }
+            }
+            @media (max-width: 690px), (max-height: 490px) {
+                .brand {
+                    padding: 6px 11px;
+                    gap: 7px;
+                }
+                .brand svg {
+                    width: 31px;
+                    height: 31px;
+                }
+                h1 {
+                    font-size: 16px;
+                }
+                small {
+                    font-size: 9px;
+                }
+                .score {
+                    padding: 0 10px;
+                    gap: 6px;
+                    font-size: 12px;
+                }
+                #hits {
+                    font-size: 24px;
+                }
+                header {
+                    top: 10px;
+                }
+                nav {
+                    gap: 6px;
+                }
+                #result {
+                    font-size: 14px;
+                    top: max(72px, 12%);
+                }
+                #cue {
+                    font-size: 12px;
+                }
+                #touch span {
+                    font-size: 12px;
+                }
+            }
+            @media (max-width: 390px) {
+                .score {
+                    flex-direction: column;
+                    justify-content: center;
+                    gap: 0;
+                }
+                .brand svg {
+                    display: none;
+                }
+            }
+            @media (max-height: 480px) {
+                #stick {
+                    width: 84px;
+                    height: 84px;
+                }
+                #touch span {
+                    display: none;
+                }
+                #result {
+                    left: 20%;
+                    top: 76px;
+                }
+                #touch {
+                    bottom: 10px;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <canvas aria-label="태권도 자유 연습장" tabindex="0"></canvas>
+        <header>
+            <div class="brand">
+                <svg viewBox="0 0 48 48">
+                    <circle cx="24" cy="24" r="23" fill="#fffaf0" />
+                    <g transform="rotate(28 24 24)">
+                        <circle cx="24" cy="24" r="17" fill="#3475d0" />
+                        <path d="M7 24a17 17 0 0 1 34 0a8.5 8.5 0 0 0-17 0a8.5 8.5 0 0 1-17 0" fill="#fb5441" />
+                    </g>
+                </svg>
+                <div>
+                    <small>BLOOM TKD</small>
+                    <h1>자유 연습</h1>
+                </div>
+            </div>
+            <nav>
+                <div class="score">적중<b id="hits">00</b></div>
+                <button id="reset" aria-label="위치와 기록 초기화" title="초기화 (R)">
+                    <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7" /></svg>
+                </button>
+                <button id="pause" aria-label="일시 정지" title="일시 정지 (P)">
+                    <svg viewBox="0 0 24 24"><path id="icon" d="M8 5v14M16 5v14" style="stroke-width: 4" /></svg>
+                </button>
+            </nav>
+        </header>
+        <div id="result" aria-live="polite">도장 준비 중…</div>
+        <div id="cue" hidden><span>차고 싶은 곳을 눌러봐!</span></div>
+        <div id="aim" hidden></div>
+        <footer>
+            <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동</span><span><kbd>SPACE</kbd> 점프</span
+            ><span><i class="mouse"></i> 클릭으로 발차기</span>
+        </footer>
+        <div id="touch">
+            <div id="stick"><i></i></div>
+            <span>탭으로 발차기</span><button id="jump">점프</button>
+        </div>
+        <script type="module" src="./dojo.js"></script>
+    </body>
+</html>
