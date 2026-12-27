@@ -1,3 +1,4 @@
+import { createRecovery } from './recovery.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3, Quaternion } from 'three';
 import { createLatentMatcher, createMotionNetwork } from '../../index.js';
@@ -27,12 +28,25 @@ function height(y, vy, t) {
     return Math.max(0, y + vy * t - (GRAVITY * t * t) / 2);
 }
 
-export function createDojang() {
+export function createDojang({ pace } = {}) {
     const WORLD = new RAPIER.World(V(0, -9.81));
     WORLD.timestep = DT;
-    WORLD.createCollider(
+    const FLOOR = WORLD.createCollider(
         RAPIER.ColliderDesc.cuboid(8, 0.05, 8).setTranslation(0, -0.05, 0).setCollisionGroups(0x20001),
     );
+    // Keep a passive body inside the mat even when it is hit again on the ground.
+    for (const SIGN of [-1, 1]) {
+        WORLD.createCollider(
+            RAPIER.ColliderDesc.cuboid(0.12, 3, 4)
+                .setTranslation(SIGN * 4.12, 3, 0)
+                .setCollisionGroups(0x20001),
+        );
+        WORLD.createCollider(
+            RAPIER.ColliderDesc.cuboid(5, 3, 0.12)
+                .setTranslation(0, 3, SIGN * 3.12)
+                .setCollisionGroups(0x20001),
+        );
+    }
     const BAG = WORLD.createRigidBody(
         RAPIER.RigidBodyDesc.dynamic()
             .setTranslation(...CENTER.toArray())
@@ -54,6 +68,7 @@ export function createDojang() {
         P.anchor.add(ROOT);
     }
     const BODIES = createRig(WORLD, START, true);
+    const RECOVERY = createRecovery(ROOT, VELOCITY, BODIES, FLOOR, pace);
     let action = null,
         buffer = null,
         yaw = 0,
@@ -132,9 +147,10 @@ export function createDojang() {
         elapsed = Infinity;
     function step(input) {
         clock += DT;
+        const ASSIST = RECOVERY.update(BAG.translation(), buffer, input);
         const RUN = Math.min(1, Math.hypot(VELOCITY.x, VELOCITY.z) / 2.55);
         const SUPPORT = LIMIT(lateral * 10, -1, 1);
-        const LAUNCH = jump > 0 && ROOT.y === 0;
+        const LAUNCH = jump > 0 && ROOT.y === 0 && !RECOVERY.mode;
         if (LAUNCH) {
             VELOCITY.y = LIMIT(DRIVE([0, 0, 1, RUN, SUPPORT])[1], 4, 5.3);
             landing = 0;
@@ -145,13 +161,13 @@ export function createDojang() {
         const FX = feedbackTicks > 0 ? feedback('x') : [0, 0, 0];
         const FZ = feedbackTicks > 0 ? feedback('z') : [0, 0, 0];
         risk = LIMIT(Math.max(FX[2], FZ[2]), 0, 1);
-        if (buffer && (!action || ready > 0.5) && risk < 0.45 && !pulse) {
+        if (!RECOVERY.mode && buffer && (!action || ready > 0.5) && risk < 0.45 && !pulse) {
             action = null;
             begin(buffer);
             buffer = null;
         }
         const SPEED = action ? (ROOT.y > 0 ? 1.45 : 0.74) : 2.55;
-        const WANT = V(input.x, 0, input.z).clampLength(0, 1).multiplyScalar(SPEED);
+        const WANT = ASSIST ?? V(input.x, 0, input.z).clampLength(0, 1).multiplyScalar(SPEED);
         function accelerate(error) {
             if (Math.abs(error) < 0.01) {
                 return error;
@@ -237,6 +253,7 @@ export function createDojang() {
         }
         channels[3] += LEAN * 0.1 * (1 - BLEND);
         channels[4] += SIDE * STEPS[0][6] * (1 - BLEND);
+        channels[3] += RECOVERY.lean;
         const PARTS = pose(channels, SIDE, 0.5, (ankle, sign, attack) => {
             const INDEX = sign === 1 ? 0 : 1;
             const [X, Z, LIFT, TUCK, CONTACT] = STEPS[INDEX];
@@ -256,6 +273,8 @@ export function createDojang() {
             if (!attack && ROOT.y > 0) {
                 ankle.y += Math.max(0, TUCK);
             }
+            STANCE.y += RECOVERY.mode === 'rise' ? RECOVERY.lowering : 0;
+            RECOVERY.foot(STANCE, sign, LOCAL);
             ankle.lerp(STANCE, 1 - BLEND);
         });
         if (SIDE < 0) {
@@ -269,7 +288,7 @@ export function createDojang() {
         const AXIS = axis();
         for (const P of PARTS) {
             P.center.applyQuaternion(ROT).add(ROOT);
-            P.center.y -= 0.016 + DROP;
+            P.center.y -= 0.016 + DROP + RECOVERY.lowering;
             P.center.add(CORRECTION);
             P.rotation.premultiply(ROT);
         }
@@ -288,7 +307,12 @@ export function createDojang() {
                 }
             }
         }
-        driveRig(BODIES, PARTS, LIMIT(CONTROL([lateral, rate])[0], -10, 10), AXIS);
+        RECOVERY.adjust(PARTS);
+        if (RECOVERY.mode === 'fall') {
+            RECOVERY.coast();
+        } else {
+            driveRig(BODIES, PARTS, LIMIT(CONTROL([lateral, rate])[0], -10, 10), AXIS);
+        }
         BAG.applyImpulse(
             CENTER.clone()
                 .sub(BAG_POS)
@@ -304,7 +328,14 @@ export function createDojang() {
             pulse--;
         }
         WORLD.step();
-        const IMPULSE = momentum().sub(BEFORE).length();
+        const CHANGE = momentum().sub(BEFORE);
+        if (RECOVERY.observe(CHANGE)) {
+            action = null;
+            PLANTS.fill(null);
+            VELOCITY.x = 0;
+            VELOCITY.z = 0;
+        }
+        const IMPULSE = CHANGE.length();
         feedbackTicks = IMPULSE > 13 ? 24 : Math.max(0, feedbackTicks - 1);
         elapsed += DT;
         const DIFF = V().copy(BODIES[1].translation()).sub(PARTS[1].center).dot(AXIS);
@@ -338,7 +369,7 @@ export function createDojang() {
     function advance(input) {
         if (input.push && Number.isFinite(input.push.x) && Number.isFinite(input.push.z)) {
             PUSH.set(input.push.x, 0, input.push.z)
-                .clampLength(0, 480)
+                .clampLength(0, 840)
                 .multiplyScalar(1 / 8);
             pulse = 8;
             elapsed = 0;
@@ -347,7 +378,7 @@ export function createDojang() {
             jump = 0.12;
         }
         if (input.target) {
-            buffer = input.target;
+            buffer = { ...input.target };
         }
         remaining += Math.min(0.1, input.dt);
         while (remaining >= DT) {
@@ -360,6 +391,9 @@ export function createDojang() {
             parts: BODIES.map((b) => [b.translation(), b.rotation()]),
             phase: action?.phase ?? 0,
             hits,
+            queued: !!buffer,
+            recovery: RECOVERY.mode,
+            groundedFall: RECOVERY.down,
 
             sincePush: elapsed,
             last,

@@ -58,7 +58,7 @@ window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) {
         return;
     }
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyR', 'KeyP', 'KeyQ'].includes(e.code)) {
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyR', 'KeyP', 'KeyQ', 'KeyE'].includes(e.code)) {
         e.preventDefault();
         if (e.repeat) {
             return;
@@ -70,6 +70,9 @@ window.addEventListener('keydown', (e) => {
         } else if (!paused) {
             if (e.code === 'Space') {
                 jump = true;
+            }
+            if (e.code === 'KeyE') {
+                ID('heavy').click();
             }
             if (e.code === 'KeyQ') {
                 ID('push').click();
@@ -115,14 +118,16 @@ ID('stick').onlostpointercapture = (e) => {
         ID('stick').firstElementChild.style.transform = '';
     }
 };
-ID('push').onclick = () => {
+function shove(strength) {
     if (paused || !state) {
         return;
     }
     const ANGLE = Math.PI + (pushIndex * Math.PI) / 2;
-    push = { x: 440 * Math.cos(ANGLE), z: 440 * Math.sin(ANGLE) };
+    push = { x: strength * Math.cos(ANGLE), z: strength * Math.sin(ANGLE) };
     pushIndex = (pushIndex + 1) % 4;
-};
+}
+ID('push').onclick = () => shove(440);
+ID('heavy').onclick = () => shove(780);
 ID('jump').onpointerdown = () => {
     if (!paused) {
         jump = true;
@@ -151,7 +156,7 @@ SIM.onmessage = ({ data: f }) => {
         return;
     }
     ID('hits').textContent = String(f.hits).padStart(2, '0');
-    ID('cue').hidden = !!f.last || f.clock > 5 || !!mark;
+    ID('cue').hidden = !!f.recovery || !!f.last || f.clock > 5 || !!mark;
     move('cue', { ...f.bag, y: f.bag.y + 0.91 });
     ID('aim').hidden = !mark || mark.end <= f.clock;
     if (!ID('aim').hidden) {
@@ -159,6 +164,8 @@ SIM.onmessage = ({ data: f }) => {
     }
     CANVAS.dataset.x = f.root[0].toFixed(3);
     CANVAS.dataset.z = f.root[2].toFixed(3);
+    CANVAS.dataset.recovery = f.recovery;
+    CANVAS.dataset.down = String(f.groundedFall);
     CANVAS.dataset.push = String(f.sincePush < 0.6);
     ID('push').classList.toggle('active', f.sincePush < 0.3);
     ID('push').textContent = f.sincePush < 0.3 ? '충격!' : 'Q · 충격';
@@ -171,13 +178,17 @@ SIM.onmessage = ({ data: f }) => {
     }
     const HIT = L?.hit && f.clock < until;
     HUD.dataset.kind = HIT ? 'hit' : '';
-    HUD.textContent =
-        L && (f.phase || HIT)
-            ? (L.air ? '공중 ' : '') +
-              (L.side === 1 ? '오른발 ' : '왼발 ') +
-              L.label +
-              (HIT ? ' · 적중!' : f.phase > 0.78 && !L.hit ? ' · 빗나감' : '')
-            : '';
+    const LABEL = { step: '받쳐 딛기', fall: '넘어짐', rise: '일어나는 중', settle: '균형 회복', close: '거리 좁히기' }[
+        f.recovery
+    ];
+    HUD.textContent = LABEL
+        ? LABEL + (f.queued ? ' · 발차기 대기' : '')
+        : L && (f.phase || HIT)
+          ? (L.air ? '공중 ' : '') +
+            (L.side === 1 ? '오른발 ' : '왼발 ') +
+            L.label +
+            (HIT ? ' · 적중!' : f.phase > 0.78 && !L.hit ? ' · 빗나감' : '')
+          : '';
 };
 function loop(now) {
     requestAnimationFrame(loop);

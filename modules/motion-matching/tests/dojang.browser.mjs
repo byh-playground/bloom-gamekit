@@ -55,6 +55,16 @@ try {
             await PAGE.locator('#jump').tap();
         }
         await PAGE.waitForSelector('canvas[data-jumps="1"][data-height="0.000"]');
+        if (!MOBILE) {
+            await PAGE.keyboard.press('r');
+            await PAGE.waitForSelector('canvas[data-jumps="0"]');
+            await PAGE.keyboard.press('e');
+            await PAGE.waitForSelector('canvas[data-down="true"]');
+            await PAGE.waitForSelector('canvas[data-recovery=""]');
+            const X = await PAGE.locator('canvas').evaluate((el) => Number(el.dataset.x));
+            await PAGE.mouse.click(480 + ((0.58 - (X + 0.55) * 0.66) * 600) / 4.28, 291);
+            await PAGE.waitForFunction(() => document.querySelector('#hits').textContent === '01');
+        }
         assert.deepEqual(ERRORS, []);
         console.log(MOBILE ? 'touch passed' : 'keyboard and mouse passed');
         await PAGE.close();
