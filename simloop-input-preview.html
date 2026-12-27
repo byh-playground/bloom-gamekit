@@ -183,6 +183,74 @@
       }
     }
   };
+  var f64 = /* @__PURE__ */ new Float64Array(1);
+  var u32 = new Uint32Array(f64.buffer);
+  var LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+  var HI = LITTLE ? 1 : 0;
+  var LO = LITTLE ? 0 : 1;
+  function high(x) {
+    f64[0] = x;
+    return u32[HI];
+  }
+  function fromWords(hi, lo) {
+    u32[HI] = hi;
+    u32[LO] = lo;
+    return f64[0];
+  }
+  var POW2 = /* @__PURE__ */ new Float64Array(2099);
+  POW2[1074] = 1;
+  for (let i = 1075; i < 2099; i++) POW2[i] = POW2[i - 1] * 2;
+  for (let i = 1073; i >= 0; i--) POW2[i] = POW2[i + 1] / 2;
+  var X1P1023 = fromWords(2145386496, 0);
+  var X1P_1022 = fromWords(1048576, 0);
+  var X1P_120 = fromWords(946864128, 0);
+  var SPLIT = 134217729;
+  var X1P700 = fromWords(1806696448, 0);
+  var X1P_700 = fromWords(338690048, 0);
+  function hypot2(x, y) {
+    x = Math.abs(x);
+    y = Math.abs(y);
+    if (x === Infinity || y === Infinity) return Infinity;
+    if (x !== x || y !== y) return NaN;
+    if (x < y) {
+      const swap = x;
+      x = y;
+      y = swap;
+    }
+    if (y === 0) return x;
+    const ex = high(x) >>> 20;
+    const ey = high(y) >>> 20;
+    if (ex - ey > 64) return x + y;
+    let z = 1;
+    if (ex > 1533) {
+      z = X1P700;
+      x *= X1P_700;
+      y *= X1P_700;
+    } else if (ey < 573) {
+      z = X1P_700;
+      x *= X1P700;
+      y *= X1P700;
+    }
+    let c = x * SPLIT;
+    const xhi = x - c + c;
+    const xlo = x - xhi;
+    const hx = x * x;
+    const lx = xhi * xhi - hx + 2 * xhi * xlo + xlo * xlo;
+    c = y * SPLIT;
+    const yhi = y - c + c;
+    const ylo = y - yhi;
+    const hy = y * y;
+    const ly = yhi * yhi - hy + 2 * yhi * ylo + ylo * ylo;
+    return z * Math.sqrt(ly + lx + hy + hx);
+  }
+  function hypot(...values) {
+    if (values.length === 2) return hypot2(+values[0], +values[1]);
+    let sum = 0;
+    for (const value of values) sum = hypot2(sum, +value);
+    return sum;
+  }
+  var KLN2 = fromWords(1083580518, 354082187);
+  var EXPO2_SCALE = fromWords(2044 << 20, 0);
   var UI_TARGETS = 'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"]), [data-gamekit-ui]';
   var BUTTON_BITS = [1, 4, 2, 8, 16];
   function bindings(value, name, pointer = false) {
@@ -433,7 +501,7 @@
       record.gestureCanceled = true;
       lastTap = null;
     };
-    const MOVED = (record, event) => Math.hypot(event.clientX - record.startX, event.clientY - record.startY) > GESTURE.dragSlop;
+    const MOVED = (record, event) => hypot(event.clientX - record.startX, event.clientY - record.startY) > GESTURE.dragSlop;
     const CHECK_GESTURE = (record, event) => {
       if (!GESTURE || record.gestureCanceled) {
         return;
@@ -547,7 +615,7 @@
         return;
       }
       const GAP = lastTap ? event.timeStamp - lastTap.timeMs : Infinity;
-      const DOUBLE = !!GESTURE.doubleTap && !!lastTap && lastTap.pointerType === RECORD.pointerType && GAP >= 0 && GAP <= GESTURE.doubleTapMs && Math.hypot(event.clientX - lastTap.clientX, event.clientY - lastTap.clientY) <= GESTURE.doubleTapSlop;
+      const DOUBLE = !!GESTURE.doubleTap && !!lastTap && lastTap.pointerType === RECORD.pointerType && GAP >= 0 && GAP <= GESTURE.doubleTapMs && hypot(event.clientX - lastTap.clientX, event.clientY - lastTap.clientY) <= GESTURE.doubleTapSlop;
       const TYPE3 = DOUBLE ? "doubleTap" : "tap";
       const ACTION = GESTURE[TYPE3];
       lastTap = DOUBLE ? null : {
@@ -3140,9 +3208,9 @@ void poseEval(int part,int row,out vec4 row0,out vec4 row1,out vec4 pose){
       if (row >= this.positions.length) {
         this._growPositions(row);
       }
-      const AT = this.positions[row];
-      if (AT) {
-        this.values[AT - 1] = value;
+      const AT2 = this.positions[row];
+      if (AT2) {
+        this.values[AT2 - 1] = value;
         return;
       }
       if (this.size === this.rows.length) {
@@ -3157,16 +3225,16 @@ void poseEval(int part,int row,out vec4 row0,out vec4 row1,out vec4 pose){
       this.positions[row] = ++this.size;
     }
     delete(row) {
-      const AT = row < this.positions.length ? this.positions[row] : 0;
-      if (!AT) {
+      const AT2 = row < this.positions.length ? this.positions[row] : 0;
+      if (!AT2) {
         return false;
       }
       const LAST = --this.size;
-      if (AT - 1 !== LAST) {
+      if (AT2 - 1 !== LAST) {
         const MOVED = this.rows[LAST];
-        this.rows[AT - 1] = MOVED;
-        this.values[AT - 1] = this.values[LAST];
-        this.positions[MOVED] = AT;
+        this.rows[AT2 - 1] = MOVED;
+        this.values[AT2 - 1] = this.values[LAST];
+        this.positions[MOVED] = AT2;
       }
       this.positions[row] = 0;
       return true;
@@ -3734,19 +3802,19 @@ int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
       const OFFSET = RECORD.row * POSE_WIDTH * 4;
       for (let i = 0; i < PART_COUNT; i++) {
         const POSE = parts[i];
-        const MATRIX = POSE.transform, AT = OFFSET + i * 12;
-        DATA[AT] = MATRIX[0];
-        DATA[AT + 1] = MATRIX[2];
-        DATA[AT + 2] = MATRIX[4];
-        DATA[AT + 3] = 0;
-        DATA[AT + 4] = MATRIX[1];
-        DATA[AT + 5] = MATRIX[3];
-        DATA[AT + 6] = MATRIX[5];
-        DATA[AT + 7] = 0;
-        DATA[AT + 8] = morph[0] + (POSE.morph?.[0] ?? 0);
-        DATA[AT + 9] = morph[1] + (POSE.morph?.[1] ?? 0);
-        DATA[AT + 10] = POSE.visible === false ? 0 : POSE.opacity ?? 1;
-        DATA[AT + 11] = POSE.depth ?? 0;
+        const MATRIX = POSE.transform, AT2 = OFFSET + i * 12;
+        DATA[AT2] = MATRIX[0];
+        DATA[AT2 + 1] = MATRIX[2];
+        DATA[AT2 + 2] = MATRIX[4];
+        DATA[AT2 + 3] = 0;
+        DATA[AT2 + 4] = MATRIX[1];
+        DATA[AT2 + 5] = MATRIX[3];
+        DATA[AT2 + 6] = MATRIX[5];
+        DATA[AT2 + 7] = 0;
+        DATA[AT2 + 8] = morph[0] + (POSE.morph?.[0] ?? 0);
+        DATA[AT2 + 9] = morph[1] + (POSE.morph?.[1] ?? 0);
+        DATA[AT2 + 10] = POSE.visible === false ? 0 : POSE.opacity ?? 1;
+        DATA[AT2 + 11] = POSE.depth ?? 0;
       }
       this.matrixCache?.forget(RECORD.row);
       RECORD.mode = "cpu";
@@ -4044,8 +4112,8 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
     return NEXT;
   }
   function edgeXAt(edges, edge, y) {
-    const AT = edge * EDGE_FLOATS, AX = edges[AT], AY = edges[AT + 1];
-    return AX + (edges[AT + 2] - AX) * (y - AY) / (edges[AT + 3] - AY);
+    const AT2 = edge * EDGE_FLOATS, AX = edges[AT2], AY = edges[AT2 + 1];
+    return AX + (edges[AT2 + 2] - AX) * (y - AY) / (edges[AT2 + 3] - AY);
   }
   function sortEdgesByMinY(order, scratch2, count, edges) {
     let source = order, target = scratch2;
@@ -4104,8 +4172,8 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
     }
   }
   function tessellate(contours, rule) {
-    const T = TESSELLATION;
-    let edges = T.edges, ys = T.ys, edgeCount = 0, yCount = 0;
+    const T2 = TESSELLATION;
+    let edges = T2.edges, ys = T2.ys, edgeCount = 0, yCount = 0;
     for (let c = 0; c < contours.length; c++) {
       const CONTOUR = contours[c];
       if (CONTOUR.length < 3) {
@@ -4117,25 +4185,25 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
           continue;
         }
         if ((edgeCount + 1) * EDGE_FLOATS > edges.length) {
-          edges = T.edges = growFloat64(edges, (edgeCount + 1) * EDGE_FLOATS);
+          edges = T2.edges = growFloat64(edges, (edgeCount + 1) * EDGE_FLOATS);
         }
         if (yCount + 2 > ys.length) {
-          ys = T.ys = growFloat64(ys, yCount + 2);
-          T.ySortScratch = new Float64Array(ys.length);
+          ys = T2.ys = growFloat64(ys, yCount + 2);
+          T2.ySortScratch = new Float64Array(ys.length);
         }
-        const AT = edgeCount++ * EDGE_FLOATS;
-        edges[AT] = A.x;
-        edges[AT + 1] = A.y;
-        edges[AT + 2] = B.x;
-        edges[AT + 3] = B.y;
-        edges[AT + 4] = B.y > A.y ? 1 : -1;
-        edges[AT + 5] = Math.min(A.y, B.y);
-        edges[AT + 6] = Math.max(A.y, B.y);
+        const AT2 = edgeCount++ * EDGE_FLOATS;
+        edges[AT2] = A.x;
+        edges[AT2 + 1] = A.y;
+        edges[AT2 + 2] = B.x;
+        edges[AT2 + 3] = B.y;
+        edges[AT2 + 4] = B.y > A.y ? 1 : -1;
+        edges[AT2 + 5] = Math.min(A.y, B.y);
+        edges[AT2 + 6] = Math.max(A.y, B.y);
         ys[yCount++] = A.y;
         ys[yCount++] = B.y;
       }
     }
-    sortValues(ys, T.ySortScratch, yCount);
+    sortValues(ys, T2.ySortScratch, yCount);
     let levelCount = 0;
     for (let i = 0; i < yCount; i++) {
       const Y = ys[i];
@@ -4143,18 +4211,18 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
         ys[levelCount++] = Y;
       }
     }
-    if (edgeCount > T.starts.length) {
-      T.starts = new Int32Array(Math.max(edgeCount, T.starts.length * 2));
-      T.sortScratch = new Int32Array(T.starts.length);
-      T.keys = new Float64Array(T.starts.length);
+    if (edgeCount > T2.starts.length) {
+      T2.starts = new Int32Array(Math.max(edgeCount, T2.starts.length * 2));
+      T2.sortScratch = new Int32Array(T2.starts.length);
+      T2.keys = new Float64Array(T2.starts.length);
     }
-    const STARTS = T.starts, ACTIVE = T.active, KEYS = T.keys;
+    const STARTS = T2.starts, ACTIVE = T2.active, KEYS = T2.keys;
     for (let i = 0; i < edgeCount; i++) {
       STARTS[i] = i;
     }
-    sortEdgesByMinY(STARTS, T.sortScratch, edgeCount, edges);
+    sortEdgesByMinY(STARTS, T2.sortScratch, edgeCount, edges);
     ACTIVE.length = 0;
-    let out = T.out, outFloats = 0, nextStart = 0;
+    let out = T2.out, outFloats = 0, nextStart = 0;
     const EVEN_ODD = rule === "evenodd";
     for (let band = 0; band + 1 < levelCount; band++) {
       const Y0 = ys[band], Y1 = ys[band + 1], YM = (Y0 + Y1) / 2;
@@ -4198,7 +4266,7 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
           left = EDGE;
         } else if (BEFORE && !AFTER && left >= 0) {
           if (outFloats + 12 > out.length) {
-            out = T.out = growFloat64(out, outFloats + 12);
+            out = T2.out = growFloat64(out, outFloats + 12);
           }
           const AX = edgeXAt(edges, left, Y0), BX = edgeXAt(edges, EDGE, Y0), CX = edgeXAt(edges, EDGE, Y1), DX = edgeXAt(edges, left, Y1);
           out[outFloats] = AX;
@@ -4626,15 +4694,15 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
       }
       const M = this.matrix, START = this.cursor, P0X = M[0] * x1 + M[2] * y1 + M[4], P0Y = M[1] * x1 + M[3] * y1 + M[5], P1X = M[0] * x2 + M[2] * y2 + M[4], P1Y = M[1] * x2 + M[3] * y2 + M[5], P2X = cubic ? M[0] * x3 + M[2] * y3 + M[4] : 0, P2Y = cubic ? M[1] * x3 + M[3] * y3 + M[5] : 0, CONTOUR = this.path[this.path.length - 1];
       for (let i = 1; i <= n; i++) {
-        const T = i / n, Q = 1 - T;
+        const T2 = i / n, Q = 1 - T2;
         let x;
         let y;
         if (cubic) {
-          x = Q * Q * Q * START.x + 3 * Q * Q * T * P0X + 3 * Q * T * T * P1X + T * T * T * P2X;
-          y = Q * Q * Q * START.y + 3 * Q * Q * T * P0Y + 3 * Q * T * T * P1Y + T * T * T * P2Y;
+          x = Q * Q * Q * START.x + 3 * Q * Q * T2 * P0X + 3 * Q * T2 * T2 * P1X + T2 * T2 * T2 * P2X;
+          y = Q * Q * Q * START.y + 3 * Q * Q * T2 * P0Y + 3 * Q * T2 * T2 * P1Y + T2 * T2 * T2 * P2Y;
         } else {
-          x = Q * Q * START.x + 2 * Q * T * P0X + T * T * P1X;
-          y = Q * Q * START.y + 2 * Q * T * P0Y + T * T * P1Y;
+          x = Q * Q * START.x + 2 * Q * T2 * P0X + T2 * T2 * P1X;
+          y = Q * Q * START.y + 2 * Q * T2 * P0Y + T2 * T2 * P1Y;
         }
         CONTOUR.push({
           x,
@@ -4989,13 +5057,13 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
           for (const CUR of poly) {
             const CV = SIDE(CUR);
             if (pv < -1e-8 !== CV < -1e-8) {
-              const T = pv / (pv - CV), VERTEX_LOCAL = {
-                x: prev.x + (CUR.x - prev.x) * T,
-                y: prev.y + (CUR.y - prev.y) * T
+              const T2 = pv / (pv - CV), VERTEX_LOCAL = {
+                x: prev.x + (CUR.x - prev.x) * T2,
+                y: prev.y + (CUR.y - prev.y) * T2
               };
               if (uv) {
-                VERTEX_LOCAL.u = prev.u + (CUR.u - prev.u) * T;
-                VERTEX_LOCAL.v = prev.v + (CUR.v - prev.v) * T;
+                VERTEX_LOCAL.u = prev.u + (CUR.u - prev.u) * T2;
+                VERTEX_LOCAL.v = prev.v + (CUR.v - prev.v) * T2;
               }
               OUT.push(VERTEX_LOCAL);
             }
@@ -5082,19 +5150,19 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
      * writes the vertices directly; otherwise three point objects go through _emit exactly as before.
      */
     _emitBufferedTriangle(color) {
-      const T = this.triangle;
+      const T2 = this.triangle;
       if (!this.clips.length && !this.activeGradient) {
         if (!this._planesAllow()) {
           this._submit();
         }
         this._reserve(3);
         const U = this.flatUV[0], V = this.flatUV[1];
-        this._writeVertex(T[0], T[1], U, V, color);
-        this._writeVertex(T[2], T[3], U, V, color);
-        this._writeVertex(T[4], T[5], U, V, color);
+        this._writeVertex(T2[0], T2[1], U, V, color);
+        this._writeVertex(T2[2], T2[3], U, V, color);
+        this._writeVertex(T2[4], T2[5], U, V, color);
         return;
       }
-      this._emit({ x: T[0], y: T[1] }, { x: T[2], y: T[3] }, { x: T[4], y: T[5] }, color);
+      this._emit({ x: T2[0], y: T2[1] }, { x: T2[2], y: T2[3] }, { x: T2[4], y: T2[5] }, color);
     }
     _writeVertex(x, y, u, v, color) {
       const K = this.count++ * VECTOR_VERTEX_FLOATS, DATA = this.vertices;
@@ -5290,7 +5358,7 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
           }
           this._reserve(3);
           for (let corner = 0; corner < 3; corner++) {
-            const AT = (corner === 0 ? 0 : corner + triangle) * 2, X = PRIMITIVE_CORNERS[AT], Y = PRIMITIVE_CORNERS[AT + 1];
+            const AT2 = (corner === 0 ? 0 : corner + triangle) * 2, X = PRIMITIVE_CORNERS[AT2], Y = PRIMITIVE_CORNERS[AT2 + 1];
             this._writeVertex(M[0] * X + M[2] * Y + M[4], M[1] * X + M[3] * Y + M[5], X, Y, COLOR);
           }
         }
@@ -5364,7 +5432,7 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
         }
         this.device.stats.spriteRuns += COUNT;
         for (let i = 0; i < COUNT; i++) {
-          const AT = i * 4, LX = localRects[AT], LY = localRects[AT + 1], LW = localRects[AT + 2], LH = localRects[AT + 3], U = uvRects[AT], V = uvRects[AT + 1], UW = uvRects[AT + 2], VH = uvRects[AT + 3];
+          const AT2 = i * 4, LX = localRects[AT2], LY = localRects[AT2 + 1], LW = localRects[AT2 + 2], LH = localRects[AT2 + 3], U = uvRects[AT2], V = uvRects[AT2 + 1], UW = uvRects[AT2 + 2], VH = uvRects[AT2 + 3];
           if (!this.clips.length) {
             if (!this._planesAllow()) {
               this._submit();
@@ -5416,7 +5484,7 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
       OWNER.noteDraw(pose);
       this.device.stats.spriteRuns += COUNT;
       for (let i = 0; i < COUNT; i++) {
-        const AT = i * 4, LX = localRects[AT], LY = localRects[AT + 1], LW = localRects[AT + 2], LH = localRects[AT + 3], U = uvRects[AT], V = uvRects[AT + 1], UW = uvRects[AT + 2], VH = uvRects[AT + 3];
+        const AT2 = i * 4, LX = localRects[AT2], LY = localRects[AT2 + 1], LW = localRects[AT2 + 2], LH = localRects[AT2 + 3], U = uvRects[AT2], V = uvRects[AT2 + 1], UW = uvRects[AT2 + 2], VH = uvRects[AT2 + 3];
         this._reserve(6);
         const VERTICES = this.vertices;
         for (let corner = 0; corner < POSED_CORNERS.length; corner++) {
@@ -5527,14 +5595,14 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
     _emitTessellation(vertexCount, color) {
       const OUT = TESSELLATION.out;
       for (let i = 0; i + 2 < vertexCount; i += 3) {
-        const AT = i * 2;
+        const AT2 = i * 2;
         const TRIANGLE = this.triangle;
-        TRIANGLE[0] = OUT[AT];
-        TRIANGLE[1] = OUT[AT + 1];
-        TRIANGLE[2] = OUT[AT + 2];
-        TRIANGLE[3] = OUT[AT + 3];
-        TRIANGLE[4] = OUT[AT + 4];
-        TRIANGLE[5] = OUT[AT + 5];
+        TRIANGLE[0] = OUT[AT2];
+        TRIANGLE[1] = OUT[AT2 + 1];
+        TRIANGLE[2] = OUT[AT2 + 2];
+        TRIANGLE[3] = OUT[AT2 + 3];
+        TRIANGLE[4] = OUT[AT2 + 4];
+        TRIANGLE[5] = OUT[AT2 + 5];
         this._emitBufferedTriangle(color);
       }
     }
@@ -5640,7 +5708,7 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
             const STEPS = Math.max(1, Math.ceil(Math.abs(sweep) / ARC_STEP));
             let previousX = AX, previousY = AY;
             for (let j = 1; j <= STEPS; j++) {
-              const T = START + sweep * j / STEPS, X = VX + Math.cos(T) * HALF, Y = VY + Math.sin(T) * HALF;
+              const T2 = START + sweep * j / STEPS, X = VX + Math.cos(T2) * HALF, Y = VY + Math.sin(T2) * HALF;
               TRIANGLE[0] = VX;
               TRIANGLE[1] = VY;
               TRIANGLE[2] = previousX;
@@ -5686,7 +5754,7 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
             const SEGMENT = cap === 0 ? 0 : (COUNT - 1) * 2, ANGLE = Math.atan2(DIRS[SEGMENT + 1], DIRS[SEGMENT]) + (cap === 0 ? Math.PI : 0), V = SEGMENT === 0 ? 0 : (length - 1) * 2, VX = POINTS[V], VY = POINTS[V + 1], START = ANGLE - Math.PI / 2;
             let previousX = 0, previousY = 0;
             for (let j = 0; j <= CAP_STEPS; j++) {
-              const T = START + Math.PI * j / CAP_STEPS, X = VX + Math.cos(T) * HALF, Y = VY + Math.sin(T) * HALF;
+              const T2 = START + Math.PI * j / CAP_STEPS, X = VX + Math.cos(T2) * HALF, Y = VY + Math.sin(T2) * HALF;
               if (j) {
                 TRIANGLE[0] = VX;
                 TRIANGLE[1] = VY;
@@ -6019,9 +6087,9 @@ vec4 shadeMeshDetail(vec4 color){
       if (!(Array.isArray(RGB) || RGB instanceof Float32Array) || RGB.length !== 3 || !Number.isFinite(RGB[0]) || RGB[0] < 0 || !Number.isFinite(RGB[1]) || RGB[1] < 0 || !Number.isFinite(RGB[2]) || RGB[2] < 0) {
         throw new RangeError("Paint region RGB must contain three finite channels >= 0");
       }
-      const AT = (INDEX + 1) * 4;
-      output.set(RGB, AT);
-      output[AT + 3] = 1;
+      const AT2 = (INDEX + 1) * 4;
+      output.set(RGB, AT2);
+      output[AT2 + 3] = 1;
     }
     return output;
   }
@@ -6243,9 +6311,9 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
         DATA.set(this.geometryData);
       }
       for (let i = 0; i < VERTICES; i++) {
-        const AT = (START + i * 3) * 4;
-        DATA.set(mesh.vertices.subarray(i * 11, i * 11 + 11), AT);
-        DATA[AT + 11] = mesh.paintRegionNames ? mesh.gpuVertices[i * mesh.bufferStrideFloats + 11] : 0;
+        const AT2 = (START + i * 3) * 4;
+        DATA.set(mesh.vertices.subarray(i * 11, i * 11 + 11), AT2);
+        DATA[AT2 + 11] = mesh.paintRegionNames ? mesh.gpuVertices[i * mesh.bufferStrideFloats + 11] : 0;
       }
       const OFFSETS = /* @__PURE__ */ new Map();
       for (const [NAME, SET] of SETS) {
@@ -6364,29 +6432,29 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
       }
     }
     _command(matrix, at, color, morph, alpha, pose, forceColor, whiteFlash, depth, floats) {
-      const AT = this.commandFloats, DATA = this.commands;
+      const AT2 = this.commandFloats, DATA = this.commands;
       this.commandCount++;
       this.commandFloats += floats;
-      DATA.fill(0, AT, AT + floats);
-      DATA[AT] = matrix[at];
-      DATA[AT + 1] = matrix[at + 2];
-      DATA[AT + 2] = matrix[at + 4];
-      DATA[AT + 3] = alpha;
-      DATA[AT + 4] = matrix[at + 1];
-      DATA[AT + 5] = matrix[at + 3];
-      DATA[AT + 6] = matrix[at + 5];
-      DATA[AT + 7] = forceColor ? 1 : 0;
-      DATA[AT + 8] = color[0];
-      DATA[AT + 9] = color[1];
-      DATA[AT + 10] = color[2];
-      DATA[AT + 11] = color[3];
-      DATA[AT + 12] = morph[0];
-      DATA[AT + 13] = morph[1];
-      DATA[AT + 14] = whiteFlash ? 1 : 0;
-      DATA[AT + 15] = depth;
-      DATA[AT + 17] = pose?.row ?? 0;
-      DATA[AT + 18] = pose ? pose.kind === "matrix" ? 2 : 1 : 0;
-      return AT;
+      DATA.fill(0, AT2, AT2 + floats);
+      DATA[AT2] = matrix[at];
+      DATA[AT2 + 1] = matrix[at + 2];
+      DATA[AT2 + 2] = matrix[at + 4];
+      DATA[AT2 + 3] = alpha;
+      DATA[AT2 + 4] = matrix[at + 1];
+      DATA[AT2 + 5] = matrix[at + 3];
+      DATA[AT2 + 6] = matrix[at + 5];
+      DATA[AT2 + 7] = forceColor ? 1 : 0;
+      DATA[AT2 + 8] = color[0];
+      DATA[AT2 + 9] = color[1];
+      DATA[AT2 + 10] = color[2];
+      DATA[AT2 + 11] = color[3];
+      DATA[AT2 + 12] = morph[0];
+      DATA[AT2 + 13] = morph[1];
+      DATA[AT2 + 14] = whiteFlash ? 1 : 0;
+      DATA[AT2 + 15] = depth;
+      DATA[AT2 + 17] = pose?.row ?? 0;
+      DATA[AT2 + 18] = pose ? pose.kind === "matrix" ? 2 : 1 : 0;
+      return AT2;
     }
     drawMesh(mesh, options, owner, pose) {
       const RECORD = this.retain(mesh), SEGMENTS = RECORD.variants.get(options.indexVariant);
@@ -6416,7 +6484,7 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
             alpha *= P[10];
             depth += P[11];
           }
-          const AT = this._command(
+          const AT2 = this._command(
             matrix,
             matrixAt,
             options.color,
@@ -6428,12 +6496,12 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
             depth ?? 0,
             68
           );
-          this.commands[AT + 19] = mesh.morphCount;
+          this.commands[AT2 + 19] = mesh.morphCount;
           if (mesh.paintRegionNames || options.paintRegions !== null) {
             packPaintRegions(
               mesh.paintRegionNames ?? [],
               options.paintRegions,
-              this.commands.subarray(AT + 32, AT + 68)
+              this.commands.subarray(AT2 + 32, AT2 + 68)
             );
           }
           if (pose) {
@@ -6443,7 +6511,7 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
           for (let i = 0; i < SEGMENT.vertices.length; i++) {
             const OFFSET = this.vertexCount++ * 2;
             this.references[OFFSET] = SEGMENT.vertices[i];
-            this.references[OFFSET + 1] = AT / 4;
+            this.references[OFFSET + 1] = AT2 / 4;
           }
           for (let i = FIRST - SEGMENT.first; i < LAST - SEGMENT.first; i++) {
             this.indices[this.indexCount++] = BASE + SEGMENT.indices[i];
@@ -6457,7 +6525,7 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
       for (let i = 0; i < COUNT; i++) {
         this._reserve(4, 6, 32);
         this._state(state);
-        const AT = this._command(
+        const AT2 = this._command(
           matrix,
           0,
           NORMALIZED.color,
@@ -6469,18 +6537,18 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
           options.depth ?? 0,
           32
         );
-        this.commands[AT + 16] = 1;
+        this.commands[AT2 + 16] = 1;
         for (let j = 0; j < 4; j++) {
-          this.commands[AT + 20 + j] = options.localRects[i * 4 + j];
-          this.commands[AT + 24 + j] = options.uvRects[i * 4 + j];
+          this.commands[AT2 + 20 + j] = options.localRects[i * 4 + j];
+          this.commands[AT2 + 24 + j] = options.uvRects[i * 4 + j];
         }
-        this.commands[AT + 28] = options.layer + (options.depthWriteAlphaThreshold ?? 0) * 0.49;
-        this.commands[AT + 29] = Number(options.filter === "nearest");
+        this.commands[AT2 + 28] = options.layer + (options.depthWriteAlphaThreshold ?? 0) * 0.49;
+        this.commands[AT2 + 29] = Number(options.filter === "nearest");
         const BASE = this.vertexCount;
         for (let corner = 0; corner < 4; corner++) {
           const OFFSET = this.vertexCount++ * 2;
           this.references[OFFSET] = -1 - corner;
-          this.references[OFFSET + 1] = AT / 4;
+          this.references[OFFSET + 1] = AT2 / 4;
         }
         const INDICES = this.indices, AT_INDEX = this.indexCount;
         INDICES[AT_INDEX] = BASE;
@@ -6527,7 +6595,7 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
           }
           this._reserve(TAKE, TAKE, 32);
           this._state(state);
-          const AT = this._command(
+          const AT2 = this._command(
             IDENTITY_AFFINE,
             0,
             NO_MORPH,
@@ -6540,17 +6608,17 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
             32
           );
           for (let field = 0; field < 4; field++) {
-            this.commands[AT + 8 + field] = vertices[SOURCE + 4 + field];
+            this.commands[AT2 + 8 + field] = vertices[SOURCE + 4 + field];
           }
-          this.commands[AT + 16] = 2;
+          this.commands[AT2 + 16] = 2;
           for (let field = 0; field < 12; field++) {
-            this.commands[AT + 20 + field] = vertices[SOURCE + 8 + field];
+            this.commands[AT2 + 20 + field] = vertices[SOURCE + 8 + field];
           }
           for (let i = 0; i < TAKE; i++) {
             const REF = this.vertexCount++;
             const TEXEL = this.vectorCount++;
             this.references[REF * 2] = TEXEL;
-            this.references[REF * 2 + 1] = AT / 4;
+            this.references[REF * 2 + 1] = AT2 / 4;
             this.indices[this.indexCount++] = REF;
             const FROM = (offset + i) * VECTOR_VERTEX_FLOATS;
             this.vectorVertices[TEXEL * 4] = vertices[FROM];
@@ -6788,16 +6856,16 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
   var stitchFieldCache = null;
   function stitchSegmentDistance(px, py, a, b) {
     const DX = b[0] - a[0], DY = b[1] - a[1];
-    const T = Math.max(0, Math.min(1, ((px - a[0]) * DX + (py - a[1]) * DY) / Math.max(DX * DX + DY * DY, 1e-6)));
-    return Math.hypot(px - (a[0] + DX * T), py - (a[1] + DY * T));
+    const T2 = Math.max(0, Math.min(1, ((px - a[0]) * DX + (py - a[1]) * DY) / Math.max(DX * DX + DY * DY, 1e-6)));
+    return Math.hypot(px - (a[0] + DX * T2), py - (a[1] + DY * T2));
   }
   function stitchPolyline([a, b, c, d]) {
     const POINTS = [a];
     for (let i = 1; i <= 5; i++) {
-      const T = i * 0.2, S = 1 - T;
+      const T2 = i * 0.2, S = 1 - T2;
       POINTS.push([
-        S * S * S * a[0] + 3 * S * S * T * b[0] + 3 * S * T * T * c[0] + T * T * T * d[0],
-        S * S * S * a[1] + 3 * S * S * T * b[1] + 3 * S * T * T * c[1] + T * T * T * d[1]
+        S * S * S * a[0] + 3 * S * S * T2 * b[0] + 3 * S * T2 * T2 * c[0] + T2 * T2 * T2 * d[0],
+        S * S * S * a[1] + 3 * S * S * T2 * b[1] + 3 * S * T2 * T2 * c[1] + T2 * T2 * T2 * d[1]
       ]);
     }
     return POINTS;
@@ -6820,16 +6888,16 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const QX = -STITCH_FIELD_EXTENT + (i + 0.5) / N * STITCH_FIELD_EXTENT * 2, QY = -STITCH_FIELD_EXTENT + (j + 0.5) / N * STITCH_FIELD_EXTENT * 2;
-        const AT = (j * N + i) * 4;
-        DATA[AT] = PACK(Math.min(stitchPolylineDistance(LEFT, QX, QY), stitchPolylineDistance(RIGHT, QX, QY)));
-        DATA[AT + 1] = PACK(stitchPolylineDistance(UNDER, QX, QY));
-        DATA[AT + 2] = PACK(
+        const AT2 = (j * N + i) * 4;
+        DATA[AT2] = PACK(Math.min(stitchPolylineDistance(LEFT, QX, QY), stitchPolylineDistance(RIGHT, QX, QY)));
+        DATA[AT2 + 1] = PACK(stitchPolylineDistance(UNDER, QX, QY));
+        DATA[AT2 + 2] = PACK(
           Math.min(
             stitchSegmentDistance(QX, QY, STITCH_TWISTS[0][0], STITCH_TWISTS[0][1]),
             stitchSegmentDistance(QX, QY, STITCH_TWISTS[1][0], STITCH_TWISTS[1][1])
           )
         );
-        DATA[AT + 3] = 255;
+        DATA[AT2 + 3] = 255;
       }
     }
     stitchFieldCache = DATA;
@@ -7135,9 +7203,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     const COUNT = vertices.length / 11, STRIDE = 11 + (regions ? 1 : 0) + (materials ? MATERIAL_VERTEX_FLOATS : 0);
     const PACKED = new Float32Array(COUNT * STRIDE);
     for (let index = 0; index < COUNT; index++) {
-      const AT = index * STRIDE;
-      PACKED.set(vertices.subarray(index * 11, index * 11 + 11), AT);
-      let next = AT + 11;
+      const AT2 = index * STRIDE;
+      PACKED.set(vertices.subarray(index * 11, index * 11 + 11), AT2);
+      let next = AT2 + 11;
       if (regions) {
         PACKED[next++] = regions[index];
       }
@@ -7226,23 +7294,23 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       finiteArray2(M, 6, "part transform");
       finiteArray2(MORPH, 2, "part morph");
       const OPACITY = clampAlpha(PART?.opacity ?? 1, "mesh part opacity");
-      const AT = i * 12;
-      output[AT] = M[0];
-      output[AT + 1] = M[2];
-      output[AT + 2] = M[4];
-      output[AT + 3] = 0;
-      output[AT + 4] = M[1];
-      output[AT + 5] = M[3];
-      output[AT + 6] = M[5];
-      output[AT + 7] = 0;
+      const AT2 = i * 12;
+      output[AT2] = M[0];
+      output[AT2 + 1] = M[2];
+      output[AT2 + 2] = M[4];
+      output[AT2 + 3] = 0;
+      output[AT2 + 4] = M[1];
+      output[AT2 + 5] = M[3];
+      output[AT2 + 6] = M[5];
+      output[AT2 + 7] = 0;
       const DEPTH = PART?.depth ?? 0;
       if (!Number.isFinite(DEPTH) || DEPTH < -1 || DEPTH > 1) {
         throw new RangeError("part depth must be in [-1,1]");
       }
-      output[AT + 8] = MORPH[0];
-      output[AT + 9] = MORPH[1];
-      output[AT + 10] = PART?.visible === false ? 0 : OPACITY;
-      output[AT + 11] = DEPTH;
+      output[AT2 + 8] = MORPH[0];
+      output[AT2 + 9] = MORPH[1];
+      output[AT2 + 10] = PART?.visible === false ? 0 : OPACITY;
+      output[AT2 + 11] = DEPTH;
     }
   }
   function meshPartBounds(vertices, partCount, morphCount) {
@@ -7816,13 +7884,13 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       let maxX = -Infinity;
       let maxY = -Infinity;
       for (let partIndex = 0; partIndex < mesh.partCount; partIndex++) {
-        const BOUND = mesh.partBounds[partIndex], AT = partIndex * 12, POSE_MORPH0 = morph[0] + this.partScratch[AT + 8], POSE_MORPH1 = morph[1] + this.partScratch[AT + 9];
+        const BOUND = mesh.partBounds[partIndex], AT2 = partIndex * 12, POSE_MORPH0 = morph[0] + this.partScratch[AT2 + 8], POSE_MORPH1 = morph[1] + this.partScratch[AT2 + 9];
         const X0 = BOUND.minX + (POSE_MORPH0 < 0 ? BOUND.maxDx0 : BOUND.minDx0) * POSE_MORPH0 + (POSE_MORPH1 < 0 ? BOUND.maxDx1 : BOUND.minDx1) * POSE_MORPH1;
         const X1 = BOUND.maxX + (POSE_MORPH0 < 0 ? BOUND.minDx0 : BOUND.maxDx0) * POSE_MORPH0 + (POSE_MORPH1 < 0 ? BOUND.minDx1 : BOUND.maxDx1) * POSE_MORPH1;
         const Y0 = BOUND.minY + (POSE_MORPH0 < 0 ? BOUND.maxDy0 : BOUND.minDy0) * POSE_MORPH0 + (POSE_MORPH1 < 0 ? BOUND.maxDy1 : BOUND.minDy1) * POSE_MORPH1;
         const Y1 = BOUND.maxY + (POSE_MORPH0 < 0 ? BOUND.minDy0 : BOUND.maxDy0) * POSE_MORPH0 + (POSE_MORPH1 < 0 ? BOUND.minDy1 : BOUND.maxDy1) * POSE_MORPH1;
-        const PA = this.partScratch[AT], PC = this.partScratch[AT + 1], PE = this.partScratch[AT + 2];
-        const PB = this.partScratch[AT + 4], PD = this.partScratch[AT + 5], PF = this.partScratch[AT + 6];
+        const PA = this.partScratch[AT2], PC = this.partScratch[AT2 + 1], PE = this.partScratch[AT2 + 2];
+        const PB = this.partScratch[AT2 + 4], PD = this.partScratch[AT2 + 5], PF = this.partScratch[AT2 + 6];
         for (let xi = 0; xi < 2; xi++) {
           for (let yi = 0; yi < 2; yi++) {
             const X = xi ? X1 : X0, Y = yi ? Y1 : Y0, PART_X = PA * X + PC * Y + PE, PART_Y = PB * X + PD * Y + PF;
@@ -8011,23 +8079,23 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         weight0 += PART[8];
         weight1 += PART[9];
       }
-      const AT = slot * 16, DATA = this.instances;
-      DATA[AT] = m0;
-      DATA[AT + 1] = m2;
-      DATA[AT + 2] = m4;
-      DATA[AT + 3] = instanceAlpha;
-      DATA[AT + 4] = m1;
-      DATA[AT + 5] = m3;
-      DATA[AT + 6] = m5;
-      DATA[AT + 7] = forceColor ? 1 : 0;
-      DATA[AT + 8] = color[0];
-      DATA[AT + 9] = color[1];
-      DATA[AT + 10] = color[2];
-      DATA[AT + 11] = color[3];
-      DATA[AT + 12] = weight0;
-      DATA[AT + 13] = weight1;
-      DATA[AT + 14] = whiteFlash ? 1 : 0;
-      DATA[AT + 15] = depth + (singlePart ? PART[11] : 0);
+      const AT2 = slot * 16, DATA = this.instances;
+      DATA[AT2] = m0;
+      DATA[AT2 + 1] = m2;
+      DATA[AT2 + 2] = m4;
+      DATA[AT2 + 3] = instanceAlpha;
+      DATA[AT2 + 4] = m1;
+      DATA[AT2 + 5] = m3;
+      DATA[AT2 + 6] = m5;
+      DATA[AT2 + 7] = forceColor ? 1 : 0;
+      DATA[AT2 + 8] = color[0];
+      DATA[AT2 + 9] = color[1];
+      DATA[AT2 + 10] = color[2];
+      DATA[AT2 + 11] = color[3];
+      DATA[AT2 + 12] = weight0;
+      DATA[AT2 + 13] = weight1;
+      DATA[AT2 + 14] = whiteFlash ? 1 : 0;
+      DATA[AT2 + 15] = depth + (singlePart ? PART[11] : 0);
     }
     /** Contiguous runs of fill and edge triangles of one index list, cached per mesh. */
     _materialRuns(mesh, indexVariant) {
@@ -8311,51 +8379,51 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             weight1 += PART2[9];
           }
           const INSTANCE_COLOR = i < prefixCount ? prefixColor : color;
-          const INSTANCE_FORCE_COLOR = i < forceColorPrefixCount ? true : forceColor, AT = this.count++ * INSTANCE_FLOATS2;
+          const INSTANCE_FORCE_COLOR = i < forceColorPrefixCount ? true : forceColor, AT2 = this.count++ * INSTANCE_FLOATS2;
           const INSTANCE_DEPTH = depth + (SINGLE_PART2 ? PART2[11] : 0);
           if (POSE_DRAW) {
             this.poseRenderer.noteDraw(pose);
           }
           if (WORLD_MODE) {
-            DATA[AT] = worldMatrix[0] * m0 + worldMatrix[4] * m1;
-            DATA[AT + 1] = worldMatrix[0] * m2 + worldMatrix[4] * m3;
-            DATA[AT + 2] = worldMatrix[0] * m4 + worldMatrix[4] * m5 + worldMatrix[12];
-            DATA[AT + 3] = instanceAlpha;
-            DATA[AT + 4] = worldMatrix[1] * m0 + worldMatrix[5] * m1;
-            DATA[AT + 5] = worldMatrix[1] * m2 + worldMatrix[5] * m3;
-            DATA[AT + 6] = worldMatrix[1] * m4 + worldMatrix[5] * m5 + worldMatrix[13];
-            DATA[AT + 7] = INSTANCE_FORCE_COLOR ? 1 : 0;
-            DATA[AT + 8] = worldMatrix[2] * m0 + worldMatrix[6] * m1;
-            DATA[AT + 9] = worldMatrix[2] * m2 + worldMatrix[6] * m3;
-            DATA[AT + 10] = worldMatrix[2] * m4 + worldMatrix[6] * m5 + worldMatrix[14];
-            DATA[AT + 11] = whiteFlash ? 1 : 0;
-            DATA[AT + 12] = weight0;
-            DATA[AT + 13] = weight1;
-            DATA[AT + 14] = 0;
-            DATA[AT + 15] = INSTANCE_DEPTH;
+            DATA[AT2] = worldMatrix[0] * m0 + worldMatrix[4] * m1;
+            DATA[AT2 + 1] = worldMatrix[0] * m2 + worldMatrix[4] * m3;
+            DATA[AT2 + 2] = worldMatrix[0] * m4 + worldMatrix[4] * m5 + worldMatrix[12];
+            DATA[AT2 + 3] = instanceAlpha;
+            DATA[AT2 + 4] = worldMatrix[1] * m0 + worldMatrix[5] * m1;
+            DATA[AT2 + 5] = worldMatrix[1] * m2 + worldMatrix[5] * m3;
+            DATA[AT2 + 6] = worldMatrix[1] * m4 + worldMatrix[5] * m5 + worldMatrix[13];
+            DATA[AT2 + 7] = INSTANCE_FORCE_COLOR ? 1 : 0;
+            DATA[AT2 + 8] = worldMatrix[2] * m0 + worldMatrix[6] * m1;
+            DATA[AT2 + 9] = worldMatrix[2] * m2 + worldMatrix[6] * m3;
+            DATA[AT2 + 10] = worldMatrix[2] * m4 + worldMatrix[6] * m5 + worldMatrix[14];
+            DATA[AT2 + 11] = whiteFlash ? 1 : 0;
+            DATA[AT2 + 12] = weight0;
+            DATA[AT2 + 13] = weight1;
+            DATA[AT2 + 14] = 0;
+            DATA[AT2 + 15] = INSTANCE_DEPTH;
           } else {
-            DATA[AT] = m0;
-            DATA[AT + 1] = m2;
-            DATA[AT + 2] = m4;
-            DATA[AT + 3] = instanceAlpha;
-            DATA[AT + 4] = m1;
-            DATA[AT + 5] = m3;
-            DATA[AT + 6] = m5;
-            DATA[AT + 7] = INSTANCE_FORCE_COLOR ? 1 : 0;
-            DATA[AT + 8] = INSTANCE_COLOR[0];
-            DATA[AT + 9] = INSTANCE_COLOR[1];
-            DATA[AT + 10] = INSTANCE_COLOR[2];
-            DATA[AT + 11] = INSTANCE_COLOR[3];
-            DATA[AT + 12] = weight0;
-            DATA[AT + 13] = weight1;
-            DATA[AT + 14] = whiteFlash ? 1 : 0;
-            DATA[AT + 15] = INSTANCE_DEPTH;
+            DATA[AT2] = m0;
+            DATA[AT2 + 1] = m2;
+            DATA[AT2 + 2] = m4;
+            DATA[AT2 + 3] = instanceAlpha;
+            DATA[AT2 + 4] = m1;
+            DATA[AT2 + 5] = m3;
+            DATA[AT2 + 6] = m5;
+            DATA[AT2 + 7] = INSTANCE_FORCE_COLOR ? 1 : 0;
+            DATA[AT2 + 8] = INSTANCE_COLOR[0];
+            DATA[AT2 + 9] = INSTANCE_COLOR[1];
+            DATA[AT2 + 10] = INSTANCE_COLOR[2];
+            DATA[AT2 + 11] = INSTANCE_COLOR[3];
+            DATA[AT2 + 12] = weight0;
+            DATA[AT2 + 13] = weight1;
+            DATA[AT2 + 14] = whiteFlash ? 1 : 0;
+            DATA[AT2 + 15] = INSTANCE_DEPTH;
           }
           if (mesh.materials) {
-            DATA[AT + 16] = timeMs;
-            DATA[AT + 17] = 0;
-            DATA[AT + 18] = 0;
-            DATA[AT + 19] = 0;
+            DATA[AT2 + 16] = timeMs;
+            DATA[AT2 + 17] = 0;
+            DATA[AT2 + 18] = 0;
+            DATA[AT2 + 19] = 0;
           }
         }
         return;
@@ -8522,23 +8590,23 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           weight0 += PART[8];
           weight1 += PART[9];
         }
-        const AT = this.count++ * 16, DATA = this.instances;
-        DATA[AT] = m0;
-        DATA[AT + 1] = m2;
-        DATA[AT + 2] = m4;
-        DATA[AT + 3] = instanceAlpha;
-        DATA[AT + 4] = m1;
-        DATA[AT + 5] = m3;
-        DATA[AT + 6] = m5;
-        DATA[AT + 7] = INSTANCE_FORCE_COLOR ? 1 : 0;
-        DATA[AT + 8] = INSTANCE_COLOR[0];
-        DATA[AT + 9] = INSTANCE_COLOR[1];
-        DATA[AT + 10] = INSTANCE_COLOR[2];
-        DATA[AT + 11] = INSTANCE_COLOR[3];
-        DATA[AT + 12] = weight0;
-        DATA[AT + 13] = weight1;
-        DATA[AT + 14] = whiteFlash ? 1 : 0;
-        DATA[AT + 15] = depth + (SINGLE_PART ? PART[11] : 0);
+        const AT2 = this.count++ * 16, DATA = this.instances;
+        DATA[AT2] = m0;
+        DATA[AT2 + 1] = m2;
+        DATA[AT2 + 2] = m4;
+        DATA[AT2 + 3] = instanceAlpha;
+        DATA[AT2 + 4] = m1;
+        DATA[AT2 + 5] = m3;
+        DATA[AT2 + 6] = m5;
+        DATA[AT2 + 7] = INSTANCE_FORCE_COLOR ? 1 : 0;
+        DATA[AT2 + 8] = INSTANCE_COLOR[0];
+        DATA[AT2 + 9] = INSTANCE_COLOR[1];
+        DATA[AT2 + 10] = INSTANCE_COLOR[2];
+        DATA[AT2 + 11] = INSTANCE_COLOR[3];
+        DATA[AT2 + 12] = weight0;
+        DATA[AT2 + 13] = weight1;
+        DATA[AT2 + 14] = whiteFlash ? 1 : 0;
+        DATA[AT2 + 15] = depth + (SINGLE_PART ? PART[11] : 0);
       }
     }
     _collectAlphaDepthRuns(mesh, indices, triangleCount, threshold, opacity, forceColor, indexVariant) {
@@ -9283,17 +9351,17 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         }
       ];
       for (let i = 0; i < 256; i++) {
-        const T = i / 255;
+        const T2 = i / 255;
         let lo = STOPS[0];
         let hi = STOPS.at(-1);
         for (let j = 1; j < STOPS.length; j++) {
-          if (T < STOPS[j].offset) {
+          if (T2 < STOPS[j].offset) {
             lo = STOPS[j - 1];
             hi = STOPS[j];
             break;
           }
         }
-        const Q = clamp((T - lo.offset) / (hi.offset - lo.offset || 1)), ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * Q;
+        const Q = clamp((T2 - lo.offset) / (hi.offset - lo.offset || 1)), ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * Q;
         for (let k = 0; k < 3; k++) {
           DATA[i * 4 + k] = Math.min(
             255,
@@ -9348,7 +9416,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       const DATA = new Uint8Array(LINEAR_GRADIENT_SIZE * 4), STOPS = this.stops;
       for (let i = 0; i < LINEAR_GRADIENT_SIZE; i++) {
-        const T = i / (LINEAR_GRADIENT_SIZE - 1);
+        const T2 = i / (LINEAR_GRADIENT_SIZE - 1);
         let lo;
         let hi;
         let q;
@@ -9357,12 +9425,12 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             color: [0, 0, 0, 0]
           };
           q = 0;
-        } else if (STOPS.length === 1 || T < STOPS[0].offset) {
+        } else if (STOPS.length === 1 || T2 < STOPS[0].offset) {
           lo = hi = STOPS[0];
           q = 0;
         } else {
           let next = 0;
-          while (next < STOPS.length && T >= STOPS[next].offset) {
+          while (next < STOPS.length && T2 >= STOPS[next].offset) {
             next++;
           }
           if (next === STOPS.length) {
@@ -9371,14 +9439,14 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           } else {
             lo = STOPS[next - 1];
             hi = STOPS[next];
-            q = (T - lo.offset) / (hi.offset - lo.offset);
+            q = (T2 - lo.offset) / (hi.offset - lo.offset);
           }
         }
-        const ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * q, AT = i * 4;
+        const ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * q, AT2 = i * 4;
         for (let k = 0; k < 3; k++) {
-          DATA[AT + k] = Math.min(255, Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255));
+          DATA[AT2 + k] = Math.min(255, Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255));
         }
-        DATA[AT + 3] = Math.round(ALPHA * 255);
+        DATA[AT2 + 3] = Math.round(ALPHA * 255);
       }
       this.pixels = DATA;
       return DATA;
@@ -10774,14 +10842,14 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             [ta, tb, tc, td, te, tf] = transform;
           }
           for (let i = 0; i < COUNT; i++) {
-            const OUTLINE_PASS = i < OUTLINE_INSTANCES, OFFSET = outlineScale === null && OUTLINE_PASS && i < 8, DIRECTION = OFFSET ? SILHOUETTE_OFFSETS[i] : null, DX = DIRECTION ? DIRECTION[0] * width : 0, DY = DIRECTION ? DIRECTION[1] * width : 0, SCALE = outlineScale !== null && i === 0 ? outlineScale : 1, AT = i * 6;
+            const OUTLINE_PASS = i < OUTLINE_INSTANCES, OFFSET = outlineScale === null && OUTLINE_PASS && i < 8, DIRECTION = OFFSET ? SILHOUETTE_OFFSETS[i] : null, DX = DIRECTION ? DIRECTION[0] * width : 0, DY = DIRECTION ? DIRECTION[1] * width : 0, SCALE = outlineScale !== null && i === 0 ? outlineScale : 1, AT2 = i * 6;
             const E_OFFSET = E + A * DX + C * DY, F_OFFSET = F + B * DX + D * DY;
-            MATRICES[AT] = (A * ta + C * tb) * SCALE;
-            MATRICES[AT + 1] = (B * ta + D * tb) * SCALE;
-            MATRICES[AT + 2] = (A * tc + C * td) * SCALE;
-            MATRICES[AT + 3] = (B * tc + D * td) * SCALE;
-            MATRICES[AT + 4] = A * te + C * tf + E_OFFSET;
-            MATRICES[AT + 5] = B * te + D * tf + F_OFFSET;
+            MATRICES[AT2] = (A * ta + C * tb) * SCALE;
+            MATRICES[AT2 + 1] = (B * ta + D * tb) * SCALE;
+            MATRICES[AT2 + 2] = (A * tc + C * td) * SCALE;
+            MATRICES[AT2 + 3] = (B * tc + D * td) * SCALE;
+            MATRICES[AT2 + 4] = A * te + C * tf + E_OFFSET;
+            MATRICES[AT2 + 5] = B * te + D * tf + F_OFFSET;
           }
           submit({
             matrices: MATRICES,
@@ -11840,10 +11908,10 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       a = b;
     }
-    const T = b.timeMs === a.timeMs ? 1 : Math.max(0, Math.min(1, (timeMs - a.timeMs) / (b.timeMs - a.timeMs)));
+    const T2 = b.timeMs === a.timeMs ? 1 : Math.max(0, Math.min(1, (timeMs - a.timeMs) / (b.timeMs - a.timeMs)));
     out.timeMs = Math.max(path[0].timeMs, Math.min(timeMs, path.at(-1).timeMs));
-    out.x = a.x + (b.x - a.x) * T;
-    out.y = a.y + (b.y - a.y) * T;
+    out.x = a.x + (b.x - a.x) * T2;
+    out.y = a.y + (b.y - a.y) * T2;
     return true;
   }
   function samplePath(path, timeMs, durationMs, out) {
@@ -12724,7 +12792,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         for (const INDEX of RESET) {
           FROM[INDEX] = DATA.values[INDEX];
         }
-        const PHASE_START = finite2(packet.phaseStartMs ?? nowMs, "phaseStartMs"), AT = this.#pausedView ? nowMs : SAME ? nowMs : Math.min(nowMs, PHASE_START), END = this.#pausedView ? nowMs + Math.max(1, packet.stepMs ?? this.#stepMs) : Math.max(nowMs + 1, PHASE_START + (packet.stepMs ?? this.#stepMs));
+        const PHASE_START = finite2(packet.phaseStartMs ?? nowMs, "phaseStartMs"), AT2 = this.#pausedView ? nowMs : SAME ? nowMs : Math.min(nowMs, PHASE_START), END = this.#pausedView ? nowMs + Math.max(1, packet.stepMs ?? this.#stepMs) : Math.max(nowMs + 1, PHASE_START + (packet.stepMs ?? this.#stepMs));
         const MODEL = SAME ? OLD.model : {};
         bytes3 += DATA.values.length * 8 + DATA.shapes.length * 4;
         writeRenderModel(PLAN, MODEL, DATA.values, DATA.shapes);
@@ -12735,8 +12803,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           data: DATA,
           target: DATA,
           from: FROM,
-          at: AT,
-          durationMs: END - AT,
+          at: AT2,
+          durationMs: END - AT2,
           preview: true,
           model: MODEL,
           source: ENTITY.source,
@@ -13191,24 +13259,24 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         return preview.model;
       }
       const TRACK = this.#tracks.get(id);
-      const AT = this.#playhead ? this.#origin + this.#displayTime(nowMs) : nowMs - this.#delayMs;
-      const INTERVAL = this.#delayMs ? intervalAt(TRACK, AT) : TRACK;
+      const AT2 = this.#playhead ? this.#origin + this.#displayTime(nowMs) : nowMs - this.#delayMs;
+      const INTERVAL = this.#delayMs ? intervalAt(TRACK, AT2) : TRACK;
       if (!INTERVAL || !TRACK || TRACK.generation !== generation) {
         this.#now = nowMs;
         return null;
       }
       if (TRACK.sampledAt !== nowMs || this.#playhead && TRACK.sampledPlayheadRevision !== this.#playheadRevision) {
-        const VALUES = TRACK.sampleValues ??= new Array(TRACK.plan.fields.length), HOLD = INTERVAL.buffered && AT < INTERVAL.at + INTERVAL.durationMs, PATH = TRACK.plan.path;
+        const VALUES = TRACK.sampleValues ??= new Array(TRACK.plan.fields.length), HOLD = INTERVAL.buffered && AT2 < INTERVAL.at + INTERVAL.durationMs, PATH = TRACK.plan.path;
         const MOVING_ONLY = !this.#extrapolation && TRACK.sampledInterval === INTERVAL && TRACK.sampledFrom === INTERVAL.from && TRACK.sampledHold === HOLD;
         if (MOVING_ONLY) {
           this.#prepareMoving(INTERVAL);
-          this.#valuesInto(INTERVAL, AT, VALUES, INTERVAL.movingFields);
+          this.#valuesInto(INTERVAL, AT2, VALUES, INTERVAL.movingFields);
         } else {
-          this.#valuesInto(INTERVAL, AT, VALUES);
+          this.#valuesInto(INTERVAL, AT2, VALUES);
         }
         if (PATH) {
           const POINT = TRACK.pathHead ?? (TRACK.pathHead = {});
-          pointAt(TRACK.path, AT - this.#origin, POINT);
+          pointAt(TRACK.path, AT2 - this.#origin, POINT);
           VALUES[PATH.x] = POINT.x;
           VALUES[PATH.y] = POINT.y;
         }
@@ -14979,8 +15047,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     }
     write(data) {
       const DATA = bytes(data);
-      const AT = this.reserve(DATA.length);
-      this.bytes.set(DATA, AT);
+      const AT2 = this.reserve(DATA.length);
+      this.bytes.set(DATA, AT2);
       this.length += DATA.length;
       return this;
     }
@@ -15038,7 +15106,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.78.0";
+  var VERSION = "0.79.0";
   var REPLAY_FORMAT_VERSION = "0.3.0-dev";
   var PROTOCOL_VERSION = 3;
   var CHUNK_SIZE = 16384;
@@ -15409,9 +15477,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       this.byteLength = NEXT;
     }
     invalidateAfter(tick) {
-      for (const [T, STATE] of this.records) {
-        if (T > tick) {
-          this.records.delete(T);
+      for (const [T2, STATE] of this.records) {
+        if (T2 > tick) {
+          this.records.delete(T2);
           this.byteLength -= STATE.bytes.length;
         }
       }
@@ -17223,8 +17291,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       const OLDEST = Math.max(0, this.tick - this.profile.stateHistorySize + 1);
       let viewed = null, owned = null;
       for (let i = 0; i < COUNT; i++) {
-        const T = FIRST + i;
-        if (MAP.has(T) || T < OLDEST) {
+        const T2 = FIRST + i;
+        if (MAP.has(T2) || T2 < OLDEST) {
           continue;
         }
         peer.reservedCommands ??= /* @__PURE__ */ new Map();
@@ -17237,29 +17305,29 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           owned = viewed.slice();
         }
         FRAME.input = owned;
-        MAP.set(T, FRAME);
-        peer.reservations?.delete(T);
+        MAP.set(T2, FRAME);
+        peer.reservations?.delete(T2);
         this._window.received++;
-        if (T < this.tick) {
+        if (T2 < this.tick) {
           this._window.late++;
         }
-        const USED = this._used.get(T)?.[peer.index];
-        if (USED && T < this.tick && !frameEqual(USED, INCOMING[i])) {
+        const USED = this._used.get(T2)?.[peer.index];
+        if (USED && T2 < this.tick && !frameEqual(USED, INCOMING[i])) {
           if (this.profile.mode === "lockstep") {
             this._fail("desync-unrecoverable", {
               reason: "conflicting-confirmed-input",
               peerId: peer.id,
-              inputTick: T
+              inputTick: T2
             });
             return;
           }
-          if (!this._baseAt(T)) {
+          if (!this._baseAt(T2)) {
             this._event("history-exhausted", {
-              inputTick: T
+              inputTick: T2
             });
             this.requestResync(Math.min(this.confirmedTick + 1, this.tick));
           } else {
-            this._rollbackFrom = Math.min(this._rollbackFrom, T);
+            this._rollbackFrom = Math.min(this._rollbackFrom, T2);
           }
         }
       }
@@ -17712,20 +17780,20 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       if (this.localFastPath || this.resimulating) {
         return;
       }
-      const T = this._boundaryAtOrBefore(this.confirmedBoundary, this.profile.checksumInterval);
-      if (T <= 0) {
+      const T2 = this._boundaryAtOrBefore(this.confirmedBoundary, this.profile.checksumInterval);
+      if (T2 <= 0) {
         return;
       }
       for (const PEER of this._peers.values()) {
-        if (!PEER.ready || PEER.lastHashQueued >= T) {
+        if (!PEER.ready || PEER.lastHashQueued >= T2) {
           continue;
         }
-        const S = this._interval ? this._baseAt(T) : this._history.get(T);
+        const S = this._interval ? this._baseAt(T2) : this._history.get(T2);
         if (this._interval && (!S || S.tick <= PEER.lastCompared)) {
-          this._event("checkpoint-deferred", { peerId: PEER.id, at: T });
-          PEER.lastHashQueued = T;
+          this._event("checkpoint-deferred", { peerId: PEER.id, at: T2 });
+          PEER.lastHashQueued = T2;
         } else if (S && this._queueHash(PEER, S)) {
-          PEER.lastHashQueued = T;
+          PEER.lastHashQueued = T2;
         }
       }
     }
@@ -18080,21 +18148,21 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
         this._incomingSnapshot = null;
         const REPAIR = this._interval ? this._repairTick(candidate.tick, JOB.current) : -1;
         while (JOB.next < JOB.current) {
-          const T = JOB.next, INPUTS = this._resolve(T);
+          const T2 = JOB.next, INPUTS = this._resolve(T2);
           runSimulationFrame(this.adapter, {
-            tick: T,
+            tick: T2,
             tickRate: this.profile.tickRate,
             inputs: INPUTS,
             resimulating: true,
             recovering: true
           });
-          JOB.inputHash = this._hashInputFrame(T, INPUTS, JOB.inputHash);
+          JOB.inputHash = this._hashInputFrame(T2, INPUTS, JOB.inputHash);
           JOB.commandSequences = executedSequences(JOB.commandSequences, INPUTS);
           const LOCKSTEP = this.profile.mode === "lockstep";
-          if (LOCKSTEP ? this._checkpointDue(T + 1) : T + 1 === REPAIR) {
+          if (LOCKSTEP ? this._checkpointDue(T2 + 1) : T2 + 1 === REPAIR) {
             JOB.state = this._save();
             JOB.staged.push({
-              tick: T + 1,
+              tick: T2 + 1,
               bytes: JOB.state,
               inputHash: JOB.inputHash,
               commandSequences: JOB.commandSequences
@@ -18102,9 +18170,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
             JOB.stageBytes += JOB.state.length;
           }
           if (!LOCKSTEP) {
-            JOB.stagedInputs.push([T, INPUTS]);
+            JOB.stagedInputs.push([T2, INPUTS]);
           }
-          if (!this._recordReplay && T + 1 === this._replay.ticks) {
+          if (!this._recordReplay && T2 + 1 === this._replay.ticks) {
             JOB.replayFinalHash = hashBytes(this._saveView());
           }
           JOB.next++;
@@ -18130,8 +18198,8 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           REPLACEMENT.put(STATE);
         }
         const USED = new Map(this._used);
-        for (const [T, INPUTS] of JOB.stagedInputs) {
-          USED.set(T, INPUTS);
+        for (const [T2, INPUTS] of JOB.stagedInputs) {
+          USED.set(T2, INPUTS);
         }
         this._commandSequences = JOB.commandSequences;
         this._history = REPLACEMENT;
@@ -18254,9 +18322,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       this._usedPruned = Math.max(this._usedPruned, USED_LIMIT);
       for (const PEER of this._peers.values()) {
         if (PEER.reservations) {
-          for (const T of PEER.reservations.keys()) {
-            if (T < OLDEST) {
-              PEER.reservations.delete(T);
+          for (const T2 of PEER.reservations.keys()) {
+            if (T2 < OLDEST) {
+              PEER.reservations.delete(T2);
             }
           }
         }
@@ -18268,9 +18336,9 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           }
         }
         if (PEER.reservationAcks) {
-          for (const T of PEER.reservationAcks.keys()) {
-            if (T < OLDEST) {
-              PEER.reservationAcks.delete(T);
+          for (const T2 of PEER.reservationAcks.keys()) {
+            if (T2 < OLDEST) {
+              PEER.reservationAcks.delete(T2);
             }
           }
         }
@@ -18836,6 +18904,1269 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   });
 
   // dist/deterministic.js
+  var __defProp = Object.defineProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var libm_generated_exports = {};
+  __export(libm_generated_exports, {
+    acos: () => acos,
+    acosh: () => acosh,
+    asin: () => asin,
+    asinh: () => asinh,
+    atan: () => atan,
+    atan2: () => atan2,
+    atanh: () => atanh,
+    cbrt: () => cbrt,
+    cos: () => cos,
+    cosh: () => cosh,
+    exp: () => exp,
+    expm1: () => expm1,
+    hypot: () => hypot3,
+    log: () => log,
+    log10: () => log10,
+    log1p: () => log1p,
+    log2: () => log2,
+    pow: () => pow,
+    sin: () => sin,
+    sinh: () => sinh,
+    tan: () => tan,
+    tanh: () => tanh
+  });
+  var f642 = /* @__PURE__ */ new Float64Array(1);
+  var u322 = new Uint32Array(f642.buffer);
+  var LITTLE2 = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+  var HI2 = LITTLE2 ? 1 : 0;
+  var LO2 = LITTLE2 ? 0 : 1;
+  function high2(x) {
+    f642[0] = x;
+    return u322[HI2];
+  }
+  function low(x) {
+    f642[0] = x;
+    return u322[LO2];
+  }
+  function fromWords2(hi, lo) {
+    u322[HI2] = hi;
+    u322[LO2] = lo;
+    return f642[0];
+  }
+  function withHigh(x, hi) {
+    f642[0] = x;
+    u322[HI2] = hi;
+    return f642[0];
+  }
+  var POW22 = /* @__PURE__ */ new Float64Array(2099);
+  POW22[1074] = 1;
+  for (let i = 1075; i < 2099; i++) POW22[i] = POW22[i - 1] * 2;
+  for (let i = 1073; i >= 0; i--) POW22[i] = POW22[i + 1] / 2;
+  function pow2(n) {
+    return POW22[n + 1074];
+  }
+  function fromHigh(hi) {
+    const e = hi >>> 20 & 2047;
+    if (e === 0 || e === 2047) return fromWords2(hi, 0);
+    const v = (1 + (hi & 1048575) * 95367431640625e-20) * POW22[e - 1023 + 1074];
+    return hi >>> 31 !== 0 ? -v : v;
+  }
+  function clearLow(x) {
+    const hi = high2(x);
+    const e = hi >>> 20 & 2047;
+    if (e === 2047) return x;
+    const part = low(x) * POW22[(e === 0 ? 1 : e) - 1075 + 1074];
+    if (hi >>> 31 === 0) return x - part;
+    const cleared = x + part;
+    return cleared === 0 ? -0 : cleared;
+  }
+  var X1P24 = 16777216;
+  var X1P_24 = 5960464477539063e-23;
+  var X1P54 = 18014398509481984;
+  var X1P10232 = fromWords2(2145386496, 0);
+  var X1P_10222 = fromWords2(1048576, 0);
+  var X1P53 = 9007199254740992;
+  function scalbn(x, n) {
+    let y = x;
+    if (n > 1023) {
+      y *= X1P10232;
+      n -= 1023;
+      if (n > 1023) {
+        y *= X1P10232;
+        n -= 1023;
+        if (n > 1023) n = 1023;
+      }
+    } else if (n < -1022) {
+      y *= X1P_10222 * X1P53;
+      n += 969;
+      if (n < -1022) {
+        y *= X1P_10222 * X1P53;
+        n += 969;
+        if (n < -1022) n = -1022;
+      }
+    }
+    return y * pow2(n);
+  }
+  var TO_INT = 6755399441055744;
+  var INV_PIO2 = 0.6366197723675814;
+  var PIO2_1 = 1.5707963267341256;
+  var PIO2_1T = 6077100506506192e-26;
+  var PIO2_2 = 6077100506303966e-26;
+  var PIO2_2T = 20222662487959506e-37;
+  var PIO2_3 = 20222662487111665e-37;
+  var PIO2_3T = 84784276603689e-45;
+  var REM = /* @__PURE__ */ new Float64Array(2);
+  function medium(x, ix) {
+    const fn = x * INV_PIO2 + TO_INT - TO_INT;
+    const n = fn | 0;
+    let r = x - fn * PIO2_1;
+    let w = fn * PIO2_1T;
+    let y0 = r - w;
+    const ex = ix >>> 20;
+    if (ex - (high2(y0) >>> 20 & 2047) > 16) {
+      let t = r;
+      w = fn * PIO2_2;
+      r = t - w;
+      w = fn * PIO2_2T - (t - r - w);
+      y0 = r - w;
+      if (ex - (high2(y0) >>> 20 & 2047) > 49) {
+        t = r;
+        w = fn * PIO2_3;
+        r = t - w;
+        w = fn * PIO2_3T - (t - r - w);
+        y0 = r - w;
+      }
+    }
+    REM[0] = y0;
+    REM[1] = r - y0 - w;
+    return n;
+  }
+  function near(x, sign, k) {
+    if (sign === 0) {
+      const z2 = x - k * PIO2_1;
+      REM[0] = z2 - k * PIO2_1T;
+      REM[1] = z2 - REM[0] - k * PIO2_1T;
+      return k;
+    }
+    const z = x + k * PIO2_1;
+    REM[0] = z + k * PIO2_1T;
+    REM[1] = z - REM[0] + k * PIO2_1T;
+    return -k;
+  }
+  function remPio2(x) {
+    const hx = high2(x);
+    const sign = hx >>> 31;
+    const ix = hx & 2147483647;
+    if (ix <= 1074752122) {
+      if ((ix & 1048575) === 598523) return medium(x, ix);
+      return near(x, sign, ix <= 1073928572 ? 1 : 2);
+    }
+    if (ix <= 1075594811) {
+      if (ix <= 1075183036) return ix === 1074977148 ? medium(x, ix) : near(x, sign, 3);
+      return ix === 1075388923 ? medium(x, ix) : near(x, sign, 4);
+    }
+    if (ix < 1094263291) return medium(x, ix);
+    if (ix >= 2146435072) {
+      REM[0] = REM[1] = x - x;
+      return 0;
+    }
+    let z = fromWords2(hx & 1048575 | 1046 << 20, low(x));
+    const tx = [
+      0,
+      0,
+      0
+    ];
+    for (let i2 = 0; i2 < 2; i2++) {
+      tx[i2] = z | 0;
+      z = (z - tx[i2]) * X1P24;
+    }
+    tx[2] = z;
+    let i = 2;
+    while (i !== 0 && tx[i] === 0) i--;
+    const ty = [0, 0];
+    const n = remPio2Large(tx.slice(0, i + 1), ty, (ix >> 20) - 1046);
+    if (sign !== 0) {
+      REM[0] = -ty[0];
+      REM[1] = -ty[1];
+      return -n;
+    }
+    REM[0] = ty[0];
+    REM[1] = ty[1];
+    return n;
+  }
+  var IPIO2 = [
+    10680707,
+    7228996,
+    1387004,
+    2578385,
+    16069853,
+    12639074,
+    9804092,
+    4427841,
+    16666979,
+    11263675,
+    12935607,
+    2387514,
+    4345298,
+    14681673,
+    3074569,
+    13734428,
+    16653803,
+    1880361,
+    10960616,
+    8533493,
+    3062596,
+    8710556,
+    7349940,
+    6258241,
+    3772886,
+    3769171,
+    3798172,
+    8675211,
+    12450088,
+    3874808,
+    9961438,
+    366607,
+    15675153,
+    9132554,
+    7151469,
+    3571407,
+    2607881,
+    12013382,
+    4155038,
+    6285869,
+    7677882,
+    13102053,
+    15825725,
+    473591,
+    9065106,
+    15363067,
+    6271263,
+    9264392,
+    5636912,
+    4652155,
+    7056368,
+    13614112,
+    10155062,
+    1944035,
+    9527646,
+    15080200,
+    6658437,
+    6231200,
+    6832269,
+    16767104,
+    5075751,
+    3212806,
+    1398474,
+    7579849,
+    6349435,
+    12618859
+  ];
+  var PIO2 = [
+    1.570796251296997,
+    7549789415861596e-23,
+    5390302529957765e-30,
+    3282003415807913e-37,
+    1270655753080676e-44,
+    12293330898111133e-52,
+    27337005381646456e-60,
+    21674168387780482e-67
+  ];
+  function remPio2Large(x, y, e0) {
+    const jk = 4;
+    const jp = jk;
+    const f = new Array(20).fill(0);
+    const fq = new Array(20).fill(0);
+    const q = new Array(20).fill(0);
+    const iq = new Array(20).fill(0);
+    const jx = x.length - 1;
+    let jv = (e0 - 3) / 24 | 0;
+    if (jv < 0) jv = 0;
+    let q0 = e0 - 24 * (jv + 1);
+    let j = jv - jx;
+    for (let i = 0; i <= jx + jk; i++, j++) f[i] = j < 0 ? 0 : IPIO2[j];
+    for (let i = 0; i <= jk; i++) {
+      let fw2 = 0;
+      for (let k = 0; k <= jx; k++) fw2 += x[k] * f[jx + i - k];
+      q[i] = fw2;
+    }
+    let jz = jk;
+    let z;
+    let n;
+    let ih;
+    for (; ; ) {
+      let i = 0;
+      z = q[jz];
+      for (let k = jz; k > 0; k--) {
+        const fw2 = X1P_24 * z | 0;
+        iq[i] = z - X1P24 * fw2 | 0;
+        z = q[k - 1] + fw2;
+        i++;
+      }
+      z = scalbn(z, q0);
+      z -= 8 * Math.floor(z * 0.125);
+      n = z | 0;
+      z -= n;
+      ih = 0;
+      if (q0 > 0) {
+        i = iq[jz - 1] >> 24 - q0;
+        n += i;
+        iq[jz - 1] = iq[jz - 1] - (i << 24 - q0);
+        ih = iq[jz - 1] >> 23 - q0;
+      } else if (q0 === 0) ih = iq[jz - 1] >> 23;
+      else if (z >= 0.5) ih = 2;
+      if (ih > 0) {
+        n += 1;
+        let carry = 0;
+        for (let k = 0; k < jz; k++) {
+          const v = iq[k];
+          if (carry === 0) {
+            if (v !== 0) {
+              carry = 1;
+              iq[k] = 16777216 - v;
+            }
+          } else iq[k] = 16777215 - v;
+        }
+        if (q0 === 1) iq[jz - 1] = iq[jz - 1] & 8388607;
+        else if (q0 === 2) iq[jz - 1] = iq[jz - 1] & 4194303;
+        if (ih === 2) {
+          z = 1 - z;
+          if (carry !== 0) z -= scalbn(1, q0);
+        }
+      }
+      if (z === 0) {
+        let any = 0;
+        for (let k = jz - 1; k >= jk; k--) any |= iq[k];
+        if (any === 0) {
+          let k = 1;
+          while (iq[jk - k] === 0) k++;
+          for (let m = jz + 1; m <= jz + k; m++) {
+            f[jx + m] = IPIO2[jv + m];
+            let fw2 = 0;
+            for (let l = 0; l <= jx; l++) fw2 += x[l] * f[jx + m - l];
+            q[m] = fw2;
+          }
+          jz += k;
+          continue;
+        }
+      }
+      break;
+    }
+    if (z === 0) {
+      jz -= 1;
+      q0 -= 24;
+      while (iq[jz] === 0) {
+        jz--;
+        q0 -= 24;
+      }
+    } else {
+      z = scalbn(z, -q0);
+      if (z >= X1P24) {
+        const fw2 = X1P_24 * z | 0;
+        iq[jz] = z - X1P24 * fw2 | 0;
+        jz++;
+        q0 += 24;
+        iq[jz] = fw2;
+      } else iq[jz] = z | 0;
+    }
+    let fw = scalbn(1, q0);
+    for (let i = jz; i >= 0; i--) {
+      q[i] = fw * iq[i];
+      fw *= X1P_24;
+    }
+    for (let i = jz; i >= 0; i--) {
+      fw = 0;
+      for (let k = 0; k <= jp && k <= jz - i; k++) fw += PIO2[k] * q[i + k];
+      fq[jz - i] = fw;
+    }
+    fw = 0;
+    for (let i = jz; i >= 0; i--) fw += fq[i];
+    y[0] = ih === 0 ? fw : -fw;
+    fw = fq[0] - fw;
+    for (let i = 1; i <= jz; i++) fw += fq[i];
+    y[1] = ih === 0 ? fw : -fw;
+    return n & 7;
+  }
+  var S1 = -0.16666666666666632;
+  var S2 = 0.00833333333332249;
+  var S3 = -1984126982985795e-19;
+  var S4 = 27557313707070068e-22;
+  var S5 = -25050760253406863e-24;
+  var S6 = 158969099521155e-24;
+  function kSin(x, y, iy) {
+    const z = x * x;
+    const w = z * z;
+    const r = S2 + z * (S3 + z * S4) + z * w * (S5 + z * S6);
+    const v = z * x;
+    if (iy === 0) return x + v * (S1 + z * r);
+    return x - (z * (0.5 * y - v * r) - y - v * S1);
+  }
+  var C1 = 0.0416666666666666;
+  var C2 = -0.001388888888887411;
+  var C3 = 2480158728947673e-20;
+  var C4 = -27557314351390663e-23;
+  var C5 = 2087572321298175e-24;
+  var C6 = -11359647557788195e-27;
+  function kCos(x, y) {
+    const z = x * x;
+    const w = z * z;
+    const r = z * (C1 + z * (C2 + z * C3)) + w * w * (C4 + z * (C5 + z * C6));
+    const hz = 0.5 * z;
+    const v = 1 - hz;
+    return v + (1 - v - hz + (z * r - x * y));
+  }
+  var T = [
+    0.3333333333333341,
+    0.13333333333320124,
+    0.05396825397622605,
+    0.021869488294859542,
+    0.0088632398235993,
+    0.0035920791075913124,
+    0.0014562094543252903,
+    5880412408202641e-19,
+    2464631348184699e-19,
+    7817944429395571e-20,
+    7140724913826082e-20,
+    -18558637485527546e-21,
+    2590730518636337e-20
+  ];
+  var PIO4 = 0.7853981633974483;
+  var PIO4_LO = 3061616997868383e-32;
+  function kTan(x, y, odd) {
+    const hx = high2(x);
+    const big = (hx & 2147483647) >= 1072010280;
+    const negative = hx >>> 31 !== 0;
+    if (big) {
+      if (negative) {
+        x = -x;
+        y = -y;
+      }
+      x = PIO4 - x + (PIO4_LO - y);
+      y = 0;
+    }
+    const z = x * x;
+    const w = z * z;
+    const r0 = T[1] + w * (T[3] + w * (T[5] + w * (T[7] + w * (T[9] + w * T[11]))));
+    const v0 = z * (T[2] + w * (T[4] + w * (T[6] + w * (T[8] + w * (T[10] + w * T[12])))));
+    const s = z * x;
+    const r = y + z * (s * (r0 + v0) + y) + s * T[0];
+    const sum = x + r;
+    if (big) {
+      const sg = 1 - 2 * odd;
+      const v2 = sg - 2 * (x + (r - sum * sum / (sum + sg)));
+      return negative ? -v2 : v2;
+    }
+    if (odd === 0) return sum;
+    const w0 = clearLow(sum);
+    const v = r - (w0 - x);
+    const a = -1 / sum;
+    const a0 = clearLow(a);
+    return a0 + a * (1 + a0 * w0 + a0 * v);
+  }
+  function sin(x) {
+    x = +x;
+    const ix = high2(x) & 2147483647;
+    if (ix <= 1072243195) {
+      if (ix < 1045430272) return x;
+      return kSin(x, 0, 0);
+    }
+    if (ix >= 2146435072) return x - x;
+    const n = remPio2(x);
+    const y0 = REM[0];
+    const y1 = REM[1];
+    switch (n & 3) {
+      case 0:
+        return kSin(y0, y1, 1);
+      case 1:
+        return kCos(y0, y1);
+      case 2:
+        return -kSin(y0, y1, 1);
+      default:
+        return -kCos(y0, y1);
+    }
+  }
+  function cos(x) {
+    x = +x;
+    const ix = high2(x) & 2147483647;
+    if (ix <= 1072243195) {
+      if (ix < 1044816030) return 1;
+      return kCos(x, 0);
+    }
+    if (ix >= 2146435072) return x - x;
+    const n = remPio2(x);
+    const y0 = REM[0];
+    const y1 = REM[1];
+    switch (n & 3) {
+      case 0:
+        return kCos(y0, y1);
+      case 1:
+        return -kSin(y0, y1, 1);
+      case 2:
+        return -kCos(y0, y1);
+      default:
+        return kSin(y0, y1, 1);
+    }
+  }
+  function tan(x) {
+    x = +x;
+    const ix = high2(x) & 2147483647;
+    if (ix <= 1072243195) {
+      if (ix < 1044381696) return x;
+      return kTan(x, 0, 0);
+    }
+    if (ix >= 2146435072) return x - x;
+    const n = remPio2(x);
+    return kTan(REM[0], REM[1], n & 1);
+  }
+  var PIO2_HI = 1.5707963267948966;
+  var PIO2_LO = 6123233995736766e-32;
+  var PS0 = 0.16666666666666666;
+  var PS1 = -0.3255658186224009;
+  var PS2 = 0.20121253213486293;
+  var PS3 = -0.04005553450067941;
+  var PS4 = 7915349942898145e-19;
+  var PS5 = 3479331075960212e-20;
+  var QS1 = -2.403394911734414;
+  var QS2 = 2.0209457602335057;
+  var QS3 = -0.6882839716054533;
+  var QS4 = 0.07703815055590194;
+  var X1P_1202 = fromWords2(946864128, 0);
+  function arcR(z) {
+    return z * (PS0 + z * (PS1 + z * (PS2 + z * (PS3 + z * (PS4 + z * PS5))))) / (1 + z * (QS1 + z * (QS2 + z * (QS3 + z * QS4))));
+  }
+  function asin(x) {
+    x = +x;
+    const hx = high2(x);
+    const ix = hx & 2147483647;
+    if (ix >= 1072693248) {
+      if ((ix - 1072693248 | low(x)) === 0) return x * PIO2_HI + X1P_1202;
+      return 0 / (x - x);
+    }
+    if (ix < 1071644672) {
+      if (ix >= 1048576 && ix < 1045430272) return x;
+      return x + x * arcR(x * x);
+    }
+    const z = (1 - Math.abs(x)) * 0.5;
+    const s = Math.sqrt(z);
+    const r = arcR(z);
+    let y;
+    if (ix >= 1072640819) y = PIO2_HI - (2 * (s + s * r) - PIO2_LO);
+    else {
+      const f = clearLow(s);
+      const c = (z - f * f) / (s + f);
+      y = 0.5 * PIO2_HI - (2 * s * r - (PIO2_LO - 2 * c) - (0.5 * PIO2_HI - 2 * f));
+    }
+    return hx >>> 31 !== 0 ? -y : y;
+  }
+  function acos(x) {
+    x = +x;
+    const hx = high2(x);
+    const ix = hx & 2147483647;
+    if (ix >= 1072693248) {
+      if ((ix - 1072693248 | low(x)) === 0) return hx >>> 31 !== 0 ? 2 * PIO2_HI + X1P_1202 : 0;
+      return 0 / (x - x);
+    }
+    if (ix < 1071644672) {
+      if (ix <= 1012924416) return PIO2_HI + X1P_1202;
+      return PIO2_HI - (x - (PIO2_LO - x * arcR(x * x)));
+    }
+    if (hx >>> 31 !== 0) {
+      const z2 = (1 + x) * 0.5;
+      const s2 = Math.sqrt(z2);
+      const w = arcR(z2) * s2 - PIO2_LO;
+      return 2 * (PIO2_HI - (s2 + w));
+    }
+    const z = (1 - x) * 0.5;
+    const s = Math.sqrt(z);
+    const df = clearLow(s);
+    const c = (z - df * df) / (s + df);
+    return 2 * (df + (arcR(z) * s + c));
+  }
+  var ATANHI = [
+    0.4636476090008061,
+    0.7853981633974483,
+    0.982793723247329,
+    1.5707963267948966
+  ];
+  var ATANLO = [
+    22698777452961687e-33,
+    3061616997868383e-32,
+    13903311031230998e-33,
+    6123233995736766e-32
+  ];
+  var AT = [
+    0.3333333333333293,
+    -0.19999999999876483,
+    0.14285714272503466,
+    -0.11111110405462356,
+    0.09090887133436507,
+    -0.0769187620504483,
+    0.06661073137387531,
+    -0.058335701337905735,
+    0.049768779946159324,
+    -0.036531572744216916,
+    0.016285820115365782
+  ];
+  function atan(x) {
+    x = +x;
+    const hx = high2(x);
+    const negative = hx >>> 31 !== 0;
+    const ix = hx & 2147483647;
+    if (ix >= 1141899264) {
+      if (x !== x) return x;
+      return negative ? -ATANHI[3] : ATANHI[3];
+    }
+    let id;
+    if (ix < 1071382528) {
+      if (ix < 1044381696) return x;
+      id = -1;
+    } else {
+      x = Math.abs(x);
+      if (ix < 1072889856) {
+        if (ix < 1072037888) {
+          id = 0;
+          x = (2 * x - 1) / (2 + x);
+        } else {
+          id = 1;
+          x = (x - 1) / (x + 1);
+        }
+      } else if (ix < 1073971200) {
+        id = 2;
+        x = (x - 1.5) / (1 + 1.5 * x);
+      } else {
+        id = 3;
+        x = -1 / x;
+      }
+    }
+    const z = x * x;
+    const w = z * z;
+    const s1 = z * (AT[0] + w * (AT[2] + w * (AT[4] + w * (AT[6] + w * (AT[8] + w * AT[10])))));
+    const s2 = w * (AT[1] + w * (AT[3] + w * (AT[5] + w * (AT[7] + w * AT[9]))));
+    if (id < 0) return x - x * (s1 + s2);
+    const y = ATANHI[id] - (x * (s1 + s2) - ATANLO[id] - x);
+    return negative ? -y : y;
+  }
+  var PI = 3.141592653589793;
+  var PI_LO = 12246467991473532e-32;
+  function atan2(y, x) {
+    y = +y;
+    x = +x;
+    if (x !== x || y !== y) return x + y;
+    let ix = high2(x);
+    const lx = low(x);
+    let iy = high2(y);
+    const ly = low(y);
+    if ((ix - 1072693248 >>> 0 | lx) === 0) return atan(y);
+    const m = iy >>> 31 & 1 | ix >>> 30 & 2;
+    ix &= 2147483647;
+    iy &= 2147483647;
+    if ((iy | ly) === 0) {
+      if (m < 2) return y;
+      return m === 2 ? PI : -3.141592653589793;
+    }
+    if ((ix | lx) === 0) return m & 1 ? -3.141592653589793 / 2 : PI / 2;
+    if (ix === 2146435072) {
+      if (iy === 2146435072) switch (m) {
+        case 0:
+          return PI / 4;
+        case 1:
+          return -3.141592653589793 / 4;
+        case 2:
+          return 3 * PI / 4;
+        default:
+          return -3 * PI / 4;
+      }
+      switch (m) {
+        case 0:
+          return 0;
+        case 1:
+          return -0;
+        case 2:
+          return PI;
+        default:
+          return -3.141592653589793;
+      }
+    }
+    if (ix + (64 << 20) < iy || iy === 2146435072) return m & 1 ? -3.141592653589793 / 2 : PI / 2;
+    const z = m & 2 && iy + (64 << 20) < ix ? 0 : atan(Math.abs(y / x));
+    switch (m) {
+      case 0:
+        return z;
+      case 1:
+        return -z;
+      case 2:
+        return PI - (z - PI_LO);
+      default:
+        return z - PI_LO - PI;
+    }
+  }
+  var LN2_HI = 0.6931471803691238;
+  var LN2_LO = 19082149292705877e-26;
+  var INVLN2 = 1.4426950408889634;
+  var P1 = 0.16666666666666602;
+  var P2 = -0.0027777777777015593;
+  var P3 = 6613756321437934e-20;
+  var P4 = -16533902205465252e-22;
+  var P5 = 41381367970572385e-24;
+  function exp(x) {
+    x = +x;
+    const hx0 = high2(x);
+    const sign = hx0 >>> 31;
+    const hx = hx0 & 2147483647;
+    if (hx >= 1082532651) {
+      if (x !== x) return x;
+      if (x > 709.782712893384) return x * X1P10232;
+      if (x < -745.1332191019411) return 0;
+    }
+    let hi;
+    let lo;
+    let k;
+    if (hx > 1071001154) {
+      k = hx >= 1072734898 ? INVLN2 * x + (sign === 0 ? 0.5 : -0.5) | 0 : 1 - sign - sign;
+      hi = x - k * LN2_HI;
+      lo = k * LN2_LO;
+      x = hi - lo;
+    } else if (hx > 1043333120) {
+      k = 0;
+      hi = x;
+      lo = 0;
+    } else return 1 + x;
+    const xx = x * x;
+    const c = x - xx * (P1 + xx * (P2 + xx * (P3 + xx * (P4 + xx * P5))));
+    const y = 1 + (x * c / (2 - c) - lo + hi);
+    return k === 0 ? y : scalbn(y, k);
+  }
+  var O_THRESHOLD = 709.782712893384;
+  var Q1 = -0.03333333333333313;
+  var Q2 = 0.0015873015872548146;
+  var Q3 = -793650757867488e-19;
+  var Q4 = 4008217827329362e-21;
+  var Q5 = -20109921818362437e-23;
+  function expm1(x) {
+    x = +x;
+    const hx0 = high2(x);
+    const hx = hx0 & 2147483647;
+    const sign = hx0 >>> 31;
+    if (hx >= 1078159482) {
+      if (x !== x) return x;
+      if (sign !== 0) return -1;
+      if (x > O_THRESHOLD) return x * X1P10232;
+    }
+    let c;
+    let k;
+    if (hx > 1071001154) {
+      let hi;
+      let lo;
+      if (hx < 1072734898) {
+        if (sign === 0) {
+          hi = x - LN2_HI;
+          lo = LN2_LO;
+          k = 1;
+        } else {
+          hi = x + LN2_HI;
+          lo = -19082149292705877e-26;
+          k = -1;
+        }
+      } else {
+        k = INVLN2 * x + (sign !== 0 ? -0.5 : 0.5) | 0;
+        hi = x - k * LN2_HI;
+        lo = k * LN2_LO;
+      }
+      x = hi - lo;
+      c = hi - x - lo;
+    } else if (hx < 1016070144) return x;
+    else {
+      c = 0;
+      k = 0;
+    }
+    const hfx = 0.5 * x;
+    const hxs = x * hfx;
+    const r1 = 1 + hxs * (Q1 + hxs * (Q2 + hxs * (Q3 + hxs * (Q4 + hxs * Q5))));
+    const t = 3 - r1 * hfx;
+    let e = hxs * ((r1 - t) / (6 - x * t));
+    if (k === 0) return x - (x * e - hxs);
+    e = x * (e - c) - c;
+    e -= hxs;
+    if (k === -1) return 0.5 * (x - e) - 0.5;
+    if (k === 1) {
+      if (x < -0.25) return -2 * (e - (x + 0.5));
+      return 1 + 2 * (x - e);
+    }
+    const twopk = pow2(k);
+    if (k < 0 || k > 56) {
+      let y = x - e + 1;
+      y = k === 1024 ? y * 2 * X1P10232 : y * twopk;
+      return y - 1;
+    }
+    const uf = pow2(-k);
+    return k < 20 ? (x - e + (1 - uf)) * twopk : (x - (e + uf) + 1) * twopk;
+  }
+  var LG1 = 0.6666666666666735;
+  var LG2 = 0.3999999999940942;
+  var LG3 = 0.2857142874366239;
+  var LG4 = 0.22222198432149784;
+  var LG5 = 0.1818357216161805;
+  var LG6 = 0.15313837699209373;
+  var LG7 = 0.14798198605116586;
+  var LOG = /* @__PURE__ */ new Float64Array(2);
+  function logReduce(x) {
+    let k = 0;
+    let hx = high2(x);
+    if (hx < 1048576) {
+      k -= 54;
+      x *= X1P54;
+      hx = high2(x);
+    }
+    const shift = (hx + 614242 >>> 20) - 1023;
+    LOG[0] = x * pow2(-shift) - 1;
+    return k + shift;
+  }
+  function logSpecial(x) {
+    return !(x > 0 && x < Infinity) || x === 1;
+  }
+  function logOfSpecial(x) {
+    if (x !== x || x === Infinity) return x;
+    if (x === 0) return -Infinity;
+    if (x < 0) return NaN;
+    return 0;
+  }
+  function log(x) {
+    x = +x;
+    if (logSpecial(x)) return logOfSpecial(x);
+    const k = logReduce(x);
+    const f = LOG[0];
+    const hfsq = 0.5 * f * f;
+    const s = f / (2 + f);
+    const z = s * s;
+    const w = z * z;
+    const t1 = w * (LG2 + w * (LG4 + w * LG6));
+    return s * (hfsq + (z * (LG1 + w * (LG3 + w * (LG5 + w * LG7))) + t1)) + k * LN2_LO - hfsq + f + k * LN2_HI;
+  }
+  function log1p(x) {
+    x = +x;
+    const hx = high2(x);
+    let k = 1;
+    let c = 0;
+    let f = 0;
+    if (hx < 1071284858 || hx >>> 31 !== 0) {
+      if (hx >= 3220176896) {
+        if (x === -1) return -Infinity;
+        return NaN;
+      }
+      if (hx << 1 >>> 0 < 2034237440) return x;
+      if (hx <= 3218259652) {
+        k = 0;
+        f = x;
+      }
+    } else if (hx >= 2146435072) return x;
+    if (k > 0) {
+      const u = 1 + x;
+      k = (high2(u) + 614242 >>> 20) - 1023;
+      if (k < 54) {
+        c = k >= 2 ? 1 - (u - x) : x - (u - 1);
+        c /= u;
+      }
+      f = u * pow2(-k) - 1;
+    }
+    const hfsq = 0.5 * f * f;
+    const s = f / (2 + f);
+    const z = s * s;
+    const w = z * z;
+    const t1 = w * (LG2 + w * (LG4 + w * LG6));
+    return s * (hfsq + (z * (LG1 + w * (LG3 + w * (LG5 + w * LG7))) + t1)) + (k * LN2_LO + c) - hfsq + f + k * LN2_HI;
+  }
+  function logSplit(f) {
+    const hfsq = 0.5 * f * f;
+    const s = f / (2 + f);
+    const z = s * s;
+    const w = z * z;
+    const t1 = w * (LG2 + w * (LG4 + w * LG6));
+    const r = z * (LG1 + w * (LG3 + w * (LG5 + w * LG7))) + t1;
+    const hi = clearLow(f - hfsq);
+    LOG[0] = hi;
+    LOG[1] = f - hi - hfsq + s * (hfsq + r);
+  }
+  var IVLN2HI = 1.4426950407214463;
+  var IVLN2LO = 16751713164886512e-26;
+  function log2(x) {
+    x = +x;
+    if (logSpecial(x)) return logOfSpecial(x);
+    const k = logReduce(x);
+    logSplit(LOG[0]);
+    const hi = LOG[0];
+    const lo = LOG[1];
+    let valHi = hi * IVLN2HI;
+    let valLo = (lo + hi) * IVLN2LO + lo * IVLN2HI;
+    const w = k + valHi;
+    valLo += k - w + valHi;
+    valHi = w;
+    return valLo + valHi;
+  }
+  var IVLN10HI = 0.4342944818781689;
+  var IVLN10LO = 25082946711645275e-27;
+  var LOG10_2HI = 0.30102999566361177;
+  var LOG10_2LO = 3694239077158931e-28;
+  function log10(x) {
+    x = +x;
+    if (logSpecial(x)) return logOfSpecial(x);
+    const k = logReduce(x);
+    logSplit(LOG[0]);
+    const hi = LOG[0];
+    const lo = LOG[1];
+    let valHi = hi * IVLN10HI;
+    const y = k * LOG10_2HI;
+    let valLo = k * LOG10_2LO + (lo + hi) * IVLN10LO + lo * IVLN10HI;
+    const w = y + valHi;
+    valLo += y - w + valHi;
+    valHi = w;
+    return valLo + valHi;
+  }
+  var BP = [1, 1.5];
+  var DP_H = [0, 0.5849624872207642];
+  var DP_L = [0, 1350039202129749e-23];
+  var TWO53 = 9007199254740992;
+  var HUGE = 1e300;
+  var TINY = 1e-300;
+  var L1 = 0.5999999999999946;
+  var L2 = 0.4285714285785502;
+  var L3 = 0.33333332981837743;
+  var L4 = 0.272728123808534;
+  var L5 = 0.23066074577556175;
+  var L6 = 0.20697501780033842;
+  var LG2_ = 0.6931471805599453;
+  var LG2_H = 0.6931471824645996;
+  var LG2_L = -1904654299957768e-24;
+  var OVT = 8008566259537294e-32;
+  var CP = 0.9617966939259756;
+  var CP_H = 0.9617967009544373;
+  var CP_L = -7028461650952758e-24;
+  var IVLN2 = 1.4426950408889634;
+  var IVLN2_H = 1.4426950216293335;
+  var IVLN2_L = 19259629911266175e-24;
+  function pow(x, y) {
+    x = +x;
+    y = +y;
+    if (y !== y) return NaN;
+    if (y === 0) return 1;
+    if (x !== x) return NaN;
+    if ((x === 1 || x === -1) && (y === Infinity || y === -Infinity)) return NaN;
+    const hx = high2(x) | 0;
+    const lx = low(x);
+    const hy = high2(y) | 0;
+    const ly = low(y);
+    let ix = hx & 2147483647;
+    const iy = hy & 2147483647;
+    if (hx === 1072693248 && lx === 0) return 1;
+    let yisint = 0;
+    if (hx < 0) {
+      if (iy >= 1128267776) yisint = 2;
+      else if (iy >= 1072693248) {
+        const k2 = (iy >> 20) - 1023;
+        if (k2 > 20) {
+          const j2 = ly >>> 52 - k2 | 0;
+          if (j2 << 52 - k2 === (ly | 0)) yisint = 2 - (j2 & 1);
+        } else if (ly === 0) {
+          const j2 = iy >> 20 - k2;
+          if (j2 << 20 - k2 === iy) yisint = 2 - (j2 & 1);
+        }
+      }
+    }
+    if (ly === 0) {
+      if (iy === 2146435072) {
+        if (ix >= 1072693248) return hy >= 0 ? y : 0;
+        return hy >= 0 ? 0 : -y;
+      }
+      if (iy === 1072693248) return hy >= 0 ? x : 1 / x;
+      if (hy === 1073741824) return x * x;
+      if (hy === 1071644672 && hx >= 0) return Math.sqrt(x);
+    }
+    let ax = Math.abs(x);
+    if (lx === 0 && (ix === 2146435072 || ix === 0 || ix === 1072693248)) {
+      let z2 = ax;
+      if (hy < 0) z2 = 1 / z2;
+      if (hx < 0) {
+        if ((ix - 1072693248 | yisint) === 0) z2 = NaN;
+        else if (yisint === 1) z2 = -z2;
+      }
+      return z2;
+    }
+    let s = 1;
+    if (hx < 0) {
+      if (yisint === 0) return NaN;
+      if (yisint === 1) s = -1;
+    }
+    let t1;
+    let t2;
+    if (iy > 1105199104) {
+      if (iy > 1139802112) {
+        if (ix <= 1072693247) return hy < 0 ? HUGE * HUGE : TINY * TINY;
+        if (ix >= 1072693248) return hy > 0 ? HUGE * HUGE : TINY * TINY;
+      }
+      if (ix < 1072693247) return hy < 0 ? s * HUGE * HUGE : s * TINY * TINY;
+      if (ix > 1072693248) return hy > 0 ? s * HUGE * HUGE : s * TINY * TINY;
+      const t3 = ax - 1;
+      const w2 = t3 * t3 * (0.5 - t3 * (0.3333333333333333 - t3 * 0.25));
+      const u2 = IVLN2_H * t3;
+      const v2 = t3 * IVLN2_L - w2 * IVLN2;
+      t1 = clearLow(u2 + v2);
+      t2 = v2 - (t1 - u2);
+    } else {
+      let n2 = 0;
+      if (ix < 1048576) {
+        ax *= TWO53;
+        n2 -= 53;
+        ix = high2(ax) | 0;
+      }
+      let shift = (ix >> 20) - 1023;
+      n2 += shift;
+      const j2 = ix & 1048575;
+      let k2;
+      ix = j2 | 1072693248;
+      if (j2 <= 235662) k2 = 0;
+      else if (j2 < 767610) k2 = 1;
+      else {
+        k2 = 0;
+        n2 += 1;
+        shift += 1;
+        ix -= 1048576;
+      }
+      ax *= pow2(-shift);
+      const u2 = ax - BP[k2];
+      const v2 = 1 / (ax + BP[k2]);
+      const ss = u2 * v2;
+      const sh = clearLow(ss);
+      let th = fromHigh((ix >>> 1 | 536870912) + 524288 + (k2 << 18) >>> 0);
+      let tl = ax - (th - BP[k2]);
+      const sl = v2 * (u2 - sh * th - sh * tl);
+      let s2 = ss * ss;
+      let r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * L6)))));
+      r += sl * (sh + ss);
+      s2 = sh * sh;
+      th = clearLow(3 + s2 + r);
+      tl = r - (th - 3 - s2);
+      const u22 = sh * th;
+      const v22 = sl * th + tl * ss;
+      const ph2 = clearLow(u22 + v22);
+      const pl2 = v22 - (ph2 - u22);
+      const zh = CP_H * ph2;
+      const zl = CP_L * ph2 + pl2 * CP + DP_L[k2];
+      const t3 = n2;
+      t1 = clearLow(zh + zl + DP_H[k2] + t3);
+      t2 = zl - (t1 - t3 - DP_H[k2] - zh);
+    }
+    const y1 = clearLow(y);
+    const pl = (y - y1) * t1 + y * t2;
+    let ph = y1 * t1;
+    let z = pl + ph;
+    let j = high2(z) | 0;
+    const i = low(z) | 0;
+    if (j >= 1083179008) {
+      if ((j - 1083179008 | i) !== 0) return s * HUGE * HUGE;
+      if (pl + OVT > z - ph) return s * HUGE * HUGE;
+    } else if ((j & 2147483647) >= 1083231232) {
+      if (((j >>> 0) - 3230714880 | i) !== 0) return s * TINY * TINY;
+      if (pl <= z - ph) return s * TINY * TINY;
+    }
+    const i2 = j & 2147483647;
+    let k = (i2 >> 20) - 1023;
+    let n = 0;
+    if (i2 > 1071644672) {
+      n = j + (1048576 >> k + 1);
+      k = ((n & 2147483647) >> 20) - 1023;
+      const t3 = fromHigh((n & ~(1048575 >> k)) >>> 0);
+      n = (n & 1048575 | 1048576) >> 20 - k;
+      if (j < 0) n = -n;
+      ph -= t3;
+    }
+    const t = clearLow(pl + ph);
+    const u = t * LG2_H;
+    const v = (pl - (t - ph)) * LG2_ + t * LG2_L;
+    z = u + v;
+    const w = v - (z - u);
+    const tt = z * z;
+    const tt1 = z - tt * (P1 + tt * (P2 + tt * (P3 + tt * (P4 + tt * P5))));
+    z = 1 - (z * tt1 / (tt1 - 2) - (w + z * w) - z);
+    return s * scalbn(z, n);
+  }
+  var B1 = 715094163;
+  var B2 = 696219795;
+  var CB_C = 0.5428571428571428;
+  var CB_D = -0.7053061224489796;
+  var CB_E = 1.4142857142857144;
+  var CB_F = 1.6071428571428572;
+  var CB_G = 0.35714285714285715;
+  function cbrt(x) {
+    x = +x;
+    let hx = high2(x);
+    const sign = hx & 2147483648;
+    hx &= 2147483647;
+    if (hx >= 2146435072) return x + x;
+    if ((hx | low(x)) === 0) return x;
+    x = Math.abs(x);
+    let t;
+    if (hx < 1048576) {
+      t = X1P54 * x;
+      t = withHigh(t, Math.floor(high2(t) / 3) + B2);
+    } else t = fromHigh(Math.floor(hx / 3) + B1);
+    let r = t * t / x;
+    let s = CB_C + r * t;
+    t *= CB_G + CB_F / (s + CB_E + CB_D / s);
+    t = fromHigh(high2(t) + 1);
+    s = t * t;
+    r = x / s;
+    const w = t + t;
+    r = (r - t) / (w + r);
+    t = t + t * r;
+    return sign !== 0 ? -t : t;
+  }
+  var SPLIT2 = 134217729;
+  var X1P7002 = fromWords2(1806696448, 0);
+  var X1P_7002 = fromWords2(338690048, 0);
+  function hypot22(x, y) {
+    x = Math.abs(x);
+    y = Math.abs(y);
+    if (x === Infinity || y === Infinity) return Infinity;
+    if (x !== x || y !== y) return NaN;
+    if (x < y) {
+      const swap = x;
+      x = y;
+      y = swap;
+    }
+    if (y === 0) return x;
+    const ex = high2(x) >>> 20;
+    const ey = high2(y) >>> 20;
+    if (ex - ey > 64) return x + y;
+    let z = 1;
+    if (ex > 1533) {
+      z = X1P7002;
+      x *= X1P_7002;
+      y *= X1P_7002;
+    } else if (ey < 573) {
+      z = X1P_7002;
+      x *= X1P7002;
+      y *= X1P7002;
+    }
+    let c = x * SPLIT2;
+    const xhi = x - c + c;
+    const xlo = x - xhi;
+    const hx = x * x;
+    const lx = xhi * xhi - hx + 2 * xhi * xlo + xlo * xlo;
+    c = y * SPLIT2;
+    const yhi = y - c + c;
+    const ylo = y - yhi;
+    const hy = y * y;
+    const ly = yhi * yhi - hy + 2 * yhi * ylo + ylo * ylo;
+    return z * Math.sqrt(ly + lx + hy + hx);
+  }
+  function hypot3(...values) {
+    if (values.length === 2) return hypot22(+values[0], +values[1]);
+    let sum = 0;
+    for (const value of values) sum = hypot22(sum, +value);
+    return sum;
+  }
+  var KLN22 = fromWords2(1083580518, 354082187);
+  var EXPO2_SCALE2 = fromWords2(2044 << 20, 0);
+  function expo2(x) {
+    return exp(x - KLN22) * EXPO2_SCALE2 * EXPO2_SCALE2;
+  }
+  function sinh(x) {
+    x = +x;
+    const h = high2(x) >>> 31 !== 0 ? -0.5 : 0.5;
+    const absx = Math.abs(x);
+    const w = high2(absx);
+    if (w < 1082535490) {
+      const t = expm1(absx);
+      if (w < 1072693248) {
+        if (w < 1072693248 - (26 << 20)) return x;
+        return h * (2 * t - t * t / (t + 1));
+      }
+      return h * (t + t / (t + 1));
+    }
+    return 2 * h * expo2(absx);
+  }
+  function cosh(x) {
+    x = Math.abs(+x);
+    const w = high2(x);
+    if (w < 1072049730) {
+      if (w < 1072693248 - (26 << 20)) return 1;
+      const t = expm1(x);
+      return 1 + t * t / (2 * (1 + t));
+    }
+    if (w < 1082535490) {
+      const t = exp(x);
+      return 0.5 * (t + 1 / t);
+    }
+    return expo2(x);
+  }
+  function tanh(x) {
+    x = +x;
+    const jx = high2(x);
+    const ix = jx & 2147483647;
+    const negative = jx >>> 31 !== 0;
+    if (ix >= 2146435072) return negative ? 1 / x - 1 : 1 / x + 1;
+    let z;
+    if (ix < 1077280768) {
+      if (ix < 1015021568) return x * (1 + x);
+      if (ix >= 1072693248) z = 1 - 2 / (expm1(2 * Math.abs(x)) + 2);
+      else {
+        const t = expm1(-2 * Math.abs(x));
+        z = -t / (t + 2);
+      }
+    } else z = 1;
+    return negative ? -z : z;
+  }
+  var LN2 = 0.6931471805599453;
+  function asinh(x) {
+    x = +x;
+    const hx = high2(x);
+    const e = hx >>> 20 & 2047;
+    const negative = hx >>> 31 !== 0;
+    x = Math.abs(x);
+    if (e >= 1049) x = log(x) + LN2;
+    else if (e >= 1024) x = log(2 * x + 1 / (Math.sqrt(x * x + 1) + x));
+    else if (e >= 997) x = log1p(x + x * x / (Math.sqrt(x * x + 1) + 1));
+    return negative ? -x : x;
+  }
+  function acosh(x) {
+    x = +x;
+    const e = high2(x) >>> 20 & 2047;
+    if (e < 1024) return log1p(x - 1 + Math.sqrt((x - 1) * (x - 1) + 2 * (x - 1)));
+    if (e < 1049) return log(2 * x - 1 / (x + Math.sqrt(x * x - 1)));
+    return log(x) + LN2;
+  }
+  function atanh(x) {
+    x = +x;
+    const hx = high2(x);
+    const e = hx >>> 20 & 2047;
+    const negative = hx >>> 31 !== 0;
+    let y = Math.abs(x);
+    if (e < 1022) {
+      if (e >= 991) y = 0.5 * log1p(2 * y + 2 * y * y / (1 - y));
+    } else y = 0.5 * log1p(2 * (y / (1 - y)));
+    return negative ? -y : y;
+  }
+  var DETERMINISTIC_MATH = Object.freeze({
+    E: Math.E,
+    LN10: Math.LN10,
+    LN2: Math.LN2,
+    LOG10E: Math.LOG10E,
+    LOG2E: Math.LOG2E,
+    PI: Math.PI,
+    SQRT1_2: Math.SQRT1_2,
+    SQRT2: Math.SQRT2,
+    abs: Math.abs,
+    ceil: Math.ceil,
+    clz32: Math.clz32,
+    floor: Math.floor,
+    fround: Math.fround,
+    imul: Math.imul,
+    max: Math.max,
+    min: Math.min,
+    round: Math.round,
+    sign: Math.sign,
+    sqrt: Math.sqrt,
+    trunc: Math.trunc,
+    ...libm_generated_exports
+  });
   function integer3(value, name, min = 0, max = 4294967295) {
     if (!Number.isSafeInteger(value) || value < min || value > max) {
       throw new RangeError(name);
@@ -19923,6 +21254,52 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
     once: true
   });
 })();
+/*!
+MIT License
+
+Copyright (c) 2026 The Hopple authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+
+The functions in src/math.ts are a port of the FreeBSD msun library, by way of
+musl and Rust's libm, and carry its notice:
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+*/
+/*!
+* @hopple/deterministic's math is a port of the FreeBSD msun library, by way
+* of musl and Rust's libm, and carries its notice:
+*
+* Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+*
+* Developed at SunPro, a Sun Microsystems, Inc. business.
+* Permission to use, copy, modify, and distribute this
+* software is freely granted, provided that this notice
+* is preserved.
+*/
 
 </script>
 </html>
