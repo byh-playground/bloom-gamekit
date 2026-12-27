@@ -1,4 +1,5 @@
-import { expireReplays, replayCutoff } from './retention.js';
+import { readStorage } from './storage-reader.js';
+import { admission, maintainStorage, replayCutoff } from './retention.js';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import {
     SCHEMA_VERSION,
@@ -278,14 +279,26 @@ async function receiveBatch(request, env) {
              SELECT ?1, ?3, ?4, ?5, ?6 WHERE ${SAME_GAME}`,
         ).bind(SESSION_ID, GAME, batch.seq, RECEIVED_AT, batch.playMs, JSON.stringify(batch.events)),
     ];
+    if (batch.matches.some((match) => match.replay != null)) {
+        await admission(env.DB);
+    }
     for (const MATCH of batch.matches) {
+        if (MATCH.replay != null) {
+            STATEMENTS.push(
+                env.DB.prepare(
+                    `UPDATE storage_state SET skipped=skipped+1 WHERE singleton=1 AND paused=1
+                AND ${SAME_GAME} AND NOT EXISTS (SELECT 1 FROM matches WHERE match_id=?3)`,
+                ).bind(SESSION_ID, GAME, MATCH.matchId),
+            );
+        }
         // 멀티플레이는 참가자마다 같은 matchId로 보냅니다. 먼저 도착한 하나만 남깁니다.
         // client_ended_at은 클라이언트가 recordMatch한 시각(match.t, 클라이언트 시계) 원본입니다.
         STATEMENTS.push(
             env.DB.prepare(
                 `INSERT OR IGNORE INTO matches
                      (match_id, session_id, mode, seed, players, summary, replay, recorded_at, client_ended_at)
-                 SELECT ?3, ?1, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${SAME_GAME}`,
+                 SELECT ?3, ?1, ?4, ?5, ?6, ?7,
+                    CASE WHEN (SELECT paused FROM storage_state WHERE singleton=1)=1 THEN 'null' ELSE ?8 END, ?9, ?10 WHERE ${SAME_GAME}`,
             ).bind(
                 SESSION_ID,
                 GAME,
@@ -673,6 +686,10 @@ export class MetricsReader extends WorkerEntrypoint {
         return ROW ? { ...replayMetadata(ROW), replay: JSON.parse(ROW.replay) } : null;
     }
 
+    async storage(resource) {
+        return readStorage(this.env.DB, resource);
+    }
+
     async report(query) {
         const { identity: IDENTITY, range: RANGE } = readReportQuery(this.env, query);
         const [STATS, DAILY] = await Promise.all([
@@ -685,7 +702,7 @@ export class MetricsReader extends WorkerEntrypoint {
 
 export default {
     async scheduled(_event, env) {
-        await expireReplays(env.DB);
+        await maintainStorage(env.DB);
     },
     async fetch(request, env) {
         const URL_VALUE = new URL(request.url);
