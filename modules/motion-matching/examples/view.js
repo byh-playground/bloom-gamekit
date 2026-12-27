@@ -104,8 +104,7 @@ export function createView(canvas, onTarget) {
         const FRAME = result.frames[i];
         if (current !== result) {
             current = result;
-            PAD.position.copy(result.target);
-            PAD.position.y += result.height;
+
             for (const [J, KEY] of ['aim', 'foot'].entries()) {
                 const LINE = TRACKS[J];
                 LINE.geometry.dispose();
@@ -122,6 +121,8 @@ export function createView(canvas, onTarget) {
             part.position.copy(FRAME.parts[j].p);
             part.quaternion.copy(FRAME.parts[j].q);
         });
+        PAD.position.copy(FRAME.pad);
+        PAD.position.y += result.height;
         PAD.material.color.setHex(FRAME.hit ? 0x49ed92 : 0xff5739);
         render();
     }

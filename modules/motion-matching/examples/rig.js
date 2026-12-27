@@ -61,7 +61,7 @@ function pose(channels, side) {
 function local(part, point) {
     return point.clone().sub(part.center).applyQuaternion(part.rotation.clone().invert());
 }
-export function simulate(samples, side, target) {
+export function simulate(samples, side, target, options = {}) {
     const WORLD = new RAPIER.World(V(0, -9.81));
     try {
         WORLD.timestep = 1 / HZ;
@@ -69,12 +69,19 @@ export function simulate(samples, side, target) {
         const MAT = WORLD.createCollider(
             RAPIER.ColliderDesc.cuboid(4, 0.04, 4).setTranslation(0, -0.04, 0).setCollisionGroups(0x20001),
         );
-        const PAD = WORLD.createCollider(
-            RAPIER.ColliderDesc.ball(MITT_RADIUS)
-                .setTranslation(target.x, target.y + HEIGHT, target.z)
-                .setCollisionGroups(0x40001)
-                .setSensor(true),
-        );
+        const BALL = options.ball
+            ? WORLD.createRigidBody(
+                  RAPIER.RigidBodyDesc.dynamic()
+                      .setTranslation(target.x, target.y + HEIGHT, target.z)
+                      .setGravityScale(0)
+                      .setLinvel(0, 0, options.speed ?? 0)
+                      .setCcdEnabled(true),
+              )
+            : null;
+        const SHAPE = RAPIER.ColliderDesc.ball(MITT_RADIUS).setCollisionGroups(0x40001);
+        const PAD = BALL
+            ? WORLD.createCollider(SHAPE.setMass(0.32).setRestitution(0.42), BALL)
+            : WORLD.createCollider(SHAPE.setTranslation(target.x, target.y + HEIGHT, target.z).setSensor(true));
         const BODIES = [];
         for (const [I, P] of START.entries()) {
             const BODY = WORLD.createRigidBody(
@@ -97,7 +104,26 @@ export function simulate(samples, side, target) {
             BODIES.push(BODY);
         }
         const FRAMES = [];
-        for (const { channels: CHANNELS, phase: PHASE } of samples) {
+        let errorZ = 0,
+            velocityZ = 0;
+        for (const SAMPLE of samples) {
+            const TICK = FRAMES.length;
+            const CHEST = BODIES[1];
+            if (options.impulse && TICK === (options.tick ?? 12)) {
+                CHEST.applyImpulse(V(0, 0, options.impulse), true);
+            }
+            const OBS = { errorZ, velocityZ: velocityZ + (CHEST.linvel().z - (FRAMES.at(-1)?.vz ?? 0)) };
+            const {
+                channels: CHANNELS,
+                phase: PHASE,
+                pad: POINT_TARGET = target,
+                residual: RESIDUAL = 0,
+                id: ID,
+            } = typeof SAMPLE === 'function' ? SAMPLE(OBS) : SAMPLE;
+            if (!BALL) {
+                PAD.setTranslation(V(POINT_TARGET.x, POINT_TARGET.y + HEIGHT, POINT_TARGET.z));
+            }
+
             const GOALS = pose(CHANNELS, side);
             for (const [I, B] of BODIES.entries()) {
                 const GOAL = GOALS[I];
@@ -106,10 +132,21 @@ export function simulate(samples, side, target) {
                     .multiplyScalar(96 * (DELTA.w < 0 ? -1 : 1))
                     .clampLength(0, 28);
                 const VELOCITY = GOAL.center.clone().sub(B.translation()).multiplyScalar(43).clampLength(0, 12);
-                B.applyImpulse(VELOCITY.sub(B.linvel()).multiplyScalar(B.mass() * 0.6), true);
+                const CONTROL = VELOCITY.sub(B.linvel()).multiplyScalar(B.mass() * 0.6);
+                if (I === 1) {
+                    CONTROL.z *= 0.12;
+                    CONTROL.z += RESIDUAL;
+                }
+                if (I === 0) {
+                    CONTROL.z -= RESIDUAL;
+                }
+                B.applyImpulse(CONTROL, true);
                 B.setAngvel(V().copy(B.angvel()).lerp(OMEGA, 0.65), true);
             }
             WORLD.step();
+            const LAST = errorZ;
+            errorZ = CHEST.translation().z - GOALS[1].center.z;
+            velocityZ = (errorZ - LAST) * HZ;
             const PARTS = BODIES.map((b, i) => ({
                 p: b.translation(),
                 q: b.rotation(),
@@ -119,7 +156,14 @@ export function simulate(samples, side, target) {
             const FOOT = V().copy(PARTS[5].p);
             FOOT.y -= HEIGHT;
             const SUPPORT = BODIES[8].collider(0);
-            const CONTACT = WORLD.intersectionPair(PAD, BODIES[5].collider(0));
+            const POINT = BALL
+                ? V()
+                      .copy(BALL.translation())
+                      .sub(V(0, HEIGHT, 0))
+                : POINT_TARGET;
+            const CONTACT = BALL
+                ? PAD.contactCollider(BODIES[5].collider(0), 0.003) != null
+                : WORLD.intersectionPair(PAD, BODIES[5].collider(0));
             const COM = V();
             let mass = 0;
             for (const B of BODIES) {
@@ -129,13 +173,19 @@ export function simulate(samples, side, target) {
             COM.divideScalar(mass);
             FRAMES.push({
                 parts: PARTS,
+                errorZ,
+                vz: CHEST.linvel().z,
+                pad: POINT,
+                ballSpeed: BALL?.linvel().x ?? 0,
+                id: ID,
+                residual: RESIDUAL,
                 com: COM,
                 foot: FOOT,
                 aim: V(CHANNELS[0], CHANNELS[1], CHANNELS[2] * side),
                 phase: PHASE,
                 hit: CONTACT,
                 grounded: SUPPORT.contactCollider(MAT, 0.015) != null,
-                error: FOOT.distanceTo(target),
+                error: FOOT.distanceTo(POINT),
             });
         }
         return FRAMES;

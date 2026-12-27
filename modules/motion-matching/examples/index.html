@@ -221,7 +221,7 @@
                     <small>BLOOM / GAMEKIT</small>
                     <h1>동작 신경망 연구소</h1>
                 </div>
-                <strong>태권도</strong>
+                <strong>3D · 태권도</strong>
             </header>
             <article>
                 <div class="panel">
@@ -235,10 +235,12 @@
                     </div>
                     <nav>
                         <button data-kick="front">앞차기</button><button data-kick="side">옆차기</button
-                        ><button data-kick="round">돌려차기</button><button data-kick="">자동</button>
+                        ><button data-kick="round">돌려차기</button><button data-kick="axe">내려차기</button
+                        ><button data-kick="">자동</button>
                     </nav>
                     <section>
-                        <span id="status" aria-live="polite">모델 학습 중…</span><button id="play">다시 차기</button>
+                        <span id="status" aria-live="polite">모델 불러오는 중…</span
+                        ><button id="play">다시 차기</button>
                     </section>
                     <div class="time">
                         <input id="time" type="range" min="0" max="100" value="0" aria-label="동작 프레임" />
@@ -250,7 +252,23 @@
                     </section>
                 </div>
                 <aside>
-                    <h2>동작 후보</h2>
+                    <h2>실험 조건</h2>
+                    <select id="task" aria-label="표적">
+                        <option value="pad">고정 미트</option>
+                        <option value="move">이동 미트</option>
+                        <option value="ball">이동 공 · 전방 킥</option>
+                    </select>
+                    <select id="mode" aria-label="제어 방식">
+                        <option value="loop">잔차 제어 + 재검색</option>
+                        <option value="control">잔차 제어</option>
+                        <option value="off">잔차·재검색·방향 점수 끔</option>
+                    </select>
+                    <label
+                        >몸통 충격 <output id="forceValue"></output
+                        ><input id="force" type="range" min="-64" max="64" step="8" value="0"
+                    /></label>
+                    <p id="stats" aria-live="polite"></p>
+                    <h2>첫 동작 후보</h2>
                     <div id="scores"></div>
                     <select aria-label="동작 선택" id="forced">
                         <option value="">자동 선택</option>
@@ -264,20 +282,15 @@
                         ><input type="range" id="depth" min="-45" max="45" value="12"
                     /></label>
                     <hr />
-                    <h2>모델 비교</h2>
-                    <p id="stats"></p>
-                    <nav>
-                        <select aria-label="은닉층 크기" id="width">
-                            <option>12</option>
-                            <option selected>48</option>
-                            <option>96</option></select
-                        ><button class="primary" id="train">다시 학습</button>
-                    </nav>
+                    <small id="modelInfo">외부 학습 모델</small>
                     <nav><button id="save">모델 저장</button><button id="open">모델 열기</button></nav>
                     <input id="file" type="file" accept=".json" hidden />
                 </aside>
             </article>
-            <p class="hint">Rapier 3D · 15개 강체와 14개 관절 · 발과 미트 센서가 겹치면 접촉으로 기록합니다.</p>
+            <p class="hint">
+                Rapier 3D · 15개 강체와 14개 관절 · 미트는 센서, 공은 중력 없이 횡이동하는 0.32 kg 강체입니다. 매 시도는
+                기본 자세에서 시작합니다.
+            </p>
         </main>
         <script type="module" src="./lab.js"></script>
     </body>
