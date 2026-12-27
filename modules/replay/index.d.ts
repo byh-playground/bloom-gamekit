@@ -53,6 +53,8 @@ export interface ReplayTimeline<Event extends ReplayEvent> {
     truncated: boolean;
 }
 export function replayTimeline(replay: TimelineReplay): ReplayTimeline<ReplayInputEvent>;
+/** GameReplayRecorder 기록만 해제하고, 다른 형식은 그대로 반환한다. */
+export function decodeGameReplay(replay: unknown): Promise<unknown>;
 export interface ReplayRecord<Data = TimelineReplay> {
     id: string;
     mode: string;

@@ -1,4 +1,5 @@
 import { checkDuration, replayTimeline } from './timeline.js';
+import { decodeGameReplay } from '../metrics/game-replay.js';
 
 const PROTOCOL = 1;
 
@@ -58,8 +59,10 @@ export function installReplayPlayer({ describe, timeline, simulate, draw, width,
         }
     }
 
-    async function open(record) {
+    async function open(input) {
+        let record;
         try {
+            record = { ...input, replay: await decodeGameReplay(input.replay) };
             const TRACK = presentation(record, describe, timeline);
             duration = TRACK.seconds;
             self.postMessage(TRACK);

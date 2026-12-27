@@ -42,6 +42,10 @@ export class InputLogRecorder extends MatchRecorder {
     readonly frames: { tick: number; input: unknown }[];
     input(tick: number, input: unknown): void;
 }
+export class GameReplayRecorder extends MatchRecorder {
+    /** JSON 및 중첩 Uint8Array를 압축한다. 경기마다 한 번 성공한 뒤 recordMatch로 전송한다. */
+    prepare(payload: unknown): Promise<void>;
+}
 export class SessionReplayRecorder extends MatchRecorder {
     /** rollback `Session` 또는 `recordReplay: true`인 `RoomSession`. */
     constructor(options: MatchRecorderOptions & { session: { exportReplay(): { seed: unknown; players: unknown[] } } });

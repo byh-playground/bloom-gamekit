@@ -34,3 +34,4 @@ export function playReplay({ adapter, replay, simulationVersion = replay?.simula
 }
 export { replayTimeline } from './timeline.js';
 export { installReplayPlayer } from './player.js';
+export { decodeGameReplay } from '../metrics/game-replay.js';

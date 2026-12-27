@@ -31,7 +31,7 @@ if (RESULT.hash !== REPLAY.hash) throw new Error('replay mismatch');
 
 기존 replay를 같은 게임 adapter로 재생하고 최종 tick/hash를 반환합니다. 기록은 rollback session의 exportReplay()가 소유합니다.
 
-공개 API는 `playReplay`, `replayChanges`, `replayTimeline`, `installReplayPlayer`입니다. 외부 import가 없는 `dist/replay.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
+브라우저 API는 `playReplay`, `replayChanges`, `replayTimeline`, `installReplayPlayer`, `decodeGameReplay`입니다. 외부 import가 없는 `dist/replay.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다. 게시 파일을 만드는 Node.js 전용 도구는 `dist/replay-build.mjs`입니다.
 
 기존 rollback-netcode의 동일 함수를 책임별로 이동했습니다. [공개 타입](./index.d.ts), [개발 계약](../rollback/CONTRACT.md), [상세 사용법과 이전](../rollback/docs/api-migration.md)을 따릅니다. 이 모듈은 게임 규칙·권위 상태를 정의하지 않습니다.
 
@@ -83,3 +83,41 @@ installReplayPlayer({
 | 게임 → 호스트 | error    | 시간축 오류는 format, 최종 상태 불일치는 hash, 나머지 재현 오류는 simulation입니다. 상태가 맞지 않으면 시간축은 남고 프레임은 보내지 않습니다. |
 
 메시지 규격 1, 기록의 version, 게임의 simulationVersion, SDK 배포 버전은 각각 독립적으로 관리합니다.
+
+## 게임 고유 기록의 압축
+
+세션이 직접 내보내는 기록에는 기존 `SessionReplayRecorder`를 사용합니다. 게임 고유 형식에는 [metrics](../metrics/README.md)의 `GameReplayRecorder`를 선택합니다.
+
+```js
+import { GameReplayRecorder } from './metrics.js';
+
+const recorder = metrics.beginMatch({ mode, matchId, seed, players }, GameReplayRecorder);
+// 경기 종료 시 게임이 확정한 초기 상태, 입력과 검증값을 한 번 압축한다.
+await recorder.prepare({ initialState, inputs, commands, tick, hash, simulationVersion });
+await metrics.recordMatch(recorder, { winner });
+```
+
+`prepare`는 일반 JSON과 내부의 `Uint8Array`를 지원합니다. 바이트 배열은 전송 규격의 `{ $bytes: base64 }`로 변환하므로 이 형태를 게임 필드로 쓰지 않습니다. 압축 전 JSON의 UTF-8 크기는 최대 8 MiB, gzip과 base64를 거친 `{ format: 'gamekit-replay-gzip-v1', bytes, data }` 전체는 최대 900,000바이트입니다. 준비 중이거나 이미 성공한 기록은 다시 준비할 수 없습니다. 준비가 완료되기 전에 전송하면 오류가 발생합니다.
+
+`installReplayPlayer`는 이 형식만 시간축 생성 전에 풀어 `timeline`과 `simulate`에 같은 기록을 전달합니다. 개별 진단 도구에서는 `await decodeGameReplay(record.replay)`로 같은 결과를 얻습니다. 길이, gzip, JSON 또는 바이트 인코딩이 손상되면 Worker가 `format` 오류를 보고하고 재생을 중단합니다. 게임은 별도로 시뮬레이션의 호환성, 입력 범위와 최종 검증값을 확인합니다.
+
+## 빌드별 Worker 게시
+
+게임 CI에서 [월드 리플레이 규격 1](https://github.com/byh-playground/bloom-world/blob/main/management/replay.md)에 맞춰 배포 폴더를 갱신합니다. `entry`에는 게임이 번들한 독립 실행 Worker의 코드 문자열 또는 UTF-8 바이트를 넣습니다. 게임과 검증 함수가 사용하는 물리 엔진, 수치 구현과 규칙을 같은 빌드로 고정합니다.
+
+```js
+import { buildReplay } from './replay-build.mjs';
+import { readFile } from 'node:fs/promises';
+
+await buildReplay({
+    directory: new URL('./site/replay/', import.meta.url),
+    gameId,
+    version,
+    simulationVersion,
+    sdk,
+    revision,
+    entry: await readFile(workerBundlePath),
+});
+```
+
+`version`은 수집 세션의 `build`와 같은 제품 버전입니다. `sdk`와 `revision`은 각각 GameKit 배포본과 게임 소스의 40자리 소문자 Git 커밋입니다. 이전 `replay/` 폴더를 보존한 상태에서 실행하세요. 도구는 이전 파일과 해시를 검증하고 중복 제품 버전을 거부합니다. 최대 8 MiB의 번들을 내용 해시 이름으로 추가한 뒤 최대 1 MiB의 `manifest.json`을 교체하고 전체 목록을 반환합니다. 경기 데이터나 관리자 인증 정보는 공개 폴더에 넣지 않습니다.
