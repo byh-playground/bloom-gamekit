@@ -6,6 +6,8 @@
 
 - rollback 세션이 기록한 경기(`session.exportReplay()`)를 같은 게임 adapter로 **처음부터 다시 실행해 최종 tick·hash를 확인**하고 싶을 때.
 
+- 같은 게임의 여러 버전을 지원하는 관리 도구에서 입력을 탐색하고 검증된 경기를 다시 볼 때.
+
 ## 쓰는 모양
 
 쓰는 게임이 아직 없습니다. [rollback 브라우저 시험](../rollback/tests/browser.html)에서 줄였습니다.
@@ -29,7 +31,7 @@ if (RESULT.hash !== REPLAY.hash) throw new Error('replay mismatch');
 
 기존 replay를 같은 게임 adapter로 재생하고 최종 tick/hash를 반환합니다. 기록은 rollback session의 exportReplay()가 소유합니다.
 
-공개 API: `playReplay`. 외부 import가 없는 `dist/replay.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
+공개 API는 `playReplay`, `replayChanges`, `replayTimeline`, `installReplayPlayer`입니다. 외부 import가 없는 `dist/replay.js` 하나로 사용할 수 있습니다. 도구 설치나 다른 모듈 초기화는 필요하지 않습니다.
 
 기존 rollback-netcode의 동일 함수를 책임별로 이동했습니다. [공개 타입](./index.d.ts), [개발 계약](../rollback/CONTRACT.md), [상세 사용법과 이전](../rollback/docs/api-migration.md)을 따릅니다. 이 모듈은 게임 규칙·권위 상태를 정의하지 않습니다.
 
@@ -44,3 +46,40 @@ SDK 제품 버전은 내부 공유 version.js 한 곳에서 관리합니다. rep
 ## 입력 탐색
 
 `replayChanges(segment)`는 전체 프레임을 만들지 않고 변경된 입력의 tick, 참가자 순번(player), 입력 바이트(input)를 순서대로 반환합니다. 월드 시간축과 `playReplay`가 같은 형식 판독기를 사용합니다. 직렬화된 바이트는 지표 모듈의 reviveBytes로 복원한 뒤 전달합니다. 입력이 잘리거나 종료 tick 범위를 벗어나면 중단합니다.
+
+## 게임이 제공하는 재생 Worker
+
+버전 선택과 입력 해석은 게임이 맡습니다. 호스트가 선택한 기록 한 건만 전용 Worker에 넘깁니다. 게임은 고정된 시뮬레이터로 최종 상태를 확인한 뒤 렌더러가 사용할 데이터를 반환합니다. 아래는 해당 게임에 맞는 함수를 연결하는 예입니다.
+
+```js
+import { installReplayPlayer } from './replay.js';
+installReplayPlayer({
+    width: 1280,
+    height: 720,
+    legend: '선수 위치와 점수',
+    describe: (event, record) => describeInput(event, record.build),
+    async simulate(record) {
+        const result = await runMatch(record);
+        if (!result.verified) throw Error('hash');
+        return result;
+    },
+    draw: (canvas, result, seconds) => drawCourt(canvas, result, seconds),
+});
+```
+
+`replayTimeline`은 세션 하나 또는 `segments`를 포함하는 경기의 입력 변화와 명령을 읽습니다. 바이트는 Uint8Array와 지표 모듈의 `$bytes` 형식을 지원합니다. `events`의 각 원소는 경기 시작부터 흐른 초(time), 전역 tick, 구간 안 참가자 순번(player, 1부터), 입력 또는 명령 바이트(data), 명령 여부(action)를 담습니다. `truncated`가 참이면 저장 예산 한도에 의해 끝이 잘린 기록입니다. 시간축은 24시간, 512개 구간, 구간별 64명, 참가자별 틱의 합 100만, 입력과 명령 15만 건까지 읽습니다.
+
+게임이 `timeline(record)`을 직접 제공하면 `describe`와 기본 판독기를 대체합니다. `{ seconds, events, truncated }`를 반환하며 이벤트는 시각순으로 `{ time, tick, action, label }`을 채웁니다. 레이블은 최대 256자입니다. 이 방식으로 자체 기록 형식도 같은 화면에서 탐색합니다.
+
+모든 메시지는 `protocol: 1`과 `type`을 갖습니다. 한 Worker에서 한 경기만 열고 선택을 바꿀 때는 호스트가 Worker를 종료합니다.
+
+| 방향          | type     | 데이터와 시점                                                                                                                                  |
+| ------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 호스트 → 게임 | open     | record 한 건(id, mode, build, recordedAt, replay). 두 번째 open은 무시합니다.                                                                  |
+| 호스트 → 게임 | seek     | seconds. 재현 준비 중에는 마지막 요청을 보관하고 저장된 구간에 맞춥니다.                                                                       |
+| 게임 → 호스트 | timeline | seconds, events, truncated. 입력 바이트를 제외하고 표시용 레이블만 전달합니다.                                                                 |
+| 게임 → 호스트 | ready    | 재현 성공 후 legend를 전달합니다.                                                                                                              |
+| 게임 → 호스트 | frame    | 첫 화면 또는 탐색 결과인 ImageBitmap을 전달합니다. 호스트는 사용한 비트맵을 해제합니다.                                                        |
+| 게임 → 호스트 | error    | 시간축 오류는 format, 최종 상태 불일치는 hash, 나머지 재현 오류는 simulation입니다. 상태가 맞지 않으면 시간축은 남고 프레임은 보내지 않습니다. |
+
+메시지 규격 1, 기록의 version, 게임의 simulationVersion, SDK 배포 버전은 각각 독립적으로 관리합니다.
