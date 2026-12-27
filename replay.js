@@ -306,6 +306,137 @@ function decodeReplayFrames({ inputChanges, commands, players, inputSize, tick }
   return FRAMES;
 }
 
+// modules/replay/timeline.js
+function bytes2(value) {
+  if (value instanceof Uint8Array) {
+    return value;
+  }
+  if (typeof value?.$bytes !== "string") {
+    throw new TypeError("replay bytes");
+  }
+  return Uint8Array.from(atob(value.$bytes), (c) => c.charCodeAt(0));
+}
+function check(ok) {
+  if (!ok) {
+    throw new RangeError("replay timeline");
+  }
+}
+function checkDuration(seconds, count) {
+  check(Number.isFinite(seconds) && seconds > 0 && seconds <= 86400 && count > 0 && count <= 15e4);
+}
+function replayTimeline(replay) {
+  const EVENTS = [];
+  let seconds = 0;
+  const PARTS = replay.segments ?? [replay];
+  check(Array.isArray(PARTS) && PARTS.length > 0 && PARTS.length <= 512);
+  let cost = 0;
+  for (const PART of PARTS) {
+    let add = function(t, player, data, action) {
+      check(EVENTS.length < 15e4 && Number.isSafeInteger(t) && t >= 0 && t < TICK && player >= 0);
+      EVENTS.push({ time: START + t / RATE, tick: BASE + t, player: player + 1, data, action });
+    };
+    const { tick: TICK, tickRate: RATE, players: PLAYERS, commands: COMMANDS, inputSize: SIZE } = PART;
+    check(Number.isSafeInteger(TICK) && TICK >= 0 && Number.isFinite(RATE) && RATE > 0 && RATE <= 1e3);
+    check(Array.isArray(PLAYERS) && PLAYERS.length > 0 && PLAYERS.length <= 64 && Array.isArray(COMMANDS));
+    cost += TICK * PLAYERS.length;
+    check(cost <= 1e6 && SIZE <= 4096 && SIZE >= 0);
+    const START = seconds;
+    const BASE = PART.baseTick ?? 0;
+    check(Number.isSafeInteger(BASE) && BASE >= 0 && Number.isSafeInteger(BASE + TICK));
+    const INITIAL = /* @__PURE__ */ new Set();
+    for (const CHANGE of replayChanges({ ...PART, inputChanges: bytes2(PART.inputChanges) })) {
+      if (CHANGE.tick === 0) {
+        INITIAL.add(CHANGE.player);
+      }
+      add(CHANGE.tick, CHANGE.player, CHANGE.input, false);
+    }
+    check(!TICK || INITIAL.size === PLAYERS.length);
+    for (const COMMAND of COMMANDS) {
+      add(COMMAND.tick, PLAYERS.indexOf(COMMAND.playerId), bytes2(COMMAND.payload), true);
+    }
+    seconds += TICK / RATE;
+  }
+  checkDuration(seconds, EVENTS.length);
+  const TRUNCATED = replay.truncated === true || PARTS.some((part) => part.truncated === true);
+  return { events: EVENTS.sort((a, b) => a.time - b.time), seconds, truncated: TRUNCATED };
+}
+
+// modules/replay/player.js
+var PROTOCOL = 1;
+function presentation(record, describe, timeline) {
+  const TRACK = timeline ? timeline(record) : replayTimeline(record.replay);
+  const { seconds: SECONDS, events: EVENTS, truncated: TRUNCATED } = TRACK;
+  if (!Array.isArray(EVENTS) || typeof TRUNCATED !== "boolean") {
+    throw new TypeError("replay timeline");
+  }
+  checkDuration(SECONDS, EVENTS.length);
+  let previous = 0;
+  const ITEMS = EVENTS.map((event) => {
+    const { time: TIME, tick: TICK, action: ACTION } = event;
+    const LABEL = timeline ? event.label : describe(event, record);
+    if (!Number.isFinite(TIME) || TIME < previous || TIME > SECONDS || !Number.isSafeInteger(TICK) || TICK < 0 || typeof ACTION !== "boolean" || typeof LABEL !== "string" || LABEL.length > 256) {
+      throw new TypeError("replay event");
+    }
+    previous = TIME;
+    return { time: TIME, tick: TICK, action: ACTION, label: LABEL };
+  });
+  return { type: "timeline", protocol: PROTOCOL, seconds: SECONDS, events: ITEMS, truncated: TRUNCATED };
+}
+function installReplayPlayer({ describe, timeline, simulate, draw, width, height, legend = "" }) {
+  let opened = false;
+  let duration = 0;
+  let requested = 0;
+  let canvas = null;
+  let result;
+  function fail(code) {
+    canvas = null;
+    result = void 0;
+    self.postMessage({ type: "error", protocol: PROTOCOL, code });
+  }
+  function frame() {
+    if (!canvas) {
+      return;
+    }
+    try {
+      draw(canvas, result, requested);
+      const BITMAP = canvas.transferToImageBitmap();
+      self.postMessage({ type: "frame", protocol: PROTOCOL, bitmap: BITMAP }, [BITMAP]);
+    } catch {
+      fail("simulation");
+    }
+  }
+  async function open(record) {
+    try {
+      const TRACK = presentation(record, describe, timeline);
+      duration = TRACK.seconds;
+      self.postMessage(TRACK);
+    } catch {
+      fail("format");
+      return;
+    }
+    try {
+      result = await simulate(record);
+      canvas = new OffscreenCanvas(width, height);
+      self.postMessage({ type: "ready", protocol: PROTOCOL, legend });
+      frame();
+    } catch (error) {
+      fail(error?.message === "hash" ? "hash" : "simulation");
+    }
+  }
+  self.onmessage = ({ data }) => {
+    if (data?.protocol !== PROTOCOL) {
+      return;
+    }
+    if (data.type === "open" && !opened) {
+      opened = true;
+      void open(data.record);
+    } else if (data.type === "seek" && opened && Number.isFinite(data.seconds)) {
+      requested = Math.max(0, Math.min(duration, data.seconds));
+      frame();
+    }
+  };
+}
+
 // modules/replay/index.js
 function playReplay({ adapter, replay, simulationVersion = replay?.simulationVersion } = {}) {
   if (replay?.version !== REPLAY_FORMAT_VERSION || replay.simulationVersion !== simulationVersion || !Array.isArray(replay.players) || !Array.isArray(replay.commands)) {
@@ -333,6 +464,8 @@ function playReplay({ adapter, replay, simulationVersion = replay?.simulationVer
   };
 }
 export {
+  installReplayPlayer,
   playReplay,
-  replayChanges
+  replayChanges,
+  replayTimeline
 };
