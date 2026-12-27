@@ -13,6 +13,7 @@ import { MATTER_URL } from '../modules/pixel-physics/dependencies.js';
 // Every maintained example HTML entry. Test harnesses and provenance archives are not demos.
 export const EXAMPLES = [
     ['motion-lab', 'modules/motion-matching/examples/index.html'],
+    ['taekwondo', 'modules/motion-matching/examples/dojang/index.html'],
     ['pixel-physics', 'modules/pixel-physics/examples/index.html'],
     ['pixel-physics-open-world', 'modules/pixel-physics/examples/open-world.html'],
     ['pixel-physics-side-battle', 'modules/pixel-physics/examples/side-battle.html'],
@@ -50,7 +51,7 @@ export async function buildPreviews(root) {
         const EXTERNAL_IMPORTS = SOURCE.startsWith('modules/pixel-physics/') ? [MATTER_URL] : [];
         let html = await readFile(resolve(root, SOURCE), 'utf8');
         const WORKER =
-            NAME === 'motion-lab'
+            NAME === 'motion-lab' || NAME === 'taekwondo'
                 ? (
                       await build({
                           absWorkingDir: root,

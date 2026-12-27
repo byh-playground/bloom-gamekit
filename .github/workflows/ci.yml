@@ -60,6 +60,10 @@ jobs:
               run: npm run build:previews
             - name: Check motion lab desktop and touch scenarios
               run: CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 110s node modules/motion-matching/tests/lab.browser.mjs --preview
+            - name: Check taekwondo reach and height
+              run: node modules/motion-matching/tests/dojang.mjs
+            - name: Check taekwondo movement and strikes
+              run: CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 110s node modules/motion-matching/tests/dojang.browser.mjs
             - name: Verify rendering browser scenarios on PBR changes
               if: github.event_name == 'pull_request'
               shell: bash
