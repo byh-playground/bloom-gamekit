@@ -1,0 +1,102 @@
+// Only the two published SDK entry points participate in this consumer.
+import { trainMotionController, tuneMotionDrive } from '../../../dist/motion-training.js';
+import { createMotionActor, createMotionController } from '../../../dist/motion-matching.js';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+await RAPIER.init();
+// A chain of vertical capsules turning in the XY or ZY plane. Positions in metres.
+function dataset(count, plane) {
+    const LENGTH = 0.32;
+    function frame(angle) {
+        const POSE = [];
+        let p = [0, 1, 0];
+        for (let i = 0; i < count; i++) {
+            const A = (angle * i) / (count - 1);
+            const DIR = [Math.sin(A) * plane[0], Math.cos(A), Math.sin(A) * plane[1]];
+            POSE.push(
+                ...p.map((v, k) => v + LENGTH * 0.5 * DIR[k]),
+                Math.sin(A / 2) * plane[1],
+                0,
+                -Math.sin(A / 2) * plane[0],
+                Math.cos(A / 2),
+            );
+            p = p.map((v, k) => v + LENGTH * DIR[k]);
+        }
+        return POSE;
+    }
+    const RIG = Array.from({ length: count }, (_, i) => ({
+        name: 'part' + i,
+        parent: i - 1,
+        anchor: [0, 1 + i * LENGTH, 0],
+        length: LENGTH,
+        radius: 0.055,
+        mass: i ? 1 : 4,
+        rest: frame(0).slice(7 * i, 7 * i + 7),
+    }));
+    const CLIPS = [];
+    for (const TARGET of [-1, -0.75, -0.5, 0.5, 0.75, 1]) {
+        CLIPS.push({
+            id: TARGET > 0 ? 'positive' : 'negative',
+            goal: [TARGET],
+            durationMs: 800,
+            frames: Array.from({ length: 97 }, (_, i) => frame(TARGET * 1.35 * Math.sin((Math.PI * i) / 96) ** 2)),
+        });
+    }
+    return { rig: RIG, goals: ['reach'], clips: CLIPS };
+}
+for (const [COUNT, PLANE] of [
+    [3, [1, 0]],
+    [5, [0, 1]],
+]) {
+    const DATA = dataset(COUNT, PLANE);
+    const MODEL = trainMotionController(DATA, {
+        width: 96,
+        reward: ({ goal, example }) => -Math.abs(goal[0] - example.goal[0]),
+    });
+    const TUNED = tuneMotionDrive(MODEL, {
+        clips: DATA.clips,
+        rapier: RAPIER,
+        three: THREE,
+        createActor: createMotionActor,
+    });
+    assert.ok(TUNED.scores[TUNED.best] > TUNED.scores[0]);
+    const SAVED = JSON.parse(JSON.stringify(TUNED.model));
+    assert.ok(!('clips' in SAVED));
+    const ERRORS = [];
+    for (const T of [-0.93, -0.83, -0.64, -0.55, 0.55, 0.64, 0.83, 0.93]) {
+        const WORLD = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+        WORLD.timestep = 1 / 120;
+        const ACTOR = createMotionActor({
+            model: SAVED,
+            world: WORLD,
+            rapier: RAPIER,
+            three: THREE,
+            origin: [2, 0, -3],
+        });
+        assert.equal(ACTOR.start([T]).id, T > 0 ? 'positive' : 'negative');
+        for (let i = 1; i <= 96; i++) {
+            ACTOR.step();
+            WORLD.step();
+            const P = ACTOR.read(),
+                J = P.length - 7 + (COUNT === 3 ? 0 : 2);
+            let expected = 0;
+            for (let k = 0; k < COUNT; k++) {
+                expected +=
+                    0.32 *
+                    (k === COUNT - 1 ? 0.5 : 1) *
+                    Math.sin((1.35 * T * Math.sin((Math.PI * i) / 96) ** 2 * k) / (COUNT - 1));
+            }
+            ERRORS.push(Math.abs(P[J] - expected));
+        }
+        ACTOR.dispose();
+        assert.equal(WORLD.bodies.len(), 0);
+        WORLD.free();
+    }
+    const ERROR = ERRORS.reduce((a, b) => a + b) / ERRORS.length;
+    console.log({ bodies: COUNT, axisErrorMeters: ERROR, drive: TUNED.best });
+    assert.ok(ERROR < 0.035);
+    const CONTROL = createMotionController(SAVED);
+    assert.throws(() => CONTROL.start([NaN]));
+    assert.throws(() => createMotionController({ ...SAVED, version: 'bad' }));
+}

@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+import { createMotionRig, driveMotionRig } from '../index.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Vector3, Quaternion } from 'three';
 import { solveTwoBone } from '../../kinematics/index.js';
@@ -60,9 +62,6 @@ export function pose(channels, side, proportion = 0.5, stride) {
         add(WRIST, WRIST.clone().add(V(0.065, 0.062)), 0.065, I + 1);
     }
     return PARTS;
-}
-function local(part, point) {
-    return point.clone().sub(part.center).applyQuaternion(part.rotation.clone().invert());
 }
 export function simulate(samples, side, target, options = {}) {
     const WORLD = new RAPIER.World(V(0, -9.81));
@@ -161,56 +160,32 @@ export function simulate(samples, side, target, options = {}) {
 }
 
 export function createRig(world, start, both = false) {
-    const BODIES = [];
-    for (const [I, P] of start.entries()) {
-        const BODY = world.createRigidBody(
-            RAPIER.RigidBodyDesc.dynamic()
-                .setTranslation(...P.center.toArray())
-                .setRotation(P.rotation)
-                .setCanSleep(false),
-        );
-        world.createCollider(
-            RAPIER.ColliderDesc.capsule(Math.max(0.001, P.length / 2 - P.radius * 0.55), P.radius)
-                .setMass(I < 2 ? 8 : 2)
-                .setCollisionGroups(I === 5 || (both && I === 8) ? 0x10006 : 0x10002)
-                .setFriction(0.85),
-            BODY,
-        );
-        if (P.parent >= 0) {
-            const JOINT = RAPIER.JointData.spherical(local(start[P.parent], P.anchor), local(P, P.anchor));
-            world.createImpulseJoint(JOINT, BODIES[P.parent], BODY, true);
-        }
-        BODIES.push(BODY);
-    }
-    return BODIES;
+    const RIG = start.map((p, i) => ({
+        name: 'body' + i,
+        parent: p.parent,
+        length: p.length,
+        radius: p.radius,
+        anchor: p.anchor.toArray(),
+        rest: [...p.center.toArray(), ...p.rotation.toArray()],
+        mass: i < 2 ? 8 : 2,
+        groups: i === 5 || (both && i === 8) ? 0x10006 : 0x10002,
+    }));
+    return createMotionRig({ world, rig: RIG, rapier: RAPIER, three: THREE }).bodies;
 }
 export function driveRig(bodies, goals, residual, axis) {
-    for (const [I, B] of bodies.entries()) {
-        const GOAL = goals[I];
-        const DELTA = GOAL.rotation.clone().multiply(new Quaternion().copy(B.rotation()).invert());
-        const OMEGA = V(DELTA.x, DELTA.y, DELTA.z)
-            .multiplyScalar(96 * (DELTA.w < 0 ? -1 : 1))
-            .clampLength(0, 28);
-        const VELOCITY = GOAL.center.clone().sub(B.translation()).multiplyScalar(43).clampLength(0, 12);
-        const CONTROL = VELOCITY.sub(B.linvel()).multiplyScalar(B.mass() * 0.6);
-        if (I === 1) {
-            if (!axis) {
-                CONTROL.z *= 0.12;
+    driveMotionRig(bodies, goals, {
+        adjust(i, control) {
+            if (i === 1 && !axis) {
+                control.z *= 0.12;
             }
-            if (axis) {
-                CONTROL.addScaledVector(axis, residual);
-            } else {
-                CONTROL.z += residual;
+            if (i === 1 || i === 0) {
+                const FORCE = i === 1 ? residual : -residual;
+                if (axis) {
+                    control.addScaledVector(axis, FORCE);
+                } else {
+                    control.z += FORCE;
+                }
             }
-        }
-        if (I === 0) {
-            if (axis) {
-                CONTROL.addScaledVector(axis, -residual);
-            } else {
-                CONTROL.z -= residual;
-            }
-        }
-        B.applyImpulse(CONTROL, true);
-        B.setAngvel(V().copy(B.angvel()).lerp(OMEGA, 0.65), true);
-    }
+        },
+    });
 }
