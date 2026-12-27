@@ -57,6 +57,7 @@ WASD로 이동하고 Space로 점프합니다. 샌드백에서 원하는 높이�
 
 ```sh
 python modules/motion-training/scripts/footwork.py > modules/motion-matching/examples/dojang/footwork.json
+npx prettier --write modules/motion-matching/examples/dojang/footwork.json
 node modules/motion-matching/tests/footwork.bench.mjs
 node modules/motion-matching/tests/dojang.mjs
 ```
