@@ -108,3 +108,42 @@ export function createMatcher(model) {
     }
     return { rank, sample, advance };
 }
+
+/** 입력 및 출력 순서는 학습 레시피가 결정한다. 모델마다 한 번 생성한다. */
+export function createMotionNetwork(net, inputs, outputs) {
+    if (
+        !Number.isInteger(inputs) ||
+        inputs < 1 ||
+        !Number.isInteger(outputs) ||
+        outputs < 1 ||
+        net.hidden.length > 512
+    ) {
+        throw new RangeError('추론 차원 오류');
+    }
+    return network(net, inputs, outputs);
+}
+
+/** 조건부 잠재 상태를 투영하고 다음 상태로 전진한다. 상태 보관과 재검색 시점은 호출자 소유. */
+export function createLatentMatcher(model) {
+    const { querySize: Q, conditionSize: C, latentSize: Z, poseSize: P } = model;
+    if (![Q, C, Z, P].every((n) => Number.isInteger(n) && n > 0 && n <= 512)) {
+        throw new RangeError('잠재 모델 규격 오류');
+    }
+    const PROJECT = createMotionNetwork(model.projector, Q, Z + 1);
+    const STEP = createMotionNetwork(model.stepper, C + Z, Z);
+    const DECODE = createMotionNetwork(model.decoder, Z, P);
+    return {
+        project(query) {
+            const [SCORE, ...STATE] = PROJECT(query);
+            return { score: SCORE, state: STATE };
+        },
+        advance(state, condition) {
+            vector(state, Z);
+            vector(condition, C);
+            return STEP([...state, ...condition]);
+        },
+        sample(state) {
+            return DECODE(state);
+        },
+    };
+}

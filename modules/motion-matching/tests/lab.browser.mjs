@@ -82,22 +82,22 @@ try {
         }
         assert.equal(POSES.size, 3);
         await PAGE.click('#angle');
-        await PAGE.selectOption('#width', '96');
-        await PAGE.click('#train');
-        await PAGE.getByText(/현재 96노드/).waitFor({ timeout: 12000 });
+        await PAGE.click('#pushDemo');
+        await PAGE.getByText(/재검색 앞차기 → 돌려차기/).waitFor({ timeout: 5000 });
+        console.log('push', await PAGE.textContent('#stats'));
+        await PAGE.click('#ballDemo');
+        await PAGE.getByText(/공 전방 속도/).waitFor({ timeout: 5000 });
+        console.log('ball', await PAGE.textContent('#stats'));
         const DOWNLOAD = PAGE.waitForEvent('download');
         await PAGE.click('#save');
         const PATH = await (await DOWNLOAD).path();
         assert.ok((await readFile(PATH, 'utf8')).includes('projector'));
-        await PAGE.selectOption('#width', '12');
-        await PAGE.click('#train');
-        await PAGE.getByText(/현재 12노드/).waitFor({ timeout: 12000 });
         await PAGE.setInputFiles('#file', {
             name: 'model.json',
             mimeType: 'application/json',
             buffer: await readFile(PATH),
         });
-        await PAGE.getByText(/현재 96노드/).waitFor({ timeout: 12000 });
+        await PAGE.getByText(/불러옴/).waitFor({ timeout: 12000 });
         console.log(MOBILE ? 'touch' : 'desktop', await PAGE.textContent('#stats'));
         assert.deepEqual(ERRORS, []);
         await PAGE.close();

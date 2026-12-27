@@ -24,7 +24,7 @@ function draw(i) {
     VIEW.show(result, i, trace);
     const F = result.frames[i];
     BY_ID('frame').textContent =
-        result.clip.label +
+        CLIPS.find((c) => c.id === F.id).label +
         ' · ' +
         (result.side === -1 ? '왼발' : '오른발') +
         ' · ' +
@@ -52,14 +52,87 @@ function send(extra = {}) {
     BY_ID('loadValue').textContent = BY_ID('load').value + '%';
     target.z = Number(BY_ID('depth').value) / 100;
     BY_ID('depthValue').textContent = Math.round(target.z * 100) + ' cm';
-    WORKER.postMessage({ target, load: Number(BY_ID('load').value) / 100, forced: BY_ID('forced').value, ...extra });
+    const TASK = BY_ID('task').value,
+        MODE = BY_ID('mode').value,
+        FORCE = Number(BY_ID('force').value);
+    BY_ID('forceValue').textContent = FORCE + ' N·s';
+    const OPTIONS = {
+        proportion: Number(BY_ID('ratio').value),
+        ball: TASK === 'ball',
+        speed: TASK === 'pad' ? 0 : target.z > 0 ? -0.42 : 0.42,
+        power: TASK === 'ball' && MODE !== 'off' ? 2 : 0,
+        feedback: MODE === 'loop',
+        control: MODE !== 'off',
+        impulse: FORCE,
+    };
+    WORKER.postMessage({
+        options: OPTIONS,
+        target,
+        load: Number(BY_ID('load').value) / 100,
+        forced: BY_ID('forced').value,
+        ...extra,
+    });
+}
+const MODES = {
+    pad: '고정 미트',
+    move: '이동 미트',
+    ball: '공 · 방향 점수 끔',
+    aim: '공 · 방향 점수 켬',
+    open: '충격 · 기본',
+    control: '충격 · 잔차',
+    loop: '충격 · 잔차 + 재검색',
+};
+function busy(value) {
+    BY_ID('bench').disabled = value;
+    document.querySelector('article').inert = value;
+}
+BY_ID('bench').onclick = () => {
+    BY_ID('report').replaceChildren();
+    busy(true);
+    WORKER.postMessage({ bench: true });
+};
+function report(data) {
+    if (data.bench === 'end') {
+        busy(false);
+        BY_ID('bench').textContent = '7종 벤치 다시 실행';
+        return;
+    }
+    const NAME = MODES[data.bench];
+    if (data.progress) {
+        BY_ID('bench').textContent = NAME + ' · ' + data.progress + '/100';
+        return;
+    }
+    const ROW = document.createElement('p');
+    const VALUE = ['ball', 'aim'].includes(data.bench)
+        ? '전방 1 m/s 초과 ' + data.forward + '회'
+        : '거리 ' + data.cm.toFixed(2) + ' cm';
+    const EXTRA = ['open', 'control', 'loop'].includes(data.bench)
+        ? ' · 몸통 RMS ' + data.rms.toFixed(2) + ' cm · 전환 ' + data.changes + '회'
+        : '';
+    ROW.textContent =
+        NAME +
+        ' · 접촉 ' +
+        data.hits +
+        '/100 · ' +
+        VALUE +
+        EXTRA +
+        ' · 기술과 발 조합 ' +
+        data.actions +
+        '/8 · P95 ' +
+        data.p95.toFixed(1) +
+        ' ms';
+    BY_ID('report').append(ROW);
 }
 function fail(message) {
+    busy(false);
     STATUS.textContent = message;
-    BY_ID('train').disabled = false;
 }
-WORKER.onerror = () => fail('학습 워커 실행 실패');
+WORKER.onerror = () => fail('추론 워커 실행 실패');
 WORKER.onmessage = ({ data }) => {
+    if (data.bench) {
+        report(data);
+        return;
+    }
     if (data.failure) {
         fail(data.failure);
         return;
@@ -72,8 +145,11 @@ WORKER.onmessage = ({ data }) => {
         setTimeout(() => URL.revokeObjectURL(A.href), 1000);
         return;
     }
+    if (data.loaded) {
+        BY_ID('report').replaceChildren();
+    }
     result = data;
-    BY_ID('width').value = String(data.width);
+
     TIME.max = result.frames.length - 1;
     STATUS.textContent = (data.hit ? '접촉' : '빗나감') + ' · 최소 거리 ' + (data.error * 100).toFixed(1) + ' cm';
     BY_ID('scores').replaceChildren();
@@ -85,22 +161,14 @@ WORKER.onmessage = ({ data }) => {
         D.textContent = C.label + ' · ' + (R.side === -1 ? '왼발' : '오른발') + '  ' + R.score.toFixed(3);
         BY_ID('scores').append(D);
     }
-    const S = data.stats;
+    const LABEL = CLIPS.find((c) => c.id === data.start).label;
+    const CHANGE = data.queries ? '재검색 ' + LABEL + ' → ' + data.clip.label : '첫 선택 유지';
+    const METRIC = data.options.ball ? '공 전방 속도 (m/s)' : '몸통 좌우 오차 RMS (cm)';
+    const BASE = data.options.ball ? '방향 점수 끔' : '보조 정책 끔';
     BY_ID('stats').textContent =
-        '고정 표적 ' +
-        S.count +
-        '개 · 기준 12노드 ' +
-        data.baseline.hits +
-        '회 → 현재 ' +
-        data.width +
-        '노드 ' +
-        S.hits +
-        '회 접촉 · 평균 오차 ' +
-        (S.meanError * 100).toFixed(1) +
-        ' cm · 교사 일치 ' +
-        (100 * S.agreement).toFixed(1) +
-        '%';
-    BY_ID('train').disabled = false;
+        CHANGE + ' · ' + METRIC + ' · ' + BASE + ' ' + data.baseline.toFixed(2) + ' / 현재 ' + data.value.toFixed(2);
+    BY_ID('modelInfo').textContent =
+        (data.loaded ? '불러옴' : '추론') + ' · ' + data.width + '노드 · 1회 물리 포함 ' + data.cost.toFixed(1) + ' ms';
     play();
 };
 for (const C of CLIPS) {
@@ -119,13 +187,23 @@ for (const BUTTON of document.querySelectorAll('[data-kick]')) {
     };
 }
 BY_ID('play').onclick = play;
-BY_ID('reset').onclick = () => {
+function demo(task, force) {
     target = { ...DEFAULT };
     BY_ID('depth').value = 12;
     BY_ID('load').value = 50;
+    BY_ID('force').value = force;
+    BY_ID('task').value = task;
+    BY_ID('mode').value = force ? 'loop' : 'control';
+    if (force) {
+        target.y = 0.32;
+    }
+    BY_ID('ratio').value = '0.5';
     BY_ID('forced').value = '';
     send();
-};
+}
+BY_ID('reset').onclick = () => demo('pad', 0);
+BY_ID('pushDemo').onclick = () => demo('pad', -48);
+BY_ID('ballDemo').onclick = () => demo('ball', 0);
 BY_ID('slow').onclick = () => {
     slow = !slow;
     BY_ID('slow').textContent = slow ? '속도 ×0.25' : '속도 ×1';
@@ -144,14 +222,9 @@ TIME.oninput = () => {
         draw(Number(TIME.value));
     }
 };
-for (const ID of ['load', 'depth', 'forced']) {
+for (const ID of ['load', 'depth', 'forced', 'force', 'task', 'mode', 'ratio']) {
     BY_ID(ID).onchange = () => send();
 }
-BY_ID('train').onclick = () => {
-    BY_ID('train').disabled = true;
-    STATUS.textContent = '학습 중…';
-    send({ width: Number(BY_ID('width').value) });
-};
 BY_ID('save').onclick = () => WORKER.postMessage({ save: true });
 BY_ID('open').onclick = () => BY_ID('file').click();
 BY_ID('file').onchange = async (e) => {
@@ -170,4 +243,4 @@ BY_ID('file').onchange = async (e) => {
         e.target.value = '';
     }
 };
-send({ width: 48 });
+send();
