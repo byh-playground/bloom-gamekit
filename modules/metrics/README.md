@@ -58,7 +58,7 @@ metrics.recordMatch(recorder, { winner: state.matchWinner, ticks: state.tick, se
 
 ## 상세
 
-게임 지표를 자체 수집하는 순수 ESM 모듈과 Cloudflare Workers + D1 수집 서버입니다. 이벤트 이름·요약 값의 의미는 게임이 소유합니다. 고빈도 값은 보내지 않고, 경기마다 결정론 기록(시드 + 입력)을 남겨 나중에 어떤 지표든 다시 계산합니다.
+게임 지표를 자체 수집하는 순수 ESM 모듈과 Cloudflare Workers + D1 + R2 수집 서버입니다. 이벤트 이름·요약 값의 의미는 게임이 소유합니다. 고빈도 값은 보내지 않고, 경기마다 결정론 기록(시드 + 입력)을 남겨 나중에 어떤 지표든 다시 계산합니다.
 
 ## 구성
 
@@ -198,21 +198,22 @@ METRICS.beginMatch({ mode: 'watch', record: false });
 
 ## 수집 서버
 
-**D1에는 받은 원본 사실(배치·이벤트·수신 시각·세션의 첫 접속 정보·경기 기록)만 저장합니다.** 다른 열·행에서 계산되는 값(누적·최댓값·첫 등장일·일별 요약·중앙값)은 열이나 요약 표로 두지 않고 조회 때 계산합니다. 조회 비용이 무료 한도를 넘을 때는 계산값 저장보다 조회 범위·인덱스로 먼저 풉니다.
+**경기 재생 원본은 R2에, 세션·이벤트와 조회용 색인은 D1에 저장합니다.** 다른 열·행에서 계산되는 값(누적·최댓값·첫 등장일·일별 요약·중앙값)은 열이나 요약 표로 두지 않고 조회 때 계산합니다. 조회 비용이 무료 한도를 넘을 때는 계산값 저장보다 조회 범위·인덱스로 먼저 풉니다.
 
-| 표         | 한 행       | 저장하는 값                                                                          |
-| ---------- | ----------- | ------------------------------------------------------------------------------------ |
-| `sessions` | 세션        | 첫 배치의 game·build·schema_version·수신 시각(`started_at`)·접속 정보. 바꾸지 않음   |
-| `batches`  | 받은 배치   | 수신 시각·`play_ms`(보낸 누적값)·이벤트 배열 원본. 이벤트가 없어도 한 행             |
-| `matches`  | 경기        | mode·seed·players·summary·replay·수신 시각·클라이언트가 끝낸 시각(`client_ended_at`) |
-| `owners`   | 소유자 회선 | 접속 키·이름                                                                         |
+| 표             | 한 행       | 저장하는 값                                                                        |
+| -------------- | ----------- | ---------------------------------------------------------------------------------- |
+| `sessions`     | 세션        | 첫 배치의 game·build·schema_version·수신 시각(`started_at`)·접속 정보. 바꾸지 않음 |
+| `batches`      | 받은 배치   | 수신 시각·`play_ms`(보낸 누적값)·이벤트 배열 원본. 이벤트가 없어도 한 행           |
+| `replay_index` | 경기        | R2 키, 원본 검증값, 재생 크기와 검색 조건                                          |
+| `matches`      | 경기        | mode·seed·players·summary·수신 시각·클라이언트가 끝낸 시각(`client_ended_at`)      |
+| `owners`       | 소유자 회선 | 접속 키·이름                                                                       |
 
 `POST /batch`는 아래 "보내기 방어"와 검증 뒤 D1에 씁니다. 조회 `GET /stats`·`GET /daily`는 아래 "조회 키"가 있어야 합니다. `GET /stats?game=<game>[&build=<build>][&days=30]`(1~90일, 오늘 포함)은 그 기간에 시작한 세션의 `{ users, owner, dev, bot }` 칸마다 `{ sessions, lines, returningLines, avgPlayMs, avgWallMs, matches }`를 돌려줍니다(`owner.keys`는 회선 이름별 세션 수, 경기는 처음 보낸 세션의 칸). `lines`는 접속 키(회선) 수, `returningLines`는 기간 안 서로 다른 날 2일 이상 온 회선 수이고, 응답의 `note`대로 사람 수가 아닙니다(휴대폰 데이터는 한 사람이 여러 회선, 집·학교 NAT은 여러 사람이 한 회선).
 
 `GET /daily?game=<game>[&build=<build>][&days=30]`(1~90일, 오늘 포함)은 날짜(KST, 세션의 첫 배치를 받은 날)·칸마다 `{ day, audience, sessions, lines, newLines, avgPlayMs, medianPlayMs, avgWallMs, matches }`를, 기간 합계로 칸마다 `countries`(국가별 세션 수), `contexts`(`locale`·`viewport`·`touch`별 세션 수, 세션 첫 배치의 `session_start`에서 읽고 없으면 `unknown`), `events`(`category:target:action`별 횟수), `completion`(mode별 `{ starts, matches, rate }`)을 돌려줍니다. 완주율의 `starts`는 `match:<mode>:start`의 서로 다른 `props.matchId` 수입니다(온라인 두 참가자의 같은 경기는 1, 재경기는 새 matchId라 따로). `record: false` 시작은 빼고, 그런 시작만 있는 모드는 표에 없습니다. matchId가 없는 옛 빌드의 시작은 하나씩 셉니다. 기록된 경기만 있고 시작이 없으면 `rate`는 `null`입니다. `events`의 횟수는 이와 별개로 모든 시작 이벤트를 셉니다. `newLines`는 그 회선을 이 게임에서 처음 본 날로 셉니다. `GET /whoami`는 요청 회선의 `{ ipKey, country, city, asn, asOrg, owner }`입니다. 실제 유저 지표는 `users`만 봅니다. 응답은 `Access-Control-Allow-Origin: *`이며 클라이언트는 preflight가 없는 `text/plain` 요청을 씁니다(조회의 `Authorization` 헤더는 preflight를 거칩니다).
 
 - 계약 밖 배치는 저장하지 않고 400(`schema-version`·`identity`·`counter`·`shape`·`empty`·`too-many`·`event`·`match`·`size`)이나 413(`too-large`)으로 거절합니다. 보내기 방어는 403(`origin`·`game`)·429(`rate`), 같은 sessionId의 다른 게임 배치는 409(`session-game`)입니다.
-- 쓰기 행: 세션의 첫 배치에 세션 1행, 배치마다 1행, 경기마다 1행 + 인덱스(`matches_session_id`) 1행.
+- 쓰기 행: 세션의 첫 배치에 세션 1행, 배치마다 1행, 경기와 관련 색인, 리플레이가 있으면 R2 객체 및 D1 검색 색인에도 쓰기가 발생합니다.
 - 읽기 행(무료 한도 500만 행/일): 칸을 가를 때 세션마다 로봇 판정이 그 세션의 배치를 `playMs`가 0보다 큰 첫 배치까지 읽습니다. `/stats`는 기간 안 세션 행 × 4 + 배치 행 + 경기 행 안팎이고 경기는 `session_id` 인덱스로 세션마다 찾습니다. `/daily`는 여기에 이벤트 횟수·완주율 조회가 배치 행 + **이벤트 수**를 더 읽고(D1은 `json_each`로 펼친 원소도 읽기 행으로 셉니다. 2026-11-04 운영 측정: 배치 16행·이벤트 28개 → 44행), 새 회선(`newLines`)은 기간 밖 세션까지 봅니다. 한도에 가까워지면 `days`를 줄입니다.
 - 무료 플랜 한도(요청 10만/일, D1 쓰기 10만 행/일, 저장 5GB)를 넘으면 요청이 실패합니다(하드 캡, 과금 없음). 클라이언트는 실패한 배치를 보관 상한까지 들고 있다가 다시 보냅니다.
 - `playMs`·이벤트 시각은 클라이언트 값을 그대로 믿습니다. 세션 시작·배치 수신 시각과 접속 정보(접속 키·Cloudflare 위치·헤더)는 서버가 정합니다. 원본 IP는 저장하지 않습니다.
@@ -248,6 +249,28 @@ METRICS.beginMatch({ mode: 'watch', record: false });
 - `await reader.games()`는 `ALLOWED_GAMES`의 게임 ID 배열을 돌려줍니다. 테스트용 ID도 포함하므로 월드는 등록한 프로젝트와 대조합니다.
 - `await reader.report({ game, days, build })`는 허용된 게임 한 개에 대해 `{ stats, daily }`를 돌려줍니다. `days`는 오늘을 포함한 한국 시간 기준 1~90일의 정수이며 생략하면 30일입니다. `build`를 생략하거나 `null`로 두면 전체 빌드를 합칩니다. 범위나 게임이 잘못되면 조회 전에 거절합니다.
 - HTTP의 `/stats`와 `/daily`가 쓰는 집계 기준으로 `users`, `owner`, `dev`, `bot`을 구분합니다. 월드에서는 소유자 회선 이름별 집계(`owner.keys`)를 조회하지 않습니다. 집계 응답에는 원본 회선 키, 세션 ID, 입력 기록이 들어가지 않습니다.
+
+### 비공개 리플레이 저장과 이관
+
+리플레이 원본은 공개 접근과 자동 만료가 꺼진 R2 Standard 버킷 `bloom-replays`에 둡니다. 게임과 경기 ID의 조합으로 객체 키를 정합니다. `replays/v1/` 아래에는 세션 참조, 제품 빌드, 경기 시각과 재생 계약, 입력 및 요약이 포함됩니다. 원본 IP, 브라우저 정보와 관리자 키는 포함하지 않습니다. 일반 세션과 이벤트의 원본은 D1에 유지합니다.
+
+수집기는 세션 및 배치를 먼저 멱등하게 등록하고, R2에 최초 확정본을 조건부 생성한 뒤 D1에 경기와 색인을 함께 반영합니다. 같은 내용의 재전송은 같은 기록을 가리킵니다. 충돌과 기존 원본 누락은 409로 거절합니다. R2와 D1 사이에 단일 트랜잭션이 없으므로 중간 실패는 같은 배치로 재시도합니다. 예약 작업은 매시 17분과 47분에 객체와 색인을 각각 8개씩 순회해 누락된 색인을 복구하고 원본이 사라진 색인을 정리합니다. 세션 데이터까지 잃은 경우에는 D1 백업을 먼저 복원해야 합니다.
+
+**전환 순서**
+
+저장소 루트에서 인증된 운영자만 실행합니다. 로컬 검증은 각 `--remote`를 `--persist-to <Wrangler 로컬 데이터 폴더>`로 바꾸고 D1 단계는 `--local`을 사용합니다. 이관 도구는 HTTP 관리 경로를 공개하지 않습니다.
+
+1. 계정의 R2 사용 설정과 비공개 버킷을 확인합니다. 없을 때만 `npx wrangler r2 bucket create bloom-replays`로 만듭니다. D1 백업과 복구 시점을 확인합니다.
+2. `npx wrangler d1 migrations apply bloom-metrics --remote -c modules/metrics/server/wrangler.toml`로 0004를 적용합니다. 기존 원본은 유지됩니다.
+3. 아래 copy, verify를 실행합니다. 원본 내용·SHA-256·키·시각·세션·버전·색인 수가 다르면 배포를 중지합니다. 원본을 교체하지 않습니다.
+4. `npx wrangler deploy --keep-vars -c modules/metrics/server/wrangler.toml`로 수집기를 배포하고 copy, verify를 다시 실행해 교체 도중 들어온 기존 기록도 대조합니다. 월드 목록과 상세 재생을 확인합니다.
+5. 원본과 색인이 일치하며 전환 확인을 마친 후에만 prune을 실행합니다. 이 명령은 확인된 기존 D1 본문만 행별로 비웁니다. 마지막으로 verify를 다시 실행해 남은 이전 본문 수가 0인지 확인합니다. R2를 삭제하지 않습니다.
+6. 색인 손실 시에는 rebuild로 원본을 순회하고 verify로 검증합니다. 새 게임의 실제 수집은 서버의 허용 게임과 배포 결과를 확인하고 시작합니다.
+
+```sh
+node modules/metrics/server/transfer.mjs copy --remote
+node modules/metrics/server/transfer.mjs verify --remote
+```
 
 ### 월드의 경기 리플레이
 

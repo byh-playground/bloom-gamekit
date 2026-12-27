@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
@@ -9,11 +10,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
-// 실제 Workers 런타임(wrangler dev)과 로컬 D1에 bm 예제의 '지표' 탭을 연결한다. 데스크톱(마우스)과 터치 에뮬레이션에서
+// 실제 Workers 런타임(wrangler dev)과 로컬 D1·R2에 bm 예제의 '지표' 탭을 연결한다. 데스크톱(마우스)과 터치 에뮬레이션에서
 // 세션 시작 → 랠리 입력 → 경기 끝 → 서버 집계 → 탭 숨김(에뮬레이션) → 페이지 닫힘(sendBeacon)을 거쳐 D1 행을 직접 읽는다.
-// 이어서 rollback Session 두 참가자가 같은 matchId로 보낸 경기가 한 행만 남고, 저장된 replay로 같은 hash를 다시 계산하는지 본다.
+// 이어서 rollback Session 두 참가자가 같은 matchId로 보낸 경기가 한 행만 남고, 비공개 R2 원본에서 같은 hash를 다시 계산하는지 본다.
 // 끝으로 페이지가 보여 준 접속 키를 owners에 넣어 지난 세션이 소급해 '나'로 빠지는지 본다.
-// D1에는 원본만 있으므로 플레이 시간·체류 시간·회선·일별 값·완주율은 모두 /stats·/daily가 조회 때 계산한 값을 본다.
+// 플레이 시간·체류 시간·회선·일별 값·완주율은 D1의 원본에서 /stats·/daily가 계산한 값을 본다.
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SERVER_DIR = resolve(ROOT, 'modules/metrics/server');
 const WRANGLER = resolve(ROOT, 'node_modules/wrangler/bin/wrangler.js');
@@ -22,6 +23,7 @@ const SECRET = 'e2e-secret';
 // 조회 키(운영은 Worker 비밀값 METRICS_READ_SECRET). 조회는 Authorization 헤더로만 보냅니다.
 const METRICS_READ_SECRET = 'e2e-stats-key';
 const AUTH = { Authorization: 'Bearer ' + METRICS_READ_SECRET };
+const LOCAL_REPLAY_TOKEN = randomUUID();
 const STARTED = performance.now();
 // 배포물을 그대로 씁니다(npm run build 필요). dist/metrics.js는 createMetrics 전에는 document를 읽지 않습니다.
 const { reviveBytes: REVIVE_BYTES } = await import(pathToFileURL(resolve(ROOT, 'dist/metrics.js')).href);
@@ -105,6 +107,126 @@ async function openDatabase(readOnly = true) {
     return new DatabaseSync(resolve(DIR, FILE), { readOnly });
 }
 
+// 수집 서버의 공개 경로를 바꾸지 않고 로컬 Wrangler의 테스트 진입점으로만 확인합니다.
+async function inspectArchive(api, row, repair = false) {
+    const RESPONSE = await fetch(api + '/__local/replay', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + LOCAL_REPLAY_TOKEN },
+        body: JSON.stringify({ game: row.game, id: row.match_id, key: row.object_key, repair }),
+    });
+    assert.equal(RESPONSE.status, 200, 'local Wrangler can read the private replay');
+    return RESPONSE.json();
+}
+
+async function readStoredReplay(api, database, id) {
+    const ROW = database
+        .prepare(
+            `SELECT i.*, m.replay AS old_body FROM replay_index i JOIN matches m USING (match_id, session_id)
+             JOIN sessions s USING (session_id) WHERE i.match_id = ? AND i.game = s.game AND i.build = s.build
+             AND i.mode = m.mode AND i.recorded_at = m.recorded_at`,
+        )
+        .get(id);
+    assert.ok(ROW, 'the replay index matches the recorded game, session, build, mode and time');
+    assert.equal(ROW.old_body, 'null', 'D1 no longer keeps a second replay body');
+    const { detail: DETAIL, object: OBJECT, keys: KEYS, page: PAGE } = await inspectArchive(api, ROW);
+    const { replay: BODY, ...METADATA } = DETAIL;
+    assert.deepEqual(
+        PAGE.items.find((item) => item.id === id),
+        { ...METADATA, bytes: ROW.bytes },
+        'the private list carries the D1 index without the replay body',
+    );
+    const INDEX_KEYS = database
+        .prepare('SELECT object_key FROM replay_index')
+        .all()
+        .map((entry) => entry.object_key);
+    assert.deepEqual(KEYS.sort(), INDEX_KEYS.sort(), 'one local R2 object per indexed replay');
+    assert.equal(typeof OBJECT, 'string');
+    assert.equal(
+        createHash('sha256').update(OBJECT).digest('hex'),
+        ROW.sha256,
+        'index checksum covers the full object',
+    );
+    const { replay: REPLAY } = JSON.parse(OBJECT);
+    assert.deepEqual(BODY, REPLAY, 'the private reader returns the stored replay');
+    assert.deepEqual(
+        [DETAIL.id, DETAIL.mode, DETAIL.build, DETAIL.recordedAt],
+        [id, ROW.mode, ROW.build, ROW.recorded_at],
+    );
+    assert.deepEqual(Object.keys(DETAIL).sort(), ['build', 'id', 'mode', 'recordedAt', 'recordedEngine', 'replay']);
+    const TEXT = JSON.stringify(REPLAY);
+    assert.equal(Buffer.byteLength(TEXT), ROW.bytes, 'replay size excludes the R2 envelope');
+    return TEXT;
+}
+
+async function verifyReplayRecovery(api, database, post) {
+    // 두 참가자의 응답을 확인한 뒤, 첫 참가자가 동일한 결과를 다시 보내는 상황을 재현합니다.
+    const ID = 'online-1';
+    const INDEX = database.prepare('SELECT * FROM replay_index WHERE match_id = ?');
+    const FIRST = INDEX.get(ID);
+    const SOURCE = await inspectArchive(api, FIRST);
+    const DOC = JSON.parse(SOURCE.object);
+    const RETRY = (matchId, replay) =>
+        post(
+            JSON.stringify({
+                schemaVersion: 3,
+                game: DOC.game,
+                build: DOC.build,
+                sessionId: DOC.sessionId,
+                seq: 0,
+                playMs: 0,
+                events: [],
+                matches: [
+                    {
+                        matchId,
+                        mode: DOC.mode,
+                        seed: DOC.seed,
+                        players: DOC.players,
+                        summary: DOC.summary,
+                        replay,
+                    },
+                ],
+            }),
+        );
+    assert.equal((await RETRY(ID, DOC.replay)).status, 200);
+    const CONFLICT = await RETRY(ID, { ...DOC.replay, tick: DOC.replay.tick + 1 });
+    assert.equal(CONFLICT.status, 409);
+    assert.deepEqual(await CONFLICT.json(), { error: 'replay-conflict' });
+    assert.deepEqual(INDEX.get(ID), FIRST, 'a retry cannot replace the first replay index');
+    assert.equal((await inspectArchive(api, FIRST)).object, SOURCE.object, 'the original R2 bytes are immutable');
+
+    // R2 저장 직후 D1 연결이 끊겨 경기와 색인이 없는 상태, 원본이 사라진 고아 색인을 함께 만듭니다.
+    const WRITER = await openDatabase(false);
+    try {
+        WRITER.prepare(
+            `INSERT INTO matches (match_id,session_id,mode,seed,players,summary,replay,recorded_at,client_ended_at)
+             SELECT 'orphan',session_id,mode,seed,players,summary,'null',recorded_at,client_ended_at
+             FROM matches WHERE match_id=?`,
+        ).run(ID);
+        WRITER.prepare(
+            `INSERT INTO replay_index (match_id,session_id,game,build,mode,recorded_at,object_key,bytes,sha256)
+             SELECT 'orphan',session_id,game,build,mode,recorded_at,'replays/v1/orphan.json',bytes,sha256
+             FROM replay_index WHERE match_id=?`,
+        ).run(ID);
+        WRITER.prepare('DELETE FROM replay_index WHERE match_id=?').run(ID);
+        WRITER.prepare('DELETE FROM matches WHERE match_id=?').run(ID);
+    } finally {
+        WRITER.close();
+    }
+    const CHECK_MISSING = async () => {
+        const MISSING = await RETRY('orphan', DOC.replay);
+        assert.equal(MISSING.status, 409);
+        assert.deepEqual(await MISSING.json(), { error: 'missing-archive' });
+    };
+    assert.equal((await inspectArchive(api, FIRST)).detail, null, 'no index means no replay');
+    assert.equal((await inspectArchive(api, INDEX.get('orphan'))).detail, null, 'no R2 object means no replay');
+    await CHECK_MISSING();
+    await inspectArchive(api, FIRST, true);
+    assert.equal(INDEX.get('orphan'), undefined, 'a missing object is removed from the index');
+    await CHECK_MISSING();
+    assert.deepEqual(INDEX.get(ID), FIRST, 'scheduled repair rebuilds the original index from R2');
+    assert.equal(await readStoredReplay(api, database, ID), JSON.stringify(DOC.replay));
+}
+
 // 테스트 안에서 rollback Session과 Node의 playReplay가 함께 쓰는 1바이트 입력 시뮬레이션입니다.
 function createCounterAdapter() {
     let state = { tick: 0, sum: 0 };
@@ -130,6 +252,10 @@ try {
     await runWrangler(
         [
             'dev',
+            '../tests/metrics.local.mjs',
+            '--local',
+            '--var',
+            'LOCAL_REPLAY_TOKEN:' + LOCAL_REPLAY_TOKEN,
             '--port',
             String(WORKER_PORT),
             '--ip',
@@ -184,6 +310,8 @@ try {
         [401, 401],
         'reading needs the stats key',
     );
+    assert.equal((await READ('/__local/replay')).status, 404, 'local checks require a separate test token');
+    assert.equal((await READ('/replays')).status, 404, 'no public replay reader');
     assert.equal((await READ('/stats')).status, 400, 'stats needs a game name');
     assert.equal((await READ(`/daily?game=${GAME}&days=91`)).status, 400, 'daily covers at most 90 days');
     assert.equal((await READ(`/stats?game=${GAME}&days=0`)).status, 400, 'stats covers 1 to 90 days');
@@ -446,11 +574,11 @@ try {
     );
     assert.equal(BY_AUDIENCE.note, 'lines are IP networks, not people');
     const SOLO = DATABASE.prepare(
-        'SELECT mode, seed, summary, replay, client_ended_at FROM matches m JOIN sessions s USING (session_id) WHERE s.game = ?',
+        'SELECT match_id, mode, seed, summary, client_ended_at FROM matches m JOIN sessions s USING (session_id) WHERE s.game = ?',
     ).all(GAME);
     assert.equal(SOLO.length, 2, 'one D1 row per finished match');
     for (const MATCH of SOLO) {
-        const REPLAY = JSON.parse(MATCH.replay);
+        const REPLAY = JSON.parse(await readStoredReplay(API, DATABASE, MATCH.match_id));
         assert.equal(MATCH.mode, 'solo');
         assert.equal(JSON.parse(MATCH.seed), 7, 'the seed from the page address is stored');
         assert.deepEqual(JSON.parse(MATCH.summary), { hits: 3 });
@@ -521,19 +649,18 @@ try {
         { online: { starts: 1, matches: 1, rate: 1 } },
         'two peers starting the same matchId are one start',
     );
-    const ONLINE_ROW = DATABASE.prepare('SELECT mode, seed, players, replay FROM matches WHERE match_id = ?').get(
-        'online-1',
-    );
+    const ONLINE_ROW = DATABASE.prepare('SELECT mode, seed, players FROM matches WHERE match_id = ?').get('online-1');
     assert.deepEqual(
         [ONLINE_ROW.mode, JSON.parse(ONLINE_ROW.seed), JSON.parse(ONLINE_ROW.players)],
         ['online', 11, ['a']],
     );
     // 저장된 기록만으로 같은 시뮬레이션을 다시 돌립니다. 바이트는 {"$bytes"}에서 Uint8Array로 돌아옵니다.
-    const STORED = JSON.parse(ONLINE_ROW.replay, REVIVE_BYTES);
+    const STORED = JSON.parse(await readStoredReplay(API, DATABASE, 'online-1'), REVIVE_BYTES);
     assert.ok(STORED.initialState instanceof Uint8Array, 'replay bytes survive JSON storage');
     const REPLAYED = PLAY_REPLAY({ adapter: createCounterAdapter(), replay: STORED });
     assert.deepEqual(REPLAYED, { tick: ONLINE.tick, hash: ONLINE.hash }, 'the stored replay recomputes the same state');
 
+    await verifyReplayRecovery(API, DATABASE, POST);
     // 후 필터: 페이지가 보여 준 접속 키를 소유자 목록에 넣으면 그 회선의 지난 세션이 소급해 '나'로 빠집니다.
     // 실행 중인 wrangler dev가 D1 파일을 잡고 있어 wrangler d1 execute 대신 같은 파일에 직접 씁니다.
     // 운영에서는 README "개발자 본인 플레이 분리"의 wrangler d1 execute --remote 명령입니다.

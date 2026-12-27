@@ -1,3 +1,4 @@
+import { indexArchive, loadArchive, matchStatement, repairPage, replayKey, storeArchive } from './archive.js';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import {
     SCHEMA_VERSION,
@@ -252,7 +253,7 @@ async function receiveBatch(request, env) {
     // 받은 원본만 저장합니다(README "수집 서버"). 세션은 첫 배치의 접속 정보 1행, 배치는 이벤트가 없어도 1행,
     // 경기마다 1행. 같은 배치를 다시 받아도 결과가 같습니다. 배치·경기는 세션의 game이 이 배치의 game일 때만 넣고
     // (같은 sessionId로 다른 게임이 섞이지 않게), 마지막 문장이 세션의 game을 읽어 거절 여부를 알려 줍니다. D1 batch는 한 트랜잭션입니다.
-    const SAME_GAME = `(SELECT game FROM sessions WHERE session_id = ?1) = ?2`;
+    const SAME_GAME = `EXISTS(SELECT 1 FROM sessions WHERE session_id=?1 AND game=?2 AND build=?7)`;
     const STATEMENTS = [
         env.DB.prepare(
             `INSERT OR IGNORE INTO sessions
@@ -275,34 +276,59 @@ async function receiveBatch(request, env) {
         env.DB.prepare(
             `INSERT OR IGNORE INTO batches (session_id, seq, received_at, play_ms, events)
              SELECT ?1, ?3, ?4, ?5, ?6 WHERE ${SAME_GAME}`,
-        ).bind(SESSION_ID, GAME, batch.seq, RECEIVED_AT, batch.playMs, JSON.stringify(batch.events)),
+        ).bind(SESSION_ID, GAME, batch.seq, RECEIVED_AT, batch.playMs, JSON.stringify(batch.events), BUILD),
     ];
-    for (const MATCH of batch.matches) {
-        // 멀티플레이는 참가자마다 같은 matchId로 보냅니다. 먼저 도착한 하나만 남깁니다.
-        // client_ended_at은 클라이언트가 recordMatch한 시각(match.t, 클라이언트 시계) 원본입니다.
-        STATEMENTS.push(
-            env.DB.prepare(
-                `INSERT OR IGNORE INTO matches
-                     (match_id, session_id, mode, seed, players, summary, replay, recorded_at, client_ended_at)
-                 SELECT ?3, ?1, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${SAME_GAME}`,
-            ).bind(
-                SESSION_ID,
-                GAME,
-                MATCH.matchId,
-                MATCH.mode,
-                JSON.stringify(MATCH.seed ?? null),
-                JSON.stringify(MATCH.players),
-                JSON.stringify(MATCH.summary),
-                JSON.stringify(MATCH.replay ?? null),
-                RECEIVED_AT,
-                Number.isFinite(MATCH.t) ? MATCH.t : null,
-            ),
-        );
-    }
-    STATEMENTS.push(env.DB.prepare('SELECT game FROM sessions WHERE session_id = ?1').bind(SESSION_ID));
-    const RESULTS = await env.DB.batch(STATEMENTS);
-    if (RESULTS.at(-1).results[0]?.game !== GAME) {
+    STATEMENTS.push(env.DB.prepare('SELECT game,build FROM sessions WHERE session_id = ?1').bind(SESSION_ID));
+    const SESSION = (await env.DB.batch(STATEMENTS)).at(-1).results[0];
+    if (SESSION?.game !== GAME || SESSION.build !== BUILD) {
         return reply(409, { error: 'session-game' });
+    }
+    for (const MATCH of batch.matches) {
+        const DOC = {
+            schema: 1,
+            game: GAME,
+            build: BUILD,
+            sessionId: SESSION_ID,
+            id: MATCH.matchId,
+            mode: MATCH.mode,
+            recordedAt: RECEIVED_AT,
+            clientEndedAt: Number.isFinite(MATCH.t) ? MATCH.t : null,
+            seed: MATCH.seed ?? null,
+            players: MATCH.players,
+            summary: MATCH.summary,
+            replay: MATCH.replay ?? null,
+        };
+        if (DOC.replay === null) {
+            await matchStatement(env.DB, DOC).run();
+            continue;
+        }
+        const CURRENT = await env.DB.prepare(
+            `SELECT s.game,s.build,m.mode,i.sha256
+            FROM matches m JOIN sessions s USING(session_id) LEFT JOIN replay_index i ON i.match_id=m.match_id
+            WHERE m.match_id=?`,
+        )
+            .bind(DOC.id)
+            .first();
+        if (CURRENT && (CURRENT.game !== GAME || CURRENT.build !== BUILD || CURRENT.mode !== DOC.mode)) {
+            return reply(409, { error: 'match-conflict' });
+        }
+        const ORIGINAL = CURRENT
+            ? await loadArchive(env, await replayKey(GAME, DOC.id), CURRENT.sha256)
+            : await storeArchive(env, DOC);
+        if (!ORIGINAL) {
+            return reply(409, { error: 'missing-archive' });
+        }
+        const FIRST = ORIGINAL.doc;
+        if (
+            FIRST.build !== DOC.build ||
+            FIRST.mode !== DOC.mode ||
+            JSON.stringify(FIRST.replay) !== JSON.stringify(DOC.replay)
+        ) {
+            return reply(409, { error: 'replay-conflict' });
+        }
+        if (!CURRENT?.sha256) {
+            await indexArchive(env, ORIGINAL);
+        }
     }
     return reply(200, { ok: true });
 }
@@ -573,9 +599,6 @@ function replayMetadata(row) {
 }
 
 const REPLAY_PAGE = 20;
-// 저장 시 JSON.stringify(replay ?? null)로 기록하므로 미기록 경기는 항상 문자열 'null'입니다.
-const HAS_REPLAY_SQL = "m.replay IS NOT NULL AND m.replay <> 'null'";
-
 function readReportQuery(env, { game, days = 30, build = null }) {
     const IDENTITY = readIdentity(game, build);
     const RANGE = readRange(days);
@@ -634,9 +657,9 @@ export class MetricsReader extends WorkerEntrypoint {
         const { results: ITEMS } = await this.env.DB.prepare(
             `WITH ${IN_RANGE_SQL}, page AS MATERIALIZED (
                  SELECT m.match_id AS id, m.mode, p.build, m.recorded_at AS recordedAt, m.session_id,
-                        length(CAST(m.replay AS BLOB)) AS bytes
-                 FROM matches m JOIN in_range p ON p.session_id = m.session_id
-                 WHERE p.audience = ?4 AND ${HAS_REPLAY_SQL}
+                        m.bytes AS bytes
+                 FROM replay_index m JOIN in_range p ON p.session_id = m.session_id
+                 WHERE p.audience = ?4 AND m.game=?1 AND p.build=m.build
                    AND (?5 IS NULL OR (m.recorded_at, m.match_id) < (?5, ?6))
                  ORDER BY m.recorded_at DESC, m.match_id DESC LIMIT ?7)
              SELECT p.id, p.mode, p.build, p.recordedAt, p.bytes, s.user_agent AS agent
@@ -662,13 +685,23 @@ export class MetricsReader extends WorkerEntrypoint {
             throw new TypeError('Invalid replay query');
         }
         const ROW = await this.env.DB.prepare(
-            `SELECT m.match_id AS id, m.mode, s.build, m.recorded_at AS recordedAt, s.user_agent AS agent, m.replay
-             FROM matches m JOIN sessions s ON s.session_id = m.session_id
-             WHERE s.game = ?1 AND m.match_id = ?2 AND ${HAS_REPLAY_SQL}`,
+            `SELECT m.match_id AS id, m.mode, s.build, m.recorded_at AS recordedAt, s.user_agent AS agent, m.object_key, m.sha256
+             FROM replay_index m JOIN sessions s ON s.session_id = m.session_id
+             WHERE s.game = ?1 AND m.match_id = ?2 AND m.game=?1 AND s.build=m.build`,
         )
             .bind(game, id)
             .first();
-        return ROW ? { ...replayMetadata(ROW), replay: JSON.parse(ROW.replay) } : null;
+        if (!ROW) {
+            return null;
+        }
+        const ITEM = await loadArchive(this.env, ROW.object_key, ROW.sha256);
+        if (!ITEM) {
+            return null;
+        }
+        if (ITEM.doc.id !== id || ITEM.doc.game !== game || ITEM.doc.build !== ROW.build) {
+            throw Error('Replay identity conflict');
+        }
+        return { ...replayMetadata(ROW), replay: ITEM.doc.replay };
     }
 
     async report(query) {
@@ -682,6 +715,9 @@ export class MetricsReader extends WorkerEntrypoint {
 }
 
 export default {
+    async scheduled(_event, env) {
+        await repairPage(env);
+    },
     async fetch(request, env) {
         const URL_VALUE = new URL(request.url);
         if (request.method === 'OPTIONS') {
