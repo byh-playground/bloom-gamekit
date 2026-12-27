@@ -4,6 +4,7 @@ import { createLatentMatcher, createMotionNetwork } from '../../index.js';
 import { CLIPS } from '../clips.js';
 import { condition } from '../taekwondo.js';
 import { pose, createRig, driveRig, HEIGHT, HZ } from '../rig.js';
+import RESPONSE from './reaction.json' with { type: 'json' };
 import FOOTWORK from './footwork.json' with { type: 'json' };
 import MODEL from '../strike.json' with { type: 'json' };
 
@@ -14,6 +15,9 @@ const UP = V(0, 1, 0),
 const LIMIT = (x, a, b) => Math.max(a, Math.min(b, x));
 const LMM = createLatentMatcher(MODEL);
 const CONTROL = createMotionNetwork(MODEL.policy, 2, 1);
+const PLANT = createMotionNetwork(RESPONSE.plant, 5, 1);
+const TRANSITION = createMotionNetwork(RESPONSE.transition, 4, 2);
+const REACTION = createMotionNetwork(RESPONSE.reaction, 4, 3);
 const DRIVE = createMotionNetwork(FOOTWORK.drive, 5, 2);
 const STRIDE = createMotionNetwork(FOOTWORK.stride, 7, 7);
 const BALANCE = createMotionNetwork(FOOTWORK.balance, 8, 4);
@@ -102,6 +106,30 @@ export function createDojang() {
         action = { ...CHOICE, phase: 0, hit: false, point, id: ++seq, air: ROOT.y > 0.01 };
         last = { id: seq, label: CHOICE.clip.label, side: CHOICE.side, hit: false, air: action.air };
     }
+    // Integrate N·s over eight fixed ticks, independent of display frame rate.
+    const PUSH = V();
+    const REFERENCE = [V(), V()];
+    let risk = 0,
+        ready = 1,
+        feedbackTicks = 0;
+    // Compare commanded momentum to measured momentum. Joint impulses cancel in the sum.
+    function momentum() {
+        const M = V();
+        for (const B of BODIES) {
+            M.addScaledVector(B.linvel(), B.mass());
+        }
+        return M.setY(0);
+    }
+    function feedback(axis) {
+        const P = BODIES[0],
+            C = BODIES[1];
+        const X = LIMIT(P.translation()[axis] - REFERENCE[0][axis], -0.26, 0.26);
+        const Y = LIMIT(C.translation()[axis] - REFERENCE[1][axis], -0.31, 0.31);
+        const D = LIMIT(C.linvel()[axis] - VELOCITY[axis], -7, 7);
+        return REACTION([X, Y, D, Number(ROOT.y > 0)]);
+    }
+    let pulse = 0,
+        elapsed = Infinity;
     function step(input) {
         clock += DT;
         const RUN = Math.min(1, Math.hypot(VELOCITY.x, VELOCITY.z) / 2.55);
@@ -114,7 +142,10 @@ export function createDojang() {
             airCount++;
         }
         jump = Math.max(0, jump - DT);
-        if (buffer && (!action || action.phase >= 0.9)) {
+        const FX = feedbackTicks > 0 ? feedback('x') : [0, 0, 0];
+        const FZ = feedbackTicks > 0 ? feedback('z') : [0, 0, 0];
+        risk = LIMIT(Math.max(FX[2], FZ[2]), 0, 1);
+        if (buffer && (!action || ready > 0.5) && risk < 0.45 && !pulse) {
             action = null;
             begin(buffer);
             buffer = null;
@@ -165,7 +196,9 @@ export function createDojang() {
         }
         const ROT = new Quaternion().setFromAxisAngle(UP, yaw);
         const MOVE = VELOCITY.clone().setY(0).applyQuaternion(ROT.clone().invert());
-        const BLEND = action ? LIMIT(Math.min(action.phase * 6, (1 - action.phase) * 3.6), 0, 1) : 0;
+        const [WEIGHT, RELEASE] = action ? TRANSITION([action.phase, RUN, Number(ROOT.y > 0), risk]) : [0, 1];
+        const BLEND = LIMIT(WEIGHT, 0, 1);
+        ready = RELEASE;
         // Body feedback in the character frame, measured before setting this tick's targets.
         const LOCAL = ROT.clone().invert();
         const OFFSET = V().copy(BODIES[1].translation()).sub(BODIES[0].translation()).applyQuaternion(LOCAL);
@@ -208,13 +241,18 @@ export function createDojang() {
             const INDEX = sign === 1 ? 0 : 1;
             const [X, Z, LIFT, TUCK, CONTACT] = STEPS[INDEX];
             const STANCE = V(0.135 * sign + X, 0.065 + Math.max(0, LIFT) + DROP, 0.158 * sign + Z);
-            if (!action && ROOT.y === 0 && WALK > 0.25 && CONTACT > 0.15) {
-                PLANTS[INDEX] ??= STANCE.clone().applyQuaternion(ROT).add(ROOT);
-                const DELTA = PLANTS[INDEX].clone().sub(ROOT).applyQuaternion(LOCAL).sub(STANCE).setY(0);
-                STANCE.addScaledVector(DELTA.clampLength(0, 0.15), LIMIT(CONTACT, 0, 1));
-            } else {
-                PLANTS[INDEX] = null;
+            // Predict retained world offset directly. The previous output is the next memory.
+            const GOAL = STANCE.clone().applyQuaternion(ROT).add(ROOT);
+            const DELTA = (PLANTS[INDEX] ?? GOAL).clone().sub(GOAL);
+            function retain(d) {
+                const Q = [CONTACT, RUN, ROOT.y, BLEND, LIMIT(d, -0.24, 0.24)];
+                const POS = PLANT(Q)[0];
+                Q[4] *= -1;
+                return (POS - PLANT(Q)[0]) / 16;
             }
+            const HOLD = V(retain(DELTA.x), 0, retain(DELTA.z));
+            PLANTS[INDEX] = GOAL.add(HOLD);
+            STANCE.add(HOLD.applyQuaternion(LOCAL));
             if (!attack && ROOT.y > 0) {
                 ankle.y += Math.max(0, TUCK);
             }
@@ -235,6 +273,21 @@ export function createDojang() {
             P.center.add(CORRECTION);
             P.rotation.premultiply(ROT);
         }
+        REFERENCE[0].copy(PARTS[0].center);
+        REFERENCE[1].copy(PARTS[1].center);
+        if (feedbackTicks > 0) {
+            const SHIFT = V(FX[0], 0, FZ[0]).multiplyScalar(0.125);
+            const BRACE = V(FX[1], 0, FZ[1]).multiplyScalar(0.125);
+            for (const [I, P] of PARTS.entries()) {
+                if (I === 5 || I === 8) {
+                    continue;
+                }
+                P.center.add(SHIFT);
+                if (I === 1 || I === 2 || I >= 9) {
+                    P.center.add(BRACE);
+                }
+            }
+        }
         driveRig(BODIES, PARTS, LIMIT(CONTROL([lateral, rate])[0], -10, 10), AXIS);
         BAG.applyImpulse(
             CENTER.clone()
@@ -245,7 +298,15 @@ export function createDojang() {
         );
         const FOOT = BODIES[SIDE === 1 ? 5 : 8];
         const INCOMING = V().copy(FOOT.linvel()).sub(BAG.linvel());
+        const BEFORE = momentum();
+        if (pulse > 0) {
+            BODIES[1].applyImpulse(PUSH, true);
+            pulse--;
+        }
         WORLD.step();
+        const IMPULSE = momentum().sub(BEFORE).length();
+        feedbackTicks = IMPULSE > 13 ? 24 : Math.max(0, feedbackTicks - 1);
+        elapsed += DT;
         const DIFF = V().copy(BODIES[1].translation()).sub(PARTS[1].center).dot(AXIS);
         rate = (DIFF - lateral) * HZ;
         lateral = DIFF;
@@ -275,6 +336,13 @@ export function createDojang() {
         }
     }
     function advance(input) {
+        if (input.push && Number.isFinite(input.push.x) && Number.isFinite(input.push.z)) {
+            PUSH.set(input.push.x, 0, input.push.z)
+                .clampLength(0, 480)
+                .multiplyScalar(1 / 8);
+            pulse = 8;
+            elapsed = 0;
+        }
         if (input.jump) {
             jump = 0.12;
         }
@@ -292,6 +360,8 @@ export function createDojang() {
             parts: BODIES.map((b) => [b.translation(), b.rotation()]),
             phase: action?.phase ?? 0,
             hits,
+
+            sincePush: elapsed,
             last,
             airCount,
             clock,

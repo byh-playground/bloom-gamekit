@@ -11,6 +11,8 @@ let state = null,
     paused = false,
     busy = false,
     reset = false,
+    push = null,
+    pushIndex = 0,
     jump = false,
     target = null,
     stamp = 0,
@@ -20,6 +22,7 @@ let state = null,
 const KEYS = new Set(),
     STICK = { x: 0, z: 0, id: null };
 function clear() {
+    push = null;
     KEYS.clear();
     STICK.x = STICK.z = 0;
     STICK.id = null;
@@ -40,6 +43,7 @@ ID('pause').onclick = () => pause(!paused);
 ID('reset').onclick = () => {
     pause(false);
     reset = true;
+    pushIndex = 0;
     mark = null;
     announced = 0;
     until = 0;
@@ -54,7 +58,7 @@ window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) {
         return;
     }
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyR', 'KeyP'].includes(e.code)) {
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyR', 'KeyP', 'KeyQ'].includes(e.code)) {
         e.preventDefault();
         if (e.repeat) {
             return;
@@ -66,6 +70,9 @@ window.addEventListener('keydown', (e) => {
         } else if (!paused) {
             if (e.code === 'Space') {
                 jump = true;
+            }
+            if (e.code === 'KeyQ') {
+                ID('push').click();
             }
             KEYS.add(e.code);
         }
@@ -108,6 +115,14 @@ ID('stick').onlostpointercapture = (e) => {
         ID('stick').firstElementChild.style.transform = '';
     }
 };
+ID('push').onclick = () => {
+    if (paused || !state) {
+        return;
+    }
+    const ANGLE = Math.PI + (pushIndex * Math.PI) / 2;
+    push = { x: 440 * Math.cos(ANGLE), z: 440 * Math.sin(ANGLE) };
+    pushIndex = (pushIndex + 1) % 4;
+};
 ID('jump').onpointerdown = () => {
     if (!paused) {
         jump = true;
@@ -144,6 +159,9 @@ SIM.onmessage = ({ data: f }) => {
     }
     CANVAS.dataset.x = f.root[0].toFixed(3);
     CANVAS.dataset.z = f.root[2].toFixed(3);
+    CANVAS.dataset.push = String(f.sincePush < 0.6);
+    ID('push').classList.toggle('active', f.sincePush < 0.3);
+    ID('push').textContent = f.sincePush < 0.3 ? '충격!' : 'Q · 충격';
     CANVAS.dataset.jumps = f.airCount;
     CANVAS.dataset.height = f.root[1].toFixed(3);
     const L = f.last;
@@ -170,11 +188,13 @@ function loop(now) {
     SIM.postMessage({
         x: Number(KEYS.has('KeyD')) - Number(KEYS.has('KeyA')) + STICK.x,
         z: Number(KEYS.has('KeyS')) - Number(KEYS.has('KeyW')) + STICK.z,
+        push,
         jump,
         target,
         reset,
         dt: stamp && !reset ? (now - stamp) / 1000 : 1 / 60,
     });
+    push = null;
     stamp = now;
     reset = false;
     jump = false;

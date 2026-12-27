@@ -17,6 +17,12 @@ try {
         await PAGE.waitForSelector('canvas[data-x]');
         assert.equal(await PAGE.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         if (MOBILE) {
+            await PAGE.locator('#push').tap();
+        } else {
+            await PAGE.keyboard.press('q');
+        }
+        await PAGE.waitForSelector('canvas[data-push="true"]');
+        if (MOBILE) {
             await PAGE.touchscreen.tap(252, 416);
         } else {
             await PAGE.mouse.click(561, 291);
