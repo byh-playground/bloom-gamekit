@@ -1,6 +1,6 @@
 # Motion Training · 동작 신경망 학습
 
-**대표 사례:** 쓰는 게임이 아직 없습니다. (2026-12-27 확인)
+**대표 사례:** [블룸 태권도](https://github.com/byh-playground/bloom-taekwondo) 자유 연습과 동작 시범
 
 ## 언제 쓰나
 
@@ -68,3 +68,11 @@ Node 24, Python 3와 NumPy 2.3.5에서 검증합니다. 루트에서 `npm run mo
 4. [방향 평가](../motion-matching/scripts/impact.mjs)는 정지 센서 280곳에 네 기술을 실행합니다. 첫 접촉에서 접근 속도와 법선 방향, 접촉 시점으로 점수를 학습합니다. 공 과제에서는 이 점수를 두 배로 더하고 재학습하지 않습니다. 전방 방향의 선호도는 이미 학습됩니다.
 
 학습 코드와 원본 자세는 워커의 의존성에 포함하지 않습니다. 다른 골격에는 재학습을 전제로 합니다.
+
+### 연속 제어와 보조 정책을 함께 학습하기
+
+[오프라인 학습 모듈](scripts/motion_trainer.py)은 게임별 관측과 목표를 받아 JS의 createLatentMatcher, createMotionNetwork가 읽는 가중치를 반환합니다. Python 3과 NumPy 2.3.5를 사용합니다.
+
+- train_latent(rows, width, steps, query_size=q, condition_size=c, pose_size=p, latent_size=z)는 행마다 질의(q), 점수(1), 진입 자세(p), 조건(c), 직전 자세(p), 다음 자세(p)를 받습니다. seed와 jitter로 초기화와 직전 자세의 잡음을 조절합니다.
+- fit(x, y, width, steps, rng)는 같은 수의 행을 가진 2차원 NumPy 입력과 목표, numpy.random.default_rng로 보조 정책 하나를 학습합니다. 게임은 표본과 정책의 연결을 정의합니다.
+- python -B modules/motion-training/scripts/test_trainer.py로 서로 다른 차원, 재현성, 잘못된 표본 거부를 검사합니다. 기존 연구소의 latent.py는 같은 함수를 호출합니다.
