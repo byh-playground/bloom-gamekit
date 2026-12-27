@@ -69,7 +69,7 @@ async function snapshot(db, now) {
     const ROWS = await db.prepare(PROJECTS_SQL).all();
     const MAP = ROWS.results.map((row) => [
         row.id,
-        row.sessionBytes + row.eventBytes + row.matchBytes + row.replayBytes,
+        row.archiveBytes + row.sessionBytes + row.eventBytes + row.matchBytes + row.replayBytes,
     ]);
     const TOTAL = (key) => ROWS.results.reduce((sum, row) => sum + row[key], 0);
     storageState(ROWS.meta.size_after);

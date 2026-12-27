@@ -4,7 +4,7 @@ main = "worker.js"
 compatibility_date = "2026-10-01"
 
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/15 * * * *", "7,22,37,52 * * * *"]
 
 [[d1_databases]]
 binding = "DB"
