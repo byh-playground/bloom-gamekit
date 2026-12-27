@@ -32,3 +32,5 @@ export function playReplay({ adapter, replay, simulationVersion = replay?.simula
         hash: hashBytes(saveSnapshot(adapter, new ByteBuffer())),
     };
 }
+export { replayTimeline } from './timeline.js';
+export { installReplayPlayer } from './player.js';

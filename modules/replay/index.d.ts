@@ -28,3 +28,52 @@ export function playReplay(options: { adapter: SimulationAdapter; replay: Replay
 export function replayChanges(
     segment: Pick<Replay, 'inputChanges' | 'players' | 'tick' | 'inputSize'>,
 ): IterableIterator<{ tick: number; player: number; input: Uint8Array }>;
+type StoredBytes = Uint8Array | { $bytes: string };
+type TimelineSegment = Pick<Replay, 'players' | 'tick' | 'inputSize' | 'tickRate' | 'baseTick'> & {
+    inputChanges: StoredBytes;
+    commands: { tick: number; playerId: PlayerId; payload: StoredBytes }[];
+    truncated?: boolean;
+};
+export type TimelineReplay = TimelineSegment | { segments: TimelineSegment[]; truncated?: boolean };
+export interface ReplayEvent {
+    time: number;
+    tick: number;
+    action: boolean;
+}
+export interface ReplayInputEvent extends ReplayEvent {
+    player: number;
+    data: Uint8Array;
+}
+export interface ReplayLabelEvent extends ReplayEvent {
+    label: string;
+}
+export interface ReplayTimeline<Event extends ReplayEvent> {
+    seconds: number;
+    events: Event[];
+    truncated: boolean;
+}
+export function replayTimeline(replay: TimelineReplay): ReplayTimeline<ReplayInputEvent>;
+export interface ReplayRecord<Data = TimelineReplay> {
+    id: string;
+    mode: string;
+    build: string;
+    recordedAt: number;
+    replay: Data;
+}
+export interface ReplayRenderer<Data, Result> {
+    simulate(record: ReplayRecord<Data>): Result | Promise<Result>;
+    draw(canvas: OffscreenCanvas, result: Result, seconds: number): void;
+    width: number;
+    height: number;
+    legend?: string;
+}
+export function installReplayPlayer<Result>(
+    options: ReplayRenderer<TimelineReplay, Result> & {
+        describe(event: ReplayInputEvent, record: ReplayRecord): string;
+    },
+): void;
+export function installReplayPlayer<Data, Result>(
+    options: ReplayRenderer<Data, Result> & {
+        timeline(record: ReplayRecord<Data>): ReplayTimeline<ReplayLabelEvent>;
+    },
+): void;

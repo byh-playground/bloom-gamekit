@@ -1,3 +1,7 @@
+## v0.77.0 (2026-12-27)
+
+- [리플레이](../../modules/replay/README.md)의 `replayTimeline`은 입력과 명령을 경기 시작 기준 초로 정렬합니다. `installReplayPlayer`로 게임의 자체 시뮬레이터와 렌더러를 연결하면 호스트는 입력 형식을 몰라도 시간축과 검증된 화면을 받을 수 있습니다. 기존 리플레이 형식은 유지합니다.
+
 ## v0.76.0 (2026-12-27)
 
 - [동작 학습](../../modules/motion-training/README.md)과 [동작 추론](../../modules/motion-matching/README.md)을 분리하고, 태권도 미트 실험에서 좌우 선택과 목표 궤적, 모델별 접촉 결과를 비교합니다.
