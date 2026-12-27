@@ -1,6 +1,6 @@
 // 이 파일은 로컬 Wrangler E2E 진입점입니다. 운영 수집 서버에는 테스트 경로를 추가하지 않습니다.
 import collector from '../server/worker.js';
-import { expireReplays } from '../server/retention.js';
+import { maintainStorage } from '../server/retention.js';
 export { MetricsReader } from '../server/worker.js';
 
 export default {
@@ -19,7 +19,7 @@ export default {
         }
         const { action: ACTION, now: NOW, game: GAME, build: BUILD } = await request.json();
         if (ACTION === 'expire') {
-            return Response.json(await expireReplays(env.DB, NOW));
+            return Response.json((await maintainStorage(env.DB, NOW)).age);
         }
         if (ACTION === 'schedule') {
             await collector.scheduled({ scheduledTime: Date.now() }, env, ctx);
