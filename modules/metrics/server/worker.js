@@ -1,3 +1,6 @@
+import { AUDIENCES, AUDIENCE_SQL, DAY_SQL, KST_OFFSET_MS, DAY_MS, EVENT_NAME_SQL, LINES_NOTE } from './dimensions.js';
+import { RAW_DAYS, ROLLUP_CRON, rollupDay, retentionReport, archiveReport } from './daily.js';
+export { rollupDay };
 import { readStorage } from './storage-reader.js';
 import { admission, maintainStorage, replayCutoff } from './retention.js';
 import { WorkerEntrypoint } from 'cloudflare:workers';
@@ -27,31 +30,9 @@ const ENCODER = new TextEncoder();
 const MAX_TEXT_LENGTH = 200;
 // 로컬·파일에서 띄운 개발 빌드의 출처. 보내기 허용과 집계의 'dev' 칸이 같은 규칙입니다(Origin 'null'은 file://·샌드박스 iframe).
 const DEV_HOSTS = Object.freeze(['localhost', '127.0.0.1', '[::1]']);
-// user_agent의 로봇 표시: 검색·미리보기 로봇(Googlebot/·bingbot/·Discordbot/·Slackbot-·TelegramBot (like TwitterBot)·
-// facebookexternalhit 등)과 헤드리스·스크립트 클라이언트. 'cubot'(휴대폰 기종) 같은 이름에 걸리지 않게 'bot' 뒤 구분자를 봅니다.
-const BOT_UA_SQL = ['%bot/%', '%bot-%', '%bot)%', '%crawler%', '%spider%', '%facebookexternalhit%', '%HeadlessChrome%']
-    .concat(['%Lighthouse%', '%PhantomJS%', '%curl/%', '%python%', '%Go-http-client%'])
-    .map((pattern) => `s.user_agent LIKE '${pattern}'`)
-    .join(' OR ');
-// 집계 구분(위가 먼저): 소유자 목록(owners)에 있는 접속 키 → 'owner', 개발 빌드 출처 → 'dev', 로봇 → 'bot', 나머지 → 'users'.
-// 로봇은 user_agent에 로봇 표시가 있거나 없음, 또는 한 번도 보인 적 없는 세션(playMs가 0보다 큰 배치가 없음: 미리 렌더링 등)입니다.
-// playMs는 페이지가 보이는 동안만 늘어서(heartbeat도 보일 때만) 사람이 본 세션은 늦어도 숨김·닫힘 배치에서 0보다 큽니다.
-// 모두 저장된 원본으로 조회 때 가르므로, 키를 나중에 owners에 넣거나 기준을 고쳐도 지난 세션까지 함께 바뀝니다.
-const AUDIENCE_SQL = `CASE
-    WHEN o.ip_key IS NOT NULL THEN 'owner'
-    WHEN s.origin IS NULL OR s.origin = 'null' OR s.origin LIKE 'http://localhost%' OR s.origin LIKE 'http://127.0.0.1%'
-        OR s.origin LIKE 'http://[::1]%' THEN 'dev'
-    WHEN s.user_agent IS NULL OR ${BOT_UA_SQL}
-        OR NOT EXISTS (SELECT 1 FROM batches v WHERE v.session_id = s.session_id AND v.play_ms > 0) THEN 'bot'
-    ELSE 'users' END`;
-const AUDIENCES = Object.freeze(['users', 'owner', 'dev', 'bot']);
-// 날짜 경계는 한국 시간(KST, UTC+9)입니다. 세션의 날짜는 첫 배치를 받은 날입니다.
-const DAY_SQL = `date(s.started_at / 1000, 'unixepoch', '+9 hours')`;
-const KST_OFFSET_MS = 9 * 3600000;
-const DAY_MS = 86400000;
-const MAX_DAYS = 90;
+const MAX_DAYS = RAW_DAYS;
 // 회선은 사람이 아닙니다. 휴대폰 데이터는 한 사람이 여러 회선으로, 집·학교 NAT은 여러 사람이 한 회선으로 세어집니다.
-const LINES_NOTE = 'lines are IP networks, not people';
+
 /**
  * 조회 대상 세션: 세션마다 한 행(구분·날짜·접속 정보). sessions만 읽습니다. ?1 게임, ?2 빌드(null이면 전부), ?3 이 시각 이후 세션.
  * per_session은 여기에 batches 원본에서 계산한 값을 붙입니다. play_ms는 클라이언트가 보낸 누적값의 최댓값,
@@ -66,9 +47,6 @@ const IN_RANGE_SQL = `in_range AS MATERIALIZED (
         SELECT a.*, MAX(b.play_ms) AS play_ms,
                MAX(json_extract(b.events, '$[#-1].t')) - MIN(json_extract(b.events, '$[0].t')) AS wall_ms
         FROM in_range a JOIN batches b ON b.session_id = a.session_id GROUP BY a.session_id)`;
-const EVENT_NAME_SQL = `json_extract(e.value, '$.category') || ':' || json_extract(e.value, '$.target') || ':' ||
-    json_extract(e.value, '$.action')`;
-
 function reply(status, body) {
     return new Response(JSON.stringify(body), {
         status,
@@ -251,7 +229,7 @@ async function receiveBatch(request, env) {
         return reply(403, { error: 'game' });
     }
     const RECEIVED_AT = Date.now();
-    // 받은 원본만 저장합니다(README "수집 서버"). 세션은 첫 배치의 접속 정보 1행, 배치는 이벤트가 없어도 1행,
+    // 수신 시점에는 원본을 저장합니다(README "수집 서버"). 세션은 첫 배치의 접속 정보 1행, 배치는 이벤트가 없어도 1행,
     // 경기마다 1행. 같은 배치를 다시 받아도 결과가 같습니다. 배치·경기는 세션의 game이 이 배치의 game일 때만 넣고
     // (같은 sessionId로 다른 게임이 섞이지 않게), 마지막 문장이 세션의 game을 읽어 거절 여부를 알려 줍니다. D1 batch는 한 트랜잭션입니다.
     const SAME_GAME = `(SELECT game FROM sessions WHERE session_id = ?1) = ?2`;
@@ -259,7 +237,8 @@ async function receiveBatch(request, env) {
         env.DB.prepare(
             `INSERT OR IGNORE INTO sessions
                  (session_id, game, build, schema_version, started_at, ip_key, country, city, asn, as_org, user_agent, origin)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+             WHERE NOT EXISTS (SELECT 1 FROM retired_sessions WHERE session_id=?1)`,
         ).bind(
             SESSION_ID,
             GAME,
@@ -313,12 +292,16 @@ async function receiveBatch(request, env) {
             ),
         );
     }
-    STATEMENTS.push(env.DB.prepare('SELECT game FROM sessions WHERE session_id = ?1').bind(SESSION_ID));
+    STATEMENTS.push(
+        env.DB.prepare(
+            'SELECT game,0 AS retired FROM sessions WHERE session_id=?1 UNION ALL SELECT game,1 FROM retired_sessions WHERE session_id=?1',
+        ).bind(SESSION_ID),
+    );
     const RESULTS = await env.DB.batch(STATEMENTS);
     if (RESULTS.at(-1).results[0]?.game !== GAME) {
         return reply(409, { error: 'session-game' });
     }
-    return reply(200, { ok: true });
+    return reply(200, RESULTS.at(-1).results[0].retired ? { ok: true, retired: true } : { ok: true });
 }
 
 function readIdentity(game, build) {
@@ -369,7 +352,7 @@ function sumBy(rows, key) {
     return SUMS;
 }
 
-/** in_range·per_session을 앞에 둔 조회들을 한 번에 실행합니다. 원본만 저장하므로 값은 모두 조회 때 계산합니다. */
+/** in_range·per_session을 앞에 둔 조회들을 한 번에 실행합니다. 최근 90일 지표는 원본에서 조회 시 계산합니다. */
 function queryInRange(env, identity, since, sqls) {
     return env.DB.batch(
         sqls.map((sql) => env.DB.prepare(`WITH ${IN_RANGE_SQL}${sql}`).bind(identity.game, identity.build, since)),
@@ -454,9 +437,15 @@ async function readDaily(identity, range, env) {
     const { days: DAYS, since: SINCE } = range;
     const [DAILY, COUNTRIES, EVENTS, MODES, CONTEXTS] = await queryInRange(env, identity, SINCE, [
         `, first_seen AS (
-             SELECT ${AUDIENCE_SQL} AS audience, s.ip_key, MIN(${DAY_SQL}) AS day
-             FROM sessions s LEFT JOIN owners o ON o.ip_key = s.ip_key
-             WHERE s.game = ?1 AND (?2 IS NULL OR s.build = ?2) AND s.ip_key IS NOT NULL GROUP BY audience, s.ip_key),
+             SELECT audience, ip_key, min(day) AS day FROM (
+                 SELECT ${AUDIENCE_SQL} AS audience, s.ip_key, ${DAY_SQL} AS day
+                 FROM sessions s LEFT JOIN owners o ON o.ip_key = s.ip_key
+                 WHERE s.game = ?1 AND (?2 IS NULL OR s.build = ?2) AND s.ip_key IS NOT NULL
+                 UNION ALL
+                 SELECT CASE WHEN o.ip_key IS NOT NULL THEN 'owner' ELSE f.base_audience END, f.ip_key, f.first_day
+                 FROM first_visits f LEFT JOIN owners o ON o.ip_key=f.ip_key
+                 WHERE f.game=?1 AND (?2 IS NULL OR f.build=?2))
+             GROUP BY audience,ip_key),
          ranked AS (
              SELECT p.*, ROW_NUMBER() OVER (PARTITION BY day, audience ORDER BY play_ms) AS r,
                     COUNT(*) OVER (PARTITION BY day, audience) AS n FROM per_session p),
@@ -686,6 +675,16 @@ export class MetricsReader extends WorkerEntrypoint {
         return ROW ? { ...replayMetadata(ROW), replay: JSON.parse(ROW.replay) } : null;
     }
 
+    async retention() {
+        return retentionReport(this.env.DB);
+    }
+    async archive({ game, day, build = null }) {
+        const ID = readIdentity(game, build);
+        if (!ID || !listOf(this.env.ALLOWED_GAMES).has(game)) {
+            throw Error('Invalid metrics identity');
+        }
+        return archiveReport(this.env.DB, ID, day);
+    }
     async storage(resource) {
         return readStorage(this.env.DB, resource);
     }
@@ -701,7 +700,11 @@ export class MetricsReader extends WorkerEntrypoint {
 }
 
 export default {
-    async scheduled(_event, env) {
+    async scheduled(event, env) {
+        if (event.cron === ROLLUP_CRON) {
+            await rollupDay(env);
+            return;
+        }
         await maintainStorage(env.DB);
     },
     async fetch(request, env) {

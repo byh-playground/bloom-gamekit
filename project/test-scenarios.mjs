@@ -34,6 +34,7 @@ const SUITES = {
         'modules/vision/tests/vision.e2e.mjs',
         'modules/metrics/tests/metrics.e2e.mjs',
         'modules/metrics/tests/storage.e2e.mjs',
+        'modules/metrics/tests/daily.e2e.mjs',
         'modules/replay/tests/player.e2e.mjs',
         'modules/geometry/tests/geometry.e2e.mjs',
         'modules/contact-solver/tests/contact-solver.e2e.mjs',

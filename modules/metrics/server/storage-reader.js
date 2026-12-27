@@ -1,7 +1,7 @@
 import { STORAGE_POLICY, storageDay, storageState, storageTrend } from './storage-policy.js';
 
 export const PROJECTS_SQL =
-    'SELECT game AS id, session_bytes AS sessionBytes, event_bytes AS eventBytes, match_bytes AS matchBytes, replay_bytes AS replayBytes, replay_count AS replayCount, oldest_at AS oldestAt FROM storage_projects ORDER BY replay_bytes DESC,game';
+    'SELECT game AS id, archive_bytes AS archiveBytes, session_bytes AS sessionBytes, event_bytes AS eventBytes, match_bytes AS matchBytes, replay_bytes AS replayBytes, replay_count AS replayCount, oldest_at AS oldestAt FROM storage_projects ORDER BY replay_bytes DESC,game';
 const SAMPLE_SQL =
     'SELECT day,sampled_at AS sampledAt,used_bytes AS usedBytes,replay_bytes AS replayBytes,replay_count AS replayCount FROM storage_samples WHERE day>=? ORDER BY day';
 const HISTORY_SQL =
@@ -11,7 +11,10 @@ function historyRow(row) {
     return { ...row, freedBytes: row.afterBytes === null ? null : Math.max(0, row.beforeBytes - row.afterBytes) };
 }
 function projectRow(row) {
-    return { ...row, logicalBytes: row.sessionBytes + row.eventBytes + row.matchBytes + row.replayBytes };
+    return {
+        ...row,
+        logicalBytes: row.archiveBytes + row.sessionBytes + row.eventBytes + row.matchBytes + row.replayBytes,
+    };
 }
 function date(day) {
     return new Date(day * 86400000).toISOString().slice(0, 10);
@@ -76,6 +79,7 @@ export async function readStorage(db, resource = 'summary', now = Date.now()) {
         remainingBytes: Math.max(0, POLICY.limitBytes - BYTES),
         replayBytes: SUM('replayBytes'),
         replayCount: SUM('replayCount'),
+        archiveBytes: SUM('archiveBytes'),
         sessionBytes: SUM('sessionBytes'),
         eventBytes: SUM('eventBytes'),
         matchBytes: SUM('matchBytes'),
