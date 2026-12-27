@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 // 한 틱 안의 원형 몸 접촉 풀이입니다. 몸마다 이번 틱 궤적의 가장 이른 접촉을 시간순 큐에 두고, 가장 이른 접촉의 몸만
 // 그 시각까지 옮겨 응답한 뒤 그 몸과 그 몸에 접촉을 걸어 둔 몸만 다시 cast합니다. 지형(주입받은 SurfaceMotion)은 항상
 // 풀고, 몸끼리의 접촉은 스텝 예산(pairBudget) 안에서만 풉니다. 예산을 넘은 쌍은 겹친 채 지나가고 separate()가 위치로
@@ -1254,7 +1255,7 @@ export class ContactSolver {
             LIST = this.#slideList.clear(),
             OUT = this.#slideOut;
         LIST.add(nx, ny, 0, key);
-        SurfaceContactGeometry.slide(VX, VY, LIST, Math.hypot(VX, VY), true, VX, VY, B.key[i], null, OUT);
+        SurfaceContactGeometry.slide(VX, VY, LIST, libm.hypot(VX, VY), true, VX, VY, B.key[i], null, OUT);
         let sx = Math.round(OUT.x * FP),
             sy = Math.round(OUT.y * FP);
         const INWARD_SPEED = sx * nx + sy * ny;

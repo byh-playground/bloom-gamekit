@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 // 학습기와 독립적으로 배포되는 단일 은닉층 추론기.
 function vector(values, size) {
     if (!Array.isArray(values) || values.length !== size || !values.every(Number.isFinite)) {
@@ -38,7 +39,7 @@ function network(net, n, m) {
             X[j] = (input[j] - MEAN[j]) / SCALE[j];
         }
         for (let i = 0; i < H.length; i++) {
-            H[i] = Math.tanh(linear(HIDDEN[i], X));
+            H[i] = libm.tanh(linear(HIDDEN[i], X));
         }
         const OUTPUT = WEIGHTS.map((row) => linear(row, H));
         vector(OUTPUT, m);

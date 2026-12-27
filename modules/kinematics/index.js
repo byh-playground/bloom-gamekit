@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 /**
  * 두 뼈의 길이를 유지하며 pole 방향으로 굽힌다. 좌표와 방향은 같은 3차원 공간을 쓴다.
  * 도달하지 못하면 end는 가장 가까운 도달점이다. 입력 벡터는 변경하지 않는다.
@@ -15,7 +16,7 @@ export function solveTwoBone(root, target, pole, upper, lower = upper) {
     const MAX = upper + lower;
     // 목표가 원점과 겹치면 긴 뼈를 pole 방향으로 둔다.
     if (DISTANCE === 0) {
-        const NORM = Math.hypot(pole.x, pole.y, pole.z);
+        const NORM = libm.hypot(pole.x, pole.y, pole.z);
         const X = NORM ? pole.x / NORM : 1;
         const Y = NORM ? pole.y / NORM : 0;
         const Z = NORM ? pole.z / NORM : 0;
@@ -41,8 +42,8 @@ export function solveTwoBone(root, target, pole, upper, lower = upper) {
     let x = pole.x - DOT * DX;
     let y = pole.y - DOT * DY;
     let z = pole.z - DOT * DZ;
-    let norm = Math.hypot(x, y, z);
-    if (norm <= 1e-10 * Math.hypot(pole.x, pole.y, pole.z)) {
+    let norm = libm.hypot(x, y, z);
+    if (norm <= 1e-10 * libm.hypot(pole.x, pole.y, pole.z)) {
         // 평행하거나 영벡터인 경우 축과의 외적 중 충분히 긴 것을 택한다.
         if (Math.abs(DX) > Math.abs(DZ)) {
             x = -DY;
@@ -53,7 +54,7 @@ export function solveTwoBone(root, target, pole, upper, lower = upper) {
             y = -DZ;
             z = DY;
         }
-        norm = Math.hypot(x, y, z);
+        norm = libm.hypot(x, y, z);
     }
     const CENTER = offset(root, DX, DY, DZ, FRACTION);
     return { joint: offset(CENTER, x, y, z, RADIUS / norm), end: { ...target }, reachable: true };

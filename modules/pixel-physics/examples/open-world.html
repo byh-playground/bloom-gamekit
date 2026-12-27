@@ -171,14 +171,7 @@
             <div id="stat"></div>
         </main>
         <script type="module">
-            import {
-                PixelWorld,
-                MatterBridge,
-                PixelRenderer,
-                installDeterministicTrig,
-                hashCell,
-            } from '/dist/pixel-physics.js';
-            installDeterministicTrig();
+            import { PixelWorld, MatterBridge, PixelRenderer, hashCell } from '/dist/pixel-physics.js';
 
             /* =====================================================================
              * 맵 데이터: 절대 좌표 (ax, ay) → 재료 id. 여기서는 해시로 만들지만 파일에서 읽은 배열이어도 됩니다.

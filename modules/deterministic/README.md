@@ -4,6 +4,8 @@
 
 ## 언제 쓰나
 
+- 사용자 브라우저의 종류와 버전이 달라도 같은 입력, 회전, 힘과 신경망 활성화 값을 사용하려면 [고정 수학](#고정-수학)을 씁니다.
+
 - 저장 시점 사이에 일부 슬롯만 바뀌는 체력·재고를 보관하고 롤백할 때 [블록 COW](#블록-cow)를 씁니다.
 
 - 시드 난수(`SeededPRNG`·`statelessRandom`)·고정소수점·바이트 hash(`hashBytes`)를 결정론으로 쓰고 싶을 때.
@@ -202,3 +204,20 @@ bounded step은 한 호출의 동기 점유 시간을 제한하지만 총 계산
 공유 참조·순환·Map·Set이 있는 월드 상태는 `encodeStateGraph`/`decodeStateGraph`(문자열 형태 `stringifyStateGraph`/`parseStateGraph`)로 체크포인트를 만듭니다. 참조 동일성이 복원되고, 키 정렬 정규 인코딩이라 같은 상태는 같은 문자열이 되어 디싱크 해시 입력으로 쓸 수 있습니다. 참조를 ID로 끊는 게임은 `createValueCodec`로 충분합니다.
 
 동적 멤버십 복제본 동등성은 `runReplicaEquivalence`(두 복제본에 같은 명령·멤버십 이벤트 적용, 첫 차이 틱·경로 보고)와 `runRestoreEquivalence`(체크포인트 복원 후 궤적 연속성)로 검사합니다. 결정론 규칙 전체는 [결정론 시뮬레이션 규칙](../../project/docs/determinism-rules.md)을 봅니다.
+
+## 고정 수학
+
+발배구 0.31.23의 한 경기에서 Chromium 156과 Chrome 159의 `Math.tanh` 반환값 차이가 최종 상태를 바꿨습니다. 별도 합성 경기에서는 51틱에 발차기 동작의 오차가 물리에 전달됐습니다. 사용자의 브라우저 종류와 자동 업데이트 시점을 통제할 수 없어 입력 방향의 `atan2`, 신경망 활성화, 힘과 회전에 쓰는 함수도 함께 고정합니다(DEV-041). 과거 경기의 수치 표를 새 구현에 사용하지 않습니다.
+
+```js
+import { deterministicMath as M, DETERMINISTIC_MATH_VERSION } from './deterministic.js';
+const YAW = M.atan2(dy, dx);
+const THROTTLE = M.tanh(strength);
+const SPEED = M.pow(distance, 1.5);
+```
+
+연산 버전은 문자열 `'1'`입니다. 게임의 시뮬레이션 버전과 함께 저장하고 대전·재생 때 대조합니다. 서로 다른 버전끼리는 대전하지 않습니다. 이전 경기는 당시 빌드로만 재현합니다. Number를 입력하고, 거듭제곱 연산자 대신 `M.pow` 또는 제곱의 경우 곱셈을 씁니다. 전역 Math는 바꾸지 않으며 난수는 `SeededPRNG`로 생성합니다. 표시 전용 효과와 카메라에는 적용하지 않습니다. 물리 엔진 자체는 고정 배포본과 옵션을 사용하고 엔진 내부의 결정론 보장 조건은 따로 검증합니다.
+
+삼각·역삼각·쌍곡·지수·로그·거듭제곱·세제곱근·길이 함수 22개는 [@hopple/deterministic 0.1.0](https://www.npmjs.com/package/@hopple/deterministic/v/0.1.0)의 msun 계열 순수 JavaScript 구현을 사용합니다. 기본 산술과 sqrt, 반올림, 정수 함수는 브라우저 기본 연산을 유지합니다. 패키지의 전역 설치와 난수 코드 없이 필요한 함수와 MIT·Sun 고지만 포함합니다. `npm run math:generate`로 생성하고 `npm run check`로 원본 잠금과 생성물 일치를 확인합니다.
+
+`npm run build` 후 `node modules/deterministic/tests/math.browser.mjs`로 Node와 Chromium·Firefox의 전용 Worker에서 같은 조향 입력 720틱을 매 틱 비교합니다. `GAMEKIT_CHROME`에 별도 실행 파일을 지정하면 해당 버전도 검사합니다. 연산 버전 1의 1·51·360·720틱 해시는 1788726901, 1231779995, 1021889069, 4105548619입니다. 이 시나리오는 입력과 운동 모듈을 검증합니다. 소비 게임의 실제 리플레이는 각 게임에서 검사하세요.

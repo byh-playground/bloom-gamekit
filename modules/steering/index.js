@@ -1,8 +1,9 @@
+import * as libm from '../deterministic/libm.generated.js';
 /** 목표를 향한 가속과 목표에서 멀어지는 일회성 속도 변화를 합친다. */
 export function seekXZ(point, target, dtMs, attraction, impulse = 0) {
     const DX = target.x - point.x;
     const DZ = target.z - point.z;
-    const DISTANCE = Math.hypot(DX, DZ) || 1;
+    const DISTANCE = libm.hypot(DX, DZ) || 1;
     const FORCE = attraction * (dtMs / 1000) - impulse / DISTANCE;
     point.vx += DX * FORCE;
     point.vz += DZ * FORCE;
@@ -35,13 +36,13 @@ export function flockXZ(
             }
             const X = Q.x - P.x;
             const Z = Q.z - P.z;
-            const DISTANCE = Math.hypot(X, Z) || 0.01;
+            const DISTANCE = libm.hypot(X, Z) || 0.01;
             const REPEL = (Math.min(0, DISTANCE - spacing) * separation) / DISTANCE;
             P.vx += (REPEL * X + alignment * (Q.vx - P.vx)) * DT;
             P.vz += (REPEL * Z + alignment * (Q.vz - P.vz)) * DT;
         }
     }
-    const DECAY = Math.exp(-damping * DT);
+    const DECAY = libm.exp(-damping * DT);
     for (const P of group) {
         P.vx *= DECAY;
         P.vz *= DECAY;

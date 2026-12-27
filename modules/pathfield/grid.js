@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 // 정수 비용 격자 위의 길찾기(포털 그래프·유동장·A*)가 걷는 격자입니다. 호출자가 준 통과 판정·칸 비용을 칸마다 한 번만 부르고
 // 기억하며, 8방향 이동 규칙(걸음 비용 `stepCost`, 모서리 가로지르기 없음)과 칸 번호 계산의 단일 원본입니다.
 // 시간·난수·DOM을 읽지 않고 Map·문자열 키가 없습니다. 통과 판정이 순수하면 같은 호출 순서는 같은 결과를 냅니다.
@@ -411,7 +412,7 @@ export class PathGrid {
                 const CELL = row * this.cols + col,
                     CX = this.centerX(CELL),
                     CY = this.centerY(CELL),
-                    D = Math.hypot(CX - x, CY - y);
+                    D = libm.hypot(CX - x, CY - y);
                 if (D > outerRadius || D < innerRadius || !this.isOpen(CELL)) {
                     continue;
                 }

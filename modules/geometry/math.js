@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 // 2D 기하 수학: 점·선분·다각형·폴리라인. 게임 규칙·시간·난수·DOM을 읽지 않는 순수 함수입니다.
 // 같은 입력은 같은 부동소수 연산 순서로 같은 값을 돌려줍니다(결정론 시뮬레이션이 그대로 씁니다).
 
@@ -34,7 +35,7 @@ export function pointSegmentDistance(px, py, ax, ay, bx, by) {
     t = Math.max(0, Math.min(1, t));
     const CX = ax + ABX * t,
         CY = ay + ABY * t;
-    return Math.hypot(px - CX, py - CY);
+    return libm.hypot(px - CX, py - CY);
 }
 
 /** 점에서 폴리라인까지의 최단 거리. 선분이 없으면(점 2개 미만) 1e9입니다. */
@@ -172,12 +173,12 @@ export function roundedPointOnPolyline(points, t) {
     }
     let total = 0;
     for (let i = 0; i < points.length - 1; i++) {
-        total += Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+        total += libm.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
     }
     const TARGET = clamp(t, 0, 1) * total;
     let acc = 0;
     for (let i = 0; i < points.length - 1; i++) {
-        const LEN = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+        const LEN = libm.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
         if (TARGET <= acc + LEN || i === points.length - 2) {
             const Q = (TARGET - acc) / (LEN || 1);
             return {
@@ -196,7 +197,7 @@ export function polylineTangentAt(points, t, delta = 0.015) {
         B = roundedPointOnPolyline(points, clamp(t + delta, 0, 1));
     const DX = B.x - A.x,
         DY = B.y - A.y,
-        LEN = Math.hypot(DX, DY) || 1;
+        LEN = libm.hypot(DX, DY) || 1;
     return { x: DX / LEN, y: DY / LEN };
 }
 
@@ -207,7 +208,7 @@ export function closestPolylineProgress(points, x, y) {
     }
     let total = 0;
     for (let i = 0; i < points.length - 1; i++) {
-        total += Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+        total += libm.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
     }
     if (total <= 0) {
         return 0;
@@ -221,7 +222,7 @@ export function closestPolylineProgress(points, x, y) {
             DX = B.x - A.x,
             DY = B.y - A.y,
             LEN2 = DX * DX + DY * DY || 1;
-        const LEN = Math.hypot(B.x - A.x, B.y - A.y);
+        const LEN = libm.hypot(B.x - A.x, B.y - A.y);
         const Q = clamp(((x - A.x) * DX + (y - A.y) * DY) / LEN2, 0, 1);
         const PX = A.x + DX * Q,
             PY = A.y + DY * Q,
@@ -299,7 +300,7 @@ export function polylineToRibbonPolygon(points, halfWidth, clampFn = null) {
             NEXT = points[Math.min(points.length - 1, i + 1)];
         const DX = NEXT.x - PREV.x,
             DY = NEXT.y - PREV.y,
-            LEN = Math.hypot(DX, DY) || 1;
+            LEN = libm.hypot(DX, DY) || 1;
         const TX = DX / LEN,
             TY = DY / LEN,
             NX = -TY,
@@ -324,7 +325,7 @@ export function polylineToRibbonPolygon(points, halfWidth, clampFn = null) {
 
 /** 두 점 사이의 거리. 좌표가 없거나 NaN이면 0으로 칩니다. */
 export function pointDistance(a, b) {
-    return Math.hypot((a?.x || 0) - (b?.x || 0), (a?.y || 0) - (b?.y || 0));
+    return libm.hypot((a?.x || 0) - (b?.x || 0), (a?.y || 0) - (b?.y || 0));
 }
 
 /** `items` 중 `point`에 가장 가까운 것까지의 거리. 항목이 없으면 Infinity입니다. */

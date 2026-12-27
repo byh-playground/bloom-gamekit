@@ -1,7 +1,8 @@
+import * as libm from '../deterministic/libm.generated.js';
 import Matter from 'matter-js';
 
 /**
- * 사용자 제공 PixelPhysics의 동작 보존 이전입니다. 시간·snapshot·전역 Math 교체의
+ * 사용자 제공 PixelPhysics의 동작 보존 이전입니다. 시간·snapshot의
  * 제한은 README.md를 따릅니다. 아래 원본 API 설명은 교차 환경 결정성 보장이 아닙니다.
  */
 /* =====================================================================
@@ -25,7 +26,7 @@ import Matter from 'matter-js';
  *  world.on('chip'|'explosion'|'hit', fn);   // hit: 강체가 엔티티를 때림. 엔티티는 강체를 막힘/밀기/탑승으로 상호작용
  *    bridge.addBox({x,y,w,h,density,vx,vy})  // 지형 셀이 SSOT, 변화는 청크 dirty 이벤트로 전달
  *  world.snapshot() / restore(s) / hash() / isCheckpoint()   // 롤백, 리플레이, 디싱크 검출
- *    락스텝용: 같은 시드 + 같은 입력 + new MatterBridge({deterministic:true}) + installDeterministicTrig() (Matter 생성 전)
+ *    락스텝용: 같은 시드 + 같은 입력 + new MatterBridge({deterministic:true})
  *    스냅샷은 isCheckpoint()가 true인 틱에서 찍으면 복원 후 재실행이 비트 단위로 일치
  *  world.spray(x,y,vx,vy,mat,{shooter,recoil})   // 유체 발사: 날아가다 막힌 곳에 그 재료 셀로 내려앉음. shooter(엔티티/강체)는 밀도 x 속도만큼 반발력을 받고,
  *                                              //   맞은 엔티티/강체도 같은 운동량으로 밀림 (world.jetPush로 세기 조절, 강체는 맞은 지점 기준이라 회전도 함)
@@ -131,32 +132,6 @@ function bodyHit(bValue, h, x0, y0, x1, y1) {
 /* ---- 결정성 유틸: 같은 입력이면 모든 클라이언트에서 같은 결과가 나오도록 ---- */
 const HYP = (x, y) => Math.sqrt(x * x + y * y); // Math.hypot은 엔진마다 결과가 다를 수 있음 (sqrt는 IEEE 정확)
 const NOW = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-function dsin(x) {
-    // + - * 만 쓰는 사인 (Math.sin은 브라우저/CPU마다 마지막 비트가 다를 수 있음)
-    const TP = 6.283185307179586,
-        H = 1.5707963267948966;
-    x -= TP * Math.round(x / TP);
-    if (x > H) {
-        x = Math.PI - x;
-    } else if (x < -H) {
-        x = -Math.PI - x;
-    }
-    const Q = x * x;
-    return (
-        x *
-        (1 +
-            Q *
-                (-1 / 6 +
-                    Q * (1 / 120 + Q * (-1 / 5040 + Q * (1 / 362880 + Q * (-1 / 39916800 + Q * (1 / 6227020800)))))))
-    );
-}
-function dcos(x) {
-    return dsin(x + 1.5707963267948966);
-}
-function installDeterministicTrig() {
-    Math.sin = dsin;
-    Math.cos = dcos;
-} // 전역 교체: Matter.js 내부 호출까지 결정적으로 만듦. Matter 생성 전에 호출
 /** 한 평면(너비 pw x 높이 ph)을 (dx,dy)만큼 당깁니다: 새[y][x] = 옛[y+dy][x+dx]. 원본이 없는 칸은 fill로 채웁니다. */
 function shiftPlane(a, pw, ph, dx, dy, fill) {
     const X0 = Math.max(0, -dx),
@@ -1241,8 +1216,8 @@ class PixelWorld {
             return null;
         }
         const P = this.bridge.getPolys(h),
-            C_VALUE = Math.cos(h.angle),
-            S_VALUE = Math.sin(h.angle);
+            C_VALUE = libm.cos(h.angle),
+            S_VALUE = libm.sin(h.angle);
         const L = P.map((v) =>
             v.map((p) => {
                 const DX = p.x - h.x,
@@ -1285,8 +1260,8 @@ class PixelWorld {
         return CELLS.length ? { cells: CELLS, ox: -GX0, oy: -GY0 } : null;
     }
     _cellWorld(h, src, c) {
-        const CO = Math.cos(h.angle),
-            SI = Math.sin(h.angle),
+        const CO = libm.cos(h.angle),
+            SI = libm.sin(h.angle),
             LX = c.x + 0.5 - src.ox,
             LY = c.y + 0.5 - src.oy;
         return [h.x + LX * CO - LY * SI, h.y + LX * SI + LY * CO];
@@ -1308,8 +1283,8 @@ class PixelWorld {
         const { cells: CELLS } = SRC,
             N_VALUE = CELLS.length,
             D_VALUE = h.data,
-            CO = Math.cos(h.angle),
-            SI = Math.sin(h.angle),
+            CO = libm.cos(h.angle),
+            SI = libm.sin(h.angle),
             PX = im.x - h.x,
             PY = im.y - h.y,
             LX = PX * CO + PY * SI + SRC.ox - 0.5,
@@ -1582,8 +1557,8 @@ class PixelWorld {
             MAP.set(C_VALUE.y * 65536 + C_VALUE.x, C_VALUE.t);
         }
         const ROWS = this._rowsOf(h),
-            CO = Math.cos(h.angle),
-            SI = Math.sin(h.angle),
+            CO = libm.cos(h.angle),
+            SI = libm.sin(h.angle),
             TGT = [];
         for (const R_VALUE of ROWS) {
             for (let x = R_VALUE.xa; x <= R_VALUE.xb; x++) {
@@ -2480,8 +2455,8 @@ class MatterBridge extends PhysicsBridge {
         if (A) {
             M.Body.setAngle(B_VALUE, A);
         }
-        const C_VALUE = Math.cos(A),
-            S_VALUE = Math.sin(A);
+        const C_VALUE = libm.cos(A),
+            S_VALUE = libm.sin(A);
         M.Body.setPosition(B_VALUE, { x: o.x + OX * C_VALUE - OY * S_VALUE, y: o.y + OX * S_VALUE + OY * C_VALUE });
         if (o.vx || o.vy) {
             M.Body.setVelocity(B_VALUE, { x: o.vx || 0, y: o.vy || 0 });
@@ -3300,4 +3275,4 @@ class Body {
     }
 }
 
-export { PixelWorld, Body, PhysicsBridge, MatterBridge, installDeterministicTrig, hashCell, HYP as hyp, NOW as now };
+export { PixelWorld, Body, PhysicsBridge, MatterBridge, hashCell, HYP as hyp, NOW as now };

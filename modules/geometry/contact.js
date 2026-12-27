@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 // 움직이는 원과 정적 장애물의 접촉입니다. 어디로 갈지(길찾기)는 정하지 않고, 이미 정해진 이동 벡터가
 // 장애물에 닿는 시각·법선과 닿은 뒤 미끄러질 방향만 계산합니다. 시간·난수를 읽지 않습니다.
 // 틱마다 부르는 함수는 새 객체를 만들지 않습니다: 결과는 호출자가 준 `out`에 쓰고, 접촉 목록은 `ContactList`가 객체를 재사용합니다.
@@ -187,7 +188,7 @@ export class SweptCircleContact {
             RADIAL = rx * vx + ry * vy,
             C = rx * rx + ry * ry - r * r;
         const DISTANCE_POLICY = policy.contactDistanceEpsilon != null,
-            LENGTH = DISTANCE_POLICY ? Math.hypot(rx, ry) : 0;
+            LENGTH = DISTANCE_POLICY ? libm.hypot(rx, ry) : 0;
         if (DISTANCE_POLICY && AA < policy.minSpeed2) {
             return false;
         }
@@ -222,7 +223,7 @@ export class SweptCircleContact {
         }
         const QX = rx + vx * t,
             QY = ry + vy * t,
-            L = Math.hypot(QX, QY);
+            L = libm.hypot(QX, QY);
         out.t = t;
         if (L > policy.normalEpsilon) {
             out.nx = QX / L;
@@ -249,7 +250,7 @@ function offerCircle(best, x, y, vx, vy, cx, cy, r, key, obstacle, scratch) {
 export function castEdgeInto(best, x, y, vx, vy, ax, ay, bx, by, r, key, slack, testStart, testEnd, scratch) {
     const DX = bx - ax,
         DY = by - ay,
-        LEN = Math.hypot(DX, DY);
+        LEN = libm.hypot(DX, DY);
     if (LEN < 1e-9) {
         offerCircle(best, x, y, vx, vy, ax, ay, r, key, null, scratch);
         return;
@@ -343,7 +344,7 @@ export class SurfaceContactGeometry {
                 T = L2 ? clamp(((x - A.x) * EX + (y - A.y) * EY) / L2, 0, 1) : 0;
             const DX = x - (A.x + EX * T),
                 DY = y - (A.y + EY * T),
-                D = Math.hypot(DX, DY);
+                D = libm.hypot(DX, DY);
             if (INSIDE ? nearestD >= 0 && !(D < nearestD) : !(D <= r + epsilon)) {
                 continue;
             }
@@ -360,7 +361,7 @@ export class SurfaceContactGeometry {
                         W = points[(j + 1) % COUNT];
                     area = area + V.x * W.y - W.x * V.y;
                 }
-                const LEN = Math.hypot(B.x - A.x, B.y - A.y) || 1,
+                const LEN = libm.hypot(B.x - A.x, B.y - A.y) || 1,
                     SIGN = area >= 0 ? 1 : -1;
                 nx = ((B.y - A.y) / LEN) * SIGN;
                 ny = (-(B.x - A.x) / LEN) * SIGN;
@@ -457,7 +458,7 @@ export class SurfaceContactGeometry {
         }
         let px = out.x,
             py = out.y,
-            len = Math.hypot(px, py);
+            len = libm.hypot(px, py);
         if (len < budget * 0.035) {
             const RANK = tieRank ?? defaultTieRank,
                 ITEMS = list.items,

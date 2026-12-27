@@ -192,7 +192,7 @@ MOTION.solve(150, 100, 260, 120, 10, null, 'steer', unitNumber, RESULT);
 
 - 시간·난수·전역 상태를 읽지 않습니다. 호출 사이에 남는 상태는 `BoundsIndex`의 조회 표식과 `triangulatePolygon`의 결과 캐시, 재사용 버퍼(모두 결과를 바꾸지 않음), `SurfaceMotion`의 체크포인트(`constrain`의 입력이므로 같은 순서로 `remember`/`constrain`을 부르면 같은 결과)뿐입니다.
 - 부동소수 연산 순서·반올림·허용치(1e-7, 1e-8, 1e-10, 0.001, 1e-12 등)가 Rally 원본과 같습니다. 이관할 때 이 값들을 바꾸지 않습니다.
-- `Math.hypot`·`Math.cos`·`Math.sin`은 ECMAScript가 정밀도를 보장하지 않으므로 같은 엔진·버전끼리만 비트 동일이 보장됩니다(Rally 원본과 같은 조건). `Math.sqrt`·`Math.round`는 정확합니다. 고리 탐색의 방향 표(`cos`·`sin` 32개)는 모듈을 읽을 때 한 번 계산합니다(같은 식이라 값이 같음).
+- 길이와 32방향 고리 탐색의 삼각함수는 [결정론 수학](../deterministic/README.md#고정-수학)의 고정 구현을 씁니다.
 - 접촉 순서는 **정수 접촉 키의 오름차순**과 동률 시 `tieRank`(기본 정수 FNV-1a + fmix32)로만 정해집니다. 키 식·종류 순서·기본 순위를 바꾸면 결과가 달라집니다(비호환 변경).
 
 ## 비용과 제한

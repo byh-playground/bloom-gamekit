@@ -73,6 +73,7 @@ simloop는 틱 주기와 렌더 분리를 맡고, 권위 시뮬레이션의 실�
 | 시야·안개(이 자리의 대상이 보이는가)를 정한다                       | [vision](./modules/vision/README.md) `VisionMap`·`VisionField`                                                 | [시야 탭][p-vision]                                                                              | rally-frontier                                                   |
 | AI가 지금 무엇을 할지 고르고, 시작한 동작의 단계를 진행한다         | [behavior](./modules/behavior/README.md) `BehaviorTree`·`StateMachine`                                         | [행동 탭][p-behavior]                                                                            | budmori-io                                                       |
 | 무거운 탐색을 틱마다 정해진 양씩 나눠 처리한다                      | [work-scheduler](./modules/work-scheduler/README.md) `createBudgetedScheduler`                                 | [작업 예산 탭][p-budget]                                                                         | budmori-io                                                       |
+| 브라우저와 Worker가 같은 입력과 수치 연산을 재현한다                | [deterministic](./modules/deterministic/README.md) `deterministicMath` · `DETERMINISTIC_MATH_VERSION`          |                                                                                                  |                                                                  |
 | 시드 난수·고정소수점·상태 직렬화를 결정론으로 한다                  | [deterministic](./modules/deterministic/README.md)                                                             |                                                                                                  | rally-frontier, bloom-takraw, budmori-io, meow-tumble            |
 | ms로 적은 주기·지속·쿨다운을 틱에 반영한다(틱 수는 설정 한 곳)      | [deterministic](./modules/deterministic/README.md) `tickTime`                                                  |                                                                                                  |                                                                  |
 | 모래·물 같은 픽셀 재료와 강체를 한 월드에서 돌린다                  | [pixel-physics](./modules/pixel-physics/README.md) `PixelWorld`                                                | [플랫포머][p-pp] · [오픈 월드][p-pp-open] · [옆 전투][p-pp-side]                                 |                                                                  |
@@ -202,7 +203,7 @@ npm run check
 npm run build
 ```
 
-브라우저 검증은 `npx playwright install chromium` 후 `npm test` 또는 `npm run test:browser`를 실행합니다. 모듈별 명령은 각 README와 [검증 안내](./project/docs/verification.md)를 참고하세요.
+브라우저 검증은 `npx playwright install chromium firefox` 후 `npm test` 또는 `npm run test:browser`를 실행합니다. 모듈별 명령은 각 README와 [검증 안내](./project/docs/verification.md)를 참고하세요.
 
 ## GitHub 파일 배포
 

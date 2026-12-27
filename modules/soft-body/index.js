@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 import { solveDistanceXZ } from '../constraints/distance.js';
 
 function measure(body) {
@@ -28,8 +29,8 @@ export function createRingXZ(count, radius, bands) {
     }
     const TAU = Math.PI * 2;
     const RIM = Array.from({ length: count }, (_, k) => ({
-        x: radius * Math.cos((k * TAU) / count),
-        z: radius * Math.sin((k * TAU) / count),
+        x: radius * libm.cos((k * TAU) / count),
+        z: radius * libm.sin((k * TAU) / count),
         vx: 0,
         vz: 0,
     }));
@@ -38,7 +39,7 @@ export function createRingXZ(count, radius, bands) {
         if (!Number.isInteger(SPAN) || SPAN < 1 || SPAN > count / 2 || !(COMPLIANCE >= 0)) {
             throw new RangeError('꼭짓점 간격 또는 유연도를 확인하세요.');
         }
-        const REST = 2 * radius * Math.sin((Math.PI * SPAN) / count);
+        const REST = 2 * radius * libm.sin((Math.PI * SPAN) / count);
         const LIMIT = SPAN === count / 2 ? count / 2 : count;
         for (let j = 0; j < LIMIT; j++) {
             LINKS.push({ a: RIM[j], b: RIM[(j + SPAN) % count], rest: REST, compliance: COMPLIANCE, lambda: 0 });
@@ -47,7 +48,7 @@ export function createRingXZ(count, radius, bands) {
     const BODY = {
         rim: RIM,
         links: LINKS,
-        restArea: (count * radius * radius * Math.sin(TAU / count)) / 2,
+        restArea: (count * radius * radius * libm.sin(TAU / count)) / 2,
         center: {},
     };
     measure(BODY);
@@ -64,7 +65,7 @@ export function stepXZ(
         throw new RangeError('시간 간격, 반복 횟수와 면적 유연도를 확인하세요.');
     }
     const DT = dtMs / 1000;
-    const DECAY = Math.exp(-DT * damping);
+    const DECAY = libm.exp(-DT * damping);
     const SOFTNESS = areaCompliance / (DT * DT);
     const TARGET = body.restArea * stretch * stretch;
     for (const P of body.rim) {
