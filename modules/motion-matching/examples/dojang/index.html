@@ -321,7 +321,8 @@
                     bottom: 10px;
                 }
             }
-            #push {
+            #push,
+            #heavy {
                 position: fixed;
                 right: 2.6vw;
                 top: 84px;
@@ -334,9 +335,25 @@
                 color: white;
             }
             @media (max-width: 690px), (max-height: 490px) {
-                #push {
+                #push,
+                #heavy {
                     top: 74px;
                     width: 78px;
+                    font-size: 12px;
+                }
+            }
+            #heavy {
+                top: 146px;
+                color: #ffb4a6;
+            }
+            @media (max-width: 690px), (max-height: 490px) {
+                #heavy {
+                    top: 136px;
+                }
+                #result {
+                    max-width: calc(100vw - 190px);
+                    text-align: center;
+                    white-space: normal;
                     font-size: 12px;
                 }
             }
@@ -372,6 +389,7 @@
         <div id="cue" hidden><span>차고 싶은 곳을 눌러봐!</span></div>
         <div id="aim" hidden></div>
         <button id="push" title="네 방향에서 차례로 밀기 (Q)" aria-label="외부 충격 주기">Q · 충격</button>
+        <button id="heavy" title="강한 충격 (E)" aria-label="강한 충격 주기">E · 강타</button>
         <footer>
             <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동</span><span><kbd>SPACE</kbd> 점프</span
             ><span><i class="mouse"></i> 클릭으로 발차기</span>

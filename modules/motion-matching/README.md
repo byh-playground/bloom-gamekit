@@ -80,7 +80,7 @@ node modules/motion-matching/tests/dojang.mjs
 - 전환망은 공격 진행률, 속력, 체공 여부, 불안정도에서 공격 자세 비중과 다음 동작으로 넘어갈 준비도를 추정합니다.
 - 충격 대응망은 골반과 몸통의 목표 대비 오차, 몸통 상대 속도 및 체공 여부로 자세 보정량과 불안정도를 추정합니다. 전체 수평 운동량의 변화가 13 N·s를 넘으면 24틱 동안 추론합니다. 충격 버튼을 누른 방향은 신경망에 제공하지 않습니다.
 
-고정 틱, 충격 감지, 공격 대기 조건, 관절 구동은 시뮬레이션 규칙입니다. 기준점 자체가 자유롭게 넘어지는 물리 모델은 아닙니다. 신경망은 [오프라인 교사](../motion-training/scripts/reaction.py)가 생성한 60,000개 표본을 각각 7,000회 미니배치로 학습합니다.
+고정 틱, 충격 감지, 공격 대기 조건, 관절 구동은 시뮬레이션 규칙입니다. 강한 충격을 받으면 아래 회복 제어기가 기준점을 옮깁니다. 신경망은 [오프라인 교사](../motion-training/scripts/reaction.py)가 생성한 60,000개 표본을 각각 7,000회 미니배치로 학습합니다.
 
 ```sh
 python modules/motion-training/scripts/reaction.py > modules/motion-matching/examples/dojang/reaction.json
@@ -89,3 +89,23 @@ node modules/motion-matching/tests/reaction.bench.mjs
 ```
 
 8방향 × 3세기 충격을 준 뒤 300ms 동안 상체의 최대 수평 변위를 측정합니다. 회복 시간은 충격 시작부터 몸통과 골반이 모두 기준 위치 수평 2.5cm 안에 들어와 다음 입력까지 유지한 첫 시점입니다. 별도로 준비·타격·착지 중 충격 후 50ms에 다시 클릭해 24회 재공격을 확인합니다.
+
+### 회복 스텝과 기상
+
+Q는 440 N·s, E는 780 N·s를 상체에 전달합니다. 충격 중 샌드백을 클릭하면 마지막 목표를 기억합니다. 회복 후 사거리 밖에 있으면 샌드백 쪽으로 걸어가서 찹니다. WASD를 누르면 자동 접근을 멈춥니다. 공격 입력이 없으면 회복한 자리에 남습니다.
+
+1. [회복 제어기](./examples/dojang/recovery.js)는 7~8틱간 측정한 수평 운동량 변화와 이동 속도, 높이로 스텝 여부, 지지 상실 여부와 이동 거리를 예측합니다. 딛는 순서는 두 발의 실제 위치로 정합니다.
+2. 지지를 잃으면 자세 구동을 풀고 관절과 중력으로 넘어집니다. 이때 골반이 이동 기준점이 됩니다. 골반·상체·머리 중 하나가 바닥에 닿고 골반이 충분히 낮아져야 기상할 수 있습니다.
+3. 기상망은 무릎을 접고 상체를 기울이는 목표를 만듭니다. 진행 속도와 기상 시작 여부는 골반 높이와 속도, 몸통 기울기와 회전 속도, 발 높이로 학습했습니다. 기상 중에는 기존 관절 구동기가 자세를 보조합니다. 자유 보행 전체를 강화학습한 모델은 아닙니다.
+
+재현할 때는 다음 순서대로 실행합니다. 첫 단계는 망마다 합성 교사 표본 64,000개, 7,000회 미니배치를 사용합니다. 둘째 단계는 48개 시뮬레이션에서 고정 속도로 수집한 자세에 교사 점수를 붙여 4,400회 학습합니다.
+
+```sh
+python modules/motion-training/scripts/recover.py > modules/motion-matching/examples/dojang/recover.json
+node modules/motion-matching/tests/collect-pace.mjs | python modules/motion-training/scripts/pace.py > pace.tmp.json
+mv pace.tmp.json modules/motion-matching/examples/dojang/pace.json
+npx prettier --write modules/motion-matching/examples/dojang/{recover,pace}.json
+node modules/motion-matching/tests/recovery.bench.mjs
+```
+
+벤치는 8방향 스텝에서 한쪽 발이 뜨고 반대쪽 발이 지면 가까이에 남는지 확인합니다. 정지·횡이동·점프·발차기 중 8방향 강타에서는 바닥 접촉, 다시 선 자세, 예약한 공격의 실제 적중까지 검증합니다. 기상 시간은 충격 시작부터 골반 높이 85cm와 상체 높이 105cm를 넘겨 자세 안정 단계에 들어갈 때까지입니다. 사거리 복귀와 타격 시간은 제외합니다.
