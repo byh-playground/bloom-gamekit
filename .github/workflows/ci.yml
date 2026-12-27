@@ -59,7 +59,7 @@ jobs:
             - name: Build standalone HTML previews
               run: npm run build:previews
             - name: Check motion lab desktop and touch scenarios
-              run: CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 45s node modules/motion-matching/tests/lab.browser.mjs --preview
+              run: CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 110s node modules/motion-matching/tests/lab.browser.mjs --preview
             - name: Verify rendering browser scenarios on PBR changes
               if: github.event_name == 'pull_request'
               shell: bash

@@ -1,7 +1,7 @@
-import { CLIPS } from './taekwondo.js';
+import { createView } from './view.js';
+import { CLIPS } from './clips.js';
 const BY_ID = (id) => document.getElementById(id);
-const CANVAS = document.querySelector('canvas'),
-    CTX = CANVAS.getContext('2d');
+const CANVAS = document.querySelector('canvas');
 const SOURCE = globalThis.__motionLabSource;
 const URL_WORKER = SOURCE ? URL.createObjectURL(new Blob([SOURCE], { type: 'text/javascript' })) : './worker.js';
 const WORKER = new Worker(URL_WORKER, { type: 'module' });
@@ -11,134 +11,26 @@ const TIME = BY_ID('time'),
 let target = { ...DEFAULT },
     result,
     animation,
-    slow = false,
+    slow = true,
     trace = true;
-const SCALE = 345,
-    OX = 480,
-    OY = 462;
-function map(p) {
-    return [OX + SCALE * p.x, OY - SCALE * p.y];
-}
-function line(points, color, width, dash = []) {
-    CTX.beginPath();
-    CTX.setLineDash(dash);
-    CTX.strokeStyle = color;
-    CTX.lineWidth = width;
-    CTX.lineCap = 'round';
-    CTX.lineJoin = 'round';
-    for (const [X, Y] of points) {
-        CTX.lineTo(X, Y);
-    }
-    CTX.stroke();
-    CTX.setLineDash([]);
-}
-function dot(p, r, color) {
-    CTX.beginPath();
-    CTX.arc(...p, r, 0, Math.PI * 2);
-    CTX.fillStyle = color;
-    CTX.fill();
-}
-function label(s, x, y, color = '#e3f6ea') {
-    CTX.fillStyle = color;
-    CTX.font = 'bold 31px system-ui';
-    CTX.fillText(s, x, y);
-}
+
+const VIEW = createView(CANVAS, (point) => {
+    target = point;
+    BY_ID('depth').value = Math.round(point.z * 100);
+    send();
+});
 function draw(i) {
-    const FRAME = result.frames[i],
-        HIP = [OX, OY],
-        M = map(target);
     TIME.value = i;
-    CTX.fillStyle = '#102c2b';
-    CTX.fillRect(0, 0, 1200, 900);
-    for (let k = -6; k <= 9; k++) {
-        line(
-            [
-                [OX + k * 80, 80],
-                [OX + k * 80, 805],
-            ],
-            '#21413d',
-            2,
-        );
-    }
-    for (let k = 0; k < 10; k++) {
-        line(
-            [
-                [0, OY + (k - 5) * 80],
-                [1200, OY + (k - 5) * 80],
-            ],
-            '#21413d',
-            2,
-        );
-    }
-    line(
-        [
-            [0, 805],
-            [1200, 805],
-        ],
-        '#74988a',
-        4,
-    );
-    label(result.clip.label + '  /  ' + (result.side === 1 ? '왼발' : '오른발'), 40, 58);
-    label(Math.round((i * 1000) / 120) + ' ms', 988, 58);
-    const SHOULDER = [OX + FRAME.lean * 340, OY - 215];
-    const WHITE = '#f0f3e8',
-        DARK = '#91b7b2',
-        GREEN = '#6be0b3',
-        GOLD = '#ffd273';
-    line([HIP, [465, 621], [426, 782]], DARK, 52);
-    line(
-        [
-            [420, 787],
-            [475, 787],
-        ],
-        DARK,
-        30,
-    );
-    line([HIP, SHOULDER], WHITE, 102);
-    dot([SHOULDER[0], SHOULDER[1] - 93], 51, '#e7b995');
-    line(
-        [
-            [SHOULDER[0] - 38, 224],
-            [SHOULDER[0] + 40, 224],
-        ],
-        '#0e1e21',
-        22,
-    );
-    line([SHOULDER, [SHOULDER[0] + 54, 365], [SHOULDER[0] + 100, 244]], DARK, 40);
-    dot([SHOULDER[0] + 100, 236], 27, WHITE);
-    line(
-        [
-            [OX - 51, OY - 28],
-            [OX + 48, OY - 28],
-        ],
-        '#15222a',
-        26,
-    );
-    line([HIP, map(FRAME.knee), map(FRAME.foot)], WHITE, 55);
-    dot(map(FRAME.knee), 17, '#41b48c');
-    if (trace) {
-        for (const F of result.frames.filter((_, j) => j % 14 === 0)) {
-            line([HIP, map(F.knee), map(F.foot)], '#92e0c142', 7);
-        }
-        line(
-            result.frames.map((f) => map(f.aim)),
-            GOLD,
-            5,
-            [10, 12],
-        );
-        line(
-            result.frames.slice(0, i + 1).map((f) => map(f.foot)),
-            GREEN,
-            7,
-        );
-        label('목표 자세', 42, 865, GOLD);
-        label('실제 발끝', 240, 865, GREEN);
-    }
-    dot(M, 0.12 * SCALE, FRAME.error <= 0.12 ? GREEN : '#ff815a');
-    dot(M, 26, '#142a29');
-    dot(M, 10, '#ffb18e');
-    dot(map(FRAME.foot), 22, GREEN);
-    label('간격 ' + Math.round(FRAME.error * 100) + ' cm', 925, 865);
+    VIEW.show(result, i, trace);
+    const F = result.frames[i];
+    BY_ID('frame').textContent =
+        result.clip.label +
+        ' · ' +
+        (result.side === -1 ? '왼발' : '오른발') +
+        ' · ' +
+        Math.round(F.phase * 100) +
+        '% · ' +
+        (F.grounded ? '지지발 접지' : '지지발 이탈');
 }
 function play() {
     if (!result) {
@@ -181,6 +73,7 @@ WORKER.onmessage = ({ data }) => {
         return;
     }
     result = data;
+    BY_ID('width').value = String(data.width);
     TIME.max = result.frames.length - 1;
     STATUS.textContent = (data.hit ? '접촉' : '빗나감') + ' · 최소 거리 ' + (data.error * 100).toFixed(1) + ' cm';
     BY_ID('scores').replaceChildren();
@@ -189,7 +82,7 @@ WORKER.onmessage = ({ data }) => {
             D = document.createElement('div');
         D.className = 'row';
         D.style.setProperty('--score', Math.max(0, R.score * 100) + '%');
-        D.textContent = C.label + ' · ' + (R.side === 1 ? '왼발' : '오른발') + '  ' + R.score.toFixed(3);
+        D.textContent = C.label + ' · ' + (R.side === -1 ? '왼발' : '오른발') + '  ' + R.score.toFixed(3);
         BY_ID('scores').append(D);
     }
     const S = data.stats;
@@ -213,12 +106,18 @@ WORKER.onmessage = ({ data }) => {
 for (const C of CLIPS) {
     BY_ID('forced').add(new Option(C.label, C.id));
 }
-CANVAS.onpointerdown = (e) => {
-    const B = CANVAS.getBoundingClientRect();
-    target.x = (((e.clientX - B.left) * 1200) / B.width - OX) / SCALE;
-    target.y = (OY - ((e.clientY - B.top) * 900) / B.height) / SCALE;
-    send();
-};
+
+BY_ID('angle').onclick = () => VIEW.angle(0.6, 0.31);
+BY_ID('top').onclick = () => VIEW.angle(0.15, 1.38);
+BY_ID('front').onclick = () => VIEW.angle(1.56, 0.18);
+BY_ID('plus').onclick = () => VIEW.zoom(1.18);
+BY_ID('minus').onclick = () => VIEW.zoom(1 / 1.18);
+for (const BUTTON of document.querySelectorAll('[data-kick]')) {
+    BUTTON.onclick = () => {
+        BY_ID('forced').value = BUTTON.dataset.kick;
+        send();
+    };
+}
 BY_ID('play').onclick = play;
 BY_ID('reset').onclick = () => {
     target = { ...DEFAULT };

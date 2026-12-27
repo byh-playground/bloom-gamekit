@@ -1,7 +1,9 @@
+import { READY, HEIGHT } from './rig.js';
 import { train, evaluate, attempt, validateModel } from './taekwondo.js';
 let model, stats, baseline;
-self.onmessage = ({ data }) => {
+self.onmessage = async ({ data }) => {
     try {
+        await READY;
         if (data.width || Object.hasOwn(data, 'model')) {
             const NEXT = Object.hasOwn(data, 'model') ? data.model : train(data.width);
             validateModel(NEXT);
@@ -15,7 +17,14 @@ self.onmessage = ({ data }) => {
             return;
         }
         const RESULT = attempt(model, data.target, data.load, data.forced);
-        self.postMessage({ stats, baseline, width: model.training.width, ...RESULT });
+        self.postMessage({
+            target: data.target,
+            height: HEIGHT,
+            stats,
+            baseline,
+            width: model.training.width,
+            ...RESULT,
+        });
     } catch (error) {
         self.postMessage({ failure: error.message });
     }

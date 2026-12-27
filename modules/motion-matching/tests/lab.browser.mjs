@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('../examples/', import.meta.url));
 const BUNDLE = async (file) =>
     (await build({ entryPoints: [ROOT + file], bundle: true, write: false, format: 'iife' })).outputFiles[0].text;
-const BROWSER = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE_PATH });
+const BROWSER = await chromium.launch({
+    args: ['--enable-unsafe-swiftshader'],
+    executablePath: process.env.CHROMIUM_EXECUTABLE_PATH,
+});
 try {
     for (const MOBILE of [false, true]) {
         const PAGE = await BROWSER.newPage({
@@ -38,7 +41,7 @@ try {
             });
         }
         try {
-            await PAGE.waitForSelector('#stats:not(:empty)', { timeout: 8000 });
+            await PAGE.waitForSelector('#stats:not(:empty)', { timeout: 20000 });
         } catch (error) {
             console.error(ERRORS, await PAGE.textContent('#status'));
             throw error;
@@ -47,25 +50,54 @@ try {
         const BOX = await PAGE.locator('canvas').boundingBox();
         const TAP = async (x, y) => (MOBILE ? PAGE.touchscreen.tap(x, y) : PAGE.mouse.click(x, y));
         await TAP(BOX.x + BOX.width * 0.95, BOX.y + BOX.height * 0.2);
-        await PAGE.getByText(/^빗나감/).waitFor({ timeout: 2500 });
+        await PAGE.getByText(/^빗나감/).waitFor({ timeout: 5000 });
         await TAP(BOX.x + BOX.width * 0.6, BOX.y + BOX.height * 0.37);
-        await PAGE.getByText(/^접촉/).waitFor({ timeout: 2500 });
+        await PAGE.getByText(/^접촉/).waitFor({ timeout: 5000 });
+
+        await PAGE.click('#top');
+        const POSES = new Set();
+        for (const [ID, LABEL] of [
+            ['front', '앞차기'],
+            ['side', '옆차기'],
+            ['round', '돌려차기'],
+        ]) {
+            await PAGE.click('[data-kick="' + ID + '"]');
+            await PAGE.locator('#frame').filter({ hasText: LABEL }).waitFor({ timeout: 5000 });
+            await PAGE.locator('#time').evaluate((el) => {
+                el.value = String(Math.round(Number(el.max) * 0.36));
+                el.dispatchEvent(new Event('input'));
+            });
+            const IMAGE = await PAGE.locator('canvas').screenshot({ type: 'jpeg', quality: 45 });
+            POSES.add(IMAGE.toString('base64'));
+            if (!MOBILE) {
+                const THUMB = await PAGE.evaluate(() => {
+                    const C = document.createElement('canvas');
+                    C.width = 320;
+                    C.height = 240;
+                    C.getContext('2d').drawImage(document.querySelector('canvas'), 0, 0, 320, 240);
+                    return C.toDataURL('image/jpeg', 0.72).split(',')[1];
+                });
+                console.log('pose-' + ID, THUMB);
+            }
+        }
+        assert.equal(POSES.size, 3);
+        await PAGE.click('#angle');
         await PAGE.selectOption('#width', '96');
         await PAGE.click('#train');
-        await PAGE.getByText(/현재 96노드/).waitFor({ timeout: 5000 });
+        await PAGE.getByText(/현재 96노드/).waitFor({ timeout: 12000 });
         const DOWNLOAD = PAGE.waitForEvent('download');
         await PAGE.click('#save');
         const PATH = await (await DOWNLOAD).path();
         assert.ok((await readFile(PATH, 'utf8')).includes('projector'));
         await PAGE.selectOption('#width', '12');
         await PAGE.click('#train');
-        await PAGE.getByText(/현재 12노드/).waitFor({ timeout: 5000 });
+        await PAGE.getByText(/현재 12노드/).waitFor({ timeout: 12000 });
         await PAGE.setInputFiles('#file', {
             name: 'model.json',
             mimeType: 'application/json',
             buffer: await readFile(PATH),
         });
-        await PAGE.getByText(/현재 96노드/).waitFor({ timeout: 5000 });
+        await PAGE.getByText(/현재 96노드/).waitFor({ timeout: 12000 });
         console.log(MOBILE ? 'touch' : 'desktop', await PAGE.textContent('#stats'));
         assert.deepEqual(ERRORS, []);
         await PAGE.close();
