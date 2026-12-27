@@ -537,6 +537,41 @@ async function readWhoami(request, env) {
     });
 }
 
+// 수집한 세션의 UA는 Worker 안에서만 해석합니다. iOS의 브라우저 제품 버전은 엔진 버전이 아닙니다.
+function recordedEngine(agent) {
+    if (!agent) {
+        return null;
+    }
+    if (/\b(?:CriOS|FxiOS|EdgiOS|OPiOS)\//i.test(agent)) {
+        return 'WebKit';
+    }
+    if (!/\b(?:iPhone|iPad|iPod)\b/i.test(agent)) {
+        const CHROME = /\b(?:Chrome|Chromium|HeadlessChrome)\/([1-9]\d{0,2})(?=[.\s;)]|$)/i.exec(agent);
+        if (CHROME) {
+            return 'Chromium ' + CHROME[1];
+        }
+        const FIREFOX = /\bFirefox\/([1-9]\d{0,2})(?=[.\s;)]|$)/i.exec(agent);
+        if (FIREFOX) {
+            return 'Firefox ' + FIREFOX[1];
+        }
+    }
+    if (!/\bAppleWebKit\//i.test(agent)) {
+        return null;
+    }
+    const SAFARI = /\bVersion\/([1-9]\d{0,2})(?=[.\s;)]|$).*?\bSafari\//i.exec(agent);
+    return SAFARI ? 'Safari ' + SAFARI[1] : 'WebKit';
+}
+
+function replayMetadata(row) {
+    return {
+        id: row.id,
+        mode: row.mode,
+        build: row.build,
+        recordedAt: row.recordedAt,
+        recordedEngine: recordedEngine(row.agent),
+    };
+}
+
 const REPLAY_PAGE = 20;
 // 저장 시 JSON.stringify(replay ?? null)로 기록하므로 미기록 경기는 항상 문자열 'null'입니다.
 const HAS_REPLAY_SQL = "m.replay IS NOT NULL AND m.replay <> 'null'";
@@ -597,13 +632,16 @@ export class MetricsReader extends WorkerEntrypoint {
         }
         // recorded_at은 배치 단위로 같을 수 있으므로 match_id를 두 번째 정렬 키로 사용합니다.
         const { results: ITEMS } = await this.env.DB.prepare(
-            `WITH ${IN_RANGE_SQL}
-             SELECT m.match_id AS id, m.mode, p.build, m.recorded_at AS recordedAt,
-                    length(CAST(m.replay AS BLOB)) AS bytes
-             FROM matches m JOIN in_range p ON p.session_id = m.session_id
-             WHERE p.audience = ?4 AND ${HAS_REPLAY_SQL}
-               AND (?5 IS NULL OR (m.recorded_at, m.match_id) < (?5, ?6))
-             ORDER BY m.recorded_at DESC, m.match_id DESC LIMIT ?7`,
+            `WITH ${IN_RANGE_SQL}, page AS MATERIALIZED (
+                 SELECT m.match_id AS id, m.mode, p.build, m.recorded_at AS recordedAt, m.session_id,
+                        length(CAST(m.replay AS BLOB)) AS bytes
+                 FROM matches m JOIN in_range p ON p.session_id = m.session_id
+                 WHERE p.audience = ?4 AND ${HAS_REPLAY_SQL}
+                   AND (?5 IS NULL OR (m.recorded_at, m.match_id) < (?5, ?6))
+                 ORDER BY m.recorded_at DESC, m.match_id DESC LIMIT ?7)
+             SELECT p.id, p.mode, p.build, p.recordedAt, p.bytes, s.user_agent AS agent
+             FROM page p JOIN sessions s ON s.session_id = p.session_id
+             ORDER BY p.recordedAt DESC, p.id DESC`,
         )
             .bind(
                 IDENTITY.game,
@@ -615,7 +653,7 @@ export class MetricsReader extends WorkerEntrypoint {
                 REPLAY_PAGE + 1,
             )
             .all();
-        const PAGE = ITEMS.slice(0, REPLAY_PAGE);
+        const PAGE = ITEMS.slice(0, REPLAY_PAGE).map((row) => ({ ...replayMetadata(row), bytes: row.bytes }));
         return { items: PAGE, nextCursor: ITEMS.length > REPLAY_PAGE ? await replayCursor(SCOPE, PAGE.at(-1)) : null };
     }
 
@@ -624,13 +662,13 @@ export class MetricsReader extends WorkerEntrypoint {
             throw new TypeError('Invalid replay query');
         }
         const ROW = await this.env.DB.prepare(
-            `SELECT m.match_id AS id, m.mode, s.build, m.recorded_at AS recordedAt, m.replay
+            `SELECT m.match_id AS id, m.mode, s.build, m.recorded_at AS recordedAt, s.user_agent AS agent, m.replay
              FROM matches m JOIN sessions s ON s.session_id = m.session_id
              WHERE s.game = ?1 AND m.match_id = ?2 AND ${HAS_REPLAY_SQL}`,
         )
             .bind(game, id)
             .first();
-        return ROW ? { ...ROW, replay: JSON.parse(ROW.replay) } : null;
+        return ROW ? { ...replayMetadata(ROW), replay: JSON.parse(ROW.replay) } : null;
     }
 
     async report(query) {

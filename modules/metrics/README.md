@@ -247,9 +247,10 @@ METRICS.beginMatch({ mode: 'watch', record: false });
 
 ### 월드의 경기 리플레이
 
-- `await reader.listReplays({ game, days, build, audience, cursor })`는 `{ items, nextCursor }`를 반환합니다. 집계와 같은 세션 시작일과 빌드를 적용하고, `audience`는 기본 `users`이며 `owner`, `dev`, `bot`도 각각 지정할 수 있습니다. 기록이 있는 경기만 수신 시각과 경기 ID의 내림차순으로 한 번에 최대 20개씩 읽습니다. 각 항목에는 경기 ID(`id`), 모드(`mode`), 빌드(`build`), 서버 수신 시각(`recordedAt`, epoch ms), 리플레이 JSON의 UTF-8 크기(`bytes`)만 있습니다.
+- `await reader.listReplays({ game, days, build, audience, cursor })`는 `{ items, nextCursor }`를 반환합니다. 집계와 같은 세션 시작일과 빌드를 적용하고, `audience`는 기본 `users`이며 `owner`, `dev`, `bot`도 각각 지정할 수 있습니다. 기록이 있는 경기만 수신 시각과 경기 ID의 내림차순으로 한 번에 최대 20개씩 읽습니다. 각 항목에는 경기 ID(`id`), 모드(`mode`), 빌드(`build`), 서버 수신 시각(`recordedAt`, epoch ms), 기록 당시 브라우저 엔진 추정값(`recordedEngine`), 리플레이 JSON의 UTF-8 크기(`bytes`)가 있습니다.
 - 첫 조회에서는 `cursor`를 생략합니다. 다음 페이지는 같은 조건에 `nextCursor`를 그대로 넣어 요청하고, 이 값이 `null`이면 마지막 페이지입니다. 조회 조건이 바뀌거나 한국 시간 날짜가 넘어간 경우를 포함해 잘못된 커서는 `{ error: 'cursor' }`로 알립니다.
-- `await reader.replay({ game, id })`는 해당 게임 한 경기의 `{ id, mode, build, recordedAt, replay }`를 반환합니다. `replay`는 저장한 JSON 그대로이며 바이트는 `$bytes` 형식입니다. 기록이 없거나 해당 게임의 경기가 아니면 `null`입니다. 별도 세션 정보, 원본 이벤트, 회선 키를 붙이지 않습니다. 저장된 입력을 해석하고 재생할 때는 해당 게임과 빌드의 규칙을 사용합니다.
+- `await reader.replay({ game, id })`는 해당 게임 한 경기의 `{ id, mode, build, recordedAt, recordedEngine, replay }`를 반환합니다. `replay`는 저장한 JSON 그대로이며 바이트는 `$bytes` 형식입니다. 기록이 없거나 해당 게임의 경기가 아니면 `null`입니다. 별도 세션 정보, 원본 이벤트, 회선 키를 붙이지 않습니다. 저장된 입력을 해석하고 재생할 때는 해당 게임과 빌드의 규칙을 사용합니다.
+- 목록과 상세의 `recordedEngine`은 경기 기록을 처음 보낸 세션의 User-Agent에서 추정합니다. Chrome·Edge·Android WebView는 Chrome 토큰 기준으로 `Chromium 156`처럼, Firefox는 `Firefox 149`처럼 주 버전까지만 표시합니다. Safari는 제품 버전이 명시되면 `Safari 17`, 다른 iOS 브라우저나 버전을 알 수 없는 WebKit은 `WebKit`으로 표시합니다. 판별 근거가 없으면 `null`입니다. 실제 렌더러 버전과 다를 수 있으므로 재생 차이 진단용으로만 사용합니다. 원본 User-Agent, 운영체제, 접속 키는 보내지 않습니다.
 - 위 두 메서드는 관리자 Worker의 서비스 바인딩에서만 호출합니다. 공개 HTTP 경로에서는 리플레이를 제공하지 않습니다.
 
 ### 운영
