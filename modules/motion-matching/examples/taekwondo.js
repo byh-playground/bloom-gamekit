@@ -1,68 +1,78 @@
-import { solveTwoBone } from '../../kinematics/index.js';
 import { sampleClips, trainMotion } from '../../motion-training/index.js';
 import { createMatcher } from '../index.js';
-export const CLIPS = [
-    { id: 'front', label: '앞차기', durationMs: 600, contact: 0.55, x: 0.6, y: 0.14, z: 0 },
-    { id: 'round', label: '돌려차기', durationMs: 750, contact: 0.61, x: 0.63, y: 0.48, z: 0.28 },
-    { id: 'side', label: '옆차기', durationMs: 750, contact: 0.58, x: 0.89, y: 0.1, z: 0.16 },
-    { id: 'axe', label: '내려차기', durationMs: 900, contact: 0.68, x: 0.42, y: 0.72, z: 0 },
-];
-const CHANNELS = ['forward', 'up', 'lateral', 'lean', 'chamber'];
+import { simulate, REST, HZ } from './rig.js';
+import { CLIPS } from './clips.js';
+const CHANNELS = ['ankleX', 'ankleY', 'ankleZ', 'lean', 'hipYaw', 'pivot', 'kneePole', 'roll', 'shift', 'guard'];
 const FEATURES = ['forward', 'up', 'lateral', 'load'];
-const LENGTH = 0.5;
-export const REST = { x: 0.18, y: -0.96, z: 0.1 };
+const REST_POSE = [REST.x, REST.y, REST.z, 0, 0, 0, 0, 0, 0, 0];
+// 골반 기준 발목과 몸통·골반·지지발·무릎·발목·중심 이동·팔의 기준 자세
+const KEYS = {
+    front: [
+        [0.16, -0.24, 0.12, 0.07, 0.03, 0.14, 0, 0, 0.6, 0.05],
+        [0.34, 0.035, 0.1, 0.15, 0.08, 0.22, 0, 0.04, 0.94, 0.14],
+        [0.22, 0.12, 0.31, 0, 0.08, 1, 0.18],
+    ],
+    side: [
+        [-0.08, -0.24, 0.29, 0.16, 0.8, 1.1, 1.23, 0.45, 0.68, 0.5],
+        [0.1, -0.03, 0.35, 0.43, 1.43, 2.2, 1.43, 0.55, 1, 0.88],
+        [0.55, 1.55, 2.55, 1.45, 0.48, 1, 1],
+    ],
+    round: [
+        [0.03, -0.35, 0.48, 0.15, 0.36, 0.68, 1.45, 0.48, 0.6, 0.42],
+        [0.24, 0.08, 0.77, 0.34, 0.81, 1.4, 1.26, 0.95, 0.93, 0.84],
+        [0.32, 1.18, 1.86, 0.86, 1.14, 1, 0.93],
+    ],
+    axe: [
+        [0.45, -0.31, 0.2, 0.16, 0.18, 0.3, 0.28, 0.18, 0.56, 0.16],
+        [0.29, 0.86, 0.12, 0.34, 0.22, 0.52, 0.22, 0.1, 1, 0.44],
+        [0.14, 0.25, 0.6, 0.14, -0.45, 1, 0.5],
+    ],
+};
 export function reference(clip, t) {
-    const U = Math.min(1, t / clip.contact);
-    const EXTEND = Math.sin((U * Math.PI) / 2) ** 2;
-    const RETURN = t <= clip.contact ? 1 : Math.cos((((t - clip.contact) / (1 - clip.contact)) * Math.PI) / 2) ** 2;
-    const REACH = EXTEND * RETURN;
-    const BEND = Math.sin(Math.PI * U) ** 2;
-    const ARC = clip.id === 'axe' ? Math.sin(Math.PI * U ** 2) ** 2 * 0.74 : BEND * 0.39;
-    return [
-        REST.x + (clip.x - REST.x) * REACH - 0.12 * BEND,
-        REST.y + (clip.y - REST.y) * REACH + ARC,
-        REST.z + (clip.z - REST.z) * REACH + (clip.id === 'round' ? 0.38 : 0) * BEND,
-        -0.28 * REACH * clip.x,
-        BEND,
+    const [LIFT, CHAMBER, TURN] = KEYS[clip.id];
+    const STRIKE = [clip.x - 0.085, clip.y, clip.z, ...TURN];
+    const K = clip.contact;
+    const FOLLOW = STRIKE.slice();
+    if (clip.id === 'axe') {
+        FOLLOW[1] -= 0.6;
+    }
+    if (clip.id === 'round') {
+        FOLLOW[2] -= 0.38;
+        FOLLOW[4] += 0.28;
+    }
+    const TRACK = [
+        [0, REST_POSE],
+        [K * 0.42, LIFT],
+        [K * 0.69, CHAMBER],
+        [K, STRIKE],
+        [K + 0.07, FOLLOW],
+        [K + 0.19, clip.id === 'axe' ? LIFT : CHAMBER],
+        [1, REST_POSE],
     ];
+    const I = TRACK.findIndex(([time], i) => i > 0 && time >= t);
+    const [START, A] = TRACK[I - 1],
+        [END, B] = TRACK[I];
+    const F = (1 - Math.cos((Math.PI * (t - START)) / (END - START))) / 2;
+    return A.map((v, j) => v + (B[j] - v) * F);
 }
-function leg(point, bend) {
-    const { joint: J, end: E } = solveTwoBone({ x: 0, y: 0, z: 0 }, point, { x: 1, y: 1, z: bend }, LENGTH);
-    return [Math.atan2(J.x, -J.y), Math.atan2(E.x - J.x, J.y - E.y), J.z, E.z - J.z];
-}
-function motor() {
-    const Q = leg(REST, 0),
-        V = Q.map(() => 0);
-    return (point, bend) => {
-        const GOAL = leg(point, bend);
-        for (let i = 0; i < Q.length; i++) {
-            const ERROR = i < 2 ? Math.atan2(Math.sin(GOAL[i] - Q[i]), Math.cos(GOAL[i] - Q[i])) : GOAL[i] - Q[i];
-            V[i] += Math.max(-300, Math.min(300, 900 * ERROR - 50 * V[i])) / 120;
-            Q[i] += V[i] / 120;
-        }
-        const BONE = (a, z) => {
-            const R = Math.sqrt(Math.max(0, LENGTH ** 2 - z ** 2));
-            return { x: Math.sin(a) * R, y: -Math.cos(a) * R, z };
-        };
-        const KNEE = BONE(Q[0], Q[2]),
-            SHIN = BONE(Q[1], Q[3]);
-        return { knee: KNEE, foot: { x: KNEE.x + SHIN.x, y: KNEE.y + SHIN.y, z: KNEE.z + SHIN.z } };
-    };
-}
-const DIST = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+let contacts;
 function teacher() {
-    const CONTACTS = CLIPS.map((c) => {
-        const DRIVE = motor();
-        let foot;
-        for (let i = 0; i <= Math.round(c.durationMs * c.contact * 0.12); i++) {
-            const [X, Y, Z, , BEND] = reference(c, i / (c.durationMs * 0.12));
-            foot = DRIVE({ x: X, y: Y, z: Z }, BEND).foot;
-        }
-        return foot;
+    contacts ??= CLIPS.map((c) => {
+        const SAMPLES = Array.from({ length: Math.ceil((c.durationMs * HZ) / 1000) }, (_, i) => {
+            const T = (i * 1000) / (c.durationMs * HZ);
+            return { phase: T, channels: reference(c, T) };
+        });
+        const FRAMES = simulate(SAMPLES, 1, c);
+        const BEST = FRAMES.filter((f) => Math.abs(f.phase - c.contact) < 0.1).reduce((a, b) =>
+            a.error < b.error ? a : b,
+        );
+        return { point: BEST.foot, hit: FRAMES.some((f) => f.hit) };
     });
     return ([x, y, z, load]) => [
-        ...CONTACTS.map((p) => 1 - DIST(p, { x, y, z }) - 0.32 * load),
-        ...CLIPS.map((c) => 0.12 * c.contact * (1 - load)),
+        ...contacts.map(
+            ({ point, hit }) => 1 - Math.hypot(point.x - x, point.y - y, point.z - z) - 0.32 * load + (hit ? 0.04 : 0),
+        ),
+        ...CLIPS.map((c) => 0.04 * c.contact * (1 - load)),
     ];
 }
 export function train(width = 48) {
@@ -101,32 +111,37 @@ export function attempt(model, target, load = 0.5, forced = '') {
     let state = RANKED.find((c) => !forced || forced === c.id);
     const { side: SIDE } = state;
     const CLIP = model.clips.find((c) => c.id === state.id);
-    const DRIVE = motor(),
-        FRAMES = [];
+    const SAMPLES = [];
     const CONTACT = MATCH.sample({ id: state.id, phase: CLIP.contact });
-    const DELTA = [target.x - CONTACT[0], target.y - CONTACT[1], target.z * SIDE - CONTACT[2]];
-    const SCALE = Math.min(1, 0.28 / Math.max(0.001, Math.hypot(...DELTA)));
+    const DELTA = [target.x - CONTACT[0] - 0.085, target.y - CONTACT[1], target.z * SIDE - CONTACT[2]];
+    const SCALE = Math.min(1, 0.42 / Math.max(0.001, Math.hypot(...DELTA)));
     const INITIAL = state.phase;
-    for (let i = 0; i <= Math.ceil(CLIP.durationMs * 0.24); i++) {
-        const [X, Y, Z, LEAN, BEND] = MATCH.sample(state);
-        const BLEND = SCALE * Math.max(0, 1 - Math.abs(state.phase - CLIP.contact) / 0.32) ** 2;
-        const AIM = { x: X + DELTA[0] * BLEND, y: Y + DELTA[1] * BLEND, z: Z + DELTA[2] * BLEND };
-        const { foot: FOOT, knee: KNEE } = DRIVE(AIM, BEND);
-        for (const POINT of [FOOT, KNEE, AIM]) {
-            POINT.z *= SIDE;
+    for (let i = 0; i <= Math.ceil((CLIP.durationMs * HZ) / 500); i++) {
+        const VALUES = MATCH.sample(state);
+        const BLEND = SCALE * Math.cos((Math.min(1, Math.abs(state.phase - CLIP.contact) / 0.255) * Math.PI) / 2) ** 2;
+        for (let j = 0; j < 3; j++) {
+            VALUES[j] += DELTA[j] * BLEND;
         }
-        FRAMES.push({ foot: FOOT, knee: KNEE, aim: AIM, lean: LEAN, phase: state.phase, error: DIST(FOOT, target) });
+        SAMPLES.push({ channels: VALUES, phase: state.phase });
         if (state.phase === 1) {
             break;
         }
         state = MATCH.advance(
             state,
-            Math.max(0, (CLIP.contact - INITIAL) * CLIP.durationMs - (i * 1000) / 120),
-            1000 / 120,
+            Math.max(0, (CLIP.contact - INITIAL) * CLIP.durationMs - (i * 1000) / HZ),
+            1000 / HZ,
         );
     }
+    const FRAMES = simulate(SAMPLES, SIDE, target);
     const BEST = FRAMES.reduce((a, b) => (a.error <= b.error ? a : b));
-    return { clip: CLIP, side: SIDE, frames: FRAMES, ranked: RANKED, error: BEST.error, hit: BEST.error <= 0.12 };
+    return {
+        clip: CLIP,
+        side: SIDE,
+        frames: FRAMES,
+        ranked: RANKED,
+        error: BEST.error,
+        hit: FRAMES.some((f) => f.hit),
+    };
 }
 export function evaluate(model) {
     const LABEL = teacher();

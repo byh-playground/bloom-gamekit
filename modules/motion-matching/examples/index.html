@@ -185,6 +185,33 @@
                     padding: 14px;
                 }
             }
+            .stage {
+                position: relative;
+                margin: 8px 0;
+            }
+            .stage canvas {
+                aspect-ratio: 4/3;
+                height: auto;
+            }
+            #frame {
+                position: absolute;
+                bottom: 8px;
+                left: 8px;
+                background: #102c2bd9;
+                color: white;
+                padding: 5px 9px;
+                border-radius: 10px;
+                font-size: 13px;
+                pointer-events: none;
+            }
+            .panel nav button {
+                padding: 0 4px;
+                font-size: 14px;
+                white-space: nowrap;
+            }
+            .panel nav {
+                gap: 4px;
+            }
         </style>
     </head>
     <body>
@@ -198,16 +225,27 @@
             </header>
             <article>
                 <div class="panel">
-                    <canvas width="1200" height="900" aria-label="미트를 놓을 위치를 누르세요"></canvas>
+                    <nav>
+                        <button id="angle">사선</button><button id="front">정면</button><button id="top">위</button
+                        ><button id="plus" aria-label="확대">＋</button><button id="minus" aria-label="축소">−</button>
+                    </nav>
+                    <div class="stage">
+                        <canvas width="1200" height="900" aria-label="미트를 놓을 위치를 누르세요"></canvas
+                        ><strong id="frame"></strong>
+                    </div>
+                    <nav>
+                        <button data-kick="front">앞차기</button><button data-kick="side">옆차기</button
+                        ><button data-kick="round">돌려차기</button><button data-kick="">자동</button>
+                    </nav>
                     <section>
                         <span id="status" aria-live="polite">모델 학습 중…</span><button id="play">다시 차기</button>
                     </section>
                     <div class="time">
                         <input id="time" type="range" min="0" max="100" value="0" aria-label="동작 프레임" />
                     </div>
-                    <p class="hint">화면을 눌러 미트를 옮기세요. 시간을 끌면 자세를 한 장씩 볼 수 있어요.</p>
+                    <p class="hint">미트 이동은 탭, 시점 회전은 드래그. 노랑은 목표, 남색은 발의 실제 궤적입니다.</p>
                     <section>
-                        <button id="slow">속도 ×1</button><button id="trace">궤적 숨기기</button
+                        <button id="slow">속도 ×0.25</button><button id="trace">궤적 숨기기</button
                         ><button id="reset">위치 초기화</button>
                     </section>
                 </div>
@@ -239,7 +277,7 @@
                     <input id="file" type="file" accept=".json" hidden />
                 </aside>
             </article>
-            <p class="hint">고정 골반 · 두 관절 모터 실험. 미트 중심에서 발끝까지 12 cm 이내면 접촉으로 기록합니다.</p>
+            <p class="hint">Rapier 3D · 15개 강체와 14개 관절 · 발과 미트 센서가 겹치면 접촉으로 기록합니다.</p>
         </main>
         <script type="module" src="./lab.js"></script>
     </body>

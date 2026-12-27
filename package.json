@@ -55,6 +55,7 @@
         "benchmark:vector-assets-raster": "npm run build && npm run build:previews && node modules/vector-assets/tests/benchmark-raster-comparison.mjs"
     },
     "devDependencies": {
+        "@dimforge/rapier3d-compat": "0.21.0",
         "@eslint/js": "10.0.1",
         "@xmldom/xmldom": "0.9.12",
         "acorn": "8.19.0",
