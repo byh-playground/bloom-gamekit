@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
@@ -22,6 +23,7 @@ const SECRET = 'e2e-secret';
 // 조회 키(운영은 Worker 비밀값 METRICS_READ_SECRET). 조회는 Authorization 헤더로만 보냅니다.
 const METRICS_READ_SECRET = 'e2e-stats-key';
 const AUTH = { Authorization: 'Bearer ' + METRICS_READ_SECRET };
+const LOCAL_TEST_TOKEN = randomUUID();
 const STARTED = performance.now();
 // 배포물을 그대로 씁니다(npm run build 필요). dist/metrics.js는 createMetrics 전에는 document를 읽지 않습니다.
 const { reviveBytes: REVIVE_BYTES } = await import(pathToFileURL(resolve(ROOT, 'dist/metrics.js')).href);
@@ -105,6 +107,80 @@ async function openDatabase(readOnly = true) {
     return new DatabaseSync(resolve(DIR, FILE), { readOnly });
 }
 
+// 한 시간 전을 기준으로 30일 경계 ±1ms를 검사한 뒤 현재 시각의 정리 작업을 실행합니다.
+async function verifyRetention(api, sendAs, userBatch) {
+    const NOW = Date.now() - 3600000;
+    const CUTOFF = NOW - 30 * 86400000;
+    const AT = { expired: CUTOFF - 1, boundary: CUTOFF, after: CUTOFF + 1, recent: NOW };
+    const BATCH = {
+        ...userBatch,
+        build: 'retention-test',
+        sessionId: 'retention-user',
+        matches: Object.keys(AT).map((id) => ({
+            matchId: id,
+            mode: 'solo',
+            seed: 7,
+            players: ['a'],
+            summary: { score: 3 },
+            // 기기 시계는 서버 수신 시각과 반대로 설정합니다.
+            t: id === 'recent' ? CUTOFF - 1 : NOW,
+            replay: { frames: [{ tick: 1, input: id }] },
+        })),
+    };
+    const SEND = () => sendAs(BATCH, '203.0.113.70');
+    const CALL = async (action) => {
+        const RESPONSE = await fetch(api + '/__local/retention', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + LOCAL_TEST_TOKEN },
+            body: JSON.stringify({ action, now: NOW, game: BATCH.game, build: BATCH.build }),
+        });
+        assert.equal(RESPONSE.status, 200);
+        return RESPONSE.json();
+    };
+    assert.equal((await SEND()).status, 200);
+    const DB = await openDatabase(false);
+    try {
+        for (const [ID, TIME] of Object.entries(AT)) {
+            DB.prepare('UPDATE matches SET recorded_at = ? WHERE match_id = ?').run(TIME, ID);
+        }
+        const ROWS = (sql) => DB.prepare(sql + ' WHERE session_id = ? ORDER BY rowid').all(BATCH.sessionId);
+        const FACTS = () => [
+            ROWS('SELECT * FROM sessions'),
+            ROWS('SELECT * FROM batches'),
+            ROWS('SELECT match_id, mode, seed, players, summary, recorded_at, client_ended_at FROM matches'),
+        ];
+        const BODIES = () => ROWS('SELECT replay FROM matches').map((row) => row.replay);
+        const INITIAL = FACTS();
+        const ORIGINAL = BODIES();
+        assert.deepEqual(
+            ORIGINAL,
+            BATCH.matches.map((match) => JSON.stringify(match.replay)),
+        );
+        const BEFORE = await CALL('read');
+        assert.equal(BEFORE.report.stats.users.matches, 4);
+        assert.deepEqual(
+            BEFORE.page.items.map((item) => item.id),
+            ['recent'],
+            'expired replay hidden before cleanup',
+        );
+        assert.equal(BEFORE.expired, null);
+        assert.deepEqual(BEFORE.recent.replay, BATCH.matches[3].replay);
+        assert.deepEqual(BODIES(), ORIGINAL, 'reads never purge the database');
+        assert.equal(await CALL('expire'), 1);
+        assert.deepEqual(BODIES(), ['null', ...ORIGINAL.slice(1)], 'the exact 30-day boundary is inclusive');
+        assert.equal(await CALL('expire'), 0, 'a repeated cleanup is idempotent');
+        await CALL('schedule');
+        const KEPT = ['null', 'null', 'null', ORIGINAL[3]];
+        assert.deepEqual(BODIES(), KEPT, 'scheduled cleanup catches the remaining expired bodies');
+        assert.equal((await SEND()).status, 200);
+        assert.deepEqual(BODIES(), KEPT, 'duplicate upload cannot revive an expired replay');
+        assert.deepEqual(FACTS(), INITIAL, 'sessions, batches, results and timestamps survive cleanup');
+        assert.deepEqual(await CALL('read'), BEFORE, 'the list, detail and aggregate reports are unchanged');
+    } finally {
+        DB.close();
+    }
+}
+
 // 테스트 안에서 rollback Session과 Node의 playReplay가 함께 쓰는 1바이트 입력 시뮬레이션입니다.
 function createCounterAdapter() {
     let state = { tick: 0, sum: 0 };
@@ -130,6 +206,10 @@ try {
     await runWrangler(
         [
             'dev',
+            '../tests/metrics.local.mjs',
+            '--local',
+            '--var',
+            'LOCAL_TEST_TOKEN:' + LOCAL_TEST_TOKEN,
             '--port',
             String(WORKER_PORT),
             '--ip',
@@ -599,6 +679,7 @@ try {
     const OWNER_WHOAMI = await (await fetch(API + '/whoami', { headers: { 'CF-Connecting-IP': '127.0.0.1' } })).json();
     assert.equal(OWNER_WHOAMI.owner, 'e2e-pc', 'whoami names the owner line');
     DATABASE.close();
+    await verifyRetention(API, SEND_AS, USER_BATCH);
 
     console.log(
         JSON.stringify({
