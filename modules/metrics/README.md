@@ -6,7 +6,7 @@
 
 ## 언제 쓰나
 
-- 세션·플레이 시간·이벤트와 경기마다의 결정론 기록(시드 + 입력)을 **자체 수집 서버**(Cloudflare Workers + D1)로 모으고 싶을 때.
+- 세션·플레이 시간·이벤트와 경기마다의 결정론 기록(시드 + 입력)을 **자체 수집 서버**(Cloudflare Workers + D1 + R2)로 모으고 싶을 때.
 - 시험·시연·디버그에서는 서버로 보내지 않고 메모리에만 두고 싶을 때(`MemoryAdapter`).
 
 ## 월드 관리 프로젝트 연결
@@ -23,7 +23,7 @@ await metrics.dispose(); // 게임을 닫을 때 한 번
 ```
 
 3. 세션에 `recordReplay: true`를 지정하고 확정된 경기만 기록합니다. 온라인 참가자끼리 같은 matchId를 사용합니다. 이름·채팅·접속 정보는 입력이나 명령에 넣지 않습니다. 실제 경기 화면은 당시 빌드와 일치하는 시뮬레이터가 필요합니다. 중도 종료 기록과 확정되지 않은 입력을 임의로 보충하지 않습니다.
-4. 로컬 D1에서 수집과 재생을 확인한 뒤 [월드 지표](https://bloom-world-admin.byh-playground.workers.dev/metrics)에서 수집 상태를 확인합니다. 수집 허용은 실제 경기 도착을 보장하지 않습니다.
+4. 로컬 D1·R2에서 수집과 재생을 확인한 뒤 [월드 지표](https://bloom-world-admin.byh-playground.workers.dev/metrics)에서 수집 상태를 확인합니다. 수집 허용은 실제 경기 도착을 보장하지 않습니다.
 
 ### 게임 전용 확정 기록
 
@@ -112,7 +112,7 @@ METRICS.beginMatch({ mode: 'watch', record: false });
 3. **부팅 때 한 번 만듭니다.** 내 플레이는 서버가 접속 키로 나중에 거르므로 게임 쪽 표시는 없습니다("개발자 본인 플레이 분리"). `game`은 저장소 이름, `version`은 게임 빌드 버전입니다. 서버 주소는 아래 "운영"의 배포 주소입니다. 시험·격리 장면(주소 옵션의 디버그 장면 등)은 `MemoryAdapter`로 바꿔 실제 집계에 섞이지 않게 합니다. `locale`에는 게임이 고른 화면 언어 코드를 넘깁니다(브라우저 언어 목록이 아님).
 4. **이벤트는 사람이 한 행동과 화면 전환만 보냅니다.** 경기 시작은 `track`으로 보내지 않고 `beginMatch`가 `match:<mode>:start`(props `{ matchId }`)를 보냅니다(`/daily` 완주율의 분모). category는 화면·기능(`menu`, `match`, `shop`, `ad`), target은 대상(`start`, `rally`, `no_ads`), action은 동사(`click`, `start`, `end`, `buy`)입니다. 매 tick·매 프레임 값은 보내지 않습니다. 경기 중 수치는 경기 끝 summary에 넣고, 나머지는 결정론 기록에서 다시 계산합니다.
 5. **경기마다 기록합니다.** 경기가 시작될 때(재경기 포함, 경기마다 한 번) `beginMatch(options, Recorder)`로 recorder를 받고, `InputLogRecorder`는 확정 tick마다 `input`을 넣습니다(예측·재시뮬레이션 입력 제외). 경기 끝에 `recordMatch(recorder, summary)`를 부릅니다. 멀티플레이는 모든 참가자가 시작할 때 계산할 수 있는 같은 `matchId`(예: 방 sessionId + epoch + 그 세대의 경기 순번)를 넘깁니다. 끝을 기록하지 않는 모드는 `record: false`로 시작합니다.
-6. **검증합니다.** 로컬 `wrangler dev`에 게임을 연결하고, 게임의 고정 E2E에서 실제 입력으로 한 경기를 끝낸 뒤 `GET /stats`·`GET /daily`나 D1 행으로 확인합니다. 실제 서버로 보내는 시험을 영구 시험에 넣지 않습니다(집계가 오염됩니다).
+6. **검증합니다.** 로컬 `wrangler dev`에 게임을 연결하고, 게임의 고정 E2E에서 실제 입력으로 한 경기를 끝낸 뒤 `GET /stats`·`GET /daily`나 D1 색인 및 R2 객체로 확인합니다. 실제 서버로 보내는 시험을 영구 시험에 넣지 않습니다(집계가 오염됩니다).
 
 ## 계약
 
@@ -208,11 +208,11 @@ METRICS.beginMatch({ mode: 'watch', record: false });
 | `matches`      | 경기        | mode·seed·players·summary·수신 시각·클라이언트가 끝낸 시각(`client_ended_at`)      |
 | `owners`       | 소유자 회선 | 접속 키·이름                                                                       |
 
-`POST /batch`는 아래 "보내기 방어"와 검증 뒤 D1에 씁니다. 조회 `GET /stats`·`GET /daily`는 아래 "조회 키"가 있어야 합니다. `GET /stats?game=<game>[&build=<build>][&days=30]`(1~90일, 오늘 포함)은 그 기간에 시작한 세션의 `{ users, owner, dev, bot }` 칸마다 `{ sessions, lines, returningLines, avgPlayMs, avgWallMs, matches }`를 돌려줍니다(`owner.keys`는 회선 이름별 세션 수, 경기는 처음 보낸 세션의 칸). `lines`는 접속 키(회선) 수, `returningLines`는 기간 안 서로 다른 날 2일 이상 온 회선 수이고, 응답의 `note`대로 사람 수가 아닙니다(휴대폰 데이터는 한 사람이 여러 회선, 집·학교 NAT은 여러 사람이 한 회선).
+`POST /batch`는 아래 "보내기 방어"와 검증 뒤 일반 사실은 D1에, 리플레이는 R2에 씁니다. 조회 `GET /stats`·`GET /daily`는 아래 "조회 키"가 있어야 합니다. `GET /stats?game=<game>[&build=<build>][&days=30]`(1~90일, 오늘 포함)은 그 기간에 시작한 세션의 `{ users, owner, dev, bot }` 칸마다 `{ sessions, lines, returningLines, avgPlayMs, avgWallMs, matches }`를 돌려줍니다(`owner.keys`는 회선 이름별 세션 수, 경기는 처음 보낸 세션의 칸). `lines`는 접속 키(회선) 수, `returningLines`는 기간 안 서로 다른 날 2일 이상 온 회선 수이고, 응답의 `note`대로 사람 수가 아닙니다(휴대폰 데이터는 한 사람이 여러 회선, 집·학교 NAT은 여러 사람이 한 회선).
 
 `GET /daily?game=<game>[&build=<build>][&days=30]`(1~90일, 오늘 포함)은 날짜(KST, 세션의 첫 배치를 받은 날)·칸마다 `{ day, audience, sessions, lines, newLines, avgPlayMs, medianPlayMs, avgWallMs, matches }`를, 기간 합계로 칸마다 `countries`(국가별 세션 수), `contexts`(`locale`·`viewport`·`touch`별 세션 수, 세션 첫 배치의 `session_start`에서 읽고 없으면 `unknown`), `events`(`category:target:action`별 횟수), `completion`(mode별 `{ starts, matches, rate }`)을 돌려줍니다. 완주율의 `starts`는 `match:<mode>:start`의 서로 다른 `props.matchId` 수입니다(온라인 두 참가자의 같은 경기는 1, 재경기는 새 matchId라 따로). `record: false` 시작은 빼고, 그런 시작만 있는 모드는 표에 없습니다. matchId가 없는 옛 빌드의 시작은 하나씩 셉니다. 기록된 경기만 있고 시작이 없으면 `rate`는 `null`입니다. `events`의 횟수는 이와 별개로 모든 시작 이벤트를 셉니다. `newLines`는 그 회선을 이 게임에서 처음 본 날로 셉니다. `GET /whoami`는 요청 회선의 `{ ipKey, country, city, asn, asOrg, owner }`입니다. 실제 유저 지표는 `users`만 봅니다. 응답은 `Access-Control-Allow-Origin: *`이며 클라이언트는 preflight가 없는 `text/plain` 요청을 씁니다(조회의 `Authorization` 헤더는 preflight를 거칩니다).
 
-- 계약 밖 배치는 저장하지 않고 400(`schema-version`·`identity`·`counter`·`shape`·`empty`·`too-many`·`event`·`match`·`size`)이나 413(`too-large`)으로 거절합니다. 보내기 방어는 403(`origin`·`game`)·429(`rate`), 같은 sessionId의 다른 게임 배치는 409(`session-game`)입니다.
+- 계약 밖 배치는 저장하지 않고 400(`schema-version`·`identity`·`counter`·`shape`·`empty`·`too-many`·`event`·`match`·`size`)이나 413(`too-large`)으로 거절합니다. 보내기 방어는 403(`origin`·`game`)·429(`rate`), 같은 sessionId의 다른 게임 또는 빌드는 409(`session-game`)입니다. 경기·원본 충돌은 409(`match-conflict`·`replay-conflict`), 이미 받은 경기의 원본 누락은 409(`missing-archive`)입니다.
 - 쓰기 행: 세션의 첫 배치에 세션 1행, 배치마다 1행, 경기와 관련 색인, 리플레이가 있으면 R2 객체 및 D1 검색 색인에도 쓰기가 발생합니다.
 - 읽기 행(무료 한도 500만 행/일): 칸을 가를 때 세션마다 로봇 판정이 그 세션의 배치를 `playMs`가 0보다 큰 첫 배치까지 읽습니다. `/stats`는 기간 안 세션 행 × 4 + 배치 행 + 경기 행 안팎이고 경기는 `session_id` 인덱스로 세션마다 찾습니다. `/daily`는 여기에 이벤트 횟수·완주율 조회가 배치 행 + **이벤트 수**를 더 읽고(D1은 `json_each`로 펼친 원소도 읽기 행으로 셉니다. 2026-11-04 운영 측정: 배치 16행·이벤트 28개 → 44행), 새 회선(`newLines`)은 기간 밖 세션까지 봅니다. 한도에 가까워지면 `days`를 줄입니다.
 - 무료 플랜 한도(요청 10만/일, D1 쓰기 10만 행/일, 저장 5GB)를 넘으면 요청이 실패합니다(하드 캡, 과금 없음). 클라이언트는 실패한 배치를 보관 상한까지 들고 있다가 다시 보냅니다.
@@ -292,7 +292,7 @@ node modules/metrics/server/transfer.mjs verify --remote
 
 계정 가입·이메일 인증·`wrangler login` 승인은 사용자가 합니다. 로그인이 된 PC에서는 아래 명령을 에이전트가 실행합니다. 모든 명령은 `modules/metrics/server`에서 `-c wrangler.toml`로 실행합니다.
 
-- 서버 코드·protocol.js를 바꾼 PR: 머지 전에 `npx wrangler deploy -c wrangler.toml`. 새 필드를 쓰는 게임 빌드보다 서버가 먼저 나갑니다("버전 관리").
+- 서버 코드·protocol.js를 바꾼 PR은 이관 절차를 따라 머지 전에 `npx wrangler deploy --keep-vars -c wrangler.toml`로 게시합니다. 새 필드를 쓰는 게임 빌드보다 서버가 먼저 나갑니다("버전 관리").
 - D1 표를 바꾼 PR: `npx wrangler d1 migrations create bloom-metrics <이름> -c wrangler.toml`로 다음 번호 파일을 만들고, 로컬 고정 시나리오를 통과한 뒤 `npx wrangler d1 migrations apply bloom-metrics --remote -c wrangler.toml`. 남은 파일은 `npx wrangler d1 migrations list bloom-metrics --remote -c wrangler.toml`로 봅니다. `DROP`·`DELETE`가 든 파일은 사용자 확인 뒤에만 적용합니다.
 - 비밀값은 처음 한 번만 `npx wrangler secret put IP_KEY_SECRET -c wrangler.toml`(표준 입력으로 임의 값)로 넣었습니다. 다시 넣으면 접속 키가 모두 바뀝니다.
 - 조회 키는 `npx wrangler secret put METRICS_READ_SECRET -c wrangler.toml`로 넣습니다(값은 사용자가 정함). 바꿔도 저장된 원본에는 영향이 없고 조회하는 쪽의 키만 바꾸면 됩니다.
