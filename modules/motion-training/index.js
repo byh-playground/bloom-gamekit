@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 // Extreme Learning Machine. 시드로 고정한 tanh 은닉층과 ridge 회귀로 학습한 출력층.
 function fit(rows, width, lambda, random) {
     const N = rows[0].x.length,
@@ -5,13 +6,13 @@ function fit(rows, width, lambda, random) {
     const ARRAY = (n, f) => Array.from({ length: n }, (_, i) => f(i));
     const AVG = (f) => rows.reduce((sum, r) => sum + f(r.x), 0) / rows.length;
     const MEAN = ARRAY(N, (i) => AVG((x) => x[i]));
-    const SCALE = ARRAY(N, (i) => Math.sqrt(AVG((x) => (x[i] - MEAN[i]) ** 2)) || 1);
+    const SCALE = ARRAY(N, (i) => Math.sqrt(AVG((x) => (x[i] - MEAN[i]) * (x[i] - MEAN[i]))) || 1);
     const HIDDEN = ARRAY(width, () => ARRAY(N + 1, () => (random() * 2 - 1) * 1.2));
     const K = width + 1;
     const MATRIX = ARRAY(K, () => new Float64Array(K + M));
     function features(x) {
         const INPUT = x.map((v, i) => (v - MEAN[i]) / SCALE[i]);
-        return [...HIDDEN.map((row) => Math.tanh(INPUT.reduce((s, v, i) => s + v * row[i], row[N]))), 1];
+        return [...HIDDEN.map((row) => libm.tanh(INPUT.reduce((s, v, i) => s + v * row[i], row[N]))), 1];
     }
     for (const { x: X, y: Y } of rows) {
         const H = features(X);

@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 /**
  * 수평 지면 위의 교대 보행. feet의 p와 swing만 갱신한다.
  * root, home은 현재 자세에서의 다리 시작점과 기본 접지점이다.
@@ -40,7 +41,7 @@ export function createGait(
 
     function needsStep(f) {
         const HOME = home(f);
-        return Math.hypot(HOME.x - f.p.x, HOME.z - f.p.z) > threshold;
+        return libm.hypot(HOME.x - f.p.x, HOME.z - f.p.z) > threshold;
     }
 
     function step(dtMs, target = home) {
@@ -77,14 +78,14 @@ export function createGait(
 }
 
 function withinReach(root, foot, reach) {
-    return Math.hypot(root.x - foot.x, root.z - foot.z, root.y) < reach;
+    return libm.hypot(root.x - foot.x, root.z - foot.z, root.y) < reach;
 }
 
 function planStep(root, target, reach) {
     const DX = target.x - root.x;
     const DZ = target.z - root.z;
-    const LIMIT = Math.sqrt(Math.max(0, reach ** 2 - root.y ** 2));
-    const DISTANCE = Math.hypot(DX, DZ);
+    const LIMIT = Math.sqrt(Math.max(0, reach * reach - root.y * root.y));
+    const DISTANCE = libm.hypot(DX, DZ);
     if (DISTANCE > LIMIT) {
         const RATIO = LIMIT / DISTANCE;
         return { x: root.x + DX * RATIO, y: 0, z: root.z + DZ * RATIO };

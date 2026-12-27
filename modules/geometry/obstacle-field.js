@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 // 정적 장애물 장: 다각형 장애물 + 원 장애물 + 직사각형 월드 경계.
 // "여기에 지름 r인 원이 들어갈 수 있는가, 이 선분을 따라 이동할 수 있는가"를 답합니다. 장애물이 무엇을 뜻하는지
 // (지형·건물·절벽)와 누가 무시되는지는 게임이 정하고, 이 클래스는 기하만 계산합니다.
@@ -9,8 +10,8 @@ import { assignBounds, clamp, pointInSimplePolygon, pointSegmentDistance, segmen
 const RING_COS = new Float64Array(32),
     RING_SIN = new Float64Array(32);
 for (let i = 0; i < 32; i++) {
-    RING_COS[i] = Math.cos((i * Math.PI) / 16);
-    RING_SIN[i] = Math.sin((i * Math.PI) / 16);
+    RING_COS[i] = libm.cos((i * Math.PI) / 16);
+    RING_SIN[i] = libm.sin((i * Math.PI) / 16);
 }
 
 // 반지름 r인 원이 가장자리에서 이 거리 안이면 닿은 것으로 칩니다. 고정소수 한 칸(quantum)만큼 봐주고, 반지름이 0이면 0.001입니다.
@@ -237,7 +238,9 @@ export class ObstacleField {
             for (let i = 0; i < 32; i++) {
                 const QX = clamp(x + RING_COS[i] * range, r + 1, this.width - r - 1),
                     QY = clamp(y + RING_SIN[i] * range, r + 1, this.height - r - 1);
-                const D = (QX - x) ** 2 + (QY - y) ** 2;
+                const DX = QX - x;
+                const DY = QY - y;
+                const D = DX * DX + DY * DY;
                 if (
                     D < bestD &&
                     this.polygonCircleClear(QX, QY, r) &&
@@ -278,12 +281,12 @@ export class ObstacleField {
                 continue;
             }
             const NEEDED = r + B.r + margin,
-                START = Math.hypot(x - B.x, y - B.y);
+                START = libm.hypot(x - B.x, y - B.y);
             if (
                 departure &&
                 START < NEEDED &&
                 (x - B.x) * (tx - x) + (y - B.y) * (ty - y) >= 0 &&
-                Math.hypot(tx - B.x, ty - B.y) >= START
+                libm.hypot(tx - B.x, ty - B.y) >= START
             ) {
                 continue;
             }
@@ -348,7 +351,7 @@ export class ObstacleField {
             if (C.id === ignoreId) {
                 continue;
             }
-            const DISTANCE = Math.hypot(x - C.x, y - C.y);
+            const DISTANCE = libm.hypot(x - C.x, y - C.y);
             if (DISTANCE < innerRadius + C.r + 0.25 - 0.001) {
                 return 0;
             }

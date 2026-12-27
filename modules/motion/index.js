@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 /** 단위 질량의 감쇠 용수철. 오차는 목표값에서 현재값을 뺀 값이다. */
 export function springVelocity(error, velocity, stiffness, damping, dtMs) {
     return velocity + (error * stiffness - velocity * damping) * (dtMs / 1000);
@@ -12,9 +13,9 @@ export function attract(body, target, stiffness, damping, dtMs) {
 /** 전방 가속과 측방 마찰을 같은 시점의 속도에서 계산한다. yaw는 라디안이다. */
 export function steer(body, yaw, throttle, acceleration, lateralDrag, dtMs) {
     const DT = dtMs / 1000;
-    const C = Math.cos(yaw);
-    const S = Math.sin(yaw);
-    const LATERAL = (body.vz * C - body.vx * S) * (1 - Math.exp(-lateralDrag * DT));
+    const C = libm.cos(yaw);
+    const S = libm.sin(yaw);
+    const LATERAL = (body.vz * C - body.vx * S) * (1 - libm.exp(-lateralDrag * DT));
     body.vx += C * throttle * DT * acceleration + S * LATERAL;
     body.vz += S * throttle * DT * acceleration - C * LATERAL;
 }
@@ -28,8 +29,8 @@ export function impulse(body, dvx, dvz) {
 /** 지수 감쇠와 속력 제한을 함께 적용한 뒤 위치를 갱신한다. */
 export function drift(body, dtMs, drag = 0, maxSpeed = Infinity, stopSpeed = 0) {
     const DT = dtMs / 1000;
-    const SPEED = Math.hypot(body.vx, body.vz);
-    const FACTOR = SPEED === 0 || SPEED < stopSpeed ? 0 : Math.min(maxSpeed / SPEED, Math.exp(-drag * DT));
+    const SPEED = libm.hypot(body.vx, body.vz);
+    const FACTOR = SPEED === 0 || SPEED < stopSpeed ? 0 : Math.min(maxSpeed / SPEED, libm.exp(-drag * DT));
     body.vx *= FACTOR;
     body.vz *= FACTOR;
     body.x += DT * body.vx;
@@ -47,7 +48,7 @@ export function gravity(body, acceleration, dtMs) {
 export function collideDiscs(a, b, radius, restitution) {
     const DX = b.x - a.x;
     const DZ = b.z - a.z;
-    const DISTANCE = Math.hypot(DX, DZ);
+    const DISTANCE = libm.hypot(DX, DZ);
     if (DISTANCE >= 2 * radius) {
         return 0;
     }
@@ -67,7 +68,7 @@ export function collideDiscs(a, b, radius, restitution) {
 
 /** 고정점에서 바깥으로 향하는 벡터를 따라 접근 속도를 반사한다. normalGain은 1 + 반발계수다. */
 export function reflect(body, dx, dz, normalGain, minDistance = 0) {
-    const R = Math.hypot(dx, dz);
+    const R = libm.hypot(dx, dz);
     if (R === 0) {
         return;
     }

@@ -51,6 +51,23 @@ const BUNDLED_PACKAGES = {
     'vector-assets': ['node_modules/animejs/'],
     'vector-assets-loader': ['node_modules/@xmldom/xmldom/', 'node_modules/three/'],
 };
+// Authority and input bundles may share the pinned math kernel only.
+const MATH_CONSUMERS = new Set([
+    'deterministic',
+    'input',
+    'motion-training',
+    'motion-matching',
+    'motion',
+    'geometry',
+    'constraints',
+    'contact-solver',
+    'steering',
+    'kinematics',
+    'procedural-motion',
+    'soft-body',
+    'pathfield',
+    'pixel-physics',
+]);
 // The SVG compiler/runtime and mesh renderer share only the named RGB contract, not renderer initialization.
 const SHARED_PAINT_SOURCE = new Set(['vector-assets', 'vector-assets-loader']);
 // The compiler also writes the yarn/sketch surface geometry and the material record the mesh renderer reads. Both files
@@ -167,6 +184,7 @@ export async function buildDistribution(root) {
             const POSE_CONTRACT = NAME === 'vector-assets' && INPUT === 'modules/rendering/pose-channels.js';
             if (
                 !OWNED &&
+                !(MATH_CONSUMERS.has(NAME) && INPUT === 'modules/deterministic/libm.generated.js') &&
                 !PACKAGE_OWNED &&
                 !GENERATED_ASSET &&
                 !PAINT_CONTRACT &&

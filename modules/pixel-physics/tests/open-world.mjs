@@ -6,7 +6,6 @@ import {
     MatterBridge,
     PixelWorld,
     hashCell,
-    installDeterministicTrig,
     loadPixelWorld,
     savePixelWorld,
     validatePixelWorld,
@@ -14,7 +13,6 @@ import {
     createGridShade,
 } from '../index.js';
 
-installDeterministicTrig();
 const W = 64,
     H = 48,
     SEED = 11;

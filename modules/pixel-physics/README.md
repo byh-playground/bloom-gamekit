@@ -135,7 +135,7 @@ const MOVED = WORLD.scrollTo(WORLD.originX + rocket.x, WORLD.originY + rocket.y,
 
 `writeGridPixels(world, pixels, shade)`는 격자만 `Uint32Array` RGBA로 씁니다(엔티티·강체는 제외, DOM·Canvas 비의존). `PixelRenderer`도 같은 함수를 씁니다. [rendering](../rendering/README.md)의 공유 아틀라스에 `device.textureAtlas.allocate(w, h, {filter:'nearest'})`로 영역을 잡아 `upload(region, {width,height,data})`로 한 번 올리고, 틱마다 `writeGridPixels` 뒤 같은 영역에 다시 올려 `VectorContext.drawRegion`으로 그립니다(불투명 격자는 premultiply를 건너뛰고, 바뀐 영역만 작은 바이트 소스와 `{x, y}` 오프셋으로 올릴 수 있습니다). 엔티티와 강체는 같은 프레임에서 `fillRect`·`ellipse`·path로 그리고, 강체 다각형은 `bridge.getPolys(h)`를 씁니다. 격자 이미지와 도형이 같은 draw call 하나로 나갑니다. 그림 순서는 호출 순서, 카메라는 [camera](../camera/README.md)의 `CameraViewport.applyToContext`가 정합니다. [tests/rendering.e2e.mjs](./tests/rendering.e2e.mjs)가 실제 WebGL 픽셀을 읽어 격자와 비교합니다(헤드리스 Chromium 한 대, 40×30 월드). 큰 월드는 아래 "뷰포트 렌더"처럼 카메라 영역만 쓰고 올릴 수 있습니다.
 
-`installDeterministicTrig()`를 명시적으로 호출하면 **전역 `Math.sin`과 `Math.cos`를 다항식 구현으로 덮어씁니다.** 자동 설치·복원 API는 없으며 같은 realm의 다른 라이브러리에도 영향을 줍니다. 예제는 Matter 생성 전에 호출합니다. 이를 사용해도 서로 다른 브라우저·CPU·Matter 버전 사이의 비트 단위 일치는 보장하지 않습니다. 실제 대상 환경에서 같은 입력과 체크포인트 해시를 비교해야 합니다. 이 모듈을 가져오는 것만으로 전역 함수를 바꾸지는 않습니다.
+v0.78부터 전역 패치 `installDeterministicTrig()`의 import와 호출을 제거하세요. 픽셀 물리는 고정된 연산 버전 1을 직접 사용합니다. 외부 Matter의 수치 구현은 그대로라 서로 다른 엔진에서 전체 물리가 일치한다는 보장은 없습니다.
 
 ## 비용과 실행
 

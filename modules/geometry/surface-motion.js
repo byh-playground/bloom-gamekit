@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 // 장애물 장(ObstacleField) 위에서 원형 이동체를 목표로 옮기는 조정 이동입니다.
 // 직선이 비어 있으면 그대로 가고, 막히면 가장 이른 접촉까지 가서 접촉면을 따라 미끄러집니다. 어디로 갈지는 정하지 않습니다.
 // 틱마다 부르는 함수는 새 객체를 만들지 않습니다. 결과는 호출자가 준 `out`에 쓰고, 접촉 목록·체크포인트는 재사용합니다.
@@ -150,7 +151,7 @@ export class SurfaceMotion {
             }
             const DX = x - B.x,
                 DY = y - B.y,
-                D = Math.hypot(DX, DY),
+                D = libm.hypot(DX, DY),
                 NEEDED = r + B.r;
             if (D <= NEEDED + epsilon) {
                 list.add(
@@ -237,7 +238,7 @@ export class SurfaceMotion {
             for (let i = 0; i < COUNT; i++) {
                 const A = POINTS[i],
                     B = POINTS[(i + 1) % COUNT],
-                    DEGENERATE = Math.hypot(B.x - A.x, B.y - A.y) < 1e-9;
+                    DEGENERATE = libm.hypot(B.x - A.x, B.y - A.y) < 1e-9;
                 EDGE.t = Infinity;
                 EDGE.key = 0;
                 castEdgeInto(
@@ -445,7 +446,7 @@ export class SurfaceMotion {
             SLIDE = this.#slide;
         let rx = tx - x,
             ry = ty - y,
-            remaining = Math.hypot(rx, ry);
+            remaining = libm.hypot(rx, ry);
         for (let pass = 0; pass < 8 && remaining > 1e-7; pass++) {
             if (!this.cast(px, py, rx, ry, r, ignoreId, CONTACT)) {
                 this.advance(px, py, px + rx, py + ry, r, ignoreId, false, POINT);
@@ -465,7 +466,7 @@ export class SurfaceMotion {
             }
             const T = clamp(CONTACT.t, 0, 1);
             this.advance(px, py, px + rx * T, py + ry * T, r, ignoreId, false, POINT);
-            const SPENT = Math.hypot(POINT.x - px, POINT.y - py);
+            const SPENT = libm.hypot(POINT.x - px, POINT.y - py);
             px = POINT.x;
             py = POINT.y;
             remaining = Math.max(0, remaining - SPENT);
@@ -496,7 +497,7 @@ export class SurfaceMotion {
                 this.tieRank,
                 SLIDE,
             );
-            const LEN = Math.hypot(SLIDE.x, SLIDE.y);
+            const LEN = libm.hypot(SLIDE.x, SLIDE.y);
             if (LEN < 1e-7) {
                 break;
             }

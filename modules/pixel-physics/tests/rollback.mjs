@@ -5,7 +5,6 @@ import {
     Body,
     MatterBridge,
     PixelWorld,
-    installDeterministicTrig,
     loadPixelWorld,
     savePixelWorld,
     savePixelWorldInto,
@@ -13,7 +12,6 @@ import {
 } from '../index.js';
 import { ByteBuffer, createValueCodec, runSyncTest } from '../../deterministic/index.js';
 
-installDeterministicTrig();
 const TICKS = 400,
     CARVE_TICK = 20,
     EXPLODE_TICK = 150;

@@ -71,7 +71,7 @@ export function createAxisInputCodec({ axes = 2, buttons = [] } = {}) {
                 if (MASK & (MASK - 1)) {
                     return null;
                 }
-                const INDEX = Math.log2(MASK);
+                const INDEX = 31 - Math.clz32(MASK);
                 if (INDEX >= buttons.length) {
                     return null;
                 }

@@ -295,3 +295,53 @@ export function runRestoreEquivalence<R>(options: {
     warmup: unknown[];
     events: unknown[];
 }): ReplicaEquivalenceResult;
+
+/** 브라우저에서 같은 권위 연산을 수행하기 위한 고정 수학 규격. */
+export const DETERMINISTIC_MATH_VERSION: '1';
+export const deterministicMath: Readonly<
+    Pick<
+        Math,
+        | 'E'
+        | 'LN10'
+        | 'LN2'
+        | 'LOG10E'
+        | 'LOG2E'
+        | 'PI'
+        | 'SQRT1_2'
+        | 'SQRT2'
+        | 'abs'
+        | 'ceil'
+        | 'clz32'
+        | 'floor'
+        | 'fround'
+        | 'imul'
+        | 'max'
+        | 'min'
+        | 'round'
+        | 'sign'
+        | 'sqrt'
+        | 'trunc'
+        | 'acos'
+        | 'acosh'
+        | 'asin'
+        | 'asinh'
+        | 'atan'
+        | 'atanh'
+        | 'atan2'
+        | 'cbrt'
+        | 'cos'
+        | 'cosh'
+        | 'exp'
+        | 'expm1'
+        | 'hypot'
+        | 'log'
+        | 'log10'
+        | 'log1p'
+        | 'log2'
+        | 'pow'
+        | 'sin'
+        | 'sinh'
+        | 'tan'
+        | 'tanh'
+    >
+>;

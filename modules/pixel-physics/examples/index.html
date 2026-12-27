@@ -195,14 +195,7 @@
             <pre id="out"></pre>
         </main>
         <script type="module">
-            import {
-                PixelWorld,
-                Body,
-                MatterBridge,
-                PixelRenderer,
-                installDeterministicTrig,
-                hyp,
-            } from '/dist/pixel-physics.js';
+            import { PixelWorld, Body, MatterBridge, PixelRenderer, hyp } from '/dist/pixel-physics.js';
             /* =====================================================================
              * 예제: 플랫포머 (라이브러리 사용 방식 시연 — 게임 로직은 전부 이 아래에만 있음)
              * ===================================================================== */
@@ -365,7 +358,6 @@
 
             // --- 강체: PixelPhysics에 포함된 고정 Matter.js 사용
             WORLD.enableCollapse(); // 지형 붕괴 켜기 (끊긴 덩어리는 강체로 떨어지고, 쉬면 다시 굳음)
-            installDeterministicTrig(); // 락스텝 대비: Math.sin/cos를 + - * 만 쓰는 구현으로 교체 (전역)
             const BRIDGE = new MatterBridge();
             WORLD.attachBridge(BRIDGE);
             const TYPES = {
@@ -1195,7 +1187,7 @@
                         '비체크포인트(125틱) 스냅샷은 접촉 캐시가 달라 ' +
                         OK(H3 === H4) +
                         ' — 스냅샷은 isCheckpoint() 틱에 찍으세요\n' +
-                        '같은 브라우저 엔진 안에서의 검사입니다. 서로 다른 엔진/CPU 간에는 installDeterministicTrig()를 쓰고 hash 교환으로 디싱크를 확인하세요.',
+                        '같은 브라우저 엔진 안에서의 검사입니다. 서로 다른 엔진/CPU 간에는 hash 교환으로 디싱크를 확인하세요.',
                 );
             }
             function runBench() {

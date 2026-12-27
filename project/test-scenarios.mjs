@@ -15,6 +15,7 @@ const SUITES = {
         'modules/vector-assets/tests/compiler.mjs',
         'modules/rendering/tests/paint-regions.mjs',
         'modules/deterministic/tests/hash-bytes.mjs',
+        'modules/deterministic/tests/math.browser.mjs',
         'modules/deterministic/tests/value-codec-typed.mjs',
         'modules/deterministic/tests/graph-codec.mjs',
         'modules/input/tests/axis-codec.mjs',

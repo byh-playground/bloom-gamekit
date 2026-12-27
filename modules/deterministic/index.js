@@ -1,3 +1,4 @@
+export { DETERMINISTIC_MATH as deterministicMath, DETERMINISTIC_MATH_VERSION } from './math.js';
 export { createCowComponent } from './cow-component.js';
 export { hashBytes, statelessRandom, SeededPRNG, fixedPoint, ByteBuffer } from './utilities.js';
 export { PseudoRandomDistribution } from './pseudo-random-distribution.js';

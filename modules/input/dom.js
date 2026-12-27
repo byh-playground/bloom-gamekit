@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 import { ActionState } from './actions.js';
 const UI_TARGETS =
     'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"]), [data-gamekit-ui]';
@@ -285,7 +286,7 @@ export function createDOMInput({
         lastTap = null;
     };
     const MOVED = (record, event) =>
-        Math.hypot(event.clientX - record.startX, event.clientY - record.startY) > GESTURE.dragSlop;
+        libm.hypot(event.clientX - record.startX, event.clientY - record.startY) > GESTURE.dragSlop;
     const CHECK_GESTURE = (record, event) => {
         if (!GESTURE || record.gestureCanceled) {
             return;
@@ -423,7 +424,7 @@ export function createDOMInput({
             lastTap.pointerType === RECORD.pointerType &&
             GAP >= 0 &&
             GAP <= GESTURE.doubleTapMs &&
-            Math.hypot(event.clientX - lastTap.clientX, event.clientY - lastTap.clientY) <= GESTURE.doubleTapSlop;
+            libm.hypot(event.clientX - lastTap.clientX, event.clientY - lastTap.clientY) <= GESTURE.doubleTapSlop;
         const TYPE = DOUBLE ? 'doubleTap' : 'tap';
         const ACTION = GESTURE[TYPE];
         lastTap = DOUBLE

@@ -1,3 +1,4 @@
+import * as libm from '../deterministic/libm.generated.js';
 export { solveDistanceXZ } from './distance.js';
 
 /** 고정점부터 순차적으로 최대 길이를 투영한다. 각 마디 투영 직후 추가 경계 처리가 가능하다. */
@@ -8,7 +9,7 @@ export function projectChain(anchor, links, maxLength, iterations, constrainPoin
             const Q = j ? links[j - 1] : anchor;
             const DX = P.x - Q.x;
             const DZ = P.z - Q.z;
-            const R = Math.hypot(DX, DZ);
+            const R = libm.hypot(DX, DZ);
             if (R > maxLength) {
                 const F = (1 - maxLength / R) / (j ? 2 : 1);
                 P.x -= DX * F;
@@ -50,7 +51,7 @@ export function projectCable(body, anchor, radius, maxSpeed = Infinity, drive) {
     }
     const X = body.x - anchor.x;
     const Z = body.z - anchor.z;
-    const R = Math.hypot(X, Z);
+    const R = libm.hypot(X, Z);
     if (R <= radius) {
         return null;
     }
