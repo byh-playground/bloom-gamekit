@@ -1,6 +1,6 @@
 # Motion Training · 동작 신경망 학습
 
-**대표 사례:** [블룸 태권도](https://github.com/byh-playground/bloom-taekwondo) 자유 연습과 동작 시범
+**대표 사례:** [bloom-taekwondo `training/train.mjs`](https://github.com/byh-playground/bloom-taekwondo/blob/main/training/train.mjs) (2026-12-27 main 확인)
 
 ## 언제 쓰나
 
