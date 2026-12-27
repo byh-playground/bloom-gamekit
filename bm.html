@@ -1374,6 +1374,7 @@
   function jsonBytes(value) {
     return SIZE_ENCODER.encode(JSON.stringify(value ?? null, encodeBytes)).byteLength;
   }
+  var MAX_RAW_BYTES = 8 * 1024 * 1024;
   var ENCODER = new TextEncoder();
   var BODY_TYPE = "text/plain;charset=UTF-8";
   var MAX_QUEUED_BATCHES = 20;
