@@ -1,3 +1,119 @@
+// modules/deterministic/libm.generated.js
+/*!
+MIT License
+
+Copyright (c) 2026 The Hopple authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+
+The functions in src/math.ts are a port of the FreeBSD msun library, by way of
+musl and Rust's libm, and carry its notice:
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+*/
+var f64 = /* @__PURE__ */ new Float64Array(1);
+var u32 = new Uint32Array(f64.buffer);
+var LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+var HI = LITTLE ? 1 : 0;
+var LO = LITTLE ? 0 : 1;
+function high(x) {
+  f64[0] = x;
+  return u32[HI];
+}
+function fromWords(hi, lo) {
+  u32[HI] = hi;
+  u32[LO] = lo;
+  return f64[0];
+}
+var POW2 = /* @__PURE__ */ new Float64Array(2099);
+POW2[1074] = 1;
+for (let i = 1075; i < 2099; i++) POW2[i] = POW2[i - 1] * 2;
+for (let i = 1073; i >= 0; i--) POW2[i] = POW2[i + 1] / 2;
+/*!
+* @hopple/deterministic's math is a port of the FreeBSD msun library, by way
+* of musl and Rust's libm, and carries its notice:
+*
+* Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+*
+* Developed at SunPro, a Sun Microsystems, Inc. business.
+* Permission to use, copy, modify, and distribute this
+* software is freely granted, provided that this notice
+* is preserved.
+*/
+var X1P1023 = fromWords(2145386496, 0);
+var X1P_1022 = fromWords(1048576, 0);
+var X1P_120 = fromWords(946864128, 0);
+var SPLIT = 134217729;
+var X1P700 = fromWords(1806696448, 0);
+var X1P_700 = fromWords(338690048, 0);
+function hypot2(x, y) {
+  x = Math.abs(x);
+  y = Math.abs(y);
+  if (x === Infinity || y === Infinity) return Infinity;
+  if (x !== x || y !== y) return NaN;
+  if (x < y) {
+    const swap = x;
+    x = y;
+    y = swap;
+  }
+  if (y === 0) return x;
+  const ex = high(x) >>> 20;
+  const ey = high(y) >>> 20;
+  if (ex - ey > 64) return x + y;
+  let z = 1;
+  if (ex > 1533) {
+    z = X1P700;
+    x *= X1P_700;
+    y *= X1P_700;
+  } else if (ey < 573) {
+    z = X1P_700;
+    x *= X1P700;
+    y *= X1P700;
+  }
+  let c = x * SPLIT;
+  const xhi = x - c + c;
+  const xlo = x - xhi;
+  const hx = x * x;
+  const lx = xhi * xhi - hx + 2 * xhi * xlo + xlo * xlo;
+  c = y * SPLIT;
+  const yhi = y - c + c;
+  const ylo = y - yhi;
+  const hy = y * y;
+  const ly = yhi * yhi - hy + 2 * yhi * ylo + ylo * ylo;
+  return z * Math.sqrt(ly + lx + hy + hx);
+}
+function hypot(...values) {
+  if (values.length === 2) return hypot2(+values[0], +values[1]);
+  let sum = 0;
+  for (const value of values) sum = hypot2(sum, +value);
+  return sum;
+}
+var KLN2 = fromWords(1083580518, 354082187);
+var EXPO2_SCALE = fromWords(2044 << 20, 0);
+
 // modules/pathfield/grid.js
 var UNREACHED = 2147483647;
 var STRAIGHT_COST = 10;
@@ -341,7 +457,7 @@ var PathGrid = class {
     const COL0 = Math.max(0, Math.floor((x - outerRadius - this.originX) / this.cellSize)), COL1 = Math.min(this.cols - 1, Math.floor((x + outerRadius - this.originX) / this.cellSize)), ROW0 = Math.max(0, Math.floor((y - outerRadius - this.originY) / this.cellSize)), ROW1 = Math.min(this.rows - 1, Math.floor((y + outerRadius - this.originY) / this.cellSize));
     for (let row = ROW0; row <= ROW1; row++) {
       for (let col = COL0; col <= COL1; col++) {
-        const CELL = row * this.cols + col, CX = this.centerX(CELL), CY = this.centerY(CELL), D = Math.hypot(CX - x, CY - y);
+        const CELL = row * this.cols + col, CX = this.centerX(CELL), CY = this.centerY(CELL), D = hypot(CX - x, CY - y);
         if (D > outerRadius || D < innerRadius || !this.isOpen(CELL)) {
           continue;
         }

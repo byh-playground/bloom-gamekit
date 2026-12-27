@@ -1,3 +1,1318 @@
+var __defProp = Object.defineProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// modules/deterministic/libm.generated.js
+var libm_generated_exports = {};
+__export(libm_generated_exports, {
+  acos: () => acos,
+  acosh: () => acosh,
+  asin: () => asin,
+  asinh: () => asinh,
+  atan: () => atan,
+  atan2: () => atan2,
+  atanh: () => atanh,
+  cbrt: () => cbrt,
+  cos: () => cos,
+  cosh: () => cosh,
+  exp: () => exp,
+  expm1: () => expm1,
+  hypot: () => hypot,
+  log: () => log,
+  log10: () => log10,
+  log1p: () => log1p,
+  log2: () => log2,
+  pow: () => pow,
+  sin: () => sin,
+  sinh: () => sinh,
+  tan: () => tan,
+  tanh: () => tanh
+});
+/*!
+MIT License
+
+Copyright (c) 2026 The Hopple authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+
+The functions in src/math.ts are a port of the FreeBSD msun library, by way of
+musl and Rust's libm, and carry its notice:
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+*/
+var f64 = /* @__PURE__ */ new Float64Array(1);
+var u32 = new Uint32Array(f64.buffer);
+var LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+var HI = LITTLE ? 1 : 0;
+var LO = LITTLE ? 0 : 1;
+function high(x) {
+  f64[0] = x;
+  return u32[HI];
+}
+function low(x) {
+  f64[0] = x;
+  return u32[LO];
+}
+function fromWords(hi, lo) {
+  u32[HI] = hi;
+  u32[LO] = lo;
+  return f64[0];
+}
+function withHigh(x, hi) {
+  f64[0] = x;
+  u32[HI] = hi;
+  return f64[0];
+}
+var POW2 = /* @__PURE__ */ new Float64Array(2099);
+POW2[1074] = 1;
+for (let i = 1075; i < 2099; i++) POW2[i] = POW2[i - 1] * 2;
+for (let i = 1073; i >= 0; i--) POW2[i] = POW2[i + 1] / 2;
+function pow2(n) {
+  return POW2[n + 1074];
+}
+function fromHigh(hi) {
+  const e = hi >>> 20 & 2047;
+  if (e === 0 || e === 2047) return fromWords(hi, 0);
+  const v = (1 + (hi & 1048575) * 95367431640625e-20) * POW2[e - 1023 + 1074];
+  return hi >>> 31 !== 0 ? -v : v;
+}
+function clearLow(x) {
+  const hi = high(x);
+  const e = hi >>> 20 & 2047;
+  if (e === 2047) return x;
+  const part = low(x) * POW2[(e === 0 ? 1 : e) - 1075 + 1074];
+  if (hi >>> 31 === 0) return x - part;
+  const cleared = x + part;
+  return cleared === 0 ? -0 : cleared;
+}
+/*!
+* @hopple/deterministic's math is a port of the FreeBSD msun library, by way
+* of musl and Rust's libm, and carries its notice:
+*
+* Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+*
+* Developed at SunPro, a Sun Microsystems, Inc. business.
+* Permission to use, copy, modify, and distribute this
+* software is freely granted, provided that this notice
+* is preserved.
+*/
+var X1P24 = 16777216;
+var X1P_24 = 5960464477539063e-23;
+var X1P54 = 18014398509481984;
+var X1P1023 = fromWords(2145386496, 0);
+var X1P_1022 = fromWords(1048576, 0);
+var X1P53 = 9007199254740992;
+function scalbn(x, n) {
+  let y = x;
+  if (n > 1023) {
+    y *= X1P1023;
+    n -= 1023;
+    if (n > 1023) {
+      y *= X1P1023;
+      n -= 1023;
+      if (n > 1023) n = 1023;
+    }
+  } else if (n < -1022) {
+    y *= X1P_1022 * X1P53;
+    n += 969;
+    if (n < -1022) {
+      y *= X1P_1022 * X1P53;
+      n += 969;
+      if (n < -1022) n = -1022;
+    }
+  }
+  return y * pow2(n);
+}
+var TO_INT = 6755399441055744;
+var INV_PIO2 = 0.6366197723675814;
+var PIO2_1 = 1.5707963267341256;
+var PIO2_1T = 6077100506506192e-26;
+var PIO2_2 = 6077100506303966e-26;
+var PIO2_2T = 20222662487959506e-37;
+var PIO2_3 = 20222662487111665e-37;
+var PIO2_3T = 84784276603689e-45;
+var REM = /* @__PURE__ */ new Float64Array(2);
+function medium(x, ix) {
+  const fn = x * INV_PIO2 + TO_INT - TO_INT;
+  const n = fn | 0;
+  let r = x - fn * PIO2_1;
+  let w = fn * PIO2_1T;
+  let y0 = r - w;
+  const ex = ix >>> 20;
+  if (ex - (high(y0) >>> 20 & 2047) > 16) {
+    let t = r;
+    w = fn * PIO2_2;
+    r = t - w;
+    w = fn * PIO2_2T - (t - r - w);
+    y0 = r - w;
+    if (ex - (high(y0) >>> 20 & 2047) > 49) {
+      t = r;
+      w = fn * PIO2_3;
+      r = t - w;
+      w = fn * PIO2_3T - (t - r - w);
+      y0 = r - w;
+    }
+  }
+  REM[0] = y0;
+  REM[1] = r - y0 - w;
+  return n;
+}
+function near(x, sign, k) {
+  if (sign === 0) {
+    const z2 = x - k * PIO2_1;
+    REM[0] = z2 - k * PIO2_1T;
+    REM[1] = z2 - REM[0] - k * PIO2_1T;
+    return k;
+  }
+  const z = x + k * PIO2_1;
+  REM[0] = z + k * PIO2_1T;
+  REM[1] = z - REM[0] + k * PIO2_1T;
+  return -k;
+}
+function remPio2(x) {
+  const hx = high(x);
+  const sign = hx >>> 31;
+  const ix = hx & 2147483647;
+  if (ix <= 1074752122) {
+    if ((ix & 1048575) === 598523) return medium(x, ix);
+    return near(x, sign, ix <= 1073928572 ? 1 : 2);
+  }
+  if (ix <= 1075594811) {
+    if (ix <= 1075183036) return ix === 1074977148 ? medium(x, ix) : near(x, sign, 3);
+    return ix === 1075388923 ? medium(x, ix) : near(x, sign, 4);
+  }
+  if (ix < 1094263291) return medium(x, ix);
+  if (ix >= 2146435072) {
+    REM[0] = REM[1] = x - x;
+    return 0;
+  }
+  let z = fromWords(hx & 1048575 | 1046 << 20, low(x));
+  const tx = [
+    0,
+    0,
+    0
+  ];
+  for (let i2 = 0; i2 < 2; i2++) {
+    tx[i2] = z | 0;
+    z = (z - tx[i2]) * X1P24;
+  }
+  tx[2] = z;
+  let i = 2;
+  while (i !== 0 && tx[i] === 0) i--;
+  const ty = [0, 0];
+  const n = remPio2Large(tx.slice(0, i + 1), ty, (ix >> 20) - 1046);
+  if (sign !== 0) {
+    REM[0] = -ty[0];
+    REM[1] = -ty[1];
+    return -n;
+  }
+  REM[0] = ty[0];
+  REM[1] = ty[1];
+  return n;
+}
+var IPIO2 = [
+  10680707,
+  7228996,
+  1387004,
+  2578385,
+  16069853,
+  12639074,
+  9804092,
+  4427841,
+  16666979,
+  11263675,
+  12935607,
+  2387514,
+  4345298,
+  14681673,
+  3074569,
+  13734428,
+  16653803,
+  1880361,
+  10960616,
+  8533493,
+  3062596,
+  8710556,
+  7349940,
+  6258241,
+  3772886,
+  3769171,
+  3798172,
+  8675211,
+  12450088,
+  3874808,
+  9961438,
+  366607,
+  15675153,
+  9132554,
+  7151469,
+  3571407,
+  2607881,
+  12013382,
+  4155038,
+  6285869,
+  7677882,
+  13102053,
+  15825725,
+  473591,
+  9065106,
+  15363067,
+  6271263,
+  9264392,
+  5636912,
+  4652155,
+  7056368,
+  13614112,
+  10155062,
+  1944035,
+  9527646,
+  15080200,
+  6658437,
+  6231200,
+  6832269,
+  16767104,
+  5075751,
+  3212806,
+  1398474,
+  7579849,
+  6349435,
+  12618859
+];
+var PIO2 = [
+  1.570796251296997,
+  7549789415861596e-23,
+  5390302529957765e-30,
+  3282003415807913e-37,
+  1270655753080676e-44,
+  12293330898111133e-52,
+  27337005381646456e-60,
+  21674168387780482e-67
+];
+function remPio2Large(x, y, e0) {
+  const jk = 4;
+  const jp = jk;
+  const f = new Array(20).fill(0);
+  const fq = new Array(20).fill(0);
+  const q = new Array(20).fill(0);
+  const iq = new Array(20).fill(0);
+  const jx = x.length - 1;
+  let jv = (e0 - 3) / 24 | 0;
+  if (jv < 0) jv = 0;
+  let q0 = e0 - 24 * (jv + 1);
+  let j = jv - jx;
+  for (let i = 0; i <= jx + jk; i++, j++) f[i] = j < 0 ? 0 : IPIO2[j];
+  for (let i = 0; i <= jk; i++) {
+    let fw2 = 0;
+    for (let k = 0; k <= jx; k++) fw2 += x[k] * f[jx + i - k];
+    q[i] = fw2;
+  }
+  let jz = jk;
+  let z;
+  let n;
+  let ih;
+  for (; ; ) {
+    let i = 0;
+    z = q[jz];
+    for (let k = jz; k > 0; k--) {
+      const fw2 = X1P_24 * z | 0;
+      iq[i] = z - X1P24 * fw2 | 0;
+      z = q[k - 1] + fw2;
+      i++;
+    }
+    z = scalbn(z, q0);
+    z -= 8 * Math.floor(z * 0.125);
+    n = z | 0;
+    z -= n;
+    ih = 0;
+    if (q0 > 0) {
+      i = iq[jz - 1] >> 24 - q0;
+      n += i;
+      iq[jz - 1] = iq[jz - 1] - (i << 24 - q0);
+      ih = iq[jz - 1] >> 23 - q0;
+    } else if (q0 === 0) ih = iq[jz - 1] >> 23;
+    else if (z >= 0.5) ih = 2;
+    if (ih > 0) {
+      n += 1;
+      let carry = 0;
+      for (let k = 0; k < jz; k++) {
+        const v = iq[k];
+        if (carry === 0) {
+          if (v !== 0) {
+            carry = 1;
+            iq[k] = 16777216 - v;
+          }
+        } else iq[k] = 16777215 - v;
+      }
+      if (q0 === 1) iq[jz - 1] = iq[jz - 1] & 8388607;
+      else if (q0 === 2) iq[jz - 1] = iq[jz - 1] & 4194303;
+      if (ih === 2) {
+        z = 1 - z;
+        if (carry !== 0) z -= scalbn(1, q0);
+      }
+    }
+    if (z === 0) {
+      let any = 0;
+      for (let k = jz - 1; k >= jk; k--) any |= iq[k];
+      if (any === 0) {
+        let k = 1;
+        while (iq[jk - k] === 0) k++;
+        for (let m = jz + 1; m <= jz + k; m++) {
+          f[jx + m] = IPIO2[jv + m];
+          let fw2 = 0;
+          for (let l = 0; l <= jx; l++) fw2 += x[l] * f[jx + m - l];
+          q[m] = fw2;
+        }
+        jz += k;
+        continue;
+      }
+    }
+    break;
+  }
+  if (z === 0) {
+    jz -= 1;
+    q0 -= 24;
+    while (iq[jz] === 0) {
+      jz--;
+      q0 -= 24;
+    }
+  } else {
+    z = scalbn(z, -q0);
+    if (z >= X1P24) {
+      const fw2 = X1P_24 * z | 0;
+      iq[jz] = z - X1P24 * fw2 | 0;
+      jz++;
+      q0 += 24;
+      iq[jz] = fw2;
+    } else iq[jz] = z | 0;
+  }
+  let fw = scalbn(1, q0);
+  for (let i = jz; i >= 0; i--) {
+    q[i] = fw * iq[i];
+    fw *= X1P_24;
+  }
+  for (let i = jz; i >= 0; i--) {
+    fw = 0;
+    for (let k = 0; k <= jp && k <= jz - i; k++) fw += PIO2[k] * q[i + k];
+    fq[jz - i] = fw;
+  }
+  fw = 0;
+  for (let i = jz; i >= 0; i--) fw += fq[i];
+  y[0] = ih === 0 ? fw : -fw;
+  fw = fq[0] - fw;
+  for (let i = 1; i <= jz; i++) fw += fq[i];
+  y[1] = ih === 0 ? fw : -fw;
+  return n & 7;
+}
+var S1 = -0.16666666666666632;
+var S2 = 0.00833333333332249;
+var S3 = -1984126982985795e-19;
+var S4 = 27557313707070068e-22;
+var S5 = -25050760253406863e-24;
+var S6 = 158969099521155e-24;
+function kSin(x, y, iy) {
+  const z = x * x;
+  const w = z * z;
+  const r = S2 + z * (S3 + z * S4) + z * w * (S5 + z * S6);
+  const v = z * x;
+  if (iy === 0) return x + v * (S1 + z * r);
+  return x - (z * (0.5 * y - v * r) - y - v * S1);
+}
+var C1 = 0.0416666666666666;
+var C2 = -0.001388888888887411;
+var C3 = 2480158728947673e-20;
+var C4 = -27557314351390663e-23;
+var C5 = 2087572321298175e-24;
+var C6 = -11359647557788195e-27;
+function kCos(x, y) {
+  const z = x * x;
+  const w = z * z;
+  const r = z * (C1 + z * (C2 + z * C3)) + w * w * (C4 + z * (C5 + z * C6));
+  const hz = 0.5 * z;
+  const v = 1 - hz;
+  return v + (1 - v - hz + (z * r - x * y));
+}
+var T = [
+  0.3333333333333341,
+  0.13333333333320124,
+  0.05396825397622605,
+  0.021869488294859542,
+  0.0088632398235993,
+  0.0035920791075913124,
+  0.0014562094543252903,
+  5880412408202641e-19,
+  2464631348184699e-19,
+  7817944429395571e-20,
+  7140724913826082e-20,
+  -18558637485527546e-21,
+  2590730518636337e-20
+];
+var PIO4 = 0.7853981633974483;
+var PIO4_LO = 3061616997868383e-32;
+function kTan(x, y, odd) {
+  const hx = high(x);
+  const big = (hx & 2147483647) >= 1072010280;
+  const negative = hx >>> 31 !== 0;
+  if (big) {
+    if (negative) {
+      x = -x;
+      y = -y;
+    }
+    x = PIO4 - x + (PIO4_LO - y);
+    y = 0;
+  }
+  const z = x * x;
+  const w = z * z;
+  const r0 = T[1] + w * (T[3] + w * (T[5] + w * (T[7] + w * (T[9] + w * T[11]))));
+  const v0 = z * (T[2] + w * (T[4] + w * (T[6] + w * (T[8] + w * (T[10] + w * T[12])))));
+  const s = z * x;
+  const r = y + z * (s * (r0 + v0) + y) + s * T[0];
+  const sum = x + r;
+  if (big) {
+    const sg = 1 - 2 * odd;
+    const v2 = sg - 2 * (x + (r - sum * sum / (sum + sg)));
+    return negative ? -v2 : v2;
+  }
+  if (odd === 0) return sum;
+  const w0 = clearLow(sum);
+  const v = r - (w0 - x);
+  const a = -1 / sum;
+  const a0 = clearLow(a);
+  return a0 + a * (1 + a0 * w0 + a0 * v);
+}
+function sin(x) {
+  x = +x;
+  const ix = high(x) & 2147483647;
+  if (ix <= 1072243195) {
+    if (ix < 1045430272) return x;
+    return kSin(x, 0, 0);
+  }
+  if (ix >= 2146435072) return x - x;
+  const n = remPio2(x);
+  const y0 = REM[0];
+  const y1 = REM[1];
+  switch (n & 3) {
+    case 0:
+      return kSin(y0, y1, 1);
+    case 1:
+      return kCos(y0, y1);
+    case 2:
+      return -kSin(y0, y1, 1);
+    default:
+      return -kCos(y0, y1);
+  }
+}
+function cos(x) {
+  x = +x;
+  const ix = high(x) & 2147483647;
+  if (ix <= 1072243195) {
+    if (ix < 1044816030) return 1;
+    return kCos(x, 0);
+  }
+  if (ix >= 2146435072) return x - x;
+  const n = remPio2(x);
+  const y0 = REM[0];
+  const y1 = REM[1];
+  switch (n & 3) {
+    case 0:
+      return kCos(y0, y1);
+    case 1:
+      return -kSin(y0, y1, 1);
+    case 2:
+      return -kCos(y0, y1);
+    default:
+      return kSin(y0, y1, 1);
+  }
+}
+function tan(x) {
+  x = +x;
+  const ix = high(x) & 2147483647;
+  if (ix <= 1072243195) {
+    if (ix < 1044381696) return x;
+    return kTan(x, 0, 0);
+  }
+  if (ix >= 2146435072) return x - x;
+  const n = remPio2(x);
+  return kTan(REM[0], REM[1], n & 1);
+}
+var PIO2_HI = 1.5707963267948966;
+var PIO2_LO = 6123233995736766e-32;
+var PS0 = 0.16666666666666666;
+var PS1 = -0.3255658186224009;
+var PS2 = 0.20121253213486293;
+var PS3 = -0.04005553450067941;
+var PS4 = 7915349942898145e-19;
+var PS5 = 3479331075960212e-20;
+var QS1 = -2.403394911734414;
+var QS2 = 2.0209457602335057;
+var QS3 = -0.6882839716054533;
+var QS4 = 0.07703815055590194;
+var X1P_120 = fromWords(946864128, 0);
+function arcR(z) {
+  return z * (PS0 + z * (PS1 + z * (PS2 + z * (PS3 + z * (PS4 + z * PS5))))) / (1 + z * (QS1 + z * (QS2 + z * (QS3 + z * QS4))));
+}
+function asin(x) {
+  x = +x;
+  const hx = high(x);
+  const ix = hx & 2147483647;
+  if (ix >= 1072693248) {
+    if ((ix - 1072693248 | low(x)) === 0) return x * PIO2_HI + X1P_120;
+    return 0 / (x - x);
+  }
+  if (ix < 1071644672) {
+    if (ix >= 1048576 && ix < 1045430272) return x;
+    return x + x * arcR(x * x);
+  }
+  const z = (1 - Math.abs(x)) * 0.5;
+  const s = Math.sqrt(z);
+  const r = arcR(z);
+  let y;
+  if (ix >= 1072640819) y = PIO2_HI - (2 * (s + s * r) - PIO2_LO);
+  else {
+    const f = clearLow(s);
+    const c = (z - f * f) / (s + f);
+    y = 0.5 * PIO2_HI - (2 * s * r - (PIO2_LO - 2 * c) - (0.5 * PIO2_HI - 2 * f));
+  }
+  return hx >>> 31 !== 0 ? -y : y;
+}
+function acos(x) {
+  x = +x;
+  const hx = high(x);
+  const ix = hx & 2147483647;
+  if (ix >= 1072693248) {
+    if ((ix - 1072693248 | low(x)) === 0) return hx >>> 31 !== 0 ? 2 * PIO2_HI + X1P_120 : 0;
+    return 0 / (x - x);
+  }
+  if (ix < 1071644672) {
+    if (ix <= 1012924416) return PIO2_HI + X1P_120;
+    return PIO2_HI - (x - (PIO2_LO - x * arcR(x * x)));
+  }
+  if (hx >>> 31 !== 0) {
+    const z2 = (1 + x) * 0.5;
+    const s2 = Math.sqrt(z2);
+    const w = arcR(z2) * s2 - PIO2_LO;
+    return 2 * (PIO2_HI - (s2 + w));
+  }
+  const z = (1 - x) * 0.5;
+  const s = Math.sqrt(z);
+  const df = clearLow(s);
+  const c = (z - df * df) / (s + df);
+  return 2 * (df + (arcR(z) * s + c));
+}
+var ATANHI = [
+  0.4636476090008061,
+  0.7853981633974483,
+  0.982793723247329,
+  1.5707963267948966
+];
+var ATANLO = [
+  22698777452961687e-33,
+  3061616997868383e-32,
+  13903311031230998e-33,
+  6123233995736766e-32
+];
+var AT = [
+  0.3333333333333293,
+  -0.19999999999876483,
+  0.14285714272503466,
+  -0.11111110405462356,
+  0.09090887133436507,
+  -0.0769187620504483,
+  0.06661073137387531,
+  -0.058335701337905735,
+  0.049768779946159324,
+  -0.036531572744216916,
+  0.016285820115365782
+];
+function atan(x) {
+  x = +x;
+  const hx = high(x);
+  const negative = hx >>> 31 !== 0;
+  const ix = hx & 2147483647;
+  if (ix >= 1141899264) {
+    if (x !== x) return x;
+    return negative ? -ATANHI[3] : ATANHI[3];
+  }
+  let id;
+  if (ix < 1071382528) {
+    if (ix < 1044381696) return x;
+    id = -1;
+  } else {
+    x = Math.abs(x);
+    if (ix < 1072889856) {
+      if (ix < 1072037888) {
+        id = 0;
+        x = (2 * x - 1) / (2 + x);
+      } else {
+        id = 1;
+        x = (x - 1) / (x + 1);
+      }
+    } else if (ix < 1073971200) {
+      id = 2;
+      x = (x - 1.5) / (1 + 1.5 * x);
+    } else {
+      id = 3;
+      x = -1 / x;
+    }
+  }
+  const z = x * x;
+  const w = z * z;
+  const s1 = z * (AT[0] + w * (AT[2] + w * (AT[4] + w * (AT[6] + w * (AT[8] + w * AT[10])))));
+  const s2 = w * (AT[1] + w * (AT[3] + w * (AT[5] + w * (AT[7] + w * AT[9]))));
+  if (id < 0) return x - x * (s1 + s2);
+  const y = ATANHI[id] - (x * (s1 + s2) - ATANLO[id] - x);
+  return negative ? -y : y;
+}
+var PI = 3.141592653589793;
+var PI_LO = 12246467991473532e-32;
+function atan2(y, x) {
+  y = +y;
+  x = +x;
+  if (x !== x || y !== y) return x + y;
+  let ix = high(x);
+  const lx = low(x);
+  let iy = high(y);
+  const ly = low(y);
+  if ((ix - 1072693248 >>> 0 | lx) === 0) return atan(y);
+  const m = iy >>> 31 & 1 | ix >>> 30 & 2;
+  ix &= 2147483647;
+  iy &= 2147483647;
+  if ((iy | ly) === 0) {
+    if (m < 2) return y;
+    return m === 2 ? PI : -3.141592653589793;
+  }
+  if ((ix | lx) === 0) return m & 1 ? -3.141592653589793 / 2 : PI / 2;
+  if (ix === 2146435072) {
+    if (iy === 2146435072) switch (m) {
+      case 0:
+        return PI / 4;
+      case 1:
+        return -3.141592653589793 / 4;
+      case 2:
+        return 3 * PI / 4;
+      default:
+        return -3 * PI / 4;
+    }
+    switch (m) {
+      case 0:
+        return 0;
+      case 1:
+        return -0;
+      case 2:
+        return PI;
+      default:
+        return -3.141592653589793;
+    }
+  }
+  if (ix + (64 << 20) < iy || iy === 2146435072) return m & 1 ? -3.141592653589793 / 2 : PI / 2;
+  const z = m & 2 && iy + (64 << 20) < ix ? 0 : atan(Math.abs(y / x));
+  switch (m) {
+    case 0:
+      return z;
+    case 1:
+      return -z;
+    case 2:
+      return PI - (z - PI_LO);
+    default:
+      return z - PI_LO - PI;
+  }
+}
+var LN2_HI = 0.6931471803691238;
+var LN2_LO = 19082149292705877e-26;
+var INVLN2 = 1.4426950408889634;
+var P1 = 0.16666666666666602;
+var P2 = -0.0027777777777015593;
+var P3 = 6613756321437934e-20;
+var P4 = -16533902205465252e-22;
+var P5 = 41381367970572385e-24;
+function exp(x) {
+  x = +x;
+  const hx0 = high(x);
+  const sign = hx0 >>> 31;
+  const hx = hx0 & 2147483647;
+  if (hx >= 1082532651) {
+    if (x !== x) return x;
+    if (x > 709.782712893384) return x * X1P1023;
+    if (x < -745.1332191019411) return 0;
+  }
+  let hi;
+  let lo;
+  let k;
+  if (hx > 1071001154) {
+    k = hx >= 1072734898 ? INVLN2 * x + (sign === 0 ? 0.5 : -0.5) | 0 : 1 - sign - sign;
+    hi = x - k * LN2_HI;
+    lo = k * LN2_LO;
+    x = hi - lo;
+  } else if (hx > 1043333120) {
+    k = 0;
+    hi = x;
+    lo = 0;
+  } else return 1 + x;
+  const xx = x * x;
+  const c = x - xx * (P1 + xx * (P2 + xx * (P3 + xx * (P4 + xx * P5))));
+  const y = 1 + (x * c / (2 - c) - lo + hi);
+  return k === 0 ? y : scalbn(y, k);
+}
+var O_THRESHOLD = 709.782712893384;
+var Q1 = -0.03333333333333313;
+var Q2 = 0.0015873015872548146;
+var Q3 = -793650757867488e-19;
+var Q4 = 4008217827329362e-21;
+var Q5 = -20109921818362437e-23;
+function expm1(x) {
+  x = +x;
+  const hx0 = high(x);
+  const hx = hx0 & 2147483647;
+  const sign = hx0 >>> 31;
+  if (hx >= 1078159482) {
+    if (x !== x) return x;
+    if (sign !== 0) return -1;
+    if (x > O_THRESHOLD) return x * X1P1023;
+  }
+  let c;
+  let k;
+  if (hx > 1071001154) {
+    let hi;
+    let lo;
+    if (hx < 1072734898) {
+      if (sign === 0) {
+        hi = x - LN2_HI;
+        lo = LN2_LO;
+        k = 1;
+      } else {
+        hi = x + LN2_HI;
+        lo = -19082149292705877e-26;
+        k = -1;
+      }
+    } else {
+      k = INVLN2 * x + (sign !== 0 ? -0.5 : 0.5) | 0;
+      hi = x - k * LN2_HI;
+      lo = k * LN2_LO;
+    }
+    x = hi - lo;
+    c = hi - x - lo;
+  } else if (hx < 1016070144) return x;
+  else {
+    c = 0;
+    k = 0;
+  }
+  const hfx = 0.5 * x;
+  const hxs = x * hfx;
+  const r1 = 1 + hxs * (Q1 + hxs * (Q2 + hxs * (Q3 + hxs * (Q4 + hxs * Q5))));
+  const t = 3 - r1 * hfx;
+  let e = hxs * ((r1 - t) / (6 - x * t));
+  if (k === 0) return x - (x * e - hxs);
+  e = x * (e - c) - c;
+  e -= hxs;
+  if (k === -1) return 0.5 * (x - e) - 0.5;
+  if (k === 1) {
+    if (x < -0.25) return -2 * (e - (x + 0.5));
+    return 1 + 2 * (x - e);
+  }
+  const twopk = pow2(k);
+  if (k < 0 || k > 56) {
+    let y = x - e + 1;
+    y = k === 1024 ? y * 2 * X1P1023 : y * twopk;
+    return y - 1;
+  }
+  const uf = pow2(-k);
+  return k < 20 ? (x - e + (1 - uf)) * twopk : (x - (e + uf) + 1) * twopk;
+}
+var LG1 = 0.6666666666666735;
+var LG2 = 0.3999999999940942;
+var LG3 = 0.2857142874366239;
+var LG4 = 0.22222198432149784;
+var LG5 = 0.1818357216161805;
+var LG6 = 0.15313837699209373;
+var LG7 = 0.14798198605116586;
+var LOG = /* @__PURE__ */ new Float64Array(2);
+function logReduce(x) {
+  let k = 0;
+  let hx = high(x);
+  if (hx < 1048576) {
+    k -= 54;
+    x *= X1P54;
+    hx = high(x);
+  }
+  const shift = (hx + 614242 >>> 20) - 1023;
+  LOG[0] = x * pow2(-shift) - 1;
+  return k + shift;
+}
+function logSpecial(x) {
+  return !(x > 0 && x < Infinity) || x === 1;
+}
+function logOfSpecial(x) {
+  if (x !== x || x === Infinity) return x;
+  if (x === 0) return -Infinity;
+  if (x < 0) return NaN;
+  return 0;
+}
+function log(x) {
+  x = +x;
+  if (logSpecial(x)) return logOfSpecial(x);
+  const k = logReduce(x);
+  const f = LOG[0];
+  const hfsq = 0.5 * f * f;
+  const s = f / (2 + f);
+  const z = s * s;
+  const w = z * z;
+  const t1 = w * (LG2 + w * (LG4 + w * LG6));
+  return s * (hfsq + (z * (LG1 + w * (LG3 + w * (LG5 + w * LG7))) + t1)) + k * LN2_LO - hfsq + f + k * LN2_HI;
+}
+function log1p(x) {
+  x = +x;
+  const hx = high(x);
+  let k = 1;
+  let c = 0;
+  let f = 0;
+  if (hx < 1071284858 || hx >>> 31 !== 0) {
+    if (hx >= 3220176896) {
+      if (x === -1) return -Infinity;
+      return NaN;
+    }
+    if (hx << 1 >>> 0 < 2034237440) return x;
+    if (hx <= 3218259652) {
+      k = 0;
+      f = x;
+    }
+  } else if (hx >= 2146435072) return x;
+  if (k > 0) {
+    const u = 1 + x;
+    k = (high(u) + 614242 >>> 20) - 1023;
+    if (k < 54) {
+      c = k >= 2 ? 1 - (u - x) : x - (u - 1);
+      c /= u;
+    }
+    f = u * pow2(-k) - 1;
+  }
+  const hfsq = 0.5 * f * f;
+  const s = f / (2 + f);
+  const z = s * s;
+  const w = z * z;
+  const t1 = w * (LG2 + w * (LG4 + w * LG6));
+  return s * (hfsq + (z * (LG1 + w * (LG3 + w * (LG5 + w * LG7))) + t1)) + (k * LN2_LO + c) - hfsq + f + k * LN2_HI;
+}
+function logSplit(f) {
+  const hfsq = 0.5 * f * f;
+  const s = f / (2 + f);
+  const z = s * s;
+  const w = z * z;
+  const t1 = w * (LG2 + w * (LG4 + w * LG6));
+  const r = z * (LG1 + w * (LG3 + w * (LG5 + w * LG7))) + t1;
+  const hi = clearLow(f - hfsq);
+  LOG[0] = hi;
+  LOG[1] = f - hi - hfsq + s * (hfsq + r);
+}
+var IVLN2HI = 1.4426950407214463;
+var IVLN2LO = 16751713164886512e-26;
+function log2(x) {
+  x = +x;
+  if (logSpecial(x)) return logOfSpecial(x);
+  const k = logReduce(x);
+  logSplit(LOG[0]);
+  const hi = LOG[0];
+  const lo = LOG[1];
+  let valHi = hi * IVLN2HI;
+  let valLo = (lo + hi) * IVLN2LO + lo * IVLN2HI;
+  const w = k + valHi;
+  valLo += k - w + valHi;
+  valHi = w;
+  return valLo + valHi;
+}
+var IVLN10HI = 0.4342944818781689;
+var IVLN10LO = 25082946711645275e-27;
+var LOG10_2HI = 0.30102999566361177;
+var LOG10_2LO = 3694239077158931e-28;
+function log10(x) {
+  x = +x;
+  if (logSpecial(x)) return logOfSpecial(x);
+  const k = logReduce(x);
+  logSplit(LOG[0]);
+  const hi = LOG[0];
+  const lo = LOG[1];
+  let valHi = hi * IVLN10HI;
+  const y = k * LOG10_2HI;
+  let valLo = k * LOG10_2LO + (lo + hi) * IVLN10LO + lo * IVLN10HI;
+  const w = y + valHi;
+  valLo += y - w + valHi;
+  valHi = w;
+  return valLo + valHi;
+}
+var BP = [1, 1.5];
+var DP_H = [0, 0.5849624872207642];
+var DP_L = [0, 1350039202129749e-23];
+var TWO53 = 9007199254740992;
+var HUGE = 1e300;
+var TINY = 1e-300;
+var L1 = 0.5999999999999946;
+var L2 = 0.4285714285785502;
+var L3 = 0.33333332981837743;
+var L4 = 0.272728123808534;
+var L5 = 0.23066074577556175;
+var L6 = 0.20697501780033842;
+var LG2_ = 0.6931471805599453;
+var LG2_H = 0.6931471824645996;
+var LG2_L = -1904654299957768e-24;
+var OVT = 8008566259537294e-32;
+var CP = 0.9617966939259756;
+var CP_H = 0.9617967009544373;
+var CP_L = -7028461650952758e-24;
+var IVLN2 = 1.4426950408889634;
+var IVLN2_H = 1.4426950216293335;
+var IVLN2_L = 19259629911266175e-24;
+function pow(x, y) {
+  x = +x;
+  y = +y;
+  if (y !== y) return NaN;
+  if (y === 0) return 1;
+  if (x !== x) return NaN;
+  if ((x === 1 || x === -1) && (y === Infinity || y === -Infinity)) return NaN;
+  const hx = high(x) | 0;
+  const lx = low(x);
+  const hy = high(y) | 0;
+  const ly = low(y);
+  let ix = hx & 2147483647;
+  const iy = hy & 2147483647;
+  if (hx === 1072693248 && lx === 0) return 1;
+  let yisint = 0;
+  if (hx < 0) {
+    if (iy >= 1128267776) yisint = 2;
+    else if (iy >= 1072693248) {
+      const k2 = (iy >> 20) - 1023;
+      if (k2 > 20) {
+        const j2 = ly >>> 52 - k2 | 0;
+        if (j2 << 52 - k2 === (ly | 0)) yisint = 2 - (j2 & 1);
+      } else if (ly === 0) {
+        const j2 = iy >> 20 - k2;
+        if (j2 << 20 - k2 === iy) yisint = 2 - (j2 & 1);
+      }
+    }
+  }
+  if (ly === 0) {
+    if (iy === 2146435072) {
+      if (ix >= 1072693248) return hy >= 0 ? y : 0;
+      return hy >= 0 ? 0 : -y;
+    }
+    if (iy === 1072693248) return hy >= 0 ? x : 1 / x;
+    if (hy === 1073741824) return x * x;
+    if (hy === 1071644672 && hx >= 0) return Math.sqrt(x);
+  }
+  let ax = Math.abs(x);
+  if (lx === 0 && (ix === 2146435072 || ix === 0 || ix === 1072693248)) {
+    let z2 = ax;
+    if (hy < 0) z2 = 1 / z2;
+    if (hx < 0) {
+      if ((ix - 1072693248 | yisint) === 0) z2 = NaN;
+      else if (yisint === 1) z2 = -z2;
+    }
+    return z2;
+  }
+  let s = 1;
+  if (hx < 0) {
+    if (yisint === 0) return NaN;
+    if (yisint === 1) s = -1;
+  }
+  let t1;
+  let t2;
+  if (iy > 1105199104) {
+    if (iy > 1139802112) {
+      if (ix <= 1072693247) return hy < 0 ? HUGE * HUGE : TINY * TINY;
+      if (ix >= 1072693248) return hy > 0 ? HUGE * HUGE : TINY * TINY;
+    }
+    if (ix < 1072693247) return hy < 0 ? s * HUGE * HUGE : s * TINY * TINY;
+    if (ix > 1072693248) return hy > 0 ? s * HUGE * HUGE : s * TINY * TINY;
+    const t3 = ax - 1;
+    const w2 = t3 * t3 * (0.5 - t3 * (0.3333333333333333 - t3 * 0.25));
+    const u2 = IVLN2_H * t3;
+    const v2 = t3 * IVLN2_L - w2 * IVLN2;
+    t1 = clearLow(u2 + v2);
+    t2 = v2 - (t1 - u2);
+  } else {
+    let n2 = 0;
+    if (ix < 1048576) {
+      ax *= TWO53;
+      n2 -= 53;
+      ix = high(ax) | 0;
+    }
+    let shift = (ix >> 20) - 1023;
+    n2 += shift;
+    const j2 = ix & 1048575;
+    let k2;
+    ix = j2 | 1072693248;
+    if (j2 <= 235662) k2 = 0;
+    else if (j2 < 767610) k2 = 1;
+    else {
+      k2 = 0;
+      n2 += 1;
+      shift += 1;
+      ix -= 1048576;
+    }
+    ax *= pow2(-shift);
+    const u2 = ax - BP[k2];
+    const v2 = 1 / (ax + BP[k2]);
+    const ss = u2 * v2;
+    const sh = clearLow(ss);
+    let th = fromHigh((ix >>> 1 | 536870912) + 524288 + (k2 << 18) >>> 0);
+    let tl = ax - (th - BP[k2]);
+    const sl = v2 * (u2 - sh * th - sh * tl);
+    let s2 = ss * ss;
+    let r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * L6)))));
+    r += sl * (sh + ss);
+    s2 = sh * sh;
+    th = clearLow(3 + s2 + r);
+    tl = r - (th - 3 - s2);
+    const u22 = sh * th;
+    const v22 = sl * th + tl * ss;
+    const ph2 = clearLow(u22 + v22);
+    const pl2 = v22 - (ph2 - u22);
+    const zh = CP_H * ph2;
+    const zl = CP_L * ph2 + pl2 * CP + DP_L[k2];
+    const t3 = n2;
+    t1 = clearLow(zh + zl + DP_H[k2] + t3);
+    t2 = zl - (t1 - t3 - DP_H[k2] - zh);
+  }
+  const y1 = clearLow(y);
+  const pl = (y - y1) * t1 + y * t2;
+  let ph = y1 * t1;
+  let z = pl + ph;
+  let j = high(z) | 0;
+  const i = low(z) | 0;
+  if (j >= 1083179008) {
+    if ((j - 1083179008 | i) !== 0) return s * HUGE * HUGE;
+    if (pl + OVT > z - ph) return s * HUGE * HUGE;
+  } else if ((j & 2147483647) >= 1083231232) {
+    if (((j >>> 0) - 3230714880 | i) !== 0) return s * TINY * TINY;
+    if (pl <= z - ph) return s * TINY * TINY;
+  }
+  const i2 = j & 2147483647;
+  let k = (i2 >> 20) - 1023;
+  let n = 0;
+  if (i2 > 1071644672) {
+    n = j + (1048576 >> k + 1);
+    k = ((n & 2147483647) >> 20) - 1023;
+    const t3 = fromHigh((n & ~(1048575 >> k)) >>> 0);
+    n = (n & 1048575 | 1048576) >> 20 - k;
+    if (j < 0) n = -n;
+    ph -= t3;
+  }
+  const t = clearLow(pl + ph);
+  const u = t * LG2_H;
+  const v = (pl - (t - ph)) * LG2_ + t * LG2_L;
+  z = u + v;
+  const w = v - (z - u);
+  const tt = z * z;
+  const tt1 = z - tt * (P1 + tt * (P2 + tt * (P3 + tt * (P4 + tt * P5))));
+  z = 1 - (z * tt1 / (tt1 - 2) - (w + z * w) - z);
+  return s * scalbn(z, n);
+}
+var B1 = 715094163;
+var B2 = 696219795;
+var CB_C = 0.5428571428571428;
+var CB_D = -0.7053061224489796;
+var CB_E = 1.4142857142857144;
+var CB_F = 1.6071428571428572;
+var CB_G = 0.35714285714285715;
+function cbrt(x) {
+  x = +x;
+  let hx = high(x);
+  const sign = hx & 2147483648;
+  hx &= 2147483647;
+  if (hx >= 2146435072) return x + x;
+  if ((hx | low(x)) === 0) return x;
+  x = Math.abs(x);
+  let t;
+  if (hx < 1048576) {
+    t = X1P54 * x;
+    t = withHigh(t, Math.floor(high(t) / 3) + B2);
+  } else t = fromHigh(Math.floor(hx / 3) + B1);
+  let r = t * t / x;
+  let s = CB_C + r * t;
+  t *= CB_G + CB_F / (s + CB_E + CB_D / s);
+  t = fromHigh(high(t) + 1);
+  s = t * t;
+  r = x / s;
+  const w = t + t;
+  r = (r - t) / (w + r);
+  t = t + t * r;
+  return sign !== 0 ? -t : t;
+}
+var SPLIT = 134217729;
+var X1P700 = fromWords(1806696448, 0);
+var X1P_700 = fromWords(338690048, 0);
+function hypot2(x, y) {
+  x = Math.abs(x);
+  y = Math.abs(y);
+  if (x === Infinity || y === Infinity) return Infinity;
+  if (x !== x || y !== y) return NaN;
+  if (x < y) {
+    const swap = x;
+    x = y;
+    y = swap;
+  }
+  if (y === 0) return x;
+  const ex = high(x) >>> 20;
+  const ey = high(y) >>> 20;
+  if (ex - ey > 64) return x + y;
+  let z = 1;
+  if (ex > 1533) {
+    z = X1P700;
+    x *= X1P_700;
+    y *= X1P_700;
+  } else if (ey < 573) {
+    z = X1P_700;
+    x *= X1P700;
+    y *= X1P700;
+  }
+  let c = x * SPLIT;
+  const xhi = x - c + c;
+  const xlo = x - xhi;
+  const hx = x * x;
+  const lx = xhi * xhi - hx + 2 * xhi * xlo + xlo * xlo;
+  c = y * SPLIT;
+  const yhi = y - c + c;
+  const ylo = y - yhi;
+  const hy = y * y;
+  const ly = yhi * yhi - hy + 2 * yhi * ylo + ylo * ylo;
+  return z * Math.sqrt(ly + lx + hy + hx);
+}
+function hypot(...values) {
+  if (values.length === 2) return hypot2(+values[0], +values[1]);
+  let sum = 0;
+  for (const value of values) sum = hypot2(sum, +value);
+  return sum;
+}
+var KLN2 = fromWords(1083580518, 354082187);
+var EXPO2_SCALE = fromWords(2044 << 20, 0);
+function expo2(x) {
+  return exp(x - KLN2) * EXPO2_SCALE * EXPO2_SCALE;
+}
+function sinh(x) {
+  x = +x;
+  const h = high(x) >>> 31 !== 0 ? -0.5 : 0.5;
+  const absx = Math.abs(x);
+  const w = high(absx);
+  if (w < 1082535490) {
+    const t = expm1(absx);
+    if (w < 1072693248) {
+      if (w < 1072693248 - (26 << 20)) return x;
+      return h * (2 * t - t * t / (t + 1));
+    }
+    return h * (t + t / (t + 1));
+  }
+  return 2 * h * expo2(absx);
+}
+function cosh(x) {
+  x = Math.abs(+x);
+  const w = high(x);
+  if (w < 1072049730) {
+    if (w < 1072693248 - (26 << 20)) return 1;
+    const t = expm1(x);
+    return 1 + t * t / (2 * (1 + t));
+  }
+  if (w < 1082535490) {
+    const t = exp(x);
+    return 0.5 * (t + 1 / t);
+  }
+  return expo2(x);
+}
+function tanh(x) {
+  x = +x;
+  const jx = high(x);
+  const ix = jx & 2147483647;
+  const negative = jx >>> 31 !== 0;
+  if (ix >= 2146435072) return negative ? 1 / x - 1 : 1 / x + 1;
+  let z;
+  if (ix < 1077280768) {
+    if (ix < 1015021568) return x * (1 + x);
+    if (ix >= 1072693248) z = 1 - 2 / (expm1(2 * Math.abs(x)) + 2);
+    else {
+      const t = expm1(-2 * Math.abs(x));
+      z = -t / (t + 2);
+    }
+  } else z = 1;
+  return negative ? -z : z;
+}
+var LN2 = 0.6931471805599453;
+function asinh(x) {
+  x = +x;
+  const hx = high(x);
+  const e = hx >>> 20 & 2047;
+  const negative = hx >>> 31 !== 0;
+  x = Math.abs(x);
+  if (e >= 1049) x = log(x) + LN2;
+  else if (e >= 1024) x = log(2 * x + 1 / (Math.sqrt(x * x + 1) + x));
+  else if (e >= 997) x = log1p(x + x * x / (Math.sqrt(x * x + 1) + 1));
+  return negative ? -x : x;
+}
+function acosh(x) {
+  x = +x;
+  const e = high(x) >>> 20 & 2047;
+  if (e < 1024) return log1p(x - 1 + Math.sqrt((x - 1) * (x - 1) + 2 * (x - 1)));
+  if (e < 1049) return log(2 * x - 1 / (x + Math.sqrt(x * x - 1)));
+  return log(x) + LN2;
+}
+function atanh(x) {
+  x = +x;
+  const hx = high(x);
+  const e = hx >>> 20 & 2047;
+  const negative = hx >>> 31 !== 0;
+  let y = Math.abs(x);
+  if (e < 1022) {
+    if (e >= 991) y = 0.5 * log1p(2 * y + 2 * y * y / (1 - y));
+  } else y = 0.5 * log1p(2 * (y / (1 - y)));
+  return negative ? -y : y;
+}
+
+// modules/deterministic/math.js
+var DETERMINISTIC_MATH_VERSION = "1";
+var DETERMINISTIC_MATH = Object.freeze({
+  E: Math.E,
+  LN10: Math.LN10,
+  LN2: Math.LN2,
+  LOG10E: Math.LOG10E,
+  LOG2E: Math.LOG2E,
+  PI: Math.PI,
+  SQRT1_2: Math.SQRT1_2,
+  SQRT2: Math.SQRT2,
+  abs: Math.abs,
+  ceil: Math.ceil,
+  clz32: Math.clz32,
+  floor: Math.floor,
+  fround: Math.fround,
+  imul: Math.imul,
+  max: Math.max,
+  min: Math.min,
+  round: Math.round,
+  sign: Math.sign,
+  sqrt: Math.sqrt,
+  trunc: Math.trunc,
+  ...libm_generated_exports
+});
+
 // modules/deterministic/cow-component.js
 var NUMERIC_ARRAYS = /* @__PURE__ */ new Set([
   Int8Array,
@@ -152,8 +1467,8 @@ var ByteBuffer = class {
   }
   write(data) {
     const DATA = bytes(data);
-    const AT = this.reserve(DATA.length);
-    this.bytes.set(DATA, AT);
+    const AT2 = this.reserve(DATA.length);
+    this.bytes.set(DATA, AT2);
     this.length += DATA.length;
     return this;
   }
@@ -276,17 +1591,17 @@ function coefficientFor(probability) {
     return COEFFICIENT_CACHE.get(probability);
   }
   const TARGET_MEAN = 1 / probability;
-  let low = 0;
-  let high = 1;
+  let low2 = 0;
+  let high2 = 1;
   for (let iteration = 0; iteration < 64; iteration++) {
-    const MID = (low + high) / 2;
+    const MID = (low2 + high2) / 2;
     if (meanWait(MID) > TARGET_MEAN) {
-      low = MID;
+      low2 = MID;
     } else {
-      high = MID;
+      high2 = MID;
     }
   }
-  const COEFFICIENT = (low + high) / 2;
+  const COEFFICIENT = (low2 + high2) / 2;
   COEFFICIENT_CACHE.set(probability, COEFFICIENT);
   return COEFFICIENT;
 }
@@ -324,17 +1639,17 @@ function createWaitDistribution(coefficient, failures) {
 }
 function sampleWait(distribution, rng) {
   const RANDOM = integer(rng.nextUint32(), "rng.nextUint32", 0, 4294967295);
-  let low = 0;
-  let high = distribution.thresholds.length;
-  while (low < high) {
-    const MID = Math.floor((low + high) / 2);
+  let low2 = 0;
+  let high2 = distribution.thresholds.length;
+  while (low2 < high2) {
+    const MID = Math.floor((low2 + high2) / 2);
     if (RANDOM < distribution.thresholds[MID]) {
-      high = MID;
+      high2 = MID;
     } else {
-      low = MID + 1;
+      low2 = MID + 1;
     }
   }
-  return low < distribution.waits.length ? distribution.waits[low] : distribution.terminalWait;
+  return low2 < distribution.waits.length ? distribution.waits[low2] : distribution.terminalWait;
 }
 function captureRandomState(rng) {
   const STATE_DESCRIPTOR = Object.getOwnPropertyDescriptor(rng, "state");
@@ -2105,6 +3420,7 @@ function runRestoreEquivalence({ create, step, snapshot, restore, warmup, events
 }
 export {
   ByteBuffer,
+  DETERMINISTIC_MATH_VERSION,
   DeterminismError,
   PseudoRandomDistribution,
   SeededPRNG,
@@ -2114,6 +3430,7 @@ export {
   createSyncTestSession,
   createValueCodec,
   decodeStateGraph,
+  DETERMINISTIC_MATH as deterministicMath,
   encodeStateGraph,
   FIXED_POINT as fixedPoint,
   hashBytes,

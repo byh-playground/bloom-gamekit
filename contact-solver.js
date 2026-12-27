@@ -1,3 +1,119 @@
+// modules/deterministic/libm.generated.js
+/*!
+MIT License
+
+Copyright (c) 2026 The Hopple authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+
+The functions in src/math.ts are a port of the FreeBSD msun library, by way of
+musl and Rust's libm, and carry its notice:
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+*/
+var f64 = /* @__PURE__ */ new Float64Array(1);
+var u32 = new Uint32Array(f64.buffer);
+var LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+var HI = LITTLE ? 1 : 0;
+var LO = LITTLE ? 0 : 1;
+function high(x) {
+  f64[0] = x;
+  return u32[HI];
+}
+function fromWords(hi, lo) {
+  u32[HI] = hi;
+  u32[LO] = lo;
+  return f64[0];
+}
+var POW2 = /* @__PURE__ */ new Float64Array(2099);
+POW2[1074] = 1;
+for (let i = 1075; i < 2099; i++) POW2[i] = POW2[i - 1] * 2;
+for (let i = 1073; i >= 0; i--) POW2[i] = POW2[i + 1] / 2;
+/*!
+* @hopple/deterministic's math is a port of the FreeBSD msun library, by way
+* of musl and Rust's libm, and carries its notice:
+*
+* Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+*
+* Developed at SunPro, a Sun Microsystems, Inc. business.
+* Permission to use, copy, modify, and distribute this
+* software is freely granted, provided that this notice
+* is preserved.
+*/
+var X1P1023 = fromWords(2145386496, 0);
+var X1P_1022 = fromWords(1048576, 0);
+var X1P_120 = fromWords(946864128, 0);
+var SPLIT = 134217729;
+var X1P700 = fromWords(1806696448, 0);
+var X1P_700 = fromWords(338690048, 0);
+function hypot2(x, y) {
+  x = Math.abs(x);
+  y = Math.abs(y);
+  if (x === Infinity || y === Infinity) return Infinity;
+  if (x !== x || y !== y) return NaN;
+  if (x < y) {
+    const swap = x;
+    x = y;
+    y = swap;
+  }
+  if (y === 0) return x;
+  const ex = high(x) >>> 20;
+  const ey = high(y) >>> 20;
+  if (ex - ey > 64) return x + y;
+  let z = 1;
+  if (ex > 1533) {
+    z = X1P700;
+    x *= X1P_700;
+    y *= X1P_700;
+  } else if (ey < 573) {
+    z = X1P_700;
+    x *= X1P700;
+    y *= X1P700;
+  }
+  let c = x * SPLIT;
+  const xhi = x - c + c;
+  const xlo = x - xhi;
+  const hx = x * x;
+  const lx = xhi * xhi - hx + 2 * xhi * xlo + xlo * xlo;
+  c = y * SPLIT;
+  const yhi = y - c + c;
+  const ylo = y - yhi;
+  const hy = y * y;
+  const ly = yhi * yhi - hy + 2 * yhi * ylo + ylo * ylo;
+  return z * Math.sqrt(ly + lx + hy + hx);
+}
+function hypot(...values) {
+  if (values.length === 2) return hypot2(+values[0], +values[1]);
+  let sum = 0;
+  for (const value of values) sum = hypot2(sum, +value);
+  return sum;
+}
+var KLN2 = fromWords(1083580518, 354082187);
+var EXPO2_SCALE = fromWords(2044 << 20, 0);
+
 // modules/geometry/math.js
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -142,7 +258,7 @@ var SweptCircleContact = class {
    */
   static cast(rx, ry, vx, vy, r, policy, out) {
     const AA = vx * vx + vy * vy, RADIAL = rx * vx + ry * vy, C = rx * rx + ry * ry - r * r;
-    const DISTANCE_POLICY = policy.contactDistanceEpsilon != null, LENGTH = DISTANCE_POLICY ? Math.hypot(rx, ry) : 0;
+    const DISTANCE_POLICY = policy.contactDistanceEpsilon != null, LENGTH = DISTANCE_POLICY ? hypot(rx, ry) : 0;
     if (DISTANCE_POLICY && AA < policy.minSpeed2) {
       return false;
     }
@@ -170,7 +286,7 @@ var SweptCircleContact = class {
       }
       t = Math.max(0, ENTER - policy.retreat);
     }
-    const QX = rx + vx * t, QY = ry + vy * t, L = Math.hypot(QX, QY);
+    const QX = rx + vx * t, QY = ry + vy * t, L = hypot(QX, QY);
     out.t = t;
     if (L > policy.normalEpsilon) {
       out.nx = QX / L;
@@ -190,7 +306,7 @@ function offerCircle(best, x, y, vx, vy, cx, cy, r, key, obstacle, scratch) {
   }
 }
 function castEdgeInto(best, x, y, vx, vy, ax, ay, bx, by, r, key, slack, testStart, testEnd, scratch) {
-  const DX = bx - ax, DY = by - ay, LEN = Math.hypot(DX, DY);
+  const DX = bx - ax, DY = by - ay, LEN = hypot(DX, DY);
   if (LEN < 1e-9) {
     offerCircle(best, x, y, vx, vy, ax, ay, r, key, null, scratch);
     return;
@@ -262,7 +378,7 @@ var SurfaceContactGeometry = class {
     for (let i = 0; i < COUNT; i++) {
       const A = points[i], B = points[(i + 1) % COUNT];
       const EX = B.x - A.x, EY = B.y - A.y, L2 = EX * EX + EY * EY, T = L2 ? clamp(((x - A.x) * EX + (y - A.y) * EY) / L2, 0, 1) : 0;
-      const DX = x - (A.x + EX * T), DY = y - (A.y + EY * T), D = Math.hypot(DX, DY);
+      const DX = x - (A.x + EX * T), DY = y - (A.y + EY * T), D = hypot(DX, DY);
       if (INSIDE ? nearestD >= 0 && !(D < nearestD) : !(D <= r + epsilon)) {
         continue;
       }
@@ -277,7 +393,7 @@ var SurfaceContactGeometry = class {
           const V = points[j], W = points[(j + 1) % COUNT];
           area = area + V.x * W.y - W.x * V.y;
         }
-        const LEN = Math.hypot(B.x - A.x, B.y - A.y) || 1, SIGN = area >= 0 ? 1 : -1;
+        const LEN = hypot(B.x - A.x, B.y - A.y) || 1, SIGN = area >= 0 ? 1 : -1;
         nx = (B.y - A.y) / LEN * SIGN;
         ny = -(B.x - A.x) / LEN * SIGN;
       }
@@ -362,7 +478,7 @@ var SurfaceContactGeometry = class {
     if (!steer) {
       return out;
     }
-    let px = out.x, py = out.y, len = Math.hypot(px, py);
+    let px = out.x, py = out.y, len = hypot(px, py);
     if (len < budget * 0.035) {
       const RANK = tieRank ?? defaultTieRank, ITEMS = list.items, COUNT = list.count;
       let bestX = 0, bestY = 0, found = false, score = -Infinity, tie = Infinity;
@@ -2100,15 +2216,15 @@ var ContactSolver = class {
     let from = this.#order, to = this.#orderScratch;
     for (let width = 1; width < length; width *= 2) {
       for (let lo = 0; lo < length; lo += width * 2) {
-        const MID = Math.min(lo + width, length), HI = Math.min(lo + width * 2, length);
+        const MID = Math.min(lo + width, length), HI2 = Math.min(lo + width * 2, length);
         let a = lo, b = MID, k = lo;
-        while (a < MID && b < HI) {
+        while (a < MID && b < HI2) {
           to[k++] = this.#compare(from[a], from[b]) <= 0 ? from[a++] : from[b++];
         }
         while (a < MID) {
           to[k++] = from[a++];
         }
-        while (b < HI) {
+        while (b < HI2) {
           to[k++] = from[b++];
         }
       }
@@ -2273,7 +2389,7 @@ var ContactSolver = class {
   }
   // 두 key의 정수 8방향(NORMAL_SCALE 배율), 작은 key → 큰 key. 결과는 #normalX/#normalY.
   #fallback(a, b) {
-    const B = this.#bodies, NA = B.key[a], NB = B.key[b], LO = Math.min(NA, NB), HI = Math.max(NA, NB), D = pairHash(LO, HI) & 7, SIGN = NA === LO ? 1 : -1;
+    const B = this.#bodies, NA = B.key[a], NB = B.key[b], LO2 = Math.min(NA, NB), HI2 = Math.max(NA, NB), D = pairHash(LO2, HI2) & 7, SIGN = NA === LO2 ? 1 : -1;
     this.#normalX = SIGN * NORMAL_X[D];
     this.#normalY = SIGN * NORMAL_Y[D];
   }
@@ -2395,7 +2511,7 @@ var ContactSolver = class {
   #slide(i, nx, ny, key) {
     const B = this.#bodies, FP = this.#fp, VX = B.vx[i], VY = B.vy[i], LIST = this.#slideList.clear(), OUT = this.#slideOut;
     LIST.add(nx, ny, 0, key);
-    SurfaceContactGeometry.slide(VX, VY, LIST, Math.hypot(VX, VY), true, VX, VY, B.key[i], null, OUT);
+    SurfaceContactGeometry.slide(VX, VY, LIST, hypot(VX, VY), true, VX, VY, B.key[i], null, OUT);
     let sx = Math.round(OUT.x * FP), sy = Math.round(OUT.y * FP);
     const INWARD_SPEED = sx * nx + sy * ny;
     if (INWARD_SPEED < 0) {
@@ -2668,15 +2784,15 @@ var ContactSolver = class {
     let from = this.#pairs, to = this.#pairsScratch;
     for (let width = 1; width < length; width *= 2) {
       for (let lo = 0; lo < length; lo += width * 2) {
-        const MID = Math.min(lo + width, length), HI = Math.min(lo + width * 2, length);
+        const MID = Math.min(lo + width, length), HI2 = Math.min(lo + width * 2, length);
         let a = lo, b = MID, k = lo;
-        while (a < MID && b < HI) {
+        while (a < MID && b < HI2) {
           to[k++] = from[a] <= from[b] ? from[a++] : from[b++];
         }
         while (a < MID) {
           to[k++] = from[a++];
         }
-        while (b < HI) {
+        while (b < HI2) {
           to[k++] = from[b++];
         }
       }
