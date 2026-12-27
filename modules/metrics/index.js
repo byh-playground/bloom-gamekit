@@ -14,6 +14,8 @@ import {
     isRecord,
 } from './protocol.js';
 
+import { encodeGameReplay } from './game-replay.js';
+
 export { SCHEMA_VERSION, MAX_PROPS_BYTES, MAX_SUMMARY_BYTES, MAX_PLAYERS_BYTES, MAX_REPLAY_BYTES, reviveBytes };
 
 const ENCODER = new TextEncoder();
@@ -166,6 +168,31 @@ export class InputLogRecorder extends MatchRecorder {
 
     capture() {
         return { seed: this.seed, players: this.players, replay: { seed: this.seed, frames: this.frames } };
+    }
+}
+
+/** 게임 고유의 확정 기록을 준비한 뒤 같은 recorder로 recordMatch합니다. */
+export class GameReplayRecorder extends MatchRecorder {
+    #replay;
+    #preparing = false;
+
+    async prepare(payload) {
+        if (this.#preparing || this.#replay) {
+            throw new Error('game replay already prepared');
+        }
+        this.#preparing = true;
+        try {
+            this.#replay = await encodeGameReplay(payload);
+        } finally {
+            this.#preparing = false;
+        }
+    }
+
+    capture() {
+        if (!this.#replay) {
+            throw new Error('await recorder.prepare(payload) before recordMatch');
+        }
+        return { ...super.capture(), replay: this.#replay };
     }
 }
 

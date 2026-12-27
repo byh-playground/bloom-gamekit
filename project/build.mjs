@@ -24,7 +24,7 @@ const SDK_DEPENDENCIES = {
     'contact-solver': ['geometry', 'spatial'],
     'soft-body': ['constraints'],
     transport: ['_rollback-shared', 'deterministic', 'save'],
-    replay: ['_rollback-shared', 'deterministic'],
+    replay: ['_rollback-shared', 'deterministic', 'metrics'],
     rollback: ['_rollback-shared', 'deterministic'],
     'region-sync': ['deterministic', '_playout'],
     multiplayer: [
