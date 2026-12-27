@@ -361,6 +361,78 @@ function replayTimeline(replay) {
   return { events: EVENTS.sort((a, b) => a.time - b.time), seconds, truncated: TRUNCATED };
 }
 
+// modules/metrics/protocol.js
+var EVENT_TYPES = Object.freeze(["session_start", "heartbeat", "event", "session_end"]);
+var MAX_REPLAY_BYTES = 9e5;
+var VIEWPORT_STEPS = Object.freeze([0, 360, 480, 600, 768, 1024, 1280, 1600, 1920]);
+var BYTES_KEY = "$bytes";
+var SIZE_ENCODER = new TextEncoder();
+function toBase64(bytes3) {
+  let text = "";
+  for (let i = 0; i < bytes3.length; i += 32768) {
+    text += String.fromCharCode(...bytes3.subarray(i, i + 32768));
+  }
+  return btoa(text);
+}
+function encodeBytes(_key, value) {
+  return value instanceof Uint8Array ? { [BYTES_KEY]: toBase64(value) } : value;
+}
+function reviveBytes(_key, value) {
+  if (value && typeof value === "object" && typeof value[BYTES_KEY] === "string" && Object.keys(value).length === 1) {
+    return Uint8Array.from(atob(value[BYTES_KEY]), (char) => char.charCodeAt(0));
+  }
+  return value;
+}
+function jsonBytes(value) {
+  return SIZE_ENCODER.encode(JSON.stringify(value ?? null, encodeBytes)).byteLength;
+}
+
+// modules/metrics/game-replay.js
+var FORMAT = "gamekit-replay-gzip-v1";
+var MAX_RAW_BYTES = 8 * 1024 * 1024;
+async function transform(bytes3, stream, limit) {
+  const READER = new Blob([bytes3]).stream().pipeThrough(stream).getReader();
+  const BUFFER = new Uint8Array(limit);
+  let offset = 0;
+  try {
+    while (true) {
+      const { value: VALUE, done: DONE } = await READER.read();
+      if (DONE) {
+        return BUFFER.subarray(0, offset);
+      }
+      if (VALUE.length > limit - offset) {
+        await READER.cancel();
+        throw new RangeError("game replay size");
+      }
+      BUFFER.set(VALUE, offset);
+      offset += VALUE.length;
+    }
+  } finally {
+    READER.releaseLock();
+  }
+}
+function decodeBytes(key, value) {
+  const RESULT = reviveBytes(key, value);
+  if (RESULT !== value && encodeBytes(key, RESULT).$bytes !== value.$bytes) {
+    throw new TypeError("game replay base64");
+  }
+  return RESULT;
+}
+async function decodeGameReplay(record) {
+  if (record?.format !== FORMAT) {
+    return record;
+  }
+  const { bytes: BYTES, data: DATA } = record;
+  if (!Number.isSafeInteger(BYTES) || BYTES < 1 || BYTES > MAX_RAW_BYTES || typeof DATA !== "string" || !DATA.length || DATA.length > MAX_REPLAY_BYTES || Object.keys(record).length !== 3 || jsonBytes(record) > MAX_REPLAY_BYTES) {
+    throw new RangeError("game replay envelope");
+  }
+  const RAW = await transform(decodeBytes("", { $bytes: DATA }), new DecompressionStream("gzip"), BYTES);
+  if (RAW.length !== BYTES) {
+    throw new RangeError("game replay length");
+  }
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(RAW), decodeBytes);
+}
+
 // modules/replay/player.js
 var PROTOCOL = 1;
 function presentation(record, describe, timeline) {
@@ -405,8 +477,10 @@ function installReplayPlayer({ describe, timeline, simulate, draw, width, height
       fail("simulation");
     }
   }
-  async function open(record) {
+  async function open(input) {
+    let record;
     try {
+      record = { ...input, replay: await decodeGameReplay(input.replay) };
       const TRACK = presentation(record, describe, timeline);
       duration = TRACK.seconds;
       self.postMessage(TRACK);
@@ -464,6 +538,7 @@ function playReplay({ adapter, replay, simulationVersion = replay?.simulationVer
   };
 }
 export {
+  decodeGameReplay,
   installReplayPlayer,
   playReplay,
   replayChanges,

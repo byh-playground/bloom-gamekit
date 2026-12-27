@@ -37,6 +37,61 @@ function jsonBytes(value) {
   return SIZE_ENCODER.encode(JSON.stringify(value ?? null, encodeBytes)).byteLength;
 }
 
+// modules/metrics/game-replay.js
+var FORMAT = "gamekit-replay-gzip-v1";
+var MAX_RAW_BYTES = 8 * 1024 * 1024;
+async function transform(bytes, stream, limit) {
+  const READER = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+  const BUFFER = new Uint8Array(limit);
+  let offset = 0;
+  try {
+    while (true) {
+      const { value: VALUE, done: DONE } = await READER.read();
+      if (DONE) {
+        return BUFFER.subarray(0, offset);
+      }
+      if (VALUE.length > limit - offset) {
+        await READER.cancel();
+        throw new RangeError("game replay size");
+      }
+      BUFFER.set(VALUE, offset);
+      offset += VALUE.length;
+    }
+  } finally {
+    READER.releaseLock();
+  }
+}
+function encodeValue(key, value) {
+  if (value instanceof Uint8Array) {
+    if (value.byteLength > MAX_RAW_BYTES) {
+      throw new RangeError("game replay bytes");
+    }
+    return encodeBytes(key, value);
+  }
+  if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer || typeof value.$bytes === "string" && Object.keys(value).length === 1) {
+    throw new TypeError("game replay JSON");
+  }
+  return value;
+}
+async function encodeGameReplay(payload) {
+  const RAW = new TextEncoder().encode(JSON.stringify(payload, encodeValue));
+  if (RAW.length > MAX_RAW_BYTES) {
+    throw new RangeError("game replay size");
+  }
+  const GZIP = await transform(RAW, new CompressionStream("gzip"), MAX_REPLAY_BYTES);
+  const RECORD = { format: FORMAT, bytes: RAW.length, data: encodeBytes("", GZIP).$bytes };
+  if (jsonBytes(RECORD) > MAX_REPLAY_BYTES) {
+    throw new RangeError("game replay encoded size");
+  }
+  return Object.freeze(RECORD);
+}
+
 // modules/metrics/index.js
 var ENCODER = new TextEncoder();
 var BODY_TYPE = "text/plain;charset=UTF-8";
@@ -154,6 +209,27 @@ var InputLogRecorder = class extends MatchRecorder {
   }
   capture() {
     return { seed: this.seed, players: this.players, replay: { seed: this.seed, frames: this.frames } };
+  }
+};
+var GameReplayRecorder = class extends MatchRecorder {
+  #replay;
+  #preparing = false;
+  async prepare(payload) {
+    if (this.#preparing || this.#replay) {
+      throw new Error("game replay already prepared");
+    }
+    this.#preparing = true;
+    try {
+      this.#replay = await encodeGameReplay(payload);
+    } finally {
+      this.#preparing = false;
+    }
+  }
+  capture() {
+    if (!this.#replay) {
+      throw new Error("await recorder.prepare(payload) before recordMatch");
+    }
+    return { ...super.capture(), replay: this.#replay };
   }
 };
 var SessionReplayRecorder = class extends MatchRecorder {
@@ -453,6 +529,7 @@ function createGameMetrics({ game, version, locale, live = false }) {
   return createMetrics({ game, version, locale, adapter: ADAPTER });
 }
 export {
+  GameReplayRecorder,
   HttpAdapter,
   InputLogRecorder,
   MAX_PLAYERS_BYTES,
