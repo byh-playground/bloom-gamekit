@@ -159,22 +159,85 @@ function tanh(x) {
   return negative ? -z : z;
 }
 
+// modules/motion-matching/motion-format.js
+var MOTION_VERSION = "bloom-motion-controller-1";
+function checkVector(a, n) {
+  if (!Array.isArray(a) || a.length !== n || !a.every(Number.isFinite)) {
+    throw new TypeError("동작 벡터 길이 또는 수치 오류");
+  }
+  return a;
+}
+function checkNames(names) {
+  if (!Array.isArray(names) || !names.length || new Set(names).size !== names.length || names.some((x) => typeof x !== "string" || !x.trim())) {
+    throw new TypeError("중복 또는 빈 이름");
+  }
+}
+function checkPose(pose, size) {
+  checkVector(pose, size * 7);
+  for (let i = 3; i < pose.length; i += 7) {
+    if (Math.abs(Math.hypot(...pose.slice(i, i + 4)) - 1) > 1e-3) {
+      throw new RangeError("회전은 단위 쿼터니언이어야 합니다");
+    }
+  }
+}
+function checkRig(rig) {
+  checkNames(rig.map((b) => b.name));
+  if (rig.length > 72) {
+    throw new RangeError("골격 크기 초과");
+  }
+  for (const [I, B] of rig.entries()) {
+    if (!Number.isInteger(B.parent) || (I === 0 ? B.parent !== -1 : B.parent < 0 || B.parent >= I)) {
+      throw new RangeError("부모가 자식보다 먼저 와야 합니다");
+    }
+    checkVector(B.anchor, 3);
+    checkPose(B.rest, 1);
+    if (![B.length, B.radius, B.mass].every((x) => Number.isFinite(x) && x > 0) || B.friction !== void 0 && (!Number.isFinite(B.friction) || B.friction < 0) || B.groups !== void 0 && (!Number.isInteger(B.groups) || B.groups < 0 || B.groups > 4294967295)) {
+      throw new RangeError("강체 규격 오류");
+    }
+  }
+}
+function features(actions, index, goal, phase) {
+  return [...actions.map((_, i) => Number(i === index)), ...goal, phase, phase * phase];
+}
+function encodePose({ basis, center }, pose) {
+  return basis.map((row) => row.reduce((sum, v, i) => sum + v * (pose[i] - center[i]), 0));
+}
+
 // modules/motion-training/index.js
-function fit(rows, width, lambda, random) {
+function fit(rows, width, lambda, random, amplitude = 1.2, phaseBank) {
   const N = rows[0].x.length, M = rows[0].y.length;
   const ARRAY = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   const AVG = (f) => rows.reduce((sum, r) => sum + f(r.x), 0) / rows.length;
   const MEAN = ARRAY(N, (i) => AVG((x) => x[i]));
   const SCALE = ARRAY(N, (i) => Math.sqrt(AVG((x) => (x[i] - MEAN[i]) * (x[i] - MEAN[i]))) || 1);
-  const HIDDEN = ARRAY(width, () => ARRAY(N + 1, () => (random() * 2 - 1) * 1.2));
+  for (let j = 0; j < N; j++) {
+    if (SCALE[j] < 1e-8) {
+      SCALE[j] = 1;
+    }
+  }
+  const HIDDEN = ARRAY(width, () => ARRAY(N + 1, () => (random() * 2 - 1) * amplitude));
+  if (phaseBank) {
+    const { count: COUNT, offset: OFFSET } = phaseBank;
+    const PER = Math.min(28, Math.floor(width * 0.7 / COUNT));
+    for (let i = 0; i < COUNT; i++) {
+      for (let j = 0; j < PER; j++) {
+        const ROW = HIDDEN[i * PER + j];
+        ROW.fill(0);
+        const P = N - 2, A = OFFSET + i, SLOPE = PER * 1.22;
+        ROW[P] = SLOPE * SCALE[P];
+        ROW[A] = (SLOPE + 7) * SCALE[A];
+        ROW[N] = SLOPE * (MEAN[P] - (j + 0.5) / PER) + (SLOPE + 7) * (MEAN[A] - 1);
+      }
+    }
+  }
   const K = width + 1;
   const MATRIX = ARRAY(K, () => new Float64Array(K + M));
-  function features(x) {
+  function features2(x) {
     const INPUT = x.map((v, i) => (v - MEAN[i]) / SCALE[i]);
     return [...HIDDEN.map((row) => tanh(INPUT.reduce((s, v, i) => s + v * row[i], row[N]))), 1];
   }
   for (const { x: X, y: Y } of rows) {
-    const H = features(X);
+    const H = features2(X);
     for (let i = 0; i < K; i++) {
       const ROW = MATRIX[i];
       for (let j = 0; j < K; j++) {
@@ -212,7 +275,7 @@ function fit(rows, width, lambda, random) {
   }
   return { mean: MEAN, scale: SCALE, hidden: HIDDEN, weights: WEIGHTS };
 }
-function trainMotion({ clips, features, channels, projector, stepper, decompressor }, { seed = 42, width = 48, lambda = 1e-3 } = {}) {
+function trainMotion({ clips, features: features2, channels, projector, stepper, decompressor }, { seed = 42, width = 48, lambda = 1e-3 } = {}) {
   if (!Number.isSafeInteger(seed) || !Number.isInteger(width) || width < 1 || width > 512 || !Number.isFinite(lambda) || lambda <= 0) {
     throw new RangeError("학습 설정 오류");
   }
@@ -231,10 +294,10 @@ function trainMotion({ clips, features, channels, projector, stepper, decompress
   return {
     version: 1,
     clips,
-    features,
+    features: features2,
     channels,
     training: { seed, width, lambda, samples: [projector.length, stepper.length, decompressor.length] },
-    projector: train(projector, features.length, 2 * COUNT),
+    projector: train(projector, features2.length, 2 * COUNT),
     stepper: train(stepper, COUNT + 2, 1),
     decompressor: train(decompressor, COUNT + 1, channels.length)
   };
@@ -257,7 +320,238 @@ function sampleClips(clips, pose, steps = 100) {
   });
   return { stepper: STEPPER, decompressor: DECOMPRESSOR };
 }
+function principal(rows, limit) {
+  const N = rows[0].length;
+  const CENTER = Array.from({ length: N }, (_, j) => rows.reduce((s, x) => s + x[j], 0) / rows.length);
+  const MATRIX = CENTER.map(() => new Float64Array(N));
+  for (const X of rows) {
+    for (let i = 0; i < N; i++) {
+      const V = (X[i] - CENTER[i]) / rows.length;
+      if (V) {
+        for (let j = 0; j < N; j++) {
+          MATRIX[i][j] += V * (X[j] - CENTER[j]);
+        }
+      }
+    }
+  }
+  const BASIS = [];
+  const VARIANCE = MATRIX.reduce((s, r, i) => s + r[i], 0);
+  let captured = 0;
+  const DOT = (x, y) => x.reduce((s, v, i) => s + v * y[i], 0);
+  for (let k = 0; k < limit; k++) {
+    let q = CENTER.map((_, i) => (Math.imul(i + 1, (k + 1) * 2654435761) >>> 0) / 2147483648 - 1);
+    for (let t = 0; t < 36; t++) {
+      q = MATRIX.map((row) => DOT(row, q));
+      for (const B of BASIS) {
+        const PROJ = DOT(q, B);
+        q = q.map((v, i) => v - PROJ * B[i]);
+      }
+      const NORM = Math.hypot(...q);
+      if (NORM < 1e-11) {
+        break;
+      }
+      q = q.map((v) => v / NORM);
+    }
+    if (Math.hypot(...q) < 0.99) {
+      break;
+    }
+    BASIS.push(q);
+    captured += DOT(
+      q,
+      MATRIX.map((row) => DOT(row, q))
+    );
+    if (captured >= VARIANCE * 0.9995) {
+      break;
+    }
+  }
+  if (!BASIS.length) {
+    throw new RangeError("동작 변화가 없는 데이터");
+  }
+  return { center: CENTER, basis: BASIS };
+}
+function trainMotionController({ rig, goals, clips }, { seed = 42, width = 128, lambda = 1e-4, latentSize = 12, reward, feedback = 0.25 } = {}) {
+  checkRig(rig);
+  checkNames(goals);
+  if (!Number.isSafeInteger(seed) || !Number.isInteger(width) || width < 4 || width > 512 || !Number.isFinite(lambda) || lambda <= 0 || !Number.isInteger(latentSize) || latentSize < 1 || latentSize > 128 || !Number.isFinite(feedback) || feedback < 0 || feedback > 1) {
+    throw new RangeError("학습 설정 오류");
+  }
+  let value = seed >>> 0;
+  function rand() {
+    value = Math.imul(1664525, value) + 1013904223 >>> 0;
+    return value / 4294967296;
+  }
+  const ACTIONS = Array.from(new Set(clips.map((c) => c.id)));
+  checkNames(ACTIONS);
+  const POSES = [];
+  const DATA = clips.map((c) => {
+    checkVector(c.goal, goals.length);
+    if (!Number.isFinite(c.durationMs) || c.durationMs <= 0 || !Array.isArray(c.frames) || c.frames.length < 3) {
+      throw new RangeError("동작 길이 또는 표본 수 오류");
+    }
+    let prev = rig.flatMap((b) => b.rest);
+    const FRAMES = c.frames.map((p) => {
+      checkPose(p, rig.length);
+      const X = p.slice();
+      for (let i = 3; i < X.length; i += 7) {
+        if (X.slice(i, i + 4).reduce((s, v, j) => s + v * prev[i + j], 0) < 0) {
+          for (let j = i; j < i + 4; j++) {
+            X[j] *= -1;
+          }
+        }
+      }
+      prev = X;
+      POSES.push(X);
+      return X;
+    });
+    return { ...c, frames: FRAMES };
+  });
+  const PCA = principal(POSES, latentSize);
+  const Z = PCA.basis.length;
+  const C = ACTIONS.length + goals.length + 2;
+  if (C + Z > 512) {
+    throw new RangeError("목표 또는 동작 수 초과");
+  }
+  const PROJECT = [], STEP = [], DECODE = [];
+  const REST = rig.flatMap((b) => b.rest);
+  const SCORE = reward ?? (({ goal, example }) => -goal.reduce((s, v, i) => s + (v - example.goal[i]) ** 2, 0));
+  for (const EX of DATA) {
+    const I = ACTIONS.indexOf(EX.id);
+    const STATES = EX.frames.map((p) => encodePose(PCA, p));
+    for (let j = 0; j < STATES.length; j++) {
+      const STATE = STATES[j];
+      DECODE.push({ x: STATE, y: EX.frames[j] });
+      const PHASE = j / (STATES.length - 1);
+      const F = features(ACTIONS, I, EX.goal, PHASE);
+      const LAST = STATES[Math.max(0, j - 1)];
+      for (let r = 0; r < 5; r++) {
+        const INPUT = LAST.map(
+          (v, k) => v + (r === 0 ? 0 : (rand() - 0.5) * (0.09 + Math.abs(STATE[k] - v) * 3))
+        );
+        STEP.push({ x: [...INPUT, ...F], y: STATE });
+      }
+    }
+  }
+  const GROUPS = ACTIONS.map((id) => DATA.filter((c) => c.id === id));
+  for (let n = 0; n < Math.max(192, DATA.length * 12); n++) {
+    const A = DATA[n % DATA.length], B = DATA[Math.floor(rand() * DATA.length)];
+    const T = n < DATA.length ? 0 : rand();
+    const GOAL = A.goal.map((v, i) => v + (B.goal[i] - v) * T);
+    const POSE = n % 3 ? REST : POSES[Math.floor(rand() * POSES.length)];
+    const CURRENT = encodePose(PCA, POSE);
+    for (const [I, GROUP] of GROUPS.entries()) {
+      let best = -Infinity, entry;
+      for (const EXAMPLE of GROUP) {
+        const S = SCORE({ goal: GOAL, example: EXAMPLE, state: CURRENT, pose: POSE, rig });
+        if (!Number.isFinite(S)) {
+          throw new TypeError("유한한 보상 필요");
+        }
+        if (S > best) {
+          best = S;
+          entry = EXAMPLE;
+        }
+      }
+      PROJECT.push({
+        x: [...features(ACTIONS, I, GOAL, 0).slice(0, -2), ...CURRENT],
+        y: [best, ...encodePose(PCA, entry.frames[0]), Math.log(entry.durationMs)]
+      });
+    }
+  }
+  const LEARN = (rows, amp = 0.42) => fit(rows, width, lambda, rand, amp);
+  const RAW = LEARN(PROJECT);
+  const DURATION = RAW.weights.at(-1);
+  const MODEL = {
+    version: MOTION_VERSION,
+    rig: structuredClone(rig),
+    goals: goals.slice(),
+    actions: ACTIONS,
+    feedback,
+    ...PCA,
+    latentSize: Z,
+    conditionSize: C,
+    querySize: C - 2 + Z,
+    poseSize: rig.length * 7,
+    training: { seed, width, lambda, frames: POSES.length },
+    duration: DURATION,
+    projector: { ...RAW, weights: RAW.weights.slice(0, -1) },
+    stepper: fit(STEP, width, lambda, rand, 0.28, { count: ACTIONS.length, offset: Z }),
+    decoder: LEARN(DECODE, 0.14)
+  };
+  return MODEL;
+}
+function tuneMotionDrive(model, {
+  clips,
+  rapier,
+  three,
+  createActor,
+  hz = 120,
+  setup,
+  reward,
+  candidates = [
+    {},
+    { positionGain: 58, leadMs: 9 },
+    { positionGain: 52, leadMs: 16 },
+    { positionGain: 62, leadMs: 21 }
+  ]
+}) {
+  if (model.version !== MOTION_VERSION || !Array.isArray(clips) || !clips.length || !Array.isArray(candidates) || !candidates.length || !Number.isFinite(hz) || hz < 15 || hz > 1e3) {
+    throw new RangeError("물리 학습 조건 오류");
+  }
+  const SCORES = [];
+  for (const DRIVE of candidates) {
+    if (!DRIVE || Object.values(DRIVE).some((v) => !Number.isFinite(v))) {
+      throw new TypeError("수치형 구동 후보만 허용합니다");
+    }
+    let total = 0;
+    for (const EX of clips) {
+      checkVector(EX.goal, model.goals.length);
+      if (!Number.isFinite(EX.durationMs) || EX.durationMs <= 0 || !EX.frames.length) {
+        throw new TypeError("평가 동작 오류");
+      }
+      for (const POSE of EX.frames) {
+        checkPose(POSE, model.rig.length);
+      }
+      const WORLD = new rapier.World({ x: 0, y: -9.81, z: 0 });
+      try {
+        WORLD.timestep = 1 / hz;
+        const ACTOR = createActor({ model, rapier, three, world: WORLD, drive: DRIVE });
+        const BEFORE = setup?.({ actor: ACTOR, world: WORLD, example: EX });
+        const CHOICE = ACTOR.start(EX.goal);
+        const COUNT = Math.ceil(EX.durationMs * hz / 1e3);
+        let score = 0;
+        for (let tick = 0; tick < COUNT; tick++) {
+          const FRAME = ACTOR.step();
+          BEFORE?.({ tick, frame: FRAME, actor: ACTOR, world: WORLD });
+          WORLD.step();
+          const EXPECTED = EX.frames[Math.round((EX.frames.length - 1) * (tick + 1) / COUNT)];
+          const ACTUAL = ACTOR.read();
+          const VALUE = reward ? reward({
+            expected: EXPECTED,
+            actual: ACTUAL,
+            frame: FRAME,
+            example: EX,
+            tick,
+            choice: CHOICE,
+            world: WORLD,
+            actor: ACTOR
+          }) : -ACTUAL.reduce((sum, v, i) => sum + (i % 7 < 3 ? (v - EXPECTED[i]) ** 2 : 0), 0) / model.rig.length;
+          if (!Number.isFinite(VALUE)) {
+            throw new TypeError("물리 보상 오류");
+          }
+          score += VALUE;
+        }
+        total += score / COUNT;
+      } finally {
+        WORLD.free();
+      }
+    }
+    SCORES.push(total / clips.length);
+  }
+  const BEST = SCORES.indexOf(Math.max(...SCORES));
+  return { model: { ...model, drive: { ...candidates[BEST] }, driveHz: hz }, scores: SCORES, best: BEST };
+}
 export {
   sampleClips,
-  trainMotion
+  trainMotion,
+  trainMotionController,
+  tuneMotionDrive
 };
