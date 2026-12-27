@@ -1,3 +1,4 @@
+import { expireReplays, replayCutoff } from './retention.js';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import {
     SCHEMA_VERSION,
@@ -636,7 +637,7 @@ export class MetricsReader extends WorkerEntrypoint {
                  SELECT m.match_id AS id, m.mode, p.build, m.recorded_at AS recordedAt, m.session_id,
                         length(CAST(m.replay AS BLOB)) AS bytes
                  FROM matches m JOIN in_range p ON p.session_id = m.session_id
-                 WHERE p.audience = ?4 AND ${HAS_REPLAY_SQL}
+                 WHERE p.audience = ?4 AND ${HAS_REPLAY_SQL} AND m.recorded_at >= ?8
                    AND (?5 IS NULL OR (m.recorded_at, m.match_id) < (?5, ?6))
                  ORDER BY m.recorded_at DESC, m.match_id DESC LIMIT ?7)
              SELECT p.id, p.mode, p.build, p.recordedAt, p.bytes, s.user_agent AS agent
@@ -651,6 +652,7 @@ export class MetricsReader extends WorkerEntrypoint {
                 POSITION?.recordedAt ?? null,
                 POSITION?.id ?? null,
                 REPLAY_PAGE + 1,
+                replayCutoff(),
             )
             .all();
         const PAGE = ITEMS.slice(0, REPLAY_PAGE).map((row) => ({ ...replayMetadata(row), bytes: row.bytes }));
@@ -664,9 +666,9 @@ export class MetricsReader extends WorkerEntrypoint {
         const ROW = await this.env.DB.prepare(
             `SELECT m.match_id AS id, m.mode, s.build, m.recorded_at AS recordedAt, s.user_agent AS agent, m.replay
              FROM matches m JOIN sessions s ON s.session_id = m.session_id
-             WHERE s.game = ?1 AND m.match_id = ?2 AND ${HAS_REPLAY_SQL}`,
+             WHERE s.game = ?1 AND m.match_id = ?2 AND ${HAS_REPLAY_SQL} AND m.recorded_at >= ?3`,
         )
-            .bind(game, id)
+            .bind(game, id, replayCutoff())
             .first();
         return ROW ? { ...replayMetadata(ROW), replay: JSON.parse(ROW.replay) } : null;
     }
@@ -682,6 +684,9 @@ export class MetricsReader extends WorkerEntrypoint {
 }
 
 export default {
+    async scheduled(_event, env) {
+        await expireReplays(env.DB);
+    },
     async fetch(request, env) {
         const URL_VALUE = new URL(request.url);
         if (request.method === 'OPTIONS') {
