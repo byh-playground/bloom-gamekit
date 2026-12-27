@@ -199,7 +199,7 @@ export function createDojang() {
             const APPROACH = INCOMING.dot(NORMAL);
             if (
                 !A.hit &&
-                A.phase > 0.18 &&
+                A.phase > 0.34 &&
                 POINT.y > 0.54 &&
                 A.phase < A.clip.contact + 0.1 &&
                 APPROACH > 0.45 &&
