@@ -106,13 +106,14 @@ await metrics.recordMatch(recorder, { winner });
 게임 CI에서 [월드 리플레이 규격 1](https://github.com/byh-playground/bloom-world/blob/main/management/replay.md)에 맞춰 배포 폴더를 갱신합니다. `entry`에는 게임이 번들한 독립 실행 Worker의 코드 문자열 또는 UTF-8 바이트를 넣습니다. 게임과 검증 함수가 사용하는 물리 엔진, 수치 구현과 규칙을 같은 빌드로 고정합니다.
 
 ```js
-import { buildReplay } from './replay-build.mjs';
+import { publishReplay } from './replay-build.mjs';
 import { readFile } from 'node:fs/promises';
 
-await buildReplay({
+await publishReplay({
     directory: new URL('./site/replay/', import.meta.url),
     gameId,
     version,
+    firstVersion, // 이 게임이 처음 재생 패키지를 게시한 버전. 이후 릴리스에서도 같은 값이다.
     simulationVersion,
     sdk,
     revision,
@@ -120,4 +121,11 @@ await buildReplay({
 });
 ```
 
-`version`은 수집 세션의 `build`와 같은 제품 버전입니다. `sdk`와 `revision`은 각각 GameKit 배포본과 게임 소스의 40자리 소문자 Git 커밋입니다. 이전 `replay/` 폴더를 보존한 상태에서 실행하세요. 도구는 이전 파일과 해시를 검증하고 중복 제품 버전을 거부합니다. 최대 8 MiB의 번들을 내용 해시 이름으로 추가한 뒤 최대 1 MiB의 `manifest.json`을 교체하고 전체 목록을 반환합니다. 경기 데이터나 관리자 인증 정보는 공개 폴더에 넣지 않습니다.
+`version`은 수집 세션의 `build`와 같은 제품 버전입니다. `sdk`와 `revision`은 각각 GameKit 배포본과 게임 소스의 40자리 소문자 Git 커밋입니다. 경기 데이터나 관리자 인증 정보는 공개 폴더에 넣지 않습니다.
+
+- **Pages 배포**에서는 `publishReplay`로 준비합니다. 이 함수는 조직의 게임 Pages 주소에서 `replay/manifest.json`과 같은 폴더의 JS 파일을 읽어 경로와 SHA-256을 확인하고, 이전 빌드까지 포함하는 폴더를 만듭니다. 게임의 CI가 이 폴더를 포함해 Pages를 게시합니다. 같은 게임의 게시는 직렬로 실행하세요.
+- **최초 도입**에서만 `version === firstVersion`일 때 목록의 404를 허용합니다. 이후에는 목록이 없거나, 다른 게임의 목록이거나, 리디렉션·요청 오류·내용 불일치가 발생하면 게시를 중단합니다.
+- **같은 버전 재배포**는 기존 번들 바이트와 `sdk`, `simulationVersion`이 모두 일치할 때만 허용합니다. 기존 `revision`을 유지합니다. 같은 버전의 게임 규칙을 바꾸지 마세요.
+- **오프라인 조립과 테스트**는 `firstVersion` 없이 `buildReplay`를 사용합니다. 네트워크 요청 없이 로컬 폴더의 목록과 파일을 검증하며 모든 중복 버전을 거부합니다.
+
+두 함수 모두 파일당 최대 8 MiB의 독립 실행 번들과 최대 1 MiB의 `manifest.json`을 사용합니다. 새 파일을 준비한 뒤 목록을 교체하고 전체 목록을 반환합니다.

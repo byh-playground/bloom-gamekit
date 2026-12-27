@@ -1,3 +1,7 @@
+## v0.80.1 (2026-12-27)
+
+- [리플레이 게시 도구](../../modules/replay/README.md)의 `publishReplay`가 게임 Pages에 게시된 빌드 목록과 파일을 검증하고 새 배포 폴더에 보존합니다. 같은 버전의 번들, GameKit 커밋 또는 시뮬레이션 버전이 바뀌면 게시를 중단합니다.
+
 ## v0.80.0 (2026-12-27)
 
 - 게임별 확정 기록을 `GameReplayRecorder`로 압축하고 분리된 Worker에서 해제합니다. `replay-build.mjs`로 규격 1 배포 목록을 만듭니다.
