@@ -4,6 +4,7 @@ import { createLatentMatcher, createMotionNetwork } from '../../index.js';
 import { CLIPS } from '../clips.js';
 import { condition } from '../taekwondo.js';
 import { pose, createRig, driveRig, HEIGHT, HZ } from '../rig.js';
+import FOOTWORK from './footwork.json' with { type: 'json' };
 import MODEL from '../strike.json' with { type: 'json' };
 
 const V = (x = 0, y = 0, z = 0) => new Vector3(x, y, z);
@@ -13,6 +14,9 @@ const UP = V(0, 1, 0),
 const LIMIT = (x, a, b) => Math.max(a, Math.min(b, x));
 const LMM = createLatentMatcher(MODEL);
 const CONTROL = createMotionNetwork(MODEL.policy, 2, 1);
+const DRIVE = createMotionNetwork(FOOTWORK.drive, 5, 2);
+const STRIDE = createMotionNetwork(FOOTWORK.stride, 7, 7);
+const BALANCE = createMotionNetwork(FOOTWORK.balance, 8, 4);
 const REST = [0.18, -0.89, 0.155, 0.04, 0, 0, 0, 0, 0, 0.6];
 const GRAVITY = 15;
 function height(y, vy, t) {
@@ -37,6 +41,7 @@ export function createDojang() {
         RAPIER.ColliderDesc.cylinder(0.8, 0.26).setMass(6).setRestitution(0.32).setCollisionGroups(0x40001),
         BAG,
     );
+    const PLANTS = [null, null];
     const ROOT = V(-0.55),
         VELOCITY = V();
     const START = pose(REST, 1);
@@ -99,8 +104,12 @@ export function createDojang() {
     }
     function step(input) {
         clock += DT;
-        if (jump > 0 && ROOT.y === 0) {
-            VELOCITY.y = 5.05;
+        const RUN = Math.min(1, Math.hypot(VELOCITY.x, VELOCITY.z) / 2.55);
+        const SUPPORT = LIMIT(lateral * 10, -1, 1);
+        const LAUNCH = jump > 0 && ROOT.y === 0;
+        if (LAUNCH) {
+            VELOCITY.y = LIMIT(DRIVE([0, 0, 1, RUN, SUPPORT])[1], 4, 5.3);
+            landing = 0;
             jump = 0;
             airCount++;
         }
@@ -112,9 +121,15 @@ export function createDojang() {
         }
         const SPEED = action ? (ROOT.y > 0 ? 1.45 : 0.74) : 2.55;
         const WANT = V(input.x, 0, input.z).clampLength(0, 1).multiplyScalar(SPEED);
-        const ACCEL = ROOT.y > 0 ? 0.065 : 0.15;
-        VELOCITY.x += (WANT.x - VELOCITY.x) * ACCEL;
-        VELOCITY.z += (WANT.z - VELOCITY.z) * ACCEL;
+        function accelerate(error) {
+            if (Math.abs(error) < 0.01) {
+                return error;
+            }
+            const DV = DRIVE([error, Number(ROOT.y > 0), 0, RUN, SUPPORT])[0];
+            return LIMIT(DV, Math.min(0, error), Math.max(0, error));
+        }
+        VELOCITY.x += accelerate(WANT.x - VELOCITY.x);
+        VELOCITY.z += accelerate(WANT.z - VELOCITY.z);
         ROOT.x = LIMIT(ROOT.x + VELOCITY.x * DT, -3.35, 3.35);
         ROOT.z = LIMIT(ROOT.z + VELOCITY.z * DT, -2.35, 2.35);
         const BAG_POS = V().copy(BAG.translation());
@@ -150,17 +165,58 @@ export function createDojang() {
         }
         const ROT = new Quaternion().setFromAxisAngle(UP, yaw);
         const MOVE = VELOCITY.clone().setY(0).applyQuaternion(ROT.clone().invert());
-        const BLEND = action ? LIMIT(Math.min(action.phase, 1 - action.phase) * 6, 0, 1) : 0;
+        const BLEND = action ? LIMIT(Math.min(action.phase * 6, (1 - action.phase) * 3.6), 0, 1) : 0;
+        // Body feedback in the character frame, measured before setting this tick's targets.
+        const LOCAL = ROT.clone().invert();
+        const OFFSET = V().copy(BODIES[1].translation()).sub(BODIES[0].translation()).applyQuaternion(LOCAL);
+        const ERROR = V().copy(BODIES[0].translation()).sub(ROOT).applyQuaternion(LOCAL);
+        const DRIFT = V().copy(BODIES[0].linvel()).sub(VELOCITY).applyQuaternion(LOCAL);
+        const [DX, DY, DZ, LEAN] =
+            landing > 0
+                ? BALANCE([
+                      landing / 0.16,
+                      LIMIT(ERROR.z, -0.18, 0.18),
+                      LIMIT(ERROR.x, -0.18, 0.18),
+                      LIMIT(ERROR.y - HEIGHT + 0.016, -0.15, 0.15),
+                      LIMIT(DRIFT.z, -3, 3),
+                      LIMIT(DRIFT.x, -3, 3),
+                      LIMIT(DRIFT.y, -5, 5),
+                      LIMIT(OFFSET.x, -0.1, 0.1),
+                  ])
+                : [0, 0, 0, 0];
+        const CORRECTION = V(DX, DY, DZ)
+            .multiplyScalar(0.1 * (1 - BLEND))
+            .applyQuaternion(ROT);
+        const STEPS = [1, -1].map((sign) =>
+            STRIDE([
+                sign * Math.sin(gait),
+                sign * Math.cos(gait),
+                MOVE.x / 2.55,
+                MOVE.z / 2.55,
+                WALK / 2.55,
+                ROOT.y,
+                VELOCITY.y / 5,
+            ]),
+        );
+        const DROP = LIMIT(STEPS[0][5], 0, 0.1) * (1 - BLEND);
+        for (const I of [3, 4, 5, 8, 9]) {
+            channels[I] = REST[I] + (channels[I] - REST[I]) * BLEND;
+        }
+        channels[3] += LEAN * 0.1 * (1 - BLEND);
+        channels[4] += SIDE * STEPS[0][6] * (1 - BLEND);
         const PARTS = pose(channels, SIDE, 0.5, (ankle, sign, attack) => {
-            const STEP = Math.sin(gait) * sign;
-            const STANCE = V(
-                0.135 * sign,
-                0.065 + 0.105 * Math.max(0, sign * Math.cos(gait)) * Math.min(1, WALK),
-                0.158 * sign,
-            ).addScaledVector(MOVE, 0.083 * STEP);
-            STANCE.y += Math.min(0.21, ROOT.y * 0.45);
+            const INDEX = sign === 1 ? 0 : 1;
+            const [X, Z, LIFT, TUCK, CONTACT] = STEPS[INDEX];
+            const STANCE = V(0.135 * sign + X, 0.065 + Math.max(0, LIFT) + DROP, 0.158 * sign + Z);
+            if (!action && ROOT.y === 0 && WALK > 0.25 && CONTACT > 0.15) {
+                PLANTS[INDEX] ??= STANCE.clone().applyQuaternion(ROT).add(ROOT);
+                const DELTA = PLANTS[INDEX].clone().sub(ROOT).applyQuaternion(LOCAL).sub(STANCE).setY(0);
+                STANCE.addScaledVector(DELTA.clampLength(0, 0.15), LIMIT(CONTACT, 0, 1));
+            } else {
+                PLANTS[INDEX] = null;
+            }
             if (!attack && ROOT.y > 0) {
-                ankle.y += Math.min(0.19, ROOT.y * 0.38);
+                ankle.y += Math.max(0, TUCK);
             }
             ankle.lerp(STANCE, 1 - BLEND);
         });
@@ -172,12 +228,13 @@ export function createDojang() {
                 [PARTS[i], PARTS[i + 3]] = [PARTS[i + 3], PARTS[i]];
             }
         }
+        const AXIS = axis();
         for (const P of PARTS) {
             P.center.applyQuaternion(ROT).add(ROOT);
-            P.center.y -= 0.016 + 0.04 * Math.sin((landing * Math.PI) / 0.16) + 0.009 * Math.sin(clock * 4);
+            P.center.y -= 0.016 + DROP;
+            P.center.add(CORRECTION);
             P.rotation.premultiply(ROT);
         }
-        const AXIS = axis();
         driveRig(BODIES, PARTS, LIMIT(CONTROL([lateral, rate])[0], -10, 10), AXIS);
         BAG.applyImpulse(
             CENTER.clone()
