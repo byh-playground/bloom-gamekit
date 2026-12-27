@@ -4,11 +4,40 @@
 
 ## 언제 쓰나
 
-기준 동작과 교사 점수에서 동작 선택·진행 속도·자세를 학습합니다.
+게임별 골격과 동작을 JSON으로 주면 Node에서 자세 압축, 동작 선택, 진행, 복원과 물리 구동값 평가를 실행합니다. [두 골격을 학습하고 검증하는 소비 코드](../motion-matching/tests/controller.e2e.mjs)는 배포 파일만 가져옵니다.
 
 ## 쓰는 모양
 
-아래는 버전 1 단일 은닉층 API입니다. 새 연구소의 학습 절차는 아래 외부 학습 절을 따릅니다.
+```js
+import { trainMotionController, tuneMotionDrive } from './motion-training.js';
+import { createMotionActor } from './motion-matching.js';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+await RAPIER.init();
+const DATA = JSON.parse(readFileSync('motion.json', 'utf8'));
+const MODEL = trainMotionController(DATA);
+const RESULT = tuneMotionDrive(MODEL, {
+    clips: DATA.clips,
+    three: THREE,
+    rapier: RAPIER,
+    createActor: createMotionActor,
+});
+writeFileSync('controller.json', JSON.stringify(RESULT.model));
+```
+
+### 입력 규격
+
+- 매 프레임은 캐릭터 기준 좌표로 나타낸 골격 순서의 평탄한 숫자 배열입니다. 몸체 하나마다 중심 x, y, z(m), 단위 쿼터니언 x, y, z, w를 넣습니다. 부모 상대 회전은 먼저 순기구학으로 변환합니다.
+- `rig`는 1~72개 캡슐입니다. 각 항목에는 고유 name, 먼저 나온 부모의 인덱스 parent(루트는 -1), 관절 위치 anchor[3], 초기 자세 rest[7], 길이 length, 반지름 radius, 질량 mass(kg)를 지정합니다. 로컬 길이 방향은 +Y입니다. 선택 항목은 Rapier 충돌 groups와 friction입니다.
+- `goals`는 목표 축 이름 배열입니다. `clips`의 각 항목은 기술 이름 id, goals 순서의 숫자 배열 goal, durationMs, 등간격 frames(3개 이상)입니다. 동일 기술에 여러 목표를 제공하면 연속 목표를 학습할 수 있습니다. 다른 골격은 다시 학습합니다.
+- 기본 선택 점수는 목표 간 음의 제곱 거리입니다. `trainMotionController(DATA, { reward({goal,example,pose,state,rig}) { return ... } })`로 바꿉니다. pose는 현재 자세, state는 그 잠재 벡터입니다. 보상은 클수록 좋습니다. seed, width, lambda, latentSize, feedback을 설정할 수 있습니다.
+- `tuneMotionDrive`는 구동 후보마다 Rapier 월드를 새로 만들어 재생합니다. 기본 점수는 강체 중심 오차의 음의 평균 제곱입니다. `setup({world,actor,example})`에서 지형을 설치하고 선택적으로 매 틱 물리 실행 전 콜백을 반환합니다. `reward({actual,expected,frame,example,choice,tick,world,actor})`로 접촉이나 비용을 채점합니다. 튜닝용 clips와 최종 검증 데이터는 분리하세요.
+
+PCA와 고정 tanh 특징, 동작별 시간 특징, 릿지 회귀를 씁니다. 투영망은 기술별 점수·진입 상태·길이, 진행망은 이전 상태와 목표에서 다음 잠재 상태, 복원망은 강체 자세를 학습합니다. 모델 파일에는 골격과 가중치가 남습니다. 물리 보상은 후보별 구동값을 고르는 데 사용합니다.
+
+### 기존 클립 API
 
 ```js
 import { sampleClips, trainMotion } from '@gamekit/motion-training';

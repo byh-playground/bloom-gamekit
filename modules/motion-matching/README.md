@@ -4,9 +4,33 @@
 
 ## 언제 쓰나
 
-[학습 모듈](../motion-training/README.md)이 만든 버전 1 JSON을 로드해 고정 틱에서 목표 자세를 계산합니다.
+[오프라인 학습](../motion-training/README.md)으로 생성한 controller.json을 고정 틱에서 실행합니다. [외부 소비 시나리오](./tests/controller.e2e.mjs)와 [태권도 관절 구동](./examples/rig.js)을 참고하세요.
 
 ## 쓰는 모양
+
+```js
+import { createMotionActor } from './motion-matching.js';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+
+await RAPIER.init();
+const MODEL = await (await fetch('./controller.json')).json();
+const WORLD = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+WORLD.timestep = 1 / MODEL.driveHz;
+const ACTOR = createMotionActor({ model: MODEL, world: WORLD, three: THREE, rapier: RAPIER });
+ACTOR.start([0.8]); // 목표가 하나인 경우
+function tick() {
+    const FRAME = ACTOR.step();
+    WORLD.step();
+    return { done: FRAME.done, pose: ACTOR.read() };
+}
+```
+
+게임 시뮬레이션 워커가 모든 캐릭터의 step을 호출하고 월드는 한 번만 전진합니다. step에 같은 규격의 목표 배열을 넣으면 진행 중 목표가 갱신됩니다. 다른 기술을 다시 고르려면 start를 호출합니다. 튜닝 생략 시 월드 주기를 직접 지정합니다(예시 120Hz). setRoot(위치, 회전)는 목표 좌표계만 갱신합니다. read는 그 좌표계의 실제 자세를 반환합니다. 제거할 때 actor.dispose(), 월드 종료 시 world.free()를 호출하세요.
+
+다른 엔진은 `createMotionController(model)`의 start(goal, pose)와 step(dtMs, pose, goal)을 사용합니다. 실제 자세를 주면 압축한 상태를 feedback 비율만큼 다음 추론에 반영합니다. 커스텀 제어기는 createMotionRig와 driveMotionRig만 사용할 수 있습니다. Rapier·Three는 소비자가 주입합니다. 자동 충돌층 설정, 점프·득점·넘어짐 등은 게임 규칙에 맞춰 설정하세요.
+
+### 기존 클립 API
 
 ```js
 import { createMatcher } from '@gamekit/motion-matching';
@@ -20,7 +44,7 @@ const POSE = MATCH.sample(NEXT);
 
 ## 쓰지 말아야 할 때
 
-관절 구동, 충돌, 득점, 입력 변환은 게임이 소유합니다. 발배구의 기존 2개 은닉층 모델은 이 형식과 다릅니다.
+월드 전진과 충돌 규칙, 득점, 입력 변환은 게임이 소유합니다. 발배구의 기존 2개 은닉층 모델은 이 형식과 다릅니다.
 
 ## 동작 신경망 연구소
 

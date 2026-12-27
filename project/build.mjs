@@ -182,6 +182,7 @@ export async function buildDistribution(root) {
             const SPRITE_PREPARATION = NAME === 'vector-assets' && INPUT === 'modules/rendering/sprite-animation.js';
             // Both artwork-independent sprite rigs and vector actors share this numeric pose format.
             const POSE_CONTRACT = NAME === 'vector-assets' && INPUT === 'modules/rendering/pose-channels.js';
+            const MOTION_FORMAT = NAME === 'motion-training' && INPUT === 'modules/motion-matching/motion-format.js';
             if (
                 !OWNED &&
                 !(MATH_CONSUMERS.has(NAME) && INPUT === 'modules/deterministic/libm.generated.js') &&
@@ -190,7 +191,8 @@ export async function buildDistribution(root) {
                 !PAINT_CONTRACT &&
                 !SURFACE_CONTRACT &&
                 !SPRITE_PREPARATION &&
-                !POSE_CONTRACT
+                !POSE_CONTRACT &&
+                !MOTION_FORMAT
             ) {
                 throw new Error(`${NAME} 소스 밖의 런타임 의존성은 허용하지 않습니다: ${INPUT}`);
             }
