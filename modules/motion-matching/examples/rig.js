@@ -12,9 +12,9 @@ const Q = (axis, radians) => new Quaternion().setFromAxisAngle(axis, radians);
 const AIM = (a, b) => new Quaternion().setFromUnitVectors(Y, b.clone().sub(a).normalize());
 function pose(channels, side) {
     const [X, H, Z, LEAN, YAW, PIVOT, POLE, ROLL, SHIFT, GUARD] = channels;
-    const TURN = Q(Y, -side * YAW);
+    const TURN = Q(Y, side * YAW);
     const BASE = V(SHIFT * 0.08, HEIGHT - 0.045 * SHIFT, -side * 0.11 * SHIFT);
-    const TORSO = Q(V(0, 0, 1), LEAN).multiply(Q(Y, -side * YAW * 0.72));
+    const TORSO = Q(V(0, 0, 1), LEAN).multiply(Q(Y, side * YAW * 0.72));
     const TOP = BASE.clone().add(Y.clone().applyQuaternion(TORSO).multiplyScalar(0.48));
     const PARTS = [];
     function add(a, b, radius, parent, rotation = AIM(a, b)) {
@@ -22,7 +22,7 @@ function pose(channels, side) {
     }
     add(BASE.clone().add(V(0, -0.08)), BASE.clone().add(V(0, 0.08)), 0.145, -1, TURN);
     add(BASE, TOP, 0.145, 0, TORSO);
-    add(TOP, TOP.clone().add(V(0, 0.27)), 0.119, 1, Q(Y, -side * 0.12 * YAW));
+    add(TOP, TOP.clone().add(V(0, 0.27)), 0.119, 1, Q(Y, side * 0.12 * YAW));
     for (const SIGN of [side, -side]) {
         const ATTACK = SIGN === side;
         const HIP = BASE.clone().add(V(0, 0, 0.1 * SIGN).applyQuaternion(TURN));

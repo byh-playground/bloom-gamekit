@@ -162,8 +162,8 @@ export function createView(canvas, onTarget) {
             { x: (2 * (e.clientX - B.left)) / B.width - 1, y: 1 - (2 * (e.clientY - B.top)) / B.height },
             CAM,
         );
-        const SIDE = Math.abs(RAY.ray.direction.z) > 0.35;
-        const N = SIDE ? V(0, 0, 1) : V(1, 0, 0);
+        const D = RAY.ray.direction;
+        const N = Math.abs(D.y) > 0.85 ? V(0, 1, 0) : Math.abs(D.z) > 0.35 ? V(0, 0, 1) : V(1, 0, 0);
         const P = RAY.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(N, PAD.position), V());
         if (P) {
             onTarget({ x: P.x, y: P.y - current.height, z: THREE.MathUtils.clamp(P.z, -0.45, 0.45) });

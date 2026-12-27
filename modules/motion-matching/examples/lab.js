@@ -26,7 +26,7 @@ function draw(i) {
     BY_ID('frame').textContent =
         result.clip.label +
         ' · ' +
-        (result.side === 1 ? '왼발' : '오른발') +
+        (result.side === -1 ? '왼발' : '오른발') +
         ' · ' +
         Math.round(F.phase * 100) +
         '% · ' +
@@ -82,7 +82,7 @@ WORKER.onmessage = ({ data }) => {
             D = document.createElement('div');
         D.className = 'row';
         D.style.setProperty('--score', Math.max(0, R.score * 100) + '%');
-        D.textContent = C.label + ' · ' + (R.side === 1 ? '왼발' : '오른발') + '  ' + R.score.toFixed(3);
+        D.textContent = C.label + ' · ' + (R.side === -1 ? '왼발' : '오른발') + '  ' + R.score.toFixed(3);
         BY_ID('scores').append(D);
     }
     const S = data.stats;

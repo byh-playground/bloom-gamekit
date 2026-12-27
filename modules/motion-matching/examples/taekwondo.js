@@ -102,7 +102,7 @@ export function attempt(model, target, load = 0.5, forced = '') {
     const MATCH = createMatcher(model);
     const RANKED = [1, -1]
         .flatMap((side) =>
-            MATCH.rank([target.x, target.y, target.z * side, side === 1 ? load : 1 - load]).map((c) => ({
+            MATCH.rank([target.x, target.y, target.z * side, side === -1 ? load : 1 - load]).map((c) => ({
                 ...c,
                 side,
             })),
@@ -154,7 +154,7 @@ export function evaluate(model) {
         const TARGET = { x: 0.32 + (i % 10) * 0.065, y: -0.12 + Math.floor(i / 10) * 0.115, z: i % 2 ? 0.16 : -0.16 };
         const RESULT = attempt(model, TARGET, 0.35);
         const SCORES = [1, -1].flatMap((side) =>
-            LABEL([TARGET.x, TARGET.y, TARGET.z * side, side === 1 ? 0.35 : 0.65]).slice(0, CLIPS.length),
+            LABEL([TARGET.x, TARGET.y, TARGET.z * side, side === -1 ? 0.35 : 0.65]).slice(0, CLIPS.length),
         );
         const BEST = SCORES.indexOf(Math.max(...SCORES));
         correct += Number(

@@ -11,6 +11,8 @@ const MODEL = train(Number(WIDTH));
 validateModel(MODEL);
 MODEL.training.recipeSha256 = createHash('sha256')
     .update(await readFile(new URL('../examples/taekwondo.js', import.meta.url)))
+    .update(await readFile(new URL('../examples/rig.js', import.meta.url)))
+    .update(await readFile(new URL('../examples/clips.js', import.meta.url)))
     .digest('hex');
 MODEL.training.metrics = evaluate(MODEL);
 await writeFile(DEST, JSON.stringify(MODEL) + '\n', { flag: 'wx' });
