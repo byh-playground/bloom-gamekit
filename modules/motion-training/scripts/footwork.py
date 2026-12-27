@@ -33,14 +33,16 @@ travel = .192*s*(1-.55*h)
 stride = train(np.c_[s,c,x,z,speed,h,v],
                np.c_[x*travel+.08*tuck,z*travel,lift*(1-h)+tuck,tuck,np.clip(-c*3+.15,0,1)*(1-h),.025*speed*c*c*(1-h),.085*speed*s*(1-h)],48)
 
-# Landing damping, counter-lean and lateral weight transfer. Inputs in metres and m/s.
+# Balance teacher predicts a bounded pelvis correction in the local body frame.
+# Input errors are relative to the moving root, so running is not a disturbance.
 t = u()*(u()<.65)
-down = signed()*5
-side,forward = signed()*.10,signed()*.10
-sv,fv = signed()*2,signed()*2
-shock = np.maximum(0,-down)
-bend = .028*np.sin(t*np.pi)**2+.009*shock
-lean = .6*forward+.023*fv-.45*bend
-shift = -.32*side-.015*sv
-balance = train(np.c_[t,down,side,forward,sv,fv],np.c_[bend,lean,shift]*10,32)
+side, forward, vertical = signed()*.18, signed()*.18, signed()*.15
+sv, fv, vv = signed()*3, signed()*3, signed()*5
+tilt = signed()*.1
+gate = np.minimum(1,t*5)
+dx = -gate*np.clip(.72*forward+.008*fv,-.10,.10)
+dz = -gate*np.clip(.72*side+.008*sv,-.10,.10)
+dy = -gate*np.clip(.65*vertical+.012*vv,-.08,.08)
+lean = gate*(.7*tilt+.025*fv)
+balance = train(np.c_[t,side,forward,vertical,sv,fv,vv,tilt],np.c_[dx,dy,dz,lean]*10,56)
 print(json.dumps(dict(drive=drive,stride=stride,balance=balance),separators=(',',':')))

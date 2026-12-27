@@ -16,7 +16,7 @@ const LMM = createLatentMatcher(MODEL);
 const CONTROL = createMotionNetwork(MODEL.policy, 2, 1);
 const DRIVE = createMotionNetwork(FOOTWORK.drive, 5, 2);
 const STRIDE = createMotionNetwork(FOOTWORK.stride, 7, 7);
-const BALANCE = createMotionNetwork(FOOTWORK.balance, 6, 3);
+const BALANCE = createMotionNetwork(FOOTWORK.balance, 8, 4);
 const REST = [0.18, -0.89, 0.155, 0.04, 0, 0, 0, 0, 0, 0.6];
 const GRAVITY = 15;
 function height(y, vy, t) {
@@ -169,15 +169,24 @@ export function createDojang() {
         // Body feedback in the character frame, measured before setting this tick's targets.
         const LOCAL = ROT.clone().invert();
         const OFFSET = V().copy(BODIES[1].translation()).sub(BODIES[0].translation()).applyQuaternion(LOCAL);
-        const DRIFT = V().copy(BODIES[1].linvel()).sub(BODIES[0].linvel()).applyQuaternion(LOCAL);
-        const [BEND, LEAN, SHIFT] = BALANCE([
-            landing / 0.16,
-            ROOT.y > 0 ? 0 : LIMIT(BODIES[0].linvel().y, -5, 5),
-            LIMIT(OFFSET.z, -0.1, 0.1),
-            LIMIT(OFFSET.x, -0.1, 0.1),
-            LIMIT(DRIFT.z, -2, 2),
-            LIMIT(DRIFT.x, -2, 2),
-        ]);
+        const ERROR = V().copy(BODIES[0].translation()).sub(ROOT).applyQuaternion(LOCAL);
+        const DRIFT = V().copy(BODIES[0].linvel()).sub(VELOCITY).applyQuaternion(LOCAL);
+        const [DX, DY, DZ, LEAN] =
+            landing > 0
+                ? BALANCE([
+                      landing / 0.16,
+                      LIMIT(ERROR.z, -0.18, 0.18),
+                      LIMIT(ERROR.x, -0.18, 0.18),
+                      LIMIT(ERROR.y - HEIGHT + 0.016, -0.15, 0.15),
+                      LIMIT(DRIFT.z, -3, 3),
+                      LIMIT(DRIFT.x, -3, 3),
+                      LIMIT(DRIFT.y, -5, 5),
+                      LIMIT(OFFSET.x, -0.1, 0.1),
+                  ])
+                : [0, 0, 0, 0];
+        const CORRECTION = V(DX, DY, DZ)
+            .multiplyScalar(0.1 * (1 - BLEND))
+            .applyQuaternion(ROT);
         const STEPS = [1, -1].map((sign) =>
             STRIDE([
                 sign * Math.sin(gait),
@@ -189,7 +198,7 @@ export function createDojang() {
                 VELOCITY.y / 5,
             ]),
         );
-        const DROP = LIMIT(BEND * 0.1 + STEPS[0][5], 0, 0.1) * (1 - BLEND);
+        const DROP = LIMIT(STEPS[0][5], 0, 0.1) * (1 - BLEND);
         for (const I of [3, 4, 5, 8, 9]) {
             channels[I] = REST[I] + (channels[I] - REST[I]) * BLEND;
         }
@@ -223,7 +232,7 @@ export function createDojang() {
         for (const P of PARTS) {
             P.center.applyQuaternion(ROT).add(ROOT);
             P.center.y -= 0.016 + DROP;
-            P.center.addScaledVector(AXIS, SHIFT * 0.1 * (1 - BLEND));
+            P.center.add(CORRECTION);
             P.rotation.premultiply(ROT);
         }
         driveRig(BODIES, PARTS, LIMIT(CONTROL([lateral, rate])[0], -10, 10), AXIS);
