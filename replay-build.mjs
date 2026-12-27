@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { URL, fileURLToPath } from "node:url";
-import { TextDecoder } from "node:util";
+import { TextDecoder, isDeepStrictEqual } from "node:util";
 import { Script } from "node:vm";
 var MAX_MANIFEST = 1024 * 1024;
 var MAX_SOURCE = 8 * 1024 * 1024;
@@ -21,7 +21,7 @@ async function read(path, limit) {
   }
   return readFile(path);
 }
-async function readManifest(root, path, game) {
+async function readManifest(path, game) {
   let bytes;
   try {
     bytes = await read(path, MAX_MANIFEST);
@@ -29,32 +29,115 @@ async function readManifest(root, path, game) {
     if (error.code !== "ENOENT") {
       throw error;
     }
-    return { protocol: 1, game, builds: {} };
+    return { manifest: { protocol: 1, game, builds: {} }, sources: /* @__PURE__ */ new Map() };
   }
+  return parseManifest(bytes, game);
+}
+function parseManifest(bytes, game) {
   const DATA = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (DATA?.protocol !== 1 || DATA.game !== game || !DATA.builds || typeof DATA.builds !== "object" || Array.isArray(DATA.builds)) {
     throw new Error("invalid replay manifest");
   }
   const SOURCES = /* @__PURE__ */ new Map();
-  for (const ITEM of Object.values(DATA.builds)) {
-    if (!COMMIT.test(ITEM?.revision) || !COMMIT.test(ITEM.sdk) || !Array.isArray(ITEM.sources) || ITEM.sources.length < 1 || ITEM.sources.length > 6) {
+  for (const [BUILD, ITEM] of Object.entries(DATA.builds)) {
+    if (!BUILD.trim() || BUILD.length > 64 || typeof ITEM?.revision !== "string" || typeof ITEM?.sdk !== "string" || !COMMIT.test(ITEM?.revision) || !COMMIT.test(ITEM.sdk) || !Array.isArray(ITEM.sources) || ITEM.sources.length < 1 || ITEM.sources.length > 6) {
       throw new Error("invalid replay build");
     }
     for (const { file: NAME, sha256: SHA256 } of ITEM.sources) {
-      if (typeof NAME !== "string" || !FILE.test(NAME) || !HASH.test(SHA256)) {
+      if (typeof NAME !== "string" || !FILE.test(NAME) || typeof SHA256 !== "string" || !HASH.test(SHA256)) {
         throw new Error("invalid replay source");
       }
-      if (!SOURCES.has(NAME)) {
-        SOURCES.set(NAME, digest(await read(join(root, NAME), MAX_SOURCE)));
-      }
-      if (SOURCES.get(NAME) !== SHA256) {
+      if (SOURCES.has(NAME) && SOURCES.get(NAME) !== SHA256) {
         throw new Error("replay source hash: " + NAME);
       }
+      SOURCES.set(NAME, SHA256);
     }
   }
-  return DATA;
+  return { manifest: DATA, sources: SOURCES };
 }
-async function buildReplay({ directory, gameId, version, simulationVersion, sdk, revision, entry }) {
+async function receive(url, limit, initial = false) {
+  const RESPONSE = await globalThis.fetch(url, {
+    credentials: "omit",
+    redirect: "error",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    signal: globalThis.AbortSignal.timeout(3e4)
+  });
+  if (RESPONSE.redirected || RESPONSE.url && RESPONSE.url !== url) {
+    throw new Error("unexpected replay URL");
+  }
+  if (RESPONSE.status === 404 && initial) {
+    await RESPONSE.body?.cancel();
+    return null;
+  }
+  const TYPE = RESPONSE.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  const VALID = limit === MAX_MANIFEST ? TYPE === "application/json" : ["text/javascript", "application/javascript"].includes(TYPE);
+  if (RESPONSE.status !== 200 || !RESPONSE.body || !VALID || Number(RESPONSE.headers.get("content-length")) > limit) {
+    await RESPONSE.body?.cancel();
+    throw new Error("unexpected replay response: " + RESPONSE.status + " " + url);
+  }
+  const CHUNKS = [];
+  let total = 0;
+  for await (const CHUNK of RESPONSE.body) {
+    total += CHUNK.byteLength;
+    if (total > limit) {
+      throw new RangeError("replay response size: " + url);
+    }
+    CHUNKS.push(CHUNK);
+  }
+  if (!total) {
+    throw new Error("empty replay response: " + url);
+  }
+  return Buffer.concat(CHUNKS, total);
+}
+async function store(root, file, content, sha) {
+  const PATH = join(root, file);
+  try {
+    await writeFile(PATH, content, { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST" || digest(await read(PATH, MAX_SOURCE)) !== sha) {
+      throw error;
+    }
+  }
+}
+function sameBuild(info, sha, sdk, simulationVersion) {
+  return info.sdk === sdk && info.simulationVersion === simulationVersion && info.sources.length === 1 && info.sources[0].sha256 === sha;
+}
+async function restore(root, local, game, version, firstVersion) {
+  const URL_ROOT = "https://byh-playground.github.io/" + game + "/replay/";
+  const BYTES = await receive(URL_ROOT + "manifest.json", MAX_MANIFEST, version === firstVersion);
+  if (!BYTES) {
+    return;
+  }
+  const { manifest: REMOTE, sources: SOURCES } = parseManifest(BYTES, game);
+  if (!SOURCES.size) {
+    throw new Error("empty published replay manifest");
+  }
+  for (const [KEY, INFO] of Object.entries(REMOTE.builds)) {
+    if (Object.hasOwn(local.builds, KEY) && KEY !== version && !isDeepStrictEqual(INFO, local.builds[KEY])) {
+      throw new Error("conflicting replay build: " + KEY);
+    }
+  }
+  for (const [NAME, SHA] of SOURCES) {
+    const CONTENT = await receive(URL_ROOT + NAME + "?sha256=" + SHA, MAX_SOURCE);
+    if (digest(CONTENT) !== SHA) {
+      throw new Error("replay source hash: " + NAME);
+    }
+    await store(root, NAME, CONTENT, SHA);
+  }
+  local.builds = { ...local.builds, ...REMOTE.builds };
+}
+async function buildReplay(options) {
+  return assemble(options);
+}
+async function publishReplay(options) {
+  const FIRST = options.firstVersion;
+  if (typeof FIRST !== "string" || !FIRST.trim() || FIRST.length > 64) {
+    throw new TypeError("replay firstVersion");
+  }
+  return assemble(options, FIRST);
+}
+async function assemble({ directory, gameId, version, simulationVersion, sdk, revision, entry }, firstVersion) {
   const ROOT = directory instanceof URL ? fileURLToPath(directory) : directory;
   if (typeof ROOT !== "string" || !ROOT || typeof gameId !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(gameId) || typeof version !== "string" || !version.trim() || version.length > 64 || typeof simulationVersion !== "string" || !simulationVersion.trim() || typeof sdk !== "string" || !COMMIT.test(sdk) || typeof revision !== "string" || !COMMIT.test(revision) || typeof entry !== "string" && !(entry instanceof Uint8Array)) {
     throw new TypeError("replay build options");
@@ -75,31 +158,38 @@ async function buildReplay({ directory, gameId, version, simulationVersion, sdk,
   await mkdir(ROOT, { recursive: true });
   await writeFile(TEMP, "", { flag: "wx" });
   try {
-    const MANIFEST = await readManifest(ROOT, PATH, gameId);
-    if (Object.hasOwn(MANIFEST.builds, version)) {
+    const { manifest: MANIFEST, sources: SOURCES } = await readManifest(PATH, gameId);
+    for (const [NAME, HASH_VALUE] of SOURCES) {
+      if (digest(await read(join(ROOT, NAME), MAX_SOURCE)) !== HASH_VALUE) {
+        throw new Error("replay source hash: " + NAME);
+      }
+    }
+    if (Object.hasOwn(MANIFEST.builds, version) && (!firstVersion || !sameBuild(MANIFEST.builds[version], SHA, sdk, simulationVersion))) {
       throw new Error("duplicate replay build: " + version);
     }
-    MANIFEST.builds = {
-      ...MANIFEST.builds,
-      [version]: {
-        productVersion: version,
-        simulationVersion,
-        revision,
-        sdk,
-        sources: [{ file: FILE_NAME, sha256: SHA }]
+    if (firstVersion) {
+      await restore(ROOT, MANIFEST, gameId, version, firstVersion);
+    }
+    if (Object.hasOwn(MANIFEST.builds, version)) {
+      if (!sameBuild(MANIFEST.builds[version], SHA, sdk, simulationVersion)) {
+        throw new Error("different replay build: " + version);
       }
-    };
+    } else {
+      await store(ROOT, FILE_NAME, CONTENT, SHA);
+      MANIFEST.builds = {
+        ...MANIFEST.builds,
+        [version]: {
+          productVersion: version,
+          simulationVersion,
+          revision,
+          sdk,
+          sources: [{ file: FILE_NAME, sha256: SHA }]
+        }
+      };
+    }
     const JSON_TEXT = JSON.stringify(MANIFEST, null, 2) + "\n";
     if (Buffer.byteLength(JSON_TEXT) > MAX_MANIFEST) {
       throw new RangeError("replay manifest size");
-    }
-    const BUNDLE = join(ROOT, FILE_NAME);
-    try {
-      await writeFile(BUNDLE, CONTENT, { flag: "wx" });
-    } catch (error) {
-      if (error.code !== "EEXIST" || digest(await read(BUNDLE, MAX_SOURCE)) !== SHA) {
-        throw error;
-      }
     }
     await writeFile(TEMP, JSON_TEXT);
     await rename(TEMP, PATH);
@@ -110,5 +200,6 @@ async function buildReplay({ directory, gameId, version, simulationVersion, sdk,
   }
 }
 export {
-  buildReplay
+  buildReplay,
+  publishReplay
 };
