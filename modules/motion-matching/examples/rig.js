@@ -10,7 +10,7 @@ export const MITT_RADIUS = 0.11;
 export const REST = V(0.18, -0.89, 0.155);
 const Q = (axis, radians) => new Quaternion().setFromAxisAngle(axis, radians);
 const AIM = (a, b) => new Quaternion().setFromUnitVectors(Y, b.clone().sub(a).normalize());
-function pose(channels, side) {
+function pose(channels, side, proportion = 0.5) {
     const [X, H, Z, LEAN, YAW, PIVOT, POLE, ROLL, SHIFT, GUARD] = channels;
     const TURN = Q(Y, side * YAW);
     const BASE = V(SHIFT * 0.08, HEIGHT - 0.045 * SHIFT, -side * 0.11 * SHIFT);
@@ -28,7 +28,7 @@ function pose(channels, side) {
         const HIP = BASE.clone().add(V(0, 0, 0.1 * SIGN).applyQuaternion(TURN));
         const ANKLE = ATTACK ? V(X, HEIGHT + H, Z * side) : V(-0.12, 0.049, -side * 0.155);
         const BEND = ATTACK ? V(1, Math.cos(POLE), side * Math.sin(POLE) * 1.7) : V(1, 0.4, -side * 0.22);
-        const IK = solveTwoBone(HIP, ANKLE, BEND, 0.47, 0.47);
+        const IK = solveTwoBone(HIP, ANKLE, BEND, 0.94 * proportion, 0.94 * (1 - proportion));
         const KNEE = V().copy(IK.joint),
             END = V().copy(IK.end);
         const I = PARTS.length;
@@ -65,7 +65,7 @@ export function simulate(samples, side, target, options = {}) {
     const WORLD = new RAPIER.World(V(0, -9.81));
     try {
         WORLD.timestep = 1 / HZ;
-        const START = pose([REST.x, REST.y, REST.z, 0, 0, 0, 0, 0, 0, 0], side);
+        const START = pose([REST.x, REST.y, REST.z, 0, 0, 0, 0, 0, 0, 0], side, options.proportion);
         const MAT = WORLD.createCollider(
             RAPIER.ColliderDesc.cuboid(4, 0.04, 4).setTranslation(0, -0.04, 0).setCollisionGroups(0x20001),
         );
@@ -124,7 +124,7 @@ export function simulate(samples, side, target, options = {}) {
                 PAD.setTranslation(V(POINT_TARGET.x, POINT_TARGET.y + HEIGHT, POINT_TARGET.z));
             }
 
-            const GOALS = pose(CHANNELS, side);
+            const GOALS = pose(CHANNELS, side, options.proportion);
             for (const [I, B] of BODIES.entries()) {
                 const GOAL = GOALS[I];
                 const DELTA = GOAL.rotation.clone().multiply(new Quaternion().copy(B.rotation()).invert());

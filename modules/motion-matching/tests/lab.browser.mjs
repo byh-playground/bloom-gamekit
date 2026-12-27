@@ -82,14 +82,12 @@ try {
         }
         assert.equal(POSES.size, 3);
         await PAGE.click('#angle');
-        await PAGE.click('#reset');
-        await PAGE.locator('#force').evaluate((el) => {
-            el.value = '-48';
-            el.dispatchEvent(new Event('change'));
-        });
-        await PAGE.getByText(/재검색 .*→/).waitFor({ timeout: 5000 });
-        await PAGE.selectOption('#task', 'ball');
+        await PAGE.click('#pushDemo');
+        await PAGE.getByText(/재검색 앞차기 → 돌려차기/).waitFor({ timeout: 5000 });
+        console.log('push', await PAGE.textContent('#stats'));
+        await PAGE.click('#ballDemo');
         await PAGE.getByText(/공 전방 속도/).waitFor({ timeout: 5000 });
+        console.log('ball', await PAGE.textContent('#stats'));
         const DOWNLOAD = PAGE.waitForEvent('download');
         await PAGE.click('#save');
         const PATH = await (await DOWNLOAD).path();

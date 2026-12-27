@@ -29,12 +29,12 @@ export function engine(model) {
     const IMPACT = model.impact ? createMotionNetwork(model.impact, 7, 1) : null;
     const POLICY = createMotionNetwork(model.policy, 2, 1);
     function attempt(target, load = 0.5, forced = '', options = {}) {
-        const { speed: SPEED = 0, feedback: FEEDBACK = true, control: CONTROL = true } = options;
-        function search(phase, error, velocity, lock) {
+        const { speed: SPEED = 0, feedback: FEEDBACK = false, control: CONTROL = true } = options;
+        function search(phase, error, velocity, lock, elapsed = 0) {
             const RANKED = [];
             for (const SIDE of lock ? [lock] : options.side ? [options.side] : [1, -1]) {
                 for (const [I, C] of CLIPS.entries()) {
-                    const Z = target.z + (SPEED * C.contact * C.durationMs) / 1000;
+                    const Z = target.z + SPEED * (elapsed + ((C.contact - phase) * C.durationMs) / 1000);
                     const Q = condition(I, phase, target.x, target.y, Z * SIDE);
                     const MATCH = LMM.project([...Q, SIDE === 1 ? 1 - load : load, error * SIDE, velocity * SIDE]);
                     if (options.power && IMPACT) {
@@ -55,7 +55,7 @@ export function engine(model) {
         const START = clip.id;
         function next({ errorZ, velocityZ }) {
             if (FEEDBACK && !queries && phase < 0.32 && (Math.abs(velocityZ) > 2.5 || Math.abs(errorZ) > 0.05)) {
-                const OPTIONS = search(phase, errorZ, velocityZ, SIDE);
+                const OPTIONS = search(phase, errorZ, velocityZ, SIDE, time / HZ);
                 choice = OPTIONS.find((c) => !forced || forced === c.id);
                 clip = CLIPS[choice.index];
                 state = choice.state;

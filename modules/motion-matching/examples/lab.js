@@ -57,6 +57,7 @@ function send(extra = {}) {
         FORCE = Number(BY_ID('force').value);
     BY_ID('forceValue').textContent = FORCE + ' N·s';
     const OPTIONS = {
+        proportion: Number(BY_ID('ratio').value),
         ball: TASK === 'ball',
         speed: TASK === 'pad' ? 0 : target.z > 0 ? -0.42 : 0.42,
         power: TASK === 'ball' && MODE !== 'off' ? 2 : 0,
@@ -72,11 +73,66 @@ function send(extra = {}) {
         ...extra,
     });
 }
+const MODES = {
+    pad: '고정 미트',
+    move: '이동 미트',
+    ball: '공 · 방향 점수 끔',
+    aim: '공 · 방향 점수 켬',
+    open: '충격 · 기본',
+    control: '충격 · 잔차',
+    loop: '충격 · 잔차 + 재검색',
+};
+function busy(value) {
+    BY_ID('bench').disabled = value;
+    document.querySelector('article').inert = value;
+}
+BY_ID('bench').onclick = () => {
+    BY_ID('report').replaceChildren();
+    busy(true);
+    WORKER.postMessage({ bench: true });
+};
+function report(data) {
+    if (data.bench === 'end') {
+        busy(false);
+        BY_ID('bench').textContent = '7종 벤치 다시 실행';
+        return;
+    }
+    const NAME = MODES[data.bench];
+    if (data.progress) {
+        BY_ID('bench').textContent = NAME + ' · ' + data.progress + '/100';
+        return;
+    }
+    const ROW = document.createElement('p');
+    const VALUE = ['ball', 'aim'].includes(data.bench)
+        ? '전방 1 m/s 초과 ' + data.forward + '회'
+        : '거리 ' + data.cm.toFixed(2) + ' cm';
+    const EXTRA = ['open', 'control', 'loop'].includes(data.bench)
+        ? ' · 몸통 RMS ' + data.rms.toFixed(2) + ' cm · 전환 ' + data.changes + '회'
+        : '';
+    ROW.textContent =
+        NAME +
+        ' · 접촉 ' +
+        data.hits +
+        '/100 · ' +
+        VALUE +
+        EXTRA +
+        ' · 기술과 발 조합 ' +
+        data.actions +
+        '/8 · P95 ' +
+        data.p95.toFixed(1) +
+        ' ms';
+    BY_ID('report').append(ROW);
+}
 function fail(message) {
+    busy(false);
     STATUS.textContent = message;
 }
 WORKER.onerror = () => fail('추론 워커 실행 실패');
 WORKER.onmessage = ({ data }) => {
+    if (data.bench) {
+        report(data);
+        return;
+    }
     if (data.failure) {
         fail(data.failure);
         return;
@@ -88,6 +144,9 @@ WORKER.onmessage = ({ data }) => {
         A.click();
         setTimeout(() => URL.revokeObjectURL(A.href), 1000);
         return;
+    }
+    if (data.loaded) {
+        BY_ID('report').replaceChildren();
     }
     result = data;
 
@@ -128,16 +187,23 @@ for (const BUTTON of document.querySelectorAll('[data-kick]')) {
     };
 }
 BY_ID('play').onclick = play;
-BY_ID('reset').onclick = () => {
+function demo(task, force) {
     target = { ...DEFAULT };
     BY_ID('depth').value = 12;
     BY_ID('load').value = 50;
-    BY_ID('force').value = 0;
-    BY_ID('task').value = 'pad';
-    BY_ID('mode').value = 'loop';
+    BY_ID('force').value = force;
+    BY_ID('task').value = task;
+    BY_ID('mode').value = force ? 'loop' : 'control';
+    if (force) {
+        target.y = 0.32;
+    }
+    BY_ID('ratio').value = '0.5';
     BY_ID('forced').value = '';
     send();
-};
+}
+BY_ID('reset').onclick = () => demo('pad', 0);
+BY_ID('pushDemo').onclick = () => demo('pad', -48);
+BY_ID('ballDemo').onclick = () => demo('ball', 0);
 BY_ID('slow').onclick = () => {
     slow = !slow;
     BY_ID('slow').textContent = slow ? '속도 ×0.25' : '속도 ×1';
@@ -156,7 +222,7 @@ TIME.oninput = () => {
         draw(Number(TIME.value));
     }
 };
-for (const ID of ['load', 'depth', 'forced', 'force', 'task', 'mode']) {
+for (const ID of ['load', 'depth', 'forced', 'force', 'task', 'mode', 'ratio']) {
     BY_ID(ID).onchange = () => send();
 }
 BY_ID('save').onclick = () => WORKER.postMessage({ save: true });

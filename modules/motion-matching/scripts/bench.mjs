@@ -1,3 +1,4 @@
+import { cases, trial } from '../examples/scenarios.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { engine } from '../examples/taekwondo.js';
@@ -45,23 +46,12 @@ for (let i = 0; i < 550; i++) {
     }
 }
 console.log('step + decode microseconds per frame (20-frame batch P95)', quantile(TIMES, 0.95));
-let seed = Number(process.argv[3] ?? 95481) >>> 0;
-function random() {
-    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-    return seed / 4294967296;
-}
-const CASES = Array.from({ length: 100 }, (_, i) => ({
-    point: { x: 0.33 + random() * 0.65, y: -0.14 + random() * 0.77, z: (random() - 0.5) * 0.5 },
-    load: random(),
-    speed: (i % 2 ? -1 : 1) * (0.17 + random() * 0.43),
-    impulse: (i % 2 ? -1 : 1) * (36 + random() * 24),
-    tick: 10 + (i % 10),
-}));
-for (const MODE of ['pad', 'move', 'ball', 'aim', 'open', 'control', 'loop']) {
+const CASES = cases(Number(process.argv[3] ?? 95481) >>> 0, 100);
+for (const MODE of ['pad', 'move', 'ball', 'aim', 'open', 'control', 'loop', 'shortThigh', 'longThigh']) {
     const MS = [],
         ERROR = [],
         ACTIONS = new Set(),
-        SPEED = [];
+        OUTGOING = [];
     let hits = 0,
         valid = 0,
         forward = 0,
@@ -70,23 +60,14 @@ for (const MODE of ['pad', 'move', 'ball', 'aim', 'open', 'control', 'loop']) {
         err = 0,
         loss = 0,
         failed = 0;
-    for (const { point: POINT, load: LOAD, speed: SPEED, impulse: IMPULSE, tick: TICK } of CASES) {
-        const BALL = ['ball', 'aim'].includes(MODE);
-        const PUSH = ['open', 'control', 'loop'].includes(MODE);
+    for (const ITEM of CASES) {
+        const TICK = ITEM.tick;
         const START = performance.now();
-        const A = RUN(POINT, LOAD, '', {
-            speed: BALL || MODE === 'move' ? SPEED : 0,
-            ball: BALL,
-            power: MODE === 'aim' ? 2 : 0,
-            impulse: PUSH ? IMPULSE : 0,
-            tick: TICK,
-            control: MODE !== 'open',
-            feedback: MODE === 'loop',
-        });
+        const A = trial(RUN, MODE, ITEM);
         MS.push(performance.now() - START);
         ERROR.push(A.error * 100);
         const VX = A.frames.at(-1).ballSpeed;
-        SPEED.push(VX);
+        OUTGOING.push(VX);
         forward += Number(VX > 1);
         switched += Number(A.clip.id !== A.start);
         queries += A.queries;
@@ -105,7 +86,7 @@ for (const MODE of ['pad', 'move', 'ball', 'aim', 'open', 'control', 'loop']) {
             hits,
             valid,
             forward,
-            medianVx: quantile(SPEED, 0.5),
+            medianVx: quantile(OUTGOING, 0.5),
             meanCm: ERROR.reduce((a, b) => a + b) / ERROR.length,
             p95Cm: quantile(ERROR, 0.95),
             rmsTorsoCm: 100 * Math.sqrt(err / (24 * CASES.length)),

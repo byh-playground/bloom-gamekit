@@ -1,3 +1,4 @@
+import { cases, trial } from './scenarios.js';
 import { READY, HEIGHT } from './rig.js';
 import { engine } from './taekwondo.js';
 import DEFAULT_MODEL from './strike.json' with { type: 'json' };
@@ -6,6 +7,46 @@ let model = DEFAULT_MODEL,
 self.onmessage = async ({ data }) => {
     try {
         await READY;
+        if (data.bench) {
+            const ITEMS = cases(918627, 100);
+            for (const MODE of ['pad', 'move', 'ball', 'aim', 'open', 'control', 'loop']) {
+                const TIMES = [],
+                    ACTIONS = new Set();
+                let hits = 0,
+                    forward = 0,
+                    err = 0,
+                    rms = 0,
+                    changes = 0;
+                for (const [I, ITEM] of ITEMS.entries()) {
+                    const START = performance.now();
+                    const A = trial(run, MODE, ITEM);
+                    TIMES.push(performance.now() - START);
+                    hits += Number(A.hit);
+                    forward += Number(A.frames.at(-1).ballSpeed > 1);
+                    changes += Number(A.start !== A.clip.id);
+                    err += A.error;
+                    ACTIONS.add(A.clip.id + A.side);
+                    for (const F of A.frames.slice(ITEM.tick, ITEM.tick + 24)) {
+                        rms += F.errorZ ** 2;
+                    }
+                    if (I % 10 === 9) {
+                        self.postMessage({ bench: MODE, progress: I + 1 });
+                    }
+                }
+                self.postMessage({
+                    bench: MODE,
+                    hits,
+                    forward,
+                    changes,
+                    cm: (100 * err) / ITEMS.length,
+                    rms: 100 * Math.sqrt(rms / (24 * ITEMS.length)),
+                    actions: ACTIONS.size,
+                    p95: TIMES.sort((a, b) => a - b)[94],
+                });
+            }
+            self.postMessage({ bench: 'end' });
+            return;
+        }
         if (data.save) {
             self.postMessage({ model });
             return;
