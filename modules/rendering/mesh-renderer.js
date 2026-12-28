@@ -16,6 +16,358 @@ import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 import { MAX_PAINT_REGIONS, packPaintRegions, validatePaintRegionData } from './paint-regions.js';
 import { MATERIAL_KIND, MATERIAL_RECORD_FLOATS, MAX_MATERIAL_SURFACES } from './yarn-material-record.js';
 import { STITCH_FIELD_SIZE, materialFragment, stitchFieldPixels } from './yarn-material.js';
+
+class MeshRendererRules {
+    static radianceChannels(rgba, site) {
+        // Linear radiance: RGB may exceed 1 for HDR bloom. A finite alpha
+        // overshoot clamps to [0,1]; NaN/Infinity and negative RGB throw.
+        return clampRgba(rgba, site);
+    }
+
+    static shader(
+        instanced,
+        partCount,
+        morphCount,
+        clipped,
+        nonScalingStroke,
+        worldMode = false,
+        poseTexture = false,
+        paintRegionCount = 0,
+        materials = false,
+        meshDetail = false,
+    ) {
+        const MATERIAL_INPUT = materials
+                ? `attribute vec4 a_material; ${instanced ? 'attribute' : 'uniform'} vec4 i_extra;
+varying vec2 v_local; varying vec4 v_material; varying highp float v_time;`
+                : '',
+            MATERIAL_OUTPUT = materials ? 'v_local=local;v_material=a_material;v_time=i_extra.x;' : '';
+        const PAINT_INPUT = paintRegionCount
+                ? `attribute float a_paintRegion;uniform vec4 u_paintRegions[${paintRegionCount + 1}];`
+                : '',
+            PAINT_COLOR = paintRegionCount
+                ? 'vec4 authored=a_color;vec4 paint=u_paintRegions[int(a_paintRegion)];authored.rgb=mix(authored.rgb,paint.rgb,paint.a);'
+                : '',
+            BASE_COLOR = paintRegionCount ? 'authored' : 'a_color';
+        const PART_POSE = partCount > 1 || poseTexture;
+        const PART_INPUTS = PART_POSE
+            ? `${partCount > 1 ? 'attribute float a_part;' : ''}uniform vec4 u_parts[${partCount * 3}];`
+            : '';
+        const PART_SETUP = PART_POSE
+            ? `int index=${partCount > 1 ? 'int(a_part)*3' : '0'};vec4 row0=u_parts[index];vec4 row1=u_parts[index+1];vec4 pose=u_parts[index+2];`
+            : '';
+        const INPUTS = ['i_row0', 'i_row1', 'i_color', 'i_params']
+            .map((name) => `${instanced ? 'attribute' : 'uniform'} vec4 ${name};`)
+            .join('\n');
+        const LOCAL = morphCount
+            ? 'a_position+a_morph.xy*(i_params.x' +
+              (PART_POSE ? '+pose.x' : '') +
+              ')' +
+              (morphCount > 1 ? '+a_morph.zw*(i_params.y' + (PART_POSE ? '+pose.y' : '') + ')' : '')
+            : 'a_position';
+        const STROKE_INPUTS = nonScalingStroke ? 'attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;' : '';
+        const STROKE_VARYING = clipped && nonScalingStroke ? 'uniform mat3 u_inverseProjection;' : '';
+        const STROKE_POSITION = nonScalingStroke
+            ? `
+vec2 tangentLocal=local+a_stroke.xy;
+vec2 tangentPart=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(tangentLocal,1.0)),dot(row1.xyz,vec3(tangentLocal,1.0)))' : 'tangentLocal'};
+vec2 tangentWorld=vec2(dot(i_row0.xyz,vec3(tangentPart,1.0)),dot(i_row1.xyz,vec3(tangentPart,1.0)));
+vec3 tangentProjected=u_projection*vec3(tangentWorld,1.0);
+vec2 tangent=(tangentProjected.xy/tangentProjected.z-projected.xy/projected.z)*u_strokeViewportSize*0.5;float tangentLength=length(tangent);
+if(dot(a_stroke.xy,a_stroke.xy)>0.5){
+  if(tangentLength<0.000001){projected.z=0.0;}
+  else{
+    tangent/=tangentLength;vec2 normal=vec2(-tangent.y,tangent.x);
+    vec2 pxOffset=tangent*a_stroke.z+normal*a_stroke.w;
+    vec2 clipOffset=pxOffset*2.0/u_strokeViewportSize;
+    projected.xy+=clipOffset*projected.z;
+    ${clipped ? 'vec3 clippedWorld=u_inverseProjection*vec3(projected.xy,projected.z);v_position=clippedWorld.xy/clippedWorld.z;' : ''}
+  }
+}`
+            : '';
+        if (worldMode) {
+            const WORLD_INPUTS = ['i_row0', 'i_row1', 'i_row2', 'i_params']
+                .map((name) => `${instanced ? 'attribute' : 'uniform'} vec4 ${name};`)
+                .join('\n');
+            const WORLD_STROKE_INPUTS = nonScalingStroke
+                ? 'attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;' +
+                  (clipped ? 'uniform mat4 u_inverseViewProjection;' : '')
+                : '';
+            const WORLD_STROKE = nonScalingStroke
+                ? `
+vec2 tangentLocal=local+a_stroke.xy;
+vec2 tangentPlane=${partCount > 1 ? 'vec2(dot(row0.xyz,vec3(tangentLocal,1.0)),dot(row1.xyz,vec3(tangentLocal,1.0)))' : 'tangentLocal'};
+vec3 tangentWorld=vec3(dot(i_row0.xyz,vec3(tangentPlane,1.0)),dot(i_row1.xyz,vec3(tangentPlane,1.0)),dot(i_row2.xyz,vec3(tangentPlane,1.0)));
+vec4 tangentProjected=u_viewProjection*vec4(tangentWorld,1.0);vec2 tangent=(tangentProjected.xy/tangentProjected.w-projected.xy/projected.w)*u_strokeViewportSize*0.5;float tangentLength=length(tangent);
+if(dot(a_stroke.xy,a_stroke.xy)>0.5){
+  if(tangentLength<0.000001){projected.w=0.0;}
+  else{tangent/=tangentLength;vec2 normal=vec2(-tangent.y,tangent.x);vec2 pxOffset=tangent*a_stroke.z+normal*a_stroke.w;
+    projected.xy+=pxOffset*2.0/u_strokeViewportSize*projected.w;${clipped ? 'vec4 clippedWorld=u_inverseViewProjection*projected;v_position=clippedWorld.xy/clippedWorld.w;' : ''}}
+}`
+                : '';
+            return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? 'attribute vec4 a_morph;' : ''} ${PART_INPUTS}
+${WORLD_INPUTS}${WORLD_STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
+uniform mat4 u_viewProjection; uniform vec4 u_color; varying vec4 v_color; ${meshDetail ? 'varying vec3 v_detail;' : ''} ${clipped ? 'varying vec2 v_position;' : ''}
+void main(){${PART_SETUP}
+vec2 local=${LOCAL};${meshDetail ? 'v_detail=vec3(local,max(i_row1.w,i_row2.w));' : ''}${MATERIAL_OUTPUT}vec2 plane=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))' : 'local'};
+vec3 world=vec3(dot(i_row0.xyz,vec3(plane,1.0)),dot(i_row1.xyz,vec3(plane,1.0)),dot(i_row2.xyz,vec3(plane,1.0)));
+vec4 projected=u_viewProjection*vec4(world,1.0);${clipped ? 'v_position=world.xy;' : ''}${WORLD_STROKE}
+projected.z+=(i_params.w+${PART_POSE ? 'pose.w' : '0.0'})*projected.w;gl_Position=projected;
+${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*u_color,u_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? '*pose.z' : ''};color.rgb=mix(color.rgb,vec3(1.0),i_row2.w);v_color=vec4(color.rgb*color.a,color.a);
+}`;
+        }
+        return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? 'attribute vec4 a_morph;' : ''} ${PART_INPUTS}
+${INPUTS}${STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
+uniform mat3 u_projection; varying vec4 v_color; ${meshDetail ? 'varying vec3 v_detail;' : ''} ${clipped ? 'varying vec2 v_position;' : ''}${STROKE_VARYING}
+void main(){${PART_SETUP}
+vec2 local=${LOCAL};${meshDetail ? 'v_detail=vec3(local,max(i_row1.w,i_params.z));' : ''}${MATERIAL_OUTPUT}vec2 p=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))' : 'local'};
+vec2 world=vec2(dot(i_row0.xyz,vec3(p,1.0)),dot(i_row1.xyz,vec3(p,1.0)));
+vec3 projected=u_projection*vec3(world,1.0);${clipped ? 'v_position=world;' : ''}${STROKE_POSITION}
+gl_Position=vec4(projected.xy,(i_params.w+${PART_POSE ? 'pose.w' : '0.0'})*projected.z,projected.z);
+${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*i_color,i_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? '*pose.z' : ''};
+color.rgb=mix(color.rgb,vec3(1.0),i_params.z);v_color=vec4(color.rgb*color.a,color.a);}`;
+    }
+
+    static fragment(maxPlanes, clipped, meshDetail = false) {
+        const DETAIL = meshDetail ? MESH_DETAIL : '';
+        const COLOR = meshDetail ? 'shadeMeshDetail(v_color)' : 'v_color';
+        if (!clipped) {
+            return `precision mediump float;varying vec4 v_color;${DETAIL}void main(){gl_FragColor=${COLOR};}`;
+        }
+        return `precision mediump float; varying vec4 v_color; varying vec2 v_position;
+uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;${DETAIL}
+void main(){for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}gl_FragColor=${COLOR};}`;
+    }
+
+    // Hidden pose parts and transparent material texels must not occlude other objects. Keep the ordinary colour
+    // contract unchanged when depth writes are disabled, including copy/source-in blends and shader surfaces.
+    static depthFragment(source) {
+        return `uniform float u_depthWrite;
+${source.replace(/void main\(\)\s*\{/, 'void shade(){')}
+void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
+    }
+
+    static poseTextureShader(source) {
+        return source
+            .replace(/uniform vec4 u_parts\[\d+\];/, 'uniform sampler2D u_poseTexture;')
+            .replace(
+                /(int index=(?:int\(a_part\)\*3|0);)vec4 row0=u_parts\[index\];vec4 row1=u_parts\[index\+1\];vec4 pose=u_parts\[index\+2\];/,
+                '$1int poseRow=int(-i_params.x-1.0);vec4 row0=texelFetch(u_poseTexture,ivec2(index,poseRow),0);vec4 row1=texelFetch(u_poseTexture,ivec2(index+1,poseRow),0);vec4 pose=texelFetch(u_poseTexture,ivec2(index+2,poseRow),0);',
+            )
+            .replaceAll('(i_params.x+pose.x)', '(pose.x)')
+            .replaceAll('(i_params.y+pose.y)', '(pose.y)');
+    }
+
+    static poseProgramShader(source) {
+        return source
+            .replace(/uniform vec4 u_parts\[\d+\];/, POSE_PROGRAM_FUNCTIONS)
+            .replace(
+                /int index=(int\(a_part\)\*3|0);vec4 row0=u_parts\[index\];vec4 row1=u_parts\[index\+1\];vec4 pose=u_parts\[index\+2\];/,
+                (_match, expression) =>
+                    `int poseRow=int(-i_params.x-1.0);vec4 row0;vec4 row1;vec4 pose;poseEval(${expression === '0' ? '0' : expression.slice(0, -2)},poseRow,row0,row1,pose);`,
+            )
+            .replaceAll('(i_params.x+pose.x)', '(pose.x)')
+            .replaceAll('(i_params.y+pose.y)', '(pose.y)');
+    }
+
+    // One startup/context-restore conversion, never a palette-specific geometry or per-frame upload. The optional
+    // per-vertex streams follow the 11 authored floats: the paint region id, then the four material floats.
+    static gpuVertexStream(vertices, regions, materials) {
+        if (!regions && !materials) {
+            return vertices;
+        }
+        const COUNT = vertices.length / 11,
+            STRIDE = 11 + (regions ? 1 : 0) + (materials ? MATERIAL_VERTEX_FLOATS : 0);
+        const PACKED = new Float32Array(COUNT * STRIDE);
+        for (let index = 0; index < COUNT; index++) {
+            const AT = index * STRIDE;
+            PACKED.set(vertices.subarray(index * 11, index * 11 + 11), AT);
+            let next = AT + 11;
+            if (regions) {
+                PACKED[next++] = regions[index];
+            }
+            if (materials) {
+                PACKED.set(
+                    materials.subarray(index * MATERIAL_VERTEX_FLOATS, (index + 1) * MATERIAL_VERTEX_FLOATS),
+                    next,
+                );
+            }
+        }
+        return PACKED;
+    }
+
+    static finiteArray(value, size, name) {
+        if (!value || value.length !== size) {
+            throw new TypeError(`${name}: ${size} finite numbers required`);
+        }
+        for (let i = 0; i < size; i++) {
+            if (!Number.isFinite(value[i])) {
+                throw new TypeError(`${name}: ${size} finite numbers required`);
+            }
+        }
+    }
+
+    static affineMatrix4(value, name) {
+        MeshRendererRules.finiteArray(value, 16, name);
+        if (
+            Math.abs(value[3]) > 1e-7 ||
+            Math.abs(value[7]) > 1e-7 ||
+            Math.abs(value[11]) > 1e-7 ||
+            Math.abs(value[15] - 1) > 1e-7
+        ) {
+            throw new TypeError(`${name} must be an affine column-major 4x4 matrix`);
+        }
+    }
+
+    static invertMatrix4(matrix) {
+        const ROWS = Array.from(
+            {
+                length: 4,
+            },
+            (_, row) => [
+                matrix[row],
+                matrix[4 + row],
+                matrix[8 + row],
+                matrix[12 + row],
+                ...(row === 0 ? [1, 0, 0, 0] : row === 1 ? [0, 1, 0, 0] : row === 2 ? [0, 0, 1, 0] : [0, 0, 0, 1]),
+            ],
+        );
+        for (let column = 0; column < 4; column++) {
+            let pivot = column;
+            for (let row = column + 1; row < 4; row++) {
+                if (Math.abs(ROWS[row][column]) > Math.abs(ROWS[pivot][column])) {
+                    pivot = row;
+                }
+            }
+            if (!Number.isFinite(ROWS[pivot][column]) || Math.abs(ROWS[pivot][column]) < 1e-12) {
+                throw new RangeError('Clipped non-scaling strokes require an invertible viewProjection');
+            }
+            [ROWS[column], ROWS[pivot]] = [ROWS[pivot], ROWS[column]];
+            const DIVISOR = ROWS[column][column];
+            for (let j = 0; j < 8; j++) {
+                ROWS[column][j] /= DIVISOR;
+            }
+            for (let row = 0; row < 4; row++) {
+                if (row !== column) {
+                    const SCALE = ROWS[row][column];
+                    for (let j = 0; j < 8; j++) {
+                        ROWS[row][j] -= SCALE * ROWS[column][j];
+                    }
+                }
+            }
+        }
+        const INVERSE = new Float32Array(16);
+        for (let row = 0; row < 4; row++) {
+            for (let column = 0; column < 4; column++) {
+                INVERSE[column * 4 + row] = ROWS[row][column + 4];
+            }
+        }
+        return INVERSE;
+    }
+
+    static invertProjection(projection) {
+        const [A_LOCAL, D_LOCAL, G_LOCAL, B_LOCAL, E_LOCAL, H_LOCAL, C_LOCAL, F_LOCAL, I_LOCAL] = projection;
+        const A = E_LOCAL * I_LOCAL - F_LOCAL * H_LOCAL,
+            B = F_LOCAL * G_LOCAL - D_LOCAL * I_LOCAL,
+            C = D_LOCAL * H_LOCAL - E_LOCAL * G_LOCAL,
+            D = C_LOCAL * H_LOCAL - B_LOCAL * I_LOCAL,
+            E = A_LOCAL * I_LOCAL - C_LOCAL * G_LOCAL,
+            F = B_LOCAL * G_LOCAL - A_LOCAL * H_LOCAL,
+            G = B_LOCAL * F_LOCAL - C_LOCAL * E_LOCAL,
+            H = C_LOCAL * D_LOCAL - A_LOCAL * F_LOCAL,
+            I = A_LOCAL * E_LOCAL - B_LOCAL * D_LOCAL;
+        const DETERMINANT = A_LOCAL * A + B_LOCAL * B + C_LOCAL * C;
+        if (!Number.isFinite(DETERMINANT) || Math.abs(DETERMINANT) < 1e-12) {
+            throw new RangeError('Non-scaling strokes require an invertible projection');
+        }
+        return Float32Array.from([A, B, C, D, E, F, G, H, I], (value) => value / DETERMINANT);
+    }
+
+    static packParts(parts, count, output) {
+        if (parts !== null && (!Array.isArray(parts) || parts.length !== count)) {
+            throw new TypeError('One pose per authored mesh part required');
+        }
+        for (let i = 0; i < count; i++) {
+            const PART = parts?.[i],
+                M = PART?.transform ?? IDENTITY,
+                MORPH = PART?.morph ?? ZERO_MORPH;
+            MeshRendererRules.finiteArray(M, 6, 'part transform');
+            MeshRendererRules.finiteArray(MORPH, 2, 'part morph');
+            const OPACITY = clampAlpha(PART?.opacity ?? 1, 'mesh part opacity');
+            const AT = i * 12;
+            output[AT] = M[0];
+            output[AT + 1] = M[2];
+            output[AT + 2] = M[4];
+            output[AT + 3] = 0;
+            output[AT + 4] = M[1];
+            output[AT + 5] = M[3];
+            output[AT + 6] = M[5];
+            output[AT + 7] = 0;
+            const DEPTH = PART?.depth ?? 0;
+            if (!Number.isFinite(DEPTH) || DEPTH < -1 || DEPTH > 1) {
+                throw new RangeError('part depth must be in [-1,1]');
+            }
+            output[AT + 8] = MORPH[0];
+            output[AT + 9] = MORPH[1];
+            output[AT + 10] = PART?.visible === false ? 0 : OPACITY;
+            output[AT + 11] = DEPTH;
+        }
+    }
+
+    static meshPartBounds(vertices, partCount, morphCount) {
+        const BOUNDS = Array.from(
+            {
+                length: partCount,
+            },
+            () => ({
+                minX: Infinity,
+                minY: Infinity,
+                maxX: -Infinity,
+                maxY: -Infinity,
+                minDx0: Infinity,
+                minDy0: Infinity,
+                maxDx0: -Infinity,
+                maxDy0: -Infinity,
+                minDx1: Infinity,
+                minDy1: Infinity,
+                maxDx1: -Infinity,
+                maxDy1: -Infinity,
+            }),
+        );
+        for (let at = 0; at < vertices.length; at += 11) {
+            const BOUND = BOUNDS[vertices[at + 10]],
+                X = vertices[at],
+                Y = vertices[at + 1];
+            BOUND.minX = Math.min(BOUND.minX, X);
+            BOUND.maxX = Math.max(BOUND.maxX, X);
+            BOUND.minY = Math.min(BOUND.minY, Y);
+            BOUND.maxY = Math.max(BOUND.maxY, Y);
+            const DX0 = morphCount > 0 ? vertices[at + 6] : 0,
+                DY0 = morphCount > 0 ? vertices[at + 7] : 0;
+            const DX1 = morphCount > 1 ? vertices[at + 8] : 0,
+                DY1 = morphCount > 1 ? vertices[at + 9] : 0;
+            BOUND.minDx0 = Math.min(BOUND.minDx0, DX0);
+            BOUND.maxDx0 = Math.max(BOUND.maxDx0, DX0);
+            BOUND.minDy0 = Math.min(BOUND.minDy0, DY0);
+            BOUND.maxDy0 = Math.max(BOUND.maxDy0, DY0);
+            BOUND.minDx1 = Math.min(BOUND.minDx1, DX1);
+            BOUND.maxDx1 = Math.max(BOUND.maxDx1, DX1);
+            BOUND.minDy1 = Math.min(BOUND.minDy1, DY1);
+            BOUND.maxDy1 = Math.max(BOUND.maxDy1, DY1);
+        }
+        for (const BOUND of BOUNDS) {
+            if (!Number.isFinite(BOUND.minX)) {
+                BOUND.minX = BOUND.minY = BOUND.maxX = BOUND.maxY = 0;
+            }
+            for (const KEY of ['minDx0', 'minDy0', 'maxDx0', 'maxDy0', 'minDx1', 'minDy1', 'maxDx1', 'maxDy1']) {
+                if (!Number.isFinite(BOUND[KEY])) {
+                    BOUND[KEY] = 0;
+                }
+            }
+        }
+        return BOUNDS;
+    }
+}
+
 const IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
 const ZERO_MORPH = Object.freeze([0, 0]);
 const WHITE = Object.freeze([1, 1, 1, 1]);
@@ -68,339 +420,6 @@ const PLAIN_INSTANCE_UNIFORMS = Object.freeze(['i_row0', 'i_row1', 'i_color', 'i
 const WORLD_INSTANCE_UNIFORMS = Object.freeze(['i_row0', 'i_row1', 'i_row2', 'i_params']);
 const PLAIN_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...PLAIN_INSTANCE_UNIFORMS, 'i_extra']);
 const WORLD_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...WORLD_INSTANCE_UNIFORMS, 'i_extra']);
-function radianceChannels(rgba, site) {
-    // Linear radiance: RGB may exceed 1 for HDR bloom. A finite alpha
-    // overshoot clamps to [0,1]; NaN/Infinity and negative RGB throw.
-    return clampRgba(rgba, site);
-}
-function shader(
-    instanced,
-    partCount,
-    morphCount,
-    clipped,
-    nonScalingStroke,
-    worldMode = false,
-    poseTexture = false,
-    paintRegionCount = 0,
-    materials = false,
-    meshDetail = false,
-) {
-    const MATERIAL_INPUT = materials
-            ? `attribute vec4 a_material; ${instanced ? 'attribute' : 'uniform'} vec4 i_extra;
-varying vec2 v_local; varying vec4 v_material; varying highp float v_time;`
-            : '',
-        MATERIAL_OUTPUT = materials ? 'v_local=local;v_material=a_material;v_time=i_extra.x;' : '';
-    const PAINT_INPUT = paintRegionCount
-            ? `attribute float a_paintRegion;uniform vec4 u_paintRegions[${paintRegionCount + 1}];`
-            : '',
-        PAINT_COLOR = paintRegionCount
-            ? 'vec4 authored=a_color;vec4 paint=u_paintRegions[int(a_paintRegion)];authored.rgb=mix(authored.rgb,paint.rgb,paint.a);'
-            : '',
-        BASE_COLOR = paintRegionCount ? 'authored' : 'a_color';
-    const PART_POSE = partCount > 1 || poseTexture;
-    const PART_INPUTS = PART_POSE
-        ? `${partCount > 1 ? 'attribute float a_part;' : ''}uniform vec4 u_parts[${partCount * 3}];`
-        : '';
-    const PART_SETUP = PART_POSE
-        ? `int index=${partCount > 1 ? 'int(a_part)*3' : '0'};vec4 row0=u_parts[index];vec4 row1=u_parts[index+1];vec4 pose=u_parts[index+2];`
-        : '';
-    const INPUTS = ['i_row0', 'i_row1', 'i_color', 'i_params']
-        .map((name) => `${instanced ? 'attribute' : 'uniform'} vec4 ${name};`)
-        .join('\n');
-    const LOCAL = morphCount
-        ? 'a_position+a_morph.xy*(i_params.x' +
-          (PART_POSE ? '+pose.x' : '') +
-          ')' +
-          (morphCount > 1 ? '+a_morph.zw*(i_params.y' + (PART_POSE ? '+pose.y' : '') + ')' : '')
-        : 'a_position';
-    const STROKE_INPUTS = nonScalingStroke ? 'attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;' : '';
-    const STROKE_VARYING = clipped && nonScalingStroke ? 'uniform mat3 u_inverseProjection;' : '';
-    const STROKE_POSITION = nonScalingStroke
-        ? `
-vec2 tangentLocal=local+a_stroke.xy;
-vec2 tangentPart=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(tangentLocal,1.0)),dot(row1.xyz,vec3(tangentLocal,1.0)))' : 'tangentLocal'};
-vec2 tangentWorld=vec2(dot(i_row0.xyz,vec3(tangentPart,1.0)),dot(i_row1.xyz,vec3(tangentPart,1.0)));
-vec3 tangentProjected=u_projection*vec3(tangentWorld,1.0);
-vec2 tangent=(tangentProjected.xy/tangentProjected.z-projected.xy/projected.z)*u_strokeViewportSize*0.5;float tangentLength=length(tangent);
-if(dot(a_stroke.xy,a_stroke.xy)>0.5){
-  if(tangentLength<0.000001){projected.z=0.0;}
-  else{
-    tangent/=tangentLength;vec2 normal=vec2(-tangent.y,tangent.x);
-    vec2 pxOffset=tangent*a_stroke.z+normal*a_stroke.w;
-    vec2 clipOffset=pxOffset*2.0/u_strokeViewportSize;
-    projected.xy+=clipOffset*projected.z;
-    ${clipped ? 'vec3 clippedWorld=u_inverseProjection*vec3(projected.xy,projected.z);v_position=clippedWorld.xy/clippedWorld.z;' : ''}
-  }
-}`
-        : '';
-    if (worldMode) {
-        const WORLD_INPUTS = ['i_row0', 'i_row1', 'i_row2', 'i_params']
-            .map((name) => `${instanced ? 'attribute' : 'uniform'} vec4 ${name};`)
-            .join('\n');
-        const WORLD_STROKE_INPUTS = nonScalingStroke
-            ? 'attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;' +
-              (clipped ? 'uniform mat4 u_inverseViewProjection;' : '')
-            : '';
-        const WORLD_STROKE = nonScalingStroke
-            ? `
-vec2 tangentLocal=local+a_stroke.xy;
-vec2 tangentPlane=${partCount > 1 ? 'vec2(dot(row0.xyz,vec3(tangentLocal,1.0)),dot(row1.xyz,vec3(tangentLocal,1.0)))' : 'tangentLocal'};
-vec3 tangentWorld=vec3(dot(i_row0.xyz,vec3(tangentPlane,1.0)),dot(i_row1.xyz,vec3(tangentPlane,1.0)),dot(i_row2.xyz,vec3(tangentPlane,1.0)));
-vec4 tangentProjected=u_viewProjection*vec4(tangentWorld,1.0);vec2 tangent=(tangentProjected.xy/tangentProjected.w-projected.xy/projected.w)*u_strokeViewportSize*0.5;float tangentLength=length(tangent);
-if(dot(a_stroke.xy,a_stroke.xy)>0.5){
-  if(tangentLength<0.000001){projected.w=0.0;}
-  else{tangent/=tangentLength;vec2 normal=vec2(-tangent.y,tangent.x);vec2 pxOffset=tangent*a_stroke.z+normal*a_stroke.w;
-    projected.xy+=pxOffset*2.0/u_strokeViewportSize*projected.w;${clipped ? 'vec4 clippedWorld=u_inverseViewProjection*projected;v_position=clippedWorld.xy/clippedWorld.w;' : ''}}
-}`
-            : '';
-        return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? 'attribute vec4 a_morph;' : ''} ${PART_INPUTS}
-${WORLD_INPUTS}${WORLD_STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
-uniform mat4 u_viewProjection; uniform vec4 u_color; varying vec4 v_color; ${meshDetail ? 'varying vec3 v_detail;' : ''} ${clipped ? 'varying vec2 v_position;' : ''}
-void main(){${PART_SETUP}
-vec2 local=${LOCAL};${meshDetail ? 'v_detail=vec3(local,max(i_row1.w,i_row2.w));' : ''}${MATERIAL_OUTPUT}vec2 plane=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))' : 'local'};
-vec3 world=vec3(dot(i_row0.xyz,vec3(plane,1.0)),dot(i_row1.xyz,vec3(plane,1.0)),dot(i_row2.xyz,vec3(plane,1.0)));
-vec4 projected=u_viewProjection*vec4(world,1.0);${clipped ? 'v_position=world.xy;' : ''}${WORLD_STROKE}
-projected.z+=(i_params.w+${PART_POSE ? 'pose.w' : '0.0'})*projected.w;gl_Position=projected;
-${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*u_color,u_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? '*pose.z' : ''};color.rgb=mix(color.rgb,vec3(1.0),i_row2.w);v_color=vec4(color.rgb*color.a,color.a);
-}`;
-    }
-    return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? 'attribute vec4 a_morph;' : ''} ${PART_INPUTS}
-${INPUTS}${STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
-uniform mat3 u_projection; varying vec4 v_color; ${meshDetail ? 'varying vec3 v_detail;' : ''} ${clipped ? 'varying vec2 v_position;' : ''}${STROKE_VARYING}
-void main(){${PART_SETUP}
-vec2 local=${LOCAL};${meshDetail ? 'v_detail=vec3(local,max(i_row1.w,i_params.z));' : ''}${MATERIAL_OUTPUT}vec2 p=${PART_POSE ? 'vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))' : 'local'};
-vec2 world=vec2(dot(i_row0.xyz,vec3(p,1.0)),dot(i_row1.xyz,vec3(p,1.0)));
-vec3 projected=u_projection*vec3(world,1.0);${clipped ? 'v_position=world;' : ''}${STROKE_POSITION}
-gl_Position=vec4(projected.xy,(i_params.w+${PART_POSE ? 'pose.w' : '0.0'})*projected.z,projected.z);
-${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*i_color,i_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? '*pose.z' : ''};
-color.rgb=mix(color.rgb,vec3(1.0),i_params.z);v_color=vec4(color.rgb*color.a,color.a);}`;
-}
-function fragment(maxPlanes, clipped, meshDetail = false) {
-    const DETAIL = meshDetail ? MESH_DETAIL : '';
-    const COLOR = meshDetail ? 'shadeMeshDetail(v_color)' : 'v_color';
-    if (!clipped) {
-        return `precision mediump float;varying vec4 v_color;${DETAIL}void main(){gl_FragColor=${COLOR};}`;
-    }
-    return `precision mediump float; varying vec4 v_color; varying vec2 v_position;
-uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;${DETAIL}
-void main(){for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}gl_FragColor=${COLOR};}`;
-}
-// Hidden pose parts and transparent material texels must not occlude other objects. Keep the ordinary colour
-// contract unchanged when depth writes are disabled, including copy/source-in blends and shader surfaces.
-function depthFragment(source) {
-    return `uniform float u_depthWrite;
-${source.replace(/void main\(\)\s*\{/, 'void shade(){')}
-void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
-}
-function poseTextureShader(source) {
-    return source
-        .replace(/uniform vec4 u_parts\[\d+\];/, 'uniform sampler2D u_poseTexture;')
-        .replace(
-            /(int index=(?:int\(a_part\)\*3|0);)vec4 row0=u_parts\[index\];vec4 row1=u_parts\[index\+1\];vec4 pose=u_parts\[index\+2\];/,
-            '$1int poseRow=int(-i_params.x-1.0);vec4 row0=texelFetch(u_poseTexture,ivec2(index,poseRow),0);vec4 row1=texelFetch(u_poseTexture,ivec2(index+1,poseRow),0);vec4 pose=texelFetch(u_poseTexture,ivec2(index+2,poseRow),0);',
-        )
-        .replaceAll('(i_params.x+pose.x)', '(pose.x)')
-        .replaceAll('(i_params.y+pose.y)', '(pose.y)');
-}
-function poseProgramShader(source) {
-    return source
-        .replace(/uniform vec4 u_parts\[\d+\];/, POSE_PROGRAM_FUNCTIONS)
-        .replace(
-            /int index=(int\(a_part\)\*3|0);vec4 row0=u_parts\[index\];vec4 row1=u_parts\[index\+1\];vec4 pose=u_parts\[index\+2\];/,
-            (_match, expression) =>
-                `int poseRow=int(-i_params.x-1.0);vec4 row0;vec4 row1;vec4 pose;poseEval(${expression === '0' ? '0' : expression.slice(0, -2)},poseRow,row0,row1,pose);`,
-        )
-        .replaceAll('(i_params.x+pose.x)', '(pose.x)')
-        .replaceAll('(i_params.y+pose.y)', '(pose.y)');
-}
-// One startup/context-restore conversion, never a palette-specific geometry or per-frame upload. The optional
-// per-vertex streams follow the 11 authored floats: the paint region id, then the four material floats.
-function gpuVertexStream(vertices, regions, materials) {
-    if (!regions && !materials) {
-        return vertices;
-    }
-    const COUNT = vertices.length / 11,
-        STRIDE = 11 + (regions ? 1 : 0) + (materials ? MATERIAL_VERTEX_FLOATS : 0);
-    const PACKED = new Float32Array(COUNT * STRIDE);
-    for (let index = 0; index < COUNT; index++) {
-        const AT = index * STRIDE;
-        PACKED.set(vertices.subarray(index * 11, index * 11 + 11), AT);
-        let next = AT + 11;
-        if (regions) {
-            PACKED[next++] = regions[index];
-        }
-        if (materials) {
-            PACKED.set(materials.subarray(index * MATERIAL_VERTEX_FLOATS, (index + 1) * MATERIAL_VERTEX_FLOATS), next);
-        }
-    }
-    return PACKED;
-}
-function finiteArray(value, size, name) {
-    if (!value || value.length !== size) {
-        throw new TypeError(`${name}: ${size} finite numbers required`);
-    }
-    for (let i = 0; i < size; i++) {
-        if (!Number.isFinite(value[i])) {
-            throw new TypeError(`${name}: ${size} finite numbers required`);
-        }
-    }
-}
-function affineMatrix4(value, name) {
-    finiteArray(value, 16, name);
-    if (
-        Math.abs(value[3]) > 1e-7 ||
-        Math.abs(value[7]) > 1e-7 ||
-        Math.abs(value[11]) > 1e-7 ||
-        Math.abs(value[15] - 1) > 1e-7
-    ) {
-        throw new TypeError(`${name} must be an affine column-major 4x4 matrix`);
-    }
-}
-function invertMatrix4(matrix) {
-    const ROWS = Array.from(
-        {
-            length: 4,
-        },
-        (_, row) => [
-            matrix[row],
-            matrix[4 + row],
-            matrix[8 + row],
-            matrix[12 + row],
-            ...(row === 0 ? [1, 0, 0, 0] : row === 1 ? [0, 1, 0, 0] : row === 2 ? [0, 0, 1, 0] : [0, 0, 0, 1]),
-        ],
-    );
-    for (let column = 0; column < 4; column++) {
-        let pivot = column;
-        for (let row = column + 1; row < 4; row++) {
-            if (Math.abs(ROWS[row][column]) > Math.abs(ROWS[pivot][column])) {
-                pivot = row;
-            }
-        }
-        if (!Number.isFinite(ROWS[pivot][column]) || Math.abs(ROWS[pivot][column]) < 1e-12) {
-            throw new RangeError('Clipped non-scaling strokes require an invertible viewProjection');
-        }
-        [ROWS[column], ROWS[pivot]] = [ROWS[pivot], ROWS[column]];
-        const DIVISOR = ROWS[column][column];
-        for (let j = 0; j < 8; j++) {
-            ROWS[column][j] /= DIVISOR;
-        }
-        for (let row = 0; row < 4; row++) {
-            if (row !== column) {
-                const SCALE = ROWS[row][column];
-                for (let j = 0; j < 8; j++) {
-                    ROWS[row][j] -= SCALE * ROWS[column][j];
-                }
-            }
-        }
-    }
-    const INVERSE = new Float32Array(16);
-    for (let row = 0; row < 4; row++) {
-        for (let column = 0; column < 4; column++) {
-            INVERSE[column * 4 + row] = ROWS[row][column + 4];
-        }
-    }
-    return INVERSE;
-}
-function invertProjection(projection) {
-    const [A_LOCAL, D_LOCAL, G_LOCAL, B_LOCAL, E_LOCAL, H_LOCAL, C_LOCAL, F_LOCAL, I_LOCAL] = projection;
-    const A = E_LOCAL * I_LOCAL - F_LOCAL * H_LOCAL,
-        B = F_LOCAL * G_LOCAL - D_LOCAL * I_LOCAL,
-        C = D_LOCAL * H_LOCAL - E_LOCAL * G_LOCAL,
-        D = C_LOCAL * H_LOCAL - B_LOCAL * I_LOCAL,
-        E = A_LOCAL * I_LOCAL - C_LOCAL * G_LOCAL,
-        F = B_LOCAL * G_LOCAL - A_LOCAL * H_LOCAL,
-        G = B_LOCAL * F_LOCAL - C_LOCAL * E_LOCAL,
-        H = C_LOCAL * D_LOCAL - A_LOCAL * F_LOCAL,
-        I = A_LOCAL * E_LOCAL - B_LOCAL * D_LOCAL;
-    const DETERMINANT = A_LOCAL * A + B_LOCAL * B + C_LOCAL * C;
-    if (!Number.isFinite(DETERMINANT) || Math.abs(DETERMINANT) < 1e-12) {
-        throw new RangeError('Non-scaling strokes require an invertible projection');
-    }
-    return Float32Array.from([A, B, C, D, E, F, G, H, I], (value) => value / DETERMINANT);
-}
-function packParts(parts, count, output) {
-    if (parts !== null && (!Array.isArray(parts) || parts.length !== count)) {
-        throw new TypeError('One pose per authored mesh part required');
-    }
-    for (let i = 0; i < count; i++) {
-        const PART = parts?.[i],
-            M = PART?.transform ?? IDENTITY,
-            MORPH = PART?.morph ?? ZERO_MORPH;
-        finiteArray(M, 6, 'part transform');
-        finiteArray(MORPH, 2, 'part morph');
-        const OPACITY = clampAlpha(PART?.opacity ?? 1, 'mesh part opacity');
-        const AT = i * 12;
-        output[AT] = M[0];
-        output[AT + 1] = M[2];
-        output[AT + 2] = M[4];
-        output[AT + 3] = 0;
-        output[AT + 4] = M[1];
-        output[AT + 5] = M[3];
-        output[AT + 6] = M[5];
-        output[AT + 7] = 0;
-        const DEPTH = PART?.depth ?? 0;
-        if (!Number.isFinite(DEPTH) || DEPTH < -1 || DEPTH > 1) {
-            throw new RangeError('part depth must be in [-1,1]');
-        }
-        output[AT + 8] = MORPH[0];
-        output[AT + 9] = MORPH[1];
-        output[AT + 10] = PART?.visible === false ? 0 : OPACITY;
-        output[AT + 11] = DEPTH;
-    }
-}
-function meshPartBounds(vertices, partCount, morphCount) {
-    const BOUNDS = Array.from(
-        {
-            length: partCount,
-        },
-        () => ({
-            minX: Infinity,
-            minY: Infinity,
-            maxX: -Infinity,
-            maxY: -Infinity,
-            minDx0: Infinity,
-            minDy0: Infinity,
-            maxDx0: -Infinity,
-            maxDy0: -Infinity,
-            minDx1: Infinity,
-            minDy1: Infinity,
-            maxDx1: -Infinity,
-            maxDy1: -Infinity,
-        }),
-    );
-    for (let at = 0; at < vertices.length; at += 11) {
-        const BOUND = BOUNDS[vertices[at + 10]],
-            X = vertices[at],
-            Y = vertices[at + 1];
-        BOUND.minX = Math.min(BOUND.minX, X);
-        BOUND.maxX = Math.max(BOUND.maxX, X);
-        BOUND.minY = Math.min(BOUND.minY, Y);
-        BOUND.maxY = Math.max(BOUND.maxY, Y);
-        const DX0 = morphCount > 0 ? vertices[at + 6] : 0,
-            DY0 = morphCount > 0 ? vertices[at + 7] : 0;
-        const DX1 = morphCount > 1 ? vertices[at + 8] : 0,
-            DY1 = morphCount > 1 ? vertices[at + 9] : 0;
-        BOUND.minDx0 = Math.min(BOUND.minDx0, DX0);
-        BOUND.maxDx0 = Math.max(BOUND.maxDx0, DX0);
-        BOUND.minDy0 = Math.min(BOUND.minDy0, DY0);
-        BOUND.maxDy0 = Math.max(BOUND.maxDy0, DY0);
-        BOUND.minDx1 = Math.min(BOUND.minDx1, DX1);
-        BOUND.maxDx1 = Math.max(BOUND.maxDx1, DX1);
-        BOUND.minDy1 = Math.min(BOUND.minDy1, DY1);
-        BOUND.maxDy1 = Math.max(BOUND.maxDy1, DY1);
-    }
-    for (const BOUND of BOUNDS) {
-        if (!Number.isFinite(BOUND.minX)) {
-            BOUND.minX = BOUND.minY = BOUND.maxX = BOUND.maxY = 0;
-        }
-        for (const KEY of ['minDx0', 'minDy0', 'maxDx0', 'maxDy0', 'minDx1', 'minDy1', 'maxDx1', 'maxDy1']) {
-            if (!Number.isFinite(BOUND[KEY])) {
-                BOUND[KEY] = 0;
-            }
-        }
-    }
-    return BOUNDS;
-}
 
 /** Retained GPU meshes; batches only adjacent equal meshes. No game sorting or animation clock. */
 export class MeshRenderer {
@@ -682,8 +701,10 @@ export class MeshRenderer {
             }
         }
         pipeline = this.device.createPipeline({
-            vertex: [(source) => source, poseTextureShader, poseProgramShader][poseMode](
-                shader(
+            vertex: [(source) => source, MeshRendererRules.poseTextureShader, MeshRendererRules.poseProgramShader][
+                poseMode
+            ](
+                MeshRendererRules.shader(
                     this.instanced,
                     poseMode ? Math.max(2, mesh.partCount) : mesh.partCount,
                     mesh.morphCount,
@@ -696,10 +717,10 @@ export class MeshRenderer {
                     DETAIL,
                 ),
             ),
-            fragment: depthFragment(
+            fragment: MeshRendererRules.depthFragment(
                 mesh.materials
                     ? materialFragment(this.maxPlanes, clipped, mesh.materials.count)
-                    : fragment(this.maxPlanes, clipped, DETAIL),
+                    : MeshRendererRules.fragment(this.maxPlanes, clipped, DETAIL),
             ),
             stride: mesh.bufferStrideFloats * 4,
             ...(this.instanced ? { instanceStride: mesh.instanceFloats * 4 } : {}),
@@ -866,7 +887,7 @@ export class MeshRenderer {
         for (let i = 5; i < VERTICES.length; i += 11) {
             VERTICES[i] = clampAlpha(VERTICES[i], 'mesh vertex alpha');
         }
-        const GPU_VERTICES = gpuVertexStream(VERTICES, PAINT_INDICES, ownedMaterials?.vertices),
+        const GPU_VERTICES = MeshRendererRules.gpuVertexStream(VERTICES, PAINT_INDICES, ownedMaterials?.vertices),
             OWNED_INDICES = INDICES?.slice(),
             BUFFER = this.device.createVertexBuffer({
                 capacityBytes: GPU_VERTICES.byteLength,
@@ -952,7 +973,7 @@ export class MeshRenderer {
             materials: ownedMaterials,
             instanceFloats: ownedMaterials ? MATERIAL_INSTANCE_FLOATS : PLAIN_INSTANCE_FLOATS,
             hasNonScalingStroke: NON_SCALING_STROKE,
-            partBounds: meshPartBounds(VERTICES, data.partCount, data.morphCount),
+            partBounds: MeshRendererRules.meshPartBounds(VERTICES, data.partCount, data.morphCount),
         });
         this.meshes.add(MESH);
         this.bytes += BYTE_LENGTH;
@@ -1421,13 +1442,13 @@ export class MeshRenderer {
                     '3D mesh draws require viewProjection and worldMatrix and cannot include projection',
                 );
             }
-            finiteArray(viewProjection, 16, 'viewProjection');
-            affineMatrix4(worldMatrix, 'worldMatrix');
+            MeshRendererRules.finiteArray(viewProjection, 16, 'viewProjection');
+            MeshRendererRules.affineMatrix4(worldMatrix, 'worldMatrix');
         } else {
-            finiteArray(projection, 9, 'projection');
+            MeshRendererRules.finiteArray(projection, 9, 'projection');
         }
-        finiteArray(morph, 2, 'morph');
-        finiteArray(color, 4, 'color');
+        MeshRendererRules.finiteArray(morph, 2, 'morph');
+        MeshRendererRules.finiteArray(color, 4, 'color');
         let strokeSize = null;
         let inverseStrokeProjection = null;
         let inverseViewProjection = null;
@@ -1438,7 +1459,7 @@ export class MeshRenderer {
                 }
                 strokeSize = [this.device.canvas.clientWidth, this.device.canvas.clientHeight];
             } else {
-                finiteArray(strokeViewport, 2, 'strokeViewport');
+                MeshRendererRules.finiteArray(strokeViewport, 2, 'strokeViewport');
                 strokeSize = [strokeViewport[0], strokeViewport[1]];
             }
             if (!(
@@ -1450,13 +1471,13 @@ export class MeshRenderer {
                 throw new RangeError('Non-scaling strokes require a positive CSS-pixel viewport size');
             }
             if (!WORLD_MODE) {
-                inverseStrokeProjection = invertProjection(projection);
+                inverseStrokeProjection = MeshRendererRules.invertProjection(projection);
             } else if (clipPlanes(clips, this.maxPlanes).count) {
-                inverseViewProjection = invertMatrix4(viewProjection);
+                inverseViewProjection = MeshRendererRules.invertMatrix4(viewProjection);
             }
         }
         alpha = clampAlpha(alpha, 'mesh draw alpha');
-        color = radianceChannels(color, 'mesh draw color');
+        color = MeshRendererRules.radianceChannels(color, 'mesh draw color');
         if (!Number.isFinite(depth) || depth < -1 || depth > 1) {
             throw new RangeError('depth must be in [-1,1]');
         }
@@ -1492,8 +1513,8 @@ export class MeshRenderer {
             throw new TypeError('A prefix color is required for colored mesh instances');
         }
         if (prefixColor !== null) {
-            finiteArray(prefixColor, 4, 'prefix color');
-            prefixColor = radianceChannels(prefixColor, 'mesh prefix color');
+            MeshRendererRules.finiteArray(prefixColor, 4, 'prefix color');
+            prefixColor = MeshRendererRules.radianceChannels(prefixColor, 'mesh prefix color');
         }
         if (WORLD_MODE && (prefixCount || forceColorPrefixCount)) {
             throw new TypeError('Per-instance color prefixes are not supported for 3D mesh draws');
@@ -1531,7 +1552,7 @@ export class MeshRenderer {
         if (POSE_DRAW && depthWriteAlphaThreshold !== null) {
             throw new TypeError('Alpha depth classification requires ordinary CPU part poses');
         }
-        packParts(parts, mesh.partCount, this.partScratch);
+        MeshRendererRules.packParts(parts, mesh.partCount, this.partScratch);
         for (let i = 0; i < mesh.partCount; i++) {
             if (depth + this.partScratch[i * 12 + 11] < -1 || depth + this.partScratch[i * 12 + 11] > 1) {
                 throw new RangeError('combined mesh and part depth must be in [-1,1]');

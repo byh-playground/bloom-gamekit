@@ -4,6 +4,140 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+class AvailabilityBrowser {
+    static sleep(ms) {
+        return new Promise((ok) => setTimeout(ok, ms));
+    }
+
+    static async snapshots(pages) {
+        return Promise.all(pages.map((p) => p.evaluate(() => window.snapshot())));
+    }
+
+    static async until(pages, predicate, label, timeout = 18000) {
+        const END = Date.now() + timeout;
+        while (Date.now() < END) {
+            const VALUES = await AvailabilityBrowser.snapshots(pages);
+            if (VALUES.some((s) => s.failure)) {
+                throw new Error(label + ': ' + JSON.stringify(VALUES));
+            }
+            if (predicate(VALUES)) {
+                return VALUES;
+            }
+            await AvailabilityBrowser.sleep(80);
+        }
+        throw new Error(
+            label +
+                ' timeout: ' +
+                JSON.stringify(await Promise.all(pages.map((p) => p.evaluate(() => window.diagnostics())))),
+        );
+    }
+
+    static async room(count, available = true, transfer = false, cooperative = false, rates = null) {
+        const CONTEXT = await browser.newContext(),
+            CONTEXTS = [CONTEXT],
+            PAGES = [],
+            PLAYERS = ['A', 'B', 'C', 'D'].slice(0, count);
+        for (const ID of PLAYERS) {
+            const OWNER = rates?.remote && PAGES.length ? await browser.newContext() : CONTEXT;
+            if (OWNER !== CONTEXT) {
+                CONTEXTS.push(OWNER);
+            }
+            const PAGE = await OWNER.newPage();
+            PAGE.on('pageerror', (e) => ERRORS.push(e.message));
+            await PAGE.goto(
+                `http://127.0.0.1:${SERVER.address().port}/modules/rollback/tests/availability-browser.html`,
+            );
+            await PAGE.waitForFunction(() => typeof window.setup === 'function');
+            if (rates?.remote) {
+                const CDP = await OWNER.newCDPSession(PAGE);
+                await CDP.send('Emulation.setFocusEmulationEnabled', {
+                    enabled: true,
+                });
+            }
+            await PAGE.evaluate(
+                ({ id, players, available, transfer, cooperative, simulationMode, rates }) =>
+                    rates
+                        ? window.setupLatency(id, players, rates)
+                        : window.setup(id, players, available, transfer, cooperative, simulationMode),
+                {
+                    id: ID,
+                    players: PLAYERS,
+                    available,
+                    transfer,
+                    cooperative,
+                    simulationMode: SIMULATION_MODE,
+                    rates,
+                },
+            );
+            PAGES.push(PAGE);
+        }
+        for (let a = 0; a < count; a++) {
+            for (let b = a + 1; b < count; b++) {
+                const OFFER = await PAGES[a].evaluate((id) => window.offer(id), PLAYERS[b]);
+                const ANSWER = await PAGES[b].evaluate(({ id, offer }) => window.answer(id, offer), {
+                    id: PLAYERS[a],
+                    offer: OFFER,
+                });
+                await PAGES[a].evaluate(({ id, answer }) => window.accept(id, answer), {
+                    id: PLAYERS[b],
+                    answer: ANSWER,
+                });
+            }
+        }
+        await Promise.all(PAGES.map((p) => p.evaluate(() => window.startPump())));
+        await AvailabilityBrowser.until(
+            PAGES,
+            (values) =>
+                values.every((s) => s.tick >= 15 && s.status === 'running' && s.activePlayers.length === count) &&
+                new Set(values.map((s) => s.branch)).size === 1,
+            'initial play',
+        );
+        return {
+            pages: PAGES,
+            context: CONTEXT,
+            contexts: CONTEXTS,
+            players: PLAYERS,
+        };
+    }
+
+    static async checkpoint(pages, label, resume = true) {
+        await AvailabilityBrowser.until(
+            pages,
+            (values) =>
+                values.every((s) => s.status === 'running' && s.activePlayers.length === pages.length) &&
+                new Set(values.map((s) => s.branch)).size === 1,
+            label + ' reconnect ready',
+        );
+        const VALUES = await AvailabilityBrowser.snapshots(pages),
+            TICK = Math.max(...VALUES.map((s) => s.tick)) + 4;
+        await Promise.all(pages.map((p) => p.evaluate((t) => window.setTarget(t), TICK)));
+        const SAME = await AvailabilityBrowser.until(
+            pages,
+            (values) =>
+                values.every(
+                    (s) => s.tick === TICK && s.confirmedTick + 1 >= TICK && !s.resimulating && s.status === 'running',
+                ),
+            label,
+        );
+        assert.equal(new Set(SAME.map((s) => s.hash)).size, 1, label + ' same state');
+        RESULTS.push({
+            label,
+            tick: TICK,
+            hash: SAME[0].hash,
+            coordinatorId: SAME[0].coordinatorId,
+        });
+        if (resume) {
+            await Promise.all(pages.map((p) => p.evaluate(() => window.setTarget(Infinity))));
+        }
+    }
+
+    static async closeRoom(value) {
+        await Promise.all(value.pages.map((p) => p.evaluate(() => window.stop()).catch(() => {})));
+        await Promise.all((value.contexts ?? [value.context]).map((c) => c.close()));
+    }
+}
+
 const SIMULATION_MODE = process.env.ROOM_SIMULATION_MODE ?? 'lockstep';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'),
     ERRORS = [],
@@ -31,127 +165,7 @@ const SERVER = createServer(async (req, res) => {
 });
 await new Promise((ok) => SERVER.listen(0, '127.0.0.1', ok));
 let browser;
-const SLEEP = (ms) => new Promise((ok) => setTimeout(ok, ms));
-async function snapshots(pages) {
-    return Promise.all(pages.map((p) => p.evaluate(() => window.snapshot())));
-}
-async function until(pages, predicate, label, timeout = 18000) {
-    const END = Date.now() + timeout;
-    while (Date.now() < END) {
-        const VALUES = await snapshots(pages);
-        if (VALUES.some((s) => s.failure)) {
-            throw new Error(label + ': ' + JSON.stringify(VALUES));
-        }
-        if (predicate(VALUES)) {
-            return VALUES;
-        }
-        await SLEEP(80);
-    }
-    throw new Error(
-        label +
-            ' timeout: ' +
-            JSON.stringify(await Promise.all(pages.map((p) => p.evaluate(() => window.diagnostics())))),
-    );
-}
-async function room(count, available = true, transfer = false, cooperative = false, rates = null) {
-    const CONTEXT = await browser.newContext(),
-        CONTEXTS = [CONTEXT],
-        PAGES = [],
-        PLAYERS = ['A', 'B', 'C', 'D'].slice(0, count);
-    for (const ID of PLAYERS) {
-        const OWNER = rates?.remote && PAGES.length ? await browser.newContext() : CONTEXT;
-        if (OWNER !== CONTEXT) {
-            CONTEXTS.push(OWNER);
-        }
-        const PAGE = await OWNER.newPage();
-        PAGE.on('pageerror', (e) => ERRORS.push(e.message));
-        await PAGE.goto(`http://127.0.0.1:${SERVER.address().port}/modules/rollback/tests/availability-browser.html`);
-        await PAGE.waitForFunction(() => typeof window.setup === 'function');
-        if (rates?.remote) {
-            const CDP = await OWNER.newCDPSession(PAGE);
-            await CDP.send('Emulation.setFocusEmulationEnabled', {
-                enabled: true,
-            });
-        }
-        await PAGE.evaluate(
-            ({ id, players, available, transfer, cooperative, simulationMode, rates }) =>
-                rates
-                    ? window.setupLatency(id, players, rates)
-                    : window.setup(id, players, available, transfer, cooperative, simulationMode),
-            {
-                id: ID,
-                players: PLAYERS,
-                available,
-                transfer,
-                cooperative,
-                simulationMode: SIMULATION_MODE,
-                rates,
-            },
-        );
-        PAGES.push(PAGE);
-    }
-    for (let a = 0; a < count; a++) {
-        for (let b = a + 1; b < count; b++) {
-            const OFFER = await PAGES[a].evaluate((id) => window.offer(id), PLAYERS[b]);
-            const ANSWER = await PAGES[b].evaluate(({ id, offer }) => window.answer(id, offer), {
-                id: PLAYERS[a],
-                offer: OFFER,
-            });
-            await PAGES[a].evaluate(({ id, answer }) => window.accept(id, answer), {
-                id: PLAYERS[b],
-                answer: ANSWER,
-            });
-        }
-    }
-    await Promise.all(PAGES.map((p) => p.evaluate(() => window.startPump())));
-    await until(
-        PAGES,
-        (values) =>
-            values.every((s) => s.tick >= 15 && s.status === 'running' && s.activePlayers.length === count) &&
-            new Set(values.map((s) => s.branch)).size === 1,
-        'initial play',
-    );
-    return {
-        pages: PAGES,
-        context: CONTEXT,
-        contexts: CONTEXTS,
-        players: PLAYERS,
-    };
-}
-async function checkpoint(pages, label, resume = true) {
-    await until(
-        pages,
-        (values) =>
-            values.every((s) => s.status === 'running' && s.activePlayers.length === pages.length) &&
-            new Set(values.map((s) => s.branch)).size === 1,
-        label + ' reconnect ready',
-    );
-    const VALUES = await snapshots(pages),
-        TICK = Math.max(...VALUES.map((s) => s.tick)) + 4;
-    await Promise.all(pages.map((p) => p.evaluate((t) => window.setTarget(t), TICK)));
-    const SAME = await until(
-        pages,
-        (values) =>
-            values.every(
-                (s) => s.tick === TICK && s.confirmedTick + 1 >= TICK && !s.resimulating && s.status === 'running',
-            ),
-        label,
-    );
-    assert.equal(new Set(SAME.map((s) => s.hash)).size, 1, label + ' same state');
-    RESULTS.push({
-        label,
-        tick: TICK,
-        hash: SAME[0].hash,
-        coordinatorId: SAME[0].coordinatorId,
-    });
-    if (resume) {
-        await Promise.all(pages.map((p) => p.evaluate(() => window.setTarget(Infinity))));
-    }
-}
-async function closeRoom(value) {
-    await Promise.all(value.pages.map((p) => p.evaluate(() => window.stop()).catch(() => {})));
-    await Promise.all((value.contexts ?? [value.context]).map((c) => c.close()));
-}
+
 try {
     browser = await chromium.launch({
         headless: process.env.AVAILABILITY_HEADED !== '1',
@@ -215,7 +229,7 @@ try {
               ];
         for (const RATES of CONFIGURATIONS) {
             RATES.remote = process.env.REMOTE_INPUT_LATENCY === '1';
-            const PAIR = await room(2, false, false, false, RATES),
+            const PAIR = await AvailabilityBrowser.room(2, false, false, false, RATES),
                 HOST = PAIR.pages[0];
             if (RATES.policy) {
                 await Promise.all(
@@ -223,8 +237,8 @@ try {
                         p.evaluate(() => window.networkDelay(35, [0, 0, 3, 0, 0, 12, 0, 0, 0, 80, 0, 0])),
                     ),
                 );
-                const WARM = await snapshots(PAIR.pages);
-                await until(
+                const WARM = await AvailabilityBrowser.snapshots(PAIR.pages);
+                await AvailabilityBrowser.until(
                     PAIR.pages,
                     (v) => v.every((s, i) => s.tick >= WARM[i].tick + 20 && s.metrics.smoothedRTT > 40),
                     'network estimate warmup',
@@ -258,7 +272,7 @@ try {
                         },
                     );
                 }
-                await checkpoint(PAIR.pages, 'remote application ' + RATES.simulationHz, false);
+                await AvailabilityBrowser.checkpoint(PAIR.pages, 'remote application ' + RATES.simulationHz, false);
                 const CLOCK_AFTER = await HOST.evaluate(() => window.synchronizeClock());
                 const PEERS = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
                 assert.ok(PEERS.every((p) => !p.failure));
@@ -308,7 +322,7 @@ try {
                         window.changeInputDelay(6);
                     });
                     await HOST.evaluate(() => window.inputFault('reverse'));
-                    await checkpoint(PAIR.pages, 'reserved T after delay growth', false);
+                    await AvailabilityBrowser.checkpoint(PAIR.pages, 'reserved T after delay growth', false);
                     const BEFORE = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
                     const SUBMITTED = BEFORE[0].traces.find((t) => t.id === 9);
                     assert.ok(
@@ -320,7 +334,7 @@ try {
                         'delay growth preserves initial T',
                     );
                     await HOST.evaluate(() => window.inputFault('reverse'));
-                    await SLEEP(250);
+                    await AvailabilityBrowser.sleep(250);
                     const AFTER = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
                     assert.deepEqual(
                         AFTER.map((p) => p.sessionMetrics.rollbacks),
@@ -344,14 +358,14 @@ try {
                     peers: PEERS,
                     invariants,
                 });
-                await closeRoom(PAIR);
+                await AvailabilityBrowser.closeRoom(PAIR);
                 continue;
             }
             for (let id = 1; id <= 24; id++) {
                 await HOST.evaluate((id) => window.inputEvent(id), id);
-                await SLEEP(73 + ((id * 17) % 51));
+                await AvailabilityBrowser.sleep(73 + ((id * 17) % 51));
             }
-            await checkpoint(PAIR.pages, 'latency final ' + RATES.simulationHz, false);
+            await AvailabilityBrowser.checkpoint(PAIR.pages, 'latency final ' + RATES.simulationHz, false);
             const PEERS = await Promise.all(PAIR.pages.map((p) => p.evaluate(() => window.latencyReport())));
             assert.ok(PEERS.every((p) => !p.failure));
             assert.equal(PEERS[0].hash, PEERS[1].hash);
@@ -379,22 +393,22 @@ try {
                 assert.equal(new Set(REVISIONS.map((p) => p.tick)).size, 1);
                 assert.ok(REVISIONS.every((p) => p.type === 8));
             }
-            await checkpoint(PAIR.pages, 'same tick revisions ' + RATES.simulationHz);
+            await AvailabilityBrowser.checkpoint(PAIR.pages, 'same tick revisions ' + RATES.simulationHz);
             await HOST.evaluate(() => window.inputFault('reverse')); // duplicates arriving after canonical confirmation
             await HOST.evaluate(() => {
                 window.inputFault('hold');
                 window.inputEvent(28);
             });
-            await SLEEP(550);
+            await AvailabilityBrowser.sleep(550);
             await HOST.evaluate(() => window.inputFault('reverse'));
-            await checkpoint(PAIR.pages, 'delayed duplicate commands ' + RATES.simulationHz);
+            await AvailabilityBrowser.checkpoint(PAIR.pages, 'delayed duplicate commands ' + RATES.simulationHz);
             await HOST.evaluate(() => {
                 window.inputFault('drafts');
                 window.inputEvent(29);
             });
-            await SLEEP(4000 / RATES.simulationHz);
+            await AvailabilityBrowser.sleep(4000 / RATES.simulationHz);
             const LATE_REVISIONS = await HOST.evaluate(() => window.inputFault('reverse'));
-            await checkpoint(PAIR.pages, 'draft after canonical ' + RATES.simulationHz, false);
+            await AvailabilityBrowser.checkpoint(PAIR.pages, 'draft after canonical ' + RATES.simulationHz, false);
             if (!process.env.INPUT_BASELINE_DIST) {
                 await HOST.evaluate(() => window.inputFault('protocol1'));
                 await PAIR.pages[1].waitForFunction(() =>
@@ -420,7 +434,7 @@ try {
                 lateRevisions: LATE_REVISIONS,
                 faultPeers: FAULT_PEERS,
             });
-            await closeRoom(PAIR);
+            await AvailabilityBrowser.closeRoom(PAIR);
         }
         assert.deepEqual(ERRORS, []);
         const REPORT = {
@@ -448,13 +462,13 @@ try {
             }),
         );
     } else {
-        const DELAYED = await room(2, false);
+        const DELAYED = await AvailabilityBrowser.room(2, false);
         await DELAYED.pages[0].evaluate(() => window.block(['B'], true));
         await DELAYED.pages[0].locator('#move').click();
-        await SLEEP(350);
+        await AvailabilityBrowser.sleep(350);
         await DELAYED.pages[0].evaluate(() => window.block(['B'], false, true));
-        await checkpoint(DELAYED.pages, 'delayed input and command converge');
-        const DELAYED_STATE = await snapshots(DELAYED.pages);
+        await AvailabilityBrowser.checkpoint(DELAYED.pages, 'delayed input and command converge');
+        const DELAYED_STATE = await AvailabilityBrowser.snapshots(DELAYED.pages);
         assert.ok(
             DELAYED_STATE.every((s) => s.state.commands.filter((c) => c === 'A:1:7').length === 1),
             'delayed command exactly once',
@@ -473,13 +487,13 @@ try {
                 commands: s.state.commands,
             })),
         });
-        await closeRoom(DELAYED);
-        const TWO = await room(2, true, false, true),
+        await AvailabilityBrowser.closeRoom(DELAYED);
+        const TWO = await AvailabilityBrowser.room(2, true, false, true),
             [HOST, GUEST] = TWO.pages;
         await Promise.all(TWO.pages.map((p) => p.evaluate(() => window.stopRender())));
-        const BEFORE_RENDER_STOP = await snapshots(TWO.pages);
-        await SLEEP(700);
-        const AFTER_RENDER_STOP = await snapshots(TWO.pages);
+        const BEFORE_RENDER_STOP = await AvailabilityBrowser.snapshots(TWO.pages);
+        await AvailabilityBrowser.sleep(700);
+        const AFTER_RENDER_STOP = await AvailabilityBrowser.snapshots(TWO.pages);
         AFTER_RENDER_STOP.forEach((s, i) => {
             assert.ok(s.tick >= BEFORE_RENDER_STOP[i].tick + 6, 'timer/RTC progress with rendering stopped');
             assert.equal(s.renderedFrames, BEFORE_RENDER_STOP[i].renderedFrames);
@@ -506,7 +520,7 @@ try {
             });
         }
         await HOST.bringToFront();
-        await SLEEP(2100);
+        await AvailabilityBrowser.sleep(2100);
         const HIDDEN = await GUEST.evaluate(() => document.hidden);
         const AFTER_BACKGROUND = (await HOST.evaluate(() => window.snapshot())).tick;
         assert.ok(AFTER_BACKGROUND > BEFORE_BACKGROUND + 10, 'foreground ticks progress while other tab is background');
@@ -534,28 +548,32 @@ try {
             });
         }
         await GUEST.locator('#move').click();
-        await checkpoint(TWO.pages, 'guest command before suspension');
+        await AvailabilityBrowser.checkpoint(TWO.pages, 'guest command before suspension');
         const BEFORE_GUEST_FREEZE = (await HOST.evaluate(() => window.snapshot())).tick;
         const GUEST_CDP = await TWO.context.newCDPSession(GUEST);
         await GUEST_CDP.send('Emulation.setScriptExecutionDisabled', {
             value: true,
         });
-        await until(
+        await AvailabilityBrowser.until(
             [HOST],
             (v) => v[0].tick >= BEFORE_GUEST_FREEZE + 10 && v[0].activePlayers.length === 1,
             'inactive guest',
         );
         await HOST.locator('#move').click();
-        await until([HOST], (v) => v[0].state.commands.includes('A:1:7'), 'active input while guest frozen');
+        await AvailabilityBrowser.until(
+            [HOST],
+            (v) => v[0].state.commands.includes('A:1:7'),
+            'active input while guest frozen',
+        );
         await GUEST_CDP.send('Emulation.setScriptExecutionDisabled', {
             value: false,
         });
         await GUEST.evaluate(() => window.resumePump());
-        await checkpoint(TWO.pages, 'guest resume state');
+        await AvailabilityBrowser.checkpoint(TWO.pages, 'guest resume state');
         await GUEST.locator('#move').click();
-        await checkpoint(TWO.pages, 'guest sequence after suspension');
+        await AvailabilityBrowser.checkpoint(TWO.pages, 'guest sequence after suspension');
         assert.ok(
-            (await snapshots(TWO.pages)).every(
+            (await AvailabilityBrowser.snapshots(TWO.pages)).every(
                 (s) =>
                     s.state.commands.includes('B:1:7') &&
                     s.state.commands.includes('B:2:7') &&
@@ -568,7 +586,7 @@ try {
         await HOST_CDP.send('Emulation.setScriptExecutionDisabled', {
             value: true,
         });
-        await until(
+        await AvailabilityBrowser.until(
             [GUEST],
             (v) => v[0].tick >= BEFORE_HOST_FREEZE + 10 && v[0].coordinatorId === 'B',
             'inactive coordinator',
@@ -577,11 +595,11 @@ try {
             value: false,
         });
         await HOST.evaluate(() => window.resumePump());
-        await checkpoint(TWO.pages, 'coordinator resume follows active guest');
+        await AvailabilityBrowser.checkpoint(TWO.pages, 'coordinator resume follows active guest');
         await HOST.locator('#move').click();
-        await checkpoint(TWO.pages, 'coordinator sequence after suspension');
+        await AvailabilityBrowser.checkpoint(TWO.pages, 'coordinator sequence after suspension');
         assert.ok(
-            (await snapshots(TWO.pages)).every(
+            (await AvailabilityBrowser.snapshots(TWO.pages)).every(
                 (s) =>
                     s.state.commands.includes('A:1:7') &&
                     s.state.commands.includes('A:2:7') &&
@@ -589,15 +607,15 @@ try {
             ),
             'suspended coordinator command sequence retained',
         );
-        const HELD_TICK = Math.max(...(await snapshots(TWO.pages)).map((s) => s.tick)) + 4;
+        const HELD_TICK = Math.max(...(await AvailabilityBrowser.snapshots(TWO.pages)).map((s) => s.tick)) + 4;
         await Promise.all(TWO.pages.map((p) => p.evaluate((t) => window.setTarget(t), HELD_TICK)));
-        await until(
+        await AvailabilityBrowser.until(
             TWO.pages,
             (v) => v.every((s) => s.tick === HELD_TICK && s.status === 'running'),
             'common boundary before room-wide pause',
         );
         await Promise.all(TWO.pages.map((p) => p.evaluate(() => window.stopPump())));
-        await SLEEP(1900);
+        await AvailabilityBrowser.sleep(1900);
         console.log(
             JSON.stringify({
                 label: 'room-wide pause before resume',
@@ -612,7 +630,7 @@ try {
             window.setTarget(Infinity);
             window.setPulseInterval(1000);
         });
-        await until(
+        await AvailabilityBrowser.until(
             [HOST],
             (v) => v[0].tick >= HELD_TICK + 10 && v[0].status === 'running' && v[0].activePlayers.length === 1,
             'foreground resume with slow retained voter',
@@ -626,8 +644,8 @@ try {
             window.setPulseInterval(50);
             window.resumePump();
         });
-        await checkpoint(TWO.pages, 'room-wide resume state');
-        const COOPERATIVE = await snapshots(TWO.pages);
+        await AvailabilityBrowser.checkpoint(TWO.pages, 'room-wide resume state');
+        const COOPERATIVE = await AvailabilityBrowser.snapshots(TWO.pages);
         for (const PEER of COOPERATIVE) {
             assert.ok(PEER.membershipInstalls > 0, 'cooperative availability prepared state committed');
             assert.ok(
@@ -660,13 +678,13 @@ try {
             label: 'RTC two player',
             ...(await GUEST.evaluate(() => window.rtcStats())),
         });
-        await closeRoom(TWO);
-        const FOUR = await room(4);
+        await AvailabilityBrowser.closeRoom(TWO);
+        const FOUR = await AvailabilityBrowser.room(4);
         await Promise.all(
             FOUR.pages.map((p, i) => p.evaluate((ids) => window.block(ids, true), i === 3 ? ['A', 'B', 'C'] : ['D'])),
         );
-        const CRASH_AT = Math.max(...(await snapshots(FOUR.pages.slice(0, 3))).map((s) => s.tick));
-        await until(
+        const CRASH_AT = Math.max(...(await AvailabilityBrowser.snapshots(FOUR.pages.slice(0, 3))).map((s) => s.tick));
+        await AvailabilityBrowser.until(
             FOUR.pages.slice(0, 3),
             (v) => v.every((s) => s.tick > CRASH_AT + 8 && s.activePlayers.length === 3),
             'one peer transport interruption',
@@ -676,7 +694,7 @@ try {
                 p.evaluate((ids) => window.block(ids, false, true), i === 3 ? ['A', 'B', 'C'] : ['D']),
             ),
         );
-        await checkpoint(FOUR.pages, 'one peer transport reconnect');
+        await AvailabilityBrowser.checkpoint(FOUR.pages, 'one peer transport reconnect');
         await Promise.all(
             FOUR.pages.map((p, i) =>
                 p.evaluate(({ ids, blocked }) => window.block(ids, blocked), {
@@ -685,8 +703,8 @@ try {
                 }),
             ),
         );
-        const SPLIT_AT = Math.max(...(await snapshots(FOUR.pages)).map((s) => s.tick));
-        await until(
+        const SPLIT_AT = Math.max(...(await AvailabilityBrowser.snapshots(FOUR.pages)).map((s) => s.tick));
+        await AvailabilityBrowser.until(
             FOUR.pages,
             (v) => v.every((s) => s.tick > SPLIT_AT + 10 && s.activePlayers.length === 2),
             '2/2 partition availability',
@@ -696,23 +714,23 @@ try {
                 p.evaluate((ids) => window.block(ids, false, true), i < 2 ? ['C', 'D'] : ['A', 'B']),
             ),
         );
-        await checkpoint(FOUR.pages, 'partition rejoin discards losing branch and stale traffic');
+        await AvailabilityBrowser.checkpoint(FOUR.pages, 'partition rejoin discards losing branch and stale traffic');
         RESULTS.push({
             label: 'RTC four player',
             ...(await FOUR.pages[0].evaluate(() => window.rtcStats())),
         });
-        await closeRoom(FOUR);
-        const AUTO = await room(2, true, true);
+        await AvailabilityBrowser.closeRoom(FOUR);
+        const AUTO = await AvailabilityBrowser.room(2, true, true);
         await AUTO.pages[1].evaluate(() => window.pausePumpOnProbe());
         await AUTO.pages[0].evaluate(() => window.setCost(3));
-        await until([AUTO.pages[1]], (v) => v[0].probePaused, 'transfer probe received');
-        await until(
+        await AvailabilityBrowser.until([AUTO.pages[1]], (v) => v[0].probePaused, 'transfer probe received');
+        await AvailabilityBrowser.until(
             [AUTO.pages[0]],
             (v) => v[0].events.some((e) => e.type === 'availability-retry'),
             'transfer timeout retry',
         );
-        const TIMEOUT_TICK = (await snapshots([AUTO.pages[0]]))[0].tick;
-        await until(
+        const TIMEOUT_TICK = (await AvailabilityBrowser.snapshots([AUTO.pages[0]]))[0].tick;
+        await AvailabilityBrowser.until(
             [AUTO.pages[0]],
             (v) => v[0].tick >= TIMEOUT_TICK + 10 && v[0].activePlayers.length === 1,
             'active pump continues after interrupted transfer',
@@ -722,24 +740,28 @@ try {
             diagnostic: await AUTO.pages[0].evaluate(() => window.diagnostics()),
         });
         await AUTO.pages[1].evaluate(() => window.resumePump());
-        await until(AUTO.pages, (v) => v.every((s) => s.coordinatorId === 'B'), 'quality coordinator transfer');
-        await checkpoint(AUTO.pages, 'automatic transfer checkpoint');
+        await AvailabilityBrowser.until(
+            AUTO.pages,
+            (v) => v.every((s) => s.coordinatorId === 'B'),
+            'quality coordinator transfer',
+        );
+        await AvailabilityBrowser.checkpoint(AUTO.pages, 'automatic transfer checkpoint');
         RESULTS.push({
             label: 'automatic transfer',
-            observations: (await snapshots(AUTO.pages)).map((s) => ({
+            observations: (await AvailabilityBrowser.snapshots(AUTO.pages)).map((s) => ({
                 coordinatorId: s.coordinatorId,
                 stepMs: s.stepMs,
             })),
         });
-        await closeRoom(AUTO);
+        await AvailabilityBrowser.closeRoom(AUTO);
         for (const COUNT of [3, 2]) {
-            const MISMATCH = await room(COUNT),
-                INITIAL = (await snapshots(MISMATCH.pages))[1],
+            const MISMATCH = await AvailabilityBrowser.room(COUNT),
+                INITIAL = (await AvailabilityBrowser.snapshots(MISMATCH.pages))[1],
                 BOUNDARY = INITIAL.baseTick + 40;
             await Promise.all(MISMATCH.pages.map((p) => p.evaluate((t) => window.setTarget(t), BOUNDARY)));
             await MISMATCH.pages[0].evaluate((t) => window.corruptAt(t - 1), BOUNDARY);
             const EXPECTED_BASIS = COUNT === 3 ? 'roster-majority' : 'responsive-coordinator';
-            const RESOLVED = await until(
+            const RESOLVED = await AvailabilityBrowser.until(
                 MISMATCH.pages,
                 (v) =>
                     v.every(
@@ -763,23 +785,27 @@ try {
                 value: RESOLVED[0].state.value,
                 hash: RESOLVED[0].hash,
             });
-            await closeRoom(MISMATCH);
+            await AvailabilityBrowser.closeRoom(MISMATCH);
         }
-        const STRICT = await room(2, false);
+        const STRICT = await AvailabilityBrowser.room(2, false);
         const STRICT_GUEST_CDP = await STRICT.context.newCDPSession(STRICT.pages[1]);
         await STRICT_GUEST_CDP.send('Emulation.setScriptExecutionDisabled', {
             value: true,
         });
-        await SLEEP(1000);
-        const HELD = (await snapshots([STRICT.pages[0]]))[0].tick;
-        await SLEEP(2100);
-        assert.equal((await snapshots([STRICT.pages[0]]))[0].tick, HELD, 'strict holds absent input');
+        await AvailabilityBrowser.sleep(1000);
+        const HELD = (await AvailabilityBrowser.snapshots([STRICT.pages[0]]))[0].tick;
+        await AvailabilityBrowser.sleep(2100);
+        assert.equal(
+            (await AvailabilityBrowser.snapshots([STRICT.pages[0]]))[0].tick,
+            HELD,
+            'strict holds absent input',
+        );
         await STRICT_GUEST_CDP.send('Emulation.setScriptExecutionDisabled', {
             value: false,
         });
         await STRICT.pages[1].evaluate(() => window.resumePump());
-        await checkpoint(STRICT.pages, 'strict resume regression');
-        await closeRoom(STRICT);
+        await AvailabilityBrowser.checkpoint(STRICT.pages, 'strict resume regression');
+        await AvailabilityBrowser.closeRoom(STRICT);
         assert.deepEqual(ERRORS, []);
         const REPORT = {
             passed: true,

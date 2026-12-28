@@ -1,62 +1,78 @@
 import { compareIds, equalIds, hashBytes, integer, ByteBuffer, saveSnapshot } from '../deterministic/utilities.js';
 import { createBootstrapReplay } from './bootstrap.js';
-const SORTED = (ids) => [...ids].sort(compareIds);
-// 결정 인증서처럼 JSON 값 의미(undefined 생략 등)로 비교해야 하는 드문 경로에만 씁니다. ID 배열은 equalIds.
-const EQUAL = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const NONCE = () =>
-    [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
-const BRANCH_VALID = (value) => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
-export function availabilityConfig(value = {}) {
-    const CONFIG = {
-        mode: 'strict',
-        heartbeatMs: 250,
-        silenceMs: 3000,
-        inputGraceMs: 3000,
-        resumeGapMs: 3000,
-        roundTimeoutMs: 5000,
-        retryMs: 500,
-        ...value,
-    };
-    if (!['strict', 'available'].includes(CONFIG.mode)) {
-        throw new TypeError('availability mode');
+
+class AvailabilityRules {
+    static sorted(ids) {
+        return [...ids].sort(compareIds);
     }
-    CONFIG.autoTransfer = Object.freeze({
-        enabled: false,
-        intervalMs: 10000,
-        minTenureMs: 30000,
-        minImprovementMs: 10,
-        minSamples: 10,
-        rttWeight: 1,
-        jitterWeight: 2,
-        stepWeight: 4,
-        stepEmaAlpha: 0.1,
-        ...value.autoTransfer,
-    });
-    for (const KEY of ['heartbeatMs', 'silenceMs', 'inputGraceMs', 'resumeGapMs', 'roundTimeoutMs', 'retryMs']) {
-        integer(CONFIG[KEY], KEY, 1);
+
+    // 결정 인증서처럼 JSON 값 의미(undefined 생략 등)로 비교해야 하는 드문 경로에만 씁니다. ID 배열은 equalIds.
+    static equal(a, b) {
+        return JSON.stringify(a) === JSON.stringify(b);
     }
-    if (CONFIG.silenceMs < CONFIG.heartbeatMs * 2 || CONFIG.inputGraceMs < CONFIG.heartbeatMs * 2) {
-        throw new RangeError('availability grace must cover two heartbeats');
+
+    static nonce() {
+        return [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
     }
-    if (typeof CONFIG.autoTransfer.enabled !== 'boolean') {
-        throw new TypeError('autoTransfer enabled');
+
+    static branchValid(value) {
+        return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
     }
-    for (const [KEY, N] of Object.entries(CONFIG.autoTransfer)) {
-        if (KEY !== 'enabled') {
-            if (
-                !Number.isFinite(N) ||
-                N < 0 ||
-                (['intervalMs', 'minTenureMs', 'minSamples'].includes(KEY) && (!Number.isSafeInteger(N) || N < 1))
-            ) {
-                throw new RangeError('autoTransfer ' + KEY);
+
+    static availabilityConfig(value = {}) {
+        const CONFIG = {
+            mode: 'strict',
+            heartbeatMs: 250,
+            silenceMs: 3000,
+            inputGraceMs: 3000,
+            resumeGapMs: 3000,
+            roundTimeoutMs: 5000,
+            retryMs: 500,
+            ...value,
+        };
+        if (!['strict', 'available'].includes(CONFIG.mode)) {
+            throw new TypeError('availability mode');
+        }
+        CONFIG.autoTransfer = Object.freeze({
+            enabled: false,
+            intervalMs: 10000,
+            minTenureMs: 30000,
+            minImprovementMs: 10,
+            minSamples: 10,
+            rttWeight: 1,
+            jitterWeight: 2,
+            stepWeight: 4,
+            stepEmaAlpha: 0.1,
+            ...value.autoTransfer,
+        });
+        for (const KEY of ['heartbeatMs', 'silenceMs', 'inputGraceMs', 'resumeGapMs', 'roundTimeoutMs', 'retryMs']) {
+            integer(CONFIG[KEY], KEY, 1);
+        }
+        if (CONFIG.silenceMs < CONFIG.heartbeatMs * 2 || CONFIG.inputGraceMs < CONFIG.heartbeatMs * 2) {
+            throw new RangeError('availability grace must cover two heartbeats');
+        }
+        if (typeof CONFIG.autoTransfer.enabled !== 'boolean') {
+            throw new TypeError('autoTransfer enabled');
+        }
+        for (const [KEY, N] of Object.entries(CONFIG.autoTransfer)) {
+            if (KEY !== 'enabled') {
+                if (
+                    !Number.isFinite(N) ||
+                    N < 0 ||
+                    (['intervalMs', 'minTenureMs', 'minSamples'].includes(KEY) && (!Number.isSafeInteger(N) || N < 1))
+                ) {
+                    throw new RangeError('autoTransfer ' + KEY);
+                }
             }
         }
+        if (CONFIG.autoTransfer.stepEmaAlpha <= 0 || CONFIG.autoTransfer.stepEmaAlpha > 1) {
+            throw new RangeError('autoTransfer stepEmaAlpha');
+        }
+        return Object.freeze(CONFIG);
     }
-    if (CONFIG.autoTransfer.stepEmaAlpha <= 0 || CONFIG.autoTransfer.stepEmaAlpha > 1) {
-        throw new RangeError('autoTransfer stepEmaAlpha');
-    }
-    return Object.freeze(CONFIG);
 }
+const AVAILABILITY_CONFIG = AvailabilityRules.availabilityConfig;
+export { AVAILABILITY_CONFIG as availabilityConfig };
 
 /** Availability boundaries replace fixed-roster Cores; no predicted input is invented. */
 export class Availability {
@@ -136,7 +152,7 @@ export class Availability {
     }
     live(now) {
         const S = this.session;
-        return SORTED(
+        return AvailabilityRules.sorted(
             S.players.filter(
                 (id) =>
                     id === S.localPlayerId ||
@@ -308,7 +324,7 @@ export class Availability {
             const VOTERS = ALL_RESUMED ? LIVE : PARTICIPANTS;
             this.requested = null;
             this.send(VOTERS, 'probe', {
-                round: NONCE(),
+                round: AvailabilityRules.nonce(),
                 participants: VOTERS,
                 leader: S.localPlayerId,
                 reason,
@@ -365,7 +381,9 @@ export class Availability {
             donor = ANCHOR ?? votes.sort((a, b) => b[1].tick - a[1].tick || compareIds(a[0], b[0]))[0][0];
         }
         const V = round.votes.get(donor),
-            ACTIVE_PLAYERS = SORTED([...round.votes].filter(([, value]) => value.pumping).map(([id]) => id));
+            ACTIVE_PLAYERS = AvailabilityRules.sorted(
+                [...round.votes].filter(([, value]) => value.pumping).map(([id]) => id),
+            );
         const COORDINATOR_ID =
             round.transferTo && ACTIVE_PLAYERS.includes(round.transferTo)
                 ? round.transferTo
@@ -393,7 +411,7 @@ export class Availability {
         }
         if (OP === 'activity') {
             if (
-                !BRANCH_VALID(m.branch) ||
+                !AvailabilityRules.branchValid(m.branch) ||
                 !Number.isSafeInteger(m.tick) ||
                 m.tick < 0 ||
                 !Number.isInteger(m.epoch) ||
@@ -417,10 +435,10 @@ export class Availability {
         }
         if (OP === 'probe') {
             if (
-                !BRANCH_VALID(m.round) ||
+                !AvailabilityRules.branchValid(m.round) ||
                 m.leader !== from ||
                 !Array.isArray(m.participants) ||
-                !equalIds(SORTED([...new Set(m.participants)]), m.participants) ||
+                !equalIds(AvailabilityRules.sorted([...new Set(m.participants)]), m.participants) ||
                 !m.participants.includes(S.localPlayerId) ||
                 m.participants.some((id) => !S.players.includes(id))
             ) {
@@ -491,7 +509,7 @@ export class Availability {
         if (OP === 'vote') {
             const V = m.vote;
             if (
-                !BRANCH_VALID(V?.branch) ||
+                !AvailabilityRules.branchValid(V?.branch) ||
                 !Number.isSafeInteger(V.tick) ||
                 V.tick < 0 ||
                 !Number.isInteger(V.hash) ||
@@ -522,7 +540,7 @@ export class Availability {
             const EXPECTED = this.choose(ROUND),
                 D = m.decision;
             if (
-                !EQUAL(EXPECTED, Object.fromEntries(Object.keys(EXPECTED).map((k) => [k, D?.[k]]))) ||
+                !AvailabilityRules.equal(EXPECTED, Object.fromEntries(Object.keys(EXPECTED).map((k) => [k, D?.[k]]))) ||
                 D.branch !== ROUND.id ||
                 D.epoch !== Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1 ||
                 D.epoch > 65534

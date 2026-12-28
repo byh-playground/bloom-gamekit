@@ -4,42 +4,47 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+class RollbackBrowser {
+    static async launchBrowser(chromium) {
+        if (process.env.CHROMIUM_EXECUTABLE_PATH) {
+            return chromium.launch({
+                headless: true,
+                executablePath: process.env.CHROMIUM_EXECUTABLE_PATH,
+            });
+        }
+        if (process.env.BROWSER_CHANNEL) {
+            return chromium.launch({
+                headless: true,
+                channel: process.env.BROWSER_CHANNEL,
+            });
+        }
+        const ATTEMPTS = [];
+        for (const CHANNEL of [undefined, 'chrome', 'msedge']) {
+            try {
+                return await chromium.launch({
+                    headless: true,
+                    ...(CHANNEL
+                        ? {
+                              channel: CHANNEL,
+                          }
+                        : {}),
+                });
+            } catch (error) {
+                ATTEMPTS.push(error.message);
+            }
+        }
+        throw new Error(
+            `No Chromium browser is available. Set BROWSER_CHANNEL or install a Playwright browser. ${ATTEMPTS.join('\n')}`,
+        );
+    }
+}
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const RESULTS_DIRECTORY = resolve(ROOT, 'test-results/rollback');
 const TIMEOUT = 45_000;
 const TARGET_TICK = 240;
-async function launchBrowser(chromium) {
-    if (process.env.CHROMIUM_EXECUTABLE_PATH) {
-        return chromium.launch({
-            headless: true,
-            executablePath: process.env.CHROMIUM_EXECUTABLE_PATH,
-        });
-    }
-    if (process.env.BROWSER_CHANNEL) {
-        return chromium.launch({
-            headless: true,
-            channel: process.env.BROWSER_CHANNEL,
-        });
-    }
-    const ATTEMPTS = [];
-    for (const CHANNEL of [undefined, 'chrome', 'msedge']) {
-        try {
-            return await chromium.launch({
-                headless: true,
-                ...(CHANNEL
-                    ? {
-                          channel: CHANNEL,
-                      }
-                    : {}),
-            });
-        } catch (error) {
-            ATTEMPTS.push(error.message);
-        }
-    }
-    throw new Error(
-        `No Chromium browser is available. Set BROWSER_CHANNEL or install a Playwright browser. ${ATTEMPTS.join('\n')}`,
-    );
-}
+
 const SERVER = createServer(async (request, response) => {
     try {
         const PATHNAME = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -73,7 +78,7 @@ let pages = [];
 let report;
 const BROWSER_ERRORS = [];
 try {
-    browser = await launchBrowser(chromium);
+    browser = await RollbackBrowser.launchBrowser(chromium);
     const CONTEXTS = await Promise.all([browser.newContext(), browser.newContext()]);
     pages = await Promise.all(CONTEXTS.map((context) => context.newPage()));
     for (let index = 0; index < pages.length; index++) {

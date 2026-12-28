@@ -7,6 +7,34 @@ import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+class RuntimeBenchmark {
+    static update(tick) {
+        for (let index = 0; index < COUNT; index++) {
+            const B = SOURCES[index],
+                T = tick + index * 0.01;
+            B.generation = 0;
+            B.x = Math.cos(T) * 10;
+            B.y = Math.sin(T) * 10;
+            B.z = 0;
+            B.angle = T;
+            B.flash = tick % 40 === index % 40 ? 0.1 : 0;
+            B.phase = (tick + index) % 30 < 5 ? 'attack' : 'idle';
+            for (let i = 0; i < 14; i++) {
+                B['linear' + i] = T * i;
+            }
+            for (let i = 0; i < 40; i++) {
+                B['step' + i] = i % 3 ? index + i : i % 2 === 0;
+            }
+            B.ability.phase = B.phase;
+            for (let i = 0; i < 12; i++) {
+                B.ability['progress' + i] = (T * 0.1 + i) % 1;
+                B.ability['form' + i] = i;
+            }
+            B.label = 'body';
+        }
+    }
+}
+
 const ARGS = process.argv.slice(2),
     DIST_AT = ARGS.indexOf('--dist'),
     DIST = DIST_AT >= 0 ? path.resolve(ARGS.splice(DIST_AT, 2)[1]) : null,
@@ -45,37 +73,13 @@ const SOURCES = Array.from({ length: COUNT }, () => {
     BODY.ability = {};
     return BODY;
 });
-function update(tick) {
-    for (let index = 0; index < COUNT; index++) {
-        const B = SOURCES[index],
-            T = tick + index * 0.01;
-        B.generation = 0;
-        B.x = Math.cos(T) * 10;
-        B.y = Math.sin(T) * 10;
-        B.z = 0;
-        B.angle = T;
-        B.flash = tick % 40 === index % 40 ? 0.1 : 0;
-        B.phase = (tick + index) % 30 < 5 ? 'attack' : 'idle';
-        for (let i = 0; i < 14; i++) {
-            B['linear' + i] = T * i;
-        }
-        for (let i = 0; i < 40; i++) {
-            B['step' + i] = i % 3 ? index + i : i % 2 === 0;
-        }
-        B.ability.phase = B.phase;
-        for (let i = 0; i < 12; i++) {
-            B.ability['progress' + i] = (T * 0.1 + i) % 1;
-            B.ability['form' + i] = i;
-        }
-        B.label = 'body';
-    }
-}
+
 const ENTITIES = SOURCES.map((source, index) => ({ id: 'u' + index, generation: 0, source }));
 const RUNTIME = new PRESENTATION_RUNTIME({ stepMs: 50, delayMs: 50 });
 let captureMs = 0,
     sampleMs = 0;
 for (let tick = 0; tick < TICKS + 20; tick++) {
-    update(tick);
+    RuntimeBenchmark.update(tick);
     const MEASURE = tick >= 20,
         CAPTURE_START = performance.now();
     RUNTIME.capture(

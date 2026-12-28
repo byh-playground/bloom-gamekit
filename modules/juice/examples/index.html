@@ -83,155 +83,174 @@
     </main>
     <script type="module">
         import { JuiceActor } from '../index.js';
+        class JuiceDemo {
+            #ctx;
+            #status;
+            #w;
+            #h;
+            #ground;
+            #friends;
+            #hits;
+            #last;
+            start() {
+                const CANVAS = document.getElementById('stage');
+                this.#ctx = CANVAS.getContext('2d');
+                this.#status = document.getElementById('status');
+                this.#w = CANVAS.width;
+                this.#h = CANVAS.height;
+                this.#ground = this.#h * 0.82;
 
-        const CANVAS = document.getElementById('stage');
-        const CTX = CANVAS.getContext('2d');
-        const STATUS = document.getElementById('status');
-        const W = CANVAS.width;
-        const H = CANVAS.height;
-        const GROUND = H * 0.82;
+                this.#friends = [
+                    this.#makeFriend(this.#w * 0.28, '#ffb84d', '#ff8a5c'),
+                    this.#makeFriend(this.#w * 0.72, '#7ec8e3', '#5aa7c7'),
+                ];
+                this.#friends[1].vx = -130;
 
-        function makeFriend(x, color, cheek) {
-            return {
-                x,
-                vx: 130,
-                phase: Math.random() * 6,
-                color,
-                cheek,
-                juice: new JuiceActor({ breathing: 0.025, tilt: 0.16, tiltSpeedForMax: 160 }),
-                pose: { x, y: GROUND, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 },
-                out: {},
+                this.#hits = 0;
+
+                document.getElementById('hit').addEventListener('click', () => this.#hit(this.#friends[1]));
+                document.getElementById('hitBoth').addEventListener('click', () => this.#friends.forEach(this.#hit));
+                document.getElementById('reset').addEventListener('click', () => {
+                    this.#hits = 0;
+                    this.#friends.forEach((friend) => friend.juice.cancelHit());
+                    this.#status.textContent = '리셋했어요.';
+                });
+                CANVAS.addEventListener('pointerdown', (event) => {
+                    const RECT = CANVAS.getBoundingClientRect();
+                    const X = ((event.clientX - RECT.left) / RECT.width) * this.#w;
+                    this.#hit(X < this.#w / 2 ? this.#friends[0] : this.#friends[1]);
+                });
+
+                this.#last = performance.now();
+
+                requestAnimationFrame(this.#frame);
+
+                // 캡처·검증용 훅
+                window.__juiceDemo = {
+                    hitRight: () => this.#hit(this.#friends[1]),
+                    state: () =>
+                        this.#friends.map((friend) => ({
+                            x: Math.round(friend.out.x ?? friend.x),
+                            flash: Number((friend.out.flash ?? 0).toFixed(2)),
+                            holding: friend.juice.holding,
+                            scaleX: Number((friend.out.scaleX ?? 1).toFixed(2)),
+                        })),
+                };
+
+                return;
+            }
+            #makeFriend(x, color, cheek) {
+                return {
+                    x,
+                    vx: 130,
+                    phase: Math.random() * 6,
+                    color,
+                    cheek,
+                    juice: new JuiceActor({ breathing: 0.025, tilt: 0.16, tiltSpeedForMax: 160 }),
+                    pose: { x, y: this.#ground, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 },
+                    out: {},
+                };
+            }
+            #hit = (friend) => {
+                friend.juice.triggerHit({ hitstopMs: 140, flashMs: 160, squash: 0.34 });
+                this.#hits += 1;
+                this.#status.textContent = `타격 ${this.#hits}회 — 맞은 객체만 멈췄는지 보세요.`;
+            };
+            #drawFriend(friend) {
+                const OUT = friend.out;
+                const R = 74;
+                this.#ctx.save();
+                this.#ctx.fillStyle = 'rgba(40,70,40,0.25)';
+                this.#ctx.beginPath();
+                this.#ctx.ellipse(OUT.x, this.#ground + 16, R * 0.95 * OUT.scaleX, 16, 0, 0, Math.PI * 2);
+                this.#ctx.fill();
+                this.#ctx.translate(OUT.x, OUT.y);
+                this.#ctx.rotate(OUT.rotation);
+                this.#ctx.scale(OUT.scaleX, OUT.scaleY);
+                const BOB = Math.abs(Math.sin(OUT.phase)) * 14;
+                this.#ctx.translate(0, -BOB);
+                // 몸통
+                this.#ctx.fillStyle = friend.color;
+                this.#ctx.beginPath();
+                this.#ctx.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+                this.#ctx.fill();
+                // 새싹
+                this.#ctx.strokeStyle = '#4d9b47';
+                this.#ctx.lineWidth = 7;
+                this.#ctx.lineCap = 'round';
+                this.#ctx.beginPath();
+                this.#ctx.moveTo(0, -R * 1.78);
+                this.#ctx.quadraticCurveTo(4, -R * 2.02, 22, -R * 2.06);
+                this.#ctx.stroke();
+                this.#ctx.fillStyle = '#67c25e';
+                this.#ctx.beginPath();
+                this.#ctx.ellipse(30, -R * 2.08, 20, 11, -0.5, 0, Math.PI * 2);
+                this.#ctx.fill();
+                // 볼
+                this.#ctx.fillStyle = friend.cheek;
+                for (const SIDE of [-1, 1]) {
+                    this.#ctx.beginPath();
+                    this.#ctx.ellipse(SIDE * R * 0.52, -R * 0.72, 15, 10, 0, 0, Math.PI * 2);
+                    this.#ctx.fill();
+                }
+                // 눈·입
+                this.#ctx.fillStyle = '#26303a';
+                for (const SIDE of [-1, 1]) {
+                    this.#ctx.beginPath();
+                    this.#ctx.ellipse(SIDE * R * 0.3, -R * 0.95, 7, 10, 0, 0, Math.PI * 2);
+                    this.#ctx.fill();
+                }
+                this.#ctx.strokeStyle = '#26303a';
+                this.#ctx.lineWidth = 5;
+                this.#ctx.beginPath();
+                this.#ctx.arc(0, -R * 0.78, 13, 0.15 * Math.PI, 0.85 * Math.PI);
+                this.#ctx.stroke();
+                // hit flash: 강도만큼 흰 실루엣을 얹는다
+                if (OUT.flash > 0) {
+                    this.#ctx.globalAlpha = Math.min(1, OUT.flash);
+                    this.#ctx.fillStyle = '#ffffff';
+                    this.#ctx.beginPath();
+                    this.#ctx.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+                    this.#ctx.fill();
+                    this.#ctx.globalAlpha = 1;
+                }
+                this.#ctx.restore();
+            }
+            #frame = (now) => {
+                const DT = Math.max(0, Math.min(50, now - this.#last));
+                this.#last = now;
+                this.#ctx.clearRect(0, 0, this.#w, this.#h);
+                // 배경 언덕
+                this.#ctx.fillStyle = 'rgba(255,255,255,0.75)';
+                for (const [CX, CY, CR] of [
+                    [150, 90, 46],
+                    [205, 80, 34],
+                    [780, 70, 40],
+                    [830, 62, 28],
+                ]) {
+                    this.#ctx.beginPath();
+                    this.#ctx.arc(CX, CY, CR, 0, Math.PI * 2);
+                    this.#ctx.fill();
+                }
+                for (const FRIEND of this.#friends) {
+                    if (!FRIEND.juice.holding) {
+                        FRIEND.x += (FRIEND.vx * DT) / 1000;
+                        FRIEND.phase += DT / 130;
+                        if (FRIEND.x < 130 || FRIEND.x > this.#w - 130) {
+                            FRIEND.vx *= -1;
+                            FRIEND.x = Math.max(130, Math.min(this.#w - 130, FRIEND.x));
+                        }
+                    }
+                    FRIEND.pose.x = FRIEND.x;
+                    FRIEND.pose.phase = FRIEND.phase;
+                    FRIEND.juice.setVelocity(FRIEND.vx);
+                    FRIEND.juice.update(DT, FRIEND.pose, FRIEND.out);
+                    this.#drawFriend(FRIEND);
+                }
+                requestAnimationFrame(this.#frame);
             };
         }
-        const FRIENDS = [makeFriend(W * 0.28, '#ffb84d', '#ff8a5c'), makeFriend(W * 0.72, '#7ec8e3', '#5aa7c7')];
-        FRIENDS[1].vx = -130;
 
-        let hits = 0;
-        function hit(friend) {
-            friend.juice.triggerHit({ hitstopMs: 140, flashMs: 160, squash: 0.34 });
-            hits += 1;
-            STATUS.textContent = `타격 ${hits}회 — 맞은 객체만 멈췄는지 보세요.`;
-        }
-        document.getElementById('hit').addEventListener('click', () => hit(FRIENDS[1]));
-        document.getElementById('hitBoth').addEventListener('click', () => FRIENDS.forEach(hit));
-        document.getElementById('reset').addEventListener('click', () => {
-            hits = 0;
-            FRIENDS.forEach((friend) => friend.juice.cancelHit());
-            STATUS.textContent = '리셋했어요.';
-        });
-        CANVAS.addEventListener('pointerdown', (event) => {
-            const RECT = CANVAS.getBoundingClientRect();
-            const X = ((event.clientX - RECT.left) / RECT.width) * W;
-            hit(X < W / 2 ? FRIENDS[0] : FRIENDS[1]);
-        });
-
-        function drawFriend(friend) {
-            const OUT = friend.out;
-            const R = 74;
-            CTX.save();
-            CTX.fillStyle = 'rgba(40,70,40,0.25)';
-            CTX.beginPath();
-            CTX.ellipse(OUT.x, GROUND + 16, R * 0.95 * OUT.scaleX, 16, 0, 0, Math.PI * 2);
-            CTX.fill();
-            CTX.translate(OUT.x, OUT.y);
-            CTX.rotate(OUT.rotation);
-            CTX.scale(OUT.scaleX, OUT.scaleY);
-            const BOB = Math.abs(Math.sin(OUT.phase)) * 14;
-            CTX.translate(0, -BOB);
-            // 몸통
-            CTX.fillStyle = friend.color;
-            CTX.beginPath();
-            CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
-            CTX.fill();
-            // 새싹
-            CTX.strokeStyle = '#4d9b47';
-            CTX.lineWidth = 7;
-            CTX.lineCap = 'round';
-            CTX.beginPath();
-            CTX.moveTo(0, -R * 1.78);
-            CTX.quadraticCurveTo(4, -R * 2.02, 22, -R * 2.06);
-            CTX.stroke();
-            CTX.fillStyle = '#67c25e';
-            CTX.beginPath();
-            CTX.ellipse(30, -R * 2.08, 20, 11, -0.5, 0, Math.PI * 2);
-            CTX.fill();
-            // 볼
-            CTX.fillStyle = friend.cheek;
-            for (const SIDE of [-1, 1]) {
-                CTX.beginPath();
-                CTX.ellipse(SIDE * R * 0.52, -R * 0.72, 15, 10, 0, 0, Math.PI * 2);
-                CTX.fill();
-            }
-            // 눈·입
-            CTX.fillStyle = '#26303a';
-            for (const SIDE of [-1, 1]) {
-                CTX.beginPath();
-                CTX.ellipse(SIDE * R * 0.3, -R * 0.95, 7, 10, 0, 0, Math.PI * 2);
-                CTX.fill();
-            }
-            CTX.strokeStyle = '#26303a';
-            CTX.lineWidth = 5;
-            CTX.beginPath();
-            CTX.arc(0, -R * 0.78, 13, 0.15 * Math.PI, 0.85 * Math.PI);
-            CTX.stroke();
-            // hit flash: 강도만큼 흰 실루엣을 얹는다
-            if (OUT.flash > 0) {
-                CTX.globalAlpha = Math.min(1, OUT.flash);
-                CTX.fillStyle = '#ffffff';
-                CTX.beginPath();
-                CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
-                CTX.fill();
-                CTX.globalAlpha = 1;
-            }
-            CTX.restore();
-        }
-
-        let last = performance.now();
-        function frame(now) {
-            const DT = Math.max(0, Math.min(50, now - last));
-            last = now;
-            CTX.clearRect(0, 0, W, H);
-            // 배경 언덕
-            CTX.fillStyle = 'rgba(255,255,255,0.75)';
-            for (const [CX, CY, CR] of [
-                [150, 90, 46],
-                [205, 80, 34],
-                [780, 70, 40],
-                [830, 62, 28],
-            ]) {
-                CTX.beginPath();
-                CTX.arc(CX, CY, CR, 0, Math.PI * 2);
-                CTX.fill();
-            }
-            for (const FRIEND of FRIENDS) {
-                if (!FRIEND.juice.holding) {
-                    FRIEND.x += (FRIEND.vx * DT) / 1000;
-                    FRIEND.phase += DT / 130;
-                    if (FRIEND.x < 130 || FRIEND.x > W - 130) {
-                        FRIEND.vx *= -1;
-                        FRIEND.x = Math.max(130, Math.min(W - 130, FRIEND.x));
-                    }
-                }
-                FRIEND.pose.x = FRIEND.x;
-                FRIEND.pose.phase = FRIEND.phase;
-                FRIEND.juice.setVelocity(FRIEND.vx);
-                FRIEND.juice.update(DT, FRIEND.pose, FRIEND.out);
-                drawFriend(FRIEND);
-            }
-            requestAnimationFrame(frame);
-        }
-        requestAnimationFrame(frame);
-
-        // 캡처·검증용 훅
-        window.__juiceDemo = {
-            hitRight: () => hit(FRIENDS[1]),
-            state: () =>
-                FRIENDS.map((friend) => ({
-                    x: Math.round(friend.out.x ?? friend.x),
-                    flash: Number((friend.out.flash ?? 0).toFixed(2)),
-                    holding: friend.juice.holding,
-                    scaleX: Number((friend.out.scaleX ?? 1).toFixed(2)),
-                })),
-        };
+        new JuiceDemo().start();
     </script>
 </html>

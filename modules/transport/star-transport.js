@@ -4,52 +4,90 @@ const STAR_HEADER = 24,
     STAR_PAYLOAD = CHUNK_SIZE - STAR_HEADER,
     STAR_MAGIC = 0x31535452;
 /** Logical peer transports over one physical host link per guest. Owns framing, not game state. */
-export function createStarTransports({
-    players,
-    localPlayerId,
-    hostPlayerId,
-    sessionId,
-    externalHost = false,
-    physicalTransports,
-    onError = () => {},
-    maxQueuedBytes = 5 * 1024 * 1024,
-} = {}) {
-    if (
-        !Array.isArray(players) ||
-        players.length < 2 ||
-        players.length > 8 ||
-        new Set(players).size !== players.length ||
-        typeof externalHost !== 'boolean' ||
-        (!players.includes(localPlayerId) && !(externalHost && localPlayerId === hostPlayerId)) ||
-        typeof sessionId !== 'string' ||
-        !(physicalTransports instanceof Map) ||
-        typeof onError !== 'function'
-    ) {
-        throw new TypeError('star transport configuration');
-    }
-    if (externalHost) {
-        if (players.includes(hostPlayerId) || typeof hostPlayerId !== 'string' || !hostPlayerId) {
-            throw new TypeError('external host must not be a player');
+export function createStarTransports(...args) {
+    return new StarTransports().open(...args);
+}
+class StarTransports {
+    #players;
+    #hostPlayerId;
+    #physicalTransports;
+    #onError;
+    #maxQueuedBytes;
+    #local;
+    #isHost;
+    #tag;
+    #listeners;
+    #statusListeners;
+    #queues;
+    #assemblies;
+    #completed;
+    #unsubs;
+    #stats;
+    #closed;
+    #pumping;
+    #timer;
+    #transports;
+    open({
+        players,
+        localPlayerId,
+        hostPlayerId,
+        sessionId,
+        externalHost = false,
+        physicalTransports,
+        onError = () => {},
+        maxQueuedBytes = 5 * 1024 * 1024,
+    } = {}) {
+        const OWNER = this;
+        this.#players = players;
+        this.#hostPlayerId = hostPlayerId;
+        this.#physicalTransports = physicalTransports;
+        this.#onError = onError;
+        this.#maxQueuedBytes = maxQueuedBytes;
+
+        if (
+            !Array.isArray(this.#players) ||
+            this.#players.length < 2 ||
+            this.#players.length > 8 ||
+            new Set(this.#players).size !== this.#players.length ||
+            typeof externalHost !== 'boolean' ||
+            (!this.#players.includes(localPlayerId) && !(externalHost && localPlayerId === this.#hostPlayerId)) ||
+            typeof sessionId !== 'string' ||
+            !(this.#physicalTransports instanceof Map) ||
+            typeof this.#onError !== 'function'
+        ) {
+            throw new TypeError('star transport configuration');
         }
-    } else if (!players.includes(hostPlayerId)) {
-        throw new TypeError('star host must be a player');
-    }
-    integer(maxQueuedBytes, 'star queue budget', CHUNK_SIZE * 2, 64 * 1024 * 1024);
-    const LOCAL = players.indexOf(localPlayerId),
-        HOST = players.indexOf(hostPlayerId),
-        IS_HOST = LOCAL === HOST;
-    const REQUIRED = IS_HOST ? players.filter((id) => id !== localPlayerId) : [hostPlayerId];
-    if (REQUIRED.some((id) => !physicalTransports.get(id)?.subscribe || !physicalTransports.get(id)?.send)) {
-        throw new TypeError('missing star physical transport');
-    }
-    const TAG = hashBytes(new TextEncoder().encode(sessionId)),
-        LISTENERS = new Map(),
-        STATUS_LISTENERS = new Map();
-    const QUEUES = new Map(REQUIRED.map((id) => [id, []])),
-        ASSEMBLIES = new Map(),
-        COMPLETED = new Map();
-    const UNSUBS = [],
-        STATS = {
+        if (externalHost) {
+            if (
+                this.#players.includes(this.#hostPlayerId) ||
+                typeof this.#hostPlayerId !== 'string' ||
+                !this.#hostPlayerId
+            ) {
+                throw new TypeError('external host must not be a player');
+            }
+        } else if (!this.#players.includes(this.#hostPlayerId)) {
+            throw new TypeError('star host must be a player');
+        }
+        integer(this.#maxQueuedBytes, 'star queue budget', CHUNK_SIZE * 2, 64 * 1024 * 1024);
+        this.#local = this.#players.indexOf(localPlayerId);
+        const HOST = this.#players.indexOf(this.#hostPlayerId);
+        this.#isHost = this.#local === HOST;
+        const REQUIRED = this.#isHost ? this.#players.filter((id) => id !== localPlayerId) : [this.#hostPlayerId];
+        if (
+            REQUIRED.some(
+                (id) => !this.#physicalTransports.get(id)?.subscribe || !this.#physicalTransports.get(id)?.send,
+            )
+        ) {
+            throw new TypeError('missing star physical transport');
+        }
+        this.#tag = hashBytes(new TextEncoder().encode(sessionId));
+        this.#listeners = new Map();
+        this.#statusListeners = new Map();
+        this.#queues = new Map(REQUIRED.map((id) => [id, []]));
+        this.#assemblies = new Map();
+        this.#completed = new Map();
+        this.#unsubs = [];
+        this.#stats = {
             sentFrames: 0,
             forwardedFrames: 0,
             rejectedFrames: 0,
@@ -57,28 +95,129 @@ export function createStarTransports({
             queuedFrames: 0,
             assemblyBytes: 0,
         };
-    let closed = false;
-    let sequence = 0;
-    let pumping = false;
-    function reject() {
-        STATS.rejectedFrames++;
+        this.#closed = false;
+        let sequence = 0;
+        this.#pumping = false;
+
+        this.#timer = setInterval(this.#pump, 16);
+        this.#timer.unref?.();
+        this.#transports = new Map();
+        for (const REMOTE of externalHost && this.#isHost ? [] : this.#players.filter((id) => id !== localPlayerId)) {
+            this.#listeners.set(REMOTE, new Set());
+            this.#statusListeners.set(REMOTE, new Set());
+            const PHYSICAL = this.#isHost ? REMOTE : this.#hostPlayerId;
+            this.#transports.set(REMOTE, {
+                get state() {
+                    return OWNER.#closed ? 'closed' : (OWNER.#physicalTransports.get(PHYSICAL).state ?? 'open');
+                },
+                send(data) {
+                    if (OWNER.#closed) {
+                        return false;
+                    }
+                    const PAYLOAD = bytes(data);
+                    if (!PAYLOAD.length || PAYLOAD.length > CHUNK_SIZE) {
+                        throw new RangeError('star packet size');
+                    }
+                    sequence = (sequence + 1) >>> 0 || 1;
+                    const ID = sequence,
+                        FRAMES = [];
+                    const LANE = PAYLOAD.length > 5 && [TYPE.INPUT, TYPE.CLOCK].includes(PAYLOAD[5]) ? PAYLOAD[5] : 1;
+                    for (let offset = 0; offset < PAYLOAD.length; offset += STAR_PAYLOAD) {
+                        const LENGTH = Math.min(STAR_PAYLOAD, PAYLOAD.length - offset),
+                            B = new Uint8Array(STAR_HEADER + LENGTH),
+                            V = new DataView(B.buffer);
+                        V.setUint32(0, STAR_MAGIC, true);
+                        B[4] = 1;
+                        B[5] = LANE;
+                        B[6] = OWNER.#local;
+                        B[7] = OWNER.#players.indexOf(REMOTE);
+                        V.setUint32(8, OWNER.#tag, true);
+                        V.setUint32(12, ID, true);
+                        V.setUint16(16, PAYLOAD.length, true);
+                        V.setUint16(18, offset, true);
+                        V.setUint16(20, LENGTH, true);
+                        B.set(PAYLOAD.subarray(offset, offset + LENGTH), STAR_HEADER);
+                        FRAMES.push(B);
+                    }
+                    return OWNER.#enqueue(PHYSICAL, FRAMES, false);
+                },
+                subscribe(fn) {
+                    if (OWNER.#closed || typeof fn !== 'function') {
+                        throw new TypeError('star subscriber');
+                    }
+                    const SET = OWNER.#listeners.get(REMOTE);
+                    SET.add(fn);
+                    return () => SET.delete(fn);
+                },
+                subscribeStatus(fn) {
+                    if (OWNER.#closed || typeof fn !== 'function') {
+                        throw new TypeError('star status subscriber');
+                    }
+                    const SET = OWNER.#statusListeners.get(REMOTE);
+                    SET.add(fn);
+                    return () => SET.delete(fn);
+                },
+                close() {
+                    OWNER.#listeners.get(REMOTE)?.clear();
+                    OWNER.#statusListeners.get(REMOTE)?.clear();
+                },
+            });
+        }
+        try {
+            for (const ID of REQUIRED) {
+                const RAW = this.#physicalTransports.get(ID);
+                this.#unsubs.push(RAW.subscribe((data) => this.#receive(ID, data)));
+                if (RAW.subscribeStatus) {
+                    this.#unsubs.push(
+                        RAW.subscribeStatus((state) => {
+                            for (const [REMOTE, SET] of this.#statusListeners) {
+                                if (!this.#isHost || REMOTE === ID) {
+                                    for (const FN of SET) {
+                                        try {
+                                            FN(state);
+                                        } catch {
+                                            // One status listener must not block the remaining listeners.
+                                        }
+                                    }
+                                }
+                            }
+                        }),
+                    );
+                }
+            }
+        } catch (error) {
+            this.#close();
+            throw error;
+        }
+        return {
+            transports: this.#transports,
+            close: this.#close,
+            get metrics() {
+                return {
+                    ...OWNER.#stats,
+                };
+            },
+        };
     }
-    function close() {
-        if (closed) {
+    #reject() {
+        this.#stats.rejectedFrames++;
+    }
+    #close = () => {
+        if (this.#closed) {
             return;
         }
-        closed = true;
-        clearInterval(TIMER);
-        for (const REMOVE of UNSUBS.splice(0)) {
+        this.#closed = true;
+        clearInterval(this.#timer);
+        for (const REMOVE of this.#unsubs.splice(0)) {
             REMOVE();
         }
-        QUEUES.forEach((q) => (q.length = 0));
-        ASSEMBLIES.clear();
-        COMPLETED.clear();
-        STATS.queuedBytes = 0;
-        STATS.queuedFrames = 0;
-        STATS.assemblyBytes = 0;
-        for (const SET of STATUS_LISTENERS.values()) {
+        this.#queues.forEach((q) => (q.length = 0));
+        this.#assemblies.clear();
+        this.#completed.clear();
+        this.#stats.queuedBytes = 0;
+        this.#stats.queuedFrames = 0;
+        this.#stats.assemblyBytes = 0;
+        for (const SET of this.#statusListeners.values()) {
             for (const FN of SET) {
                 try {
                     FN('closed');
@@ -87,63 +226,67 @@ export function createStarTransports({
                 }
             }
         }
-        LISTENERS.clear();
-        STATUS_LISTENERS.clear();
-    }
-    function fail(message) {
-        if (closed) {
+        this.#listeners.clear();
+        this.#statusListeners.clear();
+    };
+    #fail(message) {
+        if (this.#closed) {
             return;
         }
-        close();
+        this.#close();
         try {
-            onError(new Error(message));
+            (0, this.#onError)(new Error(message));
         } catch {
             // An error observer must not replace the original transport failure.
         }
     }
-    function pump() {
-        if (closed || pumping) {
+    #pump = () => {
+        if (this.#closed || this.#pumping) {
             return;
         }
-        pumping = true;
+        this.#pumping = true;
         try {
             const NOW = nowMs();
-            for (const [ID, Q] of QUEUES) {
+            for (const [ID, Q] of this.#queues) {
                 let work = 0;
-                while (Q.length && work++ < 128 && !closed) {
+                while (Q.length && work++ < 128 && !this.#closed) {
                     if (NOW - Q[0].at > 10000) {
-                        fail('star forwarding backpressure timeout');
+                        this.#fail('star forwarding backpressure timeout');
                         break;
                     }
-                    if (physicalTransports.get(ID).send(Q[0].bytes) === false) {
+                    if (this.#physicalTransports.get(ID).send(Q[0].bytes) === false) {
                         break;
                     }
-                    STATS.queuedBytes -= Q.shift().bytes.length;
-                    STATS.queuedFrames--;
-                    STATS.sentFrames++;
+                    this.#stats.queuedBytes -= Q.shift().bytes.length;
+                    this.#stats.queuedFrames--;
+                    this.#stats.sentFrames++;
                 }
             }
-            for (const [KEY, A] of ASSEMBLIES) {
+            for (const [KEY, A] of this.#assemblies) {
                 if (NOW - A.at > 2000) {
-                    ASSEMBLIES.delete(KEY);
-                    STATS.assemblyBytes -= A.total;
+                    this.#assemblies.delete(KEY);
+                    this.#stats.assemblyBytes -= A.total;
                 }
             }
         } catch (error) {
-            fail('star forwarding failed: ' + error.message);
+            this.#fail('star forwarding failed: ' + error.message);
         } finally {
-            pumping = false;
+            this.#pumping = false;
         }
-    }
-    function enqueue(id, frames, forwarded) {
+    };
+    #enqueue(id, frames, forwarded) {
         const SIZE = frames.reduce((n, b) => n + b.length, 0),
-            Q = QUEUES.get(id);
-        if (closed || !Q || (physicalTransports.get(id).state && physicalTransports.get(id).state !== 'open')) {
+            Q = this.#queues.get(id);
+        if (
+            this.#closed ||
+            !Q ||
+            (this.#physicalTransports.get(id).state && this.#physicalTransports.get(id).state !== 'open')
+        ) {
             return false;
         }
-        if (STATS.queuedBytes + SIZE > maxQueuedBytes || STATS.queuedFrames + frames.length > 4096) {
+        if (this.#stats.queuedBytes + SIZE > this.#maxQueuedBytes || this.#stats.queuedFrames + frames.length > 4096) {
             if (forwarded) {
-                fail('star forwarding queue capacity');
+                this.#fail('star forwarding queue capacity');
             }
             return false;
         }
@@ -154,23 +297,23 @@ export function createStarTransports({
                 at: AT,
             });
         }
-        STATS.queuedBytes += SIZE;
-        STATS.queuedFrames += frames.length;
+        this.#stats.queuedBytes += SIZE;
+        this.#stats.queuedFrames += frames.length;
         if (forwarded) {
-            STATS.forwardedFrames += frames.length;
+            this.#stats.forwardedFrames += frames.length;
         }
-        pump();
-        return !closed;
+        this.#pump();
+        return !this.#closed;
     }
-    function deliver(from, id, payload, lane) {
+    #deliver(from, id, payload, lane) {
         const ACTUAL_LANE = payload.length > 5 && [TYPE.INPUT, TYPE.CLOCK].includes(payload[5]) ? payload[5] : 1;
         if (ACTUAL_LANE !== lane) {
-            reject();
+            this.#reject();
             return;
         }
-        let seen = COMPLETED.get(from);
+        let seen = this.#completed.get(from);
         if (!seen) {
-            COMPLETED.set(from, (seen = new Set()));
+            this.#completed.set(from, (seen = new Set()));
         }
         if (seen.has(id)) {
             return;
@@ -179,7 +322,7 @@ export function createStarTransports({
         if (seen.size > 256) {
             seen.delete(seen.values().next().value);
         }
-        const TARGET = LISTENERS.get(players[from]);
+        const TARGET = this.#listeners.get(this.#players[from]);
         if (TARGET?.size) {
             for (const FN of TARGET) {
                 FN(payload.slice());
@@ -187,19 +330,19 @@ export function createStarTransports({
         }
         // Core HELLO/input retransmission owns delivery before a consumer subscribes.
     }
-    function receive(physicalId, data) {
-        if (closed) {
+    #receive(physicalId, data) {
+        if (this.#closed) {
             return;
         }
         let b;
         try {
             b = bytes(data);
         } catch {
-            reject();
+            this.#reject();
             return;
         }
         if (b.length < STAR_HEADER || b.length > CHUNK_SIZE) {
-            reject();
+            this.#reject();
             return;
         }
         const V = new DataView(b.buffer, b.byteOffset, b.byteLength),
@@ -213,13 +356,13 @@ export function createStarTransports({
         if (
             V.getUint32(0, true) !== STAR_MAGIC ||
             b[4] !== 1 ||
-            V.getUint32(8, true) !== TAG ||
+            V.getUint32(8, true) !== this.#tag ||
             V.getUint16(22, true) !== 0 ||
             ![1, TYPE.INPUT, TYPE.CLOCK].includes(LANE) ||
-            FROM >= players.length ||
-            TO >= players.length ||
+            FROM >= this.#players.length ||
+            TO >= this.#players.length ||
             FROM === TO ||
-            FROM === LOCAL ||
+            FROM === this.#local ||
             !ID ||
             !TOTAL ||
             TOTAL > CHUNK_SIZE ||
@@ -227,31 +370,33 @@ export function createStarTransports({
             OFFSET >= TOTAL ||
             LENGTH !== Math.min(STAR_PAYLOAD, TOTAL - OFFSET) ||
             b.length !== STAR_HEADER + LENGTH ||
-            (IS_HOST ? players[FROM] !== physicalId : physicalId !== hostPlayerId || TO !== LOCAL)
+            (this.#isHost
+                ? this.#players[FROM] !== physicalId
+                : physicalId !== this.#hostPlayerId || TO !== this.#local)
         ) {
-            reject();
+            this.#reject();
             return;
         }
-        if (TO !== LOCAL) {
-            if (!IS_HOST || !enqueue(players[TO], [b], true)) {
-                if (!closed) {
-                    fail('star destination is not available');
+        if (TO !== this.#local) {
+            if (!this.#isHost || !this.#enqueue(this.#players[TO], [b], true)) {
+                if (!this.#closed) {
+                    this.#fail('star destination is not available');
                 }
             }
             return;
         }
-        if (COMPLETED.get(FROM)?.has(ID)) {
+        if (this.#completed.get(FROM)?.has(ID)) {
             return;
         }
         if (TOTAL <= STAR_PAYLOAD) {
-            deliver(FROM, ID, b.slice(STAR_HEADER), LANE);
+            this.#deliver(FROM, ID, b.slice(STAR_HEADER), LANE);
             return;
         }
         const KEY = FROM + ':' + ID;
-        let a = ASSEMBLIES.get(KEY);
+        let a = this.#assemblies.get(KEY);
         if (!a) {
-            if (ASSEMBLIES.size >= 32 || STATS.assemblyBytes + TOTAL > 512 * 1024) {
-                reject();
+            if (this.#assemblies.size >= 32 || this.#stats.assemblyBytes + TOTAL > 512 * 1024) {
+                this.#reject();
                 return;
             }
             a = {
@@ -261,17 +406,17 @@ export function createStarTransports({
                 seen: new Set(),
                 at: nowMs(),
             };
-            ASSEMBLIES.set(KEY, a);
-            STATS.assemblyBytes += TOTAL;
+            this.#assemblies.set(KEY, a);
+            this.#stats.assemblyBytes += TOTAL;
         }
         if (a.total !== TOTAL || a.lane !== LANE) {
-            reject();
+            this.#reject();
             return;
         }
         if (a.seen.has(OFFSET)) {
             for (let i = 0; i < LENGTH; i++) {
                 if (a.bytes[OFFSET + i] !== b[STAR_HEADER + i]) {
-                    reject();
+                    this.#reject();
                     return;
                 }
             }
@@ -280,108 +425,9 @@ export function createStarTransports({
         a.bytes.set(b.subarray(STAR_HEADER), OFFSET);
         a.seen.add(OFFSET);
         if (a.seen.size === 2) {
-            ASSEMBLIES.delete(KEY);
-            STATS.assemblyBytes -= TOTAL;
-            deliver(FROM, ID, a.bytes, LANE);
+            this.#assemblies.delete(KEY);
+            this.#stats.assemblyBytes -= TOTAL;
+            this.#deliver(FROM, ID, a.bytes, LANE);
         }
     }
-    const TIMER = setInterval(pump, 16);
-    TIMER.unref?.();
-    const TRANSPORTS = new Map();
-    for (const REMOTE of externalHost && IS_HOST ? [] : players.filter((id) => id !== localPlayerId)) {
-        LISTENERS.set(REMOTE, new Set());
-        STATUS_LISTENERS.set(REMOTE, new Set());
-        const PHYSICAL = IS_HOST ? REMOTE : hostPlayerId;
-        TRANSPORTS.set(REMOTE, {
-            get state() {
-                return closed ? 'closed' : (physicalTransports.get(PHYSICAL).state ?? 'open');
-            },
-            send(data) {
-                if (closed) {
-                    return false;
-                }
-                const PAYLOAD = bytes(data);
-                if (!PAYLOAD.length || PAYLOAD.length > CHUNK_SIZE) {
-                    throw new RangeError('star packet size');
-                }
-                sequence = (sequence + 1) >>> 0 || 1;
-                const ID = sequence,
-                    FRAMES = [];
-                const LANE = PAYLOAD.length > 5 && [TYPE.INPUT, TYPE.CLOCK].includes(PAYLOAD[5]) ? PAYLOAD[5] : 1;
-                for (let offset = 0; offset < PAYLOAD.length; offset += STAR_PAYLOAD) {
-                    const LENGTH = Math.min(STAR_PAYLOAD, PAYLOAD.length - offset),
-                        B = new Uint8Array(STAR_HEADER + LENGTH),
-                        V = new DataView(B.buffer);
-                    V.setUint32(0, STAR_MAGIC, true);
-                    B[4] = 1;
-                    B[5] = LANE;
-                    B[6] = LOCAL;
-                    B[7] = players.indexOf(REMOTE);
-                    V.setUint32(8, TAG, true);
-                    V.setUint32(12, ID, true);
-                    V.setUint16(16, PAYLOAD.length, true);
-                    V.setUint16(18, offset, true);
-                    V.setUint16(20, LENGTH, true);
-                    B.set(PAYLOAD.subarray(offset, offset + LENGTH), STAR_HEADER);
-                    FRAMES.push(B);
-                }
-                return enqueue(PHYSICAL, FRAMES, false);
-            },
-            subscribe(fn) {
-                if (closed || typeof fn !== 'function') {
-                    throw new TypeError('star subscriber');
-                }
-                const SET = LISTENERS.get(REMOTE);
-                SET.add(fn);
-                return () => SET.delete(fn);
-            },
-            subscribeStatus(fn) {
-                if (closed || typeof fn !== 'function') {
-                    throw new TypeError('star status subscriber');
-                }
-                const SET = STATUS_LISTENERS.get(REMOTE);
-                SET.add(fn);
-                return () => SET.delete(fn);
-            },
-            close() {
-                LISTENERS.get(REMOTE)?.clear();
-                STATUS_LISTENERS.get(REMOTE)?.clear();
-            },
-        });
-    }
-    try {
-        for (const ID of REQUIRED) {
-            const RAW = physicalTransports.get(ID);
-            UNSUBS.push(RAW.subscribe((data) => receive(ID, data)));
-            if (RAW.subscribeStatus) {
-                UNSUBS.push(
-                    RAW.subscribeStatus((state) => {
-                        for (const [REMOTE, SET] of STATUS_LISTENERS) {
-                            if (!IS_HOST || REMOTE === ID) {
-                                for (const FN of SET) {
-                                    try {
-                                        FN(state);
-                                    } catch {
-                                        // One status listener must not block the remaining listeners.
-                                    }
-                                }
-                            }
-                        }
-                    }),
-                );
-            }
-        }
-    } catch (error) {
-        close();
-        throw error;
-    }
-    return {
-        transports: TRANSPORTS,
-        close,
-        get metrics() {
-            return {
-                ...STATS,
-            };
-        },
-    };
 }

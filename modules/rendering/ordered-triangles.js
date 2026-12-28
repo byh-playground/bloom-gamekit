@@ -8,24 +8,29 @@ import { validateQuads } from './quad-data.js';
 // Retained indexed geometry and compact vertex references, never expanded posed vertices or baked body images.
 // Command texels: matrix/alpha, matrix/force, color, morph/flash/depth, mode/pose, rect, UV, atlas/filter,
 // then the nine optional paint-region colours. The remaining texels pad to a power-of-two row.
+
+class OrderedTriangles {
+    /** Whether two pose texture lists hold the same textures in the same slots. */
+    static sameTextures(textures, other) {
+        if (textures === other) {
+            return true;
+        }
+        if (!other) {
+            return false;
+        }
+        for (let i = 0; i < textures.length; i++) {
+            if (textures[i] !== other[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 const NO_MORPH = Object.freeze([0, 0]);
 const NO_CLIPS = Object.freeze([]);
 const IDENTITY_AFFINE = Object.freeze([1, 0, 0, 1, 0, 0]);
-/** Whether two pose texture lists hold the same textures in the same slots. */
-function sameTextures(textures, other) {
-    if (textures === other) {
-        return true;
-    }
-    if (!other) {
-        return false;
-    }
-    for (let i = 0; i < textures.length; i++) {
-        if (textures[i] !== other[i]) {
-            return false;
-        }
-    }
-    return true;
-}
+
 const COMMAND_WIDTH = 32;
 const COMMAND_FLOATS = COMMAND_WIDTH * 4;
 const GEOMETRY_WIDTH = 256;
@@ -342,7 +347,7 @@ export class OrderedTriangleBatch {
                 !sameFloat32(options.projection, PENDING.projection) ||
                 (owner &&
                     PENDING.owner &&
-                    (owner !== PENDING.owner || !sameTextures(pose.textures, PENDING.poseTextures))))
+                    (owner !== PENDING.owner || !OrderedTriangles.sameTextures(pose.textures, PENDING.poseTextures))))
         ) {
             this.flush('state');
         }

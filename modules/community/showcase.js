@@ -1,33 +1,39 @@
-function localized(value) {
-    const TEXT = typeof value === 'string' ? value : value?.[navigator.language?.startsWith('ko') ? 'ko' : 'en'];
-    if (typeof TEXT !== 'string' || !TEXT.trim()) {
-        throw new TypeError('Expected a showcase caption');
+class Showcase {
+    static localized(value) {
+        const TEXT = typeof value === 'string' ? value : value?.[navigator.language?.startsWith('ko') ? 'ko' : 'en'];
+        if (typeof TEXT !== 'string' || !TEXT.trim()) {
+            throw new TypeError('Expected a showcase caption');
+        }
+        return TEXT;
     }
-    return TEXT;
-}
 
-// The one title format: a Korean/English pair, each side the product name
-// with an optional ' · description' suffix. A bare string hides which
-// language it is, so it is rejected instead of guessed.
-function showcaseTitle(value) {
-    if (
-        !value ||
-        typeof value !== 'object' ||
-        typeof value.ko !== 'string' ||
-        !value.ko.trim() ||
-        typeof value.en !== 'string' ||
-        !value.en.trim()
-    ) {
-        throw new TypeError('Expected a showcase title as a { ko, en } pair');
+    // The one title format: a Korean/English pair, each side the product name
+    // with an optional ' · description' suffix. A bare string hides which
+    // language it is, so it is rejected instead of guessed.
+    static showcaseTitle(value) {
+        if (
+            !value ||
+            typeof value !== 'object' ||
+            typeof value.ko !== 'string' ||
+            !value.ko.trim() ||
+            typeof value.en !== 'string' ||
+            !value.en.trim()
+        ) {
+            throw new TypeError('Expected a showcase title as a { ko, en } pair');
+        }
+        return Showcase.localized(value);
     }
-    return localized(value);
+
+    static defaultReady(win) {
+        return win.document?.documentElement?.dataset.showcaseReady === '1';
+    }
 }
 
 // The one ready convention: the demo document sets this lightweight flag on
 // its root element once its first real frame is playing. Polling it never
 // builds a diagnostics object, and every game signals readiness the same way.
 export const SHOWCASE_READY_ATTRIBUTE = 'data-showcase-ready';
-const DEFAULT_READY = (win) => win.document?.documentElement?.dataset.showcaseReady === '1';
+
 export const SHOWCASE_DEFAULT_SRC = './?showcaseDemo=1';
 
 // The one pause convention: a preloaded demo that nobody is watching must not
@@ -45,31 +51,43 @@ export const SHOWCASE_RESUME_EVENT = 'bloom-showcase-resume';
 // a demo that boots behind a closed panel never runs unwatched. Returns an
 // unbind function. Outside a showcase the flag is never set, so binding is
 // harmless on a direct visit.
-export function bindShowcasePause({ pause, resume } = {}) {
-    if (typeof pause !== 'function' || typeof resume !== 'function') {
-        throw new TypeError('Expected showcase pause and resume callbacks');
+export function bindShowcasePause(...args) {
+    return new BindShowcasePause().open(...args);
+}
+class BindShowcasePause {
+    #pause;
+    #resume;
+    #paused;
+    open({ pause, resume } = {}) {
+        this.#pause = pause;
+        this.#resume = resume;
+
+        if (typeof this.#pause !== 'function' || typeof this.#resume !== 'function') {
+            throw new TypeError('Expected showcase pause and resume callbacks');
+        }
+        this.#paused = document.documentElement.dataset.showcasePaused === '1';
+
+        window.addEventListener(SHOWCASE_PAUSE_EVENT, this.#onPause);
+        window.addEventListener(SHOWCASE_RESUME_EVENT, this.#onResume);
+        if (this.#paused) {
+            (0, this.#pause)();
+        }
+        return () => {
+            window.removeEventListener(SHOWCASE_PAUSE_EVENT, this.#onPause);
+            window.removeEventListener(SHOWCASE_RESUME_EVENT, this.#onResume);
+        };
     }
-    let paused = document.documentElement.dataset.showcasePaused === '1';
-    const ON_PAUSE = () => {
-        if (!paused) {
-            paused = true;
-            pause();
+    #onPause = () => {
+        if (!this.#paused) {
+            this.#paused = true;
+            (0, this.#pause)();
         }
     };
-    const ON_RESUME = () => {
-        if (paused) {
-            paused = false;
-            resume();
+    #onResume = () => {
+        if (this.#paused) {
+            this.#paused = false;
+            (0, this.#resume)();
         }
-    };
-    window.addEventListener(SHOWCASE_PAUSE_EVENT, ON_PAUSE);
-    window.addEventListener(SHOWCASE_RESUME_EVENT, ON_RESUME);
-    if (paused) {
-        pause();
-    }
-    return () => {
-        window.removeEventListener(SHOWCASE_PAUSE_EVENT, ON_PAUSE);
-        window.removeEventListener(SHOWCASE_RESUME_EVENT, ON_RESUME);
     };
 }
 
@@ -80,39 +98,62 @@ export function bindShowcasePause({ pause, resume } = {}) {
 // tips render immediately on open; a demo that is still loading fills in
 // behind them. Closing stops the demonstration but keeps the document
 // resident for an instant reopen; dispose releases it before the game starts.
-export function createCommunityShowcase({
-    src = SHOWCASE_DEFAULT_SRC,
-    title,
-    tips,
-    ready = DEFAULT_READY,
-    start,
-    poster,
-}) {
-    if (!Array.isArray(tips) || tips.length === 0 || typeof ready !== 'function' || typeof src !== 'string' || !src) {
-        throw new TypeError('Expected a live Community showcase');
-    }
-    const DEMO = new URL(src, location.href);
-    const POSTER = poster === undefined ? null : new URL(poster, location.href);
-    if (POSTER && POSTER.origin !== location.origin) {
-        throw new Error('Expected a same-origin showcase poster');
-    }
-    if (DEMO.origin !== location.origin || DEMO.searchParams.has('bloomCommunity')) {
-        throw new Error('Expected an isolated same-origin demo');
-    }
-    const CAPTION = showcaseTitle(title);
-    const LINES = tips.map(localized);
-    const ROOT = document.createElement('div');
-    ROOT.dataset.communityShowcase = '';
-    ROOT.setAttribute('role', 'dialog');
-    ROOT.setAttribute('aria-modal', 'true');
-    ROOT.setAttribute('aria-label', CAPTION);
-    ROOT.inert = true;
-    ROOT.style.cssText =
-        'position:fixed!important;inset:0!important;margin:0!important;border:0!important;padding:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;background:#101c2f!important;color:#fff!important;overflow:hidden!important;display:block!important;box-sizing:border-box!important;visibility:hidden!important;z-index:2147483647!important';
-    const SURFACE = document.createElement('div');
-    ROOT.append(SURFACE);
-    const SHADOW = SURFACE.attachShadow({ mode: 'open' });
-    SHADOW.innerHTML = `<style>
+export function createCommunityShowcase(options, ...args) {
+    return new CommunityShowcase().open(options, ...args);
+}
+class CommunityShowcase {
+    #ready;
+    #start;
+    #demo;
+    #poster;
+    #root;
+    #frame;
+    #loading;
+    #posterImage;
+    #state;
+    #pending;
+    #timer;
+    #cleanup;
+    #opened;
+    #navigated;
+    #deadline;
+    #lastError;
+    #lifecycle;
+    open({ src = SHOWCASE_DEFAULT_SRC, title, tips, ready = Showcase.defaultReady, start, poster }) {
+        this.#ready = ready;
+        this.#start = start;
+
+        if (
+            !Array.isArray(tips) ||
+            tips.length === 0 ||
+            typeof this.#ready !== 'function' ||
+            typeof src !== 'string' ||
+            !src
+        ) {
+            throw new TypeError('Expected a live Community showcase');
+        }
+        this.#demo = new URL(src, location.href);
+        this.#poster = poster === undefined ? null : new URL(poster, location.href);
+        if (this.#poster && this.#poster.origin !== location.origin) {
+            throw new Error('Expected a same-origin showcase poster');
+        }
+        if (this.#demo.origin !== location.origin || this.#demo.searchParams.has('bloomCommunity')) {
+            throw new Error('Expected an isolated same-origin demo');
+        }
+        const CAPTION = Showcase.showcaseTitle(title);
+        const LINES = tips.map(Showcase.localized);
+        this.#root = document.createElement('div');
+        this.#root.dataset.communityShowcase = '';
+        this.#root.setAttribute('role', 'dialog');
+        this.#root.setAttribute('aria-modal', 'true');
+        this.#root.setAttribute('aria-label', CAPTION);
+        this.#root.inert = true;
+        this.#root.style.cssText =
+            'position:fixed!important;inset:0!important;margin:0!important;border:0!important;padding:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;background:#101c2f!important;color:#fff!important;overflow:hidden!important;display:block!important;box-sizing:border-box!important;visibility:hidden!important;z-index:2147483647!important';
+        const SURFACE = document.createElement('div');
+        this.#root.append(SURFACE);
+        const SHADOW = SURFACE.attachShadow({ mode: 'open' });
+        SHADOW.innerHTML = `<style>
         :host{display:grid;height:100%;grid-template-rows:minmax(0,1fr) auto;color:#f6f8ff;font:500 14px/1.45 system-ui,sans-serif;text-align:left;letter-spacing:normal}
         .stage{position:relative;min-height:0}
         iframe{width:100%;height:100%;border:none;pointer-events:none;display:block;background:#101c2f;visibility:hidden}
@@ -126,59 +167,86 @@ export function createCommunityShowcase({
         ul{padding-left:18px;margin:0}li+li{margin-top:4px}li::marker{color:#80e2cb}
         @media(max-height:390px){article{padding:7px 13px;font-size:12px}h2{font-size:15px;margin-bottom:4px}}
     </style><div class="stage"><iframe tabindex="-1" inert></iframe><img class="poster" alt="" hidden><div class="loading" hidden></div></div><article><h2></h2><ul></ul></article>`;
-    SHADOW.querySelector('h2').textContent = CAPTION;
-    const LIST = SHADOW.querySelector('ul');
-    for (const LINE of LINES) {
-        const ITEM = document.createElement('li');
-        ITEM.textContent = LINE;
-        LIST.append(ITEM);
-    }
-    const FRAME = SHADOW.querySelector('iframe');
-    const LOADING = SHADOW.querySelector('.loading');
-    const POSTER_IMAGE = SHADOW.querySelector('.poster');
-    if (POSTER) {
-        POSTER_IMAGE.src = POSTER.href;
-        POSTER_IMAGE.hidden = false;
-    }
-    LOADING.textContent = navigator.language?.startsWith('ko') ? '시연 준비 중…' : 'Preparing the demo…';
-    FRAME.title = CAPTION;
+        SHADOW.querySelector('h2').textContent = CAPTION;
+        const LIST = SHADOW.querySelector('ul');
+        for (const LINE of LINES) {
+            const ITEM = document.createElement('li');
+            ITEM.textContent = LINE;
+            LIST.append(ITEM);
+        }
+        this.#frame = SHADOW.querySelector('iframe');
+        this.#loading = SHADOW.querySelector('.loading');
+        this.#posterImage = SHADOW.querySelector('.poster');
+        if (this.#poster) {
+            this.#posterImage.src = this.#poster.href;
+            this.#posterImage.hidden = false;
+        }
+        this.#loading.textContent = navigator.language?.startsWith('ko') ? '시연 준비 중…' : 'Preparing the demo…';
+        this.#frame.title = CAPTION;
 
-    // idle -> loading -> ready | failed. A failed preload retries on open.
-    // Booting the demo inside a zero-size host frame breaks games that size
-    // their camera from the viewport (the village died with "zoom must be
-    // positive"), so navigation waits until this document has a real layout
-    // size. The panel, caption and tips still show instantly on open; only
-    // the demonstration fills in once it can boot at a real size.
-    let state = 'idle';
-    // Settles the in-flight preload() callers: 'ready' once the demo is
-    // ready, 'failed' on failure or dispose. Never rejects, so a caller
-    // awaiting it on a loading screen always proceeds.
-    let pending = null;
-    let timer = 0;
-    let cleanup = null;
-    let opened = false;
-    let navigated = false;
-    let deadline = 0;
-    let lastError = null;
-    let lifecycle = Promise.resolve();
+        // idle -> loading -> ready | failed. A failed preload retries on open.
+        // Booting the demo inside a zero-size host frame breaks games that size
+        // their camera from the viewport (the village died with "zoom must be
+        // positive"), so navigation waits until this document has a real layout
+        // size. The panel, caption and tips still show instantly on open; only
+        // the demonstration fills in once it can boot at a real size.
+        this.#state = 'idle';
+        // Settles the in-flight preload() callers: 'ready' once the demo is
+        // ready, 'failed' on failure or dispose. Never rejects, so a caller
+        // awaiting it on a loading screen always proceeds.
+        this.#pending = null;
+        this.#timer = 0;
+        this.#cleanup = null;
+        this.#opened = false;
+        this.#navigated = false;
+        this.#deadline = 0;
+        this.#lastError = null;
+        this.#lifecycle = Promise.resolve();
 
-    function showLoading() {
-        LOADING.hidden = state === 'ready';
-        POSTER_IMAGE.hidden = !POSTER || state === 'ready';
-        if (state === 'ready') {
-            FRAME.dataset.live = '';
+        // Pause convention (see bindShowcasePause): flag first so a demo that
+        // binds late still sees the state, then the event for live listeners.
+
+        this.#frame.addEventListener('load', () => {
+            if (this.#state !== 'loading' || !this.#frame.src || this.#frame.src === 'about:blank') {
+                return;
+            }
+            // The load event also fires for HTTP error documents, which carry no
+            // loader failure object. The navigation timing entry reports the
+            // response status where the browser exposes it.
+            const ENTRY = this.#frame.contentWindow?.performance
+                ?.getEntriesByType?.('navigation')
+                ?.find((entry) => entry.name === this.#demo.href);
+            if (ENTRY && ENTRY.responseStatus >= 400) {
+                this.#fail(new Error(`Showcase demo responded ${ENTRY.responseStatus}`));
+                return;
+            }
+            this.#navigated = true;
+            this.#poll();
+        });
+
+        // Preparation starts immediately: callers preload behind a loading
+        // screen (building entry), so the demo is fully ready before the room
+        // runs and no boot peak lands on gameplay frames. The returned promise
+        // resolves 'ready' when the demo is ready and 'failed' when it fails or
+        // is disposed; it never rejects. An already-ready demo resolves at once.
+
+        return Object.freeze({ preload: this.#preload, open: this.#open, dispose: this.#dispose });
+    }
+    #showLoading() {
+        this.#loading.hidden = this.#state === 'ready';
+        this.#posterImage.hidden = !this.#poster || this.#state === 'ready';
+        if (this.#state === 'ready') {
+            this.#frame.dataset.live = '';
         } else {
-            delete FRAME.dataset.live;
+            delete this.#frame.dataset.live;
         }
     }
-    function stopPolling() {
-        clearInterval(timer);
-        timer = 0;
+    #stopPolling() {
+        clearInterval(this.#timer);
+        this.#timer = 0;
     }
-    // Pause convention (see bindShowcasePause): flag first so a demo that
-    // binds late still sees the state, then the event for live listeners.
-    function signalDemo(paused) {
-        const DEMO_WINDOW = FRAME.contentWindow;
+    #signalDemo(paused) {
+        const DEMO_WINDOW = this.#frame.contentWindow;
         const ROOT_ELEMENT = DEMO_WINDOW?.document?.documentElement;
         if (!DEMO_WINDOW || !ROOT_ELEMENT) {
             return;
@@ -190,193 +258,171 @@ export function createCommunityShowcase({
         }
         DEMO_WINDOW.dispatchEvent(new DEMO_WINDOW.CustomEvent(paused ? SHOWCASE_PAUSE_EVENT : SHOWCASE_RESUME_EVENT));
     }
-    function sized() {
-        const RECT = ROOT.getBoundingClientRect();
+    #sized() {
+        const RECT = this.#root.getBoundingClientRect();
         return RECT.width > 0 && RECT.height > 0;
     }
-    function begin() {
-        lifecycle = lifecycle.then(async () => {
-            if (cleanup || state !== 'ready') {
+    #begin() {
+        this.#lifecycle = this.#lifecycle.then(async () => {
+            if (this.#cleanup || this.#state !== 'ready') {
                 return;
             }
             try {
-                const DISPOSE = await start?.(FRAME.contentWindow);
-                if (state === 'disposed' || !opened) {
+                const DISPOSE = await (0, this.#start)?.(this.#frame.contentWindow);
+                if (this.#state === 'disposed' || !this.#opened) {
                     await DISPOSE?.();
                     return;
                 }
-                cleanup = DISPOSE ?? null;
+                this.#cleanup = DISPOSE ?? null;
             } catch (error) {
-                fail(error);
+                this.#fail(error);
             }
         });
-        return lifecycle;
+        return this.#lifecycle;
     }
-    function endDemo() {
-        lifecycle = lifecycle.then(async () => {
-            const DISPOSE = cleanup;
-            cleanup = null;
+    #endDemo() {
+        this.#lifecycle = this.#lifecycle.then(async () => {
+            const DISPOSE = this.#cleanup;
+            this.#cleanup = null;
             await DISPOSE?.();
         });
-        return lifecycle;
+        return this.#lifecycle;
     }
-    function settlePending(result) {
-        const WAITING = pending;
-        pending = null;
+    #settlePending(result) {
+        const WAITING = this.#pending;
+        this.#pending = null;
         WAITING?.resolve(result);
     }
-    function fail(error) {
-        if (state === 'disposed' || state === 'failed') {
+    #fail(error) {
+        if (this.#state === 'disposed' || this.#state === 'failed') {
             return;
         }
-        state = 'failed';
-        settlePending('failed');
-        stopPolling();
+        this.#state = 'failed';
+        this.#settlePending('failed');
+        this.#stopPolling();
         // A failed demo never replaces the panel: the caption and tips stay,
         // the stage reports the failure, and reopening retries the demo.
         console.error(error);
-        showLoading();
-        LOADING.hidden = false;
-        LOADING.textContent = navigator.language?.startsWith('ko')
+        this.#showLoading();
+        this.#loading.hidden = false;
+        this.#loading.textContent = navigator.language?.startsWith('ko')
             ? '시연을 불러오지 못했어요.'
             : 'The demo could not be loaded.';
     }
-    function navigate() {
-        navigated = false;
-        lastError = null;
-        deadline = Date.now() + 30000;
-        FRAME.src = DEMO.href;
+    #navigate() {
+        this.#navigated = false;
+        this.#lastError = null;
+        this.#deadline = Date.now() + 30000;
+        this.#frame.src = this.#demo.href;
     }
-    FRAME.addEventListener('load', () => {
-        if (state !== 'loading' || !FRAME.src || FRAME.src === 'about:blank') {
+    #poll = () => {
+        if (this.#state !== 'loading') {
             return;
         }
-        // The load event also fires for HTTP error documents, which carry no
-        // loader failure object. The navigation timing entry reports the
-        // response status where the browser exposes it.
-        const ENTRY = FRAME.contentWindow?.performance
-            ?.getEntriesByType?.('navigation')
-            ?.find((entry) => entry.name === DEMO.href);
-        if (ENTRY && ENTRY.responseStatus >= 400) {
-            fail(new Error(`Showcase demo responded ${ENTRY.responseStatus}`));
-            return;
-        }
-        navigated = true;
-        poll();
-    });
-    function poll() {
-        if (state !== 'loading') {
-            return;
-        }
-        if (!FRAME.src || FRAME.src === 'about:blank') {
+        if (!this.#frame.src || this.#frame.src === 'about:blank') {
             // Waiting for a real layout size before booting the demo. While
             // hidden this waits without error; once opened, a host that never
             // sizes the frame surfaces as a failure instead of a stuck stage.
-            if (sized()) {
-                navigate();
-            } else if (opened && Date.now() > deadline) {
-                fail(lastError ?? new Error('Showcase host frame has no size'));
+            if (this.#sized()) {
+                this.#navigate();
+            } else if (this.#opened && Date.now() > this.#deadline) {
+                this.#fail(this.#lastError ?? new Error('Showcase host frame has no size'));
             }
             return;
         }
-        if (!navigated) {
+        if (!this.#navigated) {
             // The previous document is still resident during navigation; its
             // loader failure or ready state must not judge this attempt.
-            if (Date.now() > deadline) {
-                fail(lastError ?? new Error('Showcase demo did not load'));
+            if (Date.now() > this.#deadline) {
+                this.#fail(this.#lastError ?? new Error('Showcase demo did not load'));
             }
             return;
         }
         try {
-            const DEMO_WINDOW = FRAME.contentWindow;
+            const DEMO_WINDOW = this.#frame.contentWindow;
             const FAILURE = DEMO_WINDOW?.BloomGameLoader?.failure;
             if (FAILURE) {
-                fail(FAILURE);
+                this.#fail(FAILURE);
                 return;
             }
-            if (!DEMO_WINDOW || DEMO_WINDOW.location.href === 'about:blank' || !ready(DEMO_WINDOW)) {
-                if (Date.now() > deadline) {
-                    fail(lastError ?? new Error('Showcase demo did not become ready'));
+            if (!DEMO_WINDOW || DEMO_WINDOW.location.href === 'about:blank' || !(0, this.#ready)(DEMO_WINDOW)) {
+                if (Date.now() > this.#deadline) {
+                    this.#fail(this.#lastError ?? new Error('Showcase demo did not become ready'));
                 }
                 return;
             }
         } catch (error) {
             // A ready check that throws means "not ready yet", not a terminal
             // failure. Only the loader failure and the deadline end loading.
-            lastError = error;
-            if (Date.now() > deadline) {
-                fail(error);
+            this.#lastError = error;
+            if (Date.now() > this.#deadline) {
+                this.#fail(error);
             }
             return;
         }
-        stopPolling();
-        state = 'ready';
-        settlePending('ready');
-        showLoading();
-        if (opened) {
-            signalDemo(false);
-            void begin();
+        this.#stopPolling();
+        this.#state = 'ready';
+        this.#settlePending('ready');
+        this.#showLoading();
+        if (this.#opened) {
+            this.#signalDemo(false);
+            void this.#begin();
         } else {
             // Prepared but unwatched: pause until the pad is stepped on.
-            signalDemo(true);
+            this.#signalDemo(true);
         }
-    }
-    // Preparation starts immediately: callers preload behind a loading
-    // screen (building entry), so the demo is fully ready before the room
-    // runs and no boot peak lands on gameplay frames. The returned promise
-    // resolves 'ready' when the demo is ready and 'failed' when it fails or
-    // is disposed; it never rejects. An already-ready demo resolves at once.
-    function preload() {
-        if (state === 'ready') {
+    };
+    #preload = () => {
+        if (this.#state === 'ready') {
             return Promise.resolve('ready');
         }
-        if (state === 'disposed') {
+        if (this.#state === 'disposed') {
             return Promise.resolve('failed');
         }
-        if (state !== 'loading') {
-            state = 'loading';
-            pending = {};
-            pending.promise = new Promise((resolve) => {
-                pending.resolve = resolve;
+        if (this.#state !== 'loading') {
+            this.#state = 'loading';
+            this.#pending = {};
+            this.#pending.promise = new Promise((resolve) => {
+                this.#pending.resolve = resolve;
             });
-            startLoading();
+            this.#startLoading();
         }
-        return pending.promise;
-    }
-    function startLoading() {
-        LOADING.textContent = navigator.language?.startsWith('ko') ? '시연 준비 중…' : 'Preparing the demo…';
-        showLoading();
-        if (!ROOT.isConnected) {
-            document.body.append(ROOT);
+        return this.#pending.promise;
+    };
+    #startLoading() {
+        this.#loading.textContent = navigator.language?.startsWith('ko') ? '시연 준비 중…' : 'Preparing the demo…';
+        this.#showLoading();
+        if (!this.#root.isConnected) {
+            document.body.append(this.#root);
         }
         // Retry from a clean document so a failed demo restarts instead of
         // keeping its error screen resident.
-        if (FRAME.src && FRAME.src !== 'about:blank') {
-            navigated = false;
-            FRAME.src = 'about:blank';
+        if (this.#frame.src && this.#frame.src !== 'about:blank') {
+            this.#navigated = false;
+            this.#frame.src = 'about:blank';
         }
-        deadline = Date.now() + 30000;
-        stopPolling();
-        timer = setInterval(poll, 100);
-        poll();
+        this.#deadline = Date.now() + 30000;
+        this.#stopPolling();
+        this.#timer = setInterval(this.#poll, 100);
+        this.#poll();
     }
-    function hide() {
-        ROOT.style.setProperty('visibility', 'hidden', 'important');
-        ROOT.inert = true;
+    #hide() {
+        this.#root.style.setProperty('visibility', 'hidden', 'important');
+        this.#root.inert = true;
     }
-    function open(connection) {
+    #open = (connection) => {
         if (connection.surface !== 'panel' || connection.action !== 'showcase') {
             throw new TypeError('Expected a live Community showcase');
         }
         connection.signal.throwIfAborted();
         connection.onClose(connection.requestReturn);
         connection.onDeactivate(async () => {
-            opened = false;
-            hide();
-            if (state === 'ready') {
-                signalDemo(true);
+            this.#opened = false;
+            this.#hide();
+            if (this.#state === 'ready') {
+                this.#signalDemo(true);
             }
-            await endDemo();
+            await this.#endDemo();
         });
         const ON_KEY = (event) => {
             if (event.key === 'Escape') {
@@ -385,39 +431,38 @@ export function createCommunityShowcase({
             }
         };
         document.addEventListener('keydown', ON_KEY, { signal: connection.signal });
-        if (!ROOT.isConnected) {
-            document.body.append(ROOT);
+        if (!this.#root.isConnected) {
+            document.body.append(this.#root);
         }
-        ROOT.style.setProperty('visibility', 'visible', 'important');
-        ROOT.inert = false;
-        opened = true;
-        if (state === 'loading' && (!FRAME.src || FRAME.src === 'about:blank')) {
-            deadline = Date.now() + 30000;
+        this.#root.style.setProperty('visibility', 'visible', 'important');
+        this.#root.inert = false;
+        this.#opened = true;
+        if (this.#state === 'loading' && (!this.#frame.src || this.#frame.src === 'about:blank')) {
+            this.#deadline = Date.now() + 30000;
         }
         // The panel itself is ready the moment it is shown, like a game-owned
         // panel. A preloaded demo is already playing; one still loading fills
         // in behind the caption, and a failed preload retries now.
         connection.ready();
-        if (state === 'ready') {
-            signalDemo(false);
-            void begin();
+        if (this.#state === 'ready') {
+            this.#signalDemo(false);
+            void this.#begin();
         } else {
-            void preload();
+            void this.#preload();
         }
-    }
-    async function dispose() {
-        if (state === 'disposed') {
+    };
+    #dispose = async () => {
+        if (this.#state === 'disposed') {
             return;
         }
-        state = 'disposed';
-        opened = false;
-        settlePending('failed');
-        stopPolling();
+        this.#state = 'disposed';
+        this.#opened = false;
+        this.#settlePending('failed');
+        this.#stopPolling();
         try {
-            await endDemo();
+            await this.#endDemo();
         } finally {
-            ROOT.remove();
+            this.#root.remove();
         }
-    }
-    return Object.freeze({ preload, open, dispose });
+    };
 }

@@ -12,23 +12,40 @@
 // - 1:1 동률처럼 선두가 갈리면 늦게 보고한 쪽이 소수가 됩니다
 //   (먼저 도착한 보고를 기준으로 삼아 채널이 멈추지 않게 합니다)
 
-export function createDesyncVote({ retainTicks = 4 } = {}) {
-    if (!Number.isSafeInteger(retainTicks) || retainTicks < 1) {
-        throw new RangeError('retainTicks must be a positive integer');
-    }
-    const BY_TICK = new Map(); // tick -> Map(peerId -> hash)
-    const DECIDED = new Map(); // tick -> verdict
+export function createDesyncVote(...args) {
+    return new DesyncVote().open(...args);
+}
+class DesyncVote {
+    #retainTicks;
+    #byTick;
+    #decided;
+    open({ retainTicks = 4 } = {}) {
+        this.#retainTicks = retainTicks;
 
-    function prune(latestTick) {
-        for (const TICK of BY_TICK.keys()) {
-            if (TICK < latestTick - retainTicks) {
-                BY_TICK.delete(TICK);
-                DECIDED.delete(TICK);
+        if (!Number.isSafeInteger(this.#retainTicks) || this.#retainTicks < 1) {
+            throw new RangeError('retainTicks must be a positive integer');
+        }
+        this.#byTick = new Map(); // tick -> Map(peerId -> hash)
+        this.#decided = new Map(); // tick -> verdict
+
+        return {
+            // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
+            // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
+            report: this.#report,
+            verdict: this.#verdict,
+            forget: this.#forget,
+            clear: this.#clear,
+        };
+    }
+    #prune(latestTick) {
+        for (const TICK of this.#byTick.keys()) {
+            if (TICK < latestTick - this.#retainTicks) {
+                this.#byTick.delete(TICK);
+                this.#decided.delete(TICK);
             }
         }
     }
-
-    function decide(tick, reports, streamingCount) {
+    #decide(tick, reports, streamingCount) {
         const GROUPS = new Map(); // hash -> peerId[]
         for (const [PEER_ID, HASH] of reports) {
             const GROUP = GROUPS.get(HASH) ?? [];
@@ -54,50 +71,45 @@ export function createDesyncVote({ retainTicks = 4 } = {}) {
         const MINORITY = [...reports.entries()].filter(([, hash]) => hash !== MAJORITY_HASH).map(([peerId]) => peerId);
         return { tick, hash: MAJORITY_HASH, majority: MAJORITY, minority: MINORITY };
     }
-
-    return {
-        // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
-        // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
-        report(peerId, tick, hash, streamingCount) {
-            if (typeof peerId !== 'string' || !peerId) {
-                throw new TypeError('peerId must be a non-empty string');
-            }
-            if (!Number.isSafeInteger(tick) || tick < 0) {
-                throw new RangeError('tick must be a non-negative integer');
-            }
-            if (!Number.isSafeInteger(streamingCount) || streamingCount < 1) {
-                throw new RangeError('streamingCount must be a positive integer');
-            }
-            prune(tick);
-            if (DECIDED.has(tick)) {
-                return null;
-            }
-            let reports = BY_TICK.get(tick);
-            if (!reports) {
-                reports = new Map();
-                BY_TICK.set(tick, reports);
-            }
-            // 동률이면 늦게 보고한 쪽이 소수: 삽입 순서를 보고 순서로 유지합니다.
-            if (!reports.has(peerId)) {
-                reports.set(peerId, hash);
-            }
-            const VERDICT = decide(tick, reports, streamingCount);
-            if (VERDICT) {
-                DECIDED.set(tick, VERDICT);
-            }
-            return VERDICT;
-        },
-        verdict(tick) {
-            return DECIDED.get(tick) ?? null;
-        },
-        forget(peerId) {
-            for (const REPORTS of BY_TICK.values()) {
-                REPORTS.delete(peerId);
-            }
-        },
-        clear() {
-            BY_TICK.clear();
-            DECIDED.clear();
-        },
+    #report = (peerId, tick, hash, streamingCount) => {
+        if (typeof peerId !== 'string' || !peerId) {
+            throw new TypeError('peerId must be a non-empty string');
+        }
+        if (!Number.isSafeInteger(tick) || tick < 0) {
+            throw new RangeError('tick must be a non-negative integer');
+        }
+        if (!Number.isSafeInteger(streamingCount) || streamingCount < 1) {
+            throw new RangeError('streamingCount must be a positive integer');
+        }
+        this.#prune(tick);
+        if (this.#decided.has(tick)) {
+            return null;
+        }
+        let reports = this.#byTick.get(tick);
+        if (!reports) {
+            reports = new Map();
+            this.#byTick.set(tick, reports);
+        }
+        // 동률이면 늦게 보고한 쪽이 소수: 삽입 순서를 보고 순서로 유지합니다.
+        if (!reports.has(peerId)) {
+            reports.set(peerId, hash);
+        }
+        const VERDICT = this.#decide(tick, reports, streamingCount);
+        if (VERDICT) {
+            this.#decided.set(tick, VERDICT);
+        }
+        return VERDICT;
+    };
+    #verdict = (tick) => {
+        return this.#decided.get(tick) ?? null;
+    };
+    #forget = (peerId) => {
+        for (const REPORTS of this.#byTick.values()) {
+            REPORTS.delete(peerId);
+        }
+    };
+    #clear = () => {
+        this.#byTick.clear();
+        this.#decided.clear();
     };
 }

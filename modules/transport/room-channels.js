@@ -14,157 +14,193 @@ const APP_QUEUE_LIMIT = 8 * 1024 * 1024;
  * 방은 연결이 열릴 때마다 `attach`, 잃을 때마다 `detach`하고, 구독자는 그동안 그대로 유지됩니다.
  * 두 창구는 방이 소유하므로 `close()`를 노출하지 않습니다. rollback 코어가 닫아도 방은 남습니다.
  */
-export function createRoomChannels({ onError, onSendFailure }) {
-    const NETCODE_LISTENERS = new Set();
-    const APP_LISTENERS = new Set();
-    const STATUS_LISTENERS = new Set();
-    let state = 'connecting';
-    let netcode = null;
-    let unsubscribeNetcode = null;
-    let appChannel = null;
-    let queue = [];
-    let queuedBytes = 0;
-    let closed = false;
+export function createRoomChannels(options, ...args) {
+    return new RoomChannels().open(options, ...args);
+}
+class RoomChannels {
+    #onError;
+    #onSendFailure;
+    #netcodeListeners;
+    #appListeners;
+    #statusListeners;
+    #state;
+    #netcode;
+    #unsubscribeNetcode;
+    #appChannel;
+    #queue;
+    #queuedBytes;
+    #closed;
+    #transport;
+    #app;
+    open({ onError, onSendFailure }) {
+        const OWNER = this;
+        this.#onError = onError;
+        this.#onSendFailure = onSendFailure;
 
-    function listen(set, listener, name) {
+        this.#netcodeListeners = new Set();
+        this.#appListeners = new Set();
+        this.#statusListeners = new Set();
+        this.#state = 'connecting';
+        this.#netcode = null;
+        this.#unsubscribeNetcode = null;
+        this.#appChannel = null;
+        this.#queue = [];
+        this.#queuedBytes = 0;
+        this.#closed = false;
+
+        this.#transport = {
+            get state() {
+                return OWNER.#state;
+            },
+            get bufferedAmount() {
+                return OWNER.#netcode?.bufferedAmount ?? 0;
+            },
+            send(data) {
+                // 연결이 붙어 있는 동안은 `disconnected` 유예 중에도 보냅니다. 채널이 닫히면 detach되어 false가 됩니다.
+                return OWNER.#netcode ? OWNER.#netcode.send(data) : false;
+            },
+            subscribe: (listener) => this.#listen(this.#netcodeListeners, listener, 'transport subscriber'),
+            subscribeStatus: (listener) => this.#listen(this.#statusListeners, listener, 'status subscriber'),
+        };
+        this.#app = {
+            get bufferedAmount() {
+                return (OWNER.#appChannel?.bufferedAmount ?? 0) + OWNER.#queuedBytes;
+            },
+            send(data) {
+                const FRAME = bytes(data, 'app message');
+                if (FRAME.length > APP_MESSAGE_LIMIT) {
+                    throw new RangeError('app message size');
+                }
+                const CHANNEL = OWNER.#appChannel;
+                if (!CHANNEL || CHANNEL.readyState !== 'open') {
+                    return false;
+                }
+                if (OWNER.#queue.length || CHANNEL.bufferedAmount >= APP_HIGH_WATER) {
+                    if (OWNER.#queuedBytes + FRAME.length > APP_QUEUE_LIMIT) {
+                        (0, OWNER.#onError)('send-queue-overflow', new RangeError('app send queue overflow'));
+                        return false;
+                    }
+                    OWNER.#queue.push(FRAME.slice());
+                    OWNER.#queuedBytes += FRAME.length;
+                    return true;
+                }
+                try {
+                    CHANNEL.send(FRAME);
+                    return true;
+                } catch (error) {
+                    (0, OWNER.#onError)('send-failed', error);
+                    (0, OWNER.#onSendFailure)();
+                    return false;
+                }
+            },
+            subscribe: (listener) => this.#listen(this.#appListeners, listener, 'app subscriber'),
+        };
+
+        return {
+            transport: this.#transport,
+            app: this.#app,
+            /** 열린 연결의 세 채널을 창구에 연결합니다. 이전 연결은 먼저 `detach`되어 있어야 합니다. */
+            attach: this.#attach,
+            /** 세 채널을 닫고 송신 큐를 버립니다. 구독자는 남깁니다. */
+            detach: this.#detach,
+            setState: this.#setState,
+            close: this.#close,
+        };
+    }
+    #listen(set, listener, name) {
         if (typeof listener !== 'function') {
             throw new TypeError(name);
         }
-        if (closed) {
+        if (this.#closed) {
             return () => {};
         }
         set.add(listener);
         return () => set.delete(listener);
     }
-    function deliver(set, data, code) {
+    #deliver(set, data, code) {
         let first = true;
         for (const LISTENER of [...set]) {
             try {
                 LISTENER(first ? data : data.slice());
             } catch (error) {
-                onError(code, error);
+                (0, this.#onError)(code, error);
             }
             first = false;
         }
     }
-    function flush() {
-        const CHANNEL = appChannel;
-        while (CHANNEL && queue.length && CHANNEL.readyState === 'open' && CHANNEL.bufferedAmount < APP_HIGH_WATER) {
-            const FRAME = queue.shift();
-            queuedBytes -= FRAME.length;
+    #flush = () => {
+        const CHANNEL = this.#appChannel;
+        while (
+            CHANNEL &&
+            this.#queue.length &&
+            CHANNEL.readyState === 'open' &&
+            CHANNEL.bufferedAmount < APP_HIGH_WATER
+        ) {
+            const FRAME = this.#queue.shift();
+            this.#queuedBytes -= FRAME.length;
             try {
                 CHANNEL.send(FRAME);
             } catch (error) {
-                onError('send-failed', error);
-                onSendFailure();
+                (0, this.#onError)('send-failed', error);
+                (0, this.#onSendFailure)();
                 return;
             }
         }
-    }
-    function dropQueue() {
-        queue = [];
-        queuedBytes = 0;
-    }
-
-    const TRANSPORT = {
-        get state() {
-            return state;
-        },
-        get bufferedAmount() {
-            return netcode?.bufferedAmount ?? 0;
-        },
-        send(data) {
-            // 연결이 붙어 있는 동안은 `disconnected` 유예 중에도 보냅니다. 채널이 닫히면 detach되어 false가 됩니다.
-            return netcode ? netcode.send(data) : false;
-        },
-        subscribe: (listener) => listen(NETCODE_LISTENERS, listener, 'transport subscriber'),
-        subscribeStatus: (listener) => listen(STATUS_LISTENERS, listener, 'status subscriber'),
     };
-    const APP = {
-        get bufferedAmount() {
-            return (appChannel?.bufferedAmount ?? 0) + queuedBytes;
-        },
-        send(data) {
-            const FRAME = bytes(data, 'app message');
-            if (FRAME.length > APP_MESSAGE_LIMIT) {
-                throw new RangeError('app message size');
-            }
-            const CHANNEL = appChannel;
-            if (!CHANNEL || CHANNEL.readyState !== 'open') {
-                return false;
-            }
-            if (queue.length || CHANNEL.bufferedAmount >= APP_HIGH_WATER) {
-                if (queuedBytes + FRAME.length > APP_QUEUE_LIMIT) {
-                    onError('send-queue-overflow', new RangeError('app send queue overflow'));
-                    return false;
-                }
-                queue.push(FRAME.slice());
-                queuedBytes += FRAME.length;
-                return true;
-            }
-            try {
-                CHANNEL.send(FRAME);
-                return true;
-            } catch (error) {
-                onError('send-failed', error);
-                onSendFailure();
-                return false;
-            }
-        },
-        subscribe: (listener) => listen(APP_LISTENERS, listener, 'app subscriber'),
-    };
-
-    return {
-        transport: TRANSPORT,
-        app: APP,
-        /** 열린 연결의 세 채널을 창구에 연결합니다. 이전 연결은 먼저 `detach`되어 있어야 합니다. */
-        attach({ inputs, control, app }) {
-            const CARRIER = new WebRTCTransport({ inputChannel: inputs, controlChannel: control });
-            netcode = CARRIER;
-            unsubscribeNetcode = CARRIER.subscribe((packet) => deliver(NETCODE_LISTENERS, packet, 'listener'));
-            app.binaryType = 'arraybuffer';
-            app.bufferedAmountLowThreshold = APP_LOW_WATER;
-            app.onbufferedamountlow = flush;
-            app.onmessage = (event) => {
-                if (!(event.data instanceof ArrayBuffer) || event.data.byteLength > APP_MESSAGE_LIMIT) {
-                    onError('app-frame', new TypeError('app frames must be binary and at most ' + APP_MESSAGE_LIMIT));
-                    return;
-                }
-                deliver(APP_LISTENERS, new Uint8Array(event.data), 'listener');
-            };
-            appChannel = app;
-        },
-        /** 세 채널을 닫고 송신 큐를 버립니다. 구독자는 남깁니다. */
-        detach() {
-            unsubscribeNetcode?.();
-            unsubscribeNetcode = null;
-            netcode?.close();
-            netcode = null;
-            if (appChannel) {
-                appChannel.onbufferedamountlow = appChannel.onmessage = null;
-                appChannel.close();
-                appChannel = null;
-            }
-            dropQueue();
-        },
-        setState(next) {
-            if (next === state) {
+    #dropQueue() {
+        this.#queue = [];
+        this.#queuedBytes = 0;
+    }
+    #attach = ({ inputs, control, app }) => {
+        const CARRIER = new WebRTCTransport({ inputChannel: inputs, controlChannel: control });
+        this.#netcode = CARRIER;
+        this.#unsubscribeNetcode = CARRIER.subscribe((packet) =>
+            this.#deliver(this.#netcodeListeners, packet, 'listener'),
+        );
+        app.binaryType = 'arraybuffer';
+        app.bufferedAmountLowThreshold = APP_LOW_WATER;
+        app.onbufferedamountlow = this.#flush;
+        app.onmessage = (event) => {
+            if (!(event.data instanceof ArrayBuffer) || event.data.byteLength > APP_MESSAGE_LIMIT) {
+                (0, this.#onError)(
+                    'app-frame',
+                    new TypeError('app frames must be binary and at most ' + APP_MESSAGE_LIMIT),
+                );
                 return;
             }
-            state = next;
-            for (const LISTENER of [...STATUS_LISTENERS]) {
-                try {
-                    LISTENER(next);
-                } catch (error) {
-                    onError('listener', error);
-                }
+            this.#deliver(this.#appListeners, new Uint8Array(event.data), 'listener');
+        };
+        this.#appChannel = app;
+    };
+    #detach = () => {
+        this.#unsubscribeNetcode?.();
+        this.#unsubscribeNetcode = null;
+        this.#netcode?.close();
+        this.#netcode = null;
+        if (this.#appChannel) {
+            this.#appChannel.onbufferedamountlow = this.#appChannel.onmessage = null;
+            this.#appChannel.close();
+            this.#appChannel = null;
+        }
+        this.#dropQueue();
+    };
+    #setState = (next) => {
+        if (next === this.#state) {
+            return;
+        }
+        this.#state = next;
+        for (const LISTENER of [...this.#statusListeners]) {
+            try {
+                LISTENER(next);
+            } catch (error) {
+                (0, this.#onError)('listener', error);
             }
-        },
-        close() {
-            closed = true;
-            NETCODE_LISTENERS.clear();
-            APP_LISTENERS.clear();
-            STATUS_LISTENERS.clear();
-        },
+        }
+    };
+    #close = () => {
+        this.#closed = true;
+        this.#netcodeListeners.clear();
+        this.#appListeners.clear();
+        this.#statusListeners.clear();
     };
 }

@@ -6,89 +6,111 @@
  * @param {import('./index.d.ts').AuthoritativeSessionOptions<Id, Input, Packet, Snapshot>} options
  * @returns {import('./index.d.ts').AuthoritativeSession<Id, Packet, Snapshot>}
  */
-export function createAuthoritativeSession({
-    world,
-    createInput,
-    mergeInput,
-    resetInput,
-    consumeInput,
-    inputTimeoutMs = 500,
-}) {
-    if (!Number.isFinite(inputTimeoutMs) || inputTimeoutMs < 0) {
-        throw new RangeError('inputTimeoutMs must be a non-negative finite number');
-    }
-    const PARTICIPANTS = new Map();
-    const INPUTS = new Map();
-    let disposed = false;
+export function createAuthoritativeSession(options, ...args) {
+    return new AuthoritativeSession().open(options, ...args);
+}
+class AuthoritativeSession {
+    #world;
+    #createInput;
+    #mergeInput;
+    #resetInput;
+    #consumeInput;
+    #inputTimeoutMs;
+    #participants;
+    #inputs;
+    #disposed;
+    open({ world, createInput, mergeInput, resetInput, consumeInput, inputTimeoutMs = 500 }) {
+        const OWNER = this;
+        this.#world = world;
+        this.#createInput = createInput;
+        this.#mergeInput = mergeInput;
+        this.#resetInput = resetInput;
+        this.#consumeInput = consumeInput;
+        this.#inputTimeoutMs = inputTimeoutMs;
 
-    return {
-        get size() {
-            return PARTICIPANTS.size;
-        },
-        join(id, nowMs) {
-            if (disposed || PARTICIPANTS.has(id)) {
-                return false;
+        if (!Number.isFinite(this.#inputTimeoutMs) || this.#inputTimeoutMs < 0) {
+            throw new RangeError('inputTimeoutMs must be a non-negative finite number');
+        }
+        this.#participants = new Map();
+        this.#inputs = new Map();
+        this.#disposed = false;
+
+        return {
+            get size() {
+                return OWNER.#participants.size;
+            },
+            join: this.#join,
+            leave: this.#leave,
+            receive: this.#receive,
+            lastReceivedAt: this.#lastReceivedAt,
+            step: this.#step,
+            snapshot: this.#snapshot,
+            dispose: this.#dispose,
+        };
+    }
+    #join = (id, nowMs) => {
+        if (this.#disposed || this.#participants.has(id)) {
+            return false;
+        }
+        const INPUT = (0, this.#createInput)();
+        this.#world.join(id);
+        this.#participants.set(id, { receivedSeq: -1, ackSeq: -1, receivedAt: nowMs });
+        this.#inputs.set(id, INPUT);
+        return true;
+    };
+    #leave = (id) => {
+        if (!this.#participants.has(id)) {
+            return false;
+        }
+        this.#world.leave(id);
+        this.#participants.delete(id);
+        this.#inputs.delete(id);
+        return true;
+    };
+    #receive = (id, seq, packet, nowMs) => {
+        const PARTICIPANT = this.#participants.get(id);
+        if (!PARTICIPANT || !Number.isSafeInteger(seq) || seq <= PARTICIPANT.receivedSeq) {
+            return false;
+        }
+        (0, this.#mergeInput)(this.#inputs.get(id), packet);
+        PARTICIPANT.receivedSeq = seq;
+        PARTICIPANT.receivedAt = nowMs;
+        return true;
+    };
+    #lastReceivedAt = (id) => {
+        return this.#participants.get(id)?.receivedAt;
+    };
+    #step = (nowMs) => {
+        if (this.#participants.size === 0) {
+            return;
+        }
+        for (const [ID, PARTICIPANT] of this.#participants) {
+            if (nowMs - PARTICIPANT.receivedAt > this.#inputTimeoutMs) {
+                (0, this.#resetInput)(this.#inputs.get(ID));
             }
-            const INPUT = createInput();
-            world.join(id);
-            PARTICIPANTS.set(id, { receivedSeq: -1, ackSeq: -1, receivedAt: nowMs });
-            INPUTS.set(id, INPUT);
-            return true;
-        },
-        leave(id) {
-            if (!PARTICIPANTS.has(id)) {
-                return false;
-            }
-            world.leave(id);
-            PARTICIPANTS.delete(id);
-            INPUTS.delete(id);
-            return true;
-        },
-        receive(id, seq, packet, nowMs) {
-            const PARTICIPANT = PARTICIPANTS.get(id);
-            if (!PARTICIPANT || !Number.isSafeInteger(seq) || seq <= PARTICIPANT.receivedSeq) {
-                return false;
-            }
-            mergeInput(INPUTS.get(id), packet);
-            PARTICIPANT.receivedSeq = seq;
-            PARTICIPANT.receivedAt = nowMs;
-            return true;
-        },
-        lastReceivedAt(id) {
-            return PARTICIPANTS.get(id)?.receivedAt;
-        },
-        step(nowMs) {
-            if (PARTICIPANTS.size === 0) {
-                return;
-            }
-            for (const [ID, PARTICIPANT] of PARTICIPANTS) {
-                if (nowMs - PARTICIPANT.receivedAt > inputTimeoutMs) {
-                    resetInput(INPUTS.get(ID));
-                }
-            }
-            world.tick(INPUTS);
-            for (const [ID, PARTICIPANT] of PARTICIPANTS) {
-                PARTICIPANT.ackSeq = PARTICIPANT.receivedSeq;
-                consumeInput(INPUTS.get(ID));
-            }
-        },
-        snapshot(id) {
-            const PARTICIPANT = PARTICIPANTS.get(id);
-            if (!PARTICIPANT) {
-                return null;
-            }
-            const SNAPSHOT = world.snapshot(id);
-            return SNAPSHOT == null ? null : { snapshot: SNAPSHOT, ackSeq: PARTICIPANT.ackSeq };
-        },
-        dispose() {
-            if (disposed) {
-                return;
-            }
-            disposed = true;
-            PARTICIPANTS.clear();
-            INPUTS.clear();
-            world.dispose();
-        },
+        }
+        this.#world.tick(this.#inputs);
+        for (const [ID, PARTICIPANT] of this.#participants) {
+            PARTICIPANT.ackSeq = PARTICIPANT.receivedSeq;
+            (0, this.#consumeInput)(this.#inputs.get(ID));
+        }
+    };
+    #snapshot = (id) => {
+        const PARTICIPANT = this.#participants.get(id);
+        if (!PARTICIPANT) {
+            return null;
+        }
+        const SNAPSHOT = this.#world.snapshot(id);
+        return SNAPSHOT == null ? null : { snapshot: SNAPSHOT, ackSeq: PARTICIPANT.ackSeq };
+    };
+    #dispose = () => {
+        if (this.#disposed) {
+            return;
+        }
+        this.#disposed = true;
+        this.#participants.clear();
+        this.#inputs.clear();
+        this.#world.dispose();
     };
 }
 

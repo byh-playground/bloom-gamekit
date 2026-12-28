@@ -1,6 +1,264 @@
 import { VectorRenderer } from './vector-renderer.js';
 import { clampAlpha, noteFrameRecovery } from './alpha-contract.js';
 import { MeshRenderer } from './mesh-renderer.js';
+
+class VectorContextRules {
+    static composeTransform(a, b) {
+        return [
+            a[0] * b[0] + a[2] * b[1],
+            a[1] * b[0] + a[3] * b[1],
+            a[0] * b[2] + a[2] * b[3],
+            a[1] * b[2] + a[3] * b[3],
+            a[0] * b[4] + a[2] * b[5] + a[4],
+            a[1] * b[4] + a[3] * b[5] + a[5],
+        ];
+    }
+
+    static transformedPoint(matrix, x, y) {
+        return [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
+    }
+
+    static isFullArc(start, end, ccw) {
+        let sweep = end - start;
+        if (!ccw) {
+            if (sweep >= TAU) {
+                return true;
+            }
+            while (sweep < 0) {
+                sweep += TAU;
+            }
+        } else {
+            if (sweep <= -TAU) {
+                return true;
+            }
+            while (sweep > 0) {
+                sweep -= TAU;
+            }
+        }
+        return Math.abs(sweep) >= TAU;
+    }
+
+    static clamp(value, min = 0, max = 1) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    static finite(value, name) {
+        if (!Number.isFinite(value)) {
+            throw new TypeError(`${name} must be finite`);
+        }
+    }
+
+    static cacheColor(key, rgbaValue) {
+        if (typeof key === 'string') {
+            if (COLOR_CACHE.size >= 512) {
+                COLOR_CACHE.clear();
+            }
+            COLOR_CACHE.set(key, rgbaValue);
+        }
+        return rgbaValue.slice();
+    }
+
+    /** Throws as normalizeColor does for an invalid paint; a cached CSS colour string is accepted without a copy. */
+    static validateColor(value) {
+        if (typeof value !== 'string' || !COLOR_CACHE.has(value)) {
+            VectorContextRules.normalizeColor(value);
+        }
+    }
+
+    static normalizeColor(value) {
+        if (typeof value === 'string') {
+            const HIT = COLOR_CACHE.get(value);
+            if (HIT) {
+                return HIT.slice();
+            }
+        }
+        if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+            if (value.length !== 4) {
+                throw new TypeError('RGBA paint must have four channels');
+            }
+            const OUT = Array.from(value);
+            // Array paint is linear radiance: RGB may exceed 1 to cross the bloom
+            // threshold in an HDR target. Alpha is an opacity ratio: a finite
+            // overshoot from animation math clamps to [0,1] (counted, warned once
+            // per entrance in dev), while NaN/Infinity still throw. CSS string
+            // colours below keep CSS semantics and clamp to [0,1].
+            if (OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0)) {
+                throw new RangeError(
+                    'RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and a finite alpha',
+                );
+            }
+            OUT[3] = clampAlpha(OUT[3], 'normalizeColor');
+            return OUT;
+        }
+        let text = String(value ?? 'black')
+            .trim()
+            .toLowerCase();
+        text = NAMED[text] ?? text;
+        if (text === 'currentcolor' && typeof getComputedStyle === 'function') {
+            text = getComputedStyle(document.documentElement).color;
+        }
+        if (text[0] === '#') {
+            let hex = text.slice(1);
+            if (!/^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(hex)) {
+                throw new TypeError(`Invalid CSS color: ${value}`);
+            }
+            if (hex.length < 5) {
+                hex = [...hex].map((c) => c + c).join('');
+            }
+            return VectorContextRules.cacheColor(value, [
+                parseInt(hex.slice(0, 2), 16) / 255,
+                parseInt(hex.slice(2, 4), 16) / 255,
+                parseInt(hex.slice(4, 6), 16) / 255,
+                hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1,
+            ]);
+        }
+        const RGB = text.match(/^rgba?\((.*)\)$/);
+        if (RGB) {
+            const FIELDS = RGB[1]
+                .trim()
+                .replace(/\s*\/\s*/, ' ')
+                .split(/[\s,]+/)
+                .filter(Boolean);
+            if (FIELDS.length < 3 || FIELDS.length > 4) {
+                throw new TypeError(`Invalid CSS color: ${value}`);
+            }
+            const CHANNEL = (s) =>
+                VectorContextRules.clamp(s.endsWith('%') ? parseFloat(s) / 100 : parseFloat(s) / 255);
+            const ALPHA =
+                FIELDS[3] === undefined
+                    ? 1
+                    : VectorContextRules.clamp(
+                          FIELDS[3].endsWith('%') ? parseFloat(FIELDS[3]) / 100 : parseFloat(FIELDS[3]),
+                      );
+            const OUT = [...FIELDS.slice(0, 3).map(CHANNEL), ALPHA];
+            if (OUT.some(Number.isNaN)) {
+                throw new TypeError(`Invalid CSS color: ${value}`);
+            }
+            return VectorContextRules.cacheColor(value, OUT);
+        }
+        const HSL = text.match(/^hsla?\((.*)\)$/);
+        if (HSL) {
+            const FIELDS = HSL[1]
+                .trim()
+                .replace(/\s*\/\s*/, ' ')
+                .split(/[\s,]+/)
+                .filter(Boolean);
+            if (FIELDS.length < 3 || FIELDS.length > 4) {
+                throw new TypeError(`Invalid CSS color: ${value}`);
+            }
+            const H = (((parseFloat(FIELDS[0]) % 360) + 360) % 360) / 360,
+                S = VectorContextRules.clamp(parseFloat(FIELDS[1]) / 100),
+                L = VectorContextRules.clamp(parseFloat(FIELDS[2]) / 100),
+                A =
+                    FIELDS[3] === undefined
+                        ? 1
+                        : VectorContextRules.clamp(
+                              FIELDS[3].endsWith('%') ? parseFloat(FIELDS[3]) / 100 : parseFloat(FIELDS[3]),
+                          );
+            const F = (n) => {
+                const K = (n + H * 12) % 12;
+                return L - S * Math.min(L, 1 - L) * Math.max(-1, Math.min(K - 3, 9 - K, 1));
+            };
+            return VectorContextRules.cacheColor(value, [F(0), F(8), F(4), A]);
+        }
+        if (typeof document !== 'undefined' && document.createElement && document.body) {
+            const PROBE = document.createElement('span');
+            PROBE.style.color = '';
+            PROBE.style.color = text;
+            if (PROBE.style.color) {
+                document.body.append(PROBE);
+                const RESOLVED = getComputedStyle(PROBE).color;
+                PROBE.remove();
+                if (RESOLVED !== text) {
+                    return VectorContextRules.normalizeColor(RESOLVED);
+                }
+            }
+        }
+        throw new TypeError(`Unsupported CSS color: ${value}`);
+    }
+
+    static transformed(matrix, x, y) {
+        return {
+            x: matrix[0] * x + matrix[2] * y + matrix[4],
+            y: matrix[1] * x + matrix[3] * y + matrix[5],
+        };
+    }
+
+    static invert(matrix) {
+        const D = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+        if (Math.abs(D) < 1e-15) {
+            return null;
+        }
+        return [
+            matrix[3] / D,
+            -matrix[1] / D,
+            -matrix[2] / D,
+            matrix[0] / D,
+            (matrix[2] * matrix[5] - matrix[3] * matrix[4]) / D,
+            (matrix[1] * matrix[4] - matrix[0] * matrix[5]) / D,
+        ];
+    }
+
+    // Two gradients with the same kind and stops share one ramp texture, so a gradient built again every frame is not
+    // rasterized and uploaded again.
+    static rampKey(gradient) {
+        return (
+            (gradient instanceof LinearGradient ? 'L' : 'R') +
+            gradient.stops.map((stop) => `${stop.offset}:${stop.color.join(',')}`).join(';')
+        );
+    }
+
+    /** Canvas-style product `outer · inner` of two six-value affine matrices. */
+    static composeAffine(outer, inner) {
+        return VectorContextRules.composeAffineInto(outer, inner, new Array(6));
+    }
+
+    /** Writes `outer · inner` into `out` (six values) and returns it; `out` may not alias either input. */
+    static composeAffineInto(outer, inner, out) {
+        const A = inner[0],
+            B = inner[1],
+            C = inner[2],
+            D = inner[3],
+            E = inner[4],
+            F = inner[5];
+        out[0] = outer[0] * A + outer[2] * B;
+        out[1] = outer[1] * A + outer[3] * B;
+        out[2] = outer[0] * C + outer[2] * D;
+        out[3] = outer[1] * C + outer[3] * D;
+        out[4] = outer[0] * E + outer[2] * F + outer[4];
+        out[5] = outer[1] * E + outer[3] * F + outer[5];
+        return out;
+    }
+
+    /** Throws `message` unless `values` has `length` finite numbers. */
+    static finiteValues(values, length, message) {
+        if (values.length !== length) {
+            throw new TypeError(message);
+        }
+        for (let i = 0; i < length; i++) {
+            if (!Number.isFinite(values[i])) {
+                throw new TypeError(message);
+            }
+        }
+    }
+
+    static unitDirections(sides, rotation) {
+        const KEY = `${sides}|${rotation}`;
+        let unit = PRIMITIVE_DIRECTIONS.get(KEY);
+        if (!unit) {
+            unit = Array.from(
+                {
+                    length: sides,
+                },
+                (_, i) => [Math.cos(rotation + (i / sides) * TAU), Math.sin(rotation + (i / sides) * TAU)],
+            );
+            PRIMITIVE_DIRECTIONS.set(KEY, unit);
+        }
+        return unit;
+    }
+}
+const NORMALIZE_COLOR = VectorContextRules.normalizeColor;
+export { NORMALIZE_COLOR as normalizeColor };
 const TAU = Math.PI * 2;
 const MAX_LINEAR_GRADIENT_STOPS = 32;
 const LINEAR_GRADIENT_SIZE = 1024;
@@ -18,38 +276,7 @@ const WHITE = Object.freeze([1, 1, 1, 1]);
 const EMPTY_OPTIONS = Object.freeze({});
 // The empty primitive path is never changed (only a 'line' path gains its end point), so one frozen record serves all.
 const EMPTY_PRIMITIVE = Object.freeze({ type: 'empty' });
-function composeTransform(a, b) {
-    return [
-        a[0] * b[0] + a[2] * b[1],
-        a[1] * b[0] + a[3] * b[1],
-        a[0] * b[2] + a[2] * b[3],
-        a[1] * b[2] + a[3] * b[3],
-        a[0] * b[4] + a[2] * b[5] + a[4],
-        a[1] * b[4] + a[3] * b[5] + a[5],
-    ];
-}
-function transformedPoint(matrix, x, y) {
-    return [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
-}
-function isFullArc(start, end, ccw) {
-    let sweep = end - start;
-    if (!ccw) {
-        if (sweep >= TAU) {
-            return true;
-        }
-        while (sweep < 0) {
-            sweep += TAU;
-        }
-    } else {
-        if (sweep <= -TAU) {
-            return true;
-        }
-        while (sweep > 0) {
-            sweep -= TAU;
-        }
-    }
-    return Math.abs(sweep) >= TAU;
-}
+
 const NAMED = Object.freeze({
     black: '#000000',
     white: '#ffffff',
@@ -75,192 +302,11 @@ const NAMED = Object.freeze({
     rebeccapurple: '#663399',
     transparent: '#00000000',
 });
-function clamp(value, min = 0, max = 1) {
-    return Math.max(min, Math.min(max, value));
-}
-function finite(value, name) {
-    if (!Number.isFinite(value)) {
-        throw new TypeError(`${name} must be finite`);
-    }
-}
+
 // CSS color strings parse the same every time, and games repeat a small palette every frame.
 // currentcolor and browser-resolved names depend on the document, so only pure parses are cached.
 const COLOR_CACHE = new Map();
-function cacheColor(key, rgbaValue) {
-    if (typeof key === 'string') {
-        if (COLOR_CACHE.size >= 512) {
-            COLOR_CACHE.clear();
-        }
-        COLOR_CACHE.set(key, rgbaValue);
-    }
-    return rgbaValue.slice();
-}
-/** Throws as normalizeColor does for an invalid paint; a cached CSS colour string is accepted without a copy. */
-function validateColor(value) {
-    if (typeof value !== 'string' || !COLOR_CACHE.has(value)) {
-        normalizeColor(value);
-    }
-}
-export function normalizeColor(value) {
-    if (typeof value === 'string') {
-        const HIT = COLOR_CACHE.get(value);
-        if (HIT) {
-            return HIT.slice();
-        }
-    }
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) {
-        if (value.length !== 4) {
-            throw new TypeError('RGBA paint must have four channels');
-        }
-        const OUT = Array.from(value);
-        // Array paint is linear radiance: RGB may exceed 1 to cross the bloom
-        // threshold in an HDR target. Alpha is an opacity ratio: a finite
-        // overshoot from animation math clamps to [0,1] (counted, warned once
-        // per entrance in dev), while NaN/Infinity still throw. CSS string
-        // colours below keep CSS semantics and clamp to [0,1].
-        if (OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0)) {
-            throw new RangeError(
-                'RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and a finite alpha',
-            );
-        }
-        OUT[3] = clampAlpha(OUT[3], 'normalizeColor');
-        return OUT;
-    }
-    let text = String(value ?? 'black')
-        .trim()
-        .toLowerCase();
-    text = NAMED[text] ?? text;
-    if (text === 'currentcolor' && typeof getComputedStyle === 'function') {
-        text = getComputedStyle(document.documentElement).color;
-    }
-    if (text[0] === '#') {
-        let hex = text.slice(1);
-        if (!/^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(hex)) {
-            throw new TypeError(`Invalid CSS color: ${value}`);
-        }
-        if (hex.length < 5) {
-            hex = [...hex].map((c) => c + c).join('');
-        }
-        return cacheColor(value, [
-            parseInt(hex.slice(0, 2), 16) / 255,
-            parseInt(hex.slice(2, 4), 16) / 255,
-            parseInt(hex.slice(4, 6), 16) / 255,
-            hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1,
-        ]);
-    }
-    const RGB = text.match(/^rgba?\((.*)\)$/);
-    if (RGB) {
-        const FIELDS = RGB[1]
-            .trim()
-            .replace(/\s*\/\s*/, ' ')
-            .split(/[\s,]+/)
-            .filter(Boolean);
-        if (FIELDS.length < 3 || FIELDS.length > 4) {
-            throw new TypeError(`Invalid CSS color: ${value}`);
-        }
-        const CHANNEL = (s) => clamp(s.endsWith('%') ? parseFloat(s) / 100 : parseFloat(s) / 255);
-        const ALPHA =
-            FIELDS[3] === undefined
-                ? 1
-                : clamp(FIELDS[3].endsWith('%') ? parseFloat(FIELDS[3]) / 100 : parseFloat(FIELDS[3]));
-        const OUT = [...FIELDS.slice(0, 3).map(CHANNEL), ALPHA];
-        if (OUT.some(Number.isNaN)) {
-            throw new TypeError(`Invalid CSS color: ${value}`);
-        }
-        return cacheColor(value, OUT);
-    }
-    const HSL = text.match(/^hsla?\((.*)\)$/);
-    if (HSL) {
-        const FIELDS = HSL[1]
-            .trim()
-            .replace(/\s*\/\s*/, ' ')
-            .split(/[\s,]+/)
-            .filter(Boolean);
-        if (FIELDS.length < 3 || FIELDS.length > 4) {
-            throw new TypeError(`Invalid CSS color: ${value}`);
-        }
-        const H = (((parseFloat(FIELDS[0]) % 360) + 360) % 360) / 360,
-            S = clamp(parseFloat(FIELDS[1]) / 100),
-            L = clamp(parseFloat(FIELDS[2]) / 100),
-            A =
-                FIELDS[3] === undefined
-                    ? 1
-                    : clamp(FIELDS[3].endsWith('%') ? parseFloat(FIELDS[3]) / 100 : parseFloat(FIELDS[3]));
-        const F = (n) => {
-            const K = (n + H * 12) % 12;
-            return L - S * Math.min(L, 1 - L) * Math.max(-1, Math.min(K - 3, 9 - K, 1));
-        };
-        return cacheColor(value, [F(0), F(8), F(4), A]);
-    }
-    if (typeof document !== 'undefined' && document.createElement && document.body) {
-        const PROBE = document.createElement('span');
-        PROBE.style.color = '';
-        PROBE.style.color = text;
-        if (PROBE.style.color) {
-            document.body.append(PROBE);
-            const RESOLVED = getComputedStyle(PROBE).color;
-            PROBE.remove();
-            if (RESOLVED !== text) {
-                return normalizeColor(RESOLVED);
-            }
-        }
-    }
-    throw new TypeError(`Unsupported CSS color: ${value}`);
-}
-function transformed(matrix, x, y) {
-    return {
-        x: matrix[0] * x + matrix[2] * y + matrix[4],
-        y: matrix[1] * x + matrix[3] * y + matrix[5],
-    };
-}
-function invert(matrix) {
-    const D = matrix[0] * matrix[3] - matrix[1] * matrix[2];
-    if (Math.abs(D) < 1e-15) {
-        return null;
-    }
-    return [
-        matrix[3] / D,
-        -matrix[1] / D,
-        -matrix[2] / D,
-        matrix[0] / D,
-        (matrix[2] * matrix[5] - matrix[3] * matrix[4]) / D,
-        (matrix[1] * matrix[4] - matrix[0] * matrix[5]) / D,
-    ];
-}
-// Two gradients with the same kind and stops share one ramp texture, so a gradient built again every frame is not
-// rasterized and uploaded again.
-const RAMP_KEY = (gradient) =>
-    (gradient instanceof LinearGradient ? 'L' : 'R') +
-    gradient.stops.map((stop) => `${stop.offset}:${stop.color.join(',')}`).join(';');
-/** Canvas-style product `outer · inner` of two six-value affine matrices. */
-const COMPOSE_AFFINE = (outer, inner) => composeAffineInto(outer, inner, new Array(6));
-/** Writes `outer · inner` into `out` (six values) and returns it; `out` may not alias either input. */
-function composeAffineInto(outer, inner, out) {
-    const A = inner[0],
-        B = inner[1],
-        C = inner[2],
-        D = inner[3],
-        E = inner[4],
-        F = inner[5];
-    out[0] = outer[0] * A + outer[2] * B;
-    out[1] = outer[1] * A + outer[3] * B;
-    out[2] = outer[0] * C + outer[2] * D;
-    out[3] = outer[1] * C + outer[3] * D;
-    out[4] = outer[0] * E + outer[2] * F + outer[4];
-    out[5] = outer[1] * E + outer[3] * F + outer[5];
-    return out;
-}
-/** Throws `message` unless `values` has `length` finite numbers. */
-function finiteValues(values, length, message) {
-    if (values.length !== length) {
-        throw new TypeError(message);
-    }
-    for (let i = 0; i < length; i++) {
-        if (!Number.isFinite(values[i])) {
-            throw new TypeError(message);
-        }
-    }
-}
+
 class RadialGradient {
     constructor(matrix, x0, y0, r0, x1, y1, r1) {
         for (const [N, V] of Object.entries({
@@ -271,7 +317,7 @@ class RadialGradient {
             y1,
             r1,
         })) {
-            finite(V, N);
+            VectorContextRules.finite(V, N);
         }
         if (r0 < 0 || r1 < 0) {
             throw new RangeError('Gradient radii must be non-negative');
@@ -293,7 +339,7 @@ class RadialGradient {
         }
         this.stops.push({
             offset,
-            color: normalizeColor(value),
+            color: VectorContextRules.normalizeColor(value),
         });
         this.stops.sort((a, b) => a.offset - b.offset);
         this.pixels = null;
@@ -323,7 +369,7 @@ class RadialGradient {
                     break;
                 }
             }
-            const Q = clamp((T - lo.offset) / (hi.offset - lo.offset || 1)),
+            const Q = VectorContextRules.clamp((T - lo.offset) / (hi.offset - lo.offset || 1)),
                 ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * Q;
             for (let k = 0; k < 3; k++) {
                 DATA[i * 4 + k] = Math.min(
@@ -345,7 +391,7 @@ class LinearGradient {
             x1,
             y1,
         })) {
-            finite(VALUE, NAME);
+            VectorContextRules.finite(VALUE, NAME);
         }
         this.matrix = matrix.slice();
         this.x0 = x0;
@@ -365,7 +411,7 @@ class LinearGradient {
         }
         const STOP = {
             offset,
-            color: normalizeColor(value),
+            color: VectorContextRules.normalizeColor(value),
             order: this.stops.length,
         };
         this.stops.push(STOP);
@@ -563,7 +609,7 @@ export class VectorContext {
     }
     set fillStyle(v) {
         if (!(v instanceof RadialGradient) && !(v instanceof LinearGradient)) {
-            validateColor(v);
+            VectorContextRules.validateColor(v);
         }
         this._fillStyle = v;
     }
@@ -572,7 +618,7 @@ export class VectorContext {
     }
     set strokeStyle(v) {
         if (!(v instanceof RadialGradient) && !(v instanceof LinearGradient)) {
-            validateColor(v);
+            VectorContextRules.validateColor(v);
         }
         this._strokeStyle = v;
     }
@@ -580,7 +626,7 @@ export class VectorContext {
         return this._lineWidth;
     }
     set lineWidth(v) {
-        finite(v, 'lineWidth');
+        VectorContextRules.finite(v, 'lineWidth');
         if (v >= 0) {
             this._lineWidth = v;
         }
@@ -605,7 +651,7 @@ export class VectorContext {
         return this._miterLimit;
     }
     set miterLimit(v) {
-        finite(v, 'miterLimit');
+        VectorContextRules.finite(v, 'miterLimit');
         if (v > 0) {
             this._miterLimit = v;
         }
@@ -614,7 +660,7 @@ export class VectorContext {
         return this._lineDashOffset;
     }
     set lineDashOffset(v) {
-        finite(v, 'lineDashOffset');
+        VectorContextRules.finite(v, 'lineDashOffset');
         this._lineDashOffset = v;
     }
     get font() {
@@ -687,7 +733,7 @@ export class VectorContext {
         }
     }
     _paint(style) {
-        return this._applyPaintState(normalizeColor(this._solidPaint(style)));
+        return this._applyPaintState(VectorContextRules.normalizeColor(this._solidPaint(style)));
     }
     /**
      * _paint into one reused array, for fills, strokes and primitives that copy the colour into vertex data before
@@ -697,7 +743,7 @@ export class VectorContext {
         const SOURCE = this._solidPaint(style),
             OUT = (this._paintScratchColor ??= [0, 0, 0, 1]),
             HIT = typeof SOURCE === 'string' ? COLOR_CACHE.get(SOURCE) : undefined,
-            COLOR = HIT ?? normalizeColor(SOURCE);
+            COLOR = HIT ?? VectorContextRules.normalizeColor(SOURCE);
         for (let i = 0; i < 4; i++) {
             OUT[i] = COLOR[i];
         }
@@ -726,11 +772,11 @@ export class VectorContext {
             this.gradientTextures.set(gradient, cached);
         }
         cached.ramp.lastFrame = this.frame;
-        const MATRIX_INVERSE = invert(gradient.matrix);
+        const MATRIX_INVERSE = VectorContextRules.invert(gradient.matrix);
         if (!MATRIX_INVERSE) {
             throw new RangeError('Gradient transform is singular');
         }
-        const COLOR = normalizeColor(this.forceColor ?? [1, 1, 1, 1]);
+        const COLOR = VectorContextRules.normalizeColor(this.forceColor ?? [1, 1, 1, 1]);
         COLOR[3] *= this._globalAlpha;
         if (gradient instanceof LinearGradient) {
             return {
@@ -766,7 +812,7 @@ export class VectorContext {
     }
     /** Returns the retained ramp texture for the gradient's stops, rasterizing and uploading it on first use. */
     _ramp(gradient) {
-        const KEY = RAMP_KEY(gradient);
+        const KEY = VectorContextRules.rampKey(gradient);
         let ramp = this.rampCache.get(KEY);
         if (ramp) {
             return ramp;
@@ -1007,7 +1053,7 @@ export class VectorContext {
     }
     moveTo(x, y) {
         this._materializePrimitivePath();
-        const POINT = transformedPoint(this.vector.matrix, x, y);
+        const POINT = VectorContextRules.transformedPoint(this.vector.matrix, x, y);
         this.primitivePath =
             this.primitivePath?.type === 'empty'
                 ? {
@@ -1023,11 +1069,11 @@ export class VectorContext {
         if (!this.vector.cursor && this.primitivePath?.type === 'empty') {
             this.primitivePath = {
                 type: 'line',
-                start: transformedPoint(this.vector.matrix, x, y),
+                start: VectorContextRules.transformedPoint(this.vector.matrix, x, y),
                 end: null,
             };
         } else if (this.primitivePath?.type === 'line' && !this.primitivePath.end) {
-            this.primitivePath.end = transformedPoint(this.vector.matrix, x, y);
+            this.primitivePath.end = VectorContextRules.transformedPoint(this.vector.matrix, x, y);
         } else {
             this.primitivePath = null;
         }
@@ -1070,7 +1116,7 @@ export class VectorContext {
         }
         const M = this.vector.matrix,
             R = Math.max(rx, ry) * Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3])),
-            STEP = R > 0.2 ? 2 * Math.acos(clamp(1 - 0.2 / R, -1, 1)) : Math.PI / 2,
+            STEP = R > 0.2 ? 2 * Math.acos(VectorContextRules.clamp(1 - 0.2 / R, -1, 1)) : Math.PI / 2,
             N = Math.max(1, Math.min(256, Math.ceil(Math.abs(sweep) / Math.max(0.01, STEP)))),
             C = Math.cos(rotation),
             S = Math.sin(rotation),
@@ -1094,7 +1140,7 @@ export class VectorContext {
         this._frame();
         this._materializePrimitivePath();
         const MATRIX = this.vector.matrix.slice();
-        const FULL = isFullArc(start, end, ccw);
+        const FULL = VectorContextRules.isFullArc(start, end, ccw);
         const FAST =
             this.primitivePath?.type === 'empty' &&
             !this.vector.cursor &&
@@ -1152,7 +1198,7 @@ export class VectorContext {
         this.primitivePath = null;
         const RADII = Array.isArray(r) ? r : [r, r, r, r];
         const MAX = Math.min(Math.abs(w) / 2, Math.abs(h) / 2);
-        const Q = RADII.map((v) => clamp(Number(v) || 0, 0, MAX));
+        const Q = RADII.map((v) => VectorContextRules.clamp(Number(v) || 0, 0, MAX));
         this.moveTo(x + Q[0], y);
         this.lineTo(x + w - Q[1], y);
         this.arc(x + w - Q[1], y + Q[1], Q[1], -Math.PI / 2, 0);
@@ -1189,7 +1235,7 @@ export class VectorContext {
         } else {
             local = [path.w / 2, 0, 0, path.h / 2, path.x + path.w / 2, path.y + path.h / 2];
         }
-        return composeTransform(path.matrix, local);
+        return VectorContextRules.composeTransform(path.matrix, local);
     }
     _submitPrimitive(matrix, color, params) {
         this.meshRenderer?.paintBoundary('primitiveBoundary');
@@ -1472,7 +1518,7 @@ export class VectorContext {
     }
     groupBounds(x, y, radius) {
         const M = this.vector.matrix,
-            P = transformed(M, x, y),
+            P = VectorContextRules.transformed(M, x, y),
             R = radius * Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
         return {
             x: P.x - R,
@@ -1483,7 +1529,7 @@ export class VectorContext {
     }
     withColor(color, callback) {
         const PREVIOUS = this.forceColor;
-        this.forceColor = normalizeColor(color);
+        this.forceColor = VectorContextRules.normalizeColor(color);
         try {
             return callback();
         } finally {
@@ -1678,7 +1724,11 @@ export class VectorContext {
                 this.vector.flush();
             }
             // Reused quad, state and matrix records: the ordered batch copies every value before returning.
-            const MATRIX = composeAffineInto(this.vector.matrix, options.matrix ?? IDENTITY, (this._quadMatrix ??= [])),
+            const MATRIX = VectorContextRules.composeAffineInto(
+                    this.vector.matrix,
+                    options.matrix ?? IDENTITY,
+                    (this._quadMatrix ??= []),
+                ),
                 QUADS = (this._orderedQuads ??= {}),
                 STATE = (this._orderedQuadState ??= {});
             QUADS.layer = options.layer;
@@ -1726,14 +1776,14 @@ export class VectorContext {
             SY = source ? source[1] : 0,
             SW = source ? source[2] : region.width,
             SH = source ? source[3] : region.height;
-        finite(x, 'drawRegion value');
-        finite(y, 'drawRegion value');
-        finite(width, 'drawRegion value');
-        finite(height, 'drawRegion value');
-        finite(SX, 'drawRegion value');
-        finite(SY, 'drawRegion value');
-        finite(SW, 'drawRegion value');
-        finite(SH, 'drawRegion value');
+        VectorContextRules.finite(x, 'drawRegion value');
+        VectorContextRules.finite(y, 'drawRegion value');
+        VectorContextRules.finite(width, 'drawRegion value');
+        VectorContextRules.finite(height, 'drawRegion value');
+        VectorContextRules.finite(SX, 'drawRegion value');
+        VectorContextRules.finite(SY, 'drawRegion value');
+        VectorContextRules.finite(SW, 'drawRegion value');
+        VectorContextRules.finite(SH, 'drawRegion value');
         if (SX < 0 || SY < 0 || SW <= 0 || SH <= 0 || SX + SW > region.width || SY + SH > region.height) {
             throw new RangeError('source must lie inside the region');
         }
@@ -1755,7 +1805,7 @@ export class VectorContext {
             filter: region.filter,
             uvRects: UV,
             localRects: LOCAL,
-            color: this.forceColor === null ? WHITE : normalizeColor(this.forceColor),
+            color: this.forceColor === null ? WHITE : VectorContextRules.normalizeColor(this.forceColor),
             forceColor: this.forceColor !== null,
             alpha: this._globalAlpha,
             whiteFlash: this._filter === 'brightness(0) invert(1)',
@@ -1776,7 +1826,7 @@ export class VectorContext {
             if (transform.length !== 6 || Array.from(transform).some((n) => !Number.isFinite(n))) {
                 throw new TypeError('Six finite transform values required');
             }
-            matrix = COMPOSE_AFFINE(matrix, transform);
+            matrix = VectorContextRules.composeAffine(matrix, transform);
         }
         this.meshRenderer.drawMesh(mesh, {
             matrix,
@@ -1858,13 +1908,13 @@ export class VectorContext {
     }
     /** Silhouette instance transforms for the current context transform; `submit` appends them as one draw. */
     _silhouette({ transform, color, width, radius, outlineScale }, submit) {
-        finite(width, 'silhouette width');
-        finite(radius, 'silhouette radius');
+        VectorContextRules.finite(width, 'silhouette width');
+        VectorContextRules.finite(radius, 'silhouette radius');
         if (width < 0 || radius < 0) {
             throw new RangeError('silhouette dimensions must be non-negative');
         }
         if (outlineScale !== null) {
-            finite(outlineScale, 'silhouette outlineScale');
+            VectorContextRules.finite(outlineScale, 'silhouette outlineScale');
             if (outlineScale < 1) {
                 throw new RangeError('silhouette outlineScale must be at least one');
             }
@@ -1873,14 +1923,14 @@ export class VectorContext {
         if (typeof color === 'string' && color[0] === '#') {
             outline = this._silhouetteColorCache.get(color);
             if (!outline) {
-                outline = normalizeColor(color);
+                outline = VectorContextRules.normalizeColor(color);
                 if (this._silhouetteColorCache.size === 16) {
                     this._silhouetteColorCache.delete(this._silhouetteColorCache.keys().next().value);
                 }
                 this._silhouetteColorCache.set(color, outline);
             }
         } else {
-            outline = normalizeColor(color);
+            outline = VectorContextRules.normalizeColor(color);
         }
         const OUTLINE_INSTANCES = outlineScale === null ? 9 : 1,
             COUNT = OUTLINE_INSTANCES + 1,
@@ -1989,8 +2039,8 @@ export class VectorContext {
             const MATRIX = (this._actorMatrix ??= [1, 0, 0, 1, 0, 0]);
             PARAMS.projection = this.vector.projection;
             if (options.matrix) {
-                finiteValues(options.matrix, 6, 'Six finite matrix values required');
-                composeAffineInto(this.vector.matrix, options.matrix, MATRIX);
+                VectorContextRules.finiteValues(options.matrix, 6, 'Six finite matrix values required');
+                VectorContextRules.composeAffineInto(this.vector.matrix, options.matrix, MATRIX);
             } else {
                 for (let i = 0; i < 6; i++) {
                     MATRIX[i] = this.vector.matrix[i];
@@ -2168,7 +2218,7 @@ export class PrimitivePainter {
                 );
                 return;
             }
-            const RGBA = normalizeColor(paint);
+            const RGBA = VectorContextRules.normalizeColor(paint);
             CTX.fillStyle = `rgba(${Math.min(255, Math.round(RGBA[0] * 255))},${Math.min(255, Math.round(RGBA[1] * 255))},${Math.min(255, Math.round(RGBA[2] * 255))},${RGBA[3]})`;
             CTX.beginPath();
             const A = this.point(points[0][0], points[0][1]);
@@ -2214,7 +2264,7 @@ export class PrimitivePainter {
             return;
         }
         this.poly(
-            unitDirections(sides, rotation).map((p) => [x + p[0] * radius, y + p[1] * radius]),
+            VectorContextRules.unitDirections(sides, rotation).map((p) => [x + p[0] * radius, y + p[1] * radius]),
             paint,
         );
     }
@@ -2225,7 +2275,7 @@ export class PrimitivePainter {
         const COS = Math.cos(rotation),
             SIN = Math.sin(rotation);
         this.poly(
-            unitDirections(segments, 0).map((p) => {
+            VectorContextRules.unitDirections(segments, 0).map((p) => {
                 const PX = p[0] * radiusX,
                     PY = p[1] * radiusY;
                 return [x + PX * COS - PY * SIN, y + PX * SIN + PY * COS];
@@ -2263,17 +2313,3 @@ export class PrimitivePainter {
     }
 }
 const PRIMITIVE_DIRECTIONS = new Map();
-function unitDirections(sides, rotation) {
-    const KEY = `${sides}|${rotation}`;
-    let unit = PRIMITIVE_DIRECTIONS.get(KEY);
-    if (!unit) {
-        unit = Array.from(
-            {
-                length: sides,
-            },
-            (_, i) => [Math.cos(rotation + (i / sides) * TAU), Math.sin(rotation + (i / sides) * TAU)],
-        );
-        PRIMITIVE_DIRECTIONS.set(KEY, unit);
-    }
-    return unit;
-}

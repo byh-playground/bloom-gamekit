@@ -18,107 +18,121 @@
 // instead of every later beginFrame throwing and the screen staying black.
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1', '']);
-let strict = false;
-let dev =
-    typeof location === 'object' &&
-    location !== null &&
-    (location.protocol === 'file:' || LOCAL_HOSTS.has(location.hostname));
-const COUNTERS = {
-    alphaClamps: 0,
-    frameRecoveries: 0,
-};
-const WARNED = new Set();
-
-/**
- * Configures the rendering contract. `strict: true` makes alpha overshoot
- * and an unclosed frame throw again (development and contract tests).
- * `dev: true` warns once per entrance when a clamp or recovery happens;
- * it defaults on for file:// and localhost pages and off elsewhere.
- */
-export function configureRenderingContract({ strict: nextStrict, dev: nextDev } = {}) {
-    if (nextStrict !== undefined) {
-        strict = Boolean(nextStrict);
-    }
-    if (nextDev !== undefined) {
-        dev = Boolean(nextDev);
-    }
-    return renderingContractStats();
-}
-
-/** Counts of absorbed contract violations, plus the current mode. */
-export function renderingContractStats() {
-    return {
-        alphaClamps: COUNTERS.alphaClamps,
-        frameRecoveries: COUNTERS.frameRecoveries,
-        strict,
-        dev,
+class AlphaContract {
+    #strict = false;
+    #dev =
+        typeof location === 'object' &&
+        location !== null &&
+        (location.protocol === 'file:' || LOCAL_HOSTS.has(location.hostname));
+    #counters = {
+        alphaClamps: 0,
+        frameRecoveries: 0,
     };
-}
+    #warned = new Set();
+    /**
+     * Configures the rendering contract. `strict: true` makes alpha overshoot
+     * and an unclosed frame throw again (development and contract tests).
+     * `dev: true` warns once per entrance when a clamp or recovery happens;
+     * it defaults on for file:// and localhost pages and off elsewhere.
+     */
+    configureRenderingContract = ({ strict: nextStrict, dev: nextDev } = {}) => {
+        if (nextStrict !== undefined) {
+            this.#strict = Boolean(nextStrict);
+        }
+        if (nextDev !== undefined) {
+            this.#dev = Boolean(nextDev);
+        }
+        return this.renderingContractStats();
+    };
 
-function warnOnce(key, message) {
-    if (!dev || WARNED.has(key)) {
-        return;
-    }
-    WARNED.add(key);
-    console.warn(`[GameKit rendering] ${message}`, new Error().stack);
-}
+    /** Counts of absorbed contract violations, plus the current mode. */
+    renderingContractStats = () => {
+        return {
+            alphaClamps: this.#counters.alphaClamps,
+            frameRecoveries: this.#counters.frameRecoveries,
+            strict: this.#strict,
+            dev: this.#dev,
+        };
+    };
 
-/**
- * Clamps a finite alpha to [0,1], counting and (in dev) warning once per
- * entrance. Throws for NaN/Infinity, and for any overshoot in strict mode.
- */
-export function clampAlpha(value, site) {
-    if (!Number.isFinite(value)) {
-        throw new TypeError(`${site} alpha must be finite`);
-    }
-    if (value >= 0 && value <= 1) {
-        return value;
-    }
-    if (strict) {
-        throw new RangeError(`${site} alpha must be in [0,1] (strict rendering contract)`);
-    }
-    COUNTERS.alphaClamps++;
-    const CLAMPED = value < 0 ? 0 : 1;
-    warnOnce(
-        `alpha:${site}`,
-        `${site} alpha ${value} is outside [0,1] and was clamped to ${CLAMPED}. ` +
-            'Fix the caller math; enable strict mode with configureRenderingContract({ strict: true }) to throw instead.',
-    );
-    return CLAMPED;
-}
+    warnOnce = (key, message) => {
+        if (!this.#dev || this.#warned.has(key)) {
+            return;
+        }
+        this.#warned.add(key);
+        console.warn(`[GameKit rendering] ${message}`, new Error().stack);
+    };
 
-/**
- * Validates an RGBA paint value: finite RGB >= 0 (linear radiance, may
- * exceed 1) and a finite alpha, clamped to [0,1]. Returns the input
- * unchanged when already valid, otherwise a clamped copy; the caller's
- * array is never mutated.
- */
-export function clampRgba(value, site) {
-    if (!value || value.length !== 4) {
-        throw new TypeError(`${site} requires finite RGB >= 0 and a finite alpha`);
-    }
-    for (let i = 0; i < 3; i++) {
-        if (!Number.isFinite(value[i]) || value[i] < 0) {
+    /**
+     * Clamps a finite alpha to [0,1], counting and (in dev) warning once per
+     * entrance. Throws for NaN/Infinity, and for any overshoot in strict mode.
+     */
+    clampAlpha = (value, site) => {
+        if (!Number.isFinite(value)) {
+            throw new TypeError(`${site} alpha must be finite`);
+        }
+        if (value >= 0 && value <= 1) {
+            return value;
+        }
+        if (this.#strict) {
+            throw new RangeError(`${site} alpha must be in [0,1] (strict rendering contract)`);
+        }
+        this.#counters.alphaClamps++;
+        const CLAMPED = value < 0 ? 0 : 1;
+        this.warnOnce(
+            `alpha:${site}`,
+            `${site} alpha ${value} is outside [0,1] and was clamped to ${CLAMPED}. ` +
+                'Fix the caller math; enable strict mode with configureRenderingContract({ strict: true }) to throw instead.',
+        );
+        return CLAMPED;
+    };
+
+    /**
+     * Validates an RGBA paint value: finite RGB >= 0 (linear radiance, may
+     * exceed 1) and a finite alpha, clamped to [0,1]. Returns the input
+     * unchanged when already valid, otherwise a clamped copy; the caller's
+     * array is never mutated.
+     */
+    clampRgba = (value, site) => {
+        if (!value || value.length !== 4) {
             throw new TypeError(`${site} requires finite RGB >= 0 and a finite alpha`);
         }
-    }
-    const ALPHA = clampAlpha(value[3], site);
-    return ALPHA === value[3] ? value : [value[0], value[1], value[2], ALPHA];
-}
+        for (let i = 0; i < 3; i++) {
+            if (!Number.isFinite(value[i]) || value[i] < 0) {
+                throw new TypeError(`${site} requires finite RGB >= 0 and a finite alpha`);
+            }
+        }
+        const ALPHA = this.clampAlpha(value[3], site);
+        return ALPHA === value[3] ? value : [value[0], value[1], value[2], ALPHA];
+    };
 
-/**
- * Records that beginFrame recovered a frame left open by a drawing throw.
- * Throws the old error in strict mode instead of recovering.
- */
-export function noteFrameRecovery(site) {
-    if (strict) {
-        throw new Error('endFrame is required before beginFrame (strict rendering contract)');
-    }
-    COUNTERS.frameRecoveries++;
-    warnOnce(
-        `frame:${site}`,
-        `${site} beginFrame recovered a frame left open by an earlier drawing error. ` +
-            'The frame that threw was discarded; fix the drawing error. ' +
-            'Enable strict mode with configureRenderingContract({ strict: true }) to throw instead.',
-    );
+    /**
+     * Records that beginFrame recovered a frame left open by a drawing throw.
+     * Throws the old error in strict mode instead of recovering.
+     */
+    noteFrameRecovery = (site) => {
+        if (this.#strict) {
+            throw new Error('endFrame is required before beginFrame (strict rendering contract)');
+        }
+        this.#counters.frameRecoveries++;
+        this.warnOnce(
+            `frame:${site}`,
+            `${site} beginFrame recovered a frame left open by an earlier drawing error. ` +
+                'The frame that threw was discarded; fix the drawing error. ' +
+                'Enable strict mode with configureRenderingContract({ strict: true }) to throw instead.',
+        );
+    };
 }
+const CONTRACT = new AlphaContract();
+const CONFIGURE_RENDERING_CONTRACT = CONTRACT.configureRenderingContract;
+const RENDERING_CONTRACT_STATS = CONTRACT.renderingContractStats;
+const CLAMP_ALPHA = CONTRACT.clampAlpha;
+const CLAMP_RGBA = CONTRACT.clampRgba;
+const NOTE_FRAME_RECOVERY = CONTRACT.noteFrameRecovery;
+export {
+    CONFIGURE_RENDERING_CONTRACT as configureRenderingContract,
+    RENDERING_CONTRACT_STATS as renderingContractStats,
+    CLAMP_ALPHA as clampAlpha,
+    CLAMP_RGBA as clampRgba,
+    NOTE_FRAME_RECOVERY as noteFrameRecovery,
+};

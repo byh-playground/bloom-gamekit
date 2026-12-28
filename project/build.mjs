@@ -12,6 +12,137 @@ import {
     serializeManifest,
 } from './distribution.mjs';
 import { MATTER_URL } from '../modules/pixel-physics/dependencies.js';
+
+class ProjectBuild {
+    static async buildDistribution(root) {
+        const BUNDLES = new Map();
+        for (const { name: NAME, file: FILE_NAME, entry: ENTRY, owners: OWNERS, node: NODE } of TARGETS) {
+            // PixelPhysics의 명시적 웹 의존성만 허용하며 나머지는 외부 import가 없습니다.
+            // Node 도구는 node: 내장 모듈만 import합니다.
+            const EXTERNAL_IMPORTS = NAME === 'pixel-physics' ? [MATTER_URL] : [];
+            const ALLOWED_IMPORT = (path) => EXTERNAL_IMPORTS.includes(path) || (NODE && path.startsWith('node:'));
+            const RESULT = await build({
+                absWorkingDir: root,
+                entryPoints: [ENTRY],
+                outfile: `dist/${FILE_NAME}`,
+                bundle: true,
+                format: NAME === 'browser-loader' ? 'iife' : 'esm',
+                platform: NODE ? 'node' : 'browser',
+                target: 'es2022',
+                charset: 'utf8',
+                legalComments: 'inline',
+                sourcemap: false,
+                minify: false,
+                metafile: true,
+                write: false,
+                logLevel: 'warning',
+                plugins:
+                    NAME === 'pixel-physics'
+                        ? [
+                              {
+                                  name: 'matter-web-runtime',
+                                  setup(b) {
+                                      b.onResolve({ filter: /^matter-js$/ }, () => ({
+                                          path: MATTER_URL,
+                                          external: true,
+                                      }));
+                                  },
+                              },
+                          ]
+                        : [],
+                logOverride: {
+                    // Boot loads verified bytes. Simulation Host loads the same explicit game runtime URL
+                    // from either its window or worker entry; the game is not a dependency of either bundle.
+                    'unsupported-dynamic-import': [
+                        'boot',
+                        'browser-loader',
+                        'simulation-host',
+                        'simulation-host-worker',
+                    ].includes(NAME)
+                        ? 'debug'
+                        : 'error',
+                    'unsupported-require-call': 'error',
+                },
+            });
+            const OUTPUTS = Object.values(RESULT.metafile.outputs);
+            if (
+                RESULT.outputFiles.length !== 1 ||
+                OUTPUTS.length !== 1 ||
+                (!NODE && OUTPUTS[0].imports.length !== EXTERNAL_IMPORTS.length) ||
+                OUTPUTS[0].imports.some((entry) => entry.kind !== 'import-statement' || !ALLOWED_IMPORT(entry.path))
+            ) {
+                throw new Error(`배포물은 선언한 의존성만 가진 ${FILE_NAME} 하나여야 합니다.`);
+            }
+            for (const INPUT of Object.keys(RESULT.metafile.inputs)) {
+                const OWNED = OWNERS.some(
+                    (owner) =>
+                        INPUT.startsWith(`modules/${owner}/`) && !INPUT.slice(`modules/${owner}/`.length).includes('/'),
+                );
+                // esbuild reports a package's real path when node_modules is symlinked
+                // into an isolated worktree (for example ../node_modules/animejs/...).
+                // Keep the allowlist package-specific while accepting that canonical path.
+                const PACKAGE_OWNED = (BUNDLED_PACKAGES[NAME] ?? []).some((prefix) => {
+                    const PACKAGE_PATH = prefix.startsWith('./') ? prefix.slice(2) : prefix;
+                    return INPUT.startsWith(PACKAGE_PATH) || INPUT.includes('/' + PACKAGE_PATH);
+                });
+                const GENERATED_ASSET = NAME === 'vector-assets' && INPUT.startsWith('vector-asset:');
+                const PAINT_CONTRACT = SHARED_PAINT_SOURCE.has(NAME) && INPUT === 'modules/rendering/paint-regions.js';
+                const SURFACE_CONTRACT = SHARED_PAINT_SOURCE.has(NAME) && SHARED_SURFACE_SOURCE.has(INPUT);
+                // Reuse the retained textured quad for offline atlas reduction;
+                // never bundle Device/renderer initialization into vector-assets.
+                const SPRITE_PREPARATION =
+                    NAME === 'vector-assets' && INPUT === 'modules/rendering/sprite-animation.js';
+                // Both artwork-independent sprite rigs and vector actors share this numeric pose format.
+                const POSE_CONTRACT = NAME === 'vector-assets' && INPUT === 'modules/rendering/pose-channels.js';
+                const MOTION_FORMAT =
+                    NAME === 'motion-training' && INPUT === 'modules/motion-matching/motion-format.js';
+                if (
+                    !OWNED &&
+                    !(MATH_CONSUMERS.has(NAME) && INPUT === 'modules/deterministic/libm.generated.js') &&
+                    !PACKAGE_OWNED &&
+                    !GENERATED_ASSET &&
+                    !PAINT_CONTRACT &&
+                    !SURFACE_CONTRACT &&
+                    !SPRITE_PREPARATION &&
+                    !POSE_CONTRACT &&
+                    !MOTION_FORMAT
+                ) {
+                    throw new Error(`${NAME} 소스 밖의 런타임 의존성은 허용하지 않습니다: ${INPUT}`);
+                }
+            }
+            BUNDLES.set(FILE_NAME, Buffer.from(RESULT.outputFiles[0].contents));
+        }
+        // 모든 모듈의 검사가 끝난 뒤에만 배포물을 갱신합니다.
+        await mkdir(resolve(root, 'dist'), {
+            recursive: true,
+        });
+        for (const FILE of await readdir(resolve(root, 'dist'))) {
+            if (BUNDLE_FILE_NAME.test(FILE) && !BUNDLES.has(FILE)) {
+                await unlink(resolve(root, 'dist', FILE));
+            }
+        }
+        for (const [FILE, BYTES] of BUNDLES) {
+            await writeFile(resolve(root, 'dist', FILE), BYTES);
+            console.log(`Built dist/${FILE} (${BYTES.length} bytes)`);
+        }
+        const ASSETS = new Map();
+        for (const ASSET of FONT_ASSETS) {
+            const BYTES = await readFile(resolve(root, ASSET.source));
+            ASSETS.set(ASSET.file, BYTES);
+            const OUTPUT = resolve(root, 'dist', ...ASSET.file.split('/'));
+            await mkdir(dirname(OUTPUT), {
+                recursive: true,
+            });
+            await writeFile(OUTPUT, BYTES);
+            console.log(`Copied dist/${ASSET.file} (${BYTES.length} bytes)`);
+        }
+        const MANIFEST = createManifest(BUNDLES, ASSETS);
+        await writeFile(resolve(root, 'dist', MANIFEST_FILE), serializeManifest(MANIFEST));
+        return MANIFEST;
+    }
+}
+const BUILD_DISTRIBUTION = ProjectBuild.buildDistribution;
+export { BUILD_DISTRIBUTION as buildDistribution };
 const SDK_DEPENDENCIES = {
     scenario: ['simloop'],
     'vector-assets-loader': ['vector-assets'],
@@ -106,129 +237,9 @@ const TARGETS = [
         node: true,
     })),
 ];
-export async function buildDistribution(root) {
-    const BUNDLES = new Map();
-    for (const { name: NAME, file: FILE_NAME, entry: ENTRY, owners: OWNERS, node: NODE } of TARGETS) {
-        // PixelPhysics의 명시적 웹 의존성만 허용하며 나머지는 외부 import가 없습니다.
-        // Node 도구는 node: 내장 모듈만 import합니다.
-        const EXTERNAL_IMPORTS = NAME === 'pixel-physics' ? [MATTER_URL] : [];
-        const ALLOWED_IMPORT = (path) => EXTERNAL_IMPORTS.includes(path) || (NODE && path.startsWith('node:'));
-        const RESULT = await build({
-            absWorkingDir: root,
-            entryPoints: [ENTRY],
-            outfile: `dist/${FILE_NAME}`,
-            bundle: true,
-            format: NAME === 'browser-loader' ? 'iife' : 'esm',
-            platform: NODE ? 'node' : 'browser',
-            target: 'es2022',
-            charset: 'utf8',
-            legalComments: 'inline',
-            sourcemap: false,
-            minify: false,
-            metafile: true,
-            write: false,
-            logLevel: 'warning',
-            plugins:
-                NAME === 'pixel-physics'
-                    ? [
-                          {
-                              name: 'matter-web-runtime',
-                              setup(b) {
-                                  b.onResolve({ filter: /^matter-js$/ }, () => ({ path: MATTER_URL, external: true }));
-                              },
-                          },
-                      ]
-                    : [],
-            logOverride: {
-                // Boot loads verified bytes. Simulation Host loads the same explicit game runtime URL
-                // from either its window or worker entry; the game is not a dependency of either bundle.
-                'unsupported-dynamic-import': [
-                    'boot',
-                    'browser-loader',
-                    'simulation-host',
-                    'simulation-host-worker',
-                ].includes(NAME)
-                    ? 'debug'
-                    : 'error',
-                'unsupported-require-call': 'error',
-            },
-        });
-        const OUTPUTS = Object.values(RESULT.metafile.outputs);
-        if (
-            RESULT.outputFiles.length !== 1 ||
-            OUTPUTS.length !== 1 ||
-            (!NODE && OUTPUTS[0].imports.length !== EXTERNAL_IMPORTS.length) ||
-            OUTPUTS[0].imports.some((entry) => entry.kind !== 'import-statement' || !ALLOWED_IMPORT(entry.path))
-        ) {
-            throw new Error(`배포물은 선언한 의존성만 가진 ${FILE_NAME} 하나여야 합니다.`);
-        }
-        for (const INPUT of Object.keys(RESULT.metafile.inputs)) {
-            const OWNED = OWNERS.some(
-                (owner) =>
-                    INPUT.startsWith(`modules/${owner}/`) && !INPUT.slice(`modules/${owner}/`.length).includes('/'),
-            );
-            // esbuild reports a package's real path when node_modules is symlinked
-            // into an isolated worktree (for example ../node_modules/animejs/...).
-            // Keep the allowlist package-specific while accepting that canonical path.
-            const PACKAGE_OWNED = (BUNDLED_PACKAGES[NAME] ?? []).some((prefix) => {
-                const PACKAGE_PATH = prefix.startsWith('./') ? prefix.slice(2) : prefix;
-                return INPUT.startsWith(PACKAGE_PATH) || INPUT.includes('/' + PACKAGE_PATH);
-            });
-            const GENERATED_ASSET = NAME === 'vector-assets' && INPUT.startsWith('vector-asset:');
-            const PAINT_CONTRACT = SHARED_PAINT_SOURCE.has(NAME) && INPUT === 'modules/rendering/paint-regions.js';
-            const SURFACE_CONTRACT = SHARED_PAINT_SOURCE.has(NAME) && SHARED_SURFACE_SOURCE.has(INPUT);
-            // Reuse the retained textured quad for offline atlas reduction;
-            // never bundle Device/renderer initialization into vector-assets.
-            const SPRITE_PREPARATION = NAME === 'vector-assets' && INPUT === 'modules/rendering/sprite-animation.js';
-            // Both artwork-independent sprite rigs and vector actors share this numeric pose format.
-            const POSE_CONTRACT = NAME === 'vector-assets' && INPUT === 'modules/rendering/pose-channels.js';
-            const MOTION_FORMAT = NAME === 'motion-training' && INPUT === 'modules/motion-matching/motion-format.js';
-            if (
-                !OWNED &&
-                !(MATH_CONSUMERS.has(NAME) && INPUT === 'modules/deterministic/libm.generated.js') &&
-                !PACKAGE_OWNED &&
-                !GENERATED_ASSET &&
-                !PAINT_CONTRACT &&
-                !SURFACE_CONTRACT &&
-                !SPRITE_PREPARATION &&
-                !POSE_CONTRACT &&
-                !MOTION_FORMAT
-            ) {
-                throw new Error(`${NAME} 소스 밖의 런타임 의존성은 허용하지 않습니다: ${INPUT}`);
-            }
-        }
-        BUNDLES.set(FILE_NAME, Buffer.from(RESULT.outputFiles[0].contents));
-    }
-    // 모든 모듈의 검사가 끝난 뒤에만 배포물을 갱신합니다.
-    await mkdir(resolve(root, 'dist'), {
-        recursive: true,
-    });
-    for (const FILE of await readdir(resolve(root, 'dist'))) {
-        if (BUNDLE_FILE_NAME.test(FILE) && !BUNDLES.has(FILE)) {
-            await unlink(resolve(root, 'dist', FILE));
-        }
-    }
-    for (const [FILE, BYTES] of BUNDLES) {
-        await writeFile(resolve(root, 'dist', FILE), BYTES);
-        console.log(`Built dist/${FILE} (${BYTES.length} bytes)`);
-    }
-    const ASSETS = new Map();
-    for (const ASSET of FONT_ASSETS) {
-        const BYTES = await readFile(resolve(root, ASSET.source));
-        ASSETS.set(ASSET.file, BYTES);
-        const OUTPUT = resolve(root, 'dist', ...ASSET.file.split('/'));
-        await mkdir(dirname(OUTPUT), {
-            recursive: true,
-        });
-        await writeFile(OUTPUT, BYTES);
-        console.log(`Copied dist/${ASSET.file} (${BYTES.length} bytes)`);
-    }
-    const MANIFEST = createManifest(BUNDLES, ASSETS);
-    await writeFile(resolve(root, 'dist', MANIFEST_FILE), serializeManifest(MANIFEST));
-    return MANIFEST;
-}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-    buildDistribution(fileURLToPath(new URL('../', import.meta.url))).catch((error) => {
+    ProjectBuild.buildDistribution(fileURLToPath(new URL('../', import.meta.url))).catch((error) => {
         console.error(error.message);
         process.exitCode = 1;
     });

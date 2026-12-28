@@ -1,150 +1,163 @@
 import { bytes, integer } from '../deterministic/utilities.js';
 
 /** Reliable binary carrier for an already-created WebSocket. No retry queue or game state. */
-export function createWebSocketTransport({
-    socket,
-    maxMessageBytes = 1024 * 1024,
-    maxBufferedBytes = 2 * 1024 * 1024,
-    onError = () => {},
-} = {}) {
-    if (
-        !socket ||
-        typeof socket.send !== 'function' ||
-        typeof socket.addEventListener !== 'function' ||
-        typeof socket.removeEventListener !== 'function' ||
-        typeof socket.close !== 'function' ||
-        typeof onError !== 'function'
-    ) {
-        throw new TypeError('WebSocket transport configuration');
-    }
-    integer(maxMessageBytes, 'WebSocket message limit', 1, 16 * 1024 * 1024);
-    integer(maxBufferedBytes, 'WebSocket buffer limit', maxMessageBytes, 64 * 1024 * 1024);
-    const LISTENERS = new Set();
-    const STATUS_LISTENERS = new Set();
-    let closed = false;
-    let failed = false;
-    let lastState;
-    socket.binaryType = 'arraybuffer';
+export function createWebSocketTransport(...args) {
+    return new WebSocketTransport().open(...args);
+}
+class WebSocketTransport {
+    #socket;
+    #maxMessageBytes;
+    #maxBufferedBytes;
+    #onError;
+    #listeners;
+    #statusListeners;
+    #closed;
+    #failed;
+    #lastState;
+    open({ socket, maxMessageBytes = 1024 * 1024, maxBufferedBytes = 2 * 1024 * 1024, onError = () => {} } = {}) {
+        const OWNER = this;
+        this.#socket = socket;
+        this.#maxMessageBytes = maxMessageBytes;
+        this.#maxBufferedBytes = maxBufferedBytes;
+        this.#onError = onError;
 
-    function report(error) {
+        if (
+            !this.#socket ||
+            typeof this.#socket.send !== 'function' ||
+            typeof this.#socket.addEventListener !== 'function' ||
+            typeof this.#socket.removeEventListener !== 'function' ||
+            typeof this.#socket.close !== 'function' ||
+            typeof this.#onError !== 'function'
+        ) {
+            throw new TypeError('WebSocket transport configuration');
+        }
+        integer(this.#maxMessageBytes, 'WebSocket message limit', 1, 16 * 1024 * 1024);
+        integer(this.#maxBufferedBytes, 'WebSocket buffer limit', this.#maxMessageBytes, 64 * 1024 * 1024);
+        this.#listeners = new Set();
+        this.#statusListeners = new Set();
+        this.#closed = false;
+        this.#failed = false;
+
+        this.#socket.binaryType = 'arraybuffer';
+
+        this.#socket.addEventListener('message', this.#onMessage);
+        this.#socket.addEventListener('open', this.#notify);
+        this.#socket.addEventListener('close', this.#notify);
+        this.#socket.addEventListener('error', this.#onSocketError);
+        this.#lastState = this.#state();
+        return {
+            get state() {
+                return OWNER.#state();
+            },
+            get bufferedAmount() {
+                return OWNER.#socket.bufferedAmount ?? 0;
+            },
+            send: this.#send,
+            subscribe: this.#subscribeAction,
+            subscribeStatus: this.#subscribeStatus,
+            close: this.#close,
+        };
+    }
+    #report(error) {
         try {
-            onError(error);
+            (0, this.#onError)(error);
         } catch {
             // An observer cannot interrupt delivery or teardown.
         }
     }
-
-    function state() {
-        if (closed) {
+    #state() {
+        if (this.#closed) {
             return 'closed';
         }
-        if (failed) {
+        if (this.#failed) {
             return 'failed';
         }
-        if (socket.readyState === 1) {
+        if (this.#socket.readyState === 1) {
             return 'open';
         }
-        return socket.readyState === 0 ? 'connecting' : 'closed';
+        return this.#socket.readyState === 0 ? 'connecting' : 'closed';
     }
-
-    function notify() {
-        const STATE = state();
-        if (lastState === STATE) {
+    #notify = () => {
+        const STATE = this.#state();
+        if (this.#lastState === STATE) {
             return;
         }
-        lastState = STATE;
-        for (const LISTENER of STATUS_LISTENERS) {
+        this.#lastState = STATE;
+        for (const LISTENER of this.#statusListeners) {
             try {
                 LISTENER(STATE);
             } catch (error) {
-                report(error);
+                this.#report(error);
             }
         }
-    }
-
-    function onMessage(event) {
-        if (state() !== 'open') {
+    };
+    #onMessage = (event) => {
+        if (this.#state() !== 'open') {
             return;
         }
         let data;
         try {
             data = bytes(event.data);
-            if (!data.length || data.length > maxMessageBytes) {
+            if (!data.length || data.length > this.#maxMessageBytes) {
                 throw new RangeError('WebSocket message size');
             }
         } catch (error) {
-            report(error);
+            this.#report(error);
             return;
         }
-        for (const LISTENER of LISTENERS) {
+        for (const LISTENER of this.#listeners) {
             try {
                 LISTENER(data.slice());
             } catch (error) {
-                report(error);
+                this.#report(error);
             }
         }
-    }
-
-    function onSocketError() {
-        failed = true;
-        notify();
-        report(new Error('WebSocket connection failed'));
-    }
-
-    function subscribe(set, listener) {
-        if (closed || typeof listener !== 'function') {
+    };
+    #onSocketError = () => {
+        this.#failed = true;
+        this.#notify();
+        this.#report(new Error('WebSocket connection failed'));
+    };
+    #subscribe(set, listener) {
+        if (this.#closed || typeof listener !== 'function') {
             throw new TypeError('WebSocket transport subscriber');
         }
         set.add(listener);
         return () => set.delete(listener);
     }
-
-    socket.addEventListener('message', onMessage);
-    socket.addEventListener('open', notify);
-    socket.addEventListener('close', notify);
-    socket.addEventListener('error', onSocketError);
-    lastState = state();
-    return {
-        get state() {
-            return state();
-        },
-        get bufferedAmount() {
-            return socket.bufferedAmount ?? 0;
-        },
-        send(data) {
-            const DATA = bytes(data);
-            if (!DATA.length || DATA.length > maxMessageBytes) {
-                throw new RangeError('WebSocket message size');
-            }
-            if (state() !== 'open' || (socket.bufferedAmount ?? 0) + DATA.length > maxBufferedBytes) {
-                return false;
-            }
-            try {
-                return socket.send(DATA) !== false;
-            } catch (error) {
-                failed = true;
-                notify();
-                report(error);
-                return false;
-            }
-        },
-        subscribe: (listener) => subscribe(LISTENERS, listener),
-        subscribeStatus: (listener) => subscribe(STATUS_LISTENERS, listener),
-        close() {
-            if (closed) {
-                return;
-            }
-            closed = true;
-            socket.removeEventListener('message', onMessage);
-            socket.removeEventListener('open', notify);
-            socket.removeEventListener('close', notify);
-            socket.removeEventListener('error', onSocketError);
-            notify();
-            LISTENERS.clear();
-            STATUS_LISTENERS.clear();
-            if (socket.readyState < 2) {
-                socket.close();
-            }
-        },
+    #send = (data) => {
+        const DATA = bytes(data);
+        if (!DATA.length || DATA.length > this.#maxMessageBytes) {
+            throw new RangeError('WebSocket message size');
+        }
+        if (this.#state() !== 'open' || (this.#socket.bufferedAmount ?? 0) + DATA.length > this.#maxBufferedBytes) {
+            return false;
+        }
+        try {
+            return this.#socket.send(DATA) !== false;
+        } catch (error) {
+            this.#failed = true;
+            this.#notify();
+            this.#report(error);
+            return false;
+        }
+    };
+    #subscribeAction = (listener) => this.#subscribe(this.#listeners, listener);
+    #subscribeStatus = (listener) => this.#subscribe(this.#statusListeners, listener);
+    #close = () => {
+        if (this.#closed) {
+            return;
+        }
+        this.#closed = true;
+        this.#socket.removeEventListener('message', this.#onMessage);
+        this.#socket.removeEventListener('open', this.#notify);
+        this.#socket.removeEventListener('close', this.#notify);
+        this.#socket.removeEventListener('error', this.#onSocketError);
+        this.#notify();
+        this.#listeners.clear();
+        this.#statusListeners.clear();
+        if (this.#socket.readyState < 2) {
+            this.#socket.close();
+        }
     };
 }

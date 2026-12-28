@@ -1,25 +1,36 @@
 import { normalizeColor } from './vector-context.js';
 import { clampAlpha } from './alpha-contract.js';
+
+class MeshBuilderRules {
+    static isIndexMap(map, vertexCount) {
+        return (
+            map !== null &&
+            typeof map === 'object' &&
+            !Array.isArray(map) &&
+            Object.entries(map).every(
+                ([name, indices]) =>
+                    INDEX_NAME.test(name) &&
+                    indices instanceof Uint16Array &&
+                    indices.length % 3 === 0 &&
+                    indices.every((index) => index < vertexCount),
+            )
+        );
+    }
+
+    static baseIndices(geometry) {
+        return (
+            geometry.indices ??
+            Uint16Array.from(
+                {
+                    length: geometry.vertices.length / 11,
+                },
+                (_, index) => index,
+            )
+        );
+    }
+}
+
 const INDEX_NAME = /^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/;
-const IS_INDEX_MAP = (map, vertexCount) =>
-    map !== null &&
-    typeof map === 'object' &&
-    !Array.isArray(map) &&
-    Object.entries(map).every(
-        ([name, indices]) =>
-            INDEX_NAME.test(name) &&
-            indices instanceof Uint16Array &&
-            indices.length % 3 === 0 &&
-            indices.every((index) => index < vertexCount),
-    );
-const BASE_INDICES = (geometry) =>
-    geometry.indices ??
-    Uint16Array.from(
-        {
-            length: geometry.vertices.length / 11,
-        },
-        (_, index) => index,
-    );
 
 /** Cold-path, local-space authored triangles. PrimitivePainter can paint directly into this target. */
 export class MeshBuilder {
@@ -110,9 +121,9 @@ export class MeshBuilder {
                     geometry.morphCount < 0 ||
                     geometry.morphCount > 2 ||
                     (geometry.expressionIndices !== undefined &&
-                        !IS_INDEX_MAP(geometry.expressionIndices, geometry.vertices.length / 11)) ||
+                        !MeshBuilderRules.isIndexMap(geometry.expressionIndices, geometry.vertices.length / 11)) ||
                     (geometry.indexVariants !== undefined &&
-                        (!IS_INDEX_MAP(geometry.indexVariants, geometry.vertices.length / 11) ||
+                        (!MeshBuilderRules.isIndexMap(geometry.indexVariants, geometry.vertices.length / 11) ||
                             Object.keys(geometry.indexVariants).length > 0)),
             ) ||
             geometries.reduce((count, geometry) => count + geometry.partCount, 0) > 16
@@ -185,7 +196,7 @@ export class MeshBuilder {
             let target = 0;
             let vertexOffset = 0;
             for (const GEOMETRY of geometries) {
-                const SOURCE = GEOMETRY.expressionIndices?.[NAME] ?? BASE_INDICES(GEOMETRY);
+                const SOURCE = GEOMETRY.expressionIndices?.[NAME] ?? MeshBuilderRules.baseIndices(GEOMETRY);
                 for (let i = 0; i < SOURCE.length; i++) {
                     VARIANT[target + i] = SOURCE[i] + vertexOffset;
                 }

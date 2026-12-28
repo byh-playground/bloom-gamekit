@@ -2,22 +2,9 @@
 // The shader writes linear, premultiplied radiance. Presentation encoding is a separate pass.
 import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 
-const TABLE_VERTEX_INPUTS = `
-in vec4 i_crop;
-in vec2 i_materialRef;
-uniform highp sampler2D u_materialTable;
-uniform vec2 u_colorTexel;
-uniform vec2 u_dataTexel;
-vec4 mapRect(vec2 origin, vec2 texel) {
-    return vec4((origin + i_crop.xy) * texel, i_crop.zw * texel);
-}
-vec4 materialAt(int column) {
-    return texelFetch(u_materialTable, ivec2(column, int(i_materialRef.x)), 0);
-}
-`;
-
-export function pbr2dVertex(posed = false, heightLighting = false, materialTable = false, canvasComposite = false) {
-    return `#version 300 es
+class Pbr2dShader {
+    static pbr2dVertex(posed = false, heightLighting = false, materialTable = false, canvasComposite = false) {
+        return `#version 300 es
 precision highp float;
 ${heightLighting ? '#define HEIGHT_LIGHTING 1' : ''}
 ${materialTable ? '#define MATERIAL_TABLE 1' : ''}
@@ -102,27 +89,11 @@ void main() {
     v_emission = i_emission;
 }
 `;
-}
+    }
 
-const POSED_TRANSFORM = `
-// PERF: reuse the existing GPU keyframe evaluator, no CPU pose matrix upload per part.
-// Static sprites in the same draw skip the evaluator. Animated singular/hidden parts are transparent.
-if (i_poseRef.x >= 0.0) {
-    vec4 row0;
-    vec4 row1;
-    vec4 pose;
-    poseEval(int(i_poseRef.y), int(i_poseRef.x), row0, row1, pose);
-    mat2 local = mat2(vec2(row0.x, row1.x), vec2(row0.y, row1.y));
-    origin += axes * (local * i_localRect.xy + vec2(row0.z, row1.z));
-    axes = axes * local * mat2(i_localRect.z, 0.0, 0.0, i_localRect.w);
-    opacity *= pose.z;
-    if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
-}
-`;
-
-// Dedicated heightfield vertex: no normal basis, normal/emission rectangles or BRDF data.
-export function pbr2dWorldVertex(posed = false, materialTable = false) {
-    return `#version 300 es
+    // Dedicated heightfield vertex: no normal basis, normal/emission rectangles or BRDF data.
+    static pbr2dWorldVertex(posed = false, materialTable = false) {
+        return `#version 300 es
 precision highp float;
 ${materialTable ? '#define MATERIAL_TABLE 1' : ''}
 in vec2 a_corner;
@@ -172,24 +143,24 @@ void main() {
     #endif
 }
 `;
-}
-
-// #define is bounded at pipeline creation, never a new shader variant per material or per light count.
-export function pbr2dFragment(
-    maxLights,
-    heightLighting = false,
-    maxShadowSteps = 0,
-    maxWorldSteps = 0,
-    model = 'pbr',
-    tiled = false,
-    spotLights = false,
-    environment = false,
-    canvasComposite = false,
-) {
-    if (model === 'unlit') {
-        return UNLIT_FRAGMENT;
     }
-    return `#version 300 es
+
+    // #define is bounded at pipeline creation, never a new shader variant per material or per light count.
+    static pbr2dFragment(
+        maxLights,
+        heightLighting = false,
+        maxShadowSteps = 0,
+        maxWorldSteps = 0,
+        model = 'pbr',
+        tiled = false,
+        spotLights = false,
+        environment = false,
+        canvasComposite = false,
+    ) {
+        if (model === 'unlit') {
+            return UNLIT_FRAGMENT;
+        }
+        return `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 ${model === 'lit' ? '#define SIMPLE_LIT 1' : ''}
@@ -536,7 +507,41 @@ void main() {
     fragColor = vec4(outputColor * opacity, opacity);
 }
 `;
+    }
 }
+const PBR2D_VERTEX = Pbr2dShader.pbr2dVertex;
+const PBR2D_WORLD_VERTEX = Pbr2dShader.pbr2dWorldVertex;
+const PBR2D_FRAGMENT = Pbr2dShader.pbr2dFragment;
+export { PBR2D_VERTEX as pbr2dVertex, PBR2D_WORLD_VERTEX as pbr2dWorldVertex, PBR2D_FRAGMENT as pbr2dFragment };
+const TABLE_VERTEX_INPUTS = `
+in vec4 i_crop;
+in vec2 i_materialRef;
+uniform highp sampler2D u_materialTable;
+uniform vec2 u_colorTexel;
+uniform vec2 u_dataTexel;
+vec4 mapRect(vec2 origin, vec2 texel) {
+    return vec4((origin + i_crop.xy) * texel, i_crop.zw * texel);
+}
+vec4 materialAt(int column) {
+    return texelFetch(u_materialTable, ivec2(column, int(i_materialRef.x)), 0);
+}
+`;
+
+const POSED_TRANSFORM = `
+// PERF: reuse the existing GPU keyframe evaluator, no CPU pose matrix upload per part.
+// Static sprites in the same draw skip the evaluator. Animated singular/hidden parts are transparent.
+if (i_poseRef.x >= 0.0) {
+    vec4 row0;
+    vec4 row1;
+    vec4 pose;
+    poseEval(int(i_poseRef.y), int(i_poseRef.x), row0, row1, pose);
+    mat2 local = mat2(vec2(row0.x, row1.x), vec2(row0.y, row1.y));
+    origin += axes * (local * i_localRect.xy + vec2(row0.z, row1.z));
+    axes = axes * local * mat2(i_localRect.z, 0.0, 0.0, i_localRect.w);
+    opacity *= pose.z;
+    if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
+}
+`;
 
 // No normal/data/world sampler or light uniforms. Albedo is already linear-premultiplied.
 const UNLIT_FRAGMENT = `#version 300 es

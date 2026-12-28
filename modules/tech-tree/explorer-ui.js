@@ -1,3 +1,120 @@
+class ExplorerUi {
+    static element(doc, tag, className, parent) {
+        const EL = doc.createElement(tag);
+        EL.className = className;
+        parent?.append(EL);
+        return EL;
+    }
+
+    static explorerIcon(doc, explorer, node) {
+        const ICON = ExplorerUi.element(doc, 'span', 'tt-icon');
+        ICON.setAttribute('aria-hidden', 'true');
+        ICON.append(explorer.renderIcon(node));
+        return ICON;
+    }
+
+    static overlap(a, b) {
+        return (
+            Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
+            Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+        );
+    }
+
+    static positionExplorerDetail(detail, pointer, map, anchor, otherNodes, controls) {
+        const BOX = map.getBoundingClientRect();
+        if (anchor.x + anchor.w <= 0 || anchor.x >= BOX.width || anchor.y + anchor.h <= 0 || anchor.y >= BOX.height) {
+            detail.style.visibility = 'hidden';
+            pointer.hidden = true;
+            return;
+        }
+        const CHROME = controls.map((control) => {
+            const RECT = control.getBoundingClientRect();
+            return { x: RECT.left - BOX.left - 5, y: RECT.top - BOX.top - 5, w: RECT.width + 10, h: RECT.height + 10 };
+        });
+        detail.style.maxHeight = '';
+        const W = detail.offsetWidth;
+        const H = detail.offsetHeight;
+        const CX = anchor.x + anchor.w / 2;
+        const CY = anchor.y + anchor.h / 2;
+        const CENTERED = (target, size, extent) =>
+            Math.min(extent - size - GUTTER, Math.max(GUTTER, target - size / 2));
+        const PLACEMENT = (side, h) => {
+            const X =
+                side === 'right'
+                    ? anchor.x + anchor.w + ANCHOR_GAP
+                    : side === 'left'
+                      ? anchor.x - ANCHOR_GAP - W
+                      : CENTERED(CX, W, BOX.width);
+            const Y =
+                side === 'bottom'
+                    ? anchor.y + anchor.h + ANCHOR_GAP
+                    : side === 'top'
+                      ? anchor.y - ANCHOR_GAP - h
+                      : CENTERED(CY, h, BOX.height);
+            return { side, x: X, y: Y, w: W, h };
+        };
+        const SCORE_OF = (candidate) => {
+            if (
+                candidate.x < GUTTER ||
+                candidate.y < GUTTER ||
+                candidate.x + candidate.w > BOX.width - GUTTER ||
+                candidate.y + candidate.h > BOX.height - GUTTER
+            ) {
+                return Infinity;
+            }
+            const HUD = CHROME.reduce((sum, obstacle) => sum + ExplorerUi.overlap(candidate, obstacle), 0);
+            return (
+                HUD * 100 +
+                otherNodes.reduce((sum, part) => sum + ExplorerUi.overlap(candidate, part) * part.weight, 0) +
+                (H - candidate.h) * W * 1.2 -
+                (candidate.side === detail.dataset.side ? 180 : 0)
+            );
+        };
+        let best = null;
+        let minScore = Infinity;
+        for (const SIDE of ['right', 'left', 'bottom', 'top']) {
+            const SPACE =
+                SIDE === 'bottom'
+                    ? BOX.height - GUTTER - anchor.y - anchor.h - ANCHOR_GAP
+                    : SIDE === 'top'
+                      ? anchor.y - ANCHOR_GAP - GUTTER
+                      : BOX.height - GUTTER * 2;
+            const HEIGHT = Math.min(H, Math.floor(SPACE));
+            if (HEIGHT < Math.min(H, 44)) {
+                continue;
+            }
+            const CANDIDATE = PLACEMENT(SIDE, HEIGHT);
+            const SCORE = SCORE_OF(CANDIDATE);
+            if (SCORE < minScore) {
+                best = CANDIDATE;
+                minScore = SCORE;
+            }
+        }
+        detail.style.visibility = best ? '' : 'hidden';
+        pointer.hidden = !best;
+        if (best) {
+            if (best.h < H) {
+                detail.style.maxHeight = best.h + 'px';
+            }
+            detail.style.left = best.x + 'px';
+            detail.style.top = best.y + 'px';
+            detail.dataset.side = best.side;
+            const HORIZONTAL = best.side === 'right' || best.side === 'left';
+            const POINTER_X = HORIZONTAL
+                ? best.x + (best.side === 'left' ? best.w : 0)
+                : Math.min(best.x + best.w - 10, Math.max(best.x + 10, CX));
+            const POINTER_Y = HORIZONTAL
+                ? Math.min(best.y + best.h - 10, Math.max(best.y + 10, CY))
+                : best.y + (best.side === 'top' ? best.h : 0);
+            pointer.style.left = POINTER_X + 'px';
+            pointer.style.top = POINTER_Y + 'px';
+            pointer.dataset.side = best.side;
+        }
+    }
+}
+const EXPLORER_ICON = ExplorerUi.explorerIcon;
+const POSITION_EXPLORER_DETAIL = ExplorerUi.positionExplorerDetail;
+export { EXPLORER_ICON as explorerIcon, POSITION_EXPLORER_DETAIL as positionExplorerDetail };
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const GUTTER = 8;
 const ANCHOR_GAP = 10;
@@ -78,230 +195,143 @@ export const EXPLORER_STYLE = `
 @keyframes tt-complete{from{box-shadow:0 0 0 0 var(--tt-gain)}to{box-shadow:0 0 0 15px transparent}}
 `;
 
-function element(doc, tag, className, parent) {
-    const EL = doc.createElement(tag);
-    EL.className = className;
-    parent?.append(EL);
-    return EL;
+export function createExplorerUI(options, ...args) {
+    return new ExplorerUI().open(options, ...args);
 }
+class ExplorerUI {
+    #map;
+    #text;
+    #explorer;
+    #onLocate;
+    #doc;
+    #win;
+    #title;
+    #list;
+    #empty;
+    #fit;
+    #mini;
+    #svg;
+    #camera;
+    #buttons;
+    #miniNodes;
+    open({ map, text, explorer, onLocate, onFit }) {
+        this.#map = map;
+        this.#text = text;
+        this.#explorer = explorer;
+        this.#onLocate = onLocate;
 
-export function explorerIcon(doc, explorer, node) {
-    const ICON = element(doc, 'span', 'tt-icon');
-    ICON.setAttribute('aria-hidden', 'true');
-    ICON.append(explorer.renderIcon(node));
-    return ICON;
-}
+        this.#doc = this.#map.ownerDocument;
+        this.#win = this.#doc.defaultView;
+        const READY = ExplorerUi.element(this.#doc, 'div', 'tt-ready');
+        this.#map.before(READY);
+        this.#title = ExplorerUi.element(this.#doc, 'span', 'tt-ready-title', READY);
+        this.#list = ExplorerUi.element(this.#doc, 'div', 'tt-ready-list', READY);
+        this.#empty = ExplorerUi.element(this.#doc, 'span', 'tt-ready-empty', this.#list);
+        this.#empty.textContent = this.#text.readyEmpty?.() ?? 'No research available';
+        this.#fit = ExplorerUi.element(this.#doc, 'button', 'tt-fit', this.#map);
+        this.#fit.type = 'button';
+        this.#fit.textContent = this.#text.fit?.() ?? 'Fit all';
+        this.#fit.hidden = true;
+        this.#fit.onclick = onFit;
+        this.#mini = ExplorerUi.element(this.#doc, 'button', 'tt-minimap', this.#map);
+        this.#mini.type = 'button';
+        this.#mini.setAttribute('aria-label', this.#text.miniMap?.() ?? this.#fit.textContent);
+        this.#mini.hidden = true;
+        this.#mini.onclick = onFit;
+        this.#svg = this.#doc.createElementNS(SVG_NS, 'svg');
+        this.#svg.setAttribute('aria-hidden', 'true');
+        this.#mini.append(this.#svg);
+        this.#camera = this.#doc.createElementNS(SVG_NS, 'rect');
+        this.#camera.classList.add('tt-mini-camera');
+        this.#buttons = new Map();
+        this.#miniNodes = new Map();
 
-export function createExplorerUI({ map, text, explorer, onLocate, onFit }) {
-    const DOC = map.ownerDocument;
-    const WIN = DOC.defaultView;
-    const READY = element(DOC, 'div', 'tt-ready');
-    map.before(READY);
-    const TITLE = element(DOC, 'span', 'tt-ready-title', READY);
-    const LIST = element(DOC, 'div', 'tt-ready-list', READY);
-    const EMPTY = element(DOC, 'span', 'tt-ready-empty', LIST);
-    EMPTY.textContent = text.readyEmpty?.() ?? 'No research available';
-    const FIT = element(DOC, 'button', 'tt-fit', map);
-    FIT.type = 'button';
-    FIT.textContent = text.fit?.() ?? 'Fit all';
-    FIT.hidden = true;
-    FIT.onclick = onFit;
-    const MINI = element(DOC, 'button', 'tt-minimap', map);
-    MINI.type = 'button';
-    MINI.setAttribute('aria-label', text.miniMap?.() ?? FIT.textContent);
-    MINI.hidden = true;
-    MINI.onclick = onFit;
-    const SVG = DOC.createElementNS(SVG_NS, 'svg');
-    SVG.setAttribute('aria-hidden', 'true');
-    MINI.append(SVG);
-    const CAMERA = DOC.createElementNS(SVG_NS, 'rect');
-    CAMERA.classList.add('tt-mini-camera');
-    const BUTTONS = new Map();
-    const MINI_NODES = new Map();
-
-    function configure(layout, size) {
-        SVG.setAttribute('viewBox', ['0', '0', layout.width, layout.height].join(' '));
-        MINI_NODES.clear();
-        SVG.replaceChildren();
+        return {
+            configure: this.#configure,
+            applyView: this.#applyView,
+            refresh: this.#refresh,
+            obstacles: this.#obstacles,
+        };
+    }
+    #configure = (layout, size) => {
+        this.#svg.setAttribute('viewBox', ['0', '0', layout.width, layout.height].join(' '));
+        this.#miniNodes.clear();
+        this.#svg.replaceChildren();
         for (const [ID, POSITION] of layout.positions) {
-            const MARK = DOC.createElementNS(SVG_NS, 'rect');
+            const MARK = this.#doc.createElementNS(SVG_NS, 'rect');
             MARK.classList.add('tt-mini-node');
             MARK.setAttribute('x', POSITION.x);
             MARK.setAttribute('y', POSITION.y);
             MARK.setAttribute('width', size);
             MARK.setAttribute('height', size);
             MARK.setAttribute('rx', 5);
-            SVG.append(MARK);
-            MINI_NODES.set(ID, MARK);
+            this.#svg.append(MARK);
+            this.#miniNodes.set(ID, MARK);
         }
-        SVG.append(CAMERA);
-    }
-
-    function applyView({ overview, scale, tx, ty, width, height }) {
-        FIT.hidden =
+        this.#svg.append(this.#camera);
+    };
+    #applyView = ({ overview, scale, tx, ty, width, height }) => {
+        this.#fit.hidden =
             overview ||
-            (!explorer.showFitOnMobile && (map.clientWidth <= 600 || WIN.matchMedia('(pointer: coarse)').matches));
-        MINI.hidden = overview;
+            (!this.#explorer.showFitOnMobile &&
+                (this.#map.clientWidth <= 600 || this.#win.matchMedia('(pointer: coarse)').matches));
+        this.#mini.hidden = overview;
         if (!overview) {
-            CAMERA.setAttribute('x', -tx / scale);
-            CAMERA.setAttribute('y', -ty / scale);
-            CAMERA.setAttribute('width', width / scale);
-            CAMERA.setAttribute('height', height / scale);
+            this.#camera.setAttribute('x', -tx / scale);
+            this.#camera.setAttribute('y', -ty / scale);
+            this.#camera.setAttribute('width', width / scale);
+            this.#camera.setAttribute('height', height / scale);
         }
-    }
-
-    function refresh(states, selected) {
+    };
+    #refresh = (states, selected) => {
         let count = 0;
-        let next = LIST.firstElementChild;
+        let next = this.#list.firstElementChild;
         for (const [NODE, STATE, CHECK] of states) {
-            const MARK = MINI_NODES.get(NODE.id);
+            const MARK = this.#miniNodes.get(NODE.id);
             if (MARK) {
                 MARK.dataset.state = STATE;
                 MARK.dataset.selected = String(NODE.id === selected);
             }
-            let button = BUTTONS.get(NODE.id);
+            let button = this.#buttons.get(NODE.id);
             if (STATE !== 'available') {
                 if (button) {
                     if (button === next) {
                         next = button.nextElementSibling;
                     }
                     button.remove();
-                    BUTTONS.delete(NODE.id);
+                    this.#buttons.delete(NODE.id);
                 }
                 continue;
             }
             count += 1;
             if (!button) {
-                button = element(DOC, 'button', 'tt-ready-item');
+                button = ExplorerUi.element(this.#doc, 'button', 'tt-ready-item');
                 button.type = 'button';
                 button.dataset.id = NODE.id;
-                button.append(explorerIcon(DOC, explorer, NODE));
-                const COPY = element(DOC, 'span', 'tt-ready-copy', button);
-                element(DOC, 'span', 'tt-ready-name', COPY).textContent = text.shortName?.(NODE) ?? text.name(NODE);
-                element(DOC, 'span', 'tt-ready-cost', COPY);
-                button.onclick = (event) => onLocate(NODE.id, button, event.detail === 0);
-                BUTTONS.set(NODE.id, button);
+                button.append(ExplorerUi.explorerIcon(this.#doc, this.#explorer, NODE));
+                const COPY = ExplorerUi.element(this.#doc, 'span', 'tt-ready-copy', button);
+                ExplorerUi.element(this.#doc, 'span', 'tt-ready-name', COPY).textContent =
+                    this.#text.shortName?.(NODE) ?? this.#text.name(NODE);
+                ExplorerUi.element(this.#doc, 'span', 'tt-ready-cost', COPY);
+                button.onclick = (event) => (0, this.#onLocate)(NODE.id, button, event.detail === 0);
+                this.#buttons.set(NODE.id, button);
             }
-            const COST = text.cost?.(NODE, CHECK) ?? '';
+            const COST = this.#text.cost?.(NODE, CHECK) ?? '';
             const COST_EL = button.querySelector('.tt-ready-cost');
             if (COST_EL.textContent !== COST) {
                 COST_EL.textContent = COST;
             }
             COST_EL.hidden = !COST;
-            button.setAttribute('aria-label', [text.name(NODE), COST].filter(Boolean).join(' · '));
+            button.setAttribute('aria-label', [this.#text.name(NODE), COST].filter(Boolean).join(' · '));
             button.setAttribute('aria-pressed', String(NODE.id === selected));
             if (button !== next) {
-                LIST.insertBefore(button, next);
+                this.#list.insertBefore(button, next);
             } else {
                 next = button.nextElementSibling;
             }
         }
-        EMPTY.hidden = count > 0;
-        TITLE.textContent = text.ready?.(count) ?? 'Available research ' + count;
-    }
-
-    return {
-        configure,
-        applyView,
-        refresh,
-        obstacles: () => [FIT, MINI].filter((button) => !button.hidden),
+        this.#empty.hidden = count > 0;
+        this.#title.textContent = this.#text.ready?.(count) ?? 'Available research ' + count;
     };
-}
-
-function overlap(a, b) {
-    return (
-        Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
-        Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
-    );
-}
-
-export function positionExplorerDetail(detail, pointer, map, anchor, otherNodes, controls) {
-    const BOX = map.getBoundingClientRect();
-    if (anchor.x + anchor.w <= 0 || anchor.x >= BOX.width || anchor.y + anchor.h <= 0 || anchor.y >= BOX.height) {
-        detail.style.visibility = 'hidden';
-        pointer.hidden = true;
-        return;
-    }
-    const CHROME = controls.map((control) => {
-        const RECT = control.getBoundingClientRect();
-        return { x: RECT.left - BOX.left - 5, y: RECT.top - BOX.top - 5, w: RECT.width + 10, h: RECT.height + 10 };
-    });
-    detail.style.maxHeight = '';
-    const W = detail.offsetWidth;
-    const H = detail.offsetHeight;
-    const CX = anchor.x + anchor.w / 2;
-    const CY = anchor.y + anchor.h / 2;
-    const CENTERED = (target, size, extent) => Math.min(extent - size - GUTTER, Math.max(GUTTER, target - size / 2));
-    const PLACEMENT = (side, h) => {
-        const X =
-            side === 'right'
-                ? anchor.x + anchor.w + ANCHOR_GAP
-                : side === 'left'
-                  ? anchor.x - ANCHOR_GAP - W
-                  : CENTERED(CX, W, BOX.width);
-        const Y =
-            side === 'bottom'
-                ? anchor.y + anchor.h + ANCHOR_GAP
-                : side === 'top'
-                  ? anchor.y - ANCHOR_GAP - h
-                  : CENTERED(CY, h, BOX.height);
-        return { side, x: X, y: Y, w: W, h };
-    };
-    const SCORE_OF = (candidate) => {
-        if (
-            candidate.x < GUTTER ||
-            candidate.y < GUTTER ||
-            candidate.x + candidate.w > BOX.width - GUTTER ||
-            candidate.y + candidate.h > BOX.height - GUTTER
-        ) {
-            return Infinity;
-        }
-        const HUD = CHROME.reduce((sum, obstacle) => sum + overlap(candidate, obstacle), 0);
-        return (
-            HUD * 100 +
-            otherNodes.reduce((sum, part) => sum + overlap(candidate, part) * part.weight, 0) +
-            (H - candidate.h) * W * 1.2 -
-            (candidate.side === detail.dataset.side ? 180 : 0)
-        );
-    };
-    let best = null;
-    let minScore = Infinity;
-    for (const SIDE of ['right', 'left', 'bottom', 'top']) {
-        const SPACE =
-            SIDE === 'bottom'
-                ? BOX.height - GUTTER - anchor.y - anchor.h - ANCHOR_GAP
-                : SIDE === 'top'
-                  ? anchor.y - ANCHOR_GAP - GUTTER
-                  : BOX.height - GUTTER * 2;
-        const HEIGHT = Math.min(H, Math.floor(SPACE));
-        if (HEIGHT < Math.min(H, 44)) {
-            continue;
-        }
-        const CANDIDATE = PLACEMENT(SIDE, HEIGHT);
-        const SCORE = SCORE_OF(CANDIDATE);
-        if (SCORE < minScore) {
-            best = CANDIDATE;
-            minScore = SCORE;
-        }
-    }
-    detail.style.visibility = best ? '' : 'hidden';
-    pointer.hidden = !best;
-    if (best) {
-        if (best.h < H) {
-            detail.style.maxHeight = best.h + 'px';
-        }
-        detail.style.left = best.x + 'px';
-        detail.style.top = best.y + 'px';
-        detail.dataset.side = best.side;
-        const HORIZONTAL = best.side === 'right' || best.side === 'left';
-        const POINTER_X = HORIZONTAL
-            ? best.x + (best.side === 'left' ? best.w : 0)
-            : Math.min(best.x + best.w - 10, Math.max(best.x + 10, CX));
-        const POINTER_Y = HORIZONTAL
-            ? Math.min(best.y + best.h - 10, Math.max(best.y + 10, CY))
-            : best.y + (best.side === 'top' ? best.h : 0);
-        pointer.style.left = POINTER_X + 'px';
-        pointer.style.top = POINTER_Y + 'px';
-        pointer.dataset.side = best.side;
-    }
+    #obstacles = () => [this.#fit, this.#mini].filter((button) => !button.hidden);
 }

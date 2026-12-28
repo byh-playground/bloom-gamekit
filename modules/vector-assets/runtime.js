@@ -1,6 +1,193 @@
 import { createTimeline } from 'animejs/timeline';
 import { validateCompiledAsset } from './schema.js';
 import { compilePoseChannels, samplePartTransform, samplePoseChannels } from '../rendering/pose-channels.js';
+
+class VectorAssetsRuntime {
+    static now() {
+        return globalThis.performance?.now?.() ?? null;
+    }
+
+    static finiteTime(value, name) {
+        if (!Number.isFinite(value)) {
+            throw new TypeError(`${name} must be a finite absolute display time in milliseconds`);
+        }
+        return value;
+    }
+
+    static localMatrix(pivot, pose) {
+        const [PX, PY] = pivot,
+            COSINE = Math.cos(pose.rotation),
+            SINE = Math.sin(pose.rotation);
+        const A = COSINE * pose.scaleX,
+            B = SINE * pose.scaleX,
+            C = -SINE * pose.scaleY,
+            D = COSINE * pose.scaleY;
+        return [A, B, C, D, PX + pose.x - A * PX - C * PY, PY + pose.y - B * PX - D * PY];
+    }
+
+    static multiply(a, b) {
+        return [
+            a[0] * b[0] + a[2] * b[1],
+            a[1] * b[0] + a[3] * b[1],
+            a[0] * b[2] + a[2] * b[3],
+            a[1] * b[2] + a[3] * b[3],
+            a[0] * b[4] + a[2] * b[5] + a[4],
+            a[1] * b[4] + a[3] * b[5] + a[5],
+        ];
+    }
+
+    static transformPoint(matrix, point) {
+        return {
+            x: matrix[0] * point[0] + matrix[2] * point[1] + matrix[4],
+            y: matrix[1] * point[0] + matrix[3] * point[1] + matrix[5],
+        };
+    }
+
+    static effectivePose(base, authored) {
+        return {
+            x: base.x + authored.x,
+            y: base.y + authored.y,
+            rotation: base.rotation + authored.rotation,
+            scaleX: base.scaleX * authored.scaleX,
+            scaleY: base.scaleY * authored.scaleY,
+            opacity: base.opacity * authored.opacity,
+        };
+    }
+
+    static loopTime(clip, elapsed) {
+        if (clip.loop === 'once') {
+            return Math.min(clip.durationMs, Math.max(0, elapsed));
+        }
+        if (clip.loop === 'repeat') {
+            return ((elapsed % clip.durationMs) + clip.durationMs) % clip.durationMs;
+        }
+        const CYCLE = clip.durationMs * 2,
+            POINT = ((elapsed % CYCLE) + CYCLE) % CYCLE;
+        return POINT <= clip.durationMs ? POINT : CYCLE - POINT;
+    }
+
+    static buildClipTimeline(clip, parts) {
+        const TRACKS = new Map(
+            parts.map((part) => [
+                part.id,
+                {
+                    ...DEFAULT_POSE,
+                },
+            ]),
+        );
+        const FIRST = clip.keyframes[0];
+        for (const [PART_ID, POSE] of Object.entries(FIRST.parts)) {
+            Object.assign(TRACKS.get(PART_ID), POSE);
+        }
+        const TIMELINE = createTimeline({
+            autoplay: false,
+        });
+        for (let frameIndex = 1; frameIndex < clip.keyframes.length; frameIndex++) {
+            const PREVIOUS = clip.keyframes[frameIndex - 1],
+                FRAME = clip.keyframes[frameIndex];
+            const DURATION = FRAME.timeMs - PREVIOUS.timeMs;
+            for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+                TIMELINE.add(
+                    TRACKS.get(PART_ID),
+                    {
+                        ...POSE,
+                        duration: DURATION,
+                        ease: FRAME.easing,
+                    },
+                    PREVIOUS.timeMs,
+                );
+            }
+        }
+        if (!TIMELINE.paused) {
+            TIMELINE.pause();
+        }
+        return {
+            timeline: TIMELINE,
+            tracks: TRACKS,
+        };
+    }
+
+    static copyPose(pose) {
+        return Object.fromEntries(POSE_FIELDS.map((field) => [field, pose[field]]));
+    }
+
+    static authoredMorph(sketch, displayTimeMs) {
+        return VectorAssetsRuntime.authoredMorphInto(sketch, displayTimeMs, [0, 0]);
+    }
+
+    /** Writes the sketch morph weights of `displayTimeMs` into `out` (two numbers) and returns it. */
+    static authoredMorphInto(sketch, displayTimeMs, out) {
+        if (!sketch) {
+            out[0] = 0;
+            out[1] = 0;
+            return out;
+        }
+        const PHASE = ((((displayTimeMs % sketch.periodMs) + sketch.periodMs) % sketch.periodMs) / sketch.periodMs) * 3;
+        const SEGMENT = Math.floor(PHASE),
+            AMOUNT = PHASE - SEGMENT;
+        if (SEGMENT === 0) {
+            out[0] = AMOUNT;
+            out[1] = 0;
+        } else if (SEGMENT === 1) {
+            out[0] = 1 - AMOUNT;
+            out[1] = AMOUNT;
+        } else {
+            out[0] = 0;
+            out[1] = 1 - AMOUNT;
+        }
+        return out;
+    }
+
+    static blendPoses(from, to, amount, partIds) {
+        const OUTPUT = new Map();
+        for (const ID of partIds) {
+            const A = from.get(ID) ?? DEFAULT_POSE,
+                B = to.get(ID) ?? DEFAULT_POSE;
+            OUTPUT.set(
+                ID,
+                Object.fromEntries(POSE_FIELDS.map((field) => [field, A[field] + (B[field] - A[field]) * amount])),
+            );
+        }
+        return OUTPUT;
+    }
+
+    /** Atlas bakers take a closed option set; an unknown name (a typo, or an option that no longer exists) is an error. */
+    static rejectUnknownOptions(unknownOptions) {
+        const NAMES = Object.keys(unknownOptions);
+        if (NAMES.length) {
+            throw new TypeError(`Unknown option${NAMES.length > 1 ? 's' : ''}: ${NAMES.join(', ')}`);
+        }
+    }
+
+    /**
+     * Keeps the context's GPU mesh, pose source and surfaces of `compiledAsset` resident without an actor, so the last
+     * actor disposing and the next one being created does not free and upload them again. `release()` returns this
+     * reference; `context.dispose()` frees whatever is left.
+     */
+    static holdVectorAsset(context, compiledAsset) {
+        const { release: RELEASE } = acquireVectorAsset(context, compiledAsset);
+        return Object.freeze({ release: RELEASE });
+    }
+
+    /** Creates an independent actor (clip, expression and part-pose state) of a compiled SVG on the context. */
+    static createVectorActor(context, compiledAsset, options = {}) {
+        const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
+        try {
+            return ASSET.createActor(options, RELEASE);
+        } catch (error) {
+            RELEASE();
+            throw error;
+        }
+    }
+}
+const REJECT_UNKNOWN_OPTIONS = VectorAssetsRuntime.rejectUnknownOptions;
+const HOLD_VECTOR_ASSET = VectorAssetsRuntime.holdVectorAsset;
+const CREATE_VECTOR_ACTOR = VectorAssetsRuntime.createVectorActor;
+export {
+    REJECT_UNKNOWN_OPTIONS as rejectUnknownOptions,
+    HOLD_VECTOR_ASSET as holdVectorAsset,
+    CREATE_VECTOR_ACTOR as createVectorActor,
+};
 const IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
 const WHITE = Object.freeze([1, 1, 1, 1]);
 const NO_CLIPS = Object.freeze([]);
@@ -14,213 +201,119 @@ const DEFAULT_POSE = Object.freeze({
     opacity: 1,
 });
 const POSE_FIELDS = Object.keys(DEFAULT_POSE);
-const NOW = () => globalThis.performance?.now?.() ?? null;
-const FINITE_TIME = (value, name) => {
-    if (!Number.isFinite(value)) {
-        throw new TypeError(`${name} must be a finite absolute display time in milliseconds`);
-    }
-    return value;
-};
-function localMatrix(pivot, pose) {
-    const [PX, PY] = pivot,
-        COSINE = Math.cos(pose.rotation),
-        SINE = Math.sin(pose.rotation);
-    const A = COSINE * pose.scaleX,
-        B = SINE * pose.scaleX,
-        C = -SINE * pose.scaleY,
-        D = COSINE * pose.scaleY;
-    return [A, B, C, D, PX + pose.x - A * PX - C * PY, PY + pose.y - B * PX - D * PY];
-}
-function multiply(a, b) {
-    return [
-        a[0] * b[0] + a[2] * b[1],
-        a[1] * b[0] + a[3] * b[1],
-        a[0] * b[2] + a[2] * b[3],
-        a[1] * b[2] + a[3] * b[3],
-        a[0] * b[4] + a[2] * b[5] + a[4],
-        a[1] * b[4] + a[3] * b[5] + a[5],
-    ];
-}
-function transformPoint(matrix, point) {
-    return {
-        x: matrix[0] * point[0] + matrix[2] * point[1] + matrix[4],
-        y: matrix[1] * point[0] + matrix[3] * point[1] + matrix[5],
-    };
-}
-function effectivePose(base, authored) {
-    return {
-        x: base.x + authored.x,
-        y: base.y + authored.y,
-        rotation: base.rotation + authored.rotation,
-        scaleX: base.scaleX * authored.scaleX,
-        scaleY: base.scaleY * authored.scaleY,
-        opacity: base.opacity * authored.opacity,
-    };
-}
-function loopTime(clip, elapsed) {
-    if (clip.loop === 'once') {
-        return Math.min(clip.durationMs, Math.max(0, elapsed));
-    }
-    if (clip.loop === 'repeat') {
-        return ((elapsed % clip.durationMs) + clip.durationMs) % clip.durationMs;
-    }
-    const CYCLE = clip.durationMs * 2,
-        POINT = ((elapsed % CYCLE) + CYCLE) % CYCLE;
-    return POINT <= clip.durationMs ? POINT : CYCLE - POINT;
-}
-function buildClipTimeline(clip, parts) {
-    const TRACKS = new Map(
-        parts.map((part) => [
-            part.id,
-            {
-                ...DEFAULT_POSE,
-            },
-        ]),
-    );
-    const FIRST = clip.keyframes[0];
-    for (const [PART_ID, POSE] of Object.entries(FIRST.parts)) {
-        Object.assign(TRACKS.get(PART_ID), POSE);
-    }
-    const TIMELINE = createTimeline({
-        autoplay: false,
-    });
-    for (let frameIndex = 1; frameIndex < clip.keyframes.length; frameIndex++) {
-        const PREVIOUS = clip.keyframes[frameIndex - 1],
-            FRAME = clip.keyframes[frameIndex];
-        const DURATION = FRAME.timeMs - PREVIOUS.timeMs;
-        for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
-            TIMELINE.add(
-                TRACKS.get(PART_ID),
-                {
-                    ...POSE,
-                    duration: DURATION,
-                    ease: FRAME.easing,
-                },
-                PREVIOUS.timeMs,
-            );
-        }
-    }
-    if (!TIMELINE.paused) {
-        TIMELINE.pause();
-    }
-    return {
-        timeline: TIMELINE,
-        tracks: TRACKS,
-    };
-}
-function copyPose(pose) {
-    return Object.fromEntries(POSE_FIELDS.map((field) => [field, pose[field]]));
-}
-function authoredMorph(sketch, displayTimeMs) {
-    return authoredMorphInto(sketch, displayTimeMs, [0, 0]);
-}
-/** Writes the sketch morph weights of `displayTimeMs` into `out` (two numbers) and returns it. */
-function authoredMorphInto(sketch, displayTimeMs, out) {
-    if (!sketch) {
-        out[0] = 0;
-        out[1] = 0;
-        return out;
-    }
-    const PHASE = ((((displayTimeMs % sketch.periodMs) + sketch.periodMs) % sketch.periodMs) / sketch.periodMs) * 3;
-    const SEGMENT = Math.floor(PHASE),
-        AMOUNT = PHASE - SEGMENT;
-    if (SEGMENT === 0) {
-        out[0] = AMOUNT;
-        out[1] = 0;
-    } else if (SEGMENT === 1) {
-        out[0] = 1 - AMOUNT;
-        out[1] = AMOUNT;
-    } else {
-        out[0] = 0;
-        out[1] = 1 - AMOUNT;
-    }
-    return out;
-}
-function blendPoses(from, to, amount, partIds) {
-    const OUTPUT = new Map();
-    for (const ID of partIds) {
-        const A = from.get(ID) ?? DEFAULT_POSE,
-            B = to.get(ID) ?? DEFAULT_POSE;
-        OUTPUT.set(
-            ID,
-            Object.fromEntries(POSE_FIELDS.map((field) => [field, A[field] + (B[field] - A[field]) * amount])),
-        );
-    }
-    return OUTPUT;
-}
 
 /** Owns one retained GPU mesh; its actors own only independent pose/timeline state. */
-function retainVectorAsset(meshRenderer, compiledAsset) {
-    if (!meshRenderer?.createMesh || !meshRenderer?.drawMesh || !meshRenderer?.deleteMesh) {
-        throw new TypeError('A GameKit MeshRenderer is required');
-    }
-    validateCompiledAsset(compiledAsset);
-    const METADATA = compiledAsset.metadata;
-    const SKETCH_MORPH_STYLE = METADATA.styles?.find((style) => style.kind === 'sketch') ?? null;
-    const PART_INDICES = new Map(METADATA.parts.map((part, index) => [part.id, index]));
-    const CLIPS = METADATA.clips;
-    const OPACITY_CLIPS = new Set(
-        Object.entries(CLIPS)
-            .filter(([, definition]) =>
-                definition.keyframes.some((frame) =>
-                    Object.values(frame.parts).some((pose) => Object.hasOwn(pose, 'opacity')),
-                ),
-            )
-            .map(([name]) => name),
-    );
-    const POSE_API =
-        typeof meshRenderer.createPoseSource === 'function' &&
-        typeof meshRenderer.createPoseInstance === 'function' &&
-        typeof meshRenderer.preparePose === 'function' &&
-        typeof meshRenderer.prepareCpuPose === 'function' &&
-        typeof meshRenderer.deletePoseInstance === 'function' &&
-        typeof meshRenderer.deletePoseSource === 'function';
-    const GEOMETRY = compiledAsset.geometry;
-    const POSE_PROGRAM = POSE_API ? compilePoseChannels(METADATA) : null;
-    let mesh = null;
-    let poseSource = null;
-    try {
-        mesh = GEOMETRY.vertices.length ? meshRenderer.createMesh(GEOMETRY) : null;
-        poseSource = POSE_PROGRAM ? meshRenderer.createPoseSource(POSE_PROGRAM) : null;
-    } catch (error) {
-        if (mesh) {
-            meshRenderer.deleteMesh(mesh);
+function retainVectorAsset(meshRenderer, compiledAsset, ...args) {
+    return new VectorAsset().open(meshRenderer, compiledAsset, ...args);
+}
+class VectorAsset {
+    #meshRenderer;
+    #compiledAsset;
+    #metadata;
+    #sketchMorphStyle;
+    #partIndices;
+    #clips;
+    #opacityClips;
+    #poseProgram;
+    #mesh;
+    #poseSource;
+    #actors;
+    #disposed;
+    open(meshRenderer, compiledAsset) {
+        const OWNER = this;
+        this.#meshRenderer = meshRenderer;
+        this.#compiledAsset = compiledAsset;
+
+        if (!this.#meshRenderer?.createMesh || !this.#meshRenderer?.drawMesh || !this.#meshRenderer?.deleteMesh) {
+            throw new TypeError('A GameKit MeshRenderer is required');
         }
-        if (poseSource) {
-            meshRenderer.deletePoseSource(poseSource);
+        validateCompiledAsset(this.#compiledAsset);
+        this.#metadata = this.#compiledAsset.metadata;
+        this.#sketchMorphStyle = this.#metadata.styles?.find((style) => style.kind === 'sketch') ?? null;
+        this.#partIndices = new Map(this.#metadata.parts.map((part, index) => [part.id, index]));
+        this.#clips = this.#metadata.clips;
+        this.#opacityClips = new Set(
+            Object.entries(this.#clips)
+                .filter(([, definition]) =>
+                    definition.keyframes.some((frame) =>
+                        Object.values(frame.parts).some((pose) => Object.hasOwn(pose, 'opacity')),
+                    ),
+                )
+                .map(([name]) => name),
+        );
+        const POSE_API =
+            typeof this.#meshRenderer.createPoseSource === 'function' &&
+            typeof this.#meshRenderer.createPoseInstance === 'function' &&
+            typeof this.#meshRenderer.preparePose === 'function' &&
+            typeof this.#meshRenderer.prepareCpuPose === 'function' &&
+            typeof this.#meshRenderer.deletePoseInstance === 'function' &&
+            typeof this.#meshRenderer.deletePoseSource === 'function';
+        const GEOMETRY = this.#compiledAsset.geometry;
+        this.#poseProgram = POSE_API ? compilePoseChannels(this.#metadata) : null;
+        this.#mesh = null;
+        this.#poseSource = null;
+        try {
+            this.#mesh = GEOMETRY.vertices.length ? this.#meshRenderer.createMesh(GEOMETRY) : null;
+            this.#poseSource = this.#poseProgram ? this.#meshRenderer.createPoseSource(this.#poseProgram) : null;
+        } catch (error) {
+            if (this.#mesh) {
+                this.#meshRenderer.deleteMesh(this.#mesh);
+            }
+            if (this.#poseSource) {
+                this.#meshRenderer.deletePoseSource(this.#poseSource);
+            }
+            throw error;
         }
-        throw error;
+        this.#actors = new Set();
+        this.#disposed = false;
+
+        return Object.freeze({
+            id: this.#metadata.id,
+            sourceSha256: this.#compiledAsset.sourceSha256,
+            schemaVersion: this.#compiledAsset.schemaVersion,
+            compilerVersion: this.#compiledAsset.compilerVersion,
+            viewBox: Object.freeze([...this.#compiledAsset.viewBox]),
+            metadata: this.#metadata,
+            mesh: this.#mesh,
+            createActor: this.#createActor,
+            ownsActor: this.#ownsActor,
+            dispose: this.#dispose,
+            get disposed() {
+                return OWNER.#disposed;
+            },
+            get actorCount() {
+                return OWNER.#actors.size;
+            },
+        });
     }
-    const ACTORS = new Set();
-    let disposed = false;
-    const REQUIRE_READY = () => {
-        if (disposed) {
+    #requireReady() {
+        if (this.#disposed) {
             throw new Error('Vector asset is disposed');
         }
-    };
-    const CREATE_ACTOR = ({ clip = Object.keys(CLIPS)[0], startedAtMs = 0 } = {}, release = null) => {
-        REQUIRE_READY();
-        if (!Object.hasOwn(CLIPS, clip)) {
+    }
+    #createActor = ({ clip = Object.keys(this.#clips)[0], startedAtMs = 0 } = {}, release = null) => {
+        this.#requireReady();
+        if (!Object.hasOwn(this.#clips, clip)) {
             throw new TypeError(`Unknown vector clip: ${clip}`);
         }
-        FINITE_TIME(startedAtMs, 'startedAtMs');
+        VectorAssetsRuntime.finiteTime(startedAtMs, 'startedAtMs');
         const TIMELINES = new Map();
-        for (const [NAME, DEFINITION] of Object.entries(CLIPS)) {
-            TIMELINES.set(NAME, buildClipTimeline(DEFINITION, METADATA.parts));
+        for (const [NAME, DEFINITION] of Object.entries(this.#clips)) {
+            TIMELINES.set(NAME, VectorAssetsRuntime.buildClipTimeline(DEFINITION, this.#metadata.parts));
         }
         const EXPRESSION_PARTS = new Set(
-            Object.values(METADATA.expressions).flatMap((expression) => [...expression.show, ...expression.hide]),
+            Object.values(this.#metadata.expressions).flatMap((expression) => [...expression.show, ...expression.hide]),
         );
-        const VISIBLE = new Map(METADATA.parts.map((part) => [part.id, !EXPRESSION_PARTS.has(part.id)]));
+        const VISIBLE = new Map(this.#metadata.parts.map((part) => [part.id, !EXPRESSION_PARTS.has(part.id)]));
         const BASE_POSE = new Map(
-            METADATA.parts.map((part) => [
+            this.#metadata.parts.map((part) => [
                 part.id,
                 {
                     ...DEFAULT_POSE,
                 },
             ]),
         );
-        const INITIAL = METADATA.expressions[METADATA.defaultExpression];
+        const INITIAL = this.#metadata.expressions[this.#metadata.defaultExpression];
         for (const ID of INITIAL.show) {
             VISIBLE.set(ID, true);
         }
@@ -232,11 +325,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             name: clip,
             startedAtMs,
         };
-        let expression = METADATA.defaultExpression;
+        let expression = this.#metadata.defaultExpression;
         let visibilityOverridden = false;
         let displayTimeMs = startedAtMs;
         let currentPose = new Map(
-            METADATA.parts.map((part) => [
+            this.#metadata.parts.map((part) => [
                 part.id,
                 {
                     ...DEFAULT_POSE,
@@ -261,8 +354,8 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             handle: null,
         };
         // Per-actor scratch for GPU pose preparation, read by the pose renderer before it returns.
-        const PREPARE_BASES = new Array(METADATA.parts.length).fill(null);
-        const PREPARE_VISIBLE = new Array(METADATA.parts.length).fill(true);
+        const PREPARE_BASES = new Array(this.#metadata.parts.length).fill(null);
+        const PREPARE_VISIBLE = new Array(this.#metadata.parts.length).fill(true);
         const PREPARE_MORPH = [0, 0];
         const PREPARE_OPTIONS = {
             clipName: '',
@@ -306,7 +399,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         // Reuse its map instead of allocating another world-map on each lazy sample.
         const RESOLVED_MATRICES = new Map();
         let actorDisposed = false;
-        const POSE_INSTANCE = poseSource ? meshRenderer.createPoseInstance(poseSource) : null;
+        const POSE_INSTANCE = this.#poseSource ? this.#meshRenderer.createPoseInstance(this.#poseSource) : null;
         const POSE_METRICS = {
             fullSamples: 0,
             fullSampleMs: 0,
@@ -322,19 +415,19 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             preparedPose = null;
         };
         const ASSERT_ACTOR = () => {
-            REQUIRE_READY();
+            this.#requireReady();
             if (actorDisposed) {
                 throw new Error('Vector actor is disposed');
             }
         };
         const SAMPLE_CLIP = (playback, timeMs) => {
-            const DEFINITION = CLIPS[playback.name],
-                LOCAL_TIME = loopTime(DEFINITION, timeMs - playback.startedAtMs);
+            const DEFINITION = this.#clips[playback.name],
+                LOCAL_TIME = VectorAssetsRuntime.loopTime(DEFINITION, timeMs - playback.startedAtMs);
             const RECORD = TIMELINES.get(playback.name);
             RECORD.timeline.seek(LOCAL_TIME, true);
             const OUTPUT = new Map();
             for (const [ID, POSE] of RECORD.tracks) {
-                OUTPUT.set(ID, copyPose(POSE));
+                OUTPUT.set(ID, VectorAssetsRuntime.copyPose(POSE));
             }
             return OUTPUT;
         };
@@ -358,11 +451,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             const SOURCE = SAMPLE(playback.from, timeMs);
             const TARGET = SAMPLE(playback.to, timeMs);
             const AMOUNT = ELAPSED_MS / playback.durationMs;
-            return blendPoses(
+            return VectorAssetsRuntime.blendPoses(
                 SOURCE,
                 TARGET,
                 AMOUNT,
-                METADATA.parts.map((part) => part.id),
+                this.#metadata.parts.map((part) => part.id),
             );
         };
         const ACTIVE_CLIP = (playback, timeMs) => {
@@ -380,11 +473,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         };
         const GPU_CLIP = () => {
             const ACTIVE = ACTIVE_CLIP(rootPlayback, displayTimeMs);
-            return ACTIVE && POSE_PROGRAM?.clips[ACTIVE.name]?.supported ? ACTIVE : null;
+            return ACTIVE && this.#poseProgram?.clips[ACTIVE.name]?.supported ? ACTIVE : null;
         };
         const HAS_OPACITY_CHANNEL = (playback, timeMs) => {
             if (playback.kind === 'clip') {
-                return OPACITY_CLIPS.has(playback.name);
+                return this.#opacityClips.has(playback.name);
             }
             const ELAPSED = timeMs - playback.atMs;
             if (ELAPSED <= 0 && playback.durationMs !== 0) {
@@ -397,10 +490,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         };
         const ENSURE_CURRENT_POSE = () => {
             if (sampledTimeMs !== displayTimeMs || sampledPlaybackRevision !== playbackRevision) {
-                const START = NOW();
+                const START = VectorAssetsRuntime.now();
                 currentPose = SAMPLE(rootPlayback, displayTimeMs);
                 if (START !== null) {
-                    POSE_METRICS.fullSampleMs += NOW() - START;
+                    POSE_METRICS.fullSampleMs += VectorAssetsRuntime.now() - START;
                 }
                 sampledTimeMs = displayTimeMs;
                 sampledPlaybackRevision = playbackRevision;
@@ -409,7 +502,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         };
         const SEEK = (timeMs) => {
             ASSERT_ACTOR();
-            const NEXT_TIME_MS = FINITE_TIME(timeMs, 'displayTimeMs');
+            const NEXT_TIME_MS = VectorAssetsRuntime.finiteTime(timeMs, 'displayTimeMs');
             if (NEXT_TIME_MS !== displayTimeMs || soughtPlaybackRevision !== playbackRevision) {
                 displayTimeMs = NEXT_TIME_MS;
                 soughtPlaybackRevision = playbackRevision;
@@ -419,7 +512,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         };
         const SET_EXPRESSION = (name) => {
             ASSERT_ACTOR();
-            const VARIANT = METADATA.expressions[name];
+            const VARIANT = this.#metadata.expressions[name];
             if (!VARIANT) {
                 throw new TypeError(`Unknown vector expression: ${name}`);
             }
@@ -442,7 +535,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         };
         const SET_PART_VISIBLE = (id, isVisible) => {
             ASSERT_ACTOR();
-            if (!PART_INDICES.has(id) || typeof isVisible !== 'boolean') {
+            if (!this.#partIndices.has(id) || typeof isVisible !== 'boolean') {
                 throw new TypeError('Known part id and boolean visibility required');
             }
             VISIBLE.set(id, isVisible);
@@ -452,7 +545,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         };
         const SET_BASE_POSE = (id, pose) => {
             ASSERT_ACTOR();
-            if (!PART_INDICES.has(id) || !pose || typeof pose !== 'object' || Array.isArray(pose)) {
+            if (!this.#partIndices.has(id) || !pose || typeof pose !== 'object' || Array.isArray(pose)) {
                 throw new TypeError('Known part and pose object required');
             }
             const CURRENT = BASE_POSE.get(id);
@@ -478,23 +571,23 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         };
         const PLAY = (name, atMs = displayTimeMs) => {
             ASSERT_ACTOR();
-            if (!Object.hasOwn(CLIPS, name)) {
+            if (!Object.hasOwn(this.#clips, name)) {
                 throw new TypeError(`Unknown vector clip: ${name}`);
             }
             rootPlayback = {
                 kind: 'clip',
                 name,
-                startedAtMs: FINITE_TIME(atMs, 'atMs'),
+                startedAtMs: VectorAssetsRuntime.finiteTime(atMs, 'atMs'),
             };
             playbackRevision++;
             return SEEK(atMs);
         };
         const TRANSITION_TO = (name, atMs = displayTimeMs, durationMs = 0) => {
             ASSERT_ACTOR();
-            if (!Object.hasOwn(CLIPS, name)) {
+            if (!Object.hasOwn(this.#clips, name)) {
                 throw new TypeError(`Unknown vector clip: ${name}`);
             }
-            FINITE_TIME(atMs, 'atMs');
+            VectorAssetsRuntime.finiteTime(atMs, 'atMs');
             if (!Number.isFinite(durationMs) || durationMs < 0) {
                 throw new RangeError('transition duration must be finite and nonnegative');
             }
@@ -523,17 +616,20 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                 if (OUTPUT.has(id)) {
                     return OUTPUT.get(id);
                 }
-                const DEFINITION = METADATA.parts[PART_INDICES.get(id)];
-                const POSE = effectivePose(BASE_POSE.get(id), currentPose.get(id));
-                const LOCAL = localMatrix(DEFINITION.pivot, POSE);
-                const MATRIX = DEFINITION.parent === null ? LOCAL : multiply(RESOLVE_PART(DEFINITION.parent), LOCAL);
+                const DEFINITION = this.#metadata.parts[this.#partIndices.get(id)];
+                const POSE = VectorAssetsRuntime.effectivePose(BASE_POSE.get(id), currentPose.get(id));
+                const LOCAL = VectorAssetsRuntime.localMatrix(DEFINITION.pivot, POSE);
+                const MATRIX =
+                    DEFINITION.parent === null
+                        ? LOCAL
+                        : VectorAssetsRuntime.multiply(RESOLVE_PART(DEFINITION.parent), LOCAL);
                 OUTPUT.set(id, MATRIX);
                 return MATRIX;
             };
-            for (const PART of METADATA.parts) {
+            for (const PART of this.#metadata.parts) {
                 RESOLVE_PART(PART.id);
             }
-            const PART_POSES = METADATA.parts.map((part) => {
+            const PART_POSES = this.#metadata.parts.map((part) => {
                 const POSE = RESOLVE_PART_POSE(part, OUTPUT);
                 return {
                     transform: POSE.transform,
@@ -544,20 +640,20 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             resolvedPose = {
                 matrices: OUTPUT,
                 parts: PART_POSES,
-                morph: authoredMorph(SKETCH_MORPH_STYLE, displayTimeMs),
+                morph: VectorAssetsRuntime.authoredMorph(this.#sketchMorphStyle, displayTimeMs),
             };
             resolvedRevision = poseRevision;
             return resolvedPose;
         };
         const PARTIAL_POSE = (id, activeClip) => {
-            const START = NOW();
-            const BASE_POSES = METADATA.parts.map((part) => BASE_POSE.get(part.id));
+            const START = VectorAssetsRuntime.now();
+            const BASE_POSES = this.#metadata.parts.map((part) => BASE_POSE.get(part.id));
             const ELAPSED = displayTimeMs - activeClip.startedAtMs;
             const RESULT = samplePartTransform(
-                POSE_PROGRAM,
+                this.#poseProgram,
                 activeClip.name,
                 ELAPSED,
-                PART_INDICES.get(id),
+                this.#partIndices.get(id),
                 BASE_POSES,
             );
             let partId = id;
@@ -566,18 +662,18 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             while (partId !== null) {
                 visible &&= VISIBLE.get(partId) !== false;
                 sampledParts++;
-                partId = METADATA.parts[PART_INDICES.get(partId)].parent;
+                partId = this.#metadata.parts[this.#partIndices.get(partId)].parent;
             }
             POSE_METRICS.partialQueries++;
             POSE_METRICS.partialParts += sampledParts;
             if (START !== null) {
-                POSE_METRICS.partialSampleMs += NOW() - START;
+                POSE_METRICS.partialSampleMs += VectorAssetsRuntime.now() - START;
             }
             return { ...RESULT, visible };
         };
         const GET_SOCKET = (id) => {
             ASSERT_ACTOR();
-            const SOCKET = METADATA.sockets[id];
+            const SOCKET = this.#metadata.sockets[id];
             if (!SOCKET) {
                 throw new TypeError(`Unknown vector socket: ${id}`);
             }
@@ -585,7 +681,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             const MATRIX = ACTIVE
                 ? PARTIAL_POSE(SOCKET.part, ACTIVE).transform
                 : WORLD_MATRICES().matrices.get(SOCKET.part);
-            return transformPoint(MATRIX, SOCKET.point);
+            return VectorAssetsRuntime.transformPoint(MATRIX, SOCKET.point);
         };
         const RESOLVE_PART_POSE = (part, matrices) => {
             let parentVisible = true;
@@ -593,8 +689,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             let parent = part;
             while (parent) {
                 parentVisible &&= VISIBLE.get(parent.id) !== false;
-                opacity *= effectivePose(BASE_POSE.get(parent.id), currentPose.get(parent.id)).opacity;
-                parent = parent.parent === null ? null : METADATA.parts[PART_INDICES.get(parent.parent)];
+                opacity *= VectorAssetsRuntime.effectivePose(
+                    BASE_POSE.get(parent.id),
+                    currentPose.get(parent.id),
+                ).opacity;
+                parent = parent.parent === null ? null : this.#metadata.parts[this.#partIndices.get(parent.parent)];
             }
             return {
                 transform: matrices.get(part.id),
@@ -624,10 +723,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             }
             let excludedMask = 0;
             for (const PART_ID of excludeParts) {
-                if (!PART_INDICES.has(PART_ID)) {
+                if (!this.#partIndices.has(PART_ID)) {
                     throw new TypeError(`Unknown vector part: ${PART_ID}`);
                 }
-                excludedMask |= 1 << PART_INDICES.get(PART_ID);
+                excludedMask |= 1 << this.#partIndices.get(PART_ID);
             }
             return excludedMask;
         };
@@ -637,14 +736,14 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             if (!POSE_INSTANCE) {
                 return null;
             }
-            const DEVICE = meshRenderer.device;
+            const DEVICE = this.#meshRenderer.device;
             const FRAME = DEVICE?.stats?.frame;
             const RESTORES = DEVICE?.stats?.restores ?? 0;
-            const GPU_UNAVAILABLE = meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
+            const GPU_UNAVAILABLE = this.#meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
             const CACHEABLE =
                 Number.isSafeInteger(FRAME) &&
                 (DEVICE?.state === undefined || DEVICE.state === 'ready') &&
-                (meshRenderer.state === undefined || meshRenderer.state === 'ready');
+                (this.#meshRenderer.state === undefined || this.#meshRenderer.state === 'ready');
             if (
                 CACHEABLE &&
                 preparedPose?.revision === poseRevision &&
@@ -662,7 +761,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                     PREPARED_RECORD.revision = poseRevision;
                     PREPARED_RECORD.frame = FRAME;
                     PREPARED_RECORD.restores = RESTORES;
-                    PREPARED_RECORD.gpuUnavailable = meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
+                    PREPARED_RECORD.gpuUnavailable = this.#meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
                     PREPARED_RECORD.excludedMask = EXCLUDED_MASK;
                     PREPARED_RECORD.handle = handle;
                 } else {
@@ -670,10 +769,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                 }
                 return handle;
             };
-            const MORPH = authoredMorphInto(SKETCH_MORPH_STYLE, displayTimeMs, PREPARE_MORPH);
+            const MORPH = VectorAssetsRuntime.authoredMorphInto(this.#sketchMorphStyle, displayTimeMs, PREPARE_MORPH);
             const ACTIVE = GPU_CLIP();
             if (ACTIVE) {
-                const PARTS = METADATA.parts;
+                const PARTS = this.#metadata.parts;
                 for (let i = 0; i < PARTS.length; i++) {
                     PREPARE_BASES[i] = BASE_POSE.get(PARTS[i].id);
                     PREPARE_VISIBLE[i] = VISIBLE.get(PARTS[i].id) !== false;
@@ -685,7 +784,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                 PREPARE.visible = PREPARE_VISIBLE;
                 PREPARE.excludedMask = EXCLUDED_MASK;
                 PREPARE.morph = MORPH;
-                const HANDLE = meshRenderer.preparePose(POSE_INSTANCE, PREPARE);
+                const HANDLE = this.#meshRenderer.preparePose(POSE_INSTANCE, PREPARE);
                 if (HANDLE) {
                     POSE_METRICS.gpuPrepares++;
                     return CACHE_PREPARED(HANDLE);
@@ -695,16 +794,16 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             const PARTS = RESOLVED.parts.map((pose, index) => ({
                 transform: pose.transform,
                 opacity: pose.opacity,
-                visible: pose.visible && !excludeParts?.has(METADATA.parts[index].id),
+                visible: pose.visible && !excludeParts?.has(this.#metadata.parts[index].id),
             }));
             const ACTIVE_PLAYBACK = ACTIVE_CLIP(rootPlayback, displayTimeMs);
             const REASON = ACTIVE
-                ? (meshRenderer.poseRenderer?.gpuUnavailableReason ?? 'gpuUnavailable')
+                ? (this.#meshRenderer.poseRenderer?.gpuUnavailableReason ?? 'gpuUnavailable')
                 : ACTIVE_PLAYBACK
-                  ? (POSE_PROGRAM.clips[ACTIVE_PLAYBACK.name]?.reason ?? 'unsupportedClip')
+                  ? (this.#poseProgram.clips[ACTIVE_PLAYBACK.name]?.reason ?? 'unsupportedClip')
                   : 'transitionBlend';
             POSE_METRICS.cpuFallbacks++;
-            return CACHE_PREPARED(meshRenderer.prepareCpuPose(POSE_INSTANCE, PARTS, MORPH, REASON));
+            return CACHE_PREPARED(this.#meshRenderer.prepareCpuPose(POSE_INSTANCE, PARTS, MORPH, REASON));
         };
         const DRAW_ONE = ({
             projection,
@@ -729,7 +828,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         } = EMPTY_OPTIONS) => {
             ASSERT_ACTOR();
             VALIDATE_EXCLUSIONS(excludeParts);
-            if (!mesh && paintRegions !== null) {
+            if (!this.#mesh && paintRegions !== null) {
                 throw new TypeError('This asset has no named mesh fills');
             }
             // Classifying triangles by alpha for the depth write needs ordinary CPU part poses, never a GPU pose.
@@ -755,7 +854,9 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             OPTIONS.strokeViewport = strokeViewport;
             OPTIONS.timeMs = displayTimeMs;
             OPTIONS.indexVariant =
-                !visibilityOverridden && compiledAsset.geometry.expressionIndices?.[expression] ? expression : null;
+                !visibilityOverridden && this.#compiledAsset.geometry.expressionIndices?.[expression]
+                    ? expression
+                    : null;
             if (POSE) {
                 OPTIONS.pose = POSE;
                 OPTIONS.parts = undefined;
@@ -763,14 +864,14 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                 OPTIONS.depthWriteAlphaThreshold = undefined;
             } else {
                 if (!POSE_INSTANCE || ALPHA_DEPTH) {
-                    meshRenderer.recordPoseFallback?.(ALPHA_DEPTH ? 'alphaDepthClassification' : 'uniformPose');
+                    this.#meshRenderer.recordPoseFallback?.(ALPHA_DEPTH ? 'alphaDepthClassification' : 'uniformPose');
                 }
                 const RESOLVED = WORLD_MATRICES();
                 OPTIONS.pose = undefined;
                 OPTIONS.parts = RESOLVED.parts.map((pose, index) => ({
                     transform: pose.transform.slice(),
                     opacity: pose.opacity,
-                    visible: pose.visible && !excludeParts?.has(METADATA.parts[index].id),
+                    visible: pose.visible && !excludeParts?.has(this.#metadata.parts[index].id),
                 }));
                 OPTIONS.morph = RESOLVED.morph.slice();
                 OPTIONS.depthWriteAlphaThreshold = depthWriteAlphaThreshold;
@@ -783,9 +884,9 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                     OPTIONS.prefixColor = instances.prefixColor;
                     OPTIONS.prefixCount = instances.prefixCount;
                     OPTIONS.forceColorPrefixCount = instances.forceColorPrefixCount;
-                    meshRenderer.drawMeshInstances(mesh, OPTIONS);
+                    this.#meshRenderer.drawMeshInstances(this.#mesh, OPTIONS);
                 } else {
-                    meshRenderer.drawMesh(mesh, OPTIONS);
+                    this.#meshRenderer.drawMesh(this.#mesh, OPTIONS);
                 }
             } finally {
                 // Release caller-owned references so the reused record keeps nothing alive between draws.
@@ -842,14 +943,14 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         };
         const GET_PART_POSE = (id) => {
             ASSERT_ACTOR();
-            if (!PART_INDICES.has(id)) {
+            if (!this.#partIndices.has(id)) {
                 throw new TypeError(`Unknown vector part: ${id}`);
             }
-            const INDEX = PART_INDICES.get(id);
+            const INDEX = this.#partIndices.get(id);
             const ACTIVE = GPU_CLIP();
             const EFFECTIVE = ACTIVE ? PARTIAL_POSE(id, ACTIVE) : WORLD_MATRICES().parts[INDEX];
             const AUTHORED = ACTIVE
-                ? samplePoseChannels(POSE_PROGRAM, ACTIVE.name, displayTimeMs - ACTIVE.startedAtMs, INDEX)
+                ? samplePoseChannels(this.#poseProgram, ACTIVE.name, displayTimeMs - ACTIVE.startedAtMs, INDEX)
                 : currentPose.get(id);
             return {
                 ...AUTHORED,
@@ -866,9 +967,9 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
             }
             TIMELINES.clear();
             if (POSE_INSTANCE) {
-                meshRenderer.deletePoseInstance(POSE_INSTANCE);
+                this.#meshRenderer.deletePoseInstance(POSE_INSTANCE);
             }
-            ACTORS.delete(ACTOR);
+            this.#actors.delete(ACTOR);
             actorDisposed = true;
             release?.();
             return true;
@@ -916,54 +1017,29 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
                 return { ...POSE_METRICS };
             },
         });
-        ACTORS.add(ACTOR);
+        this.#actors.add(ACTOR);
         SEEK(startedAtMs);
         return ACTOR;
     };
-    const DISPOSE = () => {
-        if (disposed) {
+    #dispose = () => {
+        if (this.#disposed) {
             return false;
         }
-        for (const ACTOR of [...ACTORS]) {
+        for (const ACTOR of [...this.#actors]) {
             ACTOR.dispose();
         }
-        if (mesh) {
-            meshRenderer.deleteMesh(mesh);
+        if (this.#mesh) {
+            this.#meshRenderer.deleteMesh(this.#mesh);
         }
-        if (poseSource) {
-            meshRenderer.deletePoseSource(poseSource);
+        if (this.#poseSource) {
+            this.#meshRenderer.deletePoseSource(this.#poseSource);
         }
-        disposed = true;
+        this.#disposed = true;
         return true;
     };
-    return Object.freeze({
-        id: METADATA.id,
-        sourceSha256: compiledAsset.sourceSha256,
-        schemaVersion: compiledAsset.schemaVersion,
-        compilerVersion: compiledAsset.compilerVersion,
-        viewBox: Object.freeze([...compiledAsset.viewBox]),
-        metadata: METADATA,
-        mesh: mesh,
-        createActor: CREATE_ACTOR,
-        ownsActor(actor) {
-            return ACTORS.has(actor) && !actor.disposed;
-        },
-        dispose: DISPOSE,
-        get disposed() {
-            return disposed;
-        },
-        get actorCount() {
-            return ACTORS.size;
-        },
-    });
-}
-
-/** Atlas bakers take a closed option set; an unknown name (a typo, or an option that no longer exists) is an error. */
-export function rejectUnknownOptions(unknownOptions) {
-    const NAMES = Object.keys(unknownOptions);
-    if (NAMES.length) {
-        throw new TypeError(`Unknown option${NAMES.length > 1 ? 's' : ''}: ${NAMES.join(', ')}`);
-    }
+    #ownsActor = (actor) => {
+        return this.#actors.has(actor) && !actor.disposed;
+    };
 }
 
 // Every actor of one compiled SVG on one context shares that context's GPU mesh, pose source and yarn/sketch
@@ -974,68 +1050,59 @@ const SHARED_ASSETS = new WeakMap();
  * Acquires the context's shared GPU resources for `compiledAsset`, creating them for the first holder. `release`
  * returns this reference; the last release frees the resources. `context.dispose()` frees whatever is left.
  */
-export function acquireVectorAsset(context, compiledAsset) {
-    if (!context?.acquireMeshRenderer || !context?.onDispose) {
-        throw new TypeError('A GameKit VectorContext is required');
-    }
-    let table = SHARED_ASSETS.get(context);
-    if (!table) {
-        table = new Map();
-        SHARED_ASSETS.set(context, table);
-        const TABLE = table;
-        context.onDispose(() => {
-            const ENTRIES = [...TABLE.values()];
-            TABLE.clear();
-            for (const ENTRY of ENTRIES) {
-                ENTRY.asset.dispose();
-            }
-        });
-    }
-    let entry = table.get(compiledAsset);
-    if (!entry) {
-        entry = {
-            asset: retainVectorAsset(context.acquireMeshRenderer(), compiledAsset),
-            refs: 0,
+export function acquireVectorAsset(context, compiledAsset, ...args) {
+    return new VectorAssetSession().open(context, compiledAsset, ...args);
+}
+class VectorAssetSession {
+    #compiledAsset;
+    #entry;
+    #table;
+    #released;
+    open(context, compiledAsset) {
+        this.#compiledAsset = compiledAsset;
+
+        if (!context?.acquireMeshRenderer || !context?.onDispose) {
+            throw new TypeError('A GameKit VectorContext is required');
+        }
+        let table = SHARED_ASSETS.get(context);
+        if (!table) {
+            table = new Map();
+            SHARED_ASSETS.set(context, table);
+            const TABLE = table;
+            context.onDispose(() => {
+                const ENTRIES = [...TABLE.values()];
+                TABLE.clear();
+                for (const ENTRY of ENTRIES) {
+                    ENTRY.asset.dispose();
+                }
+            });
+        }
+        let entry = table.get(this.#compiledAsset);
+        if (!entry) {
+            entry = {
+                asset: retainVectorAsset(context.acquireMeshRenderer(), this.#compiledAsset),
+                refs: 0,
+            };
+            table.set(this.#compiledAsset, entry);
+        }
+        entry.refs++;
+        this.#entry = entry;
+        this.#table = table;
+        this.#released = false;
+        return {
+            asset: this.#entry.asset,
+            release: this.#release,
         };
-        table.set(compiledAsset, entry);
     }
-    entry.refs++;
-    const ENTRY = entry,
-        TABLE = table;
-    let released = false;
-    return {
-        asset: ENTRY.asset,
-        release() {
-            if (released) {
-                return false;
-            }
-            released = true;
-            if (--ENTRY.refs === 0 && TABLE.get(compiledAsset) === ENTRY) {
-                TABLE.delete(compiledAsset);
-                ENTRY.asset.dispose();
-            }
-            return true;
-        },
+    #release = () => {
+        if (this.#released) {
+            return false;
+        }
+        this.#released = true;
+        if (--this.#entry.refs === 0 && this.#table.get(this.#compiledAsset) === this.#entry) {
+            this.#table.delete(this.#compiledAsset);
+            this.#entry.asset.dispose();
+        }
+        return true;
     };
-}
-
-/**
- * Keeps the context's GPU mesh, pose source and surfaces of `compiledAsset` resident without an actor, so the last
- * actor disposing and the next one being created does not free and upload them again. `release()` returns this
- * reference; `context.dispose()` frees whatever is left.
- */
-export function holdVectorAsset(context, compiledAsset) {
-    const { release: RELEASE } = acquireVectorAsset(context, compiledAsset);
-    return Object.freeze({ release: RELEASE });
-}
-
-/** Creates an independent actor (clip, expression and part-pose state) of a compiled SVG on the context. */
-export function createVectorActor(context, compiledAsset, options = {}) {
-    const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
-    try {
-        return ASSET.createActor(options, RELEASE);
-    } catch (error) {
-        RELEASE();
-        throw error;
-    }
 }

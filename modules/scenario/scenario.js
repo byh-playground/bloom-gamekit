@@ -1,273 +1,312 @@
 import { createLoop } from '../simloop/loop.js';
 
 /** Deterministic timeline/lifetime; the factory owns isolated simulation and rendering. */
-export function createScenario({
-    definition,
-    createRun,
-    requestFrame,
-    cancelFrame,
-    canAdvance = () => true,
-    onEnd = () => {},
-} = {}) {
-    if (
-        !definition ||
-        typeof createRun !== 'function' ||
-        typeof onEnd !== 'function' ||
-        typeof canAdvance !== 'function'
-    ) {
-        throw new TypeError('scenario definition/factory');
+export function createScenario(...args) {
+    return new Scenario().open(...args);
+}
+class Scenario {
+    #definition;
+    #createRun;
+    #canAdvance;
+    #onEnd;
+    #endTick;
+    #repeat;
+    #dtMs;
+    #timeline;
+    #state;
+    #tick;
+    #cursor;
+    #iteration;
+    #scope;
+    #controller;
+    #generation;
+    #driving;
+    #empty;
+    #scheduler;
+    open({ definition, createRun, requestFrame, cancelFrame, canAdvance = () => true, onEnd = () => {} } = {}) {
+        const OWNER = this;
+        this.#definition = definition;
+        this.#createRun = createRun;
+        this.#canAdvance = canAdvance;
+        this.#onEnd = onEnd;
+
+        if (
+            !this.#definition ||
+            typeof this.#createRun !== 'function' ||
+            typeof this.#onEnd !== 'function' ||
+            typeof this.#canAdvance !== 'function'
+        ) {
+            throw new TypeError('scenario definition/factory');
+        }
+        this.#definition = structuredClone(this.#definition);
+        const { tickRate: TICK_RATE, endTick: END_TICK, loop: REPEAT = false } = this.#definition;
+        this.#endTick = END_TICK;
+        this.#repeat = REPEAT;
+        if (
+            !Number.isFinite(TICK_RATE) ||
+            TICK_RATE <= 0 ||
+            !Number.isSafeInteger(this.#endTick) ||
+            this.#endTick < 1
+        ) {
+            throw new RangeError('tickRate/endTick');
+        }
+        this.#dtMs = 1000 / TICK_RATE;
+        this.#timeline = (this.#definition.timeline ?? [])
+            .map((event, order) => {
+                if ((event.tick === undefined) === (event.atMs === undefined)) {
+                    throw new TypeError('exactly one of tick/atMs');
+                }
+                const TICK = event.tick ?? Math.ceil(event.atMs / this.#dtMs);
+                if (
+                    !Number.isSafeInteger(TICK) ||
+                    TICK < 0 ||
+                    TICK > this.#endTick ||
+                    (event.atMs !== undefined && (!Number.isFinite(event.atMs) || event.atMs < 0))
+                ) {
+                    throw new RangeError('event time');
+                }
+                return {
+                    tick: TICK,
+                    order,
+                    event: structuredClone(event),
+                };
+            })
+            .sort((a, b) => a.tick - b.tick || a.order - b.order);
+        this.#state = 'idle';
+        this.#tick = 0;
+        this.#cursor = 0;
+        this.#iteration = 0;
+        this.#scope = null;
+        this.#controller = null;
+        this.#generation = 0;
+        this.#driving = false;
+        this.#empty = Object.freeze([]);
+
+        this.#scheduler = createLoop({
+            session: {
+                inputSize: 0,
+                profile: {
+                    tickRate: TICK_RATE,
+                    maxCatchupSteps: 5,
+                },
+                pace: 1,
+                poll() {},
+                releaseInput() {},
+                get closed() {
+                    return OWNER.#state !== 'playing';
+                },
+                advance: this.#advance,
+            },
+            getInput: () => this.#empty,
+            canAdvance: this.#canAdvance,
+            canObserveInput: () => false,
+            render({ alpha }) {
+                if (OWNER.#scope && OWNER.#state !== 'disposed') {
+                    OWNER.#scope.render?.({
+                        tick: OWNER.#tick,
+                        timeMs: OWNER.#tick * OWNER.#dtMs,
+                        alpha,
+                        iteration: OWNER.#iteration,
+                    });
+                }
+            },
+            requestFrame,
+            cancelFrame,
+            onError(error) {
+                OWNER.#state = 'stopped';
+                OWNER.#release();
+                throw error;
+            },
+        });
+
+        return {
+            play: this.#play,
+            pause: this.#pause,
+            restart: this.#restart,
+            stop: this.#stop,
+            // Manual QA/export driver: exactly one fixed tick, no wall-clock accumulator.
+            step: this.#step,
+            pulse: this.#pulse,
+            render: this.#render,
+            snapshot: this.#snapshot,
+            get state() {
+                return OWNER.#state;
+            },
+            dispose: this.#dispose,
+        };
     }
-    definition = structuredClone(definition);
-    const { tickRate: TICK_RATE, endTick: END_TICK, loop: REPEAT = false } = definition;
-    if (!Number.isFinite(TICK_RATE) || TICK_RATE <= 0 || !Number.isSafeInteger(END_TICK) || END_TICK < 1) {
-        throw new RangeError('tickRate/endTick');
-    }
-    const DT_MS = 1000 / TICK_RATE;
-    const TIMELINE = (definition.timeline ?? [])
-        .map((event, order) => {
-            if ((event.tick === undefined) === (event.atMs === undefined)) {
-                throw new TypeError('exactly one of tick/atMs');
-            }
-            const TICK = event.tick ?? Math.ceil(event.atMs / DT_MS);
-            if (
-                !Number.isSafeInteger(TICK) ||
-                TICK < 0 ||
-                TICK > END_TICK ||
-                (event.atMs !== undefined && (!Number.isFinite(event.atMs) || event.atMs < 0))
-            ) {
-                throw new RangeError('event time');
-            }
-            return {
-                tick: TICK,
-                order,
-                event: structuredClone(event),
-            };
-        })
-        .sort((a, b) => a.tick - b.tick || a.order - b.order);
-    let state = 'idle';
-    let tick = 0;
-    let cursor = 0;
-    let iteration = 0;
-    let scope = null;
-    let controller = null;
-    let generation = 0;
-    let driving = false;
-    const EMPTY = Object.freeze([]);
-    function frame(at, alpha = 0) {
+    #frame(at, alpha = 0) {
         const EVENTS = [];
-        while (cursor < TIMELINE.length && TIMELINE[cursor].tick <= at) {
-            EVENTS.push(structuredClone(TIMELINE[cursor++].event));
+        while (this.#cursor < this.#timeline.length && this.#timeline[this.#cursor].tick <= at) {
+            EVENTS.push(structuredClone(this.#timeline[this.#cursor++].event));
         }
         return {
             tick: at,
-            timeMs: at * DT_MS,
-            dtMs: at === 0 ? 0 : DT_MS,
+            timeMs: at * this.#dtMs,
+            dtMs: at === 0 ? 0 : this.#dtMs,
             alpha,
-            iteration,
-            events: EVENTS.length ? EVENTS : EMPTY,
+            iteration: this.#iteration,
+            events: EVENTS.length ? EVENTS : this.#empty,
         };
     }
-    function release() {
-        generation++;
-        SCHEDULER.stop();
-        controller?.abort();
-        controller = null;
-        const OLD = scope;
-        scope = null;
+    #release() {
+        this.#generation++;
+        this.#scheduler.stop();
+        this.#controller?.abort();
+        this.#controller = null;
+        const OLD = this.#scope;
+        this.#scope = null;
         OLD?.dispose();
     }
-    function initialize() {
-        tick = 0;
-        cursor = 0;
-        controller = new AbortController();
-        scope = createRun({
-            seed: definition.seed,
-            initialState: structuredClone(definition.initialState),
-            scene: structuredClone(definition.scene),
-            signal: controller.signal,
-            iteration,
+    #initialize() {
+        this.#tick = 0;
+        this.#cursor = 0;
+        this.#controller = new AbortController();
+        this.#scope = (0, this.#createRun)({
+            seed: this.#definition.seed,
+            initialState: structuredClone(this.#definition.initialState),
+            scene: structuredClone(this.#definition.scene),
+            signal: this.#controller.signal,
+            iteration: this.#iteration,
         });
-        if (!scope || typeof scope.step !== 'function' || typeof scope.dispose !== 'function') {
+        if (!this.#scope || typeof this.#scope.step !== 'function' || typeof this.#scope.dispose !== 'function') {
             throw new TypeError('isolated run step/dispose');
         }
-        const INITIAL = frame(0);
-        if (INITIAL.events.length && typeof scope.initialize !== 'function') {
+        const INITIAL = this.#frame(0);
+        if (INITIAL.events.length && typeof this.#scope.initialize !== 'function') {
             throw new TypeError('tick zero events require initialize');
         }
-        scope.initialize?.(INITIAL);
+        this.#scope.initialize?.(INITIAL);
     }
-    function advance() {
-        if (state !== 'playing') {
+    #advance = () => {
+        if (this.#state !== 'playing') {
             return {
                 status: 'held',
-                tick,
+                tick: this.#tick,
             };
         }
-        const TOKEN = generation;
-        scope.step(frame(++tick));
-        if (TOKEN !== generation) {
+        const TOKEN = this.#generation;
+        this.#scope.step(this.#frame(++this.#tick));
+        if (TOKEN !== this.#generation) {
             return {
                 status: 'advanced',
-                tick,
+                tick: this.#tick,
             };
         }
-        if (tick === END_TICK || scope.isComplete?.()) {
-            state = 'ended';
-            SCHEDULER.stop();
-            scope.pause?.();
-            onEnd(snapshot());
-            if (TOKEN === generation && scope) {
-                scope.render?.({
-                    tick,
-                    timeMs: tick * DT_MS,
+        if (this.#tick === this.#endTick || this.#scope.isComplete?.()) {
+            this.#state = 'ended';
+            this.#scheduler.stop();
+            this.#scope.pause?.();
+            (0, this.#onEnd)(this.#snapshot());
+            if (TOKEN === this.#generation && this.#scope) {
+                this.#scope.render?.({
+                    tick: this.#tick,
+                    timeMs: this.#tick * this.#dtMs,
                     alpha: 0,
-                    iteration,
+                    iteration: this.#iteration,
                 });
             }
-            if (TOKEN === generation && state === 'ended' && REPEAT) {
-                const AUTOMATIC = driving;
-                release();
-                iteration++;
-                initialize();
-                state = 'playing';
+            if (TOKEN === this.#generation && this.#state === 'ended' && this.#repeat) {
+                const AUTOMATIC = this.#driving;
+                this.#release();
+                this.#iteration++;
+                this.#initialize();
+                this.#state = 'playing';
                 if (AUTOMATIC) {
-                    SCHEDULER.start();
+                    this.#scheduler.start();
                 }
             }
         }
         return {
             status: 'advanced',
-            tick,
+            tick: this.#tick,
         };
-    }
-    const SCHEDULER = createLoop({
-        session: {
-            inputSize: 0,
-            profile: {
-                tickRate: TICK_RATE,
-                maxCatchupSteps: 5,
-            },
-            pace: 1,
-            poll() {},
-            releaseInput() {},
-            get closed() {
-                return state !== 'playing';
-            },
-            advance,
-        },
-        getInput: () => EMPTY,
-        canAdvance,
-        canObserveInput: () => false,
-        render({ alpha }) {
-            if (scope && state !== 'disposed') {
-                scope.render?.({
-                    tick,
-                    timeMs: tick * DT_MS,
-                    alpha,
-                    iteration,
-                });
-            }
-        },
-        requestFrame,
-        cancelFrame,
-        onError(error) {
-            state = 'stopped';
-            release();
-            throw error;
-        },
-    });
-    function snapshot() {
+    };
+    #snapshot = () => {
         return {
-            state,
-            tick,
-            timeMs: tick * DT_MS,
-            iteration,
+            state: this.#state,
+            tick: this.#tick,
+            timeMs: this.#tick * this.#dtMs,
+            iteration: this.#iteration,
         };
-    }
-    return {
-        play({ automatic = true } = {}) {
-            if (state === 'disposed' || state === 'playing' || state === 'ended') {
-                return;
+    };
+    #play = ({ automatic = true } = {}) => {
+        if (this.#state === 'disposed' || this.#state === 'playing' || this.#state === 'ended') {
+            return;
+        }
+        try {
+            if (!this.#scope) {
+                this.#initialize();
             }
-            try {
-                if (!scope) {
-                    initialize();
-                }
-                state = 'playing';
-                driving = automatic;
-                SCHEDULER.resetTiming();
-                if (automatic) {
-                    SCHEDULER.start();
-                }
-            } catch (error) {
-                state = 'stopped';
-                release();
-                throw error;
+            this.#state = 'playing';
+            this.#driving = automatic;
+            this.#scheduler.resetTiming();
+            if (automatic) {
+                this.#scheduler.start();
             }
-        },
-        pause() {
-            if (state !== 'playing') {
-                return;
+        } catch (error) {
+            this.#state = 'stopped';
+            this.#release();
+            throw error;
+        }
+    };
+    #pause = () => {
+        if (this.#state !== 'playing') {
+            return;
+        }
+        this.#state = 'paused';
+        this.#scheduler.stop();
+        this.#scheduler.resetTiming();
+        this.#scope?.pause?.();
+    };
+    #restart = ({ automatic = true } = {}) => {
+        if (this.#state === 'disposed') {
+            return;
+        }
+        this.#state = 'stopped';
+        this.#release();
+        this.#iteration = 0;
+        this.#play({
+            automatic,
+        });
+    };
+    #stop = () => {
+        if (this.#state === 'disposed') {
+            return;
+        }
+        this.#state = 'stopped';
+        this.#release();
+    };
+    #step = () => {
+        if (this.#driving && this.#scheduler.running) {
+            throw new Error('pause automatic scheduling before manual stepping');
+        }
+        try {
+            if (this.#state === 'playing' && !(0, this.#canAdvance)()) {
+                return { status: 'held', tick: this.#tick };
             }
-            state = 'paused';
-            SCHEDULER.stop();
-            SCHEDULER.resetTiming();
-            scope?.pause?.();
-        },
-        restart({ automatic = true } = {}) {
-            if (state === 'disposed') {
-                return;
-            }
-            state = 'stopped';
-            release();
-            iteration = 0;
-            this.play({
-                automatic,
-            });
-        },
-        stop() {
-            if (state === 'disposed') {
-                return;
-            }
-            state = 'stopped';
-            release();
-        },
-        // Manual QA/export driver: exactly one fixed tick, no wall-clock accumulator.
-        step() {
-            if (driving && SCHEDULER.running) {
-                throw new Error('pause automatic scheduling before manual stepping');
-            }
-            try {
-                if (state === 'playing' && !canAdvance()) {
-                    return { status: 'held', tick };
-                }
-                return advance();
-            } catch (error) {
-                state = 'stopped';
-                release();
-                throw error;
-            }
-        },
-        pulse(timestamp, options) {
-            if (state === 'playing' && !driving) {
-                SCHEDULER.pulse(timestamp, options);
-            }
-        },
-        render() {
-            if (scope) {
-                SCHEDULER.render();
-            }
-        },
-        snapshot,
-        get state() {
-            return state;
-        },
-        dispose() {
-            if (state === 'disposed') {
-                return;
-            }
-            state = 'disposed';
-            release();
-        },
+            return this.#advance();
+        } catch (error) {
+            this.#state = 'stopped';
+            this.#release();
+            throw error;
+        }
+    };
+    #pulse = (timestamp, options) => {
+        if (this.#state === 'playing' && !this.#driving) {
+            this.#scheduler.pulse(timestamp, options);
+        }
+    };
+    #render = () => {
+        if (this.#scope) {
+            this.#scheduler.render();
+        }
+    };
+    #dispose = () => {
+        if (this.#state === 'disposed') {
+            return;
+        }
+        this.#state = 'disposed';
+        this.#release();
     };
 }

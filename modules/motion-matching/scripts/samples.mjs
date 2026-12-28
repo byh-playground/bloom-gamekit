@@ -2,12 +2,17 @@ import { CLIPS } from '../examples/clips.js';
 import { condition } from '../examples/taekwondo.js';
 import { reference, LIBRARY } from './reference.mjs';
 import { READY, simulate } from '../examples/rig.js';
+
+class Samples {
+    static rand() {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        return seed / 4294967296;
+    }
+}
+
 await READY;
 let seed = 237;
-function rand() {
-    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-    return seed / 4294967296;
-}
+
 const ROWS = [];
 for (const [I, C] of CLIPS.entries()) {
     const [X, Y, Z] = LIBRARY[I];
@@ -17,13 +22,13 @@ for (const [I, C] of CLIPS.entries()) {
         .filter((f) => Math.abs(f.phase - C.contact) < 0.08)
         .reduce((a, b) => (a.error < b.error ? a : b)).foot;
     for (let i = 0; i < 4200; i++) {
-        const T = rand(),
-            A = 0.22 + rand() * 0.91,
-            B = -0.3 + rand() * 1.16,
-            D = rand() * 1.06 - 0.53;
-        const LOAD = rand(),
-            E = (rand() - 0.5) * 0.16,
-            V = (rand() - 0.5) * 12;
+        const T = Samples.rand(),
+            A = 0.22 + Samples.rand() * 0.91,
+            B = -0.3 + Samples.rand() * 1.16,
+            D = Samples.rand() * 1.06 - 0.53;
+        const LOAD = Samples.rand(),
+            E = (Samples.rand() - 0.5) * 0.16,
+            V = (Samples.rand() - 0.5) * 12;
         const DIST = Math.hypot(A - CONTACT.x, B - CONTACT.y, D - CONTACT.z - E - V * 0.035);
         function pose(t) {
             const P = reference(CLIP, t);
@@ -34,7 +39,7 @@ for (const [I, C] of CLIPS.entries()) {
             P[2] += (D - Z) * SCALE;
             return P;
         }
-        const START = i % 4 === 0 ? 0 : rand() * 0.32;
+        const START = i % 4 === 0 ? 0 : Samples.rand() * 0.32;
         const ENTRY = pose(START);
         ENTRY[2] += START * (E + V * 0.012);
         ENTRY[3] += START * E;

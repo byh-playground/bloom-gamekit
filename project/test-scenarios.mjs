@@ -1,5 +1,78 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+class TestScenarios {
+    static stopChild(child) {
+        if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
+            return;
+        }
+        if (process.platform === 'win32') {
+            spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+                windowsHide: true,
+                stdio: 'ignore',
+            });
+        } else {
+            try {
+                process.kill(-child.pid, 'SIGKILL');
+            } catch {
+                child.kill('SIGKILL');
+            }
+        }
+    }
+
+    static stopActive() {
+        for (const CHILD of ACTIVE) {
+            TestScenarios.stopChild(CHILD);
+        }
+    }
+
+    static async run(file) {
+        const REMAINING = BUDGET_MS - (performance.now() - STARTED);
+        if (REMAINING <= 0) {
+            throw new Error('Scenario verification exceeded 180 seconds; unfinished coverage is NOT PASS');
+        }
+        console.log('Scenario:', file);
+        await new Promise((resolve, reject) => {
+            const CHILD = spawn(process.execPath, [file], {
+                cwd: ROOT,
+                env: {
+                    ...process.env,
+                    ...(SUITE === 'room'
+                        ? {
+                              ROOM_SIMULATION_MODE: 'rollback',
+                          }
+                        : {}),
+                },
+                stdio: 'inherit',
+                windowsHide: true,
+                detached: process.platform !== 'win32',
+            });
+            ACTIVE.add(CHILD);
+            let timedOut = false;
+            const TIMER = setTimeout(() => {
+                timedOut = true;
+                TestScenarios.stopChild(CHILD);
+            }, REMAINING);
+            CHILD.once('error', (error) => {
+                clearTimeout(TIMER);
+                ACTIVE.delete(CHILD);
+                reject(error);
+            });
+            CHILD.once('exit', (code) => {
+                clearTimeout(TIMER);
+                ACTIVE.delete(CHILD);
+                if (timedOut) {
+                    reject(new Error('Scenario verification exceeded 180 seconds: ' + file));
+                } else if (code !== 0) {
+                    reject(new Error('Scenario failed: ' + file + ' (exit ' + code + ')'));
+                } else {
+                    resolve();
+                }
+            });
+        });
+    }
+}
+
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const SUITES = {
     'pixel-physics': [
@@ -88,81 +161,16 @@ if (!SCENARIOS) {
 const BUDGET_MS = 180000,
     STARTED = performance.now();
 const ACTIVE = new Set();
-function stopChild(child) {
-    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) {
-        return;
-    }
-    if (process.platform === 'win32') {
-        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-            windowsHide: true,
-            stdio: 'ignore',
-        });
-    } else {
-        try {
-            process.kill(-child.pid, 'SIGKILL');
-        } catch {
-            child.kill('SIGKILL');
-        }
-    }
-}
-const STOP_ACTIVE = () => {
-    for (const CHILD of ACTIVE) {
-        stopChild(CHILD);
-    }
-};
+
 for (const SIGNAL of ['SIGINT', 'SIGTERM']) {
     process.once(SIGNAL, () => {
-        STOP_ACTIVE();
+        TestScenarios.stopActive();
         process.exit(130);
     });
 }
-async function run(file) {
-    const REMAINING = BUDGET_MS - (performance.now() - STARTED);
-    if (REMAINING <= 0) {
-        throw new Error('Scenario verification exceeded 180 seconds; unfinished coverage is NOT PASS');
-    }
-    console.log('Scenario:', file);
-    await new Promise((resolve, reject) => {
-        const CHILD = spawn(process.execPath, [file], {
-            cwd: ROOT,
-            env: {
-                ...process.env,
-                ...(SUITE === 'room'
-                    ? {
-                          ROOM_SIMULATION_MODE: 'rollback',
-                      }
-                    : {}),
-            },
-            stdio: 'inherit',
-            windowsHide: true,
-            detached: process.platform !== 'win32',
-        });
-        ACTIVE.add(CHILD);
-        let timedOut = false;
-        const TIMER = setTimeout(() => {
-            timedOut = true;
-            stopChild(CHILD);
-        }, REMAINING);
-        CHILD.once('error', (error) => {
-            clearTimeout(TIMER);
-            ACTIVE.delete(CHILD);
-            reject(error);
-        });
-        CHILD.once('exit', (code) => {
-            clearTimeout(TIMER);
-            ACTIVE.delete(CHILD);
-            if (timedOut) {
-                reject(new Error('Scenario verification exceeded 180 seconds: ' + file));
-            } else if (code !== 0) {
-                reject(new Error('Scenario failed: ' + file + ' (exit ' + code + ')'));
-            } else {
-                resolve();
-            }
-        });
-    });
-}
+
 try {
-    await run('project/build.mjs');
+    await TestScenarios.run('project/build.mjs');
     if (SUITE === 'all') {
         // Independent servers/browser profiles/report files; bounded concurrency,
         // with one shared whole-run deadline and fail-fast child cleanup.
@@ -171,10 +179,10 @@ try {
         const WORKER = async () => {
             while (!failure && cursor < SCENARIOS.length) {
                 try {
-                    await run(SCENARIOS[cursor++]);
+                    await TestScenarios.run(SCENARIOS[cursor++]);
                 } catch (error) {
                     failure ??= error;
-                    STOP_ACTIVE();
+                    TestScenarios.stopActive();
                 }
             }
         };
@@ -184,7 +192,7 @@ try {
         }
     } else {
         for (const FILE of SCENARIOS) {
-            await run(FILE);
+            await TestScenarios.run(FILE);
         }
     }
     console.log(
@@ -197,7 +205,7 @@ try {
         }),
     );
 } catch (error) {
-    STOP_ACTIVE();
+    TestScenarios.stopActive();
     console.error(error.message);
     process.exitCode = 1;
 }

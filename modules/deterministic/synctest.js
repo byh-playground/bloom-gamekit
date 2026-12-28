@@ -2,6 +2,109 @@ import { MAX_TICK, runSimulationFrame, copyFrame } from '../_rollback-shared/pro
 import { StateHistory } from '../_rollback-shared/history.js';
 import { integer, bytes, equalBytes, hashBytes, compareIds, ByteBuffer, saveSnapshot } from './utilities.js';
 
+class Synctest {
+    static createSyncTestSession(options) {
+        return new SyncTestSession(options);
+    }
+
+    static beginSyncTestBatch(frames, options) {
+        if (!Array.isArray(frames)) {
+            throw new TypeError('frames');
+        }
+        return {
+            initial: saveSnapshot(options.adapter, new ByteBuffer()).slice(),
+            session: Synctest.createSyncTestSession(options),
+        };
+    }
+
+    static advanceSyncTestBatch(session, frame) {
+        if (frame.tick !== session.tick) {
+            throw new TypeError('non-contiguous test frames');
+        }
+        session.advance(frame.inputs);
+    }
+
+    static syncTestBatchResult(session) {
+        return {
+            tick: session.tick,
+            checkedTicks: session.checkedTicks,
+            resimulatedTicks: session.resimulatedTicks,
+            hash: session.getStateHash(),
+            metrics: session.metrics,
+        };
+    }
+
+    static syncTestBatchFailure(session, error) {
+        const FAILURE = error instanceof Error ? error : new Error(String(error));
+        session.failure ??= FAILURE;
+        FAILURE.syncTestMetrics = session.metrics;
+        return FAILURE;
+    }
+
+    static checkSyncTestAbort(signal) {
+        if (signal?.aborted) {
+            if (signal.reason instanceof Error) {
+                throw signal.reason;
+            }
+            const ERROR = new Error(signal.reason === undefined ? 'Synctest aborted' : String(signal.reason));
+            ERROR.name = 'AbortError';
+            throw ERROR;
+        }
+    }
+
+    /** Batch check. Restores the caller's initial serialized state on completion/failure. */
+    static runSyncTest({ frames, ...options } = {}) {
+        const { initial: INITIAL, session: SESSION } = Synctest.beginSyncTestBatch(frames, options);
+        try {
+            for (const FRAME of frames) {
+                Synctest.advanceSyncTestBatch(SESSION, FRAME);
+            }
+            return Synctest.syncTestBatchResult(SESSION);
+        } catch (error) {
+            throw Synctest.syncTestBatchFailure(SESSION, error);
+        } finally {
+            SESSION.close();
+            options.adapter.load(INITIAL);
+        }
+    }
+
+    /** Cooperative batch check using the same session and frame boundary as the synchronous API. */
+    static async runSyncTestAsync({
+        frames,
+        yieldControl = () => new Promise((resolve) => setTimeout(resolve, 0)),
+        signal,
+        ...options
+    } = {}) {
+        if (typeof yieldControl !== 'function') {
+            throw new TypeError('yieldControl');
+        }
+        const { initial: INITIAL, session: SESSION } = Synctest.beginSyncTestBatch(frames, options);
+        try {
+            Synctest.checkSyncTestAbort(signal);
+            for (const FRAME of frames) {
+                await yieldControl();
+                Synctest.checkSyncTestAbort(signal);
+                Synctest.advanceSyncTestBatch(SESSION, FRAME);
+                await yieldControl();
+                Synctest.checkSyncTestAbort(signal);
+            }
+            return Synctest.syncTestBatchResult(SESSION);
+        } catch (error) {
+            throw Synctest.syncTestBatchFailure(SESSION, error);
+        } finally {
+            SESSION.close();
+            options.adapter.load(INITIAL);
+        }
+    }
+}
+const CREATE_SYNC_TEST_SESSION = Synctest.createSyncTestSession;
+const RUN_SYNC_TEST = Synctest.runSyncTest;
+const RUN_SYNC_TEST_ASYNC = Synctest.runSyncTestAsync;
+export {
+    CREATE_SYNC_TEST_SESSION as createSyncTestSession,
+    RUN_SYNC_TEST as runSyncTest,
+    RUN_SYNC_TEST_ASYNC as runSyncTestAsync,
+};
 /** A mismatch between the forward execution and a real load/resimulation. */
 export class DeterminismError extends Error {
     constructor({ tick, checkpointTick, expected, actual, inputs }) {
@@ -25,9 +128,6 @@ export class DeterminismError extends Error {
             predicted: false,
         }));
     }
-}
-export function createSyncTestSession(options) {
-    return new SyncTestSession(options);
 }
 
 /** Local determinism diagnostic; all players supply actual input. No transport or clock. */
@@ -282,90 +382,5 @@ export class SyncTestSession {
         this._frames.clear();
         this._history.slots.fill(undefined);
         this._history.byteLength = 0;
-    }
-}
-function beginSyncTestBatch(frames, options) {
-    if (!Array.isArray(frames)) {
-        throw new TypeError('frames');
-    }
-    return {
-        initial: saveSnapshot(options.adapter, new ByteBuffer()).slice(),
-        session: createSyncTestSession(options),
-    };
-}
-function advanceSyncTestBatch(session, frame) {
-    if (frame.tick !== session.tick) {
-        throw new TypeError('non-contiguous test frames');
-    }
-    session.advance(frame.inputs);
-}
-function syncTestBatchResult(session) {
-    return {
-        tick: session.tick,
-        checkedTicks: session.checkedTicks,
-        resimulatedTicks: session.resimulatedTicks,
-        hash: session.getStateHash(),
-        metrics: session.metrics,
-    };
-}
-function syncTestBatchFailure(session, error) {
-    const FAILURE = error instanceof Error ? error : new Error(String(error));
-    session.failure ??= FAILURE;
-    FAILURE.syncTestMetrics = session.metrics;
-    return FAILURE;
-}
-function checkSyncTestAbort(signal) {
-    if (signal?.aborted) {
-        if (signal.reason instanceof Error) {
-            throw signal.reason;
-        }
-        const ERROR = new Error(signal.reason === undefined ? 'Synctest aborted' : String(signal.reason));
-        ERROR.name = 'AbortError';
-        throw ERROR;
-    }
-}
-
-/** Batch check. Restores the caller's initial serialized state on completion/failure. */
-export function runSyncTest({ frames, ...options } = {}) {
-    const { initial: INITIAL, session: SESSION } = beginSyncTestBatch(frames, options);
-    try {
-        for (const FRAME of frames) {
-            advanceSyncTestBatch(SESSION, FRAME);
-        }
-        return syncTestBatchResult(SESSION);
-    } catch (error) {
-        throw syncTestBatchFailure(SESSION, error);
-    } finally {
-        SESSION.close();
-        options.adapter.load(INITIAL);
-    }
-}
-
-/** Cooperative batch check using the same session and frame boundary as the synchronous API. */
-export async function runSyncTestAsync({
-    frames,
-    yieldControl = () => new Promise((resolve) => setTimeout(resolve, 0)),
-    signal,
-    ...options
-} = {}) {
-    if (typeof yieldControl !== 'function') {
-        throw new TypeError('yieldControl');
-    }
-    const { initial: INITIAL, session: SESSION } = beginSyncTestBatch(frames, options);
-    try {
-        checkSyncTestAbort(signal);
-        for (const FRAME of frames) {
-            await yieldControl();
-            checkSyncTestAbort(signal);
-            advanceSyncTestBatch(SESSION, FRAME);
-            await yieldControl();
-            checkSyncTestAbort(signal);
-        }
-        return syncTestBatchResult(SESSION);
-    } catch (error) {
-        throw syncTestBatchFailure(SESSION, error);
-    } finally {
-        SESSION.close();
-        options.adapter.load(INITIAL);
     }
 }

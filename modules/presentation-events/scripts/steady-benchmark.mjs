@@ -1,9 +1,16 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+class SteadyBenchmark {
+    static median(values) {
+        return values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+    }
+}
+
 const { PresentationEventQueue: PRESENTATION_EVENT_QUEUE } = await import(
     process.argv[2] ? pathToFileURL(resolve(process.argv[2])) : new URL('../index.js', import.meta.url)
 );
-const MEDIAN = (values) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
 for (const EVENTS_PER_TICK of [1, 200]) {
     const TIMES = [],
         HEAPS = [];
@@ -47,8 +54,8 @@ for (const EVENTS_PER_TICK of [1, 200]) {
             ticks: 1000,
             eventsPerTick: EVENTS_PER_TICK,
             retentionTicks: 120,
-            medianCpuMs: MEDIAN(TIMES),
-            retainedHeapDeltaBytes: HEAPS.length ? MEDIAN(HEAPS) : null,
+            medianCpuMs: SteadyBenchmark.median(TIMES),
+            retainedHeapDeltaBytes: HEAPS.length ? SteadyBenchmark.median(HEAPS) : null,
         }),
     );
 }

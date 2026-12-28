@@ -1,5 +1,66 @@
 import { TextureAtlasArray } from './texture-atlas.js';
 import { noteFrameRecovery } from './alpha-contract.js';
+
+class Device {
+    static integer(n, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
+        if (!Number.isSafeInteger(n) || n < min || n > max) {
+            throw new RangeError(`${name}: ${min}..${max}`);
+        }
+    }
+
+    static finiteArray(value, count, name) {
+        if (!value || value.length !== count || !Array.from(value).every(Number.isFinite)) {
+            throw new TypeError(`${name} needs ${count} finite numbers`);
+        }
+    }
+
+    static normalizeShader(source, fragment) {
+        if (/^\s*#version\s+300\s+es\b/.test(source)) {
+            return source.trimStart();
+        }
+        if (/^\s*#version\s+100\b/.test(source)) {
+            source = source.replace(/^\s*#version\s+100[^\r\n]*(?:\r?\n|$)/, '');
+        } else if (/^\s*#version\b/.test(source)) {
+            throw new Error('Only GLSL ES 100 and 300 shaders are supported');
+        }
+        let converted = source
+            .replace(/^\s*#extension\s+GL_OES_standard_derivatives\s*:\s*enable\s*$/gm, '')
+            .replace(/\battribute\b/g, 'in')
+            .replace(/\bvarying\b/g, fragment ? 'in' : 'out')
+            .replace(/\btexture2D\b/g, 'texture')
+            .replace(/\btextureCube\b/g, 'texture');
+        if (fragment) {
+            converted = converted.replace(/\bgl_FragColor\b/g, '_deviceFragColor');
+            return `#version 300 es\nprecision mediump float;\nout vec4 _deviceFragColor;\n${converted}`;
+        }
+        return `#version 300 es\n${converted}`;
+    }
+
+    static compile(gl, type, source) {
+        const SHADER = gl.createShader(type);
+        if (!SHADER) {
+            throw new Error('Shader allocation failed');
+        }
+        gl.shaderSource(SHADER, Device.normalizeShader(source, type === gl.FRAGMENT_SHADER));
+        gl.compileShader(SHADER);
+        if (!gl.getShaderParameter(SHADER, gl.COMPILE_STATUS)) {
+            const MESSAGE = gl.getShaderInfoLog(SHADER);
+            gl.deleteShader(SHADER);
+            throw new Error(`Shader compilation failed: ${MESSAGE}`);
+        }
+        return SHADER;
+    }
+
+    /**
+     * Stable resource handles survive context restoration. Streaming buffers are reallocated
+     * empty on restore: upload this frame's geometry again. No loop, sorting, art or game state.
+     * Shader outputs select explicit premultiplied or straight-alpha blending per draw.
+     */
+    static overlaps(a, b) {
+        return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    }
+}
+
 /** Programmable WebGL 2 resource/stream/pass core. Game owns geometry and materials. */
 const FUNCTIONS = Object.freeze({
     never: 'NEVER',
@@ -48,60 +109,6 @@ const NO_UNIFORMS = Object.freeze({});
 const NO_TEXTURES = Object.freeze([]);
 const STENCIL_OPERATION_KEYS = Object.freeze(['fail', 'zfail', 'pass']);
 const STENCIL_INTEGER_KEYS = Object.freeze(['ref', 'mask', 'writeMask']);
-function integer(n, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
-    if (!Number.isSafeInteger(n) || n < min || n > max) {
-        throw new RangeError(`${name}: ${min}..${max}`);
-    }
-}
-function finiteArray(value, count, name) {
-    if (!value || value.length !== count || !Array.from(value).every(Number.isFinite)) {
-        throw new TypeError(`${name} needs ${count} finite numbers`);
-    }
-}
-function normalizeShader(source, fragment) {
-    if (/^\s*#version\s+300\s+es\b/.test(source)) {
-        return source.trimStart();
-    }
-    if (/^\s*#version\s+100\b/.test(source)) {
-        source = source.replace(/^\s*#version\s+100[^\r\n]*(?:\r?\n|$)/, '');
-    } else if (/^\s*#version\b/.test(source)) {
-        throw new Error('Only GLSL ES 100 and 300 shaders are supported');
-    }
-    let converted = source
-        .replace(/^\s*#extension\s+GL_OES_standard_derivatives\s*:\s*enable\s*$/gm, '')
-        .replace(/\battribute\b/g, 'in')
-        .replace(/\bvarying\b/g, fragment ? 'in' : 'out')
-        .replace(/\btexture2D\b/g, 'texture')
-        .replace(/\btextureCube\b/g, 'texture');
-    if (fragment) {
-        converted = converted.replace(/\bgl_FragColor\b/g, '_deviceFragColor');
-        return `#version 300 es\nprecision mediump float;\nout vec4 _deviceFragColor;\n${converted}`;
-    }
-    return `#version 300 es\n${converted}`;
-}
-function compile(gl, type, source) {
-    const SHADER = gl.createShader(type);
-    if (!SHADER) {
-        throw new Error('Shader allocation failed');
-    }
-    gl.shaderSource(SHADER, normalizeShader(source, type === gl.FRAGMENT_SHADER));
-    gl.compileShader(SHADER);
-    if (!gl.getShaderParameter(SHADER, gl.COMPILE_STATUS)) {
-        const MESSAGE = gl.getShaderInfoLog(SHADER);
-        gl.deleteShader(SHADER);
-        throw new Error(`Shader compilation failed: ${MESSAGE}`);
-    }
-    return SHADER;
-}
-
-/**
- * Stable resource handles survive context restoration. Streaming buffers are reallocated
- * empty on restore: upload this frame's geometry again. No loop, sorting, art or game state.
- * Shader outputs select explicit premultiplied or straight-alpha blending per draw.
- */
-function overlaps(a, b) {
-    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-}
 
 export class WebGLDevice {
     constructor(
@@ -144,8 +151,8 @@ export class WebGLDevice {
         this.textureAtlasOptions = { ...textureAtlas };
         this._textureAtlas = null;
         this.batchers = new Set();
-        integer(maxTextures, 'maxTextures', 1, 32);
-        integer(maxBufferBytes, 'maxBufferBytes', 4);
+        Device.integer(maxTextures, 'maxTextures', 1, 32);
+        Device.integer(maxBufferBytes, 'maxBufferBytes', 4);
         this.canvas = canvas;
         this.maxBufferBytes = maxBufferBytes;
         this.requestedMaxTextures = maxTextures;
@@ -453,8 +460,8 @@ export class WebGLDevice {
         let fragment;
         let program;
         try {
-            vertex = compile(GL, GL.VERTEX_SHADER, record.vertex);
-            fragment = compile(GL, GL.FRAGMENT_SHADER, record.fragment);
+            vertex = Device.compile(GL, GL.VERTEX_SHADER, record.vertex);
+            fragment = Device.compile(GL, GL.FRAGMENT_SHADER, record.fragment);
             program = GL.createProgram();
             if (!program) {
                 throw new Error('Program allocation failed');
@@ -504,11 +511,11 @@ export class WebGLDevice {
         if (typeof vertex !== 'string' || typeof fragment !== 'string') {
             throw new TypeError('Shader sources required');
         }
-        integer(stride, 'stride', 4, 255);
+        Device.integer(stride, 'stride', 4, 255);
         if (stride % 4) {
             throw new RangeError('stride must align to FLOAT');
         }
-        integer(instanceStride, 'instanceStride', 0, 255);
+        Device.integer(instanceStride, 'instanceStride', 0, 255);
         if (instanceStride % 4) {
             throw new RangeError('instanceStride must align to FLOAT');
         }
@@ -521,7 +528,7 @@ export class WebGLDevice {
                 throw new TypeError('Unique attribute names required');
             }
             NAMES.add(A.name);
-            integer(A.size, 'attribute size', 1, 4);
+            Device.integer(A.size, 'attribute size', 1, 4);
             const SOURCE = A.source ?? 'vertex';
             if (SOURCE !== 'vertex' && SOURCE !== 'instance') {
                 throw new TypeError('attribute source must be vertex or instance');
@@ -530,7 +537,7 @@ export class WebGLDevice {
             if (!SOURCE_STRIDE) {
                 throw new RangeError('instance attributes require instanceStride');
             }
-            integer(A.offset, 'attribute offset', 0, SOURCE_STRIDE - 4);
+            Device.integer(A.offset, 'attribute offset', 0, SOURCE_STRIDE - 4);
             if (A.offset % 4 || A.offset + A.size * 4 > SOURCE_STRIDE) {
                 throw new RangeError('attribute outside source stride');
             }
@@ -581,7 +588,7 @@ export class WebGLDevice {
     }
     createVertexBuffer({ capacityBytes = 0 } = {}) {
         this._ready();
-        integer(capacityBytes, 'capacityBytes', 0, this.maxBufferBytes);
+        Device.integer(capacityBytes, 'capacityBytes', 0, this.maxBufferBytes);
         if (capacityBytes % 4) {
             throw new RangeError('capacityBytes must align to FLOAT');
         }
@@ -606,7 +613,7 @@ export class WebGLDevice {
     }
     createIndexBuffer({ capacityBytes = 0 } = {}) {
         this._ready();
-        integer(capacityBytes, 'capacityBytes', 0, this.maxBufferBytes);
+        Device.integer(capacityBytes, 'capacityBytes', 0, this.maxBufferBytes);
         if (capacityBytes % 2) {
             throw new RangeError('Index buffer capacity must align to UNSIGNED_SHORT');
         }
@@ -736,8 +743,8 @@ export class WebGLDevice {
         }
         const WIDTH = source?.naturalWidth ?? source?.width,
             HEIGHT = source?.naturalHeight ?? source?.height;
-        integer(WIDTH, 'texture width', 1, this.maxTextureSize);
-        integer(HEIGHT, 'texture height', 1, this.maxTextureSize);
+        Device.integer(WIDTH, 'texture width', 1, this.maxTextureSize);
+        Device.integer(HEIGHT, 'texture height', 1, this.maxTextureSize);
         if (format !== 'rgba' && format !== 'luminance') {
             throw new TypeError('texture format must be rgba or luminance');
         }
@@ -810,7 +817,7 @@ export class WebGLDevice {
     }
     /** Keep only unaffected pixels of a superseded patch; retained regions never overlap. */
     _subtractRegion(previous, next) {
-        if (!overlaps(previous, next)) {
+        if (!Device.overlaps(previous, next)) {
             return [previous];
         }
         const LEFT = Math.max(previous.x, next.x),
@@ -1077,8 +1084,8 @@ export class WebGLDevice {
     /** Creates a reusable RGBA texture/FBO pair; the handle is also a draw texture. */
     createRenderTarget(width, height, { format = 'rgba', filter, stencil = false } = {}) {
         this._ready();
-        integer(width, 'render target width', 1, this.maxTextureSize);
-        integer(height, 'render target height', 1, this.maxTextureSize);
+        Device.integer(width, 'render target width', 1, this.maxTextureSize);
+        Device.integer(height, 'render target height', 1, this.maxTextureSize);
         filter = filter ?? (format === 'rgba32f' ? 'nearest' : 'linear');
         if (filter !== 'nearest' && filter !== 'linear') {
             throw new TypeError('filter must be nearest or linear');
@@ -1147,7 +1154,7 @@ export class WebGLDevice {
         if (ARRAY.contentKind !== 'image') {
             throw new TypeError('Only image arrays support render target layers');
         }
-        integer(layer, 'layer', 0, ARRAY.layers - 1);
+        Device.integer(layer, 'layer', 0, ARRAY.layers - 1);
         const RECORD = {
             kind: 'renderTarget',
             arrayRecord: ARRAY,
@@ -1178,10 +1185,10 @@ export class WebGLDevice {
         }
         const FROM = this._handle(this.renderTargets, source, 'render target'),
             TO = this._handle(this.renderTargets, target, 'render target');
-        integer(x, 'blit x', 0, TO.width - 1);
-        integer(y, 'blit y', 0, TO.height - 1);
-        integer(width, 'blit width', 1, TO.width - x);
-        integer(height, 'blit height', 1, TO.height - y);
+        Device.integer(x, 'blit x', 0, TO.width - 1);
+        Device.integer(y, 'blit y', 0, TO.height - 1);
+        Device.integer(width, 'blit width', 1, TO.width - x);
+        Device.integer(height, 'blit height', 1, TO.height - y);
         if (!FROM.available || !TO.available || FROM === TO) {
             throw new Error('Blit needs two distinct available render targets');
         }
@@ -1307,9 +1314,9 @@ export class WebGLDevice {
      */
     createTextureArray(width, height, layers, { filter = 'linear', contentKind = 'image' } = {}) {
         this._ready();
-        integer(width, 'texture array width', 1, this.maxTextureSize);
-        integer(height, 'texture array height', 1, this.maxTextureSize);
-        integer(layers, 'texture array layers', 1, this.maxArrayTextureLayers);
+        Device.integer(width, 'texture array width', 1, this.maxTextureSize);
+        Device.integer(height, 'texture array height', 1, this.maxTextureSize);
+        Device.integer(layers, 'texture array layers', 1, this.maxArrayTextureLayers);
         if (contentKind !== 'image' && contentKind !== 'data' && contentKind !== 'srgb') {
             throw new TypeError('Texture array contentKind must be image, data or srgb');
         }
@@ -1345,7 +1352,7 @@ export class WebGLDevice {
         if (R.target !== 'array') {
             throw new TypeError('A texture array is required');
         }
-        integer(layer, 'layer', 0, R.layers - 1);
+        Device.integer(layer, 'layer', 0, R.layers - 1);
         const NEXT = this._source(source, 'rgba', premultiplied, R.contentKind !== 'image');
         if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
             throw new RangeError('Layer source must supply every pixel at the array width and height');
@@ -1382,9 +1389,9 @@ export class WebGLDevice {
         if (R.target !== 'array') {
             throw new TypeError('A texture array is required');
         }
-        integer(layer, 'layer', 0, R.layers - 1);
-        integer(x, 'region x', 0, R.width - 1);
-        integer(y, 'region y', 0, R.height - 1);
+        Device.integer(layer, 'layer', 0, R.layers - 1);
+        Device.integer(x, 'region x', 0, R.width - 1);
+        Device.integer(y, 'region y', 0, R.height - 1);
         const NEXT = this._source(source, 'rgba', premultiplied, R.contentKind !== 'image');
         if (NEXT.source === null || x + NEXT.width > R.width || y + NEXT.height > R.height) {
             throw new RangeError('Region must be fully supplied and inside the layer');
@@ -1415,9 +1422,9 @@ export class WebGLDevice {
         if (R.target !== 'array') {
             throw new TypeError('A texture array is required');
         }
-        integer(layer, 'layer', 0, R.layers - 1);
-        integer(width, 'region width', 1, R.width);
-        integer(height, 'region height', 1, R.height);
+        Device.integer(layer, 'layer', 0, R.layers - 1);
+        Device.integer(width, 'region width', 1, R.width);
+        Device.integer(height, 'region height', 1, R.height);
         // Zeroing a released rectangle is maintenance, not an image upload: it is counted as a clear.
         const IMAGE_UPLOADS = this.stats.imageTexUploadCount,
             IMAGE_BYTES = this.stats.imageTexUploadBytes;
@@ -1480,8 +1487,8 @@ export class WebGLDevice {
     /** Retained RGBA32F pixels; usable for sampling without float render-target support. */
     createDataTexture(width, height, { data = null } = {}) {
         this._ready();
-        integer(width, 'data texture width', 1, this.maxTextureSize);
-        integer(height, 'data texture height', 1, this.maxTextureSize);
+        Device.integer(width, 'data texture width', 1, this.maxTextureSize);
+        Device.integer(height, 'data texture height', 1, this.maxTextureSize);
         if (data !== null && (!(data instanceof Float32Array) || data.length !== width * height * 4)) {
             throw new TypeError('RGBA32F data must match the texture dimensions');
         }
@@ -1509,10 +1516,10 @@ export class WebGLDevice {
         if (R.format !== 'rgba32f' || this.renderTargets.has(handle)) {
             throw new TypeError('A CPU-owned RGBA32F data texture is required');
         }
-        integer(x, 'x');
-        integer(y, 'y');
-        integer(width, 'width', 1);
-        integer(height, 'height', 1);
+        Device.integer(x, 'x');
+        Device.integer(y, 'y');
+        Device.integer(width, 'width', 1);
+        Device.integer(height, 'height', 1);
         if (x + width > R.width || y + height > R.height) {
             throw new RangeError('Data texture region outside bounds');
         }
@@ -1551,10 +1558,10 @@ export class WebGLDevice {
         if (R.target === 'array') {
             throw new TypeError('Use updateTextureLayer for texture arrays');
         }
-        integer(x, 'x');
-        integer(y, 'y');
-        integer(width, 'width', 1);
-        integer(height, 'height', 1);
+        Device.integer(x, 'x');
+        Device.integer(y, 'y');
+        Device.integer(width, 'width', 1);
+        Device.integer(height, 'height', 1);
         if (x + width > R.width || y + height > R.height) {
             throw new RangeError('Texture region outside bounds');
         }
@@ -1647,8 +1654,8 @@ export class WebGLDevice {
         if (R.target === 'array') {
             throw new TypeError('Texture arrays cannot receive a framebuffer copy');
         }
-        integer(x, 'x');
-        integer(y, 'y');
+        Device.integer(x, 'x');
+        Device.integer(y, 'y');
         if (R.format !== 'rgba' || x + R.width > this.canvas.width || y + R.height > this.canvas.height) {
             throw new RangeError('Framebuffer copy outside bounds');
         }
@@ -1711,8 +1718,8 @@ export class WebGLDevice {
             this.renderTargetStack.length = 0;
             this.activeRenderTarget = null;
         }
-        integer(width, 'width', 1);
-        integer(height, 'height', 1);
+        Device.integer(width, 'width', 1);
+        Device.integer(height, 'height', 1);
         const GL = this.gl,
             LIMIT = GL.getParameter(GL.MAX_VIEWPORT_DIMS);
         if (width > LIMIT[0] || height > LIMIT[1]) {
@@ -1765,7 +1772,7 @@ export class WebGLDevice {
         const GL = this.gl;
         let flags = 0;
         if (color !== undefined) {
-            finiteArray(color, 4, 'clear color');
+            Device.finiteArray(color, 4, 'clear color');
             GL.colorMask(true, true, true, true);
             GL.clearColor(...color);
             flags |= GL.COLOR_BUFFER_BIT;
@@ -1779,7 +1786,7 @@ export class WebGLDevice {
             flags |= GL.DEPTH_BUFFER_BIT;
         }
         if (stencil !== undefined) {
-            integer(stencil, 'clear stencil', 0, 255);
+            Device.integer(stencil, 'clear stencil', 0, 255);
             GL.stencilMask(255);
             GL.clearStencil(stencil);
             flags |= GL.STENCIL_BUFFER_BIT;
@@ -1813,8 +1820,8 @@ export class WebGLDevice {
         if (B.target !== this.gl.ARRAY_BUFFER) {
             throw new TypeError('A vertex buffer is required');
         }
-        integer(first, 'first');
-        integer(count, 'count');
+        Device.integer(first, 'first');
+        Device.integer(count, 'count');
         const ELEMENTS =
             indexBuffer === undefined || indexBuffer === null
                 ? null
@@ -1830,7 +1837,7 @@ export class WebGLDevice {
         } else if (first + count > B.used / P.stride) {
             throw new RangeError('draw exceeds uploaded vertices');
         }
-        integer(instances, 'instances', 1);
+        Device.integer(instances, 'instances', 1);
         let instanceRecord;
         if (P.instanced) {
             instanceRecord = this._handle(this.buffers, instanceBuffer, 'instance buffer');
@@ -1880,7 +1887,7 @@ export class WebGLDevice {
             }
             for (let i = 0; i < STENCIL_INTEGER_KEYS.length; i++) {
                 const KEY = STENCIL_INTEGER_KEYS[i];
-                integer(stencil[KEY] ?? (KEY === 'ref' ? 0 : 255), KEY, 0, 255);
+                Device.integer(stencil[KEY] ?? (KEY === 'ref' ? 0 : 255), KEY, 0, 255);
             }
         }
         if (

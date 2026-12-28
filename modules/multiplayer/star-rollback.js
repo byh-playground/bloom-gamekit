@@ -4,61 +4,61 @@ import { createRegionInputReplica } from '../region-sync/index.js';
 
 const EMPTY = Object.freeze([]);
 
-function equalCommands(a, b) {
-    return (
-        a.length === b.length &&
-        a.every((command, index) => {
-            const OTHER = b[index];
-            return (
-                command.playerId === OTHER.playerId &&
-                command.sequence === OTHER.sequence &&
-                command.payload.length === OTHER.payload.length &&
-                command.payload.every((byte, offset) => byte === OTHER.payload[offset])
-            );
-        })
-    );
-}
-
-function copyCommand(command) {
-    return { ...command, payload: Uint8Array.from(command.payload) };
-}
-
 export const DEFAULT_CONFIRMED_INTERVAL = 3;
-
-/**
- * A rollback adapter is exactly one snapshot form plus step: byte snapshots
- * (save/load, optionally reuseHistoryBuffers) or graph snapshots
- * (saveGraph/loadGraph, optionally estimateGraphBytes/exportConfirmed).
- * Mixing forms is rejected instead of silently picking one. Returns true for
- * the graph form.
- */
-export function validateStarRollbackAdapter(adapter) {
-    const BYTE = adapter?.save !== undefined || adapter?.load !== undefined;
-    const GRAPH = adapter?.saveGraph !== undefined || adapter?.loadGraph !== undefined;
-    const VALID =
-        typeof adapter?.step === 'function' &&
-        BYTE !== GRAPH &&
-        (BYTE
-            ? typeof adapter.save === 'function' &&
-              typeof adapter.load === 'function' &&
-              adapter.estimateGraphBytes === undefined &&
-              adapter.exportConfirmed === undefined
-            : typeof adapter.saveGraph === 'function' &&
-              typeof adapter.loadGraph === 'function' &&
-              (adapter.estimateGraphBytes === undefined || typeof adapter.estimateGraphBytes === 'function') &&
-              (adapter.exportConfirmed === undefined || typeof adapter.exportConfirmed === 'function') &&
-              adapter.reuseHistoryBuffers !== true);
-    if (!VALID) {
-        throw new TypeError(
-            'Star rollback requires a deterministic step adapter with exactly one snapshot form: ' +
-                'save/load bytes or saveGraph/loadGraph',
-        );
-    }
-    return GRAPH;
-}
 
 /** Optional shared-world speculation on a native server-ordered region replica. */
 export class StarRollbackReplica {
+    static #equalCommands(a, b) {
+        return (
+            a.length === b.length &&
+            a.every((command, index) => {
+                const OTHER = b[index];
+                return (
+                    command.playerId === OTHER.playerId &&
+                    command.sequence === OTHER.sequence &&
+                    command.payload.length === OTHER.payload.length &&
+                    command.payload.every((byte, offset) => byte === OTHER.payload[offset])
+                );
+            })
+        );
+    }
+
+    static #copyCommand(command) {
+        return { ...command, payload: Uint8Array.from(command.payload) };
+    }
+
+    /**
+     * A rollback adapter is exactly one snapshot form plus step: byte snapshots
+     * (save/load, optionally reuseHistoryBuffers) or graph snapshots
+     * (saveGraph/loadGraph, optionally estimateGraphBytes/exportConfirmed).
+     * Mixing forms is rejected instead of silently picking one. Returns true for
+     * the graph form.
+     */
+    static validateStarRollbackAdapter(adapter) {
+        const BYTE = adapter?.save !== undefined || adapter?.load !== undefined;
+        const GRAPH = adapter?.saveGraph !== undefined || adapter?.loadGraph !== undefined;
+        const VALID =
+            typeof adapter?.step === 'function' &&
+            BYTE !== GRAPH &&
+            (BYTE
+                ? typeof adapter.save === 'function' &&
+                  typeof adapter.load === 'function' &&
+                  adapter.estimateGraphBytes === undefined &&
+                  adapter.exportConfirmed === undefined
+                : typeof adapter.saveGraph === 'function' &&
+                  typeof adapter.loadGraph === 'function' &&
+                  (adapter.estimateGraphBytes === undefined || typeof adapter.estimateGraphBytes === 'function') &&
+                  (adapter.exportConfirmed === undefined || typeof adapter.exportConfirmed === 'function') &&
+                  adapter.reuseHistoryBuffers !== true);
+        if (!VALID) {
+            throw new TypeError(
+                'Star rollback requires a deterministic step adapter with exactly one snapshot form: ' +
+                    'save/load bytes or saveGraph/loadGraph',
+            );
+        }
+        return GRAPH;
+    }
+
     #replica;
     #adapter;
     #playerId;
@@ -127,7 +127,7 @@ export class StarRollbackReplica {
         ) {
             throw new TypeError('Star rollback requires a local ID and deterministic callbacks');
         }
-        this.#graphMode = validateStarRollbackAdapter(adapter);
+        this.#graphMode = StarRollbackReplica.validateStarRollbackAdapter(adapter);
         if (!Number.isSafeInteger(confirmedSnapshotIntervalTicks) || confirmedSnapshotIntervalTicks < 1) {
             throw new RangeError('Missing or invalid confirmed snapshot interval');
         }
@@ -621,7 +621,7 @@ export class StarRollbackReplica {
         if (predicted) {
             this.#predicted.set(tick, commands);
         }
-        this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
+        this.#adapter.step({ tick, commands: commands.map(StarRollbackReplica.#copyCommand), predicted, resimulating });
         this.#tick = tick + 1;
     }
 
@@ -788,7 +788,10 @@ export class StarRollbackReplica {
             let from = Math.min(this.#dirtyFrom, TARGET < this.#tick ? TARGET : Infinity);
             let lastConfirmedSequence = -1;
             for (const { tick: TICK, commands: COMMANDS } of SEALED) {
-                if (TICK < this.#tick && !equalCommands(this.#predicted.get(TICK) ?? EMPTY, COMMANDS)) {
+                if (
+                    TICK < this.#tick &&
+                    !StarRollbackReplica.#equalCommands(this.#predicted.get(TICK) ?? EMPTY, COMMANDS)
+                ) {
                     from = Math.min(from, TICK);
                 }
                 lastConfirmedSequence = this.#lastLocalSequence(COMMANDS, lastConfirmedSequence);
@@ -834,7 +837,10 @@ export class StarRollbackReplica {
                     }
                 }
                 for (const FRAME of SEALED) {
-                    this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
+                    this.#onConfirmed?.({
+                        tick: FRAME.tick,
+                        commands: FRAME.commands.map(StarRollbackReplica.#copyCommand),
+                    });
                 }
             }
             let count = SEALED.length;
@@ -848,7 +854,10 @@ export class StarRollbackReplica {
                 const FRAME = SEALED.at(-1);
                 this.#retirePending(this.confirmedBoundary, this.#lastLocalSequence(FRAME.commands));
                 this.#advanceConfirmed(FRAME.tick, FRAME.commands);
-                this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
+                this.#onConfirmed?.({
+                    tick: FRAME.tick,
+                    commands: FRAME.commands.map(StarRollbackReplica.#copyCommand),
+                });
                 changed = true;
                 count++;
             }
@@ -908,3 +917,6 @@ export class StarRollbackReplica {
         }
     }
 }
+
+const VALIDATE_STAR_ROLLBACK_ADAPTER = StarRollbackReplica.validateStarRollbackAdapter;
+export { VALIDATE_STAR_ROLLBACK_ADAPTER as validateStarRollbackAdapter };

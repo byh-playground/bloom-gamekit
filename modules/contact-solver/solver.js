@@ -14,6 +14,32 @@ import {
 import { MotionResult } from '../geometry/surface-motion.js';
 import { UniformGrid } from '../spatial/index.js';
 
+class Solver {
+    static finitePositive(value, name) {
+        if (typeof value !== 'number' || !(value > 0) || !Number.isFinite(value)) {
+            throw new RangeError(`ContactSolver ${name} must be a positive finite number.`);
+        }
+        return value;
+    }
+
+    static integerOption(value, name, min) {
+        if (!Number.isSafeInteger(value) || value < min) {
+            throw new RangeError(`ContactSolver ${name} must be an integer >= ${min}.`);
+        }
+        return value;
+    }
+
+    /** 0 이상 안전 정수 두 개의 32비트 낱말 FNV-1a. 대체 법선의 방향을 고릅니다. */
+    static pairHash(a, b) {
+        let h = Math.imul(0x811c9dc5 ^ (a % TWO_32), 0x01000193);
+        h = Math.imul(h ^ Math.floor(a / TWO_32), 0x01000193);
+        h = Math.imul(h ^ (b % TWO_32), 0x01000193);
+        h = Math.imul(h ^ Math.floor(b / TWO_32), 0x01000193);
+        return h >>> 0;
+    }
+}
+const PAIR_HASH = Solver.pairHash;
+export { PAIR_HASH as pairHash };
 /** 몸 열 `flags` 비트: 이번 스텝에 움직이고 지형과 닿습니다(죽었지만 궤적을 마치는 몸 포함). 스텝 안에서 바꾸지 않습니다. */
 export const ACTIVE = 1;
 /** 충격 속도(`ivx`·`ivy`)와 정수 잔여 변위(`rx`·`ry`)를 가진 몸. 아니면 조향 몸(속도 = 이번 틱 조향 변위 / dt). */
@@ -72,28 +98,6 @@ const IDLE = 0;
 const FILLING = 1;
 const RUNNING = 2;
 const DONE = 3;
-
-function finitePositive(value, name) {
-    if (typeof value !== 'number' || !(value > 0) || !Number.isFinite(value)) {
-        throw new RangeError(`ContactSolver ${name} must be a positive finite number.`);
-    }
-    return value;
-}
-function integerOption(value, name, min) {
-    if (!Number.isSafeInteger(value) || value < min) {
-        throw new RangeError(`ContactSolver ${name} must be an integer >= ${min}.`);
-    }
-    return value;
-}
-
-/** 0 이상 안전 정수 두 개의 32비트 낱말 FNV-1a. 대체 법선의 방향을 고릅니다. */
-export function pairHash(a, b) {
-    let h = Math.imul(0x811c9dc5 ^ (a % TWO_32), 0x01000193);
-    h = Math.imul(h ^ Math.floor(a / TWO_32), 0x01000193);
-    h = Math.imul(h ^ (b % TWO_32), 0x01000193);
-    h = Math.imul(h ^ Math.floor(b / TWO_32), 0x01000193);
-    return h >>> 0;
-}
 
 /**
  * 한 스텝 동안만 쓰는 몸 열입니다. 모듈이 가지고 게임이 `begin` 뒤에 `[0, count)`를 채웁니다. 용량은 모자랄 때만
@@ -290,14 +294,14 @@ export class ContactSolver {
             throw new TypeError('ContactSolver surface must be a geometry SurfaceMotion.');
         }
         this.#surface = SURFACE;
-        this.#fp = integerOption(options.fixedPoint, 'fixedPoint', 1);
-        this.#remainderScale = integerOption(options.remainderScale, 'remainderScale', 1);
+        this.#fp = Solver.integerOption(options.fixedPoint, 'fixedPoint', 1);
+        this.#remainderScale = Solver.integerOption(options.remainderScale, 'remainderScale', 1);
         this.#width = SURFACE.field.width;
         this.#height = SURFACE.field.height;
-        this.#cellSize = finitePositive(options.cellSize, 'cellSize');
+        this.#cellSize = Solver.finitePositive(options.cellSize, 'cellSize');
         this.pairBudget = options.pairBudget;
         this.#checkBudget();
-        this.maxZeroTimeRepeats = integerOption(options.maxZeroTimeRepeats, 'maxZeroTimeRepeats', 1);
+        this.maxZeroTimeRepeats = Solver.integerOption(options.maxZeroTimeRepeats, 'maxZeroTimeRepeats', 1);
         this.restitution = options.restitution ?? 0;
         if (!(this.restitution >= 0) || !Number.isFinite(this.restitution)) {
             throw new RangeError('ContactSolver restitution must be a finite number >= 0.');
@@ -306,8 +310,8 @@ export class ContactSolver {
         if (!(this.#softFraction > 0 && this.#softFraction <= 1)) {
             throw new RangeError('ContactSolver softFraction must be in (0, 1].');
         }
-        this.#softPasses = integerOption(options.softPasses ?? 4, 'softPasses', 0);
-        this.#hardPasses = integerOption(options.hardPasses ?? 4, 'hardPasses', 0);
+        this.#softPasses = Solver.integerOption(options.softPasses ?? 4, 'softPasses', 0);
+        this.#hardPasses = Solver.integerOption(options.hardPasses ?? 4, 'hardPasses', 0);
         // 후보 격자는 위치 열과 같은 정수 격자 단위입니다(넣기·질의 좌표가 정수라 부동소수 인자를 만들지 않습니다).
         this.#grid = new UniformGrid({
             cellSize: this.#cellSize * this.#fp,
@@ -324,7 +328,7 @@ export class ContactSolver {
      * 대칭이어야 합니다. 표는 복사합니다.
      */
     setRelations(groups, table) {
-        integerOption(groups, 'relation groups', 1);
+        Solver.integerOption(groups, 'relation groups', 1);
         if (groups > 256 || !table || table.length !== groups * groups) {
             throw new RangeError('ContactSolver relations need groups <= 256 and a groups × groups table.');
         }
@@ -350,8 +354,8 @@ export class ContactSolver {
      * @returns {ContactBodies}
      */
     begin(count, dt) {
-        integerOption(count, 'count', 0);
-        finitePositive(dt, 'dt');
+        Solver.integerOption(count, 'count', 0);
+        Solver.finitePositive(dt, 'dt');
         const BODIES = this.#bodies;
         if (BODIES.capacity < count) {
             let capacity = BODIES.capacity;
@@ -1084,7 +1088,7 @@ export class ContactSolver {
             NB = B.key[b],
             LO = Math.min(NA, NB),
             HI = Math.max(NA, NB),
-            D = pairHash(LO, HI) & 7,
+            D = Solver.pairHash(LO, HI) & 7,
             SIGN = NA === LO ? 1 : -1;
         this.#normalX = SIGN * NORMAL_X[D];
         this.#normalY = SIGN * NORMAL_Y[D];

@@ -143,193 +143,245 @@
     <script type="module">
         import { createNavigation } from '../../../dist/navigation.js';
         import { createTechTree } from '../../../dist/tech-tree.js';
+        class TechTreeDemo {
+            #nodes;
+            #layout;
+            #labels;
+            #navigation;
+            #root;
+            #points;
+            #byId;
+            #levels;
+            #state;
+            #tree;
+            start() {
+                this.#nodes = [
+                    this.#node(
+                        'pulse',
+                        '펄스 회로',
+                        'ϟ',
+                        'amber',
+                        25,
+                        [],
+                        '연구소의 기본 회로. 공격과 방어 장치를 연결합니다.',
+                    ),
+                    this.#node(
+                        'boost',
+                        '출력 증폭',
+                        '↯',
+                        'amber',
+                        40,
+                        ['pulse'],
+                        '현재 단계마다 모든 펄스의 위력이 25% 증가합니다.',
+                        2,
+                    ),
+                    this.#node(
+                        'shield',
+                        '보호막',
+                        '⛨',
+                        'aqua',
+                        35,
+                        ['pulse'],
+                        '장치 하나에 받는 피해를 막는 보호막을 투사합니다.',
+                    ),
+                    this.#node('alloy', '경량 합금', '◆', 'aqua', 30, ['pulse'], '새 장치의 내구도를 20% 높입니다.'),
+                    this.#node(
+                        'relay',
+                        '신호 중계',
+                        '⟐',
+                        'amber',
+                        45,
+                        ['boost', 'shield'],
+                        '증폭 회로와 보호막을 연결해 보호 범위를 넓힙니다.',
+                    ),
+                    this.#node(
+                        'repair',
+                        '자동 수리',
+                        '✚',
+                        'aqua',
+                        45,
+                        ['alloy'],
+                        '손상된 장치를 주기적으로 수리합니다.',
+                    ),
+                    this.#node(
+                        'core',
+                        '예비 코어',
+                        '⬢',
+                        'green',
+                        65,
+                        ['relay', 'repair'],
+                        '전력이 끊겨도 저장된 에너지로 회로를 다시 켭니다.',
+                    ),
+                    this.#node('drone', '탐사기', '✦', 'violet', 25, [], '새 지역의 지형과 이상 신호를 조사합니다.'),
+                    this.#node(
+                        'scan',
+                        '정밀 탐색',
+                        '⌖',
+                        'violet',
+                        45,
+                        ['drone'],
+                        '탐사기가 지나가는 길의 매장 자원을 표시합니다.',
+                    ),
+                    this.#node('cargo', '운반기', '▣', 'green', 30, [], '발견한 자원을 연구소로 운반합니다.'),
+                    this.#node(
+                        'dispatch',
+                        '자동 수송',
+                        '↠',
+                        'green',
+                        40,
+                        ['cargo'],
+                        '보유한 운반기를 가까운 자원에 자동으로 배치합니다.',
+                    ),
+                ];
+                this.#layout = {
+                    width: 520,
+                    height: 432,
+                    nodeSize: 64,
+                    minSpacing: 14,
+                    positions: {
+                        pulse: { x: 26, y: 126 },
+                        boost: { x: 144, y: 44 },
+                        shield: { x: 144, y: 126 },
+                        alloy: { x: 144, y: 220 },
+                        relay: { x: 272, y: 72 },
+                        repair: { x: 272, y: 220 },
+                        core: { x: 414, y: 126 },
+                        drone: { x: 26, y: 350 },
+                        scan: { x: 135, y: 350 },
+                        cargo: { x: 290, y: 350 },
+                        dispatch: { x: 399, y: 350 },
+                    },
+                    regions: [
+                        { label: '핵심 회로', x: 8, y: 8, width: 504, height: 300, tone: 'core' },
+                        { label: '탐사 장치', x: 8, y: 316, width: 504, height: 108, tone: 'unit' },
+                        { label: '', x: 20, y: 346, width: 185, height: 72, tone: 'pair' },
+                        { label: '', x: 284, y: 346, width: 185, height: 72, tone: 'pair' },
+                    ],
+                };
+                this.#labels = { owned: '완료', locked: '잠김', available: '가능', waiting: '포인트 부족' };
+                this.#navigation = createNavigation();
+                this.#root = document.querySelector('#tech');
+                this.#points = document.querySelector('#points');
+                const RESET = document.querySelector('#reset');
+                this.#byId = new Map(this.#nodes.map((node) => [node.id, node]));
+                this.#levels = { pulse: 1 };
+                this.#state = { points: 110 };
 
-        const NODE = (id, name, symbol, tone, price, requires, desc, max = 1) => ({
-            id,
-            branch: 'research',
-            name,
-            symbol,
-            tone,
-            price,
-            requires,
-            desc,
-            max,
-        });
-        const NODES = [
-            NODE('pulse', '펄스 회로', 'ϟ', 'amber', 25, [], '연구소의 기본 회로. 공격과 방어 장치를 연결합니다.'),
-            NODE(
-                'boost',
-                '출력 증폭',
-                '↯',
-                'amber',
-                40,
-                ['pulse'],
-                '현재 단계마다 모든 펄스의 위력이 25% 증가합니다.',
-                2,
-            ),
-            NODE('shield', '보호막', '⛨', 'aqua', 35, ['pulse'], '장치 하나에 받는 피해를 막는 보호막을 투사합니다.'),
-            NODE('alloy', '경량 합금', '◆', 'aqua', 30, ['pulse'], '새 장치의 내구도를 20% 높입니다.'),
-            NODE(
-                'relay',
-                '신호 중계',
-                '⟐',
-                'amber',
-                45,
-                ['boost', 'shield'],
-                '증폭 회로와 보호막을 연결해 보호 범위를 넓힙니다.',
-            ),
-            NODE('repair', '자동 수리', '✚', 'aqua', 45, ['alloy'], '손상된 장치를 주기적으로 수리합니다.'),
-            NODE(
-                'core',
-                '예비 코어',
-                '⬢',
-                'green',
-                65,
-                ['relay', 'repair'],
-                '전력이 끊겨도 저장된 에너지로 회로를 다시 켭니다.',
-            ),
-            NODE('drone', '탐사기', '✦', 'violet', 25, [], '새 지역의 지형과 이상 신호를 조사합니다.'),
-            NODE('scan', '정밀 탐색', '⌖', 'violet', 45, ['drone'], '탐사기가 지나가는 길의 매장 자원을 표시합니다.'),
-            NODE('cargo', '운반기', '▣', 'green', 30, [], '발견한 자원을 연구소로 운반합니다.'),
-            NODE(
-                'dispatch',
-                '자동 수송',
-                '↠',
-                'green',
-                40,
-                ['cargo'],
-                '보유한 운반기를 가까운 자원에 자동으로 배치합니다.',
-            ),
-        ];
-        const LAYOUT = {
-            width: 520,
-            height: 432,
-            nodeSize: 64,
-            minSpacing: 14,
-            positions: {
-                pulse: { x: 26, y: 126 },
-                boost: { x: 144, y: 44 },
-                shield: { x: 144, y: 126 },
-                alloy: { x: 144, y: 220 },
-                relay: { x: 272, y: 72 },
-                repair: { x: 272, y: 220 },
-                core: { x: 414, y: 126 },
-                drone: { x: 26, y: 350 },
-                scan: { x: 135, y: 350 },
-                cargo: { x: 290, y: 350 },
-                dispatch: { x: 399, y: 350 },
-            },
-            regions: [
-                { label: '핵심 회로', x: 8, y: 8, width: 504, height: 300, tone: 'core' },
-                { label: '탐사 장치', x: 8, y: 316, width: 504, height: 108, tone: 'unit' },
-                { label: '', x: 20, y: 346, width: 185, height: 72, tone: 'pair' },
-                { label: '', x: 284, y: 346, width: 185, height: 72, tone: 'pair' },
-            ],
-        };
-        const LABELS = { owned: '완료', locked: '잠김', available: '가능', waiting: '포인트 부족' };
-        const NAVIGATION = createNavigation();
-        const ROOT = document.querySelector('#tech');
-        const POINTS = document.querySelector('#points');
-        const RESET = document.querySelector('#reset');
-        const BY_ID = new Map(NODES.map((node) => [node.id, node]));
-        const LEVELS = { pulse: 1 };
-        const STATE = { points: 110 };
-        let tree;
-
-        function levelOf(id) {
-            return LEVELS[id] ?? 0;
-        }
-
-        function priceOf(node) {
-            return node.price * (levelOf(node.id) + 1);
-        }
-
-        function renderPoints() {
-            POINTS.value = STATE.points + ' 포인트';
-        }
-
-        function renderIcon(node) {
-            const ELEMENT = document.createElement('span');
-            ELEMENT.className = 'demo-symbol';
-            ELEMENT.textContent = node.symbol;
-            ELEMENT.dataset.tone = node.tone;
-            return ELEMENT;
-        }
-
-        function mount() {
-            tree = createTechTree({
-                root: ROOT,
-                navigation: NAVIGATION,
-                screen: 'tech',
-                initialView: 'fit',
-                nodes: NODES,
-                explorer: { layout: LAYOUT, renderIcon },
-                level: levelOf,
-                canBuy(node) {
-                    const COST = priceOf(node);
-                    return { ok: STATE.points >= COST, cost: COST };
-                },
-                onBuy(id) {
-                    const ITEM = BY_ID.get(id);
-                    const COST = priceOf(ITEM);
-                    if (STATE.points < COST || levelOf(id) >= ITEM.max) {
-                        return;
+                RESET.onclick = () => {
+                    this.#tree.dispose();
+                    for (const ID of Object.keys(this.#levels)) {
+                        delete this.#levels[ID];
                     }
-                    LEVELS[id] = levelOf(id) + 1;
-                    STATE.points -= COST;
-                    renderPoints();
-                    tree.refresh();
-                    tree.notifyPurchase(id, LEVELS[id]);
-                },
-                renderNode(node, element) {
-                    const LABEL = document.createElement('strong');
-                    LABEL.textContent = node.name;
-                    element.append(LABEL);
-                },
-                renderDetail(node, element) {
-                    element.textContent = node.desc;
-                },
-                text: {
-                    branch: () => '전체 연구',
-                    name: (node) => node.name,
-                    state: (state, node, level) => LABELS[state] + (node.max > 1 ? ' · ' + level + '/' + node.max : ''),
-                    buy: (state, _node, check) =>
-                        state === 'available' ? '연구하기 · ' + check.cost + '점' : LABELS[state],
-                    reason: (state) => (state === 'locked' ? '연결된 선행 연구를 완료하세요.' : ''),
-                    prerequisite: (node, met) => (met ? '완료 · ' : '필요 · ') + node.name,
-                    level: (_node, level) => String(level),
-                    map: () => '연구 지도',
-                    ready: (count) => '지금 가능한 연구 ' + count,
-                    readyEmpty: () => '지금 가능한 연구가 없습니다.',
-                    closeDetail: () => '연구 설명 닫기',
-                    fit: () => '전체 맞춤',
-                    miniMap: () => '미니맵으로 전체 연구 보기',
-                    cost: (_node, check) => check.cost + '점',
-                },
-            });
-            renderPoints();
+                    this.#levels.pulse = 1;
+                    this.#state.points = 110;
+                    this.#navigation.replace({ screen: 'tech' });
+                    this.#mount();
+                };
+
+                this.#mount();
+                window.techTreeDemo = {
+                    tree: () => this.#tree,
+                    navigation: this.#navigation,
+                    levels: this.#levels,
+                    state: this.#state,
+                };
+                addEventListener(
+                    'pagehide',
+                    () => {
+                        this.#tree.dispose();
+                        this.#navigation.dispose();
+                    },
+                    { once: true },
+                );
+
+                return;
+            }
+            #node(id, name, symbol, tone, price, requires, desc, max = 1) {
+                return {
+                    id,
+                    branch: 'research',
+                    name,
+                    symbol,
+                    tone,
+                    price,
+                    requires,
+                    desc,
+                    max,
+                };
+            }
+            #levelOf = (id) => {
+                return this.#levels[id] ?? 0;
+            };
+            #priceOf(node) {
+                return node.price * (this.#levelOf(node.id) + 1);
+            }
+            #renderPoints() {
+                this.#points.value = this.#state.points + ' 포인트';
+            }
+            #renderIcon = (node) => {
+                const ELEMENT = document.createElement('span');
+                ELEMENT.className = 'demo-symbol';
+                ELEMENT.textContent = node.symbol;
+                ELEMENT.dataset.tone = node.tone;
+                return ELEMENT;
+            };
+            #mount = () => {
+                const OWNER = this;
+                this.#tree = createTechTree({
+                    root: this.#root,
+                    navigation: this.#navigation,
+                    screen: 'tech',
+                    initialView: 'fit',
+                    nodes: this.#nodes,
+                    explorer: { layout: this.#layout, renderIcon: this.#renderIcon },
+                    level: this.#levelOf,
+                    canBuy(node) {
+                        const COST = OWNER.#priceOf(node);
+                        return { ok: OWNER.#state.points >= COST, cost: COST };
+                    },
+                    onBuy(id) {
+                        const ITEM = OWNER.#byId.get(id);
+                        const COST = OWNER.#priceOf(ITEM);
+                        if (OWNER.#state.points < COST || OWNER.#levelOf(id) >= ITEM.max) {
+                            return;
+                        }
+                        OWNER.#levels[id] = OWNER.#levelOf(id) + 1;
+                        OWNER.#state.points -= COST;
+                        OWNER.#renderPoints();
+                        OWNER.#tree.refresh();
+                        OWNER.#tree.notifyPurchase(id, OWNER.#levels[id]);
+                    },
+                    renderNode(node, element) {
+                        const LABEL = document.createElement('strong');
+                        LABEL.textContent = node.name;
+                        element.append(LABEL);
+                    },
+                    renderDetail(node, element) {
+                        element.textContent = node.desc;
+                    },
+                    text: {
+                        branch: () => '전체 연구',
+                        name: (node) => node.name,
+                        state: (state, node, level) =>
+                            this.#labels[state] + (node.max > 1 ? ' · ' + level + '/' + node.max : ''),
+                        buy: (state, _node, check) =>
+                            state === 'available' ? '연구하기 · ' + check.cost + '점' : this.#labels[state],
+                        reason: (state) => (state === 'locked' ? '연결된 선행 연구를 완료하세요.' : ''),
+                        prerequisite: (node, met) => (met ? '완료 · ' : '필요 · ') + node.name,
+                        level: (_node, level) => String(level),
+                        map: () => '연구 지도',
+                        ready: (count) => '지금 가능한 연구 ' + count,
+                        readyEmpty: () => '지금 가능한 연구가 없습니다.',
+                        closeDetail: () => '연구 설명 닫기',
+                        fit: () => '전체 맞춤',
+                        miniMap: () => '미니맵으로 전체 연구 보기',
+                        cost: (_node, check) => check.cost + '점',
+                    },
+                });
+                this.#renderPoints();
+            };
         }
 
-        RESET.onclick = () => {
-            tree.dispose();
-            for (const ID of Object.keys(LEVELS)) {
-                delete LEVELS[ID];
-            }
-            LEVELS.pulse = 1;
-            STATE.points = 110;
-            NAVIGATION.replace({ screen: 'tech' });
-            mount();
-        };
-
-        mount();
-        window.techTreeDemo = { tree: () => tree, navigation: NAVIGATION, levels: LEVELS, state: STATE };
-        addEventListener(
-            'pagehide',
-            () => {
-                tree.dispose();
-                NAVIGATION.dispose();
-            },
-            { once: true },
-        );
+        new TechTreeDemo().start();
     </script>
 </html>

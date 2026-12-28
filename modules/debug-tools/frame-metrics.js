@@ -1,30 +1,38 @@
-function names(values) {
-    if (!Array.isArray(values) || values.length > 128 || new Set(values).size !== values.length) {
-        throw new RangeError('Expected at most 128 unique metric names');
+class FrameMetricsRules {
+    static roundMs(value) {
+        return Math.round(value * 10) / 10;
     }
-    for (const NAME of values) {
-        if (typeof NAME !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(NAME)) {
-            throw new TypeError('Invalid metric name');
+    static roundCount(value) {
+        return Math.round(value * 100) / 100;
+    }
+    static names(values) {
+        if (!Array.isArray(values) || values.length > 128 || new Set(values).size !== values.length) {
+            throw new RangeError('Expected at most 128 unique metric names');
         }
+        for (const NAME of values) {
+            if (typeof NAME !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(NAME)) {
+                throw new TypeError('Invalid metric name');
+            }
+        }
+        return Object.freeze(values.slice());
     }
-    return Object.freeze(values.slice());
+
+    static summary(values) {
+        const SORTED = values.slice().sort((a, b) => a - b),
+            TOTAL = values.reduce((sum, value) => sum + value, 0),
+            COUNT = values.length;
+        return {
+            count: COUNT,
+            total: TOTAL,
+            mean: COUNT ? TOTAL / COUNT : 0,
+            p50: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.5)] : 0,
+            p95: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.95)] : 0,
+            max: COUNT ? SORTED[COUNT - 1] : 0,
+        };
+    }
 }
-function summary(values) {
-    const SORTED = values.slice().sort((a, b) => a - b),
-        TOTAL = values.reduce((sum, value) => sum + value, 0),
-        COUNT = values.length;
-    return {
-        count: COUNT,
-        total: TOTAL,
-        mean: COUNT ? TOTAL / COUNT : 0,
-        p50: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.5)] : 0,
-        p95: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.95)] : 0,
-        max: COUNT ? SORTED[COUNT - 1] : 0,
-    };
-}
-const ROUND_MS = (value) => Math.round(value * 10) / 10,
-    ROUND_COUNT = (value) => Math.round(value * 100) / 100,
-    /** 중앙값을 내는 최근 간격 수. 60Hz에서 약 0.25초입니다. */
+
+const /** 중앙값을 내는 최근 간격 수. 60Hz에서 약 0.25초입니다. */
     MEDIAN_WINDOW = 15,
     /** 히치 한 건의 부가 칸: 순번, 그때의 중앙값, 그때의 기준, 함께 복사한 직전 프레임 수. */
     HITCH_INFO = 4,
@@ -74,8 +82,8 @@ export class FrameMetrics {
             throw new RangeError('Invalid hitch options');
         }
         this.capacity = capacity;
-        this.stages = names(stages);
-        this.counters = names(counters);
+        this.stages = FrameMetricsRules.names(stages);
+        this.counters = FrameMetricsRules.names(counters);
         this.stageIndex = new Map(this.stages.map((name, index) => [name, index + 3]));
         this.counterIndex = new Map(this.counters.map((name, index) => [name, index + 3 + this.stages.length]));
         this.stride = 3 + this.stages.length + this.counters.length;
@@ -87,7 +95,7 @@ export class FrameMetrics {
         this.hitchInfo = new Float64Array(hitchCapacity * HITCH_INFO);
         this.intervalWindow = new Float64Array(MEDIAN_WINDOW);
         this.medianScratch = new Float64Array(MEDIAN_WINDOW);
-        const TRACE_NAMES = names(traceCounters);
+        const TRACE_NAMES = FrameMetricsRules.names(traceCounters);
         if (
             !Number.isSafeInteger(traceCapacity) ||
             traceCapacity < 0 ||
@@ -370,12 +378,12 @@ export class FrameMetrics {
                 const PARTS = [];
                 for (const NAME of this.stages) {
                     if (frame.stagesMs[NAME] > 0) {
-                        PARTS.push(`${NAME}=${ROUND_MS(frame.stagesMs[NAME])}`);
+                        PARTS.push(`${NAME}=${FrameMetricsRules.roundMs(frame.stagesMs[NAME])}`);
                     }
                 }
                 for (const NAME of this.counters) {
                     if (frame.counts[NAME] > 0) {
-                        PARTS.push(`${NAME}=${ROUND_COUNT(frame.counts[NAME])}`);
+                        PARTS.push(`${NAME}=${FrameMetricsRules.roundCount(frame.counts[NAME])}`);
                     }
                 }
                 return PARTS.length ? ' ' + PARTS.join(' ') : '';
@@ -385,13 +393,16 @@ export class FrameMetrics {
             ];
         for (const HITCH of limit ? this.hitches().slice(-limit) : []) {
             LINES.push(
-                `#${HITCH.sequence} t=${(HITCH.timestampMs / 1000).toFixed(1)}s ${ROUND_MS(HITCH.intervalMs)}ms (median ${ROUND_MS(HITCH.medianMs)}) cpu=${ROUND_MS(HITCH.cpuMs)}${VALUES(HITCH)}`,
+                `#${HITCH.sequence} t=${(HITCH.timestampMs / 1000).toFixed(1)}s ${FrameMetricsRules.roundMs(HITCH.intervalMs)}ms (median ${FrameMetricsRules.roundMs(HITCH.medianMs)}) cpu=${FrameMetricsRules.roundMs(HITCH.cpuMs)}${VALUES(HITCH)}`,
             );
             if (HITCH.before.length) {
                 LINES.push(
                     '  before ' +
                         HITCH.before
-                            .map((frame) => `#${frame.sequence} ${ROUND_MS(frame.intervalMs)}ms${VALUES(frame)}`)
+                            .map(
+                                (frame) =>
+                                    `#${frame.sequence} ${FrameMetricsRules.roundMs(frame.intervalMs)}ms${VALUES(frame)}`,
+                            )
                             .join(' | '),
                 );
             }
@@ -421,7 +432,7 @@ export class FrameMetrics {
                 FRAMES.push(FRAME);
             }
             const INTERVALS = FRAMES.map((frame) => frame.intervalMs).filter((value) => value > 0),
-                MEDIAN = this.traceInfo[INFO + 4] || summary(INTERVALS).p50,
+                MEDIAN = this.traceInfo[INFO + 4] || FrameMetricsRules.summary(INTERVALS).p50,
                 MAX = INTERVALS.length ? Math.max(...INTERVALS) : 0;
             RESULT.push({
                 sequence: MARK,
@@ -460,7 +471,7 @@ export class FrameMetrics {
                 ),
                 MARK = TRACE.frames.find((frame) => frame.offset === 0),
                 FIXED_TEXT = FIXED.filter((name) => FIRST.counts[name] > 0)
-                    .map((name) => `${name}=${ROUND_COUNT(FIRST.counts[name])}`)
+                    .map((name) => `${name}=${FrameMetricsRules.roundCount(FIRST.counts[name])}`)
                     .join(' '),
                 STATE = [
                     TRACE.marks > 1 ? ` marks=${TRACE.marks}` : '',
@@ -469,19 +480,19 @@ export class FrameMetrics {
                     FIXED_TEXT ? ` | fixed ${FIXED_TEXT}` : '',
                 ].join('');
             LINES.push(
-                `#${TRACE.sequence} ${RULE.counters.filter((name) => MARK.counts[name] > 0).join(',')} t=${(TRACE.timestampMs / 1000).toFixed(1)}s max ${ROUND_MS(TRACE.maxIntervalMs)}ms = ${ROUND_COUNT(TRACE.maxFactor)}x median ${ROUND_MS(TRACE.medianMs)}, >=1.8x ${TRACE.doubledIntervals}${STATE}`,
+                `#${TRACE.sequence} ${RULE.counters.filter((name) => MARK.counts[name] > 0).join(',')} t=${(TRACE.timestampMs / 1000).toFixed(1)}s max ${FrameMetricsRules.roundMs(TRACE.maxIntervalMs)}ms = ${FrameMetricsRules.roundCount(TRACE.maxFactor)}x median ${FrameMetricsRules.roundMs(TRACE.medianMs)}, >=1.8x ${TRACE.doubledIntervals}${STATE}`,
                 '  ' +
                     TRACE.frames
                         .map((frame, index) => {
                             const PREVIOUS = TRACE.frames[index - 1],
                                 PARTS = [
                                     `${frame.offset > 0 ? '+' : ''}${frame.offset}`,
-                                    frame.intervalMs > 0 ? `${ROUND_MS(frame.intervalMs)}` : 'gap',
-                                    `cpu=${ROUND_MS(frame.cpuMs)}`,
+                                    frame.intervalMs > 0 ? `${FrameMetricsRules.roundMs(frame.intervalMs)}` : 'gap',
+                                    `cpu=${FrameMetricsRules.roundMs(frame.cpuMs)}`,
                                 ];
                             for (const NAME of this.stages) {
                                 if (frame.stagesMs[NAME] > 0) {
-                                    PARTS.push(`${NAME}=${ROUND_MS(frame.stagesMs[NAME])}`);
+                                    PARTS.push(`${NAME}=${FrameMetricsRules.roundMs(frame.stagesMs[NAME])}`);
                                 }
                             }
                             for (const NAME of this.counters) {
@@ -492,7 +503,7 @@ export class FrameMetrics {
                                         : !FIXED.includes(NAME) &&
                                           (PREVIOUS ? VALUE !== PREVIOUS.counts[NAME] : VALUE > 0)
                                 ) {
-                                    PARTS.push(`${NAME}=${ROUND_COUNT(frame.counts[NAME])}`);
+                                    PARTS.push(`${NAME}=${FrameMetricsRules.roundCount(frame.counts[NAME])}`);
                                 }
                             }
                             return PARTS.join(' ');
@@ -521,13 +532,19 @@ export class FrameMetrics {
             lastSequence: FRAMES.at(-1)?.sequence ?? 0,
             windowMs: WINDOW_MS,
             fps: WINDOW_MS > 0 ? (INTERVALS.length * 1000) / WINDOW_MS : null,
-            intervalMs: summary(INTERVALS),
-            cpuMs: summary(FRAMES.map((frame) => frame.cpuMs)),
+            intervalMs: FrameMetricsRules.summary(INTERVALS),
+            cpuMs: FrameMetricsRules.summary(FRAMES.map((frame) => frame.cpuMs)),
             stagesMs: Object.fromEntries(
-                this.stages.map((name) => [name, summary(FRAMES.map((frame) => frame.stagesMs[name]))]),
+                this.stages.map((name) => [
+                    name,
+                    FrameMetricsRules.summary(FRAMES.map((frame) => frame.stagesMs[name])),
+                ]),
             ),
             counts: Object.fromEntries(
-                this.counters.map((name) => [name, summary(FRAMES.map((frame) => frame.counts[name]))]),
+                this.counters.map((name) => [
+                    name,
+                    FrameMetricsRules.summary(FRAMES.map((frame) => frame.counts[name])),
+                ]),
             ),
             hitchTotal: this.hitchTotal,
             hitches: this.hitches(),

@@ -10,31 +10,66 @@ const PRIORITY_SLOTS = Object.freeze([2, 1, 2, 0, 2, 1, 2]);
  * @param {number} [options.quantumUnits=1] Maximum units one job may consume before yielding.
  * @param {() => number} [options.now=performance.now] Monotonic clock used only for diagnostics.
  */
-export function createBudgetedScheduler(options = {}) {
-    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-        throw new TypeError('options must be an object');
-    }
-    const {
-        unitsPerTick: UNITS_PER_TICK = 24,
-        quantumUnits: QUANTUM_UNITS = 1,
-        now: NOW = () => performance.now(),
-    } = options;
-    if (!Number.isSafeInteger(UNITS_PER_TICK) || UNITS_PER_TICK < 1) {
-        throw new RangeError('unitsPerTick must be a positive safe integer');
-    }
-    if (!Number.isSafeInteger(QUANTUM_UNITS) || QUANTUM_UNITS < 1 || QUANTUM_UNITS > UNITS_PER_TICK) {
-        throw new RangeError('quantumUnits must be a positive safe integer no greater than unitsPerTick');
-    }
-    if (typeof NOW !== 'function') {
-        throw new TypeError('now must be a function');
-    }
+export function createBudgetedScheduler(...args) {
+    return new BudgetedScheduler().open(...args);
+}
+class BudgetedScheduler {
+    #unitsPerTick;
+    #quantumUnits;
+    #now;
+    #queues;
+    #byKey;
+    #byOwner;
+    #deferredPromotions;
+    #stepContext;
+    #stats;
+    #pendingHead;
+    #pendingTail;
+    #pendingCount;
+    #activeCount;
+    #queueCount;
+    #nextSequence;
+    #priorityCursor;
+    #lastTickId;
+    #lastClock;
+    #sequenceCutoff;
+    #eligibleRemaining;
+    #ticking;
+    #disposed;
+    open(options = {}) {
+        const OWNER = this;
 
-    const QUEUES = Array.from({ length: 3 }, () => ({ head: null, tail: null, count: 0 })),
-        BY_KEY = new Map(),
-        BY_OWNER = new Map(),
-        DEFERRED_PROMOTIONS = new Set(),
-        STEP_CONTEXT = { tickId: 0, key: null, maxUnits: 0 },
-        STATS = {
+        if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+            throw new TypeError('options must be an object');
+        }
+        const {
+            unitsPerTick: UNITS_PER_TICK = 24,
+            quantumUnits: QUANTUM_UNITS = 1,
+            now: NOW = () => performance.now(),
+        } = options;
+        this.#unitsPerTick = UNITS_PER_TICK;
+        this.#quantumUnits = QUANTUM_UNITS;
+        this.#now = NOW;
+        if (!Number.isSafeInteger(this.#unitsPerTick) || this.#unitsPerTick < 1) {
+            throw new RangeError('unitsPerTick must be a positive safe integer');
+        }
+        if (
+            !Number.isSafeInteger(this.#quantumUnits) ||
+            this.#quantumUnits < 1 ||
+            this.#quantumUnits > this.#unitsPerTick
+        ) {
+            throw new RangeError('quantumUnits must be a positive safe integer no greater than unitsPerTick');
+        }
+        if (typeof this.#now !== 'function') {
+            throw new TypeError('now must be a function');
+        }
+
+        this.#queues = Array.from({ length: 3 }, () => ({ head: null, tail: null, count: 0 }));
+        this.#byKey = new Map();
+        this.#byOwner = new Map();
+        this.#deferredPromotions = new Set();
+        this.#stepContext = { tickId: 0, key: null, maxUnits: 0 };
+        this.#stats = {
             ticks: 0,
             jobsQueued: 0,
             jobsMerged: 0,
@@ -56,37 +91,80 @@ export function createBudgetedScheduler(options = {}) {
             lastTickBudgetExhausted: false,
             lastTickMs: 0,
         };
-    let pendingHead = null;
-    let pendingTail = null;
-    let pendingCount = 0;
-    let activeCount = 0;
-    let queueCount = 0;
-    let nextSequence = 1;
-    let priorityCursor = 0;
-    let lastTickId = null;
-    let lastClock = null;
-    let sequenceCutoff = 0;
-    let eligibleRemaining = 0;
-    let ticking = false;
-    let disposed = false;
+        this.#pendingHead = null;
+        this.#pendingTail = null;
+        this.#pendingCount = 0;
+        this.#activeCount = 0;
+        this.#queueCount = 0;
+        this.#nextSequence = 1;
+        this.#priorityCursor = 0;
+        this.#lastTickId = null;
+        this.#lastClock = null;
+        this.#sequenceCutoff = 0;
+        this.#eligibleRemaining = 0;
+        this.#ticking = false;
+        this.#disposed = false;
 
-    function assertUsable() {
-        if (disposed) {
+        return {
+            enqueue: this.#enqueue,
+            cancel: this.#cancel,
+            cancelOwner: this.#cancelOwner,
+            tick: this.#tick,
+            dispose: this.#dispose,
+            get metrics() {
+                const ACTIVE_BY_PRIORITY = OWNER.#queues.map((queue) => queue.count);
+                return Object.freeze({
+                    ticks: OWNER.#stats.ticks,
+                    jobsQueued: OWNER.#stats.jobsQueued,
+                    jobsMerged: OWNER.#stats.jobsMerged,
+                    jobsCompleted: OWNER.#stats.jobsCompleted,
+                    jobsCancelled: OWNER.#stats.jobsCancelled,
+                    queueDepth: OWNER.#queueCount,
+                    activeJobs: OWNER.#activeCount,
+                    pendingJobs: OWNER.#pendingCount,
+                    activeByPriority: Object.freeze(ACTIVE_BY_PRIORITY),
+                    unitsProcessed: OWNER.#stats.unitsProcessed,
+                    throughputUnitsPerTick: OWNER.#stats.ticks ? OWNER.#stats.unitsProcessed / OWNER.#stats.ticks : 0,
+                    throughputUnitsPerSecond:
+                        OWNER.#stats.totalTickMs > 0
+                            ? (OWNER.#stats.unitsProcessed * 1000) / OWNER.#stats.totalTickMs
+                            : 0,
+                    waitedJobs: OWNER.#stats.waitedJobs,
+                    waitingTicksTotal: OWNER.#stats.waitingTicksTotal,
+                    averageWaitTicks: OWNER.#stats.waitedJobs
+                        ? OWNER.#stats.waitingTicksTotal / OWNER.#stats.waitedJobs
+                        : 0,
+                    maxWaitTicks: OWNER.#stats.maxWaitTicks,
+                    budgetExhaustions: OWNER.#stats.budgetExhaustions,
+                    lastTickId: OWNER.#stats.lastTickId,
+                    lastTickUnits: OWNER.#stats.lastTickUnits,
+                    lastTickCompleted: OWNER.#stats.lastTickCompleted,
+                    lastTickWaitedJobs: OWNER.#stats.lastTickWaitedJobs,
+                    lastTickWaitingTicks: OWNER.#stats.lastTickWaitingTicks,
+                    lastTickMaxWaitTicks: OWNER.#stats.lastTickMaxWaitTicks,
+                    lastTickBudgetExhausted: OWNER.#stats.lastTickBudgetExhausted,
+                    lastTickMs: OWNER.#stats.lastTickMs,
+                    totalTickMs: OWNER.#stats.totalTickMs,
+                    maxTickMs: OWNER.#stats.maxTickMs,
+                });
+            },
+        };
+    }
+    #assertUsable() {
+        if (this.#disposed) {
             throw new Error('budgeted scheduler disposed');
         }
     }
-
-    function readClock() {
-        const VALUE = NOW();
-        if (!Number.isFinite(VALUE) || (lastClock !== null && VALUE < lastClock)) {
+    #readClock() {
+        const VALUE = this.#now();
+        if (!Number.isFinite(VALUE) || (this.#lastClock !== null && VALUE < this.#lastClock)) {
             throw new RangeError('now() must return a finite monotonic timestamp');
         }
-        lastClock = VALUE;
+        this.#lastClock = VALUE;
         return VALUE;
     }
-
-    function appendActive(job) {
-        const QUEUE = QUEUES[job.priority];
+    #appendActive(job) {
+        const QUEUE = this.#queues[job.priority];
         job.pending = false;
         job.previous = QUEUE.tail;
         job.next = null;
@@ -97,11 +175,10 @@ export function createBudgetedScheduler(options = {}) {
         }
         QUEUE.tail = job;
         QUEUE.count++;
-        activeCount++;
+        this.#activeCount++;
     }
-
-    function removeActive(job) {
-        const QUEUE = QUEUES[job.priority];
+    #removeActive(job) {
+        const QUEUE = this.#queues[job.priority];
         if (job.previous) {
             job.previous.next = job.next;
         } else {
@@ -115,91 +192,85 @@ export function createBudgetedScheduler(options = {}) {
         job.previous = null;
         job.next = null;
         QUEUE.count--;
-        activeCount--;
+        this.#activeCount--;
     }
-
-    function appendPending(job) {
+    #appendPending(job) {
         job.pending = true;
-        job.previous = pendingTail;
+        job.previous = this.#pendingTail;
         job.next = null;
-        if (pendingTail) {
-            pendingTail.next = job;
+        if (this.#pendingTail) {
+            this.#pendingTail.next = job;
         } else {
-            pendingHead = job;
+            this.#pendingHead = job;
         }
-        pendingTail = job;
-        pendingCount++;
+        this.#pendingTail = job;
+        this.#pendingCount++;
     }
-
-    function removePending(job) {
+    #removePending(job) {
         if (job.previous) {
             job.previous.next = job.next;
         } else {
-            pendingHead = job.next;
+            this.#pendingHead = job.next;
         }
         if (job.next) {
             job.next.previous = job.previous;
         } else {
-            pendingTail = job.previous;
+            this.#pendingTail = job.previous;
         }
         job.previous = null;
         job.next = null;
-        pendingCount--;
+        this.#pendingCount--;
     }
-
-    function addOwner(job) {
+    #addOwner(job) {
         if (job.owner === undefined) {
             return;
         }
-        let ownerJobs = BY_OWNER.get(job.owner);
+        let ownerJobs = this.#byOwner.get(job.owner);
         if (!ownerJobs) {
             ownerJobs = new Set();
-            BY_OWNER.set(job.owner, ownerJobs);
+            this.#byOwner.set(job.owner, ownerJobs);
         }
         ownerJobs.add(job);
     }
-
-    function removeOwner(job) {
+    #removeOwner(job) {
         if (job.owner === undefined) {
             return;
         }
-        const OWNER_JOBS = BY_OWNER.get(job.owner);
+        const OWNER_JOBS = this.#byOwner.get(job.owner);
         if (!OWNER_JOBS) {
             return;
         }
         OWNER_JOBS.delete(job);
         if (OWNER_JOBS.size === 0) {
-            BY_OWNER.delete(job.owner);
+            this.#byOwner.delete(job.owner);
         }
     }
-
-    function retire(job, reason) {
+    #retire(job, reason) {
         if (!job.active) {
             return false;
         }
         if (job.pending) {
-            removePending(job);
+            this.#removePending(job);
         } else {
-            removeActive(job);
-            if (ticking && job.sequence <= sequenceCutoff) {
-                eligibleRemaining--;
+            this.#removeActive(job);
+            if (this.#ticking && job.sequence <= this.#sequenceCutoff) {
+                this.#eligibleRemaining--;
             }
         }
         job.active = false;
-        queueCount--;
-        BY_KEY.delete(job.key);
-        removeOwner(job);
-        DEFERRED_PROMOTIONS.delete(job);
+        this.#queueCount--;
+        this.#byKey.delete(job.key);
+        this.#removeOwner(job);
+        this.#deferredPromotions.delete(job);
         if (reason === 'completed') {
-            STATS.jobsCompleted++;
-            STATS.lastTickCompleted++;
+            this.#stats.jobsCompleted++;
+            this.#stats.lastTickCompleted++;
         } else {
-            STATS.jobsCancelled++;
+            this.#stats.jobsCancelled++;
         }
         return true;
     }
-
-    function promote(job, priority) {
+    #promote(job, priority) {
         if (priority <= (job.pendingPriority ?? job.priority)) {
             return;
         }
@@ -207,46 +278,43 @@ export function createBudgetedScheduler(options = {}) {
             job.priority = priority;
             return;
         }
-        if (ticking) {
+        if (this.#ticking) {
             job.pendingPriority = Math.max(job.pendingPriority ?? job.priority, priority);
-            DEFERRED_PROMOTIONS.add(job);
+            this.#deferredPromotions.add(job);
             return;
         }
-        removeActive(job);
+        this.#removeActive(job);
         job.priority = priority;
-        appendActive(job);
+        this.#appendActive(job);
     }
-
-    function flushPending() {
-        while (pendingHead) {
-            const JOB = pendingHead;
-            removePending(JOB);
+    #flushPending() {
+        while (this.#pendingHead) {
+            const JOB = this.#pendingHead;
+            this.#removePending(JOB);
             if (!JOB.active) {
                 continue;
             }
-            appendActive(JOB);
+            this.#appendActive(JOB);
         }
     }
-
-    function applyDeferredPromotions() {
-        for (const JOB of DEFERRED_PROMOTIONS) {
+    #applyDeferredPromotions() {
+        for (const JOB of this.#deferredPromotions) {
             const PRIORITY = JOB.pendingPriority;
             JOB.pendingPriority = null;
             if (!JOB.active || PRIORITY === null || PRIORITY <= JOB.priority) {
                 continue;
             }
-            removeActive(JOB);
+            this.#removeActive(JOB);
             JOB.priority = PRIORITY;
-            appendActive(JOB);
+            this.#appendActive(JOB);
         }
-        DEFERRED_PROMOTIONS.clear();
+        this.#deferredPromotions.clear();
     }
-
-    function nextJob() {
+    #nextJob() {
         for (let attempt = 0; attempt < PRIORITY_SLOTS.length; attempt++) {
-            const PRIORITY = PRIORITY_SLOTS[priorityCursor];
-            priorityCursor = (priorityCursor + 1) % PRIORITY_SLOTS.length;
-            const QUEUE = QUEUES[PRIORITY];
+            const PRIORITY = PRIORITY_SLOTS[this.#priorityCursor];
+            this.#priorityCursor = (this.#priorityCursor + 1) % PRIORITY_SLOTS.length;
+            const QUEUE = this.#queues[PRIORITY];
             if (!QUEUE.head) {
                 continue;
             }
@@ -263,22 +331,20 @@ export function createBudgetedScheduler(options = {}) {
         }
         return null;
     }
-
-    function recordFirstService(job, tickId) {
+    #recordFirstService(job, tickId) {
         if (job.firstServed) {
             return;
         }
         const WAIT_TICKS = job.enqueuedAtTick === null ? 0 : Math.max(0, tickId - job.enqueuedAtTick);
         job.firstServed = true;
-        STATS.waitedJobs++;
-        STATS.waitingTicksTotal += WAIT_TICKS;
-        STATS.maxWaitTicks = Math.max(STATS.maxWaitTicks, WAIT_TICKS);
-        STATS.lastTickWaitedJobs++;
-        STATS.lastTickWaitingTicks += WAIT_TICKS;
-        STATS.lastTickMaxWaitTicks = Math.max(STATS.lastTickMaxWaitTicks, WAIT_TICKS);
+        this.#stats.waitedJobs++;
+        this.#stats.waitingTicksTotal += WAIT_TICKS;
+        this.#stats.maxWaitTicks = Math.max(this.#stats.maxWaitTicks, WAIT_TICKS);
+        this.#stats.lastTickWaitedJobs++;
+        this.#stats.lastTickWaitingTicks += WAIT_TICKS;
+        this.#stats.lastTickMaxWaitTicks = Math.max(this.#stats.lastTickMaxWaitTicks, WAIT_TICKS);
     }
-
-    function validateStepResult(job, value, maxUnits) {
+    #validateStepResult(job, value, maxUnits) {
         if (
             value === null ||
             typeof value !== 'object' ||
@@ -288,26 +354,24 @@ export function createBudgetedScheduler(options = {}) {
             value.unitsUsed < 1 ||
             value.unitsUsed > maxUnits
         ) {
-            retire(job, 'cancelled');
+            this.#retire(job, 'cancelled');
             throw new TypeError('step() must return {done, unitsUsed} within its supplied maxUnits');
         }
         return value;
     }
-
-    function isValid(job) {
+    #isValid(job) {
         if (!job.isValid) {
             return true;
         }
         try {
             return job.isValid();
         } catch (error) {
-            retire(job, 'cancelled');
+            this.#retire(job, 'cancelled');
             throw error;
         }
     }
-
-    function enqueue(request) {
-        assertUsable();
+    #enqueue = (request) => {
+        this.#assertUsable();
         if (request === null || typeof request !== 'object' || Array.isArray(request)) {
             throw new TypeError('request must be an object');
         }
@@ -334,13 +398,13 @@ export function createBudgetedScheduler(options = {}) {
         if (ON_COMPLETE !== undefined && typeof ON_COMPLETE !== 'function') {
             throw new TypeError('onComplete must be a function');
         }
-        const EXISTING = BY_KEY.get(KEY);
+        const EXISTING = this.#byKey.get(KEY);
         if (EXISTING) {
             if (EXISTING.owner !== OWNER) {
                 throw new Error('duplicate key must use the same owner');
             }
-            STATS.jobsMerged++;
-            promote(EXISTING, PRIORITY);
+            this.#stats.jobsMerged++;
+            this.#promote(EXISTING, PRIORITY);
             return false;
         }
         const JOB = {
@@ -350,8 +414,8 @@ export function createBudgetedScheduler(options = {}) {
             step: STEP,
             isValid: IS_VALID,
             onComplete: ON_COMPLETE,
-            sequence: nextSequence++,
-            enqueuedAtTick: lastTickId,
+            sequence: this.#nextSequence++,
+            enqueuedAtTick: this.#lastTickId,
             firstServed: false,
             active: true,
             pending: false,
@@ -359,196 +423,153 @@ export function createBudgetedScheduler(options = {}) {
             previous: null,
             next: null,
         };
-        BY_KEY.set(KEY, JOB);
-        addOwner(JOB);
-        queueCount++;
-        STATS.jobsQueued++;
-        if (ticking) {
-            appendPending(JOB);
+        this.#byKey.set(KEY, JOB);
+        this.#addOwner(JOB);
+        this.#queueCount++;
+        this.#stats.jobsQueued++;
+        if (this.#ticking) {
+            this.#appendPending(JOB);
         } else {
-            appendActive(JOB);
+            this.#appendActive(JOB);
         }
         return true;
-    }
-
-    function cancel(key) {
-        if (disposed) {
+    };
+    #cancel = (key) => {
+        if (this.#disposed) {
             return false;
         }
-        const JOB = BY_KEY.get(key);
-        return JOB ? retire(JOB, 'cancelled') : false;
-    }
-
-    function cancelOwner(owner) {
-        if (disposed) {
+        const JOB = this.#byKey.get(key);
+        return JOB ? this.#retire(JOB, 'cancelled') : false;
+    };
+    #cancelOwner = (owner) => {
+        if (this.#disposed) {
             return 0;
         }
-        const OWNER_JOBS = BY_OWNER.get(owner);
+        const OWNER_JOBS = this.#byOwner.get(owner);
         if (!OWNER_JOBS) {
             return 0;
         }
         let cancelled = 0;
         for (const JOB of OWNER_JOBS) {
-            if (retire(JOB, 'cancelled')) {
+            if (this.#retire(JOB, 'cancelled')) {
                 cancelled++;
             }
         }
         return cancelled;
-    }
-
-    function tick(tickId) {
-        assertUsable();
-        if (!Number.isSafeInteger(tickId) || tickId < 0 || (lastTickId !== null && tickId <= lastTickId)) {
+    };
+    #tick = (tickId) => {
+        this.#assertUsable();
+        if (!Number.isSafeInteger(tickId) || tickId < 0 || (this.#lastTickId !== null && tickId <= this.#lastTickId)) {
             throw new RangeError('tickId must be a strictly increasing non-negative safe integer');
         }
-        if (ticking) {
+        if (this.#ticking) {
             throw new Error('tick() is not reentrant');
         }
-        const STARTED_AT = readClock();
-        ticking = true;
-        lastTickId = tickId;
-        sequenceCutoff = nextSequence - 1;
-        eligibleRemaining = activeCount;
-        STATS.ticks++;
-        STATS.lastTickId = tickId;
-        STATS.lastTickUnits = 0;
-        STATS.lastTickCompleted = 0;
-        STATS.lastTickWaitedJobs = 0;
-        STATS.lastTickWaitingTicks = 0;
-        STATS.lastTickMaxWaitTicks = 0;
-        STATS.lastTickBudgetExhausted = false;
+        const STARTED_AT = this.#readClock();
+        this.#ticking = true;
+        this.#lastTickId = tickId;
+        this.#sequenceCutoff = this.#nextSequence - 1;
+        this.#eligibleRemaining = this.#activeCount;
+        this.#stats.ticks++;
+        this.#stats.lastTickId = tickId;
+        this.#stats.lastTickUnits = 0;
+        this.#stats.lastTickCompleted = 0;
+        this.#stats.lastTickWaitedJobs = 0;
+        this.#stats.lastTickWaitingTicks = 0;
+        this.#stats.lastTickMaxWaitTicks = 0;
+        this.#stats.lastTickBudgetExhausted = false;
         try {
-            while (STATS.lastTickUnits < UNITS_PER_TICK && eligibleRemaining > 0) {
-                const JOB = nextJob();
+            while (this.#stats.lastTickUnits < this.#unitsPerTick && this.#eligibleRemaining > 0) {
+                const JOB = this.#nextJob();
                 if (!JOB) {
                     break;
                 }
-                const VALID = isValid(JOB);
+                const VALID = this.#isValid(JOB);
                 if (!JOB.active) {
                     continue;
                 }
                 if (!VALID) {
-                    retire(JOB, 'cancelled');
+                    this.#retire(JOB, 'cancelled');
                     continue;
                 }
-                const MAX_UNITS = Math.min(QUANTUM_UNITS, UNITS_PER_TICK - STATS.lastTickUnits);
-                STEP_CONTEXT.tickId = tickId;
-                STEP_CONTEXT.key = JOB.key;
-                STEP_CONTEXT.maxUnits = MAX_UNITS;
-                recordFirstService(JOB, tickId);
+                const MAX_UNITS = Math.min(this.#quantumUnits, this.#unitsPerTick - this.#stats.lastTickUnits);
+                this.#stepContext.tickId = tickId;
+                this.#stepContext.key = JOB.key;
+                this.#stepContext.maxUnits = MAX_UNITS;
+                this.#recordFirstService(JOB, tickId);
                 let result;
                 try {
-                    result = validateStepResult(JOB, JOB.step(STEP_CONTEXT), MAX_UNITS);
+                    result = this.#validateStepResult(JOB, JOB.step(this.#stepContext), MAX_UNITS);
                 } catch (error) {
                     if (JOB.active) {
-                        retire(JOB, 'cancelled');
+                        this.#retire(JOB, 'cancelled');
                     }
                     throw error;
                 }
-                STATS.lastTickUnits += result.unitsUsed;
-                STATS.unitsProcessed += result.unitsUsed;
+                this.#stats.lastTickUnits += result.unitsUsed;
+                this.#stats.unitsProcessed += result.unitsUsed;
                 if (!JOB.active || !result.done) {
                     continue;
                 }
-                const STILL_VALID = isValid(JOB);
+                const STILL_VALID = this.#isValid(JOB);
                 if (!JOB.active) {
                     continue;
                 }
                 if (!STILL_VALID) {
-                    retire(JOB, 'cancelled');
+                    this.#retire(JOB, 'cancelled');
                     continue;
                 }
-                retire(JOB, 'completed');
+                this.#retire(JOB, 'completed');
                 if (JOB.onComplete) {
                     JOB.onComplete({ key: JOB.key, owner: JOB.owner, result: result.result });
                 }
             }
-            STATS.lastTickBudgetExhausted = STATS.lastTickUnits === UNITS_PER_TICK && eligibleRemaining > 0;
-            if (STATS.lastTickBudgetExhausted) {
-                STATS.budgetExhaustions++;
+            this.#stats.lastTickBudgetExhausted =
+                this.#stats.lastTickUnits === this.#unitsPerTick && this.#eligibleRemaining > 0;
+            if (this.#stats.lastTickBudgetExhausted) {
+                this.#stats.budgetExhaustions++;
             }
-            return STATS.lastTickUnits;
+            return this.#stats.lastTickUnits;
         } finally {
             try {
-                const ELAPSED_MS = readClock() - STARTED_AT;
-                STATS.lastTickMs = ELAPSED_MS;
-                STATS.totalTickMs += ELAPSED_MS;
-                STATS.maxTickMs = Math.max(STATS.maxTickMs, ELAPSED_MS);
+                const ELAPSED_MS = this.#readClock() - STARTED_AT;
+                this.#stats.lastTickMs = ELAPSED_MS;
+                this.#stats.totalTickMs += ELAPSED_MS;
+                this.#stats.maxTickMs = Math.max(this.#stats.maxTickMs, ELAPSED_MS);
             } finally {
-                if (!disposed) {
-                    applyDeferredPromotions();
-                    flushPending();
+                if (!this.#disposed) {
+                    this.#applyDeferredPromotions();
+                    this.#flushPending();
                 } else {
-                    DEFERRED_PROMOTIONS.clear();
+                    this.#deferredPromotions.clear();
                 }
-                STEP_CONTEXT.key = null;
-                STEP_CONTEXT.maxUnits = 0;
-                ticking = false;
+                this.#stepContext.key = null;
+                this.#stepContext.maxUnits = 0;
+                this.#ticking = false;
             }
         }
-    }
-
-    function dispose() {
-        if (disposed) {
+    };
+    #dispose = () => {
+        if (this.#disposed) {
             return;
         }
-        disposed = true;
-        for (const JOB of BY_KEY.values()) {
-            retire(JOB, 'cancelled');
+        this.#disposed = true;
+        for (const JOB of this.#byKey.values()) {
+            this.#retire(JOB, 'cancelled');
         }
-        BY_OWNER.clear();
-        DEFERRED_PROMOTIONS.clear();
-        pendingHead = null;
-        pendingTail = null;
-        pendingCount = 0;
-        activeCount = 0;
-        queueCount = 0;
-        for (const QUEUE of QUEUES) {
+        this.#byOwner.clear();
+        this.#deferredPromotions.clear();
+        this.#pendingHead = null;
+        this.#pendingTail = null;
+        this.#pendingCount = 0;
+        this.#activeCount = 0;
+        this.#queueCount = 0;
+        for (const QUEUE of this.#queues) {
             QUEUE.head = null;
             QUEUE.tail = null;
             QUEUE.count = 0;
         }
-        STEP_CONTEXT.key = null;
-        STEP_CONTEXT.maxUnits = 0;
-    }
-
-    return {
-        enqueue,
-        cancel,
-        cancelOwner,
-        tick,
-        dispose,
-        get metrics() {
-            const ACTIVE_BY_PRIORITY = QUEUES.map((queue) => queue.count);
-            return Object.freeze({
-                ticks: STATS.ticks,
-                jobsQueued: STATS.jobsQueued,
-                jobsMerged: STATS.jobsMerged,
-                jobsCompleted: STATS.jobsCompleted,
-                jobsCancelled: STATS.jobsCancelled,
-                queueDepth: queueCount,
-                activeJobs: activeCount,
-                pendingJobs: pendingCount,
-                activeByPriority: Object.freeze(ACTIVE_BY_PRIORITY),
-                unitsProcessed: STATS.unitsProcessed,
-                throughputUnitsPerTick: STATS.ticks ? STATS.unitsProcessed / STATS.ticks : 0,
-                throughputUnitsPerSecond: STATS.totalTickMs > 0 ? (STATS.unitsProcessed * 1000) / STATS.totalTickMs : 0,
-                waitedJobs: STATS.waitedJobs,
-                waitingTicksTotal: STATS.waitingTicksTotal,
-                averageWaitTicks: STATS.waitedJobs ? STATS.waitingTicksTotal / STATS.waitedJobs : 0,
-                maxWaitTicks: STATS.maxWaitTicks,
-                budgetExhaustions: STATS.budgetExhaustions,
-                lastTickId: STATS.lastTickId,
-                lastTickUnits: STATS.lastTickUnits,
-                lastTickCompleted: STATS.lastTickCompleted,
-                lastTickWaitedJobs: STATS.lastTickWaitedJobs,
-                lastTickWaitingTicks: STATS.lastTickWaitingTicks,
-                lastTickMaxWaitTicks: STATS.lastTickMaxWaitTicks,
-                lastTickBudgetExhausted: STATS.lastTickBudgetExhausted,
-                lastTickMs: STATS.lastTickMs,
-                totalTickMs: STATS.totalTickMs,
-                maxTickMs: STATS.maxTickMs,
-            });
-        },
+        this.#stepContext.key = null;
+        this.#stepContext.maxUnits = 0;
     };
 }

@@ -12,33 +12,39 @@ import {
     positionDiscontinuity,
     seedFieldValues,
 } from './render-policies.js';
-function fraction(track, now, stepMs) {
-    return stepMs === 0 ? 1 : Math.min(1, Math.max(0, (now - track.at) / stepMs));
-}
-function copyFields(values, out = []) {
-    out.length = values.length;
-    for (let i = 0; i < values.length; i++) {
-        out[i] = values[i];
+
+class Presentation {
+    static fraction(track, now, stepMs) {
+        return stepMs === 0 ? 1 : Math.min(1, Math.max(0, (now - track.at) / stepMs));
     }
-    return out;
-}
-function matchesLiveTrack(track, generation, plan) {
-    return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
-}
-// A spare never crosses identity/generation/schema. Keep its identity for an old #models WeakMap owner, but
-// release world/model/path references and invalidate every cache that used the interval or array identity.
-function retireInterval(track) {
-    track.source = track.model = track.path = track.pathHead = undefined;
-    track.history = track.spare = track.previous = undefined;
-    track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = undefined;
-    track.movingFor = track.movingFields = track.movingWrites = undefined;
-    if (!track.plan?.flatNumeric) {
-        track.target?.values.fill(undefined);
-        track.target?.shapes.fill(undefined);
-        track.from?.fill(undefined);
-        track.initialShapes?.fill(undefined);
+
+    static copyFields(values, out = []) {
+        out.length = values.length;
+        for (let i = 0; i < values.length; i++) {
+            out[i] = values[i];
+        }
+        return out;
     }
-    track.heldFields?.clear();
+
+    static matchesLiveTrack(track, generation, plan) {
+        return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
+    }
+
+    // A spare never crosses identity/generation/schema. Keep its identity for an old #models WeakMap owner, but
+    // release world/model/path references and invalidate every cache that used the interval or array identity.
+    static retireInterval(track) {
+        track.source = track.model = track.path = track.pathHead = undefined;
+        track.history = track.spare = track.previous = undefined;
+        track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = undefined;
+        track.movingFor = track.movingFields = track.movingWrites = undefined;
+        if (!track.plan?.flatNumeric) {
+            track.target?.values.fill(undefined);
+            track.target?.shapes.fill(undefined);
+            track.from?.fill(undefined);
+            track.initialShapes?.fill(undefined);
+        }
+        track.heldFields?.clear();
+    }
 }
 
 /**
@@ -556,7 +562,7 @@ export class PresentationRuntime {
                 const PLAN = compileRenderSchema(ENTITY.type ?? SOURCE.constructor);
                 const OLD = this.#tracks.get(ENTITY.id),
                     PREVIEW = this.#preview.get(ENTITY.id),
-                    MATCHES = matchesLiveTrack(OLD, GENERATION, PLAN),
+                    MATCHES = Presentation.matchesLiveTrack(OLD, GENERATION, PLAN),
                     SAME = MODE === 'continuous' && MATCHES,
                     REUSABLE = this.#delayMs && MATCHES ? OLD.spare : undefined;
                 const TERMINAL = ENTITY.endTimeMs !== undefined,
@@ -634,7 +640,7 @@ export class PresentationRuntime {
                 // A buffered continuation starts from the previous target (a preview or reuse never applies there).
                 const FROM =
                     this.#delayMs && SAME && !SNAP
-                        ? copyFields(OLD.target.values, REUSABLE?.from)
+                        ? Presentation.copyFields(OLD.target.values, REUSABLE?.from)
                         : PREVIEW_SELECTED
                           ? this.#previewFrom(PLAN, PREVIEW, nowMs)
                           : REUSE_FROM
@@ -644,7 +650,7 @@ export class PresentationRuntime {
                                   ? INITIAL.values.slice()
                                   : seedFieldValues(PLAN.policies, TARGET.values)
                               : this.#delayMs
-                                ? copyFields(TARGET.values, REUSABLE?.from)
+                                ? Presentation.copyFields(TARGET.values, REUSABLE?.from)
                                 : TARGET.values.slice();
                 const VELOCITY = this.#extrapolation ? new Array(PLAN.fields.length).fill(0) : null;
                 if (this.#delayMs) {
@@ -773,7 +779,7 @@ export class PresentationRuntime {
                     TRACK.continuous = SAME && !SNAP;
                     TRACK.initialShapes = PLAN.flatNumeric
                         ? TARGET.shapes
-                        : copyFields(
+                        : Presentation.copyFields(
                               SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
                               TRACK.initialShapes,
                           );
@@ -822,10 +828,10 @@ export class PresentationRuntime {
         } catch (error) {
             if (this.#delayMs) {
                 if (preparing) {
-                    retireInterval(preparing);
+                    Presentation.retireInterval(preparing);
                 }
                 for (const TRACK of NEXT.values()) {
-                    retireInterval(TRACK);
+                    Presentation.retireInterval(TRACK);
                 }
             }
             NEXT.clear();
@@ -843,9 +849,9 @@ export class PresentationRuntime {
                 // now that validation is complete, keeping the new revision's model detached.
                 const RETIRED =
                     commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ??
-                    (CHANGED && matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : undefined);
+                    (CHANGED && Presentation.matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : undefined);
                 if (RETIRED) {
-                    retireInterval(RETIRED);
+                    Presentation.retireInterval(RETIRED);
                 }
                 TRACK.spare = RETIRED;
                 TRACK.previous = undefined;
@@ -943,7 +949,7 @@ export class PresentationRuntime {
             TO_VALUES = track.target.values,
             HELD = track.heldFields,
             HOLD = track.buffered && now < track.at + track.durationMs,
-            ALPHA = fraction(track, now, track.durationMs ?? this.#stepMs),
+            ALPHA = Presentation.fraction(track, now, track.durationMs ?? this.#stepMs),
             COUNT = indices ? indices.length : out.length;
         for (let at = 0; at < COUNT; at++) {
             const INDEX = indices ? indices[at] : at,
@@ -971,7 +977,7 @@ export class PresentationRuntime {
         if (FROM == null || TO == null || FIELD.kind === 'discrete' || track.heldFields?.has(index)) {
             return track.buffered && now < track.at + track.durationMs ? FROM : TO;
         }
-        const ALPHA = fraction(track, now, track.durationMs ?? this.#stepMs);
+        const ALPHA = Presentation.fraction(track, now, track.durationMs ?? this.#stepMs);
         if (!track.preview && this.#extrapolation?.fields.has(FIELD.name)) {
             const AGE = Math.min(this.#extrapolation.maxMs, Math.max(0, now - track.at));
             // 같은 표현이지만 to + (from-to)는 큰 목표에서 작은 from을 잃습니다.

@@ -1,7 +1,9 @@
 import { InstanceLayer } from './instance-layer.js';
 
-function compare(a, b) {
-    return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || b.z - a.z || a.id - b.id;
+class OrderedMeshBatchRules {
+    static compare(a, b) {
+        return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || b.z - a.z || a.id - b.id;
+    }
 }
 
 /** Batch uninterrupted runs of registered single-pass transparent meshes in Three's default order. */
@@ -22,7 +24,7 @@ export class OrderedMeshBatch {
         this.center = new three.Vector3();
         this.glow = new three.Color();
         renderer.setTransparentSort((a, b) =>
-            compare(this.#proxyKeys.get(a.object) ?? a, this.#proxyKeys.get(b.object) ?? b),
+            OrderedMeshBatchRules.compare(this.#proxyKeys.get(a.object) ?? a, this.#proxyKeys.get(b.object) ?? b),
         );
     }
 
@@ -193,7 +195,7 @@ export class OrderedMeshBatch {
             return;
         }
         this.inverse.copy(this.scene.matrixWorld).invert();
-        ITEMS.sort(compare);
+        ITEMS.sort(OrderedMeshBatchRules.compare);
         for (let i = 0; i < ITEMS.length;) {
             const FIRST = ITEMS[i];
             let end = i + 1;

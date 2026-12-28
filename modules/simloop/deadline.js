@@ -20,329 +20,387 @@
  * This is a timer cadence helper, not a simulation accumulator or clock. Timer
  * delivery can be late; it provides no frame-rate or real-time guarantee.
  */
-export function createDeadlineScheduler({
-    getIntervalMs,
-    getDeadlineMs,
-    pulse,
-    maxBacklogTicks = 8,
-    now = () => performance.now(),
-    setTimer = setTimeout,
-    clearTimer = clearTimeout,
-    onGap,
-} = {}) {
-    if (getDeadlineMs !== undefined) {
-        if (getIntervalMs !== undefined) {
-            throw new TypeError('choose getDeadlineMs or getIntervalMs');
+export function createDeadlineScheduler(...args) {
+    return new DeadlineScheduler().open(...args);
+}
+class DeadlineScheduler {
+    #getIntervalMs;
+    #pulse;
+    #maxBacklogTicks;
+    #now;
+    #clearTimer;
+    #onGap;
+    #active;
+    #timerPending;
+    #timerHandle;
+    #generation;
+    #intervalMs;
+    #deadline;
+    #lastPulseAt;
+    #lastNow;
+    #dispatchingWake;
+    #arm;
+    open({
+        getIntervalMs,
+        getDeadlineMs,
+        pulse,
+        maxBacklogTicks = 8,
+        now = () => performance.now(),
+        setTimer = setTimeout,
+        clearTimer = clearTimeout,
+        onGap,
+    } = {}) {
+        const OWNER = this;
+        this.#getIntervalMs = getIntervalMs;
+        this.#pulse = pulse;
+        this.#maxBacklogTicks = maxBacklogTicks;
+        this.#now = now;
+        this.#clearTimer = clearTimer;
+        this.#onGap = onGap;
+
+        if (getDeadlineMs !== undefined) {
+            if (this.#getIntervalMs !== undefined) {
+                throw new TypeError('choose getDeadlineMs or getIntervalMs');
+            }
+            return ownedDeadline({
+                getDeadlineMs,
+                pulse: this.#pulse,
+                now: this.#now,
+                setTimer,
+                clearTimer: this.#clearTimer,
+            });
         }
-        return ownedDeadline({
-            getDeadlineMs,
-            pulse,
-            now,
-            setTimer,
-            clearTimer,
-        });
+        if (typeof this.#getIntervalMs !== 'function') {
+            throw new TypeError('getIntervalMs must be a function');
+        }
+        if (typeof this.#pulse !== 'function') {
+            throw new TypeError('pulse must be a function');
+        }
+        if (!Number.isSafeInteger(this.#maxBacklogTicks) || this.#maxBacklogTicks < 1) {
+            throw new RangeError('maxBacklogTicks must be a positive safe integer');
+        }
+        if (typeof this.#now !== 'function') {
+            throw new TypeError('now must be a function');
+        }
+        if (typeof setTimer !== 'function') {
+            throw new TypeError('setTimer must be a function');
+        }
+        if (typeof this.#clearTimer !== 'function') {
+            throw new TypeError('clearTimer must be a function');
+        }
+        if (this.#onGap !== undefined && typeof this.#onGap !== 'function') {
+            throw new TypeError('onGap must be a function');
+        }
+        this.#active = false;
+        this.#timerPending = false;
+
+        this.#generation = 0;
+
+        this.#deadline = null;
+        this.#lastPulseAt = null;
+        this.#lastNow = null;
+        this.#dispatchingWake = false;
+
+        this.#arm = (token) => {
+            if (!this.#active || token !== this.#generation || this.#timerPending) {
+                return;
+            }
+            const TIMESTAMP = this.#readNow();
+            const DELAY = Math.max(0, this.#deadline - TIMESTAMP);
+            this.#timerPending = true;
+            this.#timerHandle = setTimer(() => this.#dispatchRegular(token), DELAY);
+        };
+
+        return {
+            start: this.#start,
+            stop: this.#stop,
+            wake: this.#wake,
+            rebase: this.#rebase,
+            get running() {
+                return OWNER.#active;
+            },
+            get deadlineMs() {
+                return OWNER.#deadline;
+            },
+        };
     }
-    if (typeof getIntervalMs !== 'function') {
-        throw new TypeError('getIntervalMs must be a function');
-    }
-    if (typeof pulse !== 'function') {
-        throw new TypeError('pulse must be a function');
-    }
-    if (!Number.isSafeInteger(maxBacklogTicks) || maxBacklogTicks < 1) {
-        throw new RangeError('maxBacklogTicks must be a positive safe integer');
-    }
-    if (typeof now !== 'function') {
-        throw new TypeError('now must be a function');
-    }
-    if (typeof setTimer !== 'function') {
-        throw new TypeError('setTimer must be a function');
-    }
-    if (typeof clearTimer !== 'function') {
-        throw new TypeError('clearTimer must be a function');
-    }
-    if (onGap !== undefined && typeof onGap !== 'function') {
-        throw new TypeError('onGap must be a function');
-    }
-    let active = false;
-    let timerPending = false;
-    let timerHandle;
-    let generation = 0;
-    let intervalMs;
-    let deadline = null;
-    let lastPulseAt = null;
-    let lastNow = null;
-    let dispatchingWake = false;
-    const READ_NOW = () => {
-        const VALUE = now();
+    #readNow() {
+        const VALUE = (0, this.#now)();
         if (!Number.isFinite(VALUE)) {
             throw new RangeError('now() must return a finite timestamp');
         }
-        if (lastNow !== null && VALUE < lastNow) {
+        if (this.#lastNow !== null && VALUE < this.#lastNow) {
             throw new RangeError('now() must be monotonic');
         }
-        lastNow = VALUE;
+        this.#lastNow = VALUE;
         return VALUE;
-    };
-    const READ_INTERVAL = () => {
-        const VALUE = getIntervalMs();
+    }
+    #readInterval() {
+        const VALUE = (0, this.#getIntervalMs)();
         if (!Number.isFinite(VALUE) || VALUE <= 0) {
             throw new RangeError('getIntervalMs() must return a positive finite interval');
         }
         return VALUE;
-    };
-    const CLEAR_PENDING_TIMER = () => {
-        if (!timerPending) {
+    }
+    #clearPendingTimer() {
+        if (!this.#timerPending) {
             return;
         }
-        timerPending = false;
-        clearTimer(timerHandle);
-        timerHandle = undefined;
-    };
-    let arm;
-    const DISPATCH_REGULAR = (token) => {
-        if (!active || token !== generation) {
+        this.#timerPending = false;
+        (0, this.#clearTimer)(this.#timerHandle);
+        this.#timerHandle = undefined;
+    }
+    #dispatchRegular(token) {
+        if (!this.#active || token !== this.#generation) {
             return;
         }
-        timerPending = false;
-        timerHandle = undefined;
-        const TIMESTAMP = READ_NOW();
-        if (TIMESTAMP < deadline) {
-            arm(token);
+        this.#timerPending = false;
+        this.#timerHandle = undefined;
+        const TIMESTAMP = this.#readNow();
+        if (TIMESTAMP < this.#deadline) {
+            this.#arm(token);
             return;
         }
-        const INTERVAL = intervalMs;
-        const LATENESS = TIMESTAMP - deadline;
+        const INTERVAL = this.#intervalMs;
+        const LATENESS = TIMESTAMP - this.#deadline;
         if (!Number.isFinite(LATENESS)) {
             throw new RangeError('clock gap is outside the supported range');
         }
         const DUE = Math.floor(LATENESS / INTERVAL) + 1;
-        const ELAPSED_MS = lastPulseAt === null ? INTERVAL : TIMESTAMP - lastPulseAt;
-        const MAX_GAP_MS = INTERVAL * maxBacklogTicks;
+        const ELAPSED_MS = this.#lastPulseAt === null ? INTERVAL : TIMESTAMP - this.#lastPulseAt;
+        const MAX_GAP_MS = INTERVAL * this.#maxBacklogTicks;
         if (ELAPSED_MS > MAX_GAP_MS) {
             const DROPPED_TICKS = Math.max(0, DUE - 1);
-            deadline = TIMESTAMP + INTERVAL;
-            if (!Number.isFinite(deadline)) {
+            this.#deadline = TIMESTAMP + INTERVAL;
+            if (!Number.isFinite(this.#deadline)) {
                 throw new RangeError('next deadline is outside the supported range');
             }
-            lastPulseAt = TIMESTAMP;
-            onGap?.({
+            this.#lastPulseAt = TIMESTAMP;
+            (0, this.#onGap)?.({
                 elapsedMs: ELAPSED_MS,
                 droppedTicks: DROPPED_TICKS,
                 timestamp: TIMESTAMP,
                 scheduledAtMs: TIMESTAMP,
             });
-            if (!active || token !== generation) {
+            if (!this.#active || token !== this.#generation) {
                 return;
             }
-            pulse(TIMESTAMP, {
+            (0, this.#pulse)(TIMESTAMP, {
                 due: 1,
                 scheduledAtMs: TIMESTAMP,
             });
         } else {
-            const SCHEDULED_AT_MS = deadline;
-            deadline += DUE * INTERVAL;
-            if (!Number.isFinite(deadline)) {
+            const SCHEDULED_AT_MS = this.#deadline;
+            this.#deadline += DUE * INTERVAL;
+            if (!Number.isFinite(this.#deadline)) {
                 throw new RangeError('next deadline is outside the supported range');
             }
-            lastPulseAt = TIMESTAMP;
-            pulse(TIMESTAMP, {
+            this.#lastPulseAt = TIMESTAMP;
+            (0, this.#pulse)(TIMESTAMP, {
                 due: DUE,
                 scheduledAtMs: SCHEDULED_AT_MS,
             });
         }
-        if (active && token === generation) {
-            arm(token);
+        if (this.#active && token === this.#generation) {
+            this.#arm(token);
         }
-    };
-    arm = (token) => {
-        if (!active || token !== generation || timerPending) {
-            return;
-        }
-        const TIMESTAMP = READ_NOW();
-        const DELAY = Math.max(0, deadline - TIMESTAMP);
-        timerPending = true;
-        timerHandle = setTimer(() => DISPATCH_REGULAR(token), DELAY);
-    };
-    const REBASE = (timestampMs) => {
-        const TIMESTAMP = timestampMs === undefined ? READ_NOW() : timestampMs;
+    }
+    #rebase = (timestampMs) => {
+        const TIMESTAMP = timestampMs === undefined ? this.#readNow() : timestampMs;
         if (!Number.isFinite(TIMESTAMP)) {
             throw new RangeError('rebase timestamp must be finite');
         }
-        if (lastNow !== null && TIMESTAMP < lastNow) {
+        if (this.#lastNow !== null && TIMESTAMP < this.#lastNow) {
             throw new RangeError('rebase timestamp must be monotonic');
         }
-        lastNow = TIMESTAMP;
-        intervalMs = READ_INTERVAL();
-        deadline = TIMESTAMP + intervalMs;
-        if (!Number.isFinite(deadline)) {
+        this.#lastNow = TIMESTAMP;
+        this.#intervalMs = this.#readInterval();
+        this.#deadline = TIMESTAMP + this.#intervalMs;
+        if (!Number.isFinite(this.#deadline)) {
             throw new RangeError('next deadline is outside the supported range');
         }
-        lastPulseAt = TIMESTAMP;
-        generation += 1;
-        CLEAR_PENDING_TIMER();
-        if (active) {
-            arm(generation);
+        this.#lastPulseAt = TIMESTAMP;
+        this.#generation += 1;
+        this.#clearPendingTimer();
+        if (this.#active) {
+            this.#arm(this.#generation);
         }
     };
-    const STOP = () => {
-        generation += 1;
-        active = false;
-        deadline = null;
-        lastPulseAt = null;
-        CLEAR_PENDING_TIMER();
+    #stop = () => {
+        this.#generation += 1;
+        this.#active = false;
+        this.#deadline = null;
+        this.#lastPulseAt = null;
+        this.#clearPendingTimer();
     };
-    const START = () => {
-        if (active) {
+    #start = () => {
+        if (this.#active) {
             return;
         }
-        const TIMESTAMP = READ_NOW();
-        intervalMs = READ_INTERVAL();
-        deadline = TIMESTAMP + intervalMs;
-        if (!Number.isFinite(deadline)) {
+        const TIMESTAMP = this.#readNow();
+        this.#intervalMs = this.#readInterval();
+        this.#deadline = TIMESTAMP + this.#intervalMs;
+        if (!Number.isFinite(this.#deadline)) {
             throw new RangeError('next deadline is outside the supported range');
         }
-        lastPulseAt = TIMESTAMP;
-        active = true;
-        generation += 1;
-        arm(generation);
+        this.#lastPulseAt = TIMESTAMP;
+        this.#active = true;
+        this.#generation += 1;
+        this.#arm(this.#generation);
     };
-    const WAKE = () => {
-        if (!active || dispatchingWake) {
+    #wake = () => {
+        if (!this.#active || this.#dispatchingWake) {
             return;
         }
-        const TIMESTAMP = READ_NOW();
-        lastPulseAt = TIMESTAMP;
-        dispatchingWake = true;
+        const TIMESTAMP = this.#readNow();
+        this.#lastPulseAt = TIMESTAMP;
+        this.#dispatchingWake = true;
         try {
-            pulse(TIMESTAMP, {
+            (0, this.#pulse)(TIMESTAMP, {
                 due: 0,
                 scheduledAtMs: null,
             });
         } finally {
-            dispatchingWake = false;
+            this.#dispatchingWake = false;
         }
-    };
-    return {
-        start: START,
-        stop: STOP,
-        wake: WAKE,
-        rebase: REBASE,
-        get running() {
-            return active;
-        },
-        get deadlineMs() {
-            return deadline;
-        },
     };
 }
 
 /** The loop owns elapsed time and backlog. This timer only wakes at its next deadline. */
-function ownedDeadline({ getDeadlineMs, pulse, now, setTimer, clearTimer }) {
-    for (const CALLBACK of [getDeadlineMs, pulse, now, setTimer, clearTimer]) {
-        if (typeof CALLBACK !== 'function') {
-            throw new TypeError('deadline callback');
+function ownedDeadline(options, ...args) {
+    return new LoopDeadline().open(options, ...args);
+}
+class LoopDeadline {
+    #getDeadlineMs;
+    #pulse;
+    #now;
+    #setTimer;
+    #clearTimer;
+    #active;
+    #handle;
+    #generation;
+    #deadline;
+    #last;
+    #dispatching;
+    open({ getDeadlineMs, pulse, now, setTimer, clearTimer }) {
+        const OWNER = this;
+        this.#getDeadlineMs = getDeadlineMs;
+        this.#pulse = pulse;
+        this.#now = now;
+        this.#setTimer = setTimer;
+        this.#clearTimer = clearTimer;
+
+        for (const CALLBACK of [this.#getDeadlineMs, this.#pulse, this.#now, this.#setTimer, this.#clearTimer]) {
+            if (typeof CALLBACK !== 'function') {
+                throw new TypeError('deadline callback');
+            }
         }
+        this.#active = false;
+
+        this.#generation = 0;
+        this.#deadline = null;
+        this.#last = -Infinity;
+        this.#dispatching = false;
+
+        return {
+            start: this.#start,
+            stop: this.#stop,
+            rebase: this.#rebase,
+            wake: this.#wake,
+            get running() {
+                return OWNER.#active;
+            },
+            get deadlineMs() {
+                return OWNER.#deadline;
+            },
+        };
     }
-    let active = false;
-    let handle;
-    let generation = 0;
-    let deadline = null;
-    let last = -Infinity;
-    let dispatching = false;
-    const READ_NOW = () => {
-        const T = now();
-        if (!Number.isFinite(T) || T < last) {
+    #readNow() {
+        const T = (0, this.#now)();
+        if (!Number.isFinite(T) || T < this.#last) {
             throw new RangeError('now must be finite and monotonic');
         }
-        last = T;
+        this.#last = T;
         return T;
-    };
-    const CLEAR = () => {
-        if (handle !== undefined) {
-            clearTimer(handle);
+    }
+    #clear() {
+        if (this.#handle !== undefined) {
+            (0, this.#clearTimer)(this.#handle);
         }
-        handle = undefined;
-    };
-    const ARM = () => {
-        if (!active) {
+        this.#handle = undefined;
+    }
+    #arm() {
+        if (!this.#active) {
             return;
         }
-        CLEAR();
-        const T = READ_NOW(),
-            NEXT = getDeadlineMs();
+        this.#clear();
+        const T = this.#readNow(),
+            NEXT = (0, this.#getDeadlineMs)();
         if (NEXT !== null && !Number.isFinite(NEXT)) {
             throw new RangeError('deadline must be finite or null');
         }
-        deadline = NEXT ?? T;
-        const TOKEN = generation;
-        handle = setTimer(
+        this.#deadline = NEXT ?? T;
+        const TOKEN = this.#generation;
+        this.#handle = (0, this.#setTimer)(
             () => {
-                if (!active || TOKEN !== generation) {
+                if (!this.#active || TOKEN !== this.#generation) {
                     return;
                 }
-                handle = undefined;
-                const AT = READ_NOW();
-                if (AT < deadline) {
-                    ARM();
+                this.#handle = undefined;
+                const AT = this.#readNow();
+                if (AT < this.#deadline) {
+                    this.#arm();
                     return;
                 }
-                dispatching = true;
+                this.#dispatching = true;
                 try {
-                    pulse(AT, {
+                    (0, this.#pulse)(AT, {
                         due: 0,
-                        scheduledAtMs: deadline,
+                        scheduledAtMs: this.#deadline,
                     });
                 } finally {
-                    dispatching = false;
-                    if (active && TOKEN === generation) {
-                        ARM();
+                    this.#dispatching = false;
+                    if (this.#active && TOKEN === this.#generation) {
+                        this.#arm();
                     }
                 }
             },
-            Math.max(1, deadline - T),
+            Math.max(1, this.#deadline - T),
         );
+    }
+    #start = () => {
+        if (this.#active) {
+            return;
+        }
+        this.#active = true;
+        this.#generation++;
+        this.#arm();
     };
-    return {
-        start() {
-            if (active) {
-                return;
-            }
-            active = true;
-            generation++;
-            ARM();
-        },
-        stop() {
-            active = false;
-            generation++;
-            CLEAR();
-            deadline = null;
-        },
-        rebase() {
-            generation++;
-            if (active) {
-                ARM();
-            }
-        },
-        wake() {
-            if (!active || dispatching) {
-                return;
-            }
-            dispatching = true;
-            try {
-                pulse(READ_NOW(), {
-                    due: 0,
-                    scheduledAtMs: null,
-                });
-            } finally {
-                dispatching = false;
-                ARM();
-            }
-        },
-        get running() {
-            return active;
-        },
-        get deadlineMs() {
-            return deadline;
-        },
+    #stop = () => {
+        this.#active = false;
+        this.#generation++;
+        this.#clear();
+        this.#deadline = null;
+    };
+    #rebase = () => {
+        this.#generation++;
+        if (this.#active) {
+            this.#arm();
+        }
+    };
+    #wake = () => {
+        if (!this.#active || this.#dispatching) {
+            return;
+        }
+        this.#dispatching = true;
+        try {
+            (0, this.#pulse)(this.#readNow(), {
+                due: 0,
+                scheduledAtMs: null,
+            });
+        } finally {
+            this.#dispatching = false;
+            this.#arm();
+        }
     };
 }

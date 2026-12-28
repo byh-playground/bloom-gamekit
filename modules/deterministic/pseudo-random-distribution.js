@@ -1,5 +1,156 @@
 import { integer } from './utilities.js';
 
+class PseudoRandomDistributionRules {
+    static validateProbability(probability) {
+        if (
+            typeof probability !== 'number' ||
+            !Number.isFinite(probability) ||
+            probability < 0 ||
+            probability > 1 ||
+            (probability > 0 && probability < MIN_POSITIVE_PROBABILITY)
+        ) {
+            throw new RangeError('probability must be 0 or between 0.0001 and 1');
+        }
+        return probability;
+    }
+
+    static meanWait(coefficient) {
+        let survival = 1;
+        let mean = 1;
+        for (let failures = 1; survival > TAIL_CUTOFF; failures++) {
+            const HAZARD = Math.min(1, failures * coefficient);
+            if (HAZARD === 1) {
+                break;
+            }
+            survival *= 1 - HAZARD;
+            mean += survival;
+        }
+        return mean;
+    }
+
+    static coefficientFor(probability) {
+        if (COEFFICIENT_CACHE.has(probability)) {
+            return COEFFICIENT_CACHE.get(probability);
+        }
+
+        const TARGET_MEAN = 1 / probability;
+        let low = 0;
+        let high = 1;
+        for (let iteration = 0; iteration < 64; iteration++) {
+            const MID = (low + high) / 2;
+            if (PseudoRandomDistributionRules.meanWait(MID) > TARGET_MEAN) {
+                low = MID;
+            } else {
+                high = MID;
+            }
+        }
+        const COEFFICIENT = (low + high) / 2;
+        COEFFICIENT_CACHE.set(probability, COEFFICIENT);
+        return COEFFICIENT;
+    }
+
+    static createWaitDistribution(coefficient, failures) {
+        const MAX_WAIT = Math.max(1, Math.ceil(1 / coefficient) - failures);
+        const THRESHOLDS = [];
+        const WAITS = [];
+        let survival = 1;
+        let cumulative = 0;
+        let previousThreshold = 0;
+        let terminalWait = 0;
+
+        for (let wait = 1; wait <= MAX_WAIT; wait++) {
+            const HAZARD = Math.min(1, (failures + wait) * coefficient);
+            cumulative += survival * HAZARD;
+            survival *= 1 - HAZARD;
+            const THRESHOLD = Math.ceil(cumulative * UINT32_RANGE);
+            if (THRESHOLD > previousThreshold && THRESHOLD < UINT32_RANGE) {
+                THRESHOLDS.push(THRESHOLD);
+                WAITS.push(wait);
+            }
+            if (THRESHOLD >= UINT32_RANGE || HAZARD === 1) {
+                terminalWait = wait;
+                break;
+            }
+            previousThreshold = THRESHOLD;
+        }
+
+        if (terminalWait === 0) {
+            throw new RangeError('probability distribution exceeds the supported counter range');
+        }
+        return {
+            thresholds: new Uint32Array(THRESHOLDS),
+            waits: new Uint32Array(WAITS),
+            terminalWait,
+        };
+    }
+
+    static sampleWait(distribution, rng) {
+        const RANDOM = integer(rng.nextUint32(), 'rng.nextUint32', 0, 0xffffffff);
+        let low = 0;
+        let high = distribution.thresholds.length;
+        while (low < high) {
+            const MID = Math.floor((low + high) / 2);
+            if (RANDOM < distribution.thresholds[MID]) {
+                high = MID;
+            } else {
+                low = MID + 1;
+            }
+        }
+        return low < distribution.waits.length ? distribution.waits[low] : distribution.terminalWait;
+    }
+
+    static captureRandomState(rng) {
+        const STATE_DESCRIPTOR = Object.getOwnPropertyDescriptor(rng, 'state');
+        if (!STATE_DESCRIPTOR || !Object.hasOwn(STATE_DESCRIPTOR, 'value') || !STATE_DESCRIPTOR.writable) {
+            throw new TypeError('resumable jobs require rng.state to be a writable own property');
+        }
+        return integer(STATE_DESCRIPTOR.value, 'rng.state', 0, 0xffffffff);
+    }
+
+    static parseDistributionState(state) {
+        const STATE_KEYS = ['version', 'probability', 'consecutiveFailures', 'pendingTrials'];
+        if (
+            !state ||
+            typeof state !== 'object' ||
+            Array.isArray(state) ||
+            Object.keys(state).length !== STATE_KEYS.length ||
+            !STATE_KEYS.every((key) => Object.hasOwn(state, key))
+        ) {
+            throw new TypeError('state must be a captured pseudo-random distribution state');
+        }
+        if (state.version !== 1) {
+            throw new RangeError('unsupported pseudo-random distribution state version');
+        }
+        const PROBABILITY = PseudoRandomDistributionRules.validateProbability(state.probability);
+        const FAILURES = integer(state.consecutiveFailures, 'consecutiveFailures', 0, MAX_SAFE_INTEGER);
+        const PENDING_TRIALS = integer(state.pendingTrials, 'pendingTrials', 0, MAX_SAFE_INTEGER);
+        const COEFFICIENT = PseudoRandomDistributionRules.coefficientFor(PROBABILITY);
+        if (
+            ((PROBABILITY === 0 || PROBABILITY === 1) && PENDING_TRIALS !== 0) ||
+            (PENDING_TRIALS > 0 && FAILURES === 0) ||
+            (PROBABILITY > 0 && PROBABILITY < 1 && PENDING_TRIALS > Math.max(1, Math.ceil(1 / COEFFICIENT) - FAILURES))
+        ) {
+            throw new RangeError('state contains an invalid pending wait');
+        }
+        const DISTRIBUTION =
+            PROBABILITY > 0 && PROBABILITY < 1
+                ? PseudoRandomDistributionRules.createWaitDistribution(COEFFICIENT, 0)
+                : null;
+        const CONDITIONED_DISTRIBUTION =
+            PROBABILITY > 0 && PROBABILITY < 1 && FAILURES > 0 && PENDING_TRIALS === 0
+                ? PseudoRandomDistributionRules.createWaitDistribution(COEFFICIENT, FAILURES)
+                : null;
+        return {
+            probability: PROBABILITY,
+            coefficient: COEFFICIENT,
+            distribution: DISTRIBUTION,
+            conditionedDistribution: CONDITIONED_DISTRIBUTION,
+            failures: FAILURES,
+            pendingTrials: PENDING_TRIALS,
+        };
+    }
+}
+
 const UINT32_RANGE = 0x100000000;
 const MIN_POSITIVE_PROBABILITY = 0.0001;
 const TAIL_CUTOFF = 1e-16;
@@ -8,152 +159,6 @@ const COEFFICIENT_CACHE = new Map([
     [0, 0],
     [1, 1],
 ]);
-
-function validateProbability(probability) {
-    if (
-        typeof probability !== 'number' ||
-        !Number.isFinite(probability) ||
-        probability < 0 ||
-        probability > 1 ||
-        (probability > 0 && probability < MIN_POSITIVE_PROBABILITY)
-    ) {
-        throw new RangeError('probability must be 0 or between 0.0001 and 1');
-    }
-    return probability;
-}
-
-function meanWait(coefficient) {
-    let survival = 1;
-    let mean = 1;
-    for (let failures = 1; survival > TAIL_CUTOFF; failures++) {
-        const HAZARD = Math.min(1, failures * coefficient);
-        if (HAZARD === 1) {
-            break;
-        }
-        survival *= 1 - HAZARD;
-        mean += survival;
-    }
-    return mean;
-}
-
-function coefficientFor(probability) {
-    if (COEFFICIENT_CACHE.has(probability)) {
-        return COEFFICIENT_CACHE.get(probability);
-    }
-
-    const TARGET_MEAN = 1 / probability;
-    let low = 0;
-    let high = 1;
-    for (let iteration = 0; iteration < 64; iteration++) {
-        const MID = (low + high) / 2;
-        if (meanWait(MID) > TARGET_MEAN) {
-            low = MID;
-        } else {
-            high = MID;
-        }
-    }
-    const COEFFICIENT = (low + high) / 2;
-    COEFFICIENT_CACHE.set(probability, COEFFICIENT);
-    return COEFFICIENT;
-}
-
-function createWaitDistribution(coefficient, failures) {
-    const MAX_WAIT = Math.max(1, Math.ceil(1 / coefficient) - failures);
-    const THRESHOLDS = [];
-    const WAITS = [];
-    let survival = 1;
-    let cumulative = 0;
-    let previousThreshold = 0;
-    let terminalWait = 0;
-
-    for (let wait = 1; wait <= MAX_WAIT; wait++) {
-        const HAZARD = Math.min(1, (failures + wait) * coefficient);
-        cumulative += survival * HAZARD;
-        survival *= 1 - HAZARD;
-        const THRESHOLD = Math.ceil(cumulative * UINT32_RANGE);
-        if (THRESHOLD > previousThreshold && THRESHOLD < UINT32_RANGE) {
-            THRESHOLDS.push(THRESHOLD);
-            WAITS.push(wait);
-        }
-        if (THRESHOLD >= UINT32_RANGE || HAZARD === 1) {
-            terminalWait = wait;
-            break;
-        }
-        previousThreshold = THRESHOLD;
-    }
-
-    if (terminalWait === 0) {
-        throw new RangeError('probability distribution exceeds the supported counter range');
-    }
-    return {
-        thresholds: new Uint32Array(THRESHOLDS),
-        waits: new Uint32Array(WAITS),
-        terminalWait,
-    };
-}
-
-function sampleWait(distribution, rng) {
-    const RANDOM = integer(rng.nextUint32(), 'rng.nextUint32', 0, 0xffffffff);
-    let low = 0;
-    let high = distribution.thresholds.length;
-    while (low < high) {
-        const MID = Math.floor((low + high) / 2);
-        if (RANDOM < distribution.thresholds[MID]) {
-            high = MID;
-        } else {
-            low = MID + 1;
-        }
-    }
-    return low < distribution.waits.length ? distribution.waits[low] : distribution.terminalWait;
-}
-
-function captureRandomState(rng) {
-    const STATE_DESCRIPTOR = Object.getOwnPropertyDescriptor(rng, 'state');
-    if (!STATE_DESCRIPTOR || !Object.hasOwn(STATE_DESCRIPTOR, 'value') || !STATE_DESCRIPTOR.writable) {
-        throw new TypeError('resumable jobs require rng.state to be a writable own property');
-    }
-    return integer(STATE_DESCRIPTOR.value, 'rng.state', 0, 0xffffffff);
-}
-
-function parseDistributionState(state) {
-    const STATE_KEYS = ['version', 'probability', 'consecutiveFailures', 'pendingTrials'];
-    if (
-        !state ||
-        typeof state !== 'object' ||
-        Array.isArray(state) ||
-        Object.keys(state).length !== STATE_KEYS.length ||
-        !STATE_KEYS.every((key) => Object.hasOwn(state, key))
-    ) {
-        throw new TypeError('state must be a captured pseudo-random distribution state');
-    }
-    if (state.version !== 1) {
-        throw new RangeError('unsupported pseudo-random distribution state version');
-    }
-    const PROBABILITY = validateProbability(state.probability);
-    const FAILURES = integer(state.consecutiveFailures, 'consecutiveFailures', 0, MAX_SAFE_INTEGER);
-    const PENDING_TRIALS = integer(state.pendingTrials, 'pendingTrials', 0, MAX_SAFE_INTEGER);
-    const COEFFICIENT = coefficientFor(PROBABILITY);
-    if (
-        ((PROBABILITY === 0 || PROBABILITY === 1) && PENDING_TRIALS !== 0) ||
-        (PENDING_TRIALS > 0 && FAILURES === 0) ||
-        (PROBABILITY > 0 && PROBABILITY < 1 && PENDING_TRIALS > Math.max(1, Math.ceil(1 / COEFFICIENT) - FAILURES))
-    ) {
-        throw new RangeError('state contains an invalid pending wait');
-    }
-    const DISTRIBUTION = PROBABILITY > 0 && PROBABILITY < 1 ? createWaitDistribution(COEFFICIENT, 0) : null;
-    const CONDITIONED_DISTRIBUTION =
-        PROBABILITY > 0 && PROBABILITY < 1 && FAILURES > 0 && PENDING_TRIALS === 0
-            ? createWaitDistribution(COEFFICIENT, FAILURES)
-            : null;
-    return {
-        probability: PROBABILITY,
-        coefficient: COEFFICIENT,
-        distribution: DISTRIBUTION,
-        conditionedDistribution: CONDITIONED_DISTRIBUTION,
-        failures: FAILURES,
-        pendingTrials: PENDING_TRIALS,
-    };
-}
 
 /**
  * 호출자가 소유한 결정론적 uint32 난수 스트림에 연결하는 상태형 PRD입니다.
@@ -217,7 +222,7 @@ export class PseudoRandomDistribution {
         this.#assertOpen();
         this.#assertNoActiveJob();
         integer(draws, 'draws', 0, MAX_SAFE_INTEGER);
-        captureRandomState(this.#rng);
+        PseudoRandomDistributionRules.captureRandomState(this.#rng);
         return this.#createRollJobCursor({
             totalTrials: draws,
             processedTrials: 0,
@@ -258,9 +263,9 @@ export class PseudoRandomDistribution {
         if (REMAINING_TRIALS !== TOTAL_TRIALS - PROCESSED_TRIALS) {
             throw new RangeError('job state has inconsistent trial counters');
         }
-        const DISTRIBUTION_STATE = parseDistributionState(state.distributionState);
+        const DISTRIBUTION_STATE = PseudoRandomDistributionRules.parseDistributionState(state.distributionState);
         const RNG_STATE = integer(state.rngState, 'rngState', 0, 0xffffffff);
-        captureRandomState(this.#rng);
+        PseudoRandomDistributionRules.captureRandomState(this.#rng);
 
         this.#rng.state = RNG_STATE;
         this.#applyDistributionState(DISTRIBUTION_STATE);
@@ -280,7 +285,7 @@ export class PseudoRandomDistribution {
     setProbability(probability) {
         this.#assertOpen();
         this.#assertNoActiveJob();
-        const NEXT_PROBABILITY = validateProbability(probability);
+        const NEXT_PROBABILITY = PseudoRandomDistributionRules.validateProbability(probability);
         if (NEXT_PROBABILITY === this.#probability) {
             return;
         }
@@ -299,7 +304,7 @@ export class PseudoRandomDistribution {
     restore(state) {
         this.#assertOpen();
         this.#assertNoActiveJob();
-        this.#applyDistributionState(parseDistributionState(state));
+        this.#applyDistributionState(PseudoRandomDistributionRules.parseDistributionState(state));
     }
 
     /** 난수 스트림을 되감지 않고 실패 이력과 표본 대기를 지웁니다. */
@@ -326,13 +331,15 @@ export class PseudoRandomDistribution {
     }
 
     #configureProbability(probability) {
-        const NEXT_PROBABILITY = validateProbability(probability);
-        const COEFFICIENT = coefficientFor(NEXT_PROBABILITY);
+        const NEXT_PROBABILITY = PseudoRandomDistributionRules.validateProbability(probability);
+        const COEFFICIENT = PseudoRandomDistributionRules.coefficientFor(NEXT_PROBABILITY);
         const DISTRIBUTION =
-            NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1 ? createWaitDistribution(COEFFICIENT, 0) : null;
+            NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1
+                ? PseudoRandomDistributionRules.createWaitDistribution(COEFFICIENT, 0)
+                : null;
         const CONDITIONED_DISTRIBUTION =
             NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1 && this.#failures > 0
-                ? createWaitDistribution(COEFFICIENT, this.#failures)
+                ? PseudoRandomDistributionRules.createWaitDistribution(COEFFICIENT, this.#failures)
                 : null;
         this.#probability = NEXT_PROBABILITY;
         this.#coefficient = COEFFICIENT;
@@ -348,7 +355,7 @@ export class PseudoRandomDistribution {
         if (!DISTRIBUTION) {
             throw new Error('conditioned wait distribution is unavailable');
         }
-        const WAIT = sampleWait(DISTRIBUTION, this.#rng);
+        const WAIT = PseudoRandomDistributionRules.sampleWait(DISTRIBUTION, this.#rng);
         if (this.#failures > 0) {
             this.#conditionedDistribution = null;
         }
@@ -412,7 +419,7 @@ export class PseudoRandomDistribution {
                 remainingTrials,
                 successes,
                 distributionState: this.#captureState(),
-                rngState: captureRandomState(this.#rng),
+                rngState: PseudoRandomDistributionRules.captureRandomState(this.#rng),
             });
         const ASSERT_ACTIVE = () => {
             this.#assertOpen();

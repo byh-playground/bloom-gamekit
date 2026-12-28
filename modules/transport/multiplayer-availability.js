@@ -1,60 +1,112 @@
+class MultiplayerAvailabilityRules {
+    /** Interpret a channel relay close without treating unknown failures as expired seats. */
+    static classifyChannelClose(code) {
+        switch (code) {
+            case CHANNEL_JOIN_CLOSE_CODES.versionMismatch:
+                return 'version-mismatch';
+            case CHANNEL_JOIN_CLOSE_CODES.invalidSession:
+                return 'invalid-session';
+            case CHANNEL_JOIN_CLOSE_CODES.retryLater:
+                return 'retry-later';
+            default:
+                return 'connection-lost';
+        }
+    }
+
+    /** Compare the expected wire protocol and optional exact game version. */
+    static matchesMultiplayerVersion(local, remote) {
+        return (
+            typeof local?.protocol === 'string' &&
+            local.protocol.length > 0 &&
+            local.protocol === remote?.protocol &&
+            (local.version === undefined ||
+                (typeof local.version === 'string' && local.version.length > 0 && local.version === remote.version))
+        );
+    }
+
+    static createHttpMultiplayerProbe({ url, fetchImpl = globalThis.fetch } = {}) {
+        const ENDPOINT = new URL(url);
+        if (!['http:', 'https:'].includes(ENDPOINT.protocol) || typeof fetchImpl !== 'function') {
+            throw new TypeError('HTTP multiplayer health URL required');
+        }
+        return async ({ signal }) => {
+            const RESPONSE = await fetchImpl(ENDPOINT.href, {
+                signal,
+                cache: 'no-store',
+                credentials: 'omit',
+                redirect: 'error',
+            });
+            return RESPONSE.ok ? RESPONSE.json() : null;
+        };
+    }
+}
+const CLASSIFY_CHANNEL_CLOSE = MultiplayerAvailabilityRules.classifyChannelClose;
+const MATCHES_MULTIPLAYER_VERSION = MultiplayerAvailabilityRules.matchesMultiplayerVersion;
+const CREATE_HTTP_MULTIPLAYER_PROBE = MultiplayerAvailabilityRules.createHttpMultiplayerProbe;
+export {
+    CLASSIFY_CHANNEL_CLOSE as classifyChannelClose,
+    MATCHES_MULTIPLAYER_VERSION as matchesMultiplayerVersion,
+    CREATE_HTTP_MULTIPLAYER_PROBE as createHttpMultiplayerProbe,
+};
 export const CHANNEL_JOIN_CLOSE_CODES = Object.freeze({
     versionMismatch: 4409,
     invalidSession: 4410,
     retryLater: 1013,
 });
 
-/** Interpret a channel relay close without treating unknown failures as expired seats. */
-export function classifyChannelClose(code) {
-    switch (code) {
-        case CHANNEL_JOIN_CLOSE_CODES.versionMismatch:
-            return 'version-mismatch';
-        case CHANNEL_JOIN_CLOSE_CODES.invalidSession:
-            return 'invalid-session';
-        case CHANNEL_JOIN_CLOSE_CODES.retryLater:
-            return 'retry-later';
-        default:
-            return 'connection-lost';
-    }
-}
-
-/** Compare the expected wire protocol and optional exact game version. */
-export function matchesMultiplayerVersion(local, remote) {
-    return (
-        typeof local?.protocol === 'string' &&
-        local.protocol.length > 0 &&
-        local.protocol === remote?.protocol &&
-        (local.version === undefined ||
-            (typeof local.version === 'string' && local.version.length > 0 && local.version === remote.version))
-    );
-}
-
 // A health probe is a port. Any provider may implement ({ signal }) => report.
-export function createMultiplayerAvailability({ probe, protocol, version, timeoutMs = 2500 } = {}) {
-    if (
-        typeof probe !== 'function' ||
-        typeof protocol !== 'string' ||
-        !protocol ||
-        (version !== undefined && (typeof version !== 'string' || !version)) ||
-        !Number.isFinite(timeoutMs) ||
-        timeoutMs <= 0
-    ) {
-        throw new TypeError('Invalid multiplayer availability options');
-    }
-    let state = Object.freeze({ status: 'idle', canJoin: false });
-    let pending = null;
-    let poll = null;
-    let closed = false;
-    const LISTENERS = new Set();
-    const EXPECTED = { protocol, version };
+export function createMultiplayerAvailability(...args) {
+    return new MultiplayerAvailability().open(...args);
+}
+class MultiplayerAvailability {
+    #probe;
+    #timeoutMs;
+    #state;
+    #pending;
+    #poll;
+    #closed;
+    #listeners;
+    #expected;
+    open({ probe, protocol, version, timeoutMs = 2500 } = {}) {
+        const OWNER = this;
+        this.#probe = probe;
+        this.#timeoutMs = timeoutMs;
 
-    function set(status) {
-        if (state.status === status) {
-            return state;
+        if (
+            typeof this.#probe !== 'function' ||
+            typeof protocol !== 'string' ||
+            !protocol ||
+            (version !== undefined && (typeof version !== 'string' || !version)) ||
+            !Number.isFinite(this.#timeoutMs) ||
+            this.#timeoutMs <= 0
+        ) {
+            throw new TypeError('Invalid multiplayer availability options');
+        }
+        this.#state = Object.freeze({ status: 'idle', canJoin: false });
+        this.#pending = null;
+        this.#poll = null;
+        this.#closed = false;
+        this.#listeners = new Set();
+        this.#expected = { protocol, version };
+
+        return {
+            get state() {
+                return OWNER.#state;
+            },
+            check: this.#check,
+            subscribe: this.#subscribe,
+            start: this.#start,
+            stop: this.#stop,
+            close: this.#close,
+        };
+    }
+    #set(status) {
+        if (this.#state.status === status) {
+            return this.#state;
         }
         const NEXT = Object.freeze({ status, canJoin: status === 'ready' });
-        state = NEXT;
-        for (const LISTENER of LISTENERS) {
+        this.#state = NEXT;
+        for (const LISTENER of this.#listeners) {
             try {
                 LISTENER(NEXT);
             } catch {
@@ -63,29 +115,28 @@ export function createMultiplayerAvailability({ probe, protocol, version, timeou
         }
         return NEXT;
     }
-
-    function check() {
-        if (closed) {
-            return Promise.resolve(state);
+    #check = () => {
+        if (this.#closed) {
+            return Promise.resolve(this.#state);
         }
-        if (pending) {
-            return pending.result;
+        if (this.#pending) {
+            return this.#pending.result;
         }
         const CONTROLLER = new AbortController();
         let timer;
         const CANCEL = () => CONTROLLER.abort();
         const STOPPED = new Promise((resolve) => {
             CONTROLLER.signal.addEventListener('abort', () => resolve('unavailable'), { once: true });
-            timer = setTimeout(CANCEL, timeoutMs);
+            timer = setTimeout(CANCEL, this.#timeoutMs);
         });
         const REPORT = Promise.resolve()
-            .then(() => probe({ signal: CONTROLLER.signal }))
+            .then(() => (0, this.#probe)({ signal: CONTROLLER.signal }))
             .then(
                 (report) => {
                     if (!report || typeof report.protocol !== 'string' || typeof report.available !== 'boolean') {
                         return 'unavailable';
                     }
-                    if (!matchesMultiplayerVersion(EXPECTED, report)) {
+                    if (!MultiplayerAvailabilityRules.matchesMultiplayerVersion(this.#expected, report)) {
                         return 'incompatible';
                     }
                     return report.available ? 'ready' : 'unavailable';
@@ -94,73 +145,48 @@ export function createMultiplayerAvailability({ probe, protocol, version, timeou
             );
         const RESULT = Promise.race([REPORT, STOPPED]).then((status) => {
             clearTimeout(timer);
-            if (pending?.result !== RESULT) {
-                return state;
+            if (this.#pending?.result !== RESULT) {
+                return this.#state;
             }
-            pending = null;
-            return set(status);
+            this.#pending = null;
+            return this.#set(status);
         });
-        pending = { result: RESULT, cancel: CANCEL };
-        if (state.status === 'idle') {
-            set('checking');
+        this.#pending = { result: RESULT, cancel: CANCEL };
+        if (this.#state.status === 'idle') {
+            this.#set('checking');
         }
         return RESULT;
-    }
-
-    function stop() {
-        if (poll !== null) {
-            clearInterval(poll);
-            poll = null;
-        }
-    }
-
-    return {
-        get state() {
-            return state;
-        },
-        check,
-        subscribe(listener) {
-            if (closed || typeof listener !== 'function') {
-                throw new TypeError('Invalid multiplayer availability subscriber');
-            }
-            LISTENERS.add(listener);
-            return () => LISTENERS.delete(listener);
-        },
-        start(intervalMs = 5000) {
-            if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
-                throw new RangeError('Invalid health check interval');
-            }
-            if (closed || poll !== null) {
-                return;
-            }
-            poll = setInterval(check, intervalMs);
-            void check();
-        },
-        stop,
-        close() {
-            closed = true;
-            stop();
-            pending?.cancel();
-            pending = null;
-            const CLOSED = set('closed');
-            LISTENERS.clear();
-            return CLOSED;
-        },
     };
-}
-
-export function createHttpMultiplayerProbe({ url, fetchImpl = globalThis.fetch } = {}) {
-    const ENDPOINT = new URL(url);
-    if (!['http:', 'https:'].includes(ENDPOINT.protocol) || typeof fetchImpl !== 'function') {
-        throw new TypeError('HTTP multiplayer health URL required');
-    }
-    return async ({ signal }) => {
-        const RESPONSE = await fetchImpl(ENDPOINT.href, {
-            signal,
-            cache: 'no-store',
-            credentials: 'omit',
-            redirect: 'error',
-        });
-        return RESPONSE.ok ? RESPONSE.json() : null;
+    #stop = () => {
+        if (this.#poll !== null) {
+            clearInterval(this.#poll);
+            this.#poll = null;
+        }
+    };
+    #subscribe = (listener) => {
+        if (this.#closed || typeof listener !== 'function') {
+            throw new TypeError('Invalid multiplayer availability subscriber');
+        }
+        this.#listeners.add(listener);
+        return () => this.#listeners.delete(listener);
+    };
+    #start = (intervalMs = 5000) => {
+        if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+            throw new RangeError('Invalid health check interval');
+        }
+        if (this.#closed || this.#poll !== null) {
+            return;
+        }
+        this.#poll = setInterval(this.#check, intervalMs);
+        void this.#check();
+    };
+    #close = () => {
+        this.#closed = true;
+        this.#stop();
+        this.#pending?.cancel();
+        this.#pending = null;
+        const CLOSED = this.#set('closed');
+        this.#listeners.clear();
+        return CLOSED;
     };
 }

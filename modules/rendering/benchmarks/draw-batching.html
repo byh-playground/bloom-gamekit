@@ -40,164 +40,184 @@
     import { WebGLDevice, VectorContext } from '/dist/rendering.js';
     import { createVectorActor, createVectorRasterAtlas } from '/dist/vector-assets.js';
     import { createVectorAssetLoader } from '/dist/vector-assets-loader.js';
-    const CANVAS = document.querySelector('#scene');
-    const WIDTH = CANVAS.width;
-    const HEIGHT = CANVAS.height;
-    const SPECIES_URLS = [
-        '/modules/rendering/benchmarks/fixtures/sprout.svg',
-        '/modules/rendering/benchmarks/fixtures/chestnut.svg',
-        '/modules/rendering/benchmarks/fixtures/corn-kernel.svg',
-        '/modules/rendering/benchmarks/fixtures/kidney-bean.svg',
-        '/modules/rendering/benchmarks/fixtures/pea.svg',
-    ];
-    const ACTORS_PER_SPECIES = 50;
-    const WARMUP_FRAMES = 10;
-    const MEASURED_FRAMES = 60;
-    const DEVICE = new WebGLDevice(CANVAS, {
-        alpha: false,
-        antialias: false,
-        preserveDrawingBuffer: true,
-        textureAtlas: { width: 1024, height: 1024, layers: 2 },
-    });
-    const CONTEXT = new VectorContext(DEVICE);
-    const MESHES = CONTEXT.acquireMeshRenderer();
-    const LOADER = createVectorAssetLoader({ maxEntries: 0 });
-    const SPECIES = [];
-    for (const URL of SPECIES_URLS) {
-        const COMPILED = await LOADER.load(URL, { sourcePath: URL.slice(1) });
-        const [, , VIEW_W, VIEW_H] = COMPILED.viewBox;
-        const ATLAS = createVectorRasterAtlas(CONTEXT, COMPILED, {
-            pixelsPerUnit: 192 / Math.max(VIEW_W, VIEW_H),
-            padding: 2,
-        });
-        const PLAYERS = Array.from({ length: ACTORS_PER_SPECIES }, (_unused, index) =>
-            createVectorActor(CONTEXT, COMPILED, {
-                clip: Object.keys(COMPILED.metadata.clips)[0],
-                startedAtMs: -index * 37,
-            }),
-        );
-        SPECIES.push({
-            name: URL.split('/').pop(),
-            compiled: COMPILED,
-            atlas: ATLAS,
-            players: PLAYERS,
-            view: COMPILED.viewBox,
-        });
-    }
-    let seed = 777;
-    const RANDOM = () => {
-        seed = (seed * 1664525 + 1013904223) >>> 0;
-        return seed / 4294967296;
-    };
-    const PLACEMENTS = Array.from({ length: ACTORS_PER_SPECIES * SPECIES.length }, (_unused, index) => ({
-        species: index % SPECIES.length,
-        player: Math.floor(index / SPECIES.length),
-        x: 40 + RANDOM() * (WIDTH - 80),
-        y: 40 + RANDOM() * (HEIGHT - 80),
-    }));
-    const DRAW_FRAME = (timeMs, shapes) => {
-        CONTEXT.beginFrame({ width: WIDTH, height: HEIGHT, clearColor: [0.06, 0.1, 0.14, 1] });
-        const STARTED = performance.now();
-        let raster = 0;
-        let fallbacks = 0;
-        for (const [INDEX, PLACEMENT] of PLACEMENTS.entries()) {
-            const S = SPECIES[PLACEMENT.species];
-            const PLAYER = S.players[PLACEMENT.player];
-            PLAYER.seek(timeMs);
-            const SCALE = 0.35;
-            const RESULT = S.atlas.draw(PLAYER, {
-                matrix: [SCALE, 0, 0, SCALE, PLACEMENT.x, PLACEMENT.y],
+    class RenderingDemo {
+        #width;
+        #height;
+        #device;
+        #context;
+        #meshes;
+        #species;
+        #seed;
+        #placements;
+        async start() {
+            const OWNER = this;
+
+            const CANVAS = document.querySelector('#scene');
+            this.#width = CANVAS.width;
+            this.#height = CANVAS.height;
+            const SPECIES_URLS = [
+                '/modules/rendering/benchmarks/fixtures/sprout.svg',
+                '/modules/rendering/benchmarks/fixtures/chestnut.svg',
+                '/modules/rendering/benchmarks/fixtures/corn-kernel.svg',
+                '/modules/rendering/benchmarks/fixtures/kidney-bean.svg',
+                '/modules/rendering/benchmarks/fixtures/pea.svg',
+            ];
+            const ACTORS_PER_SPECIES = 50;
+            const WARMUP_FRAMES = 10;
+            const MEASURED_FRAMES = 60;
+            this.#device = new WebGLDevice(CANVAS, {
+                alpha: false,
+                antialias: false,
+                preserveDrawingBuffer: true,
+                textureAtlas: { width: 1024, height: 1024, layers: 2 },
             });
-            if (RESULT.backend === 'raster') {
-                raster++;
-            } else {
-                fallbacks++;
+            this.#context = new VectorContext(this.#device);
+            this.#meshes = this.#context.acquireMeshRenderer();
+            const LOADER = createVectorAssetLoader({ maxEntries: 0 });
+            this.#species = [];
+            for (const URL of SPECIES_URLS) {
+                const COMPILED = await LOADER.load(URL, { sourcePath: URL.slice(1) });
+                const [, , VIEW_W, VIEW_H] = COMPILED.viewBox;
+                const ATLAS = createVectorRasterAtlas(this.#context, COMPILED, {
+                    pixelsPerUnit: 192 / Math.max(VIEW_W, VIEW_H),
+                    padding: 2,
+                });
+                const PLAYERS = Array.from({ length: ACTORS_PER_SPECIES }, (_unused, index) =>
+                    createVectorActor(this.#context, COMPILED, {
+                        clip: Object.keys(COMPILED.metadata.clips)[0],
+                        startedAtMs: -index * 37,
+                    }),
+                );
+                this.#species.push({
+                    name: URL.split('/').pop(),
+                    compiled: COMPILED,
+                    atlas: ATLAS,
+                    players: PLAYERS,
+                    view: COMPILED.viewBox,
+                });
             }
-            // Ordinary canvas shapes between the sprites: they must not split the draw.
-            if (shapes && INDEX % Math.ceil(PLACEMENTS.length / shapes) === 0) {
-                CONTEXT.fillStyle = 'rgba(255,200,80,0.6)';
-                CONTEXT.fillRect(PLACEMENT.x - 20, PLACEMENT.y + 12, 40, 6);
-            }
-        }
-        CONTEXT.flush('benchmark');
-        const SUBMIT_MS = performance.now() - STARTED;
-        const MESH_STATS = MESHES.stats();
-        const POSES = MESHES.poseStats();
-        CONTEXT.endFrame();
-        const DEVICE_STATS = DEVICE.stats;
-        return {
-            submitMs: SUBMIT_MS,
-            raster,
-            fallbacks,
-            deviceDrawCalls: DEVICE_STATS.drawCalls,
-            vertices: DEVICE_STATS.vertices,
-            uploadedBytes: DEVICE_STATS.bufferBytes,
-            vectorSubmissions: DEVICE_STATS.vectorSubmissions,
-            spriteRuns: DEVICE_STATS.spriteRuns,
-            poseStats: POSES,
-            meshDraws: MESH_STATS.draws,
-        };
-    };
-    window.drawBatchingBenchmark = {
-        ready: true,
-        actors: PLACEMENTS.length,
-        species: SPECIES.length,
-        // Final-frame pixels, for comparing renderer versions on the same scene.
-        readPixels() {
-            const GL = DEVICE.gl;
-            const PIXELS = new Uint8Array(WIDTH * HEIGHT * 4);
-            GL.readPixels(0, 0, WIDTH, HEIGHT, GL.RGBA, GL.UNSIGNED_BYTE, PIXELS);
-            return Array.from(PIXELS);
-        },
-        run({ shapes = 0 } = {}) {
-            for (let frame = 0; frame < WARMUP_FRAMES; frame++) {
-                DRAW_FRAME(frame * 16, shapes);
-            }
-            const FRAMES = [];
-            for (let frame = 0; frame < MEASURED_FRAMES; frame++) {
-                FRAMES.push(DRAW_FRAME(1000 + frame * 16, shapes));
-            }
-            const SORTED = FRAMES.map((frame) => frame.submitMs).sort((a, b) => a - b);
-            const LAST = FRAMES[FRAMES.length - 1];
-            const RESULT = {
-                actors: PLACEMENTS.length,
-                species: SPECIES.length,
-                shapes,
-                frames: FRAMES.length,
-                glError: DEVICE.gl.getError(),
-                deviceDrawCalls: LAST.deviceDrawCalls,
-                vectorSubmissions: LAST.vectorSubmissions,
-                meshDraws: LAST.meshDraws,
-                spriteRuns: LAST.spriteRuns,
-                uploadedBytes: LAST.uploadedBytes,
-                vertices: LAST.vertices,
-                rasterDraws: LAST.raster,
-                vectorFallbacks: LAST.fallbacks,
-                atlasStats: SPECIES.map((species) => ({
-                    name: species.name,
-                    parts: species.compiled.geometry.partCount,
-                    rasterDraws: species.atlas.stats.rasterDraws,
-                    atlasWidth: species.atlas.stats.atlasWidth,
-                    atlasHeight: species.atlas.stats.atlasHeight,
-                    reason: species.atlas.stats.reason,
-                    fallbackReasons: species.atlas.stats.fallbackReasons,
-                })),
-                poseStats: LAST.poseStats,
-                submitMsP50: SORTED[Math.floor(SORTED.length * 0.5)],
-                submitMsP95: SORTED[Math.floor(SORTED.length * 0.95)],
-                gpuTextureBytes: DEVICE.stats.gpuTextureBytes,
-                renderer: DEVICE.gl.getParameter(DEVICE.gl.RENDERER),
+            this.#seed = 777;
+
+            this.#placements = Array.from({ length: ACTORS_PER_SPECIES * this.#species.length }, (_unused, index) => ({
+                species: index % this.#species.length,
+                player: Math.floor(index / this.#species.length),
+                x: 40 + this.#random() * (this.#width - 80),
+                y: 40 + this.#random() * (this.#height - 80),
+            }));
+
+            window.drawBatchingBenchmark = {
+                ready: true,
+                actors: this.#placements.length,
+                species: this.#species.length,
+                // Final-frame pixels, for comparing renderer versions on the same scene.
+                readPixels() {
+                    const GL = OWNER.#device.gl;
+                    const PIXELS = new Uint8Array(OWNER.#width * OWNER.#height * 4);
+                    GL.readPixels(0, 0, OWNER.#width, OWNER.#height, GL.RGBA, GL.UNSIGNED_BYTE, PIXELS);
+                    return Array.from(PIXELS);
+                },
+                run({ shapes = 0 } = {}) {
+                    for (let frame = 0; frame < WARMUP_FRAMES; frame++) {
+                        OWNER.#drawFrame(frame * 16, shapes);
+                    }
+                    const FRAMES = [];
+                    for (let frame = 0; frame < MEASURED_FRAMES; frame++) {
+                        FRAMES.push(OWNER.#drawFrame(1000 + frame * 16, shapes));
+                    }
+                    const SORTED = FRAMES.map((frame) => frame.submitMs).sort((a, b) => a - b);
+                    const LAST = FRAMES[FRAMES.length - 1];
+                    const RESULT = {
+                        actors: OWNER.#placements.length,
+                        species: OWNER.#species.length,
+                        shapes,
+                        frames: FRAMES.length,
+                        glError: OWNER.#device.gl.getError(),
+                        deviceDrawCalls: LAST.deviceDrawCalls,
+                        vectorSubmissions: LAST.vectorSubmissions,
+                        meshDraws: LAST.meshDraws,
+                        spriteRuns: LAST.spriteRuns,
+                        uploadedBytes: LAST.uploadedBytes,
+                        vertices: LAST.vertices,
+                        rasterDraws: LAST.raster,
+                        vectorFallbacks: LAST.fallbacks,
+                        atlasStats: OWNER.#species.map((species) => ({
+                            name: species.name,
+                            parts: species.compiled.geometry.partCount,
+                            rasterDraws: species.atlas.stats.rasterDraws,
+                            atlasWidth: species.atlas.stats.atlasWidth,
+                            atlasHeight: species.atlas.stats.atlasHeight,
+                            reason: species.atlas.stats.reason,
+                            fallbackReasons: species.atlas.stats.fallbackReasons,
+                        })),
+                        poseStats: LAST.poseStats,
+                        submitMsP50: SORTED[Math.floor(SORTED.length * 0.5)],
+                        submitMsP95: SORTED[Math.floor(SORTED.length * 0.95)],
+                        gpuTextureBytes: OWNER.#device.stats.gpuTextureBytes,
+                        renderer: OWNER.#device.gl.getParameter(OWNER.#device.gl.RENDERER),
+                    };
+                    document.querySelector('#result').textContent = JSON.stringify(RESULT, null, 2);
+                    return RESULT;
+                },
             };
-            document.querySelector('#result').textContent = JSON.stringify(RESULT, null, 2);
-            return RESULT;
-        },
-    };
-    window.addEventListener('pagehide', () => {
-        for (const S of SPECIES) {
-            S.players.forEach((player) => player.dispose());
-            S.atlas.dispose();
+            window.addEventListener('pagehide', () => {
+                for (const S of this.#species) {
+                    S.players.forEach((player) => player.dispose());
+                    S.atlas.dispose();
+                }
+                this.#context.dispose();
+                this.#device.dispose();
+            });
+
+            return;
         }
-        CONTEXT.dispose();
-        DEVICE.dispose();
-    });
+        #random() {
+            this.#seed = (this.#seed * 1664525 + 1013904223) >>> 0;
+            return this.#seed / 4294967296;
+        }
+        #drawFrame(timeMs, shapes) {
+            this.#context.beginFrame({ width: this.#width, height: this.#height, clearColor: [0.06, 0.1, 0.14, 1] });
+            const STARTED = performance.now();
+            let raster = 0;
+            let fallbacks = 0;
+            for (const [INDEX, PLACEMENT] of this.#placements.entries()) {
+                const S = this.#species[PLACEMENT.species];
+                const PLAYER = S.players[PLACEMENT.player];
+                PLAYER.seek(timeMs);
+                const SCALE = 0.35;
+                const RESULT = S.atlas.draw(PLAYER, {
+                    matrix: [SCALE, 0, 0, SCALE, PLACEMENT.x, PLACEMENT.y],
+                });
+                if (RESULT.backend === 'raster') {
+                    raster++;
+                } else {
+                    fallbacks++;
+                }
+                // Ordinary canvas shapes between the sprites: they must not split the draw.
+                if (shapes && INDEX % Math.ceil(this.#placements.length / shapes) === 0) {
+                    this.#context.fillStyle = 'rgba(255,200,80,0.6)';
+                    this.#context.fillRect(PLACEMENT.x - 20, PLACEMENT.y + 12, 40, 6);
+                }
+            }
+            this.#context.flush('benchmark');
+            const SUBMIT_MS = performance.now() - STARTED;
+            const MESH_STATS = this.#meshes.stats();
+            const POSES = this.#meshes.poseStats();
+            this.#context.endFrame();
+            const DEVICE_STATS = this.#device.stats;
+            return {
+                submitMs: SUBMIT_MS,
+                raster,
+                fallbacks,
+                deviceDrawCalls: DEVICE_STATS.drawCalls,
+                vertices: DEVICE_STATS.vertices,
+                uploadedBytes: DEVICE_STATS.bufferBytes,
+                vectorSubmissions: DEVICE_STATS.vectorSubmissions,
+                spriteRuns: DEVICE_STATS.spriteRuns,
+                poseStats: POSES,
+                meshDraws: MESH_STATS.draws,
+            };
+        }
+    }
+
+    await new RenderingDemo().start();
 </script>

@@ -85,6 +85,12 @@ export default [
         },
     },
     {
+        name: 'gamekit/domain-ownership',
+        files: SOURCE_FILES,
+        ignores: ['**/tests/**', '**/fixtures/**'],
+        rules: { 'project/domain-ownership': 'error' },
+    },
+    {
         name: 'gamekit/inline-browser-scripts',
         files: ['modules/**/*.html'],
         plugins: { project: PROJECT_RULES },

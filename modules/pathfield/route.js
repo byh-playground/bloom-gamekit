@@ -4,13 +4,16 @@
 // 저장된 웨이포인트와 인덱스 하나만 읽습니다. 탐색 버퍼는 격자 크기의 타입드 배열을 세대 번호로 재사용합니다.
 import { DIAGONAL_COST, DIRECTION_COST, DIRECTION_COUNT, PathGrid, stepCost } from './grid.js';
 
+class Route {
+    // 칸 (dx, dy)만큼 떨어진 곳까지 장애물이 없고 칸 비용이 모두 1일 때의 걸음 비용(옥타일 거리). 칸 비용은 1 이상이라
+    // 걸음 비용이 직선 10·대각 14 이상이므로 일관된 하한입니다.
+    static octile(dx, dy) {
+        return dx > dy ? 10 * dx + 4 * dy : 10 * dy + 4 * dx;
+    }
+}
+
 const NO_PARENT = -1;
 const MAX_STAMP = 0xffffffff;
-// 칸 (dx, dy)만큼 떨어진 곳까지 장애물이 없고 칸 비용이 모두 1일 때의 걸음 비용(옥타일 거리). 칸 비용은 1 이상이라
-// 걸음 비용이 직선 10·대각 14 이상이므로 일관된 하한입니다.
-function octile(dx, dy) {
-    return dx > dy ? 10 * dx + 4 * dy : 10 * dy + 4 * dx;
-}
 
 /**
  * 격자 하나에 묶인 A* 탐색기입니다. 탐색 버퍼를 들고 있으므로 격자마다 하나 만들어 재사용합니다.
@@ -125,7 +128,7 @@ export class RouteFinder {
             // 모든 칸 비용이 1이면 걸음 비용은 방향만의 함수라(stepCost(d, 1, 1) = DIRECTION_COST[d]) 칸 비용을 읽지 않습니다.
             UNIFORM = GRID.maxCellCost === 1;
         const HEURISTIC = (col, row) =>
-            octile(
+            Route.octile(
                 col < minCol ? minCol - col : col > maxCol ? col - maxCol : 0,
                 row < minRow ? minRow - row : row > maxRow ? row - maxRow : 0,
             );

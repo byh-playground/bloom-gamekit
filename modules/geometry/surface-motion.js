@@ -17,58 +17,61 @@ import {
 import { clamp } from './math.js';
 
 // 월드 경계의 접촉 키. 변 번호 0 왼쪽, 1 오른쪽, 2 위, 3 아래이고 이 순서가 같은 시각 동률·접촉 목록의 순서입니다.
+
+class SurfaceMotionRules {
+    static pushWall(list, distance, nx, ny, key, epsilon) {
+        if (distance <= epsilon) {
+            list.add(nx, ny, -distance, key, 0, null);
+        }
+    }
+
+    static castWall(best, distance, velocity, nx, ny, key) {
+        if (velocity >= -1e-8) {
+            return;
+        }
+        const T = Math.max(0, -distance / velocity);
+        if (T <= 1) {
+            offerContact(best, T, nx, ny, key, null, false);
+        }
+    }
+
+    // 접촉 목록을 키 오름차순으로 안정 정렬합니다(삽입 정렬: 목록은 몇 개뿐이고 새 배열·비교 함수가 없습니다).
+    static sortByKey(list) {
+        const ITEMS = list.items;
+        for (let i = 1; i < list.count; i++) {
+            const C = ITEMS[i],
+                KEY = C.key;
+            let j = i - 1;
+            while (j >= 0 && ITEMS[j].key > KEY) {
+                ITEMS[j + 1] = ITEMS[j];
+                j--;
+            }
+            ITEMS[j + 1] = C;
+        }
+    }
+
+    // keep[i]가 1인 접촉만 앞으로 모읍니다(객체를 맞바꿔 목록이 가진 객체를 잃지 않습니다).
+    static compact(list, keep) {
+        const ITEMS = list.items;
+        let write = 0;
+        for (let i = 0; i < list.count; i++) {
+            if (keep[i] === 1) {
+                if (write !== i) {
+                    const C = ITEMS[write];
+                    ITEMS[write] = ITEMS[i];
+                    ITEMS[i] = C;
+                }
+                write++;
+            }
+        }
+        list.count = write;
+    }
+}
+
 const WALL_LEFT = contactKey(CONTACT_WALL, 0, 0),
     WALL_RIGHT = contactKey(CONTACT_WALL, 0, 1),
     WALL_TOP = contactKey(CONTACT_WALL, 0, 2),
     WALL_BOTTOM = contactKey(CONTACT_WALL, 0, 3);
-
-function pushWall(list, distance, nx, ny, key, epsilon) {
-    if (distance <= epsilon) {
-        list.add(nx, ny, -distance, key, 0, null);
-    }
-}
-
-function castWall(best, distance, velocity, nx, ny, key) {
-    if (velocity >= -1e-8) {
-        return;
-    }
-    const T = Math.max(0, -distance / velocity);
-    if (T <= 1) {
-        offerContact(best, T, nx, ny, key, null, false);
-    }
-}
-
-// 접촉 목록을 키 오름차순으로 안정 정렬합니다(삽입 정렬: 목록은 몇 개뿐이고 새 배열·비교 함수가 없습니다).
-function sortByKey(list) {
-    const ITEMS = list.items;
-    for (let i = 1; i < list.count; i++) {
-        const C = ITEMS[i],
-            KEY = C.key;
-        let j = i - 1;
-        while (j >= 0 && ITEMS[j].key > KEY) {
-            ITEMS[j + 1] = ITEMS[j];
-            j--;
-        }
-        ITEMS[j + 1] = C;
-    }
-}
-
-// keep[i]가 1인 접촉만 앞으로 모읍니다(객체를 맞바꿔 목록이 가진 객체를 잃지 않습니다).
-function compact(list, keep) {
-    const ITEMS = list.items;
-    let write = 0;
-    for (let i = 0; i < list.count; i++) {
-        if (keep[i] === 1) {
-            if (write !== i) {
-                const C = ITEMS[write];
-                ITEMS[write] = ITEMS[i];
-                ITEMS[i] = C;
-            }
-            write++;
-        }
-    }
-    list.count = write;
-}
 
 /** {@link SurfaceMotion#solve}의 결과. 한 번 만들어 재사용합니다. */
 export class MotionResult {
@@ -164,11 +167,11 @@ export class SurfaceMotion {
                 );
             }
         }
-        pushWall(list, x - r, 1, 0, WALL_LEFT, epsilon);
-        pushWall(list, FIELD.width - r - x, -1, 0, WALL_RIGHT, epsilon);
-        pushWall(list, y - r, 0, 1, WALL_TOP, epsilon);
-        pushWall(list, FIELD.height - r - y, 0, -1, WALL_BOTTOM, epsilon);
-        sortByKey(list);
+        SurfaceMotionRules.pushWall(list, x - r, 1, 0, WALL_LEFT, epsilon);
+        SurfaceMotionRules.pushWall(list, FIELD.width - r - x, -1, 0, WALL_RIGHT, epsilon);
+        SurfaceMotionRules.pushWall(list, y - r, 0, 1, WALL_TOP, epsilon);
+        SurfaceMotionRules.pushWall(list, FIELD.height - r - y, 0, -1, WALL_BOTTOM, epsilon);
+        SurfaceMotionRules.sortByKey(list);
         // 이웃한 절벽 조각은 같은 바깥 접평면을 설명하는 일이 많습니다. 앞선(지워진 것 포함) 접촉과 비교합니다.
         const ITEMS = list.items,
             KEEP = this.#keepFor(list.count);
@@ -183,7 +186,7 @@ export class SurfaceMotion {
                 }
             }
         }
-        compact(list, KEEP);
+        SurfaceMotionRules.compact(list, KEEP);
         return list;
     }
 
@@ -266,10 +269,10 @@ export class SurfaceMotion {
         EDGE.key = 0;
         this.#offerCircles(EDGE, x, y, vx, vy, r, ignoreId);
         offerHit(out, EDGE);
-        castWall(out, x - r, vx, 1, 0, WALL_LEFT);
-        castWall(out, FIELD.width - r - x, -vx, -1, 0, WALL_RIGHT);
-        castWall(out, y - r, vy, 0, 1, WALL_TOP);
-        castWall(out, FIELD.height - r - y, -vy, 0, -1, WALL_BOTTOM);
+        SurfaceMotionRules.castWall(out, x - r, vx, 1, 0, WALL_LEFT);
+        SurfaceMotionRules.castWall(out, FIELD.width - r - x, -vx, -1, 0, WALL_RIGHT);
+        SurfaceMotionRules.castWall(out, y - r, vy, 0, 1, WALL_TOP);
+        SurfaceMotionRules.castWall(out, FIELD.height - r - y, -vy, 0, -1, WALL_BOTTOM);
         return out.t !== Infinity;
     }
 
@@ -337,7 +340,7 @@ export class SurfaceMotion {
             for (let i = 0; i < LIST.count; i++) {
                 KEEP[i] = LIST.items[i].depth > QUANTUM ? 1 : 0;
             }
-            compact(LIST, KEEP);
+            SurfaceMotionRules.compact(LIST, KEEP);
             if (!LIST.count) {
                 break;
             }

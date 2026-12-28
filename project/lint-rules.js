@@ -1,36 +1,41 @@
+class LintRules {
+    // Visit binding identifiers only: property names and default values are APIs,
+    // not declarations. This also handles nested destructuring and rest bindings.
+    static visitBindings(pattern, visit) {
+        if (!pattern) {
+            return;
+        }
+        switch (pattern.type) {
+            case 'Identifier':
+                visit(pattern);
+                break;
+            case 'AssignmentPattern':
+                LintRules.visitBindings(pattern.left, visit);
+                break;
+            case 'RestElement':
+                LintRules.visitBindings(pattern.argument, visit);
+                break;
+            case 'ArrayPattern':
+                for (const ELEMENT of pattern.elements) {
+                    LintRules.visitBindings(ELEMENT, visit);
+                }
+                break;
+            case 'ObjectPattern':
+                for (const PROPERTY of pattern.properties) {
+                    LintRules.visitBindings(
+                        PROPERTY.type === 'RestElement' ? PROPERTY.argument : PROPERTY.value,
+                        visit,
+                    );
+                }
+                break;
+        }
+    }
+}
+
 const CONSTANT_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u;
 const VARIABLE_NAME = /^[a-z][A-Za-z0-9]*$/u;
 const PARAMETER_NAME = /^(?:_*[a-z][A-Za-z0-9]*|_+)$/u;
 const CLASS_NAME = /^[A-Z][A-Za-z0-9]*$/u;
-
-// Visit binding identifiers only: property names and default values are APIs,
-// not declarations. This also handles nested destructuring and rest bindings.
-function visitBindings(pattern, visit) {
-    if (!pattern) {
-        return;
-    }
-    switch (pattern.type) {
-        case 'Identifier':
-            visit(pattern);
-            break;
-        case 'AssignmentPattern':
-            visitBindings(pattern.left, visit);
-            break;
-        case 'RestElement':
-            visitBindings(pattern.argument, visit);
-            break;
-        case 'ArrayPattern':
-            for (const ELEMENT of pattern.elements) {
-                visitBindings(ELEMENT, visit);
-            }
-            break;
-        case 'ObjectPattern':
-            for (const PROPERTY of pattern.properties) {
-                visitBindings(PROPERTY.type === 'RestElement' ? PROPERTY.argument : PROPERTY.value, visit);
-            }
-            break;
-    }
-}
 
 const BINDING_NAMES = {
     meta: {
@@ -56,7 +61,7 @@ const BINDING_NAMES = {
             VariableDeclarator(node) {
                 const KIND = node.parent.kind;
                 if (KIND === 'const' || KIND === 'let') {
-                    visitBindings(node.id, (identifier) => {
+                    LintRules.visitBindings(node.id, (identifier) => {
                         checkName(
                             identifier,
                             KIND === 'const' ? CONSTANT_NAME : VARIABLE_NAME,
@@ -67,7 +72,9 @@ const BINDING_NAMES = {
             },
             ':function'(node) {
                 for (const PARAMETER of node.params) {
-                    visitBindings(PARAMETER, (identifier) => checkName(identifier, PARAMETER_NAME, 'parameter'));
+                    LintRules.visitBindings(PARAMETER, (identifier) =>
+                        checkName(identifier, PARAMETER_NAME, 'parameter'),
+                    );
                 }
                 if (node.type === 'FunctionDeclaration') {
                     checkName(node.id, VARIABLE_NAME, 'function');
@@ -141,7 +148,74 @@ const INLINE_SCRIPTS = {
     },
 };
 
+// DEV-003. A public SDK factory may construct its owner, but cannot keep its state.
+class DomainOwnership {
+    static boundary(node, file) {
+        const NAME = node.id?.name;
+        // These entry points are serialized as source, installed by a Worker, or expose
+        // a callable/frozen API. Inspect their implementation in the PR as well.
+        if (
+            (file.endsWith('/modules/pwa/build.js') && NAME === 'serviceWorker') ||
+            (file.endsWith('/modules/transport/worker-websocket.js') && NAME === 'runWorker') ||
+            (file.endsWith('/modules/simulation-host/runtime.js') && NAME === 'installSimulationWorker') ||
+            (file.endsWith('/modules/motion-matching/index.js') && NAME === 'createMotionNetwork') ||
+            (file.endsWith('/modules/simulation-host/packet-transport.js') &&
+                ['createSimulationPacketTransport', 'bindSimulationPacketTransport'].includes(NAME))
+        ) {
+            return true;
+        }
+        const [FIRST] = node.body.body;
+        if (node.body.body.length !== 1 || FIRST.type !== 'ReturnStatement') {
+            return false;
+        }
+        const VALUE = FIRST.argument;
+        return (
+            VALUE?.type === 'NewExpression' ||
+            (VALUE?.type === 'CallExpression' &&
+                VALUE.callee.type === 'MemberExpression' &&
+                VALUE.callee.object.type === 'NewExpression' &&
+                VALUE.callee.property.name === 'open')
+        );
+    }
+
+    static check(context, program) {
+        const FILE = context.filename.replaceAll('\\', '/');
+        for (const ITEM of program.body) {
+            const NODE = ITEM.declaration ?? ITEM;
+            if (NODE.type === 'FunctionDeclaration' && !DomainOwnership.boundary(NODE, FILE)) {
+                context.report({ node: NODE, messageId: 'owner' });
+            }
+            if (NODE.type === 'VariableDeclaration') {
+                for (const DECL of NODE.declarations) {
+                    if (['ArrowFunctionExpression', 'FunctionExpression'].includes(DECL.init?.type)) {
+                        context.report({ node: DECL, messageId: 'owner' });
+                    }
+                }
+            }
+            if (
+                ITEM.type === 'ExportDefaultDeclaration' &&
+                ['ArrowFunctionExpression', 'FunctionExpression'].includes(NODE.type)
+            ) {
+                context.report({ node: NODE, messageId: 'owner' });
+            }
+        }
+    }
+}
+
+const DOMAIN_OWNERSHIP = {
+    meta: {
+        type: 'problem',
+        schema: [],
+        messages: {
+            owner: 'DEV-003: 도메인 함수는 상태 소유자의 instance method 또는 해당 책임의 static method로 구현하세요. 공개 함수 계약은 소유자에 연결하세요.',
+        },
+    },
+    create(context) {
+        return { Program: (node) => DomainOwnership.check(context, node) };
+    },
+};
+
 export default {
-    rules: { 'binding-names': BINDING_NAMES, 'no-hash-pin': NO_HASH_PIN },
+    rules: { 'domain-ownership': DOMAIN_OWNERSHIP, 'binding-names': BINDING_NAMES, 'no-hash-pin': NO_HASH_PIN },
     processors: { 'inline-scripts': INLINE_SCRIPTS },
 };

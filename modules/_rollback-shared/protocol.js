@@ -1,5 +1,119 @@
 import { replayChanges } from './replay-changes.js';
 import { bytes, equalBytes } from '../deterministic/utilities.js';
+
+class RollbackSharedProtocol {
+    /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
+    static beginPacket(type, sequence, tag = 0) {
+        const W = PACKET_WRITER.reset();
+        W.u32(MAGIC);
+        W.u8(PROTOCOL_VERSION);
+        W.u8(type);
+        W.u16(tag);
+        W.u32(sequence);
+        return W;
+    }
+
+    static frameEqual(a, b) {
+        if (!equalBytes(a.input, b.input) || a.commands.length !== b.commands.length) {
+            return false;
+        }
+        for (let i = 0; i < a.commands.length; i++) {
+            if (
+                a.commands[i].sequence !== b.commands[i].sequence ||
+                !equalBytes(a.commands[i].payload, b.commands[i].payload)
+            ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static copyFrame(frame) {
+        return {
+            input: frame.input.slice(),
+            commands: frame.commands.map((c) => ({
+                ...c,
+                payload: c.payload.slice(),
+            })),
+        };
+    }
+
+    // Every live, recovery, replay and diagnostic execution crosses this same boundary.
+    // 호출자는 매번 새 context 리터럴을 넘기므로 inputs 자리에 소유 복사본을 넣어 그대로 넘깁니다.
+    // 어댑터가 받는 frame·command는 항상 새 복사본입니다(키 순서: input, commands, playerId, predicted).
+    static runSimulationFrame(adapter, context) {
+        const SOURCE = context.inputs,
+            INPUTS = new Array(SOURCE.length);
+        for (let i = 0; i < SOURCE.length; i++) {
+            const FRAME = SOURCE[i];
+            INPUTS[i] = {
+                input: FRAME.input.slice(),
+                commands: RollbackSharedProtocol.copyCommands(FRAME.commands),
+                playerId: FRAME.playerId,
+                predicted: !!FRAME.predicted,
+            };
+        }
+        context.inputs = INPUTS;
+        return adapter.step(context);
+    }
+
+    static copyCommands(commands) {
+        const OUT = new Array(commands.length);
+        for (let i = 0; i < commands.length; i++) {
+            OUT[i] = {
+                ...commands[i],
+                payload: commands[i].payload.slice(),
+            };
+        }
+        return OUT;
+    }
+
+    static decodeReplayFrames({ inputChanges, commands, players, inputSize, tick }) {
+        const CURRENT = players.map(() => null);
+        const FRAMES = [];
+        const CHANGES = replayChanges({ inputChanges: bytes(inputChanges), players, inputSize, tick });
+        const READ = () => CHANGES.next().value;
+        let pending = READ();
+        let c = 0;
+        for (let t = 0; t < tick; t++) {
+            while (pending && pending.tick === t) {
+                CURRENT[pending.player] = pending.input;
+                pending = READ();
+            }
+            if (CURRENT.some((x) => !x)) {
+                throw new Error('replay input changes');
+            }
+            const INPUTS = players.map((playerId, i) => ({
+                playerId,
+                input: CURRENT[i],
+                commands: [],
+                predicted: false,
+            }));
+            for (; c < commands.length && commands[c].tick === t; c++) {
+                const { tick: OMITTED_TICK, playerId: PLAYER_ID, ...COMMAND } = commands[c];
+                COMMAND.payload = bytes(COMMAND.payload);
+                INPUTS[players.indexOf(PLAYER_ID)].commands.push(COMMAND);
+            }
+            FRAMES.push({ tick: t, inputs: INPUTS });
+        }
+        if (pending || c !== commands.length) {
+            throw new Error('replay input changes');
+        }
+        return FRAMES;
+    }
+}
+const BEGIN_PACKET = RollbackSharedProtocol.beginPacket;
+const FRAME_EQUAL = RollbackSharedProtocol.frameEqual;
+const COPY_FRAME = RollbackSharedProtocol.copyFrame;
+const RUN_SIMULATION_FRAME = RollbackSharedProtocol.runSimulationFrame;
+const DECODE_REPLAY_FRAMES = RollbackSharedProtocol.decodeReplayFrames;
+export {
+    BEGIN_PACKET as beginPacket,
+    FRAME_EQUAL as frameEqual,
+    COPY_FRAME as copyFrame,
+    RUN_SIMULATION_FRAME as runSimulationFrame,
+    DECODE_REPLAY_FRAMES as decodeReplayFrames,
+};
 export { VERSION } from './version.js';
 // 기존 기록의 형식 식별자입니다. SDK 표시 버전 변경으로 저장 기록을 무효화하지 않습니다.
 export const REPLAY_FORMAT_VERSION = '0.3.0-dev';
@@ -188,67 +302,7 @@ export class Reader {
 // 패킷 작성은 동기적으로 끝나므로(작성 중 송신·재진입 없음) 모듈 하나의 작업 버퍼를 재사용합니다.
 // finish()는 쓴 길이만큼의 새 bytes를 돌려주므로 보관·큐잉해도 다음 패킷과 겹치지 않습니다.
 const PACKET_WRITER = new Writer();
-/** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
-export function beginPacket(type, sequence, tag = 0) {
-    const W = PACKET_WRITER.reset();
-    W.u32(MAGIC);
-    W.u8(PROTOCOL_VERSION);
-    W.u8(type);
-    W.u16(tag);
-    W.u32(sequence);
-    return W;
-}
-export function frameEqual(a, b) {
-    if (!equalBytes(a.input, b.input) || a.commands.length !== b.commands.length) {
-        return false;
-    }
-    for (let i = 0; i < a.commands.length; i++) {
-        if (
-            a.commands[i].sequence !== b.commands[i].sequence ||
-            !equalBytes(a.commands[i].payload, b.commands[i].payload)
-        ) {
-            return false;
-        }
-    }
-    return true;
-}
-export function copyFrame(frame) {
-    return {
-        input: frame.input.slice(),
-        commands: frame.commands.map((c) => ({
-            ...c,
-            payload: c.payload.slice(),
-        })),
-    };
-}
-// Every live, recovery, replay and diagnostic execution crosses this same boundary.
-// 호출자는 매번 새 context 리터럴을 넘기므로 inputs 자리에 소유 복사본을 넣어 그대로 넘깁니다.
-// 어댑터가 받는 frame·command는 항상 새 복사본입니다(키 순서: input, commands, playerId, predicted).
-export function runSimulationFrame(adapter, context) {
-    const SOURCE = context.inputs,
-        INPUTS = new Array(SOURCE.length);
-    for (let i = 0; i < SOURCE.length; i++) {
-        const FRAME = SOURCE[i];
-        INPUTS[i] = {
-            input: FRAME.input.slice(),
-            commands: copyCommands(FRAME.commands),
-            playerId: FRAME.playerId,
-            predicted: !!FRAME.predicted,
-        };
-    }
-    context.inputs = INPUTS;
-    return adapter.step(context);
-}
-function copyCommands(commands) {
-    const OUT = new Array(commands.length);
-    for (let i = 0; i < commands.length; i++) {
-        OUT[i] = {
-            ...commands[i],
-            payload: commands[i].payload.slice(),
-        };
-    }
-    return OUT;
-}
+
 // Replay input log: only ticks where a player's input bytes change. Each entry is
 // [unsigned LEB128 tick delta][player index][inputSize bytes]; every player has an
 // entry at tick 0. Commands are rare and stay as a list with their local tick.
@@ -332,32 +386,4 @@ export class ReplayLog {
         }
         return { inputChanges: this._bytes.slice(0, length), commands: COMMANDS };
     }
-}
-export function decodeReplayFrames({ inputChanges, commands, players, inputSize, tick }) {
-    const CURRENT = players.map(() => null);
-    const FRAMES = [];
-    const CHANGES = replayChanges({ inputChanges: bytes(inputChanges), players, inputSize, tick });
-    const READ = () => CHANGES.next().value;
-    let pending = READ();
-    let c = 0;
-    for (let t = 0; t < tick; t++) {
-        while (pending && pending.tick === t) {
-            CURRENT[pending.player] = pending.input;
-            pending = READ();
-        }
-        if (CURRENT.some((x) => !x)) {
-            throw new Error('replay input changes');
-        }
-        const INPUTS = players.map((playerId, i) => ({ playerId, input: CURRENT[i], commands: [], predicted: false }));
-        for (; c < commands.length && commands[c].tick === t; c++) {
-            const { tick: OMITTED_TICK, playerId: PLAYER_ID, ...COMMAND } = commands[c];
-            COMMAND.payload = bytes(COMMAND.payload);
-            INPUTS[players.indexOf(PLAYER_ID)].commands.push(COMMAND);
-        }
-        FRAMES.push({ tick: t, inputs: INPUTS });
-    }
-    if (pending || c !== commands.length) {
-        throw new Error('replay input changes');
-    }
-    return FRAMES;
 }

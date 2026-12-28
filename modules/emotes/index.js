@@ -20,38 +20,93 @@ const CSS = `
 .gk-emotes img,.gk-emote-bubble img{width:44px;height:44px;object-fit:contain}
 `;
 /** controls와 anchorFor가 가리키는 자리는 게임이 배치합니다. renderIcon(item, {target, playerId})은 매번 새 노드 또는 문자열을 반환합니다. */
-export function mountEmotes({
-    controls,
-    anchorFor,
-    durationMs = 1500,
-    items = DEFAULT_EMOTES,
-    renderIcon = (item) => item.icon,
-    ...options
-}) {
-    if (!Number.isFinite(durationMs) || durationMs <= 0) {
-        throw new RangeError('Invalid durationMs');
+export function mountEmotes(options, ...args) {
+    return new Emotes().open(options, ...args);
+}
+class Emotes {
+    #anchorFor;
+    #durationMs;
+    #renderIcon;
+    #active;
+    #root;
+    #session;
+    #timer;
+    #toggle;
+    #mute;
+    #wheel;
+    open({
+        controls,
+        anchorFor,
+        durationMs = 1500,
+        items = DEFAULT_EMOTES,
+        renderIcon = (item) => item.icon,
+        ...options
+    }) {
+        const OWNER = this;
+        this.#anchorFor = anchorFor;
+        this.#durationMs = durationMs;
+        this.#renderIcon = renderIcon;
+
+        if (!Number.isFinite(this.#durationMs) || this.#durationMs <= 0) {
+            throw new RangeError('Invalid durationMs');
+        }
+        this.#active = new Map();
+        this.#root = document.createElement('div');
+        this.#root.className = 'gk-emotes';
+        const STYLE = document.createElement('style');
+        STYLE.textContent = CSS;
+        const PANEL = document.createElement('div');
+        PANEL.setAttribute('role', 'group');
+        PANEL.setAttribute('aria-label', '반응 선택');
+        this.#session = createEmotes({ ...options, items, onShow: this.#show, onHide: this.#hide });
+
+        this.#toggle = this.#button('이모티콘', '💬');
+        this.#toggle.dataset.emotes = 'toggle';
+        this.#toggle.setAttribute('aria-expanded', 'false');
+        PANEL.hidden = true;
+        this.#mute = this.#button('상대 반응 숨기기', '🔔', () => this.#setMuted(!this.#session.muted));
+        this.#mute.dataset.emotes = 'mute';
+
+        for (const ITEM of items) {
+            const CHOICE = this.#button(
+                ITEM.label,
+                (0, this.#renderIcon)(ITEM, { target: 'wheel', playerId: options.localId }),
+                () => this.#play(ITEM.id),
+            );
+            CHOICE.dataset.emote = ITEM.id;
+            PANEL.append(CHOICE);
+        }
+        this.#root.append(STYLE, this.#toggle, PANEL, this.#mute);
+        this.#root.addEventListener('pointerdown', (event) => event.stopPropagation());
+        this.#root.addEventListener('click', (event) => event.stopPropagation());
+        this.#wheel = installWheel(this.#toggle, PANEL, Array.from(PANEL.children), (index) =>
+            this.#play(items[index].id),
+        );
+        this.#setMuted(false);
+        controls.append(this.#root);
+
+        return {
+            play: this.#play,
+            receive: this.#session.receive,
+            setMuted: this.#setMuted,
+            get muted() {
+                return OWNER.#session.muted;
+            },
+            remainingMs: this.#session.remainingMs,
+            destroy: this.#destroy,
+        };
     }
-    const ACTIVE = new Map();
-    const ROOT = document.createElement('div');
-    ROOT.className = 'gk-emotes';
-    const STYLE = document.createElement('style');
-    STYLE.textContent = CSS;
-    const PANEL = document.createElement('div');
-    PANEL.setAttribute('role', 'group');
-    PANEL.setAttribute('aria-label', '반응 선택');
-    const SESSION = createEmotes({ ...options, items, onShow: show, onHide: hide });
-    let timer;
-    function hide(id) {
-        const ENTRY = ACTIVE.get(id);
+    #hide = (id) => {
+        const ENTRY = this.#active.get(id);
         if (ENTRY) {
             clearTimeout(ENTRY.timer);
             ENTRY.bubble.remove();
-            ACTIVE.delete(id);
+            this.#active.delete(id);
         }
-    }
-    function show(id, item) {
-        hide(id);
-        const ANCHOR = anchorFor(id);
+    };
+    #show = (id, item) => {
+        this.#hide(id);
+        const ANCHOR = (0, this.#anchorFor)(id);
         if (!ANCHOR) {
             return;
         }
@@ -60,7 +115,7 @@ export function mountEmotes({
         BUBBLE.dataset.emote = item.id;
         BUBBLE.setAttribute('role', 'img');
         BUBBLE.setAttribute('aria-label', item.label);
-        BUBBLE.append(renderIcon(item, { target: 'bubble', playerId: id }));
+        BUBBLE.append((0, this.#renderIcon)(item, { target: 'bubble', playerId: id }));
         ANCHOR.append(BUBBLE);
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
             BUBBLE.animate(
@@ -72,9 +127,9 @@ export function mountEmotes({
                 { duration: 260, easing: 'ease-out' },
             );
         }
-        ACTIVE.set(id, { bubble: BUBBLE, timer: setTimeout(() => hide(id), durationMs) });
-    }
-    function button(label, icon, action) {
+        this.#active.set(id, { bubble: BUBBLE, timer: setTimeout(() => this.#hide(id), this.#durationMs) });
+    };
+    #button(label, icon, action) {
         const NODE = document.createElement('button');
         NODE.type = 'button';
         NODE.title = label;
@@ -85,60 +140,31 @@ export function mountEmotes({
         }
         return NODE;
     }
-    const TOGGLE = button('이모티콘', '💬');
-    TOGGLE.dataset.emotes = 'toggle';
-    TOGGLE.setAttribute('aria-expanded', 'false');
-    PANEL.hidden = true;
-    const MUTE = button('상대 반응 숨기기', '🔔', () => setMuted(!SESSION.muted));
-    MUTE.dataset.emotes = 'mute';
-    function setMuted(value) {
-        SESSION.setMuted(value);
-        MUTE.setAttribute('aria-pressed', String(SESSION.muted));
-        MUTE.textContent = SESSION.muted ? '🔕' : '🔔';
-    }
-    function updateCooldown() {
-        clearTimeout(timer);
-        const REMAINING = SESSION.remainingMs();
-        TOGGLE.disabled = REMAINING > 0;
+    #setMuted = (value) => {
+        this.#session.setMuted(value);
+        this.#mute.setAttribute('aria-pressed', String(this.#session.muted));
+        this.#mute.textContent = this.#session.muted ? '🔕' : '🔔';
+    };
+    #updateCooldown = () => {
+        clearTimeout(this.#timer);
+        const REMAINING = this.#session.remainingMs();
+        this.#toggle.disabled = REMAINING > 0;
         if (REMAINING > 0) {
-            timer = setTimeout(updateCooldown, Math.ceil(REMAINING));
+            this.#timer = setTimeout(this.#updateCooldown, Math.ceil(REMAINING));
         }
-    }
-    function play(id) {
-        if (!SESSION.play(id)) {
+    };
+    #play = (id) => {
+        if (!this.#session.play(id)) {
             return false;
         }
-        WHEEL.close();
-        updateCooldown();
+        this.#wheel.close();
+        this.#updateCooldown();
         return true;
-    }
-    for (const ITEM of items) {
-        const CHOICE = button(ITEM.label, renderIcon(ITEM, { target: 'wheel', playerId: options.localId }), () =>
-            play(ITEM.id),
-        );
-        CHOICE.dataset.emote = ITEM.id;
-        PANEL.append(CHOICE);
-    }
-    ROOT.append(STYLE, TOGGLE, PANEL, MUTE);
-    ROOT.addEventListener('pointerdown', (event) => event.stopPropagation());
-    ROOT.addEventListener('click', (event) => event.stopPropagation());
-    const WHEEL = installWheel(TOGGLE, PANEL, Array.from(PANEL.children), (index) => play(items[index].id));
-    setMuted(false);
-    controls.append(ROOT);
-    function destroy() {
-        WHEEL.destroy();
-        clearTimeout(timer);
-        SESSION.destroy();
-        ROOT.remove();
-    }
-    return {
-        play,
-        receive: SESSION.receive,
-        setMuted,
-        get muted() {
-            return SESSION.muted;
-        },
-        remainingMs: SESSION.remainingMs,
-        destroy,
+    };
+    #destroy = () => {
+        this.#wheel.destroy();
+        clearTimeout(this.#timer);
+        this.#session.destroy();
+        this.#root.remove();
     };
 }

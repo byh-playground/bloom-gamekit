@@ -290,1168 +290,1285 @@
     <script type="module">
         import { createBudgetedScheduler } from '../../../dist/work-scheduler.js';
         import { FrameMetrics } from '../../../dist/debug-tools.js';
+        class WorkSchedulerPacingDemo {
+            #scheduler;
+            #frameMetrics;
+            #actors;
+            #candidates;
+            #tick;
+            start() {
+                this.#scheduler = createBudgetedScheduler({
+                    unitsPerTick: 7,
+                    quantumUnits: 1,
+                });
+                this.#frameMetrics = new FrameMetrics({
+                    capacity: 30,
+                    counters: ['search.units', 'search.waitTicks', 'search.budgetExhausted'],
+                });
+                this.#actors = [
+                    { id: 'low', generation: 1, alive: true, priority: 0, cursor: 0, target: null },
+                    { id: 'standard', generation: 1, alive: true, priority: 1, cursor: 0, target: null },
+                    { id: 'urgent', generation: 1, alive: true, priority: 2, cursor: 0, target: null },
+                ];
+                this.#candidates = Array.from({ length: 30 }, (_, index) => ({
+                    id: 'candidate-' + index,
+                    matches: index === 13,
+                }));
+                this.#tick = 0;
 
-        const SCHEDULER = createBudgetedScheduler({
-                unitsPerTick: 7,
-                quantumUnits: 1,
-            }),
-            FRAME_METRICS = new FrameMetrics({
-                capacity: 30,
-                counters: ['search.units', 'search.waitTicks', 'search.budgetExhausted'],
-            }),
-            ACTORS = [
-                { id: 'low', generation: 1, alive: true, priority: 0, cursor: 0, target: null },
-                { id: 'standard', generation: 1, alive: true, priority: 1, cursor: 0, target: null },
-                { id: 'urgent', generation: 1, alive: true, priority: 2, cursor: 0, target: null },
-            ],
-            CANDIDATES = Array.from({ length: 30 }, (_, index) => ({
-                id: 'candidate-' + index,
-                matches: index === 13,
-            }));
-        let tick = 0;
+                for (const ACTOR of this.#actors) {
+                    this.#enqueueActor(ACTOR);
+                }
 
-        function enqueueActor(actor) {
-            const KEY = actor.id + ':' + actor.generation;
-            SCHEDULER.enqueue({
-                key: KEY,
-                owner: actor,
-                priority: actor.priority,
-                isValid: () => actor.alive && actor.generation === 1,
-                step({ maxUnits }) {
-                    let unitsUsed = 0;
-                    while (unitsUsed < maxUnits && actor.cursor < CANDIDATES.length) {
-                        const CANDIDATE = CANDIDATES[actor.cursor++];
-                        if (CANDIDATE.matches) {
-                            actor.target = CANDIDATE.id;
-                        }
-                        unitsUsed++;
-                    }
-                    return {
-                        done: actor.cursor >= CANDIDATES.length,
-                        unitsUsed,
-                        result: actor.target,
-                    };
-                },
-                onComplete({ result }) {
-                    if (actor.alive) {
-                        actor.target = result;
-                    }
-                },
-            });
-        }
-
-        for (const ACTOR of ACTORS) {
-            enqueueActor(ACTOR);
-        }
-
-        function render() {
-            const METRICS = SCHEDULER.metrics,
-                FRAME = FRAME_METRICS.snapshot({ limit: 4 });
-            document.querySelector('#output').textContent = JSON.stringify(
-                {
-                    tick: tick,
-                    actors: ACTORS.map((actor) => ({
-                        id: actor.id,
-                        alive: actor.alive,
-                        inspectedCandidates: actor.cursor,
-                        target: actor.target,
-                    })),
-                    scheduler: METRICS,
-                    recentFrameMetrics: FRAME.frames.map((frame) => frame.counts),
-                },
-                null,
-                2,
-            );
-        }
-
-        document.querySelector('#tick').addEventListener('click', () => {
-            tick++;
-            FRAME_METRICS.beginFrame(performance.now());
-            SCHEDULER.tick(tick);
-            const METRICS = SCHEDULER.metrics;
-            FRAME_METRICS.count('search.units', METRICS.lastTickUnits);
-            FRAME_METRICS.count('search.waitTicks', METRICS.lastTickWaitingTicks);
-            FRAME_METRICS.count('search.budgetExhausted', Number(METRICS.lastTickBudgetExhausted));
-            FRAME_METRICS.endFrame();
-            render();
-        });
-        document.querySelector('#delete').addEventListener('click', () => {
-            const LOW_ACTOR = ACTORS[0];
-            LOW_ACTOR.alive = false;
-            SCHEDULER.cancelOwner(LOW_ACTOR);
-            render();
-        });
-        addEventListener(
-            'pagehide',
-            () => {
-                SCHEDULER.dispose();
-            },
-            { once: true },
-        );
-        render();
-    </script>
-    <script type="module">
-        import { BehaviorTree, StateMachine, action, guard, selector } from '../../../dist/behavior.js';
-
-        // 수치는 이 예제의 것입니다. 거리 단위는 화면 칸, 시간 단위는 논리 tick입니다.
-        const ATTACKS = {
-                slam: { reach: 40, windup: 2, cooldown: 0, move: 0 },
-                charge: { reach: 200, windup: 2, cooldown: 8, move: 60 },
-            },
-            WALK = 15,
-            // 공격 하나의 단계. 현재 단계는 공격 레코드의 phase 필드입니다.
-            PHASES = new StateMachine({
-                field: 'phase',
-                initial: 'windup',
-                states: {
-                    windup: {
-                        to: ['active'],
-                        update: (attack) => (attack.elapsed >= ATTACKS[attack.id].windup ? 'active' : null),
+                document.querySelector('#tick').addEventListener('click', () => {
+                    this.#tick++;
+                    this.#frameMetrics.beginFrame(performance.now());
+                    this.#scheduler.tick(this.#tick);
+                    const METRICS = this.#scheduler.metrics;
+                    this.#frameMetrics.count('search.units', METRICS.lastTickUnits);
+                    this.#frameMetrics.count('search.waitTicks', METRICS.lastTickWaitingTicks);
+                    this.#frameMetrics.count('search.budgetExhausted', Number(METRICS.lastTickBudgetExhausted));
+                    this.#frameMetrics.endFrame();
+                    this.#render();
+                });
+                document.querySelector('#delete').addEventListener('click', () => {
+                    const LOW_ACTOR = this.#actors[0];
+                    LOW_ACTOR.alive = false;
+                    this.#scheduler.cancelOwner(LOW_ACTOR);
+                    this.#render();
+                });
+                addEventListener(
+                    'pagehide',
+                    () => {
+                        this.#scheduler.dispose();
                     },
-                    active: {
-                        to: ['recover'],
-                        enter(attack, boss) {
-                            attack.elapsed = 0;
-                            boss.cooldowns[attack.id] = ATTACKS[attack.id].cooldown;
-                        },
-                        update(attack, boss) {
-                            const LEFT = boss.enemyX - boss.x - ATTACKS.slam.reach / 2;
-                            boss.x += Math.max(0, Math.min(ATTACKS[attack.id].move, LEFT));
-                            return 'recover';
-                        },
-                    },
-                    recover: {
-                        to: [],
-                        enter: (attack) => (attack.elapsed = 0),
-                        update(attack, boss) {
-                            if (attack.elapsed >= 1) {
-                                boss.attack = null;
+                    { once: true },
+                );
+                this.#render();
+
+                return;
+            }
+            #enqueueActor = (actor) => {
+                const OWNER = this;
+                const KEY = actor.id + ':' + actor.generation;
+                this.#scheduler.enqueue({
+                    key: KEY,
+                    owner: actor,
+                    priority: actor.priority,
+                    isValid: () => actor.alive && actor.generation === 1,
+                    step({ maxUnits }) {
+                        let unitsUsed = 0;
+                        while (unitsUsed < maxUnits && actor.cursor < OWNER.#candidates.length) {
+                            const CANDIDATE = OWNER.#candidates[actor.cursor++];
+                            if (CANDIDATE.matches) {
+                                actor.target = CANDIDATE.id;
                             }
-                        },
+                            unitsUsed++;
+                        }
+                        return {
+                            done: actor.cursor >= OWNER.#candidates.length,
+                            unitsUsed,
+                            result: actor.target,
+                        };
                     },
-                },
-            }),
-            BOSS = { x: 10, enemyX: 190, cooldowns: { slam: 0, charge: 0 }, attack: null },
-            DISTANCE = (boss) => boss.enemyX - boss.x,
-            CAN = (boss, id) => boss.cooldowns[id] <= 0 && DISTANCE(boss) <= ATTACKS[id].reach,
-            START = (boss, id) => {
-                boss.attack = { id, phase: PHASES.initial, elapsed: 0 };
-                return true;
-            },
-            // 보스가 비었을 때 할 일. 위에서부터 처음으로 차례를 가져간 행동 하나가 이번 tick의 결정입니다.
-            BOSS_TURN = new BehaviorTree(
-                selector('boss', [
-                    guard(
-                        'attacking',
-                        (boss) => !!boss.attack,
-                        action('continue attack', () => true),
-                    ),
-                    guard(
-                        'slam in reach',
-                        (boss) => CAN(boss, 'slam'),
-                        action('slam', (boss) => START(boss, 'slam')),
-                    ),
-                    guard(
-                        'charge ready and in reach',
-                        (boss) => CAN(boss, 'charge'),
-                        action('charge', (boss) => START(boss, 'charge')),
-                    ),
-                    action('walk', (boss) => {
-                        boss.x += Math.min(WALK, Math.max(0, DISTANCE(boss) - ATTACKS.slam.reach / 2));
-                        return true;
-                    }),
-                ]),
-            );
-        let tick = 0,
-            decided = null;
-
-        function step() {
-            tick++;
-            for (const ID of Object.keys(BOSS.cooldowns)) {
-                BOSS.cooldowns[ID] = Math.max(0, BOSS.cooldowns[ID] - 1);
-            }
-            decided = BOSS_TURN.decide(BOSS);
-            if (BOSS.attack) {
-                BOSS.attack.elapsed++;
-                PHASES.update(BOSS.attack, BOSS);
-            }
-            render();
-        }
-
-        function render() {
-            document.querySelector('#boss-dot').setAttribute('cx', String(BOSS.x));
-            document.querySelector('#enemy-dot').setAttribute('cx', String(BOSS.enemyX));
-            document.querySelector('#behavior-output').textContent = JSON.stringify(
-                {
-                    tick,
-                    decided,
-                    distance: DISTANCE(BOSS),
-                    attack: BOSS.attack && { id: BOSS.attack.id, phase: BOSS.attack.phase },
-                    cooldowns: BOSS.cooldowns,
-                    tree: BOSS_TURN.describe(),
-                },
-                null,
-                2,
-            );
-        }
-
-        function place(x) {
-            BOSS.x = 10;
-            BOSS.enemyX = x;
-            render();
-        }
-
-        document.querySelector('#behavior-tick').addEventListener('click', step);
-        document.querySelector('#behavior-near').addEventListener('click', () => place(40));
-        document.querySelector('#behavior-far').addEventListener('click', () => place(190));
-        window.behaviorExample = { step, place, boss: BOSS };
-        render();
-
-        // 탭. 주소로 같은 탭을 다시 엽니다. 예: #tab=behavior
-        const TABS = [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.id.slice('tab-'.length));
-        function selectTab(name) {
-            for (const TAB of TABS) {
-                document.querySelector('#tab-' + TAB).setAttribute('aria-selected', String(TAB === name));
-                document.querySelector('#panel-' + TAB).hidden = TAB !== name;
-            }
-        }
-        for (const TAB of TABS) {
-            document.querySelector('#tab-' + TAB).addEventListener('click', () => selectTab(TAB));
-        }
-        const PARAMS = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
-        if (TABS.includes(PARAMS.get('tab'))) {
-            selectTab(PARAMS.get('tab'));
-        }
-    </script>
-    <script type="module">
-        import { MotionResult, ObstacleField, SurfaceMotion } from '../../../dist/geometry.js';
-
-        // 장면은 이 예제의 것입니다. 단위는 화면 칸, 좌표는 캔버스(480×320) 그대로입니다.
-        const WORLD = { width: 480, height: 320 },
-            RADIUS = 12,
-            START = { x: 40, y: 160 },
-            FIELD = new ObstacleField({
-                ...WORLD,
-                fixedPoint: 100,
-                polygons: [
-                    // 위에서 늘어진 벽(아래쪽이 열려 있음)과 바위
-                    {
-                        id: 'wall',
-                        points: [
-                            { x: 200, y: 0 },
-                            { x: 230, y: 0 },
-                            { x: 230, y: 220 },
-                            { x: 200, y: 220 },
-                        ],
+                    onComplete({ result }) {
+                        if (actor.alive) {
+                            actor.target = result;
+                        }
                     },
-                    {
-                        id: 'rock',
-                        points: [
-                            { x: 90, y: 236 },
-                            { x: 150, y: 296 },
-                            { x: 70, y: 300 },
-                        ],
-                    },
-                ],
-                // 원 장애물 id는 정수(접촉 키의 장애물 번호)입니다.
-                circles: [{ id: 1, x: 340, y: 250, r: 26 }],
-            }),
-            MOTION = new SurfaceMotion(FIELD),
-            // 결과는 방식마다 하나씩 만들어 재사용합니다. 동률 순위의 입력(tieKey)은 정수입니다.
-            MOVER_TIE_KEY = 1,
-            MODES = { stop: '#e0a458', project: '#7fc97f', steer: '#6cb2e8' },
-            CANVAS = document.querySelector('#geometry-canvas'),
-            CONTEXT = CANVAS.getContext('2d'),
-            STATE = {
-                mover: { ...START },
-                target: { x: 440, y: 200 },
-                mode: 'steer',
-                results: { stop: new MotionResult(), project: new MotionResult(), steer: new MotionResult() },
+                });
             };
-
-        function solveAll() {
-            for (const MODE of Object.keys(MODES)) {
-                MOTION.solve(
-                    STATE.mover.x,
-                    STATE.mover.y,
-                    STATE.target.x,
-                    STATE.target.y,
-                    RADIUS,
+            #render() {
+                const METRICS = this.#scheduler.metrics,
+                    FRAME = this.#frameMetrics.snapshot({ limit: 4 });
+                document.querySelector('#output').textContent = JSON.stringify(
+                    {
+                        tick: this.#tick,
+                        actors: this.#actors.map((actor) => ({
+                            id: actor.id,
+                            alive: actor.alive,
+                            inspectedCandidates: actor.cursor,
+                            target: actor.target,
+                        })),
+                        scheduler: METRICS,
+                        recentFrameMetrics: FRAME.frames.map((frame) => frame.counts),
+                    },
                     null,
-                    MODE,
-                    MOVER_TIE_KEY,
-                    STATE.results[MODE],
+                    2,
                 );
             }
         }
 
-        function circle(x, y, r, fill, stroke, width = 2) {
-            CONTEXT.beginPath();
-            CONTEXT.arc(x, y, r, 0, Math.PI * 2);
-            if (fill) {
-                CONTEXT.fillStyle = fill;
-                CONTEXT.fill();
-            }
-            CONTEXT.strokeStyle = stroke;
-            CONTEXT.lineWidth = width;
-            CONTEXT.stroke();
-        }
+        new WorkSchedulerPacingDemo().start();
+    </script>
+    <script type="module">
+        import { BehaviorTree, StateMachine, action, guard, selector } from '../../../dist/behavior.js';
+        class WorkSchedulerSchedulingDemo {
+            #phases;
+            #boss;
+            #distance;
+            #bossTurn;
+            #tick;
+            #decided;
+            #tabs;
+            start() {
+                // 수치는 이 예제의 것입니다. 거리 단위는 화면 칸, 시간 단위는 논리 tick입니다.
+                const ATTACKS = {
+                    slam: { reach: 40, windup: 2, cooldown: 0, move: 0 },
+                    charge: { reach: 200, windup: 2, cooldown: 8, move: 60 },
+                };
+                const WALK = 15;
+                this.#phases = new StateMachine({
+                    field: 'phase',
+                    initial: 'windup',
+                    states: {
+                        windup: {
+                            to: ['active'],
+                            update: (attack) => (attack.elapsed >= ATTACKS[attack.id].windup ? 'active' : null),
+                        },
+                        active: {
+                            to: ['recover'],
+                            enter(attack, boss) {
+                                attack.elapsed = 0;
+                                boss.cooldowns[attack.id] = ATTACKS[attack.id].cooldown;
+                            },
+                            update(attack, boss) {
+                                const LEFT = boss.enemyX - boss.x - ATTACKS.slam.reach / 2;
+                                boss.x += Math.max(0, Math.min(ATTACKS[attack.id].move, LEFT));
+                                return 'recover';
+                            },
+                        },
+                        recover: {
+                            to: [],
+                            enter: (attack) => (attack.elapsed = 0),
+                            update(attack, boss) {
+                                if (attack.elapsed >= 1) {
+                                    boss.attack = null;
+                                }
+                            },
+                        },
+                    },
+                });
+                this.#boss = { x: 10, enemyX: 190, cooldowns: { slam: 0, charge: 0 }, attack: null };
+                this.#distance = (boss) => boss.enemyX - boss.x;
+                const CAN = (boss, id) => boss.cooldowns[id] <= 0 && this.#distance(boss) <= ATTACKS[id].reach;
+                const START = (boss, id) => {
+                    boss.attack = { id, phase: this.#phases.initial, elapsed: 0 };
+                    return true;
+                };
+                this.#bossTurn = new BehaviorTree(
+                    selector('boss', [
+                        guard(
+                            'attacking',
+                            (boss) => !!boss.attack,
+                            action('continue attack', () => true),
+                        ),
+                        guard(
+                            'slam in reach',
+                            (boss) => CAN(boss, 'slam'),
+                            action('slam', (boss) => START(boss, 'slam')),
+                        ),
+                        guard(
+                            'charge ready and in reach',
+                            (boss) => CAN(boss, 'charge'),
+                            action('charge', (boss) => START(boss, 'charge')),
+                        ),
+                        action('walk', (boss) => {
+                            boss.x += Math.min(WALK, Math.max(0, this.#distance(boss) - ATTACKS.slam.reach / 2));
+                            return true;
+                        }),
+                    ]),
+                );
+                this.#tick = 0;
+                this.#decided = null;
 
-        function draw() {
-            CONTEXT.clearRect(0, 0, WORLD.width, WORLD.height);
-            for (const POLYGON of FIELD.polygons.items) {
-                CONTEXT.beginPath();
-                POLYGON.points.forEach((p, i) => (i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y)));
-                CONTEXT.closePath();
-                CONTEXT.fillStyle = '#2a3d49';
-                CONTEXT.fill();
-                CONTEXT.strokeStyle = '#6b8594';
-                CONTEXT.lineWidth = 2;
-                CONTEXT.stroke();
-            }
-            for (const CIRCLE of FIELD.circles) {
-                circle(CIRCLE.x, CIRCLE.y, CIRCLE.r, '#3d3a2a', '#a39a5c');
-            }
-            // 목표까지의 직선과 목표
-            CONTEXT.setLineDash([6, 6]);
-            CONTEXT.strokeStyle = '#aebfc6';
-            CONTEXT.lineWidth = 1;
-            CONTEXT.beginPath();
-            CONTEXT.moveTo(STATE.mover.x, STATE.mover.y);
-            CONTEXT.lineTo(STATE.target.x, STATE.target.y);
-            CONTEXT.stroke();
-            CONTEXT.setLineDash([]);
-            circle(STATE.target.x, STATE.target.y, 5, null, '#aebfc6');
-            // 방식마다 닿은 자리까지의 길과 끝 자리. 선택한 방식은 채워서 그립니다.
-            for (const [MODE, COLOR] of Object.entries(MODES)) {
-                const RESULT = STATE.results[MODE],
-                    HIT = RESULT.hit ? RESULT.contact : null,
-                    SELECTED = MODE === STATE.mode;
-                // 닿을 때까지는 실선, 닿은 자리에서 끝 자리까지는 단순한 점선 길잡이입니다(실제 경로가 아님).
-                const CONTACT = HIT
-                    ? {
-                          x: STATE.mover.x + (STATE.target.x - STATE.mover.x) * HIT.t,
-                          y: STATE.mover.y + (STATE.target.y - STATE.mover.y) * HIT.t,
-                      }
-                    : RESULT;
-                CONTEXT.strokeStyle = COLOR;
-                CONTEXT.lineWidth = SELECTED ? 3 : 1.5;
-                CONTEXT.beginPath();
-                CONTEXT.moveTo(STATE.mover.x, STATE.mover.y);
-                CONTEXT.lineTo(CONTACT.x, CONTACT.y);
-                CONTEXT.stroke();
-                CONTEXT.setLineDash([3, 5]);
-                CONTEXT.beginPath();
-                CONTEXT.moveTo(CONTACT.x, CONTACT.y);
-                CONTEXT.lineTo(RESULT.x, RESULT.y);
-                CONTEXT.stroke();
-                CONTEXT.setLineDash([]);
-                circle(RESULT.x, RESULT.y, RADIUS, SELECTED ? COLOR + '66' : null, COLOR, SELECTED ? 3 : 1.5);
-            }
-            circle(STATE.mover.x, STATE.mover.y, RADIUS, '#2b6f86', '#6cb2e8');
-        }
+                document.querySelector('#behavior-tick').addEventListener('click', this.#step);
+                document.querySelector('#behavior-near').addEventListener('click', () => this.#place(40));
+                document.querySelector('#behavior-far').addEventListener('click', () => this.#place(190));
+                window.behaviorExample = { step: this.#step, place: this.#place, boss: this.#boss };
+                this.#render();
 
-        function render() {
-            solveAll();
-            draw();
-            const SUMMARY = (result) => ({ x: result.x, y: result.y, hit: result.hit ? result.contact.key : null });
-            document.querySelector('#geometry-output').textContent = JSON.stringify(
-                {
-                    mode: STATE.mode,
-                    mover: STATE.mover,
-                    target: STATE.target,
-                    results: Object.fromEntries(Object.keys(MODES).map((mode) => [mode, SUMMARY(STATE.results[mode])])),
-                },
-                null,
-                2,
-            );
-            for (const BUTTON of document.querySelectorAll('[data-mode]')) {
-                BUTTON.setAttribute('aria-pressed', String(BUTTON.dataset.mode === STATE.mode));
-            }
-        }
+                // 탭. 주소로 같은 탭을 다시 엽니다. 예: #tab=behavior
+                this.#tabs = [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.id.slice('tab-'.length));
 
-        function setTarget(x, y) {
-            STATE.target = {
-                x: Math.round(Math.min(WORLD.width, Math.max(0, x))),
-                y: Math.round(Math.min(WORLD.height, Math.max(0, y))),
+                for (const TAB of this.#tabs) {
+                    document.querySelector('#tab-' + TAB).addEventListener('click', () => this.#selectTab(TAB));
+                }
+                const PARAMS = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
+                if (this.#tabs.includes(PARAMS.get('tab'))) {
+                    this.#selectTab(PARAMS.get('tab'));
+                }
+
+                return;
+            }
+            #step = () => {
+                this.#tick++;
+                for (const ID of Object.keys(this.#boss.cooldowns)) {
+                    this.#boss.cooldowns[ID] = Math.max(0, this.#boss.cooldowns[ID] - 1);
+                }
+                this.#decided = this.#bossTurn.decide(this.#boss);
+                if (this.#boss.attack) {
+                    this.#boss.attack.elapsed++;
+                    this.#phases.update(this.#boss.attack, this.#boss);
+                }
+                this.#render();
             };
-            render();
+            #render() {
+                document.querySelector('#boss-dot').setAttribute('cx', String(this.#boss.x));
+                document.querySelector('#enemy-dot').setAttribute('cx', String(this.#boss.enemyX));
+                document.querySelector('#behavior-output').textContent = JSON.stringify(
+                    {
+                        tick: this.#tick,
+                        decided: this.#decided,
+                        distance: this.#distance(this.#boss),
+                        attack: this.#boss.attack && { id: this.#boss.attack.id, phase: this.#boss.attack.phase },
+                        cooldowns: this.#boss.cooldowns,
+                        tree: this.#bossTurn.describe(),
+                    },
+                    null,
+                    2,
+                );
+            }
+            #place = (x) => {
+                this.#boss.x = 10;
+                this.#boss.enemyX = x;
+                this.#render();
+            };
+            #selectTab(name) {
+                for (const TAB of this.#tabs) {
+                    document.querySelector('#tab-' + TAB).setAttribute('aria-selected', String(TAB === name));
+                    document.querySelector('#panel-' + TAB).hidden = TAB !== name;
+                }
+            }
         }
 
-        // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다. 누르는 동안 끌면 목표가 따라옵니다.
-        function fromPointer(event) {
-            const BOX = CANVAS.getBoundingClientRect();
-            setTarget(
-                ((event.clientX - BOX.left) * WORLD.width) / BOX.width,
-                ((event.clientY - BOX.top) * WORLD.height) / BOX.height,
-            );
-        }
-        CANVAS.addEventListener('pointerdown', (event) => {
-            CANVAS.setPointerCapture(event.pointerId);
-            CANVAS.focus({ preventScroll: true });
-            fromPointer(event);
-        });
-        CANVAS.addEventListener('pointermove', (event) => {
-            if (CANVAS.hasPointerCapture(event.pointerId)) {
-                fromPointer(event);
+        new WorkSchedulerSchedulingDemo().start();
+    </script>
+    <script type="module">
+        import { MotionResult, ObstacleField, SurfaceMotion } from '../../../dist/geometry.js';
+        class WorkSchedulerWorkloadDemo {
+            #world;
+            #radius;
+            #field;
+            #motion;
+            #moverTieKey;
+            #modes;
+            #canvas;
+            #context;
+            #state;
+            start() {
+                // 장면은 이 예제의 것입니다. 단위는 화면 칸, 좌표는 캔버스(480×320) 그대로입니다.
+                this.#world = { width: 480, height: 320 };
+                this.#radius = 12;
+                const START = { x: 40, y: 160 };
+                this.#field = new ObstacleField({
+                    ...this.#world,
+                    fixedPoint: 100,
+                    polygons: [
+                        // 위에서 늘어진 벽(아래쪽이 열려 있음)과 바위
+                        {
+                            id: 'wall',
+                            points: [
+                                { x: 200, y: 0 },
+                                { x: 230, y: 0 },
+                                { x: 230, y: 220 },
+                                { x: 200, y: 220 },
+                            ],
+                        },
+                        {
+                            id: 'rock',
+                            points: [
+                                { x: 90, y: 236 },
+                                { x: 150, y: 296 },
+                                { x: 70, y: 300 },
+                            ],
+                        },
+                    ],
+                    // 원 장애물 id는 정수(접촉 키의 장애물 번호)입니다.
+                    circles: [{ id: 1, x: 340, y: 250, r: 26 }],
+                });
+                this.#motion = new SurfaceMotion(this.#field);
+                this.#moverTieKey = 1;
+                this.#modes = { stop: '#e0a458', project: '#7fc97f', steer: '#6cb2e8' };
+                this.#canvas = document.querySelector('#geometry-canvas');
+                this.#context = this.#canvas.getContext('2d');
+                this.#state = {
+                    mover: { ...START },
+                    target: { x: 440, y: 200 },
+                    mode: 'steer',
+                    results: { stop: new MotionResult(), project: new MotionResult(), steer: new MotionResult() },
+                };
+
+                // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다. 누르는 동안 끌면 목표가 따라옵니다.
+
+                this.#canvas.addEventListener('pointerdown', (event) => {
+                    this.#canvas.setPointerCapture(event.pointerId);
+                    this.#canvas.focus({ preventScroll: true });
+                    this.#fromPointer(event);
+                });
+                this.#canvas.addEventListener('pointermove', (event) => {
+                    if (this.#canvas.hasPointerCapture(event.pointerId)) {
+                        this.#fromPointer(event);
+                    }
+                });
+                this.#canvas.addEventListener('keydown', (event) => {
+                    const STEP = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[
+                        event.key
+                    ];
+                    if (STEP) {
+                        event.preventDefault();
+                        this.#setTarget(this.#state.target.x + STEP[0], this.#state.target.y + STEP[1]);
+                    }
+                });
+                for (const BUTTON of document.querySelectorAll('[data-mode]')) {
+                    BUTTON.addEventListener('click', () => {
+                        this.#state.mode = BUTTON.dataset.mode;
+                        this.#render();
+                    });
+                }
+                document.querySelector('#geometry-apply').addEventListener('click', () => {
+                    const RESULT = this.#state.results[this.#state.mode];
+                    this.#state.mover = { x: RESULT.x, y: RESULT.y };
+                    this.#render();
+                });
+                document.querySelector('#geometry-reset').addEventListener('click', () => {
+                    this.#state.mover = { ...START };
+                    this.#render();
+                });
+                window.geometryExample = { setTarget: this.#setTarget, state: this.#state };
+                this.#render();
+
+                return;
             }
-        });
-        CANVAS.addEventListener('keydown', (event) => {
-            const STEP = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[event.key];
-            if (STEP) {
-                event.preventDefault();
-                setTarget(STATE.target.x + STEP[0], STATE.target.y + STEP[1]);
+            #solveAll() {
+                for (const MODE of Object.keys(this.#modes)) {
+                    this.#motion.solve(
+                        this.#state.mover.x,
+                        this.#state.mover.y,
+                        this.#state.target.x,
+                        this.#state.target.y,
+                        this.#radius,
+                        null,
+                        MODE,
+                        this.#moverTieKey,
+                        this.#state.results[MODE],
+                    );
+                }
             }
-        });
-        for (const BUTTON of document.querySelectorAll('[data-mode]')) {
-            BUTTON.addEventListener('click', () => {
-                STATE.mode = BUTTON.dataset.mode;
-                render();
-            });
+            #circle(x, y, r, fill, stroke, width = 2) {
+                this.#context.beginPath();
+                this.#context.arc(x, y, r, 0, Math.PI * 2);
+                if (fill) {
+                    this.#context.fillStyle = fill;
+                    this.#context.fill();
+                }
+                this.#context.strokeStyle = stroke;
+                this.#context.lineWidth = width;
+                this.#context.stroke();
+            }
+            #draw() {
+                this.#context.clearRect(0, 0, this.#world.width, this.#world.height);
+                for (const POLYGON of this.#field.polygons.items) {
+                    this.#context.beginPath();
+                    POLYGON.points.forEach((p, i) =>
+                        i ? this.#context.lineTo(p.x, p.y) : this.#context.moveTo(p.x, p.y),
+                    );
+                    this.#context.closePath();
+                    this.#context.fillStyle = '#2a3d49';
+                    this.#context.fill();
+                    this.#context.strokeStyle = '#6b8594';
+                    this.#context.lineWidth = 2;
+                    this.#context.stroke();
+                }
+                for (const CIRCLE of this.#field.circles) {
+                    this.#circle(CIRCLE.x, CIRCLE.y, CIRCLE.r, '#3d3a2a', '#a39a5c');
+                }
+                // 목표까지의 직선과 목표
+                this.#context.setLineDash([6, 6]);
+                this.#context.strokeStyle = '#aebfc6';
+                this.#context.lineWidth = 1;
+                this.#context.beginPath();
+                this.#context.moveTo(this.#state.mover.x, this.#state.mover.y);
+                this.#context.lineTo(this.#state.target.x, this.#state.target.y);
+                this.#context.stroke();
+                this.#context.setLineDash([]);
+                this.#circle(this.#state.target.x, this.#state.target.y, 5, null, '#aebfc6');
+                // 방식마다 닿은 자리까지의 길과 끝 자리. 선택한 방식은 채워서 그립니다.
+                for (const [MODE, COLOR] of Object.entries(this.#modes)) {
+                    const RESULT = this.#state.results[MODE],
+                        HIT = RESULT.hit ? RESULT.contact : null,
+                        SELECTED = MODE === this.#state.mode;
+                    // 닿을 때까지는 실선, 닿은 자리에서 끝 자리까지는 단순한 점선 길잡이입니다(실제 경로가 아님).
+                    const CONTACT = HIT
+                        ? {
+                              x: this.#state.mover.x + (this.#state.target.x - this.#state.mover.x) * HIT.t,
+                              y: this.#state.mover.y + (this.#state.target.y - this.#state.mover.y) * HIT.t,
+                          }
+                        : RESULT;
+                    this.#context.strokeStyle = COLOR;
+                    this.#context.lineWidth = SELECTED ? 3 : 1.5;
+                    this.#context.beginPath();
+                    this.#context.moveTo(this.#state.mover.x, this.#state.mover.y);
+                    this.#context.lineTo(CONTACT.x, CONTACT.y);
+                    this.#context.stroke();
+                    this.#context.setLineDash([3, 5]);
+                    this.#context.beginPath();
+                    this.#context.moveTo(CONTACT.x, CONTACT.y);
+                    this.#context.lineTo(RESULT.x, RESULT.y);
+                    this.#context.stroke();
+                    this.#context.setLineDash([]);
+                    this.#circle(
+                        RESULT.x,
+                        RESULT.y,
+                        this.#radius,
+                        SELECTED ? COLOR + '66' : null,
+                        COLOR,
+                        SELECTED ? 3 : 1.5,
+                    );
+                }
+                this.#circle(this.#state.mover.x, this.#state.mover.y, this.#radius, '#2b6f86', '#6cb2e8');
+            }
+            #render() {
+                this.#solveAll();
+                this.#draw();
+                const SUMMARY = (result) => ({ x: result.x, y: result.y, hit: result.hit ? result.contact.key : null });
+                document.querySelector('#geometry-output').textContent = JSON.stringify(
+                    {
+                        mode: this.#state.mode,
+                        mover: this.#state.mover,
+                        target: this.#state.target,
+                        results: Object.fromEntries(
+                            Object.keys(this.#modes).map((mode) => [mode, SUMMARY(this.#state.results[mode])]),
+                        ),
+                    },
+                    null,
+                    2,
+                );
+                for (const BUTTON of document.querySelectorAll('[data-mode]')) {
+                    BUTTON.setAttribute('aria-pressed', String(BUTTON.dataset.mode === this.#state.mode));
+                }
+            }
+            #setTarget = (x, y) => {
+                this.#state.target = {
+                    x: Math.round(Math.min(this.#world.width, Math.max(0, x))),
+                    y: Math.round(Math.min(this.#world.height, Math.max(0, y))),
+                };
+                this.#render();
+            };
+            #fromPointer(event) {
+                const BOX = this.#canvas.getBoundingClientRect();
+                this.#setTarget(
+                    ((event.clientX - BOX.left) * this.#world.width) / BOX.width,
+                    ((event.clientY - BOX.top) * this.#world.height) / BOX.height,
+                );
+            }
         }
-        document.querySelector('#geometry-apply').addEventListener('click', () => {
-            const RESULT = STATE.results[STATE.mode];
-            STATE.mover = { x: RESULT.x, y: RESULT.y };
-            render();
-        });
-        document.querySelector('#geometry-reset').addEventListener('click', () => {
-            STATE.mover = { ...START };
-            render();
-        });
-        window.geometryExample = { setTarget, state: STATE };
-        render();
+
+        new WorkSchedulerWorkloadDemo().start();
     </script>
     <script type="module">
         import { ObstacleField } from '../../../dist/geometry.js';
         import { PathGrid, PortalGraph, RouteFinder, UNREACHED } from '../../../dist/pathfield.js';
+        class WorkSchedulerQueueDemo {
+            #world;
+            #cell;
+            #building;
+            #pad;
+            #goalRadius;
+            #speed;
+            #unitCount;
+            #obstacles;
+            #water;
+            #grid;
+            #graph;
+            #finder;
+            #context;
+            #state;
+            #path;
+            #route;
+            #lastFrame;
+            start() {
+                // 장면은 이 예제의 것입니다. 좌표는 캔버스(480×320) 그대로이고 칸은 8, 청크는 기본 16칸(128)입니다.
+                this.#world = { width: 480, height: 320 };
+                this.#cell = 8;
+                const RADIUS = 3;
+                this.#building = 18;
+                this.#pad = RADIUS + this.#cell;
+                const GAP = { x: 240, y: 296 };
+                this.#goalRadius = 10;
+                this.#speed = 1.6;
+                this.#unitCount = 24;
+                this.#obstacles = new ObstacleField({
+                    ...this.#world,
+                    fixedPoint: 100,
+                    polygons: [
+                        // 가운데 벽은 아래쪽 틈으로만 건너갑니다. "틈 막기"가 그 틈에 건물을 놓습니다.
+                        {
+                            id: 'wall-a',
+                            points: [
+                                { x: 236, y: 0 },
+                                { x: 244, y: 0 },
+                                { x: 244, y: 272 },
+                                { x: 236, y: 272 },
+                            ],
+                        },
+                        {
+                            id: 'wall-b',
+                            points: [
+                                { x: 40, y: 180 },
+                                { x: 180, y: 180 },
+                                { x: 180, y: 188 },
+                                { x: 40, y: 188 },
+                            ],
+                        },
+                    ],
+                    circles: [],
+                });
+                this.#water = { x0: 248, x1: 480, y0: 104, y1: 152, bridgeX0: 448 };
+                const IN_WATER = (x, y) =>
+                    x > this.#water.x0 && x < this.#water.bridgeX0 && y > this.#water.y0 && y < this.#water.y1;
+                this.#grid = new PathGrid({
+                    ...this.#world,
+                    cellSize: this.#cell,
+                    passable: (x, y) => this.#obstacles.pointClear(x, y, RADIUS),
+                    cellCost: (x, y) => (this.#state.water && IN_WATER(x, y) ? 2 : 1),
+                    maxCellCost: 2,
+                });
+                this.#graph = new PortalGraph(this.#grid);
+                this.#finder = new RouteFinder(this.#grid);
+                const CANVAS = document.querySelector('#portal-canvas');
+                this.#context = CANVAS.getContext('2d');
+                this.#state = {
+                    circles: [],
+                    nextId: 1,
+                    edges: false,
+                    exact: false,
+                    goalMode: false,
+                    cursor: { x: 360, y: 96 },
+                    goal: { x: 420, y: 60 },
+                    units: [],
+                    prepareMs: 0,
+                    edited: false,
+                    running: false,
+                    water: false,
+                };
+                this.#path = [];
+                this.#route = [];
 
-        // 장면은 이 예제의 것입니다. 좌표는 캔버스(480×320) 그대로이고 칸은 8, 청크는 기본 16칸(128)입니다.
-        const WORLD = { width: 480, height: 320 },
-            CELL = 8,
-            RADIUS = 3,
-            BUILDING = 18,
-            // 건물 둘레에서 통과 판정이 바뀔 수 있는 범위: 이동체 반지름 + 한 칸.
-            PAD = RADIUS + CELL,
-            GAP = { x: 240, y: 296 },
-            GOAL_RADIUS = 10,
-            SPEED = 1.6,
-            UNIT_COUNT = 24,
-            OBSTACLES = new ObstacleField({
-                ...WORLD,
-                fixedPoint: 100,
-                polygons: [
-                    // 가운데 벽은 아래쪽 틈으로만 건너갑니다. "틈 막기"가 그 틈에 건물을 놓습니다.
-                    {
-                        id: 'wall-a',
-                        points: [
-                            { x: 236, y: 0 },
-                            { x: 244, y: 0 },
-                            { x: 244, y: 272 },
-                            { x: 236, y: 272 },
-                        ],
-                    },
-                    {
-                        id: 'wall-b',
-                        points: [
-                            { x: 40, y: 180 },
-                            { x: 180, y: 180 },
-                            { x: 180, y: 188 },
-                            { x: 40, y: 188 },
-                        ],
-                    },
-                ],
-                circles: [],
-            }),
-            // "강"을 켜면 오른쪽 가로 띠가 물(칸 비용 2 = 이동 배율 0.5의 역수)이고, 오른쪽 끝의 다리는 땅입니다.
-            WATER = { x0: 248, x1: 480, y0: 104, y1: 152, bridgeX0: 448 },
-            IN_WATER = (x, y) => x > WATER.x0 && x < WATER.bridgeX0 && y > WATER.y0 && y < WATER.y1,
-            GRID = new PathGrid({
-                ...WORLD,
-                cellSize: CELL,
-                passable: (x, y) => OBSTACLES.pointClear(x, y, RADIUS),
-                cellCost: (x, y) => (STATE.water && IN_WATER(x, y) ? 2 : 1),
-                maxCellCost: 2,
-            }),
-            GRAPH = new PortalGraph(GRID),
-            FINDER = new RouteFinder(GRID),
-            CANVAS = document.querySelector('#portal-canvas'),
-            CONTEXT = CANVAS.getContext('2d'),
-            STATE = {
-                circles: [],
-                nextId: 1,
-                edges: false,
-                exact: false,
-                goalMode: false,
-                cursor: { x: 360, y: 96 },
-                goal: { x: 420, y: 60 },
-                units: [],
-                prepareMs: 0,
-                edited: false,
-                running: false,
-                water: false,
-            },
-            PATH = [],
-            ROUTE = [];
+                this.#graph.prepare();
 
-        GRAPH.prepare();
+                // 처음 만들 때는 모든 청크가 "다시 만듦"이므로, 건물을 한 번 바꾼 뒤부터 칠합니다.
 
-        // 처음 만들 때는 모든 청크가 "다시 만듦"이므로, 건물을 한 번 바꾼 뒤부터 칠합니다.
-        function changeOf(chunk) {
-            return STATE.edited ? GRAPH.chunkChange(chunk) : 0;
-        }
+                // 목표 해석은 이 예제의 것입니다: 목표 점 둘레의 열린 칸. 키는 목표 점이 든 칸 번호(칸 단위로 묶음)와 0입니다.
 
-        // 목표 해석은 이 예제의 것입니다: 목표 점 둘레의 열린 칸. 키는 목표 점이 든 칸 번호(칸 단위로 묶음)와 0입니다.
-        function goalCells() {
-            const CELLS = GRID.openCellsWithin(STATE.goal.x, STATE.goal.y, GOAL_RADIUS);
-            if (!CELLS.length) {
-                const NEAR = GRID.nearestOpen(GRID.cellAt(STATE.goal.x, STATE.goal.y), 6);
-                if (NEAR >= 0) {
-                    CELLS.push(NEAR);
+                // 틱마다 보관소에서 다시 꺼냅니다. 건물이 바뀌어 보관소가 비었으면 지금 배치로 목표 칸을 다시 정합니다.
+
+                // 유닛 하나를 한 걸음: 선 칸에서 값이 더 작은 이웃 칸 중심으로 갑니다. 목표 칸이면 도착입니다.
+
+                // 느린 기기에서도 같은 빠르기로 보이도록 지난 화면 이후 흐른 시간만큼(1/60초당 한 걸음, 최대 12걸음) 걷습니다.
+                this.#lastFrame = 0;
+
+                // 건물 하나가 바뀌면 그 둘레 사각형만 격자에 알리고, 그래프는 그 사각형과 겹치는 청크만 다시 만듭니다.
+
+                // 눌린 자리에 건물이 있으면 지우고, 없으면 놓습니다.
+
+                // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다.
+                CANVAS.addEventListener('pointerdown', (event) => {
+                    CANVAS.focus({ preventScroll: true });
+                    const BOX = CANVAS.getBoundingClientRect(),
+                        X = ((event.clientX - BOX.left) * this.#world.width) / BOX.width,
+                        Y = ((event.clientY - BOX.top) * this.#world.height) / BOX.height;
+                    this.#state.cursor = { x: Math.round(X), y: Math.round(Y) };
+                    this.#press(X, Y);
+                });
+                CANVAS.addEventListener('keydown', (event) => {
+                    const STEP = {
+                        ArrowLeft: [-this.#cell, 0],
+                        ArrowRight: [this.#cell, 0],
+                        ArrowUp: [0, -this.#cell],
+                        ArrowDown: [0, this.#cell],
+                    }[event.key];
+                    if (STEP) {
+                        event.preventDefault();
+                        this.#state.cursor = {
+                            x: Math.min(this.#world.width, Math.max(0, this.#state.cursor.x + STEP[0])),
+                            y: Math.min(this.#world.height, Math.max(0, this.#state.cursor.y + STEP[1])),
+                        };
+                        this.#render();
+                    } else if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        this.#press(this.#state.cursor.x, this.#state.cursor.y);
+                    }
+                });
+                document.querySelector('#portal-goal-mode').addEventListener('click', () => {
+                    this.#state.goalMode = !this.#state.goalMode;
+                    this.#render();
+                });
+                document.querySelector('#portal-exact').addEventListener('click', () => {
+                    this.#state.exact = !this.#state.exact;
+                    this.#render();
+                });
+                document.querySelector('#portal-send').addEventListener('click', () => {
+                    this.#sendUnits();
+                    this.#render();
+                });
+                document.querySelector('#portal-edges').addEventListener('click', () => {
+                    this.#state.edges = !this.#state.edges;
+                    this.#render();
+                });
+                document.querySelector('#portal-gap').addEventListener('click', () => this.#toggleAt(GAP.x, GAP.y));
+                // 칸 비용이 바뀐 곳도 통과 판정처럼 그 사각형만 알립니다.
+
+                document
+                    .querySelector('#portal-water')
+                    .addEventListener('click', () => this.#setWater(!this.#state.water));
+                document.querySelector('#portal-reset').addEventListener('click', () => {
+                    const REMOVED = this.#state.circles;
+                    this.#state.circles = [];
+                    this.#obstacles.setCircles([]);
+                    REMOVED.forEach(this.#invalidateAround);
+                    this.#state.goal = { x: 420, y: 60 };
+                    this.#state.goalMode = false;
+                    this.#state.water = false;
+                    this.#grid.invalidateRect(this.#water.x0, this.#water.y0, this.#water.x1, this.#water.y1);
+                    this.#sendUnits();
+                    this.#rebuild();
+                });
+                window.portalExample = {
+                    toggleAt: this.#toggleAt,
+                    setGoalAt: this.#setGoalAt,
+                    setWater: this.#setWater,
+                    sendUnits: this.#sendUnits,
+                    step: this.#step,
+                    state: this.#state,
+                    graph: this.#graph,
+                    grid: this.#grid,
+                    field: this.#field,
+                };
+                this.#sendUnits();
+                this.#render();
+                requestAnimationFrame(this.#frame);
+
+                return;
+            }
+            #changeOf(chunk) {
+                return this.#state.edited ? this.#graph.chunkChange(chunk) : 0;
+            }
+            #goalCells() {
+                const CELLS = this.#grid.openCellsWithin(this.#state.goal.x, this.#state.goal.y, this.#goalRadius);
+                if (!CELLS.length) {
+                    const NEAR = this.#grid.nearestOpen(this.#grid.cellAt(this.#state.goal.x, this.#state.goal.y), 6);
+                    if (NEAR >= 0) {
+                        CELLS.push(NEAR);
+                    }
                 }
+                return CELLS;
             }
-            return CELLS;
-        }
-
-        // 틱마다 보관소에서 다시 꺼냅니다. 건물이 바뀌어 보관소가 비었으면 지금 배치로 목표 칸을 다시 정합니다.
-        function field() {
-            const KEY = GRID.cellAt(STATE.goal.x, STATE.goal.y);
-            return GRAPH.goal(KEY, 0) ?? GRAPH.setGoal(KEY, 0, goalCells());
-        }
-
-        function sendUnits() {
-            STATE.units = [];
-            for (let i = 0; i < UNIT_COUNT; i++) {
-                const X = 50 + (i % 6) * 30,
-                    Y = 40 + Math.floor(i / 6) * 30;
-                STATE.units.push({ x: X, y: Y, arrived: false, trail: [X, Y] });
-            }
-            STATE.running = true;
-        }
-
-        // 유닛 하나를 한 걸음: 선 칸에서 값이 더 작은 이웃 칸 중심으로 갑니다. 목표 칸이면 도착입니다.
-        function stepUnits() {
-            const FIELD = field();
-            let moving = 0;
-            for (const UNIT of STATE.units) {
-                if (UNIT.arrived) {
-                    continue;
-                }
-                const AT = GRID.nearestOpen(GRID.cellAt(UNIT.x, UNIT.y), 2);
-                const NEXT = AT < 0 ? -1 : FIELD.lowestNeighbor(AT);
-                // 더 싼 이웃이 없으면 목표 칸이거나(도착) 닿지 않는 칸입니다(멈춤).
-                if (NEXT < 0) {
-                    UNIT.arrived = true;
-                    continue;
-                }
-                const DX = GRID.centerX(NEXT) - UNIT.x,
-                    DY = GRID.centerY(NEXT) - UNIT.y,
-                    D = Math.hypot(DX, DY),
-                    T = D <= SPEED ? 1 : SPEED / D;
-                UNIT.x += DX * T;
-                UNIT.y += DY * T;
-                UNIT.trail.push(UNIT.x, UNIT.y);
-                if (UNIT.trail.length > 400) {
-                    UNIT.trail.splice(0, 2);
-                }
-                moving++;
-            }
-            STATE.running = moving > 0;
-        }
-
-        function step(count = 1) {
-            for (let i = 0; i < count; i++) {
-                stepUnits();
-            }
-            render();
-        }
-
-        // 느린 기기에서도 같은 빠르기로 보이도록 지난 화면 이후 흐른 시간만큼(1/60초당 한 걸음, 최대 12걸음) 걷습니다.
-        let lastFrame = 0;
-        function frame(time) {
-            const STEPS = lastFrame ? Math.min(12, Math.max(1, Math.round((time - lastFrame) / (1000 / 60)))) : 1;
-            lastFrame = time;
-            if (STATE.running && !document.querySelector('#panel-portal').hidden) {
-                step(STEPS);
-            }
-            requestAnimationFrame(frame);
-        }
-
-        // 건물 하나가 바뀌면 그 둘레 사각형만 격자에 알리고, 그래프는 그 사각형과 겹치는 청크만 다시 만듭니다.
-        function invalidateAround(circle) {
-            GRID.invalidateRect(
-                circle.x - circle.r - PAD,
-                circle.y - circle.r - PAD,
-                circle.x + circle.r + PAD,
-                circle.y + circle.r + PAD,
-            );
-        }
-
-        function rebuild() {
-            const START = performance.now();
-            GRAPH.prepare();
-            STATE.prepareMs = Math.round((performance.now() - START) * 1000) / 1000;
-            STATE.edited = true;
-            // 길이 바뀌었을 수 있으니 멈춘 유닛도 다시 내려가 봅니다.
-            for (const UNIT of STATE.units) {
-                UNIT.arrived = false;
-            }
-            STATE.running = STATE.units.length > 0;
-            render();
-        }
-
-        // 눌린 자리에 건물이 있으면 지우고, 없으면 놓습니다.
-        function toggleAt(x, y) {
-            const X = Math.round(Math.min(WORLD.width, Math.max(0, x))),
-                Y = Math.round(Math.min(WORLD.height, Math.max(0, y))),
-                HIT = STATE.circles.find((c) => Math.hypot(c.x - X, c.y - Y) <= c.r),
-                CIRCLE = HIT ?? { id: STATE.nextId++, x: X, y: Y, r: BUILDING };
-            STATE.circles = HIT ? STATE.circles.filter((c) => c !== HIT) : [...STATE.circles, CIRCLE];
-            OBSTACLES.setCircles(STATE.circles);
-            invalidateAround(CIRCLE);
-            rebuild();
-        }
-
-        function setGoalAt(x, y) {
-            STATE.goal = {
-                x: Math.round(Math.min(WORLD.width - 1, Math.max(0, x))),
-                y: Math.round(Math.min(WORLD.height - 1, Math.max(0, y))),
+            #field = () => {
+                const KEY = this.#grid.cellAt(this.#state.goal.x, this.#state.goal.y);
+                return this.#graph.goal(KEY, 0) ?? this.#graph.setGoal(KEY, 0, this.#goalCells());
             };
-            for (const UNIT of STATE.units) {
-                UNIT.arrived = false;
-            }
-            STATE.running = STATE.units.length > 0;
-            render();
-        }
-
-        function press(x, y) {
-            if (STATE.goalMode) {
-                setGoalAt(x, y);
-            } else {
-                toggleAt(x, y);
-            }
-        }
-
-        function centerOf(cell) {
-            return [GRID.centerX(cell), GRID.centerY(cell)];
-        }
-
-        function polyline(cells, color, width) {
-            CONTEXT.strokeStyle = color;
-            CONTEXT.lineWidth = width;
-            CONTEXT.beginPath();
-            cells.forEach((cell, i) => (i ? CONTEXT.lineTo(...centerOf(cell)) : CONTEXT.moveTo(...centerOf(cell))));
-            CONTEXT.stroke();
-        }
-
-        function draw(flow) {
-            CONTEXT.clearRect(0, 0, WORLD.width, WORLD.height);
-            // 칸: 계산한 청크(F1)는 목표까지 비용으로 밝기, 아닌 칸은 어둡게. 계산하지 않은 청크의 값은 묻지 않습니다(물으면 계산함).
-            let maxCost = 1;
-            for (let cell = 0; cell < GRID.size; cell++) {
-                if (flow.chunkStage(GRAPH.chunkOf(cell)) & 2) {
-                    const COST = flow.distance(cell);
-                    if (COST !== UNREACHED) {
-                        maxCost = Math.max(maxCost, COST);
-                    }
+            #sendUnits = () => {
+                this.#state.units = [];
+                for (let i = 0; i < this.#unitCount; i++) {
+                    const X = 50 + (i % 6) * 30,
+                        Y = 40 + Math.floor(i / 6) * 30;
+                    this.#state.units.push({ x: X, y: Y, arrived: false, trail: [X, Y] });
                 }
+                this.#state.running = true;
+            };
+            #stepUnits() {
+                const FIELD = this.#field();
+                let moving = 0;
+                for (const UNIT of this.#state.units) {
+                    if (UNIT.arrived) {
+                        continue;
+                    }
+                    const AT = this.#grid.nearestOpen(this.#grid.cellAt(UNIT.x, UNIT.y), 2);
+                    const NEXT = AT < 0 ? -1 : FIELD.lowestNeighbor(AT);
+                    // 더 싼 이웃이 없으면 목표 칸이거나(도착) 닿지 않는 칸입니다(멈춤).
+                    if (NEXT < 0) {
+                        UNIT.arrived = true;
+                        continue;
+                    }
+                    const DX = this.#grid.centerX(NEXT) - UNIT.x,
+                        DY = this.#grid.centerY(NEXT) - UNIT.y,
+                        D = Math.hypot(DX, DY),
+                        T = D <= this.#speed ? 1 : this.#speed / D;
+                    UNIT.x += DX * T;
+                    UNIT.y += DY * T;
+                    UNIT.trail.push(UNIT.x, UNIT.y);
+                    if (UNIT.trail.length > 400) {
+                        UNIT.trail.splice(0, 2);
+                    }
+                    moving++;
+                }
+                this.#state.running = moving > 0;
             }
-            for (let cell = 0; cell < GRID.size; cell++) {
-                const STAGE = flow.chunkStage(GRAPH.chunkOf(cell)),
-                    COST = STAGE & 2 ? flow.distance(cell) : UNREACHED;
-                if (!GRID.isOpen(cell)) {
-                    CONTEXT.fillStyle = '#05090c';
-                } else if (COST !== UNREACHED) {
-                    CONTEXT.fillStyle = `hsl(180 45% ${Math.round(46 - (COST / maxCost) * 32)}%)`;
+            #step = (count = 1) => {
+                for (let i = 0; i < count; i++) {
+                    this.#stepUnits();
+                }
+                this.#render();
+            };
+            #frame = (time) => {
+                const STEPS = this.#lastFrame
+                    ? Math.min(12, Math.max(1, Math.round((time - this.#lastFrame) / (1000 / 60))))
+                    : 1;
+                this.#lastFrame = time;
+                if (this.#state.running && !document.querySelector('#panel-portal').hidden) {
+                    this.#step(STEPS);
+                }
+                requestAnimationFrame(this.#frame);
+            };
+            #invalidateAround = (circle) => {
+                this.#grid.invalidateRect(
+                    circle.x - circle.r - this.#pad,
+                    circle.y - circle.r - this.#pad,
+                    circle.x + circle.r + this.#pad,
+                    circle.y + circle.r + this.#pad,
+                );
+            };
+            #rebuild() {
+                const START = performance.now();
+                this.#graph.prepare();
+                this.#state.prepareMs = Math.round((performance.now() - START) * 1000) / 1000;
+                this.#state.edited = true;
+                // 길이 바뀌었을 수 있으니 멈춘 유닛도 다시 내려가 봅니다.
+                for (const UNIT of this.#state.units) {
+                    UNIT.arrived = false;
+                }
+                this.#state.running = this.#state.units.length > 0;
+                this.#render();
+            }
+            #toggleAt = (x, y) => {
+                const X = Math.round(Math.min(this.#world.width, Math.max(0, x))),
+                    Y = Math.round(Math.min(this.#world.height, Math.max(0, y))),
+                    HIT = this.#state.circles.find((c) => Math.hypot(c.x - X, c.y - Y) <= c.r),
+                    CIRCLE = HIT ?? { id: this.#state.nextId++, x: X, y: Y, r: this.#building };
+                this.#state.circles = HIT
+                    ? this.#state.circles.filter((c) => c !== HIT)
+                    : [...this.#state.circles, CIRCLE];
+                this.#obstacles.setCircles(this.#state.circles);
+                this.#invalidateAround(CIRCLE);
+                this.#rebuild();
+            };
+            #setGoalAt = (x, y) => {
+                this.#state.goal = {
+                    x: Math.round(Math.min(this.#world.width - 1, Math.max(0, x))),
+                    y: Math.round(Math.min(this.#world.height - 1, Math.max(0, y))),
+                };
+                for (const UNIT of this.#state.units) {
+                    UNIT.arrived = false;
+                }
+                this.#state.running = this.#state.units.length > 0;
+                this.#render();
+            };
+            #press(x, y) {
+                if (this.#state.goalMode) {
+                    this.#setGoalAt(x, y);
                 } else {
-                    CONTEXT.fillStyle = '#13212a';
+                    this.#toggleAt(x, y);
                 }
-                CONTEXT.fillRect(GRID.colOf(cell) * CELL, GRID.rowOf(cell) * CELL, CELL - 1, CELL - 1);
             }
-            const SPAN = GRAPH.chunkSize * CELL;
-            for (let chunk = 0; chunk < GRAPH.chunkCount; chunk++) {
-                const X = (chunk % GRAPH.chunkCols) * SPAN,
-                    Y = Math.floor(chunk / GRAPH.chunkCols) * SPAN,
-                    W = Math.min(SPAN, WORLD.width - X),
-                    H = Math.min(SPAN, WORLD.height - Y),
-                    CHANGE = changeOf(chunk),
-                    STAGE = flow.chunkStage(chunk);
-                if (STAGE === 1) {
-                    // F0만 만든 청크(이웃 F1에 경계 값만 빌려 줌): 빗금.
-                    CONTEXT.save();
-                    CONTEXT.beginPath();
-                    CONTEXT.rect(X, Y, W, H);
-                    CONTEXT.clip();
-                    CONTEXT.strokeStyle = 'rgba(108, 178, 232, 0.35)';
-                    CONTEXT.lineWidth = 1;
-                    CONTEXT.beginPath();
-                    for (let d = -H; d < W; d += 10) {
-                        CONTEXT.moveTo(X + d, Y + H);
-                        CONTEXT.lineTo(X + d + H, Y);
+            #centerOf(cell) {
+                return [this.#grid.centerX(cell), this.#grid.centerY(cell)];
+            }
+            #polyline(cells, color, width) {
+                this.#context.strokeStyle = color;
+                this.#context.lineWidth = width;
+                this.#context.beginPath();
+                cells.forEach((cell, i) =>
+                    i ? this.#context.lineTo(...this.#centerOf(cell)) : this.#context.moveTo(...this.#centerOf(cell)),
+                );
+                this.#context.stroke();
+            }
+            #draw(flow) {
+                this.#context.clearRect(0, 0, this.#world.width, this.#world.height);
+                // 칸: 계산한 청크(F1)는 목표까지 비용으로 밝기, 아닌 칸은 어둡게. 계산하지 않은 청크의 값은 묻지 않습니다(물으면 계산함).
+                let maxCost = 1;
+                for (let cell = 0; cell < this.#grid.size; cell++) {
+                    if (flow.chunkStage(this.#graph.chunkOf(cell)) & 2) {
+                        const COST = flow.distance(cell);
+                        if (COST !== UNREACHED) {
+                            maxCost = Math.max(maxCost, COST);
+                        }
                     }
-                    CONTEXT.stroke();
-                    CONTEXT.restore();
                 }
-                if (CHANGE === 2) {
-                    CONTEXT.fillStyle = 'rgba(224, 164, 88, 0.3)';
-                    CONTEXT.fillRect(X, Y, W, H);
+                for (let cell = 0; cell < this.#grid.size; cell++) {
+                    const STAGE = flow.chunkStage(this.#graph.chunkOf(cell)),
+                        COST = STAGE & 2 ? flow.distance(cell) : UNREACHED;
+                    if (!this.#grid.isOpen(cell)) {
+                        this.#context.fillStyle = '#05090c';
+                    } else if (COST !== UNREACHED) {
+                        this.#context.fillStyle = `hsl(180 45% ${Math.round(46 - (COST / maxCost) * 32)}%)`;
+                    } else {
+                        this.#context.fillStyle = '#13212a';
+                    }
+                    this.#context.fillRect(
+                        this.#grid.colOf(cell) * this.#cell,
+                        this.#grid.rowOf(cell) * this.#cell,
+                        this.#cell - 1,
+                        this.#cell - 1,
+                    );
                 }
-                CONTEXT.setLineDash(CHANGE === 1 ? [6, 4] : []);
-                CONTEXT.strokeStyle = CHANGE === 2 ? '#e0a458' : CHANGE === 1 ? '#e6d36a' : '#5d7480';
-                CONTEXT.lineWidth = CHANGE ? 3 : 1.5;
-                CONTEXT.strokeRect(X + 1.5, Y + 1.5, W - 3, H - 3);
-                CONTEXT.setLineDash([]);
-            }
-            if (STATE.water) {
-                CONTEXT.fillStyle = 'rgba(70, 140, 230, 0.35)';
-                CONTEXT.fillRect(WATER.x0, WATER.y0, WATER.bridgeX0 - WATER.x0, WATER.y1 - WATER.y0);
-                CONTEXT.strokeStyle = '#d9c9a0';
-                CONTEXT.lineWidth = 2;
-                CONTEXT.strokeRect(WATER.bridgeX0, WATER.y0, WATER.x1 - WATER.bridgeX0 - 1, WATER.y1 - WATER.y0);
-            }
-            for (const POLYGON of OBSTACLES.polygons.items) {
-                CONTEXT.beginPath();
-                POLYGON.points.forEach((p, i) => (i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y)));
-                CONTEXT.closePath();
-                CONTEXT.strokeStyle = '#8fa6b3';
-                CONTEXT.lineWidth = 2;
-                CONTEXT.stroke();
-            }
-            for (const CIRCLE of STATE.circles) {
-                CONTEXT.beginPath();
-                CONTEXT.arc(CIRCLE.x, CIRCLE.y, CIRCLE.r, 0, Math.PI * 2);
-                CONTEXT.strokeStyle = '#c9b35c';
-                CONTEXT.lineWidth = 2;
-                CONTEXT.stroke();
-            }
-            for (let chunk = 0; chunk < GRAPH.chunkCount; chunk++) {
-                const COUNT = GRAPH.chunkNodeCount(chunk);
-                if (STATE.edges) {
-                    CONTEXT.strokeStyle = 'rgba(230, 241, 243, 0.18)';
-                    CONTEXT.lineWidth = 1;
-                    CONTEXT.beginPath();
-                    for (let i = 0; i < COUNT; i++) {
-                        for (let j = i + 1; j < COUNT; j++) {
-                            if (GRAPH.edgeCost(chunk, i, j) > 0) {
-                                CONTEXT.moveTo(...centerOf(GRAPH.nodeCell(GRAPH.chunkNode(chunk, i))));
-                                CONTEXT.lineTo(...centerOf(GRAPH.nodeCell(GRAPH.chunkNode(chunk, j))));
+                const SPAN = this.#graph.chunkSize * this.#cell;
+                for (let chunk = 0; chunk < this.#graph.chunkCount; chunk++) {
+                    const X = (chunk % this.#graph.chunkCols) * SPAN,
+                        Y = Math.floor(chunk / this.#graph.chunkCols) * SPAN,
+                        W = Math.min(SPAN, this.#world.width - X),
+                        H = Math.min(SPAN, this.#world.height - Y),
+                        CHANGE = this.#changeOf(chunk),
+                        STAGE = flow.chunkStage(chunk);
+                    if (STAGE === 1) {
+                        // F0만 만든 청크(이웃 F1에 경계 값만 빌려 줌): 빗금.
+                        this.#context.save();
+                        this.#context.beginPath();
+                        this.#context.rect(X, Y, W, H);
+                        this.#context.clip();
+                        this.#context.strokeStyle = 'rgba(108, 178, 232, 0.35)';
+                        this.#context.lineWidth = 1;
+                        this.#context.beginPath();
+                        for (let d = -H; d < W; d += 10) {
+                            this.#context.moveTo(X + d, Y + H);
+                            this.#context.lineTo(X + d + H, Y);
+                        }
+                        this.#context.stroke();
+                        this.#context.restore();
+                    }
+                    if (CHANGE === 2) {
+                        this.#context.fillStyle = 'rgba(224, 164, 88, 0.3)';
+                        this.#context.fillRect(X, Y, W, H);
+                    }
+                    this.#context.setLineDash(CHANGE === 1 ? [6, 4] : []);
+                    this.#context.strokeStyle = CHANGE === 2 ? '#e0a458' : CHANGE === 1 ? '#e6d36a' : '#5d7480';
+                    this.#context.lineWidth = CHANGE ? 3 : 1.5;
+                    this.#context.strokeRect(X + 1.5, Y + 1.5, W - 3, H - 3);
+                    this.#context.setLineDash([]);
+                }
+                if (this.#state.water) {
+                    this.#context.fillStyle = 'rgba(70, 140, 230, 0.35)';
+                    this.#context.fillRect(
+                        this.#water.x0,
+                        this.#water.y0,
+                        this.#water.bridgeX0 - this.#water.x0,
+                        this.#water.y1 - this.#water.y0,
+                    );
+                    this.#context.strokeStyle = '#d9c9a0';
+                    this.#context.lineWidth = 2;
+                    this.#context.strokeRect(
+                        this.#water.bridgeX0,
+                        this.#water.y0,
+                        this.#water.x1 - this.#water.bridgeX0 - 1,
+                        this.#water.y1 - this.#water.y0,
+                    );
+                }
+                for (const POLYGON of this.#obstacles.polygons.items) {
+                    this.#context.beginPath();
+                    POLYGON.points.forEach((p, i) =>
+                        i ? this.#context.lineTo(p.x, p.y) : this.#context.moveTo(p.x, p.y),
+                    );
+                    this.#context.closePath();
+                    this.#context.strokeStyle = '#8fa6b3';
+                    this.#context.lineWidth = 2;
+                    this.#context.stroke();
+                }
+                for (const CIRCLE of this.#state.circles) {
+                    this.#context.beginPath();
+                    this.#context.arc(CIRCLE.x, CIRCLE.y, CIRCLE.r, 0, Math.PI * 2);
+                    this.#context.strokeStyle = '#c9b35c';
+                    this.#context.lineWidth = 2;
+                    this.#context.stroke();
+                }
+                for (let chunk = 0; chunk < this.#graph.chunkCount; chunk++) {
+                    const COUNT = this.#graph.chunkNodeCount(chunk);
+                    if (this.#state.edges) {
+                        this.#context.strokeStyle = 'rgba(230, 241, 243, 0.18)';
+                        this.#context.lineWidth = 1;
+                        this.#context.beginPath();
+                        for (let i = 0; i < COUNT; i++) {
+                            for (let j = i + 1; j < COUNT; j++) {
+                                if (this.#graph.edgeCost(chunk, i, j) > 0) {
+                                    this.#context.moveTo(
+                                        ...this.#centerOf(this.#graph.nodeCell(this.#graph.chunkNode(chunk, i))),
+                                    );
+                                    this.#context.lineTo(
+                                        ...this.#centerOf(this.#graph.nodeCell(this.#graph.chunkNode(chunk, j))),
+                                    );
+                                }
                             }
                         }
+                        this.#context.stroke();
                     }
-                    CONTEXT.stroke();
-                }
-                for (let i = 0; i < COUNT; i++) {
-                    const NODE = GRAPH.chunkNode(chunk, i),
-                        [X, Y] = centerOf(GRAPH.nodeCell(NODE)),
-                        NODE_STATE = flow.nodeState(NODE);
-                    CONTEXT.beginPath();
-                    CONTEXT.arc(X, Y, NODE_STATE === 2 ? 2.8 : 2.2, 0, Math.PI * 2);
-                    if (NODE_STATE === 2) {
-                        CONTEXT.fillStyle = '#f2d15c';
-                        CONTEXT.fill();
-                    } else if (NODE_STATE === 1) {
-                        CONTEXT.strokeStyle = '#e6f1f3';
-                        CONTEXT.lineWidth = 1.2;
-                        CONTEXT.stroke();
-                    } else {
-                        CONTEXT.fillStyle = 'rgba(230, 241, 243, 0.25)';
-                        CONTEXT.fill();
-                    }
-                }
-            }
-            // 목표
-            CONTEXT.beginPath();
-            CONTEXT.arc(STATE.goal.x, STATE.goal.y, GOAL_RADIUS, 0, Math.PI * 2);
-            CONTEXT.strokeStyle = '#7fc97f';
-            CONTEXT.lineWidth = 3;
-            CONTEXT.stroke();
-            // 유닛: 지나온 자취와 점. "정확한 길"이면 지금 칸에서의 유동장 내려가기(주황)와 A* 최단 경로(보라)를 겹칩니다.
-            const GOAL_CELLS = goalCells();
-            for (const UNIT of STATE.units) {
-                if (STATE.exact) {
-                    const AT = GRID.nearestOpen(GRID.cellAt(UNIT.x, UNIT.y), 2);
-                    if (AT >= 0 && flow.distance(AT) !== UNREACHED) {
-                        polyline([AT, ...flow.descend(AT, 400, PATH)], 'rgba(224, 164, 88, 0.9)', 2);
-                        const ROUTE_CELLS = FINDER.find(AT, GOAL_CELLS, {}, ROUTE);
-                        if (ROUTE_CELLS) {
-                            polyline(ROUTE_CELLS, 'rgba(184, 140, 232, 0.9)', 1.5);
+                    for (let i = 0; i < COUNT; i++) {
+                        const NODE = this.#graph.chunkNode(chunk, i),
+                            [X, Y] = this.#centerOf(this.#graph.nodeCell(NODE)),
+                            NODE_STATE = flow.nodeState(NODE);
+                        this.#context.beginPath();
+                        this.#context.arc(X, Y, NODE_STATE === 2 ? 2.8 : 2.2, 0, Math.PI * 2);
+                        if (NODE_STATE === 2) {
+                            this.#context.fillStyle = '#f2d15c';
+                            this.#context.fill();
+                        } else if (NODE_STATE === 1) {
+                            this.#context.strokeStyle = '#e6f1f3';
+                            this.#context.lineWidth = 1.2;
+                            this.#context.stroke();
+                        } else {
+                            this.#context.fillStyle = 'rgba(230, 241, 243, 0.25)';
+                            this.#context.fill();
                         }
                     }
-                } else {
-                    CONTEXT.strokeStyle = 'rgba(108, 178, 232, 0.45)';
-                    CONTEXT.lineWidth = 1;
-                    CONTEXT.beginPath();
-                    for (let i = 0; i < UNIT.trail.length; i += 2) {
-                        CONTEXT[i ? 'lineTo' : 'moveTo'](UNIT.trail[i], UNIT.trail[i + 1]);
-                    }
-                    CONTEXT.stroke();
                 }
-            }
-            for (const UNIT of STATE.units) {
-                CONTEXT.beginPath();
-                CONTEXT.arc(UNIT.x, UNIT.y, 3, 0, Math.PI * 2);
-                CONTEXT.fillStyle = UNIT.arrived ? '#7fc97f' : '#6cb2e8';
-                CONTEXT.fill();
-            }
-            // 키보드 십자 표시
-            CONTEXT.strokeStyle = '#6cb2e8';
-            CONTEXT.lineWidth = 2;
-            CONTEXT.beginPath();
-            CONTEXT.moveTo(STATE.cursor.x - 7, STATE.cursor.y);
-            CONTEXT.lineTo(STATE.cursor.x + 7, STATE.cursor.y);
-            CONTEXT.moveTo(STATE.cursor.x, STATE.cursor.y - 7);
-            CONTEXT.lineTo(STATE.cursor.x, STATE.cursor.y + 7);
-            CONTEXT.stroke();
-        }
-
-        function render() {
-            const FIELD = field();
-            draw(FIELD);
-            const REBUILT = [],
-                NODES_ONLY = [],
-                NEAR = [],
-                FAR = [];
-            let settled = 0,
-                open = 0,
-                nodes = 0;
-            for (let chunk = 0; chunk < GRAPH.chunkCount; chunk++) {
-                const PLACE = [chunk % GRAPH.chunkCols, Math.floor(chunk / GRAPH.chunkCols)],
-                    COUNT = GRAPH.chunkNodeCount(chunk),
-                    STAGE = FIELD.chunkStage(chunk);
-                if (changeOf(chunk) === 2) {
-                    REBUILT.push(PLACE);
-                } else if (changeOf(chunk) === 1) {
-                    NODES_ONLY.push(PLACE);
-                }
-                if (STAGE & 2) {
-                    NEAR.push(PLACE);
-                } else if (STAGE & 1) {
-                    FAR.push(PLACE);
-                }
-                nodes += COUNT;
-                for (let i = 0; i < COUNT; i++) {
-                    const S = FIELD.nodeState(GRAPH.chunkNode(chunk, i));
-                    settled += S === 2 ? 1 : 0;
-                    open += S === 1 ? 1 : 0;
-                }
-            }
-            // 유닛이 선 칸의 유동장 비용 ÷ A* 최단 비용(1이면 같음). "정확한 길"을 켰을 때만 A*를 돌립니다.
-            let worst = null;
-            if (STATE.exact) {
-                const GOAL_CELLS = goalCells();
-                for (const UNIT of STATE.units) {
-                    const AT = GRID.nearestOpen(GRID.cellAt(UNIT.x, UNIT.y), 2),
-                        COST = AT < 0 ? UNREACHED : FIELD.distance(AT);
-                    if (COST !== UNREACHED && COST > 0 && FINDER.find(AT, GOAL_CELLS, {}, ROUTE)) {
-                        worst = Math.max(worst ?? 1, Math.round((COST / FINDER.cost) * 1000) / 1000);
+                // 목표
+                this.#context.beginPath();
+                this.#context.arc(this.#state.goal.x, this.#state.goal.y, this.#goalRadius, 0, Math.PI * 2);
+                this.#context.strokeStyle = '#7fc97f';
+                this.#context.lineWidth = 3;
+                this.#context.stroke();
+                // 유닛: 지나온 자취와 점. "정확한 길"이면 지금 칸에서의 유동장 내려가기(주황)와 A* 최단 경로(보라)를 겹칩니다.
+                const GOAL_CELLS = this.#goalCells();
+                for (const UNIT of this.#state.units) {
+                    if (this.#state.exact) {
+                        const AT = this.#grid.nearestOpen(this.#grid.cellAt(UNIT.x, UNIT.y), 2);
+                        if (AT >= 0 && flow.distance(AT) !== UNREACHED) {
+                            this.#polyline([AT, ...flow.descend(AT, 400, this.#path)], 'rgba(224, 164, 88, 0.9)', 2);
+                            const ROUTE_CELLS = this.#finder.find(AT, GOAL_CELLS, {}, this.#route);
+                            if (ROUTE_CELLS) {
+                                this.#polyline(ROUTE_CELLS, 'rgba(184, 140, 232, 0.9)', 1.5);
+                            }
+                        }
+                    } else {
+                        this.#context.strokeStyle = 'rgba(108, 178, 232, 0.45)';
+                        this.#context.lineWidth = 1;
+                        this.#context.beginPath();
+                        for (let i = 0; i < UNIT.trail.length; i += 2) {
+                            this.#context[i ? 'lineTo' : 'moveTo'](UNIT.trail[i], UNIT.trail[i + 1]);
+                        }
+                        this.#context.stroke();
                     }
                 }
+                for (const UNIT of this.#state.units) {
+                    this.#context.beginPath();
+                    this.#context.arc(UNIT.x, UNIT.y, 3, 0, Math.PI * 2);
+                    this.#context.fillStyle = UNIT.arrived ? '#7fc97f' : '#6cb2e8';
+                    this.#context.fill();
+                }
+                // 키보드 십자 표시
+                this.#context.strokeStyle = '#6cb2e8';
+                this.#context.lineWidth = 2;
+                this.#context.beginPath();
+                this.#context.moveTo(this.#state.cursor.x - 7, this.#state.cursor.y);
+                this.#context.lineTo(this.#state.cursor.x + 7, this.#state.cursor.y);
+                this.#context.moveTo(this.#state.cursor.x, this.#state.cursor.y - 7);
+                this.#context.lineTo(this.#state.cursor.x, this.#state.cursor.y + 7);
+                this.#context.stroke();
             }
-            document.querySelector('#portal-output').textContent = JSON.stringify(
-                {
-                    circles: STATE.circles.map((c) => [c.x, c.y]),
-                    rebuiltChunks: REBUILT,
-                    nodeOnlyChunks: NODES_ONLY,
-                    goal: [STATE.goal.x, STATE.goal.y],
-                    nearChunks: NEAR,
-                    farOnlyChunks: FAR,
-                    settledNodes: settled,
-                    openNodes: open,
-                    units: STATE.units.length,
-                    arrived: STATE.units.filter((u) => u.arrived).length,
-                    worstRatio: worst,
-                    chunks: [GRAPH.chunkCols, GRAPH.chunkRows],
-                    nodes,
-                    components: GRAPH.componentCount,
-                    // 왼쪽 위 칸과 오른쪽 위 칸이 같은 성분인가(가운데 벽의 틈을 막으면 false).
-                    water: STATE.water,
-                    leftRightConnected: GRAPH.component(GRID.cellAt(12, 12)) === GRAPH.component(GRID.cellAt(468, 12)),
-                    prepareMs: STATE.prepareMs,
-                    stats: GRAPH.stats,
-                },
-                null,
-                2,
-            );
-            document.querySelector('#portal-edges').setAttribute('aria-pressed', String(STATE.edges));
-            document.querySelector('#portal-exact').setAttribute('aria-pressed', String(STATE.exact));
-            document.querySelector('#portal-goal-mode').setAttribute('aria-pressed', String(STATE.goalMode));
-            document.querySelector('#portal-water').setAttribute('aria-pressed', String(STATE.water));
+            #render() {
+                const FIELD = this.#field();
+                this.#draw(FIELD);
+                const REBUILT = [],
+                    NODES_ONLY = [],
+                    NEAR = [],
+                    FAR = [];
+                let settled = 0,
+                    open = 0,
+                    nodes = 0;
+                for (let chunk = 0; chunk < this.#graph.chunkCount; chunk++) {
+                    const PLACE = [chunk % this.#graph.chunkCols, Math.floor(chunk / this.#graph.chunkCols)],
+                        COUNT = this.#graph.chunkNodeCount(chunk),
+                        STAGE = FIELD.chunkStage(chunk);
+                    if (this.#changeOf(chunk) === 2) {
+                        REBUILT.push(PLACE);
+                    } else if (this.#changeOf(chunk) === 1) {
+                        NODES_ONLY.push(PLACE);
+                    }
+                    if (STAGE & 2) {
+                        NEAR.push(PLACE);
+                    } else if (STAGE & 1) {
+                        FAR.push(PLACE);
+                    }
+                    nodes += COUNT;
+                    for (let i = 0; i < COUNT; i++) {
+                        const S = FIELD.nodeState(this.#graph.chunkNode(chunk, i));
+                        settled += S === 2 ? 1 : 0;
+                        open += S === 1 ? 1 : 0;
+                    }
+                }
+                // 유닛이 선 칸의 유동장 비용 ÷ A* 최단 비용(1이면 같음). "정확한 길"을 켰을 때만 A*를 돌립니다.
+                let worst = null;
+                if (this.#state.exact) {
+                    const GOAL_CELLS = this.#goalCells();
+                    for (const UNIT of this.#state.units) {
+                        const AT = this.#grid.nearestOpen(this.#grid.cellAt(UNIT.x, UNIT.y), 2),
+                            COST = AT < 0 ? UNREACHED : FIELD.distance(AT);
+                        if (COST !== UNREACHED && COST > 0 && this.#finder.find(AT, GOAL_CELLS, {}, this.#route)) {
+                            worst = Math.max(worst ?? 1, Math.round((COST / this.#finder.cost) * 1000) / 1000);
+                        }
+                    }
+                }
+                document.querySelector('#portal-output').textContent = JSON.stringify(
+                    {
+                        circles: this.#state.circles.map((c) => [c.x, c.y]),
+                        rebuiltChunks: REBUILT,
+                        nodeOnlyChunks: NODES_ONLY,
+                        goal: [this.#state.goal.x, this.#state.goal.y],
+                        nearChunks: NEAR,
+                        farOnlyChunks: FAR,
+                        settledNodes: settled,
+                        openNodes: open,
+                        units: this.#state.units.length,
+                        arrived: this.#state.units.filter((u) => u.arrived).length,
+                        worstRatio: worst,
+                        chunks: [this.#graph.chunkCols, this.#graph.chunkRows],
+                        nodes,
+                        components: this.#graph.componentCount,
+                        // 왼쪽 위 칸과 오른쪽 위 칸이 같은 성분인가(가운데 벽의 틈을 막으면 false).
+                        water: this.#state.water,
+                        leftRightConnected:
+                            this.#graph.component(this.#grid.cellAt(12, 12)) ===
+                            this.#graph.component(this.#grid.cellAt(468, 12)),
+                        prepareMs: this.#state.prepareMs,
+                        stats: this.#graph.stats,
+                    },
+                    null,
+                    2,
+                );
+                document.querySelector('#portal-edges').setAttribute('aria-pressed', String(this.#state.edges));
+                document.querySelector('#portal-exact').setAttribute('aria-pressed', String(this.#state.exact));
+                document.querySelector('#portal-goal-mode').setAttribute('aria-pressed', String(this.#state.goalMode));
+                document.querySelector('#portal-water').setAttribute('aria-pressed', String(this.#state.water));
+            }
+            #setWater = (on) => {
+                this.#state.water = on;
+                this.#grid.invalidateRect(this.#water.x0, this.#water.y0, this.#water.x1, this.#water.y1);
+                this.#rebuild();
+            };
         }
 
-        // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다.
-        CANVAS.addEventListener('pointerdown', (event) => {
-            CANVAS.focus({ preventScroll: true });
-            const BOX = CANVAS.getBoundingClientRect(),
-                X = ((event.clientX - BOX.left) * WORLD.width) / BOX.width,
-                Y = ((event.clientY - BOX.top) * WORLD.height) / BOX.height;
-            STATE.cursor = { x: Math.round(X), y: Math.round(Y) };
-            press(X, Y);
-        });
-        CANVAS.addEventListener('keydown', (event) => {
-            const STEP = { ArrowLeft: [-CELL, 0], ArrowRight: [CELL, 0], ArrowUp: [0, -CELL], ArrowDown: [0, CELL] }[
-                event.key
-            ];
-            if (STEP) {
-                event.preventDefault();
-                STATE.cursor = {
-                    x: Math.min(WORLD.width, Math.max(0, STATE.cursor.x + STEP[0])),
-                    y: Math.min(WORLD.height, Math.max(0, STATE.cursor.y + STEP[1])),
-                };
-                render();
-            } else if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                press(STATE.cursor.x, STATE.cursor.y);
-            }
-        });
-        document.querySelector('#portal-goal-mode').addEventListener('click', () => {
-            STATE.goalMode = !STATE.goalMode;
-            render();
-        });
-        document.querySelector('#portal-exact').addEventListener('click', () => {
-            STATE.exact = !STATE.exact;
-            render();
-        });
-        document.querySelector('#portal-send').addEventListener('click', () => {
-            sendUnits();
-            render();
-        });
-        document.querySelector('#portal-edges').addEventListener('click', () => {
-            STATE.edges = !STATE.edges;
-            render();
-        });
-        document.querySelector('#portal-gap').addEventListener('click', () => toggleAt(GAP.x, GAP.y));
-        // 칸 비용이 바뀐 곳도 통과 판정처럼 그 사각형만 알립니다.
-        function setWater(on) {
-            STATE.water = on;
-            GRID.invalidateRect(WATER.x0, WATER.y0, WATER.x1, WATER.y1);
-            rebuild();
-        }
-        document.querySelector('#portal-water').addEventListener('click', () => setWater(!STATE.water));
-        document.querySelector('#portal-reset').addEventListener('click', () => {
-            const REMOVED = STATE.circles;
-            STATE.circles = [];
-            OBSTACLES.setCircles([]);
-            REMOVED.forEach(invalidateAround);
-            STATE.goal = { x: 420, y: 60 };
-            STATE.goalMode = false;
-            STATE.water = false;
-            GRID.invalidateRect(WATER.x0, WATER.y0, WATER.x1, WATER.y1);
-            sendUnits();
-            rebuild();
-        });
-        window.portalExample = {
-            toggleAt,
-            setGoalAt,
-            setWater,
-            sendUnits,
-            step,
-            state: STATE,
-            graph: GRAPH,
-            grid: GRID,
-            field,
-        };
-        sendUnits();
-        render();
-        requestAnimationFrame(frame);
+        new WorkSchedulerQueueDemo().start();
     </script>
 </html>
 
 <script type="module">
     import { VisionField, VisionMap } from '../../../dist/vision.js';
+    class WorkSchedulerTasksDemo {
+        #cell;
+        #map;
+        #field;
+        #targets;
+        #canvas;
+        #context;
+        #state;
+        start() {
+            // 지형은 이 예제의 것입니다. '.'은 높이 0, '1'은 높이 1(언덕), '#'은 막힌 칸이고 칸 크기는 20입니다.
+            const ROWS = [
+                '........................',
+                '........................',
+                '........................',
+                '.............111111.....',
+                '........#....111111.....',
+                '........#....111111.....',
+                '........#....111111.....',
+                '........#....111111.....',
+                '........#....111111.....',
+                '........#....111111.....',
+                '........#...............',
+                '........#...............',
+                '...................##...',
+                '...................##...',
+                '........................',
+                '........................',
+            ];
+            this.#cell = 20;
+            const COLS = ROWS[0].length;
+            const LEVEL = new Int8Array(COLS * ROWS.length);
+            const BLOCKED = new Uint8Array(COLS * ROWS.length);
+            ROWS.forEach((row, r) =>
+                [...row].forEach((ch, c) => {
+                    if (ch === '#') {
+                        BLOCKED[r * COLS + c] = 1;
+                    } else if (ch !== '.') {
+                        LEVEL[r * COLS + c] = Number(ch);
+                    }
+                }),
+            );
+            this.#map = new VisionMap({
+                width: COLS * this.#cell,
+                height: ROWS.length * this.#cell,
+                cellSize: this.#cell,
+                level: LEVEL,
+                blocked: BLOCKED,
+            });
+            this.#field = new VisionField(this.#map);
+            this.#targets = {
+                ground: { x: 210, y: 170, level: 0 },
+                hill: { x: 310, y: 130, level: 1 },
+            };
+            const START = { x: 50, y: 170, radius: 160, xray: false };
+            this.#canvas = document.querySelector('#vision-canvas');
+            this.#context = this.#canvas.getContext('2d');
+            this.#state = { ...START };
 
-    // 지형은 이 예제의 것입니다. '.'은 높이 0, '1'은 높이 1(언덕), '#'은 막힌 칸이고 칸 크기는 20입니다.
-    const ROWS = [
-            '........................',
-            '........................',
-            '........................',
-            '.............111111.....',
-            '........#....111111.....',
-            '........#....111111.....',
-            '........#....111111.....',
-            '........#....111111.....',
-            '........#....111111.....',
-            '........#....111111.....',
-            '........#...............',
-            '........#...............',
-            '...................##...',
-            '...................##...',
-            '........................',
-            '........................',
-        ],
-        CELL = 20,
-        COLS = ROWS[0].length,
-        LEVEL = new Int8Array(COLS * ROWS.length),
-        BLOCKED = new Uint8Array(COLS * ROWS.length);
-    ROWS.forEach((row, r) =>
-        [...row].forEach((ch, c) => {
-            if (ch === '#') {
-                BLOCKED[r * COLS + c] = 1;
-            } else if (ch !== '.') {
-                LEVEL[r * COLS + c] = Number(ch);
-            }
-        }),
-    );
-    const MAP = new VisionMap({
-            width: COLS * CELL,
-            height: ROWS.length * CELL,
-            cellSize: CELL,
-            level: LEVEL,
-            blocked: BLOCKED,
-        }),
-        FIELD = new VisionField(MAP),
-        TARGETS = {
-            ground: { x: 210, y: 170, level: 0 },
-            hill: { x: 310, y: 130, level: 1 },
-        },
-        START = { x: 50, y: 170, radius: 160, xray: false },
-        CANVAS = document.querySelector('#vision-canvas'),
-        CONTEXT = CANVAS.getContext('2d'),
-        STATE = { ...START };
+            // 언덕 칸의 굵은 테두리는 언덕 밖과 맞닿은 변에만 긋습니다.
 
-    // 언덕 칸의 굵은 테두리는 언덕 밖과 맞닿은 변에만 긋습니다.
-    function isGround(c, r) {
-        return c < 0 || r < 0 || c >= MAP.cols || r >= MAP.rows || !MAP.level[r * MAP.cols + c];
-    }
+            // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다. 누르는 동안 끌면 관찰자가 따라옵니다.
 
-    function render() {
-        // 관찰자의 높이 층은 게임처럼 지형에서 읽습니다.
-        const CELL_HERE = MAP.cellAt(STATE.x, STATE.y),
-            LEVEL_HERE = MAP.level[CELL_HERE];
-        // 갱신은 begin → 관찰자마다 observe(정수 id, …) → end입니다.
-        FIELD.begin().observe(0, STATE.x, STATE.y, STATE.radius, LEVEL_HERE, STATE.xray).end();
-        let lit = 0;
-        CONTEXT.clearRect(0, 0, CANVAS.width, CANVAS.height);
-        for (let r = 0; r < MAP.rows; r++) {
-            for (let c = 0; c < MAP.cols; c++) {
-                const AT = r * MAP.cols + c,
-                    SEEN = FIELD.ceilingAt(c * CELL + CELL / 2, r * CELL + CELL / 2) > -Infinity,
-                    X0 = c * CELL,
-                    Y0 = r * CELL;
-                lit += SEEN ? 1 : 0;
-                if (MAP.blocked[AT]) {
-                    CONTEXT.fillStyle = SEEN ? '#b08968' : '#5c4636';
-                } else if (MAP.level[AT]) {
-                    CONTEXT.fillStyle = SEEN ? '#8ab596' : '#33473f';
-                } else {
-                    CONTEXT.fillStyle = SEEN ? '#5c8f9f' : '#142530';
+            this.#canvas.addEventListener('pointerdown', (event) => {
+                this.#canvas.setPointerCapture(event.pointerId);
+                this.#canvas.focus({ preventScroll: true });
+                this.#fromPointer(event);
+            });
+            this.#canvas.addEventListener('pointermove', (event) => {
+                if (this.#canvas.hasPointerCapture(event.pointerId)) {
+                    this.#fromPointer(event);
                 }
-                CONTEXT.fillRect(X0, Y0, CELL, CELL);
-                CONTEXT.strokeStyle = '#091117';
-                CONTEXT.lineWidth = 1;
-                CONTEXT.strokeRect(X0 + 0.5, Y0 + 0.5, CELL - 1, CELL - 1);
-                if (MAP.level[AT] && !MAP.blocked[AT]) {
-                    CONTEXT.strokeStyle = '#c9e8d1';
-                    CONTEXT.lineWidth = 3;
-                    CONTEXT.beginPath();
-                    if (isGround(c - 1, r)) {
-                        CONTEXT.moveTo(X0 + 1.5, Y0);
-                        CONTEXT.lineTo(X0 + 1.5, Y0 + CELL);
+            });
+            this.#canvas.addEventListener('keydown', (event) => {
+                const STEP = {
+                    ArrowLeft: [-this.#cell, 0],
+                    ArrowRight: [this.#cell, 0],
+                    ArrowUp: [0, -this.#cell],
+                    ArrowDown: [0, this.#cell],
+                }[event.key];
+                if (STEP) {
+                    event.preventDefault();
+                    this.#moveTo(this.#state.x + STEP[0], this.#state.y + STEP[1]);
+                }
+            });
+            for (const BUTTON of document.querySelectorAll('[data-radius]')) {
+                BUTTON.addEventListener('click', () => {
+                    this.#state.radius = Number(BUTTON.dataset.radius);
+                    this.#render();
+                });
+            }
+            document.querySelector('#vision-xray').addEventListener('click', () => {
+                this.#state.xray = !this.#state.xray;
+                this.#render();
+            });
+            document.querySelector('#vision-reset').addEventListener('click', () => {
+                Object.assign(this.#state, START);
+                this.#render();
+            });
+            window.visionExample = { moveTo: this.#moveTo, state: this.#state };
+            this.#render();
+
+            return;
+        }
+        #isGround(c, r) {
+            return (
+                c < 0 || r < 0 || c >= this.#map.cols || r >= this.#map.rows || !this.#map.level[r * this.#map.cols + c]
+            );
+        }
+        #render() {
+            // 관찰자의 높이 층은 게임처럼 지형에서 읽습니다.
+            const CELL_HERE = this.#map.cellAt(this.#state.x, this.#state.y),
+                LEVEL_HERE = this.#map.level[CELL_HERE];
+            // 갱신은 begin → 관찰자마다 observe(정수 id, …) → end입니다.
+            this.#field
+                .begin()
+                .observe(0, this.#state.x, this.#state.y, this.#state.radius, LEVEL_HERE, this.#state.xray)
+                .end();
+            let lit = 0;
+            this.#context.clearRect(0, 0, this.#canvas.width, this.#canvas.height);
+            for (let r = 0; r < this.#map.rows; r++) {
+                for (let c = 0; c < this.#map.cols; c++) {
+                    const AT = r * this.#map.cols + c,
+                        SEEN =
+                            this.#field.ceilingAt(c * this.#cell + this.#cell / 2, r * this.#cell + this.#cell / 2) >
+                            -Infinity,
+                        X0 = c * this.#cell,
+                        Y0 = r * this.#cell;
+                    lit += SEEN ? 1 : 0;
+                    if (this.#map.blocked[AT]) {
+                        this.#context.fillStyle = SEEN ? '#b08968' : '#5c4636';
+                    } else if (this.#map.level[AT]) {
+                        this.#context.fillStyle = SEEN ? '#8ab596' : '#33473f';
+                    } else {
+                        this.#context.fillStyle = SEEN ? '#5c8f9f' : '#142530';
                     }
-                    if (isGround(c + 1, r)) {
-                        CONTEXT.moveTo(X0 + CELL - 1.5, Y0);
-                        CONTEXT.lineTo(X0 + CELL - 1.5, Y0 + CELL);
+                    this.#context.fillRect(X0, Y0, this.#cell, this.#cell);
+                    this.#context.strokeStyle = '#091117';
+                    this.#context.lineWidth = 1;
+                    this.#context.strokeRect(X0 + 0.5, Y0 + 0.5, this.#cell - 1, this.#cell - 1);
+                    if (this.#map.level[AT] && !this.#map.blocked[AT]) {
+                        this.#context.strokeStyle = '#c9e8d1';
+                        this.#context.lineWidth = 3;
+                        this.#context.beginPath();
+                        if (this.#isGround(c - 1, r)) {
+                            this.#context.moveTo(X0 + 1.5, Y0);
+                            this.#context.lineTo(X0 + 1.5, Y0 + this.#cell);
+                        }
+                        if (this.#isGround(c + 1, r)) {
+                            this.#context.moveTo(X0 + this.#cell - 1.5, Y0);
+                            this.#context.lineTo(X0 + this.#cell - 1.5, Y0 + this.#cell);
+                        }
+                        if (this.#isGround(c, r - 1)) {
+                            this.#context.moveTo(X0, Y0 + 1.5);
+                            this.#context.lineTo(X0 + this.#cell, Y0 + 1.5);
+                        }
+                        if (this.#isGround(c, r + 1)) {
+                            this.#context.moveTo(X0, Y0 + this.#cell - 1.5);
+                            this.#context.lineTo(X0 + this.#cell, Y0 + this.#cell - 1.5);
+                        }
+                        this.#context.stroke();
                     }
-                    if (isGround(c, r - 1)) {
-                        CONTEXT.moveTo(X0, Y0 + 1.5);
-                        CONTEXT.lineTo(X0 + CELL, Y0 + 1.5);
-                    }
-                    if (isGround(c, r + 1)) {
-                        CONTEXT.moveTo(X0, Y0 + CELL - 1.5);
-                        CONTEXT.lineTo(X0 + CELL, Y0 + CELL - 1.5);
-                    }
-                    CONTEXT.stroke();
                 }
             }
-        }
-        const SEEN_TARGETS = {};
-        for (const [KEY, TARGET] of Object.entries(TARGETS)) {
-            SEEN_TARGETS[KEY] = FIELD.visibleAt(TARGET.x, TARGET.y, TARGET.level);
-            CONTEXT.fillStyle = SEEN_TARGETS[KEY] ? '#7fc97f' : '#d9534f';
-            CONTEXT.fillRect(TARGET.x - 7, TARGET.y - 7, 14, 14);
-        }
-        // 점선 원은 반경 그대로입니다. 실제로 비추는 칸은 칸 중심 사이 거리로 정해져 원을 칸 단위로 반올림합니다.
-        CONTEXT.setLineDash([4, 5]);
-        CONTEXT.strokeStyle = '#aebfc6';
-        CONTEXT.lineWidth = 1;
-        CONTEXT.beginPath();
-        CONTEXT.arc(STATE.x, STATE.y, STATE.radius, 0, Math.PI * 2);
-        CONTEXT.stroke();
-        CONTEXT.setLineDash([]);
-        CONTEXT.beginPath();
-        CONTEXT.arc(STATE.x, STATE.y, 9, 0, Math.PI * 2);
-        CONTEXT.fillStyle = STATE.xray ? '#e0a458' : '#2b6f86';
-        CONTEXT.fill();
-        CONTEXT.strokeStyle = '#6cb2e8';
-        CONTEXT.lineWidth = 2;
-        CONTEXT.stroke();
-        document.querySelector('#vision-output').textContent = JSON.stringify(
-            {
-                observer: {
-                    cell: [CELL_HERE % MAP.cols, Math.floor(CELL_HERE / MAP.cols)],
-                    level: STATE.xray ? 'xray' : LEVEL_HERE,
-                    radius: STATE.radius,
+            const SEEN_TARGETS = {};
+            for (const [KEY, TARGET] of Object.entries(this.#targets)) {
+                SEEN_TARGETS[KEY] = this.#field.visibleAt(TARGET.x, TARGET.y, TARGET.level);
+                this.#context.fillStyle = SEEN_TARGETS[KEY] ? '#7fc97f' : '#d9534f';
+                this.#context.fillRect(TARGET.x - 7, TARGET.y - 7, 14, 14);
+            }
+            // 점선 원은 반경 그대로입니다. 실제로 비추는 칸은 칸 중심 사이 거리로 정해져 원을 칸 단위로 반올림합니다.
+            this.#context.setLineDash([4, 5]);
+            this.#context.strokeStyle = '#aebfc6';
+            this.#context.lineWidth = 1;
+            this.#context.beginPath();
+            this.#context.arc(this.#state.x, this.#state.y, this.#state.radius, 0, Math.PI * 2);
+            this.#context.stroke();
+            this.#context.setLineDash([]);
+            this.#context.beginPath();
+            this.#context.arc(this.#state.x, this.#state.y, 9, 0, Math.PI * 2);
+            this.#context.fillStyle = this.#state.xray ? '#e0a458' : '#2b6f86';
+            this.#context.fill();
+            this.#context.strokeStyle = '#6cb2e8';
+            this.#context.lineWidth = 2;
+            this.#context.stroke();
+            document.querySelector('#vision-output').textContent = JSON.stringify(
+                {
+                    observer: {
+                        cell: [CELL_HERE % this.#map.cols, Math.floor(CELL_HERE / this.#map.cols)],
+                        level: this.#state.xray ? 'xray' : LEVEL_HERE,
+                        radius: this.#state.radius,
+                    },
+                    litCells: lit,
+                    revision: this.#field.revision,
+                    seen: SEEN_TARGETS,
                 },
-                litCells: lit,
-                revision: FIELD.revision,
-                seen: SEEN_TARGETS,
-            },
-            null,
-            2,
-        );
-        for (const BUTTON of document.querySelectorAll('[data-radius]')) {
-            BUTTON.setAttribute('aria-pressed', String(Number(BUTTON.dataset.radius) === STATE.radius));
+                null,
+                2,
+            );
+            for (const BUTTON of document.querySelectorAll('[data-radius]')) {
+                BUTTON.setAttribute('aria-pressed', String(Number(BUTTON.dataset.radius) === this.#state.radius));
+            }
+            document.querySelector('#vision-xray').setAttribute('aria-pressed', String(this.#state.xray));
         }
-        document.querySelector('#vision-xray').setAttribute('aria-pressed', String(STATE.xray));
+        #moveTo = (x, y) => {
+            this.#state.x = Math.round(Math.min(this.#canvas.width - 1, Math.max(0, x)));
+            this.#state.y = Math.round(Math.min(this.#canvas.height - 1, Math.max(0, y)));
+            this.#render();
+        };
+        #fromPointer(event) {
+            const BOX = this.#canvas.getBoundingClientRect();
+            this.#moveTo(
+                ((event.clientX - BOX.left) * this.#canvas.width) / BOX.width,
+                ((event.clientY - BOX.top) * this.#canvas.height) / BOX.height,
+            );
+        }
     }
 
-    function moveTo(x, y) {
-        STATE.x = Math.round(Math.min(CANVAS.width - 1, Math.max(0, x)));
-        STATE.y = Math.round(Math.min(CANVAS.height - 1, Math.max(0, y)));
-        render();
-    }
-
-    // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다. 누르는 동안 끌면 관찰자가 따라옵니다.
-    function fromPointer(event) {
-        const BOX = CANVAS.getBoundingClientRect();
-        moveTo(
-            ((event.clientX - BOX.left) * CANVAS.width) / BOX.width,
-            ((event.clientY - BOX.top) * CANVAS.height) / BOX.height,
-        );
-    }
-    CANVAS.addEventListener('pointerdown', (event) => {
-        CANVAS.setPointerCapture(event.pointerId);
-        CANVAS.focus({ preventScroll: true });
-        fromPointer(event);
-    });
-    CANVAS.addEventListener('pointermove', (event) => {
-        if (CANVAS.hasPointerCapture(event.pointerId)) {
-            fromPointer(event);
-        }
-    });
-    CANVAS.addEventListener('keydown', (event) => {
-        const STEP = { ArrowLeft: [-CELL, 0], ArrowRight: [CELL, 0], ArrowUp: [0, -CELL], ArrowDown: [0, CELL] }[
-            event.key
-        ];
-        if (STEP) {
-            event.preventDefault();
-            moveTo(STATE.x + STEP[0], STATE.y + STEP[1]);
-        }
-    });
-    for (const BUTTON of document.querySelectorAll('[data-radius]')) {
-        BUTTON.addEventListener('click', () => {
-            STATE.radius = Number(BUTTON.dataset.radius);
-            render();
-        });
-    }
-    document.querySelector('#vision-xray').addEventListener('click', () => {
-        STATE.xray = !STATE.xray;
-        render();
-    });
-    document.querySelector('#vision-reset').addEventListener('click', () => {
-        Object.assign(STATE, START);
-        render();
-    });
-    window.visionExample = { moveTo, state: STATE };
-    render();
+    new WorkSchedulerTasksDemo().start();
 </script>
 
 <script type="module">
@@ -1466,429 +1583,494 @@
         ContactEvent,
         ContactSolver,
     } from '../../../dist/contact-solver.js';
+    class WorkSchedulerBudgetDemo {
+        #fp;
+        #dt;
+        #world;
+        #budgets;
+        #soldiers;
+        #field;
+        #solver;
+        #ev;
+        #soldierRadius;
+        #rollerRadius;
+        #roller;
+        #context;
+        #slider;
+        #state;
+        start() {
+            const OWNER = this;
 
-    // 장면·병사의 걸음·구르는 몸의 감속은 이 예제의 규칙입니다. 모듈은 한 틱의 접촉 풀기와 겹침 풀기만 합니다.
-    const FP = 100,
-        DT = 1 / 20,
-        WORLD = { width: 480, height: 320 },
-        BUDGETS = [0, 16, 64, Infinity],
-        SOLDIERS = 120,
-        // 가운데 벽(두께 20)에 틈 두 개(y 90~130, 190~230), 양쪽에 원 건물 하나씩
-        FIELD = new ObstacleField({
-            ...WORLD,
-            fixedPoint: FP,
-            polygons: [
-                [0, 90],
-                [130, 190],
-                [230, 320],
-            ].map(([top, bottom]) => ({
-                points: [
-                    { x: 230, y: top },
-                    { x: 250, y: top },
-                    { x: 250, y: bottom },
-                    { x: 230, y: bottom },
+            // 장면·병사의 걸음·구르는 몸의 감속은 이 예제의 규칙입니다. 모듈은 한 틱의 접촉 풀기와 겹침 풀기만 합니다.
+            this.#fp = 100;
+            this.#dt = 1 / 20;
+            this.#world = { width: 480, height: 320 };
+            this.#budgets = [0, 16, 64, Infinity];
+            this.#soldiers = 120;
+            this.#field = new ObstacleField({
+                ...this.#world,
+                fixedPoint: this.#fp,
+                polygons: [
+                    [0, 90],
+                    [130, 190],
+                    [230, 320],
+                ].map(([top, bottom]) => ({
+                    points: [
+                        { x: 230, y: top },
+                        { x: 250, y: top },
+                        { x: 250, y: bottom },
+                        { x: 230, y: bottom },
+                    ],
+                })),
+                circles: [
+                    { id: 1, x: 120, y: 250, r: 22 },
+                    { id: 2, x: 360, y: 70, r: 22 },
                 ],
-            })),
-            circles: [
-                { id: 1, x: 120, y: 250, r: 22 },
-                { id: 2, x: 360, y: 70, r: 22 },
-            ],
-        }),
-        SOLVER = new ContactSolver({
-            surface: new SurfaceMotion(FIELD),
-            fixedPoint: FP,
-            remainderScale: 10000,
-            pairBudget: 16,
-            maxZeroTimeRepeats: 32,
-            cellSize: 32,
-        }),
-        EV = new ContactEvent(),
-        SOLDIER_RADIUS = 6,
-        ROLLER_RADIUS = 14,
-        ROLLER = 2,
-        CANVAS = document.querySelector('#contacts-canvas'),
-        CONTEXT = CANVAS.getContext('2d'),
-        PANEL = document.querySelector('#panel-contacts'),
-        SLIDER = document.querySelector('#contacts-budget'),
-        RUN = document.querySelector('#contacts-run');
-    // 진영 0·1: 같은 진영끼리 SOFT(접촉 큐 밖, 겹침 풀기에서 일부만 밀어냄), 적끼리 SOLID. 구르는 몸(그룹 2)은 모두와 SOLID.
-    SOLVER.setRelations(3, Uint8Array.of(SOFT, SOLID, SOLID, SOLID, SOFT, SOLID, SOLID, SOLID, SOLID));
+            });
+            this.#solver = new ContactSolver({
+                surface: new SurfaceMotion(this.#field),
+                fixedPoint: this.#fp,
+                remainderScale: 10000,
+                pairBudget: 16,
+                maxZeroTimeRepeats: 32,
+                cellSize: 32,
+            });
+            this.#ev = new ContactEvent();
+            this.#soldierRadius = 6;
+            this.#rollerRadius = 14;
+            this.#roller = 2;
+            const CANVAS = document.querySelector('#contacts-canvas');
+            this.#context = CANVAS.getContext('2d');
+            const PANEL = document.querySelector('#panel-contacts');
+            this.#slider = document.querySelector('#contacts-budget');
+            const RUN = document.querySelector('#contacts-run');
+            // 진영 0·1: 같은 진영끼리 SOFT(접촉 큐 밖, 겹침 풀기에서 일부만 밀어냄), 적끼리 SOLID. 구르는 몸(그룹 2)은 모두와 SOLID.
+            this.#solver.setRelations(3, Uint8Array.of(SOFT, SOLID, SOLID, SOLID, SOFT, SOLID, SOLID, SOLID, SOLID));
 
-    // 게임 엔티티 상태가 원본입니다. 틱마다 몸 열로 옮기고 결과를 되돌려 받습니다.
-    let state;
-    function reset() {
-        let seed = 20261111;
-        const RANDOM = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296,
-            BODIES = [];
-        for (let k = 0; BODIES.length < SOLDIERS; k++) {
-            const SIDE = k % 2,
-                X = Math.round(SIDE === 0 ? 20 + RANDOM() * 190 : 270 + RANDOM() * 190),
-                Y = Math.round(15 + RANDOM() * 290);
-            if (FIELD.pointClear(X, Y, SOLDIER_RADIUS + 1, null)) {
-                BODIES.push({ x: X * FP, y: Y * FP, group: SIDE, r: SOLDIER_RADIUS, m: 100, laneY: Y, back: false });
-            }
-        }
-        for (const [X, Y, VX, VY] of [
-            [100, 110, 400, 0],
-            [380, 210, -400, 0],
-            [60, 30, 300, 260],
-        ]) {
-            BODIES.push({ x: X * FP, y: Y * FP, group: ROLLER, r: ROLLER_RADIUS, m: 1600, ivx: VX * FP, ivy: VY * FP });
-        }
-        for (const BODY of BODIES) {
-            BODY.ivx ??= 0;
-            BODY.ivy ??= 0;
-            BODY.rx = 0;
-            BODY.ry = 0;
-            BODY.dynamic = BODY.group === ROLLER;
-        }
-        state = { tick: 0, bodies: BODIES, overlaps: [], last: null, wallPenetrations: 0, tickMs: [], random: RANDOM };
-    }
+            // 게임 엔티티 상태가 원본입니다. 틱마다 몸 열로 옮기고 결과를 되돌려 받습니다.
 
-    // 병사는 반대편으로 가려고 가까운 틈을 지나 끝까지 걷고, 끝에 닿으면 돌아서 다시 틈을 지나 돌아옵니다.
-    function steerGoal(body) {
-        const X = body.x / FP,
-            Y = body.y / FP,
-            RIGHT = (body.group === 0) !== body.back,
-            ARRIVED = RIGHT ? X > 256 : X < 224;
-        if (!ARRIVED) {
-            const GAP_Y = Math.abs(Y - 110) < Math.abs(Y - 210) ? 110 : 210;
-            // 틈 높이에 맞춰 벽 앞으로 간 뒤 틈을 지나갑니다.
-            return Math.abs(Y - GAP_Y) > 8 ? [RIGHT ? 214 : 266, GAP_Y] : [RIGHT ? 272 : 208, GAP_Y];
-        }
-        const GOAL_X = RIGHT ? 455 : 25;
-        if (Math.abs(X - GOAL_X) < 12) {
-            body.back = !body.back;
-        }
-        return [GOAL_X, body.laneY];
-    }
+            // 병사는 반대편으로 가려고 가까운 틈을 지나 끝까지 걷고, 끝에 닿으면 돌아서 다시 틈을 지나 돌아옵니다.
 
-    function launch(body, angle) {
-        body.dynamic = true;
-        body.ivx = Math.round(Math.cos(angle) * 400 * FP);
-        body.ivy = Math.round(Math.sin(angle) * 400 * FP);
-    }
+            // 누른 곳으로 가장 가까운 구르는 몸을 굴립니다. 굴린 몸 번호를 돌려줍니다.
 
-    function overlapping(bodies, i, j) {
-        // 반올림 한 칸을 허용합니다.
-        const LIMIT = (bodies.radius[i] + bodies.radius[j]) * FP - 1;
-        return (bodies.x[i] - bodies.x[j]) ** 2 + (bodies.y[i] - bodies.y[j]) ** 2 < LIMIT * LIMIT;
-    }
+            // 자동 실행은 탭이 보일 때만 20틱/초로 돕니다.
+            setInterval(() => {
+                if (!PANEL.hidden && RUN.getAttribute('aria-pressed') === 'true') {
+                    this.#tick();
+                }
+            }, 1000 * this.#dt);
+            RUN.addEventListener('click', () =>
+                RUN.setAttribute('aria-pressed', String(RUN.getAttribute('aria-pressed') !== 'true')),
+            );
+            document.querySelector('#contacts-step').addEventListener('click', this.#tick);
+            document.querySelector('#contacts-reset').addEventListener('click', () => {
+                this.#reset();
+                this.#render();
+            });
+            this.#slider.addEventListener('input', this.#render);
+            // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다.
+            CANVAS.addEventListener('pointerdown', (event) => {
+                const BOX = CANVAS.getBoundingClientRect();
+                CANVAS.focus({ preventScroll: true });
+                this.#roll(
+                    ((event.clientX - BOX.left) * this.#world.width) / BOX.width,
+                    ((event.clientY - BOX.top) * this.#world.height) / BOX.height,
+                );
+            });
+            // 키보드: 화살표로 첫 구르는 몸을 그 방향으로 굴립니다.
+            CANVAS.addEventListener('keydown', (event) => {
+                const ANGLE = { ArrowRight: 0, ArrowDown: Math.PI / 2, ArrowLeft: Math.PI, ArrowUp: -Math.PI / 2 }[
+                    event.key
+                ];
+                if (ANGLE !== undefined) {
+                    event.preventDefault();
+                    this.#launch(this.#state.bodies[this.#soldiers], ANGLE);
+                    this.#render();
+                }
+            });
+            this.#reset();
+            window.contactsExample = {
+                step(count = 1) {
+                    for (let k = 0; k < count; k++) {
+                        OWNER.#tick();
+                    }
+                },
+                setBudget(index) {
+                    OWNER.#slider.value = String(index);
+                    OWNER.#render();
+                },
+                roll: this.#roll,
+                reset() {
+                    OWNER.#reset();
+                    OWNER.#render();
+                },
+                render: this.#render,
+                setRunning(on) {
+                    RUN.setAttribute('aria-pressed', String(on));
+                },
+                get state() {
+                    return OWNER.#state;
+                },
+            };
+            this.#render();
 
-    function tick() {
-        const BODIES = state.bodies,
-            START = performance.now(),
-            B = SOLVER.begin(BODIES.length, DT);
-        SOLVER.pairBudget = BUDGETS[Number(SLIDER.value)];
-        BODIES.forEach((body, i) => {
-            B.x[i] = body.x;
-            B.y[i] = body.y;
-            B.steerX[i] = body.x;
-            B.steerY[i] = body.y;
-            if (!body.dynamic) {
-                const [GX, GY] = steerGoal(body),
-                    DX = GX - body.x / FP,
-                    DY = GY - body.y / FP,
-                    LENGTH = Math.hypot(DX, DY) || 1,
-                    STEP = Math.min(LENGTH, 60 * DT);
-                B.steerX[i] += Math.round((DX / LENGTH) * STEP * FP);
-                B.steerY[i] += Math.round((DY / LENGTH) * STEP * FP);
-            }
-            B.ivx[i] = body.dynamic ? body.ivx : 0;
-            B.ivy[i] = body.dynamic ? body.ivy : 0;
-            B.rx[i] = body.rx;
-            B.ry[i] = body.ry;
-            B.radius[i] = body.r;
-            B.mass[i] = body.m;
-            B.key[i] = i;
-            B.group[i] = body.group;
-            B.z[i] = 0;
-            B.softCap[i] = Math.round(body.r * FP * 0.25);
-            B.flags[i] = ACTIVE | PAIRS | (body.dynamic ? DYNAMIC : 0) | (body.group === ROLLER ? 0 : SEPARATE);
-        });
-        // 구르는 몸의 응답은 게임 규칙입니다: 벽에 튕기고(반발 0.6), 맞은 병사는 세 배로 밀려납니다.
-        while (SOLVER.next(EV)) {
-            const ROLLER_I = B.group[EV.i] === ROLLER,
-                ROLLER_J = EV.j >= 0 && B.group[EV.j] === ROLLER;
-            if (EV.stuck || !(ROLLER_I || ROLLER_J)) {
-                SOLVER.resolve(EV);
-            } else if (EV.j < 0) {
-                SOLVER.reflect(EV, 0.6);
-            } else {
-                SOLVER.exchange(EV, 0.6, ROLLER_I ? 1 : 3, ROLLER_J ? 1 : 3);
-            }
+            return;
         }
-        SOLVER.end();
-        // 겹침 풀기 전에 예산에 걸려 겹친 채 끝난 적 쌍을 모읍니다(예제 표시용).
-        const OVERLAPS = [];
-        for (let i = 0; i < BODIES.length; i++) {
-            for (let j = i + 1; j < BODIES.length; j++) {
-                if ((B.group[i] !== B.group[j] || B.group[i] === ROLLER) && overlapping(B, i, j)) {
-                    OVERLAPS.push([i, j, B.x[i], B.y[i], B.x[j], B.y[j]]);
+        #reset() {
+            let seed = 20261111;
+            const RANDOM = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296,
+                BODIES = [];
+            for (let k = 0; BODIES.length < this.#soldiers; k++) {
+                const SIDE = k % 2,
+                    X = Math.round(SIDE === 0 ? 20 + RANDOM() * 190 : 270 + RANDOM() * 190),
+                    Y = Math.round(15 + RANDOM() * 290);
+                if (this.#field.pointClear(X, Y, this.#soldierRadius + 1, null)) {
+                    BODIES.push({
+                        x: X * this.#fp,
+                        y: Y * this.#fp,
+                        group: SIDE,
+                        r: this.#soldierRadius,
+                        m: 100,
+                        laneY: Y,
+                        back: false,
+                    });
                 }
             }
-        }
-        const STATS = { ...SOLVER.stats };
-        SOLVER.separate();
-        const MS = performance.now() - START;
-        // 겹침 풀기는 SEPARATE 몸만 밀어 냅니다. 구르는 몸이 낀 쌍은 남을 수 있습니다.
-        const AFTER = OVERLAPS.filter(([i, j]) => overlapping(B, i, j)).length;
-        // 벽 관통: 끝 자리가 벽·건물 안이거나 맵 밖이면(반올림 두 칸 허용), 또는 가운데 벽을 건넜는데 시작·끝을 이은 직선이
-        // 벽 가운데 선(x 240)을 지난 높이가 틈에서 반지름보다 멀면 셉니다. 한 틱 안에 벽을 따라 미끄러진 뒤 틈으로 들어간
-        // 몸은 그 직선이 틈 모서리를 스칠 수 있어, 직선과 벽의 교차만으로는 세지 않습니다.
-        BODIES.forEach((body, i) => {
-            const X0 = body.x / FP,
-                Y0 = body.y / FP,
-                X1 = B.x[i] / FP,
-                Y1 = B.y[i] / FP,
-                R = body.r - 2 / FP,
-                CROSS_Y = X0 < 240 !== X1 < 240 ? Y0 + ((Y1 - Y0) * (240 - X0)) / (X1 - X0) : 110;
-            if (
-                !FIELD.polygonCircleClear(X1, Y1, R) ||
-                FIELD.circles.some((c) => Math.hypot(X1 - c.x, Y1 - c.y) < c.r + R) ||
-                !(
-                    (CROSS_Y > 90 - body.r && CROSS_Y < 130 + body.r) ||
-                    (CROSS_Y > 190 - body.r && CROSS_Y < 230 + body.r)
-                )
-            ) {
-                state.wallPenetrations++;
+            for (const [X, Y, VX, VY] of [
+                [100, 110, 400, 0],
+                [380, 210, -400, 0],
+                [60, 30, 300, 260],
+            ]) {
+                BODIES.push({
+                    x: X * this.#fp,
+                    y: Y * this.#fp,
+                    group: this.#roller,
+                    r: this.#rollerRadius,
+                    m: 1600,
+                    ivx: VX * this.#fp,
+                    ivy: VY * this.#fp,
+                });
             }
-            body.x = B.x[i];
-            body.y = B.y[i];
-            body.rx = B.rx[i];
-            body.ry = B.ry[i];
-            body.dynamic = (B.flags[i] & DYNAMIC) !== 0;
-            body.ivx = B.ivx[i];
-            body.ivy = B.ivy[i];
-            const SPEED = Math.hypot(body.ivx, body.ivy) / FP;
-            if (body.group === ROLLER) {
-                // 구르는 몸은 천천히 느려지고, 너무 느려지면 정해진 난수 방향으로 다시 굴립니다.
-                body.ivx = Math.round(body.ivx * 0.99);
-                body.ivy = Math.round(body.ivy * 0.99);
-                if (SPEED < 150) {
-                    launch(body, Math.PI * 2 * state.random());
+            for (const BODY of BODIES) {
+                BODY.ivx ??= 0;
+                BODY.ivy ??= 0;
+                BODY.rx = 0;
+                BODY.ry = 0;
+                BODY.dynamic = BODY.group === this.#roller;
+            }
+            this.#state = {
+                tick: 0,
+                bodies: BODIES,
+                overlaps: [],
+                last: null,
+                wallPenetrations: 0,
+                tickMs: [],
+                random: RANDOM,
+            };
+        }
+        #steerGoal(body) {
+            const X = body.x / this.#fp,
+                Y = body.y / this.#fp,
+                RIGHT = (body.group === 0) !== body.back,
+                ARRIVED = RIGHT ? X > 256 : X < 224;
+            if (!ARRIVED) {
+                const GAP_Y = Math.abs(Y - 110) < Math.abs(Y - 210) ? 110 : 210;
+                // 틈 높이에 맞춰 벽 앞으로 간 뒤 틈을 지나갑니다.
+                return Math.abs(Y - GAP_Y) > 8 ? [RIGHT ? 214 : 266, GAP_Y] : [RIGHT ? 272 : 208, GAP_Y];
+            }
+            const GOAL_X = RIGHT ? 455 : 25;
+            if (Math.abs(X - GOAL_X) < 12) {
+                body.back = !body.back;
+            }
+            return [GOAL_X, body.laneY];
+        }
+        #launch(body, angle) {
+            body.dynamic = true;
+            body.ivx = Math.round(Math.cos(angle) * 400 * this.#fp);
+            body.ivy = Math.round(Math.sin(angle) * 400 * this.#fp);
+        }
+        #overlapping(bodies, i, j) {
+            // 반올림 한 칸을 허용합니다.
+            const LIMIT = (bodies.radius[i] + bodies.radius[j]) * this.#fp - 1;
+            return (bodies.x[i] - bodies.x[j]) ** 2 + (bodies.y[i] - bodies.y[j]) ** 2 < LIMIT * LIMIT;
+        }
+        #tick = () => {
+            const BODIES = this.#state.bodies,
+                START = performance.now(),
+                B = this.#solver.begin(BODIES.length, this.#dt);
+            this.#solver.pairBudget = this.#budgets[Number(this.#slider.value)];
+            BODIES.forEach((body, i) => {
+                B.x[i] = body.x;
+                B.y[i] = body.y;
+                B.steerX[i] = body.x;
+                B.steerY[i] = body.y;
+                if (!body.dynamic) {
+                    const [GX, GY] = this.#steerGoal(body),
+                        DX = GX - body.x / this.#fp,
+                        DY = GY - body.y / this.#fp,
+                        LENGTH = Math.hypot(DX, DY) || 1,
+                        STEP = Math.min(LENGTH, 60 * this.#dt);
+                    B.steerX[i] += Math.round((DX / LENGTH) * STEP * this.#fp);
+                    B.steerY[i] += Math.round((DY / LENGTH) * STEP * this.#fp);
                 }
-            } else if (body.dynamic) {
-                // 맞은 병사는 빠르게 멈춘 뒤 다시 걷습니다(조향 몸으로 돌아감).
-                body.ivx = Math.round(body.ivx * 0.75);
-                body.ivy = Math.round(body.ivy * 0.75);
-                if (SPEED < 20) {
-                    body.dynamic = false;
-                    body.ivx = body.ivy = body.rx = body.ry = 0;
+                B.ivx[i] = body.dynamic ? body.ivx : 0;
+                B.ivy[i] = body.dynamic ? body.ivy : 0;
+                B.rx[i] = body.rx;
+                B.ry[i] = body.ry;
+                B.radius[i] = body.r;
+                B.mass[i] = body.m;
+                B.key[i] = i;
+                B.group[i] = body.group;
+                B.z[i] = 0;
+                B.softCap[i] = Math.round(body.r * this.#fp * 0.25);
+                B.flags[i] =
+                    ACTIVE | PAIRS | (body.dynamic ? DYNAMIC : 0) | (body.group === this.#roller ? 0 : SEPARATE);
+            });
+            // 구르는 몸의 응답은 게임 규칙입니다: 벽에 튕기고(반발 0.6), 맞은 병사는 세 배로 밀려납니다.
+            while (this.#solver.next(this.#ev)) {
+                const ROLLER_I = B.group[this.#ev.i] === this.#roller,
+                    ROLLER_J = this.#ev.j >= 0 && B.group[this.#ev.j] === this.#roller;
+                if (this.#ev.stuck || !(ROLLER_I || ROLLER_J)) {
+                    this.#solver.resolve(this.#ev);
+                } else if (this.#ev.j < 0) {
+                    this.#solver.reflect(this.#ev, 0.6);
+                } else {
+                    this.#solver.exchange(this.#ev, 0.6, ROLLER_I ? 1 : 3, ROLLER_J ? 1 : 3);
                 }
             }
-        });
-        state.tick++;
-        state.overlaps = OVERLAPS;
-        state.tickMs.push(MS);
-        if (state.tickMs.length > 20) {
-            state.tickMs.shift();
-        }
-        state.last = { ...STATS, overlapsBeforeSeparate: OVERLAPS.length, overlapsAfterSeparate: AFTER };
-        render();
-    }
-
-    function disc(x, y, r, fill, stroke, width = 1.5) {
-        CONTEXT.beginPath();
-        CONTEXT.arc(x, y, r, 0, Math.PI * 2);
-        if (fill) {
-            CONTEXT.fillStyle = fill;
-            CONTEXT.fill();
-        }
-        CONTEXT.strokeStyle = stroke;
-        CONTEXT.lineWidth = width;
-        CONTEXT.stroke();
-    }
-
-    function budgetLabel() {
-        const BUDGET = BUDGETS[Number(SLIDER.value)];
-        return BUDGET === Infinity ? '무제한' : String(BUDGET);
-    }
-
-    function render() {
-        CONTEXT.clearRect(0, 0, WORLD.width, WORLD.height);
-        for (const POLYGON of FIELD.polygons.items) {
-            CONTEXT.beginPath();
-            POLYGON.points.forEach((p, i) => (i ? CONTEXT.lineTo(p.x, p.y) : CONTEXT.moveTo(p.x, p.y)));
-            CONTEXT.closePath();
-            CONTEXT.fillStyle = '#2a3d49';
-            CONTEXT.fill();
-            CONTEXT.strokeStyle = '#6b8594';
-            CONTEXT.lineWidth = 2;
-            CONTEXT.stroke();
-        }
-        for (const C of FIELD.circles) {
-            disc(C.x, C.y, C.r, '#3d3a2a', '#a39a5c', 2);
-        }
-        for (const BODY of state.bodies) {
-            const X = BODY.x / FP,
-                Y = BODY.y / FP;
-            if (BODY.group === ROLLER) {
-                disc(X, Y, BODY.r, '#7a5232', '#d19a62', 2);
-            } else {
-                // 흰 테두리 = 맞아서 밀려나는 중(동적 몸)
-                disc(X, Y, BODY.r, BODY.group === 0 ? '#3d8fb0' : '#c97a45', BODY.dynamic ? '#ffffff' : '#091117');
+            this.#solver.end();
+            // 겹침 풀기 전에 예산에 걸려 겹친 채 끝난 적 쌍을 모읍니다(예제 표시용).
+            const OVERLAPS = [];
+            for (let i = 0; i < BODIES.length; i++) {
+                for (let j = i + 1; j < BODIES.length; j++) {
+                    if ((B.group[i] !== B.group[j] || B.group[i] === this.#roller) && this.#overlapping(B, i, j)) {
+                        OVERLAPS.push([i, j, B.x[i], B.y[i], B.x[j], B.y[j]]);
+                    }
+                }
             }
+            const STATS = { ...this.#solver.stats };
+            this.#solver.separate();
+            const MS = performance.now() - START;
+            // 겹침 풀기는 SEPARATE 몸만 밀어 냅니다. 구르는 몸이 낀 쌍은 남을 수 있습니다.
+            const AFTER = OVERLAPS.filter(([i, j]) => this.#overlapping(B, i, j)).length;
+            // 벽 관통: 끝 자리가 벽·건물 안이거나 맵 밖이면(반올림 두 칸 허용), 또는 가운데 벽을 건넜는데 시작·끝을 이은 직선이
+            // 벽 가운데 선(x 240)을 지난 높이가 틈에서 반지름보다 멀면 셉니다. 한 틱 안에 벽을 따라 미끄러진 뒤 틈으로 들어간
+            // 몸은 그 직선이 틈 모서리를 스칠 수 있어, 직선과 벽의 교차만으로는 세지 않습니다.
+            BODIES.forEach((body, i) => {
+                const X0 = body.x / this.#fp,
+                    Y0 = body.y / this.#fp,
+                    X1 = B.x[i] / this.#fp,
+                    Y1 = B.y[i] / this.#fp,
+                    R = body.r - 2 / this.#fp,
+                    CROSS_Y = X0 < 240 !== X1 < 240 ? Y0 + ((Y1 - Y0) * (240 - X0)) / (X1 - X0) : 110;
+                if (
+                    !this.#field.polygonCircleClear(X1, Y1, R) ||
+                    this.#field.circles.some((c) => Math.hypot(X1 - c.x, Y1 - c.y) < c.r + R) ||
+                    !(
+                        (CROSS_Y > 90 - body.r && CROSS_Y < 130 + body.r) ||
+                        (CROSS_Y > 190 - body.r && CROSS_Y < 230 + body.r)
+                    )
+                ) {
+                    this.#state.wallPenetrations++;
+                }
+                body.x = B.x[i];
+                body.y = B.y[i];
+                body.rx = B.rx[i];
+                body.ry = B.ry[i];
+                body.dynamic = (B.flags[i] & DYNAMIC) !== 0;
+                body.ivx = B.ivx[i];
+                body.ivy = B.ivy[i];
+                const SPEED = Math.hypot(body.ivx, body.ivy) / this.#fp;
+                if (body.group === this.#roller) {
+                    // 구르는 몸은 천천히 느려지고, 너무 느려지면 정해진 난수 방향으로 다시 굴립니다.
+                    body.ivx = Math.round(body.ivx * 0.99);
+                    body.ivy = Math.round(body.ivy * 0.99);
+                    if (SPEED < 150) {
+                        this.#launch(body, Math.PI * 2 * this.#state.random());
+                    }
+                } else if (body.dynamic) {
+                    // 맞은 병사는 빠르게 멈춘 뒤 다시 걷습니다(조향 몸으로 돌아감).
+                    body.ivx = Math.round(body.ivx * 0.75);
+                    body.ivy = Math.round(body.ivy * 0.75);
+                    if (SPEED < 20) {
+                        body.dynamic = false;
+                        body.ivx = body.ivy = body.rx = body.ry = 0;
+                    }
+                }
+            });
+            this.#state.tick++;
+            this.#state.overlaps = OVERLAPS;
+            this.#state.tickMs.push(MS);
+            if (this.#state.tickMs.length > 20) {
+                this.#state.tickMs.shift();
+            }
+            this.#state.last = { ...STATS, overlapsBeforeSeparate: OVERLAPS.length, overlapsAfterSeparate: AFTER };
+            this.#render();
+        };
+        #disc(x, y, r, fill, stroke, width = 1.5) {
+            this.#context.beginPath();
+            this.#context.arc(x, y, r, 0, Math.PI * 2);
+            if (fill) {
+                this.#context.fillStyle = fill;
+                this.#context.fill();
+            }
+            this.#context.strokeStyle = stroke;
+            this.#context.lineWidth = width;
+            this.#context.stroke();
         }
-        // 예산에 걸려 겹친 채 끝난 쌍(겹침 풀기 전 자리)을 빨갛게 둘러 이어 줍니다. 표시 시계로 깜박입니다.
-        CONTEXT.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 120);
-        for (const [I, J, XI, YI, XJ, YJ] of state.overlaps) {
-            CONTEXT.strokeStyle = '#ff4d4d';
-            CONTEXT.lineWidth = 2;
-            CONTEXT.beginPath();
-            CONTEXT.moveTo(XI / FP, YI / FP);
-            CONTEXT.lineTo(XJ / FP, YJ / FP);
-            CONTEXT.stroke();
-            disc(XI / FP, YI / FP, state.bodies[I].r + 2, null, '#ff4d4d', 2);
-            disc(XJ / FP, YJ / FP, state.bodies[J].r + 2, null, '#ff4d4d', 2);
+        #budgetLabel() {
+            const BUDGET = this.#budgets[Number(this.#slider.value)];
+            return BUDGET === Infinity ? '무제한' : String(BUDGET);
         }
-        CONTEXT.globalAlpha = 1;
-        const LABEL = budgetLabel(),
-            MEDIAN = [...state.tickMs].sort((a, b) => a - b)[state.tickMs.length >> 1] ?? 0,
-            LAST = state.last;
-        document.querySelector('#contacts-budget-label').textContent = LABEL;
-        SLIDER.setAttribute('aria-valuetext', LABEL);
-        document.querySelector('#contacts-output').textContent = JSON.stringify(
-            {
-                tick: state.tick,
-                budget: LABEL,
-                wallPenetrations: state.wallPenetrations,
-                tickMs: Number(MEDIAN.toFixed(2)),
-                surfaceContacts: LAST ? LAST.surfaceContacts : 0,
-                pairContacts: LAST ? LAST.pairContacts : 0,
-                skippedPairs: LAST ? LAST.skippedPairs : 0,
-                overlapsBeforeSeparate: LAST ? LAST.overlapsBeforeSeparate : 0,
-                overlapsAfterSeparate: LAST ? LAST.overlapsAfterSeparate : 0,
-            },
-            null,
-            2,
-        );
+        #render = () => {
+            this.#context.clearRect(0, 0, this.#world.width, this.#world.height);
+            for (const POLYGON of this.#field.polygons.items) {
+                this.#context.beginPath();
+                POLYGON.points.forEach((p, i) => (i ? this.#context.lineTo(p.x, p.y) : this.#context.moveTo(p.x, p.y)));
+                this.#context.closePath();
+                this.#context.fillStyle = '#2a3d49';
+                this.#context.fill();
+                this.#context.strokeStyle = '#6b8594';
+                this.#context.lineWidth = 2;
+                this.#context.stroke();
+            }
+            for (const C of this.#field.circles) {
+                this.#disc(C.x, C.y, C.r, '#3d3a2a', '#a39a5c', 2);
+            }
+            for (const BODY of this.#state.bodies) {
+                const X = BODY.x / this.#fp,
+                    Y = BODY.y / this.#fp;
+                if (BODY.group === this.#roller) {
+                    this.#disc(X, Y, BODY.r, '#7a5232', '#d19a62', 2);
+                } else {
+                    // 흰 테두리 = 맞아서 밀려나는 중(동적 몸)
+                    this.#disc(
+                        X,
+                        Y,
+                        BODY.r,
+                        BODY.group === 0 ? '#3d8fb0' : '#c97a45',
+                        BODY.dynamic ? '#ffffff' : '#091117',
+                    );
+                }
+            }
+            // 예산에 걸려 겹친 채 끝난 쌍(겹침 풀기 전 자리)을 빨갛게 둘러 이어 줍니다. 표시 시계로 깜박입니다.
+            this.#context.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 120);
+            for (const [I, J, XI, YI, XJ, YJ] of this.#state.overlaps) {
+                this.#context.strokeStyle = '#ff4d4d';
+                this.#context.lineWidth = 2;
+                this.#context.beginPath();
+                this.#context.moveTo(XI / this.#fp, YI / this.#fp);
+                this.#context.lineTo(XJ / this.#fp, YJ / this.#fp);
+                this.#context.stroke();
+                this.#disc(XI / this.#fp, YI / this.#fp, this.#state.bodies[I].r + 2, null, '#ff4d4d', 2);
+                this.#disc(XJ / this.#fp, YJ / this.#fp, this.#state.bodies[J].r + 2, null, '#ff4d4d', 2);
+            }
+            this.#context.globalAlpha = 1;
+            const LABEL = this.#budgetLabel(),
+                MEDIAN = [...this.#state.tickMs].sort((a, b) => a - b)[this.#state.tickMs.length >> 1] ?? 0,
+                LAST = this.#state.last;
+            document.querySelector('#contacts-budget-label').textContent = LABEL;
+            this.#slider.setAttribute('aria-valuetext', LABEL);
+            document.querySelector('#contacts-output').textContent = JSON.stringify(
+                {
+                    tick: this.#state.tick,
+                    budget: LABEL,
+                    wallPenetrations: this.#state.wallPenetrations,
+                    tickMs: Number(MEDIAN.toFixed(2)),
+                    surfaceContacts: LAST ? LAST.surfaceContacts : 0,
+                    pairContacts: LAST ? LAST.pairContacts : 0,
+                    skippedPairs: LAST ? LAST.skippedPairs : 0,
+                    overlapsBeforeSeparate: LAST ? LAST.overlapsBeforeSeparate : 0,
+                    overlapsAfterSeparate: LAST ? LAST.overlapsAfterSeparate : 0,
+                },
+                null,
+                2,
+            );
+        };
+        #roll = (x, y) => {
+            let nearest = -1,
+                best = Infinity;
+            this.#state.bodies.forEach((body, i) => {
+                const DISTANCE = Math.hypot(body.x / this.#fp - x, body.y / this.#fp - y);
+                if (body.group === this.#roller && DISTANCE < best) {
+                    nearest = i;
+                    best = DISTANCE;
+                }
+            });
+            const BODY = this.#state.bodies[nearest];
+            this.#launch(BODY, Math.atan2(y - BODY.y / this.#fp, x - BODY.x / this.#fp));
+            this.#render();
+            return nearest;
+        };
     }
 
-    // 누른 곳으로 가장 가까운 구르는 몸을 굴립니다. 굴린 몸 번호를 돌려줍니다.
-    function roll(x, y) {
-        let nearest = -1,
-            best = Infinity;
-        state.bodies.forEach((body, i) => {
-            const DISTANCE = Math.hypot(body.x / FP - x, body.y / FP - y);
-            if (body.group === ROLLER && DISTANCE < best) {
-                nearest = i;
-                best = DISTANCE;
-            }
-        });
-        const BODY = state.bodies[nearest];
-        launch(BODY, Math.atan2(y - BODY.y / FP, x - BODY.x / FP));
-        render();
-        return nearest;
-    }
-
-    // 자동 실행은 탭이 보일 때만 20틱/초로 돕니다.
-    setInterval(() => {
-        if (!PANEL.hidden && RUN.getAttribute('aria-pressed') === 'true') {
-            tick();
-        }
-    }, 1000 * DT);
-    RUN.addEventListener('click', () =>
-        RUN.setAttribute('aria-pressed', String(RUN.getAttribute('aria-pressed') !== 'true')),
-    );
-    document.querySelector('#contacts-step').addEventListener('click', tick);
-    document.querySelector('#contacts-reset').addEventListener('click', () => {
-        reset();
-        render();
-    });
-    SLIDER.addEventListener('input', render);
-    // 포인터 이벤트 하나로 마우스와 터치를 함께 받습니다.
-    CANVAS.addEventListener('pointerdown', (event) => {
-        const BOX = CANVAS.getBoundingClientRect();
-        CANVAS.focus({ preventScroll: true });
-        roll(
-            ((event.clientX - BOX.left) * WORLD.width) / BOX.width,
-            ((event.clientY - BOX.top) * WORLD.height) / BOX.height,
-        );
-    });
-    // 키보드: 화살표로 첫 구르는 몸을 그 방향으로 굴립니다.
-    CANVAS.addEventListener('keydown', (event) => {
-        const ANGLE = { ArrowRight: 0, ArrowDown: Math.PI / 2, ArrowLeft: Math.PI, ArrowUp: -Math.PI / 2 }[event.key];
-        if (ANGLE !== undefined) {
-            event.preventDefault();
-            launch(state.bodies[SOLDIERS], ANGLE);
-            render();
-        }
-    });
-    reset();
-    window.contactsExample = {
-        step(count = 1) {
-            for (let k = 0; k < count; k++) {
-                tick();
-            }
-        },
-        setBudget(index) {
-            SLIDER.value = String(index);
-            render();
-        },
-        roll,
-        reset() {
-            reset();
-            render();
-        },
-        render,
-        setRunning(on) {
-            RUN.setAttribute('aria-pressed', String(on));
-        },
-        get state() {
-            return state;
-        },
-    };
-    render();
+    new WorkSchedulerBudgetDemo().start();
 </script>
 
 <script type="module">
     import { FramePacer } from '../../../dist/simloop.js';
+    class WorkSchedulerDemo {
+        #minHz;
+        #shownFrames;
+        start() {
+            // "프레임 제한" 탭: 합성 프레임 시각(실제 화면 주사율과 무관)을 판정기에 넣습니다.
+            this.#minHz = 60;
+            this.#shownFrames = 48;
 
-    // "프레임 제한" 탭: 합성 프레임 시각(실제 화면 주사율과 무관)을 판정기에 넣습니다.
-    const MIN_HZ = 60,
-        SHOWN_FRAMES = 48;
-    function run(hz) {
-        const PACER = new FramePacer({ minHz: MIN_HZ }),
-            FRAMES = hz * 2,
-            MARKS = [];
-        let drawn = 0,
-            lastDrawnAt = null,
-            intervalMs = 0;
-        for (let i = 0; i < FRAMES; i++) {
-            const AT = (i * 1000) / hz,
-                DRAW = PACER.accept(AT);
-            if (DRAW) {
-                if (i >= FRAMES - hz) {
-                    drawn++;
+            for (const BUTTON of document.querySelectorAll('.frame-hz')) {
+                BUTTON.addEventListener('click', () => this.#show(Number(BUTTON.dataset.hz)));
+            }
+            window.frameLimitExample = { show: this.#show };
+            this.#show(60);
+
+            return;
+        }
+        #run(hz) {
+            const PACER = new FramePacer({ minHz: this.#minHz }),
+                FRAMES = hz * 2,
+                MARKS = [];
+            let drawn = 0,
+                lastDrawnAt = null,
+                intervalMs = 0;
+            for (let i = 0; i < FRAMES; i++) {
+                const AT = (i * 1000) / hz,
+                    DRAW = PACER.accept(AT);
+                if (DRAW) {
+                    if (i >= FRAMES - hz) {
+                        drawn++;
+                    }
+                    intervalMs = lastDrawnAt === null ? 0 : AT - lastDrawnAt;
+                    lastDrawnAt = AT;
                 }
-                intervalMs = lastDrawnAt === null ? 0 : AT - lastDrawnAt;
-                lastDrawnAt = AT;
+                if (i < this.#shownFrames) {
+                    MARKS.push(DRAW ? '■' : '·');
+                }
             }
-            if (i < SHOWN_FRAMES) {
-                MARKS.push(DRAW ? '■' : '·');
+            return {
+                hz,
+                stride: PACER.stride,
+                refreshMs: PACER.refreshMs,
+                intervalMs,
+                fps: drawn,
+                marks: MARKS.join(''),
+            };
+        }
+        #show = (hz) => {
+            const RESULT = this.#run(hz);
+            for (const BUTTON of document.querySelectorAll('.frame-hz')) {
+                BUTTON.setAttribute('aria-pressed', String(Number(BUTTON.dataset.hz) === hz));
             }
-        }
-        return { hz, stride: PACER.stride, refreshMs: PACER.refreshMs, intervalMs, fps: drawn, marks: MARKS.join('') };
+            document.querySelector('#frame-output').textContent = [
+                `화면 ${hz} Hz (주사 간격 ${RESULT.refreshMs.toFixed(2)} ms) · 목표 ${this.#minHz} fps 이상`,
+                `k = ${RESULT.stride} → 그린 간격 ${RESULT.intervalMs.toFixed(2)} ms, 마지막 1초에 ${RESULT.fps}번`,
+                `처음 ${this.#shownFrames}프레임 (■ 그림, · 건너뜀)`,
+                RESULT.marks,
+            ].join('\n');
+            return RESULT;
+        };
     }
-    function show(hz) {
-        const RESULT = run(hz);
-        for (const BUTTON of document.querySelectorAll('.frame-hz')) {
-            BUTTON.setAttribute('aria-pressed', String(Number(BUTTON.dataset.hz) === hz));
-        }
-        document.querySelector('#frame-output').textContent = [
-            `화면 ${hz} Hz (주사 간격 ${RESULT.refreshMs.toFixed(2)} ms) · 목표 ${MIN_HZ} fps 이상`,
-            `k = ${RESULT.stride} → 그린 간격 ${RESULT.intervalMs.toFixed(2)} ms, 마지막 1초에 ${RESULT.fps}번`,
-            `처음 ${SHOWN_FRAMES}프레임 (■ 그림, · 건너뜀)`,
-            RESULT.marks,
-        ].join('\n');
-        return RESULT;
-    }
-    for (const BUTTON of document.querySelectorAll('.frame-hz')) {
-        BUTTON.addEventListener('click', () => show(Number(BUTTON.dataset.hz)));
-    }
-    window.frameLimitExample = { show };
-    show(60);
+
+    new WorkSchedulerDemo().start();
 </script>
 
 <script type="module">

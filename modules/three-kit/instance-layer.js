@@ -1,86 +1,94 @@
 import { replaceShaderChunk } from './shader-chunk.js';
 
-/**
- * 인스턴스마다 다른 투명도(instanceOpacity)를 알파에 곱하고, 모양 합본이면 인스턴스의 모양(instanceShape)이 아닌 정점을 한 점으로 접습니다.
- * three.js `InstancedMesh`에는 인스턴스 색(instanceColor)만 있고 인스턴스 투명도·모양 고르기가 없어서 이 두 가지만 기본 재질 셰이더에 더합니다.
- */
-function injectInstanceData(shader, shaped) {
-    shader.vertexShader = replaceShaderChunk(
-        replaceShaderChunk(
-            shader.vertexShader,
-            'void main() {',
-            `attribute float instanceOpacity;\nvarying float vInstanceOpacity;\n${
-                shaped ? 'attribute float aShape;\nattribute float instanceShape;\n' : ''
-            }void main() {`,
-        ),
-        '#include <begin_vertex>',
-        `#include <begin_vertex>\n    vInstanceOpacity = instanceOpacity;${
-            shaped ? '\n    if (abs(aShape - instanceShape) > 0.5) transformed = vec3(0.0);' : ''
-        }`,
-    );
-    shader.fragmentShader = replaceShaderChunk(
-        replaceShaderChunk(shader.fragmentShader, 'void main() {', 'varying float vInstanceOpacity;\nvoid main() {'),
-        'vec4 diffuseColor = vec4( diffuse, opacity );',
-        'vec4 diffuseColor = vec4( diffuse, opacity * vInstanceOpacity );',
-    );
-}
+class InstanceLayerRules {
+    /**
+     * 인스턴스마다 다른 투명도(instanceOpacity)를 알파에 곱하고, 모양 합본이면 인스턴스의 모양(instanceShape)이 아닌 정점을 한 점으로 접습니다.
+     * three.js `InstancedMesh`에는 인스턴스 색(instanceColor)만 있고 인스턴스 투명도·모양 고르기가 없어서 이 두 가지만 기본 재질 셰이더에 더합니다.
+     */
+    static injectInstanceData(shader, shaped) {
+        shader.vertexShader = replaceShaderChunk(
+            replaceShaderChunk(
+                shader.vertexShader,
+                'void main() {',
+                `attribute float instanceOpacity;\nvarying float vInstanceOpacity;\n${
+                    shaped ? 'attribute float aShape;\nattribute float instanceShape;\n' : ''
+                }void main() {`,
+            ),
+            '#include <begin_vertex>',
+            `#include <begin_vertex>\n    vInstanceOpacity = instanceOpacity;${
+                shaped ? '\n    if (abs(aShape - instanceShape) > 0.5) transformed = vec3(0.0);' : ''
+            }`,
+        );
+        shader.fragmentShader = replaceShaderChunk(
+            replaceShaderChunk(
+                shader.fragmentShader,
+                'void main() {',
+                'varying float vInstanceOpacity;\nvoid main() {',
+            ),
+            'vec4 diffuseColor = vec4( diffuse, opacity );',
+            'vec4 diffuseColor = vec4( diffuse, opacity * vInstanceOpacity );',
+        );
+    }
 
-/** 인스턴스의 선형 발광 값을 재질의 발광 입력으로 써서 기존 emissiveMap과 조명 경로를 유지합니다. */
-function injectInstanceEmissive(shader) {
-    const VARYING = 'varying vec3 vInstanceEmissive;\n';
-    shader.vertexShader = replaceShaderChunk(
-        replaceShaderChunk(
-            shader.vertexShader,
-            'void main() {',
-            `attribute vec3 instanceEmissive;\n${VARYING}void main() {`,
-        ),
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\n    vInstanceEmissive = instanceEmissive;',
-    );
-    shader.fragmentShader = replaceShaderChunk(
-        replaceShaderChunk(shader.fragmentShader, 'void main() {', `${VARYING}void main() {`),
-        'vec3 totalEmissiveRadiance = emissive;',
-        'vec3 totalEmissiveRadiance = vInstanceEmissive;',
-    );
-}
+    /** 인스턴스의 선형 발광 값을 재질의 발광 입력으로 써서 기존 emissiveMap과 조명 경로를 유지합니다. */
+    static injectInstanceEmissive(shader) {
+        const VARYING = 'varying vec3 vInstanceEmissive;\n';
+        shader.vertexShader = replaceShaderChunk(
+            replaceShaderChunk(
+                shader.vertexShader,
+                'void main() {',
+                `attribute vec3 instanceEmissive;\n${VARYING}void main() {`,
+            ),
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\n    vInstanceEmissive = instanceEmissive;',
+        );
+        shader.fragmentShader = replaceShaderChunk(
+            replaceShaderChunk(shader.fragmentShader, 'void main() {', `${VARYING}void main() {`),
+            'vec3 totalEmissiveRadiance = emissive;',
+            'vec3 totalEmissiveRadiance = vInstanceEmissive;',
+        );
+    }
 
-/**
- * 모양 여러 개를 한 geometry로 합칩니다(위치만). 정점마다 모양 번호(aShape)를 붙입니다.
- * 이 geometry로 만든 InstanceLayer는 add()의 shape 인자로 인스턴스마다 모양을 고르고, 모양이 몇 개든 1 draw입니다.
- * @param {object} three three.js 네임스페이스
- * @param {Record<string, object>} geometries 이름 → BufferGeometry. 입력은 바꾸지도 해제하지도 않습니다.
- * @returns {{ geometry: object, shapes: Record<string, number> }} shapes[이름]은 add()에 넘기는 모양 번호입니다.
- */
-export function mergeShapes(three, geometries) {
-    const POSITIONS = [],
-        INDICES = [],
-        SHAPE_OF = [],
-        SHAPES = {};
-    Object.keys(geometries).forEach((name, shape) => {
-        const GEOMETRY = geometries[name],
-            POSITION = GEOMETRY.getAttribute('position'),
-            BASE = POSITIONS.length / 3;
-        SHAPES[name] = shape;
-        for (let i = 0; i < POSITION.count; i++) {
-            POSITIONS.push(POSITION.getX(i), POSITION.getY(i), POSITION.getZ(i));
-            SHAPE_OF.push(shape);
-        }
-        if (GEOMETRY.index) {
-            for (let i = 0; i < GEOMETRY.index.count; i++) {
-                INDICES.push(BASE + GEOMETRY.index.getX(i));
-            }
-        } else {
+    /**
+     * 모양 여러 개를 한 geometry로 합칩니다(위치만). 정점마다 모양 번호(aShape)를 붙입니다.
+     * 이 geometry로 만든 InstanceLayer는 add()의 shape 인자로 인스턴스마다 모양을 고르고, 모양이 몇 개든 1 draw입니다.
+     * @param {object} three three.js 네임스페이스
+     * @param {Record<string, object>} geometries 이름 → BufferGeometry. 입력은 바꾸지도 해제하지도 않습니다.
+     * @returns {{ geometry: object, shapes: Record<string, number> }} shapes[이름]은 add()에 넘기는 모양 번호입니다.
+     */
+    static mergeShapes(three, geometries) {
+        const POSITIONS = [],
+            INDICES = [],
+            SHAPE_OF = [],
+            SHAPES = {};
+        Object.keys(geometries).forEach((name, shape) => {
+            const GEOMETRY = geometries[name],
+                POSITION = GEOMETRY.getAttribute('position'),
+                BASE = POSITIONS.length / 3;
+            SHAPES[name] = shape;
             for (let i = 0; i < POSITION.count; i++) {
-                INDICES.push(BASE + i);
+                POSITIONS.push(POSITION.getX(i), POSITION.getY(i), POSITION.getZ(i));
+                SHAPE_OF.push(shape);
             }
-        }
-    });
-    const MERGED = new three.BufferGeometry();
-    MERGED.setAttribute('position', new three.Float32BufferAttribute(POSITIONS, 3));
-    MERGED.setAttribute('aShape', new three.Float32BufferAttribute(SHAPE_OF, 1));
-    MERGED.setIndex(INDICES);
-    return { geometry: MERGED, shapes: SHAPES };
+            if (GEOMETRY.index) {
+                for (let i = 0; i < GEOMETRY.index.count; i++) {
+                    INDICES.push(BASE + GEOMETRY.index.getX(i));
+                }
+            } else {
+                for (let i = 0; i < POSITION.count; i++) {
+                    INDICES.push(BASE + i);
+                }
+            }
+        });
+        const MERGED = new three.BufferGeometry();
+        MERGED.setAttribute('position', new three.Float32BufferAttribute(POSITIONS, 3));
+        MERGED.setAttribute('aShape', new three.Float32BufferAttribute(SHAPE_OF, 1));
+        MERGED.setIndex(INDICES);
+        return { geometry: MERGED, shapes: SHAPES };
+    }
 }
+const MERGE_SHAPES = InstanceLayerRules.mergeShapes;
+export { MERGE_SHAPES as mergeShapes };
 
 /**
  * 인스턴스 버퍼 한 벌을 three.js `InstancedMesh` 하나로 그립니다. 행렬·색·투명도·모양·발광을 인스턴스마다 지정합니다.
@@ -146,9 +154,9 @@ export class InstanceLayer {
         const BASE_KEY = material ? `:material:${material.customProgramCacheKey()}:${instanceEmissive}` : '';
         MATERIAL.onBeforeCompile = (shader, renderer) => {
             BASE_COMPILE?.call(MATERIAL, shader, renderer);
-            injectInstanceData(shader, SHAPED);
+            InstanceLayerRules.injectInstanceData(shader, SHAPED);
             if (instanceEmissive) {
-                injectInstanceEmissive(shader);
+                InstanceLayerRules.injectInstanceEmissive(shader);
             }
             extend?.inject(shader);
         };

@@ -1,112 +1,121 @@
 import { RtcRelaySocket } from './mesh-socket.js';
 import { createWebRTCPeer } from './webrtc.js';
 
+class MeshFleet {
+    /** Encode a speculative command. The peer's seat is authenticated separately by the connection. */
+    static encodeMeshDirect({ tick, sequence, payload }, { payloadBytes, validPayload }) {
+        if (
+            !Number.isSafeInteger(tick) ||
+            tick < 0 ||
+            tick > 0xffff_ffff ||
+            !Number.isSafeInteger(sequence) ||
+            sequence < 0 ||
+            !(payload instanceof Uint8Array) ||
+            payload.length !== payloadBytes ||
+            !validPayload(payload)
+        ) {
+            return null;
+        }
+        const OUTPUT = new Uint8Array(HEADER_BYTES + payloadBytes);
+        const VIEW = new DataView(OUTPUT.buffer);
+        VIEW.setUint8(0, MESH_DIRECT_TAG);
+        VIEW.setUint32(1, tick);
+        VIEW.setFloat64(5, sequence);
+        OUTPUT.set(payload, HEADER_BYTES);
+        return OUTPUT;
+    }
+
+    /** Reject malformed or unrelated frames before passing bytes to the game. */
+    static readMeshDirect(frame, { payloadBytes, validPayload }) {
+        if (
+            !(frame instanceof Uint8Array) ||
+            frame.length !== HEADER_BYTES + payloadBytes ||
+            frame[0] !== MESH_DIRECT_TAG
+        ) {
+            return null;
+        }
+        const VIEW = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+        const SEQUENCE = VIEW.getFloat64(5);
+        const PAYLOAD = frame.slice(HEADER_BYTES);
+        if (!Number.isSafeInteger(SEQUENCE) || SEQUENCE < 0 || !validPayload(PAYLOAD)) {
+            return null;
+        }
+        return { sequence: SEQUENCE, tick: VIEW.getUint32(1), payload: PAYLOAD };
+    }
+
+    /** Open one authorized edge. Use ordered relay frames on the reliable control channel. */
+    static async openMeshRtcPeer({
+        id,
+        epoch,
+        remoteId,
+        initiator,
+        send,
+        subscribe,
+        signal,
+        rtcConfig,
+        signalType,
+        snapshotBytes,
+    }) {
+        const PEER = await createWebRTCPeer({
+            initiator,
+            remoteId,
+            rtcConfig,
+            signal,
+            signaler: {
+                id,
+                async send(to, message) {
+                    if (!(await send({ type: signalType, epoch, to, message }))) {
+                        throw new Error('Mesh signaling route unavailable');
+                    }
+                },
+                subscribe(onSignal) {
+                    return subscribe((packet) => {
+                        if (
+                            packet?.type === signalType &&
+                            packet.epoch === epoch &&
+                            packet.from === remoteId &&
+                            packet.to === id
+                        ) {
+                            onSignal(packet);
+                        }
+                    });
+                },
+            },
+        });
+        const CHANNEL = PEER.transport.controlChannel;
+        try {
+            const SOCKET = new RtcRelaySocket(CHANNEL, snapshotBytes);
+            CHANNEL.addEventListener('close', PEER.close, { once: true });
+            return {
+                socket: SOCKET,
+                channel: CHANNEL,
+                close: PEER.close,
+                async readPayloadBytes() {
+                    const STATS = await PEER.peerConnection.getStats();
+                    for (const ROW of STATS.values()) {
+                        if (ROW.type === 'data-channel' && ROW.label === 'control') {
+                            return ROW.bytesSent ?? 0;
+                        }
+                    }
+                    return 0;
+                },
+            };
+        } catch (error) {
+            PEER.close();
+            throw error;
+        }
+    }
+}
+const ENCODE_MESH_DIRECT = MeshFleet.encodeMeshDirect;
+const READ_MESH_DIRECT = MeshFleet.readMeshDirect;
+const OPEN_MESH_RTC_PEER = MeshFleet.openMeshRtcPeer;
+export {
+    ENCODE_MESH_DIRECT as encodeMeshDirect,
+    READ_MESH_DIRECT as readMeshDirect,
+    OPEN_MESH_RTC_PEER as openMeshRtcPeer,
+};
 const MESH_DIRECT_TAG = 250;
 const HEADER_BYTES = 13;
-
-/** Encode a speculative command. The peer's seat is authenticated separately by the connection. */
-export function encodeMeshDirect({ tick, sequence, payload }, { payloadBytes, validPayload }) {
-    if (
-        !Number.isSafeInteger(tick) ||
-        tick < 0 ||
-        tick > 0xffff_ffff ||
-        !Number.isSafeInteger(sequence) ||
-        sequence < 0 ||
-        !(payload instanceof Uint8Array) ||
-        payload.length !== payloadBytes ||
-        !validPayload(payload)
-    ) {
-        return null;
-    }
-    const OUTPUT = new Uint8Array(HEADER_BYTES + payloadBytes);
-    const VIEW = new DataView(OUTPUT.buffer);
-    VIEW.setUint8(0, MESH_DIRECT_TAG);
-    VIEW.setUint32(1, tick);
-    VIEW.setFloat64(5, sequence);
-    OUTPUT.set(payload, HEADER_BYTES);
-    return OUTPUT;
-}
-
-/** Reject malformed or unrelated frames before passing bytes to the game. */
-export function readMeshDirect(frame, { payloadBytes, validPayload }) {
-    if (
-        !(frame instanceof Uint8Array) ||
-        frame.length !== HEADER_BYTES + payloadBytes ||
-        frame[0] !== MESH_DIRECT_TAG
-    ) {
-        return null;
-    }
-    const VIEW = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-    const SEQUENCE = VIEW.getFloat64(5);
-    const PAYLOAD = frame.slice(HEADER_BYTES);
-    if (!Number.isSafeInteger(SEQUENCE) || SEQUENCE < 0 || !validPayload(PAYLOAD)) {
-        return null;
-    }
-    return { sequence: SEQUENCE, tick: VIEW.getUint32(1), payload: PAYLOAD };
-}
-
-/** Open one authorized edge. Use ordered relay frames on the reliable control channel. */
-export async function openMeshRtcPeer({
-    id,
-    epoch,
-    remoteId,
-    initiator,
-    send,
-    subscribe,
-    signal,
-    rtcConfig,
-    signalType,
-    snapshotBytes,
-}) {
-    const PEER = await createWebRTCPeer({
-        initiator,
-        remoteId,
-        rtcConfig,
-        signal,
-        signaler: {
-            id,
-            async send(to, message) {
-                if (!(await send({ type: signalType, epoch, to, message }))) {
-                    throw new Error('Mesh signaling route unavailable');
-                }
-            },
-            subscribe(onSignal) {
-                return subscribe((packet) => {
-                    if (
-                        packet?.type === signalType &&
-                        packet.epoch === epoch &&
-                        packet.from === remoteId &&
-                        packet.to === id
-                    ) {
-                        onSignal(packet);
-                    }
-                });
-            },
-        },
-    });
-    const CHANNEL = PEER.transport.controlChannel;
-    try {
-        const SOCKET = new RtcRelaySocket(CHANNEL, snapshotBytes);
-        CHANNEL.addEventListener('close', PEER.close, { once: true });
-        return {
-            socket: SOCKET,
-            channel: CHANNEL,
-            close: PEER.close,
-            async readPayloadBytes() {
-                const STATS = await PEER.peerConnection.getStats();
-                for (const ROW of STATS.values()) {
-                    if (ROW.type === 'data-channel' && ROW.label === 'control') {
-                        return ROW.bytesSent ?? 0;
-                    }
-                }
-                return 0;
-            },
-        };
-    } catch (error) {
-        PEER.close();
-        throw error;
-    }
-}
 
 /** Own guest-to-guest edges only. The host uses its existing authority links. */
 export class MeshPeerFleet {
@@ -143,7 +152,7 @@ export class MeshPeerFleet {
         const CONTROLLER = new AbortController();
         const EDGE = { binding: other, controller: CONTROLLER };
         this.#edges.set(other.controlSeat, EDGE);
-        void openMeshRtcPeer({
+        void MeshFleet.openMeshRtcPeer({
             ...this.#peerOptions,
             id: local.controlSeat,
             remoteId: other.controlSeat,
@@ -180,7 +189,7 @@ export class MeshPeerFleet {
                     if (this.#edges.get(other.controlSeat) !== EDGE || typeof data === 'string') {
                         return;
                     }
-                    const INPUT = readMeshDirect(new Uint8Array(data), this.#codec);
+                    const INPUT = MeshFleet.readMeshDirect(new Uint8Array(data), this.#codec);
                     if (INPUT) {
                         this.#receiveDirect(EDGE.binding, INPUT);
                     }
@@ -249,7 +258,7 @@ export class MeshPeerFleet {
         if (!this.#local) {
             return false;
         }
-        const FRAME = encodeMeshDirect(input, this.#codec);
+        const FRAME = MeshFleet.encodeMeshDirect(input, this.#codec);
         if (!FRAME) {
             return false;
         }

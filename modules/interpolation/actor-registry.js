@@ -1,5 +1,14 @@
 import { compileRenderSchema } from './render-schema.js';
 
+class ActorRegistryRules {
+    static resetParts(parts) {
+        for (const PART of parts) {
+            PART.generation++;
+            PART.source = {};
+        }
+    }
+}
+
 /** 표시 시계와 독립적인 액터 목록. 어댑터는 RenderObject의 스키마와 정적 capture/apply를 제공합니다. */
 export class ActorRegistry {
     #adapter;
@@ -44,7 +53,7 @@ export class ActorRegistry {
                 }
                 ADD(node, type);
             },
-            reset: () => LIVE() && resetParts(PARTS),
+            reset: () => LIVE() && ActorRegistryRules.resetParts(PARTS),
             destroy: () => LIVE() && this.destroy(root),
         };
     }
@@ -70,7 +79,7 @@ export class ActorRegistry {
      */
     reset() {
         for (const ACTOR of this.#actors.values()) {
-            resetParts(ACTOR.parts);
+            ActorRegistryRules.resetParts(ACTOR.parts);
         }
     }
 
@@ -134,12 +143,5 @@ export class ActorRegistry {
                 PART.type.apply(PART.node, PART.restore);
             }
         }
-    }
-}
-
-function resetParts(parts) {
-    for (const PART of parts) {
-        PART.generation++;
-        PART.source = {};
     }
 }

@@ -4,7 +4,6 @@ import { MAX_MANIFEST_BYTES, checkMeshPayloadBytes, reconstructMeshCommandManife
 const MAX_PENDING = 512;
 const MAX_WAITING_SEALS = 24;
 const MAX_LOOKAHEAD_TICKS = 36;
-const ID = (tick, index, sequence) => tick + ':' + index + ':' + sequence;
 
 /** Input adapter for the existing GameKit command inbox. No alternate simulation authority.
  *
@@ -13,6 +12,10 @@ const ID = (tick, index, sequence) => tick + ':' + index + ':' + sequence;
  * requestExact must be scoped to the authenticated host/epoch and bounded by the injected carrier.
  */
 export class MeshCommandReceiver {
+    static #commandKey(tick, index, sequence) {
+        return tick + ':' + index + ':' + sequence;
+    }
+
     #epoch;
     #readBinding;
     #payloadBytes;
@@ -88,7 +91,7 @@ export class MeshCommandReceiver {
             return false;
         }
         const { playerIndex: PLAYER_INDEX } = BINDING;
-        const KEY = ID(tick, PLAYER_INDEX, sequence);
+        const KEY = MeshCommandReceiver.#commandKey(tick, PLAYER_INDEX, sequence);
         if (this.#pending.has(KEY) || this.#pending.size >= MAX_PENDING) {
             return false;
         }
@@ -118,7 +121,7 @@ export class MeshCommandReceiver {
                     payloadBytes: this.#payloadBytes,
                     epoch: this.#epoch,
                     getPayload: (at, playerIndex, sequence) =>
-                        this.#pending.get(ID(at, playerIndex, sequence))?.payload,
+                        this.#pending.get(MeshCommandReceiver.#commandKey(at, playerIndex, sequence))?.payload,
                     getExactPayloads: (at) => {
                         if (at !== this.#cursor || this.#closed) {
                             throw new Error('Unexpected mesh seal boundary');

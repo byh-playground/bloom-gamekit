@@ -1,66 +1,104 @@
-function createMountHandle(setActive, dispose, presented) {
-    return {
-        ready: null,
-        presented,
-        setActive(active) {
-            if (typeof active !== 'boolean') {
-                throw new TypeError('scenario surface active');
-            }
-            setActive?.(active);
-        },
-        dispose() {
-            const CLEANUP = dispose;
-            // Callers may keep a closed handle without keeping its mount scope.
-            setActive = dispose = null;
-            CLEANUP?.();
-        },
+function createMountHandle(setActive, dispose, presented, ...args) {
+    return new MountHandle().open(setActive, dispose, presented, ...args);
+}
+class MountHandle {
+    #setActive;
+    #dispose;
+    #presented;
+    open(setActive, dispose, presented) {
+        this.#setActive = setActive;
+        this.#dispose = dispose;
+        this.#presented = presented;
+
+        return {
+            ready: null,
+            presented: this.#presented,
+            setActive: this.#setActiveAction,
+            dispose: this.#disposeAction,
+        };
+    }
+    #setActiveAction = (active) => {
+        if (typeof active !== 'boolean') {
+            throw new TypeError('scenario surface active');
+        }
+        (0, this.#setActive)?.(active);
+    };
+    #disposeAction = () => {
+        const CLEANUP = this.#dispose;
+        // Callers may keep a closed handle without keeping its mount scope.
+        this.#setActive = this.#dispose = null;
+        CLEANUP?.();
     };
 }
 
-function createPresentationSignal(onPresent) {
-    let resolve;
-    const PRESENTED = new Promise((resolvePresentation) => {
-        resolve = resolvePresentation;
-    });
-    return {
-        presented: PRESENTED,
-        present: () => onPresent?.(),
-        finish(value) {
-            onPresent = null;
-            resolve(value);
-        },
+function createPresentationSignal(onPresent, ...args) {
+    return new PresentationSignal().open(onPresent, ...args);
+}
+class PresentationSignal {
+    #onPresent;
+    #resolve;
+    #presented;
+    open(onPresent) {
+        this.#onPresent = onPresent;
+
+        this.#presented = new Promise((resolvePresentation) => {
+            this.#resolve = resolvePresentation;
+        });
+        return {
+            presented: this.#presented,
+            present: this.#present,
+            finish: this.#finish,
+        };
+    }
+    #present = () => (0, this.#onPresent)?.();
+    #finish = (value) => {
+        this.#onPresent = null;
+        this.#resolve(value);
     };
 }
 
 /** Hosts one prepared display surface and a succession of isolated scenario runs. */
-export function createScenarioSurface({ createSurface, prepare } = {}) {
-    if (typeof createSurface !== 'function' || typeof prepare !== 'function') {
-        throw new TypeError('scenario surface createSurface/prepare');
+export function createScenarioSurface(...args) {
+    return new ScenarioSurface().open(...args);
+}
+class ScenarioSurface {
+    #createSurface;
+    #prepare;
+    #surface;
+    #current;
+    #disposed;
+    open({ createSurface, prepare } = {}) {
+        this.#createSurface = createSurface;
+        this.#prepare = prepare;
+
+        if (typeof this.#createSurface !== 'function' || typeof this.#prepare !== 'function') {
+            throw new TypeError('scenario surface createSurface/prepare');
+        }
+
+        this.#disposed = false;
+
+        return { mount: this.#mount, dispose: this.#dispose };
     }
-
-    let surface;
-    let current;
-    let disposed = false;
-
-    function mount({ container, scene, active = false } = {}) {
-        if (disposed) {
+    #mount = ({ container, scene, active = false } = {}) => {
+        const OWNER = this;
+        if (this.#disposed) {
             throw new Error('scenario surface is disposed');
         }
         if (!container || typeof container.append !== 'function' || typeof active !== 'boolean') {
             throw new TypeError('scenario surface container/active');
         }
-        if (!surface) {
-            const CREATED = createSurface();
+        if (!this.#surface) {
+            const CREATED = (0, this.#createSurface)();
             if (typeof CREATED?.element?.remove !== 'function') {
                 throw new TypeError('scenario surface element');
             }
             if (!CREATED.element.style) {
                 throw new TypeError('scenario surface element style');
             }
-            surface = CREATED;
+            this.#surface = CREATED;
         }
 
-        const SURFACE = surface;
+        const SURFACE = this.#surface;
         const CONTROLLER = new AbortController();
         const SIGNAL = CONTROLLER.signal;
         let run;
@@ -81,7 +119,7 @@ export function createScenarioSurface({ createSurface, prepare } = {}) {
         }
 
         function reveal() {
-            if (!visibility || !firstFrame || !prepared || SIGNAL.aborted || current !== HANDLE) {
+            if (!visibility || !firstFrame || !prepared || SIGNAL.aborted || OWNER.#current !== HANDLE) {
                 return;
             }
             restoreVisibility();
@@ -108,15 +146,15 @@ export function createScenarioSurface({ createSurface, prepare } = {}) {
         function disposeMount() {
             const RUN = run;
             run = null;
-            const WAS_CURRENT = current === HANDLE;
+            const WAS_CURRENT = OWNER.#current === HANDLE;
             if (WAS_CURRENT) {
-                current = null;
+                OWNER.#current = null;
             }
             restoreVisibility();
             PRESENTATION.finish(false);
             CONTROLLER.abort();
             try {
-                if (WAS_CURRENT && !current) {
+                if (WAS_CURRENT && !OWNER.#current) {
                     SURFACE.element.remove();
                 }
             } finally {
@@ -132,7 +170,7 @@ export function createScenarioSurface({ createSurface, prepare } = {}) {
             if (SIGNAL.aborted) {
                 return false;
             }
-            const PREPARED_RUN = await prepare({
+            const PREPARED_RUN = await (0, this.#prepare)({
                 surface: SURFACE,
                 scene,
                 signal: SIGNAL,
@@ -163,9 +201,9 @@ export function createScenarioSurface({ createSurface, prepare } = {}) {
             }
             throw error;
         });
-        const PREVIOUS = current;
+        const PREVIOUS = this.#current;
         // Aborting the previous mount can synchronously request another scene.
-        current = HANDLE;
+        this.#current = HANDLE;
         try {
             PREVIOUS?.dispose();
             if (!SIGNAL.aborted) {
@@ -186,21 +224,18 @@ export function createScenarioSurface({ createSurface, prepare } = {}) {
             throw error;
         }
         return HANDLE;
-    }
-
-    function dispose() {
-        if (disposed) {
+    };
+    #dispose = () => {
+        if (this.#disposed) {
             return;
         }
-        disposed = true;
-        const SURFACE = surface;
-        surface = createSurface = prepare = null;
+        this.#disposed = true;
+        const SURFACE = this.#surface;
+        this.#surface = this.#createSurface = this.#prepare = null;
         try {
-            current?.dispose();
+            this.#current?.dispose();
         } finally {
             SURFACE?.dispose?.();
         }
-    }
-
-    return { mount, dispose };
+    };
 }

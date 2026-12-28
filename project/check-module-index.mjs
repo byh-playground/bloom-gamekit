@@ -7,6 +7,20 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+class CheckModuleIndex {
+    static isCalendarDate(text) {
+        const [YEAR, MONTH, DAY] = text.split('-').map(Number);
+        const DATE = new Date(Date.UTC(YEAR, MONTH - 1, DAY));
+        return DATE.getUTCFullYear() === YEAR && DATE.getUTCMonth() === MONTH - 1 && DATE.getUTCDate() === DAY;
+    }
+
+    static checkShortHashLinks(name, text) {
+        for (const [, HASH] of text.matchAll(SHORT_HASH_LINK)) {
+            FAILURES.push(`${name} README 본문에 단축 해시 링크가 있습니다: ${HASH} (40자 permalink로 바꾸세요)`);
+        }
+    }
+}
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const README = readFileSync(resolve(ROOT, 'README.md'), 'utf8');
 const MODULES = readdirSync(resolve(ROOT, 'modules'), { withFileTypes: true })
@@ -27,17 +41,8 @@ const CASE_NONE = /^\*\*대표 사례:\*\* 쓰는 게임이 아직 없습니다\
 // 어느 커밋인지 나중에 특정하기 어려워 금지합니다. main·dist·previews 같은 브랜치 이름은 대상이 아닙니다.
 const SHORT_HASH_LINK =
     /https:\/\/github\.com\/byh-playground\/[\w-]+\/(?:tree|blob|commit)\/([0-9a-f]{7,39})(?=[/)\s#]|$)/g;
-function isCalendarDate(text) {
-    const [YEAR, MONTH, DAY] = text.split('-').map(Number);
-    const DATE = new Date(Date.UTC(YEAR, MONTH - 1, DAY));
-    return DATE.getUTCFullYear() === YEAR && DATE.getUTCMonth() === MONTH - 1 && DATE.getUTCDate() === DAY;
-}
-function checkShortHashLinks(name, text) {
-    for (const [, HASH] of text.matchAll(SHORT_HASH_LINK)) {
-        FAILURES.push(`${name} README 본문에 단축 해시 링크가 있습니다: ${HASH} (40자 permalink로 바꾸세요)`);
-    }
-}
-checkShortHashLinks('루트', README);
+
+CheckModuleIndex.checkShortHashLinks('루트', README);
 for (const NAME of MODULES) {
     const MODULE_README = readFileSync(resolve(ROOT, 'modules', NAME, 'README.md'), 'utf8');
     const HEAD = MODULE_README.split('\n').slice(0, 15).join('\n');
@@ -57,13 +62,13 @@ for (const NAME of MODULES) {
                     `링크 ${URL_GAME}/blob/main/${URL_PATH}`,
             );
         }
-        if (!isCalendarDate(DATE)) {
+        if (!CheckModuleIndex.isCalendarDate(DATE)) {
             FAILURES.push(`${NAME} README 대표 사례 확인일이 실제 날짜가 아닙니다: ${DATE}`);
         }
-    } else if (!isCalendarDate(NONE[1])) {
+    } else if (!CheckModuleIndex.isCalendarDate(NONE[1])) {
         FAILURES.push(`${NAME} README 대표 사례 확인일이 실제 날짜가 아닙니다: ${NONE[1]}`);
     }
-    checkShortHashLinks(NAME, MODULE_README);
+    CheckModuleIndex.checkShortHashLinks(NAME, MODULE_README);
 }
 for (const [, TARGET] of README.matchAll(/\]\((\.\/[^)\s#]+)(?:#[^)\s]*)?\)/g)) {
     if (!existsSync(resolve(ROOT, decodeURI(TARGET)))) {

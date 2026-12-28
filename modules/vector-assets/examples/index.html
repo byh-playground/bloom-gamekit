@@ -621,1213 +621,1277 @@
             import { createVectorAssetLoader } from '/dist/vector-assets-loader.js';
             import { createSeedScout, seedScoutMetadata } from './seed-scout.js';
             import { createStyleSample, styleSamples } from './style-samples.js';
-            const NS = 'http://www.w3.org/2000/svg';
-            const DEFAULT_SOURCE_URL =
-                'https://raw.githubusercontent.com/byh-playground/budmori-io/69b267960252e009e754ae1aa38b03bfa0329d4f/assets/troops/pea.svg';
-            const MAX_SOURCE_BYTES = 512 * 1024;
-            const BACKGROUND = [0.875, 0.91, 0.8, 1];
-            const CANVAS = document.querySelector('#gamekit-canvas');
-            const WIRE_CANVAS = document.querySelector('#topology-canvas');
-            const WIRE_CONTEXT = WIRE_CANVAS.getContext('2d');
-            const DEMO = {
-                ready: false,
-                sourceLoaded: false,
-                loading: false,
-                device: null,
-                context: null,
-                meshes: null,
-                mesh: null,
-                actor: null,
-                compiledAsset: null,
-                sourceSvg: null,
-                sourceUrl: null,
-                sourceBytes: 0,
-                sourcePathCount: 0,
-                sourceSha256: null,
-                compileMs: 0,
-                fetchMs: 0,
-                initializationMs: 0,
-                creationStats: null,
-                camera: {
-                    x: 160,
-                    y: 175,
-                    zoom: 1,
-                },
-                displaySizePx: 220,
-                viewBox: [0, 0, 320, 350],
-                topology: {
-                    triangles: 0,
-                    uniqueEdges: 0,
-                    uniqueVertices: 0,
-                },
-                lastFrame: null,
-                styleInstances: [],
-            };
-            window.vectorAssetRuntime = {
-                WebGLDevice,
-                VectorContext,
-                createVectorActor,
-                createVectorAssetLoader,
-                VECTOR_ASSET_QUALITY_PRESETS,
-                createSeedScout,
-                seedScoutMetadata,
-                createStyleSample,
-                styleSamples,
-            };
-            window.vectorAssetDemo = DEMO;
-            let sourceWrappers = new Map();
-            let triangles = [];
-            let edges = [];
-            let compiledAsset = null;
-            let actor = null;
-            let displayTimeMs = 0;
-            let playing = true;
-            let previousFrameMs = null;
-            let stopped = false;
-            let loadSequence = 0;
-            const LOADER = createVectorAssetLoader({
-                maxEntries: 8,
-                fetch: fetchBoundedSvg,
-            });
-            const COMPILE_TIMINGS = new Map();
-            const SOURCE_BYTE_CACHE = new Map();
-            function normalizeSvgUrl(value) {
-                let url;
-                try {
-                    url = new URL(value.trim());
-                } catch {
-                    throw new TypeError('Enter a complete GitHub SVG URL.');
-                }
-                if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-                    throw new TypeError('Only HTTP(S) SVG URLs without embedded credentials are supported.');
-                }
-                if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
-                    const MATCH = /^\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/.exec(url.pathname);
-                    if (!MATCH) {
-                        throw new TypeError(
-                            'Use a GitHub file URL in the form github.com/owner/repository/blob/branch/path.svg.',
-                        );
-                    }
-                    const SEGMENTS = [MATCH[1], MATCH[2], MATCH[3], ...MATCH[4].split('/')].map((segment) =>
-                        encodeURIComponent(decodeURIComponent(segment)),
-                    );
-                    url = new URL('https://raw.githubusercontent.com/' + SEGMENTS.join('/'));
-                }
-                return url.href;
-            }
-            async function fetchBoundedSvg(input) {
-                const URL_LOCAL = new URL(String(input));
-                if (!['http:', 'https:'].includes(URL_LOCAL.protocol)) {
-                    throw new TypeError('Only HTTP(S) SVG URLs can be fetched.');
-                }
-                const STARTED = performance.now();
-                let response;
-                try {
-                    response = await fetch(URL_LOCAL.href, {
-                        mode: 'cors',
-                        credentials: 'omit',
-                        referrerPolicy: 'no-referrer',
+            class VectorAssetsDemo {
+                #ns;
+                #maxSourceBytes;
+                #demo;
+                #sourceByteCache;
+                #shapeNames;
+                #elementNames;
+                #commonAttributes;
+                #gradientAttributes;
+                #stopAttributes;
+                start() {
+                    const OWNER = this;
+
+                    this.#ns = 'http://www.w3.org/2000/svg';
+                    const DEFAULT_SOURCE_URL =
+                        'https://raw.githubusercontent.com/byh-playground/budmori-io/69b267960252e009e754ae1aa38b03bfa0329d4f/assets/troops/pea.svg';
+                    this.#maxSourceBytes = 512 * 1024;
+                    const BACKGROUND = [0.875, 0.91, 0.8, 1];
+                    const CANVAS = document.querySelector('#gamekit-canvas');
+                    const WIRE_CANVAS = document.querySelector('#topology-canvas');
+                    const WIRE_CONTEXT = WIRE_CANVAS.getContext('2d');
+                    this.#demo = {
+                        ready: false,
+                        sourceLoaded: false,
+                        loading: false,
+                        device: null,
+                        context: null,
+                        meshes: null,
+                        mesh: null,
+                        actor: null,
+                        compiledAsset: null,
+                        sourceSvg: null,
+                        sourceUrl: null,
+                        sourceBytes: 0,
+                        sourcePathCount: 0,
+                        sourceSha256: null,
+                        compileMs: 0,
+                        fetchMs: 0,
+                        initializationMs: 0,
+                        creationStats: null,
+                        camera: {
+                            x: 160,
+                            y: 175,
+                            zoom: 1,
+                        },
+                        displaySizePx: 220,
+                        viewBox: [0, 0, 320, 350],
+                        topology: {
+                            triangles: 0,
+                            uniqueEdges: 0,
+                            uniqueVertices: 0,
+                        },
+                        lastFrame: null,
+                        styleInstances: [],
+                    };
+                    window.vectorAssetRuntime = {
+                        WebGLDevice,
+                        VectorContext,
+                        createVectorActor,
+                        createVectorAssetLoader,
+                        VECTOR_ASSET_QUALITY_PRESETS,
+                        createSeedScout,
+                        seedScoutMetadata,
+                        createStyleSample,
+                        styleSamples,
+                    };
+                    window.vectorAssetDemo = this.#demo;
+                    let sourceWrappers = new Map();
+                    let triangles = [];
+                    let edges = [];
+                    let compiledAsset = null;
+                    let actor = null;
+                    let displayTimeMs = 0;
+                    let playing = true;
+                    let previousFrameMs = null;
+                    let stopped = false;
+                    let loadSequence = 0;
+                    const LOADER = createVectorAssetLoader({
+                        maxEntries: 8,
+                        fetch: this.#fetchBoundedSvg,
                     });
-                } catch {
-                    DEMO.fetchMs = performance.now() - STARTED;
-                    throw new Error(
-                        'Network or CORS error while fetching this SVG. Use an HTTP(S) host that allows cross-origin requests, such as raw.githubusercontent.com.',
-                    );
-                }
-                if (response.url && !['http:', 'https:'].includes(new URL(response.url).protocol)) {
-                    throw new TypeError('The SVG request redirected to a non-HTTP(S) URL.');
-                }
-                if (!response.ok) {
-                    DEMO.fetchMs = performance.now() - STARTED;
-                    return response;
-                }
-                const ADVERTISED = Number(response.headers.get('content-length'));
-                if (Number.isFinite(ADVERTISED) && ADVERTISED > MAX_SOURCE_BYTES) {
-                    await response.body?.cancel?.();
-                    DEMO.fetchMs = performance.now() - STARTED;
-                    throw new RangeError('SVG response exceeds the 512 KiB source limit.');
-                }
-                let bytes;
-                if (!response.body?.getReader) {
-                    bytes = new Uint8Array(await response.arrayBuffer());
-                    if (bytes.byteLength > MAX_SOURCE_BYTES) {
-                        throw new RangeError('SVG response exceeds the 512 KiB source limit.');
-                    }
-                } else {
-                    const READER = response.body.getReader(),
-                        CHUNKS = [];
-                    let length = 0;
-                    try {
-                        while (true) {
-                            const { done: DONE, value: VALUE } = await READER.read();
-                            if (DONE) {
-                                break;
-                            }
-                            length += VALUE.byteLength;
-                            if (length > MAX_SOURCE_BYTES) {
-                                await READER.cancel();
-                                throw new RangeError('SVG response exceeds the 512 KiB source limit.');
-                            }
-                            CHUNKS.push(VALUE);
-                        }
-                    } finally {
-                        READER.releaseLock?.();
-                    }
-                    bytes = new Uint8Array(length);
-                    let offset = 0;
-                    for (const CHUNK of CHUNKS) {
-                        bytes.set(CHUNK, offset);
-                        offset += CHUNK.byteLength;
-                    }
-                }
-                if (bytes.byteLength < 1) {
-                    throw new RangeError('SVG response must contain 1 or more bytes.');
-                }
-                DEMO.fetchMs = performance.now() - STARTED;
-                if (SOURCE_BYTE_CACHE.has(URL_LOCAL.href)) {
-                    SOURCE_BYTE_CACHE.delete(URL_LOCAL.href);
-                }
-                SOURCE_BYTE_CACHE.set(URL_LOCAL.href, bytes);
-                while (SOURCE_BYTE_CACHE.size > 8) {
-                    SOURCE_BYTE_CACHE.delete(SOURCE_BYTE_CACHE.keys().next().value);
-                }
-                return new Response(bytes, {
-                    status: response.status,
-                    statusText: response.statusText,
-                    headers: {
-                        'content-length': String(bytes.byteLength),
-                        'content-type': response.headers.get('content-type') || 'image/svg+xml',
-                    },
-                });
-            }
-            const MATRIX_STRING = (matrix) =>
-                'matrix(' +
-                [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f]
-                    .map((number) => Number(number.toPrecision(12)))
-                    .join(' ') +
-                ')';
-            const SHAPE_NAMES = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
-            const ELEMENT_NAMES = new Set(['svg', 'defs', 'linearGradient', 'stop', 'g', ...SHAPE_NAMES]);
-            const COMMON_ATTRIBUTES = new Set([
-                'id',
-                'transform',
-                'fill',
-                'fill-opacity',
-                'fill-rule',
-                'stroke',
-                'stroke-opacity',
-                'stroke-width',
-                'stroke-linecap',
-                'stroke-linejoin',
-                'stroke-miterlimit',
-                'vector-effect',
-                'opacity',
-                'display',
-                'd',
-                'x',
-                'y',
-                'width',
-                'height',
-                'cx',
-                'cy',
-                'r',
-                'rx',
-                'ry',
-                'x1',
-                'y1',
-                'x2',
-                'y2',
-                'points',
-            ]);
-            const GRADIENT_ATTRIBUTES = new Set(['id', 'gradientUnits', 'spreadMethod', 'x1', 'y1', 'x2', 'y2']);
-            const STOP_ATTRIBUTES = new Set(['id', 'offset', 'stop-color', 'stop-opacity']);
-            function copySafeAttributes(sourceNode, targetNode, root = false) {
-                const ELEMENT_NAME = sourceNode.localName;
-                const ALLOWED =
-                    ELEMENT_NAME === 'linearGradient'
-                        ? GRADIENT_ATTRIBUTES
-                        : ELEMENT_NAME === 'stop'
-                          ? STOP_ATTRIBUTES
-                          : COMMON_ATTRIBUTES;
-                for (const { name: NAME, value: VALUE } of sourceNode.attributes) {
-                    if (NAME === 'xmlns' && root && VALUE === NS) {
-                        continue;
-                    }
-                    if (root && NAME === 'id') {
-                        continue;
-                    }
-                    if (root && ['viewBox', 'width', 'height', 'version'].includes(NAME)) {
-                        continue;
-                    }
-                    if (
-                        !ALLOWED.has(NAME) ||
-                        (NAME === 'display' && VALUE !== 'none') ||
-                        /^on/i.test(NAME) ||
-                        (/(?:https?:|data:|file:|\/\/)/i.test(VALUE) &&
-                            !(NAME === 'fill' && /^url\(\s*#[A-Za-z_][A-Za-z0-9_.:-]{0,127}\s*\)$/.test(VALUE)))
-                    ) {
-                        throw new TypeError(
-                            'SVG display sanitizer rejected unsupported or external attribute: ' + NAME,
-                        );
-                    }
-                    if (
-                        NAME === 'fill' &&
-                        /url\s*\(/i.test(VALUE) &&
-                        !/^url\(\s*#[A-Za-z_][A-Za-z0-9_.:-]{0,127}\s*\)$/.test(VALUE)
-                    ) {
-                        throw new TypeError('SVG display sanitizer rejected a non-local paint reference.');
-                    }
-                    targetNode.setAttribute(NAME, VALUE);
-                }
-            }
-            function createSafeDisplaySvg(bytes, compiled) {
-                const TEXT = new TextDecoder('utf-8', {
-                    fatal: true,
-                }).decode(bytes);
-                const PARSED = new DOMParser().parseFromString(TEXT, 'image/svg+xml');
-                if (PARSED.querySelector('parsererror') || PARSED.documentElement?.localName !== 'svg') {
-                    throw new Error('Loaded source is not a valid SVG document.');
-                }
-                const PART_IDS = new Set(compiled.metadata.parts.map((part) => part.id)),
-                    WRAPPERS = new Map();
-                const DISPLAY = document.createElementNS(NS, 'svg');
-                DISPLAY.id = 'source-svg';
-                DISPLAY.setAttribute('viewBox', compiled.viewBox.join(' '));
-                DISPLAY.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-                DISPLAY.setAttribute('role', 'img');
-                DISPLAY.setAttribute('aria-label', 'Sanitized SVG source, posed by its authored clip');
-                copySafeAttributes(PARSED.documentElement, DISPLAY, true);
-                let shapeCount = 0;
-                const CLONE_ELEMENT = (node) => {
-                    const NAME = node.localName;
-                    if (NAME === 'metadata') {
-                        return null;
-                    }
-                    if (!ELEMENT_NAMES.has(NAME) || node.namespaceURI !== NS) {
-                        throw new TypeError('SVG display sanitizer rejected an unsupported element: ' + NAME);
-                    }
-                    const CLONE = document.createElementNS(NS, NAME);
-                    copySafeAttributes(node, CLONE);
-                    if (SHAPE_NAMES.has(NAME)) {
-                        shapeCount++;
-                    }
-                    let outer = CLONE;
-                    if (node.id && PART_IDS.has(node.id)) {
-                        const WRAPPER = document.createElementNS(NS, 'g');
-                        WRAPPER.dataset.vectorPart = node.id;
-                        WRAPPER.append(CLONE);
-                        WRAPPERS.set(node.id, WRAPPER);
-                        outer = WRAPPER;
-                    }
-                    for (const CHILD of node.children) {
-                        const SAFE_CHILD = CLONE_ELEMENT(CHILD);
-                        if (SAFE_CHILD) {
-                            CLONE.append(SAFE_CHILD);
-                        }
-                    }
-                    return outer;
-                };
-                for (const CHILD of PARSED.documentElement.children) {
-                    const SAFE_CHILD = CLONE_ELEMENT(CHILD);
-                    if (SAFE_CHILD) {
-                        DISPLAY.append(SAFE_CHILD);
-                    }
-                }
-                if (!shapeCount) {
-                    throw new Error('SVG source contains no supported vector shapes.');
-                }
-                const MISSING = compiled.metadata.parts.filter((part) => !WRAPPERS.has(part.id)).map((part) => part.id);
-                if (MISSING.length) {
-                    throw new Error('SVG display is missing authored part ids: ' + MISSING.join(', '));
-                }
-                return {
-                    display: DISPLAY,
-                    wrappers: WRAPPERS,
-                    shapeCount,
-                };
-            }
-            (async () => {
-                if (document.readyState === 'loading') {
-                    await new Promise((resolve) =>
-                        document.addEventListener('DOMContentLoaded', resolve, {
-                            once: true,
-                        }),
-                    );
-                }
-                const QUERY = new URLSearchParams(location.search);
-                document.querySelector('#asset-url').value =
-                    QUERY.get('fixture') === 'seed-scout'
-                        ? new URL('/modules/vector-assets/assets/seed-scout.svg', location.href).href
-                        : DEFAULT_SOURCE_URL;
-                const SOURCE_URL = normalizeSvgUrl(document.querySelector('#asset-url').value);
-                const INITIAL_SOURCE = await LOADER.load(SOURCE_URL, {
-                    sourcePath: SOURCE_URL,
-                    maxBytes: MAX_SOURCE_BYTES,
-                    ...VECTOR_ASSET_QUALITY_PRESETS.standard,
-                });
-                const INITIAL_BYTES = SOURCE_BYTE_CACHE.get(SOURCE_URL);
-                if (!INITIAL_BYTES) {
-                    throw new Error('The bounded SVG source response was unavailable.');
-                }
-                const INITIAL_SHA = [...new Uint8Array(await crypto.subtle.digest('SHA-256', INITIAL_BYTES))]
-                    .map((value) => value.toString(16).padStart(2, '0'))
-                    .join('');
-                if (INITIAL_SHA !== INITIAL_SOURCE.sourceSha256) {
-                    throw new Error('The source changed between compile and safe display reads.');
-                }
-                const INITIAL_DISPLAY = createSafeDisplaySvg(INITIAL_BYTES, INITIAL_SOURCE);
-                document.querySelector('#source-svg')?.replaceWith(INITIAL_DISPLAY.display);
-                DEMO.sourceSvg = INITIAL_DISPLAY.display;
-                DEMO.sourcePathCount = INITIAL_DISPLAY.shapeCount;
-                DEMO.sourceBytes = INITIAL_BYTES.byteLength;
-                DEMO.sourceSha256 = INITIAL_SHA;
-                DEMO.sourceUrl = SOURCE_URL;
-                DEMO.sourceLoaded = true;
-                document.querySelector('#source-metrics').textContent =
-                    'Sanitized native SVG ・ ' +
-                    INITIAL_DISPLAY.shapeCount.toLocaleString() +
-                    ' shapes ・ ' +
-                    INITIAL_BYTES.byteLength.toLocaleString() +
-                    ' source bytes ・ SHA ' +
-                    INITIAL_SHA.slice(0, 12);
-                const RENDERER_INITIALIZATION_START = performance.now();
-                const DEVICE = new WebGLDevice(CANVAS, {
-                    alpha: false,
-                    antialias: true,
-                    depth: false,
-                    stencil: false,
-                });
-                const CONTEXT = new VectorContext(DEVICE, {
-                    mesh: {
-                        maxMeshes: 4,
-                        maxInstances: 8,
-                    },
-                });
-                const MESHES = CONTEXT.acquireMeshRenderer();
-                const RENDERER_INITIALIZATION_MS = performance.now() - RENDERER_INITIALIZATION_START;
-                const POINT_KEY = (x, y) => Number(x.toFixed(4)) + ',' + Number(y.toFixed(4));
-                Object.assign(DEMO, {
-                    device: DEVICE,
-                    context: CONTEXT,
-                    meshes: MESHES,
-                    rendererInitializationMs: RENDERER_INITIALIZATION_MS,
-                });
-                DEMO.rendererInitializationMs = RENDERER_INITIALIZATION_MS;
-                const EXPRESSION = document.querySelector('#expression');
-                const CLIP_INPUT = document.querySelector('#clip');
-                const TIME_INPUT = document.querySelector('#time');
-                const TIME_VALUE = document.querySelector('#time-value');
-                const ZOOM_INPUT = document.querySelector('#zoom');
-                const ZOOM_VALUE = document.querySelector('#zoom-value');
-                const DISPLAY_SIZE_INPUT = document.querySelector('#display-size');
-                const DISPLAY_SIZE_VALUE = document.querySelector('#display-size-value');
-                const CURVE_SEGMENTS_INPUT = document.querySelector('#curve-segments');
-                const STROKE_ARC_DIVISIONS_INPUT = document.querySelector('#stroke-arc-divisions');
-                CURVE_SEGMENTS_INPUT.value = VECTOR_ASSET_QUALITY_PRESETS.standard.curveSegments;
-                STROKE_ARC_DIVISIONS_INPUT.value = VECTOR_ASSET_QUALITY_PRESETS.standard.strokeArcDivisions;
-                const WIREFRAME_INPUT = document.querySelector('#wireframe');
-                const PLAY_TOGGLE = document.querySelector('#play-toggle');
-                const STATUS = document.querySelector('#status');
-                const CLIP_DEFINITION = () => compiledAsset?.metadata.clips[CLIP_INPUT.value];
-                const STYLE_DIALOG = document.querySelector('#style-dialog');
-                let styleReady = null;
-                const STYLE_INSTANCES = [];
-                function buildTopology(compiled) {
-                    const BUILT_TRIANGLES = [],
-                        EDGE_MAP = new Map(),
-                        VERTICES = compiled.geometry.vertices,
-                        INDICES = compiled.geometry.indices;
-                    const STRIDE = compiled.geometry.strideFloats || 11;
-                    for (let offset = 0; offset < INDICES.length; offset += 3) {
-                        const VERTEX_OFFSETS = [0, 1, 2].map((corner) => INDICES[offset + corner] * STRIDE);
-                        const PART = compiled.metadata.parts[VERTICES[VERTEX_OFFSETS[0] + 10]]?.id;
-                        const POINTS = VERTEX_OFFSETS.map((vertexOffset) => [
-                            VERTICES[vertexOffset],
-                            VERTICES[vertexOffset + 1],
-                        ]);
-                        const COLOR = [
-                            VERTICES[VERTEX_OFFSETS[0] + 2],
-                            VERTICES[VERTEX_OFFSETS[0] + 3],
-                            VERTICES[VERTEX_OFFSETS[0] + 4],
-                            VERTICES[VERTEX_OFFSETS[0] + 5],
-                        ];
-                        BUILT_TRIANGLES.push({
-                            part: PART,
-                            points: POINTS,
-                            color: COLOR,
-                        });
-                        for (let edge = 0; edge < 3; edge++) {
-                            const A = POINTS[edge],
-                                B = POINTS[(edge + 1) % 3];
-                            const KA = POINT_KEY(A[0], A[1]),
-                                KB = POINT_KEY(B[0], B[1]);
-                            const KEY = PART + '|' + (KA < KB ? KA + '|' + KB : KB + '|' + KA);
-                            if (!EDGE_MAP.has(KEY)) {
-                                EDGE_MAP.set(KEY, {
-                                    part: PART,
-                                    a: A,
-                                    b: B,
-                                });
-                            }
-                        }
-                    }
-                    return {
-                        triangles: BUILT_TRIANGLES,
-                        edges: [...EDGE_MAP.values()],
-                        uniqueEdges: EDGE_MAP.size,
-                    };
-                }
-                function setSelectOptions(select, values, preferred) {
-                    select.replaceChildren(
-                        ...values.map((value) => {
-                            const OPTION = document.createElement('option');
-                            OPTION.value = value;
-                            OPTION.textContent = value;
-                            return OPTION;
-                        }),
-                    );
-                    select.value = values.includes(preferred) ? preferred : values[0];
-                }
-                function setLoading(isLoading) {
-                    DEMO.loading = isLoading;
-                    document.querySelector('#load-asset').disabled = isLoading;
-                    document.querySelector('#load-asset').textContent = isLoading ? 'Loading…' : 'Load & compile';
-                }
-                function readQualitySettings() {
-                    const READ = (input, name) => {
-                        const VALUE = input.value.trim(),
-                            PARSED = Number(VALUE);
-                        if (!/^\d+$/.test(VALUE) || !Number.isSafeInteger(PARSED) || PARSED < 1 || PARSED > 64) {
-                            throw new RangeError(name + ' must be a whole number from 1 through 64.');
-                        }
-                        return PARSED;
-                    };
-                    return {
-                        curveSegments: READ(CURVE_SEGMENTS_INPUT, 'Curve segments'),
-                        strokeArcDivisions: READ(STROKE_ARC_DIVISIONS_INPUT, 'Stroke arc divisions'),
-                    };
-                }
-                function updateAssetTitle(metadata) {
-                    const LABEL = metadata.id === 'budmori-pea' ? 'Farmpea' : metadata.id;
-                    document.querySelector('#asset-tag').textContent = 'Asset: ' + LABEL + ' · authored SVG';
-                }
-                async function loadAsset() {
-                    const REQUEST_ID = ++loadSequence;
-                    let url;
-                    try {
-                        url = normalizeSvgUrl(document.querySelector('#asset-url').value);
-                    } catch (error) {
-                        setLoading(false);
-                        STATUS.classList.add('error');
-                        STATUS.textContent = error.message;
-                        return;
-                    }
-                    document.querySelector('#asset-url').value = url;
-                    let quality;
-                    try {
-                        quality = readQualitySettings();
-                    } catch (error) {
-                        setLoading(false);
-                        STATUS.classList.add('error');
-                        STATUS.textContent = error.message;
-                        return;
-                    }
-                    const { curveSegments: CURVE_SEGMENTS, strokeArcDivisions: STROKE_ARC_DIVISIONS } = quality;
-                    const OPTIONS = {
-                        sourcePath: url,
-                        maxBytes: MAX_SOURCE_BYTES,
-                        curveSegments: CURVE_SEGMENTS,
-                        strokeArcDivisions: STROKE_ARC_DIVISIONS,
-                    };
-                    const RESULT_KEY = JSON.stringify([url, CURVE_SEGMENTS, STROKE_ARC_DIVISIONS]);
-                    setLoading(true);
-                    STATUS.classList.remove('error');
-                    STATUS.textContent = 'Fetching SVG and compiling the selected tessellation…';
-                    DEMO.fetchMs = 0;
-                    const LOAD_STARTED = performance.now();
-                    try {
-                        const NEXT_COMPILED = await LOADER.load(url, OPTIONS);
-                        const LOAD_MS = performance.now() - LOAD_STARTED;
-                        if (REQUEST_ID !== loadSequence || stopped) {
-                            return;
-                        }
-                        const MEASURED = COMPILE_TIMINGS.get(RESULT_KEY);
-                        const FETCH_MS = MEASURED?.fetchMs ?? DEMO.fetchMs;
-                        const COMPILE_MS = MEASURED?.compileMs ?? Math.max(0, LOAD_MS - FETCH_MS);
-                        const CACHED = LOAD_MS < 2 && MEASURED;
-                        const SOURCE_BYTES = SOURCE_BYTE_CACHE.get(url);
-                        if (!SOURCE_BYTES) {
-                            throw new Error(
-                                'The bounded loader response was unavailable for the sanitized native view.',
+                    const COMPILE_TIMINGS = new Map();
+                    this.#sourceByteCache = new Map();
+
+                    this.#shapeNames = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
+                    this.#elementNames = new Set(['svg', 'defs', 'linearGradient', 'stop', 'g', ...this.#shapeNames]);
+                    this.#commonAttributes = new Set([
+                        'id',
+                        'transform',
+                        'fill',
+                        'fill-opacity',
+                        'fill-rule',
+                        'stroke',
+                        'stroke-opacity',
+                        'stroke-width',
+                        'stroke-linecap',
+                        'stroke-linejoin',
+                        'stroke-miterlimit',
+                        'vector-effect',
+                        'opacity',
+                        'display',
+                        'd',
+                        'x',
+                        'y',
+                        'width',
+                        'height',
+                        'cx',
+                        'cy',
+                        'r',
+                        'rx',
+                        'ry',
+                        'x1',
+                        'y1',
+                        'x2',
+                        'y2',
+                        'points',
+                    ]);
+                    this.#gradientAttributes = new Set(['id', 'gradientUnits', 'spreadMethod', 'x1', 'y1', 'x2', 'y2']);
+                    this.#stopAttributes = new Set(['id', 'offset', 'stop-color', 'stop-opacity']);
+
+                    (async () => {
+                        if (document.readyState === 'loading') {
+                            await new Promise((resolve) =>
+                                document.addEventListener('DOMContentLoaded', resolve, {
+                                    once: true,
+                                }),
                             );
                         }
-                        const SOURCE_DIGEST = [...new Uint8Array(await crypto.subtle.digest('SHA-256', SOURCE_BYTES))]
+                        const QUERY = new URLSearchParams(location.search);
+                        document.querySelector('#asset-url').value =
+                            QUERY.get('fixture') === 'seed-scout'
+                                ? new URL('/modules/vector-assets/assets/seed-scout.svg', location.href).href
+                                : DEFAULT_SOURCE_URL;
+                        const SOURCE_URL = this.#normalizeSvgUrl(document.querySelector('#asset-url').value);
+                        const INITIAL_SOURCE = await LOADER.load(SOURCE_URL, {
+                            sourcePath: SOURCE_URL,
+                            maxBytes: this.#maxSourceBytes,
+                            ...VECTOR_ASSET_QUALITY_PRESETS.standard,
+                        });
+                        const INITIAL_BYTES = this.#sourceByteCache.get(SOURCE_URL);
+                        if (!INITIAL_BYTES) {
+                            throw new Error('The bounded SVG source response was unavailable.');
+                        }
+                        const INITIAL_SHA = [...new Uint8Array(await crypto.subtle.digest('SHA-256', INITIAL_BYTES))]
                             .map((value) => value.toString(16).padStart(2, '0'))
                             .join('');
-                        if (SOURCE_DIGEST !== NEXT_COMPILED.sourceSha256) {
-                            throw new Error(
-                                'The source changed between compile and safe display reads. Load again for a consistent comparison.',
-                            );
+                        if (INITIAL_SHA !== INITIAL_SOURCE.sourceSha256) {
+                            throw new Error('The source changed between compile and safe display reads.');
                         }
-                        const DISPLAY_BUILD = createSafeDisplaySvg(SOURCE_BYTES, NEXT_COMPILED);
-                        const ASSET_INIT_STARTED = performance.now();
-                        const FIRST_CLIP = Object.keys(NEXT_COMPILED.metadata.clips)[0];
-                        const CLIP_NAME = Object.hasOwn(NEXT_COMPILED.metadata.clips, CLIP_INPUT.value)
-                            ? CLIP_INPUT.value
-                            : FIRST_CLIP;
-                        const NEXT_ACTOR = createVectorActor(CONTEXT, NEXT_COMPILED, {
-                            clip: CLIP_NAME,
-                            startedAtMs: 0,
-                        });
-                        NEXT_ACTOR.setExpression(NEXT_COMPILED.metadata.defaultExpression);
-                        const OLD_ACTOR = actor;
-                        if (DEMO.sourceSvg?.isConnected) {
-                            DEMO.sourceSvg.replaceWith(DISPLAY_BUILD.display);
-                        } else {
-                            document
-                                .querySelector('#source-stage')
-                                .querySelector('svg')
-                                ?.replaceWith(DISPLAY_BUILD.display);
-                        }
-                        actor = NEXT_ACTOR;
-                        compiledAsset = NEXT_COMPILED;
-                        sourceWrappers = DISPLAY_BUILD.wrappers;
-                        triangles = [];
-                        edges = [];
-                        const TOPOLOGY = buildTopology(NEXT_COMPILED);
-                        triangles = TOPOLOGY.triangles;
-                        edges = TOPOLOGY.edges;
-                        DEMO.mesh = [...MESHES.meshes].at(-1) ?? null;
-                        DEMO.actor = actor;
-                        DEMO.compiledAsset = compiledAsset;
-                        DEMO.sourceSvg = DISPLAY_BUILD.display;
-                        DEMO.sourcePathCount = DISPLAY_BUILD.shapeCount;
-                        DEMO.sourceBytes = SOURCE_BYTES.byteLength;
-                        DEMO.sourceSha256 = NEXT_COMPILED.sourceSha256;
-                        DEMO.sourceUrl = url;
-                        DEMO.sourceLoaded = true;
-                        DEMO.fetchMs = FETCH_MS;
-                        DEMO.compileMs = COMPILE_MS;
-                        DEMO.topology = {
-                            triangles: triangles.length,
-                            uniqueEdges: TOPOLOGY.uniqueEdges,
-                            uniqueVertices: NEXT_COMPILED.geometry.vertices.length / 11,
-                        };
-                        DEMO.creationStats = MESHES.stats();
-                        DEMO.assetInitializationMs = performance.now() - ASSET_INIT_STARTED;
-                        DEMO.initializationMs = RENDERER_INITIALIZATION_MS + DEMO.assetInitializationMs;
-                        DEMO.viewBox = NEXT_COMPILED.viewBox;
-                        DEMO.camera.x = NEXT_COMPILED.viewBox[0] + NEXT_COMPILED.viewBox[2] / 2;
-                        DEMO.camera.y = NEXT_COMPILED.viewBox[1] + NEXT_COMPILED.viewBox[3] / 2;
-                        displayTimeMs = 0;
-                        actor.seek(0);
-                        playing = true;
-                        previousFrameMs = null;
-                        setSelectOptions(CLIP_INPUT, Object.keys(NEXT_COMPILED.metadata.clips), CLIP_NAME);
-                        setSelectOptions(
-                            EXPRESSION,
-                            Object.keys(NEXT_COMPILED.metadata.expressions),
-                            NEXT_COMPILED.metadata.defaultExpression,
-                        );
-                        TIME_INPUT.max = String(CLIP_DEFINITION().durationMs);
-                        TIME_INPUT.value = '0';
-                        syncTimeControls();
-                        updateSourceViewBox();
-                        updateAssetTitle(NEXT_COMPILED.metadata);
-                        const TIMING = {
-                            fetchMs: FETCH_MS || 0,
-                            compileMs: COMPILE_MS || 0,
-                        };
-                        COMPILE_TIMINGS.set(RESULT_KEY, TIMING);
-                        while (COMPILE_TIMINGS.size > 16) {
-                            COMPILE_TIMINGS.delete(COMPILE_TIMINGS.keys().next().value);
-                        }
+                        const INITIAL_DISPLAY = this.#createSafeDisplaySvg(INITIAL_BYTES, INITIAL_SOURCE);
+                        document.querySelector('#source-svg')?.replaceWith(INITIAL_DISPLAY.display);
+                        this.#demo.sourceSvg = INITIAL_DISPLAY.display;
+                        this.#demo.sourcePathCount = INITIAL_DISPLAY.shapeCount;
+                        this.#demo.sourceBytes = INITIAL_BYTES.byteLength;
+                        this.#demo.sourceSha256 = INITIAL_SHA;
+                        this.#demo.sourceUrl = SOURCE_URL;
+                        this.#demo.sourceLoaded = true;
                         document.querySelector('#source-metrics').textContent =
-                            'Sanitized native SVG · ' +
-                            DISPLAY_BUILD.shapeCount.toLocaleString() +
-                            ' shapes · ' +
-                            SOURCE_BYTES.length.toLocaleString() +
-                            ' bytes · SHA ' +
-                            NEXT_COMPILED.sourceSha256.slice(0, 12);
-                        STATUS.classList.remove('error');
-                        STATUS.textContent =
-                            (CACHED ? 'Cached compile reused' : 'Loaded and compiled') +
-                            ' · fetch ' +
-                            TIMING.fetchMs.toFixed(1) +
-                            ' ms · SHA + compile ' +
-                            TIMING.compileMs.toFixed(1) +
-                            ' ms · browser loader enforces CORS, SVG schema checks, and a 512 KiB source limit.';
-                        if (OLD_ACTOR) {
-                            OLD_ACTOR.dispose();
-                        }
-                    } catch (error) {
-                        if (REQUEST_ID !== loadSequence) {
-                            return;
-                        }
-                        const MESSAGE = /Failed to fetch|Load failed|NetworkError|CORS/i.test(error.message)
-                            ? 'Network or CORS error. Use an HTTP(S) SVG URL whose host allows cross-origin requests.'
-                            : error.message;
-                        STATUS.classList.add('error');
-                        STATUS.textContent = 'SVG load failed: ' + MESSAGE;
-                        document.querySelector('#gamekit-metrics').textContent = 'SVG load failed: ' + MESSAGE;
-                    } finally {
-                        if (REQUEST_ID === loadSequence) {
-                            setLoading(false);
-                        }
-                    }
-                }
-                async function initializeStyleSamples() {
-                    for (const [ID, SAMPLE] of Object.entries(styleSamples)) {
-                        const SOURCE_DIGEST = new Uint8Array(
-                            await crypto.subtle.digest('SHA-256', new TextEncoder().encode(SAMPLE.source)),
-                        );
-                        const SOURCE_SHA = [...SOURCE_DIGEST]
-                            .map((value) => value.toString(16).padStart(2, '0'))
-                            .join('');
-                        if (SOURCE_SHA !== SAMPLE.asset.sourceSha256) {
-                            throw new Error(ID + ' SVG source SHA does not match compiled geometry');
-                        }
-                        const PARSED = new DOMParser().parseFromString(SAMPLE.source, 'image/svg+xml');
-                        if (PARSED.querySelector('parsererror') || PARSED.documentElement?.localName !== 'svg') {
-                            throw new Error(ID + ' authored source is not valid SVG');
-                        }
-                        const NATIVE_SVG = document.importNode(PARSED.documentElement, true);
-                        NATIVE_SVG.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-                        document
-                            .querySelector('#style-' + ID.replace('-fox', '') + '-source')
-                            .replaceChildren(NATIVE_SVG);
-                        const STYLE_CANVAS = document.querySelector('#style-' + ID.replace('-fox', '') + '-canvas');
-                        const STYLE_DEVICE = new WebGLDevice(STYLE_CANVAS, {
+                            'Sanitized native SVG ・ ' +
+                            INITIAL_DISPLAY.shapeCount.toLocaleString() +
+                            ' shapes ・ ' +
+                            INITIAL_BYTES.byteLength.toLocaleString() +
+                            ' source bytes ・ SHA ' +
+                            INITIAL_SHA.slice(0, 12);
+                        const RENDERER_INITIALIZATION_START = performance.now();
+                        const DEVICE = new WebGLDevice(CANVAS, {
                             alpha: false,
                             antialias: true,
                             depth: false,
                             stencil: false,
                         });
-                        const STYLE_CONTEXT = new VectorContext(STYLE_DEVICE, {
+                        const CONTEXT = new VectorContext(DEVICE, {
                             mesh: {
-                                maxMeshes: 2,
+                                maxMeshes: 4,
                                 maxInstances: 8,
                             },
                         });
-                        const STYLE_ACTOR = createStyleSample(ID, STYLE_CONTEXT, {
-                            clip: 'idle',
-                            startedAtMs: 0,
+                        const MESHES = CONTEXT.acquireMeshRenderer();
+                        const RENDERER_INITIALIZATION_MS = performance.now() - RENDERER_INITIALIZATION_START;
+                        const POINT_KEY = (x, y) => Number(x.toFixed(4)) + ',' + Number(y.toFixed(4));
+                        Object.assign(this.#demo, {
+                            device: DEVICE,
+                            context: CONTEXT,
+                            meshes: MESHES,
+                            rendererInitializationMs: RENDERER_INITIALIZATION_MS,
                         });
-                        const STYLE_MESHES = STYLE_CONTEXT.meshRenderer;
-                        STYLE_INSTANCES.push({
-                            id: ID,
-                            sourceSha: SOURCE_SHA,
-                            canvas: STYLE_CANVAS,
-                            device: STYLE_DEVICE,
-                            context: STYLE_CONTEXT,
-                            meshes: STYLE_MESHES,
-                            mesh: [...STYLE_MESHES.meshes][0],
-                            actor: STYLE_ACTOR,
-                        });
-                    }
-                    DEMO.styleInstances = STYLE_INSTANCES;
-                    DEMO.styleReady = true;
-                    renderStyleSamples(displayTimeMs);
-                    return STYLE_INSTANCES.length;
-                }
-                function renderStyleSamples(timeMs) {
-                    for (const ITEM of STYLE_INSTANCES) {
-                        const RECT = ITEM.canvas.getBoundingClientRect(),
-                            DPR = Math.min(2, devicePixelRatio || 1);
-                        const WIDTH = Math.max(1, Math.round(RECT.width * DPR)),
-                            HEIGHT = Math.max(1, Math.round(RECT.height * DPR));
-                        if (ITEM.canvas.width !== WIDTH) {
-                            ITEM.canvas.width = WIDTH;
+                        this.#demo.rendererInitializationMs = RENDERER_INITIALIZATION_MS;
+                        const EXPRESSION = document.querySelector('#expression');
+                        const CLIP_INPUT = document.querySelector('#clip');
+                        const TIME_INPUT = document.querySelector('#time');
+                        const TIME_VALUE = document.querySelector('#time-value');
+                        const ZOOM_INPUT = document.querySelector('#zoom');
+                        const ZOOM_VALUE = document.querySelector('#zoom-value');
+                        const DISPLAY_SIZE_INPUT = document.querySelector('#display-size');
+                        const DISPLAY_SIZE_VALUE = document.querySelector('#display-size-value');
+                        const CURVE_SEGMENTS_INPUT = document.querySelector('#curve-segments');
+                        const STROKE_ARC_DIVISIONS_INPUT = document.querySelector('#stroke-arc-divisions');
+                        CURVE_SEGMENTS_INPUT.value = VECTOR_ASSET_QUALITY_PRESETS.standard.curveSegments;
+                        STROKE_ARC_DIVISIONS_INPUT.value = VECTOR_ASSET_QUALITY_PRESETS.standard.strokeArcDivisions;
+                        const WIREFRAME_INPUT = document.querySelector('#wireframe');
+                        const PLAY_TOGGLE = document.querySelector('#play-toggle');
+                        const STATUS = document.querySelector('#status');
+                        const CLIP_DEFINITION = () => compiledAsset?.metadata.clips[CLIP_INPUT.value];
+                        const STYLE_DIALOG = document.querySelector('#style-dialog');
+                        let styleReady = null;
+                        const STYLE_INSTANCES = [];
+                        function buildTopology(compiled) {
+                            const BUILT_TRIANGLES = [],
+                                EDGE_MAP = new Map(),
+                                VERTICES = compiled.geometry.vertices,
+                                INDICES = compiled.geometry.indices;
+                            const STRIDE = compiled.geometry.strideFloats || 11;
+                            for (let offset = 0; offset < INDICES.length; offset += 3) {
+                                const VERTEX_OFFSETS = [0, 1, 2].map((corner) => INDICES[offset + corner] * STRIDE);
+                                const PART = compiled.metadata.parts[VERTICES[VERTEX_OFFSETS[0] + 10]]?.id;
+                                const POINTS = VERTEX_OFFSETS.map((vertexOffset) => [
+                                    VERTICES[vertexOffset],
+                                    VERTICES[vertexOffset + 1],
+                                ]);
+                                const COLOR = [
+                                    VERTICES[VERTEX_OFFSETS[0] + 2],
+                                    VERTICES[VERTEX_OFFSETS[0] + 3],
+                                    VERTICES[VERTEX_OFFSETS[0] + 4],
+                                    VERTICES[VERTEX_OFFSETS[0] + 5],
+                                ];
+                                BUILT_TRIANGLES.push({
+                                    part: PART,
+                                    points: POINTS,
+                                    color: COLOR,
+                                });
+                                for (let edge = 0; edge < 3; edge++) {
+                                    const A = POINTS[edge],
+                                        B = POINTS[(edge + 1) % 3];
+                                    const KA = POINT_KEY(A[0], A[1]),
+                                        KB = POINT_KEY(B[0], B[1]);
+                                    const KEY = PART + '|' + (KA < KB ? KA + '|' + KB : KB + '|' + KA);
+                                    if (!EDGE_MAP.has(KEY)) {
+                                        EDGE_MAP.set(KEY, {
+                                            part: PART,
+                                            a: A,
+                                            b: B,
+                                        });
+                                    }
+                                }
+                            }
+                            return {
+                                triangles: BUILT_TRIANGLES,
+                                edges: [...EDGE_MAP.values()],
+                                uniqueEdges: EDGE_MAP.size,
+                            };
                         }
-                        if (ITEM.canvas.height !== HEIGHT) {
-                            ITEM.canvas.height = HEIGHT;
+                        function setSelectOptions(select, values, preferred) {
+                            select.replaceChildren(
+                                ...values.map((value) => {
+                                    const OPTION = document.createElement('option');
+                                    OPTION.value = value;
+                                    OPTION.textContent = value;
+                                    return OPTION;
+                                }),
+                            );
+                            select.value = values.includes(preferred) ? preferred : values[0];
                         }
-                        const SCALE = Math.min(WIDTH / 160, HEIGHT / 180),
-                            TX = (WIDTH - 160 * SCALE) / 2,
-                            TY = (HEIGHT - 180 * SCALE) / 2;
-                        const PROJECTION = [
-                            (2 * SCALE) / WIDTH,
-                            0,
-                            0,
-                            0,
-                            (-2 * SCALE) / HEIGHT,
-                            0,
-                            (2 * TX) / WIDTH - 1,
-                            1 - (2 * TY) / HEIGHT,
-                            1,
-                        ];
-                        const GEOMETRY_UPLOAD_BYTES_BEFORE = ITEM.meshes.stats().geometryBytesUploaded;
-                        ITEM.device.beginFrame({
-                            width: WIDTH,
-                            height: HEIGHT,
-                            clearColor: BACKGROUND,
-                            clearDepth: 1,
+                        function setLoading(isLoading) {
+                            OWNER.#demo.loading = isLoading;
+                            document.querySelector('#load-asset').disabled = isLoading;
+                            document.querySelector('#load-asset').textContent = isLoading
+                                ? 'Loading…'
+                                : 'Load & compile';
+                        }
+                        function readQualitySettings() {
+                            const READ = (input, name) => {
+                                const VALUE = input.value.trim(),
+                                    PARSED = Number(VALUE);
+                                if (
+                                    !/^\d+$/.test(VALUE) ||
+                                    !Number.isSafeInteger(PARSED) ||
+                                    PARSED < 1 ||
+                                    PARSED > 64
+                                ) {
+                                    throw new RangeError(name + ' must be a whole number from 1 through 64.');
+                                }
+                                return PARSED;
+                            };
+                            return {
+                                curveSegments: READ(CURVE_SEGMENTS_INPUT, 'Curve segments'),
+                                strokeArcDivisions: READ(STROKE_ARC_DIVISIONS_INPUT, 'Stroke arc divisions'),
+                            };
+                        }
+                        function updateAssetTitle(metadata) {
+                            const LABEL = metadata.id === 'budmori-pea' ? 'Farmpea' : metadata.id;
+                            document.querySelector('#asset-tag').textContent = 'Asset: ' + LABEL + ' · authored SVG';
+                        }
+                        async function loadAsset() {
+                            const REQUEST_ID = ++loadSequence;
+                            let url;
+                            try {
+                                url = OWNER.#normalizeSvgUrl(document.querySelector('#asset-url').value);
+                            } catch (error) {
+                                setLoading(false);
+                                STATUS.classList.add('error');
+                                STATUS.textContent = error.message;
+                                return;
+                            }
+                            document.querySelector('#asset-url').value = url;
+                            let quality;
+                            try {
+                                quality = readQualitySettings();
+                            } catch (error) {
+                                setLoading(false);
+                                STATUS.classList.add('error');
+                                STATUS.textContent = error.message;
+                                return;
+                            }
+                            const { curveSegments: CURVE_SEGMENTS, strokeArcDivisions: STROKE_ARC_DIVISIONS } = quality;
+                            const OPTIONS = {
+                                sourcePath: url,
+                                maxBytes: OWNER.#maxSourceBytes,
+                                curveSegments: CURVE_SEGMENTS,
+                                strokeArcDivisions: STROKE_ARC_DIVISIONS,
+                            };
+                            const RESULT_KEY = JSON.stringify([url, CURVE_SEGMENTS, STROKE_ARC_DIVISIONS]);
+                            setLoading(true);
+                            STATUS.classList.remove('error');
+                            STATUS.textContent = 'Fetching SVG and compiling the selected tessellation…';
+                            OWNER.#demo.fetchMs = 0;
+                            const LOAD_STARTED = performance.now();
+                            try {
+                                const NEXT_COMPILED = await LOADER.load(url, OPTIONS);
+                                const LOAD_MS = performance.now() - LOAD_STARTED;
+                                if (REQUEST_ID !== loadSequence || stopped) {
+                                    return;
+                                }
+                                const MEASURED = COMPILE_TIMINGS.get(RESULT_KEY);
+                                const FETCH_MS = MEASURED?.fetchMs ?? OWNER.#demo.fetchMs;
+                                const COMPILE_MS = MEASURED?.compileMs ?? Math.max(0, LOAD_MS - FETCH_MS);
+                                const CACHED = LOAD_MS < 2 && MEASURED;
+                                const SOURCE_BYTES = OWNER.#sourceByteCache.get(url);
+                                if (!SOURCE_BYTES) {
+                                    throw new Error(
+                                        'The bounded loader response was unavailable for the sanitized native view.',
+                                    );
+                                }
+                                const SOURCE_DIGEST = [
+                                    ...new Uint8Array(await crypto.subtle.digest('SHA-256', SOURCE_BYTES)),
+                                ]
+                                    .map((value) => value.toString(16).padStart(2, '0'))
+                                    .join('');
+                                if (SOURCE_DIGEST !== NEXT_COMPILED.sourceSha256) {
+                                    throw new Error(
+                                        'The source changed between compile and safe display reads. Load again for a consistent comparison.',
+                                    );
+                                }
+                                const DISPLAY_BUILD = OWNER.#createSafeDisplaySvg(SOURCE_BYTES, NEXT_COMPILED);
+                                const ASSET_INIT_STARTED = performance.now();
+                                const FIRST_CLIP = Object.keys(NEXT_COMPILED.metadata.clips)[0];
+                                const CLIP_NAME = Object.hasOwn(NEXT_COMPILED.metadata.clips, CLIP_INPUT.value)
+                                    ? CLIP_INPUT.value
+                                    : FIRST_CLIP;
+                                const NEXT_ACTOR = createVectorActor(CONTEXT, NEXT_COMPILED, {
+                                    clip: CLIP_NAME,
+                                    startedAtMs: 0,
+                                });
+                                NEXT_ACTOR.setExpression(NEXT_COMPILED.metadata.defaultExpression);
+                                const OLD_ACTOR = actor;
+                                if (OWNER.#demo.sourceSvg?.isConnected) {
+                                    OWNER.#demo.sourceSvg.replaceWith(DISPLAY_BUILD.display);
+                                } else {
+                                    document
+                                        .querySelector('#source-stage')
+                                        .querySelector('svg')
+                                        ?.replaceWith(DISPLAY_BUILD.display);
+                                }
+                                actor = NEXT_ACTOR;
+                                compiledAsset = NEXT_COMPILED;
+                                sourceWrappers = DISPLAY_BUILD.wrappers;
+                                triangles = [];
+                                edges = [];
+                                const TOPOLOGY = buildTopology(NEXT_COMPILED);
+                                triangles = TOPOLOGY.triangles;
+                                edges = TOPOLOGY.edges;
+                                OWNER.#demo.mesh = [...MESHES.meshes].at(-1) ?? null;
+                                OWNER.#demo.actor = actor;
+                                OWNER.#demo.compiledAsset = compiledAsset;
+                                OWNER.#demo.sourceSvg = DISPLAY_BUILD.display;
+                                OWNER.#demo.sourcePathCount = DISPLAY_BUILD.shapeCount;
+                                OWNER.#demo.sourceBytes = SOURCE_BYTES.byteLength;
+                                OWNER.#demo.sourceSha256 = NEXT_COMPILED.sourceSha256;
+                                OWNER.#demo.sourceUrl = url;
+                                OWNER.#demo.sourceLoaded = true;
+                                OWNER.#demo.fetchMs = FETCH_MS;
+                                OWNER.#demo.compileMs = COMPILE_MS;
+                                OWNER.#demo.topology = {
+                                    triangles: triangles.length,
+                                    uniqueEdges: TOPOLOGY.uniqueEdges,
+                                    uniqueVertices: NEXT_COMPILED.geometry.vertices.length / 11,
+                                };
+                                OWNER.#demo.creationStats = MESHES.stats();
+                                OWNER.#demo.assetInitializationMs = performance.now() - ASSET_INIT_STARTED;
+                                OWNER.#demo.initializationMs =
+                                    RENDERER_INITIALIZATION_MS + OWNER.#demo.assetInitializationMs;
+                                OWNER.#demo.viewBox = NEXT_COMPILED.viewBox;
+                                OWNER.#demo.camera.x = NEXT_COMPILED.viewBox[0] + NEXT_COMPILED.viewBox[2] / 2;
+                                OWNER.#demo.camera.y = NEXT_COMPILED.viewBox[1] + NEXT_COMPILED.viewBox[3] / 2;
+                                displayTimeMs = 0;
+                                actor.seek(0);
+                                playing = true;
+                                previousFrameMs = null;
+                                setSelectOptions(CLIP_INPUT, Object.keys(NEXT_COMPILED.metadata.clips), CLIP_NAME);
+                                setSelectOptions(
+                                    EXPRESSION,
+                                    Object.keys(NEXT_COMPILED.metadata.expressions),
+                                    NEXT_COMPILED.metadata.defaultExpression,
+                                );
+                                TIME_INPUT.max = String(CLIP_DEFINITION().durationMs);
+                                TIME_INPUT.value = '0';
+                                syncTimeControls();
+                                updateSourceViewBox();
+                                updateAssetTitle(NEXT_COMPILED.metadata);
+                                const TIMING = {
+                                    fetchMs: FETCH_MS || 0,
+                                    compileMs: COMPILE_MS || 0,
+                                };
+                                COMPILE_TIMINGS.set(RESULT_KEY, TIMING);
+                                while (COMPILE_TIMINGS.size > 16) {
+                                    COMPILE_TIMINGS.delete(COMPILE_TIMINGS.keys().next().value);
+                                }
+                                document.querySelector('#source-metrics').textContent =
+                                    'Sanitized native SVG · ' +
+                                    DISPLAY_BUILD.shapeCount.toLocaleString() +
+                                    ' shapes · ' +
+                                    SOURCE_BYTES.length.toLocaleString() +
+                                    ' bytes · SHA ' +
+                                    NEXT_COMPILED.sourceSha256.slice(0, 12);
+                                STATUS.classList.remove('error');
+                                STATUS.textContent =
+                                    (CACHED ? 'Cached compile reused' : 'Loaded and compiled') +
+                                    ' · fetch ' +
+                                    TIMING.fetchMs.toFixed(1) +
+                                    ' ms · SHA + compile ' +
+                                    TIMING.compileMs.toFixed(1) +
+                                    ' ms · browser loader enforces CORS, SVG schema checks, and a 512 KiB source limit.';
+                                if (OLD_ACTOR) {
+                                    OLD_ACTOR.dispose();
+                                }
+                            } catch (error) {
+                                if (REQUEST_ID !== loadSequence) {
+                                    return;
+                                }
+                                const MESSAGE = /Failed to fetch|Load failed|NetworkError|CORS/i.test(error.message)
+                                    ? 'Network or CORS error. Use an HTTP(S) SVG URL whose host allows cross-origin requests.'
+                                    : error.message;
+                                STATUS.classList.add('error');
+                                STATUS.textContent = 'SVG load failed: ' + MESSAGE;
+                                document.querySelector('#gamekit-metrics').textContent = 'SVG load failed: ' + MESSAGE;
+                            } finally {
+                                if (REQUEST_ID === loadSequence) {
+                                    setLoading(false);
+                                }
+                            }
+                        }
+                        async function initializeStyleSamples() {
+                            for (const [ID, SAMPLE] of Object.entries(styleSamples)) {
+                                const SOURCE_DIGEST = new Uint8Array(
+                                    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(SAMPLE.source)),
+                                );
+                                const SOURCE_SHA = [...SOURCE_DIGEST]
+                                    .map((value) => value.toString(16).padStart(2, '0'))
+                                    .join('');
+                                if (SOURCE_SHA !== SAMPLE.asset.sourceSha256) {
+                                    throw new Error(ID + ' SVG source SHA does not match compiled geometry');
+                                }
+                                const PARSED = new DOMParser().parseFromString(SAMPLE.source, 'image/svg+xml');
+                                if (
+                                    PARSED.querySelector('parsererror') ||
+                                    PARSED.documentElement?.localName !== 'svg'
+                                ) {
+                                    throw new Error(ID + ' authored source is not valid SVG');
+                                }
+                                const NATIVE_SVG = document.importNode(PARSED.documentElement, true);
+                                NATIVE_SVG.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+                                document
+                                    .querySelector('#style-' + ID.replace('-fox', '') + '-source')
+                                    .replaceChildren(NATIVE_SVG);
+                                const STYLE_CANVAS = document.querySelector(
+                                    '#style-' + ID.replace('-fox', '') + '-canvas',
+                                );
+                                const STYLE_DEVICE = new WebGLDevice(STYLE_CANVAS, {
+                                    alpha: false,
+                                    antialias: true,
+                                    depth: false,
+                                    stencil: false,
+                                });
+                                const STYLE_CONTEXT = new VectorContext(STYLE_DEVICE, {
+                                    mesh: {
+                                        maxMeshes: 2,
+                                        maxInstances: 8,
+                                    },
+                                });
+                                const STYLE_ACTOR = createStyleSample(ID, STYLE_CONTEXT, {
+                                    clip: 'idle',
+                                    startedAtMs: 0,
+                                });
+                                const STYLE_MESHES = STYLE_CONTEXT.meshRenderer;
+                                STYLE_INSTANCES.push({
+                                    id: ID,
+                                    sourceSha: SOURCE_SHA,
+                                    canvas: STYLE_CANVAS,
+                                    device: STYLE_DEVICE,
+                                    context: STYLE_CONTEXT,
+                                    meshes: STYLE_MESHES,
+                                    mesh: [...STYLE_MESHES.meshes][0],
+                                    actor: STYLE_ACTOR,
+                                });
+                            }
+                            OWNER.#demo.styleInstances = STYLE_INSTANCES;
+                            OWNER.#demo.styleReady = true;
+                            renderStyleSamples(displayTimeMs);
+                            return STYLE_INSTANCES.length;
+                        }
+                        function renderStyleSamples(timeMs) {
+                            for (const ITEM of STYLE_INSTANCES) {
+                                const RECT = ITEM.canvas.getBoundingClientRect(),
+                                    DPR = Math.min(2, devicePixelRatio || 1);
+                                const WIDTH = Math.max(1, Math.round(RECT.width * DPR)),
+                                    HEIGHT = Math.max(1, Math.round(RECT.height * DPR));
+                                if (ITEM.canvas.width !== WIDTH) {
+                                    ITEM.canvas.width = WIDTH;
+                                }
+                                if (ITEM.canvas.height !== HEIGHT) {
+                                    ITEM.canvas.height = HEIGHT;
+                                }
+                                const SCALE = Math.min(WIDTH / 160, HEIGHT / 180),
+                                    TX = (WIDTH - 160 * SCALE) / 2,
+                                    TY = (HEIGHT - 180 * SCALE) / 2;
+                                const PROJECTION = [
+                                    (2 * SCALE) / WIDTH,
+                                    0,
+                                    0,
+                                    0,
+                                    (-2 * SCALE) / HEIGHT,
+                                    0,
+                                    (2 * TX) / WIDTH - 1,
+                                    1 - (2 * TY) / HEIGHT,
+                                    1,
+                                ];
+                                const GEOMETRY_UPLOAD_BYTES_BEFORE = ITEM.meshes.stats().geometryBytesUploaded;
+                                ITEM.device.beginFrame({
+                                    width: WIDTH,
+                                    height: HEIGHT,
+                                    clearColor: BACKGROUND,
+                                    clearDepth: 1,
+                                });
+                                ITEM.meshes.beginFrame();
+                                ITEM.actor.seek(timeMs);
+                                ITEM.actor.draw({
+                                    projection: PROJECTION,
+                                });
+                                ITEM.meshes.flush();
+                                ITEM.device.endFrame();
+                                const STATS = ITEM.meshes.stats(),
+                                    BACKEND = ITEM.device.instancingSupported ? 'ANGLE instanced' : 'uniform fallback';
+                                const FRAME_GEOMETRY_UPLOAD_BYTES =
+                                    STATS.geometryBytesUploaded - GEOMETRY_UPLOAD_BYTES_BEFORE;
+                                document.querySelector(
+                                    '#style-' + ITEM.id.replace('-fox', '') + '-metrics',
+                                ).textContent =
+                                    ITEM.id +
+                                    ' · SVG SHA ' +
+                                    ITEM.sourceSha.slice(0, 12) +
+                                    ' · ' +
+                                    BACKEND +
+                                    ' · ' +
+                                    ITEM.device.stats.drawCalls +
+                                    ' draw calls · ' +
+                                    ITEM.mesh.byteLength.toLocaleString() +
+                                    ' retained B · create upload ' +
+                                    ITEM.mesh.byteLength.toLocaleString() +
+                                    ' B · ' +
+                                    FRAME_GEOMETRY_UPLOAD_BYTES.toLocaleString() +
+                                    ' B/frame geometry upload';
+                            }
+                        }
+                        this.#demo.renderStyleSamples = renderStyleSamples;
+                        this.#demo.disposeStyleSamples = () => {
+                            for (const ITEM of STYLE_INSTANCES.splice(0)) {
+                                ITEM.actor.dispose();
+                                ITEM.context.dispose();
+                                ITEM.device.dispose();
+                            }
+                            this.#demo.styleInstances = [];
+                            this.#demo.styleReady = false;
+                            styleReady = null;
+                        };
+                        document.querySelector('#style-comparison').addEventListener('click', () => {
+                            STYLE_DIALOG.showModal();
+                            styleReady ??= initializeStyleSamples().catch((error) => {
+                                this.#demo.styleError = error.message;
+                                return 0;
+                            });
+                            this.#demo.styleReadyPromise = styleReady;
                         });
-                        ITEM.meshes.beginFrame();
-                        ITEM.actor.seek(timeMs);
-                        ITEM.actor.draw({
-                            projection: PROJECTION,
+                        document
+                            .querySelector('#style-dialog-close')
+                            .addEventListener('click', () => STYLE_DIALOG.close());
+                        const FORMAT = (value) => Number(value).toFixed(2);
+                        function updateSourceViewBox() {
+                            if (!OWNER.#demo.sourceSvg) {
+                                return;
+                            }
+                            const RECT = OWNER.#demo.sourceSvg.getBoundingClientRect();
+                            const [, , SOURCE_WIDTH, SOURCE_HEIGHT] = OWNER.#demo.viewBox;
+                            const SCALE =
+                                (OWNER.#demo.displaySizePx * OWNER.#demo.camera.zoom) /
+                                Math.max(SOURCE_WIDTH, SOURCE_HEIGHT);
+                            const WIDTH = RECT.width / SCALE,
+                                HEIGHT = RECT.height / SCALE;
+                            OWNER.#demo.sourceSvg.setAttribute(
+                                'viewBox',
+                                [OWNER.#demo.camera.x - WIDTH / 2, OWNER.#demo.camera.y - HEIGHT / 2, WIDTH, HEIGHT]
+                                    .map(FORMAT)
+                                    .join(' '),
+                            );
+                            ZOOM_VALUE.value = OWNER.#demo.camera.zoom.toFixed(2) + '×';
+                            ZOOM_VALUE.textContent = ZOOM_VALUE.value;
+                            DISPLAY_SIZE_VALUE.value =
+                                Math.round(OWNER.#demo.displaySizePx * OWNER.#demo.camera.zoom) + ' px';
+                            DISPLAY_SIZE_VALUE.textContent = DISPLAY_SIZE_VALUE.value;
+                        }
+                        function fitCamera(width, height) {
+                            const [, , SOURCE_WIDTH, SOURCE_HEIGHT] = OWNER.#demo.viewBox;
+                            const SCALE =
+                                (OWNER.#demo.displaySizePx * OWNER.#demo.camera.zoom) /
+                                Math.max(SOURCE_WIDTH, SOURCE_HEIGHT);
+                            return {
+                                scale: SCALE,
+                                tx: width / 2 - OWNER.#demo.camera.x * SCALE,
+                                ty: height / 2 - OWNER.#demo.camera.y * SCALE,
+                            };
+                        }
+                        function resizeCanvas(target, context2d = null) {
+                            const RECT = target.getBoundingClientRect(),
+                                DPR = Math.min(2, window.devicePixelRatio || 1);
+                            const WIDTH = Math.max(1, Math.round(RECT.width * DPR)),
+                                HEIGHT = Math.max(1, Math.round(RECT.height * DPR));
+                            if (target.width !== WIDTH) {
+                                target.width = WIDTH;
+                            }
+                            if (target.height !== HEIGHT) {
+                                target.height = HEIGHT;
+                            }
+                            if (context2d) {
+                                context2d.setTransform(DPR, 0, 0, DPR, 0, 0);
+                            }
+                            return {
+                                width: WIDTH,
+                                height: HEIGHT,
+                                cssWidth: RECT.width,
+                                cssHeight: RECT.height,
+                            };
+                        }
+                        function syncPartLayers() {
+                            const POSES = new Map(
+                                compiledAsset.metadata.parts.map((part) => [part.id, actor.getPartPose(part.id)]),
+                            );
+                            for (const PART of compiledAsset.metadata.parts) {
+                                const POSE = POSES.get(PART.id),
+                                    GROUP = sourceWrappers.get(PART.id);
+                                let transform = new DOMMatrix(Array.from(POSE.transform));
+                                let opacity = POSE.opacity;
+                                const PARENT_GROUP = GROUP.parentElement?.closest('[data-vector-part]');
+                                if (PARENT_GROUP) {
+                                    const PARENT_POSE = POSES.get(PARENT_GROUP.dataset.vectorPart);
+                                    transform = new DOMMatrix(Array.from(PARENT_POSE.transform))
+                                        .inverse()
+                                        .multiply(transform);
+                                    opacity = PARENT_POSE.opacity > 0 ? POSE.opacity / PARENT_POSE.opacity : 0;
+                                }
+                                GROUP.setAttribute('transform', OWNER.#matrixString(transform));
+                                GROUP.style.display = POSE.visible ? '' : 'none';
+                                GROUP.setAttribute('opacity', String(opacity));
+                            }
+                            return POSES;
+                        }
+                        function drawTopology(poses) {
+                            const DIMENSIONS = resizeCanvas(WIRE_CANVAS, WIRE_CONTEXT),
+                                WIDTH = DIMENSIONS.cssWidth,
+                                HEIGHT = DIMENSIONS.cssHeight;
+                            const CAMERA = fitCamera(WIDTH, HEIGHT),
+                                STARTED = performance.now();
+                            WIRE_CONTEXT.clearRect(0, 0, WIDTH, HEIGHT);
+                            const PROJECT = (point, matrix) => {
+                                const X = matrix[0] * point[0] + matrix[2] * point[1] + matrix[4];
+                                const Y = matrix[1] * point[0] + matrix[3] * point[1] + matrix[5];
+                                return [CAMERA.tx + X * CAMERA.scale, CAMERA.ty + Y * CAMERA.scale];
+                            };
+                            let visibleTriangles = 0;
+                            for (const TRIANGLE of triangles) {
+                                const POSE = poses.get(TRIANGLE.part);
+                                if (!POSE.visible || POSE.opacity <= 0) {
+                                    continue;
+                                }
+                                const POINTS = TRIANGLE.points.map((point) => PROJECT(point, POSE.transform));
+                                WIRE_CONTEXT.beginPath();
+                                WIRE_CONTEXT.moveTo(POINTS[0][0], POINTS[0][1]);
+                                WIRE_CONTEXT.lineTo(POINTS[1][0], POINTS[1][1]);
+                                WIRE_CONTEXT.lineTo(POINTS[2][0], POINTS[2][1]);
+                                WIRE_CONTEXT.closePath();
+                                WIRE_CONTEXT.fillStyle =
+                                    'rgba(' +
+                                    Math.round(TRIANGLE.color[0] * 255) +
+                                    ',' +
+                                    Math.round(TRIANGLE.color[1] * 255) +
+                                    ',' +
+                                    Math.round(TRIANGLE.color[2] * 255) +
+                                    ',' +
+                                    Math.max(0, Math.min(1, TRIANGLE.color[3] * POSE.opacity * 0.58)) +
+                                    ')';
+                                WIRE_CONTEXT.fill();
+                                visibleTriangles++;
+                            }
+                            WIRE_CONTEXT.lineWidth = 0.75;
+                            WIRE_CONTEXT.strokeStyle = 'rgba(30,46,38,.72)';
+                            if (WIREFRAME_INPUT.checked) {
+                                for (const EDGE of edges) {
+                                    const POSE = poses.get(EDGE.part);
+                                    if (!POSE.visible || POSE.opacity <= 0) {
+                                        continue;
+                                    }
+                                    const A = PROJECT(EDGE.a, POSE.transform),
+                                        B = PROJECT(EDGE.b, POSE.transform);
+                                    WIRE_CONTEXT.beginPath();
+                                    WIRE_CONTEXT.moveTo(A[0], A[1]);
+                                    WIRE_CONTEXT.lineTo(B[0], B[1]);
+                                    WIRE_CONTEXT.stroke();
+                                }
+                            }
+                            return {
+                                visibleTriangles,
+                                cpuMs: performance.now() - STARTED,
+                                width: WIDTH,
+                                height: HEIGHT,
+                            };
+                        }
+                        function drawGameKit(timeMs) {
+                            const DIMENSIONS = resizeCanvas(CANVAS),
+                                {
+                                    width: WIDTH,
+                                    height: HEIGHT,
+                                    cssWidth: CSS_WIDTH,
+                                    cssHeight: CSS_HEIGHT,
+                                } = DIMENSIONS;
+                            const CAMERA = fitCamera(CSS_WIDTH, CSS_HEIGHT);
+                            const PROJECTION = [
+                                (2 * CAMERA.scale) / CSS_WIDTH,
+                                0,
+                                0,
+                                0,
+                                (-2 * CAMERA.scale) / CSS_HEIGHT,
+                                0,
+                                (2 * CAMERA.tx) / CSS_WIDTH - 1,
+                                1 - (2 * CAMERA.ty) / CSS_HEIGHT,
+                                1,
+                            ];
+                            DEVICE.beginFrame({
+                                width: WIDTH,
+                                height: HEIGHT,
+                                clearColor: BACKGROUND,
+                                clearDepth: 1,
+                            });
+                            MESHES.beginFrame();
+                            actor.seek(timeMs);
+                            actor.draw({
+                                projection: PROJECTION,
+                            });
+                            MESHES.flush();
+                            DEVICE.endFrame();
+                            return {
+                                mesh: MESHES.stats(),
+                                device: {
+                                    ...DEVICE.stats,
+                                },
+                                glError: DEVICE.gl.getError(),
+                            };
+                        }
+                        function updateReadouts(topologyFrame, gamekitFrame) {
+                            document.querySelector('#source-metrics').textContent =
+                                'Sanitized native SVG · ' +
+                                OWNER.#demo.sourcePathCount.toLocaleString() +
+                                ' shapes · ' +
+                                OWNER.#demo.sourceBytes.toLocaleString() +
+                                ' source bytes · SHA ' +
+                                OWNER.#demo.sourceSha256.slice(0, 12);
+                            document.querySelector('#topology-metrics').textContent =
+                                'Canvas 2D · ' +
+                                topologyFrame.visibleTriangles.toLocaleString() +
+                                '/' +
+                                triangles.length.toLocaleString() +
+                                ' visible triangles · ' +
+                                OWNER.#demo.topology.uniqueVertices.toLocaleString() +
+                                ' unique vertices · ' +
+                                compiledAsset.geometry.indices.length.toLocaleString() +
+                                ' indexed corners · ' +
+                                (WIREFRAME_INPUT.checked
+                                    ? edges.length.toLocaleString() + ' wire edges'
+                                    : 'wireframe hidden') +
+                                ' · ' +
+                                topologyFrame.cpuMs.toFixed(2) +
+                                ' ms draw';
+                            const BACKEND = DEVICE.instancingSupported
+                                ? 'WebGL 2 + core instancing'
+                                : 'WebGL 2 + per-draw uniforms';
+                            const GEOMETRY = compiledAsset.geometry,
+                                RETAINED_BYTES = OWNER.#demo.mesh?.byteLength ?? 0;
+                            document.querySelector('#gamekit-metrics').textContent =
+                                BACKEND +
+                                ' · ' +
+                                (GEOMETRY.indices.length / 3).toLocaleString() +
+                                ' triangles · ' +
+                                (GEOMETRY.vertices.length / 11).toLocaleString() +
+                                ' unique vertices · ' +
+                                gamekitFrame.device.drawCalls +
+                                ' draw calls · ' +
+                                RETAINED_BYTES.toLocaleString() +
+                                ' retained mesh bytes · create upload ' +
+                                OWNER.#demo.creationStats.geometryBytesUploaded.toLocaleString() +
+                                ' B · frame geometry ' +
+                                gamekitFrame.mesh.geometryBytesUploaded.toLocaleString() +
+                                ' B · instance ' +
+                                gamekitFrame.mesh.instanceBytesUploaded.toLocaleString() +
+                                ' B · GPU buffers ' +
+                                gamekitFrame.device.gpuBufferBytes.toLocaleString() +
+                                ' B';
+                        }
+                        function syncTimeControls() {
+                            const DEFINITION = CLIP_DEFINITION();
+                            TIME_INPUT.max = String(DEFINITION.durationMs);
+                            TIME_INPUT.value = String(Math.min(DEFINITION.durationMs, displayTimeMs));
+                            TIME_VALUE.value = Math.round(displayTimeMs) + ' ms / ' + DEFINITION.durationMs + ' ms';
+                            TIME_VALUE.textContent = TIME_VALUE.value;
+                            PLAY_TOGGLE.textContent = playing ? 'Pause' : 'Play';
+                            PLAY_TOGGLE.setAttribute('aria-pressed', String(playing));
+                        }
+                        function frame(now) {
+                            if (stopped) {
+                                return;
+                            }
+                            if (actor && compiledAsset && previousFrameMs !== null && playing) {
+                                const DELTA = Math.min(80, Math.max(0, now - previousFrameMs));
+                                displayTimeMs += DELTA;
+                                const DEFINITION = CLIP_DEFINITION();
+                                if (DEFINITION.loop === 'once' && displayTimeMs >= DEFINITION.durationMs) {
+                                    displayTimeMs = DEFINITION.durationMs;
+                                    playing = false;
+                                } else if (DEFINITION.loop !== 'once') {
+                                    displayTimeMs %= DEFINITION.durationMs;
+                                }
+                            }
+                            previousFrameMs = now;
+                            if (actor && compiledAsset) {
+                                syncTimeControls();
+                                actor.seek(displayTimeMs);
+                                const POSES = syncPartLayers();
+                                const TOPOLOGY_FRAME = drawTopology(POSES);
+                                const GAMEKIT_FRAME = drawGameKit(displayTimeMs);
+                                if (STYLE_DIALOG.open && OWNER.#demo.styleReady) {
+                                    renderStyleSamples(displayTimeMs);
+                                }
+                                OWNER.#demo.lastFrame = {
+                                    timeMs: displayTimeMs,
+                                    expression: actor.currentExpression,
+                                    topology: TOPOLOGY_FRAME,
+                                    gamekit: GAMEKIT_FRAME,
+                                };
+                                updateReadouts(TOPOLOGY_FRAME, GAMEKIT_FRAME);
+                            }
+                            requestAnimationFrame(frame);
+                        }
+                        CLIP_INPUT.addEventListener('change', () => {
+                            displayTimeMs = 0;
+                            actor.play(CLIP_INPUT.value, displayTimeMs);
+                            playing = true;
+                            previousFrameMs = null;
+                            syncTimeControls();
                         });
-                        ITEM.meshes.flush();
-                        ITEM.device.endFrame();
-                        const STATS = ITEM.meshes.stats(),
-                            BACKEND = ITEM.device.instancingSupported ? 'ANGLE instanced' : 'uniform fallback';
-                        const FRAME_GEOMETRY_UPLOAD_BYTES = STATS.geometryBytesUploaded - GEOMETRY_UPLOAD_BYTES_BEFORE;
-                        document.querySelector('#style-' + ITEM.id.replace('-fox', '') + '-metrics').textContent =
-                            ITEM.id +
-                            ' · SVG SHA ' +
-                            ITEM.sourceSha.slice(0, 12) +
-                            ' · ' +
-                            BACKEND +
-                            ' · ' +
-                            ITEM.device.stats.drawCalls +
-                            ' draw calls · ' +
-                            ITEM.mesh.byteLength.toLocaleString() +
-                            ' retained B · create upload ' +
-                            ITEM.mesh.byteLength.toLocaleString() +
-                            ' B · ' +
-                            FRAME_GEOMETRY_UPLOAD_BYTES.toLocaleString() +
-                            ' B/frame geometry upload';
-                    }
-                }
-                DEMO.renderStyleSamples = renderStyleSamples;
-                DEMO.disposeStyleSamples = () => {
-                    for (const ITEM of STYLE_INSTANCES.splice(0)) {
-                        ITEM.actor.dispose();
-                        ITEM.context.dispose();
-                        ITEM.device.dispose();
-                    }
-                    DEMO.styleInstances = [];
-                    DEMO.styleReady = false;
-                    styleReady = null;
-                };
-                document.querySelector('#style-comparison').addEventListener('click', () => {
-                    STYLE_DIALOG.showModal();
-                    styleReady ??= initializeStyleSamples().catch((error) => {
-                        DEMO.styleError = error.message;
-                        return 0;
+                        EXPRESSION.addEventListener('change', () => actor.setExpression(EXPRESSION.value));
+                        TIME_INPUT.addEventListener('input', () => {
+                            displayTimeMs = Number(TIME_INPUT.value);
+                            actor.seek(displayTimeMs);
+                            syncTimeControls();
+                        });
+                        ZOOM_INPUT.addEventListener('input', () => {
+                            this.#demo.camera.zoom = Number(ZOOM_INPUT.value);
+                            updateSourceViewBox();
+                        });
+                        DISPLAY_SIZE_INPUT.addEventListener('input', () => {
+                            this.#demo.displaySizePx = Number(DISPLAY_SIZE_INPUT.value);
+                            updateSourceViewBox();
+                        });
+                        WIREFRAME_INPUT.addEventListener('change', () => {
+                            this.#demo.wireframe = WIREFRAME_INPUT.checked;
+                        });
+                        document.querySelector('#load-asset').addEventListener('click', () => void loadAsset());
+                        document.querySelector('#asset-url').addEventListener('keydown', (event) => {
+                            if (event.key === 'Enter') {
+                                event.preventDefault();
+                                void loadAsset();
+                            }
+                        });
+                        for (const PRESET of document.querySelectorAll('[data-quality-target]')) {
+                            PRESET.addEventListener('click', () => {
+                                document.getElementById(PRESET.dataset.qualityTarget).value =
+                                    PRESET.dataset.qualityValue;
+                                void loadAsset();
+                            });
+                        }
+                        for (const PRESET of document.querySelectorAll('[data-quality-preset]')) {
+                            PRESET.addEventListener('click', () => {
+                                const QUALITY = VECTOR_ASSET_QUALITY_PRESETS[PRESET.dataset.qualityPreset];
+                                if (!QUALITY) {
+                                    throw new Error('Unknown SVG quality preset: ' + PRESET.dataset.qualityPreset);
+                                }
+                                CURVE_SEGMENTS_INPUT.value = QUALITY.curveSegments;
+                                STROKE_ARC_DIVISIONS_INPUT.value = QUALITY.strokeArcDivisions;
+                                void loadAsset();
+                            });
+                        }
+                        document.querySelector('#copy-loader-options').addEventListener('click', async () => {
+                            try {
+                                const SOURCE_PATH = this.#normalizeSvgUrl(document.querySelector('#asset-url').value);
+                                const OPTIONS = {
+                                    sourcePath: SOURCE_PATH,
+                                    maxBytes: this.#maxSourceBytes,
+                                    ...readQualitySettings(),
+                                };
+                                await navigator.clipboard.writeText(JSON.stringify(OPTIONS, null, 2));
+                                STATUS.classList.remove('error');
+                                STATUS.textContent = 'Loader options copied.';
+                            } catch (error) {
+                                STATUS.classList.add('error');
+                                STATUS.textContent =
+                                    'Could not copy loader options: ' +
+                                    (error.message || 'Clipboard access is unavailable.');
+                            }
+                        });
+                        PLAY_TOGGLE.addEventListener('click', () => {
+                            const DEFINITION = CLIP_DEFINITION();
+                            if (!playing && DEFINITION.loop === 'once' && displayTimeMs >= DEFINITION.durationMs) {
+                                displayTimeMs = 0;
+                                actor.play(CLIP_INPUT.value, 0);
+                            }
+                            playing = !playing;
+                            previousFrameMs = null;
+                            syncTimeControls();
+                        });
+                        document.querySelector('#center-camera').addEventListener('click', () => {
+                            this.#demo.camera.x = this.#demo.viewBox[0] + this.#demo.viewBox[2] / 2;
+                            this.#demo.camera.y = this.#demo.viewBox[1] + this.#demo.viewBox[3] / 2;
+                            updateSourceViewBox();
+                        });
+                        for (const STAGE of document.querySelectorAll('.stage')) {
+                            let drag = null;
+                            STAGE.addEventListener('pointerdown', (event) => {
+                                if (event.button !== 0) {
+                                    return;
+                                }
+                                const RECT = STAGE.getBoundingClientRect(),
+                                    CAMERA = fitCamera(RECT.width, RECT.height);
+                                drag = {
+                                    x: event.clientX,
+                                    y: event.clientY,
+                                    cameraX: this.#demo.camera.x,
+                                    cameraY: this.#demo.camera.y,
+                                    scale: CAMERA.scale,
+                                };
+                                STAGE.classList.add('dragging');
+                                STAGE.setPointerCapture(event.pointerId);
+                                event.preventDefault();
+                            });
+                            STAGE.addEventListener('pointermove', (event) => {
+                                if (!drag) {
+                                    return;
+                                }
+                                this.#demo.camera.x = drag.cameraX - (event.clientX - drag.x) / drag.scale;
+                                this.#demo.camera.y = drag.cameraY - (event.clientY - drag.y) / drag.scale;
+                                updateSourceViewBox();
+                            });
+                            const END_DRAG = () => {
+                                drag = null;
+                                STAGE.classList.remove('dragging');
+                            };
+                            STAGE.addEventListener('pointerup', END_DRAG);
+                            STAGE.addEventListener('pointercancel', END_DRAG);
+                        }
+                        window.addEventListener('resize', updateSourceViewBox);
+                        window.addEventListener(
+                            'pagehide',
+                            () => {
+                                stopped = true;
+                                actor?.dispose();
+                                LOADER.dispose();
+                                CONTEXT.dispose();
+                                DEVICE.dispose();
+                                this.#demo.disposeStyleSamples();
+                            },
+                            {
+                                once: true,
+                            },
+                        );
+                        await loadAsset();
+                        this.#demo.ready = true;
+                        requestAnimationFrame(frame);
+                        window.vectorAssetDemo = this.#demo;
+                    })().catch((error) => {
+                        this.#demo.error = error.message;
+                        const STATUS = document.querySelector('#status');
+                        STATUS.classList.add('error');
+                        if (this.#demo.sourceSvg && error.message === 'WebGL 2 required') {
+                            const MESSAGE =
+                                'WebGL unavailable: this browser or environment did not provide a WebGL 2 context. The independently loaded source SVG remains visible in panel 1.';
+                            const GAMEKIT_METRICS = document.querySelector('#gamekit-metrics');
+                            GAMEKIT_METRICS.classList.add('error');
+                            GAMEKIT_METRICS.textContent = MESSAGE;
+                            document.querySelector('#source-metrics').textContent =
+                                'Native SVG · ' +
+                                this.#demo.sourcePathCount +
+                                ' paths/shapes · ' +
+                                this.#demo.sourceBytes.toLocaleString() +
+                                ' source bytes · SHA ' +
+                                this.#demo.sourceSha256.slice(0, 12);
+                            STATUS.textContent = 'Source SVG loaded directly; the GameKit WebGL view is unavailable.';
+                        } else {
+                            document.querySelector('#source-metrics').textContent = this.#demo.sourceSvg
+                                ? document.querySelector('#source-metrics').textContent
+                                : 'Source SVG unavailable: ' + error.message;
+                            const GAMEKIT_METRICS = document.querySelector('#gamekit-metrics');
+                            GAMEKIT_METRICS.classList.add('error');
+                            GAMEKIT_METRICS.textContent = 'Example failed: ' + error.message;
+                            STATUS.textContent = 'Example failed: ' + error.message;
+                        }
                     });
-                    DEMO.styleReadyPromise = styleReady;
-                });
-                document.querySelector('#style-dialog-close').addEventListener('click', () => STYLE_DIALOG.close());
-                const FORMAT = (value) => Number(value).toFixed(2);
-                function updateSourceViewBox() {
-                    if (!DEMO.sourceSvg) {
-                        return;
-                    }
-                    const RECT = DEMO.sourceSvg.getBoundingClientRect();
-                    const [, , SOURCE_WIDTH, SOURCE_HEIGHT] = DEMO.viewBox;
-                    const SCALE = (DEMO.displaySizePx * DEMO.camera.zoom) / Math.max(SOURCE_WIDTH, SOURCE_HEIGHT);
-                    const WIDTH = RECT.width / SCALE,
-                        HEIGHT = RECT.height / SCALE;
-                    DEMO.sourceSvg.setAttribute(
-                        'viewBox',
-                        [DEMO.camera.x - WIDTH / 2, DEMO.camera.y - HEIGHT / 2, WIDTH, HEIGHT].map(FORMAT).join(' '),
-                    );
-                    ZOOM_VALUE.value = DEMO.camera.zoom.toFixed(2) + '×';
-                    ZOOM_VALUE.textContent = ZOOM_VALUE.value;
-                    DISPLAY_SIZE_VALUE.value = Math.round(DEMO.displaySizePx * DEMO.camera.zoom) + ' px';
-                    DISPLAY_SIZE_VALUE.textContent = DISPLAY_SIZE_VALUE.value;
+
+                    return;
                 }
-                function fitCamera(width, height) {
-                    const [, , SOURCE_WIDTH, SOURCE_HEIGHT] = DEMO.viewBox;
-                    const SCALE = (DEMO.displaySizePx * DEMO.camera.zoom) / Math.max(SOURCE_WIDTH, SOURCE_HEIGHT);
-                    return {
-                        scale: SCALE,
-                        tx: width / 2 - DEMO.camera.x * SCALE,
-                        ty: height / 2 - DEMO.camera.y * SCALE,
-                    };
-                }
-                function resizeCanvas(target, context2d = null) {
-                    const RECT = target.getBoundingClientRect(),
-                        DPR = Math.min(2, window.devicePixelRatio || 1);
-                    const WIDTH = Math.max(1, Math.round(RECT.width * DPR)),
-                        HEIGHT = Math.max(1, Math.round(RECT.height * DPR));
-                    if (target.width !== WIDTH) {
-                        target.width = WIDTH;
+                #normalizeSvgUrl(value) {
+                    let url;
+                    try {
+                        url = new URL(value.trim());
+                    } catch {
+                        throw new TypeError('Enter a complete GitHub SVG URL.');
                     }
-                    if (target.height !== HEIGHT) {
-                        target.height = HEIGHT;
+                    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+                        throw new TypeError('Only HTTP(S) SVG URLs without embedded credentials are supported.');
                     }
-                    if (context2d) {
-                        context2d.setTransform(DPR, 0, 0, DPR, 0, 0);
-                    }
-                    return {
-                        width: WIDTH,
-                        height: HEIGHT,
-                        cssWidth: RECT.width,
-                        cssHeight: RECT.height,
-                    };
-                }
-                function syncPartLayers() {
-                    const POSES = new Map(
-                        compiledAsset.metadata.parts.map((part) => [part.id, actor.getPartPose(part.id)]),
-                    );
-                    for (const PART of compiledAsset.metadata.parts) {
-                        const POSE = POSES.get(PART.id),
-                            GROUP = sourceWrappers.get(PART.id);
-                        let transform = new DOMMatrix(Array.from(POSE.transform));
-                        let opacity = POSE.opacity;
-                        const PARENT_GROUP = GROUP.parentElement?.closest('[data-vector-part]');
-                        if (PARENT_GROUP) {
-                            const PARENT_POSE = POSES.get(PARENT_GROUP.dataset.vectorPart);
-                            transform = new DOMMatrix(Array.from(PARENT_POSE.transform)).inverse().multiply(transform);
-                            opacity = PARENT_POSE.opacity > 0 ? POSE.opacity / PARENT_POSE.opacity : 0;
+                    if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
+                        const MATCH = /^\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/.exec(url.pathname);
+                        if (!MATCH) {
+                            throw new TypeError(
+                                'Use a GitHub file URL in the form github.com/owner/repository/blob/branch/path.svg.',
+                            );
                         }
-                        GROUP.setAttribute('transform', MATRIX_STRING(transform));
-                        GROUP.style.display = POSE.visible ? '' : 'none';
-                        GROUP.setAttribute('opacity', String(opacity));
+                        const SEGMENTS = [MATCH[1], MATCH[2], MATCH[3], ...MATCH[4].split('/')].map((segment) =>
+                            encodeURIComponent(decodeURIComponent(segment)),
+                        );
+                        url = new URL('https://raw.githubusercontent.com/' + SEGMENTS.join('/'));
                     }
-                    return POSES;
+                    return url.href;
                 }
-                function drawTopology(poses) {
-                    const DIMENSIONS = resizeCanvas(WIRE_CANVAS, WIRE_CONTEXT),
-                        WIDTH = DIMENSIONS.cssWidth,
-                        HEIGHT = DIMENSIONS.cssHeight;
-                    const CAMERA = fitCamera(WIDTH, HEIGHT),
-                        STARTED = performance.now();
-                    WIRE_CONTEXT.clearRect(0, 0, WIDTH, HEIGHT);
-                    const PROJECT = (point, matrix) => {
-                        const X = matrix[0] * point[0] + matrix[2] * point[1] + matrix[4];
-                        const Y = matrix[1] * point[0] + matrix[3] * point[1] + matrix[5];
-                        return [CAMERA.tx + X * CAMERA.scale, CAMERA.ty + Y * CAMERA.scale];
-                    };
-                    let visibleTriangles = 0;
-                    for (const TRIANGLE of triangles) {
-                        const POSE = poses.get(TRIANGLE.part);
-                        if (!POSE.visible || POSE.opacity <= 0) {
+                #fetchBoundedSvg = async (input) => {
+                    const URL_LOCAL = new URL(String(input));
+                    if (!['http:', 'https:'].includes(URL_LOCAL.protocol)) {
+                        throw new TypeError('Only HTTP(S) SVG URLs can be fetched.');
+                    }
+                    const STARTED = performance.now();
+                    let response;
+                    try {
+                        response = await fetch(URL_LOCAL.href, {
+                            mode: 'cors',
+                            credentials: 'omit',
+                            referrerPolicy: 'no-referrer',
+                        });
+                    } catch {
+                        this.#demo.fetchMs = performance.now() - STARTED;
+                        throw new Error(
+                            'Network or CORS error while fetching this SVG. Use an HTTP(S) host that allows cross-origin requests, such as raw.githubusercontent.com.',
+                        );
+                    }
+                    if (response.url && !['http:', 'https:'].includes(new URL(response.url).protocol)) {
+                        throw new TypeError('The SVG request redirected to a non-HTTP(S) URL.');
+                    }
+                    if (!response.ok) {
+                        this.#demo.fetchMs = performance.now() - STARTED;
+                        return response;
+                    }
+                    const ADVERTISED = Number(response.headers.get('content-length'));
+                    if (Number.isFinite(ADVERTISED) && ADVERTISED > this.#maxSourceBytes) {
+                        await response.body?.cancel?.();
+                        this.#demo.fetchMs = performance.now() - STARTED;
+                        throw new RangeError('SVG response exceeds the 512 KiB source limit.');
+                    }
+                    let bytes;
+                    if (!response.body?.getReader) {
+                        bytes = new Uint8Array(await response.arrayBuffer());
+                        if (bytes.byteLength > this.#maxSourceBytes) {
+                            throw new RangeError('SVG response exceeds the 512 KiB source limit.');
+                        }
+                    } else {
+                        const READER = response.body.getReader(),
+                            CHUNKS = [];
+                        let length = 0;
+                        try {
+                            while (true) {
+                                const { done: DONE, value: VALUE } = await READER.read();
+                                if (DONE) {
+                                    break;
+                                }
+                                length += VALUE.byteLength;
+                                if (length > this.#maxSourceBytes) {
+                                    await READER.cancel();
+                                    throw new RangeError('SVG response exceeds the 512 KiB source limit.');
+                                }
+                                CHUNKS.push(VALUE);
+                            }
+                        } finally {
+                            READER.releaseLock?.();
+                        }
+                        bytes = new Uint8Array(length);
+                        let offset = 0;
+                        for (const CHUNK of CHUNKS) {
+                            bytes.set(CHUNK, offset);
+                            offset += CHUNK.byteLength;
+                        }
+                    }
+                    if (bytes.byteLength < 1) {
+                        throw new RangeError('SVG response must contain 1 or more bytes.');
+                    }
+                    this.#demo.fetchMs = performance.now() - STARTED;
+                    if (this.#sourceByteCache.has(URL_LOCAL.href)) {
+                        this.#sourceByteCache.delete(URL_LOCAL.href);
+                    }
+                    this.#sourceByteCache.set(URL_LOCAL.href, bytes);
+                    while (this.#sourceByteCache.size > 8) {
+                        this.#sourceByteCache.delete(this.#sourceByteCache.keys().next().value);
+                    }
+                    return new Response(bytes, {
+                        status: response.status,
+                        statusText: response.statusText,
+                        headers: {
+                            'content-length': String(bytes.byteLength),
+                            'content-type': response.headers.get('content-type') || 'image/svg+xml',
+                        },
+                    });
+                };
+                #matrixString(matrix) {
+                    return (
+                        'matrix(' +
+                        [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f]
+                            .map((number) => Number(number.toPrecision(12)))
+                            .join(' ') +
+                        ')'
+                    );
+                }
+                #copySafeAttributes(sourceNode, targetNode, root = false) {
+                    const ELEMENT_NAME = sourceNode.localName;
+                    const ALLOWED =
+                        ELEMENT_NAME === 'linearGradient'
+                            ? this.#gradientAttributes
+                            : ELEMENT_NAME === 'stop'
+                              ? this.#stopAttributes
+                              : this.#commonAttributes;
+                    for (const { name: NAME, value: VALUE } of sourceNode.attributes) {
+                        if (NAME === 'xmlns' && root && VALUE === this.#ns) {
                             continue;
                         }
-                        const POINTS = TRIANGLE.points.map((point) => PROJECT(point, POSE.transform));
-                        WIRE_CONTEXT.beginPath();
-                        WIRE_CONTEXT.moveTo(POINTS[0][0], POINTS[0][1]);
-                        WIRE_CONTEXT.lineTo(POINTS[1][0], POINTS[1][1]);
-                        WIRE_CONTEXT.lineTo(POINTS[2][0], POINTS[2][1]);
-                        WIRE_CONTEXT.closePath();
-                        WIRE_CONTEXT.fillStyle =
-                            'rgba(' +
-                            Math.round(TRIANGLE.color[0] * 255) +
-                            ',' +
-                            Math.round(TRIANGLE.color[1] * 255) +
-                            ',' +
-                            Math.round(TRIANGLE.color[2] * 255) +
-                            ',' +
-                            Math.max(0, Math.min(1, TRIANGLE.color[3] * POSE.opacity * 0.58)) +
-                            ')';
-                        WIRE_CONTEXT.fill();
-                        visibleTriangles++;
+                        if (root && NAME === 'id') {
+                            continue;
+                        }
+                        if (root && ['viewBox', 'width', 'height', 'version'].includes(NAME)) {
+                            continue;
+                        }
+                        if (
+                            !ALLOWED.has(NAME) ||
+                            (NAME === 'display' && VALUE !== 'none') ||
+                            /^on/i.test(NAME) ||
+                            (/(?:https?:|data:|file:|\/\/)/i.test(VALUE) &&
+                                !(NAME === 'fill' && /^url\(\s*#[A-Za-z_][A-Za-z0-9_.:-]{0,127}\s*\)$/.test(VALUE)))
+                        ) {
+                            throw new TypeError(
+                                'SVG display sanitizer rejected unsupported or external attribute: ' + NAME,
+                            );
+                        }
+                        if (
+                            NAME === 'fill' &&
+                            /url\s*\(/i.test(VALUE) &&
+                            !/^url\(\s*#[A-Za-z_][A-Za-z0-9_.:-]{0,127}\s*\)$/.test(VALUE)
+                        ) {
+                            throw new TypeError('SVG display sanitizer rejected a non-local paint reference.');
+                        }
+                        targetNode.setAttribute(NAME, VALUE);
                     }
-                    WIRE_CONTEXT.lineWidth = 0.75;
-                    WIRE_CONTEXT.strokeStyle = 'rgba(30,46,38,.72)';
-                    if (WIREFRAME_INPUT.checked) {
-                        for (const EDGE of edges) {
-                            const POSE = poses.get(EDGE.part);
-                            if (!POSE.visible || POSE.opacity <= 0) {
-                                continue;
+                }
+                #createSafeDisplaySvg(bytes, compiled) {
+                    const TEXT = new TextDecoder('utf-8', {
+                        fatal: true,
+                    }).decode(bytes);
+                    const PARSED = new DOMParser().parseFromString(TEXT, 'image/svg+xml');
+                    if (PARSED.querySelector('parsererror') || PARSED.documentElement?.localName !== 'svg') {
+                        throw new Error('Loaded source is not a valid SVG document.');
+                    }
+                    const PART_IDS = new Set(compiled.metadata.parts.map((part) => part.id)),
+                        WRAPPERS = new Map();
+                    const DISPLAY = document.createElementNS(this.#ns, 'svg');
+                    DISPLAY.id = 'source-svg';
+                    DISPLAY.setAttribute('viewBox', compiled.viewBox.join(' '));
+                    DISPLAY.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+                    DISPLAY.setAttribute('role', 'img');
+                    DISPLAY.setAttribute('aria-label', 'Sanitized SVG source, posed by its authored clip');
+                    this.#copySafeAttributes(PARSED.documentElement, DISPLAY, true);
+                    let shapeCount = 0;
+                    const CLONE_ELEMENT = (node) => {
+                        const NAME = node.localName;
+                        if (NAME === 'metadata') {
+                            return null;
+                        }
+                        if (!this.#elementNames.has(NAME) || node.namespaceURI !== this.#ns) {
+                            throw new TypeError('SVG display sanitizer rejected an unsupported element: ' + NAME);
+                        }
+                        const CLONE = document.createElementNS(this.#ns, NAME);
+                        this.#copySafeAttributes(node, CLONE);
+                        if (this.#shapeNames.has(NAME)) {
+                            shapeCount++;
+                        }
+                        let outer = CLONE;
+                        if (node.id && PART_IDS.has(node.id)) {
+                            const WRAPPER = document.createElementNS(this.#ns, 'g');
+                            WRAPPER.dataset.vectorPart = node.id;
+                            WRAPPER.append(CLONE);
+                            WRAPPERS.set(node.id, WRAPPER);
+                            outer = WRAPPER;
+                        }
+                        for (const CHILD of node.children) {
+                            const SAFE_CHILD = CLONE_ELEMENT(CHILD);
+                            if (SAFE_CHILD) {
+                                CLONE.append(SAFE_CHILD);
                             }
-                            const A = PROJECT(EDGE.a, POSE.transform),
-                                B = PROJECT(EDGE.b, POSE.transform);
-                            WIRE_CONTEXT.beginPath();
-                            WIRE_CONTEXT.moveTo(A[0], A[1]);
-                            WIRE_CONTEXT.lineTo(B[0], B[1]);
-                            WIRE_CONTEXT.stroke();
                         }
+                        return outer;
+                    };
+                    for (const CHILD of PARSED.documentElement.children) {
+                        const SAFE_CHILD = CLONE_ELEMENT(CHILD);
+                        if (SAFE_CHILD) {
+                            DISPLAY.append(SAFE_CHILD);
+                        }
+                    }
+                    if (!shapeCount) {
+                        throw new Error('SVG source contains no supported vector shapes.');
+                    }
+                    const MISSING = compiled.metadata.parts
+                        .filter((part) => !WRAPPERS.has(part.id))
+                        .map((part) => part.id);
+                    if (MISSING.length) {
+                        throw new Error('SVG display is missing authored part ids: ' + MISSING.join(', '));
                     }
                     return {
-                        visibleTriangles,
-                        cpuMs: performance.now() - STARTED,
-                        width: WIDTH,
-                        height: HEIGHT,
+                        display: DISPLAY,
+                        wrappers: WRAPPERS,
+                        shapeCount,
                     };
                 }
-                function drawGameKit(timeMs) {
-                    const DIMENSIONS = resizeCanvas(CANVAS),
-                        { width: WIDTH, height: HEIGHT, cssWidth: CSS_WIDTH, cssHeight: CSS_HEIGHT } = DIMENSIONS;
-                    const CAMERA = fitCamera(CSS_WIDTH, CSS_HEIGHT);
-                    const PROJECTION = [
-                        (2 * CAMERA.scale) / CSS_WIDTH,
-                        0,
-                        0,
-                        0,
-                        (-2 * CAMERA.scale) / CSS_HEIGHT,
-                        0,
-                        (2 * CAMERA.tx) / CSS_WIDTH - 1,
-                        1 - (2 * CAMERA.ty) / CSS_HEIGHT,
-                        1,
-                    ];
-                    DEVICE.beginFrame({
-                        width: WIDTH,
-                        height: HEIGHT,
-                        clearColor: BACKGROUND,
-                        clearDepth: 1,
-                    });
-                    MESHES.beginFrame();
-                    actor.seek(timeMs);
-                    actor.draw({
-                        projection: PROJECTION,
-                    });
-                    MESHES.flush();
-                    DEVICE.endFrame();
-                    return {
-                        mesh: MESHES.stats(),
-                        device: {
-                            ...DEVICE.stats,
-                        },
-                        glError: DEVICE.gl.getError(),
-                    };
-                }
-                function updateReadouts(topologyFrame, gamekitFrame) {
-                    document.querySelector('#source-metrics').textContent =
-                        'Sanitized native SVG · ' +
-                        DEMO.sourcePathCount.toLocaleString() +
-                        ' shapes · ' +
-                        DEMO.sourceBytes.toLocaleString() +
-                        ' source bytes · SHA ' +
-                        DEMO.sourceSha256.slice(0, 12);
-                    document.querySelector('#topology-metrics').textContent =
-                        'Canvas 2D · ' +
-                        topologyFrame.visibleTriangles.toLocaleString() +
-                        '/' +
-                        triangles.length.toLocaleString() +
-                        ' visible triangles · ' +
-                        DEMO.topology.uniqueVertices.toLocaleString() +
-                        ' unique vertices · ' +
-                        compiledAsset.geometry.indices.length.toLocaleString() +
-                        ' indexed corners · ' +
-                        (WIREFRAME_INPUT.checked ? edges.length.toLocaleString() + ' wire edges' : 'wireframe hidden') +
-                        ' · ' +
-                        topologyFrame.cpuMs.toFixed(2) +
-                        ' ms draw';
-                    const BACKEND = DEVICE.instancingSupported
-                        ? 'WebGL 2 + core instancing'
-                        : 'WebGL 2 + per-draw uniforms';
-                    const GEOMETRY = compiledAsset.geometry,
-                        RETAINED_BYTES = DEMO.mesh?.byteLength ?? 0;
-                    document.querySelector('#gamekit-metrics').textContent =
-                        BACKEND +
-                        ' · ' +
-                        (GEOMETRY.indices.length / 3).toLocaleString() +
-                        ' triangles · ' +
-                        (GEOMETRY.vertices.length / 11).toLocaleString() +
-                        ' unique vertices · ' +
-                        gamekitFrame.device.drawCalls +
-                        ' draw calls · ' +
-                        RETAINED_BYTES.toLocaleString() +
-                        ' retained mesh bytes · create upload ' +
-                        DEMO.creationStats.geometryBytesUploaded.toLocaleString() +
-                        ' B · frame geometry ' +
-                        gamekitFrame.mesh.geometryBytesUploaded.toLocaleString() +
-                        ' B · instance ' +
-                        gamekitFrame.mesh.instanceBytesUploaded.toLocaleString() +
-                        ' B · GPU buffers ' +
-                        gamekitFrame.device.gpuBufferBytes.toLocaleString() +
-                        ' B';
-                }
-                function syncTimeControls() {
-                    const DEFINITION = CLIP_DEFINITION();
-                    TIME_INPUT.max = String(DEFINITION.durationMs);
-                    TIME_INPUT.value = String(Math.min(DEFINITION.durationMs, displayTimeMs));
-                    TIME_VALUE.value = Math.round(displayTimeMs) + ' ms / ' + DEFINITION.durationMs + ' ms';
-                    TIME_VALUE.textContent = TIME_VALUE.value;
-                    PLAY_TOGGLE.textContent = playing ? 'Pause' : 'Play';
-                    PLAY_TOGGLE.setAttribute('aria-pressed', String(playing));
-                }
-                function frame(now) {
-                    if (stopped) {
-                        return;
-                    }
-                    if (actor && compiledAsset && previousFrameMs !== null && playing) {
-                        const DELTA = Math.min(80, Math.max(0, now - previousFrameMs));
-                        displayTimeMs += DELTA;
-                        const DEFINITION = CLIP_DEFINITION();
-                        if (DEFINITION.loop === 'once' && displayTimeMs >= DEFINITION.durationMs) {
-                            displayTimeMs = DEFINITION.durationMs;
-                            playing = false;
-                        } else if (DEFINITION.loop !== 'once') {
-                            displayTimeMs %= DEFINITION.durationMs;
-                        }
-                    }
-                    previousFrameMs = now;
-                    if (actor && compiledAsset) {
-                        syncTimeControls();
-                        actor.seek(displayTimeMs);
-                        const POSES = syncPartLayers();
-                        const TOPOLOGY_FRAME = drawTopology(POSES);
-                        const GAMEKIT_FRAME = drawGameKit(displayTimeMs);
-                        if (STYLE_DIALOG.open && DEMO.styleReady) {
-                            renderStyleSamples(displayTimeMs);
-                        }
-                        DEMO.lastFrame = {
-                            timeMs: displayTimeMs,
-                            expression: actor.currentExpression,
-                            topology: TOPOLOGY_FRAME,
-                            gamekit: GAMEKIT_FRAME,
-                        };
-                        updateReadouts(TOPOLOGY_FRAME, GAMEKIT_FRAME);
-                    }
-                    requestAnimationFrame(frame);
-                }
-                CLIP_INPUT.addEventListener('change', () => {
-                    displayTimeMs = 0;
-                    actor.play(CLIP_INPUT.value, displayTimeMs);
-                    playing = true;
-                    previousFrameMs = null;
-                    syncTimeControls();
-                });
-                EXPRESSION.addEventListener('change', () => actor.setExpression(EXPRESSION.value));
-                TIME_INPUT.addEventListener('input', () => {
-                    displayTimeMs = Number(TIME_INPUT.value);
-                    actor.seek(displayTimeMs);
-                    syncTimeControls();
-                });
-                ZOOM_INPUT.addEventListener('input', () => {
-                    DEMO.camera.zoom = Number(ZOOM_INPUT.value);
-                    updateSourceViewBox();
-                });
-                DISPLAY_SIZE_INPUT.addEventListener('input', () => {
-                    DEMO.displaySizePx = Number(DISPLAY_SIZE_INPUT.value);
-                    updateSourceViewBox();
-                });
-                WIREFRAME_INPUT.addEventListener('change', () => {
-                    DEMO.wireframe = WIREFRAME_INPUT.checked;
-                });
-                document.querySelector('#load-asset').addEventListener('click', () => void loadAsset());
-                document.querySelector('#asset-url').addEventListener('keydown', (event) => {
-                    if (event.key === 'Enter') {
-                        event.preventDefault();
-                        void loadAsset();
-                    }
-                });
-                for (const PRESET of document.querySelectorAll('[data-quality-target]')) {
-                    PRESET.addEventListener('click', () => {
-                        document.getElementById(PRESET.dataset.qualityTarget).value = PRESET.dataset.qualityValue;
-                        void loadAsset();
-                    });
-                }
-                for (const PRESET of document.querySelectorAll('[data-quality-preset]')) {
-                    PRESET.addEventListener('click', () => {
-                        const QUALITY = VECTOR_ASSET_QUALITY_PRESETS[PRESET.dataset.qualityPreset];
-                        if (!QUALITY) {
-                            throw new Error('Unknown SVG quality preset: ' + PRESET.dataset.qualityPreset);
-                        }
-                        CURVE_SEGMENTS_INPUT.value = QUALITY.curveSegments;
-                        STROKE_ARC_DIVISIONS_INPUT.value = QUALITY.strokeArcDivisions;
-                        void loadAsset();
-                    });
-                }
-                document.querySelector('#copy-loader-options').addEventListener('click', async () => {
-                    try {
-                        const SOURCE_PATH = normalizeSvgUrl(document.querySelector('#asset-url').value);
-                        const OPTIONS = {
-                            sourcePath: SOURCE_PATH,
-                            maxBytes: MAX_SOURCE_BYTES,
-                            ...readQualitySettings(),
-                        };
-                        await navigator.clipboard.writeText(JSON.stringify(OPTIONS, null, 2));
-                        STATUS.classList.remove('error');
-                        STATUS.textContent = 'Loader options copied.';
-                    } catch (error) {
-                        STATUS.classList.add('error');
-                        STATUS.textContent =
-                            'Could not copy loader options: ' + (error.message || 'Clipboard access is unavailable.');
-                    }
-                });
-                PLAY_TOGGLE.addEventListener('click', () => {
-                    const DEFINITION = CLIP_DEFINITION();
-                    if (!playing && DEFINITION.loop === 'once' && displayTimeMs >= DEFINITION.durationMs) {
-                        displayTimeMs = 0;
-                        actor.play(CLIP_INPUT.value, 0);
-                    }
-                    playing = !playing;
-                    previousFrameMs = null;
-                    syncTimeControls();
-                });
-                document.querySelector('#center-camera').addEventListener('click', () => {
-                    DEMO.camera.x = DEMO.viewBox[0] + DEMO.viewBox[2] / 2;
-                    DEMO.camera.y = DEMO.viewBox[1] + DEMO.viewBox[3] / 2;
-                    updateSourceViewBox();
-                });
-                for (const STAGE of document.querySelectorAll('.stage')) {
-                    let drag = null;
-                    STAGE.addEventListener('pointerdown', (event) => {
-                        if (event.button !== 0) {
-                            return;
-                        }
-                        const RECT = STAGE.getBoundingClientRect(),
-                            CAMERA = fitCamera(RECT.width, RECT.height);
-                        drag = {
-                            x: event.clientX,
-                            y: event.clientY,
-                            cameraX: DEMO.camera.x,
-                            cameraY: DEMO.camera.y,
-                            scale: CAMERA.scale,
-                        };
-                        STAGE.classList.add('dragging');
-                        STAGE.setPointerCapture(event.pointerId);
-                        event.preventDefault();
-                    });
-                    STAGE.addEventListener('pointermove', (event) => {
-                        if (!drag) {
-                            return;
-                        }
-                        DEMO.camera.x = drag.cameraX - (event.clientX - drag.x) / drag.scale;
-                        DEMO.camera.y = drag.cameraY - (event.clientY - drag.y) / drag.scale;
-                        updateSourceViewBox();
-                    });
-                    const END_DRAG = () => {
-                        drag = null;
-                        STAGE.classList.remove('dragging');
-                    };
-                    STAGE.addEventListener('pointerup', END_DRAG);
-                    STAGE.addEventListener('pointercancel', END_DRAG);
-                }
-                window.addEventListener('resize', updateSourceViewBox);
-                window.addEventListener(
-                    'pagehide',
-                    () => {
-                        stopped = true;
-                        actor?.dispose();
-                        LOADER.dispose();
-                        CONTEXT.dispose();
-                        DEVICE.dispose();
-                        DEMO.disposeStyleSamples();
-                    },
-                    {
-                        once: true,
-                    },
-                );
-                await loadAsset();
-                DEMO.ready = true;
-                requestAnimationFrame(frame);
-                window.vectorAssetDemo = DEMO;
-            })().catch((error) => {
-                DEMO.error = error.message;
-                const STATUS = document.querySelector('#status');
-                STATUS.classList.add('error');
-                if (DEMO.sourceSvg && error.message === 'WebGL 2 required') {
-                    const MESSAGE =
-                        'WebGL unavailable: this browser or environment did not provide a WebGL 2 context. The independently loaded source SVG remains visible in panel 1.';
-                    const GAMEKIT_METRICS = document.querySelector('#gamekit-metrics');
-                    GAMEKIT_METRICS.classList.add('error');
-                    GAMEKIT_METRICS.textContent = MESSAGE;
-                    document.querySelector('#source-metrics').textContent =
-                        'Native SVG · ' +
-                        DEMO.sourcePathCount +
-                        ' paths/shapes · ' +
-                        DEMO.sourceBytes.toLocaleString() +
-                        ' source bytes · SHA ' +
-                        DEMO.sourceSha256.slice(0, 12);
-                    STATUS.textContent = 'Source SVG loaded directly; the GameKit WebGL view is unavailable.';
-                } else {
-                    document.querySelector('#source-metrics').textContent = DEMO.sourceSvg
-                        ? document.querySelector('#source-metrics').textContent
-                        : 'Source SVG unavailable: ' + error.message;
-                    const GAMEKIT_METRICS = document.querySelector('#gamekit-metrics');
-                    GAMEKIT_METRICS.classList.add('error');
-                    GAMEKIT_METRICS.textContent = 'Example failed: ' + error.message;
-                    STATUS.textContent = 'Example failed: ' + error.message;
-                }
-            });
+            }
+
+            new VectorAssetsDemo().start();
         </script>
     </body>
 </html>

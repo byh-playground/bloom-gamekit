@@ -175,360 +175,401 @@
         import { createBm } from '../../../dist/bm.js';
         import { createGoogleAdsAdapter } from '../../../dist/bm-google-ads.js';
         import { createImaAdapter, IMA_SAMPLE_TAGS } from '../../../dist/bm-ima.js';
+        class BmAdsDemo {
+            #log;
+            #notice;
+            #input;
+            #source;
+            #buttons;
+            #bm;
+            #sdkReady;
+            #rewards;
+            #last;
+            start() {
+                this.#log = [];
+                this.#notice = document.querySelector('#notice');
+                this.#input = document.querySelector('#publisher');
+                this.#source = document.querySelector('#source');
+                this.#buttons = [document.querySelector('#rewarded'), document.querySelector('#interstitial')];
+                this.#bm = null;
+                this.#sdkReady = null;
+                this.#rewards = 0;
+                this.#last = null;
 
-        const LOG = [],
-            NOTICE = document.querySelector('#notice'),
-            INPUT = document.querySelector('#publisher'),
-            SOURCE = document.querySelector('#source'),
-            BUTTONS = [document.querySelector('#rewarded'), document.querySelector('#interstitial')];
-        let bm = null,
-            sdkReady = null,
-            rewards = 0,
-            last = null;
-
-        function log(line) {
-            LOG.unshift(line);
-            LOG.length = Math.min(LOG.length, 10);
-            document.querySelector('#log').textContent = LOG.join('\n');
-        }
-
-        function render() {
-            const REWARDED = bm?.canShow('rewarded'),
-                INTERSTITIAL = bm?.canShow('interstitial'),
-                SUMMARY = (gate) => (!gate ? '-' : gate.ok ? 'ok' : gate.reason);
-            document.querySelector('#output').textContent = JSON.stringify(
-                {
-                    connected: bm !== null,
-                    sdkReady,
-                    rewards,
-                    shown: bm?.stats.shown ?? null,
-                    canShow: { rewarded: SUMMARY(REWARDED), interstitial: SUMMARY(INTERSTITIAL) },
-                    last,
-                },
-                null,
-                2,
-            );
-        }
-
-        function createAdapter() {
-            if (SOURCE.value === 'google') {
-                const CLIENT_ID = INPUT.value.trim();
-                if (!/^ca-pub-\d+$/.test(CLIENT_ID)) {
-                    NOTICE.textContent = "게시자 ID는 'ca-pub-' 뒤에 숫자가 붙은 형태입니다.";
-                    return null;
+                this.#source.addEventListener('change', () => {
+                    document.querySelector('#publisher-field').hidden = this.#source.value !== 'google';
+                });
+                document.querySelector('#connect').addEventListener('click', this.#connect);
+                this.#buttons[0].addEventListener('click', () => this.#run('rewarded'));
+                this.#buttons[1].addEventListener('click', () => this.#run('interstitial'));
+                // 같은 상태로 다시 열 수 있게 주소로 정합니다. 예: #source=ima-error&connect=1 (htmlpreview는 ? 뒤를 쓰므로 # 형식을 권장)
+                // source: ima-linear | ima-skippable | ima-error | google, client: ca-pub-..., connect=1: 열자마자 연결
+                const PARAMS = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
+                if ([...this.#source.options].some((option) => option.value === PARAMS.get('source'))) {
+                    this.#source.value = PARAMS.get('source');
                 }
-                return createGoogleAdsAdapter({ clientId: CLIENT_ID, testMode: true });
-            }
-            return createImaAdapter({
-                adTagUrl:
-                    { 'ima-skippable': IMA_SAMPLE_TAGS.skippable, 'ima-error': IMA_SAMPLE_TAGS.redirectError }[
-                        SOURCE.value
-                    ] ?? IMA_SAMPLE_TAGS.linear,
-            });
-        }
+                if (/^ca-pub-\d+$/.test(PARAMS.get('client') ?? '')) {
+                    this.#input.value = PARAMS.get('client');
+                }
+                document.querySelector('#publisher-field').hidden = this.#source.value !== 'google';
+                setInterval(this.#render, 500);
+                this.#render();
+                window.bmExample = { connect: this.#connect };
+                if (PARAMS.get('connect') === '1') {
+                    this.#connect();
+                }
 
-        async function connect() {
-            NOTICE.textContent = '';
-            const ADAPTER = createAdapter();
-            if (!ADAPTER) {
                 return;
             }
-            bm?.dispose();
-            // 어댑터 확인이 목적이라 bm의 쿨다운이 결과를 가리지 않게 합니다. Google 쪽 빈도 제한은 그대로 적용됩니다.
-            bm = createBm({ adapter: ADAPTER, policy: { interstitialCooldownMs: 0 } });
-            bm.on('adstart', ({ type, placement }) => log(`adstart ${type}/${placement}`));
-            bm.on('adend', ({ status, reason }) => log(`adend ${status}${reason ? ' (' + reason + ')' : ''}`));
-            sdkReady = await bm.preload('entry');
-            if (!sdkReady) {
-                NOTICE.textContent =
-                    'SDK가 준비되지 않았습니다. 승인된 도메인인지, 광고 차단이 꺼져 있는지 확인하세요.';
+            #logValue(line) {
+                this.#log.unshift(line);
+                this.#log.length = Math.min(this.#log.length, 10);
+                document.querySelector('#log').textContent = this.#log.join('\n');
             }
-            for (const BUTTON of BUTTONS) {
-                BUTTON.disabled = false;
+            #render = () => {
+                const REWARDED = this.#bm?.canShow('rewarded'),
+                    INTERSTITIAL = this.#bm?.canShow('interstitial'),
+                    SUMMARY = (gate) => (!gate ? '-' : gate.ok ? 'ok' : gate.reason);
+                document.querySelector('#output').textContent = JSON.stringify(
+                    {
+                        connected: this.#bm !== null,
+                        sdkReady: this.#sdkReady,
+                        rewards: this.#rewards,
+                        shown: this.#bm?.stats.shown ?? null,
+                        canShow: { rewarded: SUMMARY(REWARDED), interstitial: SUMMARY(INTERSTITIAL) },
+                        last: this.#last,
+                    },
+                    null,
+                    2,
+                );
+            };
+            #createAdapter() {
+                if (this.#source.value === 'google') {
+                    const CLIENT_ID = this.#input.value.trim();
+                    if (!/^ca-pub-\d+$/.test(CLIENT_ID)) {
+                        this.#notice.textContent = "게시자 ID는 'ca-pub-' 뒤에 숫자가 붙은 형태입니다.";
+                        return null;
+                    }
+                    return createGoogleAdsAdapter({ clientId: CLIENT_ID, testMode: true });
+                }
+                return createImaAdapter({
+                    adTagUrl:
+                        { 'ima-skippable': IMA_SAMPLE_TAGS.skippable, 'ima-error': IMA_SAMPLE_TAGS.redirectError }[
+                            this.#source.value
+                        ] ?? IMA_SAMPLE_TAGS.linear,
+                });
             }
-            render();
+            #connect = async () => {
+                this.#notice.textContent = '';
+                const ADAPTER = this.#createAdapter();
+                if (!ADAPTER) {
+                    return;
+                }
+                this.#bm?.dispose();
+                // 어댑터 확인이 목적이라 bm의 쿨다운이 결과를 가리지 않게 합니다. Google 쪽 빈도 제한은 그대로 적용됩니다.
+                this.#bm = createBm({ adapter: ADAPTER, policy: { interstitialCooldownMs: 0 } });
+                this.#bm.on('adstart', ({ type, placement }) => this.#logValue(`adstart ${type}/${placement}`));
+                this.#bm.on('adend', ({ status, reason }) =>
+                    this.#logValue(`adend ${status}${reason ? ' (' + reason + ')' : ''}`),
+                );
+                this.#sdkReady = await this.#bm.preload('entry');
+                if (!this.#sdkReady) {
+                    this.#notice.textContent =
+                        'SDK가 준비되지 않았습니다. 승인된 도메인인지, 광고 차단이 꺼져 있는지 확인하세요.';
+                }
+                for (const BUTTON of this.#buttons) {
+                    BUTTON.disabled = false;
+                }
+                this.#render();
+            };
+            async #run(type) {
+                const RESULT = await (type === 'rewarded'
+                    ? this.#bm.showRewarded('entry')
+                    : this.#bm.showInterstitial('next'));
+                if (RESULT.status === 'rewarded') {
+                    this.#rewards++;
+                }
+                this.#last = { type: RESULT.type, status: RESULT.status, reason: RESULT.reason ?? null };
+                this.#render();
+            }
         }
 
-        async function run(type) {
-            const RESULT = await (type === 'rewarded' ? bm.showRewarded('entry') : bm.showInterstitial('next'));
-            if (RESULT.status === 'rewarded') {
-                rewards++;
-            }
-            last = { type: RESULT.type, status: RESULT.status, reason: RESULT.reason ?? null };
-            render();
-        }
-
-        SOURCE.addEventListener('change', () => {
-            document.querySelector('#publisher-field').hidden = SOURCE.value !== 'google';
-        });
-        document.querySelector('#connect').addEventListener('click', connect);
-        BUTTONS[0].addEventListener('click', () => run('rewarded'));
-        BUTTONS[1].addEventListener('click', () => run('interstitial'));
-        // 같은 상태로 다시 열 수 있게 주소로 정합니다. 예: #source=ima-error&connect=1 (htmlpreview는 ? 뒤를 쓰므로 # 형식을 권장)
-        // source: ima-linear | ima-skippable | ima-error | google, client: ca-pub-..., connect=1: 열자마자 연결
-        const PARAMS = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
-        if ([...SOURCE.options].some((option) => option.value === PARAMS.get('source'))) {
-            SOURCE.value = PARAMS.get('source');
-        }
-        if (/^ca-pub-\d+$/.test(PARAMS.get('client') ?? '')) {
-            INPUT.value = PARAMS.get('client');
-        }
-        document.querySelector('#publisher-field').hidden = SOURCE.value !== 'google';
-        setInterval(render, 500);
-        render();
-        window.bmExample = { connect };
-        if (PARAMS.get('connect') === '1') {
-            connect();
-        }
+        new BmAdsDemo().start();
     </script>
     <script type="module">
         import { createBm } from '../../../dist/bm.js';
         import { createMockAdapter } from '../../../dist/bm-mock.js';
         import { createStore } from '../../../dist/store.js';
         import { createMockStoreAdapter } from '../../../dist/store-mock.js';
+        class BmStoreDemo {
+            #params;
+            #scenario;
+            #storeLog;
+            #store;
+            #payments;
+            #bm;
+            #last;
+            #interstitial;
+            start() {
+                this.#params = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
+                this.#scenario = document.querySelector('#scenario');
+                this.#storeLog = [];
+                this.#store = null;
+                this.#payments = null;
+                this.#bm = null;
+                this.#last = null;
+                this.#interstitial = null;
 
-        const PARAMS = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1)),
-            SCENARIO = document.querySelector('#scenario'),
-            STORE_LOG = [];
-        let store = null,
-            payments = null,
-            bm = null,
-            last = null,
-            interstitial = null;
+                for (const TAB of ['ads', 'store', 'metrics']) {
+                    document.querySelector('#tab-' + TAB).addEventListener('click', () => this.#selectTab(TAB));
+                }
 
-        function log(line) {
-            STORE_LOG.unshift(line);
-            STORE_LOG.length = Math.min(STORE_LOG.length, 10);
-            document.querySelector('#store-log').textContent = STORE_LOG.join('\n');
-        }
+                document.querySelector('#buy').addEventListener('click', this.#buy);
+                document.querySelector('#restore').addEventListener('click', this.#restore);
+                document.querySelector('#reset').addEventListener('click', this.#setup);
+                this.#scenario.addEventListener('change', this.#setup);
+                // 같은 상태로 다시 열 수 있게 주소로 정합니다. 예: #tab=store&scenario=unconfirmed&action=buy
+                // tab: ads | store | metrics, scenario: purchased | cancelled | pending | unconfirmed | error, action: buy | restore
+                if ([...this.#scenario.options].some((option) => option.value === this.#params.get('scenario'))) {
+                    this.#scenario.value = this.#params.get('scenario');
+                }
 
-        function render() {
-            document.querySelector('#store-output').textContent = JSON.stringify(
-                {
-                    owned: store.owned,
-                    serverKnows: [...payments.serverEntitlements],
-                    last,
-                    interstitial,
-                },
-                null,
-                2,
-            );
-        }
+                this.#start();
+                window.storeExample = { buy: this.#buy, restore: this.#restore };
 
-        function checkInterstitial() {
-            const GATE = bm.canShow('interstitial');
-            interstitial = GATE.ok ? 'ok' : GATE.reason;
-        }
-
-        function setup() {
-            store?.dispose();
-            bm?.dispose();
-            const SELECTED = SCENARIO.value;
-            // 서버 미인정은 어댑터가 purchased를 돌려줘도 서버 보유에는 더하지 않는 경우입니다.
-            payments = createMockStoreAdapter({
-                outcomes: [SELECTED === 'unconfirmed' ? 'purchased' : SELECTED],
-                serverConfirms: SELECTED !== 'unconfirmed',
-            });
-            store = createStore({ adapter: payments });
-            bm = createBm({
-                adapter: createMockAdapter(),
-                policy: { interstitialCooldownMs: 0 },
-                suppress: (type) => type === 'interstitial' && store.owns('no_ads'),
-            });
-            store.on('change', ({ owned }) => log(`change owned=[${owned}]`));
-            last = null;
-            interstitial = null;
-            return store
-                .refresh()
-                .then(() => store.list())
-                .then(checkInterstitial)
-                .then(render);
-        }
-
-        async function buy() {
-            const RESULT = await store.purchase('no_ads');
-            last = { status: RESULT.status, reason: RESULT.reason ?? null };
-            log(`purchase ${RESULT.status}${RESULT.reason ? ' (' + RESULT.reason + ')' : ''}`);
-            checkInterstitial();
-            render();
-        }
-
-        async function restore() {
-            payments.serverEntitlements.add('no_ads');
-            const RESULT = await store.refresh();
-            last = { refresh: RESULT.status };
-            log(`refresh ${RESULT.status}`);
-            checkInterstitial();
-            render();
-        }
-
-        for (const TAB of ['ads', 'store', 'metrics']) {
-            document.querySelector('#tab-' + TAB).addEventListener('click', () => selectTab(TAB));
-        }
-        function selectTab(name) {
-            for (const TAB of ['ads', 'store', 'metrics']) {
-                document.querySelector('#tab-' + TAB).setAttribute('aria-selected', String(TAB === name));
-                document.querySelector('#panel-' + TAB).hidden = TAB !== name;
+                return;
+            }
+            #log(line) {
+                this.#storeLog.unshift(line);
+                this.#storeLog.length = Math.min(this.#storeLog.length, 10);
+                document.querySelector('#store-log').textContent = this.#storeLog.join('\n');
+            }
+            #render = () => {
+                document.querySelector('#store-output').textContent = JSON.stringify(
+                    {
+                        owned: this.#store.owned,
+                        serverKnows: [...this.#payments.serverEntitlements],
+                        last: this.#last,
+                        interstitial: this.#interstitial,
+                    },
+                    null,
+                    2,
+                );
+            };
+            #checkInterstitial = () => {
+                const GATE = this.#bm.canShow('interstitial');
+                this.#interstitial = GATE.ok ? 'ok' : GATE.reason;
+            };
+            #setup = () => {
+                this.#store?.dispose();
+                this.#bm?.dispose();
+                const SELECTED = this.#scenario.value;
+                // 서버 미인정은 어댑터가 purchased를 돌려줘도 서버 보유에는 더하지 않는 경우입니다.
+                this.#payments = createMockStoreAdapter({
+                    outcomes: [SELECTED === 'unconfirmed' ? 'purchased' : SELECTED],
+                    serverConfirms: SELECTED !== 'unconfirmed',
+                });
+                this.#store = createStore({ adapter: this.#payments });
+                this.#bm = createBm({
+                    adapter: createMockAdapter(),
+                    policy: { interstitialCooldownMs: 0 },
+                    suppress: (type) => type === 'interstitial' && this.#store.owns('no_ads'),
+                });
+                this.#store.on('change', ({ owned }) => this.#log(`change owned=[${owned}]`));
+                this.#last = null;
+                this.#interstitial = null;
+                return this.#store
+                    .refresh()
+                    .then(() => this.#store.list())
+                    .then(this.#checkInterstitial)
+                    .then(this.#render);
+            };
+            #buy = async () => {
+                const RESULT = await this.#store.purchase('no_ads');
+                this.#last = { status: RESULT.status, reason: RESULT.reason ?? null };
+                this.#log(`purchase ${RESULT.status}${RESULT.reason ? ' (' + RESULT.reason + ')' : ''}`);
+                this.#checkInterstitial();
+                this.#render();
+            };
+            #restore = async () => {
+                this.#payments.serverEntitlements.add('no_ads');
+                const RESULT = await this.#store.refresh();
+                this.#last = { refresh: RESULT.status };
+                this.#log(`refresh ${RESULT.status}`);
+                this.#checkInterstitial();
+                this.#render();
+            };
+            #selectTab(name) {
+                for (const TAB of ['ads', 'store', 'metrics']) {
+                    document.querySelector('#tab-' + TAB).setAttribute('aria-selected', String(TAB === name));
+                    document.querySelector('#panel-' + TAB).hidden = TAB !== name;
+                }
+            }
+            async #start() {
+                await this.#setup();
+                if (this.#params.get('tab') === 'store' || this.#params.get('tab') === 'metrics') {
+                    this.#selectTab(this.#params.get('tab'));
+                }
+                if (this.#params.get('action') === 'buy') {
+                    await this.#buy();
+                } else if (this.#params.get('action') === 'restore') {
+                    await this.#restore();
+                }
             }
         }
-        document.querySelector('#buy').addEventListener('click', buy);
-        document.querySelector('#restore').addEventListener('click', restore);
-        document.querySelector('#reset').addEventListener('click', setup);
-        SCENARIO.addEventListener('change', setup);
-        // 같은 상태로 다시 열 수 있게 주소로 정합니다. 예: #tab=store&scenario=unconfirmed&action=buy
-        // tab: ads | store | metrics, scenario: purchased | cancelled | pending | unconfirmed | error, action: buy | restore
-        if ([...SCENARIO.options].some((option) => option.value === PARAMS.get('scenario'))) {
-            SCENARIO.value = PARAMS.get('scenario');
-        }
-        async function start() {
-            await setup();
-            if (PARAMS.get('tab') === 'store' || PARAMS.get('tab') === 'metrics') {
-                selectTab(PARAMS.get('tab'));
-            }
-            if (PARAMS.get('action') === 'buy') {
-                await buy();
-            } else if (PARAMS.get('action') === 'restore') {
-                await restore();
-            }
-        }
-        start();
-        window.storeExample = { buy, restore };
+
+        new BmStoreDemo().start();
     </script>
     <script type="module">
         import { createMetrics, HttpAdapter, InputLogRecorder } from '../../../dist/metrics.js';
+        class BmMetricsDemo {
+            #adapterClass;
+            #server;
+            #seed;
+            #sent;
+            #metrics;
+            #match;
+            #hits;
+            #matches;
+            #stats;
+            #whoami;
+            start() {
+                const OWNER = this;
 
-        // 지표 탭. 주소로 같은 장면을 다시 엽니다. 예: #tab=metrics&server=http://127.0.0.1:8787&seed=7 (기본은 운영 서버)
-        const PARAMS = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1)),
-            SERVER = document.querySelector('#metrics-server'),
-            SEED = Number(PARAMS.get('seed') ?? 7),
-            SENT = [];
-        let metrics = null,
-            match = null,
-            hits = 0,
-            matches = 0,
-            stats = null,
-            whoami = null;
-        if (PARAMS.get('server')) {
-            SERVER.value = PARAMS.get('server');
-        }
+                // 지표 탭. 주소로 같은 장면을 다시 엽니다. 예: #tab=metrics&server=http://127.0.0.1:8787&seed=7 (기본은 운영 서버)
+                const PARAMS = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
+                this.#server = document.querySelector('#metrics-server');
+                this.#seed = Number(PARAMS.get('seed') ?? 7);
+                this.#sent = [];
+                this.#metrics = null;
+                this.#match = null;
+                this.#hits = 0;
+                this.#matches = 0;
+                this.#stats = null;
+                this.#whoami = null;
+                if (PARAMS.get('server')) {
+                    this.#server.value = PARAMS.get('server');
+                }
 
-        // 범용 어댑터의 send를 오버라이드해 보낸 배치를 화면에 남기는 예입니다.
-        class LoggedHttpAdapter extends HttpAdapter {
-            async send(body) {
-                await super.send(body);
-                note(JSON.parse(body), 'fetch');
+                // 범용 어댑터의 send를 오버라이드해 보낸 배치를 화면에 남기는 예입니다.
+                this.#adapterClass = class LoggedHttpAdapter extends HttpAdapter {
+                    async send(body) {
+                        await super.send(body);
+                        OWNER.#note(JSON.parse(body), 'fetch');
+                    }
+
+                    sendOnHide(body) {
+                        const QUEUED = super.sendOnHide(body);
+                        OWNER.#note(JSON.parse(body), QUEUED ? 'beacon' : 'beacon 거절');
+                        return QUEUED;
+                    }
+                };
+
+                // 경기는 첫 랠리(또는 바로 끝내기)에서 시작합니다. beginMatch가 시작 이벤트를 보내고 같은 matchId의 recorder를 돌려줍니다.
+                // 서버 /daily의 경기 완주율은 서로 다른 matchId의 시작 수 대비 저장된 경기 수입니다.
+
+                // 조회(/stats·/daily)는 Authorization 헤더로 조회 키를 보냅니다. 주소에는 싣지 않습니다.
+
+                // 이 회선의 접속 키. 소유자 목록에 넣는 방법은 metrics README "개발자 본인 플레이 분리"에 있습니다.
+
+                document.querySelector('#metrics-connect').addEventListener('click', this.#connect);
+                document.querySelector('#metrics-hit').addEventListener('click', this.#hit);
+                document.querySelector('#metrics-end').addEventListener('click', this.#end);
+                document.querySelector('#metrics-stats').addEventListener('click', this.#showStats);
+                document.querySelector('#metrics-whoami').addEventListener('click', this.#showWhoami);
+                this.#render();
+                window.metricsExample = {
+                    get metrics() {
+                        return OWNER.#metrics;
+                    },
+                };
+
+                return;
             }
-
-            sendOnHide(body) {
-                const QUEUED = super.sendOnHide(body);
-                note(JSON.parse(body), QUEUED ? 'beacon' : 'beacon 거절');
-                return QUEUED;
+            #note(batch, path) {
+                const TYPES = batch.events.map((event) => event.action ?? event.type);
+                this.#sent.unshift(
+                    `#${batch.seq} ${path} ${[...TYPES, ...batch.matches.map(() => 'match')].join(', ')}`,
+                );
+                this.#sent.length = Math.min(this.#sent.length, 10);
+                document.querySelector('#metrics-log').textContent = this.#sent.join('\n');
             }
-        }
-
-        function note(batch, path) {
-            const TYPES = batch.events.map((event) => event.action ?? event.type);
-            SENT.unshift(`#${batch.seq} ${path} ${[...TYPES, ...batch.matches.map(() => 'match')].join(', ')}`);
-            SENT.length = Math.min(SENT.length, 10);
-            document.querySelector('#metrics-log').textContent = SENT.join('\n');
-        }
-
-        function render() {
-            document.querySelector('#metrics-output').textContent = JSON.stringify(
-                {
-                    sessionId: metrics?.sessionId ?? null,
-                    playMs: metrics?.playMs ?? 0,
-                    matchId: match?.matchId ?? null,
-                    hits,
-                    matches,
-                    server: stats,
-                    whoami,
-                },
-                null,
-                2,
-            );
-        }
-
-        // 경기는 첫 랠리(또는 바로 끝내기)에서 시작합니다. beginMatch가 시작 이벤트를 보내고 같은 matchId의 recorder를 돌려줍니다.
-        // 서버 /daily의 경기 완주율은 서로 다른 matchId의 시작 수 대비 저장된 경기 수입니다.
-        function currentMatch() {
-            match ??= metrics.beginMatch({ mode: 'solo', seed: SEED }, InputLogRecorder);
-            return match;
-        }
-
-        function connect() {
-            metrics?.dispose();
-            metrics = createMetrics({
-                game: 'gamekit-example',
-                version: 'example',
-                locale: 'ko',
-                adapter: new LoggedHttpAdapter(SERVER.value),
-            });
-            match = null;
-            hits = 0;
-            matches = 0;
-            stats = null;
-            for (const ID of ['#metrics-hit', '#metrics-end', '#metrics-stats']) {
-                document.querySelector(ID).disabled = false;
+            #render() {
+                document.querySelector('#metrics-output').textContent = JSON.stringify(
+                    {
+                        sessionId: this.#metrics?.sessionId ?? null,
+                        playMs: this.#metrics?.playMs ?? 0,
+                        matchId: this.#match?.matchId ?? null,
+                        hits: this.#hits,
+                        matches: this.#matches,
+                        server: this.#stats,
+                        whoami: this.#whoami,
+                    },
+                    null,
+                    2,
+                );
             }
-            document.querySelector('#metrics-notice').textContent = '';
-            render();
-        }
-
-        function hit() {
-            currentMatch().input(hits, { kick: 1 });
-            hits++;
-            metrics.track('match', 'rally', 'hit', { hits });
-            render();
-        }
-
-        async function end() {
-            metrics.track('match', 'rally', 'end', { hits });
-            const FINISHED = currentMatch();
-            match = null;
-            const RALLIES = hits;
-            hits = 0;
-            await metrics.recordMatch(FINISHED, { hits: RALLIES });
-            matches++;
-            await showStats();
-        }
-
-        // 조회(/stats·/daily)는 Authorization 헤더로 조회 키를 보냅니다. 주소에는 싣지 않습니다.
-        async function readServer(path, headers = {}) {
-            try {
-                const RESPONSE = await fetch(new URL(path, SERVER.value.replace(/\/?$/, '/')), { headers });
+            #currentMatch() {
+                this.#match ??= this.#metrics.beginMatch({ mode: 'solo', seed: this.#seed }, InputLogRecorder);
+                return this.#match;
+            }
+            #connect = () => {
+                this.#metrics?.dispose();
+                this.#metrics = createMetrics({
+                    game: 'gamekit-example',
+                    version: 'example',
+                    locale: 'ko',
+                    adapter: new this.#adapterClass(this.#server.value),
+                });
+                this.#match = null;
+                this.#hits = 0;
+                this.#matches = 0;
+                this.#stats = null;
+                for (const ID of ['#metrics-hit', '#metrics-end', '#metrics-stats']) {
+                    document.querySelector(ID).disabled = false;
+                }
                 document.querySelector('#metrics-notice').textContent = '';
-                return await RESPONSE.json();
-            } catch (error) {
-                document.querySelector('#metrics-notice').textContent = `서버에 닿지 않습니다: ${error.message}`;
-                return null;
+                this.#render();
+            };
+            #hit = () => {
+                this.#currentMatch().input(this.#hits, { kick: 1 });
+                this.#hits++;
+                this.#metrics.track('match', 'rally', 'hit', { hits: this.#hits });
+                this.#render();
+            };
+            #end = async () => {
+                this.#metrics.track('match', 'rally', 'end', { hits: this.#hits });
+                const FINISHED = this.#currentMatch();
+                this.#match = null;
+                const RALLIES = this.#hits;
+                this.#hits = 0;
+                await this.#metrics.recordMatch(FINISHED, { hits: RALLIES });
+                this.#matches++;
+                await this.#showStats();
+            };
+            async #readServer(path, headers = {}) {
+                try {
+                    const RESPONSE = await fetch(new URL(path, this.#server.value.replace(/\/?$/, '/')), { headers });
+                    document.querySelector('#metrics-notice').textContent = '';
+                    return await RESPONSE.json();
+                } catch (error) {
+                    document.querySelector('#metrics-notice').textContent = `서버에 닿지 않습니다: ${error.message}`;
+                    return null;
+                }
             }
+            #showStats = async () => {
+                await this.#metrics.flush();
+                this.#stats = await this.#readServer('stats?game=gamekit-example', {
+                    Authorization: `Bearer ${document.querySelector('#metrics-stats-key').value}`,
+                });
+                this.#render();
+            };
+            #showWhoami = async () => {
+                this.#whoami = await this.#readServer('whoami');
+                this.#render();
+            };
         }
 
-        async function showStats() {
-            await metrics.flush();
-            stats = await readServer('stats?game=gamekit-example', {
-                Authorization: `Bearer ${document.querySelector('#metrics-stats-key').value}`,
-            });
-            render();
-        }
-
-        // 이 회선의 접속 키. 소유자 목록에 넣는 방법은 metrics README "개발자 본인 플레이 분리"에 있습니다.
-        async function showWhoami() {
-            whoami = await readServer('whoami');
-            render();
-        }
-
-        document.querySelector('#metrics-connect').addEventListener('click', connect);
-        document.querySelector('#metrics-hit').addEventListener('click', hit);
-        document.querySelector('#metrics-end').addEventListener('click', end);
-        document.querySelector('#metrics-stats').addEventListener('click', showStats);
-        document.querySelector('#metrics-whoami').addEventListener('click', showWhoami);
-        render();
-        window.metricsExample = {
-            get metrics() {
-                return metrics;
-            },
-        };
+        new BmMetricsDemo().start();
     </script>
 </html>

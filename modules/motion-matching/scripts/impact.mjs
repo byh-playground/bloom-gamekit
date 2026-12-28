@@ -2,16 +2,21 @@ import { engine } from '../examples/taekwondo.js';
 import { CLIPS } from '../examples/clips.js';
 import { READY, HZ } from '../examples/rig.js';
 import { readFile } from 'node:fs/promises';
+
+class Impact {
+    static rand() {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+    }
+}
+
 await READY;
 const RUN = engine(JSON.parse(await readFile(process.argv[2], 'utf8')));
 const ROWS = [];
 let seed = 783;
-function rand() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-}
+
 for (let i = 0; i < 280; i++) {
-    const PAD = { x: 0.28 + rand() * 0.77, y: -0.22 + rand() * 0.99, z: rand() * 0.9 - 0.45 };
+    const PAD = { x: 0.28 + Impact.rand() * 0.77, y: -0.22 + Impact.rand() * 0.99, z: Impact.rand() * 0.9 - 0.45 };
     for (const [J, C] of CLIPS.entries()) {
         const { frames: F } = RUN(PAD, 0.5, C.id, { side: 1 });
         const K = F.findIndex((f) => f.hit);

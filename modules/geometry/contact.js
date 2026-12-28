@@ -6,6 +6,153 @@ import { clamp, pointInSimplePolygon } from './math.js';
 
 // 접촉 키는 (종류, 장애물 번호, 변 번호, 부위) 정수 조합 하나입니다.
 // 키 = 종류 · 2^50 + 장애물 · 2^22 + 변 · 4 + 부위. 종류 < 4, 장애물 < 2^28, 변 < 2^20, 부위 < 4라 키 < 2^52(안전 정수)입니다.
+
+class ContactGeometry {
+    /**
+     * 접촉 키 하나를 만듭니다. 키가 작을수록 같은 시각 동률에서 앞서고 접촉 목록에서 먼저 옵니다.
+     * @param {number} kind `CONTACT_POLYGON`·`CONTACT_CIRCLE`·`CONTACT_WALL`·`CONTACT_USER`(0..3)
+     * @param {number} obstacle 0..`CONTACT_MAX_OBSTACLE` 정수
+     * @param {number} [edge] 0..`CONTACT_MAX_EDGE` 정수
+     * @param {number} [part] `CONTACT_EDGE`·`CONTACT_START`·`CONTACT_END`(0..3)
+     */
+    static contactKey(kind, obstacle, edge = 0, part = 0) {
+        return kind * KIND_SCALE + obstacle * OBSTACLE_SCALE + edge * 4 + part;
+    }
+
+    // FNV-1a 32비트 곱셈 한 단계를 32비트 낱말 하나에 적용합니다.
+    static mixWord(h, word) {
+        return Math.imul(h ^ word, 16777619);
+    }
+
+    // 동률을 가르는 기본 순위: (tieKey, contactKey, sign)을 32비트 낱말 다섯 개(tieKey 하위·상위, contactKey 하위·상위,
+    // sign 양수면 1)로 나눠 FNV-1a로 섞고 murmur3 fmix32로 마무리한 부호 없는 32비트 정수입니다. 정수 연산만 쓰므로
+    // 플랫폼과 무관합니다. 바꾸면 결과가 달라지는 계약입니다.
+    static defaultTieRank(tieKey, contactKeyValue, sign) {
+        if (
+            !Number.isSafeInteger(tieKey) ||
+            tieKey < 0 ||
+            !Number.isSafeInteger(contactKeyValue) ||
+            contactKeyValue < 0
+        ) {
+            throw new TypeError(
+                `tieRank needs non-negative safe integers (tieKey ${tieKey}, contactKey ${contactKeyValue}).`,
+            );
+        }
+        const TIE_LOW = tieKey % WORD,
+            KEY_LOW = contactKeyValue % WORD;
+        let h = 2166136261;
+        h = ContactGeometry.mixWord(h, TIE_LOW);
+        h = ContactGeometry.mixWord(h, (tieKey - TIE_LOW) / WORD);
+        h = ContactGeometry.mixWord(h, KEY_LOW);
+        h = ContactGeometry.mixWord(h, (contactKeyValue - KEY_LOW) / WORD);
+        h = ContactGeometry.mixWord(h, sign > 0 ? 1 : 0);
+        h ^= h >>> 16;
+        h = Math.imul(h, 0x85ebca6b);
+        h ^= h >>> 13;
+        h = Math.imul(h, 0xc2b2ae35);
+        h ^= h >>> 16;
+        return h >>> 0;
+    }
+
+    /** 더 이른(같은 시각이면 키가 작은) 접촉을 고릅니다. 시각 동률은 1e-10 안쪽입니다. */
+    static earlierContact(best, hit) {
+        return hit && (!best || hit.t < best.t - 1e-10 || (Math.abs(hit.t - best.t) <= 1e-10 && hit.key < best.key))
+            ? hit
+            : best;
+    }
+
+    // `best`(t가 Infinity면 비어 있음)보다 이르면 덮어씁니다. earlierContact와 같은 비교입니다.
+    static offerContact(best, t, nx, ny, key, obstacle, degenerate) {
+        if (t < best.t - 1e-10 || (Math.abs(t - best.t) <= 1e-10 && key < best.key)) {
+            best.t = t;
+            best.nx = nx;
+            best.ny = ny;
+            best.key = key;
+            best.obstacle = obstacle;
+            best.degenerate = degenerate;
+        }
+    }
+
+    // 다른 ContactHit의 값을 `best`에 제안합니다.
+    static offerHit(best, hit) {
+        if (hit.t !== Infinity) {
+            ContactGeometry.offerContact(best, hit.t, hit.nx, hit.ny, hit.key, hit.obstacle, hit.degenerate);
+        }
+    }
+
+    // 정적 원 (cx, cy, r)에 대한 접촉을 `best`에 제안합니다.
+    static offerCircle(best, x, y, vx, vy, cx, cy, r, key, obstacle, scratch) {
+        if (SweptCircleContact.cast(x - cx, y - cy, vx, vy, r, POLICIES.surface, scratch)) {
+            ContactGeometry.offerContact(best, scratch.t, scratch.nx, scratch.ny, key, obstacle, scratch.degenerate);
+        }
+    }
+
+    // 선분 a-b(양 끝 원 포함)의 접촉을 비어 있는 `best`에 채웁니다. `testStart`·`testEnd`가 false인 끝 원은 건너뜁니다
+    // (다각형에서 이웃 변이 같은 꼭짓점을 이미 본 경우). 키: 변 = key, 시작 = key + 1, 끝 = key + 2. 길이가 0인 변은 시작 원 하나를 key로.
+    static castEdgeInto(best, x, y, vx, vy, ax, ay, bx, by, r, key, slack, testStart, testEnd, scratch) {
+        const DX = bx - ax,
+            DY = by - ay,
+            LEN = libm.hypot(DX, DY);
+        if (LEN < 1e-9) {
+            ContactGeometry.offerCircle(best, x, y, vx, vy, ax, ay, r, key, null, scratch);
+            return;
+        }
+        const EX = DX / LEN,
+            EY = DY / LEN,
+            NX = -EY,
+            NY = EX;
+        const SIGNED = (x - ax) * NX + (y - ay) * NY,
+            VN = vx * NX + vy * NY;
+        for (let k = 0; k < 2; k++) {
+            const SIDE = k === 0 ? -1 : 1;
+            if (SIDE * VN >= -1e-8) {
+                continue;
+            }
+            let t = (r - SIDE * SIGNED) / (SIDE * VN);
+            if (t < 0 && SIDE * SIGNED >= r - slack) {
+                t = 0;
+            }
+            if (t < 0 || t > 1) {
+                continue;
+            }
+            const ALONG = (x + vx * t - ax) * EX + (y + vy * t - ay) * EY;
+            if (ALONG >= -1e-8 && ALONG <= LEN + 1e-8) {
+                ContactGeometry.offerContact(best, t, NX * SIDE, NY * SIDE, key + CONTACT_EDGE, null, false);
+            }
+        }
+        if (testStart) {
+            ContactGeometry.offerCircle(best, x, y, vx, vy, ax, ay, r, key + CONTACT_START, null, scratch);
+        }
+        if (testEnd) {
+            ContactGeometry.offerCircle(best, x, y, vx, vy, bx, by, r, key + CONTACT_END, null, scratch);
+        }
+    }
+
+    static feasibleAt(x, y, list) {
+        const ITEMS = list.items,
+            COUNT = list.count;
+        for (let i = 0; i < COUNT; i++) {
+            if (!(x * ITEMS[i].nx + y * ITEMS[i].ny >= -1e-7)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+const CONTACT_KEY = ContactGeometry.contactKey;
+const DEFAULT_TIE_RANK = ContactGeometry.defaultTieRank;
+const EARLIER_CONTACT = ContactGeometry.earlierContact;
+const OFFER_CONTACT = ContactGeometry.offerContact;
+const OFFER_HIT = ContactGeometry.offerHit;
+const CAST_EDGE_INTO = ContactGeometry.castEdgeInto;
+export {
+    CONTACT_KEY as contactKey,
+    DEFAULT_TIE_RANK as defaultTieRank,
+    EARLIER_CONTACT as earlierContact,
+    OFFER_CONTACT as offerContact,
+    OFFER_HIT as offerHit,
+    CAST_EDGE_INTO as castEdgeInto,
+};
 const KIND_SCALE = 2 ** 50;
 const OBSTACLE_SCALE = 2 ** 22;
 const WORD = 2 ** 32;
@@ -28,47 +175,6 @@ export const CONTACT_START = 1;
 /** 접촉 키 부위: 변의 끝 꼭짓점. */
 export const CONTACT_END = 2;
 
-/**
- * 접촉 키 하나를 만듭니다. 키가 작을수록 같은 시각 동률에서 앞서고 접촉 목록에서 먼저 옵니다.
- * @param {number} kind `CONTACT_POLYGON`·`CONTACT_CIRCLE`·`CONTACT_WALL`·`CONTACT_USER`(0..3)
- * @param {number} obstacle 0..`CONTACT_MAX_OBSTACLE` 정수
- * @param {number} [edge] 0..`CONTACT_MAX_EDGE` 정수
- * @param {number} [part] `CONTACT_EDGE`·`CONTACT_START`·`CONTACT_END`(0..3)
- */
-export function contactKey(kind, obstacle, edge = 0, part = 0) {
-    return kind * KIND_SCALE + obstacle * OBSTACLE_SCALE + edge * 4 + part;
-}
-
-// FNV-1a 32비트 곱셈 한 단계를 32비트 낱말 하나에 적용합니다.
-function mixWord(h, word) {
-    return Math.imul(h ^ word, 16777619);
-}
-
-// 동률을 가르는 기본 순위: (tieKey, contactKey, sign)을 32비트 낱말 다섯 개(tieKey 하위·상위, contactKey 하위·상위,
-// sign 양수면 1)로 나눠 FNV-1a로 섞고 murmur3 fmix32로 마무리한 부호 없는 32비트 정수입니다. 정수 연산만 쓰므로
-// 플랫폼과 무관합니다. 바꾸면 결과가 달라지는 계약입니다.
-export function defaultTieRank(tieKey, contactKeyValue, sign) {
-    if (!Number.isSafeInteger(tieKey) || tieKey < 0 || !Number.isSafeInteger(contactKeyValue) || contactKeyValue < 0) {
-        throw new TypeError(
-            `tieRank needs non-negative safe integers (tieKey ${tieKey}, contactKey ${contactKeyValue}).`,
-        );
-    }
-    const TIE_LOW = tieKey % WORD,
-        KEY_LOW = contactKeyValue % WORD;
-    let h = 2166136261;
-    h = mixWord(h, TIE_LOW);
-    h = mixWord(h, (tieKey - TIE_LOW) / WORD);
-    h = mixWord(h, KEY_LOW);
-    h = mixWord(h, (contactKeyValue - KEY_LOW) / WORD);
-    h = mixWord(h, sign > 0 ? 1 : 0);
-    h ^= h >>> 16;
-    h = Math.imul(h, 0x85ebca6b);
-    h ^= h >>> 13;
-    h = Math.imul(h, 0xc2b2ae35);
-    h ^= h >>> 16;
-    return h >>> 0;
-}
-
 /** 이동이 처음 닿은 접촉. `cast` 계열 함수가 채웁니다. */
 export class ContactHit {
     /** 닿는 시각(0..1). 닿지 않았으면 Infinity로 둡니다. */
@@ -81,32 +187,6 @@ export class ContactHit {
     obstacle = null;
     /** 법선이 0에 가까워 기본 법선 (1, 0)을 쓴 경우 true. 호출자가 대체 법선을 채웁니다. */
     degenerate = false;
-}
-
-/** 더 이른(같은 시각이면 키가 작은) 접촉을 고릅니다. 시각 동률은 1e-10 안쪽입니다. */
-export function earlierContact(best, hit) {
-    return hit && (!best || hit.t < best.t - 1e-10 || (Math.abs(hit.t - best.t) <= 1e-10 && hit.key < best.key))
-        ? hit
-        : best;
-}
-
-// `best`(t가 Infinity면 비어 있음)보다 이르면 덮어씁니다. earlierContact와 같은 비교입니다.
-export function offerContact(best, t, nx, ny, key, obstacle, degenerate) {
-    if (t < best.t - 1e-10 || (Math.abs(t - best.t) <= 1e-10 && key < best.key)) {
-        best.t = t;
-        best.nx = nx;
-        best.ny = ny;
-        best.key = key;
-        best.obstacle = obstacle;
-        best.degenerate = degenerate;
-    }
-}
-
-// 다른 ContactHit의 값을 `best`에 제안합니다.
-export function offerHit(best, hit) {
-    if (hit.t !== Infinity) {
-        offerContact(best, hit.t, hit.nx, hit.ny, hit.key, hit.obstacle, hit.degenerate);
-    }
 }
 
 /** 접촉 하나: 법선(원이 밀려날 방향)·깊이·키(+ 다각형이면 거리, 원 장애물이면 그 원). */
@@ -238,54 +318,6 @@ export class SweptCircleContact {
     }
 }
 
-// 정적 원 (cx, cy, r)에 대한 접촉을 `best`에 제안합니다.
-function offerCircle(best, x, y, vx, vy, cx, cy, r, key, obstacle, scratch) {
-    if (SweptCircleContact.cast(x - cx, y - cy, vx, vy, r, POLICIES.surface, scratch)) {
-        offerContact(best, scratch.t, scratch.nx, scratch.ny, key, obstacle, scratch.degenerate);
-    }
-}
-
-// 선분 a-b(양 끝 원 포함)의 접촉을 비어 있는 `best`에 채웁니다. `testStart`·`testEnd`가 false인 끝 원은 건너뜁니다
-// (다각형에서 이웃 변이 같은 꼭짓점을 이미 본 경우). 키: 변 = key, 시작 = key + 1, 끝 = key + 2. 길이가 0인 변은 시작 원 하나를 key로.
-export function castEdgeInto(best, x, y, vx, vy, ax, ay, bx, by, r, key, slack, testStart, testEnd, scratch) {
-    const DX = bx - ax,
-        DY = by - ay,
-        LEN = libm.hypot(DX, DY);
-    if (LEN < 1e-9) {
-        offerCircle(best, x, y, vx, vy, ax, ay, r, key, null, scratch);
-        return;
-    }
-    const EX = DX / LEN,
-        EY = DY / LEN,
-        NX = -EY,
-        NY = EX;
-    const SIGNED = (x - ax) * NX + (y - ay) * NY,
-        VN = vx * NX + vy * NY;
-    for (let k = 0; k < 2; k++) {
-        const SIDE = k === 0 ? -1 : 1;
-        if (SIDE * VN >= -1e-8) {
-            continue;
-        }
-        let t = (r - SIDE * SIGNED) / (SIDE * VN);
-        if (t < 0 && SIDE * SIGNED >= r - slack) {
-            t = 0;
-        }
-        if (t < 0 || t > 1) {
-            continue;
-        }
-        const ALONG = (x + vx * t - ax) * EX + (y + vy * t - ay) * EY;
-        if (ALONG >= -1e-8 && ALONG <= LEN + 1e-8) {
-            offerContact(best, t, NX * SIDE, NY * SIDE, key + CONTACT_EDGE, null, false);
-        }
-    }
-    if (testStart) {
-        offerCircle(best, x, y, vx, vy, ax, ay, r, key + CONTACT_START, null, scratch);
-    }
-    if (testEnd) {
-        offerCircle(best, x, y, vx, vy, bx, by, r, key + CONTACT_END, null, scratch);
-    }
-}
-
 const SCRATCH = new ContactHit();
 
 export class SurfaceContactGeometry {
@@ -306,7 +338,7 @@ export class SurfaceContactGeometry {
      */
     static circleCast(x, y, vx, vy, cx, cy, r, key, obstacle, out) {
         out.t = Infinity;
-        offerCircle(out, x, y, vx, vy, cx, cy, r, key, obstacle, SCRATCH);
+        ContactGeometry.offerCircle(out, x, y, vx, vy, cx, cy, r, key, obstacle, SCRATCH);
         return out.t !== Infinity;
     }
 
@@ -318,7 +350,7 @@ export class SurfaceContactGeometry {
      */
     static edgeCast(x, y, vx, vy, ax, ay, bx, by, r, key, slack, out) {
         out.t = Infinity;
-        castEdgeInto(out, x, y, vx, vy, ax, ay, bx, by, r, key, slack, true, true, SCRATCH);
+        ContactGeometry.castEdgeInto(out, x, y, vx, vy, ax, ay, bx, by, r, key, slack, true, true, SCRATCH);
         return out.t !== Infinity;
     }
 
@@ -372,7 +404,7 @@ export class SurfaceContactGeometry {
                 nearestNy = ny;
                 nearestEdge = i;
             } else {
-                list.add(nx, ny, r - D, contactKey(CONTACT_POLYGON, polygon, i), D, null);
+                list.add(nx, ny, r - D, ContactGeometry.contactKey(CONTACT_POLYGON, polygon, i), D, null);
             }
         }
         if (INSIDE && nearestD >= 0) {
@@ -380,7 +412,7 @@ export class SurfaceContactGeometry {
                 nearestNx,
                 nearestNy,
                 r + nearestD,
-                contactKey(CONTACT_POLYGON, polygon, nearestEdge),
+                ContactGeometry.contactKey(CONTACT_POLYGON, polygon, nearestEdge),
                 nearestD,
                 null,
             );
@@ -390,7 +422,7 @@ export class SurfaceContactGeometry {
 
     /** 속도 (x, y)가 `list`의 모든 접촉 법선에서 밀려나는 쪽이거나 평행(허용 -1e-7)인지. */
     static feasible(x, y, list) {
-        return feasibleAt(x, y, list);
+        return ContactGeometry.feasibleAt(x, y, list);
     }
 
     /**
@@ -400,7 +432,7 @@ export class SurfaceContactGeometry {
      * @param {{x: number, y: number}} out
      */
     static project(vx, vy, list, out) {
-        if (feasibleAt(vx, vy, list)) {
+        if (ContactGeometry.feasibleAt(vx, vy, list)) {
             out.x = vx;
             out.y = vy;
             return out;
@@ -415,7 +447,7 @@ export class SurfaceContactGeometry {
                 DOT = vx * N.nx + vy * N.ny,
                 PX = vx - N.nx * DOT,
                 PY = vy - N.ny * DOT;
-            if (!feasibleAt(PX, PY, list)) {
+            if (!ContactGeometry.feasibleAt(PX, PY, list)) {
                 continue;
             }
             const D = (PX - vx) ** 2 + (PY - vy) ** 2;
@@ -460,7 +492,7 @@ export class SurfaceContactGeometry {
             py = out.y,
             len = libm.hypot(px, py);
         if (len < budget * 0.035) {
-            const RANK = tieRank ?? defaultTieRank,
+            const RANK = tieRank ?? ContactGeometry.defaultTieRank,
                 ITEMS = list.items,
                 COUNT = list.count;
             let bestX = 0,
@@ -474,7 +506,7 @@ export class SurfaceContactGeometry {
                     const SIGN = k === 0 ? -1 : 1;
                     const QX = -C.ny * SIGN,
                         QY = C.nx * SIGN;
-                    if (!feasibleAt(QX, QY, list)) {
+                    if (!ContactGeometry.feasibleAt(QX, QY, list)) {
                         continue;
                     }
                     const VALUE = QX * goalX + QY * goalY;
@@ -518,15 +550,4 @@ export class SurfaceContactGeometry {
         }
         return out;
     }
-}
-
-function feasibleAt(x, y, list) {
-    const ITEMS = list.items,
-        COUNT = list.count;
-    for (let i = 0; i < COUNT; i++) {
-        if (!(x * ITEMS[i].nx + y * ITEMS[i].ny >= -1e-7)) {
-            return false;
-        }
-    }
-    return true;
 }
