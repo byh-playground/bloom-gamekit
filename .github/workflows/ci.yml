@@ -76,6 +76,13 @@ jobs:
                   fi
                   export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
                   timeout 180s node project/tests/browser.e2e.mjs
+            - name: Verify emote HUD and WebRTC delivery when changed
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if ! git diff --quiet HEAD^1 HEAD -- modules/emotes/ modules/transport/; then
+                      CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 45s node modules/emotes/tests/emotes.e2e.mjs
+                  fi
             - name: Verify simulation host adapters when changed
               shell: bash
               run: |
