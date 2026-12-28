@@ -360,7 +360,7 @@
       return DeterministicPrimitives.signed(Math.trunc(DeterministicPrimitives.signed(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.82.1";
+  var VERSION = "0.82.2";
   var RollbackSharedProtocol = class _RollbackSharedProtocol {
     /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
     static beginPacket(type, sequence, tag = 0) {
@@ -4956,7 +4956,7 @@
   var SCRATCH_LIMIT = 8 * 1024 * 1024;
   var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function createValueCodec(...args) {
-    return new ValueCodec().open(...args);
+    return new ValueCodec(...args);
   }
   var ValueCodec = class {
     #format;
@@ -4971,7 +4971,7 @@
     #encoding;
     #stringCache;
     #cachedStringBytes;
-    open({
+    constructor({
       format = "binary",
       maxBytes = 16 * 1024 * 1024,
       maxDepth = 128,
@@ -5004,12 +5004,11 @@
       this.#encoding = false;
       this.#stringCache = /* @__PURE__ */ new Map();
       this.#cachedStringBytes = 0;
-      return Object.freeze({
-        format: this.#format,
-        encode: this.#encode,
-        encodeInto: this.#encodeInto,
-        decode: this.#decode
-      });
+      this.format = this.#format;
+      this.encode = this.#encode;
+      this.encodeInto = this.#encodeInto;
+      this.decode = this.#decode;
+      Object.freeze(this);
     }
     #keysOf(value) {
       const KEYS = Object.keys(value);
@@ -5483,12 +5482,7 @@
     static idValid(id) {
       return typeof id === "string" && id.length > 0 && id.length <= 128;
     }
-    /** A membership boundary composes fixed-roster sessions, never game worlds. */
-    static createRoomSession(options) {
-      return new RoomSession(options);
-    }
   };
-  var CREATE_ROOM_SESSION = RoomSessionRules.createRoomSession;
   var ROOM_MAGIC = 827477316;
   var WIRE_HEADER = 24;
   var MAX_EPOCH = 65534;
@@ -9263,13 +9257,13 @@
   var SESSION_ID = /^[0-9a-f]{32}$/;
   var CHANNEL_LABELS = ["inputs", "control", "app"];
   function createMemoryIdentity(...args) {
-    return new MemoryIdentity().open(...args);
+    return new MemoryIdentity(...args);
   }
   var MemoryIdentity = class {
     #secret;
     #id;
     #released;
-    open() {
+    constructor() {
       this.#secret = new Uint8Array(32);
       let valid = false;
       for (let attempt = 0; attempt < 16 && !valid; attempt++) {
@@ -9282,12 +9276,9 @@
       }
       this.#id = NOSTR_TO_HEX(NOSTR_PUBLIC_KEY(this.#secret));
       this.#released = false;
-      return {
-        id: this.#id,
-        // 전달자가 닫힐 때 부르는 close는 키를 지우지 않습니다. 키는 방이 닫힐 때만 지웁니다.
-        capability: this.#capability,
-        release: this.#release
-      };
+      this.id = this.#id;
+      this.capability = this.#capability;
+      this.release = this.#release;
     }
     #capability = () => {
       const OWNER = this;
@@ -20151,7 +20142,7 @@
   var SCRATCH_LIMIT2 = 8 * 1024 * 1024;
   var LITTLE_ENDIAN2 = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function createValueCodec2(...args) {
-    return new ValueCodec2().open(...args);
+    return new ValueCodec2(...args);
   }
   var ValueCodec2 = class {
     #format;
@@ -20166,7 +20157,7 @@
     #encoding;
     #stringCache;
     #cachedStringBytes;
-    open({
+    constructor({
       format = "binary",
       maxBytes = 16 * 1024 * 1024,
       maxDepth = 128,
@@ -20199,12 +20190,11 @@
       this.#encoding = false;
       this.#stringCache = /* @__PURE__ */ new Map();
       this.#cachedStringBytes = 0;
-      return Object.freeze({
-        format: this.#format,
-        encode: this.#encode,
-        encodeInto: this.#encodeInto,
-        decode: this.#decode
-      });
+      this.format = this.#format;
+      this.encode = this.#encode;
+      this.encodeInto = this.#encodeInto;
+      this.decode = this.#decode;
+      Object.freeze(this);
     }
     #keysOf(value) {
       const KEYS = Object.keys(value);
@@ -21837,6 +21827,83 @@
   };
 
   // modules/rollback/examples/reference/main.js
+  var DemoSignaling = class {
+    #handlers = /* @__PURE__ */ new Map();
+    #next = 0;
+    connect = async () => new DemoSignaler(["a", "b"][this.#next++], this.#handlers);
+  };
+  var DemoSignaler = class {
+    #handlers;
+    constructor(id, handlers) {
+      this.id = id;
+      this.#handlers = handlers;
+    }
+    async send(to, message) {
+      for (const [OTHER, RECEIVE] of this.#handlers) {
+        if (OTHER !== this.id && (!to || to === "*" || to === OTHER)) {
+          queueMicrotask(() => RECEIVE({ from: this.id, to, message: structuredClone(message) }));
+        }
+      }
+    }
+    subscribe(fn) {
+      this.#handlers.set(this.id, fn);
+      return () => this.#handlers.delete(this.id);
+    }
+    close() {
+      this.#handlers.delete(this.id);
+    }
+  };
+  var DelayedTransport = class {
+    #raw;
+    #impairment;
+    #queue = [];
+    #timer = 0;
+    #closed = false;
+    constructor(raw, impairment) {
+      this.#raw = raw;
+      this.#impairment = impairment;
+    }
+    #flush = () => {
+      this.#timer = 0;
+      while (this.#queue.length && this.#queue[0].due <= performance.now()) {
+        if (this.#raw.send(this.#queue[0].bytes) === false) {
+          break;
+        }
+        this.#queue.shift();
+      }
+      if (this.#queue.length) {
+        this.#timer = setTimeout(this.#flush, Math.max(5, this.#queue[0].due - performance.now()));
+      }
+    };
+    send(bytes) {
+      const DELAY = this.#impairment?.ms ?? 0;
+      if (this.#closed || this.#queue.length >= 2048) {
+        return false;
+      }
+      if (!DELAY && !this.#queue.length) {
+        return this.#raw.send(bytes);
+      }
+      this.#queue.push({
+        bytes: bytes.slice(),
+        due: Math.max(performance.now() + DELAY, this.#queue.at(-1)?.due ?? 0)
+      });
+      if (!this.#timer) {
+        this.#timer = setTimeout(this.#flush, DELAY);
+      }
+      return true;
+    }
+    subscribe = (fn) => this.#raw.subscribe(fn);
+    subscribeStatus = (fn) => this.#raw.subscribeStatus(fn);
+    get state() {
+      return this.#raw.state;
+    }
+    close() {
+      this.#closed = true;
+      clearTimeout(this.#timer);
+      this.#queue.length = 0;
+      this.#raw.close();
+    }
+  };
   var RollbackReferenceMainSession = class {
     #dollar;
     #canvas;
@@ -21974,86 +22041,13 @@
     #status(text) {
       this.#dollar("connection-status").textContent = text;
     }
-    #localSignaling() {
-      const HANDLERS = /* @__PURE__ */ new Map();
-      let n = 0;
-      return async () => {
-        const ID = ["a", "b"][n++];
-        return {
-          id: ID,
-          send: async (to, message) => {
-            for (const [OTHER, RECEIVE] of HANDLERS) {
-              if (OTHER !== ID && (!to || to === "*" || to === OTHER)) {
-                queueMicrotask(
-                  () => RECEIVE({
-                    from: ID,
-                    to,
-                    message: structuredClone(message)
-                  })
-                );
-              }
-            }
-          },
-          subscribe(fn) {
-            HANDLERS.set(ID, fn);
-            return () => HANDLERS.delete(ID);
-          },
-          close() {
-            HANDLERS.delete(ID);
-          }
-        };
-      };
-    }
     #delayedPeer = async (options) => {
-      const OWNER = this;
       const CONNECTION = await createWebRTCPeer(options);
       this.#liveConnections.add(CONNECTION.peerConnection);
-      const RAW = CONNECTION.transport;
-      let queue = [];
-      let timer = 0;
-      let closed = false;
-      const FLUSH = () => {
-        timer = 0;
-        while (queue.length && queue[0].due <= performance.now()) {
-          if (RAW.send(queue[0].bytes) === false) {
-            break;
-          }
-          queue.shift();
-        }
-        if (queue.length) {
-          timer = setTimeout(FLUSH, Math.max(5, queue[0].due - performance.now()));
-        }
-      };
-      CONNECTION.transport = {
-        send(bytes) {
-          const DELAY = options.signaler.id === "a" ? OWNER.#impairment.ms : 0;
-          if (closed || queue.length >= 2048) {
-            return false;
-          }
-          if (!DELAY && !queue.length) {
-            return RAW.send(bytes);
-          }
-          queue.push({
-            bytes: bytes.slice(),
-            due: Math.max(performance.now() + DELAY, queue.at(-1)?.due ?? 0)
-          });
-          if (!timer) {
-            timer = setTimeout(FLUSH, DELAY);
-          }
-          return true;
-        },
-        subscribe: (fn) => RAW.subscribe(fn),
-        subscribeStatus: (fn) => RAW.subscribeStatus(fn),
-        get state() {
-          return RAW.state;
-        },
-        close() {
-          closed = true;
-          clearTimeout(timer);
-          queue = [];
-          RAW.close();
-        }
-      };
+      CONNECTION.transport = new DelayedTransport(
+        CONNECTION.transport,
+        options.signaler.id === "a" ? this.#impairment : null
+      );
       const CLOSE2 = CONNECTION.close;
       CONNECTION.close = () => {
         CONNECTION.transport.close();
@@ -22623,7 +22617,7 @@
           this.#installPeer(R, TPS);
         };
         if (MODE === "local") {
-          OPTIONS.signalerFactory = this.#localSignaling();
+          OPTIONS.signalerFactory = new DemoSignaling().connect;
           OPTIONS.peerFactory = this.#delayedPeer;
           OPTIONS.rtcConfig = {
             iceServers: []

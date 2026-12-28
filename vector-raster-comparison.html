@@ -11291,18 +11291,20 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
   var MAX_EDGE_TESTS = 2e6;
   var MAX_PIECES = 8192;
   var EMPTY_OPTIONS4 = Object.freeze({});
-  function createSpriteAnimation(context, region, definition, ...args) {
-    return new SpriteAnimation().open(context, region, definition, ...args);
+  function createSpriteAnimation(context, region, definition) {
+    return new SpriteAnimation(context, region, definition);
   }
-  var SpriteAnimation = class {
+  var SpriteAnimation = class _SpriteAnimation {
     #context;
     #region;
     #frames;
     #frameRects;
     #clips;
-    #actors;
-    #disposed;
-    open(context, region, definition) {
+    #actorCount = 0;
+    #frameCount;
+    #clipCount;
+    #disposed = false;
+    constructor(context, region, definition) {
       this.#context = context;
       this.#region = region;
       if (!this.#context?.drawQuads || !this.#context?.device?.textureAtlas) {
@@ -11354,7 +11356,7 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           ["source x", SOURCE_X, 0],
           ["source y", SOURCE_Y, 0]
         ]) {
-          this.#integer(VALUE, NAME, MINIMUM);
+          _SpriteAnimation.#integer(VALUE, NAME, MINIMUM);
         }
         if (X - GUTTER < 0 || Y - GUTTER < 0 || X + WIDTH + GUTTER > REGION_WIDTH || Y + HEIGHT + GUTTER > REGION_HEIGHT || SOURCE_X + WIDTH > SOURCE_WIDTH || SOURCE_Y + HEIGHT > SOURCE_HEIGHT) {
           throw new RangeError("Sprite frame, its gutter, or its trim exceeds its region/source viewport");
@@ -11408,24 +11410,33 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
           throw new TypeError("Sprite clip loop must be loop or once");
         }
         let durationMs = 0;
-        const ENDS = [];
-        for (const INDEX of INPUT.frames) {
-          this.#integer(INDEX, "clip frame index");
+        const INDICES = new Uint16Array(INPUT.frames.length);
+        const ENDS = new Float64Array(INDICES.length);
+        let uniform = true;
+        for (let slot = 0; slot < INDICES.length; slot++) {
+          const INDEX = INPUT.frames[slot];
+          _SpriteAnimation.#integer(INDEX, "clip frame index");
           if (INDEX >= this.#frames.length) {
             throw new RangeError("Clip frame index exceeds atlas frame count");
           }
-          durationMs += this.#frames[INDEX].durationMs;
+          INDICES[slot] = INDEX;
+          const STEP = this.#frames[INDEX].durationMs;
+          if (slot && STEP !== ENDS[0]) {
+            uniform = false;
+          }
+          durationMs += STEP;
           if (!Number.isFinite(durationMs) || durationMs > Number.MAX_SAFE_INTEGER) {
             throw new RangeError("Sprite clip duration exceeds safe milliseconds");
           }
-          ENDS.push(durationMs);
+          ENDS[slot] = durationMs;
         }
         this.#clips.set(
           NAME,
           Object.freeze({
             name: NAME,
-            frames: Object.freeze([...INPUT.frames]),
-            ends: Object.freeze(ENDS),
+            frames: INDICES,
+            ends: ENDS,
+            step: uniform ? ENDS[0] : 0,
             loop: LOOP,
             durationMs
           })
@@ -11434,15 +11445,11 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       if (!this.#clips.size) {
         throw new TypeError("At least one sprite clip is required");
       }
-      this.#actors = /* @__PURE__ */ new Set();
-      this.#disposed = false;
-      return Object.freeze({
-        createActor: this.#createActor,
-        stats: this.#stats,
-        dispose: this.#dispose
-      });
+      this.#frameCount = this.#frames.length;
+      this.#clipCount = this.#clips.size;
+      Object.freeze(this);
     }
-    #integer(value, name, minimum = 0) {
+    static #integer(value, name, minimum = 0) {
       if (!Number.isSafeInteger(value) || value < minimum) {
         throw new TypeError(`${name} must be an integer >= ${minimum}`);
       }
@@ -11459,170 +11466,204 @@ void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
       }
       return CLIP;
     }
-    #clock(value) {
+    static #clock(value) {
       if (!Number.isFinite(value)) {
         throw new TypeError("Finite absolute timeMs required");
       }
     }
-    #createActor = ({ clip = this.#clips.keys().next().value, startedAtMs = 0, rate = 1 } = {}) => {
-      const OWNER = this;
+    createActor = ({ clip = this.#clips.keys().next().value, startedAtMs = 0, rate = 1 } = EMPTY_OPTIONS4) => {
       this.#ready();
-      this.#clock(startedAtMs);
+      _SpriteAnimation.#clock(startedAtMs);
       if (!Number.isFinite(rate) || rate <= 0 || rate > 1e3) {
         throw new RangeError("Sprite playback rate must be in (0,1000]");
       }
-      let selectedClip = this.#getClip(clip);
-      let anchorMs = startedAtMs;
-      let offsetMs = 0;
-      let playbackRate = rate;
-      let paused = false;
-      let actorDisposed = false;
-      const ACTOR_READY = () => {
-        this.#ready();
-        if (actorDisposed) {
+      const ACTOR = new _SpriteAnimation.#Actor(this, this.#getClip(clip), startedAtMs, rate);
+      this.#actorCount++;
+      return ACTOR;
+    };
+    // This private class shares the atlas and clip tables without publishing mutable typed arrays.
+    static #Actor = class SpriteActor {
+      #animation;
+      #selectedClip;
+      #anchorMs;
+      #offsetMs = 0;
+      #playbackRate;
+      #paused = false;
+      #sample = { clip: "", frameIndex: 0, frame: null, elapsedMs: 0, finished: false };
+      #quads;
+      constructor(animation, clip, startedAtMs, rate) {
+        this.#animation = animation;
+        this.#selectedClip = clip;
+        this.#anchorMs = startedAtMs;
+        this.#playbackRate = rate;
+        this.#quads = {
+          uvRects: null,
+          localRects: null,
+          layer: animation.#region.layer,
+          filter: animation.#region.filter,
+          matrix: void 0,
+          color: void 0,
+          alpha: void 0,
+          whiteFlash: void 0,
+          forceColor: void 0,
+          depthWriteAlphaThreshold: void 0,
+          parts: void 0,
+          pose: void 0
+        };
+        Object.freeze(this);
+      }
+      #actorReady() {
+        if (!this.#animation) {
           throw new Error("Sprite actor disposed");
         }
-      };
-      const ELAPSED = (timeMs) => {
-        ACTOR_READY();
-        this.#clock(timeMs);
-        const VALUE = Math.max(0, offsetMs + (paused ? 0 : (timeMs - anchorMs) * playbackRate));
+        this.#animation.#ready();
+      }
+      #elapsed(timeMs) {
+        this.#actorReady();
+        _SpriteAnimation.#clock(timeMs);
+        const VALUE = Math.max(
+          0,
+          this.#offsetMs + (this.#paused ? 0 : (timeMs - this.#anchorMs) * this.#playbackRate)
+        );
         if (!Number.isFinite(VALUE)) {
           throw new RangeError("Sprite elapsed time exceeds finite milliseconds");
         }
         return VALUE;
-      };
-      const DRAW_SAMPLE = { clip: "", frameIndex: 0, frame: null, elapsedMs: 0, finished: false };
-      const DRAW_QUADS = {
-        uvRects: null,
-        localRects: null,
-        layer: this.#region.layer,
-        filter: this.#region.filter,
-        matrix: void 0,
-        color: void 0,
-        alpha: void 0,
-        whiteFlash: void 0,
-        forceColor: void 0,
-        depthWriteAlphaThreshold: void 0,
-        parts: void 0,
-        pose: void 0
-      };
-      const ACTOR = Object.freeze({
-        /**
-         * Writes the frame shown at absolute `timeMs` into `out` (clip, frameIndex, frame, elapsedMs,
-         * finished) and returns `out`.
-         */
-        sampleInto(timeMs, out) {
-          if (!out || typeof out !== "object") {
-            throw new TypeError("A sample record to write is required");
+      }
+      static #slot(clip, time) {
+        const ENDS = clip.ends;
+        let last = ENDS.length - 1;
+        if (clip.step) {
+          const SLOT = Math.min(last, Math.floor(time / clip.step));
+          if (SLOT && time < ENDS[SLOT - 1]) {
+            return SLOT - 1;
           }
-          const ELAPSED_MS = ELAPSED(timeMs);
-          const TIME = selectedClip.loop === "loop" ? ELAPSED_MS % selectedClip.durationMs : Math.min(ELAPSED_MS, selectedClip.durationMs);
-          let slot = 0;
-          while (slot < selectedClip.ends.length - 1 && TIME >= selectedClip.ends[slot]) {
-            slot++;
-          }
-          const FRAME_INDEX = selectedClip.frames[slot];
-          out.clip = selectedClip.name;
-          out.frameIndex = FRAME_INDEX;
-          out.frame = OWNER.#frames[FRAME_INDEX];
-          out.elapsedMs = ELAPSED_MS;
-          out.finished = selectedClip.loop === "once" && ELAPSED_MS >= selectedClip.durationMs;
-          return out;
-        },
-        /**
-         * options: timeMs, matrix (composed with the context transform), color, alpha, whiteFlash, forceColor,
-         * depthWriteAlphaThreshold, parts, pose. Returns this actor's draw sample record, rewritten by the next draw().
-         */
-        draw(options = EMPTY_OPTIONS4) {
-          const SAMPLE = this.sampleInto(options.timeMs, DRAW_SAMPLE);
-          ACTOR_READY();
-          const RECTS = OWNER.#frameRects[SAMPLE.frameIndex];
-          DRAW_QUADS.uvRects = RECTS.uvRect;
-          DRAW_QUADS.localRects = RECTS.localRect;
-          DRAW_QUADS.matrix = options.matrix;
-          DRAW_QUADS.color = options.color;
-          DRAW_QUADS.alpha = options.alpha;
-          DRAW_QUADS.whiteFlash = options.whiteFlash;
-          DRAW_QUADS.forceColor = options.forceColor;
-          DRAW_QUADS.depthWriteAlphaThreshold = options.depthWriteAlphaThreshold;
-          DRAW_QUADS.parts = options.parts;
-          DRAW_QUADS.pose = options.pose;
-          try {
-            OWNER.#context.drawQuads(DRAW_QUADS);
-          } finally {
-            DRAW_QUADS.matrix = DRAW_QUADS.color = DRAW_QUADS.parts = DRAW_QUADS.pose = void 0;
-          }
-          return SAMPLE;
-        },
-        seek(elapsedMs, timeMs) {
-          ACTOR_READY();
-          OWNER.#clock(elapsedMs);
-          OWNER.#clock(timeMs);
-          if (elapsedMs < 0) {
-            throw new RangeError("Sprite seek elapsedMs must be nonnegative");
-          }
-          offsetMs = elapsedMs;
-          anchorMs = timeMs;
-          return this;
-        },
-        setPaused(value, timeMs) {
-          ACTOR_READY();
-          if (typeof value !== "boolean") {
-            throw new TypeError("Sprite paused state must be boolean");
-          }
-          const CURRENT = ELAPSED(timeMs);
-          offsetMs = CURRENT;
-          anchorMs = timeMs;
-          paused = value;
-          return this;
-        },
-        setRate(value, timeMs) {
-          ACTOR_READY();
-          if (!Number.isFinite(value) || value <= 0 || value > 1e3) {
-            throw new RangeError("Sprite playback rate must be in (0,1000]");
-          }
-          const CURRENT = ELAPSED(timeMs);
-          offsetMs = CURRENT;
-          anchorMs = timeMs;
-          playbackRate = value;
-          return this;
-        },
-        setClip(name, timeMs) {
-          ACTOR_READY();
-          OWNER.#clock(timeMs);
-          selectedClip = OWNER.#getClip(name);
-          offsetMs = 0;
-          anchorMs = timeMs;
-          return this;
-        },
-        dispose() {
-          if (actorDisposed) {
-            return false;
-          }
-          actorDisposed = true;
-          OWNER.#actors.delete(ACTOR);
-          return true;
+          return SLOT < last && time >= ENDS[SLOT] ? SLOT + 1 : SLOT;
         }
-      });
-      this.#actors.add(ACTOR);
-      return ACTOR;
+        let first = 0;
+        while (first < last) {
+          const MID = first + last >>> 1;
+          if (time < ENDS[MID]) {
+            last = MID;
+          } else {
+            first = MID + 1;
+          }
+        }
+        return first;
+      }
+      /**
+       * Writes the frame shown at absolute `timeMs` into `out` (clip, frameIndex, frame, elapsedMs,
+       * finished) and returns `out`.
+       */
+      sampleInto(timeMs, out) {
+        if (!out || typeof out !== "object") {
+          throw new TypeError("A sample record to write is required");
+        }
+        const ELAPSED_MS = this.#elapsed(timeMs);
+        const TIME = this.#selectedClip.loop === "loop" ? ELAPSED_MS % this.#selectedClip.durationMs : Math.min(ELAPSED_MS, this.#selectedClip.durationMs);
+        const FRAME_INDEX = this.#selectedClip.frames[SpriteActor.#slot(this.#selectedClip, TIME)];
+        out.clip = this.#selectedClip.name;
+        out.frameIndex = FRAME_INDEX;
+        out.frame = this.#animation.#frames[FRAME_INDEX];
+        out.elapsedMs = ELAPSED_MS;
+        out.finished = this.#selectedClip.loop === "once" && ELAPSED_MS >= this.#selectedClip.durationMs;
+        return out;
+      }
+      /**
+       * options: timeMs, matrix (composed with the context transform), color, alpha, whiteFlash, forceColor,
+       * depthWriteAlphaThreshold, parts, pose. Returns this actor's draw sample record, rewritten by the next draw().
+       */
+      draw(options = EMPTY_OPTIONS4) {
+        const SAMPLE = this.sampleInto(options.timeMs, this.#sample);
+        this.#actorReady();
+        const RECTS = this.#animation.#frameRects[SAMPLE.frameIndex];
+        const QUADS = this.#quads;
+        QUADS.uvRects = RECTS.uvRect;
+        QUADS.localRects = RECTS.localRect;
+        QUADS.matrix = options.matrix;
+        QUADS.color = options.color;
+        QUADS.alpha = options.alpha;
+        QUADS.whiteFlash = options.whiteFlash;
+        QUADS.forceColor = options.forceColor;
+        QUADS.depthWriteAlphaThreshold = options.depthWriteAlphaThreshold;
+        QUADS.parts = options.parts;
+        QUADS.pose = options.pose;
+        try {
+          this.#animation.#context.drawQuads(QUADS);
+        } finally {
+          QUADS.matrix = QUADS.color = QUADS.parts = QUADS.pose = void 0;
+        }
+        return SAMPLE;
+      }
+      seek(elapsedMs, timeMs) {
+        this.#actorReady();
+        _SpriteAnimation.#clock(elapsedMs);
+        _SpriteAnimation.#clock(timeMs);
+        if (elapsedMs < 0) {
+          throw new RangeError("Sprite seek elapsedMs must be nonnegative");
+        }
+        this.#offsetMs = elapsedMs;
+        this.#anchorMs = timeMs;
+        return this;
+      }
+      setPaused(value, timeMs) {
+        this.#actorReady();
+        if (typeof value !== "boolean") {
+          throw new TypeError("Sprite paused state must be boolean");
+        }
+        const CURRENT = this.#elapsed(timeMs);
+        this.#offsetMs = CURRENT;
+        this.#anchorMs = timeMs;
+        this.#paused = value;
+        return this;
+      }
+      setRate(value, timeMs) {
+        this.#actorReady();
+        if (!Number.isFinite(value) || value <= 0 || value > 1e3) {
+          throw new RangeError("Sprite playback rate must be in (0,1000]");
+        }
+        const CURRENT = this.#elapsed(timeMs);
+        this.#offsetMs = CURRENT;
+        this.#anchorMs = timeMs;
+        this.#playbackRate = value;
+        return this;
+      }
+      setClip(name, timeMs) {
+        this.#actorReady();
+        _SpriteAnimation.#clock(timeMs);
+        this.#selectedClip = this.#animation.#getClip(name);
+        this.#offsetMs = 0;
+        this.#anchorMs = timeMs;
+        return this;
+      }
+      dispose() {
+        if (!this.#animation) {
+          return false;
+        }
+        if (!this.#animation.#disposed) {
+          this.#animation.#actorCount--;
+        }
+        this.#animation = this.#selectedClip = this.#sample = this.#quads = null;
+        return true;
+      }
     };
-    #stats = () => {
+    stats = () => {
       return Object.freeze({
-        frameCount: this.#frames.length,
-        clipCount: this.#clips.size,
-        actorCount: this.#actors.size,
+        frameCount: this.#frameCount,
+        clipCount: this.#clipCount,
+        actorCount: this.#actorCount,
         retainedBytes: 0,
         textureOwned: false
       });
     };
-    #dispose = () => {
+    dispose = () => {
       if (this.#disposed) {
         return false;
       }
       this.#disposed = true;
-      this.#actors.clear();
+      this.#actorCount = 0;
+      this.#context = this.#region = this.#frames = this.#frameRects = null;
+      this.#clips.clear();
       return true;
     };
   };
@@ -46252,7 +46293,7 @@ void main() {
     "polygon"
   ]);
   function curveMetric(points, ...args) {
-    return new CurveMetric().open(points, ...args);
+    return new CurveMetric(points, ...args);
   }
   var CurveMetric = class {
     #points;
@@ -46261,7 +46302,7 @@ void main() {
     #segmentCount;
     #length;
     #sign;
-    open(points, closed = true) {
+    constructor(points, closed = true) {
       this.#points = points;
       this.#closed = closed;
       this.#lengths = [0];
@@ -46274,10 +46315,8 @@ void main() {
       }
       this.#length = this.#lengths[this.#segmentCount] || 1e-5;
       this.#sign = this.#closed && area2 < 0 ? -1 : 1;
-      return {
-        length: this.#length,
-        at: this.#at
-      };
+      this.length = this.#length;
+      this.at = this.#at;
     }
     #at = (amount) => {
       const DISTANCE = (this.#closed ? (amount % 1 + 1) % 1 : CompilerCore.clamp(amount, 0, 1)) * this.#length;
@@ -47016,6 +47055,125 @@ void main() {
   };
 
   // modules/vector-assets/examples/raster-comparison.js
+  var RasterGpuTimer = class {
+    #gl;
+    #extension;
+    #pending = [];
+    #completed = [];
+    #lastMs = null;
+    #lastLabel = null;
+    #condition;
+    #discardedCount = 0;
+    #activeEntry = null;
+    #evictedCount = 0;
+    constructor(gl) {
+      this.#gl = gl;
+      this.#extension = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+      this.clearDisplay();
+    }
+    #discardDisjoint() {
+      this.#discardedCount += this.#pending.length + this.#completed.length;
+      this.#completed.length = 0;
+      for (const ENTRY of this.#pending.splice(0)) {
+        this.#gl.deleteQuery(ENTRY.query);
+      }
+      this.#lastMs = null;
+      this.#lastLabel = null;
+      this.#condition = "측정 무효 · GPU disjoint";
+    }
+    get supported() {
+      return Boolean(this.#extension);
+    }
+    begin(label) {
+      if (!this.#extension || this.#activeEntry || this.#pending.length >= 6) {
+        return null;
+      }
+      if (this.#gl.getParameter(this.#extension.GPU_DISJOINT_EXT)) {
+        this.#discardDisjoint();
+        return null;
+      }
+      const QUERY = this.#gl.createQuery();
+      if (!QUERY) {
+        return null;
+      }
+      this.#gl.beginQuery(this.#extension.TIME_ELAPSED_EXT, QUERY);
+      this.#activeEntry = { query: QUERY, label };
+      return this.#activeEntry;
+    }
+    end(entry) {
+      if (!entry) {
+        return;
+      }
+      this.#gl.endQuery(this.#extension.TIME_ELAPSED_EXT);
+      this.#activeEntry = null;
+      this.#pending.push(entry);
+    }
+    poll() {
+      if (!this.#extension) {
+        return this.result;
+      }
+      if (this.#gl.getParameter(this.#extension.GPU_DISJOINT_EXT)) {
+        this.#discardDisjoint();
+        return this.result;
+      }
+      while (this.#pending.length && this.#gl.getQueryParameter(this.#pending[0].query, this.#gl.QUERY_RESULT_AVAILABLE)) {
+        const ENTRY = this.#pending.shift();
+        const GPU_MS = this.#gl.getQueryParameter(ENTRY.query, this.#gl.QUERY_RESULT) / 1e6;
+        this.#gl.deleteQuery(ENTRY.query);
+        if (this.#gl.getParameter(this.#extension.GPU_DISJOINT_EXT)) {
+          this.#discardedCount++;
+          this.#discardDisjoint();
+          return this.result;
+        }
+        this.#lastMs = GPU_MS;
+        this.#lastLabel = ENTRY.label;
+        this.#completed.push({ ...ENTRY.label, gpuMs: GPU_MS });
+        if (this.#completed.length > 4096) {
+          this.#completed.shift();
+          this.#evictedCount++;
+        }
+        this.#condition = "비동기 측정";
+      }
+      return this.result;
+    }
+    get result() {
+      return {
+        ms: this.#lastMs,
+        label: this.#lastLabel,
+        condition: this.#condition,
+        pendingCount: this.#pending.length,
+        discardedCount: this.#discardedCount,
+        evictedCount: this.#evictedCount
+      };
+    }
+    drain() {
+      return this.#completed.splice(0);
+    }
+    clearDisplay() {
+      this.#lastMs = null;
+      this.#lastLabel = null;
+      this.#condition = this.#extension ? "대기 중" : "지원하지 않음";
+    }
+    reset() {
+      if (this.#activeEntry) {
+        if (!this.#gl.isContextLost()) {
+          this.#gl.endQuery(this.#extension.TIME_ELAPSED_EXT);
+        }
+        this.#gl.deleteQuery(this.#activeEntry.query);
+        this.#activeEntry = null;
+      }
+      for (const ENTRY of this.#pending.splice(0)) {
+        this.#gl.deleteQuery(ENTRY.query);
+      }
+      this.#completed.length = 0;
+      this.#lastMs = null;
+      this.#lastLabel = null;
+      this.#condition = this.#extension ? "대기 중" : "지원하지 않음";
+    }
+    dispose() {
+      this.reset();
+    }
+  };
   var VectorAssetsRasterComparisonSession = class {
     #canvas;
     #stage;
@@ -47112,7 +47270,7 @@ void main() {
       this.#spriteExpressions = ["neutral", "happy", "surprised"];
       this.#atlasBudgetBytes = 192 * 1024 * 1024;
       this.#atlasConfigResolution = 0;
-      this.#timer = this.#createGpuTimer(this.#device.gl);
+      this.#timer = new RasterGpuTimer(this.#device.gl);
       this.#hardware = this.#readHardware();
       this.#state = {
         ready: false,
@@ -47178,7 +47336,7 @@ void main() {
             this.#disposeComparison();
             return;
           }
-          this.#timer = this.#createGpuTimer(this.#device.gl);
+          this.#timer = new RasterGpuTimer(this.#device.gl);
           this.#hardware = this.#readHardware();
           this.#state.contextLost = false;
           this.#state.previousFrameMs = null;
@@ -47764,121 +47922,6 @@ void main() {
       }
       this.#scheduleNextFrame();
     };
-    #createGpuTimer(gl) {
-      const EXTENSION = gl.getExtension("EXT_disjoint_timer_query_webgl2");
-      const PENDING = [];
-      const COMPLETED = [];
-      let lastMs = null;
-      let lastLabel = null;
-      let condition = EXTENSION ? "대기 중" : "지원하지 않음";
-      let discardedCount = 0;
-      let activeEntry = null;
-      let evictedCount = 0;
-      const DISCARD_DISJOINT = () => {
-        discardedCount += PENDING.length + COMPLETED.length;
-        COMPLETED.length = 0;
-        for (const ENTRY of PENDING.splice(0)) {
-          gl.deleteQuery(ENTRY.query);
-        }
-        lastMs = null;
-        lastLabel = null;
-        condition = "측정 무효 · GPU disjoint";
-      };
-      return {
-        get supported() {
-          return Boolean(EXTENSION);
-        },
-        begin(label) {
-          if (!EXTENSION || activeEntry || PENDING.length >= 6) {
-            return null;
-          }
-          if (gl.getParameter(EXTENSION.GPU_DISJOINT_EXT)) {
-            DISCARD_DISJOINT();
-            return null;
-          }
-          const QUERY = gl.createQuery();
-          if (!QUERY) {
-            return null;
-          }
-          gl.beginQuery(EXTENSION.TIME_ELAPSED_EXT, QUERY);
-          activeEntry = { query: QUERY, label };
-          return activeEntry;
-        },
-        end(entry) {
-          if (!entry) {
-            return;
-          }
-          gl.endQuery(EXTENSION.TIME_ELAPSED_EXT);
-          activeEntry = null;
-          PENDING.push(entry);
-        },
-        poll() {
-          if (!EXTENSION) {
-            return this.result;
-          }
-          if (gl.getParameter(EXTENSION.GPU_DISJOINT_EXT)) {
-            DISCARD_DISJOINT();
-            return this.result;
-          }
-          while (PENDING.length && gl.getQueryParameter(PENDING[0].query, gl.QUERY_RESULT_AVAILABLE)) {
-            const ENTRY = PENDING.shift();
-            const GPU_MS = gl.getQueryParameter(ENTRY.query, gl.QUERY_RESULT) / 1e6;
-            gl.deleteQuery(ENTRY.query);
-            if (gl.getParameter(EXTENSION.GPU_DISJOINT_EXT)) {
-              discardedCount++;
-              DISCARD_DISJOINT();
-              return this.result;
-            }
-            lastMs = GPU_MS;
-            lastLabel = ENTRY.label;
-            COMPLETED.push({ ...ENTRY.label, gpuMs: GPU_MS });
-            if (COMPLETED.length > 4096) {
-              COMPLETED.shift();
-              evictedCount++;
-            }
-            condition = "비동기 측정";
-          }
-          return this.result;
-        },
-        get result() {
-          return {
-            ms: lastMs,
-            label: lastLabel,
-            condition,
-            pendingCount: PENDING.length,
-            discardedCount,
-            evictedCount
-          };
-        },
-        drain() {
-          return COMPLETED.splice(0);
-        },
-        clearDisplay() {
-          lastMs = null;
-          lastLabel = null;
-          condition = EXTENSION ? "대기 중" : "지원하지 않음";
-        },
-        reset() {
-          if (activeEntry) {
-            if (!gl.isContextLost()) {
-              gl.endQuery(EXTENSION.TIME_ELAPSED_EXT);
-            }
-            gl.deleteQuery(activeEntry.query);
-            activeEntry = null;
-          }
-          for (const ENTRY of PENDING.splice(0)) {
-            gl.deleteQuery(ENTRY.query);
-          }
-          COMPLETED.length = 0;
-          lastMs = null;
-          lastLabel = null;
-          condition = EXTENSION ? "대기 중" : "지원하지 않음";
-        },
-        dispose() {
-          this.reset();
-        }
-      };
-    }
     #setStatus(message, error2 = false) {
       this.#status.textContent = message;
       this.#status.classList.toggle("error", error2);

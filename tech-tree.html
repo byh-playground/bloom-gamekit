@@ -144,7 +144,7 @@
 (() => {
   // dist/navigation.js
   function createNavigation(...args) {
-    return new Navigation().open(...args);
+    return new Navigation(...args);
   }
   var Navigation = class {
     #host;
@@ -153,7 +153,7 @@
     #disposed;
     #revision;
     #current;
-    open({ window: host = globalThis.window, normalize = (route) => route } = {}) {
+    constructor({ window: host = globalThis.window, normalize = (route) => route } = {}) {
       this.#host = host;
       this.#normalize = normalize;
       if (!this.#host?.history || typeof this.#normalize !== "function") {
@@ -166,14 +166,12 @@
       this.#write(this.#current, true);
       this.#host.addEventListener("popstate", this.#restore);
       this.#host.addEventListener("hashchange", this.#restore);
-      return {
-        navigate: this.#navigate,
-        replace: this.#replace,
-        back: this.#back,
-        snapshot: this.#snapshot,
-        subscribe: this.#subscribe,
-        dispose: this.#dispose
-      };
+      this.navigate = this.#navigate;
+      this.replace = this.#replace;
+      this.back = this.#back;
+      this.snapshot = this.#snapshot;
+      this.subscribe = this.#subscribe;
+      this.dispose = this.#dispose;
     }
     #copy(route) {
       return {
@@ -452,7 +450,7 @@
 @keyframes tt-complete{from{box-shadow:0 0 0 0 var(--tt-gain)}to{box-shadow:0 0 0 15px transparent}}
 `;
   function createExplorerUI(options, ...args) {
-    return new ExplorerUI().open(options, ...args);
+    return new ExplorerUI(options, ...args);
   }
   var ExplorerUI = class {
     #map;
@@ -470,7 +468,7 @@
     #camera;
     #buttons;
     #miniNodes;
-    open({ map, text, explorer, onLocate, onFit }) {
+    constructor({ map, text, explorer, onLocate, onFit }) {
       this.#map = map;
       this.#text = text;
       this.#explorer = explorer;
@@ -500,12 +498,10 @@
       this.#camera.classList.add("tt-mini-camera");
       this.#buttons = /* @__PURE__ */ new Map();
       this.#miniNodes = /* @__PURE__ */ new Map();
-      return {
-        configure: this.#configure,
-        applyView: this.#applyView,
-        refresh: this.#refresh,
-        obstacles: this.#obstacles
-      };
+      this.configure = this.#configure;
+      this.applyView = this.#applyView;
+      this.refresh = this.#refresh;
+      this.obstacles = this.#obstacles;
     }
     #configure = (layout, size) => {
       this.#svg.setAttribute("viewBox", ["0", "0", layout.width, layout.height].join(" "));

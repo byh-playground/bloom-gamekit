@@ -233,7 +233,7 @@
       return DeterministicPrimitives.signed(Math.trunc(DeterministicPrimitives.signed(a) * 1024 / b) || 0);
     }
   });
-  var VERSION = "0.82.1";
+  var VERSION = "0.82.2";
   var RollbackSharedProtocol = class _RollbackSharedProtocol {
     /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
     static beginPacket(type, sequence, tag = 0) {
@@ -4829,7 +4829,7 @@
   var SCRATCH_LIMIT = 8 * 1024 * 1024;
   var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function createValueCodec(...args) {
-    return new ValueCodec().open(...args);
+    return new ValueCodec(...args);
   }
   var ValueCodec = class {
     #format;
@@ -4844,7 +4844,7 @@
     #encoding;
     #stringCache;
     #cachedStringBytes;
-    open({
+    constructor({
       format = "binary",
       maxBytes = 16 * 1024 * 1024,
       maxDepth = 128,
@@ -4877,12 +4877,11 @@
       this.#encoding = false;
       this.#stringCache = /* @__PURE__ */ new Map();
       this.#cachedStringBytes = 0;
-      return Object.freeze({
-        format: this.#format,
-        encode: this.#encode,
-        encodeInto: this.#encodeInto,
-        decode: this.#decode
-      });
+      this.format = this.#format;
+      this.encode = this.#encode;
+      this.encodeInto = this.#encodeInto;
+      this.decode = this.#decode;
+      Object.freeze(this);
     }
     #keysOf(value) {
       const KEYS = Object.keys(value);
@@ -5356,12 +5355,10 @@
     static idValid(id) {
       return typeof id === "string" && id.length > 0 && id.length <= 128;
     }
-    /** A membership boundary composes fixed-roster sessions, never game worlds. */
-    static createRoomSession(options) {
-      return new RoomSession(options);
-    }
   };
-  var CREATE_ROOM_SESSION = RoomSessionRules.createRoomSession;
+  function createRoomSession(options) {
+    return new RoomSession(options);
+  }
   var ROOM_MAGIC = 827477316;
   var WIRE_HEADER = 24;
   var MAX_EPOCH = 65534;
@@ -9136,13 +9133,13 @@
   var SESSION_ID = /^[0-9a-f]{32}$/;
   var CHANNEL_LABELS = ["inputs", "control", "app"];
   function createMemoryIdentity(...args) {
-    return new MemoryIdentity().open(...args);
+    return new MemoryIdentity(...args);
   }
   var MemoryIdentity = class {
     #secret;
     #id;
     #released;
-    open() {
+    constructor() {
       this.#secret = new Uint8Array(32);
       let valid = false;
       for (let attempt = 0; attempt < 16 && !valid; attempt++) {
@@ -9155,12 +9152,9 @@
       }
       this.#id = NOSTR_TO_HEX(NOSTR_PUBLIC_KEY(this.#secret));
       this.#released = false;
-      return {
-        id: this.#id,
-        // 전달자가 닫힐 때 부르는 close는 키를 지우지 않습니다. 키는 방이 닫힐 때만 지웁니다.
-        capability: this.#capability,
-        release: this.#release
-      };
+      this.id = this.#id;
+      this.capability = this.#capability;
+      this.release = this.#release;
     }
     #capability = () => {
       const OWNER = this;
@@ -15163,7 +15157,7 @@
   var SCRATCH_LIMIT2 = 8 * 1024 * 1024;
   var LITTLE_ENDIAN2 = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function createValueCodec2(...args) {
-    return new ValueCodec2().open(...args);
+    return new ValueCodec2(...args);
   }
   var ValueCodec2 = class {
     #format;
@@ -15178,7 +15172,7 @@
     #encoding;
     #stringCache;
     #cachedStringBytes;
-    open({
+    constructor({
       format = "binary",
       maxBytes = 16 * 1024 * 1024,
       maxDepth = 128,
@@ -15211,12 +15205,11 @@
       this.#encoding = false;
       this.#stringCache = /* @__PURE__ */ new Map();
       this.#cachedStringBytes = 0;
-      return Object.freeze({
-        format: this.#format,
-        encode: this.#encode,
-        encodeInto: this.#encodeInto,
-        decode: this.#decode
-      });
+      this.format = this.#format;
+      this.encode = this.#encode;
+      this.encodeInto = this.#encodeInto;
+      this.decode = this.#decode;
+      Object.freeze(this);
     }
     #keysOf(value) {
       const KEYS = Object.keys(value);
@@ -17712,7 +17705,7 @@ ${this.#lastEvent}`;
             OWNER.#state.tick = tick + 1;
           }
         };
-        this.#session = CREATE_ROOM_SESSION({
+        this.#session = createRoomSession({
           mode: "online",
           room: this.#room,
           adapter: ADAPTER,

@@ -3742,7 +3742,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
   var SCRATCH_LIMIT = 8 * 1024 * 1024;
   var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function createValueCodec(...args) {
-    return new ValueCodec().open(...args);
+    return new ValueCodec(...args);
   }
   var ValueCodec = class {
     #format;
@@ -3757,7 +3757,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
     #encoding;
     #stringCache;
     #cachedStringBytes;
-    open({
+    constructor({
       format = "binary",
       maxBytes = 16 * 1024 * 1024,
       maxDepth = 128,
@@ -3790,12 +3790,11 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       this.#encoding = false;
       this.#stringCache = /* @__PURE__ */ new Map();
       this.#cachedStringBytes = 0;
-      return Object.freeze({
-        format: this.#format,
-        encode: this.#encode,
-        encodeInto: this.#encodeInto,
-        decode: this.#decode
-      });
+      this.format = this.#format;
+      this.encode = this.#encode;
+      this.encodeInto = this.#encodeInto;
+      this.decode = this.#decode;
+      Object.freeze(this);
     }
     #keysOf(value) {
       const KEYS = Object.keys(value);
