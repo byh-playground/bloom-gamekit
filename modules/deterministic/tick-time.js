@@ -34,62 +34,61 @@ const STEP = 1000;
  * @param {{ tickRate: number }} options 시뮬레이션 초당 틱 수. simloop `clockRates()` 결과를 그대로 넘겨도 됩니다.
  */
 export function tickTime(...args) {
-    return new TickTime().open(...args);
+    return new TickTime(...args);
 }
 class TickTime {
     #tickRate;
-    open({ tickRate } = {}) {
+    constructor({ tickRate } = {}) {
         this.#tickRate = tickRate;
 
         if (!Number.isSafeInteger(this.#tickRate) || this.#tickRate <= 0) {
             throw new RangeError('tickRate must be a positive integer');
         }
 
-        return Object.freeze({
-            tickRate: this.#tickRate,
-            /** 한 틱의 ms(1000 / tickRate, 소수 가능). 표시·보간 전용이며 시뮬레이션 판정에 쓰지 않습니다. */
-            stepMs: STEP / this.#tickRate,
-            /**
-             * 주기 누적값을 한 틱 진행하고 새 누적값을 돌려줍니다. 이번 틱에 주기가 n번 들어가면 `fn(arg)`를 n번 부릅니다.
-             * 처음 누적값은 0이고, 0에서 시작하면 첫 실행은 periodMs가 지난 첫 틱입니다.
-             */
-            every: this.#everyAction,
-            /** `every`와 같은 누적값을 돌려주되 이번 틱에 여러 번 들어가도 `fn(arg)`는 한 번만 부릅니다(최신 상태만 필요한 갱신). */
-            everyOnce: this.#everyOnce,
-            /** 이번 틱에 주기가 몇 번 들어가는지. 같은 틱의 `every(acc, periodMs)`보다 먼저 부릅니다. */
-            fires: this.#fires,
-            /**
-             * 조건이 맞을 때만 쓰는 쿨다운(게이지)을 한 틱 채웁니다. `charged`면 쓸 수 있고, 쓰면 `spend`가 주기만큼 빼며
-             * **넘친 시간은 다음 쿨다운으로 이월**합니다. 틱 경계 때문에 쿨다운이 늘 올림되는 것(650ms가 700ms가 되는 것)을 막아
-             * 평균 주기가 periodMs로 유지됩니다. 오래 기다려도 쌓이는 이월은 한 틱 미만으로 제한됩니다(몰아서 쓰는 일이 없음).
-             * 처음 값은 0이고, 0에서 시작하면 periodMs가 지난 첫 틱에 `charged`가 됩니다.
-             */
-            charge: this.#charge,
-            /** `charge`한 값이 한 주기 이상인지(쓸 수 있는지). */
-            charged: this.#charged,
-            /** 한 주기를 쓰고 남은 값(이월)을 돌려줍니다. 아직 `charged`가 아니면 RangeError입니다. */
-            spend: this.#spend,
-            /** 지속·지연·쿨다운을 시작한 "남은 시간" 값. 0ms는 이미 끝난 값(0)입니다. */
-            start: this.#start,
-            /**
-             * 남은 시간을 한 틱 줄입니다(0에서 멈춤). 이번 틱에 0이 되면 `fn(arg)`를 한 번 부릅니다.
-             * 끝난 값(0)은 그대로 0이라 매 틱 불러도 됩니다. 넘친 부분은 버립니다(반복 주기는 `every`).
-             */
-            advance: this.#advance,
-            /** 끝났거나 시작하지 않은 값인지(쿨다운이면 "다시 쓸 수 있음"). */
-            done: this.#done,
-            /** 남은 ms(소수 가능). 표시 전용. */
-            remainingMs: this.#remainingMs,
-            /** 시작한 길이 `totalMs` 중 지난 ms(소수 가능, 0~totalMs). 표시 전용. */
-            elapsedMs: this.#elapsedMs,
-            /**
-             * ms를 덮는 최소 틱 개수(올림). 틱 개수를 요구하는 외부 API·프로토콜 경계에서 한 번만 씁니다.
-             * 0번 틱(시각 0)부터 세면 ms 시각을 지난 첫 틱 번호와 같습니다.
-             */
-            ceilTicks: this.#ceilTicks,
-            /** 틱 번호의 경과 ms(소수 가능). 표시 전용. */
-            tickToMs: this.#tickToMs,
-        });
+        this.tickRate = this.#tickRate;
+        /** 한 틱의 ms(1000 / tickRate, 소수 가능). 표시·보간 전용이며 시뮬레이션 판정에 쓰지 않습니다. */
+        this.stepMs = STEP / this.#tickRate;
+        /**
+         * 주기 누적값을 한 틱 진행하고 새 누적값을 돌려줍니다. 이번 틱에 주기가 n번 들어가면 `fn(arg)`를 n번 부릅니다.
+         * 처음 누적값은 0이고, 0에서 시작하면 첫 실행은 periodMs가 지난 첫 틱입니다.
+         */
+        this.every = this.#everyAction;
+        /** `every`와 같은 누적값을 돌려주되 이번 틱에 여러 번 들어가도 `fn(arg)`는 한 번만 부릅니다(최신 상태만 필요한 갱신). */
+        this.everyOnce = this.#everyOnce;
+        /** 이번 틱에 주기가 몇 번 들어가는지. 같은 틱의 `every(acc, periodMs)`보다 먼저 부릅니다. */
+        this.fires = this.#fires;
+        /**
+         * 조건이 맞을 때만 쓰는 쿨다운(게이지)을 한 틱 채웁니다. `charged`면 쓸 수 있고, 쓰면 `spend`가 주기만큼 빼며
+         * **넘친 시간은 다음 쿨다운으로 이월**합니다. 틱 경계 때문에 쿨다운이 늘 올림되는 것(650ms가 700ms가 되는 것)을 막아
+         * 평균 주기가 periodMs로 유지됩니다. 오래 기다려도 쌓이는 이월은 한 틱 미만으로 제한됩니다(몰아서 쓰는 일이 없음).
+         * 처음 값은 0이고, 0에서 시작하면 periodMs가 지난 첫 틱에 `charged`가 됩니다.
+         */
+        this.charge = this.#charge;
+        /** `charge`한 값이 한 주기 이상인지(쓸 수 있는지). */
+        this.charged = this.#charged;
+        /** 한 주기를 쓰고 남은 값(이월)을 돌려줍니다. 아직 `charged`가 아니면 RangeError입니다. */
+        this.spend = this.#spend;
+        /** 지속·지연·쿨다운을 시작한 "남은 시간" 값. 0ms는 이미 끝난 값(0)입니다. */
+        this.start = this.#start;
+        /**
+         * 남은 시간을 한 틱 줄입니다(0에서 멈춤). 이번 틱에 0이 되면 `fn(arg)`를 한 번 부릅니다.
+         * 끝난 값(0)은 그대로 0이라 매 틱 불러도 됩니다. 넘친 부분은 버립니다(반복 주기는 `every`).
+         */
+        this.advance = this.#advance;
+        /** 끝났거나 시작하지 않은 값인지(쿨다운이면 "다시 쓸 수 있음"). */
+        this.done = this.#done;
+        /** 남은 ms(소수 가능). 표시 전용. */
+        this.remainingMs = this.#remainingMs;
+        /** 시작한 길이 `totalMs` 중 지난 ms(소수 가능, 0~totalMs). 표시 전용. */
+        this.elapsedMs = this.#elapsedMs;
+        /**
+         * ms를 덮는 최소 틱 개수(올림). 틱 개수를 요구하는 외부 API·프로토콜 경계에서 한 번만 씁니다.
+         * 0번 틱(시각 0)부터 세면 ms 시각을 지난 첫 틱 번호와 같습니다.
+         */
+        this.ceilTicks = this.#ceilTicks;
+        /** 틱 번호의 경과 ms(소수 가능). 표시 전용. */
+        this.tickToMs = this.#tickToMs;
+        Object.freeze(this);
     }
     #units(ms, name) {
         const VALUE = ms * this.#tickRate;

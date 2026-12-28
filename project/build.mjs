@@ -73,6 +73,14 @@ class ProjectBuild {
             ) {
                 throw new Error(`배포물은 선언한 의존성만 가진 ${FILE_NAME} 하나여야 합니다.`);
             }
+            // Check emitted bytes, not every source esbuild visited during resolution.
+            if (NAME === 'multiplayer') {
+                for (const PATH of ['modules/rollback/room-session.js', 'modules/rollback/availability.js']) {
+                    if (OUTPUTS[0].inputs[PATH]?.bytesInOutput > 0) {
+                        throw new Error('multiplayer 번들에 사용하지 않는 방 세션 코드가 포함됨 ' + PATH);
+                    }
+                }
+            }
             for (const INPUT of Object.keys(RESULT.metafile.inputs)) {
                 const OWNED = OWNERS.some(
                     (owner) =>

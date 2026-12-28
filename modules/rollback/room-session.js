@@ -27,14 +27,12 @@ class RoomSessionRules {
     static idValid(id) {
         return typeof id === 'string' && id.length > 0 && id.length <= 128;
     }
-
-    /** A membership boundary composes fixed-roster sessions, never game worlds. */
-    static createRoomSession(options) {
-        return new RoomSession(options);
-    }
 }
-const CREATE_ROOM_SESSION = RoomSessionRules.createRoomSession;
-export { CREATE_ROOM_SESSION as createRoomSession };
+
+/** A membership boundary composes fixed-roster sessions, never game worlds. */
+export function createRoomSession(options) {
+    return new RoomSession(options);
+}
 const ROOM_MAGIC = 0x31524d44,
     WIRE_HEADER = 24,
     MAX_EPOCH = 65534;

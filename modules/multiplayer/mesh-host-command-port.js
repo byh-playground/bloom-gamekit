@@ -124,10 +124,10 @@ class MeshHostCommandPort {
         const G = this.#generation;
         // Freeze the recipient list synchronously with the original seal. Serial hashing
         // orders outgoing manifests, but does not await any recipient or repair.
-        const OUTGOING = [];
+        const DELIVERY = new MeshHostCommandPort.#Delivery(this, EPOCH, TICK, ROWS);
         this.#serial = this.#serial
             .then(async () => {
-                if (G !== this.#generation || !OUTGOING.length) {
+                if (G !== this.#generation || !DELIVERY.outgoing.length) {
                     return;
                 }
                 const BYTES = MeshHostCommandPort.#tagged(
@@ -141,7 +141,7 @@ class MeshHostCommandPort {
                 if (G !== this.#generation) {
                     return;
                 }
-                for (const { socket: SOCKET, stream: STREAM, send: SEND } of OUTGOING) {
+                for (const { socket: SOCKET, stream: STREAM, send: SEND } of DELIVERY.outgoing) {
                     if (this.#sessions.get(SOCKET) !== STREAM) {
                         continue;
                     }
@@ -152,35 +152,50 @@ class MeshHostCommandPort {
                 }
             })
             .catch(() => {
-                for (const { socket: SOCKET, stream: STREAM } of OUTGOING) {
+                for (const { socket: SOCKET, stream: STREAM } of DELIVERY.outgoing) {
                     if (this.#sessions.get(SOCKET) === STREAM) {
                         SOCKET.close(1012, 'Mesh manifest invalid');
                     }
                 }
             });
-        return (peer, send) => {
-            if (peer === this.#local) {
+        return DELIVERY.add;
+    }
+
+    static #Delivery = class SealDelivery {
+        outgoing = [];
+        #port;
+        #epoch;
+        #tick;
+        #rows;
+        constructor(port, epoch, tick, rows) {
+            this.#port = port;
+            this.#epoch = epoch;
+            this.#tick = tick;
+            this.#rows = rows;
+        }
+        add = (peer, send) => {
+            if (peer === this.#port.#local) {
                 // Same-tab Worker canonical handoff only, not a player-to-player relay.
-                const EXACT = ROWS.map((row, order) => ({ tick: TICK, ...row, order }));
-                if (!EXACT.length || send(encodeRegionCommands(EPOCH, EXACT))) {
-                    send(encodeRegionCommandSeal(EPOCH, TICK, TICK + 1, EXACT.length));
+                const EXACT = this.#rows.map((row, order) => ({ tick: this.#tick, ...row, order }));
+                if (!EXACT.length || send(encodeRegionCommands(this.#epoch, EXACT))) {
+                    send(encodeRegionCommandSeal(this.#epoch, this.#tick, this.#tick + 1, EXACT.length));
                 }
                 return true;
             }
             const { socket: SOCKET } = peer;
-            const STREAM = this.#sessions.get(SOCKET);
-            if (STREAM?.epoch !== EPOCH || TICK < STREAM.boundary) {
+            const STREAM = this.#port.#sessions.get(SOCKET);
+            if (STREAM?.epoch !== this.#epoch || this.#tick < STREAM.boundary) {
                 return false;
             }
             if (STREAM.queued >= MAX_OUTGOING) {
                 SOCKET.close(1012, 'Mesh transport backlog');
             } else {
                 STREAM.queued++;
-                OUTGOING.push({ socket: SOCKET, stream: STREAM, send });
+                this.outgoing.push({ socket: SOCKET, stream: STREAM, send });
             }
             return true;
         };
-    }
+    };
     receive(peer, request, send) {
         if (request?.type !== this.#prefix + '-repair') {
             return false;

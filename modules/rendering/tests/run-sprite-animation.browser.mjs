@@ -141,6 +141,7 @@ try {
             sprite = CREATE_SPRITE(CTX, REGION, DEFINITION);
             first = sprite.createActor({ clip: 'loop', startedAtMs: 0 });
             second = sprite.createActor({ clip: 'loop', startedAtMs: 50 });
+            CHECK(Object.isFrozen(first) && first.sampleInto === second.sampleInto, 'actors share playback methods');
             const STATS = sprite.stats();
             CHECK(
                 STATS.frameCount === 3 &&
@@ -151,6 +152,24 @@ try {
                 'sprite animation retains no GPU geometry and borrows its atlas region',
             );
             const SAMPLE = {};
+            const LONG = CREATE_SPRITE(CTX, REGION, {
+                ...DEFINITION,
+                frames: DEFINITION.frames.map((frame) => ({ ...frame, durationMs: 0.1 })),
+                clips: { walk: { frames: Array.from({ length: 4096 }, (_, i) => i % 2) } },
+            });
+            const WALKER = LONG.createActor();
+            let boundary = 0;
+            for (let i = 0; i < 4095; i++) {
+                boundary += 0.1;
+            }
+            CHECK(WALKER.sampleInto(boundary, SAMPLE).frameIndex === 1, 'fractional boundary enters the final frame');
+            CHECK(
+                WALKER.sampleInto(boundary - 0.001, SAMPLE).frameIndex === 0,
+                'seek just before a fractional boundary',
+            );
+            WALKER.dispose();
+            CHECK(LONG.stats().actorCount === 0, 'actor lifetime ends without disposing the shared animation');
+            LONG.dispose();
             CHECK(first.sampleInto(-100, SAMPLE).frameIndex === 0, 'negative time clamps to first frame');
             CHECK(first.sampleInto(50, SAMPLE).frameIndex === 1, 'exact frame boundary selects next frame');
             CHECK(first.sampleInto(150, SAMPLE).frameIndex === 0, 'loop wraps on total duration');

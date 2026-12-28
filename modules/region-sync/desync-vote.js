@@ -13,13 +13,13 @@
 //   (먼저 도착한 보고를 기준으로 삼아 채널이 멈추지 않게 합니다)
 
 export function createDesyncVote(...args) {
-    return new DesyncVote().open(...args);
+    return new DesyncVote(...args);
 }
 class DesyncVote {
     #retainTicks;
     #byTick;
     #decided;
-    open({ retainTicks = 4 } = {}) {
+    constructor({ retainTicks = 4 } = {}) {
         this.#retainTicks = retainTicks;
 
         if (!Number.isSafeInteger(this.#retainTicks) || this.#retainTicks < 1) {
@@ -28,14 +28,12 @@ class DesyncVote {
         this.#byTick = new Map(); // tick -> Map(peerId -> hash)
         this.#decided = new Map(); // tick -> verdict
 
-        return {
-            // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
-            // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
-            report: this.#report,
-            verdict: this.#verdict,
-            forget: this.#forget,
-            clear: this.#clear,
-        };
+        // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
+        // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
+        this.report = this.#report;
+        this.verdict = this.#verdict;
+        this.forget = this.#forget;
+        this.clear = this.#clear;
     }
     #prune(latestTick) {
         for (const TICK of this.#byTick.keys()) {

@@ -89,6 +89,7 @@ jobs:
                       exit 0
                   fi
                   export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
+                  timeout 90s node modules/rendering/tests/run-sprite-animation.browser.mjs
                   timeout 180s node project/tests/browser.e2e.mjs
             - name: Verify simulation host adapters when changed
               shell: bash

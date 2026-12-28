@@ -196,7 +196,7 @@ export const EXPLORER_STYLE = `
 `;
 
 export function createExplorerUI(options, ...args) {
-    return new ExplorerUI().open(options, ...args);
+    return new ExplorerUI(options, ...args);
 }
 class ExplorerUI {
     #map;
@@ -214,7 +214,7 @@ class ExplorerUI {
     #camera;
     #buttons;
     #miniNodes;
-    open({ map, text, explorer, onLocate, onFit }) {
+    constructor({ map, text, explorer, onLocate, onFit }) {
         this.#map = map;
         this.#text = text;
         this.#explorer = explorer;
@@ -246,12 +246,10 @@ class ExplorerUI {
         this.#buttons = new Map();
         this.#miniNodes = new Map();
 
-        return {
-            configure: this.#configure,
-            applyView: this.#applyView,
-            refresh: this.#refresh,
-            obstacles: this.#obstacles,
-        };
+        this.configure = this.#configure;
+        this.applyView = this.#applyView;
+        this.refresh = this.#refresh;
+        this.obstacles = this.#obstacles;
     }
     #configure = (layout, size) => {
         this.#svg.setAttribute('viewBox', ['0', '0', layout.width, layout.height].join(' '));

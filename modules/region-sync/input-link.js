@@ -37,7 +37,7 @@ const RESERVATION_STATUS = new Set([
 ]);
 
 function createWire(session, maxPacketBytes, ...args) {
-    return new RegionWire().open(session, maxPacketBytes, ...args);
+    return new RegionWire(session, maxPacketBytes, ...args);
 }
 class RegionWire {
     #session;
@@ -45,7 +45,7 @@ class RegionWire {
     #codec;
     #group;
     #header;
-    open(session, maxPacketBytes) {
+    constructor(session, maxPacketBytes) {
         this.#session = session;
 
         this.#limits = this.#session.limits;
@@ -66,13 +66,11 @@ class RegionWire {
         // Validate identifiers before the first irreversible seal.
         this.#codec.encode(this.#header);
 
-        return {
-            input: this.#input,
-            readInput: this.#readInput,
-            batch: this.#batch,
-            reservation: this.#reservation,
-            readServer: this.#readServer,
-        };
+        this.input = this.#input;
+        this.readInput = this.#readInput;
+        this.batch = this.#batch;
+        this.reservation = this.#reservation;
+        this.readServer = this.#readServer;
     }
     #unpack(data, length, alternateLength) {
         const FRAME = this.#codec.decode(data);

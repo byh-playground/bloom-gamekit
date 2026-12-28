@@ -48,13 +48,13 @@ const CHANNEL_LABELS = ['inputs', 'control', 'app'];
 
 /** 방 하나의 수명 동안 같은 서명 키를 유지해, 신호 전달자를 다시 만들어도 상대가 기억하는 id가 바뀌지 않게 합니다. */
 function createMemoryIdentity(...args) {
-    return new MemoryIdentity().open(...args);
+    return new MemoryIdentity(...args);
 }
 class MemoryIdentity {
     #secret;
     #id;
     #released;
-    open() {
+    constructor() {
         this.#secret = new Uint8Array(32);
         let valid = false;
         for (let attempt = 0; attempt < 16 && !valid; attempt++) {
@@ -67,12 +67,11 @@ class MemoryIdentity {
         }
         this.#id = nostrToHex(nostrPublicKey(this.#secret));
         this.#released = false;
-        return {
-            id: this.#id,
-            // 전달자가 닫힐 때 부르는 close는 키를 지우지 않습니다. 키는 방이 닫힐 때만 지웁니다.
-            capability: this.#capability,
-            release: this.#release,
-        };
+
+        this.id = this.#id;
+        // 전달자가 닫힐 때 부르는 close는 키를 지우지 않습니다. 키는 방이 닫힐 때만 지웁니다.
+        this.capability = this.#capability;
+        this.release = this.#release;
     }
     #capability = () => {
         const OWNER = this;

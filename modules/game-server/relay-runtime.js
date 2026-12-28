@@ -1,6 +1,6 @@
 // Sockets, routing, and concrete game rules are injected by the consumer.
 export function createRelayRuntime(...args) {
-    return new RelayRuntime().open(...args);
+    return new RelayRuntime(...args);
 }
 class RelayRuntime {
     #createCore;
@@ -11,7 +11,7 @@ class RelayRuntime {
     #core;
     #timer;
     #closed;
-    open({ createCore, tickMs, onError = () => {}, schedule = setInterval, cancel = clearInterval } = {}) {
+    constructor({ createCore, tickMs, onError = () => {}, schedule = setInterval, cancel = clearInterval } = {}) {
         this.#createCore = createCore;
         this.#tickMs = tickMs;
         this.#onError = onError;
@@ -25,11 +25,9 @@ class RelayRuntime {
         this.#timer = null;
         this.#closed = false;
 
-        return {
-            connect: this.#connect,
-            inspect: this.#getCore,
-            close: this.#close,
-        };
+        this.connect = this.#connect;
+        this.inspect = this.#getCore;
+        this.close = this.#close;
     }
     #stopTimer() {
         if (this.#timer !== null) {

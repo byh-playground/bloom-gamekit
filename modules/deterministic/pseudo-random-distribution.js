@@ -401,115 +401,154 @@ export class PseudoRandomDistribution {
     }
 
     #createRollJobCursor(progress) {
-        const TOKEN = {};
-        this.#activeJob = TOKEN;
-        const TOTAL_TRIALS = progress.totalTrials;
-        let processedTrials = progress.processedTrials;
-        let remainingTrials = progress.remainingTrials;
-        let successes = progress.successes;
-        let closed = false;
-        let terminalStepPending = remainingTrials === 0;
-        let finalState = null;
+        const JOB = new PseudoRandomDistribution.#RollJob(this, progress);
+        if (!JOB.done) {
+            this.#activeJob = JOB;
+        }
+        return JOB;
+    }
 
-        const MAKE_STATE = () =>
-            Object.freeze({
-                version: 1,
-                totalTrials: TOTAL_TRIALS,
-                processedTrials,
-                remainingTrials,
-                successes,
-                distributionState: this.#captureState(),
-                rngState: PseudoRandomDistributionRules.captureRandomState(this.#rng),
-            });
-        const ASSERT_ACTIVE = () => {
-            this.#assertOpen();
-            if (closed || this.#activeJob !== TOKEN) {
-                throw new Error('PseudoRandomDistribution job is no longer active');
+    // PRD의 난수·분포를 복제하지 않고 진행 중인 작업 하나만 접근합니다.
+    static #RollJob = class RollJob {
+        #owner;
+        #totalTrials;
+        #processedTrials;
+        #remainingTrials;
+        #successes;
+        #disposed = false;
+        #terminalStepPending;
+        #finalState = null;
+
+        // 기존 열거 가능한 진행 속성을 유지하며 getter 구현은 작업 간에 공유합니다.
+        static #counters = {
+            done: {
+                enumerable: true,
+                get() {
+                    return this.#remainingTrials === 0;
+                },
+            },
+            processedTrials: {
+                enumerable: true,
+                get() {
+                    return this.#processedTrials;
+                },
+            },
+            remainingTrials: {
+                enumerable: true,
+                get() {
+                    return this.#remainingTrials;
+                },
+            },
+            successes: {
+                enumerable: true,
+                get() {
+                    return this.#successes;
+                },
+            },
+        };
+
+        constructor(owner, progress) {
+            this.#owner = owner;
+            this.#totalTrials = progress.totalTrials;
+            this.#processedTrials = progress.processedTrials;
+            this.#remainingTrials = progress.remainingTrials;
+            this.#successes = progress.successes;
+            this.#terminalStepPending = this.#remainingTrials === 0;
+            if (this.#terminalStepPending) {
+                this.#finish();
             }
-        };
-        const RELEASE = () => {
-            if (this.#activeJob === TOKEN) {
-                this.#activeJob = null;
-            }
-        };
-        const FINISH = () => {
-            RELEASE();
-            finalState = MAKE_STATE();
-        };
-        if (remainingTrials === 0) {
-            FINISH();
+            Object.defineProperties(this, RollJob.#counters);
+            Object.freeze(this);
         }
 
-        return Object.freeze({
-            step: (maxUnits) => {
-                if (closed) {
-                    throw new Error('PseudoRandomDistribution job is disposed');
-                }
-                integer(maxUnits, 'maxUnits', 1, MAX_SAFE_INTEGER);
-                if (remainingTrials === 0) {
-                    const UNITS_USED = terminalStepPending ? 1 : 0;
-                    terminalStepPending = false;
-                    return Object.freeze({
-                        done: true,
-                        unitsUsed: UNITS_USED,
-                        processedTrials,
-                        remainingTrials,
-                        successes,
-                    });
-                }
-                ASSERT_ACTIVE();
-                const RESULT = this.#consumeTrials(remainingTrials, maxUnits, true);
-                if (RESULT.trialsConsumed < 1 || RESULT.unitsUsed < 1) {
-                    throw new Error('PseudoRandomDistribution job step made no progress');
-                }
-                processedTrials += RESULT.trialsConsumed;
-                remainingTrials -= RESULT.trialsConsumed;
-                successes += RESULT.successes;
-                const DONE = remainingTrials === 0;
-                if (DONE) {
-                    terminalStepPending = false;
-                    FINISH();
-                }
-                return Object.freeze({
-                    done: DONE,
-                    unitsUsed: RESULT.unitsUsed,
-                    processedTrials,
-                    remainingTrials,
-                    successes,
-                });
-            },
-            capture: () => {
-                if (closed) {
-                    throw new Error('PseudoRandomDistribution job is disposed');
-                }
-                if (finalState) {
-                    return finalState;
-                }
-                ASSERT_ACTIVE();
-                return MAKE_STATE();
-            },
-            dispose: () => {
-                if (closed) {
-                    return;
-                }
-                RELEASE();
-                closed = true;
-                finalState = null;
-            },
-            get done() {
-                return remainingTrials === 0;
-            },
-            get processedTrials() {
-                return processedTrials;
-            },
-            get remainingTrials() {
-                return remainingTrials;
-            },
-            get successes() {
-                return successes;
-            },
-        });
-    }
+        #snapshot() {
+            return Object.freeze({
+                version: 1,
+                totalTrials: this.#totalTrials,
+                processedTrials: this.#processedTrials,
+                remainingTrials: this.#remainingTrials,
+                successes: this.#successes,
+                distributionState: this.#owner.#captureState(),
+                rngState: PseudoRandomDistributionRules.captureRandomState(this.#owner.#rng),
+            });
+        }
+
+        #assertLive() {
+            if (this.#disposed) {
+                throw new Error('PseudoRandomDistribution job is disposed');
+            }
+        }
+
+        #assertActive() {
+            this.#owner?.#assertOpen();
+            if (this.#owner?.#activeJob !== this) {
+                throw new Error('PseudoRandomDistribution job is no longer active');
+            }
+        }
+
+        #release() {
+            if (this.#owner?.#activeJob === this) {
+                this.#owner.#activeJob = null;
+            }
+            this.#owner = null;
+        }
+
+        #finish() {
+            try {
+                this.#finalState = this.#snapshot();
+            } finally {
+                this.#release();
+            }
+        }
+
+        #progress(unitsUsed) {
+            return Object.freeze({
+                done: this.#remainingTrials === 0,
+                unitsUsed,
+                processedTrials: this.#processedTrials,
+                remainingTrials: this.#remainingTrials,
+                successes: this.#successes,
+            });
+        }
+
+        // 스케줄러에 메서드만 넘겨도 동일한 작업을 재개합니다.
+        step = (maxUnits) => {
+            this.#assertLive();
+            integer(maxUnits, 'maxUnits', 1, MAX_SAFE_INTEGER);
+            if (this.#remainingTrials === 0) {
+                const UNITS_USED = this.#terminalStepPending ? 1 : 0;
+                this.#terminalStepPending = false;
+                return this.#progress(UNITS_USED);
+            }
+            this.#assertActive();
+            const RESULT = this.#owner.#consumeTrials(this.#remainingTrials, maxUnits, true);
+            if (RESULT.trialsConsumed < 1 || RESULT.unitsUsed < 1) {
+                throw new Error('PseudoRandomDistribution job step made no progress');
+            }
+            this.#processedTrials += RESULT.trialsConsumed;
+            this.#remainingTrials -= RESULT.trialsConsumed;
+            this.#successes += RESULT.successes;
+            if (this.#remainingTrials === 0) {
+                this.#finish();
+            }
+            return this.#progress(RESULT.unitsUsed);
+        };
+
+        capture = () => {
+            this.#assertLive();
+            if (this.#finalState) {
+                return this.#finalState;
+            }
+            this.#assertActive();
+            return this.#snapshot();
+        };
+
+        dispose = () => {
+            this.#release();
+            this.#disposed = true;
+            this.#finalState = null;
+        };
+    };
 
     #captureState() {
         return Object.freeze({

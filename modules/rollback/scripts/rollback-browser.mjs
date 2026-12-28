@@ -114,23 +114,18 @@ try {
         let allowed = true;
         let polls = 0;
         let renders = 0;
-        const SESSION = {
-            inputSize: 1,
-            profile: {
-                tickRate: 20,
-                maxCatchupSteps: 5,
-            },
-            metrics: {
-                pace: 1,
-            },
-            closed: false,
-            resimulating: false,
+        class ClockSession {
+            inputSize = 1;
+            profile = { tickRate: 20, maxCatchupSteps: 5 };
+            metrics = { pace: 1 };
+            closed = false;
+            resimulating = false;
             poll() {
                 polls++;
                 if (this.resimulating) {
                     this.resimulating = false;
                 }
-            },
+            }
             advance() {
                 if (clock !== 250) {
                     throw Error('frame clock');
@@ -139,8 +134,9 @@ try {
                     status: 'advanced',
                     tick: ++tick,
                 };
-            },
-        };
+            }
+        }
+        const SESSION = new ClockSession();
         const LOOP = CREATE_LOOP({
             session: SESSION,
             beforeFrame: (t) => {

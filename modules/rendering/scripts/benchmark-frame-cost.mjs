@@ -34,13 +34,14 @@ try {
             const WIDTH = 1280,
                 HEIGHT = 720;
             const MEDIAN = (values) => values.slice().sort((a, b) => a - b)[values.length >> 1];
-            const RANDOM = (() => {
-                let seed = 12345;
-                return () => {
-                    seed = (seed * 1664525 + 1013904223) >>> 0;
-                    return seed / 4294967296;
-                };
-            })();
+            class BenchmarkRandom {
+                #seed = 12345;
+                next() {
+                    this.#seed = (this.#seed * 1664525 + 1013904223) >>> 0;
+                    return this.#seed / 4294967296;
+                }
+            }
+            const RANDOM = new BenchmarkRandom();
             const CANVAS = document.createElement('canvas');
             CANVAS.width = WIDTH;
             CANVAS.height = HEIGHT;
@@ -112,12 +113,12 @@ try {
             });
             const SPRITE = SPRITES.createActor({ clip: 'still' });
             const PLACES = (count, size) =>
-                Array.from({ length: count }, () => [RANDOM() * (WIDTH - size), RANDOM() * (HEIGHT - size)]);
+                Array.from({ length: count }, () => [RANDOM.next() * (WIDTH - size), RANDOM.next() * (HEIGHT - size)]);
             const POLYGONS = PLACES(400, 60).map(([x, y]) => ({
                 x,
                 y,
-                sides: 5 + Math.floor(RANDOM() * 3),
-                hue: Math.floor(RANDOM() * 360),
+                sides: 5 + Math.floor(RANDOM.next() * 3),
+                hue: Math.floor(RANDOM.next() * 360),
             }));
             const STRINGS = PLACES(300, 120);
             const GROUPS = PLACES(40, 160);

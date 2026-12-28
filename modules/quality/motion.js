@@ -632,22 +632,21 @@ const MAX_REASON = 16;
 const FINITE = Number.isFinite;
 
 function finding(name, ...args) {
-    return new MotionFinding().open(name, ...args);
+    return new MotionFinding(name, ...args);
 }
 class MotionFinding {
     #row;
     #fail;
     #missing;
-    open(name) {
+    constructor(name) {
         this.#row = { name, status: 'unmeasured', samples: 0, issues: [] };
         this.#fail = false;
         this.#missing = false;
-        return {
-            row: this.#row,
-            observe: this.#observe,
-            issue: this.#issue,
-            finish: this.#finish,
-        };
+
+        this.row = this.#row;
+        this.observe = this.#observe;
+        this.issue = this.#issue;
+        this.finish = this.#finish;
     }
     #observe = () => {
         this.#row.samples++;

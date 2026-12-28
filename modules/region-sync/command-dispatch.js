@@ -1,7 +1,7 @@
 // A short queue of uncommitted input. The consumer owns the clock, safe
 // execution deadline, and one synchronous commit-and-send operation.
 export function createRegionCommandDispatcher(...args) {
-    return new RegionCommandDispatcher().open(...args);
+    return new RegionCommandDispatcher(...args);
 }
 class RegionCommandDispatcher {
     #dispatch;
@@ -33,7 +33,7 @@ class RegionCommandDispatcher {
     #maxWait;
     #flushes;
     #batched;
-    open({
+    constructor({
         dispatch,
         now = () => performance.now(),
         schedule = setTimeout,
@@ -99,13 +99,12 @@ class RegionCommandDispatcher {
         this.#flushes = 0;
         this.#batched = 0;
 
-        return Object.freeze({
-            enqueue: this.#enqueue,
-            flush: this.#flush,
-            sample: this.#sampleAction,
-            snapshot: this.#snapshot,
-            close: this.#close,
-        });
+        this.enqueue = this.#enqueue;
+        this.flush = this.#flush;
+        this.sample = this.#sampleAction;
+        this.snapshot = this.#snapshot;
+        this.close = this.#close;
+        Object.freeze(this);
     }
     #sample(at) {
         const ELAPSED = at - this.#sampleAt;

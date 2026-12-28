@@ -161,7 +161,7 @@ const result = this.unitSpatial.queryCircle(x, y, r, out, StrategySim.spatialGro
 - 질의는 덮는 칸 수 + 후보 수에 비례합니다. 후보가 많은 질의는 `out`에 쓰는 비용이 지배적입니다.
 - JS 배열 `out`은 질의마다 `length = 0`으로 비우는데, V8은 길이를 0으로 만든 배열의 저장 공간을 놓으므로 다시 `push`할 때 새로 할당합니다(40개 결과를 채울 때 약 0.5KB). 매 틱 수천 번 질의하는 충돌 경로는 항목 수만큼 잡아 둔 `Int32Array`에 `queryRectInto`로 받으면 할당이 없습니다(contact-solver 300몸 행군 측정: `separate` 틱당 3.1MB → 0.04MB, 남은 것은 geometry 호출, 릴리스 노트 v0.55.0).
 - `clear`는 사용한 칸 목록의 길이를 0으로 만들지 않고 개수만 되돌립니다(같은 이유). `usedCells`는 읽을 때 길이를 맞춥니다.
-- 메모리: 칸 배열 `cellTotal + 1`개 슬롯(쓴 칸만 버킷 배열), `touched` 바이트 배열 하나, `track: 'index'`면 항목 번호 최댓값 크기의 Int32Array 2개(`groups`가 있으면 2개 더). `BoundsGrid`는 id 최댓값 크기의 Float64Array 4개와 Int32Array 1개입니다.
+- 메모리: 칸 배열 `cellTotal + 1`개 슬롯(쓴 칸만 버킷 배열), `touched` 바이트 배열 하나, `track: 'index'`면 항목 번호 최댓값 크기의 Int32Array 2개(`groups`가 있으면 2개 더). `BoundsGrid`는 id 최댓값 크기의 Float64Array 4개와 Int32Array 1개를 둡니다. 버킷은 격자별로 공유하는 두 Uint32Array에 id와 다음 위치를 기록합니다. 전체·부분 목록별로 칸마다 끝 위치 4바이트를 두고 마지막 칸에는 큰 상자를 넣습니다. 실제로 들어간 항목 수와 겹친 칸 수, 부분 목록 참여 수에 따라 저장소가 두 배씩 자라며, `clear` 후에도 최대 용량을 유지합니다.
 - `out` 배열은 호출마다 덮어씁니다. 중첩 질의에는 서로 다른 `out`을 쓰고, 결과를 오래 들고 있으려면 복사하세요. `cellItems`·`itemsInCellOrder`의 결과와 `usedCells`는 내부 배열이거나 그 복사라 수정하지 않습니다.
 - 숫자 좌표만 받습니다. `track: 'index'` 항목과 `BoundsGrid`의 `id`는 0..2^24-1 정수여야 합니다(아니면 `RangeError`). 번호 크기만큼 typed array가 커지므로 0부터 촘촘한 번호가 맞습니다.
 - 알 수 없는 옵션·잘못된 값은 만들 때 던집니다.

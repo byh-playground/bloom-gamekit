@@ -51,7 +51,7 @@ const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 /** 게임 구조를 가정하지 않는 값 ↔ bytes capability. Core는 이 모듈에 의존하지 않는다. */
 export function createValueCodec(...args) {
-    return new ValueCodec().open(...args);
+    return new ValueCodec(...args);
 }
 class ValueCodec {
     #format;
@@ -66,7 +66,7 @@ class ValueCodec {
     #encoding;
     #stringCache;
     #cachedStringBytes;
-    open({
+    constructor({
         format = 'binary',
         maxBytes = 16 * 1024 * 1024,
         maxDepth = 128,
@@ -109,12 +109,11 @@ class ValueCodec {
 
         /** `out`(ByteBuffer) 끝에 이어 쓰고 `out`을 돌려줍니다. 결과 bytes는 encode와 같고 새 배열을 만들지 않습니다. */
 
-        return Object.freeze({
-            format: this.#format,
-            encode: this.#encode,
-            encodeInto: this.#encodeInto,
-            decode: this.#decode,
-        });
+        this.format = this.#format;
+        this.encode = this.#encode;
+        this.encodeInto = this.#encodeInto;
+        this.decode = this.#decode;
+        Object.freeze(this);
     }
     #keysOf(value) {
         const KEYS = Object.keys(value);

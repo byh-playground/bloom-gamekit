@@ -170,12 +170,114 @@ class DomainOwnership {
         }
         const VALUE = FIRST.argument;
         return (
-            VALUE?.type === 'NewExpression' ||
+            (VALUE?.type === 'NewExpression' &&
+                !['Number', 'Boolean', 'String', 'Object', 'Array'].includes(VALUE.callee.name)) ||
             (VALUE?.type === 'CallExpression' &&
                 VALUE.callee.type === 'MemberExpression' &&
                 VALUE.callee.object.type === 'NewExpression' &&
                 VALUE.callee.property.name === 'open')
         );
+    }
+
+    static callable(node) {
+        return ['FunctionExpression', 'ArrowFunctionExpression'].includes(node?.type);
+    }
+
+    static mutates(ref) {
+        if (ref.isWrite() && !ref.init) {
+            return true;
+        }
+        let target = ref.identifier;
+        while (target.parent.type === 'MemberExpression' && target.parent.object === target) {
+            target = target.parent;
+        }
+        const PARENT = target.parent;
+        if (
+            PARENT.type === 'CallExpression' &&
+            PARENT.callee === target &&
+            target.object === ref.identifier &&
+            ['push', 'pop', 'shift', 'unshift', 'splice', 'fill', 'copyWithin'].includes(target.property.name) &&
+            ref.resolved.defs.some((def) => def.node.init?.type === 'ArrayExpression')
+        ) {
+            return true;
+        }
+        return (
+            target !== ref.identifier &&
+            ((PARENT.type === 'AssignmentExpression' && PARENT.left === target) ||
+                PARENT.type === 'UpdateExpression' ||
+                (PARENT.type === 'UnaryExpression' && PARENT.operator === 'delete'))
+        );
+    }
+
+    static checkReturned(context, result, factory) {
+        if (!result) {
+            return;
+        }
+        if (result.type === 'ConditionalExpression') {
+            DomainOwnership.checkReturned(context, result.consequent, factory);
+            DomainOwnership.checkReturned(context, result.alternate, factory);
+            return;
+        }
+        if (result.type === 'Identifier') {
+            const VAR = context.sourceCode.getScope(result).set.get(result.name);
+            const DEF = VAR?.defs[0];
+            if (DEF?.parent?.kind === 'const' && DEF.node.init && DEF.node.init.range[0] < result.range[0]) {
+                DomainOwnership.checkReturned(context, DEF.node.init, factory);
+            }
+            return;
+        }
+        const TARGET =
+            result.type === 'CallExpression' &&
+            result.callee.object?.name === 'Object' &&
+            result.callee.property?.name === 'freeze'
+                ? result.arguments[0]
+                : result;
+        const METHODS = TARGET?.type === 'ObjectExpression' ? TARGET.properties.map((item) => item.value) : [TARGET];
+        for (const METHOD of METHODS) {
+            if (!DomainOwnership.callable(METHOD)) {
+                continue;
+            }
+            const CAPTURED = context.sourceCode.getScope(METHOD).through.some((ref) => {
+                const BINDING = ref.resolved?.scope.block;
+                return (
+                    BINDING &&
+                    ref.resolved.defs.some(
+                        (def) =>
+                            (def.type === 'Parameter' && ref.isWrite()) ||
+                            (def.type === 'Variable' && def.node.init?.type !== 'ThisExpression'),
+                    ) &&
+                    BINDING.range[0] >= factory.range[0] &&
+                    BINDING.range[1] <= factory.range[1] &&
+                    DomainOwnership.mutates(ref)
+                );
+            });
+            if (CAPTURED) {
+                context.report({ node: METHOD, messageId: 'owner' });
+                return;
+            }
+        }
+    }
+
+    static inspectWrite(context, target) {
+        if (target?.type !== 'MemberExpression' || target.object.type !== 'ThisExpression') {
+            return;
+        }
+        const METHOD = context.sourceCode
+            .getAncestors(target)
+            .findLast((node) => node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration');
+        const OBJ = METHOD?.parent?.parent;
+        if (OBJ?.type !== 'ObjectExpression') {
+            return;
+        }
+        const KEY = target.computed ? target.property.value : target.property.name;
+        if (
+            KEY &&
+            OBJ.properties.some(
+                (item) => item.type === 'Property' && !item.method && (item.key.name ?? item.key.value) === KEY,
+            )
+        ) {
+            context.report({ node: target, messageId: 'owner' });
+        }
     }
 
     static check(context, program) {
@@ -211,7 +313,32 @@ const DOMAIN_OWNERSHIP = {
         },
     },
     create(context) {
-        return { Program: (node) => DomainOwnership.check(context, node) };
+        return {
+            Program: (node) => DomainOwnership.check(context, node),
+            AssignmentExpression: (node) => DomainOwnership.inspectWrite(context, node.left),
+            UpdateExpression: (node) => DomainOwnership.inspectWrite(context, node.argument),
+            CallExpression(node) {
+                if (DomainOwnership.callable(node.callee) && node.callee.body.type !== 'BlockStatement') {
+                    DomainOwnership.checkReturned(context, node.callee.body, node.callee);
+                }
+            },
+            ReturnStatement(node) {
+                if (!node.argument) {
+                    return;
+                }
+                const FN = context.sourceCode
+                    .getAncestors(node)
+                    .findLast((item) => DomainOwnership.callable(item) || item.type === 'FunctionDeclaration');
+                if (
+                    FN &&
+                    (FN.parent.callee === FN ||
+                        FN.parent.type === 'MethodDefinition' ||
+                        FN.parent.type === 'PropertyDefinition')
+                ) {
+                    DomainOwnership.checkReturned(context, node.argument, FN);
+                }
+            },
+        };
     },
 };
 
