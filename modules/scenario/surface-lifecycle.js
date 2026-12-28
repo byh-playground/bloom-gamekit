@@ -80,7 +80,6 @@ class ScenarioSurface {
         return { mount: this.#mount, dispose: this.#dispose };
     }
     #mount = ({ container, scene, active = false } = {}) => {
-        const OWNER = this;
         if (this.#disposed) {
             throw new Error('scenario surface is disposed');
         }
@@ -98,71 +97,122 @@ class ScenarioSurface {
             this.#surface = CREATED;
         }
 
+        return new ScenarioMount(this.#surface, this.#prepare, active).attach(container, scene, this);
+    };
+
+    replace(handle) {
+        const PREVIOUS = this.#current;
+        // Aborting the previous mount can synchronously request another scene.
+        this.#current = handle;
+        PREVIOUS?.dispose();
+    }
+    owns(handle) {
+        return this.#current === handle;
+    }
+    get empty() {
+        return this.#current === null;
+    }
+    release(handle) {
+        if (!this.owns(handle)) {
+            return false;
+        }
+        this.#current = null;
+        return true;
+    }
+    #dispose = () => {
+        if (this.#disposed) {
+            return;
+        }
+        this.#disposed = true;
         const SURFACE = this.#surface;
-        const CONTROLLER = new AbortController();
-        const SIGNAL = CONTROLLER.signal;
-        let run;
-        let playing = false;
-        let prepared = false;
-        let firstFrame = false;
-        let visibility;
-        const PRESENTATION = createPresentationSignal(() => {
-            firstFrame = true;
-            reveal();
-        });
-
-        function restoreVisibility() {
-            if (visibility) {
-                SURFACE.element.style.setProperty('visibility', visibility.value, visibility.priority);
-                visibility = null;
-            }
+        this.#surface = this.#createSurface = this.#prepare = null;
+        try {
+            this.#current?.dispose();
+        } finally {
+            SURFACE?.dispose?.();
         }
+    };
+}
 
-        function reveal() {
-            if (!visibility || !firstFrame || !prepared || SIGNAL.aborted || OWNER.#current !== HANDLE) {
-                return;
-            }
-            restoreVisibility();
-            PRESENTATION.finish(true);
+// Each attachment can outlive its successor while an asynchronous prepare settles.
+class ScenarioMount {
+    #controller = new AbortController();
+    #surface;
+    #prepare;
+    #active;
+    #host;
+    #handle;
+    #run;
+    #playing = false;
+    #prepared = false;
+    #firstFrame = false;
+    #visibility;
+    #presentation = createPresentationSignal(() => {
+        this.#firstFrame = true;
+        this.#reveal();
+    });
+
+    constructor(surface, prepare, active) {
+        this.#surface = surface;
+        this.#prepare = prepare;
+        this.#active = active;
+    }
+
+    #restoreVisibility() {
+        if (this.#visibility) {
+            this.#surface.element.style.setProperty('visibility', this.#visibility.value, this.#visibility.priority);
+            this.#visibility = null;
         }
-
-        function sync() {
-            if (!run || SIGNAL.aborted || playing === active) {
-                return;
-            }
-            if (active) {
-                run.play();
-            } else {
-                run.pause();
-            }
-            playing = active;
+    }
+    #reveal() {
+        if (
+            !this.#visibility ||
+            !this.#firstFrame ||
+            !this.#prepared ||
+            this.#controller.signal.aborted ||
+            !this.#host.owns(this.#handle)
+        ) {
+            return;
         }
-
-        function setActive(nextActive) {
-            active = nextActive;
-            sync();
+        this.#restoreVisibility();
+        this.#presentation.finish(true);
+    }
+    #sync() {
+        if (!this.#run || this.#controller.signal.aborted || this.#playing === this.#active) {
+            return;
         }
-
-        function disposeMount() {
-            const RUN = run;
-            run = null;
-            const WAS_CURRENT = OWNER.#current === HANDLE;
-            if (WAS_CURRENT) {
-                OWNER.#current = null;
-            }
-            restoreVisibility();
-            PRESENTATION.finish(false);
-            CONTROLLER.abort();
-            try {
-                if (WAS_CURRENT && !OWNER.#current) {
-                    SURFACE.element.remove();
-                }
-            } finally {
-                RUN?.dispose?.();
-            }
+        if (this.#active) {
+            this.#run.play();
+        } else {
+            this.#run.pause();
         }
-
-        const HANDLE = createMountHandle(setActive, disposeMount, PRESENTATION.presented);
+        this.#playing = this.#active;
+    }
+    #setActive = (active) => {
+        this.#active = active;
+        this.#sync();
+    };
+    #dispose = () => {
+        const RUN = this.#run;
+        this.#run = null;
+        const WAS_CURRENT = this.#host.release(this.#handle);
+        this.#restoreVisibility();
+        this.#presentation.finish(false);
+        this.#controller.abort();
+        try {
+            if (WAS_CURRENT && this.#host.empty) {
+                this.#surface.element.remove();
+            }
+        } finally {
+            RUN?.dispose?.();
+        }
+    };
+    attach(container, scene, host) {
+        this.#host = host;
+        const SIGNAL = this.#controller.signal;
+        const SURFACE = this.#surface;
+        const HANDLE = createMountHandle(this.#setActive, this.#dispose, this.#presentation.presented);
+        this.#handle = HANDLE;
         const CANCELLED = new Promise((resolve) => {
             SIGNAL.addEventListener('abort', () => resolve(false), { once: true });
         });
@@ -174,23 +224,23 @@ class ScenarioSurface {
                 surface: SURFACE,
                 scene,
                 signal: SIGNAL,
-                present: PRESENTATION.present,
+                present: this.#presentation.present,
             });
             if (SIGNAL.aborted) {
                 PREPARED_RUN?.dispose?.();
                 return false;
             }
-            run = PREPARED_RUN;
+            this.#run = PREPARED_RUN;
             if (
-                typeof run?.play !== 'function' ||
-                typeof run.pause !== 'function' ||
-                typeof run.dispose !== 'function'
+                typeof this.#run?.play !== 'function' ||
+                typeof this.#run.pause !== 'function' ||
+                typeof this.#run.dispose !== 'function'
             ) {
                 throw new TypeError('scenario surface run play/pause/dispose');
             }
-            sync();
-            prepared = true;
-            reveal();
+            this.#sync();
+            this.#prepared = true;
+            this.#reveal();
             return !SIGNAL.aborted;
         });
         HANDLE.ready = Promise.race([PREPARED, CANCELLED]).catch((error) => {
@@ -201,14 +251,11 @@ class ScenarioSurface {
             }
             throw error;
         });
-        const PREVIOUS = this.#current;
-        // Aborting the previous mount can synchronously request another scene.
-        this.#current = HANDLE;
         try {
-            PREVIOUS?.dispose();
+            host.replace(HANDLE);
             if (!SIGNAL.aborted) {
                 const STYLE = SURFACE.element.style;
-                visibility = {
+                this.#visibility = {
                     value: STYLE.getPropertyValue('visibility'),
                     priority: STYLE.getPropertyPriority('visibility'),
                 };
@@ -224,18 +271,5 @@ class ScenarioSurface {
             throw error;
         }
         return HANDLE;
-    };
-    #dispose = () => {
-        if (this.#disposed) {
-            return;
-        }
-        this.#disposed = true;
-        const SURFACE = this.#surface;
-        this.#surface = this.#createSurface = this.#prepare = null;
-        try {
-            this.#current?.dispose();
-        } finally {
-            SURFACE?.dispose?.();
-        }
-    };
+    }
 }
