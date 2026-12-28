@@ -1,4 +1,39 @@
 // Shared vector paint layout and fragment evaluation for native streams and ordered mesh/paint batches.
+
+class VectorShader {
+    // Posed sprites move on the GPU, so their clip is tested per fragment against the batch's edge planes; every
+    // other vertex was clipped on the CPU and passes this test trivially.
+    static vectorFragmentShader(planes, meshes = false) {
+        const PLANES = planes
+            ? `varying highp vec2 v_position; uniform vec3 u_planes[${planes}]; uniform int u_planeCount;`
+            : '';
+        const CLIP = planes
+            ? `for(int i=0;i<${planes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}`
+            : '';
+        const MESH = meshes
+            ? 'if(v_paint.z< -0.5){if(u_depthWrite>0.5&&v_color.a<=0.0)discard;gl_FragColor=v_color;return;}'
+            : '';
+        return `precision mediump float; precision mediump sampler2DArray; uniform sampler2DArray u_texture;uniform float u_depthWrite;
+${VECTOR_FRAGMENT_VARYINGS}${PLANES}
+float radialParameter(vec2 q){
+  vec2 d=v_radial.xy;float r0=v_radial.z,dr=v_radial.w;
+  float a=dot(d,d)-dr*dr,b=-2.0*(dot(q,d)+r0*dr),c=dot(q,q)-r0*r0;
+  if(abs(a)<0.000001){if(abs(b)<0.000001)return -10000.0;float t=-c/b;return r0+dr*t>0.0?t:-10000.0;}
+  float discriminant=b*b-4.0*a*c;if(discriminant<0.0)return -10000.0;
+  float root=sqrt(max(discriminant,0.0)),t0=(-b-root)/(2.0*a),t1=(-b+root)/(2.0*a),chosen=-10000.0;
+  if(r0+dr*t0>0.0)chosen=t0;if(r0+dr*t1>0.0)chosen=max(chosen,t1);return chosen;
+}
+${PRIMITIVE_OUTSIDE}
+void main(){${CLIP}${MESH}if(v_paint.z>4.5){if(primitiveOutside(v_uv,v_radial,v_rect)||(u_depthWrite>0.5&&v_color.a<=0.0))discard;gl_FragColor=vec4(v_color.rgb*v_color.a,v_color.a);return;}
+if(v_paint.z>1.5&&v_paint.z<2.5)discard;vec2 uv=v_uv;
+if(v_paint.z>2.5){uv=v_rect.xy+vec2(clamp(v_uv.x,0.0,1.0),0.5)*v_rect.zw;}
+else if(v_paint.z>0.5){float t=radialParameter(v_uv);if(t< -1000.0)discard;uv=v_rect.xy+vec2(clamp(t,0.0,1.0),0.5)*v_rect.zw;}
+if(v_paint.w>0.5){vec2 size=vec2(textureSize(u_texture,0).xy);uv=(floor(uv*size)+0.5)/size;}
+vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_FINISH}}`;
+    }
+}
+const VECTOR_FRAGMENT_SHADER = VectorShader.vectorFragmentShader;
+export { VECTOR_FRAGMENT_SHADER as vectorFragmentShader };
 export const VECTOR_VERTEX_FLOATS = 21;
 
 export const VECTOR_FRAGMENT_VARYINGS =
@@ -33,33 +68,3 @@ const PRIMITIVE_OUTSIDE = `bool primitiveOutside(vec2 l,vec4 p,vec4 m){
   else d=length(vec2(max(abs(x)-center,0.0),y))-halfWidth;
   return d>0.0;
 }`;
-// Posed sprites move on the GPU, so their clip is tested per fragment against the batch's edge planes; every
-// other vertex was clipped on the CPU and passes this test trivially.
-export function vectorFragmentShader(planes, meshes = false) {
-    const PLANES = planes
-        ? `varying highp vec2 v_position; uniform vec3 u_planes[${planes}]; uniform int u_planeCount;`
-        : '';
-    const CLIP = planes
-        ? `for(int i=0;i<${planes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}`
-        : '';
-    const MESH = meshes
-        ? 'if(v_paint.z< -0.5){if(u_depthWrite>0.5&&v_color.a<=0.0)discard;gl_FragColor=v_color;return;}'
-        : '';
-    return `precision mediump float; precision mediump sampler2DArray; uniform sampler2DArray u_texture;uniform float u_depthWrite;
-${VECTOR_FRAGMENT_VARYINGS}${PLANES}
-float radialParameter(vec2 q){
-  vec2 d=v_radial.xy;float r0=v_radial.z,dr=v_radial.w;
-  float a=dot(d,d)-dr*dr,b=-2.0*(dot(q,d)+r0*dr),c=dot(q,q)-r0*r0;
-  if(abs(a)<0.000001){if(abs(b)<0.000001)return -10000.0;float t=-c/b;return r0+dr*t>0.0?t:-10000.0;}
-  float discriminant=b*b-4.0*a*c;if(discriminant<0.0)return -10000.0;
-  float root=sqrt(max(discriminant,0.0)),t0=(-b-root)/(2.0*a),t1=(-b+root)/(2.0*a),chosen=-10000.0;
-  if(r0+dr*t0>0.0)chosen=t0;if(r0+dr*t1>0.0)chosen=max(chosen,t1);return chosen;
-}
-${PRIMITIVE_OUTSIDE}
-void main(){${CLIP}${MESH}if(v_paint.z>4.5){if(primitiveOutside(v_uv,v_radial,v_rect)||(u_depthWrite>0.5&&v_color.a<=0.0))discard;gl_FragColor=vec4(v_color.rgb*v_color.a,v_color.a);return;}
-if(v_paint.z>1.5&&v_paint.z<2.5)discard;vec2 uv=v_uv;
-if(v_paint.z>2.5){uv=v_rect.xy+vec2(clamp(v_uv.x,0.0,1.0),0.5)*v_rect.zw;}
-else if(v_paint.z>0.5){float t=radialParameter(v_uv);if(t< -1000.0)discard;uv=v_rect.xy+vec2(clamp(t,0.0,1.0),0.5)*v_rect.zw;}
-if(v_paint.w>0.5){vec2 size=vec2(textureSize(u_texture,0).xy);uv=(floor(uv*size)+0.5)/size;}
-vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_FINISH}}`;
-}

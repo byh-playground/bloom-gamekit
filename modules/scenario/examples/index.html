@@ -8,93 +8,110 @@
 ><canvas width="320" height="180"></canvas><output></output>
 <script type="module">
     import { createScenario } from '../../../dist/scenario.js';
-    const CANVAS = document.querySelector('canvas'),
-        GL = CANVAS.getContext('webgl');
-    if (!GL) {
-        throw Error('WebGL unavailable');
-    }
-    let runner;
-    let value;
-    let disposed = 0;
-    let created = 0;
-    const DEFINITION = {
-        seed: 7,
-        tickRate: 60,
-        endTick: 60,
-        initialState: {
-            value: 0,
-        },
-        timeline: [
-            {
-                tick: 0,
-                amount: 7,
-            },
-            {
-                atMs: 500,
-                amount: 3,
-            },
-        ],
-    };
-    function make() {
-        runner?.dispose();
-        runner = createScenario({
-            definition: {
-                ...DEFINITION,
-                loop: document.querySelector('#repeat').checked,
-            },
-            createRun({ seed, initialState, signal }) {
-                created++;
-                value = initialState.value;
-                const COMMANDS = (frame) => {
-                    for (const EVENT of frame.events) {
-                        value += EVENT.amount;
-                    }
-                };
-                return {
-                    initialize: COMMANDS,
-                    step(frame) {
-                        COMMANDS(frame);
-                        value += seed;
+    class ScenarioDemo {
+        #gl;
+        #runner;
+        #value;
+        #disposed;
+        #created;
+        #definition;
+        start() {
+            const OWNER = this;
+
+            const CANVAS = document.querySelector('canvas');
+            this.#gl = CANVAS.getContext('webgl');
+            if (!this.#gl) {
+                throw Error('WebGL unavailable');
+            }
+
+            this.#disposed = 0;
+            this.#created = 0;
+            this.#definition = {
+                seed: 7,
+                tickRate: 60,
+                endTick: 60,
+                initialState: {
+                    value: 0,
+                },
+                timeline: [
+                    {
+                        tick: 0,
+                        amount: 7,
                     },
-                    render(frame) {
-                        GL.clearColor((value % 255) / 255, 0.25, 0.3, 1);
-                        GL.clear(GL.COLOR_BUFFER_BIT);
-                        document.querySelector('output').textContent = frame.tick + ' / ' + value;
+                    {
+                        atMs: 500,
+                        amount: 3,
                     },
-                    dispose() {
-                        disposed++;
-                        if (!signal.aborted) {
-                            throw Error('scope abort order');
+                ],
+            };
+
+            this.#make();
+            document.querySelector('#play').onclick = () => this.#runner.play();
+            document.querySelector('#pause').onclick = () => this.#runner.pause();
+            document.querySelector('#restart').onclick = () => this.#runner.restart();
+            document.querySelector('#stop').onclick = () => this.#runner.stop();
+            document.querySelector('#repeat').onchange = this.#make;
+            window.scenarioDemo = {
+                get runner() {
+                    return OWNER.#runner;
+                },
+                get value() {
+                    return OWNER.#value;
+                },
+                get created() {
+                    return OWNER.#created;
+                },
+                get disposed() {
+                    return OWNER.#disposed;
+                },
+                get backend() {
+                    return OWNER.#gl.getParameter(OWNER.#gl.VERSION);
+                },
+            };
+            addEventListener('pagehide', () => this.#runner.dispose(), {
+                once: true,
+            });
+
+            return;
+        }
+        #make = () => {
+            const OWNER = this;
+            this.#runner?.dispose();
+            this.#runner = createScenario({
+                definition: {
+                    ...this.#definition,
+                    loop: document.querySelector('#repeat').checked,
+                },
+                createRun({ seed, initialState, signal }) {
+                    OWNER.#created++;
+                    OWNER.#value = initialState.value;
+                    const COMMANDS = (frame) => {
+                        for (const EVENT of frame.events) {
+                            OWNER.#value += EVENT.amount;
                         }
-                    },
-                };
-            },
-        });
+                    };
+                    return {
+                        initialize: COMMANDS,
+                        step(frame) {
+                            COMMANDS(frame);
+                            OWNER.#value += seed;
+                        },
+                        render(frame) {
+                            OWNER.#gl.clearColor((OWNER.#value % 255) / 255, 0.25, 0.3, 1);
+                            OWNER.#gl.clear(OWNER.#gl.COLOR_BUFFER_BIT);
+                            document.querySelector('output').textContent = frame.tick + ' / ' + OWNER.#value;
+                        },
+                        dispose() {
+                            OWNER.#disposed++;
+                            if (!signal.aborted) {
+                                throw Error('scope abort order');
+                            }
+                        },
+                    };
+                },
+            });
+        };
     }
-    make();
-    document.querySelector('#play').onclick = () => runner.play();
-    document.querySelector('#pause').onclick = () => runner.pause();
-    document.querySelector('#restart').onclick = () => runner.restart();
-    document.querySelector('#stop').onclick = () => runner.stop();
-    document.querySelector('#repeat').onchange = make;
-    window.scenarioDemo = {
-        get runner() {
-            return runner;
-        },
-        get value() {
-            return value;
-        },
-        get created() {
-            return created;
-        },
-        get disposed() {
-            return disposed;
-        },
-        get backend() {
-            return GL.getParameter(GL.VERSION);
-        },
-    };
-    addEventListener('pagehide', () => runner.dispose(), {
-        once: true,
-    });
+
+    new ScenarioDemo().start();
 </script>

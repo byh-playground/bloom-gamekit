@@ -1,3 +1,66 @@
+class WorkerWebsocket {
+    /** Create one Worker-owned WebSocket, optionally mirroring selected binary frame kinds. */
+    static createWorkerWebSocket(url, { mirrorKinds = [], slots = 32, slotBytes = 4096 } = {}) {
+        if (
+            !Array.isArray(mirrorKinds) ||
+            !mirrorKinds.every((kind) => Number.isInteger(kind) && kind >= 0 && kind <= 255)
+        ) {
+            throw new TypeError('mirrorKinds must be a list of bytes');
+        }
+        if (
+            !Number.isSafeInteger(slots) ||
+            slots < 1 ||
+            slots > 1024 ||
+            !Number.isSafeInteger(slotBytes) ||
+            slotBytes < 1 ||
+            slots * slotBytes > MAX_SHARED_BYTES
+        ) {
+            throw new RangeError('Invalid WebSocket mirror capacity');
+        }
+        if (
+            typeof Worker !== 'function' ||
+            typeof URL.createObjectURL !== 'function' ||
+            (mirrorKinds.length && (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer !== 'function'))
+        ) {
+            return null;
+        }
+        const ADDRESS = new URL(url, globalThis.location?.href);
+        if (ADDRESS.protocol === 'http:') {
+            ADDRESS.protocol = 'ws:';
+        } else if (ADDRESS.protocol === 'https:') {
+            ADDRESS.protocol = 'wss:';
+        }
+        if (!['ws:', 'wss:'].includes(ADDRESS.protocol) || ADDRESS.hash) {
+            throw new DOMException('Invalid WebSocket URL', 'SyntaxError');
+        }
+        let workerUrl;
+        let worker;
+        try {
+            const RING = mirrorKinds.length
+                ? {
+                      meta: new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * (2 + slots * 2))),
+                      arrivals: new Float64Array(new SharedArrayBuffer(Float64Array.BYTES_PER_ELEMENT * slots)),
+                      payloads: new Uint8Array(new SharedArrayBuffer(slots * slotBytes)),
+                      count: slots,
+                      slotBytes,
+                  }
+                : null;
+            workerUrl = URL.createObjectURL(new Blob([`(${runWorker.toString()})();`], { type: 'text/javascript' }));
+            worker = new Worker(workerUrl);
+            return new WorkerWebSocket(worker, ADDRESS.href, RING, mirrorKinds);
+        } catch {
+            worker?.terminate();
+            // Let the caller create a native socket if isolation or policy blocks setup.
+            return null;
+        } finally {
+            if (workerUrl !== undefined) {
+                URL.revokeObjectURL(workerUrl);
+            }
+        }
+    }
+}
+const CREATE_WORKER_WEB_SOCKET = WorkerWebsocket.createWorkerWebSocket;
+export { CREATE_WORKER_WEB_SOCKET as createWorkerWebSocket };
 const CONNECTING = 0;
 const OPEN = 1;
 const CLOSING = 2;
@@ -280,65 +343,5 @@ class WorkerWebSocket extends EventTarget {
         }
         this.#state = CLOSING;
         this.#worker.postMessage({ kind: 'close', code, reason });
-    }
-}
-
-/** Create one Worker-owned WebSocket, optionally mirroring selected binary frame kinds. */
-export function createWorkerWebSocket(url, { mirrorKinds = [], slots = 32, slotBytes = 4096 } = {}) {
-    if (
-        !Array.isArray(mirrorKinds) ||
-        !mirrorKinds.every((kind) => Number.isInteger(kind) && kind >= 0 && kind <= 255)
-    ) {
-        throw new TypeError('mirrorKinds must be a list of bytes');
-    }
-    if (
-        !Number.isSafeInteger(slots) ||
-        slots < 1 ||
-        slots > 1024 ||
-        !Number.isSafeInteger(slotBytes) ||
-        slotBytes < 1 ||
-        slots * slotBytes > MAX_SHARED_BYTES
-    ) {
-        throw new RangeError('Invalid WebSocket mirror capacity');
-    }
-    if (
-        typeof Worker !== 'function' ||
-        typeof URL.createObjectURL !== 'function' ||
-        (mirrorKinds.length && (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer !== 'function'))
-    ) {
-        return null;
-    }
-    const ADDRESS = new URL(url, globalThis.location?.href);
-    if (ADDRESS.protocol === 'http:') {
-        ADDRESS.protocol = 'ws:';
-    } else if (ADDRESS.protocol === 'https:') {
-        ADDRESS.protocol = 'wss:';
-    }
-    if (!['ws:', 'wss:'].includes(ADDRESS.protocol) || ADDRESS.hash) {
-        throw new DOMException('Invalid WebSocket URL', 'SyntaxError');
-    }
-    let workerUrl;
-    let worker;
-    try {
-        const RING = mirrorKinds.length
-            ? {
-                  meta: new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * (2 + slots * 2))),
-                  arrivals: new Float64Array(new SharedArrayBuffer(Float64Array.BYTES_PER_ELEMENT * slots)),
-                  payloads: new Uint8Array(new SharedArrayBuffer(slots * slotBytes)),
-                  count: slots,
-                  slotBytes,
-              }
-            : null;
-        workerUrl = URL.createObjectURL(new Blob([`(${runWorker.toString()})();`], { type: 'text/javascript' }));
-        worker = new Worker(workerUrl);
-        return new WorkerWebSocket(worker, ADDRESS.href, RING, mirrorKinds);
-    } catch {
-        worker?.terminate();
-        // Let the caller create a native socket if isolation or policy blocks setup.
-        return null;
-    } finally {
-        if (workerUrl !== undefined) {
-            URL.revokeObjectURL(workerUrl);
-        }
     }
 }

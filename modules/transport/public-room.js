@@ -4,295 +4,536 @@ import { createNostrSignaler } from './nostr.js';
 import { createNostrDynamicRoom } from './dynamic-room.js';
 import { createResumeRecord, createRoomResumeIdentity, resetRoomResume } from './room-resume-identity.js';
 import { memoryAdapter as MEMORY_ADAPTER, SaveError as SAVE_ERROR } from '../save/index.js';
-const ID_VALID = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
-const RANDOM_ID = () =>
-    [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
-const RANDOM_ROOM = () => String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+
+class PublicRoom {
+    static idValid(value) {
+        return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+    }
+
+    static randomId() {
+        return [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
+            .map((n) => n.toString(16).padStart(2, '0'))
+            .join('');
+    }
+
+    static randomRoom() {
+        return String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+    }
+
+    static error(code, message) {
+        return Object.assign(new Error(message), {
+            code,
+        });
+    }
+
+    /** Advisory, short-lived public room discovery. Only RoomSession commits game admission. */
+    static async createNostrPublicRoom(...args) {
+        return new PublicRoomSession().open(...args);
+    }
+}
+const CREATE_NOSTR_PUBLIC_ROOM = PublicRoom.createNostrPublicRoom;
+export { CREATE_NOSTR_PUBLIC_ROOM as createNostrPublicRoom };
+
 const DIRECTORY_LIMIT = 64,
     PUBLICATION_LIMIT = 16;
-const ERROR = (code, message) =>
-    Object.assign(new Error(message), {
-        code,
-    });
 
-/** Advisory, short-lived public room discovery. Only RoomSession commits game admission. */
-export async function createNostrPublicRoom({
-    namespace = 'rollback-netcode',
-    simulationVersion,
-    maxPlayers = 5,
-    discoveryMs = 1500,
-    totalTimeoutMs = 60000,
-    leaseMs = 15000,
-    reservationMs = 30000,
-    maxAttempts = 3,
-    relays,
-    rtcConfig,
-    resume,
-    signal,
-    onStatus = () => {},
-    signalerFactory = createNostrSignaler,
-    dynamicRoomFactory = createNostrDynamicRoom,
-    ...dynamicOptions
-} = {}) {
-    if (typeof namespace !== 'string' || !namespace.trim() || encoder.encode(namespace + ':public-v1').length > 128) {
-        throw new TypeError('public room namespace');
-    }
-    if (
-        typeof simulationVersion !== 'string' ||
-        !simulationVersion.length ||
-        encoder.encode(simulationVersion).length > 128
-    ) {
-        throw new TypeError('public simulationVersion');
-    }
-    integer(maxPlayers, 'maxPlayers', 1, 5);
-    integer(discoveryMs, 'discoveryMs', 10, 30000);
-    integer(totalTimeoutMs, 'totalTimeoutMs', 10, 120000);
-    integer(leaseMs, 'leaseMs', 100, 60000);
-    integer(reservationMs, 'reservationMs', 100, 120000);
-    integer(maxAttempts, 'maxAttempts', 1, 8);
-    if ([onStatus, signalerFactory, dynamicRoomFactory].some((fn) => typeof fn !== 'function')) {
-        throw new TypeError('public room capability');
-    }
-    if (resume) {
-        integer(resume.lifetimeMs ?? 8 * 60 * 60 * 1000, 'resume lifetimeMs', 1000, 86400000);
-        if (resume.reset !== undefined && typeof resume.reset !== 'boolean') {
-            throw new TypeError('resume reset');
+class PublicRoomSession {
+    #namespace;
+    #simulationVersion;
+    #maxPlayers;
+    #discoveryMs;
+    #totalTimeoutMs;
+    #leaseMs;
+    #reservationMs;
+    #maxAttempts;
+    #relays;
+    #rtcConfig;
+    #resume;
+    #signal;
+    #onStatus;
+    #signalerFactory;
+    #dynamicRoomFactory;
+    #dynamicOptions;
+    #started;
+    #startedWallAt;
+    #controller;
+    #directory;
+    #reservations;
+    #publications;
+    #ephemeral;
+    #disposed;
+    #everAdmitted;
+    #resumeForgotten;
+    #room;
+    #directorySignaler;
+    #removeDirectory;
+    #removeRoom;
+    #interval;
+    #nextAdvertisement;
+    #sequence;
+    #reservationWaiter;
+    #selected;
+    #setupTimer;
+    #generation;
+    #directoryId;
+    #pointer;
+    #pointerRecord;
+    #storedUntil;
+    #timerWaiters;
+    #observers;
+    async open({
+        namespace = 'rollback-netcode',
+        simulationVersion,
+        maxPlayers = 5,
+        discoveryMs = 1500,
+        totalTimeoutMs = 60000,
+        leaseMs = 15000,
+        reservationMs = 30000,
+        maxAttempts = 3,
+        relays,
+        rtcConfig,
+        resume,
+        signal,
+        onStatus = () => {},
+        signalerFactory = createNostrSignaler,
+        dynamicRoomFactory = createNostrDynamicRoom,
+        ...dynamicOptions
+    } = {}) {
+        const OWNER = this;
+        this.#namespace = namespace;
+        this.#simulationVersion = simulationVersion;
+        this.#maxPlayers = maxPlayers;
+        this.#discoveryMs = discoveryMs;
+        this.#totalTimeoutMs = totalTimeoutMs;
+        this.#leaseMs = leaseMs;
+        this.#reservationMs = reservationMs;
+        this.#maxAttempts = maxAttempts;
+        this.#relays = relays;
+        this.#rtcConfig = rtcConfig;
+        this.#resume = resume;
+        this.#signal = signal;
+        this.#onStatus = onStatus;
+        this.#signalerFactory = signalerFactory;
+        this.#dynamicRoomFactory = dynamicRoomFactory;
+        this.#dynamicOptions = dynamicOptions;
+
+        if (
+            typeof this.#namespace !== 'string' ||
+            !this.#namespace.trim() ||
+            encoder.encode(this.#namespace + ':public-v1').length > 128
+        ) {
+            throw new TypeError('public room namespace');
         }
         if (
-            resume.key !== undefined &&
-            (typeof resume.key !== 'string' || !resume.key.length || resume.key.length > 500)
+            typeof this.#simulationVersion !== 'string' ||
+            !this.#simulationVersion.length ||
+            encoder.encode(this.#simulationVersion).length > 128
         ) {
-            throw new TypeError('resume key');
+            throw new TypeError('public simulationVersion');
+        }
+        integer(this.#maxPlayers, 'maxPlayers', 1, 5);
+        integer(this.#discoveryMs, 'discoveryMs', 10, 30000);
+        integer(this.#totalTimeoutMs, 'totalTimeoutMs', 10, 120000);
+        integer(this.#leaseMs, 'leaseMs', 100, 60000);
+        integer(this.#reservationMs, 'reservationMs', 100, 120000);
+        integer(this.#maxAttempts, 'maxAttempts', 1, 8);
+        if ([this.#onStatus, this.#signalerFactory, this.#dynamicRoomFactory].some((fn) => typeof fn !== 'function')) {
+            throw new TypeError('public room capability');
+        }
+        if (this.#resume) {
+            integer(this.#resume.lifetimeMs ?? 8 * 60 * 60 * 1000, 'resume lifetimeMs', 1000, 86400000);
+            if (this.#resume.reset !== undefined && typeof this.#resume.reset !== 'boolean') {
+                throw new TypeError('resume reset');
+            }
+            if (
+                this.#resume.key !== undefined &&
+                (typeof this.#resume.key !== 'string' || !this.#resume.key.length || this.#resume.key.length > 500)
+            ) {
+                throw new TypeError('resume key');
+            }
+        }
+        if (this.#signal?.aborted) {
+            throw PublicRoom.error('PUBLIC_ABORTED', 'public room aborted');
+        }
+        this.#started = nowMs();
+        this.#startedWallAt = Date.now();
+        this.#controller = new AbortController();
+        this.#directory = new Map();
+        this.#reservations = new Map();
+        this.#publications = new Map();
+        // Resume writes run from synchronous handlers; a failed one is reported as a status event.
+
+        this.#ephemeral = await createRoomResumeIdentity(
+            {
+                adapter: MEMORY_ADAPTER(),
+            },
+            {
+                namespace: this.#namespace,
+                room: '0000',
+                onWriteFailure: this.#writeFailed('identity'),
+            },
+        );
+        // A private in-memory identity is shared only by this room attempt's signalers.
+
+        this.#disposed = false;
+        this.#everAdmitted = false;
+        this.#resumeForgotten = false;
+
+        this.#nextAdvertisement = 0;
+        this.#sequence = 0;
+
+        this.#generation = 0;
+
+        this.#timerWaiters = new Map();
+        this.#observers = new Set();
+
+        if (this.#resume) {
+            const POINTER_KEY = `${this.#resume.key ?? `bloom-gamekit:public-v2:${this.#namespace}:${this.#simulationVersion}`}:pointer`;
+            if (POINTER_KEY.length > 512) {
+                this.#ephemeral.identity.close();
+                throw new TypeError('public resume key');
+            }
+            this.#pointerRecord = createResumeRecord({
+                adapter: this.#resume.adapter,
+                key: POINTER_KEY,
+                version: 1,
+                create: () => ({ pointer: null }),
+                validate(data) {
+                    const VALUE = data?.pointer;
+                    if (
+                        VALUE !== null &&
+                        (!VALUE ||
+                            typeof VALUE !== 'object' ||
+                            VALUE.namespace !== OWNER.#namespace ||
+                            VALUE.simulationVersion !== OWNER.#simulationVersion ||
+                            !/^\d{4}$/.test(VALUE.room) ||
+                            !PublicRoom.idValid(VALUE.sessionId) ||
+                            !Number.isSafeInteger(VALUE.expiresAt))
+                    ) {
+                        throw new TypeError('public resume pointer');
+                    }
+                },
+            });
+            try {
+                if (this.#resume.reset) {
+                    let old = null;
+                    try {
+                        ({ pointer: old } = await this.#pointerRecord.open(false));
+                    } catch (error) {
+                        // An unreadable pointer names no room record to clear; the pointer itself is still reset.
+                        if (!(error instanceof SAVE_ERROR && error.kind === 'unreadable')) {
+                            throw error;
+                        }
+                    }
+                    if (old) {
+                        await resetRoomResume(this.#scopedResume(old.room), {
+                            namespace: this.#namespace,
+                            room: old.room,
+                        });
+                    }
+                    await this.#pointerRecord.open(true);
+                } else {
+                    let unreadable = false;
+                    try {
+                        ({ pointer: this.#pointer } = await this.#pointerRecord.open(false));
+                    } catch (error) {
+                        unreadable = error instanceof SAVE_ERROR && error.kind === 'unreadable';
+                        if (!unreadable) {
+                            throw error;
+                        }
+                    }
+                    if (
+                        unreadable ||
+                        (this.#pointer &&
+                            (this.#pointer.expiresAt <= Date.now() || this.#pointer.expiresAt > Date.now() + 86400000))
+                    ) {
+                        throw PublicRoom.error(
+                            'PUBLIC_RESUME_INVALID',
+                            'invalid or expired public resume pointer; explicitly reset for a fresh room',
+                        );
+                    }
+                    this.#storedUntil = this.#pointer?.expiresAt;
+                }
+            } catch (error) {
+                this.#ephemeral.identity.close();
+                this.#pointerRecord.release();
+                throw error;
+            }
+        }
+
+        this.#signal?.addEventListener('abort', this.#abort, {
+            once: true,
+        });
+        this.#setupTimer = setTimeout(() => this.#close('public room total timeout'), this.#totalTimeoutMs);
+
+        /** Returns the queued pointer write, or undefined when nothing is written. */
+
+        try {
+            await this.#openDirectory(this.#ephemeral.identity);
+            if (this.#pointer) {
+                this.#status('public-resuming', {
+                    room: this.#pointer.room,
+                });
+                // DynamicRoom's stored roster and live-peer challenge decide resume. No
+                // fresh world or identity is silently substituted when resume fails.
+                await this.#connect(this.#pointer, true);
+            } else {
+                let lastError;
+                const TRIED = new Set();
+                for (let attempt = 0; attempt < this.#maxAttempts && !this.#room; attempt++) {
+                    const AVAILABLE = await this.#discover(),
+                        LEASE = AVAILABLE.find((value) => !TRIED.has(`${value.sessionId}:${value.epoch}`));
+                    if (!LEASE && AVAILABLE.length) {
+                        lastError ??= PublicRoom.error(
+                            'PUBLIC_NO_ROOM',
+                            'available public rooms did not accept this connection',
+                        );
+                        break;
+                    }
+                    if (!LEASE) {
+                        this.#status('public-hosting');
+                        await this.#connect(null);
+                        break;
+                    }
+                    TRIED.add(`${LEASE.sessionId}:${LEASE.epoch}`);
+                    this.#status('public-joining', {
+                        room: LEASE.room,
+                        sessionId: LEASE.sessionId,
+                    });
+                    try {
+                        await this.#connect(LEASE);
+                    } catch (cause) {
+                        lastError = cause;
+                        await this.#release();
+                        await this.#openDirectory(this.#ephemeral.identity);
+                        this.#status('public-attempt-failed', {
+                            reason: cause.message,
+                        });
+                    }
+                }
+                if (!this.#room) {
+                    throw lastError ?? this.#fail();
+                }
+            }
+            await this.#savePointer();
+            this.#removeRoom = this.#room.subscribe((event) => {
+                if (event.type === 'peer-failed' || event.type === 'peer-disconnected') {
+                    if (this.#reservations.delete(event.peerId)) {
+                        this.#background(this.#advertise());
+                    }
+                }
+                if (event.type === 'room-closed') {
+                    this.#close(event.reason);
+                }
+            });
+            await this.#bounded(this.#advertise(), this.#remaining(), this.#fail());
+            clearTimeout(this.#setupTimer);
+            this.#interval = setInterval(
+                () => {
+                    if (this.#disposed) {
+                        return;
+                    }
+                    this.#prune();
+                    if (Date.now() >= this.#nextAdvertisement) {
+                        this.#nextAdvertisement = Date.now() + Math.max(30, Math.floor(this.#leaseMs / 3));
+                        this.#background(this.#advertise());
+                    }
+                },
+                Math.max(10, Math.min(1000, Math.floor(this.#leaseMs / 3))),
+            );
+            this.#interval.unref?.();
+            const CAPABILITY = {};
+            for (const KEY of Object.keys(this.#room)) {
+                Object.defineProperty(CAPABILITY, KEY, {
+                    enumerable: true,
+                    configurable: true,
+                    get: () => this.#room[KEY],
+                });
+            }
+            Object.defineProperties(CAPABILITY, {
+                close: {
+                    enumerable: true,
+                    configurable: true,
+                    value: this.#close,
+                },
+                setRoster: {
+                    enumerable: true,
+                    configurable: true,
+                    value(value) {
+                        OWNER.#room.setRoster(value);
+                        OWNER.#prune();
+                        OWNER.#savePointer(true)?.catch(OWNER.#writeFailed('pointer'));
+                        OWNER.#background(OWNER.#advertise());
+                    },
+                },
+                forgetResume: {
+                    enumerable: true,
+                    configurable: true,
+                    value() {
+                        OWNER.#resumeForgotten = true;
+                        OWNER.#room.forgetResume?.();
+                        if (OWNER.#resume) {
+                            OWNER.#writePointer(null).catch(OWNER.#writeFailed('pointer'));
+                        }
+                    },
+                },
+                publicMetrics: {
+                    enumerable: true,
+                    get: () => ({
+                        directoryEntries: this.#directory.size,
+                        pendingReservations: this.#reservations.size,
+                        pendingPublications: this.#publications.size,
+                    }),
+                },
+                subscribe: {
+                    enumerable: true,
+                    configurable: true,
+                    value(fn) {
+                        if (typeof fn !== 'function' || OWNER.#disposed) {
+                            throw new TypeError('public room subscriber');
+                        }
+                        const REMOVE = OWNER.#room.subscribe(fn);
+                        OWNER.#observers.add(fn);
+                        return () => {
+                            REMOVE();
+                            OWNER.#observers.delete(fn);
+                        };
+                    },
+                },
+            });
+            this.#status('public-room-ready', {
+                room: this.#room.room,
+                sessionId: this.#room.sessionId,
+            });
+            return CAPABILITY;
+        } catch (cause) {
+            this.#close(cause.message);
+            throw cause;
         }
     }
-    if (signal?.aborted) {
-        throw ERROR('PUBLIC_ABORTED', 'public room aborted');
+    #writeFailed(record) {
+        return (error) =>
+            this.#status('resume-save-failed', {
+                record,
+                reason: error.message,
+                error,
+            });
     }
-    const STARTED = nowMs(),
-        STARTED_WALL_AT = Date.now(),
-        CONTROLLER = new AbortController(),
-        DIRECTORY = new Map(),
-        RESERVATIONS = new Map(),
-        PUBLICATIONS = new Map();
-    // Resume writes run from synchronous handlers; a failed one is reported as a status event.
-    const WRITE_FAILED = (record) => (error) =>
-        STATUS('resume-save-failed', {
-            record,
-            reason: error.message,
-            error,
-        });
-    const EPHEMERAL = await createRoomResumeIdentity(
-        {
-            adapter: MEMORY_ADAPTER(),
-        },
-        {
-            namespace,
-            room: '0000',
-            onWriteFailure: WRITE_FAILED('identity'),
-        },
-    );
-    // A private in-memory identity is shared only by this room attempt's signalers.
-    const SHARED = (identity) => ({
-        id: identity.id,
-        sign: (...args) => identity.sign(...args),
-        close() {},
-    });
-    let disposed = false;
-    let everAdmitted = false;
-    let resumeForgotten = false;
-    let room;
-    let directorySignaler;
-    let removeDirectory;
-    let removeRoom;
-    let interval;
-    let nextAdvertisement = 0;
-    let sequence = 0;
-    let reservationWaiter;
-    let selected;
-    let setupTimer;
-    let generation = 0;
-    let directoryId;
-    let pointer;
-    let pointerRecord;
-    let storedUntil;
-    const TIMER_WAITERS = new Map(),
-        OBSERVERS = new Set();
-    const STATUS = (type, detail = {}) => {
+    #shared(identity) {
+        return {
+            id: identity.id,
+            sign: (...args) => identity.sign(...args),
+            close() {},
+        };
+    }
+    #status(type, detail = {}) {
         const EVENT = {
             type,
             ...detail,
         };
         try {
-            onStatus(EVENT);
+            (0, this.#onStatus)(EVENT);
         } catch {
             // Status observers must not interrupt the public room state machine.
         }
-        for (const FN of [...OBSERVERS]) {
+        for (const FN of [...this.#observers]) {
             try {
                 FN(EVENT);
             } catch {
                 // One observer must not prevent the remaining observers from being notified.
             }
         }
-    };
-    const REMAINING = () => Math.max(0, Math.floor(totalTimeoutMs - (nowMs() - STARTED)));
-    const SCOPED_RESUME = (code) =>
-        resume
+    }
+    #remaining() {
+        return Math.max(0, Math.floor(this.#totalTimeoutMs - (nowMs() - this.#started)));
+    }
+    #scopedResume(code) {
+        return this.#resume
             ? {
-                  ...resume,
-                  ...(resume.key
+                  ...this.#resume,
+                  ...(this.#resume.key
                       ? {
-                            key: `${resume.key}:${code}`,
+                            key: `${this.#resume.key}:${code}`,
                         }
                       : {}),
               }
             : undefined;
-    if (resume) {
-        const POINTER_KEY = `${resume.key ?? `bloom-gamekit:public-v2:${namespace}:${simulationVersion}`}:pointer`;
-        if (POINTER_KEY.length > 512) {
-            EPHEMERAL.identity.close();
-            throw new TypeError('public resume key');
-        }
-        pointerRecord = createResumeRecord({
-            adapter: resume.adapter,
-            key: POINTER_KEY,
-            version: 1,
-            create: () => ({ pointer: null }),
-            validate(data) {
-                const VALUE = data?.pointer;
-                if (
-                    VALUE !== null &&
-                    (!VALUE ||
-                        typeof VALUE !== 'object' ||
-                        VALUE.namespace !== namespace ||
-                        VALUE.simulationVersion !== simulationVersion ||
-                        !/^\d{4}$/.test(VALUE.room) ||
-                        !ID_VALID(VALUE.sessionId) ||
-                        !Number.isSafeInteger(VALUE.expiresAt))
-                ) {
-                    throw new TypeError('public resume pointer');
-                }
-            },
-        });
-        try {
-            if (resume.reset) {
-                let old = null;
-                try {
-                    ({ pointer: old } = await pointerRecord.open(false));
-                } catch (error) {
-                    // An unreadable pointer names no room record to clear; the pointer itself is still reset.
-                    if (!(error instanceof SAVE_ERROR && error.kind === 'unreadable')) {
-                        throw error;
-                    }
-                }
-                if (old) {
-                    await resetRoomResume(SCOPED_RESUME(old.room), { namespace, room: old.room });
-                }
-                await pointerRecord.open(true);
-            } else {
-                let unreadable = false;
-                try {
-                    ({ pointer } = await pointerRecord.open(false));
-                } catch (error) {
-                    unreadable = error instanceof SAVE_ERROR && error.kind === 'unreadable';
-                    if (!unreadable) {
-                        throw error;
-                    }
-                }
-                if (
-                    unreadable ||
-                    (pointer && (pointer.expiresAt <= Date.now() || pointer.expiresAt > Date.now() + 86400000))
-                ) {
-                    throw ERROR(
-                        'PUBLIC_RESUME_INVALID',
-                        'invalid or expired public resume pointer; explicitly reset for a fresh room',
-                    );
-                }
-                storedUntil = pointer?.expiresAt;
-            }
-        } catch (error) {
-            EPHEMERAL.identity.close();
-            pointerRecord.release();
-            throw error;
-        }
     }
-    const FAIL = (message) => ERROR('PUBLIC_TIMEOUT', message ?? 'public room total timeout');
-    function wait(ms) {
-        if (disposed) {
-            return Promise.reject(ERROR('PUBLIC_CLOSED', 'public room closed'));
+    #fail(message) {
+        return PublicRoom.error('PUBLIC_TIMEOUT', message ?? 'public room total timeout');
+    }
+    #wait(ms) {
+        if (this.#disposed) {
+            return Promise.reject(PublicRoom.error('PUBLIC_CLOSED', 'public room closed'));
         }
         return new Promise((resolve, reject) => {
             const TIMER = setTimeout(
                 () => {
-                    TIMER_WAITERS.delete(TIMER);
+                    this.#timerWaiters.delete(TIMER);
                     resolve();
                 },
                 Math.max(1, ms),
             );
-            TIMER_WAITERS.set(TIMER, reject);
+            this.#timerWaiters.set(TIMER, reject);
         });
     }
-    function bounded(promise, ms, reason) {
+    #bounded(promise, ms, reason) {
         let timer;
         const DEADLINE = new Promise((_resolve, reject) => {
             timer = setTimeout(() => reject(reason), Math.max(1, ms));
-            TIMER_WAITERS.set(timer, reject);
+            this.#timerWaiters.set(timer, reject);
         });
         return Promise.race([promise, DEADLINE]).finally(() => {
             clearTimeout(timer);
-            TIMER_WAITERS.delete(timer);
+            this.#timerWaiters.delete(timer);
         });
     }
-    function close(reason = 'public room closed') {
-        if (disposed) {
+    #close = (reason = 'public room closed') => {
+        if (this.#disposed) {
             return;
         }
-        disposed = true;
-        clearTimeout(setupTimer);
-        clearInterval(interval);
-        removeRoom?.();
-        removeDirectory?.();
-        CONTROLLER.abort();
-        signal?.removeEventListener('abort', abort);
-        const PENDING = reservationWaiter;
-        reservationWaiter = null;
-        PENDING?.reject(ERROR('PUBLIC_CLOSED', reason));
-        for (const [TIMER, REJECT] of TIMER_WAITERS) {
+        this.#disposed = true;
+        clearTimeout(this.#setupTimer);
+        clearInterval(this.#interval);
+        this.#removeRoom?.();
+        this.#removeDirectory?.();
+        this.#controller.abort();
+        this.#signal?.removeEventListener('abort', this.#abort);
+        const PENDING = this.#reservationWaiter;
+        this.#reservationWaiter = null;
+        PENDING?.reject(PublicRoom.error('PUBLIC_CLOSED', reason));
+        for (const [TIMER, REJECT] of this.#timerWaiters) {
             clearTimeout(TIMER);
-            REJECT(ERROR('PUBLIC_CLOSED', reason));
+            REJECT(PublicRoom.error('PUBLIC_CLOSED', reason));
         }
-        TIMER_WAITERS.clear();
-        directorySignaler?.close();
-        room?.close();
-        EPHEMERAL.forget();
-        EPHEMERAL.identity.close();
-        pointerRecord?.release();
-        DIRECTORY.clear();
-        RESERVATIONS.clear();
-        PUBLICATIONS.clear();
-        STATUS('public-room-closed', {
+        this.#timerWaiters.clear();
+        this.#directorySignaler?.close();
+        this.#room?.close();
+        this.#ephemeral.forget();
+        this.#ephemeral.identity.close();
+        this.#pointerRecord?.release();
+        this.#directory.clear();
+        this.#reservations.clear();
+        this.#publications.clear();
+        this.#status('public-room-closed', {
             reason,
         });
-        OBSERVERS.clear();
-    }
-    function abort() {
-        close('public room aborted');
-    }
-    signal?.addEventListener('abort', abort, {
-        once: true,
-    });
-    setupTimer = setTimeout(() => close('public room total timeout'), totalTimeoutMs);
-    function publish(to, op, extra = {}, key = `${to}:${op}`) {
-        if (disposed || !directorySignaler) {
-            return Promise.reject(ERROR('PUBLIC_CLOSED', 'public directory closed'));
+        this.#observers.clear();
+    };
+    #abort = () => {
+        this.#close('public room aborted');
+    };
+    #publish(to, op, extra = {}, key = `${to}:${op}`) {
+        if (this.#disposed || !this.#directorySignaler) {
+            return Promise.reject(PublicRoom.error('PUBLIC_CLOSED', 'public directory closed'));
         }
-        if (PUBLICATIONS.has(key)) {
-            return PUBLICATIONS.get(key);
+        if (this.#publications.has(key)) {
+            return this.#publications.get(key);
         }
-        if (PUBLICATIONS.size >= PUBLICATION_LIMIT) {
-            return Promise.reject(ERROR('PUBLIC_CAPACITY', 'public directory publication capacity'));
+        if (this.#publications.size >= PUBLICATION_LIMIT) {
+            return Promise.reject(PublicRoom.error('PUBLIC_CAPACITY', 'public directory publication capacity'));
         }
-        const CHANNEL = directorySignaler,
+        const CHANNEL = this.#directorySignaler,
             PROMISE = Promise.resolve()
                 .then(() =>
                     CHANNEL.send(to, {
@@ -300,81 +541,87 @@ export async function createNostrPublicRoom({
                         mode: 'public-directory',
                         version: 1,
                         protocol: PROTOCOL_VERSION,
-                        simulationVersion,
-                        maxPlayers,
+                        simulationVersion: this.#simulationVersion,
+                        maxPlayers: this.#maxPlayers,
                         op,
                         ...extra,
                     }),
                 )
                 .finally(() => {
-                    if (PUBLICATIONS.get(key) === PROMISE) {
-                        PUBLICATIONS.delete(key);
+                    if (this.#publications.get(key) === PROMISE) {
+                        this.#publications.delete(key);
                     }
                 });
-        PUBLICATIONS.set(key, PROMISE);
+        this.#publications.set(key, PROMISE);
         return PROMISE;
     }
-    function prune() {
+    #prune() {
         const NOW = Date.now();
-        for (const [ID, LEASE] of DIRECTORY) {
+        for (const [ID, LEASE] of this.#directory) {
             if ((LEASE.refreshUntil ?? LEASE.expiresAt) <= NOW) {
-                DIRECTORY.delete(ID);
+                this.#directory.delete(ID);
             }
         }
-        for (const [ID, SEAT] of RESERVATIONS) {
+        for (const [ID, SEAT] of this.#reservations) {
             if (
-                !room ||
-                room.players.includes(ID) ||
+                !this.#room ||
+                this.#room.players.includes(ID) ||
                 SEAT.expiresAt <= NOW ||
-                room.coordinatorId !== room.localPlayerId
+                this.#room.coordinatorId !== this.#room.localPlayerId
             ) {
-                RESERVATIONS.delete(ID);
-                if (room && !room.players.includes(ID)) {
-                    room.disconnect(ID);
+                this.#reservations.delete(ID);
+                if (this.#room && !this.#room.players.includes(ID)) {
+                    this.#room.disconnect(ID);
                 }
             }
         }
     }
-    function advertise(to = '*') {
-        if (!room || room.closed || room.joining || room.coordinatorId !== room.localPlayerId) {
+    #advertise(to = '*') {
+        if (
+            !this.#room ||
+            this.#room.closed ||
+            this.#room.joining ||
+            this.#room.coordinatorId !== this.#room.localPlayerId
+        ) {
             return Promise.resolve();
         }
-        prune();
+        this.#prune();
         const ISSUED_AT = Date.now();
-        return publish(to, 'lease', {
-            room: room.room,
-            sessionId: room.sessionId,
-            coordinatorId: room.coordinatorId,
-            players: [...room.players],
-            epoch: room.epoch,
-            sequence: ++sequence,
+        return this.#publish(to, 'lease', {
+            room: this.#room.room,
+            sessionId: this.#room.sessionId,
+            coordinatorId: this.#room.coordinatorId,
+            players: [...this.#room.players],
+            epoch: this.#room.epoch,
+            sequence: ++this.#sequence,
             issuedAt: ISSUED_AT,
-            expiresAt: ISSUED_AT + leaseMs,
-            committed: room.players.length,
-            pending: RESERVATIONS.size,
+            expiresAt: ISSUED_AT + this.#leaseMs,
+            committed: this.#room.players.length,
+            pending: this.#reservations.size,
         });
     }
-    const BACKGROUND = (promise) =>
-        promise.catch((cause) => {
-            if (!disposed) {
-                STATUS('public-directory-error', {
+    #background(promise) {
+        return promise.catch((cause) => {
+            if (!this.#disposed) {
+                this.#status('public-directory-error', {
                     reason: cause.message,
                 });
             }
         });
-    function receive({ from, to, message: m } = {}) {
+    }
+    #receive({ from, to, message: m } = {}) {
         if (
-            disposed ||
-            !ID_VALID(from) ||
-            from === directoryId ||
-            !['*', directoryId].includes(to) ||
+            this.#disposed ||
+            !PublicRoom.idValid(from) ||
+            from === this.#directoryId ||
+            !['*', this.#directoryId].includes(to) ||
             !m ||
             m.type !== 'group' ||
             m.mode !== 'public-directory' ||
             m.version !== 1 ||
             m.protocol !== PROTOCOL_VERSION ||
-            m.simulationVersion !== simulationVersion ||
-            m.maxPlayers !== maxPlayers
+            m.simulationVersion !== this.#simulationVersion ||
+            m.maxPlayers !== this.#maxPlayers
         ) {
             return;
         }
@@ -382,7 +629,7 @@ export async function createNostrPublicRoom({
         if (m.op === 'lease') {
             if (
                 !/^\d{4}$/.test(m.room) ||
-                !ID_VALID(m.sessionId) ||
+                !PublicRoom.idValid(m.sessionId) ||
                 m.coordinatorId !== from ||
                 !Number.isSafeInteger(m.epoch) ||
                 m.epoch < 0 ||
@@ -397,19 +644,19 @@ export async function createNostrPublicRoom({
                 m.expiresAt - m.issuedAt > 60000 ||
                 !Array.isArray(m.players) ||
                 m.players.length < 1 ||
-                m.players.length > maxPlayers ||
-                m.players.some((id) => !ID_VALID(id)) ||
+                m.players.length > this.#maxPlayers ||
+                m.players.some((id) => !PublicRoom.idValid(id)) ||
                 new Set(m.players).size !== m.players.length ||
                 !m.players.includes(from) ||
                 m.committed !== m.players.length ||
                 !Number.isSafeInteger(m.pending) ||
                 m.pending < 0 ||
-                m.pending + m.committed > maxPlayers
+                m.pending + m.committed > this.#maxPlayers
             ) {
                 return;
             }
-            prune();
-            const PRIOR = DIRECTORY.get(m.sessionId);
+            this.#prune();
+            const PRIOR = this.#directory.get(m.sessionId);
             if (
                 PRIOR &&
                 (m.room !== PRIOR.room ||
@@ -433,10 +680,10 @@ export async function createNostrPublicRoom({
                     return;
                 }
             }
-            if (!DIRECTORY.has(m.sessionId) && DIRECTORY.size >= DIRECTORY_LIMIT) {
+            if (!this.#directory.has(m.sessionId) && this.#directory.size >= DIRECTORY_LIMIT) {
                 return;
             }
-            DIRECTORY.set(m.sessionId, {
+            this.#directory.set(m.sessionId, {
                 room: m.room,
                 sessionId: m.sessionId,
                 coordinatorId: from,
@@ -451,14 +698,14 @@ export async function createNostrPublicRoom({
             return;
         }
         if (m.op === 'discover') {
-            BACKGROUND(advertise());
+            this.#background(this.#advertise());
             return;
         }
         if (m.op === 'grant' || m.op === 'deny') {
-            const PENDING = reservationWaiter;
+            const PENDING = this.#reservationWaiter;
             if (
                 !PENDING ||
-                to !== directoryId ||
+                to !== this.#directoryId ||
                 from !== PENDING.lease.coordinatorId ||
                 m.sessionId !== PENDING.lease.sessionId ||
                 m.requestId !== PENDING.requestId ||
@@ -467,14 +714,14 @@ export async function createNostrPublicRoom({
                 return;
             }
             if (m.op === 'deny') {
-                reservationWaiter = null;
+                this.#reservationWaiter = null;
                 PENDING.reject(
                     m.reason === 'stale-epoch'
-                        ? ERROR('PUBLIC_STALE_LEASE', 'public room lease advanced; retry discovery')
-                        : ERROR('PUBLIC_RESERVED', 'public room has no available reservation'),
+                        ? PublicRoom.error('PUBLIC_STALE_LEASE', 'public room lease advanced; retry discovery')
+                        : PublicRoom.error('PUBLIC_RESERVED', 'public room has no available reservation'),
                 );
             } else if (Number.isSafeInteger(m.expiresAt) && m.expiresAt > NOW && m.expiresAt <= NOW + 120000) {
-                reservationWaiter = null;
+                this.#reservationWaiter = null;
                 PENDING.resolve({
                     expiresAt: m.expiresAt,
                 });
@@ -482,24 +729,24 @@ export async function createNostrPublicRoom({
             return;
         }
         if (
-            !room ||
-            room.closed ||
-            room.coordinatorId !== room.localPlayerId ||
-            m.sessionId !== room.sessionId ||
-            to !== directoryId ||
-            !ID_VALID(m.requestId)
+            !this.#room ||
+            this.#room.closed ||
+            this.#room.coordinatorId !== this.#room.localPlayerId ||
+            m.sessionId !== this.#room.sessionId ||
+            to !== this.#directoryId ||
+            !PublicRoom.idValid(m.requestId)
         ) {
             return;
         }
-        prune();
+        this.#prune();
         if (m.op === 'release') {
-            const SEAT = RESERVATIONS.get(from);
+            const SEAT = this.#reservations.get(from);
             if (SEAT?.requestId === m.requestId) {
-                RESERVATIONS.delete(from);
-                if (!room.players.includes(from)) {
-                    room.disconnect(from);
+                this.#reservations.delete(from);
+                if (!this.#room.players.includes(from)) {
+                    this.#room.disconnect(from);
                 }
-                BACKGROUND(advertise());
+                this.#background(this.#advertise());
             }
             return;
         }
@@ -511,14 +758,14 @@ export async function createNostrPublicRoom({
         ) {
             return;
         }
-        if (m.epoch !== room.epoch) {
-            if (Number.isSafeInteger(m.epoch) && m.epoch >= 0 && m.epoch < room.epoch) {
+        if (m.epoch !== this.#room.epoch) {
+            if (Number.isSafeInteger(m.epoch) && m.epoch >= 0 && m.epoch < this.#room.epoch) {
                 // Admission can advance while a discovered requester opens its signer.
                 // Reply in the request epoch, and advertise the current scope for retry.
-                BACKGROUND(advertise(from));
-                BACKGROUND(
-                    publish(from, 'deny', {
-                        sessionId: room.sessionId,
+                this.#background(this.#advertise(from));
+                this.#background(
+                    this.#publish(from, 'deny', {
+                        sessionId: this.#room.sessionId,
                         epoch: m.epoch,
                         requestId: m.requestId,
                         reason: 'stale-epoch',
@@ -527,265 +774,274 @@ export async function createNostrPublicRoom({
             }
             return;
         }
-        let seat = RESERVATIONS.get(from);
-        if (room.players.includes(from)) {
-            BACKGROUND(
-                publish(from, 'grant', {
-                    sessionId: room.sessionId,
-                    epoch: room.epoch,
+        let seat = this.#reservations.get(from);
+        if (this.#room.players.includes(from)) {
+            this.#background(
+                this.#publish(from, 'grant', {
+                    sessionId: this.#room.sessionId,
+                    epoch: this.#room.epoch,
                     requestId: m.requestId,
-                    expiresAt: NOW + reservationMs,
+                    expiresAt: NOW + this.#reservationMs,
                 }),
             );
             return;
         }
-        if (!seat && room.players.length + RESERVATIONS.size < maxPlayers) {
+        if (!seat && this.#room.players.length + this.#reservations.size < this.#maxPlayers) {
             seat = {
                 requestId: m.requestId,
-                expiresAt: Math.min(NOW + reservationMs, m.expiresAt),
-                epoch: room.epoch,
+                expiresAt: Math.min(NOW + this.#reservationMs, m.expiresAt),
+                epoch: this.#room.epoch,
             };
-            RESERVATIONS.set(from, seat);
+            this.#reservations.set(from, seat);
         }
         if (seat) {
             seat.requestId = m.requestId;
             // One identity owns one seat. Duplicate requests never extend its lifetime.
-            BACKGROUND(
-                publish(from, 'grant', {
-                    sessionId: room.sessionId,
-                    epoch: room.epoch,
+            this.#background(
+                this.#publish(from, 'grant', {
+                    sessionId: this.#room.sessionId,
+                    epoch: this.#room.epoch,
                     requestId: m.requestId,
                     expiresAt: seat.expiresAt,
                 }),
             );
         } else {
-            BACKGROUND(
-                publish(from, 'deny', {
-                    sessionId: room.sessionId,
-                    epoch: room.epoch,
+            this.#background(
+                this.#publish(from, 'deny', {
+                    sessionId: this.#room.sessionId,
+                    epoch: this.#room.epoch,
                     requestId: m.requestId,
                 }),
             );
         }
-        BACKGROUND(advertise());
+        this.#background(this.#advertise());
     }
-    async function openDirectory(identity) {
-        if (directorySignaler && directoryId === identity.id) {
+    async #openDirectory(identity) {
+        if (this.#directorySignaler && this.#directoryId === identity.id) {
             return;
         }
-        removeDirectory?.();
-        directorySignaler?.close();
-        PUBLICATIONS.clear();
-        const CURRENT = ++generation;
+        this.#removeDirectory?.();
+        this.#directorySignaler?.close();
+        this.#publications.clear();
+        const CURRENT = ++this.#generation;
         const SETUP = Promise.resolve()
             .then(() =>
-                signalerFactory({
+                (0, this.#signalerFactory)({
                     room: '0000',
-                    namespace: namespace + ':public-v1',
-                    relays,
-                    timeoutMs: Math.max(1, Math.min(10000, REMAINING())),
-                    signal: CONTROLLER.signal,
-                    onStatus,
+                    namespace: this.#namespace + ':public-v1',
+                    relays: this.#relays,
+                    timeoutMs: Math.max(1, Math.min(10000, this.#remaining())),
+                    signal: this.#controller.signal,
+                    onStatus: this.#onStatus,
                     maxVerificationsPerSecond: 32,
                     verificationBurst: 20,
-                    identity: SHARED(identity),
+                    identity: this.#shared(identity),
                 }),
             )
             .then((value) => {
-                if (disposed || CURRENT !== generation) {
+                if (this.#disposed || CURRENT !== this.#generation) {
                     value?.close?.();
-                    throw ERROR('PUBLIC_CLOSED', 'public directory closed');
+                    throw PublicRoom.error('PUBLIC_CLOSED', 'public directory closed');
                 }
                 return value;
             });
         try {
-            directorySignaler = await bounded(SETUP, REMAINING(), FAIL());
+            this.#directorySignaler = await this.#bounded(SETUP, this.#remaining(), this.#fail());
         } catch (cause) {
-            throw ERROR('PUBLIC_RELAY_UNAVAILABLE', 'public directory relay unavailable: ' + cause.message);
+            throw PublicRoom.error('PUBLIC_RELAY_UNAVAILABLE', 'public directory relay unavailable: ' + cause.message);
         }
         if (
-            directorySignaler?.id !== identity.id ||
-            ['send', 'subscribe', 'close'].some((k) => typeof directorySignaler?.[k] !== 'function')
+            this.#directorySignaler?.id !== identity.id ||
+            ['send', 'subscribe', 'close'].some((k) => typeof this.#directorySignaler?.[k] !== 'function')
         ) {
             throw new TypeError('public signaler capability');
         }
-        directoryId = identity.id;
-        removeDirectory = directorySignaler.subscribe((envelope) => {
+        this.#directoryId = identity.id;
+        this.#removeDirectory = this.#directorySignaler.subscribe((envelope) => {
             try {
-                receive(envelope);
+                this.#receive(envelope);
             } catch (cause) {
-                STATUS('public-directory-error', {
+                this.#status('public-directory-error', {
                     reason: cause.message,
                 });
             }
         });
     }
-    async function discover() {
-        STATUS('public-discovering');
+    async #discover() {
+        this.#status('public-discovering');
         try {
-            await bounded(publish('*', 'discover'), REMAINING(), FAIL());
+            await this.#bounded(this.#publish('*', 'discover'), this.#remaining(), this.#fail());
         } catch (cause) {
-            throw ERROR('PUBLIC_RELAY_UNAVAILABLE', 'public directory relay unavailable: ' + cause.message);
+            throw PublicRoom.error('PUBLIC_RELAY_UNAVAILABLE', 'public directory relay unavailable: ' + cause.message);
         }
-        await wait(Math.min(discoveryMs, REMAINING()));
+        await this.#wait(Math.min(this.#discoveryMs, this.#remaining()));
         // A positive relay OK after the observation window distinguishes an empty
         // healthy directory from a subscription that silently lost all relays.
         try {
-            await bounded(publish('*', 'discover'), REMAINING(), FAIL());
+            await this.#bounded(this.#publish('*', 'discover'), this.#remaining(), this.#fail());
         } catch (cause) {
-            throw ERROR('PUBLIC_RELAY_UNAVAILABLE', 'public directory relay unavailable: ' + cause.message);
+            throw PublicRoom.error('PUBLIC_RELAY_UNAVAILABLE', 'public directory relay unavailable: ' + cause.message);
         }
-        prune();
-        const AVAILABLE = [...DIRECTORY.values()]
-            .filter((lease) => !lease.refreshAfter && lease.committed + lease.pending < maxPlayers)
+        this.#prune();
+        const AVAILABLE = [...this.#directory.values()]
+            .filter((lease) => !lease.refreshAfter && lease.committed + lease.pending < this.#maxPlayers)
             .sort((a, b) => b.committed - a.committed || a.sessionId.localeCompare(b.sessionId));
-        if (!AVAILABLE.length && [...DIRECTORY.values()].some((lease) => lease.refreshAfter)) {
-            throw ERROR(
+        if (!AVAILABLE.length && [...this.#directory.values()].some((lease) => lease.refreshAfter)) {
+            throw PublicRoom.error(
                 'PUBLIC_HANDOVER_PENDING',
                 'public room coordinator changed; waiting for a fresh lease after prior expiry',
             );
         }
         return AVAILABLE;
     }
-    async function reserve(lease) {
-        const REQUEST_ID = RANDOM_ID(),
-            EXPIRES_AT = Date.now() + Math.min(REMAINING(), reservationMs);
+    async #reserve(lease) {
+        const REQUEST_ID = PublicRoom.randomId(),
+            EXPIRES_AT = Date.now() + Math.min(this.#remaining(), this.#reservationMs);
         let resolve;
         let reject;
         const RESPONSE = new Promise((yes, no) => {
             resolve = yes;
             reject = no;
         });
-        reservationWaiter = {
+        this.#reservationWaiter = {
             lease,
             requestId: REQUEST_ID,
             resolve,
             reject,
         };
         RESPONSE.catch(() => {});
-        selected = {
+        this.#selected = {
             ...lease,
             requestId: REQUEST_ID,
         };
-        const ATTEMPT_MS = Math.min(REMAINING(), Math.max(250, discoveryMs * 2));
+        const ATTEMPT_MS = Math.min(this.#remaining(), Math.max(250, this.#discoveryMs * 2));
         try {
-            await bounded(
-                publish(lease.coordinatorId, 'reserve', {
+            await this.#bounded(
+                this.#publish(lease.coordinatorId, 'reserve', {
                     sessionId: lease.sessionId,
                     epoch: lease.epoch,
                     requestId: REQUEST_ID,
                     expiresAt: EXPIRES_AT,
                 }),
                 ATTEMPT_MS,
-                ERROR('PUBLIC_RESERVATION_TIMEOUT', 'public reservation timeout'),
+                PublicRoom.error('PUBLIC_RESERVATION_TIMEOUT', 'public reservation timeout'),
             );
-            await bounded(RESPONSE, ATTEMPT_MS, ERROR('PUBLIC_RESERVATION_TIMEOUT', 'public reservation timeout'));
+            await this.#bounded(
+                RESPONSE,
+                ATTEMPT_MS,
+                PublicRoom.error('PUBLIC_RESERVATION_TIMEOUT', 'public reservation timeout'),
+            );
         } finally {
-            if (reservationWaiter?.requestId === REQUEST_ID) {
-                reservationWaiter = null;
+            if (this.#reservationWaiter?.requestId === REQUEST_ID) {
+                this.#reservationWaiter = null;
             }
         }
     }
-    async function release() {
-        if (!selected?.requestId || disposed) {
+    async #release() {
+        if (!this.#selected?.requestId || this.#disposed) {
             return;
         }
-        const PRIOR = selected;
-        selected = null;
+        const PRIOR = this.#selected;
+        this.#selected = null;
         try {
-            await bounded(
-                publish(PRIOR.coordinatorId, 'release', {
+            await this.#bounded(
+                this.#publish(PRIOR.coordinatorId, 'release', {
                     sessionId: PRIOR.sessionId,
                     epoch: PRIOR.epoch,
                     requestId: PRIOR.requestId,
                 }),
-                Math.min(REMAINING(), 1000),
-                FAIL(),
+                Math.min(this.#remaining(), 1000),
+                this.#fail(),
             );
         } catch {
             // Releasing a reservation is best-effort within its bounded timeout.
         }
     }
-    /** Returns the queued pointer write, or undefined when nothing is written. */
-    function savePointer(committed = false) {
-        if (!resume || !room || resumeForgotten) {
+    #savePointer(committed = false) {
+        if (!this.#resume || !this.#room || this.#resumeForgotten) {
             return undefined;
         }
-        if (room.players.includes(room.localPlayerId)) {
-            everAdmitted = true;
+        if (this.#room.players.includes(this.#room.localPlayerId)) {
+            this.#everAdmitted = true;
         }
-        if (committed && everAdmitted && !room.players.includes(room.localPlayerId)) {
-            resumeForgotten = true;
-            return writePointer(null);
+        if (committed && this.#everAdmitted && !this.#room.players.includes(this.#room.localPlayerId)) {
+            this.#resumeForgotten = true;
+            return this.#writePointer(null);
         }
-        if (room.joining) {
+        if (this.#room.joining) {
             return undefined;
         }
-        storedUntil ??= STARTED_WALL_AT + (resume.lifetimeMs ?? 8 * 60 * 60 * 1000);
-        return writePointer({
-            namespace,
-            simulationVersion,
-            room: room.room,
-            sessionId: room.sessionId,
-            expiresAt: storedUntil,
+        this.#storedUntil ??= this.#startedWallAt + (this.#resume.lifetimeMs ?? 8 * 60 * 60 * 1000);
+        return this.#writePointer({
+            namespace: this.#namespace,
+            simulationVersion: this.#simulationVersion,
+            room: this.#room.room,
+            sessionId: this.#room.sessionId,
+            expiresAt: this.#storedUntil,
         });
     }
-    function writePointer(value) {
-        return pointerRecord.write((draft) => {
+    #writePointer(value) {
+        return this.#pointerRecord.write((draft) => {
             draft.pointer = value;
         });
     }
-    async function connect(lease, restoring = false) {
-        const CODE = lease?.room ?? RANDOM_ROOM();
+    async #connect(lease, restoring = false) {
+        const CODE = lease?.room ?? PublicRoom.randomRoom();
         let cancelled = false;
         const ATTEMPT_CONTROLLER = new AbortController(),
             ABORT_ATTEMPT = () => ATTEMPT_CONTROLLER.abort();
-        CONTROLLER.signal.addEventListener('abort', ABORT_ATTEMPT, {
+        this.#controller.signal.addEventListener('abort', ABORT_ATTEMPT, {
             once: true,
         });
-        if (CONTROLLER.signal.aborted) {
+        if (this.#controller.signal.aborted) {
             ABORT_ATTEMPT();
         }
         const ATTEMPT_TIMEOUT = Math.max(
             1,
             Math.min(
-                REMAINING(),
-                restoring ? totalTimeoutMs : Math.max(discoveryMs * 2, dynamicOptions.peerTimeoutMs ?? 20000),
+                this.#remaining(),
+                restoring
+                    ? this.#totalTimeoutMs
+                    : Math.max(this.#discoveryMs * 2, this.#dynamicOptions.peerTimeoutMs ?? 20000),
             ),
         );
         const PENDING = Promise.resolve()
             .then(() =>
-                dynamicRoomFactory({
-                    ...dynamicOptions,
+                (0, this.#dynamicRoomFactory)({
+                    ...this.#dynamicOptions,
                     role: lease ? 'join' : 'host',
                     room: CODE,
-                    namespace,
-                    maxPlayers,
+                    namespace: this.#namespace,
+                    maxPlayers: this.#maxPlayers,
                     timeoutMs: ATTEMPT_TIMEOUT,
-                    relays,
-                    rtcConfig,
-                    resume: SCOPED_RESUME(CODE),
+                    relays: this.#relays,
+                    rtcConfig: this.#rtcConfig,
+                    resume: this.#scopedResume(CODE),
                     signal: ATTEMPT_CONTROLLER.signal,
-                    onStatus,
+                    onStatus: this.#onStatus,
                     expectedSessionId: lease?.sessionId,
                     authorizeJoin: (id) => {
-                        prune();
-                        return !!room && room.coordinatorId === room.localPlayerId && RESERVATIONS.has(id);
+                        this.#prune();
+                        return (
+                            !!this.#room &&
+                            this.#room.coordinatorId === this.#room.localPlayerId &&
+                            this.#reservations.has(id)
+                        );
                     },
                     signalerFactory: async (options) => {
-                        const IDENTITY = options.identity ?? EPHEMERAL.identity;
-                        await openDirectory(IDENTITY);
+                        const IDENTITY = options.identity ?? this.#ephemeral.identity;
+                        await this.#openDirectory(IDENTITY);
                         if (ATTEMPT_CONTROLLER.signal.aborted) {
-                            throw ERROR('PUBLIC_CLOSED', 'public attempt aborted');
+                            throw PublicRoom.error('PUBLIC_CLOSED', 'public attempt aborted');
                         }
                         if (lease && !restoring) {
-                            await reserve(lease);
+                            await this.#reserve(lease);
                         }
-                        const VALUE = await signalerFactory({
+                        const VALUE = await (0, this.#signalerFactory)({
                             ...options,
-                            identity: SHARED(IDENTITY),
+                            identity: this.#shared(IDENTITY),
                         });
-                        if (disposed) {
+                        if (this.#disposed) {
                             VALUE?.close?.();
                         }
                         return VALUE;
@@ -793,169 +1049,34 @@ export async function createNostrPublicRoom({
                 }),
             )
             .then((result) => {
-                if (disposed || cancelled) {
+                if (this.#disposed || cancelled) {
                     result?.close?.();
                 }
                 return result;
             });
         let result;
         try {
-            result = await bounded(PENDING, ATTEMPT_TIMEOUT, FAIL('public room connection attempt timeout'));
+            result = await this.#bounded(
+                PENDING,
+                ATTEMPT_TIMEOUT,
+                this.#fail('public room connection attempt timeout'),
+            );
         } catch (cause) {
             cancelled = true;
             ATTEMPT_CONTROLLER.abort();
-            CONTROLLER.signal.removeEventListener('abort', ABORT_ATTEMPT);
+            this.#controller.signal.removeEventListener('abort', ABORT_ATTEMPT);
             throw cause;
         }
-        if (disposed) {
+        if (this.#disposed) {
             result?.close?.();
-            throw FAIL();
+            throw this.#fail();
         }
-        room = result;
-        if ((lease && room.sessionId !== lease.sessionId) || room.localPlayerId !== directoryId) {
-            room.close();
-            room = null;
-            throw ERROR('PUBLIC_SCOPE', 'public room identity/session mismatch');
+        this.#room = result;
+        if ((lease && this.#room.sessionId !== lease.sessionId) || this.#room.localPlayerId !== this.#directoryId) {
+            this.#room.close();
+            this.#room = null;
+            throw PublicRoom.error('PUBLIC_SCOPE', 'public room identity/session mismatch');
         }
-        return room;
-    }
-    try {
-        await openDirectory(EPHEMERAL.identity);
-        if (pointer) {
-            STATUS('public-resuming', {
-                room: pointer.room,
-            });
-            // DynamicRoom's stored roster and live-peer challenge decide resume. No
-            // fresh world or identity is silently substituted when resume fails.
-            await connect(pointer, true);
-        } else {
-            let lastError;
-            const TRIED = new Set();
-            for (let attempt = 0; attempt < maxAttempts && !room; attempt++) {
-                const AVAILABLE = await discover(),
-                    LEASE = AVAILABLE.find((value) => !TRIED.has(`${value.sessionId}:${value.epoch}`));
-                if (!LEASE && AVAILABLE.length) {
-                    lastError ??= ERROR('PUBLIC_NO_ROOM', 'available public rooms did not accept this connection');
-                    break;
-                }
-                if (!LEASE) {
-                    STATUS('public-hosting');
-                    await connect(null);
-                    break;
-                }
-                TRIED.add(`${LEASE.sessionId}:${LEASE.epoch}`);
-                STATUS('public-joining', {
-                    room: LEASE.room,
-                    sessionId: LEASE.sessionId,
-                });
-                try {
-                    await connect(LEASE);
-                } catch (cause) {
-                    lastError = cause;
-                    await release();
-                    await openDirectory(EPHEMERAL.identity);
-                    STATUS('public-attempt-failed', {
-                        reason: cause.message,
-                    });
-                }
-            }
-            if (!room) {
-                throw lastError ?? FAIL();
-            }
-        }
-        await savePointer();
-        removeRoom = room.subscribe((event) => {
-            if (event.type === 'peer-failed' || event.type === 'peer-disconnected') {
-                if (RESERVATIONS.delete(event.peerId)) {
-                    BACKGROUND(advertise());
-                }
-            }
-            if (event.type === 'room-closed') {
-                close(event.reason);
-            }
-        });
-        await bounded(advertise(), REMAINING(), FAIL());
-        clearTimeout(setupTimer);
-        interval = setInterval(
-            () => {
-                if (disposed) {
-                    return;
-                }
-                prune();
-                if (Date.now() >= nextAdvertisement) {
-                    nextAdvertisement = Date.now() + Math.max(30, Math.floor(leaseMs / 3));
-                    BACKGROUND(advertise());
-                }
-            },
-            Math.max(10, Math.min(1000, Math.floor(leaseMs / 3))),
-        );
-        interval.unref?.();
-        const CAPABILITY = {};
-        for (const KEY of Object.keys(room)) {
-            Object.defineProperty(CAPABILITY, KEY, {
-                enumerable: true,
-                configurable: true,
-                get: () => room[KEY],
-            });
-        }
-        Object.defineProperties(CAPABILITY, {
-            close: {
-                enumerable: true,
-                configurable: true,
-                value: close,
-            },
-            setRoster: {
-                enumerable: true,
-                configurable: true,
-                value(value) {
-                    room.setRoster(value);
-                    prune();
-                    savePointer(true)?.catch(WRITE_FAILED('pointer'));
-                    BACKGROUND(advertise());
-                },
-            },
-            forgetResume: {
-                enumerable: true,
-                configurable: true,
-                value() {
-                    resumeForgotten = true;
-                    room.forgetResume?.();
-                    if (resume) {
-                        writePointer(null).catch(WRITE_FAILED('pointer'));
-                    }
-                },
-            },
-            publicMetrics: {
-                enumerable: true,
-                get: () => ({
-                    directoryEntries: DIRECTORY.size,
-                    pendingReservations: RESERVATIONS.size,
-                    pendingPublications: PUBLICATIONS.size,
-                }),
-            },
-            subscribe: {
-                enumerable: true,
-                configurable: true,
-                value(fn) {
-                    if (typeof fn !== 'function' || disposed) {
-                        throw new TypeError('public room subscriber');
-                    }
-                    const REMOVE = room.subscribe(fn);
-                    OBSERVERS.add(fn);
-                    return () => {
-                        REMOVE();
-                        OBSERVERS.delete(fn);
-                    };
-                },
-            },
-        });
-        STATUS('public-room-ready', {
-            room: room.room,
-            sessionId: room.sessionId,
-        });
-        return CAPABILITY;
-    } catch (cause) {
-        close(cause.message);
-        throw cause;
+        return this.#room;
     }
 }

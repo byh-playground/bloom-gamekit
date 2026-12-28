@@ -1,58 +1,12 @@
 // Full-screen shader passes over an opaque, linear 2D scene. UI is drawn after resolve.
-const QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
-const VERTEX = `#version 300 es
-precision highp float;
-in vec2 a_corner;
-out vec2 v_uv;
-void main() {
-    v_uv = a_corner;
-    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
-}
-`;
-const PREFILTER = `#version 300 es
-precision highp float;
-uniform highp sampler2D u_scene;
-uniform vec2 u_footprint;
-uniform float u_threshold;
-uniform float u_knee;
-in vec2 v_uv;
-out vec4 fragColor;
-vec3 bright(vec2 uv) {
-    vec3 c = clamp(texture(u_scene, uv).rgb, 0.0, 65504.0);
-    float b = max(max(c.r, c.g), c.b);
-    float soft = clamp(b - u_threshold + u_knee, 0.0, 2.0 * u_knee);
-    soft = soft * soft / max(4.0 * u_knee, 0.00001);
-    return c * clamp(max(b - u_threshold, soft) / max(b, 0.00001), 0.0, 1.0);
-}
-void main() {
-    vec2 d = u_footprint * 0.25;
-    vec3 c = bright(v_uv - d) + bright(v_uv + d);
-    c += bright(v_uv + vec2(d.x, -d.y)) + bright(v_uv + vec2(-d.x, d.y));
-    fragColor = vec4(c * 0.25, 1.0);
-}
-`;
-const BLUR = `#version 300 es
-precision highp float;
-uniform highp sampler2D u_scene;
-uniform vec2 u_step;
-in vec2 v_uv;
-out vec4 fragColor;
-// Nine-tap separable Gaussian approximated with five bilinear samples per pass.
-void main() {
-    vec3 c = texture(u_scene, v_uv).rgb * 0.227027027;
-    c += (texture(u_scene, v_uv + u_step * 1.384615385).rgb
-        + texture(u_scene, v_uv - u_step * 1.384615385).rgb) * 0.316216216;
-    c += (texture(u_scene, v_uv + u_step * 3.230769231).rgb
-        + texture(u_scene, v_uv - u_step * 3.230769231).rgb) * 0.070270270;
-    fragColor = vec4(c, 1.0);
-}
-`;
-function resolveFragment(bloom) {
-    // Grading uniforms are packed to keep the resolve a single draw with no extra pass:
-    // u_grade = (saturation, contrast, splitTone, vignette),
-    // u_fx = (chromaticAberrationPx, grain, grainSeed, paperTexture).
-    // Every default is neutral, so an unconfigured resolve is byte-identical to the plain tone/sRGB path.
-    return `#version 300 es
+
+class PostProcess2d {
+    static resolveFragment(bloom) {
+        // Grading uniforms are packed to keep the resolve a single draw with no extra pass:
+        // u_grade = (saturation, contrast, splitTone, vignette),
+        // u_fx = (chromaticAberrationPx, grain, grainSeed, paperTexture).
+        // Every default is neutral, so an unconfigured resolve is byte-identical to the plain tone/sRGB path.
+        return `#version 300 es
 precision highp float;
 uniform highp sampler2D u_scene;
 uniform float u_exposure;
@@ -126,14 +80,64 @@ void main() {
     fragColor = vec4(encoded, 1.0);
 }
 `;
+    }
+
+    static range(value, min, max, name) {
+        if (!Number.isFinite(value) || value < min || value > max) {
+            throw new RangeError(name + ' is out of range');
+        }
+        return value;
+    }
 }
 
-function range(value, min, max, name) {
-    if (!Number.isFinite(value) || value < min || value > max) {
-        throw new RangeError(name + ' is out of range');
-    }
-    return value;
+const QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+const VERTEX = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+out vec2 v_uv;
+void main() {
+    v_uv = a_corner;
+    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
 }
+`;
+const PREFILTER = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform vec2 u_footprint;
+uniform float u_threshold;
+uniform float u_knee;
+in vec2 v_uv;
+out vec4 fragColor;
+vec3 bright(vec2 uv) {
+    vec3 c = clamp(texture(u_scene, uv).rgb, 0.0, 65504.0);
+    float b = max(max(c.r, c.g), c.b);
+    float soft = clamp(b - u_threshold + u_knee, 0.0, 2.0 * u_knee);
+    soft = soft * soft / max(4.0 * u_knee, 0.00001);
+    return c * clamp(max(b - u_threshold, soft) / max(b, 0.00001), 0.0, 1.0);
+}
+void main() {
+    vec2 d = u_footprint * 0.25;
+    vec3 c = bright(v_uv - d) + bright(v_uv + d);
+    c += bright(v_uv + vec2(d.x, -d.y)) + bright(v_uv + vec2(-d.x, d.y));
+    fragColor = vec4(c * 0.25, 1.0);
+}
+`;
+const BLUR = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform vec2 u_step;
+in vec2 v_uv;
+out vec4 fragColor;
+// Nine-tap separable Gaussian approximated with five bilinear samples per pass.
+void main() {
+    vec3 c = texture(u_scene, v_uv).rgb * 0.227027027;
+    c += (texture(u_scene, v_uv + u_step * 1.384615385).rgb
+        + texture(u_scene, v_uv - u_step * 1.384615385).rgb) * 0.316216216;
+    c += (texture(u_scene, v_uv + u_step * 3.230769231).rgb
+        + texture(u_scene, v_uv - u_step * 3.230769231).rgb) * 0.070270270;
+    fragColor = vec4(c, 1.0);
+}
+`;
 
 const TONES = Object.freeze({ none: 0, reinhard: 1, filmic: 2 });
 
@@ -178,7 +182,7 @@ export class PostProcess2D {
             this.texel = [1 / width, 1 / height];
             this.grainSeed = 0;
             this.resolveCommand = this._command(
-                resolveFragment(false),
+                PostProcess2d.resolveFragment(false),
                 {
                     u_scene: '1i',
                     u_exposure: '1f',
@@ -217,7 +221,7 @@ export class PostProcess2D {
                 this.horizontal = [1 / W, 0];
                 this.vertical = [0, 1 / H];
                 this.bloomCommand = this._command(
-                    resolveFragment(true),
+                    PostProcess2d.resolveFragment(true),
                     {
                         u_scene: '1i',
                         u_exposure: '1f',
@@ -314,18 +318,18 @@ export class PostProcess2D {
         if (!Object.hasOwn(TONES, toneMapping)) {
             throw new TypeError('Unknown tone mapping mode');
         }
-        range(exposure, 0, 16, 'exposure');
-        range(bloomIntensity, 0, 16, 'bloomIntensity');
-        range(bloomThreshold, 0, 65504, 'bloomThreshold');
-        range(bloomKnee, 0, 65504, 'bloomKnee');
-        range(vignette, 0, 1, 'vignette');
-        range(chromaticAberration, 0, 64, 'chromaticAberration');
-        range(saturation, 0, 4, 'saturation');
-        range(contrast, 0, 4, 'contrast');
-        range(splitTone, 0, 1, 'splitTone');
-        range(grain, 0, 1, 'grain');
-        range(paperTexture, 0, 1, 'paperTexture');
-        range(paperScale, 0.05, 8, 'paperScale');
+        PostProcess2d.range(exposure, 0, 16, 'exposure');
+        PostProcess2d.range(bloomIntensity, 0, 16, 'bloomIntensity');
+        PostProcess2d.range(bloomThreshold, 0, 65504, 'bloomThreshold');
+        PostProcess2d.range(bloomKnee, 0, 65504, 'bloomKnee');
+        PostProcess2d.range(vignette, 0, 1, 'vignette');
+        PostProcess2d.range(chromaticAberration, 0, 64, 'chromaticAberration');
+        PostProcess2d.range(saturation, 0, 4, 'saturation');
+        PostProcess2d.range(contrast, 0, 4, 'contrast');
+        PostProcess2d.range(splitTone, 0, 1, 'splitTone');
+        PostProcess2d.range(grain, 0, 1, 'grain');
+        PostProcess2d.range(paperTexture, 0, 1, 'paperTexture');
+        PostProcess2d.range(paperScale, 0.05, 8, 'paperScale');
         if (
             bloomIntensity > 0 &&
             (!this.bloomA ||

@@ -11,19 +11,6 @@ export { createMultiplayerInputBridge } from './input-bridge.js';
 export * from '../region-sync/index.js';
 export { createAuthorityTickClock } from './authority-tick-clock.js';
 
-function number(value, label, min, max) {
-    if (!Number.isFinite(value) || value < min || value > max) {
-        throw new RangeError(`${label} must be between ${min} and ${max}`);
-    }
-    return value;
-}
-function integer(value, label, min, max) {
-    if (!Number.isSafeInteger(value)) {
-        throw new RangeError(`${label} must be an integer`);
-    }
-    return number(value, label, min, max);
-}
-
 /**
  * Single entry point for central confirmed-tick and two-peer strict lockstep games. Set the same
  * protocol, tickRate and inputLimits on host and clients. The profile,
@@ -37,6 +24,19 @@ function integer(value, label, min, max) {
  * After building, run: node modules/multiplayer/examples/three-profiles.mjs
  */
 export class MultiplayerController {
+    static #number(value, label, min, max) {
+        if (!Number.isFinite(value) || value < min || value > max) {
+            throw new RangeError(`${label} must be between ${min} and ${max}`);
+        }
+        return value;
+    }
+    static #integer(value, label, min, max) {
+        if (!Number.isSafeInteger(value)) {
+            throw new RangeError(`${label} must be an integer`);
+        }
+        return MultiplayerController.#number(value, label, min, max);
+    }
+
     #settings;
     #now;
     #peerSessions = new WeakSet();
@@ -68,7 +68,7 @@ export class MultiplayerController {
         if (typeof protocol !== 'string' || protocol.trim() !== protocol || !protocol || typeof now !== 'function') {
             throw new TypeError('A nonempty protocol and monotonic clock are required');
         }
-        const TICK_MS = 1000 / integer(tickRate, 'tickRate', 1, 240);
+        const TICK_MS = 1000 / MultiplayerController.#integer(tickRate, 'tickRate', 1, 240);
         if (profile !== 'interpolated' && profile !== 'discrete') {
             throw new RangeError('Unknown multiplayer profile');
         }
@@ -86,7 +86,12 @@ export class MultiplayerController {
         ) {
             throw new RangeError('Options do not match the multiplayer topology or profile');
         }
-        const MAX_BUFFERED = integer(inputLimits.maxBufferedTicks ?? 120, 'maxBufferedTicks', 1, 65536);
+        const MAX_BUFFERED = MultiplayerController.#integer(
+            inputLimits.maxBufferedTicks ?? 120,
+            'maxBufferedTicks',
+            1,
+            65536,
+        );
         if (
             rollback !== null &&
             (topology !== 'star-command' ||
@@ -107,7 +112,7 @@ export class MultiplayerController {
         ) {
             throw new TypeError('Invalid star rollback settings');
         }
-        const RESERVATION_WINDOW = integer(
+        const RESERVATION_WINDOW = MultiplayerController.#integer(
             inputLimits.reservationWindowTicks ?? 0,
             'reservationWindowTicks',
             0,
@@ -116,7 +121,7 @@ export class MultiplayerController {
         const ROLLBACK_WINDOW =
             rollback === null
                 ? 0
-                : integer(
+                : MultiplayerController.#integer(
                       rollback.windowTicks ?? Math.min(3, MAX_BUFFERED),
                       'rollback windowTicks',
                       1,
@@ -131,9 +136,19 @@ export class MultiplayerController {
         const MAX_LEAD = Math.max(0, Math.min(RESERVATION_WINDOW - 1, ROLLBACK_WINDOW - 1));
         const RESERVATION_LEAD =
             RESERVATION_WINDOW && rollback
-                ? integer(rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD), 'reservationLeadTicks', 0, MAX_LEAD)
+                ? MultiplayerController.#integer(
+                      rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD),
+                      'reservationLeadTicks',
+                      0,
+                      MAX_LEAD,
+                  )
                 : 0;
-        const PRIME_HEADROOM = integer(rollback?.primeHeadroomTicks ?? 0, 'primeHeadroomTicks', 0, MAX_LEAD);
+        const PRIME_HEADROOM = MultiplayerController.#integer(
+            rollback?.primeHeadroomTicks ?? 0,
+            'primeHeadroomTicks',
+            0,
+            MAX_LEAD,
+        );
         // Byte snapshots are real bytes the SDK retains, so their budget stays
         // capped at 64 MiB. Graph snapshots are only estimate-accounted (the
         // game owns the heap), so they get a separate, larger budget that
@@ -141,7 +156,7 @@ export class MultiplayerController {
         const MAX_HISTORY_BYTES =
             rollback === null
                 ? 0
-                : integer(
+                : MultiplayerController.#integer(
                       rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
                       'rollback maxHistoryBytes',
                       1,
@@ -150,11 +165,16 @@ export class MultiplayerController {
         const MAX_GRAPH_HISTORY_BYTES =
             rollback?.maxGraphHistoryBytes === undefined
                 ? undefined
-                : integer(rollback.maxGraphHistoryBytes, 'rollback maxGraphHistoryBytes', 1, 512 * 1024 * 1024);
+                : MultiplayerController.#integer(
+                      rollback.maxGraphHistoryBytes,
+                      'rollback maxGraphHistoryBytes',
+                      1,
+                      512 * 1024 * 1024,
+                  );
         const INTERVAL =
             rollback?.confirmedSnapshotIntervalTicks === undefined
                 ? Math.min(DEFAULT_CONFIRMED_INTERVAL, MAX_BUFFERED)
-                : integer(
+                : MultiplayerController.#integer(
                       rollback.confirmedSnapshotIntervalTicks,
                       'rollback confirmedSnapshotIntervalTicks',
                       1,
@@ -172,27 +192,47 @@ export class MultiplayerController {
         if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
             throw new RangeError('Prediction headroom must cover the reservation lead');
         }
-        const MAX_STEPS = integer(playout.maxSteps ?? Math.min(4, MAX_BUFFERED), 'maxSteps', 1, MAX_BUFFERED);
+        const MAX_STEPS = MultiplayerController.#integer(
+            playout.maxSteps ?? Math.min(4, MAX_BUFFERED),
+            'maxSteps',
+            1,
+            MAX_BUFFERED,
+        );
         const MAX_RESERVE = MAX_BUFFERED - 1;
-        const RESERVE = integer(playout.reserveTicks ?? Math.min(1, MAX_RESERVE), 'reserveTicks', 0, MAX_RESERVE);
-        const CAP = integer(
+        const RESERVE = MultiplayerController.#integer(
+            playout.reserveTicks ?? Math.min(1, MAX_RESERVE),
+            'reserveTicks',
+            0,
+            MAX_RESERVE,
+        );
+        const CAP = MultiplayerController.#integer(
             playout.maxReserveTicks ?? Math.max(RESERVE, Math.min(3, MAX_RESERVE)),
             'maxReserveTicks',
             RESERVE,
             MAX_RESERVE,
         );
-        const BASE = number(presentation.delayMs ?? TICK_MS, 'delayMs', TICK_MS / 16, TICK_MS * 16);
-        const UPPER = number(
+        const BASE = MultiplayerController.#number(
+            presentation.delayMs ?? TICK_MS,
+            'delayMs',
+            TICK_MS / 16,
+            TICK_MS * 16,
+        );
+        const UPPER = MultiplayerController.#number(
             presentation.adaptiveMaxDelayMs ?? Math.max(BASE, TICK_MS * 2.5),
             'adaptiveMaxDelayMs',
             BASE,
             TICK_MS * 16,
         );
-        const SAMPLE_MS = integer(diagnostics.sampleMs ?? 1000, 'sampleMs', 250, 60000);
-        const PROBE_MS = integer(diagnostics.probeMs ?? 5000, 'probeMs', 250, 60000);
+        const SAMPLE_MS = MultiplayerController.#integer(diagnostics.sampleMs ?? 1000, 'sampleMs', 250, 60000);
+        const PROBE_MS = MultiplayerController.#integer(diagnostics.probeMs ?? 5000, 'probeMs', 250, 60000);
         const PEER = topology === 'peer-lockstep';
-        const BASE_INPUT_DELAY_MS = number(lockstep.baseInputDelayMs ?? 100, 'baseInputDelayMs', 0, 10000);
-        const MAX_INPUT_DELAY_MS = number(
+        const BASE_INPUT_DELAY_MS = MultiplayerController.#number(
+            lockstep.baseInputDelayMs ?? 100,
+            'baseInputDelayMs',
+            0,
+            10000,
+        );
+        const MAX_INPUT_DELAY_MS = MultiplayerController.#number(
             lockstep.maxInputDelayMs ?? Math.max(300, BASE_INPUT_DELAY_MS),
             'maxInputDelayMs',
             BASE_INPUT_DELAY_MS,
@@ -206,12 +246,22 @@ export class MultiplayerController {
             tickMs: TICK_MS,
             profile,
             topology,
-            capacity: integer(capacity ?? (PEER ? 2 : 8), 'capacity', PEER ? 2 : 1, PEER ? 2 : 256),
+            capacity: MultiplayerController.#integer(
+                capacity ?? (PEER ? 2 : 8),
+                'capacity',
+                PEER ? 2 : 1,
+                PEER ? 2 : 256,
+            ),
             inputLimits: Object.freeze({
                 ...inputLimits,
                 maxBufferedTicks: MAX_BUFFERED,
                 ...(RESERVATION_WINDOW ? { reservationWindowTicks: RESERVATION_WINDOW } : {}),
-                inputDelayTicks: integer(inputLimits.inputDelayTicks ?? 0, 'inputDelayTicks', 0, MAX_BUFFERED - 1),
+                inputDelayTicks: MultiplayerController.#integer(
+                    inputLimits.inputDelayTicks ?? 0,
+                    'inputDelayTicks',
+                    0,
+                    MAX_BUFFERED - 1,
+                ),
             }),
             playout: Object.freeze(
                 PEER
@@ -220,7 +270,7 @@ export class MultiplayerController {
                       ? {
                             mode: 'immediate',
                             maxSteps: MAX_STEPS,
-                            budgetMs: number(playout.budgetMs ?? 8, 'budgetMs', 0, 1000),
+                            budgetMs: MultiplayerController.#number(playout.budgetMs ?? 8, 'budgetMs', 0, 1000),
                         }
                       : { mode: 'buffered', tickMs: TICK_MS, reserveTicks: RESERVE, maxReserveTicks: CAP },
             ),
@@ -247,14 +297,19 @@ export class MultiplayerController {
                       minInputDelayTicks: BASE_INPUT_TICKS,
                       baseInputDelayTicks: BASE_INPUT_TICKS,
                       maxInputDelayTicks: MAX_INPUT_TICKS,
-                      maxCatchupSteps: integer(lockstep.maxCatchupSteps ?? 3, 'maxCatchupSteps', 1, 32),
-                      maxCommandBytes: integer(
+                      maxCatchupSteps: MultiplayerController.#integer(
+                          lockstep.maxCatchupSteps ?? 3,
+                          'maxCatchupSteps',
+                          1,
+                          32,
+                      ),
+                      maxCommandBytes: MultiplayerController.#integer(
                           lockstep.maxCommandBytes ?? profiles.rts.maxCommandBytes,
                           'maxCommandBytes',
                           1,
                           15360,
                       ),
-                      maxSnapshotBytes: integer(
+                      maxSnapshotBytes: MultiplayerController.#integer(
                           lockstep.maxSnapshotBytes ?? profiles.rts.maxSnapshotBytes,
                           'maxSnapshotBytes',
                           1,
@@ -264,10 +319,17 @@ export class MultiplayerController {
                 : null,
             peerLoop: PEER
                 ? Object.freeze({
-                      budgetMs: number(lockstep.frameBudgetMs ?? 12, 'frameBudgetMs', 0, 1000),
+                      budgetMs: MultiplayerController.#number(lockstep.frameBudgetMs ?? 12, 'frameBudgetMs', 0, 1000),
                       maxBacklogTicks: Math.max(
                           1,
-                          Math.ceil(number(lockstep.maxBacklogMs ?? 3000, 'maxBacklogMs', TICK_MS, 60000) / TICK_MS),
+                          Math.ceil(
+                              MultiplayerController.#number(
+                                  lockstep.maxBacklogMs ?? 3000,
+                                  'maxBacklogMs',
+                                  TICK_MS,
+                                  60000,
+                              ) / TICK_MS,
+                          ),
                       ),
                   })
                 : null,
@@ -278,13 +340,18 @@ export class MultiplayerController {
             diagnostics: Object.freeze({
                 sampleMs: SAMPLE_MS,
                 probeMs: PROBE_MS,
-                serverFreshMs: integer(
+                serverFreshMs: MultiplayerController.#integer(
                     diagnostics.serverFreshMs ?? Math.max(SAMPLE_MS, PROBE_MS + 1500),
                     'serverFreshMs',
                     SAMPLE_MS,
                     120000,
                 ),
-                headroomRefreshMs: integer(diagnostics.headroomRefreshMs ?? 125, 'headroomRefreshMs', 16, 1000),
+                headroomRefreshMs: MultiplayerController.#integer(
+                    diagnostics.headroomRefreshMs ?? 125,
+                    'headroomRefreshMs',
+                    16,
+                    1000,
+                ),
             }),
         });
         this.#now = now;

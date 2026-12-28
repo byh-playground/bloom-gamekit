@@ -7,15 +7,20 @@ import { CLIPS } from '../examples/clips.js';
 import { createLatentMatcher } from '../index.js';
 import { reference, LIBRARY } from './reference.mjs';
 import { condition } from '../examples/taekwondo.js';
+
+class Bench {
+    static quantile(values, p) {
+        return [...values].sort((a, b) => a - b)[Math.ceil(values.length * p) - 1];
+    }
+}
+
 await READY;
 const RAW = await readFile(process.argv[2] || new URL('../examples/strike.json', import.meta.url));
 const MODEL = JSON.parse(RAW),
     RUN = engine(MODEL);
 const LMM = createLatentMatcher(MODEL);
 console.log(process.version, createHash('sha256').update(RAW).digest('hex'), RAW.length, 'bytes');
-function quantile(values, p) {
-    return [...values].sort((a, b) => a - b)[Math.ceil(values.length * p) - 1];
-}
+
 const TIMES = [];
 let poseError = 0,
     total = 0;
@@ -45,7 +50,7 @@ for (let i = 0; i < 550; i++) {
         TIMES.push((performance.now() - START) * 50);
     }
 }
-console.log('step + decode microseconds per frame (20-frame batch P95)', quantile(TIMES, 0.95));
+console.log('step + decode microseconds per frame (20-frame batch P95)', Bench.quantile(TIMES, 0.95));
 const CASES = cases(Number(process.argv[3] ?? 95481) >>> 0, 100);
 for (const MODE of ['pad', 'move', 'ball', 'aim', 'open', 'control', 'loop', 'shortThigh', 'longThigh']) {
     const MS = [],
@@ -86,16 +91,16 @@ for (const MODE of ['pad', 'move', 'ball', 'aim', 'open', 'control', 'loop', 'sh
             hits,
             valid,
             forward,
-            medianVx: quantile(OUTGOING, 0.5),
+            medianVx: Bench.quantile(OUTGOING, 0.5),
             meanCm: ERROR.reduce((a, b) => a + b) / ERROR.length,
-            p95Cm: quantile(ERROR, 0.95),
+            p95Cm: Bench.quantile(ERROR, 0.95),
             rmsTorsoCm: 100 * Math.sqrt(err / (24 * CASES.length)),
             queries,
             switched,
             actions: ACTIONS.size,
             lostSupport: loss,
             failed,
-            p95Ms: quantile(MS, 0.95),
+            p95Ms: Bench.quantile(MS, 0.95),
         }),
     );
 }

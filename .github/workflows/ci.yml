@@ -66,6 +66,20 @@ jobs:
               run: node modules/motion-matching/tests/dojang.mjs
             - name: Check taekwondo movement and strikes
               run: CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 110s node modules/motion-matching/tests/dojang.browser.mjs
+            - name: Verify emote HUD and WebRTC delivery when changed
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if ! git diff --quiet HEAD^1 HEAD -- modules/emotes/ modules/transport/; then
+                      CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 45s node modules/emotes/tests/emotes.e2e.mjs
+                  fi
+            - name: Verify scenario mount lifecycle when changed
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  if ! git diff --quiet HEAD^1 HEAD -- modules/scenario/; then
+                      CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 90s node modules/scenario/tests/browser.mjs
+                  fi
             - name: Verify rendering browser scenarios on PBR changes
               if: github.event_name == 'pull_request'
               shell: bash

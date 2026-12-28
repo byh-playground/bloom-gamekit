@@ -2,6 +2,36 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { Session } from 'node:inspector';
 import { InterpolationTimeline } from '../../../dist/interpolation.js';
+
+class Benchmark {
+    static input(sequence) {
+        return {
+            revision: 0,
+            sequence,
+            timeMs: sequence * 100,
+            entities: ENTITIES,
+        };
+    }
+
+    static post(method, params = {}) {
+        return new Promise((resolve, reject) =>
+            INSPECTOR.post(method, params, (error, result) => (error ? reject(error) : resolve(result))),
+        );
+    }
+
+    static countAllocations(node, owner = null) {
+        if (node.callFrame.functionName === 'accept' || node.callFrame.functionName === 'sampleInto') {
+            owner = node.callFrame.functionName;
+        }
+        if (owner) {
+            ALLOCATION[owner] += node.selfSize;
+        }
+        for (const CHILD of node.children) {
+            Benchmark.countAllocations(CHILD, owner);
+        }
+    }
+}
+
 const SUMMARY = {
     runtime: process.version,
 };
@@ -31,15 +61,10 @@ const ENTITIES = Array.from(
     }),
 );
 const OUTPUTS = ENTITIES.map(() => ({}));
-const INPUT = (sequence) => ({
-    revision: 0,
-    sequence,
-    timeMs: sequence * 100,
-    entities: ENTITIES,
-});
+
 const ACCEPTS = [],
     SAMPLES = new Float64Array(FRAMES);
-BENCH.accept(INPUT(0), 0);
+BENCH.accept(Benchmark.input(0), 0);
 for (let f = 0; f < 200; f++) {
     for (let i = 0; i < COUNT; i++) {
         BENCH.sampleInto(ENTITIES[i].id, 0, f, OUTPUTS[i]);
@@ -50,7 +75,7 @@ for (let f = 0; f < FRAMES; f++) {
     const NOW = 200 + f;
     if (f % 100 === 0) {
         const START = performance.now();
-        BENCH.accept(INPUT(f + 1), NOW);
+        BENCH.accept(Benchmark.input(f + 1), NOW);
         ACCEPTS.push(performance.now() - START);
     }
     const START = performance.now();
@@ -81,11 +106,8 @@ SUMMARY.benchmark = {
 // Statistical allocation sampling includes collected objects; isolate library stacks.
 const INSPECTOR = new Session();
 INSPECTOR.connect();
-const POST = (method, params = {}) =>
-    new Promise((resolve, reject) =>
-        INSPECTOR.post(method, params, (error, result) => (error ? reject(error) : resolve(result))),
-    );
-await POST('HeapProfiler.startSampling', {
+
+await Benchmark.post('HeapProfiler.startSampling', {
     samplingInterval: 1024,
     includeObjectsCollectedByMajorGC: true,
     includeObjectsCollectedByMinorGC: true,
@@ -93,30 +115,20 @@ await POST('HeapProfiler.startSampling', {
 for (let f = 0; f < 1000; f++) {
     const NOW = 3000 + f;
     if (f % 10 === 0) {
-        BENCH.accept(INPUT(3000 + f), NOW);
+        BENCH.accept(Benchmark.input(3000 + f), NOW);
     }
     for (let i = 0; i < COUNT; i++) {
         BENCH.sampleInto(ENTITIES[i].id, 0, NOW, OUTPUTS[i]);
     }
 }
-const { profile: PROFILE } = await POST('HeapProfiler.stopSampling');
+const { profile: PROFILE } = await Benchmark.post('HeapProfiler.stopSampling');
 INSPECTOR.disconnect();
 const ALLOCATION = {
     accept: 0,
     sampleInto: 0,
 };
-function countAllocations(node, owner = null) {
-    if (node.callFrame.functionName === 'accept' || node.callFrame.functionName === 'sampleInto') {
-        owner = node.callFrame.functionName;
-    }
-    if (owner) {
-        ALLOCATION[owner] += node.selfSize;
-    }
-    for (const CHILD of node.children) {
-        countAllocations(CHILD, owner);
-    }
-}
-countAllocations(PROFILE.head);
+
+Benchmark.countAllocations(PROFILE.head);
 SUMMARY.benchmark.allocationSampling = {
     intervalBytes: 1024,
     accepts: 100,

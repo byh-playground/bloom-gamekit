@@ -7,6 +7,94 @@
 // 시간·난수·DOM을 읽지 않고 Math.hypot 같은 구현 의존 함수를 쓰지 않습니다. 칸 번호는 좌표 ÷ 칸 크기의 floor, 거리 비교는
 // 칸 중심 사이의 정수 제곱거리라서 같은 입력은 어느 엔진에서도 같은 칸을 비춥니다.
 
+class Visibility {
+    #offsetTable = null;
+    static assertOptions(options, allowed, owner) {
+        if (options === null || typeof options !== 'object') {
+            throw new TypeError(`${owner} options must be an object.`);
+        }
+        for (const KEY of Object.keys(options)) {
+            if (!allowed.includes(KEY)) {
+                throw new TypeError(`${owner} has an unknown option: ${KEY}`);
+            }
+        }
+    }
+
+    static positiveNumber(value, name, owner) {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+            throw new RangeError(`${owner} ${name} must be a positive finite number.`);
+        }
+        return value;
+    }
+
+    static isLevelArray(value) {
+        return (
+            value instanceof Int8Array ||
+            value instanceof Uint8Array ||
+            value instanceof Int16Array ||
+            value instanceof Uint16Array ||
+            value instanceof Int32Array
+        );
+    }
+
+    offsetsFor = (radius) => {
+        if (this.#offsetTable !== null && this.#offsetTable.radius >= radius) {
+            return this.#offsetTable;
+        }
+        const RADIUS = Math.min(MAX_RADIUS_CELLS, Math.max(radius, 2 * (this.#offsetTable?.radius || 8))),
+            SPAN = 2 * RADIUS + 1,
+            SPAN2 = SPAN * SPAN,
+            LIMIT = RADIUS * RADIUS;
+        // 키 = 제곱거리 · SPAN² + (행 + R) · SPAN + (열 + R): 숫자 정렬 한 번이 (제곱거리, 행, 열) 순서입니다.
+        const KEYS = [];
+        for (let dy = -RADIUS; dy <= RADIUS; dy++) {
+            for (let dx = -RADIUS; dx <= RADIUS; dx++) {
+                const D2 = dx * dx + dy * dy;
+                if (D2 <= LIMIT) {
+                    KEYS.push(D2 * SPAN2 + (dy + RADIUS) * SPAN + (dx + RADIUS));
+                }
+            }
+        }
+        const SORTED = Float64Array.from(KEYS).sort(),
+            COUNT = SORTED.length,
+            DX = new Int16Array(COUNT),
+            DY = new Int16Array(COUNT),
+            D2S = new Int32Array(COUNT),
+            PARENT = new Int32Array(COUNT),
+            AT = new Int32Array(SPAN2);
+        for (let i = 0; i < COUNT; i++) {
+            const D2 = Math.floor(SORTED[i] / SPAN2),
+                CELL = SORTED[i] - D2 * SPAN2;
+            D2S[i] = D2;
+            DY[i] = Math.floor(CELL / SPAN) - RADIUS;
+            DX[i] = (CELL % SPAN) - RADIUS;
+            AT[CELL] = i;
+        }
+        for (let i = 0; i < COUNT; i++) {
+            const X = DX[i],
+                Y = DY[i],
+                AX = Math.abs(X),
+                AY = Math.abs(Y);
+            if (AX === 0 && AY === 0) {
+                PARENT[i] = -1;
+                continue;
+            }
+            let px, py;
+            if (AX >= AY) {
+                px = X - Math.sign(X);
+                py = Math.sign(Y) * Math.round((AY * (AX - 1)) / AX);
+            } else {
+                py = Y - Math.sign(Y);
+                px = Math.sign(X) * Math.round((AX * (AY - 1)) / AY);
+            }
+            PARENT[i] = AT[(py + RADIUS) * SPAN + px + RADIUS];
+        }
+        this.#offsetTable = { radius: RADIUS, dx: DX, dy: DY, d2: D2S, parent: PARENT };
+        return this.#offsetTable;
+    };
+}
+const VISIBILITY_TABLES = new Visibility();
+
 const MAX_CELL_COUNT = 1 << 24;
 // 반경 표(칸 수 R의 원 안 칸 목록)가 반경의 제곱에 비례해 커지므로 반경 상한을 둡니다.
 const MAX_RADIUS_CELLS = 256;
@@ -15,94 +103,9 @@ const SAMPLE_OPTIONS = ['width', 'height', 'cellSize', 'levelAt', 'blockedAt'];
 const LEVEL_MIN = -128;
 const LEVEL_MAX = 127;
 
-function assertOptions(options, allowed, owner) {
-    if (options === null || typeof options !== 'object') {
-        throw new TypeError(`${owner} options must be an object.`);
-    }
-    for (const KEY of Object.keys(options)) {
-        if (!allowed.includes(KEY)) {
-            throw new TypeError(`${owner} has an unknown option: ${KEY}`);
-        }
-    }
-}
-
-function positiveNumber(value, name, owner) {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-        throw new RangeError(`${owner} ${name} must be a positive finite number.`);
-    }
-    return value;
-}
-
-function isLevelArray(value) {
-    return (
-        value instanceof Int8Array ||
-        value instanceof Uint8Array ||
-        value instanceof Int16Array ||
-        value instanceof Uint16Array ||
-        value instanceof Int32Array
-    );
-}
-
 // 반경 표: 원점 기준 칸 오프셋을 (제곱거리, 행, 열) 순으로 정렬한 목록과, 각 칸의 "한 걸음 안쪽" 부모 칸 번호입니다.
 // 부모는 원점 쪽으로 한 칸 가까운 이웃이라 항상 목록에서 앞서므로, 앞에서부터 한 번 훑으면 모든 칸의 길이 정해집니다.
 // 더 큰 R로 만든 표는 작은 반경 표를 앞부분으로 포함하므로 모듈 안의 모든 격자가 표 하나를 공유합니다.
-let offsetTable = null;
-
-function offsetsFor(radius) {
-    if (offsetTable !== null && offsetTable.radius >= radius) {
-        return offsetTable;
-    }
-    const RADIUS = Math.min(MAX_RADIUS_CELLS, Math.max(radius, 2 * (offsetTable?.radius || 8))),
-        SPAN = 2 * RADIUS + 1,
-        SPAN2 = SPAN * SPAN,
-        LIMIT = RADIUS * RADIUS;
-    // 키 = 제곱거리 · SPAN² + (행 + R) · SPAN + (열 + R): 숫자 정렬 한 번이 (제곱거리, 행, 열) 순서입니다.
-    const KEYS = [];
-    for (let dy = -RADIUS; dy <= RADIUS; dy++) {
-        for (let dx = -RADIUS; dx <= RADIUS; dx++) {
-            const D2 = dx * dx + dy * dy;
-            if (D2 <= LIMIT) {
-                KEYS.push(D2 * SPAN2 + (dy + RADIUS) * SPAN + (dx + RADIUS));
-            }
-        }
-    }
-    const SORTED = Float64Array.from(KEYS).sort(),
-        COUNT = SORTED.length,
-        DX = new Int16Array(COUNT),
-        DY = new Int16Array(COUNT),
-        D2S = new Int32Array(COUNT),
-        PARENT = new Int32Array(COUNT),
-        AT = new Int32Array(SPAN2);
-    for (let i = 0; i < COUNT; i++) {
-        const D2 = Math.floor(SORTED[i] / SPAN2),
-            CELL = SORTED[i] - D2 * SPAN2;
-        D2S[i] = D2;
-        DY[i] = Math.floor(CELL / SPAN) - RADIUS;
-        DX[i] = (CELL % SPAN) - RADIUS;
-        AT[CELL] = i;
-    }
-    for (let i = 0; i < COUNT; i++) {
-        const X = DX[i],
-            Y = DY[i],
-            AX = Math.abs(X),
-            AY = Math.abs(Y);
-        if (AX === 0 && AY === 0) {
-            PARENT[i] = -1;
-            continue;
-        }
-        let px, py;
-        if (AX >= AY) {
-            px = X - Math.sign(X);
-            py = Math.sign(Y) * Math.round((AY * (AX - 1)) / AX);
-        } else {
-            py = Y - Math.sign(Y);
-            px = Math.sign(X) * Math.round((AX * (AY - 1)) / AY);
-        }
-        PARENT[i] = AT[(py + RADIUS) * SPAN + px + RADIUS];
-    }
-    offsetTable = { radius: RADIUS, dx: DX, dy: DY, d2: D2S, parent: PARENT };
-    return offsetTable;
-}
 
 /**
  * 지형의 시야 래스터입니다. 칸마다 높이 층(`level`, 작은 정수)과 막힌 칸(`blocked`)을 담고 만든 뒤 바꾸지 않습니다.
@@ -134,17 +137,17 @@ export class VisionMap {
      * @param {Uint8Array} [options.blocked] 칸마다 막힘 여부, 길이 cols * rows(생략하면 막힌 칸 없음)
      */
     constructor(options) {
-        assertOptions(options, MAP_OPTIONS, 'VisionMap');
-        this.width = positiveNumber(options.width, 'width', 'VisionMap');
-        this.height = positiveNumber(options.height, 'height', 'VisionMap');
-        this.cellSize = positiveNumber(options.cellSize, 'cellSize', 'VisionMap');
+        Visibility.assertOptions(options, MAP_OPTIONS, 'VisionMap');
+        this.width = Visibility.positiveNumber(options.width, 'width', 'VisionMap');
+        this.height = Visibility.positiveNumber(options.height, 'height', 'VisionMap');
+        this.cellSize = Visibility.positiveNumber(options.cellSize, 'cellSize', 'VisionMap');
         this.cols = Math.ceil(this.width / this.cellSize);
         this.rows = Math.ceil(this.height / this.cellSize);
         const SIZE = this.cols * this.rows;
         if (SIZE > MAX_CELL_COUNT) {
             throw new RangeError(`VisionMap would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
         }
-        if (!isLevelArray(options.level) || options.level.length !== SIZE) {
+        if (!Visibility.isLevelArray(options.level) || options.level.length !== SIZE) {
             throw new TypeError(`VisionMap level must be an integer typed array of cols * rows (${SIZE}) cells.`);
         }
         if (
@@ -171,7 +174,7 @@ export class VisionMap {
      * @param {(x: number, y: number) => boolean} [options.blockedAt] 좌표가 막힌 곳인지(생략하면 막힌 곳 없음)
      */
     static sample(options) {
-        assertOptions(options, SAMPLE_OPTIONS, 'VisionMap.sample');
+        Visibility.assertOptions(options, SAMPLE_OPTIONS, 'VisionMap.sample');
         if (
             typeof options.levelAt !== 'function' ||
             (options.blockedAt !== undefined && typeof options.blockedAt !== 'function')
@@ -180,9 +183,9 @@ export class VisionMap {
                 'VisionMap.sample levelAt must be a function and blockedAt must be a function or omitted.',
             );
         }
-        const WIDTH = positiveNumber(options.width, 'width', 'VisionMap.sample'),
-            HEIGHT = positiveNumber(options.height, 'height', 'VisionMap.sample'),
-            CELL_SIZE = positiveNumber(options.cellSize, 'cellSize', 'VisionMap.sample'),
+        const WIDTH = Visibility.positiveNumber(options.width, 'width', 'VisionMap.sample'),
+            HEIGHT = Visibility.positiveNumber(options.height, 'height', 'VisionMap.sample'),
+            CELL_SIZE = Visibility.positiveNumber(options.cellSize, 'cellSize', 'VisionMap.sample'),
             COLS = Math.ceil(WIDTH / CELL_SIZE),
             ROWS = Math.ceil(HEIGHT / CELL_SIZE);
         if (COLS * ROWS > MAX_CELL_COUNT) {
@@ -429,7 +432,7 @@ export class VisionField {
         const { cols: COLS, rows: ROWS, level: LEVELS, blocked: BLOCKED, cellSize: CELL_SIZE } = this.map,
             REACH = radius / CELL_SIZE,
             REACH2 = REACH * REACH,
-            TABLE = offsetsFor(Math.ceil(REACH));
+            TABLE = VISIBILITY_TABLES.offsetsFor(Math.ceil(REACH));
         if (this.#pass.length < TABLE.d2.length) {
             this.#pass = new Uint8Array(TABLE.d2.length);
             this.#scratch = new Int32Array(TABLE.d2.length);

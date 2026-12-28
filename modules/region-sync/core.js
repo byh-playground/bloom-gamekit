@@ -1,6 +1,105 @@
 import { HeadroomFeedback } from '../_playout/headroom-feedback.js';
 
 // Transport, clock and world state are supplied by the game.
+
+class RegionSyncCore {
+    static integer(value, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
+        if (!Number.isSafeInteger(value) || value < min || value > max) {
+            throw new RangeError(name);
+        }
+        return value;
+    }
+
+    static identifier(value) {
+        if (typeof value !== 'string' || !value.length || value.length > 128) {
+            throw new TypeError('Invalid region or player id');
+        }
+        return value;
+    }
+
+    static limits(options = {}) {
+        const RESULT = { ...DEFAULT_LIMITS, ...options };
+        for (const KEY of Object.keys(RESULT)) {
+            if (!Object.hasOwn(DEFAULT_LIMITS, KEY)) {
+                throw new TypeError('Unknown region limit: ' + KEY);
+            }
+            const MINIMUM = KEY === 'inputDelayTicks' || KEY === 'reservationWindowTicks' ? 0 : 1;
+            const MAXIMUM = KEY === 'maxPlayers' ? 256 : KEY === 'reservationWindowTicks' ? 32 : 65536;
+            RegionSyncCore.integer(RESULT[KEY], KEY, MINIMUM, MAXIMUM);
+        }
+        if (
+            RESULT.maxBatchTicks > RESULT.maxBufferedTicks ||
+            RESULT.reservationWindowTicks > RESULT.maxBufferedTicks ||
+            RESULT.maxPendingCommands > RESULT.maxBufferedCommands
+        ) {
+            throw new RangeError('Inconsistent region limits');
+        }
+        return Object.freeze(RESULT);
+    }
+
+    static normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
+        const ID = RegionSyncCore.identifier(group.id);
+        const EPOCH = RegionSyncCore.integer(group.epoch, 'epoch');
+        const HOST_ID = RegionSyncCore.identifier(group.hostId);
+        if (!Array.isArray(group.players) || !group.players.length || group.players.length > maxPlayers) {
+            throw new RangeError('Invalid region roster size');
+        }
+        const PLAYERS = group.players.map(RegionSyncCore.identifier).sort();
+        const HOST_KIND = group.hostKind ?? 'player';
+        if (
+            !['player', 'server'].includes(HOST_KIND) ||
+            new Set(PLAYERS).size !== PLAYERS.length ||
+            PLAYERS.includes(HOST_ID) !== (HOST_KIND === 'player')
+        ) {
+            throw new TypeError('Invalid region roster');
+        }
+        return Object.freeze({
+            id: ID,
+            epoch: EPOCH,
+            hostId: HOST_ID,
+            ...(HOST_KIND === 'server' ? { hostKind: HOST_KIND } : {}),
+            players: Object.freeze(PLAYERS),
+        });
+    }
+
+    static validatePayload(payload, maxBytes) {
+        if (!(payload instanceof Uint8Array) || payload.byteLength > maxBytes) {
+            throw new TypeError('Invalid region command payload');
+        }
+    }
+
+    static copyPayload(payload, maxBytes) {
+        RegionSyncCore.validatePayload(payload, maxBytes);
+        return Uint8Array.from(payload);
+    }
+
+    static createRegionInputHost(options) {
+        return new RegionInputHost(options);
+    }
+
+    static createRegionInputReplica(options) {
+        return new RegionInputReplica(options);
+    }
+
+    static groupMap(entries) {
+        const GROUPS = new Map();
+        const PLAYERS = new Set();
+        for (const ENTRY of entries) {
+            const GROUP = RegionSyncCore.normalizeGroup(ENTRY.group);
+            if (GROUPS.has(GROUP.id) || GROUP.players.some((player) => PLAYERS.has(player))) {
+                throw new Error('Duplicate region or player');
+            }
+            for (const PLAYER of GROUP.players) {
+                PLAYERS.add(PLAYER);
+            }
+            GROUPS.set(GROUP.id, GROUP);
+        }
+        return GROUPS;
+    }
+}
+const CREATE_REGION_INPUT_HOST = RegionSyncCore.createRegionInputHost;
+const CREATE_REGION_INPUT_REPLICA = RegionSyncCore.createRegionInputReplica;
+export { CREATE_REGION_INPUT_HOST as createRegionInputHost, CREATE_REGION_INPUT_REPLICA as createRegionInputReplica };
 export const REGION_SYNC_VERSION = 1;
 
 export class RegionInputContinuityError extends RangeError {
@@ -18,106 +117,52 @@ const DEFAULT_LIMITS = Object.freeze({
     maxPlayers: 256,
 });
 
-function integer(value, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
-    if (!Number.isSafeInteger(value) || value < min || value > max) {
-        throw new RangeError(name);
-    }
-    return value;
-}
-
-function identifier(value) {
-    if (typeof value !== 'string' || !value.length || value.length > 128) {
-        throw new TypeError('Invalid region or player id');
-    }
-    return value;
-}
-
-function limits(options = {}) {
-    const RESULT = { ...DEFAULT_LIMITS, ...options };
-    for (const KEY of Object.keys(RESULT)) {
-        if (!Object.hasOwn(DEFAULT_LIMITS, KEY)) {
-            throw new TypeError('Unknown region limit: ' + KEY);
-        }
-        const MINIMUM = KEY === 'inputDelayTicks' || KEY === 'reservationWindowTicks' ? 0 : 1;
-        const MAXIMUM = KEY === 'maxPlayers' ? 256 : KEY === 'reservationWindowTicks' ? 32 : 65536;
-        integer(RESULT[KEY], KEY, MINIMUM, MAXIMUM);
-    }
-    if (
-        RESULT.maxBatchTicks > RESULT.maxBufferedTicks ||
-        RESULT.reservationWindowTicks > RESULT.maxBufferedTicks ||
-        RESULT.maxPendingCommands > RESULT.maxBufferedCommands
-    ) {
-        throw new RangeError('Inconsistent region limits');
-    }
-    return Object.freeze(RESULT);
-}
-
-function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
-    const ID = identifier(group.id);
-    const EPOCH = integer(group.epoch, 'epoch');
-    const HOST_ID = identifier(group.hostId);
-    if (!Array.isArray(group.players) || !group.players.length || group.players.length > maxPlayers) {
-        throw new RangeError('Invalid region roster size');
-    }
-    const PLAYERS = group.players.map(identifier).sort();
-    const HOST_KIND = group.hostKind ?? 'player';
-    if (
-        !['player', 'server'].includes(HOST_KIND) ||
-        new Set(PLAYERS).size !== PLAYERS.length ||
-        PLAYERS.includes(HOST_ID) !== (HOST_KIND === 'player')
-    ) {
-        throw new TypeError('Invalid region roster');
-    }
-    return Object.freeze({
-        id: ID,
-        epoch: EPOCH,
-        hostId: HOST_ID,
-        ...(HOST_KIND === 'server' ? { hostKind: HOST_KIND } : {}),
-        players: Object.freeze(PLAYERS),
-    });
-}
-
-function createAdmissions(group) {
-    return {
-        indices: new Map(group.players.map((id, index) => [id, index])),
-        ids: [...group.players],
-        ticks: group.players.map(() => 0),
-    };
-}
-
-function authorizeAdmission(players, group, maximum, playerId, tick, earliest) {
-    identifier(playerId);
-    integer(tick, 'activation tick');
-    const INDEX = players.indices.get(playerId);
-    if (players.ticks[INDEX] === tick) {
-        return false;
-    }
-    if (playerId === group.hostId || INDEX !== undefined || players.ids.length >= maximum) {
-        throw new RangeError('Invalid or conflicting region admission');
-    }
-    integer(tick, 'activation tick', earliest);
-    players.indices.set(playerId, players.ids.length);
-    players.ids.push(playerId);
-    players.ticks.push(tick);
-    return true;
-}
-
-function validatePayload(payload, maxBytes) {
-    if (!(payload instanceof Uint8Array) || payload.byteLength > maxBytes) {
-        throw new TypeError('Invalid region command payload');
-    }
-}
-
-function copyPayload(payload, maxBytes) {
-    validatePayload(payload, maxBytes);
-    return Uint8Array.from(payload);
-}
-
-function wouldDiscardAdmission(players, group, stopTick) {
-    return players.ticks.slice(group.players.length).some((tick) => tick >= stopTick);
-}
-
 /** The host seals command ranges without waiting for any player. */
+class RegionAdmissions {
+    #indices;
+    #ids;
+    #ticks;
+    constructor(group) {
+        this.#indices = new Map(group.players.map((id, index) => [id, index]));
+        this.#ids = [...group.players];
+        this.#ticks = group.players.map(() => 0);
+    }
+    get size() {
+        return this.#ids.length;
+    }
+    indexOf(id) {
+        return this.#indices.get(id);
+    }
+    playerAt(index) {
+        return this.#ids[index];
+    }
+    startOf(id) {
+        return this.#ticks[this.indexOf(id)];
+    }
+    snapshot(group) {
+        return this.#ids.slice(group.players.length).map((id) => [id, this.startOf(id)]);
+    }
+    wouldDiscard(group, stopTick) {
+        return this.#ticks.slice(group.players.length).some((tick) => tick >= stopTick);
+    }
+    authorize(group, maximum, playerId, tick, earliest) {
+        RegionSyncCore.identifier(playerId);
+        RegionSyncCore.integer(tick, 'activation tick');
+        const INDEX = this.#indices.get(playerId);
+        if (this.#ticks[INDEX] === tick) {
+            return false;
+        }
+        if (playerId === group.hostId || INDEX !== undefined || this.#ids.length >= maximum) {
+            throw new RangeError('Invalid or conflicting region admission');
+        }
+        RegionSyncCore.integer(tick, 'activation tick', earliest);
+        this.#indices.set(playerId, this.#ids.length);
+        this.#ids.push(playerId);
+        this.#ticks.push(tick);
+        return true;
+    }
+}
+
 export class RegionInputHost {
     #group;
     #limits;
@@ -129,10 +174,10 @@ export class RegionInputHost {
     #players;
 
     constructor({ group, tick = 0, options }) {
-        this.#limits = limits(options);
-        this.#group = normalizeGroup(group, this.#limits.maxPlayers);
-        this.#players = createAdmissions(this.#group);
-        this.#nextTick = integer(tick, 'tick');
+        this.#limits = RegionSyncCore.limits(options);
+        this.#group = RegionSyncCore.normalizeGroup(group, this.#limits.maxPlayers);
+        this.#players = new RegionAdmissions(this.#group);
+        this.#nextTick = RegionSyncCore.integer(tick, 'tick');
     }
 
     /** Cold-path copy for successor transport to replay already accepted ordered inputs. */
@@ -162,9 +207,7 @@ export class RegionInputHost {
             limits: this.#limits,
             nextTick: this.#nextTick,
             stopTick: Number.isFinite(this.#stopTick) ? this.#stopTick : null,
-            admissions: this.#players.ids
-                .slice(this.#group.players.length)
-                .map((playerId) => [playerId, this.#players.ticks[this.playerIndex(playerId)]]),
+            admissions: this.#players.snapshot(this.#group),
             sequences: [...this.#sequences],
             reservedThrough: [...this.#reservedThrough],
             pending: this.#pending.map(({ tick, playerId, sequence, payload }) => [
@@ -183,7 +226,7 @@ export class RegionInputHost {
      */
     static async restoreRecovery(raw, { group, nextTick, sha256, options } = {}) {
         const HOST = new RegionInputHost({ group, tick: nextTick, options });
-        integer(nextTick, 'recovery boundary');
+        RegionSyncCore.integer(nextTick, 'recovery boundary');
         const LIMIT = HOST.#limits;
         const MAX_SIZE = Math.min(
             16 * 1024 * 1024,
@@ -227,7 +270,7 @@ export class RegionInputHost {
             !Array.isArray(SEQUENCES) ||
             !Array.isArray(RESERVED_THROUGH) ||
             !Array.isArray(PENDING) ||
-            ADMISSIONS.length > LIMIT.maxPlayers - this.#players.ids.length ||
+            ADMISSIONS.length > LIMIT.maxPlayers - this.#players.size ||
             SEQUENCES.length > LIMIT.maxPlayers ||
             RESERVED_THROUGH.length !== (LIMIT.reservationWindowTicks ? SEQUENCES.length : 0) ||
             PENDING.length > LIMIT.maxPendingCommands
@@ -235,24 +278,24 @@ export class RegionInputHost {
             throw new TypeError('Invalid region recovery state');
         }
         for (const [ID, TICK] of ADMISSIONS) {
-            authorizeAdmission(this.#players, this.#group, LIMIT.maxPlayers, ID, TICK, 0);
+            this.#players.authorize(this.#group, LIMIT.maxPlayers, ID, TICK, 0);
         }
         for (const [ID, SEQUENCE] of SEQUENCES) {
             if (!this.isPlayerActive(ID) || this.#sequences.has(ID)) {
                 throw new RangeError('Invalid recovery high-water player');
             }
-            this.#sequences.set(ID, integer(SEQUENCE, 'recovery sequence'));
+            this.#sequences.set(ID, RegionSyncCore.integer(SEQUENCE, 'recovery sequence'));
         }
         for (const [ID, TICK] of RESERVED_THROUGH) {
             if (!this.#sequences.has(ID) || this.#reservedThrough.has(ID)) {
                 throw new RangeError('Invalid recovery reservation player');
             }
-            this.#reservedThrough.set(ID, integer(TICK, 'recovery reservation'));
+            this.#reservedThrough.set(ID, RegionSyncCore.integer(TICK, 'recovery reservation'));
         }
         const PENDING_SEQUENCES = new Map();
         for (const [TICK, PLAYER_ID, SEQUENCE, PAYLOAD] of PENDING) {
             const HIGH = this.#sequences.get(PLAYER_ID);
-            integer(TICK, 'recovery pending tick', this.#pending.at(-1)?.tick ?? this.#nextTick);
+            RegionSyncCore.integer(TICK, 'recovery pending tick', this.#pending.at(-1)?.tick ?? this.#nextTick);
             if (
                 HIGH === undefined ||
                 TICK - this.#nextTick >= LIMIT.maxBufferedTicks ||
@@ -262,13 +305,13 @@ export class RegionInputHost {
             ) {
                 throw new RangeError('Invalid region recovery pending command');
             }
-            integer(SEQUENCE, 'pending sequence', (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1, HIGH);
+            RegionSyncCore.integer(SEQUENCE, 'pending sequence', (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1, HIGH);
             PENDING_SEQUENCES.set(PLAYER_ID, SEQUENCE);
             this.#pending.push({
                 tick: TICK,
                 playerId: PLAYER_ID,
                 sequence: SEQUENCE,
-                payload: Uint8Array.from(PAYLOAD, (byte) => integer(byte, 'pending byte', 0, 255)),
+                payload: Uint8Array.from(PAYLOAD, (byte) => RegionSyncCore.integer(byte, 'pending byte', 0, 255)),
             });
         }
         for (const [ID, SEQUENCE] of PENDING_SEQUENCES) {
@@ -305,20 +348,20 @@ export class RegionInputHost {
         if (tick >= this.#stopTick) {
             throw new RangeError('Region admission crosses stop boundary');
         }
-        return authorizeAdmission(this.#players, this.#group, this.#limits.maxPlayers, playerId, tick, this.#nextTick);
+        return this.#players.authorize(this.#group, this.#limits.maxPlayers, playerId, tick, this.#nextTick);
     }
 
     isPlayerActive(playerId, tick = this.#nextTick) {
-        const START = this.#players.ticks[this.playerIndex(playerId)];
+        const START = this.#players.startOf(playerId);
         return START !== undefined && START <= tick;
     }
 
     playerIndex(playerId) {
-        return this.#players.indices.get(playerId);
+        return this.#players.indexOf(playerId);
     }
 
     playerIdAt(index) {
-        return this.#players.ids[index];
+        return this.#players.playerAt(index);
     }
 
     // Sender identity comes from the transport. Rejection does not consume sequence.
@@ -326,13 +369,13 @@ export class RegionInputHost {
         if (!this.isPlayerActive(senderId)) {
             return false;
         }
-        integer(sequence, 'sequence');
+        RegionSyncCore.integer(sequence, 'sequence');
         if (sequence <= (this.#sequences.get(senderId) ?? -1)) {
             return false;
         }
-        integer(earliestTick, 'earliest execute tick', this.#nextTick);
+        RegionSyncCore.integer(earliestTick, 'earliest execute tick', this.#nextTick);
         const TICK = Math.max(
-            integer(this.#nextTick + this.#limits.inputDelayTicks, 'execute tick'),
+            RegionSyncCore.integer(this.#nextTick + this.#limits.inputDelayTicks, 'execute tick'),
             earliestTick,
             this.#pending.at(-1)?.tick ?? this.#nextTick,
         );
@@ -352,7 +395,7 @@ export class RegionInputHost {
             tick,
             playerId: senderId,
             sequence,
-            payload: copyPayload(payload, this.#limits.maxPayloadBytes),
+            payload: RegionSyncCore.copyPayload(payload, this.#limits.maxPayloadBytes),
         };
         // Tick order is authoritative. Equal ticks keep the host's receive order.
         let index = this.#pending.length;
@@ -373,9 +416,9 @@ export class RegionInputHost {
 
     /** Accept exactly one requested tick, or reject without changing sequence or authority. */
     reserve(senderId, sequence, payload, executeTick, onAccepted) {
-        integer(sequence, 'sequence');
-        integer(executeTick, 'execute tick');
-        validatePayload(payload, this.#limits.maxPayloadBytes);
+        RegionSyncCore.integer(sequence, 'sequence');
+        RegionSyncCore.integer(executeTick, 'execute tick');
+        RegionSyncCore.validatePayload(payload, this.#limits.maxPayloadBytes);
         if (!this.#limits.reservationWindowTicks) {
             return 'disabled';
         }
@@ -442,8 +485,8 @@ export class RegionInputHost {
 
     // No accepted input may be lost at the exclusive transition boundary.
     stopAt(tick) {
-        integer(tick, 'stop tick', this.#nextTick);
-        if (wouldDiscardAdmission(this.#players, this.#group, tick)) {
+        RegionSyncCore.integer(tick, 'stop tick', this.#nextTick);
+        if (this.#players.wouldDiscard(this.#group, tick)) {
             throw new RangeError('Region boundary would discard an announced admission');
         }
         if (tick > this.#stopTick || this.#pending.some((command) => command.tick >= tick)) {
@@ -458,7 +501,7 @@ export class RegionInputHost {
 
     // Even a range with no commands must be sealed. No world state is transmitted.
     seal(toTick) {
-        integer(toTick, 'seal tick', this.#nextTick + 1);
+        RegionSyncCore.integer(toTick, 'seal tick', this.#nextTick + 1);
         if (toTick > this.#stopTick || toTick - this.#nextTick > this.#limits.maxBatchTicks) {
             throw new RangeError('Invalid region seal range');
         }
@@ -501,7 +544,7 @@ export class RegionInputReplica {
     #lastFrameAt = -Infinity;
 
     constructor({ group, tick = 0, step, options, admissions = [], allowPartialFirstBatch = false, playout = {} }) {
-        this.#limits = limits(options);
+        this.#limits = RegionSyncCore.limits(options);
         const {
             mode: MODE = 'immediate',
             tickMs: TICK_MS,
@@ -512,7 +555,7 @@ export class RegionInputReplica {
         if (MODE === 'immediate' && TICK_MS === undefined && RESERVE === undefined && MAX_RESERVE === undefined) {
             this.#playout = {
                 mode: MODE,
-                maxSteps: integer(
+                maxSteps: RegionSyncCore.integer(
                     MAX_STEPS ?? Math.min(8, this.#limits.maxBufferedTicks),
                     'playout maxSteps',
                     1,
@@ -523,11 +566,16 @@ export class RegionInputReplica {
             this.#playout = {
                 mode: MODE,
                 tickMs: TICK_MS,
-                reserveTicks: integer(RESERVE ?? 1, 'playout reserveTicks', 0, this.#limits.maxBufferedTicks - 1),
+                reserveTicks: RegionSyncCore.integer(
+                    RESERVE ?? 1,
+                    'playout reserveTicks',
+                    0,
+                    this.#limits.maxBufferedTicks - 1,
+                ),
             };
             if (MAX_RESERVE !== undefined) {
                 const BASE_RESERVE = this.#playout.reserveTicks;
-                const CAP = integer(
+                const CAP = RegionSyncCore.integer(
                     MAX_RESERVE,
                     'playout maxReserveTicks',
                     BASE_RESERVE,
@@ -538,18 +586,18 @@ export class RegionInputReplica {
         } else {
             throw new RangeError('Invalid region playout options');
         }
-        this.#group = normalizeGroup(group, this.#limits.maxPlayers);
-        this.#players = createAdmissions(this.#group);
-        this.#tick = integer(tick, 'tick');
+        this.#group = RegionSyncCore.normalizeGroup(group, this.#limits.maxPlayers);
+        this.#players = new RegionAdmissions(this.#group);
+        this.#tick = RegionSyncCore.integer(tick, 'tick');
         if (
             !Array.isArray(admissions) ||
-            admissions.length > this.#limits.maxPlayers - this.#players.ids.length ||
+            admissions.length > this.#limits.maxPlayers - this.#players.size ||
             typeof allowPartialFirstBatch !== 'boolean'
         ) {
             throw new TypeError('Invalid region snapshot options');
         }
         for (const { playerId: PLAYER_ID, tick: ACTIVATION_TICK } of admissions) {
-            authorizeAdmission(this.#players, this.#group, this.#limits.maxPlayers, PLAYER_ID, ACTIVATION_TICK, 0);
+            this.#players.authorize(this.#group, this.#limits.maxPlayers, PLAYER_ID, ACTIVATION_TICK, 0);
         }
         this.#allowPartialFirstBatch = allowPartialFirstBatch;
         this.#sealedThrough = this.#tick;
@@ -595,8 +643,8 @@ export class RegionInputReplica {
 
     stopAt(tick) {
         this.#assertIdle();
-        integer(tick, 'stop tick', this.#sealedThrough);
-        if (wouldDiscardAdmission(this.#players, this.#group, tick)) {
+        RegionSyncCore.integer(tick, 'stop tick', this.#sealedThrough);
+        if (this.#players.wouldDiscard(this.#group, tick)) {
             throw new RangeError('Region boundary would discard an announced admission');
         }
         if (tick > this.#stopTick) {
@@ -648,27 +696,20 @@ export class RegionInputReplica {
         if (tick >= this.#stopTick) {
             throw new RangeError('Region admission crosses stop boundary');
         }
-        return authorizeAdmission(
-            this.#players,
-            this.#group,
-            this.#limits.maxPlayers,
-            playerId,
-            tick,
-            this.#sealedThrough,
-        );
+        return this.#players.authorize(this.#group, this.#limits.maxPlayers, playerId, tick, this.#sealedThrough);
     }
 
     isPlayerActive(playerId, tick = this.#tick) {
-        const START = this.#players.ticks[this.playerIndex(playerId)];
+        const START = this.#players.startOf(playerId);
         return START !== undefined && START <= tick;
     }
 
     playerIndex(playerId) {
-        return this.#players.indices.get(playerId);
+        return this.#players.indexOf(playerId);
     }
 
     playerIdAt(index) {
-        return this.#players.ids[index];
+        return this.#players.playerAt(index);
     }
 
     // Reliable ordered stream. Gaps require retransmission or explicit recovery.
@@ -684,8 +725,8 @@ export class RegionInputReplica {
         if (packet.version !== REGION_SYNC_VERSION) {
             throw new Error('Region protocol version mismatch');
         }
-        integer(packet.fromTick, 'from tick');
-        integer(packet.toTick, 'to tick', packet.fromTick + 1);
+        RegionSyncCore.integer(packet.fromTick, 'from tick');
+        RegionSyncCore.integer(packet.toTick, 'to tick', packet.fromTick + 1);
         if (packet.toTick <= this.#sealedThrough) {
             return false;
         }
@@ -713,9 +754,9 @@ export class RegionInputReplica {
         let lastTick = packet.fromTick;
         let acceptedCount = 0;
         for (const COMMAND of packet.commands) {
-            const TICK = integer(COMMAND.tick, 'command tick', lastTick, packet.toTick - 1);
+            const TICK = RegionSyncCore.integer(COMMAND.tick, 'command tick', lastTick, packet.toTick - 1);
             const PLAYER = COMMAND.playerId;
-            const SEQUENCE = integer(COMMAND.sequence, 'sequence');
+            const SEQUENCE = RegionSyncCore.integer(COMMAND.sequence, 'sequence');
             if (
                 !this.isPlayerActive(PLAYER, TICK) ||
                 SEQUENCE <= (SEQUENCES.get(PLAYER) ?? this.#sequences.get(PLAYER) ?? -1)
@@ -730,11 +771,11 @@ export class RegionInputReplica {
                     tick: TICK,
                     playerId: PLAYER,
                     sequence: SEQUENCE,
-                    payload: copyPayload(COMMAND.payload, this.#limits.maxPayloadBytes),
+                    payload: RegionSyncCore.copyPayload(COMMAND.payload, this.#limits.maxPayloadBytes),
                 });
                 acceptedCount++;
             } else {
-                validatePayload(COMMAND.payload, this.#limits.maxPayloadBytes);
+                RegionSyncCore.validatePayload(COMMAND.payload, this.#limits.maxPayloadBytes);
             }
             lastTick = TICK;
             SEQUENCES.set(PLAYER, SEQUENCE);
@@ -796,8 +837,8 @@ export class RegionInputReplica {
 
     advance(targetTick, maxSteps = Math.min(8, this.#limits.maxBufferedTicks)) {
         this.#assertIdle();
-        integer(targetTick, 'target tick', this.#tick);
-        integer(maxSteps, 'max steps', 1, this.#limits.maxBufferedTicks);
+        RegionSyncCore.integer(targetTick, 'target tick', this.#tick);
+        RegionSyncCore.integer(maxSteps, 'max steps', 1, this.#limits.maxBufferedTicks);
         const END = Math.min(targetTick, this.#sealedThrough, this.#stopTick, this.#tick + maxSteps);
         let count = 0;
         this.#advancing = true;
@@ -821,187 +862,192 @@ export class RegionInputReplica {
     }
 }
 
-export function createRegionInputHost(options) {
-    return new RegionInputHost(options);
-}
-
-export function createRegionInputReplica(options) {
-    return new RegionInputReplica(options);
-}
-
-function groupMap(entries) {
-    const GROUPS = new Map();
-    const PLAYERS = new Set();
-    for (const ENTRY of entries) {
-        const GROUP = normalizeGroup(ENTRY.group);
-        if (GROUPS.has(GROUP.id) || GROUP.players.some((player) => PLAYERS.has(player))) {
-            throw new Error('Duplicate region or player');
-        }
-        for (const PLAYER of GROUP.players) {
-            PLAYERS.add(PLAYER);
-        }
-        GROUPS.set(GROUP.id, GROUP);
-    }
-    return GROUPS;
-}
-
 /** One coordinator stages a change at a common completed-tick boundary. */
-export function createRegionTransition({ id, tick, sources, targets }) {
-    identifier(id);
-    integer(tick, 'transition tick');
-    if (!Array.isArray(sources) || !Array.isArray(targets) || !sources.length || !targets.length) {
-        throw new TypeError('A region transition needs source and target groups');
-    }
-    const SOURCE_GROUPS = groupMap(sources);
-    const TARGET_GROUPS = groupMap(targets);
-    const MAX_EPOCH = Math.max(...[...SOURCE_GROUPS.values()].map((group) => group.epoch));
-    const REPORTERS = new Map();
-    const TARGET_SOURCES = new Map();
-    const CONFIRMED = new Set();
-    const READY = new Map();
-    const REQUIRED = new Map();
-    let status = 'preparing';
+export function createRegionTransition(options, ...args) {
+    return new RegionTransition().open(options, ...args);
+}
+class RegionTransition {
+    #id;
+    #tick;
+    #sourceGroups;
+    #targetGroups;
+    #reporters;
+    #targetSources;
+    #confirmed;
+    #ready;
+    #required;
+    #status;
+    open({ id, tick, sources, targets }) {
+        const OWNER = this;
+        this.#id = id;
+        this.#tick = tick;
 
-    for (const ENTRY of sources) {
-        const GROUP = SOURCE_GROUPS.get(ENTRY.group.id);
-        const REPORTER = ENTRY.reporterId ?? (GROUP.hostKind === 'server' ? GROUP.players[0] : GROUP.hostId);
-        if (!GROUP.players.includes(REPORTER)) {
-            throw new Error('Invalid source reporter');
+        RegionSyncCore.identifier(this.#id);
+        RegionSyncCore.integer(this.#tick, 'transition tick');
+        if (!Array.isArray(sources) || !Array.isArray(targets) || !sources.length || !targets.length) {
+            throw new TypeError('A region transition needs source and target groups');
         }
-        REPORTERS.set(GROUP.id, REPORTER);
-    }
-    for (const ENTRY of targets) {
-        const GROUP = TARGET_GROUPS.get(ENTRY.group.id);
-        if (
-            GROUP.epoch <= MAX_EPOCH ||
-            !Array.isArray(ENTRY.sourceIds) ||
-            new Set(ENTRY.sourceIds).size !== ENTRY.sourceIds.length ||
-            ENTRY.sourceIds.some((sourceId) => !SOURCE_GROUPS.has(sourceId))
-        ) {
-            throw new Error('Invalid target epoch or source dependencies');
-        }
-        for (const SOURCE of SOURCE_GROUPS.values()) {
-            if (
-                SOURCE.players.some((player) => GROUP.players.includes(player)) &&
-                !ENTRY.sourceIds.includes(SOURCE.id)
-            ) {
-                throw new Error('Target omitted its player source');
+        this.#sourceGroups = RegionSyncCore.groupMap(sources);
+        this.#targetGroups = RegionSyncCore.groupMap(targets);
+        const MAX_EPOCH = Math.max(...[...this.#sourceGroups.values()].map((group) => group.epoch));
+        this.#reporters = new Map();
+        this.#targetSources = new Map();
+        this.#confirmed = new Set();
+        this.#ready = new Map();
+        this.#required = new Map();
+        this.#status = 'preparing';
+
+        for (const ENTRY of sources) {
+            const GROUP = this.#sourceGroups.get(ENTRY.group.id);
+            const REPORTER = ENTRY.reporterId ?? (GROUP.hostKind === 'server' ? GROUP.players[0] : GROUP.hostId);
+            if (!GROUP.players.includes(REPORTER)) {
+                throw new Error('Invalid source reporter');
             }
+            this.#reporters.set(GROUP.id, REPORTER);
         }
-        TARGET_SOURCES.set(GROUP.id, Object.freeze([...ENTRY.sourceIds].sort()));
-        const PLAYERS = ENTRY.readyPlayers ?? GROUP.players;
-        if (
-            !Array.isArray(PLAYERS) ||
-            !PLAYERS.length ||
-            new Set(PLAYERS).size !== PLAYERS.length ||
-            PLAYERS.some((player) => !GROUP.players.includes(player)) ||
-            (GROUP.hostKind !== 'server' && !PLAYERS.includes(GROUP.hostId))
-        ) {
-            throw new Error('Invalid target ready roster');
+        for (const ENTRY of targets) {
+            const GROUP = this.#targetGroups.get(ENTRY.group.id);
+            if (
+                GROUP.epoch <= MAX_EPOCH ||
+                !Array.isArray(ENTRY.sourceIds) ||
+                new Set(ENTRY.sourceIds).size !== ENTRY.sourceIds.length ||
+                ENTRY.sourceIds.some((sourceId) => !this.#sourceGroups.has(sourceId))
+            ) {
+                throw new Error('Invalid target epoch or source dependencies');
+            }
+            for (const SOURCE of this.#sourceGroups.values()) {
+                if (
+                    SOURCE.players.some((player) => GROUP.players.includes(player)) &&
+                    !ENTRY.sourceIds.includes(SOURCE.id)
+                ) {
+                    throw new Error('Target omitted its player source');
+                }
+            }
+            this.#targetSources.set(GROUP.id, Object.freeze([...ENTRY.sourceIds].sort()));
+            const PLAYERS = ENTRY.readyPlayers ?? GROUP.players;
+            if (
+                !Array.isArray(PLAYERS) ||
+                !PLAYERS.length ||
+                new Set(PLAYERS).size !== PLAYERS.length ||
+                PLAYERS.some((player) => !GROUP.players.includes(player)) ||
+                (GROUP.hostKind !== 'server' && !PLAYERS.includes(GROUP.hostId))
+            ) {
+                throw new Error('Invalid target ready roster');
+            }
+            this.#required.set(GROUP.id, new Set(PLAYERS));
+            this.#ready.set(GROUP.id, new Set());
         }
-        REQUIRED.set(GROUP.id, new Set(PLAYERS));
-        READY.set(GROUP.id, new Set());
-    }
 
-    function getTarget(targetId) {
-        const GROUP = TARGET_GROUPS.get(targetId);
+        return Object.freeze({
+            id: this.#id,
+            tick: this.#tick,
+            get status() {
+                return OWNER.#status;
+            },
+            get sourcesReady() {
+                return OWNER.#confirmed.size === OWNER.#sourceGroups.size;
+            },
+            confirmSource: this.#confirmSource,
+            requiresSnapshot: this.#requiresSnapshot,
+            // The game provides boundary state (local reference or received snapshot).
+            // compose is synchronous and must not mutate the source states.
+            stage: this.#stage,
+            ready: this.#readyAction,
+            commit: this.#commit,
+            abort: this.#abort,
+        });
+    }
+    #getTarget(targetId) {
+        const GROUP = this.#targetGroups.get(targetId);
         if (!GROUP) {
             throw new Error('Unknown transition target');
         }
         return GROUP;
     }
-
-    function assertPreparing() {
-        if (status !== 'preparing') {
+    #assertPreparing() {
+        if (this.#status !== 'preparing') {
             throw new Error('Transition already resolved');
         }
     }
-
-    return Object.freeze({
-        id,
-        tick,
-        get status() {
-            return status;
-        },
-        get sourcesReady() {
-            return CONFIRMED.size === SOURCE_GROUPS.size;
-        },
-        confirmSource(sourceId, reporterId, boundaryTick) {
-            assertPreparing();
-            if (REPORTERS.get(sourceId) !== reporterId || boundaryTick !== tick || !SOURCE_GROUPS.has(sourceId)) {
-                throw new Error('Invalid source boundary acknowledgement');
-            }
-            CONFIRMED.add(sourceId);
-        },
-        requiresSnapshot(targetId) {
-            const GROUP = getTarget(targetId);
-            const IDS = TARGET_SOURCES.get(targetId);
-            return (
-                IDS.length !== 1 || GROUP.players.some((player) => !SOURCE_GROUPS.get(IDS[0]).players.includes(player))
-            );
-        },
-        // The game provides boundary state (local reference or received snapshot).
-        // compose is synchronous and must not mutate the source states.
-        stage(targetId, playerId, sourceStates, compose) {
-            assertPreparing();
-            const GROUP = getTarget(targetId);
-            const IDS = TARGET_SOURCES.get(targetId);
+    #confirmSource = (sourceId, reporterId, boundaryTick) => {
+        this.#assertPreparing();
+        if (
+            this.#reporters.get(sourceId) !== reporterId ||
+            boundaryTick !== this.#tick ||
+            !this.#sourceGroups.has(sourceId)
+        ) {
+            throw new Error('Invalid source boundary acknowledgement');
+        }
+        this.#confirmed.add(sourceId);
+    };
+    #requiresSnapshot = (targetId) => {
+        const GROUP = this.#getTarget(targetId);
+        const IDS = this.#targetSources.get(targetId);
+        return (
+            IDS.length !== 1 || GROUP.players.some((player) => !this.#sourceGroups.get(IDS[0]).players.includes(player))
+        );
+    };
+    #stage = (targetId, playerId, sourceStates, compose) => {
+        this.#assertPreparing();
+        const GROUP = this.#getTarget(targetId);
+        const IDS = this.#targetSources.get(targetId);
+        if (
+            this.#confirmed.size !== this.#sourceGroups.size ||
+            !GROUP.players.includes(playerId) ||
+            !Array.isArray(sourceStates) ||
+            sourceStates.length !== IDS.length ||
+            typeof compose !== 'function'
+        ) {
+            throw new Error('Region sources are not ready');
+        }
+        const BY_ID = new Map();
+        for (const RECORD of sourceStates) {
+            const SOURCE = this.#sourceGroups.get(RECORD.groupId);
             if (
-                CONFIRMED.size !== SOURCE_GROUPS.size ||
-                !GROUP.players.includes(playerId) ||
-                !Array.isArray(sourceStates) ||
-                sourceStates.length !== IDS.length ||
-                typeof compose !== 'function'
+                !IDS.includes(RECORD.groupId) ||
+                !SOURCE ||
+                RECORD.epoch !== SOURCE.epoch ||
+                RECORD.tick !== this.#tick ||
+                BY_ID.has(RECORD.groupId) ||
+                !Object.hasOwn(RECORD, 'state')
             ) {
-                throw new Error('Region sources are not ready');
+                throw new Error('Invalid source state at transition boundary');
             }
-            const BY_ID = new Map();
-            for (const RECORD of sourceStates) {
-                const SOURCE = SOURCE_GROUPS.get(RECORD.groupId);
-                if (
-                    !IDS.includes(RECORD.groupId) ||
-                    !SOURCE ||
-                    RECORD.epoch !== SOURCE.epoch ||
-                    RECORD.tick !== tick ||
-                    BY_ID.has(RECORD.groupId) ||
-                    !Object.hasOwn(RECORD, 'state')
-                ) {
-                    throw new Error('Invalid source state at transition boundary');
-                }
-                BY_ID.set(RECORD.groupId, RECORD);
-            }
-            return compose({
-                tick,
-                target: GROUP,
-                sources: IDS.map((sourceId) => BY_ID.get(sourceId)),
-            });
-        },
-        ready(targetId, playerId, boundaryTick) {
-            assertPreparing();
-            const GROUP = getTarget(targetId);
-            if (
-                CONFIRMED.size !== SOURCE_GROUPS.size ||
-                !REQUIRED.get(GROUP.id).has(playerId) ||
-                boundaryTick !== tick
-            ) {
-                throw new Error('Invalid target readiness');
-            }
-            READY.get(targetId).add(playerId);
-        },
-        commit() {
-            assertPreparing();
-            if (
-                CONFIRMED.size !== SOURCE_GROUPS.size ||
-                [...TARGET_GROUPS.values()].some((group) => READY.get(group.id).size !== REQUIRED.get(group.id).size)
-            ) {
-                throw new Error('Transition is not ready');
-            }
-            status = 'committed';
-            return Object.freeze([...TARGET_GROUPS.values()]);
-        },
-        abort() {
-            assertPreparing();
-            status = 'aborted';
-        },
-    });
+            BY_ID.set(RECORD.groupId, RECORD);
+        }
+        return compose({
+            tick: this.#tick,
+            target: GROUP,
+            sources: IDS.map((sourceId) => BY_ID.get(sourceId)),
+        });
+    };
+    #readyAction = (targetId, playerId, boundaryTick) => {
+        this.#assertPreparing();
+        const GROUP = this.#getTarget(targetId);
+        if (
+            this.#confirmed.size !== this.#sourceGroups.size ||
+            !this.#required.get(GROUP.id).has(playerId) ||
+            boundaryTick !== this.#tick
+        ) {
+            throw new Error('Invalid target readiness');
+        }
+        this.#ready.get(targetId).add(playerId);
+    };
+    #commit = () => {
+        this.#assertPreparing();
+        if (
+            this.#confirmed.size !== this.#sourceGroups.size ||
+            [...this.#targetGroups.values()].some(
+                (group) => this.#ready.get(group.id).size !== this.#required.get(group.id).size,
+            )
+        ) {
+            throw new Error('Transition is not ready');
+        }
+        this.#status = 'committed';
+        return Object.freeze([...this.#targetGroups.values()]);
+    };
+    #abort = () => {
+        this.#assertPreparing();
+        this.#status = 'aborted';
+    };
 }

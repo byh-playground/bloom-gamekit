@@ -10,7 +10,7 @@
         "format:check": "prettier --check .",
         "lint": "eslint .",
         "math:generate": "node project/deterministic-math.mjs --write",
-        "check": "node project/deterministic-math.mjs && npm run format:check && npm run lint && node project/check-module-index.mjs",
+        "check": "node project/deterministic-math.mjs && npm run format:check && npm run lint && node project/tests/domain-ownership.mjs && node project/check-module-index.mjs",
         "build": "node project/build.mjs",
         "motion:train": "node modules/motion-matching/scripts/train.mjs",
         "benchmark:motion": "node modules/motion-matching/scripts/bench.mjs",

@@ -1,23 +1,31 @@
+class MeshIdentityRules {
+    static identifier(value) {
+        return typeof value === 'string' && value.length > 0 && value.length <= 128;
+    }
+
+    static validBinding(data) {
+        return (
+            MeshIdentityRules.identifier(data?.controlSeat) &&
+            MeshIdentityRules.identifier(data?.playerId) &&
+            Number.isSafeInteger(data?.index) &&
+            data.index >= 0 &&
+            data.index < 256 &&
+            Number.isSafeInteger(data?.connection) &&
+            data.connection > 0 &&
+            Number.isSafeInteger(data.activeAt) &&
+            data.activeAt >= 0
+        );
+    }
+
+    /** 인증된 제어 소켓과 시뮬레이션 좌석을 방 단위로 연결하고 같은 세대의 RTC 협상만 전달합니다. */
+    static createMeshIdentity(options) {
+        return new MeshIdentity(options);
+    }
+}
+const CREATE_MESH_IDENTITY = MeshIdentityRules.createMeshIdentity;
+export { CREATE_MESH_IDENTITY as createMeshIdentity };
 const SIGNAL_MAX = 65_536;
 const SIGNALS = new Set(['offer', 'answer', 'ice', 'bye']);
-
-function identifier(value) {
-    return typeof value === 'string' && value.length > 0 && value.length <= 128;
-}
-
-function validBinding(data) {
-    return (
-        identifier(data?.controlSeat) &&
-        identifier(data?.playerId) &&
-        Number.isSafeInteger(data?.index) &&
-        data.index >= 0 &&
-        data.index < 256 &&
-        Number.isSafeInteger(data?.connection) &&
-        data.connection > 0 &&
-        Number.isSafeInteger(data.activeAt) &&
-        data.activeAt >= 0
-    );
-}
 
 // 제어 소켓의 신원만 확인합니다. 입력 내용과 확정 기록의 검증은 시뮬레이션 계층이 맡습니다.
 class MeshIdentity {
@@ -62,7 +70,7 @@ class MeshIdentity {
             ACTIVE.socket !== ownerSocket ||
             packet?.roomId !== this.#roomId ||
             packet.epoch !== this.#epoch ||
-            !validBinding(packet.binding)
+            !MeshIdentityRules.validBinding(packet.binding)
         ) {
             return false;
         }
@@ -101,7 +109,7 @@ class MeshIdentity {
             packet?.roomId !== this.#roomId ||
             packet.epoch !== this.#epoch ||
             !SIGNALS.has(packet.message?.type) ||
-            !identifier(packet.to)
+            !MeshIdentityRules.identifier(packet.to)
         ) {
             return false;
         }
@@ -154,8 +162,4 @@ class MeshIdentity {
             ? [...this.#bindings.values()].filter((entry) => entry.active).sort((a, b) => a.index - b.index)
             : [];
     }
-}
-/** 인증된 제어 소켓과 시뮬레이션 좌석을 방 단위로 연결하고 같은 세대의 RTC 협상만 전달합니다. */
-export function createMeshIdentity(options) {
-    return new MeshIdentity(options);
 }

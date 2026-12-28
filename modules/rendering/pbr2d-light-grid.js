@@ -1,44 +1,54 @@
-// All lighting is in world XY; gl_FragCoord uses bottom-left screen pixels.
-// Conservative sphere-to-clip rectangles deliberately ignore Z: a light touching the view is never culled by height.
-export function prepareLightProjection(projection, out) {
-    const W = Math.fround(projection[8]);
-    if (Math.fround(projection[2]) !== 0 || Math.fround(projection[5]) !== 0 || W <= 0) {
-        return false;
+class Pbr2dLightGrid {
+    // All lighting is in world XY; gl_FragCoord uses bottom-left screen pixels.
+    // Conservative sphere-to-clip rectangles deliberately ignore Z: a light touching the view is never culled by height.
+    static prepareLightProjection(projection, out) {
+        const W = Math.fround(projection[8]);
+        if (Math.fround(projection[2]) !== 0 || Math.fround(projection[5]) !== 0 || W <= 0) {
+            return false;
+        }
+        out[0] = Math.fround(projection[0]) / W;
+        out[1] = Math.fround(projection[1]) / W;
+        out[2] = Math.fround(projection[3]) / W;
+        out[3] = Math.fround(projection[4]) / W;
+        out[4] = Math.fround(projection[6]) / W;
+        out[5] = Math.fround(projection[7]) / W;
+        out[6] = Math.hypot(out[0], out[2]);
+        out[7] = Math.hypot(out[1], out[3]);
+        return true;
     }
-    out[0] = Math.fround(projection[0]) / W;
-    out[1] = Math.fround(projection[1]) / W;
-    out[2] = Math.fround(projection[3]) / W;
-    out[3] = Math.fround(projection[4]) / W;
-    out[4] = Math.fround(projection[6]) / W;
-    out[5] = Math.fround(projection[7]) / W;
-    out[6] = Math.hypot(out[0], out[2]);
-    out[7] = Math.hypot(out[1], out[3]);
-    return true;
-}
 
-export function projectedPointBounds(clip, position, radius, out, offset = 0) {
-    const X = Math.fround(position[offset]),
-        Y = Math.fround(position[offset + 1]),
-        AX = clip[0] * X,
-        BX = clip[2] * Y,
-        AY = clip[1] * X,
-        BY = clip[3] * Y,
-        RX = Math.fround(radius) * clip[6],
-        RY = Math.fround(radius) * clip[7],
-        CX = AX + BX + clip[4],
-        CY = AY + BY + clip[5];
-    // Conservative Float32 projection margin, including cancellation of large translations.
-    const PAD_X = 0.00001 * (Math.abs(AX) + Math.abs(BX) + Math.abs(clip[4]) + RX + 1),
-        PAD_Y = 0.00001 * (Math.abs(AY) + Math.abs(BY) + Math.abs(clip[5]) + RY + 1);
-    out[0] = CX - RX - PAD_X;
-    out[1] = CY - RY - PAD_Y;
-    out[2] = CX + RX + PAD_X;
-    out[3] = CY + RY + PAD_Y;
-}
+    static projectedPointBounds(clip, position, radius, out, offset = 0) {
+        const X = Math.fround(position[offset]),
+            Y = Math.fround(position[offset + 1]),
+            AX = clip[0] * X,
+            BX = clip[2] * Y,
+            AY = clip[1] * X,
+            BY = clip[3] * Y,
+            RX = Math.fround(radius) * clip[6],
+            RY = Math.fround(radius) * clip[7],
+            CX = AX + BX + clip[4],
+            CY = AY + BY + clip[5];
+        // Conservative Float32 projection margin, including cancellation of large translations.
+        const PAD_X = 0.00001 * (Math.abs(AX) + Math.abs(BX) + Math.abs(clip[4]) + RX + 1),
+            PAD_Y = 0.00001 * (Math.abs(AY) + Math.abs(BY) + Math.abs(clip[5]) + RY + 1);
+        out[0] = CX - RX - PAD_X;
+        out[1] = CY - RY - PAD_Y;
+        out[2] = CX + RX + PAD_X;
+        out[3] = CY + RY + PAD_Y;
+    }
 
-export function offscreenLight(bounds) {
-    return bounds[2] < -1 || bounds[0] > 1 || bounds[3] < -1 || bounds[1] > 1;
+    static offscreenLight(bounds) {
+        return bounds[2] < -1 || bounds[0] > 1 || bounds[3] < -1 || bounds[1] > 1;
+    }
 }
+const PREPARE_LIGHT_PROJECTION = Pbr2dLightGrid.prepareLightProjection;
+const PROJECTED_POINT_BOUNDS = Pbr2dLightGrid.projectedPointBounds;
+const OFFSCREEN_LIGHT = Pbr2dLightGrid.offscreenLight;
+export {
+    PREPARE_LIGHT_PROJECTION as prepareLightProjection,
+    PROJECTED_POINT_BOUNDS as projectedPointBounds,
+    OFFSCREEN_LIGHT as offscreenLight,
+};
 
 /** Fixed-capacity 32-light tile masks. One RGBA32F texel per tile; two exact uint16 halves in R/G. */
 export class Pbr2DLightGrid {
@@ -114,8 +124,8 @@ export class Pbr2DLightGrid {
             if ((colors[OFFSET + 3] & 1) !== 0) {
                 continue;
             }
-            projectedPointBounds(clip, positions, positions[OFFSET + 3], this.bounds, OFFSET);
-            if (offscreenLight(this.bounds)) {
+            Pbr2dLightGrid.projectedPointBounds(clip, positions, positions[OFFSET + 3], this.bounds, OFFSET);
+            if (Pbr2dLightGrid.offscreenLight(this.bounds)) {
                 continue;
             }
             const LEFT = Math.max(0, Math.floor(((this.bounds[0] + 1) * 0.5 * width) / this.tileSize)),

@@ -44,128 +44,145 @@ import Matter from 'matter-js';
  *  Body.solid(기본 true): 엔티티끼리 서로 막고(AABB), 밀고(운동량 공유), 위에 서면 같이 이동. 센서는 제외
  * 내부는 속성 테이블(typed array)로 컴파일되고, 난수는 시드 고정이라 결정적입니다.
  * ===================================================================== */
-const KINDS = { solid: 0, powder: 1, liquid: 2, gas: 3 };
-function inPoly(v, px, py) {
-    // 볼록 다각형 안에 점이 있는지 (감김 방향 무관)
-    let p = 0,
-        n = 0;
-    for (let i = 0, l = v.length; i < l; i++) {
-        const A = v[i],
-            B_VALUE = v[i + 1 === l ? 0 : i + 1],
-            C_VALUE = (B_VALUE.x - A.x) * (py - A.y) - (B_VALUE.y - A.y) * (px - A.x);
-        if (C_VALUE > 0) {
-            p = 1;
-        } else if (C_VALUE < 0) {
-            n = 1;
+
+class PixelPhysicsCore {
+    static inPoly(v, px, py) {
+        // 볼록 다각형 안에 점이 있는지 (감김 방향 무관)
+        let p = 0,
+            n = 0;
+        for (let i = 0, l = v.length; i < l; i++) {
+            const A = v[i],
+                B_VALUE = v[i + 1 === l ? 0 : i + 1],
+                C_VALUE = (B_VALUE.x - A.x) * (py - A.y) - (B_VALUE.y - A.y) * (px - A.x);
+            if (C_VALUE > 0) {
+                p = 1;
+            } else if (C_VALUE < 0) {
+                n = 1;
+            }
+            if (p && n) {
+                return false;
+            }
         }
-        if (p && n) {
-            return false;
-        }
+        return true;
     }
-    return true;
-}
-function polyHit(pValue, x0, y0, x1, y1) {
-    // 볼록 다각형들(P)과 축정렬 박스(AABB)의 SAT 겹침 판정 (맞닿기만 하면 false)
-    for (const V of pValue) {
-        let ax = 1e9,
-            bx = -1e9,
-            ay = 1e9,
-            by = -1e9;
-        for (const P_VALUE of V) {
-            if (P_VALUE.x < ax) {
-                ax = P_VALUE.x;
-            }
-            if (P_VALUE.x > bx) {
-                bx = P_VALUE.x;
-            }
-            if (P_VALUE.y < ay) {
-                ay = P_VALUE.y;
-            }
-            if (P_VALUE.y > by) {
-                by = P_VALUE.y;
-            }
-        }
-        if (bx <= x0 || ax >= x1 || by <= y0 || ay >= y1) {
-            continue;
-        }
-        let hit = true;
-        for (let i = 0, l = V.length; i < l && hit; i++) {
-            const A = V[i],
-                B_VALUE = V[i + 1 === l ? 0 : i + 1],
-                NX = B_VALUE.y - A.y,
-                NY = A.x - B_VALUE.x;
-            let pmin = 1e9,
-                pmax = -1e9;
+
+    static polyHit(pValue, x0, y0, x1, y1) {
+        // 볼록 다각형들(P)과 축정렬 박스(AABB)의 SAT 겹침 판정 (맞닿기만 하면 false)
+        for (const V of pValue) {
+            let ax = 1e9,
+                bx = -1e9,
+                ay = 1e9,
+                by = -1e9;
             for (const P_VALUE of V) {
-                const D_VALUE = P_VALUE.x * NX + P_VALUE.y * NY;
-                if (D_VALUE < pmin) {
-                    pmin = D_VALUE;
+                if (P_VALUE.x < ax) {
+                    ax = P_VALUE.x;
                 }
-                if (D_VALUE > pmax) {
-                    pmax = D_VALUE;
+                if (P_VALUE.x > bx) {
+                    bx = P_VALUE.x;
+                }
+                if (P_VALUE.y < ay) {
+                    ay = P_VALUE.y;
+                }
+                if (P_VALUE.y > by) {
+                    by = P_VALUE.y;
                 }
             }
-            const C0 = x0 * NX + y0 * NY,
-                C1 = x1 * NX + y0 * NY,
-                C2 = x0 * NX + y1 * NY,
-                C3 = x1 * NX + y1 * NY,
-                RMIN = Math.min(C0, C1, C2, C3),
-                RMAX = Math.max(C0, C1, C2, C3);
-            if (pmax <= RMIN || RMAX <= pmin) {
-                hit = false;
+            if (bx <= x0 || ax >= x1 || by <= y0 || ay >= y1) {
+                continue;
+            }
+            let hit = true;
+            for (let i = 0, l = V.length; i < l && hit; i++) {
+                const A = V[i],
+                    B_VALUE = V[i + 1 === l ? 0 : i + 1],
+                    NX = B_VALUE.y - A.y,
+                    NY = A.x - B_VALUE.x;
+                let pmin = 1e9,
+                    pmax = -1e9;
+                for (const P_VALUE of V) {
+                    const D_VALUE = P_VALUE.x * NX + P_VALUE.y * NY;
+                    if (D_VALUE < pmin) {
+                        pmin = D_VALUE;
+                    }
+                    if (D_VALUE > pmax) {
+                        pmax = D_VALUE;
+                    }
+                }
+                const C0 = x0 * NX + y0 * NY,
+                    C1 = x1 * NX + y0 * NY,
+                    C2 = x0 * NX + y1 * NY,
+                    C3 = x1 * NX + y1 * NY,
+                    RMIN = Math.min(C0, C1, C2, C3),
+                    RMAX = Math.max(C0, C1, C2, C3);
+                if (pmax <= RMIN || RMAX <= pmin) {
+                    hit = false;
+                }
+            }
+            if (hit) {
+                return true;
             }
         }
-        if (hit) {
-            return true;
-        }
-    }
-    return false;
-}
-function bodyHit(bValue, h, x0, y0, x1, y1) {
-    // 강체 핸들 vs AABB (브릿지가 주는 다각형 사용 → 박스/원/다각형/복합체 모두 동일하게 처리)
-    const BD = bValue.getBounds(h);
-    if (BD.x1 <= x0 || BD.x0 >= x1 || BD.y1 <= y0 || BD.y0 >= y1) {
         return false;
     }
-    return polyHit(bValue.getPolys(h), x0, y0, x1, y1);
-}
-/* ---- 결정성 유틸: 같은 입력이면 모든 클라이언트에서 같은 결과가 나오도록 ---- */
-const HYP = (x, y) => Math.sqrt(x * x + y * y); // Math.hypot은 엔진마다 결과가 다를 수 있음 (sqrt는 IEEE 정확)
-const NOW = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-/** 한 평면(너비 pw x 높이 ph)을 (dx,dy)만큼 당깁니다: 새[y][x] = 옛[y+dy][x+dx]. 원본이 없는 칸은 fill로 채웁니다. */
-function shiftPlane(a, pw, ph, dx, dy, fill) {
-    const X0 = Math.max(0, -dx),
-        X1 = Math.min(pw, pw - dx),
-        Y0 = Math.max(0, -dy),
-        Y1 = Math.min(ph, ph - dy);
-    if (X0 >= X1 || Y0 >= Y1) {
-        a.fill(fill);
-        return;
-    }
-    // 원본이 아직 덮어써지지 않도록 dy>0이면 위에서 아래로, dy<0이면 아래에서 위로 복사합니다.
-    for (let n = 0; n < Y1 - Y0; n++) {
-        const Y = dy > 0 ? Y0 + n : Y1 - 1 - n,
-            SRC = (Y + dy) * pw + X0 + dx;
-        a.copyWithin(Y * pw + X0, SRC, SRC + (X1 - X0));
-    }
-    a.fill(fill, 0, Y0 * pw);
-    a.fill(fill, Y1 * pw);
-    for (let y = Y0; y < Y1; y++) {
-        a.fill(fill, y * pw, y * pw + X0);
-        a.fill(fill, y * pw + X1, (y + 1) * pw);
-    }
-}
 
-/**
- * 절대 좌표 (x,y)와 시드로 정해지는 32비트 해시입니다. 월드의 난수열(rand)과 달리 호출 순서에 영향받지 않아서,
- * 같은 절대 좌표는 언제 어느 창으로 불러와도 같은 값을 냅니다. 암호용이 아닙니다.
- */
-function hashCell(seed, x, y) {
-    let h = (seed ^ Math.imul(x | 0, 0x9e3779b1) ^ Math.imul(y | 0, 0x85ebca6b)) >>> 0;
-    h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
-    h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
-    return (h ^ (h >>> 16)) >>> 0;
+    static bodyHit(bValue, h, x0, y0, x1, y1) {
+        // 강체 핸들 vs AABB (브릿지가 주는 다각형 사용 → 박스/원/다각형/복합체 모두 동일하게 처리)
+        const BD = bValue.getBounds(h);
+        if (BD.x1 <= x0 || BD.x0 >= x1 || BD.y1 <= y0 || BD.y0 >= y1) {
+            return false;
+        }
+        return PixelPhysicsCore.polyHit(bValue.getPolys(h), x0, y0, x1, y1);
+    }
+
+    static hyp(x, y) {
+        return Math.sqrt(x * x + y * y);
+    }
+
+    static now() {
+        return typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+
+    /** 한 평면(너비 pw x 높이 ph)을 (dx,dy)만큼 당깁니다: 새[y][x] = 옛[y+dy][x+dx]. 원본이 없는 칸은 fill로 채웁니다. */
+    static shiftPlane(a, pw, ph, dx, dy, fill) {
+        const X0 = Math.max(0, -dx),
+            X1 = Math.min(pw, pw - dx),
+            Y0 = Math.max(0, -dy),
+            Y1 = Math.min(ph, ph - dy);
+        if (X0 >= X1 || Y0 >= Y1) {
+            a.fill(fill);
+            return;
+        }
+        // 원본이 아직 덮어써지지 않도록 dy>0이면 위에서 아래로, dy<0이면 아래에서 위로 복사합니다.
+        for (let n = 0; n < Y1 - Y0; n++) {
+            const Y = dy > 0 ? Y0 + n : Y1 - 1 - n,
+                SRC = (Y + dy) * pw + X0 + dx;
+            a.copyWithin(Y * pw + X0, SRC, SRC + (X1 - X0));
+        }
+        a.fill(fill, 0, Y0 * pw);
+        a.fill(fill, Y1 * pw);
+        for (let y = Y0; y < Y1; y++) {
+            a.fill(fill, y * pw, y * pw + X0);
+            a.fill(fill, y * pw + X1, (y + 1) * pw);
+        }
+    }
+
+    /**
+     * 절대 좌표 (x,y)와 시드로 정해지는 32비트 해시입니다. 월드의 난수열(rand)과 달리 호출 순서에 영향받지 않아서,
+     * 같은 절대 좌표는 언제 어느 창으로 불러와도 같은 값을 냅니다. 암호용이 아닙니다.
+     */
+    static hashCell(seed, x, y) {
+        let h = (seed ^ Math.imul(x | 0, 0x9e3779b1) ^ Math.imul(y | 0, 0x85ebca6b)) >>> 0;
+        h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+        h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+        return (h ^ (h >>> 16)) >>> 0;
+    }
 }
+const HYP = PixelPhysicsCore.hyp;
+const NOW = PixelPhysicsCore.now;
+const HASH_CELL = PixelPhysicsCore.hashCell;
+const KINDS = { solid: 0, powder: 1, liquid: 2, gas: 3 };
+
+/* ---- 결정성 유틸: 같은 입력이면 모든 클라이언트에서 같은 결과가 나오도록 ---- */
+// Math.hypot은 엔진마다 결과가 다를 수 있음 (sqrt는 IEEE 정확)
 
 class PixelWorld {
     constructor(w, h, { seed = 1, originX = 0, originY = 0, stream = {} } = {}) {
@@ -637,7 +654,7 @@ class PixelWorld {
         for (const B_VALUE of this.bodies) {
             const PX = B_VALUE.x - cx,
                 PY = B_VALUE.y - cy,
-                D_VALUE = HYP(PX, PY) || 1;
+                D_VALUE = PixelPhysicsCore.hyp(PX, PY) || 1;
             if (D_VALUE < R) {
                 B_VALUE.impulse((PX / D_VALUE) * force, (PY / D_VALUE) * force - 0.5);
                 B_VALUE.hurt(damage * (1 - D_VALUE / R), 'blast');
@@ -819,13 +836,13 @@ class PixelWorld {
                 evict(RECT(E));
             }
         }
-        shiftPlane(this.g, W, H, dx, dy, 0);
-        shiftPlane(this.life, W, H, dx, dy, 0);
-        shiftPlane(this.u, W, H, dx, dy, 0);
-        shiftPlane(this.awake, CW, CH, dx / 16, dy / 16, 20);
-        shiftPlane(this.reac, CW, CH, dx / 16, dy / 16, 1);
-        shiftPlane(this.chd, CW, CH, dx / 16, dy / 16, 1);
-        shiftPlane(this.chunkTick, CW, CH, dx / 16, dy / 16, this.time);
+        PixelPhysicsCore.shiftPlane(this.g, W, H, dx, dy, 0);
+        PixelPhysicsCore.shiftPlane(this.life, W, H, dx, dy, 0);
+        PixelPhysicsCore.shiftPlane(this.u, W, H, dx, dy, 0);
+        PixelPhysicsCore.shiftPlane(this.awake, CW, CH, dx / 16, dy / 16, 20);
+        PixelPhysicsCore.shiftPlane(this.reac, CW, CH, dx / 16, dy / 16, 1);
+        PixelPhysicsCore.shiftPlane(this.chd, CW, CH, dx / 16, dy / 16, 1);
+        PixelPhysicsCore.shiftPlane(this.chunkTick, CW, CH, dx / 16, dy / 16, this.time);
         this.originX += dx;
         this.originY += dy;
         const OUT = { originX: this.originX, originY: this.originY, entities: [], bodies: [], projectiles: 0 },
@@ -900,7 +917,7 @@ class PixelWorld {
             for (const H_VALUE of bValue.bodies) {
                 const DX = H_VALUE.x - e.x,
                     DY = H_VALUE.y - e.y,
-                    D_VALUE = HYP(DX, DY) || 1;
+                    D_VALUE = PixelPhysicsCore.hyp(DX, DY) || 1;
                 if (D_VALUE < R) {
                     const DV = 3 * (1 - D_VALUE / R) * H_VALUE.mass;
                     bValue.applyImpulse(H_VALUE, (DX / D_VALUE) * DV, (DY / D_VALUE) * DV - 0.3 * H_VALUE.mass);
@@ -975,7 +992,7 @@ class PixelWorld {
         cy = Math.round(cy);
         for (let dy = -r; dy <= r; dy++) {
             for (let dx = -r; dx <= r; dx++) {
-                const D_VALUE = HYP(dx, dy);
+                const D_VALUE = PixelPhysicsCore.hyp(dx, dy);
                 if (D_VALUE > r) {
                     continue;
                 }
@@ -1035,7 +1052,7 @@ class PixelWorld {
         }
         const DX = E.x - im.body.x,
             DY = E.y - im.body.y,
-            DD = HYP(DX, DY) || 1,
+            DD = PixelPhysicsCore.hyp(DX, DY) || 1,
             EN = im.body.mass * Math.max(0, (im.rvx * DX + im.rvy * DY) / DD) * this.impactScale; // 강체가 엔티티 쪽으로 향하는 속도만 충격으로 침 (밀려 멀어지는 접촉, 얹혀 있는 접촉은 0)
         if (EN > 8 && this.time >= (E.data.rock || 0)) {
             E.data.rock = this.time + 20;
@@ -1083,7 +1100,7 @@ class PixelWorld {
                 XB = Math.min(X1, Math.floor(c));
             for (let y = YA; y <= YB; y++) {
                 for (let x = XA; x <= XB; x++) {
-                    if (MK[y * W_VALUE + x] !== ID && inPoly(V, x + 0.5, y + 0.5)) {
+                    if (MK[y * W_VALUE + x] !== ID && PixelPhysicsCore.inPoly(V, x + 0.5, y + 0.5)) {
                         MK[y * W_VALUE + x] = ID;
                     }
                 }
@@ -1252,7 +1269,7 @@ class PixelWorld {
             for (let gx = 0; gx <= Math.ceil(e) - GX0; gx++) {
                 const PX = gx + GX0 + 0.5,
                     PY = gy + GY0 + 0.5;
-                if (L.some((v) => inPoly(v, PX, PY))) {
+                if (L.some((v) => PixelPhysicsCore.inPoly(v, PX, PY))) {
                     CELLS.push({ x: gx, y: gy, t: T });
                 }
             }
@@ -1325,7 +1342,7 @@ class PixelWorld {
             let bl = 0,
                 bv = 1e9;
             SEEDS.forEach((q, j) => {
-                const DD = HYP(c.x - q.x, c.y - q.y) + this.rand() * F.jitter;
+                const DD = PixelPhysicsCore.hyp(c.x - q.x, c.y - q.y) + this.rand() * F.jitter;
                 if (DD < bv) {
                     bv = DD;
                     bl = j;
@@ -1399,7 +1416,7 @@ class PixelWorld {
                 RY = P_VALUE.y - h.y,
                 IX = P_VALUE.x - im.x,
                 IY = P_VALUE.y - im.y,
-                ID = HYP(IX, IY) || 1;
+                ID = PixelPhysicsCore.hyp(IX, IY) || 1;
             B.setVelocity(
                 P_VALUE,
                 h.vx - (h.av || 0) * RY + (IX / ID) * F.kick,
@@ -1630,7 +1647,7 @@ class PixelWorld {
             if (this.time - (D_VALUE.born ?? 0) < 20) {
                 continue;
             }
-            if (HYP(H_VALUE.vx, H_VALUE.vy) < 0.04 && Math.abs(H_VALUE.av || 0) < 0.004) {
+            if (PixelPhysicsCore.hyp(H_VALUE.vx, H_VALUE.vy) < 0.04 && Math.abs(H_VALUE.av || 0) < 0.004) {
                 D_VALUE.rest = (D_VALUE.rest | 0) + 1;
             } else {
                 D_VALUE.rest = 0;
@@ -1952,12 +1969,15 @@ class PixelWorld {
                 Y0 = E.y - E.hy - 0.5,
                 Y1 = E.y + E.hy + 0.5;
             for (const H_VALUE of this.bridge.bodies) {
-                if (this.time - (H_VALUE.data.born ?? -99) < 10 || !bodyHit(this.bridge, H_VALUE, X0, Y0, X1, Y1)) {
+                if (
+                    this.time - (H_VALUE.data.born ?? -99) < 10 ||
+                    !PixelPhysicsCore.bodyHit(this.bridge, H_VALUE, X0, Y0, X1, Y1)
+                ) {
                     continue;
                 }
                 const DX = E.x - H_VALUE.x,
                     DY = E.y - H_VALUE.y,
-                    DD = HYP(DX, DY) || 1,
+                    DD = PixelPhysicsCore.hyp(DX, DY) || 1,
                     EN = H_VALUE.mass * Math.max(0, (H_VALUE.vx * DX + H_VALUE.vy * DY) / DD) * this.impactScale; // 강체가 엔티티 쪽으로 향하는 속도만 (엔티티가 걸어 들어가는 속도는 제외)
                 if (EN > 8 && this.time >= (E.data.rock || 0)) {
                     E.data.rock = this.time + 20;
@@ -2135,7 +2155,7 @@ class PixelWorld {
         if (this.dirty) {
             this._compile();
         }
-        const T0 = NOW();
+        const T0 = PixelPhysicsCore.now();
         if (this.time === 0) {
             // 청크 sleep 판정을 시작할 때 한 번에 확정합니다. 청크 하나씩 돌려 확정하면 청크 수만큼의 틱 동안 전 청크가 깨어 있습니다.
             for (let c = 0; c < this.reac.length; c++) {
@@ -2228,7 +2248,7 @@ class PixelWorld {
             return !b.dead;
         });
         this.stats.active = ac;
-        this.stats.ms = NOW() - T0;
+        this.stats.ms = PixelPhysicsCore.now() - T0;
         this.time++;
     }
 }
@@ -3022,7 +3042,7 @@ class Body {
                 Y0 = y - this.hy + 0.15,
                 Y1 = y + this.hy - 0.15; // 프록시를 .1 줄인 만큼 여유를 둬서 얹힌 상자가 계속 겹침으로 잡히지 않게
             for (const H_VALUE of B.bodies) {
-                if (bodyHit(B, H_VALUE, X0, Y0, X1, Y1)) {
+                if (PixelPhysicsCore.bodyHit(B, H_VALUE, X0, Y0, X1, Y1)) {
                     this._rg = H_VALUE;
                     return 2;
                 }
@@ -3275,4 +3295,4 @@ class Body {
     }
 }
 
-export { PixelWorld, Body, PhysicsBridge, MatterBridge, hashCell, HYP as hyp, NOW as now };
+export { PixelWorld, Body, PhysicsBridge, MatterBridge, HASH_CELL as hashCell, HYP as hyp, NOW as now };

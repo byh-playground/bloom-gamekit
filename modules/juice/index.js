@@ -8,70 +8,119 @@
 //   맞은 객체의 표시 포즈만 붙잡고 다른 객체와 시뮬레이션은 그대로 진행한다.
 // - 시뮬레이션 상태를 바꾸지 않는다. 입력 포즈는 읽기만 하고 결과는 out에 쓴다.
 
-const FINITE = (n, name) => {
-    if (!Number.isFinite(n)) {
-        throw new TypeError(`${name} must be finite`);
+class Juice {
+    static finite(n, name) {
+        if (!Number.isFinite(n)) {
+            throw new TypeError(`${name} must be finite`);
+        }
+        return n;
     }
-    return n;
-};
-const NON_NEGATIVE = (n, name) => {
-    FINITE(n, name);
-    if (n < 0) {
-        throw new RangeError(`${name} must be non-negative`);
+
+    static nonNegative(n, name) {
+        Juice.finite(n, name);
+        if (n < 0) {
+            throw new RangeError(`${name} must be non-negative`);
+        }
+        return n;
     }
-    return n;
+
+    static clamp01(n) {
+        return Math.min(1, Math.max(0, n));
+    }
+
+    static readPose(pose, out) {
+        for (const FIELD of POSE_FIELDS) {
+            const VALUE = pose?.[FIELD];
+            out[FIELD] = VALUE === undefined ? POSE_DEFAULTS[FIELD] : Juice.finite(VALUE, `pose.${FIELD}`);
+        }
+        return out;
+    }
+
+    /** 이름으로 커브를 평가한다. 모르는 이름은 오류다(오타를 조용히 linear로 바꾸지 않는다). */
+    static ease(name, t) {
+        const CURVE = EASINGS[name];
+        if (!CURVE) {
+            throw new RangeError(`unknown easing: ${name}`);
+        }
+        return CURVE(Juice.finite(t, 't'));
+    }
+
+    /**
+     * 스쿼시&스트레치 배율. amount>0이면 납작하게(넓고 짧게), amount<0이면 길게 늘어난다.
+     * 넓이(scaleX*scaleY)를 보존해 부피감이 유지된다.
+     */
+    static squashScaleInto(amount, out = {}) {
+        Juice.finite(amount, 'amount');
+        const CLAMPED = Math.min(0.9, Math.max(-0.9, amount));
+        out.scaleX = 1 + CLAMPED;
+        out.scaleY = 1 / (1 + CLAMPED);
+        return out;
+    }
+
+    /** 대기 호흡 배율. timeMs는 호출자가 누적한 표현 시간이며 전역 시계가 아니다. */
+    static breathingScaleInto(timeMs, { rateHz = 0.25, amount = 0.02 } = {}, out = {}) {
+        Juice.finite(timeMs, 'timeMs');
+        Juice.nonNegative(rateHz, 'rateHz');
+        Juice.finite(amount, 'amount');
+        const WAVE = Math.sin((timeMs / 1000) * rateHz * 2 * Math.PI) * amount;
+        out.scaleX = 1 - WAVE;
+        out.scaleY = 1 + WAVE;
+        return out;
+    }
+
+    /** 이동 속도 vx를 진행 방향 기울기(라디안)로 바꾼다. speedForMax에서 maxTilt에 닿고 그 이상은 잘린다. */
+    static tiltForVelocity(vx, { maxTilt = 0.18, speedForMax = 300 } = {}) {
+        Juice.finite(vx, 'vx');
+        Juice.nonNegative(maxTilt, 'maxTilt');
+        if (!(speedForMax > 0)) {
+            throw new RangeError('speedForMax must be positive');
+        }
+        return Math.max(-maxTilt, Math.min(maxTilt, (vx / speedForMax) * maxTilt));
+    }
+}
+const EASE = Juice.ease;
+const SQUASH_SCALE_INTO = Juice.squashScaleInto;
+const BREATHING_SCALE_INTO = Juice.breathingScaleInto;
+const TILT_FOR_VELOCITY = Juice.tiltForVelocity;
+export {
+    EASE as ease,
+    SQUASH_SCALE_INTO as squashScaleInto,
+    BREATHING_SCALE_INTO as breathingScaleInto,
+    TILT_FOR_VELOCITY as tiltForVelocity,
 };
-const CLAMP01 = (n) => Math.min(1, Math.max(0, n));
 
 // 표시 포즈 채널. 게임이 보간해서 넘기는 값과 같은 모양을 out에 돌려준다.
 // phase는 애니메이션 위상(게임이 정한 단위)이라 히트스톱 중 함께 멈춘다.
 const POSE_FIELDS = Object.freeze(['x', 'y', 'z', 'rotation', 'scaleX', 'scaleY', 'phase']);
 const POSE_DEFAULTS = Object.freeze({ x: 0, y: 0, z: 0, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 });
 
-function readPose(pose, out) {
-    for (const FIELD of POSE_FIELDS) {
-        const VALUE = pose?.[FIELD];
-        out[FIELD] = VALUE === undefined ? POSE_DEFAULTS[FIELD] : FINITE(VALUE, `pose.${FIELD}`);
-    }
-    return out;
-}
-
 /** 정규화 시간 t(0..1)를 연출 진행도로 바꾸는 커브 모음. 범위 밖 t는 잘라서 평가한다. */
 export const EASINGS = Object.freeze({
-    linear: (t) => CLAMP01(t),
+    linear: (t) => Juice.clamp01(t),
     easeInCubic: (t) => {
-        const U = CLAMP01(t);
+        const U = Juice.clamp01(t);
         return U * U * U;
     },
     easeOutCubic: (t) => {
-        const U = 1 - CLAMP01(t);
+        const U = 1 - Juice.clamp01(t);
         return 1 - U * U * U;
     },
     easeInOutCubic: (t) => {
-        const U = CLAMP01(t);
+        const U = Juice.clamp01(t);
         return U < 0.5 ? 4 * U * U * U : 1 - Math.pow(-2 * U + 2, 3) / 2;
     },
     easeOutBack: (t) => {
-        const U = CLAMP01(t) - 1;
+        const U = Juice.clamp01(t) - 1;
         return 1 + 2.70158 * U * U * U + 1.70158 * U * U;
     },
     easeOutElastic: (t) => {
-        const U = CLAMP01(t);
+        const U = Juice.clamp01(t);
         if (U === 0 || U === 1) {
             return U;
         }
         return Math.pow(2, -10 * U) * Math.sin(((U * 10 - 0.75) * (2 * Math.PI)) / 3) + 1;
     },
 });
-
-/** 이름으로 커브를 평가한다. 모르는 이름은 오류다(오타를 조용히 linear로 바꾸지 않는다). */
-export function ease(name, t) {
-    const CURVE = EASINGS[name];
-    if (!CURVE) {
-        throw new RangeError(`unknown easing: ${name}`);
-    }
-    return CURVE(FINITE(t, 't'));
-}
 
 /**
  * 감쇠 스프링. 목표값을 바꿔도 속도가 이어져 튀지 않는다.
@@ -80,29 +129,29 @@ export function ease(name, t) {
  */
 export class Spring {
     constructor({ value = 0, target = value, stiffness = 170, damping = 14 } = {}) {
-        this.value = FINITE(value, 'value');
-        this.target = FINITE(target, 'target');
-        this.stiffness = NON_NEGATIVE(stiffness, 'stiffness');
-        this.damping = NON_NEGATIVE(damping, 'damping');
+        this.value = Juice.finite(value, 'value');
+        this.target = Juice.finite(target, 'target');
+        this.stiffness = Juice.nonNegative(stiffness, 'stiffness');
+        this.damping = Juice.nonNegative(damping, 'damping');
         this.velocity = 0;
     }
     setTarget(target) {
-        this.target = FINITE(target, 'target');
+        this.target = Juice.finite(target, 'target');
         return this;
     }
     /** 속도를 직접 준다(타격 임펄스 등). */
     impulse(velocity) {
-        this.velocity += FINITE(velocity, 'velocity');
+        this.velocity += Juice.finite(velocity, 'velocity');
         return this;
     }
     snap(value = this.target) {
-        this.value = FINITE(value, 'value');
+        this.value = Juice.finite(value, 'value');
         this.velocity = 0;
         return this;
     }
     /** dtMs만큼 전진하고 현재 값을 돌려준다. 큰 dt는 잘게 쪼개 안정성을 지킨다. */
     update(dtMs) {
-        let remaining = NON_NEGATIVE(dtMs, 'dtMs') / 1000;
+        let remaining = Juice.nonNegative(dtMs, 'dtMs') / 1000;
         while (remaining > 0) {
             const STEP = Math.min(remaining, 1 / 240);
             const ACCEL = this.stiffness * (this.target - this.value) - this.damping * this.velocity;
@@ -116,39 +165,6 @@ export class Spring {
     get settled() {
         return Math.abs(this.target - this.value) < 1e-4 && Math.abs(this.velocity) < 1e-3;
     }
-}
-
-/**
- * 스쿼시&스트레치 배율. amount>0이면 납작하게(넓고 짧게), amount<0이면 길게 늘어난다.
- * 넓이(scaleX*scaleY)를 보존해 부피감이 유지된다.
- */
-export function squashScaleInto(amount, out = {}) {
-    FINITE(amount, 'amount');
-    const CLAMPED = Math.min(0.9, Math.max(-0.9, amount));
-    out.scaleX = 1 + CLAMPED;
-    out.scaleY = 1 / (1 + CLAMPED);
-    return out;
-}
-
-/** 대기 호흡 배율. timeMs는 호출자가 누적한 표현 시간이며 전역 시계가 아니다. */
-export function breathingScaleInto(timeMs, { rateHz = 0.25, amount = 0.02 } = {}, out = {}) {
-    FINITE(timeMs, 'timeMs');
-    NON_NEGATIVE(rateHz, 'rateHz');
-    FINITE(amount, 'amount');
-    const WAVE = Math.sin((timeMs / 1000) * rateHz * 2 * Math.PI) * amount;
-    out.scaleX = 1 - WAVE;
-    out.scaleY = 1 + WAVE;
-    return out;
-}
-
-/** 이동 속도 vx를 진행 방향 기울기(라디안)로 바꾼다. speedForMax에서 maxTilt에 닿고 그 이상은 잘린다. */
-export function tiltForVelocity(vx, { maxTilt = 0.18, speedForMax = 300 } = {}) {
-    FINITE(vx, 'vx');
-    NON_NEGATIVE(maxTilt, 'maxTilt');
-    if (!(speedForMax > 0)) {
-        throw new RangeError('speedForMax must be positive');
-    }
-    return Math.max(-maxTilt, Math.min(maxTilt, (vx / speedForMax) * maxTilt));
 }
 
 /**
@@ -172,13 +188,13 @@ export class JuiceActor {
         tilt = 0,
         tiltSpeedForMax = 300,
     } = {}) {
-        this.flashMs = NON_NEGATIVE(flashMs, 'flashMs');
-        this.hitstopMs = NON_NEGATIVE(hitstopMs, 'hitstopMs');
-        this.blendMs = NON_NEGATIVE(blendMs, 'blendMs');
-        this.squashAmount = FINITE(squash, 'squash');
-        this.breathing = FINITE(breathing, 'breathing');
-        this.breathingRateHz = NON_NEGATIVE(breathingRateHz, 'breathingRateHz');
-        this.tiltAmount = NON_NEGATIVE(tilt, 'tilt');
+        this.flashMs = Juice.nonNegative(flashMs, 'flashMs');
+        this.hitstopMs = Juice.nonNegative(hitstopMs, 'hitstopMs');
+        this.blendMs = Juice.nonNegative(blendMs, 'blendMs');
+        this.squashAmount = Juice.finite(squash, 'squash');
+        this.breathing = Juice.finite(breathing, 'breathing');
+        this.breathingRateHz = Juice.nonNegative(breathingRateHz, 'breathingRateHz');
+        this.tiltAmount = Juice.nonNegative(tilt, 'tilt');
         this.tiltSpeedForMax = tiltSpeedForMax;
         this.flash = 0;
         this._flashLeftMs = 0;
@@ -208,9 +224,9 @@ export class JuiceActor {
      * 옵션으로 이번 타격만 지속시간·세기를 덮을 수 있다.
      */
     triggerHit({ flashMs = this.flashMs, hitstopMs = this.hitstopMs, squash = this.squashAmount } = {}) {
-        NON_NEGATIVE(flashMs, 'flashMs');
-        NON_NEGATIVE(hitstopMs, 'hitstopMs');
-        FINITE(squash, 'squash');
+        Juice.nonNegative(flashMs, 'flashMs');
+        Juice.nonNegative(hitstopMs, 'hitstopMs');
+        Juice.finite(squash, 'squash');
         if (flashMs > 0) {
             this._flashTotalMs = flashMs;
             this._flashLeftMs = flashMs;
@@ -235,7 +251,7 @@ export class JuiceActor {
      * 히트스톱 중에는 update가 스프링을 멈추므로 풀린 뒤에야 보인다.
      */
     triggerSquash(amount = this.squashAmount) {
-        FINITE(amount, 'amount');
+        Juice.finite(amount, 'amount');
         this._squashSpring.impulse(amount * 14);
         return this;
     }
@@ -253,7 +269,7 @@ export class JuiceActor {
     setVelocity(vx) {
         if (this.tiltAmount > 0) {
             this._tiltSpring.setTarget(
-                tiltForVelocity(vx, { maxTilt: this.tiltAmount, speedForMax: this.tiltSpeedForMax }),
+                Juice.tiltForVelocity(vx, { maxTilt: this.tiltAmount, speedForMax: this.tiltSpeedForMax }),
             );
         }
         return this;
@@ -263,8 +279,8 @@ export class JuiceActor {
      * pose는 게임이 보간한 현재 포즈이며 바꾸지 않는다.
      */
     update(dtMs, pose, out = {}) {
-        NON_NEGATIVE(dtMs, 'dtMs');
-        const CURRENT = readPose(pose, this._pose);
+        Juice.nonNegative(dtMs, 'dtMs');
+        const CURRENT = Juice.readPose(pose, this._pose);
         if (this._capturePending) {
             Object.assign(this._held, CURRENT);
             this._capturePending = false;
@@ -305,11 +321,11 @@ export class JuiceActor {
             this._squashSpring.update(dtMs);
             this._tiltSpring.update(dtMs);
         }
-        const SQUASH = squashScaleInto(this._squashSpring.value, this._scale);
+        const SQUASH = Juice.squashScaleInto(this._squashSpring.value, this._scale);
         out.scaleX *= SQUASH.scaleX;
         out.scaleY *= SQUASH.scaleY;
         if (this.breathing !== 0 && !this.holding) {
-            const BREATH = breathingScaleInto(
+            const BREATH = Juice.breathingScaleInto(
                 this._timeMs,
                 { rateHz: this.breathingRateHz, amount: this.breathing },
                 this._scale,
@@ -332,28 +348,40 @@ export class JuiceActor {
  * onHit 훅으로만 열어 둔다.
  * event.payload의 flashMs·hitstopMs·squash가 있으면 이번 타격 값으로 쓴다.
  */
-export function createJuiceHitAdapter({ actorFor, onHit = null } = {}) {
-    if (typeof actorFor !== 'function') {
-        throw new TypeError('actorFor must be a function');
+export function createJuiceHitAdapter(...args) {
+    return new JuiceHitAdapter().open(...args);
+}
+class JuiceHitAdapter {
+    #actorFor;
+    #onHit;
+    open({ actorFor, onHit = null } = {}) {
+        this.#actorFor = actorFor;
+        this.#onHit = onHit;
+
+        if (typeof this.#actorFor !== 'function') {
+            throw new TypeError('actorFor must be a function');
+        }
+        return {
+            reversible: true,
+            start: this.#start,
+            stop: this.#stop,
+        };
     }
-    return {
-        reversible: true,
-        start(event) {
-            const ACTOR = actorFor(event.entityId, event);
-            if (!ACTOR) {
-                return null;
-            }
-            const PAYLOAD = event.payload ?? {};
-            ACTOR.triggerHit({
-                flashMs: PAYLOAD.flashMs,
-                hitstopMs: PAYLOAD.hitstopMs,
-                squash: PAYLOAD.squash,
-            });
-            onHit?.(event, ACTOR);
-            return ACTOR;
-        },
-        stop(actor) {
-            actor?.cancelHit();
-        },
+    #start = (event) => {
+        const ACTOR = (0, this.#actorFor)(event.entityId, event);
+        if (!ACTOR) {
+            return null;
+        }
+        const PAYLOAD = event.payload ?? {};
+        ACTOR.triggerHit({
+            flashMs: PAYLOAD.flashMs,
+            hitstopMs: PAYLOAD.hitstopMs,
+            squash: PAYLOAD.squash,
+        });
+        (0, this.#onHit)?.(event, ACTOR);
+        return ACTOR;
+    };
+    #stop = (actor) => {
+        actor?.cancelHit();
     };
 }

@@ -3,6 +3,32 @@ import * as libm from '../deterministic/libm.generated.js';
 // 기억하며, 8방향 이동 규칙(걸음 비용 `stepCost`, 모서리 가로지르기 없음)과 칸 번호 계산의 단일 원본입니다.
 // 시간·난수·DOM을 읽지 않고 Map·문자열 키가 없습니다. 통과 판정이 순수하면 같은 호출 순서는 같은 결과를 냅니다.
 
+class Grid {
+    /**
+     * 방향 `direction`으로 비용 `fromCost` 칸에서 `toCost` 칸으로 가는 한 걸음의 비용입니다. 걸음의 앞 절반은 출발 칸, 뒤 절반은
+     * 도착 칸 위를 지나므로 기본 비용(직선 10·대각 14)에 두 칸 비용의 평균을 곱합니다. 기본 비용이 짝수라 항상 정수이고, 두 방향이
+     * 같은 값이며, 두 칸 비용이 1이면 기본 비용 그대로입니다. 포털 그래프·유동장·A*가 모두 이 식 하나를 씁니다.
+     */
+    static stepCost(direction, fromCost, toCost) {
+        return (DIRECTION_COST[direction] >> 1) * (fromCost + toCost);
+    }
+
+    static positiveNumber(value, name) {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+            throw new RangeError(`PathGrid ${name} must be a positive finite number.`);
+        }
+        return value;
+    }
+
+    static finiteNumber(value, name) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+            throw new RangeError(`PathGrid ${name} must be a finite number.`);
+        }
+        return value;
+    }
+}
+const STEP_COST = Grid.stepCost;
+export { STEP_COST as stepCost };
 /** 닿지 못한 칸의 비용 값. */
 export const UNREACHED = 0x7fffffff;
 /** 칸 비용 1인 두 칸 사이 직선 한 걸음의 비용. */
@@ -48,29 +74,6 @@ const REVERSE_DIRECTION = Uint8Array.of(2, 3, 0, 1, 6, 7, 4, 5);
 export const MAX_CHANGED_RECTS = 16;
 
 /**
- * 방향 `direction`으로 비용 `fromCost` 칸에서 `toCost` 칸으로 가는 한 걸음의 비용입니다. 걸음의 앞 절반은 출발 칸, 뒤 절반은
- * 도착 칸 위를 지나므로 기본 비용(직선 10·대각 14)에 두 칸 비용의 평균을 곱합니다. 기본 비용이 짝수라 항상 정수이고, 두 방향이
- * 같은 값이며, 두 칸 비용이 1이면 기본 비용 그대로입니다. 포털 그래프·유동장·A*가 모두 이 식 하나를 씁니다.
- */
-export function stepCost(direction, fromCost, toCost) {
-    return (DIRECTION_COST[direction] >> 1) * (fromCost + toCost);
-}
-
-function positiveNumber(value, name) {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-        throw new RangeError(`PathGrid ${name} must be a positive finite number.`);
-    }
-    return value;
-}
-
-function finiteNumber(value, name) {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-        throw new RangeError(`PathGrid ${name} must be a finite number.`);
-    }
-    return value;
-}
-
-/**
  * 길찾기가 걷는 격자입니다. 칸 번호는 행 우선(`row * cols + col`)이고, 칸의 통과 여부는 칸 중심 좌표로 호출자의
  * `passable`을 한 번 불러 기억합니다. 장애물이 바뀌면 `invalidate()`로 기억을 비우거나, 바뀐 곳만 `invalidateRect()`로 비웁니다.
  */
@@ -114,11 +117,11 @@ export class PathGrid {
         if (options.passableEdge != null && typeof options.passableEdge !== 'function') {
             throw new TypeError('PathGrid passableEdge must be a function.');
         }
-        this.cellSize = positiveNumber(options.cellSize, 'cellSize');
-        this.originX = finiteNumber(options.originX ?? 0, 'originX');
-        this.originY = finiteNumber(options.originY ?? 0, 'originY');
-        this.cols = Math.ceil(positiveNumber(options.width, 'width') / this.cellSize);
-        this.rows = Math.ceil(positiveNumber(options.height, 'height') / this.cellSize);
+        this.cellSize = Grid.positiveNumber(options.cellSize, 'cellSize');
+        this.originX = Grid.finiteNumber(options.originX ?? 0, 'originX');
+        this.originY = Grid.finiteNumber(options.originY ?? 0, 'originY');
+        this.cols = Math.ceil(Grid.positiveNumber(options.width, 'width') / this.cellSize);
+        this.rows = Math.ceil(Grid.positiveNumber(options.height, 'height') / this.cellSize);
         this.size = this.cols * this.rows;
         if (this.size > MAX_CELLS) {
             throw new RangeError(`PathGrid would need more than ${MAX_CELLS} cells; use a larger cellSize.`);

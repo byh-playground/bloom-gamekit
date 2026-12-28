@@ -3,713 +3,845 @@ import { compareIds, integer, nowMs } from '../deterministic/utilities.js';
 import { createNostrSignaler } from './nostr.js';
 import { createWebRTCPeer } from './webrtc.js';
 import { createStarTransports } from './star-transport.js';
-function groupRoomId(value) {
-    return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+
+class GroupRoom {
+    static groupRoomId(value) {
+        return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+    }
 }
+
 /** Fixed-roster 2..8-player room. Topology changes transports, never the simulation Core. */
-export async function createNostrGroupRoom({
-    role,
-    room,
-    playerCount = 2,
-    topology = 'mesh',
-    namespace = 'rollback-netcode',
-    relays,
-    rtcConfig,
-    timeoutMs = 60000,
-    onStatus = () => {},
-    signal,
-    signalerFactory = createNostrSignaler,
-    peerFactory = createWebRTCPeer,
-} = {}) {
-    if (!['host', 'join'].includes(role) || !['mesh', 'star'].includes(topology)) {
-        throw new TypeError('group room role/topology');
-    }
-    integer(playerCount, 'playerCount', 2, 8);
-    integer(timeoutMs, 'timeoutMs', 1, 120000);
-    if (
-        typeof namespace !== 'string' ||
-        !namespace.trim() ||
-        new TextEncoder().encode(namespace + ':group-v1').length > 128
-    ) {
-        throw new TypeError('group namespace');
-    }
-    if ([onStatus, signalerFactory, peerFactory].some((fn) => typeof fn !== 'function')) {
-        throw new TypeError('group room capability');
-    }
-    if (signal?.aborted) {
-        throw new Error('group room aborted');
-    }
-    const RANDOM = () =>
-        [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((v) => v.toString(16).padStart(2, '0')).join('');
-    if (!room && role === 'host') {
-        room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
-    }
-    if (!/^\d{4}$/.test(room ?? '')) {
-        throw new TypeError('four-digit room');
-    }
-    const PEER_CONTROLLER = new AbortController(),
-        SIGNAL_CONTROLLER = new AbortController(),
-        STARTED_AT = nowMs();
-    const EARLY_ABORT = () => {
-        PEER_CONTROLLER.abort();
-        SIGNAL_CONTROLLER.abort();
-    };
-    signal?.addEventListener('abort', EARLY_ABORT, {
-        once: true,
-    });
-    let signaler;
-    try {
-        signaler = await signalerFactory({
-            room,
-            namespace: namespace + ':group-v1',
-            relays,
-            signal: SIGNAL_CONTROLLER.signal,
-            timeoutMs: Math.min(timeoutMs, 10000),
-            onStatus,
-            maxVerificationsPerSecond: Math.max(16, playerCount * 4),
-            verificationBurst: playerCount * 4,
-        });
-        if (
-            !groupRoomId(signaler?.id) ||
-            typeof signaler.send !== 'function' ||
-            typeof signaler.subscribe !== 'function' ||
-            typeof signaler.close !== 'function'
-        ) {
-            throw new TypeError('group signaler capability');
+export async function createNostrGroupRoom(...args) {
+    return new NostrGroupRoom().open(...args);
+}
+class NostrGroupRoom {
+    #role;
+    #room;
+    #playerCount;
+    #topology;
+    #rtcConfig;
+    #timeoutMs;
+    #onStatus;
+    #signal;
+    #peerFactory;
+    #peerController;
+    #signalController;
+    #startedAt;
+    #signaler;
+    async open({
+        role,
+        room,
+        playerCount = 2,
+        topology = 'mesh',
+        namespace = 'rollback-netcode',
+        relays,
+        rtcConfig,
+        timeoutMs = 60000,
+        onStatus = () => {},
+        signal,
+        signalerFactory = createNostrSignaler,
+        peerFactory = createWebRTCPeer,
+    } = {}) {
+        this.#role = role;
+        this.#room = room;
+        this.#playerCount = playerCount;
+        this.#topology = topology;
+        this.#rtcConfig = rtcConfig;
+        this.#timeoutMs = timeoutMs;
+        this.#onStatus = onStatus;
+        this.#signal = signal;
+        this.#peerFactory = peerFactory;
+
+        if (!['host', 'join'].includes(this.#role) || !['mesh', 'star'].includes(this.#topology)) {
+            throw new TypeError('group room role/topology');
         }
-        if (signal?.aborted || SIGNAL_CONTROLLER.signal.aborted) {
+        integer(this.#playerCount, 'playerCount', 2, 8);
+        integer(this.#timeoutMs, 'timeoutMs', 1, 120000);
+        if (
+            typeof namespace !== 'string' ||
+            !namespace.trim() ||
+            new TextEncoder().encode(namespace + ':group-v1').length > 128
+        ) {
+            throw new TypeError('group namespace');
+        }
+        if ([this.#onStatus, signalerFactory, this.#peerFactory].some((fn) => typeof fn !== 'function')) {
+            throw new TypeError('group room capability');
+        }
+        if (this.#signal?.aborted) {
             throw new Error('group room aborted');
         }
-    } catch (error) {
-        EARLY_ABORT();
-        signaler?.close?.();
-        signal?.removeEventListener('abort', EARLY_ABORT);
-        throw error;
-    }
-    signal?.removeEventListener('abort', EARLY_ABORT);
-    return new Promise((resolve, reject) => {
-        const SELF = signaler.id,
-            MEMBERS = new Set([SELF]),
-            DEPARTED = new Set(),
-            ACKS = new Set([SELF]),
-            READY = new Set(),
-            STARTS = new Set([SELF]);
-        const PEERS = new Map(),
-            SUBSCRIBERS = new Map(),
-            BACKLOG = new Map(),
-            CONTROL_PENDING = new Map(),
-            REMOVERS = [];
-        let host = role === 'host' ? SELF : null;
-        let sessionId = role === 'host' ? RANDOM() : null;
-        let roster = null;
-        let rosterKey = '';
-        let phase = role === 'host' ? 'checking' : 'discovering';
-        let disposed = false;
-        let settled = false;
-        let connecting = false;
-        let localReady = false;
-        let unsubscribe;
-        let interval;
-        let collisionTimer;
-        let deadline;
-        let router;
-        let backlogBytes = 0;
-        let startPublished = false;
-        const STATUS = (type, detail = {}) => {
-            try {
-                onStatus({
-                    type,
-                    room,
-                    role,
-                    playerCount,
-                    topology,
-                    phase,
-                    ...detail,
-                });
-            } catch {
-                // Status observers must not interrupt connection setup or cleanup.
-            }
-        };
-        function message(op, extra = {}) {
-            return {
-                type: 'group',
-                version: 1,
-                protocol: PROTOCOL_VERSION,
-                op,
-                host,
-                sessionId,
-                playerCount,
-                topology,
-                ...extra,
-            };
+
+        if (!this.#room && this.#role === 'host') {
+            this.#room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
         }
-        function dispose(reason, notify = true) {
-            if (disposed) {
-                return;
-            }
-            disposed = true;
-            clearInterval(interval);
-            clearTimeout(collisionTimer);
-            clearTimeout(deadline);
-            unsubscribe?.();
-            signal?.removeEventListener('abort', abort);
-            PEER_CONTROLLER.abort();
-            REMOVERS.splice(0).forEach((fn) => fn());
-            router?.close();
-            PEERS.forEach((p) => p.close());
-            PEERS.clear();
-            SUBSCRIBERS.clear();
-            BACKLOG.clear();
-            backlogBytes = 0;
-            // Give a departure publication a bounded grace period; RTC closes immediately.
-            const FINISH = () => {
-                SIGNAL_CONTROLLER.abort();
-                signaler.close();
-            };
-            if (notify && host && sessionId) {
-                const GRACE = setTimeout(FINISH, 1500);
-                GRACE.unref?.();
-                Promise.resolve()
-                    .then(() =>
-                        signaler.send(
-                            role === 'host' ? '*' : host,
-                            message('leave', {
-                                reason,
-                            }),
-                        ),
-                    )
-                    .catch(() => {})
-                    .finally(() => {
-                        clearTimeout(GRACE);
-                        FINISH();
-                    });
-            } else {
-                FINISH();
-            }
+        if (!/^\d{4}$/.test(this.#room ?? '')) {
+            throw new TypeError('four-digit room');
         }
-        function fail(error, notify = true) {
-            if (disposed) {
-                return;
-            }
-            const VALUE = error instanceof Error ? error : new Error(String(error));
-            const FORMER = phase;
-            phase = 'failed';
-            dispose(VALUE.message, notify);
-            STATUS('group-failed', {
-                reason: VALUE.message,
-                previousPhase: FORMER,
-            });
-            if (!settled) {
-                settled = true;
-                reject(VALUE);
-            }
-        }
-        function abort() {
-            fail(new Error('group room aborted'));
-        }
-        function send(to, op, extra = {}) {
-            if (disposed) {
-                return Promise.resolve();
-            }
-            const KEY = to + ':' + op;
-            if (CONTROL_PENDING.has(KEY)) {
-                return CONTROL_PENDING.get(KEY);
-            }
-            if (CONTROL_PENDING.size >= 32) {
-                return Promise.resolve();
-            }
-            const PENDING = Promise.resolve()
-                .then(() => {
-                    if (!disposed) {
-                        return signaler.send(to, message(op, extra));
-                    }
-                })
-                .catch((error) => {
-                    fail(error);
-                })
-                .finally(() => CONTROL_PENDING.delete(KEY));
-            CONTROL_PENDING.set(KEY, PENDING);
-            return PENDING;
-        }
-        function close() {
-            if (disposed) {
-                return;
-            }
-            const PENDING = !settled;
-            phase = 'closed';
-            dispose('room closed');
-            STATUS('group-closed');
-            if (PENDING) {
-                settled = true;
-                reject(new Error('group room closed'));
-            }
-        }
-        function finish() {
-            if (disposed || settled || !localReady) {
-                return;
-            }
-            settled = true;
-            phase = 'running';
-            clearTimeout(deadline);
-            clearInterval(interval);
-            const PHYSICAL = new Map([...PEERS].map(([id, peer]) => [id, peer.transport]));
-            STATUS('group-started', {
-                players: [...roster],
-                localPlayerId: SELF,
-            });
-            // A status observer is allowed to close/abort before the result is exposed.
-            if (disposed) {
-                reject(new Error('group room closed by observer'));
-                return;
-            }
-            resolve({
-                room,
-                sessionId,
-                playerCount,
-                topology,
-                players: Object.freeze([...roster]),
-                localPlayerId: SELF,
-                authorityPlayerId: host,
-                hostPlayerId: host,
-                transports: new Map(router?.transports ?? PHYSICAL),
-                peerConnections: new Map([...PEERS].map(([id, peer]) => [id, peer.peerConnection])),
-                get closed() {
-                    return disposed;
-                },
-                get metrics() {
-                    return router?.metrics ?? null;
-                },
-                close,
-            });
-        }
-        function hostProgress() {
-            if (disposed || role !== 'host' || !roster) {
-                return;
-            }
-            if (phase === 'roster' && ACKS.size === playerCount) {
-                phase = 'connecting';
-                connect();
-                send('*', 'connect', {
-                    rosterKey,
-                });
-            }
-            if (phase === 'connecting' && READY.size === playerCount) {
-                phase = 'starting';
-                send('*', 'start', {
-                    rosterKey,
-                }).then(() => {
-                    startPublished = true;
-                    hostProgress();
-                });
-            }
-            if (phase === 'starting' && startPublished && STARTS.size === playerCount) {
-                finish();
-            }
-        }
-        function wantedPeers() {
-            return roster.filter((id) => id !== SELF && (topology === 'mesh' || SELF === host || id === host));
-        }
-        function scopedSignaler(remote) {
-            return {
-                id: SELF,
-                send(to, payload) {
-                    if (disposed || to !== remote) {
-                        return Promise.reject(new Error('group peer scope'));
-                    }
-                    return signaler.send(to, {
-                        ...payload,
-                        groupSession: sessionId,
-                    });
-                },
-                subscribe(fn) {
-                    const SET = SUBSCRIBERS.get(remote) ?? new Set();
-                    SUBSCRIBERS.set(remote, SET);
-                    SET.add(fn);
-                    const QUEUED = BACKLOG.get(remote) ?? [];
-                    BACKLOG.delete(remote);
-                    for (const ITEM of QUEUED) {
-                        backlogBytes -= ITEM.size;
-                        if (!disposed) {
-                            fn(ITEM.envelope);
-                        }
-                    }
-                    return () => SET.delete(fn);
-                },
-                close() {},
-            };
-        }
-        function connect() {
-            if (disposed || connecting || !roster) {
-                return;
-            }
-            connecting = true;
-            phase = 'connecting';
-            STATUS('group-connecting', {
-                players: [...roster],
-            });
-            if (disposed) {
-                return;
-            }
-            Promise.all(
-                wantedPeers().map((remote) =>
-                    Promise.resolve()
-                        .then(() => {
-                            if (disposed) {
-                                throw new Error('group room closed');
-                            }
-                            return peerFactory({
-                                initiator: compareIds(SELF, remote) > 0,
-                                signaler: scopedSignaler(remote),
-                                remoteId: remote,
-                                rtcConfig,
-                                timeoutMs: Math.min(timeoutMs, 30000),
-                                onStatus: (event) =>
-                                    STATUS('group-peer', {
-                                        peerId: remote,
-                                        event,
-                                    }),
-                                signal: PEER_CONTROLLER.signal,
-                            });
-                        })
-                        .then((peer) => {
-                            if (disposed) {
-                                peer.close();
-                                return;
-                            }
-                            if (
-                                !peer?.transport?.send ||
-                                !peer.transport.subscribe ||
-                                typeof peer.close !== 'function'
-                            ) {
-                                throw new TypeError('group peer capability');
-                            }
-                            PEERS.set(remote, peer);
-                            if (peer.transport.subscribeStatus) {
-                                REMOVERS.push(
-                                    peer.transport.subscribeStatus((state) => {
-                                        if (
-                                            !disposed &&
-                                            (state === 'closed' ||
-                                                state === 'failed' ||
-                                                (!settled && state === 'interrupted'))
-                                        ) {
-                                            fail(new Error('group peer unavailable: ' + remote));
-                                        }
-                                    }),
-                                );
-                            }
-                        }),
-                ),
-            )
-                .then(() => {
-                    if (disposed) {
-                        return;
-                    }
-                    if ([...PEERS.values()].some((p) => p.transport.state && p.transport.state !== 'open')) {
-                        throw new Error('group transport not open');
-                    }
-                    if (topology === 'star') {
-                        router = createStarTransports({
-                            players: roster,
-                            localPlayerId: SELF,
-                            hostPlayerId: host,
-                            sessionId,
-                            physicalTransports: new Map([...PEERS].map(([id, p]) => [id, p.transport])),
-                            onError: fail,
-                        });
-                    }
-                    localReady = true;
-                    STATUS('group-ready', {
-                        players: [...roster],
-                    });
-                    if (disposed) {
-                        return;
-                    }
-                    if (role === 'host') {
-                        READY.add(SELF);
-                        hostProgress();
-                    } else {
-                        send(host, 'ready', {
-                            rosterKey,
-                        });
-                    }
-                })
-                .catch(fail);
-        }
-        function publishRoster() {
-            send('*', 'roster', {
-                players: roster,
-                rosterKey,
-            });
-        }
-        function advertise(to = '*') {
-            send(to, 'hello', {
-                accepting: phase === 'collecting',
-                memberCount: MEMBERS.size,
-            });
-        }
-        function acceptRoster(from, m) {
-            if (
-                from !== host ||
-                !Array.isArray(m.players) ||
-                m.players.length !== playerCount ||
-                m.players.some((id) => !groupRoomId(id)) ||
-                new Set(m.players).size !== playerCount ||
-                !m.players.includes(SELF) ||
-                !m.players.includes(host) ||
-                m.players.join('\n') !== [...m.players].sort(compareIds).join('\n') ||
-                m.rosterKey !== m.players.join('\n')
-            ) {
-                fail(new Error('invalid group roster'));
-                return;
-            }
-            if (roster && rosterKey !== m.rosterKey) {
-                fail(new Error('group roster changed'));
-                return;
-            }
-            if (!roster) {
-                roster = Object.freeze([...m.players]);
-                rosterKey = m.rosterKey;
-                phase = 'roster';
-                STATUS('group-roster', {
-                    players: [...roster],
-                });
-            }
-            send(host, 'ack', {
-                rosterKey,
-            });
-        }
-        function receive(envelope) {
-            if (
-                disposed ||
-                !envelope ||
-                envelope.from === SELF ||
-                !groupRoomId(envelope.from) ||
-                !['*', SELF].includes(envelope.to) ||
-                !envelope.message ||
-                typeof envelope.message !== 'object'
-            ) {
-                return;
-            }
-            const { from: FROM, to: TO, message: M } = envelope;
-            if (['offer', 'answer', 'ice', 'bye'].includes(M.type)) {
-                if (!roster || TO !== SELF || M.groupSession !== sessionId || !wantedPeers().includes(FROM)) {
-                    return;
-                }
-                const SET = SUBSCRIBERS.get(FROM);
-                if (SET?.size) {
-                    for (const FN of SET) {
-                        FN(envelope);
-                    }
-                    return;
-                }
-                const SIZE = encoder.encode(JSON.stringify(M)).length,
-                    QUEUED = BACKLOG.get(FROM) ?? [];
-                if (QUEUED.length >= 32 || backlogBytes + SIZE > 2 * 1024 * 1024) {
-                    fail(new Error('group signaling backlog capacity'));
-                    return;
-                }
-                QUEUED.push({
-                    envelope,
-                    size: SIZE,
-                });
-                BACKLOG.set(FROM, QUEUED);
-                backlogBytes += SIZE;
-                return;
-            }
-            if (M.type !== 'group' || M.version !== 1 || M.protocol !== PROTOCOL_VERSION) {
-                return;
-            }
-            if (role === 'host' && M.op === 'hello' && M.host === FROM) {
-                if (['checking', 'collecting'].includes(phase)) {
-                    fail(new Error('room code is already in use'));
-                } else if (M.accepting !== false) {
-                    advertise(FROM);
-                }
-                return;
-            }
-            if (role === 'join' && M.op === 'hello' && M.host === FROM && groupRoomId(M.sessionId)) {
-                if (host && (host !== FROM || sessionId !== M.sessionId)) {
-                    return;
-                }
-                if (M.playerCount !== playerCount || M.topology !== topology) {
-                    fail(new Error('group playerCount/topology mismatch'), false);
-                    return;
-                }
-                const SELECTED = !!host;
-                if (!host) {
-                    host = FROM;
-                    sessionId = M.sessionId;
-                }
-                if (!roster) {
-                    if (M.accepting === false && !SELECTED) {
-                        fail(new Error('group room is full or already started'), false);
-                        return;
-                    }
-                    send(host, 'join');
-                }
-                return;
-            }
-            if (role === 'host' && M.op === 'discover') {
-                if (phase !== 'checking') {
-                    advertise(FROM);
-                }
-                return;
-            }
-            if (
-                M.host !== host ||
-                M.sessionId !== sessionId ||
-                M.playerCount !== playerCount ||
-                M.topology !== topology
-            ) {
-                return;
-            }
-            if (role === 'host') {
-                if (M.op === 'join') {
-                    if (MEMBERS.has(FROM)) {
-                        if (roster) {
-                            publishRoster();
-                        }
-                        return;
-                    }
-                    if (phase !== 'collecting' || DEPARTED.has(FROM)) {
-                        send(FROM, 'reject', {
-                            reason: 'group room is full or already started',
-                        });
-                        return;
-                    }
-                    MEMBERS.add(FROM);
-                    STATUS('group-members', {
-                        players: [...MEMBERS].sort(compareIds),
-                    });
-                    if (disposed) {
-                        return;
-                    }
-                    if (MEMBERS.size === playerCount) {
-                        roster = Object.freeze([...MEMBERS].sort(compareIds));
-                        rosterKey = roster.join('\n');
-                        phase = 'roster';
-                        STATUS('group-roster', {
-                            players: [...roster],
-                        });
-                        publishRoster();
-                    }
-                } else if (M.op === 'leave' && MEMBERS.has(FROM)) {
-                    if (phase === 'collecting') {
-                        MEMBERS.delete(FROM);
-                        DEPARTED.add(FROM);
-                        if (DEPARTED.size > 64) {
-                            fail(new Error('group membership churn limit'));
-                        } else {
-                            STATUS('group-members', {
-                                players: [...MEMBERS].sort(compareIds),
-                            });
-                        }
-                    } else {
-                        fail(new Error('group participant left'));
-                    }
-                } else if (roster?.includes(FROM) && M.rosterKey === rosterKey) {
-                    if (M.op === 'ack') {
-                        ACKS.add(FROM);
-                    }
-                    if (M.op === 'ready' && ['connecting', 'starting'].includes(phase)) {
-                        READY.add(FROM);
-                    }
-                    if (M.op === 'start-ack' && phase === 'starting') {
-                        STARTS.add(FROM);
-                    }
-                    hostProgress();
-                }
-            } else if (FROM === host) {
-                if (M.op === 'reject') {
-                    fail(new Error(String(M.reason || 'group rejected')), false);
-                } else if (M.op === 'leave') {
-                    fail(new Error('group host left'), false);
-                } else if (M.op === 'roster') {
-                    acceptRoster(FROM, M);
-                } else if (roster && M.rosterKey === rosterKey) {
-                    if (M.op === 'connect') {
-                        connect();
-                        if (localReady) {
-                            send(host, 'ready', {
-                                rosterKey,
-                            });
-                        }
-                    }
-                    if (M.op === 'start' && localReady) {
-                        send(host, 'start-ack', {
-                            rosterKey,
-                        }).then(finish);
-                    }
-                }
-            }
-        }
-        signal?.addEventListener('abort', abort, {
+        this.#peerController = new AbortController();
+        this.#signalController = new AbortController();
+        this.#startedAt = nowMs();
+
+        this.#signal?.addEventListener('abort', this.#earlyAbort, {
             once: true,
         });
-        if (signal?.aborted) {
-            abort();
+
+        try {
+            this.#signaler = await signalerFactory({
+                room: this.#room,
+                namespace: namespace + ':group-v1',
+                relays,
+                signal: this.#signalController.signal,
+                timeoutMs: Math.min(this.#timeoutMs, 10000),
+                onStatus: this.#onStatus,
+                maxVerificationsPerSecond: Math.max(16, this.#playerCount * 4),
+                verificationBurst: this.#playerCount * 4,
+            });
+            if (
+                !GroupRoom.groupRoomId(this.#signaler?.id) ||
+                typeof this.#signaler.send !== 'function' ||
+                typeof this.#signaler.subscribe !== 'function' ||
+                typeof this.#signaler.close !== 'function'
+            ) {
+                throw new TypeError('group signaler capability');
+            }
+            if (this.#signal?.aborted || this.#signalController.signal.aborted) {
+                throw new Error('group room aborted');
+            }
+        } catch (error) {
+            this.#earlyAbort();
+            this.#signaler?.close?.();
+            this.#signal?.removeEventListener('abort', this.#earlyAbort);
+            throw error;
+        }
+        this.#signal?.removeEventListener('abort', this.#earlyAbort);
+        return new Promise((resolve, reject) =>
+            new GroupHandshake().open(
+                resolve,
+                reject,
+                this.#role,
+                this.#room,
+                this.#playerCount,
+                this.#topology,
+                this.#rtcConfig,
+                this.#timeoutMs,
+                this.#onStatus,
+                this.#signal,
+                this.#peerFactory,
+                this.#random,
+                this.#peerController,
+                this.#signalController,
+                this.#startedAt,
+                this.#signaler,
+            ),
+        );
+    }
+    #random = () =>
+        [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((v) => v.toString(16).padStart(2, '0')).join('');
+    #earlyAbort = () => {
+        this.#peerController.abort();
+        this.#signalController.abort();
+    };
+}
+
+class GroupHandshake {
+    #resolve;
+    #reject;
+    #role;
+    #room;
+    #playerCount;
+    #topology;
+    #rtcConfig;
+    #timeoutMs;
+    #onStatus;
+    #signal;
+    #peerFactory;
+    #peerController;
+    #signalController;
+    #signaler;
+    #self;
+    #members;
+    #departed;
+    #acks;
+    #ready;
+    #starts;
+    #peers;
+    #subscribers;
+    #backlog;
+    #controlPending;
+    #removers;
+    #host;
+    #sessionId;
+    #roster;
+    #rosterKey;
+    #phase;
+    #disposed;
+    #settled;
+    #connecting;
+    #localReady;
+    #unsubscribe;
+    #interval;
+    #collisionTimer;
+    #deadline;
+    #router;
+    #backlogBytes;
+    #startPublished;
+    open(
+        resolve,
+        reject,
+        role,
+        room,
+        playerCount,
+        topology,
+        rtcConfig,
+        timeoutMs,
+        onStatus,
+        signal,
+        peerFactory,
+        random,
+        peerController,
+        signalController,
+        startedAt,
+        signaler,
+    ) {
+        this.#resolve = resolve;
+        this.#reject = reject;
+        this.#role = role;
+        this.#room = room;
+        this.#playerCount = playerCount;
+        this.#topology = topology;
+        this.#rtcConfig = rtcConfig;
+        this.#timeoutMs = timeoutMs;
+        this.#onStatus = onStatus;
+        this.#signal = signal;
+        this.#peerFactory = peerFactory;
+        this.#peerController = peerController;
+        this.#signalController = signalController;
+        this.#signaler = signaler;
+
+        this.#self = this.#signaler.id;
+        this.#members = new Set([this.#self]);
+        this.#departed = new Set();
+        this.#acks = new Set([this.#self]);
+        this.#ready = new Set();
+        this.#starts = new Set([this.#self]);
+        this.#peers = new Map();
+        this.#subscribers = new Map();
+        this.#backlog = new Map();
+        this.#controlPending = new Map();
+        this.#removers = [];
+        this.#host = this.#role === 'host' ? this.#self : null;
+        this.#sessionId = this.#role === 'host' ? random() : null;
+        this.#roster = null;
+        this.#rosterKey = '';
+        this.#phase = this.#role === 'host' ? 'checking' : 'discovering';
+        this.#disposed = false;
+        this.#settled = false;
+        this.#connecting = false;
+        this.#localReady = false;
+
+        this.#backlogBytes = 0;
+        this.#startPublished = false;
+
+        this.#signal?.addEventListener('abort', this.#abort, {
+            once: true,
+        });
+        if (this.#signal?.aborted) {
+            this.#abort();
             return;
         }
-        unsubscribe = signaler.subscribe(receive);
-        if (disposed) {
-            unsubscribe?.();
+        this.#unsubscribe = this.#signaler.subscribe(this.#receive);
+        if (this.#disposed) {
+            this.#unsubscribe?.();
             return;
         }
-        const REMAINING = timeoutMs - (nowMs() - STARTED_AT);
+        const REMAINING = this.#timeoutMs - (nowMs() - startedAt);
         if (REMAINING <= 0) {
-            fail(new Error('group room timeout'));
+            this.#fail(new Error('group room timeout'));
             return;
         }
-        deadline = setTimeout(() => fail(new Error('group room timeout: ' + phase)), REMAINING);
-        interval = setInterval(() => {
-            if (disposed) {
+        this.#deadline = setTimeout(() => this.#fail(new Error('group room timeout: ' + this.#phase)), REMAINING);
+        this.#interval = setInterval(() => {
+            if (this.#disposed) {
                 return;
             }
-            if (role === 'host') {
-                if (phase === 'collecting') {
-                    advertise();
-                } else if (phase === 'roster') {
-                    publishRoster();
-                } else if (phase === 'connecting') {
-                    send('*', 'connect', {
-                        rosterKey,
+            if (this.#role === 'host') {
+                if (this.#phase === 'collecting') {
+                    this.#advertise();
+                } else if (this.#phase === 'roster') {
+                    this.#publishRoster();
+                } else if (this.#phase === 'connecting') {
+                    this.#send('*', 'connect', {
+                        rosterKey: this.#rosterKey,
                     });
-                } else if (phase === 'starting') {
-                    send('*', 'start', {
-                        rosterKey,
+                } else if (this.#phase === 'starting') {
+                    this.#send('*', 'start', {
+                        rosterKey: this.#rosterKey,
                     }).then(() => {
-                        startPublished = true;
-                        hostProgress();
+                        this.#startPublished = true;
+                        this.#hostProgress();
                     });
                 }
-            } else if (!host) {
-                send('*', 'discover');
-            } else if (!roster) {
-                send(host, 'join');
-            } else if (!connecting) {
-                send(host, 'ack', {
-                    rosterKey,
+            } else if (!this.#host) {
+                this.#send('*', 'discover');
+            } else if (!this.#roster) {
+                this.#send(this.#host, 'join');
+            } else if (!this.#connecting) {
+                this.#send(this.#host, 'ack', {
+                    rosterKey: this.#rosterKey,
                 });
-            } else if (localReady) {
-                send(host, 'ready', {
-                    rosterKey,
+            } else if (this.#localReady) {
+                this.#send(this.#host, 'ready', {
+                    rosterKey: this.#rosterKey,
                 });
             }
         }, 1000);
-        STATUS('room');
-        if (disposed) {
+        this.#status('room');
+        if (this.#disposed) {
             return;
         }
-        if (role === 'host') {
-            collisionTimer = setTimeout(() => {
-                if (!disposed) {
-                    phase = 'collecting';
-                    advertise();
+        if (this.#role === 'host') {
+            this.#collisionTimer = setTimeout(() => {
+                if (!this.#disposed) {
+                    this.#phase = 'collecting';
+                    this.#advertise();
                 }
             }, 1200);
         } else {
-            send('*', 'discover');
+            this.#send('*', 'discover');
         }
-    });
+    }
+    #status(type, detail = {}) {
+        try {
+            (0, this.#onStatus)({
+                type,
+                room: this.#room,
+                role: this.#role,
+                playerCount: this.#playerCount,
+                topology: this.#topology,
+                phase: this.#phase,
+                ...detail,
+            });
+        } catch {
+            // Status observers must not interrupt connection setup or cleanup.
+        }
+    }
+    #message(op, extra = {}) {
+        return {
+            type: 'group',
+            version: 1,
+            protocol: PROTOCOL_VERSION,
+            op,
+            host: this.#host,
+            sessionId: this.#sessionId,
+            playerCount: this.#playerCount,
+            topology: this.#topology,
+            ...extra,
+        };
+    }
+    #dispose(reason, notify = true) {
+        if (this.#disposed) {
+            return;
+        }
+        this.#disposed = true;
+        clearInterval(this.#interval);
+        clearTimeout(this.#collisionTimer);
+        clearTimeout(this.#deadline);
+        this.#unsubscribe?.();
+        this.#signal?.removeEventListener('abort', this.#abort);
+        this.#peerController.abort();
+        this.#removers.splice(0).forEach((fn) => fn());
+        this.#router?.close();
+        this.#peers.forEach((p) => p.close());
+        this.#peers.clear();
+        this.#subscribers.clear();
+        this.#backlog.clear();
+        this.#backlogBytes = 0;
+        // Give a departure publication a bounded grace period; RTC closes immediately.
+        const FINISH = () => {
+            this.#signalController.abort();
+            this.#signaler.close();
+        };
+        if (notify && this.#host && this.#sessionId) {
+            const GRACE = setTimeout(FINISH, 1500);
+            GRACE.unref?.();
+            Promise.resolve()
+                .then(() =>
+                    this.#signaler.send(
+                        this.#role === 'host' ? '*' : this.#host,
+                        this.#message('leave', {
+                            reason,
+                        }),
+                    ),
+                )
+                .catch(() => {})
+                .finally(() => {
+                    clearTimeout(GRACE);
+                    FINISH();
+                });
+        } else {
+            FINISH();
+        }
+    }
+    #fail = (error, notify = true) => {
+        if (this.#disposed) {
+            return;
+        }
+        const VALUE = error instanceof Error ? error : new Error(String(error));
+        const FORMER = this.#phase;
+        this.#phase = 'failed';
+        this.#dispose(VALUE.message, notify);
+        this.#status('group-failed', {
+            reason: VALUE.message,
+            previousPhase: FORMER,
+        });
+        if (!this.#settled) {
+            this.#settled = true;
+            (0, this.#reject)(VALUE);
+        }
+    };
+    #abort = () => {
+        this.#fail(new Error('group room aborted'));
+    };
+    #send(to, op, extra = {}) {
+        if (this.#disposed) {
+            return Promise.resolve();
+        }
+        const KEY = to + ':' + op;
+        if (this.#controlPending.has(KEY)) {
+            return this.#controlPending.get(KEY);
+        }
+        if (this.#controlPending.size >= 32) {
+            return Promise.resolve();
+        }
+        const PENDING = Promise.resolve()
+            .then(() => {
+                if (!this.#disposed) {
+                    return this.#signaler.send(to, this.#message(op, extra));
+                }
+            })
+            .catch((error) => {
+                this.#fail(error);
+            })
+            .finally(() => this.#controlPending.delete(KEY));
+        this.#controlPending.set(KEY, PENDING);
+        return PENDING;
+    }
+    #close = () => {
+        if (this.#disposed) {
+            return;
+        }
+        const PENDING = !this.#settled;
+        this.#phase = 'closed';
+        this.#dispose('room closed');
+        this.#status('group-closed');
+        if (PENDING) {
+            this.#settled = true;
+            (0, this.#reject)(new Error('group room closed'));
+        }
+    };
+    #finish = () => {
+        const OWNER = this;
+        if (this.#disposed || this.#settled || !this.#localReady) {
+            return;
+        }
+        this.#settled = true;
+        this.#phase = 'running';
+        clearTimeout(this.#deadline);
+        clearInterval(this.#interval);
+        const PHYSICAL = new Map([...this.#peers].map(([id, peer]) => [id, peer.transport]));
+        this.#status('group-started', {
+            players: [...this.#roster],
+            localPlayerId: this.#self,
+        });
+        // A status observer is allowed to close/abort before the result is exposed.
+        if (this.#disposed) {
+            (0, this.#reject)(new Error('group room closed by observer'));
+            return;
+        }
+        (0, this.#resolve)({
+            room: this.#room,
+            sessionId: this.#sessionId,
+            playerCount: this.#playerCount,
+            topology: this.#topology,
+            players: Object.freeze([...this.#roster]),
+            localPlayerId: this.#self,
+            authorityPlayerId: this.#host,
+            hostPlayerId: this.#host,
+            transports: new Map(this.#router?.transports ?? PHYSICAL),
+            peerConnections: new Map([...this.#peers].map(([id, peer]) => [id, peer.peerConnection])),
+            get closed() {
+                return OWNER.#disposed;
+            },
+            get metrics() {
+                return OWNER.#router?.metrics ?? null;
+            },
+            close: this.#close,
+        });
+    };
+    #hostProgress() {
+        if (this.#disposed || this.#role !== 'host' || !this.#roster) {
+            return;
+        }
+        if (this.#phase === 'roster' && this.#acks.size === this.#playerCount) {
+            this.#phase = 'connecting';
+            this.#connect();
+            this.#send('*', 'connect', {
+                rosterKey: this.#rosterKey,
+            });
+        }
+        if (this.#phase === 'connecting' && this.#ready.size === this.#playerCount) {
+            this.#phase = 'starting';
+            this.#send('*', 'start', {
+                rosterKey: this.#rosterKey,
+            }).then(() => {
+                this.#startPublished = true;
+                this.#hostProgress();
+            });
+        }
+        if (this.#phase === 'starting' && this.#startPublished && this.#starts.size === this.#playerCount) {
+            this.#finish();
+        }
+    }
+    #wantedPeers() {
+        return this.#roster.filter(
+            (id) => id !== this.#self && (this.#topology === 'mesh' || this.#self === this.#host || id === this.#host),
+        );
+    }
+    #scopedSignaler = (remote) => {
+        const OWNER = this;
+        return {
+            id: this.#self,
+            send(to, payload) {
+                if (OWNER.#disposed || to !== remote) {
+                    return Promise.reject(new Error('group peer scope'));
+                }
+                return OWNER.#signaler.send(to, {
+                    ...payload,
+                    groupSession: OWNER.#sessionId,
+                });
+            },
+            subscribe(fn) {
+                const SET = OWNER.#subscribers.get(remote) ?? new Set();
+                OWNER.#subscribers.set(remote, SET);
+                SET.add(fn);
+                const QUEUED = OWNER.#backlog.get(remote) ?? [];
+                OWNER.#backlog.delete(remote);
+                for (const ITEM of QUEUED) {
+                    OWNER.#backlogBytes -= ITEM.size;
+                    if (!OWNER.#disposed) {
+                        fn(ITEM.envelope);
+                    }
+                }
+                return () => SET.delete(fn);
+            },
+            close() {},
+        };
+    };
+    #connect() {
+        if (this.#disposed || this.#connecting || !this.#roster) {
+            return;
+        }
+        this.#connecting = true;
+        this.#phase = 'connecting';
+        this.#status('group-connecting', {
+            players: [...this.#roster],
+        });
+        if (this.#disposed) {
+            return;
+        }
+        Promise.all(
+            this.#wantedPeers().map((remote) =>
+                Promise.resolve()
+                    .then(() => {
+                        if (this.#disposed) {
+                            throw new Error('group room closed');
+                        }
+                        return (0, this.#peerFactory)({
+                            initiator: compareIds(this.#self, remote) > 0,
+                            signaler: this.#scopedSignaler(remote),
+                            remoteId: remote,
+                            rtcConfig: this.#rtcConfig,
+                            timeoutMs: Math.min(this.#timeoutMs, 30000),
+                            onStatus: (event) =>
+                                this.#status('group-peer', {
+                                    peerId: remote,
+                                    event,
+                                }),
+                            signal: this.#peerController.signal,
+                        });
+                    })
+                    .then((peer) => {
+                        if (this.#disposed) {
+                            peer.close();
+                            return;
+                        }
+                        if (!peer?.transport?.send || !peer.transport.subscribe || typeof peer.close !== 'function') {
+                            throw new TypeError('group peer capability');
+                        }
+                        this.#peers.set(remote, peer);
+                        if (peer.transport.subscribeStatus) {
+                            this.#removers.push(
+                                peer.transport.subscribeStatus((state) => {
+                                    if (
+                                        !this.#disposed &&
+                                        (state === 'closed' ||
+                                            state === 'failed' ||
+                                            (!this.#settled && state === 'interrupted'))
+                                    ) {
+                                        this.#fail(new Error('group peer unavailable: ' + remote));
+                                    }
+                                }),
+                            );
+                        }
+                    }),
+            ),
+        )
+            .then(() => {
+                if (this.#disposed) {
+                    return;
+                }
+                if ([...this.#peers.values()].some((p) => p.transport.state && p.transport.state !== 'open')) {
+                    throw new Error('group transport not open');
+                }
+                if (this.#topology === 'star') {
+                    this.#router = createStarTransports({
+                        players: this.#roster,
+                        localPlayerId: this.#self,
+                        hostPlayerId: this.#host,
+                        sessionId: this.#sessionId,
+                        physicalTransports: new Map([...this.#peers].map(([id, p]) => [id, p.transport])),
+                        onError: this.#fail,
+                    });
+                }
+                this.#localReady = true;
+                this.#status('group-ready', {
+                    players: [...this.#roster],
+                });
+                if (this.#disposed) {
+                    return;
+                }
+                if (this.#role === 'host') {
+                    this.#ready.add(this.#self);
+                    this.#hostProgress();
+                } else {
+                    this.#send(this.#host, 'ready', {
+                        rosterKey: this.#rosterKey,
+                    });
+                }
+            })
+            .catch(this.#fail);
+    }
+    #publishRoster() {
+        this.#send('*', 'roster', {
+            players: this.#roster,
+            rosterKey: this.#rosterKey,
+        });
+    }
+    #advertise(to = '*') {
+        this.#send(to, 'hello', {
+            accepting: this.#phase === 'collecting',
+            memberCount: this.#members.size,
+        });
+    }
+    #acceptRoster(from, m) {
+        if (
+            from !== this.#host ||
+            !Array.isArray(m.players) ||
+            m.players.length !== this.#playerCount ||
+            m.players.some((id) => !GroupRoom.groupRoomId(id)) ||
+            new Set(m.players).size !== this.#playerCount ||
+            !m.players.includes(this.#self) ||
+            !m.players.includes(this.#host) ||
+            m.players.join('\n') !== [...m.players].sort(compareIds).join('\n') ||
+            m.rosterKey !== m.players.join('\n')
+        ) {
+            this.#fail(new Error('invalid group roster'));
+            return;
+        }
+        if (this.#roster && this.#rosterKey !== m.rosterKey) {
+            this.#fail(new Error('group roster changed'));
+            return;
+        }
+        if (!this.#roster) {
+            this.#roster = Object.freeze([...m.players]);
+            this.#rosterKey = m.rosterKey;
+            this.#phase = 'roster';
+            this.#status('group-roster', {
+                players: [...this.#roster],
+            });
+        }
+        this.#send(this.#host, 'ack', {
+            rosterKey: this.#rosterKey,
+        });
+    }
+    #receive = (envelope) => {
+        if (
+            this.#disposed ||
+            !envelope ||
+            envelope.from === this.#self ||
+            !GroupRoom.groupRoomId(envelope.from) ||
+            !['*', this.#self].includes(envelope.to) ||
+            !envelope.message ||
+            typeof envelope.message !== 'object'
+        ) {
+            return;
+        }
+        const { from: FROM, to: TO, message: M } = envelope;
+        if (['offer', 'answer', 'ice', 'bye'].includes(M.type)) {
+            if (
+                !this.#roster ||
+                TO !== this.#self ||
+                M.groupSession !== this.#sessionId ||
+                !this.#wantedPeers().includes(FROM)
+            ) {
+                return;
+            }
+            const SET = this.#subscribers.get(FROM);
+            if (SET?.size) {
+                for (const FN of SET) {
+                    FN(envelope);
+                }
+                return;
+            }
+            const SIZE = encoder.encode(JSON.stringify(M)).length,
+                QUEUED = this.#backlog.get(FROM) ?? [];
+            if (QUEUED.length >= 32 || this.#backlogBytes + SIZE > 2 * 1024 * 1024) {
+                this.#fail(new Error('group signaling backlog capacity'));
+                return;
+            }
+            QUEUED.push({
+                envelope,
+                size: SIZE,
+            });
+            this.#backlog.set(FROM, QUEUED);
+            this.#backlogBytes += SIZE;
+            return;
+        }
+        if (M.type !== 'group' || M.version !== 1 || M.protocol !== PROTOCOL_VERSION) {
+            return;
+        }
+        if (this.#role === 'host' && M.op === 'hello' && M.host === FROM) {
+            if (['checking', 'collecting'].includes(this.#phase)) {
+                this.#fail(new Error('room code is already in use'));
+            } else if (M.accepting !== false) {
+                this.#advertise(FROM);
+            }
+            return;
+        }
+        if (this.#role === 'join' && M.op === 'hello' && M.host === FROM && GroupRoom.groupRoomId(M.sessionId)) {
+            if (this.#host && (this.#host !== FROM || this.#sessionId !== M.sessionId)) {
+                return;
+            }
+            if (M.playerCount !== this.#playerCount || M.topology !== this.#topology) {
+                this.#fail(new Error('group playerCount/topology mismatch'), false);
+                return;
+            }
+            const SELECTED = !!this.#host;
+            if (!this.#host) {
+                this.#host = FROM;
+                this.#sessionId = M.sessionId;
+            }
+            if (!this.#roster) {
+                if (M.accepting === false && !SELECTED) {
+                    this.#fail(new Error('group room is full or already started'), false);
+                    return;
+                }
+                this.#send(this.#host, 'join');
+            }
+            return;
+        }
+        if (this.#role === 'host' && M.op === 'discover') {
+            if (this.#phase !== 'checking') {
+                this.#advertise(FROM);
+            }
+            return;
+        }
+        if (
+            M.host !== this.#host ||
+            M.sessionId !== this.#sessionId ||
+            M.playerCount !== this.#playerCount ||
+            M.topology !== this.#topology
+        ) {
+            return;
+        }
+        if (this.#role === 'host') {
+            if (M.op === 'join') {
+                if (this.#members.has(FROM)) {
+                    if (this.#roster) {
+                        this.#publishRoster();
+                    }
+                    return;
+                }
+                if (this.#phase !== 'collecting' || this.#departed.has(FROM)) {
+                    this.#send(FROM, 'reject', {
+                        reason: 'group room is full or already started',
+                    });
+                    return;
+                }
+                this.#members.add(FROM);
+                this.#status('group-members', {
+                    players: [...this.#members].sort(compareIds),
+                });
+                if (this.#disposed) {
+                    return;
+                }
+                if (this.#members.size === this.#playerCount) {
+                    this.#roster = Object.freeze([...this.#members].sort(compareIds));
+                    this.#rosterKey = this.#roster.join('\n');
+                    this.#phase = 'roster';
+                    this.#status('group-roster', {
+                        players: [...this.#roster],
+                    });
+                    this.#publishRoster();
+                }
+            } else if (M.op === 'leave' && this.#members.has(FROM)) {
+                if (this.#phase === 'collecting') {
+                    this.#members.delete(FROM);
+                    this.#departed.add(FROM);
+                    if (this.#departed.size > 64) {
+                        this.#fail(new Error('group membership churn limit'));
+                    } else {
+                        this.#status('group-members', {
+                            players: [...this.#members].sort(compareIds),
+                        });
+                    }
+                } else {
+                    this.#fail(new Error('group participant left'));
+                }
+            } else if (this.#roster?.includes(FROM) && M.rosterKey === this.#rosterKey) {
+                if (M.op === 'ack') {
+                    this.#acks.add(FROM);
+                }
+                if (M.op === 'ready' && ['connecting', 'starting'].includes(this.#phase)) {
+                    this.#ready.add(FROM);
+                }
+                if (M.op === 'start-ack' && this.#phase === 'starting') {
+                    this.#starts.add(FROM);
+                }
+                this.#hostProgress();
+            }
+        } else if (FROM === this.#host) {
+            if (M.op === 'reject') {
+                this.#fail(new Error(String(M.reason || 'group rejected')), false);
+            } else if (M.op === 'leave') {
+                this.#fail(new Error('group host left'), false);
+            } else if (M.op === 'roster') {
+                this.#acceptRoster(FROM, M);
+            } else if (this.#roster && M.rosterKey === this.#rosterKey) {
+                if (M.op === 'connect') {
+                    this.#connect();
+                    if (this.#localReady) {
+                        this.#send(this.#host, 'ready', {
+                            rosterKey: this.#rosterKey,
+                        });
+                    }
+                }
+                if (M.op === 'start' && this.#localReady) {
+                    this.#send(this.#host, 'start-ack', {
+                        rosterKey: this.#rosterKey,
+                    }).then(this.#finish);
+                }
+            }
+        }
+    };
 }

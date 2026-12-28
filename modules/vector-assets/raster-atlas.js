@@ -1,460 +1,520 @@
 import { acquireVectorAsset, rejectUnknownOptions } from './runtime.js';
 
-const IDENTITY_MATRIX = Object.freeze([1, 0, 0, 1, 0, 0]);
-const NOW = () => globalThis.performance?.now?.() ?? null;
-
-function nextPowerOfTwo(value) {
-    return 2 ** Math.ceil(Math.log2(value));
-}
-
-function sourceRuns(geometry) {
-    const { vertices: VERTICES, indices: INDICES, partCount: PART_COUNT } = geometry;
-    if (!(INDICES instanceof Uint16Array)) {
-        return null;
+class RasterAtlasRules {
+    static now() {
+        return globalThis.performance?.now?.() ?? null;
     }
-    const RUNS = [];
-    for (let offset = 0; offset < INDICES.length; offset += 3) {
-        const A = INDICES[offset],
-            B = INDICES[offset + 1],
-            C = INDICES[offset + 2],
-            PART = VERTICES[A * 11 + 10];
-        if (
-            !Number.isSafeInteger(PART) ||
-            PART < 0 ||
-            PART >= PART_COUNT ||
-            VERTICES[B * 11 + 10] !== PART ||
-            VERTICES[C * 11 + 10] !== PART
-        ) {
+
+    static nextPowerOfTwo(value) {
+        return 2 ** Math.ceil(Math.log2(value));
+    }
+
+    static sourceRuns(geometry) {
+        const { vertices: VERTICES, indices: INDICES, partCount: PART_COUNT } = geometry;
+        if (!(INDICES instanceof Uint16Array)) {
             return null;
         }
-        let run = RUNS.at(-1);
-        if (!run || run.partIndex !== PART) {
-            run = {
-                partIndex: PART,
-                firstIndex: offset,
-                indexCount: 0,
-                minX: Infinity,
-                minY: Infinity,
-                maxX: -Infinity,
-                maxY: -Infinity,
-            };
-            RUNS.push(run);
+        const RUNS = [];
+        for (let offset = 0; offset < INDICES.length; offset += 3) {
+            const A = INDICES[offset],
+                B = INDICES[offset + 1],
+                C = INDICES[offset + 2],
+                PART = VERTICES[A * 11 + 10];
+            if (
+                !Number.isSafeInteger(PART) ||
+                PART < 0 ||
+                PART >= PART_COUNT ||
+                VERTICES[B * 11 + 10] !== PART ||
+                VERTICES[C * 11 + 10] !== PART
+            ) {
+                return null;
+            }
+            let run = RUNS.at(-1);
+            if (!run || run.partIndex !== PART) {
+                run = {
+                    partIndex: PART,
+                    firstIndex: offset,
+                    indexCount: 0,
+                    minX: Infinity,
+                    minY: Infinity,
+                    maxX: -Infinity,
+                    maxY: -Infinity,
+                };
+                RUNS.push(run);
+            }
+            run.indexCount += 3;
+            for (const VERTEX of [A, B, C]) {
+                const X = VERTICES[VERTEX * 11],
+                    Y = VERTICES[VERTEX * 11 + 1];
+                run.minX = Math.min(run.minX, X);
+                run.minY = Math.min(run.minY, Y);
+                run.maxX = Math.max(run.maxX, X);
+                run.maxY = Math.max(run.maxY, Y);
+            }
         }
-        run.indexCount += 3;
-        for (const VERTEX of [A, B, C]) {
-            const X = VERTICES[VERTEX * 11],
-                Y = VERTICES[VERTEX * 11 + 1];
-            run.minX = Math.min(run.minX, X);
-            run.minY = Math.min(run.minY, Y);
-            run.maxX = Math.max(run.maxX, X);
-            run.maxY = Math.max(run.maxY, Y);
-        }
+        return RUNS;
     }
-    return RUNS;
-}
 
-function wholeRunExpressions(geometry, runs) {
-    const SOURCE = geometry.indices;
-    for (const VARIANT of Object.values(geometry.expressionIndices ?? {})) {
-        let offset = 0;
-        for (const RUN of runs) {
-            if (offset + RUN.indexCount > VARIANT.length) {
+    static wholeRunExpressions(geometry, runs) {
+        const SOURCE = geometry.indices;
+        for (const VARIANT of Object.values(geometry.expressionIndices ?? {})) {
+            let offset = 0;
+            for (const RUN of runs) {
+                if (offset + RUN.indexCount > VARIANT.length) {
+                    continue;
+                }
+                let matches = true;
+                for (let index = 0; index < RUN.indexCount; index++) {
+                    if (VARIANT[offset + index] !== SOURCE[RUN.firstIndex + index]) {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches) {
+                    offset += RUN.indexCount;
+                }
+            }
+            if (offset !== VARIANT.length) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static packRuns(runs, maxWidth, maxHeight) {
+        const WIDEST = Math.max(...runs.map((run) => run.tileWidth));
+        if (WIDEST > maxWidth || runs.some((run) => run.tileHeight > maxHeight)) {
+            return null;
+        }
+        const WIDTHS = new Set([WIDEST, maxWidth]);
+        for (let width = RasterAtlasRules.nextPowerOfTwo(WIDEST); width < maxWidth; width *= 2) {
+            WIDTHS.add(width);
+        }
+        let best = null;
+        for (const WIDTH of WIDTHS) {
+            let x = 0,
+                y = 0,
+                rowHeight = 0;
+            const POSITIONS = [];
+            for (const RUN of runs) {
+                if (x + RUN.tileWidth > WIDTH) {
+                    x = 0;
+                    y += rowHeight;
+                    rowHeight = 0;
+                }
+                POSITIONS.push([x, y]);
+                x += RUN.tileWidth;
+                rowHeight = Math.max(rowHeight, RUN.tileHeight);
+            }
+            const HEIGHT = y + rowHeight;
+            const BYTES = WIDTH * HEIGHT * 4;
+            if (HEIGHT > maxHeight || (best && BYTES >= best.bytes)) {
                 continue;
             }
-            let matches = true;
-            for (let index = 0; index < RUN.indexCount; index++) {
-                if (VARIANT[offset + index] !== SOURCE[RUN.firstIndex + index]) {
-                    matches = false;
+            best = { width: WIDTH, height: HEIGHT, bytes: BYTES, positions: POSITIONS };
+        }
+        return best;
+    }
+
+    /**
+     * One atlas rectangle per run: the UV rectangle selects the run's tile inside the shared array (rendered content is
+     * stored bottom-up, so v runs downward from the region's top texture row) and the local rectangle places it in asset space.
+     */
+    static runTables(runs, packed, region, pixelsPerUnit, padding) {
+        const ATLAS = region.atlas,
+            UV_RECTS = new Float32Array(runs.length * 4),
+            LOCAL_RECTS = new Float32Array(runs.length * 4),
+            PARTS = new Float32Array(runs.length);
+        for (let runIndex = 0; runIndex < runs.length; runIndex++) {
+            const RUN = runs[runIndex],
+                [TILE_X, TILE_Y] = packed.positions[runIndex];
+            UV_RECTS.set(
+                [
+                    (region.x + TILE_X) / ATLAS.width,
+                    (region.y + region.height - TILE_Y) / ATLAS.height,
+                    RUN.tileWidth / ATLAS.width,
+                    -RUN.tileHeight / ATLAS.height,
+                ],
+                runIndex * 4,
+            );
+            LOCAL_RECTS.set(
+                [
+                    RUN.minX - padding / pixelsPerUnit,
+                    RUN.minY - padding / pixelsPerUnit,
+                    RUN.tileWidth / pixelsPerUnit,
+                    RUN.tileHeight / pixelsPerUnit,
+                ],
+                runIndex * 4,
+            );
+            PARTS[runIndex] = RUN.partIndex;
+        }
+        return { uvRects: UV_RECTS, localRects: LOCAL_RECTS, parts: PARTS };
+    }
+
+    /**
+     * Bakes a compiled SVG into one region of the device's shared texture atlas and draws its actors as atlas
+     * rectangles in the context's vector stream, so every baked asset, shape and glyph of one state is one draw.
+     * The atlas shares the context's GPU resources for `compiledAsset` and owns its region until `dispose`.
+     */
+    static createVectorRasterAtlas(context, compiledAsset, options = {}) {
+        const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
+        try {
+            return bakeRasterAtlas(context, ASSET, RELEASE, compiledAsset, options);
+        } catch (error) {
+            RELEASE();
+            throw error;
+        }
+    }
+}
+const CREATE_VECTOR_RASTER_ATLAS = RasterAtlasRules.createVectorRasterAtlas;
+export { CREATE_VECTOR_RASTER_ATLAS as createVectorRasterAtlas };
+const IDENTITY_MATRIX = Object.freeze([1, 0, 0, 1, 0, 0]);
+
+function bakeRasterAtlas(context, asset, release, compiledAsset, ...args) {
+    return new RasterAtlas().open(context, asset, release, compiledAsset, ...args);
+}
+class RasterAtlas {
+    #context;
+    #asset;
+    #release;
+    #pixelsPerUnit;
+    #padding;
+    #device;
+    #meshes;
+    #atlas;
+    #unsupportedReason;
+    #runs;
+    #bakeScale;
+    #packed;
+    #region;
+    #tables;
+    #target;
+    #bakedRestores;
+    #failedFrame;
+    #failedRestores;
+    #lastFailure;
+    #disposed;
+    #bakeCount;
+    #bakeCpuMs;
+    #rasterDraws;
+    #vectorDraws;
+    #fallbackReasons;
+    open(context, asset, release, compiledAsset, { pixelsPerUnit = 1, padding = 2, ...unknownOptions } = {}) {
+        const OWNER = this;
+        this.#context = context;
+        this.#asset = asset;
+        this.#release = release;
+        this.#pixelsPerUnit = pixelsPerUnit;
+        this.#padding = padding;
+
+        rejectUnknownOptions(unknownOptions);
+        this.#device = this.#context.device;
+        this.#meshes = this.#context.meshRenderer;
+        if (
+            !this.#context.drawQuads ||
+            !this.#context.drawVectorActor ||
+            !this.#device?.createTextureLayerTarget ||
+            !this.#device?.blitRenderTarget ||
+            !this.#device?.bindRenderTarget ||
+            !this.#device?.unbindRenderTarget
+        ) {
+            throw new TypeError('A VectorContext is required');
+        }
+        if (
+            !Number.isFinite(this.#pixelsPerUnit) ||
+            this.#pixelsPerUnit <= 0 ||
+            !Number.isSafeInteger(this.#padding) ||
+            this.#padding < 1
+        ) {
+            throw new TypeError('A positive pixel scale and padding are required');
+        }
+        this.#atlas = this.#device.textureAtlas;
+        const GEOMETRY = compiledAsset.geometry;
+        this.#unsupportedReason = null;
+        if (GEOMETRY.morphCount) {
+            this.#unsupportedReason = 'morphTargets';
+        } else if (GEOMETRY.materials) {
+            this.#unsupportedReason = 'shaderSurfaces';
+        } else if (GEOMETRY.nonScalingStroke) {
+            this.#unsupportedReason = 'nonScalingStroke';
+        }
+        this.#runs = this.#unsupportedReason ? [] : RasterAtlasRules.sourceRuns(GEOMETRY);
+        if (!this.#unsupportedReason && (!this.#runs || !this.#runs.length)) {
+            this.#unsupportedReason = 'partTriangles';
+        } else if (!this.#unsupportedReason && !RasterAtlasRules.wholeRunExpressions(GEOMETRY, this.#runs)) {
+            this.#unsupportedReason = 'expressionRunSelection';
+        }
+        if (!this.#unsupportedReason) {
+            for (const RUN of this.#runs) {
+                RUN.tileWidth = Math.max(1, Math.ceil((RUN.maxX - RUN.minX) * this.#pixelsPerUnit)) + this.#padding * 2;
+                RUN.tileHeight =
+                    Math.max(1, Math.ceil((RUN.maxY - RUN.minY) * this.#pixelsPerUnit)) + this.#padding * 2;
+                if (!Number.isSafeInteger(RUN.tileWidth) || !Number.isSafeInteger(RUN.tileHeight)) {
+                    this.#unsupportedReason = 'atlasLimit';
                     break;
                 }
             }
-            if (matches) {
-                offset += RUN.indexCount;
+        }
+        // The offscreen target has no canvas MSAA. Bake at twice the final resolution,
+        // then average each 2x2 footprint so triangle edges retain coverage.
+        this.#bakeScale = 2;
+        this.#packed = this.#unsupportedReason
+            ? null
+            : RasterAtlasRules.packRuns(
+                  this.#runs,
+                  Math.min(
+                      this.#atlas.width - this.#atlas.gutter * 2,
+                      Math.floor(this.#device.maxTextureSize / this.#bakeScale),
+                  ),
+                  Math.min(
+                      this.#atlas.height - this.#atlas.gutter * 2,
+                      Math.floor(this.#device.maxTextureSize / this.#bakeScale),
+                  ),
+              );
+        if (!this.#unsupportedReason && !this.#packed) {
+            this.#unsupportedReason = 'atlasLimit';
+        }
+        this.#region = null;
+        if (!this.#unsupportedReason) {
+            try {
+                this.#region = this.#atlas.allocate(this.#packed.width, this.#packed.height);
+            } catch (error) {
+                if (!(error instanceof RangeError)) {
+                    throw error;
+                }
+                this.#unsupportedReason = 'atlasLimit';
             }
         }
-        if (offset !== VARIANT.length) {
-            return false;
-        }
-    }
-    return true;
-}
+        this.#tables = this.#region
+            ? RasterAtlasRules.runTables(this.#runs, this.#packed, this.#region, this.#pixelsPerUnit, this.#padding)
+            : null;
+        this.#target = null;
+        this.#bakedRestores = -1;
+        this.#failedFrame = -1;
+        this.#failedRestores = -1;
+        this.#lastFailure = null;
+        this.#disposed = false;
+        this.#bakeCount = 0;
+        this.#bakeCpuMs = 0;
+        this.#rasterDraws = 0;
+        this.#vectorDraws = 0;
+        this.#fallbackReasons = Object.create(null);
 
-function packRuns(runs, maxWidth, maxHeight) {
-    const WIDEST = Math.max(...runs.map((run) => run.tileWidth));
-    if (WIDEST > maxWidth || runs.some((run) => run.tileHeight > maxHeight)) {
-        return null;
+        return Object.freeze({
+            bake: this.#bake,
+            draw: this.#draw,
+            dispose: this.#dispose,
+            get stats() {
+                return {
+                    baked: Boolean(
+                        !OWNER.#disposed &&
+                        !OWNER.#asset.disposed &&
+                        OWNER.#target &&
+                        OWNER.#bakedRestores === (OWNER.#device.stats.restores ?? 0),
+                    ),
+                    disposed: OWNER.#disposed,
+                    reason: OWNER.#unsupportedReason ?? (OWNER.#lastFailure ? 'bakeFailed' : null),
+                    lastError: OWNER.#lastFailure,
+                    layer: OWNER.#region?.layer ?? null,
+                    runCount: OWNER.#runs?.length ?? 0,
+                    // The packed runs' region of the shared atlas array.
+                    atlasWidth: OWNER.#packed?.width ?? 0,
+                    atlasHeight: OWNER.#packed?.height ?? 0,
+                    atlasBytes: OWNER.#packed?.bytes ?? 0,
+                    allocatedBytes: !OWNER.#disposed && OWNER.#target ? (OWNER.#packed?.bytes ?? 0) : 0,
+                    bakeCount: OWNER.#bakeCount,
+                    bakeCpuMs: OWNER.#bakeCpuMs,
+                    rasterDraws: OWNER.#rasterDraws,
+                    vectorDraws: OWNER.#vectorDraws,
+                    fallbackReasons: { ...OWNER.#fallbackReasons },
+                };
+            },
+        });
     }
-    const WIDTHS = new Set([WIDEST, maxWidth]);
-    for (let width = nextPowerOfTwo(WIDEST); width < maxWidth; width *= 2) {
-        WIDTHS.add(width);
-    }
-    let best = null;
-    for (const WIDTH of WIDTHS) {
-        let x = 0,
-            y = 0,
-            rowHeight = 0;
-        const POSITIONS = [];
-        for (const RUN of runs) {
-            if (x + RUN.tileWidth > WIDTH) {
-                x = 0;
-                y += rowHeight;
-                rowHeight = 0;
-            }
-            POSITIONS.push([x, y]);
-            x += RUN.tileWidth;
-            rowHeight = Math.max(rowHeight, RUN.tileHeight);
-        }
-        const HEIGHT = y + rowHeight;
-        const BYTES = WIDTH * HEIGHT * 4;
-        if (HEIGHT > maxHeight || (best && BYTES >= best.bytes)) {
-            continue;
-        }
-        best = { width: WIDTH, height: HEIGHT, bytes: BYTES, positions: POSITIONS };
-    }
-    return best;
-}
-
-/**
- * One atlas rectangle per run: the UV rectangle selects the run's tile inside the shared array (rendered content is
- * stored bottom-up, so v runs downward from the region's top texture row) and the local rectangle places it in asset space.
- */
-function runTables(runs, packed, region, pixelsPerUnit, padding) {
-    const ATLAS = region.atlas,
-        UV_RECTS = new Float32Array(runs.length * 4),
-        LOCAL_RECTS = new Float32Array(runs.length * 4),
-        PARTS = new Float32Array(runs.length);
-    for (let runIndex = 0; runIndex < runs.length; runIndex++) {
-        const RUN = runs[runIndex],
-            [TILE_X, TILE_Y] = packed.positions[runIndex];
-        UV_RECTS.set(
-            [
-                (region.x + TILE_X) / ATLAS.width,
-                (region.y + region.height - TILE_Y) / ATLAS.height,
-                RUN.tileWidth / ATLAS.width,
-                -RUN.tileHeight / ATLAS.height,
-            ],
-            runIndex * 4,
-        );
-        LOCAL_RECTS.set(
-            [
-                RUN.minX - padding / pixelsPerUnit,
-                RUN.minY - padding / pixelsPerUnit,
-                RUN.tileWidth / pixelsPerUnit,
-                RUN.tileHeight / pixelsPerUnit,
-            ],
-            runIndex * 4,
-        );
-        PARTS[runIndex] = RUN.partIndex;
-    }
-    return { uvRects: UV_RECTS, localRects: LOCAL_RECTS, parts: PARTS };
-}
-
-/**
- * Bakes a compiled SVG into one region of the device's shared texture atlas and draws its actors as atlas
- * rectangles in the context's vector stream, so every baked asset, shape and glyph of one state is one draw.
- * The atlas shares the context's GPU resources for `compiledAsset` and owns its region until `dispose`.
- */
-export function createVectorRasterAtlas(context, compiledAsset, options = {}) {
-    const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
-    try {
-        return bakeRasterAtlas(context, ASSET, RELEASE, compiledAsset, options);
-    } catch (error) {
-        RELEASE();
-        throw error;
-    }
-}
-function bakeRasterAtlas(
-    context,
-    asset,
-    release,
-    compiledAsset,
-    { pixelsPerUnit = 1, padding = 2, ...unknownOptions } = {},
-) {
-    rejectUnknownOptions(unknownOptions);
-    const DEVICE = context.device;
-    const MESHES = context.meshRenderer;
-    if (
-        !context.drawQuads ||
-        !context.drawVectorActor ||
-        !DEVICE?.createTextureLayerTarget ||
-        !DEVICE?.blitRenderTarget ||
-        !DEVICE?.bindRenderTarget ||
-        !DEVICE?.unbindRenderTarget
-    ) {
-        throw new TypeError('A VectorContext is required');
-    }
-    if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0 || !Number.isSafeInteger(padding) || padding < 1) {
-        throw new TypeError('A positive pixel scale and padding are required');
-    }
-    const ATLAS = DEVICE.textureAtlas;
-    const GEOMETRY = compiledAsset.geometry;
-    let unsupportedReason = null;
-    if (GEOMETRY.morphCount) {
-        unsupportedReason = 'morphTargets';
-    } else if (GEOMETRY.materials) {
-        unsupportedReason = 'shaderSurfaces';
-    } else if (GEOMETRY.nonScalingStroke) {
-        unsupportedReason = 'nonScalingStroke';
-    }
-    const RUNS = unsupportedReason ? [] : sourceRuns(GEOMETRY);
-    if (!unsupportedReason && (!RUNS || !RUNS.length)) {
-        unsupportedReason = 'partTriangles';
-    } else if (!unsupportedReason && !wholeRunExpressions(GEOMETRY, RUNS)) {
-        unsupportedReason = 'expressionRunSelection';
-    }
-    if (!unsupportedReason) {
-        for (const RUN of RUNS) {
-            RUN.tileWidth = Math.max(1, Math.ceil((RUN.maxX - RUN.minX) * pixelsPerUnit)) + padding * 2;
-            RUN.tileHeight = Math.max(1, Math.ceil((RUN.maxY - RUN.minY) * pixelsPerUnit)) + padding * 2;
-            if (!Number.isSafeInteger(RUN.tileWidth) || !Number.isSafeInteger(RUN.tileHeight)) {
-                unsupportedReason = 'atlasLimit';
-                break;
-            }
-        }
-    }
-    // The offscreen target has no canvas MSAA. Bake at twice the final resolution,
-    // then average each 2x2 footprint so triangle edges retain coverage.
-    const BAKE_SCALE = 2;
-    const PACKED = unsupportedReason
-        ? null
-        : packRuns(
-              RUNS,
-              Math.min(ATLAS.width - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / BAKE_SCALE)),
-              Math.min(ATLAS.height - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / BAKE_SCALE)),
-          );
-    if (!unsupportedReason && !PACKED) {
-        unsupportedReason = 'atlasLimit';
-    }
-    let region = null;
-    if (!unsupportedReason) {
-        try {
-            region = ATLAS.allocate(PACKED.width, PACKED.height);
-        } catch (error) {
-            if (!(error instanceof RangeError)) {
-                throw error;
-            }
-            unsupportedReason = 'atlasLimit';
-        }
-    }
-    const TABLES = region ? runTables(RUNS, PACKED, region, pixelsPerUnit, padding) : null;
-    let target = null;
-    let bakedRestores = -1;
-    let failedFrame = -1;
-    let failedRestores = -1;
-    let lastFailure = null;
-    let disposed = false;
-    let bakeCount = 0;
-    let bakeCpuMs = 0;
-    let rasterDraws = 0;
-    let vectorDraws = 0;
-    const FALLBACK_REASONS = Object.create(null);
-    const FALLBACK = (actor, options, reason) => {
-        vectorDraws++;
-        FALLBACK_REASONS[reason] = (FALLBACK_REASONS[reason] ?? 0) + 1;
-        context.drawVectorActor(actor, options);
+    #fallback(actor, options, reason) {
+        this.#vectorDraws++;
+        this.#fallbackReasons[reason] = (this.#fallbackReasons[reason] ?? 0) + 1;
+        this.#context.drawVectorActor(actor, options);
         return { backend: 'vector', reason };
-    };
-    const RELEASE_TARGET = () => {
-        const TARGET = target;
-        target = null;
+    }
+    #releaseTarget() {
+        const TARGET = this.#target;
+        this.#target = null;
         if (TARGET) {
-            DEVICE.deleteRenderTarget(TARGET);
+            this.#device.deleteRenderTarget(TARGET);
         }
-    };
-    const BAKE = () => {
-        if (disposed || asset.disposed) {
+    }
+    #bake = () => {
+        if (this.#disposed || this.#asset.disposed) {
             throw new Error('Vector raster atlas or source asset is disposed');
         }
-        if (unsupportedReason) {
-            return { backend: 'vector', reason: unsupportedReason };
+        if (this.#unsupportedReason) {
+            return { backend: 'vector', reason: this.#unsupportedReason };
         }
-        if (!DEVICE.active || DEVICE.state !== 'ready') {
+        if (!this.#device.active || this.#device.state !== 'ready') {
             return { backend: 'vector', reason: 'frameUnavailable' };
         }
-        const RESTORES = DEVICE.stats.restores ?? 0;
-        if (target && bakedRestores === RESTORES && DEVICE.isRenderTargetAvailable(target)) {
+        const RESTORES = this.#device.stats.restores ?? 0;
+        if (this.#target && this.#bakedRestores === RESTORES && this.#device.isRenderTargetAvailable(this.#target)) {
             return { backend: 'raster', reason: null };
         }
-        if (failedFrame === DEVICE.stats.frame && failedRestores === RESTORES) {
+        if (this.#failedFrame === this.#device.stats.frame && this.#failedRestores === RESTORES) {
             return { backend: 'vector', reason: 'bakeFailed' };
         }
-        const START = NOW();
+        const START = RasterAtlasRules.now();
         let bound = false;
         let bakeTarget = null;
         try {
-            DEVICE.flushBatchers('rasterAtlasBakeBoundary');
-            if (target && !DEVICE.isRenderTargetAvailable(target)) {
-                RELEASE_TARGET();
+            this.#device.flushBatchers('rasterAtlasBakeBoundary');
+            if (this.#target && !this.#device.isRenderTargetAvailable(this.#target)) {
+                this.#releaseTarget();
             }
-            target ??= DEVICE.createTextureLayerTarget(ATLAS.texture, region.layer);
+            this.#target ??= this.#device.createTextureLayerTarget(this.#atlas.texture, this.#region.layer);
             // The region is cleared in texture space; its gutter stays transparent so linear taps never bleed.
-            DEVICE.clearTextureRegion(
-                ATLAS.texture,
-                region.layer,
-                region.paddedX,
-                region.paddedY,
-                region.width + ATLAS.gutter * 2,
-                region.height + ATLAS.gutter * 2,
+            this.#device.clearTextureRegion(
+                this.#atlas.texture,
+                this.#region.layer,
+                this.#region.paddedX,
+                this.#region.paddedY,
+                this.#region.width + this.#atlas.gutter * 2,
+                this.#region.height + this.#atlas.gutter * 2,
             );
-            bakeTarget = DEVICE.createRenderTarget(PACKED.width * BAKE_SCALE, PACKED.height * BAKE_SCALE, {
-                format: 'rgba',
-                filter: 'linear',
-            });
-            DEVICE.bindRenderTarget(bakeTarget);
+            bakeTarget = this.#device.createRenderTarget(
+                this.#packed.width * this.#bakeScale,
+                this.#packed.height * this.#bakeScale,
+                {
+                    format: 'rgba',
+                    filter: 'linear',
+                },
+            );
+            this.#device.bindRenderTarget(bakeTarget);
             bound = true;
-            DEVICE.clear({ color: [0, 0, 0, 0] });
-            for (let index = 0; index < RUNS.length; index++) {
-                const RUN = RUNS[index],
-                    [TILE_X, TILE_Y] = PACKED.positions[index],
-                    TX = TILE_X + padding - pixelsPerUnit * RUN.minX,
-                    TY = TILE_Y + padding - pixelsPerUnit * RUN.minY;
-                MESHES.drawMesh(asset.mesh, {
+            this.#device.clear({ color: [0, 0, 0, 0] });
+            for (let index = 0; index < this.#runs.length; index++) {
+                const RUN = this.#runs[index],
+                    [TILE_X, TILE_Y] = this.#packed.positions[index],
+                    TX = TILE_X + this.#padding - this.#pixelsPerUnit * RUN.minX,
+                    TY = TILE_Y + this.#padding - this.#pixelsPerUnit * RUN.minY;
+                this.#meshes.drawMesh(this.#asset.mesh, {
                     projection: [
-                        (2 * pixelsPerUnit) / PACKED.width,
+                        (2 * this.#pixelsPerUnit) / this.#packed.width,
                         0,
                         0,
                         0,
-                        (-2 * pixelsPerUnit) / PACKED.height,
+                        (-2 * this.#pixelsPerUnit) / this.#packed.height,
                         0,
-                        (2 * TX) / PACKED.width - 1,
-                        1 - (2 * TY) / PACKED.height,
+                        (2 * TX) / this.#packed.width - 1,
+                        1 - (2 * TY) / this.#packed.height,
                         1,
                     ],
                     indexRange: [RUN.firstIndex, RUN.indexCount],
                 });
             }
-            MESHES.flush('rasterAtlasBake');
-            DEVICE.unbindRenderTarget(bakeTarget);
+            this.#meshes.flush('rasterAtlasBake');
+            this.#device.unbindRenderTarget(bakeTarget);
             bound = false;
-            DEVICE.blitRenderTarget(bakeTarget, target, {
-                x: region.x,
-                y: region.y,
-                width: PACKED.width,
-                height: PACKED.height,
+            this.#device.blitRenderTarget(bakeTarget, this.#target, {
+                x: this.#region.x,
+                y: this.#region.y,
+                width: this.#packed.width,
+                height: this.#packed.height,
             });
-            bakedRestores = RESTORES;
-            bakeCount++;
+            this.#bakedRestores = RESTORES;
+            this.#bakeCount++;
             if (START !== null) {
-                bakeCpuMs += NOW() - START;
+                this.#bakeCpuMs += RasterAtlasRules.now() - START;
             }
-            lastFailure = null;
+            this.#lastFailure = null;
             return { backend: 'raster', reason: null };
         } catch (error) {
             if (bound) {
-                MESHES.discard();
+                this.#meshes.discard();
                 try {
-                    DEVICE.unbindRenderTarget(bakeTarget);
+                    this.#device.unbindRenderTarget(bakeTarget);
                 } catch {
                     // Context loss may prevent restoring a framebuffer binding.
                 }
             }
             try {
-                RELEASE_TARGET();
+                this.#releaseTarget();
             } catch {
                 // Preserve the original bake error for diagnostics and vector fallback.
             }
-            bakedRestores = -1;
-            failedFrame = DEVICE.stats.frame;
-            failedRestores = DEVICE.stats.restores ?? 0;
-            lastFailure = error.message;
+            this.#bakedRestores = -1;
+            this.#failedFrame = this.#device.stats.frame;
+            this.#failedRestores = this.#device.stats.restores ?? 0;
+            this.#lastFailure = error.message;
             return { backend: 'vector', reason: 'bakeFailed' };
         } finally {
             if (bakeTarget) {
-                DEVICE.deleteRenderTarget(bakeTarget);
+                this.#device.deleteRenderTarget(bakeTarget);
             }
         }
     };
-    const DRAW = (actor, options = {}) => {
-        if (disposed || asset.disposed) {
+    #draw = (actor, options = {}) => {
+        if (this.#disposed || this.#asset.disposed) {
             throw new Error('Vector raster atlas or source asset is disposed');
         }
-        if (!asset.ownsActor(actor)) {
+        if (!this.#asset.ownsActor(actor)) {
             throw new TypeError('A live actor owned by this vector asset is required');
         }
-        if (unsupportedReason) {
-            return FALLBACK(actor, options, unsupportedReason);
+        if (this.#unsupportedReason) {
+            return this.#fallback(actor, options, this.#unsupportedReason);
         }
         if (options.forceColor === true) {
-            return FALLBACK(actor, options, 'forceColor');
+            return this.#fallback(actor, options, 'forceColor');
         }
         if ((options.alpha !== undefined && options.alpha < 1) || options.color?.[3] < 1) {
-            return FALLBACK(actor, options, 'globalOpacity');
+            return this.#fallback(actor, options, 'globalOpacity');
         }
         if (actor.hasOpacityChannel) {
-            return FALLBACK(actor, options, 'opacityChannel');
+            return this.#fallback(actor, options, 'opacityChannel');
         }
         if (actor.hasNonUnitBaseOpacity) {
-            return FALLBACK(actor, options, 'baseOpacity');
+            return this.#fallback(actor, options, 'baseOpacity');
         }
         if (options.depthWriteAlphaThreshold != null) {
-            return FALLBACK(actor, options, 'depthWriteAlphaThreshold');
+            return this.#fallback(actor, options, 'depthWriteAlphaThreshold');
         }
-        const RESULT = BAKE();
+        const RESULT = this.#bake();
         if (RESULT.backend !== 'raster') {
-            return FALLBACK(actor, options, RESULT.reason);
+            return this.#fallback(actor, options, RESULT.reason);
         }
         const { excludeParts: EXCLUDE_PARTS = null, matrix: MATRIX = IDENTITY_MATRIX, ...DRAW_OPTIONS } = options;
         const POSE = actor.preparePose({ excludeParts: EXCLUDE_PARTS });
         if (!POSE) {
-            return FALLBACK(actor, options, 'poseUnavailable');
+            return this.#fallback(actor, options, 'poseUnavailable');
         }
-        context.drawQuads({
+        this.#context.drawQuads({
             ...DRAW_OPTIONS,
             matrix: MATRIX,
-            layer: region.layer,
-            filter: region.filter,
+            layer: this.#region.layer,
+            filter: this.#region.filter,
             pose: POSE,
-            ...TABLES,
+            ...this.#tables,
         });
-        rasterDraws++;
+        this.#rasterDraws++;
         return { backend: 'raster', reason: null };
     };
-    const DISPOSE = () => {
-        if (disposed) {
+    #dispose = () => {
+        if (this.#disposed) {
             return false;
         }
-        if (DEVICE.state === 'ready' && DEVICE.active) {
-            DEVICE.flushBatchers('rasterAtlasDispose');
+        if (this.#device.state === 'ready' && this.#device.active) {
+            this.#device.flushBatchers('rasterAtlasDispose');
         }
-        disposed = true;
+        this.#disposed = true;
         try {
-            RELEASE_TARGET();
+            this.#releaseTarget();
         } finally {
             try {
-                if (region && DEVICE.state === 'ready') {
-                    ATLAS.release(region);
+                if (this.#region && this.#device.state === 'ready') {
+                    this.#atlas.release(this.#region);
                 }
             } finally {
-                release();
+                (0, this.#release)();
             }
         }
         return true;
     };
-    return Object.freeze({
-        bake: BAKE,
-        draw: DRAW,
-        dispose: DISPOSE,
-        get stats() {
-            return {
-                baked: Boolean(
-                    !disposed && !asset.disposed && target && bakedRestores === (DEVICE.stats.restores ?? 0),
-                ),
-                disposed,
-                reason: unsupportedReason ?? (lastFailure ? 'bakeFailed' : null),
-                lastError: lastFailure,
-                layer: region?.layer ?? null,
-                runCount: RUNS?.length ?? 0,
-                // The packed runs' region of the shared atlas array.
-                atlasWidth: PACKED?.width ?? 0,
-                atlasHeight: PACKED?.height ?? 0,
-                atlasBytes: PACKED?.bytes ?? 0,
-                allocatedBytes: !disposed && target ? (PACKED?.bytes ?? 0) : 0,
-                bakeCount,
-                bakeCpuMs,
-                rasterDraws,
-                vectorDraws,
-                fallbackReasons: { ...FALLBACK_REASONS },
-            };
-        },
-    });
 }

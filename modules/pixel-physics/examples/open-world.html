@@ -172,338 +172,403 @@
         </main>
         <script type="module">
             import { PixelWorld, MatterBridge, PixelRenderer, hashCell } from '/dist/pixel-physics.js';
+            class PixelPhysicsDemo {
+                #seed;
+                #w;
+                #h;
+                #viewW;
+                #viewH;
+                #dt;
+                #stone;
+                #rock;
+                #edits;
+                #world;
+                #bridge;
+                #rocket;
+                #renderer;
+                #shifts;
+                #thrust;
+                #fuel;
+                #cv;
+                #hud;
+                #stat;
+                #keys;
+                #skyLow;
+                #skyHigh;
+                #skySpan;
+                #starTile;
+                #last;
+                #acc;
+                #frames;
+                start() {
+                    const OWNER = this;
 
-            /* =====================================================================
-             * 맵 데이터: 절대 좌표 (ax, ay) → 재료 id. 여기서는 해시로 만들지만 파일에서 읽은 배열이어도 됩니다.
-             * EDITS는 evict가 되쓰는 사용자 편집입니다(맵 데이터 위에 덮어씀).
-             * ===================================================================== */
-            const SEED = 5,
-                W = 320,
-                H = 240,
-                VIEW_W = 160,
-                VIEW_H = 96,
-                DT = 1000 / 60;
-            const STONE = 1,
-                ROCK = 2;
-            let edits, world, bridge, rocket, renderer, shifts, thrust, fuel;
-            const CV = document.getElementById('c'),
-                HUD = document.getElementById('hud'),
-                STAT = document.getElementById('stat'),
-                KEYS = { l: 0, r: 0, t: 0 };
+                    /* =====================================================================
+                     * 맵 데이터: 절대 좌표 (ax, ay) → 재료 id. 여기서는 해시로 만들지만 파일에서 읽은 배열이어도 됩니다.
+                     * EDITS는 evict가 되쓰는 사용자 편집입니다(맵 데이터 위에 덮어씀).
+                     * ===================================================================== */
+                    this.#seed = 5;
+                    this.#w = 320;
+                    this.#h = 240;
+                    this.#viewW = 160;
+                    this.#viewH = 96;
+                    this.#dt = 1000 / 60;
+                    this.#stone = 1;
+                    this.#rock = 2;
 
-            const SURFACE = (ax) => Math.round(24 * Math.sin(ax / 43) + 10 * Math.sin(ax / 13));
-            function baseCell(ax, ay) {
-                if (ay > SURFACE(ax)) {
-                    return STONE; // 지면
-                }
-                if (ay >= -64) {
-                    return 0;
-                }
-                // 공중 섬: 64x64 블록마다 해시로 타원 하나. 고도가 오르면 드물어집니다.
-                const BX = Math.floor(ax / 64),
-                    BY = Math.floor(ay / 64),
-                    R = hashCell(SEED, BX, BY);
-                if (R % 100 >= Math.max(8, 55 + BY * 3)) {
-                    return 0;
-                }
-                const DX = ax - (BX * 64 + 16 + ((R >>> 8) % 32)),
-                    DY = ay - (BY * 64 + 16 + ((R >>> 16) % 32)),
-                    RX = 6 + ((R >>> 4) % 8),
-                    RY = 3 + ((R >>> 12) % 5);
-                return (DX * DX) / (RX * RX) + (DY * DY) / (RY * RY) <= 1 ? ROCK : 0;
-            }
-            const CELL_AT = (ax, ay) => edits.get(ax + ',' + ay) ?? baseCell(ax, ay);
+                    this.#cv = document.getElementById('c');
+                    this.#hud = document.getElementById('hud');
+                    this.#stat = document.getElementById('stat');
+                    this.#keys = { l: 0, r: 0, t: 0 };
 
-            // load: 새로 드러난 사각형을 맵 데이터에서 읽어 한 번에 씁니다(월드 난수열을 쓰지 않아 몇 번을 불러와도 같음).
-            function load(rect) {
-                const RW = rect.x1 - rect.x0,
-                    CELLS = new Uint8Array(RW * (rect.y1 - rect.y0));
-                for (let y = rect.y0; y < rect.y1; y++) {
-                    for (let x = rect.x0; x < rect.x1; x++) {
-                        CELLS[(y - rect.y0) * RW + x - rect.x0] = CELL_AT(rect.originX + x, rect.originY + y);
-                    }
-                }
-                rect.world.writeRegion(rect.x0, rect.y0, RW, rect.y1 - rect.y0, CELLS);
-            }
-            // evict: 밀려나기 직전의 지형을 읽어, 맵 데이터와 다른 셀만 편집으로 기록합니다.
-            function evict(rect) {
-                const RW = rect.x1 - rect.x0,
-                    { g: G } = rect.world.readRegion(rect.x0, rect.y0, RW, rect.y1 - rect.y0);
-                for (let y = rect.y0; y < rect.y1; y++) {
-                    for (let x = rect.x0; x < rect.x1; x++) {
-                        const AX = rect.originX + x,
-                            AY = rect.originY + y,
-                            V = G[(y - rect.y0) * RW + x - rect.x0];
-                        if (V !== baseCell(AX, AY)) {
-                            edits.set(AX + ',' + AY, V);
-                        } else {
-                            edits.delete(AX + ',' + AY);
+                    // load: 새로 드러난 사각형을 맵 데이터에서 읽어 한 번에 씁니다(월드 난수열을 쓰지 않아 몇 번을 불러와도 같음).
+
+                    // evict: 밀려나기 직전의 지형을 읽어, 맵 데이터와 다른 셀만 편집으로 기록합니다.
+
+                    // 고도가 오를수록 하늘이 파랑에서 남색으로 어두워집니다. 빈 셀은 이 배경색으로 칠해집니다(0xAABBGGRR).
+                    this.#skyLow = [124, 176, 232];
+                    this.#skyHigh = [8, 10, 28];
+                    this.#skySpan = 900;
+
+                    // 별: 화면 기준 격자에 해시로 깔고 카메라의 절대 좌표에 0.3배로 따라 움직입니다. 빈 셀 위에만, 높을수록 또렷하게 그립니다.
+                    this.#starTile = 32;
+
+                    // 분사 불꽃: 연기 발사체는 날아가는 동안 셀이 아니라 world.proj의 입자라서 격자에 그려지지 않고, 막히거나 힘이 다해야 셀로
+                    // 내려앉습니다(지면 위에서는 금방 닿고 공중에서는 멀리 날아간 뒤에야 보임). 그래서 로켓이 쏜 입자를 나이에 따라
+                    // 흰색 → 주황 → 회색으로 직접 그립니다. 읽기만 하며 월드 상태는 바꾸지 않습니다.
+
+                    this.#last = 0;
+                    this.#acc = 0;
+                    this.#frames = 0;
+
+                    // 입력
+                    const KEY_MAP = { ArrowLeft: 'l', a: 'l', ArrowRight: 'r', d: 'r', ' ': 't', ArrowUp: 't', w: 't' };
+                    addEventListener('keydown', (e) => {
+                        const K = KEY_MAP[e.key.length > 1 ? e.key : e.key.toLowerCase()];
+                        if (K) {
+                            this.#keys[K] = 1;
+                            e.preventDefault();
                         }
-                    }
-                }
-            }
-
-            function build() {
-                edits = new Map();
-                shifts = 0;
-                fuel = 100;
-                world = new PixelWorld(W, H, {
-                    seed: SEED,
-                    originX: -W / 2,
-                    originY: -140,
-                    stream: {
-                        margin: Number(document.getElementById('margin').value) || 88,
-                        step: Number(document.getElementById('step').value) || 32,
-                    },
-                });
-                world.define({ name: 'stone', kind: 'solid', color: [112, 108, 100], strength: 90 });
-                world.define({
-                    name: 'rock',
-                    kind: 'solid',
-                    color: [136, 124, 112],
-                    strength: 40,
-                    blast: { debris: 'sand' },
-                });
-                world.define({ name: 'sand', kind: 'powder', density: 15, color: [222, 190, 110] });
-                world.define({
-                    name: 'smoke',
-                    kind: 'gas',
-                    density: 1,
-                    push: 11,
-                    rise: 0.8,
-                    color: [190, 190, 198],
-                    life: [30, 60],
-                    decay: { to: 'empty' },
-                });
-                bridge = new MatterBridge();
-                world.attachBridge(bridge);
-                load({ world, x0: 0, y0: 0, x1: W, y1: H, originX: world.originX, originY: world.originY });
-                rocket = bridge.addBox({ x: W / 2, y: 140 - 12, w: 5, h: 14, density: 0.004 });
-                rocket.data.color = '#e4572e';
-                renderer = new PixelRenderer(CV, world, { view: { x: 0, y: 0, w: VIEW_W, h: VIEW_H } });
-                document.getElementById('margin').value = world.stream.margin;
-                document.getElementById('step').value = world.stream.step;
-            }
-
-            function steer() {
-                const AIM = KEYS.r - KEYS.l;
-                // 자세 제어: 목표 각도(최대 약 29도)로 각속도를 맞추고 공기저항으로 속도를 제한합니다. 분사 연기가 만드는 부력 떨림을 눌러 줍니다.
-                bridge.setAngularVelocity(rocket, Math.max(-0.05, Math.min(0.05, (AIM * 0.5 - rocket.angle) * 0.12)));
-                bridge.damp(rocket, 0.96, 1);
-                thrust = KEYS.t && fuel > 0;
-                if (!thrust) {
-                    fuel = Math.min(100, fuel + 0.05);
-                    return;
-                }
-                fuel -= 0.12;
-                const SA = Math.sin(rocket.angle),
-                    CA = Math.cos(rocket.angle);
-                // 발사체는 600개까지라서 적은 수의 입자에 반발력(recoil)을 크게 줍니다.
-                for (let i = 0; i < 3; i++) {
-                    const SPREAD = (world.rand() - 0.5) * 0.35,
-                        SPEED = 2.6 + world.rand() * 0.6,
-                        DX = -SA * Math.cos(SPREAD) - CA * Math.sin(SPREAD),
-                        DY = CA * Math.cos(SPREAD) - SA * Math.sin(SPREAD);
-                    world.spray(rocket.x - SA * 9, rocket.y + CA * 9, DX * SPEED, DY * SPEED, 'smoke', {
-                        shooter: rocket,
-                        recoil: 2.6,
                     });
-                }
-            }
+                    addEventListener('keyup', (e) => {
+                        const K = KEY_MAP[e.key.length > 1 ? e.key : e.key.toLowerCase()];
+                        if (K) {
+                            this.#keys[K] = 0;
+                        }
+                    });
+                    for (const [ID, K] of [
+                        ['bl', 'l'],
+                        ['br', 'r'],
+                        ['bt', 't'],
+                    ]) {
+                        const B = document.getElementById(ID),
+                            SET = (down) => {
+                                this.#keys[K] = down ? 1 : 0;
+                                B.classList.toggle('on', down);
+                            };
+                        // 포인터를 버튼에 붙잡아 두어(capture) 손가락이 버튼 밖으로 미끄러져도 뗄 때까지 눌린 상태를 유지하고, 버튼마다 독립이라 동시에 누를 수 있습니다.
+                        B.addEventListener('pointerdown', (e) => {
+                            B.setPointerCapture(e.pointerId);
+                            SET(true);
+                            e.preventDefault();
+                        });
+                        for (const NAME of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+                            B.addEventListener(NAME, () => SET(false));
+                        }
+                        B.addEventListener('contextmenu', (e) => e.preventDefault());
+                    }
+                    this.#cv.addEventListener('pointerdown', (e) => {
+                        const R = this.#cv.getBoundingClientRect(),
+                            V = this.#renderer.view,
+                            X = Math.floor(V.x + ((e.clientX - R.left) / R.width) * V.w),
+                            Y = Math.floor(V.y + ((e.clientY - R.top) / R.height) * V.h);
+                        this.#world.explode(X, Y, 8);
+                    });
+                    document.getElementById('apply').onclick = () => {
+                        try {
+                            this.#world.setStreaming({
+                                margin: Number(document.getElementById('margin').value),
+                                step: Number(document.getElementById('step').value),
+                            });
+                        } catch (error) {
+                            this.#stat.textContent = String(error.message);
+                        }
+                    };
+                    document.getElementById('reset').onclick = this.#build;
 
-            function update() {
-                steer();
-                world.tick();
-                // 틱이 끝난 뒤 초점(절대 좌표)이 여유 구간을 벗어났으면 창을 옮깁니다. 밖으로 밀려난 강체는 지우지 않고 돌려받습니다.
-                const MOVED = world.scrollTo(world.originX + rocket.x, world.originY + rocket.y, { load, evict });
-                if (MOVED) {
-                    shifts++;
-                    for (const GONE of MOVED.bodies) {
-                        if (GONE !== rocket) {
-                            bridge.removeBody(GONE);
+                    this.#build();
+                    requestAnimationFrame(this.#frame);
+                    Object.defineProperty(window, 'openWorldExample', {
+                        get() {
+                            return {
+                                diagnostics: {
+                                    tick: OWNER.#world.time,
+                                    origin: { x: OWNER.#world.originX, y: OWNER.#world.originY },
+                                    absolute: {
+                                        x: OWNER.#world.originX + OWNER.#rocket.x,
+                                        y: OWNER.#world.originY + OWNER.#rocket.y,
+                                    },
+                                    shifts: OWNER.#shifts,
+                                    edits: OWNER.#edits.size,
+                                    altitude: OWNER.#altitude(),
+                                    stream: { ...OWNER.#world.stream },
+                                },
+                            };
+                        },
+                    });
+
+                    return;
+                }
+                #surface(ax) {
+                    return Math.round(24 * Math.sin(ax / 43) + 10 * Math.sin(ax / 13));
+                }
+                #baseCell(ax, ay) {
+                    if (ay > this.#surface(ax)) {
+                        return this.#stone; // 지면
+                    }
+                    if (ay >= -64) {
+                        return 0;
+                    }
+                    // 공중 섬: 64x64 블록마다 해시로 타원 하나. 고도가 오르면 드물어집니다.
+                    const BX = Math.floor(ax / 64),
+                        BY = Math.floor(ay / 64),
+                        R = hashCell(this.#seed, BX, BY);
+                    if (R % 100 >= Math.max(8, 55 + BY * 3)) {
+                        return 0;
+                    }
+                    const DX = ax - (BX * 64 + 16 + ((R >>> 8) % 32)),
+                        DY = ay - (BY * 64 + 16 + ((R >>> 16) % 32)),
+                        RX = 6 + ((R >>> 4) % 8),
+                        RY = 3 + ((R >>> 12) % 5);
+                    return (DX * DX) / (RX * RX) + (DY * DY) / (RY * RY) <= 1 ? this.#rock : 0;
+                }
+                #cellAt(ax, ay) {
+                    return this.#edits.get(ax + ',' + ay) ?? this.#baseCell(ax, ay);
+                }
+                #load = (rect) => {
+                    const RW = rect.x1 - rect.x0,
+                        CELLS = new Uint8Array(RW * (rect.y1 - rect.y0));
+                    for (let y = rect.y0; y < rect.y1; y++) {
+                        for (let x = rect.x0; x < rect.x1; x++) {
+                            CELLS[(y - rect.y0) * RW + x - rect.x0] = this.#cellAt(rect.originX + x, rect.originY + y);
+                        }
+                    }
+                    rect.world.writeRegion(rect.x0, rect.y0, RW, rect.y1 - rect.y0, CELLS);
+                };
+                #evict = (rect) => {
+                    const RW = rect.x1 - rect.x0,
+                        { g: G } = rect.world.readRegion(rect.x0, rect.y0, RW, rect.y1 - rect.y0);
+                    for (let y = rect.y0; y < rect.y1; y++) {
+                        for (let x = rect.x0; x < rect.x1; x++) {
+                            const AX = rect.originX + x,
+                                AY = rect.originY + y,
+                                V = G[(y - rect.y0) * RW + x - rect.x0];
+                            if (V !== this.#baseCell(AX, AY)) {
+                                this.#edits.set(AX + ',' + AY, V);
+                            } else {
+                                this.#edits.delete(AX + ',' + AY);
+                            }
+                        }
+                    }
+                };
+                #build = () => {
+                    this.#edits = new Map();
+                    this.#shifts = 0;
+                    this.#fuel = 100;
+                    this.#world = new PixelWorld(this.#w, this.#h, {
+                        seed: this.#seed,
+                        originX: -this.#w / 2,
+                        originY: -140,
+                        stream: {
+                            margin: Number(document.getElementById('margin').value) || 88,
+                            step: Number(document.getElementById('step').value) || 32,
+                        },
+                    });
+                    this.#world.define({ name: 'stone', kind: 'solid', color: [112, 108, 100], strength: 90 });
+                    this.#world.define({
+                        name: 'rock',
+                        kind: 'solid',
+                        color: [136, 124, 112],
+                        strength: 40,
+                        blast: { debris: 'sand' },
+                    });
+                    this.#world.define({ name: 'sand', kind: 'powder', density: 15, color: [222, 190, 110] });
+                    this.#world.define({
+                        name: 'smoke',
+                        kind: 'gas',
+                        density: 1,
+                        push: 11,
+                        rise: 0.8,
+                        color: [190, 190, 198],
+                        life: [30, 60],
+                        decay: { to: 'empty' },
+                    });
+                    this.#bridge = new MatterBridge();
+                    this.#world.attachBridge(this.#bridge);
+                    this.#load({
+                        world: this.#world,
+                        x0: 0,
+                        y0: 0,
+                        x1: this.#w,
+                        y1: this.#h,
+                        originX: this.#world.originX,
+                        originY: this.#world.originY,
+                    });
+                    this.#rocket = this.#bridge.addBox({ x: this.#w / 2, y: 140 - 12, w: 5, h: 14, density: 0.004 });
+                    this.#rocket.data.color = '#e4572e';
+                    this.#renderer = new PixelRenderer(this.#cv, this.#world, {
+                        view: { x: 0, y: 0, w: this.#viewW, h: this.#viewH },
+                    });
+                    document.getElementById('margin').value = this.#world.stream.margin;
+                    document.getElementById('step').value = this.#world.stream.step;
+                };
+                #steer() {
+                    const AIM = this.#keys.r - this.#keys.l;
+                    // 자세 제어: 목표 각도(최대 약 29도)로 각속도를 맞추고 공기저항으로 속도를 제한합니다. 분사 연기가 만드는 부력 떨림을 눌러 줍니다.
+                    this.#bridge.setAngularVelocity(
+                        this.#rocket,
+                        Math.max(-0.05, Math.min(0.05, (AIM * 0.5 - this.#rocket.angle) * 0.12)),
+                    );
+                    this.#bridge.damp(this.#rocket, 0.96, 1);
+                    this.#thrust = this.#keys.t && this.#fuel > 0;
+                    if (!this.#thrust) {
+                        this.#fuel = Math.min(100, this.#fuel + 0.05);
+                        return;
+                    }
+                    this.#fuel -= 0.12;
+                    const SA = Math.sin(this.#rocket.angle),
+                        CA = Math.cos(this.#rocket.angle);
+                    // 발사체는 600개까지라서 적은 수의 입자에 반발력(recoil)을 크게 줍니다.
+                    for (let i = 0; i < 3; i++) {
+                        const SPREAD = (this.#world.rand() - 0.5) * 0.35,
+                            SPEED = 2.6 + this.#world.rand() * 0.6,
+                            DX = -SA * Math.cos(SPREAD) - CA * Math.sin(SPREAD),
+                            DY = CA * Math.cos(SPREAD) - SA * Math.sin(SPREAD);
+                        this.#world.spray(
+                            this.#rocket.x - SA * 9,
+                            this.#rocket.y + CA * 9,
+                            DX * SPEED,
+                            DY * SPEED,
+                            'smoke',
+                            {
+                                shooter: this.#rocket,
+                                recoil: 2.6,
+                            },
+                        );
+                    }
+                }
+                #update() {
+                    this.#steer();
+                    this.#world.tick();
+                    // 틱이 끝난 뒤 초점(절대 좌표)이 여유 구간을 벗어났으면 창을 옮깁니다. 밖으로 밀려난 강체는 지우지 않고 돌려받습니다.
+                    const MOVED = this.#world.scrollTo(
+                        this.#world.originX + this.#rocket.x,
+                        this.#world.originY + this.#rocket.y,
+                        { load: this.#load, evict: this.#evict },
+                    );
+                    if (MOVED) {
+                        this.#shifts++;
+                        for (const GONE of MOVED.bodies) {
+                            if (GONE !== this.#rocket) {
+                                this.#bridge.removeBody(GONE);
+                            }
                         }
                     }
                 }
-            }
-
-            // 고도가 오를수록 하늘이 파랑에서 남색으로 어두워집니다. 빈 셀은 이 배경색으로 칠해집니다(0xAABBGGRR).
-            const SKY_LOW = [124, 176, 232],
-                SKY_HIGH = [8, 10, 28],
-                SKY_SPAN = 900;
-            function skyColor(altitude) {
-                const T = Math.max(0, Math.min(1, altitude / SKY_SPAN)),
-                    C = SKY_LOW.map((low, i) => Math.round(low + (SKY_HIGH[i] - low) * T));
-                return (255 << 24) | (C[2] << 16) | (C[1] << 8) | C[0];
-            }
-            // 별: 화면 기준 격자에 해시로 깔고 카메라의 절대 좌표에 0.3배로 따라 움직입니다. 빈 셀 위에만, 높을수록 또렷하게 그립니다.
-            const STAR_TILE = 32;
-            function drawStars(ctx) {
-                const FADE = Math.max(0, Math.min(1, (ALTITUDE() - 150) / 450));
-                if (FADE <= 0) {
-                    return;
+                #skyColor(altitude) {
+                    const T = Math.max(0, Math.min(1, altitude / this.#skySpan)),
+                        C = this.#skyLow.map((low, i) => Math.round(low + (this.#skyHigh[i] - low) * T));
+                    return (255 << 24) | (C[2] << 16) | (C[1] << 8) | C[0];
                 }
-                const V = renderer.view,
-                    CAMERA_X = Math.floor((world.originX + V.x) * 0.3),
-                    CAMERA_Y = Math.floor((world.originY + V.y) * 0.3);
-                ctx.fillStyle = `rgba(255,255,255,${FADE})`;
-                for (let ty = 0; ty < Math.ceil(V.h / STAR_TILE) + 1; ty++) {
-                    for (let tx = 0; tx < Math.ceil(V.w / STAR_TILE) + 1; tx++) {
-                        const GX = Math.floor(CAMERA_X / STAR_TILE) + tx,
-                            GY = Math.floor(CAMERA_Y / STAR_TILE) + ty,
-                            R = hashCell(SEED + 1, GX, GY);
-                        if (R % 3) {
+                #drawStars(ctx) {
+                    const FADE = Math.max(0, Math.min(1, (this.#altitude() - 150) / 450));
+                    if (FADE <= 0) {
+                        return;
+                    }
+                    const V = this.#renderer.view,
+                        CAMERA_X = Math.floor((this.#world.originX + V.x) * 0.3),
+                        CAMERA_Y = Math.floor((this.#world.originY + V.y) * 0.3);
+                    ctx.fillStyle = `rgba(255,255,255,${FADE})`;
+                    for (let ty = 0; ty < Math.ceil(V.h / this.#starTile) + 1; ty++) {
+                        for (let tx = 0; tx < Math.ceil(V.w / this.#starTile) + 1; tx++) {
+                            const GX = Math.floor(CAMERA_X / this.#starTile) + tx,
+                                GY = Math.floor(CAMERA_Y / this.#starTile) + ty,
+                                R = hashCell(this.#seed + 1, GX, GY);
+                            if (R % 3) {
+                                continue;
+                            }
+                            const SX = GX * this.#starTile + ((R >>> 4) % this.#starTile) - CAMERA_X,
+                                SY = GY * this.#starTile + ((R >>> 12) % this.#starTile) - CAMERA_Y;
+                            const X = V.x + SX,
+                                Y = V.y + SY;
+                            if (SX >= 0 && SX < V.w && SY >= 0 && SY < V.h && this.#world.g[Y * this.#w + X] === 0) {
+                                ctx.fillRect(X, Y, 1, 1);
+                            }
+                        }
+                    }
+                }
+                #drawExhaust(ctx) {
+                    const SMOKE = this.#world.id.smoke;
+                    for (const P of this.#world.proj) {
+                        if (P.id !== SMOKE || P.src !== this.#rocket || P.t > 40) {
                             continue;
                         }
-                        const SX = GX * STAR_TILE + ((R >>> 4) % STAR_TILE) - CAMERA_X,
-                            SY = GY * STAR_TILE + ((R >>> 12) % STAR_TILE) - CAMERA_Y;
-                        const X = V.x + SX,
-                            Y = V.y + SY;
-                        if (SX >= 0 && SX < V.w && SY >= 0 && SY < V.h && world.g[Y * W + X] === 0) {
-                            ctx.fillRect(X, Y, 1, 1);
+                        ctx.fillStyle =
+                            P.t < 5 ? '#ffffff' : P.t < 12 ? '#ffd88a' : P.t < 22 ? '#ff8f45' : 'rgba(205,205,214,0.7)';
+                        ctx.fillRect(Math.floor(P.x), Math.floor(P.y), 1, 1);
+                    }
+                }
+                #drawRocket = (ctx) => {
+                    this.#drawStars(ctx);
+                    this.#drawExhaust(ctx);
+                    for (const H_VALUE of this.#bridge.bodies) {
+                        ctx.fillStyle = H_VALUE.data.color ?? '#aaa';
+                        for (const V of this.#bridge.getPolys(H_VALUE)) {
+                            ctx.beginPath();
+                            V.forEach((point, i) => (i ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y)));
+                            ctx.closePath();
+                            ctx.fill();
                         }
                     }
+                };
+                #altitude() {
+                    return Math.round(-(this.#world.originY + this.#rocket.y) + 8);
                 }
-            }
-
-            // 분사 불꽃: 연기 발사체는 날아가는 동안 셀이 아니라 world.proj의 입자라서 격자에 그려지지 않고, 막히거나 힘이 다해야 셀로
-            // 내려앉습니다(지면 위에서는 금방 닿고 공중에서는 멀리 날아간 뒤에야 보임). 그래서 로켓이 쏜 입자를 나이에 따라
-            // 흰색 → 주황 → 회색으로 직접 그립니다. 읽기만 하며 월드 상태는 바꾸지 않습니다.
-            function drawExhaust(ctx) {
-                const SMOKE = world.id.smoke;
-                for (const P of world.proj) {
-                    if (P.id !== SMOKE || P.src !== rocket || P.t > 40) {
-                        continue;
+                #statValue() {
+                    return (
+                        `절대 좌표  x ${Math.round(this.#world.originX + this.#rocket.x)}  y ${Math.round(this.#world.originY + this.#rocket.y)}\n` +
+                        `창 원점    originX ${this.#world.originX}  originY ${this.#world.originY}  (창 이동 ${this.#shifts}회)\n` +
+                        `맵 편집    ${this.#edits.size}셀 저장됨  ·  tick ${this.#world.time}  ·  깨어 있는 청크 ${this.#world.stats.active}/${this.#world.stats.total}\n` +
+                        `margin ${this.#world.stream.margin}  step ${this.#world.stream.step}  (시야 ${this.#viewW}x${this.#viewH}의 반 크기보다 margin이 커야 시야가 창 안에 있음)`
+                    );
+                }
+                #frame = (t) => {
+                    if (!this.#last) {
+                        this.#last = t;
                     }
-                    ctx.fillStyle =
-                        P.t < 5 ? '#ffffff' : P.t < 12 ? '#ffd88a' : P.t < 22 ? '#ff8f45' : 'rgba(205,205,214,0.7)';
-                    ctx.fillRect(Math.floor(P.x), Math.floor(P.y), 1, 1);
-                }
-            }
-
-            function drawRocket(ctx) {
-                drawStars(ctx);
-                drawExhaust(ctx);
-                for (const H_VALUE of bridge.bodies) {
-                    ctx.fillStyle = H_VALUE.data.color ?? '#aaa';
-                    for (const V of bridge.getPolys(H_VALUE)) {
-                        ctx.beginPath();
-                        V.forEach((point, i) => (i ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y)));
-                        ctx.closePath();
-                        ctx.fill();
+                    this.#acc += Math.min(100, t - this.#last);
+                    this.#last = t;
+                    while (this.#acc >= this.#dt) {
+                        this.#update();
+                        this.#acc -= this.#dt;
                     }
-                }
-            }
-
-            const ALTITUDE = () => Math.round(-(world.originY + rocket.y) + 8);
-            function stat() {
-                return (
-                    `절대 좌표  x ${Math.round(world.originX + rocket.x)}  y ${Math.round(world.originY + rocket.y)}\n` +
-                    `창 원점    originX ${world.originX}  originY ${world.originY}  (창 이동 ${shifts}회)\n` +
-                    `맵 편집    ${edits.size}셀 저장됨  ·  tick ${world.time}  ·  깨어 있는 청크 ${world.stats.active}/${world.stats.total}\n` +
-                    `margin ${world.stream.margin}  step ${world.stream.step}  (시야 ${VIEW_W}x${VIEW_H}의 반 크기보다 margin이 커야 시야가 창 안에 있음)`
-                );
-            }
-
-            let last = 0,
-                acc = 0,
-                frames = 0;
-            function frame(t) {
-                if (!last) {
-                    last = t;
-                }
-                acc += Math.min(100, t - last);
-                last = t;
-                while (acc >= DT) {
-                    update();
-                    acc -= DT;
-                }
-                renderer.setView({
-                    x: Math.round(rocket.x - VIEW_W / 2),
-                    y: Math.round(rocket.y - VIEW_H / 2),
-                    w: VIEW_W,
-                    h: VIEW_H,
-                });
-                renderer.bg = skyColor(ALTITUDE());
-                renderer.draw(null, drawRocket);
-                if (++frames % 6 === 0) {
-                    HUD.textContent = `고도 ${ALTITUDE()}  ·  연료 ${Math.round(fuel)}%`;
-                    STAT.textContent = stat();
-                }
-                requestAnimationFrame(frame);
-            }
-
-            // 입력
-            const KEY_MAP = { ArrowLeft: 'l', a: 'l', ArrowRight: 'r', d: 'r', ' ': 't', ArrowUp: 't', w: 't' };
-            addEventListener('keydown', (e) => {
-                const K = KEY_MAP[e.key.length > 1 ? e.key : e.key.toLowerCase()];
-                if (K) {
-                    KEYS[K] = 1;
-                    e.preventDefault();
-                }
-            });
-            addEventListener('keyup', (e) => {
-                const K = KEY_MAP[e.key.length > 1 ? e.key : e.key.toLowerCase()];
-                if (K) {
-                    KEYS[K] = 0;
-                }
-            });
-            for (const [ID, K] of [
-                ['bl', 'l'],
-                ['br', 'r'],
-                ['bt', 't'],
-            ]) {
-                const B = document.getElementById(ID),
-                    SET = (down) => {
-                        KEYS[K] = down ? 1 : 0;
-                        B.classList.toggle('on', down);
-                    };
-                // 포인터를 버튼에 붙잡아 두어(capture) 손가락이 버튼 밖으로 미끄러져도 뗄 때까지 눌린 상태를 유지하고, 버튼마다 독립이라 동시에 누를 수 있습니다.
-                B.addEventListener('pointerdown', (e) => {
-                    B.setPointerCapture(e.pointerId);
-                    SET(true);
-                    e.preventDefault();
-                });
-                for (const NAME of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-                    B.addEventListener(NAME, () => SET(false));
-                }
-                B.addEventListener('contextmenu', (e) => e.preventDefault());
-            }
-            CV.addEventListener('pointerdown', (e) => {
-                const R = CV.getBoundingClientRect(),
-                    V = renderer.view,
-                    X = Math.floor(V.x + ((e.clientX - R.left) / R.width) * V.w),
-                    Y = Math.floor(V.y + ((e.clientY - R.top) / R.height) * V.h);
-                world.explode(X, Y, 8);
-            });
-            document.getElementById('apply').onclick = () => {
-                try {
-                    world.setStreaming({
-                        margin: Number(document.getElementById('margin').value),
-                        step: Number(document.getElementById('step').value),
+                    this.#renderer.setView({
+                        x: Math.round(this.#rocket.x - this.#viewW / 2),
+                        y: Math.round(this.#rocket.y - this.#viewH / 2),
+                        w: this.#viewW,
+                        h: this.#viewH,
                     });
-                } catch (error) {
-                    STAT.textContent = String(error.message);
-                }
-            };
-            document.getElementById('reset').onclick = build;
+                    this.#renderer.bg = this.#skyColor(this.#altitude());
+                    this.#renderer.draw(null, this.#drawRocket);
+                    if (++this.#frames % 6 === 0) {
+                        this.#hud.textContent = `고도 ${this.#altitude()}  ·  연료 ${Math.round(this.#fuel)}%`;
+                        this.#stat.textContent = this.#statValue();
+                    }
+                    requestAnimationFrame(this.#frame);
+                };
+            }
 
-            build();
-            requestAnimationFrame(frame);
-            Object.defineProperty(window, 'openWorldExample', {
-                get() {
-                    return {
-                        diagnostics: {
-                            tick: world.time,
-                            origin: { x: world.originX, y: world.originY },
-                            absolute: { x: world.originX + rocket.x, y: world.originY + rocket.y },
-                            shifts,
-                            edits: edits.size,
-                            altitude: ALTITUDE(),
-                            stream: { ...world.stream },
-                        },
-                    };
-                },
-            });
+            new PixelPhysicsDemo().start();
         </script>
     </body>
 </html>

@@ -1,4 +1,36 @@
 import { REST } from '../examples/rig.js';
+
+class Reference {
+    static reference(clip, t) {
+        const [LIFT, CHAMBER, TURN] = KEYS[clip.id];
+        const STRIKE = [clip.x - 0.085, clip.y, clip.z, ...TURN];
+        const K = clip.contact;
+        const FOLLOW = STRIKE.slice();
+        if (clip.id === 'axe') {
+            FOLLOW[1] -= 0.6;
+        }
+        if (clip.id === 'round') {
+            FOLLOW[2] -= 0.38;
+            FOLLOW[4] += 0.28;
+        }
+        const TRACK = [
+            [0, REST_POSE],
+            [K * 0.42, LIFT],
+            [K * 0.69, CHAMBER],
+            [K, STRIKE],
+            [K + 0.07, FOLLOW],
+            [K + 0.19, clip.id === 'axe' ? LIFT : CHAMBER],
+            [1, REST_POSE],
+        ];
+        const I = TRACK.findIndex(([time], i) => i > 0 && time >= t);
+        const [START, A] = TRACK[I - 1],
+            [END, B] = TRACK[I];
+        const F = (1 - Math.cos((Math.PI * (t - START)) / (END - START))) / 2;
+        return A.map((v, j) => v + (B[j] - v) * F);
+    }
+}
+const REFERENCE = Reference.reference;
+export { REFERENCE as reference };
 const REST_POSE = [REST.x, REST.y, REST.z, 0, 0, 0, 0, 0, 0, 0];
 // 골반 기준 발목과 몸통·골반·지지발·무릎·발목·중심 이동·팔의 기준 자세
 const KEYS = {
@@ -23,33 +55,7 @@ const KEYS = {
         [0.14, 0.25, 0.6, 0.14, -0.45, 1, 0.5],
     ],
 };
-export function reference(clip, t) {
-    const [LIFT, CHAMBER, TURN] = KEYS[clip.id];
-    const STRIKE = [clip.x - 0.085, clip.y, clip.z, ...TURN];
-    const K = clip.contact;
-    const FOLLOW = STRIKE.slice();
-    if (clip.id === 'axe') {
-        FOLLOW[1] -= 0.6;
-    }
-    if (clip.id === 'round') {
-        FOLLOW[2] -= 0.38;
-        FOLLOW[4] += 0.28;
-    }
-    const TRACK = [
-        [0, REST_POSE],
-        [K * 0.42, LIFT],
-        [K * 0.69, CHAMBER],
-        [K, STRIKE],
-        [K + 0.07, FOLLOW],
-        [K + 0.19, clip.id === 'axe' ? LIFT : CHAMBER],
-        [1, REST_POSE],
-    ];
-    const I = TRACK.findIndex(([time], i) => i > 0 && time >= t);
-    const [START, A] = TRACK[I - 1],
-        [END, B] = TRACK[I];
-    const F = (1 - Math.cos((Math.PI * (t - START)) / (END - START))) / 2;
-    return A.map((v, j) => v + (B[j] - v) * F);
-}
+
 export const LIBRARY = [
     [0.61, 0.12, 0.06],
     [0.62, 0.46, 0.27],

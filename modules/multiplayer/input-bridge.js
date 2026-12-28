@@ -1,85 +1,105 @@
-function requireBytes(payload) {
-    if (!(payload instanceof Uint8Array)) {
-        throw new TypeError('Input payload must be a Uint8Array');
-    }
-}
-
 /**
  * Bridges effective device changes to an existing command submission path, without owning
  * simulation time, player sequence, transport or input encoding. Call flush() for analog changes.
  * submit(payload) must return true on local send acceptance. A rejected edge is reported, never replayed.
  */
-export function createMultiplayerInputBridge({ actions, readHeld, encodeEdge = () => null, submit, onRejected } = {}) {
-    if (
-        typeof actions?.subscribe !== 'function' ||
-        typeof readHeld !== 'function' ||
-        typeof encodeEdge !== 'function' ||
-        typeof submit !== 'function' ||
-        typeof onRejected !== 'function'
-    ) {
-        throw new TypeError('Input bridge requires action subscription, codec, submission and rejection callbacks');
-    }
-    let last = null;
-    let disposed = false;
+export function createMultiplayerInputBridge(options = {}) {
+    return new MultiplayerInputBridge(options);
+}
 
-    function send(kind, payload) {
-        if (submit(payload) === true) {
-            return true;
+class MultiplayerInputBridge {
+    #readHeld;
+    #encodeEdge;
+    #submit;
+    #onRejected;
+    #unsubscribe;
+    #last = null;
+    #disposed = false;
+
+    constructor({ actions, readHeld, encodeEdge = () => null, submit, onRejected }) {
+        if (
+            typeof actions?.subscribe !== 'function' ||
+            typeof readHeld !== 'function' ||
+            typeof encodeEdge !== 'function' ||
+            typeof submit !== 'function' ||
+            typeof onRejected !== 'function'
+        ) {
+            throw new TypeError('Input bridge requires action subscription, codec, submission and rejection callbacks');
         }
-        onRejected({ kind, payload: payload.slice() });
+        this.#readHeld = readHeld;
+        this.#encodeEdge = encodeEdge;
+        this.#submit = submit;
+        this.#onRejected = onRejected;
+        this.#unsubscribe = actions.subscribe((event) => this.#onAction(event));
+        Object.freeze(this);
+    }
+
+    static #requireBytes(payload) {
+        if (!(payload instanceof Uint8Array)) {
+            throw new TypeError('Input payload must be a Uint8Array');
+        }
+    }
+
+    #onAction(event) {
+        if (this.#disposed) {
+            return;
+        }
+        const ENCODE = this.#encodeEdge;
+        const EDGE = ENCODE(event);
+        if (EDGE == null) {
+            this.flush();
+        } else {
+            this.command(EDGE);
+        }
+    }
+
+    #reject(kind, payload) {
+        const NOTIFY = this.#onRejected;
+        NOTIFY({ kind, payload: payload.slice() });
         return false;
     }
 
-    function flush() {
-        if (disposed) {
+    #send(kind, payload) {
+        const SUBMIT = this.#submit;
+        return SUBMIT(payload) === true || this.#reject(kind, payload);
+    }
+
+    // Public operations also work as standalone callbacks on the frozen handle.
+    flush = () => {
+        if (this.#disposed) {
             return false;
         }
-        const PAYLOAD = readHeld();
-        requireBytes(PAYLOAD);
-        if (last?.length === PAYLOAD.length && last.every((value, index) => value === PAYLOAD[index])) {
+        const READ_HELD = this.#readHeld;
+        const PAYLOAD = READ_HELD();
+        MultiplayerInputBridge.#requireBytes(PAYLOAD);
+        if (this.#last?.length === PAYLOAD.length && this.#last.every((value, index) => value === PAYLOAD[index])) {
             return true;
         }
         const COPY = PAYLOAD.slice();
-        if (!send('held', PAYLOAD)) {
+        if (!this.#send('held', PAYLOAD)) {
             return false;
         }
-        last = COPY;
+        this.#last = COPY;
         return true;
-    }
+    };
 
-    function command(payload) {
-        if (disposed) {
+    command = (payload) => {
+        if (this.#disposed) {
             return false;
         }
-        requireBytes(payload);
-        if (!flush()) {
-            onRejected({ kind: 'edge', payload: payload.slice() });
-            return false;
+        MultiplayerInputBridge.#requireBytes(payload);
+        if (!this.flush()) {
+            return this.#reject('edge', payload);
         }
-        return send('edge', payload);
-    }
+        return this.#send('edge', payload);
+    };
 
-    const UNSUBSCRIBE = actions.subscribe((event) => {
-        if (disposed) {
-            return;
+    dispose = () => {
+        if (!this.#disposed) {
+            this.#disposed = true;
+            const UNSUBSCRIBE = this.#unsubscribe;
+            UNSUBSCRIBE();
+            this.#last = null;
         }
-        const EDGE = encodeEdge(event);
-        if (EDGE == null) {
-            flush();
-        } else {
-            command(EDGE);
-        }
-    });
-
-    return Object.freeze({
-        flush,
-        command,
-        dispose() {
-            if (!disposed) {
-                disposed = true;
-                UNSUBSCRIBE();
-                last = null;
-            }
-        },
-    });
+    };
 }

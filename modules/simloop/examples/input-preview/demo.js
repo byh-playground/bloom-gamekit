@@ -5,6 +5,30 @@ import { PresentationRuntime, RenderObject } from '../../../../dist/interpolatio
 import { LocalInputPreview, createLoop } from '../../../../dist/simloop.js';
 import { createSession, profiles } from '../../../../dist/rollback.js';
 import { hashBytes } from '../../../../dist/deterministic.js';
+
+class SimloopDemo {
+    static stepUnit(unit, input, commands = []) {
+        const AXIS = input[0] === 1 ? -1 : input[0] === 2 ? 1 : 0;
+        if (AXIS) {
+            unit.direction = AXIS;
+        }
+        unit.x += AXIS * 20;
+        if (commands.some((c) => c.payload[0] === 1)) {
+            unit.x += unit.direction * 22;
+            unit.roll.progress = 0.01;
+            unit.flash = 1;
+        } else {
+            unit.roll.progress = (unit.roll.progress + 0.18) % 1;
+            unit.flash = Math.max(0, unit.flash - 0.2);
+        }
+        if (unit.x < 24 || unit.x > 696) {
+            unit.x = Math.max(24, Math.min(696, unit.x));
+            unit.direction *= -1;
+            unit.flash = 1;
+        }
+    }
+}
+
 const DT = 100,
     ENCODER = new TextEncoder(),
     DECODER = new TextDecoder();
@@ -35,44 +59,52 @@ class Unit extends RenderObject {
         r.fillRect(m.x + m.direction * 13 - 5.5, m.y - 20.5, 11, 3);
     }
 }
-function stepUnit(unit, input, commands = []) {
-    const AXIS = input[0] === 1 ? -1 : input[0] === 2 ? 1 : 0;
-    if (AXIS) {
-        unit.direction = AXIS;
-    }
-    unit.x += AXIS * 20;
-    if (commands.some((c) => c.payload[0] === 1)) {
-        unit.x += unit.direction * 22;
-        unit.roll.progress = 0.01;
-        unit.flash = 1;
-    } else {
-        unit.roll.progress = (unit.roll.progress + 0.18) % 1;
-        unit.flash = Math.max(0, unit.flash - 0.2);
-    }
-    if (unit.x < 24 || unit.x > 696) {
-        unit.x = Math.max(24, Math.min(696, unit.x));
-        unit.direction *= -1;
-        unit.flash = 1;
-    }
+
+export function startInputPreviewDemo(canvas, status, ...args) {
+    return new InputPreviewDemo().open(canvas, status, ...args);
 }
-export function startInputPreviewDemo(canvas, status) {
-    const DEVICE = new WebGLDevice(canvas, {
+class InputPreviewDemo {
+    #status;
+    #device;
+    #renderer;
+    #camera;
+    #actions;
+    #input;
+    #unit;
+    #remote;
+    #presentation;
+    #preview;
+    #session;
+    #loop;
+    #disposed;
+    #enabled;
+    #frames;
+    #pose;
+    #captureSequence;
+    #worldTick;
+    #forkCreates;
+    #forkRestores;
+    #continuationKey;
+    open(canvas, status) {
+        const OWNER = this;
+        this.#status = status;
+
+        this.#device = new WebGLDevice(canvas, {
             antialias: false,
             preserveDrawingBuffer: true,
-        }),
-        RENDERER = new VectorContext(DEVICE),
-        // World units are the canvas attribute pixels, centered in the CSS box like the authored layout.
-        CAMERA = new CameraViewport({
+        });
+        this.#renderer = new VectorContext(this.#device);
+        this.#camera = new CameraViewport({
             width: canvas.clientWidth,
             height: canvas.clientHeight,
             dpr: devicePixelRatio || 1,
             x: canvas.width / 2,
             y: canvas.height / 2,
         }).resizeCanvas(canvas);
-    const ACTIONS = new ActionState(),
-        INPUT = createDOMInput({
+        this.#actions = new ActionState();
+        this.#input = createDOMInput({
             target: canvas,
-            state: ACTIONS,
+            state: this.#actions,
             keys: {
                 KeyA: 'left',
                 ArrowLeft: 'left',
@@ -81,53 +113,88 @@ export function startInputPreviewDemo(canvas, status) {
                 Space: 'roll',
             },
         });
-    let unit;
-    let remote;
-    let presentation;
-    let preview;
-    let session;
-    let loop;
-    let disposed = false;
-    let enabled = true;
-    let frames = 0;
-    let pose = {};
-    let captureSequence = 0;
-    let worldTick = 0;
-    let forkCreates = 0;
-    let forkRestores = 0;
-    const SNAPSHOT = () =>
+
+        this.#disposed = false;
+        this.#enabled = true;
+        this.#frames = 0;
+        this.#pose = {};
+        this.#captureSequence = 0;
+        this.#worldTick = 0;
+        this.#forkCreates = 0;
+        this.#forkRestores = 0;
+
+        this.#continuationKey = 'remote-inputs:stable';
+
+        this.#start();
+        return {
+            renderer: this.#renderer,
+            get presentation() {
+                return OWNER.#presentation;
+            },
+            get preview() {
+                return OWNER.#preview;
+            },
+            get session() {
+                return OWNER.#session;
+            },
+            get diagnostics() {
+                return {
+                    authorityX: OWNER.#unit.x,
+                    displayedX: OWNER.#pose.x,
+                    displayFlash: OWNER.#pose.flash,
+                    remoteX: OWNER.#remote.x,
+                    authorityTick: OWNER.#session.tick,
+                    authorityHash: hashBytes(OWNER.#snapshot()),
+                    frames: OWNER.#frames,
+                    pending: OWNER.#preview.pendingCount,
+                    forkCreates: OWNER.#forkCreates,
+                    forkRestores: OWNER.#forkRestores,
+                    metrics: OWNER.#preview.metrics,
+                    presentationMetrics: OWNER.#presentation.previewMetrics,
+                    confirmedCommandSequence: OWNER.#session.localInputState.executedCommandSequence,
+                };
+            },
+            setPreview: this.#setPreview,
+            forceCollision: this.#forceCollision,
+            clockGap: this.#clockGap,
+            restart: this.#restart,
+            dispose: this.#dispose,
+        };
+    }
+    #snapshot = () =>
         ENCODER.encode(
             JSON.stringify({
-                unit,
-                tick: worldTick,
+                unit: this.#unit,
+                tick: this.#worldTick,
             }),
         );
-    const CONTINUATION_KEY = 'remote-inputs:stable';
-    const CHECKPOINT = (mode) =>
-        preview.reconcile({
-            snapshot: SNAPSHOT(),
-            input: session.localInputState.replayInput ?? session.localInputState.executedInput,
+    #checkpoint(mode) {
+        return this.#preview.reconcile({
+            snapshot: this.#snapshot(),
+            input: this.#session.localInputState.replayInput ?? this.#session.localInputState.executedInput,
             revision: 0,
-            tick: session.tick,
+            tick: this.#session.tick,
             epoch: 0,
-            continuationKey: CONTINUATION_KEY,
+            continuationKey: this.#continuationKey,
             timeMs: performance.now(),
             mode,
-            confirmedCommandSequence: session.localInputState.executedCommandSequence,
+            confirmedCommandSequence: this.#session.localInputState.executedCommandSequence,
         });
-    function start() {
-        unit = new Unit([0.25, 0.55, 1, 1]);
-        remote = new Unit([0.9, 0.25, 0.25, 1]);
-        remote.x = 575;
-        remote.y = 150;
-        captureSequence = 0;
-        worldTick = 0;
-        presentation = new PresentationRuntime({
+    }
+    #start = () => {
+        const OWNER = this;
+        this.#unit = new Unit([0.25, 0.55, 1, 1]);
+        this.#remote = new Unit([0.9, 0.25, 0.25, 1]);
+        this.#remote.x = 575;
+        this.#remote.y = 150;
+        this.#captureSequence = 0;
+        this.#worldTick = 0;
+        this.#presentation = new PresentationRuntime({
             stepMs: DT,
             snapDistance: 180,
         });
         const ADAPTER = {
-            saveInto: (out) => out.write(SNAPSHOT()),
+            saveInto: (out) => out.write(this.#snapshot()),
             validateSnapshot(bytes) {
                 try {
                     const DATA = JSON.parse(DECODER.decode(bytes)),
@@ -146,18 +213,18 @@ export function startInputPreviewDemo(canvas, status) {
             },
             load(bytes) {
                 const DATA = JSON.parse(DECODER.decode(bytes));
-                Object.assign(unit, DATA.unit);
-                worldTick = DATA.tick;
+                Object.assign(OWNER.#unit, DATA.unit);
+                OWNER.#worldTick = DATA.tick;
             },
             step(frame) {
-                if (frame.tick !== worldTick) {
+                if (frame.tick !== OWNER.#worldTick) {
                     throw Error('Authority tick boundary');
                 }
-                stepUnit(unit, frame.inputs[0].input, frame.inputs[0].commands);
-                worldTick++;
+                SimloopDemo.stepUnit(OWNER.#unit, frame.inputs[0].input, frame.inputs[0].commands);
+                OWNER.#worldTick++;
             },
         };
-        session = createSession({
+        this.#session = createSession({
             players: ['local'],
             localPlayerId: 'local',
             sessionId: 'preview',
@@ -182,15 +249,15 @@ export function startInputPreviewDemo(canvas, status) {
             {
                 id: 'local',
                 generation: 0,
-                source: unit,
+                source: this.#unit,
             },
             {
                 id: 'remote',
                 generation: 0,
-                source: remote,
+                source: this.#remote,
             },
         ];
-        presentation.capture(
+        this.#presentation.capture(
             {
                 revision: 0,
                 sequence: 0,
@@ -199,20 +266,20 @@ export function startInputPreviewDemo(canvas, status) {
             },
             performance.now(),
         );
-        preview = new LocalInputPreview({
-            presentation,
+        this.#preview = new LocalInputPreview({
+            presentation: this.#presentation,
             isActive: (fork) => fork.unit.flash > 0,
             stepMs: DT,
             maxPendingInputs: 8,
             maxFutureTicks: 8,
             maxAgeMs: 1500,
-            captureSnapshot: SNAPSHOT,
+            captureSnapshot: this.#snapshot,
             createFork: (bytes) => {
-                forkCreates++;
+                this.#forkCreates++;
                 const FORK = new Unit([0.15, 1, 0.55, 1]);
                 let forkTick;
                 const RESTORE = (b) => {
-                    forkRestores++;
+                    this.#forkRestores++;
                     const DATA = JSON.parse(DECODER.decode(b));
                     Object.assign(FORK, DATA.unit);
                     forkTick = DATA.tick;
@@ -231,7 +298,7 @@ export function startInputPreviewDemo(canvas, status) {
                                 throw Error('Canonical command executed at wrong preview tick');
                             }
                         }
-                        stepUnit(FORK, bytes, ctx.commands);
+                        SimloopDemo.stepUnit(FORK, bytes, ctx.commands);
                         forkTick++;
                     },
                 };
@@ -244,15 +311,15 @@ export function startInputPreviewDemo(canvas, status) {
                 },
             ],
         });
-        CHECKPOINT('reset');
-        loop = createLoop({
-            session,
-            inputPreview: preview,
+        this.#checkpoint('reset');
+        this.#loop = createLoop({
+            session: this.#session,
+            inputPreview: this.#preview,
             getInput() {
-                const LEFT = ACTIONS.sample('left').held,
-                    RIGHT = ACTIONS.sample('right').held,
-                    ROLL = ACTIONS.sample('roll').pressed;
-                ACTIONS.consume();
+                const LEFT = OWNER.#actions.sample('left').held,
+                    RIGHT = OWNER.#actions.sample('right').held,
+                    ROLL = OWNER.#actions.sample('roll').pressed;
+                OWNER.#actions.consume();
                 return {
                     input: Uint8Array.of(LEFT === RIGHT ? 0 : LEFT ? 1 : 2),
                     commands: ROLL
@@ -263,7 +330,7 @@ export function startInputPreviewDemo(canvas, status) {
                           ]
                         : [],
                     predict: LEFT || RIGHT || ROLL,
-                    continuationKey: CONTINUATION_KEY,
+                    continuationKey: OWNER.#continuationKey,
                 };
             },
             onPreviewError: (error) => {
@@ -273,128 +340,98 @@ export function startInputPreviewDemo(canvas, status) {
                 if (result.status !== 'advanced') {
                     return;
                 }
-                presentation.capture(
+                OWNER.#presentation.capture(
                     {
                         revision: 0,
-                        sequence: ++captureSequence,
-                        timeMs: session.tick * DT,
+                        sequence: ++OWNER.#captureSequence,
+                        timeMs: OWNER.#session.tick * DT,
                         entities: ENTITIES(),
                     },
                     performance.now(),
                 );
-                const METADATA = session.localInputState;
-                const CONTINUED = preview.continueFromCheckpoint({
+                const METADATA = OWNER.#session.localInputState;
+                const CONTINUED = OWNER.#preview.continueFromCheckpoint({
                     input: METADATA.replayInput ?? METADATA.executedInput,
                     revision: 0,
-                    tick: session.tick,
+                    tick: OWNER.#session.tick,
                     epoch: METADATA.epoch,
-                    continuationKey: CONTINUATION_KEY,
+                    continuationKey: OWNER.#continuationKey,
                     timeMs: performance.now(),
                     confirmedCommandSequence: METADATA.executedCommandSequence ?? undefined,
                 });
                 if (!CONTINUED) {
-                    CHECKPOINT('continuous');
+                    OWNER.#checkpoint('continuous');
                 }
             },
             render() {
-                frames++;
+                OWNER.#frames++;
                 const NOW = performance.now();
-                RENDERER.beginFrame({ clearColor: [0.035, 0.07, 0.09, 1] });
-                CAMERA.applyToContext(RENDERER);
-                RENDERER.fillStyle = [0.25, 0.36, 0.4, 1];
-                RENDERER.fillRect(35, 114, 650, 2);
-                presentation.render(unit, RENDERER, NOW);
-                presentation.render(remote, RENDERER, NOW);
-                RENDERER.endFrame();
-                pose = presentation.modelFor(unit, NOW);
-                status.textContent = `authority tick=${session.tick} · x=${unit.x.toFixed(1)} · displayed=${pose.x.toFixed(1)} · pending=${preview.pendingCount} · preview=${enabled}`;
+                OWNER.#renderer.beginFrame({ clearColor: [0.035, 0.07, 0.09, 1] });
+                OWNER.#camera.applyToContext(OWNER.#renderer);
+                OWNER.#renderer.fillStyle = [0.25, 0.36, 0.4, 1];
+                OWNER.#renderer.fillRect(35, 114, 650, 2);
+                OWNER.#presentation.render(OWNER.#unit, OWNER.#renderer, NOW);
+                OWNER.#presentation.render(OWNER.#remote, OWNER.#renderer, NOW);
+                OWNER.#renderer.endFrame();
+                OWNER.#pose = OWNER.#presentation.modelFor(OWNER.#unit, NOW);
+                OWNER.#status.textContent = `authority tick=${OWNER.#session.tick} · x=${OWNER.#unit.x.toFixed(1)} · displayed=${OWNER.#pose.x.toFixed(1)} · pending=${OWNER.#preview.pendingCount} · preview=${OWNER.#enabled}`;
             },
         });
-        loop.start();
-    }
-    start();
-    return {
-        renderer: RENDERER,
-        get presentation() {
-            return presentation;
-        },
-        get preview() {
-            return preview;
-        },
-        get session() {
-            return session;
-        },
-        get diagnostics() {
-            return {
-                authorityX: unit.x,
-                displayedX: pose.x,
-                displayFlash: pose.flash,
-                remoteX: remote.x,
-                authorityTick: session.tick,
-                authorityHash: hashBytes(SNAPSHOT()),
-                frames,
-                pending: preview.pendingCount,
-                forkCreates,
-                forkRestores,
-                metrics: preview.metrics,
-                presentationMetrics: presentation.previewMetrics,
-                confirmedCommandSequence: session.localInputState.executedCommandSequence,
-            };
-        },
-        setPreview(value) {
-            enabled = !!value;
-            preview.setEnabled(enabled);
-            if (enabled) {
-                CHECKPOINT('reset');
-            }
-        },
-        forceCollision() {
-            unit.x = 695;
-            presentation.capture(
-                {
-                    revision: 0,
-                    sequence: ++captureSequence,
-                    timeMs: session.tick * DT,
-                    entities: [
-                        {
-                            id: 'local',
-                            generation: 0,
-                            source: unit,
-                        },
-                        {
-                            id: 'remote',
-                            generation: 0,
-                            source: remote,
-                        },
-                    ],
-                },
-                performance.now(),
-            );
-            CHECKPOINT('reset');
-        },
-        clockGap() {
-            loop.resetTiming(false);
-            preview.clockGap();
-        },
-        restart() {
-            loop.stop();
-            preview.dispose();
-            session.close();
-            start();
-        },
-        dispose() {
-            // The owner can be disposed explicitly before pagehide calls it again.
-            // Stop the loop while its preview is live; never clear a disposed preview.
-            if (disposed) {
-                return;
-            }
-            disposed = true;
-            loop.stop();
-            preview.dispose();
-            session.close();
-            INPUT.dispose();
-            RENDERER.dispose();
-            DEVICE.dispose();
-        },
+        this.#loop.start();
+    };
+    #setPreview = (value) => {
+        this.#enabled = !!value;
+        this.#preview.setEnabled(this.#enabled);
+        if (this.#enabled) {
+            this.#checkpoint('reset');
+        }
+    };
+    #forceCollision = () => {
+        this.#unit.x = 695;
+        this.#presentation.capture(
+            {
+                revision: 0,
+                sequence: ++this.#captureSequence,
+                timeMs: this.#session.tick * DT,
+                entities: [
+                    {
+                        id: 'local',
+                        generation: 0,
+                        source: this.#unit,
+                    },
+                    {
+                        id: 'remote',
+                        generation: 0,
+                        source: this.#remote,
+                    },
+                ],
+            },
+            performance.now(),
+        );
+        this.#checkpoint('reset');
+    };
+    #clockGap = () => {
+        this.#loop.resetTiming(false);
+        this.#preview.clockGap();
+    };
+    #restart = () => {
+        this.#loop.stop();
+        this.#preview.dispose();
+        this.#session.close();
+        this.#start();
+    };
+    #dispose = () => {
+        // The owner can be disposed explicitly before pagehide calls it again.
+        // Stop the loop while its preview is live; never clear a disposed preview.
+        if (this.#disposed) {
+            return;
+        }
+        this.#disposed = true;
+        this.#loop.stop();
+        this.#preview.dispose();
+        this.#session.close();
+        this.#input.dispose();
+        this.#renderer.dispose();
+        this.#device.dispose();
     };
 }

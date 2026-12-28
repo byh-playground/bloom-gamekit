@@ -1,88 +1,105 @@
-import { createSharedFrameWriter, createTransferFrameWriter } from './frame-lanes.js';
+import { SharedFrameWriter, TransferFrameWriter } from './frame-lanes.js';
 
 export const WIRE_VERSION = 2;
 
-export function readSimulationError(message) {
-    if (message.error instanceof Error) {
-        return message.error;
-    }
-    const ORIGINAL = message.original;
-    if (!ORIGINAL || typeof ORIGINAL.message !== 'string') {
-        return new Error('Simulation endpoint sent an invalid error');
-    }
-    // Engines that do not clone Error over postMessage can still retain the original diagnostics.
-    const ERROR = new Error(ORIGINAL.message);
-    ERROR.name = ORIGINAL.name;
-    if (ORIGINAL.stack) {
-        ERROR.stack = ORIGINAL.stack;
-    }
-    return ERROR;
-}
-
 /** One endpoint, owned by a worker or by its inline MessagePort. */
-export function bindSimulationEndpoint(port) {
-    let phase = 'new';
-    let writer;
-    let runtime;
-    let createRuntime;
-    let frameBoundary = 0;
-    let writingFrame = false;
-    const POST = (message, transfer) => port.postMessage(message, transfer ?? []);
-    const IO = Object.freeze({
-        publish(write) {
-            if (phase !== 'starting' && phase !== 'running') {
-                return false;
-            }
-            if (writingFrame) {
-                throw new Error('Cannot publish from a frame write callback');
-            }
-            writingFrame = true;
-            try {
-                return writer.publish(write, frameBoundary);
-            } finally {
-                writingFrame = false;
-            }
-        },
-        emit(event) {
-            if (phase === 'starting' || phase === 'running') {
-                POST({ kind: 'event', event });
-            }
-        },
-        emitFrameBoundary(event) {
-            if (phase !== 'starting' && phase !== 'running') {
-                return;
-            }
-            if (writingFrame) {
-                throw new Error('Emit a simulation frame boundary before writing the frame');
-            }
-            const NEXT = frameBoundary + 1;
-            if (!Number.isSafeInteger(NEXT)) {
-                throw new RangeError('Simulation frame boundary sequence exhausted');
-            }
-            POST({ kind: 'frame-boundary', event, boundary: NEXT });
-            frameBoundary = NEXT;
-        },
-    });
+export class SimulationEndpoint {
+    #phase = 'new';
+    #writer;
+    #runtime;
+    #createRuntime;
+    #frameBoundary = 0;
+    #writingFrame = false;
+    #port;
+    #io;
+    static readError(message) {
+        if (message.error instanceof Error) {
+            return message.error;
+        }
+        const ORIGINAL = message.original;
+        if (!ORIGINAL || typeof ORIGINAL.message !== 'string') {
+            return new Error('Simulation endpoint sent an invalid error');
+        }
+        // Engines that do not clone Error over postMessage can still retain the original diagnostics.
+        const ERROR = new Error(ORIGINAL.message);
+        ERROR.name = ORIGINAL.name;
+        if (ORIGINAL.stack) {
+            ERROR.stack = ORIGINAL.stack;
+        }
+        return ERROR;
+    }
 
-    function close() {
-        if (phase === 'closed') {
+    constructor(port) {
+        this.#port = port;
+        this.#io = Object.freeze({
+            publish: this.#publish,
+            emit: this.#emit,
+            emitFrameBoundary: this.#emitFrameBoundary,
+        });
+        port.onmessage = this.#receive;
+        port.onmessageerror = () => this.#fail(new Error('Simulation endpoint could not decode a message'));
+        // A static dependency can suspend module evaluation. Start the handshake only once the listener is live.
+        this.#post({ kind: 'boot', version: WIRE_VERSION });
+    }
+    #post(message, transfer = []) {
+        this.#port.postMessage(message, transfer);
+    }
+
+    #publish = (write) => {
+        if (this.#phase !== 'starting' && this.#phase !== 'running') {
+            return false;
+        }
+        if (this.#writingFrame) {
+            throw new Error('Cannot publish from a frame write callback');
+        }
+        this.#writingFrame = true;
+        try {
+            return this.#writer.publish(write, this.#frameBoundary);
+        } finally {
+            this.#writingFrame = false;
+        }
+    };
+    #emit = (event) => {
+        if (this.#phase === 'starting' || this.#phase === 'running') {
+            this.#post({ kind: 'event', event });
+        }
+    };
+    #emitFrameBoundary = (event) => {
+        if (this.#phase !== 'starting' && this.#phase !== 'running') {
             return;
         }
-        phase = 'closed';
-        port.onmessage = port.onmessageerror = null;
-        const ACTIVE = runtime;
-        runtime = null;
+        if (this.#writingFrame) {
+            throw new Error('Emit a simulation frame boundary before writing the frame');
+        }
+        const NEXT = this.#frameBoundary + 1;
+        if (!Number.isSafeInteger(NEXT)) {
+            throw new RangeError('Simulation frame boundary sequence exhausted');
+        }
+        this.#post({ kind: 'frame-boundary', event, boundary: NEXT });
+        this.#frameBoundary = NEXT;
+    };
+
+    close = () => {
+        if (this.#phase === 'closed') {
+            return;
+        }
+        this.#phase = 'closed';
+        this.#port.onmessage = this.#port.onmessageerror = null;
+        const ACTIVE = this.#runtime;
+        this.#runtime = null;
+        this.#writer = null;
+        this.#createRuntime = null;
         ACTIVE?.close?.();
-    }
-    function fail(error) {
+    };
+    #fail(error) {
         try {
-            close();
+            this.close();
         } finally {
             const ORIGINAL = error instanceof Error ? error : new Error(String(error), { cause: error });
             try {
-                POST({ kind: 'error', error: ORIGINAL });
+                this.#post({ kind: 'error', error: ORIGINAL });
             } catch {
-                POST({
+                this.#post({
                     kind: 'error',
                     original: { name: ORIGINAL.name, message: ORIGINAL.message, stack: ORIGINAL.stack },
                 });
@@ -90,66 +107,65 @@ export function bindSimulationEndpoint(port) {
         }
     }
 
-    port.onmessage = async ({ data }) => {
+    #receive = async ({ data }) => {
         try {
-            if (data?.kind === 'prepare' && phase === 'new') {
+            if (data?.kind === 'prepare' && this.#phase === 'new') {
                 if (data.version !== WIRE_VERSION) {
                     throw new Error('Simulation host version mismatch');
                 }
                 const PROBE = data.probe;
                 const CAN_TRANSFER = PROBE instanceof ArrayBuffer && PROBE.byteLength === 1;
                 if (CAN_TRANSFER) {
-                    POST({ kind: 'transfer-proof', probe: PROBE }, [PROBE]);
+                    this.#post({ kind: 'transfer-proof', probe: PROBE }, [PROBE]);
                     if (PROBE.byteLength !== 0) {
                         throw new Error('Simulation buffer transfer did not detach its worker');
                     }
                 } else if (PROBE !== null) {
                     throw new Error('Invalid simulation buffer probe');
                 }
-                writer = data.shared
-                    ? createSharedFrameWriter(data.shared)
-                    : createTransferFrameWriter(data.frameBytes, (buffer) => {
-                          POST({ kind: 'frame', buffer, boundary: frameBoundary }, CAN_TRANSFER ? [buffer] : []);
+                this.#writer = data.shared
+                    ? new SharedFrameWriter(data.shared)
+                    : new TransferFrameWriter(data.frameBytes, (buffer) => {
+                          this.#post(
+                              { kind: 'frame', buffer, boundary: this.#frameBoundary },
+                              CAN_TRANSFER ? [buffer] : [],
+                          );
                       });
-                phase = 'loading';
+                this.#phase = 'loading';
                 const MODULE = await import(data.runtimeModuleUrl);
-                if (phase !== 'loading') {
+                if (this.#phase !== 'loading') {
                     return;
                 }
-                createRuntime = MODULE.createSimulationRuntime;
-                if (typeof createRuntime !== 'function') {
+                this.#createRuntime = MODULE.createSimulationRuntime;
+                if (typeof this.#createRuntime !== 'function') {
                     throw new TypeError('Runtime module must export createSimulationRuntime');
                 }
-                phase = 'prepared';
-                POST({ kind: 'prepared', version: WIRE_VERSION });
-            } else if (data?.kind === 'start' && phase === 'prepared') {
-                phase = 'starting';
-                runtime = createRuntime(IO, data.init);
-                if (typeof runtime?.command !== 'function' || typeof runtime.close !== 'function') {
+                this.#phase = 'prepared';
+                this.#post({ kind: 'prepared', version: WIRE_VERSION });
+            } else if (data?.kind === 'start' && this.#phase === 'prepared') {
+                this.#phase = 'starting';
+                const CREATE_RUNTIME = this.#createRuntime;
+                this.#runtime = CREATE_RUNTIME(this.#io, data.init);
+                if (typeof this.#runtime?.command !== 'function' || typeof this.#runtime.close !== 'function') {
                     throw new TypeError('Simulation factory must synchronously return command and close methods');
                 }
-                phase = 'running';
-                POST({ kind: 'ready' });
-            } else if (data?.kind === 'command' && phase === 'running') {
-                runtime.command(data.command);
-            } else if (data?.kind === 'recycle' && phase === 'running') {
-                writer.release?.(data.buffer);
+                this.#phase = 'running';
+                this.#post({ kind: 'ready' });
+            } else if (data?.kind === 'command' && this.#phase === 'running') {
+                this.#runtime.command(data.command);
+            } else if (data?.kind === 'recycle' && this.#phase === 'running') {
+                this.#writer.release?.(data.buffer);
             } else if (data?.kind === 'close') {
-                close();
-                POST({ kind: 'closed' });
+                this.close();
+                this.#post({ kind: 'closed' });
             }
         } catch (error) {
-            if (phase !== 'closed' || data?.kind === 'close') {
-                fail(error);
+            if (this.#phase !== 'closed' || data?.kind === 'close') {
+                this.#fail(error);
             }
         }
     };
-    port.onmessageerror = () => fail(new Error('Simulation endpoint could not decode a message'));
-    // A static dependency can suspend module evaluation. Start the handshake only once the listener is live.
-    POST({ kind: 'boot', version: WIRE_VERSION });
-    return close;
 }
-
 export function installSimulationWorker() {
     if (
         typeof globalThis.DedicatedWorkerGlobalScope !== 'function' ||
@@ -157,5 +173,5 @@ export function installSimulationWorker() {
     ) {
         throw new Error('Install the simulation endpoint in a dedicated worker');
     }
-    bindSimulationEndpoint(globalThis);
+    new SimulationEndpoint(globalThis);
 }

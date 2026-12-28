@@ -155,228 +155,268 @@ export const DEFAULT_ICE = Object.freeze([
     },
 ]);
 /** Signaler is-a routing adapter: send(to,message), subscribe(handler), id. */
-export function createWebRTCPeer({
-    initiator = false,
-    signaler,
-    remoteId,
-    rtcConfig = {
-        iceServers: DEFAULT_ICE,
-    },
-    timeoutMs = 20000,
-    RTCPeerConnectionImpl: rTCPeerConnectionImpl = globalThis.RTCPeerConnection,
-    onStatus = () => {},
-    signal,
-} = {}) {
-    if (signal?.aborted) {
-        return Promise.reject(new Error('connection aborted'));
-    }
-    if (
-        typeof rTCPeerConnectionImpl !== 'function' ||
-        typeof signaler?.send !== 'function' ||
-        typeof signaler.subscribe !== 'function' ||
-        !remoteId
-    ) {
-        return Promise.reject(new TypeError('WebRTC and Signaler capabilities required'));
-    }
-    // Explicit opt-in is required for caller supplied TURN; defaults contain STUN only.
-    let pc;
-    try {
-        integer(timeoutMs, 'timeoutMs', 1, 120000);
-        pc = new rTCPeerConnectionImpl(rtcConfig);
-    } catch (error) {
-        return Promise.reject(error);
-    }
-    let inputChannel;
-    let controlChannel;
-    let transport;
-    let unsubscribe;
-    let timer;
-    let disposed = false;
-    let settled = false;
-    let chain = Promise.resolve();
-    const EARLY_ICE = [],
-        ICE_BATCH = [];
-    let iceTimer;
-    const STATUS = (value) => {
+export function createWebRTCPeer(...args) {
+    return new WebRTCPeer().open(...args);
+}
+class WebRTCPeer {
+    #signaler;
+    #remoteId;
+    #onStatus;
+    #signal;
+    #pc;
+    #inputChannel;
+    #controlChannel;
+    #transport;
+    #unsubscribe;
+    #timer;
+    #disposed;
+    #settled;
+    #earlyIce;
+    #iceBatch;
+    #iceTimer;
+    #resolve;
+    #reject;
+    #result;
+    open({
+        initiator = false,
+        signaler,
+        remoteId,
+        rtcConfig = {
+            iceServers: DEFAULT_ICE,
+        },
+        timeoutMs = 20000,
+        RTCPeerConnectionImpl: rTCPeerConnectionImpl = globalThis.RTCPeerConnection,
+        onStatus = () => {},
+        signal,
+    } = {}) {
+        this.#signaler = signaler;
+        this.#remoteId = remoteId;
+        this.#onStatus = onStatus;
+        this.#signal = signal;
+
+        if (this.#signal?.aborted) {
+            return Promise.reject(new Error('connection aborted'));
+        }
+        if (
+            typeof rTCPeerConnectionImpl !== 'function' ||
+            typeof this.#signaler?.send !== 'function' ||
+            typeof this.#signaler.subscribe !== 'function' ||
+            !this.#remoteId
+        ) {
+            return Promise.reject(new TypeError('WebRTC and Signaler capabilities required'));
+        }
+        // Explicit opt-in is required for caller supplied TURN; defaults contain STUN only.
+
         try {
-            onStatus(value);
+            integer(timeoutMs, 'timeoutMs', 1, 120000);
+            this.#pc = new rTCPeerConnectionImpl(rtcConfig);
+        } catch (error) {
+            return Promise.reject(error);
+        }
+
+        this.#disposed = false;
+        this.#settled = false;
+        let chain = Promise.resolve();
+        this.#earlyIce = [];
+        this.#iceBatch = [];
+
+        this.#result = new Promise((yes, no) => {
+            this.#resolve = yes;
+            this.#reject = no;
+        });
+
+        this.#signal?.addEventListener('abort', this.#close, {
+            once: true,
+        });
+
+        this.#pc.addEventListener('datachannel', (event) => this.#channel(event.channel));
+
+        this.#pc.addEventListener('icecandidate', (event) => {
+            if (this.#disposed) {
+                return;
+            }
+            if (event.candidate) {
+                if (this.#iceBatch.length >= 128) {
+                    this.#fail(new RangeError('ICE candidate batch capacity'));
+                    return;
+                }
+                this.#iceBatch.push(event.candidate.toJSON());
+                clearTimeout(this.#iceTimer);
+                this.#iceTimer = setTimeout(this.#flushCandidates, 100);
+            } else {
+                this.#flushCandidates();
+            }
+        });
+        this.#pc.addEventListener('connectionstatechange', () => {
+            this.#transport?.setConnectionState(this.#pc.connectionState);
+            this.#status({
+                type: 'connection-state',
+                state: this.#pc.connectionState,
+            });
+            if (this.#pc.connectionState === 'failed') {
+                this.#fail(new Error('P2P connection failed; no automatic TURN fallback'));
+            }
+        });
+
+        this.#unsubscribe = this.#signaler.subscribe((event) => {
+            if (
+                this.#disposed ||
+                event.from !== this.#remoteId ||
+                (event.to !== this.#signaler.id && event.to !== '*')
+            ) {
+                return;
+            }
+            const MESSAGE = event.message;
+            chain = chain
+                .then(async () => {
+                    if (this.#disposed) {
+                        return;
+                    }
+                    if (MESSAGE?.type === 'offer' && !initiator && !this.#pc.remoteDescription) {
+                        await this.#pc.setRemoteDescription(MESSAGE.description);
+                        await this.#flushIce();
+                        await this.#pc.setLocalDescription(await this.#pc.createAnswer());
+                        await this.#send({
+                            type: 'answer',
+                            description: this.#pc.localDescription.toJSON(),
+                        });
+                    } else if (MESSAGE?.type === 'answer' && initiator && !this.#pc.remoteDescription) {
+                        await this.#pc.setRemoteDescription(MESSAGE.description);
+                        await this.#flushIce();
+                    } else if (MESSAGE?.type === 'ice') {
+                        const CANDIDATES = MESSAGE.candidates ?? (MESSAGE.candidate ? [MESSAGE.candidate] : []);
+                        if (!Array.isArray(CANDIDATES) || CANDIDATES.length > 128) {
+                            throw new RangeError('ICE candidate batch');
+                        }
+                        for (const CANDIDATE of CANDIDATES) {
+                            if (this.#pc.remoteDescription) {
+                                await this.#pc.addIceCandidate(CANDIDATE);
+                            } else if (this.#earlyIce.length < 128) {
+                                this.#earlyIce.push(CANDIDATE);
+                            } else {
+                                throw new RangeError('ICE queue capacity');
+                            }
+                        }
+                    } else if (MESSAGE?.type === 'bye') {
+                        this.#close();
+                    }
+                })
+                .catch(this.#fail);
+        });
+        this.#timer = setTimeout(
+            () => this.#fail(new Error('P2P connection timeout')),
+            integer(timeoutMs, 'timeoutMs', 1, 120000),
+        );
+        if (initiator) {
+            this.#channel(
+                this.#pc.createDataChannel('inputs', {
+                    ordered: false,
+                    maxRetransmits: 0,
+                }),
+            );
+            this.#channel(
+                this.#pc.createDataChannel('control', {
+                    ordered: true,
+                }),
+            );
+            chain = chain
+                .then(async () => {
+                    await this.#pc.setLocalDescription(await this.#pc.createOffer());
+                    await this.#send({
+                        type: 'offer',
+                        description: this.#pc.localDescription.toJSON(),
+                    });
+                })
+                .catch(this.#fail);
+        }
+        return this.#result;
+    }
+    #status(value) {
+        try {
+            (0, this.#onStatus)(value);
         } catch {
             /* Observer only. */
         }
-    };
-    let resolve;
-    let reject;
-    const RESULT = new Promise((yes, no) => {
-        resolve = yes;
-        reject = no;
-    });
-    const CLOSE = () => {
-        if (disposed) {
+    }
+    #close = () => {
+        if (this.#disposed) {
             return;
         }
-        disposed = true;
-        clearTimeout(timer);
-        clearTimeout(iceTimer);
-        unsubscribe?.();
-        signal?.removeEventListener('abort', CLOSE);
-        transport?.close();
-        pc.close();
-        if (!settled) {
-            settled = true;
-            reject(new Error('WebRTC connection closed'));
+        this.#disposed = true;
+        clearTimeout(this.#timer);
+        clearTimeout(this.#iceTimer);
+        this.#unsubscribe?.();
+        this.#signal?.removeEventListener('abort', this.#close);
+        this.#transport?.close();
+        this.#pc.close();
+        if (!this.#settled) {
+            this.#settled = true;
+            this.#reject(new Error('WebRTC connection closed'));
         }
     };
-    const FAIL = (error) => {
-        STATUS({
+    #fail = (error) => {
+        this.#status({
             type: 'connection-error',
             error,
         });
-        if (!settled) {
-            settled = true;
-            reject(error);
+        if (!this.#settled) {
+            this.#settled = true;
+            this.#reject(error);
         }
-        CLOSE();
+        this.#close();
     };
-    signal?.addEventListener('abort', CLOSE, {
-        once: true,
-    });
-    const SEND = (message) => Promise.resolve(signaler.send(remoteId, message));
-    const MAYBE_READY = () => {
-        if (disposed || settled || inputChannel?.readyState !== 'open' || controlChannel?.readyState !== 'open') {
+    #send(message) {
+        return Promise.resolve(this.#signaler.send(this.#remoteId, message));
+    }
+    #maybeReady = () => {
+        if (
+            this.#disposed ||
+            this.#settled ||
+            this.#inputChannel?.readyState !== 'open' ||
+            this.#controlChannel?.readyState !== 'open'
+        ) {
             return;
         }
-        clearTimeout(timer);
-        settled = true;
-        transport = new WebRTCTransport({
-            inputChannel,
-            controlChannel,
+        clearTimeout(this.#timer);
+        this.#settled = true;
+        this.#transport = new WebRTCTransport({
+            inputChannel: this.#inputChannel,
+            controlChannel: this.#controlChannel,
         });
-        STATUS({
+        this.#status({
             type: 'connected',
         });
-        resolve({
-            transport,
-            peerConnection: pc,
-            close: CLOSE,
+        this.#resolve({
+            transport: this.#transport,
+            peerConnection: this.#pc,
+            close: this.#close,
         });
     };
-    const CHANNEL = (value) => {
-        if (value.label === 'inputs' && !inputChannel) {
-            inputChannel = value;
-        } else if (value.label === 'control' && !controlChannel) {
-            controlChannel = value;
+    #channel(value) {
+        if (value.label === 'inputs' && !this.#inputChannel) {
+            this.#inputChannel = value;
+        } else if (value.label === 'control' && !this.#controlChannel) {
+            this.#controlChannel = value;
         } else {
             value.close();
             return;
         }
-        value.addEventListener('open', MAYBE_READY);
-        MAYBE_READY();
-    };
-    pc.addEventListener('datachannel', (event) => CHANNEL(event.channel));
-    const FLUSH_CANDIDATES = () => {
-        clearTimeout(iceTimer);
-        if (disposed || !ICE_BATCH.length) {
-            return;
-        }
-        SEND({
-            type: 'ice',
-            candidates: ICE_BATCH.splice(0),
-        }).catch(FAIL);
-    };
-    pc.addEventListener('icecandidate', (event) => {
-        if (disposed) {
-            return;
-        }
-        if (event.candidate) {
-            if (ICE_BATCH.length >= 128) {
-                FAIL(new RangeError('ICE candidate batch capacity'));
-                return;
-            }
-            ICE_BATCH.push(event.candidate.toJSON());
-            clearTimeout(iceTimer);
-            iceTimer = setTimeout(FLUSH_CANDIDATES, 100);
-        } else {
-            FLUSH_CANDIDATES();
-        }
-    });
-    pc.addEventListener('connectionstatechange', () => {
-        transport?.setConnectionState(pc.connectionState);
-        STATUS({
-            type: 'connection-state',
-            state: pc.connectionState,
-        });
-        if (pc.connectionState === 'failed') {
-            FAIL(new Error('P2P connection failed; no automatic TURN fallback'));
-        }
-    });
-    const FLUSH_ICE = async () => {
-        while (EARLY_ICE.length) {
-            await pc.addIceCandidate(EARLY_ICE.shift());
-        }
-    };
-    unsubscribe = signaler.subscribe((event) => {
-        if (disposed || event.from !== remoteId || (event.to !== signaler.id && event.to !== '*')) {
-            return;
-        }
-        const MESSAGE = event.message;
-        chain = chain
-            .then(async () => {
-                if (disposed) {
-                    return;
-                }
-                if (MESSAGE?.type === 'offer' && !initiator && !pc.remoteDescription) {
-                    await pc.setRemoteDescription(MESSAGE.description);
-                    await FLUSH_ICE();
-                    await pc.setLocalDescription(await pc.createAnswer());
-                    await SEND({
-                        type: 'answer',
-                        description: pc.localDescription.toJSON(),
-                    });
-                } else if (MESSAGE?.type === 'answer' && initiator && !pc.remoteDescription) {
-                    await pc.setRemoteDescription(MESSAGE.description);
-                    await FLUSH_ICE();
-                } else if (MESSAGE?.type === 'ice') {
-                    const CANDIDATES = MESSAGE.candidates ?? (MESSAGE.candidate ? [MESSAGE.candidate] : []);
-                    if (!Array.isArray(CANDIDATES) || CANDIDATES.length > 128) {
-                        throw new RangeError('ICE candidate batch');
-                    }
-                    for (const CANDIDATE of CANDIDATES) {
-                        if (pc.remoteDescription) {
-                            await pc.addIceCandidate(CANDIDATE);
-                        } else if (EARLY_ICE.length < 128) {
-                            EARLY_ICE.push(CANDIDATE);
-                        } else {
-                            throw new RangeError('ICE queue capacity');
-                        }
-                    }
-                } else if (MESSAGE?.type === 'bye') {
-                    CLOSE();
-                }
-            })
-            .catch(FAIL);
-    });
-    timer = setTimeout(() => FAIL(new Error('P2P connection timeout')), integer(timeoutMs, 'timeoutMs', 1, 120000));
-    if (initiator) {
-        CHANNEL(
-            pc.createDataChannel('inputs', {
-                ordered: false,
-                maxRetransmits: 0,
-            }),
-        );
-        CHANNEL(
-            pc.createDataChannel('control', {
-                ordered: true,
-            }),
-        );
-        chain = chain
-            .then(async () => {
-                await pc.setLocalDescription(await pc.createOffer());
-                await SEND({
-                    type: 'offer',
-                    description: pc.localDescription.toJSON(),
-                });
-            })
-            .catch(FAIL);
+        value.addEventListener('open', this.#maybeReady);
+        this.#maybeReady();
     }
-    return RESULT;
+    #flushCandidates = () => {
+        clearTimeout(this.#iceTimer);
+        if (this.#disposed || !this.#iceBatch.length) {
+            return;
+        }
+        this.#send({
+            type: 'ice',
+            candidates: this.#iceBatch.splice(0),
+        }).catch(this.#fail);
+    };
+    async #flushIce() {
+        while (this.#earlyIce.length) {
+            await this.#pc.addIceCandidate(this.#earlyIce.shift());
+        }
+    }
 }

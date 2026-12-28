@@ -13,148 +13,159 @@
 //   그 문자열이 디싱크 해시 입력으로 그대로 쓰입니다
 // 함수·심볼·행동 있는 클래스 인스턴스·WeakMap은 지원하지 않습니다.
 
-const TAG = '$';
-
-function isPlainObject(value) {
-    if (!value || typeof value !== 'object') {
-        return false;
+class GraphCodec {
+    static isPlainObject(value) {
+        if (!value || typeof value !== 'object') {
+            return false;
+        }
+        const PROTO = Object.getPrototypeOf(value);
+        return PROTO === Object.prototype || PROTO === null;
     }
-    const PROTO = Object.getPrototypeOf(value);
-    return PROTO === Object.prototype || PROTO === null;
-}
 
-export function encodeStateGraph(root, { transform } = {}) {
-    const IDS = new Map();
-    let nextId = 0;
+    static encodeStateGraph(root, { transform } = {}) {
+        const IDS = new Map();
+        let nextId = 0;
 
-    function encode(value) {
-        if (value === undefined) {
-            return { [TAG]: 'u' };
-        }
-        if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-            return value;
-        }
-        if (typeof value === 'number') {
-            if (Number.isFinite(value)) {
+        function encode(value) {
+            if (value === undefined) {
+                return { [TAG]: 'u' };
+            }
+            if (value === null || typeof value === 'string' || typeof value === 'boolean') {
                 return value;
             }
-            return { [TAG]: 'n', v: Number.isNaN(value) ? 'NaN' : value > 0 ? 'Inf' : '-Inf' };
-        }
-        if (typeof value !== 'object') {
-            throw new TypeError('State graph cannot encode ' + typeof value);
-        }
-        const KNOWN = IDS.get(value);
-        if (KNOWN !== undefined) {
-            return { [TAG]: 'r', id: KNOWN };
-        }
-        const ID = nextId++;
-        IDS.set(value, ID);
-        if (Array.isArray(value)) {
-            return { [TAG]: 'a', id: ID, items: value.map(encode) };
-        }
-        if (value instanceof Map) {
-            return {
-                [TAG]: 'm',
-                id: ID,
-                entries: Array.from(value, ([key, entry]) => [encode(key), encode(entry)]),
-            };
-        }
-        if (value instanceof Set) {
-            return { [TAG]: 's', id: ID, items: Array.from(value, encode) };
-        }
-        if (!isPlainObject(value)) {
-            throw new TypeError('State graph only encodes plain objects, arrays, Maps, Sets');
-        }
-        // 선택적 객체 치환(동일성은 원본 객체 기준): 복원이 재구축할 필드를 뺍니다.
-        const SOURCE = transform ? transform(value) : value;
-        const FIELDS = {};
-        for (const KEY of Object.keys(SOURCE).sort()) {
-            if (KEY === TAG) {
-                throw new TypeError('State graph field name "$" is reserved');
+            if (typeof value === 'number') {
+                if (Number.isFinite(value)) {
+                    return value;
+                }
+                return { [TAG]: 'n', v: Number.isNaN(value) ? 'NaN' : value > 0 ? 'Inf' : '-Inf' };
             }
-            FIELDS[KEY] = encode(SOURCE[KEY]);
+            if (typeof value !== 'object') {
+                throw new TypeError('State graph cannot encode ' + typeof value);
+            }
+            const KNOWN = IDS.get(value);
+            if (KNOWN !== undefined) {
+                return { [TAG]: 'r', id: KNOWN };
+            }
+            const ID = nextId++;
+            IDS.set(value, ID);
+            if (Array.isArray(value)) {
+                return { [TAG]: 'a', id: ID, items: value.map(encode) };
+            }
+            if (value instanceof Map) {
+                return {
+                    [TAG]: 'm',
+                    id: ID,
+                    entries: Array.from(value, ([key, entry]) => [encode(key), encode(entry)]),
+                };
+            }
+            if (value instanceof Set) {
+                return { [TAG]: 's', id: ID, items: Array.from(value, encode) };
+            }
+            if (!GraphCodec.isPlainObject(value)) {
+                throw new TypeError('State graph only encodes plain objects, arrays, Maps, Sets');
+            }
+            // 선택적 객체 치환(동일성은 원본 객체 기준): 복원이 재구축할 필드를 뺍니다.
+            const SOURCE = transform ? transform(value) : value;
+            const FIELDS = {};
+            for (const KEY of Object.keys(SOURCE).sort()) {
+                if (KEY === TAG) {
+                    throw new TypeError('State graph field name "$" is reserved');
+                }
+                FIELDS[KEY] = encode(SOURCE[KEY]);
+            }
+            return { [TAG]: 'o', id: ID, fields: FIELDS };
         }
-        return { [TAG]: 'o', id: ID, fields: FIELDS };
+
+        return encode(root);
     }
 
-    return encode(root);
-}
+    static decodeStateGraph(encoded) {
+        const NODES = new Map();
 
-export function decodeStateGraph(encoded) {
-    const NODES = new Map();
-
-    function decode(value) {
-        if (value === null || typeof value !== 'object') {
-            return value;
-        }
-        if (Array.isArray(value)) {
-            throw new TypeError('State graph arrays must be tagged');
-        }
-        const VALUE_TAG = value[TAG];
-        if (VALUE_TAG === undefined) {
-            const OUT = {};
-            for (const KEY of Object.keys(value)) {
-                OUT[KEY] = decode(value[KEY]);
+        function decode(value) {
+            if (value === null || typeof value !== 'object') {
+                return value;
             }
-            return OUT;
-        }
-        switch (VALUE_TAG) {
-            case 'u':
-                return undefined;
-            case 'n':
-                return value.v === 'NaN' ? NaN : value.v === 'Inf' ? Infinity : -Infinity;
-            case 'r': {
-                if (!NODES.has(value.id)) {
-                    throw new TypeError('State graph dangling reference');
-                }
-                return NODES.get(value.id);
+            if (Array.isArray(value)) {
+                throw new TypeError('State graph arrays must be tagged');
             }
-            case 'a': {
-                const OUT = [];
-                NODES.set(value.id, OUT);
-                for (const ITEM of value.items) {
-                    OUT.push(decode(ITEM));
-                }
-                return OUT;
-            }
-            case 'm': {
-                const OUT = new Map();
-                NODES.set(value.id, OUT);
-                for (const [KEY, ENTRY] of value.entries) {
-                    OUT.set(decode(KEY), decode(ENTRY));
-                }
-                return OUT;
-            }
-            case 's': {
-                const OUT = new Set();
-                NODES.set(value.id, OUT);
-                for (const ITEM of value.items) {
-                    OUT.add(decode(ITEM));
-                }
-                return OUT;
-            }
-            case 'o': {
+            const VALUE_TAG = value[TAG];
+            if (VALUE_TAG === undefined) {
                 const OUT = {};
-                NODES.set(value.id, OUT);
-                for (const KEY of Object.keys(value.fields)) {
-                    OUT[KEY] = decode(value.fields[KEY]);
+                for (const KEY of Object.keys(value)) {
+                    OUT[KEY] = decode(value[KEY]);
                 }
                 return OUT;
             }
-            default:
-                throw new TypeError('State graph unknown tag ' + VALUE_TAG);
+            switch (VALUE_TAG) {
+                case 'u':
+                    return undefined;
+                case 'n':
+                    return value.v === 'NaN' ? NaN : value.v === 'Inf' ? Infinity : -Infinity;
+                case 'r': {
+                    if (!NODES.has(value.id)) {
+                        throw new TypeError('State graph dangling reference');
+                    }
+                    return NODES.get(value.id);
+                }
+                case 'a': {
+                    const OUT = [];
+                    NODES.set(value.id, OUT);
+                    for (const ITEM of value.items) {
+                        OUT.push(decode(ITEM));
+                    }
+                    return OUT;
+                }
+                case 'm': {
+                    const OUT = new Map();
+                    NODES.set(value.id, OUT);
+                    for (const [KEY, ENTRY] of value.entries) {
+                        OUT.set(decode(KEY), decode(ENTRY));
+                    }
+                    return OUT;
+                }
+                case 's': {
+                    const OUT = new Set();
+                    NODES.set(value.id, OUT);
+                    for (const ITEM of value.items) {
+                        OUT.add(decode(ITEM));
+                    }
+                    return OUT;
+                }
+                case 'o': {
+                    const OUT = {};
+                    NODES.set(value.id, OUT);
+                    for (const KEY of Object.keys(value.fields)) {
+                        OUT[KEY] = decode(value.fields[KEY]);
+                    }
+                    return OUT;
+                }
+                default:
+                    throw new TypeError('State graph unknown tag ' + VALUE_TAG);
+            }
         }
+
+        return decode(encoded);
     }
 
-    return decode(encoded);
-}
+    // 정규 JSON: 정렬된 키와 안정적인 노드 id 덕에 같은 상태는 클라이언트마다
+    // 같은 문자열이 됩니다. 디싱크 해시 입력으로 씁니다.
+    static stringifyStateGraph(root, options) {
+        return JSON.stringify(GraphCodec.encodeStateGraph(root, options));
+    }
 
-// 정규 JSON: 정렬된 키와 안정적인 노드 id 덕에 같은 상태는 클라이언트마다
-// 같은 문자열이 됩니다. 디싱크 해시 입력으로 씁니다.
-export function stringifyStateGraph(root, options) {
-    return JSON.stringify(encodeStateGraph(root, options));
+    static parseStateGraph(text) {
+        return GraphCodec.decodeStateGraph(JSON.parse(text));
+    }
 }
-
-export function parseStateGraph(text) {
-    return decodeStateGraph(JSON.parse(text));
-}
+const ENCODE_STATE_GRAPH = GraphCodec.encodeStateGraph;
+const DECODE_STATE_GRAPH = GraphCodec.decodeStateGraph;
+const STRINGIFY_STATE_GRAPH = GraphCodec.stringifyStateGraph;
+const PARSE_STATE_GRAPH = GraphCodec.parseStateGraph;
+export {
+    ENCODE_STATE_GRAPH as encodeStateGraph,
+    DECODE_STATE_GRAPH as decodeStateGraph,
+    STRINGIFY_STATE_GRAPH as stringifyStateGraph,
+    PARSE_STATE_GRAPH as parseStateGraph,
+};
+const TAG = '$';

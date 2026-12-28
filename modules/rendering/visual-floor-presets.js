@@ -15,6 +15,59 @@
 // full-resolution post cost grows with DPR squared), low keeps tone mapping on an RGBA8 target,
 // high widens bloom and allows grain. Chromatic aberration stays 0 in every tier: it is a
 // per-hit parameter the game raises briefly, not a standing look.
+
+class VisualFloorPresets {
+    /**
+     * Pick the effective preset for a device, applying the visual-floor fallbacks.
+     * @param {object} device WebGLDevice (or a capability bag with the same fields).
+     * @param {boolean} [device.halfFloatRenderTargetsSupported] RGBA16F render-target support.
+     * @param {number} [device.maxTextures] Texture units; bloom resolve needs two.
+     * @param {object} [options]
+     * @param {'low'|'med'|'high'} [options.tier='med'] Requested tier; mobile default is med.
+     * @param {number} [options.width] CSS viewport width, for the backing-pixel cap.
+     * @param {number} [options.height] CSS viewport height, for the backing-pixel cap.
+     * @param {number} [options.devicePixelRatio=1] Native DPR before the tier cap.
+     * @param {object} [options.overrides] Game-owned values merged over the preset.
+     * @returns {object} A mutable copy: preset fields plus requestedTier and the capped dpr.
+     *     HDR fallbacks win over overrides, so the result is always constructible on this device.
+     */
+    static resolveVisualFloorPreset(device, { tier = 'med', width, height, devicePixelRatio = 1, overrides } = {}) {
+        if (!Object.hasOwn(VISUAL_FLOOR_QUALITY_PRESETS, tier)) {
+            throw new TypeError('Unknown visual floor quality tier: ' + tier);
+        }
+        if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
+            throw new RangeError('devicePixelRatio is out of range');
+        }
+        const HDR_SUPPORTED = Boolean(device?.halfFloatRenderTargetsSupported) && (device?.maxTextures ?? 0) >= 2;
+        let effective = tier;
+        if (effective !== 'low' && !HDR_SUPPORTED) {
+            effective = 'low';
+        }
+        if (effective === 'high' && Number.isFinite(width) && Number.isFinite(height)) {
+            const DPR = Math.min(devicePixelRatio, VISUAL_FLOOR_QUALITY_PRESETS.high.maxDpr);
+            if (width * height * DPR * DPR > MAX_HIGH_BACKING_PIXELS) {
+                effective = 'med';
+            }
+        }
+        const PRESET = { ...VISUAL_FLOOR_QUALITY_PRESETS[effective], ...(overrides ?? {}) };
+        PRESET.tier = effective;
+        PRESET.requestedTier = tier;
+        if (!HDR_SUPPORTED && PRESET.hdr) {
+            // An override cannot resurrect HDR the device cannot render; keep the floor constructible.
+            PRESET.hdr = false;
+            PRESET.bloomScale = 0;
+            PRESET.bloomIntensity = 0;
+        }
+        if (!PRESET.hdr) {
+            PRESET.bloomScale = 0;
+            PRESET.bloomIntensity = 0;
+        }
+        PRESET.dpr = Math.min(devicePixelRatio, PRESET.maxDpr);
+        return PRESET;
+    }
+}
+const RESOLVE_VISUAL_FLOOR_PRESET = VisualFloorPresets.resolveVisualFloorPreset;
+export { RESOLVE_VISUAL_FLOOR_PRESET as resolveVisualFloorPreset };
 export const VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
     low: Object.freeze({
         tier: 'low',
@@ -84,55 +137,3 @@ export const VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
 // Above this many backing pixels the resolve cost stops being a floor and starts being a budget
 // item, so high is capped at med (Phase 0 gate). The DPR cap still applies on top.
 const MAX_HIGH_BACKING_PIXELS = 2_500_000;
-
-/**
- * Pick the effective preset for a device, applying the visual-floor fallbacks.
- * @param {object} device WebGLDevice (or a capability bag with the same fields).
- * @param {boolean} [device.halfFloatRenderTargetsSupported] RGBA16F render-target support.
- * @param {number} [device.maxTextures] Texture units; bloom resolve needs two.
- * @param {object} [options]
- * @param {'low'|'med'|'high'} [options.tier='med'] Requested tier; mobile default is med.
- * @param {number} [options.width] CSS viewport width, for the backing-pixel cap.
- * @param {number} [options.height] CSS viewport height, for the backing-pixel cap.
- * @param {number} [options.devicePixelRatio=1] Native DPR before the tier cap.
- * @param {object} [options.overrides] Game-owned values merged over the preset.
- * @returns {object} A mutable copy: preset fields plus requestedTier and the capped dpr.
- *     HDR fallbacks win over overrides, so the result is always constructible on this device.
- */
-export function resolveVisualFloorPreset(
-    device,
-    { tier = 'med', width, height, devicePixelRatio = 1, overrides } = {},
-) {
-    if (!Object.hasOwn(VISUAL_FLOOR_QUALITY_PRESETS, tier)) {
-        throw new TypeError('Unknown visual floor quality tier: ' + tier);
-    }
-    if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
-        throw new RangeError('devicePixelRatio is out of range');
-    }
-    const HDR_SUPPORTED = Boolean(device?.halfFloatRenderTargetsSupported) && (device?.maxTextures ?? 0) >= 2;
-    let effective = tier;
-    if (effective !== 'low' && !HDR_SUPPORTED) {
-        effective = 'low';
-    }
-    if (effective === 'high' && Number.isFinite(width) && Number.isFinite(height)) {
-        const DPR = Math.min(devicePixelRatio, VISUAL_FLOOR_QUALITY_PRESETS.high.maxDpr);
-        if (width * height * DPR * DPR > MAX_HIGH_BACKING_PIXELS) {
-            effective = 'med';
-        }
-    }
-    const PRESET = { ...VISUAL_FLOOR_QUALITY_PRESETS[effective], ...(overrides ?? {}) };
-    PRESET.tier = effective;
-    PRESET.requestedTier = tier;
-    if (!HDR_SUPPORTED && PRESET.hdr) {
-        // An override cannot resurrect HDR the device cannot render; keep the floor constructible.
-        PRESET.hdr = false;
-        PRESET.bloomScale = 0;
-        PRESET.bloomIntensity = 0;
-    }
-    if (!PRESET.hdr) {
-        PRESET.bloomScale = 0;
-        PRESET.bloomIntensity = 0;
-    }
-    PRESET.dpr = Math.min(devicePixelRatio, PRESET.maxDpr);
-    return PRESET;
-}

@@ -1,5 +1,59 @@
 // 클라이언트(createMetrics)와 수집 서버(server/worker.js)가 함께 쓰는 전송 계약입니다. 값을 바꾸면 둘이 같이 바뀝니다.
 
+class MetricsProtocol {
+    /** game·build·sessionId·matchId·category·target·action·mode에 쓰는 이름: 1~MAX_NAME_LENGTH자 문자열 */
+    static isName(value) {
+        return typeof value === 'string' && value.length > 0 && value.length <= MAX_NAME_LENGTH;
+    }
+
+    /** props·summary: 배열이 아닌 JSON 객체 */
+    static isRecord(value) {
+        return value !== null && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    static toBase64(bytes) {
+        let text = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        return btoa(text);
+    }
+
+    /** JSON.stringify replacer: Uint8Array를 `{ $bytes: base64 }`로 바꿉니다. rollback replay의 입력·초기 상태가 바이트입니다. */
+    static encodeBytes(_key, value) {
+        return value instanceof Uint8Array ? { [BYTES_KEY]: MetricsProtocol.toBase64(value) } : value;
+    }
+
+    /** JSON.parse reviver: 저장된 경기 기록을 다시 계산할 때 `{ $bytes }`를 Uint8Array로 되돌립니다. */
+    static reviveBytes(_key, value) {
+        if (
+            value &&
+            typeof value === 'object' &&
+            typeof value[BYTES_KEY] === 'string' &&
+            Object.keys(value).length === 1
+        ) {
+            return Uint8Array.from(atob(value[BYTES_KEY]), (char) => char.charCodeAt(0));
+        }
+        return value;
+    }
+
+    /** 값 하나를 배치에 넣었을 때의 JSON 크기(UTF-8 바이트). 클라이언트·서버가 같은 식으로 상한을 잽니다. undefined는 null로 셉니다. */
+    static jsonBytes(value) {
+        return SIZE_ENCODER.encode(JSON.stringify(value ?? null, MetricsProtocol.encodeBytes)).byteLength;
+    }
+}
+const IS_NAME = MetricsProtocol.isName;
+const IS_RECORD = MetricsProtocol.isRecord;
+const ENCODE_BYTES = MetricsProtocol.encodeBytes;
+const REVIVE_BYTES = MetricsProtocol.reviveBytes;
+const JSON_BYTES = MetricsProtocol.jsonBytes;
+export {
+    IS_NAME as isName,
+    IS_RECORD as isRecord,
+    ENCODE_BYTES as encodeBytes,
+    REVIVE_BYTES as reviveBytes,
+    JSON_BYTES as jsonBytes,
+};
 /**
  * 배치 모양의 버전. 출시된 게임 빌드가 보내므로 고정하고 필드는 추가만 합니다(올리지 않음).
  * 깨는 변경은 README "버전 관리"의 변환 절차로만 합니다. 서버는 다른 값을 거부합니다.
@@ -33,41 +87,5 @@ export const VIEWPORT_STEPS = Object.freeze([0, 360, 480, 600, 768, 1024, 1280, 
 /** 페이지가 닫힐 때 sendBeacon·keepalive가 보낼 수 있는 크기. 브라우저 공통 상한 64KiB보다 작게 둡니다. */
 export const MAX_UNLOAD_BYTES = 60000;
 
-/** game·build·sessionId·matchId·category·target·action·mode에 쓰는 이름: 1~MAX_NAME_LENGTH자 문자열 */
-export function isName(value) {
-    return typeof value === 'string' && value.length > 0 && value.length <= MAX_NAME_LENGTH;
-}
-
-/** props·summary: 배열이 아닌 JSON 객체 */
-export function isRecord(value) {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 const BYTES_KEY = '$bytes';
 const SIZE_ENCODER = new TextEncoder();
-
-function toBase64(bytes) {
-    let text = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-        text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    }
-    return btoa(text);
-}
-
-/** JSON.stringify replacer: Uint8Array를 `{ $bytes: base64 }`로 바꿉니다. rollback replay의 입력·초기 상태가 바이트입니다. */
-export function encodeBytes(_key, value) {
-    return value instanceof Uint8Array ? { [BYTES_KEY]: toBase64(value) } : value;
-}
-
-/** JSON.parse reviver: 저장된 경기 기록을 다시 계산할 때 `{ $bytes }`를 Uint8Array로 되돌립니다. */
-export function reviveBytes(_key, value) {
-    if (value && typeof value === 'object' && typeof value[BYTES_KEY] === 'string' && Object.keys(value).length === 1) {
-        return Uint8Array.from(atob(value[BYTES_KEY]), (char) => char.charCodeAt(0));
-    }
-    return value;
-}
-
-/** 값 하나를 배치에 넣었을 때의 JSON 크기(UTF-8 바이트). 클라이언트·서버가 같은 식으로 상한을 잽니다. undefined는 null로 셉니다. */
-export function jsonBytes(value) {
-    return SIZE_ENCODER.encode(JSON.stringify(value ?? null, encodeBytes)).byteLength;
-}

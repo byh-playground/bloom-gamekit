@@ -16,6 +16,113 @@ import {
     stepCost,
 } from './grid.js';
 
+class Portal {
+    static integerOption(value, name, min, max) {
+        if (!Number.isInteger(value) || value < min || value > max) {
+            throw new RangeError(`PortalGraph ${name} must be an integer in [${min}, ${max}].`);
+        }
+        return value;
+    }
+
+    // 청크 안 칸의 위치 색인 최소 힙: (dist[칸], 칸 번호) 순. 값이 같으면 칸 번호가 작은 쪽이 먼저입니다.
+    static localSiftUp(heap, pos, dist, at) {
+        const LOCAL = heap[at],
+            VALUE = dist[LOCAL];
+        while (at > 0) {
+            const PARENT = (at - 1) >> 1,
+                OTHER = heap[PARENT],
+                OTHER_VALUE = dist[OTHER];
+            if (OTHER_VALUE < VALUE || (OTHER_VALUE === VALUE && OTHER < LOCAL)) {
+                break;
+            }
+            heap[at] = OTHER;
+            pos[OTHER] = at;
+            at = PARENT;
+        }
+        heap[at] = LOCAL;
+        pos[LOCAL] = at;
+    }
+
+    static localSiftDown(heap, pos, dist, size, at) {
+        const LOCAL = heap[at],
+            VALUE = dist[LOCAL];
+        for (;;) {
+            const LEFT = at * 2 + 1;
+            if (LEFT >= size) {
+                break;
+            }
+            let child = LEFT;
+            if (LEFT + 1 < size) {
+                const A = heap[LEFT],
+                    B = heap[LEFT + 1];
+                if (dist[B] < dist[A] || (dist[B] === dist[A] && B < A)) {
+                    child = LEFT + 1;
+                }
+            }
+            const OTHER = heap[child],
+                OTHER_VALUE = dist[OTHER];
+            if (VALUE < OTHER_VALUE || (VALUE === OTHER_VALUE && LOCAL < OTHER)) {
+                break;
+            }
+            heap[at] = OTHER;
+            pos[OTHER] = at;
+            at = child;
+        }
+        heap[at] = LOCAL;
+        pos[LOCAL] = at;
+    }
+
+    static checkGoalKey(keyA, keyB) {
+        if (!Number.isSafeInteger(keyA) || !Number.isSafeInteger(keyB)) {
+            throw new RangeError('PortalGraph goal keys must be safe integers.');
+        }
+    }
+
+    // 목표별 추상 힙(위치 색인 힙, 키는 goal.key[조밀 번호]).
+    static siftUp(goal, at) {
+        const HEAP = goal.heap,
+            POS = goal.pos,
+            KEY = goal.key,
+            DENSE = HEAP[at],
+            VALUE = KEY[DENSE];
+        while (at > 0) {
+            const PARENT = (at - 1) >> 1;
+            if (KEY[HEAP[PARENT]] <= VALUE) {
+                break;
+            }
+            HEAP[at] = HEAP[PARENT];
+            POS[HEAP[at]] = at;
+            at = PARENT;
+        }
+        HEAP[at] = DENSE;
+        POS[DENSE] = at;
+    }
+
+    static siftDown(goal, at) {
+        const HEAP = goal.heap,
+            POS = goal.pos,
+            KEY = goal.key,
+            SIZE = goal.heapSize,
+            DENSE = HEAP[at],
+            VALUE = KEY[DENSE];
+        for (;;) {
+            const LEFT = at * 2 + 1;
+            if (LEFT >= SIZE) {
+                break;
+            }
+            const CHILD = LEFT + 1 < SIZE && KEY[HEAP[LEFT + 1]] < KEY[HEAP[LEFT]] ? LEFT + 1 : LEFT;
+            if (KEY[HEAP[CHILD]] >= VALUE) {
+                break;
+            }
+            HEAP[at] = HEAP[CHILD];
+            POS[HEAP[at]] = at;
+            at = CHILD;
+        }
+        HEAP[at] = DENSE;
+        POS[DENSE] = at;
+    }
+}
+
 const OPTIONS = ['chunkSize', 'portalSpan', 'goalCapacity'];
 const TWO_32 = 4294967296;
 // 노드 상태(목표마다): 아직 안 닿음, 힙에 있음(임시 값), 확정.
@@ -46,13 +153,6 @@ const BORDER_SOUTH = 1;
 const BORDER_SOUTH_EAST = 2;
 const BORDER_SOUTH_WEST = 3;
 const BORDER_KINDS = 4;
-
-function integerOption(value, name, min, max) {
-    if (!Number.isInteger(value) || value < min || value > max) {
-        throw new RangeError(`PortalGraph ${name} must be an integer in [${min}, ${max}].`);
-    }
-    return value;
-}
 
 /**
  * 격자 위의 청크 + 포털 그래프입니다. 청크는 `chunkSize`칸 정사각형(가장자리 청크는 잘림)이고, 이웃 청크 사이에 `stepCell`이
@@ -187,9 +287,9 @@ export class PortalGraph {
             }
         }
         this.grid = grid;
-        this.chunkSize = integerOption(options.chunkSize ?? 16, 'chunkSize', 2, MAX_CHUNK_SIZE);
-        this.portalSpan = integerOption(options.portalSpan ?? 4, 'portalSpan', 1, this.chunkSize);
-        this.goalCapacity = integerOption(options.goalCapacity ?? 64, 'goalCapacity', 1, 0xffff);
+        this.chunkSize = Portal.integerOption(options.chunkSize ?? 16, 'chunkSize', 2, MAX_CHUNK_SIZE);
+        this.portalSpan = Portal.integerOption(options.portalSpan ?? 4, 'portalSpan', 1, this.chunkSize);
+        this.goalCapacity = Portal.integerOption(options.goalCapacity ?? 64, 'goalCapacity', 1, 0xffff);
         const SIZE = this.chunkSize;
         this.chunkCols = Math.ceil(grid.cols / SIZE);
         this.chunkRows = Math.ceil(grid.rows / SIZE);
@@ -305,7 +405,7 @@ export class PortalGraph {
      */
     goal(keyA, keyB) {
         this.prepare();
-        checkGoalKey(keyA, keyB);
+        Portal.checkGoalKey(keyA, keyB);
         const SLOT = this.#lookup(keyA, keyB);
         if (SLOT < 0) {
             return null;
@@ -322,7 +422,7 @@ export class PortalGraph {
      */
     setGoal(keyA, keyB, cells) {
         this.prepare();
-        checkGoalKey(keyA, keyB);
+        Portal.checkGoalKey(keyA, keyB);
         if (cells === null || typeof cells !== 'object' || !Number.isInteger(cells.length)) {
             throw new TypeError('PortalGraph.setGoal cells must be an array-like of cell numbers.');
         }
@@ -1311,7 +1411,7 @@ export class PortalGraph {
             goal.pos[dense] = goal.heapSize;
             goal.heap[goal.heapSize++] = dense;
         }
-        siftUp(goal, goal.pos[dense]);
+        Portal.siftUp(goal, goal.pos[dense]);
     }
 
     /**
@@ -1347,7 +1447,7 @@ export class PortalGraph {
                 goal.key[DENSE] = (goal.dist[DENSE] + this.#heuristic(goal, DENSE)) * this.#nodeScale + DENSE;
             }
             for (let at = (goal.heapSize >> 1) - 1; at >= 0; at--) {
-                siftDown(goal, at);
+                Portal.siftDown(goal, at);
             }
         }
         if (!goal.seeded) {
@@ -1365,7 +1465,7 @@ export class PortalGraph {
             goal.heap[0] = goal.heap[--goal.heapSize];
             goal.pos[goal.heap[0]] = 0;
             if (goal.heapSize) {
-                siftDown(goal, 0);
+                Portal.siftDown(goal, 0);
             }
             goal.state[DENSE] = NODE_SETTLED;
             this.stats.nodesSettled++;
@@ -1528,7 +1628,7 @@ export class PortalGraph {
                 POS[LOCAL] = size;
                 HEAP[size++] = LOCAL;
             }
-            localSiftUp(HEAP, POS, dist, POS[LOCAL]);
+            Portal.localSiftUp(HEAP, POS, dist, POS[LOCAL]);
         }
         while (size) {
             const LOCAL = HEAP[0],
@@ -1537,7 +1637,7 @@ export class PortalGraph {
             if (--size) {
                 HEAP[0] = HEAP[size];
                 POS[HEAP[0]] = 0;
-                localSiftDown(HEAP, POS, dist, size, 0);
+                Portal.localSiftDown(HEAP, POS, dist, size, 0);
             }
             const BITS = MASK[BASE + OFFSET[LOCAL]],
                 LOCAL_COST = CELL_COST[COST_BASE + LOCAL];
@@ -1557,109 +1657,11 @@ export class PortalGraph {
                         POS[NEXT] = size;
                         HEAP[size++] = NEXT;
                     }
-                    localSiftUp(HEAP, POS, dist, POS[NEXT]);
+                    Portal.localSiftUp(HEAP, POS, dist, POS[NEXT]);
                 }
             }
         }
     }
-}
-
-// 청크 안 칸의 위치 색인 최소 힙: (dist[칸], 칸 번호) 순. 값이 같으면 칸 번호가 작은 쪽이 먼저입니다.
-function localSiftUp(heap, pos, dist, at) {
-    const LOCAL = heap[at],
-        VALUE = dist[LOCAL];
-    while (at > 0) {
-        const PARENT = (at - 1) >> 1,
-            OTHER = heap[PARENT],
-            OTHER_VALUE = dist[OTHER];
-        if (OTHER_VALUE < VALUE || (OTHER_VALUE === VALUE && OTHER < LOCAL)) {
-            break;
-        }
-        heap[at] = OTHER;
-        pos[OTHER] = at;
-        at = PARENT;
-    }
-    heap[at] = LOCAL;
-    pos[LOCAL] = at;
-}
-
-function localSiftDown(heap, pos, dist, size, at) {
-    const LOCAL = heap[at],
-        VALUE = dist[LOCAL];
-    for (;;) {
-        const LEFT = at * 2 + 1;
-        if (LEFT >= size) {
-            break;
-        }
-        let child = LEFT;
-        if (LEFT + 1 < size) {
-            const A = heap[LEFT],
-                B = heap[LEFT + 1];
-            if (dist[B] < dist[A] || (dist[B] === dist[A] && B < A)) {
-                child = LEFT + 1;
-            }
-        }
-        const OTHER = heap[child],
-            OTHER_VALUE = dist[OTHER];
-        if (VALUE < OTHER_VALUE || (VALUE === OTHER_VALUE && LOCAL < OTHER)) {
-            break;
-        }
-        heap[at] = OTHER;
-        pos[OTHER] = at;
-        at = child;
-    }
-    heap[at] = LOCAL;
-    pos[LOCAL] = at;
-}
-
-function checkGoalKey(keyA, keyB) {
-    if (!Number.isSafeInteger(keyA) || !Number.isSafeInteger(keyB)) {
-        throw new RangeError('PortalGraph goal keys must be safe integers.');
-    }
-}
-
-// 목표별 추상 힙(위치 색인 힙, 키는 goal.key[조밀 번호]).
-function siftUp(goal, at) {
-    const HEAP = goal.heap,
-        POS = goal.pos,
-        KEY = goal.key,
-        DENSE = HEAP[at],
-        VALUE = KEY[DENSE];
-    while (at > 0) {
-        const PARENT = (at - 1) >> 1;
-        if (KEY[HEAP[PARENT]] <= VALUE) {
-            break;
-        }
-        HEAP[at] = HEAP[PARENT];
-        POS[HEAP[at]] = at;
-        at = PARENT;
-    }
-    HEAP[at] = DENSE;
-    POS[DENSE] = at;
-}
-
-function siftDown(goal, at) {
-    const HEAP = goal.heap,
-        POS = goal.pos,
-        KEY = goal.key,
-        SIZE = goal.heapSize,
-        DENSE = HEAP[at],
-        VALUE = KEY[DENSE];
-    for (;;) {
-        const LEFT = at * 2 + 1;
-        if (LEFT >= SIZE) {
-            break;
-        }
-        const CHILD = LEFT + 1 < SIZE && KEY[HEAP[LEFT + 1]] < KEY[HEAP[LEFT]] ? LEFT + 1 : LEFT;
-        if (KEY[HEAP[CHILD]] >= VALUE) {
-            break;
-        }
-        HEAP[at] = HEAP[CHILD];
-        POS[HEAP[at]] = at;
-        at = CHILD;
-    }
-    HEAP[at] = DENSE;
-    POS[DENSE] = at;
 }
 
 // 목표 하나의 보관 상태. 배열은 모자랄 때만 새로 만들고 슬롯을 다시 쓸 때 재사용합니다.

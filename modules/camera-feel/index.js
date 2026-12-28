@@ -15,44 +15,70 @@
 //   setShake행(x·y만)을 명시적으로 고른다.
 // - 시계를 소유하지 않는다. 호출자가 프레임 경과 시간(dtMs)을 넘긴다.
 
-const FINITE = (n, name) => {
-    if (!Number.isFinite(n)) {
-        throw new TypeError(`${name} must be finite`);
+class CameraFeelRules {
+    static finite(n, name) {
+        if (!Number.isFinite(n)) {
+            throw new TypeError(`${name} must be finite`);
+        }
+        return n;
     }
-    return n;
-};
-const NON_NEGATIVE = (n, name) => {
-    FINITE(n, name);
-    if (n < 0) {
-        throw new RangeError(`${name} must be non-negative`);
+
+    static nonNegative(n, name) {
+        CameraFeelRules.finite(n, name);
+        if (n < 0) {
+            throw new RangeError(`${name} must be non-negative`);
+        }
+        return n;
     }
-    return n;
-};
-const CLAMP = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+    static clamp(n, lo, hi) {
+        return Math.min(hi, Math.max(lo, n));
+    }
+
+    // 결정론 해시: (seed, channel, lattice) -> [-1, 1). 정수 연산만 써서
+    // 플랫폼·프레임 분할과 무관하게 같은 값을 낸다.
+    static hashNoise(seed, channel, lattice) {
+        let h = (seed | 0) ^ Math.imul(channel + 1, 0x9e3779b1) ^ Math.imul(lattice | 0, 0x85ebca6b);
+        h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+        h ^= h >>> 16;
+        return (h >>> 0) / 2147483648 - 1;
+    }
+
+    // 1D value-noise: 격자 값을 smoothstep으로 잇는다. 두 옥타브를 섞어
+    // 한 주파수의 규칙적인 진동으로 보이지 않게 한다. 출력은 [-1, 1] 근처다.
+    static noise1d(seed, channel, t) {
+        const SAMPLE = (x) => {
+            const LATTICE = Math.floor(x);
+            const FRAC = x - LATTICE;
+            const SMOOTH = FRAC * FRAC * (3 - 2 * FRAC);
+            const A = CameraFeelRules.hashNoise(seed, channel, LATTICE);
+            const B = CameraFeelRules.hashNoise(seed, channel, LATTICE + 1);
+            return A + (B - A) * SMOOTH;
+        };
+        return (SAMPLE(t) + 0.5 * SAMPLE(t * 2.13 + 17.31)) / 1.5;
+    }
+
+    /**
+     * 대안 경로(setShake행): 흔들림 x·y만 CameraViewport.setShake에 넣는다.
+     * 보이는 위치와 탭 판정이 함께 움직이는 WYSIWYG가 필요한 게임용이다.
+     * rotation·zoomScale은 setShake로 표현할 수 없어 게임이 자기 rotation·zoom에
+     * 더해야 하며, 그 경우 입력 역변환에도 함께 들어간다.
+     */
+    static applyShakeToViewport(viewport, feelOut) {
+        if (typeof viewport?.setShake !== 'function') {
+            throw new TypeError('viewport.setShake required');
+        }
+        viewport.setShake(
+            CameraFeelRules.finite(feelOut?.shakeX, 'feelOut.shakeX'),
+            CameraFeelRules.finite(feelOut?.shakeY, 'feelOut.shakeY'),
+        );
+        return viewport;
+    }
+}
+const APPLY_SHAKE_TO_VIEWPORT = CameraFeelRules.applyShakeToViewport;
+export { APPLY_SHAKE_TO_VIEWPORT as applyShakeToViewport };
+
 const IDENTITY_TRANSFORM = Object.freeze([1, 0, 0, 1, 0, 0]);
-
-// 결정론 해시: (seed, channel, lattice) -> [-1, 1). 정수 연산만 써서
-// 플랫폼·프레임 분할과 무관하게 같은 값을 낸다.
-function hashNoise(seed, channel, lattice) {
-    let h = (seed | 0) ^ Math.imul(channel + 1, 0x9e3779b1) ^ Math.imul(lattice | 0, 0x85ebca6b);
-    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-    h ^= h >>> 16;
-    return (h >>> 0) / 2147483648 - 1;
-}
-
-// 1D value-noise: 격자 값을 smoothstep으로 잇는다. 두 옥타브를 섞어
-// 한 주파수의 규칙적인 진동으로 보이지 않게 한다. 출력은 [-1, 1] 근처다.
-function noise1d(seed, channel, t) {
-    const SAMPLE = (x) => {
-        const LATTICE = Math.floor(x);
-        const FRAC = x - LATTICE;
-        const SMOOTH = FRAC * FRAC * (3 - 2 * FRAC);
-        const A = hashNoise(seed, channel, LATTICE);
-        const B = hashNoise(seed, channel, LATTICE + 1);
-        return A + (B - A) * SMOOTH;
-    };
-    return (SAMPLE(t) + 0.5 * SAMPLE(t * 2.13 + 17.31)) / 1.5;
-}
 
 /**
  * 카메라 연출 상태 하나. 게임이 카메라와 함께 소유한다(중앙 레지스트리 없음).
@@ -87,24 +113,24 @@ export class CameraFeel {
         punchStiffness = 260,
         punchDamping = 16,
     } = {}) {
-        this.seed = FINITE(seed, 'seed') | 0;
-        this.maxOffsetX = NON_NEGATIVE(maxOffsetX, 'maxOffsetX');
-        this.maxOffsetY = NON_NEGATIVE(maxOffsetY, 'maxOffsetY');
-        this.maxRotation = NON_NEGATIVE(maxRotation, 'maxRotation');
-        this.frequencyHz = NON_NEGATIVE(frequencyHz, 'frequencyHz');
-        this.decayPerSecond = NON_NEGATIVE(decayPerSecond, 'decayPerSecond');
+        this.seed = CameraFeelRules.finite(seed, 'seed') | 0;
+        this.maxOffsetX = CameraFeelRules.nonNegative(maxOffsetX, 'maxOffsetX');
+        this.maxOffsetY = CameraFeelRules.nonNegative(maxOffsetY, 'maxOffsetY');
+        this.maxRotation = CameraFeelRules.nonNegative(maxRotation, 'maxRotation');
+        this.frequencyHz = CameraFeelRules.nonNegative(frequencyHz, 'frequencyHz');
+        this.decayPerSecond = CameraFeelRules.nonNegative(decayPerSecond, 'decayPerSecond');
         if (!(traumaExponent > 0)) {
             throw new RangeError('traumaExponent must be positive');
         }
         this.traumaExponent = traumaExponent;
-        this.lookaheadMs = NON_NEGATIVE(lookaheadMs, 'lookaheadMs');
-        this.maxLookahead = NON_NEGATIVE(maxLookahead, 'maxLookahead');
-        this.deadzoneX = NON_NEGATIVE(deadzoneX, 'deadzoneX');
-        this.deadzoneY = NON_NEGATIVE(deadzoneY, 'deadzoneY');
-        this.punchStiffness = NON_NEGATIVE(punchStiffness, 'punchStiffness');
-        this.punchDamping = NON_NEGATIVE(punchDamping, 'punchDamping');
+        this.lookaheadMs = CameraFeelRules.nonNegative(lookaheadMs, 'lookaheadMs');
+        this.maxLookahead = CameraFeelRules.nonNegative(maxLookahead, 'maxLookahead');
+        this.deadzoneX = CameraFeelRules.nonNegative(deadzoneX, 'deadzoneX');
+        this.deadzoneY = CameraFeelRules.nonNegative(deadzoneY, 'deadzoneY');
+        this.punchStiffness = CameraFeelRules.nonNegative(punchStiffness, 'punchStiffness');
+        this.punchDamping = CameraFeelRules.nonNegative(punchDamping, 'punchDamping');
         this.enabled = enabled !== false;
-        this.motionScale = CLAMP(FINITE(motionScale, 'motionScale'), 0, 1);
+        this.motionScale = CameraFeelRules.clamp(CameraFeelRules.finite(motionScale, 'motionScale'), 0, 1);
         this.trauma = 0;
         this._timeMs = 0;
         this._punchValue = 0;
@@ -121,9 +147,9 @@ export class CameraFeel {
      * (다시 켤 때 갑자기 흔들리지 않게).
      */
     addTrauma(amount) {
-        FINITE(amount, 'amount');
+        CameraFeelRules.finite(amount, 'amount');
         if (this.active) {
-            this.trauma = CLAMP(this.trauma + amount, 0, 1);
+            this.trauma = CameraFeelRules.clamp(this.trauma + amount, 0, 1);
         }
         return this.trauma;
     }
@@ -134,7 +160,7 @@ export class CameraFeel {
      * zoomScale은 0.85 아래로 내려가지 않는다).
      */
     punch(amount = 0.06) {
-        FINITE(amount, 'amount');
+        CameraFeelRules.finite(amount, 'amount');
         if (this.active) {
             // 임펄스 속도로 줘서 목표(0)로 돌아오며 살짝 출렁인다.
             this._punchVelocity += amount * Math.sqrt(Math.max(1, this.punchStiffness));
@@ -156,7 +182,7 @@ export class CameraFeel {
     }
     /** 사용자 설정용 흔들림 세기 0..1. 0이면 끈 것과 같은 항등 출력이다. */
     setMotionScale(scale) {
-        this.motionScale = CLAMP(FINITE(scale, 'motionScale'), 0, 1);
+        this.motionScale = CameraFeelRules.clamp(CameraFeelRules.finite(scale, 'motionScale'), 0, 1);
         if (this.motionScale === 0) {
             this.reset();
         }
@@ -180,7 +206,7 @@ export class CameraFeel {
      * 꺼졌거나 motionScale이 0이면 항등값(0, 0, 0, 1)을 쓴다.
      */
     update(dtMs, out = {}) {
-        NON_NEGATIVE(dtMs, 'dtMs');
+        CameraFeelRules.nonNegative(dtMs, 'dtMs');
         if (!this.active) {
             out.shakeX = 0;
             out.shakeY = 0;
@@ -208,10 +234,10 @@ export class CameraFeel {
         }
         const AMPLITUDE = Math.pow(this.trauma, this.traumaExponent) * this.motionScale;
         const T = (this._timeMs / 1000) * this.frequencyHz;
-        out.shakeX = noise1d(this.seed, 0, T) * this.maxOffsetX * AMPLITUDE;
-        out.shakeY = noise1d(this.seed, 1, T) * this.maxOffsetY * AMPLITUDE;
-        out.rotation = noise1d(this.seed, 2, T) * this.maxRotation * AMPLITUDE;
-        out.zoomScale = CLAMP(1 + this._punchValue * this.motionScale, 0.85, 1.3);
+        out.shakeX = CameraFeelRules.noise1d(this.seed, 0, T) * this.maxOffsetX * AMPLITUDE;
+        out.shakeY = CameraFeelRules.noise1d(this.seed, 1, T) * this.maxOffsetY * AMPLITUDE;
+        out.rotation = CameraFeelRules.noise1d(this.seed, 2, T) * this.maxRotation * AMPLITUDE;
+        out.zoomScale = CameraFeelRules.clamp(1 + this._punchValue * this.motionScale, 0.85, 1.3);
         out.trauma = this.trauma;
         if (out !== this._out) {
             Object.assign(this._out, out);
@@ -230,12 +256,12 @@ export class CameraFeel {
      *   돌려줘 최소한만 움직인다.
      */
     followTargetInto({ cameraX, cameraY, targetX, targetY, velocityX = 0, velocityY = 0 } = {}, out = {}) {
-        FINITE(cameraX, 'cameraX');
-        FINITE(cameraY, 'cameraY');
-        FINITE(targetX, 'targetX');
-        FINITE(targetY, 'targetY');
-        FINITE(velocityX, 'velocityX');
-        FINITE(velocityY, 'velocityY');
+        CameraFeelRules.finite(cameraX, 'cameraX');
+        CameraFeelRules.finite(cameraY, 'cameraY');
+        CameraFeelRules.finite(targetX, 'targetX');
+        CameraFeelRules.finite(targetY, 'targetY');
+        CameraFeelRules.finite(velocityX, 'velocityX');
+        CameraFeelRules.finite(velocityY, 'velocityY');
         let aimX = targetX + (velocityX * this.lookaheadMs) / 1000;
         let aimY = targetY + (velocityY * this.lookaheadMs) / 1000;
         const LEAD_X = aimX - targetX;
@@ -265,8 +291,8 @@ export class CameraFeel {
         if (!base || base.length < 6) {
             throw new TypeError('base transform must have 6 numbers');
         }
-        FINITE(centerX, 'centerX');
-        FINITE(centerY, 'centerY');
+        CameraFeelRules.finite(centerX, 'centerX');
+        CameraFeelRules.finite(centerY, 'centerY');
         if (!(pixelRatio > 0) || !Number.isFinite(pixelRatio)) {
             throw new RangeError('pixelRatio must be positive');
         }
@@ -329,18 +355,4 @@ export class CameraFeel {
         out[8] = 1;
         return out;
     }
-}
-
-/**
- * 대안 경로(setShake행): 흔들림 x·y만 CameraViewport.setShake에 넣는다.
- * 보이는 위치와 탭 판정이 함께 움직이는 WYSIWYG가 필요한 게임용이다.
- * rotation·zoomScale은 setShake로 표현할 수 없어 게임이 자기 rotation·zoom에
- * 더해야 하며, 그 경우 입력 역변환에도 함께 들어간다.
- */
-export function applyShakeToViewport(viewport, feelOut) {
-    if (typeof viewport?.setShake !== 'function') {
-        throw new TypeError('viewport.setShake required');
-    }
-    viewport.setShake(FINITE(feelOut?.shakeX, 'feelOut.shakeX'), FINITE(feelOut?.shakeY, 'feelOut.shakeY'));
-    return viewport;
 }

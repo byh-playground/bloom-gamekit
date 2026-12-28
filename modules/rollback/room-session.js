@@ -2,9 +2,6 @@ import {
     createSession,
     createSessionFromBoundary,
     createLocalFastPathSession,
-    delegateRoomRecovery,
-    setWireTag,
-    exportReplayThrough,
     resolveSnapshotInterval,
 } from './core.js';
 import { Availability, availabilityConfig } from './availability.js';
@@ -21,18 +18,29 @@ import {
     ByteBuffer,
     saveSnapshot,
 } from '../deterministic/utilities.js';
+
+class RoomSessionRules {
+    static ordered(ids) {
+        return [...ids].sort(compareIds);
+    }
+
+    static idValid(id) {
+        return typeof id === 'string' && id.length > 0 && id.length <= 128;
+    }
+
+    /** A membership boundary composes fixed-roster sessions, never game worlds. */
+    static createRoomSession(options) {
+        return new RoomSession(options);
+    }
+}
+const CREATE_ROOM_SESSION = RoomSessionRules.createRoomSession;
+export { CREATE_ROOM_SESSION as createRoomSession };
 const ROOM_MAGIC = 0x31524d44,
     WIRE_HEADER = 24,
     MAX_EPOCH = 65534;
 const BRANCH_MAGIC = 0x32424d44,
     BRANCH_HEADER = 36;
-const ORDERED = (ids) => [...ids].sort(compareIds);
 
-const ID_VALID = (id) => typeof id === 'string' && id.length > 0 && id.length <= 128;
-/** A membership boundary composes fixed-roster sessions, never game worlds. */
-export function createRoomSession(options) {
-    return new RoomSession(options);
-}
 export class RoomSession {
     constructor({
         mode = 'local',
@@ -52,14 +60,18 @@ export class RoomSession {
         localFastPath = false,
         recordReplay = false,
     } = {}) {
-        if (!['local', 'online'].includes(mode) || !ID_VALID(localPlayerId) || !ID_VALID(sessionId)) {
+        if (
+            !['local', 'online'].includes(mode) ||
+            !RoomSessionRules.idValid(localPlayerId) ||
+            !RoomSessionRules.idValid(sessionId)
+        ) {
             throw new TypeError('room session identity/mode');
         }
         if (typeof localFastPath !== 'boolean' || typeof recordReplay !== 'boolean') {
             throw new TypeError('localFastPath/recordReplay');
         }
         integer(inputSize, 'inputSize', 1, 1024);
-        if (!ID_VALID(simulationVersion) || sessionId.length > 116) {
+        if (!RoomSessionRules.idValid(simulationVersion) || sessionId.length > 116) {
             throw new TypeError('room simulationVersion/sessionId');
         }
         if (mode === 'local' && room) {
@@ -142,7 +154,7 @@ export class RoomSession {
         }
         this.recordReplay = recordReplay;
         this._replaySegments = [];
-        if (!ID_VALID(roomOwnerId)) {
+        if (!RoomSessionRules.idValid(roomOwnerId)) {
             throw new TypeError('roomOwnerId');
         }
         this.roomOwnerId = roomOwnerId;
@@ -176,7 +188,7 @@ export class RoomSession {
         this.epoch = room?.epoch ?? 0;
         this.baseTick = 0;
         this.coordinatorId = room?.coordinatorId ?? localPlayerId;
-        this.players = Object.freeze(ORDERED(mode === 'online' ? room.players : [localPlayerId]));
+        this.players = Object.freeze(RoomSessionRules.ordered(mode === 'online' ? room.players : [localPlayerId]));
         this.activePlayers = this.players;
         this._availability = this.availability.mode === 'available' ? new Availability(this) : null;
         this._retainedCommandSequences = Object.fromEntries(this.players.map((id) => [id, 0]));
@@ -408,7 +420,7 @@ export class RoomSession {
         return {
             ...(throughTick === null
                 ? this._core.exportReplay()
-                : exportReplayThrough(this._core, throughTick - this.baseTick)),
+                : this._core._exportReplay(throughTick - this.baseTick)),
             baseTick: this.baseTick,
             membershipEpoch: this.epoch,
         };
@@ -660,9 +672,9 @@ export class RoomSession {
               ? createLocalFastPathSession(OPTIONS)
               : createSession(OPTIONS);
         // 방 세대(epoch + 1, MAX_EPOCH 65534라 u16 안)를 core가 헤더에 직접 씁니다. 송수신 때 패킷을 복사하지 않습니다.
-        setWireTag(this._core, this.epoch + 1);
+        this._core._setWireTag(this.epoch + 1);
         if (this._availability) {
-            delegateRoomRecovery(this._core, () => {
+            this._core._delegateRoomRecovery(() => {
                 this._availability.requested = 'state-mismatch';
             });
         }
@@ -732,7 +744,7 @@ export class RoomSession {
         }
     }
     _attach(id, transport) {
-        if (!ID_VALID(id) || id === this.localPlayerId || !transport?.send || !transport.subscribe) {
+        if (!RoomSessionRules.idValid(id) || id === this.localPlayerId || !transport?.send || !transport.subscribe) {
             return;
         }
         const OLD = this._links.get(id);
@@ -1017,7 +1029,7 @@ export class RoomSession {
         if (this.epoch >= MAX_EPOCH) {
             throw new Error('room epoch exhausted');
         }
-        const PLAYERS = ORDERED([...this.players.filter((id) => !left.includes(id)), ...joined]);
+        const PLAYERS = RoomSessionRules.ordered([...this.players.filter((id) => !left.includes(id)), ...joined]);
         if (!PLAYERS.length) {
             this.close();
             return;
@@ -1092,14 +1104,17 @@ export class RoomSession {
         }
         if (
             !equalIds(proposal.oldPlayers, this.players) ||
-            !equalIds(ORDERED(proposal.players), proposal.players) ||
+            !equalIds(RoomSessionRules.ordered(proposal.players), proposal.players) ||
             !proposal.players.length ||
             proposal.players.length > this.membership.maxPlayers ||
             new Set(proposal.players).size !== proposal.players.length ||
-            proposal.players.some((id) => !ID_VALID(id)) ||
+            proposal.players.some((id) => !RoomSessionRules.idValid(id)) ||
             !proposal.players.includes(proposal.coordinatorId) ||
             !equalIds(
-                ORDERED([...proposal.oldPlayers.filter((id) => !proposal.left.includes(id)), ...proposal.joined]),
+                RoomSessionRules.ordered([
+                    ...proposal.oldPlayers.filter((id) => !proposal.left.includes(id)),
+                    ...proposal.joined,
+                ]),
                 proposal.players,
             ) ||
             proposal.joined.some((id) => proposal.oldPlayers.includes(id)) ||
@@ -1114,7 +1129,7 @@ export class RoomSession {
             joined: Object.freeze([...proposal.joined]),
             left: Object.freeze([...proposal.left]),
         });
-        const PARTICIPANTS = ORDERED([...new Set([...proposal.oldPlayers, ...proposal.joined])]);
+        const PARTICIPANTS = RoomSessionRules.ordered([...new Set([...proposal.oldPlayers, ...proposal.joined])]);
         if (!PARTICIPANTS.includes(this.localPlayerId)) {
             throw new Error('membership local participant');
         }
@@ -1218,9 +1233,9 @@ export class RoomSession {
                 m.players.length >= this.membership.maxPlayers ||
                 m.players.includes(this.localPlayerId) ||
                 !m.players.includes(from) ||
-                m.players.some((id) => !ID_VALID(id)) ||
+                m.players.some((id) => !RoomSessionRules.idValid(id)) ||
                 new Set(m.players).size !== m.players.length ||
-                !equalIds(ORDERED(m.players), m.players)
+                !equalIds(RoomSessionRules.ordered(m.players), m.players)
             ) {
                 return;
             }

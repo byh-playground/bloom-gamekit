@@ -6,17 +6,28 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+class PrimitivesBenchmark {
+    static signed(value) {
+        if (!Number.isSafeInteger(value) || value < -2147483648 || value > 2147483647) {
+            throw new RangeError('fixed-point result');
+        }
+        return value;
+    }
+}
+
 const RESULTS_DIRECTORY = fileURLToPath(new URL('../../../test-results/rollback/', import.meta.url));
 const ITERATIONS = 100000,
     RESULTS = [];
-const SIGNED = (value) => {
-    if (!Number.isSafeInteger(value) || value < -2147483648 || value > 2147483647) {
-        throw new RangeError('fixed-point result');
-    }
-    return value;
-};
+
 for (const [NAME, OPERATION] of [
-    ['bigint-reference', (a, b) => SIGNED(Number((BigInt(SIGNED(a)) * BigInt(SIGNED(b))) / 1024n))],
+    [
+        'bigint-reference',
+        (a, b) =>
+            PrimitivesBenchmark.signed(
+                Number((BigInt(PrimitivesBenchmark.signed(a)) * BigInt(PrimitivesBenchmark.signed(b))) / 1024n),
+            ),
+    ],
     ['current', fixedPoint.mul],
     [
         'safe-product-candidate',

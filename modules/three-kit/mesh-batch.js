@@ -1,6 +1,39 @@
 import { InstanceLayer } from './instance-layer.js';
 
 // Color and emissive are the per-instance fields. Template textures must be the same handles.
+
+class MeshBatchRules {
+    static supported(three, material) {
+        return (
+            material?.type === 'MeshStandardMaterial' &&
+            !material.transparent &&
+            material.opacity === 1 &&
+            !material.alphaTest &&
+            !material.alphaHash &&
+            !material.wireframe &&
+            !material.stencilWrite &&
+            !material.polygonOffset &&
+            !material.clippingPlanes?.length &&
+            material.blending === three.NormalBlending &&
+            material.onBeforeCompile === three.Material.prototype.onBeforeCompile
+        );
+    }
+
+    static visibilityIn(node, parent) {
+        let visible = true;
+        for (let current = node; current; current = current.parent) {
+            visible &&= current.visible;
+            if (current === parent) {
+                return visible ? 1 : 0;
+            }
+            if (current.isGroup && current.renderOrder !== 0) {
+                return -1;
+            }
+        }
+        return -1;
+    }
+}
+
 const MATERIAL_FIELDS = [
     'map',
     'normalMap',
@@ -36,36 +69,6 @@ const MATERIAL_FIELDS = [
     'premultipliedAlpha',
     'alphaToCoverage',
 ];
-
-function supported(three, material) {
-    return (
-        material?.type === 'MeshStandardMaterial' &&
-        !material.transparent &&
-        material.opacity === 1 &&
-        !material.alphaTest &&
-        !material.alphaHash &&
-        !material.wireframe &&
-        !material.stencilWrite &&
-        !material.polygonOffset &&
-        !material.clippingPlanes?.length &&
-        material.blending === three.NormalBlending &&
-        material.onBeforeCompile === three.Material.prototype.onBeforeCompile
-    );
-}
-
-function visibilityIn(node, parent) {
-    let visible = true;
-    for (let current = node; current; current = current.parent) {
-        visible &&= current.visible;
-        if (current === parent) {
-            return visible ? 1 : 0;
-        }
-        if (current.isGroup && current.renderOrder !== 0) {
-            return -1;
-        }
-    }
-    return -1;
-}
 
 /** Register opaque Three.js meshes and prepare their compatible instance groups after world matrices update. */
 export class MeshBatch {
@@ -108,7 +111,7 @@ export class MeshBatch {
             return this.#skip('mesh');
         }
         const SOURCE = mesh.material;
-        if (!supported(THREE, SOURCE) || !supported(THREE, material)) {
+        if (!MeshBatchRules.supported(THREE, SOURCE) || !MeshBatchRules.supported(THREE, material)) {
             return this.#skip('material');
         }
         if (
@@ -228,7 +231,7 @@ export class MeshBatch {
             VISIBLE.length = 0;
             for (const ENTRY of GROUP.entries) {
                 const { mesh: MESH, matrix: MATRIX, color: COLOR, glow: GLOW } = ENTRY;
-                const VISIBILITY = visibilityIn(MESH, this.parent);
+                const VISIBILITY = MeshBatchRules.visibilityIn(MESH, this.parent);
                 MESH.layers.mask = VISIBILITY < 0 ? GROUP.mask : 0;
                 const MATERIAL = MESH.material;
                 if (!MATERIAL.visible || VISIBILITY !== 1) {

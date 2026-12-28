@@ -1,15 +1,18 @@
-/** @typedef {{held:boolean, pressed:boolean, released:boolean}} ActionSample */
+class ActionValidation {
+    static actionName(action) {
+        if (typeof action !== 'string' || !action.length) {
+            throw new TypeError('action must be a nonempty string');
+        }
+    }
 
-function actionName(action) {
-    if (typeof action !== 'string' || !action.length) {
-        throw new TypeError('action must be a nonempty string');
+    static sourceId(source) {
+        if ((typeof source !== 'string' || !source.length) && typeof source !== 'symbol') {
+            throw new TypeError('source must be a nonempty string or symbol');
+        }
     }
 }
-function sourceId(source) {
-    if ((typeof source !== 'string' || !source.length) && typeof source !== 'symbol') {
-        throw new TypeError('source must be a nonempty string or symbol');
-    }
-}
+
+/** @typedef {{held:boolean, pressed:boolean, released:boolean}} ActionSample */
 
 /**
  * DOM·타이머·게임 tick을 소유하지 않는 입력 상태. 여러 source의 hold를 OR로 합칩니다.
@@ -54,8 +57,8 @@ export class ActionState {
      * @param {string} action @param {string|symbol} source @param {boolean} down
      */
     set(action, source, down) {
-        actionName(action);
-        sourceId(source);
+        ActionValidation.actionName(action);
+        ActionValidation.sourceId(source);
         if (typeof down !== 'boolean') {
             throw new TypeError('down must be boolean');
         }
@@ -97,7 +100,7 @@ export class ActionState {
      * @param {string} action
      */
     pulse(action) {
-        actionName(action);
+        ActionValidation.actionName(action);
         const ENTRY = this.#entry(action);
         ENTRY.pressed = true;
         ENTRY.released = true;
@@ -106,7 +109,7 @@ export class ActionState {
 
     /** 해당 source의 hold만 해제합니다. 다른 장치/어댑터의 hold는 유지합니다. @param {string|symbol} source */
     releaseSource(source) {
-        sourceId(source);
+        ActionValidation.sourceId(source);
         const ACTIONS = this.#sources.get(source);
         if (!ACTIONS) {
             return;
@@ -125,7 +128,7 @@ export class ActionState {
 
     /** 소비 없이 재사용 가능한 out을 갱신합니다. 모르는 액션은 모두 false입니다. @param {string} action @param {ActionSample} out @returns {ActionSample} */
     sampleInto(action, out) {
-        actionName(action);
+        ActionValidation.actionName(action);
         if (!out || typeof out !== 'object') {
             throw new TypeError('out must be a writable object');
         }

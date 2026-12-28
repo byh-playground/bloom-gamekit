@@ -4,6 +4,42 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+
+class GenerateFontAtlas {
+    static sha256(bytes) {
+        return createHash('sha256').update(bytes).digest('hex');
+    }
+
+    static packMask(mask) {
+        const PACKED = [];
+        for (let i = 0; i < mask.length;) {
+            let run = 1;
+            while (run < 130 && i + run < mask.length && mask[i + run] === mask[i]) {
+                run++;
+            }
+            if (run >= 4) {
+                PACKED.push(0x80 | (run - 3), mask[i]);
+                i += run;
+                continue;
+            }
+            const START = i;
+            i += run;
+            while (i < mask.length && i - START < 128) {
+                let nextRun = 1;
+                while (nextRun < 4 && i + nextRun < mask.length && mask[i + nextRun] === mask[i]) {
+                    nextRun++;
+                }
+                if (nextRun >= 4) {
+                    break;
+                }
+                i += nextRun;
+            }
+            PACKED.push(i - START - 1, ...mask.subarray(START, i));
+        }
+        return Uint8Array.from(PACKED);
+    }
+}
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const ASSET_PATH = path.join(ROOT, 'modules/rendering/assets/fonts/noto-sans-kr-700-v1.json');
 const INVENTORY_PATH = path.join(ROOT, 'modules/rendering/assets/fonts/noto-sans-kr-700-v1.inventory.json');
@@ -14,35 +50,7 @@ const FONT_FAMILY = 'Noto Sans KR',
     PADDING = 6;
 const COLUMNS = WIDTH / CELL,
     FONT = `700 ${FONT_SIZE}px "${FONT_FAMILY}"`;
-const SHA256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-function packMask(mask) {
-    const PACKED = [];
-    for (let i = 0; i < mask.length;) {
-        let run = 1;
-        while (run < 130 && i + run < mask.length && mask[i + run] === mask[i]) {
-            run++;
-        }
-        if (run >= 4) {
-            PACKED.push(0x80 | (run - 3), mask[i]);
-            i += run;
-            continue;
-        }
-        const START = i;
-        i += run;
-        while (i < mask.length && i - START < 128) {
-            let nextRun = 1;
-            while (nextRun < 4 && i + nextRun < mask.length && mask[i + nextRun] === mask[i]) {
-                nextRun++;
-            }
-            if (nextRun >= 4) {
-                break;
-            }
-            i += nextRun;
-        }
-        PACKED.push(i - START - 1, ...mask.subarray(START, i));
-    }
-    return Uint8Array.from(PACKED);
-}
+
 const INVENTORY_BYTES = await readFile(INVENTORY_PATH);
 const CANONICAL_INVENTORY_BYTES = Buffer.from(INVENTORY_BYTES.toString('utf8').replace(/\r\n/g, '\n'));
 const INVENTORY = JSON.parse(INVENTORY_BYTES.toString('utf8'));
@@ -162,13 +170,13 @@ try {
         },
     );
     const MASK = Buffer.from(RASTER.maskBase64, 'base64'),
-        PACKED_MASK = packMask(MASK);
+        PACKED_MASK = GenerateFontAtlas.packMask(MASK);
     const ASSET = {
         format: 'budmori-glyph-atlas-v2-r8-packbits',
         generatedBy: 'modules/rendering/scripts/generate-font-atlas.mjs',
         provenance: {
             source: 'modules/rendering/assets/fonts/noto-sans-kr-700-v1.inventory.json',
-            sourceSHA256: SHA256(CANONICAL_INVENTORY_BYTES),
+            sourceSHA256: GenerateFontAtlas.sha256(CANONICAL_INVENTORY_BYTES),
             corpusPolicy:
                 'Explicit, versioned Unicode code-point inventory. It is selected by the asset consumer and does not encode game phrases or claim full Unicode coverage.',
             uniqueCodePointCount: CHARS.length,
@@ -207,10 +215,10 @@ try {
             descent: RASTER.descent,
             colorFormat: 'R8 glyph coverage mask; renderer expands to white RGBA bytes at startup',
             maskDecodedBytes: MASK.byteLength,
-            maskSHA256: SHA256(MASK),
+            maskSHA256: GenerateFontAtlas.sha256(MASK),
             codec: 'PackBits RLE: literal token 0..127 is token+1 bytes; run token 128..255 repeats next byte (token&127)+3 times',
             packedMaskBytes: PACKED_MASK.byteLength,
-            packedMaskSHA256: SHA256(PACKED_MASK),
+            packedMaskSHA256: GenerateFontAtlas.sha256(PACKED_MASK),
             base64EncodedBytes: PACKED_MASK.byteLength,
             base64Characters: Math.ceil(PACKED_MASK.byteLength / 3) * 4,
             runtimeRgbaBytes: MASK.byteLength * 4,
@@ -239,7 +247,7 @@ try {
                 dimensions: `${RASTER.width}x${RASTER.height}`,
                 packedMaskBytes: PACKED_MASK.length,
                 runtimeRgbaBytes: MASK.length * 4,
-                sha256: SHA256(output),
+                sha256: GenerateFontAtlas.sha256(output),
             },
             null,
             2,

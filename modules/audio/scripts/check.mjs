@@ -5,6 +5,63 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+
+class Check {
+    static assert(b, m) {
+        if (!b) {
+            throw Error(m);
+        }
+    }
+
+    static async verifySkipped(page, label) {
+        const RESULT = await page.evaluate(async (label) => {
+            const { PresentationEventQueue: PRESENTATION_EVENT_QUEUE } = await import('/dist/presentation-events.js'),
+                PLAYER = audioExample.player;
+            const BEFORE = PLAYER.snapshot().played;
+            const JOURNAL = new PRESENTATION_EVENT_QUEUE({
+                retentionTicks: 1,
+                maxPending: 8,
+                adapters: {
+                    sfx: PLAYER.createAdapter({
+                        onEnded: (event) => JOURNAL.finish(event),
+                    }),
+                },
+            });
+            for (let tick = 0; tick < 5; tick++) {
+                JOURNAL.emit({
+                    tick,
+                    sequence: 0,
+                    entityId: 'skip-' + label,
+                    generation: 0,
+                    kind: 'sfx',
+                    payload: {
+                        soundId: 'hit',
+                    },
+                    policy: 'confirmed',
+                });
+                JOURNAL.confirmThrough(tick);
+                await Promise.resolve();
+            }
+            JOURNAL.confirmThrough(8);
+            JOURNAL.collect();
+            const RESULT = {
+                label,
+                size: JOURNAL.size,
+                active: JOURNAL.active.size,
+                processed: JOURNAL.stats.started,
+                actualPlayed: PLAYER.snapshot().played - BEFORE,
+            };
+            JOURNAL.dispose();
+            return RESULT;
+        }, label);
+        Check.assert(
+            RESULT.size === 0 && RESULT.active === 0 && RESULT.actualPlayed === 0,
+            'Skipped confirmed retained: ' + label,
+        );
+        return RESULT;
+    }
+}
+
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url)),
     STARTED = Date.now(),
     REPORT = {
@@ -16,58 +73,7 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url)),
     };
 let server;
 let browser;
-const ASSERT = (b, m) => {
-    if (!b) {
-        throw Error(m);
-    }
-};
-async function verifySkipped(page, label) {
-    const RESULT = await page.evaluate(async (label) => {
-        const { PresentationEventQueue: PRESENTATION_EVENT_QUEUE } = await import('/dist/presentation-events.js'),
-            PLAYER = audioExample.player;
-        const BEFORE = PLAYER.snapshot().played;
-        const JOURNAL = new PRESENTATION_EVENT_QUEUE({
-            retentionTicks: 1,
-            maxPending: 8,
-            adapters: {
-                sfx: PLAYER.createAdapter({
-                    onEnded: (event) => JOURNAL.finish(event),
-                }),
-            },
-        });
-        for (let tick = 0; tick < 5; tick++) {
-            JOURNAL.emit({
-                tick,
-                sequence: 0,
-                entityId: 'skip-' + label,
-                generation: 0,
-                kind: 'sfx',
-                payload: {
-                    soundId: 'hit',
-                },
-                policy: 'confirmed',
-            });
-            JOURNAL.confirmThrough(tick);
-            await Promise.resolve();
-        }
-        JOURNAL.confirmThrough(8);
-        JOURNAL.collect();
-        const RESULT = {
-            label,
-            size: JOURNAL.size,
-            active: JOURNAL.active.size,
-            processed: JOURNAL.stats.started,
-            actualPlayed: PLAYER.snapshot().played - BEFORE,
-        };
-        JOURNAL.dispose();
-        return RESULT;
-    }, label);
-    ASSERT(
-        RESULT.size === 0 && RESULT.active === 0 && RESULT.actualPlayed === 0,
-        'Skipped confirmed retained: ' + label,
-    );
-    return RESULT;
-}
+
 try {
     server = http.createServer(async (req, res) => {
         try {
@@ -100,11 +106,11 @@ try {
     PAGE.on('pageerror', (e) => REPORT.errors.push(String(e)));
     await PAGE.goto('http://127.0.0.1:' + server.address().port + '/modules/audio/examples/index.html');
     await PAGE.waitForFunction(() => window.audioExample);
-    ASSERT(
+    Check.assert(
         (await PAGE.evaluate(() => audioExample.player.snapshot())).state === 'locked',
         'Context allocated before gesture',
     );
-    REPORT.skippedLocked = await verifySkipped(PAGE, 'locked');
+    REPORT.skippedLocked = await Check.verifySkipped(PAGE, 'locked');
     REPORT.offline = await PAGE.evaluate(async () => {
         const {
             makeNoise: MAKE_NOISE,
@@ -186,7 +192,7 @@ try {
         return ROWS;
     });
     for (const R of REPORT.offline) {
-        ASSERT(
+        Check.assert(
             R.finite && R.peak > 0 && R.peak < 0.9 && R.rms > 0 && R.ended === R.expectedEnded,
             'Offline output/end cleanup',
         );
@@ -564,7 +570,7 @@ try {
     });
     {
         const V = REPORT.offlineVariation;
-        ASSERT(
+        Check.assert(
             V.pan[-1].left > V.pan[-1].right * 20 &&
                 V.pan[1].right > V.pan[1].left * 20 &&
                 Math.abs(V.pan[0].left - V.pan[0].right) < V.pan[0].left * 0.05 &&
@@ -574,9 +580,12 @@ try {
         );
         const UP = V.crossings[1200] / V.crossings[0],
             DOWN = V.crossings[-1200] / V.crossings[0];
-        ASSERT(UP > 1.8 && UP < 2.2 && DOWN > 0.45 && DOWN < 0.55, 'Detune did not shift pitch by the requested cents');
+        Check.assert(
+            UP > 1.8 && UP < 2.2 && DOWN > 0.45 && DOWN < 0.55,
+            'Detune did not shift pitch by the requested cents',
+        );
         const T = V.texture;
-        ASSERT(
+        Check.assert(
             T.bandpassCrossings2000 / T.bandpassCrossings500 > 2.5 &&
                 T.bandpassCrossings2000 / T.bandpassCrossings500 < 5 &&
                 Math.abs(T.correlation0) > 0.99 &&
@@ -587,7 +596,7 @@ try {
             'Bed bandpass/offset decorrelation/lfos or legacy lfo rejection failed',
         );
         const EQ = V.equalizer;
-        ASSERT(
+        Check.assert(
             EQ.peakAtCenter > 0.22 &&
                 EQ.peakAtCenter < 0.29 &&
                 EQ.peakFarAway > 0.95 &&
@@ -603,17 +612,17 @@ try {
             'Layer equalizer bands did not change the level as set or accepted a bad band',
         );
         const CT = V.cut;
-        ASSERT(
+        Check.assert(
             CT.lowKept < 0.3 && CT.highKept > 0.9 && CT.badRejected === 3 && !CT.badAccepted,
             'Layer low cut did not remove the low tone, kept the high tone, or accepted a bad value',
         );
         const LV = V.leveled;
-        ASSERT(
+        Check.assert(
             LV.withoutDb > 24 && LV.withDb < LV.withoutDb - 8 && LV.badRejected === 4 && !LV.badAccepted,
             'Layer compressor did not even out the level or accepted a bad setting',
         );
         const U = V.buffered;
-        ASSERT(
+        Check.assert(
             U.firstSecond > 1e-4 &&
                 U.thirdSecond / U.firstSecond > 0.9 &&
                 U.thirdSecond / U.firstSecond < 1.1 &&
@@ -623,7 +632,7 @@ try {
             'Buffer bed loop/filter/missing-buffer guard failed',
         );
         const B = V.bed;
-        ASSERT(
+        Check.assert(
             B.full > 1e-4 &&
                 B.quarter / B.full > 0.15 &&
                 B.quarter / B.full < 0.4 &&
@@ -656,9 +665,12 @@ try {
             state: audioExample.player.snapshot(),
         };
     });
-    ASSERT(REPORT.live.state.state === 'running' && REPORT.live.peak > 1e-5, 'Live graph stayed silent');
+    Check.assert(REPORT.live.state.state === 'running' && REPORT.live.peak > 1e-5, 'Live graph stayed silent');
     await PAGE.waitForTimeout(300);
-    ASSERT((await PAGE.evaluate(() => audioExample.player.snapshot())).voices === 0, 'Natural ended leaked voice');
+    Check.assert(
+        (await PAGE.evaluate(() => audioExample.player.snapshot())).voices === 0,
+        'Natural ended leaked voice',
+    );
     REPORT.checks.push('Actual gesture unlock and nonzero live analyser; natural ended cleanup');
     REPORT.liveBed = await PAGE.evaluate(async () => {
         const P = audioExample.player;
@@ -699,7 +711,7 @@ try {
             voices: P.snapshot().voices,
         };
     });
-    ASSERT(
+    Check.assert(
         REPORT.liveBed.rejected &&
             REPORT.liveBed.started &&
             REPORT.liveBed.same &&
@@ -734,7 +746,7 @@ try {
         await new Promise((r) => setTimeout(r, 250));
         return { started: !!HANDLE, running: RUNNING, rms, afterStop: P.snapshot().beds.length };
     });
-    ASSERT(
+    Check.assert(
         REPORT.liveLoop.started &&
             REPORT.liveLoop.running &&
             REPORT.liveLoop.rms > 1e-4 &&
@@ -750,7 +762,7 @@ try {
         stats: audioExample.journal.stats,
         active: audioExample.journal.active.size,
     }));
-    ASSERT(
+    Check.assert(
         REPORT.journal.audio.played === BEFORE + 1 &&
             REPORT.journal.stats.duplicates === 1 &&
             REPORT.journal.active === 0,
@@ -759,8 +771,8 @@ try {
     REPORT.checks.push('Existing confirmed journal adapter: duplicate one-shot not replayed; natural finish');
     await PAGE.locator('#dense').click();
     REPORT.dense = await PAGE.evaluate(() => audioExample.player.snapshot());
-    REPORT.skippedBudget = await verifySkipped(PAGE, 'budget');
-    ASSERT(
+    REPORT.skippedBudget = await Check.verifySkipped(PAGE, 'budget');
+    Check.assert(
         REPORT.dense.voices <= 4 &&
             REPORT.dense.maxObserved <= 4 &&
             REPORT.dense.dropped > 0 &&
@@ -768,7 +780,7 @@ try {
         'Budget/priority failed',
     );
     await PAGE.waitForTimeout(450);
-    ASSERT((await PAGE.evaluate(() => audioExample.player.snapshot())).voices === 0, 'Dense voices retained');
+    Check.assert((await PAGE.evaluate(() => audioExample.player.snapshot())).voices === 0, 'Dense voices retained');
     REPORT.checks.push('Category/global voice budget, drops and higher-priority admission');
     await PAGE.locator('#mute').click();
     await PAGE.locator('#tap').click();
@@ -777,8 +789,8 @@ try {
         state: audioExample.player.snapshot(),
         meter: audioExample.player.meter(),
     }));
-    REPORT.skippedMuted = await verifySkipped(PAGE, 'muted');
-    ASSERT(REPORT.muted.state.muted && REPORT.muted.meter.peak < 1e-7, 'Mute output not silent');
+    REPORT.skippedMuted = await Check.verifySkipped(PAGE, 'muted');
+    Check.assert(REPORT.muted.state.muted && REPORT.muted.meter.peak < 1e-7, 'Mute output not silent');
     await PAGE.locator('#volume').focus();
     await PAGE.keyboard.press('Home');
     for (let i = 0; i < 33; i++) {
@@ -787,7 +799,7 @@ try {
     await PAGE.reload();
     await PAGE.waitForFunction(() => window.audioExample);
     REPORT.restored = await PAGE.evaluate(() => audioExample.player.snapshot());
-    ASSERT(
+    Check.assert(
         REPORT.restored.muted && Math.abs(REPORT.restored.volume - 0.33) < 1e-9 && REPORT.restored.state === 'locked',
         'Volume/mute not restored or context created on reload',
     );
@@ -798,7 +810,7 @@ try {
     await PAGE.evaluate(() => audioExample.player.context.suspend());
     await PAGE.waitForTimeout(30);
     REPORT.suspended = await PAGE.evaluate(() => audioExample.player.snapshot());
-    ASSERT(REPORT.suspended.state === 'suspended' && REPORT.suspended.voices === 0, 'Suspension retained voices');
+    Check.assert(REPORT.suspended.state === 'suspended' && REPORT.suspended.voices === 0, 'Suspension retained voices');
     await PAGE.locator('#tap').click();
     await PAGE.waitForFunction(
         () => audioExample.player.snapshot().state === 'running' && audioExample.player.snapshot().played >= 2,
@@ -824,7 +836,7 @@ try {
             },
         };
     });
-    ASSERT(REPORT.resumed.state.state === 'running' && REPORT.resumed.meter.peak > 1e-5, 'Gesture resume silent');
+    Check.assert(REPORT.resumed.state.state === 'running' && REPORT.resumed.meter.peak > 1e-5, 'Gesture resume silent');
     REPORT.checks.push(
         'Actual AudioContext suspend clears voices; next gesture resumes same context without stale playback',
     );
@@ -836,14 +848,14 @@ try {
         await audioExample.player.dispose();
     });
     REPORT.disposed = await PAGE.evaluate(() => audioExample.player.snapshot());
-    ASSERT(
+    Check.assert(
         REPORT.disposed.state === 'disposed' &&
             REPORT.disposed.voices === 0 &&
             REPORT.bedAtDispose &&
             REPORT.disposed.beds.length === 0,
         'Dispose failed or left a bed',
     );
-    ASSERT(!REPORT.errors.length, 'JS exceptions');
+    Check.assert(!REPORT.errors.length, 'JS exceptions');
     REPORT.result = 'PASS';
     REPORT.limits = [
         'Waveform/analyser results verify generated graph output, not speakers or subjective punch.',

@@ -1,12 +1,14 @@
-const NONNEGATIVE = (value, name) => {
-    if (!Number.isFinite(value)) {
-        throw new TypeError(`${name} must be finite`);
+class CollisionBoomRules {
+    static nonnegative(value, name) {
+        if (!Number.isFinite(value)) {
+            throw new TypeError(`${name} must be finite`);
+        }
+        if (value < 0) {
+            throw new RangeError(`${name} must be nonnegative`);
+        }
+        return value;
     }
-    if (value < 0) {
-        throw new RangeError(`${name} must be nonnegative`);
-    }
-    return value;
-};
+}
 
 /**
  * 충돌 probe가 제공한 거리 안에서만 카메라 boom을 복원하는 표현 컨트롤러.
@@ -15,8 +17,8 @@ const NONNEGATIVE = (value, name) => {
  */
 export class CollisionBoom {
     constructor({ distance = 0, holdMs = 120, releaseHalfLifeMs = 180 } = {}) {
-        this._holdMs = NONNEGATIVE(holdMs, 'holdMs');
-        this._releaseHalfLifeMs = NONNEGATIVE(releaseHalfLifeMs, 'releaseHalfLifeMs');
+        this._holdMs = CollisionBoomRules.nonnegative(holdMs, 'holdMs');
+        this._releaseHalfLifeMs = CollisionBoomRules.nonnegative(releaseHalfLifeMs, 'releaseHalfLifeMs');
         this.reset(distance);
     }
     get distance() {
@@ -25,7 +27,7 @@ export class CollisionBoom {
 
     /** 순간이동·재시작 시 과거 hold를 버립니다. 다음 update 전 안전성은 호출자 책임입니다. */
     reset(distance = 0) {
-        this._distance = NONNEGATIVE(distance, 'distance');
+        this._distance = CollisionBoomRules.nonnegative(distance, 'distance');
         this._holdRemainingMs = 0;
         return this;
     }
@@ -42,9 +44,9 @@ export class CollisionBoom {
      * 반환 거리를 적용한 뒤 별도 위치 보간으로 안전 한계를 넘기지 마세요.
      */
     update(desiredDistance, clearDistance, elapsedMs) {
-        NONNEGATIVE(desiredDistance, 'desiredDistance');
-        NONNEGATIVE(clearDistance, 'clearDistance');
-        NONNEGATIVE(elapsedMs, 'elapsedMs');
+        CollisionBoomRules.nonnegative(desiredDistance, 'desiredDistance');
+        CollisionBoomRules.nonnegative(clearDistance, 'clearDistance');
+        CollisionBoomRules.nonnegative(elapsedMs, 'elapsedMs');
         const TARGET = Math.min(desiredDistance, clearDistance);
         if (TARGET < this._distance || (TARGET === this._distance && clearDistance < desiredDistance)) {
             this._distance = TARGET;

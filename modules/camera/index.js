@@ -1,17 +1,22 @@
+class Camera {
+    static finite(n, name) {
+        if (!Number.isFinite(n)) {
+            throw new TypeError(`${name} must be finite`);
+        }
+        return n;
+    }
+
+    static positive(n, name) {
+        Camera.finite(n, name);
+        if (n <= 0) {
+            throw new RangeError(`${name} must be positive`);
+        }
+        return n;
+    }
+}
+
 export { CollisionBoom } from './collision-boom.js';
-const FINITE = (n, name) => {
-    if (!Number.isFinite(n)) {
-        throw new TypeError(`${name} must be finite`);
-    }
-    return n;
-};
-const POSITIVE = (n, name) => {
-    FINITE(n, name);
-    if (n <= 0) {
-        throw new RangeError(`${name} must be positive`);
-    }
-    return n;
-};
+
 /** XYZ pitch projection. Absolute Z; terrain offsets belong to the caller. */
 export class OrthographicProjection {
     constructor(options = {}) {
@@ -22,7 +27,7 @@ export class OrthographicProjection {
         });
     }
     configure({ degrees = this._degrees, pixel2to1 = this.pixel2to1 } = {}) {
-        FINITE(degrees, 'degrees');
+        Camera.finite(degrees, 'degrees');
         if (degrees <= 0 || degrees > 90) {
             throw new RangeError('degrees must be (0,90]');
         }
@@ -37,33 +42,33 @@ export class OrthographicProjection {
         return this;
     }
     projectInto(x, y, z, out) {
-        FINITE(x, 'x');
-        FINITE(y, 'y');
-        FINITE(z, 'z');
+        Camera.finite(x, 'x');
+        Camera.finite(y, 'y');
+        Camera.finite(z, 'z');
         out.x = x;
         out.y = y * this.K - z * this.H;
         out.depth = y * this.H + z * this.K;
         return out;
     }
     groundInto(x, y, out, z = 0) {
-        FINITE(x, 'x');
-        FINITE(y, 'y');
-        FINITE(z, 'z');
+        Camera.finite(x, 'x');
+        Camera.finite(y, 'y');
+        Camera.finite(z, 'z');
         out.x = x;
         out.y = (y + z * this.H) / this.K;
         out.z = z;
         return out;
     }
     depth(y, z = 0) {
-        return FINITE(y, 'y') * this.H + FINITE(z, 'z') * this.K;
+        return Camera.finite(y, 'y') * this.H + Camera.finite(z, 'z') * this.K;
     }
     angle(angle) {
-        FINITE(angle, 'angle');
+        Camera.finite(angle, 'angle');
         return Math.atan2(Math.sin(angle) * this.K, Math.cos(angle));
     }
     intentInto(x, y, out) {
-        FINITE(x, 'x');
-        FINITE(y, 'y');
+        Camera.finite(x, 'x');
+        Camera.finite(y, 'y');
         const MAGNITUDE = Math.min(1, Math.hypot(x, y)),
             WY = y / this.K,
             LENGTH = Math.hypot(x, WY);
@@ -115,13 +120,13 @@ export class CameraViewport {
         });
     }
     setViewport({ width = this.width, height = this.height, dpr = this.dpr, left = this.left, top = this.top } = {}) {
-        POSITIVE(width, 'width');
-        POSITIVE(height, 'height');
-        POSITIVE(dpr, 'dpr');
-        POSITIVE(width * dpr, 'backing width');
-        POSITIVE(height * dpr, 'backing height');
-        FINITE(left, 'left');
-        FINITE(top, 'top');
+        Camera.positive(width, 'width');
+        Camera.positive(height, 'height');
+        Camera.positive(dpr, 'dpr');
+        Camera.positive(width * dpr, 'backing width');
+        Camera.positive(height * dpr, 'backing height');
+        Camera.finite(left, 'left');
+        Camera.finite(top, 'top');
         this.width = width;
         this.height = height;
         this.dpr = dpr;
@@ -132,10 +137,10 @@ export class CameraViewport {
         return this;
     }
     setCamera({ x = this.camera.x, y = this.camera.y, zoom = this.camera.zoom, rotation = this.camera.rotation } = {}) {
-        FINITE(x, 'x');
-        FINITE(y, 'y');
-        POSITIVE(zoom, 'zoom');
-        FINITE(rotation, 'rotation');
+        Camera.finite(x, 'x');
+        Camera.finite(y, 'y');
+        Camera.positive(zoom, 'zoom');
+        Camera.finite(rotation, 'rotation');
         Object.assign(this.camera, {
             x,
             y,
@@ -147,16 +152,16 @@ export class CameraViewport {
         return this;
     }
     setShake(x = 0, y = 0) {
-        this.shakeX = FINITE(x, 'x');
-        this.shakeY = FINITE(y, 'y');
+        this.shakeX = Camera.finite(x, 'x');
+        this.shakeY = Camera.finite(y, 'y');
         return this;
     }
     /** Caller chooses target and duration. This modifies presentation only; no random source or authority. */
     follow(x, y, elapsedMs, halfLifeMs = 0) {
-        FINITE(x, 'x');
-        FINITE(y, 'y');
-        FINITE(elapsedMs, 'elapsedMs');
-        FINITE(halfLifeMs, 'halfLifeMs');
+        Camera.finite(x, 'x');
+        Camera.finite(y, 'y');
+        Camera.finite(elapsedMs, 'elapsedMs');
+        Camera.finite(halfLifeMs, 'halfLifeMs');
         if (elapsedMs < 0 || halfLifeMs < 0) {
             throw new RangeError('follow times must be nonnegative');
         }
@@ -202,8 +207,8 @@ export class CameraViewport {
         return this;
     }
     planeToScreenInto(x, y, out) {
-        FINITE(x, 'x');
-        FINITE(y, 'y');
+        Camera.finite(x, 'x');
+        Camera.finite(y, 'y');
         const DX = x - this.camera.x,
             DY = y - this.camera.y;
         out.x = (this._cos * DX + this._sin * DY) * this.camera.zoom + this.width / 2 + this.shakeX;
@@ -211,8 +216,8 @@ export class CameraViewport {
         return out;
     }
     screenToPlaneInto(x, y, out) {
-        FINITE(x, 'x');
-        FINITE(y, 'y');
+        Camera.finite(x, 'x');
+        Camera.finite(y, 'y');
         const DX = (x - this.width / 2 - this.shakeX) / this.camera.zoom,
             DY = (y - this.height / 2 - this.shakeY) / this.camera.zoom;
         out.x = this._cos * DX - this._sin * DY + this.camera.x;
@@ -224,18 +229,18 @@ export class CameraViewport {
         return this.planeToScreenInto(this._point.x, this._point.y, out);
     }
     clientToScreenInto(x, y, out) {
-        out.x = FINITE(x, 'x') - this.left;
-        out.y = FINITE(y, 'y') - this.top;
+        out.x = Camera.finite(x, 'x') - this.left;
+        out.y = Camera.finite(y, 'y') - this.top;
         return out;
     }
     screenToClientInto(x, y, out) {
-        out.x = FINITE(x, 'x') + this.left;
-        out.y = FINITE(y, 'y') + this.top;
+        out.x = Camera.finite(x, 'x') + this.left;
+        out.y = Camera.finite(y, 'y') + this.top;
         return out;
     }
     screenToBackingInto(x, y, out) {
-        out.x = (FINITE(x, 'x') * this.backingWidth) / this.width;
-        out.y = (FINITE(y, 'y') * this.backingHeight) / this.height;
+        out.x = (Camera.finite(x, 'x') * this.backingWidth) / this.width;
+        out.y = (Camera.finite(y, 'y') * this.backingHeight) / this.height;
         return out;
     }
     /** Exact flat inverse, or caller terrain intersection hook (returns boolean). No hidden iterative solver. */

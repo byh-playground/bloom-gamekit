@@ -3,26 +3,41 @@ import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createOneToOneMatchmaker } from '../index.js';
 
-export function attachMatchmakingEndpoint(server, { origins, ...options }) {
-    const MATCHMAKER = createOneToOneMatchmaker(options);
-    const WEBSOCKETS = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
-    function upgrade(request, socket, head) {
-        if (request.url !== '/matchmaking' || !origins.includes(request.headers.origin)) {
+export function attachMatchmakingEndpoint(server, options1, ...args) {
+    return new MatchmakingEndpoint().open(server, options1, ...args);
+}
+class MatchmakingEndpoint {
+    #server;
+    #origins;
+    #matchmaker;
+    #websockets;
+    open(server, { origins, ...options }) {
+        const OWNER = this;
+        this.#server = server;
+        this.#origins = origins;
+
+        this.#matchmaker = createOneToOneMatchmaker(options);
+        this.#websockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
+
+        this.#server.on('upgrade', this.#upgrade);
+        return {
+            get size() {
+                return OWNER.#matchmaker.size;
+            },
+            close: this.#close,
+        };
+    }
+    #upgrade = (request, socket, head) => {
+        if (request.url !== '/matchmaking' || !this.#origins.includes(request.headers.origin)) {
             socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
             return;
         }
-        WEBSOCKETS.handleUpgrade(request, socket, head, (peer) => MATCHMAKER.connect(peer));
-    }
-    server.on('upgrade', upgrade);
-    return {
-        get size() {
-            return MATCHMAKER.size;
-        },
-        close() {
-            server.off('upgrade', upgrade);
-            MATCHMAKER.close();
-            WEBSOCKETS.close();
-        },
+        this.#websockets.handleUpgrade(request, socket, head, (peer) => this.#matchmaker.connect(peer));
+    };
+    #close = () => {
+        this.#server.off('upgrade', this.#upgrade);
+        this.#matchmaker.close();
+        this.#websockets.close();
     };
 }
 

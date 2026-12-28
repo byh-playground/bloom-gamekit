@@ -15,113 +15,119 @@ import { faceAnchor, posedFace } from './body.js';
 
 // Pixels per eye gap for face parts and across the cheek circle. A face is drawn from images at most at half that
 // size; larger draws use paths so nothing is magnified.
+
+class Overlay {
+    static tracePath(target, path) {
+        for (const [COMMAND, ...N] of path) {
+            if (COMMAND === 'M') {
+                target.moveTo(N[0], N[1]);
+            } else if (COMMAND === 'L') {
+                target.lineTo(N[0], N[1]);
+            } else if (COMMAND === 'Q') {
+                target.quadraticCurveTo(N[0], N[1], N[2], N[3]);
+            } else if (COMMAND === 'C') {
+                target.bezierCurveTo(N[0], N[1], N[2], N[3], N[4], N[5]);
+            } else {
+                target.closePath();
+            }
+        }
+    }
+
+    // Draws { fill | stroke, path, width?, opacity? } operations as paths on the context's current transform. Leaves
+    // lineCap, lineJoin, globalAlpha and the fill/stroke style set, so call it between save() and restore().
+    static drawOperations(ctx, operations, alpha = 1) {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const OP of operations) {
+            ctx.beginPath();
+            Overlay.tracePath(ctx, OP.path);
+            if (OP.fill) {
+                ctx.globalAlpha = (OP.opacity ?? 1) * alpha;
+                ctx.fillStyle = OP.fill;
+                ctx.fill();
+            } else {
+                ctx.globalAlpha = alpha;
+                ctx.strokeStyle = OP.stroke;
+                ctx.lineWidth = OP.width;
+                ctx.stroke();
+            }
+        }
+    }
+
+    static faceOperations(compiled, faceId, cheekColor) {
+        const ANCHOR = faceAnchor(compiled);
+        let byKey = PATH_OPERATIONS.get(ANCHOR);
+        if (!byKey) {
+            byKey = new Map();
+            PATH_OPERATIONS.set(ANCHOR, byKey);
+        }
+        const KEY = faceId + ':' + cheekColor;
+        let operations = byKey.get(KEY);
+        if (!operations) {
+            operations = Object.freeze(buildFace(faceId, ANCHOR, cheekColor));
+            byKey.set(KEY, operations);
+        }
+        return operations;
+    }
+
+    // Draws a body's face as paths on the context's current transform, which must map the body's canvas (a card portrait
+    // on a plain 2D canvas, or the posed face of FaceOverlay). The operations are built once per body, face and colour.
+    static drawFacePaths(ctx, compiled, faceId, cheekColor = null, alpha = 1) {
+        Overlay.drawOperations(ctx, Overlay.faceOperations(compiled, faceId, cheekColor), alpha);
+    }
+
+    // Rasterises draw operations ({ fill | stroke, path, width?, opacity? } in local units) into a canvas.
+    // Returns it with the local rectangle it covers.
+    static rasterise(operations, pixelsPerUnit) {
+        const BOX = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const OPERATION of operations) {
+            const OPERATION_BOX = operationBox(OPERATION);
+            BOX[0] = Math.min(BOX[0], OPERATION_BOX[0]);
+            BOX[1] = Math.min(BOX[1], OPERATION_BOX[1]);
+            BOX[2] = Math.max(BOX[2], OPERATION_BOX[2]);
+            BOX[3] = Math.max(BOX[3], OPERATION_BOX[3]);
+        }
+        if (!Number.isFinite(BOX[0])) {
+            throw new RangeError('A picture needs at least one draw operation');
+        }
+        // One clear texel around the art keeps linear sampling from bleeding a neighbour in.
+        const MARGIN = 1 / pixelsPerUnit,
+            X = BOX[0] - MARGIN,
+            Y = BOX[1] - MARGIN,
+            WIDTH = Math.ceil((BOX[2] - BOX[0]) * pixelsPerUnit) + 2,
+            HEIGHT = Math.ceil((BOX[3] - BOX[1]) * pixelsPerUnit) + 2,
+            CANVAS = new OffscreenCanvas(WIDTH, HEIGHT),
+            C = CANVAS.getContext('2d');
+        C.setTransform(pixelsPerUnit, 0, 0, pixelsPerUnit, -X * pixelsPerUnit, -Y * pixelsPerUnit);
+        C.lineCap = 'round';
+        C.lineJoin = 'round';
+        for (const OPERATION of operations) {
+            const PATH = new Path2D();
+            Overlay.tracePath(PATH, OPERATION.path);
+            if (OPERATION.fill) {
+                C.globalAlpha = OPERATION.opacity ?? 1;
+                C.fillStyle = OPERATION.fill;
+                C.fill(PATH);
+            } else {
+                C.globalAlpha = 1;
+                C.strokeStyle = OPERATION.stroke;
+                C.lineWidth = OPERATION.width;
+                C.stroke(PATH);
+            }
+        }
+        return { canvas: CANVAS, x: X, y: Y, width: WIDTH / pixelsPerUnit, height: HEIGHT / pixelsPerUnit };
+    }
+}
+const DRAW_OPERATIONS = Overlay.drawOperations;
+const DRAW_FACE_PATHS = Overlay.drawFacePaths;
+export { DRAW_OPERATIONS as drawOperations, DRAW_FACE_PATHS as drawFacePaths };
 const FACE_PART_PIXELS = 128;
 const CHEEK_PIXELS = 64;
 const MAX_DISPLAY_TO_IMAGE_SCALE = 0.5;
 // A unit circle squashed to each cheek when drawn; white so withColor gives it the cheek colour.
 const CHEEK_OPERATIONS = Object.freeze([{ fill: '#ffffff', opacity: 1, path: ellipsePath(0, 0, 1, 1) }]);
 
-function tracePath(target, path) {
-    for (const [COMMAND, ...N] of path) {
-        if (COMMAND === 'M') {
-            target.moveTo(N[0], N[1]);
-        } else if (COMMAND === 'L') {
-            target.lineTo(N[0], N[1]);
-        } else if (COMMAND === 'Q') {
-            target.quadraticCurveTo(N[0], N[1], N[2], N[3]);
-        } else if (COMMAND === 'C') {
-            target.bezierCurveTo(N[0], N[1], N[2], N[3], N[4], N[5]);
-        } else {
-            target.closePath();
-        }
-    }
-}
-
-// Draws { fill | stroke, path, width?, opacity? } operations as paths on the context's current transform. Leaves
-// lineCap, lineJoin, globalAlpha and the fill/stroke style set, so call it between save() and restore().
-export function drawOperations(ctx, operations, alpha = 1) {
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const OP of operations) {
-        ctx.beginPath();
-        tracePath(ctx, OP.path);
-        if (OP.fill) {
-            ctx.globalAlpha = (OP.opacity ?? 1) * alpha;
-            ctx.fillStyle = OP.fill;
-            ctx.fill();
-        } else {
-            ctx.globalAlpha = alpha;
-            ctx.strokeStyle = OP.stroke;
-            ctx.lineWidth = OP.width;
-            ctx.stroke();
-        }
-    }
-}
-
 const PATH_OPERATIONS = new WeakMap();
-function faceOperations(compiled, faceId, cheekColor) {
-    const ANCHOR = faceAnchor(compiled);
-    let byKey = PATH_OPERATIONS.get(ANCHOR);
-    if (!byKey) {
-        byKey = new Map();
-        PATH_OPERATIONS.set(ANCHOR, byKey);
-    }
-    const KEY = faceId + ':' + cheekColor;
-    let operations = byKey.get(KEY);
-    if (!operations) {
-        operations = Object.freeze(buildFace(faceId, ANCHOR, cheekColor));
-        byKey.set(KEY, operations);
-    }
-    return operations;
-}
-
-// Draws a body's face as paths on the context's current transform, which must map the body's canvas (a card portrait
-// on a plain 2D canvas, or the posed face of FaceOverlay). The operations are built once per body, face and colour.
-export function drawFacePaths(ctx, compiled, faceId, cheekColor = null, alpha = 1) {
-    drawOperations(ctx, faceOperations(compiled, faceId, cheekColor), alpha);
-}
-
-// Rasterises draw operations ({ fill | stroke, path, width?, opacity? } in local units) into a canvas.
-// Returns it with the local rectangle it covers.
-function rasterise(operations, pixelsPerUnit) {
-    const BOX = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const OPERATION of operations) {
-        const OPERATION_BOX = operationBox(OPERATION);
-        BOX[0] = Math.min(BOX[0], OPERATION_BOX[0]);
-        BOX[1] = Math.min(BOX[1], OPERATION_BOX[1]);
-        BOX[2] = Math.max(BOX[2], OPERATION_BOX[2]);
-        BOX[3] = Math.max(BOX[3], OPERATION_BOX[3]);
-    }
-    if (!Number.isFinite(BOX[0])) {
-        throw new RangeError('A picture needs at least one draw operation');
-    }
-    // One clear texel around the art keeps linear sampling from bleeding a neighbour in.
-    const MARGIN = 1 / pixelsPerUnit,
-        X = BOX[0] - MARGIN,
-        Y = BOX[1] - MARGIN,
-        WIDTH = Math.ceil((BOX[2] - BOX[0]) * pixelsPerUnit) + 2,
-        HEIGHT = Math.ceil((BOX[3] - BOX[1]) * pixelsPerUnit) + 2,
-        CANVAS = new OffscreenCanvas(WIDTH, HEIGHT),
-        C = CANVAS.getContext('2d');
-    C.setTransform(pixelsPerUnit, 0, 0, pixelsPerUnit, -X * pixelsPerUnit, -Y * pixelsPerUnit);
-    C.lineCap = 'round';
-    C.lineJoin = 'round';
-    for (const OPERATION of operations) {
-        const PATH = new Path2D();
-        tracePath(PATH, OPERATION.path);
-        if (OPERATION.fill) {
-            C.globalAlpha = OPERATION.opacity ?? 1;
-            C.fillStyle = OPERATION.fill;
-            C.fill(PATH);
-        } else {
-            C.globalAlpha = 1;
-            C.strokeStyle = OPERATION.stroke;
-            C.lineWidth = OPERATION.width;
-            C.stroke(PATH);
-        }
-    }
-    return { canvas: CANVAS, x: X, y: Y, width: WIDTH / pixelsPerUnit, height: HEIGHT / pixelsPerUnit };
-}
 
 // Draw operations baked into images on the device's texture atlas, uploaded once outside game frames. The device
 // keeps each uploaded rectangle and replays it after a lost context is restored, so the same regions stay valid and
@@ -154,7 +160,7 @@ export class OperationImages {
             IMAGES = new Map();
         try {
             for (const [KEY, PICTURE] of this.pictures) {
-                const RASTER = rasterise(PICTURE.operations, PICTURE.pixelsPerUnit),
+                const RASTER = Overlay.rasterise(PICTURE.operations, PICTURE.pixelsPerUnit),
                     REGION = ATLAS.allocate(RASTER.canvas.width, RASTER.canvas.height);
                 IMAGES.set(KEY, { ...RASTER, region: REGION });
                 ATLAS.upload(REGION, RASTER.canvas);
@@ -235,7 +241,7 @@ export class FaceOverlay {
         const PIXELS_PER_UNIT = Math.hypot(matrix[0], matrix[1]) * Math.hypot(P[0], P[1]),
             BAKED = this.drawImages(ANCHOR, faceId, alpha, cheekColor, PIXELS_PER_UNIT);
         if (!BAKED) {
-            drawFacePaths(C, compiled, faceId, cheekColor, alpha);
+            Overlay.drawFacePaths(C, compiled, faceId, cheekColor, alpha);
         }
         C.restore();
         return BAKED;

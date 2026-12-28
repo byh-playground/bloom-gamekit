@@ -1,108 +1,114 @@
-const MODES = new Set(['continuous', 'rollback', 'load', 'reset', 'teleport', 'join', 'resync']);
-function equalInput(a, b) {
-    if (a === b) {
-        return true;
-    }
-    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
-        return false;
-    }
-    if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
-        if (a.byteLength !== b.byteLength) {
+class InputPreview {
+    static equalInput(a, b) {
+        if (a === b) {
+            return true;
+        }
+        if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
             return false;
         }
-        const X = new Uint8Array(a.buffer, a.byteOffset, a.byteLength),
-            Y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-        return X.every((v, i) => v === Y[i]);
-    }
-    const KEYS = Object.keys(a);
-    return (
-        KEYS.length === Object.keys(b).length &&
-        KEYS.every((key) => Object.hasOwn(b, key) && equalInput(a[key], b[key]))
-    );
-}
-function equalCommands(a, b) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-        return false;
-    }
-    for (let i = 0; i < a.length; i++) {
-        if (!equalInput(a[i]?.payload, b[i]?.payload)) {
-            return false;
-        }
-        if (a[i]?.observationId !== undefined || b[i]?.observationId !== undefined) {
-            if (a[i]?.observationId !== b[i]?.observationId) {
+        if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
+            if (a.byteLength !== b.byteLength) {
                 return false;
             }
-        } else if (a[i]?.sequence !== b[i]?.sequence) {
+            const X = new Uint8Array(a.buffer, a.byteOffset, a.byteLength),
+                Y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+            return X.every((v, i) => v === Y[i]);
+        }
+        const KEYS = Object.keys(a);
+        return (
+            KEYS.length === Object.keys(b).length &&
+            KEYS.every((key) => Object.hasOwn(b, key) && InputPreview.equalInput(a[key], b[key]))
+        );
+    }
+
+    static equalCommands(a, b) {
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
             return false;
         }
-    }
-    return true;
-}
-function copyInput(input, seen = new Set()) {
-    if (input instanceof Uint8Array) {
-        return input.slice();
-    }
-    if (input instanceof DataView) {
-        return new DataView(input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength));
-    }
-    if (ArrayBuffer.isView(input)) {
-        return new input.constructor(input);
-    }
-    if (input instanceof ArrayBuffer) {
-        return input.slice(0);
-    }
-    if (
-        Array.isArray(input) ||
-        (input &&
-            typeof input === 'object' &&
-            (Object.getPrototypeOf(input) === Object.prototype || Object.getPrototypeOf(input) === null))
-    ) {
-        if (seen.has(input)) {
-            throw new TypeError('preview input cannot contain cycles');
-        }
-        seen.add(input);
-        const COPY = Array.isArray(input) ? new Array(input.length) : {};
-        for (const KEY of Object.keys(input)) {
-            if (['__proto__', 'prototype', 'constructor'].includes(KEY)) {
-                throw new TypeError('unsafe preview input key');
+        for (let i = 0; i < a.length; i++) {
+            if (!InputPreview.equalInput(a[i]?.payload, b[i]?.payload)) {
+                return false;
             }
-            const DESCRIPTOR = Object.getOwnPropertyDescriptor(input, KEY);
-            if (!DESCRIPTOR || !Object.hasOwn(DESCRIPTOR, 'value')) {
-                throw new TypeError('preview input accessors are not supported');
+            if (a[i]?.observationId !== undefined || b[i]?.observationId !== undefined) {
+                if (a[i]?.observationId !== b[i]?.observationId) {
+                    return false;
+                }
+            } else if (a[i]?.sequence !== b[i]?.sequence) {
+                return false;
             }
-            COPY[KEY] = copyInput(DESCRIPTOR.value, seen);
         }
-        seen.delete(input);
-        return COPY;
+        return true;
     }
-    if (input === null || ['string', 'number', 'boolean', 'undefined'].includes(typeof input)) {
-        return input;
+
+    static copyInput(input, seen = new Set()) {
+        if (input instanceof Uint8Array) {
+            return input.slice();
+        }
+        if (input instanceof DataView) {
+            return new DataView(input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength));
+        }
+        if (ArrayBuffer.isView(input)) {
+            return new input.constructor(input);
+        }
+        if (input instanceof ArrayBuffer) {
+            return input.slice(0);
+        }
+        if (
+            Array.isArray(input) ||
+            (input &&
+                typeof input === 'object' &&
+                (Object.getPrototypeOf(input) === Object.prototype || Object.getPrototypeOf(input) === null))
+        ) {
+            if (seen.has(input)) {
+                throw new TypeError('preview input cannot contain cycles');
+            }
+            seen.add(input);
+            const COPY = Array.isArray(input) ? new Array(input.length) : {};
+            for (const KEY of Object.keys(input)) {
+                if (['__proto__', 'prototype', 'constructor'].includes(KEY)) {
+                    throw new TypeError('unsafe preview input key');
+                }
+                const DESCRIPTOR = Object.getOwnPropertyDescriptor(input, KEY);
+                if (!DESCRIPTOR || !Object.hasOwn(DESCRIPTOR, 'value')) {
+                    throw new TypeError('preview input accessors are not supported');
+                }
+                COPY[KEY] = InputPreview.copyInput(DESCRIPTOR.value, seen);
+            }
+            seen.delete(input);
+            return COPY;
+        }
+        if (input === null || ['string', 'number', 'boolean', 'undefined'].includes(typeof input)) {
+            return input;
+        }
+        throw new TypeError('preview input must be immutable plain data or bytes');
     }
-    throw new TypeError('preview input must be immutable plain data or bytes');
+
+    static byteLength(value, seen = new Set()) {
+        if (value == null) {
+            return 0;
+        }
+        if (ArrayBuffer.isView(value)) {
+            return value.byteLength;
+        }
+        if (value instanceof ArrayBuffer) {
+            return value.byteLength;
+        }
+        if (typeof value === 'string') {
+            return value.length * 2;
+        }
+        if (typeof value !== 'object' || seen.has(value)) {
+            return 8;
+        }
+        seen.add(value);
+        let size = Array.isArray(value) ? 8 : 16;
+        for (const [KEY, ITEM] of Object.entries(value)) {
+            size += KEY.length * 2 + InputPreview.byteLength(ITEM, seen);
+        }
+        return size;
+    }
 }
-function byteLength(value, seen = new Set()) {
-    if (value == null) {
-        return 0;
-    }
-    if (ArrayBuffer.isView(value)) {
-        return value.byteLength;
-    }
-    if (value instanceof ArrayBuffer) {
-        return value.byteLength;
-    }
-    if (typeof value === 'string') {
-        return value.length * 2;
-    }
-    if (typeof value !== 'object' || seen.has(value)) {
-        return 8;
-    }
-    seen.add(value);
-    let size = Array.isArray(value) ? 8 : 16;
-    for (const [KEY, ITEM] of Object.entries(value)) {
-        size += KEY.length * 2 + byteLength(ITEM, seen);
-    }
-    return size;
-}
+
+const MODES = new Set(['continuous', 'rollback', 'load', 'reset', 'teleport', 'join', 'resync']);
 
 /**
  * Optional detached local-input prediction. It never reads or mutates the live session.
@@ -371,7 +377,7 @@ export class LocalInputPreview {
         const CLONED_AT = performance.now();
         const SNAPSHOT = this.#cloneSnapshot(checkpoint.snapshot);
         this.#metrics.snapshotCloneMs += performance.now() - CLONED_AT;
-        const SNAPSHOT_SIZE = byteLength(SNAPSHOT);
+        const SNAPSHOT_SIZE = InputPreview.byteLength(SNAPSHOT);
         this.#metrics.snapshotBytes += SNAPSHOT_SIZE;
         this.#metrics.correctionBytes += SNAPSHOT_SIZE;
         this.#snapshot = SNAPSHOT;
@@ -384,7 +390,7 @@ export class LocalInputPreview {
         this.#forkCurrent = false;
         this.#forkTick = -1;
         this.#forecast.length = 0;
-        this.#baseInput = checkpoint.input === undefined ? undefined : copyInput(checkpoint.input);
+        this.#baseInput = checkpoint.input === undefined ? undefined : InputPreview.copyInput(checkpoint.input);
         this.#confirmedCommandSequence = checkpoint.confirmedCommandSequence;
         this.#confirmedOnlySteps = 0;
         this.#timeMs = checkpoint.timeMs;
@@ -457,7 +463,7 @@ export class LocalInputPreview {
         if (!PREDICTED) {
             return REJECT('Forecast');
         }
-        if (!equalInput(PREDICTED.input, checkpoint.input)) {
+        if (!InputPreview.equalInput(PREDICTED.input, checkpoint.input)) {
             return REJECT('Input');
         }
         if (this.#forkTick < checkpoint.tick) {
@@ -492,7 +498,7 @@ export class LocalInputPreview {
         this.#tick = checkpoint.tick;
         this.#epoch = checkpoint.epoch;
         this.#revision = checkpoint.revision;
-        this.#baseInput = copyInput(checkpoint.input);
+        this.#baseInput = InputPreview.copyInput(checkpoint.input);
         this.#timeMs = checkpoint.timeMs;
         this.#phaseStartMs = checkpoint.phaseStartMs ?? checkpoint.timeMs;
         this.#generation++;
@@ -574,8 +580,8 @@ export class LocalInputPreview {
             return REJECT('Limit');
         }
         const STARTED = performance.now(),
-            INPUT = copyInput(checkpoint.input);
-        this.#fork.step(copyInput(INPUT), {
+            INPUT = InputPreview.copyInput(checkpoint.input);
+        this.#fork.step(InputPreview.copyInput(INPUT), {
             tick: this.#tick,
             epoch: this.#epoch,
             commands: [],
@@ -584,7 +590,7 @@ export class LocalInputPreview {
         });
         this.#metrics.confirmedAdvanceMs += performance.now() - STARTED;
         this.#metrics.confirmedAdvances++;
-        this.#baseInput = copyInput(INPUT);
+        this.#baseInput = InputPreview.copyInput(INPUT);
         this.#tick = checkpoint.tick;
         this.#epoch = checkpoint.epoch;
         this.#revision = checkpoint.revision;
@@ -650,13 +656,13 @@ export class LocalInputPreview {
             tick,
             epoch,
             timeMs,
-            input: copyInput(input),
-            commands: copyInput(commands),
+            input: InputPreview.copyInput(input),
+            commands: InputPreview.copyInput(commands),
         };
         const SAME =
             this.#observed &&
-            equalInput(this.#observed.input, OWNED.input) &&
-            equalInput(this.#observed.commands, OWNED.commands);
+            InputPreview.equalInput(this.#observed.input, OWNED.input) &&
+            InputPreview.equalInput(this.#observed.commands, OWNED.commands);
         if (SAME) {
             if (this.#clockGap) {
                 this.#clockGap = false;
@@ -668,7 +674,10 @@ export class LocalInputPreview {
         for (let i = this.#forecast.length - 1; i >= 0; i--) {
             const STEP = this.#forecast[i];
             if (STEP.kind === 'observed' && STEP.tick >= tick) {
-                if (equalInput(STEP.input, OWNED.input) && equalCommands(STEP.commands, OWNED.commands)) {
+                if (
+                    InputPreview.equalInput(STEP.input, OWNED.input) &&
+                    InputPreview.equalCommands(STEP.commands, OWNED.commands)
+                ) {
                     this.#observed = OWNED;
                     STEP.sequence = OWNED.sequence;
                     this.#metrics.forecastReuses++;
@@ -682,8 +691,8 @@ export class LocalInputPreview {
         }
         if (this.#forkCurrent && this.#forkTick === this.#tick && !this.#pending.length) {
             const STARTED = performance.now(),
-                STEP_INPUT = copyInput(OWNED.input),
-                STEP_COMMANDS = copyInput(OWNED.commands);
+                STEP_INPUT = InputPreview.copyInput(OWNED.input),
+                STEP_COMMANDS = InputPreview.copyInput(OWNED.commands);
             this.#fork.step(STEP_INPUT, {
                 sequence: OWNED.sequence,
                 tick: this.#tick,
@@ -693,11 +702,11 @@ export class LocalInputPreview {
             });
             this.#metrics.replayMs += performance.now() - STARTED;
             this.#metrics.replayedInputs++;
-            this.#metrics.replayBytes += byteLength(OWNED.input) + byteLength(OWNED.commands);
+            this.#metrics.replayBytes += InputPreview.byteLength(OWNED.input) + InputPreview.byteLength(OWNED.commands);
             this.#forecast.push({
                 tick: this.#tick,
-                input: copyInput(OWNED.input),
-                commands: copyInput(OWNED.commands),
+                input: InputPreview.copyInput(OWNED.input),
+                commands: InputPreview.copyInput(OWNED.commands),
                 sequence: OWNED.sequence,
                 kind: 'observed',
             });
@@ -711,8 +720,8 @@ export class LocalInputPreview {
         }
         if (!conflictingObserved && tick === this.#tick && this.#fork && this.#forkTick > this.#tick) {
             const STARTED = performance.now(),
-                STEP_INPUT = copyInput(OWNED.input),
-                STEP_COMMANDS = copyInput(OWNED.commands),
+                STEP_INPUT = InputPreview.copyInput(OWNED.input),
+                STEP_COMMANDS = InputPreview.copyInput(OWNED.commands),
                 TICK = this.#forkTick;
             this.#fork.step(STEP_INPUT, {
                 sequence: OWNED.sequence,
@@ -723,11 +732,11 @@ export class LocalInputPreview {
             });
             this.#metrics.replayMs += performance.now() - STARTED;
             this.#metrics.replayedInputs++;
-            this.#metrics.replayBytes += byteLength(OWNED.input) + byteLength(OWNED.commands);
+            this.#metrics.replayBytes += InputPreview.byteLength(OWNED.input) + InputPreview.byteLength(OWNED.commands);
             this.#forecast.push({
                 tick: TICK,
-                input: copyInput(OWNED.input),
-                commands: copyInput(OWNED.commands),
+                input: InputPreview.copyInput(OWNED.input),
+                commands: InputPreview.copyInput(OWNED.commands),
                 sequence: OWNED.sequence,
                 kind: 'observed',
             });
@@ -766,15 +775,15 @@ export class LocalInputPreview {
         if (capture.predict !== false || capture.commands?.length) {
             this.#pending.push({
                 ...capture,
-                input: copyInput(capture.input),
-                commands: copyInput(capture.commands ?? []),
+                input: InputPreview.copyInput(capture.input),
+                commands: InputPreview.copyInput(capture.commands ?? []),
                 timeMs: nowMs,
             });
         }
         const FORECAST = this.#forecast.find((step) => step.tick === capture.executeTick);
         if (FORECAST) {
-            FORECAST.input = copyInput(capture.input);
-            FORECAST.commands = copyInput(capture.commands ?? []);
+            FORECAST.input = InputPreview.copyInput(capture.input);
+            FORECAST.commands = InputPreview.copyInput(capture.commands ?? []);
             FORECAST.sequence = capture.sequence;
             FORECAST.executeTick = capture.executeTick;
             FORECAST.kind = 'pending';
@@ -830,7 +839,7 @@ export class LocalInputPreview {
             this.#snapshot = this.#cloneSnapshot(CAPTURED);
             this.#snapshotTick = this.#tick;
             this.#metrics.snapshotCloneMs += performance.now() - CLONED_AT;
-            this.#metrics.snapshotBytes += byteLength(this.#snapshot);
+            this.#metrics.snapshotBytes += InputPreview.byteLength(this.#snapshot);
             this.#metrics.snapshotRefreshes++;
         }
         const STARTED = performance.now();
@@ -854,11 +863,11 @@ export class LocalInputPreview {
                 if (held === undefined) {
                     throw new TypeError('Replay gaps require explicit confirmed checkpoint input');
                 }
-                const GAP_INPUT = copyInput(held),
+                const GAP_INPUT = InputPreview.copyInput(held),
                     GAP_AT = performance.now();
                 this.#forecast.push({
                     tick,
-                    input: copyInput(GAP_INPUT),
+                    input: InputPreview.copyInput(GAP_INPUT),
                     commands: [],
                     kind: 'gap',
                 });
@@ -873,15 +882,15 @@ export class LocalInputPreview {
                 this.#metrics.replayMs += performance.now() - GAP_AT;
                 this.#metrics.replayedInputs++;
                 this.#metrics.replayGapSteps++;
-                this.#metrics.replayBytes += byteLength(held);
+                this.#metrics.replayBytes += InputPreview.byteLength(held);
             }
             const REPLAY_AT = performance.now();
-            const REPLAY_INPUT = copyInput(ENTRY.input),
-                REPLAY_COMMANDS = copyInput(ENTRY.commands);
+            const REPLAY_INPUT = InputPreview.copyInput(ENTRY.input),
+                REPLAY_COMMANDS = InputPreview.copyInput(ENTRY.commands);
             this.#forecast.push({
                 tick,
-                input: copyInput(REPLAY_INPUT),
-                commands: copyInput(REPLAY_COMMANDS),
+                input: InputPreview.copyInput(REPLAY_INPUT),
+                commands: InputPreview.copyInput(REPLAY_COMMANDS),
                 sequence: ENTRY.sequence,
                 executeTick: ENTRY.executeTick,
                 kind: 'pending',
@@ -897,18 +906,18 @@ export class LocalInputPreview {
             });
             held = ENTRY.input;
             this.#metrics.replayMs += performance.now() - REPLAY_AT;
-            this.#metrics.replayBytes += byteLength(ENTRY.input) + byteLength(ENTRY.commands);
+            this.#metrics.replayBytes += InputPreview.byteLength(ENTRY.input) + InputPreview.byteLength(ENTRY.commands);
             this.#metrics.replayedInputs++;
         }
         if (this.#observed) {
             const ENTRY = this.#observed,
                 REPLAY_AT = performance.now();
-            const OBSERVED_INPUT = copyInput(ENTRY.input),
-                OBSERVED_COMMANDS = copyInput(ENTRY.commands);
+            const OBSERVED_INPUT = InputPreview.copyInput(ENTRY.input),
+                OBSERVED_COMMANDS = InputPreview.copyInput(ENTRY.commands);
             this.#forecast.push({
                 tick,
-                input: copyInput(OBSERVED_INPUT),
-                commands: copyInput(OBSERVED_COMMANDS),
+                input: InputPreview.copyInput(OBSERVED_INPUT),
+                commands: InputPreview.copyInput(OBSERVED_COMMANDS),
                 sequence: ENTRY.sequence,
                 kind: 'observed',
             });
@@ -921,7 +930,7 @@ export class LocalInputPreview {
             });
             this.#metrics.replayMs += performance.now() - REPLAY_AT;
             this.#metrics.replayedInputs++;
-            this.#metrics.replayBytes += byteLength(ENTRY.input) + byteLength(ENTRY.commands);
+            this.#metrics.replayBytes += InputPreview.byteLength(ENTRY.input) + InputPreview.byteLength(ENTRY.commands);
         }
         this.#forkTick = tick + (this.#observed ? 1 : 0);
         this.#forkCurrent = this.#forkTick === this.#tick && !this.#pending.length && !this.#observed;

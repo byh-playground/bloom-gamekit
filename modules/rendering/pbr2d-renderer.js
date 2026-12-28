@@ -6,6 +6,117 @@ import { Pbr2DLightGrid, prepareLightProjection, projectedPointBounds, offscreen
 
 // PERF: 한 파츠당 40 float = 160B/frame. 2,000개 × 60fps = 19.2MB/s CPU→GPU 제출량(이론값).
 // 기존 6 × 84B/quad와 비교한 제출량이며 GPU 시간/FPS가 아니다.
+
+class Pbr2dRenderer {
+    static poseAttributes(attributes, offset) {
+        return [
+            ...attributes,
+            { name: 'i_localRect', size: 4, offset, source: 'instance' },
+            { name: 'i_poseRef', size: 2, offset: offset + 16, source: 'instance' },
+        ];
+    }
+
+    static materialUniforms(uniforms, enabled) {
+        return enabled ? { ...uniforms, u_materialTable: '1i' } : uniforms;
+    }
+
+    static reliefAttributes(attributes, offset, enabled) {
+        return enabled ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }] : attributes;
+    }
+
+    static lightUniforms(uniforms, tiled, spots, environment) {
+        return {
+            ...uniforms,
+            ...(tiled ? { u_tileMasks: '1i', u_tileSize: '1f', u_useTiles: '1i' } : {}),
+            ...(spots ? { u_spotAxisOuter: '4fv', u_spotInner: '1fv' } : {}),
+            ...(environment ? { u_envSharp: '4f', u_envBlur: '4f', u_envInfo: '3f', u_envDiffuse: '3f' } : {}),
+        };
+    }
+
+    static reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
+        if (!enabled) {
+            return uniforms;
+        }
+        return {
+            ...uniforms,
+            u_heightStrength: '1f',
+            ...(maxShadowSteps ? { u_shadowSteps: '1i', u_shadowBias: '1f' } : {}),
+            ...(maxWorldSteps
+                ? { u_worldMap: '1i', u_worldBounds: '4f', u_worldSettings: '4f', u_worldSteps: '1i' }
+                : {}),
+        };
+    }
+
+    static range(value, min, max, name) {
+        if (!Number.isFinite(value) || value < min || value > max) {
+            throw new RangeError(name + ' is out of range');
+        }
+        return value;
+    }
+
+    static vector(value, length, min, max, name) {
+        if (value?.length !== length) {
+            throw new TypeError(name + ' must have ' + length + ' components');
+        }
+        for (let i = 0; i < length; i++) {
+            Pbr2dRenderer.range(value[i], min, max, name);
+        }
+        return value;
+    }
+
+    static writeUv(out, offset, region, x, y, width, height) {
+        if (!region) {
+            out.fill(0, offset, offset + 4);
+            return;
+        }
+        out[offset] = (region.x + x) / region.atlas.width;
+        out[offset + 1] = (region.y + y) / region.atlas.height;
+        out[offset + 2] = width / region.atlas.width;
+        out[offset + 3] = height / region.atlas.height;
+    }
+
+    static plane(source, width, height) {
+        if (
+            !Number.isSafeInteger(width) ||
+            !Number.isSafeInteger(height) ||
+            width < 1 ||
+            height < 1 ||
+            source?.width !== width ||
+            source?.height !== height ||
+            !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray) ||
+            source.data.length !== width * height * 4
+        ) {
+            throw new TypeError('Material maps must be aligned RGBA byte planes');
+        }
+    }
+
+    static srgbToLinear(value) {
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    }
+
+    static linearToSrgb(value) {
+        return value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
+    }
+
+    // Only on asset creation. Premultiply in linear space, then encode into the sRGB atlas.
+    // GPU filtering therefore interpolates premultiplied linear colors, not straight encoded colors.
+    static prepareAlbedo(source) {
+        const DATA = new Uint8Array(source.data);
+        for (let i = 0; i < DATA.length; i += 4) {
+            const A = DATA[i + 3] / 255;
+            if (A === 1) {
+                continue;
+            }
+            for (let channel = 0; channel < 3; channel++) {
+                DATA[i + channel] = Math.round(
+                    255 * Pbr2dRenderer.linearToSrgb(Pbr2dRenderer.srgbToLinear(DATA[i + channel] / 255) * A),
+                );
+            }
+        }
+        return { width: source.width, height: source.height, data: DATA };
+    }
+}
+
 const INSTANCE_FLOATS = 40;
 const TABLE_INSTANCE_FLOATS = 14;
 const WORLD_STREAM_FLOATS = 20;
@@ -46,17 +157,7 @@ const WORLD_STREAM_ATTRIBUTES = [
     { name: 'i_ormh', size: 4, offset: 48, source: 'instance' },
     { name: 'i_caster', size: 4, offset: 64, source: 'instance' },
 ];
-function poseAttributes(attributes, offset) {
-    return [
-        ...attributes,
-        { name: 'i_localRect', size: 4, offset, source: 'instance' },
-        { name: 'i_poseRef', size: 2, offset: offset + 16, source: 'instance' },
-    ];
-}
 
-function materialUniforms(uniforms, enabled) {
-    return enabled ? { ...uniforms, u_materialTable: '1i' } : uniforms;
-}
 const UNIFORMS = {
     u_projection: 'matrix3fv',
     u_colors: '1i',
@@ -81,102 +182,11 @@ const POSE_PROGRAM_UNIFORMS = {
 };
 const POSED_UNIFORMS = { ...UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
 const UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
-function reliefAttributes(attributes, offset, enabled) {
-    return enabled ? [...attributes, { name: 'i_relief', size: 2, offset, source: 'instance' }] : attributes;
-}
-
-function lightUniforms(uniforms, tiled, spots, environment) {
-    return {
-        ...uniforms,
-        ...(tiled ? { u_tileMasks: '1i', u_tileSize: '1f', u_useTiles: '1i' } : {}),
-        ...(spots ? { u_spotAxisOuter: '4fv', u_spotInner: '1fv' } : {}),
-        ...(environment ? { u_envSharp: '4f', u_envBlur: '4f', u_envInfo: '3f', u_envDiffuse: '3f' } : {}),
-    };
-}
-
-function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
-    if (!enabled) {
-        return uniforms;
-    }
-    return {
-        ...uniforms,
-        u_heightStrength: '1f',
-        ...(maxShadowSteps ? { u_shadowSteps: '1i', u_shadowBias: '1f' } : {}),
-        ...(maxWorldSteps ? { u_worldMap: '1i', u_worldBounds: '4f', u_worldSettings: '4f', u_worldSteps: '1i' } : {}),
-    };
-}
 
 const WHITE = Object.freeze([1, 1, 1, 1]);
 const WHITE_RGB = Object.freeze([1, 1, 1]);
 const BLACK = Object.freeze([0, 0, 0]);
 const EMPTY_LIGHTS = Object.freeze([]);
-
-function range(value, min, max, name) {
-    if (!Number.isFinite(value) || value < min || value > max) {
-        throw new RangeError(name + ' is out of range');
-    }
-    return value;
-}
-
-function vector(value, length, min, max, name) {
-    if (value?.length !== length) {
-        throw new TypeError(name + ' must have ' + length + ' components');
-    }
-    for (let i = 0; i < length; i++) {
-        range(value[i], min, max, name);
-    }
-    return value;
-}
-
-function writeUv(out, offset, region, x, y, width, height) {
-    if (!region) {
-        out.fill(0, offset, offset + 4);
-        return;
-    }
-    out[offset] = (region.x + x) / region.atlas.width;
-    out[offset + 1] = (region.y + y) / region.atlas.height;
-    out[offset + 2] = width / region.atlas.width;
-    out[offset + 3] = height / region.atlas.height;
-}
-
-function plane(source, width, height) {
-    if (
-        !Number.isSafeInteger(width) ||
-        !Number.isSafeInteger(height) ||
-        width < 1 ||
-        height < 1 ||
-        source?.width !== width ||
-        source?.height !== height ||
-        !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray) ||
-        source.data.length !== width * height * 4
-    ) {
-        throw new TypeError('Material maps must be aligned RGBA byte planes');
-    }
-}
-
-function srgbToLinear(value) {
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-}
-
-function linearToSrgb(value) {
-    return value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
-}
-
-// Only on asset creation. Premultiply in linear space, then encode into the sRGB atlas.
-// GPU filtering therefore interpolates premultiplied linear colors, not straight encoded colors.
-function prepareAlbedo(source) {
-    const DATA = new Uint8Array(source.data);
-    for (let i = 0; i < DATA.length; i += 4) {
-        const A = DATA[i + 3] / 255;
-        if (A === 1) {
-            continue;
-        }
-        for (let channel = 0; channel < 3; channel++) {
-            DATA[i + channel] = Math.round(255 * linearToSrgb(srgbToLinear(DATA[i + channel] / 255) * A));
-        }
-    }
-    return { width: source.width, height: source.height, data: DATA };
-}
 
 /**
  * Ordered, opt-in forward-lit sprites over WebGLDevice. Each submitted instance is a unit quad
@@ -309,12 +319,12 @@ export class Pbr2DRenderer {
                 throw new TypeError('Environment lighting requires a lighted model');
             }
             const MAP = environment?.reflection;
-            plane(MAP, MAP?.width, MAP?.height);
+            Pbr2dRenderer.plane(MAP, MAP?.width, MAP?.height);
             if (environment.blurred != null) {
                 const BLUR = environment.blurred;
-                plane(BLUR, BLUR.width, BLUR.height);
+                Pbr2dRenderer.plane(BLUR, BLUR.width, BLUR.height);
             }
-            vector(environment.diffuse ?? BLACK, 3, 0, 1, 'environment diffuse');
+            Pbr2dRenderer.vector(environment.diffuse ?? BLACK, 3, 0, 1, 'environment diffuse');
         }
         const TILED = tiledLights !== null;
         if (TILED && (!tiledLights || typeof tiledLights !== 'object')) {
@@ -334,9 +344,13 @@ export class Pbr2DRenderer {
             STREAM_RELIEF = heightLighting && !TABLE,
             STRIDE = BASE_STRIDE + (STREAM_RELIEF ? RELIEF_BYTES : 0),
             BASE_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : ATTRIBUTES,
-            STATIC_ATTRIBUTES = reliefAttributes(BASE_ATTRIBUTES, BASE_STRIDE, STREAM_RELIEF),
+            STATIC_ATTRIBUTES = Pbr2dRenderer.reliefAttributes(BASE_ATTRIBUTES, BASE_STRIDE, STREAM_RELIEF),
             ANIMATED_ATTRIBUTES = gpuPoses
-                ? reliefAttributes(poseAttributes(BASE_ATTRIBUTES, POSE_OFFSET * 4), BASE_STRIDE, STREAM_RELIEF)
+                ? Pbr2dRenderer.reliefAttributes(
+                      Pbr2dRenderer.poseAttributes(BASE_ATTRIBUTES, POSE_OFFSET * 4),
+                      BASE_STRIDE,
+                      STREAM_RELIEF,
+                  )
                 : null;
         if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
             throw new RangeError('Invalid PBR instance capacity');
@@ -469,13 +483,18 @@ export class Pbr2DRenderer {
                     stride: 8,
                     instanceStride: STRIDE,
                     attributes: STATIC_ATTRIBUTES,
-                    uniforms: lightUniforms(
-                        materialUniforms(
+                    uniforms: Pbr2dRenderer.lightUniforms(
+                        Pbr2dRenderer.materialUniforms(
                             UNLIT
                                 ? UNLIT_UNIFORMS
                                 : canvasComposite
                                   ? { ...UNIFORMS, u_canvasAlphaCutoff: '1f' }
-                                  : reliefUniforms(UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                                  : Pbr2dRenderer.reliefUniforms(
+                                        UNIFORMS,
+                                        heightLighting,
+                                        maxShadowSteps,
+                                        MAX_WORLD_STEPS,
+                                    ),
                             TABLE,
                         ),
                         TILED && !UNLIT,
@@ -490,13 +509,18 @@ export class Pbr2DRenderer {
                         stride: 8,
                         instanceStride: STRIDE,
                         attributes: ANIMATED_ATTRIBUTES,
-                        uniforms: lightUniforms(
-                            materialUniforms(
+                        uniforms: Pbr2dRenderer.lightUniforms(
+                            Pbr2dRenderer.materialUniforms(
                                 UNLIT
                                     ? UNLIT_POSED_UNIFORMS
                                     : canvasComposite
                                       ? { ...POSED_UNIFORMS, u_canvasAlphaCutoff: '1f' }
-                                      : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+                                      : Pbr2dRenderer.reliefUniforms(
+                                            POSED_UNIFORMS,
+                                            heightLighting,
+                                            maxShadowSteps,
+                                            MAX_WORLD_STEPS,
+                                        ),
                                 TABLE,
                             ),
                             TILED && !UNLIT,
@@ -527,7 +551,7 @@ export class Pbr2DRenderer {
                     stride: 8,
                     instanceStride: this.worldInstanceFloats * 4,
                     attributes: WORLD_ATTRIBUTES,
-                    uniforms: materialUniforms(WORLD_UNIFORMS, TABLE),
+                    uniforms: Pbr2dRenderer.materialUniforms(WORLD_UNIFORMS, TABLE),
                 });
                 if (gpuPoses) {
                     this.worldPosePipeline = device.createPipeline({
@@ -535,8 +559,11 @@ export class Pbr2DRenderer {
                         fragment: WORLD_HEIGHT_FRAGMENT,
                         stride: 8,
                         instanceStride: this.worldInstanceFloats * 4,
-                        attributes: poseAttributes(WORLD_ATTRIBUTES, this.worldPoseOffset * 4),
-                        uniforms: materialUniforms({ ...WORLD_UNIFORMS, ...POSE_PROGRAM_UNIFORMS }, TABLE),
+                        attributes: Pbr2dRenderer.poseAttributes(WORLD_ATTRIBUTES, this.worldPoseOffset * 4),
+                        uniforms: Pbr2dRenderer.materialUniforms(
+                            { ...WORLD_UNIFORMS, ...POSE_PROGRAM_UNIFORMS },
+                            TABLE,
+                        ),
                     });
                 }
             }
@@ -750,7 +777,7 @@ export class Pbr2DRenderer {
         const ALBEDO = textures?.albedo,
             WIDTH = ALBEDO?.width,
             HEIGHT = ALBEDO?.height;
-        plane(ALBEDO, WIDTH, HEIGHT);
+        Pbr2dRenderer.plane(ALBEDO, WIDTH, HEIGHT);
         const MAPS = [
             ALBEDO,
             this.hasLighting ? textures.normal : null,
@@ -759,17 +786,17 @@ export class Pbr2DRenderer {
         ];
         for (let i = 1; i < MAPS.length; i++) {
             if (MAPS[i] != null) {
-                plane(MAPS[i], WIDTH, HEIGHT);
+                Pbr2dRenderer.plane(MAPS[i], WIDTH, HEIGHT);
             }
         }
-        const COLOR = new Float32Array(vector(factors.baseColor ?? WHITE, 4, 0, 1, 'baseColor'));
+        const COLOR = new Float32Array(Pbr2dRenderer.vector(factors.baseColor ?? WHITE, 4, 0, 1, 'baseColor'));
         const PBR = Float32Array.of(
-            range(factors.normalStrength ?? 1, 0, 16, 'normalStrength'),
-            range(factors.occlusionStrength ?? 1, 0, 1, 'occlusionStrength'),
-            range(factors.roughness ?? 1, 0, 1, 'roughness'),
-            range(factors.metallic ?? (textures.ormh ? 1 : 0), 0, 1, 'metallic'),
+            Pbr2dRenderer.range(factors.normalStrength ?? 1, 0, 16, 'normalStrength'),
+            Pbr2dRenderer.range(factors.occlusionStrength ?? 1, 0, 1, 'occlusionStrength'),
+            Pbr2dRenderer.range(factors.roughness ?? 1, 0, 1, 'roughness'),
+            Pbr2dRenderer.range(factors.metallic ?? (textures.ormh ? 1 : 0), 0, 1, 'metallic'),
         );
-        const EMISSION_COLOR = vector(
+        const EMISSION_COLOR = Pbr2dRenderer.vector(
             factors.emissiveColor ?? (textures.emissive ? WHITE_RGB : BLACK),
             3,
             0,
@@ -780,10 +807,10 @@ export class Pbr2DRenderer {
             EMISSION_COLOR[0],
             EMISSION_COLOR[1],
             EMISSION_COLOR[2],
-            range(factors.emissiveIntensity ?? 1, 0, 65504, 'emissiveIntensity'),
+            Pbr2dRenderer.range(factors.emissiveIntensity ?? 1, 0, 65504, 'emissiveIntensity'),
         );
-        const HEIGHT_SCALE = range(factors.heightScale ?? 0, 0, 1, 'heightScale'),
-            SHADOW_STRENGTH = range(factors.selfShadowStrength ?? 1, 0, 1, 'selfShadowStrength');
+        const HEIGHT_SCALE = Pbr2dRenderer.range(factors.heightScale ?? 0, 0, 1, 'heightScale'),
+            SHADOW_STRENGTH = Pbr2dRenderer.range(factors.selfShadowStrength ?? 1, 0, 1, 'selfShadowStrength');
         if (HEIGHT_SCALE > 0 && (!this.heightLighting || !textures.ormh)) {
             throw new TypeError('A height-enabled renderer and ORMH map are required for heightScale');
         }
@@ -800,7 +827,7 @@ export class Pbr2DRenderer {
                 const ATLAS = this._atlas(i === 0 || i === 3 ? 'srgb' : 'data');
                 const REGION = ATLAS.allocate(WIDTH, HEIGHT);
                 REGIONS[i] = REGION;
-                ATLAS.upload(REGION, i === 0 ? prepareAlbedo(ALBEDO) : MAPS[i], { extendEdges: true });
+                ATLAS.upload(REGION, i === 0 ? Pbr2dRenderer.prepareAlbedo(ALBEDO) : MAPS[i], { extendEdges: true });
             }
             if (this.materialTable) {
                 // Store pixel origins (two per texel), layers and immutable factors, not per-frame UVs.
@@ -886,7 +913,7 @@ export class Pbr2DRenderer {
             if (SPOT && !this.spotAxes) {
                 throw new TypeError('Spot light requires spotLights: true');
             }
-            const POSITION = vector(
+            const POSITION = Pbr2dRenderer.vector(
                 DIRECTIONAL ? LIGHT.direction : LIGHT.position,
                 3,
                 -1e12,
@@ -896,21 +923,21 @@ export class Pbr2DRenderer {
             if (DIRECTIONAL && Math.hypot(POSITION[0], POSITION[1], POSITION[2]) < 0.0001) {
                 throw new RangeError('Directional light must have a nonzero direction towards the light');
             }
-            const COLOR = vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, 'light color');
-            const INTENSITY = range(LIGHT.intensity ?? 1, 0, 65504, 'light intensity');
-            const RADIUS = DIRECTIONAL ? 0 : range(LIGHT.radius, 0.0001, 1e12, 'light radius');
+            const COLOR = Pbr2dRenderer.vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, 'light color');
+            const INTENSITY = Pbr2dRenderer.range(LIGHT.intensity ?? 1, 0, 65504, 'light intensity');
+            const RADIUS = DIRECTIONAL ? 0 : Pbr2dRenderer.range(LIGHT.radius, 0.0001, 1e12, 'light radius');
             let axis, norm, inner, outer;
             if (SPOT) {
-                axis = vector(LIGHT.direction, 3, -1e12, 1e12, 'spot direction');
+                axis = Pbr2dRenderer.vector(LIGHT.direction, 3, -1e12, 1e12, 'spot direction');
                 norm = Math.hypot(axis[0], axis[1], axis[2]);
                 if (norm < 0.0001) {
                     throw new RangeError('Spot direction must be nonzero');
                 }
                 inner = Math.fround(
-                    Math.cos(range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, 'spot inner angle')),
+                    Math.cos(Pbr2dRenderer.range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, 'spot inner angle')),
                 );
                 outer = Math.fround(
-                    Math.cos(range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, 'spot outer angle')),
+                    Math.cos(Pbr2dRenderer.range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, 'spot outer angle')),
                 );
                 if (inner <= outer) {
                     throw new RangeError('Spot inner angle must be smaller than outer angle at float precision');
@@ -965,7 +992,7 @@ export class Pbr2DRenderer {
         if (!MATERIAL) {
             throw new TypeError('PBR instance requires a live material from this renderer');
         }
-        const MATRIX = vector(instance.matrix, 6, -1e12, 1e12, 'sprite matrix');
+        const MATRIX = Pbr2dRenderer.vector(instance.matrix, 6, -1e12, 1e12, 'sprite matrix');
         const DET = MATRIX[0] * MATRIX[3] - MATRIX[1] * MATRIX[2];
         if (Math.abs(DET) < 0.00000001) {
             throw new RangeError('Sprite matrix must be nonsingular');
@@ -976,7 +1003,7 @@ export class Pbr2DRenderer {
             width = HANDLE.width,
             height = HANDLE.height;
         if (FRAME != null) {
-            vector(FRAME, 4, 0, Number.MAX_SAFE_INTEGER, 'sprite frame');
+            Pbr2dRenderer.vector(FRAME, 4, 0, Number.MAX_SAFE_INTEGER, 'sprite frame');
             x = FRAME[0];
             y = FRAME[1];
             width = FRAME[2];
@@ -1002,7 +1029,7 @@ export class Pbr2DRenderer {
             }
             const DRAW = owner.resolve(instance.pose, PROGRAM_RESOLVE),
                 PART = instance.part,
-                RECT = vector(instance.localRect, 4, -1e12, 1e12, 'pose localRect');
+                RECT = Pbr2dRenderer.vector(instance.localRect, 4, -1e12, 1e12, 'pose localRect');
             if (DRAW.kind !== 'program' || !Number.isInteger(PART) || PART < 0 || PART >= DRAW.partCount) {
                 throw new TypeError('A prepared GPU keyframe pose and valid part index are required');
             }
@@ -1018,9 +1045,14 @@ export class Pbr2DRenderer {
             OUT[offset + POSE_OFFSET + 5] = 0;
         }
         OUT.set(MATRIX, offset);
-        OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, 'sprite height');
-        OUT[offset + 7] = range(instance.opacity ?? 1, 0, 1, 'sprite opacity');
-        const EMISSION_SCALE = range(instance.emissiveIntensity ?? 1, 0, 65504, 'sprite emissive intensity');
+        OUT[offset + 6] = Pbr2dRenderer.range(instance.z ?? 0, -1e12, 1e12, 'sprite height');
+        OUT[offset + 7] = Pbr2dRenderer.range(instance.opacity ?? 1, 0, 1, 'sprite opacity');
+        const EMISSION_SCALE = Pbr2dRenderer.range(
+            instance.emissiveIntensity ?? 1,
+            0,
+            65504,
+            'sprite emissive intensity',
+        );
         if (this.materialTable) {
             OUT[offset + 8] = x;
             OUT[offset + 9] = y;
@@ -1033,8 +1065,8 @@ export class Pbr2DRenderer {
         if (worldPass) {
             const ALBEDO = MATERIAL.regions[0],
                 ORMH = MATERIAL.regions[2];
-            writeUv(OUT, offset + 8, ALBEDO, x, y, width, height);
-            writeUv(OUT, offset + 12, ORMH, x, y, width, height);
+            Pbr2dRenderer.writeUv(OUT, offset + 8, ALBEDO, x, y, width, height);
+            Pbr2dRenderer.writeUv(OUT, offset + 12, ORMH, x, y, width, height);
             OUT[offset + 16] = ALBEDO.layer;
             OUT[offset + 17] = ORMH ? ORMH.layer : -1;
             OUT[offset + 18] = MATERIAL.color[3];
@@ -1044,7 +1076,7 @@ export class Pbr2DRenderer {
         for (let i = 0; i < 4; i++) {
             const REGION = MATERIAL.regions[i];
             OUT[offset + 24 + i] = REGION ? REGION.layer : -1;
-            writeUv(OUT, offset + 8 + i * 4, REGION, x, y, width, height);
+            Pbr2dRenderer.writeUv(OUT, offset + 8 + i * 4, REGION, x, y, width, height);
         }
         OUT.set(MATERIAL.color, offset + 28);
         OUT.set(MATERIAL.pbr, offset + 32);
@@ -1107,7 +1139,7 @@ export class Pbr2DRenderer {
                 alphaCutoff: CUTOFF = 0,
             } = canvasDepth;
             this.command.depth = { test: TEST, write: WRITE, func: FUNC };
-            this.uniforms.u_canvasAlphaCutoff = range(CUTOFF, 0, 1, 'Canvas PBR alpha cutoff');
+            this.uniforms.u_canvasAlphaCutoff = Pbr2dRenderer.range(CUTOFF, 0, 1, 'Canvas PBR alpha cutoff');
             if (this.poseCommand) {
                 this.poseCommand.depth = this.command.depth;
                 this.poseUniforms.u_canvasAlphaCutoff = this.uniforms.u_canvasAlphaCutoff;
@@ -1125,7 +1157,7 @@ export class Pbr2DRenderer {
         if (!PIPELINES) {
             throw new TypeError('Lighting model must be prepared at renderer construction');
         }
-        const PROJECTION = vector(projection, 9, -1e12, 1e12, 'projection');
+        const PROJECTION = Pbr2dRenderer.vector(projection, 9, -1e12, 1e12, 'projection');
         if (lightingModel === 'unlit') {
             if (shadowSteps !== 0 || worldShadowSteps !== 0) {
                 throw new RangeError('Unlit draws cannot receive shadows');
@@ -1145,8 +1177,8 @@ export class Pbr2DRenderer {
             this.poseCommand.pipeline = PIPELINES.posed;
         }
         this.uniforms.u_projection = PROJECTION;
-        this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, 'ambient');
-        range(environmentIntensity, 0, 65504, 'environment intensity');
+        this.uniforms.u_ambient = Pbr2dRenderer.vector(ambient, 3, 0, 65504, 'ambient');
+        Pbr2dRenderer.range(environmentIntensity, 0, 65504, 'environment intensity');
         if (this.environmentInfo) {
             this.environmentInfo[0] = environmentIntensity;
         } else if (environmentIntensity !== 0) {
@@ -1163,10 +1195,10 @@ export class Pbr2DRenderer {
             throw new RangeError('shadowSteps must be 0, 4, 8 or 16 within the prepared capacity');
         }
         if (this.heightLighting) {
-            this.uniforms.u_heightStrength = range(heightStrength, 0, 1, 'heightStrength');
+            this.uniforms.u_heightStrength = Pbr2dRenderer.range(heightStrength, 0, 1, 'heightStrength');
             if (this.maxShadowSteps) {
                 this.uniforms.u_shadowSteps = shadowSteps;
-                this.uniforms.u_shadowBias = range(shadowBias, 0, 0.1, 'shadowBias');
+                this.uniforms.u_shadowBias = Pbr2dRenderer.range(shadowBias, 0, 0.1, 'shadowBias');
             }
         }
         if (!WORLD_STEPS.includes(worldShadowSteps) || worldShadowSteps > this.maxWorldSteps) {
@@ -1181,8 +1213,8 @@ export class Pbr2DRenderer {
                 throw new Error('Build the world height map in this frame with matching heightStrength');
             }
             this.uniforms.u_worldSteps = worldShadowSteps;
-            this.worldSettings[1] = range(worldShadowBias, 0, 1e6, 'worldShadowBias');
-            this.worldSettings[2] = range(worldShadowStrength, 0, 1, 'worldShadowStrength');
+            this.worldSettings[1] = Pbr2dRenderer.range(worldShadowBias, 0, 1e6, 'worldShadowBias');
+            this.worldSettings[2] = Pbr2dRenderer.range(worldShadowStrength, 0, 1, 'worldShadowStrength');
         }
         // Preserve painter order. Submit one contiguous scene run.
         this.device.flushBatchers('pbr2dDraw');
@@ -1286,12 +1318,12 @@ export class Pbr2DRenderer {
         if (!Array.isArray(casters)) {
             throw new TypeError('World shadow casters must be an array');
         }
-        vector(bounds, 4, -1e12, 1e12, 'world bounds');
-        range(bounds[2], 0.0001, 1e12, 'world bounds width');
-        range(bounds[3], 0.0001, 1e12, 'world bounds height');
-        range(maxHeight, 0.0001, 1e12, 'world maximum height');
-        range(heightStrength, 0, 1, 'heightStrength');
-        range(alphaCutoff, 0, 1, 'alphaCutoff');
+        Pbr2dRenderer.vector(bounds, 4, -1e12, 1e12, 'world bounds');
+        Pbr2dRenderer.range(bounds[2], 0.0001, 1e12, 'world bounds width');
+        Pbr2dRenderer.range(bounds[3], 0.0001, 1e12, 'world bounds height');
+        Pbr2dRenderer.range(maxHeight, 0.0001, 1e12, 'world maximum height');
+        Pbr2dRenderer.range(heightStrength, 0, 1, 'heightStrength');
+        Pbr2dRenderer.range(alphaCutoff, 0, 1, 'alphaCutoff');
         this.worldBounds.set(bounds);
         this.worldSettings[0] = maxHeight;
         const P = this.worldProjection;

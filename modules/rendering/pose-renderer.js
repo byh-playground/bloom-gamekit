@@ -1,15 +1,20 @@
 import { PoseMatrixCache } from './pose-matrix-cache.js';
 import { DirtyRows } from './dirty-rows.js';
 
+class PoseRendererRules {
+    /** The PoseRenderer that issued a pose handle, so any renderer can resolve and submit it. */
+    static poseRendererOf(handle) {
+        return OWNERS.get(handle) ?? null;
+    }
+}
+const POSE_RENDERER_OF = PoseRendererRules.poseRendererOf;
+export { POSE_RENDERER_OF as poseRendererOf };
 const MAX_PARTS = 16;
 const POSE_WIDTH = MAX_PARTS * 3;
 const OVERRIDE_WIDTH = MAX_PARTS * 2;
 const PROGRAM_WIDTH = 256;
 const OWNERS = new WeakMap();
-/** The PoseRenderer that issued a pose handle, so any renderer can resolve and submit it. */
-export function poseRendererOf(handle) {
-    return OWNERS.get(handle) ?? null;
-}
+
 /**
  * Numeric animation data and stable player rows, independent of mesh or sprite geometry.
  * A direct sprite consumer owns this renderer and calls beginFrame after WebGLDevice.beginFrame.

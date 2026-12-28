@@ -5,16 +5,16 @@ const MAX_REPAIR_HISTORY = 24;
 const MAX_OUTGOING = 24;
 export const MESH_CANONICAL_TAG = 251;
 
-function tagged(bytes) {
-    const FRAME = new Uint8Array(bytes.length + 1);
-    FRAME[0] = MESH_CANONICAL_TAG;
-    FRAME.set(bytes, 1);
-    return FRAME;
-}
-
 // This transport adapter observes already selected commands from the authoritative input host.
 // Neither an RTC peer's readiness nor an async digest can hold the authority clock.
 class MeshHostCommandPort {
+    static #tagged(bytes) {
+        const FRAME = new Uint8Array(bytes.length + 1);
+        FRAME[0] = MESH_CANONICAL_TAG;
+        FRAME.set(bytes, 1);
+        return FRAME;
+    }
+
     #sessions = new Map();
     #journal = new Map();
     #serial = Promise.resolve();
@@ -130,7 +130,7 @@ class MeshHostCommandPort {
                 if (G !== this.#generation || !OUTGOING.length) {
                     return;
                 }
-                const BYTES = tagged(
+                const BYTES = MeshHostCommandPort.#tagged(
                     await encodeMeshCommandManifest({
                         epoch: EPOCH,
                         tick: TICK,

@@ -7,55 +7,59 @@ import { CONTACT_MAX_EDGE, CONTACT_MAX_OBSTACLE } from './contact.js';
 import { assignBounds, clamp, pointInSimplePolygon, pointSegmentDistance, segmentDistance } from './math.js';
 
 // nearestOpen이 훑는 32방향. Math.cos·sin 값을 한 번만 계산해 둡니다(같은 값이라 결과는 같습니다).
+
+class ObstacleFieldRules {
+    // 반지름 r인 원이 가장자리에서 이 거리 안이면 닿은 것으로 칩니다. 고정소수 한 칸(quantum)만큼 봐주고, 반지름이 0이면 0.001입니다.
+    static contactThreshold(r, quantum) {
+        return r > 0 ? Math.max(0, r - quantum) : 0.001;
+    }
+
+    /**
+     * 선분 (x0, y0)-(x1, y1)을 반지름 r로 쓸었을 때 `index`의 다각형(`{points}`) 중 하나에 막히는지.
+     * 끝점이 다각형 안이거나 가장자리와의 거리가 `r - quantum`(r이 0이면 0.001) 미만이면 막힌 것입니다.
+     */
+    static segmentBlockedBy(index, x0, y0, x1, y1, r = 0, quantum = 0) {
+        const FOUND = index.query(x0, y0, x1, y1, r),
+            THRESHOLD = ObstacleFieldRules.contactThreshold(r, quantum);
+        for (let k = 0; k < FOUND.length; k++) {
+            const B = FOUND[k];
+            if (pointInSimplePolygon(x0, y0, B.points) || pointInSimplePolygon(x1, y1, B.points)) {
+                return true;
+            }
+            for (let i = 0; i < B.points.length; i++) {
+                const A = B.points[i],
+                    C = B.points[(i + 1) % B.points.length];
+                if (segmentDistance(x0, y0, x1, y1, A.x, A.y, C.x, C.y) < THRESHOLD) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static circleWithBounds(circle) {
+        const ID = circle.id;
+        if (!Number.isSafeInteger(ID) || ID < 0 || ID > CONTACT_MAX_OBSTACLE) {
+            throw new RangeError(
+                `ObstacleField circle id must be an integer from 0 to ${CONTACT_MAX_OBSTACLE} (got ${ID}).`,
+            );
+        }
+        if (typeof circle.minX !== 'number') {
+            circle.minX = circle.x - circle.r;
+            circle.maxX = circle.x + circle.r;
+            circle.minY = circle.y - circle.r;
+            circle.maxY = circle.y + circle.r;
+        }
+        return circle;
+    }
+}
+const SEGMENT_BLOCKED_BY = ObstacleFieldRules.segmentBlockedBy;
+export { SEGMENT_BLOCKED_BY as segmentBlockedBy };
 const RING_COS = new Float64Array(32),
     RING_SIN = new Float64Array(32);
 for (let i = 0; i < 32; i++) {
     RING_COS[i] = libm.cos((i * Math.PI) / 16);
     RING_SIN[i] = libm.sin((i * Math.PI) / 16);
-}
-
-// 반지름 r인 원이 가장자리에서 이 거리 안이면 닿은 것으로 칩니다. 고정소수 한 칸(quantum)만큼 봐주고, 반지름이 0이면 0.001입니다.
-function contactThreshold(r, quantum) {
-    return r > 0 ? Math.max(0, r - quantum) : 0.001;
-}
-
-/**
- * 선분 (x0, y0)-(x1, y1)을 반지름 r로 쓸었을 때 `index`의 다각형(`{points}`) 중 하나에 막히는지.
- * 끝점이 다각형 안이거나 가장자리와의 거리가 `r - quantum`(r이 0이면 0.001) 미만이면 막힌 것입니다.
- */
-export function segmentBlockedBy(index, x0, y0, x1, y1, r = 0, quantum = 0) {
-    const FOUND = index.query(x0, y0, x1, y1, r),
-        THRESHOLD = contactThreshold(r, quantum);
-    for (let k = 0; k < FOUND.length; k++) {
-        const B = FOUND[k];
-        if (pointInSimplePolygon(x0, y0, B.points) || pointInSimplePolygon(x1, y1, B.points)) {
-            return true;
-        }
-        for (let i = 0; i < B.points.length; i++) {
-            const A = B.points[i],
-                C = B.points[(i + 1) % B.points.length];
-            if (segmentDistance(x0, y0, x1, y1, A.x, A.y, C.x, C.y) < THRESHOLD) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-function circleWithBounds(circle) {
-    const ID = circle.id;
-    if (!Number.isSafeInteger(ID) || ID < 0 || ID > CONTACT_MAX_OBSTACLE) {
-        throw new RangeError(
-            `ObstacleField circle id must be an integer from 0 to ${CONTACT_MAX_OBSTACLE} (got ${ID}).`,
-        );
-    }
-    if (typeof circle.minX !== 'number') {
-        circle.minX = circle.x - circle.r;
-        circle.maxX = circle.x + circle.r;
-        circle.minY = circle.y - circle.r;
-        circle.maxY = circle.y + circle.r;
-    }
-    return circle;
 }
 
 export class ObstacleField {
@@ -134,7 +138,7 @@ export class ObstacleField {
      */
     setCircles(circles) {
         for (let i = 0; i < circles.length; i++) {
-            circleWithBounds(circles[i]);
+            ObstacleFieldRules.circleWithBounds(circles[i]);
         }
         this.circles = circles;
         if (this.circleIndex === null) {
@@ -174,7 +178,7 @@ export class ObstacleField {
             return false;
         }
         const FOUND = this.polygons.query(x, y, x, y, r),
-            THRESHOLD = contactThreshold(r, this.quantum);
+            THRESHOLD = ObstacleFieldRules.contactThreshold(r, this.quantum);
         for (let k = 0; k < FOUND.length; k++) {
             const B = FOUND[k];
             if (pointInSimplePolygon(x, y, B.points)) {
@@ -204,7 +208,7 @@ export class ObstacleField {
         ) {
             return false;
         }
-        return !segmentBlockedBy(this.polygons, x0, y0, x1, y1, r, this.quantum);
+        return !ObstacleFieldRules.segmentBlockedBy(this.polygons, x0, y0, x1, y1, r, this.quantum);
     }
 
     /**
@@ -325,8 +329,8 @@ export class ObstacleField {
             x > this.width - outerRadius ||
             y > this.height - outerRadius
         );
-        const INNER = contactThreshold(innerRadius, this.quantum),
-            OUTER = contactThreshold(outerRadius, this.quantum);
+        const INNER = ObstacleFieldRules.contactThreshold(innerRadius, this.quantum),
+            OUTER = ObstacleFieldRules.contactThreshold(outerRadius, this.quantum);
         const POLYGONS = this.polygons.query(x, y, x, y, outerRadius);
         for (let k = 0; k < POLYGONS.length; k++) {
             const P = POLYGONS[k];

@@ -375,942 +375,1041 @@
 
         <script type="module">
             import { PixelWorld, Body, MatterBridge, PixelRenderer } from '/dist/pixel-physics.js';
+            class PixelPhysicsDemo {
+                #w;
+                #h;
+                #ground;
+                #viewH;
+                #dt;
+                #killHeal;
+                #checkpoints;
+                #foes;
+                #sky;
+                #fuelMax;
+                #soilMax;
+                #soilRegen;
+                #soilRange;
+                #blobMax;
+                #blobGrow;
+                #blobMinThrow;
+                #throwSpeed;
+                #jetTicks;
+                #jetCooldown;
+                #jetCost;
+                #jetParticles;
+                #jetFar;
+                #kickDv;
+                #jetReach;
+                #recoil;
+                #disc;
+                #keys;
+                #pointer;
+                #blob;
+                #throws;
+                #jetLeft;
+                #jetCool;
+                #jetDir;
+                #world;
+                #bridge;
+                #player;
+                #renderer;
+                #nest;
+                #kills;
+                #won;
+                #wonAt;
+                #respawnAt;
+                #alpha;
+                #fuel;
+                #soil;
+                #checkX;
+                #started;
+                #ended;
+                #viewW;
+                #bodyClass;
+                #portrait;
+                #hpBar;
+                #fuelBar;
+                #soilBar;
+                #killText;
+                #toast;
+                #last;
+                #acc;
+                #frames;
+                start() {
+                    const OWNER = this;
 
-            /* =====================================================================
-             * 횡스크롤 전투: 플레이어는 공기 분사(이동·밀치기)와 흙 뭉치(지형 만들기·던지기)로 싸웁니다.
-             * 규칙의 숫자는 재미를 보려는 초안이며 확정값이 아닙니다.
-             * ===================================================================== */
-            const W = 360,
-                H = 90,
-                GROUND = 70,
-                VIEW_H = 80,
-                DT = 1000 / 60;
-            const KILL_HEAL = 4,
-                CHECKPOINTS = [8, 100, 152, 222, 292];
-            const FOES = {
-                slime: { w: 5, h: 4, hp: 12, accel: 0.1, mass: 0.02, dmg: 6, color: '#7fd35a', sight: 90 },
-                beetle: { w: 7, h: 5, hp: 40, accel: 0.07, mass: 0.08, dmg: 10, color: '#8a5a3c', sight: 90 },
-            };
-            const SKY = (255 << 24) | (232 << 16) | (176 << 8) | 124;
-            const FUEL_MAX = 100,
-                SOIL_MAX = 64,
-                SOIL_REGEN = 0.15,
-                SOIL_RANGE = 26,
-                BLOB_MAX = 8, // 뭉치는 최대 크기: 플레이어 머리(반지름 약 1.5칸) 정도
-                BLOB_GROW = 0.25, // 틱당 늘어나는 셀 수 (약 0.5초에 최대)
-                BLOB_MIN_THROW = 4,
-                THROW_SPEED = 2.6,
-                JET_TICKS = 6, // 좌클릭 한 번에 약 0.1초 동안 한꺼번에 뿜는 순간 분사
-                JET_COOLDOWN = 30, // 한 번 쏜 뒤 0.5초가 지나야 다시 쏠 수 있음
-                JET_COST = 25,
-                JET_PARTICLES = 12,
-                JET_FAR = 18,
-                KICK_DV = 3.0,
-                JET_REACH = 9,
-                RECOIL = 0.12;
-            // 흙뭉치 브러시 모양: 중심에서 가까운 순서로 정렬한 칸 오프셋 (앞에서 n개를 쓰면 지름이 자라는 원판)
-            const DISC = [];
-            for (let dy = -9; dy <= 9; dy++) {
-                for (let dx = -9; dx <= 9; dx++) {
-                    if (dx * dx + dy * dy <= 90) {
-                        DISC.push([dx, dy]);
-                    }
-                }
-            }
-            DISC.sort(
-                (a, b) =>
-                    a[0] * a[0] + a[1] * a[1] - (b[0] * b[0] + b[1] * b[1]) ||
-                    ((a[0] * 5 + a[1] * 3) & 7) - ((b[0] * 5 + b[1] * 3) & 7),
-            );
-            const KEYS = { l: 0, r: 0, u: 0 };
-            // 포인터: 마우스는 좌클릭=분사, 우클릭=흙 놓기. 터치는 위쪽 도구 버튼으로 고른 모드를 씁니다.
-            const POINTER = {
-                cx: 0,
-                cy: 0,
-                x: 0,
-                y: 0,
-                id: null,
-                jet: false,
-                soil: false,
-                throw: false,
-                press: false,
-                holding: false,
-            };
-            let blob = { n: 0, f: 0, cells: [], x: 0, y: 0 },
-                throws = 0,
-                jetLeft = 0,
-                jetCool = 0,
-                jetDir = [1, 0];
-            let world, bridge, player, renderer, nest, kills, won, wonAt, respawnAt, alpha, fuel, soil, tool, checkX;
-            let started = false,
-                ended = false,
-                viewW = 160;
-
-            function defineAll(w) {
-                w.define({ name: 'bedrock', kind: 'solid', color: [60, 62, 70], indestructible: true });
-                w.define({
-                    name: 'stone',
-                    kind: 'solid',
-                    color: [110, 112, 122],
-                    strength: 60,
-                    blast: { debris: 'sand' },
-                    rigid: { density: 0.006 },
-                });
-                w.define({
-                    name: 'dirt',
-                    kind: 'powder',
-                    density: 16,
-                    color: [150, 108, 62],
-                    rigid: { density: 0.03 },
-                });
-                w.define({ name: 'sand', kind: 'powder', density: 15, color: [222, 190, 110] });
-                w.define({
-                    name: 'air',
-                    kind: 'gas',
-                    density: 0.5,
-                    push: 13,
-                    rise: 0.6,
-                    color: [205, 225, 250],
-                    life: [6, 16],
-                    decay: { to: 'empty' },
-                });
-            }
-
-            // 지형: 시작 평지 → 구덩이 → 돌 단 → 돌벽 → 열린 둥지 요새
-            function buildLevel() {
-                world.rect(0, GROUND, W - 1, H - 5, 'stone');
-                world.rect(0, H - 4, W - 1, H - 1, 'bedrock');
-                world.rect(112, GROUND, 147, GROUND + 11, 'empty'); // 구덩이: 분사로 뛰어넘거나 흙을 채워 건넘
-                world.rect(160, GROUND - 5, 171, GROUND - 1, 'stone'); // 낮은 단
-                world.rect(206, 42, 209, GROUND - 1, 'stone'); // 돌벽: 분사로 날아오르거나 흙을 쌓아 넘음
-                world.rect(346, 54, 348, GROUND - 1, 'stone');
-                world.rect(316, 50, 348, 53, 'stone'); // 둥지 요새: 왼쪽이 열려 있음
-                world.markAllDirty();
-            }
-
-            const FOE_LIST = () => world.bodies.filter((b) => b.data.team === 'foe' && !b.dead);
-            const NEAREST = (from, list, range) => {
-                let best = null,
-                    bestD = range;
-                for (const B of list) {
-                    const D = Math.abs(B.x - from.x) + Math.abs(B.y - from.y) * 0.5;
-                    if (D < bestD) {
-                        best = B;
-                        bestD = D;
-                    }
-                }
-                return best;
-            };
-
-            function spawnPlayer(x) {
-                player = new Body({
-                    x,
-                    y: GROUND - 8,
-                    w: 3,
-                    h: 6,
-                    jumpV: 2.1,
-                    accel: 0.2,
-                    mass: 0.035,
-                    hp: 60,
-                    color: '#6fd0ff',
-                    data: { kind: 'player', team: 'ally', face: 1, rock: Infinity }, // rock: 강체 충돌 피해 쿨다운. 무한대면 자기 흙뭉치에 다치지 않음
-                    onDeath: () => {
-                        respawnAt = world.time + 120;
-                    },
-                });
-                world.addEntity(player);
-                fuel = FUEL_MAX;
-                soil = SOIL_MAX;
-            }
-
-            function makeFoe(kind, x) {
-                const T = FOES[kind];
-                const FOE = new Body({
-                    x,
-                    y: GROUND - 8,
-                    w: T.w,
-                    h: T.h,
-                    hp: T.hp,
-                    accel: T.accel,
-                    mass: T.mass,
-                    color: T.color,
-                    data: { kind, team: 'foe', cd: 0, face: -1 },
-                });
-                FOE.onDeath = () => {
-                    kills++;
-                    if (!player.dead) {
-                        player.hp = Math.min(player.maxHp, player.hp + KILL_HEAL);
-                    }
-                    world.paint(Math.round(FOE.x), Math.round(FOE.y), 2, 'sand');
-                };
-                return world.addEntity(FOE);
-            }
-
-            function makeNest() {
-                nest = new Body({
-                    x: 332,
-                    y: GROUND - 8,
-                    w: 12,
-                    h: 10,
-                    hp: 90,
-                    mass: 0.5,
-                    color: '#a33',
-                    data: { kind: 'nest', team: 'foe', cd: 200, face: -1 },
-                });
-                nest.onDeath = () => {
-                    won = true;
-                    wonAt = world.time;
-                    world.explode(Math.round(nest.x), Math.round(nest.y), 10);
-                };
-                world.addEntity(nest);
-            }
-
-            function build() {
-                world = new PixelWorld(W, H, { seed: 11 });
-                defineAll(world);
-                world.enableCollapse();
-                bridge = new MatterBridge();
-                world.attachBridge(bridge);
-                buildLevel();
-                blob = { n: 0, f: 0, cells: [], x: 0, y: 0 };
-                POINTER.holding = false;
-                POINTER.press = false;
-                jetLeft = 0;
-                jetCool = 0;
-                kills = 0;
-                won = false;
-                wonAt = 0;
-                ended = false;
-                respawnAt = 0;
-                alpha = 0;
-                checkX = CHECKPOINTS[0];
-                spawnPlayer(checkX);
-                for (const [KIND, X] of [
-                    ['slime', 80],
-                    ['slime', 96],
-                    ['slime', 158],
-                    ['beetle', 184],
-                    ['slime', 232],
-                    ['slime', 246],
-                    ['beetle', 272],
-                    ['slime', 296],
-                ]) {
-                    makeFoe(KIND, X);
-                }
-                makeNest();
-                renderer = new PixelRenderer(document.getElementById('c'), world, {
-                    overlay: document.getElementById('o'),
-                    view: { x: 0, y: H - VIEW_H, w: viewW, h: VIEW_H },
-                });
-                renderer.bg = SKY;
-                world.on('hit', (e) => {
-                    if (e.rigid?.data.dirt) {
-                        e.rigid.data.shatter = true;
-                    }
-                });
-                document.getElementById('end').hidden = true;
-            }
-
-            // ---- 플레이어 도구: 공기 분사(이동기·깎기·날리기)와 흙 놓기
-            function aimVector() {
-                const DX = POINTER.x - player.x,
-                    DY = POINTER.y - player.y,
-                    D = Math.hypot(DX, DY) || 1;
-                return [DX / D, DY / D];
-            }
-            // 흙 셀 하나를 발사체로 바꿔 날립니다. 막히거나 느려지면 그 자리에서 다시 흙 셀로 내려앉아 지형과 합쳐집니다.
-            function flingDirt(index, ax, ay, speed, spread) {
-                world.setCell(index, 0);
-                world.spray(
-                    (index % W) + 0.5,
-                    ((index / W) | 0) + 0.5,
-                    ax * speed + (world.rand() - 0.5) * spread,
-                    ay * speed + (world.rand() - 0.5) * spread,
-                    'dirt',
-                );
-            }
-            // 분사가 닿는 첫 물체를 찾습니다. 공중의 강체(던진 흙뭉치 등)는 맞은 지점을 밀려 회전하며 날아가고,
-            // 가까운 흙 더미는 분사에 흩날려 날아갑니다.
-            function jetAhead(ax, ay) {
-                const DIRT = world.id.dirt;
-                for (let d = 2; d <= JET_FAR; d++) {
-                    const X = Math.floor(player.x + ax * d),
-                        Y = Math.floor(player.y - 1 + ay * d);
-                    if (X < 0 || Y < 0 || X >= W || Y >= H) {
-                        return;
-                    }
-                    const HIT = bridge.bodies.find((unit) => {
-                        const BOX = bridge.getBounds(unit);
-                        return X + 0.5 >= BOX.x0 && X + 0.5 <= BOX.x1 && Y + 0.5 >= BOX.y0 && Y + 0.5 <= BOX.y1;
-                    });
-                    if (HIT) {
-                        const KICK = HIT.body.mass * KICK_DV * (1 - d / (JET_FAR + 2));
-                        bridge.applyImpulseAt(HIT, X + 0.5, Y + 0.5, ax * KICK, ay * KICK);
-                        return;
-                    }
-                    const ID = world.g[Y * W + X];
-                    if (ID === 0 || world.K[ID] === 3) {
-                        continue;
-                    }
-                    if (ID === DIRT && d <= JET_REACH && !POINTER.holding) {
-                        let blown = 0;
-                        for (const [OX, OY] of DISC) {
-                            const QX = X + OX,
-                                QY = Y + OY;
-                            if (blown >= 8 || OX * OX + OY * OY > 6) {
-                                break;
-                            }
-                            if (QX >= 0 && QY >= 0 && QX < W && QY < H && world.g[QY * W + QX] === DIRT) {
-                                flingDirt(QY * W + QX, ax, ay, 2.6 + world.rand(), 0.8);
-                                blown++;
+                    /* =====================================================================
+                     * 횡스크롤 전투: 플레이어는 공기 분사(이동·밀치기)와 흙 뭉치(지형 만들기·던지기)로 싸웁니다.
+                     * 규칙의 숫자는 재미를 보려는 초안이며 확정값이 아닙니다.
+                     * ===================================================================== */
+                    this.#w = 360;
+                    this.#h = 90;
+                    this.#ground = 70;
+                    this.#viewH = 80;
+                    this.#dt = 1000 / 60;
+                    this.#killHeal = 4;
+                    this.#checkpoints = [8, 100, 152, 222, 292];
+                    this.#foes = {
+                        slime: { w: 5, h: 4, hp: 12, accel: 0.1, mass: 0.02, dmg: 6, color: '#7fd35a', sight: 90 },
+                        beetle: { w: 7, h: 5, hp: 40, accel: 0.07, mass: 0.08, dmg: 10, color: '#8a5a3c', sight: 90 },
+                    };
+                    this.#sky = (255 << 24) | (232 << 16) | (176 << 8) | 124;
+                    this.#fuelMax = 100;
+                    this.#soilMax = 64;
+                    this.#soilRegen = 0.15;
+                    this.#soilRange = 26;
+                    this.#blobMax = 8;
+                    this.#blobGrow = 0.25;
+                    this.#blobMinThrow = 4;
+                    this.#throwSpeed = 2.6;
+                    this.#jetTicks = 6;
+                    this.#jetCooldown = 30;
+                    this.#jetCost = 25;
+                    this.#jetParticles = 12;
+                    this.#jetFar = 18;
+                    this.#kickDv = 3.0;
+                    this.#jetReach = 9;
+                    this.#recoil = 0.12;
+                    // 흙뭉치 브러시 모양: 중심에서 가까운 순서로 정렬한 칸 오프셋 (앞에서 n개를 쓰면 지름이 자라는 원판)
+                    this.#disc = [];
+                    for (let dy = -9; dy <= 9; dy++) {
+                        for (let dx = -9; dx <= 9; dx++) {
+                            if (dx * dx + dy * dy <= 90) {
+                                this.#disc.push([dx, dy]);
                             }
                         }
                     }
+                    this.#disc.sort(
+                        (a, b) =>
+                            a[0] * a[0] + a[1] * a[1] - (b[0] * b[0] + b[1] * b[1]) ||
+                            ((a[0] * 5 + a[1] * 3) & 7) - ((b[0] * 5 + b[1] * 3) & 7),
+                    );
+                    this.#keys = { l: 0, r: 0, u: 0 };
+                    // 포인터: 마우스는 좌클릭=분사, 우클릭=흙 놓기. 터치는 위쪽 도구 버튼으로 고른 모드를 씁니다.
+                    this.#pointer = {
+                        cx: 0,
+                        cy: 0,
+                        x: 0,
+                        y: 0,
+                        id: null,
+                        jet: false,
+                        soil: false,
+                        throw: false,
+                        press: false,
+                        holding: false,
+                    };
+                    this.#blob = { n: 0, f: 0, cells: [], x: 0, y: 0 };
+                    this.#throws = 0;
+                    this.#jetLeft = 0;
+                    this.#jetCool = 0;
+                    this.#jetDir = [1, 0];
+                    let tool;
+                    this.#started = false;
+                    this.#ended = false;
+                    this.#viewW = 160;
+
+                    // 지형: 시작 평지 → 구덩이 → 돌 단 → 돌벽 → 열린 둥지 요새
+
+                    // ---- 플레이어 도구: 공기 분사(이동기·깎기·날리기)와 흙 놓기
+
+                    // 흙 셀 하나를 발사체로 바꿔 날립니다. 막히거나 느려지면 그 자리에서 다시 흙 셀로 내려앉아 지형과 합쳐집니다.
+
+                    // 분사가 닿는 첫 물체를 찾습니다. 공중의 강체(던진 흙뭉치 등)는 맞은 지점을 밀려 회전하며 날아가고,
+                    // 가까운 흙 더미는 분사에 흩날려 날아갑니다.
+
+                    // 클릭한 순간의 조준 방향으로 공기를 한꺼번에 뿜습니다(몇 틱 동안 입자 수십 개). 반동이 몰려서 플레이어가 순간적으로 튕겨 나갑니다.
+
+                    // 우클릭을 누르는 동안: 포인터(사거리 안)에 흙 셀을 원판 모양으로 칠해 붙잡아 둡니다. 셀은 시뮬레이션이 끝난 뒤에 칠하고
+                    // 다음 틱 시뮬레이션 직전에 지우기 때문에 흘러내리지 않고 포인터를 따라다닙니다. 놓으면 지우지 않아서 그대로 모래처럼 퍼져 떨어지고 지형과 합쳐집니다.
+
+                    // 붙잡은 덩어리를 같은 모양의 강체로 바꿔 플레이어 반대쪽으로 던집니다(뭉친 채 날아감).
+
+                    // 날아가던 흙 강체가 지형·적에 부딪혀 속도를 잃으면(또는 너무 오래 날면) 셀 하나하나를 흩뿌려 모래로 흩어지게 합니다.
+
+                    // ---- 인공지능
+
+                    // ---- 그리기
+
+                    // 셀로 된 강체(던진 흙뭉치)는 지형 셀과 같은 색의 1셀=1픽셀 스프라이트를 만들어 회전해서 그립니다.
+
+                    // ---- 화면: 터치 감지, 시작·끝·가로 화면 안내
+                    this.#bodyClass = document.body.classList;
+                    this.#portrait = matchMedia('(orientation: portrait)');
+                    if (matchMedia('(pointer: coarse)').matches) {
+                        this.#bodyClass.add('touch');
+                    }
+                    // 화면 비율에 맞춰 보이는 가로 칸 수를 정합니다(스테이지 크기는 CSS 변수 --aspect).
+
+                    addEventListener('resize', this.#fitView);
+                    this.#fitView();
+
+                    document.getElementById('start').addEventListener('click', this.#startGame);
+                    document.getElementById('again').addEventListener('click', this.#restart);
+                    document.getElementById('reset').addEventListener('click', this.#restart);
+                    document.getElementById('full').addEventListener('click', () => {
+                        if (document.fullscreenElement) {
+                            document.exitFullscreen();
+                        } else {
+                            this.#goFullscreen();
+                        }
+                    });
+                    if (!document.documentElement.requestFullscreen) {
+                        document.getElementById('full').hidden = true;
+                    }
+                    // 눌린 버튼에 포커스가 남으면 Space(점프)가 버튼을 다시 누르게 되므로 바로 풀어 줍니다.
+                    document.addEventListener('click', (e) => e.target.closest?.('button')?.blur());
+                    for (const BUTTON of document.querySelectorAll('button')) {
+                        BUTTON.addEventListener('contextmenu', (e) => e.preventDefault());
+                    }
+
+                    // ---- 입력
+                    const KEY_MAP = {
+                        ArrowLeft: 'l',
+                        KeyA: 'l',
+                        ArrowRight: 'r',
+                        KeyD: 'r',
+                        ArrowUp: 'u',
+                        KeyW: 'u',
+                        Space: 'u',
+                    };
+                    addEventListener('keydown', (e) => {
+                        const K = KEY_MAP[e.code];
+                        if (K) {
+                            this.#keys[K] = 1;
+                            e.preventDefault();
+                        }
+                        if (e.code === 'Enter' && !this.#started) {
+                            this.#startGame();
+                        } else if (e.code === 'KeyR' && this.#started) {
+                            this.#restart();
+                        }
+                    });
+                    addEventListener('keyup', (e) => {
+                        const K = KEY_MAP[e.code];
+                        if (K) {
+                            this.#keys[K] = 0;
+                        }
+                    });
+                    // 터치 버튼: 포인터를 버튼에 붙잡아 손가락이 밖으로 미끄러져도 뗄 때까지 눌린 상태를 유지합니다. 버튼마다 독립이라 이동+점프를 동시에 누를 수 있습니다.
+                    for (const [ID, K] of [
+                        ['tl', 'l'],
+                        ['tr', 'r'],
+                        ['jump', 'u'],
+                    ]) {
+                        const B = document.getElementById(ID),
+                            SET = (down) => {
+                                this.#keys[K] = down ? 1 : 0;
+                                B.classList.toggle('down', down);
+                            };
+                        B.addEventListener('pointerdown', (e) => {
+                            B.setPointerCapture(e.pointerId);
+                            SET(true);
+                            e.preventDefault();
+                        });
+                        for (const NAME of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+                            B.addEventListener(NAME, () => SET(false));
+                        }
+                    }
+                    // 위쪽 도구 버튼(터치): 화면을 눌렀을 때 무엇을 할지 고릅니다.
+                    const CANVAS = document.getElementById('c');
+                    tool = 'jet';
+                    for (const [ID, MODE] of [
+                        ['toolJet', 'jet'],
+                        ['toolSoil', 'soil'],
+                        ['toolThrow', 'throw'],
+                    ]) {
+                        document.getElementById(ID).addEventListener('pointerdown', (e) => {
+                            e.preventDefault();
+                            tool = MODE;
+                            document.getElementById('toolJet').classList.toggle('on', MODE === 'jet');
+                            document.getElementById('toolSoil').classList.toggle('on', MODE === 'soil');
+                            document.getElementById('toolThrow').classList.toggle('on', MODE === 'throw');
+                        });
+                    }
+                    // 마우스는 buttons 비트로 좌(분사)·우(흙)를 동시에 누를 수 있고, 누르지 않아도 조준점은 따라갑니다. 터치는 고른 도구 하나를 씁니다.
+
+                    CANVAS.addEventListener('pointerdown', (e) => {
+                        CANVAS.setPointerCapture(e.pointerId);
+                        e.preventDefault();
+                        if (e.pointerType === 'mouse') {
+                            this.#syncMouse(e);
+                            return;
+                        }
+                        this.#bodyClass.add('touch');
+                        this.#pointer.id = e.pointerId;
+                        this.#pointer.cx = e.clientX;
+                        this.#pointer.cy = e.clientY;
+                        this.#pointer.jet = tool === 'jet';
+                        this.#pointer.press = tool === 'jet';
+                        this.#pointer.soil = tool === 'soil' || tool === 'throw';
+                        this.#pointer.throw = tool === 'throw';
+                    });
+                    CANVAS.addEventListener('pointermove', (e) => {
+                        if (e.pointerType === 'mouse') {
+                            this.#syncMouse(e);
+                        } else if (e.pointerId === this.#pointer.id) {
+                            this.#pointer.cx = e.clientX;
+                            this.#pointer.cy = e.clientY;
+                        }
+                    });
+                    for (const NAME of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+                        CANVAS.addEventListener(NAME, (e) => {
+                            if (e.pointerType === 'mouse') {
+                                this.#syncMouse(e);
+                            } else if (e.pointerId === this.#pointer.id) {
+                                this.#pointer.id = null;
+                                this.#pointer.jet = false;
+                                this.#pointer.soil = false;
+                            }
+                        });
+                    }
+                    CANVAS.addEventListener('contextmenu', (e) => e.preventDefault());
+                    // 화면을 돌리거나 탭을 숨기면 눌린 입력을 모두 풉니다.
+
+                    this.#portrait.addEventListener('change', this.#releaseAll);
+                    document.addEventListener('visibilitychange', this.#releaseAll);
+
+                    // ---- 상태 표시
+                    this.#hpBar = document.getElementById('hpBar');
+                    this.#fuelBar = document.getElementById('fuelBar');
+                    this.#soilBar = document.getElementById('soilBar');
+                    this.#killText = document.getElementById('killText');
+                    this.#toast = document.getElementById('toast');
+
+                    this.#last = 0;
+                    this.#acc = 0;
+                    this.#frames = 0;
+
+                    this.#build();
+                    requestAnimationFrame(this.#frame);
+                    Object.defineProperty(window, 'sideBattle', {
+                        get() {
+                            return {
+                                // 시험용: 구간별 확인을 위해 플레이어를 지면 위 x 로 옮깁니다.
+                                teleport(x) {
+                                    OWNER.#player.x = x;
+                                    OWNER.#player.y = OWNER.#ground - 8;
+                                    OWNER.#player.vx = 0;
+                                    OWNER.#player.vy = 0;
+                                    OWNER.#player.px = null;
+                                    OWNER.#player.py = null;
+                                },
+                                diagnostics: {
+                                    tick: OWNER.#world.time,
+                                    started: OWNER.#started,
+                                    paused: OWNER.#isPaused(),
+                                    player: {
+                                        x: OWNER.#player.x,
+                                        y: OWNER.#player.y,
+                                        hp: OWNER.#player.hp,
+                                        dead: OWNER.#player.dead,
+                                    },
+                                    checkpoint: OWNER.#checkX,
+                                    fuel: OWNER.#fuel,
+                                    soil: OWNER.#soil,
+                                    aim: { x: OWNER.#pointer.x, y: OWNER.#pointer.y },
+                                    blob: OWNER.#blob.cells.length,
+                                    throws: OWNER.#throws,
+                                    dirt: OWNER.#world.g.reduce(
+                                        (n, id) => n + (id === OWNER.#world.id.dirt ? 1 : 0),
+                                        0,
+                                    ),
+                                    bodies: OWNER.#bridge.bodies.map((unit) => ({
+                                        x: unit.x,
+                                        y: unit.y,
+                                        vx: unit.vx,
+                                        vy: unit.vy,
+                                        mat: unit.data.mat,
+                                    })),
+                                    foes: OWNER.#foeList().length,
+                                    view: OWNER.#renderer.view.x,
+                                    viewW: OWNER.#viewW,
+                                    nest: { hp: OWNER.#nest.hp, dead: OWNER.#nest.dead },
+                                    kills: OWNER.#kills,
+                                    won: OWNER.#won,
+                                },
+                            };
+                        },
+                    });
+
                     return;
                 }
-            }
-            // 클릭한 순간의 조준 방향으로 공기를 한꺼번에 뿜습니다(몇 틱 동안 입자 수십 개). 반동이 몰려서 플레이어가 순간적으로 튕겨 나갑니다.
-            function useJet(ax, ay) {
-                player.data.face = ax < 0 ? -1 : 1;
-                for (let i = 0; i < JET_PARTICLES; i++) {
-                    const SPEED = 4.6 + world.rand() * 0.8,
-                        ANGLE = (world.rand() - 0.5) * 0.4,
-                        C = Math.cos(ANGLE),
-                        S = Math.sin(ANGLE);
-                    world.spray(
-                        player.x + ax * 3,
-                        player.y - 1 + ay * 3,
-                        (ax * C - ay * S) * SPEED,
-                        (ax * S + ay * C) * SPEED,
-                        'air',
-                        { shooter: player, recoil: RECOIL },
-                    );
-                }
-                jetAhead(ax, ay);
-            }
-            // 우클릭을 누르는 동안: 포인터(사거리 안)에 흙 셀을 원판 모양으로 칠해 붙잡아 둡니다. 셀은 시뮬레이션이 끝난 뒤에 칠하고
-            // 다음 틱 시뮬레이션 직전에 지우기 때문에 흘러내리지 않고 포인터를 따라다닙니다. 놓으면 지우지 않아서 그대로 모래처럼 퍼져 떨어지고 지형과 합쳐집니다.
-            function clearBlob() {
-                for (const I of blob.cells) {
-                    if (world.g[I] === world.id.dirt) {
-                        world.setCell(I, 0);
-                    }
-                }
-                blob.cells = [];
-            }
-            function stampBlob() {
-                const DIRT = world.id.dirt,
-                    DX = POINTER.x - player.x,
-                    DY = POINTER.y - (player.y - 1),
-                    D = Math.hypot(DX, DY),
-                    K = D > SOIL_RANGE ? SOIL_RANGE / D : 1,
-                    CX = Math.round(player.x + DX * K),
-                    CY = Math.round(player.y - 1 + DY * K),
-                    UNITS = world.bodies.filter((unit) => !unit.dead);
-                blob.x = CX;
-                blob.y = CY;
-                let placed = 0;
-                for (const [OX, OY] of DISC) {
-                    if (placed >= blob.n) {
-                        break;
-                    }
-                    const X = CX + OX,
-                        Y = CY + OY;
-                    if (X < 1 || Y < 1 || X >= W - 1 || Y >= H - 1) {
-                        continue;
-                    }
-                    const I = Y * W + X,
-                        ID = world.g[I];
-                    if (
-                        (ID !== 0 && world.K[ID] !== 3) ||
-                        UNITS.some(
-                            (unit) => Math.abs(unit.x - X) <= unit.hx + 0.5 && Math.abs(unit.y - Y) <= unit.hy + 0.5,
-                        )
-                    ) {
-                        continue;
-                    }
-                    world.setCell(I, DIRT);
-                    blob.cells.push(I);
-                    placed++;
-                }
-            }
-            // 붙잡은 덩어리를 같은 모양의 강체로 바꿔 플레이어 반대쪽으로 던집니다(뭉친 채 날아감).
-            function throwBlob() {
-                const DIRT = world.id.dirt,
-                    DX = blob.x - player.x,
-                    DY = blob.y - (player.y - 1),
-                    D = Math.hypot(DX, DY) || 1,
-                    CELLS = [];
-                for (const I of blob.cells) {
-                    if (world.g[I] === DIRT) {
-                        CELLS.push({ x: I % W, y: (I / W) | 0, t: DIRT });
-                        world.setCell(I, 0);
-                    }
-                }
-                blob.cells = [];
-                blob.n = 0;
-                blob.f = 0;
-                if (CELLS.length) {
-                    throws++;
-                    const BODY = world.spawnCells(CELLS, {
-                        vx: (DX / D) * THROW_SPEED,
-                        vy: (DY / D) * THROW_SPEED,
-                        data: { dirt: true, mat: 'dirt', sp: THROW_SPEED, born: world.time - 20 }, // born을 앞당겨 던지자마자 충돌 피해 유예(10틱)가 끝난 상태로 둠
+                #defineAll(w) {
+                    w.define({ name: 'bedrock', kind: 'solid', color: [60, 62, 70], indestructible: true });
+                    w.define({
+                        name: 'stone',
+                        kind: 'solid',
+                        color: [110, 112, 122],
+                        strength: 60,
+                        blast: { debris: 'sand' },
+                        rigid: { density: 0.006 },
                     });
-                    BODY.data.sp = THROW_SPEED;
+                    w.define({
+                        name: 'dirt',
+                        kind: 'powder',
+                        density: 16,
+                        color: [150, 108, 62],
+                        rigid: { density: 0.03 },
+                    });
+                    w.define({ name: 'sand', kind: 'powder', density: 15, color: [222, 190, 110] });
+                    w.define({
+                        name: 'air',
+                        kind: 'gas',
+                        density: 0.5,
+                        push: 13,
+                        rise: 0.6,
+                        color: [205, 225, 250],
+                        life: [6, 16],
+                        decay: { to: 'empty' },
+                    });
                 }
-            }
-            // 날아가던 흙 강체가 지형·적에 부딪혀 속도를 잃으면(또는 너무 오래 날면) 셀 하나하나를 흩뿌려 모래로 흩어지게 합니다.
-            function scatterDirt(h) {
-                const CO = Math.cos(h.angle),
-                    SI = Math.sin(h.angle);
-                for (const CELL of h.cells) {
-                    const LX = CELL.x + 0.5 - h.ox,
-                        LY = CELL.y + 0.5 - h.oy;
-                    world.spray(
-                        h.x + LX * CO - LY * SI,
-                        h.y + LX * SI + LY * CO,
-                        h.vx * 0.3 + (world.rand() - 0.5) * 1.8,
-                        h.vy * 0.2 - world.rand() * 0.9,
+                #buildLevel() {
+                    this.#world.rect(0, this.#ground, this.#w - 1, this.#h - 5, 'stone');
+                    this.#world.rect(0, this.#h - 4, this.#w - 1, this.#h - 1, 'bedrock');
+                    this.#world.rect(112, this.#ground, 147, this.#ground + 11, 'empty'); // 구덩이: 분사로 뛰어넘거나 흙을 채워 건넘
+                    this.#world.rect(160, this.#ground - 5, 171, this.#ground - 1, 'stone'); // 낮은 단
+                    this.#world.rect(206, 42, 209, this.#ground - 1, 'stone'); // 돌벽: 분사로 날아오르거나 흙을 쌓아 넘음
+                    this.#world.rect(346, 54, 348, this.#ground - 1, 'stone');
+                    this.#world.rect(316, 50, 348, 53, 'stone'); // 둥지 요새: 왼쪽이 열려 있음
+                    this.#world.markAllDirty();
+                }
+                #foeList() {
+                    return this.#world.bodies.filter((b) => b.data.team === 'foe' && !b.dead);
+                }
+                #nearest(from, list, range) {
+                    let best = null,
+                        bestD = range;
+                    for (const B of list) {
+                        const D = Math.abs(B.x - from.x) + Math.abs(B.y - from.y) * 0.5;
+                        if (D < bestD) {
+                            best = B;
+                            bestD = D;
+                        }
+                    }
+                    return best;
+                }
+                #spawnPlayer(x) {
+                    this.#player = new Body({
+                        x,
+                        y: this.#ground - 8,
+                        w: 3,
+                        h: 6,
+                        jumpV: 2.1,
+                        accel: 0.2,
+                        mass: 0.035,
+                        hp: 60,
+                        color: '#6fd0ff',
+                        data: { kind: 'player', team: 'ally', face: 1, rock: Infinity }, // rock: 강체 충돌 피해 쿨다운. 무한대면 자기 흙뭉치에 다치지 않음
+                        onDeath: () => {
+                            this.#respawnAt = this.#world.time + 120;
+                        },
+                    });
+                    this.#world.addEntity(this.#player);
+                    this.#fuel = this.#fuelMax;
+                    this.#soil = this.#soilMax;
+                }
+                #makeFoe(kind, x) {
+                    const T = this.#foes[kind];
+                    const FOE = new Body({
+                        x,
+                        y: this.#ground - 8,
+                        w: T.w,
+                        h: T.h,
+                        hp: T.hp,
+                        accel: T.accel,
+                        mass: T.mass,
+                        color: T.color,
+                        data: { kind, team: 'foe', cd: 0, face: -1 },
+                    });
+                    FOE.onDeath = () => {
+                        this.#kills++;
+                        if (!this.#player.dead) {
+                            this.#player.hp = Math.min(this.#player.maxHp, this.#player.hp + this.#killHeal);
+                        }
+                        this.#world.paint(Math.round(FOE.x), Math.round(FOE.y), 2, 'sand');
+                    };
+                    return this.#world.addEntity(FOE);
+                }
+                #makeNest() {
+                    this.#nest = new Body({
+                        x: 332,
+                        y: this.#ground - 8,
+                        w: 12,
+                        h: 10,
+                        hp: 90,
+                        mass: 0.5,
+                        color: '#a33',
+                        data: { kind: 'nest', team: 'foe', cd: 200, face: -1 },
+                    });
+                    this.#nest.onDeath = () => {
+                        this.#won = true;
+                        this.#wonAt = this.#world.time;
+                        this.#world.explode(Math.round(this.#nest.x), Math.round(this.#nest.y), 10);
+                    };
+                    this.#world.addEntity(this.#nest);
+                }
+                #build() {
+                    this.#world = new PixelWorld(this.#w, this.#h, { seed: 11 });
+                    this.#defineAll(this.#world);
+                    this.#world.enableCollapse();
+                    this.#bridge = new MatterBridge();
+                    this.#world.attachBridge(this.#bridge);
+                    this.#buildLevel();
+                    this.#blob = { n: 0, f: 0, cells: [], x: 0, y: 0 };
+                    this.#pointer.holding = false;
+                    this.#pointer.press = false;
+                    this.#jetLeft = 0;
+                    this.#jetCool = 0;
+                    this.#kills = 0;
+                    this.#won = false;
+                    this.#wonAt = 0;
+                    this.#ended = false;
+                    this.#respawnAt = 0;
+                    this.#alpha = 0;
+                    this.#checkX = this.#checkpoints[0];
+                    this.#spawnPlayer(this.#checkX);
+                    for (const [KIND, X] of [
+                        ['slime', 80],
+                        ['slime', 96],
+                        ['slime', 158],
+                        ['beetle', 184],
+                        ['slime', 232],
+                        ['slime', 246],
+                        ['beetle', 272],
+                        ['slime', 296],
+                    ]) {
+                        this.#makeFoe(KIND, X);
+                    }
+                    this.#makeNest();
+                    this.#renderer = new PixelRenderer(document.getElementById('c'), this.#world, {
+                        overlay: document.getElementById('o'),
+                        view: { x: 0, y: this.#h - this.#viewH, w: this.#viewW, h: this.#viewH },
+                    });
+                    this.#renderer.bg = this.#sky;
+                    this.#world.on('hit', (e) => {
+                        if (e.rigid?.data.dirt) {
+                            e.rigid.data.shatter = true;
+                        }
+                    });
+                    document.getElementById('end').hidden = true;
+                }
+                #aimVector() {
+                    const DX = this.#pointer.x - this.#player.x,
+                        DY = this.#pointer.y - this.#player.y,
+                        D = Math.hypot(DX, DY) || 1;
+                    return [DX / D, DY / D];
+                }
+                #flingDirt(index, ax, ay, speed, spread) {
+                    this.#world.setCell(index, 0);
+                    this.#world.spray(
+                        (index % this.#w) + 0.5,
+                        ((index / this.#w) | 0) + 0.5,
+                        ax * speed + (this.#world.rand() - 0.5) * spread,
+                        ay * speed + (this.#world.rand() - 0.5) * spread,
                         'dirt',
                     );
                 }
-                bridge.removeBody(h);
-            }
-            function updateDirtBodies() {
-                for (const H_VALUE of bridge.bodies.slice()) {
-                    if (!H_VALUE.data.dirt) {
-                        continue;
+                #jetAhead(ax, ay) {
+                    const DIRT = this.#world.id.dirt;
+                    for (let d = 2; d <= this.#jetFar; d++) {
+                        const X = Math.floor(this.#player.x + ax * d),
+                            Y = Math.floor(this.#player.y - 1 + ay * d);
+                        if (X < 0 || Y < 0 || X >= this.#w || Y >= this.#h) {
+                            return;
+                        }
+                        const HIT = this.#bridge.bodies.find((unit) => {
+                            const BOX = this.#bridge.getBounds(unit);
+                            return X + 0.5 >= BOX.x0 && X + 0.5 <= BOX.x1 && Y + 0.5 >= BOX.y0 && Y + 0.5 <= BOX.y1;
+                        });
+                        if (HIT) {
+                            const KICK = HIT.body.mass * this.#kickDv * (1 - d / (this.#jetFar + 2));
+                            this.#bridge.applyImpulseAt(HIT, X + 0.5, Y + 0.5, ax * KICK, ay * KICK);
+                            return;
+                        }
+                        const ID = this.#world.g[Y * this.#w + X];
+                        if (ID === 0 || this.#world.K[ID] === 3) {
+                            continue;
+                        }
+                        if (ID === DIRT && d <= this.#jetReach && !this.#pointer.holding) {
+                            let blown = 0;
+                            for (const [OX, OY] of this.#disc) {
+                                const QX = X + OX,
+                                    QY = Y + OY;
+                                if (blown >= 8 || OX * OX + OY * OY > 6) {
+                                    break;
+                                }
+                                if (
+                                    QX >= 0 &&
+                                    QY >= 0 &&
+                                    QX < this.#w &&
+                                    QY < this.#h &&
+                                    this.#world.g[QY * this.#w + QX] === DIRT
+                                ) {
+                                    this.#flingDirt(QY * this.#w + QX, ax, ay, 2.6 + this.#world.rand(), 0.8);
+                                    blown++;
+                                }
+                            }
+                        }
+                        return;
                     }
-                    const SPEED = Math.hypot(H_VALUE.vx, H_VALUE.vy),
-                        AGE = world.time - H_VALUE.data.born;
-                    if (H_VALUE.data.shatter || (AGE > 4 && SPEED < H_VALUE.data.sp * 0.55) || AGE > 240) {
-                        scatterDirt(H_VALUE);
-                    } else {
-                        H_VALUE.data.sp = Math.max(SPEED, 0.3);
+                }
+                #useJet(ax, ay) {
+                    this.#player.data.face = ax < 0 ? -1 : 1;
+                    for (let i = 0; i < this.#jetParticles; i++) {
+                        const SPEED = 4.6 + this.#world.rand() * 0.8,
+                            ANGLE = (this.#world.rand() - 0.5) * 0.4,
+                            C = Math.cos(ANGLE),
+                            S = Math.sin(ANGLE);
+                        this.#world.spray(
+                            this.#player.x + ax * 3,
+                            this.#player.y - 1 + ay * 3,
+                            (ax * C - ay * S) * SPEED,
+                            (ax * S + ay * C) * SPEED,
+                            'air',
+                            { shooter: this.#player, recoil: this.#recoil },
+                        );
                     }
+                    this.#jetAhead(ax, ay);
                 }
-            }
-            function useTools() {
-                const R = renderer.view,
-                    BOX = document.getElementById('c').getBoundingClientRect();
-                POINTER.x = R.x + ((POINTER.cx - BOX.left) / BOX.width) * R.w;
-                POINTER.y = R.y + ((POINTER.cy - BOX.top) / BOX.height) * R.h;
-                soil = Math.min(SOIL_MAX, soil + SOIL_REGEN);
-                if (player.dead) {
-                    return;
-                }
-                const PRESS = POINTER.press; // 새로 누른 순간 한 번만 (짧은 탭도 놓치지 않도록 래치)
-                POINTER.press = false;
-                if (POINTER.soil) {
-                    POINTER.holding = true;
-                    // 마우스: 흙을 붙잡은 채 좌클릭을 새로 누르면 던집니다.
-                    if (PRESS && blob.cells.length >= BLOB_MIN_THROW) {
-                        throwBlob();
-                    }
-                    clearBlob();
-                    const GROW = Math.min(BLOB_GROW, soil, BLOB_MAX - blob.f);
-                    blob.f += Math.max(0, GROW);
-                    blob.n = Math.floor(blob.f);
-                    soil -= Math.max(0, GROW);
-                } else if (POINTER.holding) {
-                    POINTER.holding = false;
-                    // 터치(던지기 도구): 끌어모았다 놓으면 던집니다. 흙 도구는 그냥 놓으면 모래처럼 떨어집니다.
-                    if (POINTER.throw && blob.cells.length >= BLOB_MIN_THROW) {
-                        throwBlob();
-                    }
-                    blob.cells = [];
-                    blob.n = 0;
-                    blob.f = 0;
-                }
-                // 공기 분사: 클릭 한 번에 순간적으로 한꺼번에 나가고(JET_TICKS), 0.5초 쿨다운 뒤 다시 쏠 수 있습니다. 눌러 둬도 이어지지 않습니다.
-                if (jetCool > 0) {
-                    jetCool--;
-                }
-                if (PRESS && jetCool === 0 && fuel >= JET_COST) {
-                    jetCool = JET_COOLDOWN;
-                    jetLeft = JET_TICKS;
-                    fuel -= JET_COST;
-                    jetDir = aimVector();
-                }
-                if (jetLeft > 0) {
-                    jetLeft--;
-                    useJet(jetDir[0], jetDir[1]);
-                } else if (player.ground) {
-                    fuel = Math.min(FUEL_MAX, fuel + 0.5);
-                }
-            }
-
-            // ---- 인공지능
-            function moveToward(b, tx, tolerance) {
-                const DX = tx - b.x;
-                b.input.x = Math.abs(DX) > tolerance ? Math.sign(DX) : 0;
-                if (DX) {
-                    b.data.face = Math.sign(DX);
-                }
-            }
-            function touching(a, b) {
-                return Math.abs(a.x - b.x) < a.hx + b.hx + 0.5 && Math.abs(a.y - b.y) < a.hy + b.hy + 0.5;
-            }
-            function thinkFoe(b) {
-                const D = b.data;
-                if (b.y > H + 20) {
-                    b.dead = true;
-                    return;
-                }
-                D.cd = Math.max(0, D.cd - 1);
-                if (D.kind === 'nest') {
-                    if (D.cd === 0 && Math.abs(player.x - b.x) < 140 && FOE_LIST().length < 12) {
-                        makeFoe(world.rand() < 0.3 ? 'beetle' : 'slime', Math.round(b.x - 12));
-                        D.cd = 420;
-                    }
-                    return;
-                }
-                const T = FOES[D.kind],
-                    TARGET = NEAREST(b, player.dead ? [] : [player], T.sight);
-                b.input.x = 0;
-                if (!TARGET) {
-                    return;
-                }
-                moveToward(b, TARGET.x, 1);
-                if (D.cd === 0 && touching(b, TARGET)) {
-                    TARGET.hurt(T.dmg);
-                    TARGET.impulse(Math.sign(TARGET.x - b.x) * 1.2, -0.8);
-                    D.cd = 40;
-                }
-            }
-
-            function update() {
-                if (player.dead && respawnAt && world.time >= respawnAt) {
-                    respawnAt = 0;
-                    spawnPlayer(checkX);
-                }
-                if (!player.dead) {
-                    for (const X of CHECKPOINTS) {
-                        if (player.x > X && X > checkX) {
-                            checkX = X;
+                #clearBlob() {
+                    for (const I of this.#blob.cells) {
+                        if (this.#world.g[I] === this.#world.id.dirt) {
+                            this.#world.setCell(I, 0);
                         }
                     }
-                    if (player.ground && world.time % 90 === 0) {
-                        player.hp = Math.min(player.maxHp, player.hp + 1);
+                    this.#blob.cells = [];
+                }
+                #stampBlob() {
+                    const DIRT = this.#world.id.dirt,
+                        DX = this.#pointer.x - this.#player.x,
+                        DY = this.#pointer.y - (this.#player.y - 1),
+                        D = Math.hypot(DX, DY),
+                        K = D > this.#soilRange ? this.#soilRange / D : 1,
+                        CX = Math.round(this.#player.x + DX * K),
+                        CY = Math.round(this.#player.y - 1 + DY * K),
+                        UNITS = this.#world.bodies.filter((unit) => !unit.dead);
+                    this.#blob.x = CX;
+                    this.#blob.y = CY;
+                    let placed = 0;
+                    for (const [OX, OY] of this.#disc) {
+                        if (placed >= this.#blob.n) {
+                            break;
+                        }
+                        const X = CX + OX,
+                            Y = CY + OY;
+                        if (X < 1 || Y < 1 || X >= this.#w - 1 || Y >= this.#h - 1) {
+                            continue;
+                        }
+                        const I = Y * this.#w + X,
+                            ID = this.#world.g[I];
+                        if (
+                            (ID !== 0 && this.#world.K[ID] !== 3) ||
+                            UNITS.some(
+                                (unit) =>
+                                    Math.abs(unit.x - X) <= unit.hx + 0.5 && Math.abs(unit.y - Y) <= unit.hy + 0.5,
+                            )
+                        ) {
+                            continue;
+                        }
+                        this.#world.setCell(I, DIRT);
+                        this.#blob.cells.push(I);
+                        placed++;
                     }
-                    player.input.x = KEYS.r - KEYS.l;
-                    player.input.jump = !!KEYS.u;
-                    if (KEYS.r - KEYS.l) {
-                        player.data.face = KEYS.r - KEYS.l;
+                }
+                #throwBlob() {
+                    const DIRT = this.#world.id.dirt,
+                        DX = this.#blob.x - this.#player.x,
+                        DY = this.#blob.y - (this.#player.y - 1),
+                        D = Math.hypot(DX, DY) || 1,
+                        CELLS = [];
+                    for (const I of this.#blob.cells) {
+                        if (this.#world.g[I] === DIRT) {
+                            CELLS.push({ x: I % this.#w, y: (I / this.#w) | 0, t: DIRT });
+                            this.#world.setCell(I, 0);
+                        }
+                    }
+                    this.#blob.cells = [];
+                    this.#blob.n = 0;
+                    this.#blob.f = 0;
+                    if (CELLS.length) {
+                        this.#throws++;
+                        const BODY = this.#world.spawnCells(CELLS, {
+                            vx: (DX / D) * this.#throwSpeed,
+                            vy: (DY / D) * this.#throwSpeed,
+                            data: { dirt: true, mat: 'dirt', sp: this.#throwSpeed, born: this.#world.time - 20 }, // born을 앞당겨 던지자마자 충돌 피해 유예(10틱)가 끝난 상태로 둠
+                        });
+                        BODY.data.sp = this.#throwSpeed;
                     }
                 }
-                useTools();
-                updateDirtBodies();
-                for (const B of world.bodies.slice()) {
-                    if (!B.dead && B !== player && B.data.team === 'foe') {
-                        thinkFoe(B);
+                #scatterDirt(h) {
+                    const CO = Math.cos(h.angle),
+                        SI = Math.sin(h.angle);
+                    for (const CELL of h.cells) {
+                        const LX = CELL.x + 0.5 - h.ox,
+                            LY = CELL.y + 0.5 - h.oy;
+                        this.#world.spray(
+                            h.x + LX * CO - LY * SI,
+                            h.y + LX * SI + LY * CO,
+                            h.vx * 0.3 + (this.#world.rand() - 0.5) * 1.8,
+                            h.vy * 0.2 - this.#world.rand() * 0.9,
+                            'dirt',
+                        );
+                    }
+                    this.#bridge.removeBody(h);
+                }
+                #updateDirtBodies() {
+                    for (const H_VALUE of this.#bridge.bodies.slice()) {
+                        if (!H_VALUE.data.dirt) {
+                            continue;
+                        }
+                        const SPEED = Math.hypot(H_VALUE.vx, H_VALUE.vy),
+                            AGE = this.#world.time - H_VALUE.data.born;
+                        if (H_VALUE.data.shatter || (AGE > 4 && SPEED < H_VALUE.data.sp * 0.55) || AGE > 240) {
+                            this.#scatterDirt(H_VALUE);
+                        } else {
+                            H_VALUE.data.sp = Math.max(SPEED, 0.3);
+                        }
                     }
                 }
-                for (const H_VALUE of bridge.bodies.slice()) {
-                    if (H_VALUE.y > H + 40 || world.time - (H_VALUE.data.born ?? world.time) > 1500) {
-                        bridge.removeBody(H_VALUE);
+                #useTools() {
+                    const R = this.#renderer.view,
+                        BOX = document.getElementById('c').getBoundingClientRect();
+                    this.#pointer.x = R.x + ((this.#pointer.cx - BOX.left) / BOX.width) * R.w;
+                    this.#pointer.y = R.y + ((this.#pointer.cy - BOX.top) / BOX.height) * R.h;
+                    this.#soil = Math.min(this.#soilMax, this.#soil + this.#soilRegen);
+                    if (this.#player.dead) {
+                        return;
+                    }
+                    const PRESS = this.#pointer.press; // 새로 누른 순간 한 번만 (짧은 탭도 놓치지 않도록 래치)
+                    this.#pointer.press = false;
+                    if (this.#pointer.soil) {
+                        this.#pointer.holding = true;
+                        // 마우스: 흙을 붙잡은 채 좌클릭을 새로 누르면 던집니다.
+                        if (PRESS && this.#blob.cells.length >= this.#blobMinThrow) {
+                            this.#throwBlob();
+                        }
+                        this.#clearBlob();
+                        const GROW = Math.min(this.#blobGrow, this.#soil, this.#blobMax - this.#blob.f);
+                        this.#blob.f += Math.max(0, GROW);
+                        this.#blob.n = Math.floor(this.#blob.f);
+                        this.#soil -= Math.max(0, GROW);
+                    } else if (this.#pointer.holding) {
+                        this.#pointer.holding = false;
+                        // 터치(던지기 도구): 끌어모았다 놓으면 던집니다. 흙 도구는 그냥 놓으면 모래처럼 떨어집니다.
+                        if (this.#pointer.throw && this.#blob.cells.length >= this.#blobMinThrow) {
+                            this.#throwBlob();
+                        }
+                        this.#blob.cells = [];
+                        this.#blob.n = 0;
+                        this.#blob.f = 0;
+                    }
+                    // 공기 분사: 클릭 한 번에 순간적으로 한꺼번에 나가고(JET_TICKS), 0.5초 쿨다운 뒤 다시 쏠 수 있습니다. 눌러 둬도 이어지지 않습니다.
+                    if (this.#jetCool > 0) {
+                        this.#jetCool--;
+                    }
+                    if (PRESS && this.#jetCool === 0 && this.#fuel >= this.#jetCost) {
+                        this.#jetCool = this.#jetCooldown;
+                        this.#jetLeft = this.#jetTicks;
+                        this.#fuel -= this.#jetCost;
+                        this.#jetDir = this.#aimVector();
+                    }
+                    if (this.#jetLeft > 0) {
+                        this.#jetLeft--;
+                        this.#useJet(this.#jetDir[0], this.#jetDir[1]);
+                    } else if (this.#player.ground) {
+                        this.#fuel = Math.min(this.#fuelMax, this.#fuel + 0.5);
                     }
                 }
-                world.tick();
-                if (POINTER.holding && !player.dead) {
-                    stampBlob();
+                #moveToward(b, tx, tolerance) {
+                    const DX = tx - b.x;
+                    b.input.x = Math.abs(DX) > tolerance ? Math.sign(DX) : 0;
+                    if (DX) {
+                        b.data.face = Math.sign(DX);
+                    }
                 }
-            }
-
-            // ---- 그리기
-            function drawActor(c, b, s) {
-                const X = b.px == null ? b.x : b.px + (b.x - b.px) * alpha,
-                    Y = b.py == null ? b.y : b.py + (b.y - b.py) * alpha,
-                    D = b.data;
-                c.save();
-                c.translate(X * s, Y * s);
-                c.fillStyle = b.color;
-                if (D.kind === 'player') {
-                    c.scale(D.face || 1, 1);
-                    c.fillStyle = '#4f8fe0';
-                    c.fillRect(-1.3 * s, -2 * s, 2.6 * s, 4 * s);
-                    c.fillStyle = '#f2d2b0';
-                    c.beginPath();
-                    c.arc(0, -3 * s, 1.5 * s, 0, 7);
-                    c.fill();
-                    c.fillStyle = '#d94a4a';
-                    c.fillRect(-2.2 * s, -1.5 * s, 1 * s, 3 * s);
-                } else if (D.kind === 'nest') {
-                    c.fillRect(-b.hx * s, -b.hy * s, b.hx * 2 * s, b.hy * 2 * s);
-                    c.fillStyle = '#511';
-                    c.fillRect(-2 * s, -1 * s, 4 * s, 4 * s);
-                } else {
-                    c.beginPath();
-                    c.ellipse(0, 0.4 * s, b.hx * s, b.hy * s, 0, Math.PI, 0);
-                    c.lineTo(b.hx * s, b.hy * s);
-                    c.lineTo(-b.hx * s, b.hy * s);
-                    c.fill();
+                #touching(a, b) {
+                    return Math.abs(a.x - b.x) < a.hx + b.hx + 0.5 && Math.abs(a.y - b.y) < a.hy + b.hy + 0.5;
                 }
-                if (b.hp < b.maxHp && !b.dead && D.team === 'foe') {
-                    c.fillStyle = 'rgba(0,0,0,.55)';
-                    c.fillRect(-b.hx * s, (-b.hy - 2.4) * s, b.hx * 2 * s, 0.9 * s);
-                    c.fillStyle = '#e5484d';
-                    c.fillRect(-b.hx * s, (-b.hy - 2.4) * s, b.hx * 2 * s * Math.max(0, b.hp / b.maxHp), 0.9 * s);
+                #thinkFoe(b) {
+                    const D = b.data;
+                    if (b.y > this.#h + 20) {
+                        b.dead = true;
+                        return;
+                    }
+                    D.cd = Math.max(0, D.cd - 1);
+                    if (D.kind === 'nest') {
+                        if (D.cd === 0 && Math.abs(this.#player.x - b.x) < 140 && this.#foeList().length < 12) {
+                            this.#makeFoe(this.#world.rand() < 0.3 ? 'beetle' : 'slime', Math.round(b.x - 12));
+                            D.cd = 420;
+                        }
+                        return;
+                    }
+                    const T = this.#foes[D.kind],
+                        TARGET = this.#nearest(b, this.#player.dead ? [] : [this.#player], T.sight);
+                    b.input.x = 0;
+                    if (!TARGET) {
+                        return;
+                    }
+                    this.#moveToward(b, TARGET.x, 1);
+                    if (D.cd === 0 && this.#touching(b, TARGET)) {
+                        TARGET.hurt(T.dmg);
+                        TARGET.impulse(Math.sign(TARGET.x - b.x) * 1.2, -0.8);
+                        D.cd = 40;
+                    }
                 }
-                c.restore();
-            }
-            // 셀로 된 강체(던진 흙뭉치)는 지형 셀과 같은 색의 1셀=1픽셀 스프라이트를 만들어 회전해서 그립니다.
-            function spriteOf(h) {
-                if (h.sprite) {
+                #update() {
+                    if (this.#player.dead && this.#respawnAt && this.#world.time >= this.#respawnAt) {
+                        this.#respawnAt = 0;
+                        this.#spawnPlayer(this.#checkX);
+                    }
+                    if (!this.#player.dead) {
+                        for (const X of this.#checkpoints) {
+                            if (this.#player.x > X && X > this.#checkX) {
+                                this.#checkX = X;
+                            }
+                        }
+                        if (this.#player.ground && this.#world.time % 90 === 0) {
+                            this.#player.hp = Math.min(this.#player.maxHp, this.#player.hp + 1);
+                        }
+                        this.#player.input.x = this.#keys.r - this.#keys.l;
+                        this.#player.input.jump = !!this.#keys.u;
+                        if (this.#keys.r - this.#keys.l) {
+                            this.#player.data.face = this.#keys.r - this.#keys.l;
+                        }
+                    }
+                    this.#useTools();
+                    this.#updateDirtBodies();
+                    for (const B of this.#world.bodies.slice()) {
+                        if (!B.dead && B !== this.#player && B.data.team === 'foe') {
+                            this.#thinkFoe(B);
+                        }
+                    }
+                    for (const H_VALUE of this.#bridge.bodies.slice()) {
+                        if (
+                            H_VALUE.y > this.#h + 40 ||
+                            this.#world.time - (H_VALUE.data.born ?? this.#world.time) > 1500
+                        ) {
+                            this.#bridge.removeBody(H_VALUE);
+                        }
+                    }
+                    this.#world.tick();
+                    if (this.#pointer.holding && !this.#player.dead) {
+                        this.#stampBlob();
+                    }
+                }
+                #drawActor = (c, b, s) => {
+                    const X = b.px == null ? b.x : b.px + (b.x - b.px) * this.#alpha,
+                        Y = b.py == null ? b.y : b.py + (b.y - b.py) * this.#alpha,
+                        D = b.data;
+                    c.save();
+                    c.translate(X * s, Y * s);
+                    c.fillStyle = b.color;
+                    if (D.kind === 'player') {
+                        c.scale(D.face || 1, 1);
+                        c.fillStyle = '#4f8fe0';
+                        c.fillRect(-1.3 * s, -2 * s, 2.6 * s, 4 * s);
+                        c.fillStyle = '#f2d2b0';
+                        c.beginPath();
+                        c.arc(0, -3 * s, 1.5 * s, 0, 7);
+                        c.fill();
+                        c.fillStyle = '#d94a4a';
+                        c.fillRect(-2.2 * s, -1.5 * s, 1 * s, 3 * s);
+                    } else if (D.kind === 'nest') {
+                        c.fillRect(-b.hx * s, -b.hy * s, b.hx * 2 * s, b.hy * 2 * s);
+                        c.fillStyle = '#511';
+                        c.fillRect(-2 * s, -1 * s, 4 * s, 4 * s);
+                    } else {
+                        c.beginPath();
+                        c.ellipse(0, 0.4 * s, b.hx * s, b.hy * s, 0, Math.PI, 0);
+                        c.lineTo(b.hx * s, b.hy * s);
+                        c.lineTo(-b.hx * s, b.hy * s);
+                        c.fill();
+                    }
+                    if (b.hp < b.maxHp && !b.dead && D.team === 'foe') {
+                        c.fillStyle = 'rgba(0,0,0,.55)';
+                        c.fillRect(-b.hx * s, (-b.hy - 2.4) * s, b.hx * 2 * s, 0.9 * s);
+                        c.fillStyle = '#e5484d';
+                        c.fillRect(-b.hx * s, (-b.hy - 2.4) * s, b.hx * 2 * s * Math.max(0, b.hp / b.maxHp), 0.9 * s);
+                    }
+                    c.restore();
+                };
+                #spriteOf(h) {
+                    if (h.sprite) {
+                        return h.sprite;
+                    }
+                    let x0 = Infinity,
+                        y0 = Infinity,
+                        x1 = -Infinity,
+                        y1 = -Infinity;
+                    for (const CELL of h.cells) {
+                        x0 = Math.min(x0, CELL.x);
+                        x1 = Math.max(x1, CELL.x);
+                        y0 = Math.min(y0, CELL.y);
+                        y1 = Math.max(y1, CELL.y);
+                    }
+                    const CV = document.createElement('canvas');
+                    CV.width = x1 - x0 + 1;
+                    CV.height = y1 - y0 + 1;
+                    const CTX = CV.getContext('2d'),
+                        IMAGE = CTX.createImageData(CV.width, CV.height),
+                        PIXELS = new Uint32Array(IMAGE.data.buffer);
+                    for (const CELL of h.cells) {
+                        PIXELS[(CELL.y - y0) * CV.width + CELL.x - x0] =
+                            this.#world.PAL[CELL.t * 8 + ((CELL.x * 7 + CELL.y * 13) & 7)];
+                    }
+                    CTX.putImageData(IMAGE, 0, 0);
+                    h.sprite = { cv: CV, x0, y0 };
                     return h.sprite;
                 }
-                let x0 = Infinity,
-                    y0 = Infinity,
-                    x1 = -Infinity,
-                    y1 = -Infinity;
-                for (const CELL of h.cells) {
-                    x0 = Math.min(x0, CELL.x);
-                    x1 = Math.max(x1, CELL.x);
-                    y0 = Math.min(y0, CELL.y);
-                    y1 = Math.max(y1, CELL.y);
-                }
-                const CV = document.createElement('canvas');
-                CV.width = x1 - x0 + 1;
-                CV.height = y1 - y0 + 1;
-                const CTX = CV.getContext('2d'),
-                    IMAGE = CTX.createImageData(CV.width, CV.height),
-                    PIXELS = new Uint32Array(IMAGE.data.buffer);
-                for (const CELL of h.cells) {
-                    PIXELS[(CELL.y - y0) * CV.width + CELL.x - x0] =
-                        world.PAL[CELL.t * 8 + ((CELL.x * 7 + CELL.y * 13) & 7)];
-                }
-                CTX.putImageData(IMAGE, 0, 0);
-                h.sprite = { cv: CV, x0, y0 };
-                return h.sprite;
-            }
-            function drawExtra(c, s) {
-                for (const P of world.proj) {
-                    if (world.K[P.id] === 3) {
-                        continue;
+                #drawExtra = (c, s) => {
+                    for (const P of this.#world.proj) {
+                        if (this.#world.K[P.id] === 3) {
+                            continue;
+                        }
+                        const COLOR = this.#world.PAL[P.id * 8];
+                        c.fillStyle = `rgb(${COLOR & 255},${(COLOR >> 8) & 255},${(COLOR >> 16) & 255})`;
+                        c.fillRect(Math.floor(P.x) * s, Math.floor(P.y) * s, s, s);
                     }
-                    const COLOR = world.PAL[P.id * 8];
-                    c.fillStyle = `rgb(${COLOR & 255},${(COLOR >> 8) & 255},${(COLOR >> 16) & 255})`;
-                    c.fillRect(Math.floor(P.x) * s, Math.floor(P.y) * s, s, s);
-                }
-                c.lineWidth = 0.4 * s;
-                c.fillStyle = '#8b8e99';
-                c.strokeStyle = '#50535c';
-                c.imageSmoothingEnabled = false;
-                for (const H_VALUE of bridge.bodies) {
-                    if (H_VALUE.cells) {
-                        const SPRITE = spriteOf(H_VALUE),
-                            X = H_VALUE.px == null ? H_VALUE.x : H_VALUE.px + (H_VALUE.x - H_VALUE.px) * alpha,
-                            Y = H_VALUE.py == null ? H_VALUE.y : H_VALUE.py + (H_VALUE.y - H_VALUE.py) * alpha,
-                            ANGLE =
-                                H_VALUE.pa == null ? H_VALUE.angle : H_VALUE.pa + (H_VALUE.angle - H_VALUE.pa) * alpha;
-                        c.save();
-                        c.translate(X * s, Y * s);
-                        c.rotate(ANGLE);
-                        c.drawImage(
-                            SPRITE.cv,
-                            (SPRITE.x0 - H_VALUE.ox) * s,
-                            (SPRITE.y0 - H_VALUE.oy) * s,
-                            SPRITE.cv.width * s,
-                            SPRITE.cv.height * s,
-                        );
-                        c.restore();
-                        continue;
+                    c.lineWidth = 0.4 * s;
+                    c.fillStyle = '#8b8e99';
+                    c.strokeStyle = '#50535c';
+                    c.imageSmoothingEnabled = false;
+                    for (const H_VALUE of this.#bridge.bodies) {
+                        if (H_VALUE.cells) {
+                            const SPRITE = this.#spriteOf(H_VALUE),
+                                X =
+                                    H_VALUE.px == null
+                                        ? H_VALUE.x
+                                        : H_VALUE.px + (H_VALUE.x - H_VALUE.px) * this.#alpha,
+                                Y =
+                                    H_VALUE.py == null
+                                        ? H_VALUE.y
+                                        : H_VALUE.py + (H_VALUE.y - H_VALUE.py) * this.#alpha,
+                                ANGLE =
+                                    H_VALUE.pa == null
+                                        ? H_VALUE.angle
+                                        : H_VALUE.pa + (H_VALUE.angle - H_VALUE.pa) * this.#alpha;
+                            c.save();
+                            c.translate(X * s, Y * s);
+                            c.rotate(ANGLE);
+                            c.drawImage(
+                                SPRITE.cv,
+                                (SPRITE.x0 - H_VALUE.ox) * s,
+                                (SPRITE.y0 - H_VALUE.oy) * s,
+                                SPRITE.cv.width * s,
+                                SPRITE.cv.height * s,
+                            );
+                            c.restore();
+                            continue;
+                        }
+                        for (const V of this.#bridge.getPolys(H_VALUE)) {
+                            c.beginPath();
+                            V.forEach((point, i) =>
+                                i ? c.lineTo(point.x * s, point.y * s) : c.moveTo(point.x * s, point.y * s),
+                            );
+                            c.closePath();
+                            c.fill();
+                            c.stroke();
+                        }
                     }
-                    for (const V of bridge.getPolys(H_VALUE)) {
+                    if ((this.#pointer.jet || this.#pointer.soil) && !this.#player.dead) {
+                        c.strokeStyle = this.#pointer.soil ? '#d9a35a' : '#ffffff';
+                        c.lineWidth = 0.3 * s;
                         c.beginPath();
-                        V.forEach((point, i) =>
-                            i ? c.lineTo(point.x * s, point.y * s) : c.moveTo(point.x * s, point.y * s),
-                        );
-                        c.closePath();
-                        c.fill();
+                        c.arc(this.#pointer.x * s, this.#pointer.y * s, 2 * s, 0, 7);
                         c.stroke();
                     }
+                };
+                #fitView = () => {
+                    const ASPECT = Math.max(2, Math.min(2.4, innerWidth / innerHeight));
+                    this.#viewW = Math.round(this.#viewH * ASPECT);
+                    document.documentElement.style.setProperty('--aspect', String(this.#viewW / this.#viewH));
+                };
+                #needsRotate() {
+                    return this.#bodyClass.contains('touch') && this.#portrait.matches;
                 }
-                if ((POINTER.jet || POINTER.soil) && !player.dead) {
-                    c.strokeStyle = POINTER.soil ? '#d9a35a' : '#ffffff';
-                    c.lineWidth = 0.3 * s;
-                    c.beginPath();
-                    c.arc(POINTER.x * s, POINTER.y * s, 2 * s, 0, 7);
-                    c.stroke();
+                #isPaused() {
+                    return !this.#started || this.#ended || this.#needsRotate();
                 }
-            }
-
-            // ---- 화면: 터치 감지, 시작·끝·가로 화면 안내
-            const BODY_CLASS = document.body.classList,
-                PORTRAIT = matchMedia('(orientation: portrait)');
-            if (matchMedia('(pointer: coarse)').matches) {
-                BODY_CLASS.add('touch');
-            }
-            // 화면 비율에 맞춰 보이는 가로 칸 수를 정합니다(스테이지 크기는 CSS 변수 --aspect).
-            function fitView() {
-                const ASPECT = Math.max(2, Math.min(2.4, innerWidth / innerHeight));
-                viewW = Math.round(VIEW_H * ASPECT);
-                document.documentElement.style.setProperty('--aspect', String(viewW / VIEW_H));
-            }
-            addEventListener('resize', fitView);
-            fitView();
-            function needsRotate() {
-                return BODY_CLASS.contains('touch') && PORTRAIT.matches;
-            }
-            function isPaused() {
-                return !started || ended || needsRotate();
-            }
-
-            async function goFullscreen() {
-                try {
-                    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-                        await document.documentElement.requestFullscreen();
-                    }
-                    await screen.orientation?.lock?.('landscape');
-                } catch {
-                    // 지원하지 않는 브라우저(예: iPhone)에서는 그대로 진행합니다. 가로로 돌리기만 하면 됩니다.
-                }
-            }
-            function startGame() {
-                if (started) {
-                    return;
-                }
-                started = true;
-                document.getElementById('title').hidden = true;
-                if (BODY_CLASS.contains('touch')) {
-                    goFullscreen();
-                }
-            }
-            function restart() {
-                build();
-            }
-            document.getElementById('start').addEventListener('click', startGame);
-            document.getElementById('again').addEventListener('click', restart);
-            document.getElementById('reset').addEventListener('click', restart);
-            document.getElementById('full').addEventListener('click', () => {
-                if (document.fullscreenElement) {
-                    document.exitFullscreen();
-                } else {
-                    goFullscreen();
-                }
-            });
-            if (!document.documentElement.requestFullscreen) {
-                document.getElementById('full').hidden = true;
-            }
-            // 눌린 버튼에 포커스가 남으면 Space(점프)가 버튼을 다시 누르게 되므로 바로 풀어 줍니다.
-            document.addEventListener('click', (e) => e.target.closest?.('button')?.blur());
-            for (const BUTTON of document.querySelectorAll('button')) {
-                BUTTON.addEventListener('contextmenu', (e) => e.preventDefault());
-            }
-
-            // ---- 입력
-            const KEY_MAP = {
-                ArrowLeft: 'l',
-                KeyA: 'l',
-                ArrowRight: 'r',
-                KeyD: 'r',
-                ArrowUp: 'u',
-                KeyW: 'u',
-                Space: 'u',
-            };
-            addEventListener('keydown', (e) => {
-                const K = KEY_MAP[e.code];
-                if (K) {
-                    KEYS[K] = 1;
-                    e.preventDefault();
-                }
-                if (e.code === 'Enter' && !started) {
-                    startGame();
-                } else if (e.code === 'KeyR' && started) {
-                    restart();
-                }
-            });
-            addEventListener('keyup', (e) => {
-                const K = KEY_MAP[e.code];
-                if (K) {
-                    KEYS[K] = 0;
-                }
-            });
-            // 터치 버튼: 포인터를 버튼에 붙잡아 손가락이 밖으로 미끄러져도 뗄 때까지 눌린 상태를 유지합니다. 버튼마다 독립이라 이동+점프를 동시에 누를 수 있습니다.
-            for (const [ID, K] of [
-                ['tl', 'l'],
-                ['tr', 'r'],
-                ['jump', 'u'],
-            ]) {
-                const B = document.getElementById(ID),
-                    SET = (down) => {
-                        KEYS[K] = down ? 1 : 0;
-                        B.classList.toggle('down', down);
-                    };
-                B.addEventListener('pointerdown', (e) => {
-                    B.setPointerCapture(e.pointerId);
-                    SET(true);
-                    e.preventDefault();
-                });
-                for (const NAME of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-                    B.addEventListener(NAME, () => SET(false));
-                }
-            }
-            // 위쪽 도구 버튼(터치): 화면을 눌렀을 때 무엇을 할지 고릅니다.
-            const CANVAS = document.getElementById('c');
-            tool = 'jet';
-            for (const [ID, MODE] of [
-                ['toolJet', 'jet'],
-                ['toolSoil', 'soil'],
-                ['toolThrow', 'throw'],
-            ]) {
-                document.getElementById(ID).addEventListener('pointerdown', (e) => {
-                    e.preventDefault();
-                    tool = MODE;
-                    document.getElementById('toolJet').classList.toggle('on', MODE === 'jet');
-                    document.getElementById('toolSoil').classList.toggle('on', MODE === 'soil');
-                    document.getElementById('toolThrow').classList.toggle('on', MODE === 'throw');
-                });
-            }
-            // 마우스는 buttons 비트로 좌(분사)·우(흙)를 동시에 누를 수 있고, 누르지 않아도 조준점은 따라갑니다. 터치는 고른 도구 하나를 씁니다.
-            const SYNC_MOUSE = (e) => {
-                POINTER.cx = e.clientX;
-                POINTER.cy = e.clientY;
-                if ((e.buttons & 1) === 1 && !POINTER.jet) {
-                    POINTER.press = true;
-                }
-                POINTER.jet = (e.buttons & 1) === 1;
-                POINTER.soil = (e.buttons & 2) === 2;
-                POINTER.throw = false;
-            };
-            CANVAS.addEventListener('pointerdown', (e) => {
-                CANVAS.setPointerCapture(e.pointerId);
-                e.preventDefault();
-                if (e.pointerType === 'mouse') {
-                    SYNC_MOUSE(e);
-                    return;
-                }
-                BODY_CLASS.add('touch');
-                POINTER.id = e.pointerId;
-                POINTER.cx = e.clientX;
-                POINTER.cy = e.clientY;
-                POINTER.jet = tool === 'jet';
-                POINTER.press = tool === 'jet';
-                POINTER.soil = tool === 'soil' || tool === 'throw';
-                POINTER.throw = tool === 'throw';
-            });
-            CANVAS.addEventListener('pointermove', (e) => {
-                if (e.pointerType === 'mouse') {
-                    SYNC_MOUSE(e);
-                } else if (e.pointerId === POINTER.id) {
-                    POINTER.cx = e.clientX;
-                    POINTER.cy = e.clientY;
-                }
-            });
-            for (const NAME of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-                CANVAS.addEventListener(NAME, (e) => {
-                    if (e.pointerType === 'mouse') {
-                        SYNC_MOUSE(e);
-                    } else if (e.pointerId === POINTER.id) {
-                        POINTER.id = null;
-                        POINTER.jet = false;
-                        POINTER.soil = false;
-                    }
-                });
-            }
-            CANVAS.addEventListener('contextmenu', (e) => e.preventDefault());
-            // 화면을 돌리거나 탭을 숨기면 눌린 입력을 모두 풉니다.
-            function releaseAll() {
-                KEYS.l = KEYS.r = KEYS.u = 0;
-                POINTER.jet = POINTER.soil = false;
-                POINTER.id = null;
-            }
-            PORTRAIT.addEventListener('change', releaseAll);
-            document.addEventListener('visibilitychange', releaseAll);
-
-            // ---- 상태 표시
-            const HP_BAR = document.getElementById('hpBar'),
-                FUEL_BAR = document.getElementById('fuelBar'),
-                SOIL_BAR = document.getElementById('soilBar'),
-                KILL_TEXT = document.getElementById('killText'),
-                TOAST = document.getElementById('toast');
-            function showHud() {
-                HP_BAR.style.width = `${Math.max(0, (player.hp / player.maxHp) * 100)}%`;
-                FUEL_BAR.style.width = `${(fuel / FUEL_MAX) * 100}%`;
-                SOIL_BAR.style.width = `${(soil / SOIL_MAX) * 100}%`;
-                KILL_TEXT.textContent = `처치 ${kills}`;
-                TOAST.textContent = player.dead ? '쓰러졌습니다. 곧 되살아납니다' : '';
-                if (won && !ended && world.time - wonAt > 90) {
-                    ended = true;
-                    document.getElementById('endText').textContent = `둥지를 부쉈습니다! 처치 ${kills}`;
-                    document.getElementById('end').hidden = false;
-                }
-            }
-
-            let last = 0,
-                acc = 0,
-                frames = 0;
-            function frame(t) {
-                if (!last) {
-                    last = t;
-                }
-                const STEP = Math.min(100, t - last);
-                last = t;
-                if (!isPaused()) {
-                    acc += STEP;
-                    while (acc >= DT) {
-                        update();
-                        acc -= DT;
+                async #goFullscreen() {
+                    try {
+                        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+                            await document.documentElement.requestFullscreen();
+                        }
+                        await screen.orientation?.lock?.('landscape');
+                    } catch {
+                        // 지원하지 않는 브라우저(예: iPhone)에서는 그대로 진행합니다. 가로로 돌리기만 하면 됩니다.
                     }
                 }
-                alpha = acc / DT;
-                renderer.setView({
-                    x: Math.max(0, Math.min(W - viewW, Math.round(player.x - viewW / 2))),
-                    y: H - VIEW_H,
-                    w: viewW,
-                    h: VIEW_H,
-                });
-                renderer.draw(drawActor, drawExtra);
-                if (++frames % 3 === 0) {
-                    showHud();
+                #startGame = () => {
+                    if (this.#started) {
+                        return;
+                    }
+                    this.#started = true;
+                    document.getElementById('title').hidden = true;
+                    if (this.#bodyClass.contains('touch')) {
+                        this.#goFullscreen();
+                    }
+                };
+                #restart = () => {
+                    this.#build();
+                };
+                #syncMouse(e) {
+                    this.#pointer.cx = e.clientX;
+                    this.#pointer.cy = e.clientY;
+                    if ((e.buttons & 1) === 1 && !this.#pointer.jet) {
+                        this.#pointer.press = true;
+                    }
+                    this.#pointer.jet = (e.buttons & 1) === 1;
+                    this.#pointer.soil = (e.buttons & 2) === 2;
+                    this.#pointer.throw = false;
                 }
-                requestAnimationFrame(frame);
+                #releaseAll = () => {
+                    this.#keys.l = this.#keys.r = this.#keys.u = 0;
+                    this.#pointer.jet = this.#pointer.soil = false;
+                    this.#pointer.id = null;
+                };
+                #showHud() {
+                    this.#hpBar.style.width = `${Math.max(0, (this.#player.hp / this.#player.maxHp) * 100)}%`;
+                    this.#fuelBar.style.width = `${(this.#fuel / this.#fuelMax) * 100}%`;
+                    this.#soilBar.style.width = `${(this.#soil / this.#soilMax) * 100}%`;
+                    this.#killText.textContent = `처치 ${this.#kills}`;
+                    this.#toast.textContent = this.#player.dead ? '쓰러졌습니다. 곧 되살아납니다' : '';
+                    if (this.#won && !this.#ended && this.#world.time - this.#wonAt > 90) {
+                        this.#ended = true;
+                        document.getElementById('endText').textContent = `둥지를 부쉈습니다! 처치 ${this.#kills}`;
+                        document.getElementById('end').hidden = false;
+                    }
+                }
+                #frame = (t) => {
+                    if (!this.#last) {
+                        this.#last = t;
+                    }
+                    const STEP = Math.min(100, t - this.#last);
+                    this.#last = t;
+                    if (!this.#isPaused()) {
+                        this.#acc += STEP;
+                        while (this.#acc >= this.#dt) {
+                            this.#update();
+                            this.#acc -= this.#dt;
+                        }
+                    }
+                    this.#alpha = this.#acc / this.#dt;
+                    this.#renderer.setView({
+                        x: Math.max(0, Math.min(this.#w - this.#viewW, Math.round(this.#player.x - this.#viewW / 2))),
+                        y: this.#h - this.#viewH,
+                        w: this.#viewW,
+                        h: this.#viewH,
+                    });
+                    this.#renderer.draw(this.#drawActor, this.#drawExtra);
+                    if (++this.#frames % 3 === 0) {
+                        this.#showHud();
+                    }
+                    requestAnimationFrame(this.#frame);
+                };
             }
 
-            build();
-            requestAnimationFrame(frame);
-            Object.defineProperty(window, 'sideBattle', {
-                get() {
-                    return {
-                        // 시험용: 구간별 확인을 위해 플레이어를 지면 위 x 로 옮깁니다.
-                        teleport(x) {
-                            player.x = x;
-                            player.y = GROUND - 8;
-                            player.vx = 0;
-                            player.vy = 0;
-                            player.px = null;
-                            player.py = null;
-                        },
-                        diagnostics: {
-                            tick: world.time,
-                            started,
-                            paused: isPaused(),
-                            player: { x: player.x, y: player.y, hp: player.hp, dead: player.dead },
-                            checkpoint: checkX,
-                            fuel,
-                            soil,
-                            aim: { x: POINTER.x, y: POINTER.y },
-                            blob: blob.cells.length,
-                            throws,
-                            dirt: world.g.reduce((n, id) => n + (id === world.id.dirt ? 1 : 0), 0),
-                            bodies: bridge.bodies.map((unit) => ({
-                                x: unit.x,
-                                y: unit.y,
-                                vx: unit.vx,
-                                vy: unit.vy,
-                                mat: unit.data.mat,
-                            })),
-                            foes: FOE_LIST().length,
-                            view: renderer.view.x,
-                            viewW,
-                            nest: { hp: nest.hp, dead: nest.dead },
-                            kills,
-                            won,
-                        },
-                    };
-                },
-            });
+            new PixelPhysicsDemo().start();
         </script>
     </body>
 </html>

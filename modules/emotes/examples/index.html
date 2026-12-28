@@ -202,54 +202,65 @@
     </template>
     <script type="module">
         import { mountEmotes } from '../../../dist/emotes.js';
+        class EmotesDemo {
+            #pack;
+            #team;
+            #views;
+            #huds;
+            start() {
+                this.#pack = document.querySelector('#pack');
+                this.#team = {
+                    catalogId: 101,
+                    items: [
+                        { id: 1, label: '공 줘', icon: '🏐' },
+                        { id: 2, label: '수비', icon: '🛡️' },
+                        { id: 3, label: '공격', icon: '⚡' },
+                        { id: 4, label: '고마워', icon: '💚' },
+                    ],
+                };
 
-        const PACK = document.querySelector('#pack');
-        const TEAM = {
-            catalogId: 101,
-            items: [
-                { id: 1, label: '공 줘', icon: '🏐' },
-                { id: 2, label: '수비', icon: '🛡️' },
-                { id: 3, label: '공격', icon: '⚡' },
-                { id: 4, label: '고마워', icon: '💚' },
-            ],
-        };
+                this.#views = [this.#createView('a', '민트'), this.#createView('b', '살구')];
+                this.#huds = [];
 
-        function createView(localId, name) {
-            const VIEW = document.querySelector('template').content.firstElementChild.cloneNode(true);
-            VIEW.id = localId;
-            const TITLE = VIEW.querySelector('h2');
-            TITLE.id = 'title-' + localId;
-            TITLE.className = localId;
-            TITLE.textContent = name + '의 화면';
-            VIEW.setAttribute('aria-labelledby', TITLE.id);
-            document.querySelector('main').append(VIEW);
-            return {
-                controls: VIEW.querySelector('.controls'),
-                anchorFor: (id) => VIEW.querySelector('.' + id + ' .bubble'),
-                localId,
-                players: ['a', 'b'],
+                this.#pack.addEventListener('change', this.#changePack);
+                this.#changePack();
+                window.emotesDemo = true;
+
+                return;
+            }
+            #createView(localId, name) {
+                const VIEW = document.querySelector('template').content.firstElementChild.cloneNode(true);
+                VIEW.id = localId;
+                const TITLE = VIEW.querySelector('h2');
+                TITLE.id = 'title-' + localId;
+                TITLE.className = localId;
+                TITLE.textContent = name + '의 화면';
+                VIEW.setAttribute('aria-labelledby', TITLE.id);
+                document.querySelector('main').append(VIEW);
+                return {
+                    controls: VIEW.querySelector('.controls'),
+                    anchorFor: (id) => VIEW.querySelector('.' + id + ' .bubble'),
+                    localId,
+                    players: ['a', 'b'],
+                };
+            }
+            #changePack = () => {
+                for (const HUD of this.#huds) {
+                    HUD.destroy();
+                }
+                const CATALOG = this.#pack.value === 'team' ? this.#team : {};
+                this.#huds = this.#views.map((view, index) =>
+                    mountEmotes({
+                        ...view,
+                        ...CATALOG,
+                        send: (packet) => {
+                            this.#huds[1 - index].receive(view.localId, structuredClone(packet));
+                        },
+                    }),
+                );
             };
         }
 
-        const VIEWS = [createView('a', '민트'), createView('b', '살구')];
-        let huds = [];
-        function changePack() {
-            for (const HUD of huds) {
-                HUD.destroy();
-            }
-            const CATALOG = PACK.value === 'team' ? TEAM : {};
-            huds = VIEWS.map((view, index) =>
-                mountEmotes({
-                    ...view,
-                    ...CATALOG,
-                    send: (packet) => {
-                        huds[1 - index].receive(view.localId, structuredClone(packet));
-                    },
-                }),
-            );
-        }
-        PACK.addEventListener('change', changePack);
-        changePack();
-        window.emotesDemo = true;
+        new EmotesDemo().start();
     </script>
 </html>

@@ -1,13 +1,17 @@
-export function assertStateBudget(next, maxBytes, snapshotBytes) {
-    if (next > maxBytes) {
-        throw Object.assign(new RangeError('state history byte budget'), {
-            code: 'history-capacity',
-            requiredBytes: next,
-            maxHistoryBytes: maxBytes,
-            snapshotBytes,
-        });
+class History {
+    static assertStateBudget(next, maxBytes, snapshotBytes) {
+        if (next > maxBytes) {
+            throw Object.assign(new RangeError('state history byte budget'), {
+                code: 'history-capacity',
+                requiredBytes: next,
+                maxHistoryBytes: maxBytes,
+                snapshotBytes,
+            });
+        }
     }
 }
+const ASSERT_STATE_BUDGET = History.assertStateBudget;
+export { ASSERT_STATE_BUDGET as assertStateBudget };
 
 export class StateHistory {
     constructor(size, maxBytes = 64 * 1024 * 1024) {
@@ -23,7 +27,7 @@ export class StateHistory {
     put(state) {
         const I = state.tick % this.size,
             NEXT = this.byteLength - (this.slots[I]?.bytes.length ?? 0) + state.bytes.length;
-        assertStateBudget(NEXT, this.maxBytes, state.bytes.length);
+        History.assertStateBudget(NEXT, this.maxBytes, state.bytes.length);
         this.slots[I] = state;
         this.byteLength = NEXT;
     }
@@ -73,7 +77,7 @@ export class ReusableStateHistory {
             LENGTH = bytes.length,
             LIVE_BYTES = HISTORY.byteLength - (HISTORY.slots[INDEX]?.bytes.length ?? 0) + LENGTH;
         // Validate before touching a slot the caller may still need to restore.
-        assertStateBudget(LIVE_BYTES, HISTORY.maxBytes, LENGTH);
+        History.assertStateBudget(LIVE_BYTES, HISTORY.maxBytes, LENGTH);
         const BUFFER = this.#buffers[INDEX];
         if (BUFFER && BUFFER.length >= LENGTH) {
             const RECORD = { tick, bytes: BUFFER.subarray(0, LENGTH) };

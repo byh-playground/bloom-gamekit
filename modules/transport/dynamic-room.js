@@ -3,272 +3,584 @@ import { compareIds, integer, nowMs } from '../deterministic/utilities.js';
 import { createNostrSignaler } from './nostr.js';
 import { createWebRTCPeer } from './webrtc.js';
 import { createRoomResumeIdentity } from './room-resume-identity.js';
-const VALID_ID = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+
+class DynamicRoom {
+    static validId(value) {
+        return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+    }
+
+    static randomId() {
+        return [...globalThis.crypto.getRandomValues(new Uint8Array(16))]
+            .map((n) => n.toString(16).padStart(2, '0'))
+            .join('');
+    }
+
+    static roster(value, maxPlayers) {
+        if (
+            !Array.isArray(value) ||
+            value.length < 1 ||
+            value.length > maxPlayers ||
+            value.some((id) => !DynamicRoom.validId(id)) ||
+            new Set(value).size !== value.length
+        ) {
+            throw new TypeError('dynamic room players');
+        }
+        return Object.freeze([...value].sort(compareIds));
+    }
+}
+
 const SIGNAL_TYPES = new Set(['offer', 'answer', 'ice', 'bye']);
 const PROBE_MAGIC = new Uint8Array([66, 77, 68, 89, 78, 80, 82, 49]);
 const MAX_SIGNAL_BYTES = 128 * 1024,
     MAX_BACKLOG_BYTES = 2 * 1024 * 1024;
-const RANDOM_ID = () =>
-    [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
-function roster(value, maxPlayers) {
-    if (
-        !Array.isArray(value) ||
-        value.length < 1 ||
-        value.length > maxPlayers ||
-        value.some((id) => !VALID_ID(id)) ||
-        new Set(value).size !== value.length
-    ) {
-        throw new TypeError('dynamic room players');
-    }
-    return Object.freeze([...value].sort(compareIds));
-}
 
 /** Ongoing 1..5-player mesh connectivity. RTC connection is not roster admission.
  * A RoomSession owns admission, snapshots, committed epochs and graceful succession.
  * Optional resume keeps the room-scoped signing identity in a save record across reload.
  */
-export async function createNostrDynamicRoom({
-    role,
-    room,
-    namespace = 'rollback-netcode',
-    maxPlayers = 5,
-    maxPendingPeers = 5,
-    timeoutMs = 60000,
-    peerTimeoutMs = 20000,
-    retryMs = 1500,
-    advertiseIntervalMs = 5000,
-    resume,
-    resumeProbeMs = 1500,
-    relays,
-    rtcConfig,
-    signal,
-    onStatus = () => {},
-    signalerFactory = createNostrSignaler,
-    peerFactory = createWebRTCPeer,
-    expectedSessionId,
-    authorizeJoin = () => true,
-} = {}) {
-    if (!['host', 'join'].includes(role)) {
-        throw new TypeError('dynamic room role');
-    }
-    integer(maxPlayers, 'maxPlayers', 1, 5);
-    integer(maxPendingPeers, 'maxPendingPeers', 1, 5);
-    integer(timeoutMs, 'timeoutMs', 1, 120000);
-    integer(peerTimeoutMs, 'peerTimeoutMs', 1, 120000);
-    integer(resumeProbeMs, 'resumeProbeMs', 10, 10000);
-    integer(retryMs, 'retryMs', 10, 10000);
-    integer(advertiseIntervalMs, 'advertiseIntervalMs', 10, 120000);
-    if (typeof namespace !== 'string' || !namespace.trim() || encoder.encode(namespace + ':dynamic-v1').length > 128) {
-        throw new TypeError('dynamic room namespace');
-    }
-    if (expectedSessionId !== undefined && (!VALID_ID(expectedSessionId) || expectedSessionId.length > 116)) {
-        throw new TypeError('expectedSessionId');
-    }
-    if ([onStatus, signalerFactory, peerFactory, authorizeJoin].some((fn) => typeof fn !== 'function')) {
-        throw new TypeError('dynamic room capability');
-    }
-    if (signal?.aborted) {
-        throw new Error('dynamic room aborted');
-    }
-    if (!room && role === 'host') {
-        room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
-    }
-    if (!/^\d{4}$/.test(room ?? '')) {
-        throw new TypeError('four-digit room');
-    }
-    // A queued resume write that fails closes the identity and is reported as a status event.
-    const RESUME_IDENTITY = resume
-        ? await createRoomResumeIdentity(resume, {
-              namespace,
-              room,
-              onWriteFailure: (error) =>
-                  STATUS('resume-save-failed', {
-                      record: 'identity',
-                      reason: error.message,
-                      error,
-                  }),
-          })
-        : null;
-    const STARTED_AT = nowMs(),
-        SIGNAL_CONTROLLER = new AbortController();
-    let initializationReject;
-    const INITIALIZATION_FAILURE = new Promise((_resolve, reject) => {
-        initializationReject = reject;
-    });
-    const INITIALIZATION_TIMER = setTimeout(() => {
-        SIGNAL_CONTROLLER.abort();
-        initializationReject(new Error('dynamic room signaling timeout'));
-    }, timeoutMs);
-    const EARLY_ABORT = () => {
-        SIGNAL_CONTROLLER.abort();
-        initializationReject(new Error('dynamic room aborted'));
-    };
-    signal?.addEventListener('abort', EARLY_ABORT, {
-        once: true,
-    });
-    let signaler;
-    try {
-        const SETUP = Promise.resolve()
-            .then(() =>
-                signalerFactory({
-                    room,
-                    namespace: namespace + ':dynamic-v1',
-                    relays,
-                    signal: SIGNAL_CONTROLLER.signal,
-                    timeoutMs: Math.min(timeoutMs, 10000),
-                    onStatus,
-                    maxVerificationsPerSecond: 32,
-                    verificationBurst: 20,
-                    identity: RESUME_IDENTITY?.identity,
-                }),
-            )
-            .then((value) => {
-                if (SIGNAL_CONTROLLER.signal.aborted) {
-                    value?.close?.();
-                }
-                return value;
-            });
-        signaler = await Promise.race([SETUP, INITIALIZATION_FAILURE]);
-        if (
-            !VALID_ID(signaler?.id) ||
-            ['send', 'subscribe', 'close'].some((key) => typeof signaler?.[key] !== 'function')
-        ) {
-            throw new TypeError('dynamic signaler capability');
+export async function createNostrDynamicRoom(...args) {
+    return new NostrDynamicRoom().open(...args);
+}
+class NostrDynamicRoom {
+    #role;
+    #room;
+    #maxPlayers;
+    #maxPendingPeers;
+    #peerTimeoutMs;
+    #resumeProbeMs;
+    #rtcConfig;
+    #signal;
+    #onStatus;
+    #peerFactory;
+    #expectedSessionId;
+    #authorizeJoin;
+    #resumeIdentity;
+    #signalController;
+    #initializationReject;
+    #signaler;
+    #self;
+    #incarnation;
+    #transports;
+    #peerConnections;
+    #listeners;
+    #links;
+    #generations;
+    #candidates;
+    #backlog;
+    #publications;
+    #resumed;
+    #resumeTargets;
+    #establishing;
+    #incarnations;
+    #resumeApproved;
+    #resumeChecks;
+    #resumePeerId;
+    #players;
+    #coordinatorId;
+    #sessionId;
+    #epoch;
+    #meshPlayers;
+    #meshUntil;
+    #hasBeenAdmitted;
+    #allowBranchReconnect;
+    #disposed;
+    #settled;
+    #backlogBytes;
+    #unsubscribe;
+    #interval;
+    #deadline;
+    #invitation;
+    #readyResolve;
+    #readyReject;
+    #ready;
+    #capability;
+    async open({
+        role,
+        room,
+        namespace = 'rollback-netcode',
+        maxPlayers = 5,
+        maxPendingPeers = 5,
+        timeoutMs = 60000,
+        peerTimeoutMs = 20000,
+        retryMs = 1500,
+        advertiseIntervalMs = 5000,
+        resume,
+        resumeProbeMs = 1500,
+        relays,
+        rtcConfig,
+        signal,
+        onStatus = () => {},
+        signalerFactory = createNostrSignaler,
+        peerFactory = createWebRTCPeer,
+        expectedSessionId,
+        authorizeJoin = () => true,
+    } = {}) {
+        const OWNER = this;
+        this.#role = role;
+        this.#room = room;
+        this.#maxPlayers = maxPlayers;
+        this.#maxPendingPeers = maxPendingPeers;
+        this.#peerTimeoutMs = peerTimeoutMs;
+        this.#resumeProbeMs = resumeProbeMs;
+        this.#rtcConfig = rtcConfig;
+        this.#signal = signal;
+        this.#onStatus = onStatus;
+        this.#peerFactory = peerFactory;
+        this.#expectedSessionId = expectedSessionId;
+        this.#authorizeJoin = authorizeJoin;
+
+        if (!['host', 'join'].includes(this.#role)) {
+            throw new TypeError('dynamic room role');
         }
-        if (signal?.aborted || SIGNAL_CONTROLLER.signal.aborted) {
+        integer(this.#maxPlayers, 'maxPlayers', 1, 5);
+        integer(this.#maxPendingPeers, 'maxPendingPeers', 1, 5);
+        integer(timeoutMs, 'timeoutMs', 1, 120000);
+        integer(this.#peerTimeoutMs, 'peerTimeoutMs', 1, 120000);
+        integer(this.#resumeProbeMs, 'resumeProbeMs', 10, 10000);
+        integer(retryMs, 'retryMs', 10, 10000);
+        integer(advertiseIntervalMs, 'advertiseIntervalMs', 10, 120000);
+        if (
+            typeof namespace !== 'string' ||
+            !namespace.trim() ||
+            encoder.encode(namespace + ':dynamic-v1').length > 128
+        ) {
+            throw new TypeError('dynamic room namespace');
+        }
+        if (
+            this.#expectedSessionId !== undefined &&
+            (!DynamicRoom.validId(this.#expectedSessionId) || this.#expectedSessionId.length > 116)
+        ) {
+            throw new TypeError('expectedSessionId');
+        }
+        if (
+            [this.#onStatus, signalerFactory, this.#peerFactory, this.#authorizeJoin].some(
+                (fn) => typeof fn !== 'function',
+            )
+        ) {
+            throw new TypeError('dynamic room capability');
+        }
+        if (this.#signal?.aborted) {
             throw new Error('dynamic room aborted');
         }
-    } catch (error) {
-        SIGNAL_CONTROLLER.abort();
-        signaler?.close?.();
-        RESUME_IDENTITY?.identity.close();
-        throw error;
-    } finally {
-        clearTimeout(INITIALIZATION_TIMER);
-        signal?.removeEventListener('abort', EARLY_ABORT);
+        if (!this.#room && this.#role === 'host') {
+            this.#room = String(globalThis.crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4, '0');
+        }
+        if (!/^\d{4}$/.test(this.#room ?? '')) {
+            throw new TypeError('four-digit room');
+        }
+        // A queued resume write that fails closes the identity and is reported as a status event.
+        this.#resumeIdentity = resume
+            ? await createRoomResumeIdentity(resume, {
+                  namespace,
+                  room: this.#room,
+                  onWriteFailure: (error) =>
+                      this.#status('resume-save-failed', {
+                          record: 'identity',
+                          reason: error.message,
+                          error,
+                      }),
+              })
+            : null;
+        const STARTED_AT = nowMs();
+        this.#signalController = new AbortController();
+
+        const INITIALIZATION_FAILURE = new Promise((_resolve, reject) => {
+            this.#initializationReject = reject;
+        });
+        const INITIALIZATION_TIMER = setTimeout(() => {
+            this.#signalController.abort();
+            this.#initializationReject(new Error('dynamic room signaling timeout'));
+        }, timeoutMs);
+
+        this.#signal?.addEventListener('abort', this.#earlyAbort, {
+            once: true,
+        });
+
+        try {
+            const SETUP = Promise.resolve()
+                .then(() =>
+                    signalerFactory({
+                        room: this.#room,
+                        namespace: namespace + ':dynamic-v1',
+                        relays,
+                        signal: this.#signalController.signal,
+                        timeoutMs: Math.min(timeoutMs, 10000),
+                        onStatus: this.#onStatus,
+                        maxVerificationsPerSecond: 32,
+                        verificationBurst: 20,
+                        identity: this.#resumeIdentity?.identity,
+                    }),
+                )
+                .then((value) => {
+                    if (this.#signalController.signal.aborted) {
+                        value?.close?.();
+                    }
+                    return value;
+                });
+            this.#signaler = await Promise.race([SETUP, INITIALIZATION_FAILURE]);
+            if (
+                !DynamicRoom.validId(this.#signaler?.id) ||
+                ['send', 'subscribe', 'close'].some((key) => typeof this.#signaler?.[key] !== 'function')
+            ) {
+                throw new TypeError('dynamic signaler capability');
+            }
+            if (this.#signal?.aborted || this.#signalController.signal.aborted) {
+                throw new Error('dynamic room aborted');
+            }
+        } catch (error) {
+            this.#signalController.abort();
+            this.#signaler?.close?.();
+            this.#resumeIdentity?.identity.close();
+            throw error;
+        } finally {
+            clearTimeout(INITIALIZATION_TIMER);
+            this.#signal?.removeEventListener('abort', this.#earlyAbort);
+        }
+        if (this.#resumeIdentity && this.#signaler.id !== this.#resumeIdentity.identity.id) {
+            this.#signaler.close();
+            this.#resumeIdentity.identity.close();
+            throw new Error('resume signaler identity mismatch');
+        }
+        this.#self = this.#signaler.id;
+        this.#incarnation = DynamicRoom.randomId();
+        this.#transports = new Map();
+        this.#peerConnections = new Map();
+        this.#listeners = new Set();
+        this.#links = new Map();
+        this.#generations = new Map();
+        this.#candidates = new Map();
+        this.#backlog = new Map();
+        this.#publications = new Map();
+        const SAVED = this.#resumeIdentity?.metadata;
+        this.#resumed = !!(SAVED?.sessionId && SAVED.players.includes(this.#self));
+        if (SAVED?.sessionId && this.#expectedSessionId !== undefined && this.#expectedSessionId !== SAVED.sessionId) {
+            this.#signaler.close();
+            this.#resumeIdentity.identity.close();
+            throw new Error('resume session does not match expectedSessionId; explicitly reset');
+        }
+        this.#resumeTargets = new Set(this.#resumed ? SAVED.players : []);
+        this.#establishing = this.#role === 'join' || this.#resumed;
+        this.#incarnations = new Map([[this.#self, this.#incarnation]]);
+        this.#resumeApproved = new Set();
+        this.#resumeChecks = new Map();
+        this.#resumePeerId = null;
+        this.#players = Object.freeze(this.#resumed ? [...SAVED.players] : this.#role === 'host' ? [this.#self] : []);
+        this.#coordinatorId = this.#resumed ? SAVED.coordinatorId : this.#role === 'host' ? this.#self : null;
+        this.#sessionId = this.#resumed ? SAVED.sessionId : this.#role === 'host' ? DynamicRoom.randomId() : null;
+        this.#epoch = this.#resumed ? SAVED.epoch : 0;
+        this.#meshPlayers = new Set(this.#players);
+        this.#meshUntil = this.#resumed ? Infinity : 0;
+        this.#hasBeenAdmitted = this.#players.includes(this.#self);
+        this.#allowBranchReconnect = false;
+        this.#disposed = false;
+        this.#settled = false;
+        this.#backlogBytes = 0;
+
+        let nextAdvertisement = 0;
+
+        this.#ready = new Promise((resolve, reject) => {
+            this.#readyResolve = resolve;
+            this.#readyReject = reject;
+        });
+        // Hosts return before any peers exist. Background failures are observable events.
+
+        this.#capability = {
+            room: this.#room,
+            role: this.#role,
+            maxPlayers: this.#maxPlayers,
+            resumed: this.#resumed,
+            get resumePeerId() {
+                return OWNER.#resumePeerId;
+            },
+            localPlayerId: this.#self,
+            transports: this.#transports,
+            peerConnections: this.#peerConnections,
+            get sessionId() {
+                return OWNER.#sessionId;
+            },
+            get coordinatorId() {
+                return OWNER.#coordinatorId;
+            },
+            get players() {
+                return OWNER.#players;
+            },
+            get epoch() {
+                return OWNER.#epoch;
+            },
+            get joining() {
+                return !OWNER.#players.includes(OWNER.#self);
+            },
+            get closed() {
+                return OWNER.#disposed;
+            },
+            get metrics() {
+                return {
+                    activePeerCount: OWNER.#transports.size,
+                    pendingPeerCount: OWNER.#pendingCount(),
+                    signalBacklogBytes: OWNER.#backlogBytes,
+                };
+            },
+            subscribe(fn) {
+                if (OWNER.#disposed || typeof fn !== 'function') {
+                    throw new TypeError('dynamic room subscriber');
+                }
+                OWNER.#listeners.add(fn);
+                return () => OWNER.#listeners.delete(fn);
+            },
+            setRoster: this.#setRoster,
+            connectMesh(value) {
+                try {
+                    if (OWNER.#disposed) {
+                        throw new Error('dynamic room closed');
+                    }
+                    const NEXT = OWNER.#inviteMesh(value);
+                    return Promise.all(NEXT.filter((id) => id !== OWNER.#self).map((id) => OWNER.#ensurePeer(id))).then(
+                        () => undefined,
+                    );
+                } catch (error) {
+                    return Promise.reject(error);
+                }
+            },
+            reconnect(id) {
+                return OWNER.#ensurePeer(id, true);
+            },
+            forgetResume() {
+                OWNER.#resumeIdentity?.forget();
+            },
+            disconnect(id) {
+                if (!DynamicRoom.validId(id) || id === OWNER.#self) {
+                    throw new TypeError('dynamic peer id');
+                }
+                const LINK = OWNER.#links.get(id);
+                if (LINK) {
+                    OWNER.#destroyLink(LINK, 'peer disconnected by owner');
+                }
+                OWNER.#candidates.delete(id);
+                OWNER.#meshPlayers.delete(id);
+                if (!OWNER.#players.includes(id)) {
+                    OWNER.#incarnations.delete(id);
+                }
+                for (const KEY of OWNER.#backlog.keys()) {
+                    if (KEY.startsWith(id + ':')) {
+                        OWNER.#forgetBacklog(KEY);
+                    }
+                }
+                return !!LINK;
+            },
+            close: this.#close,
+        };
+
+        this.#signal?.addEventListener('abort', this.#abort, {
+            once: true,
+        });
+        if (this.#signal?.aborted) {
+            this.#abort();
+            return this.#ready;
+        }
+        try {
+            this.#unsubscribe = this.#signaler.subscribe((envelope) => {
+                try {
+                    this.#receive(envelope);
+                } catch (error) {
+                    this.#close(error.message);
+                }
+            });
+        } catch (error) {
+            this.#close(error.message);
+            return this.#ready;
+        }
+        if (this.#disposed) {
+            this.#unsubscribe?.();
+            return this.#ready;
+        }
+        const REMAINING = timeoutMs - (nowMs() - STARTED_AT);
+        if (REMAINING <= 0) {
+            this.#close('dynamic room timeout');
+            return this.#ready;
+        }
+        if (this.#establishing) {
+            this.#deadline = setTimeout(() => this.#close('dynamic room join timeout'), REMAINING);
+        }
+        this.#interval = setInterval(() => {
+            const NOW = nowMs();
+            for (const [ID, UNTIL] of this.#candidates) {
+                if (UNTIL <= NOW && !this.#players.includes(ID)) {
+                    this.#candidates.delete(ID);
+                    this.#incarnations.delete(ID);
+                    const LINK = this.#links.get(ID);
+                    if (LINK) {
+                        this.#destroyLink(LINK, 'dynamic admission timeout');
+                    }
+                }
+            }
+            for (const [KEY, QUEUED] of this.#backlog) {
+                if (QUEUED.until <= NOW) {
+                    this.#forgetBacklog(KEY);
+                }
+            }
+            if (this.#coordinatorId === this.#self && NOW >= nextAdvertisement) {
+                nextAdvertisement = NOW + advertiseIntervalMs;
+                this.#advertise();
+            }
+            if (!this.#settled && this.#establishing) {
+                if (this.#resumed) {
+                    this.#send('*', 'discover', {
+                        resumeSession: this.#sessionId,
+                    });
+                } else if (!this.#coordinatorId) {
+                    this.#send('*', 'discover');
+                } else {
+                    this.#send(this.#coordinatorId, 'join');
+                    this.#ensurePeer(this.#coordinatorId).catch(() => {});
+                }
+            }
+            if (this.#invitation && this.#invitation.until > NOW) {
+                this.#send('*', 'mesh', {
+                    players: this.#invitation.players,
+                    peerIncarnations: Object.fromEntries(this.#incarnations),
+                });
+            } else {
+                this.#invitation = null;
+            }
+            for (const LINK of this.#links.values()) {
+                if (!LINK.peer && NOW >= LINK.nextRetry) {
+                    LINK.nextRetry = NOW + retryMs;
+                    if (LINK.waitingIncarnation) {
+                        if (this.#incarnations.has(LINK.id)) {
+                            this.#ensurePeer(LINK.id).catch(() => {});
+                        }
+                        continue;
+                    }
+                    if (LINK.resuming && !this.#resumeApproved.has(LINK.id)) {
+                        this.#send(LINK.id, 'resume-request', {
+                            resumeSession: this.#sessionId,
+                        });
+                        continue;
+                    }
+                    if (this.#leader(LINK.id)) {
+                        this.#announceLink(LINK);
+                    } else if (!LINK.connectionId) {
+                        this.#send(LINK.id, 'request', {
+                            generation: LINK.requestGeneration,
+                            reconnect: LINK.force,
+                        });
+                    }
+                    for (const [TYPE, MESSAGE] of LINK.outbound) {
+                        this.#publish(LINK.id, MESSAGE, `${LINK.id}:signal:${LINK.generation}:${TYPE}`).catch(() => {});
+                    }
+                }
+            }
+        }, retryMs);
+        this.#interval.unref?.();
+        this.#status('room-ready', {
+            localPlayerId: this.#self,
+        });
+        if (!this.#disposed) {
+            this.#saveResume();
+            if (!this.#establishing) {
+                this.#advertise();
+                this.#finish();
+            } else {
+                this.#send(
+                    '*',
+                    'discover',
+                    this.#resumed
+                        ? {
+                              resumeSession: this.#sessionId,
+                          }
+                        : {},
+                );
+            }
+        }
+        return this.#ready;
     }
-    if (RESUME_IDENTITY && signaler.id !== RESUME_IDENTITY.identity.id) {
-        signaler.close();
-        RESUME_IDENTITY.identity.close();
-        throw new Error('resume signaler identity mismatch');
-    }
-    const SELF = signaler.id,
-        INCARNATION = RANDOM_ID(),
-        TRANSPORTS = new Map(),
-        PEER_CONNECTIONS = new Map(),
-        LISTENERS = new Set();
-    const LINKS = new Map(),
-        GENERATIONS = new Map(),
-        CANDIDATES = new Map(),
-        BACKLOG = new Map(),
-        PUBLICATIONS = new Map();
-    const SAVED = RESUME_IDENTITY?.metadata,
-        RESUMED = !!(SAVED?.sessionId && SAVED.players.includes(SELF));
-    if (SAVED?.sessionId && expectedSessionId !== undefined && expectedSessionId !== SAVED.sessionId) {
-        signaler.close();
-        RESUME_IDENTITY.identity.close();
-        throw new Error('resume session does not match expectedSessionId; explicitly reset');
-    }
-    const RESUME_TARGETS = new Set(RESUMED ? SAVED.players : []);
-    const ESTABLISHING = role === 'join' || RESUMED,
-        INCARNATIONS = new Map([[SELF, INCARNATION]]),
-        RESUME_APPROVED = new Set(),
-        RESUME_CHECKS = new Map();
-    let resumePeerId = null;
-    let players = Object.freeze(RESUMED ? [...SAVED.players] : role === 'host' ? [SELF] : []);
-    let coordinatorId = RESUMED ? SAVED.coordinatorId : role === 'host' ? SELF : null;
-    let sessionId = RESUMED ? SAVED.sessionId : role === 'host' ? RANDOM_ID() : null;
-    let epoch = RESUMED ? SAVED.epoch : 0;
-    let meshPlayers = new Set(players);
-    let meshUntil = RESUMED ? Infinity : 0;
-    let hasBeenAdmitted = players.includes(SELF);
-    let allowBranchReconnect = false;
-    let disposed = false;
-    let settled = false;
-    let backlogBytes = 0;
-    let unsubscribe;
-    let interval;
-    let deadline;
-    let invitation;
-    let nextAdvertisement = 0;
-    let readyResolve;
-    let readyReject;
-    const READY = new Promise((resolve, reject) => {
-        readyResolve = resolve;
-        readyReject = reject;
-    });
-    // Hosts return before any peers exist. Background failures are observable events.
-    const STATUS = (type, detail = {}) => {
+    #earlyAbort = () => {
+        this.#signalController.abort();
+        this.#initializationReject(new Error('dynamic room aborted'));
+    };
+    #status(type, detail = {}) {
         const EVENT = {
             type,
-            room,
-            role,
+            room: this.#room,
+            role: this.#role,
             ...detail,
         };
         try {
-            onStatus(EVENT);
+            (0, this.#onStatus)(EVENT);
         } catch {
             /* Observers never own room state. */
         }
-        for (const FN of [...LISTENERS]) {
+        for (const FN of [...this.#listeners]) {
             try {
                 FN(EVENT);
             } catch {
                 /* Observer only. */
             }
         }
-    };
-    const PENDING_COUNT = () => [...LINKS.values()].filter((link) => !link.peer).length;
-    const ACCEPTED = (id) => players.includes(id) || (meshPlayers.has(id) && meshUntil > nowMs()) || CANDIDATES.has(id);
-    const LEADER = (id) => compareIds(SELF, id) > 0;
-    const CONTROL = (op, extra = {}) => ({
-        type: 'group',
-        mode: 'dynamic',
-        version: 1,
-        protocol: PROTOCOL_VERSION,
-        op,
-        sessionId,
-        coordinatorId,
-        epoch,
-        incarnation: INCARNATION,
-        ...extra,
-    });
-    function publish(to, payload, key = to + ':' + payload.op) {
-        if (disposed) {
+    }
+    #pendingCount() {
+        return [...this.#links.values()].filter((link) => !link.peer).length;
+    }
+    #accepted(id) {
+        return (
+            this.#players.includes(id) ||
+            (this.#meshPlayers.has(id) && this.#meshUntil > nowMs()) ||
+            this.#candidates.has(id)
+        );
+    }
+    #leader(id) {
+        return compareIds(this.#self, id) > 0;
+    }
+    #control(op, extra = {}) {
+        return {
+            type: 'group',
+            mode: 'dynamic',
+            version: 1,
+            protocol: PROTOCOL_VERSION,
+            op,
+            sessionId: this.#sessionId,
+            coordinatorId: this.#coordinatorId,
+            epoch: this.#epoch,
+            incarnation: this.#incarnation,
+            ...extra,
+        };
+    }
+    #publish(to, payload, key = to + ':' + payload.op) {
+        if (this.#disposed) {
             return Promise.reject(new Error('dynamic room closed'));
         }
-        if (PUBLICATIONS.has(key)) {
-            return PUBLICATIONS.get(key);
+        if (this.#publications.has(key)) {
+            return this.#publications.get(key);
         }
-        if (PUBLICATIONS.size >= 32) {
+        if (this.#publications.size >= 32) {
             return Promise.reject(new Error('dynamic signaling publication capacity'));
         }
         const PROMISE = Promise.resolve()
             .then(() => {
-                if (disposed) {
+                if (this.#disposed) {
                     throw new Error('dynamic room closed');
                 }
-                return signaler.send(to, payload);
+                return this.#signaler.send(to, payload);
             })
             .finally(() => {
-                if (PUBLICATIONS.get(key) === PROMISE) {
-                    PUBLICATIONS.delete(key);
+                if (this.#publications.get(key) === PROMISE) {
+                    this.#publications.delete(key);
                 }
             });
-        PUBLICATIONS.set(key, PROMISE);
+        this.#publications.set(key, PROMISE);
         return PROMISE;
     }
-    function send(to, op, extra = {}) {
-        const PROMISE = publish(
+    #send(to, op, extra = {}) {
+        const PROMISE = this.#publish(
             to,
-            CONTROL(op, {
-                targetIncarnation: INCARNATIONS.get(to),
+            this.#control(op, {
+                targetIncarnation: this.#incarnations.get(to),
                 ...extra,
             }),
         );
         PROMISE.catch((error) => {
-            if (!disposed) {
-                STATUS('signal-error', {
+            if (!this.#disposed) {
+                this.#status('signal-error', {
                     peerId: to,
                     reason: error.message,
                 });
@@ -276,106 +588,110 @@ export async function createNostrDynamicRoom({
         });
         return PROMISE;
     }
-    function forgetBacklog(key) {
-        const QUEUED = BACKLOG.get(key);
+    #forgetBacklog(key) {
+        const QUEUED = this.#backlog.get(key);
         if (!QUEUED) {
             return;
         }
         for (const ITEM of QUEUED.items) {
-            backlogBytes -= ITEM.size;
+            this.#backlogBytes -= ITEM.size;
         }
-        BACKLOG.delete(key);
+        this.#backlog.delete(key);
     }
-    function rememberGeneration(id, generation) {
-        GENERATIONS.delete(id);
-        GENERATIONS.set(id, generation);
+    #rememberGeneration(id, generation) {
+        this.#generations.delete(id);
+        this.#generations.set(id, generation);
         // Only disconnected tombstones are evicted; live peers always retain their scope.
-        for (const OLD of GENERATIONS.keys()) {
-            if (GENERATIONS.size <= 64) {
+        for (const OLD of this.#generations.keys()) {
+            if (this.#generations.size <= 64) {
                 break;
             }
-            if (!LINKS.has(OLD) && !ACCEPTED(OLD)) {
-                GENERATIONS.delete(OLD);
+            if (!this.#links.has(OLD) && !this.#accepted(OLD)) {
+                this.#generations.delete(OLD);
             }
         }
     }
-    function destroyLink(link, reason, notify = true, preserveWaiter = false) {
-        if (LINKS.get(link.id) !== link) {
+    #destroyLink(link, reason, notify = true, preserveWaiter = false) {
+        if (this.#links.get(link.id) !== link) {
             return;
         }
-        LINKS.delete(link.id);
+        this.#links.delete(link.id);
         clearTimeout(link.deadline);
         link.removeStatus?.();
         link.removeRaw?.();
         link.cancelProbe?.();
         link.controller.abort();
-        const WAS_CONNECTED = TRANSPORTS.delete(link.id);
-        PEER_CONNECTIONS.delete(link.id);
+        const WAS_CONNECTED = this.#transports.delete(link.id);
+        this.#peerConnections.delete(link.id);
         link.peer?.close();
         link.subscribers.clear();
         link.outbound.clear();
         if (!preserveWaiter) {
             link.reject(new Error(reason));
         }
-        if (WAS_CONNECTED && notify && !disposed) {
-            STATUS('peer-disconnected', {
+        if (WAS_CONNECTED && notify && !this.#disposed) {
+            this.#status('peer-disconnected', {
                 peerId: link.id,
                 reason,
             });
         }
     }
-    function finish() {
-        if (disposed || settled) {
+    #finish() {
+        if (this.#disposed || this.#settled) {
             return;
         }
-        settled = true;
-        clearTimeout(deadline);
-        readyResolve(CAPABILITY);
+        this.#settled = true;
+        clearTimeout(this.#deadline);
+        this.#readyResolve(this.#capability);
     }
-    function close(reason = 'dynamic room closed') {
-        if (disposed) {
+    #close = (reason = 'dynamic room closed') => {
+        if (this.#disposed) {
             return;
         }
-        disposed = true;
-        clearInterval(interval);
-        clearTimeout(deadline);
-        unsubscribe?.();
-        signal?.removeEventListener('abort', abort);
-        for (const LINK of [...LINKS.values()]) {
-            destroyLink(LINK, reason, false);
+        this.#disposed = true;
+        clearInterval(this.#interval);
+        clearTimeout(this.#deadline);
+        this.#unsubscribe?.();
+        this.#signal?.removeEventListener('abort', this.#abort);
+        for (const LINK of [...this.#links.values()]) {
+            this.#destroyLink(LINK, reason, false);
         }
-        SIGNAL_CONTROLLER.abort();
-        signaler.close();
-        RESUME_IDENTITY?.identity.close();
-        BACKLOG.clear();
-        backlogBytes = 0;
-        CANDIDATES.clear();
-        PUBLICATIONS.clear();
-        if (!settled) {
-            settled = true;
-            readyReject(new Error(reason));
+        this.#signalController.abort();
+        this.#signaler.close();
+        this.#resumeIdentity?.identity.close();
+        this.#backlog.clear();
+        this.#backlogBytes = 0;
+        this.#candidates.clear();
+        this.#publications.clear();
+        if (!this.#settled) {
+            this.#settled = true;
+            this.#readyReject(new Error(reason));
         }
-        STATUS('room-closed', {
+        this.#status('room-closed', {
             reason,
         });
-        LISTENERS.clear();
-    }
-    function abort() {
-        close('dynamic room aborted');
-    }
-    function failLink(link, error) {
-        if (disposed || LINKS.get(link.id) !== link) {
+        this.#listeners.clear();
+    };
+    #abort = () => {
+        this.#close('dynamic room aborted');
+    };
+    #failLink(link, error) {
+        if (this.#disposed || this.#links.get(link.id) !== link) {
             return;
         }
-        destroyLink(link, error.message || String(error));
-        STATUS('peer-failed', {
+        this.#destroyLink(link, error.message || String(error));
+        this.#status('peer-failed', {
             peerId: link.id,
             reason: error.message || String(error),
         });
         // Initial join is bounded by its own deadline and may retry this link.
     }
-    function newLink(id, generation, connectionId, prior) {
-        if (!prior && (PENDING_COUNT() >= maxPendingPeers || LINKS.size >= maxPlayers - 1 + maxPendingPeers)) {
+    #newLink(id, generation, connectionId, prior) {
+        if (
+            !prior &&
+            (this.#pendingCount() >= this.#maxPendingPeers ||
+                this.#links.size >= this.#maxPlayers - 1 + this.#maxPendingPeers)
+        ) {
             throw new Error('dynamic pending peer capacity');
         }
         let resolve;
@@ -391,7 +707,7 @@ export async function createNostrDynamicRoom({
             promise.catch(() => {});
         }
         if (prior) {
-            destroyLink(prior, 'peer reconnecting', true, !prior.peer);
+            this.#destroyLink(prior, 'peer reconnecting', true, !prior.peer);
         }
         const LINK = {
             id,
@@ -406,28 +722,34 @@ export async function createNostrDynamicRoom({
             subscribers: new Set(),
             outbound: new Map(),
             nextRetry: 0,
-            requestGeneration: GENERATIONS.get(id) ?? 0,
+            requestGeneration: this.#generations.get(id) ?? 0,
             force: false,
         };
-        LINKS.set(id, LINK);
-        LINK.deadline = setTimeout(() => failLink(LINK, new Error('dynamic peer timeout')), peerTimeoutMs);
+        this.#links.set(id, LINK);
+        LINK.deadline = setTimeout(() => this.#failLink(LINK, new Error('dynamic peer timeout')), this.#peerTimeoutMs);
         return LINK;
     }
-    function scopedSignaler(link) {
+    #scopedSignaler = (link) => {
+        const OWNER = this;
         return {
-            id: SELF,
+            id: this.#self,
             close() {},
             send(to, payload) {
-                if (disposed || LINKS.get(link.id) !== link || to !== link.id || !SIGNAL_TYPES.has(payload?.type)) {
+                if (
+                    OWNER.#disposed ||
+                    OWNER.#links.get(link.id) !== link ||
+                    to !== link.id ||
+                    !SIGNAL_TYPES.has(payload?.type)
+                ) {
                     return Promise.reject(new Error('dynamic peer scope'));
                 }
                 const MESSAGE = {
                     ...payload,
-                    dynamicSession: sessionId,
+                    dynamicSession: OWNER.#sessionId,
                     dynamicGeneration: link.generation,
                     dynamicConnection: link.connectionId,
-                    dynamicFrom: INCARNATION,
-                    dynamicTo: INCARNATIONS.get(to),
+                    dynamicFrom: OWNER.#incarnation,
+                    dynamicTo: OWNER.#incarnations.get(to),
                 };
                 if (encoder.encode(JSON.stringify(MESSAGE)).length > MAX_SIGNAL_BYTES) {
                     return Promise.reject(new RangeError('dynamic signaling message capacity'));
@@ -437,10 +759,10 @@ export async function createNostrDynamicRoom({
                     link.outbound.set(payload.type, MESSAGE);
                 }
                 return Promise.resolve(link.announcement).then(() => {
-                    if (disposed || LINKS.get(link.id) !== link) {
+                    if (OWNER.#disposed || OWNER.#links.get(link.id) !== link) {
                         throw new Error('dynamic peer scope');
                     }
-                    return publish(to, MESSAGE, `${to}:signal:${link.generation}:${payload.type}`);
+                    return OWNER.#publish(to, MESSAGE, `${to}:signal:${link.generation}:${payload.type}`);
                 });
             },
             subscribe(fn) {
@@ -449,12 +771,12 @@ export async function createNostrDynamicRoom({
                 }
                 link.subscribers.add(fn);
                 const KEY = `${link.id}:${link.generation}:${link.connectionId}`,
-                    QUEUED = BACKLOG.get(KEY);
+                    QUEUED = OWNER.#backlog.get(KEY);
                 if (QUEUED) {
                     const ITEMS = QUEUED.items.slice();
-                    forgetBacklog(KEY);
+                    OWNER.#forgetBacklog(KEY);
                     for (const ITEM of ITEMS) {
-                        if (!disposed) {
+                        if (!OWNER.#disposed) {
                             fn(ITEM.envelope);
                         }
                     }
@@ -462,39 +784,39 @@ export async function createNostrDynamicRoom({
                 return () => link.subscribers.delete(fn);
             },
         };
-    }
-    function saveResume() {
-        if (!RESUME_IDENTITY || !sessionId) {
+    };
+    #saveResume() {
+        if (!this.#resumeIdentity || !this.#sessionId) {
             return;
         }
-        if (hasBeenAdmitted && !players.includes(SELF)) {
-            RESUME_IDENTITY.forget();
+        if (this.#hasBeenAdmitted && !this.#players.includes(this.#self)) {
+            this.#resumeIdentity.forget();
             return;
         }
-        if (players.includes(SELF)) {
-            hasBeenAdmitted = true;
+        if (this.#players.includes(this.#self)) {
+            this.#hasBeenAdmitted = true;
         }
-        RESUME_IDENTITY.update({
-            sessionId,
-            coordinatorId,
-            epoch,
-            players,
+        this.#resumeIdentity.update({
+            sessionId: this.#sessionId,
+            coordinatorId: this.#coordinatorId,
+            epoch: this.#epoch,
+            players: this.#players,
         });
     }
-    function acceptIncarnations(value, next) {
+    #acceptIncarnations(value, next) {
         if (!value || typeof value !== 'object') {
             return;
         }
         for (const ID of next) {
-            if (ID !== SELF && VALID_ID(value[ID])) {
+            if (ID !== this.#self && DynamicRoom.validId(value[ID])) {
                 // Existing and pending connections require their own resume challenge before replacement.
-                if (!LINKS.has(ID) || !INCARNATIONS.has(ID)) {
-                    INCARNATIONS.set(ID, value[ID]);
+                if (!this.#links.has(ID) || !this.#incarnations.has(ID)) {
+                    this.#incarnations.set(ID, value[ID]);
                 }
             }
         }
     }
-    function wrapTransport(link, raw) {
+    #wrapTransport(link, raw) {
         const HANDLERS = new Set();
         link.removeRaw = raw.subscribe((bytes) => {
             if (bytes.length === 25 && PROBE_MAGIC.every((value, i) => bytes[i] === value)) {
@@ -530,7 +852,7 @@ export async function createNostrDynamicRoom({
             subscribeStatus: (fn) => raw.subscribeStatus?.(fn) ?? (() => {}),
         };
     }
-    function probePeer(link) {
+    #probePeer(link) {
         if (!link?.peer || (link.peer.transport.state && link.peer.transport.state !== 'open')) {
             return Promise.resolve(false);
         }
@@ -558,31 +880,33 @@ export async function createNostrDynamicRoom({
                 }
             };
             link.cancelProbe = () => FINISH(false);
-            timer = setTimeout(() => FINISH(false), resumeProbeMs);
+            timer = setTimeout(() => FINISH(false), this.#resumeProbeMs);
             // Backpressure is not evidence of death: reject the duplicate conservatively.
             if (!link.peer.transport.send(BYTES)) {
                 FINISH(true);
             }
         });
     }
-    function approveResume(id, requestedIncarnation) {
-        if (INCARNATIONS.get(id) === requestedIncarnation) {
-            send(id, 'resume-accept', {
-                generation: LINKS.get(id)?.connectionId ? LINKS.get(id).generation : (GENERATIONS.get(id) ?? 0) + 1,
+    #approveResume(id, requestedIncarnation) {
+        if (this.#incarnations.get(id) === requestedIncarnation) {
+            this.#send(id, 'resume-accept', {
+                generation: this.#links.get(id)?.connectionId
+                    ? this.#links.get(id).generation
+                    : (this.#generations.get(id) ?? 0) + 1,
             });
             return;
         }
-        if (RESUME_CHECKS.has(id)) {
+        if (this.#resumeChecks.has(id)) {
             return;
         }
-        const EXISTING = LINKS.get(id);
-        const CHECK = probePeer(EXISTING)
+        const EXISTING = this.#links.get(id);
+        const CHECK = this.#probePeer(EXISTING)
             .then((alive) => {
-                if (disposed || LINKS.get(id) !== EXISTING) {
+                if (this.#disposed || this.#links.get(id) !== EXISTING) {
                     return;
                 }
                 if (alive) {
-                    send(id, 'resume-reject', {
+                    this.#send(id, 'resume-reject', {
                         targetIncarnation: requestedIncarnation,
                     });
                     return;
@@ -590,61 +914,61 @@ export async function createNostrDynamicRoom({
                 // A mesh transition may already be awaiting this reconnect. Keep that
                 // pending promise attached to its replacement; rejecting it would fail
                 // the whole RoomSession before the approved incarnation can connect.
-                if (EXISTING?.peer && LINKS.get(id) === EXISTING) {
-                    destroyLink(EXISTING, 'peer resuming');
+                if (EXISTING?.peer && this.#links.get(id) === EXISTING) {
+                    this.#destroyLink(EXISTING, 'peer resuming');
                 }
-                INCARNATIONS.set(id, requestedIncarnation);
-                const GENERATION = (GENERATIONS.get(id) ?? 0) + 1;
-                send(id, 'resume-accept', {
+                this.#incarnations.set(id, requestedIncarnation);
+                const GENERATION = (this.#generations.get(id) ?? 0) + 1;
+                this.#send(id, 'resume-accept', {
                     generation: GENERATION,
                     targetIncarnation: requestedIncarnation,
                 });
-                STATUS('peer-resuming', {
+                this.#status('peer-resuming', {
                     peerId: id,
                 });
-                if (LEADER(id)) {
+                if (this.#leader(id)) {
                     try {
-                        startGeneration(id, GENERATION);
+                        this.#startGeneration(id, GENERATION);
                     } catch {
                         // The connection attempt reports failure through its existing status/cleanup path.
                     }
-                } else if (EXISTING && LINKS.get(id) === EXISTING) {
+                } else if (EXISTING && this.#links.get(id) === EXISTING) {
                     try {
-                        newLink(id, 0, null, EXISTING);
+                        this.#newLink(id, 0, null, EXISTING);
                     } catch {
                         // The replacement attempt reports failure through its existing status/cleanup path.
                     }
                 }
             })
-            .finally(() => RESUME_CHECKS.delete(id));
-        RESUME_CHECKS.set(id, CHECK);
+            .finally(() => this.#resumeChecks.delete(id));
+        this.#resumeChecks.set(id, CHECK);
     }
-    function startPeer(link) {
-        if (disposed || link.started || LINKS.get(link.id) !== link) {
+    #startPeer(link) {
+        if (this.#disposed || link.started || this.#links.get(link.id) !== link) {
             return;
         }
         link.started = true;
         Promise.resolve()
             .then(() => {
-                if (disposed || LINKS.get(link.id) !== link) {
+                if (this.#disposed || this.#links.get(link.id) !== link) {
                     throw new Error('dynamic peer superseded');
                 }
-                return peerFactory({
-                    initiator: LEADER(link.id),
-                    signaler: scopedSignaler(link),
+                return (0, this.#peerFactory)({
+                    initiator: this.#leader(link.id),
+                    signaler: this.#scopedSignaler(link),
                     remoteId: link.id,
-                    rtcConfig,
-                    timeoutMs: peerTimeoutMs,
+                    rtcConfig: this.#rtcConfig,
+                    timeoutMs: this.#peerTimeoutMs,
                     signal: link.controller.signal,
                     onStatus: (event) =>
-                        STATUS('peer-status', {
+                        this.#status('peer-status', {
                             peerId: link.id,
                             event,
                         }),
                 });
             })
             .then((peer) => {
-                if (disposed || LINKS.get(link.id) !== link) {
+                if (this.#disposed || this.#links.get(link.id) !== link) {
                     peer?.close?.();
                     return;
                 }
@@ -663,67 +987,71 @@ export async function createNostrDynamicRoom({
                 link.peer = peer;
                 clearTimeout(link.deadline);
                 link.outbound.clear();
-                const TRANSPORT = wrapTransport(link, peer.transport);
-                TRANSPORTS.set(link.id, TRANSPORT);
-                PEER_CONNECTIONS.set(link.id, peer.peerConnection);
+                const TRANSPORT = this.#wrapTransport(link, peer.transport);
+                this.#transports.set(link.id, TRANSPORT);
+                this.#peerConnections.set(link.id, peer.peerConnection);
                 if (peer.transport.subscribeStatus) {
                     link.removeStatus = peer.transport.subscribeStatus((state) => {
                         if (state === 'closed' || state === 'failed' || state === 'interrupted') {
-                            failLink(link, new Error('dynamic peer ' + state));
+                            this.#failLink(link, new Error('dynamic peer ' + state));
                         }
                     });
                 }
                 link.resolve(TRANSPORT);
-                STATUS('peer-connected', {
+                this.#status('peer-connected', {
                     peerId: link.id,
                     transport: TRANSPORT,
                     generation: link.generation,
                 });
-                if (!disposed && ESTABLISHING && (link.id === coordinatorId || (RESUMED && coordinatorId === SELF))) {
-                    resumePeerId ??= link.id;
-                    finish();
+                if (
+                    !this.#disposed &&
+                    this.#establishing &&
+                    (link.id === this.#coordinatorId || (this.#resumed && this.#coordinatorId === this.#self))
+                ) {
+                    this.#resumePeerId ??= link.id;
+                    this.#finish();
                 }
             })
-            .catch((error) => failLink(link, error));
+            .catch((error) => this.#failLink(link, error));
     }
-    function announceLink(link) {
-        return send(link.id, 'link', {
+    #announceLink(link) {
+        return this.#send(link.id, 'link', {
             generation: link.generation,
             connectionId: link.connectionId,
         });
     }
-    function startGeneration(id, generation) {
-        const LINK = newLink(id, generation, RANDOM_ID(), LINKS.get(id));
-        rememberGeneration(id, generation);
-        LINK.announcement = announceLink(LINK);
+    #startGeneration(id, generation) {
+        const LINK = this.#newLink(id, generation, DynamicRoom.randomId(), this.#links.get(id));
+        this.#rememberGeneration(id, generation);
+        LINK.announcement = this.#announceLink(LINK);
         // Errors here fail the individual attempt, not an already running room.
-        LINK.announcement.catch((error) => failLink(LINK, error));
-        startPeer(LINK);
+        LINK.announcement.catch((error) => this.#failLink(LINK, error));
+        this.#startPeer(LINK);
         return LINK;
     }
-    function ensurePeer(id, force = false) {
-        if (disposed) {
+    #ensurePeer(id, force = false) {
+        if (this.#disposed) {
             return Promise.reject(new Error('dynamic room closed'));
         }
-        if (!VALID_ID(id) || id === SELF || !ACCEPTED(id)) {
+        if (!DynamicRoom.validId(id) || id === this.#self || !this.#accepted(id)) {
             return Promise.reject(new Error('dynamic peer is not invited'));
         }
-        const OLD = LINKS.get(id);
-        if (RESUMED && RESUME_TARGETS.has(id) && !RESUME_APPROVED.has(id)) {
+        const OLD = this.#links.get(id);
+        if (this.#resumed && this.#resumeTargets.has(id) && !this.#resumeApproved.has(id)) {
             try {
-                const WAITING = OLD ?? newLink(id, 0, null);
+                const WAITING = OLD ?? this.#newLink(id, 0, null);
                 WAITING.resuming = true;
-                send(id, 'resume-request', {
-                    resumeSession: sessionId,
+                this.#send(id, 'resume-request', {
+                    resumeSession: this.#sessionId,
                 });
                 return WAITING.promise;
             } catch (error) {
                 return Promise.reject(error);
             }
         }
-        if (!INCARNATIONS.has(id)) {
+        if (!this.#incarnations.has(id)) {
             try {
-                const WAITING = OLD ?? newLink(id, 0, null);
+                const WAITING = OLD ?? this.#newLink(id, 0, null);
                 WAITING.waitingIncarnation = true;
                 return WAITING.promise;
             } catch (error) {
@@ -734,12 +1062,12 @@ export async function createNostrDynamicRoom({
             return OLD.promise;
         }
         try {
-            if (LEADER(id)) {
-                return startGeneration(id, (GENERATIONS.get(id) ?? 0) + 1).promise;
+            if (this.#leader(id)) {
+                return this.#startGeneration(id, (this.#generations.get(id) ?? 0) + 1).promise;
             }
-            const LINK = newLink(id, 0, null, OLD);
+            const LINK = this.#newLink(id, 0, null, OLD);
             LINK.force = force;
-            send(id, 'request', {
+            this.#send(id, 'request', {
                 generation: LINK.requestGeneration,
                 reconnect: force,
             });
@@ -748,169 +1076,89 @@ export async function createNostrDynamicRoom({
             return Promise.reject(error);
         }
     }
-    function advertise(to = '*') {
-        if (coordinatorId !== SELF || (RESUMED && !settled)) {
+    #advertise(to = '*') {
+        if (this.#coordinatorId !== this.#self || (this.#resumed && !this.#settled)) {
             return;
         }
-        send(to, 'hello', {
-            players,
-            maxPlayers,
-            accepting: players.length < maxPlayers,
+        this.#send(to, 'hello', {
+            players: this.#players,
+            maxPlayers: this.#maxPlayers,
+            accepting: this.#players.length < this.#maxPlayers,
         });
     }
-    function inviteMesh(value) {
-        const NEXT = roster(value, maxPlayers);
-        if (!NEXT.includes(SELF) || !NEXT.includes(coordinatorId)) {
+    #inviteMesh(value) {
+        const NEXT = DynamicRoom.roster(value, this.#maxPlayers);
+        if (!NEXT.includes(this.#self) || !NEXT.includes(this.#coordinatorId)) {
             throw new TypeError('dynamic mesh requires local player and coordinator');
         }
-        meshPlayers = new Set(NEXT);
-        meshUntil = nowMs() + peerTimeoutMs;
-        if (coordinatorId === SELF) {
-            invitation = {
+        this.#meshPlayers = new Set(NEXT);
+        this.#meshUntil = nowMs() + this.#peerTimeoutMs;
+        if (this.#coordinatorId === this.#self) {
+            this.#invitation = {
                 players: NEXT,
-                until: meshUntil,
+                until: this.#meshUntil,
             };
-            send('*', 'mesh', {
+            this.#send('*', 'mesh', {
                 players: NEXT,
-                peerIncarnations: Object.fromEntries(INCARNATIONS),
+                peerIncarnations: Object.fromEntries(this.#incarnations),
             });
         }
         return NEXT;
     }
-    function setRoster(value) {
-        if (disposed) {
+    #setRoster = (value) => {
+        if (this.#disposed) {
             throw new Error('dynamic room closed');
         }
-        const NEXT = roster(value?.players, maxPlayers),
+        const NEXT = DynamicRoom.roster(value?.players, this.#maxPlayers),
             NEXT_EPOCH = integer(value?.epoch, 'epoch', 0, 65534);
-        if (!VALID_ID(value?.coordinatorId) || !NEXT.includes(value.coordinatorId)) {
+        if (!DynamicRoom.validId(value?.coordinatorId) || !NEXT.includes(value.coordinatorId)) {
             throw new TypeError('dynamic roster coordinator');
         }
-        if (NEXT_EPOCH < epoch) {
+        if (NEXT_EPOCH < this.#epoch) {
             throw new Error('stale dynamic room epoch');
         }
-        if (NEXT_EPOCH === epoch && (players.join('\n') !== NEXT.join('\n') || coordinatorId !== value.coordinatorId)) {
+        if (
+            NEXT_EPOCH === this.#epoch &&
+            (this.#players.join('\n') !== NEXT.join('\n') || this.#coordinatorId !== value.coordinatorId)
+        ) {
             throw new Error('conflicting dynamic room epoch');
         }
-        players = NEXT;
-        epoch = NEXT_EPOCH;
-        coordinatorId = value.coordinatorId;
+        this.#players = NEXT;
+        this.#epoch = NEXT_EPOCH;
+        this.#coordinatorId = value.coordinatorId;
         if (value.allowBranchReconnect === true) {
-            allowBranchReconnect = true;
+            this.#allowBranchReconnect = true;
         }
-        meshPlayers = new Set(NEXT);
-        meshUntil = Infinity;
-        invitation = null;
-        for (const ID of CANDIDATES.keys()) {
+        this.#meshPlayers = new Set(NEXT);
+        this.#meshUntil = Infinity;
+        this.#invitation = null;
+        for (const ID of this.#candidates.keys()) {
             if (NEXT.includes(ID)) {
-                CANDIDATES.delete(ID);
+                this.#candidates.delete(ID);
             }
         }
-        for (const ID of INCARNATIONS.keys()) {
-            if (ID !== SELF && !NEXT.includes(ID) && !LINKS.has(ID) && !CANDIDATES.has(ID)) {
-                INCARNATIONS.delete(ID);
+        for (const ID of this.#incarnations.keys()) {
+            if (ID !== this.#self && !NEXT.includes(ID) && !this.#links.has(ID) && !this.#candidates.has(ID)) {
+                this.#incarnations.delete(ID);
             }
         }
-        saveResume();
+        this.#saveResume();
         // Existing RTC links deliberately remain open until RoomSession delivers commit.
-        if (coordinatorId === SELF) {
-            advertise();
+        if (this.#coordinatorId === this.#self) {
+            this.#advertise();
         }
-    }
-    const CAPABILITY = {
-        room,
-        role,
-        maxPlayers,
-        resumed: RESUMED,
-        get resumePeerId() {
-            return resumePeerId;
-        },
-        localPlayerId: SELF,
-        transports: TRANSPORTS,
-        peerConnections: PEER_CONNECTIONS,
-        get sessionId() {
-            return sessionId;
-        },
-        get coordinatorId() {
-            return coordinatorId;
-        },
-        get players() {
-            return players;
-        },
-        get epoch() {
-            return epoch;
-        },
-        get joining() {
-            return !players.includes(SELF);
-        },
-        get closed() {
-            return disposed;
-        },
-        get metrics() {
-            return {
-                activePeerCount: TRANSPORTS.size,
-                pendingPeerCount: PENDING_COUNT(),
-                signalBacklogBytes: backlogBytes,
-            };
-        },
-        subscribe(fn) {
-            if (disposed || typeof fn !== 'function') {
-                throw new TypeError('dynamic room subscriber');
-            }
-            LISTENERS.add(fn);
-            return () => LISTENERS.delete(fn);
-        },
-        setRoster,
-        connectMesh(value) {
-            try {
-                if (disposed) {
-                    throw new Error('dynamic room closed');
-                }
-                const NEXT = inviteMesh(value);
-                return Promise.all(NEXT.filter((id) => id !== SELF).map((id) => ensurePeer(id))).then(() => undefined);
-            } catch (error) {
-                return Promise.reject(error);
-            }
-        },
-        reconnect(id) {
-            return ensurePeer(id, true);
-        },
-        forgetResume() {
-            RESUME_IDENTITY?.forget();
-        },
-        disconnect(id) {
-            if (!VALID_ID(id) || id === SELF) {
-                throw new TypeError('dynamic peer id');
-            }
-            const LINK = LINKS.get(id);
-            if (LINK) {
-                destroyLink(LINK, 'peer disconnected by owner');
-            }
-            CANDIDATES.delete(id);
-            meshPlayers.delete(id);
-            if (!players.includes(id)) {
-                INCARNATIONS.delete(id);
-            }
-            for (const KEY of BACKLOG.keys()) {
-                if (KEY.startsWith(id + ':')) {
-                    forgetBacklog(KEY);
-                }
-            }
-            return !!LINK;
-        },
-        close,
     };
-    function routeSignal(envelope) {
+    #routeSignal(envelope) {
         const { from: FROM, to: TO, message: M } = envelope;
         if (
-            TO !== SELF ||
-            M.dynamicSession !== sessionId ||
-            M.dynamicTo !== INCARNATION ||
-            M.dynamicFrom !== INCARNATIONS.get(FROM) ||
-            !ACCEPTED(FROM) ||
+            TO !== this.#self ||
+            M.dynamicSession !== this.#sessionId ||
+            M.dynamicTo !== this.#incarnation ||
+            M.dynamicFrom !== this.#incarnations.get(FROM) ||
+            !this.#accepted(FROM) ||
             !Number.isSafeInteger(M.dynamicGeneration) ||
             M.dynamicGeneration < 1 ||
-            !VALID_ID(M.dynamicConnection)
+            !DynamicRoom.validId(M.dynamicConnection)
         ) {
             return;
         }
@@ -923,7 +1171,7 @@ export async function createNostrDynamicRoom({
         if (size > MAX_SIGNAL_BYTES) {
             return;
         }
-        const LINK = LINKS.get(FROM);
+        const LINK = this.#links.get(FROM);
         if (
             LINK?.generation === M.dynamicGeneration &&
             LINK.connectionId === M.dynamicConnection &&
@@ -935,9 +1183,9 @@ export async function createNostrDynamicRoom({
             return;
         }
         // Only a future deterministic initiator may precede its link announcement.
-        const KNOWN = GENERATIONS.get(FROM) ?? 0;
+        const KNOWN = this.#generations.get(FROM) ?? 0;
         if (
-            LEADER(FROM) ||
+            this.#leader(FROM) ||
             M.dynamicGeneration < KNOWN ||
             (M.dynamicGeneration === KNOWN &&
                 (!LINK || LINK.generation !== M.dynamicGeneration || LINK.connectionId !== M.dynamicConnection))
@@ -945,14 +1193,14 @@ export async function createNostrDynamicRoom({
             return;
         }
         const KEY = `${FROM}:${M.dynamicGeneration}:${M.dynamicConnection}`;
-        const QUEUED = BACKLOG.get(KEY) ?? {
+        const QUEUED = this.#backlog.get(KEY) ?? {
             items: [],
-            until: nowMs() + peerTimeoutMs,
+            until: nowMs() + this.#peerTimeoutMs,
         };
         if (
             QUEUED.items.length >= 32 ||
-            (!BACKLOG.has(KEY) && BACKLOG.size >= maxPendingPeers) ||
-            backlogBytes + size > MAX_BACKLOG_BYTES
+            (!this.#backlog.has(KEY) && this.#backlog.size >= this.#maxPendingPeers) ||
+            this.#backlogBytes + size > MAX_BACKLOG_BYTES
         ) {
             return;
         }
@@ -960,16 +1208,16 @@ export async function createNostrDynamicRoom({
             envelope,
             size,
         });
-        backlogBytes += size;
-        BACKLOG.set(KEY, QUEUED);
+        this.#backlogBytes += size;
+        this.#backlog.set(KEY, QUEUED);
     }
-    function receive(envelope) {
+    #receive(envelope) {
         if (
-            disposed ||
+            this.#disposed ||
             !envelope ||
-            !VALID_ID(envelope.from) ||
-            envelope.from === SELF ||
-            !['*', SELF].includes(envelope.to) ||
+            !DynamicRoom.validId(envelope.from) ||
+            envelope.from === this.#self ||
+            !['*', this.#self].includes(envelope.to) ||
             !envelope.message ||
             typeof envelope.message !== 'object'
         ) {
@@ -977,76 +1225,80 @@ export async function createNostrDynamicRoom({
         }
         const { from: FROM, message: M } = envelope;
         if (SIGNAL_TYPES.has(M.type)) {
-            routeSignal(envelope);
+            this.#routeSignal(envelope);
             return;
         }
         if (M.type !== 'group' || M.mode !== 'dynamic' || M.version !== 1 || M.protocol !== PROTOCOL_VERSION) {
             return;
         }
-        if (M.targetIncarnation && M.targetIncarnation !== INCARNATION) {
+        if (M.targetIncarnation && M.targetIncarnation !== this.#incarnation) {
             return;
         }
         if (M.op === 'discover') {
-            if (M.resumeSession === sessionId && players.includes(FROM) && VALID_ID(M.incarnation)) {
-                send(FROM, 'resume-hello', {
+            if (
+                M.resumeSession === this.#sessionId &&
+                this.#players.includes(FROM) &&
+                DynamicRoom.validId(M.incarnation)
+            ) {
+                this.#send(FROM, 'resume-hello', {
                     targetIncarnation: M.incarnation,
-                    players,
-                    peerIncarnations: Object.fromEntries(INCARNATIONS),
+                    players: this.#players,
+                    peerIncarnations: Object.fromEntries(this.#incarnations),
                 });
             } else {
-                advertise(FROM);
+                this.#advertise(FROM);
             }
             return;
         }
         if (
             M.op === 'resume-hello' &&
-            RESUMED &&
-            !settled &&
-            M.sessionId === sessionId &&
-            players.includes(FROM) &&
-            VALID_ID(M.incarnation)
+            this.#resumed &&
+            !this.#settled &&
+            M.sessionId === this.#sessionId &&
+            this.#players.includes(FROM) &&
+            DynamicRoom.validId(M.incarnation)
         ) {
             let next;
             try {
-                next = roster(M.players, maxPlayers);
-                integer(M.epoch, 'epoch', epoch, 65534);
+                next = DynamicRoom.roster(M.players, this.#maxPlayers);
+                integer(M.epoch, 'epoch', this.#epoch, 65534);
             } catch {
                 return;
             }
-            if (!next.includes(SELF) || !next.includes(FROM) || !next.includes(M.coordinatorId)) {
+            if (!next.includes(this.#self) || !next.includes(FROM) || !next.includes(M.coordinatorId)) {
                 return;
             }
-            players = next;
-            epoch = M.epoch;
-            coordinatorId = M.coordinatorId;
-            meshPlayers = new Set(next);
-            meshUntil = Infinity;
-            acceptIncarnations(M.peerIncarnations, next);
-            INCARNATIONS.set(FROM, M.incarnation);
-            saveResume();
-            const DONOR = coordinatorId === SELF ? FROM : coordinatorId;
-            if (INCARNATIONS.has(DONOR)) {
-                ensurePeer(DONOR).catch(() => {});
+            this.#players = next;
+            this.#epoch = M.epoch;
+            this.#coordinatorId = M.coordinatorId;
+            this.#meshPlayers = new Set(next);
+            this.#meshUntil = Infinity;
+            this.#acceptIncarnations(M.peerIncarnations, next);
+            this.#incarnations.set(FROM, M.incarnation);
+            this.#saveResume();
+            const DONOR = this.#coordinatorId === this.#self ? FROM : this.#coordinatorId;
+            if (this.#incarnations.has(DONOR)) {
+                this.#ensurePeer(DONOR).catch(() => {});
             }
             return;
         }
-        if (M.op === 'hello' && expectedSessionId !== undefined && M.sessionId !== expectedSessionId) {
+        if (M.op === 'hello' && this.#expectedSessionId !== undefined && M.sessionId !== this.#expectedSessionId) {
             return;
         }
         if (
             M.op === 'hello' &&
-            !RESUMED &&
-            !settled &&
-            role === 'join' &&
+            !this.#resumed &&
+            !this.#settled &&
+            this.#role === 'join' &&
             M.coordinatorId === FROM &&
-            VALID_ID(M.sessionId)
+            DynamicRoom.validId(M.sessionId)
         ) {
-            if (coordinatorId && (coordinatorId !== FROM || sessionId !== M.sessionId)) {
+            if (this.#coordinatorId && (this.#coordinatorId !== FROM || this.#sessionId !== M.sessionId)) {
                 return;
             }
             let known;
             try {
-                known = roster(M.players, maxPlayers);
+                known = DynamicRoom.roster(M.players, this.#maxPlayers);
                 integer(M.epoch, 'epoch', 0, 65534);
             } catch {
                 return;
@@ -1054,170 +1306,177 @@ export async function createNostrDynamicRoom({
             if (!known.includes(FROM)) {
                 return;
             }
-            if (M.maxPlayers !== maxPlayers) {
-                close('dynamic room maxPlayers mismatch');
+            if (M.maxPlayers !== this.#maxPlayers) {
+                this.#close('dynamic room maxPlayers mismatch');
                 return;
             }
-            if (M.accepting === false && !known.includes(SELF)) {
-                close('dynamic room is full');
+            if (M.accepting === false && !known.includes(this.#self)) {
+                this.#close('dynamic room is full');
                 return;
             }
-            coordinatorId = FROM;
-            sessionId = M.sessionId;
-            players = known;
-            epoch = M.epoch;
-            INCARNATIONS.set(FROM, M.incarnation);
-            meshPlayers = new Set(known);
-            meshUntil = Infinity;
-            saveResume();
-            send(FROM, 'join');
-            ensurePeer(FROM).catch(() => {});
+            this.#coordinatorId = FROM;
+            this.#sessionId = M.sessionId;
+            this.#players = known;
+            this.#epoch = M.epoch;
+            this.#incarnations.set(FROM, M.incarnation);
+            this.#meshPlayers = new Set(known);
+            this.#meshUntil = Infinity;
+            this.#saveResume();
+            this.#send(FROM, 'join');
+            this.#ensurePeer(FROM).catch(() => {});
             return;
         }
         const BRANCH_RECONNECT =
-            allowBranchReconnect &&
-            players.includes(FROM) &&
+            this.#allowBranchReconnect &&
+            this.#players.includes(FROM) &&
             ['request', 'link', 'resume-request', 'resume-accept', 'resume-reject'].includes(M.op);
-        if (!sessionId || M.sessionId !== sessionId || (M.coordinatorId !== coordinatorId && !BRANCH_RECONNECT)) {
+        if (
+            !this.#sessionId ||
+            M.sessionId !== this.#sessionId ||
+            (M.coordinatorId !== this.#coordinatorId && !BRANCH_RECONNECT)
+        ) {
             return;
         }
         if (
             M.op === 'resume-request' &&
-            players.includes(FROM) &&
-            M.resumeSession === sessionId &&
-            VALID_ID(M.incarnation)
+            this.#players.includes(FROM) &&
+            M.resumeSession === this.#sessionId &&
+            DynamicRoom.validId(M.incarnation)
         ) {
-            approveResume(FROM, M.incarnation);
+            this.#approveResume(FROM, M.incarnation);
             return;
         }
-        if (M.op === 'resume-reject' && RESUMED && players.includes(FROM)) {
-            if (!settled) {
-                close('duplicate live resume identity');
-            } else if (LINKS.get(FROM)?.resuming) {
-                failLink(LINKS.get(FROM), new Error('duplicate live resume identity'));
+        if (M.op === 'resume-reject' && this.#resumed && this.#players.includes(FROM)) {
+            if (!this.#settled) {
+                this.#close('duplicate live resume identity');
+            } else if (this.#links.get(FROM)?.resuming) {
+                this.#failLink(this.#links.get(FROM), new Error('duplicate live resume identity'));
             }
             return;
         }
         if (
             M.op === 'resume-accept' &&
-            RESUMED &&
-            players.includes(FROM) &&
-            VALID_ID(M.incarnation) &&
+            this.#resumed &&
+            this.#players.includes(FROM) &&
+            DynamicRoom.validId(M.incarnation) &&
             Number.isSafeInteger(M.generation) &&
             M.generation > 0
         ) {
-            if (RESUME_APPROVED.has(FROM)) {
+            if (this.#resumeApproved.has(FROM)) {
                 return;
             }
-            INCARNATIONS.set(FROM, M.incarnation);
-            RESUME_APPROVED.add(FROM);
-            if (LEADER(FROM)) {
+            this.#incarnations.set(FROM, M.incarnation);
+            this.#resumeApproved.add(FROM);
+            if (this.#leader(FROM)) {
                 try {
-                    startGeneration(FROM, Math.max(M.generation, (GENERATIONS.get(FROM) ?? 0) + 1));
+                    this.#startGeneration(FROM, Math.max(M.generation, (this.#generations.get(FROM) ?? 0) + 1));
                 } catch {
                     // The new generation reports failure through its existing status/cleanup path.
                 }
             }
             return;
         }
-        if (M.op === 'join' && coordinatorId === SELF) {
-            if (!VALID_ID(M.incarnation)) {
+        if (M.op === 'join' && this.#coordinatorId === this.#self) {
+            if (!DynamicRoom.validId(M.incarnation)) {
                 return;
             }
-            if (INCARNATIONS.has(FROM) && INCARNATIONS.get(FROM) !== M.incarnation) {
-                send(FROM, 'reject', {
+            if (this.#incarnations.has(FROM) && this.#incarnations.get(FROM) !== M.incarnation) {
+                this.#send(FROM, 'reject', {
                     targetIncarnation: M.incarnation,
                     reason: 'duplicate live identity; use resume',
                 });
                 return;
             }
-            if (!players.includes(FROM) && !CANDIDATES.has(FROM)) {
+            if (!this.#players.includes(FROM) && !this.#candidates.has(FROM)) {
                 let authorized = false;
                 try {
                     authorized =
-                        authorizeJoin(FROM, {
-                            sessionId,
-                            room,
+                        (0, this.#authorizeJoin)(FROM, {
+                            sessionId: this.#sessionId,
+                            room: this.#room,
                         }) === true;
                 } catch {
                     /* Admission callbacks fail closed. */
                 }
                 if (!authorized) {
-                    send(FROM, 'reject', {
+                    this.#send(FROM, 'reject', {
                         targetIncarnation: M.incarnation,
                         reason: 'dynamic room admission reservation required',
                     });
                     return;
                 }
-                if (players.length + CANDIDATES.size >= maxPlayers || PENDING_COUNT() >= maxPendingPeers) {
-                    send(FROM, 'reject', {
+                if (
+                    this.#players.length + this.#candidates.size >= this.#maxPlayers ||
+                    this.#pendingCount() >= this.#maxPendingPeers
+                ) {
+                    this.#send(FROM, 'reject', {
                         targetIncarnation: M.incarnation,
                         reason: 'dynamic room is full',
                     });
                     return;
                 }
-                CANDIDATES.set(FROM, nowMs() + peerTimeoutMs);
+                this.#candidates.set(FROM, nowMs() + this.#peerTimeoutMs);
             }
-            INCARNATIONS.set(FROM, M.incarnation);
-            ensurePeer(FROM).catch(() => {});
+            this.#incarnations.set(FROM, M.incarnation);
+            this.#ensurePeer(FROM).catch(() => {});
             return;
         }
-        if (M.op === 'reject' && !settled && FROM === coordinatorId) {
-            close(typeof M.reason === 'string' ? M.reason.slice(0, 256) : 'dynamic room rejected');
+        if (M.op === 'reject' && !this.#settled && FROM === this.#coordinatorId) {
+            this.#close(typeof M.reason === 'string' ? M.reason.slice(0, 256) : 'dynamic room rejected');
             return;
         }
         if (
             M.op === 'mesh' &&
-            FROM === coordinatorId &&
-            M.incarnation === INCARNATIONS.get(FROM) &&
-            M.epoch === epoch
+            FROM === this.#coordinatorId &&
+            M.incarnation === this.#incarnations.get(FROM) &&
+            M.epoch === this.#epoch
         ) {
             let next;
             try {
-                next = roster(M.players, maxPlayers);
+                next = DynamicRoom.roster(M.players, this.#maxPlayers);
             } catch {
                 return;
             }
-            if (!next.includes(SELF) || !next.includes(coordinatorId)) {
+            if (!next.includes(this.#self) || !next.includes(this.#coordinatorId)) {
                 return;
             }
-            acceptIncarnations(M.peerIncarnations, next);
-            meshPlayers = new Set(next);
-            meshUntil = nowMs() + peerTimeoutMs;
+            this.#acceptIncarnations(M.peerIncarnations, next);
+            this.#meshPlayers = new Set(next);
+            this.#meshUntil = nowMs() + this.#peerTimeoutMs;
             for (const ID of next) {
-                if (ID !== SELF) {
-                    ensurePeer(ID).catch(() => {});
+                if (ID !== this.#self) {
+                    this.#ensurePeer(ID).catch(() => {});
                 }
             }
             return;
         }
-        if (!ACCEPTED(FROM) || M.incarnation !== INCARNATIONS.get(FROM)) {
+        if (!this.#accepted(FROM) || M.incarnation !== this.#incarnations.get(FROM)) {
             return;
         }
-        if (M.op === 'request' && LEADER(FROM) && Number.isSafeInteger(M.generation) && M.generation >= 0) {
-            const LINK = LINKS.get(FROM),
-                GENERATION = GENERATIONS.get(FROM) ?? 0;
+        if (M.op === 'request' && this.#leader(FROM) && Number.isSafeInteger(M.generation) && M.generation >= 0) {
+            const LINK = this.#links.get(FROM),
+                GENERATION = this.#generations.get(FROM) ?? 0;
             if (M.generation > GENERATION) {
                 return;
             }
             if (!LINK || (M.reconnect === true && M.generation === GENERATION && LINK.peer)) {
                 try {
-                    startGeneration(FROM, GENERATION + 1);
+                    this.#startGeneration(FROM, GENERATION + 1);
                 } catch {
                     /* Pending capacity is bounded. */
                 }
             } else if (LINK.connectionId) {
-                announceLink(LINK);
+                this.#announceLink(LINK);
             }
         } else if (
             M.op === 'link' &&
-            !LEADER(FROM) &&
+            !this.#leader(FROM) &&
             Number.isSafeInteger(M.generation) &&
             M.generation > 0 &&
-            VALID_ID(M.connectionId)
+            DynamicRoom.validId(M.connectionId)
         ) {
-            const KNOWN = GENERATIONS.get(FROM) ?? 0,
-                CURRENT = LINKS.get(FROM);
+            const KNOWN = this.#generations.get(FROM) ?? 0,
+                CURRENT = this.#links.get(FROM);
             if (M.generation < KNOWN || (M.generation === KNOWN && CURRENT?.connectionId !== M.connectionId)) {
                 return;
             }
@@ -1225,135 +1484,12 @@ export async function createNostrDynamicRoom({
                 return;
             }
             try {
-                const LINK = newLink(FROM, M.generation, M.connectionId, CURRENT);
-                rememberGeneration(FROM, M.generation);
-                startPeer(LINK);
+                const LINK = this.#newLink(FROM, M.generation, M.connectionId, CURRENT);
+                this.#rememberGeneration(FROM, M.generation);
+                this.#startPeer(LINK);
             } catch {
                 /* Pending capacity is bounded. */
             }
         }
     }
-    signal?.addEventListener('abort', abort, {
-        once: true,
-    });
-    if (signal?.aborted) {
-        abort();
-        return READY;
-    }
-    try {
-        unsubscribe = signaler.subscribe((envelope) => {
-            try {
-                receive(envelope);
-            } catch (error) {
-                close(error.message);
-            }
-        });
-    } catch (error) {
-        close(error.message);
-        return READY;
-    }
-    if (disposed) {
-        unsubscribe?.();
-        return READY;
-    }
-    const REMAINING = timeoutMs - (nowMs() - STARTED_AT);
-    if (REMAINING <= 0) {
-        close('dynamic room timeout');
-        return READY;
-    }
-    if (ESTABLISHING) {
-        deadline = setTimeout(() => close('dynamic room join timeout'), REMAINING);
-    }
-    interval = setInterval(() => {
-        const NOW = nowMs();
-        for (const [ID, UNTIL] of CANDIDATES) {
-            if (UNTIL <= NOW && !players.includes(ID)) {
-                CANDIDATES.delete(ID);
-                INCARNATIONS.delete(ID);
-                const LINK = LINKS.get(ID);
-                if (LINK) {
-                    destroyLink(LINK, 'dynamic admission timeout');
-                }
-            }
-        }
-        for (const [KEY, QUEUED] of BACKLOG) {
-            if (QUEUED.until <= NOW) {
-                forgetBacklog(KEY);
-            }
-        }
-        if (coordinatorId === SELF && NOW >= nextAdvertisement) {
-            nextAdvertisement = NOW + advertiseIntervalMs;
-            advertise();
-        }
-        if (!settled && ESTABLISHING) {
-            if (RESUMED) {
-                send('*', 'discover', {
-                    resumeSession: sessionId,
-                });
-            } else if (!coordinatorId) {
-                send('*', 'discover');
-            } else {
-                send(coordinatorId, 'join');
-                ensurePeer(coordinatorId).catch(() => {});
-            }
-        }
-        if (invitation && invitation.until > NOW) {
-            send('*', 'mesh', {
-                players: invitation.players,
-                peerIncarnations: Object.fromEntries(INCARNATIONS),
-            });
-        } else {
-            invitation = null;
-        }
-        for (const LINK of LINKS.values()) {
-            if (!LINK.peer && NOW >= LINK.nextRetry) {
-                LINK.nextRetry = NOW + retryMs;
-                if (LINK.waitingIncarnation) {
-                    if (INCARNATIONS.has(LINK.id)) {
-                        ensurePeer(LINK.id).catch(() => {});
-                    }
-                    continue;
-                }
-                if (LINK.resuming && !RESUME_APPROVED.has(LINK.id)) {
-                    send(LINK.id, 'resume-request', {
-                        resumeSession: sessionId,
-                    });
-                    continue;
-                }
-                if (LEADER(LINK.id)) {
-                    announceLink(LINK);
-                } else if (!LINK.connectionId) {
-                    send(LINK.id, 'request', {
-                        generation: LINK.requestGeneration,
-                        reconnect: LINK.force,
-                    });
-                }
-                for (const [TYPE, MESSAGE] of LINK.outbound) {
-                    publish(LINK.id, MESSAGE, `${LINK.id}:signal:${LINK.generation}:${TYPE}`).catch(() => {});
-                }
-            }
-        }
-    }, retryMs);
-    interval.unref?.();
-    STATUS('room-ready', {
-        localPlayerId: SELF,
-    });
-    if (!disposed) {
-        saveResume();
-        if (!ESTABLISHING) {
-            advertise();
-            finish();
-        } else {
-            send(
-                '*',
-                'discover',
-                RESUMED
-                    ? {
-                          resumeSession: sessionId,
-                      }
-                    : {},
-            );
-        }
-    }
-    return READY;
 }

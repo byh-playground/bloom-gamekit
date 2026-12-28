@@ -11,6 +11,400 @@ import { clipPlanes } from './clip-planes.js';
 import { poseRendererOf } from './pose-renderer.js';
 import { POSE_PROGRAM_FUNCTIONS } from './pose-shader.js';
 
+class VectorRendererRules {
+    static vertexShader(posed) {
+        return `attribute vec2 a_position; attribute vec2 a_uv; attribute vec4 a_color; attribute vec4 a_paint; attribute vec4 a_radial; attribute vec4 a_rect; attribute float a_depth;
+uniform mat3 u_projection; ${FRAGMENT_VARYINGS}${posed ? ' varying highp vec2 v_position;' : ''}
+${posed ? POSE_PROGRAM_FUNCTIONS : ''}
+void main(){vec2 position=a_position;vec4 color=a_color;vec4 paint=a_paint;vec4 radial=a_radial;vec4 rect=a_rect;
+${posed ? POSED_CORNER : ''}
+vec3 p=u_projection*vec3(position,1.0);gl_Position=vec4(p.xy,a_depth,1.0);${posed ? 'v_position=position;' : ''}v_uv=a_uv;v_color=color;v_paint=paint;v_radial=radial;v_rect=rect;}`;
+    }
+
+    static finite(n, label) {
+        if (!Number.isFinite(n)) {
+            throw new TypeError(`${label} must be finite`);
+        }
+    }
+
+    static rgba(value) {
+        // Linear radiance: RGB may exceed 1 for HDR bloom. A finite alpha
+        // overshoot clamps to [0,1]; NaN/Infinity and negative RGB throw.
+        return clampRgba(value, 'VectorRenderer paint');
+    }
+
+    static point(m, x, y) {
+        return {
+            x: m[0] * x + m[2] * y + m[4],
+            y: m[1] * x + m[3] * y + m[5],
+        };
+    }
+
+    /** compose() into `out` (six values, not aliasing `a` or `b`). */
+    static composeInto(a, b, out) {
+        const A0 = a[0],
+            A1 = a[1],
+            A2 = a[2],
+            A3 = a[3],
+            A4 = a[4],
+            A5 = a[5];
+        out[0] = A0 * b[0] + A2 * b[1];
+        out[1] = A1 * b[0] + A3 * b[1];
+        out[2] = A0 * b[2] + A2 * b[3];
+        out[3] = A1 * b[2] + A3 * b[3];
+        out[4] = A0 * b[4] + A2 * b[5] + A4;
+        out[5] = A1 * b[4] + A3 * b[5] + A5;
+        return out;
+    }
+
+    static compose(a, b) {
+        return [
+            a[0] * b[0] + a[2] * b[1],
+            a[1] * b[0] + a[3] * b[1],
+            a[0] * b[2] + a[2] * b[3],
+            a[1] * b[2] + a[3] * b[3],
+            a[0] * b[4] + a[2] * b[5] + a[4],
+            a[1] * b[4] + a[3] * b[5] + a[5],
+        ];
+    }
+
+    static growFloat64(array, required) {
+        const NEXT = new Float64Array(Math.max(required, array.length * 2));
+        NEXT.set(array);
+        return NEXT;
+    }
+
+    /** x of edge `edge` (an edge row index) at height `y`; the same expression as the former object form. */
+    static edgeXAt(edges, edge, y) {
+        const AT = edge * EDGE_FLOATS,
+            AX = edges[AT],
+            AY = edges[AT + 1];
+        return AX + ((edges[AT + 2] - AX) * (y - AY)) / (edges[AT + 3] - AY);
+    }
+
+    /**
+     * Stable merge sort of `count` edge indices in `order` by their min y, using `scratch` of the same length. A stable sort
+     * gives the same order as the former stable Array.prototype.sort with the comparator `a.minY - b.minY`.
+     */
+    static sortEdgesByMinY(order, scratch, count, edges) {
+        let source = order,
+            target = scratch;
+        for (let width = 1; width < count; width *= 2) {
+            for (let start = 0; start < count; start += width * 2) {
+                const MIDDLE = Math.min(start + width, count),
+                    END = Math.min(start + width * 2, count);
+                let left = start,
+                    right = MIDDLE,
+                    at = start;
+                while (left < MIDDLE && right < END) {
+                    // Take the right run only when strictly smaller, which keeps equal keys in their original order.
+                    if (edges[source[right] * EDGE_FLOATS + 5] < edges[source[left] * EDGE_FLOATS + 5]) {
+                        target[at++] = source[right++];
+                    } else {
+                        target[at++] = source[left++];
+                    }
+                }
+                while (left < MIDDLE) {
+                    target[at++] = source[left++];
+                }
+                while (right < END) {
+                    target[at++] = source[right++];
+                }
+            }
+            const SWAP = source;
+            source = target;
+            target = SWAP;
+        }
+        if (source !== order) {
+            for (let i = 0; i < count; i++) {
+                order[i] = source[i];
+            }
+        }
+    }
+
+    /**
+     * Stable ascending merge sort of the first `count` values of `values` using `scratch` of the same length. Being
+     * stable it keeps +0 and -0 in their original order, exactly as the former Array.prototype.sort with `a - b`.
+     */
+    static sortValues(values, scratch, count) {
+        let source = values,
+            target = scratch;
+        for (let width = 1; width < count; width *= 2) {
+            for (let start = 0; start < count; start += width * 2) {
+                const MIDDLE = Math.min(start + width, count),
+                    END = Math.min(start + width * 2, count);
+                let left = start,
+                    right = MIDDLE,
+                    at = start;
+                while (left < MIDDLE && right < END) {
+                    target[at++] = source[right] < source[left] ? source[right++] : source[left++];
+                }
+                while (left < MIDDLE) {
+                    target[at++] = source[left++];
+                }
+                while (right < END) {
+                    target[at++] = source[right++];
+                }
+            }
+            const SWAP = source;
+            source = target;
+            target = SWAP;
+        }
+        if (source !== values) {
+            for (let i = 0; i < count; i++) {
+                values[i] = source[i];
+            }
+        }
+    }
+
+    /**
+     * Scanline tessellation of `contours` (arrays of {x, y}) into triangles written to `TESSELLATION.out` as x, y pairs;
+     * returns the vertex count. The output buffer is reused by the next call, so callers consume it first.
+     */
+    static tessellate(contours, rule) {
+        const T = TESSELLATION;
+        let edges = T.edges,
+            ys = T.ys,
+            edgeCount = 0,
+            yCount = 0;
+        for (let c = 0; c < contours.length; c++) {
+            const CONTOUR = contours[c];
+            if (CONTOUR.length < 3) {
+                continue;
+            }
+            for (let i = 0; i < CONTOUR.length; i++) {
+                const A = CONTOUR[i],
+                    B = CONTOUR[(i + 1) % CONTOUR.length];
+                if (Math.abs(A.y - B.y) < 1e-9) {
+                    continue;
+                }
+                if ((edgeCount + 1) * EDGE_FLOATS > edges.length) {
+                    edges = T.edges = VectorRendererRules.growFloat64(edges, (edgeCount + 1) * EDGE_FLOATS);
+                }
+                if (yCount + 2 > ys.length) {
+                    ys = T.ys = VectorRendererRules.growFloat64(ys, yCount + 2);
+                    T.ySortScratch = new Float64Array(ys.length);
+                }
+                const AT = edgeCount++ * EDGE_FLOATS;
+                edges[AT] = A.x;
+                edges[AT + 1] = A.y;
+                edges[AT + 2] = B.x;
+                edges[AT + 3] = B.y;
+                edges[AT + 4] = B.y > A.y ? 1 : -1;
+                edges[AT + 5] = Math.min(A.y, B.y);
+                edges[AT + 6] = Math.max(A.y, B.y);
+                ys[yCount++] = A.y;
+                ys[yCount++] = B.y;
+            }
+        }
+        VectorRendererRules.sortValues(ys, T.ySortScratch, yCount);
+        // Levels are compacted in place at the front of the sorted y list.
+        let levelCount = 0;
+        for (let i = 0; i < yCount; i++) {
+            const Y = ys[i];
+            if (!levelCount || Y - ys[levelCount - 1] > 1e-8) {
+                ys[levelCount++] = Y;
+            }
+        }
+        if (edgeCount > T.starts.length) {
+            T.starts = new Int32Array(Math.max(edgeCount, T.starts.length * 2));
+            T.sortScratch = new Int32Array(T.starts.length);
+            T.keys = new Float64Array(T.starts.length);
+        }
+        const STARTS = T.starts,
+            ACTIVE = T.active,
+            KEYS = T.keys;
+        for (let i = 0; i < edgeCount; i++) {
+            STARTS[i] = i;
+        }
+        VectorRendererRules.sortEdgesByMinY(STARTS, T.sortScratch, edgeCount, edges);
+        ACTIVE.length = 0;
+        let out = T.out,
+            outFloats = 0,
+            nextStart = 0;
+        const EVEN_ODD = rule === 'evenodd';
+        for (let band = 0; band + 1 < levelCount; band++) {
+            const Y0 = ys[band],
+                Y1 = ys[band + 1],
+                YM = (Y0 + Y1) / 2;
+            if (Y1 - Y0 < 1e-8) {
+                continue;
+            }
+            while (nextStart < edgeCount && edges[STARTS[nextStart] * EDGE_FLOATS + 5] < YM) {
+                ACTIVE.push(STARTS[nextStart++]);
+            }
+            for (let i = ACTIVE.length - 1; i >= 0; i--) {
+                if (edges[ACTIVE[i] * EDGE_FLOATS + 6] <= YM) {
+                    ACTIVE[i] = ACTIVE[ACTIVE.length - 1];
+                    ACTIVE.pop();
+                }
+            }
+            // Stable insertion sort by x at the band middle: the same order as the former stable comparator sort.
+            for (let i = 0; i < ACTIVE.length; i++) {
+                KEYS[ACTIVE[i]] = VectorRendererRules.edgeXAt(edges, ACTIVE[i], YM);
+            }
+            for (let i = 1; i < ACTIVE.length; i++) {
+                const EDGE = ACTIVE[i],
+                    KEY = KEYS[EDGE];
+                let j = i - 1;
+                while (j >= 0 && KEYS[ACTIVE[j]] - KEY > 0) {
+                    ACTIVE[j + 1] = ACTIVE[j];
+                    j--;
+                }
+                ACTIVE[j + 1] = EDGE;
+            }
+            let winding = 0;
+            let inside = false;
+            let left = -1;
+            for (let i = 0; i < ACTIVE.length; i++) {
+                const EDGE = ACTIVE[i];
+                const BEFORE = EVEN_ODD ? inside : winding !== 0;
+                if (EVEN_ODD) {
+                    inside = !inside;
+                } else {
+                    winding += edges[EDGE * EDGE_FLOATS + 4];
+                }
+                const AFTER = EVEN_ODD ? inside : winding !== 0;
+                if (!BEFORE && AFTER) {
+                    left = EDGE;
+                } else if (BEFORE && !AFTER && left >= 0) {
+                    if (outFloats + 12 > out.length) {
+                        out = T.out = VectorRendererRules.growFloat64(out, outFloats + 12);
+                    }
+                    const AX = VectorRendererRules.edgeXAt(edges, left, Y0),
+                        BX = VectorRendererRules.edgeXAt(edges, EDGE, Y0),
+                        CX = VectorRendererRules.edgeXAt(edges, EDGE, Y1),
+                        DX = VectorRendererRules.edgeXAt(edges, left, Y1);
+                    // Triangles A, B, C and A, C, D of the band trapezoid.
+                    out[outFloats] = AX;
+                    out[outFloats + 1] = Y0;
+                    out[outFloats + 2] = BX;
+                    out[outFloats + 3] = Y0;
+                    out[outFloats + 4] = CX;
+                    out[outFloats + 5] = Y1;
+                    out[outFloats + 6] = AX;
+                    out[outFloats + 7] = Y0;
+                    out[outFloats + 8] = CX;
+                    out[outFloats + 9] = Y1;
+                    out[outFloats + 10] = DX;
+                    out[outFloats + 11] = Y1;
+                    outFloats += 12;
+                    left = -1;
+                }
+            }
+        }
+        ACTIVE.length = 0;
+        return outFloats / 2;
+    }
+
+    static clipContour(points, rule) {
+        if (rule !== 'nonzero' && rule !== 'evenodd') {
+            throw new TypeError('clip rule must be nonzero or evenodd');
+        }
+        if (!(points instanceof Float32Array) && !(points instanceof Float64Array) && !Array.isArray(points)) {
+            throw new TypeError('Clip contour must be a flat numeric array of x/y pairs');
+        }
+        if (points.length % 2) {
+            throw new RangeError('Clip contour needs x/y pairs');
+        }
+        const FLAT = Float32Array.from(points);
+        if (FLAT.some((value) => !Number.isFinite(value))) {
+            throw new TypeError('Clip contour coordinates must be finite');
+        }
+        const COUNT = FLAT.length / 2;
+        if (COUNT > 256) {
+            throw new RangeError('Retained clip contours support at most 256 authored points');
+        }
+        let end = COUNT;
+        if (COUNT > 3 && FLAT[0] === FLAT[(COUNT - 1) * 2] && FLAT[1] === FLAT[(COUNT - 1) * 2 + 1]) {
+            end--;
+        }
+        if (end < 3) {
+            throw new RangeError('Clip contour requires at least three distinct points');
+        }
+        const CONTOUR = Array.from(
+            {
+                length: end,
+            },
+            (_, i) => ({
+                x: FLAT[i * 2],
+                y: FLAT[i * 2 + 1],
+            }),
+        );
+        for (let i = 0; i < end; i++) {
+            const A = CONTOUR[i],
+                B = CONTOUR[(i + 1) % end];
+            if (A.x === B.x && A.y === B.y) {
+                throw new RangeError('Clip contour cannot contain consecutive duplicate points');
+            }
+        }
+        const ORIENT = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x),
+            ON = (a, b, p) =>
+                Math.abs(ORIENT(a, b, p)) < 1e-9 &&
+                p.x >= Math.min(a.x, b.x) - 1e-9 &&
+                p.x <= Math.max(a.x, b.x) + 1e-9 &&
+                p.y >= Math.min(a.y, b.y) - 1e-9 &&
+                p.y <= Math.max(a.y, b.y) + 1e-9;
+        for (let i = 0; i < end; i++) {
+            for (let j = i + 1; j < end; j++) {
+                if (j === i + 1 || (i === 0 && j === end - 1)) {
+                    continue;
+                }
+                const A = CONTOUR[i],
+                    B = CONTOUR[(i + 1) % end],
+                    C = CONTOUR[j],
+                    D = CONTOUR[(j + 1) % end],
+                    O1 = ORIENT(A, B, C),
+                    O2 = ORIENT(A, B, D),
+                    O3 = ORIENT(C, D, A),
+                    O4 = ORIENT(C, D, B);
+                if ((O1 * O2 < 0 && O3 * O4 < 0) || ON(A, B, C) || ON(A, B, D) || ON(C, D, A) || ON(C, D, B)) {
+                    throw new RangeError('Retained clip contours must be simple and non-self-intersecting');
+                }
+            }
+        }
+        let area = 0;
+        for (let i = 0; i < end; i++) {
+            const A = CONTOUR[i],
+                B = CONTOUR[(i + 1) % end];
+            area += A.x * B.y - B.x * A.y;
+        }
+        if (Math.abs(area) < 1e-9) {
+            throw new RangeError('Clip contour area must be nonzero');
+        }
+        const VERTEX_COUNT = VectorRendererRules.tessellate([CONTOUR], rule);
+        if (!VERTEX_COUNT) {
+            throw new RangeError('Clip contour could not be tessellated');
+        }
+        if (VERTEX_COUNT / 3 > 16384) {
+            throw new RangeError('Retained clip tessellation exceeds 16384 triangles');
+        }
+        return {
+            flat: FLAT,
+            triangles: new Float32Array(TESSELLATION.out.subarray(0, VERTEX_COUNT * 2)),
+        };
+    }
+
+    static convexContour(contour) {
+        let sign = 0;
+        for (let i = 0; i < contour.length; i++) {
+            const A = contour[i],
+                B = contour[(i + 1) % contour.length],
+                C = contour[(i + 2) % contour.length],
+                CROSS = (B.x - A.x) * (C.y - B.y) - (B.y - A.y) * (C.x - B.x);
+            if (Math.abs(CROSS) < 1e-8) {
+                continue;
+            }
+            const NEXT = Math.sign(CROSS);
+            if (sign && NEXT !== sign) {
+                return false;
+            }
+            sign = NEXT;
+        }
+        return sign !== 0;
+    }
+}
+
 /** Initial atlas regions reserved by each VectorRenderer, in allocation order. */
 export const VECTOR_RENDERER_ATLAS_REGIONS = Object.freeze([Object.freeze({ width: 1, height: 1 })]);
 
@@ -56,15 +450,8 @@ poseEval(int(a_rect.w+0.5),int(a_rect.z+0.5),row0,row1,pose);
 vec2 q=vec2(dot(row0.xy,a_position)+row0.z,dot(row1.xy,a_position)+row1.z);
 position=vec2(a_radial.x*q.x+a_radial.z*q.y+a_rect.x,a_radial.y*q.x+a_radial.w*q.y+a_rect.y);
 color.a*=pose.z;paint.z=0.0;radial=vec4(0.0);rect=vec4(0.0);}`;
-function vertexShader(posed) {
-    return `attribute vec2 a_position; attribute vec2 a_uv; attribute vec4 a_color; attribute vec4 a_paint; attribute vec4 a_radial; attribute vec4 a_rect; attribute float a_depth;
-uniform mat3 u_projection; ${FRAGMENT_VARYINGS}${posed ? ' varying highp vec2 v_position;' : ''}
-${posed ? POSE_PROGRAM_FUNCTIONS : ''}
-void main(){vec2 position=a_position;vec4 color=a_color;vec4 paint=a_paint;vec4 radial=a_radial;vec4 rect=a_rect;
-${posed ? POSED_CORNER : ''}
-vec3 p=u_projection*vec3(position,1.0);gl_Position=vec4(p.xy,a_depth,1.0);${posed ? 'v_position=position;' : ''}v_uv=a_uv;v_color=color;v_paint=paint;v_radial=radial;v_rect=rect;}`;
-}
-const VERTEX = vertexShader(false);
+
+const VERTEX = VectorRendererRules.vertexShader(false);
 const CLIP_VERTEX = `attribute vec2 a_position;uniform mat3 u_projection;uniform mat3 u_transform;void main(){vec3 p=u_projection*u_transform*vec3(a_position,1.0);gl_Position=vec4(p.xy,0.0,1.0);}`;
 const CLIP_FRAGMENT = 'precision mediump float;void main(){gl_FragColor=vec4(1.0);}';
 const FRAGMENT = fragmentShader(0);
@@ -72,50 +459,10 @@ const FRAGMENT = fragmentShader(0);
 const GROUP_FRAGMENT = `precision mediump float; uniform sampler2D u_texture;uniform float u_depthWrite;
 ${FRAGMENT_VARYINGS}
 void main(){vec4 texel=texture2D(u_texture,v_uv);${FINISH}}`;
-const FINITE = (n, label) => {
-    if (!Number.isFinite(n)) {
-        throw new TypeError(`${label} must be finite`);
-    }
-};
-function rgba(value) {
-    // Linear radiance: RGB may exceed 1 for HDR bloom. A finite alpha
-    // overshoot clamps to [0,1]; NaN/Infinity and negative RGB throw.
-    return clampRgba(value, 'VectorRenderer paint');
-}
-function point(m, x, y) {
-    return {
-        x: m[0] * x + m[2] * y + m[4],
-        y: m[1] * x + m[3] * y + m[5],
-    };
-}
-/** compose() into `out` (six values, not aliasing `a` or `b`). */
-function composeInto(a, b, out) {
-    const A0 = a[0],
-        A1 = a[1],
-        A2 = a[2],
-        A3 = a[3],
-        A4 = a[4],
-        A5 = a[5];
-    out[0] = A0 * b[0] + A2 * b[1];
-    out[1] = A1 * b[0] + A3 * b[1];
-    out[2] = A0 * b[2] + A2 * b[3];
-    out[3] = A1 * b[2] + A3 * b[3];
-    out[4] = A0 * b[4] + A2 * b[5] + A4;
-    out[5] = A1 * b[4] + A3 * b[5] + A5;
-    return out;
-}
+
 // Options of the program-form pose resolve; frozen because resolve only reads them.
 const PROGRAM_RESOLVE = Object.freeze({ program: true });
-function compose(a, b) {
-    return [
-        a[0] * b[0] + a[2] * b[1],
-        a[1] * b[0] + a[3] * b[1],
-        a[0] * b[2] + a[2] * b[3],
-        a[1] * b[2] + a[3] * b[3],
-        a[0] * b[4] + a[2] * b[5] + a[4],
-        a[1] * b[4] + a[3] * b[5] + a[5],
-    ];
-}
+
 // Edge fields, one row of seven doubles per edge: a.x, a.y, b.x, b.y, winding sign, min y, max y.
 const EDGE_FLOATS = 7;
 // Tessellation scratch shared by every renderer: tessellate runs to completion (no callbacks) and is not reentrant.
@@ -129,335 +476,6 @@ const TESSELLATION = {
     keys: new Float64Array(64),
     out: new Float64Array(12 * 64),
 };
-function growFloat64(array, required) {
-    const NEXT = new Float64Array(Math.max(required, array.length * 2));
-    NEXT.set(array);
-    return NEXT;
-}
-/** x of edge `edge` (an edge row index) at height `y`; the same expression as the former object form. */
-function edgeXAt(edges, edge, y) {
-    const AT = edge * EDGE_FLOATS,
-        AX = edges[AT],
-        AY = edges[AT + 1];
-    return AX + ((edges[AT + 2] - AX) * (y - AY)) / (edges[AT + 3] - AY);
-}
-/**
- * Stable merge sort of `count` edge indices in `order` by their min y, using `scratch` of the same length. A stable sort
- * gives the same order as the former stable Array.prototype.sort with the comparator `a.minY - b.minY`.
- */
-function sortEdgesByMinY(order, scratch, count, edges) {
-    let source = order,
-        target = scratch;
-    for (let width = 1; width < count; width *= 2) {
-        for (let start = 0; start < count; start += width * 2) {
-            const MIDDLE = Math.min(start + width, count),
-                END = Math.min(start + width * 2, count);
-            let left = start,
-                right = MIDDLE,
-                at = start;
-            while (left < MIDDLE && right < END) {
-                // Take the right run only when strictly smaller, which keeps equal keys in their original order.
-                if (edges[source[right] * EDGE_FLOATS + 5] < edges[source[left] * EDGE_FLOATS + 5]) {
-                    target[at++] = source[right++];
-                } else {
-                    target[at++] = source[left++];
-                }
-            }
-            while (left < MIDDLE) {
-                target[at++] = source[left++];
-            }
-            while (right < END) {
-                target[at++] = source[right++];
-            }
-        }
-        const SWAP = source;
-        source = target;
-        target = SWAP;
-    }
-    if (source !== order) {
-        for (let i = 0; i < count; i++) {
-            order[i] = source[i];
-        }
-    }
-}
-/**
- * Stable ascending merge sort of the first `count` values of `values` using `scratch` of the same length. Being
- * stable it keeps +0 and -0 in their original order, exactly as the former Array.prototype.sort with `a - b`.
- */
-function sortValues(values, scratch, count) {
-    let source = values,
-        target = scratch;
-    for (let width = 1; width < count; width *= 2) {
-        for (let start = 0; start < count; start += width * 2) {
-            const MIDDLE = Math.min(start + width, count),
-                END = Math.min(start + width * 2, count);
-            let left = start,
-                right = MIDDLE,
-                at = start;
-            while (left < MIDDLE && right < END) {
-                target[at++] = source[right] < source[left] ? source[right++] : source[left++];
-            }
-            while (left < MIDDLE) {
-                target[at++] = source[left++];
-            }
-            while (right < END) {
-                target[at++] = source[right++];
-            }
-        }
-        const SWAP = source;
-        source = target;
-        target = SWAP;
-    }
-    if (source !== values) {
-        for (let i = 0; i < count; i++) {
-            values[i] = source[i];
-        }
-    }
-}
-/**
- * Scanline tessellation of `contours` (arrays of {x, y}) into triangles written to `TESSELLATION.out` as x, y pairs;
- * returns the vertex count. The output buffer is reused by the next call, so callers consume it first.
- */
-function tessellate(contours, rule) {
-    const T = TESSELLATION;
-    let edges = T.edges,
-        ys = T.ys,
-        edgeCount = 0,
-        yCount = 0;
-    for (let c = 0; c < contours.length; c++) {
-        const CONTOUR = contours[c];
-        if (CONTOUR.length < 3) {
-            continue;
-        }
-        for (let i = 0; i < CONTOUR.length; i++) {
-            const A = CONTOUR[i],
-                B = CONTOUR[(i + 1) % CONTOUR.length];
-            if (Math.abs(A.y - B.y) < 1e-9) {
-                continue;
-            }
-            if ((edgeCount + 1) * EDGE_FLOATS > edges.length) {
-                edges = T.edges = growFloat64(edges, (edgeCount + 1) * EDGE_FLOATS);
-            }
-            if (yCount + 2 > ys.length) {
-                ys = T.ys = growFloat64(ys, yCount + 2);
-                T.ySortScratch = new Float64Array(ys.length);
-            }
-            const AT = edgeCount++ * EDGE_FLOATS;
-            edges[AT] = A.x;
-            edges[AT + 1] = A.y;
-            edges[AT + 2] = B.x;
-            edges[AT + 3] = B.y;
-            edges[AT + 4] = B.y > A.y ? 1 : -1;
-            edges[AT + 5] = Math.min(A.y, B.y);
-            edges[AT + 6] = Math.max(A.y, B.y);
-            ys[yCount++] = A.y;
-            ys[yCount++] = B.y;
-        }
-    }
-    sortValues(ys, T.ySortScratch, yCount);
-    // Levels are compacted in place at the front of the sorted y list.
-    let levelCount = 0;
-    for (let i = 0; i < yCount; i++) {
-        const Y = ys[i];
-        if (!levelCount || Y - ys[levelCount - 1] > 1e-8) {
-            ys[levelCount++] = Y;
-        }
-    }
-    if (edgeCount > T.starts.length) {
-        T.starts = new Int32Array(Math.max(edgeCount, T.starts.length * 2));
-        T.sortScratch = new Int32Array(T.starts.length);
-        T.keys = new Float64Array(T.starts.length);
-    }
-    const STARTS = T.starts,
-        ACTIVE = T.active,
-        KEYS = T.keys;
-    for (let i = 0; i < edgeCount; i++) {
-        STARTS[i] = i;
-    }
-    sortEdgesByMinY(STARTS, T.sortScratch, edgeCount, edges);
-    ACTIVE.length = 0;
-    let out = T.out,
-        outFloats = 0,
-        nextStart = 0;
-    const EVEN_ODD = rule === 'evenodd';
-    for (let band = 0; band + 1 < levelCount; band++) {
-        const Y0 = ys[band],
-            Y1 = ys[band + 1],
-            YM = (Y0 + Y1) / 2;
-        if (Y1 - Y0 < 1e-8) {
-            continue;
-        }
-        while (nextStart < edgeCount && edges[STARTS[nextStart] * EDGE_FLOATS + 5] < YM) {
-            ACTIVE.push(STARTS[nextStart++]);
-        }
-        for (let i = ACTIVE.length - 1; i >= 0; i--) {
-            if (edges[ACTIVE[i] * EDGE_FLOATS + 6] <= YM) {
-                ACTIVE[i] = ACTIVE[ACTIVE.length - 1];
-                ACTIVE.pop();
-            }
-        }
-        // Stable insertion sort by x at the band middle: the same order as the former stable comparator sort.
-        for (let i = 0; i < ACTIVE.length; i++) {
-            KEYS[ACTIVE[i]] = edgeXAt(edges, ACTIVE[i], YM);
-        }
-        for (let i = 1; i < ACTIVE.length; i++) {
-            const EDGE = ACTIVE[i],
-                KEY = KEYS[EDGE];
-            let j = i - 1;
-            while (j >= 0 && KEYS[ACTIVE[j]] - KEY > 0) {
-                ACTIVE[j + 1] = ACTIVE[j];
-                j--;
-            }
-            ACTIVE[j + 1] = EDGE;
-        }
-        let winding = 0;
-        let inside = false;
-        let left = -1;
-        for (let i = 0; i < ACTIVE.length; i++) {
-            const EDGE = ACTIVE[i];
-            const BEFORE = EVEN_ODD ? inside : winding !== 0;
-            if (EVEN_ODD) {
-                inside = !inside;
-            } else {
-                winding += edges[EDGE * EDGE_FLOATS + 4];
-            }
-            const AFTER = EVEN_ODD ? inside : winding !== 0;
-            if (!BEFORE && AFTER) {
-                left = EDGE;
-            } else if (BEFORE && !AFTER && left >= 0) {
-                if (outFloats + 12 > out.length) {
-                    out = T.out = growFloat64(out, outFloats + 12);
-                }
-                const AX = edgeXAt(edges, left, Y0),
-                    BX = edgeXAt(edges, EDGE, Y0),
-                    CX = edgeXAt(edges, EDGE, Y1),
-                    DX = edgeXAt(edges, left, Y1);
-                // Triangles A, B, C and A, C, D of the band trapezoid.
-                out[outFloats] = AX;
-                out[outFloats + 1] = Y0;
-                out[outFloats + 2] = BX;
-                out[outFloats + 3] = Y0;
-                out[outFloats + 4] = CX;
-                out[outFloats + 5] = Y1;
-                out[outFloats + 6] = AX;
-                out[outFloats + 7] = Y0;
-                out[outFloats + 8] = CX;
-                out[outFloats + 9] = Y1;
-                out[outFloats + 10] = DX;
-                out[outFloats + 11] = Y1;
-                outFloats += 12;
-                left = -1;
-            }
-        }
-    }
-    ACTIVE.length = 0;
-    return outFloats / 2;
-}
-function clipContour(points, rule) {
-    if (rule !== 'nonzero' && rule !== 'evenodd') {
-        throw new TypeError('clip rule must be nonzero or evenodd');
-    }
-    if (!(points instanceof Float32Array) && !(points instanceof Float64Array) && !Array.isArray(points)) {
-        throw new TypeError('Clip contour must be a flat numeric array of x/y pairs');
-    }
-    if (points.length % 2) {
-        throw new RangeError('Clip contour needs x/y pairs');
-    }
-    const FLAT = Float32Array.from(points);
-    if (FLAT.some((value) => !Number.isFinite(value))) {
-        throw new TypeError('Clip contour coordinates must be finite');
-    }
-    const COUNT = FLAT.length / 2;
-    if (COUNT > 256) {
-        throw new RangeError('Retained clip contours support at most 256 authored points');
-    }
-    let end = COUNT;
-    if (COUNT > 3 && FLAT[0] === FLAT[(COUNT - 1) * 2] && FLAT[1] === FLAT[(COUNT - 1) * 2 + 1]) {
-        end--;
-    }
-    if (end < 3) {
-        throw new RangeError('Clip contour requires at least three distinct points');
-    }
-    const CONTOUR = Array.from(
-        {
-            length: end,
-        },
-        (_, i) => ({
-            x: FLAT[i * 2],
-            y: FLAT[i * 2 + 1],
-        }),
-    );
-    for (let i = 0; i < end; i++) {
-        const A = CONTOUR[i],
-            B = CONTOUR[(i + 1) % end];
-        if (A.x === B.x && A.y === B.y) {
-            throw new RangeError('Clip contour cannot contain consecutive duplicate points');
-        }
-    }
-    const ORIENT = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x),
-        ON = (a, b, p) =>
-            Math.abs(ORIENT(a, b, p)) < 1e-9 &&
-            p.x >= Math.min(a.x, b.x) - 1e-9 &&
-            p.x <= Math.max(a.x, b.x) + 1e-9 &&
-            p.y >= Math.min(a.y, b.y) - 1e-9 &&
-            p.y <= Math.max(a.y, b.y) + 1e-9;
-    for (let i = 0; i < end; i++) {
-        for (let j = i + 1; j < end; j++) {
-            if (j === i + 1 || (i === 0 && j === end - 1)) {
-                continue;
-            }
-            const A = CONTOUR[i],
-                B = CONTOUR[(i + 1) % end],
-                C = CONTOUR[j],
-                D = CONTOUR[(j + 1) % end],
-                O1 = ORIENT(A, B, C),
-                O2 = ORIENT(A, B, D),
-                O3 = ORIENT(C, D, A),
-                O4 = ORIENT(C, D, B);
-            if ((O1 * O2 < 0 && O3 * O4 < 0) || ON(A, B, C) || ON(A, B, D) || ON(C, D, A) || ON(C, D, B)) {
-                throw new RangeError('Retained clip contours must be simple and non-self-intersecting');
-            }
-        }
-    }
-    let area = 0;
-    for (let i = 0; i < end; i++) {
-        const A = CONTOUR[i],
-            B = CONTOUR[(i + 1) % end];
-        area += A.x * B.y - B.x * A.y;
-    }
-    if (Math.abs(area) < 1e-9) {
-        throw new RangeError('Clip contour area must be nonzero');
-    }
-    const VERTEX_COUNT = tessellate([CONTOUR], rule);
-    if (!VERTEX_COUNT) {
-        throw new RangeError('Clip contour could not be tessellated');
-    }
-    if (VERTEX_COUNT / 3 > 16384) {
-        throw new RangeError('Retained clip tessellation exceeds 16384 triangles');
-    }
-    return {
-        flat: FLAT,
-        triangles: new Float32Array(TESSELLATION.out.subarray(0, VERTEX_COUNT * 2)),
-    };
-}
-function convexContour(contour) {
-    let sign = 0;
-    for (let i = 0; i < contour.length; i++) {
-        const A = contour[i],
-            B = contour[(i + 1) % contour.length],
-            C = contour[(i + 2) % contour.length],
-            CROSS = (B.x - A.x) * (C.y - B.y) - (B.y - A.y) * (C.x - B.x);
-        if (Math.abs(CROSS) < 1e-8) {
-            continue;
-        }
-        const NEXT = Math.sign(CROSS);
-        if (sign && NEXT !== sign) {
-            return false;
-        }
-        sign = NEXT;
-    }
-    return sign !== 0;
-}
 
 /** Ordered vector/path submission over WebGLDevice. The caller owns art, projection and painter order. */
 export class VectorRenderer {
@@ -763,20 +781,20 @@ export class VectorRenderer {
     }
     moveTo(x, y) {
         this._frame();
-        FINITE(x, 'x');
-        FINITE(y, 'y');
-        const P = point(this.matrix, x, y);
+        VectorRendererRules.finite(x, 'x');
+        VectorRendererRules.finite(y, 'y');
+        const P = VectorRendererRules.point(this.matrix, x, y);
         this.path.push([P]);
         this.cursor = this.subpath = P;
     }
     lineTo(x, y) {
         this._frame();
-        FINITE(x, 'x');
-        FINITE(y, 'y');
+        VectorRendererRules.finite(x, 'x');
+        VectorRendererRules.finite(y, 'y');
         if (!this.cursor) {
             return this.moveTo(x, y);
         }
-        const P = point(this.matrix, x, y);
+        const P = VectorRendererRules.point(this.matrix, x, y);
         this.path[this.path.length - 1].push(P);
         this.cursor = P;
     }
@@ -929,10 +947,10 @@ export class VectorRenderer {
             throw new RangeError('clip size must be non-negative');
         }
         const CONTOUR = [
-            point(this.matrix, x, y),
-            point(this.matrix, x + width, y),
-            point(this.matrix, x + width, y + height),
-            point(this.matrix, x, y + height),
+            VectorRendererRules.point(this.matrix, x, y),
+            VectorRendererRules.point(this.matrix, x + width, y),
+            VectorRendererRules.point(this.matrix, x + width, y + height),
+            VectorRendererRules.point(this.matrix, x, y + height),
         ];
         if (width === 0 || height === 0) {
             this._pushClip(CONTOUR);
@@ -945,7 +963,7 @@ export class VectorRenderer {
         if (contour.length > 1024) {
             throw new RangeError('Dynamic convex clips support at most 1024 authored points');
         }
-        if (!convexContour(contour)) {
+        if (!VectorRendererRules.convexContour(contour)) {
             throw new RangeError('clip() accepts convex contours; create a retained ClipPath for concave contours');
         }
         const AREA = contour.reduce(
@@ -1028,7 +1046,7 @@ export class VectorRenderer {
         if (this.clipPaths.size >= 64) {
             throw new RangeError('At most 64 retained ClipPaths may be live');
         }
-        const GEOMETRY = clipContour(points, rule);
+        const GEOMETRY = VectorRendererRules.clipContour(points, rule);
         if (this.clipPathBytes + GEOMETRY.triangles.byteLength > 16 * 1024 * 1024) {
             throw new RangeError('Retained ClipPaths exceed the 16 MiB budget');
         }
@@ -1089,7 +1107,7 @@ export class VectorRenderer {
         if (LOCAL.length !== 6 || Array.from(LOCAL).some((value) => !Number.isFinite(value))) {
             throw new TypeError('ClipPath transform needs six finite values');
         }
-        const MATRIX = compose(this.matrix, LOCAL);
+        const MATRIX = VectorRendererRules.compose(this.matrix, LOCAL);
         if (Math.abs(MATRIX[0] * MATRIX[3] - MATRIX[1] * MATRIX[2]) < 1e-12) {
             throw new RangeError('ClipPath transform must be invertible');
         }
@@ -1240,7 +1258,7 @@ export class VectorRenderer {
         return clipPlanes(this.clips, this.maxClipPlanes).key === BATCH.planeKey;
     }
     _emitTriangle(a, b, c, color, uv = null) {
-        this._emit(a, b, c, rgba(color), uv);
+        this._emit(a, b, c, VectorRendererRules.rgba(color), uv);
     }
     /**
      * Emits one triangle; the caller has validated `color`. Without a clip, uv or gradient (the common case of every
@@ -1397,7 +1415,7 @@ export class VectorRenderer {
     }
     _createPosePipeline() {
         return this.device.createPipeline({
-            vertex: vertexShader(true),
+            vertex: VectorRendererRules.vertexShader(true),
             fragment: fragmentShader(this.maxClipPlanes),
             stride: VERTEX_BYTES,
             attributes: VERTEX_ATTRIBUTES,
@@ -1482,15 +1500,15 @@ export class VectorRenderer {
      */
     drawPrimitive({ matrix, color: colorValue, params }) {
         this._frame();
-        const COLOR = rgba(colorValue);
+        const COLOR = VectorRendererRules.rgba(colorValue);
         if (matrix?.length !== 6 || params?.length !== 4) {
             throw new TypeError('drawPrimitive requires a 6-value matrix and 4 parameters');
         }
         for (let i = 0; i < 6; i++) {
-            FINITE(matrix[i], 'drawPrimitive value');
+            VectorRendererRules.finite(matrix[i], 'drawPrimitive value');
         }
         for (let i = 0; i < 4; i++) {
-            FINITE(params[i], 'drawPrimitive value');
+            VectorRendererRules.finite(params[i], 'drawPrimitive value');
         }
         const M = matrix,
             TEMPLATE = this.paintTemplate;
@@ -1529,7 +1547,7 @@ export class VectorRenderer {
             [1, 1],
             [-1, 1],
         ];
-        const WORLD = CORNERS.map((corner) => point(M, corner[0], corner[1]));
+        const WORLD = CORNERS.map((corner) => VectorRendererRules.point(M, corner[0], corner[1]));
         this._emitTriangle(WORLD[0], WORLD[1], WORLD[2], COLOR, [CORNERS[0], CORNERS[1], CORNERS[2]]);
         this._emitTriangle(WORLD[0], WORLD[2], WORLD[3], COLOR, [CORNERS[0], CORNERS[2], CORNERS[3]]);
     }
@@ -1575,7 +1593,7 @@ export class VectorRenderer {
             CHECK.uvRects = CHECK.localRects = CHECK.matrix = CHECK.color = CHECK.parts = CHECK.pose = null;
         }
         const TINT = this.quadTint,
-            M = composeInto(this.matrix, matrix, this.quadMatrix),
+            M = VectorRendererRules.composeInto(this.matrix, matrix, this.quadMatrix),
             TEMPLATE = this.paintTemplate;
         TINT[0] = normalized.color[0];
         TINT[1] = normalized.color[1];
@@ -1630,10 +1648,10 @@ export class VectorRenderer {
                     continue;
                 }
                 const CORNERS = [
-                    [point(M, LX, LY), [U, V]],
-                    [point(M, LX + LW, LY), [U + UW, V]],
-                    [point(M, LX + LW, LY + LH), [U + UW, V + VH]],
-                    [point(M, LX, LY + LH), [U, V + VH]],
+                    [VectorRendererRules.point(M, LX, LY), [U, V]],
+                    [VectorRendererRules.point(M, LX + LW, LY), [U + UW, V]],
+                    [VectorRendererRules.point(M, LX + LW, LY + LH), [U + UW, V + VH]],
+                    [VectorRendererRules.point(M, LX, LY + LH), [U, V + VH]],
                 ];
                 // The clipped path keeps per-triangle corner arrays; the tint is copied into vertices at once.
                 this._emitTriangle(CORNERS[0][0], CORNERS[1][0], CORNERS[2][0], TINT, [
@@ -1762,8 +1780,8 @@ export class VectorRenderer {
         }
         this._setPaint(this.whiteRegion);
         this.device.stats.pathTessellations++;
-        const COL = rgba(colorValue);
-        this._emitTessellation(tessellate(this.path, rule), COL);
+        const COL = VectorRendererRules.rgba(colorValue);
+        this._emitTessellation(VectorRendererRules.tessellate(this.path, rule), COL);
     }
     fillRadialGradient(gradient) {
         this._frame();
@@ -1784,8 +1802,8 @@ export class VectorRenderer {
             gradient,
         });
         this.device.stats.pathTessellations++;
-        const VERTEX_COUNT = tessellate(this.path, gradient.rule ?? 'nonzero');
-        this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? rgba(gradient.color) : gradient.color);
+        const VERTEX_COUNT = VectorRendererRules.tessellate(this.path, gradient.rule ?? 'nonzero');
+        this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? VectorRendererRules.rgba(gradient.color) : gradient.color);
     }
     fillLinearGradient(gradient) {
         this._frame();
@@ -1800,8 +1818,8 @@ export class VectorRenderer {
             whiteFlash: gradient.whiteFlash,
             gradient,
         });
-        const VERTEX_COUNT = tessellate(this.path, gradient.rule ?? 'nonzero');
-        this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? rgba(gradient.color) : gradient.color);
+        const VERTEX_COUNT = VectorRendererRules.tessellate(this.path, gradient.rule ?? 'nonzero');
+        this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? VectorRendererRules.rgba(gradient.color) : gradient.color);
     }
     /** Emits the triangles the last tessellate() call left in its output buffer. */
     _emitTessellation(vertexCount, color) {
@@ -1845,7 +1863,7 @@ export class VectorRenderer {
         });
         this.device.stats.pathStrokeBuilds++;
         const TRIANGLE = this.triangle;
-        colorValue = rgba(colorValue);
+        colorValue = VectorRendererRules.rgba(colorValue);
         if (!Number.isFinite(width) || width <= 0) {
             throw new RangeError('line width must be positive');
         }
@@ -2068,10 +2086,10 @@ export class VectorRenderer {
         }
         this._setPaint(this.whiteRegion);
         const M = this.matrix,
-            ANCHOR = point(M, points[0][0], points[0][1]);
-        let previous = point(M, points[1][0], points[1][1]);
+            ANCHOR = VectorRendererRules.point(M, points[0][0], points[0][1]);
+        let previous = VectorRendererRules.point(M, points[1][0], points[1][1]);
         for (let i = 2; i < points.length; i++) {
-            const CURRENT = point(M, points[i][0], points[i][1]);
+            const CURRENT = VectorRendererRules.point(M, points[i][0], points[i][1]);
             this._emitTriangle(ANCHOR, previous, CURRENT, colorValue);
             previous = CURRENT;
         }
@@ -2107,16 +2125,16 @@ export class VectorRenderer {
         this._frame();
         this._setPaint(region);
         const A = {
-                ...point(this.matrix, x, y),
+                ...VectorRendererRules.point(this.matrix, x, y),
             },
             B = {
-                ...point(this.matrix, x + width, y),
+                ...VectorRendererRules.point(this.matrix, x + width, y),
             },
             C = {
-                ...point(this.matrix, x + width, y + height),
+                ...VectorRendererRules.point(this.matrix, x + width, y + height),
             },
             D = {
-                ...point(this.matrix, x, y + height),
+                ...VectorRendererRules.point(this.matrix, x, y + height),
             };
         this._emitTriangle(A, B, C, colorValue, [
             [uv.u0, uv.v0],

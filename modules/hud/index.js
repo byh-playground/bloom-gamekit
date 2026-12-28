@@ -1,35 +1,54 @@
-const FINITE = (value, name) => {
-    if (!Number.isFinite(value)) {
-        throw new TypeError(`${name} must be finite`);
+class Hud {
+    static finite(value, name) {
+        if (!Number.isFinite(value)) {
+            throw new TypeError(`${name} must be finite`);
+        }
+        return value;
     }
-    return value;
-};
-/** Shared sampled-pose anchor. Offsets are CSS pixels, independent of world zoom. */
-export function resolveAnchorInto(camera, anchor, out) {
-    const SPACE = anchor.space ?? 'world';
-    if (SPACE === 'world') {
-        camera.worldToScreenInto(anchor.x, anchor.y, anchor.z ?? 0, out);
-    } else if (SPACE === 'screen') {
-        out.x = FINITE(anchor.x, 'x');
-        out.y = FINITE(anchor.y, 'y');
-    } else {
-        throw new RangeError('anchor.space must be world or screen');
+
+    /** Shared sampled-pose anchor. Offsets are CSS pixels, independent of world zoom. */
+    static resolveAnchorInto(camera, anchor, out) {
+        const SPACE = anchor.space ?? 'world';
+        if (SPACE === 'world') {
+            camera.worldToScreenInto(anchor.x, anchor.y, anchor.z ?? 0, out);
+        } else if (SPACE === 'screen') {
+            out.x = Hud.finite(anchor.x, 'x');
+            out.y = Hud.finite(anchor.y, 'y');
+        } else {
+            throw new RangeError('anchor.space must be world or screen');
+        }
+        out.x += Hud.finite(anchor.offsetX ?? 0, 'offsetX');
+        out.y += Hud.finite(anchor.offsetY ?? 0, 'offsetY');
+        const MARGIN = Hud.finite(anchor.margin ?? 0, 'margin');
+        if (MARGIN < 0 || MARGIN * 2 > Math.min(camera.width, camera.height)) {
+            throw new RangeError('margin outside viewport');
+        }
+        out.onScreen =
+            out.x >= MARGIN && out.x <= camera.width - MARGIN && out.y >= MARGIN && out.y <= camera.height - MARGIN;
+        out.visible = anchor.visible !== false && (anchor.clamp === true || out.onScreen);
+        if (anchor.clamp === true) {
+            out.x = Math.max(MARGIN, Math.min(camera.width - MARGIN, out.x));
+            out.y = Math.max(MARGIN, Math.min(camera.height - MARGIN, out.y));
+        }
+        return out;
     }
-    out.x += FINITE(anchor.offsetX ?? 0, 'offsetX');
-    out.y += FINITE(anchor.offsetY ?? 0, 'offsetY');
-    const MARGIN = FINITE(anchor.margin ?? 0, 'margin');
-    if (MARGIN < 0 || MARGIN * 2 > Math.min(camera.width, camera.height)) {
-        throw new RangeError('margin outside viewport');
+
+    /** Canvas/WebGL callers reuse anchor output and choose their own text/shape adapter. */
+    static paintAnchored(camera, anchor, out, paint) {
+        if (typeof paint !== 'function') {
+            throw new TypeError('paint required');
+        }
+        Hud.resolveAnchorInto(camera, anchor, out);
+        if (out.visible) {
+            paint(out);
+        }
+        return out.visible;
     }
-    out.onScreen =
-        out.x >= MARGIN && out.x <= camera.width - MARGIN && out.y >= MARGIN && out.y <= camera.height - MARGIN;
-    out.visible = anchor.visible !== false && (anchor.clamp === true || out.onScreen);
-    if (anchor.clamp === true) {
-        out.x = Math.max(MARGIN, Math.min(camera.width - MARGIN, out.x));
-        out.y = Math.max(MARGIN, Math.min(camera.height - MARGIN, out.y));
-    }
-    return out;
 }
+const RESOLVE_ANCHOR_INTO = Hud.resolveAnchorInto;
+const PAINT_ANCHORED = Hud.paintAnchored;
+export { RESOLVE_ANCHOR_INTO as resolveAnchorInto, PAINT_ANCHORED as paintAnchored };
+
 /** DOM binding updates existing nodes only. Supplied nodes/styles are restored on remove/dispose. */
 export class DOMHud {
     constructor({ camera, root } = {}) {
@@ -67,7 +86,7 @@ export class DOMHud {
             throw new TypeError('DOM element required');
         }
         const POINT = {};
-        resolveAnchorInto(this.camera, anchor, POINT);
+        Hud.resolveAnchorInto(this.camera, anchor, POINT);
         const PREVIOUS = {
             css: element.getAttribute('style'),
             hidden: element.hidden,
@@ -130,14 +149,14 @@ export class DOMHud {
             ...ENTRY.anchor,
             ...anchor,
         };
-        resolveAnchorInto(this.camera, NEXT, ENTRY.point);
+        Hud.resolveAnchorInto(this.camera, NEXT, ENTRY.point);
         ENTRY.anchor = NEXT;
         return this;
     }
     update() {
         this._ready();
         for (const ENTRY of this.entries.values()) {
-            const POINT = resolveAnchorInto(this.camera, ENTRY.anchor, ENTRY.point);
+            const POINT = Hud.resolveAnchorInto(this.camera, ENTRY.anchor, ENTRY.point);
             if (POINT.visible !== ENTRY.visible) {
                 ENTRY.element.hidden = !POINT.visible;
                 ENTRY.visible = POINT.visible;
@@ -195,17 +214,6 @@ export class DOMHud {
         }
         this.disposed = true;
     }
-}
-/** Canvas/WebGL callers reuse anchor output and choose their own text/shape adapter. */
-export function paintAnchored(camera, anchor, out, paint) {
-    if (typeof paint !== 'function') {
-        throw new TypeError('paint required');
-    }
-    resolveAnchorInto(camera, anchor, out);
-    if (out.visible) {
-        paint(out);
-    }
-    return out.visible;
 }
 
 export {

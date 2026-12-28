@@ -1,5 +1,13 @@
 import { replaceShaderChunk } from './shader-chunk.js';
 
+class RigidBatchRules {
+    static requireSkin(geometry) {
+        if (!geometry.getAttribute('skinIndex') || !geometry.getAttribute('skinWeight')) {
+            throw new Error('RigidBatch: geometry에 물체 번호(skinIndex·skinWeight)가 없습니다');
+        }
+    }
+}
+
 const MAIN = 'void main() {';
 const SKIN_BASE = '#include <skinbase_vertex>';
 const EMISSIVE = 'vec3 totalEmissiveRadiance = emissive;';
@@ -47,7 +55,7 @@ export class RigidBatch {
      */
     mesh(geometry, material) {
         const T = this.three;
-        requireSkin(geometry);
+        RigidBatchRules.requireSkin(geometry);
         if (!this.skeleton) {
             this.skeleton = new T.Skeleton(
                 this.bones,
@@ -64,7 +72,7 @@ export class RigidBatch {
 
     /** 메시의 geometry를 바꿉니다(이전 것은 해제). 뼈와 재질은 그대로입니다. */
     setGeometry(mesh, geometry) {
-        requireSkin(geometry);
+        RigidBatchRules.requireSkin(geometry);
         mesh.geometry.dispose();
         mesh.geometry = geometry;
         mesh.boundingBox = mesh.boundingSphere = null;
@@ -113,11 +121,5 @@ export class RigidBatch {
         }
         this.skeleton?.dispose();
         this.root.removeFromParent();
-    }
-}
-
-function requireSkin(geometry) {
-    if (!geometry.getAttribute('skinIndex') || !geometry.getAttribute('skinWeight')) {
-        throw new Error('RigidBatch: geometry에 물체 번호(skinIndex·skinWeight)가 없습니다');
     }
 }

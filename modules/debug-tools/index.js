@@ -1,50 +1,195 @@
+class DebugTools {
+    static bound(value, name, min = 1, max = 100000) {
+        if (!Number.isInteger(value) || value < min || value > max) {
+            throw new RangeError(`${name} outside supported range`);
+        }
+        return value;
+    }
+
+    static field(object, key) {
+        try {
+            return object?.[key];
+        } catch {
+            return undefined;
+        }
+    }
+
+    static diagnosticVisibility(visibility, fatal) {
+        if (visibility !== undefined && !DIAGNOSTIC_VISIBILITIES.has(visibility)) {
+            throw new TypeError('visibility must be log, notice, blocking, or fatal');
+        }
+        // `fatal` predates visibility and remains authoritative for existing consumers.
+        return fatal || visibility === 'fatal' ? 'fatal' : (visibility ?? 'blocking');
+    }
+
+    /** Best-effort text redaction, not a guarantee that a report is safe to publish. Review before sharing. */
+    static redactDiagnostic(value, limit = 1600) {
+        DebugTools.bound(limit, 'limit');
+        const TEXT =
+            typeof value === 'string'
+                ? value
+                : typeof value === 'number' || typeof value === 'boolean'
+                  ? String(value)
+                  : '';
+        return (
+            TEXT.replace(/\{[\s\S]*\}/g, '[structured data omitted]')
+                .replace(
+                    /(?:["']?(?:password|token|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|secret|cookie)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;]+)/gi,
+                    '[redacted]',
+                )
+                .replace(/\b(?:https?|blob|file):[^\r\n)\]<>"']+/gi, '[source]')
+                .replace(/(?:[A-Za-z]:[\\/]|\/(?!\/)[A-Za-z0-9_.~-]+\/)[^\r\n)\]<>"']*/g, '[local source]')
+                .replace(/\b(?:Bearer\s+\S+|sk-[A-Za-z0-9_-]+)/gi, '[redacted]')
+                .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+                // eslint-disable-next-line no-control-regex -- Strip non-printable control characters from diagnostic text.
+                .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+                .slice(0, limit)
+        );
+    }
+
+    static profileName(value) {
+        if (typeof value !== 'string' || !value || value.length > 96) {
+            throw new TypeError('profile stage name must be a non-empty string up to 96 characters');
+        }
+        return DebugTools.redactDiagnostic(value, 96);
+    }
+
+    static profileMeta(value) {
+        if (value === undefined) {
+            return {};
+        }
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new TypeError('profile metadata must be an object');
+        }
+        const ENTRIES = Object.entries(value);
+        if (ENTRIES.length > 8) {
+            throw new RangeError('profile metadata supports up to 8 fields');
+        }
+        const RESULT = {};
+        for (const [KEY, ITEM] of ENTRIES) {
+            if (typeof KEY !== 'string' || !KEY || KEY.length > 48) {
+                throw new TypeError('profile metadata key is invalid');
+            }
+            if (typeof ITEM === 'string') {
+                RESULT[DebugTools.redactDiagnostic(KEY, 48)] = DebugTools.redactDiagnostic(ITEM, 160);
+            } else if (typeof ITEM === 'boolean' || ITEM === null) {
+                RESULT[DebugTools.redactDiagnostic(KEY, 48)] = ITEM;
+            } else if (typeof ITEM === 'number' && Number.isFinite(ITEM)) {
+                RESULT[DebugTools.redactDiagnostic(KEY, 48)] = ITEM;
+            } else {
+                throw new TypeError('profile metadata values must be primitive');
+            }
+        }
+        return RESULT;
+    }
+
+    static profileSummary(values) {
+        if (!values.length) {
+            return {
+                count: 0,
+                totalMs: 0,
+                minMs: 0,
+                maxMs: 0,
+                p50Ms: 0,
+                p95Ms: 0,
+            };
+        }
+        const TOTAL_MS = values.reduce((sum, value) => sum + value, 0);
+        values.sort((a, b) => a - b);
+        return {
+            count: values.length,
+            totalMs: TOTAL_MS,
+            minMs: values[0],
+            maxMs: values[values.length - 1],
+            p50Ms: values[Math.floor((values.length - 1) * 0.5)],
+            p95Ms: values[Math.floor((values.length - 1) * 0.95)],
+        };
+    }
+
+    /** A caller-supplied textarea remains selected if clipboard is denied. Never claims copy success on selection alone. */
+    static async copyDiagnostic(text, { clipboard, textarea } = {}) {
+        if (typeof text !== 'string') {
+            throw new TypeError('text must be string');
+        }
+        if (clipboard?.writeText) {
+            try {
+                await clipboard.writeText(text);
+                return {
+                    copied: true,
+                    method: 'clipboard',
+                };
+            } catch {
+                /* manual selection below */
+            }
+        }
+        if (textarea?.select) {
+            textarea.value = text;
+            textarea.focus();
+            textarea.select();
+            return {
+                copied: false,
+                method: 'selection',
+                text,
+            };
+        }
+        return {
+            copied: false,
+            method: 'text',
+            text,
+        };
+    }
+
+    /** Explicit field selectors expose only chosen comparable values, not an automatic world dump. */
+    static compareStateFields(left, right, fields, { maxDifferences = 100 } = {}) {
+        DebugTools.bound(maxDifferences, 'maxDifferences');
+        if (!Array.isArray(fields)) {
+            throw new TypeError('fields must be array');
+        }
+        const DIFFERENCES = [];
+        let mismatches = 0;
+        for (const FIELD of fields) {
+            if (
+                typeof FIELD?.name !== 'string' ||
+                typeof FIELD?.read !== 'function' ||
+                (FIELD.equal !== undefined && typeof FIELD.equal !== 'function')
+            ) {
+                throw new TypeError('field name/read required');
+            }
+            const A = FIELD.read(left),
+                B = FIELD.read(right),
+                EQUAL = FIELD.equal ? FIELD.equal(A, B) : Object.is(A, B);
+            if (!EQUAL) {
+                mismatches++;
+                if (DIFFERENCES.length < maxDifferences) {
+                    DIFFERENCES.push({
+                        field: DebugTools.redactDiagnostic(FIELD.name, 160),
+                        left: DebugTools.redactDiagnostic(A, 300),
+                        right: DebugTools.redactDiagnostic(B, 300),
+                    });
+                }
+            }
+        }
+        return {
+            equal: mismatches === 0,
+            mismatches,
+            truncated: mismatches > DIFFERENCES.length,
+            differences: DIFFERENCES,
+        };
+    }
+}
+const REDACT_DIAGNOSTIC = DebugTools.redactDiagnostic;
+const COPY_DIAGNOSTIC = DebugTools.copyDiagnostic;
+const COMPARE_STATE_FIELDS = DebugTools.compareStateFields;
+export {
+    REDACT_DIAGNOSTIC as redactDiagnostic,
+    COPY_DIAGNOSTIC as copyDiagnostic,
+    COMPARE_STATE_FIELDS as compareStateFields,
+};
 export { FrameMetrics } from './frame-metrics.js';
 export { installDebugHost } from './debug-host.js';
-const BOUND = (value, name, min = 1, max = 100000) => {
-    if (!Number.isInteger(value) || value < min || value > max) {
-        throw new RangeError(`${name} outside supported range`);
-    }
-    return value;
-};
-const FIELD = (object, key) => {
-    try {
-        return object?.[key];
-    } catch {
-        return undefined;
-    }
-};
+
 const DIAGNOSTIC_VISIBILITIES = new Set(['log', 'notice', 'blocking', 'fatal']);
-const DIAGNOSTIC_VISIBILITY = (visibility, fatal) => {
-    if (visibility !== undefined && !DIAGNOSTIC_VISIBILITIES.has(visibility)) {
-        throw new TypeError('visibility must be log, notice, blocking, or fatal');
-    }
-    // `fatal` predates visibility and remains authoritative for existing consumers.
-    return fatal || visibility === 'fatal' ? 'fatal' : (visibility ?? 'blocking');
-};
-/** Best-effort text redaction, not a guarantee that a report is safe to publish. Review before sharing. */
-export function redactDiagnostic(value, limit = 1600) {
-    BOUND(limit, 'limit');
-    const TEXT =
-        typeof value === 'string'
-            ? value
-            : typeof value === 'number' || typeof value === 'boolean'
-              ? String(value)
-              : '';
-    return (
-        TEXT.replace(/\{[\s\S]*\}/g, '[structured data omitted]')
-            .replace(
-                /(?:["']?(?:password|token|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|secret|cookie)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;]+)/gi,
-                '[redacted]',
-            )
-            .replace(/\b(?:https?|blob|file):[^\r\n)\]<>"']+/gi, '[source]')
-            .replace(/(?:[A-Za-z]:[\\/]|\/(?!\/)[A-Za-z0-9_.~-]+\/)[^\r\n)\]<>"']*/g, '[local source]')
-            .replace(/\b(?:Bearer\s+\S+|sk-[A-Za-z0-9_-]+)/gi, '[redacted]')
-            .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
-            // eslint-disable-next-line no-control-regex -- Strip non-printable control characters from diagnostic text.
-            .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
-            .slice(0, limit)
-    );
-}
+
 /** @typedef {'log'|'notice'|'blocking'|'fatal'} DiagnosticVisibility */
 /**
  * Fixed-capacity local diagnostic ring. No storage, network, game state, or automatic global installation.
@@ -52,13 +197,13 @@ export function redactDiagnostic(value, limit = 1600) {
  */
 export class DiagnosticRing {
     constructor({ capacity = 20, now = () => performance.now(), release = '' } = {}) {
-        BOUND(capacity, 'capacity', 1, 1000);
+        DebugTools.bound(capacity, 'capacity', 1, 1000);
         if (typeof now !== 'function') {
             throw new TypeError('now must be function');
         }
         this.capacity = capacity;
         this.now = now;
-        this.release = redactDiagnostic(release, 160);
+        this.release = DebugTools.redactDiagnostic(release, 160);
         this.records = new Array(capacity);
         this.start = 0;
         this.size = 0;
@@ -89,30 +234,33 @@ export class DiagnosticRing {
         }
         this._busy = true;
         try {
-            const SEVERITY = DIAGNOSTIC_VISIBILITY(visibility, Boolean(fatal));
+            const SEVERITY = DebugTools.diagnosticVisibility(visibility, Boolean(fatal));
             const AT = this.now();
             if (!Number.isFinite(AT)) {
                 throw new TypeError('diagnostic clock must be finite');
             }
             this._lastMs = Math.max(this._lastMs, AT);
             const RECORD = {
-                kind: redactDiagnostic(kind, 64),
+                kind: DebugTools.redactDiagnostic(kind, 64),
                 visibility: SEVERITY,
                 fatal: SEVERITY === 'fatal',
-                origin: redactDiagnostic(origin, 64),
-                message: redactDiagnostic(
-                    typeof error === 'string' ? error : (FIELD(error, 'message') ?? 'Non-text error omitted'),
+                origin: DebugTools.redactDiagnostic(origin, 64),
+                message: DebugTools.redactDiagnostic(
+                    typeof error === 'string'
+                        ? error
+                        : (DebugTools.field(error, 'message') ?? 'Non-text error omitted'),
                     500,
                 ),
-                stack: redactDiagnostic(FIELD(error, 'stack'), 1800),
-                source: redactDiagnostic(source, 160),
+                stack: DebugTools.redactDiagnostic(DebugTools.field(error, 'stack'), 1800),
+                source: DebugTools.redactDiagnostic(source, 160),
                 line: Number.isSafeInteger(line) && line >= 0 ? line : 0,
                 column: Number.isSafeInteger(column) && column >= 0 ? column : 0,
                 workerTimeMs: Number.isFinite(workerTimeMs) && workerTimeMs >= 0 ? workerTimeMs : null,
-                cause: redactDiagnostic(
+                cause: DebugTools.redactDiagnostic(
                     typeof cause === 'string' && cause
                         ? cause
-                        : (FIELD(FIELD(error, 'cause'), 'message') ?? FIELD(error, 'cause')),
+                        : (DebugTools.field(DebugTools.field(error, 'cause'), 'message') ??
+                              DebugTools.field(error, 'cause')),
                     300,
                 ),
                 firstMs: this._lastMs,
@@ -233,62 +381,7 @@ export class DiagnosticRing {
         this.clear();
     }
 }
-const PROFILE_NAME = (value) => {
-    if (typeof value !== 'string' || !value || value.length > 96) {
-        throw new TypeError('profile stage name must be a non-empty string up to 96 characters');
-    }
-    return redactDiagnostic(value, 96);
-};
-const PROFILE_META = (value) => {
-    if (value === undefined) {
-        return {};
-    }
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        throw new TypeError('profile metadata must be an object');
-    }
-    const ENTRIES = Object.entries(value);
-    if (ENTRIES.length > 8) {
-        throw new RangeError('profile metadata supports up to 8 fields');
-    }
-    const RESULT = {};
-    for (const [KEY, ITEM] of ENTRIES) {
-        if (typeof KEY !== 'string' || !KEY || KEY.length > 48) {
-            throw new TypeError('profile metadata key is invalid');
-        }
-        if (typeof ITEM === 'string') {
-            RESULT[redactDiagnostic(KEY, 48)] = redactDiagnostic(ITEM, 160);
-        } else if (typeof ITEM === 'boolean' || ITEM === null) {
-            RESULT[redactDiagnostic(KEY, 48)] = ITEM;
-        } else if (typeof ITEM === 'number' && Number.isFinite(ITEM)) {
-            RESULT[redactDiagnostic(KEY, 48)] = ITEM;
-        } else {
-            throw new TypeError('profile metadata values must be primitive');
-        }
-    }
-    return RESULT;
-};
-const PROFILE_SUMMARY = (values) => {
-    if (!values.length) {
-        return {
-            count: 0,
-            totalMs: 0,
-            minMs: 0,
-            maxMs: 0,
-            p50Ms: 0,
-            p95Ms: 0,
-        };
-    }
-    const TOTAL_MS = values.reduce((sum, value) => sum + value, 0);
-    values.sort((a, b) => a - b);
-    return {
-        count: values.length,
-        totalMs: TOTAL_MS,
-        minMs: values[0],
-        maxMs: values[values.length - 1],
-        p50Ms: values[Math.floor((values.length - 1) * 0.5)],
-        p95Ms: values[Math.floor((values.length - 1) * 0.95)],
-    };
-};
+
 /**
  * Bounded, opt-in synchronous performance samples for local diagnostics.
  * It retains only stage durations/counters and caller-approved primitive metadata;
@@ -296,8 +389,8 @@ const PROFILE_SUMMARY = (values) => {
  */
 export class PerformanceProfiler {
     constructor({ capacity = 120, now = () => performance.now(), maxStages = 64 } = {}) {
-        BOUND(capacity, 'capacity', 1, 1000);
-        BOUND(maxStages, 'maxStages', 1, 256);
+        DebugTools.bound(capacity, 'capacity', 1, 1000);
+        DebugTools.bound(maxStages, 'maxStages', 1, 256);
         if (typeof now !== 'function') {
             throw new TypeError('now must be function');
         }
@@ -335,7 +428,7 @@ export class PerformanceProfiler {
         this.current = {
             sequence: ++this.sequence,
             startedAtMs: AT_MS,
-            meta: PROFILE_META(meta),
+            meta: DebugTools.profileMeta(meta),
             stages: new Map(),
             counts: new Map(),
         };
@@ -345,7 +438,7 @@ export class PerformanceProfiler {
         if (!this.enabled || !this.current) {
             return false;
         }
-        const KEY = PROFILE_NAME(name),
+        const KEY = DebugTools.profileName(name),
             VALUE = Number(durationMs);
         if (!Number.isFinite(VALUE) || VALUE < 0) {
             throw new RangeError('profile duration must be finite and non-negative');
@@ -366,14 +459,14 @@ export class PerformanceProfiler {
         stage.ms += VALUE;
         stage.calls++;
         stage.maxMs = Math.max(stage.maxMs, VALUE);
-        Object.assign(stage.metadata, PROFILE_META(metadata));
+        Object.assign(stage.metadata, DebugTools.profileMeta(metadata));
         return true;
     }
     count(name, value = 1) {
         if (!this.enabled || !this.current) {
             return false;
         }
-        const KEY = PROFILE_NAME(name),
+        const KEY = DebugTools.profileName(name),
             AMOUNT = Number(value);
         if (!Number.isFinite(AMOUNT) || AMOUNT < 0) {
             throw new RangeError('profile count must be finite and non-negative');
@@ -414,7 +507,7 @@ export class PerformanceProfiler {
             durationMs: Math.max(0, ENDED_AT_MS - CURRENT.startedAtMs),
             meta: {
                 ...CURRENT.meta,
-                ...PROFILE_META(meta),
+                ...DebugTools.profileMeta(meta),
             },
             stages: Object.fromEntries(
                 [...CURRENT.stages].map(([name, value]) => [
@@ -446,7 +539,7 @@ export class PerformanceProfiler {
         this.current = null;
     }
     snapshot({ limit = Math.min(30, this.capacity) } = {}) {
-        BOUND(limit, 'limit', 0, this.capacity);
+        DebugTools.bound(limit, 'limit', 0, this.capacity);
         const RETAINED = Array.from(
             {
                 length: this.frameCount,
@@ -490,8 +583,10 @@ export class PerformanceProfiler {
             retainedFrames: this.frameCount,
             frames: FRAMES,
             summary: {
-                frames: PROFILE_SUMMARY(RETAINED.map((frame) => frame.durationMs)),
-                stages: Object.fromEntries([...STAGE_VALUES].map(([name, values]) => [name, PROFILE_SUMMARY(values)])),
+                frames: DebugTools.profileSummary(RETAINED.map((frame) => frame.durationMs)),
+                stages: Object.fromEntries(
+                    [...STAGE_VALUES].map(([name, values]) => [name, DebugTools.profileSummary(values)]),
+                ),
             },
         };
     }
@@ -500,38 +595,7 @@ export class PerformanceProfiler {
         this.clear();
     }
 }
-/** A caller-supplied textarea remains selected if clipboard is denied. Never claims copy success on selection alone. */
-export async function copyDiagnostic(text, { clipboard, textarea } = {}) {
-    if (typeof text !== 'string') {
-        throw new TypeError('text must be string');
-    }
-    if (clipboard?.writeText) {
-        try {
-            await clipboard.writeText(text);
-            return {
-                copied: true,
-                method: 'clipboard',
-            };
-        } catch {
-            /* manual selection below */
-        }
-    }
-    if (textarea?.select) {
-        textarea.value = text;
-        textarea.focus();
-        textarea.select();
-        return {
-            copied: false,
-            method: 'selection',
-            text,
-        };
-    }
-    return {
-        copied: false,
-        method: 'text',
-        text,
-    };
-}
+
 /** Delegates all history/seek ownership to a replay adapter; never retains simulation snapshots. */
 export class ReplayTimeline {
     constructor(adapter) {
@@ -579,41 +643,4 @@ export class ReplayTimeline {
         }
         return this.adapter.setPlaying(playing);
     }
-}
-/** Explicit field selectors expose only chosen comparable values, not an automatic world dump. */
-export function compareStateFields(left, right, fields, { maxDifferences = 100 } = {}) {
-    BOUND(maxDifferences, 'maxDifferences');
-    if (!Array.isArray(fields)) {
-        throw new TypeError('fields must be array');
-    }
-    const DIFFERENCES = [];
-    let mismatches = 0;
-    for (const FIELD of fields) {
-        if (
-            typeof FIELD?.name !== 'string' ||
-            typeof FIELD?.read !== 'function' ||
-            (FIELD.equal !== undefined && typeof FIELD.equal !== 'function')
-        ) {
-            throw new TypeError('field name/read required');
-        }
-        const A = FIELD.read(left),
-            B = FIELD.read(right),
-            EQUAL = FIELD.equal ? FIELD.equal(A, B) : Object.is(A, B);
-        if (!EQUAL) {
-            mismatches++;
-            if (DIFFERENCES.length < maxDifferences) {
-                DIFFERENCES.push({
-                    field: redactDiagnostic(FIELD.name, 160),
-                    left: redactDiagnostic(A, 300),
-                    right: redactDiagnostic(B, 300),
-                });
-            }
-        }
-    }
-    return {
-        equal: mismatches === 0,
-        mismatches,
-        truncated: mismatches > DIFFERENCES.length,
-        differences: DIFFERENCES,
-    };
 }

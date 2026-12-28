@@ -16,26 +16,33 @@ const TYPES = {
 };
 
 // 체크아웃 하나의 저장소 루트를 그대로 내보냅니다. 비교 쪽 체크아웃에서도 그 체크아웃의 dist를 씁니다.
-async function serve(root) {
-    const SERVER = createServer(async (request, response) => {
-        const FILE = resolve(root, '.' + decodeURIComponent(new URL(request.url, 'http://local').pathname));
-        if (!FILE.startsWith(root + sep)) {
-            response.writeHead(403).end();
-            return;
-        }
-        try {
-            const BYTES = await readFile(FILE);
-            response.writeHead(200, { 'content-type': TYPES[extname(FILE)] ?? 'application/octet-stream' });
-            response.end(BYTES);
-        } catch {
-            response.writeHead(404).end();
-        }
-    });
-    await new Promise((done) => SERVER.listen(0, '127.0.0.1', done));
-    return {
-        url: `http://127.0.0.1:${SERVER.address().port}/modules/work-scheduler/examples/index.html`,
-        close: () => new Promise((done) => SERVER.close(done)),
-    };
+async function serve(root, ...args) {
+    return new DebugServer().open(root, ...args);
+}
+class DebugServer {
+    #server;
+    async open(root) {
+        this.#server = createServer(async (request, response) => {
+            const FILE = resolve(root, '.' + decodeURIComponent(new URL(request.url, 'http://local').pathname));
+            if (!FILE.startsWith(root + sep)) {
+                response.writeHead(403).end();
+                return;
+            }
+            try {
+                const BYTES = await readFile(FILE);
+                response.writeHead(200, { 'content-type': TYPES[extname(FILE)] ?? 'application/octet-stream' });
+                response.end(BYTES);
+            } catch {
+                response.writeHead(404).end();
+            }
+        });
+        await new Promise((done) => this.#server.listen(0, '127.0.0.1', done));
+        return {
+            url: `http://127.0.0.1:${this.#server.address().port}/modules/work-scheduler/examples/index.html`,
+            close: this.#close,
+        };
+    }
+    #close = () => new Promise((done) => this.#server.close(done));
 }
 
 const ROOT = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
