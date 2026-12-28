@@ -186,7 +186,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.82.1";
+var VERSION = "0.82.2";
 
 // modules/_rollback-shared/protocol.js
 var RollbackSharedProtocol = class _RollbackSharedProtocol {
@@ -4796,7 +4796,7 @@ var FLOAT_KIND_START = 5;
 var SCRATCH_LIMIT = 8 * 1024 * 1024;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 function createValueCodec(...args) {
-  return new ValueCodec().open(...args);
+  return new ValueCodec(...args);
 }
 var ValueCodec = class {
   #format;
@@ -4811,7 +4811,7 @@ var ValueCodec = class {
   #encoding;
   #stringCache;
   #cachedStringBytes;
-  open({
+  constructor({
     format = "binary",
     maxBytes = 16 * 1024 * 1024,
     maxDepth = 128,
@@ -4844,12 +4844,11 @@ var ValueCodec = class {
     this.#encoding = false;
     this.#stringCache = /* @__PURE__ */ new Map();
     this.#cachedStringBytes = 0;
-    return Object.freeze({
-      format: this.#format,
-      encode: this.#encode,
-      encodeInto: this.#encodeInto,
-      decode: this.#decode
-    });
+    this.format = this.#format;
+    this.encode = this.#encode;
+    this.encodeInto = this.#encodeInto;
+    this.decode = this.#decode;
+    Object.freeze(this);
   }
   #keysOf(value) {
     const KEYS = Object.keys(value);
@@ -5325,12 +5324,10 @@ var RoomSessionRules = class {
   static idValid(id) {
     return typeof id === "string" && id.length > 0 && id.length <= 128;
   }
-  /** A membership boundary composes fixed-roster sessions, never game worlds. */
-  static createRoomSession(options) {
-    return new RoomSession(options);
-  }
 };
-var CREATE_ROOM_SESSION = RoomSessionRules.createRoomSession;
+function createRoomSession(options) {
+  return new RoomSession(options);
+}
 var ROOM_MAGIC = 827477316;
 var WIRE_HEADER = 24;
 var MAX_EPOCH = 65534;
@@ -7153,7 +7150,7 @@ export {
   RoomSession,
   VERSION,
   createBootstrapReplay,
-  CREATE_ROOM_SESSION as createRoomSession,
+  createRoomSession,
   CREATE_SESSION as createSession,
   PROFILES as profiles
 };

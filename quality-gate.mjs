@@ -177,17 +177,20 @@ var PHASES = ["early", "jam", "late"];
 var STATUS_LABEL = { pass: "통과", fail: "실패", unmeasured: "미측정", error: "오류" };
 
 // modules/quality/capture-sort.js
-var CaptureSort = class _CaptureSort {
-  static seededRandom(seed) {
-    let state = seed >>> 0 || 1;
-    return () => {
-      state = state + 1831565813 >>> 0;
-      let t = state;
-      t = Math.imul(t ^ t >>> 15, t | 1);
-      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
-      return ((t ^ t >>> 14) >>> 0) / 4294967296;
-    };
+var CaptureRandom = class {
+  #state;
+  constructor(seed) {
+    this.#state = seed >>> 0 || 1;
   }
+  next() {
+    this.#state = this.#state + 1831565813 >>> 0;
+    let t = this.#state;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+};
+var CaptureSort = class _CaptureSort {
   static validateCaptures(captures) {
     if (!Array.isArray(captures) || captures.length < 2) {
       throw new TypeError("captures는 진행도 캡처 2개 이상의 배열이어야 합니다");
@@ -207,12 +210,12 @@ var CaptureSort = class _CaptureSort {
   /** 진행도 순 캡처를 시드 고정으로 섞은 id 순서를 낸다. 원래 순서 그대로는 내지 않는다. */
   static shuffleCaptures(captures, seed) {
     const SORTED = _CaptureSort.validateCaptures(captures);
-    const RANDOM = _CaptureSort.seededRandom(seed);
+    const RANDOM = new CaptureRandom(seed);
     const IDS = SORTED.map((capture) => capture.id);
     for (let attempt = 0; attempt < 16; attempt++) {
       const SHUFFLED = [...IDS];
       for (let i = SHUFFLED.length - 1; i > 0; i--) {
-        const J = Math.floor(RANDOM() * (i + 1));
+        const J = Math.floor(RANDOM.next() * (i + 1));
         [SHUFFLED[i], SHUFFLED[J]] = [SHUFFLED[J], SHUFFLED[i]];
       }
       if (SHUFFLED.some((id, index) => id !== IDS[index])) {
@@ -719,22 +722,20 @@ var FAMILIES = ["motion", "contact", "transfer", "dynamics"];
 var MAX_REASON = 16;
 var FINITE = Number.isFinite;
 function finding(name, ...args) {
-  return new MotionFinding().open(name, ...args);
+  return new MotionFinding(name, ...args);
 }
 var MotionFinding = class {
   #row;
   #fail;
   #missing;
-  open(name) {
+  constructor(name) {
     this.#row = { name, status: "unmeasured", samples: 0, issues: [] };
     this.#fail = false;
     this.#missing = false;
-    return {
-      row: this.#row,
-      observe: this.#observe,
-      issue: this.#issue,
-      finish: this.#finish
-    };
+    this.row = this.#row;
+    this.observe = this.#observe;
+    this.issue = this.#issue;
+    this.finish = this.#finish;
   }
   #observe = () => {
     this.#row.samples++;

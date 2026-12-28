@@ -142,7 +142,7 @@ var BED_FILTERS = ["lowpass", "bandpass", "highpass"];
 var EQ_TYPES = ["lowshelf", "highshelf", "peaking", "notch"];
 var MAX_DETUNE_CENTS = 2400;
 function renderSound(context, destination, recipe, buffer, ...args) {
-  return new SoundVoice().open(context, destination, recipe, buffer, ...args);
+  return new SoundVoice(context, destination, recipe, buffer, ...args);
 }
 var SoundVoice = class {
   #context;
@@ -151,7 +151,7 @@ var SoundVoice = class {
   #panner;
   #remaining;
   #finished;
-  open(context, destination, recipe, buffer, {
+  constructor(context, destination, recipe, buffer, {
     at = context.currentTime,
     scale = 1,
     onEnded = () => {
@@ -225,9 +225,7 @@ var SoundVoice = class {
         gain: GAIN
       });
     }
-    return {
-      stop: this.#stop
-    };
+    this.stop = this.#stop;
   }
   #finish() {
     if (--this.#remaining === 0 && !this.#finished) {
@@ -248,7 +246,7 @@ var SoundVoice = class {
   };
 };
 function renderBed(context, destination, recipe, buffer, ...args) {
-  return new AudioBed().open(context, destination, recipe, buffer, ...args);
+  return new AudioBed(context, destination, recipe, buffer, ...args);
 }
 var AudioBed = class {
   #context;
@@ -258,7 +256,7 @@ var AudioBed = class {
   #amount;
   #factor;
   #stopped;
-  open(context, destination, recipe, buffer, { at = context.currentTime, scale = 1, level = 1, fadeMs = 0, buffers = /* @__PURE__ */ new Map(), onEnded = () => {
+  constructor(context, destination, recipe, buffer, { at = context.currentTime, scale = 1, level = 1, fadeMs = 0, buffers = /* @__PURE__ */ new Map(), onEnded = () => {
   } } = {}) {
     this.#context = context;
     AudioSynthesis.validateBed(recipe);
@@ -368,15 +366,10 @@ var AudioBed = class {
         }
       };
     }
-    return {
-      /** Target level 0..1 (times the category volume), reached in rampMs. */
-      setLevel: this.#setLevel,
-      /** Raises the bed by boost (1 = twice as loud) over attackMs and settles back over releaseMs. */
-      swell: this.#swellAction,
-      /** The category volume changed: keep the requested level but rescale. */
-      setScale: this.#setScale,
-      stop: this.#stop
-    };
+    this.setLevel = this.#setLevel;
+    this.swell = this.#swellAction;
+    this.setScale = this.#setScale;
+    this.stop = this.#stop;
   }
   #setLevel = (value, rampMs = 0) => {
     if (this.#stopped || !Number.isFinite(value)) {

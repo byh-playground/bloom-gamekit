@@ -1744,7 +1744,7 @@ var COEFFICIENT_CACHE = /* @__PURE__ */ new Map([
   [0, 0],
   [1, 1]
 ]);
-var PseudoRandomDistribution = class {
+var PseudoRandomDistribution = class _PseudoRandomDistribution {
   #coefficient = 0;
   #distribution = null;
   #conditionedDistribution = null;
@@ -1950,112 +1950,142 @@ var PseudoRandomDistribution = class {
     return includeProgress ? { trialsConsumed: draws - remaining, successes, unitsUsed } : successes;
   }
   #createRollJobCursor(progress) {
-    const TOKEN = {};
-    this.#activeJob = TOKEN;
-    const TOTAL_TRIALS = progress.totalTrials;
-    let processedTrials = progress.processedTrials;
-    let remainingTrials = progress.remainingTrials;
-    let successes = progress.successes;
-    let closed = false;
-    let terminalStepPending = remainingTrials === 0;
-    let finalState = null;
-    const MAKE_STATE = () => Object.freeze({
-      version: 1,
-      totalTrials: TOTAL_TRIALS,
-      processedTrials,
-      remainingTrials,
-      successes,
-      distributionState: this.#captureState(),
-      rngState: PseudoRandomDistributionRules.captureRandomState(this.#rng)
-    });
-    const ASSERT_ACTIVE = () => {
-      this.#assertOpen();
-      if (closed || this.#activeJob !== TOKEN) {
+    const JOB = new _PseudoRandomDistribution.#RollJob(this, progress);
+    if (!JOB.done) {
+      this.#activeJob = JOB;
+    }
+    return JOB;
+  }
+  // PRD의 난수·분포를 복제하지 않고 진행 중인 작업 하나만 접근합니다.
+  static #RollJob = class RollJob {
+    #owner;
+    #totalTrials;
+    #processedTrials;
+    #remainingTrials;
+    #successes;
+    #disposed = false;
+    #terminalStepPending;
+    #finalState = null;
+    // 기존 열거 가능한 진행 속성을 유지하며 getter 구현은 작업 간에 공유합니다.
+    static #counters = {
+      done: {
+        enumerable: true,
+        get() {
+          return this.#remainingTrials === 0;
+        }
+      },
+      processedTrials: {
+        enumerable: true,
+        get() {
+          return this.#processedTrials;
+        }
+      },
+      remainingTrials: {
+        enumerable: true,
+        get() {
+          return this.#remainingTrials;
+        }
+      },
+      successes: {
+        enumerable: true,
+        get() {
+          return this.#successes;
+        }
+      }
+    };
+    constructor(owner, progress) {
+      this.#owner = owner;
+      this.#totalTrials = progress.totalTrials;
+      this.#processedTrials = progress.processedTrials;
+      this.#remainingTrials = progress.remainingTrials;
+      this.#successes = progress.successes;
+      this.#terminalStepPending = this.#remainingTrials === 0;
+      if (this.#terminalStepPending) {
+        this.#finish();
+      }
+      Object.defineProperties(this, RollJob.#counters);
+      Object.freeze(this);
+    }
+    #snapshot() {
+      return Object.freeze({
+        version: 1,
+        totalTrials: this.#totalTrials,
+        processedTrials: this.#processedTrials,
+        remainingTrials: this.#remainingTrials,
+        successes: this.#successes,
+        distributionState: this.#owner.#captureState(),
+        rngState: PseudoRandomDistributionRules.captureRandomState(this.#owner.#rng)
+      });
+    }
+    #assertLive() {
+      if (this.#disposed) {
+        throw new Error("PseudoRandomDistribution job is disposed");
+      }
+    }
+    #assertActive() {
+      this.#owner?.#assertOpen();
+      if (this.#owner?.#activeJob !== this) {
         throw new Error("PseudoRandomDistribution job is no longer active");
       }
-    };
-    const RELEASE = () => {
-      if (this.#activeJob === TOKEN) {
-        this.#activeJob = null;
-      }
-    };
-    const FINISH = () => {
-      RELEASE();
-      finalState = MAKE_STATE();
-    };
-    if (remainingTrials === 0) {
-      FINISH();
     }
-    return Object.freeze({
-      step: (maxUnits) => {
-        if (closed) {
-          throw new Error("PseudoRandomDistribution job is disposed");
-        }
-        INTEGER(maxUnits, "maxUnits", 1, MAX_SAFE_INTEGER);
-        if (remainingTrials === 0) {
-          const UNITS_USED = terminalStepPending ? 1 : 0;
-          terminalStepPending = false;
-          return Object.freeze({
-            done: true,
-            unitsUsed: UNITS_USED,
-            processedTrials,
-            remainingTrials,
-            successes
-          });
-        }
-        ASSERT_ACTIVE();
-        const RESULT = this.#consumeTrials(remainingTrials, maxUnits, true);
-        if (RESULT.trialsConsumed < 1 || RESULT.unitsUsed < 1) {
-          throw new Error("PseudoRandomDistribution job step made no progress");
-        }
-        processedTrials += RESULT.trialsConsumed;
-        remainingTrials -= RESULT.trialsConsumed;
-        successes += RESULT.successes;
-        const DONE = remainingTrials === 0;
-        if (DONE) {
-          terminalStepPending = false;
-          FINISH();
-        }
-        return Object.freeze({
-          done: DONE,
-          unitsUsed: RESULT.unitsUsed,
-          processedTrials,
-          remainingTrials,
-          successes
-        });
-      },
-      capture: () => {
-        if (closed) {
-          throw new Error("PseudoRandomDistribution job is disposed");
-        }
-        if (finalState) {
-          return finalState;
-        }
-        ASSERT_ACTIVE();
-        return MAKE_STATE();
-      },
-      dispose: () => {
-        if (closed) {
-          return;
-        }
-        RELEASE();
-        closed = true;
-        finalState = null;
-      },
-      get done() {
-        return remainingTrials === 0;
-      },
-      get processedTrials() {
-        return processedTrials;
-      },
-      get remainingTrials() {
-        return remainingTrials;
-      },
-      get successes() {
-        return successes;
+    #release() {
+      if (this.#owner?.#activeJob === this) {
+        this.#owner.#activeJob = null;
       }
-    });
-  }
+      this.#owner = null;
+    }
+    #finish() {
+      try {
+        this.#finalState = this.#snapshot();
+      } finally {
+        this.#release();
+      }
+    }
+    #progress(unitsUsed) {
+      return Object.freeze({
+        done: this.#remainingTrials === 0,
+        unitsUsed,
+        processedTrials: this.#processedTrials,
+        remainingTrials: this.#remainingTrials,
+        successes: this.#successes
+      });
+    }
+    // 스케줄러에 메서드만 넘겨도 동일한 작업을 재개합니다.
+    step = (maxUnits) => {
+      this.#assertLive();
+      INTEGER(maxUnits, "maxUnits", 1, MAX_SAFE_INTEGER);
+      if (this.#remainingTrials === 0) {
+        const UNITS_USED = this.#terminalStepPending ? 1 : 0;
+        this.#terminalStepPending = false;
+        return this.#progress(UNITS_USED);
+      }
+      this.#assertActive();
+      const RESULT = this.#owner.#consumeTrials(this.#remainingTrials, maxUnits, true);
+      if (RESULT.trialsConsumed < 1 || RESULT.unitsUsed < 1) {
+        throw new Error("PseudoRandomDistribution job step made no progress");
+      }
+      this.#processedTrials += RESULT.trialsConsumed;
+      this.#remainingTrials -= RESULT.trialsConsumed;
+      this.#successes += RESULT.successes;
+      if (this.#remainingTrials === 0) {
+        this.#finish();
+      }
+      return this.#progress(RESULT.unitsUsed);
+    };
+    capture = () => {
+      this.#assertLive();
+      if (this.#finalState) {
+        return this.#finalState;
+      }
+      this.#assertActive();
+      return this.#snapshot();
+    };
+    dispose = () => {
+      this.#release();
+      this.#disposed = true;
+      this.#finalState = null;
+    };
+  };
   #captureState() {
     return Object.freeze({
       version: 1,
@@ -2133,7 +2163,7 @@ var FLOAT_KIND_START = 5;
 var SCRATCH_LIMIT = 8 * 1024 * 1024;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 function createValueCodec(...args) {
-  return new ValueCodec().open(...args);
+  return new ValueCodec(...args);
 }
 var ValueCodec = class {
   #format;
@@ -2148,7 +2178,7 @@ var ValueCodec = class {
   #encoding;
   #stringCache;
   #cachedStringBytes;
-  open({
+  constructor({
     format = "binary",
     maxBytes = 16 * 1024 * 1024,
     maxDepth = 128,
@@ -2181,12 +2211,11 @@ var ValueCodec = class {
     this.#encoding = false;
     this.#stringCache = /* @__PURE__ */ new Map();
     this.#cachedStringBytes = 0;
-    return Object.freeze({
-      format: this.#format,
-      encode: this.#encode,
-      encodeInto: this.#encodeInto,
-      decode: this.#decode
-    });
+    this.format = this.#format;
+    this.encode = this.#encode;
+    this.encodeInto = this.#encodeInto;
+    this.decode = this.#decode;
+    Object.freeze(this);
   }
   #keysOf(value) {
     const KEYS = Object.keys(value);
@@ -3338,60 +3367,31 @@ var TickTimeRules = class {
 };
 var STEP = 1e3;
 function tickTime(...args) {
-  return new TickTime().open(...args);
+  return new TickTime(...args);
 }
 var TickTime = class {
   #tickRate;
-  open({ tickRate } = {}) {
+  constructor({ tickRate } = {}) {
     this.#tickRate = tickRate;
     if (!Number.isSafeInteger(this.#tickRate) || this.#tickRate <= 0) {
       throw new RangeError("tickRate must be a positive integer");
     }
-    return Object.freeze({
-      tickRate: this.#tickRate,
-      /** 한 틱의 ms(1000 / tickRate, 소수 가능). 표시·보간 전용이며 시뮬레이션 판정에 쓰지 않습니다. */
-      stepMs: STEP / this.#tickRate,
-      /**
-       * 주기 누적값을 한 틱 진행하고 새 누적값을 돌려줍니다. 이번 틱에 주기가 n번 들어가면 `fn(arg)`를 n번 부릅니다.
-       * 처음 누적값은 0이고, 0에서 시작하면 첫 실행은 periodMs가 지난 첫 틱입니다.
-       */
-      every: this.#everyAction,
-      /** `every`와 같은 누적값을 돌려주되 이번 틱에 여러 번 들어가도 `fn(arg)`는 한 번만 부릅니다(최신 상태만 필요한 갱신). */
-      everyOnce: this.#everyOnce,
-      /** 이번 틱에 주기가 몇 번 들어가는지. 같은 틱의 `every(acc, periodMs)`보다 먼저 부릅니다. */
-      fires: this.#fires,
-      /**
-       * 조건이 맞을 때만 쓰는 쿨다운(게이지)을 한 틱 채웁니다. `charged`면 쓸 수 있고, 쓰면 `spend`가 주기만큼 빼며
-       * **넘친 시간은 다음 쿨다운으로 이월**합니다. 틱 경계 때문에 쿨다운이 늘 올림되는 것(650ms가 700ms가 되는 것)을 막아
-       * 평균 주기가 periodMs로 유지됩니다. 오래 기다려도 쌓이는 이월은 한 틱 미만으로 제한됩니다(몰아서 쓰는 일이 없음).
-       * 처음 값은 0이고, 0에서 시작하면 periodMs가 지난 첫 틱에 `charged`가 됩니다.
-       */
-      charge: this.#charge,
-      /** `charge`한 값이 한 주기 이상인지(쓸 수 있는지). */
-      charged: this.#charged,
-      /** 한 주기를 쓰고 남은 값(이월)을 돌려줍니다. 아직 `charged`가 아니면 RangeError입니다. */
-      spend: this.#spend,
-      /** 지속·지연·쿨다운을 시작한 "남은 시간" 값. 0ms는 이미 끝난 값(0)입니다. */
-      start: this.#start,
-      /**
-       * 남은 시간을 한 틱 줄입니다(0에서 멈춤). 이번 틱에 0이 되면 `fn(arg)`를 한 번 부릅니다.
-       * 끝난 값(0)은 그대로 0이라 매 틱 불러도 됩니다. 넘친 부분은 버립니다(반복 주기는 `every`).
-       */
-      advance: this.#advance,
-      /** 끝났거나 시작하지 않은 값인지(쿨다운이면 "다시 쓸 수 있음"). */
-      done: this.#done,
-      /** 남은 ms(소수 가능). 표시 전용. */
-      remainingMs: this.#remainingMs,
-      /** 시작한 길이 `totalMs` 중 지난 ms(소수 가능, 0~totalMs). 표시 전용. */
-      elapsedMs: this.#elapsedMs,
-      /**
-       * ms를 덮는 최소 틱 개수(올림). 틱 개수를 요구하는 외부 API·프로토콜 경계에서 한 번만 씁니다.
-       * 0번 틱(시각 0)부터 세면 ms 시각을 지난 첫 틱 번호와 같습니다.
-       */
-      ceilTicks: this.#ceilTicks,
-      /** 틱 번호의 경과 ms(소수 가능). 표시 전용. */
-      tickToMs: this.#tickToMs
-    });
+    this.tickRate = this.#tickRate;
+    this.stepMs = STEP / this.#tickRate;
+    this.every = this.#everyAction;
+    this.everyOnce = this.#everyOnce;
+    this.fires = this.#fires;
+    this.charge = this.#charge;
+    this.charged = this.#charged;
+    this.spend = this.#spend;
+    this.start = this.#start;
+    this.advance = this.#advance;
+    this.done = this.#done;
+    this.remainingMs = this.#remainingMs;
+    this.elapsedMs = this.#elapsedMs;
+    this.ceilTicks = this.#ceilTicks;
+    this.tickToMs = this.#tickToMs;
+    Object.freeze(this);
   }
   #units(ms, name) {
     const VALUE = ms * this.#tickRate;

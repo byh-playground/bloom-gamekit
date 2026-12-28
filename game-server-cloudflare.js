@@ -1,6 +1,6 @@
 // modules/game-server/relay-runtime.js
 function createRelayRuntime(...args) {
-  return new RelayRuntime().open(...args);
+  return new RelayRuntime(...args);
 }
 var RelayRuntime = class {
   #createCore;
@@ -11,7 +11,7 @@ var RelayRuntime = class {
   #core;
   #timer;
   #closed;
-  open({ createCore, tickMs, onError = () => {
+  constructor({ createCore, tickMs, onError = () => {
   }, schedule = setInterval, cancel = clearInterval } = {}) {
     this.#createCore = createCore;
     this.#tickMs = tickMs;
@@ -24,11 +24,9 @@ var RelayRuntime = class {
     this.#core = null;
     this.#timer = null;
     this.#closed = false;
-    return {
-      connect: this.#connect,
-      inspect: this.#getCore,
-      close: this.#close
-    };
+    this.connect = this.#connect;
+    this.inspect = this.#getCore;
+    this.close = this.#close;
   }
   #stopTimer() {
     if (this.#timer !== null) {

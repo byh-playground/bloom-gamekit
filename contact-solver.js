@@ -1043,7 +1043,7 @@ var UniformGrid = class {
     }
     return this.#used;
   }
-  /** 담긴 항목을 모두 비웁니다. 사용한 칸만 비우고 버킷 배열은 재사용합니다. */
+  /** 담긴 항목을 모두 비웁니다. 사용한 칸만 비우고 저장소는 재사용합니다. */
   clear() {
     if (this.#plain) {
       const USED2 = this.#used;

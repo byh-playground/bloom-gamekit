@@ -1971,13 +1971,13 @@ var SDP_LIMIT = 100 * 1024;
 var SESSION_ID = /^[0-9a-f]{32}$/;
 var CHANNEL_LABELS = ["inputs", "control", "app"];
 function createMemoryIdentity(...args) {
-  return new MemoryIdentity().open(...args);
+  return new MemoryIdentity(...args);
 }
 var MemoryIdentity = class {
   #secret;
   #id;
   #released;
-  open() {
+  constructor() {
     this.#secret = new Uint8Array(32);
     let valid = false;
     for (let attempt = 0; attempt < 16 && !valid; attempt++) {
@@ -1990,12 +1990,9 @@ var MemoryIdentity = class {
     }
     this.#id = NOSTR_TO_HEX(NOSTR_PUBLIC_KEY(this.#secret));
     this.#released = false;
-    return {
-      id: this.#id,
-      // 전달자가 닫힐 때 부르는 close는 키를 지우지 않습니다. 키는 방이 닫힐 때만 지웁니다.
-      capability: this.#capability,
-      release: this.#release
-    };
+    this.id = this.#id;
+    this.capability = this.#capability;
+    this.release = this.#release;
   }
   #capability = () => {
     const OWNER = this;

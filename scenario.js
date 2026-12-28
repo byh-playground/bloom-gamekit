@@ -1657,22 +1657,20 @@ var MountHandle = class {
   };
 };
 function createPresentationSignal(onPresent, ...args) {
-  return new PresentationSignal().open(onPresent, ...args);
+  return new PresentationSignal(onPresent, ...args);
 }
 var PresentationSignal = class {
   #onPresent;
   #resolve;
   #presented;
-  open(onPresent) {
+  constructor(onPresent) {
     this.#onPresent = onPresent;
     this.#presented = new Promise((resolvePresentation) => {
       this.#resolve = resolvePresentation;
     });
-    return {
-      presented: this.#presented,
-      present: this.#present,
-      finish: this.#finish
-    };
+    this.presented = this.#presented;
+    this.present = this.#present;
+    this.finish = this.#finish;
   }
   #present = () => (0, this.#onPresent)?.();
   #finish = (value) => {

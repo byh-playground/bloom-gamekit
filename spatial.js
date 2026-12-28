@@ -175,7 +175,7 @@ var UniformGrid = class {
     }
     return this.#used;
   }
-  /** 담긴 항목을 모두 비웁니다. 사용한 칸만 비우고 버킷 배열은 재사용합니다. */
+  /** 담긴 항목을 모두 비웁니다. 사용한 칸만 비우고 저장소는 재사용합니다. */
   clear() {
     if (this.#plain) {
       const USED2 = this.#used;
@@ -908,6 +908,46 @@ var UniformGrid = class {
     }
   }
 };
+var BoundsIndices = class {
+  values = new Uint32Array(4);
+  length = 0;
+  push(id) {
+    if (this.length === this.values.length) {
+      const NEXT = new Uint32Array(this.length * 2);
+      NEXT.set(this.values);
+      this.values = NEXT;
+    }
+    this.values[this.length++] = id;
+  }
+};
+var BoundsBuckets = class {
+  ids = new Uint32Array(64);
+  next = new Uint32Array(64);
+  #size = 0;
+  clear() {
+    this.#size = 0;
+  }
+  push(tails, key, id) {
+    const SLOT = this.#size + 1;
+    if (SLOT === this.ids.length) {
+      const IDS = new Uint32Array(SLOT * 2), NEXT = new Uint32Array(SLOT * 2);
+      IDS.set(this.ids);
+      NEXT.set(this.next);
+      this.ids = IDS;
+      this.next = NEXT;
+    }
+    this.#size = SLOT;
+    this.ids[SLOT] = id;
+    const TAIL = tails[key];
+    if (TAIL) {
+      this.next[SLOT] = this.next[TAIL];
+      this.next[TAIL] = SLOT;
+    } else {
+      this.next[SLOT] = SLOT;
+    }
+    tails[key] = SLOT;
+  }
+};
 var BoundsGrid = class {
   cellSize;
   width;
@@ -923,13 +963,11 @@ var BoundsGrid = class {
   #maxRow;
   #cells;
   #viewCells;
-  #used = [];
-  #touched;
-  #ordered = [];
+  #used = new BoundsIndices();
+  #buckets = new BoundsBuckets();
+  #ordered = new BoundsIndices();
   #viewOrdered;
-  #overflow = [];
-  #viewOverflow;
-  #lists = [];
+  #tails;
   #cursors;
   #capacity = 0;
   #minX = null;
@@ -962,37 +1000,31 @@ var BoundsGrid = class {
     this.cellTotal = LAYOUT.cols * LAYOUT.rows;
     this.#maxCol = this.cols - 1;
     this.#maxRow = this.rows - 1;
-    this.#cells = new Array(this.cellTotal);
-    this.#touched = new Uint8Array(this.cellTotal);
-    this.#viewCells = Array.from({ length: this.views }, () => new Array(this.cellTotal));
-    this.#viewOrdered = Array.from({ length: this.views }, () => []);
-    this.#viewOverflow = Array.from({ length: this.views }, () => []);
-    this.#cursors = new Int32Array(this.maxCells + 1);
+    this.#cells = new Uint32Array(this.cellTotal + 1);
+    this.#viewCells = Array.from({ length: this.views }, () => new Uint32Array(this.cellTotal + 1));
+    this.#viewOrdered = Array.from({ length: this.views }, () => new BoundsIndices());
+    this.#tails = new Uint32Array(this.maxCells + 1);
+    this.#cursors = new Uint32Array(this.maxCells + 1);
   }
   /** 지금까지 넣은 항목 수입니다. */
   get size() {
     return this.#ordered.length;
   }
-  /** 모두 비웁니다. 사용한 칸만 비우고 버킷 배열은 재사용합니다. */
+  /** 모두 비웁니다. 사용한 칸만 비우고 저장소는 재사용합니다. */
   clear() {
     const USED = this.#used;
     for (let i = 0; i < USED.length; i++) {
-      const KEY = USED[i];
-      this.#cells[KEY].length = 0;
-      this.#touched[KEY] = 0;
+      const KEY = USED.values[i];
+      this.#cells[KEY] = 0;
       for (let v = 0; v < this.views; v++) {
-        const BUCKET = this.#viewCells[v][KEY];
-        if (BUCKET !== void 0) {
-          BUCKET.length = 0;
-        }
+        this.#viewCells[v][KEY] = 0;
       }
     }
     USED.length = 0;
     this.#ordered.length = 0;
-    this.#overflow.length = 0;
+    this.#buckets.clear();
     for (let v = 0; v < this.views; v++) {
       this.#viewOrdered[v].length = 0;
-      this.#viewOverflow[v].length = 0;
     }
   }
   /**
@@ -1023,35 +1055,23 @@ var BoundsGrid = class {
     }
     const X0 = this.#cellX(minX), X1 = this.#cellX(maxX), Y0 = this.#cellY(minY), Y1 = this.#cellY(maxY);
     if ((X1 - X0 + 1) * (Y1 - Y0 + 1) > this.maxCells) {
-      this.#overflow.push(id);
-      for (let v = 0; v < VIEWS; v++) {
-        if ((viewMask & 1 << v) !== 0) {
-          this.#viewOverflow[v].push(id);
-        }
-      }
+      this.#append(this.cellTotal, id, viewMask);
       return;
     }
     for (let y = Y0; y <= Y1; y++) {
       for (let x = X0; x <= X1; x++) {
-        const KEY = y * this.cols + x;
-        let bucket = this.#cells[KEY];
-        if (bucket === void 0) {
-          bucket = this.#cells[KEY] = [];
-        }
-        if (this.#touched[KEY] === 0) {
-          this.#touched[KEY] = 1;
-          this.#used.push(KEY);
-        }
-        bucket.push(id);
-        for (let v = 0; v < VIEWS; v++) {
-          if ((viewMask & 1 << v) !== 0) {
-            let viewBucket = this.#viewCells[v][KEY];
-            if (viewBucket === void 0) {
-              viewBucket = this.#viewCells[v][KEY] = [];
-            }
-            viewBucket.push(id);
-          }
-        }
+        this.#append(y * this.cols + x, id, viewMask);
+      }
+    }
+  }
+  #append(key, id, viewMask) {
+    if (!this.#cells[key]) {
+      this.#used.push(key);
+    }
+    this.#buckets.push(this.#cells, key, id);
+    for (let v = 0; v < this.views; v++) {
+      if ((viewMask & 1 << v) !== 0) {
+        this.#buckets.push(this.#viewCells[v], key, id);
       }
     }
   }
@@ -1068,32 +1088,34 @@ var BoundsGrid = class {
     const ORDERED = view < 0 ? this.#ordered : this.#viewOrdered[view], X0 = this.#cellX(minX), X1 = this.#cellX(maxX), Y0 = this.#cellY(minY), Y1 = this.#cellY(maxY);
     if ((X1 - X0 + 1) * (Y1 - Y0 + 1) > this.maxCells) {
       for (let k = 0; k < ORDERED.length; k++) {
-        this.#accept(ORDERED[k], minX, minY, maxX, maxY, out, afterId);
+        this.#accept(ORDERED.values[k], minX, minY, maxX, maxY, out, afterId);
       }
       return out;
     }
-    const BUCKETS = view < 0 ? this.#cells : this.#viewCells[view], OVERFLOW = view < 0 ? this.#overflow : this.#viewOverflow[view], LISTS = this.#lists, CURSORS = this.#cursors, RANK = this.#rank;
-    LISTS.length = 0;
+    const BUCKETS = view < 0 ? this.#cells : this.#viewCells[view], OVERFLOW = BUCKETS[this.cellTotal], TAILS = this.#tails, CURSORS = this.#cursors, RANK = this.#rank, IDS = this.#buckets.ids, NEXT = this.#buckets.next;
+    let count = 0;
     for (let y = Y0; y <= Y1; y++) {
       for (let x = X0; x <= X1; x++) {
-        const BUCKET = BUCKETS[y * this.cols + x];
-        if (BUCKET !== void 0 && BUCKET.length > 0) {
-          LISTS.push(BUCKET);
+        const TAIL = BUCKETS[y * this.cols + x];
+        if (TAIL) {
+          TAILS[count++] = TAIL;
         }
       }
     }
-    if (OVERFLOW.length > 0) {
-      LISTS.push(OVERFLOW);
+    if (OVERFLOW) {
+      TAILS[count++] = OVERFLOW;
     }
-    CURSORS.fill(0, 0, LISTS.length);
+    for (let k = 0; k < count; k++) {
+      CURSORS[k] = NEXT[TAILS[k]];
+    }
     for (; ; ) {
       let next = -1, bestRank = Infinity;
-      for (let k = 0; k < LISTS.length; k++) {
+      for (let k = 0; k < count; k++) {
         const CURSOR = CURSORS[k];
-        if (CURSOR >= LISTS[k].length) {
+        if (!CURSOR) {
           continue;
         }
-        const ID = LISTS[k][CURSOR];
+        const ID = IDS[CURSOR];
         if (RANK[ID] < bestRank) {
           bestRank = RANK[ID];
           next = ID;
@@ -1102,9 +1124,10 @@ var BoundsGrid = class {
       if (next < 0) {
         break;
       }
-      for (let k = 0; k < LISTS.length; k++) {
-        if (LISTS[k][CURSORS[k]] === next) {
-          CURSORS[k]++;
+      for (let k = 0; k < count; k++) {
+        const CURSOR = CURSORS[k];
+        if (CURSOR && IDS[CURSOR] === next) {
+          CURSORS[k] = CURSOR === TAILS[k] ? 0 : NEXT[CURSOR];
         }
       }
       this.#accept(next, minX, minY, maxX, maxY, out, afterId);

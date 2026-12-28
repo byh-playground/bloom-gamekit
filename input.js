@@ -1293,13 +1293,13 @@ var DEQUANTIZE_AXIS = AxisQuantization.dequantizeAxis;
 var CENTRE = 128;
 var SCALE = 127;
 function createAxisInputCodec(...args) {
-  return new AxisInputCodec().open(...args);
+  return new AxisInputCodec(...args);
 }
 var AxisInputCodec = class {
   #axes;
   #buttons;
   #size;
-  open({ axes = 2, buttons = [] } = {}) {
+  constructor({ axes = 2, buttons = [] } = {}) {
     this.#axes = axes;
     this.#buttons = buttons;
     if (!Number.isSafeInteger(this.#axes) || this.#axes < 1 || this.#axes > 8) {
@@ -1309,37 +1309,28 @@ var AxisInputCodec = class {
       throw new RangeError("buttons must be an array of at most 8 names");
     }
     this.#size = this.#axes + 1;
-    return {
-      size: this.#size,
-      // held 축 상태 명령. 버튼 비트는 0입니다.
-      encodeHeld: this.#encodeHeld,
-      // 버튼 edge 명령. 축은 중심값으로 채웁니다.
-      encodeEdge: this.#encodeEdge,
-      // 잘못된 페이로드는 null. edge면 { edge: 이름 }, held면 { axes: [...] }.
-      decode: this.#decode
-    };
+    this.size = this.#size;
+    this.encodeHeld = this.#encodeHeld;
+    this.encodeEdge = this.#encodeEdge;
+    this.decode = this.#decode;
   }
-  #encode(values, pressed) {
+  #encode(values, mask) {
     const PAYLOAD = new Uint8Array(this.#size);
     for (let i = 0; i < this.#axes; i++) {
       PAYLOAD[i] = AxisQuantization.quantizeAxis(values?.[i] ?? 0);
-    }
-    let mask = 0;
-    for (const NAME of pressed ?? []) {
-      const INDEX = this.#buttons.indexOf(NAME);
-      if (INDEX < 0) {
-        throw new TypeError("Unknown button " + NAME);
-      }
-      mask |= 1 << INDEX;
     }
     PAYLOAD[this.#axes] = mask;
     return PAYLOAD;
   }
   #encodeHeld = (values) => {
-    return this.#encode(values, []);
+    return this.#encode(values, 0);
   };
   #encodeEdge = (button) => {
-    return this.#encode([], [button]);
+    const INDEX = this.#buttons.indexOf(button);
+    if (INDEX < 0) {
+      throw new TypeError("Unknown button " + button);
+    }
+    return this.#encode(null, 1 << INDEX);
   };
   #decode = (payload) => {
     if (!payload || payload.length !== this.#size) {

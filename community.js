@@ -279,7 +279,7 @@ var PartyLobby = class {
   }
 };
 function createTrip(size, options1, ...args) {
-  return new PartyTrip().open(size, options1, ...args);
+  return new PartyTrip(size, options1, ...args);
 }
 var PartyTrip = class {
   #size;
@@ -293,7 +293,7 @@ var PartyTrip = class {
   #value;
   #lease;
   #timer;
-  open(size, { negotiate, assign, cancel, onError, timeoutMs, release }) {
+  constructor(size, { negotiate, assign, cancel, onError, timeoutMs, release }) {
     this.#size = size;
     this.#negotiate = negotiate;
     this.#assign = assign;
@@ -303,9 +303,7 @@ var PartyTrip = class {
     this.#players = /* @__PURE__ */ new Map();
     this.#phase = "joining";
     this.#timer = setTimeout(() => this.#finish(false), timeoutMs);
-    return {
-      add: this.#add
-    };
+    this.add = this.#add;
   }
   #every(check) {
     return this.#players.size === this.#size && [...this.#players.values()].every(check);
@@ -355,7 +353,6 @@ var PartyTrip = class {
     }
   }
   #add = (socket, { slot, meta, size: expected }) => {
-    const OWNER = this;
     if (this.#phase !== "joining" || expected !== this.#size || this.#players.has(slot)) {
       return null;
     }
@@ -385,29 +382,30 @@ var PartyTrip = class {
     }
     return {
       close: () => this.#finish(false),
-      receive(packet) {
-        if (OWNER.#phase === "closed") {
-          return;
-        }
-        if (OWNER.#phase === "warming" && packet?.type === "ready" && !MEMBER.ready) {
-          MEMBER.ready = true;
-          if (OWNER.#every((p) => p.ready)) {
-            void OWNER.#reserve().catch((error) => {
-              OWNER.#finish(false);
-              (0, OWNER.#onError)(error);
-            });
-          }
-        } else if (OWNER.#phase === "admitting" && packet?.type === "admitted" && !MEMBER.admitted) {
-          MEMBER.admitted = true;
-          if (OWNER.#every((p) => p.admitted && p.socket.readyState === 1)) {
-            OWNER.#finish(true);
-          }
-        } else {
-          OWNER.#finish(false);
-        }
-      }
+      receive: (packet) => this.#receive(MEMBER, packet)
     };
   };
+  #receive(member, packet) {
+    if (this.#phase === "closed") {
+      return;
+    }
+    if (this.#phase === "warming" && packet?.type === "ready" && !member.ready) {
+      member.ready = true;
+      if (this.#every((p) => p.ready)) {
+        void this.#reserve().catch((error) => {
+          this.#finish(false);
+          (0, this.#onError)(error);
+        });
+      }
+    } else if (this.#phase === "admitting" && packet?.type === "admitted" && !member.admitted) {
+      member.admitted = true;
+      if (this.#every((p) => p.admitted && p.socket.readyState === 1)) {
+        this.#finish(true);
+      }
+    } else {
+      this.#finish(false);
+    }
+  }
 };
 
 // modules/community/showcase.js

@@ -158,7 +158,7 @@ var EXPLORER_STYLE = `
 @keyframes tt-complete{from{box-shadow:0 0 0 0 var(--tt-gain)}to{box-shadow:0 0 0 15px transparent}}
 `;
 function createExplorerUI(options, ...args) {
-  return new ExplorerUI().open(options, ...args);
+  return new ExplorerUI(options, ...args);
 }
 var ExplorerUI = class {
   #map;
@@ -176,7 +176,7 @@ var ExplorerUI = class {
   #camera;
   #buttons;
   #miniNodes;
-  open({ map, text, explorer, onLocate, onFit }) {
+  constructor({ map, text, explorer, onLocate, onFit }) {
     this.#map = map;
     this.#text = text;
     this.#explorer = explorer;
@@ -206,12 +206,10 @@ var ExplorerUI = class {
     this.#camera.classList.add("tt-mini-camera");
     this.#buttons = /* @__PURE__ */ new Map();
     this.#miniNodes = /* @__PURE__ */ new Map();
-    return {
-      configure: this.#configure,
-      applyView: this.#applyView,
-      refresh: this.#refresh,
-      obstacles: this.#obstacles
-    };
+    this.configure = this.#configure;
+    this.applyView = this.#applyView;
+    this.refresh = this.#refresh;
+    this.obstacles = this.#obstacles;
   }
   #configure = (layout, size) => {
     this.#svg.setAttribute("viewBox", ["0", "0", layout.width, layout.height].join(" "));

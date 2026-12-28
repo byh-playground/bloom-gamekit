@@ -375,14 +375,14 @@ var LoopDeadline = class {
 
 // modules/game-server/star-relay-clock.js
 function createStarRelayClock(...args) {
-  return new StarRelayClock().open(...args);
+  return new StarRelayClock(...args);
 }
 var StarRelayClock = class {
   #tickRate;
   #inputRelayHz;
   #pulsesPerTick;
   #intervalMs;
-  open({ tickRate, inputRelayHz = tickRate * 2 } = {}) {
+  constructor({ tickRate, inputRelayHz = tickRate * 2 } = {}) {
     this.#tickRate = tickRate;
     this.#inputRelayHz = inputRelayHz;
     if (!Number.isSafeInteger(this.#tickRate) || this.#tickRate < 1 || this.#tickRate > 240 || !Number.isSafeInteger(this.#inputRelayHz) || this.#inputRelayHz > 1e3 || this.#inputRelayHz < this.#tickRate || this.#inputRelayHz % this.#tickRate !== 0) {
@@ -390,14 +390,13 @@ var StarRelayClock = class {
     }
     this.#pulsesPerTick = this.#inputRelayHz / this.#tickRate;
     this.#intervalMs = 1e3 / this.#inputRelayHz;
-    return Object.freeze({
-      sealHz: this.#tickRate,
-      inputRelayHz: this.#inputRelayHz,
-      tickMs: this.#intervalMs,
-      schedule: this.#schedule,
-      cancel: this.#cancel,
-      createPulse: this.#createPulse
-    });
+    this.sealHz = this.#tickRate;
+    this.inputRelayHz = this.#inputRelayHz;
+    this.tickMs = this.#intervalMs;
+    this.schedule = this.#schedule;
+    this.cancel = this.#cancel;
+    this.createPulse = this.#createPulse;
+    Object.freeze(this);
   }
   #schedule = (pulse) => {
     const DEADLINE = createDeadlineScheduler({
@@ -411,29 +410,39 @@ var StarRelayClock = class {
     deadline.stop();
   };
   #createPulse = ({ forwardInputs, sealTick } = {}) => {
-    const OWNER = this;
     if (typeof forwardInputs !== "function" || typeof sealTick !== "function") {
       throw new TypeError("Star relay pulse needs forwardInputs and sealTick callbacks");
     }
-    let phase = 0;
-    return function pulse(due = 1) {
-      if (!Number.isSafeInteger(due) || due < 1) {
-        throw new RangeError("Relay pulse due must be a positive safe integer");
-      }
-      forwardInputs();
-      const PULSES = phase + due % OWNER.#pulsesPerTick;
-      const SEALS = Math.floor(due / OWNER.#pulsesPerTick) + Math.floor(PULSES / OWNER.#pulsesPerTick);
-      phase = PULSES % OWNER.#pulsesPerTick;
-      for (let i = 0; i < SEALS; i++) {
-        sealTick();
-      }
-    };
+    return new RelayPulse(this.#pulsesPerTick, forwardInputs, sealTick).pulse;
+  };
+};
+var RelayPulse = class {
+  #phase = 0;
+  #pulsesPerTick;
+  #forwardInputs;
+  #sealTick;
+  constructor(pulsesPerTick, forwardInputs, sealTick) {
+    this.#pulsesPerTick = pulsesPerTick;
+    this.#forwardInputs = forwardInputs;
+    this.#sealTick = sealTick;
+  }
+  pulse = (due = 1) => {
+    if (!Number.isSafeInteger(due) || due < 1) {
+      throw new RangeError("Relay pulse due must be a positive safe integer");
+    }
+    (0, this.#forwardInputs)();
+    const PULSES = this.#phase + due % this.#pulsesPerTick;
+    const SEALS = Math.floor(due / this.#pulsesPerTick) + Math.floor(PULSES / this.#pulsesPerTick);
+    this.#phase = PULSES % this.#pulsesPerTick;
+    for (let i = 0; i < SEALS; i++) {
+      (0, this.#sealTick)();
+    }
   };
 };
 
 // modules/game-server/relay-runtime.js
 function createRelayRuntime(...args) {
-  return new RelayRuntime().open(...args);
+  return new RelayRuntime(...args);
 }
 var RelayRuntime = class {
   #createCore;
@@ -444,7 +453,7 @@ var RelayRuntime = class {
   #core;
   #timer;
   #closed;
-  open({ createCore, tickMs, onError = () => {
+  constructor({ createCore, tickMs, onError = () => {
   }, schedule = setInterval, cancel = clearInterval } = {}) {
     this.#createCore = createCore;
     this.#tickMs = tickMs;
@@ -457,11 +466,9 @@ var RelayRuntime = class {
     this.#core = null;
     this.#timer = null;
     this.#closed = false;
-    return {
-      connect: this.#connect,
-      inspect: this.#getCore,
-      close: this.#close
-    };
+    this.connect = this.#connect;
+    this.inspect = this.#getCore;
+    this.close = this.#close;
   }
   #stopTimer() {
     if (this.#timer !== null) {
@@ -784,7 +791,7 @@ var Seats = class {
   };
 };
 function createChannelDirectory(options, ...args) {
-  return new ChannelDirectory().open(options, ...args);
+  return new ChannelDirectory(options, ...args);
 }
 var ChannelDirectory = class {
   #nextChannelId;
@@ -795,7 +802,7 @@ var ChannelDirectory = class {
   #pending;
   #opening;
   #ready;
-  open({
+  constructor({
     instances,
     maxChannels,
     mode = "auto",
@@ -828,16 +835,13 @@ var ChannelDirectory = class {
         await this.#open(CHANNEL_ID, HOST);
       }
     });
-    return {
-      ready: this.#ready,
-      registerInstance: this.#registerInstance,
-      setAccepting: this.#setAccepting,
-      assign: this.#assign,
-      // Reconnect uses the original route, never ordinary assignment.
-      route: this.#route,
-      list: this.#list,
-      retire: this.#retire
-    };
+    this.ready = this.#ready;
+    this.registerInstance = this.#registerInstance;
+    this.setAccepting = this.#setAccepting;
+    this.assign = this.#assign;
+    this.route = this.#route;
+    this.list = this.#list;
+    this.retire = this.#retire;
   }
   #register(port) {
     if (typeof port.id !== "string" || !port.id || this.#hosts.has(port.id) || !Number.isSafeInteger(port.maxChannels) || port.maxChannels < 1 || ["open", "reserve", "retire"].some((name) => typeof port[name] !== "function") || port.reserveParty !== void 0 && typeof port.reserveParty !== "function" || port.reserveIfReset !== void 0 && typeof port.reserveIfReset !== "function") {
@@ -1517,24 +1521,22 @@ var MeshIdentity = class {
 
 // modules/game-server/party-chain.js
 function createPartyChains(options, ...args) {
-  return new PartyChains().open(options, ...args);
+  return new PartyChains(options, ...args);
 }
 var PartyChains = class {
   #capacity;
   #chains;
-  open({ capacity }) {
+  constructor({ capacity }) {
     this.#capacity = capacity;
     if (!Number.isSafeInteger(this.#capacity) || this.#capacity < 2) {
       throw new RangeError("Party capacity must be at least two");
     }
     this.#chains = /* @__PURE__ */ new Map();
-    return {
-      members: this.#members,
-      canConnect: this.#canConnect,
-      connect: this.#connect,
-      leave: this.#leave,
-      dissolve: this.#dissolve
-    };
+    this.members = this.#members;
+    this.canConnect = this.#canConnect;
+    this.connect = this.#connect;
+    this.leave = this.#leave;
+    this.dissolve = this.#dissolve;
   }
   #valid(id) {
     return typeof id === "string" && id.length > 0;
@@ -1600,7 +1602,7 @@ var PartyChains = class {
 
 // modules/game-server/ready-room.js
 function createReadyRoom(options, ...args) {
-  return new ReadyRoom().open(options, ...args);
+  return new ReadyRoom(options, ...args);
 }
 var ReadyRoom = class {
   #countdownMs;
@@ -1609,7 +1611,7 @@ var ReadyRoom = class {
   #ready;
   #deadlineMs;
   #started;
-  open({ members, countdownMs = 3e3, now = Date.now }) {
+  constructor({ members, countdownMs = 3e3, now = Date.now }) {
     this.#countdownMs = countdownMs;
     this.#now = now;
     if (!Array.isArray(members) || !members.length || members.some((id) => typeof id !== "string" || !id.trim())) {
@@ -1625,14 +1627,12 @@ var ReadyRoom = class {
     this.#ready = /* @__PURE__ */ new Set();
     this.#deadlineMs = null;
     this.#started = false;
-    return {
-      toggle: this.#toggle,
-      unready: this.#unready,
-      leave: this.#leave,
-      reset: this.#reset,
-      snapshot: this.#snapshot,
-      start: this.#start
-    };
+    this.toggle = this.#toggle;
+    this.unready = this.#unready;
+    this.leave = this.#leave;
+    this.reset = this.#reset;
+    this.snapshot = this.#snapshot;
+    this.start = this.#start;
   }
   #refresh() {
     this.#deadlineMs = !this.#started && this.#members.size >= 2 && this.#ready.size === this.#members.size ? (0, this.#now)() + this.#countdownMs : null;

@@ -995,7 +995,7 @@ var FLOAT_KIND_START = 5;
 var SCRATCH_LIMIT = 8 * 1024 * 1024;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 function createValueCodec(...args) {
-  return new ValueCodec().open(...args);
+  return new ValueCodec(...args);
 }
 var ValueCodec = class {
   #format;
@@ -1010,7 +1010,7 @@ var ValueCodec = class {
   #encoding;
   #stringCache;
   #cachedStringBytes;
-  open({
+  constructor({
     format = "binary",
     maxBytes = 16 * 1024 * 1024,
     maxDepth = 128,
@@ -1043,12 +1043,11 @@ var ValueCodec = class {
     this.#encoding = false;
     this.#stringCache = /* @__PURE__ */ new Map();
     this.#cachedStringBytes = 0;
-    return Object.freeze({
-      format: this.#format,
-      encode: this.#encode,
-      encodeInto: this.#encodeInto,
-      decode: this.#decode
-    });
+    this.format = this.#format;
+    this.encode = this.#encode;
+    this.encodeInto = this.#encodeInto;
+    this.decode = this.#decode;
+    Object.freeze(this);
   }
   #keysOf(value) {
     const KEYS = Object.keys(value);
@@ -1545,7 +1544,7 @@ var RESERVATION_STATUS = /* @__PURE__ */ new Set([
   "capacity"
 ]);
 function createWire(session, maxPacketBytes, ...args) {
-  return new RegionWire().open(session, maxPacketBytes, ...args);
+  return new RegionWire(session, maxPacketBytes, ...args);
 }
 var RegionWire = class {
   #session;
@@ -1553,7 +1552,7 @@ var RegionWire = class {
   #codec;
   #group;
   #header;
-  open(session, maxPacketBytes) {
+  constructor(session, maxPacketBytes) {
     this.#session = session;
     this.#limits = this.#session.limits;
     if (!Number.isSafeInteger(maxPacketBytes) || maxPacketBytes > 16 * 1024 * 1024 || maxPacketBytes < 1024 + this.#limits.maxPendingCommands * (this.#limits.maxPayloadBytes + 64)) {
@@ -1567,13 +1566,11 @@ var RegionWire = class {
     this.#group = this.#session.group;
     this.#header = [REGION_SYNC_VERSION, this.#group.id, this.#group.epoch];
     this.#codec.encode(this.#header);
-    return {
-      input: this.#input,
-      readInput: this.#readInput,
-      batch: this.#batch,
-      reservation: this.#reservation,
-      readServer: this.#readServer
-    };
+    this.input = this.#input;
+    this.readInput = this.#readInput;
+    this.batch = this.#batch;
+    this.reservation = this.#reservation;
+    this.readServer = this.#readServer;
   }
   #unpack(data, length, alternateLength) {
     const FRAME = this.#codec.decode(data);
@@ -2007,7 +2004,7 @@ var RegionBatchJournal = class {
 
 // modules/region-sync/command-dispatch.js
 function createRegionCommandDispatcher(...args) {
-  return new RegionCommandDispatcher().open(...args);
+  return new RegionCommandDispatcher(...args);
 }
 var RegionCommandDispatcher = class {
   #dispatch;
@@ -2039,7 +2036,7 @@ var RegionCommandDispatcher = class {
   #maxWait;
   #flushes;
   #batched;
-  open({
+  constructor({
     dispatch,
     now = () => performance.now(),
     schedule = setTimeout,
@@ -2088,13 +2085,12 @@ var RegionCommandDispatcher = class {
     this.#maxWait = 0;
     this.#flushes = 0;
     this.#batched = 0;
-    return Object.freeze({
-      enqueue: this.#enqueue,
-      flush: this.#flush,
-      sample: this.#sampleAction,
-      snapshot: this.#snapshot,
-      close: this.#close
-    });
+    this.enqueue = this.#enqueue;
+    this.flush = this.#flush;
+    this.sample = this.#sampleAction;
+    this.snapshot = this.#snapshot;
+    this.close = this.#close;
+    Object.freeze(this);
   }
   #sample(at) {
     const ELAPSED = at - this.#sampleAt;
@@ -2277,7 +2273,7 @@ var ROW_BYTES = 14;
 var WIDE_ROW_BYTES = 18;
 var SEAL_BYTES = 15;
 function createRegionCommandInbox(options, ...args) {
-  return new RegionCommandInbox().open(options, ...args);
+  return new RegionCommandInbox(options, ...args);
 }
 var RegionCommandInbox = class {
   #replica;
@@ -2285,19 +2281,17 @@ var RegionCommandInbox = class {
   #buffered;
   #total;
   #limits;
-  open({ replica, onCommand = () => {
+  constructor({ replica, onCommand = () => {
   } }) {
     this.#replica = replica;
     this.#onCommand = onCommand;
     this.#buffered = /* @__PURE__ */ new Map();
     this.#total = 0;
     this.#limits = this.#replica.limits;
-    return Object.freeze({
-      discardThrough: this.#discardThrough,
-      /** Read provisional copies; the ordered carrier must still deliver the original frames to receive(). */
-      receiveCommands: this.#receiveCommands,
-      receive: this.#receive
-    });
+    this.discardThrough = this.#discardThrough;
+    this.receiveCommands = this.#receiveCommands;
+    this.receive = this.#receive;
+    Object.freeze(this);
   }
   #discardThrough = (to) => {
     for (const [TICK, COMMANDS] of this.#buffered) {
@@ -2399,27 +2393,23 @@ var RegionCommandInbox = class {
 
 // modules/region-sync/desync-vote.js
 function createDesyncVote(...args) {
-  return new DesyncVote().open(...args);
+  return new DesyncVote(...args);
 }
 var DesyncVote = class {
   #retainTicks;
   #byTick;
   #decided;
-  open({ retainTicks = 4 } = {}) {
+  constructor({ retainTicks = 4 } = {}) {
     this.#retainTicks = retainTicks;
     if (!Number.isSafeInteger(this.#retainTicks) || this.#retainTicks < 1) {
       throw new RangeError("retainTicks must be a positive integer");
     }
     this.#byTick = /* @__PURE__ */ new Map();
     this.#decided = /* @__PURE__ */ new Map();
-    return {
-      // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
-      // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
-      report: this.#report,
-      verdict: this.#verdict,
-      forget: this.#forget,
-      clear: this.#clear
-    };
+    this.report = this.#report;
+    this.verdict = this.#verdict;
+    this.forget = this.#forget;
+    this.clear = this.#clear;
   }
   #prune(latestTick) {
     for (const TICK of this.#byTick.keys()) {
@@ -2498,7 +2488,7 @@ var DesyncVote = class {
 
 // modules/region-sync/checkpoint-catchup.js
 function createCheckpointCatchUp(...args) {
-  return new CheckpointCatchUp().open(...args);
+  return new CheckpointCatchUp(...args);
 }
 var CheckpointCatchUp = class {
   #leadTicks;
@@ -2510,7 +2500,7 @@ var CheckpointCatchUp = class {
   #onFailed;
   #pending;
   #tried;
-  open({
+  constructor({
     leadTicks = 3,
     requestTimeoutMs = 5e3,
     schedule = setTimeout,
@@ -2534,18 +2524,11 @@ var CheckpointCatchUp = class {
     }
     this.#pending = /* @__PURE__ */ new Map();
     this.#tried = /* @__PURE__ */ new Map();
-    return {
-      // 합류자마다 한 번 호출합니다. donors는 스트리밍 중인 피어 id를
-      // 선호 순서대로 넘깁니다(예: 해시 다수결 보유자 우선).
-      request: this.#request,
-      // 도너 체크포인트 도착. journalOldestTick보다 오래된 체크포인트는
-      // 테일이 닿지 않으므로 버리고 다음 도너를 시도합니다.
-      acceptSnapshot: this.#acceptSnapshot,
-      // 도너 거절·이탈 시 다음 도너로 넘어갑니다.
-      donorUnavailable: this.#donorUnavailable,
-      cancel: this.#cancelAction,
-      pending: this.#pendingAction
-    };
+    this.request = this.#request;
+    this.acceptSnapshot = this.#acceptSnapshot;
+    this.donorUnavailable = this.#donorUnavailable;
+    this.cancel = this.#cancelAction;
+    this.pending = this.#pendingAction;
   }
   #fail(joinerId, reason) {
     const ENTRY = this.#pending.get(joinerId);

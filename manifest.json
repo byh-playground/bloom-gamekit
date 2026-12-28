@@ -7,7 +7,7 @@
     },
     {
       "file": "rendering.js",
-      "sha256": "b6d2d5c41834dcce92244051daf5cb9dab5665b238c70a011da9ea1f649fd10a"
+      "sha256": "e6979acee03562497e13a65321071fd76f40bad6fcc96818af9760fe40064d02"
     },
     {
       "file": "vector-assets.js",
@@ -15,15 +15,15 @@
     },
     {
       "file": "vector-assets-loader.js",
-      "sha256": "31e7c2517352a9817a18a8cbc05dec47a236241b5060d4bc1b8206d62348f907"
+      "sha256": "3cb40542480226c68d92dd51a2cea58f69193c6ce617ecc0e19b4642ccb2eafa"
     },
     {
       "file": "input.js",
-      "sha256": "0e38d92840a39c0de6973fa611c99a28c217ceeb0f086117b27f3bcbab28bad0"
+      "sha256": "4a6d675bf2c41b0fcadc457984d10b426648be0094a37654b722ed0c795b9c41"
     },
     {
       "file": "deterministic.js",
-      "sha256": "b7b20d5bee09c8104603add3e1eb948a921a98f15c7670d49a89ce45c1727dc5"
+      "sha256": "a71297486a84dd489be59dd7ad532831bb9f55c902e0a384b694ff237fb48df6"
     },
     {
       "file": "simloop.js",
@@ -31,7 +31,7 @@
     },
     {
       "file": "simulation-host.js",
-      "sha256": "1b1ba06f16d2afa3b7f446bf5ba94e9985ecd54d4b81d611479f6899e83df13e"
+      "sha256": "0dd91924995e4b06bf97b477215c94ca06e2960ddf126c86c39a7e802e2655fe"
     },
     {
       "file": "simulation-host-worker.js",
@@ -47,7 +47,7 @@
     },
     {
       "file": "spatial.js",
-      "sha256": "6f117789bf82105a630872eeaaa77b1c12f9a10f29da68d59a842ce31a1c3705"
+      "sha256": "3694c37d80246faf7446a5d9be02b2229a93b35e135f732bfbfd96b873bdcb27"
     },
     {
       "file": "pathfield.js",
@@ -59,27 +59,27 @@
     },
     {
       "file": "transport.js",
-      "sha256": "e364941137dce9d13e435ac2ba7801d79653fc97d186f13f1e0de9566b696d11"
+      "sha256": "156ff606bedea36ea98607f12fc611438aa652699b144b0720bd49b97dab635d"
     },
     {
       "file": "community.js",
-      "sha256": "66c152362ebb7456cbfcc300902eed94fe9880b4e5ce83c146cae5b1f2bee600"
+      "sha256": "393d49a45c7b67a5bb2ab72b29ae7516e868384d45c87e3973bc69fdaf9abf76"
     },
     {
       "file": "game-server.js",
-      "sha256": "4ccfd98783068ba04d1135966935ba6a23bdb97c629f199e33e2830e4c53784d"
+      "sha256": "e9fd6c69a56fdf72b11144da1037c4748cf9104c97f7f6b54ab43546b61a33c5"
     },
     {
       "file": "game-server-cloudflare.js",
-      "sha256": "5371043c8a8aa99ae62b5a6592bcf56173b7af210e01b14fd02c9636737fbc06"
+      "sha256": "2e46708e53a6f9c8a017e263cebe763d9b12b1eb2d744d2eadf8e8f0de64d43f"
     },
     {
       "file": "region-sync.js",
-      "sha256": "37070f927857e312952992b059a288a72cae7046eabb72efafc53c6338ec03bf"
+      "sha256": "4eeb22072c2bf535e4b63eff6afa4620898c4e9851cdd971a208edcfda0898a9"
     },
     {
       "file": "multiplayer.js",
-      "sha256": "e4d36c4e2c810789615feb6d54503c1caf31d9a52f97e747be4596913fc07321"
+      "sha256": "c6088c2843b5376857fd971545a85558af6067bc620ad3170fc808c0fce96842"
     },
     {
       "file": "replay.js",
@@ -87,7 +87,7 @@
     },
     {
       "file": "rollback.js",
-      "sha256": "d3c0f096c3629ae1e9cf0c1131e8f62261a56abc4267944cff279c660e3fe8c5"
+      "sha256": "8cae2f216f0de74b9fb9c40352724a3cb24fdceecd5a38e3f584af2aae52d6b0"
     },
     {
       "file": "camera.js",
@@ -115,7 +115,7 @@
     },
     {
       "file": "hud.js",
-      "sha256": "b0b270cd74eb6dc454f5d8f8268bb4553d121b273d02c3b15cddc24c0acfe864"
+      "sha256": "55c883835189dd9e24c4a66c69114783dd9037b23b5b40454b86897c89e48b02"
     },
     {
       "file": "emotes.js",
@@ -123,19 +123,19 @@
     },
     {
       "file": "debug-tools.js",
-      "sha256": "dbd45e1dc9b42e63359a7d9f4a18027d4627db2726178be6dc42c2ddd150018d"
+      "sha256": "9f0fa21f945008d06c1baf260b3b5110eef2cba3fe21b634038c45da6134b610"
     },
     {
       "file": "audio.js",
-      "sha256": "bfbb377b0a316d855f01f0e1806861239a27396894951028652274ef64181893"
+      "sha256": "0defd879461068bbd5ab0ac02900a709a6475af2d93b0613296156d3ad244ceb"
     },
     {
       "file": "navigation.js",
-      "sha256": "c062171b5adf04a54c94de2e04a3feec350e4e82b10eddd4a8e024b95141ea9d"
+      "sha256": "ad27dc03067677c7eb89558bb4134caa61f91fcca4f33f408fa63a1367d16a8c"
     },
     {
       "file": "scenario.js",
-      "sha256": "ae86fa529c6dc6928ef2d0f7e02b4538c0fbf9725c3d84f384edb2ba38948ab6"
+      "sha256": "8183bb4ed71e1d32f76fdb0060c91d966aa579b10366b55d888847951e3242ab"
     },
     {
       "file": "object-pool.js",
@@ -147,7 +147,7 @@
     },
     {
       "file": "contact-solver.js",
-      "sha256": "b833040ccc55d72feec0486ee6d046c802b4f5625ca37fede1376625645d9ea2"
+      "sha256": "84384af79cbcd4facbe52faf91a8bbfd1a6beae35910accffa19fd4818de03e7"
     },
     {
       "file": "motion.js",
@@ -183,7 +183,7 @@
     },
     {
       "file": "pixel-physics.js",
-      "sha256": "f42cd55ece630f8acb0ff43a420fa3a62f8b3eceec23c7d25c88e6284a53b3e7"
+      "sha256": "64dca5f912b47496cf364049228f86a1e8af22e414980d69382229736adb7664"
     },
     {
       "file": "bm.js",
@@ -231,7 +231,7 @@
     },
     {
       "file": "i18n.js",
-      "sha256": "188963779ca96d9f6af95a25a633e5bee67f9db78905a002e6bcdaf153de6f45"
+      "sha256": "a1c139de12d6bf0e1c87b0f8cce759fbafe30e306f4212d2e56e7641bfc2de77"
     },
     {
       "file": "face.js",
@@ -239,15 +239,15 @@
     },
     {
       "file": "tech-tree.js",
-      "sha256": "8d3783ec821f4f004a8d0c306c555519d9e5acc83ec32912166becfb67fe6dc3"
+      "sha256": "ba13257a4f6918a6b744a100d1b8e436f178e5e4c4a9f455c6b73003d2c565c6"
     },
     {
       "file": "three-kit.js",
-      "sha256": "d7b37528794448f93922713b3bf3e137673c3fbd6b4abca336d43592595c71ad"
+      "sha256": "1f583edb36eb6abaf1a331130b2613eb6ea71480981aae312b9793a1604a4d41"
     },
     {
       "file": "quality.js",
-      "sha256": "e8a4fcf51aad5813832920e2c14f2e5c18c9ba1eccf86d33aff09d914594e6d4"
+      "sha256": "8917330d9da9859acc11dcf825689ab4e13890b9278ef92018d167ccb4f5f8b7"
     },
     {
       "file": "replay-build.mjs",
@@ -271,7 +271,7 @@
     },
     {
       "file": "quality-gate.mjs",
-      "sha256": "8b21f66b506664df4a20ef82850677a837d937cf129f3e714ae46e332c5fc1d2"
+      "sha256": "188ce47a28e10ca6a9a065215ffc982bbcaf05a1a3ff40c72ece4f727aab0b88"
     }
   ],
   "assets": [

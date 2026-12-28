@@ -1595,7 +1595,7 @@ var PoseCorrectionRules = class _PoseCorrectionRules {
   }
 };
 function createPoseCorrection(three, ...args) {
-  return new PoseCorrection().open(three, ...args);
+  return new PoseCorrection(three, ...args);
 }
 var PoseCorrection = class {
   #three;
@@ -1616,7 +1616,7 @@ var PoseCorrection = class {
   #translating;
   #rotating;
   #scaling;
-  open(three, { durationMs = 100, position = true } = {}) {
+  constructor(three, { durationMs = 100, position = true } = {}) {
     this.#three = three;
     this.#durationMs = durationMs;
     this.#position = position;
@@ -1631,11 +1631,10 @@ var PoseCorrection = class {
     this.#translating = false;
     this.#rotating = false;
     this.#scaling = false;
-    return Object.freeze({
-      correct: this.#correct,
-      apply: this.#apply,
-      reset: this.#reset
-    });
+    this.correct = this.#correct;
+    this.apply = this.#apply;
+    this.reset = this.#reset;
+    Object.freeze(this);
   }
   #clock(nowMs) {
     if (!Number.isFinite(nowMs)) {
