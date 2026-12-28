@@ -1385,6 +1385,103 @@ try {
     REPORT.stages.push(
         'DOM multi-pointer identity/coordinates/cancel/capture loss + keyboard aggregation + listener disposal',
     );
+    // Two physical touch surfaces share a document, as in the taekwondo controls.
+    const TOUCH_UI = await PAGE.evaluateHandle(async () => {
+        const { VirtualStick: STICK, createDOMInput: INPUT } = await import('/dist/input.js');
+        const { resolveLabelInto: PLACE } = await import('/dist/hud.js');
+        const PAD = document.createElement('div');
+        const FIELD = document.createElement('div');
+        PAD.style.cssText = 'position:fixed;inset:20px auto auto 20px;width:100px;height:100px;z-index:9999';
+        FIELD.style.cssText = 'position:fixed;inset:20px auto auto 180px;width:200px;height:100px;z-index:9999';
+        document.body.append(PAD, FIELD);
+        const AXES = new STICK({ radius: 0.3, deadzone: 0.1 });
+        const EVENTS = [];
+        const MOVE = INPUT({
+            target: PAD,
+            pointerButtons: { 0: 'move' },
+            touchAction: 'none',
+            onPointer: (event) => AXES.handle(event),
+        });
+        const AIM = INPUT({
+            target: FIELD,
+            touchAction: 'none',
+            gestures: { pointerType: 'touch', tap: 'quick', hold: 'strong', holdMs: 220, track: true },
+            onGesture: (event) => EVENTS.push([event.type, event.action, Math.round(event.x)]),
+        });
+        // A hint centered just outside the pad still overlaps its right edge.
+        const CAMERA = { width: innerWidth, height: innerHeight };
+        const LABEL = {
+            width: 80,
+            height: 32,
+            placements: [
+                { id: 'edge', anchor: { space: 'screen', x: 20, y: 70 } },
+                { id: 'pad', anchor: { space: 'screen', x: 130, y: 70 } },
+                { id: 'field', anchor: { space: 'screen', x: 270, y: 70 } },
+            ],
+            obstacles: [PAD.getBoundingClientRect()],
+        };
+        const POINT = PLACE(CAMERA, LABEL, {});
+        const CHOSEN = POINT.placement;
+        LABEL.obstacles.push(FIELD.getBoundingClientRect());
+        PLACE(CAMERA, LABEL, POINT);
+        return {
+            pad: PAD,
+            field: FIELD,
+            move: MOVE,
+            aim: AIM,
+            axes: AXES,
+            events: EVENTS,
+            chosen: CHOSEN,
+            blocked: POINT,
+        };
+    });
+    const TOUCH_CDP = await PAGE.context().newCDPSession(PAGE);
+    try {
+        const SEND_TOUCH = (type, ...touchPoints) => TOUCH_CDP.send('Input.dispatchTouchEvent', { type, touchPoints });
+        const STICK_POINT = { id: 1, x: 75, y: 70 };
+        const AIM_POINT = { id: 2, x: 220, y: 70 };
+        await SEND_TOUCH('touchStart', STICK_POINT);
+        assert.deepEqual(await TOUCH_UI.evaluate(({ axes }) => [axes.active, axes.x, axes.y]), [true, 0, 0]);
+        await SEND_TOUCH('touchStart', STICK_POINT, AIM_POINT);
+        await SEND_TOUCH('touchMove', { ...STICK_POINT, x: 110 }, { ...AIM_POINT, x: 310 });
+        await PAGE.waitForFunction((ui) => ui.events.length > 0, TOUCH_UI, { polling: 15, timeout: 4000 });
+        assert.deepEqual(await TOUCH_UI.evaluate(({ axes, events }) => [axes.active, axes.x, axes.y, events]), [
+            true,
+            1,
+            0,
+            [['hold', 'strong', 130]],
+        ]);
+        await SEND_TOUCH('touchEnd');
+        assert.deepEqual(await TOUCH_UI.evaluate(({ axes }) => [axes.active, axes.x, axes.y]), [false, 0, 0]);
+        await SEND_TOUCH('touchStart', AIM_POINT);
+        await TOUCH_UI.evaluate(({ aim }) => aim.cancelGestures());
+        await PAGE.waitForTimeout(260);
+        await SEND_TOUCH('touchEnd');
+        await PAGE.touchscreen.tap(AIM_POINT.x, AIM_POINT.y);
+        REPORT.touchControls = await TOUCH_UI.evaluate(({ events, chosen, blocked }) => ({
+            events,
+            chosen,
+            hidden: !blocked.visible && blocked.placement === null,
+        }));
+        assert.deepEqual(REPORT.touchControls, {
+            events: [
+                ['hold', 'strong', 130],
+                ['tap', 'quick', 40],
+            ],
+            chosen: 'field',
+            hidden: true,
+        });
+        REPORT.stages.push('trusted touch stick + tracked hold, cancellation, tap and obstacle-aware HUD placement');
+    } finally {
+        await TOUCH_UI.evaluate(({ pad, field, move, aim }) => {
+            move.dispose();
+            aim.dispose();
+            pad.remove();
+            field.remove();
+        });
+        await TOUCH_UI.dispose();
+        await TOUCH_CDP.detach();
+    }
     const MODULE_ERRORS = [];
     for (const [NAME, CHECK] of [
         ['renderObject', runRenderObjectChecks],

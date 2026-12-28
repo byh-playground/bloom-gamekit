@@ -14,6 +14,7 @@
 ## 언제 쓰나
 
 - 월드 위치(XYZ)에 있는 대상 위에 이름표·체력 막대 같은 화면 요소를 붙이려고 **화면 좌표를 한 번 투영**하고 싶을 때(`resolveAnchorInto`).
+- 안내 문구를 놓을 후보가 여럿이고 문구가 화면 밖으로 잘리거나 조작 버튼을 가리면 안 될 때(`resolveLabelInto`).
 - 그 요소를 DOM으로 두되 움직이는 것만 transform으로 갱신하고 싶을 때(`DOMHud`).
 
 ## 쓰는 모양
@@ -35,14 +36,38 @@ const { x, y } = anchor; // 화면 CSS 픽셀. 그리기는 게임이 함
 | 이런 일                       | 대신                                                   |
 | ----------------------------- | ------------------------------------------------------ |
 | 입력을 받는 메뉴              | 별도 게임 UI. 이 overlay는 `pointer-events:none`입니다 |
-| 체력 감소 연출·겹침 회피 배치 | 게임이 갖습니다                                        |
+| 체력 감소 연출·배치 후보 순서 | 게임이 갖습니다                                        |
 | 투영 수식 자체                | [camera](../camera/README.md)                          |
 
 ## 상세
 
 게임의 health·cards·damage 규칙을 모르는 screen/world anchor와 작은 DOM adapter입니다.
 
-`resolveAnchorInto(camera,{space='world',x,y,z=0,offsetX=0,offsetY=0,visible=true,clamp=false,margin=0},out)`는 camera의 같은 absolute XYZ pose를 한 번 투영합니다. out은 `{x,y,onScreen,visible}`이며 offsets/margin은 CSS 픽셀입니다. screen anchor는 투영하지 않습니다. extent 기반 layout/겹침 회피/health drain 같은 정책은 게임에 남습니다.
+`resolveAnchorInto(camera,{space='world',x,y,z=0,offsetX=0,offsetY=0,visible=true,clamp=false,margin=0},out)`는 camera의 같은 absolute XYZ pose를 한 번 투영합니다. out은 `{x,y,onScreen,visible}`이며 offsets/margin은 CSS 픽셀입니다. screen anchor는 투영하지 않습니다. 문구 크기나 다른 요소와의 겹침은 검사하지 않습니다.
+
+`resolveLabelInto(camera, { width, height, margin = 0, placements, obstacles = [] }, out)`은 각 후보의 중심을 `resolveAnchorInto`로 투영하고 문구 전체가 화면 안에 들어오면서 다른 요소를 가리지 않는 첫 후보를 선택합니다.
+
+```js
+// 화면 중앙의 버튼이 첫 후보를 가리면 오른쪽 후보를 선택합니다.
+const label = resolveLabelInto(
+    { width: 360, height: 640 },
+    {
+        width: 96,
+        height: 28,
+        margin: 6,
+        placements: [
+            { id: 'above', anchor: { space: 'screen', x: 180, y: 300 } },
+            { id: 'right', anchor: { space: 'screen', x: 260, y: 360 } },
+        ],
+        obstacles: [{ x: 140, y: 280, width: 80, height: 40 }],
+    },
+    {},
+);
+```
+
+- `width`와 `height`는 문구의 양수 크기이고 `margin`은 화면 가장자리에서 띄울 0 이상의 거리입니다. 모두 CSS 픽셀입니다. `placements`에 빈 문자열이 아닌 `id`와 중심 `anchor`를 원하는 순서로 넣습니다. 월드 좌표와 화면 좌표를 함께 쓸 수 있습니다.
+- `obstacles`는 뷰포트 기준 좌상단과 크기를 담은 `{x, y, width, height}` 배열입니다. DOMRect도 사용할 수 있습니다. 음수 크기는 허용하지 않습니다. 면적이 0인 영역과 경계만 맞닿은 경우는 겹침에서 제외합니다.
+- 반환한 `out`의 `placement`는 선택한 후보의 ID이고 `x, y`는 문구 중심입니다. 후보가 없거나 모두 가려지면 `placement: null`, `visible: false`, `onScreen: false`, `x: 0`, `y: 0`을 기록합니다. 표시 여부와 방향, 배치할 요소의 우선순위는 게임이 정합니다. DOM 측정값은 레이아웃이 바뀔 때 갱신하고 후보와 출력 객체를 재사용할 수 있습니다.
 
 `new DOMHud({camera,root})`는 상대 위치를 가진 canvas 크기의 overlay root를 받습니다. `add(id,{element?,anchor,text?})`, `setAnchor(id,patch)`, `setText(id,text)`, `update()`, `remove(id)`, `dispose()`를 제공합니다. anchor 설정 시 객체를 복사하며 매 frame의 계산 출력은 재사용합니다. 움직이는 항목은 transform만 바꾸고 정지 항목/동일 text는 DOM에 다시 쓰지 않습니다. DOM 전체를 재구축하지 않습니다. stats.writes/nodes가 실제 쓰기/등록 수를 셉니다.
 

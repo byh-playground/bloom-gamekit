@@ -131,9 +131,9 @@ input.dispose();
 - `dispose()`는 모든 listener/capture와 소유한 hold를 정리합니다. 여러 번 호출해도 안전합니다. `disposed`는 읽기 전용입니다. listener 제거 이후의 DOM 이벤트는 상태를 바꾸지 않습니다.
 - 액션 bool에 모인 edge와 호출자의 gesture 큐는 별도입니다. pause/장면 교체 때 이미 모인 명령도 폐기하려면 게임이 자신의 큐를 비우고 필요에 따라 `consume()`합니다. blur가 게임의 pause를 자동 결정하지 않습니다.
 
-## 선택적 tap/doubleTap
+## 탭과 길게 누르기
 
-`gestures`에는 `tap`, `doubleTap` 중 최소 하나의 액션 이름을 지정합니다.
+`gestures`에는 `tap`, `doubleTap`, `hold` 중 최소 하나의 액션 이름을 지정합니다.
 
 - `button` 기본 0
 - `tapMs` 기본 400 ms: down→up 최대 시간
@@ -145,17 +145,40 @@ input.dispose();
 
 첫 tap은 즉시 전달하고 두 번째 조건을 만족한 tap은 `doubleTap`만 전달합니다. 첫 tap을 뒤늦게 철회하거나 숨은 timer로 단일 tap을 지연하지 않습니다. 게임은 이 정책에 맞춰 첫 이동→두 번째 구르기 같은 행동을 정의합니다. 같은 pointerType끼리만 짝지으며 두 손가락 동시 입력, drag 후 원위치 복귀, long press, 표면 밖 해제, 취소, UI/다른 표면 입력은 doubleTap 후보를 끊습니다. gesture는 일반 pointer button hold를 대체하지 않습니다.
 
+### 가상 스틱과 동시 조준
+
+```js
+const stick = new VirtualStick({ radius: 0.29, deadzone: 0 });
+const movement = createDOMInput({
+    target: pad,
+    pointerButtons: { 0: 'move' },
+    onPointer(event) {
+        if (stick.handle(event)) showStick(stick.x, stick.y);
+    },
+});
+const aim = createDOMInput({
+    target: canvas,
+    gestures: { pointerType: 'touch', tap: 'light', hold: 'heavy', holdMs: 220, track: true },
+    onHoldChange: (point) => showAim(point),
+    onGesture: ({ action, x, y }) => queueAttack(action, x, y),
+});
+```
+
+`VirtualStick`은 정사각형 패드의 첫 포인터를 사용한다. 패드 지름 대비 최대 반경 `radius`의 기본값은 0.5이고 무반응 반경 `deadzone`의 기본값은 0이다. 0 ≤ deadzone < radius ≤ 0.5 범위에서 데드존 밖부터 최대 반경까지 연속적으로 세기가 증가한다. 오른쪽은 +x, 아래는 +y이며 벡터 길이는 최대 1이다. 해제와 취소 시 두 축이 0이 되고 `active`가 false가 된다. 다른 포인터는 무시한다. 손잡이 크기와 이동 거리는 게임이 정한다.
+
+`hold`를 켜면 누른 상태로 `holdMs`(기본 500ms)가 지나자마자 한 번만 발생한다. 타이머보다 먼저 up을 처리하면 두 이벤트 시각으로 구분한다. hold 사용 시 tapMs 기본값은 holdMs다. `pointerType`으로 touch, pen, mouse 중 하나만 선택해도 다른 장치의 일반 포인터 콜백은 유지된다. `track:true`는 hold와 함께 쓴다. 이때 첫 손가락의 이동을 추적하고 다른 포인터가 스틱을 조작해도 후보가 유지된다. 표면 밖으로 나가거나 취소되면 발동하지 않는다. `onHoldChange`는 시작과 이동 시 좌표를, 종료 시 null을 받는다. `cancelGestures()`는 스틱과 키보드 상태를 건드리지 않고 미완료 제스처를 취소한다. 제스처 인식은 게임 명령을 직접 실행하지 않는다.
+
 ## 검증·비용·경계
 
 현재 장기 검증은 `npm test`의 실제 브라우저 시나리오와 `npm run test:network`의 RTC·방 수명주기 시나리오로 수행합니다. 이 절의 과거 단위 검증 코드는 개발 완료 시 제거했으며 결과·소스 해시는 Git 이력과 provenance 기록으로 확인합니다. 로컬 RTC 시나리오를 공용 relay/NAT·모바일 기기 검증으로 확대 해석하지 않습니다.
 
 입력 시 source Set/Map을 바꾸며 매 렌더에 큐를 지우거나 객체를 만들 필요가 없습니다. `sampleInto`는 out을 재사용합니다. 포인터 시작·gesture callback·`sample()`에는 객체 생성이 있습니다. `consume()`은 등록된 액션 수에 비례합니다. pointermove의 rect 읽기 비용도 남으므로 게임이 레이아웃 쓰기와 입력 수집을 불필요하게 교차시키지 않아야 합니다.
 
-게임패드·wheel·핀치·가상 조이스틱·월드 선택·navmesh·전투 규칙은 포함하지 않습니다. RALLY FRONTIER의 pointer capture/drag 경계와 Budmori.io의 순수 tap 판정/게임 투영 분리 사례를 참고했으며 기존 게임 코드를 복사하거나 그 게임에 적용했다고 주장하지 않습니다.
+게임패드·wheel·핀치·월드 선택·navmesh·전투 규칙은 포함하지 않습니다. RALLY FRONTIER의 pointer capture/drag 경계와 Budmori.io의 순수 tap 판정/게임 투영 분리 사례를 참고했으며 기존 게임 코드를 복사하거나 그 게임에 적용했다고 주장하지 않습니다.
 
 ### 선택적 포인터 정책 콜백
 
-`onPointer({type,originalEvent,reason,...position})`는 어댑터가 소유한 down/move/up/cancel 및 표면 hover move를 전달합니다. position은 samplePointerInto와 동일한 CSS 좌표 계약이며, originalEvent는 원래 DOM 이벤트입니다. up/cancel은 hold·capture 해제 후 전달됩니다. document fallback과 lost capture도 같은 경로입니다. 게임은 드래그·롱프레스·다중 선택 등 정책만 구현하며 별도 capture/listener를 중복 설치하지 않습니다.
+`onPointer({type,originalEvent,reason,...position})`는 어댑터가 소유한 down/move/up/cancel 및 표면 hover move를 전달합니다. position은 samplePointerInto와 동일한 CSS 좌표 계약이며, originalEvent는 원래 DOM 이벤트입니다. up/cancel은 hold·capture 해제 후 전달됩니다. document fallback과 lost capture도 같은 경로입니다. 게임은 드래그·다중 선택 등 정책만 구현하며 별도 capture/listener를 중복 설치하지 않습니다.
 
 `onRelease({reason,originalEvent})`는 blur/pagehide/visibilitychange/명시 releaseAll/dispose 정리 후 호출합니다. 모든 포인터의 cancel도 전달되며 callback이 실패해도 나머지 hold/capture와 listener 정리는 완료합니다. dispose 이유의 originalEvent는 null입니다. 이 콜백은 tick마다 입력 edge를 소비하거나 게임 명령을 자동 제출하지 않습니다. 원래 UI 제외 정책을 적용하며 UI 입력을 가로채지 않습니다.
 
