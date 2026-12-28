@@ -41,6 +41,112 @@
     <script>
 (() => {
   // dist/audio.js
+  var AudioSynthesis = class _AudioSynthesis {
+    static validateRecipe(recipe) {
+      if (!recipe || !Array.isArray(recipe.layers) || !recipe.layers.length) {
+        throw new TypeError("sound.layers required");
+      }
+      for (const LAYER of recipe.layers) {
+        if (!["tone", "noise", "buffer"].includes(LAYER.kind) || !Number.isFinite(LAYER.ms) || LAYER.ms <= 0 || LAYER.ms > 1e4 || !Number.isFinite(LAYER.gain) || LAYER.gain < 0 || LAYER.gain > 1 || !Number.isFinite(LAYER.delay ?? 0) || (LAYER.delay ?? 0) < 0) {
+          throw new RangeError("finite bounded layer duration/gain/delay required");
+        }
+        if (LAYER.kind === "tone" && (!Number.isFinite(LAYER.hz) || LAYER.hz <= 0 || !Number.isFinite(LAYER.end) || LAYER.end <= 0 || !["sine", "square", "triangle", "sawtooth"].includes(LAYER.type))) {
+          throw new RangeError("valid tone frequency/type required");
+        }
+        if (LAYER.kind === "noise" && (!Number.isFinite(LAYER.hz) || LAYER.hz <= 0)) {
+          throw new RangeError("noise cutoff required");
+        }
+      }
+    }
+    // Per-layer equalizer bands: type lowshelf|highshelf|peaking|notch, hz 20..20000, gainDb -24..24 (required for shelves and peaking), q 0.1..18.
+    static validBedEq(eq) {
+      const IN_RANGE = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
+      return Array.isArray(eq) && eq.length <= 8 && eq.every(
+        (band) => band !== null && typeof band === "object" && EQ_TYPES.includes(band.type) && IN_RANGE(band.hz, 20, 2e4) && (band.type === "notch" ? band.gainDb === void 0 : IN_RANGE(band.gainDb, -24, 24)) && (band.q === void 0 || IN_RANGE(band.q, 0.1, 18))
+      );
+    }
+    static validBedCompressor(compressor) {
+      const IN_RANGE = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
+      return compressor !== null && typeof compressor === "object" && IN_RANGE(compressor.threshold, -100, 0) && IN_RANGE(compressor.ratio, 1, 20) && (compressor.knee === void 0 || IN_RANGE(compressor.knee, 0, 40)) && (compressor.attackMs === void 0 || IN_RANGE(compressor.attackMs, 0, 1e3)) && (compressor.releaseMs === void 0 || IN_RANGE(compressor.releaseMs, 0, 1e3));
+    }
+    static validateBed(recipe) {
+      if (!recipe || !Array.isArray(recipe.layers) || !recipe.layers.length) {
+        throw new TypeError("bed.layers required");
+      }
+      for (const LAYER of recipe.layers) {
+        if ("lfoHz" in LAYER || "lfoDepth" in LAYER) {
+          throw new TypeError("bed layer lfoHz/lfoDepth were replaced by lfos: [{ hz, depth }]");
+        }
+        const LFOS = LAYER.lfos ?? [];
+        if (LAYER.kind !== "noise" && LAYER.kind !== "buffer" || LAYER.kind === "buffer" && (typeof LAYER.bufferId !== "string" || !LAYER.bufferId) || (LAYER.kind === "noise" || LAYER.type !== void 0) && (!Number.isFinite(LAYER.hz) || LAYER.hz <= 0) || !Number.isFinite(LAYER.gain) || LAYER.gain < 0 || LAYER.gain > 1 || !BED_FILTERS.includes(LAYER.type ?? "lowpass") || !(LAYER.q === void 0 || Number.isFinite(LAYER.q) && LAYER.q > 0 && LAYER.q <= 30) || !Number.isFinite(LAYER.pan ?? 0) || Math.abs(LAYER.pan ?? 0) > 1 || !Number.isFinite(LAYER.offsetMs ?? 0) || (LAYER.offsetMs ?? 0) < 0 || (LAYER.offsetMs ?? 0) > 6e4 || !(LAYER.lowCutHz === void 0 || Number.isFinite(LAYER.lowCutHz) && LAYER.lowCutHz >= 10 && LAYER.lowCutHz <= 400) || !(LAYER.eq === void 0 || _AudioSynthesis.validBedEq(LAYER.eq)) || !(LAYER.compressor === void 0 || _AudioSynthesis.validBedCompressor(LAYER.compressor)) || !Array.isArray(LFOS) || LFOS.length > 4 || LFOS.some(
+          (lfo) => !Number.isFinite(lfo?.hz) || lfo.hz < 0.01 || lfo.hz > 20 || !Number.isFinite(lfo.depth) || lfo.depth < 0 || lfo.depth > 1
+        ) || LFOS.reduce((sum, lfo) => sum + lfo.depth, 0) > 1) {
+          throw new RangeError(
+            "bed layers are noise {hz} or buffer {bufferId} (hz only with a type), gain 0..1, optional type lowpass|bandpass|highpass, q 0..30, lowCutHz 10..400, eq up to 8 bands {type lowshelf|highshelf|peaking|notch, hz 20..20000, gainDb -24..24, q?}, compressor {threshold -100..0, ratio 1..20, knee?, attackMs?, releaseMs?}, pan -1..1, offsetMs 0..60000 and up to 4 lfos {hz 0.01..20, depth 0..1} whose depths sum to at most 1"
+          );
+        }
+      }
+    }
+    static clampPan(value) {
+      return Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+    }
+    static clampDetune(value) {
+      return Number.isFinite(value) ? Math.max(-MAX_DETUNE_CENTS, Math.min(MAX_DETUNE_CENTS, value)) : 0;
+    }
+    // Moves an AudioParam from its current value to target over rampMs (instantly when rampMs <= 0).
+    static rampParam(param, target, rampMs, now) {
+      param.cancelScheduledValues(now);
+      if (!(rampMs > 0)) {
+        param.setValueAtTime(target, now);
+        return;
+      }
+      param.setValueAtTime(param.value, now);
+      param.linearRampToValueAtTime(target, now + rampMs / 1e3);
+    }
+    static makeNoise(context, noiseMs = AUDIO_DEFAULTS.synthesis.noiseMs) {
+      const BUFFER = context.createBuffer(1, Math.round(context.sampleRate * noiseMs / 1e3), context.sampleRate), DATA = BUFFER.getChannelData(0);
+      let seed = 213341;
+      for (let i = 0; i < DATA.length; i++) {
+        seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+        DATA[i] = seed / 2147483648 - 1;
+      }
+      return BUFFER;
+    }
+    static createMix(context, destination, config = AUDIO_DEFAULTS) {
+      const COMPRESSOR = context.createDynamicsCompressor(), MASTER = context.createGain();
+      for (const KEY of ["threshold", "knee", "ratio"]) {
+        COMPRESSOR[KEY].value = config.compressor[KEY];
+      }
+      COMPRESSOR.attack.value = config.compressor.attackMs / 1e3;
+      COMPRESSOR.release.value = config.compressor.releaseMs / 1e3;
+      MASTER.gain.value = config.headroom * config.volume;
+      COMPRESSOR.connect(MASTER);
+      MASTER.connect(destination);
+      return {
+        input: COMPRESSOR,
+        master: MASTER,
+        compressor: COMPRESSOR
+      };
+    }
+    /**
+     * The voice a new one replaces: lowest priority, then the oldest start, then the first in voice order, which is the first
+     * element the former stable sort gave. `category` null considers every voice.
+     */
+    static lowestVoice(voices, category) {
+      let low = null;
+      for (const VOICE of voices) {
+        if (category !== null && VOICE.category !== category) {
+          continue;
+        }
+        if (!low || VOICE.priority - low.priority < 0 || VOICE.priority === low.priority && VOICE.at - low.at < 0) {
+          low = VOICE;
+        }
+      }
+      return low;
+    }
+  };
+  var MAKE_NOISE = AudioSynthesis.makeNoise;
+  var CREATE_MIX = AudioSynthesis.createMix;
   var AUDIO_DEFAULTS = {
     volume: 0.7,
     headroom: 0.24,
@@ -74,362 +180,316 @@
     sounds: {},
     beds: {}
   };
-  function validateRecipe(recipe) {
-    if (!recipe || !Array.isArray(recipe.layers) || !recipe.layers.length) {
-      throw new TypeError("sound.layers required");
-    }
-    for (const LAYER of recipe.layers) {
-      if (!["tone", "noise", "buffer"].includes(LAYER.kind) || !Number.isFinite(LAYER.ms) || LAYER.ms <= 0 || LAYER.ms > 1e4 || !Number.isFinite(LAYER.gain) || LAYER.gain < 0 || LAYER.gain > 1 || !Number.isFinite(LAYER.delay ?? 0) || (LAYER.delay ?? 0) < 0) {
-        throw new RangeError("finite bounded layer duration/gain/delay required");
-      }
-      if (LAYER.kind === "tone" && (!Number.isFinite(LAYER.hz) || LAYER.hz <= 0 || !Number.isFinite(LAYER.end) || LAYER.end <= 0 || !["sine", "square", "triangle", "sawtooth"].includes(LAYER.type))) {
-        throw new RangeError("valid tone frequency/type required");
-      }
-      if (LAYER.kind === "noise" && (!Number.isFinite(LAYER.hz) || LAYER.hz <= 0)) {
-        throw new RangeError("noise cutoff required");
-      }
-    }
-  }
   var BED_FILTERS = ["lowpass", "bandpass", "highpass"];
   var EQ_TYPES = ["lowshelf", "highshelf", "peaking", "notch"];
-  function validBedEq(eq) {
-    const IN_RANGE = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
-    return Array.isArray(eq) && eq.length <= 8 && eq.every(
-      (band) => band !== null && typeof band === "object" && EQ_TYPES.includes(band.type) && IN_RANGE(band.hz, 20, 2e4) && (band.type === "notch" ? band.gainDb === void 0 : IN_RANGE(band.gainDb, -24, 24)) && (band.q === void 0 || IN_RANGE(band.q, 0.1, 18))
-    );
-  }
-  function validBedCompressor(compressor) {
-    const IN_RANGE = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
-    return compressor !== null && typeof compressor === "object" && IN_RANGE(compressor.threshold, -100, 0) && IN_RANGE(compressor.ratio, 1, 20) && (compressor.knee === void 0 || IN_RANGE(compressor.knee, 0, 40)) && (compressor.attackMs === void 0 || IN_RANGE(compressor.attackMs, 0, 1e3)) && (compressor.releaseMs === void 0 || IN_RANGE(compressor.releaseMs, 0, 1e3));
-  }
-  function validateBed(recipe) {
-    if (!recipe || !Array.isArray(recipe.layers) || !recipe.layers.length) {
-      throw new TypeError("bed.layers required");
-    }
-    for (const LAYER of recipe.layers) {
-      if ("lfoHz" in LAYER || "lfoDepth" in LAYER) {
-        throw new TypeError("bed layer lfoHz/lfoDepth were replaced by lfos: [{ hz, depth }]");
-      }
-      const LFOS = LAYER.lfos ?? [];
-      if (LAYER.kind !== "noise" && LAYER.kind !== "buffer" || LAYER.kind === "buffer" && (typeof LAYER.bufferId !== "string" || !LAYER.bufferId) || (LAYER.kind === "noise" || LAYER.type !== void 0) && (!Number.isFinite(LAYER.hz) || LAYER.hz <= 0) || !Number.isFinite(LAYER.gain) || LAYER.gain < 0 || LAYER.gain > 1 || !BED_FILTERS.includes(LAYER.type ?? "lowpass") || !(LAYER.q === void 0 || Number.isFinite(LAYER.q) && LAYER.q > 0 && LAYER.q <= 30) || !Number.isFinite(LAYER.pan ?? 0) || Math.abs(LAYER.pan ?? 0) > 1 || !Number.isFinite(LAYER.offsetMs ?? 0) || (LAYER.offsetMs ?? 0) < 0 || (LAYER.offsetMs ?? 0) > 6e4 || !(LAYER.lowCutHz === void 0 || Number.isFinite(LAYER.lowCutHz) && LAYER.lowCutHz >= 10 && LAYER.lowCutHz <= 400) || !(LAYER.eq === void 0 || validBedEq(LAYER.eq)) || !(LAYER.compressor === void 0 || validBedCompressor(LAYER.compressor)) || !Array.isArray(LFOS) || LFOS.length > 4 || LFOS.some(
-        (lfo) => !Number.isFinite(lfo?.hz) || lfo.hz < 0.01 || lfo.hz > 20 || !Number.isFinite(lfo.depth) || lfo.depth < 0 || lfo.depth > 1
-      ) || LFOS.reduce((sum, lfo) => sum + lfo.depth, 0) > 1) {
-        throw new RangeError(
-          "bed layers are noise {hz} or buffer {bufferId} (hz only with a type), gain 0..1, optional type lowpass|bandpass|highpass, q 0..30, lowCutHz 10..400, eq up to 8 bands {type lowshelf|highshelf|peaking|notch, hz 20..20000, gainDb -24..24, q?}, compressor {threshold -100..0, ratio 1..20, knee?, attackMs?, releaseMs?}, pan -1..1, offsetMs 0..60000 and up to 4 lfos {hz 0.01..20, depth 0..1} whose depths sum to at most 1"
-        );
-      }
-    }
-  }
   var MAX_DETUNE_CENTS = 2400;
-  function clampPan(value) {
-    return Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+  function renderSound(context, destination, recipe, buffer, ...args) {
+    return new SoundVoice().open(context, destination, recipe, buffer, ...args);
   }
-  function clampDetune(value) {
-    return Number.isFinite(value) ? Math.max(-MAX_DETUNE_CENTS, Math.min(MAX_DETUNE_CENTS, value)) : 0;
-  }
-  function rampParam(param, target, rampMs, now) {
-    param.cancelScheduledValues(now);
-    if (!(rampMs > 0)) {
-      param.setValueAtTime(target, now);
-      return;
-    }
-    param.setValueAtTime(param.value, now);
-    param.linearRampToValueAtTime(target, now + rampMs / 1e3);
-  }
-  function makeNoise(context, noiseMs = AUDIO_DEFAULTS.synthesis.noiseMs) {
-    const BUFFER = context.createBuffer(1, Math.round(context.sampleRate * noiseMs / 1e3), context.sampleRate), DATA2 = BUFFER.getChannelData(0);
-    let seed = 213341;
-    for (let i = 0; i < DATA2.length; i++) {
-      seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
-      DATA2[i] = seed / 2147483648 - 1;
-    }
-    return BUFFER;
-  }
-  function createMix(context, destination, config = AUDIO_DEFAULTS) {
-    const COMPRESSOR = context.createDynamicsCompressor(), MASTER = context.createGain();
-    for (const KEY of ["threshold", "knee", "ratio"]) {
-      COMPRESSOR[KEY].value = config.compressor[KEY];
-    }
-    COMPRESSOR.attack.value = config.compressor.attackMs / 1e3;
-    COMPRESSOR.release.value = config.compressor.releaseMs / 1e3;
-    MASTER.gain.value = config.headroom * config.volume;
-    COMPRESSOR.connect(MASTER);
-    MASTER.connect(destination);
-    return {
-      input: COMPRESSOR,
-      master: MASTER,
-      compressor: COMPRESSOR
-    };
-  }
-  function renderSound(context, destination, recipe, buffer, {
-    at = context.currentTime,
-    scale = 1,
-    onEnded = () => {
-    },
-    buffers = /* @__PURE__ */ new Map(),
-    synthesis = AUDIO_DEFAULTS.synthesis,
-    pan = 0,
-    detune = 0
-  } = {}) {
-    validateRecipe(recipe);
-    for (const LAYER of recipe.layers) {
-      if (LAYER.kind === "buffer" && !buffers.has(LAYER.bufferId)) {
-        throw new Error("AudioBuffer not registered: " + LAYER.bufferId);
-      }
-    }
-    const VOICES = [], PAN = clampPan(pan), CENTS = clampDetune(detune);
-    let panner = null;
-    if (PAN !== 0 && typeof context.createStereoPanner === "function") {
-      panner = context.createStereoPanner();
-      panner.pan.value = PAN;
-      panner.connect(destination);
-    }
-    const OUTPUT = panner ?? destination;
-    let remaining = recipe.layers.length;
-    let finished = false;
-    const FINISH = () => {
-      if (--remaining === 0 && !finished) {
-        finished = true;
-        panner?.disconnect();
-        onEnded();
-      }
-    };
-    for (const LAYER of recipe.layers) {
-      const START = at + (LAYER.delay || 0) / 1e3, DURATION = LAYER.ms / 1e3, GAIN = context.createGain();
-      let source;
-      let filter;
-      if (LAYER.kind === "buffer") {
-        source = context.createBufferSource();
-        source.buffer = buffers.get(LAYER.bufferId);
-        source.detune.value = CENTS;
-        source.connect(GAIN);
-      } else if (LAYER.kind === "noise") {
-        source = context.createBufferSource();
-        source.buffer = buffer;
-        source.loop = DURATION > buffer.duration;
-        filter = context.createBiquadFilter();
-        filter.type = "lowpass";
-        filter.frequency.value = LAYER.hz * 2 ** (CENTS / 1200);
-        source.connect(filter);
-        filter.connect(GAIN);
-      } else {
-        source = context.createOscillator();
-        source.type = LAYER.type;
-        source.detune.value = CENTS;
-        source.frequency.setValueAtTime(LAYER.hz, START);
-        source.frequency.exponentialRampToValueAtTime(Math.max(synthesis.minHz, LAYER.end), START + DURATION);
-        source.connect(GAIN);
-      }
-      GAIN.gain.setValueAtTime(0, START);
-      GAIN.gain.linearRampToValueAtTime(LAYER.gain * scale, START + synthesis.attackMs / 1e3);
-      GAIN.gain.exponentialRampToValueAtTime(synthesis.minGain, START + DURATION);
-      GAIN.gain.linearRampToValueAtTime(0, START + DURATION + synthesis.releaseTailMs / 1e3);
-      GAIN.connect(OUTPUT);
-      source.onended = () => {
-        source.disconnect();
-        filter?.disconnect();
-        GAIN.disconnect();
-        FINISH();
-      };
-      source.start(START);
-      source.stop(START + DURATION + synthesis.sourceTailMs / 1e3);
-      VOICES.push({
-        source,
-        gain: GAIN
-      });
-    }
-    return {
-      stop() {
-        for (const VOICE of VOICES) {
-          try {
-            VOICE.gain.gain.cancelScheduledValues(context.currentTime);
-            VOICE.gain.gain.setTargetAtTime(0, context.currentTime, 4e-3);
-            VOICE.source.stop(context.currentTime);
-          } catch {
-          }
+  var SoundVoice = class {
+    #context;
+    #onEnded;
+    #voices;
+    #panner;
+    #remaining;
+    #finished;
+    open(context, destination, recipe, buffer, {
+      at = context.currentTime,
+      scale = 1,
+      onEnded = () => {
+      },
+      buffers = /* @__PURE__ */ new Map(),
+      synthesis = AUDIO_DEFAULTS.synthesis,
+      pan = 0,
+      detune = 0
+    } = {}) {
+      this.#context = context;
+      this.#onEnded = onEnded;
+      AudioSynthesis.validateRecipe(recipe);
+      for (const LAYER of recipe.layers) {
+        if (LAYER.kind === "buffer" && !buffers.has(LAYER.bufferId)) {
+          throw new Error("AudioBuffer not registered: " + LAYER.bufferId);
         }
       }
-    };
-  }
-  function renderBed(context, destination, recipe, buffer, { at = context.currentTime, scale = 1, level = 1, fadeMs = 0, buffers = /* @__PURE__ */ new Map(), onEnded = () => {
-  } } = {}) {
-    validateBed(recipe);
-    for (const LAYER of recipe.layers) {
-      if (LAYER.kind === "buffer" && !buffers.has(LAYER.bufferId)) {
-        throw new Error("AudioBuffer not registered: " + LAYER.bufferId);
+      this.#voices = [];
+      const PAN = AudioSynthesis.clampPan(pan);
+      const CENTS = AudioSynthesis.clampDetune(detune);
+      this.#panner = null;
+      if (PAN !== 0 && typeof this.#context.createStereoPanner === "function") {
+        this.#panner = this.#context.createStereoPanner();
+        this.#panner.pan.value = PAN;
+        this.#panner.connect(destination);
       }
-    }
-    const LEVEL = context.createGain(), SWELL = context.createGain(), NODES = [LEVEL, SWELL], SOURCES = [];
-    let amount = Math.max(0, Math.min(1, level)), factor = scale, stopped = false;
-    SWELL.gain.value = 1;
-    SWELL.connect(LEVEL);
-    LEVEL.connect(destination);
-    LEVEL.gain.setValueAtTime(0, at);
-    LEVEL.gain.linearRampToValueAtTime(amount * factor, at + Math.max(fadeMs, 1) / 1e3);
-    for (const LAYER of recipe.layers) {
-      const SOURCE = context.createBufferSource(), FILTER = LAYER.kind === "noise" || LAYER.type !== void 0 ? context.createBiquadFilter() : null, SAMPLE = LAYER.kind === "buffer" ? buffers.get(LAYER.bufferId) : buffer, GAIN = context.createGain(), LFOS = LAYER.lfos ?? [], DEPTH = LFOS.reduce((sum, lfo) => sum + lfo.depth, 0), PAN = clampPan(LAYER.pan ?? 0);
-      SOURCE.buffer = SAMPLE;
-      SOURCE.loop = true;
-      if (FILTER) {
-        FILTER.type = LAYER.type ?? "lowpass";
-        FILTER.frequency.value = LAYER.hz;
-        if (LAYER.q !== void 0) {
-          FILTER.Q.value = LAYER.q;
+      const OUTPUT = this.#panner ?? destination;
+      this.#remaining = recipe.layers.length;
+      this.#finished = false;
+      for (const LAYER of recipe.layers) {
+        const START = at + (LAYER.delay || 0) / 1e3, DURATION = LAYER.ms / 1e3, GAIN = this.#context.createGain();
+        let source;
+        let filter;
+        if (LAYER.kind === "buffer") {
+          source = this.#context.createBufferSource();
+          source.buffer = buffers.get(LAYER.bufferId);
+          source.detune.value = CENTS;
+          source.connect(GAIN);
+        } else if (LAYER.kind === "noise") {
+          source = this.#context.createBufferSource();
+          source.buffer = buffer;
+          source.loop = DURATION > buffer.duration;
+          filter = this.#context.createBiquadFilter();
+          filter.type = "lowpass";
+          filter.frequency.value = LAYER.hz * 2 ** (CENTS / 1200);
+          source.connect(filter);
+          filter.connect(GAIN);
+        } else {
+          source = this.#context.createOscillator();
+          source.type = LAYER.type;
+          source.detune.value = CENTS;
+          source.frequency.setValueAtTime(LAYER.hz, START);
+          source.frequency.exponentialRampToValueAtTime(Math.max(synthesis.minHz, LAYER.end), START + DURATION);
+          source.connect(GAIN);
         }
+        GAIN.gain.setValueAtTime(0, START);
+        GAIN.gain.linearRampToValueAtTime(LAYER.gain * scale, START + synthesis.attackMs / 1e3);
+        GAIN.gain.exponentialRampToValueAtTime(synthesis.minGain, START + DURATION);
+        GAIN.gain.linearRampToValueAtTime(0, START + DURATION + synthesis.releaseTailMs / 1e3);
+        GAIN.connect(OUTPUT);
+        source.onended = () => {
+          source.disconnect();
+          filter?.disconnect();
+          GAIN.disconnect();
+          this.#finish();
+        };
+        source.start(START);
+        source.stop(START + DURATION + synthesis.sourceTailMs / 1e3);
+        this.#voices.push({
+          source,
+          gain: GAIN
+        });
       }
-      GAIN.gain.value = LAYER.gain * (1 - DEPTH / 2);
-      let tail = SOURCE;
-      if (LAYER.lowCutHz !== void 0) {
-        const LOW_CUT = context.createBiquadFilter();
-        LOW_CUT.type = "highpass";
-        LOW_CUT.frequency.value = LAYER.lowCutHz;
-        tail.connect(LOW_CUT);
-        tail = LOW_CUT;
-        NODES.push(LOW_CUT);
-      }
-      for (const BAND of LAYER.eq ?? []) {
-        const EQ_FILTER = context.createBiquadFilter();
-        EQ_FILTER.type = BAND.type;
-        EQ_FILTER.frequency.value = BAND.hz;
-        if (BAND.gainDb !== void 0) {
-          EQ_FILTER.gain.value = BAND.gainDb;
-        }
-        EQ_FILTER.Q.value = BAND.q ?? (BAND.type === "peaking" || BAND.type === "notch" ? 1 : 0.7071);
-        tail.connect(EQ_FILTER);
-        tail = EQ_FILTER;
-        NODES.push(EQ_FILTER);
-      }
-      if (FILTER) {
-        tail.connect(FILTER);
-        tail = FILTER;
-        NODES.push(FILTER);
-      }
-      if (LAYER.compressor) {
-        const COMPRESSOR = context.createDynamicsCompressor();
-        COMPRESSOR.threshold.value = LAYER.compressor.threshold;
-        COMPRESSOR.ratio.value = LAYER.compressor.ratio;
-        COMPRESSOR.knee.value = LAYER.compressor.knee ?? 10;
-        COMPRESSOR.attack.value = (LAYER.compressor.attackMs ?? 20) / 1e3;
-        COMPRESSOR.release.value = (LAYER.compressor.releaseMs ?? 250) / 1e3;
-        tail.connect(COMPRESSOR);
-        tail = COMPRESSOR;
-        NODES.push(COMPRESSOR);
-      }
-      tail.connect(GAIN);
-      NODES.push(GAIN);
-      if (PAN !== 0 && typeof context.createStereoPanner === "function") {
-        const PANNER = context.createStereoPanner();
-        PANNER.pan.value = PAN;
-        GAIN.connect(PANNER);
-        PANNER.connect(SWELL);
-        NODES.push(PANNER);
-      } else {
-        GAIN.connect(SWELL);
-      }
-      SOURCE.start(at, (LAYER.offsetMs ?? 0) / 1e3 % SAMPLE.duration);
-      SOURCES.push(SOURCE);
-      for (const LFO_SPEC of LFOS) {
-        if (LFO_SPEC.depth <= 0) {
-          continue;
-        }
-        const LFO = context.createOscillator(), LFO_GAIN = context.createGain();
-        LFO.type = "sine";
-        LFO.frequency.value = LFO_SPEC.hz;
-        LFO_GAIN.gain.value = LAYER.gain * LFO_SPEC.depth / 2;
-        LFO.connect(LFO_GAIN);
-        LFO_GAIN.connect(GAIN.gain);
-        LFO.start(at);
-        SOURCES.push(LFO);
-        NODES.push(LFO_GAIN);
-      }
-    }
-    let remaining = SOURCES.length;
-    for (const SOURCE of SOURCES) {
-      SOURCE.onended = () => {
-        SOURCE.disconnect();
-        if (--remaining === 0) {
-          for (const NODE of NODES) {
-            NODE.disconnect();
-          }
-          onEnded();
-        }
+      return {
+        stop: this.#stop
       };
     }
-    return {
-      /** Target level 0..1 (times the category volume), reached in rampMs. */
-      setLevel(value, rampMs = 0) {
-        if (stopped || !Number.isFinite(value)) {
-          return;
-        }
-        amount = Math.max(0, Math.min(1, value));
-        rampParam(LEVEL.gain, amount * factor, rampMs, context.currentTime);
-      },
-      /** Raises the bed by boost (1 = twice as loud) over attackMs and settles back over releaseMs. */
-      swell(boost = 1, attackMs = 100, releaseMs = 800) {
-        if (stopped || !Number.isFinite(boost) || boost <= 0 || !Number.isFinite(attackMs) || !Number.isFinite(releaseMs)) {
-          return;
-        }
-        const NOW = context.currentTime, ATTACK = Math.max(attackMs, 1) / 1e3, RELEASE = Math.max(releaseMs, 1) / 1e3;
-        SWELL.gain.cancelScheduledValues(NOW);
-        SWELL.gain.setValueAtTime(SWELL.gain.value, NOW);
-        SWELL.gain.linearRampToValueAtTime(1 + boost, NOW + ATTACK);
-        SWELL.gain.linearRampToValueAtTime(1, NOW + ATTACK + RELEASE);
-      },
-      /** The category volume changed: keep the requested level but rescale. */
-      setScale(value) {
-        factor = value;
-        if (!stopped) {
-          rampParam(LEVEL.gain, amount * factor, 30, context.currentTime);
-        }
-      },
-      stop(fadeMs2 = 0) {
-        if (stopped) {
-          return;
-        }
-        stopped = true;
-        const NOW = context.currentTime, FADE = Number.isFinite(fadeMs2) && fadeMs2 > 0 ? fadeMs2 / 1e3 : 0.01;
-        rampParam(LEVEL.gain, 0, FADE * 1e3, NOW);
-        for (const SOURCE of SOURCES) {
-          try {
-            SOURCE.stop(NOW + FADE + 0.02);
-          } catch {
-          }
-        }
-      }
-    };
-  }
-  function audioSettings(config = AUDIO_DEFAULTS) {
-    const CATEGORIES = config.categories ?? AUDIO_DEFAULTS.categories;
-    const UNIT = (value) => Number.isFinite(value) && value >= 0 && value <= 1;
-    return {
-      key: "audio-settings",
-      version: 1,
-      create: () => ({
-        volume: config.volume ?? AUDIO_DEFAULTS.volume,
-        muted: false,
-        categories: Object.fromEntries(
-          Object.entries(CATEGORIES).map(([name, category]) => [name, category.volume])
-        )
-      }),
-      validate(data) {
-        if (!UNIT(data.volume) || typeof data.muted !== "boolean" || !data.categories || typeof data.categories !== "object" || Object.keys(data.categories).some((name) => !(name in CATEGORIES)) || Object.keys(CATEGORIES).some((name) => !UNIT(data.categories[name]))) {
-          throw new TypeError("audio settings must hold volume, muted and every category volume in 0..1");
-        }
-      }
-    };
-  }
-  function lowestVoice(voices, category) {
-    let low = null;
-    for (const VOICE of voices) {
-      if (category !== null && VOICE.category !== category) {
-        continue;
-      }
-      if (!low || VOICE.priority - low.priority < 0 || VOICE.priority === low.priority && VOICE.at - low.at < 0) {
-        low = VOICE;
+    #finish() {
+      if (--this.#remaining === 0 && !this.#finished) {
+        this.#finished = true;
+        this.#panner?.disconnect();
+        (0, this.#onEnded)();
       }
     }
-    return low;
+    #stop = () => {
+      for (const VOICE of this.#voices) {
+        try {
+          VOICE.gain.gain.cancelScheduledValues(this.#context.currentTime);
+          VOICE.gain.gain.setTargetAtTime(0, this.#context.currentTime, 4e-3);
+          VOICE.source.stop(this.#context.currentTime);
+        } catch {
+        }
+      }
+    };
+  };
+  function renderBed(context, destination, recipe, buffer, ...args) {
+    return new AudioBed().open(context, destination, recipe, buffer, ...args);
   }
+  var AudioBed = class {
+    #context;
+    #level;
+    #swell;
+    #sources;
+    #amount;
+    #factor;
+    #stopped;
+    open(context, destination, recipe, buffer, { at = context.currentTime, scale = 1, level = 1, fadeMs = 0, buffers = /* @__PURE__ */ new Map(), onEnded = () => {
+    } } = {}) {
+      this.#context = context;
+      AudioSynthesis.validateBed(recipe);
+      for (const LAYER of recipe.layers) {
+        if (LAYER.kind === "buffer" && !buffers.has(LAYER.bufferId)) {
+          throw new Error("AudioBuffer not registered: " + LAYER.bufferId);
+        }
+      }
+      this.#level = this.#context.createGain();
+      this.#swell = this.#context.createGain();
+      const NODES = [this.#level, this.#swell];
+      this.#sources = [];
+      this.#amount = Math.max(0, Math.min(1, level));
+      this.#factor = scale;
+      this.#stopped = false;
+      this.#swell.gain.value = 1;
+      this.#swell.connect(this.#level);
+      this.#level.connect(destination);
+      this.#level.gain.setValueAtTime(0, at);
+      this.#level.gain.linearRampToValueAtTime(this.#amount * this.#factor, at + Math.max(fadeMs, 1) / 1e3);
+      for (const LAYER of recipe.layers) {
+        const SOURCE = this.#context.createBufferSource(), FILTER = LAYER.kind === "noise" || LAYER.type !== void 0 ? this.#context.createBiquadFilter() : null, SAMPLE = LAYER.kind === "buffer" ? buffers.get(LAYER.bufferId) : buffer, GAIN = this.#context.createGain(), LFOS = LAYER.lfos ?? [], DEPTH = LFOS.reduce((sum, lfo) => sum + lfo.depth, 0), PAN = AudioSynthesis.clampPan(LAYER.pan ?? 0);
+        SOURCE.buffer = SAMPLE;
+        SOURCE.loop = true;
+        if (FILTER) {
+          FILTER.type = LAYER.type ?? "lowpass";
+          FILTER.frequency.value = LAYER.hz;
+          if (LAYER.q !== void 0) {
+            FILTER.Q.value = LAYER.q;
+          }
+        }
+        GAIN.gain.value = LAYER.gain * (1 - DEPTH / 2);
+        let tail = SOURCE;
+        if (LAYER.lowCutHz !== void 0) {
+          const LOW_CUT = this.#context.createBiquadFilter();
+          LOW_CUT.type = "highpass";
+          LOW_CUT.frequency.value = LAYER.lowCutHz;
+          tail.connect(LOW_CUT);
+          tail = LOW_CUT;
+          NODES.push(LOW_CUT);
+        }
+        for (const BAND of LAYER.eq ?? []) {
+          const EQ_FILTER = this.#context.createBiquadFilter();
+          EQ_FILTER.type = BAND.type;
+          EQ_FILTER.frequency.value = BAND.hz;
+          if (BAND.gainDb !== void 0) {
+            EQ_FILTER.gain.value = BAND.gainDb;
+          }
+          EQ_FILTER.Q.value = BAND.q ?? (BAND.type === "peaking" || BAND.type === "notch" ? 1 : 0.7071);
+          tail.connect(EQ_FILTER);
+          tail = EQ_FILTER;
+          NODES.push(EQ_FILTER);
+        }
+        if (FILTER) {
+          tail.connect(FILTER);
+          tail = FILTER;
+          NODES.push(FILTER);
+        }
+        if (LAYER.compressor) {
+          const COMPRESSOR = this.#context.createDynamicsCompressor();
+          COMPRESSOR.threshold.value = LAYER.compressor.threshold;
+          COMPRESSOR.ratio.value = LAYER.compressor.ratio;
+          COMPRESSOR.knee.value = LAYER.compressor.knee ?? 10;
+          COMPRESSOR.attack.value = (LAYER.compressor.attackMs ?? 20) / 1e3;
+          COMPRESSOR.release.value = (LAYER.compressor.releaseMs ?? 250) / 1e3;
+          tail.connect(COMPRESSOR);
+          tail = COMPRESSOR;
+          NODES.push(COMPRESSOR);
+        }
+        tail.connect(GAIN);
+        NODES.push(GAIN);
+        if (PAN !== 0 && typeof this.#context.createStereoPanner === "function") {
+          const PANNER = this.#context.createStereoPanner();
+          PANNER.pan.value = PAN;
+          GAIN.connect(PANNER);
+          PANNER.connect(this.#swell);
+          NODES.push(PANNER);
+        } else {
+          GAIN.connect(this.#swell);
+        }
+        SOURCE.start(at, (LAYER.offsetMs ?? 0) / 1e3 % SAMPLE.duration);
+        this.#sources.push(SOURCE);
+        for (const LFO_SPEC of LFOS) {
+          if (LFO_SPEC.depth <= 0) {
+            continue;
+          }
+          const LFO = this.#context.createOscillator(), LFO_GAIN = this.#context.createGain();
+          LFO.type = "sine";
+          LFO.frequency.value = LFO_SPEC.hz;
+          LFO_GAIN.gain.value = LAYER.gain * LFO_SPEC.depth / 2;
+          LFO.connect(LFO_GAIN);
+          LFO_GAIN.connect(GAIN.gain);
+          LFO.start(at);
+          this.#sources.push(LFO);
+          NODES.push(LFO_GAIN);
+        }
+      }
+      let remaining = this.#sources.length;
+      for (const SOURCE of this.#sources) {
+        SOURCE.onended = () => {
+          SOURCE.disconnect();
+          if (--remaining === 0) {
+            for (const NODE of NODES) {
+              NODE.disconnect();
+            }
+            onEnded();
+          }
+        };
+      }
+      return {
+        /** Target level 0..1 (times the category volume), reached in rampMs. */
+        setLevel: this.#setLevel,
+        /** Raises the bed by boost (1 = twice as loud) over attackMs and settles back over releaseMs. */
+        swell: this.#swellAction,
+        /** The category volume changed: keep the requested level but rescale. */
+        setScale: this.#setScale,
+        stop: this.#stop
+      };
+    }
+    #setLevel = (value, rampMs = 0) => {
+      if (this.#stopped || !Number.isFinite(value)) {
+        return;
+      }
+      this.#amount = Math.max(0, Math.min(1, value));
+      AudioSynthesis.rampParam(this.#level.gain, this.#amount * this.#factor, rampMs, this.#context.currentTime);
+    };
+    #swellAction = (boost = 1, attackMs = 100, releaseMs = 800) => {
+      if (this.#stopped || !Number.isFinite(boost) || boost <= 0 || !Number.isFinite(attackMs) || !Number.isFinite(releaseMs)) {
+        return;
+      }
+      const NOW = this.#context.currentTime, ATTACK = Math.max(attackMs, 1) / 1e3, RELEASE = Math.max(releaseMs, 1) / 1e3;
+      this.#swell.gain.cancelScheduledValues(NOW);
+      this.#swell.gain.setValueAtTime(this.#swell.gain.value, NOW);
+      this.#swell.gain.linearRampToValueAtTime(1 + boost, NOW + ATTACK);
+      this.#swell.gain.linearRampToValueAtTime(1, NOW + ATTACK + RELEASE);
+    };
+    #setScale = (value) => {
+      this.#factor = value;
+      if (!this.#stopped) {
+        AudioSynthesis.rampParam(this.#level.gain, this.#amount * this.#factor, 30, this.#context.currentTime);
+      }
+    };
+    #stop = (fadeMs = 0) => {
+      if (this.#stopped) {
+        return;
+      }
+      this.#stopped = true;
+      const NOW = this.#context.currentTime, FADE = Number.isFinite(fadeMs) && fadeMs > 0 ? fadeMs / 1e3 : 0.01;
+      AudioSynthesis.rampParam(this.#level.gain, 0, FADE * 1e3, NOW);
+      for (const SOURCE of this.#sources) {
+        try {
+          SOURCE.stop(NOW + FADE + 0.02);
+        } catch {
+        }
+      }
+    };
+  };
+  function audioSettings(...args) {
+    return new AudioSettings().open(...args);
+  }
+  var AudioSettings = class {
+    #config;
+    #categories;
+    open(config = AUDIO_DEFAULTS) {
+      this.#config = config;
+      this.#categories = this.#config.categories ?? AUDIO_DEFAULTS.categories;
+      return {
+        key: "audio-settings",
+        version: 1,
+        create: this.#create,
+        validate: this.#validate
+      };
+    }
+    #unit(value) {
+      return Number.isFinite(value) && value >= 0 && value <= 1;
+    }
+    #create = () => ({
+      volume: this.#config.volume ?? AUDIO_DEFAULTS.volume,
+      muted: false,
+      categories: Object.fromEntries(
+        Object.entries(this.#categories).map(([name, category]) => [name, category.volume])
+      )
+    });
+    #validate = (data) => {
+      if (!this.#unit(data.volume) || typeof data.muted !== "boolean" || !data.categories || typeof data.categories !== "object" || Object.keys(data.categories).some((name) => !(name in this.#categories)) || Object.keys(this.#categories).some((name) => !this.#unit(data.categories[name]))) {
+        throw new TypeError("audio settings must hold volume, muted and every category volume in 0..1");
+      }
+    };
+  };
   var AudioPlayer = class {
     constructor(config = AUDIO_DEFAULTS) {
       config = {
@@ -454,13 +514,13 @@
         }
       }
       for (const RECIPE of Object.values(config.sounds)) {
-        validateRecipe(RECIPE);
+        AudioSynthesis.validateRecipe(RECIPE);
         if (!config.categories[RECIPE.category]) {
           throw new Error("unknown sound category");
         }
       }
       for (const BED of Object.values(config.beds)) {
-        validateBed(BED);
+        AudioSynthesis.validateBed(BED);
         if (!config.categories[BED.category]) {
           throw new Error("unknown bed category");
         }
@@ -491,10 +551,10 @@
         if (typeof config.onSaveError !== "function") {
           throw new TypeError("onSaveError is required with settings");
         }
-        const DATA2 = config.settings.data;
-        this.volume = DATA2.volume;
-        this.muted = DATA2.muted;
-        for (const [NAME, VALUE] of Object.entries(DATA2.categories)) {
+        const DATA = config.settings.data;
+        this.volume = DATA.volume;
+        this.muted = DATA.muted;
+        for (const [NAME, VALUE] of Object.entries(DATA.categories)) {
           this.categoryVolumes.set(NAME, VALUE);
         }
       }
@@ -533,9 +593,9 @@
           });
           this.analyser = this.context.createAnalyser();
           this.analyser.fftSize = 512;
-          this.mix = createMix(this.context, this.analyser, this.config);
+          this.mix = AudioSynthesis.createMix(this.context, this.analyser, this.config);
           this.analyser.connect(this.context.destination);
-          this.noise = makeNoise(this.context, this.config.synthesis.noiseMs);
+          this.noise = AudioSynthesis.makeNoise(this.context, this.config.synthesis.noiseMs);
           this.applyVolume();
           this.context.onstatechange = () => {
             if (this.context.state !== "running") {
@@ -570,12 +630,12 @@
     }
     /** Writes volume, mute and category volumes to `config.settings`. Failures go to `config.onSaveError`. */
     save() {
-      const SETTINGS2 = this.config.settings;
-      if (SETTINGS2 === null) {
+      const SETTINGS = this.config.settings;
+      if (SETTINGS === null) {
         return Promise.resolve();
       }
       const NEXT = { volume: this.volume, muted: this.muted, categories: Object.fromEntries(this.categoryVolumes) };
-      return SETTINGS2.update((draft) => {
+      return SETTINGS.update((draft) => {
         if (draft.volume === NEXT.volume && draft.muted === NEXT.muted && Object.entries(NEXT.categories).every(([name, value]) => draft.categories[name] === value)) {
           return false;
         }
@@ -667,7 +727,7 @@
         }
       }
       if (groupSize >= CATEGORY.max) {
-        const LOW = lowestVoice(this.voices, RECIPE.category);
+        const LOW = AudioSynthesis.lowestVoice(this.voices, RECIPE.category);
         if (LOW.priority >= PRIORITY) {
           this.metrics.dropped++;
           return null;
@@ -676,7 +736,7 @@
         this.voices.delete(LOW);
       }
       if (this.voices.size >= this.config.maxVoices) {
-        const LOW = lowestVoice(this.voices, null);
+        const LOW = AudioSynthesis.lowestVoice(this.voices, null);
         if (LOW.priority >= PRIORITY) {
           this.metrics.dropped++;
           return null;
@@ -851,6 +911,20 @@
   };
 
   // dist/save.js
+  var SaveRules = class {
+    static record(data, schema, revision) {
+      return { ...data, schema, revision };
+    }
+    static data(record) {
+      const COPY = { ...record };
+      delete COPY.schema;
+      delete COPY.revision;
+      return COPY;
+    }
+    static integer(value) {
+      return Number.isSafeInteger(value) && value >= 0;
+    }
+  };
   var SaveError = class extends Error {
     constructor(kind, message, cause) {
       super(message, cause === void 0 ? void 0 : { cause });
@@ -858,271 +932,311 @@
       this.kind = kind;
     }
   };
-  var RECORD = (data, schema, revision) => ({ ...data, schema, revision });
-  var DATA = (record) => {
-    const COPY = { ...record };
-    delete COPY.schema;
-    delete COPY.revision;
-    return COPY;
-  };
-  var INTEGER = (value) => Number.isSafeInteger(value) && value >= 0;
-  function createSave({ adapter, key, version, create, validate, migrate = {} } = {}) {
-    if (!adapter || typeof adapter.transact !== "function") {
-      throw new TypeError("save adapter must provide transact");
-    }
-    if (typeof key !== "string" || key === "") {
-      throw new TypeError("save key must be a non-empty string");
-    }
-    if (!Number.isSafeInteger(version) || version < 1) {
-      throw new RangeError("save version must be a positive integer");
-    }
-    if (typeof create !== "function" || typeof validate !== "function") {
-      throw new TypeError("save create and validate must be functions");
-    }
-    const LISTENERS = /* @__PURE__ */ new Set();
-    let channel = null, pending = Promise.resolve(), closed = false;
-    if (adapter.channelName && typeof BroadcastChannel !== "undefined") {
-      channel = new BroadcastChannel(`${adapter.channelName}:${key}`);
-      channel.onmessage = (event) => {
-        const REVISION = event.data?.revision;
-        if (INTEGER(REVISION) && SAVE.revision !== null && REVISION > SAVE.revision) {
-          for (const LISTENER of LISTENERS) {
-            LISTENER({ revision: REVISION });
+  function createSave(...args) {
+    return new Save().open(...args);
+  }
+  var Save = class {
+    #adapter;
+    #key;
+    #version;
+    #create;
+    #validate;
+    #migrate;
+    #listeners;
+    #channel;
+    #pending;
+    #closed;
+    #save;
+    open({ adapter, key, version, create, validate, migrate = {} } = {}) {
+      this.#adapter = adapter;
+      this.#key = key;
+      this.#version = version;
+      this.#create = create;
+      this.#validate = validate;
+      this.#migrate = migrate;
+      if (!this.#adapter || typeof this.#adapter.transact !== "function") {
+        throw new TypeError("save adapter must provide transact");
+      }
+      if (typeof this.#key !== "string" || this.#key === "") {
+        throw new TypeError("save key must be a non-empty string");
+      }
+      if (!Number.isSafeInteger(this.#version) || this.#version < 1) {
+        throw new RangeError("save version must be a positive integer");
+      }
+      if (typeof this.#create !== "function" || typeof this.#validate !== "function") {
+        throw new TypeError("save create and validate must be functions");
+      }
+      this.#listeners = /* @__PURE__ */ new Set();
+      this.#channel = null;
+      this.#pending = Promise.resolve();
+      this.#closed = false;
+      if (this.#adapter.channelName && typeof BroadcastChannel !== "undefined") {
+        this.#channel = new BroadcastChannel(`${this.#adapter.channelName}:${this.#key}`);
+        this.#channel.onmessage = (event) => {
+          const REVISION = event.data?.revision;
+          if (SaveRules.integer(REVISION) && this.#save.revision !== null && REVISION > this.#save.revision) {
+            for (const LISTENER of this.#listeners) {
+              LISTENER({ revision: REVISION });
+            }
           }
-        }
+        };
+      }
+      this.#save = {
+        /** 마지막으로 읽거나 저장한 데이터. 직접 고치지 말고 update로 바꿉니다. */
+        data: null,
+        revision: null,
+        /** 읽지 못한 저장을 만나면 true. 원본을 덮어쓰지 않도록 update를 거부합니다. */
+        locked: false,
+        /** 저장소에서 다시 읽습니다. 없으면 create로 만들고, 낮은 schema는 이관해 저장합니다. */
+        load: this.#load,
+        /**
+         * 현재 데이터의 복사본을 고쳐 저장합니다. mutate가 false를 반환하면 저장하지 않습니다.
+         * 저장소의 revision이 마지막으로 읽은 것과 다르면 아무것도 쓰지 않고 conflict를 던집니다.
+         */
+        update: this.#update,
+        /**
+         * 저장된 레코드를 버리고 `create()`로 새로 만들어 저장합니다. 읽지 못한 저장도 덮어쓰고 잠금을 풉니다.
+         * 되돌릴 수 없으므로 게임이 사용자 확인을 받은 뒤에만 부릅니다. 다른 탭이 알도록 revision은 이어서 올립니다.
+         */
+        reset: this.#reset,
+        /** 다른 탭이 이 레코드를 저장하면 `{revision}`으로 부릅니다. 해제 함수를 반환합니다. */
+        onExternalChange: this.#onExternalChange,
+        dispose: this.#dispose
       };
+      return this.#save;
     }
-    const READ = (stored) => {
+    #read(stored) {
       if (stored instanceof SaveError) {
         throw stored;
       }
       if (stored === void 0) {
-        const CREATED = create();
-        validate(CREATED);
-        return { record: RECORD(CREATED, version, 0), write: true };
+        const CREATED = (0, this.#create)();
+        (0, this.#validate)(CREATED);
+        return { record: SaveRules.record(CREATED, this.#version, 0), write: true };
       }
-      if (!stored || typeof stored !== "object" || !INTEGER(stored.schema) || !INTEGER(stored.revision)) {
+      if (!stored || typeof stored !== "object" || !SaveRules.integer(stored.schema) || !SaveRules.integer(stored.revision)) {
         throw new SaveError("unreadable", "saved record has no schema or revision");
       }
-      if (stored.schema > version) {
-        throw new SaveError("unreadable", `saved schema ${stored.schema} is newer than ${version}`);
+      if (stored.schema > this.#version) {
+        throw new SaveError("unreadable", `saved schema ${stored.schema} is newer than ${this.#version}`);
       }
-      let data = DATA(stored);
-      for (let schema = stored.schema; schema < version; schema++) {
-        if (typeof migrate[schema] !== "function") {
+      let data = SaveRules.data(stored);
+      for (let schema = stored.schema; schema < this.#version; schema++) {
+        if (typeof this.#migrate[schema] !== "function") {
           throw new SaveError("unreadable", `no migration from schema ${schema}`);
         }
         try {
-          data = migrate[schema](data);
+          data = this.#migrate[schema](data);
         } catch (error) {
           throw new SaveError("unreadable", `saved record failed migration from schema ${schema}`, error);
         }
       }
       try {
-        validate(data);
+        (0, this.#validate)(data);
       } catch (error) {
         throw new SaveError("unreadable", "saved record failed validation", error);
       }
-      const MIGRATED = stored.schema !== version;
-      return { record: RECORD(data, version, stored.revision + (MIGRATED ? 1 : 0)), write: MIGRATED };
-    };
-    const QUEUE = (operation) => {
-      const RUN = pending.then(() => {
-        if (closed) {
+      const MIGRATED = stored.schema !== this.#version;
+      return { record: SaveRules.record(data, this.#version, stored.revision + (MIGRATED ? 1 : 0)), write: MIGRATED };
+    }
+    #queue(operation) {
+      const RUN = this.#pending.then(() => {
+        if (this.#closed) {
           throw new SaveError("closed", "save is closed");
         }
         return operation();
       });
-      pending = RUN.catch(() => {
+      this.#pending = RUN.catch(() => {
       });
       return RUN;
-    };
-    const COMMIT = (record, written) => {
-      SAVE.data = DATA(record);
-      SAVE.revision = record.revision;
-      if (written) {
-        channel?.postMessage({ revision: record.revision });
-      }
-      return SAVE.data;
-    };
-    const SAVE = {
-      /** 마지막으로 읽거나 저장한 데이터. 직접 고치지 말고 update로 바꿉니다. */
-      data: null,
-      revision: null,
-      /** 읽지 못한 저장을 만나면 true. 원본을 덮어쓰지 않도록 update를 거부합니다. */
-      locked: false,
-      /** 저장소에서 다시 읽습니다. 없으면 create로 만들고, 낮은 schema는 이관해 저장합니다. */
-      load() {
-        return QUEUE(async () => {
-          let written = false, record;
-          try {
-            record = await adapter.transact(key, (stored) => {
-              const RESULT = READ(stored);
-              written = RESULT.write;
-              return { value: RESULT.record, write: RESULT.write };
-            });
-          } catch (error) {
-            if (error instanceof SaveError && error.kind === "unreadable") {
-              SAVE.locked = true;
-            }
-            throw error;
-          }
-          SAVE.locked = false;
-          return COMMIT(record, written);
-        });
-      },
-      /**
-       * 현재 데이터의 복사본을 고쳐 저장합니다. mutate가 false를 반환하면 저장하지 않습니다.
-       * 저장소의 revision이 마지막으로 읽은 것과 다르면 아무것도 쓰지 않고 conflict를 던집니다.
-       */
-      update(mutate) {
-        return QUEUE(async () => {
-          if (SAVE.locked) {
-            throw new SaveError("unreadable", "saved record is unreadable and preserved");
-          }
-          if (SAVE.revision === null) {
-            throw new Error("load before update");
-          }
-          let written = false;
-          const UPDATED = await adapter.transact(key, (stored) => {
-            if (stored instanceof SaveError) {
-              throw stored;
-            }
-            if (!stored || stored.revision !== SAVE.revision || stored.schema !== version) {
-              throw new SaveError("conflict", "saved record changed elsewhere");
-            }
-            const NEXT = structuredClone(DATA(stored));
-            if (mutate(NEXT) === false) {
-              return { value: stored, write: false };
-            }
-            validate(NEXT);
-            written = true;
-            return { value: RECORD(NEXT, version, stored.revision + 1), write: true };
-          });
-          return COMMIT(UPDATED, written);
-        });
-      },
-      /**
-       * 저장된 레코드를 버리고 `create()`로 새로 만들어 저장합니다. 읽지 못한 저장도 덮어쓰고 잠금을 풉니다.
-       * 되돌릴 수 없으므로 게임이 사용자 확인을 받은 뒤에만 부릅니다. 다른 탭이 알도록 revision은 이어서 올립니다.
-       */
-      reset() {
-        return QUEUE(async () => {
-          const CREATED = create();
-          validate(CREATED);
-          const RECORD_RESET = await adapter.transact(key, (stored) => ({
-            value: RECORD(CREATED, version, INTEGER(stored?.revision) ? stored.revision + 1 : 0),
-            write: true
-          }));
-          SAVE.locked = false;
-          return COMMIT(RECORD_RESET, true);
-        });
-      },
-      /** 다른 탭이 이 레코드를 저장하면 `{revision}`으로 부릅니다. 해제 함수를 반환합니다. */
-      onExternalChange(listener) {
-        LISTENERS.add(listener);
-        return () => LISTENERS.delete(listener);
-      },
-      dispose() {
-        closed = true;
-        LISTENERS.clear();
-        channel?.close();
-        channel = null;
-        adapter.close?.();
-      }
-    };
-    return SAVE;
-  }
-  function localStorageAdapter({ prefix = "", storage = globalThis.localStorage } = {}) {
-    if (!storage) {
-      throw new SaveError("storage", "localStorage is not available");
     }
-    return {
-      channelName: `local:${prefix}`,
-      async transact(key, body) {
-        let text, stored;
-        try {
-          text = storage.getItem(prefix + key);
-        } catch (error) {
-          throw new SaveError("storage", "localStorage read failed", error);
-        }
-        try {
-          stored = text === null ? void 0 : JSON.parse(text);
-        } catch (error) {
-          stored = new SaveError("unreadable", "saved text is not JSON", error);
-        }
-        const { value: VALUE, write: WRITE } = body(stored);
-        if (WRITE) {
-          try {
-            storage.setItem(prefix + key, JSON.stringify(VALUE));
-          } catch (error) {
-            throw new SaveError(
-              "storage",
-              error?.name === "QuotaExceededError" ? "storage quota exceeded" : "localStorage write failed",
-              error
-            );
-          }
-        }
-        return VALUE;
+    #commit(record, written) {
+      this.#save.data = SaveRules.data(record);
+      this.#save.revision = record.revision;
+      if (written) {
+        this.#channel?.postMessage({ revision: record.revision });
       }
+      return this.#save.data;
+    }
+    #load = () => {
+      return this.#queue(async () => {
+        let written = false, record;
+        try {
+          record = await this.#adapter.transact(this.#key, (stored) => {
+            const RESULT = this.#read(stored);
+            written = RESULT.write;
+            return { value: RESULT.record, write: RESULT.write };
+          });
+        } catch (error) {
+          if (error instanceof SaveError && error.kind === "unreadable") {
+            this.#save.locked = true;
+          }
+          throw error;
+        }
+        this.#save.locked = false;
+        return this.#commit(record, written);
+      });
     };
+    #update = (mutate) => {
+      return this.#queue(async () => {
+        if (this.#save.locked) {
+          throw new SaveError("unreadable", "saved record is unreadable and preserved");
+        }
+        if (this.#save.revision === null) {
+          throw new Error("load before update");
+        }
+        let written = false;
+        const UPDATED = await this.#adapter.transact(this.#key, (stored) => {
+          if (stored instanceof SaveError) {
+            throw stored;
+          }
+          if (!stored || stored.revision !== this.#save.revision || stored.schema !== this.#version) {
+            throw new SaveError("conflict", "saved record changed elsewhere");
+          }
+          const NEXT = structuredClone(SaveRules.data(stored));
+          if (mutate(NEXT) === false) {
+            return { value: stored, write: false };
+          }
+          (0, this.#validate)(NEXT);
+          written = true;
+          return { value: SaveRules.record(NEXT, this.#version, stored.revision + 1), write: true };
+        });
+        return this.#commit(UPDATED, written);
+      });
+    };
+    #reset = () => {
+      return this.#queue(async () => {
+        const CREATED = (0, this.#create)();
+        (0, this.#validate)(CREATED);
+        const RECORD_RESET = await this.#adapter.transact(this.#key, (stored) => ({
+          value: SaveRules.record(
+            CREATED,
+            this.#version,
+            SaveRules.integer(stored?.revision) ? stored.revision + 1 : 0
+          ),
+          write: true
+        }));
+        this.#save.locked = false;
+        return this.#commit(RECORD_RESET, true);
+      });
+    };
+    #onExternalChange = (listener) => {
+      this.#listeners.add(listener);
+      return () => this.#listeners.delete(listener);
+    };
+    #dispose = () => {
+      this.#closed = true;
+      this.#listeners.clear();
+      this.#channel?.close();
+      this.#channel = null;
+      this.#adapter.close?.();
+    };
+  };
+  function localStorageAdapter(...args) {
+    return new LocalStorageAdapter().open(...args);
   }
+  var LocalStorageAdapter = class {
+    #prefix;
+    #storage;
+    open({ prefix = "", storage = globalThis.localStorage } = {}) {
+      this.#prefix = prefix;
+      this.#storage = storage;
+      if (!this.#storage) {
+        throw new SaveError("storage", "localStorage is not available");
+      }
+      return {
+        channelName: `local:${this.#prefix}`,
+        transact: this.#transact
+      };
+    }
+    #transact = async (key, body) => {
+      let text, stored;
+      try {
+        text = this.#storage.getItem(this.#prefix + key);
+      } catch (error) {
+        throw new SaveError("storage", "localStorage read failed", error);
+      }
+      try {
+        stored = text === null ? void 0 : JSON.parse(text);
+      } catch (error) {
+        stored = new SaveError("unreadable", "saved text is not JSON", error);
+      }
+      const { value: VALUE, write: WRITE } = body(stored);
+      if (WRITE) {
+        try {
+          this.#storage.setItem(this.#prefix + key, JSON.stringify(VALUE));
+        } catch (error) {
+          throw new SaveError(
+            "storage",
+            error?.name === "QuotaExceededError" ? "storage quota exceeded" : "localStorage write failed",
+            error
+          );
+        }
+      }
+      return VALUE;
+    };
+  };
 
   // dist/presentation-events.js
-  var INTEGER2 = (value, name) => {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      throw new RangeError(`${name} must be a nonnegative safe integer`);
+  var PresentationEvents = class _PresentationEvents {
+    static integer(value, name) {
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new RangeError(`${name} must be a nonnegative safe integer`);
+      }
+      return value;
     }
-    return value;
+    static time(value, name) {
+      if (!Number.isFinite(value) || value < 0) {
+        throw new RangeError(`${name} must be nonnegative milliseconds`);
+      }
+      return value;
+    }
+    static displayOptions(value) {
+      if (!value || typeof value !== "object" || !Number.isFinite(value.stepMs) || value.stepMs <= 0) {
+        throw new RangeError("display.stepMs must be positive milliseconds");
+      }
+      _PresentationEvents.time(value.maxLatenessMs, "display.maxLatenessMs");
+      if (value.classify !== void 0 && typeof value.classify !== "function") {
+        throw new TypeError("display.classify must be a function");
+      }
+      return {
+        stepMs: value.stepMs,
+        maxLatenessMs: value.maxLatenessMs,
+        classify: value.classify ?? null,
+        timeMs: -Infinity,
+        revision: -1,
+        active: true
+      };
+    }
+    /** Identity is independent of local arrival time, random values, and render frames. */
+    static presentationEventKey(event) {
+      _PresentationEvents.integer(event.tick, "tick");
+      _PresentationEvents.integer(event.sequence, "sequence");
+      _PresentationEvents.integer(event.generation, "generation");
+      if (typeof event.entityId !== "string" && typeof event.entityId !== "number" || typeof event.entityId === "number" && !Number.isSafeInteger(event.entityId)) {
+        throw new TypeError("entityId must be string or safe integer");
+      }
+      if (typeof event.kind !== "string" || !event.kind) {
+        throw new TypeError("kind required");
+      }
+      return JSON.stringify([event.tick, event.sequence, event.entityId, event.generation, event.kind]);
+    }
+    /** Presentation order of due records: display time, then tick, then sequence. */
+    static compareDue(a, b) {
+      return a.presentationTimeMs - b.presentationTimeMs || a.event.tick - b.event.tick || a.event.sequence - b.event.sequence;
+    }
   };
-  var TIME = (value, name) => {
-    if (!Number.isFinite(value) || value < 0) {
-      throw new RangeError(`${name} must be nonnegative milliseconds`);
-    }
-    return value;
-  };
-  function displayOptions(value) {
-    if (!value || typeof value !== "object" || !Number.isFinite(value.stepMs) || value.stepMs <= 0) {
-      throw new RangeError("display.stepMs must be positive milliseconds");
-    }
-    TIME(value.maxLatenessMs, "display.maxLatenessMs");
-    if (value.classify !== void 0 && typeof value.classify !== "function") {
-      throw new TypeError("display.classify must be a function");
-    }
-    return {
-      stepMs: value.stepMs,
-      maxLatenessMs: value.maxLatenessMs,
-      classify: value.classify ?? null,
-      timeMs: -Infinity,
-      revision: -1,
-      active: true
-    };
-  }
-  function presentationEventKey(event) {
-    INTEGER2(event.tick, "tick");
-    INTEGER2(event.sequence, "sequence");
-    INTEGER2(event.generation, "generation");
-    if (typeof event.entityId !== "string" && typeof event.entityId !== "number" || typeof event.entityId === "number" && !Number.isSafeInteger(event.entityId)) {
-      throw new TypeError("entityId must be string or safe integer");
-    }
-    if (typeof event.kind !== "string" || !event.kind) {
-      throw new TypeError("kind required");
-    }
-    return JSON.stringify([event.tick, event.sequence, event.entityId, event.generation, event.kind]);
-  }
-  function compareDue(a, b) {
-    return a.presentationTimeMs - b.presentationTimeMs || a.event.tick - b.event.tick || a.event.sequence - b.event.sequence;
-  }
+  var PRESENTATION_EVENT_KEY = PresentationEvents.presentationEventKey;
   var PresentationEventQueue = class {
     constructor({ adapters, retentionTicks = 120, maxPending = 1e5, nowMs = 0, display = null } = {}) {
       if (!adapters || typeof adapters !== "object") {
         throw new TypeError("adapters required");
       }
-      INTEGER2(retentionTicks, "retentionTicks");
+      PresentationEvents.integer(retentionTicks, "retentionTicks");
       if (!retentionTicks) {
         throw new RangeError("retentionTicks must be positive");
       }
-      INTEGER2(maxPending, "maxPending");
+      PresentationEvents.integer(maxPending, "maxPending");
       if (!maxPending) {
         throw new RangeError("maxPending must be positive");
       }
@@ -1142,9 +1256,9 @@
       }
       this.retentionTicks = retentionTicks;
       this.maxPending = maxPending;
-      this.nowMs = TIME(nowMs, "nowMs");
+      this.nowMs = PresentationEvents.time(nowMs, "nowMs");
       this.wallNowMs = this.nowMs;
-      this.display = display === null ? null : displayOptions(display);
+      this.display = display === null ? null : PresentationEvents.displayOptions(display);
       this.confirmedTick = -1;
       this.records = /* @__PURE__ */ new Map();
       this.active = /* @__PURE__ */ new Set();
@@ -1177,7 +1291,7 @@
       if (this.display || this.records.size || this.confirmedTick !== -1 || this.rollbackFrom !== null) {
         throw new Error("display scheduling must be configured before events or confirmation");
       }
-      this.display = displayOptions(display);
+      this.display = PresentationEvents.displayOptions(display);
       this.awaitingPresentation = /* @__PURE__ */ new Set();
       this.nowMs = 0;
     }
@@ -1195,23 +1309,23 @@
         return;
       }
       const ERRORS = [];
-      for (const RECORD2 of this.active) {
+      for (const RECORD of this.active) {
         try {
-          this._stop(RECORD2, "hidden");
+          this._stop(RECORD, "hidden");
         } catch (error) {
           ERRORS.push(error);
         } finally {
-          if (!RECORD2.confirmed && RECORD2.state === "hidden") {
-            RECORD2.state = "cancelled";
+          if (!RECORD.confirmed && RECORD.state === "hidden") {
+            RECORD.state = "cancelled";
           }
         }
       }
-      for (const RECORD2 of this.awaitingPresentation) {
-        if (RECORD2.confirmed) {
-          this._stop(RECORD2, "hidden");
+      for (const RECORD of this.awaitingPresentation) {
+        if (RECORD.confirmed) {
+          this._stop(RECORD, "hidden");
         } else {
-          this.awaitingPresentation.delete(RECORD2);
-          RECORD2.state = "cancelled";
+          this.awaitingPresentation.delete(RECORD);
+          RECORD.state = "cancelled";
         }
       }
       if (ERRORS.length === 1) {
@@ -1315,7 +1429,7 @@
     }
     emit(event) {
       this._ready();
-      const KEY = presentationEventKey(event), ADAPTER = this.adapters.get(event.kind);
+      const KEY = PresentationEvents.presentationEventKey(event), ADAPTER = this.adapters.get(event.kind);
       if (!ADAPTER) {
         throw new RangeError(`unknown presentation kind: ${event.kind}`);
       }
@@ -1351,7 +1465,7 @@
       if (this.display && !Number.isFinite(EVENT_TIME)) {
         throw new RangeError("display event time must be finite");
       }
-      const DURATION_MS = REQUESTED_DURATION === void 0 || this.display && REQUESTED_DURATION === Infinity ? Infinity : TIME(REQUESTED_DURATION, "durationMs");
+      const DURATION_MS = REQUESTED_DURATION === void 0 || this.display && REQUESTED_DURATION === Infinity ? Infinity : PresentationEvents.time(REQUESTED_DURATION, "durationMs");
       if (DELIVERY === "confirmation" && (POLICY !== "confirmed" || DURATION_MS !== 0)) {
         throw new Error("confirmation delivery requires a confirmed one-shot event");
       }
@@ -1464,7 +1578,7 @@
     }
     beginRollback(fromTick) {
       this._ready();
-      INTEGER2(fromTick, "fromTick");
+      PresentationEvents.integer(fromTick, "fromTick");
       if (this.rollbackFrom !== null) {
         throw new Error("rollback already active");
       }
@@ -1472,9 +1586,9 @@
         throw new RangeError("cannot rollback confirmed presentation");
       }
       this.rollbackFrom = fromTick;
-      for (const RECORD2 of this.awaitingConfirmation) {
-        if (RECORD2.event.tick >= fromTick && !RECORD2.confirmed) {
-          RECORD2.seen = false;
+      for (const RECORD of this.awaitingConfirmation) {
+        if (RECORD.event.tick >= fromTick && !RECORD.confirmed) {
+          RECORD.seen = false;
         }
       }
     }
@@ -1485,10 +1599,10 @@
       }
       this.rollbackFrom = null;
       const ERRORS = [];
-      for (const RECORD2 of this.awaitingConfirmation) {
-        if (!RECORD2.seen && !RECORD2.confirmed && RECORD2.state !== "cancelled") {
+      for (const RECORD of this.awaitingConfirmation) {
+        if (!RECORD.seen && !RECORD.confirmed && RECORD.state !== "cancelled") {
           try {
-            this._stop(RECORD2, "cancelled");
+            this._stop(RECORD, "cancelled");
           } catch (error) {
             ERRORS.push(error);
           }
@@ -1501,7 +1615,7 @@
     }
     confirmThrough(tick) {
       this._ready();
-      INTEGER2(tick, "tick");
+      PresentationEvents.integer(tick, "tick");
       if (this.rollbackFrom !== null) {
         throw new Error("finish rollback before confirmation");
       }
@@ -1513,31 +1627,31 @@
       }
       this.confirmedTick = tick;
       this.confirmationDirty = true;
-      for (const RECORD2 of this.awaitingConfirmation) {
-        if (RECORD2.event.tick <= tick) {
-          const WAS_CONFIRMED = RECORD2.confirmed;
-          RECORD2.confirmed = true;
-          if (RECORD2.state === "starting" && this.display && !WAS_CONFIRMED) {
-            RECORD2.confirmOnStart = true;
-          } else if (RECORD2.state === "pending" && this.display && RECORD2.delivery === "confirmation") {
-            this._start(RECORD2);
-          } else if (RECORD2.state === "pending" && this.display && !this.display.active) {
-            this._stop(RECORD2, "hidden");
-          } else if (RECORD2.state === "pending" && this.display) {
-            RECORD2.confirmOnStart = !WAS_CONFIRMED;
-            this.awaitingPresentation.add(RECORD2);
-          } else if (RECORD2.state === "pending") {
-            this._start(RECORD2);
+      for (const RECORD of this.awaitingConfirmation) {
+        if (RECORD.event.tick <= tick) {
+          const WAS_CONFIRMED = RECORD.confirmed;
+          RECORD.confirmed = true;
+          if (RECORD.state === "starting" && this.display && !WAS_CONFIRMED) {
+            RECORD.confirmOnStart = true;
+          } else if (RECORD.state === "pending" && this.display && RECORD.delivery === "confirmation") {
+            this._start(RECORD);
+          } else if (RECORD.state === "pending" && this.display && !this.display.active) {
+            this._stop(RECORD, "hidden");
+          } else if (RECORD.state === "pending" && this.display) {
+            RECORD.confirmOnStart = !WAS_CONFIRMED;
+            this.awaitingPresentation.add(RECORD);
+          } else if (RECORD.state === "pending") {
+            this._start(RECORD);
           }
-          if (this.display && RECORD2.state === "active" && (!WAS_CONFIRMED || RECORD2.confirmOnStart)) {
-            RECORD2.confirmOnStart = true;
-            RECORD2.adapter.confirm?.(RECORD2.handle, RECORD2.event);
-            RECORD2.confirmOnStart = false;
-          } else if (!WAS_CONFIRMED && RECORD2.state === "active") {
-            RECORD2.adapter.confirm?.(RECORD2.handle, RECORD2.event);
+          if (this.display && RECORD.state === "active" && (!WAS_CONFIRMED || RECORD.confirmOnStart)) {
+            RECORD.confirmOnStart = true;
+            RECORD.adapter.confirm?.(RECORD.handle, RECORD.event);
+            RECORD.confirmOnStart = false;
+          } else if (!WAS_CONFIRMED && RECORD.state === "active") {
+            RECORD.adapter.confirm?.(RECORD.handle, RECORD.event);
           }
-          this._release(RECORD2);
-          this.awaitingConfirmation.delete(RECORD2);
+          this._release(RECORD);
+          this.awaitingConfirmation.delete(RECORD);
         }
       }
       this.collect();
@@ -1545,7 +1659,7 @@
     }
     update(nowMs) {
       this._ready();
-      TIME(nowMs, "nowMs");
+      PresentationEvents.time(nowMs, "nowMs");
       if (this.display) {
         if (nowMs < this.wallNowMs) {
           throw new RangeError("confirmation clock must be monotonic");
@@ -1558,13 +1672,13 @@
       }
       this.nowMs = nowMs;
       this.wallNowMs = nowMs;
-      for (const RECORD2 of this.active) {
-        const AGE_MS = nowMs - RECORD2.startedMs;
-        if (AGE_MS >= RECORD2.durationMs) {
-          this._stop(RECORD2, "expired");
+      for (const RECORD of this.active) {
+        const AGE_MS = nowMs - RECORD.startedMs;
+        if (AGE_MS >= RECORD.durationMs) {
+          this._stop(RECORD, "expired");
           this.stats.expired++;
         } else {
-          RECORD2.adapter.update?.(RECORD2.handle, AGE_MS, RECORD2.event);
+          RECORD.adapter.update?.(RECORD.handle, AGE_MS, RECORD.event);
         }
       }
     }
@@ -1594,21 +1708,21 @@
       if (!frame || !Number.isFinite(frame.timeMs)) {
         throw new TypeError("display frame.timeMs must be finite");
       }
-      INTEGER2(frame.revision, "display frame.revision");
+      PresentationEvents.integer(frame.revision, "display frame.revision");
       const DISPLAY = this.display;
       if (frame.revision < DISPLAY.revision || frame.revision === DISPLAY.revision && frame.timeMs < DISPLAY.timeMs) {
         throw new RangeError("display time and revision must not regress within an epoch");
       }
       if (frame.revision > DISPLAY.revision && frame.timeMs < DISPLAY.timeMs) {
         const ERRORS = [];
-        for (const RECORD2 of this.active) {
+        for (const RECORD of this.active) {
           try {
-            this._stop(RECORD2, "timeline-reset");
+            this._stop(RECORD, "timeline-reset");
           } catch (error) {
             ERRORS.push(error);
           } finally {
-            if (!RECORD2.confirmed && RECORD2.state === "timeline-reset") {
-              RECORD2.state = "cancelled";
+            if (!RECORD.confirmed && RECORD.state === "timeline-reset") {
+              RECORD.state = "cancelled";
             }
           }
         }
@@ -1625,24 +1739,24 @@
       if (frame.timeMs < 0) {
         return;
       }
-      for (const RECORD2 of this.active) {
-        if (RECORD2.confirmOnStart) {
-          RECORD2.adapter.confirm?.(RECORD2.handle, RECORD2.event);
-          RECORD2.confirmOnStart = false;
+      for (const RECORD of this.active) {
+        if (RECORD.confirmOnStart) {
+          RECORD.adapter.confirm?.(RECORD.handle, RECORD.event);
+          RECORD.confirmOnStart = false;
         }
         if (this.disposed || !this.display.active) {
           return;
         }
-        if (RECORD2.state !== "active") {
+        if (RECORD.state !== "active") {
           continue;
         }
-        const AGE_MS = Math.max(RECORD2.lastAgeMs ?? 0, frame.timeMs - RECORD2.startedMs);
-        RECORD2.lastAgeMs = AGE_MS;
-        if (AGE_MS >= RECORD2.durationMs) {
-          this._stop(RECORD2, "expired");
+        const AGE_MS = Math.max(RECORD.lastAgeMs ?? 0, frame.timeMs - RECORD.startedMs);
+        RECORD.lastAgeMs = AGE_MS;
+        if (AGE_MS >= RECORD.durationMs) {
+          this._stop(RECORD, "expired");
           this.stats.expired++;
         } else {
-          RECORD2.adapter.update?.(RECORD2.handle, AGE_MS, RECORD2.event);
+          RECORD.adapter.update?.(RECORD.handle, AGE_MS, RECORD.event);
         }
       }
       if (this.disposed || !this.display.active) {
@@ -1654,42 +1768,42 @@
       const DEPTH = this.dueDepth++, DUE = this.dueLists[DEPTH] ??= [];
       try {
         DUE.length = 0;
-        for (const RECORD2 of this.awaitingPresentation) {
-          const EVENT_MS = RECORD2.presentationTimeMs;
+        for (const RECORD of this.awaitingPresentation) {
+          const EVENT_MS = RECORD.presentationTimeMs;
           const ROUNDING = Math.max(Math.abs(EVENT_MS), Math.abs(frame.timeMs), DISPLAY.stepMs) * Number.EPSILON * 4;
           if (EVENT_MS <= frame.timeMs + ROUNDING) {
             let at = DUE.length;
-            DUE.push(RECORD2);
-            while (at > 0 && compareDue(DUE[at - 1], RECORD2) > 0) {
+            DUE.push(RECORD);
+            while (at > 0 && PresentationEvents.compareDue(DUE[at - 1], RECORD) > 0) {
               DUE[at] = DUE[at - 1];
               at--;
             }
-            DUE[at] = RECORD2;
+            DUE[at] = RECORD;
           }
         }
-        for (const RECORD2 of DUE) {
+        for (const RECORD of DUE) {
           if (this.disposed || !this.display.active) {
             return;
           }
-          if (!this.awaitingPresentation.has(RECORD2)) {
+          if (!this.awaitingPresentation.has(RECORD)) {
             continue;
           }
-          const EVENT_MS = RECORD2.presentationTimeMs, AGE_MS = Math.max(0, frame.timeMs - EVENT_MS);
-          if (AGE_MS > DISPLAY.maxLatenessMs || RECORD2.durationMs > 0 && AGE_MS >= RECORD2.durationMs) {
-            this._stop(RECORD2, "expired");
+          const EVENT_MS = RECORD.presentationTimeMs, AGE_MS = Math.max(0, frame.timeMs - EVENT_MS);
+          if (AGE_MS > DISPLAY.maxLatenessMs || RECORD.durationMs > 0 && AGE_MS >= RECORD.durationMs) {
+            this._stop(RECORD, "expired");
             this.stats.expired++;
             continue;
           }
-          this._start(RECORD2, EVENT_MS);
+          this._start(RECORD, EVENT_MS);
           if (this.disposed || !this.display.active) {
             return;
           }
-          if (RECORD2.state === "active" && RECORD2.confirmOnStart) {
-            RECORD2.adapter.confirm?.(RECORD2.handle, RECORD2.event);
-            RECORD2.confirmOnStart = false;
+          if (RECORD.state === "active" && RECORD.confirmOnStart) {
+            RECORD.adapter.confirm?.(RECORD.handle, RECORD.event);
+            RECORD.confirmOnStart = false;
           }
-          if (RECORD2.state === "active" && AGE_MS > 0) {
-            RECORD2.adapter.update?.(RECORD2.handle, AGE_MS, RECORD2.event);
+          if (RECORD.state === "active" && AGE_MS > 0) {
+            RECORD.adapter.update?.(RECORD.handle, AGE_MS, RECORD.event);
           }
         }
       } finally {
@@ -1700,15 +1814,15 @@
     /** Adapter reports a naturally completed audio/particle resource without discarding its dedup identity. */
     finish(event) {
       this._ready();
-      const RECORD2 = this.records.get(presentationEventKey(event));
-      if (this.display && RECORD2?.state === "starting" && !RECORD2.finishDuringStart) {
-        RECORD2.finishDuringStart = true;
+      const RECORD = this.records.get(PresentationEvents.presentationEventKey(event));
+      if (this.display && RECORD?.state === "starting" && !RECORD.finishDuringStart) {
+        RECORD.finishDuringStart = true;
         return true;
       }
-      if (!RECORD2 || RECORD2.state !== "active") {
+      if (!RECORD || RECORD.state !== "active") {
         return false;
       }
-      this._stop(RECORD2, "expired");
+      this._stop(RECORD, "expired");
       this.stats.expired++;
       return true;
     }
@@ -1717,8 +1831,8 @@
       const CUTOFF = this.confirmedTick - this.retentionTicks;
       for (const [TICK, BUCKET] of this.collectibleTicks) {
         if (TICK <= CUTOFF) {
-          for (const RECORD2 of BUCKET) {
-            if (this.records.delete(RECORD2.key)) {
+          for (const RECORD of BUCKET) {
+            if (this.records.delete(RECORD.key)) {
               this.stats.collected++;
             }
           }
@@ -1735,9 +1849,9 @@
       }
       this.disposed = true;
       const ERRORS = [];
-      for (const RECORD2 of this.records.values()) {
+      for (const RECORD of this.records.values()) {
         try {
-          this._stop(RECORD2, "disposed");
+          this._stop(RECORD, "disposed");
         } catch (error) {
           ERRORS.push(error);
         }
@@ -1755,244 +1869,251 @@
   };
 
   // modules/audio/examples/modules/audio/examples/index.html
-  var CROWD_BEDS = {
-    crowd: {
-      category: "ambience",
-      layers: [
-        {
-          kind: "noise",
-          type: "bandpass",
-          hz: 480,
-          q: 0.9,
-          gain: 0.5,
-          pan: -0.6,
-          lfos: [
-            { hz: 0.22, depth: 0.25 },
-            { hz: 4.3, depth: 0.3 }
-          ]
-        },
-        {
-          kind: "noise",
-          type: "bandpass",
-          hz: 520,
-          q: 0.9,
-          gain: 0.5,
-          pan: 0.6,
-          offsetMs: 1700,
-          lfos: [
-            { hz: 0.31, depth: 0.25 },
-            { hz: 5.1, depth: 0.3 }
+  var AudioDemo = class {
+    #config;
+    start() {
+      const CROWD_BEDS = {
+        crowd: {
+          category: "ambience",
+          layers: [
+            {
+              kind: "noise",
+              type: "bandpass",
+              hz: 480,
+              q: 0.9,
+              gain: 0.5,
+              pan: -0.6,
+              lfos: [
+                { hz: 0.22, depth: 0.25 },
+                { hz: 4.3, depth: 0.3 }
+              ]
+            },
+            {
+              kind: "noise",
+              type: "bandpass",
+              hz: 520,
+              q: 0.9,
+              gain: 0.5,
+              pan: 0.6,
+              offsetMs: 1700,
+              lfos: [
+                { hz: 0.31, depth: 0.25 },
+                { hz: 5.1, depth: 0.3 }
+              ]
+            }
           ]
         }
-      ]
-    }
-  };
-  var CONFIG = {
-    maxVoices: 4,
-    categories: {
-      impact: {
-        volume: 1,
-        max: 3,
-        gapMs: 0,
-        priority: 1
-      },
-      danger: {
-        volume: 0.8,
-        max: 3,
-        gapMs: 0,
-        priority: 5
-      },
-      ambience: {
-        volume: 0.8,
-        max: 1,
-        gapMs: 0,
-        priority: 0
-      }
-    },
-    synthesis: {
-      noiseMs: 4e3
-    },
-    // 음원(buffer) 베드: 게임이 읽어 디코드한 AudioBuffer를 setBuffer로 등록하고 켠다. 필터는 선택이다.
-    beds: {
-      ...CROWD_BEDS,
-      loop: {
-        category: "ambience",
-        layers: [
-          {
-            kind: "buffer",
-            bufferId: "demo-loop",
-            gain: 0.6,
-            type: "highpass",
-            hz: 150,
-            compressor: { threshold: -40, ratio: 6 }
-          }
-        ]
-      }
-    },
-    sounds: {
-      hit: {
-        category: "impact",
-        layers: [
-          {
-            kind: "tone",
-            hz: 180,
-            end: 50,
-            ms: 260,
-            gain: 0.22,
-            type: "sine"
-          },
-          {
-            kind: "noise",
-            hz: 2200,
-            ms: 80,
-            gain: 0.13
-          }
-        ]
-      },
-      warning: {
-        category: "danger",
-        priority: 8,
-        layers: [
-          {
-            kind: "tone",
-            hz: 660,
-            end: 880,
-            ms: 300,
-            gain: 0.18,
-            type: "triangle"
-          }
-        ]
-      }
-    }
-  };
-  var SETTINGS = createSave({
-    ...audioSettings(CONFIG),
-    adapter: localStorageAdapter({ prefix: "gamekit-audio-example:" })
-  });
-  SETTINGS.load().then(
-    () => start(SETTINGS),
-    (error) => {
-      document.querySelector("#status").textContent = `설정을 읽지 못했습니다: ${error.message}`;
-    }
-  );
-  function start(settings) {
-    const PLAYER = new AudioPlayer({
-      ...CONFIG,
-      settings,
-      onSaveError: (error) => {
-        document.querySelector("#status").textContent = `설정을 저장하지 못했습니다: ${error.message}`;
-      }
-    });
-    let tick = 0;
-    const JOURNAL = new PresentationEventQueue({
-      adapters: {
-        sfx: PLAYER.createAdapter({
-          onEnded: (event) => JOURNAL.finish(event)
-        })
-      }
-    });
-    const STATUS = () => {
-      document.querySelector("#status").textContent = JSON.stringify(PLAYER.snapshot(), null, 2);
-      document.querySelector("#volume").value = Math.round(PLAYER.volume * 100);
-      document.querySelector("#mute").textContent = PLAYER.muted ? "음소거 해제" : "음소거";
-    };
-    document.querySelector("#tap").onclick = async () => {
-      await PLAYER.unlock();
-      PLAYER.play("hit");
-      STATUS();
-      setTimeout(STATUS, 400);
-    };
-    document.querySelector("#confirmed").onclick = async () => {
-      await PLAYER.unlock();
-      const EVENT = {
-        tick: tick++,
-        sequence: 0,
-        entityId: "demo",
-        generation: 0,
-        kind: "sfx",
-        payload: {
-          soundId: "hit"
-        },
-        policy: "confirmed"
       };
-      JOURNAL.emit(EVENT);
-      JOURNAL.confirmThrough(EVENT.tick);
-      JOURNAL.emit(EVENT);
-      STATUS();
-      setTimeout(STATUS, 400);
-    };
-    document.querySelector("#dense").onclick = async () => {
-      await PLAYER.unlock();
-      for (let i = 0; i < 20; i++) {
-        PLAYER.play("hit");
-      }
-      for (let i = 0; i < 3; i++) {
-        PLAYER.play("warning");
-      }
-      STATUS();
-      setTimeout(STATUS, 450);
-    };
-    const HIT_AT = async (pan) => {
-      await PLAYER.unlock();
-      PLAYER.start("hit", 1, { pan, detune: (Math.random() - 0.5) * 120 });
-      STATUS();
-      setTimeout(STATUS, 400);
-    };
-    document.querySelector("#left").onclick = () => HIT_AT(-0.8);
-    document.querySelector("#right").onclick = () => HIT_AT(0.8);
-    let bed = null;
-    document.querySelector("#bed").onclick = async () => {
-      if (bed) {
-        bed.stop(500);
-        bed = null;
-      } else {
-        await PLAYER.unlock();
-        bed = PLAYER.startBed("crowd", { level: 0.6, fadeMs: 600 });
-      }
-      document.querySelector("#bed").textContent = bed ? "환경음 끄기" : "환경음 켜기";
-      STATUS();
-    };
-    let loop = null;
-    document.querySelector("#loop").onclick = async () => {
-      if (loop) {
-        loop.stop(500);
-        loop = null;
-      } else {
-        await PLAYER.unlock();
-        const RATE = PLAYER.context.sampleRate, BUFFER = PLAYER.context.createBuffer(1, RATE * 2, RATE), DATA2 = BUFFER.getChannelData(0);
-        for (let i = 0; i < DATA2.length; i++) {
-          const NOTE = Math.floor(i / RATE * 4) % 3, T = i / RATE % 0.5;
-          DATA2[i] = Math.sin(2 * Math.PI * [261.6, 329.6, 392][NOTE] * (i / RATE)) * 0.4 * Math.exp(-T * 4);
+      this.#config = {
+        maxVoices: 4,
+        categories: {
+          impact: {
+            volume: 1,
+            max: 3,
+            gapMs: 0,
+            priority: 1
+          },
+          danger: {
+            volume: 0.8,
+            max: 3,
+            gapMs: 0,
+            priority: 5
+          },
+          ambience: {
+            volume: 0.8,
+            max: 1,
+            gapMs: 0,
+            priority: 0
+          }
+        },
+        synthesis: {
+          noiseMs: 4e3
+        },
+        // 음원(buffer) 베드: 게임이 읽어 디코드한 AudioBuffer를 setBuffer로 등록하고 켠다. 필터는 선택이다.
+        beds: {
+          ...CROWD_BEDS,
+          loop: {
+            category: "ambience",
+            layers: [
+              {
+                kind: "buffer",
+                bufferId: "demo-loop",
+                gain: 0.6,
+                type: "highpass",
+                hz: 150,
+                compressor: { threshold: -40, ratio: 6 }
+              }
+            ]
+          }
+        },
+        sounds: {
+          hit: {
+            category: "impact",
+            layers: [
+              {
+                kind: "tone",
+                hz: 180,
+                end: 50,
+                ms: 260,
+                gain: 0.22,
+                type: "sine"
+              },
+              {
+                kind: "noise",
+                hz: 2200,
+                ms: 80,
+                gain: 0.13
+              }
+            ]
+          },
+          warning: {
+            category: "danger",
+            priority: 8,
+            layers: [
+              {
+                kind: "tone",
+                hz: 660,
+                end: 880,
+                ms: 300,
+                gain: 0.18,
+                type: "triangle"
+              }
+            ]
+          }
         }
-        PLAYER.setBuffer("demo-loop", BUFFER);
-        loop = PLAYER.startBed("loop", { level: 0.8, fadeMs: 400 });
-      }
-      document.querySelector("#loop").textContent = loop ? "음원 루프 끄기" : "음원 루프 켜기";
+      };
+      const SETTINGS = createSave({
+        ...audioSettings(this.#config),
+        adapter: localStorageAdapter({ prefix: "gamekit-audio-example:" })
+      });
+      SETTINGS.load().then(
+        () => this.#start(SETTINGS),
+        (error) => {
+          document.querySelector("#status").textContent = `설정을 읽지 못했습니다: ${error.message}`;
+        }
+      );
+      return;
+    }
+    #start(settings) {
+      const PLAYER = new AudioPlayer({
+        ...this.#config,
+        settings,
+        onSaveError: (error) => {
+          document.querySelector("#status").textContent = `설정을 저장하지 못했습니다: ${error.message}`;
+        }
+      });
+      let tick = 0;
+      const JOURNAL = new PresentationEventQueue({
+        adapters: {
+          sfx: PLAYER.createAdapter({
+            onEnded: (event) => JOURNAL.finish(event)
+          })
+        }
+      });
+      const STATUS = () => {
+        document.querySelector("#status").textContent = JSON.stringify(PLAYER.snapshot(), null, 2);
+        document.querySelector("#volume").value = Math.round(PLAYER.volume * 100);
+        document.querySelector("#mute").textContent = PLAYER.muted ? "음소거 해제" : "음소거";
+      };
+      document.querySelector("#tap").onclick = async () => {
+        await PLAYER.unlock();
+        PLAYER.play("hit");
+        STATUS();
+        setTimeout(STATUS, 400);
+      };
+      document.querySelector("#confirmed").onclick = async () => {
+        await PLAYER.unlock();
+        const EVENT = {
+          tick: tick++,
+          sequence: 0,
+          entityId: "demo",
+          generation: 0,
+          kind: "sfx",
+          payload: {
+            soundId: "hit"
+          },
+          policy: "confirmed"
+        };
+        JOURNAL.emit(EVENT);
+        JOURNAL.confirmThrough(EVENT.tick);
+        JOURNAL.emit(EVENT);
+        STATUS();
+        setTimeout(STATUS, 400);
+      };
+      document.querySelector("#dense").onclick = async () => {
+        await PLAYER.unlock();
+        for (let i = 0; i < 20; i++) {
+          PLAYER.play("hit");
+        }
+        for (let i = 0; i < 3; i++) {
+          PLAYER.play("warning");
+        }
+        STATUS();
+        setTimeout(STATUS, 450);
+      };
+      const HIT_AT = async (pan) => {
+        await PLAYER.unlock();
+        PLAYER.start("hit", 1, { pan, detune: (Math.random() - 0.5) * 120 });
+        STATUS();
+        setTimeout(STATUS, 400);
+      };
+      document.querySelector("#left").onclick = () => HIT_AT(-0.8);
+      document.querySelector("#right").onclick = () => HIT_AT(0.8);
+      let bed = null;
+      document.querySelector("#bed").onclick = async () => {
+        if (bed) {
+          bed.stop(500);
+          bed = null;
+        } else {
+          await PLAYER.unlock();
+          bed = PLAYER.startBed("crowd", { level: 0.6, fadeMs: 600 });
+        }
+        document.querySelector("#bed").textContent = bed ? "환경음 끄기" : "환경음 켜기";
+        STATUS();
+      };
+      let loop = null;
+      document.querySelector("#loop").onclick = async () => {
+        if (loop) {
+          loop.stop(500);
+          loop = null;
+        } else {
+          await PLAYER.unlock();
+          const RATE = PLAYER.context.sampleRate, BUFFER = PLAYER.context.createBuffer(1, RATE * 2, RATE), DATA = BUFFER.getChannelData(0);
+          for (let i = 0; i < DATA.length; i++) {
+            const NOTE = Math.floor(i / RATE * 4) % 3, T = i / RATE % 0.5;
+            DATA[i] = Math.sin(2 * Math.PI * [261.6, 329.6, 392][NOTE] * (i / RATE)) * 0.4 * Math.exp(-T * 4);
+          }
+          PLAYER.setBuffer("demo-loop", BUFFER);
+          loop = PLAYER.startBed("loop", { level: 0.8, fadeMs: 400 });
+        }
+        document.querySelector("#loop").textContent = loop ? "음원 루프 끄기" : "음원 루프 켜기";
+        STATUS();
+      };
+      document.querySelector("#swell").onclick = () => {
+        bed?.swell(1.2, 120, 1200);
+        STATUS();
+      };
+      document.querySelector("#mute").onclick = () => {
+        PLAYER.setMuted(!PLAYER.muted);
+        STATUS();
+      };
+      document.querySelector("#volume").oninput = (e) => {
+        PLAYER.setVolume(Number(e.target.value) / 100);
+        STATUS();
+      };
+      window.audioExample = {
+        player: PLAYER,
+        journal: JOURNAL,
+        config: this.#config
+      };
+      window.addEventListener("pagehide", () => {
+        JOURNAL.dispose();
+        void PLAYER.dispose();
+      });
       STATUS();
-    };
-    document.querySelector("#swell").onclick = () => {
-      bed?.swell(1.2, 120, 1200);
-      STATUS();
-    };
-    document.querySelector("#mute").onclick = () => {
-      PLAYER.setMuted(!PLAYER.muted);
-      STATUS();
-    };
-    document.querySelector("#volume").oninput = (e) => {
-      PLAYER.setVolume(Number(e.target.value) / 100);
-      STATUS();
-    };
-    window.audioExample = {
-      player: PLAYER,
-      journal: JOURNAL,
-      config: CONFIG
-    };
-    window.addEventListener("pagehide", () => {
-      JOURNAL.dispose();
-      void PLAYER.dispose();
-    });
-    STATUS();
-  }
+    }
+  };
+  new AudioDemo().start();
 })();
 
 </script>

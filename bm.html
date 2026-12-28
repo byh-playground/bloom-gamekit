@@ -174,73 +174,137 @@
     <script>
 (() => {
   // dist/bm.js
+  var Bm = class {
+    /** 브라우저가 알려 주는 transient user activation. API가 없는 환경은 막지 않습니다. */
+    static defaultIsUserActive() {
+      const ACTIVATION = globalThis.navigator?.userActivation;
+      return ACTIVATION ? ACTIVATION.isActive : true;
+    }
+    static checkCount(value, name) {
+      if (value !== Infinity && (!Number.isSafeInteger(value) || value < 0)) {
+        throw new RangeError(`bm policy.${name} must be a non-negative safe integer or Infinity.`);
+      }
+    }
+    static withTimeout(promise, ms) {
+      return new Promise((resolve, reject) => {
+        const TIMER = setTimeout(() => reject(new Error("bm adapter show timed out.")), ms);
+        promise.then(
+          (value) => {
+            clearTimeout(TIMER);
+            resolve(value);
+          },
+          (error) => {
+            clearTimeout(TIMER);
+            reject(error);
+          }
+        );
+      });
+    }
+  };
   var EVENTS = Object.freeze(["adstart", "adend"]);
   var OUTCOMES = Object.freeze({
     rewarded: Object.freeze(["rewarded", "dismissed", "unavailable", "error"]),
     interstitial: Object.freeze(["viewed", "dismissed", "unavailable", "error"])
   });
   var SHOWN = Object.freeze(["rewarded", "viewed", "dismissed"]);
-  function defaultIsUserActive() {
-    const ACTIVATION = globalThis.navigator?.userActivation;
-    return ACTIVATION ? ACTIVATION.isActive : true;
+  function createBm(...args) {
+    return new BusinessModel().open(...args);
   }
-  function checkCount(value, name) {
-    if (value !== Infinity && (!Number.isSafeInteger(value) || value < 0)) {
-      throw new RangeError(`bm policy.${name} must be a non-negative safe integer or Infinity.`);
-    }
-  }
-  function withTimeout(promise, ms) {
-    return new Promise((resolve, reject) => {
-      const TIMER = setTimeout(() => reject(new Error("bm adapter show timed out.")), ms);
-      promise.then(
-        (value) => {
-          clearTimeout(TIMER);
-          resolve(value);
+  var BusinessModel = class {
+    #adapter;
+    #suppress;
+    #showTimeoutMs;
+    #requireUserActivation;
+    #isUserActive;
+    #now;
+    #cooldownMs;
+    #limits;
+    #listeners;
+    #shownCount;
+    #loaded;
+    #busy;
+    #disposed;
+    #lastAdEndedAt;
+    open({
+      adapter,
+      policy = {},
+      suppress = null,
+      showTimeoutMs = 12e4,
+      requireUserActivation = true,
+      isUserActive = Bm.defaultIsUserActive,
+      now = () => Date.now()
+    } = {}) {
+      const OWNER = this;
+      this.#adapter = adapter;
+      this.#suppress = suppress;
+      this.#showTimeoutMs = showTimeoutMs;
+      this.#requireUserActivation = requireUserActivation;
+      this.#isUserActive = isUserActive;
+      this.#now = now;
+      if (!this.#adapter || typeof this.#adapter.id !== "string" || typeof this.#adapter.load !== "function" || typeof this.#adapter.show !== "function") {
+        throw new TypeError("bm adapter must provide id, load() and show().");
+      }
+      const {
+        interstitialCooldownMs: COOLDOWN_MS = 6e4,
+        interstitialPerSession: INTERSTITIAL_CAP = Infinity,
+        rewardedPerSession: REWARDED_CAP = Infinity
+      } = policy;
+      this.#cooldownMs = COOLDOWN_MS;
+      if (!Number.isFinite(this.#cooldownMs) || this.#cooldownMs < 0) {
+        throw new RangeError("bm policy.interstitialCooldownMs must be a non-negative finite number.");
+      }
+      Bm.checkCount(INTERSTITIAL_CAP, "interstitialPerSession");
+      Bm.checkCount(REWARDED_CAP, "rewardedPerSession");
+      if (this.#suppress !== null && typeof this.#suppress !== "function") {
+        throw new TypeError("bm suppress must be a function or null.");
+      }
+      if (!Number.isFinite(this.#showTimeoutMs) || this.#showTimeoutMs <= 0) {
+        throw new RangeError("bm showTimeoutMs must be a positive finite number.");
+      }
+      this.#limits = { rewarded: REWARDED_CAP, interstitial: INTERSTITIAL_CAP };
+      this.#listeners = { adstart: /* @__PURE__ */ new Set(), adend: /* @__PURE__ */ new Set() };
+      this.#shownCount = { rewarded: 0, interstitial: 0 };
+      this.#loaded = { rewarded: null, interstitial: null };
+      this.#busy = false;
+      this.#disposed = false;
+      this.#lastAdEndedAt = -Infinity;
+      return {
+        /** @returns {string} 연결된 어댑터 id */
+        get adapterId() {
+          return OWNER.#adapter.id;
         },
-        (error) => {
-          clearTimeout(TIMER);
-          reject(error);
-        }
-      );
-    });
-  }
-  function createBm({
-    adapter,
-    policy = {},
-    suppress = null,
-    showTimeoutMs = 12e4,
-    requireUserActivation = true,
-    isUserActive = defaultIsUserActive,
-    now = () => Date.now()
-  } = {}) {
-    if (!adapter || typeof adapter.id !== "string" || typeof adapter.load !== "function" || typeof adapter.show !== "function") {
-      throw new TypeError("bm adapter must provide id, load() and show().");
+        /** 세션 동안 실제로 나온 광고 수와 마지막 광고 종료 시각입니다. 읽을 때만 새 객체를 만듭니다. */
+        get stats() {
+          return { shown: { ...OWNER.#shownCount }, lastAdEndedAt: OWNER.#lastAdEndedAt };
+        },
+        /**
+         * 어댑터가 광고를 미리 준비합니다. 실패는 false로 돌려주며 던지지 않습니다.
+         * @param {string} placement
+         * @param {'rewarded' | 'interstitial'} [type='rewarded']
+         * @returns {Promise<boolean>}
+         */
+        preload: this.#preload,
+        /**
+         * 정책과 마지막 preload 결과를 검사합니다. 사용자 입력 직후 여부는 show 시점에 판정합니다.
+         * preload가 false였던 종류는 `not-ready`입니다. 아직 preload하지 않았으면 준비 여부를 모르므로 막지 않으며,
+         * show는 준비 결과와 상관없이 시도해 `unavailable`로 끝납니다.
+         */
+        canShow: this.#canShow,
+        /** 사용자가 직접 누른 입력 처리 안에서 호출합니다. 보상은 status가 'rewarded'일 때만 지급하세요. */
+        showRewarded: this.#showRewarded,
+        showInterstitial: this.#showInterstitial,
+        /**
+         * @param {'adstart' | 'adend'} event
+         * @param {(payload: object) => void} listener
+         * @returns {() => void} 구독 해제
+         */
+        on: this.#on,
+        /** 반복 호출할 수 있습니다. 이후 광고 요청은 'disposed'로 막힙니다. */
+        dispose: this.#dispose
+      };
     }
-    const {
-      interstitialCooldownMs: COOLDOWN_MS = 6e4,
-      interstitialPerSession: INTERSTITIAL_CAP = Infinity,
-      rewardedPerSession: REWARDED_CAP = Infinity
-    } = policy;
-    if (!Number.isFinite(COOLDOWN_MS) || COOLDOWN_MS < 0) {
-      throw new RangeError("bm policy.interstitialCooldownMs must be a non-negative finite number.");
-    }
-    checkCount(INTERSTITIAL_CAP, "interstitialPerSession");
-    checkCount(REWARDED_CAP, "rewardedPerSession");
-    if (suppress !== null && typeof suppress !== "function") {
-      throw new TypeError("bm suppress must be a function or null.");
-    }
-    if (!Number.isFinite(showTimeoutMs) || showTimeoutMs <= 0) {
-      throw new RangeError("bm showTimeoutMs must be a positive finite number.");
-    }
-    const LIMITS = { rewarded: REWARDED_CAP, interstitial: INTERSTITIAL_CAP };
-    const LISTENERS = { adstart: /* @__PURE__ */ new Set(), adend: /* @__PURE__ */ new Set() };
-    const SHOWN_COUNT = { rewarded: 0, interstitial: 0 };
-    const LOADED = { rewarded: null, interstitial: null };
-    let busy = false;
-    let disposed = false;
-    let lastAdEndedAt = -Infinity;
-    function emit(event, payload) {
-      for (const LISTENER of [...LISTENERS[event]]) {
+    #emit(event, payload) {
+      for (const LISTENER of [...this.#listeners[event]]) {
         try {
           LISTENER(payload);
         } catch (error) {
@@ -250,12 +314,12 @@
         }
       }
     }
-    function isSuppressed(type) {
-      if (!suppress) {
+    #isSuppressed(type) {
+      if (!this.#suppress) {
         return false;
       }
       try {
-        return suppress(type) === true;
+        return (0, this.#suppress)(type) === true;
       } catch (error) {
         queueMicrotask(() => {
           throw error;
@@ -263,43 +327,46 @@
         return false;
       }
     }
-    function check(type) {
-      if (!(type in LIMITS)) {
+    #check(type) {
+      if (!(type in this.#limits)) {
         throw new TypeError(`bm ad type must be 'rewarded' or 'interstitial': ${type}`);
       }
-      if (disposed) {
+      if (this.#disposed) {
         return { ok: false, reason: "disposed" };
       }
-      if (isSuppressed(type)) {
+      if (this.#isSuppressed(type)) {
         return { ok: false, reason: "suppressed" };
       }
-      if (busy) {
+      if (this.#busy) {
         return { ok: false, reason: "busy" };
       }
-      if (SHOWN_COUNT[type] >= LIMITS[type]) {
+      if (this.#shownCount[type] >= this.#limits[type]) {
         return { ok: false, reason: "session-cap" };
       }
       if (type === "interstitial") {
-        const WAIT = lastAdEndedAt + COOLDOWN_MS - now();
+        const WAIT = this.#lastAdEndedAt + this.#cooldownMs - (0, this.#now)();
         if (WAIT > 0) {
           return { ok: false, reason: "cooldown", retryAfterMs: WAIT };
         }
       }
       return { ok: true };
     }
-    async function show(type, placement) {
-      const GATE = check(type);
+    async #show(type, placement) {
+      const GATE = this.#check(type);
       if (!GATE.ok) {
         return { status: "blocked", type, placement, reason: GATE.reason };
       }
-      if (requireUserActivation && !isUserActive()) {
+      if (this.#requireUserActivation && !(0, this.#isUserActive)()) {
         return { status: "blocked", type, placement, reason: "no-user-activation" };
       }
-      busy = true;
-      emit("adstart", { type, placement });
+      this.#busy = true;
+      this.#emit("adstart", { type, placement });
       const RESULT = { status: "error", type, placement };
       try {
-        const OUTCOME = await withTimeout(Promise.resolve(adapter.show(placement, type)), showTimeoutMs);
+        const OUTCOME = await Bm.withTimeout(
+          Promise.resolve(this.#adapter.show(placement, type)),
+          this.#showTimeoutMs
+        );
         if (OUTCOMES[type].includes(OUTCOME)) {
           RESULT.status = OUTCOME;
         } else {
@@ -309,187 +376,192 @@
         RESULT.reason = "adapter-failed";
         RESULT.error = error;
       }
-      busy = false;
+      this.#busy = false;
       if (SHOWN.includes(RESULT.status)) {
-        SHOWN_COUNT[type]++;
-        lastAdEndedAt = now();
+        this.#shownCount[type]++;
+        this.#lastAdEndedAt = (0, this.#now)();
       }
-      emit("adend", RESULT);
+      this.#emit("adend", RESULT);
       return RESULT;
     }
-    return {
-      /** @returns {string} 연결된 어댑터 id */
-      get adapterId() {
-        return adapter.id;
-      },
-      /** 세션 동안 실제로 나온 광고 수와 마지막 광고 종료 시각입니다. 읽을 때만 새 객체를 만듭니다. */
-      get stats() {
-        return { shown: { ...SHOWN_COUNT }, lastAdEndedAt };
-      },
-      /**
-       * 어댑터가 광고를 미리 준비합니다. 실패는 false로 돌려주며 던지지 않습니다.
-       * @param {string} placement
-       * @param {'rewarded' | 'interstitial'} [type='rewarded']
-       * @returns {Promise<boolean>}
-       */
-      async preload(placement, type = "rewarded") {
-        check(type);
-        let ready = false;
-        try {
-          ready = await adapter.load(placement, type) === true;
-        } catch {
-        }
-        LOADED[type] = ready;
-        return ready;
-      },
-      /**
-       * 정책과 마지막 preload 결과를 검사합니다. 사용자 입력 직후 여부는 show 시점에 판정합니다.
-       * preload가 false였던 종류는 `not-ready`입니다. 아직 preload하지 않았으면 준비 여부를 모르므로 막지 않으며,
-       * show는 준비 결과와 상관없이 시도해 `unavailable`로 끝납니다.
-       */
-      canShow(type) {
-        const GATE = check(type);
-        return GATE.ok && LOADED[type] === false ? { ok: false, reason: "not-ready" } : GATE;
-      },
-      /** 사용자가 직접 누른 입력 처리 안에서 호출합니다. 보상은 status가 'rewarded'일 때만 지급하세요. */
-      showRewarded(placement) {
-        return show("rewarded", placement);
-      },
-      showInterstitial(placement) {
-        return show("interstitial", placement);
-      },
-      /**
-       * @param {'adstart' | 'adend'} event
-       * @param {(payload: object) => void} listener
-       * @returns {() => void} 구독 해제
-       */
-      on(event, listener) {
-        if (!EVENTS.includes(event)) {
-          throw new TypeError(`bm event must be one of ${EVENTS.join(", ")}: ${event}`);
-        }
-        if (typeof listener !== "function") {
-          throw new TypeError("bm listener must be a function.");
-        }
-        LISTENERS[event].add(listener);
-        return () => LISTENERS[event].delete(listener);
-      },
-      /** 반복 호출할 수 있습니다. 이후 광고 요청은 'disposed'로 막힙니다. */
-      dispose() {
-        if (disposed) {
-          return;
-        }
-        disposed = true;
-        LISTENERS.adstart.clear();
-        LISTENERS.adend.clear();
-        adapter.dispose?.();
+    #preload = async (placement, type = "rewarded") => {
+      this.#check(type);
+      let ready = false;
+      try {
+        ready = await this.#adapter.load(placement, type) === true;
+      } catch {
       }
+      this.#loaded[type] = ready;
+      return ready;
     };
-  }
+    #canShow = (type) => {
+      const GATE = this.#check(type);
+      return GATE.ok && this.#loaded[type] === false ? { ok: false, reason: "not-ready" } : GATE;
+    };
+    #showRewarded = (placement) => {
+      return this.#show("rewarded", placement);
+    };
+    #showInterstitial = (placement) => {
+      return this.#show("interstitial", placement);
+    };
+    #on = (event, listener) => {
+      if (!EVENTS.includes(event)) {
+        throw new TypeError(`bm event must be one of ${EVENTS.join(", ")}: ${event}`);
+      }
+      if (typeof listener !== "function") {
+        throw new TypeError("bm listener must be a function.");
+      }
+      this.#listeners[event].add(listener);
+      return () => this.#listeners[event].delete(listener);
+    };
+    #dispose = () => {
+      if (this.#disposed) {
+        return;
+      }
+      this.#disposed = true;
+      this.#listeners.adstart.clear();
+      this.#listeners.adend.clear();
+      this.#adapter.dispose?.();
+    };
+  };
 
   // dist/bm-google-ads.js
+  var GoogleAds = class {
+    /** adBreak가 보상·종료 콜백 없이 끝났을 때 breakStatus로 결과를 정합니다. */
+    static outcomeFromStatus(type, status) {
+      if (status === "viewed") {
+        return type === "rewarded" ? "rewarded" : "viewed";
+      }
+      if (status === "dismissed") {
+        return "dismissed";
+      }
+      return status === "error" ? "error" : "unavailable";
+    }
+  };
   var SCRIPT_URL = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js";
   var INTERSTITIAL_TYPES = Object.freeze(["next", "start", "pause", "browse"]);
-  function outcomeFromStatus(type, status) {
-    if (status === "viewed") {
-      return type === "rewarded" ? "rewarded" : "viewed";
-    }
-    if (status === "dismissed") {
-      return "dismissed";
-    }
-    return status === "error" ? "error" : "unavailable";
+  function createGoogleAdsAdapter(...args) {
+    return new GoogleAdsAdapter().open(...args);
   }
-  function createGoogleAdsAdapter({
-    clientId,
-    testMode = false,
-    sound = "on",
-    interstitialType = "next",
-    loadScript = true,
-    readyTimeoutMs = 5e3,
-    onRewardReady = null
-  } = {}) {
-    if (typeof clientId !== "string" || !/^ca-pub-\d+$/.test(clientId)) {
-      throw new TypeError("google-ads clientId must look like 'ca-pub-123456789'.");
+  var GoogleAdsAdapter = class {
+    #clientId;
+    #testMode;
+    #sound;
+    #interstitialType;
+    #loadScript;
+    #readyTimeoutMs;
+    #onRewardReady;
+    #ready;
+    #readyPromise;
+    open({
+      clientId,
+      testMode = false,
+      sound = "on",
+      interstitialType = "next",
+      loadScript = true,
+      readyTimeoutMs = 5e3,
+      onRewardReady = null
+    } = {}) {
+      this.#clientId = clientId;
+      this.#testMode = testMode;
+      this.#sound = sound;
+      this.#interstitialType = interstitialType;
+      this.#loadScript = loadScript;
+      this.#readyTimeoutMs = readyTimeoutMs;
+      this.#onRewardReady = onRewardReady;
+      if (typeof this.#clientId !== "string" || !/^ca-pub-\d+$/.test(this.#clientId)) {
+        throw new TypeError("google-ads clientId must look like 'ca-pub-123456789'.");
+      }
+      if (!INTERSTITIAL_TYPES.includes(this.#interstitialType)) {
+        throw new TypeError(`google-ads interstitialType must be one of ${INTERSTITIAL_TYPES.join(", ")}.`);
+      }
+      this.#ready = false;
+      this.#readyPromise = null;
+      return {
+        id: "google-ads",
+        /** SDK 준비 여부를 돌려줍니다. 광고 한 편이 준비됐는지는 Google이 알려 주지 않습니다. */
+        load: this.#load,
+        show: this.#show
+      };
     }
-    if (!INTERSTITIAL_TYPES.includes(interstitialType)) {
-      throw new TypeError(`google-ads interstitialType must be one of ${INTERSTITIAL_TYPES.join(", ")}.`);
-    }
-    let ready = false;
-    let readyPromise = null;
-    function ensureReady() {
-      readyPromise ??= new Promise((resolve) => {
+    #ensureReady = () => {
+      const OWNER = this;
+      this.#readyPromise ??= new Promise((resolve) => {
         globalThis.adsbygoogle = globalThis.adsbygoogle || [];
         if (typeof globalThis.adBreak !== "function") {
           const PUSH = (options) => globalThis.adsbygoogle.push(options);
           globalThis.adBreak = PUSH;
           globalThis.adConfig = PUSH;
         }
-        if (loadScript && !document.querySelector(`script[src^="${SCRIPT_URL}"]`)) {
+        if (this.#loadScript && !document.querySelector(`script[src^="${SCRIPT_URL}"]`)) {
           const SCRIPT = document.createElement("script");
           SCRIPT.async = true;
           SCRIPT.crossOrigin = "anonymous";
-          SCRIPT.src = `${SCRIPT_URL}?client=${encodeURIComponent(clientId)}`;
-          if (testMode) {
+          SCRIPT.src = `${SCRIPT_URL}?client=${encodeURIComponent(this.#clientId)}`;
+          if (this.#testMode) {
             SCRIPT.setAttribute("data-adbreak-test", "on");
           }
           SCRIPT.onerror = () => resolve(false);
           document.head.append(SCRIPT);
         }
-        const TIMER = setTimeout(() => resolve(false), readyTimeoutMs);
+        const TIMER = setTimeout(() => resolve(false), this.#readyTimeoutMs);
         globalThis.adConfig({
-          sound,
+          sound: this.#sound,
           preloadAdBreaks: "on",
           onReady() {
-            ready = true;
+            OWNER.#ready = true;
             clearTimeout(TIMER);
             resolve(true);
           }
         });
       });
-      return readyPromise;
-    }
-    return {
-      id: "google-ads",
-      /** SDK 준비 여부를 돌려줍니다. 광고 한 편이 준비됐는지는 Google이 알려 주지 않습니다. */
-      async load() {
-        await ensureReady();
-        return ready;
-      },
-      show(placement, type) {
-        ensureReady();
-        return new Promise((resolve) => {
-          let outcome = null;
-          const OPTIONS = {
-            type: type === "rewarded" ? "reward" : interstitialType,
-            name: placement,
-            beforeAd() {
-              outcome = type === "rewarded" ? outcome : "viewed";
-            },
-            adBreakDone(info) {
-              resolve(outcome ?? outcomeFromStatus(type, info?.breakStatus));
+      return this.#readyPromise;
+    };
+    #load = async () => {
+      await this.#ensureReady();
+      return this.#ready;
+    };
+    #show = (placement, type) => {
+      this.#ensureReady();
+      return new Promise((resolve) => {
+        let outcome = null;
+        const OPTIONS = {
+          type: type === "rewarded" ? "reward" : this.#interstitialType,
+          name: placement,
+          beforeAd() {
+            outcome = type === "rewarded" ? outcome : "viewed";
+          },
+          adBreakDone(info) {
+            resolve(outcome ?? GoogleAds.outcomeFromStatus(type, info?.breakStatus));
+          }
+        };
+        if (type === "rewarded") {
+          OPTIONS.beforeReward = (showAdFn) => {
+            if (this.#onRewardReady) {
+              (0, this.#onRewardReady)(showAdFn);
+            } else {
+              showAdFn();
             }
           };
-          if (type === "rewarded") {
-            OPTIONS.beforeReward = (showAdFn) => {
-              if (onRewardReady) {
-                onRewardReady(showAdFn);
-              } else {
-                showAdFn();
-              }
-            };
-            OPTIONS.adViewed = () => {
-              outcome = "rewarded";
-            };
-            OPTIONS.adDismissed = () => {
-              outcome = "dismissed";
-            };
-          }
-          globalThis.adBreak(OPTIONS);
-        });
-      }
+          OPTIONS.adViewed = () => {
+            outcome = "rewarded";
+          };
+          OPTIONS.adDismissed = () => {
+            outcome = "dismissed";
+          };
+        }
+        globalThis.adBreak(OPTIONS);
+      });
     };
-  }
+  };
 
   // dist/bm-ima.js
+  var Ima = class {
+    /** 샘플 태그 끝의 빈 `correlator=`에 매번 다른 값을 채워 캐시된 응답을 피합니다. */
+    static withCorrelator(url) {
+      return url.replace(/correlator=(?=&|$)/, `correlator=${Math.floor(Math.random() * 1e12)}`);
+    }
+  };
   var SDK_URL = "https://imasdk.googleapis.com/js/sdkloader/ima3.js";
   var IMA_SAMPLE_TAGS = Object.freeze({
     linear: "https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_samples&sz=640x480&cust_params=sample_ct%3Dlinear&ciu_szs=300x250%2C728x90&gdfp_req=1&output=vast&unviewed_position_start=1&env=vp&correlator=",
@@ -497,55 +569,78 @@
     vertical: "https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_vertical_ad_samples&sz=360x640&gdfp_req=1&output=vast&unviewed_position_start=1&env=vp&correlator=",
     redirectError: "https://pubads.g.doubleclick.net/gampad/ads?iu=/21775744923/external/single_ad_samples&sz=640x480&cust_params=sample_ct%3Dredirecterror&ciu_szs=300x250%2C728x90&gdfp_req=1&output=vast&unviewed_position_start=1&env=vp&nofb=1&correlator="
   });
-  function withCorrelator(url) {
-    return url.replace(/correlator=(?=&|$)/, `correlator=${Math.floor(Math.random() * 1e12)}`);
+  function createImaAdapter(...args) {
+    return new ImaAdapter().open(...args);
   }
-  function createImaAdapter({
-    adTagUrl,
-    loadScript = true,
-    loadTimeoutMs = 1e4,
-    playTimeoutMs = 1e5,
-    zIndex = 2147483647,
-    resumeLabel = "광고 계속 보기",
-    closeLabel = "광고 닫기"
-  } = {}) {
-    if (typeof adTagUrl !== "function" && !(typeof adTagUrl === "string" && adTagUrl.startsWith("https://"))) {
-      throw new TypeError("ima adTagUrl must be an https URL string or a function returning one.");
-    }
-    for (const [NAME, VALUE] of [
-      ["loadTimeoutMs", loadTimeoutMs],
-      ["playTimeoutMs", playTimeoutMs]
-    ]) {
-      if (!Number.isFinite(VALUE) || VALUE <= 0) {
-        throw new RangeError(`ima ${NAME} must be a positive finite number.`);
+  var ImaAdapter = class {
+    #adTagUrl;
+    #loadScript;
+    #loadTimeoutMs;
+    #playTimeoutMs;
+    #zIndex;
+    #resumeLabel;
+    #closeLabel;
+    #sdkPromise;
+    open({
+      adTagUrl,
+      loadScript = true,
+      loadTimeoutMs = 1e4,
+      playTimeoutMs = 1e5,
+      zIndex = 2147483647,
+      resumeLabel = "광고 계속 보기",
+      closeLabel = "광고 닫기"
+    } = {}) {
+      this.#adTagUrl = adTagUrl;
+      this.#loadScript = loadScript;
+      this.#loadTimeoutMs = loadTimeoutMs;
+      this.#playTimeoutMs = playTimeoutMs;
+      this.#zIndex = zIndex;
+      this.#resumeLabel = resumeLabel;
+      this.#closeLabel = closeLabel;
+      if (typeof this.#adTagUrl !== "function" && !(typeof this.#adTagUrl === "string" && this.#adTagUrl.startsWith("https://"))) {
+        throw new TypeError("ima adTagUrl must be an https URL string or a function returning one.");
       }
+      for (const [NAME, VALUE] of [
+        ["loadTimeoutMs", this.#loadTimeoutMs],
+        ["playTimeoutMs", this.#playTimeoutMs]
+      ]) {
+        if (!Number.isFinite(VALUE) || VALUE <= 0) {
+          throw new RangeError(`ima ${NAME} must be a positive finite number.`);
+        }
+      }
+      this.#sdkPromise = null;
+      return {
+        id: "ima",
+        /** IMA SDK 스크립트가 준비되었는지 돌려줍니다. 광고 한 편이 준비되었는지는 알 수 없습니다. */
+        load: this.#load,
+        show: this.#show
+      };
     }
-    let sdkPromise = null;
-    function ensureSdk() {
+    #ensureSdk() {
       if (globalThis.google?.ima) {
         return Promise.resolve(true);
       }
-      if (!loadScript) {
+      if (!this.#loadScript) {
         return Promise.resolve(false);
       }
-      sdkPromise ??= new Promise((resolve) => {
+      this.#sdkPromise ??= new Promise((resolve) => {
         const SCRIPT = document.createElement("script");
         SCRIPT.async = true;
         SCRIPT.src = SDK_URL;
         SCRIPT.onload = () => resolve(Boolean(globalThis.google?.ima));
         SCRIPT.onerror = () => {
-          sdkPromise = null;
+          this.#sdkPromise = null;
           resolve(false);
         };
         document.head.append(SCRIPT);
       });
-      return sdkPromise;
+      return this.#sdkPromise;
     }
-    function run2(placement, type) {
+    #run(placement, type) {
       return new Promise((resolve) => {
         const IMA = globalThis.google.ima;
         const OVERLAY = document.createElement("div");
-        OVERLAY.style.cssText = `position:fixed;inset:0;background:#000;z-index:${zIndex}`;
+        OVERLAY.style.cssText = `position:fixed;inset:0;background:#000;z-index:${this.#zIndex}`;
         const SLOT = document.createElement("div");
         SLOT.style.cssText = "position:absolute;inset:0";
         const VIDEO = document.createElement("video");
@@ -553,12 +648,12 @@
         VIDEO.style.cssText = "position:absolute;width:1px;height:1px;opacity:0";
         const RESUME = document.createElement("button");
         RESUME.type = "button";
-        RESUME.textContent = resumeLabel;
+        RESUME.textContent = this.#resumeLabel;
         RESUME.hidden = true;
         RESUME.style.cssText = "position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:1;min-width:200px;min-height:56px;padding:0 24px;font:600 18px system-ui,sans-serif;color:#fff;background:#1a73e8;border:0;border-radius:28px";
         const CLOSE = document.createElement("button");
         CLOSE.type = "button";
-        CLOSE.textContent = closeLabel;
+        CLOSE.textContent = this.#closeLabel;
         CLOSE.style.cssText = "position:absolute;top:12px;right:12px;z-index:1;min-width:96px;min-height:56px;padding:0 16px;font:600 16px system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.6);border-radius:28px";
         CLOSE.addEventListener("click", () => finish("dismissed"));
         OVERLAY.append(SLOT, VIDEO, RESUME, CLOSE);
@@ -620,7 +715,7 @@
               manager.addEventListener(TYPES.STARTED, () => {
                 started = true;
                 clearTimeout(timer);
-                timer = setTimeout(() => finish("error"), playTimeoutMs);
+                timer = setTimeout(() => finish("error"), this.#playTimeoutMs);
               });
               manager.addEventListener(TYPES.PAUSED, () => {
                 paused = true;
@@ -648,10 +743,10 @@
               failed();
             }
           });
-          timer = setTimeout(() => finish("unavailable"), loadTimeoutMs);
+          timer = setTimeout(() => finish("unavailable"), this.#loadTimeoutMs);
           const REQUEST = new IMA.AdsRequest();
-          const TAG = typeof adTagUrl === "function" ? adTagUrl(placement, type) : adTagUrl;
-          REQUEST.adTagUrl = withCorrelator(TAG);
+          const TAG = typeof this.#adTagUrl === "function" ? (0, this.#adTagUrl)(placement, type) : this.#adTagUrl;
+          REQUEST.adTagUrl = Ima.withCorrelator(TAG);
           REQUEST.linearAdSlotWidth = WIDTH;
           REQUEST.linearAdSlotHeight = HEIGHT;
           LOADER.requestAds(REQUEST);
@@ -660,184 +755,262 @@
         }
       });
     }
-    return {
-      id: "ima",
-      /** IMA SDK 스크립트가 준비되었는지 돌려줍니다. 광고 한 편이 준비되었는지는 알 수 없습니다. */
-      load() {
-        return ensureSdk();
-      },
-      show(placement, type) {
-        if (globalThis.google?.ima) {
-          return run2(placement, type);
-        }
-        return ensureSdk().then((ready) => ready ? run2(placement, type) : "unavailable");
-      }
+    #load = () => {
+      return this.#ensureSdk();
     };
-  }
+    #show = (placement, type) => {
+      if (globalThis.google?.ima) {
+        return this.#run(placement, type);
+      }
+      return this.#ensureSdk().then((ready) => ready ? this.#run(placement, type) : "unavailable");
+    };
+  };
 
   // modules/bm/examples/modules/bm/examples/index.html
-  var LOG = [];
-  var NOTICE = document.querySelector("#notice");
-  var INPUT = document.querySelector("#publisher");
-  var SOURCE = document.querySelector("#source");
-  var BUTTONS = [document.querySelector("#rewarded"), document.querySelector("#interstitial")];
-  var bm = null;
-  var sdkReady = null;
-  var rewards = 0;
-  var last = null;
-  function log(line) {
-    LOG.unshift(line);
-    LOG.length = Math.min(LOG.length, 10);
-    document.querySelector("#log").textContent = LOG.join("\n");
-  }
-  function render() {
-    const REWARDED = bm?.canShow("rewarded"), INTERSTITIAL = bm?.canShow("interstitial"), SUMMARY = (gate) => !gate ? "-" : gate.ok ? "ok" : gate.reason;
-    document.querySelector("#output").textContent = JSON.stringify(
-      {
-        connected: bm !== null,
-        sdkReady,
-        rewards,
-        shown: bm?.stats.shown ?? null,
-        canShow: { rewarded: SUMMARY(REWARDED), interstitial: SUMMARY(INTERSTITIAL) },
-        last
-      },
-      null,
-      2
-    );
-  }
-  function createAdapter() {
-    if (SOURCE.value === "google") {
-      const CLIENT_ID = INPUT.value.trim();
-      if (!/^ca-pub-\d+$/.test(CLIENT_ID)) {
-        NOTICE.textContent = "게시자 ID는 'ca-pub-' 뒤에 숫자가 붙은 형태입니다.";
-        return null;
+  var BmAdsDemo = class {
+    #log;
+    #notice;
+    #input;
+    #source;
+    #buttons;
+    #bm;
+    #sdkReady;
+    #rewards;
+    #last;
+    start() {
+      this.#log = [];
+      this.#notice = document.querySelector("#notice");
+      this.#input = document.querySelector("#publisher");
+      this.#source = document.querySelector("#source");
+      this.#buttons = [document.querySelector("#rewarded"), document.querySelector("#interstitial")];
+      this.#bm = null;
+      this.#sdkReady = null;
+      this.#rewards = 0;
+      this.#last = null;
+      this.#source.addEventListener("change", () => {
+        document.querySelector("#publisher-field").hidden = this.#source.value !== "google";
+      });
+      document.querySelector("#connect").addEventListener("click", this.#connect);
+      this.#buttons[0].addEventListener("click", () => this.#run("rewarded"));
+      this.#buttons[1].addEventListener("click", () => this.#run("interstitial"));
+      const PARAMS = new URLSearchParams(location.search.slice(1) + "&" + location.hash.slice(1));
+      if ([...this.#source.options].some((option) => option.value === PARAMS.get("source"))) {
+        this.#source.value = PARAMS.get("source");
       }
-      return createGoogleAdsAdapter({ clientId: CLIENT_ID, testMode: true });
-    }
-    return createImaAdapter({
-      adTagUrl: { "ima-skippable": IMA_SAMPLE_TAGS.skippable, "ima-error": IMA_SAMPLE_TAGS.redirectError }[SOURCE.value] ?? IMA_SAMPLE_TAGS.linear
-    });
-  }
-  async function connect() {
-    NOTICE.textContent = "";
-    const ADAPTER = createAdapter();
-    if (!ADAPTER) {
+      if (/^ca-pub-\d+$/.test(PARAMS.get("client") ?? "")) {
+        this.#input.value = PARAMS.get("client");
+      }
+      document.querySelector("#publisher-field").hidden = this.#source.value !== "google";
+      setInterval(this.#render, 500);
+      this.#render();
+      window.bmExample = { connect: this.#connect };
+      if (PARAMS.get("connect") === "1") {
+        this.#connect();
+      }
       return;
     }
-    bm?.dispose();
-    bm = createBm({ adapter: ADAPTER, policy: { interstitialCooldownMs: 0 } });
-    bm.on("adstart", ({ type, placement }) => log(`adstart ${type}/${placement}`));
-    bm.on("adend", ({ status, reason }) => log(`adend ${status}${reason ? " (" + reason + ")" : ""}`));
-    sdkReady = await bm.preload("entry");
-    if (!sdkReady) {
-      NOTICE.textContent = "SDK가 준비되지 않았습니다. 승인된 도메인인지, 광고 차단이 꺼져 있는지 확인하세요.";
+    #logValue(line) {
+      this.#log.unshift(line);
+      this.#log.length = Math.min(this.#log.length, 10);
+      document.querySelector("#log").textContent = this.#log.join("\n");
     }
-    for (const BUTTON of BUTTONS) {
-      BUTTON.disabled = false;
+    #render = () => {
+      const REWARDED = this.#bm?.canShow("rewarded"), INTERSTITIAL = this.#bm?.canShow("interstitial"), SUMMARY = (gate) => !gate ? "-" : gate.ok ? "ok" : gate.reason;
+      document.querySelector("#output").textContent = JSON.stringify(
+        {
+          connected: this.#bm !== null,
+          sdkReady: this.#sdkReady,
+          rewards: this.#rewards,
+          shown: this.#bm?.stats.shown ?? null,
+          canShow: { rewarded: SUMMARY(REWARDED), interstitial: SUMMARY(INTERSTITIAL) },
+          last: this.#last
+        },
+        null,
+        2
+      );
+    };
+    #createAdapter() {
+      if (this.#source.value === "google") {
+        const CLIENT_ID = this.#input.value.trim();
+        if (!/^ca-pub-\d+$/.test(CLIENT_ID)) {
+          this.#notice.textContent = "게시자 ID는 'ca-pub-' 뒤에 숫자가 붙은 형태입니다.";
+          return null;
+        }
+        return createGoogleAdsAdapter({ clientId: CLIENT_ID, testMode: true });
+      }
+      return createImaAdapter({
+        adTagUrl: { "ima-skippable": IMA_SAMPLE_TAGS.skippable, "ima-error": IMA_SAMPLE_TAGS.redirectError }[this.#source.value] ?? IMA_SAMPLE_TAGS.linear
+      });
     }
-    render();
-  }
-  async function run(type) {
-    const RESULT = await (type === "rewarded" ? bm.showRewarded("entry") : bm.showInterstitial("next"));
-    if (RESULT.status === "rewarded") {
-      rewards++;
+    #connect = async () => {
+      this.#notice.textContent = "";
+      const ADAPTER = this.#createAdapter();
+      if (!ADAPTER) {
+        return;
+      }
+      this.#bm?.dispose();
+      this.#bm = createBm({ adapter: ADAPTER, policy: { interstitialCooldownMs: 0 } });
+      this.#bm.on("adstart", ({ type, placement }) => this.#logValue(`adstart ${type}/${placement}`));
+      this.#bm.on(
+        "adend",
+        ({ status, reason }) => this.#logValue(`adend ${status}${reason ? " (" + reason + ")" : ""}`)
+      );
+      this.#sdkReady = await this.#bm.preload("entry");
+      if (!this.#sdkReady) {
+        this.#notice.textContent = "SDK가 준비되지 않았습니다. 승인된 도메인인지, 광고 차단이 꺼져 있는지 확인하세요.";
+      }
+      for (const BUTTON of this.#buttons) {
+        BUTTON.disabled = false;
+      }
+      this.#render();
+    };
+    async #run(type) {
+      const RESULT = await (type === "rewarded" ? this.#bm.showRewarded("entry") : this.#bm.showInterstitial("next"));
+      if (RESULT.status === "rewarded") {
+        this.#rewards++;
+      }
+      this.#last = { type: RESULT.type, status: RESULT.status, reason: RESULT.reason ?? null };
+      this.#render();
     }
-    last = { type: RESULT.type, status: RESULT.status, reason: RESULT.reason ?? null };
-    render();
-  }
-  SOURCE.addEventListener("change", () => {
-    document.querySelector("#publisher-field").hidden = SOURCE.value !== "google";
-  });
-  document.querySelector("#connect").addEventListener("click", connect);
-  BUTTONS[0].addEventListener("click", () => run("rewarded"));
-  BUTTONS[1].addEventListener("click", () => run("interstitial"));
-  var PARAMS = new URLSearchParams(location.search.slice(1) + "&" + location.hash.slice(1));
-  if ([...SOURCE.options].some((option) => option.value === PARAMS.get("source"))) {
-    SOURCE.value = PARAMS.get("source");
-  }
-  if (/^ca-pub-\d+$/.test(PARAMS.get("client") ?? "")) {
-    INPUT.value = PARAMS.get("client");
-  }
-  document.querySelector("#publisher-field").hidden = SOURCE.value !== "google";
-  setInterval(render, 500);
-  render();
-  window.bmExample = { connect };
-  if (PARAMS.get("connect") === "1") {
-    connect();
-  }
+  };
+  new BmAdsDemo().start();
 })();
 
 </script>
     <script>
 (() => {
   // dist/bm.js
+  var Bm = class {
+    /** 브라우저가 알려 주는 transient user activation. API가 없는 환경은 막지 않습니다. */
+    static defaultIsUserActive() {
+      const ACTIVATION = globalThis.navigator?.userActivation;
+      return ACTIVATION ? ACTIVATION.isActive : true;
+    }
+    static checkCount(value, name) {
+      if (value !== Infinity && (!Number.isSafeInteger(value) || value < 0)) {
+        throw new RangeError(`bm policy.${name} must be a non-negative safe integer or Infinity.`);
+      }
+    }
+    static withTimeout(promise, ms) {
+      return new Promise((resolve, reject) => {
+        const TIMER = setTimeout(() => reject(new Error("bm adapter show timed out.")), ms);
+        promise.then(
+          (value) => {
+            clearTimeout(TIMER);
+            resolve(value);
+          },
+          (error) => {
+            clearTimeout(TIMER);
+            reject(error);
+          }
+        );
+      });
+    }
+  };
   var EVENTS = Object.freeze(["adstart", "adend"]);
   var OUTCOMES = Object.freeze({
     rewarded: Object.freeze(["rewarded", "dismissed", "unavailable", "error"]),
     interstitial: Object.freeze(["viewed", "dismissed", "unavailable", "error"])
   });
   var SHOWN = Object.freeze(["rewarded", "viewed", "dismissed"]);
-  function defaultIsUserActive() {
-    const ACTIVATION = globalThis.navigator?.userActivation;
-    return ACTIVATION ? ACTIVATION.isActive : true;
+  function createBm(...args) {
+    return new BusinessModel().open(...args);
   }
-  function checkCount(value, name) {
-    if (value !== Infinity && (!Number.isSafeInteger(value) || value < 0)) {
-      throw new RangeError(`bm policy.${name} must be a non-negative safe integer or Infinity.`);
-    }
-  }
-  function withTimeout(promise, ms) {
-    return new Promise((resolve, reject) => {
-      const TIMER = setTimeout(() => reject(new Error("bm adapter show timed out.")), ms);
-      promise.then(
-        (value) => {
-          clearTimeout(TIMER);
-          resolve(value);
+  var BusinessModel = class {
+    #adapter;
+    #suppress;
+    #showTimeoutMs;
+    #requireUserActivation;
+    #isUserActive;
+    #now;
+    #cooldownMs;
+    #limits;
+    #listeners;
+    #shownCount;
+    #loaded;
+    #busy;
+    #disposed;
+    #lastAdEndedAt;
+    open({
+      adapter,
+      policy = {},
+      suppress = null,
+      showTimeoutMs = 12e4,
+      requireUserActivation = true,
+      isUserActive = Bm.defaultIsUserActive,
+      now = () => Date.now()
+    } = {}) {
+      const OWNER = this;
+      this.#adapter = adapter;
+      this.#suppress = suppress;
+      this.#showTimeoutMs = showTimeoutMs;
+      this.#requireUserActivation = requireUserActivation;
+      this.#isUserActive = isUserActive;
+      this.#now = now;
+      if (!this.#adapter || typeof this.#adapter.id !== "string" || typeof this.#adapter.load !== "function" || typeof this.#adapter.show !== "function") {
+        throw new TypeError("bm adapter must provide id, load() and show().");
+      }
+      const {
+        interstitialCooldownMs: COOLDOWN_MS = 6e4,
+        interstitialPerSession: INTERSTITIAL_CAP = Infinity,
+        rewardedPerSession: REWARDED_CAP = Infinity
+      } = policy;
+      this.#cooldownMs = COOLDOWN_MS;
+      if (!Number.isFinite(this.#cooldownMs) || this.#cooldownMs < 0) {
+        throw new RangeError("bm policy.interstitialCooldownMs must be a non-negative finite number.");
+      }
+      Bm.checkCount(INTERSTITIAL_CAP, "interstitialPerSession");
+      Bm.checkCount(REWARDED_CAP, "rewardedPerSession");
+      if (this.#suppress !== null && typeof this.#suppress !== "function") {
+        throw new TypeError("bm suppress must be a function or null.");
+      }
+      if (!Number.isFinite(this.#showTimeoutMs) || this.#showTimeoutMs <= 0) {
+        throw new RangeError("bm showTimeoutMs must be a positive finite number.");
+      }
+      this.#limits = { rewarded: REWARDED_CAP, interstitial: INTERSTITIAL_CAP };
+      this.#listeners = { adstart: /* @__PURE__ */ new Set(), adend: /* @__PURE__ */ new Set() };
+      this.#shownCount = { rewarded: 0, interstitial: 0 };
+      this.#loaded = { rewarded: null, interstitial: null };
+      this.#busy = false;
+      this.#disposed = false;
+      this.#lastAdEndedAt = -Infinity;
+      return {
+        /** @returns {string} 연결된 어댑터 id */
+        get adapterId() {
+          return OWNER.#adapter.id;
         },
-        (error) => {
-          clearTimeout(TIMER);
-          reject(error);
-        }
-      );
-    });
-  }
-  function createBm({
-    adapter,
-    policy = {},
-    suppress = null,
-    showTimeoutMs = 12e4,
-    requireUserActivation = true,
-    isUserActive = defaultIsUserActive,
-    now = () => Date.now()
-  } = {}) {
-    if (!adapter || typeof adapter.id !== "string" || typeof adapter.load !== "function" || typeof adapter.show !== "function") {
-      throw new TypeError("bm adapter must provide id, load() and show().");
+        /** 세션 동안 실제로 나온 광고 수와 마지막 광고 종료 시각입니다. 읽을 때만 새 객체를 만듭니다. */
+        get stats() {
+          return { shown: { ...OWNER.#shownCount }, lastAdEndedAt: OWNER.#lastAdEndedAt };
+        },
+        /**
+         * 어댑터가 광고를 미리 준비합니다. 실패는 false로 돌려주며 던지지 않습니다.
+         * @param {string} placement
+         * @param {'rewarded' | 'interstitial'} [type='rewarded']
+         * @returns {Promise<boolean>}
+         */
+        preload: this.#preload,
+        /**
+         * 정책과 마지막 preload 결과를 검사합니다. 사용자 입력 직후 여부는 show 시점에 판정합니다.
+         * preload가 false였던 종류는 `not-ready`입니다. 아직 preload하지 않았으면 준비 여부를 모르므로 막지 않으며,
+         * show는 준비 결과와 상관없이 시도해 `unavailable`로 끝납니다.
+         */
+        canShow: this.#canShow,
+        /** 사용자가 직접 누른 입력 처리 안에서 호출합니다. 보상은 status가 'rewarded'일 때만 지급하세요. */
+        showRewarded: this.#showRewarded,
+        showInterstitial: this.#showInterstitial,
+        /**
+         * @param {'adstart' | 'adend'} event
+         * @param {(payload: object) => void} listener
+         * @returns {() => void} 구독 해제
+         */
+        on: this.#on,
+        /** 반복 호출할 수 있습니다. 이후 광고 요청은 'disposed'로 막힙니다. */
+        dispose: this.#dispose
+      };
     }
-    const {
-      interstitialCooldownMs: COOLDOWN_MS = 6e4,
-      interstitialPerSession: INTERSTITIAL_CAP = Infinity,
-      rewardedPerSession: REWARDED_CAP = Infinity
-    } = policy;
-    if (!Number.isFinite(COOLDOWN_MS) || COOLDOWN_MS < 0) {
-      throw new RangeError("bm policy.interstitialCooldownMs must be a non-negative finite number.");
-    }
-    checkCount(INTERSTITIAL_CAP, "interstitialPerSession");
-    checkCount(REWARDED_CAP, "rewardedPerSession");
-    if (suppress !== null && typeof suppress !== "function") {
-      throw new TypeError("bm suppress must be a function or null.");
-    }
-    if (!Number.isFinite(showTimeoutMs) || showTimeoutMs <= 0) {
-      throw new RangeError("bm showTimeoutMs must be a positive finite number.");
-    }
-    const LIMITS = { rewarded: REWARDED_CAP, interstitial: INTERSTITIAL_CAP };
-    const LISTENERS = { adstart: /* @__PURE__ */ new Set(), adend: /* @__PURE__ */ new Set() };
-    const SHOWN_COUNT = { rewarded: 0, interstitial: 0 };
-    const LOADED = { rewarded: null, interstitial: null };
-    let busy = false;
-    let disposed = false;
-    let lastAdEndedAt = -Infinity;
-    function emit(event, payload) {
-      for (const LISTENER of [...LISTENERS[event]]) {
+    #emit(event, payload) {
+      for (const LISTENER of [...this.#listeners[event]]) {
         try {
           LISTENER(payload);
         } catch (error) {
@@ -847,12 +1020,12 @@
         }
       }
     }
-    function isSuppressed(type) {
-      if (!suppress) {
+    #isSuppressed(type) {
+      if (!this.#suppress) {
         return false;
       }
       try {
-        return suppress(type) === true;
+        return (0, this.#suppress)(type) === true;
       } catch (error) {
         queueMicrotask(() => {
           throw error;
@@ -860,43 +1033,46 @@
         return false;
       }
     }
-    function check(type) {
-      if (!(type in LIMITS)) {
+    #check(type) {
+      if (!(type in this.#limits)) {
         throw new TypeError(`bm ad type must be 'rewarded' or 'interstitial': ${type}`);
       }
-      if (disposed) {
+      if (this.#disposed) {
         return { ok: false, reason: "disposed" };
       }
-      if (isSuppressed(type)) {
+      if (this.#isSuppressed(type)) {
         return { ok: false, reason: "suppressed" };
       }
-      if (busy) {
+      if (this.#busy) {
         return { ok: false, reason: "busy" };
       }
-      if (SHOWN_COUNT[type] >= LIMITS[type]) {
+      if (this.#shownCount[type] >= this.#limits[type]) {
         return { ok: false, reason: "session-cap" };
       }
       if (type === "interstitial") {
-        const WAIT = lastAdEndedAt + COOLDOWN_MS - now();
+        const WAIT = this.#lastAdEndedAt + this.#cooldownMs - (0, this.#now)();
         if (WAIT > 0) {
           return { ok: false, reason: "cooldown", retryAfterMs: WAIT };
         }
       }
       return { ok: true };
     }
-    async function show(type, placement) {
-      const GATE = check(type);
+    async #show(type, placement) {
+      const GATE = this.#check(type);
       if (!GATE.ok) {
         return { status: "blocked", type, placement, reason: GATE.reason };
       }
-      if (requireUserActivation && !isUserActive()) {
+      if (this.#requireUserActivation && !(0, this.#isUserActive)()) {
         return { status: "blocked", type, placement, reason: "no-user-activation" };
       }
-      busy = true;
-      emit("adstart", { type, placement });
+      this.#busy = true;
+      this.#emit("adstart", { type, placement });
       const RESULT = { status: "error", type, placement };
       try {
-        const OUTCOME = await withTimeout(Promise.resolve(adapter.show(placement, type)), showTimeoutMs);
+        const OUTCOME = await Bm.withTimeout(
+          Promise.resolve(this.#adapter.show(placement, type)),
+          this.#showTimeoutMs
+        );
         if (OUTCOMES[type].includes(OUTCOME)) {
           RESULT.status = OUTCOME;
         } else {
@@ -906,140 +1082,184 @@
         RESULT.reason = "adapter-failed";
         RESULT.error = error;
       }
-      busy = false;
+      this.#busy = false;
       if (SHOWN.includes(RESULT.status)) {
-        SHOWN_COUNT[type]++;
-        lastAdEndedAt = now();
+        this.#shownCount[type]++;
+        this.#lastAdEndedAt = (0, this.#now)();
       }
-      emit("adend", RESULT);
+      this.#emit("adend", RESULT);
       return RESULT;
     }
-    return {
-      /** @returns {string} 연결된 어댑터 id */
-      get adapterId() {
-        return adapter.id;
-      },
-      /** 세션 동안 실제로 나온 광고 수와 마지막 광고 종료 시각입니다. 읽을 때만 새 객체를 만듭니다. */
-      get stats() {
-        return { shown: { ...SHOWN_COUNT }, lastAdEndedAt };
-      },
-      /**
-       * 어댑터가 광고를 미리 준비합니다. 실패는 false로 돌려주며 던지지 않습니다.
-       * @param {string} placement
-       * @param {'rewarded' | 'interstitial'} [type='rewarded']
-       * @returns {Promise<boolean>}
-       */
-      async preload(placement, type = "rewarded") {
-        check(type);
-        let ready = false;
-        try {
-          ready = await adapter.load(placement, type) === true;
-        } catch {
-        }
-        LOADED[type] = ready;
-        return ready;
-      },
-      /**
-       * 정책과 마지막 preload 결과를 검사합니다. 사용자 입력 직후 여부는 show 시점에 판정합니다.
-       * preload가 false였던 종류는 `not-ready`입니다. 아직 preload하지 않았으면 준비 여부를 모르므로 막지 않으며,
-       * show는 준비 결과와 상관없이 시도해 `unavailable`로 끝납니다.
-       */
-      canShow(type) {
-        const GATE = check(type);
-        return GATE.ok && LOADED[type] === false ? { ok: false, reason: "not-ready" } : GATE;
-      },
-      /** 사용자가 직접 누른 입력 처리 안에서 호출합니다. 보상은 status가 'rewarded'일 때만 지급하세요. */
-      showRewarded(placement) {
-        return show("rewarded", placement);
-      },
-      showInterstitial(placement) {
-        return show("interstitial", placement);
-      },
-      /**
-       * @param {'adstart' | 'adend'} event
-       * @param {(payload: object) => void} listener
-       * @returns {() => void} 구독 해제
-       */
-      on(event, listener) {
-        if (!EVENTS.includes(event)) {
-          throw new TypeError(`bm event must be one of ${EVENTS.join(", ")}: ${event}`);
-        }
-        if (typeof listener !== "function") {
-          throw new TypeError("bm listener must be a function.");
-        }
-        LISTENERS[event].add(listener);
-        return () => LISTENERS[event].delete(listener);
-      },
-      /** 반복 호출할 수 있습니다. 이후 광고 요청은 'disposed'로 막힙니다. */
-      dispose() {
-        if (disposed) {
-          return;
-        }
-        disposed = true;
-        LISTENERS.adstart.clear();
-        LISTENERS.adend.clear();
-        adapter.dispose?.();
+    #preload = async (placement, type = "rewarded") => {
+      this.#check(type);
+      let ready = false;
+      try {
+        ready = await this.#adapter.load(placement, type) === true;
+      } catch {
       }
+      this.#loaded[type] = ready;
+      return ready;
     };
-  }
+    #canShow = (type) => {
+      const GATE = this.#check(type);
+      return GATE.ok && this.#loaded[type] === false ? { ok: false, reason: "not-ready" } : GATE;
+    };
+    #showRewarded = (placement) => {
+      return this.#show("rewarded", placement);
+    };
+    #showInterstitial = (placement) => {
+      return this.#show("interstitial", placement);
+    };
+    #on = (event, listener) => {
+      if (!EVENTS.includes(event)) {
+        throw new TypeError(`bm event must be one of ${EVENTS.join(", ")}: ${event}`);
+      }
+      if (typeof listener !== "function") {
+        throw new TypeError("bm listener must be a function.");
+      }
+      this.#listeners[event].add(listener);
+      return () => this.#listeners[event].delete(listener);
+    };
+    #dispose = () => {
+      if (this.#disposed) {
+        return;
+      }
+      this.#disposed = true;
+      this.#listeners.adstart.clear();
+      this.#listeners.adend.clear();
+      this.#adapter.dispose?.();
+    };
+  };
 
   // dist/bm-mock.js
-  function createMockAdapter({ outcomes = [], loadable = true, latencyMs = 0 } = {}) {
-    const CALLS = [];
-    let next = 0;
-    return {
-      id: "mock",
-      /** 호출 기록입니다. 검증용으로 읽기만 하세요. */
-      calls: CALLS,
-      load(placement, type) {
-        CALLS.push({ op: "load", placement, type });
-        return Promise.resolve(loadable);
-      },
-      show(placement, type) {
-        CALLS.push({ op: "show", placement, type });
-        const OUTCOME = outcomes[next++] ?? (type === "rewarded" ? "rewarded" : "viewed");
-        return new Promise((resolve) => setTimeout(() => resolve(OUTCOME), latencyMs));
-      }
-    };
+  function createMockAdapter(...args) {
+    return new MockAdAdapter().open(...args);
   }
+  var MockAdAdapter = class {
+    #outcomes;
+    #loadable;
+    #latencyMs;
+    #calls;
+    #next;
+    open({ outcomes = [], loadable = true, latencyMs = 0 } = {}) {
+      this.#outcomes = outcomes;
+      this.#loadable = loadable;
+      this.#latencyMs = latencyMs;
+      this.#calls = [];
+      this.#next = 0;
+      return {
+        id: "mock",
+        /** 호출 기록입니다. 검증용으로 읽기만 하세요. */
+        calls: this.#calls,
+        load: this.#load,
+        show: this.#show
+      };
+    }
+    #load = (placement, type) => {
+      this.#calls.push({ op: "load", placement, type });
+      return Promise.resolve(this.#loadable);
+    };
+    #show = (placement, type) => {
+      this.#calls.push({ op: "show", placement, type });
+      const OUTCOME = this.#outcomes[this.#next++] ?? (type === "rewarded" ? "rewarded" : "viewed");
+      return new Promise((resolve) => setTimeout(() => resolve(OUTCOME), this.#latencyMs));
+    };
+  };
 
   // dist/store.js
+  var StoreRules = class {
+    static withTimeout(promise, ms) {
+      return new Promise((resolve, reject) => {
+        const TIMER = setTimeout(() => reject(TIMED_OUT), ms);
+        promise.then(
+          (value) => {
+            clearTimeout(TIMER);
+            resolve(value);
+          },
+          (error) => {
+            clearTimeout(TIMER);
+            reject(error);
+          }
+        );
+      });
+    }
+    static isProduct(product) {
+      return product !== null && typeof product === "object" && typeof product.id === "string" && product.id !== "" && typeof product.title === "string" && product.type === "non-consumable";
+    }
+  };
   var PURCHASE_OUTCOMES = Object.freeze(["purchased", "cancelled", "pending", "error"]);
   var TIMED_OUT = new Error("store adapter purchase timed out.");
-  function withTimeout2(promise, ms) {
-    return new Promise((resolve, reject) => {
-      const TIMER = setTimeout(() => reject(TIMED_OUT), ms);
-      promise.then(
-        (value) => {
-          clearTimeout(TIMER);
-          resolve(value);
+  function createStore(...args) {
+    return new Store().open(...args);
+  }
+  var Store = class {
+    #adapter;
+    #purchaseTimeoutMs;
+    #owned;
+    #products;
+    #listeners;
+    #busy;
+    #disposed;
+    #refreshing;
+    open({ adapter, purchaseTimeoutMs = 3e5 } = {}) {
+      const OWNER = this;
+      this.#adapter = adapter;
+      this.#purchaseTimeoutMs = purchaseTimeoutMs;
+      if (!this.#adapter || typeof this.#adapter.id !== "string" || typeof this.#adapter.list !== "function" || typeof this.#adapter.purchase !== "function" || typeof this.#adapter.entitlements !== "function") {
+        throw new TypeError("store adapter must provide id, list(), purchase() and entitlements().");
+      }
+      if (!Number.isFinite(this.#purchaseTimeoutMs) || this.#purchaseTimeoutMs <= 0) {
+        throw new RangeError("store purchaseTimeoutMs must be a positive finite number.");
+      }
+      this.#owned = /* @__PURE__ */ new Set();
+      this.#products = /* @__PURE__ */ new Map();
+      this.#listeners = /* @__PURE__ */ new Set();
+      this.#busy = false;
+      this.#disposed = false;
+      this.#refreshing = null;
+      return {
+        /** @returns {string} 연결된 어댑터 id */
+        get adapterId() {
+          return OWNER.#adapter.id;
         },
-        (error) => {
-          clearTimeout(TIMER);
-          reject(error);
-        }
-      );
-    });
-  }
-  function isProduct(product) {
-    return product !== null && typeof product === "object" && typeof product.id === "string" && product.id !== "" && typeof product.title === "string" && product.type === "non-consumable";
-  }
-  function createStore({ adapter, purchaseTimeoutMs = 3e5 } = {}) {
-    if (!adapter || typeof adapter.id !== "string" || typeof adapter.list !== "function" || typeof adapter.purchase !== "function" || typeof adapter.entitlements !== "function") {
-      throw new TypeError("store adapter must provide id, list(), purchase() and entitlements().");
+        /** @returns {string[]} 서버가 인정한 보유 상품 id의 복사본 */
+        get owned() {
+          return [...OWNER.#owned];
+        },
+        /** 서버 확인을 마친 보유 상품만 true입니다. refresh 전에는 false입니다. */
+        owns: this.#owns,
+        /**
+         * 판매 상품 목록을 읽고 구매 검사에 씁니다. 실패는 던지지 않고 status로 알립니다.
+         * @returns {Promise<{ status: 'ok' | 'error' | 'blocked', products?: object[], reason?: string, error?: unknown }>}
+         */
+        list: this.#list,
+        /**
+         * 서버 기준으로 보유 상품을 다시 읽습니다. 앱 시작, 재설치, 다른 기기에서의 복원, 구매 시간 초과 뒤에 부릅니다.
+         * @returns {Promise<{ status: 'ok' | 'error' | 'blocked', reason?: string, error?: unknown }>}
+         */
+        refresh: this.#refresh,
+        /**
+         * 구매합니다. 어댑터가 purchased를 돌려줘도 서버가 보유로 인정해야 'purchased'입니다.
+         * 인정되지 않으면 'pending'(reason 'not-confirmed')이며 나중에 refresh로 다시 확인하세요.
+         * 시간 초과(reason 'timeout')도 결제가 실제로 끝났을 수 있으니 refresh로 확인하세요.
+         * @param {string} productId
+         * @returns {Promise<{ status: 'purchased' | 'cancelled' | 'pending' | 'error' | 'blocked', productId: string, reason?: string, error?: unknown }>}
+         */
+        purchase: this.#purchase,
+        /**
+         * 보유 상품이 바뀔 때마다 불립니다.
+         * @param {'change'} event
+         * @param {(payload: { owned: string[] }) => void} listener
+         * @returns {() => void} 구독 해제
+         */
+        on: this.#on,
+        /** 반복 호출할 수 있습니다. 이후 요청은 'disposed'로 막힙니다. */
+        dispose: this.#dispose
+      };
     }
-    if (!Number.isFinite(purchaseTimeoutMs) || purchaseTimeoutMs <= 0) {
-      throw new RangeError("store purchaseTimeoutMs must be a positive finite number.");
-    }
-    const OWNED = /* @__PURE__ */ new Set();
-    const PRODUCTS = /* @__PURE__ */ new Map();
-    const LISTENERS = /* @__PURE__ */ new Set();
-    let busy = false;
-    let disposed = false;
-    let refreshing = null;
-    function emitChange() {
-      const PAYLOAD = { owned: [...OWNED] };
-      for (const LISTENER of [...LISTENERS]) {
+    #emitChange() {
+      const PAYLOAD = { owned: [...this.#owned] };
+      for (const LISTENER of [...this.#listeners]) {
         try {
           LISTENER(PAYLOAD);
         } catch (error) {
@@ -1049,300 +1269,343 @@
         }
       }
     }
-    function applyEntitlements(ids) {
-      const CHANGED = ids.length !== OWNED.size || ids.some((id) => !OWNED.has(id));
-      OWNED.clear();
+    #applyEntitlements(ids) {
+      const CHANGED = ids.length !== this.#owned.size || ids.some((id) => !this.#owned.has(id));
+      this.#owned.clear();
       for (const ID of ids) {
-        OWNED.add(ID);
+        this.#owned.add(ID);
       }
       if (CHANGED) {
-        emitChange();
+        this.#emitChange();
       }
     }
-    async function readEntitlements() {
+    async #readEntitlements() {
       let ids;
       try {
-        ids = await adapter.entitlements();
+        ids = await this.#adapter.entitlements();
       } catch (error) {
         return { status: "error", reason: "adapter-failed", error };
       }
       if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
         return { status: "error", reason: "invalid-entitlements" };
       }
-      if (disposed) {
+      if (this.#disposed) {
         return { status: "blocked", reason: "disposed" };
       }
-      applyEntitlements(ids);
+      this.#applyEntitlements(ids);
       return { status: "ok" };
     }
-    function refresh() {
-      if (disposed) {
+    #refresh = () => {
+      if (this.#disposed) {
         return Promise.resolve({ status: "blocked", reason: "disposed" });
       }
-      refreshing ??= readEntitlements().finally(() => {
-        refreshing = null;
+      this.#refreshing ??= this.#readEntitlements().finally(() => {
+        this.#refreshing = null;
       });
-      return refreshing;
-    }
-    async function refreshFresh() {
-      if (refreshing) {
-        await refreshing;
-      }
-      return refresh();
-    }
-    return {
-      /** @returns {string} 연결된 어댑터 id */
-      get adapterId() {
-        return adapter.id;
-      },
-      /** @returns {string[]} 서버가 인정한 보유 상품 id의 복사본 */
-      get owned() {
-        return [...OWNED];
-      },
-      /** 서버 확인을 마친 보유 상품만 true입니다. refresh 전에는 false입니다. */
-      owns(productId) {
-        return OWNED.has(productId);
-      },
-      /**
-       * 판매 상품 목록을 읽고 구매 검사에 씁니다. 실패는 던지지 않고 status로 알립니다.
-       * @returns {Promise<{ status: 'ok' | 'error' | 'blocked', products?: object[], reason?: string, error?: unknown }>}
-       */
-      async list() {
-        if (disposed) {
-          return { status: "blocked", reason: "disposed" };
-        }
-        let products;
-        try {
-          products = await adapter.list();
-        } catch (error) {
-          return { status: "error", reason: "adapter-failed", error };
-        }
-        if (!Array.isArray(products) || !products.every(isProduct)) {
-          return { status: "error", reason: "invalid-products" };
-        }
-        PRODUCTS.clear();
-        for (const PRODUCT of products) {
-          PRODUCTS.set(PRODUCT.id, PRODUCT);
-        }
-        return { status: "ok", products: products.map((product) => ({ ...product })) };
-      },
-      /**
-       * 서버 기준으로 보유 상품을 다시 읽습니다. 앱 시작, 재설치, 다른 기기에서의 복원, 구매 시간 초과 뒤에 부릅니다.
-       * @returns {Promise<{ status: 'ok' | 'error' | 'blocked', reason?: string, error?: unknown }>}
-       */
-      refresh,
-      /**
-       * 구매합니다. 어댑터가 purchased를 돌려줘도 서버가 보유로 인정해야 'purchased'입니다.
-       * 인정되지 않으면 'pending'(reason 'not-confirmed')이며 나중에 refresh로 다시 확인하세요.
-       * 시간 초과(reason 'timeout')도 결제가 실제로 끝났을 수 있으니 refresh로 확인하세요.
-       * @param {string} productId
-       * @returns {Promise<{ status: 'purchased' | 'cancelled' | 'pending' | 'error' | 'blocked', productId: string, reason?: string, error?: unknown }>}
-       */
-      async purchase(productId) {
-        const RESULT = { status: "error", productId };
-        if (disposed) {
-          return { ...RESULT, status: "blocked", reason: "disposed" };
-        }
-        if (busy) {
-          return { ...RESULT, status: "blocked", reason: "busy" };
-        }
-        if (PRODUCTS.size > 0 && !PRODUCTS.has(productId)) {
-          return { ...RESULT, status: "blocked", reason: "unknown-product" };
-        }
-        if (OWNED.has(productId)) {
-          return { ...RESULT, status: "blocked", reason: "already-owned" };
-        }
-        busy = true;
-        try {
-          const OUTCOME = await withTimeout2(Promise.resolve(adapter.purchase(productId)), purchaseTimeoutMs);
-          if (!PURCHASE_OUTCOMES.includes(OUTCOME)) {
-            RESULT.reason = "invalid-outcome";
-          } else if (OUTCOME === "purchased") {
-            const REFRESHED = await refreshFresh();
-            if (OWNED.has(productId)) {
-              RESULT.status = "purchased";
-            } else {
-              RESULT.status = "pending";
-              RESULT.reason = REFRESHED.status === "ok" ? "not-confirmed" : "refresh-failed";
-            }
-          } else {
-            RESULT.status = OUTCOME;
-            if (OUTCOME === "pending") {
-              RESULT.reason = "adapter-pending";
-            }
-          }
-        } catch (error) {
-          RESULT.reason = error === TIMED_OUT ? "timeout" : "adapter-failed";
-          RESULT.error = error;
-        } finally {
-          busy = false;
-        }
-        return RESULT;
-      },
-      /**
-       * 보유 상품이 바뀔 때마다 불립니다.
-       * @param {'change'} event
-       * @param {(payload: { owned: string[] }) => void} listener
-       * @returns {() => void} 구독 해제
-       */
-      on(event, listener) {
-        if (event !== "change") {
-          throw new TypeError(`store event must be 'change': ${event}`);
-        }
-        if (typeof listener !== "function") {
-          throw new TypeError("store listener must be a function.");
-        }
-        LISTENERS.add(listener);
-        return () => LISTENERS.delete(listener);
-      },
-      /** 반복 호출할 수 있습니다. 이후 요청은 'disposed'로 막힙니다. */
-      dispose() {
-        if (disposed) {
-          return;
-        }
-        disposed = true;
-        LISTENERS.clear();
-        adapter.dispose?.();
-      }
+      return this.#refreshing;
     };
-  }
+    async #refreshFresh() {
+      if (this.#refreshing) {
+        await this.#refreshing;
+      }
+      return this.#refresh();
+    }
+    #owns = (productId) => {
+      return this.#owned.has(productId);
+    };
+    #list = async () => {
+      if (this.#disposed) {
+        return { status: "blocked", reason: "disposed" };
+      }
+      let products;
+      try {
+        products = await this.#adapter.list();
+      } catch (error) {
+        return { status: "error", reason: "adapter-failed", error };
+      }
+      if (!Array.isArray(products) || !products.every(StoreRules.isProduct)) {
+        return { status: "error", reason: "invalid-products" };
+      }
+      this.#products.clear();
+      for (const PRODUCT of products) {
+        this.#products.set(PRODUCT.id, PRODUCT);
+      }
+      return { status: "ok", products: products.map((product) => ({ ...product })) };
+    };
+    #purchase = async (productId) => {
+      const RESULT = { status: "error", productId };
+      if (this.#disposed) {
+        return { ...RESULT, status: "blocked", reason: "disposed" };
+      }
+      if (this.#busy) {
+        return { ...RESULT, status: "blocked", reason: "busy" };
+      }
+      if (this.#products.size > 0 && !this.#products.has(productId)) {
+        return { ...RESULT, status: "blocked", reason: "unknown-product" };
+      }
+      if (this.#owned.has(productId)) {
+        return { ...RESULT, status: "blocked", reason: "already-owned" };
+      }
+      this.#busy = true;
+      try {
+        const OUTCOME = await StoreRules.withTimeout(
+          Promise.resolve(this.#adapter.purchase(productId)),
+          this.#purchaseTimeoutMs
+        );
+        if (!PURCHASE_OUTCOMES.includes(OUTCOME)) {
+          RESULT.reason = "invalid-outcome";
+        } else if (OUTCOME === "purchased") {
+          const REFRESHED = await this.#refreshFresh();
+          if (this.#owned.has(productId)) {
+            RESULT.status = "purchased";
+          } else {
+            RESULT.status = "pending";
+            RESULT.reason = REFRESHED.status === "ok" ? "not-confirmed" : "refresh-failed";
+          }
+        } else {
+          RESULT.status = OUTCOME;
+          if (OUTCOME === "pending") {
+            RESULT.reason = "adapter-pending";
+          }
+        }
+      } catch (error) {
+        RESULT.reason = error === TIMED_OUT ? "timeout" : "adapter-failed";
+        RESULT.error = error;
+      } finally {
+        this.#busy = false;
+      }
+      return RESULT;
+    };
+    #on = (event, listener) => {
+      if (event !== "change") {
+        throw new TypeError(`store event must be 'change': ${event}`);
+      }
+      if (typeof listener !== "function") {
+        throw new TypeError("store listener must be a function.");
+      }
+      this.#listeners.add(listener);
+      return () => this.#listeners.delete(listener);
+    };
+    #dispose = () => {
+      if (this.#disposed) {
+        return;
+      }
+      this.#disposed = true;
+      this.#listeners.clear();
+      this.#adapter.dispose?.();
+    };
+  };
 
   // dist/store-mock.js
-  function createMockStoreAdapter({
-    products = [{ id: "no_ads", title: "광고 제거", type: "non-consumable", price: { amount: 3900, currency: "KRW" } }],
-    initialEntitlements = [],
-    outcomes = [],
-    serverConfirms = true,
-    latencyMs = 0
-  } = {}) {
-    const SERVER = new Set(initialEntitlements);
-    const CALLS = [];
-    let next = 0;
-    const LATER = (value) => new Promise((resolve) => setTimeout(() => resolve(value), latencyMs));
-    return {
-      id: "mock",
-      /** 호출 기록입니다. 검증용으로 읽기만 하세요. */
-      calls: CALLS,
-      /** 서버가 인정하는 보유 상품입니다. 다른 기기에서 구매한 상황을 만들 때 직접 더합니다. */
-      serverEntitlements: SERVER,
-      list() {
-        CALLS.push({ op: "list" });
-        return LATER(products.map((product) => ({ ...product })));
-      },
-      purchase(productId) {
-        CALLS.push({ op: "purchase", productId });
-        const OUTCOME = outcomes[next++] ?? "purchased";
-        if (OUTCOME === "purchased" && serverConfirms) {
-          SERVER.add(productId);
-        }
-        return LATER(OUTCOME);
-      },
-      entitlements() {
-        CALLS.push({ op: "entitlements" });
-        return LATER([...SERVER]);
-      }
-    };
+  function createMockStoreAdapter(...args) {
+    return new MockStoreAdapter().open(...args);
   }
+  var MockStoreAdapter = class {
+    #products;
+    #outcomes;
+    #serverConfirms;
+    #latencyMs;
+    #server;
+    #calls;
+    #next;
+    open({
+      products = [
+        { id: "no_ads", title: "광고 제거", type: "non-consumable", price: { amount: 3900, currency: "KRW" } }
+      ],
+      initialEntitlements = [],
+      outcomes = [],
+      serverConfirms = true,
+      latencyMs = 0
+    } = {}) {
+      this.#products = products;
+      this.#outcomes = outcomes;
+      this.#serverConfirms = serverConfirms;
+      this.#latencyMs = latencyMs;
+      this.#server = new Set(initialEntitlements);
+      this.#calls = [];
+      this.#next = 0;
+      return {
+        id: "mock",
+        /** 호출 기록입니다. 검증용으로 읽기만 하세요. */
+        calls: this.#calls,
+        /** 서버가 인정하는 보유 상품입니다. 다른 기기에서 구매한 상황을 만들 때 직접 더합니다. */
+        serverEntitlements: this.#server,
+        list: this.#list,
+        purchase: this.#purchase,
+        entitlements: this.#entitlements
+      };
+    }
+    #later(value) {
+      return new Promise((resolve) => setTimeout(() => resolve(value), this.#latencyMs));
+    }
+    #list = () => {
+      this.#calls.push({ op: "list" });
+      return this.#later(this.#products.map((product) => ({ ...product })));
+    };
+    #purchase = (productId) => {
+      this.#calls.push({ op: "purchase", productId });
+      const OUTCOME = this.#outcomes[this.#next++] ?? "purchased";
+      if (OUTCOME === "purchased" && this.#serverConfirms) {
+        this.#server.add(productId);
+      }
+      return this.#later(OUTCOME);
+    };
+    #entitlements = () => {
+      this.#calls.push({ op: "entitlements" });
+      return this.#later([...this.#server]);
+    };
+  };
 
   // modules/bm/examples/modules/bm/examples/index.html
-  var PARAMS = new URLSearchParams(location.search.slice(1) + "&" + location.hash.slice(1));
-  var SCENARIO = document.querySelector("#scenario");
-  var STORE_LOG = [];
-  var store = null;
-  var payments = null;
-  var bm = null;
-  var last = null;
-  var interstitial = null;
-  function log(line) {
-    STORE_LOG.unshift(line);
-    STORE_LOG.length = Math.min(STORE_LOG.length, 10);
-    document.querySelector("#store-log").textContent = STORE_LOG.join("\n");
-  }
-  function render() {
-    document.querySelector("#store-output").textContent = JSON.stringify(
-      {
-        owned: store.owned,
-        serverKnows: [...payments.serverEntitlements],
-        last,
-        interstitial
-      },
-      null,
-      2
-    );
-  }
-  function checkInterstitial() {
-    const GATE = bm.canShow("interstitial");
-    interstitial = GATE.ok ? "ok" : GATE.reason;
-  }
-  function setup() {
-    store?.dispose();
-    bm?.dispose();
-    const SELECTED = SCENARIO.value;
-    payments = createMockStoreAdapter({
-      outcomes: [SELECTED === "unconfirmed" ? "purchased" : SELECTED],
-      serverConfirms: SELECTED !== "unconfirmed"
-    });
-    store = createStore({ adapter: payments });
-    bm = createBm({
-      adapter: createMockAdapter(),
-      policy: { interstitialCooldownMs: 0 },
-      suppress: (type) => type === "interstitial" && store.owns("no_ads")
-    });
-    store.on("change", ({ owned }) => log(`change owned=[${owned}]`));
-    last = null;
-    interstitial = null;
-    return store.refresh().then(() => store.list()).then(checkInterstitial).then(render);
-  }
-  async function buy() {
-    const RESULT = await store.purchase("no_ads");
-    last = { status: RESULT.status, reason: RESULT.reason ?? null };
-    log(`purchase ${RESULT.status}${RESULT.reason ? " (" + RESULT.reason + ")" : ""}`);
-    checkInterstitial();
-    render();
-  }
-  async function restore() {
-    payments.serverEntitlements.add("no_ads");
-    const RESULT = await store.refresh();
-    last = { refresh: RESULT.status };
-    log(`refresh ${RESULT.status}`);
-    checkInterstitial();
-    render();
-  }
-  for (const TAB of ["ads", "store", "metrics"]) {
-    document.querySelector("#tab-" + TAB).addEventListener("click", () => selectTab(TAB));
-  }
-  function selectTab(name) {
-    for (const TAB of ["ads", "store", "metrics"]) {
-      document.querySelector("#tab-" + TAB).setAttribute("aria-selected", String(TAB === name));
-      document.querySelector("#panel-" + TAB).hidden = TAB !== name;
+  var BmStoreDemo = class {
+    #params;
+    #scenario;
+    #storeLog;
+    #store;
+    #payments;
+    #bm;
+    #last;
+    #interstitial;
+    start() {
+      this.#params = new URLSearchParams(location.search.slice(1) + "&" + location.hash.slice(1));
+      this.#scenario = document.querySelector("#scenario");
+      this.#storeLog = [];
+      this.#store = null;
+      this.#payments = null;
+      this.#bm = null;
+      this.#last = null;
+      this.#interstitial = null;
+      for (const TAB of ["ads", "store", "metrics"]) {
+        document.querySelector("#tab-" + TAB).addEventListener("click", () => this.#selectTab(TAB));
+      }
+      document.querySelector("#buy").addEventListener("click", this.#buy);
+      document.querySelector("#restore").addEventListener("click", this.#restore);
+      document.querySelector("#reset").addEventListener("click", this.#setup);
+      this.#scenario.addEventListener("change", this.#setup);
+      if ([...this.#scenario.options].some((option) => option.value === this.#params.get("scenario"))) {
+        this.#scenario.value = this.#params.get("scenario");
+      }
+      this.#start();
+      window.storeExample = { buy: this.#buy, restore: this.#restore };
+      return;
     }
-  }
-  document.querySelector("#buy").addEventListener("click", buy);
-  document.querySelector("#restore").addEventListener("click", restore);
-  document.querySelector("#reset").addEventListener("click", setup);
-  SCENARIO.addEventListener("change", setup);
-  if ([...SCENARIO.options].some((option) => option.value === PARAMS.get("scenario"))) {
-    SCENARIO.value = PARAMS.get("scenario");
-  }
-  async function start() {
-    await setup();
-    if (PARAMS.get("tab") === "store" || PARAMS.get("tab") === "metrics") {
-      selectTab(PARAMS.get("tab"));
+    #log(line) {
+      this.#storeLog.unshift(line);
+      this.#storeLog.length = Math.min(this.#storeLog.length, 10);
+      document.querySelector("#store-log").textContent = this.#storeLog.join("\n");
     }
-    if (PARAMS.get("action") === "buy") {
-      await buy();
-    } else if (PARAMS.get("action") === "restore") {
-      await restore();
+    #render = () => {
+      document.querySelector("#store-output").textContent = JSON.stringify(
+        {
+          owned: this.#store.owned,
+          serverKnows: [...this.#payments.serverEntitlements],
+          last: this.#last,
+          interstitial: this.#interstitial
+        },
+        null,
+        2
+      );
+    };
+    #checkInterstitial = () => {
+      const GATE = this.#bm.canShow("interstitial");
+      this.#interstitial = GATE.ok ? "ok" : GATE.reason;
+    };
+    #setup = () => {
+      this.#store?.dispose();
+      this.#bm?.dispose();
+      const SELECTED = this.#scenario.value;
+      this.#payments = createMockStoreAdapter({
+        outcomes: [SELECTED === "unconfirmed" ? "purchased" : SELECTED],
+        serverConfirms: SELECTED !== "unconfirmed"
+      });
+      this.#store = createStore({ adapter: this.#payments });
+      this.#bm = createBm({
+        adapter: createMockAdapter(),
+        policy: { interstitialCooldownMs: 0 },
+        suppress: (type) => type === "interstitial" && this.#store.owns("no_ads")
+      });
+      this.#store.on("change", ({ owned }) => this.#log(`change owned=[${owned}]`));
+      this.#last = null;
+      this.#interstitial = null;
+      return this.#store.refresh().then(() => this.#store.list()).then(this.#checkInterstitial).then(this.#render);
+    };
+    #buy = async () => {
+      const RESULT = await this.#store.purchase("no_ads");
+      this.#last = { status: RESULT.status, reason: RESULT.reason ?? null };
+      this.#log(`purchase ${RESULT.status}${RESULT.reason ? " (" + RESULT.reason + ")" : ""}`);
+      this.#checkInterstitial();
+      this.#render();
+    };
+    #restore = async () => {
+      this.#payments.serverEntitlements.add("no_ads");
+      const RESULT = await this.#store.refresh();
+      this.#last = { refresh: RESULT.status };
+      this.#log(`refresh ${RESULT.status}`);
+      this.#checkInterstitial();
+      this.#render();
+    };
+    #selectTab(name) {
+      for (const TAB of ["ads", "store", "metrics"]) {
+        document.querySelector("#tab-" + TAB).setAttribute("aria-selected", String(TAB === name));
+        document.querySelector("#panel-" + TAB).hidden = TAB !== name;
+      }
     }
-  }
-  start();
-  window.storeExample = { buy, restore };
+    async #start() {
+      await this.#setup();
+      if (this.#params.get("tab") === "store" || this.#params.get("tab") === "metrics") {
+        this.#selectTab(this.#params.get("tab"));
+      }
+      if (this.#params.get("action") === "buy") {
+        await this.#buy();
+      } else if (this.#params.get("action") === "restore") {
+        await this.#restore();
+      }
+    }
+  };
+  new BmStoreDemo().start();
 })();
 
 </script>
     <script>
 (() => {
   // dist/metrics.js
+  var MetricsProtocol = class _MetricsProtocol {
+    /** game·build·sessionId·matchId·category·target·action·mode에 쓰는 이름: 1~MAX_NAME_LENGTH자 문자열 */
+    static isName(value) {
+      return typeof value === "string" && value.length > 0 && value.length <= MAX_NAME_LENGTH;
+    }
+    /** props·summary: 배열이 아닌 JSON 객체 */
+    static isRecord(value) {
+      return value !== null && typeof value === "object" && !Array.isArray(value);
+    }
+    static toBase64(bytes) {
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 32768) {
+        text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      }
+      return btoa(text);
+    }
+    /** JSON.stringify replacer: Uint8Array를 `{ $bytes: base64 }`로 바꿉니다. rollback replay의 입력·초기 상태가 바이트입니다. */
+    static encodeBytes(_key, value) {
+      return value instanceof Uint8Array ? { [BYTES_KEY]: _MetricsProtocol.toBase64(value) } : value;
+    }
+    /** JSON.parse reviver: 저장된 경기 기록을 다시 계산할 때 `{ $bytes }`를 Uint8Array로 되돌립니다. */
+    static reviveBytes(_key, value) {
+      if (value && typeof value === "object" && typeof value[BYTES_KEY] === "string" && Object.keys(value).length === 1) {
+        return Uint8Array.from(atob(value[BYTES_KEY]), (char) => char.charCodeAt(0));
+      }
+      return value;
+    }
+    /** 값 하나를 배치에 넣었을 때의 JSON 크기(UTF-8 바이트). 클라이언트·서버가 같은 식으로 상한을 잽니다. undefined는 null로 셉니다. */
+    static jsonBytes(value) {
+      return SIZE_ENCODER.encode(JSON.stringify(value ?? null, _MetricsProtocol.encodeBytes)).byteLength;
+    }
+  };
+  var IS_NAME = MetricsProtocol.isName;
+  var IS_RECORD = MetricsProtocol.isRecord;
+  var ENCODE_BYTES = MetricsProtocol.encodeBytes;
+  var REVIVE_BYTES = MetricsProtocol.reviveBytes;
+  var JSON_BYTES = MetricsProtocol.jsonBytes;
   var SCHEMA_VERSION = 3;
   var EVENT_TYPES = Object.freeze(["session_start", "heartbeat", "event", "session_end"]);
   var MAX_BATCH_BYTES = 1e6;
@@ -1353,47 +1616,129 @@
   var MAX_REPLAY_BYTES = 9e5;
   var VIEWPORT_STEPS = Object.freeze([0, 360, 480, 600, 768, 1024, 1280, 1600, 1920]);
   var MAX_UNLOAD_BYTES = 6e4;
-  function isName(value) {
-    return typeof value === "string" && value.length > 0 && value.length <= MAX_NAME_LENGTH;
-  }
-  function isRecord(value) {
-    return value !== null && typeof value === "object" && !Array.isArray(value);
-  }
   var BYTES_KEY = "$bytes";
   var SIZE_ENCODER = new TextEncoder();
-  function toBase64(bytes) {
-    let text = "";
-    for (let i = 0; i < bytes.length; i += 32768) {
-      text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  var GameReplay = class _GameReplay {
+    // The compressed input is not trusted. Stop reading as soon as output exceeds
+    // the envelope's declared size, even when a large expansion would fit in memory.
+    static async transform(bytes, stream, limit) {
+      const READER = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+      const BUFFER = new Uint8Array(limit);
+      let offset = 0;
+      try {
+        while (true) {
+          const { value: VALUE, done: DONE } = await READER.read();
+          if (DONE) {
+            return BUFFER.subarray(0, offset);
+          }
+          if (VALUE.length > limit - offset) {
+            await READER.cancel();
+            throw new RangeError("game replay size");
+          }
+          BUFFER.set(VALUE, offset);
+          offset += VALUE.length;
+        }
+      } finally {
+        READER.releaseLock();
+      }
     }
-    return btoa(text);
-  }
-  function encodeBytes(_key, value) {
-    return value instanceof Uint8Array ? { [BYTES_KEY]: toBase64(value) } : value;
-  }
-  function jsonBytes(value) {
-    return SIZE_ENCODER.encode(JSON.stringify(value ?? null, encodeBytes)).byteLength;
-  }
+    static encodeValue(key, value) {
+      if (value instanceof Uint8Array) {
+        if (value.byteLength > MAX_RAW_BYTES) {
+          throw new RangeError("game replay bytes");
+        }
+        return ENCODE_BYTES(key, value);
+      }
+      if (value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value)) {
+        return value;
+      }
+      if (Array.isArray(value)) {
+        return value;
+      }
+      if (typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer || typeof value.$bytes === "string" && Object.keys(value).length === 1) {
+        throw new TypeError("game replay JSON");
+      }
+      return value;
+    }
+    static async encodeGameReplay(payload) {
+      const RAW = new TextEncoder().encode(JSON.stringify(payload, _GameReplay.encodeValue));
+      if (RAW.length > MAX_RAW_BYTES) {
+        throw new RangeError("game replay size");
+      }
+      const GZIP = await _GameReplay.transform(RAW, new CompressionStream("gzip"), MAX_REPLAY_BYTES);
+      const RECORD = { format: FORMAT, bytes: RAW.length, data: ENCODE_BYTES("", GZIP).$bytes };
+      if (JSON_BYTES(RECORD) > MAX_REPLAY_BYTES) {
+        throw new RangeError("game replay encoded size");
+      }
+      return Object.freeze(RECORD);
+    }
+    static decodeBytes(key, value) {
+      const RESULT = REVIVE_BYTES(key, value);
+      if (RESULT !== value && ENCODE_BYTES(key, RESULT).$bytes !== value.$bytes) {
+        throw new TypeError("game replay base64");
+      }
+      return RESULT;
+    }
+    /** 기존 세션 기록은 원형을 유지한다. 압축 기록은 시간축을 생성하기 전에 한 번만 해제한다. */
+    static async decodeGameReplay(record) {
+      if (record?.format !== FORMAT) {
+        return record;
+      }
+      const { bytes: BYTES, data: DATA } = record;
+      if (!Number.isSafeInteger(BYTES) || BYTES < 1 || BYTES > MAX_RAW_BYTES || typeof DATA !== "string" || !DATA.length || DATA.length > MAX_REPLAY_BYTES || Object.keys(record).length !== 3 || JSON_BYTES(record) > MAX_REPLAY_BYTES) {
+        throw new RangeError("game replay envelope");
+      }
+      const RAW = await _GameReplay.transform(
+        _GameReplay.decodeBytes("", { $bytes: DATA }),
+        new DecompressionStream("gzip"),
+        BYTES
+      );
+      if (RAW.length !== BYTES) {
+        throw new RangeError("game replay length");
+      }
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(RAW), _GameReplay.decodeBytes);
+    }
+  };
+  var ENCODE_GAME_REPLAY = GameReplay.encodeGameReplay;
+  var DECODE_GAME_REPLAY = GameReplay.decodeGameReplay;
+  var FORMAT = "gamekit-replay-gzip-v1";
   var MAX_RAW_BYTES = 8 * 1024 * 1024;
+  var MetricsPolicy = class {
+    static checkName(value, name) {
+      if (!IS_NAME(value)) {
+        throw new TypeError(`metrics ${name} must be a non-empty string of at most 64 characters.`);
+      }
+    }
+    static checkBytes(value, limit, name) {
+      const BYTES = JSON_BYTES(value);
+      if (BYTES > limit) {
+        throw new RangeError(`metrics ${name} is ${BYTES} bytes as JSON; the server accepts at most ${limit}.`);
+      }
+    }
+    static checkInterval(value, name) {
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new RangeError(`metrics ${name} must be a positive integer (ms).`);
+      }
+    }
+    /**
+     * BLOOM 게임의 공통 수집 연결. 운영 빌드에서만 live를 명시합니다.
+     * 로컬 미리보기와 자동화에서는 게임이 live를 켜도 외부 전송이 없습니다.
+     * @param {object} options
+     * @param {string} options.game 월드 저장소 ID
+     * @param {string} options.version 제품 버전
+     * @param {string} [options.locale] 화면 언어
+     * @param {boolean} [options.live=false] 실제 사용자 세션에서만 true
+     */
+    static createGameMetrics({ game, version, locale, live = false }) {
+      const ONLINE = live === true && !navigator.webdriver && location.protocol === "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+      const ADAPTER = ONLINE ? new HttpAdapter("https://bloom-metrics.byh-playground.workers.dev") : new MemoryAdapter();
+      return createMetrics({ game, version, locale, adapter: ADAPTER });
+    }
+  };
+  var CREATE_GAME_METRICS = MetricsPolicy.createGameMetrics;
   var ENCODER = new TextEncoder();
   var BODY_TYPE = "text/plain;charset=UTF-8";
   var MAX_QUEUED_BATCHES = 20;
-  function checkName(value, name) {
-    if (!isName(value)) {
-      throw new TypeError(`metrics ${name} must be a non-empty string of at most 64 characters.`);
-    }
-  }
-  function checkBytes(value, limit, name) {
-    const BYTES = jsonBytes(value);
-    if (BYTES > limit) {
-      throw new RangeError(`metrics ${name} is ${BYTES} bytes as JSON; the server accepts at most ${limit}.`);
-    }
-  }
-  function checkInterval(value, name) {
-    if (!Number.isSafeInteger(value) || value <= 0) {
-      throw new RangeError(`metrics ${name} must be a positive integer (ms).`);
-    }
-  }
   var MetricsAdapter = class {
     /**
      * 페이지가 보이는 동안의 전송. 실패하면 던지고, createMetrics가 같은 배치를 다음 플러시에 다시 보냅니다.
@@ -1436,6 +1781,19 @@
       return navigator.sendBeacon(this.url, new Blob([body], { type: BODY_TYPE }));
     }
   };
+  var MemoryAdapter = class extends MetricsAdapter {
+    constructor() {
+      super();
+      this.batches = [];
+    }
+    async send(body) {
+      this.batches.push(JSON.parse(body, REVIVE_BYTES));
+    }
+    sendOnHide(body) {
+      this.batches.push(JSON.parse(body, REVIVE_BYTES));
+      return true;
+    }
+  };
   var MatchRecorder = class {
     /**
      * @param {object} [options]
@@ -1445,8 +1803,8 @@
      * @param {unknown[]} [options.players=[]]
      */
     constructor({ matchId = crypto.randomUUID(), mode = "solo", seed = null, players = [] } = {}) {
-      checkName(matchId, "matchId");
-      checkName(mode, "mode");
+      MetricsPolicy.checkName(matchId, "matchId");
+      MetricsPolicy.checkName(mode, "mode");
       if (!Array.isArray(players)) {
         throw new TypeError("metrics players must be an array.");
       }
@@ -1480,403 +1838,456 @@
       return { seed: this.seed, players: this.players, replay: { seed: this.seed, frames: this.frames } };
     }
   };
-  function createMetrics({
-    game,
-    version,
-    adapter,
-    locale,
-    heartbeatMs = 3e4,
-    flushMs = 1e4,
-    maxBatchEvents = 50,
-    now = () => Date.now()
-  } = {}) {
-    checkName(game, "game");
-    checkName(version, "version");
-    if (!(adapter instanceof MetricsAdapter)) {
-      throw new TypeError("metrics adapter must extend MetricsAdapter.");
+  function createMetrics(...args) {
+    return new GameMetricsSession().open(...args);
+  }
+  var GameMetricsSession = class {
+    #game;
+    #version;
+    #adapter;
+    #locale;
+    #maxBatchEvents;
+    #now;
+    #sessionId;
+    #events;
+    #begun;
+    #outbox;
+    #seq;
+    #playedMs;
+    #visibleSince;
+    #sending;
+    #droppedBatches;
+    #disposed;
+    #heartbeat;
+    #flushValue;
+    open({
+      game,
+      version,
+      adapter,
+      locale,
+      heartbeatMs = 3e4,
+      flushMs = 1e4,
+      maxBatchEvents = 50,
+      now = () => Date.now()
+    } = {}) {
+      const OWNER = this;
+      this.#game = game;
+      this.#version = version;
+      this.#adapter = adapter;
+      this.#locale = locale;
+      this.#maxBatchEvents = maxBatchEvents;
+      this.#now = now;
+      MetricsPolicy.checkName(this.#game, "game");
+      MetricsPolicy.checkName(this.#version, "version");
+      if (!(this.#adapter instanceof MetricsAdapter)) {
+        throw new TypeError("metrics adapter must extend MetricsAdapter.");
+      }
+      if (this.#locale !== void 0) {
+        MetricsPolicy.checkName(this.#locale, "locale");
+      }
+      MetricsPolicy.checkInterval(heartbeatMs, "heartbeatMs");
+      MetricsPolicy.checkInterval(flushMs, "flushMs");
+      if (!Number.isSafeInteger(this.#maxBatchEvents) || this.#maxBatchEvents < 1 || this.#maxBatchEvents > 100) {
+        throw new RangeError("metrics maxBatchEvents must be an integer from 1 to 100.");
+      }
+      this.#sessionId = crypto.randomUUID();
+      this.#events = [];
+      this.#begun = /* @__PURE__ */ new WeakMap();
+      this.#outbox = [];
+      this.#seq = 0;
+      this.#playedMs = 0;
+      this.#visibleSince = document.visibilityState === "visible" ? (0, this.#now)() : null;
+      this.#sending = null;
+      this.#droppedBatches = 0;
+      this.#disposed = false;
+      this.#heartbeat = setInterval(() => {
+        if (this.#visibleSince != null) {
+          this.#push("heartbeat", {});
+        }
+      }, heartbeatMs);
+      this.#flushValue = setInterval(() => {
+        if (document.visibilityState === "visible" && (this.#events.length || this.#outbox.length)) {
+          this.#flush();
+        }
+      }, flushMs);
+      document.addEventListener("visibilitychange", this.#onVisibilityChange);
+      window.addEventListener("pagehide", this.#onPageHide);
+      window.addEventListener("pageshow", this.#onPageShow);
+      this.#startSession();
+      this.#flush();
+      return {
+        sessionId: this.#sessionId,
+        /** 지금까지 페이지가 보였던 시간(ms) */
+        get playMs() {
+          return OWNER.#playMs();
+        },
+        /** 보내지 못하고 버린 배치 수: 서버가 계속 실패해 보관 상한을 넘긴 것과 배치 상한을 넘긴 것 */
+        get droppedBatches() {
+          return OWNER.#droppedBatches;
+        },
+        /**
+         * 게임 이벤트 하나. category → target → action 세 단계로 묶습니다. 예: track('match', 'rally', 'end', { score: 15 })
+         * 고빈도 값(매 tick 위치 등)은 보내지 말고 경기 끝 summary나 recordMatch의 결정론 기록에 담습니다.
+         */
+        track: this.#track,
+        /**
+         * 경기 하나를 시작합니다. 시작 이벤트 `match:<mode>:start`(props `{ matchId }`)를 남기고, 같은 matchId로 끝을 남길
+         * recorder를 돌려줍니다. 서버 완주율은 시작을 서로 다른 matchId로 세므로 온라인 참가자 모두 같은 matchId로 부르면
+         * 시작 하나이고, 재경기는 다시 불러 새 matchId입니다.
+         * @param {object} [options] Recorder 생성 옵션(matchId·mode·seed·players, SessionReplayRecorder는 session)
+         * @param {boolean} [options.record=true] false: 끝을 기록하지 않는 모드(관전·연습). 시작은 events에 남지만 완주율에서 빠지고 recordMatch할 수 없습니다.
+         * @param {typeof MatchRecorder} [recorderClass=MatchRecorder] 경기 기록 방식(InputLogRecorder·SessionReplayRecorder 등)
+         * @returns {MatchRecorder}
+         */
+        beginMatch: this.#beginMatch,
+        /**
+         * `beginMatch`로 시작한 경기의 끝을 바로 보냅니다. `recorder.capture()`의 결정론 기록과 게임이 요약한 summary가
+         * 시작과 같은 matchId로 한 행이 됩니다. 경기 하나에 한 번만 부릅니다. 상한을 넘으면 아무것도 보내지 않고 던집니다.
+         * @param {MatchRecorder} recorder `beginMatch`가 돌려준 것
+         * @param {object} [summary]
+         */
+        recordMatch: this.#recordMatch,
+        flush: this.#flush,
+        /** 세션을 끝냅니다(게임 종료 화면 등). 남은 배치를 보내고 타이머·리스너를 해제합니다. */
+        dispose: this.#dispose
+      };
     }
-    if (locale !== void 0) {
-      checkName(locale, "locale");
-    }
-    checkInterval(heartbeatMs, "heartbeatMs");
-    checkInterval(flushMs, "flushMs");
-    if (!Number.isSafeInteger(maxBatchEvents) || maxBatchEvents < 1 || maxBatchEvents > 100) {
-      throw new RangeError("metrics maxBatchEvents must be an integer from 1 to 100.");
-    }
-    const SESSION_ID = crypto.randomUUID();
-    const EVENTS = [];
-    const BEGUN = /* @__PURE__ */ new WeakMap();
-    const OUTBOX = [];
-    let seq = 0;
-    let playedMs = 0;
-    let visibleSince = document.visibilityState === "visible" ? now() : null;
-    let sending = null;
-    let droppedBatches = 0;
-    let disposed = false;
-    function startSession() {
+    #startSession() {
       const BUCKET = (size) => VIEWPORT_STEPS.findLast((step) => step <= size);
-      push("session_start", {
+      this.#push("session_start", {
         props: {
-          ...locale === void 0 ? {} : { locale },
+          ...this.#locale === void 0 ? {} : { locale: this.#locale },
           viewport: `${BUCKET(innerWidth)}x${BUCKET(innerHeight)}`,
           touch: matchMedia("(pointer: coarse)").matches
         }
       });
     }
-    function playMs() {
-      return playedMs + (visibleSince == null ? 0 : now() - visibleSince);
+    #playMs() {
+      return this.#playedMs + (this.#visibleSince == null ? 0 : (0, this.#now)() - this.#visibleSince);
     }
-    function serialize(events, matches2) {
+    #serialize(events, matches) {
       const BODY = JSON.stringify(
         {
           schemaVersion: SCHEMA_VERSION,
-          game,
-          build: version,
-          sessionId: SESSION_ID,
-          seq,
-          playMs: playMs(),
+          game: this.#game,
+          build: this.#version,
+          sessionId: this.#sessionId,
+          seq: this.#seq,
+          playMs: this.#playMs(),
           events,
-          matches: matches2
+          matches
         },
-        encodeBytes
+        ENCODE_BYTES
       );
       return { body: BODY, bytes: ENCODER.encode(BODY).byteLength };
     }
-    function enqueue(batch) {
-      seq++;
-      OUTBOX.push(batch);
-      if (OUTBOX.length > MAX_QUEUED_BATCHES) {
-        OUTBOX.shift();
-        droppedBatches++;
+    #enqueue(batch) {
+      this.#seq++;
+      this.#outbox.push(batch);
+      if (this.#outbox.length > MAX_QUEUED_BATCHES) {
+        this.#outbox.shift();
+        this.#droppedBatches++;
       }
     }
-    function packEvents() {
-      if (!EVENTS.length) {
+    #packEvents() {
+      if (!this.#events.length) {
         return;
       }
-      const BATCH = serialize(EVENTS.splice(0), []);
+      const BATCH = this.#serialize(this.#events.splice(0), []);
       if (BATCH.bytes > MAX_BATCH_BYTES) {
-        droppedBatches++;
+        this.#droppedBatches++;
         return;
       }
-      enqueue(BATCH);
+      this.#enqueue(BATCH);
     }
-    function push(type, fields) {
-      if (disposed) {
+    #push(type, fields) {
+      if (this.#disposed) {
         throw new Error("metrics is disposed.");
       }
-      EVENTS.push({ type, t: now(), ...fields });
-      if (EVENTS.length >= maxBatchEvents) {
-        flush();
+      this.#events.push({ type, t: (0, this.#now)(), ...fields });
+      if (this.#events.length >= this.#maxBatchEvents) {
+        this.#flush();
       }
     }
-    async function drain() {
-      while (OUTBOX.length) {
-        const BATCH = OUTBOX[0];
+    async #drain() {
+      while (this.#outbox.length) {
+        const BATCH = this.#outbox[0];
         try {
-          await adapter.send(BATCH.body);
+          await this.#adapter.send(BATCH.body);
         } catch {
           return;
         }
-        if (OUTBOX[0] === BATCH) {
-          OUTBOX.shift();
+        if (this.#outbox[0] === BATCH) {
+          this.#outbox.shift();
         }
       }
     }
-    function flush() {
-      packEvents();
-      if (!sending) {
-        sending = drain().finally(() => {
-          sending = null;
+    #flush = () => {
+      this.#packEvents();
+      if (!this.#sending) {
+        this.#sending = this.#drain().finally(() => {
+          this.#sending = null;
         });
-        return sending;
+        return this.#sending;
       }
-      return sending.then(() => flush());
-    }
-    function flushOnHide() {
-      packEvents();
+      return this.#sending.then(() => this.#flush());
+    };
+    #flushOnHide() {
+      this.#packEvents();
       let unsent = false;
-      for (const BATCH of OUTBOX) {
-        unsent ||= !(BATCH.bytes <= MAX_UNLOAD_BYTES && adapter.sendOnHide(BATCH.body));
+      for (const BATCH of this.#outbox) {
+        unsent ||= !(BATCH.bytes <= MAX_UNLOAD_BYTES && this.#adapter.sendOnHide(BATCH.body));
       }
       if (unsent) {
-        flush();
+        this.#flush();
       }
     }
-    function onVisibilityChange() {
+    #onVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        if (visibleSince != null) {
-          playedMs += now() - visibleSince;
-          visibleSince = null;
+        if (this.#visibleSince != null) {
+          this.#playedMs += (0, this.#now)() - this.#visibleSince;
+          this.#visibleSince = null;
         }
-        push("heartbeat", {});
-        flushOnHide();
-      } else if (visibleSince == null) {
-        visibleSince = now();
-        flush();
-      }
-    }
-    function onPageHide() {
-      push("session_end", {});
-      flushOnHide();
-    }
-    function onPageShow(event) {
-      if (event.persisted) {
-        startSession();
-        flush();
-      }
-    }
-    const HEARTBEAT = setInterval(() => {
-      if (visibleSince != null) {
-        push("heartbeat", {});
-      }
-    }, heartbeatMs);
-    const FLUSH = setInterval(() => {
-      if (document.visibilityState === "visible" && (EVENTS.length || OUTBOX.length)) {
-        flush();
-      }
-    }, flushMs);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", onPageHide);
-    window.addEventListener("pageshow", onPageShow);
-    startSession();
-    flush();
-    return {
-      sessionId: SESSION_ID,
-      /** 지금까지 페이지가 보였던 시간(ms) */
-      get playMs() {
-        return playMs();
-      },
-      /** 보내지 못하고 버린 배치 수: 서버가 계속 실패해 보관 상한을 넘긴 것과 배치 상한을 넘긴 것 */
-      get droppedBatches() {
-        return droppedBatches;
-      },
-      /**
-       * 게임 이벤트 하나. category → target → action 세 단계로 묶습니다. 예: track('match', 'rally', 'end', { score: 15 })
-       * 고빈도 값(매 tick 위치 등)은 보내지 말고 경기 끝 summary나 recordMatch의 결정론 기록에 담습니다.
-       */
-      track(category, target, action, props = {}) {
-        checkName(category, "category");
-        checkName(target, "target");
-        checkName(action, "action");
-        if (!isRecord(props)) {
-          throw new TypeError("metrics props must be a JSON object.");
-        }
-        checkBytes(props, MAX_PROPS_BYTES, "props");
-        push("event", { category, target, action, props });
-      },
-      /**
-       * 경기 하나를 시작합니다. 시작 이벤트 `match:<mode>:start`(props `{ matchId }`)를 남기고, 같은 matchId로 끝을 남길
-       * recorder를 돌려줍니다. 서버 완주율은 시작을 서로 다른 matchId로 세므로 온라인 참가자 모두 같은 matchId로 부르면
-       * 시작 하나이고, 재경기는 다시 불러 새 matchId입니다.
-       * @param {object} [options] Recorder 생성 옵션(matchId·mode·seed·players, SessionReplayRecorder는 session)
-       * @param {boolean} [options.record=true] false: 끝을 기록하지 않는 모드(관전·연습). 시작은 events에 남지만 완주율에서 빠지고 recordMatch할 수 없습니다.
-       * @param {typeof MatchRecorder} [recorderClass=MatchRecorder] 경기 기록 방식(InputLogRecorder·SessionReplayRecorder 등)
-       * @returns {MatchRecorder}
-       */
-      beginMatch(options = {}, recorderClass = MatchRecorder) {
-        if (disposed) {
-          throw new Error("metrics is disposed.");
-        }
-        if (recorderClass !== MatchRecorder && !(recorderClass?.prototype instanceof MatchRecorder)) {
-          throw new TypeError("metrics beginMatch needs a MatchRecorder class.");
-        }
-        const { record: RECORD = true, ...RECORDER_OPTIONS } = options;
-        if (typeof RECORD !== "boolean") {
-          throw new TypeError("metrics record must be a boolean.");
-        }
-        const RECORDER = new recorderClass(RECORDER_OPTIONS);
-        BEGUN.set(RECORDER, RECORD);
-        push("event", {
-          category: "match",
-          target: RECORDER.mode,
-          action: "start",
-          props: RECORD ? { matchId: RECORDER.matchId } : { matchId: RECORDER.matchId, record: false }
-        });
-        return RECORDER;
-      },
-      /**
-       * `beginMatch`로 시작한 경기의 끝을 바로 보냅니다. `recorder.capture()`의 결정론 기록과 게임이 요약한 summary가
-       * 시작과 같은 matchId로 한 행이 됩니다. 경기 하나에 한 번만 부릅니다. 상한을 넘으면 아무것도 보내지 않고 던집니다.
-       * @param {MatchRecorder} recorder `beginMatch`가 돌려준 것
-       * @param {object} [summary]
-       */
-      recordMatch(recorder, summary = {}) {
-        if (disposed) {
-          throw new Error("metrics is disposed.");
-        }
-        const RECORD = BEGUN.get(recorder);
-        if (RECORD === void 0) {
-          throw new TypeError("metrics recordMatch needs a recorder from beginMatch, once per match.");
-        }
-        if (!RECORD) {
-          throw new TypeError("metrics recordMatch: this match began with record: false.");
-        }
-        if (!isRecord(summary)) {
-          throw new TypeError("metrics summary must be a JSON object.");
-        }
-        const { seed: SEED2, players: PLAYERS, replay: REPLAY } = recorder.capture();
-        checkBytes(summary, MAX_SUMMARY_BYTES, "summary");
-        checkBytes(PLAYERS, MAX_PLAYERS_BYTES, "players");
-        checkBytes(REPLAY, MAX_REPLAY_BYTES, "replay");
-        packEvents();
-        const BATCH = serialize(
-          [],
-          [
-            {
-              matchId: recorder.matchId,
-              mode: recorder.mode,
-              t: now(),
-              seed: SEED2,
-              players: PLAYERS,
-              summary,
-              replay: REPLAY
-            }
-          ]
-        );
-        if (BATCH.bytes > MAX_BATCH_BYTES) {
-          throw new RangeError(
-            `metrics match batch is ${BATCH.bytes} bytes; the server accepts at most ${MAX_BATCH_BYTES}.`
-          );
-        }
-        BEGUN.delete(recorder);
-        enqueue(BATCH);
-        return flush();
-      },
-      flush,
-      /** 세션을 끝냅니다(게임 종료 화면 등). 남은 배치를 보내고 타이머·리스너를 해제합니다. */
-      dispose() {
-        if (disposed) {
-          return Promise.resolve();
-        }
-        push("session_end", {});
-        disposed = true;
-        clearInterval(HEARTBEAT);
-        clearInterval(FLUSH);
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-        window.removeEventListener("pagehide", onPageHide);
-        window.removeEventListener("pageshow", onPageShow);
-        return flush();
+        this.#push("heartbeat", {});
+        this.#flushOnHide();
+      } else if (this.#visibleSince == null) {
+        this.#visibleSince = (0, this.#now)();
+        this.#flush();
       }
     };
-  }
+    #onPageHide = () => {
+      this.#push("session_end", {});
+      this.#flushOnHide();
+    };
+    #onPageShow = (event) => {
+      if (event.persisted) {
+        this.#startSession();
+        this.#flush();
+      }
+    };
+    #track = (category, target, action, props = {}) => {
+      MetricsPolicy.checkName(category, "category");
+      MetricsPolicy.checkName(target, "target");
+      MetricsPolicy.checkName(action, "action");
+      if (!IS_RECORD(props)) {
+        throw new TypeError("metrics props must be a JSON object.");
+      }
+      MetricsPolicy.checkBytes(props, MAX_PROPS_BYTES, "props");
+      this.#push("event", { category, target, action, props });
+    };
+    #beginMatch = (options = {}, recorderClass = MatchRecorder) => {
+      if (this.#disposed) {
+        throw new Error("metrics is disposed.");
+      }
+      if (recorderClass !== MatchRecorder && !(recorderClass?.prototype instanceof MatchRecorder)) {
+        throw new TypeError("metrics beginMatch needs a MatchRecorder class.");
+      }
+      const { record: RECORD = true, ...RECORDER_OPTIONS } = options;
+      if (typeof RECORD !== "boolean") {
+        throw new TypeError("metrics record must be a boolean.");
+      }
+      const RECORDER = new recorderClass(RECORDER_OPTIONS);
+      this.#begun.set(RECORDER, RECORD);
+      this.#push("event", {
+        category: "match",
+        target: RECORDER.mode,
+        action: "start",
+        props: RECORD ? { matchId: RECORDER.matchId } : { matchId: RECORDER.matchId, record: false }
+      });
+      return RECORDER;
+    };
+    #recordMatch = (recorder, summary = {}) => {
+      if (this.#disposed) {
+        throw new Error("metrics is disposed.");
+      }
+      const RECORD = this.#begun.get(recorder);
+      if (RECORD === void 0) {
+        throw new TypeError("metrics recordMatch needs a recorder from beginMatch, once per match.");
+      }
+      if (!RECORD) {
+        throw new TypeError("metrics recordMatch: this match began with record: false.");
+      }
+      if (!IS_RECORD(summary)) {
+        throw new TypeError("metrics summary must be a JSON object.");
+      }
+      const { seed: SEED, players: PLAYERS, replay: REPLAY } = recorder.capture();
+      MetricsPolicy.checkBytes(summary, MAX_SUMMARY_BYTES, "summary");
+      MetricsPolicy.checkBytes(PLAYERS, MAX_PLAYERS_BYTES, "players");
+      MetricsPolicy.checkBytes(REPLAY, MAX_REPLAY_BYTES, "replay");
+      this.#packEvents();
+      const BATCH = this.#serialize(
+        [],
+        [
+          {
+            matchId: recorder.matchId,
+            mode: recorder.mode,
+            t: (0, this.#now)(),
+            seed: SEED,
+            players: PLAYERS,
+            summary,
+            replay: REPLAY
+          }
+        ]
+      );
+      if (BATCH.bytes > MAX_BATCH_BYTES) {
+        throw new RangeError(
+          `metrics match batch is ${BATCH.bytes} bytes; the server accepts at most ${MAX_BATCH_BYTES}.`
+        );
+      }
+      this.#begun.delete(recorder);
+      this.#enqueue(BATCH);
+      return this.#flush();
+    };
+    #dispose = () => {
+      if (this.#disposed) {
+        return Promise.resolve();
+      }
+      this.#push("session_end", {});
+      this.#disposed = true;
+      clearInterval(this.#heartbeat);
+      clearInterval(this.#flushValue);
+      document.removeEventListener("visibilitychange", this.#onVisibilityChange);
+      window.removeEventListener("pagehide", this.#onPageHide);
+      window.removeEventListener("pageshow", this.#onPageShow);
+      return this.#flush();
+    };
+  };
 
   // modules/bm/examples/modules/bm/examples/index.html
-  var PARAMS = new URLSearchParams(location.search.slice(1) + "&" + location.hash.slice(1));
-  var SERVER = document.querySelector("#metrics-server");
-  var SEED = Number(PARAMS.get("seed") ?? 7);
-  var SENT = [];
-  var metrics = null;
-  var match = null;
-  var hits = 0;
-  var matches = 0;
-  var stats = null;
-  var whoami = null;
-  if (PARAMS.get("server")) {
-    SERVER.value = PARAMS.get("server");
-  }
-  var LoggedHttpAdapter = class extends HttpAdapter {
-    async send(body) {
-      await super.send(body);
-      note(JSON.parse(body), "fetch");
+  var BmMetricsDemo = class {
+    #adapterClass;
+    #server;
+    #seed;
+    #sent;
+    #metrics;
+    #match;
+    #hits;
+    #matches;
+    #stats;
+    #whoami;
+    start() {
+      const OWNER = this;
+      const PARAMS = new URLSearchParams(location.search.slice(1) + "&" + location.hash.slice(1));
+      this.#server = document.querySelector("#metrics-server");
+      this.#seed = Number(PARAMS.get("seed") ?? 7);
+      this.#sent = [];
+      this.#metrics = null;
+      this.#match = null;
+      this.#hits = 0;
+      this.#matches = 0;
+      this.#stats = null;
+      this.#whoami = null;
+      if (PARAMS.get("server")) {
+        this.#server.value = PARAMS.get("server");
+      }
+      this.#adapterClass = class LoggedHttpAdapter extends HttpAdapter {
+        async send(body) {
+          await super.send(body);
+          OWNER.#note(JSON.parse(body), "fetch");
+        }
+        sendOnHide(body) {
+          const QUEUED = super.sendOnHide(body);
+          OWNER.#note(JSON.parse(body), QUEUED ? "beacon" : "beacon 거절");
+          return QUEUED;
+        }
+      };
+      document.querySelector("#metrics-connect").addEventListener("click", this.#connect);
+      document.querySelector("#metrics-hit").addEventListener("click", this.#hit);
+      document.querySelector("#metrics-end").addEventListener("click", this.#end);
+      document.querySelector("#metrics-stats").addEventListener("click", this.#showStats);
+      document.querySelector("#metrics-whoami").addEventListener("click", this.#showWhoami);
+      this.#render();
+      window.metricsExample = {
+        get metrics() {
+          return OWNER.#metrics;
+        }
+      };
+      return;
     }
-    sendOnHide(body) {
-      const QUEUED = super.sendOnHide(body);
-      note(JSON.parse(body), QUEUED ? "beacon" : "beacon 거절");
-      return QUEUED;
+    #note(batch, path) {
+      const TYPES = batch.events.map((event) => event.action ?? event.type);
+      this.#sent.unshift(
+        `#${batch.seq} ${path} ${[...TYPES, ...batch.matches.map(() => "match")].join(", ")}`
+      );
+      this.#sent.length = Math.min(this.#sent.length, 10);
+      document.querySelector("#metrics-log").textContent = this.#sent.join("\n");
     }
-  };
-  function note(batch, path) {
-    const TYPES = batch.events.map((event) => event.action ?? event.type);
-    SENT.unshift(`#${batch.seq} ${path} ${[...TYPES, ...batch.matches.map(() => "match")].join(", ")}`);
-    SENT.length = Math.min(SENT.length, 10);
-    document.querySelector("#metrics-log").textContent = SENT.join("\n");
-  }
-  function render() {
-    document.querySelector("#metrics-output").textContent = JSON.stringify(
-      {
-        sessionId: metrics?.sessionId ?? null,
-        playMs: metrics?.playMs ?? 0,
-        matchId: match?.matchId ?? null,
-        hits,
-        matches,
-        server: stats,
-        whoami
-      },
-      null,
-      2
-    );
-  }
-  function currentMatch() {
-    match ??= metrics.beginMatch({ mode: "solo", seed: SEED }, InputLogRecorder);
-    return match;
-  }
-  function connect() {
-    metrics?.dispose();
-    metrics = createMetrics({
-      game: "gamekit-example",
-      version: "example",
-      locale: "ko",
-      adapter: new LoggedHttpAdapter(SERVER.value)
-    });
-    match = null;
-    hits = 0;
-    matches = 0;
-    stats = null;
-    for (const ID of ["#metrics-hit", "#metrics-end", "#metrics-stats"]) {
-      document.querySelector(ID).disabled = false;
+    #render() {
+      document.querySelector("#metrics-output").textContent = JSON.stringify(
+        {
+          sessionId: this.#metrics?.sessionId ?? null,
+          playMs: this.#metrics?.playMs ?? 0,
+          matchId: this.#match?.matchId ?? null,
+          hits: this.#hits,
+          matches: this.#matches,
+          server: this.#stats,
+          whoami: this.#whoami
+        },
+        null,
+        2
+      );
     }
-    document.querySelector("#metrics-notice").textContent = "";
-    render();
-  }
-  function hit() {
-    currentMatch().input(hits, { kick: 1 });
-    hits++;
-    metrics.track("match", "rally", "hit", { hits });
-    render();
-  }
-  async function end() {
-    metrics.track("match", "rally", "end", { hits });
-    const FINISHED = currentMatch();
-    match = null;
-    const RALLIES = hits;
-    hits = 0;
-    await metrics.recordMatch(FINISHED, { hits: RALLIES });
-    matches++;
-    await showStats();
-  }
-  async function readServer(path, headers = {}) {
-    try {
-      const RESPONSE = await fetch(new URL(path, SERVER.value.replace(/\/?$/, "/")), { headers });
+    #currentMatch() {
+      this.#match ??= this.#metrics.beginMatch({ mode: "solo", seed: this.#seed }, InputLogRecorder);
+      return this.#match;
+    }
+    #connect = () => {
+      this.#metrics?.dispose();
+      this.#metrics = createMetrics({
+        game: "gamekit-example",
+        version: "example",
+        locale: "ko",
+        adapter: new this.#adapterClass(this.#server.value)
+      });
+      this.#match = null;
+      this.#hits = 0;
+      this.#matches = 0;
+      this.#stats = null;
+      for (const ID of ["#metrics-hit", "#metrics-end", "#metrics-stats"]) {
+        document.querySelector(ID).disabled = false;
+      }
       document.querySelector("#metrics-notice").textContent = "";
-      return await RESPONSE.json();
-    } catch (error) {
-      document.querySelector("#metrics-notice").textContent = `서버에 닿지 않습니다: ${error.message}`;
-      return null;
+      this.#render();
+    };
+    #hit = () => {
+      this.#currentMatch().input(this.#hits, { kick: 1 });
+      this.#hits++;
+      this.#metrics.track("match", "rally", "hit", { hits: this.#hits });
+      this.#render();
+    };
+    #end = async () => {
+      this.#metrics.track("match", "rally", "end", { hits: this.#hits });
+      const FINISHED = this.#currentMatch();
+      this.#match = null;
+      const RALLIES = this.#hits;
+      this.#hits = 0;
+      await this.#metrics.recordMatch(FINISHED, { hits: RALLIES });
+      this.#matches++;
+      await this.#showStats();
+    };
+    async #readServer(path, headers = {}) {
+      try {
+        const RESPONSE = await fetch(new URL(path, this.#server.value.replace(/\/?$/, "/")), { headers });
+        document.querySelector("#metrics-notice").textContent = "";
+        return await RESPONSE.json();
+      } catch (error) {
+        document.querySelector("#metrics-notice").textContent = `서버에 닿지 않습니다: ${error.message}`;
+        return null;
+      }
     }
-  }
-  async function showStats() {
-    await metrics.flush();
-    stats = await readServer("stats?game=gamekit-example", {
-      Authorization: `Bearer ${document.querySelector("#metrics-stats-key").value}`
-    });
-    render();
-  }
-  async function showWhoami() {
-    whoami = await readServer("whoami");
-    render();
-  }
-  document.querySelector("#metrics-connect").addEventListener("click", connect);
-  document.querySelector("#metrics-hit").addEventListener("click", hit);
-  document.querySelector("#metrics-end").addEventListener("click", end);
-  document.querySelector("#metrics-stats").addEventListener("click", showStats);
-  document.querySelector("#metrics-whoami").addEventListener("click", showWhoami);
-  render();
-  window.metricsExample = {
-    get metrics() {
-      return metrics;
-    }
+    #showStats = async () => {
+      await this.#metrics.flush();
+      this.#stats = await this.#readServer("stats?game=gamekit-example", {
+        Authorization: `Bearer ${document.querySelector("#metrics-stats-key").value}`
+      });
+      this.#render();
+    };
+    #showWhoami = async () => {
+      this.#whoami = await this.#readServer("whoami");
+      this.#render();
+    };
   };
+  new BmMetricsDemo().start();
 })();
 
 </script>

@@ -84,49 +84,95 @@
     <script>
 (() => {
   // modules/juice/index.js
-  var FINITE = (n, name) => {
-    if (!Number.isFinite(n)) {
-      throw new TypeError(`${name} must be finite`);
+  var Juice = class _Juice {
+    static finite(n, name) {
+      if (!Number.isFinite(n)) {
+        throw new TypeError(`${name} must be finite`);
+      }
+      return n;
     }
-    return n;
-  };
-  var NON_NEGATIVE = (n, name) => {
-    FINITE(n, name);
-    if (n < 0) {
-      throw new RangeError(`${name} must be non-negative`);
+    static nonNegative(n, name) {
+      _Juice.finite(n, name);
+      if (n < 0) {
+        throw new RangeError(`${name} must be non-negative`);
+      }
+      return n;
     }
-    return n;
+    static clamp01(n) {
+      return Math.min(1, Math.max(0, n));
+    }
+    static readPose(pose, out) {
+      for (const FIELD of POSE_FIELDS) {
+        const VALUE = pose?.[FIELD];
+        out[FIELD] = VALUE === void 0 ? POSE_DEFAULTS[FIELD] : _Juice.finite(VALUE, `pose.${FIELD}`);
+      }
+      return out;
+    }
+    /** 이름으로 커브를 평가한다. 모르는 이름은 오류다(오타를 조용히 linear로 바꾸지 않는다). */
+    static ease(name, t) {
+      const CURVE = EASINGS[name];
+      if (!CURVE) {
+        throw new RangeError(`unknown easing: ${name}`);
+      }
+      return CURVE(_Juice.finite(t, "t"));
+    }
+    /**
+     * 스쿼시&스트레치 배율. amount>0이면 납작하게(넓고 짧게), amount<0이면 길게 늘어난다.
+     * 넓이(scaleX*scaleY)를 보존해 부피감이 유지된다.
+     */
+    static squashScaleInto(amount, out = {}) {
+      _Juice.finite(amount, "amount");
+      const CLAMPED = Math.min(0.9, Math.max(-0.9, amount));
+      out.scaleX = 1 + CLAMPED;
+      out.scaleY = 1 / (1 + CLAMPED);
+      return out;
+    }
+    /** 대기 호흡 배율. timeMs는 호출자가 누적한 표현 시간이며 전역 시계가 아니다. */
+    static breathingScaleInto(timeMs, { rateHz = 0.25, amount = 0.02 } = {}, out = {}) {
+      _Juice.finite(timeMs, "timeMs");
+      _Juice.nonNegative(rateHz, "rateHz");
+      _Juice.finite(amount, "amount");
+      const WAVE = Math.sin(timeMs / 1e3 * rateHz * 2 * Math.PI) * amount;
+      out.scaleX = 1 - WAVE;
+      out.scaleY = 1 + WAVE;
+      return out;
+    }
+    /** 이동 속도 vx를 진행 방향 기울기(라디안)로 바꾼다. speedForMax에서 maxTilt에 닿고 그 이상은 잘린다. */
+    static tiltForVelocity(vx, { maxTilt = 0.18, speedForMax = 300 } = {}) {
+      _Juice.finite(vx, "vx");
+      _Juice.nonNegative(maxTilt, "maxTilt");
+      if (!(speedForMax > 0)) {
+        throw new RangeError("speedForMax must be positive");
+      }
+      return Math.max(-maxTilt, Math.min(maxTilt, vx / speedForMax * maxTilt));
+    }
   };
-  var CLAMP01 = (n) => Math.min(1, Math.max(0, n));
+  var EASE = Juice.ease;
+  var SQUASH_SCALE_INTO = Juice.squashScaleInto;
+  var BREATHING_SCALE_INTO = Juice.breathingScaleInto;
+  var TILT_FOR_VELOCITY = Juice.tiltForVelocity;
   var POSE_FIELDS = Object.freeze(["x", "y", "z", "rotation", "scaleX", "scaleY", "phase"]);
   var POSE_DEFAULTS = Object.freeze({ x: 0, y: 0, z: 0, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 });
-  function readPose(pose, out) {
-    for (const FIELD of POSE_FIELDS) {
-      const VALUE = pose?.[FIELD];
-      out[FIELD] = VALUE === void 0 ? POSE_DEFAULTS[FIELD] : FINITE(VALUE, `pose.${FIELD}`);
-    }
-    return out;
-  }
   var EASINGS = Object.freeze({
-    linear: (t) => CLAMP01(t),
+    linear: (t) => Juice.clamp01(t),
     easeInCubic: (t) => {
-      const U = CLAMP01(t);
+      const U = Juice.clamp01(t);
       return U * U * U;
     },
     easeOutCubic: (t) => {
-      const U = 1 - CLAMP01(t);
+      const U = 1 - Juice.clamp01(t);
       return 1 - U * U * U;
     },
     easeInOutCubic: (t) => {
-      const U = CLAMP01(t);
+      const U = Juice.clamp01(t);
       return U < 0.5 ? 4 * U * U * U : 1 - Math.pow(-2 * U + 2, 3) / 2;
     },
     easeOutBack: (t) => {
-      const U = CLAMP01(t) - 1;
+      const U = Juice.clamp01(t) - 1;
       return 1 + 2.70158 * U * U * U + 1.70158 * U * U;
     },
     easeOutElastic: (t) => {
-      const U = CLAMP01(t);
+      const U = Juice.clamp01(t);
       if (U === 0 || U === 1) {
         return U;
       }
@@ -135,29 +181,29 @@
   });
   var Spring = class {
     constructor({ value = 0, target = value, stiffness = 170, damping = 14 } = {}) {
-      this.value = FINITE(value, "value");
-      this.target = FINITE(target, "target");
-      this.stiffness = NON_NEGATIVE(stiffness, "stiffness");
-      this.damping = NON_NEGATIVE(damping, "damping");
+      this.value = Juice.finite(value, "value");
+      this.target = Juice.finite(target, "target");
+      this.stiffness = Juice.nonNegative(stiffness, "stiffness");
+      this.damping = Juice.nonNegative(damping, "damping");
       this.velocity = 0;
     }
     setTarget(target) {
-      this.target = FINITE(target, "target");
+      this.target = Juice.finite(target, "target");
       return this;
     }
     /** 속도를 직접 준다(타격 임펄스 등). */
     impulse(velocity) {
-      this.velocity += FINITE(velocity, "velocity");
+      this.velocity += Juice.finite(velocity, "velocity");
       return this;
     }
     snap(value = this.target) {
-      this.value = FINITE(value, "value");
+      this.value = Juice.finite(value, "value");
       this.velocity = 0;
       return this;
     }
     /** dtMs만큼 전진하고 현재 값을 돌려준다. 큰 dt는 잘게 쪼개 안정성을 지킨다. */
     update(dtMs) {
-      let remaining = NON_NEGATIVE(dtMs, "dtMs") / 1e3;
+      let remaining = Juice.nonNegative(dtMs, "dtMs") / 1e3;
       while (remaining > 0) {
         const STEP = Math.min(remaining, 1 / 240);
         const ACCEL = this.stiffness * (this.target - this.value) - this.damping * this.velocity;
@@ -172,30 +218,6 @@
       return Math.abs(this.target - this.value) < 1e-4 && Math.abs(this.velocity) < 1e-3;
     }
   };
-  function squashScaleInto(amount, out = {}) {
-    FINITE(amount, "amount");
-    const CLAMPED = Math.min(0.9, Math.max(-0.9, amount));
-    out.scaleX = 1 + CLAMPED;
-    out.scaleY = 1 / (1 + CLAMPED);
-    return out;
-  }
-  function breathingScaleInto(timeMs, { rateHz = 0.25, amount = 0.02 } = {}, out = {}) {
-    FINITE(timeMs, "timeMs");
-    NON_NEGATIVE(rateHz, "rateHz");
-    FINITE(amount, "amount");
-    const WAVE = Math.sin(timeMs / 1e3 * rateHz * 2 * Math.PI) * amount;
-    out.scaleX = 1 - WAVE;
-    out.scaleY = 1 + WAVE;
-    return out;
-  }
-  function tiltForVelocity(vx, { maxTilt = 0.18, speedForMax = 300 } = {}) {
-    FINITE(vx, "vx");
-    NON_NEGATIVE(maxTilt, "maxTilt");
-    if (!(speedForMax > 0)) {
-      throw new RangeError("speedForMax must be positive");
-    }
-    return Math.max(-maxTilt, Math.min(maxTilt, vx / speedForMax * maxTilt));
-  }
   var JuiceActor = class {
     constructor({
       flashMs = 90,
@@ -207,13 +229,13 @@
       tilt = 0,
       tiltSpeedForMax = 300
     } = {}) {
-      this.flashMs = NON_NEGATIVE(flashMs, "flashMs");
-      this.hitstopMs = NON_NEGATIVE(hitstopMs, "hitstopMs");
-      this.blendMs = NON_NEGATIVE(blendMs, "blendMs");
-      this.squashAmount = FINITE(squash, "squash");
-      this.breathing = FINITE(breathing, "breathing");
-      this.breathingRateHz = NON_NEGATIVE(breathingRateHz, "breathingRateHz");
-      this.tiltAmount = NON_NEGATIVE(tilt, "tilt");
+      this.flashMs = Juice.nonNegative(flashMs, "flashMs");
+      this.hitstopMs = Juice.nonNegative(hitstopMs, "hitstopMs");
+      this.blendMs = Juice.nonNegative(blendMs, "blendMs");
+      this.squashAmount = Juice.finite(squash, "squash");
+      this.breathing = Juice.finite(breathing, "breathing");
+      this.breathingRateHz = Juice.nonNegative(breathingRateHz, "breathingRateHz");
+      this.tiltAmount = Juice.nonNegative(tilt, "tilt");
       this.tiltSpeedForMax = tiltSpeedForMax;
       this.flash = 0;
       this._flashLeftMs = 0;
@@ -243,9 +265,9 @@
      * 옵션으로 이번 타격만 지속시간·세기를 덮을 수 있다.
      */
     triggerHit({ flashMs = this.flashMs, hitstopMs = this.hitstopMs, squash = this.squashAmount } = {}) {
-      NON_NEGATIVE(flashMs, "flashMs");
-      NON_NEGATIVE(hitstopMs, "hitstopMs");
-      FINITE(squash, "squash");
+      Juice.nonNegative(flashMs, "flashMs");
+      Juice.nonNegative(hitstopMs, "hitstopMs");
+      Juice.finite(squash, "squash");
       if (flashMs > 0) {
         this._flashTotalMs = flashMs;
         this._flashLeftMs = flashMs;
@@ -270,7 +292,7 @@
      * 히트스톱 중에는 update가 스프링을 멈추므로 풀린 뒤에야 보인다.
      */
     triggerSquash(amount = this.squashAmount) {
-      FINITE(amount, "amount");
+      Juice.finite(amount, "amount");
       this._squashSpring.impulse(amount * 14);
       return this;
     }
@@ -288,7 +310,7 @@
     setVelocity(vx) {
       if (this.tiltAmount > 0) {
         this._tiltSpring.setTarget(
-          tiltForVelocity(vx, { maxTilt: this.tiltAmount, speedForMax: this.tiltSpeedForMax })
+          Juice.tiltForVelocity(vx, { maxTilt: this.tiltAmount, speedForMax: this.tiltSpeedForMax })
         );
       }
       return this;
@@ -298,8 +320,8 @@
      * pose는 게임이 보간한 현재 포즈이며 바꾸지 않는다.
      */
     update(dtMs, pose, out = {}) {
-      NON_NEGATIVE(dtMs, "dtMs");
-      const CURRENT = readPose(pose, this._pose);
+      Juice.nonNegative(dtMs, "dtMs");
+      const CURRENT = Juice.readPose(pose, this._pose);
       if (this._capturePending) {
         Object.assign(this._held, CURRENT);
         this._capturePending = false;
@@ -336,11 +358,11 @@
         this._squashSpring.update(dtMs);
         this._tiltSpring.update(dtMs);
       }
-      const SQUASH = squashScaleInto(this._squashSpring.value, this._scale);
+      const SQUASH = Juice.squashScaleInto(this._squashSpring.value, this._scale);
       out.scaleX *= SQUASH.scaleX;
       out.scaleY *= SQUASH.scaleY;
       if (this.breathing !== 0 && !this.holding) {
-        const BREATH = breathingScaleInto(
+        const BREATH = Juice.breathingScaleInto(
           this._timeMs,
           { rateHz: this.breathingRateHz, amount: this.breathing },
           this._scale
@@ -355,142 +377,159 @@
   };
 
   // modules/juice/examples/modules/juice/examples/index.html
-  var CANVAS = document.getElementById("stage");
-  var CTX = CANVAS.getContext("2d");
-  var STATUS = document.getElementById("status");
-  var W = CANVAS.width;
-  var H = CANVAS.height;
-  var GROUND = H * 0.82;
-  function makeFriend(x, color, cheek) {
-    return {
-      x,
-      vx: 130,
-      phase: Math.random() * 6,
-      color,
-      cheek,
-      juice: new JuiceActor({ breathing: 0.025, tilt: 0.16, tiltSpeedForMax: 160 }),
-      pose: { x, y: GROUND, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 },
-      out: {}
+  var JuiceDemo = class {
+    #ctx;
+    #status;
+    #w;
+    #h;
+    #ground;
+    #friends;
+    #hits;
+    #last;
+    start() {
+      const CANVAS = document.getElementById("stage");
+      this.#ctx = CANVAS.getContext("2d");
+      this.#status = document.getElementById("status");
+      this.#w = CANVAS.width;
+      this.#h = CANVAS.height;
+      this.#ground = this.#h * 0.82;
+      this.#friends = [
+        this.#makeFriend(this.#w * 0.28, "#ffb84d", "#ff8a5c"),
+        this.#makeFriend(this.#w * 0.72, "#7ec8e3", "#5aa7c7")
+      ];
+      this.#friends[1].vx = -130;
+      this.#hits = 0;
+      document.getElementById("hit").addEventListener("click", () => this.#hit(this.#friends[1]));
+      document.getElementById("hitBoth").addEventListener("click", () => this.#friends.forEach(this.#hit));
+      document.getElementById("reset").addEventListener("click", () => {
+        this.#hits = 0;
+        this.#friends.forEach((friend) => friend.juice.cancelHit());
+        this.#status.textContent = "리셋했어요.";
+      });
+      CANVAS.addEventListener("pointerdown", (event) => {
+        const RECT = CANVAS.getBoundingClientRect();
+        const X = (event.clientX - RECT.left) / RECT.width * this.#w;
+        this.#hit(X < this.#w / 2 ? this.#friends[0] : this.#friends[1]);
+      });
+      this.#last = performance.now();
+      requestAnimationFrame(this.#frame);
+      window.__juiceDemo = {
+        hitRight: () => this.#hit(this.#friends[1]),
+        state: () => this.#friends.map((friend) => ({
+          x: Math.round(friend.out.x ?? friend.x),
+          flash: Number((friend.out.flash ?? 0).toFixed(2)),
+          holding: friend.juice.holding,
+          scaleX: Number((friend.out.scaleX ?? 1).toFixed(2))
+        }))
+      };
+      return;
+    }
+    #makeFriend(x, color, cheek) {
+      return {
+        x,
+        vx: 130,
+        phase: Math.random() * 6,
+        color,
+        cheek,
+        juice: new JuiceActor({ breathing: 0.025, tilt: 0.16, tiltSpeedForMax: 160 }),
+        pose: { x, y: this.#ground, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 },
+        out: {}
+      };
+    }
+    #hit = (friend) => {
+      friend.juice.triggerHit({ hitstopMs: 140, flashMs: 160, squash: 0.34 });
+      this.#hits += 1;
+      this.#status.textContent = `타격 ${this.#hits}회 — 맞은 객체만 멈췄는지 보세요.`;
     };
-  }
-  var FRIENDS = [makeFriend(W * 0.28, "#ffb84d", "#ff8a5c"), makeFriend(W * 0.72, "#7ec8e3", "#5aa7c7")];
-  FRIENDS[1].vx = -130;
-  var hits = 0;
-  function hit(friend) {
-    friend.juice.triggerHit({ hitstopMs: 140, flashMs: 160, squash: 0.34 });
-    hits += 1;
-    STATUS.textContent = `타격 ${hits}회 — 맞은 객체만 멈췄는지 보세요.`;
-  }
-  document.getElementById("hit").addEventListener("click", () => hit(FRIENDS[1]));
-  document.getElementById("hitBoth").addEventListener("click", () => FRIENDS.forEach(hit));
-  document.getElementById("reset").addEventListener("click", () => {
-    hits = 0;
-    FRIENDS.forEach((friend) => friend.juice.cancelHit());
-    STATUS.textContent = "리셋했어요.";
-  });
-  CANVAS.addEventListener("pointerdown", (event) => {
-    const RECT = CANVAS.getBoundingClientRect();
-    const X = (event.clientX - RECT.left) / RECT.width * W;
-    hit(X < W / 2 ? FRIENDS[0] : FRIENDS[1]);
-  });
-  function drawFriend(friend) {
-    const OUT = friend.out;
-    const R = 74;
-    CTX.save();
-    CTX.fillStyle = "rgba(40,70,40,0.25)";
-    CTX.beginPath();
-    CTX.ellipse(OUT.x, GROUND + 16, R * 0.95 * OUT.scaleX, 16, 0, 0, Math.PI * 2);
-    CTX.fill();
-    CTX.translate(OUT.x, OUT.y);
-    CTX.rotate(OUT.rotation);
-    CTX.scale(OUT.scaleX, OUT.scaleY);
-    const BOB = Math.abs(Math.sin(OUT.phase)) * 14;
-    CTX.translate(0, -BOB);
-    CTX.fillStyle = friend.color;
-    CTX.beginPath();
-    CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
-    CTX.fill();
-    CTX.strokeStyle = "#4d9b47";
-    CTX.lineWidth = 7;
-    CTX.lineCap = "round";
-    CTX.beginPath();
-    CTX.moveTo(0, -R * 1.78);
-    CTX.quadraticCurveTo(4, -R * 2.02, 22, -R * 2.06);
-    CTX.stroke();
-    CTX.fillStyle = "#67c25e";
-    CTX.beginPath();
-    CTX.ellipse(30, -R * 2.08, 20, 11, -0.5, 0, Math.PI * 2);
-    CTX.fill();
-    CTX.fillStyle = friend.cheek;
-    for (const SIDE of [-1, 1]) {
-      CTX.beginPath();
-      CTX.ellipse(SIDE * R * 0.52, -R * 0.72, 15, 10, 0, 0, Math.PI * 2);
-      CTX.fill();
-    }
-    CTX.fillStyle = "#26303a";
-    for (const SIDE of [-1, 1]) {
-      CTX.beginPath();
-      CTX.ellipse(SIDE * R * 0.3, -R * 0.95, 7, 10, 0, 0, Math.PI * 2);
-      CTX.fill();
-    }
-    CTX.strokeStyle = "#26303a";
-    CTX.lineWidth = 5;
-    CTX.beginPath();
-    CTX.arc(0, -R * 0.78, 13, 0.15 * Math.PI, 0.85 * Math.PI);
-    CTX.stroke();
-    if (OUT.flash > 0) {
-      CTX.globalAlpha = Math.min(1, OUT.flash);
-      CTX.fillStyle = "#ffffff";
-      CTX.beginPath();
-      CTX.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
-      CTX.fill();
-      CTX.globalAlpha = 1;
-    }
-    CTX.restore();
-  }
-  var last = performance.now();
-  function frame(now) {
-    const DT = Math.max(0, Math.min(50, now - last));
-    last = now;
-    CTX.clearRect(0, 0, W, H);
-    CTX.fillStyle = "rgba(255,255,255,0.75)";
-    for (const [CX, CY, CR] of [
-      [150, 90, 46],
-      [205, 80, 34],
-      [780, 70, 40],
-      [830, 62, 28]
-    ]) {
-      CTX.beginPath();
-      CTX.arc(CX, CY, CR, 0, Math.PI * 2);
-      CTX.fill();
-    }
-    for (const FRIEND of FRIENDS) {
-      if (!FRIEND.juice.holding) {
-        FRIEND.x += FRIEND.vx * DT / 1e3;
-        FRIEND.phase += DT / 130;
-        if (FRIEND.x < 130 || FRIEND.x > W - 130) {
-          FRIEND.vx *= -1;
-          FRIEND.x = Math.max(130, Math.min(W - 130, FRIEND.x));
-        }
+    #drawFriend(friend) {
+      const OUT = friend.out;
+      const R = 74;
+      this.#ctx.save();
+      this.#ctx.fillStyle = "rgba(40,70,40,0.25)";
+      this.#ctx.beginPath();
+      this.#ctx.ellipse(OUT.x, this.#ground + 16, R * 0.95 * OUT.scaleX, 16, 0, 0, Math.PI * 2);
+      this.#ctx.fill();
+      this.#ctx.translate(OUT.x, OUT.y);
+      this.#ctx.rotate(OUT.rotation);
+      this.#ctx.scale(OUT.scaleX, OUT.scaleY);
+      const BOB = Math.abs(Math.sin(OUT.phase)) * 14;
+      this.#ctx.translate(0, -BOB);
+      this.#ctx.fillStyle = friend.color;
+      this.#ctx.beginPath();
+      this.#ctx.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+      this.#ctx.fill();
+      this.#ctx.strokeStyle = "#4d9b47";
+      this.#ctx.lineWidth = 7;
+      this.#ctx.lineCap = "round";
+      this.#ctx.beginPath();
+      this.#ctx.moveTo(0, -R * 1.78);
+      this.#ctx.quadraticCurveTo(4, -R * 2.02, 22, -R * 2.06);
+      this.#ctx.stroke();
+      this.#ctx.fillStyle = "#67c25e";
+      this.#ctx.beginPath();
+      this.#ctx.ellipse(30, -R * 2.08, 20, 11, -0.5, 0, Math.PI * 2);
+      this.#ctx.fill();
+      this.#ctx.fillStyle = friend.cheek;
+      for (const SIDE of [-1, 1]) {
+        this.#ctx.beginPath();
+        this.#ctx.ellipse(SIDE * R * 0.52, -R * 0.72, 15, 10, 0, 0, Math.PI * 2);
+        this.#ctx.fill();
       }
-      FRIEND.pose.x = FRIEND.x;
-      FRIEND.pose.phase = FRIEND.phase;
-      FRIEND.juice.setVelocity(FRIEND.vx);
-      FRIEND.juice.update(DT, FRIEND.pose, FRIEND.out);
-      drawFriend(FRIEND);
+      this.#ctx.fillStyle = "#26303a";
+      for (const SIDE of [-1, 1]) {
+        this.#ctx.beginPath();
+        this.#ctx.ellipse(SIDE * R * 0.3, -R * 0.95, 7, 10, 0, 0, Math.PI * 2);
+        this.#ctx.fill();
+      }
+      this.#ctx.strokeStyle = "#26303a";
+      this.#ctx.lineWidth = 5;
+      this.#ctx.beginPath();
+      this.#ctx.arc(0, -R * 0.78, 13, 0.15 * Math.PI, 0.85 * Math.PI);
+      this.#ctx.stroke();
+      if (OUT.flash > 0) {
+        this.#ctx.globalAlpha = Math.min(1, OUT.flash);
+        this.#ctx.fillStyle = "#ffffff";
+        this.#ctx.beginPath();
+        this.#ctx.ellipse(0, -R * 0.82, R * 0.92, R, 0, 0, Math.PI * 2);
+        this.#ctx.fill();
+        this.#ctx.globalAlpha = 1;
+      }
+      this.#ctx.restore();
     }
-    requestAnimationFrame(frame);
-  }
-  requestAnimationFrame(frame);
-  window.__juiceDemo = {
-    hitRight: () => hit(FRIENDS[1]),
-    state: () => FRIENDS.map((friend) => ({
-      x: Math.round(friend.out.x ?? friend.x),
-      flash: Number((friend.out.flash ?? 0).toFixed(2)),
-      holding: friend.juice.holding,
-      scaleX: Number((friend.out.scaleX ?? 1).toFixed(2))
-    }))
+    #frame = (now) => {
+      const DT = Math.max(0, Math.min(50, now - this.#last));
+      this.#last = now;
+      this.#ctx.clearRect(0, 0, this.#w, this.#h);
+      this.#ctx.fillStyle = "rgba(255,255,255,0.75)";
+      for (const [CX, CY, CR] of [
+        [150, 90, 46],
+        [205, 80, 34],
+        [780, 70, 40],
+        [830, 62, 28]
+      ]) {
+        this.#ctx.beginPath();
+        this.#ctx.arc(CX, CY, CR, 0, Math.PI * 2);
+        this.#ctx.fill();
+      }
+      for (const FRIEND of this.#friends) {
+        if (!FRIEND.juice.holding) {
+          FRIEND.x += FRIEND.vx * DT / 1e3;
+          FRIEND.phase += DT / 130;
+          if (FRIEND.x < 130 || FRIEND.x > this.#w - 130) {
+            FRIEND.vx *= -1;
+            FRIEND.x = Math.max(130, Math.min(this.#w - 130, FRIEND.x));
+          }
+        }
+        FRIEND.pose.x = FRIEND.x;
+        FRIEND.pose.phase = FRIEND.phase;
+        FRIEND.juice.setVelocity(FRIEND.vx);
+        FRIEND.juice.update(DT, FRIEND.pose, FRIEND.out);
+        this.#drawFriend(FRIEND);
+      }
+      requestAnimationFrame(this.#frame);
+    };
   };
+  new JuiceDemo().start();
 })();
 
 </script>

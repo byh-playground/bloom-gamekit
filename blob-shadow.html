@@ -89,70 +89,139 @@
     <script>
 (() => {
   // modules/blob-shadow/index.js
-  var FINITE = (n, name) => {
-    if (!Number.isFinite(n)) {
-      throw new TypeError(`${name} must be finite`);
+  var BlobShadow = class _BlobShadow {
+    static finite(n, name) {
+      if (!Number.isFinite(n)) {
+        throw new TypeError(`${name} must be finite`);
+      }
+      return n;
     }
-    return n;
-  };
-  var NON_NEGATIVE = (n, name) => {
-    FINITE(n, name);
-    if (n < 0) {
-      throw new RangeError(`${name} must be non-negative`);
+    static nonNegative(n, name) {
+      _BlobShadow.finite(n, name);
+      if (n < 0) {
+        throw new RangeError(`${name} must be non-negative`);
+      }
+      return n;
     }
-    return n;
-  };
-  var CLAMP = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
-  var COLOR = (value, name) => {
-    if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
-      throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+    static clamp(n, lo, hi) {
+      return Math.min(hi, Math.max(lo, n));
     }
-    return value;
+    static color(value, name) {
+      if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
+        throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+      }
+      return value;
+    }
+    /**
+     * 액터 표시 포즈를 접지 그림자 타원으로 바꾼다. 무상태·할당 없음(out 재사용 시).
+     *
+     * 높이 감쇠 규칙 (되돌리기 비싼 기본값이라 여기 고정한다):
+     *   fade = 1 / (1 + height / heightScale)
+     *   alpha = baseAlpha * fade            (height=heightScale에서 절반)
+     *   반경 배율 = 1 + maxGrowth * (1-fade) (유계 성장, 무한히 퍼지지 않음)
+     *   softness = baseSoftness + softnessGain * (1-fade) (높을수록 경계가 흐려짐)
+     *   중심 오프셋 = 광원 반대 방향(lightX, lightY) * height * lightOffset
+     * heightScale 기본값은 radius*2.2라 액터 크기에 비례한다. 단위는 전부 게임
+     * 단위(예제는 px)이며 x·y는 지면 접지점(발밑)이다. height는 그 위로 뜬
+     * 높이로, 점프·비행·낙하 표시 포즈에서 게임이 계산해 넘긴다.
+     *
+     * out: { x, y, radiusX, radiusY, alpha, softness, visible }
+     * softness는 반경 중 알파가 떨어지는 비율(0=딱딱한 경계, 1=중심부터 페이드).
+     */
+    static blobShadowInto({
+      x,
+      y,
+      height = 0,
+      radius,
+      radiusY = null,
+      squash = 0.42,
+      alpha = 0.44,
+      softness = 0.55,
+      heightScale = null,
+      maxGrowth = 0.9,
+      softnessGain = 0.35,
+      lightX = 0,
+      lightY = 0,
+      lightOffset = 0.35
+    } = {}, out = {}) {
+      _BlobShadow.finite(x, "x");
+      _BlobShadow.finite(y, "y");
+      _BlobShadow.nonNegative(height, "height");
+      if (!(radius > 0) || !Number.isFinite(radius)) {
+        throw new RangeError("radius must be positive");
+      }
+      const BASE_RADIUS_Y = radiusY === null ? radius * _BlobShadow.nonNegative(squash, "squash") : _BlobShadow.nonNegative(radiusY, "radiusY");
+      const SCALE = heightScale === null ? radius * 2.2 : heightScale;
+      if (!(SCALE > 0) || !Number.isFinite(SCALE)) {
+        throw new RangeError("heightScale must be positive");
+      }
+      _BlobShadow.nonNegative(maxGrowth, "maxGrowth");
+      _BlobShadow.nonNegative(softnessGain, "softnessGain");
+      _BlobShadow.finite(lightX, "lightX");
+      _BlobShadow.finite(lightY, "lightY");
+      _BlobShadow.nonNegative(lightOffset, "lightOffset");
+      const FADE = 1 / (1 + height / SCALE);
+      const GROWTH = 1 + maxGrowth * (1 - FADE);
+      out.x = x + lightX * height * lightOffset;
+      out.y = y + lightY * height * lightOffset;
+      out.radiusX = radius * GROWTH;
+      out.radiusY = BASE_RADIUS_Y * GROWTH;
+      out.alpha = _BlobShadow.clamp(_BlobShadow.finite(alpha, "alpha"), 0, 1) * FADE;
+      out.softness = _BlobShadow.clamp(
+        _BlobShadow.clamp(_BlobShadow.finite(softness, "softness"), 0, 1) + softnessGain * (1 - FADE),
+        0,
+        1
+      );
+      out.visible = out.alpha >= MIN_VISIBLE_ALPHA && out.radiusX > 0 && out.radiusY > 0;
+      return out;
+    }
+    /**
+     * Canvas2D 페인터. shadow는 blobShadowInto 결과, rgb는 sRGB 0..255 삼중값이다.
+     * 현재 변환(카메라)을 그대로 받으므로 게임이 쓰는 좌표계에서 호출한다.
+     * 보이지 않는 그림자는 아무것도 그리지 않는다.
+     */
+    static drawBlobShadow2D(context, shadow, { rgb = [16, 18, 38] } = {}) {
+      if (!context?.createRadialGradient || !context?.save) {
+        throw new TypeError("A CanvasRenderingContext2D is required");
+      }
+      if (!shadow?.visible) {
+        return false;
+      }
+      if (!Array.isArray(rgb) || rgb.length !== 3 || !rgb.every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) {
+        throw new TypeError("rgb must be [r, g, b] in 0..255");
+      }
+      const SOFT_KEY = Math.round(_BlobShadow.clamp(shadow.softness, 0, 1) * 32);
+      const COLOR_KEY = `${rgb[0]},${rgb[1]},${rgb[2]}`;
+      let perContext = GRADIENT_CACHE.get(context);
+      if (!perContext) {
+        perContext = /* @__PURE__ */ new Map();
+        GRADIENT_CACHE.set(context, perContext);
+      }
+      const KEY = `${COLOR_KEY}/${SOFT_KEY}`;
+      let gradient = perContext.get(KEY);
+      if (!gradient) {
+        const SOFT = SOFT_KEY / 32;
+        gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+        gradient.addColorStop(0, `rgba(${COLOR_KEY},1)`);
+        gradient.addColorStop(Math.max(0, 1 - SOFT), `rgba(${COLOR_KEY},0.82)`);
+        gradient.addColorStop(1, `rgba(${COLOR_KEY},0)`);
+        perContext.set(KEY, gradient);
+      }
+      context.save();
+      context.translate(shadow.x, shadow.y);
+      context.scale(shadow.radiusX, shadow.radiusY);
+      context.globalAlpha = _BlobShadow.clamp(shadow.alpha, 0, 1);
+      context.fillStyle = gradient;
+      context.beginPath();
+      context.arc(0, 0, 1, 0, Math.PI * 2);
+      context.fill();
+      context.restore();
+      return true;
+    }
   };
+  var BLOB_SHADOW_INTO = BlobShadow.blobShadowInto;
+  var DRAW_BLOB_SHADOW2_D = BlobShadow.drawBlobShadow2D;
   var MIN_VISIBLE_ALPHA = 4e-3;
-  function blobShadowInto({
-    x,
-    y,
-    height = 0,
-    radius,
-    radiusY = null,
-    squash = 0.42,
-    alpha = 0.44,
-    softness = 0.55,
-    heightScale = null,
-    maxGrowth = 0.9,
-    softnessGain = 0.35,
-    lightX = 0,
-    lightY = 0,
-    lightOffset = 0.35
-  } = {}, out = {}) {
-    FINITE(x, "x");
-    FINITE(y, "y");
-    NON_NEGATIVE(height, "height");
-    if (!(radius > 0) || !Number.isFinite(radius)) {
-      throw new RangeError("radius must be positive");
-    }
-    const BASE_RADIUS_Y = radiusY === null ? radius * NON_NEGATIVE(squash, "squash") : NON_NEGATIVE(radiusY, "radiusY");
-    const SCALE = heightScale === null ? radius * 2.2 : heightScale;
-    if (!(SCALE > 0) || !Number.isFinite(SCALE)) {
-      throw new RangeError("heightScale must be positive");
-    }
-    NON_NEGATIVE(maxGrowth, "maxGrowth");
-    NON_NEGATIVE(softnessGain, "softnessGain");
-    FINITE(lightX, "lightX");
-    FINITE(lightY, "lightY");
-    NON_NEGATIVE(lightOffset, "lightOffset");
-    const FADE = 1 / (1 + height / SCALE);
-    const GROWTH = 1 + maxGrowth * (1 - FADE);
-    out.x = x + lightX * height * lightOffset;
-    out.y = y + lightY * height * lightOffset;
-    out.radiusX = radius * GROWTH;
-    out.radiusY = BASE_RADIUS_Y * GROWTH;
-    out.alpha = CLAMP(FINITE(alpha, "alpha"), 0, 1) * FADE;
-    out.softness = CLAMP(CLAMP(FINITE(softness, "softness"), 0, 1) + softnessGain * (1 - FADE), 0, 1);
-    out.visible = out.alpha >= MIN_VISIBLE_ALPHA && out.radiusX > 0 && out.radiusY > 0;
-    return out;
-  }
   var INSTANCE_FLOATS = 9;
   var QUAD = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
   var VERTEX = `#version 300 es
@@ -203,7 +272,7 @@ void main() {
       }
       this.device = device;
       this.capacity = LIMIT;
-      this.color = COLOR(color, "color").slice();
+      this.color = BlobShadow.color(color, "color").slice();
       this._data = new Float32Array(LIMIT * INSTANCE_FLOATS);
       this._count = 0;
       this._dropped = 0;
@@ -257,23 +326,23 @@ void main() {
         this._dropped += 1;
         return false;
       }
-      const TINT = color === null ? this.color : COLOR(color, "color");
+      const TINT = color === null ? this.color : BlobShadow.color(color, "color");
       const AT = this._count * INSTANCE_FLOATS;
-      this._data[AT] = FINITE(shadow.x, "shadow.x");
-      this._data[AT + 1] = FINITE(shadow.y, "shadow.y");
-      this._data[AT + 2] = NON_NEGATIVE(shadow.radiusX, "shadow.radiusX");
-      this._data[AT + 3] = NON_NEGATIVE(shadow.radiusY, "shadow.radiusY");
+      this._data[AT] = BlobShadow.finite(shadow.x, "shadow.x");
+      this._data[AT + 1] = BlobShadow.finite(shadow.y, "shadow.y");
+      this._data[AT + 2] = BlobShadow.nonNegative(shadow.radiusX, "shadow.radiusX");
+      this._data[AT + 3] = BlobShadow.nonNegative(shadow.radiusY, "shadow.radiusY");
       this._data[AT + 4] = TINT[0];
       this._data[AT + 5] = TINT[1];
       this._data[AT + 6] = TINT[2];
-      this._data[AT + 7] = CLAMP(FINITE(shadow.alpha, "shadow.alpha"), 0, 1);
-      this._data[AT + 8] = CLAMP(FINITE(shadow.softness, "shadow.softness"), 0, 1);
+      this._data[AT + 7] = BlobShadow.clamp(BlobShadow.finite(shadow.alpha, "shadow.alpha"), 0, 1);
+      this._data[AT + 8] = BlobShadow.clamp(BlobShadow.finite(shadow.softness, "shadow.softness"), 0, 1);
       this._count += 1;
       return true;
     }
     /** 액터 포즈를 바로 넣는 지름길. 옵션은 blobShadowInto와 같다. */
     addActor(pose, color = null) {
-      return this.add(blobShadowInto(pose, this._scratch), color);
+      return this.add(BlobShadow.blobShadowInto(pose, this._scratch), color);
     }
     /**
      * 활성 프레임 안에서 바닥 패스로 그린다. view는 월드→클립 mat3(열 우선
@@ -333,8 +402,55 @@ void main() {
       }
     }
   };
+  var GRADIENT_CACHE = /* @__PURE__ */ new WeakMap();
 
   // modules/particles/index.js
+  var Particles = class _Particles {
+    static finite(n, name) {
+      if (!Number.isFinite(n)) {
+        throw new TypeError(`${name} must be finite`);
+      }
+      return n;
+    }
+    static nonNegative(n, name) {
+      _Particles.finite(n, name);
+      if (n < 0) {
+        throw new RangeError(`${name} must be non-negative`);
+      }
+      return n;
+    }
+    static positiveInt(n, name) {
+      if (!Number.isSafeInteger(n) || n < 1) {
+        throw new RangeError(`${name} must be a positive integer`);
+      }
+      return n;
+    }
+    // 숫자 하나 또는 [min, max] 구간을 스폰 시점에 무작위 값으로 푼다.
+    static range(value, random, name) {
+      if (Array.isArray(value)) {
+        const [MIN, MAX] = value;
+        _Particles.finite(MIN, name);
+        _Particles.finite(MAX, name);
+        return MIN + (MAX - MIN) * random();
+      }
+      return _Particles.finite(value, name);
+    }
+    static color(value, name) {
+      if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
+        throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+      }
+      return value;
+    }
+    /** 화면 픽셀 좌표(y 아래 방향)를 클립 공간으로 바꾸는 mat3를 out에 쓴다. */
+    static screenViewInto(width, height, out = new Float32Array(9)) {
+      if (!(width > 0) || !(height > 0)) {
+        throw new RangeError("width and height must be positive");
+      }
+      out.set([2 / width, 0, 0, 0, -2 / height, 0, -1, 1, 1]);
+      return out;
+    }
+  };
+  var SCREEN_VIEW_INTO = Particles.screenViewInto;
   var SHAPES = Object.freeze({ circle: 0, spark: 1, square: 2, ring: 3 });
   var BLENDS = Object.freeze({ alpha: 0, additive: 1 });
   var TEXELS_PER_PARTICLE = 6;
@@ -413,13 +529,6 @@ void main() {
       minDistance: 4
     })
   });
-  function screenViewInto(width, height, out = new Float32Array(9)) {
-    if (!(width > 0) || !(height > 0)) {
-      throw new RangeError("width and height must be positive");
-    }
-    out.set([2 / width, 0, 0, 0, -2 / height, 0, -1, 1, 1]);
-    return out;
-  }
   var PARTICLE_VERTEX = `#version 300 es
 precision highp float;
 in vec2 a_corner;
@@ -498,25 +607,56 @@ void main() {
   var QUAD2 = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
 
   // modules/rendering/texture-atlas.js
-  function placeOnShelves(layers, width, height, paddedWidth, paddedHeight) {
-    for (let layer = 0; layer < layers.length; layer++) {
-      const STATE = layers[layer];
-      for (const SHELF of STATE.shelves) {
-        if (SHELF.height >= paddedHeight && SHELF.x + paddedWidth <= width) {
-          const X = SHELF.x;
-          SHELF.x += paddedWidth;
-          return { layer, x: X, y: SHELF.y };
+  var TextureAtlas = class _TextureAtlas {
+    // Shared by live allocation and the CPU-only startup planner so their packing order cannot drift.
+    static placeOnShelves(layers, width, height, paddedWidth, paddedHeight) {
+      for (let layer = 0; layer < layers.length; layer++) {
+        const STATE = layers[layer];
+        for (const SHELF of STATE.shelves) {
+          if (SHELF.height >= paddedHeight && SHELF.x + paddedWidth <= width) {
+            const X = SHELF.x;
+            SHELF.x += paddedWidth;
+            return { layer, x: X, y: SHELF.y };
+          }
+        }
+        if (paddedWidth <= width && STATE.usedHeight + paddedHeight <= height) {
+          const SHELF = { y: STATE.usedHeight, height: paddedHeight, x: paddedWidth };
+          STATE.shelves.push(SHELF);
+          STATE.usedHeight += paddedHeight;
+          return { layer, x: 0, y: SHELF.y };
         }
       }
-      if (paddedWidth <= width && STATE.usedHeight + paddedHeight <= height) {
-        const SHELF = { y: STATE.usedHeight, height: paddedHeight, x: paddedWidth };
-        STATE.shelves.push(SHELF);
-        STATE.usedHeight += paddedHeight;
-        return { layer, x: 0, y: SHELF.y };
-      }
+      return null;
     }
-    return null;
-  }
+    /** Plans the minimum initial layers for regions allocated in the given order, without creating a GPU texture. */
+    static estimateTextureAtlasLayers(regions, { width = 2048, height = 1024, gutter = 1 } = {}) {
+      if (!Array.isArray(regions)) {
+        throw new TypeError("regions must be an array");
+      }
+      if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1) {
+        throw new RangeError("Atlas dimensions must be positive integers");
+      }
+      if (!Number.isSafeInteger(gutter) || gutter < 0) {
+        throw new RangeError("gutter must be a non-negative integer");
+      }
+      const LAYERS = [{ shelves: [], usedHeight: 0 }];
+      for (const REGION of regions) {
+        if (!Number.isSafeInteger(REGION?.width) || REGION.width < 1 || !Number.isSafeInteger(REGION?.height) || REGION.height < 1) {
+          throw new RangeError("Region size must be positive integers");
+        }
+        const PW = REGION.width + gutter * 2, PH = REGION.height + gutter * 2;
+        if (PW > width || PH > height) {
+          throw new RangeError("Region does not fit in a texture atlas layer");
+        }
+        if (!_TextureAtlas.placeOnShelves(LAYERS, width, height, PW, PH)) {
+          LAYERS.push({ shelves: [], usedHeight: 0 });
+          _TextureAtlas.placeOnShelves(LAYERS, width, height, PW, PH);
+        }
+      }
+      return LAYERS.length;
+    }
+  };
+  var ESTIMATE_TEXTURE_ATLAS_LAYERS = TextureAtlas.estimateTextureAtlasLayers;
   var TextureAtlasArray = class {
     constructor(device, { width = 2048, height = 1024, layers = 2, gutter = 1, filter = "linear", contentKind = "image" } = {}) {
       if (!device?.createTextureArray || !device.updateTextureRegion) {
@@ -551,7 +691,7 @@ void main() {
       if (REUSED) {
         return this._region(REUSED.layer, REUSED.x, REUSED.y, width, height, filter);
       }
-      const PLACEMENT = placeOnShelves(this.layerShelves, this.width, this.height, PW, PH);
+      const PLACEMENT = TextureAtlas.placeOnShelves(this.layerShelves, this.width, this.height, PW, PH);
       if (PLACEMENT) {
         return this._region(PLACEMENT.layer, PLACEMENT.x, PLACEMENT.y, width, height, filter);
       }
@@ -692,32 +832,162 @@ void main() {
 
   // modules/rendering/alpha-contract.js
   var LOCAL_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "[::1]", "::1", ""]);
-  var strict = false;
-  var dev = typeof location === "object" && location !== null && (location.protocol === "file:" || LOCAL_HOSTS.has(location.hostname));
-  var COUNTERS = {
-    alphaClamps: 0,
-    frameRecoveries: 0
+  var AlphaContract = class {
+    #strict = false;
+    #dev = typeof location === "object" && location !== null && (location.protocol === "file:" || LOCAL_HOSTS.has(location.hostname));
+    #counters = {
+      alphaClamps: 0,
+      frameRecoveries: 0
+    };
+    #warned = /* @__PURE__ */ new Set();
+    /**
+     * Configures the rendering contract. `strict: true` makes alpha overshoot
+     * and an unclosed frame throw again (development and contract tests).
+     * `dev: true` warns once per entrance when a clamp or recovery happens;
+     * it defaults on for file:// and localhost pages and off elsewhere.
+     */
+    configureRenderingContract = ({ strict: nextStrict, dev: nextDev } = {}) => {
+      if (nextStrict !== void 0) {
+        this.#strict = Boolean(nextStrict);
+      }
+      if (nextDev !== void 0) {
+        this.#dev = Boolean(nextDev);
+      }
+      return this.renderingContractStats();
+    };
+    /** Counts of absorbed contract violations, plus the current mode. */
+    renderingContractStats = () => {
+      return {
+        alphaClamps: this.#counters.alphaClamps,
+        frameRecoveries: this.#counters.frameRecoveries,
+        strict: this.#strict,
+        dev: this.#dev
+      };
+    };
+    warnOnce = (key, message) => {
+      if (!this.#dev || this.#warned.has(key)) {
+        return;
+      }
+      this.#warned.add(key);
+      console.warn(`[GameKit rendering] ${message}`, new Error().stack);
+    };
+    /**
+     * Clamps a finite alpha to [0,1], counting and (in dev) warning once per
+     * entrance. Throws for NaN/Infinity, and for any overshoot in strict mode.
+     */
+    clampAlpha = (value, site) => {
+      if (!Number.isFinite(value)) {
+        throw new TypeError(`${site} alpha must be finite`);
+      }
+      if (value >= 0 && value <= 1) {
+        return value;
+      }
+      if (this.#strict) {
+        throw new RangeError(`${site} alpha must be in [0,1] (strict rendering contract)`);
+      }
+      this.#counters.alphaClamps++;
+      const CLAMPED = value < 0 ? 0 : 1;
+      this.warnOnce(
+        `alpha:${site}`,
+        `${site} alpha ${value} is outside [0,1] and was clamped to ${CLAMPED}. Fix the caller math; enable strict mode with configureRenderingContract({ strict: true }) to throw instead.`
+      );
+      return CLAMPED;
+    };
+    /**
+     * Validates an RGBA paint value: finite RGB >= 0 (linear radiance, may
+     * exceed 1) and a finite alpha, clamped to [0,1]. Returns the input
+     * unchanged when already valid, otherwise a clamped copy; the caller's
+     * array is never mutated.
+     */
+    clampRgba = (value, site) => {
+      if (!value || value.length !== 4) {
+        throw new TypeError(`${site} requires finite RGB >= 0 and a finite alpha`);
+      }
+      for (let i = 0; i < 3; i++) {
+        if (!Number.isFinite(value[i]) || value[i] < 0) {
+          throw new TypeError(`${site} requires finite RGB >= 0 and a finite alpha`);
+        }
+      }
+      const ALPHA = this.clampAlpha(value[3], site);
+      return ALPHA === value[3] ? value : [value[0], value[1], value[2], ALPHA];
+    };
+    /**
+     * Records that beginFrame recovered a frame left open by a drawing throw.
+     * Throws the old error in strict mode instead of recovering.
+     */
+    noteFrameRecovery = (site) => {
+      if (this.#strict) {
+        throw new Error("endFrame is required before beginFrame (strict rendering contract)");
+      }
+      this.#counters.frameRecoveries++;
+      this.warnOnce(
+        `frame:${site}`,
+        `${site} beginFrame recovered a frame left open by an earlier drawing error. The frame that threw was discarded; fix the drawing error. Enable strict mode with configureRenderingContract({ strict: true }) to throw instead.`
+      );
+    };
   };
-  var WARNED = /* @__PURE__ */ new Set();
-  function warnOnce(key, message) {
-    if (!dev || WARNED.has(key)) {
-      return;
-    }
-    WARNED.add(key);
-    console.warn(`[GameKit rendering] ${message}`, new Error().stack);
-  }
-  function noteFrameRecovery(site) {
-    if (strict) {
-      throw new Error("endFrame is required before beginFrame (strict rendering contract)");
-    }
-    COUNTERS.frameRecoveries++;
-    warnOnce(
-      `frame:${site}`,
-      `${site} beginFrame recovered a frame left open by an earlier drawing error. The frame that threw was discarded; fix the drawing error. Enable strict mode with configureRenderingContract({ strict: true }) to throw instead.`
-    );
-  }
+  var CONTRACT = new AlphaContract();
+  var CONFIGURE_RENDERING_CONTRACT = CONTRACT.configureRenderingContract;
+  var RENDERING_CONTRACT_STATS = CONTRACT.renderingContractStats;
+  var CLAMP_ALPHA = CONTRACT.clampAlpha;
+  var CLAMP_RGBA = CONTRACT.clampRgba;
+  var NOTE_FRAME_RECOVERY = CONTRACT.noteFrameRecovery;
 
   // modules/rendering/device.js
+  var Device = class _Device {
+    static integer(n, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
+      if (!Number.isSafeInteger(n) || n < min || n > max) {
+        throw new RangeError(`${name}: ${min}..${max}`);
+      }
+    }
+    static finiteArray(value, count, name) {
+      if (!value || value.length !== count || !Array.from(value).every(Number.isFinite)) {
+        throw new TypeError(`${name} needs ${count} finite numbers`);
+      }
+    }
+    static normalizeShader(source, fragment) {
+      if (/^\s*#version\s+300\s+es\b/.test(source)) {
+        return source.trimStart();
+      }
+      if (/^\s*#version\s+100\b/.test(source)) {
+        source = source.replace(/^\s*#version\s+100[^\r\n]*(?:\r?\n|$)/, "");
+      } else if (/^\s*#version\b/.test(source)) {
+        throw new Error("Only GLSL ES 100 and 300 shaders are supported");
+      }
+      let converted = source.replace(/^\s*#extension\s+GL_OES_standard_derivatives\s*:\s*enable\s*$/gm, "").replace(/\battribute\b/g, "in").replace(/\bvarying\b/g, fragment ? "in" : "out").replace(/\btexture2D\b/g, "texture").replace(/\btextureCube\b/g, "texture");
+      if (fragment) {
+        converted = converted.replace(/\bgl_FragColor\b/g, "_deviceFragColor");
+        return `#version 300 es
+precision mediump float;
+out vec4 _deviceFragColor;
+${converted}`;
+      }
+      return `#version 300 es
+${converted}`;
+    }
+    static compile(gl, type, source) {
+      const SHADER = gl.createShader(type);
+      if (!SHADER) {
+        throw new Error("Shader allocation failed");
+      }
+      gl.shaderSource(SHADER, _Device.normalizeShader(source, type === gl.FRAGMENT_SHADER));
+      gl.compileShader(SHADER);
+      if (!gl.getShaderParameter(SHADER, gl.COMPILE_STATUS)) {
+        const MESSAGE = gl.getShaderInfoLog(SHADER);
+        gl.deleteShader(SHADER);
+        throw new Error(`Shader compilation failed: ${MESSAGE}`);
+      }
+      return SHADER;
+    }
+    /**
+     * Stable resource handles survive context restoration. Streaming buffers are reallocated
+     * empty on restore: upload this frame's geometry again. No loop, sorting, art or game state.
+     * Shader outputs select explicit premultiplied or straight-alpha blending per draw.
+     */
+    static overlaps(a, b) {
+      return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    }
+  };
   var FUNCTIONS = Object.freeze({
     never: "NEVER",
     less: "LESS",
@@ -764,53 +1034,6 @@ void main() {
   var NO_TEXTURES = Object.freeze([]);
   var STENCIL_OPERATION_KEYS = Object.freeze(["fail", "zfail", "pass"]);
   var STENCIL_INTEGER_KEYS = Object.freeze(["ref", "mask", "writeMask"]);
-  function integer(n, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
-    if (!Number.isSafeInteger(n) || n < min || n > max) {
-      throw new RangeError(`${name}: ${min}..${max}`);
-    }
-  }
-  function finiteArray(value, count, name) {
-    if (!value || value.length !== count || !Array.from(value).every(Number.isFinite)) {
-      throw new TypeError(`${name} needs ${count} finite numbers`);
-    }
-  }
-  function normalizeShader(source, fragment) {
-    if (/^\s*#version\s+300\s+es\b/.test(source)) {
-      return source.trimStart();
-    }
-    if (/^\s*#version\s+100\b/.test(source)) {
-      source = source.replace(/^\s*#version\s+100[^\r\n]*(?:\r?\n|$)/, "");
-    } else if (/^\s*#version\b/.test(source)) {
-      throw new Error("Only GLSL ES 100 and 300 shaders are supported");
-    }
-    let converted = source.replace(/^\s*#extension\s+GL_OES_standard_derivatives\s*:\s*enable\s*$/gm, "").replace(/\battribute\b/g, "in").replace(/\bvarying\b/g, fragment ? "in" : "out").replace(/\btexture2D\b/g, "texture").replace(/\btextureCube\b/g, "texture");
-    if (fragment) {
-      converted = converted.replace(/\bgl_FragColor\b/g, "_deviceFragColor");
-      return `#version 300 es
-precision mediump float;
-out vec4 _deviceFragColor;
-${converted}`;
-    }
-    return `#version 300 es
-${converted}`;
-  }
-  function compile(gl, type, source) {
-    const SHADER = gl.createShader(type);
-    if (!SHADER) {
-      throw new Error("Shader allocation failed");
-    }
-    gl.shaderSource(SHADER, normalizeShader(source, type === gl.FRAGMENT_SHADER));
-    gl.compileShader(SHADER);
-    if (!gl.getShaderParameter(SHADER, gl.COMPILE_STATUS)) {
-      const MESSAGE = gl.getShaderInfoLog(SHADER);
-      gl.deleteShader(SHADER);
-      throw new Error(`Shader compilation failed: ${MESSAGE}`);
-    }
-    return SHADER;
-  }
-  function overlaps(a, b) {
-    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-  }
   var WebGLDevice = class {
     constructor(canvas, {
       alpha = false,
@@ -849,8 +1072,8 @@ ${converted}`;
       this.textureAtlasOptions = { ...textureAtlas };
       this._textureAtlas = null;
       this.batchers = /* @__PURE__ */ new Set();
-      integer(maxTextures, "maxTextures", 1, 32);
-      integer(maxBufferBytes, "maxBufferBytes", 4);
+      Device.integer(maxTextures, "maxTextures", 1, 32);
+      Device.integer(maxBufferBytes, "maxBufferBytes", 4);
       this.canvas = canvas;
       this.maxBufferBytes = maxBufferBytes;
       this.requestedMaxTextures = maxTextures;
@@ -1135,8 +1358,8 @@ ${converted}`;
       let fragment;
       let program;
       try {
-        vertex = compile(GL, GL.VERTEX_SHADER, record.vertex);
-        fragment = compile(GL, GL.FRAGMENT_SHADER, record.fragment);
+        vertex = Device.compile(GL, GL.VERTEX_SHADER, record.vertex);
+        fragment = Device.compile(GL, GL.FRAGMENT_SHADER, record.fragment);
         program = GL.createProgram();
         if (!program) {
           throw new Error("Program allocation failed");
@@ -1180,11 +1403,11 @@ ${converted}`;
       if (typeof vertex !== "string" || typeof fragment !== "string") {
         throw new TypeError("Shader sources required");
       }
-      integer(stride, "stride", 4, 255);
+      Device.integer(stride, "stride", 4, 255);
       if (stride % 4) {
         throw new RangeError("stride must align to FLOAT");
       }
-      integer(instanceStride, "instanceStride", 0, 255);
+      Device.integer(instanceStride, "instanceStride", 0, 255);
       if (instanceStride % 4) {
         throw new RangeError("instanceStride must align to FLOAT");
       }
@@ -1197,7 +1420,7 @@ ${converted}`;
           throw new TypeError("Unique attribute names required");
         }
         NAMES.add(A.name);
-        integer(A.size, "attribute size", 1, 4);
+        Device.integer(A.size, "attribute size", 1, 4);
         const SOURCE = A.source ?? "vertex";
         if (SOURCE !== "vertex" && SOURCE !== "instance") {
           throw new TypeError("attribute source must be vertex or instance");
@@ -1206,7 +1429,7 @@ ${converted}`;
         if (!SOURCE_STRIDE) {
           throw new RangeError("instance attributes require instanceStride");
         }
-        integer(A.offset, "attribute offset", 0, SOURCE_STRIDE - 4);
+        Device.integer(A.offset, "attribute offset", 0, SOURCE_STRIDE - 4);
         if (A.offset % 4 || A.offset + A.size * 4 > SOURCE_STRIDE) {
           throw new RangeError("attribute outside source stride");
         }
@@ -1257,7 +1480,7 @@ ${converted}`;
     }
     createVertexBuffer({ capacityBytes = 0 } = {}) {
       this._ready();
-      integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
+      Device.integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
       if (capacityBytes % 4) {
         throw new RangeError("capacityBytes must align to FLOAT");
       }
@@ -1281,7 +1504,7 @@ ${converted}`;
     }
     createIndexBuffer({ capacityBytes = 0 } = {}) {
       this._ready();
-      integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
+      Device.integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
       if (capacityBytes % 2) {
         throw new RangeError("Index buffer capacity must align to UNSIGNED_SHORT");
       }
@@ -1409,8 +1632,8 @@ ${converted}`;
         throw new TypeError("ImageBitmap alpha mode is not inspectable");
       }
       const WIDTH = source?.naturalWidth ?? source?.width, HEIGHT = source?.naturalHeight ?? source?.height;
-      integer(WIDTH, "texture width", 1, this.maxTextureSize);
-      integer(HEIGHT, "texture height", 1, this.maxTextureSize);
+      Device.integer(WIDTH, "texture width", 1, this.maxTextureSize);
+      Device.integer(HEIGHT, "texture height", 1, this.maxTextureSize);
       if (format !== "rgba" && format !== "luminance") {
         throw new TypeError("texture format must be rgba or luminance");
       }
@@ -1475,7 +1698,7 @@ ${converted}`;
     }
     /** Keep only unaffected pixels of a superseded patch; retained regions never overlap. */
     _subtractRegion(previous, next) {
-      if (!overlaps(previous, next)) {
+      if (!Device.overlaps(previous, next)) {
         return [previous];
       }
       const LEFT = Math.max(previous.x, next.x), TOP = Math.max(previous.y, next.y), RIGHT = Math.min(previous.x + previous.width, next.x + next.width), BOTTOM = Math.min(previous.y + previous.height, next.y + next.height), X_END = previous.x + previous.width, Y_END = previous.y + previous.height;
@@ -1673,9 +1896,9 @@ ${converted}`;
           GL.renderbufferStorage(GL.RENDERBUFFER, GL.STENCIL_INDEX8, record.width, record.height);
           GL.framebufferRenderbuffer(GL.FRAMEBUFFER, GL.STENCIL_ATTACHMENT, GL.RENDERBUFFER, stencilBuffer);
         }
-        const STATUS2 = GL.checkFramebufferStatus(GL.FRAMEBUFFER);
-        if (STATUS2 !== GL.FRAMEBUFFER_COMPLETE) {
-          throw new Error(`Render target framebuffer incomplete: ${STATUS2}`);
+        const STATUS = GL.checkFramebufferStatus(GL.FRAMEBUFFER);
+        if (STATUS !== GL.FRAMEBUFFER_COMPLETE) {
+          throw new Error(`Render target framebuffer incomplete: ${STATUS}`);
         }
         record.framebuffer = FRAMEBUFFER_LOCAL;
         record.stencilBuffer = stencilBuffer;
@@ -1693,8 +1916,8 @@ ${converted}`;
     /** Creates a reusable RGBA texture/FBO pair; the handle is also a draw texture. */
     createRenderTarget(width, height, { format = "rgba", filter, stencil = false } = {}) {
       this._ready();
-      integer(width, "render target width", 1, this.maxTextureSize);
-      integer(height, "render target height", 1, this.maxTextureSize);
+      Device.integer(width, "render target width", 1, this.maxTextureSize);
+      Device.integer(height, "render target height", 1, this.maxTextureSize);
       filter = filter ?? (format === "rgba32f" ? "nearest" : "linear");
       if (filter !== "nearest" && filter !== "linear") {
         throw new TypeError("filter must be nearest or linear");
@@ -1763,7 +1986,7 @@ ${converted}`;
       if (ARRAY.contentKind !== "image") {
         throw new TypeError("Only image arrays support render target layers");
       }
-      integer(layer, "layer", 0, ARRAY.layers - 1);
+      Device.integer(layer, "layer", 0, ARRAY.layers - 1);
       const RECORD = {
         kind: "renderTarget",
         arrayRecord: ARRAY,
@@ -1793,10 +2016,10 @@ ${converted}`;
         throw new Error("beginFrame required");
       }
       const FROM = this._handle(this.renderTargets, source, "render target"), TO = this._handle(this.renderTargets, target, "render target");
-      integer(x, "blit x", 0, TO.width - 1);
-      integer(y, "blit y", 0, TO.height - 1);
-      integer(width, "blit width", 1, TO.width - x);
-      integer(height, "blit height", 1, TO.height - y);
+      Device.integer(x, "blit x", 0, TO.width - 1);
+      Device.integer(y, "blit y", 0, TO.height - 1);
+      Device.integer(width, "blit width", 1, TO.width - x);
+      Device.integer(height, "blit height", 1, TO.height - y);
       if (!FROM.available || !TO.available || FROM === TO) {
         throw new Error("Blit needs two distinct available render targets");
       }
@@ -1918,9 +2141,9 @@ ${converted}`;
      */
     createTextureArray(width, height, layers, { filter = "linear", contentKind = "image" } = {}) {
       this._ready();
-      integer(width, "texture array width", 1, this.maxTextureSize);
-      integer(height, "texture array height", 1, this.maxTextureSize);
-      integer(layers, "texture array layers", 1, this.maxArrayTextureLayers);
+      Device.integer(width, "texture array width", 1, this.maxTextureSize);
+      Device.integer(height, "texture array height", 1, this.maxTextureSize);
+      Device.integer(layers, "texture array layers", 1, this.maxArrayTextureLayers);
       if (contentKind !== "image" && contentKind !== "data" && contentKind !== "srgb") {
         throw new TypeError("Texture array contentKind must be image, data or srgb");
       }
@@ -1956,7 +2179,7 @@ ${converted}`;
       if (R.target !== "array") {
         throw new TypeError("A texture array is required");
       }
-      integer(layer, "layer", 0, R.layers - 1);
+      Device.integer(layer, "layer", 0, R.layers - 1);
       const NEXT = this._source(source, "rgba", premultiplied, R.contentKind !== "image");
       if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
         throw new RangeError("Layer source must supply every pixel at the array width and height");
@@ -1992,9 +2215,9 @@ ${converted}`;
       if (R.target !== "array") {
         throw new TypeError("A texture array is required");
       }
-      integer(layer, "layer", 0, R.layers - 1);
-      integer(x, "region x", 0, R.width - 1);
-      integer(y, "region y", 0, R.height - 1);
+      Device.integer(layer, "layer", 0, R.layers - 1);
+      Device.integer(x, "region x", 0, R.width - 1);
+      Device.integer(y, "region y", 0, R.height - 1);
       const NEXT = this._source(source, "rgba", premultiplied, R.contentKind !== "image");
       if (NEXT.source === null || x + NEXT.width > R.width || y + NEXT.height > R.height) {
         throw new RangeError("Region must be fully supplied and inside the layer");
@@ -2024,9 +2247,9 @@ ${converted}`;
       if (R.target !== "array") {
         throw new TypeError("A texture array is required");
       }
-      integer(layer, "layer", 0, R.layers - 1);
-      integer(width, "region width", 1, R.width);
-      integer(height, "region height", 1, R.height);
+      Device.integer(layer, "layer", 0, R.layers - 1);
+      Device.integer(width, "region width", 1, R.width);
+      Device.integer(height, "region height", 1, R.height);
       const IMAGE_UPLOADS = this.stats.imageTexUploadCount, IMAGE_BYTES = this.stats.imageTexUploadBytes;
       this.updateTextureRegion(
         handle,
@@ -2086,8 +2309,8 @@ ${converted}`;
     /** Retained RGBA32F pixels; usable for sampling without float render-target support. */
     createDataTexture(width, height, { data = null } = {}) {
       this._ready();
-      integer(width, "data texture width", 1, this.maxTextureSize);
-      integer(height, "data texture height", 1, this.maxTextureSize);
+      Device.integer(width, "data texture width", 1, this.maxTextureSize);
+      Device.integer(height, "data texture height", 1, this.maxTextureSize);
       if (data !== null && (!(data instanceof Float32Array) || data.length !== width * height * 4)) {
         throw new TypeError("RGBA32F data must match the texture dimensions");
       }
@@ -2115,10 +2338,10 @@ ${converted}`;
       if (R.format !== "rgba32f" || this.renderTargets.has(handle)) {
         throw new TypeError("A CPU-owned RGBA32F data texture is required");
       }
-      integer(x, "x");
-      integer(y, "y");
-      integer(width, "width", 1);
-      integer(height, "height", 1);
+      Device.integer(x, "x");
+      Device.integer(y, "y");
+      Device.integer(width, "width", 1);
+      Device.integer(height, "height", 1);
       if (x + width > R.width || y + height > R.height) {
         throw new RangeError("Data texture region outside bounds");
       }
@@ -2156,10 +2379,10 @@ ${converted}`;
       if (R.target === "array") {
         throw new TypeError("Use updateTextureLayer for texture arrays");
       }
-      integer(x, "x");
-      integer(y, "y");
-      integer(width, "width", 1);
-      integer(height, "height", 1);
+      Device.integer(x, "x");
+      Device.integer(y, "y");
+      Device.integer(width, "width", 1);
+      Device.integer(height, "height", 1);
       if (x + width > R.width || y + height > R.height) {
         throw new RangeError("Texture region outside bounds");
       }
@@ -2250,8 +2473,8 @@ ${converted}`;
       if (R.target === "array") {
         throw new TypeError("Texture arrays cannot receive a framebuffer copy");
       }
-      integer(x, "x");
-      integer(y, "y");
+      Device.integer(x, "x");
+      Device.integer(y, "y");
       if (R.format !== "rgba" || x + R.width > this.canvas.width || y + R.height > this.canvas.height) {
         throw new RangeError("Framebuffer copy outside bounds");
       }
@@ -2306,13 +2529,13 @@ ${converted}`;
       }
       this._ready();
       if (this.active) {
-        noteFrameRecovery("WebGLDevice");
+        NOTE_FRAME_RECOVERY("WebGLDevice");
         this.active = false;
         this.renderTargetStack.length = 0;
         this.activeRenderTarget = null;
       }
-      integer(width, "width", 1);
-      integer(height, "height", 1);
+      Device.integer(width, "width", 1);
+      Device.integer(height, "height", 1);
       const GL = this.gl, LIMIT = GL.getParameter(GL.MAX_VIEWPORT_DIMS);
       if (width > LIMIT[0] || height > LIMIT[1]) {
         throw new RangeError("Viewport exceeds WebGL limit");
@@ -2363,7 +2586,7 @@ ${converted}`;
       const GL = this.gl;
       let flags = 0;
       if (color !== void 0) {
-        finiteArray(color, 4, "clear color");
+        Device.finiteArray(color, 4, "clear color");
         GL.colorMask(true, true, true, true);
         GL.clearColor(...color);
         flags |= GL.COLOR_BUFFER_BIT;
@@ -2377,7 +2600,7 @@ ${converted}`;
         flags |= GL.DEPTH_BUFFER_BIT;
       }
       if (stencil !== void 0) {
-        integer(stencil, "clear stencil", 0, 255);
+        Device.integer(stencil, "clear stencil", 0, 255);
         GL.stencilMask(255);
         GL.clearStencil(stencil);
         flags |= GL.STENCIL_BUFFER_BIT;
@@ -2410,8 +2633,8 @@ ${converted}`;
       if (B.target !== this.gl.ARRAY_BUFFER) {
         throw new TypeError("A vertex buffer is required");
       }
-      integer(first, "first");
-      integer(count, "count");
+      Device.integer(first, "first");
+      Device.integer(count, "count");
       const ELEMENTS = indexBuffer === void 0 || indexBuffer === null ? null : this._handle(this.buffers, indexBuffer, "index buffer");
       if (ELEMENTS) {
         if (ELEMENTS.target !== this.gl.ELEMENT_ARRAY_BUFFER || ELEMENTS.used % 2 || first + count > ELEMENTS.used / 2) {
@@ -2420,7 +2643,7 @@ ${converted}`;
       } else if (first + count > B.used / P.stride) {
         throw new RangeError("draw exceeds uploaded vertices");
       }
-      integer(instances, "instances", 1);
+      Device.integer(instances, "instances", 1);
       let instanceRecord;
       if (P.instanced) {
         instanceRecord = this._handle(this.buffers, instanceBuffer, "instance buffer");
@@ -2467,7 +2690,7 @@ ${converted}`;
         }
         for (let i = 0; i < STENCIL_INTEGER_KEYS.length; i++) {
           const KEY = STENCIL_INTEGER_KEYS[i];
-          integer(stencil[KEY] ?? (KEY === "ref" ? 0 : 255), KEY, 0, 255);
+          Device.integer(stencil[KEY] ?? (KEY === "ref" ? 0 : 255), KEY, 0, 255);
         }
       }
       if (!colorMask || colorMask.length !== 4 || typeof colorMask[0] !== "boolean" || typeof colorMask[1] !== "boolean" || typeof colorMask[2] !== "boolean" || typeof colorMask[3] !== "boolean") {
@@ -2663,6 +2886,33 @@ ${converted}`;
   };
 
   // modules/rendering/vector-shader.js
+  var VectorShader = class {
+    // Posed sprites move on the GPU, so their clip is tested per fragment against the batch's edge planes; every
+    // other vertex was clipped on the CPU and passes this test trivially.
+    static vectorFragmentShader(planes, meshes = false) {
+      const PLANES = planes ? `varying highp vec2 v_position; uniform vec3 u_planes[${planes}]; uniform int u_planeCount;` : "";
+      const CLIP = planes ? `for(int i=0;i<${planes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}` : "";
+      const MESH = meshes ? "if(v_paint.z< -0.5){if(u_depthWrite>0.5&&v_color.a<=0.0)discard;gl_FragColor=v_color;return;}" : "";
+      return `precision mediump float; precision mediump sampler2DArray; uniform sampler2DArray u_texture;uniform float u_depthWrite;
+${VECTOR_FRAGMENT_VARYINGS}${PLANES}
+float radialParameter(vec2 q){
+  vec2 d=v_radial.xy;float r0=v_radial.z,dr=v_radial.w;
+  float a=dot(d,d)-dr*dr,b=-2.0*(dot(q,d)+r0*dr),c=dot(q,q)-r0*r0;
+  if(abs(a)<0.000001){if(abs(b)<0.000001)return -10000.0;float t=-c/b;return r0+dr*t>0.0?t:-10000.0;}
+  float discriminant=b*b-4.0*a*c;if(discriminant<0.0)return -10000.0;
+  float root=sqrt(max(discriminant,0.0)),t0=(-b-root)/(2.0*a),t1=(-b+root)/(2.0*a),chosen=-10000.0;
+  if(r0+dr*t0>0.0)chosen=t0;if(r0+dr*t1>0.0)chosen=max(chosen,t1);return chosen;
+}
+${PRIMITIVE_OUTSIDE}
+void main(){${CLIP}${MESH}if(v_paint.z>4.5){if(primitiveOutside(v_uv,v_radial,v_rect)||(u_depthWrite>0.5&&v_color.a<=0.0))discard;gl_FragColor=vec4(v_color.rgb*v_color.a,v_color.a);return;}
+if(v_paint.z>1.5&&v_paint.z<2.5)discard;vec2 uv=v_uv;
+if(v_paint.z>2.5){uv=v_rect.xy+vec2(clamp(v_uv.x,0.0,1.0),0.5)*v_rect.zw;}
+else if(v_paint.z>0.5){float t=radialParameter(v_uv);if(t< -1000.0)discard;uv=v_rect.xy+vec2(clamp(t,0.0,1.0),0.5)*v_rect.zw;}
+if(v_paint.w>0.5){vec2 size=vec2(textureSize(u_texture,0).xy);uv=(floor(uv*size)+0.5)/size;}
+vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_FINISH}}`;
+    }
+  };
+  var VECTOR_FRAGMENT_SHADER = VectorShader.vectorFragmentShader;
   var VECTOR_VERTEX_FLOATS = 21;
   var VECTOR_FRAGMENT_VARYINGS = "varying highp vec2 v_uv; varying vec4 v_color; varying highp vec4 v_paint; varying highp vec4 v_radial; varying highp vec4 v_rect;";
   var VECTOR_FRAGMENT_FINISH = "float a=texel.a*v_color.a;float cutoff=fract(v_paint.x)/0.49;if(u_depthWrite>0.5&&a<=cutoff)discard;vec3 rgb=v_paint.y>1.5?v_color.rgb*a:mix(texel.rgb*v_color.rgb*v_color.a,vec3(a),v_paint.y);gl_FragColor=vec4(rgb,a);";
@@ -2692,34 +2942,92 @@ ${converted}`;
   else d=length(vec2(max(abs(x)-center,0.0),y))-halfWidth;
   return d>0.0;
 }`;
-  function vectorFragmentShader(planes, meshes = false) {
-    const PLANES = planes ? `varying highp vec2 v_position; uniform vec3 u_planes[${planes}]; uniform int u_planeCount;` : "";
-    const CLIP = planes ? `for(int i=0;i<${planes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}` : "";
-    const MESH = meshes ? "if(v_paint.z< -0.5){if(u_depthWrite>0.5&&v_color.a<=0.0)discard;gl_FragColor=v_color;return;}" : "";
-    return `precision mediump float; precision mediump sampler2DArray; uniform sampler2DArray u_texture;uniform float u_depthWrite;
-${VECTOR_FRAGMENT_VARYINGS}${PLANES}
-float radialParameter(vec2 q){
-  vec2 d=v_radial.xy;float r0=v_radial.z,dr=v_radial.w;
-  float a=dot(d,d)-dr*dr,b=-2.0*(dot(q,d)+r0*dr),c=dot(q,q)-r0*r0;
-  if(abs(a)<0.000001){if(abs(b)<0.000001)return -10000.0;float t=-c/b;return r0+dr*t>0.0?t:-10000.0;}
-  float discriminant=b*b-4.0*a*c;if(discriminant<0.0)return -10000.0;
-  float root=sqrt(max(discriminant,0.0)),t0=(-b-root)/(2.0*a),t1=(-b+root)/(2.0*a),chosen=-10000.0;
-  if(r0+dr*t0>0.0)chosen=t0;if(r0+dr*t1>0.0)chosen=max(chosen,t1);return chosen;
-}
-${PRIMITIVE_OUTSIDE}
-void main(){${CLIP}${MESH}if(v_paint.z>4.5){if(primitiveOutside(v_uv,v_radial,v_rect)||(u_depthWrite>0.5&&v_color.a<=0.0))discard;gl_FragColor=vec4(v_color.rgb*v_color.a,v_color.a);return;}
-if(v_paint.z>1.5&&v_paint.z<2.5)discard;vec2 uv=v_uv;
-if(v_paint.z>2.5){uv=v_rect.xy+vec2(clamp(v_uv.x,0.0,1.0),0.5)*v_rect.zw;}
-else if(v_paint.z>0.5){float t=radialParameter(v_uv);if(t< -1000.0)discard;uv=v_rect.xy+vec2(clamp(t,0.0,1.0),0.5)*v_rect.zw;}
-if(v_paint.w>0.5){vec2 size=vec2(textureSize(u_texture,0).xy);uv=(floor(uv*size)+0.5)/size;}
-vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_FINISH}}`;
-  }
 
   // modules/rendering/quad-data.js
+  var QuadData = class _QuadData {
+    /** Shared validation for the two native atlas-quad submission layouts. */
+    static validateQuads({
+      layer,
+      uvRects,
+      localRects,
+      matrix = IDENTITY,
+      color = WHITE,
+      alpha = 1,
+      filter = "linear",
+      depthWriteAlphaThreshold = 0,
+      parts = null,
+      pose = null
+    } = {}) {
+      const COUNT = uvRects?.length / 4;
+      if (!Number.isSafeInteger(layer) || layer < 0 || !Number.isInteger(COUNT) || COUNT < 1 || localRects?.length !== COUNT * 4 || matrix.length !== 6 || filter !== "linear" && filter !== "nearest") {
+        throw new TypeError("drawQuads requires a layer and matching uvRects and localRects");
+      }
+      _QuadData.allFinite(uvRects);
+      _QuadData.allFinite(localRects);
+      _QuadData.allFinite(matrix);
+      if (!Number.isFinite(depthWriteAlphaThreshold) || depthWriteAlphaThreshold < 0 || depthWriteAlphaThreshold > 1) {
+        throw new RangeError("depthWriteAlphaThreshold must be in [0,1]");
+      }
+      if (parts !== null && pose === null) {
+        throw new TypeError("parts require a pose");
+      }
+      return {
+        alpha: CLAMP_ALPHA(alpha, "drawQuads alpha"),
+        color: CLAMP_RGBA(color, "drawQuads color")
+      };
+    }
+    static allFinite(list) {
+      for (let i = 0; i < list.length; i++) {
+        if (!Number.isFinite(list[i])) {
+          throw new TypeError("drawQuads value must be finite");
+        }
+      }
+    }
+  };
+  var VALIDATE_QUADS = QuadData.validateQuads;
   var IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
   var WHITE = Object.freeze([1, 1, 1, 1]);
 
   // modules/rendering/draw-state.js
+  var DrawState = class _DrawState {
+    /**
+     * Depth state as one integer below 32: bit 0 depth test, bit 1 depth write, bits 2..4 the depth function code (0..7).
+     * An unknown function name has no code; callers validate names before asking for a code.
+     */
+    static depthStateCode(test, write, func) {
+      return (test ? 1 : 0) + (write ? 2 : 0) + DEPTH_FUNCTION_CODES.get(func) * 4;
+    }
+    /** Depth state code plus the blend code (0..5) times 32: below 192, so it fits in 8 bits. */
+    static blendDepthStateCode(test, write, func, blend) {
+      return _DrawState.depthStateCode(test, write, func) + BLEND_CODES.get(blend) * 32;
+    }
+    static stencilEqual(ref) {
+      return STENCIL_EQUAL[ref] ??= Object.freeze({ func: "equal", ref, mask: 255, writeMask: 0, pass: "keep" });
+    }
+    /** Whether every value of `values` equals the same index of `other`. */
+    static sameValues(values, other) {
+      for (let i = 0; i < values.length; i++) {
+        if (values[i] !== other[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+    /** Whether every value of `values` equals the stored Float32 copy after rounding to Float32. */
+    static sameFloat32(values, stored) {
+      for (let i = 0; i < values.length; i++) {
+        if (Math.fround(values[i]) !== stored[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+  };
+  var DEPTH_STATE_CODE = DrawState.depthStateCode;
+  var BLEND_DEPTH_STATE_CODE = DrawState.blendDepthStateCode;
+  var STENCIL_EQUAL_API = DrawState.stencilEqual;
+  var SAME_VALUES = DrawState.sameValues;
+  var SAME_FLOAT32 = DrawState.sameFloat32;
   var DEPTH_FUNCTION_NAMES = Object.freeze([
     "never",
     "less",
@@ -2742,6 +3050,105 @@ vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_
   var STENCIL_EQUAL = new Array(256).fill(null);
 
   // modules/rendering/clip-planes.js
+  var ClipPlanes = class {
+    #internedCount = 0;
+    #nextKey = 2;
+    #scratch = new Float64Array(96);
+    #interned = /* @__PURE__ */ new Map();
+    #hashView = new Float64Array(1);
+    #hashWords = new Uint32Array(this.#hashView.buffer);
+    hashValues = (values, length) => {
+      let hash = 2166136261;
+      for (let i = 0; i < length; i++) {
+        this.#hashView[0] = values[i] + 0;
+        hash = Math.imul(hash ^ this.#hashWords[0], 16777619);
+        hash = Math.imul(hash ^ this.#hashWords[1], 16777619);
+      }
+      return hash >>> 0;
+    };
+    intern = (values, length) => {
+      const HASH = this.hashValues(values, length);
+      let bucket = this.#interned.get(HASH);
+      if (bucket) {
+        for (let b = 0; b < bucket.length; b++) {
+          const ENTRY2 = bucket[b], SAVED = ENTRY2.values;
+          if (SAVED.length !== length) {
+            continue;
+          }
+          let same = true;
+          for (let i = 0; same && i < length; i++) {
+            same = SAVED[i] === values[i];
+          }
+          if (same) {
+            return ENTRY2;
+          }
+        }
+      } else {
+        if (this.#internedCount >= MAX_INTERNED) {
+          this.#interned.clear();
+          this.#internedCount = 0;
+        }
+        bucket = [];
+        this.#interned.set(HASH, bucket);
+      }
+      const ENTRY = Object.freeze({
+        key: this.#nextKey++,
+        values: Object.freeze(Array.from(values.subarray(0, length))),
+        count: length / 3
+      });
+      bucket.push(ENTRY);
+      this.#internedCount++;
+      return ENTRY;
+    };
+    clipPlanes = (clips, maxPlanes) => {
+      if (!clips?.length) {
+        return EMPTY_CLIP;
+      }
+      let length = 0;
+      for (let c = 0; c < clips.length; c++) {
+        const POLYGON = clips[c];
+        if (!Array.isArray(POLYGON) || POLYGON.length < 3) {
+          throw new TypeError("Finite convex clip polygons required");
+        }
+        for (let i = 0; i < POLYGON.length; i++) {
+          const P = POLYGON[i];
+          if (!Number.isFinite(P?.x) || !Number.isFinite(P?.y)) {
+            throw new TypeError("Finite convex clip polygons required");
+          }
+        }
+        let area = 0;
+        for (let i = 0; i < POLYGON.length; i++) {
+          const P = POLYGON[i], Q = POLYGON[(i + 1) % POLYGON.length];
+          area += P.x * Q.y - Q.x * P.y;
+        }
+        if (Math.abs(area) < 1e-12) {
+          return ZERO_AREA_CLIP;
+        }
+        const SIGN = area >= 0 ? 1 : -1;
+        if (this.#scratch.length < length + POLYGON.length * 3) {
+          const NEXT = new Float64Array(Math.max(this.#scratch.length * 2, length + POLYGON.length * 3));
+          NEXT.set(this.#scratch.subarray(0, length));
+          this.#scratch = NEXT;
+        }
+        for (let i = 0; i < POLYGON.length; i++) {
+          const P = POLYGON[i], Q = POLYGON[(i + 1) % POLYGON.length], DX = Q.x - P.x, DY = Q.y - P.y, LENGTH = Math.hypot(DX, DY);
+          if (!LENGTH) {
+            continue;
+          }
+          const A_LOCAL = -DY / LENGTH * SIGN, B_LOCAL = DX / LENGTH * SIGN, C_LOCAL = -(A_LOCAL * P.x + B_LOCAL * P.y);
+          this.#scratch[length++] = A_LOCAL;
+          this.#scratch[length++] = B_LOCAL;
+          this.#scratch[length++] = C_LOCAL;
+        }
+      }
+      if (length / 3 > maxPlanes) {
+        throw new RangeError(`Clipping exceeds ${maxPlanes} edge planes`);
+      }
+      return this.intern(this.#scratch, length);
+    };
+  };
+  var PLANE_CACHE = new ClipPlanes();
+  var CLIP_PLANES = PLANE_CACHE.clipPlanes;
   var EMPTY_CLIP = Object.freeze({
     key: 0,
     values: null,
@@ -2752,9 +3159,7 @@ vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_
     values: Object.freeze([0, 0, -1]),
     count: 1
   });
-  var HASH_VIEW = new Float64Array(1);
-  var HASH_WORDS = new Uint32Array(HASH_VIEW.buffer);
-  var scratch = new Float64Array(96);
+  var MAX_INTERNED = 4096;
 
   // modules/rendering/pose-shader.js
   var POSE_PROGRAM_FUNCTIONS = `uniform sampler2D u_program;uniform sampler2D u_state;uniform sampler2D u_overrides;uniform int u_programWidth;
@@ -2801,11 +3206,347 @@ vec4 row0;vec4 row1;vec4 pose;poseEval(column/3,row,row0,row1,pose);
 int channel=column%3;gl_FragColor=channel==0?row0:channel==1?row1:pose;}`;
 
   // modules/rendering/pose-renderer.js
+  var PoseRendererRules = class {
+    /** The PoseRenderer that issued a pose handle, so any renderer can resolve and submit it. */
+    static poseRendererOf(handle) {
+      return OWNERS.get(handle) ?? null;
+    }
+  };
+  var POSE_RENDERER_OF = PoseRendererRules.poseRendererOf;
   var MAX_PARTS = 16;
   var POSE_WIDTH = MAX_PARTS * 3;
   var OVERRIDE_WIDTH = MAX_PARTS * 2;
+  var OWNERS = /* @__PURE__ */ new WeakMap();
 
   // modules/rendering/vector-renderer.js
+  var VectorRendererRules = class _VectorRendererRules {
+    static vertexShader(posed) {
+      return `attribute vec2 a_position; attribute vec2 a_uv; attribute vec4 a_color; attribute vec4 a_paint; attribute vec4 a_radial; attribute vec4 a_rect; attribute float a_depth;
+uniform mat3 u_projection; ${VECTOR_FRAGMENT_VARYINGS}${posed ? " varying highp vec2 v_position;" : ""}
+${posed ? POSE_PROGRAM_FUNCTIONS : ""}
+void main(){vec2 position=a_position;vec4 color=a_color;vec4 paint=a_paint;vec4 radial=a_radial;vec4 rect=a_rect;
+${posed ? POSED_CORNER : ""}
+vec3 p=u_projection*vec3(position,1.0);gl_Position=vec4(p.xy,a_depth,1.0);${posed ? "v_position=position;" : ""}v_uv=a_uv;v_color=color;v_paint=paint;v_radial=radial;v_rect=rect;}`;
+    }
+    static finite(n, label) {
+      if (!Number.isFinite(n)) {
+        throw new TypeError(`${label} must be finite`);
+      }
+    }
+    static rgba(value) {
+      return CLAMP_RGBA(value, "VectorRenderer paint");
+    }
+    static point(m, x, y) {
+      return {
+        x: m[0] * x + m[2] * y + m[4],
+        y: m[1] * x + m[3] * y + m[5]
+      };
+    }
+    /** compose() into `out` (six values, not aliasing `a` or `b`). */
+    static composeInto(a, b, out) {
+      const A0 = a[0], A1 = a[1], A2 = a[2], A3 = a[3], A4 = a[4], A5 = a[5];
+      out[0] = A0 * b[0] + A2 * b[1];
+      out[1] = A1 * b[0] + A3 * b[1];
+      out[2] = A0 * b[2] + A2 * b[3];
+      out[3] = A1 * b[2] + A3 * b[3];
+      out[4] = A0 * b[4] + A2 * b[5] + A4;
+      out[5] = A1 * b[4] + A3 * b[5] + A5;
+      return out;
+    }
+    static compose(a, b) {
+      return [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5]
+      ];
+    }
+    static growFloat64(array, required) {
+      const NEXT = new Float64Array(Math.max(required, array.length * 2));
+      NEXT.set(array);
+      return NEXT;
+    }
+    /** x of edge `edge` (an edge row index) at height `y`; the same expression as the former object form. */
+    static edgeXAt(edges, edge, y) {
+      const AT = edge * EDGE_FLOATS, AX = edges[AT], AY = edges[AT + 1];
+      return AX + (edges[AT + 2] - AX) * (y - AY) / (edges[AT + 3] - AY);
+    }
+    /**
+     * Stable merge sort of `count` edge indices in `order` by their min y, using `scratch` of the same length. A stable sort
+     * gives the same order as the former stable Array.prototype.sort with the comparator `a.minY - b.minY`.
+     */
+    static sortEdgesByMinY(order, scratch, count, edges) {
+      let source = order, target = scratch;
+      for (let width = 1; width < count; width *= 2) {
+        for (let start = 0; start < count; start += width * 2) {
+          const MIDDLE = Math.min(start + width, count), END = Math.min(start + width * 2, count);
+          let left = start, right = MIDDLE, at = start;
+          while (left < MIDDLE && right < END) {
+            if (edges[source[right] * EDGE_FLOATS + 5] < edges[source[left] * EDGE_FLOATS + 5]) {
+              target[at++] = source[right++];
+            } else {
+              target[at++] = source[left++];
+            }
+          }
+          while (left < MIDDLE) {
+            target[at++] = source[left++];
+          }
+          while (right < END) {
+            target[at++] = source[right++];
+          }
+        }
+        const SWAP = source;
+        source = target;
+        target = SWAP;
+      }
+      if (source !== order) {
+        for (let i = 0; i < count; i++) {
+          order[i] = source[i];
+        }
+      }
+    }
+    /**
+     * Stable ascending merge sort of the first `count` values of `values` using `scratch` of the same length. Being
+     * stable it keeps +0 and -0 in their original order, exactly as the former Array.prototype.sort with `a - b`.
+     */
+    static sortValues(values, scratch, count) {
+      let source = values, target = scratch;
+      for (let width = 1; width < count; width *= 2) {
+        for (let start = 0; start < count; start += width * 2) {
+          const MIDDLE = Math.min(start + width, count), END = Math.min(start + width * 2, count);
+          let left = start, right = MIDDLE, at = start;
+          while (left < MIDDLE && right < END) {
+            target[at++] = source[right] < source[left] ? source[right++] : source[left++];
+          }
+          while (left < MIDDLE) {
+            target[at++] = source[left++];
+          }
+          while (right < END) {
+            target[at++] = source[right++];
+          }
+        }
+        const SWAP = source;
+        source = target;
+        target = SWAP;
+      }
+      if (source !== values) {
+        for (let i = 0; i < count; i++) {
+          values[i] = source[i];
+        }
+      }
+    }
+    /**
+     * Scanline tessellation of `contours` (arrays of {x, y}) into triangles written to `TESSELLATION.out` as x, y pairs;
+     * returns the vertex count. The output buffer is reused by the next call, so callers consume it first.
+     */
+    static tessellate(contours, rule) {
+      const T = TESSELLATION;
+      let edges = T.edges, ys = T.ys, edgeCount = 0, yCount = 0;
+      for (let c = 0; c < contours.length; c++) {
+        const CONTOUR = contours[c];
+        if (CONTOUR.length < 3) {
+          continue;
+        }
+        for (let i = 0; i < CONTOUR.length; i++) {
+          const A = CONTOUR[i], B = CONTOUR[(i + 1) % CONTOUR.length];
+          if (Math.abs(A.y - B.y) < 1e-9) {
+            continue;
+          }
+          if ((edgeCount + 1) * EDGE_FLOATS > edges.length) {
+            edges = T.edges = _VectorRendererRules.growFloat64(edges, (edgeCount + 1) * EDGE_FLOATS);
+          }
+          if (yCount + 2 > ys.length) {
+            ys = T.ys = _VectorRendererRules.growFloat64(ys, yCount + 2);
+            T.ySortScratch = new Float64Array(ys.length);
+          }
+          const AT = edgeCount++ * EDGE_FLOATS;
+          edges[AT] = A.x;
+          edges[AT + 1] = A.y;
+          edges[AT + 2] = B.x;
+          edges[AT + 3] = B.y;
+          edges[AT + 4] = B.y > A.y ? 1 : -1;
+          edges[AT + 5] = Math.min(A.y, B.y);
+          edges[AT + 6] = Math.max(A.y, B.y);
+          ys[yCount++] = A.y;
+          ys[yCount++] = B.y;
+        }
+      }
+      _VectorRendererRules.sortValues(ys, T.ySortScratch, yCount);
+      let levelCount = 0;
+      for (let i = 0; i < yCount; i++) {
+        const Y = ys[i];
+        if (!levelCount || Y - ys[levelCount - 1] > 1e-8) {
+          ys[levelCount++] = Y;
+        }
+      }
+      if (edgeCount > T.starts.length) {
+        T.starts = new Int32Array(Math.max(edgeCount, T.starts.length * 2));
+        T.sortScratch = new Int32Array(T.starts.length);
+        T.keys = new Float64Array(T.starts.length);
+      }
+      const STARTS = T.starts, ACTIVE = T.active, KEYS = T.keys;
+      for (let i = 0; i < edgeCount; i++) {
+        STARTS[i] = i;
+      }
+      _VectorRendererRules.sortEdgesByMinY(STARTS, T.sortScratch, edgeCount, edges);
+      ACTIVE.length = 0;
+      let out = T.out, outFloats = 0, nextStart = 0;
+      const EVEN_ODD = rule === "evenodd";
+      for (let band = 0; band + 1 < levelCount; band++) {
+        const Y0 = ys[band], Y1 = ys[band + 1], YM = (Y0 + Y1) / 2;
+        if (Y1 - Y0 < 1e-8) {
+          continue;
+        }
+        while (nextStart < edgeCount && edges[STARTS[nextStart] * EDGE_FLOATS + 5] < YM) {
+          ACTIVE.push(STARTS[nextStart++]);
+        }
+        for (let i = ACTIVE.length - 1; i >= 0; i--) {
+          if (edges[ACTIVE[i] * EDGE_FLOATS + 6] <= YM) {
+            ACTIVE[i] = ACTIVE[ACTIVE.length - 1];
+            ACTIVE.pop();
+          }
+        }
+        for (let i = 0; i < ACTIVE.length; i++) {
+          KEYS[ACTIVE[i]] = _VectorRendererRules.edgeXAt(edges, ACTIVE[i], YM);
+        }
+        for (let i = 1; i < ACTIVE.length; i++) {
+          const EDGE = ACTIVE[i], KEY = KEYS[EDGE];
+          let j = i - 1;
+          while (j >= 0 && KEYS[ACTIVE[j]] - KEY > 0) {
+            ACTIVE[j + 1] = ACTIVE[j];
+            j--;
+          }
+          ACTIVE[j + 1] = EDGE;
+        }
+        let winding = 0;
+        let inside = false;
+        let left = -1;
+        for (let i = 0; i < ACTIVE.length; i++) {
+          const EDGE = ACTIVE[i];
+          const BEFORE = EVEN_ODD ? inside : winding !== 0;
+          if (EVEN_ODD) {
+            inside = !inside;
+          } else {
+            winding += edges[EDGE * EDGE_FLOATS + 4];
+          }
+          const AFTER = EVEN_ODD ? inside : winding !== 0;
+          if (!BEFORE && AFTER) {
+            left = EDGE;
+          } else if (BEFORE && !AFTER && left >= 0) {
+            if (outFloats + 12 > out.length) {
+              out = T.out = _VectorRendererRules.growFloat64(out, outFloats + 12);
+            }
+            const AX = _VectorRendererRules.edgeXAt(edges, left, Y0), BX = _VectorRendererRules.edgeXAt(edges, EDGE, Y0), CX = _VectorRendererRules.edgeXAt(edges, EDGE, Y1), DX = _VectorRendererRules.edgeXAt(edges, left, Y1);
+            out[outFloats] = AX;
+            out[outFloats + 1] = Y0;
+            out[outFloats + 2] = BX;
+            out[outFloats + 3] = Y0;
+            out[outFloats + 4] = CX;
+            out[outFloats + 5] = Y1;
+            out[outFloats + 6] = AX;
+            out[outFloats + 7] = Y0;
+            out[outFloats + 8] = CX;
+            out[outFloats + 9] = Y1;
+            out[outFloats + 10] = DX;
+            out[outFloats + 11] = Y1;
+            outFloats += 12;
+            left = -1;
+          }
+        }
+      }
+      ACTIVE.length = 0;
+      return outFloats / 2;
+    }
+    static clipContour(points, rule) {
+      if (rule !== "nonzero" && rule !== "evenodd") {
+        throw new TypeError("clip rule must be nonzero or evenodd");
+      }
+      if (!(points instanceof Float32Array) && !(points instanceof Float64Array) && !Array.isArray(points)) {
+        throw new TypeError("Clip contour must be a flat numeric array of x/y pairs");
+      }
+      if (points.length % 2) {
+        throw new RangeError("Clip contour needs x/y pairs");
+      }
+      const FLAT = Float32Array.from(points);
+      if (FLAT.some((value) => !Number.isFinite(value))) {
+        throw new TypeError("Clip contour coordinates must be finite");
+      }
+      const COUNT = FLAT.length / 2;
+      if (COUNT > 256) {
+        throw new RangeError("Retained clip contours support at most 256 authored points");
+      }
+      let end = COUNT;
+      if (COUNT > 3 && FLAT[0] === FLAT[(COUNT - 1) * 2] && FLAT[1] === FLAT[(COUNT - 1) * 2 + 1]) {
+        end--;
+      }
+      if (end < 3) {
+        throw new RangeError("Clip contour requires at least three distinct points");
+      }
+      const CONTOUR = Array.from(
+        {
+          length: end
+        },
+        (_, i) => ({
+          x: FLAT[i * 2],
+          y: FLAT[i * 2 + 1]
+        })
+      );
+      for (let i = 0; i < end; i++) {
+        const A = CONTOUR[i], B = CONTOUR[(i + 1) % end];
+        if (A.x === B.x && A.y === B.y) {
+          throw new RangeError("Clip contour cannot contain consecutive duplicate points");
+        }
+      }
+      const ORIENT = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x), ON = (a, b, p) => Math.abs(ORIENT(a, b, p)) < 1e-9 && p.x >= Math.min(a.x, b.x) - 1e-9 && p.x <= Math.max(a.x, b.x) + 1e-9 && p.y >= Math.min(a.y, b.y) - 1e-9 && p.y <= Math.max(a.y, b.y) + 1e-9;
+      for (let i = 0; i < end; i++) {
+        for (let j = i + 1; j < end; j++) {
+          if (j === i + 1 || i === 0 && j === end - 1) {
+            continue;
+          }
+          const A = CONTOUR[i], B = CONTOUR[(i + 1) % end], C = CONTOUR[j], D = CONTOUR[(j + 1) % end], O1 = ORIENT(A, B, C), O2 = ORIENT(A, B, D), O3 = ORIENT(C, D, A), O4 = ORIENT(C, D, B);
+          if (O1 * O2 < 0 && O3 * O4 < 0 || ON(A, B, C) || ON(A, B, D) || ON(C, D, A) || ON(C, D, B)) {
+            throw new RangeError("Retained clip contours must be simple and non-self-intersecting");
+          }
+        }
+      }
+      let area = 0;
+      for (let i = 0; i < end; i++) {
+        const A = CONTOUR[i], B = CONTOUR[(i + 1) % end];
+        area += A.x * B.y - B.x * A.y;
+      }
+      if (Math.abs(area) < 1e-9) {
+        throw new RangeError("Clip contour area must be nonzero");
+      }
+      const VERTEX_COUNT = _VectorRendererRules.tessellate([CONTOUR], rule);
+      if (!VERTEX_COUNT) {
+        throw new RangeError("Clip contour could not be tessellated");
+      }
+      if (VERTEX_COUNT / 3 > 16384) {
+        throw new RangeError("Retained clip tessellation exceeds 16384 triangles");
+      }
+      return {
+        flat: FLAT,
+        triangles: new Float32Array(TESSELLATION.out.subarray(0, VERTEX_COUNT * 2))
+      };
+    }
+    static convexContour(contour) {
+      let sign = 0;
+      for (let i = 0; i < contour.length; i++) {
+        const A = contour[i], B = contour[(i + 1) % contour.length], C = contour[(i + 2) % contour.length], CROSS = (B.x - A.x) * (C.y - B.y) - (B.y - A.y) * (C.x - B.x);
+        if (Math.abs(CROSS) < 1e-8) {
+          continue;
+        }
+        const NEXT = Math.sign(CROSS);
+        if (sign && NEXT !== sign) {
+          return false;
+        }
+        sign = NEXT;
+      }
+      return sign !== 0;
+    }
+  };
   var VECTOR_RENDERER_ATLAS_REGIONS = Object.freeze([Object.freeze({ width: 1, height: 1 })]);
   var IDENTITY2 = Object.freeze([1, 0, 0, 1, 0, 0]);
   var EMPTY_OPTIONS = Object.freeze({});
@@ -2818,16 +3559,8 @@ poseEval(int(a_rect.w+0.5),int(a_rect.z+0.5),row0,row1,pose);
 vec2 q=vec2(dot(row0.xy,a_position)+row0.z,dot(row1.xy,a_position)+row1.z);
 position=vec2(a_radial.x*q.x+a_radial.z*q.y+a_rect.x,a_radial.y*q.x+a_radial.w*q.y+a_rect.y);
 color.a*=pose.z;paint.z=0.0;radial=vec4(0.0);rect=vec4(0.0);}`;
-  function vertexShader(posed) {
-    return `attribute vec2 a_position; attribute vec2 a_uv; attribute vec4 a_color; attribute vec4 a_paint; attribute vec4 a_radial; attribute vec4 a_rect; attribute float a_depth;
-uniform mat3 u_projection; ${VECTOR_FRAGMENT_VARYINGS}${posed ? " varying highp vec2 v_position;" : ""}
-${posed ? POSE_PROGRAM_FUNCTIONS : ""}
-void main(){vec2 position=a_position;vec4 color=a_color;vec4 paint=a_paint;vec4 radial=a_radial;vec4 rect=a_rect;
-${posed ? POSED_CORNER : ""}
-vec3 p=u_projection*vec3(position,1.0);gl_Position=vec4(p.xy,a_depth,1.0);${posed ? "v_position=position;" : ""}v_uv=a_uv;v_color=color;v_paint=paint;v_radial=radial;v_rect=rect;}`;
-  }
-  var VERTEX2 = vertexShader(false);
-  var FRAGMENT3 = vectorFragmentShader(0);
+  var VERTEX2 = VectorRendererRules.vertexShader(false);
+  var FRAGMENT3 = VECTOR_FRAGMENT_SHADER(0);
   var GROUP_FRAGMENT = `precision mediump float; uniform sampler2D u_texture;uniform float u_depthWrite;
 ${VECTOR_FRAGMENT_VARYINGS}
 void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
@@ -2843,6 +3576,65 @@ void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
     keys: new Float64Array(64),
     out: new Float64Array(12 * 64)
   };
+
+  // modules/rendering/paint-regions.js
+  var PaintRegions = class _PaintRegions {
+    static validatePaintRegionName(name) {
+      if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(name)) {
+        throw new TypeError("A paint region requires a stable name");
+      }
+      return name;
+    }
+    static validatePaintRegionData(data, vertexCount, indices) {
+      if (data === void 0) {
+        return;
+      }
+      if (!data || Object.keys(data).length !== 2 || !Array.isArray(data.names) || !data.names.length || data.names.length > MAX_PAINT_REGIONS || new Set(data.names).size !== data.names.length || !(data.indices instanceof Uint16Array) || data.indices.length !== vertexCount) {
+        throw new TypeError("Named paint regions require 1..8 unique names and one Uint16 index per vertex");
+      }
+      data.names.forEach(_PaintRegions.validatePaintRegionName);
+      if (data.indices.some((index) => index > data.names.length)) {
+        throw new RangeError("Vertex paint region index exceeds its names");
+      }
+      for (let offset = 0; offset < (indices?.length ?? vertexCount); offset += 3) {
+        const A = data.indices[indices?.[offset] ?? offset], B = data.indices[indices?.[offset + 1] ?? offset + 1], C = data.indices[indices?.[offset + 2] ?? offset + 2];
+        if (A !== B || A !== C) {
+          throw new TypeError("A painted triangle must belong to one region");
+        }
+      }
+    }
+    // RGB replacement only: original vertex alpha and all later tint/opacity/flash stages survive.
+    static packPaintRegions(names, overrides, output) {
+      output.fill(0);
+      if (overrides === null || overrides === void 0) {
+        return output;
+      }
+      if (typeof overrides !== "object" || Array.isArray(overrides)) {
+        throw new TypeError("paintRegions must be a name-to-RGB object or null");
+      }
+      for (const NAME in overrides) {
+        if (!Object.hasOwn(overrides, NAME)) {
+          continue;
+        }
+        const RGB = overrides[NAME];
+        const INDEX = names.indexOf(NAME);
+        if (INDEX < 0) {
+          throw new TypeError("Unknown paint region: " + NAME);
+        }
+        if (!(Array.isArray(RGB) || RGB instanceof Float32Array) || RGB.length !== 3 || !Number.isFinite(RGB[0]) || RGB[0] < 0 || !Number.isFinite(RGB[1]) || RGB[1] < 0 || !Number.isFinite(RGB[2]) || RGB[2] < 0) {
+          throw new RangeError("Paint region RGB must contain three finite channels >= 0");
+        }
+        const AT = (INDEX + 1) * 4;
+        output.set(RGB, AT);
+        output[AT + 3] = 1;
+      }
+      return output;
+    }
+  };
+  var VALIDATE_PAINT_REGION_NAME = PaintRegions.validatePaintRegionName;
+  var VALIDATE_PAINT_REGION_DATA = PaintRegions.validatePaintRegionData;
+  var PACK_PAINT_REGIONS = PaintRegions.packPaintRegions;
+  var MAX_PAINT_REGIONS = 8;
 
   // modules/rendering/ordered-triangles.js
   var NO_MORPH = Object.freeze([0, 0]);
@@ -2891,11 +3683,182 @@ float w=meta.x<0.5?projected.z:1.0;gl_Position=vec4(projected.xy,(params.w+partD
 }`;
 
   // modules/rendering/yarn-material-record.js
+  var YarnMaterialRecord = class {
+    /** The five vec4 the fragment shader reads for one surface: bounds, effect0..effect3. */
+    static materialRecord(style, bounds, contourLength) {
+      const YARN = style.kind === "yarn";
+      const STITCH_PATTERN = style.pattern !== false;
+      const EFFECT0 = YARN ? [style.seed, style.stitchWidth, style.stitchHeight, (STITCH_PATTERN ? 1 : -1) * style.thickness] : [style.seed, style.periodMs, style.frequency, 0];
+      const EFFECT1 = YARN ? [style.irregularity, style.contrast, style.edgeSpacing, style.edgeWidth] : [style.amplitude, 0, style.echoWidth, style.echoOpacity];
+      const EFFECT2 = YARN ? [style.fiberSpacing ?? 4, style.fiberLength, style.fiberWidth, style.fiberOpacity] : [style.hatchWidth, style.hatchOpacity, style.hatchAngle, style.hatchSpacing];
+      const EFFECT3 = YARN ? [
+        style.fiber === false ? 0 : style.fiberMax,
+        contourLength,
+        style.curved === false ? 0 : 1,
+        style.edgeRelief * (style.detail ? 0.3 : 1)
+      ] : [0, 0, 0, 0];
+      return Float32Array.from([...bounds, ...EFFECT0, ...EFFECT1, ...EFFECT2, ...EFFECT3]);
+    }
+  };
+  var MATERIAL_RECORD = YarnMaterialRecord.materialRecord;
   var MATERIAL_KIND = Object.freeze({ none: 0, yarnFill: 1, yarnEdge: 2, sketchFill: 3, sketchEdge: 4 });
+  var MAX_MATERIAL_SURFACES = 16;
 
   // modules/rendering/yarn-material.js
+  var YarnMaterial = class _YarnMaterial {
+    #stitchFieldCache = null;
+    static stitchSegmentDistance(px, py, a, b) {
+      const DX = b[0] - a[0], DY = b[1] - a[1];
+      const T = Math.max(0, Math.min(1, ((px - a[0]) * DX + (py - a[1]) * DY) / Math.max(DX * DX + DY * DY, 1e-6)));
+      return Math.hypot(px - (a[0] + DX * T), py - (a[1] + DY * T));
+    }
+    // A cubic is measured as the five-segment polyline the shader used before the field.
+    static stitchPolyline([a, b, c, d]) {
+      const POINTS = [a];
+      for (let i = 1; i <= 5; i++) {
+        const T = i * 0.2, S = 1 - T;
+        POINTS.push([
+          S * S * S * a[0] + 3 * S * S * T * b[0] + 3 * S * T * T * c[0] + T * T * T * d[0],
+          S * S * S * a[1] + 3 * S * S * T * b[1] + 3 * S * T * T * c[1] + T * T * T * d[1]
+        ]);
+      }
+      return POINTS;
+    }
+    static stitchPolylineDistance(points, px, py) {
+      let best = Infinity;
+      for (let i = 1; i < points.length; i++) {
+        best = Math.min(best, _YarnMaterial.stitchSegmentDistance(px, py, points[i - 1], points[i]));
+      }
+      return best;
+    }
+    stitchFieldPixels = () => {
+      if (this.#stitchFieldCache) {
+        return this.#stitchFieldCache;
+      }
+      const N = STITCH_FIELD_SIZE;
+      const LEFT = _YarnMaterial.stitchPolyline(STITCH_STRANDS.left), RIGHT = _YarnMaterial.stitchPolyline(STITCH_STRANDS.right), UNDER = _YarnMaterial.stitchPolyline(STITCH_STRANDS.under);
+      const PACK = (distance) => Math.round(Math.min(1, distance / STITCH_FIELD_MAX_DISTANCE) * 255);
+      const DATA = new Uint8Array(N * N * 4);
+      for (let j = 0; j < N; j++) {
+        for (let i = 0; i < N; i++) {
+          const QX = -STITCH_FIELD_EXTENT + (i + 0.5) / N * STITCH_FIELD_EXTENT * 2, QY = -STITCH_FIELD_EXTENT + (j + 0.5) / N * STITCH_FIELD_EXTENT * 2;
+          const AT = (j * N + i) * 4;
+          DATA[AT] = PACK(
+            Math.min(
+              _YarnMaterial.stitchPolylineDistance(LEFT, QX, QY),
+              _YarnMaterial.stitchPolylineDistance(RIGHT, QX, QY)
+            )
+          );
+          DATA[AT + 1] = PACK(_YarnMaterial.stitchPolylineDistance(UNDER, QX, QY));
+          DATA[AT + 2] = PACK(
+            Math.min(
+              _YarnMaterial.stitchSegmentDistance(QX, QY, STITCH_TWISTS[0][0], STITCH_TWISTS[0][1]),
+              _YarnMaterial.stitchSegmentDistance(QX, QY, STITCH_TWISTS[1][0], STITCH_TWISTS[1][1])
+            )
+          );
+          DATA[AT + 3] = 255;
+        }
+      }
+      this.#stitchFieldCache = DATA;
+      return DATA;
+    };
+    /**
+     * Fragment shader of a mesh whose vertices carry materials. v_color already holds the instance tint, alpha, flash and
+     * part opacity, premultiplied, exactly as for ordinary meshes; a vertex of kind 0 outputs it unchanged.
+     */
+    static materialFragment(maxPlanes, clipped, surfaceCount) {
+      const PLANES = clipped ? `varying vec2 v_position; uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;` : "";
+      const CLIP = clipped ? `for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}` : "";
+      return `precision mediump float;
+varying vec4 v_color; varying vec2 v_local; varying vec4 v_material; varying highp float v_time;
+uniform vec4 u_materials[${surfaceCount * 5}]; uniform sampler2D u_stitchField;
+${PLANES}
+vec4 surfaceBounds; vec4 surfaceEffect0; vec4 surfaceEffect1; vec4 surfaceEffect2; vec4 surfaceEffect3;
+#define u_bounds surfaceBounds
+#define u_effect0 surfaceEffect0
+#define u_effect1 surfaceEffect1
+#define u_effect2 surfaceEffect2
+#define u_effect3 surfaceEffect3
+${HELPERS}
+${YARN_FRAGMENT_BODY}
+${SKETCH_FRAGMENT_BODY}
+void main() {
+  ${CLIP}
+  int kind = int(v_material.x + 0.5);
+  if (kind == 0) {
+    gl_FragColor = v_color;
+    return;
+  }
+  float alpha = v_color.a;
+  if (alpha <= 0.0001) discard;
+  // The surface constants are read once; the shading code below uses them dozens of times.
+  int base = int(v_material.y + 0.5) * 5;
+  surfaceBounds = u_materials[base];
+  surfaceEffect0 = u_materials[base + 1];
+  surfaceEffect1 = u_materials[base + 2];
+  surfaceEffect2 = u_materials[base + 3];
+  surfaceEffect3 = u_materials[base + 4];
+  vec3 rgb = v_color.rgb / alpha;
+  if (kind == 1) {
+    rgb = shadeYarnFill(rgb);
+    gl_FragColor = vec4(rgb * alpha, alpha);
+  } else if (kind == 2) {
+    shadeYarnEdge(rgb, alpha);
+  } else if (kind == 3) {
+    rgb = shadeSketchFill(rgb);
+    gl_FragColor = vec4(rgb * alpha, alpha);
+  } else {
+    shadeSketchEdge(rgb, alpha);
+  }
+}`;
+    }
+  };
+  var STITCH_CACHE = new YarnMaterial();
+  var STITCH_FIELD_PIXELS = STITCH_CACHE.stitchFieldPixels;
+  var MATERIAL_FRAGMENT = YarnMaterial.materialFragment;
+  var STITCH_FIELD_SIZE = 256;
   var STITCH_FIELD_EXTENT = 0.8;
   var STITCH_FIELD_MAX_DISTANCE = 0.25;
+  var STITCH_STRANDS = {
+    left: [
+      [-0.34, -0.36],
+      [-0.32, -0.06],
+      [-0.18, 0.17],
+      [-0.025, 0.34]
+    ],
+    right: [
+      [0.34, -0.36],
+      [0.32, -0.06],
+      [0.18, 0.17],
+      [0.025, 0.34]
+    ],
+    under: [
+      [-0.48, -0.46],
+      [-0.22, -0.57],
+      [0.22, -0.57],
+      [0.48, -0.46]
+    ]
+  };
+  var STITCH_TWISTS = [
+    [
+      [-0.32, -0.12],
+      [-0.16, -0.13]
+    ],
+    [
+      [0.22, 0.18],
+      [0.37, 0.08]
+    ]
+  ];
+  var HELPERS = `float hashCell(vec2 cell, float salt) {
+  return fract(sin(dot(cell, vec2(127.1, 311.7)) + u_effect0.x * 74.7 + salt * 19.19) * 43758.5453);
+}
+float lineMask(float distanceToLine, float width) {
+  float aa = max(width * 0.16, 0.025);
+  return 1.0 - smoothstep(max(0.0, width * 0.5 - aa), width * 0.5 + aa, distanceToLine);
+}
+vec3 tintTo(vec3 base, float amount) {
+  return amount < 0.0 ? mix(base, vec3(0.0), -amount) : mix(base, vec3(1.0), amount);
+}`;
   var YARN_FRAGMENT_BODY = `
 vec3 shadeYarnFill(vec3 base) {
   float stitchWidth = abs(u_effect0.y), stitchHeight = u_effect0.z;
@@ -2975,6 +3938,24 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
   float outAlpha=alpha*coverage;
   gl_FragColor=vec4(rgb*outAlpha,outAlpha);
 }`;
+  var SKETCH_FRAGMENT_BODY = `
+vec3 shadeSketchFill(vec3 base) {
+  float angle=u_effect2.z, spacing=max(u_effect2.w,0.001);
+  vec2 direction=vec2(cos(angle),sin(angle));
+  float phase=dot(v_local,direction)/spacing + hashCell(vec2(u_effect0.x,0.0),31.0);
+  float distanceToHatch=abs(fract(phase)-0.5)*spacing;
+  float hatch=lineMask(distanceToHatch,u_effect2.x)*u_effect2.y;
+  return mix(base,tintTo(base,-0.48),hatch);
+}
+void shadeSketchEdge(inout vec3 rgb, float alpha) {
+  float phase=mod(v_time,max(u_effect0.y,16.0))/max(u_effect0.y,16.0)*6.2831853;
+  float wobble=sin(v_material.z*u_effect0.z*6.2831853+phase+u_effect0.x)*u_effect1.x;
+  float echo=lineMask(abs(v_material.w-wobble),u_effect1.z)*u_effect1.w;
+  if(echo<0.012)discard;
+  rgb=mix(rgb,tintTo(rgb,-0.52),echo);
+  float outAlpha=alpha*echo;
+  gl_FragColor=vec4(rgb*outAlpha,outAlpha);
+}`;
 
   // modules/rendering/mesh-renderer.js
   var IDENTITY3 = Object.freeze([1, 0, 0, 1, 0, 0]);
@@ -3001,7 +3982,218 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
   var WORLD_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...WORLD_INSTANCE_UNIFORMS, "i_extra"]);
 
   // modules/rendering/vector-context.js
+  var VectorContextRules = class _VectorContextRules {
+    static composeTransform(a, b) {
+      return [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5]
+      ];
+    }
+    static transformedPoint(matrix, x, y) {
+      return [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
+    }
+    static isFullArc(start, end, ccw) {
+      let sweep = end - start;
+      if (!ccw) {
+        if (sweep >= TAU) {
+          return true;
+        }
+        while (sweep < 0) {
+          sweep += TAU;
+        }
+      } else {
+        if (sweep <= -TAU) {
+          return true;
+        }
+        while (sweep > 0) {
+          sweep -= TAU;
+        }
+      }
+      return Math.abs(sweep) >= TAU;
+    }
+    static clamp(value, min = 0, max = 1) {
+      return Math.max(min, Math.min(max, value));
+    }
+    static finite(value, name) {
+      if (!Number.isFinite(value)) {
+        throw new TypeError(`${name} must be finite`);
+      }
+    }
+    static cacheColor(key, rgbaValue) {
+      if (typeof key === "string") {
+        if (COLOR_CACHE.size >= 512) {
+          COLOR_CACHE.clear();
+        }
+        COLOR_CACHE.set(key, rgbaValue);
+      }
+      return rgbaValue.slice();
+    }
+    /** Throws as normalizeColor does for an invalid paint; a cached CSS colour string is accepted without a copy. */
+    static validateColor(value) {
+      if (typeof value !== "string" || !COLOR_CACHE.has(value)) {
+        _VectorContextRules.normalizeColor(value);
+      }
+    }
+    static normalizeColor(value) {
+      if (typeof value === "string") {
+        const HIT = COLOR_CACHE.get(value);
+        if (HIT) {
+          return HIT.slice();
+        }
+      }
+      if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+        if (value.length !== 4) {
+          throw new TypeError("RGBA paint must have four channels");
+        }
+        const OUT = Array.from(value);
+        if (OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0)) {
+          throw new RangeError(
+            "RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and a finite alpha"
+          );
+        }
+        OUT[3] = CLAMP_ALPHA(OUT[3], "normalizeColor");
+        return OUT;
+      }
+      let text = String(value ?? "black").trim().toLowerCase();
+      text = NAMED[text] ?? text;
+      if (text === "currentcolor" && typeof getComputedStyle === "function") {
+        text = getComputedStyle(document.documentElement).color;
+      }
+      if (text[0] === "#") {
+        let hex = text.slice(1);
+        if (!/^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(hex)) {
+          throw new TypeError(`Invalid CSS color: ${value}`);
+        }
+        if (hex.length < 5) {
+          hex = [...hex].map((c) => c + c).join("");
+        }
+        return _VectorContextRules.cacheColor(value, [
+          parseInt(hex.slice(0, 2), 16) / 255,
+          parseInt(hex.slice(2, 4), 16) / 255,
+          parseInt(hex.slice(4, 6), 16) / 255,
+          hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1
+        ]);
+      }
+      const RGB = text.match(/^rgba?\((.*)\)$/);
+      if (RGB) {
+        const FIELDS2 = RGB[1].trim().replace(/\s*\/\s*/, " ").split(/[\s,]+/).filter(Boolean);
+        if (FIELDS2.length < 3 || FIELDS2.length > 4) {
+          throw new TypeError(`Invalid CSS color: ${value}`);
+        }
+        const CHANNEL = (s) => _VectorContextRules.clamp(s.endsWith("%") ? parseFloat(s) / 100 : parseFloat(s) / 255);
+        const ALPHA = FIELDS2[3] === void 0 ? 1 : _VectorContextRules.clamp(
+          FIELDS2[3].endsWith("%") ? parseFloat(FIELDS2[3]) / 100 : parseFloat(FIELDS2[3])
+        );
+        const OUT = [...FIELDS2.slice(0, 3).map(CHANNEL), ALPHA];
+        if (OUT.some(Number.isNaN)) {
+          throw new TypeError(`Invalid CSS color: ${value}`);
+        }
+        return _VectorContextRules.cacheColor(value, OUT);
+      }
+      const HSL = text.match(/^hsla?\((.*)\)$/);
+      if (HSL) {
+        const FIELDS2 = HSL[1].trim().replace(/\s*\/\s*/, " ").split(/[\s,]+/).filter(Boolean);
+        if (FIELDS2.length < 3 || FIELDS2.length > 4) {
+          throw new TypeError(`Invalid CSS color: ${value}`);
+        }
+        const H = (parseFloat(FIELDS2[0]) % 360 + 360) % 360 / 360, S = _VectorContextRules.clamp(parseFloat(FIELDS2[1]) / 100), L = _VectorContextRules.clamp(parseFloat(FIELDS2[2]) / 100), A = FIELDS2[3] === void 0 ? 1 : _VectorContextRules.clamp(
+          FIELDS2[3].endsWith("%") ? parseFloat(FIELDS2[3]) / 100 : parseFloat(FIELDS2[3])
+        );
+        const F = (n) => {
+          const K = (n + H * 12) % 12;
+          return L - S * Math.min(L, 1 - L) * Math.max(-1, Math.min(K - 3, 9 - K, 1));
+        };
+        return _VectorContextRules.cacheColor(value, [F(0), F(8), F(4), A]);
+      }
+      if (typeof document !== "undefined" && document.createElement && document.body) {
+        const PROBE = document.createElement("span");
+        PROBE.style.color = "";
+        PROBE.style.color = text;
+        if (PROBE.style.color) {
+          document.body.append(PROBE);
+          const RESOLVED = getComputedStyle(PROBE).color;
+          PROBE.remove();
+          if (RESOLVED !== text) {
+            return _VectorContextRules.normalizeColor(RESOLVED);
+          }
+        }
+      }
+      throw new TypeError(`Unsupported CSS color: ${value}`);
+    }
+    static transformed(matrix, x, y) {
+      return {
+        x: matrix[0] * x + matrix[2] * y + matrix[4],
+        y: matrix[1] * x + matrix[3] * y + matrix[5]
+      };
+    }
+    static invert(matrix) {
+      const D = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+      if (Math.abs(D) < 1e-15) {
+        return null;
+      }
+      return [
+        matrix[3] / D,
+        -matrix[1] / D,
+        -matrix[2] / D,
+        matrix[0] / D,
+        (matrix[2] * matrix[5] - matrix[3] * matrix[4]) / D,
+        (matrix[1] * matrix[4] - matrix[0] * matrix[5]) / D
+      ];
+    }
+    // Two gradients with the same kind and stops share one ramp texture, so a gradient built again every frame is not
+    // rasterized and uploaded again.
+    static rampKey(gradient) {
+      return (gradient instanceof LinearGradient ? "L" : "R") + gradient.stops.map((stop) => `${stop.offset}:${stop.color.join(",")}`).join(";");
+    }
+    /** Canvas-style product `outer · inner` of two six-value affine matrices. */
+    static composeAffine(outer, inner) {
+      return _VectorContextRules.composeAffineInto(outer, inner, new Array(6));
+    }
+    /** Writes `outer · inner` into `out` (six values) and returns it; `out` may not alias either input. */
+    static composeAffineInto(outer, inner, out) {
+      const A = inner[0], B = inner[1], C = inner[2], D = inner[3], E = inner[4], F = inner[5];
+      out[0] = outer[0] * A + outer[2] * B;
+      out[1] = outer[1] * A + outer[3] * B;
+      out[2] = outer[0] * C + outer[2] * D;
+      out[3] = outer[1] * C + outer[3] * D;
+      out[4] = outer[0] * E + outer[2] * F + outer[4];
+      out[5] = outer[1] * E + outer[3] * F + outer[5];
+      return out;
+    }
+    /** Throws `message` unless `values` has `length` finite numbers. */
+    static finiteValues(values, length, message) {
+      if (values.length !== length) {
+        throw new TypeError(message);
+      }
+      for (let i = 0; i < length; i++) {
+        if (!Number.isFinite(values[i])) {
+          throw new TypeError(message);
+        }
+      }
+    }
+    static unitDirections(sides, rotation) {
+      const KEY = `${sides}|${rotation}`;
+      let unit = PRIMITIVE_DIRECTIONS.get(KEY);
+      if (!unit) {
+        unit = Array.from(
+          {
+            length: sides
+          },
+          (_, i) => [Math.cos(rotation + i / sides * TAU), Math.sin(rotation + i / sides * TAU)]
+        );
+        PRIMITIVE_DIRECTIONS.set(KEY, unit);
+      }
+      return unit;
+    }
+  };
+  var NORMALIZE_COLOR = VectorContextRules.normalizeColor;
   var TAU = Math.PI * 2;
+  var MAX_LINEAR_GRADIENT_STOPS = 32;
+  var LINEAR_GRADIENT_SIZE = 1024;
   var SILHOUETTE_OFFSETS = Object.freeze(
     Array.from(
       {
@@ -3039,17 +4231,1775 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
     rebeccapurple: "#663399",
     transparent: "#00000000"
   });
+  var COLOR_CACHE = /* @__PURE__ */ new Map();
+  var LinearGradient = class {
+    constructor(matrix, x0, y0, x1, y1) {
+      for (const [NAME, VALUE] of Object.entries({
+        x0,
+        y0,
+        x1,
+        y1
+      })) {
+        VectorContextRules.finite(VALUE, NAME);
+      }
+      this.matrix = matrix.slice();
+      this.x0 = x0;
+      this.y0 = y0;
+      this.x1 = x1;
+      this.y1 = y1;
+      this.stops = [];
+      this.pixels = null;
+      this.revision = 0;
+    }
+    addColorStop(offset, value) {
+      if (!Number.isFinite(offset) || offset < 0 || offset > 1) {
+        throw new RangeError("Invalid gradient stop");
+      }
+      if (this.stops.length >= MAX_LINEAR_GRADIENT_STOPS) {
+        throw new RangeError(`Linear gradients support at most ${MAX_LINEAR_GRADIENT_STOPS} color stops`);
+      }
+      const STOP = {
+        offset,
+        color: VectorContextRules.normalizeColor(value),
+        order: this.stops.length
+      };
+      this.stops.push(STOP);
+      this.stops.sort((a, b) => a.offset - b.offset || a.order - b.order);
+      this.pixels = null;
+      this.revision++;
+    }
+    raster() {
+      if (this.pixels) {
+        return this.pixels;
+      }
+      const DATA = new Uint8Array(LINEAR_GRADIENT_SIZE * 4), STOPS = this.stops;
+      for (let i = 0; i < LINEAR_GRADIENT_SIZE; i++) {
+        const T = i / (LINEAR_GRADIENT_SIZE - 1);
+        let lo;
+        let hi;
+        let q;
+        if (!STOPS.length) {
+          lo = hi = {
+            color: [0, 0, 0, 0]
+          };
+          q = 0;
+        } else if (STOPS.length === 1 || T < STOPS[0].offset) {
+          lo = hi = STOPS[0];
+          q = 0;
+        } else {
+          let next = 0;
+          while (next < STOPS.length && T >= STOPS[next].offset) {
+            next++;
+          }
+          if (next === STOPS.length) {
+            lo = hi = STOPS.at(-1);
+            q = 0;
+          } else {
+            lo = STOPS[next - 1];
+            hi = STOPS[next];
+            q = (T - lo.offset) / (hi.offset - lo.offset);
+          }
+        }
+        const ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * q, AT = i * 4;
+        for (let k = 0; k < 3; k++) {
+          DATA[AT + k] = Math.min(255, Math.round((lo.color[k] + (hi.color[k] - lo.color[k]) * q) * ALPHA * 255));
+        }
+        DATA[AT + 3] = Math.round(ALPHA * 255);
+      }
+      this.pixels = DATA;
+      return DATA;
+    }
+  };
+  var PRIMITIVE_DIRECTIONS = /* @__PURE__ */ new Map();
+
+  // modules/rendering/mesh-coverage.js
+  var MeshCoverage = class _MeshCoverage {
+    /**
+     * Whether every visible triangle is covered by fully opaque triangles of its own part. Accepts the authored
+     * 11-float mesh geometry, before GPU upload. Select the actual expression/index variant used for the draw.
+     * This proves local-space coverage only; callers must also keep the draw and part opacity fully opaque.
+     * Morphs, shader materials, non-scaling strokes and exhausted proof budgets conservatively return false.
+     * Call outside a frame and cache the result for immutable geometry/variant pairs.
+     */
+    static hasOpaqueCoverage(geometry, { indexVariant = null } = {}) {
+      if (!(geometry?.vertices instanceof Float32Array) || geometry.vertices.length % 11 || geometry.strideFloats !== 11) {
+        throw new TypeError("Authored 11-float mesh geometry is required");
+      }
+      let indices = geometry.indices;
+      if (indexVariant !== null) {
+        indices = geometry.expressionIndices?.[indexVariant] ?? geometry.indexVariants?.[indexVariant];
+        if (!(indices instanceof Uint16Array)) {
+          throw new TypeError("A known mesh expression or index variant is required");
+        }
+      }
+      if (geometry.morphCount || geometry.nonScalingStroke || geometry.materials) {
+        return false;
+      }
+      const VERTICES = geometry.vertices, COUNT = indices?.length ?? VERTICES.length / 11, POINTS = _MeshCoverage.exactPoints(VERTICES), PARTS = /* @__PURE__ */ new Map();
+      if (!POINTS) {
+        return false;
+      }
+      let opaqueCount = 0;
+      let edgeTests = 0;
+      for (let offset = 0; offset < COUNT; offset += 3) {
+        const TRIANGLE = [];
+        let part = null;
+        let opaque = true;
+        let visible = false;
+        for (let corner = 0; corner < 3; corner++) {
+          const AT = (indices?.[offset + corner] ?? offset + corner) * 11, ALPHA = VERTICES[AT + 5], PART = VERTICES[AT + 10];
+          if (part !== null && part !== PART) {
+            return false;
+          }
+          part = PART;
+          opaque &&= ALPHA === 1;
+          visible ||= ALPHA > 0;
+          TRIANGLE.push(POINTS[AT / 11]);
+        }
+        const AREA = _MeshCoverage.turn(...TRIANGLE);
+        if (!visible || AREA === 0n) {
+          continue;
+        }
+        if (AREA < 0n) {
+          TRIANGLE.reverse();
+        }
+        let group = PARTS.get(part);
+        if (!group) {
+          group = { opaque: [], partial: [] };
+          PARTS.set(part, group);
+        }
+        const ENTRY = { polygon: TRIANGLE, bounds: _MeshCoverage.bounds(TRIANGLE), area: Math.abs(Number(AREA)) };
+        if (opaque) {
+          group.opaque.push(ENTRY);
+          opaqueCount++;
+        } else {
+          group.partial.push(ENTRY);
+        }
+      }
+      if (!opaqueCount) {
+        return false;
+      }
+      for (const GROUP of PARTS.values()) {
+        GROUP.opaque.sort((a, b) => b.area - a.area);
+        for (const PARTIAL of GROUP.partial) {
+          let pieces = [PARTIAL];
+          for (const OPAQUE of GROUP.opaque) {
+            if (++edgeTests > MAX_EDGE_TESTS) {
+              return false;
+            }
+            if (!_MeshCoverage.overlaps(PARTIAL.bounds, OPAQUE.bounds)) {
+              continue;
+            }
+            const NEXT = [];
+            for (const PIECE of pieces) {
+              if (!_MeshCoverage.overlaps(PIECE.bounds, OPAQUE.bounds)) {
+                NEXT.push(PIECE);
+                continue;
+              }
+              let inside = PIECE.polygon;
+              for (let edge = 0; edge < 3 && inside.length; edge++) {
+                edgeTests += inside.length;
+                if (edgeTests > MAX_EDGE_TESTS) {
+                  return false;
+                }
+                const [REMAINDER, OUTSIDE] = _MeshCoverage.split(
+                  inside,
+                  OPAQUE.polygon[edge],
+                  OPAQUE.polygon[(edge + 1) % 3]
+                );
+                if (_MeshCoverage.hasArea(OUTSIDE)) {
+                  NEXT.push({ polygon: OUTSIDE, bounds: _MeshCoverage.bounds(OUTSIDE) });
+                }
+                inside = REMAINDER;
+              }
+              if (NEXT.length > MAX_PIECES) {
+                return false;
+              }
+            }
+            pieces = NEXT;
+            if (!pieces.length) {
+              break;
+            }
+          }
+          if (pieces.length) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+    static bounds(polygon) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [NX, NY, DENOMINATOR] of polygon) {
+        const X = Number(NX) / Number(DENOMINATOR), Y = Number(NY) / Number(DENOMINATOR);
+        minX = Math.min(minX, X);
+        minY = Math.min(minY, Y);
+        maxX = Math.max(maxX, X);
+        maxY = Math.max(maxY, Y);
+      }
+      return [minX, minY, maxX, maxY];
+    }
+    static overlaps(a, b) {
+      return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+    }
+    // Float32 authored coordinates are dyadic rationals. A common power-of-two scale makes them integers, and
+    // homogeneous rational points keep every later line intersection exact. No area epsilon can erase a real hole.
+    static exactPoints(vertices) {
+      const WORDS = new Uint32Array(vertices.buffer, vertices.byteOffset, vertices.length);
+      let minExponent = Infinity;
+      let maxExponent = -Infinity;
+      for (let index = 0; index < WORDS.length; index += 11) {
+        for (let axis = 0; axis < 2; axis++) {
+          const WORD = WORDS[index + axis], BIASED = WORD >>> 23 & 255;
+          if (BIASED === 255) {
+            throw new TypeError("Mesh coordinates must be finite");
+          }
+          if (!(WORD & 2147483647)) {
+            continue;
+          }
+          const EXPONENT = BIASED ? BIASED - 150 : -149;
+          minExponent = Math.min(minExponent, EXPONENT);
+          maxExponent = Math.max(maxExponent, EXPONENT);
+        }
+      }
+      if (maxExponent - minExponent > 80) {
+        return null;
+      }
+      const INTEGER = (word) => {
+        if (!(word & 2147483647)) {
+          return 0n;
+        }
+        const BIASED = word >>> 23 & 255, EXPONENT = BIASED ? BIASED - 150 : -149, MANTISSA = word & 8388607 | (BIASED ? 8388608 : 0), VALUE = BigInt(MANTISSA) << BigInt(EXPONENT - minExponent);
+        return word >>> 31 ? -VALUE : VALUE;
+      };
+      const POINTS = [];
+      for (let index = 0; index < WORDS.length; index += 11) {
+        POINTS.push([INTEGER(WORDS[index]), INTEGER(WORDS[index + 1]), 1n]);
+      }
+      return POINTS;
+    }
+    static turn(a, b, c) {
+      return (b[0] * a[2] - a[0] * b[2]) * (c[1] * a[2] - a[1] * c[2]) - (b[1] * a[2] - a[1] * b[2]) * (c[0] * a[2] - a[0] * c[2]);
+    }
+    static hasArea(polygon) {
+      for (let index = 1; index + 1 < polygon.length; index++) {
+        if (_MeshCoverage.turn(polygon[0], polygon[index], polygon[index + 1]) !== 0n) {
+          return true;
+        }
+      }
+      return false;
+    }
+    static gcd(a, b) {
+      let x = a < 0n ? -a : a;
+      let y = b < 0n ? -b : b;
+      while (y) {
+        const REMAINDER = x % y;
+        x = y;
+        y = REMAINDER;
+      }
+      return x;
+    }
+    static intersection(a, b, da, db) {
+      const X = da * b[0] - db * a[0], Y = da * b[1] - db * a[1], W = da * b[2] - db * a[2], DIVISOR = _MeshCoverage.gcd(_MeshCoverage.gcd(X, Y), W) * (W < 0n ? -1n : 1n);
+      return [X / DIVISOR, Y / DIVISOR, W / DIVISOR];
+    }
+    static split(polygon, a, b) {
+      const INSIDE = [], OUTSIDE = [], DX = b[0] - a[0], DY = b[1] - a[1], DISTANCE = (point) => DX * (point[1] - a[1] * point[2]) - DY * (point[0] - a[0] * point[2]);
+      let previous = polygon[polygon.length - 1];
+      let previousDistance = DISTANCE(previous);
+      for (const CURRENT of polygon) {
+        const DISTANCE_NOW = DISTANCE(CURRENT);
+        if (previousDistance < 0n && DISTANCE_NOW > 0n || previousDistance > 0n && DISTANCE_NOW < 0n) {
+          const INTERSECTION = _MeshCoverage.intersection(previous, CURRENT, previousDistance, DISTANCE_NOW);
+          INSIDE.push(INTERSECTION);
+          OUTSIDE.push(INTERSECTION);
+        }
+        if (DISTANCE_NOW >= 0n) {
+          INSIDE.push(CURRENT);
+        }
+        if (DISTANCE_NOW <= 0n) {
+          OUTSIDE.push(CURRENT);
+        }
+        previous = CURRENT;
+        previousDistance = DISTANCE_NOW;
+      }
+      return [INSIDE, OUTSIDE];
+    }
+  };
+  var HAS_OPAQUE_COVERAGE = MeshCoverage.hasOpaqueCoverage;
+  var MAX_EDGE_TESTS = 2e6;
+  var MAX_PIECES = 8192;
 
   // modules/rendering/sprite-animation.js
   var EMPTY_OPTIONS4 = Object.freeze({});
 
   // modules/rendering/pose-channels.js
+  var PoseChannels = class _PoseChannels {
+    static requireFinite(value, label) {
+      if (!Number.isFinite(value)) {
+        throw new TypeError(`${label} must be finite`);
+      }
+      return value;
+    }
+    static fitsFloat32(value) {
+      return Number.isFinite(Math.fround(value));
+    }
+    static requirePartIndex(program, partIndex) {
+      if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex >= program.partCount) {
+        throw new RangeError(`Invalid vector part index: ${partIndex}`);
+      }
+    }
+    static requireClip(program, clipName) {
+      const CLIP = program.clips[clipName];
+      if (!CLIP) {
+        throw new TypeError(`Unknown vector clip: ${clipName}`);
+      }
+      if (!CLIP.supported) {
+        throw new Error(`Vector clip ${clipName} requires CPU timeline fallback: ${CLIP.reason}`);
+      }
+      return CLIP;
+    }
+    static localTime(clip, elapsedMs) {
+      const ELAPSED = _PoseChannels.requireFinite(elapsedMs, "elapsedMs");
+      if (clip.loop === "once") {
+        return Math.min(clip.durationMs, Math.max(0, ELAPSED));
+      }
+      if (clip.loop === "repeat") {
+        return (ELAPSED % clip.durationMs + clip.durationMs) % clip.durationMs;
+      }
+      const CYCLE = clip.durationMs * 2;
+      const POINT = (ELAPSED % CYCLE + CYCLE) % CYCLE;
+      return POINT <= clip.durationMs ? POINT : CYCLE - POINT;
+    }
+    static easedAmount(code, fraction) {
+      if (code === 1) {
+        return fraction < 0.5 ? (1 - Math.cos(fraction * 2 * (Math.PI / 2))) / 2 : 1 - (1 - Math.cos((fraction * -2 + 2) * (Math.PI / 2))) / 2;
+      }
+      if (code === 2) {
+        return 1 - (1 - fraction) * (1 - fraction);
+      }
+      return fraction;
+    }
+    static channelValue(data, headerTexel, timeMs) {
+      const HEADER = headerTexel * 4;
+      const FIRST = data[HEADER];
+      const COUNT = data[HEADER + 1];
+      let value = data[HEADER + 2];
+      for (let segment = 0; segment < COUNT; segment++) {
+        const OFFSET = (FIRST + segment * 2) * 4;
+        const START = data[OFFSET + 2];
+        const END = data[OFFSET + 3];
+        if (timeMs < START) {
+          break;
+        }
+        if (timeMs < END) {
+          const FRACTION = (timeMs - START) / (END - START);
+          return data[OFFSET] + (data[OFFSET + 1] - data[OFFSET]) * _PoseChannels.easedAmount(data[OFFSET + 4], FRACTION);
+        }
+        value = data[OFFSET + 1];
+      }
+      return value;
+    }
+    /** Compile authored part and clip metadata into RGBA pose texels, independently of any artwork format. */
+    static compilePoseChannels(metadata) {
+      if (!metadata || !Array.isArray(metadata.parts) || !metadata.parts.length || metadata.parts.length > 16 || !metadata.clips || typeof metadata.clips !== "object" || Array.isArray(metadata.clips) || !Object.keys(metadata.clips).length) {
+        throw new TypeError("Vector pose metadata requires parts and clips");
+      }
+      const PARTS = metadata.parts;
+      const PART_COUNT = PARTS.length;
+      const INDICES = /* @__PURE__ */ new Map();
+      for (let index = 0; index < PART_COUNT; index++) {
+        const PART = PARTS[index];
+        if (typeof PART?.id !== "string" || INDICES.has(PART.id) || !Array.isArray(PART.pivot) || PART.pivot.length !== 2) {
+          throw new TypeError(`Invalid vector part at index ${index}`);
+        }
+        _PoseChannels.requireFinite(PART.pivot[0], `part ${PART.id} pivot x`);
+        _PoseChannels.requireFinite(PART.pivot[1], `part ${PART.id} pivot y`);
+        if (!_PoseChannels.fitsFloat32(PART.pivot[0]) || !_PoseChannels.fitsFloat32(PART.pivot[1])) {
+          throw new RangeError(`Part ${PART.id} pivot exceeds Float32 range`);
+        }
+        INDICES.set(PART.id, index);
+      }
+      const DATA = [];
+      for (const PART of PARTS) {
+        if (PART.parent !== null && !INDICES.has(PART.parent)) {
+          throw new TypeError(`Unknown vector part parent: ${PART.parent}`);
+        }
+        DATA.push(PART.pivot[0], PART.pivot[1], PART.parent === null ? -1 : INDICES.get(PART.parent), 0);
+      }
+      for (let index = 0; index < PART_COUNT; index++) {
+        const SEEN = /* @__PURE__ */ new Set([index]);
+        let parent = DATA[index * 4 + 2];
+        while (parent !== -1) {
+          if (SEEN.has(parent)) {
+            throw new TypeError(`Vector part hierarchy contains a cycle: ${PARTS[index].id}`);
+          }
+          SEEN.add(parent);
+          parent = DATA[parent * 4 + 2];
+        }
+      }
+      const CLIPS = /* @__PURE__ */ Object.create(null);
+      let maxSegments = 0;
+      for (const [NAME, CLIP] of Object.entries(metadata.clips)) {
+        if (!CLIP || !Array.isArray(CLIP.keyframes) || CLIP.keyframes.length < 2) {
+          throw new TypeError(`Clip ${NAME} requires at least two keyframes`);
+        }
+        const DURATION = _PoseChannels.requireFinite(CLIP.durationMs, `clip ${NAME} durationMs`);
+        if (DURATION <= 0 || !["once", "repeat", "alternate"].includes(CLIP.loop)) {
+          throw new TypeError(`Invalid clip duration or loop: ${NAME}`);
+        }
+        const FRAMES = CLIP.keyframes;
+        let previousTime = -Infinity;
+        for (const FRAME of FRAMES) {
+          const TIME = _PoseChannels.requireFinite(FRAME?.timeMs, `clip ${NAME} keyframe timeMs`);
+          if (TIME <= previousTime || !FRAME.parts || typeof FRAME.parts !== "object" || Array.isArray(FRAME.parts)) {
+            throw new TypeError(`Invalid clip keyframe: ${NAME}`);
+          }
+          for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+            if (!INDICES.has(PART_ID) || !POSE || typeof POSE !== "object" || Array.isArray(POSE)) {
+              throw new TypeError(`Invalid clip part pose: ${NAME}/${PART_ID}`);
+            }
+            if (!Object.keys(POSE).length) {
+              throw new TypeError(`Empty clip part pose: ${NAME}/${PART_ID}`);
+            }
+            for (const [FIELD, VALUE] of Object.entries(POSE)) {
+              if (!FIELDS.includes(FIELD)) {
+                throw new TypeError(`Unknown clip pose field: ${NAME}/${PART_ID}/${FIELD}`);
+              }
+              _PoseChannels.requireFinite(VALUE, `clip ${NAME}/${PART_ID}/${FIELD}`);
+              if (FIELD === "opacity" && (VALUE < 0 || VALUE > 1)) {
+                throw new RangeError(`Clip part opacity must be in [0,1]: ${NAME}/${PART_ID}`);
+              }
+            }
+          }
+          previousTime = TIME;
+        }
+        if (FRAMES[0].timeMs !== 0 || previousTime !== DURATION) {
+          throw new RangeError(`Clip ${NAME} keyframes must span 0..durationMs`);
+        }
+        const CHANNELS = Array.from({ length: PART_COUNT * FIELDS.length }, (_, channelIndex) => ({
+          initial: FRAMES[0].parts[PARTS[Math.floor(channelIndex / FIELDS.length)].id]?.[FIELDS[channelIndex % FIELDS.length]] ?? DEFAULTS[channelIndex % FIELDS.length],
+          segments: []
+        }));
+        let reason = null;
+        if (!_PoseChannels.fitsFloat32(DURATION)) {
+          reason = "durationMs exceeds Float32 range";
+        }
+        for (let frameIndex = 1; frameIndex < FRAMES.length; frameIndex++) {
+          const FRAME = FRAMES[frameIndex];
+          const START = FRAMES[frameIndex - 1].timeMs;
+          const CODE = EASE_CODES[FRAME.easing ?? CLIP.easing ?? "linear"];
+          for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+            const PART_INDEX = INDICES.get(PART_ID);
+            for (const [FIELD, TARGET] of Object.entries(POSE)) {
+              const CHANNEL = CHANNELS[PART_INDEX * FIELDS.length + FIELDS.indexOf(FIELD)];
+              if (CODE === void 0 && reason === null) {
+                reason = `unsupported easing ${String(FRAME.easing)} at keyframe ${frameIndex}`;
+              }
+              if (CHANNEL.segments.length >= MAX_SEGMENTS && reason === null) {
+                reason = `channel ${PART_ID}.${FIELD} exceeds ${MAX_SEGMENTS} segments`;
+              }
+              const FROM = CHANNEL.segments.length ? CHANNEL.segments.at(-1)[1] : CHANNEL.initial;
+              CHANNEL.segments.push([FROM, TARGET, START, FRAME.timeMs, CODE]);
+            }
+          }
+        }
+        if (reason === null) {
+          for (const CHANNEL of CHANNELS) {
+            if (!_PoseChannels.fitsFloat32(CHANNEL.initial)) {
+              reason = "initial pose value exceeds Float32 range";
+              break;
+            }
+            for (const [FROM, TARGET, START, END] of CHANNEL.segments) {
+              if (![FROM, TARGET, START, END].every(_PoseChannels.fitsFloat32)) {
+                reason = "pose value or keyframe time exceeds Float32 range";
+                break;
+              }
+              if (Math.fround(END) <= Math.fround(START)) {
+                reason = "keyframe interval collapses at Float32 precision";
+                break;
+              }
+            }
+            if (reason !== null) {
+              break;
+            }
+          }
+        }
+        if (reason !== null) {
+          CLIPS[NAME] = { supported: false, reason, durationMs: DURATION, loop: CLIP.loop, headerBase: -1 };
+          continue;
+        }
+        const HEADER_BASE = DATA.length / 4;
+        const SEGMENT_BASE = HEADER_BASE + PART_COUNT * FIELDS.length;
+        let nextSegment = SEGMENT_BASE;
+        for (const CHANNEL of CHANNELS) {
+          DATA.push(nextSegment, CHANNEL.segments.length, CHANNEL.initial, 0);
+          nextSegment += CHANNEL.segments.length * 2;
+          maxSegments = Math.max(maxSegments, CHANNEL.segments.length);
+        }
+        for (const CHANNEL of CHANNELS) {
+          for (const [FROM, TARGET, START, END, CODE] of CHANNEL.segments) {
+            DATA.push(FROM, TARGET, START, END, CODE, 0, 0, 0);
+          }
+        }
+        CLIPS[NAME] = {
+          supported: true,
+          reason: null,
+          durationMs: DURATION,
+          loop: CLIP.loop,
+          headerBase: HEADER_BASE
+        };
+      }
+      return {
+        partCount: PART_COUNT,
+        partIds: PARTS.map((part) => part.id),
+        data: Float32Array.from(DATA),
+        cpuData: Float64Array.from(DATA),
+        clips: CLIPS,
+        maxSegments
+      };
+    }
+    /** Sample one part's authored local pose; elapsedMs is relative to the clip start. */
+    static samplePoseChannels(program, clipName, elapsedMs, partIndex) {
+      _PoseChannels.requirePartIndex(program, partIndex);
+      const CLIP = _PoseChannels.requireClip(program, clipName);
+      const TIME = _PoseChannels.localTime(CLIP, elapsedMs);
+      const HEADER = CLIP.headerBase + partIndex * FIELDS.length;
+      return Object.fromEntries(
+        FIELDS.map((field, index) => [field, _PoseChannels.channelValue(program.cpuData, HEADER + index, TIME)])
+      );
+    }
+    /** Resolve only the requested part and its ancestors, including caller-owned base pose values. */
+    static samplePartTransform(program, clipName, elapsedMs, partIndex, basePoses) {
+      _PoseChannels.requirePartIndex(program, partIndex);
+      const DATA = program.cpuData;
+      const CHAIN = [];
+      let index = partIndex;
+      while (index !== -1) {
+        CHAIN.push(index);
+        index = DATA[index * 4 + 2];
+      }
+      let matrix = [1, 0, 0, 1, 0, 0];
+      let opacity = 1;
+      for (let chainIndex = CHAIN.length - 1; chainIndex >= 0; chainIndex--) {
+        const PART_INDEX = CHAIN[chainIndex];
+        const AUTHORED = _PoseChannels.samplePoseChannels(program, clipName, elapsedMs, PART_INDEX);
+        const BASE = basePoses?.[PART_INDEX];
+        const X = (BASE?.x ?? 0) + AUTHORED.x;
+        const Y = (BASE?.y ?? 0) + AUTHORED.y;
+        const ROTATION = (BASE?.rotation ?? 0) + AUTHORED.rotation;
+        const SCALE_X = (BASE?.scaleX ?? 1) * AUTHORED.scaleX;
+        const SCALE_Y = (BASE?.scaleY ?? 1) * AUTHORED.scaleY;
+        const PX = DATA[PART_INDEX * 4];
+        const PY = DATA[PART_INDEX * 4 + 1];
+        const COSINE = Math.cos(ROTATION);
+        const SINE = Math.sin(ROTATION);
+        const A = COSINE * SCALE_X;
+        const B = SINE * SCALE_X;
+        const C = -SINE * SCALE_Y;
+        const D = COSINE * SCALE_Y;
+        const E = PX + X - A * PX - C * PY;
+        const F = PY + Y - B * PX - D * PY;
+        matrix = [
+          matrix[0] * A + matrix[2] * B,
+          matrix[1] * A + matrix[3] * B,
+          matrix[0] * C + matrix[2] * D,
+          matrix[1] * C + matrix[3] * D,
+          matrix[0] * E + matrix[2] * F + matrix[4],
+          matrix[1] * E + matrix[3] * F + matrix[5]
+        ];
+        opacity *= (BASE?.opacity ?? 1) * AUTHORED.opacity;
+      }
+      return { transform: matrix, opacity };
+    }
+  };
+  var COMPILE_POSE_CHANNELS = PoseChannels.compilePoseChannels;
+  var SAMPLE_POSE_CHANNELS = PoseChannels.samplePoseChannels;
+  var SAMPLE_PART_TRANSFORM = PoseChannels.samplePartTransform;
   var FIELDS = Object.freeze(["x", "y", "rotation", "scaleX", "scaleY", "opacity"]);
   var DEFAULTS = Object.freeze([0, 0, 0, 1, 1, 1]);
   var EASE_CODES = Object.freeze({ linear: 0, inOutSine: 1, outQuad: 2 });
+  var MAX_SEGMENTS = 64;
+
+  // modules/rendering/yarn-geometry.js
+  var YarnGeometry = class _YarnGeometry {
+    static validateStyle(style) {
+      if (!style || typeof style !== "object" || Array.isArray(style)) {
+        throw new TypeError("A complete SVG-authored yarn or sketch style is required");
+      }
+      const YARN_REQUIRED = [
+        "seed",
+        "stitchWidth",
+        "stitchHeight",
+        "thickness",
+        "irregularity",
+        "contrast",
+        "edgeSpacing",
+        "edgeRelief",
+        "edgeWidth",
+        "fiberLength",
+        "fiberWidth",
+        "fiberOpacity",
+        "fiberMax"
+      ];
+      const SKETCH_REQUIRED = [
+        "seed",
+        "periodMs",
+        "amplitude",
+        "frequency",
+        "echoX",
+        "echoY",
+        "echoWidth",
+        "echoOpacity",
+        "hatchAngle",
+        "hatchSpacing",
+        "hatchWidth",
+        "hatchOpacity"
+      ];
+      const FIELDS2 = style.kind === "yarn" ? YARN_REQUIRED : style.kind === "sketch" ? SKETCH_REQUIRED : null;
+      if (!FIELDS2 || FIELDS2.some((key) => !Number.isFinite(style[key]))) {
+        throw new TypeError("Unsupported or incomplete SVG surface style");
+      }
+      if (style.seed < 0 || style.seed > 2147483647 || !Number.isSafeInteger(style.seed)) {
+        throw new RangeError("Surface seed must be a nonnegative 31-bit integer");
+      }
+      if (style.kind === "yarn") {
+        for (const KEY of [
+          "stitchWidth",
+          "stitchHeight",
+          "thickness",
+          "edgeSpacing",
+          "edgeRelief",
+          "edgeWidth",
+          "fiberLength",
+          "fiberWidth"
+        ]) {
+          if (style[KEY] <= 0) {
+            throw new RangeError(`Yarn ${KEY} must be positive`);
+          }
+        }
+        for (const KEY of ["irregularity", "contrast", "fiberOpacity"]) {
+          if (style[KEY] < 0 || style[KEY] > 1) {
+            throw new RangeError(`Yarn ${KEY} must be in [0,1]`);
+          }
+        }
+        if (!Number.isSafeInteger(style.fiberMax) || style.fiberMax < 0 || style.fiberMax > 512) {
+          throw new RangeError("Yarn fiberMax must be an integer from 0 to 512");
+        }
+        for (const KEY of ["fiberSpacing", "curved", "pattern", "detail", "fiber"]) {
+          if (style[KEY] !== void 0 && (KEY === "fiberSpacing" ? !Number.isFinite(style[KEY]) || style[KEY] <= 0 : typeof style[KEY] !== "boolean")) {
+            throw new TypeError(`Invalid Yarn ${KEY}`);
+          }
+        }
+      } else {
+        if (!Number.isSafeInteger(style.periodMs) || style.periodMs < 16 || style.periodMs > 1e4) {
+          throw new RangeError("Sketch periodMs must be 16..10000");
+        }
+        for (const KEY of ["amplitude", "frequency", "echoWidth", "hatchSpacing", "hatchWidth"]) {
+          if (style[KEY] <= 0) {
+            throw new RangeError(`Sketch ${KEY} must be positive`);
+          }
+        }
+        for (const KEY of ["echoOpacity", "hatchOpacity"]) {
+          if (style[KEY] < 0 || style[KEY] > 1) {
+            throw new RangeError(`Sketch ${KEY} must be in [0,1]`);
+          }
+        }
+      }
+    }
+    static normalizeOutline(outline, sourceIndices) {
+      if (!(outline instanceof Float32Array || Array.isArray(outline)) || outline.length < 8 || outline.length % 2) {
+        throw new TypeError("Closed SVG contour must contain at least four x/y points");
+      }
+      const POINTS = [];
+      for (let i = 0; i < outline.length; i += 2) {
+        const X = outline[i], Y = outline[i + 1];
+        if (!Number.isFinite(X) || !Number.isFinite(Y)) {
+          throw new TypeError("SVG contour points must be finite");
+        }
+        if (!POINTS.length || Math.hypot(X - POINTS.at(-1)[0], Y - POINTS.at(-1)[1]) > 1e-6) {
+          POINTS.push([X, Y]);
+          sourceIndices?.push(i / 2);
+        }
+      }
+      if (POINTS.length > 4 && Math.hypot(POINTS[0][0] - POINTS.at(-1)[0], POINTS[0][1] - POINTS.at(-1)[1]) < 1e-6) {
+        POINTS.pop();
+        sourceIndices?.pop();
+      }
+      if (POINTS.length < 3) {
+        throw new TypeError("SVG contour requires at least three distinct points");
+      }
+      return POINTS;
+    }
+    static surfaceGeometry(fillVertices, outline, edgeColors, style) {
+      if (!(fillVertices instanceof Float32Array) || fillVertices.length < 18 || fillVertices.length % 18) {
+        throw new TypeError("Filled surface requires complete triangles in a six-float position/color layout");
+      }
+      const SOURCE_INDICES = [], POINTS = _YarnGeometry.normalizeOutline(outline, SOURCE_INDICES);
+      if (edgeColors !== void 0 && (!(edgeColors instanceof Float32Array) || edgeColors.length !== POINTS.length * 4 && edgeColors.length !== outline.length * 2)) {
+        throw new TypeError("edgeColors must contain one RGBA color per contour point");
+      }
+      if (edgeColors && edgeColors.some((value) => !Number.isFinite(value) || value < 0 || value > 1)) {
+        throw new RangeError("edgeColors must contain finite RGBA values in [0,1]");
+      }
+      if (edgeColors && edgeColors.length !== POINTS.length * 4) {
+        const ORIGINAL_COLORS = edgeColors;
+        edgeColors = Float32Array.from(
+          SOURCE_INDICES.flatMap((index) => Array.from(ORIGINAL_COLORS.subarray(index * 4, index * 4 + 4)))
+        );
+      }
+      for (let i = 0; i < fillVertices.length; i++) {
+        if (!Number.isFinite(fillVertices[i])) {
+          throw new TypeError("Filled surface vertices must be finite");
+        }
+        const FIELD = i % 6;
+        if (FIELD >= 2 && (fillVertices[i] < 0 || fillVertices[i] > 1)) {
+          throw new RangeError("Surface colors must be in [0,1]");
+        }
+      }
+      const LENGTHS = [], NORMALS = [];
+      let total = 0;
+      let signedArea = 0;
+      for (let i = 0; i < POINTS.length; i++) {
+        const A = POINTS[i], B = POINTS[(i + 1) % POINTS.length], DX = B[0] - A[0], DY = B[1] - A[1], LENGTH = Math.hypot(DX, DY);
+        if (!LENGTH) {
+          throw new TypeError("SVG contour cannot contain zero-length edges");
+        }
+        LENGTHS.push(LENGTH);
+        total += LENGTH;
+        signedArea += A[0] * B[1] - B[0] * A[1];
+        NORMALS.push([DY / LENGTH, -DX / LENGTH]);
+      }
+      if (Math.abs(signedArea) < 1e-6) {
+        throw new TypeError("SVG contour cannot have zero area");
+      }
+      const WINDING = signedArea >= 0 ? 1 : -1;
+      const BOUNDS = [Infinity, Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < fillVertices.length; i += 6) {
+        BOUNDS[0] = Math.min(BOUNDS[0], fillVertices[i]);
+        BOUNDS[1] = Math.min(BOUNDS[1], fillVertices[i + 1]);
+        BOUNDS[2] = Math.max(BOUNDS[2], fillVertices[i]);
+        BOUNDS[3] = Math.max(BOUNDS[3], fillVertices[i + 1]);
+      }
+      if (!(BOUNDS[2] > BOUNDS[0] && BOUNDS[3] > BOUNDS[1])) {
+        throw new TypeError("Filled surface bounds must have positive area");
+      }
+      const RGBA = edgeColors ? edgeColors : (() => {
+        const COLOR = [0, 0, 0, 0];
+        for (let i = 0; i < fillVertices.length; i += 6) {
+          for (let c = 0; c < 4; c++) {
+            COLOR[c] += fillVertices[i + 2 + c];
+          }
+        }
+        for (let c = 0; c < 4; c++) {
+          COLOR[c] /= fillVertices.length / 6;
+        }
+        return Float32Array.from(POINTS.flatMap(() => COLOR));
+      })();
+      const EDGE_WIDTH = style.kind === "yarn" ? style.edgeWidth : style.amplitude + style.echoWidth;
+      const FIBER_LENGTH = style.kind === "yarn" && style.fiber !== false ? style.fiberLength : EDGE_WIDTH;
+      const FILL_RECORDS = new Float32Array(fillVertices.length / 6 * STRIDE_FLOATS);
+      let write = 0;
+      for (let i = 0; i < fillVertices.length; i += 6) {
+        FILL_RECORDS.set(fillVertices.subarray(i, i + 6), write);
+        FILL_RECORDS[write + 6] = 0;
+        write += STRIDE_FLOATS;
+      }
+      const CUMULATIVE = [0];
+      for (const LENGTH of LENGTHS) {
+        CUMULATIVE.push(CUMULATIVE.at(-1) + LENGTH);
+      }
+      const RING = [];
+      for (let i = 0; i < POINTS.length; i++) {
+        const PREVIOUS = NORMALS[(i + POINTS.length - 1) % POINTS.length], CURRENT = NORMALS[i];
+        let mx = (PREVIOUS[0] + CURRENT[0]) * WINDING;
+        let my = (PREVIOUS[1] + CURRENT[1]) * WINDING;
+        const MITER_LENGTH = Math.hypot(mx, my);
+        if (MITER_LENGTH < 1e-5) {
+          mx = CURRENT[0] * WINDING;
+          my = CURRENT[1] * WINDING;
+        } else {
+          mx /= MITER_LENGTH;
+          my /= MITER_LENGTH;
+        }
+        const DENOMINATOR = Math.max(0.25, Math.abs(mx * CURRENT[0] * WINDING + my * CURRENT[1] * WINDING));
+        const SCALE = Math.min(4, 1 / DENOMINATOR);
+        RING.push([mx * SCALE, my * SCALE]);
+      }
+      const EDGE_RECORDS = [];
+      const ECHO_X = style.kind === "sketch" ? style.echoX : 0, ECHO_Y = style.kind === "sketch" ? style.echoY : 0;
+      const COLOR_AT = (index) => RGBA.subarray(index * 4, index * 4 + 4);
+      for (let i = 0; i < POINTS.length; i++) {
+        const J = (i + 1) % POINTS.length;
+        const EMIT = (pointIndex, distance) => {
+          const POINT = POINTS[pointIndex], NORMAL = RING[pointIndex], X = POINT[0] + ECHO_X + NORMAL[0] * distance, Y = POINT[1] + ECHO_Y + NORMAL[1] * distance;
+          EDGE_RECORDS.push(X, Y, ...COLOR_AT(pointIndex), 1, CUMULATIVE[pointIndex] / total, distance);
+        };
+        EMIT(i, -EDGE_WIDTH);
+        EMIT(i, FIBER_LENGTH);
+        EMIT(J, FIBER_LENGTH);
+        EMIT(i, -EDGE_WIDTH);
+        EMIT(J, FIBER_LENGTH);
+        EMIT(J, -EDGE_WIDTH);
+      }
+      const EDGE_RECORD_ARRAY = Float32Array.from(EDGE_RECORDS);
+      const VERTICES = new Float32Array(FILL_RECORDS.length + EDGE_RECORD_ARRAY.length);
+      VERTICES.set(FILL_RECORDS);
+      VERTICES.set(EDGE_RECORD_ARRAY, FILL_RECORDS.length);
+      return Object.freeze({
+        vertices: VERTICES,
+        fillFirst: 0,
+        fillCount: fillVertices.length / 6,
+        edgeFirst: fillVertices.length / 6,
+        edgeCount: EDGE_RECORD_ARRAY.length / STRIDE_FLOATS,
+        edgeByteOffset: FILL_RECORDS.length * 4,
+        bounds: Float32Array.of(BOUNDS[0], BOUNDS[1], BOUNDS[2] - BOUNDS[0], BOUNDS[3] - BOUNDS[1]),
+        contourLength: total
+      });
+    }
+    /**
+     * Appends one surface as ordinary mesh vertices (11 floats each) plus the matching material records (4 floats each):
+     * the fill triangles first, then the contour strip.
+     */
+    static appendSurfaceVertices(vertices, materials, surface, surfaceIndex, style, partIndex) {
+      const YARN = style.kind === "yarn";
+      for (let record = 0; record < surface.fillCount + surface.edgeCount; record++) {
+        const AT = record * STRIDE_FLOATS, EDGE = record >= surface.edgeFirst;
+        vertices.push(
+          surface.vertices[AT],
+          surface.vertices[AT + 1],
+          surface.vertices[AT + 2],
+          surface.vertices[AT + 3],
+          surface.vertices[AT + 4],
+          surface.vertices[AT + 5],
+          0,
+          0,
+          0,
+          0,
+          partIndex
+        );
+        materials.push(
+          EDGE ? YARN ? MATERIAL_KIND.yarnEdge : MATERIAL_KIND.sketchEdge : YARN ? MATERIAL_KIND.yarnFill : MATERIAL_KIND.sketchFill,
+          surfaceIndex,
+          EDGE ? surface.vertices[AT + 7] : 0,
+          EDGE ? surface.vertices[AT + 8] : 0
+        );
+      }
+    }
+    /**
+     * A complete mesh for MeshRenderer.createMesh: the same triangles and material data the SVG compiler writes, for
+     * callers that hold surfaces outside a compiled SVG. Pass one surface or a list; the surfaces share the mesh, in order.
+     */
+    static buildYarnSurfaceMesh(surfaces) {
+      const LIST = Array.isArray(surfaces) ? surfaces : [surfaces];
+      if (!LIST.length || LIST.length > MAX_MATERIAL_SURFACES) {
+        throw new RangeError("A mesh holds 1.." + MAX_MATERIAL_SURFACES + " surfaces");
+      }
+      const VERTICES = [], MATERIALS = [], TABLE = [];
+      let partCount = 1;
+      LIST.forEach(({ fillVertices, outline, edgeColors, style, partIndex = 0 }, index) => {
+        _YarnGeometry.validateStyle(style);
+        const SURFACE = _YarnGeometry.surfaceGeometry(fillVertices, outline, edgeColors, style);
+        TABLE.push(...MATERIAL_RECORD(style, SURFACE.bounds, SURFACE.contourLength));
+        _YarnGeometry.appendSurfaceVertices(VERTICES, MATERIALS, SURFACE, index, style, partIndex);
+        partCount = Math.max(partCount, partIndex + 1);
+      });
+      return {
+        vertices: Float32Array.from(VERTICES),
+        strideFloats: 11,
+        partCount,
+        morphCount: 0,
+        materials: {
+          vertices: Float32Array.from(MATERIALS),
+          table: Float32Array.from(TABLE)
+        }
+      };
+    }
+    /** Exposed for exact bounded-geometry assertions; it never creates per-stitch or per-fiber vertices. */
+    static buildYarnSurfaceGeometry(options) {
+      _YarnGeometry.validateStyle(options?.style);
+      return _YarnGeometry.surfaceGeometry(options.fillVertices, options.outline, options.edgeColors, options.style);
+    }
+  };
+  var VALIDATE_STYLE = YarnGeometry.validateStyle;
+  var SURFACE_GEOMETRY = YarnGeometry.surfaceGeometry;
+  var APPEND_SURFACE_VERTICES = YarnGeometry.appendSurfaceVertices;
+  var BUILD_YARN_SURFACE_MESH = YarnGeometry.buildYarnSurfaceMesh;
+  var BUILD_YARN_SURFACE_GEOMETRY = YarnGeometry.buildYarnSurfaceGeometry;
+  var STRIDE_FLOATS = 9;
 
   // modules/rendering/data-png.js
+  var DataPng = class _DataPng {
+    static paeth(a, b, c) {
+      const P = a + b - c;
+      const A = Math.abs(P - a), B = Math.abs(P - b), C = Math.abs(P - c);
+      return A <= B && A <= C ? a : B <= C ? b : c;
+    }
+    static async inflate(chunks, length) {
+      const READER = new Blob(chunks).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+      const DATA = new Uint8Array(length);
+      let offset = 0;
+      try {
+        while (true) {
+          const { value: VALUE, done: DONE } = await READER.read();
+          if (DONE) {
+            break;
+          }
+          if (offset + VALUE.length > length) {
+            await READER.cancel();
+            throw new RangeError("PNG data exceeds its declared dimensions");
+          }
+          DATA.set(VALUE, offset);
+          offset += VALUE.length;
+        }
+      } finally {
+        READER.releaseLock();
+      }
+      if (offset !== length) {
+        throw new RangeError("Incomplete PNG image data");
+      }
+      return DATA;
+    }
+    // A deliberately limited PNG data-map contract: 8-bit, non-interlaced grayscale/RGB/GA/RGBA.
+    // Ancillary color metadata is ignored because the bytes already represent authored linear values.
+    static async decodeDataPng(buffer) {
+      const BYTES = new Uint8Array(buffer);
+      const VIEW = new DataView(buffer);
+      if (!SIGNATURE.every((value, i) => BYTES[i] === value)) {
+        throw new TypeError("Expected PNG data map");
+      }
+      const CHUNKS = [];
+      let width = 0, height = 0, channels = 0, ended = false;
+      for (let offset = 8; offset + 12 <= BYTES.length; ) {
+        const LENGTH = VIEW.getUint32(offset);
+        const START = offset + 8;
+        const END = START + LENGTH;
+        if (END + 4 > BYTES.length) {
+          throw new RangeError("Truncated PNG chunk");
+        }
+        const TYPE = String.fromCharCode(...BYTES.subarray(offset + 4, START));
+        if (TYPE === "IHDR") {
+          if (offset !== 8 || LENGTH !== 13) {
+            throw new TypeError("Invalid PNG header");
+          }
+          width = VIEW.getUint32(START);
+          height = VIEW.getUint32(START + 4);
+          const COLOR = BYTES[START + 9];
+          channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[COLOR];
+          if (!width || !height || width * height > MAX_PIXELS || BYTES[START + 8] !== 8 || !channels || BYTES[START + 10] !== 0 || BYTES[START + 11] !== 0 || BYTES[START + 12] !== 0) {
+            throw new TypeError("PNG data maps require non-interlaced 8-bit grayscale, RGB, GA or RGBA");
+          }
+        } else if (!channels) {
+          throw new TypeError("Missing PNG header");
+        } else if (TYPE === "IDAT") {
+          CHUNKS.push(BYTES.subarray(START, END));
+        } else if (TYPE === "IEND") {
+          if (LENGTH !== 0 || END + 4 !== BYTES.length) {
+            throw new TypeError("Invalid PNG end");
+          }
+          ended = true;
+          break;
+        } else if (TYPE === "tRNS" || TYPE !== "PLTE" && /^[A-Z]/.test(TYPE)) {
+          throw new TypeError("Unsupported PNG data-map chunk: " + TYPE);
+        }
+        offset = END + 4;
+      }
+      if (!ended || !CHUNKS.length) {
+        throw new TypeError("Incomplete PNG data map");
+      }
+      const STRIDE = width * channels;
+      const FILTERED = await _DataPng.inflate(CHUNKS, height * (STRIDE + 1));
+      const PIXELS = new Uint8Array(width * height * 4);
+      const ROW = new Uint8Array(STRIDE);
+      const PREVIOUS = new Uint8Array(STRIDE);
+      for (let y = 0; y < height; y++) {
+        const OFFSET = y * (STRIDE + 1);
+        const FILTER = FILTERED[OFFSET];
+        if (FILTER > 4) {
+          throw new TypeError("Invalid PNG row filter");
+        }
+        for (let x = 0; x < STRIDE; x++) {
+          const A = x >= channels ? ROW[x - channels] : 0;
+          const B = PREVIOUS[x];
+          const C = x >= channels ? PREVIOUS[x - channels] : 0;
+          let predictor = 0;
+          if (FILTER === 1) {
+            predictor = A;
+          } else if (FILTER === 2) {
+            predictor = B;
+          } else if (FILTER === 3) {
+            predictor = A + B >> 1;
+          } else if (FILTER === 4) {
+            predictor = _DataPng.paeth(A, B, C);
+          }
+          ROW[x] = FILTERED[OFFSET + 1 + x] + predictor;
+        }
+        for (let x = 0; x < width; x++) {
+          const SRC = x * channels;
+          const DST = (y * width + x) * 4;
+          PIXELS[DST] = ROW[SRC];
+          PIXELS[DST + 1] = channels < 3 ? ROW[SRC] : ROW[SRC + 1];
+          PIXELS[DST + 2] = channels < 3 ? ROW[SRC] : ROW[SRC + 2];
+          PIXELS[DST + 3] = channels === 2 || channels === 4 ? ROW[SRC + channels - 1] : 255;
+        }
+        PREVIOUS.set(ROW);
+      }
+      return { width, height, data: PIXELS };
+    }
+  };
+  var DECODE_DATA_PNG = DataPng.decodeDataPng;
+  var SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
   var MAX_PIXELS = 4096 * 4096;
+
+  // modules/rendering/pbr-atlas.js
+  var PbrAtlasRules = class _PbrAtlasRules {
+    static async fetchAsset(url) {
+      const RESPONSE = await fetch(url);
+      if (!RESPONSE.ok) {
+        throw new Error("PBR asset unavailable: " + url + " (" + RESPONSE.status + ")");
+      }
+      return RESPONSE;
+    }
+    static async loadColorImage(url) {
+      const IMAGE = new Image();
+      IMAGE.crossOrigin = "anonymous";
+      IMAGE.src = url;
+      await IMAGE.decode();
+      const CANVAS = document.createElement("canvas");
+      CANVAS.width = IMAGE.naturalWidth;
+      CANVAS.height = IMAGE.naturalHeight;
+      const CONTEXT = CANVAS.getContext("2d", { willReadFrequently: true });
+      CONTEXT.drawImage(IMAGE, 0, 0);
+      const DATA = CONTEXT.getImageData(0, 0, CANVAS.width, CANVAS.height).data;
+      return {
+        image: IMAGE,
+        plane: { width: CANVAS.width, height: CANVAS.height, data: new Uint8Array(DATA.buffer) }
+      };
+    }
+    static async loadDataMap(url) {
+      const RESPONSE = await _PbrAtlasRules.fetchAsset(url);
+      return DECODE_DATA_PNG(await RESPONSE.arrayBuffer());
+    }
+    static assertAligned(plane, width, height, name) {
+      if (!plane || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || plane.width !== width || plane.height !== height || !(plane.data instanceof Uint8Array || plane.data instanceof Uint8ClampedArray) || plane.data.length !== width * height * 4) {
+        throw new TypeError("PBR atlas map size or byte plane mismatch: " + name);
+      }
+    }
+    /** Decode color art normally; preserve numeric data maps byte-for-byte, including RGB under zero alpha. */
+    static async loadPbrMaps({ albedo, normal, ormh, orm, height, emissive, onLoad } = {}) {
+      if (!albedo || ormh && (orm || height) || height && !orm) {
+        throw new TypeError("Supply albedo and either packed ORMH or split ORM/Height");
+      }
+      const COLOR = _PbrAtlasRules.loadColorImage(albedo).then((result) => {
+        onLoad?.("albedo");
+        return result;
+      });
+      const DATA = Object.entries({ normal, ormh, orm, height, emissive }).filter(([, url]) => url != null);
+      const [ALBEDO, LOADED] = await Promise.all([
+        COLOR,
+        Promise.all(
+          DATA.map(async ([name, url]) => {
+            const PLANE = await _PbrAtlasRules.loadDataMap(url);
+            onLoad?.(name);
+            return [name, PLANE];
+          })
+        )
+      ]);
+      const MAPS = Object.fromEntries(LOADED);
+      const TEXTURES = { albedo: ALBEDO.plane };
+      for (const [NAME, PLANE] of LOADED) {
+        _PbrAtlasRules.assertAligned(PLANE, ALBEDO.plane.width, ALBEDO.plane.height, NAME);
+      }
+      for (const NAME of ["normal", "ormh", "emissive"]) {
+        if (MAPS[NAME]) {
+          TEXTURES[NAME] = MAPS[NAME];
+        }
+      }
+      if (MAPS.orm) {
+        const PLANE = MAPS.orm;
+        for (let i = 0; i < PLANE.data.length; i += 4) {
+          PLANE.data[i + 3] = MAPS.height?.data[i] ?? 0;
+        }
+        TEXTURES.ormh = PLANE;
+      }
+      return { image: ALBEDO.image, textures: TEXTURES };
+    }
+    static objectRecord(value) {
+      return value && typeof value === "object" && !Array.isArray(value);
+    }
+    static async loadPbrAtlas(renderer, { mapping, factors, ...sources } = {}) {
+      const HEADER = typeof mapping === "string" || mapping instanceof URL ? _PbrAtlasRules.fetchAsset(mapping).then((response) => response.json()).then((result) => {
+        sources.onLoad?.("mapping");
+        return result;
+      }) : mapping;
+      const [MAPPING, MAPS] = await Promise.all([HEADER, _PbrAtlasRules.loadPbrMaps(sources)]);
+      return createPbrAtlas(renderer, { ...MAPS, mapping: MAPPING, factors });
+    }
+  };
+  var LOAD_PBR_MAPS = PbrAtlasRules.loadPbrMaps;
+  var LOAD_PBR_ATLAS = PbrAtlasRules.loadPbrAtlas;
+  function createPbrAtlas(renderer, ...args) {
+    return new PbrAtlas().open(renderer, ...args);
+  }
+  var PbrAtlas = class {
+    #renderer;
+    #image;
+    #registry;
+    #material;
+    #disposed;
+    open(renderer, { textures, mapping, factors, image } = {}) {
+      this.#renderer = renderer;
+      this.#image = image;
+      if (!PbrAtlasRules.objectRecord(mapping) || !PbrAtlasRules.objectRecord(mapping.frames) || !textures?.albedo) {
+        throw new TypeError("PBR atlas requires a mapping with named frames and albedo");
+      }
+      const { width: WIDTH, height: HEIGHT, frames: FRAMES, keys: KEYS = {} } = mapping;
+      for (const [NAME, PLANE] of Object.entries(textures)) {
+        PbrAtlasRules.assertAligned(PLANE, WIDTH, HEIGHT, NAME);
+      }
+      if (!PbrAtlasRules.objectRecord(KEYS) || !Object.keys(FRAMES).length) {
+        throw new TypeError("PBR atlas requires nonempty frames and valid aliases");
+      }
+      this.#registry = /* @__PURE__ */ new Map();
+      for (const [NAME, PART] of Object.entries(FRAMES)) {
+        const FRAME = PART?.frame, PIVOT = PART?.pivot;
+        if (!NAME || !Array.isArray(FRAME) || FRAME.length !== 4 || ![...FRAME].every(Number.isSafeInteger) || !Array.isArray(PIVOT) || PIVOT.length !== 2 || ![...PIVOT].every(Number.isFinite) || FRAME[0] < 0 || FRAME[1] < 0 || FRAME[2] < 1 || FRAME[3] < 1 || FRAME[0] + FRAME[2] > WIDTH || FRAME[1] + FRAME[3] > HEIGHT) {
+          throw new RangeError("Invalid PBR atlas frame: " + NAME);
+        }
+        this.#registry.set(NAME, {
+          frame: Object.freeze([...FRAME]),
+          x: -PIVOT[0],
+          y: -PIVOT[1],
+          width: FRAME[2],
+          height: FRAME[3]
+        });
+      }
+      for (const [NAME, TARGET] of Object.entries(KEYS)) {
+        const VALID_TARGET = typeof TARGET === "string" && Object.hasOwn(FRAMES, TARGET);
+        if (!NAME || !VALID_TARGET || this.#registry.has(NAME) && NAME !== TARGET) {
+          throw new TypeError("Invalid PBR atlas alias: " + NAME);
+        }
+        this.#registry.set(NAME, this.#registry.get(TARGET));
+      }
+      this.#material = this.#renderer.createMaterial({ textures, factors });
+      for (const PART of new Set(this.#registry.values())) {
+        PART.material = this.#material;
+        Object.freeze(PART);
+      }
+      this.#disposed = false;
+      return Object.freeze({
+        image: this.#image,
+        material: this.#material,
+        names: Object.freeze([...this.#registry.keys()]),
+        get: this.#get,
+        dispose: this.#dispose
+      });
+    }
+    #get = (name) => {
+      if (this.#disposed || !this.#registry.has(name)) {
+        throw new Error("Unprepared PBR atlas frame: " + name);
+      }
+      return this.#registry.get(name);
+    };
+    #dispose = () => {
+      if (!this.#disposed) {
+        this.#renderer.releaseMaterial(this.#material);
+        this.#registry.clear();
+        this.#disposed = true;
+      }
+    };
+  };
+
+  // modules/rendering/pbr2d-shader.js
+  var Pbr2dShader = class {
+    static pbr2dVertex(posed = false, heightLighting = false, materialTable = false, canvasComposite = false) {
+      return `#version 300 es
+precision highp float;
+${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
+${materialTable ? "#define MATERIAL_TABLE 1" : ""}
+in vec2 a_corner;
+in vec4 i_axes;
+in vec4 i_origin;
+#ifdef MATERIAL_TABLE
+${TABLE_VERTEX_INPUTS}
+#else
+in vec4 i_albedo;
+in vec4 i_normal;
+in vec4 i_ormh;
+in vec4 i_emissive;
+in vec4 i_layers;
+in vec4 i_color;
+in vec4 i_pbr;
+in vec4 i_emission;
+#ifdef HEIGHT_LIGHTING
+in vec2 i_relief;
+#endif
+#endif
+#ifdef HEIGHT_LIGHTING
+flat out vec3 v_relief;
+#endif
+${posed ? "in vec4 i_localRect; in vec2 i_poseRef;" : ""}
+uniform mat3 u_projection;
+out vec2 v_corner;
+out vec3 v_world;
+flat out vec4 v_normalBasis;
+flat out vec4 v_albedo;
+flat out vec4 v_normal;
+flat out vec4 v_ormh;
+flat out vec4 v_emissive;
+flat out vec4 v_layers;
+flat out vec4 v_color;
+flat out vec4 v_pbr;
+flat out vec4 v_emission;
+${posed ? POSE_PROGRAM_FUNCTIONS : ""}
+void main() {
+    mat2 axes = mat2(i_axes.xy, i_axes.zw);
+    vec2 origin = i_origin.xy;
+    float opacity = i_origin.w;
+    ${posed ? POSED_TRANSFORM : ""}
+    vec2 world = axes * a_corner + origin;
+    vec3 clip = u_projection * vec3(world, 1.0);
+    gl_Position = vec4(clip.xy, ${canvasComposite ? "i_origin.z * clip.z" : "0.0"}, clip.z);
+    v_world = vec3(world, ${canvasComposite ? "0.0" : "i_origin.z"});
+    v_corner = a_corner;
+    // Inverse transpose of the sprite's linear transform. Geometric-mean Z scale cancels uniform scale.
+    float det = determinant(axes);
+    v_normalBasis = abs(det) > 0.00000001
+        ? vec4(axes[1].y, -axes[1].x, -axes[0].y, axes[0].x) * (sqrt(abs(det)) / det)
+        : vec4(1.0, 0.0, 0.0, 1.0);
+    #ifdef MATERIAL_TABLE
+    // PERF: at most 6 texelFetch per vertex (+1 for relief). No material read in the fragment loop.
+    // Map origins are exact pixel coordinates; all maps share the same crop and dimensions.
+    vec4 colorOrigins = materialAt(0);
+    vec4 dataOrigins = materialAt(1);
+    vec4 i_albedo = mapRect(colorOrigins.xy, u_colorTexel);
+    vec4 i_emissive = mapRect(colorOrigins.zw, u_colorTexel);
+    vec4 i_normal = mapRect(dataOrigins.xy, u_dataTexel);
+    vec4 i_ormh = mapRect(dataOrigins.zw, u_dataTexel);
+    vec4 i_layers = materialAt(2);
+    vec4 i_color = materialAt(3);
+    vec4 i_pbr = materialAt(4);
+    vec4 i_emission = materialAt(5);
+    i_emission.a *= i_materialRef.y;
+    #ifdef HEIGHT_LIGHTING
+    vec2 i_relief = materialAt(6).xy;
+    #endif
+    #endif
+    #ifdef HEIGHT_LIGHTING
+    v_relief = vec3(sqrt(abs(det)), i_relief);
+    #endif
+    v_albedo = i_albedo;
+    v_normal = i_normal;
+    v_ormh = i_ormh;
+    v_emissive = i_emissive;
+    v_layers = i_layers;
+    v_color = vec4(i_color.rgb, i_color.a * opacity);
+    v_pbr = i_pbr;
+    v_emission = i_emission;
+}
+`;
+    }
+    // Dedicated heightfield vertex: no normal basis, normal/emission rectangles or BRDF data.
+    static pbr2dWorldVertex(posed = false, materialTable = false) {
+      return `#version 300 es
+precision highp float;
+${materialTable ? "#define MATERIAL_TABLE 1" : ""}
+in vec2 a_corner;
+in vec4 i_axes;
+in vec4 i_origin;
+#ifdef MATERIAL_TABLE
+${TABLE_VERTEX_INPUTS}
+#else
+in vec4 i_albedo;
+in vec4 i_ormh;
+in vec4 i_caster;
+#endif
+${posed ? "in vec4 i_localRect; in vec2 i_poseRef;" : ""}
+uniform mat3 u_projection;
+out vec2 v_corner;
+out vec3 v_world;
+flat out vec4 v_albedo;
+flat out vec4 v_ormh;
+flat out vec4 v_layers;
+flat out vec4 v_color;
+flat out vec3 v_relief;
+${posed ? POSE_PROGRAM_FUNCTIONS : ""}
+void main() {
+    mat2 axes = mat2(i_axes.xy, i_axes.zw);
+    vec2 origin = i_origin.xy;
+    float opacity = i_origin.w;
+    ${posed ? POSED_TRANSFORM : ""}
+    vec2 world = axes * a_corner + origin;
+    vec3 clip = u_projection * vec3(world, 1.0);
+    gl_Position = vec4(clip.xy, 0.0, clip.z);
+    v_world = vec3(world, i_origin.z);
+    v_corner = a_corner;
+    float size = sqrt(abs(determinant(axes)));
+    #ifdef MATERIAL_TABLE
+    // Five table texels: color origin, data origin, layers, alpha, height. Never read emission/BRDF.
+    v_albedo = mapRect(materialAt(0).xy, u_colorTexel);
+    v_ormh = mapRect(materialAt(1).zw, u_dataTexel);
+    v_layers = materialAt(2);
+    v_color = vec4(0.0, 0.0, 0.0, materialAt(3).a * opacity);
+    v_relief = vec3(size, materialAt(6).x, 0.0);
+    #else
+    v_albedo = i_albedo;
+    v_ormh = i_ormh;
+    v_layers = vec4(i_caster.x, -1.0, i_caster.y, -1.0);
+    v_color = vec4(0.0, 0.0, 0.0, i_caster.z * opacity);
+    v_relief = vec3(size, i_caster.w, 0.0);
+    #endif
+}
+`;
+    }
+    // #define is bounded at pipeline creation, never a new shader variant per material or per light count.
+    static pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr", tiled = false, spotLights = false, environment = false, canvasComposite = false) {
+      if (model === "unlit") {
+        return UNLIT_FRAGMENT;
+      }
+      return `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+${model === "lit" ? "#define SIMPLE_LIT 1" : ""}
+${model === "relief" ? "#define SPRITE_RELIEF 1" : ""}
+${tiled ? "#define TILED_LIGHTS 1\nprecision highp int;" : ""}
+${spotLights ? "#define SPOT_LIGHTS 1" : ""}
+${environment ? "#define ENVIRONMENT_LIGHTING 1" : ""}
+#define MAX_LIGHTS ${maxLights}
+${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
+#define MAX_SHADOW_STEPS ${maxShadowSteps}
+#define MAX_WORLD_STEPS ${maxWorldSteps}
+const float PI = 3.141592653589793;
+uniform sampler2DArray u_colors;
+uniform sampler2DArray u_data;
+uniform vec2 u_colorTexel;
+uniform vec2 u_dataTexel;
+uniform vec3 u_ambient;
+${canvasComposite ? "uniform float u_canvasAlphaCutoff;" : ""}
+#ifdef ENVIRONMENT_LIGHTING
+uniform vec4 u_envSharp;
+uniform vec4 u_envBlur;
+uniform vec3 u_envInfo; // intensity, sharp layer, blurred layer (-1 = diffuse fallback)
+uniform vec3 u_envDiffuse;
+#endif
+uniform int u_lightCount;
+uniform vec4 u_lightPositionRadius[MAX_LIGHTS];
+uniform vec4 u_lightColorType[MAX_LIGHTS];
+#ifdef SPOT_LIGHTS
+uniform vec4 u_spotAxisOuter[MAX_LIGHTS];
+uniform float u_spotInner[MAX_LIGHTS];
+#endif
+#ifdef TILED_LIGHTS
+uniform highp sampler2D u_tileMasks;
+uniform float u_tileSize;
+uniform int u_useTiles;
+// GLSL ES 300 bitwise ops only. Iterate set bits in source order without requiring findLSB extensions.
+int firstTileLight(uint bits) {
+    int index = 0;
+    if ((bits & 65535u) == 0u) { bits >>= 16u; index += 16; }
+    if ((bits & 255u) == 0u) { bits >>= 8u; index += 8; }
+    if ((bits & 15u) == 0u) { bits >>= 4u; index += 4; }
+    if ((bits & 3u) == 0u) { bits >>= 2u; index += 2; }
+    if ((bits & 1u) == 0u) index += 1;
+    return index;
+}
+#endif
+in vec2 v_corner;
+in vec3 v_world;
+flat in vec4 v_normalBasis;
+flat in vec4 v_albedo;
+flat in vec4 v_normal;
+flat in vec4 v_ormh;
+flat in vec4 v_emissive;
+flat in vec4 v_layers;
+flat in vec4 v_color;
+flat in vec4 v_pbr;
+flat in vec4 v_emission;
+#ifdef HEIGHT_LIGHTING
+flat in vec3 v_relief;
+uniform float u_heightStrength;
+#endif
+#if MAX_SHADOW_STEPS > 0
+uniform int u_shadowSteps;
+uniform float u_shadowBias;
+#endif
+#if MAX_WORLD_STEPS > 0
+uniform highp sampler2D u_worldMap;
+uniform vec4 u_worldBounds;
+uniform vec4 u_worldSettings; // maxHeight, bias (world units), shadow strength, unused
+uniform int u_worldSteps;
+#endif
+out vec4 fragColor;
+
+vec3 atlasUVAt(vec4 rect, float layer, vec2 texel, vec2 corner) {
+    // Clamp within the selected sprite-sheet frame, including bilinear samples at its edges.
+    vec2 margin = texel * 0.5;
+    return vec3(clamp(rect.xy + rect.zw * corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+vec3 atlasUV(vec4 rect, float layer, vec2 texel) {
+    return atlasUVAt(rect, layer, texel, v_corner);
+}
+#ifndef SIMPLE_LIT
+float geometryTerm(float cosine, float k) {
+    return cosine / max(cosine * (1.0 - k) + k, 0.0001);
+}
+vec3 fresnel(float cosine, vec3 f0) {
+    return f0 + (1.0 - f0) * pow(1.0 - cosine, 5.0);
+}
+#endif
+#if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
+float edgeTravel(float p, float speed) {
+    if (abs(speed) < 0.000001) return 1e9;
+    return ((speed > 0.0 ? 1.0 : 0.0) - p) / speed;
+}
+#endif
+#if MAX_SHADOW_STEPS > 0
+float reliefVisibility(float surfaceHeight, float reliefRatio, vec3 l, float lightTravel) {
+    if (u_shadowSteps == 0 || reliefRatio <= 0.0 || v_relief.z <= 0.0 || v_relief.x <= 0.000001) return 1.0;
+    // v_normalBasis = sqrt(abs(det(A))) * inverseTranspose(A).
+    // Its transpose maps travel in geometric-mean sprite units back to local UV, even when mirrored or posed.
+    vec2 uvRate = transpose(mat2(v_normalBasis.xy, v_normalBasis.zw)) * l.xy;
+    if (dot(uvRate, uvRate) < 0.0000000001) return 1.0;
+    float rise = l.z / reliefRatio;
+    float limit = min(lightTravel / v_relief.x,
+        min(edgeTravel(v_corner.x, uvRate.x), edgeTravel(v_corner.y, uvRate.y)));
+    if (rise > 0.000001) limit = min(limit, (1.0 - surfaceHeight) / rise);
+    if (limit <= 0.0) return 1.0;
+    // PERF: at most shadowSteps additional ORMH reads per selected light; no extra draw or texture.
+    // End at the frame edge, height ceiling or point light, so we never sample a neighboring atlas frame.
+    float stepSize = limit / float(u_shadowSteps);
+    for (int i = 0; i < MAX_SHADOW_STEPS; ++i) {
+        if (i >= u_shadowSteps) break;
+        float t = (float(i) + 0.5) * stepSize;
+        vec2 corner = v_corner + uvRate * t;
+        float blocker = textureLod(u_data, atlasUVAt(v_ormh, v_layers.z, u_dataTexel, corner), 0.0).a;
+        // Zero is the base plane, including transparent padding. Only raised relief occludes this local ray.
+        if (blocker > max(0.0, surfaceHeight + rise * t) + u_shadowBias) return 1.0 - v_relief.z;
+    }
+    return 1.0;
+}
+#endif
+#if MAX_WORLD_STEPS > 0
+float worldVisibility(vec3 surface, vec3 l, float lightTravel) {
+    vec2 uv = (surface.xy - u_worldBounds.xy) / u_worldBounds.zw;
+    uv.y = 1.0 - uv.y;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 1.0;
+    float maxHeight = u_worldSettings.x;
+    float bias = max(u_worldSettings.y, maxHeight / 255.0);
+    if (surface.z + bias >= maxHeight && l.z >= 0.0) return 1.0;
+    vec2 rate = l.xy / u_worldBounds.zw;
+    rate.y = -rate.y;
+    float limit = min(lightTravel, min(edgeTravel(uv.x, rate.x), edgeTravel(uv.y, rate.y)));
+    if (l.z > 0.000001) limit = min(limit, (maxHeight - surface.z) / l.z);
+    if (limit <= 0.0) return 1.0;
+    // PERF: fixed number of additional nearest reads, no per-light caster draw.
+    // The map stores the highest surface at XY; it is not a multilayer/volume shadow map.
+    float stepSize = limit / float(u_worldSteps);
+    for (int i = 0; i < MAX_WORLD_STEPS; ++i) {
+        if (i >= u_worldSteps) break;
+        float t = (float(i) + 0.5) * stepSize;
+        float blocker = textureLod(u_worldMap, clamp(uv + rate * t, 0.0, 1.0), 0.0).r;
+        if (blocker > 0.0 && blocker * maxHeight > surface.z + l.z * t + bias) {
+            return 1.0 - u_worldSettings.z;
+        }
+    }
+    return 1.0;
+}
+#endif
+void main() {
+    // PERF: one mandatory texture read; reject transparent pixels before optional maps and the light loop.
+    vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x, u_colorTexel));
+    float opacity = sampleColor.a * v_color.a;
+    if (opacity <= 0.0${canvasComposite ? " || opacity < u_canvasAlphaCutoff" : ""}) discard;
+    // Albedo is premultiplied in linear space BEFORE being encoded for the sRGB texture.
+    vec3 base = sampleColor.rgb / max(sampleColor.a, 0.00001) * v_color.rgb;
+    vec3 n = vec3(0.0, 0.0, 1.0);
+    if (v_layers.y >= 0.0) {
+        vec3 local = texture(u_data, atlasUV(v_normal, v_layers.y, u_dataTexel)).rgb * 2.0 - 1.0;
+        // Normal maps use +Y up; the authored sprite and world coordinate axes use +Y down.
+        vec2 xy = mat2(v_normalBasis.xy, v_normalBasis.zw) * vec2(local.x, -local.y);
+        n = normalize(vec3(xy * v_pbr.x, max(local.z, 0.001)));
+    }
+    vec3 surfacePosition = v_world;
+    #ifdef HEIGHT_LIGHTING
+    vec4 orm = vec4(1.0, 1.0, 1.0, 0.0);
+    if (v_layers.z >= 0.0) {
+        orm = texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel));
+    }
+    // Reuse ORM's alpha: adjust only the lighting position, not geometry, silhouette or depth order.
+    float reliefRatio = v_relief.y * u_heightStrength;
+    surfacePosition.z += orm.a * reliefRatio * v_relief.x;
+    #else
+    vec3 orm = vec3(1.0);
+    if (v_layers.z >= 0.0) {
+        orm = texture(u_data, atlasUV(v_ormh, v_layers.z, u_dataTexel)).rgb;
+    }
+    #endif
+    float ao = mix(1.0, orm.r, v_pbr.y);
+    float roughness = clamp(orm.g * v_pbr.z, 0.045, 1.0);
+    float metal = clamp(orm.b * v_pbr.w, 0.0, 1.0);
+    vec3 f0 = mix(vec3(0.04), base, metal);
+    #ifdef SPRITE_RELIEF
+    // Albedo anchors the painted color. AO adds detail instead of re-lighting its baked shadows.
+    vec3 radiance = u_ambient * base * mix(1.0, ao, 0.22);
+    #else
+    vec3 radiance = u_ambient * base * ao * (1.0 - metal);
+    #endif
+    const vec3 view = vec3(0.0, 0.0, 1.0);
+    #ifdef ENVIRONMENT_LIGHTING
+    // PERF: fixed-view approximate IBL, one or two atlas reads once per pixel, independent of light count.
+    if (u_envInfo.x > 0.0) {
+        vec3 reflectedEnv = reflect(-view, n);
+        float longitude = abs(reflectedEnv.x) + abs(reflectedEnv.z) > 0.00001
+            ? atan(reflectedEnv.x, reflectedEnv.z) / (2.0 * PI) + 0.5 : 0.5;
+        vec2 envUv = vec2(longitude, acos(clamp(-reflectedEnv.y, -1.0, 1.0)) / PI);
+        vec3 blurredEnv = u_envDiffuse;
+        if (u_envInfo.z >= 0.0) {
+            blurredEnv = texture(u_colors, atlasUVAt(u_envBlur, u_envInfo.z, u_colorTexel, envUv)).rgb;
+        }
+        vec3 envSpec = blurredEnv;
+        if (roughness < 1.0) {
+            vec3 sharpEnv = texture(u_colors, atlasUVAt(u_envSharp, u_envInfo.y, u_colorTexel, envUv)).rgb;
+            envSpec = mix(sharpEnv, blurredEnv, roughness * roughness);
+        }
+        float edge = 1.0 - max(dot(n, view), 0.0);
+        float edge2 = edge * edge;
+        vec3 fEnv = f0 + (max(vec3(1.0 - roughness), f0) - f0) * edge2 * edge2 * edge;
+        vec3 envDiffuse = u_envDiffuse * base * (1.0 - metal) * (1.0 - fEnv);
+        radiance += (envDiffuse + envSpec * fEnv) * (ao * u_envInfo.x);
+    }
+    #endif
+    #ifdef SIMPLE_LIT
+    // PERF: once per fragment, not per light. Fixed-view Phong approximation; no GGX/Smith/Fresnel.
+    vec3 reflected = reflect(-view, n);
+    vec3 diffuse = (1.0 - f0) * (1.0 - metal) * base / PI;
+    vec3 specColor = f0 * mix(2.0, 0.25, roughness);
+    #else
+    float nv = max(dot(n, view), 0.0001);
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float k = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+    #endif
+    // PERF: at most L iterations per surviving fragment, no per-light draw. Out-of-radius point lights
+    // skip BRDF but still incur the distance check. Directional lights cover all surviving fragments.
+    // More overlapping sprites amplify fragment work even if draw count remains constant.
+    #ifdef TILED_LIGHTS
+    uint bits = 0u;
+    if (u_useTiles != 0) {
+        vec2 maskPair = texelFetch(u_tileMasks, ivec2(gl_FragCoord.xy / u_tileSize), 0).rg;
+        bits = uint(maskPair.x) | (uint(maskPair.y) << 16u);
+    }
+    #endif
+    for (int stepIndex = 0; stepIndex < MAX_LIGHTS; ++stepIndex) {
+        int i = stepIndex;
+        #ifdef TILED_LIGHTS
+        if (u_useTiles != 0) {
+            if (bits == 0u) break;
+            i = firstTileLight(bits);
+            bits &= bits - 1u;
+        }
+        #endif
+        if (i >= u_lightCount) break;
+        vec4 pr = u_lightPositionRadius[i];
+        vec4 ct = u_lightColorType[i];
+        vec3 direction = pr.xyz;
+        float attenuation = 1.0;
+        #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
+        float lightTravel = 1e12;
+        #endif
+        #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0 || defined(SPOT_LIGHTS)
+        if (mod(ct.w, 2.0) < 0.5) {
+        #else
+        if (ct.w < 0.5) {
+        #endif
+            direction -= surfacePosition;
+            float distanceToLight = length(direction);
+            #if MAX_SHADOW_STEPS > 0 || MAX_WORLD_STEPS > 0
+            lightTravel = distanceToLight;
+            #endif
+            if (distanceToLight >= pr.w) continue;
+            attenuation = 1.0 - smoothstep(0.0, pr.w, distanceToLight);
+        }
+        float len2 = dot(direction, direction);
+        if (len2 < 0.0000001) continue;
+        vec3 l = direction * inversesqrt(len2);
+        #ifdef SPOT_LIGHTS
+        // PERF: cone test before BRDF/shadow; no additional samples or passes.
+        if (ct.w >= 8.0) {
+            vec4 cone = u_spotAxisOuter[i];
+            attenuation *= smoothstep(cone.w, u_spotInner[i], dot(-l, cone.xyz));
+            if (attenuation <= 0.0) continue;
+        }
+        #endif
+        float nl = max(dot(n, l), 0.0);
+        if (nl <= 0.0) continue;
+        #if MAX_WORLD_STEPS > 0
+        bool useWorld = u_worldSteps > 0 && mod(floor(ct.w / 4.0), 2.0) > 0.5;
+        if (useWorld) {
+            attenuation *= worldVisibility(surfacePosition, l, lightTravel);
+            if (attenuation <= 0.0) continue;
+        }
+        #endif
+        #if MAX_SHADOW_STEPS > 0
+        // World heightfield already includes local relief; never double-march a light.
+        if (mod(floor(ct.w / 2.0), 2.0) > 0.5 && v_layers.z >= 0.0
+            #if MAX_WORLD_STEPS > 0
+            && !useWorld
+            #endif
+        ) {
+            attenuation *= reliefVisibility(orm.a, reliefRatio, l, lightTravel);
+            if (attenuation <= 0.0) continue;
+        }
+        #endif
+        #ifdef SIMPLE_LIT
+        // One dot + fixed squaring chain. Roughness broadens the lobe without pow or half-vector normalization.
+        float peak = max(dot(reflected, l), 0.0);
+        float peak2 = peak * peak;
+        float peak4 = peak2 * peak2;
+        float peak8 = peak4 * peak4;
+        float peak16 = peak8 * peak8;
+        float peak32 = peak16 * peak16;
+        vec3 specular = specColor * mix(peak32, peak4, roughness);
+        #else
+        vec3 hv = l + view;
+        float h2 = dot(hv, hv);
+        if (h2 < 0.0000001) continue;
+        vec3 h = hv * inversesqrt(h2);
+        float nh = max(dot(n, h), 0.0);
+        float vh = clamp(dot(view, h), 0.0, 1.0);
+        vec3 f = fresnel(vh, f0);
+        float d = nh * nh * (a2 - 1.0) + 1.0;
+        float distribution = a2 / max(PI * d * d, 0.00000001);
+        float visibility = geometryTerm(nv, k) * geometryTerm(nl, k);
+        vec3 specular = distribution * visibility * f / max(4.0 * nv * nl, 0.0001);
+        vec3 diffuse = (1.0 - f) * (1.0 - metal) * base / PI;
+        #endif
+        #ifdef SPRITE_RELIEF
+        // Quantize the directional response, never the albedo. The narrow top lobe
+        // reveals small normal-map details without darkening the whole sprite.
+        float midBand = smoothstep(0.25, 0.31, nl);
+        float highBand = smoothstep(0.65, 0.73, nl);
+        float detail = smoothstep(0.76, 0.98, nl);
+        float relief = 0.13 * midBand + 0.23 * highBand + 0.08 * detail;
+        float sheen = smoothstep(0.012, 0.055, specular.r) * 0.014;
+        radiance += (base * relief * (1.0 - metal * 0.35) + sheen * sqrt(base)) * ct.rgb * attenuation;
+        #else
+        radiance += (diffuse + specular) * ct.rgb * (nl * attenuation);
+        #endif
+    }
+    // PERF: independent emissive is at most one texture read; it never adds light iterations or a bloom pass.
+    vec3 emission = v_emission.rgb;
+    if (v_layers.w >= 0.0) {
+        emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w, u_colorTexel)).rgb;
+    }
+    // Keep HDR radiance representable in a half-float target before premultiplying.
+    vec3 outputColor = min(radiance + emission * v_emission.a, vec3(65504.0));
+    ${canvasComposite ? `outputColor = clamp(outputColor, 0.0, 1.0);
+    outputColor = mix(outputColor * 12.92, 1.055 * pow(outputColor, vec3(1.0 / 2.4)) - 0.055,
+                      step(vec3(0.0031308), outputColor));` : ""}
+    fragColor = vec4(outputColor * opacity, opacity);
+}
+`;
+    }
+  };
+  var PBR2D_VERTEX = Pbr2dShader.pbr2dVertex;
+  var PBR2D_WORLD_VERTEX = Pbr2dShader.pbr2dWorldVertex;
+  var PBR2D_FRAGMENT = Pbr2dShader.pbr2dFragment;
+  var TABLE_VERTEX_INPUTS = `
+in vec4 i_crop;
+in vec2 i_materialRef;
+uniform highp sampler2D u_materialTable;
+uniform vec2 u_colorTexel;
+uniform vec2 u_dataTexel;
+vec4 mapRect(vec2 origin, vec2 texel) {
+    return vec4((origin + i_crop.xy) * texel, i_crop.zw * texel);
+}
+vec4 materialAt(int column) {
+    return texelFetch(u_materialTable, ivec2(column, int(i_materialRef.x)), 0);
+}
+`;
+  var POSED_TRANSFORM = `
+// PERF: reuse the existing GPU keyframe evaluator, no CPU pose matrix upload per part.
+// Static sprites in the same draw skip the evaluator. Animated singular/hidden parts are transparent.
+if (i_poseRef.x >= 0.0) {
+    vec4 row0;
+    vec4 row1;
+    vec4 pose;
+    poseEval(int(i_poseRef.y), int(i_poseRef.x), row0, row1, pose);
+    mat2 local = mat2(vec2(row0.x, row1.x), vec2(row0.y, row1.y));
+    origin += axes * (local * i_localRect.xy + vec2(row0.z, row1.z));
+    axes = axes * local * mat2(i_localRect.z, 0.0, 0.0, i_localRect.w);
+    opacity *= pose.z;
+    if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
+}
+`;
+  var UNLIT_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray u_colors;
+uniform vec2 u_colorTexel;
+in vec2 v_corner;
+flat in vec4 v_albedo;
+flat in vec4 v_emissive;
+flat in vec4 v_layers;
+flat in vec4 v_color;
+flat in vec4 v_emission;
+out vec4 fragColor;
+vec3 atlasUV(vec4 rect, float layer) {
+    vec2 margin = u_colorTexel * 0.5;
+    return vec3(clamp(rect.xy + rect.zw * v_corner, rect.xy + margin, rect.xy + rect.zw - margin), layer);
+}
+void main() {
+    vec4 sampleColor = texture(u_colors, atlasUV(v_albedo, v_layers.x));
+    float opacity = sampleColor.a * v_color.a;
+    if (opacity <= 0.0) discard;
+    vec3 color = sampleColor.rgb * v_color.rgb * v_color.a;
+    if (v_emission.a > 0.0) {
+        vec3 emission = v_emission.rgb;
+        if (v_layers.w >= 0.0) emission *= texture(u_colors, atlasUV(v_emissive, v_layers.w)).rgb;
+        color += emission * v_emission.a * opacity;
+    }
+    fragColor = vec4(min(color, vec3(65504.0)), opacity);
+}
+`;
+
+  // modules/rendering/pbr2d-light-grid.js
+  var Pbr2dLightGrid = class {
+    // All lighting is in world XY; gl_FragCoord uses bottom-left screen pixels.
+    // Conservative sphere-to-clip rectangles deliberately ignore Z: a light touching the view is never culled by height.
+    static prepareLightProjection(projection, out) {
+      const W = Math.fround(projection[8]);
+      if (Math.fround(projection[2]) !== 0 || Math.fround(projection[5]) !== 0 || W <= 0) {
+        return false;
+      }
+      out[0] = Math.fround(projection[0]) / W;
+      out[1] = Math.fround(projection[1]) / W;
+      out[2] = Math.fround(projection[3]) / W;
+      out[3] = Math.fround(projection[4]) / W;
+      out[4] = Math.fround(projection[6]) / W;
+      out[5] = Math.fround(projection[7]) / W;
+      out[6] = Math.hypot(out[0], out[2]);
+      out[7] = Math.hypot(out[1], out[3]);
+      return true;
+    }
+    static projectedPointBounds(clip, position, radius, out, offset = 0) {
+      const X = Math.fround(position[offset]), Y = Math.fround(position[offset + 1]), AX = clip[0] * X, BX = clip[2] * Y, AY = clip[1] * X, BY = clip[3] * Y, RX = Math.fround(radius) * clip[6], RY = Math.fround(radius) * clip[7], CX = AX + BX + clip[4], CY = AY + BY + clip[5];
+      const PAD_X = 1e-5 * (Math.abs(AX) + Math.abs(BX) + Math.abs(clip[4]) + RX + 1), PAD_Y = 1e-5 * (Math.abs(AY) + Math.abs(BY) + Math.abs(clip[5]) + RY + 1);
+      out[0] = CX - RX - PAD_X;
+      out[1] = CY - RY - PAD_Y;
+      out[2] = CX + RX + PAD_X;
+      out[3] = CY + RY + PAD_Y;
+    }
+    static offscreenLight(bounds) {
+      return bounds[2] < -1 || bounds[0] > 1 || bounds[3] < -1 || bounds[1] > 1;
+    }
+  };
+  var PREPARE_LIGHT_PROJECTION = Pbr2dLightGrid.prepareLightProjection;
+  var PROJECTED_POINT_BOUNDS = Pbr2dLightGrid.projectedPointBounds;
+  var OFFSCREEN_LIGHT = Pbr2dLightGrid.offscreenLight;
 
   // modules/rendering/pbr2d-renderer.js
   var SHADOW_STEPS = Object.freeze([0, 4, 8, 16]);
@@ -3099,56 +6049,9 @@ void shadeYarnEdge(inout vec3 rgb, float alpha) {
   var EMPTY_LIGHTS = Object.freeze([]);
 
   // modules/rendering/post-process-2d.js
-  var QUAD3 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
-  var VERTEX4 = `#version 300 es
-precision highp float;
-in vec2 a_corner;
-out vec2 v_uv;
-void main() {
-    v_uv = a_corner;
-    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
-}
-`;
-  var PREFILTER = `#version 300 es
-precision highp float;
-uniform highp sampler2D u_scene;
-uniform vec2 u_footprint;
-uniform float u_threshold;
-uniform float u_knee;
-in vec2 v_uv;
-out vec4 fragColor;
-vec3 bright(vec2 uv) {
-    vec3 c = clamp(texture(u_scene, uv).rgb, 0.0, 65504.0);
-    float b = max(max(c.r, c.g), c.b);
-    float soft = clamp(b - u_threshold + u_knee, 0.0, 2.0 * u_knee);
-    soft = soft * soft / max(4.0 * u_knee, 0.00001);
-    return c * clamp(max(b - u_threshold, soft) / max(b, 0.00001), 0.0, 1.0);
-}
-void main() {
-    vec2 d = u_footprint * 0.25;
-    vec3 c = bright(v_uv - d) + bright(v_uv + d);
-    c += bright(v_uv + vec2(d.x, -d.y)) + bright(v_uv + vec2(-d.x, d.y));
-    fragColor = vec4(c * 0.25, 1.0);
-}
-`;
-  var BLUR = `#version 300 es
-precision highp float;
-uniform highp sampler2D u_scene;
-uniform vec2 u_step;
-in vec2 v_uv;
-out vec4 fragColor;
-// Nine-tap separable Gaussian approximated with five bilinear samples per pass.
-void main() {
-    vec3 c = texture(u_scene, v_uv).rgb * 0.227027027;
-    c += (texture(u_scene, v_uv + u_step * 1.384615385).rgb
-        + texture(u_scene, v_uv - u_step * 1.384615385).rgb) * 0.316216216;
-    c += (texture(u_scene, v_uv + u_step * 3.230769231).rgb
-        + texture(u_scene, v_uv - u_step * 3.230769231).rgb) * 0.070270270;
-    fragColor = vec4(c, 1.0);
-}
-`;
-  function resolveFragment(bloom) {
-    return `#version 300 es
+  var PostProcess2d = class {
+    static resolveFragment(bloom) {
+      return `#version 300 es
 precision highp float;
 uniform highp sampler2D u_scene;
 uniform float u_exposure;
@@ -3222,13 +6125,62 @@ void main() {
     fragColor = vec4(encoded, 1.0);
 }
 `;
-  }
-  function range(value, min, max, name) {
-    if (!Number.isFinite(value) || value < min || value > max) {
-      throw new RangeError(name + " is out of range");
     }
-    return value;
-  }
+    static range(value, min, max, name) {
+      if (!Number.isFinite(value) || value < min || value > max) {
+        throw new RangeError(name + " is out of range");
+      }
+      return value;
+    }
+  };
+  var QUAD3 = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+  var VERTEX4 = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+out vec2 v_uv;
+void main() {
+    v_uv = a_corner;
+    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+  var PREFILTER = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform vec2 u_footprint;
+uniform float u_threshold;
+uniform float u_knee;
+in vec2 v_uv;
+out vec4 fragColor;
+vec3 bright(vec2 uv) {
+    vec3 c = clamp(texture(u_scene, uv).rgb, 0.0, 65504.0);
+    float b = max(max(c.r, c.g), c.b);
+    float soft = clamp(b - u_threshold + u_knee, 0.0, 2.0 * u_knee);
+    soft = soft * soft / max(4.0 * u_knee, 0.00001);
+    return c * clamp(max(b - u_threshold, soft) / max(b, 0.00001), 0.0, 1.0);
+}
+void main() {
+    vec2 d = u_footprint * 0.25;
+    vec3 c = bright(v_uv - d) + bright(v_uv + d);
+    c += bright(v_uv + vec2(d.x, -d.y)) + bright(v_uv + vec2(-d.x, d.y));
+    fragColor = vec4(c * 0.25, 1.0);
+}
+`;
+  var BLUR = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform vec2 u_step;
+in vec2 v_uv;
+out vec4 fragColor;
+// Nine-tap separable Gaussian approximated with five bilinear samples per pass.
+void main() {
+    vec3 c = texture(u_scene, v_uv).rgb * 0.227027027;
+    c += (texture(u_scene, v_uv + u_step * 1.384615385).rgb
+        + texture(u_scene, v_uv - u_step * 1.384615385).rgb) * 0.316216216;
+    c += (texture(u_scene, v_uv + u_step * 3.230769231).rgb
+        + texture(u_scene, v_uv - u_step * 3.230769231).rgb) * 0.070270270;
+    fragColor = vec4(c, 1.0);
+}
+`;
   var TONES = Object.freeze({ none: 0, reinhard: 1, filmic: 2 });
   var PostProcess2D = class {
     /**
@@ -3270,7 +6222,7 @@ void main() {
         this.texel = [1 / width, 1 / height];
         this.grainSeed = 0;
         this.resolveCommand = this._command(
-          resolveFragment(false),
+          PostProcess2d.resolveFragment(false),
           {
             u_scene: "1i",
             u_exposure: "1f",
@@ -3292,23 +6244,23 @@ void main() {
           }
         );
         if (bloomScale) {
-          const W2 = Math.max(1, Math.ceil(width * bloomScale)), H2 = Math.max(1, Math.ceil(height * bloomScale));
-          this.bloomA = device.createRenderTarget(W2, H2, { format: "rgba16f" });
-          this.bloomB = device.createRenderTarget(W2, H2, { format: "rgba16f" });
+          const W = Math.max(1, Math.ceil(width * bloomScale)), H = Math.max(1, Math.ceil(height * bloomScale));
+          this.bloomA = device.createRenderTarget(W, H, { format: "rgba16f" });
+          this.bloomB = device.createRenderTarget(W, H, { format: "rgba16f" });
           this.prefilter = this._command(
             PREFILTER,
             { u_scene: "1i", u_footprint: "2f", u_threshold: "1f", u_knee: "1f" },
             [this.target],
-            { u_scene: 0, u_footprint: [1 / W2, 1 / H2], u_threshold: 1, u_knee: 0.5 }
+            { u_scene: 0, u_footprint: [1 / W, 1 / H], u_threshold: 1, u_knee: 0.5 }
           );
           this.blur = this._command(BLUR, { u_scene: "1i", u_step: "2f" }, [this.bloomA], {
             u_scene: 0,
-            u_step: [1 / W2, 0]
+            u_step: [1 / W, 0]
           });
-          this.horizontal = [1 / W2, 0];
-          this.vertical = [0, 1 / H2];
+          this.horizontal = [1 / W, 0];
+          this.vertical = [0, 1 / H];
           this.bloomCommand = this._command(
-            resolveFragment(true),
+            PostProcess2d.resolveFragment(true),
             {
               u_scene: "1i",
               u_exposure: "1f",
@@ -3392,35 +6344,35 @@ void main() {
       paperTexture = 0,
       paperScale = 1
     } = {}) {
-      const DEVICE2 = this.device;
-      if (this.disposed || DEVICE2.state !== "ready" || !DEVICE2.active || DEVICE2.activeRenderTarget) {
+      const DEVICE = this.device;
+      if (this.disposed || DEVICE.state !== "ready" || !DEVICE.active || DEVICE.activeRenderTarget) {
         throw new Error("Resolve requires a live active frame with the default framebuffer bound");
       }
-      if (!DEVICE2.isRenderTargetAvailable(this.target)) {
+      if (!DEVICE.isRenderTargetAvailable(this.target)) {
         throw new Error("Scene target is unavailable");
       }
       if (!Object.hasOwn(TONES, toneMapping)) {
         throw new TypeError("Unknown tone mapping mode");
       }
-      range(exposure, 0, 16, "exposure");
-      range(bloomIntensity, 0, 16, "bloomIntensity");
-      range(bloomThreshold, 0, 65504, "bloomThreshold");
-      range(bloomKnee, 0, 65504, "bloomKnee");
-      range(vignette, 0, 1, "vignette");
-      range(chromaticAberration, 0, 64, "chromaticAberration");
-      range(saturation, 0, 4, "saturation");
-      range(contrast, 0, 4, "contrast");
-      range(splitTone, 0, 1, "splitTone");
-      range(grain, 0, 1, "grain");
-      range(paperTexture, 0, 1, "paperTexture");
-      range(paperScale, 0.05, 8, "paperScale");
-      if (bloomIntensity > 0 && (!this.bloomA || !this.bloomB || !DEVICE2.isRenderTargetAvailable(this.bloomA) || !DEVICE2.isRenderTargetAvailable(this.bloomB))) {
+      PostProcess2d.range(exposure, 0, 16, "exposure");
+      PostProcess2d.range(bloomIntensity, 0, 16, "bloomIntensity");
+      PostProcess2d.range(bloomThreshold, 0, 65504, "bloomThreshold");
+      PostProcess2d.range(bloomKnee, 0, 65504, "bloomKnee");
+      PostProcess2d.range(vignette, 0, 1, "vignette");
+      PostProcess2d.range(chromaticAberration, 0, 64, "chromaticAberration");
+      PostProcess2d.range(saturation, 0, 4, "saturation");
+      PostProcess2d.range(contrast, 0, 4, "contrast");
+      PostProcess2d.range(splitTone, 0, 1, "splitTone");
+      PostProcess2d.range(grain, 0, 1, "grain");
+      PostProcess2d.range(paperTexture, 0, 1, "paperTexture");
+      PostProcess2d.range(paperScale, 0.05, 8, "paperScale");
+      if (bloomIntensity > 0 && (!this.bloomA || !this.bloomB || !DEVICE.isRenderTargetAvailable(this.bloomA) || !DEVICE.isRenderTargetAvailable(this.bloomB))) {
         throw new Error("Bloom targets must be available and prepared before the frame");
       }
-      DEVICE2.flushBatchers("postProcessResolve");
-      if (this.restoreCount !== DEVICE2.stats.restores) {
-        DEVICE2.uploadVertices(this.buffer, QUAD3);
-        this.restoreCount = DEVICE2.stats.restores;
+      DEVICE.flushBatchers("postProcessResolve");
+      if (this.restoreCount !== DEVICE.stats.restores) {
+        DEVICE.uploadVertices(this.buffer, QUAD3);
+        this.restoreCount = DEVICE.stats.restores;
       }
       let command = this.resolveCommand;
       if (bloomIntensity > 0) {
@@ -3451,7 +6403,7 @@ void main() {
         this.grainSeed = (this.grainSeed + 1) % 1024;
         FX[2] = this.grainSeed;
       }
-      DEVICE2.draw(command);
+      DEVICE.draw(command);
       return bloomIntensity > 0 ? 4 : 1;
     }
     dispose() {
@@ -3477,6 +6429,56 @@ void main() {
   };
 
   // modules/rendering/visual-floor-presets.js
+  var VisualFloorPresets = class {
+    /**
+     * Pick the effective preset for a device, applying the visual-floor fallbacks.
+     * @param {object} device WebGLDevice (or a capability bag with the same fields).
+     * @param {boolean} [device.halfFloatRenderTargetsSupported] RGBA16F render-target support.
+     * @param {number} [device.maxTextures] Texture units; bloom resolve needs two.
+     * @param {object} [options]
+     * @param {'low'|'med'|'high'} [options.tier='med'] Requested tier; mobile default is med.
+     * @param {number} [options.width] CSS viewport width, for the backing-pixel cap.
+     * @param {number} [options.height] CSS viewport height, for the backing-pixel cap.
+     * @param {number} [options.devicePixelRatio=1] Native DPR before the tier cap.
+     * @param {object} [options.overrides] Game-owned values merged over the preset.
+     * @returns {object} A mutable copy: preset fields plus requestedTier and the capped dpr.
+     *     HDR fallbacks win over overrides, so the result is always constructible on this device.
+     */
+    static resolveVisualFloorPreset(device, { tier = "med", width, height, devicePixelRatio = 1, overrides } = {}) {
+      if (!Object.hasOwn(VISUAL_FLOOR_QUALITY_PRESETS, tier)) {
+        throw new TypeError("Unknown visual floor quality tier: " + tier);
+      }
+      if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
+        throw new RangeError("devicePixelRatio is out of range");
+      }
+      const HDR_SUPPORTED = Boolean(device?.halfFloatRenderTargetsSupported) && (device?.maxTextures ?? 0) >= 2;
+      let effective = tier;
+      if (effective !== "low" && !HDR_SUPPORTED) {
+        effective = "low";
+      }
+      if (effective === "high" && Number.isFinite(width) && Number.isFinite(height)) {
+        const DPR = Math.min(devicePixelRatio, VISUAL_FLOOR_QUALITY_PRESETS.high.maxDpr);
+        if (width * height * DPR * DPR > MAX_HIGH_BACKING_PIXELS) {
+          effective = "med";
+        }
+      }
+      const PRESET = { ...VISUAL_FLOOR_QUALITY_PRESETS[effective], ...overrides ?? {} };
+      PRESET.tier = effective;
+      PRESET.requestedTier = tier;
+      if (!HDR_SUPPORTED && PRESET.hdr) {
+        PRESET.hdr = false;
+        PRESET.bloomScale = 0;
+        PRESET.bloomIntensity = 0;
+      }
+      if (!PRESET.hdr) {
+        PRESET.bloomScale = 0;
+        PRESET.bloomIntensity = 0;
+      }
+      PRESET.dpr = Math.min(devicePixelRatio, PRESET.maxDpr);
+      return PRESET;
+    }
+  };
+  var RESOLVE_VISUAL_FLOOR_PRESET = VisualFloorPresets.resolveVisualFloorPreset;
   var VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
     low: Object.freeze({
       tier: "low",
@@ -3543,72 +6545,79 @@ void main() {
     })
   });
   var MAX_HIGH_BACKING_PIXELS = 25e5;
-  function resolveVisualFloorPreset(device, { tier = "med", width, height, devicePixelRatio = 1, overrides } = {}) {
-    if (!Object.hasOwn(VISUAL_FLOOR_QUALITY_PRESETS, tier)) {
-      throw new TypeError("Unknown visual floor quality tier: " + tier);
-    }
-    if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
-      throw new RangeError("devicePixelRatio is out of range");
-    }
-    const HDR_SUPPORTED = Boolean(device?.halfFloatRenderTargetsSupported) && (device?.maxTextures ?? 0) >= 2;
-    let effective = tier;
-    if (effective !== "low" && !HDR_SUPPORTED) {
-      effective = "low";
-    }
-    if (effective === "high" && Number.isFinite(width) && Number.isFinite(height)) {
-      const DPR = Math.min(devicePixelRatio, VISUAL_FLOOR_QUALITY_PRESETS.high.maxDpr);
-      if (width * height * DPR * DPR > MAX_HIGH_BACKING_PIXELS) {
-        effective = "med";
-      }
-    }
-    const PRESET2 = { ...VISUAL_FLOOR_QUALITY_PRESETS[effective], ...overrides ?? {} };
-    PRESET2.tier = effective;
-    PRESET2.requestedTier = tier;
-    if (!HDR_SUPPORTED && PRESET2.hdr) {
-      PRESET2.hdr = false;
-      PRESET2.bloomScale = 0;
-      PRESET2.bloomIntensity = 0;
-    }
-    if (!PRESET2.hdr) {
-      PRESET2.bloomScale = 0;
-      PRESET2.bloomIntensity = 0;
-    }
-    PRESET2.dpr = Math.min(devicePixelRatio, PRESET2.maxDpr);
-    return PRESET2;
-  }
 
   // modules/blob-shadow/examples/modules/blob-shadow/examples/index.html
-  var CANVAS = document.getElementById("stage");
-  var STATUS = document.getElementById("status");
-  var W = CANVAS.width;
-  var H = CANVAS.height;
-  var GROUND = Math.round(H * 0.82);
-  var DEVICE = new WebGLDevice(CANVAS, { alpha: false, depth: false, stencil: false, antialias: false });
-  var PRESET = resolveVisualFloorPreset(DEVICE, { tier: "med", width: W, height: H, devicePixelRatio: 1 });
-  var POST = new PostProcess2D(DEVICE, { width: W, height: H, hdr: PRESET.hdr, bloomScale: PRESET.bloomScale });
-  var SHADOWS = new BlobShadowBatch(DEVICE, { preset: PRESET });
-  var VIEW = screenViewInto(W, H);
-  var BACKGROUND = DEVICE.createPipeline({
-    vertex: `#version 300 es
+  var BlobShadowDemo = class {
+    #status;
+    #w;
+    #ground;
+    #device;
+    #preset;
+    #post;
+    #shadows;
+    #view;
+    #background;
+    #quadBuffer;
+    #bodyFloats;
+    #bodyData;
+    #bodyBuffer;
+    #bodies;
+    #friends;
+    #crowd;
+    #shadowOn;
+    #paperOn;
+    #crowdOn;
+    #jumpHeight;
+    #jumpVelocity;
+    #last;
+    #elapsed;
+    start() {
+      const CANVAS = document.getElementById("stage");
+      this.#status = document.getElementById("status");
+      this.#w = CANVAS.width;
+      const H = CANVAS.height;
+      this.#ground = Math.round(H * 0.82);
+      this.#device = new WebGLDevice(CANVAS, {
+        alpha: false,
+        depth: false,
+        stencil: false,
+        antialias: false
+      });
+      this.#preset = RESOLVE_VISUAL_FLOOR_PRESET(this.#device, {
+        tier: "med",
+        width: this.#w,
+        height: H,
+        devicePixelRatio: 1
+      });
+      this.#post = new PostProcess2D(this.#device, {
+        width: this.#w,
+        height: H,
+        hdr: this.#preset.hdr,
+        bloomScale: this.#preset.bloomScale
+      });
+      this.#shadows = new BlobShadowBatch(this.#device, { preset: this.#preset });
+      this.#view = SCREEN_VIEW_INTO(this.#w, H);
+      this.#background = this.#device.createPipeline({
+        vertex: `#version 300 es
                 in vec2 a_corner;
                 out vec2 v_pos;
                 void main() {
-                    v_pos = vec2((a_corner.x * 0.5 + 0.5) * ${W}.0, (0.5 - a_corner.y * 0.5) * ${H}.0);
+                    v_pos = vec2((a_corner.x * 0.5 + 0.5) * ${this.#w}.0, (0.5 - a_corner.y * 0.5) * ${H}.0);
                     gl_Position = vec4(a_corner, 0.0, 1.0);
                 }`,
-    fragment: `#version 300 es
+        fragment: `#version 300 es
                 precision highp float;
                 in vec2 v_pos;
                 out vec4 fragColor;
                 void main() {
                     vec3 color = mix(vec3(0.10, 0.20, 0.30), vec3(0.35, 0.55, 0.62), 1.0 - v_pos.y / ${H}.0);
                     // 먼 언덕
-                    float hill = ${GROUND}.0 - 46.0 - 26.0 * sin(v_pos.x * 0.006 + 1.2);
+                    float hill = ${this.#ground}.0 - 46.0 - 26.0 * sin(v_pos.x * 0.006 + 1.2);
                     if (v_pos.y > hill) {
                         color = vec3(0.16, 0.34, 0.20);
                     }
-                    if (v_pos.y > ${GROUND}.0) {
-                        float band = smoothstep(0.0, 90.0, v_pos.y - ${GROUND}.0);
+                    if (v_pos.y > ${this.#ground}.0) {
+                        float band = smoothstep(0.0, 90.0, v_pos.y - ${this.#ground}.0);
                         color = mix(vec3(0.30, 0.52, 0.24), vec3(0.20, 0.40, 0.18), band);
                         // 잔디 결
                         float blade = sin(v_pos.x * 1.7 + sin(v_pos.y * 0.9) * 3.0);
@@ -3616,19 +6625,19 @@ void main() {
                     }
                     fragColor = vec4(color, 1.0);
                 }`,
-    stride: 8,
-    attributes: [{ name: "a_corner", size: 2, offset: 0 }],
-    uniforms: {}
-  });
-  var QUAD4 = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
-  var QUAD_BUFFER = DEVICE.createVertexBuffer({ capacityBytes: QUAD4.byteLength });
-  DEVICE.uploadVertices(QUAD_BUFFER, QUAD4);
-  var MAX_BODIES = 320;
-  var BODY_FLOATS = 7;
-  var BODY_DATA = new Float32Array(MAX_BODIES * BODY_FLOATS);
-  var BODY_BUFFER = DEVICE.createVertexBuffer({ capacityBytes: BODY_DATA.byteLength });
-  var BODIES = DEVICE.createPipeline({
-    vertex: `#version 300 es
+        stride: 8,
+        attributes: [{ name: "a_corner", size: 2, offset: 0 }],
+        uniforms: {}
+      });
+      const QUAD4 = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
+      this.#quadBuffer = this.#device.createVertexBuffer({ capacityBytes: QUAD4.byteLength });
+      this.#device.uploadVertices(this.#quadBuffer, QUAD4);
+      const MAX_BODIES = 320;
+      this.#bodyFloats = 7;
+      this.#bodyData = new Float32Array(MAX_BODIES * this.#bodyFloats);
+      this.#bodyBuffer = this.#device.createVertexBuffer({ capacityBytes: this.#bodyData.byteLength });
+      this.#bodies = this.#device.createPipeline({
+        vertex: `#version 300 es
                 precision highp float;
                 in vec2 a_corner;
                 in vec4 a_body;
@@ -3642,7 +6651,7 @@ void main() {
                     vec2 world = a_body.xy + a_corner * a_body.zw;
                     gl_Position = vec4((u_view * vec3(world, 1.0)).xy, 0.0, 1.0);
                 }`,
-    fragment: `#version 300 es
+        fragment: `#version 300 es
                 precision highp float;
                 in vec2 v_local;
                 in vec3 v_color;
@@ -3660,125 +6669,135 @@ void main() {
                     float alpha = smoothstep(1.0, 0.94, d);
                     fragColor = vec4(color * alpha, alpha);
                 }`,
-    stride: 8,
-    instanceStride: BODY_FLOATS * 4,
-    attributes: [
-      { name: "a_corner", size: 2, offset: 0 },
-      { name: "a_body", size: 4, offset: 0, source: "instance" },
-      { name: "a_color", size: 3, offset: 16, source: "instance" }
-    ],
-    uniforms: { u_view: "matrix3fv" }
-  });
-  var FRIENDS = [
-    { x: 0.16, radius: 44, color: [0.85, 0.38, 0.1], bounce: 26, rate: 2.1, phase: 0 },
-    { x: 0.34, radius: 34, color: [0.2, 0.55, 0.85], bounce: 64, rate: 1.6, phase: 1.4 },
-    { x: 0.52, radius: 52, hero: true, color: [0.95, 0.72, 0.16], bounce: 12, rate: 2.6, phase: 2.8 },
-    { x: 0.7, radius: 30, color: [0.55, 0.35, 0.9], bounce: 110, rate: 1.25, phase: 0.7 },
-    { x: 0.86, radius: 40, color: [0.25, 0.75, 0.45], bounce: 40, rate: 1.9, phase: 4.1 }
-  ];
-  var CROWD = Array.from({ length: 300 }, (_, i) => ({
-    x: 0.03 + i * 0.6180339887 % 1 * 0.94,
-    row: (i * 7 + Math.floor(i / 13)) % 5,
-    radius: 13 + i * 29 % 12,
-    color: [
-      [0.85, 0.38, 0.1],
-      [0.2, 0.55, 0.85],
-      [0.95, 0.72, 0.16],
-      [0.55, 0.35, 0.9],
-      [0.25, 0.75, 0.45]
-    ][i % 5],
-    bounce: 18 + i * 41 % 70,
-    rate: 1.4 + i * 17 % 10 / 8,
-    phase: i * 0.618 % 6.28
-  }));
-  var shadowOn = true;
-  var paperOn = false;
-  var crowdOn = false;
-  var jumpHeight = 0;
-  var jumpVelocity = 0;
-  var JUMP = () => {
-    if (jumpHeight <= 0) {
-      jumpVelocity = 620;
+        stride: 8,
+        instanceStride: this.#bodyFloats * 4,
+        attributes: [
+          { name: "a_corner", size: 2, offset: 0 },
+          { name: "a_body", size: 4, offset: 0, source: "instance" },
+          { name: "a_color", size: 3, offset: 16, source: "instance" }
+        ],
+        uniforms: { u_view: "matrix3fv" }
+      });
+      this.#friends = [
+        { x: 0.16, radius: 44, color: [0.85, 0.38, 0.1], bounce: 26, rate: 2.1, phase: 0 },
+        { x: 0.34, radius: 34, color: [0.2, 0.55, 0.85], bounce: 64, rate: 1.6, phase: 1.4 },
+        { x: 0.52, radius: 52, hero: true, color: [0.95, 0.72, 0.16], bounce: 12, rate: 2.6, phase: 2.8 },
+        { x: 0.7, radius: 30, color: [0.55, 0.35, 0.9], bounce: 110, rate: 1.25, phase: 0.7 },
+        { x: 0.86, radius: 40, color: [0.25, 0.75, 0.45], bounce: 40, rate: 1.9, phase: 4.1 }
+      ];
+      this.#crowd = Array.from({ length: 300 }, (_, i) => ({
+        x: 0.03 + i * 0.6180339887 % 1 * 0.94,
+        row: (i * 7 + Math.floor(i / 13)) % 5,
+        radius: 13 + i * 29 % 12,
+        color: [
+          [0.85, 0.38, 0.1],
+          [0.2, 0.55, 0.85],
+          [0.95, 0.72, 0.16],
+          [0.55, 0.35, 0.9],
+          [0.25, 0.75, 0.45]
+        ][i % 5],
+        bounce: 18 + i * 41 % 70,
+        rate: 1.4 + i * 17 % 10 / 8,
+        phase: i * 0.618 % 6.28
+      }));
+      this.#shadowOn = true;
+      this.#paperOn = false;
+      this.#crowdOn = false;
+      this.#jumpHeight = 0;
+      this.#jumpVelocity = 0;
+      document.getElementById("jump").addEventListener("click", this.#jump);
+      CANVAS.addEventListener("pointerdown", this.#jump);
+      this.#toggle("shadow", (on) => this.#shadowOn = on);
+      this.#toggle("paper", (on) => this.#paperOn = on);
+      this.#toggle("crowd", (on) => this.#crowdOn = on);
+      this.#last = performance.now();
+      this.#elapsed = 0;
+      requestAnimationFrame(this.#frame);
+      return;
     }
-  };
-  var TOGGLE = (id, apply) => {
-    const BUTTON = document.getElementById(id);
-    BUTTON.addEventListener("click", () => {
-      const NEXT = BUTTON.getAttribute("aria-pressed") !== "true";
-      BUTTON.setAttribute("aria-pressed", String(NEXT));
-      apply(NEXT);
-    });
-  };
-  document.getElementById("jump").addEventListener("click", JUMP);
-  CANVAS.addEventListener("pointerdown", JUMP);
-  TOGGLE("shadow", (on) => shadowOn = on);
-  TOGGLE("paper", (on) => paperOn = on);
-  TOGGLE("crowd", (on) => crowdOn = on);
-  var last = performance.now();
-  var elapsed = 0;
-  var FRAME = (now) => {
-    const DT_MS = Math.min(50, now - last);
-    last = now;
-    elapsed += DT_MS / 1e3;
-    if (jumpHeight > 0 || jumpVelocity > 0) {
-      jumpVelocity -= 1500 * (DT_MS / 1e3);
-      jumpHeight = Math.max(0, jumpHeight + jumpVelocity * (DT_MS / 1e3));
-      if (jumpHeight === 0) {
-        jumpVelocity = 0;
+    #jump = () => {
+      if (this.#jumpHeight <= 0) {
+        this.#jumpVelocity = 620;
       }
+    };
+    #toggle(id, apply) {
+      const BUTTON = document.getElementById(id);
+      BUTTON.addEventListener("click", () => {
+        const NEXT = BUTTON.getAttribute("aria-pressed") !== "true";
+        BUTTON.setAttribute("aria-pressed", String(NEXT));
+        apply(NEXT);
+      });
     }
-    const ACTORS = crowdOn ? CROWD.map((c) => ({ ...c, groundY: GROUND + 8 + c.row * 17 })) : FRIENDS.map((f, i) => ({ ...f, groundY: GROUND + 26 + i % 2 * 30 }));
-    ACTORS.sort((a, b) => a.groundY - b.groundY);
-    DEVICE.beginFrame({ clearColor: [0.02, 0.04, 0.05, 1] });
-    DEVICE.bindRenderTarget(POST.target);
-    DEVICE.draw({ pipeline: BACKGROUND, buffer: QUAD_BUFFER, count: 6, uniforms: {}, blend: false });
-    SHADOWS.begin();
-    let bodyCount = 0;
-    for (const ACTOR of ACTORS) {
-      const BOUNCE = Math.abs(Math.sin(elapsed * ACTOR.rate + ACTOR.phase)) * ACTOR.bounce;
-      const IS_HERO = !crowdOn && ACTOR.hero;
-      const HEIGHT = BOUNCE + (IS_HERO ? jumpHeight : 0);
-      const GROUND_X = ACTOR.x * W;
-      if (shadowOn) {
-        SHADOWS.addActor({
-          x: GROUND_X,
-          y: ACTOR.groundY,
-          height: HEIGHT,
-          radius: ACTOR.radius * 0.92,
-          lightX: 0.45,
-          lightY: 0.12
-        });
+    #frame = (now) => {
+      const DT_MS = Math.min(50, now - this.#last);
+      this.#last = now;
+      this.#elapsed += DT_MS / 1e3;
+      if (this.#jumpHeight > 0 || this.#jumpVelocity > 0) {
+        this.#jumpVelocity -= 1500 * (DT_MS / 1e3);
+        this.#jumpHeight = Math.max(0, this.#jumpHeight + this.#jumpVelocity * (DT_MS / 1e3));
+        if (this.#jumpHeight === 0) {
+          this.#jumpVelocity = 0;
+        }
       }
-      const SQUASH = HEIGHT < 4 ? 0.88 : 1;
-      const AT = bodyCount * BODY_FLOATS;
-      BODY_DATA[AT] = GROUND_X;
-      BODY_DATA[AT + 1] = ACTOR.groundY - HEIGHT - ACTOR.radius * SQUASH;
-      BODY_DATA[AT + 2] = ACTOR.radius / SQUASH;
-      BODY_DATA[AT + 3] = ACTOR.radius * SQUASH;
-      BODY_DATA[AT + 4] = ACTOR.color[0];
-      BODY_DATA[AT + 5] = ACTOR.color[1];
-      BODY_DATA[AT + 6] = ACTOR.color[2];
-      bodyCount += 1;
-    }
-    const SHADOW_DRAWS = SHADOWS.draw(VIEW);
-    DEVICE.uploadVertices(BODY_BUFFER, BODY_DATA.subarray(0, bodyCount * BODY_FLOATS));
-    DEVICE.draw({
-      pipeline: BODIES,
-      buffer: QUAD_BUFFER,
-      instanceBuffer: BODY_BUFFER,
-      instances: bodyCount,
-      count: 6,
-      uniforms: { u_view: VIEW },
-      blend: "source-over"
-    });
-    DEVICE.unbindRenderTarget(POST.target);
-    POST.resolve({ ...PRESET, paperTexture: paperOn ? 0.85 : 0 });
-    DEVICE.endFrame();
-    const STATS = SHADOWS.stats;
-    STATUS.textContent = `그림자 ${STATS.count}/${STATS.capacity}개 · draw ${SHADOW_DRAWS}회` + (STATS.dropped > 0 ? ` · 예산 초과로 버린 누적 ${STATS.dropped}개` : "") + ` · 종이 질감 ${paperOn ? "켜짐(선택 옵션)" : "꺼짐(기본값)"}` + (jumpHeight > 0 ? ` · 점프 높이 ${Math.round(jumpHeight)}px` : "");
-    requestAnimationFrame(FRAME);
+      const ACTORS = this.#crowdOn ? this.#crowd.map((c) => ({ ...c, groundY: this.#ground + 8 + c.row * 17 })) : this.#friends.map((f, i) => ({ ...f, groundY: this.#ground + 26 + i % 2 * 30 }));
+      ACTORS.sort((a, b) => a.groundY - b.groundY);
+      this.#device.beginFrame({ clearColor: [0.02, 0.04, 0.05, 1] });
+      this.#device.bindRenderTarget(this.#post.target);
+      this.#device.draw({
+        pipeline: this.#background,
+        buffer: this.#quadBuffer,
+        count: 6,
+        uniforms: {},
+        blend: false
+      });
+      this.#shadows.begin();
+      let bodyCount = 0;
+      for (const ACTOR of ACTORS) {
+        const BOUNCE = Math.abs(Math.sin(this.#elapsed * ACTOR.rate + ACTOR.phase)) * ACTOR.bounce;
+        const IS_HERO = !this.#crowdOn && ACTOR.hero;
+        const HEIGHT = BOUNCE + (IS_HERO ? this.#jumpHeight : 0);
+        const GROUND_X = ACTOR.x * this.#w;
+        if (this.#shadowOn) {
+          this.#shadows.addActor({
+            x: GROUND_X,
+            y: ACTOR.groundY,
+            height: HEIGHT,
+            radius: ACTOR.radius * 0.92,
+            lightX: 0.45,
+            lightY: 0.12
+          });
+        }
+        const SQUASH = HEIGHT < 4 ? 0.88 : 1;
+        const AT = bodyCount * this.#bodyFloats;
+        this.#bodyData[AT] = GROUND_X;
+        this.#bodyData[AT + 1] = ACTOR.groundY - HEIGHT - ACTOR.radius * SQUASH;
+        this.#bodyData[AT + 2] = ACTOR.radius / SQUASH;
+        this.#bodyData[AT + 3] = ACTOR.radius * SQUASH;
+        this.#bodyData[AT + 4] = ACTOR.color[0];
+        this.#bodyData[AT + 5] = ACTOR.color[1];
+        this.#bodyData[AT + 6] = ACTOR.color[2];
+        bodyCount += 1;
+      }
+      const SHADOW_DRAWS = this.#shadows.draw(this.#view);
+      this.#device.uploadVertices(this.#bodyBuffer, this.#bodyData.subarray(0, bodyCount * this.#bodyFloats));
+      this.#device.draw({
+        pipeline: this.#bodies,
+        buffer: this.#quadBuffer,
+        instanceBuffer: this.#bodyBuffer,
+        instances: bodyCount,
+        count: 6,
+        uniforms: { u_view: this.#view },
+        blend: "source-over"
+      });
+      this.#device.unbindRenderTarget(this.#post.target);
+      this.#post.resolve({ ...this.#preset, paperTexture: this.#paperOn ? 0.85 : 0 });
+      this.#device.endFrame();
+      const STATS = this.#shadows.stats;
+      this.#status.textContent = `그림자 ${STATS.count}/${STATS.capacity}개 · draw ${SHADOW_DRAWS}회` + (STATS.dropped > 0 ? ` · 예산 초과로 버린 누적 ${STATS.dropped}개` : "") + ` · 종이 질감 ${this.#paperOn ? "켜짐(선택 옵션)" : "꺼짐(기본값)"}` + (this.#jumpHeight > 0 ? ` · 점프 높이 ${Math.round(this.#jumpHeight)}px` : "");
+      requestAnimationFrame(this.#frame);
+    };
   };
-  requestAnimationFrame(FRAME);
+  new BlobShadowDemo().start();
 })();
 
 </script>

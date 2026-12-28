@@ -610,92 +610,112 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
   var X1P_700 = fromWords(338690048, 0);
   var KLN2 = fromWords(1083580518, 354082187);
   var EXPO2_SCALE = fromWords(2044 << 20, 0);
-  var KINDS = { solid: 0, powder: 1, liquid: 2, gas: 3 };
-  function inPoly(v, px, py) {
-    let p = 0, n = 0;
-    for (let i = 0, l = v.length; i < l; i++) {
-      const A = v[i], B_VALUE = v[i + 1 === l ? 0 : i + 1], C_VALUE = (B_VALUE.x - A.x) * (py - A.y) - (B_VALUE.y - A.y) * (px - A.x);
-      if (C_VALUE > 0) {
-        p = 1;
-      } else if (C_VALUE < 0) {
-        n = 1;
+  var PixelPhysicsCore = class _PixelPhysicsCore {
+    static inPoly(v, px, py) {
+      let p = 0, n = 0;
+      for (let i = 0, l = v.length; i < l; i++) {
+        const A = v[i], B_VALUE = v[i + 1 === l ? 0 : i + 1], C_VALUE = (B_VALUE.x - A.x) * (py - A.y) - (B_VALUE.y - A.y) * (px - A.x);
+        if (C_VALUE > 0) {
+          p = 1;
+        } else if (C_VALUE < 0) {
+          n = 1;
+        }
+        if (p && n) {
+          return false;
+        }
       }
-      if (p && n) {
-        return false;
-      }
+      return true;
     }
-    return true;
-  }
-  function polyHit(pValue, x0, y0, x1, y1) {
-    for (const V of pValue) {
-      let ax = 1e9, bx = -1e9, ay = 1e9, by = -1e9;
-      for (const P_VALUE of V) {
-        if (P_VALUE.x < ax) {
-          ax = P_VALUE.x;
-        }
-        if (P_VALUE.x > bx) {
-          bx = P_VALUE.x;
-        }
-        if (P_VALUE.y < ay) {
-          ay = P_VALUE.y;
-        }
-        if (P_VALUE.y > by) {
-          by = P_VALUE.y;
-        }
-      }
-      if (bx <= x0 || ax >= x1 || by <= y0 || ay >= y1) {
-        continue;
-      }
-      let hit = true;
-      for (let i = 0, l = V.length; i < l && hit; i++) {
-        const A = V[i], B_VALUE = V[i + 1 === l ? 0 : i + 1], NX = B_VALUE.y - A.y, NY = A.x - B_VALUE.x;
-        let pmin = 1e9, pmax = -1e9;
+    static polyHit(pValue, x0, y0, x1, y1) {
+      for (const V of pValue) {
+        let ax = 1e9, bx = -1e9, ay = 1e9, by = -1e9;
         for (const P_VALUE of V) {
-          const D_VALUE = P_VALUE.x * NX + P_VALUE.y * NY;
-          if (D_VALUE < pmin) {
-            pmin = D_VALUE;
+          if (P_VALUE.x < ax) {
+            ax = P_VALUE.x;
           }
-          if (D_VALUE > pmax) {
-            pmax = D_VALUE;
+          if (P_VALUE.x > bx) {
+            bx = P_VALUE.x;
+          }
+          if (P_VALUE.y < ay) {
+            ay = P_VALUE.y;
+          }
+          if (P_VALUE.y > by) {
+            by = P_VALUE.y;
           }
         }
-        const C0 = x0 * NX + y0 * NY, C12 = x1 * NX + y0 * NY, C22 = x0 * NX + y1 * NY, C32 = x1 * NX + y1 * NY, RMIN = Math.min(C0, C12, C22, C32), RMAX = Math.max(C0, C12, C22, C32);
-        if (pmax <= RMIN || RMAX <= pmin) {
-          hit = false;
+        if (bx <= x0 || ax >= x1 || by <= y0 || ay >= y1) {
+          continue;
+        }
+        let hit = true;
+        for (let i = 0, l = V.length; i < l && hit; i++) {
+          const A = V[i], B_VALUE = V[i + 1 === l ? 0 : i + 1], NX = B_VALUE.y - A.y, NY = A.x - B_VALUE.x;
+          let pmin = 1e9, pmax = -1e9;
+          for (const P_VALUE of V) {
+            const D_VALUE = P_VALUE.x * NX + P_VALUE.y * NY;
+            if (D_VALUE < pmin) {
+              pmin = D_VALUE;
+            }
+            if (D_VALUE > pmax) {
+              pmax = D_VALUE;
+            }
+          }
+          const C0 = x0 * NX + y0 * NY, C12 = x1 * NX + y0 * NY, C22 = x0 * NX + y1 * NY, C32 = x1 * NX + y1 * NY, RMIN = Math.min(C0, C12, C22, C32), RMAX = Math.max(C0, C12, C22, C32);
+          if (pmax <= RMIN || RMAX <= pmin) {
+            hit = false;
+          }
+        }
+        if (hit) {
+          return true;
         }
       }
-      if (hit) {
-        return true;
-      }
-    }
-    return false;
-  }
-  function bodyHit(bValue, h, x0, y0, x1, y1) {
-    const BD = bValue.getBounds(h);
-    if (BD.x1 <= x0 || BD.x0 >= x1 || BD.y1 <= y0 || BD.y0 >= y1) {
       return false;
     }
-    return polyHit(bValue.getPolys(h), x0, y0, x1, y1);
-  }
-  var HYP = (x, y) => Math.sqrt(x * x + y * y);
-  var NOW = () => typeof performance !== "undefined" ? performance.now() : Date.now();
-  function shiftPlane(a, pw, ph, dx, dy, fill) {
-    const X0 = Math.max(0, -dx), X1 = Math.min(pw, pw - dx), Y0 = Math.max(0, -dy), Y1 = Math.min(ph, ph - dy);
-    if (X0 >= X1 || Y0 >= Y1) {
-      a.fill(fill);
-      return;
+    static bodyHit(bValue, h, x0, y0, x1, y1) {
+      const BD = bValue.getBounds(h);
+      if (BD.x1 <= x0 || BD.x0 >= x1 || BD.y1 <= y0 || BD.y0 >= y1) {
+        return false;
+      }
+      return _PixelPhysicsCore.polyHit(bValue.getPolys(h), x0, y0, x1, y1);
     }
-    for (let n = 0; n < Y1 - Y0; n++) {
-      const Y = dy > 0 ? Y0 + n : Y1 - 1 - n, SRC = (Y + dy) * pw + X0 + dx;
-      a.copyWithin(Y * pw + X0, SRC, SRC + (X1 - X0));
+    static hyp(x, y) {
+      return Math.sqrt(x * x + y * y);
     }
-    a.fill(fill, 0, Y0 * pw);
-    a.fill(fill, Y1 * pw);
-    for (let y = Y0; y < Y1; y++) {
-      a.fill(fill, y * pw, y * pw + X0);
-      a.fill(fill, y * pw + X1, (y + 1) * pw);
+    static now() {
+      return typeof performance !== "undefined" ? performance.now() : Date.now();
     }
-  }
+    /** 한 평면(너비 pw x 높이 ph)을 (dx,dy)만큼 당깁니다: 새[y][x] = 옛[y+dy][x+dx]. 원본이 없는 칸은 fill로 채웁니다. */
+    static shiftPlane(a, pw, ph, dx, dy, fill) {
+      const X0 = Math.max(0, -dx), X1 = Math.min(pw, pw - dx), Y0 = Math.max(0, -dy), Y1 = Math.min(ph, ph - dy);
+      if (X0 >= X1 || Y0 >= Y1) {
+        a.fill(fill);
+        return;
+      }
+      for (let n = 0; n < Y1 - Y0; n++) {
+        const Y = dy > 0 ? Y0 + n : Y1 - 1 - n, SRC = (Y + dy) * pw + X0 + dx;
+        a.copyWithin(Y * pw + X0, SRC, SRC + (X1 - X0));
+      }
+      a.fill(fill, 0, Y0 * pw);
+      a.fill(fill, Y1 * pw);
+      for (let y = Y0; y < Y1; y++) {
+        a.fill(fill, y * pw, y * pw + X0);
+        a.fill(fill, y * pw + X1, (y + 1) * pw);
+      }
+    }
+    /**
+     * 절대 좌표 (x,y)와 시드로 정해지는 32비트 해시입니다. 월드의 난수열(rand)과 달리 호출 순서에 영향받지 않아서,
+     * 같은 절대 좌표는 언제 어느 창으로 불러와도 같은 값을 냅니다. 암호용이 아닙니다.
+     */
+    static hashCell(seed, x, y) {
+      let h = (seed ^ Math.imul(x | 0, 2654435761) ^ Math.imul(y | 0, 2246822507)) >>> 0;
+      h = Math.imul(h ^ h >>> 16, 2146121005);
+      h = Math.imul(h ^ h >>> 15, 2221713035);
+      return (h ^ h >>> 16) >>> 0;
+    }
+  };
+  var HYP = PixelPhysicsCore.hyp;
+  var NOW = PixelPhysicsCore.now;
+  var HASH_CELL = PixelPhysicsCore.hashCell;
+  var KINDS = { solid: 0, powder: 1, liquid: 2, gas: 3 };
   var PixelWorld = class _PixelWorld {
     constructor(w, h, { seed = 1, originX = 0, originY = 0, stream = {} } = {}) {
       this.w = w;
@@ -1109,13 +1129,13 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
           }
         }
       }
-      const R3 = r * 1.5;
+      const R = r * 1.5;
       this.emit("explosion", { x: cx, y: cy, r });
       for (const B_VALUE of this.bodies) {
-        const PX = B_VALUE.x - cx, PY = B_VALUE.y - cy, D_VALUE = HYP(PX, PY) || 1;
-        if (D_VALUE < R3) {
+        const PX = B_VALUE.x - cx, PY = B_VALUE.y - cy, D_VALUE = PixelPhysicsCore.hyp(PX, PY) || 1;
+        if (D_VALUE < R) {
           B_VALUE.impulse(PX / D_VALUE * force, PY / D_VALUE * force - 0.5);
-          B_VALUE.hurt(damage * (1 - D_VALUE / R3), "blast");
+          B_VALUE.hurt(damage * (1 - D_VALUE / R), "blast");
         }
       }
     }
@@ -1228,16 +1248,16 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       return DX || DY ? this.shiftWindow(DX, DY, hooks) : null;
     }
     _edges(dx, dy, leaving) {
-      const { w: W2, h: H2 } = this, OUT = [];
-      const TOP = leaving ? dy > 0 : dy < 0, LEFT = leaving ? dx > 0 : dx < 0, AY = Math.min(H2, Math.abs(dy)), AX = Math.min(W2, Math.abs(dx));
-      let ya = 0, yb = H2;
+      const { w: W, h: H } = this, OUT = [];
+      const TOP = leaving ? dy > 0 : dy < 0, LEFT = leaving ? dx > 0 : dx < 0, AY = Math.min(H, Math.abs(dy)), AX = Math.min(W, Math.abs(dx));
+      let ya = 0, yb = H;
       if (dy) {
-        OUT.push({ x0: 0, y0: TOP ? 0 : H2 - AY, x1: W2, y1: TOP ? AY : H2 });
+        OUT.push({ x0: 0, y0: TOP ? 0 : H - AY, x1: W, y1: TOP ? AY : H });
         ya = TOP ? AY : 0;
-        yb = TOP ? H2 : H2 - AY;
+        yb = TOP ? H : H - AY;
       }
       if (dx && ya < yb) {
-        OUT.push({ x0: LEFT ? 0 : W2 - AX, y0: ya, x1: LEFT ? AX : W2, y1: yb });
+        OUT.push({ x0: LEFT ? 0 : W - AX, y0: ya, x1: LEFT ? AX : W, y1: yb });
       }
       return OUT;
     }
@@ -1262,22 +1282,22 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       if (this.dirty) {
         this._compile();
       }
-      const { w: W2, h: H2, cw: CW, chh: CH } = this, RECT = (e) => ({ world: this, ...e, originX: this.originX, originY: this.originY });
+      const { w: W, h: H, cw: CW, chh: CH } = this, RECT = (e) => ({ world: this, ...e, originX: this.originX, originY: this.originY });
       if (evict) {
         for (const E of this._edges(dx, dy, true)) {
           evict(RECT(E));
         }
       }
-      shiftPlane(this.g, W2, H2, dx, dy, 0);
-      shiftPlane(this.life, W2, H2, dx, dy, 0);
-      shiftPlane(this.u, W2, H2, dx, dy, 0);
-      shiftPlane(this.awake, CW, CH, dx / 16, dy / 16, 20);
-      shiftPlane(this.reac, CW, CH, dx / 16, dy / 16, 1);
-      shiftPlane(this.chd, CW, CH, dx / 16, dy / 16, 1);
-      shiftPlane(this.chunkTick, CW, CH, dx / 16, dy / 16, this.time);
+      PixelPhysicsCore.shiftPlane(this.g, W, H, dx, dy, 0);
+      PixelPhysicsCore.shiftPlane(this.life, W, H, dx, dy, 0);
+      PixelPhysicsCore.shiftPlane(this.u, W, H, dx, dy, 0);
+      PixelPhysicsCore.shiftPlane(this.awake, CW, CH, dx / 16, dy / 16, 20);
+      PixelPhysicsCore.shiftPlane(this.reac, CW, CH, dx / 16, dy / 16, 1);
+      PixelPhysicsCore.shiftPlane(this.chd, CW, CH, dx / 16, dy / 16, 1);
+      PixelPhysicsCore.shiftPlane(this.chunkTick, CW, CH, dx / 16, dy / 16, this.time);
       this.originX += dx;
       this.originY += dy;
-      const OUT = { originX: this.originX, originY: this.originY, entities: [], bodies: [], projectiles: 0 }, INSIDE = (o) => o.x >= 0 && o.x < W2 && o.y >= 0 && o.y < H2;
+      const OUT = { originX: this.originX, originY: this.originY, entities: [], bodies: [], projectiles: 0 }, INSIDE = (o) => o.x >= 0 && o.x < W && o.y >= 0 && o.y < H;
       for (const E of this.bodies) {
         E.x -= dx;
         E.y -= dy;
@@ -1294,7 +1314,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         P.ex -= dx;
         P.ey -= dy;
       }
-      this.proj = this.proj.filter((jet) => Math.floor(jet.x) >= 0 && Math.floor(jet.x) < W2 && Math.floor(jet.y) < H2);
+      this.proj = this.proj.filter((jet) => Math.floor(jet.x) >= 0 && Math.floor(jet.x) < W && Math.floor(jet.y) < H);
       OUT.projectiles = BEFORE - this.proj.length;
       if (this.bridge) {
         this.bridge.shift(dx, dy, (id) => {
@@ -1342,11 +1362,11 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         });
       }
       this.on("explosion", (e) => {
-        const R2 = e.r * 1.5;
+        const R = e.r * 1.5;
         for (const H_VALUE of bValue.bodies) {
-          const DX = H_VALUE.x - e.x, DY = H_VALUE.y - e.y, D_VALUE = HYP(DX, DY) || 1;
-          if (D_VALUE < R2) {
-            const DV = 3 * (1 - D_VALUE / R2) * H_VALUE.mass;
+          const DX = H_VALUE.x - e.x, DY = H_VALUE.y - e.y, D_VALUE = PixelPhysicsCore.hyp(DX, DY) || 1;
+          if (D_VALUE < R) {
+            const DV = 3 * (1 - D_VALUE / R) * H_VALUE.mass;
             bValue.applyImpulse(H_VALUE, DX / D_VALUE * DV, DY / D_VALUE * DV - 0.3 * H_VALUE.mass);
           }
         }
@@ -1408,7 +1428,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       cy = Math.round(cy);
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
-          const D_VALUE = HYP(dx, dy);
+          const D_VALUE = PixelPhysicsCore.hyp(dx, dy);
           if (D_VALUE > r) {
             continue;
           }
@@ -1458,7 +1478,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       if (E.dead || this.time - (im.body.data.born ?? -99) < 10) {
         return;
       }
-      const DX = E.x - im.body.x, DY = E.y - im.body.y, DD = HYP(DX, DY) || 1, EN = im.body.mass * Math.max(0, (im.rvx * DX + im.rvy * DY) / DD) * this.impactScale;
+      const DX = E.x - im.body.x, DY = E.y - im.body.y, DD = PixelPhysicsCore.hyp(DX, DY) || 1, EN = im.body.mass * Math.max(0, (im.rvx * DX + im.rvy * DY) / DD) * this.impactScale;
       if (EN > 8 && this.time >= (E.data.rock || 0)) {
         E.data.rock = this.time + 20;
         const K_VALUE = im.body.mass / (im.body.mass + E.mass);
@@ -1489,7 +1509,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         const YA = Math.max(Y0, Math.floor(d)), YB = Math.min(Y1, Math.floor(e)), XA = Math.max(X0, Math.floor(a)), XB = Math.min(X1, Math.floor(c));
         for (let y = YA; y <= YB; y++) {
           for (let x = XA; x <= XB; x++) {
-            if (MK[y * W_VALUE + x] !== ID && inPoly(V, x + 0.5, y + 0.5)) {
+            if (MK[y * W_VALUE + x] !== ID && PixelPhysicsCore.inPoly(V, x + 0.5, y + 0.5)) {
               MK[y * W_VALUE + x] = ID;
             }
           }
@@ -1530,22 +1550,22 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
           y1 = C_VALUE.y;
         }
       }
-      const W2 = x1 - x0 + 1, H2 = y1 - y0 + 1, A = new Uint8Array(W2 * H2), OUT = [];
+      const W = x1 - x0 + 1, H = y1 - y0 + 1, A = new Uint8Array(W * H), OUT = [];
       for (const C_VALUE of cells) {
-        A[(C_VALUE.y - y0) * W2 + C_VALUE.x - x0] = C_VALUE.t;
+        A[(C_VALUE.y - y0) * W + C_VALUE.x - x0] = C_VALUE.t;
       }
       let open = /* @__PURE__ */ new Map();
-      for (let y = 0; y < H2; y++) {
+      for (let y = 0; y < H; y++) {
         const NEXT = /* @__PURE__ */ new Map();
         let x = 0;
-        while (x < W2) {
-          const T = A[y * W2 + x];
+        while (x < W) {
+          const T = A[y * W + x];
           if (!T) {
             x++;
             continue;
           }
           let e = x;
-          while (e < W2 && A[y * W2 + e] === T) {
+          while (e < W && A[y * W + e] === T) {
             e++;
           }
           const K_VALUE = x + "," + e + "," + T, O = open.get(K_VALUE);
@@ -1639,7 +1659,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       for (let gy = 0; gy <= Math.ceil(f) - GY0; gy++) {
         for (let gx = 0; gx <= Math.ceil(e) - GX0; gx++) {
           const PX = gx + GX0 + 0.5, PY = gy + GY0 + 0.5;
-          if (L.some((v) => inPoly(v, PX, PY))) {
+          if (L.some((v) => PixelPhysicsCore.inPoly(v, PX, PY))) {
             CELLS.push({ x: gx, y: gy, t: T });
           }
         }
@@ -1690,7 +1710,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       CELLS.forEach((c, i) => {
         let bl = 0, bv = 1e9;
         SEEDS.forEach((q, j) => {
-          const DD = HYP(c.x - q.x, c.y - q.y) + this.rand() * F.jitter;
+          const DD = PixelPhysicsCore.hyp(c.x - q.x, c.y - q.y) + this.rand() * F.jitter;
           if (DD < bv) {
             bv = DD;
             bl = j;
@@ -1752,7 +1772,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
             mat: void 0
           }
         });
-        const RX = P_VALUE.x - h.x, RY = P_VALUE.y - h.y, IX = P_VALUE.x - im.x, IY = P_VALUE.y - im.y, ID = HYP(IX, IY) || 1;
+        const RX = P_VALUE.x - h.x, RY = P_VALUE.y - h.y, IX = P_VALUE.x - im.x, IY = P_VALUE.y - im.y, ID = PixelPhysicsCore.hyp(IX, IY) || 1;
         B.setVelocity(
           P_VALUE,
           h.vx - (h.av || 0) * RY + IX / ID * F.kick,
@@ -1892,7 +1912,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       }
     }
     _bake(h) {
-      const { w: W_VALUE, h: H2, g: G } = this, B = this.bridge, MAP = /* @__PURE__ */ new Map();
+      const { w: W_VALUE, h: H, g: G } = this, B = this.bridge, MAP = /* @__PURE__ */ new Map();
       for (const C_VALUE of h.cells) {
         MAP.set(C_VALUE.y * 65536 + C_VALUE.x, C_VALUE.t);
       }
@@ -1913,7 +1933,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         const USE = [], SAVED = [];
         for (const Q of TGT) {
           const Y = Q.y + DY;
-          if (Y < 0 || Y >= H2) {
+          if (Y < 0 || Y >= H) {
             continue;
           }
           const I = Y * W_VALUE + Q.x;
@@ -1964,7 +1984,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         if (this.time - (D_VALUE.born ?? 0) < 20) {
           continue;
         }
-        if (HYP(H_VALUE.vx, H_VALUE.vy) < 0.04 && Math.abs(H_VALUE.av || 0) < 4e-3) {
+        if (PixelPhysicsCore.hyp(H_VALUE.vx, H_VALUE.vy) < 0.04 && Math.abs(H_VALUE.av || 0) < 4e-3) {
           D_VALUE.rest = (D_VALUE.rest | 0) + 1;
         } else {
           D_VALUE.rest = 0;
@@ -2144,9 +2164,9 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
               ej = T;
             }
           }
-          const L = R_VALUE.xa > 0 ? G[Y * W_VALUE + R_VALUE.xa - 1] : 1, R2 = R_VALUE.xb < W_VALUE - 1 ? G[Y * W_VALUE + R_VALUE.xb + 1] : 1;
-          let f = ej || LIQ(L) || LIQ(R2);
-          if (!f && carry && !AIR(L) && !AIR(R2)) {
+          const L = R_VALUE.xa > 0 ? G[Y * W_VALUE + R_VALUE.xa - 1] : 1, R = R_VALUE.xb < W_VALUE - 1 ? G[Y * W_VALUE + R_VALUE.xb + 1] : 1;
+          let f = ej || LIQ(L) || LIQ(R);
+          if (!f && carry && !AIR(L) && !AIR(R)) {
             f = carry;
           }
           carry = f;
@@ -2253,10 +2273,10 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         }
         const X0 = E.x - E.hx - 0.5, X1 = E.x + E.hx + 0.5, Y0 = E.y - E.hy - 0.5, Y1 = E.y + E.hy + 0.5;
         for (const H_VALUE of this.bridge.bodies) {
-          if (this.time - (H_VALUE.data.born ?? -99) < 10 || !bodyHit(this.bridge, H_VALUE, X0, Y0, X1, Y1)) {
+          if (this.time - (H_VALUE.data.born ?? -99) < 10 || !PixelPhysicsCore.bodyHit(this.bridge, H_VALUE, X0, Y0, X1, Y1)) {
             continue;
           }
-          const DX = E.x - H_VALUE.x, DY = E.y - H_VALUE.y, DD = HYP(DX, DY) || 1, EN = H_VALUE.mass * Math.max(0, (H_VALUE.vx * DX + H_VALUE.vy * DY) / DD) * this.impactScale;
+          const DX = E.x - H_VALUE.x, DY = E.y - H_VALUE.y, DD = PixelPhysicsCore.hyp(DX, DY) || 1, EN = H_VALUE.mass * Math.max(0, (H_VALUE.vx * DX + H_VALUE.vy * DY) / DD) * this.impactScale;
           if (EN > 8 && this.time >= (E.data.rock || 0)) {
             E.data.rock = this.time + 20;
             const K_VALUE = H_VALUE.mass / (H_VALUE.mass + E.mass);
@@ -2426,7 +2446,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       if (this.dirty) {
         this._compile();
       }
-      const T0 = NOW();
+      const T0 = PixelPhysicsCore.now();
       if (this.time === 0) {
         for (let c = 0; c < this.reac.length; c++) {
           this._refreshReac(c);
@@ -2512,7 +2532,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         return !b.dead;
       });
       this.stats.active = ac;
-      this.stats.ms = NOW() - T0;
+      this.stats.ms = PixelPhysicsCore.now() - T0;
       this.time++;
     }
   };
@@ -2975,14 +2995,14 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       }
     }
     step(dt) {
-      const M = this.M, W2 = this.engine.world;
+      const M = this.M, W = this.engine.world;
       if (this.deterministic) {
         if (this.tickNo % this.checkpoint === 0) {
           M.Pairs.clear(this.engine.pairs);
         }
-        W2.bodies.sort((a, b) => a.id - b.id);
-        W2.constraints.sort((a, b) => a.id - b.id);
-        M.Composite.setModified(W2, true, true, false);
+        W.bodies.sort((a, b) => a.id - b.id);
+        W.constraints.sort((a, b) => a.id - b.id);
+        M.Composite.setModified(W, true, true, false);
       }
       this.tickNo++;
       M.Engine.update(this.engine, dt);
@@ -3306,7 +3326,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       if (B && !this.sensor && this.rigid !== false) {
         const X0 = x - this.hx + 0.15, X1 = x + this.hx - 0.15, Y0 = y - this.hy + 0.15, Y1 = y + this.hy - 0.15;
         for (const H_VALUE of B.bodies) {
-          if (bodyHit(B, H_VALUE, X0, Y0, X1, Y1)) {
+          if (PixelPhysicsCore.bodyHit(B, H_VALUE, X0, Y0, X1, Y1)) {
             this._rg = H_VALUE;
             return 2;
           }
@@ -3537,52 +3557,68 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       }
     }
   };
-  var GRID_BACKGROUND = 255 << 24 | 26 << 16 | 22 << 8 | 20;
-  function createGridShade(cellCount) {
-    const OUT = new Uint8Array(cellCount);
-    for (let i = 0; i < cellCount; i++) {
-      OUT[i] = (i * 2654435761 >>> 0) % 8;
-    }
-    return OUT;
-  }
-  function writeGridPixels(world, pixels, shade, background = GRID_BACKGROUND, view = null) {
-    const { w: W2, h: H2 } = world;
-    if (shade.length !== W2 * H2) {
-      throw new RangeError("shade의 길이는 w*h여야 합니다.");
-    }
-    const VX = view ? view.x : 0, VY = view ? view.y : 0, VW = view ? view.w : W2, VH = view ? view.h : H2;
-    if (![VX, VY, VW, VH].every(Number.isInteger) || VW < 0 || VH < 0) {
-      throw new RangeError("view는 정수 {x, y, w, h}이고 w, h는 0 이상이어야 합니다.");
-    }
-    if (pixels.length !== VW * VH) {
-      throw new RangeError(
-        view ? "pixels의 길이는 view.w*view.h여야 합니다." : "pixels와 shade의 길이는 w*h여야 합니다."
-      );
-    }
-    if (world.dirty) {
-      world._compile();
-    }
-    const { g: G, life: LIFE, PAL, FL } = world;
-    const X0 = Math.max(0, VX), X1 = Math.min(W2, VX + VW);
-    for (let r = 0; r < VH; r++) {
-      const Y = VY + r, OUT = r * VW;
-      if (Y < 0 || Y >= H2 || X0 >= X1) {
-        pixels.fill(background, OUT, OUT + VW);
-        continue;
+  var Pixels = class {
+    /** 셀 위치별 고정 음영 인덱스(0..7). 월드 크기당 한 번 만들어 재사용합니다. */
+    static createGridShade(cellCount) {
+      const OUT = new Uint8Array(cellCount);
+      for (let i = 0; i < cellCount; i++) {
+        OUT[i] = (i * 2654435761 >>> 0) % 8;
       }
-      pixels.fill(background, OUT, OUT + (X0 - VX));
-      pixels.fill(background, OUT + (X1 - VX), OUT + VW);
-      const SY = ((world.originY + Y) % H2 + H2) % H2;
-      let sx = ((world.originX + X0) % W2 + W2) % W2;
-      for (let x = X0, i = Y * W2 + X0, o = OUT + (X0 - VX); x < X1; x++, i++, o++) {
-        const T = G[i], S = SY * W2 + sx;
-        pixels[o] = T ? PAL[T * 8 + (FL[T] ? LIFE[i] + S & 7 : shade[S])] : background;
-        if (++sx === W2) {
-          sx = 0;
+      return OUT;
+    }
+    /**
+     * 월드 셀을 pixels(Uint32Array, 한 칸이 RGBA 한 픽셀)에 씁니다. 엔티티·강체는 그리지 않습니다.
+     * 바이트로 보려면 `new Uint8ClampedArray(pixels.buffer)`를 rendering의 `device.textureAtlas.upload(region, {width, height, data})`에 넘기세요.
+     *
+     * view를 주지 않으면 전체 격자(pixels.length === w*h)를 씁니다. view = {x, y, w, h}(창 좌표, 정수)를 주면 그 사각형만
+     * view.w*view.h 크기의 pixels에 행 우선으로 씁니다. view가 격자 밖에 걸치면 밖의 칸은 background로 쓰며 오류가 아닙니다
+     * (월드 가장자리에서 카메라가 넘어가는 경우). view가 완전히 밖이어도 전부 background입니다. w,h가 음수거나 정수가 아니면 RangeError입니다.
+     *
+     * shade는 원래 길이(w*h)의 셀별 음영표입니다. 색은 절대 좌표(origin + 창 좌표)를 격자 크기로 감아 이 표를 찾으므로,
+     * shiftWindow로 창이 움직여도 같은 지형 셀은 같은 음영을 유지합니다(origin이 0이면 이전과 같은 결과).
+     */
+    static writeGridPixels(world, pixels, shade, background = GRID_BACKGROUND, view = null) {
+      const { w: W, h: H } = world;
+      if (shade.length !== W * H) {
+        throw new RangeError("shade의 길이는 w*h여야 합니다.");
+      }
+      const VX = view ? view.x : 0, VY = view ? view.y : 0, VW = view ? view.w : W, VH = view ? view.h : H;
+      if (![VX, VY, VW, VH].every(Number.isInteger) || VW < 0 || VH < 0) {
+        throw new RangeError("view는 정수 {x, y, w, h}이고 w, h는 0 이상이어야 합니다.");
+      }
+      if (pixels.length !== VW * VH) {
+        throw new RangeError(
+          view ? "pixels의 길이는 view.w*view.h여야 합니다." : "pixels와 shade의 길이는 w*h여야 합니다."
+        );
+      }
+      if (world.dirty) {
+        world._compile();
+      }
+      const { g: G, life: LIFE, PAL, FL } = world;
+      const X0 = Math.max(0, VX), X1 = Math.min(W, VX + VW);
+      for (let r = 0; r < VH; r++) {
+        const Y = VY + r, OUT = r * VW;
+        if (Y < 0 || Y >= H || X0 >= X1) {
+          pixels.fill(background, OUT, OUT + VW);
+          continue;
+        }
+        pixels.fill(background, OUT, OUT + (X0 - VX));
+        pixels.fill(background, OUT + (X1 - VX), OUT + VW);
+        const SY = ((world.originY + Y) % H + H) % H;
+        let sx = ((world.originX + X0) % W + W) % W;
+        for (let x = X0, i = Y * W + X0, o = OUT + (X0 - VX); x < X1; x++, i++, o++) {
+          const T = G[i], S = SY * W + sx;
+          pixels[o] = T ? PAL[T * 8 + (FL[T] ? LIFE[i] + S & 7 : shade[S])] : background;
+          if (++sx === W) {
+            sx = 0;
+          }
         }
       }
     }
-  }
+  };
+  var CREATE_GRID_SHADE = Pixels.createGridShade;
+  var WRITE_GRID_PIXELS = Pixels.writeGridPixels;
+  var GRID_BACKGROUND = 255 << 24 | 26 << 16 | 22 << 8 | 20;
   var PixelRenderer = class {
     /** view = {x, y, w, h}(창 좌표)를 주면 그 사각형만 그립니다. 생략하면 전체 격자입니다. */
     constructor(canvas, world, { overlay = null, view = null } = {}) {
@@ -3590,7 +3626,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d");
       this.world = world;
-      this.sh = createGridShade(world.w * world.h);
+      this.sh = CREATE_GRID_SHADE(world.w * world.h);
       this.bg = GRID_BACKGROUND;
       this.setView(view);
     }
@@ -3612,12 +3648,12 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       this.view = { x: V.x, y: V.y, w: V.w, h: V.h };
     }
     draw(drawBody, extra) {
-      const W2 = this.world, V = this.view;
-      writeGridPixels(W2, this.px, this.sh, this.bg, V);
+      const W = this.world, V = this.view;
+      WRITE_GRID_PIXELS(W, this.px, this.sh, this.bg, V);
       this.ctx.putImageData(this.img, 0, 0);
       const F = drawBody || this.drawBody;
       if (this.ov) {
-        const O = this.ov, R2 = O.getBoundingClientRect(), D = window.devicePixelRatio || 1, PW = Math.round(R2.width * D), PH = Math.round(R2.height * D);
+        const O = this.ov, R = O.getBoundingClientRect(), D = window.devicePixelRatio || 1, PW = Math.round(R.width * D), PH = Math.round(R.height * D);
         if (O.width !== PW || O.height !== PH) {
           O.width = PW;
           O.height = PH;
@@ -3627,7 +3663,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         const S = PW / V.w;
         C.save();
         C.translate(-V.x * S, -V.y * S);
-        for (const B of W2.bodies) {
+        for (const B of W.bodies) {
           F(C, B, S);
         }
         if (extra) {
@@ -3637,7 +3673,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       } else {
         this.ctx.save();
         this.ctx.translate(-V.x, -V.y);
-        for (const B of W2.bodies) {
+        for (const B of W.bodies) {
           F(this.ctx, B, 1);
         }
         if (extra) {
@@ -3664,6 +3700,35 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       }
     }
   };
+  var ValueCodecRules = class {
+    static typedKindOf(value) {
+      if (!ArrayBuffer.isView(value)) {
+        return -1;
+      }
+      for (let i = 0; i < TYPED_KINDS.length; i++) {
+        if (value instanceof TYPED_KINDS[i][0]) {
+          return i;
+        }
+      }
+      return -1;
+    }
+    /**
+     * 메모리 표현을 그대로 쓸 수 있는지 봅니다. 정수는 항상, 실수는 모두 유한하고 -0이 없을 때만(-0은 0으로 써야 함).
+     * 유한하지 않은 값은 false를 돌려 요소별 경로가 같은 오류를 내게 합니다.
+     */
+    static bulkTyped(value, kind) {
+      if (kind < FLOAT_KIND_START) {
+        return true;
+      }
+      for (let i = 0; i < value.length; i++) {
+        const ELEMENT = value[i];
+        if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
+          return false;
+        }
+      }
+      return true;
+    }
+  };
   var TYPED_KINDS = [
     [Int8Array, "getInt8", "setInt8", 1],
     [Int16Array, "getInt16", "setInt16", 2],
@@ -3676,87 +3741,99 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
   var FLOAT_KIND_START = 5;
   var SCRATCH_LIMIT = 8 * 1024 * 1024;
   var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-  function typedKindOf(value) {
-    if (!ArrayBuffer.isView(value)) {
-      return -1;
-    }
-    for (let i = 0; i < TYPED_KINDS.length; i++) {
-      if (value instanceof TYPED_KINDS[i][0]) {
-        return i;
-      }
-    }
-    return -1;
+  function createValueCodec(...args) {
+    return new ValueCodec().open(...args);
   }
-  function bulkTyped(value, kind) {
-    if (kind < FLOAT_KIND_START) {
-      return true;
-    }
-    for (let i = 0; i < value.length; i++) {
-      const ELEMENT = value[i];
-      if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
-        return false;
+  var ValueCodec = class {
+    #format;
+    #maxBytes;
+    #maxDepth;
+    #maxEntries;
+    #omitUndefined;
+    #encoder;
+    #decoder;
+    #textScratch;
+    #scratch;
+    #encoding;
+    #stringCache;
+    #cachedStringBytes;
+    open({
+      format = "binary",
+      maxBytes = 16 * 1024 * 1024,
+      maxDepth = 128,
+      maxEntries = 1e6,
+      omitUndefined = false
+    } = {}) {
+      this.#format = format;
+      this.#maxBytes = maxBytes;
+      this.#maxDepth = maxDepth;
+      this.#maxEntries = maxEntries;
+      this.#omitUndefined = omitUndefined;
+      if (!["binary", "json"].includes(this.#format)) {
+        throw new TypeError("Unknown codec format");
       }
+      if (typeof this.#omitUndefined !== "boolean") {
+        throw new TypeError("omitUndefined must be boolean");
+      }
+      for (const LIMIT of [this.#maxBytes, this.#maxDepth, this.#maxEntries]) {
+        if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
+          throw new RangeError("Invalid codec limit");
+        }
+      }
+      this.#encoder = new TextEncoder();
+      this.#decoder = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true
+      });
+      this.#textScratch = new Uint8Array(0);
+      this.#scratch = null;
+      this.#encoding = false;
+      this.#stringCache = /* @__PURE__ */ new Map();
+      this.#cachedStringBytes = 0;
+      return Object.freeze({
+        format: this.#format,
+        encode: this.#encode,
+        encodeInto: this.#encodeInto,
+        decode: this.#decode
+      });
     }
-    return true;
-  }
-  function createValueCodec({
-    format = "binary",
-    maxBytes = 16 * 1024 * 1024,
-    maxDepth = 128,
-    maxEntries = 1e6,
-    omitUndefined = false
-  } = {}) {
-    if (!["binary", "json"].includes(format)) {
-      throw new TypeError("Unknown codec format");
-    }
-    if (typeof omitUndefined !== "boolean") {
-      throw new TypeError("omitUndefined must be boolean");
-    }
-    function keysOf(value) {
-      const KEYS2 = Object.keys(value);
-      if (omitUndefined) {
+    #keysOf(value) {
+      const KEYS = Object.keys(value);
+      if (this.#omitUndefined) {
         let kept = 0;
-        for (let i = 0; i < KEYS2.length; i++) {
-          if (value[KEYS2[i]] !== void 0) {
-            KEYS2[kept++] = KEYS2[i];
+        for (let i = 0; i < KEYS.length; i++) {
+          if (value[KEYS[i]] !== void 0) {
+            KEYS[kept++] = KEYS[i];
           }
         }
-        KEYS2.length = kept;
+        KEYS.length = kept;
       }
-      for (let i = 1; i < KEYS2.length; i++) {
-        if (!(KEYS2[i - 1] < KEYS2[i])) {
-          return KEYS2.sort();
+      for (let i = 1; i < KEYS.length; i++) {
+        if (!(KEYS[i - 1] < KEYS[i])) {
+          return KEYS.sort();
         }
       }
-      return KEYS2;
+      return KEYS;
     }
-    for (const LIMIT of [maxBytes, maxDepth, maxEntries]) {
-      if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
-        throw new RangeError("Invalid codec limit");
-      }
-    }
-    const ENCODER = new TextEncoder(), DECODER = new TextDecoder("utf-8", {
-      fatal: true,
-      ignoreBOM: true
-    });
-    let textScratch = new Uint8Array(0);
-    function decodeText(bytes) {
+    #decodeText(bytes) {
       if (typeof SharedArrayBuffer !== "function" || !(bytes.buffer instanceof SharedArrayBuffer)) {
-        return DECODER.decode(bytes);
+        return this.#decoder.decode(bytes);
       }
       if (bytes.byteLength > SCRATCH_LIMIT) {
-        return DECODER.decode(bytes.slice());
+        return this.#decoder.decode(bytes.slice());
       }
-      if (textScratch.length < bytes.byteLength) {
-        textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, textScratch.length * 2)));
+      if (this.#textScratch.length < bytes.byteLength) {
+        this.#textScratch = new Uint8Array(
+          Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, this.#textScratch.length * 2))
+        );
       }
-      textScratch.set(bytes);
-      return DECODER.decode(textScratch.subarray(0, bytes.byteLength));
+      this.#textScratch.set(bytes);
+      return this.#decoder.decode(this.#textScratch.subarray(0, bytes.byteLength));
     }
-    function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
+    #normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
       count: 0
     }) {
-      if (depth > maxDepth || ++budget.count > maxEntries) {
+      if (depth > this.#maxDepth || ++budget.count > this.#maxEntries) {
         throw new RangeError("Value codec budget exceeded");
       }
       if (value === null || typeof value === "boolean") {
@@ -3769,7 +3846,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         return Object.is(value, -0) ? 0 : value;
       }
       if (typeof value === "string") {
-        if (DECODER.decode(ENCODER.encode(value)) !== value) {
+        if (this.#decoder.decode(this.#encoder.encode(value)) !== value) {
           throw new TypeError("Invalid Unicode string");
         }
         return value;
@@ -3779,22 +3856,22 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       }
       seen.add(value);
       let result;
-      if (value instanceof Uint8Array || typedKindOf(value) >= 0) {
-        if (format === "json") {
+      if (value instanceof Uint8Array || ValueCodecRules.typedKindOf(value) >= 0) {
+        if (this.#format === "json") {
           throw new TypeError("JSON codec does not support byte values");
         }
         result = value;
       } else if (Array.isArray(value)) {
-        result = Array.from(value, (item) => normalize(item, depth + 1, seen, budget));
+        result = Array.from(value, (item) => this.#normalize(item, depth + 1, seen, budget));
       } else {
         if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
           throw new TypeError("Plain records required");
         }
         result = {};
-        for (const KEY of keysOf(value)) {
-          normalize(KEY, depth + 1, seen, budget);
+        for (const KEY of this.#keysOf(value)) {
+          this.#normalize(KEY, depth + 1, seen, budget);
           Object.defineProperty(result, KEY, {
-            value: normalize(value[KEY], depth + 1, seen, budget),
+            value: this.#normalize(value[KEY], depth + 1, seen, budget),
             enumerable: true,
             writable: true,
             configurable: true
@@ -3804,11 +3881,8 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
       seen.delete(value);
       return result;
     }
-    let scratch = null, encoding = false;
-    const STRING_CACHE = /* @__PURE__ */ new Map();
-    let cachedStringBytes = 0;
-    function stringBytes(value) {
-      let data = STRING_CACHE.get(value);
+    #stringBytes(value) {
+      let data = this.#stringCache.get(value);
       if (data) {
         return data;
       }
@@ -3823,51 +3897,52 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
           throw new TypeError("Invalid Unicode string");
         }
       }
-      data = ENCODER.encode(value);
-      if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
-        STRING_CACHE.set(value, data);
-        cachedStringBytes += data.length;
+      data = this.#encoder.encode(value);
+      if (data.length <= 256 && this.#stringCache.size < 1024 && this.#cachedStringBytes + data.length <= 131072) {
+        this.#stringCache.set(value, data);
+        this.#cachedStringBytes += data.length;
       }
       return data;
     }
-    function encode(value) {
-      return encodeTo(value, null);
-    }
-    function encodeInto(value, out) {
+    #encode = (value) => {
+      return this.#encodeTo(value, null);
+    };
+    #encodeInto = (value, out) => {
       if (!out || typeof out.reserve !== "function") {
         throw new TypeError("encodeInto requires a ByteBuffer");
       }
-      if (format === "json") {
-        return out.write(encodeTo(value, null));
+      if (this.#format === "json") {
+        return out.write(this.#encodeTo(value, null));
       }
-      return encodeTo(value, out);
-    }
-    function encodeTo(value, out) {
+      return this.#encodeTo(value, out);
+    };
+    #encodeTo = (value, out) => {
+      const OWNER = this;
       const OUT = out;
-      if (format === "json") {
-        const BYTES = ENCODER.encode(JSON.stringify(normalize(value)));
-        if (BYTES.length > maxBytes) {
+      if (this.#format === "json") {
+        const BYTES = this.#encoder.encode(JSON.stringify(this.#normalize(value)));
+        if (BYTES.length > this.#maxBytes) {
           throw new RangeError("Codec byte budget exceeded");
         }
         return BYTES;
       }
-      const NESTED = OUT ? true : encoding;
+      const NESTED = OUT ? true : this.#encoding;
       if (!OUT) {
-        encoding = true;
+        this.#encoding = true;
       }
-      let bytes = OUT ? OUT.bytes : !NESTED && scratch ? scratch : new Uint8Array(Math.min(1024, maxBytes));
+      let bytes = OUT ? OUT.bytes : !NESTED && this.#scratch ? this.#scratch : new Uint8Array(Math.min(1024, this.#maxBytes));
       const START = OUT ? OUT.length : 0;
       let offset = START;
       let view = new DataView(bytes.buffer);
       let entries = 0;
       const SEEN = /* @__PURE__ */ new Set(), STRINGS = /* @__PURE__ */ new Map();
       function reserve(size) {
-        if (offset - START + size > maxBytes) {
+        if (offset - START + size > OWNER.#maxBytes) {
           throw new RangeError("Codec byte budget exceeded");
         }
         if (offset + size > bytes.length) {
           const GROWN = Math.max(offset + size, bytes.length * 2);
-          const NEXT = new Uint8Array(OUT ? GROWN : Math.min(maxBytes, GROWN));
+          const NEXT = new Uint8Array(OUT ? GROWN : Math.min(OWNER.#maxBytes, GROWN));
           NEXT.set(bytes);
           bytes = NEXT;
           view = new DataView(bytes.buffer);
@@ -3896,7 +3971,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         byte(n);
       }
       function write(v, depth = 0) {
-        if (depth > maxDepth || ++entries > maxEntries) {
+        if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
           throw new RangeError("Value codec budget exceeded");
         }
         if (v === null) {
@@ -3926,7 +4001,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
           } else {
             STRINGS.set(v, STRINGS.size);
             byte(4);
-            raw(stringBytes(v));
+            raw(OWNER.#stringBytes(v));
           }
         } else {
           if (!v || typeof v !== "object" || SEEN.has(v)) {
@@ -3937,14 +4012,14 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
             raw(v);
             return;
           }
-          const KIND = typedKindOf(v);
+          const KIND = ValueCodecRules.typedKindOf(v);
           if (KIND >= 0) {
             const [, , SET, SIZE] = TYPED_KINDS[KIND];
             byte(10);
             byte(KIND);
             length(v.length);
             reserve(v.length * SIZE);
-            if (LITTLE_ENDIAN && bulkTyped(v, KIND)) {
+            if (LITTLE_ENDIAN && ValueCodecRules.bulkTyped(v, KIND)) {
               bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
               offset += v.byteLength;
               return;
@@ -3977,9 +4052,9 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
               throw new TypeError("Plain records required");
             }
             byte(6);
-            const KEYS2 = keysOf(v);
-            length(KEYS2.length);
-            for (const KEY of KEYS2) {
+            const KEYS = OWNER.#keysOf(v);
+            length(KEYS.length);
+            for (const KEY of KEYS) {
               write(KEY, depth + 1);
               write(v[KEY], depth + 1);
             }
@@ -4000,19 +4075,20 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
         return bytes.slice(0, offset);
       } finally {
         if (!OUT && !NESTED) {
-          scratch = bytes.length <= SCRATCH_LIMIT ? bytes : null;
-          encoding = false;
+          this.#scratch = bytes.length <= SCRATCH_LIMIT ? bytes : null;
+          this.#encoding = false;
         }
       }
-    }
-    function decode2(input) {
+    };
+    #decode = (input) => {
+      const OWNER = this;
       const BYTES = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
-      if (!BYTES || BYTES.length > maxBytes) {
+      if (!BYTES || BYTES.length > this.#maxBytes) {
         throw new RangeError("Invalid codec bytes");
       }
       let result;
-      if (format === "json") {
-        result = normalize(JSON.parse(decodeText(BYTES)));
+      if (this.#format === "json") {
+        result = this.#normalize(JSON.parse(this.#decodeText(BYTES)));
       } else {
         let need = function(n) {
           if (n > BYTES.length - offset) {
@@ -4033,7 +4109,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
           offset += N;
           return DATA;
         }, read = function(depth = 0) {
-          if (depth > maxDepth || ++entries > maxEntries) {
+          if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
             throw new RangeError("Value codec budget exceeded");
           }
           const TAG = byte();
@@ -4082,7 +4158,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
             throw new TypeError("Invalid integer");
           }
           if (TAG === 4) {
-            const VALUE = decodeText(raw());
+            const VALUE = OWNER.#decodeText(raw());
             if (STRING_SET.has(VALUE)) {
               throw new TypeError("Noncanonical repeated string");
             }
@@ -4130,7 +4206,7 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
             throw new TypeError("Invalid codec tag");
           }
           const N = length();
-          if (N > maxEntries - entries) {
+          if (N > OWNER.#maxEntries - entries) {
             throw new RangeError("Value codec budget exceeded");
           }
           if (TAG === 5) {
@@ -4173,25 +4249,285 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
           throw new TypeError("Trailing codec bytes");
         }
       }
-      if (format === "json") {
-        const CANONICAL = encode(result);
+      if (this.#format === "json") {
+        const CANONICAL = this.#encode(result);
         if (CANONICAL.length !== BYTES.length || CANONICAL.some((v, i) => v !== BYTES[i])) {
           throw new TypeError("Noncanonical codec bytes");
         }
       }
       return result;
-    }
-    return Object.freeze({
-      format,
-      encode,
-      encodeInto,
-      decode: decode2
-    });
-  }
+    };
+  };
   var BINARY_CODEC = createValueCodec();
   var JSON_CODEC = createValueCodec({
     format: "json"
   });
+  var Snapshot = class _Snapshot {
+    /**
+     * 격자 바이트를 같은 값의 연속 구간(run)으로 줄입니다: 첫 바이트가 방식(0 원본, 1 run)이고, run은
+     * `[값][길이-1 (LEB128)]`의 반복입니다. 정지한 월드는 대부분 같은 값이 이어져 20~50배 줄고, 줄지 않으면 원본을 씁니다.
+     * 같은 입력은 항상 같은 바이트를 냅니다(탐욕적 최대 구간).
+     */
+    static encodeGrid(array) {
+      const LIMIT = array.length;
+      const OUT = new Uint8Array(LIMIT + 1);
+      OUT[0] = RUNS;
+      let used = 1;
+      for (let i = 0; i < LIMIT; ) {
+        const VALUE = array[i];
+        let end = i + 1;
+        while (end < LIMIT && array[end] === VALUE) {
+          end++;
+        }
+        let rest = end - i - 1;
+        if (used + 2 > LIMIT) {
+          used = LIMIT + 1;
+          break;
+        }
+        OUT[used++] = VALUE;
+        while (rest >= 128) {
+          if (used + 1 > LIMIT) {
+            used = LIMIT + 1;
+            break;
+          }
+          OUT[used++] = rest % 128 + 128;
+          rest = Math.floor(rest / 128);
+        }
+        if (used > LIMIT) {
+          break;
+        }
+        OUT[used++] = rest;
+        i = end;
+      }
+      if (used <= LIMIT) {
+        return OUT.slice(0, used);
+      }
+      const RAW_OUT = new Uint8Array(LIMIT + 1);
+      RAW_OUT[0] = RAW;
+      RAW_OUT.set(array, 1);
+      return RAW_OUT;
+    }
+    /** encodeGrid의 역변환. 길이·구간·정규성(인접 구간의 값이 달라야 함)을 모두 검사합니다. */
+    static decodeGrid(data, length) {
+      if (!(data instanceof Uint8Array) || data.length < 1) {
+        throw new RangeError("격자 형식이 잘못됐습니다.");
+      }
+      if (data[0] === RAW) {
+        if (data.length !== length + 1) {
+          throw new RangeError("격자 길이가 다릅니다.");
+        }
+        return data.slice(1);
+      }
+      if (data[0] !== RUNS) {
+        throw new RangeError("알 수 없는 격자 방식입니다.");
+      }
+      const OUT = new Uint8Array(length);
+      let at = 0, previous = -1;
+      for (let i = 1; i < data.length; ) {
+        const VALUE = data[i++];
+        let run = 0, scale = 1, part;
+        do {
+          if (i >= data.length || scale > 2 ** 28) {
+            throw new RangeError("격자 구간이 잘렸습니다.");
+          }
+          part = data[i++];
+          run += (part & 127) * scale;
+          scale *= 128;
+        } while (part >= 128);
+        if (VALUE === previous || part === 0 && scale > 128 || at + run + 1 > length) {
+          throw new RangeError("격자 구간이 비정규이거나 범위를 넘습니다.");
+        }
+        OUT.fill(VALUE, at, at + run + 1);
+        at += run + 1;
+        previous = VALUE;
+      }
+      if (at !== length) {
+        throw new RangeError("격자 길이가 다릅니다.");
+      }
+      return OUT;
+    }
+    static ref(o) {
+      if (o === null || o === void 0) {
+        return null;
+      }
+      if (o instanceof Body) {
+        if (o.eid === void 0) {
+          throw new Error("eid가 없는 엔티티입니다. world.bodies.push 대신 world.addEntity를 사용하세요.");
+        }
+        return "e" + o.eid;
+      }
+      if (o.body && o.desc && typeof o.id === "number") {
+        return "h" + o.id;
+      }
+      if (typeof o.id === "number" && "stiff" in o) {
+        return "j" + o.id;
+      }
+      throw new Error("snapshot이 알 수 없는 객체를 참조합니다.");
+    }
+    static packCells(cells) {
+      const OUT = new Int32Array(cells.length * 3);
+      cells.forEach((c, i) => {
+        OUT[i * 3] = c.x;
+        OUT[i * 3 + 1] = c.y;
+        OUT[i * 3 + 2] = c.t;
+      });
+      return OUT;
+    }
+    static unpackCells(flat) {
+      const OUT = [];
+      for (let i = 0; i < flat.length; i += 3) {
+        OUT.push({ x: flat[i], y: flat[i + 1], t: flat[i + 2] });
+      }
+      return OUT;
+    }
+    /** 월드 전체 상태를 새 바이트로 만듭니다(수동 저장 등 보관용). 엔티티는 world.addEntity로 등록돼 있어야 합니다. */
+    static savePixelWorld(world) {
+      return CODEC.encode(_Snapshot.snapshotValue(world));
+    }
+    /** savePixelWorld와 같은 바이트를 ByteBuffer `out` 끝에 씁니다. rollback 어댑터의 `saveInto`에 연결합니다. */
+    static savePixelWorldInto(world, out) {
+      return CODEC.encodeInto(_Snapshot.snapshotValue(world), out);
+    }
+    static snapshotValue(world) {
+      const S = world.snapshot(false);
+      const OUT = {
+        ...S,
+        entRefs: S.entRefs.map(_Snapshot.ref),
+        proj: S.proj.map((p) => ({ ...p, src: _Snapshot.ref(p.src) }))
+      };
+      for (const KEY of GRID_KEYS) {
+        OUT[KEY] = _Snapshot.encodeGrid(S[KEY]);
+      }
+      OUT.ents = S.ents.map((e) => ({ ...e, _ride: _Snapshot.ref(e._ride) }));
+      if (S.bridge) {
+        OUT.bridge = {
+          ...S.bridge,
+          bs: S.bridge.bs.map((r) => ({
+            ...r,
+            h: _Snapshot.ref(r.h),
+            cells: r.cells && _Snapshot.packCells(r.cells)
+          })),
+          js: S.bridge.js.map((r) => ({
+            ...r,
+            j: _Snapshot.ref(r.j),
+            a: _Snapshot.ref(r.a),
+            b: _Snapshot.ref(r.b)
+          }))
+        };
+      }
+      return OUT;
+    }
+    static decode(world, bytes) {
+      const V = CODEC.decode(bytes);
+      for (const KEY of GRID_KEYS) {
+        V[KEY] = _Snapshot.decodeGrid(V[KEY], world[KEY].length);
+      }
+      if (!Number.isFinite(V.originX) || !Number.isFinite(V.originY)) {
+        throw new RangeError(
+          "창 원점(originX, originY)이 없는 snapshot입니다. v0.15.0 이전 SDK에서 만든 바이트입니다."
+        );
+      }
+      if (Boolean(V.bridge) !== Boolean(world.bridge)) {
+        throw new RangeError("강체 브리지 유무가 다른 snapshot입니다.");
+      }
+      return V;
+    }
+    /** 현재 월드를 바꾸지 않고 바이트가 이 월드에 불러올 수 있는 형태인지 확인합니다. */
+    static validatePixelWorld(world, bytes) {
+      try {
+        _Snapshot.decode(world, bytes);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    /**
+     * 바이트에서 월드 상태를 복원합니다. 살아 있는 엔티티·핸들·조인트는 식별자로 찾아 그대로 재사용하고,
+     * 없는 엔티티는 createBody(eid, state)가 만든 Body를 씁니다(형상·콜백은 게임이 소유).
+     */
+    static loadPixelWorld(world, bytes, { createBody } = {}) {
+      const V = _Snapshot.decode(world, bytes);
+      const ENTITIES = new Map(world.bodies.map((b) => [b.eid, b]));
+      const ENTITY = (id, state) => {
+        let b = ENTITIES.get(id);
+        if (!b) {
+          if (typeof createBody !== "function") {
+            throw new Error(`엔티티 e${id}가 없습니다. createBody(eid, state)를 전달하세요.`);
+          }
+          b = createBody(id, state);
+          if (!(b instanceof Body)) {
+            throw new TypeError("createBody는 Body를 반환해야 합니다.");
+          }
+          b.eid = id;
+          ENTITIES.set(id, b);
+        }
+        return b;
+      };
+      const HANDLES = new Map((world.bridge?.bodies ?? []).map((h) => [h.id, h]));
+      const JOINTS = new Map((world.bridge?.joints ?? []).map((j) => [j.id, j]));
+      const HANDLE = (id, rec) => {
+        let h = HANDLES.get(id);
+        if (!h) {
+          h = {
+            id,
+            desc: rec?.desc,
+            x: 0,
+            y: 0,
+            angle: 0,
+            w: 0,
+            h: 0,
+            mass: 0,
+            area: 0,
+            vx: 0,
+            vy: 0,
+            av: 0,
+            data: {},
+            pins: [],
+            _cons: []
+          };
+          HANDLES.set(id, h);
+        }
+        return h;
+      };
+      const RESOLVE = (r) => {
+        if (r === null || r === void 0) {
+          return null;
+        }
+        const ID = Number(r.slice(1));
+        if (r[0] === "e") {
+          return ENTITIES.get(ID) ?? ENTITY(ID, V.ents[V.entRefs.indexOf(r)]);
+        }
+        if (r[0] === "h") {
+          return HANDLES.get(ID) ?? HANDLE(ID);
+        }
+        return JOINTS.get(ID);
+      };
+      const S = { ...V };
+      S.entRefs = V.entRefs.map((r, i) => ENTITY(Number(r.slice(1)), V.ents[i]));
+      if (V.bridge) {
+        const BRIDGE = V.bridge;
+        BRIDGE.bs.forEach((r) => HANDLE(Number(r.h.slice(1)), r));
+        BRIDGE.js.forEach((r) => {
+          const ID = Number(r.j.slice(1));
+          if (!JOINTS.has(ID)) {
+            JOINTS.set(ID, { id: ID, a: null, b: null, c: null });
+          }
+        });
+        S.bridge = {
+          ...BRIDGE,
+          bs: BRIDGE.bs.map((r) => ({ ...r, h: RESOLVE(r.h), cells: r.cells && _Snapshot.unpackCells(r.cells) })),
+          js: BRIDGE.js.map((r) => ({ ...r, j: RESOLVE(r.j), a: RESOLVE(r.a), b: RESOLVE(r.b) }))
+        };
+      }
+      S.proj = V.proj.map((p) => ({ ...p, src: p.src ? RESOLVE(p.src) : void 0 }));
+      S.ents = V.ents.map((e) => ({ ...e, _ride: RESOLVE(e._ride) }));
+      world.restore(S);
+    }
+  };
+  var SAVE_PIXEL_WORLD = Snapshot.savePixelWorld;
+  var SAVE_PIXEL_WORLD_INTO = Snapshot.savePixelWorldInto;
+  var VALIDATE_PIXEL_WORLD = Snapshot.validatePixelWorld;
+  var LOAD_PIXEL_WORLD = Snapshot.loadPixelWorld;
   var CODEC = createValueCodec({
     format: "binary",
     maxBytes: 64 << 20,
@@ -4199,1046 +4535,1113 @@ globalThis.__bloomPreviewImports = Object.fromEntries(["https://cdn.jsdelivr.net
     maxDepth: 64,
     omitUndefined: true
   });
+  var GRID_KEYS = ["g", "life", "u", "awake", "reac"];
+  var RAW = 0;
+  var RUNS = 1;
 
   // modules/pixel-physics/examples/modules/pixel-physics/examples/index.html
-  var W = 200;
-  var H = 120;
-  var WORLD = new PixelWorld(W, H, { seed: 7 });
-  function defineAll(w) {
-    w.define({ name: "bedrock", kind: "solid", color: [60, 62, 70], indestructible: true });
-    w.define({
-      name: "stone",
-      kind: "solid",
-      color: [110, 112, 122],
-      strength: 60,
-      blast: { debris: "sand" },
-      rigid: { density: 6e-3 }
-    });
-    w.define({ name: "iron", kind: "solid", color: [92, 100, 116], rigid: { density: 0.015 } });
-    w.define({ name: "sand", kind: "powder", density: 15, color: [222, 190, 110] });
-    w.define({
-      name: "water",
-      kind: "liquid",
-      density: 10,
-      dispersion: 5,
-      color: [60, 120, 220],
-      body: { swim: true }
-    });
-    w.define({
-      name: "oil",
-      kind: "liquid",
-      density: 8,
-      dispersion: 4,
-      color: [80, 55, 30],
-      body: { swim: true }
-    });
-    w.define({
-      name: "wood",
-      kind: "solid",
-      color: [130, 85, 45],
-      strength: 25,
-      blast: { burn: "fire" },
-      rigid: { density: 15e-4 }
-    });
-    w.define({
-      name: "fire",
-      kind: "gas",
-      density: 2,
-      rise: 0.3,
-      noSwap: true,
-      flicker: true,
-      color: [255, 140, 30],
-      life: [40, 80],
-      decay: { to: "smoke", chance: 0.3 },
-      body: { blocks: false, status: ["burn", 120] },
-      reactions: [
-        { with: ["wood", "plant"], chance: 0.04, other: "fire" },
-        { with: "oil", chance: 0.3, other: "fire" },
-        { with: "ice", chance: 0.1, other: "water" },
-        { with: "water", self: "empty", other: "steam" }
-      ]
-    });
-    w.define({ name: "rubble", kind: "powder", density: 14, color: [150, 110, 70] });
-    w.define({
-      name: "air",
-      kind: "gas",
-      density: 0.5,
-      push: 13,
-      rise: 0.6,
-      color: [205, 225, 250],
-      life: [6, 16],
-      decay: { to: "empty" }
-    });
-    w.define({
-      name: "smoke",
-      kind: "gas",
-      density: 1,
-      push: 11,
-      rise: 0.8,
-      color: [110, 110, 116],
-      life: [40, 80],
-      decay: { to: "empty" }
-    });
-    w.define({
-      name: "steam",
-      kind: "gas",
-      density: 1,
-      push: 13,
-      rise: 0.8,
-      color: [190, 205, 225],
-      life: [80, 140],
-      decay: { to: "water", chance: 0.5 }
-    });
-    w.define({
-      name: "lava",
-      kind: "liquid",
-      density: 20,
-      dispersion: 1,
-      slow: 0.7,
-      color: [240, 80, 20],
-      body: { damage: 3, status: ["burn", 180], swim: true },
-      reactions: [
-        { with: "water", self: "stone", other: "steam" },
-        { with: ["wood", "oil", "plant"], chance: 0.2, other: "fire" },
-        { with: "ice", chance: 0.3, other: "water" }
-      ]
-    });
-    w.define({
-      name: "acid",
-      kind: "liquid",
-      density: 11,
-      dispersion: 3,
-      color: [130, 230, 60],
-      body: { damage: 0.6, swim: true },
-      reactions: [
-        {
-          with: ["sand", "wood", "stone", "ice", "plant"],
-          chance: 0.15,
-          self: "smoke",
-          other: "empty"
+  var PixelPhysicsDemo = class {
+    #w;
+    #h;
+    #world;
+    #bridge;
+    #types;
+    #ammo;
+    #ammoKo;
+    #ammoValue;
+    #fluids;
+    #fluidKo;
+    #fluidRate;
+    #fluidSpeed;
+    #gas0;
+    #fuelMax;
+    #fl;
+    #fuel;
+    #recoil;
+    #player;
+    #hasKey;
+    #won;
+    #respawnAt;
+    #doorOpen;
+    #keys;
+    #cv;
+    #mouse;
+    #tool;
+    #cool;
+    #tb;
+    #alpha;
+    #ipx;
+    #ipy;
+    #debugOn;
+    #outEl;
+    #hx;
+    #ok;
+    #r;
+    #hud;
+    #stat;
+    #last;
+    #acc;
+    #frames;
+    #dt;
+    start() {
+      const OWNER = this;
+      this.#w = 200;
+      this.#h = 120;
+      this.#world = new PixelWorld(this.#w, this.#h, { seed: 7 });
+      this.#defineAll(this.#world);
+      this.#world.enableCollapse();
+      this.#bridge = new MatterBridge();
+      this.#world.attachBridge(this.#bridge);
+      this.#types = {
+        wood: { density: 15e-4, color: "#b07a3c", edge: "#6b4a22", strength: 30 },
+        stone: { density: 6e-3, color: "#8b8e99", edge: "#50535c", strength: 200 },
+        iron: { density: 0.015, color: "#5a6270", edge: "#2e333c" }
+      };
+      this.#ammo = [
+        { type: "wood", shape: "box" },
+        { type: "stone", shape: "box" },
+        { type: "iron", shape: "box" },
+        { type: "stone", shape: "circle" },
+        { type: "wood", shape: "hex" }
+      ];
+      this.#ammoKo = ["나무 상자", "돌 상자", "철 상자", "돌 공", "나무 육각"];
+      this.#ammoValue = 0;
+      this.#fluids = ["water", "oil", "acid", "lava", "air", "steam", "smoke"];
+      this.#fluidKo = ["물", "기름", "산성", "용암", "공기", "증기", "연기"];
+      this.#fluidRate = [3, 2, 2, 1, 3, 3, 3];
+      this.#fluidSpeed = [2.4, 2.4, 2.4, 2.4, 4.2, 4.2, 4.2];
+      this.#gas0 = 4;
+      this.#fuelMax = 100;
+      this.#fl = 0;
+      this.#fuel = this.#fuelMax;
+      this.#recoil = 0.25;
+      this.#keys = { l: 0, r: 0, u: 0 };
+      const KM = {
+        ArrowLeft: "l",
+        KeyA: "l",
+        ArrowRight: "r",
+        KeyD: "r",
+        ArrowUp: "u",
+        KeyW: "u",
+        Space: "u"
+      };
+      addEventListener("keydown", (e) => {
+        const K = KM[e.code];
+        if (K) {
+          this.#keys[K] = 1;
+          e.preventDefault();
         }
-      ]
-    });
-    w.define({
-      name: "ice",
-      kind: "solid",
-      color: [170, 220, 240],
-      strength: 12,
-      rigid: { density: 9e-4 },
-      reactions: [{ with: ["fire", "lava"], chance: 0.1, self: "water" }]
-    });
-    w.define({
-      name: "tnt",
-      kind: "solid",
-      color: [200, 50, 50],
-      react(c) {
-        const I = c.world.id;
-        if (c.other === I.fire || c.other === I.lava) {
-          c.world.explode(c.x, c.y, 10);
-          return true;
+        if (e.code === "KeyG") {
+          this.#toggleDebug();
         }
-      }
-    });
-    w.define({
-      name: "plant",
-      kind: "solid",
-      color: [60, 170, 70],
-      blast: { burn: "fire" },
-      // 물이 닿으면 위로 자람 (콜백 예제)
-      react(c) {
-        const W_VALUE = c.world;
-        if (c.other === W_VALUE.id.water && W_VALUE.get(c.x, c.y - 1) === 0 && W_VALUE.rand() < 0.03) {
-          W_VALUE.set(c.x, c.y - 1, "plant");
+        if ("Digit1Digit2Digit3Digit4".includes(e.code) && e.code.length === 6) {
+          this.#setTool(+e.code[5]);
         }
+      });
+      addEventListener("keyup", (e) => {
+        const K = KM[e.code];
+        if (K) {
+          this.#keys[K] = 0;
+        }
+      });
+      for (const [ID, K] of [
+        ["tl", "l"],
+        ["tr", "r"],
+        ["tj", "u"]
+      ]) {
+        const B_VALUE = document.getElementById(ID), SET = (down) => {
+          this.#keys[K] = down ? 1 : 0;
+          B_VALUE.classList.toggle("down", down);
+        };
+        B_VALUE.addEventListener("pointerdown", (e) => {
+          B_VALUE.setPointerCapture(e.pointerId);
+          SET(true);
+          e.preventDefault();
+        });
+        for (const NAME of ["pointerup", "pointercancel", "lostpointercapture"]) {
+          B_VALUE.addEventListener(NAME, () => SET(false));
+        }
+        B_VALUE.addEventListener("contextmenu", (e) => e.preventDefault());
       }
-    });
-    w.define({ name: "door", kind: "solid", color: [200, 170, 50], indestructible: true });
-    w.defineStatus("burn", { damage: 0.25, emit: { material: "fire", chance: 0.3 }, clearedBy: ["water"] });
-  }
-  defineAll(WORLD);
-  WORLD.enableCollapse();
-  var BRIDGE = new MatterBridge();
-  WORLD.attachBridge(BRIDGE);
-  var TYPES = {
-    wood: { density: 15e-4, color: "#b07a3c", edge: "#6b4a22", strength: 30 },
-    stone: { density: 6e-3, color: "#8b8e99", edge: "#50535c", strength: 200 },
-    iron: { density: 0.015, color: "#5a6270", edge: "#2e333c" }
-  };
-  var AMMO = [
-    { type: "wood", shape: "box" },
-    { type: "stone", shape: "box" },
-    { type: "iron", shape: "box" },
-    { type: "stone", shape: "circle" },
-    { type: "wood", shape: "hex" }
-  ];
-  var AMMO_KO = ["나무 상자", "돌 상자", "철 상자", "돌 공", "나무 육각"];
-  var ammo = 0;
-  var FLUIDS = ["water", "oil", "acid", "lava", "air", "steam", "smoke"];
-  var FLUID_KO = ["물", "기름", "산성", "용암", "공기", "증기", "연기"];
-  var FLUID_RATE = [3, 2, 2, 1, 3, 3, 3];
-  var FLUID_SPEED = [2.4, 2.4, 2.4, 2.4, 4.2, 4.2, 4.2];
-  var GAS0 = 4;
-  var FUEL_MAX = 100;
-  var fl = 0;
-  var fuel = FUEL_MAX;
-  var RECOIL = 0.25;
-  function crate(type, x, y, vx = 0, vy = 0, shape = "box") {
-    const T = TYPES[type], O = {
-      x,
-      y,
-      density: T.density,
-      vx,
-      vy,
-      data: { type, mat: type, born: WORLD.time, strength: T.strength, debris: "rubble" }
-    };
-    return shape === "circle" ? BRIDGE.addCircle({ r: 3.4, ...O }) : shape === "hex" ? BRIDGE.addPolygon({ sides: 6, r: 3.8, ...O }) : BRIDGE.addBox({ w: 6, h: 6, ...O });
-  }
-  function aim() {
-    const DX = MOUSE.x - player.x, DY = MOUSE.y - player.y, D_VALUE = HYP(DX, DY);
-    return MOUSE.seen && D_VALUE > 1 ? [DX / D_VALUE, DY / D_VALUE] : [player.data.face || 1, -0.15];
-  }
-  function shoot() {
-    const [AX, AY] = aim(), GAS = fl >= GAS0;
-    if (GAS) {
-      if (fuel <= 0) {
-        return;
-      }
-      fuel -= 1;
+      this.#cv = document.getElementById("c");
+      this.#mouse = { x: 0, y: 0, down: false };
+      this.#cv.addEventListener("pointerdown", (e) => {
+        this.#mouse.down = true;
+        this.#mpos(e);
+        this.#cv.setPointerCapture(e.pointerId);
+        if (this.#tool === 2 || this.#tool === 4) {
+          this.#useTool();
+        }
+      });
+      this.#cv.addEventListener("pointermove", this.#mpos);
+      ["pointerup", "pointercancel"].forEach(
+        (n) => this.#cv.addEventListener(n, () => this.#mouse.down = false)
+      );
+      this.#tool = 1;
+      this.#cool = 0;
+      const NAMES = ["", "곡괭이", "폭탄", "유체 발사", "강체 발사"];
+      this.#tb = document.getElementById("tools");
+      NAMES.slice(1).forEach((n, i) => {
+        const B_VALUE = document.createElement("button");
+        B_VALUE.textContent = i + 1 + " " + n;
+        B_VALUE.onclick = () => this.#setTool(i + 1);
+        this.#tb.appendChild(B_VALUE);
+      });
+      document.getElementById("reset").onclick = this.#build;
+      this.#alpha = 0;
+      this.#ipx = (b) => b.px == null ? b.x : b.px + (b.x - b.px) * this.#alpha;
+      this.#ipy = (b) => b.py == null ? b.y : b.py + (b.y - b.py) * this.#alpha;
+      this.#debugOn = false;
+      this.#outEl = document.getElementById("out");
+      this.#hx = (n) => n.toString(16).padStart(8, "0");
+      this.#ok = (b) => b ? "일치" : "불일치";
+      this.#r = new PixelRenderer(this.#cv, this.#world, { overlay: document.getElementById("o") });
+      this.#hud = document.getElementById("hud");
+      this.#stat = document.getElementById("stat");
+      this.#build();
+      this.#setTool(1);
+      document.getElementById("dbg").onclick = this.#toggleDebug;
+      document.getElementById("det").onclick = this.#runDeterminism;
+      document.getElementById("bench").onclick = this.#runBench;
+      this.#last = 0;
+      this.#acc = 0;
+      this.#frames = 0;
+      this.#dt = 1e3 / 60;
+      requestAnimationFrame(this.#frame);
+      Object.defineProperty(window, "pixelPhysicsExample", {
+        get() {
+          return {
+            diagnostics: {
+              tick: OWNER.#world.time,
+              player: { x: OWNER.#player.x, y: OWNER.#player.y, hp: OWNER.#player.hp },
+              rigidCount: OWNER.#bridge.bodies.length,
+              tool: OWNER.#tool
+            }
+          };
+        }
+      });
+      return;
     }
-    player.data.face = AX < 0 ? -1 : 1;
-    for (let i = 0; i < FLUID_RATE[fl]; i++) {
-      const SP = FLUID_SPEED[fl] + WORLD.rand() * 0.6, A_VALUE = (WORLD.rand() - 0.5) * (GAS ? 0.5 : 0.25), C_VALUE = Math.cos(A_VALUE), S_VALUE = Math.sin(A_VALUE);
-      WORLD.spray(
-        player.x + AX * 3,
-        player.y - 1 + AY * 3,
-        (AX * C_VALUE - AY * S_VALUE) * SP,
-        (AX * S_VALUE + AY * C_VALUE) * SP,
-        FLUIDS[fl],
-        { shooter: player, recoil: RECOIL }
+    #defineAll(w) {
+      w.define({ name: "bedrock", kind: "solid", color: [60, 62, 70], indestructible: true });
+      w.define({
+        name: "stone",
+        kind: "solid",
+        color: [110, 112, 122],
+        strength: 60,
+        blast: { debris: "sand" },
+        rigid: { density: 6e-3 }
+      });
+      w.define({ name: "iron", kind: "solid", color: [92, 100, 116], rigid: { density: 0.015 } });
+      w.define({ name: "sand", kind: "powder", density: 15, color: [222, 190, 110] });
+      w.define({
+        name: "water",
+        kind: "liquid",
+        density: 10,
+        dispersion: 5,
+        color: [60, 120, 220],
+        body: { swim: true }
+      });
+      w.define({
+        name: "oil",
+        kind: "liquid",
+        density: 8,
+        dispersion: 4,
+        color: [80, 55, 30],
+        body: { swim: true }
+      });
+      w.define({
+        name: "wood",
+        kind: "solid",
+        color: [130, 85, 45],
+        strength: 25,
+        blast: { burn: "fire" },
+        rigid: { density: 15e-4 }
+      });
+      w.define({
+        name: "fire",
+        kind: "gas",
+        density: 2,
+        rise: 0.3,
+        noSwap: true,
+        flicker: true,
+        color: [255, 140, 30],
+        life: [40, 80],
+        decay: { to: "smoke", chance: 0.3 },
+        body: { blocks: false, status: ["burn", 120] },
+        reactions: [
+          { with: ["wood", "plant"], chance: 0.04, other: "fire" },
+          { with: "oil", chance: 0.3, other: "fire" },
+          { with: "ice", chance: 0.1, other: "water" },
+          { with: "water", self: "empty", other: "steam" }
+        ]
+      });
+      w.define({ name: "rubble", kind: "powder", density: 14, color: [150, 110, 70] });
+      w.define({
+        name: "air",
+        kind: "gas",
+        density: 0.5,
+        push: 13,
+        rise: 0.6,
+        color: [205, 225, 250],
+        life: [6, 16],
+        decay: { to: "empty" }
+      });
+      w.define({
+        name: "smoke",
+        kind: "gas",
+        density: 1,
+        push: 11,
+        rise: 0.8,
+        color: [110, 110, 116],
+        life: [40, 80],
+        decay: { to: "empty" }
+      });
+      w.define({
+        name: "steam",
+        kind: "gas",
+        density: 1,
+        push: 13,
+        rise: 0.8,
+        color: [190, 205, 225],
+        life: [80, 140],
+        decay: { to: "water", chance: 0.5 }
+      });
+      w.define({
+        name: "lava",
+        kind: "liquid",
+        density: 20,
+        dispersion: 1,
+        slow: 0.7,
+        color: [240, 80, 20],
+        body: { damage: 3, status: ["burn", 180], swim: true },
+        reactions: [
+          { with: "water", self: "stone", other: "steam" },
+          { with: ["wood", "oil", "plant"], chance: 0.2, other: "fire" },
+          { with: "ice", chance: 0.3, other: "water" }
+        ]
+      });
+      w.define({
+        name: "acid",
+        kind: "liquid",
+        density: 11,
+        dispersion: 3,
+        color: [130, 230, 60],
+        body: { damage: 0.6, swim: true },
+        reactions: [
+          {
+            with: ["sand", "wood", "stone", "ice", "plant"],
+            chance: 0.15,
+            self: "smoke",
+            other: "empty"
+          }
+        ]
+      });
+      w.define({
+        name: "ice",
+        kind: "solid",
+        color: [170, 220, 240],
+        strength: 12,
+        rigid: { density: 9e-4 },
+        reactions: [{ with: ["fire", "lava"], chance: 0.1, self: "water" }]
+      });
+      w.define({
+        name: "tnt",
+        kind: "solid",
+        color: [200, 50, 50],
+        react(c) {
+          const I = c.world.id;
+          if (c.other === I.fire || c.other === I.lava) {
+            c.world.explode(c.x, c.y, 10);
+            return true;
+          }
+        }
+      });
+      w.define({
+        name: "plant",
+        kind: "solid",
+        color: [60, 170, 70],
+        blast: { burn: "fire" },
+        // 물이 닿으면 위로 자람 (콜백 예제)
+        react(c) {
+          const W_VALUE = c.world;
+          if (c.other === W_VALUE.id.water && W_VALUE.get(c.x, c.y - 1) === 0 && W_VALUE.rand() < 0.03) {
+            W_VALUE.set(c.x, c.y - 1, "plant");
+          }
+        }
+      });
+      w.define({ name: "door", kind: "solid", color: [200, 170, 50], indestructible: true });
+      w.defineStatus("burn", {
+        damage: 0.25,
+        emit: { material: "fire", chance: 0.3 },
+        clearedBy: ["water"]
+      });
+    }
+    #crate(type, x, y, vx = 0, vy = 0, shape = "box") {
+      const T = this.#types[type], O = {
+        x,
+        y,
+        density: T.density,
+        vx,
+        vy,
+        data: { type, mat: type, born: this.#world.time, strength: T.strength, debris: "rubble" }
+      };
+      return shape === "circle" ? this.#bridge.addCircle({ r: 3.4, ...O }) : shape === "hex" ? this.#bridge.addPolygon({ sides: 6, r: 3.8, ...O }) : this.#bridge.addBox({ w: 6, h: 6, ...O });
+    }
+    #aim() {
+      const DX = this.#mouse.x - this.#player.x, DY = this.#mouse.y - this.#player.y, D_VALUE = HYP(DX, DY);
+      return this.#mouse.seen && D_VALUE > 1 ? [DX / D_VALUE, DY / D_VALUE] : [this.#player.data.face || 1, -0.15];
+    }
+    #shoot() {
+      const [AX, AY] = this.#aim(), GAS = this.#fl >= this.#gas0;
+      if (GAS) {
+        if (this.#fuel <= 0) {
+          return;
+        }
+        this.#fuel -= 1;
+      }
+      this.#player.data.face = AX < 0 ? -1 : 1;
+      for (let i = 0; i < this.#fluidRate[this.#fl]; i++) {
+        const SP = this.#fluidSpeed[this.#fl] + this.#world.rand() * 0.6, A_VALUE = (this.#world.rand() - 0.5) * (GAS ? 0.5 : 0.25), C_VALUE = Math.cos(A_VALUE), S_VALUE = Math.sin(A_VALUE);
+        this.#world.spray(
+          this.#player.x + AX * 3,
+          this.#player.y - 1 + AY * 3,
+          (AX * C_VALUE - AY * S_VALUE) * SP,
+          (AX * S_VALUE + AY * C_VALUE) * SP,
+          this.#fluids[this.#fl],
+          { shooter: this.#player, recoil: this.#recoil }
+        );
+      }
+    }
+    #launch() {
+      const DX = this.#mouse.x - this.#player.x, DY = this.#mouse.y - this.#player.y, D_VALUE = HYP(DX, DY) || 1, CS = this.#bridge.bodies.filter((h) => h.data.type && !h.data.plank);
+      this.#player.data.face = DX < 0 ? -1 : 1;
+      if (CS.length >= 25) {
+        this.#bridge.removeBody(CS[0]);
+      }
+      const A = this.#ammo[this.#ammoValue];
+      this.#crate(
+        A.type,
+        this.#player.x + DX / D_VALUE * 6,
+        this.#player.y + DY / D_VALUE * 6,
+        DX / D_VALUE * 4,
+        DY / D_VALUE * 4,
+        A.shape
       );
     }
-  }
-  function launch() {
-    const DX = MOUSE.x - player.x, DY = MOUSE.y - player.y, D_VALUE = HYP(DX, DY) || 1, CS = BRIDGE.bodies.filter((h) => h.data.type && !h.data.plank);
-    player.data.face = DX < 0 ? -1 : 1;
-    if (CS.length >= 25) {
-      BRIDGE.removeBody(CS[0]);
+    #build = () => {
+      this.#world.g.fill(0);
+      this.#world.life.fill(0);
+      this.#world.bodies = [];
+      if (this.#bridge) {
+        this.#bridge.clearDynamic();
+      }
+      this.#hasKey = this.#won = this.#doorOpen = false;
+      this.#respawnAt = 0;
+      this.#world.rect(0, 100, this.#w - 1, this.#h - 4, "stone");
+      this.#world.rect(0, this.#h - 3, this.#w - 1, this.#h - 1, "bedrock");
+      this.#world.rect(20, 100, 30, 112, "empty");
+      this.#world.rect(20, 103, 30, 112, "lava");
+      this.#world.rect(20, 100, 30, 101, "ice");
+      this.#world.rect(40, 100, 80, 112, "empty");
+      this.#world.rect(40, 103, 80, 112, "water");
+      this.#world.rect(88, 80, 92, 99, "wood");
+      this.#world.rect(89, 77, 91, 79, "fire");
+      this.#world.rect(100, 100, 112, 112, "empty");
+      this.#world.rect(100, 104, 112, 112, "acid");
+      this.#world.rect(100, 113, 112, 116, "bedrock");
+      this.#world.rect(105, 96, 107, 112, "iron");
+      this.#world.rect(116, 96, 119, 99, "tnt");
+      this.#world.rect(130, 40, 133, 99, "bedrock");
+      this.#world.rect(130, 88, 133, 99, "door");
+      this.#world.rect(160, 97, 160, 99, "plant");
+      this.#world.rect(162, 99, 164, 99, "water");
+      this.#spawn();
+      const KEY = new Body({
+        shape: "circle",
+        x: 106,
+        y: 93,
+        r: 2,
+        sensor: true,
+        color: "#ffd84a",
+        data: { kind: "key" }
+      });
+      KEY.onOverlap = (o) => {
+        if (o === this.#player) {
+          this.#hasKey = true;
+          KEY.dead = true;
+        }
+      };
+      this.#world.addEntity(KEY);
+      const GOAL = new Body({
+        x: 192,
+        y: 95,
+        w: 3,
+        h: 8,
+        sensor: true,
+        color: "#ff5ca8",
+        data: { kind: "goal" }
+      });
+      GOAL.onOverlap = (o) => {
+        if (o === this.#player) {
+          this.#won = true;
+        }
+      };
+      this.#world.addEntity(GOAL);
+      [165, 172, 186].forEach(this.#mob);
+      this.#world.rect(34, 90, 37, 99, "stone");
+      this.#world.rect(84, 92, 86, 99, "wood");
+      this.#world.rect(177, 84, 179, 99, "wood");
+      this.#world.rect(168, 78, 188, 83, "stone");
+      this.#world.rect(139, 100, 149, 112, "empty");
+      if (this.#bridge) {
+        [58, 68, 74].forEach((x) => this.#crate("wood", x, 94));
+        this.#crate("wood", 14, 97);
+        const BALL = this.#crate("iron", 96, 84);
+        this.#bridge.addPin(BALL, 96, 56, 0, -3, 28, 0.9);
+        const PL = [0, 1, 2, 3].map(
+          (i) => this.#bridge.addBox({
+            x: 138.2 + 1.6 + 3.2 * i,
+            y: 99.2,
+            w: 3.2,
+            h: 1.6,
+            density: 5e-3,
+            group: -1,
+            data: { type: "wood", plank: true, born: this.#world.time }
+          })
+        );
+        this.#bridge.addJoint({ a: PL[0], ax: -1.6, ay: 0, bx: 138.2, by: 99.2 });
+        this.#bridge.addJoint({ a: PL[3], ax: 1.6, ay: 0, bx: 150.8, by: 99.2 });
+        for (let i = 0; i < 3; i++) {
+          this.#bridge.addJoint({ a: PL[i], ax: 1.6, ay: 0, b: PL[i + 1], bx: -1.6, by: 0 });
+        }
+      }
+      this.#world.markAllDirty();
+    };
+    #spawn() {
+      this.#fuel = this.#fuelMax;
+      this.#player = new Body({
+        x: 8,
+        y: 92,
+        w: 3,
+        h: 6,
+        jumpV: 2.1,
+        accel: 0.2,
+        mass: 0.035,
+        maxRise: 0.8,
+        color: "#6fd0ff",
+        showHp: true,
+        data: { kind: "player", face: 1 },
+        onDeath: () => {
+          this.#respawnAt = this.#world.time + 90;
+        }
+      });
+      this.#world.addEntity(this.#player);
     }
-    const A = AMMO[ammo];
-    crate(
-      A.type,
-      player.x + DX / D_VALUE * 6,
-      player.y + DY / D_VALUE * 6,
-      DX / D_VALUE * 4,
-      DY / D_VALUE * 4,
-      A.shape
-    );
-  }
-  var player;
-  var hasKey;
-  var won;
-  var respawnAt;
-  var doorOpen;
-  function build() {
-    WORLD.g.fill(0);
-    WORLD.life.fill(0);
-    WORLD.bodies = [];
-    if (BRIDGE) {
-      BRIDGE.clearDynamic();
+    #mob = (x) => {
+      const B_VALUE = new Body({
+        x,
+        y: 92,
+        w: 5,
+        h: 4,
+        hp: 12,
+        accel: 0.1,
+        mass: 0.02,
+        color: "#9be36b",
+        showHp: true,
+        data: { kind: "slime", dir: 1 }
+      });
+      B_VALUE.onOverlap = (o) => {
+        if (o === this.#player && this.#world.time >= (this.#player.data.inv || 0)) {
+          this.#player.hurt(8);
+          this.#player.data.inv = this.#world.time + 40;
+          this.#player.impulse(Math.sign(this.#player.x - B_VALUE.x) * 1.5, -1);
+        }
+      };
+      B_VALUE.onDeath = () => this.#world.paint(Math.round(B_VALUE.x), Math.round(B_VALUE.y), 2, "smoke");
+      this.#world.addEntity(B_VALUE);
+    };
+    #mpos = (e) => {
+      this.#mouse.seen = true;
+      const R_VALUE = this.#cv.getBoundingClientRect();
+      this.#mouse.x = Math.floor((e.clientX - R_VALUE.left) / R_VALUE.width * this.#w);
+      this.#mouse.y = Math.floor((e.clientY - R_VALUE.top) / R_VALUE.height * this.#h);
+    };
+    #setTool(t) {
+      if (t === 4 && this.#tool === 4) {
+        this.#ammoValue = (this.#ammoValue + 1) % this.#ammo.length;
+      }
+      if (t === 3 && this.#tool === 3) {
+        this.#fl = (this.#fl + 1) % this.#fluids.length;
+      }
+      this.#tool = t;
+      [...this.#tb.children].forEach((b, i) => b.classList.toggle("on", i + 1 === t));
+      if (this.#tb.children[2]) {
+        this.#tb.children[2].textContent = "3 유체 발사: " + this.#fluidKo[this.#fl];
+      }
+      if (this.#tb.children[3]) {
+        this.#tb.children[3].textContent = "4 강체 발사: " + this.#ammoKo[this.#ammoValue];
+      }
     }
-    hasKey = won = doorOpen = false;
-    respawnAt = 0;
-    WORLD.rect(0, 100, W - 1, H - 4, "stone");
-    WORLD.rect(0, H - 3, W - 1, H - 1, "bedrock");
-    WORLD.rect(20, 100, 30, 112, "empty");
-    WORLD.rect(20, 103, 30, 112, "lava");
-    WORLD.rect(20, 100, 30, 101, "ice");
-    WORLD.rect(40, 100, 80, 112, "empty");
-    WORLD.rect(40, 103, 80, 112, "water");
-    WORLD.rect(88, 80, 92, 99, "wood");
-    WORLD.rect(89, 77, 91, 79, "fire");
-    WORLD.rect(100, 100, 112, 112, "empty");
-    WORLD.rect(100, 104, 112, 112, "acid");
-    WORLD.rect(100, 113, 112, 116, "bedrock");
-    WORLD.rect(105, 96, 107, 112, "iron");
-    WORLD.rect(116, 96, 119, 99, "tnt");
-    WORLD.rect(130, 40, 133, 99, "bedrock");
-    WORLD.rect(130, 88, 133, 99, "door");
-    WORLD.rect(160, 97, 160, 99, "plant");
-    WORLD.rect(162, 99, 164, 99, "water");
-    spawn();
-    const KEY = new Body({
-      shape: "circle",
-      x: 106,
-      y: 93,
-      r: 2,
-      sensor: true,
-      color: "#ffd84a",
-      data: { kind: "key" }
-    });
-    KEY.onOverlap = (o) => {
-      if (o === player) {
-        hasKey = true;
-        KEY.dead = true;
+    #useTool() {
+      if (this.#player.dead) {
+        return;
+      }
+      const D_VALUE = HYP(this.#mouse.x - this.#player.x, this.#mouse.y - this.#player.y);
+      if (this.#tool === 1 && D_VALUE < 14) {
+        this.#world.carve(this.#mouse.x, this.#mouse.y, 3);
+      } else if (this.#tool === 2 && this.#cool <= 0 && D_VALUE < 60) {
+        this.#world.explode(this.#mouse.x, this.#mouse.y, 9);
+        this.#cool = 45;
+      } else if (this.#tool === 3) {
+        this.#shoot();
+      } else if (this.#tool === 4 && this.#cool <= 0 && this.#bridge) {
+        this.#launch();
+        this.#cool = 20;
+      }
+    }
+    #drawActor = (c, b, s) => {
+      const K = b.data.kind, T_VALUE = this.#world.time, X = this.#ipx(b), Y = this.#ipy(b);
+      c.save();
+      c.translate(X * s, Y * s);
+      if (K === "player") {
+        const F = b.data.face || 1, SW = b.ground && Math.abs(b.vx) > 0.1 ? Math.sin(X * 0.9) : 0;
+        if (T_VALUE < (b.data.inv || 0) && T_VALUE % 6 < 3) {
+          c.globalAlpha = 0.4;
+        }
+        c.scale(F, 1);
+        if (b.swim) {
+          c.rotate(0.5);
+        }
+        c.lineCap = "round";
+        c.lineWidth = 1.1 * s;
+        c.strokeStyle = "#2c3e70";
+        c.beginPath();
+        c.moveTo(-0.5 * s, 1.5 * s);
+        c.lineTo(-0.5 * s + SW * 1.1 * s, 3.1 * s);
+        c.moveTo(0.6 * s, 1.5 * s);
+        c.lineTo(0.6 * s - SW * 1.1 * s, 3.1 * s);
+        c.stroke();
+        const FL = Math.min(2.5, Math.abs(b.vx) * 3 + (b.ground ? 0 : Math.abs(b.vy))) * s;
+        c.fillStyle = "#d94a4a";
+        c.beginPath();
+        c.moveTo(-0.9 * s, -1.2 * s);
+        c.quadraticCurveTo(
+          -2.4 * s - FL,
+          0.2 * s + Math.sin(T_VALUE * 0.3) * 0.4 * s,
+          -2 * s - FL,
+          1.9 * s
+        );
+        c.lineTo(-0.6 * s, 1.4 * s);
+        c.fill();
+        c.fillStyle = "#4f8fe0";
+        c.beginPath();
+        c.roundRect(-1.3 * s, -1.4 * s, 2.6 * s, 3.2 * s, 0.7 * s);
+        c.fill();
+        c.fillStyle = "#f2d2b0";
+        c.beginPath();
+        c.arc(0.1 * s, -2.2 * s, 1.55 * s, 0, 7);
+        c.fill();
+        c.fillStyle = "#3a2a1a";
+        c.beginPath();
+        c.arc(0, -2.6 * s, 1.5 * s, Math.PI, 0);
+        c.fill();
+        c.fillStyle = "#111";
+        c.beginPath();
+        c.arc(0.8 * s, -2.1 * s, 0.25 * s, 0, 7);
+        c.fill();
+      } else if (K === "slime") {
+        const SQ = 1 + Math.min(0.35, Math.abs(b.vy) * 0.25), D_VALUE = b.data.dir || 1, RX = 2.9 * s * SQ;
+        c.fillStyle = "rgba(120,220,90,.92)";
+        c.beginPath();
+        c.ellipse(0, 0.4 * s, RX, 2.1 * s / SQ, 0, Math.PI, 0);
+        c.lineTo(RX, 1.9 * s);
+        c.lineTo(-RX, 1.9 * s);
+        c.fill();
+        c.fillStyle = "rgba(255,255,255,.45)";
+        c.beginPath();
+        c.ellipse(-1.2 * s, -0.9 * s, 0.7 * s, 0.4 * s, -0.5, 0, 7);
+        c.fill();
+        for (const EX of [-0.9, 0.9]) {
+          c.fillStyle = "#fff";
+          c.beginPath();
+          c.arc((EX + D_VALUE * 0.3) * s, -0.1 * s, 0.6 * s, 0, 7);
+          c.fill();
+          c.fillStyle = "#124";
+          c.beginPath();
+          c.arc((EX + D_VALUE * 0.5) * s, -0.1 * s, 0.28 * s, 0, 7);
+          c.fill();
+        }
+      } else if (K === "key") {
+        c.translate(0, Math.sin(T_VALUE * 0.1) * 0.6 * s);
+        c.strokeStyle = "#ffd84a";
+        c.lineWidth = 0.7 * s;
+        c.beginPath();
+        c.arc(0, -0.8 * s, 1 * s, 0, 7);
+        c.moveTo(0, 0.2 * s);
+        c.lineTo(0, 2.4 * s);
+        c.moveTo(0, 1.6 * s);
+        c.lineTo(0.9 * s, 1.6 * s);
+        c.moveTo(0, 2.4 * s);
+        c.lineTo(0.9 * s, 2.4 * s);
+        c.stroke();
+        c.fillStyle = "rgba(255,255,255," + (0.4 + 0.4 * Math.sin(T_VALUE * 0.2)) + ")";
+        c.beginPath();
+        c.arc(-0.4 * s, -1.2 * s, 0.3 * s, 0, 7);
+        c.fill();
+      } else if (K === "goal") {
+        c.strokeStyle = "#ddd";
+        c.lineWidth = 0.5 * s;
+        c.beginPath();
+        c.moveTo(0, 4 * s);
+        c.lineTo(0, -4 * s);
+        c.stroke();
+        c.fillStyle = "#ff5ca8";
+        c.beginPath();
+        c.moveTo(0, -4 * s);
+        c.lineTo(3.6 * s, (-3 + Math.sin(T_VALUE * 0.15) * 0.4) * s);
+        c.lineTo(0, -2 * s);
+        c.fill();
+      }
+      c.restore();
+      if (b.status.burn) {
+        c.save();
+        c.translate(X * s, Y * s);
+        for (let i = 0; i < 4; i++) {
+          const A_VALUE = T_VALUE * 0.3 + i * 1.7;
+          c.fillStyle = i % 2 ? "rgba(255,200,60,.85)" : "rgba(255,110,20,.85)";
+          c.beginPath();
+          c.arc(
+            Math.sin(A_VALUE) * b.hx * s,
+            (-b.hy - Math.abs(Math.sin(A_VALUE * 1.3)) * 1.5) * s,
+            0.7 * s,
+            0,
+            7
+          );
+          c.fill();
+        }
+        c.restore();
+      }
+      if (b.showHp) {
+        const X_VALUE = (X - b.hx - 1) * s, Y_VALUE = (Y - b.hy - 2.5) * s, W_VALUE = (b.hx * 2 + 2) * s;
+        c.fillStyle = "#c33";
+        c.fillRect(X_VALUE, Y_VALUE, W_VALUE, 0.6 * s);
+        c.fillStyle = "#4c4";
+        c.fillRect(X_VALUE, Y_VALUE, W_VALUE * Math.max(0, b.hp) / b.maxHp, 0.6 * s);
       }
     };
-    WORLD.addEntity(KEY);
-    const GOAL = new Body({
-      x: 192,
-      y: 95,
-      w: 3,
-      h: 8,
-      sensor: true,
-      color: "#ff5ca8",
-      data: { kind: "goal" }
-    });
-    GOAL.onOverlap = (o) => {
-      if (o === player) {
-        won = true;
+    #drawJets(c, s) {
+      for (const P of this.#world.proj) {
+        const M = this.#world.mats[P.id];
+        if (this.#world.K[P.id] === 3) {
+          c.fillStyle = "rgba(" + M.color + "," + Math.max(0.1, 0.6 - P.t * 0.02) + ")";
+          c.beginPath();
+          c.arc(P.x * s, P.y * s, Math.min(2.4, 0.8 + P.t * 0.1) * s, 0, 7);
+          c.fill();
+        } else {
+          c.fillStyle = "rgb(" + M.color + ")";
+          c.beginPath();
+          c.arc(P.x * s, P.y * s, 0.75 * s, 0, 7);
+          c.fill();
+        }
       }
+    }
+    #spriteOf(h) {
+      if (h._spr) {
+        return h._spr;
+      }
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const Q of h.cells) {
+        if (Q.x < x0) {
+          x0 = Q.x;
+        }
+        if (Q.x > x1) {
+          x1 = Q.x;
+        }
+        if (Q.y < y0) {
+          y0 = Q.y;
+        }
+        if (Q.y > y1) {
+          y1 = Q.y;
+        }
+      }
+      const CV_VALUE = document.createElement("canvas");
+      CV_VALUE.width = x1 - x0 + 1;
+      CV_VALUE.height = y1 - y0 + 1;
+      const CX = CV_VALUE.getContext("2d"), IM = CX.createImageData(CV_VALUE.width, CV_VALUE.height), PX = new Uint32Array(IM.data.buffer);
+      for (const Q of h.cells) {
+        PX[(Q.y - y0) * CV_VALUE.width + Q.x - x0] = this.#world.PAL[Q.t * 8 + (Q.x * 7 + Q.y * 13 & 7)];
+      }
+      CX.putImageData(IM, 0, 0);
+      return h._spr = { cv: CV_VALUE, x0, y0 };
+    }
+    #drawRigid(c, s) {
+      if (!this.#bridge) {
+        return;
+      }
+      const I = (h) => [
+        h.px == null ? h.x : h.px + (h.x - h.px) * this.#alpha,
+        h.py == null ? h.y : h.py + (h.y - h.py) * this.#alpha,
+        h.pa == null ? h.angle : h.pa + (h.angle - h.pa) * this.#alpha
+      ];
+      for (const H_VALUE of this.#bridge.bodies) {
+        const T = this.#types[H_VALUE.data.type] || this.#types.wood, [X_VALUE, Y_VALUE, A_VALUE] = I(H_VALUE);
+        for (const P of H_VALUE.pins) {
+          const CA = Math.cos(A_VALUE), SA = Math.sin(A_VALUE), EX = X_VALUE + P.lx * CA - P.ly * SA, EY = Y_VALUE + P.lx * SA + P.ly * CA;
+          c.strokeStyle = "#cdbb8a";
+          c.lineWidth = 0.4 * s;
+          c.beginPath();
+          c.moveTo(P.ax * s, P.ay * s);
+          c.lineTo(EX * s, EY * s);
+          c.stroke();
+        }
+        c.save();
+        c.translate(X_VALUE * s, Y_VALUE * s);
+        c.rotate(A_VALUE);
+        if (H_VALUE.cells) {
+          const SP = this.#spriteOf(H_VALUE);
+          c.imageSmoothingEnabled = false;
+          c.drawImage(
+            SP.cv,
+            (SP.x0 - H_VALUE.ox) * s,
+            (SP.y0 - H_VALUE.oy) * s,
+            SP.cv.width * s,
+            SP.cv.height * s
+          );
+        } else {
+          const K = H_VALUE.desc.kind;
+          c.fillStyle = T.color;
+          c.strokeStyle = T.edge;
+          c.lineWidth = 0.5 * s;
+          if (K === "circle") {
+            c.beginPath();
+            c.arc(0, 0, H_VALUE.desc.r * s, 0, 7);
+            c.fill();
+            c.stroke();
+            c.beginPath();
+            c.moveTo(0, 0);
+            c.lineTo(H_VALUE.desc.r * s, 0);
+            c.stroke();
+          } else if (K === "box") {
+            c.beginPath();
+            c.roundRect(
+              -H_VALUE.desc.w / 2 * s,
+              -H_VALUE.desc.h / 2 * s,
+              H_VALUE.desc.w * s,
+              H_VALUE.desc.h * s,
+              0.6 * s
+            );
+            c.fill();
+            c.stroke();
+            if (H_VALUE.desc.h > 3) {
+              c.beginPath();
+              c.moveTo(-H_VALUE.desc.w / 2 * s, -H_VALUE.desc.h / 2 * s);
+              c.lineTo(H_VALUE.desc.w / 2 * s, H_VALUE.desc.h / 2 * s);
+              c.moveTo(H_VALUE.desc.w / 2 * s, -H_VALUE.desc.h / 2 * s);
+              c.lineTo(-H_VALUE.desc.w / 2 * s, H_VALUE.desc.h / 2 * s);
+              c.stroke();
+            }
+          } else {
+            const CA = Math.cos(H_VALUE.angle), SA = Math.sin(H_VALUE.angle);
+            for (const V of this.#bridge.getPolys(H_VALUE)) {
+              c.beginPath();
+              V.forEach((p, i) => {
+                const DX = p.x - H_VALUE.x, DY = p.y - H_VALUE.y, LX = DX * CA + DY * SA, LY = -DX * SA + DY * CA;
+                i ? c.lineTo(LX * s, LY * s) : c.moveTo(LX * s, LY * s);
+              });
+              c.closePath();
+              c.fill();
+              c.stroke();
+            }
+          }
+        }
+        c.restore();
+      }
+      c.strokeStyle = "#cdbb8a";
+      c.lineWidth = 0.35 * s;
+      for (const J of this.#bridge.joints) {
+        const [XA, YA, AA] = I(J.a), CA = Math.cos(AA), SA = Math.sin(AA), PX = XA + J.ax * CA - J.ay * SA, PY = YA + J.ax * SA + J.ay * CA;
+        c.fillStyle = "#e8d9a8";
+        c.beginPath();
+        c.arc(PX * s, PY * s, 0.5 * s, 0, 7);
+        c.fill();
+        if (!J.b) {
+          c.beginPath();
+          c.moveTo(J.bx * s, J.by * s);
+          c.lineTo(PX * s, PY * s);
+          c.stroke();
+        }
+      }
+    }
+    #toggleDebug = () => {
+      this.#debugOn = !this.#debugOn;
+      document.getElementById("dbg").classList.toggle("on", this.#debugOn);
     };
-    WORLD.addEntity(GOAL);
-    [165, 172, 186].forEach(mob);
-    WORLD.rect(34, 90, 37, 99, "stone");
-    WORLD.rect(84, 92, 86, 99, "wood");
-    WORLD.rect(177, 84, 179, 99, "wood");
-    WORLD.rect(168, 78, 188, 83, "stone");
-    WORLD.rect(139, 100, 149, 112, "empty");
-    if (BRIDGE) {
-      [58, 68, 74].forEach((x) => crate("wood", x, 94));
-      crate("wood", 14, 97);
-      const BALL = crate("iron", 96, 84);
-      BRIDGE.addPin(BALL, 96, 56, 0, -3, 28, 0.9);
-      const PL = [0, 1, 2, 3].map(
-        (i) => BRIDGE.addBox({
-          x: 138.2 + 1.6 + 3.2 * i,
-          y: 99.2,
+    #arrow(c, x, y, dy, col) {
+      if (Math.abs(dy) < 0.5) {
+        return;
+      }
+      c.strokeStyle = c.fillStyle = col;
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x, y + dy);
+      c.stroke();
+      c.beginPath();
+      c.arc(x, y + dy, 2.5, 0, 7);
+      c.fill();
+    }
+    #poly(c, v, s) {
+      c.beginPath();
+      c.moveTo(v[0].x * s, v[0].y * s);
+      for (let i = 1; i < v.length; i++) {
+        c.lineTo(v[i].x * s, v[i].y * s);
+      }
+      c.closePath();
+      c.stroke();
+    }
+    #drawDebug(c, s) {
+      c.save();
+      c.lineWidth = 1;
+      for (let cy = 0; cy < this.#world.chh; cy++) {
+        for (let cx = 0; cx < this.#world.cw; cx++) {
+          const K = cy * this.#world.cw + cx, X_VALUE = cx * 16 * s, Y_VALUE = cy * 16 * s, Z = 16 * s;
+          if (this.#world.awake[K] || this.#world.reac[K]) {
+            c.fillStyle = "rgba(255,230,0,.08)";
+            c.fillRect(X_VALUE, Y_VALUE, Z, Z);
+          }
+          c.strokeStyle = this.#world.time - this.#world.chunkTick[K] < 20 ? "rgba(255,70,70,.9)" : "rgba(255,255,255,.1)";
+          c.strokeRect(X_VALUE + 0.5, Y_VALUE + 0.5, Z - 1, Z - 1);
+        }
+      }
+      if (this.#bridge) {
+        c.strokeStyle = "rgba(60,255,120,.85)";
+        for (const BS of this.#bridge.statics.values()) {
+          for (const B_VALUE of BS) {
+            this.#poly(c, B_VALUE.vertices, s);
+          }
+        }
+        c.strokeStyle = "rgba(255,170,0,.95)";
+        for (const P of this.#bridge.proxies) {
+          this.#poly(c, P.body.vertices, s);
+        }
+        for (const H_VALUE of this.#bridge.bodies) {
+          c.fillStyle = "rgba(0,200,255,.35)";
+          for (const R_VALUE of H_VALUE._rows || []) {
+            c.fillRect(R_VALUE.xa * s, R_VALUE.y * s, (R_VALUE.xb - R_VALUE.xa + 1) * s, s);
+          }
+          const WGT = H_VALUE.mass * this.#bridge.gravityScale;
+          this.#arrow(c, H_VALUE.x * s, H_VALUE.y * s, -(H_VALUE.dbg || 0) / WGT * 6 * s, "#4af");
+          this.#arrow(
+            c,
+            H_VALUE.x * s,
+            (H_VALUE.y - H_VALUE.h / 2) * s,
+            (H_VALUE.dbgLoad || 0) / WGT * 6 * s,
+            "#f84"
+          );
+          c.strokeStyle = "rgba(255,90,255,.8)";
+          for (const V of this.#bridge.getPolys(H_VALUE)) {
+            this.#poly(c, V, s);
+          }
+        }
+      }
+      c.restore();
+    }
+    #show(t) {
+      this.#outEl.style.display = "block";
+      this.#outEl.textContent = t;
+    }
+    #makeSim(seed, sleep = true) {
+      const W_VALUE = new PixelWorld(this.#w, this.#h, { seed });
+      this.#defineAll(W_VALUE);
+      W_VALUE.sleepEnabled = sleep;
+      const B = new MatterBridge();
+      W_VALUE.attachBridge(B);
+      W_VALUE.rect(0, 100, this.#w - 1, this.#h - 4, "stone");
+      W_VALUE.rect(0, this.#h - 3, this.#w - 1, this.#h - 1, "bedrock");
+      W_VALUE.rect(40, 100, 80, 112, "empty");
+      W_VALUE.rect(40, 103, 80, 112, "water");
+      W_VALUE.rect(100, 80, 103, 99, "stone");
+      W_VALUE.rect(10, 60, 30, 70, "sand");
+      W_VALUE.rect(120, 96, 123, 99, "tnt");
+      B.addBox({
+        x: 60,
+        y: 90,
+        w: 6,
+        h: 6,
+        density: 15e-4,
+        data: { born: -99, strength: 30, debris: "rubble" }
+      });
+      B.addBox({ x: 90, y: 70, w: 6, h: 6, density: 0.015, vx: 2, data: { born: -99 } });
+      const H_VALUE = B.addBox({ x: 140, y: 90, w: 6, h: 6, density: 6e-3, data: { born: -99 } });
+      B.addPin(H_VALUE, 140, 60, 0, -3, 28, 0.9);
+      W_VALUE.enableCollapse();
+      W_VALUE.rect(150, 70, 170, 75, "stone");
+      W_VALUE.rect(159, 76, 161, 99, "wood");
+      B.addCircle({
+        x: 30,
+        y: 80,
+        r: 3.4,
+        density: 15e-4,
+        data: { born: -99, mat: "wood", strength: 30 }
+      });
+      B.addPolygon({ x: 45, y: 80, sides: 6, r: 3.8, density: 6e-3, data: { born: -99 } });
+      const PL = [0, 1].map(
+        (i) => B.addBox({
+          x: 170 + i * 3.2,
+          y: 60,
           w: 3.2,
           h: 1.6,
           density: 5e-3,
           group: -1,
-          data: { type: "wood", plank: true, born: WORLD.time }
+          data: { born: -99 }
         })
       );
-      BRIDGE.addJoint({ a: PL[0], ax: -1.6, ay: 0, bx: 138.2, by: 99.2 });
-      BRIDGE.addJoint({ a: PL[3], ax: 1.6, ay: 0, bx: 150.8, by: 99.2 });
-      for (let i = 0; i < 3; i++) {
-        BRIDGE.addJoint({ a: PL[i], ax: 1.6, ay: 0, b: PL[i + 1], bx: -1.6, by: 0 });
+      B.addJoint({ a: PL[0], ax: -1.6, ay: 0, bx: 168.4, by: 60 });
+      B.addJoint({ a: PL[0], ax: 1.6, ay: 0, b: PL[1], bx: -1.6, by: 0 });
+      const E = new Body({ x: 20, y: 96, w: 3, h: 6, mass: 0.035, hp: 1e9 });
+      W_VALUE.addEntity(E);
+      return { w: W_VALUE, B, e: E };
+    }
+    #simRun(sValue, f, t) {
+      for (let k = f; k < t; k++) {
+        sValue.e.input.x = k % 120 < 60 ? 1 : -1;
+        sValue.e.input.jump = k % 45 === 0;
+        if (k === 60) {
+          sValue.w.rect(159, 92, 161, 99, "empty");
+        }
+        sValue.w.tick();
       }
     }
-    WORLD.markAllDirty();
-  }
-  function spawn() {
-    fuel = FUEL_MAX;
-    player = new Body({
-      x: 8,
-      y: 92,
-      w: 3,
-      h: 6,
-      jumpV: 2.1,
-      accel: 0.2,
-      mass: 0.035,
-      maxRise: 0.8,
-      color: "#6fd0ff",
-      showHp: true,
-      data: { kind: "player", face: 1 },
-      onDeath: () => {
-        respawnAt = WORLD.time + 90;
-      }
-    });
-    WORLD.addEntity(player);
-  }
-  function mob(x) {
-    const B_VALUE = new Body({
-      x,
-      y: 92,
-      w: 5,
-      h: 4,
-      hp: 12,
-      accel: 0.1,
-      mass: 0.02,
-      color: "#9be36b",
-      showHp: true,
-      data: { kind: "slime", dir: 1 }
-    });
-    B_VALUE.onOverlap = (o) => {
-      if (o === player && WORLD.time >= (player.data.inv || 0)) {
-        player.hurt(8);
-        player.data.inv = WORLD.time + 40;
-        player.impulse(Math.sign(player.x - B_VALUE.x) * 1.5, -1);
-      }
-    };
-    B_VALUE.onDeath = () => WORLD.paint(Math.round(B_VALUE.x), Math.round(B_VALUE.y), 2, "smoke");
-    WORLD.addEntity(B_VALUE);
-  }
-  var KEYS = { l: 0, r: 0, u: 0 };
-  var KM = { ArrowLeft: "l", KeyA: "l", ArrowRight: "r", KeyD: "r", ArrowUp: "u", KeyW: "u", Space: "u" };
-  addEventListener("keydown", (e) => {
-    const K = KM[e.code];
-    if (K) {
-      KEYS[K] = 1;
-      e.preventDefault();
-    }
-    if (e.code === "KeyG") {
-      toggleDebug();
-    }
-    if ("Digit1Digit2Digit3Digit4".includes(e.code) && e.code.length === 6) {
-      setTool(+e.code[5]);
-    }
-  });
-  addEventListener("keyup", (e) => {
-    const K = KM[e.code];
-    if (K) {
-      KEYS[K] = 0;
-    }
-  });
-  for (const [ID, K] of [
-    ["tl", "l"],
-    ["tr", "r"],
-    ["tj", "u"]
-  ]) {
-    const B_VALUE = document.getElementById(ID), SET = (down) => {
-      KEYS[K] = down ? 1 : 0;
-      B_VALUE.classList.toggle("down", down);
-    };
-    B_VALUE.addEventListener("pointerdown", (e) => {
-      B_VALUE.setPointerCapture(e.pointerId);
-      SET(true);
-      e.preventDefault();
-    });
-    for (const NAME of ["pointerup", "pointercancel", "lostpointercapture"]) {
-      B_VALUE.addEventListener(NAME, () => SET(false));
-    }
-    B_VALUE.addEventListener("contextmenu", (e) => e.preventDefault());
-  }
-  var CV = document.getElementById("c");
-  var MOUSE = { x: 0, y: 0, down: false };
-  function mpos(e) {
-    MOUSE.seen = true;
-    const R_VALUE = CV.getBoundingClientRect();
-    MOUSE.x = Math.floor((e.clientX - R_VALUE.left) / R_VALUE.width * W);
-    MOUSE.y = Math.floor((e.clientY - R_VALUE.top) / R_VALUE.height * H);
-  }
-  CV.addEventListener("pointerdown", (e) => {
-    MOUSE.down = true;
-    mpos(e);
-    CV.setPointerCapture(e.pointerId);
-    if (tool === 2 || tool === 4) {
-      useTool();
-    }
-  });
-  CV.addEventListener("pointermove", mpos);
-  ["pointerup", "pointercancel"].forEach((n) => CV.addEventListener(n, () => MOUSE.down = false));
-  var tool = 1;
-  var cool = 0;
-  var NAMES = ["", "곡괭이", "폭탄", "유체 발사", "강체 발사"];
-  var TB = document.getElementById("tools");
-  NAMES.slice(1).forEach((n, i) => {
-    const B_VALUE = document.createElement("button");
-    B_VALUE.textContent = i + 1 + " " + n;
-    B_VALUE.onclick = () => setTool(i + 1);
-    TB.appendChild(B_VALUE);
-  });
-  function setTool(t) {
-    if (t === 4 && tool === 4) {
-      ammo = (ammo + 1) % AMMO.length;
-    }
-    if (t === 3 && tool === 3) {
-      fl = (fl + 1) % FLUIDS.length;
-    }
-    tool = t;
-    [...TB.children].forEach((b, i) => b.classList.toggle("on", i + 1 === t));
-    if (TB.children[2]) {
-      TB.children[2].textContent = "3 유체 발사: " + FLUID_KO[fl];
-    }
-    if (TB.children[3]) {
-      TB.children[3].textContent = "4 강체 발사: " + AMMO_KO[ammo];
-    }
-  }
-  function useTool() {
-    if (player.dead) {
-      return;
-    }
-    const D_VALUE = HYP(MOUSE.x - player.x, MOUSE.y - player.y);
-    if (tool === 1 && D_VALUE < 14) {
-      WORLD.carve(MOUSE.x, MOUSE.y, 3);
-    } else if (tool === 2 && cool <= 0 && D_VALUE < 60) {
-      WORLD.explode(MOUSE.x, MOUSE.y, 9);
-      cool = 45;
-    } else if (tool === 3) {
-      shoot();
-    } else if (tool === 4 && cool <= 0 && BRIDGE) {
-      launch();
-      cool = 20;
-    }
-  }
-  document.getElementById("reset").onclick = build;
-  var alpha = 0;
-  var IPX = (b) => b.px == null ? b.x : b.px + (b.x - b.px) * alpha;
-  var IPY = (b) => b.py == null ? b.y : b.py + (b.y - b.py) * alpha;
-  function drawActor(c, b, s) {
-    const K = b.data.kind, T_VALUE = WORLD.time, X = IPX(b), Y = IPY(b);
-    c.save();
-    c.translate(X * s, Y * s);
-    if (K === "player") {
-      const F = b.data.face || 1, SW = b.ground && Math.abs(b.vx) > 0.1 ? Math.sin(X * 0.9) : 0;
-      if (T_VALUE < (b.data.inv || 0) && T_VALUE % 6 < 3) {
-        c.globalAlpha = 0.4;
-      }
-      c.scale(F, 1);
-      if (b.swim) {
-        c.rotate(0.5);
-      }
-      c.lineCap = "round";
-      c.lineWidth = 1.1 * s;
-      c.strokeStyle = "#2c3e70";
-      c.beginPath();
-      c.moveTo(-0.5 * s, 1.5 * s);
-      c.lineTo(-0.5 * s + SW * 1.1 * s, 3.1 * s);
-      c.moveTo(0.6 * s, 1.5 * s);
-      c.lineTo(0.6 * s - SW * 1.1 * s, 3.1 * s);
-      c.stroke();
-      const FL = Math.min(2.5, Math.abs(b.vx) * 3 + (b.ground ? 0 : Math.abs(b.vy))) * s;
-      c.fillStyle = "#d94a4a";
-      c.beginPath();
-      c.moveTo(-0.9 * s, -1.2 * s);
-      c.quadraticCurveTo(
-        -2.4 * s - FL,
-        0.2 * s + Math.sin(T_VALUE * 0.3) * 0.4 * s,
-        -2 * s - FL,
-        1.9 * s
+    #runDeterminism = () => {
+      const A = this.#makeSim(5), B = this.#makeSim(5);
+      this.#simRun(A, 0, 300);
+      this.#simRun(B, 0, 300);
+      const HA = A.w.hash(), HB = B.w.hash();
+      const C = this.#makeSim(5);
+      this.#simRun(C, 0, 120);
+      const CP = C.w.isCheckpoint(), SNAP = C.w.snapshot();
+      this.#simRun(C, 120, 300);
+      const H1 = C.w.hash();
+      C.w.restore(SNAP);
+      this.#simRun(C, 120, 300);
+      const H2 = C.w.hash();
+      const D = this.#makeSim(5);
+      this.#simRun(D, 0, 125);
+      const SNAP2 = D.w.snapshot();
+      this.#simRun(D, 125, 300);
+      const H3 = D.w.hash();
+      D.w.restore(SNAP2);
+      this.#simRun(D, 125, 300);
+      const H4 = D.w.hash();
+      this.#show(
+        "결정성 검사 (시드 5, 같은 입력 스크립트로 300틱, 입자 + 엔티티 + Matter 강체 + 줄 전체의 해시)\n독립 인스턴스 A " + this.#hx(HA) + " / B " + this.#hx(HB) + "  →  " + this.#ok(HA === HB) + "\n롤백(120틱 스냅샷, 체크포인트 " + CP + ") " + this.#hx(H1) + " → 복원 후 재실행 " + this.#hx(H2) + "  →  " + this.#ok(H1 === H2) + "\n비체크포인트(125틱) 스냅샷은 접촉 캐시가 달라 " + this.#ok(H3 === H4) + " — 스냅샷은 isCheckpoint() 틱에 찍으세요\n같은 브라우저 엔진 안에서의 검사입니다. 서로 다른 엔진/CPU 간에는 hash 교환으로 디싱크를 확인하세요."
       );
-      c.lineTo(-0.6 * s, 1.4 * s);
-      c.fill();
-      c.fillStyle = "#4f8fe0";
-      c.beginPath();
-      c.roundRect(-1.3 * s, -1.4 * s, 2.6 * s, 3.2 * s, 0.7 * s);
-      c.fill();
-      c.fillStyle = "#f2d2b0";
-      c.beginPath();
-      c.arc(0.1 * s, -2.2 * s, 1.55 * s, 0, 7);
-      c.fill();
-      c.fillStyle = "#3a2a1a";
-      c.beginPath();
-      c.arc(0, -2.6 * s, 1.5 * s, Math.PI, 0);
-      c.fill();
-      c.fillStyle = "#111";
-      c.beginPath();
-      c.arc(0.8 * s, -2.1 * s, 0.25 * s, 0, 7);
-      c.fill();
-    } else if (K === "slime") {
-      const SQ = 1 + Math.min(0.35, Math.abs(b.vy) * 0.25), D_VALUE = b.data.dir || 1, RX = 2.9 * s * SQ;
-      c.fillStyle = "rgba(120,220,90,.92)";
-      c.beginPath();
-      c.ellipse(0, 0.4 * s, RX, 2.1 * s / SQ, 0, Math.PI, 0);
-      c.lineTo(RX, 1.9 * s);
-      c.lineTo(-RX, 1.9 * s);
-      c.fill();
-      c.fillStyle = "rgba(255,255,255,.45)";
-      c.beginPath();
-      c.ellipse(-1.2 * s, -0.9 * s, 0.7 * s, 0.4 * s, -0.5, 0, 7);
-      c.fill();
-      for (const EX of [-0.9, 0.9]) {
-        c.fillStyle = "#fff";
-        c.beginPath();
-        c.arc((EX + D_VALUE * 0.3) * s, -0.1 * s, 0.6 * s, 0, 7);
-        c.fill();
-        c.fillStyle = "#124";
-        c.beginPath();
-        c.arc((EX + D_VALUE * 0.5) * s, -0.1 * s, 0.28 * s, 0, 7);
-        c.fill();
+    };
+    #runBench = () => {
+      const RES = [];
+      for (const SL of [true, false]) {
+        const W_VALUE = new PixelWorld(this.#w, this.#h, { seed: 3 });
+        this.#defineAll(W_VALUE);
+        W_VALUE.sleepEnabled = SL;
+        W_VALUE.rect(0, 100, this.#w - 1, this.#h - 4, "stone");
+        W_VALUE.rect(0, this.#h - 3, this.#w - 1, this.#h - 1, "bedrock");
+        W_VALUE.rect(0, 40, this.#w - 1, 70, "sand");
+        W_VALUE.rect(0, 71, this.#w - 1, 99, "water");
+        for (let i = 0; i < 300; i++) {
+          W_VALUE.tick();
+        }
+        let ms = 0, act = 0;
+        for (let i = 0; i < 150; i++) {
+          W_VALUE.tick();
+          ms += W_VALUE.stats.ms;
+          act += W_VALUE.stats.active;
+        }
+        RES.push({ sl: SL, ms: ms / 150, act: act / 150, tot: W_VALUE.stats.total });
       }
-    } else if (K === "key") {
-      c.translate(0, Math.sin(T_VALUE * 0.1) * 0.6 * s);
-      c.strokeStyle = "#ffd84a";
-      c.lineWidth = 0.7 * s;
-      c.beginPath();
-      c.arc(0, -0.8 * s, 1 * s, 0, 7);
-      c.moveTo(0, 0.2 * s);
-      c.lineTo(0, 2.4 * s);
-      c.moveTo(0, 1.6 * s);
-      c.lineTo(0.9 * s, 1.6 * s);
-      c.moveTo(0, 2.4 * s);
-      c.lineTo(0.9 * s, 2.4 * s);
-      c.stroke();
-      c.fillStyle = "rgba(255,255,255," + (0.4 + 0.4 * Math.sin(T_VALUE * 0.2)) + ")";
-      c.beginPath();
-      c.arc(-0.4 * s, -1.2 * s, 0.3 * s, 0, 7);
-      c.fill();
-    } else if (K === "goal") {
-      c.strokeStyle = "#ddd";
-      c.lineWidth = 0.5 * s;
-      c.beginPath();
-      c.moveTo(0, 4 * s);
-      c.lineTo(0, -4 * s);
-      c.stroke();
-      c.fillStyle = "#ff5ca8";
-      c.beginPath();
-      c.moveTo(0, -4 * s);
-      c.lineTo(3.6 * s, (-3 + Math.sin(T_VALUE * 0.15) * 0.4) * s);
-      c.lineTo(0, -2 * s);
-      c.fill();
+      this.#show(
+        "벤치마크 (입자 약 2만 개, 300틱 정착 후 150틱 평균, 강체 없음)\n청크 sleep 켬: " + RES[0].ms.toFixed(2) + " ms/틱, 평균 활성 청크 " + RES[0].act.toFixed(0) + "/" + RES[0].tot + "\n청크 sleep 끔: " + RES[1].ms.toFixed(2) + " ms/틱 (" + (RES[1].ms / Math.max(1e-3, RES[0].ms)).toFixed(1) + "배)"
+      );
+    };
+    #statText() {
+      const N = this.#bridge ? [...this.#bridge.statics.values()].reduce((a, b) => a + b.length, 0) : 0;
+      return "활성 청크 " + this.#world.stats.active + "/" + this.#world.stats.total + " · 틱 " + this.#world.stats.ms.toFixed(2) + "ms · 지형 충돌체 " + N + " · 강체 " + (this.#bridge ? this.#bridge.bodies.length : 0) + " · tick " + this.#world.time + " · hash " + this.#hx(this.#world.hash());
     }
-    c.restore();
-    if (b.status.burn) {
-      c.save();
-      c.translate(X * s, Y * s);
-      for (let i = 0; i < 4; i++) {
-        const A_VALUE = T_VALUE * 0.3 + i * 1.7;
-        c.fillStyle = i % 2 ? "rgba(255,200,60,.85)" : "rgba(255,110,20,.85)";
-        c.beginPath();
-        c.arc(
-          Math.sin(A_VALUE) * b.hx * s,
-          (-b.hy - Math.abs(Math.sin(A_VALUE * 1.3)) * 1.5) * s,
-          0.7 * s,
-          0,
-          7
-        );
-        c.fill();
+    #update() {
+      if (this.#cool > 0) {
+        this.#cool--;
       }
-      c.restore();
-    }
-    if (b.showHp) {
-      const X_VALUE = (X - b.hx - 1) * s, Y_VALUE = (Y - b.hy - 2.5) * s, W_VALUE = (b.hx * 2 + 2) * s;
-      c.fillStyle = "#c33";
-      c.fillRect(X_VALUE, Y_VALUE, W_VALUE, 0.6 * s);
-      c.fillStyle = "#4c4";
-      c.fillRect(X_VALUE, Y_VALUE, W_VALUE * Math.max(0, b.hp) / b.maxHp, 0.6 * s);
-    }
-  }
-  function drawJets(c, s) {
-    for (const P of WORLD.proj) {
-      const M = WORLD.mats[P.id];
-      if (WORLD.K[P.id] === 3) {
-        c.fillStyle = "rgba(" + M.color + "," + Math.max(0.1, 0.6 - P.t * 0.02) + ")";
-        c.beginPath();
-        c.arc(P.x * s, P.y * s, Math.min(2.4, 0.8 + P.t * 0.1) * s, 0, 7);
-        c.fill();
-      } else {
-        c.fillStyle = "rgb(" + M.color + ")";
-        c.beginPath();
-        c.arc(P.x * s, P.y * s, 0.75 * s, 0, 7);
-        c.fill();
+      if (this.#mouse.down && this.#tool !== 2 && this.#tool !== 4) {
+        this.#useTool();
       }
-    }
-  }
-  function spriteOf(h) {
-    if (h._spr) {
-      return h._spr;
-    }
-    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    for (const Q of h.cells) {
-      if (Q.x < x0) {
-        x0 = Q.x;
+      if (this.#player.dead && this.#respawnAt && this.#world.time >= this.#respawnAt) {
+        this.#respawnAt = 0;
+        this.#spawn();
       }
-      if (Q.x > x1) {
-        x1 = Q.x;
+      if (!this.#player.dead) {
+        this.#player.input.x = this.#keys.r - this.#keys.l;
+        this.#player.input.jump = !!this.#keys.u;
+        if (this.#keys.r - this.#keys.l && !(this.#mouse.down && this.#tool === 3)) {
+          this.#player.data.face = this.#keys.r - this.#keys.l;
+        }
       }
-      if (Q.y < y0) {
-        y0 = Q.y;
-      }
-      if (Q.y > y1) {
-        y1 = Q.y;
-      }
-    }
-    const CV_VALUE = document.createElement("canvas");
-    CV_VALUE.width = x1 - x0 + 1;
-    CV_VALUE.height = y1 - y0 + 1;
-    const CX = CV_VALUE.getContext("2d"), IM = CX.createImageData(CV_VALUE.width, CV_VALUE.height), PX = new Uint32Array(IM.data.buffer);
-    for (const Q of h.cells) {
-      PX[(Q.y - y0) * CV_VALUE.width + Q.x - x0] = WORLD.PAL[Q.t * 8 + (Q.x * 7 + Q.y * 13 & 7)];
-    }
-    CX.putImageData(IM, 0, 0);
-    return h._spr = { cv: CV_VALUE, x0, y0 };
-  }
-  function drawRigid(c, s) {
-    if (!BRIDGE) {
-      return;
-    }
-    const I = (h) => [
-      h.px == null ? h.x : h.px + (h.x - h.px) * alpha,
-      h.py == null ? h.y : h.py + (h.y - h.py) * alpha,
-      h.pa == null ? h.angle : h.pa + (h.angle - h.pa) * alpha
-    ];
-    for (const H_VALUE of BRIDGE.bodies) {
-      const T = TYPES[H_VALUE.data.type] || TYPES.wood, [X_VALUE, Y_VALUE, A_VALUE] = I(H_VALUE);
-      for (const P of H_VALUE.pins) {
-        const CA = Math.cos(A_VALUE), SA = Math.sin(A_VALUE), EX = X_VALUE + P.lx * CA - P.ly * SA, EY = Y_VALUE + P.lx * SA + P.ly * CA;
-        c.strokeStyle = "#cdbb8a";
-        c.lineWidth = 0.4 * s;
-        c.beginPath();
-        c.moveTo(P.ax * s, P.ay * s);
-        c.lineTo(EX * s, EY * s);
-        c.stroke();
-      }
-      c.save();
-      c.translate(X_VALUE * s, Y_VALUE * s);
-      c.rotate(A_VALUE);
-      if (H_VALUE.cells) {
-        const SP = spriteOf(H_VALUE);
-        c.imageSmoothingEnabled = false;
-        c.drawImage(
-          SP.cv,
-          (SP.x0 - H_VALUE.ox) * s,
-          (SP.y0 - H_VALUE.oy) * s,
-          SP.cv.width * s,
-          SP.cv.height * s
-        );
-      } else {
-        const K = H_VALUE.desc.kind;
-        c.fillStyle = T.color;
-        c.strokeStyle = T.edge;
-        c.lineWidth = 0.5 * s;
-        if (K === "circle") {
-          c.beginPath();
-          c.arc(0, 0, H_VALUE.desc.r * s, 0, 7);
-          c.fill();
-          c.stroke();
-          c.beginPath();
-          c.moveTo(0, 0);
-          c.lineTo(H_VALUE.desc.r * s, 0);
-          c.stroke();
-        } else if (K === "box") {
-          c.beginPath();
-          c.roundRect(
-            -H_VALUE.desc.w / 2 * s,
-            -H_VALUE.desc.h / 2 * s,
-            H_VALUE.desc.w * s,
-            H_VALUE.desc.h * s,
-            0.6 * s
-          );
-          c.fill();
-          c.stroke();
-          if (H_VALUE.desc.h > 3) {
-            c.beginPath();
-            c.moveTo(-H_VALUE.desc.w / 2 * s, -H_VALUE.desc.h / 2 * s);
-            c.lineTo(H_VALUE.desc.w / 2 * s, H_VALUE.desc.h / 2 * s);
-            c.moveTo(H_VALUE.desc.w / 2 * s, -H_VALUE.desc.h / 2 * s);
-            c.lineTo(-H_VALUE.desc.w / 2 * s, H_VALUE.desc.h / 2 * s);
-            c.stroke();
-          }
-        } else {
-          const CA = Math.cos(H_VALUE.angle), SA = Math.sin(H_VALUE.angle);
-          for (const V of BRIDGE.getPolys(H_VALUE)) {
-            c.beginPath();
-            V.forEach((p, i) => {
-              const DX = p.x - H_VALUE.x, DY = p.y - H_VALUE.y, LX = DX * CA + DY * SA, LY = -DX * SA + DY * CA;
-              i ? c.lineTo(LX * s, LY * s) : c.moveTo(LX * s, LY * s);
-            });
-            c.closePath();
-            c.fill();
-            c.stroke();
+      for (const B_VALUE of this.#world.bodies) {
+        if (B_VALUE.data.dir) {
+          B_VALUE.input.x = B_VALUE.data.dir;
+          if (this.#world.time % 20 === 0 && Math.abs(B_VALUE.vx) < 0.05) {
+            B_VALUE.data.dir *= -1;
           }
         }
       }
-      c.restore();
-    }
-    c.strokeStyle = "#cdbb8a";
-    c.lineWidth = 0.35 * s;
-    for (const J of BRIDGE.joints) {
-      const [XA, YA, AA] = I(J.a), CA = Math.cos(AA), SA = Math.sin(AA), PX = XA + J.ax * CA - J.ay * SA, PY = YA + J.ax * SA + J.ay * CA;
-      c.fillStyle = "#e8d9a8";
-      c.beginPath();
-      c.arc(PX * s, PY * s, 0.5 * s, 0, 7);
-      c.fill();
-      if (!J.b) {
-        c.beginPath();
-        c.moveTo(J.bx * s, J.by * s);
-        c.lineTo(PX * s, PY * s);
-        c.stroke();
+      if (this.#hasKey && !this.#doorOpen && !this.#player.dead && this.#player.x > 122 && this.#player.x < 130 && this.#player.y > 86) {
+        this.#world.rect(130, 88, 133, 99, "empty");
+        this.#doorOpen = true;
       }
-    }
-  }
-  var debugOn = false;
-  function toggleDebug() {
-    debugOn = !debugOn;
-    document.getElementById("dbg").classList.toggle("on", debugOn);
-  }
-  function arrow(c, x, y, dy, col) {
-    if (Math.abs(dy) < 0.5) {
-      return;
-    }
-    c.strokeStyle = c.fillStyle = col;
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(x, y);
-    c.lineTo(x, y + dy);
-    c.stroke();
-    c.beginPath();
-    c.arc(x, y + dy, 2.5, 0, 7);
-    c.fill();
-  }
-  function poly(c, v, s) {
-    c.beginPath();
-    c.moveTo(v[0].x * s, v[0].y * s);
-    for (let i = 1; i < v.length; i++) {
-      c.lineTo(v[i].x * s, v[i].y * s);
-    }
-    c.closePath();
-    c.stroke();
-  }
-  function drawDebug(c, s) {
-    c.save();
-    c.lineWidth = 1;
-    for (let cy = 0; cy < WORLD.chh; cy++) {
-      for (let cx = 0; cx < WORLD.cw; cx++) {
-        const K = cy * WORLD.cw + cx, X_VALUE = cx * 16 * s, Y_VALUE = cy * 16 * s, Z = 16 * s;
-        if (WORLD.awake[K] || WORLD.reac[K]) {
-          c.fillStyle = "rgba(255,230,0,.08)";
-          c.fillRect(X_VALUE, Y_VALUE, Z, Z);
-        }
-        c.strokeStyle = WORLD.time - WORLD.chunkTick[K] < 20 ? "rgba(255,70,70,.9)" : "rgba(255,255,255,.1)";
-        c.strokeRect(X_VALUE + 0.5, Y_VALUE + 0.5, Z - 1, Z - 1);
-      }
-    }
-    if (BRIDGE) {
-      c.strokeStyle = "rgba(60,255,120,.85)";
-      for (const BS of BRIDGE.statics.values()) {
-        for (const B_VALUE of BS) {
-          poly(c, B_VALUE.vertices, s);
+      if (this.#bridge) {
+        for (const H_VALUE of this.#bridge.bodies.slice()) {
+          if (H_VALUE.y > this.#h + 40) {
+            this.#bridge.removeBody(H_VALUE);
+          }
         }
       }
-      c.strokeStyle = "rgba(255,170,0,.95)";
-      for (const P of BRIDGE.proxies) {
-        poly(c, P.body.vertices, s);
-      }
-      for (const H_VALUE of BRIDGE.bodies) {
-        c.fillStyle = "rgba(0,200,255,.35)";
-        for (const R_VALUE of H_VALUE._rows || []) {
-          c.fillRect(R_VALUE.xa * s, R_VALUE.y * s, (R_VALUE.xb - R_VALUE.xa + 1) * s, s);
-        }
-        const WGT = H_VALUE.mass * BRIDGE.gravityScale;
-        arrow(c, H_VALUE.x * s, H_VALUE.y * s, -(H_VALUE.dbg || 0) / WGT * 6 * s, "#4af");
-        arrow(
-          c,
-          H_VALUE.x * s,
-          (H_VALUE.y - H_VALUE.h / 2) * s,
-          (H_VALUE.dbgLoad || 0) / WGT * 6 * s,
-          "#f84"
-        );
-        c.strokeStyle = "rgba(255,90,255,.8)";
-        for (const V of BRIDGE.getPolys(H_VALUE)) {
-          poly(c, V, s);
+      if (this.#player.y < 8) {
+        this.#player.y = 8;
+        if (this.#player.vy < 0) {
+          this.#player.vy = 0;
         }
       }
-    }
-    c.restore();
-  }
-  var OUT_EL = document.getElementById("out");
-  function show(t) {
-    OUT_EL.style.display = "block";
-    OUT_EL.textContent = t;
-  }
-  function makeSim(seed, sleep = true) {
-    const W_VALUE = new PixelWorld(W, H, { seed });
-    defineAll(W_VALUE);
-    W_VALUE.sleepEnabled = sleep;
-    const B = new MatterBridge();
-    W_VALUE.attachBridge(B);
-    W_VALUE.rect(0, 100, W - 1, H - 4, "stone");
-    W_VALUE.rect(0, H - 3, W - 1, H - 1, "bedrock");
-    W_VALUE.rect(40, 100, 80, 112, "empty");
-    W_VALUE.rect(40, 103, 80, 112, "water");
-    W_VALUE.rect(100, 80, 103, 99, "stone");
-    W_VALUE.rect(10, 60, 30, 70, "sand");
-    W_VALUE.rect(120, 96, 123, 99, "tnt");
-    B.addBox({
-      x: 60,
-      y: 90,
-      w: 6,
-      h: 6,
-      density: 15e-4,
-      data: { born: -99, strength: 30, debris: "rubble" }
-    });
-    B.addBox({ x: 90, y: 70, w: 6, h: 6, density: 0.015, vx: 2, data: { born: -99 } });
-    const H_VALUE = B.addBox({ x: 140, y: 90, w: 6, h: 6, density: 6e-3, data: { born: -99 } });
-    B.addPin(H_VALUE, 140, 60, 0, -3, 28, 0.9);
-    W_VALUE.enableCollapse();
-    W_VALUE.rect(150, 70, 170, 75, "stone");
-    W_VALUE.rect(159, 76, 161, 99, "wood");
-    B.addCircle({ x: 30, y: 80, r: 3.4, density: 15e-4, data: { born: -99, mat: "wood", strength: 30 } });
-    B.addPolygon({ x: 45, y: 80, sides: 6, r: 3.8, density: 6e-3, data: { born: -99 } });
-    const PL = [0, 1].map(
-      (i) => B.addBox({
-        x: 170 + i * 3.2,
-        y: 60,
-        w: 3.2,
-        h: 1.6,
-        density: 5e-3,
-        group: -1,
-        data: { born: -99 }
-      })
-    );
-    B.addJoint({ a: PL[0], ax: -1.6, ay: 0, bx: 168.4, by: 60 });
-    B.addJoint({ a: PL[0], ax: 1.6, ay: 0, b: PL[1], bx: -1.6, by: 0 });
-    const E = new Body({ x: 20, y: 96, w: 3, h: 6, mass: 0.035, hp: 1e9 });
-    W_VALUE.addEntity(E);
-    return { w: W_VALUE, B, e: E };
-  }
-  function simRun(sValue, f, t) {
-    for (let k = f; k < t; k++) {
-      sValue.e.input.x = k % 120 < 60 ? 1 : -1;
-      sValue.e.input.jump = k % 45 === 0;
-      if (k === 60) {
-        sValue.w.rect(159, 92, 161, 99, "empty");
+      if (this.#player.ground && !(this.#mouse.down && this.#tool === 3 && this.#fl >= this.#gas0)) {
+        this.#fuel = Math.min(this.#fuelMax, this.#fuel + 1.5);
       }
-      sValue.w.tick();
+      this.#world.tick();
+      const ST = Object.keys(this.#player.status).join(",");
+      this.#hud.textContent = this.#won ? "클리어!" : this.#player.dead ? "사망, 곧 부활" : "HP " + (Math.max(0, this.#player.hp) | 0) + (this.#hasKey ? " / 열쇠" : "") + (this.#doorOpen ? " / 문 열림" : "") + (ST ? " / " + ST : "") + (this.#player.swim ? " / 수영" : "") + (this.#fuel < this.#fuelMax ? " / 연료 " + (this.#fuel | 0) : "");
     }
-  }
-  var HX = (n) => n.toString(16).padStart(8, "0");
-  var OK = (b) => b ? "일치" : "불일치";
-  function runDeterminism() {
-    const A = makeSim(5), B = makeSim(5);
-    simRun(A, 0, 300);
-    simRun(B, 0, 300);
-    const HA = A.w.hash(), HB = B.w.hash();
-    const C = makeSim(5);
-    simRun(C, 0, 120);
-    const CP = C.w.isCheckpoint(), SNAP = C.w.snapshot();
-    simRun(C, 120, 300);
-    const H1 = C.w.hash();
-    C.w.restore(SNAP);
-    simRun(C, 120, 300);
-    const H2 = C.w.hash();
-    const D = makeSim(5);
-    simRun(D, 0, 125);
-    const SNAP2 = D.w.snapshot();
-    simRun(D, 125, 300);
-    const H3 = D.w.hash();
-    D.w.restore(SNAP2);
-    simRun(D, 125, 300);
-    const H4 = D.w.hash();
-    show(
-      "결정성 검사 (시드 5, 같은 입력 스크립트로 300틱, 입자 + 엔티티 + Matter 강체 + 줄 전체의 해시)\n독립 인스턴스 A " + HX(HA) + " / B " + HX(HB) + "  →  " + OK(HA === HB) + "\n롤백(120틱 스냅샷, 체크포인트 " + CP + ") " + HX(H1) + " → 복원 후 재실행 " + HX(H2) + "  →  " + OK(H1 === H2) + "\n비체크포인트(125틱) 스냅샷은 접촉 캐시가 달라 " + OK(H3 === H4) + " — 스냅샷은 isCheckpoint() 틱에 찍으세요\n같은 브라우저 엔진 안에서의 검사입니다. 서로 다른 엔진/CPU 간에는 hash 교환으로 디싱크를 확인하세요."
-    );
-  }
-  function runBench() {
-    const RES = [];
-    for (const SL of [true, false]) {
-      const W_VALUE = new PixelWorld(W, H, { seed: 3 });
-      defineAll(W_VALUE);
-      W_VALUE.sleepEnabled = SL;
-      W_VALUE.rect(0, 100, W - 1, H - 4, "stone");
-      W_VALUE.rect(0, H - 3, W - 1, H - 1, "bedrock");
-      W_VALUE.rect(0, 40, W - 1, 70, "sand");
-      W_VALUE.rect(0, 71, W - 1, 99, "water");
-      for (let i = 0; i < 300; i++) {
-        W_VALUE.tick();
+    #frame = (t) => {
+      if (!this.#last) {
+        this.#last = t;
       }
-      let ms = 0, act = 0;
-      for (let i = 0; i < 150; i++) {
-        W_VALUE.tick();
-        ms += W_VALUE.stats.ms;
-        act += W_VALUE.stats.active;
+      this.#acc += Math.min(100, t - this.#last);
+      this.#last = t;
+      while (this.#acc >= this.#dt) {
+        this.#update();
+        this.#acc -= this.#dt;
       }
-      RES.push({ sl: SL, ms: ms / 150, act: act / 150, tot: W_VALUE.stats.total });
-    }
-    show(
-      "벤치마크 (입자 약 2만 개, 300틱 정착 후 150틱 평균, 강체 없음)\n청크 sleep 켬: " + RES[0].ms.toFixed(2) + " ms/틱, 평균 활성 청크 " + RES[0].act.toFixed(0) + "/" + RES[0].tot + "\n청크 sleep 끔: " + RES[1].ms.toFixed(2) + " ms/틱 (" + (RES[1].ms / Math.max(1e-3, RES[0].ms)).toFixed(1) + "배)"
-    );
-  }
-  function statText() {
-    const N = BRIDGE ? [...BRIDGE.statics.values()].reduce((a, b) => a + b.length, 0) : 0;
-    return "활성 청크 " + WORLD.stats.active + "/" + WORLD.stats.total + " · 틱 " + WORLD.stats.ms.toFixed(2) + "ms · 지형 충돌체 " + N + " · 강체 " + (BRIDGE ? BRIDGE.bodies.length : 0) + " · tick " + WORLD.time + " · hash " + HX(WORLD.hash());
-  }
-  var R = new PixelRenderer(CV, WORLD, { overlay: document.getElementById("o") });
-  var HUD = document.getElementById("hud");
-  var STAT = document.getElementById("stat");
-  function update() {
-    if (cool > 0) {
-      cool--;
-    }
-    if (MOUSE.down && tool !== 2 && tool !== 4) {
-      useTool();
-    }
-    if (player.dead && respawnAt && WORLD.time >= respawnAt) {
-      respawnAt = 0;
-      spawn();
-    }
-    if (!player.dead) {
-      player.input.x = KEYS.r - KEYS.l;
-      player.input.jump = !!KEYS.u;
-      if (KEYS.r - KEYS.l && !(MOUSE.down && tool === 3)) {
-        player.data.face = KEYS.r - KEYS.l;
-      }
-    }
-    for (const B_VALUE of WORLD.bodies) {
-      if (B_VALUE.data.dir) {
-        B_VALUE.input.x = B_VALUE.data.dir;
-        if (WORLD.time % 20 === 0 && Math.abs(B_VALUE.vx) < 0.05) {
-          B_VALUE.data.dir *= -1;
+      this.#alpha = this.#acc / this.#dt;
+      this.#r.draw(this.#drawActor, (c, s) => {
+        this.#drawRigid(c, s);
+        this.#drawJets(c, s);
+        if (this.#debugOn) {
+          this.#drawDebug(c, s);
         }
+      });
+      if (++this.#frames % 10 === 0) {
+        this.#stat.textContent = this.#statText();
       }
-    }
-    if (hasKey && !doorOpen && !player.dead && player.x > 122 && player.x < 130 && player.y > 86) {
-      WORLD.rect(130, 88, 133, 99, "empty");
-      doorOpen = true;
-    }
-    if (BRIDGE) {
-      for (const H_VALUE of BRIDGE.bodies.slice()) {
-        if (H_VALUE.y > H + 40) {
-          BRIDGE.removeBody(H_VALUE);
-        }
-      }
-    }
-    if (player.y < 8) {
-      player.y = 8;
-      if (player.vy < 0) {
-        player.vy = 0;
-      }
-    }
-    if (player.ground && !(MOUSE.down && tool === 3 && fl >= GAS0)) {
-      fuel = Math.min(FUEL_MAX, fuel + 1.5);
-    }
-    WORLD.tick();
-    const ST = Object.keys(player.status).join(",");
-    HUD.textContent = won ? "클리어!" : player.dead ? "사망, 곧 부활" : "HP " + (Math.max(0, player.hp) | 0) + (hasKey ? " / 열쇠" : "") + (doorOpen ? " / 문 열림" : "") + (ST ? " / " + ST : "") + (player.swim ? " / 수영" : "") + (fuel < FUEL_MAX ? " / 연료 " + (fuel | 0) : "");
-  }
-  build();
-  setTool(1);
-  document.getElementById("dbg").onclick = toggleDebug;
-  document.getElementById("det").onclick = runDeterminism;
-  document.getElementById("bench").onclick = runBench;
-  var last = 0;
-  var acc = 0;
-  var frames = 0;
-  var DT = 1e3 / 60;
-  function frame(t) {
-    if (!last) {
-      last = t;
-    }
-    acc += Math.min(100, t - last);
-    last = t;
-    while (acc >= DT) {
-      update();
-      acc -= DT;
-    }
-    alpha = acc / DT;
-    R.draw(drawActor, (c, s) => {
-      drawRigid(c, s);
-      drawJets(c, s);
-      if (debugOn) {
-        drawDebug(c, s);
-      }
-    });
-    if (++frames % 10 === 0) {
-      STAT.textContent = statText();
-    }
-    requestAnimationFrame(frame);
-  }
-  requestAnimationFrame(frame);
-  Object.defineProperty(window, "pixelPhysicsExample", {
-    get() {
-      return {
-        diagnostics: {
-          tick: WORLD.time,
-          player: { x: player.x, y: player.y, hp: player.hp },
-          rigidCount: BRIDGE.bodies.length,
-          tool
-        }
-      };
-    }
-  });
+      requestAnimationFrame(this.#frame);
+    };
+  };
+  new PixelPhysicsDemo().start();
 })();
 /*!
 MIT License
