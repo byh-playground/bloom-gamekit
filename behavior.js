@@ -1,4 +1,77 @@
 // modules/behavior/index.js
+var Behavior = class _Behavior {
+  static assertNode(node, where) {
+    if (!(node instanceof BehaviorNode)) {
+      throw new TypeError(`${where} must be a behavior node.`);
+    }
+  }
+  /**
+   * 잎 노드입니다. run(context)가 true를 돌려주면 이 행동이 이번 차례를 가져간 것이고, false면 다음 형제로 넘어갑니다.
+   * @param {string} name
+   * @param {(context: any) => boolean} run
+   */
+  static action(name, run) {
+    if (typeof run !== "function") {
+      throw new TypeError("Behavior action run must be a function.");
+    }
+    return new BehaviorNode(ACTION, name, null, run, null);
+  }
+  /**
+   * 조건이 참일 때만 child를 평가합니다. 조건은 값을 읽기만 하고 상태를 바꾸지 않습니다.
+   * @param {string} name
+   * @param {(context: any) => boolean} test
+   * @param {BehaviorNode} child
+   */
+  static guard(name, test, child) {
+    if (typeof test !== "function") {
+      throw new TypeError("Behavior guard test must be a function.");
+    }
+    _Behavior.assertNode(child, "Behavior guard child");
+    return new BehaviorNode(GUARD, name, test, null, child);
+  }
+  /**
+   * 자식을 순서대로 평가해 처음으로 차례를 가져간 자식에서 멈춥니다(우선순위 선택).
+   * @param {string} name
+   * @param {BehaviorNode[]} children
+   */
+  static selector(name, children) {
+    if (!Array.isArray(children) || !children.length) {
+      throw new TypeError("Behavior selector needs at least one child.");
+    }
+    children.forEach((child, index) => _Behavior.assertNode(child, `Behavior selector child ${index}`));
+    return new BehaviorNode(SELECTOR, name, null, null, Object.freeze([...children]));
+  }
+  // 차례를 가져간 잎 노드, 없으면 null.
+  static evaluate(node, context) {
+    switch (node.kind) {
+      case ACTION:
+        return node.run(context) ? node : null;
+      case GUARD:
+        return node.test(context) ? _Behavior.evaluate(node.children, context) : null;
+      default:
+        for (const CHILD of node.children) {
+          const TAKEN = _Behavior.evaluate(CHILD, context);
+          if (TAKEN) {
+            return TAKEN;
+          }
+        }
+        return null;
+    }
+  }
+  static describe(node) {
+    switch (node.kind) {
+      case ACTION:
+        return node.name;
+      case GUARD:
+        return { [node.name]: _Behavior.describe(node.children) };
+      default:
+        return { [node.name]: node.children.map(_Behavior.describe) };
+    }
+  }
+};
+var ACTION_API = Behavior.action;
+var GUARD_API = Behavior.guard;
+var SELECTOR_API = Behavior.selector;
 var ACTION = 0;
 var GUARD = 1;
 var SELECTOR = 2;
@@ -15,62 +88,11 @@ var BehaviorNode = class {
     Object.freeze(this);
   }
 };
-function assertNode(node, where) {
-  if (!(node instanceof BehaviorNode)) {
-    throw new TypeError(`${where} must be a behavior node.`);
-  }
-}
-function action(name, run) {
-  if (typeof run !== "function") {
-    throw new TypeError("Behavior action run must be a function.");
-  }
-  return new BehaviorNode(ACTION, name, null, run, null);
-}
-function guard(name, test, child) {
-  if (typeof test !== "function") {
-    throw new TypeError("Behavior guard test must be a function.");
-  }
-  assertNode(child, "Behavior guard child");
-  return new BehaviorNode(GUARD, name, test, null, child);
-}
-function selector(name, children) {
-  if (!Array.isArray(children) || !children.length) {
-    throw new TypeError("Behavior selector needs at least one child.");
-  }
-  children.forEach((child, index) => assertNode(child, `Behavior selector child ${index}`));
-  return new BehaviorNode(SELECTOR, name, null, null, Object.freeze([...children]));
-}
-function evaluate(node, context) {
-  switch (node.kind) {
-    case ACTION:
-      return node.run(context) ? node : null;
-    case GUARD:
-      return node.test(context) ? evaluate(node.children, context) : null;
-    default:
-      for (const CHILD of node.children) {
-        const TAKEN = evaluate(CHILD, context);
-        if (TAKEN) {
-          return TAKEN;
-        }
-      }
-      return null;
-  }
-}
-function describe(node) {
-  switch (node.kind) {
-    case ACTION:
-      return node.name;
-    case GUARD:
-      return { [node.name]: describe(node.children) };
-    default:
-      return { [node.name]: node.children.map(describe) };
-  }
-}
 var BehaviorTree = class {
   #root;
   /** @param {BehaviorNode} root */
   constructor(root) {
-    assertNode(root, "BehaviorTree root");
+    Behavior.assertNode(root, "BehaviorTree root");
     this.#root = root;
     Object.freeze(this);
   }
@@ -80,11 +102,11 @@ var BehaviorTree = class {
    * @returns {string | null}
    */
   decide(context) {
-    return evaluate(this.#root, context)?.name ?? null;
+    return Behavior.evaluate(this.#root, context)?.name ?? null;
   }
   /** 디버그·문서용 트리 모양(이름만). 읽을 때만 새 객체를 만듭니다. */
   describe() {
-    return describe(this.#root);
+    return Behavior.describe(this.#root);
   }
 };
 var StateMachine = class {
@@ -186,7 +208,7 @@ var StateMachine = class {
 export {
   BehaviorTree,
   StateMachine,
-  action,
-  guard,
-  selector
+  ACTION_API as action,
+  GUARD_API as guard,
+  SELECTOR_API as selector
 };

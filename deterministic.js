@@ -1325,130 +1325,207 @@ var NUMERIC_ARRAYS = /* @__PURE__ */ new Set([
   Float32Array,
   Float64Array
 ]);
-function createCowComponent({ capacity, width = 1, blockSize = 32, ArrayType: arrayType = Float64Array }) {
-  if (!NUMERIC_ARRAYS.has(arrayType)) {
-    throw new TypeError("ArrayType must be a numeric TypedArray constructor");
-  }
-  const BYTE_LENGTH = capacity * width * arrayType.BYTES_PER_ELEMENT;
-  for (const SIZE of [capacity, width, blockSize, BYTE_LENGTH]) {
-    if (!Number.isSafeInteger(SIZE) || SIZE < 1) {
-      throw new RangeError("Component dimensions and byte length must be positive safe integers");
+function createCowComponent(options, ...args) {
+  return new CowComponent().open(options, ...args);
+}
+var CowComponent = class {
+  #capacity;
+  #width;
+  #blockSize;
+  #arrayType;
+  #byteLength;
+  #owner;
+  #blocks;
+  #tables;
+  #copiedBlocks;
+  #copiedBytes;
+  open({ capacity, width = 1, blockSize = 32, ArrayType: arrayType = Float64Array }) {
+    const OWNER = this;
+    this.#capacity = capacity;
+    this.#width = width;
+    this.#blockSize = blockSize;
+    this.#arrayType = arrayType;
+    if (!NUMERIC_ARRAYS.has(this.#arrayType)) {
+      throw new TypeError("ArrayType must be a numeric TypedArray constructor");
     }
+    this.#byteLength = this.#capacity * this.#width * this.#arrayType.BYTES_PER_ELEMENT;
+    for (const SIZE of [this.#capacity, this.#width, this.#blockSize, this.#byteLength]) {
+      if (!Number.isSafeInteger(SIZE) || SIZE < 1) {
+        throw new RangeError("Component dimensions and byte length must be positive safe integers");
+      }
+    }
+    this.#owner = {};
+    this.#blocks = Array.from({ length: Math.ceil(this.#capacity / this.#blockSize) }, (_unused, index) => ({
+      owner: this.#owner,
+      values: new this.#arrayType(
+        Math.min(this.#blockSize, this.#capacity - index * this.#blockSize) * this.#width
+      )
+    }));
+    this.#tables = /* @__PURE__ */ new WeakMap();
+    this.#copiedBlocks = 0;
+    this.#copiedBytes = 0;
+    return {
+      byteLength: this.#byteLength,
+      /** 현재 슬롯의 숫자 하나를 읽습니다. */
+      get: this.#get,
+      /** 최초 쓰기에만 복사합니다. 값의 반올림과 범위 변환은 지정한 TypedArray 규칙을 따릅니다. */
+      set: this.#set,
+      /** 이 인스턴스에서만 유효한 불변 핸들입니다. 전송에는 copyValues를 사용하세요. */
+      snapshot: this.#snapshot,
+      /** 복원 직후의 첫 쓰기도 새 분기입니다. 같은 핸들로 여러 번 재실행할 수 있습니다. */
+      restore: this.#restore,
+      /** 합류 요청 등에서 보관 중인 시점의 전체 값을 슬롯 순으로 독립 복사합니다. */
+      copyValues: this.#copyValues,
+      /** 누적 COW 복사량입니다. 참조 표와 전송용 복사는 제외하며 롤백해도 감소하지 않습니다. */
+      get copiedBlocks() {
+        return OWNER.#copiedBlocks;
+      },
+      get copiedBytes() {
+        return OWNER.#copiedBytes;
+      }
+    };
   }
-  let owner = {};
-  let blocks = Array.from({ length: Math.ceil(capacity / blockSize) }, (_unused, index) => ({
-    owner,
-    values: new arrayType(Math.min(blockSize, capacity - index * blockSize) * width)
-  }));
-  const TABLES = /* @__PURE__ */ new WeakMap();
-  let copiedBlocks = 0;
-  let copiedBytes = 0;
-  function saved(handle) {
-    const TABLE = TABLES.get(handle);
+  #saved(handle) {
+    const TABLE = this.#tables.get(handle);
     if (!TABLE) {
       throw new TypeError("Expected a snapshot from this component");
     }
     return TABLE;
   }
-  function offset(id, field) {
-    if (!Number.isInteger(id) || id < 0 || id >= capacity || !Number.isInteger(field) || field < 0 || field >= width) {
+  #offset(id, field) {
+    if (!Number.isInteger(id) || id < 0 || id >= this.#capacity || !Number.isInteger(field) || field < 0 || field >= this.#width) {
       throw new RangeError("Component slot or field out of range");
     }
-    return id % blockSize * width + field;
+    return id % this.#blockSize * this.#width + field;
   }
-  return {
-    byteLength: BYTE_LENGTH,
-    /** 현재 슬롯의 숫자 하나를 읽습니다. */
-    get(id, field = 0) {
-      const OFFSET = offset(id, field);
-      return blocks[Math.floor(id / blockSize)].values[OFFSET];
-    },
-    /** 최초 쓰기에만 복사합니다. 값의 반올림과 범위 변환은 지정한 TypedArray 규칙을 따릅니다. */
-    set(id, field, value) {
-      const OFFSET = offset(id, field);
-      if (typeof value !== "number") {
-        throw new TypeError("Component value must be a number");
-      }
-      const INDEX = Math.floor(id / blockSize);
-      if (!owner) {
-        blocks = blocks.slice();
-        owner = {};
-      }
-      let block = blocks[INDEX];
-      if (block.owner !== owner) {
-        block = { owner, values: block.values.slice() };
-        blocks[INDEX] = block;
-        copiedBlocks++;
-        copiedBytes += block.values.byteLength;
-      }
-      block.values[OFFSET] = value;
-    },
-    /** 이 인스턴스에서만 유효한 불변 핸들입니다. 전송에는 copyValues를 사용하세요. */
-    snapshot() {
-      const HANDLE = Object.freeze({});
-      TABLES.set(HANDLE, blocks);
-      owner = null;
-      return HANDLE;
-    },
-    /** 복원 직후의 첫 쓰기도 새 분기입니다. 같은 핸들로 여러 번 재실행할 수 있습니다. */
-    restore(handle) {
-      blocks = saved(handle);
-      owner = null;
-    },
-    /** 합류 요청 등에서 보관 중인 시점의 전체 값을 슬롯 순으로 독립 복사합니다. */
-    copyValues(handle) {
-      const RESULT = new arrayType(capacity * width);
-      let start = 0;
-      for (const BLOCK of saved(handle)) {
-        RESULT.set(BLOCK.values, start);
-        start += BLOCK.values.length;
-      }
-      return RESULT;
-    },
-    /** 누적 COW 복사량입니다. 참조 표와 전송용 복사는 제외하며 롤백해도 감소하지 않습니다. */
-    get copiedBlocks() {
-      return copiedBlocks;
-    },
-    get copiedBytes() {
-      return copiedBytes;
-    }
+  #get = (id, field = 0) => {
+    const OFFSET = this.#offset(id, field);
+    return this.#blocks[Math.floor(id / this.#blockSize)].values[OFFSET];
   };
-}
+  #set = (id, field, value) => {
+    const OFFSET = this.#offset(id, field);
+    if (typeof value !== "number") {
+      throw new TypeError("Component value must be a number");
+    }
+    const INDEX = Math.floor(id / this.#blockSize);
+    if (!this.#owner) {
+      this.#blocks = this.#blocks.slice();
+      this.#owner = {};
+    }
+    let block = this.#blocks[INDEX];
+    if (block.owner !== this.#owner) {
+      block = { owner: this.#owner, values: block.values.slice() };
+      this.#blocks[INDEX] = block;
+      this.#copiedBlocks++;
+      this.#copiedBytes += block.values.byteLength;
+    }
+    block.values[OFFSET] = value;
+  };
+  #snapshot = () => {
+    const HANDLE = Object.freeze({});
+    this.#tables.set(HANDLE, this.#blocks);
+    this.#owner = null;
+    return HANDLE;
+  };
+  #restore = (handle) => {
+    this.#blocks = this.#saved(handle);
+    this.#owner = null;
+  };
+  #copyValues = (handle) => {
+    const RESULT = new this.#arrayType(this.#capacity * this.#width);
+    let start = 0;
+    for (const BLOCK of this.#saved(handle)) {
+      RESULT.set(BLOCK.values, start);
+      start += BLOCK.values.length;
+    }
+    return RESULT;
+  };
+};
 
 // modules/deterministic/utilities.js
-var COMPARE_IDS = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-function integer(value, name, min = 0, max = 4294967295) {
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(name);
+var DeterministicPrimitives = class _DeterministicPrimitives {
+  static nowMs() {
+    return globalThis.performance?.now() ?? Date.now();
   }
-  return value;
-}
-function bytes(value, name = "bytes") {
-  if (value instanceof Uint8Array) {
+  static compareIds(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  static integer(value, name, min = 0, max = 4294967295) {
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new RangeError(name);
+    }
     return value;
   }
-  if (value instanceof ArrayBuffer) {
-    return new Uint8Array(value);
+  static bytes(value, name = "bytes") {
+    if (value instanceof Uint8Array) {
+      return value;
+    }
+    if (value instanceof ArrayBuffer) {
+      return new Uint8Array(value);
+    }
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    throw new TypeError(`${name} must be Uint8Array or ArrayBuffer`);
   }
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  throw new TypeError(`${name} must be Uint8Array or ArrayBuffer`);
-}
-function equalBytes(a, b) {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) {
+  static equalBytes(a, b) {
+    if (a.length !== b.length) {
       return false;
     }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
   }
-  return true;
-}
+  /** 문자열 ID 배열을 원소끼리 비교합니다(JSON 문자열을 만들지 않음). */
+  static equalIds(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  /** adapter.saveInto로 `buffer`를 다시 채우고 쓴 범위의 보기를 돌려줍니다(보관하려면 slice). */
+  static saveSnapshot(adapter, buffer) {
+    adapter.saveInto(buffer.reset());
+    return buffer.view();
+  }
+  static hashBytes(value, seed = 2166136261) {
+    let h = seed >>> 0;
+    const DATA = _DeterministicPrimitives.bytes(value);
+    for (let i = 0; i < DATA.length; i++) {
+      h = Math.imul(h ^ DATA[i], 16777619) >>> 0;
+    }
+    return h;
+  }
+  static statelessRandom(seed, eventId) {
+    let x = (seed ^ Math.imul(_DeterministicPrimitives.integer(eventId, "eventId"), 2654435769)) >>> 0;
+    x = Math.imul(x ^ x >>> 16, 2246822507);
+    x = Math.imul(x ^ x >>> 13, 3266489909);
+    return (x ^ x >>> 16) >>> 0;
+  }
+  static signed(x) {
+    return _DeterministicPrimitives.integer(x, "fixed-point result", -2147483648, 2147483647);
+  }
+};
+var NOW_MS = DeterministicPrimitives.nowMs;
+var COMPARE_IDS = DeterministicPrimitives.compareIds;
+var INTEGER = DeterministicPrimitives.integer;
+var BYTES = DeterministicPrimitives.bytes;
+var EQUAL_BYTES = DeterministicPrimitives.equalBytes;
+var EQUAL_IDS = DeterministicPrimitives.equalIds;
+var SAVE_SNAPSHOT = DeterministicPrimitives.saveSnapshot;
+var HASH_BYTES = DeterministicPrimitives.hashBytes;
+var STATELESS_RANDOM = DeterministicPrimitives.statelessRandom;
 var ByteBuffer = class {
   constructor(capacity = 1024) {
-    this.bytes = new Uint8Array(integer(capacity, "capacity", 1, 2147483647));
+    this.bytes = new Uint8Array(DeterministicPrimitives.integer(capacity, "capacity", 1, 2147483647));
     this.length = 0;
   }
   reset() {
@@ -1466,7 +1543,7 @@ var ByteBuffer = class {
     return this.length;
   }
   write(data) {
-    const DATA = bytes(data);
+    const DATA = DeterministicPrimitives.bytes(data);
     const AT2 = this.reserve(DATA.length);
     this.bytes.set(DATA, AT2);
     this.length += DATA.length;
@@ -1495,27 +1572,9 @@ var ByteBuffer = class {
     return TAKEN;
   }
 };
-function saveSnapshot(adapter, buffer) {
-  adapter.saveInto(buffer.reset());
-  return buffer.view();
-}
-function hashBytes(value, seed = 2166136261) {
-  let h = seed >>> 0;
-  const DATA = bytes(value);
-  for (let i = 0; i < DATA.length; i++) {
-    h = Math.imul(h ^ DATA[i], 16777619) >>> 0;
-  }
-  return h;
-}
-function statelessRandom(seed, eventId) {
-  let x = (seed ^ Math.imul(integer(eventId, "eventId"), 2654435769)) >>> 0;
-  x = Math.imul(x ^ x >>> 16, 2246822507);
-  x = Math.imul(x ^ x >>> 13, 3266489909);
-  return (x ^ x >>> 16) >>> 0;
-}
 var SeededPRNG = class {
   constructor(seed = 1) {
-    this.state = integer(seed, "seed") >>> 0;
+    this.state = DeterministicPrimitives.integer(seed, "seed") >>> 0;
   }
   nextUint32() {
     this.state = this.state + 1831565813 >>> 0;
@@ -1525,7 +1584,7 @@ var SeededPRNG = class {
     return (t ^ t >>> 14) >>> 0;
   }
   nextInt(bound) {
-    integer(bound, "bound", 1, 4294967296);
+    DeterministicPrimitives.integer(bound, "bound", 1, 4294967296);
     const LIMIT = Math.floor(4294967296 / bound) * bound;
     let x;
     do {
@@ -1534,31 +1593,149 @@ var SeededPRNG = class {
     return x % bound;
   }
 };
-var SIGNED = (x) => integer(x, "fixed-point result", -2147483648, 2147483647);
 var FIXED_POINT = Object.freeze({
   scale: 1024,
-  fromNumber: (x) => SIGNED(Math.round(x * 1024)),
-  toNumber: (x) => SIGNED(x) / 1024,
-  add: (a, b) => SIGNED(SIGNED(a) + SIGNED(b)),
-  sub: (a, b) => SIGNED(SIGNED(a) - SIGNED(b)),
+  fromNumber: (x) => DeterministicPrimitives.signed(Math.round(x * 1024)),
+  toNumber: (x) => DeterministicPrimitives.signed(x) / 1024,
+  add: (a, b) => DeterministicPrimitives.signed(DeterministicPrimitives.signed(a) + DeterministicPrimitives.signed(b)),
+  sub: (a, b) => DeterministicPrimitives.signed(DeterministicPrimitives.signed(a) - DeterministicPrimitives.signed(b)),
   mul: (a, b) => {
-    SIGNED(a);
-    SIGNED(b);
+    DeterministicPrimitives.signed(a);
+    DeterministicPrimitives.signed(b);
     const PRODUCT = a * b;
     if (Number.isSafeInteger(PRODUCT)) {
-      return SIGNED(Math.trunc(PRODUCT / 1024) || 0);
+      return DeterministicPrimitives.signed(Math.trunc(PRODUCT / 1024) || 0);
     }
-    return SIGNED(Number(BigInt(a) * BigInt(b) / 1024n));
+    return DeterministicPrimitives.signed(Number(BigInt(a) * BigInt(b) / 1024n));
   },
   div: (a, b) => {
-    if (SIGNED(b) === 0) {
+    if (DeterministicPrimitives.signed(b) === 0) {
       throw new RangeError("fixed-point division by zero");
     }
-    return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
+    return DeterministicPrimitives.signed(Math.trunc(DeterministicPrimitives.signed(a) * 1024 / b) || 0);
   }
 });
 
 // modules/deterministic/pseudo-random-distribution.js
+var PseudoRandomDistributionRules = class _PseudoRandomDistributionRules {
+  static validateProbability(probability) {
+    if (typeof probability !== "number" || !Number.isFinite(probability) || probability < 0 || probability > 1 || probability > 0 && probability < MIN_POSITIVE_PROBABILITY) {
+      throw new RangeError("probability must be 0 or between 0.0001 and 1");
+    }
+    return probability;
+  }
+  static meanWait(coefficient) {
+    let survival = 1;
+    let mean = 1;
+    for (let failures = 1; survival > TAIL_CUTOFF; failures++) {
+      const HAZARD = Math.min(1, failures * coefficient);
+      if (HAZARD === 1) {
+        break;
+      }
+      survival *= 1 - HAZARD;
+      mean += survival;
+    }
+    return mean;
+  }
+  static coefficientFor(probability) {
+    if (COEFFICIENT_CACHE.has(probability)) {
+      return COEFFICIENT_CACHE.get(probability);
+    }
+    const TARGET_MEAN = 1 / probability;
+    let low2 = 0;
+    let high2 = 1;
+    for (let iteration = 0; iteration < 64; iteration++) {
+      const MID = (low2 + high2) / 2;
+      if (_PseudoRandomDistributionRules.meanWait(MID) > TARGET_MEAN) {
+        low2 = MID;
+      } else {
+        high2 = MID;
+      }
+    }
+    const COEFFICIENT = (low2 + high2) / 2;
+    COEFFICIENT_CACHE.set(probability, COEFFICIENT);
+    return COEFFICIENT;
+  }
+  static createWaitDistribution(coefficient, failures) {
+    const MAX_WAIT = Math.max(1, Math.ceil(1 / coefficient) - failures);
+    const THRESHOLDS = [];
+    const WAITS = [];
+    let survival = 1;
+    let cumulative = 0;
+    let previousThreshold = 0;
+    let terminalWait = 0;
+    for (let wait = 1; wait <= MAX_WAIT; wait++) {
+      const HAZARD = Math.min(1, (failures + wait) * coefficient);
+      cumulative += survival * HAZARD;
+      survival *= 1 - HAZARD;
+      const THRESHOLD = Math.ceil(cumulative * UINT32_RANGE);
+      if (THRESHOLD > previousThreshold && THRESHOLD < UINT32_RANGE) {
+        THRESHOLDS.push(THRESHOLD);
+        WAITS.push(wait);
+      }
+      if (THRESHOLD >= UINT32_RANGE || HAZARD === 1) {
+        terminalWait = wait;
+        break;
+      }
+      previousThreshold = THRESHOLD;
+    }
+    if (terminalWait === 0) {
+      throw new RangeError("probability distribution exceeds the supported counter range");
+    }
+    return {
+      thresholds: new Uint32Array(THRESHOLDS),
+      waits: new Uint32Array(WAITS),
+      terminalWait
+    };
+  }
+  static sampleWait(distribution, rng) {
+    const RANDOM = INTEGER(rng.nextUint32(), "rng.nextUint32", 0, 4294967295);
+    let low2 = 0;
+    let high2 = distribution.thresholds.length;
+    while (low2 < high2) {
+      const MID = Math.floor((low2 + high2) / 2);
+      if (RANDOM < distribution.thresholds[MID]) {
+        high2 = MID;
+      } else {
+        low2 = MID + 1;
+      }
+    }
+    return low2 < distribution.waits.length ? distribution.waits[low2] : distribution.terminalWait;
+  }
+  static captureRandomState(rng) {
+    const STATE_DESCRIPTOR = Object.getOwnPropertyDescriptor(rng, "state");
+    if (!STATE_DESCRIPTOR || !Object.hasOwn(STATE_DESCRIPTOR, "value") || !STATE_DESCRIPTOR.writable) {
+      throw new TypeError("resumable jobs require rng.state to be a writable own property");
+    }
+    return INTEGER(STATE_DESCRIPTOR.value, "rng.state", 0, 4294967295);
+  }
+  static parseDistributionState(state) {
+    const STATE_KEYS = ["version", "probability", "consecutiveFailures", "pendingTrials"];
+    if (!state || typeof state !== "object" || Array.isArray(state) || Object.keys(state).length !== STATE_KEYS.length || !STATE_KEYS.every((key) => Object.hasOwn(state, key))) {
+      throw new TypeError("state must be a captured pseudo-random distribution state");
+    }
+    if (state.version !== 1) {
+      throw new RangeError("unsupported pseudo-random distribution state version");
+    }
+    const PROBABILITY = _PseudoRandomDistributionRules.validateProbability(state.probability);
+    const FAILURES = INTEGER(state.consecutiveFailures, "consecutiveFailures", 0, MAX_SAFE_INTEGER);
+    const PENDING_TRIALS = INTEGER(state.pendingTrials, "pendingTrials", 0, MAX_SAFE_INTEGER);
+    const COEFFICIENT = _PseudoRandomDistributionRules.coefficientFor(PROBABILITY);
+    if ((PROBABILITY === 0 || PROBABILITY === 1) && PENDING_TRIALS !== 0 || PENDING_TRIALS > 0 && FAILURES === 0 || PROBABILITY > 0 && PROBABILITY < 1 && PENDING_TRIALS > Math.max(1, Math.ceil(1 / COEFFICIENT) - FAILURES)) {
+      throw new RangeError("state contains an invalid pending wait");
+    }
+    const DISTRIBUTION = PROBABILITY > 0 && PROBABILITY < 1 ? _PseudoRandomDistributionRules.createWaitDistribution(COEFFICIENT, 0) : null;
+    const CONDITIONED_DISTRIBUTION = PROBABILITY > 0 && PROBABILITY < 1 && FAILURES > 0 && PENDING_TRIALS === 0 ? _PseudoRandomDistributionRules.createWaitDistribution(COEFFICIENT, FAILURES) : null;
+    return {
+      probability: PROBABILITY,
+      coefficient: COEFFICIENT,
+      distribution: DISTRIBUTION,
+      conditionedDistribution: CONDITIONED_DISTRIBUTION,
+      failures: FAILURES,
+      pendingTrials: PENDING_TRIALS
+    };
+  }
+};
 var UINT32_RANGE = 4294967296;
 var MIN_POSITIVE_PROBABILITY = 1e-4;
 var TAIL_CUTOFF = 1e-16;
@@ -1567,123 +1744,6 @@ var COEFFICIENT_CACHE = /* @__PURE__ */ new Map([
   [0, 0],
   [1, 1]
 ]);
-function validateProbability(probability) {
-  if (typeof probability !== "number" || !Number.isFinite(probability) || probability < 0 || probability > 1 || probability > 0 && probability < MIN_POSITIVE_PROBABILITY) {
-    throw new RangeError("probability must be 0 or between 0.0001 and 1");
-  }
-  return probability;
-}
-function meanWait(coefficient) {
-  let survival = 1;
-  let mean = 1;
-  for (let failures = 1; survival > TAIL_CUTOFF; failures++) {
-    const HAZARD = Math.min(1, failures * coefficient);
-    if (HAZARD === 1) {
-      break;
-    }
-    survival *= 1 - HAZARD;
-    mean += survival;
-  }
-  return mean;
-}
-function coefficientFor(probability) {
-  if (COEFFICIENT_CACHE.has(probability)) {
-    return COEFFICIENT_CACHE.get(probability);
-  }
-  const TARGET_MEAN = 1 / probability;
-  let low2 = 0;
-  let high2 = 1;
-  for (let iteration = 0; iteration < 64; iteration++) {
-    const MID = (low2 + high2) / 2;
-    if (meanWait(MID) > TARGET_MEAN) {
-      low2 = MID;
-    } else {
-      high2 = MID;
-    }
-  }
-  const COEFFICIENT = (low2 + high2) / 2;
-  COEFFICIENT_CACHE.set(probability, COEFFICIENT);
-  return COEFFICIENT;
-}
-function createWaitDistribution(coefficient, failures) {
-  const MAX_WAIT = Math.max(1, Math.ceil(1 / coefficient) - failures);
-  const THRESHOLDS = [];
-  const WAITS = [];
-  let survival = 1;
-  let cumulative = 0;
-  let previousThreshold = 0;
-  let terminalWait = 0;
-  for (let wait = 1; wait <= MAX_WAIT; wait++) {
-    const HAZARD = Math.min(1, (failures + wait) * coefficient);
-    cumulative += survival * HAZARD;
-    survival *= 1 - HAZARD;
-    const THRESHOLD = Math.ceil(cumulative * UINT32_RANGE);
-    if (THRESHOLD > previousThreshold && THRESHOLD < UINT32_RANGE) {
-      THRESHOLDS.push(THRESHOLD);
-      WAITS.push(wait);
-    }
-    if (THRESHOLD >= UINT32_RANGE || HAZARD === 1) {
-      terminalWait = wait;
-      break;
-    }
-    previousThreshold = THRESHOLD;
-  }
-  if (terminalWait === 0) {
-    throw new RangeError("probability distribution exceeds the supported counter range");
-  }
-  return {
-    thresholds: new Uint32Array(THRESHOLDS),
-    waits: new Uint32Array(WAITS),
-    terminalWait
-  };
-}
-function sampleWait(distribution, rng) {
-  const RANDOM = integer(rng.nextUint32(), "rng.nextUint32", 0, 4294967295);
-  let low2 = 0;
-  let high2 = distribution.thresholds.length;
-  while (low2 < high2) {
-    const MID = Math.floor((low2 + high2) / 2);
-    if (RANDOM < distribution.thresholds[MID]) {
-      high2 = MID;
-    } else {
-      low2 = MID + 1;
-    }
-  }
-  return low2 < distribution.waits.length ? distribution.waits[low2] : distribution.terminalWait;
-}
-function captureRandomState(rng) {
-  const STATE_DESCRIPTOR = Object.getOwnPropertyDescriptor(rng, "state");
-  if (!STATE_DESCRIPTOR || !Object.hasOwn(STATE_DESCRIPTOR, "value") || !STATE_DESCRIPTOR.writable) {
-    throw new TypeError("resumable jobs require rng.state to be a writable own property");
-  }
-  return integer(STATE_DESCRIPTOR.value, "rng.state", 0, 4294967295);
-}
-function parseDistributionState(state) {
-  const STATE_KEYS = ["version", "probability", "consecutiveFailures", "pendingTrials"];
-  if (!state || typeof state !== "object" || Array.isArray(state) || Object.keys(state).length !== STATE_KEYS.length || !STATE_KEYS.every((key) => Object.hasOwn(state, key))) {
-    throw new TypeError("state must be a captured pseudo-random distribution state");
-  }
-  if (state.version !== 1) {
-    throw new RangeError("unsupported pseudo-random distribution state version");
-  }
-  const PROBABILITY = validateProbability(state.probability);
-  const FAILURES = integer(state.consecutiveFailures, "consecutiveFailures", 0, MAX_SAFE_INTEGER);
-  const PENDING_TRIALS = integer(state.pendingTrials, "pendingTrials", 0, MAX_SAFE_INTEGER);
-  const COEFFICIENT = coefficientFor(PROBABILITY);
-  if ((PROBABILITY === 0 || PROBABILITY === 1) && PENDING_TRIALS !== 0 || PENDING_TRIALS > 0 && FAILURES === 0 || PROBABILITY > 0 && PROBABILITY < 1 && PENDING_TRIALS > Math.max(1, Math.ceil(1 / COEFFICIENT) - FAILURES)) {
-    throw new RangeError("state contains an invalid pending wait");
-  }
-  const DISTRIBUTION = PROBABILITY > 0 && PROBABILITY < 1 ? createWaitDistribution(COEFFICIENT, 0) : null;
-  const CONDITIONED_DISTRIBUTION = PROBABILITY > 0 && PROBABILITY < 1 && FAILURES > 0 && PENDING_TRIALS === 0 ? createWaitDistribution(COEFFICIENT, FAILURES) : null;
-  return {
-    probability: PROBABILITY,
-    coefficient: COEFFICIENT,
-    distribution: DISTRIBUTION,
-    conditionedDistribution: CONDITIONED_DISTRIBUTION,
-    failures: FAILURES,
-    pendingTrials: PENDING_TRIALS
-  };
-}
 var PseudoRandomDistribution = class {
   #coefficient = 0;
   #distribution = null;
@@ -1727,15 +1787,15 @@ var PseudoRandomDistribution = class {
   rollMany(draws) {
     this.#assertOpen();
     this.#assertNoActiveJob();
-    integer(draws, "draws", 0, MAX_SAFE_INTEGER);
+    INTEGER(draws, "draws", 0, MAX_SAFE_INTEGER);
     return this.#consumeTrials(draws, MAX_SAFE_INTEGER);
   }
   /** 성공 건수만 집계하고 고정 작업 단위로 진행할 수 있는 batch job을 만듭니다. */
   createRollJob(draws) {
     this.#assertOpen();
     this.#assertNoActiveJob();
-    integer(draws, "draws", 0, MAX_SAFE_INTEGER);
-    captureRandomState(this.#rng);
+    INTEGER(draws, "draws", 0, MAX_SAFE_INTEGER);
+    PseudoRandomDistributionRules.captureRandomState(this.#rng);
     return this.#createRollJobCursor({
       totalTrials: draws,
       processedTrials: 0,
@@ -1762,16 +1822,16 @@ var PseudoRandomDistribution = class {
     if (state.version !== 1) {
       throw new RangeError("unsupported pseudo-random distribution job state version");
     }
-    const TOTAL_TRIALS = integer(state.totalTrials, "totalTrials", 0, MAX_SAFE_INTEGER);
-    const PROCESSED_TRIALS = integer(state.processedTrials, "processedTrials", 0, TOTAL_TRIALS);
-    const REMAINING_TRIALS = integer(state.remainingTrials, "remainingTrials", 0, TOTAL_TRIALS);
-    const SUCCESSES = integer(state.successes, "successes", 0, PROCESSED_TRIALS);
+    const TOTAL_TRIALS = INTEGER(state.totalTrials, "totalTrials", 0, MAX_SAFE_INTEGER);
+    const PROCESSED_TRIALS = INTEGER(state.processedTrials, "processedTrials", 0, TOTAL_TRIALS);
+    const REMAINING_TRIALS = INTEGER(state.remainingTrials, "remainingTrials", 0, TOTAL_TRIALS);
+    const SUCCESSES = INTEGER(state.successes, "successes", 0, PROCESSED_TRIALS);
     if (REMAINING_TRIALS !== TOTAL_TRIALS - PROCESSED_TRIALS) {
       throw new RangeError("job state has inconsistent trial counters");
     }
-    const DISTRIBUTION_STATE = parseDistributionState(state.distributionState);
-    const RNG_STATE = integer(state.rngState, "rngState", 0, 4294967295);
-    captureRandomState(this.#rng);
+    const DISTRIBUTION_STATE = PseudoRandomDistributionRules.parseDistributionState(state.distributionState);
+    const RNG_STATE = INTEGER(state.rngState, "rngState", 0, 4294967295);
+    PseudoRandomDistributionRules.captureRandomState(this.#rng);
     this.#rng.state = RNG_STATE;
     this.#applyDistributionState(DISTRIBUTION_STATE);
     return this.#createRollJobCursor({
@@ -1789,7 +1849,7 @@ var PseudoRandomDistribution = class {
   setProbability(probability) {
     this.#assertOpen();
     this.#assertNoActiveJob();
-    const NEXT_PROBABILITY = validateProbability(probability);
+    const NEXT_PROBABILITY = PseudoRandomDistributionRules.validateProbability(probability);
     if (NEXT_PROBABILITY === this.#probability) {
       return;
     }
@@ -1806,7 +1866,7 @@ var PseudoRandomDistribution = class {
   restore(state) {
     this.#assertOpen();
     this.#assertNoActiveJob();
-    this.#applyDistributionState(parseDistributionState(state));
+    this.#applyDistributionState(PseudoRandomDistributionRules.parseDistributionState(state));
   }
   /** 난수 스트림을 되감지 않고 실패 이력과 표본 대기를 지웁니다. */
   reset() {
@@ -1830,10 +1890,10 @@ var PseudoRandomDistribution = class {
     this.#failures = 0;
   }
   #configureProbability(probability) {
-    const NEXT_PROBABILITY = validateProbability(probability);
-    const COEFFICIENT = coefficientFor(NEXT_PROBABILITY);
-    const DISTRIBUTION = NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1 ? createWaitDistribution(COEFFICIENT, 0) : null;
-    const CONDITIONED_DISTRIBUTION = NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1 && this.#failures > 0 ? createWaitDistribution(COEFFICIENT, this.#failures) : null;
+    const NEXT_PROBABILITY = PseudoRandomDistributionRules.validateProbability(probability);
+    const COEFFICIENT = PseudoRandomDistributionRules.coefficientFor(NEXT_PROBABILITY);
+    const DISTRIBUTION = NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1 ? PseudoRandomDistributionRules.createWaitDistribution(COEFFICIENT, 0) : null;
+    const CONDITIONED_DISTRIBUTION = NEXT_PROBABILITY > 0 && NEXT_PROBABILITY < 1 && this.#failures > 0 ? PseudoRandomDistributionRules.createWaitDistribution(COEFFICIENT, this.#failures) : null;
     this.#probability = NEXT_PROBABILITY;
     this.#coefficient = COEFFICIENT;
     this.#distribution = DISTRIBUTION;
@@ -1847,7 +1907,7 @@ var PseudoRandomDistribution = class {
     if (!DISTRIBUTION) {
       throw new Error("conditioned wait distribution is unavailable");
     }
-    const WAIT = sampleWait(DISTRIBUTION, this.#rng);
+    const WAIT = PseudoRandomDistributionRules.sampleWait(DISTRIBUTION, this.#rng);
     if (this.#failures > 0) {
       this.#conditionedDistribution = null;
     }
@@ -1906,7 +1966,7 @@ var PseudoRandomDistribution = class {
       remainingTrials,
       successes,
       distributionState: this.#captureState(),
-      rngState: captureRandomState(this.#rng)
+      rngState: PseudoRandomDistributionRules.captureRandomState(this.#rng)
     });
     const ASSERT_ACTIVE = () => {
       this.#assertOpen();
@@ -1931,7 +1991,7 @@ var PseudoRandomDistribution = class {
         if (closed) {
           throw new Error("PseudoRandomDistribution job is disposed");
         }
-        integer(maxUnits, "maxUnits", 1, MAX_SAFE_INTEGER);
+        INTEGER(maxUnits, "maxUnits", 1, MAX_SAFE_INTEGER);
         if (remainingTrials === 0) {
           const UNITS_USED = terminalStepPending ? 1 : 0;
           terminalStepPending = false;
@@ -2031,6 +2091,35 @@ var PseudoRandomDistribution = class {
 };
 
 // modules/deterministic/value-codec.js
+var ValueCodecRules = class {
+  static typedKindOf(value) {
+    if (!ArrayBuffer.isView(value)) {
+      return -1;
+    }
+    for (let i = 0; i < TYPED_KINDS.length; i++) {
+      if (value instanceof TYPED_KINDS[i][0]) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  /**
+   * 메모리 표현을 그대로 쓸 수 있는지 봅니다. 정수는 항상, 실수는 모두 유한하고 -0이 없을 때만(-0은 0으로 써야 함).
+   * 유한하지 않은 값은 false를 돌려 요소별 경로가 같은 오류를 내게 합니다.
+   */
+  static bulkTyped(value, kind) {
+    if (kind < FLOAT_KIND_START) {
+      return true;
+    }
+    for (let i = 0; i < value.length; i++) {
+      const ELEMENT = value[i];
+      if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
 var TYPED_KINDS = [
   [Int8Array, "getInt8", "setInt8", 1],
   [Int16Array, "getInt16", "setInt16", 2],
@@ -2043,45 +2132,65 @@ var TYPED_KINDS = [
 var FLOAT_KIND_START = 5;
 var SCRATCH_LIMIT = 8 * 1024 * 1024;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-function typedKindOf(value) {
-  if (!ArrayBuffer.isView(value)) {
-    return -1;
-  }
-  for (let i = 0; i < TYPED_KINDS.length; i++) {
-    if (value instanceof TYPED_KINDS[i][0]) {
-      return i;
-    }
-  }
-  return -1;
+function createValueCodec(...args) {
+  return new ValueCodec().open(...args);
 }
-function bulkTyped(value, kind) {
-  if (kind < FLOAT_KIND_START) {
-    return true;
-  }
-  for (let i = 0; i < value.length; i++) {
-    const ELEMENT = value[i];
-    if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
-      return false;
+var ValueCodec = class {
+  #format;
+  #maxBytes;
+  #maxDepth;
+  #maxEntries;
+  #omitUndefined;
+  #encoder;
+  #decoder;
+  #textScratch;
+  #scratch;
+  #encoding;
+  #stringCache;
+  #cachedStringBytes;
+  open({
+    format = "binary",
+    maxBytes = 16 * 1024 * 1024,
+    maxDepth = 128,
+    maxEntries = 1e6,
+    omitUndefined = false
+  } = {}) {
+    this.#format = format;
+    this.#maxBytes = maxBytes;
+    this.#maxDepth = maxDepth;
+    this.#maxEntries = maxEntries;
+    this.#omitUndefined = omitUndefined;
+    if (!["binary", "json"].includes(this.#format)) {
+      throw new TypeError("Unknown codec format");
     }
+    if (typeof this.#omitUndefined !== "boolean") {
+      throw new TypeError("omitUndefined must be boolean");
+    }
+    for (const LIMIT of [this.#maxBytes, this.#maxDepth, this.#maxEntries]) {
+      if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
+        throw new RangeError("Invalid codec limit");
+      }
+    }
+    this.#encoder = new TextEncoder();
+    this.#decoder = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true
+    });
+    this.#textScratch = new Uint8Array(0);
+    this.#scratch = null;
+    this.#encoding = false;
+    this.#stringCache = /* @__PURE__ */ new Map();
+    this.#cachedStringBytes = 0;
+    return Object.freeze({
+      format: this.#format,
+      encode: this.#encode,
+      encodeInto: this.#encodeInto,
+      decode: this.#decode
+    });
   }
-  return true;
-}
-function createValueCodec({
-  format = "binary",
-  maxBytes = 16 * 1024 * 1024,
-  maxDepth = 128,
-  maxEntries = 1e6,
-  omitUndefined = false
-} = {}) {
-  if (!["binary", "json"].includes(format)) {
-    throw new TypeError("Unknown codec format");
-  }
-  if (typeof omitUndefined !== "boolean") {
-    throw new TypeError("omitUndefined must be boolean");
-  }
-  function keysOf(value) {
+  #keysOf(value) {
     const KEYS = Object.keys(value);
-    if (omitUndefined) {
+    if (this.#omitUndefined) {
       let kept = 0;
       for (let i = 0; i < KEYS.length; i++) {
         if (value[KEYS[i]] !== void 0) {
@@ -2097,33 +2206,25 @@ function createValueCodec({
     }
     return KEYS;
   }
-  for (const LIMIT of [maxBytes, maxDepth, maxEntries]) {
-    if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
-      throw new RangeError("Invalid codec limit");
+  #decodeText(bytes) {
+    if (typeof SharedArrayBuffer !== "function" || !(bytes.buffer instanceof SharedArrayBuffer)) {
+      return this.#decoder.decode(bytes);
     }
+    if (bytes.byteLength > SCRATCH_LIMIT) {
+      return this.#decoder.decode(bytes.slice());
+    }
+    if (this.#textScratch.length < bytes.byteLength) {
+      this.#textScratch = new Uint8Array(
+        Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, this.#textScratch.length * 2))
+      );
+    }
+    this.#textScratch.set(bytes);
+    return this.#decoder.decode(this.#textScratch.subarray(0, bytes.byteLength));
   }
-  const ENCODER2 = new TextEncoder(), DECODER2 = new TextDecoder("utf-8", {
-    fatal: true,
-    ignoreBOM: true
-  });
-  let textScratch = new Uint8Array(0);
-  function decodeText(bytes2) {
-    if (typeof SharedArrayBuffer !== "function" || !(bytes2.buffer instanceof SharedArrayBuffer)) {
-      return DECODER2.decode(bytes2);
-    }
-    if (bytes2.byteLength > SCRATCH_LIMIT) {
-      return DECODER2.decode(bytes2.slice());
-    }
-    if (textScratch.length < bytes2.byteLength) {
-      textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes2.byteLength, textScratch.length * 2)));
-    }
-    textScratch.set(bytes2);
-    return DECODER2.decode(textScratch.subarray(0, bytes2.byteLength));
-  }
-  function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
+  #normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
     count: 0
   }) {
-    if (depth > maxDepth || ++budget.count > maxEntries) {
+    if (depth > this.#maxDepth || ++budget.count > this.#maxEntries) {
       throw new RangeError("Value codec budget exceeded");
     }
     if (value === null || typeof value === "boolean") {
@@ -2136,7 +2237,7 @@ function createValueCodec({
       return Object.is(value, -0) ? 0 : value;
     }
     if (typeof value === "string") {
-      if (DECODER2.decode(ENCODER2.encode(value)) !== value) {
+      if (this.#decoder.decode(this.#encoder.encode(value)) !== value) {
         throw new TypeError("Invalid Unicode string");
       }
       return value;
@@ -2146,22 +2247,22 @@ function createValueCodec({
     }
     seen.add(value);
     let result;
-    if (value instanceof Uint8Array || typedKindOf(value) >= 0) {
-      if (format === "json") {
+    if (value instanceof Uint8Array || ValueCodecRules.typedKindOf(value) >= 0) {
+      if (this.#format === "json") {
         throw new TypeError("JSON codec does not support byte values");
       }
       result = value;
     } else if (Array.isArray(value)) {
-      result = Array.from(value, (item) => normalize(item, depth + 1, seen, budget));
+      result = Array.from(value, (item) => this.#normalize(item, depth + 1, seen, budget));
     } else {
       if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
         throw new TypeError("Plain records required");
       }
       result = {};
-      for (const KEY of keysOf(value)) {
-        normalize(KEY, depth + 1, seen, budget);
+      for (const KEY of this.#keysOf(value)) {
+        this.#normalize(KEY, depth + 1, seen, budget);
         Object.defineProperty(result, KEY, {
-          value: normalize(value[KEY], depth + 1, seen, budget),
+          value: this.#normalize(value[KEY], depth + 1, seen, budget),
           enumerable: true,
           writable: true,
           configurable: true
@@ -2171,11 +2272,8 @@ function createValueCodec({
     seen.delete(value);
     return result;
   }
-  let scratch = null, encoding = false;
-  const STRING_CACHE = /* @__PURE__ */ new Map();
-  let cachedStringBytes = 0;
-  function stringBytes(value) {
-    let data = STRING_CACHE.get(value);
+  #stringBytes(value) {
+    let data = this.#stringCache.get(value);
     if (data) {
       return data;
     }
@@ -2190,59 +2288,60 @@ function createValueCodec({
         throw new TypeError("Invalid Unicode string");
       }
     }
-    data = ENCODER2.encode(value);
-    if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
-      STRING_CACHE.set(value, data);
-      cachedStringBytes += data.length;
+    data = this.#encoder.encode(value);
+    if (data.length <= 256 && this.#stringCache.size < 1024 && this.#cachedStringBytes + data.length <= 131072) {
+      this.#stringCache.set(value, data);
+      this.#cachedStringBytes += data.length;
     }
     return data;
   }
-  function encode(value) {
-    return encodeTo(value, null);
-  }
-  function encodeInto(value, out) {
+  #encode = (value) => {
+    return this.#encodeTo(value, null);
+  };
+  #encodeInto = (value, out) => {
     if (!out || typeof out.reserve !== "function") {
       throw new TypeError("encodeInto requires a ByteBuffer");
     }
-    if (format === "json") {
-      return out.write(encodeTo(value, null));
+    if (this.#format === "json") {
+      return out.write(this.#encodeTo(value, null));
     }
-    return encodeTo(value, out);
-  }
-  function encodeTo(value, out) {
+    return this.#encodeTo(value, out);
+  };
+  #encodeTo = (value, out) => {
+    const OWNER = this;
     const OUT = out;
-    if (format === "json") {
-      const BYTES = ENCODER2.encode(JSON.stringify(normalize(value)));
-      if (BYTES.length > maxBytes) {
+    if (this.#format === "json") {
+      const BYTES2 = this.#encoder.encode(JSON.stringify(this.#normalize(value)));
+      if (BYTES2.length > this.#maxBytes) {
         throw new RangeError("Codec byte budget exceeded");
       }
-      return BYTES;
+      return BYTES2;
     }
-    const NESTED = OUT ? true : encoding;
+    const NESTED = OUT ? true : this.#encoding;
     if (!OUT) {
-      encoding = true;
+      this.#encoding = true;
     }
-    let bytes2 = OUT ? OUT.bytes : !NESTED && scratch ? scratch : new Uint8Array(Math.min(1024, maxBytes));
+    let bytes = OUT ? OUT.bytes : !NESTED && this.#scratch ? this.#scratch : new Uint8Array(Math.min(1024, this.#maxBytes));
     const START = OUT ? OUT.length : 0;
     let offset = START;
-    let view = new DataView(bytes2.buffer);
+    let view = new DataView(bytes.buffer);
     let entries = 0;
     const SEEN = /* @__PURE__ */ new Set(), STRINGS = /* @__PURE__ */ new Map();
     function reserve(size) {
-      if (offset - START + size > maxBytes) {
+      if (offset - START + size > OWNER.#maxBytes) {
         throw new RangeError("Codec byte budget exceeded");
       }
-      if (offset + size > bytes2.length) {
-        const GROWN = Math.max(offset + size, bytes2.length * 2);
-        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(maxBytes, GROWN));
-        NEXT.set(bytes2);
-        bytes2 = NEXT;
-        view = new DataView(bytes2.buffer);
+      if (offset + size > bytes.length) {
+        const GROWN = Math.max(offset + size, bytes.length * 2);
+        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(OWNER.#maxBytes, GROWN));
+        NEXT.set(bytes);
+        bytes = NEXT;
+        view = new DataView(bytes.buffer);
       }
     }
     function byte(n) {
       reserve(1);
-      bytes2[offset++] = n;
+      bytes[offset++] = n;
     }
     function length(n) {
       reserve(4);
@@ -2252,7 +2351,7 @@ function createValueCodec({
     function raw(data) {
       length(data.length);
       reserve(data.length);
-      bytes2.set(data, offset);
+      bytes.set(data, offset);
       offset += data.length;
     }
     function variable(n) {
@@ -2263,7 +2362,7 @@ function createValueCodec({
       byte(n);
     }
     function write(v, depth = 0) {
-      if (depth > maxDepth || ++entries > maxEntries) {
+      if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
         throw new RangeError("Value codec budget exceeded");
       }
       if (v === null) {
@@ -2293,7 +2392,7 @@ function createValueCodec({
         } else {
           STRINGS.set(v, STRINGS.size);
           byte(4);
-          raw(stringBytes(v));
+          raw(OWNER.#stringBytes(v));
         }
       } else {
         if (!v || typeof v !== "object" || SEEN.has(v)) {
@@ -2304,15 +2403,15 @@ function createValueCodec({
           raw(v);
           return;
         }
-        const KIND = typedKindOf(v);
+        const KIND = ValueCodecRules.typedKindOf(v);
         if (KIND >= 0) {
           const [, , SET, SIZE] = TYPED_KINDS[KIND];
           byte(10);
           byte(KIND);
           length(v.length);
           reserve(v.length * SIZE);
-          if (LITTLE_ENDIAN && bulkTyped(v, KIND)) {
-            bytes2.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
+          if (LITTLE_ENDIAN && ValueCodecRules.bulkTyped(v, KIND)) {
+            bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
             offset += v.byteLength;
             return;
           }
@@ -2344,7 +2443,7 @@ function createValueCodec({
             throw new TypeError("Plain records required");
           }
           byte(6);
-          const KEYS = keysOf(v);
+          const KEYS = OWNER.#keysOf(v);
           length(KEYS.length);
           for (const KEY of KEYS) {
             write(KEY, depth + 1);
@@ -2360,34 +2459,35 @@ function createValueCodec({
       byte(1);
       write(value);
       if (OUT) {
-        OUT.bytes = bytes2;
+        OUT.bytes = bytes;
         OUT.length = offset;
         return OUT;
       }
-      return bytes2.slice(0, offset);
+      return bytes.slice(0, offset);
     } finally {
       if (!OUT && !NESTED) {
-        scratch = bytes2.length <= SCRATCH_LIMIT ? bytes2 : null;
-        encoding = false;
+        this.#scratch = bytes.length <= SCRATCH_LIMIT ? bytes : null;
+        this.#encoding = false;
       }
     }
-  }
-  function decode(input) {
-    const BYTES = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
-    if (!BYTES || BYTES.length > maxBytes) {
+  };
+  #decode = (input) => {
+    const OWNER = this;
+    const BYTES2 = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
+    if (!BYTES2 || BYTES2.length > this.#maxBytes) {
       throw new RangeError("Invalid codec bytes");
     }
     let result;
-    if (format === "json") {
-      result = normalize(JSON.parse(decodeText(BYTES)));
+    if (this.#format === "json") {
+      result = this.#normalize(JSON.parse(this.#decodeText(BYTES2)));
     } else {
       let need = function(n) {
-        if (n > BYTES.length - offset) {
+        if (n > BYTES2.length - offset) {
           throw new RangeError("Truncated codec bytes");
         }
       }, byte = function() {
         need(1);
-        return BYTES[offset++];
+        return BYTES2[offset++];
       }, length = function() {
         need(4);
         const N = VIEW.getUint32(offset, true);
@@ -2396,11 +2496,11 @@ function createValueCodec({
       }, raw = function() {
         const N = length();
         need(N);
-        const DATA = BYTES.subarray(offset, offset + N);
+        const DATA = BYTES2.subarray(offset, offset + N);
         offset += N;
         return DATA;
       }, read = function(depth = 0) {
-        if (depth > maxDepth || ++entries > maxEntries) {
+        if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
           throw new RangeError("Value codec budget exceeded");
         }
         const TAG2 = byte();
@@ -2449,7 +2549,7 @@ function createValueCodec({
           throw new TypeError("Invalid integer");
         }
         if (TAG2 === 4) {
-          const VALUE = decodeText(raw());
+          const VALUE = OWNER.#decodeText(raw());
           if (STRING_SET.has(VALUE)) {
             throw new TypeError("Noncanonical repeated string");
           }
@@ -2469,8 +2569,8 @@ function createValueCodec({
           const COUNT = length();
           need(COUNT * SIZE);
           if (LITTLE_ENDIAN) {
-            const START = BYTES.byteOffset + offset;
-            const ARRAY2 = new TYPE2(BYTES.buffer.slice(START, START + COUNT * SIZE));
+            const START = BYTES2.byteOffset + offset;
+            const ARRAY2 = new TYPE2(BYTES2.buffer.slice(START, START + COUNT * SIZE));
             if (KIND >= FLOAT_KIND_START) {
               for (let i = 0; i < COUNT; i++) {
                 const ELEMENT = ARRAY2[i];
@@ -2497,7 +2597,7 @@ function createValueCodec({
           throw new TypeError("Invalid codec tag");
         }
         const N = length();
-        if (N > maxEntries - entries) {
+        if (N > OWNER.#maxEntries - entries) {
           throw new RangeError("Value codec budget exceeded");
         }
         if (TAG2 === 5) {
@@ -2531,36 +2631,162 @@ function createValueCodec({
       let offset = 0;
       let entries = 0;
       const STRINGS = [], STRING_SET = /* @__PURE__ */ new Set();
-      const VIEW = new DataView(BYTES.buffer, BYTES.byteOffset, BYTES.byteLength);
+      const VIEW = new DataView(BYTES2.buffer, BYTES2.byteOffset, BYTES2.byteLength);
       if (byte() !== 82 || byte() !== 86 || byte() !== 1) {
         throw new TypeError("Invalid codec header");
       }
       result = read();
-      if (offset !== BYTES.length) {
+      if (offset !== BYTES2.length) {
         throw new TypeError("Trailing codec bytes");
       }
     }
-    if (format === "json") {
-      const CANONICAL = encode(result);
-      if (CANONICAL.length !== BYTES.length || CANONICAL.some((v, i) => v !== BYTES[i])) {
+    if (this.#format === "json") {
+      const CANONICAL = this.#encode(result);
+      if (CANONICAL.length !== BYTES2.length || CANONICAL.some((v, i) => v !== BYTES2[i])) {
         throw new TypeError("Noncanonical codec bytes");
       }
     }
     return result;
-  }
-  return Object.freeze({
-    format,
-    encode,
-    encodeInto,
-    decode
-  });
-}
+  };
+};
 var BINARY_CODEC = createValueCodec();
 var JSON_CODEC = createValueCodec({
   format: "json"
 });
 
+// modules/_rollback-shared/replay-changes.js
+var ReplayChanges = class {
+  /**
+   * 확정 입력이 바뀐 지점만 읽습니다. 원본이 잘리거나 손상되면 프레임을 만들기 전에 중단합니다.
+   * @param {{inputChanges: Uint8Array, inputSize: number, players: unknown[], tick: number}} segment
+   */
+  static *replayChanges({ inputChanges, inputSize, players, tick }) {
+    if (!(inputChanges instanceof Uint8Array) || !Number.isSafeInteger(inputSize) || inputSize < 0 || !Array.isArray(players) || !players.length || !Number.isSafeInteger(tick) || tick < 0) {
+      throw new Error("replay segment");
+    }
+    let at = 0;
+    let next = 0;
+    while (at < inputChanges.length) {
+      for (let shift = 0; ; shift += 7) {
+        if (at >= inputChanges.length || shift > 49) {
+          throw new Error("replay delta");
+        }
+        const B = inputChanges[at++];
+        next += (B & 127) * 2 ** shift;
+        if (B < 128) {
+          break;
+        }
+      }
+      const PLAYER = inputChanges[at++];
+      if (next >= tick || PLAYER === void 0 || PLAYER >= players.length || at + inputSize > inputChanges.length) {
+        throw new Error("replay input changes");
+      }
+      yield { tick: next, player: PLAYER, input: inputChanges.slice(at, at + inputSize) };
+      at += inputSize;
+    }
+  }
+};
+var REPLAY_CHANGES = ReplayChanges.replayChanges;
+
 // modules/_rollback-shared/protocol.js
+var RollbackSharedProtocol = class _RollbackSharedProtocol {
+  /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
+  static beginPacket(type, sequence, tag = 0) {
+    const W = PACKET_WRITER.reset();
+    W.u32(MAGIC);
+    W.u8(PROTOCOL_VERSION);
+    W.u8(type);
+    W.u16(tag);
+    W.u32(sequence);
+    return W;
+  }
+  static frameEqual(a, b) {
+    if (!EQUAL_BYTES(a.input, b.input) || a.commands.length !== b.commands.length) {
+      return false;
+    }
+    for (let i = 0; i < a.commands.length; i++) {
+      if (a.commands[i].sequence !== b.commands[i].sequence || !EQUAL_BYTES(a.commands[i].payload, b.commands[i].payload)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  static copyFrame(frame) {
+    return {
+      input: frame.input.slice(),
+      commands: frame.commands.map((c) => ({
+        ...c,
+        payload: c.payload.slice()
+      }))
+    };
+  }
+  // Every live, recovery, replay and diagnostic execution crosses this same boundary.
+  // 호출자는 매번 새 context 리터럴을 넘기므로 inputs 자리에 소유 복사본을 넣어 그대로 넘깁니다.
+  // 어댑터가 받는 frame·command는 항상 새 복사본입니다(키 순서: input, commands, playerId, predicted).
+  static runSimulationFrame(adapter, context) {
+    const SOURCE = context.inputs, INPUTS = new Array(SOURCE.length);
+    for (let i = 0; i < SOURCE.length; i++) {
+      const FRAME = SOURCE[i];
+      INPUTS[i] = {
+        input: FRAME.input.slice(),
+        commands: _RollbackSharedProtocol.copyCommands(FRAME.commands),
+        playerId: FRAME.playerId,
+        predicted: !!FRAME.predicted
+      };
+    }
+    context.inputs = INPUTS;
+    return adapter.step(context);
+  }
+  static copyCommands(commands) {
+    const OUT = new Array(commands.length);
+    for (let i = 0; i < commands.length; i++) {
+      OUT[i] = {
+        ...commands[i],
+        payload: commands[i].payload.slice()
+      };
+    }
+    return OUT;
+  }
+  static decodeReplayFrames({ inputChanges, commands, players, inputSize, tick }) {
+    const CURRENT = players.map(() => null);
+    const FRAMES = [];
+    const CHANGES = REPLAY_CHANGES({ inputChanges: BYTES(inputChanges), players, inputSize, tick });
+    const READ = () => CHANGES.next().value;
+    let pending = READ();
+    let c = 0;
+    for (let t = 0; t < tick; t++) {
+      while (pending && pending.tick === t) {
+        CURRENT[pending.player] = pending.input;
+        pending = READ();
+      }
+      if (CURRENT.some((x) => !x)) {
+        throw new Error("replay input changes");
+      }
+      const INPUTS = players.map((playerId, i) => ({
+        playerId,
+        input: CURRENT[i],
+        commands: [],
+        predicted: false
+      }));
+      for (; c < commands.length && commands[c].tick === t; c++) {
+        const { tick: OMITTED_TICK, playerId: PLAYER_ID, ...COMMAND } = commands[c];
+        COMMAND.payload = BYTES(COMMAND.payload);
+        INPUTS[players.indexOf(PLAYER_ID)].commands.push(COMMAND);
+      }
+      FRAMES.push({ tick: t, inputs: INPUTS });
+    }
+    if (pending || c !== commands.length) {
+      throw new Error("replay input changes");
+    }
+    return FRAMES;
+  }
+};
+var BEGIN_PACKET = RollbackSharedProtocol.beginPacket;
+var FRAME_EQUAL = RollbackSharedProtocol.frameEqual;
+var COPY_FRAME = RollbackSharedProtocol.copyFrame;
+var RUN_SIMULATION_FRAME = RollbackSharedProtocol.runSimulationFrame;
+var DECODE_REPLAY_FRAMES = RollbackSharedProtocol.decodeReplayFrames;
+var PROTOCOL_VERSION = 3;
 var CHUNK_SIZE = 16384;
 var MAX_TICK = 2147483646;
 var DEFAULTS = {
@@ -2624,6 +2850,7 @@ var ENCODER = new TextEncoder();
 var DECODER = new TextDecoder("utf-8", {
   fatal: true
 });
+var MAGIC = 827015762;
 var TYPE = Object.freeze({
   HELLO: 1,
   INPUT: 2,
@@ -2684,51 +2911,21 @@ var Writer = class {
   }
 };
 var PACKET_WRITER = new Writer();
-function copyFrame(frame) {
-  return {
-    input: frame.input.slice(),
-    commands: frame.commands.map((c) => ({
-      ...c,
-      payload: c.payload.slice()
-    }))
-  };
-}
-function runSimulationFrame(adapter, context) {
-  const SOURCE = context.inputs, INPUTS = new Array(SOURCE.length);
-  for (let i = 0; i < SOURCE.length; i++) {
-    const FRAME = SOURCE[i];
-    INPUTS[i] = {
-      input: FRAME.input.slice(),
-      commands: copyCommands(FRAME.commands),
-      playerId: FRAME.playerId,
-      predicted: !!FRAME.predicted
-    };
-  }
-  context.inputs = INPUTS;
-  return adapter.step(context);
-}
-function copyCommands(commands) {
-  const OUT = new Array(commands.length);
-  for (let i = 0; i < commands.length; i++) {
-    OUT[i] = {
-      ...commands[i],
-      payload: commands[i].payload.slice()
-    };
-  }
-  return OUT;
-}
 
 // modules/_rollback-shared/history.js
-function assertStateBudget(next, maxBytes, snapshotBytes) {
-  if (next > maxBytes) {
-    throw Object.assign(new RangeError("state history byte budget"), {
-      code: "history-capacity",
-      requiredBytes: next,
-      maxHistoryBytes: maxBytes,
-      snapshotBytes
-    });
+var History = class {
+  static assertStateBudget(next, maxBytes, snapshotBytes) {
+    if (next > maxBytes) {
+      throw Object.assign(new RangeError("state history byte budget"), {
+        code: "history-capacity",
+        requiredBytes: next,
+        maxHistoryBytes: maxBytes,
+        snapshotBytes
+      });
+    }
   }
-}
+};
+var ASSERT_STATE_BUDGET = History.assertStateBudget;
 var StateHistory = class {
   constructor(size, maxBytes = 64 * 1024 * 1024) {
     this.slots = new Array(size);
@@ -2742,12 +2939,12 @@ var StateHistory = class {
   }
   put(state) {
     const I = state.tick % this.size, NEXT = this.byteLength - (this.slots[I]?.bytes.length ?? 0) + state.bytes.length;
-    assertStateBudget(NEXT, this.maxBytes, state.bytes.length);
+    History.assertStateBudget(NEXT, this.maxBytes, state.bytes.length);
     this.slots[I] = state;
     this.byteLength = NEXT;
   }
-  putCopy(tick, bytes2) {
-    this.put({ tick, bytes: Uint8Array.from(bytes2) });
+  putCopy(tick, bytes) {
+    this.put({ tick, bytes: Uint8Array.from(bytes) });
   }
   discardBefore(tick) {
     for (let i = 0; i < this.size; i++) {
@@ -2768,6 +2965,97 @@ var StateHistory = class {
 };
 
 // modules/deterministic/synctest.js
+var Synctest = class _Synctest {
+  static createSyncTestSession(options) {
+    return new SyncTestSession(options);
+  }
+  static beginSyncTestBatch(frames, options) {
+    if (!Array.isArray(frames)) {
+      throw new TypeError("frames");
+    }
+    return {
+      initial: SAVE_SNAPSHOT(options.adapter, new ByteBuffer()).slice(),
+      session: _Synctest.createSyncTestSession(options)
+    };
+  }
+  static advanceSyncTestBatch(session, frame) {
+    if (frame.tick !== session.tick) {
+      throw new TypeError("non-contiguous test frames");
+    }
+    session.advance(frame.inputs);
+  }
+  static syncTestBatchResult(session) {
+    return {
+      tick: session.tick,
+      checkedTicks: session.checkedTicks,
+      resimulatedTicks: session.resimulatedTicks,
+      hash: session.getStateHash(),
+      metrics: session.metrics
+    };
+  }
+  static syncTestBatchFailure(session, error) {
+    const FAILURE = error instanceof Error ? error : new Error(String(error));
+    session.failure ??= FAILURE;
+    FAILURE.syncTestMetrics = session.metrics;
+    return FAILURE;
+  }
+  static checkSyncTestAbort(signal) {
+    if (signal?.aborted) {
+      if (signal.reason instanceof Error) {
+        throw signal.reason;
+      }
+      const ERROR = new Error(signal.reason === void 0 ? "Synctest aborted" : String(signal.reason));
+      ERROR.name = "AbortError";
+      throw ERROR;
+    }
+  }
+  /** Batch check. Restores the caller's initial serialized state on completion/failure. */
+  static runSyncTest({ frames, ...options } = {}) {
+    const { initial: INITIAL, session: SESSION } = _Synctest.beginSyncTestBatch(frames, options);
+    try {
+      for (const FRAME of frames) {
+        _Synctest.advanceSyncTestBatch(SESSION, FRAME);
+      }
+      return _Synctest.syncTestBatchResult(SESSION);
+    } catch (error) {
+      throw _Synctest.syncTestBatchFailure(SESSION, error);
+    } finally {
+      SESSION.close();
+      options.adapter.load(INITIAL);
+    }
+  }
+  /** Cooperative batch check using the same session and frame boundary as the synchronous API. */
+  static async runSyncTestAsync({
+    frames,
+    yieldControl = () => new Promise((resolve) => setTimeout(resolve, 0)),
+    signal,
+    ...options
+  } = {}) {
+    if (typeof yieldControl !== "function") {
+      throw new TypeError("yieldControl");
+    }
+    const { initial: INITIAL, session: SESSION } = _Synctest.beginSyncTestBatch(frames, options);
+    try {
+      _Synctest.checkSyncTestAbort(signal);
+      for (const FRAME of frames) {
+        await yieldControl();
+        _Synctest.checkSyncTestAbort(signal);
+        _Synctest.advanceSyncTestBatch(SESSION, FRAME);
+        await yieldControl();
+        _Synctest.checkSyncTestAbort(signal);
+      }
+      return _Synctest.syncTestBatchResult(SESSION);
+    } catch (error) {
+      throw _Synctest.syncTestBatchFailure(SESSION, error);
+    } finally {
+      SESSION.close();
+      options.adapter.load(INITIAL);
+    }
+  }
+};
+var CREATE_SYNC_TEST_SESSION = Synctest.createSyncTestSession;
+var RUN_SYNC_TEST = Synctest.runSyncTest;
+var RUN_SYNC_TEST_ASYNC = Synctest.runSyncTestAsync;
 var DeterminismError = class extends Error {
   constructor({ tick, checkpointTick, expected, actual, inputs }) {
     let offset = 0;
@@ -2780,20 +3068,17 @@ var DeterminismError = class extends Error {
     this.tick = tick;
     this.checkpointTick = checkpointTick;
     this.firstDifference = offset;
-    this.expectedHash = hashBytes(expected);
-    this.actualHash = hashBytes(actual);
+    this.expectedHash = HASH_BYTES(expected);
+    this.actualHash = HASH_BYTES(actual);
     this.expectedState = expected.slice();
     this.actualState = actual.slice();
     this.inputs = inputs.map((frame) => ({
-      ...copyFrame(frame),
+      ...COPY_FRAME(frame),
       playerId: frame.playerId,
       predicted: false
     }));
   }
 };
-function createSyncTestSession(options) {
-  return new SyncTestSession(options);
-}
 var SyncTestSession = class {
   constructor({
     adapter,
@@ -2823,13 +3108,13 @@ var SyncTestSession = class {
     };
     this.adapter = adapter;
     this.players = Object.freeze([...players].sort(COMPARE_IDS));
-    this.inputSize = integer(inputSize, "inputSize", 1, 1024);
-    this.tickRate = integer(tickRate, "tickRate", 1, 240);
-    this.checkDistance = integer(checkDistance, "checkDistance", 1, 256);
-    this._tick = integer(initialTick, "initialTick", 0, MAX_TICK);
+    this.inputSize = INTEGER(inputSize, "inputSize", 1, 1024);
+    this.tickRate = INTEGER(tickRate, "tickRate", 1, 240);
+    this.checkDistance = INTEGER(checkDistance, "checkDistance", 1, 256);
+    this._tick = INTEGER(initialTick, "initialTick", 0, MAX_TICK);
     this.initialTick = this.tick;
-    this.maxSnapshotBytes = integer(maxSnapshotBytes, "maxSnapshotBytes", 1, 64 * 1024 * 1024);
-    integer(maxHistoryBytes, "maxHistoryBytes", 1, 2147483647);
+    this.maxSnapshotBytes = INTEGER(maxSnapshotBytes, "maxSnapshotBytes", 1, 64 * 1024 * 1024);
+    INTEGER(maxHistoryBytes, "maxHistoryBytes", 1, 2147483647);
     this._history = new StateHistory(checkDistance + 1, maxHistoryBytes);
     this._frames = /* @__PURE__ */ new Map();
     this.failure = null;
@@ -2882,7 +3167,7 @@ var SyncTestSession = class {
   }
   _save() {
     this._snapshotBuffer ??= new ByteBuffer();
-    const VALUE = saveSnapshot(this.adapter, this._snapshotBuffer).slice();
+    const VALUE = SAVE_SNAPSHOT(this.adapter, this._snapshotBuffer).slice();
     if (!VALUE.length || VALUE.length > this.maxSnapshotBytes) {
       throw new RangeError("snapshot size");
     }
@@ -2894,7 +3179,7 @@ var SyncTestSession = class {
     }
     const ORDERED = [...inputs].sort((a, b) => COMPARE_IDS(a.playerId, b.playerId));
     return ORDERED.map((frame, index) => {
-      if (frame.playerId !== this.players[index] || bytes(frame.input).length !== this.inputSize) {
+      if (frame.playerId !== this.players[index] || BYTES(frame.input).length !== this.inputSize) {
         throw new TypeError("player/inputSize");
       }
       const COMMANDS = frame.commands ?? [];
@@ -2904,19 +3189,19 @@ var SyncTestSession = class {
       const SORTED = [...COMMANDS].sort((a, b) => a.sequence - b.sequence);
       let previous = 0;
       for (const COMMAND of SORTED) {
-        integer(COMMAND.sequence, "command sequence", 1);
+        INTEGER(COMMAND.sequence, "command sequence", 1);
         if (COMMAND.sequence <= previous || COMMAND.executeTick !== this.tick) {
           throw new TypeError("command ordering/executeTick");
         }
-        const PAYLOAD = bytes(COMMAND.payload);
+        const PAYLOAD = BYTES(COMMAND.payload);
         if (!PAYLOAD.length || PAYLOAD.length > 15360) {
           throw new RangeError("command payload");
         }
         previous = COMMAND.sequence;
       }
       return {
-        ...copyFrame({
-          input: bytes(frame.input),
+        ...COPY_FRAME({
+          input: BYTES(frame.input),
           commands: SORTED
         }),
         playerId: frame.playerId,
@@ -2931,13 +3216,13 @@ var SyncTestSession = class {
     if (this.failure) {
       throw this.failure;
     }
-    integer(this.tick + 1, "tick limit", 0, MAX_TICK);
+    INTEGER(this.tick + 1, "tick limit", 0, MAX_TICK);
     const FRAMES = this._inputs(inputs), BEFORE = this._history.get(this.tick), FRAME_TICK = this.tick;
     let forward = BEFORE.bytes;
     const STARTED = this._now();
     let replayStarted;
     try {
-      runSimulationFrame(this.adapter, {
+      RUN_SIMULATION_FRAME(this.adapter, {
         tick: FRAME_TICK,
         tickRate: this.tickRate,
         inputs: FRAMES,
@@ -2958,7 +3243,7 @@ var SyncTestSession = class {
       this.adapter.load(this._history.get(FROM).bytes.slice());
       for (let tick = FROM; tick < this.tick; tick++) {
         const INPUT = this._frames.get(tick);
-        runSimulationFrame(this.adapter, {
+        RUN_SIMULATION_FRAME(this.adapter, {
           tick,
           tickRate: this.tickRate,
           inputs: INPUT,
@@ -2967,7 +3252,7 @@ var SyncTestSession = class {
         });
         const ACTUAL = this._save(), EXPECTED = this._history.get(tick + 1).bytes;
         this.resimulatedTicks++;
-        if (!equalBytes(ACTUAL, EXPECTED)) {
+        if (!EQUAL_BYTES(ACTUAL, EXPECTED)) {
           throw new DeterminismError({
             tick: tick + 1,
             checkpointTick: FROM,
@@ -3018,7 +3303,7 @@ var SyncTestSession = class {
       return void 0;
     }
     if (STATE.hash === void 0) {
-      STATE.hash = hashBytes(STATE.bytes);
+      STATE.hash = HASH_BYTES(STATE.bytes);
     }
     return STATE.hash;
   }
@@ -3029,123 +3314,98 @@ var SyncTestSession = class {
     this._history.byteLength = 0;
   }
 };
-function beginSyncTestBatch(frames, options) {
-  if (!Array.isArray(frames)) {
-    throw new TypeError("frames");
-  }
-  return {
-    initial: saveSnapshot(options.adapter, new ByteBuffer()).slice(),
-    session: createSyncTestSession(options)
-  };
-}
-function advanceSyncTestBatch(session, frame) {
-  if (frame.tick !== session.tick) {
-    throw new TypeError("non-contiguous test frames");
-  }
-  session.advance(frame.inputs);
-}
-function syncTestBatchResult(session) {
-  return {
-    tick: session.tick,
-    checkedTicks: session.checkedTicks,
-    resimulatedTicks: session.resimulatedTicks,
-    hash: session.getStateHash(),
-    metrics: session.metrics
-  };
-}
-function syncTestBatchFailure(session, error) {
-  const FAILURE = error instanceof Error ? error : new Error(String(error));
-  session.failure ??= FAILURE;
-  FAILURE.syncTestMetrics = session.metrics;
-  return FAILURE;
-}
-function checkSyncTestAbort(signal) {
-  if (signal?.aborted) {
-    if (signal.reason instanceof Error) {
-      throw signal.reason;
-    }
-    const ERROR = new Error(signal.reason === void 0 ? "Synctest aborted" : String(signal.reason));
-    ERROR.name = "AbortError";
-    throw ERROR;
-  }
-}
-function runSyncTest({ frames, ...options } = {}) {
-  const { initial: INITIAL, session: SESSION } = beginSyncTestBatch(frames, options);
-  try {
-    for (const FRAME of frames) {
-      advanceSyncTestBatch(SESSION, FRAME);
-    }
-    return syncTestBatchResult(SESSION);
-  } catch (error) {
-    throw syncTestBatchFailure(SESSION, error);
-  } finally {
-    SESSION.close();
-    options.adapter.load(INITIAL);
-  }
-}
-async function runSyncTestAsync({
-  frames,
-  yieldControl = () => new Promise((resolve) => setTimeout(resolve, 0)),
-  signal,
-  ...options
-} = {}) {
-  if (typeof yieldControl !== "function") {
-    throw new TypeError("yieldControl");
-  }
-  const { initial: INITIAL, session: SESSION } = beginSyncTestBatch(frames, options);
-  try {
-    checkSyncTestAbort(signal);
-    for (const FRAME of frames) {
-      await yieldControl();
-      checkSyncTestAbort(signal);
-      advanceSyncTestBatch(SESSION, FRAME);
-      await yieldControl();
-      checkSyncTestAbort(signal);
-    }
-    return syncTestBatchResult(SESSION);
-  } catch (error) {
-    throw syncTestBatchFailure(SESSION, error);
-  } finally {
-    SESSION.close();
-    options.adapter.load(INITIAL);
-  }
-}
 
 // modules/deterministic/tick-time.js
+var TickTimeRules = class {
+  static positiveMs(ms, name) {
+    if (!Number.isSafeInteger(ms) || ms <= 0) {
+      throw new RangeError(`${name} must be a positive integer ms`);
+    }
+    return ms;
+  }
+  static nonNegativeMs(ms, name) {
+    if (!Number.isSafeInteger(ms) || ms < 0) {
+      throw new RangeError(`${name} must be a non-negative integer ms`);
+    }
+    return ms;
+  }
+  static counter(value, name) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new RangeError(`${name} must be a non-negative safe integer`);
+    }
+    return value;
+  }
+};
 var STEP = 1e3;
-function positiveMs(ms, name) {
-  if (!Number.isSafeInteger(ms) || ms <= 0) {
-    throw new RangeError(`${name} must be a positive integer ms`);
-  }
-  return ms;
+function tickTime(...args) {
+  return new TickTime().open(...args);
 }
-function nonNegativeMs(ms, name) {
-  if (!Number.isSafeInteger(ms) || ms < 0) {
-    throw new RangeError(`${name} must be a non-negative integer ms`);
+var TickTime = class {
+  #tickRate;
+  open({ tickRate } = {}) {
+    this.#tickRate = tickRate;
+    if (!Number.isSafeInteger(this.#tickRate) || this.#tickRate <= 0) {
+      throw new RangeError("tickRate must be a positive integer");
+    }
+    return Object.freeze({
+      tickRate: this.#tickRate,
+      /** 한 틱의 ms(1000 / tickRate, 소수 가능). 표시·보간 전용이며 시뮬레이션 판정에 쓰지 않습니다. */
+      stepMs: STEP / this.#tickRate,
+      /**
+       * 주기 누적값을 한 틱 진행하고 새 누적값을 돌려줍니다. 이번 틱에 주기가 n번 들어가면 `fn(arg)`를 n번 부릅니다.
+       * 처음 누적값은 0이고, 0에서 시작하면 첫 실행은 periodMs가 지난 첫 틱입니다.
+       */
+      every: this.#everyAction,
+      /** `every`와 같은 누적값을 돌려주되 이번 틱에 여러 번 들어가도 `fn(arg)`는 한 번만 부릅니다(최신 상태만 필요한 갱신). */
+      everyOnce: this.#everyOnce,
+      /** 이번 틱에 주기가 몇 번 들어가는지. 같은 틱의 `every(acc, periodMs)`보다 먼저 부릅니다. */
+      fires: this.#fires,
+      /**
+       * 조건이 맞을 때만 쓰는 쿨다운(게이지)을 한 틱 채웁니다. `charged`면 쓸 수 있고, 쓰면 `spend`가 주기만큼 빼며
+       * **넘친 시간은 다음 쿨다운으로 이월**합니다. 틱 경계 때문에 쿨다운이 늘 올림되는 것(650ms가 700ms가 되는 것)을 막아
+       * 평균 주기가 periodMs로 유지됩니다. 오래 기다려도 쌓이는 이월은 한 틱 미만으로 제한됩니다(몰아서 쓰는 일이 없음).
+       * 처음 값은 0이고, 0에서 시작하면 periodMs가 지난 첫 틱에 `charged`가 됩니다.
+       */
+      charge: this.#charge,
+      /** `charge`한 값이 한 주기 이상인지(쓸 수 있는지). */
+      charged: this.#charged,
+      /** 한 주기를 쓰고 남은 값(이월)을 돌려줍니다. 아직 `charged`가 아니면 RangeError입니다. */
+      spend: this.#spend,
+      /** 지속·지연·쿨다운을 시작한 "남은 시간" 값. 0ms는 이미 끝난 값(0)입니다. */
+      start: this.#start,
+      /**
+       * 남은 시간을 한 틱 줄입니다(0에서 멈춤). 이번 틱에 0이 되면 `fn(arg)`를 한 번 부릅니다.
+       * 끝난 값(0)은 그대로 0이라 매 틱 불러도 됩니다. 넘친 부분은 버립니다(반복 주기는 `every`).
+       */
+      advance: this.#advance,
+      /** 끝났거나 시작하지 않은 값인지(쿨다운이면 "다시 쓸 수 있음"). */
+      done: this.#done,
+      /** 남은 ms(소수 가능). 표시 전용. */
+      remainingMs: this.#remainingMs,
+      /** 시작한 길이 `totalMs` 중 지난 ms(소수 가능, 0~totalMs). 표시 전용. */
+      elapsedMs: this.#elapsedMs,
+      /**
+       * ms를 덮는 최소 틱 개수(올림). 틱 개수를 요구하는 외부 API·프로토콜 경계에서 한 번만 씁니다.
+       * 0번 틱(시각 0)부터 세면 ms 시각을 지난 첫 틱 번호와 같습니다.
+       */
+      ceilTicks: this.#ceilTicks,
+      /** 틱 번호의 경과 ms(소수 가능). 표시 전용. */
+      tickToMs: this.#tickToMs
+    });
   }
-  return ms;
-}
-function counter(value, name) {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new RangeError(`${name} must be a non-negative safe integer`);
-  }
-  return value;
-}
-function tickTime({ tickRate } = {}) {
-  if (!Number.isSafeInteger(tickRate) || tickRate <= 0) {
-    throw new RangeError("tickRate must be a positive integer");
-  }
-  const UNITS = (ms, name) => {
-    const VALUE = ms * tickRate;
+  #units(ms, name) {
+    const VALUE = ms * this.#tickRate;
     if (!Number.isSafeInteger(VALUE)) {
       throw new RangeError(`${name} × tickRate exceeds the safe integer range`);
     }
     return VALUE;
-  };
-  const PERIOD = (ms) => UNITS(positiveMs(ms, "periodMs"), "periodMs");
-  const EVERY = (acc, periodMs, fn, arg, once) => {
-    const LIMIT = PERIOD(periodMs);
-    const SUM = counter(acc, "accumulator") + STEP;
+  }
+  #period(ms) {
+    return this.#units(TickTimeRules.positiveMs(ms, "periodMs"), "periodMs");
+  }
+  #every(acc, periodMs, fn, arg, once) {
+    const LIMIT = this.#period(periodMs);
+    const SUM = TickTimeRules.counter(acc, "accumulator") + STEP;
     if (SUM < LIMIT) {
       return SUM;
     }
@@ -3155,269 +3415,257 @@ function tickTime({ tickRate } = {}) {
       fn(arg);
     }
     return SUM - COUNT * LIMIT;
+  }
+  #everyAction = (acc, periodMs, fn, arg) => this.#every(acc, periodMs, fn, arg, false);
+  #everyOnce = (acc, periodMs, fn, arg) => this.#every(acc, periodMs, fn, arg, true);
+  #fires = (acc, periodMs) => Math.floor((TickTimeRules.counter(acc, "accumulator") + STEP) / this.#period(periodMs));
+  #charge = (acc, periodMs) => Math.min(TickTimeRules.counter(acc, "accumulator") + STEP, this.#period(periodMs) + STEP - 1);
+  #charged = (acc, periodMs) => TickTimeRules.counter(acc, "accumulator") >= this.#period(periodMs);
+  #spend = (acc, periodMs) => {
+    const LIMIT = this.#period(periodMs);
+    if (TickTimeRules.counter(acc, "accumulator") < LIMIT) {
+      throw new RangeError("accumulator is not charged");
+    }
+    return acc - LIMIT;
   };
-  return Object.freeze({
-    tickRate,
-    /** 한 틱의 ms(1000 / tickRate, 소수 가능). 표시·보간 전용이며 시뮬레이션 판정에 쓰지 않습니다. */
-    stepMs: STEP / tickRate,
-    /**
-     * 주기 누적값을 한 틱 진행하고 새 누적값을 돌려줍니다. 이번 틱에 주기가 n번 들어가면 `fn(arg)`를 n번 부릅니다.
-     * 처음 누적값은 0이고, 0에서 시작하면 첫 실행은 periodMs가 지난 첫 틱입니다.
-     */
-    every: (acc, periodMs, fn, arg) => EVERY(acc, periodMs, fn, arg, false),
-    /** `every`와 같은 누적값을 돌려주되 이번 틱에 여러 번 들어가도 `fn(arg)`는 한 번만 부릅니다(최신 상태만 필요한 갱신). */
-    everyOnce: (acc, periodMs, fn, arg) => EVERY(acc, periodMs, fn, arg, true),
-    /** 이번 틱에 주기가 몇 번 들어가는지. 같은 틱의 `every(acc, periodMs)`보다 먼저 부릅니다. */
-    fires: (acc, periodMs) => Math.floor((counter(acc, "accumulator") + STEP) / PERIOD(periodMs)),
-    /**
-     * 조건이 맞을 때만 쓰는 쿨다운(게이지)을 한 틱 채웁니다. `charged`면 쓸 수 있고, 쓰면 `spend`가 주기만큼 빼며
-     * **넘친 시간은 다음 쿨다운으로 이월**합니다. 틱 경계 때문에 쿨다운이 늘 올림되는 것(650ms가 700ms가 되는 것)을 막아
-     * 평균 주기가 periodMs로 유지됩니다. 오래 기다려도 쌓이는 이월은 한 틱 미만으로 제한됩니다(몰아서 쓰는 일이 없음).
-     * 처음 값은 0이고, 0에서 시작하면 periodMs가 지난 첫 틱에 `charged`가 됩니다.
-     */
-    charge: (acc, periodMs) => Math.min(counter(acc, "accumulator") + STEP, PERIOD(periodMs) + STEP - 1),
-    /** `charge`한 값이 한 주기 이상인지(쓸 수 있는지). */
-    charged: (acc, periodMs) => counter(acc, "accumulator") >= PERIOD(periodMs),
-    /** 한 주기를 쓰고 남은 값(이월)을 돌려줍니다. 아직 `charged`가 아니면 RangeError입니다. */
-    spend: (acc, periodMs) => {
-      const LIMIT = PERIOD(periodMs);
-      if (counter(acc, "accumulator") < LIMIT) {
-        throw new RangeError("accumulator is not charged");
-      }
-      return acc - LIMIT;
-    },
-    /** 지속·지연·쿨다운을 시작한 "남은 시간" 값. 0ms는 이미 끝난 값(0)입니다. */
-    start: (ms) => UNITS(nonNegativeMs(ms, "ms"), "ms"),
-    /**
-     * 남은 시간을 한 틱 줄입니다(0에서 멈춤). 이번 틱에 0이 되면 `fn(arg)`를 한 번 부릅니다.
-     * 끝난 값(0)은 그대로 0이라 매 틱 불러도 됩니다. 넘친 부분은 버립니다(반복 주기는 `every`).
-     */
-    advance: (remaining, fn, arg) => {
-      if (counter(remaining, "remaining") === 0) {
-        return 0;
-      }
-      if (remaining > STEP) {
-        return remaining - STEP;
-      }
-      if (fn) {
-        fn(arg);
-      }
+  #start = (ms) => this.#units(TickTimeRules.nonNegativeMs(ms, "ms"), "ms");
+  #advance = (remaining, fn, arg) => {
+    if (TickTimeRules.counter(remaining, "remaining") === 0) {
       return 0;
-    },
-    /** 끝났거나 시작하지 않은 값인지(쿨다운이면 "다시 쓸 수 있음"). */
-    done: (remaining) => counter(remaining, "remaining") === 0,
-    /** 남은 ms(소수 가능). 표시 전용. */
-    remainingMs: (remaining) => counter(remaining, "remaining") / tickRate,
-    /** 시작한 길이 `totalMs` 중 지난 ms(소수 가능, 0~totalMs). 표시 전용. */
-    elapsedMs: (remaining, totalMs) => Math.max(0, nonNegativeMs(totalMs, "totalMs") - counter(remaining, "remaining") / tickRate),
-    /**
-     * ms를 덮는 최소 틱 개수(올림). 틱 개수를 요구하는 외부 API·프로토콜 경계에서 한 번만 씁니다.
-     * 0번 틱(시각 0)부터 세면 ms 시각을 지난 첫 틱 번호와 같습니다.
-     */
-    ceilTicks: (ms) => {
-      const VALUE = UNITS(nonNegativeMs(ms, "ms"), "ms");
-      const REST = VALUE % STEP;
-      return (VALUE - REST) / STEP + (REST === 0 ? 0 : 1);
-    },
-    /** 틱 번호의 경과 ms(소수 가능). 표시 전용. */
-    tickToMs: (tick) => counter(tick, "tick") * STEP / tickRate
-  });
-}
+    }
+    if (remaining > STEP) {
+      return remaining - STEP;
+    }
+    if (fn) {
+      fn(arg);
+    }
+    return 0;
+  };
+  #done = (remaining) => TickTimeRules.counter(remaining, "remaining") === 0;
+  #remainingMs = (remaining) => TickTimeRules.counter(remaining, "remaining") / this.#tickRate;
+  #elapsedMs = (remaining, totalMs) => Math.max(
+    0,
+    TickTimeRules.nonNegativeMs(totalMs, "totalMs") - TickTimeRules.counter(remaining, "remaining") / this.#tickRate
+  );
+  #ceilTicks = (ms) => {
+    const VALUE = this.#units(TickTimeRules.nonNegativeMs(ms, "ms"), "ms");
+    const REST = VALUE % STEP;
+    return (VALUE - REST) / STEP + (REST === 0 ? 0 : 1);
+  };
+  #tickToMs = (tick) => TickTimeRules.counter(tick, "tick") * STEP / this.#tickRate;
+};
 
 // modules/deterministic/graph-codec.js
-var TAG = "$";
-function isPlainObject(value) {
-  if (!value || typeof value !== "object") {
-    return false;
+var GraphCodec = class _GraphCodec {
+  static isPlainObject(value) {
+    if (!value || typeof value !== "object") {
+      return false;
+    }
+    const PROTO = Object.getPrototypeOf(value);
+    return PROTO === Object.prototype || PROTO === null;
   }
-  const PROTO = Object.getPrototypeOf(value);
-  return PROTO === Object.prototype || PROTO === null;
-}
-function encodeStateGraph(root, { transform } = {}) {
-  const IDS = /* @__PURE__ */ new Map();
-  let nextId = 0;
-  function encode(value) {
-    if (value === void 0) {
-      return { [TAG]: "u" };
-    }
-    if (value === null || typeof value === "string" || typeof value === "boolean") {
-      return value;
-    }
-    if (typeof value === "number") {
-      if (Number.isFinite(value)) {
+  static encodeStateGraph(root, { transform } = {}) {
+    const IDS = /* @__PURE__ */ new Map();
+    let nextId = 0;
+    function encode(value) {
+      if (value === void 0) {
+        return { [TAG]: "u" };
+      }
+      if (value === null || typeof value === "string" || typeof value === "boolean") {
         return value;
       }
-      return { [TAG]: "n", v: Number.isNaN(value) ? "NaN" : value > 0 ? "Inf" : "-Inf" };
-    }
-    if (typeof value !== "object") {
-      throw new TypeError("State graph cannot encode " + typeof value);
-    }
-    const KNOWN = IDS.get(value);
-    if (KNOWN !== void 0) {
-      return { [TAG]: "r", id: KNOWN };
-    }
-    const ID = nextId++;
-    IDS.set(value, ID);
-    if (Array.isArray(value)) {
-      return { [TAG]: "a", id: ID, items: value.map(encode) };
-    }
-    if (value instanceof Map) {
-      return {
-        [TAG]: "m",
-        id: ID,
-        entries: Array.from(value, ([key, entry]) => [encode(key), encode(entry)])
-      };
-    }
-    if (value instanceof Set) {
-      return { [TAG]: "s", id: ID, items: Array.from(value, encode) };
-    }
-    if (!isPlainObject(value)) {
-      throw new TypeError("State graph only encodes plain objects, arrays, Maps, Sets");
-    }
-    const SOURCE = transform ? transform(value) : value;
-    const FIELDS = {};
-    for (const KEY of Object.keys(SOURCE).sort()) {
-      if (KEY === TAG) {
-        throw new TypeError('State graph field name "$" is reserved');
+      if (typeof value === "number") {
+        if (Number.isFinite(value)) {
+          return value;
+        }
+        return { [TAG]: "n", v: Number.isNaN(value) ? "NaN" : value > 0 ? "Inf" : "-Inf" };
       }
-      FIELDS[KEY] = encode(SOURCE[KEY]);
+      if (typeof value !== "object") {
+        throw new TypeError("State graph cannot encode " + typeof value);
+      }
+      const KNOWN = IDS.get(value);
+      if (KNOWN !== void 0) {
+        return { [TAG]: "r", id: KNOWN };
+      }
+      const ID = nextId++;
+      IDS.set(value, ID);
+      if (Array.isArray(value)) {
+        return { [TAG]: "a", id: ID, items: value.map(encode) };
+      }
+      if (value instanceof Map) {
+        return {
+          [TAG]: "m",
+          id: ID,
+          entries: Array.from(value, ([key, entry]) => [encode(key), encode(entry)])
+        };
+      }
+      if (value instanceof Set) {
+        return { [TAG]: "s", id: ID, items: Array.from(value, encode) };
+      }
+      if (!_GraphCodec.isPlainObject(value)) {
+        throw new TypeError("State graph only encodes plain objects, arrays, Maps, Sets");
+      }
+      const SOURCE = transform ? transform(value) : value;
+      const FIELDS = {};
+      for (const KEY of Object.keys(SOURCE).sort()) {
+        if (KEY === TAG) {
+          throw new TypeError('State graph field name "$" is reserved');
+        }
+        FIELDS[KEY] = encode(SOURCE[KEY]);
+      }
+      return { [TAG]: "o", id: ID, fields: FIELDS };
     }
-    return { [TAG]: "o", id: ID, fields: FIELDS };
+    return encode(root);
   }
-  return encode(root);
-}
-function decodeStateGraph(encoded) {
-  const NODES = /* @__PURE__ */ new Map();
-  function decode(value) {
-    if (value === null || typeof value !== "object") {
-      return value;
-    }
-    if (Array.isArray(value)) {
-      throw new TypeError("State graph arrays must be tagged");
-    }
-    const VALUE_TAG = value[TAG];
-    if (VALUE_TAG === void 0) {
-      const OUT = {};
-      for (const KEY of Object.keys(value)) {
-        OUT[KEY] = decode(value[KEY]);
+  static decodeStateGraph(encoded) {
+    const NODES = /* @__PURE__ */ new Map();
+    function decode(value) {
+      if (value === null || typeof value !== "object") {
+        return value;
       }
-      return OUT;
-    }
-    switch (VALUE_TAG) {
-      case "u":
-        return void 0;
-      case "n":
-        return value.v === "NaN" ? NaN : value.v === "Inf" ? Infinity : -Infinity;
-      case "r": {
-        if (!NODES.has(value.id)) {
-          throw new TypeError("State graph dangling reference");
-        }
-        return NODES.get(value.id);
+      if (Array.isArray(value)) {
+        throw new TypeError("State graph arrays must be tagged");
       }
-      case "a": {
-        const OUT = [];
-        NODES.set(value.id, OUT);
-        for (const ITEM of value.items) {
-          OUT.push(decode(ITEM));
-        }
-        return OUT;
-      }
-      case "m": {
-        const OUT = /* @__PURE__ */ new Map();
-        NODES.set(value.id, OUT);
-        for (const [KEY, ENTRY] of value.entries) {
-          OUT.set(decode(KEY), decode(ENTRY));
-        }
-        return OUT;
-      }
-      case "s": {
-        const OUT = /* @__PURE__ */ new Set();
-        NODES.set(value.id, OUT);
-        for (const ITEM of value.items) {
-          OUT.add(decode(ITEM));
-        }
-        return OUT;
-      }
-      case "o": {
+      const VALUE_TAG = value[TAG];
+      if (VALUE_TAG === void 0) {
         const OUT = {};
-        NODES.set(value.id, OUT);
-        for (const KEY of Object.keys(value.fields)) {
-          OUT[KEY] = decode(value.fields[KEY]);
+        for (const KEY of Object.keys(value)) {
+          OUT[KEY] = decode(value[KEY]);
         }
         return OUT;
       }
-      default:
-        throw new TypeError("State graph unknown tag " + VALUE_TAG);
+      switch (VALUE_TAG) {
+        case "u":
+          return void 0;
+        case "n":
+          return value.v === "NaN" ? NaN : value.v === "Inf" ? Infinity : -Infinity;
+        case "r": {
+          if (!NODES.has(value.id)) {
+            throw new TypeError("State graph dangling reference");
+          }
+          return NODES.get(value.id);
+        }
+        case "a": {
+          const OUT = [];
+          NODES.set(value.id, OUT);
+          for (const ITEM of value.items) {
+            OUT.push(decode(ITEM));
+          }
+          return OUT;
+        }
+        case "m": {
+          const OUT = /* @__PURE__ */ new Map();
+          NODES.set(value.id, OUT);
+          for (const [KEY, ENTRY] of value.entries) {
+            OUT.set(decode(KEY), decode(ENTRY));
+          }
+          return OUT;
+        }
+        case "s": {
+          const OUT = /* @__PURE__ */ new Set();
+          NODES.set(value.id, OUT);
+          for (const ITEM of value.items) {
+            OUT.add(decode(ITEM));
+          }
+          return OUT;
+        }
+        case "o": {
+          const OUT = {};
+          NODES.set(value.id, OUT);
+          for (const KEY of Object.keys(value.fields)) {
+            OUT[KEY] = decode(value.fields[KEY]);
+          }
+          return OUT;
+        }
+        default:
+          throw new TypeError("State graph unknown tag " + VALUE_TAG);
+      }
     }
+    return decode(encoded);
   }
-  return decode(encoded);
-}
-function stringifyStateGraph(root, options) {
-  return JSON.stringify(encodeStateGraph(root, options));
-}
-function parseStateGraph(text) {
-  return decodeStateGraph(JSON.parse(text));
-}
+  // 정규 JSON: 정렬된 키와 안정적인 노드 id 덕에 같은 상태는 클라이언트마다
+  // 같은 문자열이 됩니다. 디싱크 해시 입력으로 씁니다.
+  static stringifyStateGraph(root, options) {
+    return JSON.stringify(_GraphCodec.encodeStateGraph(root, options));
+  }
+  static parseStateGraph(text) {
+    return _GraphCodec.decodeStateGraph(JSON.parse(text));
+  }
+};
+var ENCODE_STATE_GRAPH = GraphCodec.encodeStateGraph;
+var DECODE_STATE_GRAPH = GraphCodec.decodeStateGraph;
+var STRINGIFY_STATE_GRAPH = GraphCodec.stringifyStateGraph;
+var PARSE_STATE_GRAPH = GraphCodec.parseStateGraph;
+var TAG = "$";
 
 // modules/deterministic/replica-harness.js
-function firstDiff(a, b, path) {
-  if (Object.is(a, b)) {
+var ReplicaHarness = class _ReplicaHarness {
+  static firstDiff(a, b, path) {
+    if (Object.is(a, b)) {
+      return null;
+    }
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+      return { path, a, b };
+    }
+    if (Array.isArray(a) !== Array.isArray(b)) {
+      return { path, a, b };
+    }
+    const KEYS = /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)]);
+    for (const KEY of [...KEYS].sort()) {
+      const DIFF = _ReplicaHarness.firstDiff(a[KEY], b[KEY], path ? path + "." + KEY : KEY);
+      if (DIFF) {
+        return DIFF;
+      }
+    }
     return null;
   }
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
-    return { path, a, b };
-  }
-  if (Array.isArray(a) !== Array.isArray(b)) {
-    return { path, a, b };
-  }
-  const KEYS = /* @__PURE__ */ new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const KEY of [...KEYS].sort()) {
-    const DIFF = firstDiff(a[KEY], b[KEY], path ? path + "." + KEY : KEY);
-    if (DIFF) {
-      return DIFF;
+  // create(): 복제본 생성. step(replica, tick, events): 한 틱 적용.
+  // snapshot(replica): 비교 가능한 plain data. events: 틱별 이벤트 배열
+  // (명령·멤버십을 게임이 원하는 형태로). compareEvery로 비교 주기 조절.
+  static runReplicaEquivalence({ create, step, snapshot, events, compareEvery = 1 }) {
+    if (typeof create !== "function" || typeof step !== "function" || typeof snapshot !== "function") {
+      throw new TypeError("create, step, and snapshot callbacks are required");
     }
-  }
-  return null;
-}
-function runReplicaEquivalence({ create, step, snapshot, events, compareEvery = 1 }) {
-  if (typeof create !== "function" || typeof step !== "function" || typeof snapshot !== "function") {
-    throw new TypeError("create, step, and snapshot callbacks are required");
-  }
-  if (!Array.isArray(events)) {
-    throw new TypeError("events must be an array of per-tick event lists");
-  }
-  const A = create();
-  const B = create();
-  for (let tick = 0; tick < events.length; tick++) {
-    step(A, tick, events[tick]);
-    step(B, tick, events[tick]);
-    if (tick % compareEvery !== 0 && tick !== events.length - 1) {
-      continue;
+    if (!Array.isArray(events)) {
+      throw new TypeError("events must be an array of per-tick event lists");
     }
-    const DIFF = firstDiff(snapshot(A), snapshot(B), "");
-    if (DIFF) {
-      return { ok: false, tick, diff: DIFF };
+    const A = create();
+    const B = create();
+    for (let tick = 0; tick < events.length; tick++) {
+      step(A, tick, events[tick]);
+      step(B, tick, events[tick]);
+      if (tick % compareEvery !== 0 && tick !== events.length - 1) {
+        continue;
+      }
+      const DIFF = _ReplicaHarness.firstDiff(snapshot(A), snapshot(B), "");
+      if (DIFF) {
+        return { ok: false, tick, diff: DIFF };
+      }
     }
+    return { ok: true, ticks: events.length };
   }
-  return { ok: true, ticks: events.length };
-}
-function runRestoreEquivalence({ create, step, snapshot, restore, warmup, events }) {
-  const ORIGINAL = create();
-  for (let tick = 0; tick < warmup.length; tick++) {
-    step(ORIGINAL, tick, warmup[tick]);
-  }
-  const RESTORED = restore(snapshot(ORIGINAL));
-  for (let i = 0; i < events.length; i++) {
-    const TICK = warmup.length + i;
-    step(ORIGINAL, TICK, events[i]);
-    step(RESTORED, TICK, events[i]);
-    const DIFF = firstDiff(snapshot(ORIGINAL), snapshot(RESTORED), "");
-    if (DIFF) {
-      return { ok: false, tick: TICK, diff: DIFF };
+  // 체크포인트 복원 동등성: 복원한 복제본이 원본과 같은 궤적을 이어가는지
+  // 검사합니다. restore(snapshotData): 복제본. events는 복원 시점 이후분.
+  static runRestoreEquivalence({ create, step, snapshot, restore, warmup, events }) {
+    const ORIGINAL = create();
+    for (let tick = 0; tick < warmup.length; tick++) {
+      step(ORIGINAL, tick, warmup[tick]);
     }
+    const RESTORED = restore(snapshot(ORIGINAL));
+    for (let i = 0; i < events.length; i++) {
+      const TICK = warmup.length + i;
+      step(ORIGINAL, TICK, events[i]);
+      step(RESTORED, TICK, events[i]);
+      const DIFF = _ReplicaHarness.firstDiff(snapshot(ORIGINAL), snapshot(RESTORED), "");
+      if (DIFF) {
+        return { ok: false, tick: TICK, diff: DIFF };
+      }
+    }
+    return { ok: true, ticks: warmup.length + events.length };
   }
-  return { ok: true, ticks: warmup.length + events.length };
-}
+};
+var RUN_REPLICA_EQUIVALENCE = ReplicaHarness.runReplicaEquivalence;
+var RUN_RESTORE_EQUIVALENCE = ReplicaHarness.runRestoreEquivalence;
 export {
   ByteBuffer,
   DETERMINISTIC_MATH_VERSION,
@@ -3427,20 +3675,20 @@ export {
   SyncTestSession,
   BINARY_CODEC as binaryCodec,
   createCowComponent,
-  createSyncTestSession,
+  CREATE_SYNC_TEST_SESSION as createSyncTestSession,
   createValueCodec,
-  decodeStateGraph,
+  DECODE_STATE_GRAPH as decodeStateGraph,
   DETERMINISTIC_MATH as deterministicMath,
-  encodeStateGraph,
+  ENCODE_STATE_GRAPH as encodeStateGraph,
   FIXED_POINT as fixedPoint,
-  hashBytes,
+  HASH_BYTES as hashBytes,
   JSON_CODEC as jsonCodec,
-  parseStateGraph,
-  runReplicaEquivalence,
-  runRestoreEquivalence,
-  runSyncTest,
-  runSyncTestAsync,
-  statelessRandom,
-  stringifyStateGraph,
+  PARSE_STATE_GRAPH as parseStateGraph,
+  RUN_REPLICA_EQUIVALENCE as runReplicaEquivalence,
+  RUN_RESTORE_EQUIVALENCE as runRestoreEquivalence,
+  RUN_SYNC_TEST as runSyncTest,
+  RUN_SYNC_TEST_ASYNC as runSyncTestAsync,
+  STATELESS_RANDOM as statelessRandom,
+  STRINGIFY_STATE_GRAPH as stringifyStateGraph,
   tickTime
 };

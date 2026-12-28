@@ -1,210 +1,239 @@
 // modules/interpolation/intervals.js
-function bufferInterval(track, old, {
-  origin,
-  timeMs,
-  previousTimeMs,
-  stepMs,
-  delayMs,
-  continuous,
-  seeded,
-  initialTimeMs,
-  reset,
-  resetAt,
-  deferHistory
-}) {
-  const START = continuous ? previousTimeMs : seeded ? initialTimeMs ?? timeMs - stepMs : timeMs;
-  if (!Number.isFinite(START) || START > timeMs) {
-    throw new RangeError("initialTimeMs must be finite and <= timeMs");
-  }
-  track.startedAt = track.at = origin + START;
-  track.durationMs = timeMs - START;
-  track.bornAt = continuous ? old.bornAt : reset ? resetAt : origin + START;
-  track.removedAt = Infinity;
-  track.buffered = true;
-  if (!deferHistory) {
-    commitInterval(track, old, continuous, Math.ceil(delayMs / stepMs) + 2);
-  }
-  return START;
-}
-function commitInterval(track, old, continuous, historyLimit) {
-  const HISTORY = continuous ? old.history ?? [] : [];
-  let retired;
-  if (continuous) {
-    old.history = void 0;
-    HISTORY.push(old);
-    const REMOVE = Math.max(0, HISTORY.length - historyLimit);
-    if (REMOVE) {
-      retired = HISTORY[0];
-      HISTORY.copyWithin(0, REMOVE);
-      HISTORY.length -= REMOVE;
+var Intervals = class _Intervals {
+  // Shared simulation-time intervals for both public presentation APIs.
+  // A revision is one clock domain. No receipt-time retargeting inside that domain.
+  static bufferInterval(track, old, {
+    origin,
+    timeMs,
+    previousTimeMs,
+    stepMs,
+    delayMs,
+    continuous,
+    seeded,
+    initialTimeMs,
+    reset,
+    resetAt,
+    deferHistory
+  }) {
+    const START = continuous ? previousTimeMs : seeded ? initialTimeMs ?? timeMs - stepMs : timeMs;
+    if (!Number.isFinite(START) || START > timeMs) {
+      throw new RangeError("initialTimeMs must be finite and <= timeMs");
     }
-  }
-  track.history = HISTORY;
-  return retired;
-}
-function intervalAt(track, at) {
-  if (!track || at < track.bornAt || at >= track.removedAt) {
-    return null;
-  }
-  if (at >= track.startedAt) {
-    return track;
-  }
-  const HISTORY = track.history;
-  for (let i = 0; i < HISTORY.length; i++) {
-    if (at <= HISTORY[i].startedAt + HISTORY[i].durationMs) {
-      return HISTORY[i];
+    track.startedAt = track.at = origin + START;
+    track.durationMs = timeMs - START;
+    track.bornAt = continuous ? old.bornAt : reset ? resetAt : origin + START;
+    track.removedAt = Infinity;
+    track.buffered = true;
+    if (!deferHistory) {
+      _Intervals.commitInterval(track, old, continuous, Math.ceil(delayMs / stepMs) + 2);
     }
+    return START;
   }
-  return HISTORY[HISTORY.length - 1] ?? track;
-}
-function retainRemoved(next, previous, { origin, timeMs, nowMs, delayMs }) {
-  if (!delayMs) {
-    return;
+  // History changes are committed only after all fields and paths in a delayed presentation packet validate.
+  // The evicted interval is no longer in the readable window and can become that identity's next spare.
+  static commitInterval(track, old, continuous, historyLimit) {
+    const HISTORY = continuous ? old.history ?? [] : [];
+    let retired;
+    if (continuous) {
+      old.history = void 0;
+      HISTORY.push(old);
+      const REMOVE = Math.max(0, HISTORY.length - historyLimit);
+      if (REMOVE) {
+        retired = HISTORY[0];
+        HISTORY.copyWithin(0, REMOVE);
+        HISTORY.length -= REMOVE;
+      }
+    }
+    track.history = HISTORY;
+    return retired;
   }
-  for (const [ID, OLD] of previous) {
-    if (!next.has(ID)) {
-      const REMOVED_AT = Number.isFinite(OLD.removedAt) ? OLD.removedAt : origin + timeMs;
-      if (nowMs - delayMs < REMOVED_AT) {
-        next.set(ID, {
-          ...OLD,
-          removedAt: REMOVED_AT
-        });
+  static intervalAt(track, at) {
+    if (!track || at < track.bornAt || at >= track.removedAt) {
+      return null;
+    }
+    if (at >= track.startedAt) {
+      return track;
+    }
+    const HISTORY = track.history;
+    for (let i = 0; i < HISTORY.length; i++) {
+      if (at <= HISTORY[i].startedAt + HISTORY[i].durationMs) {
+        return HISTORY[i];
+      }
+    }
+    return HISTORY[HISTORY.length - 1] ?? track;
+  }
+  static retainRemoved(next, previous, { origin, timeMs, nowMs, delayMs }) {
+    if (!delayMs) {
+      return;
+    }
+    for (const [ID, OLD] of previous) {
+      if (!next.has(ID)) {
+        const REMOVED_AT = Number.isFinite(OLD.removedAt) ? OLD.removedAt : origin + timeMs;
+        if (nowMs - delayMs < REMOVED_AT) {
+          next.set(ID, {
+            ...OLD,
+            removedAt: REMOVED_AT
+          });
+        }
       }
     }
   }
-}
+};
+var BUFFER_INTERVAL = Intervals.bufferInterval;
+var COMMIT_INTERVAL = Intervals.commitInterval;
+var INTERVAL_AT = Intervals.intervalAt;
+var RETAIN_REMOVED = Intervals.retainRemoved;
 
 // modules/interpolation/schema.js
-function compileSchema(schema) {
-  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
-    throw new TypeError("schema must be an object");
-  }
-  const FIELDS = Object.entries(schema);
-  if (!FIELDS.length) {
-    throw new TypeError("schema must declare at least one field");
-  }
-  for (const [NAME, KIND] of FIELDS) {
-    if (["__proto__", "prototype", "constructor"].includes(NAME)) {
-      throw new TypeError("unsafe field name");
+var InterpolationSchema = class _InterpolationSchema {
+  /** Validate and privately copy the small declaration, never an entity snapshot. */
+  static compileSchema(schema) {
+    if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+      throw new TypeError("schema must be an object");
     }
-    if (!["number", "angle", "discrete"].includes(KIND)) {
-      throw new TypeError(`unknown kind: ${KIND}`);
+    const FIELDS = Object.entries(schema);
+    if (!FIELDS.length) {
+      throw new TypeError("schema must declare at least one field");
     }
-  }
-  return FIELDS;
-}
-function finite(value, label) {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`${label} must be finite`);
-  }
-  return value;
-}
-function displayClock(current, nowMs) {
-  return Math.max(current, finite(nowMs, "nowMs"));
-}
-function ordinal(value, label) {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError(`${label} must be a nonnegative safe integer`);
-  }
-  return value;
-}
-function readValues(fields, values) {
-  if (!values || typeof values !== "object" || Array.isArray(values)) {
-    throw new TypeError("values must be an object");
-  }
-  return fields.map(([name, kind]) => {
-    if (!Object.hasOwn(values, name)) {
-      throw new TypeError(`missing field: ${name}; sparse patches are not supported`);
+    for (const [NAME, KIND] of FIELDS) {
+      if (["__proto__", "prototype", "constructor"].includes(NAME)) {
+        throw new TypeError("unsafe field name");
+      }
+      if (!["number", "angle", "discrete"].includes(KIND)) {
+        throw new TypeError(`unknown kind: ${KIND}`);
+      }
     }
-    const VALUE = values[name];
-    if (kind !== "discrete") {
-      return finite(VALUE, name);
-    }
-    if (VALUE !== null && !["string", "boolean", "number"].includes(typeof VALUE)) {
-      throw new TypeError(`${name} must be a scalar`);
-    }
-    if (typeof VALUE === "number") {
-      finite(VALUE, name);
-    }
-    return VALUE;
-  });
-}
-function readResetFields(indices, names) {
-  if (names === void 0) {
-    return null;
+    return FIELDS;
   }
-  if (!Array.isArray(names)) {
-    throw new TypeError("resetFields must be an array");
-  }
-  const RESET = /* @__PURE__ */ new Set();
-  for (const NAME of names) {
-    if (typeof NAME !== "string" || !indices.has(NAME)) {
-      throw new TypeError("resetFields must name declared fields");
+  static finite(value, label) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new TypeError(`${label} must be finite`);
     }
-    const INDEX = indices.get(NAME);
-    if (RESET.has(INDEX)) {
-      throw new TypeError("duplicate resetFields field");
-    }
-    RESET.add(INDEX);
+    return value;
   }
-  return RESET;
-}
+  /**
+   * 표시 시계는 되돌아가지 않습니다. 과거 시각은 크기와 상관없이 지금 표시 시계(current)로 읽습니다.
+   * 틱 예정 시각은 표시 시계보다 얼마든지 과거일 수 있어(밀린 틱을 오래된 것부터 처리) 거리로 시계 오용을 가리지 않습니다.
+   */
+  static displayClock(current, nowMs) {
+    return Math.max(current, _InterpolationSchema.finite(nowMs, "nowMs"));
+  }
+  static ordinal(value, label) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new TypeError(`${label} must be a nonnegative safe integer`);
+    }
+    return value;
+  }
+  static readValues(fields, values) {
+    if (!values || typeof values !== "object" || Array.isArray(values)) {
+      throw new TypeError("values must be an object");
+    }
+    return fields.map(([name, kind]) => {
+      if (!Object.hasOwn(values, name)) {
+        throw new TypeError(`missing field: ${name}; sparse patches are not supported`);
+      }
+      const VALUE = values[name];
+      if (kind !== "discrete") {
+        return _InterpolationSchema.finite(VALUE, name);
+      }
+      if (VALUE !== null && !["string", "boolean", "number"].includes(typeof VALUE)) {
+        throw new TypeError(`${name} must be a scalar`);
+      }
+      if (typeof VALUE === "number") {
+        _InterpolationSchema.finite(VALUE, name);
+      }
+      return VALUE;
+    });
+  }
+  /** Validate the optional field reset mask without retaining caller-owned arrays. */
+  static readResetFields(indices, names) {
+    if (names === void 0) {
+      return null;
+    }
+    if (!Array.isArray(names)) {
+      throw new TypeError("resetFields must be an array");
+    }
+    const RESET = /* @__PURE__ */ new Set();
+    for (const NAME of names) {
+      if (typeof NAME !== "string" || !indices.has(NAME)) {
+        throw new TypeError("resetFields must name declared fields");
+      }
+      const INDEX = indices.get(NAME);
+      if (RESET.has(INDEX)) {
+        throw new TypeError("duplicate resetFields field");
+      }
+      RESET.add(INDEX);
+    }
+    return RESET;
+  }
+};
+var COMPILE_SCHEMA = InterpolationSchema.compileSchema;
+var FINITE = InterpolationSchema.finite;
+var DISPLAY_CLOCK = InterpolationSchema.displayClock;
+var ORDINAL = InterpolationSchema.ordinal;
+var READ_VALUES = InterpolationSchema.readValues;
+var READ_RESET_FIELDS = InterpolationSchema.readResetFields;
 
 // modules/interpolation/tracks.js
+var Tracks = class _Tracks {
+  static wrap(angle) {
+    const VALUE = angle % TAU;
+    const POSITIVE = VALUE < 0 ? VALUE + TAU : VALUE;
+    return POSITIVE >= TAU || POSITIVE === 0 ? 0 : POSITIVE;
+  }
+  static evaluate(kind, from, to, alpha) {
+    if (kind === "discrete") {
+      return to;
+    }
+    if (alpha === 1) {
+      return kind === "angle" ? _Tracks.wrap(to) : to;
+    }
+    if (alpha === 0) {
+      return kind === "angle" ? _Tracks.wrap(from) : from;
+    }
+    if (kind === "angle") {
+      const START = _Tracks.wrap(from);
+      let delta = _Tracks.wrap(to) - START;
+      if (Math.abs(Math.abs(delta) - Math.PI) <= Number.EPSILON * TAU) {
+        delta = -Math.PI;
+      } else if (delta > Math.PI) {
+        delta -= TAU;
+      } else if (delta < -Math.PI) {
+        delta += TAU;
+      }
+      return _Tracks.wrap(START + delta * alpha);
+    }
+    return Math.sign(from) === Math.sign(to) ? from + (to - from) * alpha : from * (1 - alpha) + to * alpha;
+  }
+  static fraction(track, now, stepMs) {
+    return Math.min(1, Math.max(0, (now - track.startedAt) / stepMs));
+  }
+  static retarget(fields, old, target, generation, now, stepMs, snap, initial, resetFields) {
+    const CONTINUED = old && old.generation === generation;
+    const FROM = !CONTINUED && !snap && initial ? initial : target.slice();
+    if (CONTINUED && !snap) {
+      const ALPHA = _Tracks.fraction(old, now, stepMs);
+      for (let i = 0; i < fields.length; i++) {
+        FROM[i] = _Tracks.evaluate(fields[i][1], old.from[i], old.target[i], ALPHA);
+      }
+    }
+    if (resetFields) {
+      for (const INDEX of resetFields) {
+        FROM[INDEX] = target[INDEX];
+      }
+    }
+    return {
+      generation,
+      from: FROM,
+      target,
+      startedAt: now
+    };
+  }
+};
+var EVALUATE = Tracks.evaluate;
+var FRACTION = Tracks.fraction;
+var RETARGET = Tracks.retarget;
 var TAU = Math.PI * 2;
-function wrap(angle) {
-  const VALUE = angle % TAU;
-  const POSITIVE = VALUE < 0 ? VALUE + TAU : VALUE;
-  return POSITIVE >= TAU || POSITIVE === 0 ? 0 : POSITIVE;
-}
-function evaluate(kind, from, to, alpha) {
-  if (kind === "discrete") {
-    return to;
-  }
-  if (alpha === 1) {
-    return kind === "angle" ? wrap(to) : to;
-  }
-  if (alpha === 0) {
-    return kind === "angle" ? wrap(from) : from;
-  }
-  if (kind === "angle") {
-    const START = wrap(from);
-    let delta = wrap(to) - START;
-    if (Math.abs(Math.abs(delta) - Math.PI) <= Number.EPSILON * TAU) {
-      delta = -Math.PI;
-    } else if (delta > Math.PI) {
-      delta -= TAU;
-    } else if (delta < -Math.PI) {
-      delta += TAU;
-    }
-    return wrap(START + delta * alpha);
-  }
-  return Math.sign(from) === Math.sign(to) ? from + (to - from) * alpha : from * (1 - alpha) + to * alpha;
-}
-function fraction(track, now, stepMs) {
-  return Math.min(1, Math.max(0, (now - track.startedAt) / stepMs));
-}
-function retarget(fields, old, target, generation, now, stepMs, snap, initial, resetFields) {
-  const CONTINUED = old && old.generation === generation;
-  const FROM = !CONTINUED && !snap && initial ? initial : target.slice();
-  if (CONTINUED && !snap) {
-    const ALPHA = fraction(old, now, stepMs);
-    for (let i = 0; i < fields.length; i++) {
-      FROM[i] = evaluate(fields[i][1], old.from[i], old.target[i], ALPHA);
-    }
-  }
-  if (resetFields) {
-    for (const INDEX of resetFields) {
-      FROM[INDEX] = target[INDEX];
-    }
-  }
-  return {
-    generation,
-    from: FROM,
-    target,
-    startedAt: now
-  };
-}
 
 // modules/_playout/headroom-feedback.js
 var REPEAT_MS = 8e3;
@@ -506,13 +535,13 @@ var InterpolationTimeline = class {
   #pausedView = null;
   /** @param {{schema:import('./schema.js').Schema, stepMs:number,delayMs?:number,clock?:'fixed'|'bounded'}} options */
   constructor({ schema, stepMs, delayMs = 0, clock = "fixed" }) {
-    this.#fields = compileSchema(schema);
+    this.#fields = COMPILE_SCHEMA(schema);
     this.#fieldIndices = new Map(this.#fields.map((field, index) => [field[0], index]));
-    this.#stepMs = finite(stepMs, "stepMs");
+    this.#stepMs = FINITE(stepMs, "stepMs");
     if (stepMs <= 0) {
       throw new RangeError("stepMs must be positive");
     }
-    this.#delayMs = finite(delayMs, "delayMs");
+    this.#delayMs = FINITE(delayMs, "delayMs");
     if (delayMs < 0 || delayMs > stepMs * 16) {
       throw new RangeError("delayMs must be between 0 and 16 steps");
     }
@@ -530,7 +559,7 @@ var InterpolationTimeline = class {
   // 표시 시계는 이 객체가 소유하고 되돌아가지 않습니다. 과거 시각(직전 호출보다 오래된 RAF timestamp 등)은
   // 지금 표시 시계로 읽습니다.
   #clock(nowMs) {
-    return displayClock(this.#now, nowMs);
+    return DISPLAY_CLOCK(this.#now, nowMs);
   }
   #displayTime(nowMs) {
     return this.#playhead ? this.#playhead.sample(nowMs) : nowMs - this.#delayMs - this.#origin;
@@ -541,7 +570,7 @@ var InterpolationTimeline = class {
     if (!this.#playhead) {
       throw new Error("terminal presentation requires a bounded clock");
     }
-    if (finite(tailMs, "tailMs") < 0) {
+    if (FINITE(tailMs, "tailMs") < 0) {
       throw new RangeError("tailMs must be nonnegative");
     }
     const FINISHED = this.#playhead.finish(tailMs, nowMs);
@@ -563,7 +592,7 @@ var InterpolationTimeline = class {
   /** Change the bounded display rate after accounting for the previous rate through nowMs. */
   setRate(rate, nowMs) {
     nowMs = this.#clock(nowMs);
-    if (!this.#playhead || finite(rate, "rate") < 0) {
+    if (!this.#playhead || FINITE(rate, "rate") < 0) {
       throw new RangeError("setRate requires a bounded clock and nonnegative rate");
     }
     if (rate === 0 && this.#playhead.rate !== 0) {
@@ -605,9 +634,9 @@ var InterpolationTimeline = class {
     if (!packet || typeof packet !== "object") {
       throw new TypeError("packet must be an object");
     }
-    const REVISION = ordinal(packet.revision, "revision");
-    const SEQUENCE = ordinal(packet.sequence, "sequence");
-    const TIME_MS = finite(packet.timeMs, "timeMs");
+    const REVISION = ORDINAL(packet.revision, "revision");
+    const SEQUENCE = ORDINAL(packet.sequence, "sequence");
+    const TIME_MS = FINITE(packet.timeMs, "timeMs");
     const MODE = packet.mode ?? "continuous";
     if (!["continuous", "reset", "load", "rollback"].includes(MODE)) {
       throw new TypeError("unknown snapshot mode");
@@ -641,16 +670,16 @@ var InterpolationTimeline = class {
       if (NEXT.has(ENTITY.id)) {
         throw new TypeError("duplicate entity id");
       }
-      const GENERATION = ordinal(ENTITY.generation, "generation");
+      const GENERATION = ORDINAL(ENTITY.generation, "generation");
       if (ENTITY.teleport !== void 0 && typeof ENTITY.teleport !== "boolean") {
         throw new TypeError("teleport must be boolean");
       }
-      const TARGET = readValues(this.#fields, ENTITY.values);
-      const INITIAL = ENTITY.initialValues === void 0 ? null : readValues(this.#fields, ENTITY.initialValues);
-      const RESET_FIELDS = readResetFields(this.#fieldIndices, ENTITY.resetFields);
+      const TARGET = READ_VALUES(this.#fields, ENTITY.values);
+      const INITIAL = ENTITY.initialValues === void 0 ? null : READ_VALUES(this.#fields, ENTITY.initialValues);
+      const RESET_FIELDS = READ_RESET_FIELDS(this.#fieldIndices, ENTITY.resetFields);
       const OLD = this.#tracks.get(ENTITY.id);
       const SNAP = MODE !== "continuous" || ENTITY.teleport === true;
-      const TRACK = retarget(
+      const TRACK = RETARGET(
         this.#fields,
         OLD,
         TARGET,
@@ -671,7 +700,7 @@ var InterpolationTimeline = class {
             }
           }
         }
-        bufferInterval(TRACK, OLD, {
+        BUFFER_INTERVAL(TRACK, OLD, {
           origin: ORIGIN,
           timeMs: TIME_MS,
           previousTimeMs: this.#timeMs,
@@ -687,7 +716,7 @@ var InterpolationTimeline = class {
       NEXT.set(ENTITY.id, TRACK);
     }
     if (!CHANGED_REVISION && MODE === "continuous") {
-      retainRemoved(NEXT, this.#tracks, {
+      RETAIN_REMOVED(NEXT, this.#tracks, {
         origin: ORIGIN,
         timeMs: TIME_MS,
         nowMs: PLAYHEAD_PLAN ? ORIGIN + (this.#playhead.rate === 0 ? TIME_MS - this.#delayMs - this.#stepMs : PLAYHEAD_PLAN.time) + this.#delayMs : nowMs,
@@ -737,15 +766,15 @@ var InterpolationTimeline = class {
     }
     const SAMPLE_AT = this.#playhead ? this.#origin + this.#displayTime(nowMs) : nowMs - this.#delayMs;
     if (this.#delayMs > 0) {
-      track = intervalAt(track, SAMPLE_AT);
+      track = INTERVAL_AT(track, SAMPLE_AT);
       if (!track) {
         return false;
       }
     }
-    const ALPHA = track.durationMs === 0 ? 1 : fraction(track, SAMPLE_AT, track.durationMs ?? this.#stepMs);
+    const ALPHA = track.durationMs === 0 ? 1 : FRACTION(track, SAMPLE_AT, track.durationMs ?? this.#stepMs);
     for (let i = 0; i < this.#fields.length; i++) {
       const FIELD = this.#fields[i];
-      out[FIELD[0]] = this.#delayMs > 0 && FIELD[1] === "discrete" && ALPHA < 1 ? track.from[i] : evaluate(FIELD[1], track.from[i], track.target[i], ALPHA);
+      out[FIELD[0]] = this.#delayMs > 0 && FIELD[1] === "discrete" && ALPHA < 1 ? track.from[i] : EVALUATE(FIELD[1], track.from[i], track.target[i], ALPHA);
     }
     return true;
   }
@@ -761,15 +790,15 @@ var CorrectionOffset = class {
   #correctedTarget = 0;
   /** @param {{durationMs:number}} options */
   constructor({ durationMs }) {
-    if (finite(durationMs, "durationMs") <= 0) {
+    if (FINITE(durationMs, "durationMs") <= 0) {
       throw new RangeError("durationMs must be positive");
     }
     this.#durationMs = durationMs;
   }
   /** Start from the last presented value at the renderer's monotonic time. */
   correct(previousDisplayed, correctedTarget, nowMs) {
-    const NOW = displayClock(this.#nowMs, nowMs);
-    const OFFSET = finite(previousDisplayed, "previousDisplayed") - finite(correctedTarget, "correctedTarget");
+    const NOW = DISPLAY_CLOCK(this.#nowMs, nowMs);
+    const OFFSET = FINITE(previousDisplayed, "previousDisplayed") - FINITE(correctedTarget, "correctedTarget");
     if (!Number.isFinite(OFFSET)) {
       throw new RangeError("render correction offset overflow");
     }
@@ -780,8 +809,8 @@ var CorrectionOffset = class {
   }
   /** Follow the current target while decaying the last correction's offset. */
   sample(currentTarget, nowMs) {
-    finite(currentTarget, "currentTarget");
-    this.#nowMs = displayClock(this.#nowMs, nowMs);
+    FINITE(currentTarget, "currentTarget");
+    this.#nowMs = DISPLAY_CLOCK(this.#nowMs, nowMs);
     if (!this.#offset) {
       return currentTarget;
     }
@@ -836,116 +865,269 @@ var RenderObject = class {
 };
 
 // modules/interpolation/path.js
-function pathPlan(declaration, indices) {
-  if (!declaration) {
-    return null;
-  }
-  const X = indices.get(declaration.x), Y = indices.get(declaration.y), DURATION_MS = finite(declaration.durationMs, "renderPath.durationMs");
-  const MAX_POINTS = declaration.maxPoints ?? 64;
-  if (X === void 0 || Y === void 0 || DURATION_MS <= 0 || !Number.isSafeInteger(MAX_POINTS) || MAX_POINTS < 2 || MAX_POINTS > 4096) {
-    throw new TypeError("invalid renderPath");
-  }
-  return {
-    x: X,
-    y: Y,
-    durationMs: DURATION_MS,
-    maxPoints: MAX_POINTS
-  };
-}
-function capturePath(plan, old, from, target, startMs, timeMs, points, reset, delayMs, stepMs) {
-  if (!plan) {
-    return null;
-  }
-  const PATH = reset ? [] : (old ?? []).slice();
-  const ADD = (timeMs2, x, y) => {
-    finite(timeMs2, "path timeMs");
-    finite(x, "path x");
-    finite(y, "path y");
-    if (PATH.length && timeMs2 < PATH.at(-1).timeMs) {
-      throw new RangeError("path points must be ordered");
+var Path = class _Path {
+  // A bounded path belongs to the presentation identity, not to a renderer or effect engine.
+  static pathPlan(declaration, indices) {
+    if (!declaration) {
+      return null;
     }
-    if (PATH.length && timeMs2 === PATH.at(-1).timeMs) {
-      PATH[PATH.length - 1] = {
-        timeMs: timeMs2,
-        x,
-        y
-      };
-    } else {
-      PATH.push({
-        timeMs: timeMs2,
-        x,
-        y
-      });
+    const X = indices.get(declaration.x), Y = indices.get(declaration.y), DURATION_MS = FINITE(declaration.durationMs, "renderPath.durationMs");
+    const MAX_POINTS = declaration.maxPoints ?? 64;
+    if (X === void 0 || Y === void 0 || DURATION_MS <= 0 || !Number.isSafeInteger(MAX_POINTS) || MAX_POINTS < 2 || MAX_POINTS > 4096) {
+      throw new TypeError("invalid renderPath");
     }
-  };
-  if (!PATH.length) {
-    ADD(startMs, from[plan.x], from[plan.y]);
+    return {
+      x: X,
+      y: Y,
+      durationMs: DURATION_MS,
+      maxPoints: MAX_POINTS
+    };
   }
-  if (points !== void 0) {
-    if (!Array.isArray(points)) {
-      throw new TypeError("pathPoints must be an array");
+  static capturePath(plan, old, from, target, startMs, timeMs, points, reset, delayMs, stepMs) {
+    if (!plan) {
+      return null;
     }
-    for (const POINT of points) {
-      if (POINT.timeMs < startMs || POINT.timeMs > timeMs) {
-        throw new RangeError("pathPoints must be inside this capture interval");
+    const PATH = reset ? [] : (old ?? []).slice();
+    const ADD = (timeMs2, x, y) => {
+      FINITE(timeMs2, "path timeMs");
+      FINITE(x, "path x");
+      FINITE(y, "path y");
+      if (PATH.length && timeMs2 < PATH.at(-1).timeMs) {
+        throw new RangeError("path points must be ordered");
       }
-      ADD(POINT.timeMs, POINT.x, POINT.y);
+      if (PATH.length && timeMs2 === PATH.at(-1).timeMs) {
+        PATH[PATH.length - 1] = {
+          timeMs: timeMs2,
+          x,
+          y
+        };
+      } else {
+        PATH.push({
+          timeMs: timeMs2,
+          x,
+          y
+        });
+      }
+    };
+    if (!PATH.length) {
+      ADD(startMs, from[plan.x], from[plan.y]);
     }
-  }
-  ADD(timeMs, target[plan.x], target[plan.y]);
-  const FLOOR = timeMs - plan.durationMs - delayMs - stepMs;
-  while (PATH.length > 2 && PATH[1].timeMs < FLOOR) {
-    PATH.shift();
-  }
-  return PATH.slice(-plan.maxPoints);
-}
-function pointAt(path, timeMs, out) {
-  if (!path?.length) {
-    return false;
-  }
-  let a = path[0];
-  let b = a;
-  for (let i = 1; i < path.length; i++) {
-    b = path[i];
-    if (timeMs <= b.timeMs) {
-      break;
+    if (points !== void 0) {
+      if (!Array.isArray(points)) {
+        throw new TypeError("pathPoints must be an array");
+      }
+      for (const POINT of points) {
+        if (POINT.timeMs < startMs || POINT.timeMs > timeMs) {
+          throw new RangeError("pathPoints must be inside this capture interval");
+        }
+        ADD(POINT.timeMs, POINT.x, POINT.y);
+      }
     }
-    a = b;
+    ADD(timeMs, target[plan.x], target[plan.y]);
+    const FLOOR = timeMs - plan.durationMs - delayMs - stepMs;
+    while (PATH.length > 2 && PATH[1].timeMs < FLOOR) {
+      PATH.shift();
+    }
+    return PATH.slice(-plan.maxPoints);
   }
-  const T = b.timeMs === a.timeMs ? 1 : Math.max(0, Math.min(1, (timeMs - a.timeMs) / (b.timeMs - a.timeMs)));
-  out.timeMs = Math.max(path[0].timeMs, Math.min(timeMs, path.at(-1).timeMs));
-  out.x = a.x + (b.x - a.x) * T;
-  out.y = a.y + (b.y - a.y) * T;
-  return true;
-}
-function samplePath(path, timeMs, durationMs, out) {
-  let count = 0;
-  const WRITE = (point) => {
-    const ITEM = out[count] ?? (out[count] = {});
-    Object.assign(ITEM, point);
-    count++;
-  };
-  const HEAD = {};
-  if (!pointAt(path, timeMs, HEAD)) {
-    out.length = 0;
+  static pointAt(path, timeMs, out) {
+    if (!path?.length) {
+      return false;
+    }
+    let a = path[0];
+    let b = a;
+    for (let i = 1; i < path.length; i++) {
+      b = path[i];
+      if (timeMs <= b.timeMs) {
+        break;
+      }
+      a = b;
+    }
+    const T = b.timeMs === a.timeMs ? 1 : Math.max(0, Math.min(1, (timeMs - a.timeMs) / (b.timeMs - a.timeMs)));
+    out.timeMs = Math.max(path[0].timeMs, Math.min(timeMs, path.at(-1).timeMs));
+    out.x = a.x + (b.x - a.x) * T;
+    out.y = a.y + (b.y - a.y) * T;
+    return true;
+  }
+  static samplePath(path, timeMs, durationMs, out) {
+    let count = 0;
+    const WRITE = (point) => {
+      const ITEM = out[count] ?? (out[count] = {});
+      Object.assign(ITEM, point);
+      count++;
+    };
+    const HEAD = {};
+    if (!_Path.pointAt(path, timeMs, HEAD)) {
+      out.length = 0;
+      return out;
+    }
+    const FLOOR = Math.max(path[0].timeMs, HEAD.timeMs - durationMs), TAIL = {};
+    _Path.pointAt(path, FLOOR, TAIL);
+    WRITE(TAIL);
+    for (const POINT of path) {
+      if (POINT.timeMs > FLOOR && POINT.timeMs < HEAD.timeMs) {
+        WRITE(POINT);
+      }
+    }
+    if (HEAD.timeMs > FLOOR) {
+      WRITE(HEAD);
+    }
+    out.length = count;
     return out;
   }
-  const FLOOR = Math.max(path[0].timeMs, HEAD.timeMs - durationMs), TAIL = {};
-  pointAt(path, FLOOR, TAIL);
-  WRITE(TAIL);
-  for (const POINT of path) {
-    if (POINT.timeMs > FLOOR && POINT.timeMs < HEAD.timeMs) {
-      WRITE(POINT);
-    }
-  }
-  if (HEAD.timeMs > FLOOR) {
-    WRITE(HEAD);
-  }
-  out.length = count;
-  return out;
-}
+};
+var PATH_PLAN = Path.pathPlan;
+var CAPTURE_PATH = Path.capturePath;
+var POINT_AT = Path.pointAt;
+var SAMPLE_PATH = Path.samplePath;
 
 // modules/interpolation/render-policies.js
+var RenderPolicies = class _RenderPolicies {
+  static fieldKind(code) {
+    return KINDS[code];
+  }
+  static isLinearField(code) {
+    return code === RenderObject.LINEAR || code >= RenderObject.POSITION_X && code <= RenderObject.SPAWN_LINEAR;
+  }
+  /** 필드 이름을 검사하지 않습니다. 선언된 코드와 부모 경로만 컴파일합니다. */
+  static compileFieldPolicies(root, fields) {
+    function descendants(node) {
+      node.fields = node.field === void 0 ? [] : [node.field];
+      for (const CHILD of node.children.values()) {
+        node.fields.push(...descendants(CHILD));
+      }
+      return node.fields;
+    }
+    descendants(root);
+    const KEYS = [], CLOCKS = [], POSITIONS = new Array(3), ORIGINS = new Array(3), BIRTHS = [], DECAYS = [];
+    for (let index = 0; index < fields.length; index++) {
+      const FIELD = fields[index];
+      if (FIELD.code === RenderObject.DECAY) {
+        DECAYS.push(index);
+      }
+      if (FIELD.code === RenderObject.STATE_KEY) {
+        KEYS.push({
+          index,
+          scope: FIELD.owner.fields
+        });
+      }
+      if (FIELD.code === RenderObject.COUNTDOWN_MS || FIELD.code === RenderObject.COUNTDOWN_SECONDS) {
+        CLOCKS.push({
+          index,
+          scope: FIELD.owner.fields,
+          unitsPerMs: FIELD.code === RenderObject.COUNTDOWN_MS ? 1 : 1e-3
+        });
+      }
+      if (FIELD.code >= RenderObject.POSITION_X && FIELD.code <= RenderObject.POSITION_Z) {
+        const AXIS = FIELD.code - RenderObject.POSITION_X;
+        if (POSITIONS[AXIS] !== void 0) {
+          throw new TypeError("Duplicate render position axis");
+        }
+        POSITIONS[AXIS] = index;
+      }
+      if (FIELD.code >= RenderObject.ORIGIN_X && FIELD.code <= RenderObject.ORIGIN_Z) {
+        const AXIS = FIELD.code - RenderObject.ORIGIN_X;
+        if (ORIGINS[AXIS] !== void 0) {
+          throw new TypeError("Duplicate render origin axis");
+        }
+        ORIGINS[AXIS] = index;
+      }
+      if (FIELD.code === RenderObject.SPAWN_LINEAR) {
+        BIRTHS.push(index);
+      }
+    }
+    return {
+      keys: KEYS,
+      clocks: CLOCKS,
+      positions: POSITIONS,
+      origins: ORIGINS,
+      births: BIRTHS,
+      decays: DECAYS
+    };
+  }
+  /** Receipt-time preview에도 적용 가능한 상태 구간 경계. */
+  static inferStateResets(policies, previous, target, reset) {
+    for (const KEY of policies.keys) {
+      if (!Object.is(previous.values[KEY.index], target.values[KEY.index])) {
+        for (const INDEX of KEY.scope) {
+          reset.add(INDEX);
+        }
+      }
+    }
+  }
+  /** STATE_KEY 전환과 countdown 재시작은 부모 범위만 새 표본으로 연결합니다. */
+  static inferFieldResets(policies, previous, target, timeMs, reset) {
+    _RenderPolicies.inferStateResets(policies, previous.target, target, reset);
+    const ELAPSED = timeMs - previous.timeMs;
+    for (const CLOCK of policies.clocks) {
+      const FROM = previous.target.values[CLOCK.index], TO = target.values[CLOCK.index];
+      if (typeof FROM !== "number" || typeof TO !== "number") {
+        continue;
+      }
+      const PASSED = Number.isFinite(ELAPSED) ? ELAPSED * CLOCK.unitsPerMs : timeMs * CLOCK.unitsPerMs - previous.timeMs * CLOCK.unitsPerMs;
+      const EXPECTED = Math.max(0, FROM - PASSED);
+      const TOLERANCE = 1e-6 * CLOCK.unitsPerMs + Number.EPSILON * 16 * Math.max(1, FROM, TO) + Number.EPSILON * 16 * Math.max(Math.abs(timeMs), Math.abs(previous.timeMs)) * CLOCK.unitsPerMs;
+      if (Math.abs(TO - EXPECTED) > TOLERANCE) {
+        for (const INDEX of CLOCK.scope) {
+          reset.add(INDEX);
+        }
+      }
+    }
+  }
+  /** 설정한 위치 축만 사용합니다. x/y/z 같은 소스 필드명을 추측하지 않습니다. */
+  static positionDiscontinuity(policies, previous, target, distance) {
+    if (distance === void 0) {
+      return false;
+    }
+    let count = 0;
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    for (let axis = 0; axis < 3; axis++) {
+      const INDEX = policies.positions[axis];
+      if (INDEX === void 0) {
+        continue;
+      }
+      const FROM = previous.target.values[INDEX], TO = target.values[INDEX];
+      if (typeof FROM !== "number" || typeof TO !== "number") {
+        continue;
+      }
+      const DELTA = TO - FROM;
+      if (axis === 0) {
+        a = DELTA;
+      } else if (axis === 1) {
+        b = DELTA;
+      } else {
+        c = DELTA;
+      }
+      count++;
+    }
+    return count > 0 && Math.hypot(a, b, c) > distance;
+  }
+  /** 새 identity의 시작점/0 seed도 필드 역할로만 결정합니다. */
+  static seedFieldValues(policies, values) {
+    const FROM = values.slice();
+    for (let axis = 0; axis < 3; axis++) {
+      const POSITION2 = policies.positions[axis], ORIGIN = policies.origins[axis];
+      if (POSITION2 !== void 0 && ORIGIN !== void 0 && typeof values[POSITION2] === "number" && typeof values[ORIGIN] === "number") {
+        FROM[POSITION2] = values[ORIGIN];
+      }
+    }
+    for (const INDEX of policies.births) {
+      if (typeof values[INDEX] === "number") {
+        FROM[INDEX] = 0;
+      }
+    }
+    return FROM;
+  }
+};
+var FIELD_KIND = RenderPolicies.fieldKind;
+var IS_LINEAR_FIELD = RenderPolicies.isLinearField;
+var COMPILE_FIELD_POLICIES = RenderPolicies.compileFieldPolicies;
+var INFER_STATE_RESETS = RenderPolicies.inferStateResets;
+var INFER_FIELD_RESETS = RenderPolicies.inferFieldResets;
+var POSITION_DISCONTINUITY = RenderPolicies.positionDiscontinuity;
+var SEED_FIELD_VALUES = RenderPolicies.seedFieldValues;
 var KINDS = [
   "number",
   "angle",
@@ -963,546 +1145,433 @@ var KINDS = [
   "number",
   "number"
 ];
-function fieldKind(code) {
-  return KINDS[code];
-}
-function isLinearField(code) {
-  return code === RenderObject.LINEAR || code >= RenderObject.POSITION_X && code <= RenderObject.SPAWN_LINEAR;
-}
-function compileFieldPolicies(root, fields) {
-  function descendants(node) {
-    node.fields = node.field === void 0 ? [] : [node.field];
-    for (const CHILD of node.children.values()) {
-      node.fields.push(...descendants(CHILD));
-    }
-    return node.fields;
-  }
-  descendants(root);
-  const KEYS = [], CLOCKS = [], POSITIONS = new Array(3), ORIGINS = new Array(3), BIRTHS = [], DECAYS = [];
-  for (let index = 0; index < fields.length; index++) {
-    const FIELD = fields[index];
-    if (FIELD.code === RenderObject.DECAY) {
-      DECAYS.push(index);
-    }
-    if (FIELD.code === RenderObject.STATE_KEY) {
-      KEYS.push({
-        index,
-        scope: FIELD.owner.fields
-      });
-    }
-    if (FIELD.code === RenderObject.COUNTDOWN_MS || FIELD.code === RenderObject.COUNTDOWN_SECONDS) {
-      CLOCKS.push({
-        index,
-        scope: FIELD.owner.fields,
-        unitsPerMs: FIELD.code === RenderObject.COUNTDOWN_MS ? 1 : 1e-3
-      });
-    }
-    if (FIELD.code >= RenderObject.POSITION_X && FIELD.code <= RenderObject.POSITION_Z) {
-      const AXIS = FIELD.code - RenderObject.POSITION_X;
-      if (POSITIONS[AXIS] !== void 0) {
-        throw new TypeError("Duplicate render position axis");
-      }
-      POSITIONS[AXIS] = index;
-    }
-    if (FIELD.code >= RenderObject.ORIGIN_X && FIELD.code <= RenderObject.ORIGIN_Z) {
-      const AXIS = FIELD.code - RenderObject.ORIGIN_X;
-      if (ORIGINS[AXIS] !== void 0) {
-        throw new TypeError("Duplicate render origin axis");
-      }
-      ORIGINS[AXIS] = index;
-    }
-    if (FIELD.code === RenderObject.SPAWN_LINEAR) {
-      BIRTHS.push(index);
-    }
-  }
-  return {
-    keys: KEYS,
-    clocks: CLOCKS,
-    positions: POSITIONS,
-    origins: ORIGINS,
-    births: BIRTHS,
-    decays: DECAYS
-  };
-}
-function inferStateResets(policies, previous, target, reset) {
-  for (const KEY of policies.keys) {
-    if (!Object.is(previous.values[KEY.index], target.values[KEY.index])) {
-      for (const INDEX of KEY.scope) {
-        reset.add(INDEX);
-      }
-    }
-  }
-}
-function inferFieldResets(policies, previous, target, timeMs, reset) {
-  inferStateResets(policies, previous.target, target, reset);
-  const ELAPSED = timeMs - previous.timeMs;
-  for (const CLOCK of policies.clocks) {
-    const FROM = previous.target.values[CLOCK.index], TO = target.values[CLOCK.index];
-    if (typeof FROM !== "number" || typeof TO !== "number") {
-      continue;
-    }
-    const PASSED = Number.isFinite(ELAPSED) ? ELAPSED * CLOCK.unitsPerMs : timeMs * CLOCK.unitsPerMs - previous.timeMs * CLOCK.unitsPerMs;
-    const EXPECTED = Math.max(0, FROM - PASSED);
-    const TOLERANCE = 1e-6 * CLOCK.unitsPerMs + Number.EPSILON * 16 * Math.max(1, FROM, TO) + Number.EPSILON * 16 * Math.max(Math.abs(timeMs), Math.abs(previous.timeMs)) * CLOCK.unitsPerMs;
-    if (Math.abs(TO - EXPECTED) > TOLERANCE) {
-      for (const INDEX of CLOCK.scope) {
-        reset.add(INDEX);
-      }
-    }
-  }
-}
-function positionDiscontinuity(policies, previous, target, distance) {
-  if (distance === void 0) {
-    return false;
-  }
-  let count = 0;
-  let a = 0;
-  let b = 0;
-  let c = 0;
-  for (let axis = 0; axis < 3; axis++) {
-    const INDEX = policies.positions[axis];
-    if (INDEX === void 0) {
-      continue;
-    }
-    const FROM = previous.target.values[INDEX], TO = target.values[INDEX];
-    if (typeof FROM !== "number" || typeof TO !== "number") {
-      continue;
-    }
-    const DELTA = TO - FROM;
-    if (axis === 0) {
-      a = DELTA;
-    } else if (axis === 1) {
-      b = DELTA;
-    } else {
-      c = DELTA;
-    }
-    count++;
-  }
-  return count > 0 && Math.hypot(a, b, c) > distance;
-}
-function seedFieldValues(policies, values) {
-  const FROM = values.slice();
-  for (let axis = 0; axis < 3; axis++) {
-    const POSITION2 = policies.positions[axis], ORIGIN = policies.origins[axis];
-    if (POSITION2 !== void 0 && ORIGIN !== void 0 && typeof values[POSITION2] === "number" && typeof values[ORIGIN] === "number") {
-      FROM[POSITION2] = values[ORIGIN];
-    }
-  }
-  for (const INDEX of policies.births) {
-    if (typeof values[INDEX] === "number") {
-      FROM[INDEX] = 0;
-    }
-  }
-  return FROM;
-}
 
 // modules/interpolation/render-schema.js
+var RenderSchema = class _RenderSchema {
+  /** STEP는 원본 참조가 아닌 분리된 plain-data 표본입니다. getter와 순환 그래프는 거부합니다. */
+  static copyRenderData(value, seen) {
+    if (value === null || value === void 0 || typeof value === "string" || typeof value === "boolean") {
+      return value;
+    }
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value !== "object" || !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+      throw new TypeError("Render STEP requires finite scalar or plain data");
+    }
+    if (seen === void 0) {
+      seen = /* @__PURE__ */ new Set();
+    }
+    if (seen.has(value)) {
+      throw new TypeError("Render STEP cannot contain cycles; use an entity ID");
+    }
+    seen.add(value);
+    const RESULT = Array.isArray(value) ? new Array(value.length) : {};
+    for (const KEY of Object.keys(value)) {
+      if (UNSAFE.has(KEY)) {
+        throw new TypeError("Unsafe render data key: " + KEY);
+      }
+      const DESCRIPTOR = Object.getOwnPropertyDescriptor(value, KEY);
+      if (!Object.hasOwn(DESCRIPTOR, "value")) {
+        throw new TypeError("Render data accessors are not supported");
+      }
+      RESULT[KEY] = _RenderSchema.copyRenderData(DESCRIPTOR.value, seen);
+    }
+    seen.delete(value);
+    return RESULT;
+  }
+  static checkedFields(object, node) {
+    let entry = CHECKED.get(object);
+    if (entry?.node !== node) {
+      entry = { node, checked: new Uint8Array(node.list.length) };
+      CHECKED.set(object, entry);
+    }
+    return entry.checked;
+  }
+  // Same result as dataAt: undefined when not an own property, an accessor rejected the first time the field exists.
+  static fieldAt(object, key, checked, index) {
+    if (!Object.hasOwn(object, key)) {
+      return void 0;
+    }
+    if (!checked[index]) {
+      _RenderSchema.dataAt(object, key);
+      checked[index] = 1;
+    }
+    return object[key];
+  }
+  static dataAt(source, key) {
+    const DESCRIPTOR = Object.getOwnPropertyDescriptor(source, key);
+    if (!DESCRIPTOR) {
+      return void 0;
+    }
+    if (!Object.hasOwn(DESCRIPTOR, "value")) {
+      throw new TypeError("Render fields must be data properties: " + key);
+    }
+    return DESCRIPTOR.value;
+  }
+  /** 타입당 한 번 점 경로를 트리로 해석합니다. 상속 스키마는 같은 경로에서 하위 타입이 우선합니다. */
+  static compileRenderSchema(type) {
+    if (typeof type !== "function" || type !== RenderObject && !(type.prototype instanceof RenderObject)) {
+      throw new TypeError("Render type must extend RenderObject");
+    }
+    if (CACHE.has(type)) {
+      return CACHE.get(type);
+    }
+    const MERGED = {};
+    const CHAIN = [];
+    for (let current = type; current && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
+      CHAIN.unshift(current);
+    }
+    for (const CURRENT of CHAIN) {
+      if (!Object.hasOwn(CURRENT, "renderSchema")) {
+        continue;
+      }
+      const DECLARATION = Object.getOwnPropertyDescriptor(CURRENT, "renderSchema");
+      if (!Object.hasOwn(DECLARATION, "value")) {
+        throw new TypeError("renderSchema cannot be an accessor");
+      }
+      const SCHEMA = DECLARATION.value;
+      if (!SCHEMA || typeof SCHEMA !== "object" || Array.isArray(SCHEMA)) {
+        throw new TypeError("renderSchema must be a field-path map");
+      }
+      for (const NAME of Object.keys(SCHEMA)) {
+        const DESCRIPTOR = Object.getOwnPropertyDescriptor(SCHEMA, NAME);
+        if (!Object.hasOwn(DESCRIPTOR, "value")) {
+          throw new TypeError("renderSchema cannot contain accessors");
+        }
+        Object.defineProperty(MERGED, NAME, {
+          value: DESCRIPTOR.value,
+          enumerable: true,
+          configurable: true
+        });
+      }
+    }
+    const FIELDS = [], NODES = [], INDICES = /* @__PURE__ */ new Map(), ROOT = {
+      children: /* @__PURE__ */ new Map()
+    };
+    for (const [NAME, CODE] of Object.entries(MERGED)) {
+      const PATH2 = NAME.split(".");
+      if (PATH2.some((key) => !key || UNSAFE.has(key))) {
+        throw new TypeError("Unsafe or empty render path: " + NAME);
+      }
+      if (!Number.isInteger(CODE) || !FIELD_KIND(CODE)) {
+        throw new TypeError("Unknown render interpolation: " + NAME);
+      }
+      let node = ROOT;
+      for (const KEY of PATH2) {
+        if (node.field !== void 0) {
+          throw new TypeError("Overlapping render paths: " + NAME);
+        }
+        if (!node.children.has(KEY)) {
+          const CHILD = {
+            key: KEY,
+            children: /* @__PURE__ */ new Map(),
+            index: NODES.length,
+            parent: node
+          };
+          node.children.set(KEY, CHILD);
+          NODES.push(CHILD);
+        }
+        node = node.children.get(KEY);
+      }
+      if (node.children.size) {
+        throw new TypeError("Overlapping render paths: " + NAME);
+      }
+      node.field = FIELDS.length;
+      INDICES.set(NAME, FIELDS.length);
+      FIELDS.push(
+        Object.freeze({
+          name: NAME,
+          code: CODE,
+          kind: FIELD_KIND(CODE),
+          path: Object.freeze(PATH2),
+          owner: node.parent
+        })
+      );
+    }
+    if (!FIELDS.length) {
+      throw new TypeError("renderSchema must declare at least one field");
+    }
+    for (const NODE of [ROOT, ...NODES]) {
+      NODE.list = [...NODE.children.values()];
+      NODE.arrayIndex = ARRAY_KEY.test(NODE.key ?? "") ? Number(NODE.key) : -1;
+      NODE.discrete = NODE.field !== void 0 && FIELDS[NODE.field].kind === "discrete";
+      if (NODE !== ROOT && NODE.children.size && NODE.list.every((child) => child.field !== void 0)) {
+        NODE.scalarCache = /* @__PURE__ */ new WeakMap();
+      }
+    }
+    const POLICIES = COMPILE_FIELD_POLICIES(ROOT, FIELDS);
+    const PATH = PATH_PLAN(type.renderPath, INDICES);
+    const PLAN = {
+      path: PATH,
+      fields: Object.freeze(FIELDS),
+      indices: INDICES,
+      root: ROOT,
+      nodes: NODES,
+      policies: POLICIES,
+      flatNumeric: ROOT.list.every((node) => node.field !== void 0 && !node.discrete)
+    };
+    CACHE.set(type, PLAN);
+    return PLAN;
+  }
+  /** 누락·null 부모와 배열 구조를 기록합니다. into는 같은 schema의 비활성 구간이 비워 둔 배열입니다. */
+  static captureRenderData(plan, source, into) {
+    if (!source || typeof source !== "object") {
+      throw new TypeError("Render source must be an object");
+    }
+    if (plan.flatNumeric) {
+      const DATA = into ?? { values: new Array(plan.fields.length), shapes: FLAT_SHAPES }, LIST = plan.root.list, CHECKED_FIELDS = _RenderSchema.checkedFields(source, plan.root);
+      for (let i = 0; i < LIST.length; i++) {
+        const NODE = LIST[i], VALUE = _RenderSchema.fieldAt(source, NODE.key, CHECKED_FIELDS, i);
+        DATA.values[NODE.field] = VALUE == null ? VALUE : _RenderSchema.finiteRenderValue(plan.fields[NODE.field], VALUE);
+      }
+      return DATA;
+    }
+    return _RenderSchema.captureStructuredRenderData(plan, source, into);
+  }
+  static finiteRenderValue(field, value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new TypeError("Render field must be finite: " + field.name);
+    }
+    if (field.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
+      throw new RangeError("Render CYCLE requires 0..1: " + field.name);
+    }
+    if ((field.code === RenderObject.COUNTDOWN_MS || field.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
+      throw new RangeError("Render countdown must be nonnegative: " + field.name);
+    }
+    return value;
+  }
+  static captureStructuredRenderData(plan, source, into) {
+    const VALUES = into?.values ?? new Array(plan.fields.length), SHAPES = into?.shapes ?? new Array(plan.nodes.length);
+    function visit(node, value) {
+      if (node.field !== void 0) {
+        const FIELD = plan.fields[node.field];
+        if (value == null) {
+          VALUES[node.field] = value;
+        } else if (node.discrete) {
+          if (FIELD.code === RenderObject.STATE_KEY && typeof value !== "number" && typeof value !== "boolean" && typeof value !== "string") {
+            throw new TypeError("STATE_KEY requires a scalar: " + FIELD.name);
+          }
+          VALUES[node.field] = _RenderSchema.copyRenderData(value);
+        } else {
+          VALUES[node.field] = _RenderSchema.finiteRenderValue(FIELD, value);
+        }
+        return;
+      }
+      if (value == null) {
+        SHAPES[node.index] = value;
+        return;
+      }
+      if (typeof value !== "object") {
+        throw new TypeError("Render parent must be an object: " + node.key);
+      }
+      const ARRAY = Array.isArray(value), SCALAR_CACHE = node.scalarCache && !ARRAY && Object.isFrozen(value) ? node.scalarCache : null, CACHED = SCALAR_CACHE?.get(value);
+      SHAPES[node.index] = ARRAY ? value.length : -1;
+      const LIST = node.list;
+      if (CACHED) {
+        for (let index = 0; index < LIST.length; index++) {
+          VALUES[LIST[index].field] = CACHED[index];
+        }
+        return;
+      }
+      const CHECKED_FIELDS = _RenderSchema.checkedFields(value, node);
+      for (let index = 0; index < LIST.length; index++) {
+        const CHILD = LIST[index];
+        if (ARRAY && CHILD.key === "length") {
+          throw new TypeError("Array length belongs to render structure, not a field");
+        }
+        visit(CHILD, _RenderSchema.fieldAt(value, CHILD.key, CHECKED_FIELDS, index));
+      }
+      if (SCALAR_CACHE) {
+        const SCALARS = LIST.map((child) => VALUES[child.field]);
+        if (SCALARS.every((item) => item === null || typeof item !== "object")) {
+          SCALAR_CACHE.set(value, SCALARS);
+        }
+      }
+    }
+    const ROOT_LIST = plan.root.list, ROOT_CHECKED = _RenderSchema.checkedFields(source, plan.root);
+    for (let index = 0; index < ROOT_LIST.length; index++) {
+      visit(ROOT_LIST[index], _RenderSchema.fieldAt(source, ROOT_LIST[index].key, ROOT_CHECKED, index));
+    }
+    return into ?? {
+      values: VALUES,
+      shapes: SHAPES
+    };
+  }
+  /** 명시적인 고정 이벤트 anchor용 표본입니다. 생존 객체의 보간 fallback으로 사용하지 않습니다. */
+  static snapshotRenderModel(type, source) {
+    const PLAN = _RenderSchema.compileRenderSchema(type), DATA = _RenderSchema.captureRenderData(PLAN, source);
+    return _RenderSchema.writeRenderModel(PLAN, {}, DATA.values, DATA.shapes);
+  }
+  /** 모델에만 씁니다. 원본 prototype/메서드/숨은 필드를 렌더에 전달하지 않습니다. */
+  static writeRenderModel(plan, model, values, shapes) {
+    const LAST = WRITTEN.get(model);
+    if (LAST?.plan === plan && _RenderSchema.sameShapes(LAST.shapes, shapes)) {
+      const PRIOR = LAST.values;
+      for (let index = 0; index < values.length; index++) {
+        const VALUE = values[index];
+        if (Object.is(VALUE, PRIOR[index])) {
+          continue;
+        }
+        PRIOR[index] = VALUE;
+        const FIELD = plan.fields[index], PATH = FIELD.path;
+        let parent = model;
+        for (let depth = 0; depth < PATH.length - 1; depth++) {
+          parent = parent[PATH[depth]];
+        }
+        const KEY = PATH[PATH.length - 1];
+        if (VALUE === void 0) {
+          delete parent[KEY];
+        } else {
+          parent[KEY] = FIELD.kind === "discrete" ? _RenderSchema.reuseData(parent[KEY], VALUE) : VALUE;
+        }
+      }
+      return model;
+    }
+    _RenderSchema.writeWholeModel(plan, model, values, shapes);
+    WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
+    return model;
+  }
+  /** Rewrites only the listed numeric fields of a model whose last write had the same plan and shapes; false otherwise. */
+  static writeRenderFields(plan, model, values, indices) {
+    const LAST = WRITTEN.get(model);
+    if (LAST?.plan !== plan) {
+      return false;
+    }
+    const PRIOR = LAST.values;
+    for (let at = 0; at < indices.length; at++) {
+      const INDEX = indices[at], VALUE = values[INDEX];
+      if (Object.is(VALUE, PRIOR[INDEX])) {
+        continue;
+      }
+      PRIOR[INDEX] = VALUE;
+      const PATH = plan.fields[INDEX].path;
+      let parent = model;
+      for (let depth = 0; depth < PATH.length - 1; depth++) {
+        parent = parent[PATH[depth]];
+      }
+      parent[PATH[PATH.length - 1]] = VALUE;
+    }
+    return true;
+  }
+  static sameShapes(a, b) {
+    if (a.length !== b.length) {
+      return false;
+    }
+    for (let index = 0; index < a.length; index++) {
+      if (!Object.is(a[index], b[index])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  static writeWholeModel(plan, model, values, shapes) {
+    function visit(parent, node) {
+      const { key: KEY } = node;
+      if (node.field !== void 0) {
+        const VALUE = values[node.field];
+        if (VALUE === void 0) {
+          delete parent[KEY];
+        } else {
+          parent[KEY] = node.discrete ? _RenderSchema.reuseData(parent[KEY], VALUE) : VALUE;
+        }
+        return;
+      }
+      const SHAPE = shapes[node.index];
+      if (SHAPE === void 0) {
+        delete parent[KEY];
+        return;
+      }
+      if (SHAPE === null) {
+        parent[KEY] = null;
+        return;
+      }
+      const ARRAY = SHAPE >= 0;
+      let target = parent[KEY];
+      if (!target || typeof target !== "object" || Array.isArray(target) !== ARRAY) {
+        target = parent[KEY] = ARRAY ? [] : {};
+      }
+      if (ARRAY) {
+        target.length = SHAPE;
+      }
+      const LIST = node.list;
+      for (let index = 0; index < LIST.length; index++) {
+        if (!ARRAY || LIST[index].arrayIndex < SHAPE) {
+          visit(target, LIST[index]);
+        }
+      }
+    }
+    const ROOT_LIST = plan.root.list;
+    for (let index = 0; index < ROOT_LIST.length; index++) {
+      visit(model, ROOT_LIST[index]);
+    }
+  }
+  static reuseData(out, value) {
+    if (value === null || typeof value !== "object") {
+      return value;
+    }
+    const ARRAY = Array.isArray(value);
+    if (!out || typeof out !== "object" || Array.isArray(out) !== ARRAY) {
+      out = ARRAY ? [] : {};
+    }
+    for (const KEY of Object.keys(out)) {
+      if (!Object.hasOwn(value, KEY)) {
+        delete out[KEY];
+      }
+    }
+    if (ARRAY) {
+      out.length = value.length;
+    }
+    for (const KEY of Object.keys(value)) {
+      out[KEY] = _RenderSchema.reuseData(out[KEY], value[KEY]);
+    }
+    return out;
+  }
+};
+var COPY_RENDER_DATA = RenderSchema.copyRenderData;
+var COMPILE_RENDER_SCHEMA = RenderSchema.compileRenderSchema;
+var CAPTURE_RENDER_DATA = RenderSchema.captureRenderData;
+var SNAPSHOT_RENDER_MODEL = RenderSchema.snapshotRenderModel;
+var WRITE_RENDER_MODEL = RenderSchema.writeRenderModel;
+var WRITE_RENDER_FIELDS = RenderSchema.writeRenderFields;
 var UNSAFE = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
 var CACHE = /* @__PURE__ */ new WeakMap();
 var WRITTEN = /* @__PURE__ */ new WeakMap();
 var ARRAY_KEY = /^(0|[1-9][0-9]*)$/;
 var FLAT_SHAPES = Object.freeze([]);
-function copyRenderData(value, seen) {
-  if (value === null || value === void 0 || typeof value === "string" || typeof value === "boolean") {
-    return value;
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value !== "object" || !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
-    throw new TypeError("Render STEP requires finite scalar or plain data");
-  }
-  if (seen === void 0) {
-    seen = /* @__PURE__ */ new Set();
-  }
-  if (seen.has(value)) {
-    throw new TypeError("Render STEP cannot contain cycles; use an entity ID");
-  }
-  seen.add(value);
-  const RESULT = Array.isArray(value) ? new Array(value.length) : {};
-  for (const KEY of Object.keys(value)) {
-    if (UNSAFE.has(KEY)) {
-      throw new TypeError("Unsafe render data key: " + KEY);
-    }
-    const DESCRIPTOR = Object.getOwnPropertyDescriptor(value, KEY);
-    if (!Object.hasOwn(DESCRIPTOR, "value")) {
-      throw new TypeError("Render data accessors are not supported");
-    }
-    RESULT[KEY] = copyRenderData(DESCRIPTOR.value, seen);
-  }
-  seen.delete(value);
-  return RESULT;
-}
 var CHECKED = /* @__PURE__ */ new WeakMap();
-function checkedFields(object, node) {
-  let entry = CHECKED.get(object);
-  if (entry?.node !== node) {
-    entry = { node, checked: new Uint8Array(node.list.length) };
-    CHECKED.set(object, entry);
-  }
-  return entry.checked;
-}
-function fieldAt(object, key, checked, index) {
-  if (!Object.hasOwn(object, key)) {
-    return void 0;
-  }
-  if (!checked[index]) {
-    dataAt(object, key);
-    checked[index] = 1;
-  }
-  return object[key];
-}
-function dataAt(source, key) {
-  const DESCRIPTOR = Object.getOwnPropertyDescriptor(source, key);
-  if (!DESCRIPTOR) {
-    return void 0;
-  }
-  if (!Object.hasOwn(DESCRIPTOR, "value")) {
-    throw new TypeError("Render fields must be data properties: " + key);
-  }
-  return DESCRIPTOR.value;
-}
-function compileRenderSchema(type) {
-  if (typeof type !== "function" || type !== RenderObject && !(type.prototype instanceof RenderObject)) {
-    throw new TypeError("Render type must extend RenderObject");
-  }
-  if (CACHE.has(type)) {
-    return CACHE.get(type);
-  }
-  const MERGED = {};
-  const CHAIN = [];
-  for (let current = type; current && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
-    CHAIN.unshift(current);
-  }
-  for (const CURRENT of CHAIN) {
-    if (!Object.hasOwn(CURRENT, "renderSchema")) {
-      continue;
-    }
-    const DECLARATION = Object.getOwnPropertyDescriptor(CURRENT, "renderSchema");
-    if (!Object.hasOwn(DECLARATION, "value")) {
-      throw new TypeError("renderSchema cannot be an accessor");
-    }
-    const SCHEMA = DECLARATION.value;
-    if (!SCHEMA || typeof SCHEMA !== "object" || Array.isArray(SCHEMA)) {
-      throw new TypeError("renderSchema must be a field-path map");
-    }
-    for (const NAME of Object.keys(SCHEMA)) {
-      const DESCRIPTOR = Object.getOwnPropertyDescriptor(SCHEMA, NAME);
-      if (!Object.hasOwn(DESCRIPTOR, "value")) {
-        throw new TypeError("renderSchema cannot contain accessors");
-      }
-      Object.defineProperty(MERGED, NAME, {
-        value: DESCRIPTOR.value,
-        enumerable: true,
-        configurable: true
-      });
-    }
-  }
-  const FIELDS = [], NODES = [], INDICES = /* @__PURE__ */ new Map(), ROOT = {
-    children: /* @__PURE__ */ new Map()
-  };
-  for (const [NAME, CODE] of Object.entries(MERGED)) {
-    const PATH2 = NAME.split(".");
-    if (PATH2.some((key) => !key || UNSAFE.has(key))) {
-      throw new TypeError("Unsafe or empty render path: " + NAME);
-    }
-    if (!Number.isInteger(CODE) || !fieldKind(CODE)) {
-      throw new TypeError("Unknown render interpolation: " + NAME);
-    }
-    let node = ROOT;
-    for (const KEY of PATH2) {
-      if (node.field !== void 0) {
-        throw new TypeError("Overlapping render paths: " + NAME);
-      }
-      if (!node.children.has(KEY)) {
-        const CHILD = {
-          key: KEY,
-          children: /* @__PURE__ */ new Map(),
-          index: NODES.length,
-          parent: node
-        };
-        node.children.set(KEY, CHILD);
-        NODES.push(CHILD);
-      }
-      node = node.children.get(KEY);
-    }
-    if (node.children.size) {
-      throw new TypeError("Overlapping render paths: " + NAME);
-    }
-    node.field = FIELDS.length;
-    INDICES.set(NAME, FIELDS.length);
-    FIELDS.push(
-      Object.freeze({
-        name: NAME,
-        code: CODE,
-        kind: fieldKind(CODE),
-        path: Object.freeze(PATH2),
-        owner: node.parent
-      })
-    );
-  }
-  if (!FIELDS.length) {
-    throw new TypeError("renderSchema must declare at least one field");
-  }
-  for (const NODE of [ROOT, ...NODES]) {
-    NODE.list = [...NODE.children.values()];
-    NODE.arrayIndex = ARRAY_KEY.test(NODE.key ?? "") ? Number(NODE.key) : -1;
-    NODE.discrete = NODE.field !== void 0 && FIELDS[NODE.field].kind === "discrete";
-    if (NODE !== ROOT && NODE.children.size && NODE.list.every((child) => child.field !== void 0)) {
-      NODE.scalarCache = /* @__PURE__ */ new WeakMap();
-    }
-  }
-  const POLICIES = compileFieldPolicies(ROOT, FIELDS);
-  const PATH = pathPlan(type.renderPath, INDICES);
-  const PLAN = {
-    path: PATH,
-    fields: Object.freeze(FIELDS),
-    indices: INDICES,
-    root: ROOT,
-    nodes: NODES,
-    policies: POLICIES,
-    flatNumeric: ROOT.list.every((node) => node.field !== void 0 && !node.discrete)
-  };
-  CACHE.set(type, PLAN);
-  return PLAN;
-}
-function captureRenderData(plan, source, into) {
-  if (!source || typeof source !== "object") {
-    throw new TypeError("Render source must be an object");
-  }
-  if (plan.flatNumeric) {
-    const DATA = into ?? { values: new Array(plan.fields.length), shapes: FLAT_SHAPES }, LIST = plan.root.list, CHECKED_FIELDS = checkedFields(source, plan.root);
-    for (let i = 0; i < LIST.length; i++) {
-      const NODE = LIST[i], VALUE = fieldAt(source, NODE.key, CHECKED_FIELDS, i);
-      DATA.values[NODE.field] = VALUE == null ? VALUE : finiteRenderValue(plan.fields[NODE.field], VALUE);
-    }
-    return DATA;
-  }
-  return captureStructuredRenderData(plan, source, into);
-}
-function finiteRenderValue(field, value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError("Render field must be finite: " + field.name);
-  }
-  if (field.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
-    throw new RangeError("Render CYCLE requires 0..1: " + field.name);
-  }
-  if ((field.code === RenderObject.COUNTDOWN_MS || field.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
-    throw new RangeError("Render countdown must be nonnegative: " + field.name);
-  }
-  return value;
-}
-function captureStructuredRenderData(plan, source, into) {
-  const VALUES = into?.values ?? new Array(plan.fields.length), SHAPES = into?.shapes ?? new Array(plan.nodes.length);
-  function visit(node, value) {
-    if (node.field !== void 0) {
-      const FIELD = plan.fields[node.field];
-      if (value == null) {
-        VALUES[node.field] = value;
-      } else if (node.discrete) {
-        if (FIELD.code === RenderObject.STATE_KEY && typeof value !== "number" && typeof value !== "boolean" && typeof value !== "string") {
-          throw new TypeError("STATE_KEY requires a scalar: " + FIELD.name);
-        }
-        VALUES[node.field] = copyRenderData(value);
-      } else {
-        VALUES[node.field] = finiteRenderValue(FIELD, value);
-      }
-      return;
-    }
-    if (value == null) {
-      SHAPES[node.index] = value;
-      return;
-    }
-    if (typeof value !== "object") {
-      throw new TypeError("Render parent must be an object: " + node.key);
-    }
-    const ARRAY = Array.isArray(value), SCALAR_CACHE = node.scalarCache && !ARRAY && Object.isFrozen(value) ? node.scalarCache : null, CACHED = SCALAR_CACHE?.get(value);
-    SHAPES[node.index] = ARRAY ? value.length : -1;
-    const LIST = node.list;
-    if (CACHED) {
-      for (let index = 0; index < LIST.length; index++) {
-        VALUES[LIST[index].field] = CACHED[index];
-      }
-      return;
-    }
-    const CHECKED_FIELDS = checkedFields(value, node);
-    for (let index = 0; index < LIST.length; index++) {
-      const CHILD = LIST[index];
-      if (ARRAY && CHILD.key === "length") {
-        throw new TypeError("Array length belongs to render structure, not a field");
-      }
-      visit(CHILD, fieldAt(value, CHILD.key, CHECKED_FIELDS, index));
-    }
-    if (SCALAR_CACHE) {
-      const SCALARS = LIST.map((child) => VALUES[child.field]);
-      if (SCALARS.every((item) => item === null || typeof item !== "object")) {
-        SCALAR_CACHE.set(value, SCALARS);
-      }
-    }
-  }
-  const ROOT_LIST = plan.root.list, ROOT_CHECKED = checkedFields(source, plan.root);
-  for (let index = 0; index < ROOT_LIST.length; index++) {
-    visit(ROOT_LIST[index], fieldAt(source, ROOT_LIST[index].key, ROOT_CHECKED, index));
-  }
-  return into ?? {
-    values: VALUES,
-    shapes: SHAPES
-  };
-}
-function snapshotRenderModel(type, source) {
-  const PLAN = compileRenderSchema(type), DATA = captureRenderData(PLAN, source);
-  return writeRenderModel(PLAN, {}, DATA.values, DATA.shapes);
-}
-function writeRenderModel(plan, model, values, shapes) {
-  const LAST = WRITTEN.get(model);
-  if (LAST?.plan === plan && sameShapes(LAST.shapes, shapes)) {
-    const PRIOR = LAST.values;
-    for (let index = 0; index < values.length; index++) {
-      const VALUE = values[index];
-      if (Object.is(VALUE, PRIOR[index])) {
-        continue;
-      }
-      PRIOR[index] = VALUE;
-      const FIELD = plan.fields[index], PATH = FIELD.path;
-      let parent = model;
-      for (let depth = 0; depth < PATH.length - 1; depth++) {
-        parent = parent[PATH[depth]];
-      }
-      const KEY = PATH[PATH.length - 1];
-      if (VALUE === void 0) {
-        delete parent[KEY];
-      } else {
-        parent[KEY] = FIELD.kind === "discrete" ? reuseData(parent[KEY], VALUE) : VALUE;
-      }
-    }
-    return model;
-  }
-  writeWholeModel(plan, model, values, shapes);
-  WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
-  return model;
-}
-function writeRenderFields(plan, model, values, indices) {
-  const LAST = WRITTEN.get(model);
-  if (LAST?.plan !== plan) {
-    return false;
-  }
-  const PRIOR = LAST.values;
-  for (let at = 0; at < indices.length; at++) {
-    const INDEX = indices[at], VALUE = values[INDEX];
-    if (Object.is(VALUE, PRIOR[INDEX])) {
-      continue;
-    }
-    PRIOR[INDEX] = VALUE;
-    const PATH = plan.fields[INDEX].path;
-    let parent = model;
-    for (let depth = 0; depth < PATH.length - 1; depth++) {
-      parent = parent[PATH[depth]];
-    }
-    parent[PATH[PATH.length - 1]] = VALUE;
-  }
-  return true;
-}
-function sameShapes(a, b) {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let index = 0; index < a.length; index++) {
-    if (!Object.is(a[index], b[index])) {
-      return false;
-    }
-  }
-  return true;
-}
-function writeWholeModel(plan, model, values, shapes) {
-  function visit(parent, node) {
-    const { key: KEY } = node;
-    if (node.field !== void 0) {
-      const VALUE = values[node.field];
-      if (VALUE === void 0) {
-        delete parent[KEY];
-      } else {
-        parent[KEY] = node.discrete ? reuseData(parent[KEY], VALUE) : VALUE;
-      }
-      return;
-    }
-    const SHAPE = shapes[node.index];
-    if (SHAPE === void 0) {
-      delete parent[KEY];
-      return;
-    }
-    if (SHAPE === null) {
-      parent[KEY] = null;
-      return;
-    }
-    const ARRAY = SHAPE >= 0;
-    let target = parent[KEY];
-    if (!target || typeof target !== "object" || Array.isArray(target) !== ARRAY) {
-      target = parent[KEY] = ARRAY ? [] : {};
-    }
-    if (ARRAY) {
-      target.length = SHAPE;
-    }
-    const LIST = node.list;
-    for (let index = 0; index < LIST.length; index++) {
-      if (!ARRAY || LIST[index].arrayIndex < SHAPE) {
-        visit(target, LIST[index]);
-      }
-    }
-  }
-  const ROOT_LIST = plan.root.list;
-  for (let index = 0; index < ROOT_LIST.length; index++) {
-    visit(model, ROOT_LIST[index]);
-  }
-}
-function reuseData(out, value) {
-  if (value === null || typeof value !== "object") {
-    return value;
-  }
-  const ARRAY = Array.isArray(value);
-  if (!out || typeof out !== "object" || Array.isArray(out) !== ARRAY) {
-    out = ARRAY ? [] : {};
-  }
-  for (const KEY of Object.keys(out)) {
-    if (!Object.hasOwn(value, KEY)) {
-      delete out[KEY];
-    }
-  }
-  if (ARRAY) {
-    out.length = value.length;
-  }
-  for (const KEY of Object.keys(value)) {
-    out[KEY] = reuseData(out[KEY], value[KEY]);
-  }
-  return out;
-}
 
 // modules/interpolation/presentation.js
-function fraction2(track, now, stepMs) {
-  return stepMs === 0 ? 1 : Math.min(1, Math.max(0, (now - track.at) / stepMs));
-}
-function copyFields(values, out = []) {
-  out.length = values.length;
-  for (let i = 0; i < values.length; i++) {
-    out[i] = values[i];
+var Presentation = class {
+  static fraction(track, now, stepMs) {
+    return stepMs === 0 ? 1 : Math.min(1, Math.max(0, (now - track.at) / stepMs));
   }
-  return out;
-}
-function matchesLiveTrack(track, generation, plan) {
-  return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
-}
-function retireInterval(track) {
-  track.source = track.model = track.path = track.pathHead = void 0;
-  track.history = track.spare = track.previous = void 0;
-  track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = void 0;
-  track.movingFor = track.movingFields = track.movingWrites = void 0;
-  if (!track.plan?.flatNumeric) {
-    track.target?.values.fill(void 0);
-    track.target?.shapes.fill(void 0);
-    track.from?.fill(void 0);
-    track.initialShapes?.fill(void 0);
+  static copyFields(values, out = []) {
+    out.length = values.length;
+    for (let i = 0; i < values.length; i++) {
+      out[i] = values[i];
+    }
+    return out;
   }
-  track.heldFields?.clear();
-}
+  static matchesLiveTrack(track, generation, plan) {
+    return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
+  }
+  // A spare never crosses identity/generation/schema. Keep its identity for an old #models WeakMap owner, but
+  // release world/model/path references and invalidate every cache that used the interval or array identity.
+  static retireInterval(track) {
+    track.source = track.model = track.path = track.pathHead = void 0;
+    track.history = track.spare = track.previous = void 0;
+    track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = void 0;
+    track.movingFor = track.movingFields = track.movingWrites = void 0;
+    if (!track.plan?.flatNumeric) {
+      track.target?.values.fill(void 0);
+      track.target?.shapes.fill(void 0);
+      track.from?.fill(void 0);
+      track.initialShapes?.fill(void 0);
+    }
+    track.heldFields?.clear();
+  }
+};
 var PresentationRuntime = class {
   #stepMs;
   #tracks = /* @__PURE__ */ new Map();
@@ -1537,15 +1606,15 @@ var PresentationRuntime = class {
   #pausedAt = null;
   /** @param {{stepMs:number, delayMs?:number, adaptiveMaxDelayMs?:number, clock?:'fixed'|'bounded', snapDistance?:number, extrapolation?:{fields:string[],maxMs:number}}} options */
   constructor({ stepMs, snapDistance, extrapolation, delayMs = 0, adaptiveMaxDelayMs, clock = "fixed" } = {}) {
-    this.#stepMs = finite(stepMs, "stepMs");
-    this.#delayMs = finite(delayMs, "delayMs");
+    this.#stepMs = FINITE(stepMs, "stepMs");
+    this.#delayMs = FINITE(delayMs, "delayMs");
     if (!["fixed", "bounded"].includes(clock)) {
       throw new TypeError("unknown presentation clock policy");
     }
     if (clock === "bounded" && !delayMs) {
       throw new TypeError("bounded clock requires a positive delayMs");
     }
-    if (adaptiveMaxDelayMs !== void 0 && (clock !== "bounded" || finite(adaptiveMaxDelayMs, "adaptiveMaxDelayMs") < delayMs || adaptiveMaxDelayMs > stepMs * 16)) {
+    if (adaptiveMaxDelayMs !== void 0 && (clock !== "bounded" || FINITE(adaptiveMaxDelayMs, "adaptiveMaxDelayMs") < delayMs || adaptiveMaxDelayMs > stepMs * 16)) {
       throw new RangeError("adaptiveMaxDelayMs requires bounded clock and must be between delayMs and 16 steps");
     }
     this.#playhead = clock === "bounded" ? new BoundedPlayhead(stepMs, delayMs, adaptiveMaxDelayMs) : null;
@@ -1558,7 +1627,7 @@ var PresentationRuntime = class {
     if (stepMs <= 0) {
       throw new RangeError("stepMs must be positive");
     }
-    if (snapDistance !== void 0 && finite(snapDistance, "snapDistance") <= 0) {
+    if (snapDistance !== void 0 && FINITE(snapDistance, "snapDistance") <= 0) {
       throw new RangeError("snapDistance must be positive");
     }
     this.#snapDistance = snapDistance;
@@ -1566,7 +1635,7 @@ var PresentationRuntime = class {
       if (!Array.isArray(extrapolation.fields) || new Set(extrapolation.fields).size !== extrapolation.fields.length || Array.from(extrapolation.fields).some((x) => typeof x !== "string")) {
         throw new TypeError("extrapolation.fields must be unique paths");
       }
-      if (finite(extrapolation.maxMs, "maxMs") <= 0) {
+      if (FINITE(extrapolation.maxMs, "maxMs") <= 0) {
         throw new RangeError("maxMs must be positive");
       }
       if (extrapolation.maxMs < stepMs) {
@@ -1598,7 +1667,7 @@ var PresentationRuntime = class {
     if (!this.#playhead) {
       throw new Error("terminal presentation requires a bounded clock");
     }
-    if (finite(tailMs, "tailMs") < 0) {
+    if (FINITE(tailMs, "tailMs") < 0) {
       throw new RangeError("tailMs must be nonnegative");
     }
     const FINISHED = this.#playhead.finish(tailMs, nowMs);
@@ -1617,7 +1686,7 @@ var PresentationRuntime = class {
   /** Change the bounded display rate after accounting for the previous rate through nowMs. */
   setRate(rate, nowMs) {
     nowMs = this.#clock(nowMs);
-    if (!this.#playhead || finite(rate, "rate") < 0) {
+    if (!this.#playhead || FINITE(rate, "rate") < 0) {
       throw new RangeError("setRate requires a bounded clock and nonnegative rate");
     }
     if (rate === 0 && this.#playhead.rate !== 0) {
@@ -1717,8 +1786,8 @@ var PresentationRuntime = class {
         if (!TRACK || TRACK.generation !== PREVIEW.generation) {
           continue;
         }
-        const PAUSED = this.#pausedView?.items.get(ID), FROZEN = PAUSED?.generation === PREVIEW.generation ? captureRenderData(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
-        inferStateResets(PREVIEW.plan.policies, FROZEN ?? PREVIEW.target, TRACK.target, RESET);
+        const PAUSED = this.#pausedView?.items.get(ID), FROZEN = PAUSED?.generation === PREVIEW.generation ? CAPTURE_RENDER_DATA(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
+        INFER_STATE_RESETS(PREVIEW.plan.policies, FROZEN ?? PREVIEW.target, TRACK.target, RESET);
         for (const I of RESET) {
           FROM[I] = TRACK.target.values[I];
         }
@@ -1753,12 +1822,12 @@ var PresentationRuntime = class {
   /** Detached declared-field baselines for the next fork step; no source references retained. */
   snapshotPreview(entities) {
     return entities.map((entity) => {
-      const TYPE = entity.type ?? entity.source.constructor, PLAN = compileRenderSchema(TYPE), DATA = captureRenderData(PLAN, entity.source);
+      const TYPE = entity.type ?? entity.source.constructor, PLAN = COMPILE_RENDER_SCHEMA(TYPE), DATA = CAPTURE_RENDER_DATA(PLAN, entity.source);
       return {
         id: entity.id,
         generation: entity.generation,
         type: TYPE,
-        source: writeRenderModel(PLAN, {}, DATA.values, DATA.shapes)
+        source: WRITE_RENDER_MODEL(PLAN, {}, DATA.values, DATA.shapes)
       };
     });
   }
@@ -1773,7 +1842,7 @@ var PresentationRuntime = class {
     if (!packet || !Array.isArray(packet.entities)) {
       throw new TypeError("preview packet entities");
     }
-    const REVISION = ordinal(packet.revision, "preview revision"), SEQUENCE = ordinal(packet.sequence, "preview sequence"), TIME_MS = finite(packet.timeMs, "preview timeMs");
+    const REVISION = ORDINAL(packet.revision, "preview revision"), SEQUENCE = ORDINAL(packet.sequence, "preview sequence"), TIME_MS = FINITE(packet.timeMs, "preview timeMs");
     if (REVISION !== this.#revision || REVISION < this.#previewRevision || REVISION === this.#previewRevision && SEQUENCE <= this.#previewSequence || TIME_MS < this.#previewTimeMs) {
       return false;
     }
@@ -1791,25 +1860,25 @@ var PresentationRuntime = class {
       if (!ENTITY.source || typeof ENTITY.source !== "object") {
         throw new TypeError("preview source required");
       }
-      const PLAN = compileRenderSchema(ENTITY.type ?? ENTITY.source.constructor), AUTHORITY = this.#tracks.get(ENTITY.id);
+      const PLAN = COMPILE_RENDER_SCHEMA(ENTITY.type ?? ENTITY.source.constructor), AUTHORITY = this.#tracks.get(ENTITY.id);
       if (!AUTHORITY || Number.isFinite(AUTHORITY.removedAt) || AUTHORITY.generation !== ENTITY.generation || AUTHORITY.plan !== PLAN) {
         throw new TypeError("preview must match a live authoritative render identity and schema");
       }
-      const DATA = captureRenderData(PLAN, ENTITY.source), OLD = this.#preview.get(ENTITY.id);
-      const INITIAL = ENTITY.initialSource ? captureRenderData(PLAN, ENTITY.initialSource) : AUTHORITY.target;
+      const DATA = CAPTURE_RENDER_DATA(PLAN, ENTITY.source), OLD = this.#preview.get(ENTITY.id);
+      const INITIAL = ENTITY.initialSource ? CAPTURE_RENDER_DATA(PLAN, ENTITY.initialSource) : AUTHORITY.target;
       const SAME = OLD && OLD.generation === ENTITY.generation && OLD.plan === PLAN;
-      const PAUSED = this.#pausedView?.items.get(ENTITY.id), FROZEN = PAUSED?.generation === ENTITY.generation ? captureRenderData(PLAN, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : SAME ? PLAN.fields.map(
+      const PAUSED = this.#pausedView?.items.get(ENTITY.id), FROZEN = PAUSED?.generation === ENTITY.generation ? CAPTURE_RENDER_DATA(PLAN, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : SAME ? PLAN.fields.map(
         (_, i) => this.#value(OLD, i, OLD.releaseTimeMs === void 0 ? nowMs : this.#displayTime(nowMs))
       ) : PLAN.fields.map((_, i) => this.#value(AUTHORITY, i, nowMs));
       const RESET = /* @__PURE__ */ new Set();
-      inferStateResets(PLAN.policies, FROZEN ?? (SAME ? OLD.target : INITIAL), DATA, RESET);
+      INFER_STATE_RESETS(PLAN.policies, FROZEN ?? (SAME ? OLD.target : INITIAL), DATA, RESET);
       for (const INDEX of RESET) {
         FROM[INDEX] = DATA.values[INDEX];
       }
-      const PHASE_START = finite(packet.phaseStartMs ?? nowMs, "phaseStartMs"), AT = this.#pausedView ? nowMs : SAME ? nowMs : Math.min(nowMs, PHASE_START), END = this.#pausedView ? nowMs + Math.max(1, packet.stepMs ?? this.#stepMs) : Math.max(nowMs + 1, PHASE_START + (packet.stepMs ?? this.#stepMs));
+      const PHASE_START = FINITE(packet.phaseStartMs ?? nowMs, "phaseStartMs"), AT = this.#pausedView ? nowMs : SAME ? nowMs : Math.min(nowMs, PHASE_START), END = this.#pausedView ? nowMs + Math.max(1, packet.stepMs ?? this.#stepMs) : Math.max(nowMs + 1, PHASE_START + (packet.stepMs ?? this.#stepMs));
       const MODEL = SAME ? OLD.model : {};
       bytes += DATA.values.length * 8 + DATA.shapes.length * 4;
-      writeRenderModel(PLAN, MODEL, DATA.values, DATA.shapes);
+      WRITE_RENDER_MODEL(PLAN, MODEL, DATA.values, DATA.shapes);
       const ENTRY = {
         id: ENTITY.id,
         generation: ENTITY.generation,
@@ -1857,7 +1926,7 @@ var PresentationRuntime = class {
   // 표시 시계는 이 객체가 소유하고 되돌아가지 않습니다. 과거 시각(직전 호출보다 오래된 RAF timestamp 등)은
   // 지금 표시 시계로 읽습니다.
   #clock(nowMs) {
-    return displayClock(this.#now, nowMs);
+    return DISPLAY_CLOCK(this.#now, nowMs);
   }
   /**
    * Full authoritative snapshot. timeMs/initialTimeMs/pathPoints use simulation milliseconds.
@@ -1874,12 +1943,12 @@ var PresentationRuntime = class {
   /** Pass receivedAtMs for an independent receipt clock sample, or null for replayed ticks. */
   capture(packet, nowMs, receivedAtMs = nowMs) {
     const OBSERVED_AT = this.#clock(nowMs);
-    const RECEIVED_AT = this.#playhead?.pacing && receivedAtMs !== null ? finite(receivedAtMs, "receivedAtMs") : null;
+    const RECEIVED_AT = this.#playhead?.pacing && receivedAtMs !== null ? FINITE(receivedAtMs, "receivedAtMs") : null;
     nowMs = this.#playhead ? this.#playhead.captureAt(this.#now, OBSERVED_AT) : OBSERVED_AT;
     if (!packet || typeof packet !== "object") {
       throw new TypeError("packet must be an object");
     }
-    const REVISION = ordinal(packet.revision, "revision"), SEQUENCE = ordinal(packet.sequence, "sequence"), TIME_MS = finite(packet.timeMs, "timeMs");
+    const REVISION = ORDINAL(packet.revision, "revision"), SEQUENCE = ORDINAL(packet.sequence, "sequence"), TIME_MS = FINITE(packet.timeMs, "timeMs");
     const MODE = packet.mode ?? "continuous";
     if (!["continuous", "reset", "load", "rollback"].includes(MODE)) {
       throw new TypeError("unknown capture mode");
@@ -1914,16 +1983,16 @@ var PresentationRuntime = class {
         if (!ENTITY || typeof ENTITY.id !== "string" || !ENTITY.id || NEXT.has(ENTITY.id)) {
           throw new TypeError("entity IDs must be nonempty and unique");
         }
-        const GENERATION = ordinal(ENTITY.generation, "generation"), SOURCE = ENTITY.source;
+        const GENERATION = ORDINAL(ENTITY.generation, "generation"), SOURCE = ENTITY.source;
         if (!SOURCE || typeof SOURCE !== "object" || SOURCES.has(SOURCE)) {
           throw new TypeError("entity sources must be unique objects");
         }
         if (ENTITY.teleport !== void 0 && typeof ENTITY.teleport !== "boolean") {
           throw new TypeError("teleport must be boolean");
         }
-        const PLAN = compileRenderSchema(ENTITY.type ?? SOURCE.constructor);
-        const OLD = this.#tracks.get(ENTITY.id), PREVIEW = this.#preview.get(ENTITY.id), MATCHES = matchesLiveTrack(OLD, GENERATION, PLAN), SAME = MODE === "continuous" && MATCHES, REUSABLE = this.#delayMs && MATCHES ? OLD.spare : void 0;
-        const TERMINAL = ENTITY.endTimeMs !== void 0, SAMPLE_TIME_MS = TERMINAL ? finite(ENTITY.endTimeMs, "endTimeMs") : TIME_MS;
+        const PLAN = COMPILE_RENDER_SCHEMA(ENTITY.type ?? SOURCE.constructor);
+        const OLD = this.#tracks.get(ENTITY.id), PREVIEW = this.#preview.get(ENTITY.id), MATCHES = Presentation.matchesLiveTrack(OLD, GENERATION, PLAN), SAME = MODE === "continuous" && MATCHES, REUSABLE = this.#delayMs && MATCHES ? OLD.spare : void 0;
+        const TERMINAL = ENTITY.endTimeMs !== void 0, SAMPLE_TIME_MS = TERMINAL ? FINITE(ENTITY.endTimeMs, "endTimeMs") : TIME_MS;
         if (TERMINAL) {
           if (!this.#delayMs || MODE !== "continuous" || ENTITY.teleport) {
             throw new TypeError("terminal samples require continuous delayed presentation");
@@ -1936,7 +2005,7 @@ var PresentationRuntime = class {
             if (!ENTITY.initialSource || ENTITY.initialTimeMs === void 0) {
               throw new TypeError("a new terminal identity requires initialSource and initialTimeMs");
             }
-            const START = finite(ENTITY.initialTimeMs, "initialTimeMs");
+            const START = FINITE(ENTITY.initialTimeMs, "initialTimeMs");
             if (START < FLOOR || START >= SAMPLE_TIME_MS) {
               throw new RangeError("terminal birth must precede its end inside the capture interval");
             }
@@ -1945,13 +2014,13 @@ var PresentationRuntime = class {
         preparing = REUSABLE;
         if (this.#extrapolation) {
           for (const FIELD of PLAN.fields) {
-            if (this.#extrapolation.fields.has(FIELD.name) && !isLinearField(FIELD.code)) {
+            if (this.#extrapolation.fields.has(FIELD.name) && !IS_LINEAR_FIELD(FIELD.code)) {
               throw new TypeError("extrapolation requires LINEAR: " + FIELD.name);
             }
           }
         }
-        const TARGET = captureRenderData(PLAN, SOURCE, REUSABLE?.target);
-        const INITIAL = ENTITY.initialSource === void 0 ? null : captureRenderData(PLAN, ENTITY.initialSource);
+        const TARGET = CAPTURE_RENDER_DATA(PLAN, SOURCE, REUSABLE?.target);
+        const INITIAL = ENTITY.initialSource === void 0 ? null : CAPTURE_RENDER_DATA(PLAN, ENTITY.initialSource);
         const RESET = this.#delayMs ? REUSABLE?.heldFields ?? /* @__PURE__ */ new Set() : RESET_FIELDS;
         if (!this.#delayMs) {
           RESET.clear();
@@ -1968,17 +2037,17 @@ var PresentationRuntime = class {
             RESET.add(INDEX);
           }
         }
-        const SNAP = MODE !== "continuous" || ENTITY.teleport === true || !!SAME && !TERMINAL && positionDiscontinuity(PLAN.policies, OLD, TARGET, this.#snapDistance);
+        const SNAP = MODE !== "continuous" || ENTITY.teleport === true || !!SAME && !TERMINAL && POSITION_DISCONTINUITY(PLAN.policies, OLD, TARGET, this.#snapDistance);
         if (this.#delayMs && SAME && !SNAP && !TERMINAL && PREVIEW?.generation === GENERATION && PREVIEW.plan === PLAN) {
           PREVIEWS.set(ENTITY.id, PREVIEW);
           PREVIEW_SOURCES.set(PREVIEW.source, PREVIEW);
         }
         if (SAME && !SNAP) {
-          inferFieldResets(PLAN.policies, OLD, TARGET, SAMPLE_TIME_MS, RESET);
+          INFER_FIELD_RESETS(PLAN.policies, OLD, TARGET, SAMPLE_TIME_MS, RESET);
         }
         const PREVIEW_SELECTED = SAME && !SNAP && !TERMINAL && PREVIEW?.generation === GENERATION && this.#previewSelection.get(ENTITY.id) === GENERATION;
         const REUSE_FROM = SAME && !SNAP && !this.#delayMs && !PREVIEW_SELECTED;
-        const FROM = this.#delayMs && SAME && !SNAP ? copyFields(OLD.target.values, REUSABLE?.from) : PREVIEW_SELECTED ? this.#previewFrom(PLAN, PREVIEW, nowMs) : REUSE_FROM ? OLD.from : !SAME && !SNAP ? INITIAL ? INITIAL.values.slice() : seedFieldValues(PLAN.policies, TARGET.values) : this.#delayMs ? copyFields(TARGET.values, REUSABLE?.from) : TARGET.values.slice();
+        const FROM = this.#delayMs && SAME && !SNAP ? Presentation.copyFields(OLD.target.values, REUSABLE?.from) : PREVIEW_SELECTED ? this.#previewFrom(PLAN, PREVIEW, nowMs) : REUSE_FROM ? OLD.from : !SAME && !SNAP ? INITIAL ? INITIAL.values.slice() : SEED_FIELD_VALUES(PLAN.policies, TARGET.values) : this.#delayMs ? Presentation.copyFields(TARGET.values, REUSABLE?.from) : TARGET.values.slice();
         const VELOCITY = this.#extrapolation ? new Array(PLAN.fields.length).fill(0) : null;
         if (this.#delayMs) {
           if (SAME && !SNAP) {
@@ -2013,7 +2082,7 @@ var PresentationRuntime = class {
               FROM[i] = VALUE;
             }
             if (this.#extrapolation?.fields.has(FIELD.name)) {
-              if (!isLinearField(FIELD.code)) {
+              if (!IS_LINEAR_FIELD(FIELD.code)) {
                 throw new TypeError("extrapolation requires LINEAR: " + FIELD.name);
               }
               const DELTA = TIME_MS - OLD.timeMs;
@@ -2046,7 +2115,7 @@ var PresentationRuntime = class {
         TRACK.sampledAt = -Infinity;
         let intervalStart;
         if (this.#delayMs) {
-          intervalStart = bufferInterval(TRACK, OLD, {
+          intervalStart = BUFFER_INTERVAL(TRACK, OLD, {
             origin: ORIGIN,
             timeMs: SAMPLE_TIME_MS,
             previousTimeMs: this.#timeMs,
@@ -2064,7 +2133,7 @@ var PresentationRuntime = class {
           }
           TRACK.previous = OLD;
           TRACK.continuous = SAME && !SNAP;
-          TRACK.initialShapes = PLAN.flatNumeric ? TARGET.shapes : copyFields(
+          TRACK.initialShapes = PLAN.flatNumeric ? TARGET.shapes : Presentation.copyFields(
             SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
             TRACK.initialShapes
           );
@@ -2082,7 +2151,7 @@ var PresentationRuntime = class {
           }
         }
         const PATH_START = this.#delayMs ? intervalStart : SAME && !SNAP ? OLD_TIME_MS : !SNAP && INITIAL ? ENTITY.initialTimeMs ?? TIME_MS - this.#stepMs : TIME_MS;
-        TRACK.path = capturePath(
+        TRACK.path = CAPTURE_PATH(
           PLAN.path,
           OLD_PATH,
           FROM,
@@ -2102,10 +2171,10 @@ var PresentationRuntime = class {
     } catch (error) {
       if (this.#delayMs) {
         if (preparing) {
-          retireInterval(preparing);
+          Presentation.retireInterval(preparing);
         }
         for (const TRACK of NEXT.values()) {
-          retireInterval(TRACK);
+          Presentation.retireInterval(TRACK);
         }
       }
       NEXT.clear();
@@ -2119,16 +2188,16 @@ var PresentationRuntime = class {
         if (OLD) {
           OLD.spare = void 0;
         }
-        const RETIRED = commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ?? (CHANGED && matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : void 0);
+        const RETIRED = COMMIT_INTERVAL(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ?? (CHANGED && Presentation.matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : void 0);
         if (RETIRED) {
-          retireInterval(RETIRED);
+          Presentation.retireInterval(RETIRED);
         }
         TRACK.spare = RETIRED;
         TRACK.previous = void 0;
       }
     }
     if (!CHANGED && MODE === "continuous") {
-      retainRemoved(NEXT, this.#tracks, {
+      RETAIN_REMOVED(NEXT, this.#tracks, {
         origin: ORIGIN,
         timeMs: TIME_MS,
         // Paused frames are held separately; prune live history against the
@@ -2200,7 +2269,7 @@ var PresentationRuntime = class {
       }
       return;
     }
-    const FIELDS = track.plan.fields, FROM_VALUES = track.from, TO_VALUES = track.target.values, HELD = track.heldFields, HOLD = track.buffered && now < track.at + track.durationMs, ALPHA = fraction2(track, now, track.durationMs ?? this.#stepMs), COUNT = indices ? indices.length : out.length;
+    const FIELDS = track.plan.fields, FROM_VALUES = track.from, TO_VALUES = track.target.values, HELD = track.heldFields, HOLD = track.buffered && now < track.at + track.durationMs, ALPHA = Presentation.fraction(track, now, track.durationMs ?? this.#stepMs), COUNT = indices ? indices.length : out.length;
     for (let at = 0; at < COUNT; at++) {
       const INDEX = indices ? indices[at] : at, FIELD = FIELDS[INDEX], FROM = FROM_VALUES[INDEX], TO = TO_VALUES[INDEX];
       if (FROM == null || TO == null || FIELD.kind === "discrete" || HELD?.has(INDEX)) {
@@ -2209,11 +2278,11 @@ var PresentationRuntime = class {
         if (ALPHA === 1) {
           out[INDEX] = TO;
         } else {
-          const VALUE = evaluate("number", FROM, TO < FROM ? TO + 1 : TO, ALPHA);
+          const VALUE = EVALUATE("number", FROM, TO < FROM ? TO + 1 : TO, ALPHA);
           out[INDEX] = VALUE > 1 ? VALUE - 1 : VALUE;
         }
       } else {
-        out[INDEX] = evaluate(FIELD.kind, FROM, TO, ALPHA);
+        out[INDEX] = EVALUATE(FIELD.kind, FROM, TO, ALPHA);
       }
     }
   }
@@ -2222,10 +2291,10 @@ var PresentationRuntime = class {
     if (FROM == null || TO == null || FIELD.kind === "discrete" || track.heldFields?.has(index)) {
       return track.buffered && now < track.at + track.durationMs ? FROM : TO;
     }
-    const ALPHA = fraction2(track, now, track.durationMs ?? this.#stepMs);
+    const ALPHA = Presentation.fraction(track, now, track.durationMs ?? this.#stepMs);
     if (!track.preview && this.#extrapolation?.fields.has(FIELD.name)) {
       const AGE = Math.min(this.#extrapolation.maxMs, Math.max(0, now - track.at));
-      const VALUE = evaluate("number", FROM, TO, ALPHA) + track.velocity[index] * AGE;
+      const VALUE = EVALUATE("number", FROM, TO, ALPHA) + track.velocity[index] * AGE;
       if (!Number.isFinite(VALUE)) {
         throw new RangeError("extrapolated render value overflow: " + FIELD.name);
       }
@@ -2235,10 +2304,10 @@ var PresentationRuntime = class {
       if (ALPHA === 1) {
         return TO;
       }
-      const VALUE = evaluate("number", FROM, TO < FROM ? TO + 1 : TO, ALPHA);
+      const VALUE = EVALUATE("number", FROM, TO < FROM ? TO + 1 : TO, ALPHA);
       return VALUE > 1 ? VALUE - 1 : VALUE;
     }
-    return evaluate(FIELD.kind, FROM, TO, ALPHA);
+    return EVALUATE(FIELD.kind, FROM, TO, ALPHA);
   }
   /** 유효 identity가 아니면 null. 원본 fallback은 없습니다. 모델은 프레임 간 재사용됩니다. */
   sample(id, generation, nowMs) {
@@ -2264,7 +2333,7 @@ var PresentationRuntime = class {
             preview.releaseTimeMs === void 0 ? nowMs : this.#displayTime(nowMs)
           );
         }
-        writeRenderModel(preview.plan, preview.model, VALUES, preview.target.shapes);
+        WRITE_RENDER_MODEL(preview.plan, preview.model, VALUES, preview.target.shapes);
         preview.sampledAt = nowMs;
         preview.sampledPlayheadRevision = this.#playheadRevision;
         this.#models.set(preview.model, preview);
@@ -2274,7 +2343,7 @@ var PresentationRuntime = class {
     }
     const TRACK = this.#tracks.get(id);
     const AT = this.#playhead ? this.#origin + this.#displayTime(nowMs) : nowMs - this.#delayMs;
-    const INTERVAL = this.#delayMs ? intervalAt(TRACK, AT) : TRACK;
+    const INTERVAL = this.#delayMs ? INTERVAL_AT(TRACK, AT) : TRACK;
     if (!INTERVAL || !TRACK || TRACK.generation !== generation) {
       this.#now = nowMs;
       return null;
@@ -2290,12 +2359,12 @@ var PresentationRuntime = class {
       }
       if (PATH) {
         const POINT = TRACK.pathHead ?? (TRACK.pathHead = {});
-        pointAt(TRACK.path, AT - this.#origin, POINT);
+        POINT_AT(TRACK.path, AT - this.#origin, POINT);
         VALUES[PATH.x] = POINT.x;
         VALUES[PATH.y] = POINT.y;
       }
-      if (!MOVING_ONLY || !writeRenderFields(TRACK.plan, TRACK.model, VALUES, INTERVAL.movingWrites)) {
-        writeRenderModel(
+      if (!MOVING_ONLY || !WRITE_RENDER_FIELDS(TRACK.plan, TRACK.model, VALUES, INTERVAL.movingWrites)) {
+        WRITE_RENDER_MODEL(
           TRACK.plan,
           TRACK.model,
           VALUES,
@@ -2364,7 +2433,7 @@ var PresentationRuntime = class {
        */
       captureDeadlineMs: (nextTimeMs) => {
         CHECK();
-        finite(nextTimeMs, "nextTimeMs");
+        FINITE(nextTimeMs, "nextTimeMs");
         return this.#playhead?.captureDeadlineMs(nextTimeMs, nowMs) ?? null;
       },
       terminalComplete: !!(this.#playhead && this.#playhead.terminalEnd !== null && DISPLAY_TIME >= this.#playhead.terminalEnd),
@@ -2425,7 +2494,7 @@ var PresentationRuntime = class {
         if (this.#preview.has(id) && this.#previewSelection.get(id) === generation) {
           throw new Error("Preview path is not supported; attach visuals to the selected model");
         }
-        return samplePath(TRACK.path, this.#displayTime(nowMs), TRACK.plan.path.durationMs, out);
+        return SAMPLE_PATH(TRACK.path, this.#displayTime(nowMs), TRACK.plan.path.durationMs, out);
       }
     });
   }
@@ -2444,6 +2513,14 @@ var PresentationRuntime = class {
 };
 
 // modules/interpolation/actor-registry.js
+var ActorRegistryRules = class {
+  static resetParts(parts) {
+    for (const PART of parts) {
+      PART.generation++;
+      PART.source = {};
+    }
+  }
+};
 var ActorRegistry = class {
   #adapter;
   #actors = /* @__PURE__ */ new Map();
@@ -2469,7 +2546,7 @@ var ActorRegistry = class {
       if (typeof type?.capture !== "function" || typeof type.apply !== "function") {
         throw new TypeError("pose adapter requires capture and apply");
       }
-      compileRenderSchema(type);
+      COMPILE_RENDER_SCHEMA(type);
       PARTS.push({ node, type, id: String(++this.#nextId), generation: 0, source: {}, restore: {} });
       this.#nodes.add(node);
     };
@@ -2485,7 +2562,7 @@ var ActorRegistry = class {
         }
         ADD(node, type);
       },
-      reset: () => LIVE() && resetParts(PARTS),
+      reset: () => LIVE() && ActorRegistryRules.resetParts(PARTS),
       destroy: () => LIVE() && this.destroy(root)
     };
   }
@@ -2508,7 +2585,7 @@ var ActorRegistry = class {
    */
   reset() {
     for (const ACTOR of this.#actors.values()) {
-      resetParts(ACTOR.parts);
+      ActorRegistryRules.resetParts(ACTOR.parts);
     }
   }
   forEach(visit) {
@@ -2570,12 +2647,6 @@ var ActorRegistry = class {
     }
   }
 };
-function resetParts(parts) {
-  for (const PART of parts) {
-    PART.generation++;
-    PART.source = {};
-  }
-}
 
 // modules/interpolation/transform-pose.js
 var POSITION = {
@@ -2638,5 +2709,5 @@ export {
   RenderObject,
   SpritePose,
   TransformPose,
-  snapshotRenderModel
+  SNAPSHOT_RENDER_MODEL as snapshotRenderModel
 };

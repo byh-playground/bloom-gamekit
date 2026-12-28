@@ -1,422 +1,527 @@
 // modules/community/party.js
+var Party = class _Party {
+  static validParty(value, limit) {
+    return typeof value?.key === "string" && PARTY_KEY.test(value.key) && Number.isInteger(value.size) && value.size >= 2 && value.size <= limit && Number.isInteger(value.slot) && value.slot >= 0 && value.slot < value.size;
+  }
+  static identifier(value) {
+    return typeof value === "string" && value.length <= 512 && !!value.trim();
+  }
+  static read(data) {
+    if (typeof data !== "string" || data.length > FRAME_LIMIT) {
+      throw new Error("Invalid party frame");
+    }
+    return JSON.parse(data);
+  }
+  static checkOptions(protocol, version, timeoutMs) {
+    if (!_Party.identifier(protocol) || version !== void 0 && !_Party.identifier(version) || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new TypeError("Invalid party protocol or timeout");
+    }
+  }
+  static failure() {
+    return new Error("Party admission cancelled");
+  }
+};
 var FRAME_LIMIT = 4096;
 var HELLO_TIMEOUT_MS = 5e3;
 var TRIP_TIMEOUT_MS = 4e4;
 var MAX_MEMBERS = 20;
 var PARTY_KEY = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
-function validParty(value, limit) {
-  return typeof value?.key === "string" && PARTY_KEY.test(value.key) && Number.isInteger(value.size) && value.size >= 2 && value.size <= limit && Number.isInteger(value.slot) && value.slot >= 0 && value.slot < value.size;
+async function openParty(options, ...args) {
+  return new CommunityParty().open(options, ...args);
 }
-function identifier(value) {
-  return typeof value === "string" && value.length <= 512 && !!value.trim();
-}
-function read(data) {
-  if (typeof data !== "string" || data.length > FRAME_LIMIT) {
-    throw new Error("Invalid party frame");
-  }
-  return JSON.parse(data);
-}
-function checkOptions(protocol, version, timeoutMs) {
-  if (!identifier(protocol) || version !== void 0 && !identifier(version) || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new TypeError("Invalid party protocol or timeout");
-  }
-}
-function failure() {
-  return new Error("Party admission cancelled");
-}
-async function openParty({
-  healthUrl,
-  party,
-  protocol,
-  version,
-  meta = null,
-  signal,
-  onAbort = () => {
-  },
-  timeoutMs = TRIP_TIMEOUT_MS + 2e3,
-  WebSocketClass: socketClass = globalThis.WebSocket
-}) {
-  checkOptions(protocol, version, timeoutMs);
-  if (!validParty(party, MAX_MEMBERS) || typeof onAbort !== "function") {
-    throw new TypeError("Invalid party client");
-  }
-  signal.throwIfAborted();
-  const URL2 = new globalThis.URL("/party", healthUrl);
-  if (!["http:", "https:", "ws:", "wss:"].includes(URL2.protocol)) {
-    throw new TypeError("Invalid party endpoint");
-  }
-  URL2.protocol = URL2.protocol === "https:" || URL2.protocol === "wss:" ? "wss:" : "ws:";
-  const HELLO = JSON.stringify({
-    type: "join",
+var CommunityParty = class {
+  #signal;
+  #onAbort;
+  #socket;
+  #pending;
+  #phase;
+  #timer;
+  #result;
+  async open({
+    healthUrl,
+    party,
     protocol,
     version,
-    key: party.key,
-    slot: party.slot,
-    size: party.size,
-    meta
-  });
-  if (HELLO.length > FRAME_LIMIT) {
-    throw new RangeError("Party metadata too large");
-  }
-  const SOCKET = new socketClass(URL2.href);
-  let pending, phase = "joining";
-  const TIMER = setTimeout(() => stop(failure()), timeoutMs);
-  function abort() {
-    stop(signal.reason);
-  }
-  function stop(error) {
-    if (phase === "closed") {
-      return;
-    }
-    phase = "closed";
-    clearTimeout(TIMER);
-    signal.removeEventListener("abort", abort);
-    SOCKET.onopen = SOCKET.onmessage = SOCKET.onerror = SOCKET.onclose = null;
-    SOCKET.close();
-    pending?.reject(error ?? failure());
-    pending = null;
-    if (error && !signal.aborted) {
-      onAbort(error);
-    }
-  }
-  function request(body, expected, next) {
-    const REPLY = Promise.withResolvers();
-    pending = { ...REPLY, expected, next };
-    function send() {
-      if (phase === "closed") {
-        return;
-      }
-      try {
-        SOCKET.send(body);
-      } catch (error) {
-        stop(error);
-      }
-    }
-    if (SOCKET.readyState === 0) {
-      SOCKET.onopen = send;
-    } else if (SOCKET.readyState === 1) {
-      send();
-    } else {
-      stop(failure());
-    }
-    return REPLY.promise;
-  }
-  signal.addEventListener("abort", abort, { once: true });
-  SOCKET.onerror = SOCKET.onclose = () => stop(failure());
-  SOCKET.onmessage = ({ data }) => {
-    let packet;
-    try {
-      packet = read(data);
-    } catch (error) {
-      stop(error);
-      return;
-    }
-    if (!pending || packet?.type !== pending.expected) {
-      stop(failure());
-      return;
-    }
-    const REPLY = pending;
-    pending = null;
-    phase = REPLY.next;
-    if (phase === "committed") {
-      stop();
-    }
-    REPLY.resolve(packet);
-  };
-  const RESULT = await request(HELLO, "negotiated", "warming");
-  return {
-    negotiated: RESULT.value,
-    async reserve() {
-      if (phase !== "warming") {
-        throw failure();
-      }
-      phase = "reserving";
-      const SEAT = await request('{"type":"ready"}', "reserved", "admitting");
-      if (!identifier(SEAT.channel) || !identifier(SEAT.ticket)) {
-        stop(failure());
-        throw failure();
-      }
-      return { channel: SEAT.channel, ticket: SEAT.ticket };
+    meta = null,
+    signal,
+    onAbort = () => {
     },
-    async admitted() {
-      if (phase !== "admitting") {
-        throw failure();
-      }
-      phase = "committing";
-      await request('{"type":"admitted"}', "committed", "committed");
-    },
-    close: () => stop()
-  };
-}
-function createPartyLobby({
-  protocol,
-  version,
-  maxPartySize,
-  validateMeta = (meta) => meta === null,
-  negotiate = () => null,
-  assign,
-  cancel,
-  onError = (error) => console.error(error),
-  timeoutMs = TRIP_TIMEOUT_MS
-}) {
-  checkOptions(protocol, version, timeoutMs);
-  if (!Number.isInteger(maxPartySize) || maxPartySize < 2 || maxPartySize > MAX_MEMBERS || ![validateMeta, negotiate, assign, cancel, onError].every((fn) => typeof fn === "function")) {
-    throw new TypeError("Invalid party lobby");
-  }
-  const TRIPS = /* @__PURE__ */ new Map();
-  return (socket) => {
-    let participant, closed = false;
-    const TIMER = setTimeout(() => reject("Missing party hello"), HELLO_TIMEOUT_MS);
-    function drop() {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      clearTimeout(TIMER);
-      participant?.close();
+    timeoutMs = TRIP_TIMEOUT_MS + 2e3,
+    WebSocketClass: socketClass = globalThis.WebSocket
+  }) {
+    this.#signal = signal;
+    this.#onAbort = onAbort;
+    Party.checkOptions(protocol, version, timeoutMs);
+    if (!Party.validParty(party, MAX_MEMBERS) || typeof this.#onAbort !== "function") {
+      throw new TypeError("Invalid party client");
     }
-    function reject(reason) {
-      drop();
-      if (socket.readyState === 1) {
-        socket.close(1008, reason);
-      }
+    this.#signal.throwIfAborted();
+    const URL2 = new globalThis.URL("/party", healthUrl);
+    if (!["http:", "https:", "ws:", "wss:"].includes(URL2.protocol)) {
+      throw new TypeError("Invalid party endpoint");
     }
-    socket.addEventListener("close", drop);
-    socket.addEventListener("error", drop);
-    socket.addEventListener("message", ({ data }) => {
-      if (closed) {
-        return;
-      }
+    URL2.protocol = URL2.protocol === "https:" || URL2.protocol === "wss:" ? "wss:" : "ws:";
+    const HELLO = JSON.stringify({
+      type: "join",
+      protocol,
+      version,
+      key: party.key,
+      slot: party.slot,
+      size: party.size,
+      meta
+    });
+    if (HELLO.length > FRAME_LIMIT) {
+      throw new RangeError("Party metadata too large");
+    }
+    this.#socket = new socketClass(URL2.href);
+    this.#phase = "joining";
+    this.#timer = setTimeout(() => this.#stop(Party.failure()), timeoutMs);
+    this.#signal.addEventListener("abort", this.#abort, { once: true });
+    this.#socket.onerror = this.#socket.onclose = () => this.#stop(Party.failure());
+    this.#socket.onmessage = ({ data }) => {
       let packet;
       try {
-        packet = read(data);
-      } catch {
-        reject("Invalid party frame");
+        packet = Party.read(data);
+      } catch (error) {
+        this.#stop(error);
         return;
       }
-      if (participant) {
-        participant.receive(packet);
+      if (!this.#pending || packet?.type !== this.#pending.expected) {
+        this.#stop(Party.failure());
         return;
       }
-      if (packet?.type !== "join" || packet.protocol !== protocol || packet.version !== version || !validParty(packet, maxPartySize)) {
-        reject("Invalid party hello");
+      const REPLY = this.#pending;
+      this.#pending = null;
+      this.#phase = REPLY.next;
+      if (this.#phase === "committed") {
+        this.#stop();
+      }
+      REPLY.resolve(packet);
+    };
+    this.#result = await this.#request(HELLO, "negotiated", "warming");
+    return {
+      negotiated: this.#result.value,
+      reserve: this.#reserve,
+      admitted: this.#admitted,
+      close: this.#close
+    };
+  }
+  #abort = () => {
+    this.#stop(this.#signal.reason);
+  };
+  #stop(error) {
+    if (this.#phase === "closed") {
+      return;
+    }
+    this.#phase = "closed";
+    clearTimeout(this.#timer);
+    this.#signal.removeEventListener("abort", this.#abort);
+    this.#socket.onopen = this.#socket.onmessage = this.#socket.onerror = this.#socket.onclose = null;
+    this.#socket.close();
+    this.#pending?.reject(error ?? Party.failure());
+    this.#pending = null;
+    if (error && !this.#signal.aborted) {
+      (0, this.#onAbort)(error);
+    }
+  }
+  #request = (body, expected, next) => {
+    const OWNER = this;
+    const REPLY = Promise.withResolvers();
+    this.#pending = { ...REPLY, expected, next };
+    function send() {
+      if (OWNER.#phase === "closed") {
         return;
       }
       try {
-        if (validateMeta(packet.meta, packet.slot) !== true) {
-          reject("Invalid party metadata");
+        OWNER.#socket.send(body);
+      } catch (error) {
+        OWNER.#stop(error);
+      }
+    }
+    if (this.#socket.readyState === 0) {
+      this.#socket.onopen = send;
+    } else if (this.#socket.readyState === 1) {
+      send();
+    } else {
+      this.#stop(Party.failure());
+    }
+    return REPLY.promise;
+  };
+  #reserve = async () => {
+    if (this.#phase !== "warming") {
+      throw Party.failure();
+    }
+    this.#phase = "reserving";
+    const SEAT = await this.#request('{"type":"ready"}', "reserved", "admitting");
+    if (!Party.identifier(SEAT.channel) || !Party.identifier(SEAT.ticket)) {
+      this.#stop(Party.failure());
+      throw Party.failure();
+    }
+    return { channel: SEAT.channel, ticket: SEAT.ticket };
+  };
+  #admitted = async () => {
+    if (this.#phase !== "admitting") {
+      throw Party.failure();
+    }
+    this.#phase = "committing";
+    await this.#request('{"type":"admitted"}', "committed", "committed");
+  };
+  #close = () => this.#stop();
+};
+function createPartyLobby(options, ...args) {
+  return new PartyLobby().open(options, ...args);
+}
+var PartyLobby = class {
+  #protocol;
+  #version;
+  #maxPartySize;
+  #validateMeta;
+  #negotiate;
+  #assign;
+  #cancel;
+  #onError;
+  #timeoutMs;
+  #trips;
+  open({
+    protocol,
+    version,
+    maxPartySize,
+    validateMeta = (meta) => meta === null,
+    negotiate = () => null,
+    assign,
+    cancel,
+    onError = (error) => console.error(error),
+    timeoutMs = TRIP_TIMEOUT_MS
+  }) {
+    this.#protocol = protocol;
+    this.#version = version;
+    this.#maxPartySize = maxPartySize;
+    this.#validateMeta = validateMeta;
+    this.#negotiate = negotiate;
+    this.#assign = assign;
+    this.#cancel = cancel;
+    this.#onError = onError;
+    this.#timeoutMs = timeoutMs;
+    Party.checkOptions(this.#protocol, this.#version, this.#timeoutMs);
+    if (!Number.isInteger(this.#maxPartySize) || this.#maxPartySize < 2 || this.#maxPartySize > MAX_MEMBERS || ![this.#validateMeta, this.#negotiate, this.#assign, this.#cancel, this.#onError].every(
+      (fn) => typeof fn === "function"
+    )) {
+      throw new TypeError("Invalid party lobby");
+    }
+    this.#trips = /* @__PURE__ */ new Map();
+    return (socket) => {
+      let participant, closed = false;
+      const TIMER = setTimeout(() => reject("Missing party hello"), HELLO_TIMEOUT_MS);
+      function drop() {
+        if (closed) {
           return;
         }
-        if (!TRIPS.has(packet.key)) {
-          TRIPS.set(
-            packet.key,
-            createTrip(packet.size, {
-              negotiate,
-              assign,
-              cancel,
-              onError,
-              timeoutMs,
-              release: () => TRIPS.delete(packet.key)
-            })
-          );
-        }
+        closed = true;
         clearTimeout(TIMER);
-        participant = TRIPS.get(packet.key).add(socket, packet);
-        if (!participant) {
-          reject("Party slot unavailable");
-        }
-      } catch (error) {
-        reject("Invalid party operation");
-        onError(error);
+        participant?.close();
       }
-    });
-  };
-}
-function createTrip(size, { negotiate, assign, cancel, onError, timeoutMs, release }) {
-  const PLAYERS = /* @__PURE__ */ new Map();
-  let phase = "joining", value, lease;
-  const TIMER = setTimeout(() => finish(false), timeoutMs);
-  function every(check) {
-    return PLAYERS.size === size && [...PLAYERS.values()].every(check);
+      function reject(reason) {
+        drop();
+        if (socket.readyState === 1) {
+          socket.close(1008, reason);
+        }
+      }
+      socket.addEventListener("close", drop);
+      socket.addEventListener("error", drop);
+      socket.addEventListener("message", ({ data }) => {
+        if (closed) {
+          return;
+        }
+        let packet;
+        try {
+          packet = Party.read(data);
+        } catch {
+          reject("Invalid party frame");
+          return;
+        }
+        if (participant) {
+          participant.receive(packet);
+          return;
+        }
+        if (packet?.type !== "join" || packet.protocol !== this.#protocol || packet.version !== this.#version || !Party.validParty(packet, this.#maxPartySize)) {
+          reject("Invalid party hello");
+          return;
+        }
+        try {
+          if ((0, this.#validateMeta)(packet.meta, packet.slot) !== true) {
+            reject("Invalid party metadata");
+            return;
+          }
+          if (!this.#trips.has(packet.key)) {
+            this.#trips.set(
+              packet.key,
+              createTrip(packet.size, {
+                negotiate: this.#negotiate,
+                assign: this.#assign,
+                cancel: this.#cancel,
+                onError: this.#onError,
+                timeoutMs: this.#timeoutMs,
+                release: () => this.#trips.delete(packet.key)
+              })
+            );
+          }
+          clearTimeout(TIMER);
+          participant = this.#trips.get(packet.key).add(socket, packet);
+          if (!participant) {
+            reject("Party slot unavailable");
+          }
+        } catch (error) {
+          reject("Invalid party operation");
+          (0, this.#onError)(error);
+        }
+      });
+    };
   }
-  function finish(success) {
-    if (phase === "closed") {
+};
+function createTrip(size, options1, ...args) {
+  return new PartyTrip().open(size, options1, ...args);
+}
+var PartyTrip = class {
+  #size;
+  #negotiate;
+  #assign;
+  #cancel;
+  #onError;
+  #release;
+  #players;
+  #phase;
+  #value;
+  #lease;
+  #timer;
+  open(size, { negotiate, assign, cancel, onError, timeoutMs, release }) {
+    this.#size = size;
+    this.#negotiate = negotiate;
+    this.#assign = assign;
+    this.#cancel = cancel;
+    this.#onError = onError;
+    this.#release = release;
+    this.#players = /* @__PURE__ */ new Map();
+    this.#phase = "joining";
+    this.#timer = setTimeout(() => this.#finish(false), timeoutMs);
+    return {
+      add: this.#add
+    };
+  }
+  #every(check) {
+    return this.#players.size === this.#size && [...this.#players.values()].every(check);
+  }
+  #finish(success) {
+    if (this.#phase === "closed") {
       return;
     }
-    phase = "closed";
-    clearTimeout(TIMER);
-    release();
-    if (!success && lease) {
-      void Promise.resolve().then(() => cancel(value, lease)).catch(onError);
+    this.#phase = "closed";
+    clearTimeout(this.#timer);
+    (0, this.#release)();
+    if (!success && this.#lease) {
+      void Promise.resolve().then(() => (0, this.#cancel)(this.#value, this.#lease)).catch(this.#onError);
     }
-    for (const { socket: SOCKET } of PLAYERS.values()) {
+    for (const { socket: SOCKET } of this.#players.values()) {
       if (SOCKET.readyState !== 1) {
         continue;
       }
       try {
         SOCKET.send(JSON.stringify({ type: success ? "committed" : "cancelled" }));
       } catch (error) {
-        onError(error);
+        (0, this.#onError)(error);
       }
       SOCKET.close(1e3, "Party rendezvous finished");
     }
   }
-  async function reserve() {
-    phase = "reserving";
-    const RESULT = await assign(value, size);
+  async #reserve() {
+    this.#phase = "reserving";
+    const RESULT = await (0, this.#assign)(this.#value, this.#size);
     if (RESULT?.status !== "assigned") {
-      finish(false);
+      this.#finish(false);
       return;
     }
-    if (phase === "closed") {
-      await cancel(value, RESULT);
+    if (this.#phase === "closed") {
+      await (0, this.#cancel)(this.#value, RESULT);
       return;
     }
-    lease = RESULT;
+    this.#lease = RESULT;
     const { channel: CHANNEL, tickets: TICKETS } = RESULT;
-    if (!identifier(CHANNEL) || !Array.isArray(TICKETS) || TICKETS.length !== size || new Set(TICKETS).size !== size || !Array.from(TICKETS).every(identifier) || !every((p) => p.socket.readyState === 1)) {
-      finish(false);
+    if (!Party.identifier(CHANNEL) || !Array.isArray(TICKETS) || TICKETS.length !== this.#size || new Set(TICKETS).size !== this.#size || !Array.from(TICKETS).every(Party.identifier) || !this.#every((p) => p.socket.readyState === 1)) {
+      this.#finish(false);
       return;
     }
-    phase = "admitting";
-    for (const [SLOT, P] of PLAYERS) {
+    this.#phase = "admitting";
+    for (const [SLOT, P] of this.#players) {
       P.socket.send(JSON.stringify({ type: "reserved", channel: CHANNEL, ticket: TICKETS[SLOT] }));
     }
   }
-  return {
-    add(socket, { slot, meta, size: expected }) {
-      if (phase !== "joining" || expected !== size || PLAYERS.has(slot)) {
+  #add = (socket, { slot, meta, size: expected }) => {
+    const OWNER = this;
+    if (this.#phase !== "joining" || expected !== this.#size || this.#players.has(slot)) {
+      return null;
+    }
+    const MEMBER = { socket, meta };
+    this.#players.set(slot, MEMBER);
+    if (this.#players.size === this.#size) {
+      try {
+        this.#value = (0, this.#negotiate)(
+          Array.from({ length: this.#size }, (_, i) => this.#players.get(i).meta)
+        );
+        if (this.#value === void 0 || this.#value?.then) {
+          throw new TypeError("Expected synchronous party negotiation");
+        }
+        const FRAME = JSON.stringify({ type: "negotiated", value: this.#value });
+        if (FRAME.length > FRAME_LIMIT) {
+          throw new RangeError("Party result too large");
+        }
+        this.#phase = "warming";
+        for (const P of this.#players.values()) {
+          P.socket.send(FRAME);
+        }
+      } catch (error) {
+        this.#finish(false);
+        (0, this.#onError)(error);
         return null;
       }
-      const MEMBER = { socket, meta };
-      PLAYERS.set(slot, MEMBER);
-      if (PLAYERS.size === size) {
-        try {
-          value = negotiate(Array.from({ length: size }, (_, i) => PLAYERS.get(i).meta));
-          if (value === void 0 || value?.then) {
-            throw new TypeError("Expected synchronous party negotiation");
+    }
+    return {
+      close: () => this.#finish(false),
+      receive(packet) {
+        if (OWNER.#phase === "closed") {
+          return;
+        }
+        if (OWNER.#phase === "warming" && packet?.type === "ready" && !MEMBER.ready) {
+          MEMBER.ready = true;
+          if (OWNER.#every((p) => p.ready)) {
+            void OWNER.#reserve().catch((error) => {
+              OWNER.#finish(false);
+              (0, OWNER.#onError)(error);
+            });
           }
-          const FRAME = JSON.stringify({ type: "negotiated", value });
-          if (FRAME.length > FRAME_LIMIT) {
-            throw new RangeError("Party result too large");
+        } else if (OWNER.#phase === "admitting" && packet?.type === "admitted" && !MEMBER.admitted) {
+          MEMBER.admitted = true;
+          if (OWNER.#every((p) => p.admitted && p.socket.readyState === 1)) {
+            OWNER.#finish(true);
           }
-          phase = "warming";
-          for (const P of PLAYERS.values()) {
-            P.socket.send(FRAME);
-          }
-        } catch (error) {
-          finish(false);
-          onError(error);
-          return null;
+        } else {
+          OWNER.#finish(false);
         }
       }
-      return {
-        close: () => finish(false),
-        receive(packet) {
-          if (phase === "closed") {
-            return;
-          }
-          if (phase === "warming" && packet?.type === "ready" && !MEMBER.ready) {
-            MEMBER.ready = true;
-            if (every((p) => p.ready)) {
-              void reserve().catch((error) => {
-                finish(false);
-                onError(error);
-              });
-            }
-          } else if (phase === "admitting" && packet?.type === "admitted" && !MEMBER.admitted) {
-            MEMBER.admitted = true;
-            if (every((p) => p.admitted && p.socket.readyState === 1)) {
-              finish(true);
-            }
-          } else {
-            finish(false);
-          }
-        }
-      };
-    }
+    };
   };
-}
+};
 
 // modules/community/showcase.js
-function localized(value) {
-  const TEXT = typeof value === "string" ? value : value?.[navigator.language?.startsWith("ko") ? "ko" : "en"];
-  if (typeof TEXT !== "string" || !TEXT.trim()) {
-    throw new TypeError("Expected a showcase caption");
+var Showcase = class _Showcase {
+  static localized(value) {
+    const TEXT = typeof value === "string" ? value : value?.[navigator.language?.startsWith("ko") ? "ko" : "en"];
+    if (typeof TEXT !== "string" || !TEXT.trim()) {
+      throw new TypeError("Expected a showcase caption");
+    }
+    return TEXT;
   }
-  return TEXT;
-}
-function showcaseTitle(value) {
-  if (!value || typeof value !== "object" || typeof value.ko !== "string" || !value.ko.trim() || typeof value.en !== "string" || !value.en.trim()) {
-    throw new TypeError("Expected a showcase title as a { ko, en } pair");
+  // The one title format: a Korean/English pair, each side the product name
+  // with an optional ' · description' suffix. A bare string hides which
+  // language it is, so it is rejected instead of guessed.
+  static showcaseTitle(value) {
+    if (!value || typeof value !== "object" || typeof value.ko !== "string" || !value.ko.trim() || typeof value.en !== "string" || !value.en.trim()) {
+      throw new TypeError("Expected a showcase title as a { ko, en } pair");
+    }
+    return _Showcase.localized(value);
   }
-  return localized(value);
-}
+  static defaultReady(win) {
+    return win.document?.documentElement?.dataset.showcaseReady === "1";
+  }
+};
 var SHOWCASE_READY_ATTRIBUTE = "data-showcase-ready";
-var DEFAULT_READY = (win) => win.document?.documentElement?.dataset.showcaseReady === "1";
 var SHOWCASE_DEFAULT_SRC = "./?showcaseDemo=1";
 var SHOWCASE_PAUSED_ATTRIBUTE = "data-showcase-paused";
 var SHOWCASE_PAUSE_EVENT = "bloom-showcase-pause";
 var SHOWCASE_RESUME_EVENT = "bloom-showcase-resume";
-function bindShowcasePause({ pause, resume } = {}) {
-  if (typeof pause !== "function" || typeof resume !== "function") {
-    throw new TypeError("Expected showcase pause and resume callbacks");
-  }
-  let paused = document.documentElement.dataset.showcasePaused === "1";
-  const ON_PAUSE = () => {
-    if (!paused) {
-      paused = true;
-      pause();
-    }
-  };
-  const ON_RESUME = () => {
-    if (paused) {
-      paused = false;
-      resume();
-    }
-  };
-  window.addEventListener(SHOWCASE_PAUSE_EVENT, ON_PAUSE);
-  window.addEventListener(SHOWCASE_RESUME_EVENT, ON_RESUME);
-  if (paused) {
-    pause();
-  }
-  return () => {
-    window.removeEventListener(SHOWCASE_PAUSE_EVENT, ON_PAUSE);
-    window.removeEventListener(SHOWCASE_RESUME_EVENT, ON_RESUME);
-  };
+function bindShowcasePause(...args) {
+  return new BindShowcasePause().open(...args);
 }
-function createCommunityShowcase({
-  src = SHOWCASE_DEFAULT_SRC,
-  title,
-  tips,
-  ready = DEFAULT_READY,
-  start,
-  poster
-}) {
-  if (!Array.isArray(tips) || tips.length === 0 || typeof ready !== "function" || typeof src !== "string" || !src) {
-    throw new TypeError("Expected a live Community showcase");
+var BindShowcasePause = class {
+  #pause;
+  #resume;
+  #paused;
+  open({ pause, resume } = {}) {
+    this.#pause = pause;
+    this.#resume = resume;
+    if (typeof this.#pause !== "function" || typeof this.#resume !== "function") {
+      throw new TypeError("Expected showcase pause and resume callbacks");
+    }
+    this.#paused = document.documentElement.dataset.showcasePaused === "1";
+    window.addEventListener(SHOWCASE_PAUSE_EVENT, this.#onPause);
+    window.addEventListener(SHOWCASE_RESUME_EVENT, this.#onResume);
+    if (this.#paused) {
+      (0, this.#pause)();
+    }
+    return () => {
+      window.removeEventListener(SHOWCASE_PAUSE_EVENT, this.#onPause);
+      window.removeEventListener(SHOWCASE_RESUME_EVENT, this.#onResume);
+    };
   }
-  const DEMO = new URL(src, location.href);
-  const POSTER = poster === void 0 ? null : new URL(poster, location.href);
-  if (POSTER && POSTER.origin !== location.origin) {
-    throw new Error("Expected a same-origin showcase poster");
-  }
-  if (DEMO.origin !== location.origin || DEMO.searchParams.has("bloomCommunity")) {
-    throw new Error("Expected an isolated same-origin demo");
-  }
-  const CAPTION = showcaseTitle(title);
-  const LINES = tips.map(localized);
-  const ROOT = document.createElement("div");
-  ROOT.dataset.communityShowcase = "";
-  ROOT.setAttribute("role", "dialog");
-  ROOT.setAttribute("aria-modal", "true");
-  ROOT.setAttribute("aria-label", CAPTION);
-  ROOT.inert = true;
-  ROOT.style.cssText = "position:fixed!important;inset:0!important;margin:0!important;border:0!important;padding:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;background:#101c2f!important;color:#fff!important;overflow:hidden!important;display:block!important;box-sizing:border-box!important;visibility:hidden!important;z-index:2147483647!important";
-  const SURFACE = document.createElement("div");
-  ROOT.append(SURFACE);
-  const SHADOW = SURFACE.attachShadow({ mode: "open" });
-  SHADOW.innerHTML = `<style>
+  #onPause = () => {
+    if (!this.#paused) {
+      this.#paused = true;
+      (0, this.#pause)();
+    }
+  };
+  #onResume = () => {
+    if (this.#paused) {
+      this.#paused = false;
+      (0, this.#resume)();
+    }
+  };
+};
+function createCommunityShowcase(options, ...args) {
+  return new CommunityShowcase().open(options, ...args);
+}
+var CommunityShowcase = class {
+  #ready;
+  #start;
+  #demo;
+  #poster;
+  #root;
+  #frame;
+  #loading;
+  #posterImage;
+  #state;
+  #pending;
+  #timer;
+  #cleanup;
+  #opened;
+  #navigated;
+  #deadline;
+  #lastError;
+  #lifecycle;
+  open({ src = SHOWCASE_DEFAULT_SRC, title, tips, ready = Showcase.defaultReady, start, poster }) {
+    this.#ready = ready;
+    this.#start = start;
+    if (!Array.isArray(tips) || tips.length === 0 || typeof this.#ready !== "function" || typeof src !== "string" || !src) {
+      throw new TypeError("Expected a live Community showcase");
+    }
+    this.#demo = new URL(src, location.href);
+    this.#poster = poster === void 0 ? null : new URL(poster, location.href);
+    if (this.#poster && this.#poster.origin !== location.origin) {
+      throw new Error("Expected a same-origin showcase poster");
+    }
+    if (this.#demo.origin !== location.origin || this.#demo.searchParams.has("bloomCommunity")) {
+      throw new Error("Expected an isolated same-origin demo");
+    }
+    const CAPTION = Showcase.showcaseTitle(title);
+    const LINES = tips.map(Showcase.localized);
+    this.#root = document.createElement("div");
+    this.#root.dataset.communityShowcase = "";
+    this.#root.setAttribute("role", "dialog");
+    this.#root.setAttribute("aria-modal", "true");
+    this.#root.setAttribute("aria-label", CAPTION);
+    this.#root.inert = true;
+    this.#root.style.cssText = "position:fixed!important;inset:0!important;margin:0!important;border:0!important;padding:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;background:#101c2f!important;color:#fff!important;overflow:hidden!important;display:block!important;box-sizing:border-box!important;visibility:hidden!important;z-index:2147483647!important";
+    const SURFACE = document.createElement("div");
+    this.#root.append(SURFACE);
+    const SHADOW = SURFACE.attachShadow({ mode: "open" });
+    SHADOW.innerHTML = `<style>
         :host{display:grid;height:100%;grid-template-rows:minmax(0,1fr) auto;color:#f6f8ff;font:500 14px/1.45 system-ui,sans-serif;text-align:left;letter-spacing:normal}
         .stage{position:relative;min-height:0}
         iframe{width:100%;height:100%;border:none;pointer-events:none;display:block;background:#101c2f;visibility:hidden}
@@ -430,46 +535,60 @@ function createCommunityShowcase({
         ul{padding-left:18px;margin:0}li+li{margin-top:4px}li::marker{color:#80e2cb}
         @media(max-height:390px){article{padding:7px 13px;font-size:12px}h2{font-size:15px;margin-bottom:4px}}
     </style><div class="stage"><iframe tabindex="-1" inert></iframe><img class="poster" alt="" hidden><div class="loading" hidden></div></div><article><h2></h2><ul></ul></article>`;
-  SHADOW.querySelector("h2").textContent = CAPTION;
-  const LIST = SHADOW.querySelector("ul");
-  for (const LINE of LINES) {
-    const ITEM = document.createElement("li");
-    ITEM.textContent = LINE;
-    LIST.append(ITEM);
+    SHADOW.querySelector("h2").textContent = CAPTION;
+    const LIST = SHADOW.querySelector("ul");
+    for (const LINE of LINES) {
+      const ITEM = document.createElement("li");
+      ITEM.textContent = LINE;
+      LIST.append(ITEM);
+    }
+    this.#frame = SHADOW.querySelector("iframe");
+    this.#loading = SHADOW.querySelector(".loading");
+    this.#posterImage = SHADOW.querySelector(".poster");
+    if (this.#poster) {
+      this.#posterImage.src = this.#poster.href;
+      this.#posterImage.hidden = false;
+    }
+    this.#loading.textContent = navigator.language?.startsWith("ko") ? "시연 준비 중…" : "Preparing the demo…";
+    this.#frame.title = CAPTION;
+    this.#state = "idle";
+    this.#pending = null;
+    this.#timer = 0;
+    this.#cleanup = null;
+    this.#opened = false;
+    this.#navigated = false;
+    this.#deadline = 0;
+    this.#lastError = null;
+    this.#lifecycle = Promise.resolve();
+    this.#frame.addEventListener("load", () => {
+      if (this.#state !== "loading" || !this.#frame.src || this.#frame.src === "about:blank") {
+        return;
+      }
+      const ENTRY = this.#frame.contentWindow?.performance?.getEntriesByType?.("navigation")?.find((entry) => entry.name === this.#demo.href);
+      if (ENTRY && ENTRY.responseStatus >= 400) {
+        this.#fail(new Error(`Showcase demo responded ${ENTRY.responseStatus}`));
+        return;
+      }
+      this.#navigated = true;
+      this.#poll();
+    });
+    return Object.freeze({ preload: this.#preload, open: this.#open, dispose: this.#dispose });
   }
-  const FRAME = SHADOW.querySelector("iframe");
-  const LOADING = SHADOW.querySelector(".loading");
-  const POSTER_IMAGE = SHADOW.querySelector(".poster");
-  if (POSTER) {
-    POSTER_IMAGE.src = POSTER.href;
-    POSTER_IMAGE.hidden = false;
-  }
-  LOADING.textContent = navigator.language?.startsWith("ko") ? "시연 준비 중…" : "Preparing the demo…";
-  FRAME.title = CAPTION;
-  let state = "idle";
-  let pending = null;
-  let timer = 0;
-  let cleanup = null;
-  let opened = false;
-  let navigated = false;
-  let deadline = 0;
-  let lastError = null;
-  let lifecycle = Promise.resolve();
-  function showLoading() {
-    LOADING.hidden = state === "ready";
-    POSTER_IMAGE.hidden = !POSTER || state === "ready";
-    if (state === "ready") {
-      FRAME.dataset.live = "";
+  #showLoading() {
+    this.#loading.hidden = this.#state === "ready";
+    this.#posterImage.hidden = !this.#poster || this.#state === "ready";
+    if (this.#state === "ready") {
+      this.#frame.dataset.live = "";
     } else {
-      delete FRAME.dataset.live;
+      delete this.#frame.dataset.live;
     }
   }
-  function stopPolling() {
-    clearInterval(timer);
-    timer = 0;
+  #stopPolling() {
+    clearInterval(this.#timer);
+    this.#timer = 0;
   }
-  function signalDemo(paused) {
-    const DEMO_WINDOW = FRAME.contentWindow;
+  #signalDemo(paused) {
+    const DEMO_WINDOW = this.#frame.contentWindow;
     const ROOT_ELEMENT = DEMO_WINDOW?.document?.documentElement;
     if (!DEMO_WINDOW || !ROOT_ELEMENT) {
       return;
@@ -481,169 +600,157 @@ function createCommunityShowcase({
     }
     DEMO_WINDOW.dispatchEvent(new DEMO_WINDOW.CustomEvent(paused ? SHOWCASE_PAUSE_EVENT : SHOWCASE_RESUME_EVENT));
   }
-  function sized() {
-    const RECT = ROOT.getBoundingClientRect();
+  #sized() {
+    const RECT = this.#root.getBoundingClientRect();
     return RECT.width > 0 && RECT.height > 0;
   }
-  function begin() {
-    lifecycle = lifecycle.then(async () => {
-      if (cleanup || state !== "ready") {
+  #begin() {
+    this.#lifecycle = this.#lifecycle.then(async () => {
+      if (this.#cleanup || this.#state !== "ready") {
         return;
       }
       try {
-        const DISPOSE = await start?.(FRAME.contentWindow);
-        if (state === "disposed" || !opened) {
+        const DISPOSE = await (0, this.#start)?.(this.#frame.contentWindow);
+        if (this.#state === "disposed" || !this.#opened) {
           await DISPOSE?.();
           return;
         }
-        cleanup = DISPOSE ?? null;
+        this.#cleanup = DISPOSE ?? null;
       } catch (error) {
-        fail(error);
+        this.#fail(error);
       }
     });
-    return lifecycle;
+    return this.#lifecycle;
   }
-  function endDemo() {
-    lifecycle = lifecycle.then(async () => {
-      const DISPOSE = cleanup;
-      cleanup = null;
+  #endDemo() {
+    this.#lifecycle = this.#lifecycle.then(async () => {
+      const DISPOSE = this.#cleanup;
+      this.#cleanup = null;
       await DISPOSE?.();
     });
-    return lifecycle;
+    return this.#lifecycle;
   }
-  function settlePending(result) {
-    const WAITING = pending;
-    pending = null;
+  #settlePending(result) {
+    const WAITING = this.#pending;
+    this.#pending = null;
     WAITING?.resolve(result);
   }
-  function fail(error) {
-    if (state === "disposed" || state === "failed") {
+  #fail(error) {
+    if (this.#state === "disposed" || this.#state === "failed") {
       return;
     }
-    state = "failed";
-    settlePending("failed");
-    stopPolling();
+    this.#state = "failed";
+    this.#settlePending("failed");
+    this.#stopPolling();
     console.error(error);
-    showLoading();
-    LOADING.hidden = false;
-    LOADING.textContent = navigator.language?.startsWith("ko") ? "시연을 불러오지 못했어요." : "The demo could not be loaded.";
+    this.#showLoading();
+    this.#loading.hidden = false;
+    this.#loading.textContent = navigator.language?.startsWith("ko") ? "시연을 불러오지 못했어요." : "The demo could not be loaded.";
   }
-  function navigate() {
-    navigated = false;
-    lastError = null;
-    deadline = Date.now() + 3e4;
-    FRAME.src = DEMO.href;
+  #navigate() {
+    this.#navigated = false;
+    this.#lastError = null;
+    this.#deadline = Date.now() + 3e4;
+    this.#frame.src = this.#demo.href;
   }
-  FRAME.addEventListener("load", () => {
-    if (state !== "loading" || !FRAME.src || FRAME.src === "about:blank") {
+  #poll = () => {
+    if (this.#state !== "loading") {
       return;
     }
-    const ENTRY = FRAME.contentWindow?.performance?.getEntriesByType?.("navigation")?.find((entry) => entry.name === DEMO.href);
-    if (ENTRY && ENTRY.responseStatus >= 400) {
-      fail(new Error(`Showcase demo responded ${ENTRY.responseStatus}`));
-      return;
-    }
-    navigated = true;
-    poll();
-  });
-  function poll() {
-    if (state !== "loading") {
-      return;
-    }
-    if (!FRAME.src || FRAME.src === "about:blank") {
-      if (sized()) {
-        navigate();
-      } else if (opened && Date.now() > deadline) {
-        fail(lastError ?? new Error("Showcase host frame has no size"));
+    if (!this.#frame.src || this.#frame.src === "about:blank") {
+      if (this.#sized()) {
+        this.#navigate();
+      } else if (this.#opened && Date.now() > this.#deadline) {
+        this.#fail(this.#lastError ?? new Error("Showcase host frame has no size"));
       }
       return;
     }
-    if (!navigated) {
-      if (Date.now() > deadline) {
-        fail(lastError ?? new Error("Showcase demo did not load"));
+    if (!this.#navigated) {
+      if (Date.now() > this.#deadline) {
+        this.#fail(this.#lastError ?? new Error("Showcase demo did not load"));
       }
       return;
     }
     try {
-      const DEMO_WINDOW = FRAME.contentWindow;
+      const DEMO_WINDOW = this.#frame.contentWindow;
       const FAILURE = DEMO_WINDOW?.BloomGameLoader?.failure;
       if (FAILURE) {
-        fail(FAILURE);
+        this.#fail(FAILURE);
         return;
       }
-      if (!DEMO_WINDOW || DEMO_WINDOW.location.href === "about:blank" || !ready(DEMO_WINDOW)) {
-        if (Date.now() > deadline) {
-          fail(lastError ?? new Error("Showcase demo did not become ready"));
+      if (!DEMO_WINDOW || DEMO_WINDOW.location.href === "about:blank" || !(0, this.#ready)(DEMO_WINDOW)) {
+        if (Date.now() > this.#deadline) {
+          this.#fail(this.#lastError ?? new Error("Showcase demo did not become ready"));
         }
         return;
       }
     } catch (error) {
-      lastError = error;
-      if (Date.now() > deadline) {
-        fail(error);
+      this.#lastError = error;
+      if (Date.now() > this.#deadline) {
+        this.#fail(error);
       }
       return;
     }
-    stopPolling();
-    state = "ready";
-    settlePending("ready");
-    showLoading();
-    if (opened) {
-      signalDemo(false);
-      void begin();
+    this.#stopPolling();
+    this.#state = "ready";
+    this.#settlePending("ready");
+    this.#showLoading();
+    if (this.#opened) {
+      this.#signalDemo(false);
+      void this.#begin();
     } else {
-      signalDemo(true);
+      this.#signalDemo(true);
     }
-  }
-  function preload() {
-    if (state === "ready") {
+  };
+  #preload = () => {
+    if (this.#state === "ready") {
       return Promise.resolve("ready");
     }
-    if (state === "disposed") {
+    if (this.#state === "disposed") {
       return Promise.resolve("failed");
     }
-    if (state !== "loading") {
-      state = "loading";
-      pending = {};
-      pending.promise = new Promise((resolve) => {
-        pending.resolve = resolve;
+    if (this.#state !== "loading") {
+      this.#state = "loading";
+      this.#pending = {};
+      this.#pending.promise = new Promise((resolve) => {
+        this.#pending.resolve = resolve;
       });
-      startLoading();
+      this.#startLoading();
     }
-    return pending.promise;
-  }
-  function startLoading() {
-    LOADING.textContent = navigator.language?.startsWith("ko") ? "시연 준비 중…" : "Preparing the demo…";
-    showLoading();
-    if (!ROOT.isConnected) {
-      document.body.append(ROOT);
+    return this.#pending.promise;
+  };
+  #startLoading() {
+    this.#loading.textContent = navigator.language?.startsWith("ko") ? "시연 준비 중…" : "Preparing the demo…";
+    this.#showLoading();
+    if (!this.#root.isConnected) {
+      document.body.append(this.#root);
     }
-    if (FRAME.src && FRAME.src !== "about:blank") {
-      navigated = false;
-      FRAME.src = "about:blank";
+    if (this.#frame.src && this.#frame.src !== "about:blank") {
+      this.#navigated = false;
+      this.#frame.src = "about:blank";
     }
-    deadline = Date.now() + 3e4;
-    stopPolling();
-    timer = setInterval(poll, 100);
-    poll();
+    this.#deadline = Date.now() + 3e4;
+    this.#stopPolling();
+    this.#timer = setInterval(this.#poll, 100);
+    this.#poll();
   }
-  function hide() {
-    ROOT.style.setProperty("visibility", "hidden", "important");
-    ROOT.inert = true;
+  #hide() {
+    this.#root.style.setProperty("visibility", "hidden", "important");
+    this.#root.inert = true;
   }
-  function open(connection) {
+  #open = (connection) => {
     if (connection.surface !== "panel" || connection.action !== "showcase") {
       throw new TypeError("Expected a live Community showcase");
     }
     connection.signal.throwIfAborted();
     connection.onClose(connection.requestReturn);
     connection.onDeactivate(async () => {
-      opened = false;
-      hide();
-      if (state === "ready") {
-        signalDemo(true);
+      this.#opened = false;
+      this.#hide();
+      if (this.#state === "ready") {
+        this.#signalDemo(true);
       }
-      await endDemo();
+      await this.#endDemo();
     });
     const ON_KEY = (event) => {
       if (event.key === "Escape") {
@@ -652,128 +759,174 @@ function createCommunityShowcase({
       }
     };
     document.addEventListener("keydown", ON_KEY, { signal: connection.signal });
-    if (!ROOT.isConnected) {
-      document.body.append(ROOT);
+    if (!this.#root.isConnected) {
+      document.body.append(this.#root);
     }
-    ROOT.style.setProperty("visibility", "visible", "important");
-    ROOT.inert = false;
-    opened = true;
-    if (state === "loading" && (!FRAME.src || FRAME.src === "about:blank")) {
-      deadline = Date.now() + 3e4;
+    this.#root.style.setProperty("visibility", "visible", "important");
+    this.#root.inert = false;
+    this.#opened = true;
+    if (this.#state === "loading" && (!this.#frame.src || this.#frame.src === "about:blank")) {
+      this.#deadline = Date.now() + 3e4;
     }
     connection.ready();
-    if (state === "ready") {
-      signalDemo(false);
-      void begin();
+    if (this.#state === "ready") {
+      this.#signalDemo(false);
+      void this.#begin();
     } else {
-      void preload();
+      void this.#preload();
     }
-  }
-  async function dispose() {
-    if (state === "disposed") {
+  };
+  #dispose = async () => {
+    if (this.#state === "disposed") {
       return;
     }
-    state = "disposed";
-    opened = false;
-    settlePending("failed");
-    stopPolling();
+    this.#state = "disposed";
+    this.#opened = false;
+    this.#settlePending("failed");
+    this.#stopPolling();
     try {
-      await endDemo();
+      await this.#endDemo();
     } finally {
-      ROOT.remove();
+      this.#root.remove();
     }
-  }
-  return Object.freeze({ preload, open, dispose });
-}
+  };
+};
 
 // modules/community/index.js
-function randomPeerId() {
-  const BYTES = globalThis.crypto.getRandomValues(new Uint8Array(32));
-  return Array.from(BYTES, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-function hallSignaler(connection, { identity, signal }) {
-  signal.throwIfAborted();
-  connection.signal.throwIfAborted();
-  const ID = identity?.id ?? randomPeerId();
-  const LISTENERS = /* @__PURE__ */ new Set();
-  let closed = false;
-  const UNSUBSCRIBE = connection.onSignal((packet) => {
-    if (closed || packet.from === ID || packet.to !== "*" && packet.to !== ID) {
-      return;
-    }
-    for (const LISTENER of LISTENERS) {
-      LISTENER(packet);
-    }
-  });
-  function close() {
-    if (closed) {
-      return;
-    }
-    closed = true;
-    UNSUBSCRIBE();
-    LISTENERS.clear();
-    signal.removeEventListener("abort", close);
-    connection.signal.removeEventListener("abort", close);
-    identity?.close();
+var Community = class {
+  static randomPeerId() {
+    const BYTES = globalThis.crypto.getRandomValues(new Uint8Array(32));
+    return Array.from(BYTES, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
-  signal.addEventListener("abort", close, { once: true });
-  connection.signal.addEventListener("abort", close, { once: true });
-  return {
-    id: ID,
-    close,
-    subscribe(listener) {
-      if (closed) {
-        throw Error("Community signaling has ended");
+};
+function hallSignaler(connection, options1, ...args) {
+  return new HallSignaler().open(connection, options1, ...args);
+}
+var HallSignaler = class {
+  #connection;
+  #identity;
+  #signal;
+  #id;
+  #listeners;
+  #closed;
+  #unsubscribe;
+  open(connection, { identity, signal }) {
+    this.#connection = connection;
+    this.#identity = identity;
+    this.#signal = signal;
+    this.#signal.throwIfAborted();
+    this.#connection.signal.throwIfAborted();
+    this.#id = this.#identity?.id ?? Community.randomPeerId();
+    this.#listeners = /* @__PURE__ */ new Set();
+    this.#closed = false;
+    this.#unsubscribe = this.#connection.onSignal((packet) => {
+      if (this.#closed || packet.from === this.#id || packet.to !== "*" && packet.to !== this.#id) {
+        return;
       }
-      LISTENERS.add(listener);
-      return () => LISTENERS.delete(listener);
-    },
-    async send(to, message) {
-      if (closed || await connection.sendSignal({ from: ID, to, message }) === false) {
-        throw Error("Community signal unavailable");
+      for (const LISTENER of this.#listeners) {
+        LISTENER(packet);
       }
+    });
+    this.#signal.addEventListener("abort", this.#close, { once: true });
+    this.#connection.signal.addEventListener("abort", this.#close, { once: true });
+    return {
+      id: this.#id,
+      close: this.#close,
+      subscribe: this.#subscribe,
+      send: this.#send
+    };
+  }
+  #close = () => {
+    if (this.#closed) {
+      return;
+    }
+    this.#closed = true;
+    this.#unsubscribe();
+    this.#listeners.clear();
+    this.#signal.removeEventListener("abort", this.#close);
+    this.#connection.signal.removeEventListener("abort", this.#close);
+    this.#identity?.close();
+  };
+  #subscribe = (listener) => {
+    if (this.#closed) {
+      throw Error("Community signaling has ended");
+    }
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+  #send = async (to, message) => {
+    if (this.#closed || await this.#connection.sendSignal({ from: this.#id, to, message }) === false) {
+      throw Error("Community signal unavailable");
     }
   };
+};
+function createCommunityDuel(connection, ...args) {
+  return new CommunityDuel().open(connection, ...args);
 }
-function createCommunityDuel(connection) {
-  const PARTY = connection?.party;
-  if (PARTY?.size !== 2 || ![0, 1].includes(PARTY.slot) || typeof PARTY.key !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(PARTY.key) || typeof connection.sendSignal !== "function" || typeof connection.onSignal !== "function") {
-    throw new TypeError("Expected a two-seat Community activation");
+var CommunityDuel = class {
+  #connection;
+  #party;
+  #room;
+  open(connection) {
+    this.#connection = connection;
+    this.#party = this.#connection?.party;
+    if (this.#party?.size !== 2 || ![0, 1].includes(this.#party.slot) || typeof this.#party.key !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(this.#party.key) || typeof this.#connection.sendSignal !== "function" || typeof this.#connection.onSignal !== "function") {
+      throw new TypeError("Expected a two-seat Community activation");
+    }
+    this.#connection.signal.throwIfAborted();
+    this.#room = String(parseInt(this.#party.key.slice(0, 8), 16) % 1e4).padStart(4, "0");
+    return Object.freeze({
+      role: this.#party.slot === 0 ? "host" : "join",
+      room: this.#room,
+      namespace: "bloom-community",
+      collisionCheckMs: 0,
+      signalerFactory: this.#signalerFactory
+    });
   }
-  connection.signal.throwIfAborted();
-  const ROOM = String(parseInt(PARTY.key.slice(0, 8), 16) % 1e4).padStart(4, "0");
-  return Object.freeze({
-    role: PARTY.slot === 0 ? "host" : "join",
-    room: ROOM,
-    namespace: "bloom-community",
-    collisionCheckMs: 0,
-    signalerFactory: (options) => hallSignaler(connection, options)
-  });
-}
+  #signalerFactory = (options) => hallSignaler(this.#connection, options);
+};
 var PEER_ID = /^[0-9a-f]{64}$/u;
 var SIGNAL_TYPES = /* @__PURE__ */ new Set(["presence", "discover", "offer", "answer", "ice", "bye"]);
-function createDuelRelay(roomId, key, participants, send) {
-  if (participants.length !== 2 || participants[0] === participants[1]) {
-    throw new TypeError("Expected two distinct seats");
-  }
-  const SEATS = [...participants];
-  const IDS = /* @__PURE__ */ new Map();
-  return (member, frame) => {
-    if (frame.roomId !== roomId || frame.key !== key || !frame.packet) {
-      return;
-    }
-    const OTHER = SEATS.find((seat) => seat !== member);
-    if (!SEATS.includes(member) || OTHER.socket?.readyState !== 1) {
-      return;
-    }
-    const { from: FROM, to: TO, message: MESSAGE } = frame.packet;
-    if (typeof FROM !== "string" || !PEER_ID.test(FROM) || typeof TO !== "string" || TO !== "*" && !PEER_ID.test(TO) || !SIGNAL_TYPES.has(MESSAGE?.type) && !(MESSAGE?.type === "group" && MESSAGE.mode === "dynamic" && MESSAGE.version === 1 && typeof MESSAGE.op === "string") || FROM === TO || IDS.has(member) && IDS.get(member) !== FROM || IDS.get(OTHER) === FROM || TO !== "*" && IDS.get(OTHER) !== TO) {
-      return;
-    }
-    IDS.set(member, FROM);
-    send(OTHER.socket, { type: "game-signal", roomId, key, packet: { from: FROM, to: TO, message: MESSAGE } });
-  };
+function createDuelRelay(roomId, key, participants, send, ...args) {
+  return new DuelRelay().open(roomId, key, participants, send, ...args);
 }
+var DuelRelay = class {
+  #roomId;
+  #key;
+  #send;
+  #seats;
+  #ids;
+  open(roomId, key, participants, send) {
+    this.#roomId = roomId;
+    this.#key = key;
+    this.#send = send;
+    if (participants.length !== 2 || participants[0] === participants[1]) {
+      throw new TypeError("Expected two distinct seats");
+    }
+    this.#seats = [...participants];
+    this.#ids = /* @__PURE__ */ new Map();
+    return (member, frame) => {
+      if (frame.roomId !== this.#roomId || frame.key !== this.#key || !frame.packet) {
+        return;
+      }
+      const OTHER = this.#seats.find((seat) => seat !== member);
+      if (!this.#seats.includes(member) || OTHER.socket?.readyState !== 1) {
+        return;
+      }
+      const { from: FROM, to: TO, message: MESSAGE } = frame.packet;
+      if (typeof FROM !== "string" || !PEER_ID.test(FROM) || typeof TO !== "string" || TO !== "*" && !PEER_ID.test(TO) || !SIGNAL_TYPES.has(MESSAGE?.type) && !(MESSAGE?.type === "group" && MESSAGE.mode === "dynamic" && MESSAGE.version === 1 && typeof MESSAGE.op === "string") || FROM === TO || this.#ids.has(member) && this.#ids.get(member) !== FROM || this.#ids.get(OTHER) === FROM || TO !== "*" && this.#ids.get(OTHER) !== TO) {
+        return;
+      }
+      this.#ids.set(member, FROM);
+      (0, this.#send)(OTHER.socket, {
+        type: "game-signal",
+        roomId: this.#roomId,
+        key: this.#key,
+        packet: { from: FROM, to: TO, message: MESSAGE }
+      });
+    };
+  }
+};
 export {
   SHOWCASE_DEFAULT_SRC,
   SHOWCASE_PAUSED_ATTRIBUTE,

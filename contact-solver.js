@@ -115,25 +115,419 @@ var KLN2 = fromWords(1083580518, 354082187);
 var EXPO2_SCALE = fromWords(2044 << 20, 0);
 
 // modules/geometry/math.js
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
-}
-function pointInSimplePolygon(x, y, points) {
-  if (!Array.isArray(points) || points.length < 3) {
+var PlanarGeometry = class _PlanarGeometry {
+  static clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+  /**
+   * 점이 단순 다각형(자기 교차 없음) 안에 있는지 짝수-홀수 규칙으로 판정합니다. 꼭짓점이 3개 미만이면 false입니다.
+   * 경계 위의 점은 어느 쪽인지 정하지 않습니다.
+   */
+  static pointInSimplePolygon(x, y, points) {
+    if (!Array.isArray(points) || points.length < 3) {
+      return false;
+    }
+    let inside = false;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const A = points[i], B = points[j];
+      const HIT = A.y > y !== B.y > y && x < (B.x - A.x) * (y - A.y) / (B.y - A.y || 1e-9) + A.x;
+      if (HIT) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  }
+  /** 점에서 선분 AB까지의 최단 거리. A와 B가 같은 점이면 점과 점의 거리입니다. */
+  static pointSegmentDistance(px, py, ax, ay, bx, by) {
+    const ABX = bx - ax, ABY = by - ay;
+    const DENOM = ABX * ABX + ABY * ABY || 1;
+    let t = ((px - ax) * ABX + (py - ay) * ABY) / DENOM;
+    t = Math.max(0, Math.min(1, t));
+    const CX = ax + ABX * t, CY = ay + ABY * t;
+    return hypot(px - CX, py - CY);
+  }
+  /** 점에서 폴리라인까지의 최단 거리. 선분이 없으면(점 2개 미만) 1e9입니다. */
+  static pointPolylineDistance(px, py, points) {
+    let best = 1e9;
+    for (let i = 0; i < points.length - 1; i++) {
+      best = Math.min(
+        best,
+        _PlanarGeometry.pointSegmentDistance(px, py, points[i].x, points[i].y, points[i + 1].x, points[i + 1].y)
+      );
+    }
+    return best;
+  }
+  /** 선분 AB와 CD가 교차(끝점 접촉 포함)하는지. 평행(분모 1e-10 미만)이면 겹쳐 있어도 false입니다. */
+  static segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+    const UX = bx - ax, UY = by - ay, VX = dx - cx, VY = dy - cy, DEN = UX * VY - UY * VX;
+    if (Math.abs(DEN) < 1e-10) {
+      return false;
+    }
+    const QX = cx - ax, QY = cy - ay, T = (QX * VY - QY * VX) / DEN, S = (QX * UY - QY * UX) / DEN;
+    return T >= 0 && T <= 1 && S >= 0 && S <= 1;
+  }
+  /** 선분 AB와 CD 사이의 최단 거리. 교차하면 0입니다. */
+  static segmentDistance(ax, ay, bx, by, cx, cy, dx, dy) {
+    if (_PlanarGeometry.segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy)) {
+      return 0;
+    }
+    return Math.min(
+      _PlanarGeometry.pointSegmentDistance(ax, ay, cx, cy, dx, dy),
+      _PlanarGeometry.pointSegmentDistance(bx, by, cx, cy, dx, dy),
+      _PlanarGeometry.pointSegmentDistance(cx, cy, ax, ay, bx, by),
+      _PlanarGeometry.pointSegmentDistance(dx, dy, ax, ay, bx, by)
+    );
+  }
+  /** 선분이 닫힌 직사각형에 닿는지(분리축 판정, 거의 닿음도 닿음으로 칩니다). */
+  static segmentTouchesRect(ax, ay, bx, by, x0, y0, x1, y1) {
+    if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) {
+      return false;
+    }
+    const DX = bx - ax, DY = by - ay;
+    let pos = false, neg = false;
+    for (let i = 0; i < 4; i++) {
+      const X = i === 1 || i === 2 ? x1 : x0, Y = i >= 2 ? y1 : y0;
+      const C = DX * (Y - ay) - DY * (X - ax);
+      if (C >= -1e-9) {
+        pos = true;
+      }
+      if (C <= 1e-9) {
+        neg = true;
+      }
+    }
+    return pos && neg;
+  }
+  /** 다각형 가장자리 중 하나라도 직사각형에 닿는지. */
+  static polygonTouchesRect(points, x0, y0, x1, y1) {
+    for (let i = 0; i < points.length; i++) {
+      const A = points[i], B = points[(i + 1) % points.length];
+      if (_PlanarGeometry.segmentTouchesRect(A.x, A.y, B.x, B.y, x0, y0, x1, y1)) {
+        return true;
+      }
+    }
     return false;
   }
-  let inside = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const A = points[i], B = points[j];
-    const HIT = A.y > y !== B.y > y && x < (B.x - A.x) * (y - A.y) / (B.y - A.y || 1e-9) + A.x;
-    if (HIT) {
-      inside = !inside;
+  /** 두 다각형이 겹치는지: 한쪽 꼭짓점이 다른 쪽 안에 있거나 가장자리 사이 거리가 0.001 미만입니다. */
+  static polygonsOverlap(a, b) {
+    for (let i = 0; i < a.length; i++) {
+      if (_PlanarGeometry.pointInSimplePolygon(a[i].x, a[i].y, b)) {
+        return true;
+      }
     }
+    for (let i = 0; i < b.length; i++) {
+      if (_PlanarGeometry.pointInSimplePolygon(b[i].x, b[i].y, a)) {
+        return true;
+      }
+    }
+    return _PlanarGeometry.boundariesCross(a, b);
   }
-  return inside;
-}
+  /** 두 다각형의 가장자리끼리 닿거나 0.001 안으로 가까운지(꼭짓점 포함 판정은 하지 않습니다). */
+  static boundariesCross(a, b) {
+    for (let i = 0; i < a.length; i++) {
+      for (let j = 0; j < b.length; j++) {
+        const P = a[i], Q = a[(i + 1) % a.length], R = b[j], T = b[(j + 1) % b.length];
+        if (_PlanarGeometry.segmentDistance(P.x, P.y, Q.x, Q.y, R.x, R.y, T.x, T.y) < 1e-3) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  /**
+   * `points`(`{x, y}` 배열)로 `minX`·`maxX`·`minY`·`maxY`를 구해 항목에 붙이고 그 항목을 돌려줍니다.
+   * {@link BoundsIndex}에 넣을 항목이 갖춰야 하는 경계입니다.
+   */
+  static assignBounds(item) {
+    const POINTS = item.points;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < POINTS.length; i++) {
+      minX = Math.min(minX, POINTS[i].x);
+      maxX = Math.max(maxX, POINTS[i].x);
+      minY = Math.min(minY, POINTS[i].y);
+      maxY = Math.max(maxY, POINTS[i].y);
+    }
+    return Object.assign(item, { minX, maxX, minY, maxY });
+  }
+  /**
+   * 폴리라인 위 t(0~1, 전체 길이 비율)의 점. 좌표는 정수로 반올림(Math.round)해 돌려줍니다.
+   * 점이 2개 미만이면 첫 점의 복사본, 없으면 {x: 0, y: 0}입니다.
+   */
+  static roundedPointOnPolyline(points, t) {
+    if (!Array.isArray(points) || points.length < 2) {
+      return points?.[0] ? { ...points[0] } : { x: 0, y: 0 };
+    }
+    let total = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      total += hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+    }
+    const TARGET = _PlanarGeometry.clamp(t, 0, 1) * total;
+    let acc = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      const LEN = hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+      if (TARGET <= acc + LEN || i === points.length - 2) {
+        const Q = (TARGET - acc) / (LEN || 1);
+        return {
+          x: Math.round(points[i].x + (points[i + 1].x - points[i].x) * Q),
+          y: Math.round(points[i].y + (points[i + 1].y - points[i].y) * Q)
+        };
+      }
+      acc += LEN;
+    }
+    return { ...points[points.length - 1] };
+  }
+  /** t 앞뒤 `delta`(기본 0.015, 전체 길이 비율) 두 점을 잇는 단위 접선. {@link roundedPointOnPolyline}의 반올림 점을 씁니다. */
+  static polylineTangentAt(points, t, delta = 0.015) {
+    const A = _PlanarGeometry.roundedPointOnPolyline(points, _PlanarGeometry.clamp(t - delta, 0, 1)), B = _PlanarGeometry.roundedPointOnPolyline(points, _PlanarGeometry.clamp(t + delta, 0, 1));
+    const DX = B.x - A.x, DY = B.y - A.y, LEN = hypot(DX, DY) || 1;
+    return { x: DX / LEN, y: DY / LEN };
+  }
+  /** (x, y)에 가장 가까운 폴리라인 위치를 전체 길이 비율(0~1)로. 점이 2개 미만이거나 길이가 0이면 0입니다. */
+  static closestPolylineProgress(points, x, y) {
+    if (!Array.isArray(points) || points.length < 2) {
+      return 0;
+    }
+    let total = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      total += hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+    }
+    if (total <= 0) {
+      return 0;
+    }
+    let acc = 0, bestD = Infinity, bestAlong = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      const A = points[i], B = points[i + 1], DX = B.x - A.x, DY = B.y - A.y, LEN2 = DX * DX + DY * DY || 1;
+      const LEN = hypot(B.x - A.x, B.y - A.y);
+      const Q = _PlanarGeometry.clamp(((x - A.x) * DX + (y - A.y) * DY) / LEN2, 0, 1);
+      const PX = A.x + DX * Q, PY = A.y + DY * Q, D = (x - PX) * (x - PX) + (y - PY) * (y - PY);
+      if (D < bestD) {
+        bestD = D;
+        bestAlong = acc + LEN * Q;
+      }
+      acc += LEN;
+    }
+    return _PlanarGeometry.clamp(bestAlong / total, 0, 1);
+  }
+  /** Catmull-Rom 스플라인 p1→p2 구간의 t(0~1) 위치. p0·p3은 양 옆 제어점입니다. */
+  static catmullRomPoint(p0, p1, p2, p3, t) {
+    const T2 = t * t, T3 = T2 * t;
+    return {
+      x: 0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * T2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * T3),
+      y: 0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * T2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * T3)
+    };
+  }
+  /** 폴리라인을 구간마다 `steps`점씩 Catmull-Rom으로 부드럽게 만듭니다. 점이 2개 미만이면 입력을 그대로 돌려줍니다. */
+  static smoothPolylineCatmull(points, steps = 5) {
+    if (!Array.isArray(points) || points.length < 2) {
+      return points || [];
+    }
+    const OUT = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const P0 = points[Math.max(0, i - 1)], P1 = points[i], P2 = points[i + 1], P3 = points[Math.min(points.length - 1, i + 2)];
+      for (let s = 0; s < steps; s++) {
+        OUT.push(_PlanarGeometry.catmullRomPoint(P0, P1, P2, P3, s / steps));
+      }
+    }
+    OUT.push({ ...points[points.length - 1] });
+    return OUT;
+  }
+  /** 모든 꼭짓점을 평균 중심 쪽으로 `factor`(0~1)만큼 당긴 새 다각형. 꼭짓점이 3개 미만이면 입력을 그대로 돌려줍니다. */
+  static insetPolygonTowardCenter(points, factor) {
+    if (!Array.isArray(points) || points.length < 3) {
+      return points || [];
+    }
+    const CX = points.reduce((s, p) => s + p.x, 0) / points.length;
+    const CY = points.reduce((s, p) => s + p.y, 0) / points.length;
+    return points.map((p) => ({ x: p.x + (CX - p.x) * factor, y: p.y + (CY - p.y) * factor }));
+  }
+  /**
+   * 폴리라인을 `halfWidth` 폭의 띠 다각형으로 만듭니다(왼쪽 가장자리 + 뒤집은 오른쪽 가장자리).
+   * 양 끝은 halfWidth의 0.72배 바깥으로 늘립니다. `clampFn`이 있으면 가장자리 점마다 거칩니다.
+   */
+  static polylineToRibbonPolygon(points, halfWidth, clampFn = null) {
+    if (!Array.isArray(points) || points.length < 2) {
+      return [];
+    }
+    const LEFT = [], RIGHT = [];
+    for (let i = 0; i < points.length; i++) {
+      const PREV = points[Math.max(0, i - 1)], NEXT = points[Math.min(points.length - 1, i + 1)];
+      const DX = NEXT.x - PREV.x, DY = NEXT.y - PREV.y, LEN = hypot(DX, DY) || 1;
+      const TX = DX / LEN, TY = DY / LEN, NX = -TY, NY = TX;
+      let bx = points[i].x, by = points[i].y;
+      if (i === 0) {
+        bx -= TX * halfWidth * 0.72;
+        by -= TY * halfWidth * 0.72;
+      } else if (i === points.length - 1) {
+        bx += TX * halfWidth * 0.72;
+        by += TY * halfWidth * 0.72;
+      }
+      const L = { x: bx + NX * halfWidth, y: by + NY * halfWidth };
+      const R = { x: bx - NX * halfWidth, y: by - NY * halfWidth };
+      LEFT.push(clampFn ? clampFn(L) : L);
+      RIGHT.push(clampFn ? clampFn(R) : R);
+    }
+    return [...LEFT, ...RIGHT.reverse()];
+  }
+  /** 두 점 사이의 거리. 좌표가 없거나 NaN이면 0으로 칩니다. */
+  static pointDistance(a, b) {
+    return hypot((a?.x || 0) - (b?.x || 0), (a?.y || 0) - (b?.y || 0));
+  }
+  /** `items` 중 `point`에 가장 가까운 것까지의 거리. 항목이 없으면 Infinity입니다. */
+  static nearestPointDistance(point, items) {
+    let best = Infinity;
+    for (const ITEM of items || []) {
+      best = Math.min(best, _PlanarGeometry.pointDistance(point, ITEM));
+    }
+    return best;
+  }
+  /** `items` 중 가장 가까운 두 점 사이의 거리. 짝이 없거나 유한한 값이 아니면 `none`(기본 Infinity)입니다. */
+  static minPairDistance(items, none = Infinity) {
+    let best = Infinity;
+    for (let i = 0; i < (items || []).length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        best = Math.min(best, _PlanarGeometry.pointDistance(items[i], items[j]));
+      }
+    }
+    return Number.isFinite(best) ? best : none;
+  }
+};
+var CLAMP = PlanarGeometry.clamp;
+var POINT_IN_SIMPLE_POLYGON = PlanarGeometry.pointInSimplePolygon;
+var POINT_SEGMENT_DISTANCE = PlanarGeometry.pointSegmentDistance;
+var POINT_POLYLINE_DISTANCE = PlanarGeometry.pointPolylineDistance;
+var SEGMENTS_INTERSECT = PlanarGeometry.segmentsIntersect;
+var SEGMENT_DISTANCE = PlanarGeometry.segmentDistance;
+var SEGMENT_TOUCHES_RECT = PlanarGeometry.segmentTouchesRect;
+var POLYGON_TOUCHES_RECT = PlanarGeometry.polygonTouchesRect;
+var POLYGONS_OVERLAP = PlanarGeometry.polygonsOverlap;
+var BOUNDARIES_CROSS = PlanarGeometry.boundariesCross;
+var ASSIGN_BOUNDS = PlanarGeometry.assignBounds;
+var ROUNDED_POINT_ON_POLYLINE = PlanarGeometry.roundedPointOnPolyline;
+var POLYLINE_TANGENT_AT = PlanarGeometry.polylineTangentAt;
+var CLOSEST_POLYLINE_PROGRESS = PlanarGeometry.closestPolylineProgress;
+var CATMULL_ROM_POINT = PlanarGeometry.catmullRomPoint;
+var SMOOTH_POLYLINE_CATMULL = PlanarGeometry.smoothPolylineCatmull;
+var INSET_POLYGON_TOWARD_CENTER = PlanarGeometry.insetPolygonTowardCenter;
+var POLYLINE_TO_RIBBON_POLYGON = PlanarGeometry.polylineToRibbonPolygon;
+var POINT_DISTANCE = PlanarGeometry.pointDistance;
+var NEAREST_POINT_DISTANCE = PlanarGeometry.nearestPointDistance;
+var MIN_PAIR_DISTANCE = PlanarGeometry.minPairDistance;
 
 // modules/geometry/contact.js
+var ContactGeometry = class _ContactGeometry {
+  /**
+   * 접촉 키 하나를 만듭니다. 키가 작을수록 같은 시각 동률에서 앞서고 접촉 목록에서 먼저 옵니다.
+   * @param {number} kind `CONTACT_POLYGON`·`CONTACT_CIRCLE`·`CONTACT_WALL`·`CONTACT_USER`(0..3)
+   * @param {number} obstacle 0..`CONTACT_MAX_OBSTACLE` 정수
+   * @param {number} [edge] 0..`CONTACT_MAX_EDGE` 정수
+   * @param {number} [part] `CONTACT_EDGE`·`CONTACT_START`·`CONTACT_END`(0..3)
+   */
+  static contactKey(kind, obstacle, edge = 0, part = 0) {
+    return kind * KIND_SCALE + obstacle * OBSTACLE_SCALE + edge * 4 + part;
+  }
+  // FNV-1a 32비트 곱셈 한 단계를 32비트 낱말 하나에 적용합니다.
+  static mixWord(h, word) {
+    return Math.imul(h ^ word, 16777619);
+  }
+  // 동률을 가르는 기본 순위: (tieKey, contactKey, sign)을 32비트 낱말 다섯 개(tieKey 하위·상위, contactKey 하위·상위,
+  // sign 양수면 1)로 나눠 FNV-1a로 섞고 murmur3 fmix32로 마무리한 부호 없는 32비트 정수입니다. 정수 연산만 쓰므로
+  // 플랫폼과 무관합니다. 바꾸면 결과가 달라지는 계약입니다.
+  static defaultTieRank(tieKey, contactKeyValue, sign) {
+    if (!Number.isSafeInteger(tieKey) || tieKey < 0 || !Number.isSafeInteger(contactKeyValue) || contactKeyValue < 0) {
+      throw new TypeError(
+        `tieRank needs non-negative safe integers (tieKey ${tieKey}, contactKey ${contactKeyValue}).`
+      );
+    }
+    const TIE_LOW = tieKey % WORD, KEY_LOW = contactKeyValue % WORD;
+    let h = 2166136261;
+    h = _ContactGeometry.mixWord(h, TIE_LOW);
+    h = _ContactGeometry.mixWord(h, (tieKey - TIE_LOW) / WORD);
+    h = _ContactGeometry.mixWord(h, KEY_LOW);
+    h = _ContactGeometry.mixWord(h, (contactKeyValue - KEY_LOW) / WORD);
+    h = _ContactGeometry.mixWord(h, sign > 0 ? 1 : 0);
+    h ^= h >>> 16;
+    h = Math.imul(h, 2246822507);
+    h ^= h >>> 13;
+    h = Math.imul(h, 3266489909);
+    h ^= h >>> 16;
+    return h >>> 0;
+  }
+  /** 더 이른(같은 시각이면 키가 작은) 접촉을 고릅니다. 시각 동률은 1e-10 안쪽입니다. */
+  static earlierContact(best, hit) {
+    return hit && (!best || hit.t < best.t - 1e-10 || Math.abs(hit.t - best.t) <= 1e-10 && hit.key < best.key) ? hit : best;
+  }
+  // `best`(t가 Infinity면 비어 있음)보다 이르면 덮어씁니다. earlierContact와 같은 비교입니다.
+  static offerContact(best, t, nx, ny, key, obstacle, degenerate) {
+    if (t < best.t - 1e-10 || Math.abs(t - best.t) <= 1e-10 && key < best.key) {
+      best.t = t;
+      best.nx = nx;
+      best.ny = ny;
+      best.key = key;
+      best.obstacle = obstacle;
+      best.degenerate = degenerate;
+    }
+  }
+  // 다른 ContactHit의 값을 `best`에 제안합니다.
+  static offerHit(best, hit) {
+    if (hit.t !== Infinity) {
+      _ContactGeometry.offerContact(best, hit.t, hit.nx, hit.ny, hit.key, hit.obstacle, hit.degenerate);
+    }
+  }
+  // 정적 원 (cx, cy, r)에 대한 접촉을 `best`에 제안합니다.
+  static offerCircle(best, x, y, vx, vy, cx, cy, r, key, obstacle, scratch) {
+    if (SweptCircleContact.cast(x - cx, y - cy, vx, vy, r, POLICIES.surface, scratch)) {
+      _ContactGeometry.offerContact(best, scratch.t, scratch.nx, scratch.ny, key, obstacle, scratch.degenerate);
+    }
+  }
+  // 선분 a-b(양 끝 원 포함)의 접촉을 비어 있는 `best`에 채웁니다. `testStart`·`testEnd`가 false인 끝 원은 건너뜁니다
+  // (다각형에서 이웃 변이 같은 꼭짓점을 이미 본 경우). 키: 변 = key, 시작 = key + 1, 끝 = key + 2. 길이가 0인 변은 시작 원 하나를 key로.
+  static castEdgeInto(best, x, y, vx, vy, ax, ay, bx, by, r, key, slack, testStart, testEnd, scratch) {
+    const DX = bx - ax, DY = by - ay, LEN = hypot(DX, DY);
+    if (LEN < 1e-9) {
+      _ContactGeometry.offerCircle(best, x, y, vx, vy, ax, ay, r, key, null, scratch);
+      return;
+    }
+    const EX = DX / LEN, EY = DY / LEN, NX = -EY, NY = EX;
+    const SIGNED = (x - ax) * NX + (y - ay) * NY, VN = vx * NX + vy * NY;
+    for (let k = 0; k < 2; k++) {
+      const SIDE = k === 0 ? -1 : 1;
+      if (SIDE * VN >= -1e-8) {
+        continue;
+      }
+      let t = (r - SIDE * SIGNED) / (SIDE * VN);
+      if (t < 0 && SIDE * SIGNED >= r - slack) {
+        t = 0;
+      }
+      if (t < 0 || t > 1) {
+        continue;
+      }
+      const ALONG = (x + vx * t - ax) * EX + (y + vy * t - ay) * EY;
+      if (ALONG >= -1e-8 && ALONG <= LEN + 1e-8) {
+        _ContactGeometry.offerContact(best, t, NX * SIDE, NY * SIDE, key + CONTACT_EDGE, null, false);
+      }
+    }
+    if (testStart) {
+      _ContactGeometry.offerCircle(best, x, y, vx, vy, ax, ay, r, key + CONTACT_START, null, scratch);
+    }
+    if (testEnd) {
+      _ContactGeometry.offerCircle(best, x, y, vx, vy, bx, by, r, key + CONTACT_END, null, scratch);
+    }
+  }
+  static feasibleAt(x, y, list) {
+    const ITEMS = list.items, COUNT = list.count;
+    for (let i = 0; i < COUNT; i++) {
+      if (!(x * ITEMS[i].nx + y * ITEMS[i].ny >= -1e-7)) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
+var CONTACT_KEY = ContactGeometry.contactKey;
+var DEFAULT_TIE_RANK = ContactGeometry.defaultTieRank;
+var EARLIER_CONTACT = ContactGeometry.earlierContact;
+var OFFER_CONTACT = ContactGeometry.offerContact;
+var OFFER_HIT = ContactGeometry.offerHit;
+var CAST_EDGE_INTO = ContactGeometry.castEdgeInto;
 var KIND_SCALE = 2 ** 50;
 var OBSTACLE_SCALE = 2 ** 22;
 var WORD = 2 ** 32;
@@ -145,32 +539,6 @@ var CONTACT_USER = 3;
 var CONTACT_EDGE = 0;
 var CONTACT_START = 1;
 var CONTACT_END = 2;
-function contactKey(kind, obstacle, edge = 0, part = 0) {
-  return kind * KIND_SCALE + obstacle * OBSTACLE_SCALE + edge * 4 + part;
-}
-function mixWord(h, word) {
-  return Math.imul(h ^ word, 16777619);
-}
-function defaultTieRank(tieKey, contactKeyValue, sign) {
-  if (!Number.isSafeInteger(tieKey) || tieKey < 0 || !Number.isSafeInteger(contactKeyValue) || contactKeyValue < 0) {
-    throw new TypeError(
-      `tieRank needs non-negative safe integers (tieKey ${tieKey}, contactKey ${contactKeyValue}).`
-    );
-  }
-  const TIE_LOW = tieKey % WORD, KEY_LOW = contactKeyValue % WORD;
-  let h = 2166136261;
-  h = mixWord(h, TIE_LOW);
-  h = mixWord(h, (tieKey - TIE_LOW) / WORD);
-  h = mixWord(h, KEY_LOW);
-  h = mixWord(h, (contactKeyValue - KEY_LOW) / WORD);
-  h = mixWord(h, sign > 0 ? 1 : 0);
-  h ^= h >>> 16;
-  h = Math.imul(h, 2246822507);
-  h ^= h >>> 13;
-  h = Math.imul(h, 3266489909);
-  h ^= h >>> 16;
-  return h >>> 0;
-}
 var ContactHit = class {
   /** 닿는 시각(0..1). 닿지 않았으면 Infinity로 둡니다. */
   t = Infinity;
@@ -183,16 +551,6 @@ var ContactHit = class {
   /** 법선이 0에 가까워 기본 법선 (1, 0)을 쓴 경우 true. 호출자가 대체 법선을 채웁니다. */
   degenerate = false;
 };
-function offerContact(best, t, nx, ny, key, obstacle, degenerate) {
-  if (t < best.t - 1e-10 || Math.abs(t - best.t) <= 1e-10 && key < best.key) {
-    best.t = t;
-    best.nx = nx;
-    best.ny = ny;
-    best.key = key;
-    best.obstacle = obstacle;
-    best.degenerate = degenerate;
-  }
-}
 var SurfaceContact = class {
   nx = 0;
   ny = 0;
@@ -300,48 +658,11 @@ var SweptCircleContact = class {
     return true;
   }
 };
-function offerCircle(best, x, y, vx, vy, cx, cy, r, key, obstacle, scratch) {
-  if (SweptCircleContact.cast(x - cx, y - cy, vx, vy, r, POLICIES.surface, scratch)) {
-    offerContact(best, scratch.t, scratch.nx, scratch.ny, key, obstacle, scratch.degenerate);
-  }
-}
-function castEdgeInto(best, x, y, vx, vy, ax, ay, bx, by, r, key, slack, testStart, testEnd, scratch) {
-  const DX = bx - ax, DY = by - ay, LEN = hypot(DX, DY);
-  if (LEN < 1e-9) {
-    offerCircle(best, x, y, vx, vy, ax, ay, r, key, null, scratch);
-    return;
-  }
-  const EX = DX / LEN, EY = DY / LEN, NX = -EY, NY = EX;
-  const SIGNED = (x - ax) * NX + (y - ay) * NY, VN = vx * NX + vy * NY;
-  for (let k = 0; k < 2; k++) {
-    const SIDE = k === 0 ? -1 : 1;
-    if (SIDE * VN >= -1e-8) {
-      continue;
-    }
-    let t = (r - SIDE * SIGNED) / (SIDE * VN);
-    if (t < 0 && SIDE * SIGNED >= r - slack) {
-      t = 0;
-    }
-    if (t < 0 || t > 1) {
-      continue;
-    }
-    const ALONG = (x + vx * t - ax) * EX + (y + vy * t - ay) * EY;
-    if (ALONG >= -1e-8 && ALONG <= LEN + 1e-8) {
-      offerContact(best, t, NX * SIDE, NY * SIDE, key + CONTACT_EDGE, null, false);
-    }
-  }
-  if (testStart) {
-    offerCircle(best, x, y, vx, vy, ax, ay, r, key + CONTACT_START, null, scratch);
-  }
-  if (testEnd) {
-    offerCircle(best, x, y, vx, vy, bx, by, r, key + CONTACT_END, null, scratch);
-  }
-}
 var SCRATCH = new ContactHit();
 var SurfaceContactGeometry = class {
   /** 선분 AB 위에서 (x, y)에 가장 가까운 점을 `out`에 씁니다. */
   static closest(ax, ay, bx, by, x, y, out) {
-    const DX = bx - ax, DY = by - ay, L2 = DX * DX + DY * DY, T = L2 ? clamp(((x - ax) * DX + (y - ay) * DY) / L2, 0, 1) : 0;
+    const DX = bx - ax, DY = by - ay, L2 = DX * DX + DY * DY, T = L2 ? CLAMP(((x - ax) * DX + (y - ay) * DY) / L2, 0, 1) : 0;
     out.x = ax + DX * T;
     out.y = ay + DY * T;
     return out;
@@ -352,7 +673,7 @@ var SurfaceContactGeometry = class {
    */
   static circleCast(x, y, vx, vy, cx, cy, r, key, obstacle, out) {
     out.t = Infinity;
-    offerCircle(out, x, y, vx, vy, cx, cy, r, key, obstacle, SCRATCH);
+    ContactGeometry.offerCircle(out, x, y, vx, vy, cx, cy, r, key, obstacle, SCRATCH);
     return out.t !== Infinity;
   }
   /**
@@ -363,7 +684,7 @@ var SurfaceContactGeometry = class {
    */
   static edgeCast(x, y, vx, vy, ax, ay, bx, by, r, key, slack, out) {
     out.t = Infinity;
-    castEdgeInto(out, x, y, vx, vy, ax, ay, bx, by, r, key, slack, true, true, SCRATCH);
+    ContactGeometry.castEdgeInto(out, x, y, vx, vy, ax, ay, bx, by, r, key, slack, true, true, SCRATCH);
     return out.t !== Infinity;
   }
   /**
@@ -373,11 +694,11 @@ var SurfaceContactGeometry = class {
    * @param {ContactList} list
    */
   static polygonContacts(x, y, r, points, polygon, epsilon, list) {
-    const INSIDE = pointInSimplePolygon(x, y, points), COUNT = points.length;
+    const INSIDE = POINT_IN_SIMPLE_POLYGON(x, y, points), COUNT = points.length;
     let nearestD = -1, nearestNx = 0, nearestNy = 0, nearestEdge = 0;
     for (let i = 0; i < COUNT; i++) {
       const A = points[i], B = points[(i + 1) % COUNT];
-      const EX = B.x - A.x, EY = B.y - A.y, L2 = EX * EX + EY * EY, T = L2 ? clamp(((x - A.x) * EX + (y - A.y) * EY) / L2, 0, 1) : 0;
+      const EX = B.x - A.x, EY = B.y - A.y, L2 = EX * EX + EY * EY, T = L2 ? CLAMP(((x - A.x) * EX + (y - A.y) * EY) / L2, 0, 1) : 0;
       const DX = x - (A.x + EX * T), DY = y - (A.y + EY * T), D = hypot(DX, DY);
       if (INSIDE ? nearestD >= 0 && !(D < nearestD) : !(D <= r + epsilon)) {
         continue;
@@ -403,7 +724,7 @@ var SurfaceContactGeometry = class {
         nearestNy = ny;
         nearestEdge = i;
       } else {
-        list.add(nx, ny, r - D, contactKey(CONTACT_POLYGON, polygon, i), D, null);
+        list.add(nx, ny, r - D, ContactGeometry.contactKey(CONTACT_POLYGON, polygon, i), D, null);
       }
     }
     if (INSIDE && nearestD >= 0) {
@@ -411,7 +732,7 @@ var SurfaceContactGeometry = class {
         nearestNx,
         nearestNy,
         r + nearestD,
-        contactKey(CONTACT_POLYGON, polygon, nearestEdge),
+        ContactGeometry.contactKey(CONTACT_POLYGON, polygon, nearestEdge),
         nearestD,
         null
       );
@@ -420,7 +741,7 @@ var SurfaceContactGeometry = class {
   }
   /** 속도 (x, y)가 `list`의 모든 접촉 법선에서 밀려나는 쪽이거나 평행(허용 -1e-7)인지. */
   static feasible(x, y, list) {
-    return feasibleAt(x, y, list);
+    return ContactGeometry.feasibleAt(x, y, list);
   }
   /**
    * 원하는 이동 (vx, vy)를 모든 접촉에 위배되지 않는 가장 가까운 이동으로 바꿔 `out`에 씁니다.
@@ -429,7 +750,7 @@ var SurfaceContactGeometry = class {
    * @param {{x: number, y: number}} out
    */
   static project(vx, vy, list, out) {
-    if (feasibleAt(vx, vy, list)) {
+    if (ContactGeometry.feasibleAt(vx, vy, list)) {
       out.x = vx;
       out.y = vy;
       return out;
@@ -438,7 +759,7 @@ var SurfaceContactGeometry = class {
     let bestX = 0, bestY = 0, cost = vx * vx + vy * vy;
     for (let i = 0; i < COUNT; i++) {
       const N = ITEMS[i], DOT = vx * N.nx + vy * N.ny, PX = vx - N.nx * DOT, PY = vy - N.ny * DOT;
-      if (!feasibleAt(PX, PY, list)) {
+      if (!ContactGeometry.feasibleAt(PX, PY, list)) {
         continue;
       }
       const D = (PX - vx) ** 2 + (PY - vy) ** 2;
@@ -480,14 +801,14 @@ var SurfaceContactGeometry = class {
     }
     let px = out.x, py = out.y, len = hypot(px, py);
     if (len < budget * 0.035) {
-      const RANK = tieRank ?? defaultTieRank, ITEMS = list.items, COUNT = list.count;
+      const RANK = tieRank ?? ContactGeometry.defaultTieRank, ITEMS = list.items, COUNT = list.count;
       let bestX = 0, bestY = 0, found = false, score = -Infinity, tie = Infinity;
       for (let i = 0; i < COUNT; i++) {
         const C = ITEMS[i];
         for (let k = 0; k < 2; k++) {
           const SIGN = k === 0 ? -1 : 1;
           const QX = -C.ny * SIGN, QY = C.nx * SIGN;
-          if (!feasibleAt(QX, QY, list)) {
+          if (!ContactGeometry.feasibleAt(QX, QY, list)) {
             continue;
           }
           const VALUE = QX * goalX + QY * goalY;
@@ -531,21 +852,12 @@ var SurfaceContactGeometry = class {
     return out;
   }
 };
-function feasibleAt(x, y, list) {
-  const ITEMS = list.items, COUNT = list.count;
-  for (let i = 0; i < COUNT; i++) {
-    if (!(x * ITEMS[i].nx + y * ITEMS[i].ny >= -1e-7)) {
-      return false;
-    }
-  }
-  return true;
-}
 
 // modules/geometry/surface-motion.js
-var WALL_LEFT = contactKey(CONTACT_WALL, 0, 0);
-var WALL_RIGHT = contactKey(CONTACT_WALL, 0, 1);
-var WALL_TOP = contactKey(CONTACT_WALL, 0, 2);
-var WALL_BOTTOM = contactKey(CONTACT_WALL, 0, 3);
+var WALL_LEFT = CONTACT_KEY(CONTACT_WALL, 0, 0);
+var WALL_RIGHT = CONTACT_KEY(CONTACT_WALL, 0, 1);
+var WALL_TOP = CONTACT_KEY(CONTACT_WALL, 0, 2);
+var WALL_BOTTOM = CONTACT_KEY(CONTACT_WALL, 0, 3);
 var MotionResult = class {
   x = 0;
   y = 0;
@@ -557,6 +869,59 @@ var MotionResult = class {
 };
 
 // modules/spatial/index.js
+var Spatial = class _Spatial {
+  static assertOptions(options, allowed, owner) {
+    if (options === null || typeof options !== "object") {
+      throw new TypeError(`${owner} options must be an object.`);
+    }
+    for (const KEY of Object.keys(options)) {
+      if (!allowed.includes(KEY)) {
+        throw new TypeError(`${owner} has an unknown option: ${KEY}`);
+      }
+    }
+  }
+  static positiveNumber(value, name, owner) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      throw new RangeError(`${owner} ${name} must be a positive finite number.`);
+    }
+    return value;
+  }
+  static finiteNumber(value, name, owner) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new RangeError(`${owner} ${name} must be a finite number.`);
+    }
+    return value;
+  }
+  static integerInRange(value, name, min, max, owner) {
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new RangeError(`${owner} ${name} must be an integer from ${min} to ${max}.`);
+    }
+    return value;
+  }
+  // 칸 번호와 칸 수의 단일 계산입니다. 칸 수 = ceil(너비 / 칸 크기)이고 칸 번호 = floor((좌표 - 원점) / 칸 크기)입니다.
+  static readLayout(options, owner) {
+    const CELL_SIZE = _Spatial.positiveNumber(options.cellSize, "cellSize", owner), WIDTH = _Spatial.positiveNumber(options.width, "width", owner), HEIGHT = _Spatial.positiveNumber(options.height, "height", owner), ORIGIN_X = _Spatial.finiteNumber(options.originX ?? 0, "originX", owner), ORIGIN_Y = _Spatial.finiteNumber(options.originY ?? 0, "originY", owner), COLS = Math.ceil(WIDTH / CELL_SIZE), ROWS = Math.ceil(HEIGHT / CELL_SIZE);
+    if (COLS * ROWS > MAX_CELL_COUNT) {
+      throw new RangeError(`${owner} would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
+    }
+    return {
+      cellSize: CELL_SIZE,
+      originX: ORIGIN_X,
+      originY: ORIGIN_Y,
+      cols: COLS,
+      rows: ROWS
+    };
+  }
+  // 버킷의 slot 항목을 빼고 마지막 항목을 그 자리로 옮깁니다(순서 계약: swap-remove).
+  static swapRemove(bucket, slot) {
+    const LAST = bucket.pop();
+    if (slot < bucket.length) {
+      bucket[slot] = LAST;
+      return LAST;
+    }
+    return void 0;
+  }
+};
 var NONE = -1;
 var MODE_UNTRACKED = 0;
 var MODE_INDEX = 1;
@@ -565,55 +930,6 @@ var MAX_CELL_COUNT = 1 << 24;
 var MAX_ITEM_INDEX = (1 << 24) - 1;
 var EMPTY = Object.freeze([]);
 var UNIFORM_OPTIONS = ["cellSize", "width", "height", "originX", "originY", "outside", "groups", "track"];
-function assertOptions(options, allowed, owner) {
-  if (options === null || typeof options !== "object") {
-    throw new TypeError(`${owner} options must be an object.`);
-  }
-  for (const KEY of Object.keys(options)) {
-    if (!allowed.includes(KEY)) {
-      throw new TypeError(`${owner} has an unknown option: ${KEY}`);
-    }
-  }
-}
-function positiveNumber(value, name, owner) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new RangeError(`${owner} ${name} must be a positive finite number.`);
-  }
-  return value;
-}
-function finiteNumber(value, name, owner) {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new RangeError(`${owner} ${name} must be a finite number.`);
-  }
-  return value;
-}
-function integerInRange(value, name, min, max, owner) {
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(`${owner} ${name} must be an integer from ${min} to ${max}.`);
-  }
-  return value;
-}
-function readLayout(options, owner) {
-  const CELL_SIZE = positiveNumber(options.cellSize, "cellSize", owner), WIDTH = positiveNumber(options.width, "width", owner), HEIGHT = positiveNumber(options.height, "height", owner), ORIGIN_X = finiteNumber(options.originX ?? 0, "originX", owner), ORIGIN_Y = finiteNumber(options.originY ?? 0, "originY", owner), COLS = Math.ceil(WIDTH / CELL_SIZE), ROWS = Math.ceil(HEIGHT / CELL_SIZE);
-  if (COLS * ROWS > MAX_CELL_COUNT) {
-    throw new RangeError(`${owner} would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
-  }
-  return {
-    cellSize: CELL_SIZE,
-    originX: ORIGIN_X,
-    originY: ORIGIN_Y,
-    cols: COLS,
-    rows: ROWS
-  };
-}
-function swapRemove(bucket, slot) {
-  const LAST = bucket.pop();
-  if (slot < bucket.length) {
-    bucket[slot] = LAST;
-    return LAST;
-  }
-  return void 0;
-}
 var UniformGrid = class {
   /** 칸 한 변의 크기(좌표와 같은 단위). */
   cellSize;
@@ -675,12 +991,12 @@ var UniformGrid = class {
    * @param {false | 'index' | 'identity'} [options.track=false] 항목을 다시 찾는 방법
    */
   constructor(options) {
-    assertOptions(options, UNIFORM_OPTIONS, "UniformGrid");
-    const LAYOUT = readLayout(options, "UniformGrid");
+    Spatial.assertOptions(options, UNIFORM_OPTIONS, "UniformGrid");
+    const LAYOUT = Spatial.readLayout(options, "UniformGrid");
     if (options.outside !== "clamp" && options.outside !== "overflow") {
       throw new TypeError("UniformGrid outside must be 'clamp' or 'overflow'.");
     }
-    const GROUPS = integerInRange(options.groups ?? 0, "groups", 0, 256, "UniformGrid"), TRACK = options.track ?? false;
+    const GROUPS = Spatial.integerInRange(options.groups ?? 0, "groups", 0, 256, "UniformGrid"), TRACK = options.track ?? false;
     if (TRACK !== false && TRACK !== "index" && TRACK !== "identity") {
       throw new TypeError("UniformGrid track must be false, 'index' or 'identity'.");
     }
@@ -1340,7 +1656,7 @@ var UniformGrid = class {
         return;
       }
     }
-    const BUCKET = this.#cells[key], MOVED = swapRemove(BUCKET, slot);
+    const BUCKET = this.#cells[key], MOVED = Spatial.swapRemove(BUCKET, slot);
     if (MOVED !== void 0 && this.#mode === MODE_INDEX) {
       this.#slotOf[MOVED] = slot;
     }
@@ -1351,7 +1667,7 @@ var UniformGrid = class {
       this.#overflowY.pop();
     }
     if (this.groups > 0) {
-      const GROUP = this.#groupOf[item], GROUP_BUCKET = this.#groupCells[GROUP][key], GROUP_SLOT = this.#groupSlotOf[item], GROUP_MOVED = swapRemove(GROUP_BUCKET, GROUP_SLOT);
+      const GROUP = this.#groupOf[item], GROUP_BUCKET = this.#groupCells[GROUP][key], GROUP_SLOT = this.#groupSlotOf[item], GROUP_MOVED = Spatial.swapRemove(GROUP_BUCKET, GROUP_SLOT);
       if (GROUP_MOVED !== void 0) {
         this.#groupSlotOf[GROUP_MOVED] = GROUP_SLOT;
       }
@@ -1462,6 +1778,29 @@ var UniformGrid = class {
 };
 
 // modules/contact-solver/solver.js
+var Solver = class {
+  static finitePositive(value, name) {
+    if (typeof value !== "number" || !(value > 0) || !Number.isFinite(value)) {
+      throw new RangeError(`ContactSolver ${name} must be a positive finite number.`);
+    }
+    return value;
+  }
+  static integerOption(value, name, min) {
+    if (!Number.isSafeInteger(value) || value < min) {
+      throw new RangeError(`ContactSolver ${name} must be an integer >= ${min}.`);
+    }
+    return value;
+  }
+  /** 0 이상 안전 정수 두 개의 32비트 낱말 FNV-1a. 대체 법선의 방향을 고릅니다. */
+  static pairHash(a, b) {
+    let h = Math.imul(2166136261 ^ a % TWO_32, 16777619);
+    h = Math.imul(h ^ Math.floor(a / TWO_32), 16777619);
+    h = Math.imul(h ^ b % TWO_32, 16777619);
+    h = Math.imul(h ^ Math.floor(b / TWO_32), 16777619);
+    return h >>> 0;
+  }
+};
+var PAIR_HASH = Solver.pairHash;
 var ACTIVE = 1;
 var DYNAMIC = 2;
 var PAIRS = 4;
@@ -1499,25 +1838,6 @@ var IDLE = 0;
 var FILLING = 1;
 var RUNNING = 2;
 var DONE = 3;
-function finitePositive(value, name) {
-  if (typeof value !== "number" || !(value > 0) || !Number.isFinite(value)) {
-    throw new RangeError(`ContactSolver ${name} must be a positive finite number.`);
-  }
-  return value;
-}
-function integerOption(value, name, min) {
-  if (!Number.isSafeInteger(value) || value < min) {
-    throw new RangeError(`ContactSolver ${name} must be an integer >= ${min}.`);
-  }
-  return value;
-}
-function pairHash(a, b) {
-  let h = Math.imul(2166136261 ^ a % TWO_32, 16777619);
-  h = Math.imul(h ^ Math.floor(a / TWO_32), 16777619);
-  h = Math.imul(h ^ b % TWO_32, 16777619);
-  h = Math.imul(h ^ Math.floor(b / TWO_32), 16777619);
-  return h >>> 0;
-}
 var ContactBodies = class {
   count = 0;
   capacity = 0;
@@ -1700,14 +2020,14 @@ var ContactSolver = class {
       throw new TypeError("ContactSolver surface must be a geometry SurfaceMotion.");
     }
     this.#surface = SURFACE;
-    this.#fp = integerOption(options.fixedPoint, "fixedPoint", 1);
-    this.#remainderScale = integerOption(options.remainderScale, "remainderScale", 1);
+    this.#fp = Solver.integerOption(options.fixedPoint, "fixedPoint", 1);
+    this.#remainderScale = Solver.integerOption(options.remainderScale, "remainderScale", 1);
     this.#width = SURFACE.field.width;
     this.#height = SURFACE.field.height;
-    this.#cellSize = finitePositive(options.cellSize, "cellSize");
+    this.#cellSize = Solver.finitePositive(options.cellSize, "cellSize");
     this.pairBudget = options.pairBudget;
     this.#checkBudget();
-    this.maxZeroTimeRepeats = integerOption(options.maxZeroTimeRepeats, "maxZeroTimeRepeats", 1);
+    this.maxZeroTimeRepeats = Solver.integerOption(options.maxZeroTimeRepeats, "maxZeroTimeRepeats", 1);
     this.restitution = options.restitution ?? 0;
     if (!(this.restitution >= 0) || !Number.isFinite(this.restitution)) {
       throw new RangeError("ContactSolver restitution must be a finite number >= 0.");
@@ -1716,8 +2036,8 @@ var ContactSolver = class {
     if (!(this.#softFraction > 0 && this.#softFraction <= 1)) {
       throw new RangeError("ContactSolver softFraction must be in (0, 1].");
     }
-    this.#softPasses = integerOption(options.softPasses ?? 4, "softPasses", 0);
-    this.#hardPasses = integerOption(options.hardPasses ?? 4, "hardPasses", 0);
+    this.#softPasses = Solver.integerOption(options.softPasses ?? 4, "softPasses", 0);
+    this.#hardPasses = Solver.integerOption(options.hardPasses ?? 4, "hardPasses", 0);
     this.#grid = new UniformGrid({
       cellSize: this.#cellSize * this.#fp,
       width: this.#width * this.#fp,
@@ -1732,7 +2052,7 @@ var ContactSolver = class {
    * 대칭이어야 합니다. 표는 복사합니다.
    */
   setRelations(groups, table) {
-    integerOption(groups, "relation groups", 1);
+    Solver.integerOption(groups, "relation groups", 1);
     if (groups > 256 || !table || table.length !== groups * groups) {
       throw new RangeError("ContactSolver relations need groups <= 256 and a groups × groups table.");
     }
@@ -1757,8 +2077,8 @@ var ContactSolver = class {
    * @returns {ContactBodies}
    */
   begin(count, dt) {
-    integerOption(count, "count", 0);
-    finitePositive(dt, "dt");
+    Solver.integerOption(count, "count", 0);
+    Solver.finitePositive(dt, "dt");
     const BODIES = this.#bodies;
     if (BODIES.capacity < count) {
       let capacity = BODIES.capacity;
@@ -1865,8 +2185,8 @@ var ContactSolver = class {
     } else if ((FLAGS[I] | FLAGS[J]) & DYNAMIC) {
       this.exchange(ev, this.restitution, 1, 1);
     } else {
-      this.#slide(I, ev.nx, ev.ny, contactKey(CONTACT_USER, J));
-      this.#slide(J, -ev.nx, -ev.ny, contactKey(CONTACT_USER, I));
+      this.#slide(I, ev.nx, ev.ny, CONTACT_KEY(CONTACT_USER, J));
+      this.#slide(J, -ev.nx, -ev.ny, CONTACT_KEY(CONTACT_USER, I));
       ev.response = RESPONSE_SLIDE;
     }
     ev.handled = true;
@@ -2389,7 +2709,7 @@ var ContactSolver = class {
   }
   // 두 key의 정수 8방향(NORMAL_SCALE 배율), 작은 key → 큰 key. 결과는 #normalX/#normalY.
   #fallback(a, b) {
-    const B = this.#bodies, NA = B.key[a], NB = B.key[b], LO2 = Math.min(NA, NB), HI2 = Math.max(NA, NB), D = pairHash(LO2, HI2) & 7, SIGN = NA === LO2 ? 1 : -1;
+    const B = this.#bodies, NA = B.key[a], NB = B.key[b], LO2 = Math.min(NA, NB), HI2 = Math.max(NA, NB), D = Solver.pairHash(LO2, HI2) & 7, SIGN = NA === LO2 ? 1 : -1;
     this.#normalX = SIGN * NORMAL_X[D];
     this.#normalY = SIGN * NORMAL_Y[D];
   }
@@ -2826,5 +3146,5 @@ export {
   SOFT,
   SOLID,
   VERTICAL,
-  pairHash
+  PAIR_HASH as pairHash
 };

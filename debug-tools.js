@@ -1,28 +1,34 @@
 // modules/debug-tools/frame-metrics.js
-function names(values) {
-  if (!Array.isArray(values) || values.length > 128 || new Set(values).size !== values.length) {
-    throw new RangeError("Expected at most 128 unique metric names");
+var FrameMetricsRules = class {
+  static roundMs(value) {
+    return Math.round(value * 10) / 10;
   }
-  for (const NAME of values) {
-    if (typeof NAME !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(NAME)) {
-      throw new TypeError("Invalid metric name");
+  static roundCount(value) {
+    return Math.round(value * 100) / 100;
+  }
+  static names(values) {
+    if (!Array.isArray(values) || values.length > 128 || new Set(values).size !== values.length) {
+      throw new RangeError("Expected at most 128 unique metric names");
     }
+    for (const NAME of values) {
+      if (typeof NAME !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(NAME)) {
+        throw new TypeError("Invalid metric name");
+      }
+    }
+    return Object.freeze(values.slice());
   }
-  return Object.freeze(values.slice());
-}
-function summary(values) {
-  const SORTED = values.slice().sort((a, b) => a - b), TOTAL = values.reduce((sum, value) => sum + value, 0), COUNT = values.length;
-  return {
-    count: COUNT,
-    total: TOTAL,
-    mean: COUNT ? TOTAL / COUNT : 0,
-    p50: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.5)] : 0,
-    p95: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.95)] : 0,
-    max: COUNT ? SORTED[COUNT - 1] : 0
-  };
-}
-var ROUND_MS = (value) => Math.round(value * 10) / 10;
-var ROUND_COUNT = (value) => Math.round(value * 100) / 100;
+  static summary(values) {
+    const SORTED = values.slice().sort((a, b) => a - b), TOTAL = values.reduce((sum, value) => sum + value, 0), COUNT = values.length;
+    return {
+      count: COUNT,
+      total: TOTAL,
+      mean: COUNT ? TOTAL / COUNT : 0,
+      p50: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.5)] : 0,
+      p95: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.95)] : 0,
+      max: COUNT ? SORTED[COUNT - 1] : 0
+    };
+  }
+};
 var MEDIAN_WINDOW = 15;
 var HITCH_INFO = 4;
 var TRACE_INFO = 6;
@@ -47,8 +53,8 @@ var FrameMetrics = class {
       throw new RangeError("Invalid hitch options");
     }
     this.capacity = capacity;
-    this.stages = names(stages);
-    this.counters = names(counters);
+    this.stages = FrameMetricsRules.names(stages);
+    this.counters = FrameMetricsRules.names(counters);
     this.stageIndex = new Map(this.stages.map((name, index) => [name, index + 3]));
     this.counterIndex = new Map(this.counters.map((name, index) => [name, index + 3 + this.stages.length]));
     this.stride = 3 + this.stages.length + this.counters.length;
@@ -60,7 +66,7 @@ var FrameMetrics = class {
     this.hitchInfo = new Float64Array(hitchCapacity * HITCH_INFO);
     this.intervalWindow = new Float64Array(MEDIAN_WINDOW);
     this.medianScratch = new Float64Array(MEDIAN_WINDOW);
-    const TRACE_NAMES = names(traceCounters);
+    const TRACE_NAMES = FrameMetricsRules.names(traceCounters);
     if (!Number.isSafeInteger(traceCapacity) || traceCapacity < 0 || traceCapacity > 64 || !Number.isSafeInteger(traceBefore) || traceBefore < 0 || traceBefore > 16 || TRACE_NAMES.length > 0 && traceBefore >= capacity || !Number.isSafeInteger(traceAfter) || traceAfter < 0 || traceAfter > 120) {
       throw new RangeError("Invalid trace options");
     }
@@ -313,12 +319,12 @@ var FrameMetrics = class {
       const PARTS = [];
       for (const NAME of this.stages) {
         if (frame.stagesMs[NAME] > 0) {
-          PARTS.push(`${NAME}=${ROUND_MS(frame.stagesMs[NAME])}`);
+          PARTS.push(`${NAME}=${FrameMetricsRules.roundMs(frame.stagesMs[NAME])}`);
         }
       }
       for (const NAME of this.counters) {
         if (frame.counts[NAME] > 0) {
-          PARTS.push(`${NAME}=${ROUND_COUNT(frame.counts[NAME])}`);
+          PARTS.push(`${NAME}=${FrameMetricsRules.roundCount(frame.counts[NAME])}`);
         }
       }
       return PARTS.length ? " " + PARTS.join(" ") : "";
@@ -327,11 +333,13 @@ var FrameMetrics = class {
     ];
     for (const HITCH of limit ? this.hitches().slice(-limit) : []) {
       LINES.push(
-        `#${HITCH.sequence} t=${(HITCH.timestampMs / 1e3).toFixed(1)}s ${ROUND_MS(HITCH.intervalMs)}ms (median ${ROUND_MS(HITCH.medianMs)}) cpu=${ROUND_MS(HITCH.cpuMs)}${VALUES(HITCH)}`
+        `#${HITCH.sequence} t=${(HITCH.timestampMs / 1e3).toFixed(1)}s ${FrameMetricsRules.roundMs(HITCH.intervalMs)}ms (median ${FrameMetricsRules.roundMs(HITCH.medianMs)}) cpu=${FrameMetricsRules.roundMs(HITCH.cpuMs)}${VALUES(HITCH)}`
       );
       if (HITCH.before.length) {
         LINES.push(
-          "  before " + HITCH.before.map((frame) => `#${frame.sequence} ${ROUND_MS(frame.intervalMs)}ms${VALUES(frame)}`).join(" | ")
+          "  before " + HITCH.before.map(
+            (frame) => `#${frame.sequence} ${FrameMetricsRules.roundMs(frame.intervalMs)}ms${VALUES(frame)}`
+          ).join(" | ")
         );
       }
     }
@@ -354,7 +362,7 @@ var FrameMetrics = class {
         FRAME.offset = FIRST + row - MARK;
         FRAMES.push(FRAME);
       }
-      const INTERVALS = FRAMES.map((frame) => frame.intervalMs).filter((value) => value > 0), MEDIAN = this.traceInfo[INFO + 4] || summary(INTERVALS).p50, MAX = INTERVALS.length ? Math.max(...INTERVALS) : 0;
+      const INTERVALS = FRAMES.map((frame) => frame.intervalMs).filter((value) => value > 0), MEDIAN = this.traceInfo[INFO + 4] || FrameMetricsRules.summary(INTERVALS).p50, MAX = INTERVALS.length ? Math.max(...INTERVALS) : 0;
       RESULT.push({
         sequence: MARK,
         timestampMs: FRAMES.find((frame) => frame.offset === 0).timestampMs,
@@ -385,29 +393,29 @@ var FrameMetrics = class {
     for (const TRACE of limit ? this.traces().slice(-limit) : []) {
       const FIRST = TRACE.frames[0], FIXED = this.counters.filter(
         (name) => !RULE.counters.includes(name) && TRACE.frames.every((frame) => frame.counts[name] === FIRST.counts[name])
-      ), MARK = TRACE.frames.find((frame) => frame.offset === 0), FIXED_TEXT = FIXED.filter((name) => FIRST.counts[name] > 0).map((name) => `${name}=${ROUND_COUNT(FIRST.counts[name])}`).join(" "), STATE = [
+      ), MARK = TRACE.frames.find((frame) => frame.offset === 0), FIXED_TEXT = FIXED.filter((name) => FIRST.counts[name] > 0).map((name) => `${name}=${FrameMetricsRules.roundCount(FIRST.counts[name])}`).join(" "), STATE = [
         TRACE.marks > 1 ? ` marks=${TRACE.marks}` : "",
         TRACE.open ? ` open ${TRACE.frames.at(-1).offset}/${RULE.after}` : "",
         TRACE.gap ? " gap" : "",
         FIXED_TEXT ? ` | fixed ${FIXED_TEXT}` : ""
       ].join("");
       LINES.push(
-        `#${TRACE.sequence} ${RULE.counters.filter((name) => MARK.counts[name] > 0).join(",")} t=${(TRACE.timestampMs / 1e3).toFixed(1)}s max ${ROUND_MS(TRACE.maxIntervalMs)}ms = ${ROUND_COUNT(TRACE.maxFactor)}x median ${ROUND_MS(TRACE.medianMs)}, >=1.8x ${TRACE.doubledIntervals}${STATE}`,
+        `#${TRACE.sequence} ${RULE.counters.filter((name) => MARK.counts[name] > 0).join(",")} t=${(TRACE.timestampMs / 1e3).toFixed(1)}s max ${FrameMetricsRules.roundMs(TRACE.maxIntervalMs)}ms = ${FrameMetricsRules.roundCount(TRACE.maxFactor)}x median ${FrameMetricsRules.roundMs(TRACE.medianMs)}, >=1.8x ${TRACE.doubledIntervals}${STATE}`,
         "  " + TRACE.frames.map((frame, index) => {
           const PREVIOUS = TRACE.frames[index - 1], PARTS = [
             `${frame.offset > 0 ? "+" : ""}${frame.offset}`,
-            frame.intervalMs > 0 ? `${ROUND_MS(frame.intervalMs)}` : "gap",
-            `cpu=${ROUND_MS(frame.cpuMs)}`
+            frame.intervalMs > 0 ? `${FrameMetricsRules.roundMs(frame.intervalMs)}` : "gap",
+            `cpu=${FrameMetricsRules.roundMs(frame.cpuMs)}`
           ];
           for (const NAME of this.stages) {
             if (frame.stagesMs[NAME] > 0) {
-              PARTS.push(`${NAME}=${ROUND_MS(frame.stagesMs[NAME])}`);
+              PARTS.push(`${NAME}=${FrameMetricsRules.roundMs(frame.stagesMs[NAME])}`);
             }
           }
           for (const NAME of this.counters) {
             const VALUE = frame.counts[NAME];
             if (RULE.counters.includes(NAME) ? VALUE > 0 : !FIXED.includes(NAME) && (PREVIOUS ? VALUE !== PREVIOUS.counts[NAME] : VALUE > 0)) {
-              PARTS.push(`${NAME}=${ROUND_COUNT(frame.counts[NAME])}`);
+              PARTS.push(`${NAME}=${FrameMetricsRules.roundCount(frame.counts[NAME])}`);
             }
           }
           return PARTS.join(" ");
@@ -434,13 +442,19 @@ var FrameMetrics = class {
       lastSequence: FRAMES.at(-1)?.sequence ?? 0,
       windowMs: WINDOW_MS,
       fps: WINDOW_MS > 0 ? INTERVALS.length * 1e3 / WINDOW_MS : null,
-      intervalMs: summary(INTERVALS),
-      cpuMs: summary(FRAMES.map((frame) => frame.cpuMs)),
+      intervalMs: FrameMetricsRules.summary(INTERVALS),
+      cpuMs: FrameMetricsRules.summary(FRAMES.map((frame) => frame.cpuMs)),
       stagesMs: Object.fromEntries(
-        this.stages.map((name) => [name, summary(FRAMES.map((frame) => frame.stagesMs[name]))])
+        this.stages.map((name) => [
+          name,
+          FrameMetricsRules.summary(FRAMES.map((frame) => frame.stagesMs[name]))
+        ])
       ),
       counts: Object.fromEntries(
-        this.counters.map((name) => [name, summary(FRAMES.map((frame) => frame.counts[name]))])
+        this.counters.map((name) => [
+          name,
+          FrameMetricsRules.summary(FRAMES.map((frame) => frame.counts[name]))
+        ])
       ),
       hitchTotal: this.hitchTotal,
       hitches: this.hitches(),
@@ -452,213 +466,373 @@ var FrameMetrics = class {
 };
 
 // modules/debug-tools/debug-host.js
+var DebugHostRules = class {
+  static tick(text) {
+    const VALUE = Number(text);
+    if (text === "" || !Number.isSafeInteger(VALUE) || VALUE < 0) {
+      throw new RangeError(`tick must be a non-negative integer: ${text}`);
+    }
+    return VALUE;
+  }
+};
 var RESERVED = /* @__PURE__ */ new Set(["debug", "scene", "tick"]);
 var EPOCH_MS = 1e7;
-var TICK = (text) => {
-  const VALUE = Number(text);
-  if (text === "" || !Number.isSafeInteger(VALUE) || VALUE < 0) {
-    throw new RangeError(`tick must be a non-negative integer: ${text}`);
+function freezePerformanceNow(...args) {
+  return new PerformanceClock().open(...args);
+}
+var PerformanceClock = class _PerformanceClock {
+  static #frozen = false;
+  #performance;
+  #own;
+  #real;
+  #virtual;
+  #restored;
+  open() {
+    const OWNER = this;
+    if (_PerformanceClock.#frozen) {
+      throw new Error("another debug scene holds the frozen clock; dispose it first");
+    }
+    this.#performance = globalThis.performance;
+    this.#own = Object.getOwnPropertyDescriptor(this.#performance, "now");
+    this.#real = this.#performance.now.bind(this.#performance);
+    if (this.#real() >= EPOCH_MS) {
+      throw new Error(`the debug clock must be frozen within ${EPOCH_MS} ms of page start`);
+    }
+    this.#virtual = EPOCH_MS;
+    this.#set(this.#virtualNow);
+    _PerformanceClock.#frozen = true;
+    this.#restored = false;
+    return {
+      clock: {
+        now: this.#virtualNow,
+        advance(ms) {
+          OWNER.#live();
+          if (!Number.isFinite(ms) || ms < 0) {
+            throw new RangeError(`clock advance must be a finite non-negative number: ${ms}`);
+          }
+          OWNER.#virtual += ms;
+        },
+        realTime(operation) {
+          OWNER.#live();
+          OWNER.#set(OWNER.#real);
+          try {
+            return operation();
+          } finally {
+            OWNER.#set(OWNER.#virtualNow);
+          }
+        }
+      },
+      restore: this.#restore
+    };
   }
-  return VALUE;
-};
-var clockFrozen = false;
-function freezePerformanceNow() {
-  if (clockFrozen) {
-    throw new Error("another debug scene holds the frozen clock; dispose it first");
+  #virtualNow = () => this.#virtual;
+  #set(now) {
+    return Object.defineProperty(this.#performance, "now", { configurable: true, writable: true, value: now });
   }
-  const PERFORMANCE = globalThis.performance;
-  const OWN = Object.getOwnPropertyDescriptor(PERFORMANCE, "now");
-  const REAL = PERFORMANCE.now.bind(PERFORMANCE);
-  if (REAL() >= EPOCH_MS) {
-    throw new Error(`the debug clock must be frozen within ${EPOCH_MS} ms of page start`);
-  }
-  let virtual = EPOCH_MS;
-  const VIRTUAL_NOW = () => virtual;
-  const SET = (now) => Object.defineProperty(PERFORMANCE, "now", { configurable: true, writable: true, value: now });
-  SET(VIRTUAL_NOW);
-  clockFrozen = true;
-  let restored = false;
-  const LIVE = () => {
-    if (restored) {
+  #live() {
+    if (this.#restored) {
       throw new Error("the debug clock was restored with its scene");
     }
-  };
-  return {
-    clock: {
-      now: VIRTUAL_NOW,
-      advance(ms) {
-        LIVE();
-        if (!Number.isFinite(ms) || ms < 0) {
-          throw new RangeError(`clock advance must be a finite non-negative number: ${ms}`);
-        }
-        virtual += ms;
-      },
-      realTime(operation) {
-        LIVE();
-        SET(REAL);
-        try {
-          return operation();
-        } finally {
-          SET(VIRTUAL_NOW);
-        }
-      }
-    },
-    restore() {
-      if (OWN) {
-        Object.defineProperty(PERFORMANCE, "now", OWN);
-      } else {
-        delete PERFORMANCE.now;
-      }
-      clockFrozen = false;
-      restored = true;
-    }
-  };
-}
-function installDebugHost({ scenes, search = globalThis.location?.search ?? "", target = globalThis } = {}) {
-  const QUERY = new URLSearchParams(search);
-  if (!QUERY.has("debug")) {
-    return null;
   }
-  const PARAMS = {};
-  for (const [KEY, VALUE] of QUERY) {
-    if (!RESERVED.has(KEY)) {
-      PARAMS[KEY] = VALUE;
-    }
-  }
-  const NAME = QUERY.get("scene");
-  let handle = null, frozen = null, pendingStep = false;
-  const RESTORE_CLOCK = () => {
-    frozen?.restore();
-    frozen = null;
-  };
-  const CONTEXT = {
-    freezeClock() {
-      frozen ??= freezePerformanceNow();
-      return frozen.clock;
-    }
-  };
-  const DEBUG = {
-    ready: false,
-    error: null,
-    scene: NAME,
-    params: PARAMS,
-    tick: 0,
-    step(count = 1) {
-      if (!handle) {
-        throw new Error("scene is not open");
-      }
-      if (!Number.isSafeInteger(count) || count < 0) {
-        throw new RangeError(`step count must be a non-negative integer: ${count}`);
-      }
-      if (count && typeof handle.step !== "function") {
-        throw new TypeError(`scene ${NAME} has no step`);
-      }
-      if (pendingStep) {
-        throw new Error("scene step is already in progress");
-      }
-      const CURRENT = handle;
-      const CONTINUE = (from) => {
-        for (let index = from; index < count; index++) {
-          const RESULT2 = CURRENT.step();
-          if (typeof RESULT2?.then === "function") {
-            return Promise.resolve(RESULT2).then(() => {
-              if (handle !== CURRENT) {
-                throw new Error("scene closed while stepping");
-              }
-              DEBUG.tick++;
-              return CONTINUE(index + 1);
-            });
-          }
-          DEBUG.tick++;
-        }
-        CURRENT.render?.();
-      };
-      const RESULT = CONTINUE(0);
-      if (RESULT) {
-        pendingStep = true;
-        return RESULT.finally(() => {
-          pendingStep = false;
-        });
-      }
-    },
-    /** Compact text-able view of what the screen shows. `options` reaches the scene's `state` as given. */
-    state(options) {
-      return { scene: NAME, params: PARAMS, tick: DEBUG.tick, ...handle.state?.(options) };
-    },
-    hash() {
-      return handle.hash?.();
-    },
-    dispose() {
-      try {
-        handle?.dispose?.();
-      } finally {
-        handle = null;
-        DEBUG.ready = false;
-        RESTORE_CLOCK();
-        if (target.__bloomDebug === DEBUG) {
-          delete target.__bloomDebug;
-        }
-      }
-    }
-  };
-  target.__bloomDebug = DEBUG;
-  DEBUG.done = (async () => {
-    if (typeof scenes?.[NAME] !== "function") {
-      throw new Error(`unknown scene: ${NAME}`);
-    }
-    handle = await scenes[NAME](PARAMS, CONTEXT) ?? {};
-    if (QUERY.has("tick")) {
-      await DEBUG.step(TICK(QUERY.get("tick")));
+  #restore = () => {
+    if (this.#own) {
+      Object.defineProperty(this.#performance, "now", this.#own);
     } else {
-      handle.render?.();
+      delete this.#performance.now;
     }
-    DEBUG.ready = true;
-  })().catch((error) => {
-    RESTORE_CLOCK();
-    DEBUG.error = String(error?.stack || error);
-    console.error(error);
-  });
-  return DEBUG;
+    _PerformanceClock.#frozen = false;
+    this.#restored = true;
+  };
+};
+function installDebugHost(...args) {
+  return new DebugHost().open(...args);
 }
+var DebugHost = class {
+  #target;
+  #params;
+  #name;
+  #handle;
+  #frozen;
+  #pendingStep;
+  #debug;
+  open({ scenes, search = globalThis.location?.search ?? "", target = globalThis } = {}) {
+    const OWNER = this;
+    this.#target = target;
+    const QUERY = new URLSearchParams(search);
+    if (!QUERY.has("debug")) {
+      return null;
+    }
+    this.#params = {};
+    for (const [KEY, VALUE] of QUERY) {
+      if (!RESERVED.has(KEY)) {
+        this.#params[KEY] = VALUE;
+      }
+    }
+    this.#name = QUERY.get("scene");
+    this.#handle = null;
+    this.#frozen = null;
+    this.#pendingStep = false;
+    const CONTEXT = {
+      freezeClock() {
+        OWNER.#frozen ??= freezePerformanceNow();
+        return OWNER.#frozen.clock;
+      }
+    };
+    this.#debug = {
+      ready: false,
+      error: null,
+      scene: this.#name,
+      params: this.#params,
+      tick: 0,
+      step: this.#step,
+      /** Compact text-able view of what the screen shows. `options` reaches the scene's `state` as given. */
+      state: this.#state,
+      hash: this.#hash,
+      dispose: this.#dispose
+    };
+    this.#target.__bloomDebug = this.#debug;
+    this.#debug.done = (async () => {
+      if (typeof scenes?.[this.#name] !== "function") {
+        throw new Error(`unknown scene: ${this.#name}`);
+      }
+      this.#handle = await scenes[this.#name](this.#params, CONTEXT) ?? {};
+      if (QUERY.has("tick")) {
+        await this.#debug.step(DebugHostRules.tick(QUERY.get("tick")));
+      } else {
+        this.#handle.render?.();
+      }
+      this.#debug.ready = true;
+    })().catch((error) => {
+      this.#restoreClock();
+      this.#debug.error = String(error?.stack || error);
+      console.error(error);
+    });
+    return this.#debug;
+  }
+  #restoreClock() {
+    this.#frozen?.restore();
+    this.#frozen = null;
+  }
+  #step = (count = 1) => {
+    if (!this.#handle) {
+      throw new Error("scene is not open");
+    }
+    if (!Number.isSafeInteger(count) || count < 0) {
+      throw new RangeError(`step count must be a non-negative integer: ${count}`);
+    }
+    if (count && typeof this.#handle.step !== "function") {
+      throw new TypeError(`scene ${this.#name} has no step`);
+    }
+    if (this.#pendingStep) {
+      throw new Error("scene step is already in progress");
+    }
+    const CURRENT = this.#handle;
+    const CONTINUE = (from) => {
+      for (let index = from; index < count; index++) {
+        const RESULT2 = CURRENT.step();
+        if (typeof RESULT2?.then === "function") {
+          return Promise.resolve(RESULT2).then(() => {
+            if (this.#handle !== CURRENT) {
+              throw new Error("scene closed while stepping");
+            }
+            this.#debug.tick++;
+            return CONTINUE(index + 1);
+          });
+        }
+        this.#debug.tick++;
+      }
+      CURRENT.render?.();
+    };
+    const RESULT = CONTINUE(0);
+    if (RESULT) {
+      this.#pendingStep = true;
+      return RESULT.finally(() => {
+        this.#pendingStep = false;
+      });
+    }
+  };
+  #state = (options) => {
+    return { scene: this.#name, params: this.#params, tick: this.#debug.tick, ...this.#handle.state?.(options) };
+  };
+  #hash = () => {
+    return this.#handle.hash?.();
+  };
+  #dispose = () => {
+    try {
+      this.#handle?.dispose?.();
+    } finally {
+      this.#handle = null;
+      this.#debug.ready = false;
+      this.#restoreClock();
+      if (this.#target.__bloomDebug === this.#debug) {
+        delete this.#target.__bloomDebug;
+      }
+    }
+  };
+};
 
 // modules/debug-tools/index.js
-var BOUND = (value, name, min = 1, max = 1e5) => {
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new RangeError(`${name} outside supported range`);
+var DebugTools = class _DebugTools {
+  static bound(value, name, min = 1, max = 1e5) {
+    if (!Number.isInteger(value) || value < min || value > max) {
+      throw new RangeError(`${name} outside supported range`);
+    }
+    return value;
   }
-  return value;
-};
-var FIELD = (object, key) => {
-  try {
-    return object?.[key];
-  } catch {
-    return void 0;
+  static field(object, key) {
+    try {
+      return object?.[key];
+    } catch {
+      return void 0;
+    }
+  }
+  static diagnosticVisibility(visibility, fatal) {
+    if (visibility !== void 0 && !DIAGNOSTIC_VISIBILITIES.has(visibility)) {
+      throw new TypeError("visibility must be log, notice, blocking, or fatal");
+    }
+    return fatal || visibility === "fatal" ? "fatal" : visibility ?? "blocking";
+  }
+  /** Best-effort text redaction, not a guarantee that a report is safe to publish. Review before sharing. */
+  static redactDiagnostic(value, limit = 1600) {
+    _DebugTools.bound(limit, "limit");
+    const TEXT = typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : "";
+    return TEXT.replace(/\{[\s\S]*\}/g, "[structured data omitted]").replace(
+      /(?:["']?(?:password|token|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|secret|cookie)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;]+)/gi,
+      "[redacted]"
+    ).replace(/\b(?:https?|blob|file):[^\r\n)\]<>"']+/gi, "[source]").replace(/(?:[A-Za-z]:[\\/]|\/(?!\/)[A-Za-z0-9_.~-]+\/)[^\r\n)\]<>"']*/g, "[local source]").replace(/\b(?:Bearer\s+\S+|sk-[A-Za-z0-9_-]+)/gi, "[redacted]").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, limit);
+  }
+  static profileName(value) {
+    if (typeof value !== "string" || !value || value.length > 96) {
+      throw new TypeError("profile stage name must be a non-empty string up to 96 characters");
+    }
+    return _DebugTools.redactDiagnostic(value, 96);
+  }
+  static profileMeta(value) {
+    if (value === void 0) {
+      return {};
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new TypeError("profile metadata must be an object");
+    }
+    const ENTRIES = Object.entries(value);
+    if (ENTRIES.length > 8) {
+      throw new RangeError("profile metadata supports up to 8 fields");
+    }
+    const RESULT = {};
+    for (const [KEY, ITEM] of ENTRIES) {
+      if (typeof KEY !== "string" || !KEY || KEY.length > 48) {
+        throw new TypeError("profile metadata key is invalid");
+      }
+      if (typeof ITEM === "string") {
+        RESULT[_DebugTools.redactDiagnostic(KEY, 48)] = _DebugTools.redactDiagnostic(ITEM, 160);
+      } else if (typeof ITEM === "boolean" || ITEM === null) {
+        RESULT[_DebugTools.redactDiagnostic(KEY, 48)] = ITEM;
+      } else if (typeof ITEM === "number" && Number.isFinite(ITEM)) {
+        RESULT[_DebugTools.redactDiagnostic(KEY, 48)] = ITEM;
+      } else {
+        throw new TypeError("profile metadata values must be primitive");
+      }
+    }
+    return RESULT;
+  }
+  static profileSummary(values) {
+    if (!values.length) {
+      return {
+        count: 0,
+        totalMs: 0,
+        minMs: 0,
+        maxMs: 0,
+        p50Ms: 0,
+        p95Ms: 0
+      };
+    }
+    const TOTAL_MS = values.reduce((sum, value) => sum + value, 0);
+    values.sort((a, b) => a - b);
+    return {
+      count: values.length,
+      totalMs: TOTAL_MS,
+      minMs: values[0],
+      maxMs: values[values.length - 1],
+      p50Ms: values[Math.floor((values.length - 1) * 0.5)],
+      p95Ms: values[Math.floor((values.length - 1) * 0.95)]
+    };
+  }
+  /** A caller-supplied textarea remains selected if clipboard is denied. Never claims copy success on selection alone. */
+  static async copyDiagnostic(text, { clipboard, textarea } = {}) {
+    if (typeof text !== "string") {
+      throw new TypeError("text must be string");
+    }
+    if (clipboard?.writeText) {
+      try {
+        await clipboard.writeText(text);
+        return {
+          copied: true,
+          method: "clipboard"
+        };
+      } catch {
+      }
+    }
+    if (textarea?.select) {
+      textarea.value = text;
+      textarea.focus();
+      textarea.select();
+      return {
+        copied: false,
+        method: "selection",
+        text
+      };
+    }
+    return {
+      copied: false,
+      method: "text",
+      text
+    };
+  }
+  /** Explicit field selectors expose only chosen comparable values, not an automatic world dump. */
+  static compareStateFields(left, right, fields, { maxDifferences = 100 } = {}) {
+    _DebugTools.bound(maxDifferences, "maxDifferences");
+    if (!Array.isArray(fields)) {
+      throw new TypeError("fields must be array");
+    }
+    const DIFFERENCES = [];
+    let mismatches = 0;
+    for (const FIELD of fields) {
+      if (typeof FIELD?.name !== "string" || typeof FIELD?.read !== "function" || FIELD.equal !== void 0 && typeof FIELD.equal !== "function") {
+        throw new TypeError("field name/read required");
+      }
+      const A = FIELD.read(left), B = FIELD.read(right), EQUAL = FIELD.equal ? FIELD.equal(A, B) : Object.is(A, B);
+      if (!EQUAL) {
+        mismatches++;
+        if (DIFFERENCES.length < maxDifferences) {
+          DIFFERENCES.push({
+            field: _DebugTools.redactDiagnostic(FIELD.name, 160),
+            left: _DebugTools.redactDiagnostic(A, 300),
+            right: _DebugTools.redactDiagnostic(B, 300)
+          });
+        }
+      }
+    }
+    return {
+      equal: mismatches === 0,
+      mismatches,
+      truncated: mismatches > DIFFERENCES.length,
+      differences: DIFFERENCES
+    };
   }
 };
+var REDACT_DIAGNOSTIC = DebugTools.redactDiagnostic;
+var COPY_DIAGNOSTIC = DebugTools.copyDiagnostic;
+var COMPARE_STATE_FIELDS = DebugTools.compareStateFields;
 var DIAGNOSTIC_VISIBILITIES = /* @__PURE__ */ new Set(["log", "notice", "blocking", "fatal"]);
-var DIAGNOSTIC_VISIBILITY = (visibility, fatal) => {
-  if (visibility !== void 0 && !DIAGNOSTIC_VISIBILITIES.has(visibility)) {
-    throw new TypeError("visibility must be log, notice, blocking, or fatal");
-  }
-  return fatal || visibility === "fatal" ? "fatal" : visibility ?? "blocking";
-};
-function redactDiagnostic(value, limit = 1600) {
-  BOUND(limit, "limit");
-  const TEXT = typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : "";
-  return TEXT.replace(/\{[\s\S]*\}/g, "[structured data omitted]").replace(
-    /(?:["']?(?:password|token|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|secret|cookie)["']?\s*[=:]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;]+)/gi,
-    "[redacted]"
-  ).replace(/\b(?:https?|blob|file):[^\r\n)\]<>"']+/gi, "[source]").replace(/(?:[A-Za-z]:[\\/]|\/(?!\/)[A-Za-z0-9_.~-]+\/)[^\r\n)\]<>"']*/g, "[local source]").replace(/\b(?:Bearer\s+\S+|sk-[A-Za-z0-9_-]+)/gi, "[redacted]").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, limit);
-}
 var DiagnosticRing = class {
   constructor({ capacity = 20, now = () => performance.now(), release = "" } = {}) {
-    BOUND(capacity, "capacity", 1, 1e3);
+    DebugTools.bound(capacity, "capacity", 1, 1e3);
     if (typeof now !== "function") {
       throw new TypeError("now must be function");
     }
     this.capacity = capacity;
     this.now = now;
-    this.release = redactDiagnostic(release, 160);
+    this.release = DebugTools.redactDiagnostic(release, 160);
     this.records = new Array(capacity);
     this.start = 0;
     this.size = 0;
@@ -686,28 +860,28 @@ var DiagnosticRing = class {
     }
     this._busy = true;
     try {
-      const SEVERITY = DIAGNOSTIC_VISIBILITY(visibility, Boolean(fatal));
+      const SEVERITY = DebugTools.diagnosticVisibility(visibility, Boolean(fatal));
       const AT = this.now();
       if (!Number.isFinite(AT)) {
         throw new TypeError("diagnostic clock must be finite");
       }
       this._lastMs = Math.max(this._lastMs, AT);
       const RECORD = {
-        kind: redactDiagnostic(kind, 64),
+        kind: DebugTools.redactDiagnostic(kind, 64),
         visibility: SEVERITY,
         fatal: SEVERITY === "fatal",
-        origin: redactDiagnostic(origin, 64),
-        message: redactDiagnostic(
-          typeof error === "string" ? error : FIELD(error, "message") ?? "Non-text error omitted",
+        origin: DebugTools.redactDiagnostic(origin, 64),
+        message: DebugTools.redactDiagnostic(
+          typeof error === "string" ? error : DebugTools.field(error, "message") ?? "Non-text error omitted",
           500
         ),
-        stack: redactDiagnostic(FIELD(error, "stack"), 1800),
-        source: redactDiagnostic(source, 160),
+        stack: DebugTools.redactDiagnostic(DebugTools.field(error, "stack"), 1800),
+        source: DebugTools.redactDiagnostic(source, 160),
         line: Number.isSafeInteger(line) && line >= 0 ? line : 0,
         column: Number.isSafeInteger(column) && column >= 0 ? column : 0,
         workerTimeMs: Number.isFinite(workerTimeMs) && workerTimeMs >= 0 ? workerTimeMs : null,
-        cause: redactDiagnostic(
-          typeof cause === "string" && cause ? cause : FIELD(FIELD(error, "cause"), "message") ?? FIELD(error, "cause"),
+        cause: DebugTools.redactDiagnostic(
+          typeof cause === "string" && cause ? cause : DebugTools.field(DebugTools.field(error, "cause"), "message") ?? DebugTools.field(error, "cause"),
           300
         ),
         firstMs: this._lastMs,
@@ -819,66 +993,10 @@ var DiagnosticRing = class {
     this.clear();
   }
 };
-var PROFILE_NAME = (value) => {
-  if (typeof value !== "string" || !value || value.length > 96) {
-    throw new TypeError("profile stage name must be a non-empty string up to 96 characters");
-  }
-  return redactDiagnostic(value, 96);
-};
-var PROFILE_META = (value) => {
-  if (value === void 0) {
-    return {};
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new TypeError("profile metadata must be an object");
-  }
-  const ENTRIES = Object.entries(value);
-  if (ENTRIES.length > 8) {
-    throw new RangeError("profile metadata supports up to 8 fields");
-  }
-  const RESULT = {};
-  for (const [KEY, ITEM] of ENTRIES) {
-    if (typeof KEY !== "string" || !KEY || KEY.length > 48) {
-      throw new TypeError("profile metadata key is invalid");
-    }
-    if (typeof ITEM === "string") {
-      RESULT[redactDiagnostic(KEY, 48)] = redactDiagnostic(ITEM, 160);
-    } else if (typeof ITEM === "boolean" || ITEM === null) {
-      RESULT[redactDiagnostic(KEY, 48)] = ITEM;
-    } else if (typeof ITEM === "number" && Number.isFinite(ITEM)) {
-      RESULT[redactDiagnostic(KEY, 48)] = ITEM;
-    } else {
-      throw new TypeError("profile metadata values must be primitive");
-    }
-  }
-  return RESULT;
-};
-var PROFILE_SUMMARY = (values) => {
-  if (!values.length) {
-    return {
-      count: 0,
-      totalMs: 0,
-      minMs: 0,
-      maxMs: 0,
-      p50Ms: 0,
-      p95Ms: 0
-    };
-  }
-  const TOTAL_MS = values.reduce((sum, value) => sum + value, 0);
-  values.sort((a, b) => a - b);
-  return {
-    count: values.length,
-    totalMs: TOTAL_MS,
-    minMs: values[0],
-    maxMs: values[values.length - 1],
-    p50Ms: values[Math.floor((values.length - 1) * 0.5)],
-    p95Ms: values[Math.floor((values.length - 1) * 0.95)]
-  };
-};
 var PerformanceProfiler = class {
   constructor({ capacity = 120, now = () => performance.now(), maxStages = 64 } = {}) {
-    BOUND(capacity, "capacity", 1, 1e3);
-    BOUND(maxStages, "maxStages", 1, 256);
+    DebugTools.bound(capacity, "capacity", 1, 1e3);
+    DebugTools.bound(maxStages, "maxStages", 1, 256);
     if (typeof now !== "function") {
       throw new TypeError("now must be function");
     }
@@ -916,7 +1034,7 @@ var PerformanceProfiler = class {
     this.current = {
       sequence: ++this.sequence,
       startedAtMs: AT_MS,
-      meta: PROFILE_META(meta),
+      meta: DebugTools.profileMeta(meta),
       stages: /* @__PURE__ */ new Map(),
       counts: /* @__PURE__ */ new Map()
     };
@@ -926,7 +1044,7 @@ var PerformanceProfiler = class {
     if (!this.enabled || !this.current) {
       return false;
     }
-    const KEY = PROFILE_NAME(name), VALUE = Number(durationMs);
+    const KEY = DebugTools.profileName(name), VALUE = Number(durationMs);
     if (!Number.isFinite(VALUE) || VALUE < 0) {
       throw new RangeError("profile duration must be finite and non-negative");
     }
@@ -946,14 +1064,14 @@ var PerformanceProfiler = class {
     stage.ms += VALUE;
     stage.calls++;
     stage.maxMs = Math.max(stage.maxMs, VALUE);
-    Object.assign(stage.metadata, PROFILE_META(metadata));
+    Object.assign(stage.metadata, DebugTools.profileMeta(metadata));
     return true;
   }
   count(name, value = 1) {
     if (!this.enabled || !this.current) {
       return false;
     }
-    const KEY = PROFILE_NAME(name), AMOUNT = Number(value);
+    const KEY = DebugTools.profileName(name), AMOUNT = Number(value);
     if (!Number.isFinite(AMOUNT) || AMOUNT < 0) {
       throw new RangeError("profile count must be finite and non-negative");
     }
@@ -993,7 +1111,7 @@ var PerformanceProfiler = class {
       durationMs: Math.max(0, ENDED_AT_MS - CURRENT.startedAtMs),
       meta: {
         ...CURRENT.meta,
-        ...PROFILE_META(meta)
+        ...DebugTools.profileMeta(meta)
       },
       stages: Object.fromEntries(
         [...CURRENT.stages].map(([name, value]) => [
@@ -1025,7 +1143,7 @@ var PerformanceProfiler = class {
     this.current = null;
   }
   snapshot({ limit = Math.min(30, this.capacity) } = {}) {
-    BOUND(limit, "limit", 0, this.capacity);
+    DebugTools.bound(limit, "limit", 0, this.capacity);
     const RETAINED = Array.from(
       {
         length: this.frameCount
@@ -1069,8 +1187,10 @@ var PerformanceProfiler = class {
       retainedFrames: this.frameCount,
       frames: FRAMES,
       summary: {
-        frames: PROFILE_SUMMARY(RETAINED.map((frame) => frame.durationMs)),
-        stages: Object.fromEntries([...STAGE_VALUES].map(([name, values]) => [name, PROFILE_SUMMARY(values)]))
+        frames: DebugTools.profileSummary(RETAINED.map((frame) => frame.durationMs)),
+        stages: Object.fromEntries(
+          [...STAGE_VALUES].map(([name, values]) => [name, DebugTools.profileSummary(values)])
+        )
       }
     };
   }
@@ -1079,36 +1199,6 @@ var PerformanceProfiler = class {
     this.clear();
   }
 };
-async function copyDiagnostic(text, { clipboard, textarea } = {}) {
-  if (typeof text !== "string") {
-    throw new TypeError("text must be string");
-  }
-  if (clipboard?.writeText) {
-    try {
-      await clipboard.writeText(text);
-      return {
-        copied: true,
-        method: "clipboard"
-      };
-    } catch {
-    }
-  }
-  if (textarea?.select) {
-    textarea.value = text;
-    textarea.focus();
-    textarea.select();
-    return {
-      copied: false,
-      method: "selection",
-      text
-    };
-  }
-  return {
-    copied: false,
-    method: "text",
-    text
-  };
-}
 var ReplayTimeline = class {
   constructor(adapter) {
     for (const NAME of ["read", "seek", "setPlaying"]) {
@@ -1156,43 +1246,13 @@ var ReplayTimeline = class {
     return this.adapter.setPlaying(playing);
   }
 };
-function compareStateFields(left, right, fields, { maxDifferences = 100 } = {}) {
-  BOUND(maxDifferences, "maxDifferences");
-  if (!Array.isArray(fields)) {
-    throw new TypeError("fields must be array");
-  }
-  const DIFFERENCES = [];
-  let mismatches = 0;
-  for (const FIELD2 of fields) {
-    if (typeof FIELD2?.name !== "string" || typeof FIELD2?.read !== "function" || FIELD2.equal !== void 0 && typeof FIELD2.equal !== "function") {
-      throw new TypeError("field name/read required");
-    }
-    const A = FIELD2.read(left), B = FIELD2.read(right), EQUAL = FIELD2.equal ? FIELD2.equal(A, B) : Object.is(A, B);
-    if (!EQUAL) {
-      mismatches++;
-      if (DIFFERENCES.length < maxDifferences) {
-        DIFFERENCES.push({
-          field: redactDiagnostic(FIELD2.name, 160),
-          left: redactDiagnostic(A, 300),
-          right: redactDiagnostic(B, 300)
-        });
-      }
-    }
-  }
-  return {
-    equal: mismatches === 0,
-    mismatches,
-    truncated: mismatches > DIFFERENCES.length,
-    differences: DIFFERENCES
-  };
-}
 export {
   DiagnosticRing,
   FrameMetrics,
   PerformanceProfiler,
   ReplayTimeline,
-  compareStateFields,
-  copyDiagnostic,
+  COMPARE_STATE_FIELDS as compareStateFields,
+  COPY_DIAGNOSTIC as copyDiagnostic,
   installDebugHost,
-  redactDiagnostic
+  REDACT_DIAGNOSTIC as redactDiagnostic
 };

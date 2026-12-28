@@ -3154,64 +3154,419 @@ var createTimeline = (parameters) => {
  */
 
 // modules/rendering/paint-regions.js
-var MAX_PAINT_REGIONS = 8;
-function validatePaintRegionName(name) {
-  if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(name)) {
-    throw new TypeError("A paint region requires a stable name");
+var PaintRegions = class _PaintRegions {
+  static validatePaintRegionName(name) {
+    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(name)) {
+      throw new TypeError("A paint region requires a stable name");
+    }
+    return name;
   }
-  return name;
-}
-function validatePaintRegionData(data, vertexCount, indices) {
-  if (data === void 0) {
-    return;
-  }
-  if (!data || Object.keys(data).length !== 2 || !Array.isArray(data.names) || !data.names.length || data.names.length > MAX_PAINT_REGIONS || new Set(data.names).size !== data.names.length || !(data.indices instanceof Uint16Array) || data.indices.length !== vertexCount) {
-    throw new TypeError("Named paint regions require 1..8 unique names and one Uint16 index per vertex");
-  }
-  data.names.forEach(validatePaintRegionName);
-  if (data.indices.some((index) => index > data.names.length)) {
-    throw new RangeError("Vertex paint region index exceeds its names");
-  }
-  for (let offset = 0; offset < (indices?.length ?? vertexCount); offset += 3) {
-    const A = data.indices[indices?.[offset] ?? offset], B = data.indices[indices?.[offset + 1] ?? offset + 1], C = data.indices[indices?.[offset + 2] ?? offset + 2];
-    if (A !== B || A !== C) {
-      throw new TypeError("A painted triangle must belong to one region");
+  static validatePaintRegionData(data, vertexCount, indices) {
+    if (data === void 0) {
+      return;
+    }
+    if (!data || Object.keys(data).length !== 2 || !Array.isArray(data.names) || !data.names.length || data.names.length > MAX_PAINT_REGIONS || new Set(data.names).size !== data.names.length || !(data.indices instanceof Uint16Array) || data.indices.length !== vertexCount) {
+      throw new TypeError("Named paint regions require 1..8 unique names and one Uint16 index per vertex");
+    }
+    data.names.forEach(_PaintRegions.validatePaintRegionName);
+    if (data.indices.some((index) => index > data.names.length)) {
+      throw new RangeError("Vertex paint region index exceeds its names");
+    }
+    for (let offset = 0; offset < (indices?.length ?? vertexCount); offset += 3) {
+      const A = data.indices[indices?.[offset] ?? offset], B = data.indices[indices?.[offset + 1] ?? offset + 1], C = data.indices[indices?.[offset + 2] ?? offset + 2];
+      if (A !== B || A !== C) {
+        throw new TypeError("A painted triangle must belong to one region");
+      }
     }
   }
-}
-function packPaintRegions(names, overrides, output) {
-  output.fill(0);
-  if (overrides === null || overrides === void 0) {
+  // RGB replacement only: original vertex alpha and all later tint/opacity/flash stages survive.
+  static packPaintRegions(names, overrides, output) {
+    output.fill(0);
+    if (overrides === null || overrides === void 0) {
+      return output;
+    }
+    if (typeof overrides !== "object" || Array.isArray(overrides)) {
+      throw new TypeError("paintRegions must be a name-to-RGB object or null");
+    }
+    for (const NAME in overrides) {
+      if (!Object.hasOwn(overrides, NAME)) {
+        continue;
+      }
+      const RGB = overrides[NAME];
+      const INDEX = names.indexOf(NAME);
+      if (INDEX < 0) {
+        throw new TypeError("Unknown paint region: " + NAME);
+      }
+      if (!(Array.isArray(RGB) || RGB instanceof Float32Array) || RGB.length !== 3 || !Number.isFinite(RGB[0]) || RGB[0] < 0 || !Number.isFinite(RGB[1]) || RGB[1] < 0 || !Number.isFinite(RGB[2]) || RGB[2] < 0) {
+        throw new RangeError("Paint region RGB must contain three finite channels >= 0");
+      }
+      const AT = (INDEX + 1) * 4;
+      output.set(RGB, AT);
+      output[AT + 3] = 1;
+    }
     return output;
   }
-  if (typeof overrides !== "object" || Array.isArray(overrides)) {
-    throw new TypeError("paintRegions must be a name-to-RGB object or null");
-  }
-  for (const NAME in overrides) {
-    if (!Object.hasOwn(overrides, NAME)) {
-      continue;
-    }
-    const RGB = overrides[NAME];
-    const INDEX = names.indexOf(NAME);
-    if (INDEX < 0) {
-      throw new TypeError("Unknown paint region: " + NAME);
-    }
-    if (!(Array.isArray(RGB) || RGB instanceof Float32Array) || RGB.length !== 3 || !Number.isFinite(RGB[0]) || RGB[0] < 0 || !Number.isFinite(RGB[1]) || RGB[1] < 0 || !Number.isFinite(RGB[2]) || RGB[2] < 0) {
-      throw new RangeError("Paint region RGB must contain three finite channels >= 0");
-    }
-    const AT = (INDEX + 1) * 4;
-    output.set(RGB, AT);
-    output[AT + 3] = 1;
-  }
-  return output;
-}
+};
+var VALIDATE_PAINT_REGION_NAME = PaintRegions.validatePaintRegionName;
+var VALIDATE_PAINT_REGION_DATA = PaintRegions.validatePaintRegionData;
+var PACK_PAINT_REGIONS = PaintRegions.packPaintRegions;
+var MAX_PAINT_REGIONS = 8;
 
 // modules/rendering/yarn-material-record.js
+var YarnMaterialRecord = class {
+  /** The five vec4 the fragment shader reads for one surface: bounds, effect0..effect3. */
+  static materialRecord(style, bounds, contourLength) {
+    const YARN = style.kind === "yarn";
+    const STITCH_PATTERN = style.pattern !== false;
+    const EFFECT0 = YARN ? [style.seed, style.stitchWidth, style.stitchHeight, (STITCH_PATTERN ? 1 : -1) * style.thickness] : [style.seed, style.periodMs, style.frequency, 0];
+    const EFFECT1 = YARN ? [style.irregularity, style.contrast, style.edgeSpacing, style.edgeWidth] : [style.amplitude, 0, style.echoWidth, style.echoOpacity];
+    const EFFECT2 = YARN ? [style.fiberSpacing ?? 4, style.fiberLength, style.fiberWidth, style.fiberOpacity] : [style.hatchWidth, style.hatchOpacity, style.hatchAngle, style.hatchSpacing];
+    const EFFECT3 = YARN ? [
+      style.fiber === false ? 0 : style.fiberMax,
+      contourLength,
+      style.curved === false ? 0 : 1,
+      style.edgeRelief * (style.detail ? 0.3 : 1)
+    ] : [0, 0, 0, 0];
+    return Float32Array.from([...bounds, ...EFFECT0, ...EFFECT1, ...EFFECT2, ...EFFECT3]);
+  }
+};
+var MATERIAL_RECORD = YarnMaterialRecord.materialRecord;
 var MATERIAL_KIND = Object.freeze({ none: 0, yarnFill: 1, yarnEdge: 2, sketchFill: 3, sketchEdge: 4 });
 var MATERIAL_RECORD_FLOATS = 20;
 var MAX_MATERIAL_SURFACES = 16;
 
 // modules/vector-assets/schema.js
+var VectorAssetsSchema = class _VectorAssetsSchema {
+  static isObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  static exactKeys(value, keys) {
+    return _VectorAssetsSchema.isObject(value) && Object.keys(value).length === keys.length && keys.every((key2) => Object.hasOwn(value, key2));
+  }
+  static finite(value) {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+  static requireId(value, name) {
+    if (typeof value !== "string" || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(value)) {
+      throw new TypeError(name + " must be a stable SVG id");
+    }
+  }
+  static requirePoint(value, name) {
+    if (!Array.isArray(value) || value.length !== 2 || !value.every(_VectorAssetsSchema.finite)) {
+      throw new TypeError(name + " must be two finite numbers");
+    }
+  }
+  static validateAssetMetadata(metadata, idNodes) {
+    const METADATA_KEYS = ["schemaVersion", "id", "defaultExpression", "parts", "expressions", "sockets", "clips"];
+    if (!_VectorAssetsSchema.isObject(metadata) || ![METADATA_KEYS.length, METADATA_KEYS.length + 1].includes(Object.keys(metadata).length) || METADATA_KEYS.some((key2) => !Object.hasOwn(metadata, key2)) || Object.keys(metadata).some((key2) => ![...METADATA_KEYS, "styles"].includes(key2)) || metadata.schemaVersion !== VECTOR_ASSET_SCHEMA_VERSION) {
+      throw new TypeError("SVG metadata must use the exact vector asset schemaVersion 1 fields");
+    }
+    _VectorAssetsSchema.requireId(metadata.id, "asset id");
+    if (!Array.isArray(metadata.parts) || metadata.parts.length < 1 || metadata.parts.length > 16) {
+      throw new RangeError("1..16 parts are supported");
+    }
+    const PARTS = /* @__PURE__ */ new Map();
+    for (const PART of metadata.parts) {
+      if (!_VectorAssetsSchema.exactKeys(PART, ["id", "parent", "pivot"])) {
+        throw new TypeError("part fields must be id, parent, and pivot");
+      }
+      _VectorAssetsSchema.requireId(PART.id, "part id");
+      if (PARTS.has(PART.id) || !idNodes.has(PART.id) || idNodes.get(PART.id).nodeName !== "g") {
+        throw new TypeError("part id must uniquely target an authored SVG g element: " + PART.id);
+      }
+      if (PART.parent !== null) {
+        _VectorAssetsSchema.requireId(PART.parent, "part parent");
+      }
+      _VectorAssetsSchema.requirePoint(PART.pivot, "part pivot");
+      PARTS.set(PART.id, PART);
+    }
+    for (const PART of metadata.parts) {
+      if (PART.parent !== null && !PARTS.has(PART.parent)) {
+        throw new TypeError("unknown part parent: " + PART.parent);
+      }
+      const SEEN = /* @__PURE__ */ new Set([PART.id]);
+      let parent = PART.parent;
+      while (parent !== null) {
+        if (SEEN.has(parent)) {
+          throw new TypeError("part hierarchy contains a cycle: " + PART.id);
+        }
+        SEEN.add(parent);
+        parent = PARTS.get(parent).parent;
+      }
+    }
+    if (!_VectorAssetsSchema.isObject(metadata.expressions) || !Object.keys(metadata.expressions).length) {
+      throw new TypeError("at least one expression variant is required");
+    }
+    if (typeof metadata.defaultExpression !== "string" || !Object.hasOwn(metadata.expressions, metadata.defaultExpression)) {
+      throw new TypeError("defaultExpression must name an expression variant");
+    }
+    for (const [NAME, EXPRESSION] of Object.entries(metadata.expressions)) {
+      _VectorAssetsSchema.requireId(NAME, "expression id");
+      if (!_VectorAssetsSchema.exactKeys(EXPRESSION, ["show", "hide"]) || !Array.isArray(EXPRESSION.show) || !Array.isArray(EXPRESSION.hide)) {
+        throw new TypeError("expressions need show and hide part id arrays");
+      }
+      const SEEN = /* @__PURE__ */ new Set();
+      for (const ID of [...EXPRESSION.show, ...EXPRESSION.hide]) {
+        _VectorAssetsSchema.requireId(ID, "expression part id");
+        if (!PARTS.has(ID) || SEEN.has(ID)) {
+          throw new TypeError("expression references an unknown or repeated part: " + ID);
+        }
+        SEEN.add(ID);
+      }
+    }
+    if (!_VectorAssetsSchema.isObject(metadata.sockets)) {
+      throw new TypeError("sockets must be an object keyed by socket id");
+    }
+    for (const [NAME, SOCKET] of Object.entries(metadata.sockets)) {
+      _VectorAssetsSchema.requireId(NAME, "socket id");
+      if (!_VectorAssetsSchema.exactKeys(SOCKET, ["part", "point"]) || !PARTS.has(SOCKET.part)) {
+        throw new TypeError("socket must reference a known part");
+      }
+      _VectorAssetsSchema.requirePoint(SOCKET.point, "socket point");
+    }
+    if (metadata.styles !== void 0) {
+      if (!Array.isArray(metadata.styles) || metadata.styles.length > 128) {
+        throw new RangeError("styles must contain at most 128 SVG target declarations");
+      }
+      const TARGETS = /* @__PURE__ */ new Set();
+      let sketchPeriod = null;
+      for (const STYLE of metadata.styles) {
+        if (!_VectorAssetsSchema.isObject(STYLE) || typeof STYLE.target !== "string") {
+          throw new TypeError("A style target must name an SVG shape id");
+        }
+        _VectorAssetsSchema.requireId(STYLE.target, "style target");
+        if (TARGETS.has(STYLE.target) || !idNodes.has(STYLE.target) || !["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"].includes(
+          idNodes.get(STYLE.target).nodeName
+        )) {
+          throw new TypeError("Style targets must uniquely reference an authored SVG shape: " + STYLE.target);
+        }
+        TARGETS.add(STYLE.target);
+        if (STYLE.kind === "yarn") {
+          const REQUIRED = [
+            "target",
+            "kind",
+            "seed",
+            "stitchWidth",
+            "stitchHeight",
+            "thickness",
+            "irregularity",
+            "contrast",
+            "edgeSpacing",
+            "edgeRelief",
+            "edgeWidth",
+            "fiberLength",
+            "fiberWidth",
+            "fiberOpacity",
+            "fiberMax"
+          ];
+          const OPTIONAL = ["fiberSpacing", "curved", "pattern", "detail", "fiber", "backend"];
+          if (!_VectorAssetsSchema.isObject(STYLE) || REQUIRED.some((key2) => !Object.hasOwn(STYLE, key2)) || Object.keys(STYLE).some((key2) => ![...REQUIRED, ...OPTIONAL].includes(key2))) {
+            throw new TypeError("Yarn style fields are incomplete or unsupported: " + STYLE.target);
+          }
+          for (const KEY of [
+            "stitchWidth",
+            "stitchHeight",
+            "thickness",
+            "edgeSpacing",
+            "edgeRelief",
+            "edgeWidth",
+            "fiberLength",
+            "fiberWidth",
+            ...STYLE.fiberSpacing === void 0 ? [] : ["fiberSpacing"]
+          ]) {
+            if (!_VectorAssetsSchema.finite(STYLE[KEY]) || STYLE[KEY] <= 0) {
+              throw new RangeError("Yarn " + KEY + " must be positive");
+            }
+          }
+          for (const KEY of ["irregularity", "contrast", "fiberOpacity"]) {
+            if (!_VectorAssetsSchema.finite(STYLE[KEY]) || STYLE[KEY] < 0 || STYLE[KEY] > 1) {
+              throw new RangeError("Yarn " + KEY + " must be in [0,1]");
+            }
+          }
+          for (const KEY of ["curved", "pattern", "detail", "fiber"]) {
+            if (STYLE[KEY] !== void 0 && typeof STYLE[KEY] !== "boolean") {
+              throw new TypeError("Yarn " + KEY + " must be boolean");
+            }
+          }
+          if (STYLE.backend !== void 0 && STYLE.backend !== "shader") {
+            throw new TypeError("Yarn backend supports only the explicit shader value");
+          }
+          if (!Number.isSafeInteger(STYLE.seed) || STYLE.seed < 0 || STYLE.seed > 2147483647 || !Number.isSafeInteger(STYLE.fiberMax) || STYLE.fiberMax < 0 || STYLE.fiberMax > 512) {
+            throw new RangeError("Yarn seed/fiberMax is outside its bound");
+          }
+        } else if (STYLE.kind === "sketch") {
+          const REQUIRED = [
+            "target",
+            "kind",
+            "seed",
+            "periodMs",
+            "amplitude",
+            "frequency",
+            "echoX",
+            "echoY",
+            "echoWidth",
+            "echoOpacity",
+            "hatchAngle",
+            "hatchSpacing",
+            "hatchWidth",
+            "hatchOpacity"
+          ];
+          if (!_VectorAssetsSchema.isObject(STYLE) || REQUIRED.some((key2) => !Object.hasOwn(STYLE, key2)) || Object.keys(STYLE).some((key2) => ![...REQUIRED, "backend"].includes(key2))) {
+            throw new TypeError("Sketch style fields are incomplete or unsupported: " + STYLE.target);
+          }
+          if (STYLE.backend !== void 0 && STYLE.backend !== "shader") {
+            throw new TypeError("Sketch backend supports only the explicit shader value");
+          }
+          for (const KEY of ["amplitude", "frequency", "echoWidth", "hatchSpacing", "hatchWidth"]) {
+            if (!_VectorAssetsSchema.finite(STYLE[KEY]) || STYLE[KEY] <= 0) {
+              throw new RangeError("Sketch " + KEY + " must be positive");
+            }
+          }
+          for (const KEY of ["echoX", "echoY", "hatchAngle"]) {
+            if (!_VectorAssetsSchema.finite(STYLE[KEY])) {
+              throw new TypeError("Sketch " + KEY + " must be finite");
+            }
+          }
+          for (const KEY of ["echoOpacity", "hatchOpacity"]) {
+            if (!_VectorAssetsSchema.finite(STYLE[KEY]) || STYLE[KEY] < 0 || STYLE[KEY] > 1) {
+              throw new RangeError("Sketch " + KEY + " must be in [0,1]");
+            }
+          }
+          if (!Number.isSafeInteger(STYLE.seed) || STYLE.seed < 0 || STYLE.seed > 2147483647 || !Number.isSafeInteger(STYLE.periodMs) || STYLE.periodMs < 16 || STYLE.periodMs > 1e4) {
+            throw new RangeError("Sketch seed/periodMs is outside its bound");
+          }
+          if (sketchPeriod !== null && sketchPeriod !== STYLE.periodMs) {
+            throw new RangeError("All sketch targets in one SVG must share a periodMs");
+          }
+          sketchPeriod = STYLE.periodMs;
+        } else {
+          throw new TypeError("Unsupported authored style kind: " + String(STYLE.kind));
+        }
+      }
+    }
+    if (!_VectorAssetsSchema.isObject(metadata.clips) || !Object.keys(metadata.clips).length) {
+      throw new TypeError("at least one authored clip is required");
+    }
+    for (const [NAME, CLIP] of Object.entries(metadata.clips)) {
+      _VectorAssetsSchema.requireId(NAME, "clip id");
+      if (!_VectorAssetsSchema.exactKeys(CLIP, ["durationMs", "loop", "easing", "keyframes"]) || !_VectorAssetsSchema.finite(CLIP.durationMs) || CLIP.durationMs <= 0 || !["once", "repeat", "alternate"].includes(CLIP.loop) || !EASINGS.has(CLIP.easing) || !Array.isArray(CLIP.keyframes) || CLIP.keyframes.length < 2) {
+        throw new TypeError("clip fields, duration, loop, easing, or keyframes are unsupported: " + NAME);
+      }
+      let previousTime = -1;
+      for (const FRAME of CLIP.keyframes) {
+        if (!_VectorAssetsSchema.exactKeys(FRAME, ["timeMs", "easing", "parts"]) || !_VectorAssetsSchema.finite(FRAME.timeMs) || FRAME.timeMs <= previousTime || !EASINGS.has(FRAME.easing) || !_VectorAssetsSchema.isObject(FRAME.parts)) {
+          throw new TypeError("keyframe fields, time, or easing are invalid: " + NAME);
+        }
+        for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+          if (!PARTS.has(PART_ID) || !_VectorAssetsSchema.isObject(POSE) || !Object.keys(POSE).length) {
+            throw new TypeError("keyframe targets an unknown part or empty pose: " + PART_ID);
+          }
+          for (const [FIELD, VALUE] of Object.entries(POSE)) {
+            if (!NUMERIC_POSE_FIELDS.includes(FIELD) || !_VectorAssetsSchema.finite(VALUE)) {
+              throw new TypeError("keyframe may only animate finite numeric pose fields");
+            }
+            if (FIELD === "opacity" && (VALUE < 0 || VALUE > 1)) {
+              throw new RangeError("part opacity must be in [0,1]");
+            }
+          }
+        }
+        previousTime = FRAME.timeMs;
+      }
+      if (CLIP.keyframes[0].timeMs !== 0 || previousTime !== CLIP.durationMs) {
+        throw new RangeError("clip keyframes must start at 0 and end at durationMs: " + NAME);
+      }
+    }
+    return metadata;
+  }
+  static validateCompiledAsset(asset) {
+    if (!_VectorAssetsSchema.isObject(asset) || asset.schemaVersion !== VECTOR_ASSET_SCHEMA_VERSION || !ACCEPTED_COMPILER_VERSIONS.has(asset.compilerVersion) || typeof asset.sourceSha256 !== "string" || !/^[a-f0-9]{64}$/.test(asset.sourceSha256) || !_VectorAssetsSchema.isObject(asset.metadata) || !_VectorAssetsSchema.isObject(asset.geometry) || !(asset.geometry.vertices instanceof Float32Array) || asset.geometry.vertices.length < 33 || asset.geometry.vertices.length % 11 || asset.geometry.strideFloats !== 11 || asset.geometry.nonScalingStroke !== void 0 && typeof asset.geometry.nonScalingStroke !== "boolean" || asset.geometry.nonScalingStroke && asset.geometry.morphCount !== 0 || asset.geometry.partCount !== asset.metadata.parts?.length || ![0, 2].includes(asset.geometry.morphCount)) {
+      throw new TypeError("Invalid compiled SVG vector asset");
+    }
+    const VERTEX_COUNT = asset.geometry.vertices.length / 11, INDICES = asset.geometry.indices;
+    if (INDICES !== void 0 && (!(INDICES instanceof Uint16Array) || INDICES.length < 3 || INDICES.length % 3 || VERTEX_COUNT > 65536 || INDICES.some((index) => index >= VERTEX_COUNT))) {
+      throw new TypeError("Invalid compiled SVG vertex indices");
+    }
+    if (INDICES === void 0 && VERTEX_COUNT % 3) {
+      throw new TypeError("Non-indexed compiled SVG geometry must contain complete triangles");
+    }
+    VALIDATE_PAINT_REGION_DATA(asset.geometry.paintRegions, VERTEX_COUNT, INDICES);
+    if (["0.8.0", "0.9.0", "0.10.0", VECTOR_ASSET_COMPILER_VERSION].includes(asset.compilerVersion) && asset.compilerOptions === void 0) {
+      throw new TypeError("Current SVG compiler options are required");
+    }
+    if (asset.compilerOptions !== void 0) {
+      const CURRENT = asset.compilerVersion === VECTOR_ASSET_COMPILER_VERSION;
+      const ROUND_STROKE_VERSION = CURRENT || asset.compilerVersion === "0.10.0";
+      const CENTERED_VIEW_BOX_VERSION = ROUND_STROKE_VERSION || asset.compilerVersion === "0.9.0";
+      const EXPECTED_KEYS = ROUND_STROKE_VERSION ? ["curveSegments", "normalizeCenteredViewBox", "strokeArcDivisions"] : CENTERED_VIEW_BOX_VERSION ? ["curveSegments", "normalizeCenteredViewBox"] : ["curveSegments"];
+      if (!_VectorAssetsSchema.exactKeys(asset.compilerOptions, EXPECTED_KEYS) || !Number.isSafeInteger(asset.compilerOptions.curveSegments) || asset.compilerOptions.curveSegments < 1 || asset.compilerOptions.curveSegments > 64 || CENTERED_VIEW_BOX_VERSION && typeof asset.compilerOptions.normalizeCenteredViewBox !== "boolean" || ROUND_STROKE_VERSION && (!Number.isSafeInteger(asset.compilerOptions.strokeArcDivisions) || asset.compilerOptions.strokeArcDivisions < 1 || asset.compilerOptions.strokeArcDivisions > 64)) {
+        throw new TypeError("Invalid SVG compiler options");
+      }
+    }
+    const EXPRESSION_INDICES = asset.geometry.expressionIndices;
+    const INDEX_VARIANTS = asset.geometry.indexVariants;
+    if (INDEX_VARIANTS !== void 0 && !_VectorAssetsSchema.isObject(INDEX_VARIANTS)) {
+      throw new TypeError("Invalid compiled SVG index variants");
+    }
+    if (EXPRESSION_INDICES !== void 0) {
+      if (!_VectorAssetsSchema.isObject(EXPRESSION_INDICES)) {
+        throw new TypeError("Invalid compiled SVG expression indices");
+      }
+      for (const [NAME, VARIANT] of Object.entries(EXPRESSION_INDICES)) {
+        if (!Object.hasOwn(asset.metadata.expressions ?? {}, NAME) || !(VARIANT instanceof Uint16Array) || VARIANT.length % 3 || VARIANT.some((index) => index >= VERTEX_COUNT)) {
+          throw new TypeError("Invalid compiled SVG expression index variant: " + NAME);
+        }
+      }
+    }
+    for (const [NAME, VARIANT] of Object.entries(INDEX_VARIANTS ?? {})) {
+      if (!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(NAME) || Object.hasOwn(EXPRESSION_INDICES ?? {}, NAME) || !(VARIANT instanceof Uint16Array) || VARIANT.length % 3 || VARIANT.some((index) => index >= VERTEX_COUNT)) {
+        throw new TypeError("Invalid compiled SVG named index variant: " + NAME);
+      }
+    }
+    if (asset.geometry.paintRegions) {
+      for (const VARIANT of [
+        ...Object.values(EXPRESSION_INDICES ?? {}),
+        ...Object.values(INDEX_VARIANTS ?? {})
+      ]) {
+        VALIDATE_PAINT_REGION_DATA(asset.geometry.paintRegions, VERTEX_COUNT, VARIANT);
+      }
+    }
+    if (asset.geometry.shaderSurfaces !== void 0 || asset.geometry.drawOrder !== void 0) {
+      throw new TypeError(
+        "Compiled SVG assets from compiler 0.11.0 or earlier keep shader surfaces outside the mesh; compile the SVG again"
+      );
+    }
+    const MATERIALS = asset.geometry.materials;
+    if (MATERIALS !== void 0) {
+      const SURFACES = MATERIALS?.table?.length / MATERIAL_RECORD_FLOATS;
+      if (!_VectorAssetsSchema.isObject(MATERIALS) || !(MATERIALS.vertices instanceof Float32Array) || !(MATERIALS.table instanceof Float32Array) || MATERIALS.vertices.length !== VERTEX_COUNT * 4 || !Number.isSafeInteger(SURFACES) || SURFACES < 1 || SURFACES > MAX_MATERIAL_SURFACES || MATERIALS.table.some((value) => !Number.isFinite(value))) {
+        throw new TypeError("Invalid compiled SVG materials");
+      }
+      const SHADER_STYLES = (asset.metadata.styles ?? []).filter((style) => style.backend === "shader");
+      if (!SHADER_STYLES.length) {
+        throw new TypeError("Compiled SVG materials need a shader-backed style in the metadata");
+      }
+      for (let at = 0; at < MATERIALS.vertices.length; at += 4) {
+        const KIND = MATERIALS.vertices[at], SURFACE = MATERIALS.vertices[at + 1];
+        if (!Number.isInteger(KIND) || KIND < MATERIAL_KIND.none || KIND > MATERIAL_KIND.sketchEdge || !Number.isInteger(SURFACE) || SURFACE < 0 || SURFACE >= SURFACES || !Number.isFinite(MATERIALS.vertices[at + 2]) || !Number.isFinite(MATERIALS.vertices[at + 3])) {
+          throw new TypeError("Invalid compiled SVG material vertex");
+        }
+      }
+    }
+    return asset;
+  }
+  static freezeData(value) {
+    if (!_VectorAssetsSchema.isObject(value) && !Array.isArray(value)) {
+      return value;
+    }
+    for (const CHILD of Object.values(value)) {
+      _VectorAssetsSchema.freezeData(CHILD);
+    }
+    return Object.freeze(value);
+  }
+};
+var VALIDATE_ASSET_METADATA = VectorAssetsSchema.validateAssetMetadata;
+var VALIDATE_COMPILED_ASSET = VectorAssetsSchema.validateCompiledAsset;
+var FREEZE_DATA = VectorAssetsSchema.freezeData;
 var VECTOR_ASSET_SCHEMA_VERSION = 1;
 var VECTOR_ASSET_COMPILER_VERSION = "0.12.0";
 var ACCEPTED_COMPILER_VERSIONS = /* @__PURE__ */ new Set([
@@ -3228,357 +3583,466 @@ var ACCEPTED_COMPILER_VERSIONS = /* @__PURE__ */ new Set([
   VECTOR_ASSET_COMPILER_VERSION
 ]);
 var NUMERIC_POSE_FIELDS = Object.freeze(["x", "y", "rotation", "scaleX", "scaleY", "opacity"]);
-var IS_OBJECT = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var EXACT_KEYS = (value, keys) => IS_OBJECT(value) && Object.keys(value).length === keys.length && keys.every((key2) => Object.hasOwn(value, key2));
-function validateCompiledAsset(asset) {
-  if (!IS_OBJECT(asset) || asset.schemaVersion !== VECTOR_ASSET_SCHEMA_VERSION || !ACCEPTED_COMPILER_VERSIONS.has(asset.compilerVersion) || typeof asset.sourceSha256 !== "string" || !/^[a-f0-9]{64}$/.test(asset.sourceSha256) || !IS_OBJECT(asset.metadata) || !IS_OBJECT(asset.geometry) || !(asset.geometry.vertices instanceof Float32Array) || asset.geometry.vertices.length < 33 || asset.geometry.vertices.length % 11 || asset.geometry.strideFloats !== 11 || asset.geometry.nonScalingStroke !== void 0 && typeof asset.geometry.nonScalingStroke !== "boolean" || asset.geometry.nonScalingStroke && asset.geometry.morphCount !== 0 || asset.geometry.partCount !== asset.metadata.parts?.length || ![0, 2].includes(asset.geometry.morphCount)) {
-    throw new TypeError("Invalid compiled SVG vector asset");
-  }
-  const VERTEX_COUNT = asset.geometry.vertices.length / 11, INDICES = asset.geometry.indices;
-  if (INDICES !== void 0 && (!(INDICES instanceof Uint16Array) || INDICES.length < 3 || INDICES.length % 3 || VERTEX_COUNT > 65536 || INDICES.some((index) => index >= VERTEX_COUNT))) {
-    throw new TypeError("Invalid compiled SVG vertex indices");
-  }
-  if (INDICES === void 0 && VERTEX_COUNT % 3) {
-    throw new TypeError("Non-indexed compiled SVG geometry must contain complete triangles");
-  }
-  validatePaintRegionData(asset.geometry.paintRegions, VERTEX_COUNT, INDICES);
-  if (["0.8.0", "0.9.0", "0.10.0", VECTOR_ASSET_COMPILER_VERSION].includes(asset.compilerVersion) && asset.compilerOptions === void 0) {
-    throw new TypeError("Current SVG compiler options are required");
-  }
-  if (asset.compilerOptions !== void 0) {
-    const CURRENT = asset.compilerVersion === VECTOR_ASSET_COMPILER_VERSION;
-    const ROUND_STROKE_VERSION = CURRENT || asset.compilerVersion === "0.10.0";
-    const CENTERED_VIEW_BOX_VERSION = ROUND_STROKE_VERSION || asset.compilerVersion === "0.9.0";
-    const EXPECTED_KEYS = ROUND_STROKE_VERSION ? ["curveSegments", "normalizeCenteredViewBox", "strokeArcDivisions"] : CENTERED_VIEW_BOX_VERSION ? ["curveSegments", "normalizeCenteredViewBox"] : ["curveSegments"];
-    if (!EXACT_KEYS(asset.compilerOptions, EXPECTED_KEYS) || !Number.isSafeInteger(asset.compilerOptions.curveSegments) || asset.compilerOptions.curveSegments < 1 || asset.compilerOptions.curveSegments > 64 || CENTERED_VIEW_BOX_VERSION && typeof asset.compilerOptions.normalizeCenteredViewBox !== "boolean" || ROUND_STROKE_VERSION && (!Number.isSafeInteger(asset.compilerOptions.strokeArcDivisions) || asset.compilerOptions.strokeArcDivisions < 1 || asset.compilerOptions.strokeArcDivisions > 64)) {
-      throw new TypeError("Invalid SVG compiler options");
-    }
-  }
-  const EXPRESSION_INDICES = asset.geometry.expressionIndices;
-  const INDEX_VARIANTS = asset.geometry.indexVariants;
-  if (INDEX_VARIANTS !== void 0 && !IS_OBJECT(INDEX_VARIANTS)) {
-    throw new TypeError("Invalid compiled SVG index variants");
-  }
-  if (EXPRESSION_INDICES !== void 0) {
-    if (!IS_OBJECT(EXPRESSION_INDICES)) {
-      throw new TypeError("Invalid compiled SVG expression indices");
-    }
-    for (const [NAME, VARIANT] of Object.entries(EXPRESSION_INDICES)) {
-      if (!Object.hasOwn(asset.metadata.expressions ?? {}, NAME) || !(VARIANT instanceof Uint16Array) || VARIANT.length % 3 || VARIANT.some((index) => index >= VERTEX_COUNT)) {
-        throw new TypeError("Invalid compiled SVG expression index variant: " + NAME);
-      }
-    }
-  }
-  for (const [NAME, VARIANT] of Object.entries(INDEX_VARIANTS ?? {})) {
-    if (!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(NAME) || Object.hasOwn(EXPRESSION_INDICES ?? {}, NAME) || !(VARIANT instanceof Uint16Array) || VARIANT.length % 3 || VARIANT.some((index) => index >= VERTEX_COUNT)) {
-      throw new TypeError("Invalid compiled SVG named index variant: " + NAME);
-    }
-  }
-  if (asset.geometry.paintRegions) {
-    for (const VARIANT of [...Object.values(EXPRESSION_INDICES ?? {}), ...Object.values(INDEX_VARIANTS ?? {})]) {
-      validatePaintRegionData(asset.geometry.paintRegions, VERTEX_COUNT, VARIANT);
-    }
-  }
-  if (asset.geometry.shaderSurfaces !== void 0 || asset.geometry.drawOrder !== void 0) {
-    throw new TypeError(
-      "Compiled SVG assets from compiler 0.11.0 or earlier keep shader surfaces outside the mesh; compile the SVG again"
-    );
-  }
-  const MATERIALS = asset.geometry.materials;
-  if (MATERIALS !== void 0) {
-    const SURFACES = MATERIALS?.table?.length / MATERIAL_RECORD_FLOATS;
-    if (!IS_OBJECT(MATERIALS) || !(MATERIALS.vertices instanceof Float32Array) || !(MATERIALS.table instanceof Float32Array) || MATERIALS.vertices.length !== VERTEX_COUNT * 4 || !Number.isSafeInteger(SURFACES) || SURFACES < 1 || SURFACES > MAX_MATERIAL_SURFACES || MATERIALS.table.some((value) => !Number.isFinite(value))) {
-      throw new TypeError("Invalid compiled SVG materials");
-    }
-    const SHADER_STYLES = (asset.metadata.styles ?? []).filter((style) => style.backend === "shader");
-    if (!SHADER_STYLES.length) {
-      throw new TypeError("Compiled SVG materials need a shader-backed style in the metadata");
-    }
-    for (let at = 0; at < MATERIALS.vertices.length; at += 4) {
-      const KIND = MATERIALS.vertices[at], SURFACE = MATERIALS.vertices[at + 1];
-      if (!Number.isInteger(KIND) || KIND < MATERIAL_KIND.none || KIND > MATERIAL_KIND.sketchEdge || !Number.isInteger(SURFACE) || SURFACE < 0 || SURFACE >= SURFACES || !Number.isFinite(MATERIALS.vertices[at + 2]) || !Number.isFinite(MATERIALS.vertices[at + 3])) {
-        throw new TypeError("Invalid compiled SVG material vertex");
-      }
-    }
-  }
-  return asset;
-}
+var EASINGS = /* @__PURE__ */ new Set([
+  "linear",
+  "inSine",
+  "outSine",
+  "inOutSine",
+  "inQuad",
+  "outQuad",
+  "inOutQuad",
+  "inCubic",
+  "outCubic",
+  "inOutCubic"
+]);
 
 // modules/rendering/pose-channels.js
+var PoseChannels = class _PoseChannels {
+  static requireFinite(value, label) {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${label} must be finite`);
+    }
+    return value;
+  }
+  static fitsFloat32(value) {
+    return Number.isFinite(Math.fround(value));
+  }
+  static requirePartIndex(program, partIndex) {
+    if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex >= program.partCount) {
+      throw new RangeError(`Invalid vector part index: ${partIndex}`);
+    }
+  }
+  static requireClip(program, clipName) {
+    const CLIP = program.clips[clipName];
+    if (!CLIP) {
+      throw new TypeError(`Unknown vector clip: ${clipName}`);
+    }
+    if (!CLIP.supported) {
+      throw new Error(`Vector clip ${clipName} requires CPU timeline fallback: ${CLIP.reason}`);
+    }
+    return CLIP;
+  }
+  static localTime(clip, elapsedMs) {
+    const ELAPSED = _PoseChannels.requireFinite(elapsedMs, "elapsedMs");
+    if (clip.loop === "once") {
+      return Math.min(clip.durationMs, Math.max(0, ELAPSED));
+    }
+    if (clip.loop === "repeat") {
+      return (ELAPSED % clip.durationMs + clip.durationMs) % clip.durationMs;
+    }
+    const CYCLE = clip.durationMs * 2;
+    const POINT = (ELAPSED % CYCLE + CYCLE) % CYCLE;
+    return POINT <= clip.durationMs ? POINT : CYCLE - POINT;
+  }
+  static easedAmount(code, fraction) {
+    if (code === 1) {
+      return fraction < 0.5 ? (1 - Math.cos(fraction * 2 * (Math.PI / 2))) / 2 : 1 - (1 - Math.cos((fraction * -2 + 2) * (Math.PI / 2))) / 2;
+    }
+    if (code === 2) {
+      return 1 - (1 - fraction) * (1 - fraction);
+    }
+    return fraction;
+  }
+  static channelValue(data, headerTexel, timeMs) {
+    const HEADER = headerTexel * 4;
+    const FIRST = data[HEADER];
+    const COUNT = data[HEADER + 1];
+    let value = data[HEADER + 2];
+    for (let segment = 0; segment < COUNT; segment++) {
+      const OFFSET = (FIRST + segment * 2) * 4;
+      const START = data[OFFSET + 2];
+      const END = data[OFFSET + 3];
+      if (timeMs < START) {
+        break;
+      }
+      if (timeMs < END) {
+        const FRACTION = (timeMs - START) / (END - START);
+        return data[OFFSET] + (data[OFFSET + 1] - data[OFFSET]) * _PoseChannels.easedAmount(data[OFFSET + 4], FRACTION);
+      }
+      value = data[OFFSET + 1];
+    }
+    return value;
+  }
+  /** Compile authored part and clip metadata into RGBA pose texels, independently of any artwork format. */
+  static compilePoseChannels(metadata) {
+    if (!metadata || !Array.isArray(metadata.parts) || !metadata.parts.length || metadata.parts.length > 16 || !metadata.clips || typeof metadata.clips !== "object" || Array.isArray(metadata.clips) || !Object.keys(metadata.clips).length) {
+      throw new TypeError("Vector pose metadata requires parts and clips");
+    }
+    const PARTS = metadata.parts;
+    const PART_COUNT = PARTS.length;
+    const INDICES = /* @__PURE__ */ new Map();
+    for (let index = 0; index < PART_COUNT; index++) {
+      const PART = PARTS[index];
+      if (typeof PART?.id !== "string" || INDICES.has(PART.id) || !Array.isArray(PART.pivot) || PART.pivot.length !== 2) {
+        throw new TypeError(`Invalid vector part at index ${index}`);
+      }
+      _PoseChannels.requireFinite(PART.pivot[0], `part ${PART.id} pivot x`);
+      _PoseChannels.requireFinite(PART.pivot[1], `part ${PART.id} pivot y`);
+      if (!_PoseChannels.fitsFloat32(PART.pivot[0]) || !_PoseChannels.fitsFloat32(PART.pivot[1])) {
+        throw new RangeError(`Part ${PART.id} pivot exceeds Float32 range`);
+      }
+      INDICES.set(PART.id, index);
+    }
+    const DATA = [];
+    for (const PART of PARTS) {
+      if (PART.parent !== null && !INDICES.has(PART.parent)) {
+        throw new TypeError(`Unknown vector part parent: ${PART.parent}`);
+      }
+      DATA.push(PART.pivot[0], PART.pivot[1], PART.parent === null ? -1 : INDICES.get(PART.parent), 0);
+    }
+    for (let index = 0; index < PART_COUNT; index++) {
+      const SEEN = /* @__PURE__ */ new Set([index]);
+      let parent = DATA[index * 4 + 2];
+      while (parent !== -1) {
+        if (SEEN.has(parent)) {
+          throw new TypeError(`Vector part hierarchy contains a cycle: ${PARTS[index].id}`);
+        }
+        SEEN.add(parent);
+        parent = DATA[parent * 4 + 2];
+      }
+    }
+    const CLIPS = /* @__PURE__ */ Object.create(null);
+    let maxSegments = 0;
+    for (const [NAME, CLIP] of Object.entries(metadata.clips)) {
+      if (!CLIP || !Array.isArray(CLIP.keyframes) || CLIP.keyframes.length < 2) {
+        throw new TypeError(`Clip ${NAME} requires at least two keyframes`);
+      }
+      const DURATION = _PoseChannels.requireFinite(CLIP.durationMs, `clip ${NAME} durationMs`);
+      if (DURATION <= 0 || !["once", "repeat", "alternate"].includes(CLIP.loop)) {
+        throw new TypeError(`Invalid clip duration or loop: ${NAME}`);
+      }
+      const FRAMES = CLIP.keyframes;
+      let previousTime = -Infinity;
+      for (const FRAME of FRAMES) {
+        const TIME = _PoseChannels.requireFinite(FRAME?.timeMs, `clip ${NAME} keyframe timeMs`);
+        if (TIME <= previousTime || !FRAME.parts || typeof FRAME.parts !== "object" || Array.isArray(FRAME.parts)) {
+          throw new TypeError(`Invalid clip keyframe: ${NAME}`);
+        }
+        for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+          if (!INDICES.has(PART_ID) || !POSE || typeof POSE !== "object" || Array.isArray(POSE)) {
+            throw new TypeError(`Invalid clip part pose: ${NAME}/${PART_ID}`);
+          }
+          if (!Object.keys(POSE).length) {
+            throw new TypeError(`Empty clip part pose: ${NAME}/${PART_ID}`);
+          }
+          for (const [FIELD, VALUE] of Object.entries(POSE)) {
+            if (!FIELDS.includes(FIELD)) {
+              throw new TypeError(`Unknown clip pose field: ${NAME}/${PART_ID}/${FIELD}`);
+            }
+            _PoseChannels.requireFinite(VALUE, `clip ${NAME}/${PART_ID}/${FIELD}`);
+            if (FIELD === "opacity" && (VALUE < 0 || VALUE > 1)) {
+              throw new RangeError(`Clip part opacity must be in [0,1]: ${NAME}/${PART_ID}`);
+            }
+          }
+        }
+        previousTime = TIME;
+      }
+      if (FRAMES[0].timeMs !== 0 || previousTime !== DURATION) {
+        throw new RangeError(`Clip ${NAME} keyframes must span 0..durationMs`);
+      }
+      const CHANNELS = Array.from({ length: PART_COUNT * FIELDS.length }, (_, channelIndex) => ({
+        initial: FRAMES[0].parts[PARTS[Math.floor(channelIndex / FIELDS.length)].id]?.[FIELDS[channelIndex % FIELDS.length]] ?? DEFAULTS[channelIndex % FIELDS.length],
+        segments: []
+      }));
+      let reason = null;
+      if (!_PoseChannels.fitsFloat32(DURATION)) {
+        reason = "durationMs exceeds Float32 range";
+      }
+      for (let frameIndex = 1; frameIndex < FRAMES.length; frameIndex++) {
+        const FRAME = FRAMES[frameIndex];
+        const START = FRAMES[frameIndex - 1].timeMs;
+        const CODE = EASE_CODES[FRAME.easing ?? CLIP.easing ?? "linear"];
+        for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+          const PART_INDEX = INDICES.get(PART_ID);
+          for (const [FIELD, TARGET] of Object.entries(POSE)) {
+            const CHANNEL = CHANNELS[PART_INDEX * FIELDS.length + FIELDS.indexOf(FIELD)];
+            if (CODE === void 0 && reason === null) {
+              reason = `unsupported easing ${String(FRAME.easing)} at keyframe ${frameIndex}`;
+            }
+            if (CHANNEL.segments.length >= MAX_SEGMENTS && reason === null) {
+              reason = `channel ${PART_ID}.${FIELD} exceeds ${MAX_SEGMENTS} segments`;
+            }
+            const FROM = CHANNEL.segments.length ? CHANNEL.segments.at(-1)[1] : CHANNEL.initial;
+            CHANNEL.segments.push([FROM, TARGET, START, FRAME.timeMs, CODE]);
+          }
+        }
+      }
+      if (reason === null) {
+        for (const CHANNEL of CHANNELS) {
+          if (!_PoseChannels.fitsFloat32(CHANNEL.initial)) {
+            reason = "initial pose value exceeds Float32 range";
+            break;
+          }
+          for (const [FROM, TARGET, START, END] of CHANNEL.segments) {
+            if (![FROM, TARGET, START, END].every(_PoseChannels.fitsFloat32)) {
+              reason = "pose value or keyframe time exceeds Float32 range";
+              break;
+            }
+            if (Math.fround(END) <= Math.fround(START)) {
+              reason = "keyframe interval collapses at Float32 precision";
+              break;
+            }
+          }
+          if (reason !== null) {
+            break;
+          }
+        }
+      }
+      if (reason !== null) {
+        CLIPS[NAME] = { supported: false, reason, durationMs: DURATION, loop: CLIP.loop, headerBase: -1 };
+        continue;
+      }
+      const HEADER_BASE = DATA.length / 4;
+      const SEGMENT_BASE = HEADER_BASE + PART_COUNT * FIELDS.length;
+      let nextSegment = SEGMENT_BASE;
+      for (const CHANNEL of CHANNELS) {
+        DATA.push(nextSegment, CHANNEL.segments.length, CHANNEL.initial, 0);
+        nextSegment += CHANNEL.segments.length * 2;
+        maxSegments = Math.max(maxSegments, CHANNEL.segments.length);
+      }
+      for (const CHANNEL of CHANNELS) {
+        for (const [FROM, TARGET, START, END, CODE] of CHANNEL.segments) {
+          DATA.push(FROM, TARGET, START, END, CODE, 0, 0, 0);
+        }
+      }
+      CLIPS[NAME] = {
+        supported: true,
+        reason: null,
+        durationMs: DURATION,
+        loop: CLIP.loop,
+        headerBase: HEADER_BASE
+      };
+    }
+    return {
+      partCount: PART_COUNT,
+      partIds: PARTS.map((part) => part.id),
+      data: Float32Array.from(DATA),
+      cpuData: Float64Array.from(DATA),
+      clips: CLIPS,
+      maxSegments
+    };
+  }
+  /** Sample one part's authored local pose; elapsedMs is relative to the clip start. */
+  static samplePoseChannels(program, clipName, elapsedMs, partIndex) {
+    _PoseChannels.requirePartIndex(program, partIndex);
+    const CLIP = _PoseChannels.requireClip(program, clipName);
+    const TIME = _PoseChannels.localTime(CLIP, elapsedMs);
+    const HEADER = CLIP.headerBase + partIndex * FIELDS.length;
+    return Object.fromEntries(
+      FIELDS.map((field, index) => [field, _PoseChannels.channelValue(program.cpuData, HEADER + index, TIME)])
+    );
+  }
+  /** Resolve only the requested part and its ancestors, including caller-owned base pose values. */
+  static samplePartTransform(program, clipName, elapsedMs, partIndex, basePoses) {
+    _PoseChannels.requirePartIndex(program, partIndex);
+    const DATA = program.cpuData;
+    const CHAIN = [];
+    let index = partIndex;
+    while (index !== -1) {
+      CHAIN.push(index);
+      index = DATA[index * 4 + 2];
+    }
+    let matrix = [1, 0, 0, 1, 0, 0];
+    let opacity = 1;
+    for (let chainIndex = CHAIN.length - 1; chainIndex >= 0; chainIndex--) {
+      const PART_INDEX = CHAIN[chainIndex];
+      const AUTHORED = _PoseChannels.samplePoseChannels(program, clipName, elapsedMs, PART_INDEX);
+      const BASE = basePoses?.[PART_INDEX];
+      const X = (BASE?.x ?? 0) + AUTHORED.x;
+      const Y = (BASE?.y ?? 0) + AUTHORED.y;
+      const ROTATION = (BASE?.rotation ?? 0) + AUTHORED.rotation;
+      const SCALE_X = (BASE?.scaleX ?? 1) * AUTHORED.scaleX;
+      const SCALE_Y = (BASE?.scaleY ?? 1) * AUTHORED.scaleY;
+      const PX = DATA[PART_INDEX * 4];
+      const PY = DATA[PART_INDEX * 4 + 1];
+      const COSINE = Math.cos(ROTATION);
+      const SINE = Math.sin(ROTATION);
+      const A = COSINE * SCALE_X;
+      const B = SINE * SCALE_X;
+      const C = -SINE * SCALE_Y;
+      const D = COSINE * SCALE_Y;
+      const E = PX + X - A * PX - C * PY;
+      const F = PY + Y - B * PX - D * PY;
+      matrix = [
+        matrix[0] * A + matrix[2] * B,
+        matrix[1] * A + matrix[3] * B,
+        matrix[0] * C + matrix[2] * D,
+        matrix[1] * C + matrix[3] * D,
+        matrix[0] * E + matrix[2] * F + matrix[4],
+        matrix[1] * E + matrix[3] * F + matrix[5]
+      ];
+      opacity *= (BASE?.opacity ?? 1) * AUTHORED.opacity;
+    }
+    return { transform: matrix, opacity };
+  }
+};
+var COMPILE_POSE_CHANNELS = PoseChannels.compilePoseChannels;
+var SAMPLE_POSE_CHANNELS = PoseChannels.samplePoseChannels;
+var SAMPLE_PART_TRANSFORM = PoseChannels.samplePartTransform;
 var FIELDS = Object.freeze(["x", "y", "rotation", "scaleX", "scaleY", "opacity"]);
 var DEFAULTS = Object.freeze([0, 0, 0, 1, 1, 1]);
 var EASE_CODES = Object.freeze({ linear: 0, inOutSine: 1, outQuad: 2 });
 var MAX_SEGMENTS = 64;
-function requireFinite(value, label) {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`${label} must be finite`);
-  }
-  return value;
-}
-function fitsFloat32(value) {
-  return Number.isFinite(Math.fround(value));
-}
-function requirePartIndex(program, partIndex) {
-  if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex >= program.partCount) {
-    throw new RangeError(`Invalid vector part index: ${partIndex}`);
-  }
-}
-function requireClip(program, clipName) {
-  const CLIP = program.clips[clipName];
-  if (!CLIP) {
-    throw new TypeError(`Unknown vector clip: ${clipName}`);
-  }
-  if (!CLIP.supported) {
-    throw new Error(`Vector clip ${clipName} requires CPU timeline fallback: ${CLIP.reason}`);
-  }
-  return CLIP;
-}
-function localTime(clip, elapsedMs) {
-  const ELAPSED = requireFinite(elapsedMs, "elapsedMs");
-  if (clip.loop === "once") {
-    return Math.min(clip.durationMs, Math.max(0, ELAPSED));
-  }
-  if (clip.loop === "repeat") {
-    return (ELAPSED % clip.durationMs + clip.durationMs) % clip.durationMs;
-  }
-  const CYCLE = clip.durationMs * 2;
-  const POINT = (ELAPSED % CYCLE + CYCLE) % CYCLE;
-  return POINT <= clip.durationMs ? POINT : CYCLE - POINT;
-}
-function easedAmount(code, fraction) {
-  if (code === 1) {
-    return fraction < 0.5 ? (1 - Math.cos(fraction * 2 * (Math.PI / 2))) / 2 : 1 - (1 - Math.cos((fraction * -2 + 2) * (Math.PI / 2))) / 2;
-  }
-  if (code === 2) {
-    return 1 - (1 - fraction) * (1 - fraction);
-  }
-  return fraction;
-}
-function channelValue(data, headerTexel, timeMs) {
-  const HEADER = headerTexel * 4;
-  const FIRST = data[HEADER];
-  const COUNT = data[HEADER + 1];
-  let value = data[HEADER + 2];
-  for (let segment = 0; segment < COUNT; segment++) {
-    const OFFSET = (FIRST + segment * 2) * 4;
-    const START = data[OFFSET + 2];
-    const END = data[OFFSET + 3];
-    if (timeMs < START) {
-      break;
-    }
-    if (timeMs < END) {
-      const FRACTION = (timeMs - START) / (END - START);
-      return data[OFFSET] + (data[OFFSET + 1] - data[OFFSET]) * easedAmount(data[OFFSET + 4], FRACTION);
-    }
-    value = data[OFFSET + 1];
-  }
-  return value;
-}
-function compilePoseChannels(metadata) {
-  if (!metadata || !Array.isArray(metadata.parts) || !metadata.parts.length || metadata.parts.length > 16 || !metadata.clips || typeof metadata.clips !== "object" || Array.isArray(metadata.clips) || !Object.keys(metadata.clips).length) {
-    throw new TypeError("Vector pose metadata requires parts and clips");
-  }
-  const PARTS = metadata.parts;
-  const PART_COUNT = PARTS.length;
-  const INDICES = /* @__PURE__ */ new Map();
-  for (let index = 0; index < PART_COUNT; index++) {
-    const PART = PARTS[index];
-    if (typeof PART?.id !== "string" || INDICES.has(PART.id) || !Array.isArray(PART.pivot) || PART.pivot.length !== 2) {
-      throw new TypeError(`Invalid vector part at index ${index}`);
-    }
-    requireFinite(PART.pivot[0], `part ${PART.id} pivot x`);
-    requireFinite(PART.pivot[1], `part ${PART.id} pivot y`);
-    if (!fitsFloat32(PART.pivot[0]) || !fitsFloat32(PART.pivot[1])) {
-      throw new RangeError(`Part ${PART.id} pivot exceeds Float32 range`);
-    }
-    INDICES.set(PART.id, index);
-  }
-  const DATA = [];
-  for (const PART of PARTS) {
-    if (PART.parent !== null && !INDICES.has(PART.parent)) {
-      throw new TypeError(`Unknown vector part parent: ${PART.parent}`);
-    }
-    DATA.push(PART.pivot[0], PART.pivot[1], PART.parent === null ? -1 : INDICES.get(PART.parent), 0);
-  }
-  for (let index = 0; index < PART_COUNT; index++) {
-    const SEEN = /* @__PURE__ */ new Set([index]);
-    let parent = DATA[index * 4 + 2];
-    while (parent !== -1) {
-      if (SEEN.has(parent)) {
-        throw new TypeError(`Vector part hierarchy contains a cycle: ${PARTS[index].id}`);
-      }
-      SEEN.add(parent);
-      parent = DATA[parent * 4 + 2];
-    }
-  }
-  const CLIPS = /* @__PURE__ */ Object.create(null);
-  let maxSegments = 0;
-  for (const [NAME, CLIP] of Object.entries(metadata.clips)) {
-    if (!CLIP || !Array.isArray(CLIP.keyframes) || CLIP.keyframes.length < 2) {
-      throw new TypeError(`Clip ${NAME} requires at least two keyframes`);
-    }
-    const DURATION = requireFinite(CLIP.durationMs, `clip ${NAME} durationMs`);
-    if (DURATION <= 0 || !["once", "repeat", "alternate"].includes(CLIP.loop)) {
-      throw new TypeError(`Invalid clip duration or loop: ${NAME}`);
-    }
-    const FRAMES = CLIP.keyframes;
-    let previousTime = -Infinity;
-    for (const FRAME of FRAMES) {
-      const TIME = requireFinite(FRAME?.timeMs, `clip ${NAME} keyframe timeMs`);
-      if (TIME <= previousTime || !FRAME.parts || typeof FRAME.parts !== "object" || Array.isArray(FRAME.parts)) {
-        throw new TypeError(`Invalid clip keyframe: ${NAME}`);
-      }
-      for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
-        if (!INDICES.has(PART_ID) || !POSE || typeof POSE !== "object" || Array.isArray(POSE)) {
-          throw new TypeError(`Invalid clip part pose: ${NAME}/${PART_ID}`);
-        }
-        if (!Object.keys(POSE).length) {
-          throw new TypeError(`Empty clip part pose: ${NAME}/${PART_ID}`);
-        }
-        for (const [FIELD, VALUE] of Object.entries(POSE)) {
-          if (!FIELDS.includes(FIELD)) {
-            throw new TypeError(`Unknown clip pose field: ${NAME}/${PART_ID}/${FIELD}`);
-          }
-          requireFinite(VALUE, `clip ${NAME}/${PART_ID}/${FIELD}`);
-          if (FIELD === "opacity" && (VALUE < 0 || VALUE > 1)) {
-            throw new RangeError(`Clip part opacity must be in [0,1]: ${NAME}/${PART_ID}`);
-          }
-        }
-      }
-      previousTime = TIME;
-    }
-    if (FRAMES[0].timeMs !== 0 || previousTime !== DURATION) {
-      throw new RangeError(`Clip ${NAME} keyframes must span 0..durationMs`);
-    }
-    const CHANNELS = Array.from({ length: PART_COUNT * FIELDS.length }, (_, channelIndex) => ({
-      initial: FRAMES[0].parts[PARTS[Math.floor(channelIndex / FIELDS.length)].id]?.[FIELDS[channelIndex % FIELDS.length]] ?? DEFAULTS[channelIndex % FIELDS.length],
-      segments: []
-    }));
-    let reason = null;
-    if (!fitsFloat32(DURATION)) {
-      reason = "durationMs exceeds Float32 range";
-    }
-    for (let frameIndex = 1; frameIndex < FRAMES.length; frameIndex++) {
-      const FRAME = FRAMES[frameIndex];
-      const START = FRAMES[frameIndex - 1].timeMs;
-      const CODE = EASE_CODES[FRAME.easing ?? CLIP.easing ?? "linear"];
-      for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
-        const PART_INDEX = INDICES.get(PART_ID);
-        for (const [FIELD, TARGET] of Object.entries(POSE)) {
-          const CHANNEL = CHANNELS[PART_INDEX * FIELDS.length + FIELDS.indexOf(FIELD)];
-          if (CODE === void 0 && reason === null) {
-            reason = `unsupported easing ${String(FRAME.easing)} at keyframe ${frameIndex}`;
-          }
-          if (CHANNEL.segments.length >= MAX_SEGMENTS && reason === null) {
-            reason = `channel ${PART_ID}.${FIELD} exceeds ${MAX_SEGMENTS} segments`;
-          }
-          const FROM = CHANNEL.segments.length ? CHANNEL.segments.at(-1)[1] : CHANNEL.initial;
-          CHANNEL.segments.push([FROM, TARGET, START, FRAME.timeMs, CODE]);
-        }
-      }
-    }
-    if (reason === null) {
-      for (const CHANNEL of CHANNELS) {
-        if (!fitsFloat32(CHANNEL.initial)) {
-          reason = "initial pose value exceeds Float32 range";
-          break;
-        }
-        for (const [FROM, TARGET, START, END] of CHANNEL.segments) {
-          if (![FROM, TARGET, START, END].every(fitsFloat32)) {
-            reason = "pose value or keyframe time exceeds Float32 range";
-            break;
-          }
-          if (Math.fround(END) <= Math.fround(START)) {
-            reason = "keyframe interval collapses at Float32 precision";
-            break;
-          }
-        }
-        if (reason !== null) {
-          break;
-        }
-      }
-    }
-    if (reason !== null) {
-      CLIPS[NAME] = { supported: false, reason, durationMs: DURATION, loop: CLIP.loop, headerBase: -1 };
-      continue;
-    }
-    const HEADER_BASE = DATA.length / 4;
-    const SEGMENT_BASE = HEADER_BASE + PART_COUNT * FIELDS.length;
-    let nextSegment = SEGMENT_BASE;
-    for (const CHANNEL of CHANNELS) {
-      DATA.push(nextSegment, CHANNEL.segments.length, CHANNEL.initial, 0);
-      nextSegment += CHANNEL.segments.length * 2;
-      maxSegments = Math.max(maxSegments, CHANNEL.segments.length);
-    }
-    for (const CHANNEL of CHANNELS) {
-      for (const [FROM, TARGET, START, END, CODE] of CHANNEL.segments) {
-        DATA.push(FROM, TARGET, START, END, CODE, 0, 0, 0);
-      }
-    }
-    CLIPS[NAME] = { supported: true, reason: null, durationMs: DURATION, loop: CLIP.loop, headerBase: HEADER_BASE };
-  }
-  return {
-    partCount: PART_COUNT,
-    partIds: PARTS.map((part) => part.id),
-    data: Float32Array.from(DATA),
-    cpuData: Float64Array.from(DATA),
-    clips: CLIPS,
-    maxSegments
-  };
-}
-function samplePoseChannels(program, clipName, elapsedMs, partIndex) {
-  requirePartIndex(program, partIndex);
-  const CLIP = requireClip(program, clipName);
-  const TIME = localTime(CLIP, elapsedMs);
-  const HEADER = CLIP.headerBase + partIndex * FIELDS.length;
-  return Object.fromEntries(
-    FIELDS.map((field, index) => [field, channelValue(program.cpuData, HEADER + index, TIME)])
-  );
-}
-function samplePartTransform(program, clipName, elapsedMs, partIndex, basePoses) {
-  requirePartIndex(program, partIndex);
-  const DATA = program.cpuData;
-  const CHAIN = [];
-  let index = partIndex;
-  while (index !== -1) {
-    CHAIN.push(index);
-    index = DATA[index * 4 + 2];
-  }
-  let matrix = [1, 0, 0, 1, 0, 0];
-  let opacity = 1;
-  for (let chainIndex = CHAIN.length - 1; chainIndex >= 0; chainIndex--) {
-    const PART_INDEX = CHAIN[chainIndex];
-    const AUTHORED = samplePoseChannels(program, clipName, elapsedMs, PART_INDEX);
-    const BASE = basePoses?.[PART_INDEX];
-    const X = (BASE?.x ?? 0) + AUTHORED.x;
-    const Y = (BASE?.y ?? 0) + AUTHORED.y;
-    const ROTATION = (BASE?.rotation ?? 0) + AUTHORED.rotation;
-    const SCALE_X = (BASE?.scaleX ?? 1) * AUTHORED.scaleX;
-    const SCALE_Y = (BASE?.scaleY ?? 1) * AUTHORED.scaleY;
-    const PX = DATA[PART_INDEX * 4];
-    const PY = DATA[PART_INDEX * 4 + 1];
-    const COSINE = Math.cos(ROTATION);
-    const SINE = Math.sin(ROTATION);
-    const A = COSINE * SCALE_X;
-    const B = SINE * SCALE_X;
-    const C = -SINE * SCALE_Y;
-    const D = COSINE * SCALE_Y;
-    const E = PX + X - A * PX - C * PY;
-    const F = PY + Y - B * PX - D * PY;
-    matrix = [
-      matrix[0] * A + matrix[2] * B,
-      matrix[1] * A + matrix[3] * B,
-      matrix[0] * C + matrix[2] * D,
-      matrix[1] * C + matrix[3] * D,
-      matrix[0] * E + matrix[2] * F + matrix[4],
-      matrix[1] * E + matrix[3] * F + matrix[5]
-    ];
-    opacity *= (BASE?.opacity ?? 1) * AUTHORED.opacity;
-  }
-  return { transform: matrix, opacity };
-}
 
 // modules/vector-assets/runtime.js
+var VectorAssetsRuntime = class _VectorAssetsRuntime {
+  static now() {
+    return globalThis.performance?.now?.() ?? null;
+  }
+  static finiteTime(value, name) {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${name} must be a finite absolute display time in milliseconds`);
+    }
+    return value;
+  }
+  static localMatrix(pivot, pose) {
+    const [PX, PY] = pivot, COSINE = Math.cos(pose.rotation), SINE = Math.sin(pose.rotation);
+    const A = COSINE * pose.scaleX, B = SINE * pose.scaleX, C = -SINE * pose.scaleY, D = COSINE * pose.scaleY;
+    return [A, B, C, D, PX + pose.x - A * PX - C * PY, PY + pose.y - B * PX - D * PY];
+  }
+  static multiply(a, b) {
+    return [
+      a[0] * b[0] + a[2] * b[1],
+      a[1] * b[0] + a[3] * b[1],
+      a[0] * b[2] + a[2] * b[3],
+      a[1] * b[2] + a[3] * b[3],
+      a[0] * b[4] + a[2] * b[5] + a[4],
+      a[1] * b[4] + a[3] * b[5] + a[5]
+    ];
+  }
+  static transformPoint(matrix, point) {
+    return {
+      x: matrix[0] * point[0] + matrix[2] * point[1] + matrix[4],
+      y: matrix[1] * point[0] + matrix[3] * point[1] + matrix[5]
+    };
+  }
+  static effectivePose(base, authored) {
+    return {
+      x: base.x + authored.x,
+      y: base.y + authored.y,
+      rotation: base.rotation + authored.rotation,
+      scaleX: base.scaleX * authored.scaleX,
+      scaleY: base.scaleY * authored.scaleY,
+      opacity: base.opacity * authored.opacity
+    };
+  }
+  static loopTime(clip, elapsed) {
+    if (clip.loop === "once") {
+      return Math.min(clip.durationMs, Math.max(0, elapsed));
+    }
+    if (clip.loop === "repeat") {
+      return (elapsed % clip.durationMs + clip.durationMs) % clip.durationMs;
+    }
+    const CYCLE = clip.durationMs * 2, POINT = (elapsed % CYCLE + CYCLE) % CYCLE;
+    return POINT <= clip.durationMs ? POINT : CYCLE - POINT;
+  }
+  static buildClipTimeline(clip, parts) {
+    const TRACKS = new Map(
+      parts.map((part) => [
+        part.id,
+        {
+          ...DEFAULT_POSE
+        }
+      ])
+    );
+    const FIRST = clip.keyframes[0];
+    for (const [PART_ID, POSE] of Object.entries(FIRST.parts)) {
+      Object.assign(TRACKS.get(PART_ID), POSE);
+    }
+    const TIMELINE = createTimeline({
+      autoplay: false
+    });
+    for (let frameIndex = 1; frameIndex < clip.keyframes.length; frameIndex++) {
+      const PREVIOUS = clip.keyframes[frameIndex - 1], FRAME = clip.keyframes[frameIndex];
+      const DURATION = FRAME.timeMs - PREVIOUS.timeMs;
+      for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+        TIMELINE.add(
+          TRACKS.get(PART_ID),
+          {
+            ...POSE,
+            duration: DURATION,
+            ease: FRAME.easing
+          },
+          PREVIOUS.timeMs
+        );
+      }
+    }
+    if (!TIMELINE.paused) {
+      TIMELINE.pause();
+    }
+    return {
+      timeline: TIMELINE,
+      tracks: TRACKS
+    };
+  }
+  static copyPose(pose) {
+    return Object.fromEntries(POSE_FIELDS.map((field) => [field, pose[field]]));
+  }
+  static authoredMorph(sketch, displayTimeMs) {
+    return _VectorAssetsRuntime.authoredMorphInto(sketch, displayTimeMs, [0, 0]);
+  }
+  /** Writes the sketch morph weights of `displayTimeMs` into `out` (two numbers) and returns it. */
+  static authoredMorphInto(sketch, displayTimeMs, out) {
+    if (!sketch) {
+      out[0] = 0;
+      out[1] = 0;
+      return out;
+    }
+    const PHASE = (displayTimeMs % sketch.periodMs + sketch.periodMs) % sketch.periodMs / sketch.periodMs * 3;
+    const SEGMENT = Math.floor(PHASE), AMOUNT = PHASE - SEGMENT;
+    if (SEGMENT === 0) {
+      out[0] = AMOUNT;
+      out[1] = 0;
+    } else if (SEGMENT === 1) {
+      out[0] = 1 - AMOUNT;
+      out[1] = AMOUNT;
+    } else {
+      out[0] = 0;
+      out[1] = 1 - AMOUNT;
+    }
+    return out;
+  }
+  static blendPoses(from, to, amount, partIds) {
+    const OUTPUT = /* @__PURE__ */ new Map();
+    for (const ID of partIds) {
+      const A = from.get(ID) ?? DEFAULT_POSE, B = to.get(ID) ?? DEFAULT_POSE;
+      OUTPUT.set(
+        ID,
+        Object.fromEntries(POSE_FIELDS.map((field) => [field, A[field] + (B[field] - A[field]) * amount]))
+      );
+    }
+    return OUTPUT;
+  }
+  /** Atlas bakers take a closed option set; an unknown name (a typo, or an option that no longer exists) is an error. */
+  static rejectUnknownOptions(unknownOptions) {
+    const NAMES = Object.keys(unknownOptions);
+    if (NAMES.length) {
+      throw new TypeError(`Unknown option${NAMES.length > 1 ? "s" : ""}: ${NAMES.join(", ")}`);
+    }
+  }
+  /**
+   * Keeps the context's GPU mesh, pose source and surfaces of `compiledAsset` resident without an actor, so the last
+   * actor disposing and the next one being created does not free and upload them again. `release()` returns this
+   * reference; `context.dispose()` frees whatever is left.
+   */
+  static holdVectorAsset(context, compiledAsset) {
+    const { release: RELEASE } = acquireVectorAsset(context, compiledAsset);
+    return Object.freeze({ release: RELEASE });
+  }
+  /** Creates an independent actor (clip, expression and part-pose state) of a compiled SVG on the context. */
+  static createVectorActor(context, compiledAsset, options = {}) {
+    const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
+    try {
+      return ASSET.createActor(options, RELEASE);
+    } catch (error) {
+      RELEASE();
+      throw error;
+    }
+  }
+};
+var REJECT_UNKNOWN_OPTIONS = VectorAssetsRuntime.rejectUnknownOptions;
+var HOLD_VECTOR_ASSET = VectorAssetsRuntime.holdVectorAsset;
+var CREATE_VECTOR_ACTOR = VectorAssetsRuntime.createVectorActor;
 var IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
 var WHITE = Object.freeze([1, 1, 1, 1]);
 var NO_CLIPS = Object.freeze([]);
@@ -3592,193 +4056,107 @@ var DEFAULT_POSE = Object.freeze({
   opacity: 1
 });
 var POSE_FIELDS = Object.keys(DEFAULT_POSE);
-var NOW = () => globalThis.performance?.now?.() ?? null;
-var FINITE_TIME = (value, name) => {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`${name} must be a finite absolute display time in milliseconds`);
-  }
-  return value;
-};
-function localMatrix(pivot, pose) {
-  const [PX, PY] = pivot, COSINE = Math.cos(pose.rotation), SINE = Math.sin(pose.rotation);
-  const A = COSINE * pose.scaleX, B = SINE * pose.scaleX, C = -SINE * pose.scaleY, D = COSINE * pose.scaleY;
-  return [A, B, C, D, PX + pose.x - A * PX - C * PY, PY + pose.y - B * PX - D * PY];
+function retainVectorAsset(meshRenderer, compiledAsset, ...args) {
+  return new VectorAsset().open(meshRenderer, compiledAsset, ...args);
 }
-function multiply(a, b) {
-  return [
-    a[0] * b[0] + a[2] * b[1],
-    a[1] * b[0] + a[3] * b[1],
-    a[0] * b[2] + a[2] * b[3],
-    a[1] * b[2] + a[3] * b[3],
-    a[0] * b[4] + a[2] * b[5] + a[4],
-    a[1] * b[4] + a[3] * b[5] + a[5]
-  ];
-}
-function transformPoint(matrix, point) {
-  return {
-    x: matrix[0] * point[0] + matrix[2] * point[1] + matrix[4],
-    y: matrix[1] * point[0] + matrix[3] * point[1] + matrix[5]
-  };
-}
-function effectivePose(base, authored) {
-  return {
-    x: base.x + authored.x,
-    y: base.y + authored.y,
-    rotation: base.rotation + authored.rotation,
-    scaleX: base.scaleX * authored.scaleX,
-    scaleY: base.scaleY * authored.scaleY,
-    opacity: base.opacity * authored.opacity
-  };
-}
-function loopTime(clip, elapsed) {
-  if (clip.loop === "once") {
-    return Math.min(clip.durationMs, Math.max(0, elapsed));
-  }
-  if (clip.loop === "repeat") {
-    return (elapsed % clip.durationMs + clip.durationMs) % clip.durationMs;
-  }
-  const CYCLE = clip.durationMs * 2, POINT = (elapsed % CYCLE + CYCLE) % CYCLE;
-  return POINT <= clip.durationMs ? POINT : CYCLE - POINT;
-}
-function buildClipTimeline(clip, parts) {
-  const TRACKS = new Map(
-    parts.map((part) => [
-      part.id,
-      {
-        ...DEFAULT_POSE
-      }
-    ])
-  );
-  const FIRST = clip.keyframes[0];
-  for (const [PART_ID, POSE] of Object.entries(FIRST.parts)) {
-    Object.assign(TRACKS.get(PART_ID), POSE);
-  }
-  const TIMELINE = createTimeline({
-    autoplay: false
-  });
-  for (let frameIndex = 1; frameIndex < clip.keyframes.length; frameIndex++) {
-    const PREVIOUS = clip.keyframes[frameIndex - 1], FRAME = clip.keyframes[frameIndex];
-    const DURATION = FRAME.timeMs - PREVIOUS.timeMs;
-    for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
-      TIMELINE.add(
-        TRACKS.get(PART_ID),
-        {
-          ...POSE,
-          duration: DURATION,
-          ease: FRAME.easing
-        },
-        PREVIOUS.timeMs
-      );
+var VectorAsset = class {
+  #meshRenderer;
+  #compiledAsset;
+  #metadata;
+  #sketchMorphStyle;
+  #partIndices;
+  #clips;
+  #opacityClips;
+  #poseProgram;
+  #mesh;
+  #poseSource;
+  #actors;
+  #disposed;
+  open(meshRenderer, compiledAsset) {
+    const OWNER = this;
+    this.#meshRenderer = meshRenderer;
+    this.#compiledAsset = compiledAsset;
+    if (!this.#meshRenderer?.createMesh || !this.#meshRenderer?.drawMesh || !this.#meshRenderer?.deleteMesh) {
+      throw new TypeError("A GameKit MeshRenderer is required");
     }
-  }
-  if (!TIMELINE.paused) {
-    TIMELINE.pause();
-  }
-  return {
-    timeline: TIMELINE,
-    tracks: TRACKS
-  };
-}
-function copyPose(pose) {
-  return Object.fromEntries(POSE_FIELDS.map((field) => [field, pose[field]]));
-}
-function authoredMorph(sketch, displayTimeMs) {
-  return authoredMorphInto(sketch, displayTimeMs, [0, 0]);
-}
-function authoredMorphInto(sketch, displayTimeMs, out) {
-  if (!sketch) {
-    out[0] = 0;
-    out[1] = 0;
-    return out;
-  }
-  const PHASE = (displayTimeMs % sketch.periodMs + sketch.periodMs) % sketch.periodMs / sketch.periodMs * 3;
-  const SEGMENT = Math.floor(PHASE), AMOUNT = PHASE - SEGMENT;
-  if (SEGMENT === 0) {
-    out[0] = AMOUNT;
-    out[1] = 0;
-  } else if (SEGMENT === 1) {
-    out[0] = 1 - AMOUNT;
-    out[1] = AMOUNT;
-  } else {
-    out[0] = 0;
-    out[1] = 1 - AMOUNT;
-  }
-  return out;
-}
-function blendPoses(from, to, amount, partIds) {
-  const OUTPUT = /* @__PURE__ */ new Map();
-  for (const ID of partIds) {
-    const A = from.get(ID) ?? DEFAULT_POSE, B = to.get(ID) ?? DEFAULT_POSE;
-    OUTPUT.set(
-      ID,
-      Object.fromEntries(POSE_FIELDS.map((field) => [field, A[field] + (B[field] - A[field]) * amount]))
+    VALIDATE_COMPILED_ASSET(this.#compiledAsset);
+    this.#metadata = this.#compiledAsset.metadata;
+    this.#sketchMorphStyle = this.#metadata.styles?.find((style) => style.kind === "sketch") ?? null;
+    this.#partIndices = new Map(this.#metadata.parts.map((part, index) => [part.id, index]));
+    this.#clips = this.#metadata.clips;
+    this.#opacityClips = new Set(
+      Object.entries(this.#clips).filter(
+        ([, definition]) => definition.keyframes.some(
+          (frame) => Object.values(frame.parts).some((pose) => Object.hasOwn(pose, "opacity"))
+        )
+      ).map(([name]) => name)
     );
-  }
-  return OUTPUT;
-}
-function retainVectorAsset(meshRenderer, compiledAsset) {
-  if (!meshRenderer?.createMesh || !meshRenderer?.drawMesh || !meshRenderer?.deleteMesh) {
-    throw new TypeError("A GameKit MeshRenderer is required");
-  }
-  validateCompiledAsset(compiledAsset);
-  const METADATA = compiledAsset.metadata;
-  const SKETCH_MORPH_STYLE = METADATA.styles?.find((style) => style.kind === "sketch") ?? null;
-  const PART_INDICES = new Map(METADATA.parts.map((part, index) => [part.id, index]));
-  const CLIPS = METADATA.clips;
-  const OPACITY_CLIPS = new Set(
-    Object.entries(CLIPS).filter(
-      ([, definition]) => definition.keyframes.some(
-        (frame) => Object.values(frame.parts).some((pose) => Object.hasOwn(pose, "opacity"))
-      )
-    ).map(([name]) => name)
-  );
-  const POSE_API = typeof meshRenderer.createPoseSource === "function" && typeof meshRenderer.createPoseInstance === "function" && typeof meshRenderer.preparePose === "function" && typeof meshRenderer.prepareCpuPose === "function" && typeof meshRenderer.deletePoseInstance === "function" && typeof meshRenderer.deletePoseSource === "function";
-  const GEOMETRY = compiledAsset.geometry;
-  const POSE_PROGRAM = POSE_API ? compilePoseChannels(METADATA) : null;
-  let mesh = null;
-  let poseSource = null;
-  try {
-    mesh = GEOMETRY.vertices.length ? meshRenderer.createMesh(GEOMETRY) : null;
-    poseSource = POSE_PROGRAM ? meshRenderer.createPoseSource(POSE_PROGRAM) : null;
-  } catch (error) {
-    if (mesh) {
-      meshRenderer.deleteMesh(mesh);
+    const POSE_API = typeof this.#meshRenderer.createPoseSource === "function" && typeof this.#meshRenderer.createPoseInstance === "function" && typeof this.#meshRenderer.preparePose === "function" && typeof this.#meshRenderer.prepareCpuPose === "function" && typeof this.#meshRenderer.deletePoseInstance === "function" && typeof this.#meshRenderer.deletePoseSource === "function";
+    const GEOMETRY = this.#compiledAsset.geometry;
+    this.#poseProgram = POSE_API ? COMPILE_POSE_CHANNELS(this.#metadata) : null;
+    this.#mesh = null;
+    this.#poseSource = null;
+    try {
+      this.#mesh = GEOMETRY.vertices.length ? this.#meshRenderer.createMesh(GEOMETRY) : null;
+      this.#poseSource = this.#poseProgram ? this.#meshRenderer.createPoseSource(this.#poseProgram) : null;
+    } catch (error) {
+      if (this.#mesh) {
+        this.#meshRenderer.deleteMesh(this.#mesh);
+      }
+      if (this.#poseSource) {
+        this.#meshRenderer.deletePoseSource(this.#poseSource);
+      }
+      throw error;
     }
-    if (poseSource) {
-      meshRenderer.deletePoseSource(poseSource);
-    }
-    throw error;
+    this.#actors = /* @__PURE__ */ new Set();
+    this.#disposed = false;
+    return Object.freeze({
+      id: this.#metadata.id,
+      sourceSha256: this.#compiledAsset.sourceSha256,
+      schemaVersion: this.#compiledAsset.schemaVersion,
+      compilerVersion: this.#compiledAsset.compilerVersion,
+      viewBox: Object.freeze([...this.#compiledAsset.viewBox]),
+      metadata: this.#metadata,
+      mesh: this.#mesh,
+      createActor: this.#createActor,
+      ownsActor: this.#ownsActor,
+      dispose: this.#dispose,
+      get disposed() {
+        return OWNER.#disposed;
+      },
+      get actorCount() {
+        return OWNER.#actors.size;
+      }
+    });
   }
-  const ACTORS = /* @__PURE__ */ new Set();
-  let disposed = false;
-  const REQUIRE_READY = () => {
-    if (disposed) {
+  #requireReady() {
+    if (this.#disposed) {
       throw new Error("Vector asset is disposed");
     }
-  };
-  const CREATE_ACTOR = ({ clip = Object.keys(CLIPS)[0], startedAtMs = 0 } = {}, release = null) => {
-    REQUIRE_READY();
-    if (!Object.hasOwn(CLIPS, clip)) {
+  }
+  #createActor = ({ clip = Object.keys(this.#clips)[0], startedAtMs = 0 } = {}, release = null) => {
+    this.#requireReady();
+    if (!Object.hasOwn(this.#clips, clip)) {
       throw new TypeError(`Unknown vector clip: ${clip}`);
     }
-    FINITE_TIME(startedAtMs, "startedAtMs");
+    VectorAssetsRuntime.finiteTime(startedAtMs, "startedAtMs");
     const TIMELINES = /* @__PURE__ */ new Map();
-    for (const [NAME, DEFINITION] of Object.entries(CLIPS)) {
-      TIMELINES.set(NAME, buildClipTimeline(DEFINITION, METADATA.parts));
+    for (const [NAME, DEFINITION] of Object.entries(this.#clips)) {
+      TIMELINES.set(NAME, VectorAssetsRuntime.buildClipTimeline(DEFINITION, this.#metadata.parts));
     }
     const EXPRESSION_PARTS = new Set(
-      Object.values(METADATA.expressions).flatMap((expression2) => [...expression2.show, ...expression2.hide])
+      Object.values(this.#metadata.expressions).flatMap((expression2) => [...expression2.show, ...expression2.hide])
     );
-    const VISIBLE = new Map(METADATA.parts.map((part) => [part.id, !EXPRESSION_PARTS.has(part.id)]));
+    const VISIBLE = new Map(this.#metadata.parts.map((part) => [part.id, !EXPRESSION_PARTS.has(part.id)]));
     const BASE_POSE = new Map(
-      METADATA.parts.map((part) => [
+      this.#metadata.parts.map((part) => [
         part.id,
         {
           ...DEFAULT_POSE
         }
       ])
     );
-    const INITIAL = METADATA.expressions[METADATA.defaultExpression];
+    const INITIAL = this.#metadata.expressions[this.#metadata.defaultExpression];
     for (const ID of INITIAL.show) {
       VISIBLE.set(ID, true);
     }
@@ -3790,11 +4168,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       name: clip,
       startedAtMs
     };
-    let expression = METADATA.defaultExpression;
+    let expression = this.#metadata.defaultExpression;
     let visibilityOverridden = false;
     let displayTimeMs = startedAtMs;
     let currentPose = new Map(
-      METADATA.parts.map((part) => [
+      this.#metadata.parts.map((part) => [
         part.id,
         {
           ...DEFAULT_POSE
@@ -3817,8 +4195,8 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       excludedMask: 0,
       handle: null
     };
-    const PREPARE_BASES = new Array(METADATA.parts.length).fill(null);
-    const PREPARE_VISIBLE = new Array(METADATA.parts.length).fill(true);
+    const PREPARE_BASES = new Array(this.#metadata.parts.length).fill(null);
+    const PREPARE_VISIBLE = new Array(this.#metadata.parts.length).fill(true);
     const PREPARE_MORPH = [0, 0];
     const PREPARE_OPTIONS = {
       clipName: "",
@@ -3859,7 +4237,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const RESOLVED_MATRICES = /* @__PURE__ */ new Map();
     let actorDisposed = false;
-    const POSE_INSTANCE = poseSource ? meshRenderer.createPoseInstance(poseSource) : null;
+    const POSE_INSTANCE = this.#poseSource ? this.#meshRenderer.createPoseInstance(this.#poseSource) : null;
     const POSE_METRICS = {
       fullSamples: 0,
       fullSampleMs: 0,
@@ -3875,18 +4253,18 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       preparedPose = null;
     };
     const ASSERT_ACTOR = () => {
-      REQUIRE_READY();
+      this.#requireReady();
       if (actorDisposed) {
         throw new Error("Vector actor is disposed");
       }
     };
     const SAMPLE_CLIP = (playback, timeMs) => {
-      const DEFINITION = CLIPS[playback.name], LOCAL_TIME = loopTime(DEFINITION, timeMs - playback.startedAtMs);
+      const DEFINITION = this.#clips[playback.name], LOCAL_TIME = VectorAssetsRuntime.loopTime(DEFINITION, timeMs - playback.startedAtMs);
       const RECORD = TIMELINES.get(playback.name);
       RECORD.timeline.seek(LOCAL_TIME, true);
       const OUTPUT = /* @__PURE__ */ new Map();
       for (const [ID, POSE] of RECORD.tracks) {
-        OUTPUT.set(ID, copyPose(POSE));
+        OUTPUT.set(ID, VectorAssetsRuntime.copyPose(POSE));
       }
       return OUTPUT;
     };
@@ -3910,11 +4288,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       const SOURCE = SAMPLE(playback.from, timeMs);
       const TARGET = SAMPLE(playback.to, timeMs);
       const AMOUNT = ELAPSED_MS / playback.durationMs;
-      return blendPoses(
+      return VectorAssetsRuntime.blendPoses(
         SOURCE,
         TARGET,
         AMOUNT,
-        METADATA.parts.map((part) => part.id)
+        this.#metadata.parts.map((part) => part.id)
       );
     };
     const ACTIVE_CLIP = (playback, timeMs) => {
@@ -3932,11 +4310,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const GPU_CLIP = () => {
       const ACTIVE = ACTIVE_CLIP(rootPlayback, displayTimeMs);
-      return ACTIVE && POSE_PROGRAM?.clips[ACTIVE.name]?.supported ? ACTIVE : null;
+      return ACTIVE && this.#poseProgram?.clips[ACTIVE.name]?.supported ? ACTIVE : null;
     };
     const HAS_OPACITY_CHANNEL = (playback, timeMs) => {
       if (playback.kind === "clip") {
-        return OPACITY_CLIPS.has(playback.name);
+        return this.#opacityClips.has(playback.name);
       }
       const ELAPSED = timeMs - playback.atMs;
       if (ELAPSED <= 0 && playback.durationMs !== 0) {
@@ -3949,10 +4327,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const ENSURE_CURRENT_POSE = () => {
       if (sampledTimeMs !== displayTimeMs || sampledPlaybackRevision !== playbackRevision) {
-        const START = NOW();
+        const START = VectorAssetsRuntime.now();
         currentPose = SAMPLE(rootPlayback, displayTimeMs);
         if (START !== null) {
-          POSE_METRICS.fullSampleMs += NOW() - START;
+          POSE_METRICS.fullSampleMs += VectorAssetsRuntime.now() - START;
         }
         sampledTimeMs = displayTimeMs;
         sampledPlaybackRevision = playbackRevision;
@@ -3961,7 +4339,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const SEEK = (timeMs) => {
       ASSERT_ACTOR();
-      const NEXT_TIME_MS = FINITE_TIME(timeMs, "displayTimeMs");
+      const NEXT_TIME_MS = VectorAssetsRuntime.finiteTime(timeMs, "displayTimeMs");
       if (NEXT_TIME_MS !== displayTimeMs || soughtPlaybackRevision !== playbackRevision) {
         displayTimeMs = NEXT_TIME_MS;
         soughtPlaybackRevision = playbackRevision;
@@ -3971,7 +4349,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const SET_EXPRESSION = (name) => {
       ASSERT_ACTOR();
-      const VARIANT = METADATA.expressions[name];
+      const VARIANT = this.#metadata.expressions[name];
       if (!VARIANT) {
         throw new TypeError(`Unknown vector expression: ${name}`);
       }
@@ -3994,7 +4372,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const SET_PART_VISIBLE = (id, isVisible) => {
       ASSERT_ACTOR();
-      if (!PART_INDICES.has(id) || typeof isVisible !== "boolean") {
+      if (!this.#partIndices.has(id) || typeof isVisible !== "boolean") {
         throw new TypeError("Known part id and boolean visibility required");
       }
       VISIBLE.set(id, isVisible);
@@ -4004,7 +4382,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const SET_BASE_POSE = (id, pose) => {
       ASSERT_ACTOR();
-      if (!PART_INDICES.has(id) || !pose || typeof pose !== "object" || Array.isArray(pose)) {
+      if (!this.#partIndices.has(id) || !pose || typeof pose !== "object" || Array.isArray(pose)) {
         throw new TypeError("Known part and pose object required");
       }
       const CURRENT = BASE_POSE.get(id);
@@ -4030,23 +4408,23 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const PLAY = (name, atMs = displayTimeMs) => {
       ASSERT_ACTOR();
-      if (!Object.hasOwn(CLIPS, name)) {
+      if (!Object.hasOwn(this.#clips, name)) {
         throw new TypeError(`Unknown vector clip: ${name}`);
       }
       rootPlayback = {
         kind: "clip",
         name,
-        startedAtMs: FINITE_TIME(atMs, "atMs")
+        startedAtMs: VectorAssetsRuntime.finiteTime(atMs, "atMs")
       };
       playbackRevision++;
       return SEEK(atMs);
     };
     const TRANSITION_TO = (name, atMs = displayTimeMs, durationMs = 0) => {
       ASSERT_ACTOR();
-      if (!Object.hasOwn(CLIPS, name)) {
+      if (!Object.hasOwn(this.#clips, name)) {
         throw new TypeError(`Unknown vector clip: ${name}`);
       }
-      FINITE_TIME(atMs, "atMs");
+      VectorAssetsRuntime.finiteTime(atMs, "atMs");
       if (!Number.isFinite(durationMs) || durationMs < 0) {
         throw new RangeError("transition duration must be finite and nonnegative");
       }
@@ -4075,17 +4453,17 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         if (OUTPUT.has(id)) {
           return OUTPUT.get(id);
         }
-        const DEFINITION = METADATA.parts[PART_INDICES.get(id)];
-        const POSE = effectivePose(BASE_POSE.get(id), currentPose.get(id));
-        const LOCAL = localMatrix(DEFINITION.pivot, POSE);
-        const MATRIX = DEFINITION.parent === null ? LOCAL : multiply(RESOLVE_PART(DEFINITION.parent), LOCAL);
+        const DEFINITION = this.#metadata.parts[this.#partIndices.get(id)];
+        const POSE = VectorAssetsRuntime.effectivePose(BASE_POSE.get(id), currentPose.get(id));
+        const LOCAL = VectorAssetsRuntime.localMatrix(DEFINITION.pivot, POSE);
+        const MATRIX = DEFINITION.parent === null ? LOCAL : VectorAssetsRuntime.multiply(RESOLVE_PART(DEFINITION.parent), LOCAL);
         OUTPUT.set(id, MATRIX);
         return MATRIX;
       };
-      for (const PART of METADATA.parts) {
+      for (const PART of this.#metadata.parts) {
         RESOLVE_PART(PART.id);
       }
-      const PART_POSES2 = METADATA.parts.map((part) => {
+      const PART_POSES2 = this.#metadata.parts.map((part) => {
         const POSE = RESOLVE_PART_POSE(part, OUTPUT);
         return {
           transform: POSE.transform,
@@ -4096,20 +4474,20 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       resolvedPose = {
         matrices: OUTPUT,
         parts: PART_POSES2,
-        morph: authoredMorph(SKETCH_MORPH_STYLE, displayTimeMs)
+        morph: VectorAssetsRuntime.authoredMorph(this.#sketchMorphStyle, displayTimeMs)
       };
       resolvedRevision = poseRevision;
       return resolvedPose;
     };
     const PARTIAL_POSE = (id, activeClip) => {
-      const START = NOW();
-      const BASE_POSES = METADATA.parts.map((part) => BASE_POSE.get(part.id));
+      const START = VectorAssetsRuntime.now();
+      const BASE_POSES = this.#metadata.parts.map((part) => BASE_POSE.get(part.id));
       const ELAPSED = displayTimeMs - activeClip.startedAtMs;
-      const RESULT = samplePartTransform(
-        POSE_PROGRAM,
+      const RESULT = SAMPLE_PART_TRANSFORM(
+        this.#poseProgram,
         activeClip.name,
         ELAPSED,
-        PART_INDICES.get(id),
+        this.#partIndices.get(id),
         BASE_POSES
       );
       let partId = id;
@@ -4118,24 +4496,24 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       while (partId !== null) {
         visible &&= VISIBLE.get(partId) !== false;
         sampledParts++;
-        partId = METADATA.parts[PART_INDICES.get(partId)].parent;
+        partId = this.#metadata.parts[this.#partIndices.get(partId)].parent;
       }
       POSE_METRICS.partialQueries++;
       POSE_METRICS.partialParts += sampledParts;
       if (START !== null) {
-        POSE_METRICS.partialSampleMs += NOW() - START;
+        POSE_METRICS.partialSampleMs += VectorAssetsRuntime.now() - START;
       }
       return { ...RESULT, visible };
     };
     const GET_SOCKET = (id) => {
       ASSERT_ACTOR();
-      const SOCKET = METADATA.sockets[id];
+      const SOCKET = this.#metadata.sockets[id];
       if (!SOCKET) {
         throw new TypeError(`Unknown vector socket: ${id}`);
       }
       const ACTIVE = GPU_CLIP();
       const MATRIX = ACTIVE ? PARTIAL_POSE(SOCKET.part, ACTIVE).transform : WORLD_MATRICES().matrices.get(SOCKET.part);
-      return transformPoint(MATRIX, SOCKET.point);
+      return VectorAssetsRuntime.transformPoint(MATRIX, SOCKET.point);
     };
     const RESOLVE_PART_POSE = (part, matrices) => {
       let parentVisible = true;
@@ -4143,8 +4521,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       let parent = part;
       while (parent) {
         parentVisible &&= VISIBLE.get(parent.id) !== false;
-        opacity *= effectivePose(BASE_POSE.get(parent.id), currentPose.get(parent.id)).opacity;
-        parent = parent.parent === null ? null : METADATA.parts[PART_INDICES.get(parent.parent)];
+        opacity *= VectorAssetsRuntime.effectivePose(
+          BASE_POSE.get(parent.id),
+          currentPose.get(parent.id)
+        ).opacity;
+        parent = parent.parent === null ? null : this.#metadata.parts[this.#partIndices.get(parent.parent)];
       }
       return {
         transform: matrices.get(part.id),
@@ -4174,10 +4555,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       }
       let excludedMask = 0;
       for (const PART_ID of excludeParts) {
-        if (!PART_INDICES.has(PART_ID)) {
+        if (!this.#partIndices.has(PART_ID)) {
           throw new TypeError(`Unknown vector part: ${PART_ID}`);
         }
-        excludedMask |= 1 << PART_INDICES.get(PART_ID);
+        excludedMask |= 1 << this.#partIndices.get(PART_ID);
       }
       return excludedMask;
     };
@@ -4187,11 +4568,11 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       if (!POSE_INSTANCE) {
         return null;
       }
-      const DEVICE = meshRenderer.device;
+      const DEVICE = this.#meshRenderer.device;
       const FRAME = DEVICE?.stats?.frame;
       const RESTORES = DEVICE?.stats?.restores ?? 0;
-      const GPU_UNAVAILABLE = meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
-      const CACHEABLE = Number.isSafeInteger(FRAME) && (DEVICE?.state === void 0 || DEVICE.state === "ready") && (meshRenderer.state === void 0 || meshRenderer.state === "ready");
+      const GPU_UNAVAILABLE = this.#meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
+      const CACHEABLE = Number.isSafeInteger(FRAME) && (DEVICE?.state === void 0 || DEVICE.state === "ready") && (this.#meshRenderer.state === void 0 || this.#meshRenderer.state === "ready");
       if (CACHEABLE && preparedPose?.revision === poseRevision && preparedPose.frame === FRAME && preparedPose.restores === RESTORES && preparedPose.gpuUnavailable === GPU_UNAVAILABLE && preparedPose.excludedMask === EXCLUDED_MASK) {
         POSE_METRICS.preparedPoseCacheHits++;
         return preparedPose.handle;
@@ -4202,7 +4583,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
           PREPARED_RECORD.revision = poseRevision;
           PREPARED_RECORD.frame = FRAME;
           PREPARED_RECORD.restores = RESTORES;
-          PREPARED_RECORD.gpuUnavailable = meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
+          PREPARED_RECORD.gpuUnavailable = this.#meshRenderer.poseRenderer?.gpuUnavailableReason ?? null;
           PREPARED_RECORD.excludedMask = EXCLUDED_MASK;
           PREPARED_RECORD.handle = handle;
         } else {
@@ -4210,10 +4591,10 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         }
         return handle;
       };
-      const MORPH = authoredMorphInto(SKETCH_MORPH_STYLE, displayTimeMs, PREPARE_MORPH);
+      const MORPH = VectorAssetsRuntime.authoredMorphInto(this.#sketchMorphStyle, displayTimeMs, PREPARE_MORPH);
       const ACTIVE = GPU_CLIP();
       if (ACTIVE) {
-        const PARTS2 = METADATA.parts;
+        const PARTS2 = this.#metadata.parts;
         for (let i = 0; i < PARTS2.length; i++) {
           PREPARE_BASES[i] = BASE_POSE.get(PARTS2[i].id);
           PREPARE_VISIBLE[i] = VISIBLE.get(PARTS2[i].id) !== false;
@@ -4225,7 +4606,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         PREPARE.visible = PREPARE_VISIBLE;
         PREPARE.excludedMask = EXCLUDED_MASK;
         PREPARE.morph = MORPH;
-        const HANDLE = meshRenderer.preparePose(POSE_INSTANCE, PREPARE);
+        const HANDLE = this.#meshRenderer.preparePose(POSE_INSTANCE, PREPARE);
         if (HANDLE) {
           POSE_METRICS.gpuPrepares++;
           return CACHE_PREPARED(HANDLE);
@@ -4235,12 +4616,12 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       const PARTS = RESOLVED.parts.map((pose, index) => ({
         transform: pose.transform,
         opacity: pose.opacity,
-        visible: pose.visible && !excludeParts?.has(METADATA.parts[index].id)
+        visible: pose.visible && !excludeParts?.has(this.#metadata.parts[index].id)
       }));
       const ACTIVE_PLAYBACK = ACTIVE_CLIP(rootPlayback, displayTimeMs);
-      const REASON = ACTIVE ? meshRenderer.poseRenderer?.gpuUnavailableReason ?? "gpuUnavailable" : ACTIVE_PLAYBACK ? POSE_PROGRAM.clips[ACTIVE_PLAYBACK.name]?.reason ?? "unsupportedClip" : "transitionBlend";
+      const REASON = ACTIVE ? this.#meshRenderer.poseRenderer?.gpuUnavailableReason ?? "gpuUnavailable" : ACTIVE_PLAYBACK ? this.#poseProgram.clips[ACTIVE_PLAYBACK.name]?.reason ?? "unsupportedClip" : "transitionBlend";
       POSE_METRICS.cpuFallbacks++;
-      return CACHE_PREPARED(meshRenderer.prepareCpuPose(POSE_INSTANCE, PARTS, MORPH, REASON));
+      return CACHE_PREPARED(this.#meshRenderer.prepareCpuPose(POSE_INSTANCE, PARTS, MORPH, REASON));
     };
     const DRAW_ONE = ({
       projection,
@@ -4265,7 +4646,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     } = EMPTY_OPTIONS) => {
       ASSERT_ACTOR();
       VALIDATE_EXCLUSIONS(excludeParts);
-      if (!mesh && paintRegions !== null) {
+      if (!this.#mesh && paintRegions !== null) {
         throw new TypeError("This asset has no named mesh fills");
       }
       const ALPHA_DEPTH = depthWriteAlphaThreshold !== null;
@@ -4289,7 +4670,7 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       OPTIONS.depthFunc = depthFunc;
       OPTIONS.strokeViewport = strokeViewport;
       OPTIONS.timeMs = displayTimeMs;
-      OPTIONS.indexVariant = !visibilityOverridden && compiledAsset.geometry.expressionIndices?.[expression] ? expression : null;
+      OPTIONS.indexVariant = !visibilityOverridden && this.#compiledAsset.geometry.expressionIndices?.[expression] ? expression : null;
       if (POSE) {
         OPTIONS.pose = POSE;
         OPTIONS.parts = void 0;
@@ -4297,14 +4678,14 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         OPTIONS.depthWriteAlphaThreshold = void 0;
       } else {
         if (!POSE_INSTANCE || ALPHA_DEPTH) {
-          meshRenderer.recordPoseFallback?.(ALPHA_DEPTH ? "alphaDepthClassification" : "uniformPose");
+          this.#meshRenderer.recordPoseFallback?.(ALPHA_DEPTH ? "alphaDepthClassification" : "uniformPose");
         }
         const RESOLVED = WORLD_MATRICES();
         OPTIONS.pose = void 0;
         OPTIONS.parts = RESOLVED.parts.map((pose, index) => ({
           transform: pose.transform.slice(),
           opacity: pose.opacity,
-          visible: pose.visible && !excludeParts?.has(METADATA.parts[index].id)
+          visible: pose.visible && !excludeParts?.has(this.#metadata.parts[index].id)
         }));
         OPTIONS.morph = RESOLVED.morph.slice();
         OPTIONS.depthWriteAlphaThreshold = depthWriteAlphaThreshold;
@@ -4316,9 +4697,9 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
           OPTIONS.prefixColor = instances.prefixColor;
           OPTIONS.prefixCount = instances.prefixCount;
           OPTIONS.forceColorPrefixCount = instances.forceColorPrefixCount;
-          meshRenderer.drawMeshInstances(mesh, OPTIONS);
+          this.#meshRenderer.drawMeshInstances(this.#mesh, OPTIONS);
         } else {
-          meshRenderer.drawMesh(mesh, OPTIONS);
+          this.#meshRenderer.drawMesh(this.#mesh, OPTIONS);
         }
       } finally {
         OPTIONS.projection = OPTIONS.viewProjection = OPTIONS.worldMatrix = void 0;
@@ -4368,13 +4749,13 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
     };
     const GET_PART_POSE = (id) => {
       ASSERT_ACTOR();
-      if (!PART_INDICES.has(id)) {
+      if (!this.#partIndices.has(id)) {
         throw new TypeError(`Unknown vector part: ${id}`);
       }
-      const INDEX = PART_INDICES.get(id);
+      const INDEX = this.#partIndices.get(id);
       const ACTIVE = GPU_CLIP();
       const EFFECTIVE = ACTIVE ? PARTIAL_POSE(id, ACTIVE) : WORLD_MATRICES().parts[INDEX];
-      const AUTHORED = ACTIVE ? samplePoseChannels(POSE_PROGRAM, ACTIVE.name, displayTimeMs - ACTIVE.startedAtMs, INDEX) : currentPose.get(id);
+      const AUTHORED = ACTIVE ? SAMPLE_POSE_CHANNELS(this.#poseProgram, ACTIVE.name, displayTimeMs - ACTIVE.startedAtMs, INDEX) : currentPose.get(id);
       return {
         ...AUTHORED,
         visible: EFFECTIVE.visible,
@@ -4390,9 +4771,9 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
       }
       TIMELINES.clear();
       if (POSE_INSTANCE) {
-        meshRenderer.deletePoseInstance(POSE_INSTANCE);
+        this.#meshRenderer.deletePoseInstance(POSE_INSTANCE);
       }
-      ACTORS.delete(ACTOR);
+      this.#actors.delete(ACTOR);
       actorDisposed = true;
       release?.();
       return true;
@@ -4440,772 +4821,897 @@ function retainVectorAsset(meshRenderer, compiledAsset) {
         return { ...POSE_METRICS };
       }
     });
-    ACTORS.add(ACTOR);
+    this.#actors.add(ACTOR);
     SEEK(startedAtMs);
     return ACTOR;
   };
-  const DISPOSE = () => {
-    if (disposed) {
+  #dispose = () => {
+    if (this.#disposed) {
       return false;
     }
-    for (const ACTOR of [...ACTORS]) {
+    for (const ACTOR of [...this.#actors]) {
       ACTOR.dispose();
     }
-    if (mesh) {
-      meshRenderer.deleteMesh(mesh);
+    if (this.#mesh) {
+      this.#meshRenderer.deleteMesh(this.#mesh);
     }
-    if (poseSource) {
-      meshRenderer.deletePoseSource(poseSource);
+    if (this.#poseSource) {
+      this.#meshRenderer.deletePoseSource(this.#poseSource);
     }
-    disposed = true;
+    this.#disposed = true;
     return true;
   };
-  return Object.freeze({
-    id: METADATA.id,
-    sourceSha256: compiledAsset.sourceSha256,
-    schemaVersion: compiledAsset.schemaVersion,
-    compilerVersion: compiledAsset.compilerVersion,
-    viewBox: Object.freeze([...compiledAsset.viewBox]),
-    metadata: METADATA,
-    mesh,
-    createActor: CREATE_ACTOR,
-    ownsActor(actor) {
-      return ACTORS.has(actor) && !actor.disposed;
-    },
-    dispose: DISPOSE,
-    get disposed() {
-      return disposed;
-    },
-    get actorCount() {
-      return ACTORS.size;
-    }
-  });
-}
-function rejectUnknownOptions(unknownOptions) {
-  const NAMES = Object.keys(unknownOptions);
-  if (NAMES.length) {
-    throw new TypeError(`Unknown option${NAMES.length > 1 ? "s" : ""}: ${NAMES.join(", ")}`);
-  }
-}
-var SHARED_ASSETS = /* @__PURE__ */ new WeakMap();
-function acquireVectorAsset(context, compiledAsset) {
-  if (!context?.acquireMeshRenderer || !context?.onDispose) {
-    throw new TypeError("A GameKit VectorContext is required");
-  }
-  let table = SHARED_ASSETS.get(context);
-  if (!table) {
-    table = /* @__PURE__ */ new Map();
-    SHARED_ASSETS.set(context, table);
-    const TABLE2 = table;
-    context.onDispose(() => {
-      const ENTRIES = [...TABLE2.values()];
-      TABLE2.clear();
-      for (const ENTRY2 of ENTRIES) {
-        ENTRY2.asset.dispose();
-      }
-    });
-  }
-  let entry = table.get(compiledAsset);
-  if (!entry) {
-    entry = {
-      asset: retainVectorAsset(context.acquireMeshRenderer(), compiledAsset),
-      refs: 0
-    };
-    table.set(compiledAsset, entry);
-  }
-  entry.refs++;
-  const ENTRY = entry, TABLE = table;
-  let released = false;
-  return {
-    asset: ENTRY.asset,
-    release() {
-      if (released) {
-        return false;
-      }
-      released = true;
-      if (--ENTRY.refs === 0 && TABLE.get(compiledAsset) === ENTRY) {
-        TABLE.delete(compiledAsset);
-        ENTRY.asset.dispose();
-      }
-      return true;
-    }
+  #ownsActor = (actor) => {
+    return this.#actors.has(actor) && !actor.disposed;
   };
+};
+var SHARED_ASSETS = /* @__PURE__ */ new WeakMap();
+function acquireVectorAsset(context, compiledAsset, ...args) {
+  return new VectorAssetSession().open(context, compiledAsset, ...args);
 }
-function holdVectorAsset(context, compiledAsset) {
-  const { release: RELEASE } = acquireVectorAsset(context, compiledAsset);
-  return Object.freeze({ release: RELEASE });
-}
-function createVectorActor(context, compiledAsset, options = {}) {
-  const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
-  try {
-    return ASSET.createActor(options, RELEASE);
-  } catch (error) {
-    RELEASE();
-    throw error;
+var VectorAssetSession = class {
+  #compiledAsset;
+  #entry;
+  #table;
+  #released;
+  open(context, compiledAsset) {
+    this.#compiledAsset = compiledAsset;
+    if (!context?.acquireMeshRenderer || !context?.onDispose) {
+      throw new TypeError("A GameKit VectorContext is required");
+    }
+    let table = SHARED_ASSETS.get(context);
+    if (!table) {
+      table = /* @__PURE__ */ new Map();
+      SHARED_ASSETS.set(context, table);
+      const TABLE = table;
+      context.onDispose(() => {
+        const ENTRIES = [...TABLE.values()];
+        TABLE.clear();
+        for (const ENTRY of ENTRIES) {
+          ENTRY.asset.dispose();
+        }
+      });
+    }
+    let entry = table.get(this.#compiledAsset);
+    if (!entry) {
+      entry = {
+        asset: retainVectorAsset(context.acquireMeshRenderer(), this.#compiledAsset),
+        refs: 0
+      };
+      table.set(this.#compiledAsset, entry);
+    }
+    entry.refs++;
+    this.#entry = entry;
+    this.#table = table;
+    this.#released = false;
+    return {
+      asset: this.#entry.asset,
+      release: this.#release
+    };
   }
-}
+  #release = () => {
+    if (this.#released) {
+      return false;
+    }
+    this.#released = true;
+    if (--this.#entry.refs === 0 && this.#table.get(this.#compiledAsset) === this.#entry) {
+      this.#table.delete(this.#compiledAsset);
+      this.#entry.asset.dispose();
+    }
+    return true;
+  };
+};
 
 // modules/vector-assets/raster-atlas.js
-var IDENTITY_MATRIX = Object.freeze([1, 0, 0, 1, 0, 0]);
-var NOW2 = () => globalThis.performance?.now?.() ?? null;
-function nextPowerOfTwo(value) {
-  return 2 ** Math.ceil(Math.log2(value));
-}
-function sourceRuns(geometry) {
-  const { vertices: VERTICES, indices: INDICES, partCount: PART_COUNT } = geometry;
-  if (!(INDICES instanceof Uint16Array)) {
-    return null;
+var RasterAtlasRules = class _RasterAtlasRules {
+  static now() {
+    return globalThis.performance?.now?.() ?? null;
   }
-  const RUNS = [];
-  for (let offset = 0; offset < INDICES.length; offset += 3) {
-    const A = INDICES[offset], B = INDICES[offset + 1], C = INDICES[offset + 2], PART = VERTICES[A * 11 + 10];
-    if (!Number.isSafeInteger(PART) || PART < 0 || PART >= PART_COUNT || VERTICES[B * 11 + 10] !== PART || VERTICES[C * 11 + 10] !== PART) {
+  static nextPowerOfTwo(value) {
+    return 2 ** Math.ceil(Math.log2(value));
+  }
+  static sourceRuns(geometry) {
+    const { vertices: VERTICES, indices: INDICES, partCount: PART_COUNT } = geometry;
+    if (!(INDICES instanceof Uint16Array)) {
       return null;
     }
-    let run = RUNS.at(-1);
-    if (!run || run.partIndex !== PART) {
-      run = {
-        partIndex: PART,
-        firstIndex: offset,
-        indexCount: 0,
-        minX: Infinity,
-        minY: Infinity,
-        maxX: -Infinity,
-        maxY: -Infinity
-      };
-      RUNS.push(run);
+    const RUNS = [];
+    for (let offset = 0; offset < INDICES.length; offset += 3) {
+      const A = INDICES[offset], B = INDICES[offset + 1], C = INDICES[offset + 2], PART = VERTICES[A * 11 + 10];
+      if (!Number.isSafeInteger(PART) || PART < 0 || PART >= PART_COUNT || VERTICES[B * 11 + 10] !== PART || VERTICES[C * 11 + 10] !== PART) {
+        return null;
+      }
+      let run = RUNS.at(-1);
+      if (!run || run.partIndex !== PART) {
+        run = {
+          partIndex: PART,
+          firstIndex: offset,
+          indexCount: 0,
+          minX: Infinity,
+          minY: Infinity,
+          maxX: -Infinity,
+          maxY: -Infinity
+        };
+        RUNS.push(run);
+      }
+      run.indexCount += 3;
+      for (const VERTEX of [A, B, C]) {
+        const X = VERTICES[VERTEX * 11], Y = VERTICES[VERTEX * 11 + 1];
+        run.minX = Math.min(run.minX, X);
+        run.minY = Math.min(run.minY, Y);
+        run.maxX = Math.max(run.maxX, X);
+        run.maxY = Math.max(run.maxY, Y);
+      }
     }
-    run.indexCount += 3;
-    for (const VERTEX of [A, B, C]) {
-      const X = VERTICES[VERTEX * 11], Y = VERTICES[VERTEX * 11 + 1];
-      run.minX = Math.min(run.minX, X);
-      run.minY = Math.min(run.minY, Y);
-      run.maxX = Math.max(run.maxX, X);
-      run.maxY = Math.max(run.maxY, Y);
-    }
+    return RUNS;
   }
-  return RUNS;
-}
-function wholeRunExpressions(geometry, runs) {
-  const SOURCE = geometry.indices;
-  for (const VARIANT of Object.values(geometry.expressionIndices ?? {})) {
-    let offset = 0;
-    for (const RUN of runs) {
-      if (offset + RUN.indexCount > VARIANT.length) {
+  static wholeRunExpressions(geometry, runs) {
+    const SOURCE = geometry.indices;
+    for (const VARIANT of Object.values(geometry.expressionIndices ?? {})) {
+      let offset = 0;
+      for (const RUN of runs) {
+        if (offset + RUN.indexCount > VARIANT.length) {
+          continue;
+        }
+        let matches = true;
+        for (let index = 0; index < RUN.indexCount; index++) {
+          if (VARIANT[offset + index] !== SOURCE[RUN.firstIndex + index]) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) {
+          offset += RUN.indexCount;
+        }
+      }
+      if (offset !== VARIANT.length) {
+        return false;
+      }
+    }
+    return true;
+  }
+  static packRuns(runs, maxWidth, maxHeight) {
+    const WIDEST = Math.max(...runs.map((run) => run.tileWidth));
+    if (WIDEST > maxWidth || runs.some((run) => run.tileHeight > maxHeight)) {
+      return null;
+    }
+    const WIDTHS = /* @__PURE__ */ new Set([WIDEST, maxWidth]);
+    for (let width = _RasterAtlasRules.nextPowerOfTwo(WIDEST); width < maxWidth; width *= 2) {
+      WIDTHS.add(width);
+    }
+    let best = null;
+    for (const WIDTH of WIDTHS) {
+      let x = 0, y = 0, rowHeight = 0;
+      const POSITIONS = [];
+      for (const RUN of runs) {
+        if (x + RUN.tileWidth > WIDTH) {
+          x = 0;
+          y += rowHeight;
+          rowHeight = 0;
+        }
+        POSITIONS.push([x, y]);
+        x += RUN.tileWidth;
+        rowHeight = Math.max(rowHeight, RUN.tileHeight);
+      }
+      const HEIGHT = y + rowHeight;
+      const BYTES = WIDTH * HEIGHT * 4;
+      if (HEIGHT > maxHeight || best && BYTES >= best.bytes) {
         continue;
       }
-      let matches = true;
-      for (let index = 0; index < RUN.indexCount; index++) {
-        if (VARIANT[offset + index] !== SOURCE[RUN.firstIndex + index]) {
-          matches = false;
+      best = { width: WIDTH, height: HEIGHT, bytes: BYTES, positions: POSITIONS };
+    }
+    return best;
+  }
+  /**
+   * One atlas rectangle per run: the UV rectangle selects the run's tile inside the shared array (rendered content is
+   * stored bottom-up, so v runs downward from the region's top texture row) and the local rectangle places it in asset space.
+   */
+  static runTables(runs, packed, region, pixelsPerUnit, padding) {
+    const ATLAS = region.atlas, UV_RECTS = new Float32Array(runs.length * 4), LOCAL_RECTS = new Float32Array(runs.length * 4), PARTS = new Float32Array(runs.length);
+    for (let runIndex = 0; runIndex < runs.length; runIndex++) {
+      const RUN = runs[runIndex], [TILE_X, TILE_Y] = packed.positions[runIndex];
+      UV_RECTS.set(
+        [
+          (region.x + TILE_X) / ATLAS.width,
+          (region.y + region.height - TILE_Y) / ATLAS.height,
+          RUN.tileWidth / ATLAS.width,
+          -RUN.tileHeight / ATLAS.height
+        ],
+        runIndex * 4
+      );
+      LOCAL_RECTS.set(
+        [
+          RUN.minX - padding / pixelsPerUnit,
+          RUN.minY - padding / pixelsPerUnit,
+          RUN.tileWidth / pixelsPerUnit,
+          RUN.tileHeight / pixelsPerUnit
+        ],
+        runIndex * 4
+      );
+      PARTS[runIndex] = RUN.partIndex;
+    }
+    return { uvRects: UV_RECTS, localRects: LOCAL_RECTS, parts: PARTS };
+  }
+  /**
+   * Bakes a compiled SVG into one region of the device's shared texture atlas and draws its actors as atlas
+   * rectangles in the context's vector stream, so every baked asset, shape and glyph of one state is one draw.
+   * The atlas shares the context's GPU resources for `compiledAsset` and owns its region until `dispose`.
+   */
+  static createVectorRasterAtlas(context, compiledAsset, options = {}) {
+    const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
+    try {
+      return bakeRasterAtlas(context, ASSET, RELEASE, compiledAsset, options);
+    } catch (error) {
+      RELEASE();
+      throw error;
+    }
+  }
+};
+var CREATE_VECTOR_RASTER_ATLAS = RasterAtlasRules.createVectorRasterAtlas;
+var IDENTITY_MATRIX = Object.freeze([1, 0, 0, 1, 0, 0]);
+function bakeRasterAtlas(context, asset, release, compiledAsset, ...args) {
+  return new RasterAtlas().open(context, asset, release, compiledAsset, ...args);
+}
+var RasterAtlas = class {
+  #context;
+  #asset;
+  #release;
+  #pixelsPerUnit;
+  #padding;
+  #device;
+  #meshes;
+  #atlas;
+  #unsupportedReason;
+  #runs;
+  #bakeScale;
+  #packed;
+  #region;
+  #tables;
+  #target;
+  #bakedRestores;
+  #failedFrame;
+  #failedRestores;
+  #lastFailure;
+  #disposed;
+  #bakeCount;
+  #bakeCpuMs;
+  #rasterDraws;
+  #vectorDraws;
+  #fallbackReasons;
+  open(context, asset, release, compiledAsset, { pixelsPerUnit = 1, padding = 2, ...unknownOptions } = {}) {
+    const OWNER = this;
+    this.#context = context;
+    this.#asset = asset;
+    this.#release = release;
+    this.#pixelsPerUnit = pixelsPerUnit;
+    this.#padding = padding;
+    REJECT_UNKNOWN_OPTIONS(unknownOptions);
+    this.#device = this.#context.device;
+    this.#meshes = this.#context.meshRenderer;
+    if (!this.#context.drawQuads || !this.#context.drawVectorActor || !this.#device?.createTextureLayerTarget || !this.#device?.blitRenderTarget || !this.#device?.bindRenderTarget || !this.#device?.unbindRenderTarget) {
+      throw new TypeError("A VectorContext is required");
+    }
+    if (!Number.isFinite(this.#pixelsPerUnit) || this.#pixelsPerUnit <= 0 || !Number.isSafeInteger(this.#padding) || this.#padding < 1) {
+      throw new TypeError("A positive pixel scale and padding are required");
+    }
+    this.#atlas = this.#device.textureAtlas;
+    const GEOMETRY = compiledAsset.geometry;
+    this.#unsupportedReason = null;
+    if (GEOMETRY.morphCount) {
+      this.#unsupportedReason = "morphTargets";
+    } else if (GEOMETRY.materials) {
+      this.#unsupportedReason = "shaderSurfaces";
+    } else if (GEOMETRY.nonScalingStroke) {
+      this.#unsupportedReason = "nonScalingStroke";
+    }
+    this.#runs = this.#unsupportedReason ? [] : RasterAtlasRules.sourceRuns(GEOMETRY);
+    if (!this.#unsupportedReason && (!this.#runs || !this.#runs.length)) {
+      this.#unsupportedReason = "partTriangles";
+    } else if (!this.#unsupportedReason && !RasterAtlasRules.wholeRunExpressions(GEOMETRY, this.#runs)) {
+      this.#unsupportedReason = "expressionRunSelection";
+    }
+    if (!this.#unsupportedReason) {
+      for (const RUN of this.#runs) {
+        RUN.tileWidth = Math.max(1, Math.ceil((RUN.maxX - RUN.minX) * this.#pixelsPerUnit)) + this.#padding * 2;
+        RUN.tileHeight = Math.max(1, Math.ceil((RUN.maxY - RUN.minY) * this.#pixelsPerUnit)) + this.#padding * 2;
+        if (!Number.isSafeInteger(RUN.tileWidth) || !Number.isSafeInteger(RUN.tileHeight)) {
+          this.#unsupportedReason = "atlasLimit";
           break;
         }
       }
-      if (matches) {
-        offset += RUN.indexCount;
-      }
     }
-    if (offset !== VARIANT.length) {
-      return false;
-    }
-  }
-  return true;
-}
-function packRuns(runs, maxWidth, maxHeight) {
-  const WIDEST = Math.max(...runs.map((run) => run.tileWidth));
-  if (WIDEST > maxWidth || runs.some((run) => run.tileHeight > maxHeight)) {
-    return null;
-  }
-  const WIDTHS = /* @__PURE__ */ new Set([WIDEST, maxWidth]);
-  for (let width = nextPowerOfTwo(WIDEST); width < maxWidth; width *= 2) {
-    WIDTHS.add(width);
-  }
-  let best = null;
-  for (const WIDTH of WIDTHS) {
-    let x = 0, y = 0, rowHeight = 0;
-    const POSITIONS = [];
-    for (const RUN of runs) {
-      if (x + RUN.tileWidth > WIDTH) {
-        x = 0;
-        y += rowHeight;
-        rowHeight = 0;
-      }
-      POSITIONS.push([x, y]);
-      x += RUN.tileWidth;
-      rowHeight = Math.max(rowHeight, RUN.tileHeight);
-    }
-    const HEIGHT = y + rowHeight;
-    const BYTES = WIDTH * HEIGHT * 4;
-    if (HEIGHT > maxHeight || best && BYTES >= best.bytes) {
-      continue;
-    }
-    best = { width: WIDTH, height: HEIGHT, bytes: BYTES, positions: POSITIONS };
-  }
-  return best;
-}
-function runTables(runs, packed, region, pixelsPerUnit, padding) {
-  const ATLAS = region.atlas, UV_RECTS = new Float32Array(runs.length * 4), LOCAL_RECTS = new Float32Array(runs.length * 4), PARTS = new Float32Array(runs.length);
-  for (let runIndex = 0; runIndex < runs.length; runIndex++) {
-    const RUN = runs[runIndex], [TILE_X, TILE_Y] = packed.positions[runIndex];
-    UV_RECTS.set(
-      [
-        (region.x + TILE_X) / ATLAS.width,
-        (region.y + region.height - TILE_Y) / ATLAS.height,
-        RUN.tileWidth / ATLAS.width,
-        -RUN.tileHeight / ATLAS.height
-      ],
-      runIndex * 4
+    this.#bakeScale = 2;
+    this.#packed = this.#unsupportedReason ? null : RasterAtlasRules.packRuns(
+      this.#runs,
+      Math.min(
+        this.#atlas.width - this.#atlas.gutter * 2,
+        Math.floor(this.#device.maxTextureSize / this.#bakeScale)
+      ),
+      Math.min(
+        this.#atlas.height - this.#atlas.gutter * 2,
+        Math.floor(this.#device.maxTextureSize / this.#bakeScale)
+      )
     );
-    LOCAL_RECTS.set(
-      [
-        RUN.minX - padding / pixelsPerUnit,
-        RUN.minY - padding / pixelsPerUnit,
-        RUN.tileWidth / pixelsPerUnit,
-        RUN.tileHeight / pixelsPerUnit
-      ],
-      runIndex * 4
-    );
-    PARTS[runIndex] = RUN.partIndex;
-  }
-  return { uvRects: UV_RECTS, localRects: LOCAL_RECTS, parts: PARTS };
-}
-function createVectorRasterAtlas(context, compiledAsset, options = {}) {
-  const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
-  try {
-    return bakeRasterAtlas(context, ASSET, RELEASE, compiledAsset, options);
-  } catch (error) {
-    RELEASE();
-    throw error;
-  }
-}
-function bakeRasterAtlas(context, asset, release, compiledAsset, { pixelsPerUnit = 1, padding = 2, ...unknownOptions } = {}) {
-  rejectUnknownOptions(unknownOptions);
-  const DEVICE = context.device;
-  const MESHES = context.meshRenderer;
-  if (!context.drawQuads || !context.drawVectorActor || !DEVICE?.createTextureLayerTarget || !DEVICE?.blitRenderTarget || !DEVICE?.bindRenderTarget || !DEVICE?.unbindRenderTarget) {
-    throw new TypeError("A VectorContext is required");
-  }
-  if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0 || !Number.isSafeInteger(padding) || padding < 1) {
-    throw new TypeError("A positive pixel scale and padding are required");
-  }
-  const ATLAS = DEVICE.textureAtlas;
-  const GEOMETRY = compiledAsset.geometry;
-  let unsupportedReason = null;
-  if (GEOMETRY.morphCount) {
-    unsupportedReason = "morphTargets";
-  } else if (GEOMETRY.materials) {
-    unsupportedReason = "shaderSurfaces";
-  } else if (GEOMETRY.nonScalingStroke) {
-    unsupportedReason = "nonScalingStroke";
-  }
-  const RUNS = unsupportedReason ? [] : sourceRuns(GEOMETRY);
-  if (!unsupportedReason && (!RUNS || !RUNS.length)) {
-    unsupportedReason = "partTriangles";
-  } else if (!unsupportedReason && !wholeRunExpressions(GEOMETRY, RUNS)) {
-    unsupportedReason = "expressionRunSelection";
-  }
-  if (!unsupportedReason) {
-    for (const RUN of RUNS) {
-      RUN.tileWidth = Math.max(1, Math.ceil((RUN.maxX - RUN.minX) * pixelsPerUnit)) + padding * 2;
-      RUN.tileHeight = Math.max(1, Math.ceil((RUN.maxY - RUN.minY) * pixelsPerUnit)) + padding * 2;
-      if (!Number.isSafeInteger(RUN.tileWidth) || !Number.isSafeInteger(RUN.tileHeight)) {
-        unsupportedReason = "atlasLimit";
-        break;
+    if (!this.#unsupportedReason && !this.#packed) {
+      this.#unsupportedReason = "atlasLimit";
+    }
+    this.#region = null;
+    if (!this.#unsupportedReason) {
+      try {
+        this.#region = this.#atlas.allocate(this.#packed.width, this.#packed.height);
+      } catch (error) {
+        if (!(error instanceof RangeError)) {
+          throw error;
+        }
+        this.#unsupportedReason = "atlasLimit";
       }
     }
-  }
-  const BAKE_SCALE = 2;
-  const PACKED = unsupportedReason ? null : packRuns(
-    RUNS,
-    Math.min(ATLAS.width - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / BAKE_SCALE)),
-    Math.min(ATLAS.height - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / BAKE_SCALE))
-  );
-  if (!unsupportedReason && !PACKED) {
-    unsupportedReason = "atlasLimit";
-  }
-  let region = null;
-  if (!unsupportedReason) {
-    try {
-      region = ATLAS.allocate(PACKED.width, PACKED.height);
-    } catch (error) {
-      if (!(error instanceof RangeError)) {
-        throw error;
+    this.#tables = this.#region ? RasterAtlasRules.runTables(this.#runs, this.#packed, this.#region, this.#pixelsPerUnit, this.#padding) : null;
+    this.#target = null;
+    this.#bakedRestores = -1;
+    this.#failedFrame = -1;
+    this.#failedRestores = -1;
+    this.#lastFailure = null;
+    this.#disposed = false;
+    this.#bakeCount = 0;
+    this.#bakeCpuMs = 0;
+    this.#rasterDraws = 0;
+    this.#vectorDraws = 0;
+    this.#fallbackReasons = /* @__PURE__ */ Object.create(null);
+    return Object.freeze({
+      bake: this.#bake,
+      draw: this.#draw,
+      dispose: this.#dispose,
+      get stats() {
+        return {
+          baked: Boolean(
+            !OWNER.#disposed && !OWNER.#asset.disposed && OWNER.#target && OWNER.#bakedRestores === (OWNER.#device.stats.restores ?? 0)
+          ),
+          disposed: OWNER.#disposed,
+          reason: OWNER.#unsupportedReason ?? (OWNER.#lastFailure ? "bakeFailed" : null),
+          lastError: OWNER.#lastFailure,
+          layer: OWNER.#region?.layer ?? null,
+          runCount: OWNER.#runs?.length ?? 0,
+          // The packed runs' region of the shared atlas array.
+          atlasWidth: OWNER.#packed?.width ?? 0,
+          atlasHeight: OWNER.#packed?.height ?? 0,
+          atlasBytes: OWNER.#packed?.bytes ?? 0,
+          allocatedBytes: !OWNER.#disposed && OWNER.#target ? OWNER.#packed?.bytes ?? 0 : 0,
+          bakeCount: OWNER.#bakeCount,
+          bakeCpuMs: OWNER.#bakeCpuMs,
+          rasterDraws: OWNER.#rasterDraws,
+          vectorDraws: OWNER.#vectorDraws,
+          fallbackReasons: { ...OWNER.#fallbackReasons }
+        };
       }
-      unsupportedReason = "atlasLimit";
-    }
+    });
   }
-  const TABLES = region ? runTables(RUNS, PACKED, region, pixelsPerUnit, padding) : null;
-  let target = null;
-  let bakedRestores = -1;
-  let failedFrame = -1;
-  let failedRestores = -1;
-  let lastFailure = null;
-  let disposed = false;
-  let bakeCount = 0;
-  let bakeCpuMs = 0;
-  let rasterDraws = 0;
-  let vectorDraws = 0;
-  const FALLBACK_REASONS = /* @__PURE__ */ Object.create(null);
-  const FALLBACK = (actor, options, reason) => {
-    vectorDraws++;
-    FALLBACK_REASONS[reason] = (FALLBACK_REASONS[reason] ?? 0) + 1;
-    context.drawVectorActor(actor, options);
+  #fallback(actor, options, reason) {
+    this.#vectorDraws++;
+    this.#fallbackReasons[reason] = (this.#fallbackReasons[reason] ?? 0) + 1;
+    this.#context.drawVectorActor(actor, options);
     return { backend: "vector", reason };
-  };
-  const RELEASE_TARGET = () => {
-    const TARGET = target;
-    target = null;
+  }
+  #releaseTarget() {
+    const TARGET = this.#target;
+    this.#target = null;
     if (TARGET) {
-      DEVICE.deleteRenderTarget(TARGET);
+      this.#device.deleteRenderTarget(TARGET);
     }
-  };
-  const BAKE = () => {
-    if (disposed || asset.disposed) {
+  }
+  #bake = () => {
+    if (this.#disposed || this.#asset.disposed) {
       throw new Error("Vector raster atlas or source asset is disposed");
     }
-    if (unsupportedReason) {
-      return { backend: "vector", reason: unsupportedReason };
+    if (this.#unsupportedReason) {
+      return { backend: "vector", reason: this.#unsupportedReason };
     }
-    if (!DEVICE.active || DEVICE.state !== "ready") {
+    if (!this.#device.active || this.#device.state !== "ready") {
       return { backend: "vector", reason: "frameUnavailable" };
     }
-    const RESTORES = DEVICE.stats.restores ?? 0;
-    if (target && bakedRestores === RESTORES && DEVICE.isRenderTargetAvailable(target)) {
+    const RESTORES = this.#device.stats.restores ?? 0;
+    if (this.#target && this.#bakedRestores === RESTORES && this.#device.isRenderTargetAvailable(this.#target)) {
       return { backend: "raster", reason: null };
     }
-    if (failedFrame === DEVICE.stats.frame && failedRestores === RESTORES) {
+    if (this.#failedFrame === this.#device.stats.frame && this.#failedRestores === RESTORES) {
       return { backend: "vector", reason: "bakeFailed" };
     }
-    const START = NOW2();
+    const START = RasterAtlasRules.now();
     let bound = false;
     let bakeTarget = null;
     try {
-      DEVICE.flushBatchers("rasterAtlasBakeBoundary");
-      if (target && !DEVICE.isRenderTargetAvailable(target)) {
-        RELEASE_TARGET();
+      this.#device.flushBatchers("rasterAtlasBakeBoundary");
+      if (this.#target && !this.#device.isRenderTargetAvailable(this.#target)) {
+        this.#releaseTarget();
       }
-      target ??= DEVICE.createTextureLayerTarget(ATLAS.texture, region.layer);
-      DEVICE.clearTextureRegion(
-        ATLAS.texture,
-        region.layer,
-        region.paddedX,
-        region.paddedY,
-        region.width + ATLAS.gutter * 2,
-        region.height + ATLAS.gutter * 2
+      this.#target ??= this.#device.createTextureLayerTarget(this.#atlas.texture, this.#region.layer);
+      this.#device.clearTextureRegion(
+        this.#atlas.texture,
+        this.#region.layer,
+        this.#region.paddedX,
+        this.#region.paddedY,
+        this.#region.width + this.#atlas.gutter * 2,
+        this.#region.height + this.#atlas.gutter * 2
       );
-      bakeTarget = DEVICE.createRenderTarget(PACKED.width * BAKE_SCALE, PACKED.height * BAKE_SCALE, {
-        format: "rgba",
-        filter: "linear"
-      });
-      DEVICE.bindRenderTarget(bakeTarget);
+      bakeTarget = this.#device.createRenderTarget(
+        this.#packed.width * this.#bakeScale,
+        this.#packed.height * this.#bakeScale,
+        {
+          format: "rgba",
+          filter: "linear"
+        }
+      );
+      this.#device.bindRenderTarget(bakeTarget);
       bound = true;
-      DEVICE.clear({ color: [0, 0, 0, 0] });
-      for (let index = 0; index < RUNS.length; index++) {
-        const RUN = RUNS[index], [TILE_X, TILE_Y] = PACKED.positions[index], TX = TILE_X + padding - pixelsPerUnit * RUN.minX, TY = TILE_Y + padding - pixelsPerUnit * RUN.minY;
-        MESHES.drawMesh(asset.mesh, {
+      this.#device.clear({ color: [0, 0, 0, 0] });
+      for (let index = 0; index < this.#runs.length; index++) {
+        const RUN = this.#runs[index], [TILE_X, TILE_Y] = this.#packed.positions[index], TX = TILE_X + this.#padding - this.#pixelsPerUnit * RUN.minX, TY = TILE_Y + this.#padding - this.#pixelsPerUnit * RUN.minY;
+        this.#meshes.drawMesh(this.#asset.mesh, {
           projection: [
-            2 * pixelsPerUnit / PACKED.width,
+            2 * this.#pixelsPerUnit / this.#packed.width,
             0,
             0,
             0,
-            -2 * pixelsPerUnit / PACKED.height,
+            -2 * this.#pixelsPerUnit / this.#packed.height,
             0,
-            2 * TX / PACKED.width - 1,
-            1 - 2 * TY / PACKED.height,
+            2 * TX / this.#packed.width - 1,
+            1 - 2 * TY / this.#packed.height,
             1
           ],
           indexRange: [RUN.firstIndex, RUN.indexCount]
         });
       }
-      MESHES.flush("rasterAtlasBake");
-      DEVICE.unbindRenderTarget(bakeTarget);
+      this.#meshes.flush("rasterAtlasBake");
+      this.#device.unbindRenderTarget(bakeTarget);
       bound = false;
-      DEVICE.blitRenderTarget(bakeTarget, target, {
-        x: region.x,
-        y: region.y,
-        width: PACKED.width,
-        height: PACKED.height
+      this.#device.blitRenderTarget(bakeTarget, this.#target, {
+        x: this.#region.x,
+        y: this.#region.y,
+        width: this.#packed.width,
+        height: this.#packed.height
       });
-      bakedRestores = RESTORES;
-      bakeCount++;
+      this.#bakedRestores = RESTORES;
+      this.#bakeCount++;
       if (START !== null) {
-        bakeCpuMs += NOW2() - START;
+        this.#bakeCpuMs += RasterAtlasRules.now() - START;
       }
-      lastFailure = null;
+      this.#lastFailure = null;
       return { backend: "raster", reason: null };
     } catch (error) {
       if (bound) {
-        MESHES.discard();
+        this.#meshes.discard();
         try {
-          DEVICE.unbindRenderTarget(bakeTarget);
+          this.#device.unbindRenderTarget(bakeTarget);
         } catch {
         }
       }
       try {
-        RELEASE_TARGET();
+        this.#releaseTarget();
       } catch {
       }
-      bakedRestores = -1;
-      failedFrame = DEVICE.stats.frame;
-      failedRestores = DEVICE.stats.restores ?? 0;
-      lastFailure = error.message;
+      this.#bakedRestores = -1;
+      this.#failedFrame = this.#device.stats.frame;
+      this.#failedRestores = this.#device.stats.restores ?? 0;
+      this.#lastFailure = error.message;
       return { backend: "vector", reason: "bakeFailed" };
     } finally {
       if (bakeTarget) {
-        DEVICE.deleteRenderTarget(bakeTarget);
+        this.#device.deleteRenderTarget(bakeTarget);
       }
     }
   };
-  const DRAW = (actor, options = {}) => {
-    if (disposed || asset.disposed) {
+  #draw = (actor, options = {}) => {
+    if (this.#disposed || this.#asset.disposed) {
       throw new Error("Vector raster atlas or source asset is disposed");
     }
-    if (!asset.ownsActor(actor)) {
+    if (!this.#asset.ownsActor(actor)) {
       throw new TypeError("A live actor owned by this vector asset is required");
     }
-    if (unsupportedReason) {
-      return FALLBACK(actor, options, unsupportedReason);
+    if (this.#unsupportedReason) {
+      return this.#fallback(actor, options, this.#unsupportedReason);
     }
     if (options.forceColor === true) {
-      return FALLBACK(actor, options, "forceColor");
+      return this.#fallback(actor, options, "forceColor");
     }
     if (options.alpha !== void 0 && options.alpha < 1 || options.color?.[3] < 1) {
-      return FALLBACK(actor, options, "globalOpacity");
+      return this.#fallback(actor, options, "globalOpacity");
     }
     if (actor.hasOpacityChannel) {
-      return FALLBACK(actor, options, "opacityChannel");
+      return this.#fallback(actor, options, "opacityChannel");
     }
     if (actor.hasNonUnitBaseOpacity) {
-      return FALLBACK(actor, options, "baseOpacity");
+      return this.#fallback(actor, options, "baseOpacity");
     }
     if (options.depthWriteAlphaThreshold != null) {
-      return FALLBACK(actor, options, "depthWriteAlphaThreshold");
+      return this.#fallback(actor, options, "depthWriteAlphaThreshold");
     }
-    const RESULT = BAKE();
+    const RESULT = this.#bake();
     if (RESULT.backend !== "raster") {
-      return FALLBACK(actor, options, RESULT.reason);
+      return this.#fallback(actor, options, RESULT.reason);
     }
     const { excludeParts: EXCLUDE_PARTS = null, matrix: MATRIX = IDENTITY_MATRIX, ...DRAW_OPTIONS } = options;
     const POSE = actor.preparePose({ excludeParts: EXCLUDE_PARTS });
     if (!POSE) {
-      return FALLBACK(actor, options, "poseUnavailable");
+      return this.#fallback(actor, options, "poseUnavailable");
     }
-    context.drawQuads({
+    this.#context.drawQuads({
       ...DRAW_OPTIONS,
       matrix: MATRIX,
-      layer: region.layer,
-      filter: region.filter,
+      layer: this.#region.layer,
+      filter: this.#region.filter,
       pose: POSE,
-      ...TABLES
+      ...this.#tables
     });
-    rasterDraws++;
+    this.#rasterDraws++;
     return { backend: "raster", reason: null };
   };
-  const DISPOSE = () => {
-    if (disposed) {
+  #dispose = () => {
+    if (this.#disposed) {
       return false;
     }
-    if (DEVICE.state === "ready" && DEVICE.active) {
-      DEVICE.flushBatchers("rasterAtlasDispose");
+    if (this.#device.state === "ready" && this.#device.active) {
+      this.#device.flushBatchers("rasterAtlasDispose");
     }
-    disposed = true;
+    this.#disposed = true;
     try {
-      RELEASE_TARGET();
+      this.#releaseTarget();
     } finally {
       try {
-        if (region && DEVICE.state === "ready") {
-          ATLAS.release(region);
+        if (this.#region && this.#device.state === "ready") {
+          this.#atlas.release(this.#region);
         }
       } finally {
-        release();
+        (0, this.#release)();
       }
     }
     return true;
   };
-  return Object.freeze({
-    bake: BAKE,
-    draw: DRAW,
-    dispose: DISPOSE,
-    get stats() {
-      return {
-        baked: Boolean(
-          !disposed && !asset.disposed && target && bakedRestores === (DEVICE.stats.restores ?? 0)
-        ),
-        disposed,
-        reason: unsupportedReason ?? (lastFailure ? "bakeFailed" : null),
-        lastError: lastFailure,
-        layer: region?.layer ?? null,
-        runCount: RUNS?.length ?? 0,
-        // The packed runs' region of the shared atlas array.
-        atlasWidth: PACKED?.width ?? 0,
-        atlasHeight: PACKED?.height ?? 0,
-        atlasBytes: PACKED?.bytes ?? 0,
-        allocatedBytes: !disposed && target ? PACKED?.bytes ?? 0 : 0,
-        bakeCount,
-        bakeCpuMs,
-        rasterDraws,
-        vectorDraws,
-        fallbackReasons: { ...FALLBACK_REASONS }
-      };
-    }
-  });
-}
+};
 
 // modules/vector-assets/sprite-atlas.js
-var CACHE = /* @__PURE__ */ new WeakMap();
-var MAX_FRAMES = 512;
-var NOW3 = () => globalThis.performance?.now?.() ?? null;
-function sampleFrames(clip, interval) {
-  const COUNT = Math.ceil(clip.durationMs / interval);
-  if (!Number.isSafeInteger(COUNT) || COUNT < 1 || COUNT > MAX_FRAMES) {
-    return null;
+var SpriteAtlasRules = class {
+  static now() {
+    return globalThis.performance?.now?.() ?? null;
   }
-  return Array.from({ length: COUNT }, (_, index) => {
-    const START = index * interval, DURATION = Math.min(interval, clip.durationMs - START);
-    return {
-      timeMs: clip.loop === "once" && index === COUNT - 1 ? clip.durationMs : START + DURATION / 2,
-      durationMs: DURATION
-    };
-  });
-}
-function sampledBounds(actor, geometry, samples) {
-  const VERTICES = geometry.vertices;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const SAMPLE of samples) {
-    actor.seek(SAMPLE.timeMs);
-    const POSES = actor.partPoses();
-    for (let offset = 0; offset < VERTICES.length; offset += 11) {
-      const POSE = POSES[VERTICES[offset + 10]];
-      if (!POSE.visible || POSE.opacity <= 0) {
+  static sampleFrames(clip, interval) {
+    const COUNT = Math.ceil(clip.durationMs / interval);
+    if (!Number.isSafeInteger(COUNT) || COUNT < 1 || COUNT > MAX_FRAMES) {
+      return null;
+    }
+    return Array.from({ length: COUNT }, (_, index) => {
+      const START = index * interval, DURATION = Math.min(interval, clip.durationMs - START);
+      return {
+        timeMs: clip.loop === "once" && index === COUNT - 1 ? clip.durationMs : START + DURATION / 2,
+        durationMs: DURATION
+      };
+    });
+  }
+  static sampledBounds(actor, geometry, samples) {
+    const VERTICES = geometry.vertices;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const SAMPLE of samples) {
+      actor.seek(SAMPLE.timeMs);
+      const POSES = actor.partPoses();
+      for (let offset = 0; offset < VERTICES.length; offset += 11) {
+        const POSE = POSES[VERTICES[offset + 10]];
+        if (!POSE.visible || POSE.opacity <= 0) {
+          continue;
+        }
+        const X = VERTICES[offset] + VERTICES[offset + 6] * POSE.morph[0] + VERTICES[offset + 8] * POSE.morph[1], Y = VERTICES[offset + 1] + VERTICES[offset + 7] * POSE.morph[0] + VERTICES[offset + 9] * POSE.morph[1], M = POSE.transform, TX = M[0] * X + M[2] * Y + M[4], TY = M[1] * X + M[3] * Y + M[5];
+        minX = Math.min(minX, TX);
+        minY = Math.min(minY, TY);
+        maxX = Math.max(maxX, TX);
+        maxY = Math.max(maxY, TY);
+      }
+    }
+    return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+  }
+  static packFrames(count, tileWidth, tileHeight, maxWidth, maxHeight) {
+    if (tileWidth > maxWidth || tileHeight > maxHeight) {
+      return null;
+    }
+    let best = null;
+    for (let columns = 1; columns <= count && columns * tileWidth <= maxWidth; columns++) {
+      const ROWS = Math.ceil(count / columns), WIDTH = columns * tileWidth, HEIGHT = ROWS * tileHeight, BYTES = WIDTH * HEIGHT * 4;
+      if (HEIGHT > maxHeight || best && BYTES >= best.bytes) {
         continue;
       }
-      const X = VERTICES[offset] + VERTICES[offset + 6] * POSE.morph[0] + VERTICES[offset + 8] * POSE.morph[1], Y = VERTICES[offset + 1] + VERTICES[offset + 7] * POSE.morph[0] + VERTICES[offset + 9] * POSE.morph[1], M = POSE.transform, TX = M[0] * X + M[2] * Y + M[4], TY = M[1] * X + M[3] * Y + M[5];
-      minX = Math.min(minX, TX);
-      minY = Math.min(minY, TY);
-      maxX = Math.max(maxX, TX);
-      maxY = Math.max(maxY, TY);
+      best = { columns, width: WIDTH, height: HEIGHT, bytes: BYTES };
     }
+    return best;
   }
-  return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
-}
-function packFrames(count, tileWidth, tileHeight, maxWidth, maxHeight) {
-  if (tileWidth > maxWidth || tileHeight > maxHeight) {
-    return null;
-  }
-  let best = null;
-  for (let columns = 1; columns <= count && columns * tileWidth <= maxWidth; columns++) {
-    const ROWS = Math.ceil(count / columns), WIDTH = columns * tileWidth, HEIGHT = ROWS * tileHeight, BYTES = WIDTH * HEIGHT * 4;
-    if (HEIGHT > maxHeight || best && BYTES >= best.bytes) {
-      continue;
+  static spriteDefinition(clipName, clip, samples, packed, contentWidth, contentHeight, padding, bounds, ppu) {
+    const FRAMES = samples.map((sample, index) => ({
+      x: index % packed.columns * (contentWidth + padding * 2) + padding,
+      y: Math.floor(index / packed.columns) * (contentHeight + padding * 2) + padding,
+      width: contentWidth,
+      height: contentHeight,
+      durationMs: sample.durationMs,
+      sourceX: 0,
+      sourceY: 0,
+      sourceWidth: contentWidth,
+      sourceHeight: contentHeight,
+      pivotX: -bounds.minX * ppu,
+      pivotY: -bounds.minY * ppu,
+      gutter: padding
+    }));
+    const ORDER = FRAMES.map((_, index) => index);
+    if (clip.loop === "alternate") {
+      ORDER.push(...ORDER.slice().reverse());
     }
-    best = { columns, width: WIDTH, height: HEIGHT, bytes: BYTES };
-  }
-  return best;
-}
-function spriteDefinition(clipName, clip, samples, packed, contentWidth, contentHeight, padding, bounds, ppu) {
-  const FRAMES = samples.map((sample, index) => ({
-    x: index % packed.columns * (contentWidth + padding * 2) + padding,
-    y: Math.floor(index / packed.columns) * (contentHeight + padding * 2) + padding,
-    width: contentWidth,
-    height: contentHeight,
-    durationMs: sample.durationMs,
-    sourceX: 0,
-    sourceY: 0,
-    sourceWidth: contentWidth,
-    sourceHeight: contentHeight,
-    pivotX: -bounds.minX * ppu,
-    pivotY: -bounds.minY * ppu,
-    gutter: padding
-  }));
-  const ORDER = FRAMES.map((_, index) => index);
-  if (clip.loop === "alternate") {
-    ORDER.push(...ORDER.slice().reverse());
-  }
-  return Object.freeze({
-    textureOrigin: "bottom-left",
-    sourceWidth: contentWidth,
-    sourceHeight: contentHeight,
-    gutter: padding,
-    frames: Object.freeze(FRAMES.map((frame) => Object.freeze(frame))),
-    clips: Object.freeze({
-      [clipName]: Object.freeze({
-        frames: Object.freeze(ORDER),
-        loop: clip.loop === "once" ? "once" : "loop"
+    return Object.freeze({
+      textureOrigin: "bottom-left",
+      sourceWidth: contentWidth,
+      sourceHeight: contentHeight,
+      gutter: padding,
+      frames: Object.freeze(FRAMES.map((frame) => Object.freeze(frame))),
+      clips: Object.freeze({
+        [clipName]: Object.freeze({
+          frames: Object.freeze(ORDER),
+          loop: clip.loop === "once" ? "once" : "loop"
+        })
       })
-    })
-  });
+    });
+  }
+  /**
+   * Samples one authored clip at bake time; shares the context's GPU resources for `compiledAsset` and owns a
+   * ref-counted bake into one region of the device's shared texture atlas. Play it with
+   * createSpriteAnimation(context, atlas.region, atlas.definition).
+   */
+  static createVectorSpriteAtlas(context, compiledAsset, options = {}) {
+    const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
+    try {
+      return bakeSpriteAtlas(context, ASSET, RELEASE, compiledAsset, options);
+    } catch (error) {
+      RELEASE();
+      throw error;
+    }
+  }
+};
+var CREATE_VECTOR_SPRITE_ATLAS = SpriteAtlasRules.createVectorSpriteAtlas;
+var CACHE = /* @__PURE__ */ new WeakMap();
+var MAX_FRAMES = 512;
+function bakeSpriteAtlas(context, asset, release, compiledAsset, ...args) {
+  return new SpriteAtlas().open(context, asset, release, compiledAsset, ...args);
 }
-function createVectorSpriteAtlas(context, compiledAsset, options = {}) {
-  const { asset: ASSET, release: RELEASE } = acquireVectorAsset(context, compiledAsset);
-  try {
-    return bakeSpriteAtlas(context, ASSET, RELEASE, compiledAsset, options);
-  } catch (error) {
-    RELEASE();
-    throw error;
-  }
-}
-function bakeSpriteAtlas(context, asset, release, compiledAsset, {
-  clip,
-  expression = compiledAsset?.metadata?.defaultExpression,
-  sampleIntervalMs = 100,
-  pixelsPerUnit = 1,
-  padding = 2,
-  paintRegions = null,
-  supersample = 1,
-  ...unknownOptions
-} = {}) {
-  rejectUnknownOptions(unknownOptions);
-  validateCompiledAsset(compiledAsset);
-  const DEVICE = context.device, MESHES = context.meshRenderer, GEOMETRY = compiledAsset.geometry;
-  if (!context.drawQuads || !DEVICE?.createRenderTarget || !DEVICE?.blitRenderTarget || !DEVICE?.createTextureLayerTarget || !DEVICE?.bindRenderTarget || !DEVICE?.unbindRenderTarget) {
-    throw new TypeError("A VectorContext is required");
-  }
-  if (!Object.hasOwn(compiledAsset.metadata.clips, clip) || !Object.hasOwn(compiledAsset.metadata.expressions, expression)) {
-    throw new TypeError("Known authored clip and expression required");
-  }
-  if (!Number.isFinite(sampleIntervalMs) || sampleIntervalMs <= 0 || !Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0 || !Number.isSafeInteger(padding) || padding < 1) {
-    throw new TypeError("Finite positive sample interval, pixel scale and padding required");
-  }
-  if (![1, 2, 4].includes(supersample)) {
-    throw new RangeError("Sprite bake supersample must be 1, 2 or 4");
-  }
-  const WORKING_FACTOR = supersample === 1 ? 1 : supersample === 2 ? 5 : 21;
-  const PAINT_NAMES = GEOMETRY.paintRegions?.names ?? [], PAINT = packPaintRegions(PAINT_NAMES, paintRegions, new Float32Array((PAINT_NAMES.length + 1) * 4)), CAPTURED_PAINT = Object.fromEntries(
-    PAINT_NAMES.flatMap((name, index) => {
-      const AT = (index + 1) * 4;
-      return PAINT[AT + 3] ? [[name, Array.from(PAINT.subarray(AT, AT + 3))]] : [];
-    })
-  );
-  const KEY = JSON.stringify([
+var SpriteAtlas = class {
+  #asset;
+  #release;
+  #clip;
+  #expression;
+  #sampleIntervalMs;
+  #pixelsPerUnit;
+  #supersample;
+  #device;
+  #meshes;
+  #workingFactor;
+  #capturedPaint;
+  #key;
+  #atlas;
+  #cached;
+  #record;
+  #disposed;
+  open(context, asset, release, compiledAsset, {
     clip,
-    expression,
-    sampleIntervalMs,
-    pixelsPerUnit,
-    padding,
-    Array.from(PAINT),
-    supersample
-  ]);
-  const ATLAS = DEVICE.textureAtlas;
-  let cached = CACHE.get(asset);
-  if (!cached) {
-    cached = /* @__PURE__ */ new Map();
-    CACHE.set(asset, cached);
-  }
-  let record = cached.get(KEY);
-  if (!record) {
-    const DEFINITION = compiledAsset.metadata.clips[clip];
-    let reason = null;
-    if (GEOMETRY.materials) {
-      reason = "shaderSurfaces";
-    } else if (GEOMETRY.morphCount && compiledAsset.metadata.styles?.some((style) => style.kind === "sketch")) {
-      reason = "timeDependentMorph";
-    } else if (GEOMETRY.nonScalingStroke) {
-      reason = "nonScalingStroke";
-    } else if (!asset.mesh) {
-      reason = "sourceMeshUnavailable";
+    expression = compiledAsset?.metadata?.defaultExpression,
+    sampleIntervalMs = 100,
+    pixelsPerUnit = 1,
+    padding = 2,
+    paintRegions = null,
+    supersample = 1,
+    ...unknownOptions
+  } = {}) {
+    const OWNER = this;
+    this.#asset = asset;
+    this.#release = release;
+    this.#clip = clip;
+    this.#expression = expression;
+    this.#sampleIntervalMs = sampleIntervalMs;
+    this.#pixelsPerUnit = pixelsPerUnit;
+    this.#supersample = supersample;
+    REJECT_UNKNOWN_OPTIONS(unknownOptions);
+    VALIDATE_COMPILED_ASSET(compiledAsset);
+    this.#device = context.device;
+    this.#meshes = context.meshRenderer;
+    const GEOMETRY = compiledAsset.geometry;
+    if (!context.drawQuads || !this.#device?.createRenderTarget || !this.#device?.blitRenderTarget || !this.#device?.createTextureLayerTarget || !this.#device?.bindRenderTarget || !this.#device?.unbindRenderTarget) {
+      throw new TypeError("A VectorContext is required");
     }
-    const SAMPLES = reason ? null : sampleFrames(DEFINITION, sampleIntervalMs);
-    if (!reason && !SAMPLES) {
-      reason = "frameLimit";
+    if (!Object.hasOwn(compiledAsset.metadata.clips, this.#clip) || !Object.hasOwn(compiledAsset.metadata.expressions, this.#expression)) {
+      throw new TypeError("Known authored clip and expression required");
     }
-    const ACTOR = reason ? null : asset.createActor({ clip, startedAtMs: 0 });
-    if (ACTOR && expression !== compiledAsset.metadata.defaultExpression) {
-      ACTOR.setExpression(expression);
+    if (!Number.isFinite(this.#sampleIntervalMs) || this.#sampleIntervalMs <= 0 || !Number.isFinite(this.#pixelsPerUnit) || this.#pixelsPerUnit <= 0 || !Number.isSafeInteger(padding) || padding < 1) {
+      throw new TypeError("Finite positive sample interval, pixel scale and padding required");
     }
-    const BOUNDS = ACTOR ? sampledBounds(ACTOR, GEOMETRY, SAMPLES) : null;
-    if (!reason && !BOUNDS) {
-      reason = "emptyFrames";
+    if (![1, 2, 4].includes(this.#supersample)) {
+      throw new RangeError("Sprite bake supersample must be 1, 2 or 4");
     }
-    const CONTENT_WIDTH = BOUNDS ? Math.max(1, Math.ceil((BOUNDS.maxX - BOUNDS.minX) * pixelsPerUnit)) : 0, CONTENT_HEIGHT = BOUNDS ? Math.max(1, Math.ceil((BOUNDS.maxY - BOUNDS.minY) * pixelsPerUnit)) : 0, TILE_WIDTH = CONTENT_WIDTH + padding * 2, TILE_HEIGHT = CONTENT_HEIGHT + padding * 2;
-    const PACKED = reason ? null : packFrames(
-      SAMPLES.length,
-      TILE_WIDTH,
-      TILE_HEIGHT,
-      Math.min(ATLAS.width - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / supersample)),
-      Math.min(ATLAS.height - ATLAS.gutter * 2, Math.floor(DEVICE.maxTextureSize / supersample))
+    this.#workingFactor = this.#supersample === 1 ? 1 : this.#supersample === 2 ? 5 : 21;
+    const PAINT_NAMES = GEOMETRY.paintRegions?.names ?? [];
+    const PAINT = PACK_PAINT_REGIONS(PAINT_NAMES, paintRegions, new Float32Array((PAINT_NAMES.length + 1) * 4));
+    this.#capturedPaint = Object.fromEntries(
+      PAINT_NAMES.flatMap((name, index) => {
+        const AT = (index + 1) * 4;
+        return PAINT[AT + 3] ? [[name, Array.from(PAINT.subarray(AT, AT + 3))]] : [];
+      })
     );
-    if (!reason && !PACKED) {
-      reason = "atlasLimit";
+    this.#key = JSON.stringify([
+      this.#clip,
+      this.#expression,
+      this.#sampleIntervalMs,
+      this.#pixelsPerUnit,
+      padding,
+      Array.from(PAINT),
+      this.#supersample
+    ]);
+    this.#atlas = this.#device.textureAtlas;
+    this.#cached = CACHE.get(this.#asset);
+    if (!this.#cached) {
+      this.#cached = /* @__PURE__ */ new Map();
+      CACHE.set(this.#asset, this.#cached);
     }
-    let region = null;
-    if (!reason) {
-      try {
-        region = ATLAS.allocate(PACKED.width, PACKED.height);
-      } catch (error) {
-        if (!(error instanceof RangeError)) {
-          throw error;
-        }
+    this.#record = this.#cached.get(this.#key);
+    if (!this.#record) {
+      const DEFINITION = compiledAsset.metadata.clips[this.#clip];
+      let reason = null;
+      if (GEOMETRY.materials) {
+        reason = "shaderSurfaces";
+      } else if (GEOMETRY.morphCount && compiledAsset.metadata.styles?.some((style) => style.kind === "sketch")) {
+        reason = "timeDependentMorph";
+      } else if (GEOMETRY.nonScalingStroke) {
+        reason = "nonScalingStroke";
+      } else if (!this.#asset.mesh) {
+        reason = "sourceMeshUnavailable";
+      }
+      const SAMPLES = reason ? null : SpriteAtlasRules.sampleFrames(DEFINITION, this.#sampleIntervalMs);
+      if (!reason && !SAMPLES) {
+        reason = "frameLimit";
+      }
+      const ACTOR = reason ? null : this.#asset.createActor({ clip: this.#clip, startedAtMs: 0 });
+      if (ACTOR && this.#expression !== compiledAsset.metadata.defaultExpression) {
+        ACTOR.setExpression(this.#expression);
+      }
+      const BOUNDS = ACTOR ? SpriteAtlasRules.sampledBounds(ACTOR, GEOMETRY, SAMPLES) : null;
+      if (!reason && !BOUNDS) {
+        reason = "emptyFrames";
+      }
+      const CONTENT_WIDTH = BOUNDS ? Math.max(1, Math.ceil((BOUNDS.maxX - BOUNDS.minX) * this.#pixelsPerUnit)) : 0, CONTENT_HEIGHT = BOUNDS ? Math.max(1, Math.ceil((BOUNDS.maxY - BOUNDS.minY) * this.#pixelsPerUnit)) : 0, TILE_WIDTH = CONTENT_WIDTH + padding * 2, TILE_HEIGHT = CONTENT_HEIGHT + padding * 2;
+      const PACKED = reason ? null : SpriteAtlasRules.packFrames(
+        SAMPLES.length,
+        TILE_WIDTH,
+        TILE_HEIGHT,
+        Math.min(
+          this.#atlas.width - this.#atlas.gutter * 2,
+          Math.floor(this.#device.maxTextureSize / this.#supersample)
+        ),
+        Math.min(
+          this.#atlas.height - this.#atlas.gutter * 2,
+          Math.floor(this.#device.maxTextureSize / this.#supersample)
+        )
+      );
+      if (!reason && !PACKED) {
         reason = "atlasLimit";
       }
+      let region = null;
+      if (!reason) {
+        try {
+          region = this.#atlas.allocate(PACKED.width, PACKED.height);
+        } catch (error) {
+          if (!(error instanceof RangeError)) {
+            throw error;
+          }
+          reason = "atlasLimit";
+        }
+      }
+      if (reason) {
+        ACTOR?.dispose();
+      }
+      this.#record = {
+        key: this.#key,
+        refs: 0,
+        reason,
+        lastError: null,
+        actor: reason ? null : ACTOR,
+        samples: SAMPLES,
+        bounds: BOUNDS,
+        packed: PACKED,
+        definition: reason ? null : SpriteAtlasRules.spriteDefinition(
+          this.#clip,
+          DEFINITION,
+          SAMPLES,
+          PACKED,
+          CONTENT_WIDTH,
+          CONTENT_HEIGHT,
+          padding,
+          BOUNDS,
+          this.#pixelsPerUnit
+        ),
+        region,
+        target: null,
+        bakedRestores: -1,
+        failedFrame: -1,
+        failedRestores: -1,
+        bakeCount: 0,
+        bakeCpuMs: 0
+      };
+      this.#cached.set(this.#key, this.#record);
     }
-    if (reason) {
-      ACTOR?.dispose();
-    }
-    record = {
-      key: KEY,
-      refs: 0,
-      reason,
-      lastError: null,
-      actor: reason ? null : ACTOR,
-      samples: SAMPLES,
-      bounds: BOUNDS,
-      packed: PACKED,
-      definition: reason ? null : spriteDefinition(
-        clip,
-        DEFINITION,
-        SAMPLES,
-        PACKED,
-        CONTENT_WIDTH,
-        CONTENT_HEIGHT,
-        padding,
-        BOUNDS,
-        pixelsPerUnit
-      ),
-      region,
-      target: null,
-      bakedRestores: -1,
-      failedFrame: -1,
-      failedRestores: -1,
-      bakeCount: 0,
-      bakeCpuMs: 0
-    };
-    cached.set(KEY, record);
+    this.#record.refs++;
+    this.#disposed = false;
+    return Object.freeze({
+      bake: this.#bake,
+      dispose: this.#dispose,
+      /** The shared-atlas region holding the baked frames; pass it to createSpriteAnimation. */
+      get region() {
+        return OWNER.#disposed || !OWNER.#record.target ? null : OWNER.#record.region;
+      },
+      get definition() {
+        return OWNER.#disposed ? null : OWNER.#record.definition;
+      },
+      get stats() {
+        return {
+          disposed: OWNER.#disposed,
+          reason: OWNER.#record.reason ?? (OWNER.#record.lastError ? "bakeFailed" : null),
+          lastError: OWNER.#record.lastError,
+          cacheKey: OWNER.#key,
+          refCount: OWNER.#record.refs,
+          clip: OWNER.#clip,
+          expression: OWNER.#expression,
+          pixelsPerUnit: OWNER.#pixelsPerUnit,
+          supersample: OWNER.#supersample,
+          bakeWorkingBytes: (OWNER.#record.packed?.bytes ?? 0) * OWNER.#workingFactor,
+          sampleIntervalMs: OWNER.#sampleIntervalMs,
+          sampleTimesMs: OWNER.#record.samples?.map((sample) => sample.timeMs) ?? [],
+          sampleDurationsMs: OWNER.#record.samples?.map((sample) => sample.durationMs) ?? [],
+          sampledDurationMs: OWNER.#record.samples?.reduce((sum, sample) => sum + sample.durationMs, 0) ?? 0,
+          frameCount: OWNER.#record.samples?.length ?? 0,
+          atlasWidth: OWNER.#record.packed?.width ?? 0,
+          atlasHeight: OWNER.#record.packed?.height ?? 0,
+          // Planned RGBA capacity; allocatedBytes tracks the live shared texture.
+          atlasBytes: OWNER.#record.packed?.bytes ?? 0,
+          allocatedBytes: !OWNER.#disposed && OWNER.#record.target ? OWNER.#record.packed?.bytes ?? 0 : 0,
+          bakeCount: OWNER.#record.bakeCount,
+          bakeCpuMs: OWNER.#record.bakeCpuMs,
+          baked: Boolean(
+            !OWNER.#disposed && !OWNER.#asset.disposed && OWNER.#record.target && OWNER.#record.bakedRestores === (OWNER.#device.stats.restores ?? 0)
+          )
+        };
+      }
+    });
   }
-  record.refs++;
-  let disposed = false;
-  const BAKE = () => {
-    if (disposed || asset.disposed) {
+  #bake = () => {
+    if (this.#disposed || this.#asset.disposed) {
       throw new Error("Vector sprite atlas or source asset is disposed");
     }
-    if (record.reason) {
-      return { backend: "vector", reason: record.reason };
+    if (this.#record.reason) {
+      return { backend: "vector", reason: this.#record.reason };
     }
-    if (!DEVICE.active || DEVICE.state !== "ready") {
+    if (!this.#device.active || this.#device.state !== "ready") {
       return { backend: "vector", reason: "frameUnavailable" };
     }
-    const RESTORES = DEVICE.stats.restores ?? 0;
-    if (record.target && record.bakedRestores === RESTORES && DEVICE.isRenderTargetAvailable(record.target)) {
+    const RESTORES = this.#device.stats.restores ?? 0;
+    if (this.#record.target && this.#record.bakedRestores === RESTORES && this.#device.isRenderTargetAvailable(this.#record.target)) {
       return { backend: "sprite", reason: null };
     }
-    if (record.failedFrame === DEVICE.stats.frame && record.failedRestores === RESTORES) {
+    if (this.#record.failedFrame === this.#device.stats.frame && this.#record.failedRestores === RESTORES) {
       return { backend: "vector", reason: "bakeFailed" };
     }
-    const START = NOW3();
+    const START = SpriteAtlasRules.now();
     let boundTarget = null;
     const TRANSIENTS = /* @__PURE__ */ new Set();
     try {
-      DEVICE.flushBatchers("spriteAtlasBakeBoundary");
-      if (record.target && !DEVICE.isRenderTargetAvailable(record.target)) {
-        DEVICE.deleteRenderTarget(record.target);
-        record.target = null;
+      this.#device.flushBatchers("spriteAtlasBakeBoundary");
+      if (this.#record.target && !this.#device.isRenderTargetAvailable(this.#record.target)) {
+        this.#device.deleteRenderTarget(this.#record.target);
+        this.#record.target = null;
       }
-      const REGION = record.region;
-      record.target ??= DEVICE.createTextureLayerTarget(ATLAS.texture, REGION.layer);
-      let source = record.target;
-      if (supersample > 1) {
-        source = DEVICE.createRenderTarget(
-          record.packed.width * supersample,
-          record.packed.height * supersample,
+      const REGION = this.#record.region;
+      this.#record.target ??= this.#device.createTextureLayerTarget(this.#atlas.texture, REGION.layer);
+      let source = this.#record.target;
+      if (this.#supersample > 1) {
+        source = this.#device.createRenderTarget(
+          this.#record.packed.width * this.#supersample,
+          this.#record.packed.height * this.#supersample,
           {
             format: "rgba",
             filter: "linear"
@@ -5213,166 +5719,130 @@ function bakeSpriteAtlas(context, asset, release, compiledAsset, {
         );
         TRANSIENTS.add(source);
       } else {
-        DEVICE.clearTextureRegion(
-          ATLAS.texture,
+        this.#device.clearTextureRegion(
+          this.#atlas.texture,
           REGION.layer,
           REGION.paddedX,
           REGION.paddedY,
-          REGION.width + ATLAS.gutter * 2,
-          REGION.height + ATLAS.gutter * 2
+          REGION.width + this.#atlas.gutter * 2,
+          REGION.height + this.#atlas.gutter * 2
         );
       }
-      DEVICE.bindRenderTarget(source);
+      this.#device.bindRenderTarget(source);
       boundTarget = source;
-      if (supersample > 1) {
-        DEVICE.clear({ color: [0, 0, 0, 0] });
+      if (this.#supersample > 1) {
+        this.#device.clear({ color: [0, 0, 0, 0] });
       }
-      const { minX: MIN_X, minY: MIN_Y } = record.bounds;
-      const DIRECT = supersample === 1, BAKE_WIDTH = DIRECT ? ATLAS.width : record.packed.width, BAKE_HEIGHT = DIRECT ? ATLAS.height : record.packed.height, ORIGIN_X = DIRECT ? REGION.x : 0, ORIGIN_Y = DIRECT ? ATLAS.height - (REGION.y + REGION.height) : 0;
-      for (let index = 0; index < record.samples.length; index++) {
-        const SAMPLE = record.samples[index], FRAME = record.definition.frames[index], TX = ORIGIN_X + FRAME.x - pixelsPerUnit * MIN_X, TY = ORIGIN_Y + FRAME.y - pixelsPerUnit * MIN_Y;
-        record.actor.seek(SAMPLE.timeMs);
-        record.actor.draw({
-          paintRegions: CAPTURED_PAINT,
+      const { minX: MIN_X, minY: MIN_Y } = this.#record.bounds;
+      const DIRECT = this.#supersample === 1, BAKE_WIDTH = DIRECT ? this.#atlas.width : this.#record.packed.width, BAKE_HEIGHT = DIRECT ? this.#atlas.height : this.#record.packed.height, ORIGIN_X = DIRECT ? REGION.x : 0, ORIGIN_Y = DIRECT ? this.#atlas.height - (REGION.y + REGION.height) : 0;
+      for (let index = 0; index < this.#record.samples.length; index++) {
+        const SAMPLE = this.#record.samples[index], FRAME = this.#record.definition.frames[index], TX = ORIGIN_X + FRAME.x - this.#pixelsPerUnit * MIN_X, TY = ORIGIN_Y + FRAME.y - this.#pixelsPerUnit * MIN_Y;
+        this.#record.actor.seek(SAMPLE.timeMs);
+        this.#record.actor.draw({
+          paintRegions: this.#capturedPaint,
           projection: [
-            2 * pixelsPerUnit / BAKE_WIDTH,
+            2 * this.#pixelsPerUnit / BAKE_WIDTH,
             0,
             0,
             0,
-            -2 * pixelsPerUnit / BAKE_HEIGHT,
+            -2 * this.#pixelsPerUnit / BAKE_HEIGHT,
             0,
             2 * TX / BAKE_WIDTH - 1,
             1 - 2 * TY / BAKE_HEIGHT,
             1
           ]
         });
-        MESHES.flush("spriteAtlasSample");
+        this.#meshes.flush("spriteAtlasSample");
       }
-      DEVICE.unbindRenderTarget(source);
+      this.#device.unbindRenderTarget(source);
       boundTarget = null;
-      for (let scale = supersample / 2; supersample > 1 && scale >= 1; scale /= 2) {
+      for (let scale = this.#supersample / 2; this.#supersample > 1 && scale >= 1; scale /= 2) {
         if (scale === 1) {
-          DEVICE.blitRenderTarget(source, record.target, {
+          this.#device.blitRenderTarget(source, this.#record.target, {
             x: REGION.x,
             y: REGION.y,
-            width: record.packed.width,
-            height: record.packed.height
+            width: this.#record.packed.width,
+            height: this.#record.packed.height
           });
           break;
         }
-        const TARGET = DEVICE.createRenderTarget(record.packed.width * scale, record.packed.height * scale, {
-          format: "rgba",
-          filter: "linear"
-        });
+        const TARGET = this.#device.createRenderTarget(
+          this.#record.packed.width * scale,
+          this.#record.packed.height * scale,
+          {
+            format: "rgba",
+            filter: "linear"
+          }
+        );
         TRANSIENTS.add(TARGET);
-        DEVICE.blitRenderTarget(source, TARGET);
-        DEVICE.deleteRenderTarget(source);
+        this.#device.blitRenderTarget(source, TARGET);
+        this.#device.deleteRenderTarget(source);
         TRANSIENTS.delete(source);
         source = TARGET;
       }
-      record.bakedRestores = RESTORES;
-      record.bakeCount++;
+      this.#record.bakedRestores = RESTORES;
+      this.#record.bakeCount++;
       if (START !== null) {
-        record.bakeCpuMs += NOW3() - START;
+        this.#record.bakeCpuMs += SpriteAtlasRules.now() - START;
       }
-      record.lastError = null;
+      this.#record.lastError = null;
       return { backend: "sprite", reason: null };
     } catch (error) {
       if (boundTarget) {
-        MESHES.discard();
+        this.#meshes.discard();
         try {
-          DEVICE.unbindRenderTarget(boundTarget);
+          this.#device.unbindRenderTarget(boundTarget);
         } catch {
         }
       }
       try {
-        if (record.target) {
-          DEVICE.deleteRenderTarget(record.target);
-          record.target = null;
+        if (this.#record.target) {
+          this.#device.deleteRenderTarget(this.#record.target);
+          this.#record.target = null;
         }
       } catch {
       }
-      record.bakedRestores = -1;
-      record.failedFrame = DEVICE.stats.frame;
-      record.failedRestores = DEVICE.stats.restores ?? 0;
-      record.lastError = error.message;
+      this.#record.bakedRestores = -1;
+      this.#record.failedFrame = this.#device.stats.frame;
+      this.#record.failedRestores = this.#device.stats.restores ?? 0;
+      this.#record.lastError = error.message;
       return { backend: "vector", reason: "bakeFailed" };
     } finally {
       for (const TARGET of TRANSIENTS) {
-        DEVICE.deleteRenderTarget(TARGET);
+        this.#device.deleteRenderTarget(TARGET);
       }
     }
   };
-  const DISPOSE = () => {
-    if (disposed) {
+  #dispose = () => {
+    if (this.#disposed) {
       return false;
     }
-    disposed = true;
-    record.refs--;
-    if (record.refs === 0) {
+    this.#disposed = true;
+    this.#record.refs--;
+    if (this.#record.refs === 0) {
       try {
-        if (DEVICE.state === "ready" && DEVICE.active) {
-          DEVICE.flushBatchers("spriteAtlasDispose");
+        if (this.#device.state === "ready" && this.#device.active) {
+          this.#device.flushBatchers("spriteAtlasDispose");
         }
-        if (record.target) {
-          DEVICE.deleteRenderTarget(record.target);
-          record.target = null;
+        if (this.#record.target) {
+          this.#device.deleteRenderTarget(this.#record.target);
+          this.#record.target = null;
         }
       } finally {
-        if (record.region && DEVICE.state === "ready") {
-          ATLAS.release(record.region);
+        if (this.#record.region && this.#device.state === "ready") {
+          this.#atlas.release(this.#record.region);
         }
-        record.actor?.dispose();
-        cached.delete(KEY);
-        if (cached.size === 0) {
-          CACHE.delete(asset);
+        this.#record.actor?.dispose();
+        this.#cached.delete(this.#key);
+        if (this.#cached.size === 0) {
+          CACHE.delete(this.#asset);
         }
       }
     }
-    release();
+    (0, this.#release)();
     return true;
   };
-  return Object.freeze({
-    bake: BAKE,
-    dispose: DISPOSE,
-    /** The shared-atlas region holding the baked frames; pass it to createSpriteAnimation. */
-    get region() {
-      return disposed || !record.target ? null : record.region;
-    },
-    get definition() {
-      return disposed ? null : record.definition;
-    },
-    get stats() {
-      return {
-        disposed,
-        reason: record.reason ?? (record.lastError ? "bakeFailed" : null),
-        lastError: record.lastError,
-        cacheKey: KEY,
-        refCount: record.refs,
-        clip,
-        expression,
-        pixelsPerUnit,
-        supersample,
-        bakeWorkingBytes: (record.packed?.bytes ?? 0) * WORKING_FACTOR,
-        sampleIntervalMs,
-        sampleTimesMs: record.samples?.map((sample) => sample.timeMs) ?? [],
-        sampleDurationsMs: record.samples?.map((sample) => sample.durationMs) ?? [],
-        sampledDurationMs: record.samples?.reduce((sum, sample) => sum + sample.durationMs, 0) ?? 0,
-        frameCount: record.samples?.length ?? 0,
-        atlasWidth: record.packed?.width ?? 0,
-        atlasHeight: record.packed?.height ?? 0,
-        // Planned RGBA capacity; allocatedBytes tracks the live shared texture.
-        atlasBytes: record.packed?.bytes ?? 0,
-        allocatedBytes: !disposed && record.target ? record.packed?.bytes ?? 0 : 0,
-        bakeCount: record.bakeCount,
-        bakeCpuMs: record.bakeCpuMs,
-        baked: Boolean(
-          !disposed && !asset.disposed && record.target && record.bakedRestores === (DEVICE.stats.restores ?? 0)
-        )
-      };
-    }
-  });
-}
+};
 
 // modules/vector-assets/quality-presets.js
 var VECTOR_ASSET_QUALITY_PRESETS = Object.freeze({
@@ -5387,51 +5857,57 @@ var VECTOR_ASSET_QUALITY_PRESETS = Object.freeze({
 });
 
 // modules/vector-assets/paint-regions.js
+var PaintRegions2 = class _PaintRegions {
+  // Regions are explicit filled shapes, independent of rig parts and expression visibility.
+  static svgPaintRegion(node) {
+    if (!node.hasAttribute(SVG_PAINT_REGION_ATTRIBUTE)) {
+      return null;
+    }
+    return VALIDATE_PAINT_REGION_NAME(node.getAttribute(SVG_PAINT_REGION_ATTRIBUTE));
+  }
+  /** Return a recoloured clone of an original SVG; never add geometry or change alpha/strokes. */
+  static applySvgPaintRegions(root, overrides) {
+    if (!root || root.nodeType !== 1 || root.localName !== "svg") {
+      throw new TypeError("An original SVG root element is required");
+    }
+    const OUTPUT = root.cloneNode(true), SHAPES = [...OUTPUT.getElementsByTagName("*")].filter((node) => _PaintRegions.svgPaintRegion(node) !== null), NAMES = [...new Set(SHAPES.map(_PaintRegions.svgPaintRegion))];
+    if (NAMES.length > MAX_PAINT_REGIONS) {
+      throw new RangeError("An SVG supports at most eight paint regions");
+    }
+    const PAINT = PACK_PAINT_REGIONS(NAMES, overrides, new Float32Array((NAMES.length + 1) * 4));
+    for (const NODE of SHAPES) {
+      if (!["path", "rect", "circle", "ellipse", "polygon", "polyline"].includes(NODE.localName)) {
+        throw new TypeError("A paint region must name an authored filled shape");
+      }
+      const STYLE = NODE.getAttribute("style") || "", INLINE_FILL = STYLE.match(/(?:^|;)\s*fill\s*:\s*([^;]+)/i)?.[1]?.trim(), FILL = INLINE_FILL ?? NODE.getAttribute("fill");
+      if (!FILL || FILL === "none" || /url\s*\(/i.test(FILL)) {
+        throw new TypeError("Paint regions require an explicit solid fill");
+      }
+    }
+    for (const NODE of SHAPES) {
+      const INDEX = NAMES.indexOf(_PaintRegions.svgPaintRegion(NODE)) + 1, AT = INDEX * 4;
+      if (!PAINT[AT + 3]) {
+        continue;
+      }
+      const COLOR = `rgb(${[0, 1, 2].map((channel) => PAINT[AT + channel] * 255).join(",")})`;
+      NODE.setAttribute("fill", COLOR);
+      const STYLE = NODE.getAttribute("style");
+      if (STYLE && /(?:^|;)\s*fill\s*:/i.test(STYLE)) {
+        NODE.setAttribute("style", STYLE.replace(/(^|;)\s*fill\s*:[^;]*/gi, "$1fill:" + COLOR));
+      }
+    }
+    return OUTPUT;
+  }
+};
+var SVG_PAINT_REGION = PaintRegions2.svgPaintRegion;
+var APPLY_SVG_PAINT_REGIONS = PaintRegions2.applySvgPaintRegions;
 var SVG_PAINT_REGION_ATTRIBUTE = "data-paint-region";
-function svgPaintRegion(node) {
-  if (!node.hasAttribute(SVG_PAINT_REGION_ATTRIBUTE)) {
-    return null;
-  }
-  return validatePaintRegionName(node.getAttribute(SVG_PAINT_REGION_ATTRIBUTE));
-}
-function applySvgPaintRegions(root, overrides) {
-  if (!root || root.nodeType !== 1 || root.localName !== "svg") {
-    throw new TypeError("An original SVG root element is required");
-  }
-  const OUTPUT = root.cloneNode(true), SHAPES = [...OUTPUT.getElementsByTagName("*")].filter((node) => svgPaintRegion(node) !== null), NAMES = [...new Set(SHAPES.map(svgPaintRegion))];
-  if (NAMES.length > MAX_PAINT_REGIONS) {
-    throw new RangeError("An SVG supports at most eight paint regions");
-  }
-  const PAINT = packPaintRegions(NAMES, overrides, new Float32Array((NAMES.length + 1) * 4));
-  for (const NODE of SHAPES) {
-    if (!["path", "rect", "circle", "ellipse", "polygon", "polyline"].includes(NODE.localName)) {
-      throw new TypeError("A paint region must name an authored filled shape");
-    }
-    const STYLE = NODE.getAttribute("style") || "", INLINE_FILL = STYLE.match(/(?:^|;)\s*fill\s*:\s*([^;]+)/i)?.[1]?.trim(), FILL = INLINE_FILL ?? NODE.getAttribute("fill");
-    if (!FILL || FILL === "none" || /url\s*\(/i.test(FILL)) {
-      throw new TypeError("Paint regions require an explicit solid fill");
-    }
-  }
-  for (const NODE of SHAPES) {
-    const INDEX = NAMES.indexOf(svgPaintRegion(NODE)) + 1, AT = INDEX * 4;
-    if (!PAINT[AT + 3]) {
-      continue;
-    }
-    const COLOR = `rgb(${[0, 1, 2].map((channel) => PAINT[AT + channel] * 255).join(",")})`;
-    NODE.setAttribute("fill", COLOR);
-    const STYLE = NODE.getAttribute("style");
-    if (STYLE && /(?:^|;)\s*fill\s*:/i.test(STYLE)) {
-      NODE.setAttribute("style", STYLE.replace(/(^|;)\s*fill\s*:[^;]*/gi, "$1fill:" + COLOR));
-    }
-  }
-  return OUTPUT;
-}
 export {
   SVG_PAINT_REGION_ATTRIBUTE,
   VECTOR_ASSET_QUALITY_PRESETS,
-  applySvgPaintRegions,
-  createVectorActor,
-  createVectorRasterAtlas,
-  createVectorSpriteAtlas,
-  holdVectorAsset
+  APPLY_SVG_PAINT_REGIONS as applySvgPaintRegions,
+  CREATE_VECTOR_ACTOR as createVectorActor,
+  CREATE_VECTOR_RASTER_ATLAS as createVectorRasterAtlas,
+  CREATE_VECTOR_SPRITE_ATLAS as createVectorSpriteAtlas,
+  HOLD_VECTOR_ASSET as holdVectorAsset
 };

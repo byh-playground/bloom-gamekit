@@ -1,28 +1,34 @@
 // modules/debug-tools/frame-metrics.js
-function names(values) {
-  if (!Array.isArray(values) || values.length > 128 || new Set(values).size !== values.length) {
-    throw new RangeError("Expected at most 128 unique metric names");
+var FrameMetricsRules = class {
+  static roundMs(value) {
+    return Math.round(value * 10) / 10;
   }
-  for (const NAME of values) {
-    if (typeof NAME !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(NAME)) {
-      throw new TypeError("Invalid metric name");
+  static roundCount(value) {
+    return Math.round(value * 100) / 100;
+  }
+  static names(values) {
+    if (!Array.isArray(values) || values.length > 128 || new Set(values).size !== values.length) {
+      throw new RangeError("Expected at most 128 unique metric names");
     }
+    for (const NAME of values) {
+      if (typeof NAME !== "string" || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(NAME)) {
+        throw new TypeError("Invalid metric name");
+      }
+    }
+    return Object.freeze(values.slice());
   }
-  return Object.freeze(values.slice());
-}
-function summary(values) {
-  const SORTED = values.slice().sort((a, b) => a - b), TOTAL = values.reduce((sum, value) => sum + value, 0), COUNT = values.length;
-  return {
-    count: COUNT,
-    total: TOTAL,
-    mean: COUNT ? TOTAL / COUNT : 0,
-    p50: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.5)] : 0,
-    p95: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.95)] : 0,
-    max: COUNT ? SORTED[COUNT - 1] : 0
-  };
-}
-var ROUND_MS = (value) => Math.round(value * 10) / 10;
-var ROUND_COUNT = (value) => Math.round(value * 100) / 100;
+  static summary(values) {
+    const SORTED = values.slice().sort((a, b) => a - b), TOTAL = values.reduce((sum, value) => sum + value, 0), COUNT = values.length;
+    return {
+      count: COUNT,
+      total: TOTAL,
+      mean: COUNT ? TOTAL / COUNT : 0,
+      p50: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.5)] : 0,
+      p95: COUNT ? SORTED[Math.floor((COUNT - 1) * 0.95)] : 0,
+      max: COUNT ? SORTED[COUNT - 1] : 0
+    };
+  }
+};
 var MEDIAN_WINDOW = 15;
 var HITCH_INFO = 4;
 var TRACE_INFO = 6;
@@ -47,8 +53,8 @@ var FrameMetrics = class {
       throw new RangeError("Invalid hitch options");
     }
     this.capacity = capacity;
-    this.stages = names(stages);
-    this.counters = names(counters);
+    this.stages = FrameMetricsRules.names(stages);
+    this.counters = FrameMetricsRules.names(counters);
     this.stageIndex = new Map(this.stages.map((name, index) => [name, index + 3]));
     this.counterIndex = new Map(this.counters.map((name, index) => [name, index + 3 + this.stages.length]));
     this.stride = 3 + this.stages.length + this.counters.length;
@@ -60,7 +66,7 @@ var FrameMetrics = class {
     this.hitchInfo = new Float64Array(hitchCapacity * HITCH_INFO);
     this.intervalWindow = new Float64Array(MEDIAN_WINDOW);
     this.medianScratch = new Float64Array(MEDIAN_WINDOW);
-    const TRACE_NAMES = names(traceCounters);
+    const TRACE_NAMES = FrameMetricsRules.names(traceCounters);
     if (!Number.isSafeInteger(traceCapacity) || traceCapacity < 0 || traceCapacity > 64 || !Number.isSafeInteger(traceBefore) || traceBefore < 0 || traceBefore > 16 || TRACE_NAMES.length > 0 && traceBefore >= capacity || !Number.isSafeInteger(traceAfter) || traceAfter < 0 || traceAfter > 120) {
       throw new RangeError("Invalid trace options");
     }
@@ -313,12 +319,12 @@ var FrameMetrics = class {
       const PARTS = [];
       for (const NAME of this.stages) {
         if (frame.stagesMs[NAME] > 0) {
-          PARTS.push(`${NAME}=${ROUND_MS(frame.stagesMs[NAME])}`);
+          PARTS.push(`${NAME}=${FrameMetricsRules.roundMs(frame.stagesMs[NAME])}`);
         }
       }
       for (const NAME of this.counters) {
         if (frame.counts[NAME] > 0) {
-          PARTS.push(`${NAME}=${ROUND_COUNT(frame.counts[NAME])}`);
+          PARTS.push(`${NAME}=${FrameMetricsRules.roundCount(frame.counts[NAME])}`);
         }
       }
       return PARTS.length ? " " + PARTS.join(" ") : "";
@@ -327,11 +333,13 @@ var FrameMetrics = class {
     ];
     for (const HITCH of limit ? this.hitches().slice(-limit) : []) {
       LINES.push(
-        `#${HITCH.sequence} t=${(HITCH.timestampMs / 1e3).toFixed(1)}s ${ROUND_MS(HITCH.intervalMs)}ms (median ${ROUND_MS(HITCH.medianMs)}) cpu=${ROUND_MS(HITCH.cpuMs)}${VALUES(HITCH)}`
+        `#${HITCH.sequence} t=${(HITCH.timestampMs / 1e3).toFixed(1)}s ${FrameMetricsRules.roundMs(HITCH.intervalMs)}ms (median ${FrameMetricsRules.roundMs(HITCH.medianMs)}) cpu=${FrameMetricsRules.roundMs(HITCH.cpuMs)}${VALUES(HITCH)}`
       );
       if (HITCH.before.length) {
         LINES.push(
-          "  before " + HITCH.before.map((frame) => `#${frame.sequence} ${ROUND_MS(frame.intervalMs)}ms${VALUES(frame)}`).join(" | ")
+          "  before " + HITCH.before.map(
+            (frame) => `#${frame.sequence} ${FrameMetricsRules.roundMs(frame.intervalMs)}ms${VALUES(frame)}`
+          ).join(" | ")
         );
       }
     }
@@ -354,7 +362,7 @@ var FrameMetrics = class {
         FRAME.offset = FIRST + row - MARK;
         FRAMES.push(FRAME);
       }
-      const INTERVALS = FRAMES.map((frame) => frame.intervalMs).filter((value) => value > 0), MEDIAN = this.traceInfo[INFO + 4] || summary(INTERVALS).p50, MAX = INTERVALS.length ? Math.max(...INTERVALS) : 0;
+      const INTERVALS = FRAMES.map((frame) => frame.intervalMs).filter((value) => value > 0), MEDIAN = this.traceInfo[INFO + 4] || FrameMetricsRules.summary(INTERVALS).p50, MAX = INTERVALS.length ? Math.max(...INTERVALS) : 0;
       RESULT.push({
         sequence: MARK,
         timestampMs: FRAMES.find((frame) => frame.offset === 0).timestampMs,
@@ -385,29 +393,29 @@ var FrameMetrics = class {
     for (const TRACE of limit ? this.traces().slice(-limit) : []) {
       const FIRST = TRACE.frames[0], FIXED = this.counters.filter(
         (name) => !RULE.counters.includes(name) && TRACE.frames.every((frame) => frame.counts[name] === FIRST.counts[name])
-      ), MARK = TRACE.frames.find((frame) => frame.offset === 0), FIXED_TEXT = FIXED.filter((name) => FIRST.counts[name] > 0).map((name) => `${name}=${ROUND_COUNT(FIRST.counts[name])}`).join(" "), STATE = [
+      ), MARK = TRACE.frames.find((frame) => frame.offset === 0), FIXED_TEXT = FIXED.filter((name) => FIRST.counts[name] > 0).map((name) => `${name}=${FrameMetricsRules.roundCount(FIRST.counts[name])}`).join(" "), STATE = [
         TRACE.marks > 1 ? ` marks=${TRACE.marks}` : "",
         TRACE.open ? ` open ${TRACE.frames.at(-1).offset}/${RULE.after}` : "",
         TRACE.gap ? " gap" : "",
         FIXED_TEXT ? ` | fixed ${FIXED_TEXT}` : ""
       ].join("");
       LINES.push(
-        `#${TRACE.sequence} ${RULE.counters.filter((name) => MARK.counts[name] > 0).join(",")} t=${(TRACE.timestampMs / 1e3).toFixed(1)}s max ${ROUND_MS(TRACE.maxIntervalMs)}ms = ${ROUND_COUNT(TRACE.maxFactor)}x median ${ROUND_MS(TRACE.medianMs)}, >=1.8x ${TRACE.doubledIntervals}${STATE}`,
+        `#${TRACE.sequence} ${RULE.counters.filter((name) => MARK.counts[name] > 0).join(",")} t=${(TRACE.timestampMs / 1e3).toFixed(1)}s max ${FrameMetricsRules.roundMs(TRACE.maxIntervalMs)}ms = ${FrameMetricsRules.roundCount(TRACE.maxFactor)}x median ${FrameMetricsRules.roundMs(TRACE.medianMs)}, >=1.8x ${TRACE.doubledIntervals}${STATE}`,
         "  " + TRACE.frames.map((frame, index) => {
           const PREVIOUS = TRACE.frames[index - 1], PARTS = [
             `${frame.offset > 0 ? "+" : ""}${frame.offset}`,
-            frame.intervalMs > 0 ? `${ROUND_MS(frame.intervalMs)}` : "gap",
-            `cpu=${ROUND_MS(frame.cpuMs)}`
+            frame.intervalMs > 0 ? `${FrameMetricsRules.roundMs(frame.intervalMs)}` : "gap",
+            `cpu=${FrameMetricsRules.roundMs(frame.cpuMs)}`
           ];
           for (const NAME of this.stages) {
             if (frame.stagesMs[NAME] > 0) {
-              PARTS.push(`${NAME}=${ROUND_MS(frame.stagesMs[NAME])}`);
+              PARTS.push(`${NAME}=${FrameMetricsRules.roundMs(frame.stagesMs[NAME])}`);
             }
           }
           for (const NAME of this.counters) {
             const VALUE = frame.counts[NAME];
             if (RULE.counters.includes(NAME) ? VALUE > 0 : !FIXED.includes(NAME) && (PREVIOUS ? VALUE !== PREVIOUS.counts[NAME] : VALUE > 0)) {
-              PARTS.push(`${NAME}=${ROUND_COUNT(frame.counts[NAME])}`);
+              PARTS.push(`${NAME}=${FrameMetricsRules.roundCount(frame.counts[NAME])}`);
             }
           }
           return PARTS.join(" ");
@@ -434,13 +442,19 @@ var FrameMetrics = class {
       lastSequence: FRAMES.at(-1)?.sequence ?? 0,
       windowMs: WINDOW_MS,
       fps: WINDOW_MS > 0 ? INTERVALS.length * 1e3 / WINDOW_MS : null,
-      intervalMs: summary(INTERVALS),
-      cpuMs: summary(FRAMES.map((frame) => frame.cpuMs)),
+      intervalMs: FrameMetricsRules.summary(INTERVALS),
+      cpuMs: FrameMetricsRules.summary(FRAMES.map((frame) => frame.cpuMs)),
       stagesMs: Object.fromEntries(
-        this.stages.map((name) => [name, summary(FRAMES.map((frame) => frame.stagesMs[name]))])
+        this.stages.map((name) => [
+          name,
+          FrameMetricsRules.summary(FRAMES.map((frame) => frame.stagesMs[name]))
+        ])
       ),
       counts: Object.fromEntries(
-        this.counters.map((name) => [name, summary(FRAMES.map((frame) => frame.counts[name]))])
+        this.counters.map((name) => [
+          name,
+          FrameMetricsRules.summary(FRAMES.map((frame) => frame.counts[name]))
+        ])
       ),
       hitchTotal: this.hitchTotal,
       hitches: this.hitches(),
@@ -452,6 +466,120 @@ var FrameMetrics = class {
 };
 
 // modules/three-kit/render-stats.js
+var RenderStatsRules = class {
+  /**
+   * 플레이 중 처음 보이는 순간에 일어날 GPU 일(셰이더 프로그램 컴파일·링크, geometry·인스턴스 버퍼·뼈 텍스처·재질 텍스처 업로드)을
+   * 로딩 때 미리 끝냅니다(DEV-032). 숨긴 객체(visible=false)를 모두 켜고 출력의 1픽셀만 열어 한 번 실제로 그린 뒤, 그 1픽셀을 지우고
+   * 상태를 되돌립니다. 숨긴 객체가 보이는 프레임은 남지 않습니다. 끝나면(오류가 나도) 숨김·`frustumCulled`·렌더러 상태를 되돌립니다.
+   *
+   * - `renderer.compile`은 프로그램만 만듭니다. 버퍼·텍스처는 실제로 그릴 때 올라가므로 컴파일 뒤에 한 번 그립니다(README "warmUp").
+   * - 기본 출력은 화면입니다. 화면 밖에서 그리는 패스에는 같은 설정의 임시 렌더 타깃을 넘겨 그 패스의 프로그램 변종을 준비합니다.
+   * - 그리기 수·삼각형 수(`renderer.info.render`)는 이 호출 전 값으로 되돌려 `RenderStats` 프레임 합계에 섞이지 않습니다.
+   * - 숨긴 것은 플레이 중 보일 것이라고 가정합니다. 숨긴 조명도 켜져 조명 수가 플레이 때와 같은 변종으로 컴파일됩니다.
+   *   화면 밖 객체도 올립니다(`frustumCulled`를 잠깐 끕니다). 인스턴스 수 0인 `InstanceLayer`도 버퍼 전체가 이때 올라갑니다.
+   * - 선택한 출력의 왼쪽 아래 1픽셀은 지운 색이 됩니다. 임시 타깃의 소유권은 호출자에게 있습니다.
+   * @param {object} renderer three.js WebGLRenderer
+   * @param {object} scene three.js Scene
+   * @param {object} camera 플레이에 쓰는 카메라
+   * @param {{ target?: object|null }} [options] 화면 밖 패스에 사용할 three.js WebGLRenderTarget
+   */
+  static warmUp(renderer, scene, camera, { target = null } = {}) {
+    const UNDO = [];
+    const RENDER = renderer.info.render;
+    const COUNTS = { calls: RENDER.calls, triangles: RENDER.triangles, points: RENDER.points, lines: RENDER.lines };
+    const TARGET = renderer.getRenderTarget();
+    const FACE = renderer.getActiveCubeFace();
+    const LEVEL = renderer.getActiveMipmapLevel();
+    const SCISSOR = renderer.getScissor({
+      x: 0,
+      y: 0,
+      z: 0,
+      w: 0,
+      copy(box) {
+        [this.x, this.y, this.z, this.w] = [box.x, box.y, box.z, box.w];
+        return this;
+      }
+    });
+    const SCISSOR_TEST = renderer.getScissorTest();
+    const TARGET_SCISSOR = target?.scissor.clone();
+    const TARGET_TEST = target?.scissorTest;
+    const SHADOW_NEEDS_UPDATE = renderer.shadowMap.needsUpdate;
+    try {
+      scene.traverse((object) => {
+        if (!object.visible) {
+          object.visible = true;
+          UNDO.push(() => object.visible = false);
+        }
+        if (object.frustumCulled) {
+          object.frustumCulled = false;
+          UNDO.push(() => object.frustumCulled = true);
+        }
+      });
+      camera.updateMatrixWorld();
+      if (target) {
+        target.scissor.set(target.viewport.x, target.viewport.y, 1, 1);
+        target.scissorTest = true;
+      }
+      renderer.setRenderTarget(target);
+      if (!target) {
+        renderer.setScissor(0, 0, 1, 1);
+        renderer.setScissorTest(true);
+      }
+      renderer.compile(scene, camera);
+      renderer.render(scene, camera);
+      renderer.clear();
+    } finally {
+      if (target) {
+        target.scissor.copy(TARGET_SCISSOR);
+        target.scissorTest = TARGET_TEST;
+      }
+      renderer.setScissor(SCISSOR.x, SCISSOR.y, SCISSOR.z, SCISSOR.w);
+      renderer.setScissorTest(SCISSOR_TEST);
+      renderer.setRenderTarget(TARGET, FACE, LEVEL);
+      renderer.shadowMap.needsUpdate = SHADOW_NEEDS_UPDATE;
+      Object.assign(RENDER, COUNTS);
+      for (const RESTORE of UNDO) {
+        RESTORE();
+      }
+    }
+  }
+  /**
+   * 지금까지 제출한 WebGL2 명령의 완료를 메인 스레드를 막지 않고 확인합니다.
+   * @param {object} renderer three.js WebGLRenderer
+   * @param {{ timeoutMs?: number }} [options] 최대 대기 시간(기본 2000ms)
+   * @returns {Promise<boolean>} 완료를 확인하면 true, 미지원·컨텍스트 손실·실패·시간 초과는 false
+   */
+  static async waitForGpu(renderer, { timeoutMs = 2e3 } = {}) {
+    const GL = renderer?.getContext?.();
+    if (!GL?.fenceSync || !GL.clientWaitSync || !GL.deleteSync || !GL.flush || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || GL.isContextLost?.()) {
+      return false;
+    }
+    const SYNC = GL.fenceSync(GL.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!SYNC) {
+      return false;
+    }
+    try {
+      const DEADLINE = performance.now() + timeoutMs;
+      GL.flush();
+      while (!GL.isContextLost?.()) {
+        const STATUS = GL.clientWaitSync(SYNC, 0, 0);
+        if (STATUS !== GL.TIMEOUT_EXPIRED) {
+          return STATUS === GL.ALREADY_SIGNALED || STATUS === GL.CONDITION_SATISFIED;
+        }
+        const REMAINING = DEADLINE - performance.now();
+        if (REMAINING <= 0) {
+          return false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, Math.min(8, REMAINING)));
+      }
+      return false;
+    } finally {
+      GL.deleteSync(SYNC);
+    }
+  }
+};
+var WARM_UP = RenderStatsRules.warmUp;
+var WAIT_FOR_GPU = RenderStatsRules.waitForGpu;
 var COUNTERS = ["drawCalls", "triangles", "programs", "textures"];
 var RenderStats = class {
   /**
@@ -497,169 +625,110 @@ var RenderStats = class {
     return `render frames=${SNAPSHOT.retainedFrames} fps=${ROUND(SNAPSHOT.fps ?? 0)} intervalMs p50=${ROUND(INTERVAL.p50)} p95=${ROUND(INTERVAL.p95)} max=${ROUND(INTERVAL.max)} drawCalls mean=${Math.round(DRAWS.mean)} max=${DRAWS.max} triangles max=${TRIANGLES.max} programs=${PROGRAMS.max} textures=${TEXTURES.max}`;
   }
 };
-function warmUp(renderer, scene, camera, { target = null } = {}) {
-  const UNDO = [];
-  const RENDER = renderer.info.render;
-  const COUNTS = { calls: RENDER.calls, triangles: RENDER.triangles, points: RENDER.points, lines: RENDER.lines };
-  const TARGET = renderer.getRenderTarget();
-  const FACE = renderer.getActiveCubeFace();
-  const LEVEL = renderer.getActiveMipmapLevel();
-  const SCISSOR = renderer.getScissor({
-    x: 0,
-    y: 0,
-    z: 0,
-    w: 0,
-    copy(box) {
-      [this.x, this.y, this.z, this.w] = [box.x, box.y, box.z, box.w];
-      return this;
-    }
-  });
-  const SCISSOR_TEST = renderer.getScissorTest();
-  const TARGET_SCISSOR = target?.scissor.clone();
-  const TARGET_TEST = target?.scissorTest;
-  const SHADOW_NEEDS_UPDATE = renderer.shadowMap.needsUpdate;
-  try {
-    scene.traverse((object) => {
-      if (!object.visible) {
-        object.visible = true;
-        UNDO.push(() => object.visible = false);
-      }
-      if (object.frustumCulled) {
-        object.frustumCulled = false;
-        UNDO.push(() => object.frustumCulled = true);
-      }
-    });
-    camera.updateMatrixWorld();
-    if (target) {
-      target.scissor.set(target.viewport.x, target.viewport.y, 1, 1);
-      target.scissorTest = true;
-    }
-    renderer.setRenderTarget(target);
-    if (!target) {
-      renderer.setScissor(0, 0, 1, 1);
-      renderer.setScissorTest(true);
-    }
-    renderer.compile(scene, camera);
-    renderer.render(scene, camera);
-    renderer.clear();
-  } finally {
-    if (target) {
-      target.scissor.copy(TARGET_SCISSOR);
-      target.scissorTest = TARGET_TEST;
-    }
-    renderer.setScissor(SCISSOR.x, SCISSOR.y, SCISSOR.z, SCISSOR.w);
-    renderer.setScissorTest(SCISSOR_TEST);
-    renderer.setRenderTarget(TARGET, FACE, LEVEL);
-    renderer.shadowMap.needsUpdate = SHADOW_NEEDS_UPDATE;
-    Object.assign(RENDER, COUNTS);
-    for (const RESTORE of UNDO) {
-      RESTORE();
-    }
-  }
-}
-async function waitForGpu(renderer, { timeoutMs = 2e3 } = {}) {
-  const GL = renderer?.getContext?.();
-  if (!GL?.fenceSync || !GL.clientWaitSync || !GL.deleteSync || !GL.flush || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || GL.isContextLost?.()) {
-    return false;
-  }
-  const SYNC = GL.fenceSync(GL.SYNC_GPU_COMMANDS_COMPLETE, 0);
-  if (!SYNC) {
-    return false;
-  }
-  try {
-    const DEADLINE = performance.now() + timeoutMs;
-    GL.flush();
-    while (!GL.isContextLost?.()) {
-      const STATUS = GL.clientWaitSync(SYNC, 0, 0);
-      if (STATUS !== GL.TIMEOUT_EXPIRED) {
-        return STATUS === GL.ALREADY_SIGNALED || STATUS === GL.CONDITION_SATISFIED;
-      }
-      const REMAINING = DEADLINE - performance.now();
-      if (REMAINING <= 0) {
-        return false;
-      }
-      await new Promise((resolve) => setTimeout(resolve, Math.min(8, REMAINING)));
-    }
-    return false;
-  } finally {
-    GL.deleteSync(SYNC);
-  }
-}
 
 // modules/three-kit/shader-chunk.js
-var CHECKED_REVISIONS = "r170·r180·r186";
-function replaceShaderChunk(source, target, replacement) {
-  if (typeof source !== "string" || !source.includes(target)) {
-    throw new Error(
-      `three-kit: 셰이더에 주입 대상 "${target}"이 없습니다. three.js revision을 확인하세요(확인한 revision: ${CHECKED_REVISIONS}).`
-    );
+var ShaderChunk = class {
+  /**
+   * source에서 target(처음 한 번)을 replacement로 바꿉니다. target이 없으면 오류를 냅니다.
+   * @param {string} source onBeforeCompile이 받은 shader.vertexShader 또는 shader.fragmentShader
+   * @param {string} target 바꿀 문자열(예: '#include <begin_vertex>')
+   * @param {string} replacement 대신 넣을 문자열. target을 남기려면 replacement 안에 target을 다시 씁니다.
+   * @returns {string}
+   */
+  static replaceShaderChunk(source, target, replacement) {
+    if (typeof source !== "string" || !source.includes(target)) {
+      throw new Error(
+        `three-kit: 셰이더에 주입 대상 "${target}"이 없습니다. three.js revision을 확인하세요(확인한 revision: ${CHECKED_REVISIONS}).`
+      );
+    }
+    return source.replace(target, () => replacement);
   }
-  return source.replace(target, () => replacement);
-}
+};
+var REPLACE_SHADER_CHUNK = ShaderChunk.replaceShaderChunk;
+var CHECKED_REVISIONS = "r170·r180·r186";
 
 // modules/three-kit/instance-layer.js
-function injectInstanceData(shader, shaped) {
-  shader.vertexShader = replaceShaderChunk(
-    replaceShaderChunk(
-      shader.vertexShader,
-      "void main() {",
-      `attribute float instanceOpacity;
+var InstanceLayerRules = class {
+  /**
+   * 인스턴스마다 다른 투명도(instanceOpacity)를 알파에 곱하고, 모양 합본이면 인스턴스의 모양(instanceShape)이 아닌 정점을 한 점으로 접습니다.
+   * three.js `InstancedMesh`에는 인스턴스 색(instanceColor)만 있고 인스턴스 투명도·모양 고르기가 없어서 이 두 가지만 기본 재질 셰이더에 더합니다.
+   */
+  static injectInstanceData(shader, shaped) {
+    shader.vertexShader = REPLACE_SHADER_CHUNK(
+      REPLACE_SHADER_CHUNK(
+        shader.vertexShader,
+        "void main() {",
+        `attribute float instanceOpacity;
 varying float vInstanceOpacity;
 ${shaped ? "attribute float aShape;\nattribute float instanceShape;\n" : ""}void main() {`
-    ),
-    "#include <begin_vertex>",
-    `#include <begin_vertex>
+      ),
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
     vInstanceOpacity = instanceOpacity;${shaped ? "\n    if (abs(aShape - instanceShape) > 0.5) transformed = vec3(0.0);" : ""}`
-  );
-  shader.fragmentShader = replaceShaderChunk(
-    replaceShaderChunk(shader.fragmentShader, "void main() {", "varying float vInstanceOpacity;\nvoid main() {"),
-    "vec4 diffuseColor = vec4( diffuse, opacity );",
-    "vec4 diffuseColor = vec4( diffuse, opacity * vInstanceOpacity );"
-  );
-}
-function injectInstanceEmissive(shader) {
-  const VARYING = "varying vec3 vInstanceEmissive;\n";
-  shader.vertexShader = replaceShaderChunk(
-    replaceShaderChunk(
-      shader.vertexShader,
-      "void main() {",
-      `attribute vec3 instanceEmissive;
+    );
+    shader.fragmentShader = REPLACE_SHADER_CHUNK(
+      REPLACE_SHADER_CHUNK(
+        shader.fragmentShader,
+        "void main() {",
+        "varying float vInstanceOpacity;\nvoid main() {"
+      ),
+      "vec4 diffuseColor = vec4( diffuse, opacity );",
+      "vec4 diffuseColor = vec4( diffuse, opacity * vInstanceOpacity );"
+    );
+  }
+  /** 인스턴스의 선형 발광 값을 재질의 발광 입력으로 써서 기존 emissiveMap과 조명 경로를 유지합니다. */
+  static injectInstanceEmissive(shader) {
+    const VARYING = "varying vec3 vInstanceEmissive;\n";
+    shader.vertexShader = REPLACE_SHADER_CHUNK(
+      REPLACE_SHADER_CHUNK(
+        shader.vertexShader,
+        "void main() {",
+        `attribute vec3 instanceEmissive;
 ${VARYING}void main() {`
-    ),
-    "#include <begin_vertex>",
-    "#include <begin_vertex>\n    vInstanceEmissive = instanceEmissive;"
-  );
-  shader.fragmentShader = replaceShaderChunk(
-    replaceShaderChunk(shader.fragmentShader, "void main() {", `${VARYING}void main() {`),
-    "vec3 totalEmissiveRadiance = emissive;",
-    "vec3 totalEmissiveRadiance = vInstanceEmissive;"
-  );
-}
-function mergeShapes(three, geometries) {
-  const POSITIONS = [], INDICES = [], SHAPE_OF = [], SHAPES = {};
-  Object.keys(geometries).forEach((name, shape) => {
-    const GEOMETRY = geometries[name], POSITION = GEOMETRY.getAttribute("position"), BASE = POSITIONS.length / 3;
-    SHAPES[name] = shape;
-    for (let i = 0; i < POSITION.count; i++) {
-      POSITIONS.push(POSITION.getX(i), POSITION.getY(i), POSITION.getZ(i));
-      SHAPE_OF.push(shape);
-    }
-    if (GEOMETRY.index) {
-      for (let i = 0; i < GEOMETRY.index.count; i++) {
-        INDICES.push(BASE + GEOMETRY.index.getX(i));
-      }
-    } else {
+      ),
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\n    vInstanceEmissive = instanceEmissive;"
+    );
+    shader.fragmentShader = REPLACE_SHADER_CHUNK(
+      REPLACE_SHADER_CHUNK(shader.fragmentShader, "void main() {", `${VARYING}void main() {`),
+      "vec3 totalEmissiveRadiance = emissive;",
+      "vec3 totalEmissiveRadiance = vInstanceEmissive;"
+    );
+  }
+  /**
+   * 모양 여러 개를 한 geometry로 합칩니다(위치만). 정점마다 모양 번호(aShape)를 붙입니다.
+   * 이 geometry로 만든 InstanceLayer는 add()의 shape 인자로 인스턴스마다 모양을 고르고, 모양이 몇 개든 1 draw입니다.
+   * @param {object} three three.js 네임스페이스
+   * @param {Record<string, object>} geometries 이름 → BufferGeometry. 입력은 바꾸지도 해제하지도 않습니다.
+   * @returns {{ geometry: object, shapes: Record<string, number> }} shapes[이름]은 add()에 넘기는 모양 번호입니다.
+   */
+  static mergeShapes(three, geometries) {
+    const POSITIONS = [], INDICES = [], SHAPE_OF = [], SHAPES = {};
+    Object.keys(geometries).forEach((name, shape) => {
+      const GEOMETRY = geometries[name], POSITION = GEOMETRY.getAttribute("position"), BASE = POSITIONS.length / 3;
+      SHAPES[name] = shape;
       for (let i = 0; i < POSITION.count; i++) {
-        INDICES.push(BASE + i);
+        POSITIONS.push(POSITION.getX(i), POSITION.getY(i), POSITION.getZ(i));
+        SHAPE_OF.push(shape);
       }
-    }
-  });
-  const MERGED = new three.BufferGeometry();
-  MERGED.setAttribute("position", new three.Float32BufferAttribute(POSITIONS, 3));
-  MERGED.setAttribute("aShape", new three.Float32BufferAttribute(SHAPE_OF, 1));
-  MERGED.setIndex(INDICES);
-  return { geometry: MERGED, shapes: SHAPES };
-}
+      if (GEOMETRY.index) {
+        for (let i = 0; i < GEOMETRY.index.count; i++) {
+          INDICES.push(BASE + GEOMETRY.index.getX(i));
+        }
+      } else {
+        for (let i = 0; i < POSITION.count; i++) {
+          INDICES.push(BASE + i);
+        }
+      }
+    });
+    const MERGED = new three.BufferGeometry();
+    MERGED.setAttribute("position", new three.Float32BufferAttribute(POSITIONS, 3));
+    MERGED.setAttribute("aShape", new three.Float32BufferAttribute(SHAPE_OF, 1));
+    MERGED.setIndex(INDICES);
+    return { geometry: MERGED, shapes: SHAPES };
+  }
+};
+var MERGE_SHAPES = InstanceLayerRules.mergeShapes;
 var InstanceLayer = class {
   /**
    * @param {object} three three.js 네임스페이스
@@ -714,9 +783,9 @@ var InstanceLayer = class {
     const BASE_KEY = material ? `:material:${material.customProgramCacheKey()}:${instanceEmissive}` : "";
     MATERIAL.onBeforeCompile = (shader, renderer) => {
       BASE_COMPILE?.call(MATERIAL, shader, renderer);
-      injectInstanceData(shader, SHAPED);
+      InstanceLayerRules.injectInstanceData(shader, SHAPED);
       if (instanceEmissive) {
-        injectInstanceEmissive(shader);
+        InstanceLayerRules.injectInstanceEmissive(shader);
       }
       extend?.inject(shader);
     };
@@ -816,6 +885,24 @@ var InstanceLayer = class {
 };
 
 // modules/three-kit/mesh-batch.js
+var MeshBatchRules = class {
+  static supported(three, material) {
+    return material?.type === "MeshStandardMaterial" && !material.transparent && material.opacity === 1 && !material.alphaTest && !material.alphaHash && !material.wireframe && !material.stencilWrite && !material.polygonOffset && !material.clippingPlanes?.length && material.blending === three.NormalBlending && material.onBeforeCompile === three.Material.prototype.onBeforeCompile;
+  }
+  static visibilityIn(node, parent) {
+    let visible = true;
+    for (let current = node; current; current = current.parent) {
+      visible &&= current.visible;
+      if (current === parent) {
+        return visible ? 1 : 0;
+      }
+      if (current.isGroup && current.renderOrder !== 0) {
+        return -1;
+      }
+    }
+    return -1;
+  }
+};
 var MATERIAL_FIELDS = [
   "map",
   "normalMap",
@@ -851,22 +938,6 @@ var MATERIAL_FIELDS = [
   "premultipliedAlpha",
   "alphaToCoverage"
 ];
-function supported(three, material) {
-  return material?.type === "MeshStandardMaterial" && !material.transparent && material.opacity === 1 && !material.alphaTest && !material.alphaHash && !material.wireframe && !material.stencilWrite && !material.polygonOffset && !material.clippingPlanes?.length && material.blending === three.NormalBlending && material.onBeforeCompile === three.Material.prototype.onBeforeCompile;
-}
-function visibilityIn(node, parent) {
-  let visible = true;
-  for (let current = node; current; current = current.parent) {
-    visible &&= current.visible;
-    if (current === parent) {
-      return visible ? 1 : 0;
-    }
-    if (current.isGroup && current.renderOrder !== 0) {
-      return -1;
-    }
-  }
-  return -1;
-}
 var MeshBatch = class {
   #groups = /* @__PURE__ */ new Set();
   #entries = /* @__PURE__ */ new Map();
@@ -892,7 +963,7 @@ var MeshBatch = class {
       return this.#skip("mesh");
     }
     const SOURCE = mesh.material;
-    if (!supported(THREE, SOURCE) || !supported(THREE, material)) {
+    if (!MeshBatchRules.supported(THREE, SOURCE) || !MeshBatchRules.supported(THREE, material)) {
       return this.#skip("material");
     }
     if (material !== SOURCE && (!SOURCE.normalScale.equals(material.normalScale) || !MATERIAL_FIELDS.every((key) => SOURCE[key] === material[key]))) {
@@ -997,7 +1068,7 @@ var MeshBatch = class {
       VISIBLE.length = 0;
       for (const ENTRY of GROUP.entries) {
         const { mesh: MESH, matrix: MATRIX, color: COLOR, glow: GLOW } = ENTRY;
-        const VISIBILITY = visibilityIn(MESH, this.parent);
+        const VISIBILITY = MeshBatchRules.visibilityIn(MESH, this.parent);
         MESH.layers.mask = VISIBILITY < 0 ? GROUP.mask : 0;
         const MATERIAL = MESH.material;
         if (!MATERIAL.visible || VISIBILITY !== 1) {
@@ -1049,9 +1120,11 @@ var MeshBatch = class {
 };
 
 // modules/three-kit/ordered-mesh-batch.js
-function compare(a, b) {
-  return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || b.z - a.z || a.id - b.id;
-}
+var OrderedMeshBatchRules = class {
+  static compare(a, b) {
+    return a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || b.z - a.z || a.id - b.id;
+  }
+};
 var OrderedMeshBatch = class {
   #entries = /* @__PURE__ */ new Map();
   #groups = [];
@@ -1068,7 +1141,7 @@ var OrderedMeshBatch = class {
     this.center = new three.Vector3();
     this.glow = new three.Color();
     renderer.setTransparentSort(
-      (a, b) => compare(this.#proxyKeys.get(a.object) ?? a, this.#proxyKeys.get(b.object) ?? b)
+      (a, b) => OrderedMeshBatchRules.compare(this.#proxyKeys.get(a.object) ?? a, this.#proxyKeys.get(b.object) ?? b)
     );
   }
   register(mesh, material = mesh.material) {
@@ -1205,7 +1278,7 @@ var OrderedMeshBatch = class {
       return;
     }
     this.inverse.copy(this.scene.matrixWorld).invert();
-    ITEMS.sort(compare);
+    ITEMS.sort(OrderedMeshBatchRules.compare);
     for (let i = 0; i < ITEMS.length; ) {
       const FIRST = ITEMS[i];
       let end = i + 1;
@@ -1238,6 +1311,13 @@ var OrderedMeshBatch = class {
 };
 
 // modules/three-kit/rigid-batch.js
+var RigidBatchRules = class {
+  static requireSkin(geometry) {
+    if (!geometry.getAttribute("skinIndex") || !geometry.getAttribute("skinWeight")) {
+      throw new Error("RigidBatch: geometry에 물체 번호(skinIndex·skinWeight)가 없습니다");
+    }
+  }
+};
 var MAIN = "void main() {";
 var SKIN_BASE = "#include <skinbase_vertex>";
 var EMISSIVE = "vec3 totalEmissiveRadiance = emissive;";
@@ -1270,7 +1350,7 @@ var RigidBatch = class {
    */
   mesh(geometry, material) {
     const T = this.three;
-    requireSkin(geometry);
+    RigidBatchRules.requireSkin(geometry);
     if (!this.skeleton) {
       this.skeleton = new T.Skeleton(
         this.bones,
@@ -1286,7 +1366,7 @@ var RigidBatch = class {
   }
   /** 메시의 geometry를 바꿉니다(이전 것은 해제). 뼈와 재질은 그대로입니다. */
   setGeometry(mesh, geometry) {
-    requireSkin(geometry);
+    RigidBatchRules.requireSkin(geometry);
     mesh.geometry.dispose();
     mesh.geometry = geometry;
     mesh.boundingBox = mesh.boundingSphere = null;
@@ -1301,8 +1381,8 @@ var RigidBatch = class {
         throw new Error("RigidBatch: mesh()를 만들기 전에는 그릴 수 없습니다");
       }
       shader.uniforms.rigidGlow = { value: this.glowValues };
-      shader.vertexShader = replaceShaderChunk(
-        replaceShaderChunk(
+      shader.vertexShader = REPLACE_SHADER_CHUNK(
+        REPLACE_SHADER_CHUNK(
           shader.vertexShader,
           MAIN,
           `uniform vec4 rigidGlow[${this.glowValues.length / 4}];
@@ -1314,8 +1394,8 @@ ${MAIN}`
 	int rigidBody = int(skinIndex.x);
 	vRigidGlow = rigidGlow[rigidBody / 4][rigidBody % 4];`
       );
-      shader.fragmentShader = replaceShaderChunk(
-        replaceShaderChunk(shader.fragmentShader, MAIN, `varying float vRigidGlow;
+      shader.fragmentShader = REPLACE_SHADER_CHUNK(
+        REPLACE_SHADER_CHUNK(shader.fragmentShader, MAIN, `varying float vRigidGlow;
 ${MAIN}`),
         EMISSIVE,
         "vec3 totalEmissiveRadiance = emissive + vec3(vRigidGlow);"
@@ -1339,92 +1419,111 @@ ${MAIN}`),
     this.root.removeFromParent();
   }
 };
-function requireSkin(geometry) {
-  if (!geometry.getAttribute("skinIndex") || !geometry.getAttribute("skinWeight")) {
-    throw new Error("RigidBatch: geometry에 물체 번호(skinIndex·skinWeight)가 없습니다");
-  }
-}
 
 // modules/three-kit/merge-geometry.js
-function mergeColored(three, parts) {
-  let vertexCount = 0, indexCount = 0;
-  for (const { geometry: GEOMETRY } of parts) {
-    const COUNT = GEOMETRY.getAttribute("position").count;
-    vertexCount += COUNT;
-    indexCount += GEOMETRY.index ? GEOMETRY.index.count : COUNT;
-  }
-  const POSITIONS = new Float32Array(vertexCount * 3), NORMALS = new Float32Array(vertexCount * 3), COLORS = new Float32Array(vertexCount * 3), INDICES = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount), SKINNED = optional(parts, "body"), SKIN_INDEX = SKINNED ? new Uint16Array(vertexCount * 4) : null, SKIN_WEIGHT = SKINNED ? new Float32Array(vertexCount * 4) : null, UVS = optional(parts, "uvRect") ? new Float32Array(vertexCount * 2) : null;
-  const POINT = new three.Vector3(), NORMAL_MATRIX = new three.Matrix3(), PAINT = new three.Color();
-  let vertexOffset = 0, indexOffset = 0;
-  for (const { geometry: GEOMETRY, color: COLOR = 16777215, matrix: MATRIX, body: BODY, uvRect: UV_RECT } of parts) {
-    const POSITION = GEOMETRY.getAttribute("position"), NORMAL = GEOMETRY.getAttribute("normal"), UV = GEOMETRY.getAttribute("uv"), COUNT = POSITION.count;
-    PAINT.set(COLOR);
-    if (MATRIX) {
-      NORMAL_MATRIX.getNormalMatrix(MATRIX);
+var MergeGeometry = class _MergeGeometry {
+  /**
+   * 같은 재질로 그릴 도형 여럿을 정점 색을 가진 geometry 하나로 합칩니다(1 draw).
+   * 도형마다 변환(위치·회전·크기·부모 행렬)과 색을 받아 정점에 굽습니다. 색은 정점 색(color 속성)이므로 재질은 vertexColors 하나면 됩니다.
+   * 정점 색은 재질 색과 같은 작업 색 공간(선형) 값이라 같은 hex를 재질 색으로 쓸 때와 화면이 같습니다.
+   * three.js addon(BufferGeometryUtils)을 쓰지 않고 position·normal·color·index만 직접 합칩니다.
+   * 선택 속성: 도형에 body(물체 번호)가 있으면 skinIndex·skinWeight를 달아 RigidBatch의 뼈 하나에 묶고,
+   * uvRect가 있으면 원래 uv를 그 사각형(아틀라스 칸)으로 옮겨 uv를 만듭니다. 한 도형이라도 쓰면 모든 도형이 가져야 합니다.
+   *
+   * @param {object} three three.js 네임스페이스
+   * @param {{ geometry: object, color?: number|object, matrix?: object, body?: number|Function, uvRect?: number[] }[]} parts
+   *   geometry는 position(+normal)을 가진 BufferGeometry, color는 hex 또는 THREE.Color(기본 흰색), matrix는 THREE.Matrix4(기본 단위 행렬),
+   *   body는 물체 번호 또는 (변환 전 도형 좌표 Vector3) => 물체 번호(정점마다 다른 뼈), uvRect는 [u0, v0, du, dv]
+   * @returns {object} position·normal·color(+skinIndex·skinWeight, +uv) 속성과 index를 가진 BufferGeometry. 입력 geometry는 바꾸지도 해제하지도 않습니다.
+   */
+  static mergeColored(three, parts) {
+    let vertexCount = 0, indexCount = 0;
+    for (const { geometry: GEOMETRY } of parts) {
+      const COUNT = GEOMETRY.getAttribute("position").count;
+      vertexCount += COUNT;
+      indexCount += GEOMETRY.index ? GEOMETRY.index.count : COUNT;
     }
-    for (let i = 0; i < COUNT; i++) {
-      const AT = (vertexOffset + i) * 3;
-      POINT.fromBufferAttribute(POSITION, i);
-      if (SKINNED) {
-        SKIN_INDEX[(vertexOffset + i) * 4] = typeof BODY === "function" ? BODY(POINT) : BODY;
-        SKIN_WEIGHT[(vertexOffset + i) * 4] = 1;
-      }
-      if (UVS) {
-        UVS[(vertexOffset + i) * 2] = UV_RECT[0] + UV.getX(i) * UV_RECT[2];
-        UVS[(vertexOffset + i) * 2 + 1] = UV_RECT[1] + UV.getY(i) * UV_RECT[3];
-      }
+    const POSITIONS = new Float32Array(vertexCount * 3), NORMALS = new Float32Array(vertexCount * 3), COLORS = new Float32Array(vertexCount * 3), INDICES = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount), SKINNED = _MergeGeometry.optional(parts, "body"), SKIN_INDEX = SKINNED ? new Uint16Array(vertexCount * 4) : null, SKIN_WEIGHT = SKINNED ? new Float32Array(vertexCount * 4) : null, UVS = _MergeGeometry.optional(parts, "uvRect") ? new Float32Array(vertexCount * 2) : null;
+    const POINT = new three.Vector3(), NORMAL_MATRIX = new three.Matrix3(), PAINT = new three.Color();
+    let vertexOffset = 0, indexOffset = 0;
+    for (const {
+      geometry: GEOMETRY,
+      color: COLOR = 16777215,
+      matrix: MATRIX,
+      body: BODY,
+      uvRect: UV_RECT
+    } of parts) {
+      const POSITION = GEOMETRY.getAttribute("position"), NORMAL = GEOMETRY.getAttribute("normal"), UV = GEOMETRY.getAttribute("uv"), COUNT = POSITION.count;
+      PAINT.set(COLOR);
       if (MATRIX) {
-        POINT.applyMatrix4(MATRIX);
+        NORMAL_MATRIX.getNormalMatrix(MATRIX);
       }
-      POSITIONS[AT] = POINT.x;
-      POSITIONS[AT + 1] = POINT.y;
-      POSITIONS[AT + 2] = POINT.z;
-      if (NORMAL) {
-        POINT.fromBufferAttribute(NORMAL, i);
-        if (MATRIX) {
-          POINT.applyMatrix3(NORMAL_MATRIX).normalize();
+      for (let i = 0; i < COUNT; i++) {
+        const AT = (vertexOffset + i) * 3;
+        POINT.fromBufferAttribute(POSITION, i);
+        if (SKINNED) {
+          SKIN_INDEX[(vertexOffset + i) * 4] = typeof BODY === "function" ? BODY(POINT) : BODY;
+          SKIN_WEIGHT[(vertexOffset + i) * 4] = 1;
         }
-        NORMALS[AT] = POINT.x;
-        NORMALS[AT + 1] = POINT.y;
-        NORMALS[AT + 2] = POINT.z;
+        if (UVS) {
+          UVS[(vertexOffset + i) * 2] = UV_RECT[0] + UV.getX(i) * UV_RECT[2];
+          UVS[(vertexOffset + i) * 2 + 1] = UV_RECT[1] + UV.getY(i) * UV_RECT[3];
+        }
+        if (MATRIX) {
+          POINT.applyMatrix4(MATRIX);
+        }
+        POSITIONS[AT] = POINT.x;
+        POSITIONS[AT + 1] = POINT.y;
+        POSITIONS[AT + 2] = POINT.z;
+        if (NORMAL) {
+          POINT.fromBufferAttribute(NORMAL, i);
+          if (MATRIX) {
+            POINT.applyMatrix3(NORMAL_MATRIX).normalize();
+          }
+          NORMALS[AT] = POINT.x;
+          NORMALS[AT + 1] = POINT.y;
+          NORMALS[AT + 2] = POINT.z;
+        }
+        COLORS[AT] = PAINT.r;
+        COLORS[AT + 1] = PAINT.g;
+        COLORS[AT + 2] = PAINT.b;
       }
-      COLORS[AT] = PAINT.r;
-      COLORS[AT + 1] = PAINT.g;
-      COLORS[AT + 2] = PAINT.b;
+      const MIRRORED = MATRIX ? MATRIX.determinant() < 0 : false, INDEX = GEOMETRY.index, TOTAL = INDEX ? INDEX.count : COUNT;
+      for (let i = 0; i < TOTAL; i += 3) {
+        const A = INDEX ? INDEX.getX(i) : i, B = INDEX ? INDEX.getX(i + 1) : i + 1, C = INDEX ? INDEX.getX(i + 2) : i + 2;
+        INDICES[indexOffset + i] = vertexOffset + A;
+        INDICES[indexOffset + i + 1] = vertexOffset + (MIRRORED ? C : B);
+        INDICES[indexOffset + i + 2] = vertexOffset + (MIRRORED ? B : C);
+      }
+      vertexOffset += COUNT;
+      indexOffset += TOTAL;
     }
-    const MIRRORED = MATRIX ? MATRIX.determinant() < 0 : false, INDEX = GEOMETRY.index, TOTAL = INDEX ? INDEX.count : COUNT;
-    for (let i = 0; i < TOTAL; i += 3) {
-      const A = INDEX ? INDEX.getX(i) : i, B = INDEX ? INDEX.getX(i + 1) : i + 1, C = INDEX ? INDEX.getX(i + 2) : i + 2;
-      INDICES[indexOffset + i] = vertexOffset + A;
-      INDICES[indexOffset + i + 1] = vertexOffset + (MIRRORED ? C : B);
-      INDICES[indexOffset + i + 2] = vertexOffset + (MIRRORED ? B : C);
+    const MERGED = new three.BufferGeometry();
+    MERGED.setAttribute("position", new three.BufferAttribute(POSITIONS, 3));
+    MERGED.setAttribute("normal", new three.BufferAttribute(NORMALS, 3));
+    MERGED.setAttribute("color", new three.BufferAttribute(COLORS, 3));
+    if (SKINNED) {
+      MERGED.setAttribute("skinIndex", new three.BufferAttribute(SKIN_INDEX, 4));
+      MERGED.setAttribute("skinWeight", new three.BufferAttribute(SKIN_WEIGHT, 4));
     }
-    vertexOffset += COUNT;
-    indexOffset += TOTAL;
+    if (UVS) {
+      MERGED.setAttribute("uv", new three.BufferAttribute(UVS, 2));
+    }
+    MERGED.setIndex(new three.BufferAttribute(INDICES, 1));
+    MERGED.computeBoundingBox();
+    MERGED.computeBoundingSphere();
+    return MERGED;
   }
-  const MERGED = new three.BufferGeometry();
-  MERGED.setAttribute("position", new three.BufferAttribute(POSITIONS, 3));
-  MERGED.setAttribute("normal", new three.BufferAttribute(NORMALS, 3));
-  MERGED.setAttribute("color", new three.BufferAttribute(COLORS, 3));
-  if (SKINNED) {
-    MERGED.setAttribute("skinIndex", new three.BufferAttribute(SKIN_INDEX, 4));
-    MERGED.setAttribute("skinWeight", new three.BufferAttribute(SKIN_WEIGHT, 4));
+  /** 선택 속성 key를 쓰는 도형이 있는지. 일부만 쓰면 빠진 정점이 엉뚱한 값을 갖게 되므로 오류를 냅니다. */
+  static optional(parts, key) {
+    const COUNT = parts.filter((part) => part[key] !== void 0).length;
+    if (COUNT > 0 && COUNT < parts.length) {
+      throw new Error(`mergeColored: ${key}가 일부 도형에만 있습니다(${COUNT}/${parts.length})`);
+    }
+    return COUNT > 0;
   }
-  if (UVS) {
-    MERGED.setAttribute("uv", new three.BufferAttribute(UVS, 2));
-  }
-  MERGED.setIndex(new three.BufferAttribute(INDICES, 1));
-  MERGED.computeBoundingBox();
-  MERGED.computeBoundingSphere();
-  return MERGED;
-}
-function optional(parts, key) {
-  const COUNT = parts.filter((part) => part[key] !== void 0).length;
-  if (COUNT > 0 && COUNT < parts.length) {
-    throw new Error(`mergeColored: ${key}가 일부 도형에만 있습니다(${COUNT}/${parts.length})`);
-  }
-  return COUNT > 0;
-}
+};
+var MERGE_COLORED = MergeGeometry.mergeColored;
 var PartList = class {
   /** @param {object} three three.js 네임스페이스 */
   constructor(three) {
@@ -1476,7 +1575,7 @@ var PartList = class {
   }
   /** 합친 geometry를 돌려주고 임시 geometry를 해제합니다. 목록은 비워 다시 쓸 수 있습니다. */
   build() {
-    const MERGED = mergeColored(this.three, this.parts);
+    const MERGED = MergeGeometry.mergeColored(this.three, this.parts);
     for (const GEOMETRY of this.cache.values()) {
       GEOMETRY.dispose();
     }
@@ -1487,110 +1586,142 @@ var PartList = class {
 };
 
 // modules/three-kit/pose-correction.js
-function sameVector(a, b) {
-  return a.x === b.x && a.y === b.y && a.z === b.z;
-}
-function sameOrientation(a, b) {
-  return a.w === b.w && sameVector(a, b) || a.w === -b.w && a.x === -b.x && a.y === -b.y && a.z === -b.z;
-}
-function createPoseCorrection(three, { durationMs = 100, position = true } = {}) {
-  if (typeof three?.Vector3 !== "function" || typeof three.Quaternion !== "function") {
-    throw new TypeError("Pose correction requires a Three.js namespace");
+var PoseCorrectionRules = class _PoseCorrectionRules {
+  static sameVector(a, b) {
+    return a.x === b.x && a.y === b.y && a.z === b.z;
   }
-  if (!Number.isFinite(durationMs) || durationMs <= 0 || typeof position !== "boolean") {
-    throw new RangeError("Invalid pose correction options");
+  static sameOrientation(a, b) {
+    return a.w === b.w && _PoseCorrectionRules.sameVector(a, b) || a.w === -b.w && a.x === -b.x && a.y === -b.y && a.z === -b.z;
   }
-  let shownPosition, basePosition, positionOffset;
-  let shownScale, baseScale, scaleOffset;
-  let shownRotation, baseRotation, rotationOffset, sampledRotation;
-  let startedAt = 0;
-  let lastTime = -Infinity;
-  let translating = false;
-  let rotating = false;
-  let scaling = false;
-  function clock(nowMs) {
+};
+function createPoseCorrection(three, ...args) {
+  return new PoseCorrection().open(three, ...args);
+}
+var PoseCorrection = class {
+  #three;
+  #durationMs;
+  #position;
+  #shownPosition;
+  #basePosition;
+  #positionOffset;
+  #shownScale;
+  #baseScale;
+  #scaleOffset;
+  #shownRotation;
+  #baseRotation;
+  #rotationOffset;
+  #sampledRotation;
+  #startedAt;
+  #lastTime;
+  #translating;
+  #rotating;
+  #scaling;
+  open(three, { durationMs = 100, position = true } = {}) {
+    this.#three = three;
+    this.#durationMs = durationMs;
+    this.#position = position;
+    if (typeof this.#three?.Vector3 !== "function" || typeof this.#three.Quaternion !== "function") {
+      throw new TypeError("Pose correction requires a Three.js namespace");
+    }
+    if (!Number.isFinite(this.#durationMs) || this.#durationMs <= 0 || typeof this.#position !== "boolean") {
+      throw new RangeError("Invalid pose correction options");
+    }
+    this.#startedAt = 0;
+    this.#lastTime = -Infinity;
+    this.#translating = false;
+    this.#rotating = false;
+    this.#scaling = false;
+    return Object.freeze({
+      correct: this.#correct,
+      apply: this.#apply,
+      reset: this.#reset
+    });
+  }
+  #clock(nowMs) {
     if (!Number.isFinite(nowMs)) {
       throw new TypeError("Pose correction requires a finite frame time");
     }
-    lastTime = Math.max(lastTime, nowMs);
-    return lastTime;
+    this.#lastTime = Math.max(this.#lastTime, nowMs);
+    return this.#lastTime;
   }
-  function reset() {
-    translating = rotating = scaling = false;
-  }
-  return Object.freeze({
-    correct(shown, target, nowMs) {
-      startedAt = clock(nowMs);
-      translating = position && !sameVector(shown.position, target.position);
-      scaling = !sameVector(shown.scale, target.scale);
-      rotating = !sameOrientation(shown.quaternion, target.quaternion);
-      if (translating) {
-        shownPosition ??= new three.Vector3();
-        basePosition ??= new three.Vector3();
-        positionOffset ??= new three.Vector3();
-        shownPosition.copy(shown.position);
-        basePosition.copy(target.position);
-        positionOffset.subVectors(shownPosition, basePosition);
+  #reset = () => {
+    this.#translating = this.#rotating = this.#scaling = false;
+  };
+  #correct = (shown, target, nowMs) => {
+    this.#startedAt = this.#clock(nowMs);
+    this.#translating = this.#position && !PoseCorrectionRules.sameVector(shown.position, target.position);
+    this.#scaling = !PoseCorrectionRules.sameVector(shown.scale, target.scale);
+    this.#rotating = !PoseCorrectionRules.sameOrientation(shown.quaternion, target.quaternion);
+    if (this.#translating) {
+      this.#shownPosition ??= new this.#three.Vector3();
+      this.#basePosition ??= new this.#three.Vector3();
+      this.#positionOffset ??= new this.#three.Vector3();
+      this.#shownPosition.copy(shown.position);
+      this.#basePosition.copy(target.position);
+      this.#positionOffset.subVectors(this.#shownPosition, this.#basePosition);
+    }
+    if (this.#scaling) {
+      this.#shownScale ??= new this.#three.Vector3();
+      this.#baseScale ??= new this.#three.Vector3();
+      this.#scaleOffset ??= new this.#three.Vector3();
+      this.#shownScale.copy(shown.scale);
+      this.#baseScale.copy(target.scale);
+      this.#scaleOffset.subVectors(this.#shownScale, this.#baseScale);
+    }
+    if (this.#rotating) {
+      this.#shownRotation ??= new this.#three.Quaternion();
+      this.#baseRotation ??= new this.#three.Quaternion();
+      this.#rotationOffset ??= new this.#three.Quaternion();
+      this.#shownRotation.copy(shown.quaternion);
+      this.#baseRotation.copy(target.quaternion);
+      this.#rotationOffset.copy(this.#baseRotation).invert().multiply(this.#shownRotation).normalize();
+      if (this.#rotationOffset.w < 0) {
+        this.#rotationOffset.set(
+          -this.#rotationOffset.x,
+          -this.#rotationOffset.y,
+          -this.#rotationOffset.z,
+          -this.#rotationOffset.w
+        );
       }
-      if (scaling) {
-        shownScale ??= new three.Vector3();
-        baseScale ??= new three.Vector3();
-        scaleOffset ??= new three.Vector3();
-        shownScale.copy(shown.scale);
-        baseScale.copy(target.scale);
-        scaleOffset.subVectors(shownScale, baseScale);
+    }
+    return this.#translating || this.#rotating || this.#scaling;
+  };
+  #apply = (target, nowMs) => {
+    const PROGRESS = (this.#clock(nowMs) - this.#startedAt) / this.#durationMs;
+    if (!this.#translating && !this.#rotating && !this.#scaling) {
+      return false;
+    }
+    if (PROGRESS >= 1) {
+      this.#reset();
+      return false;
+    }
+    const REMAINING = 1 - PROGRESS;
+    if (this.#translating) {
+      if (PROGRESS === 0 && target.position.equals(this.#basePosition)) {
+        target.position.copy(this.#shownPosition);
+      } else {
+        target.position.addScaledVector(this.#positionOffset, REMAINING);
       }
-      if (rotating) {
-        shownRotation ??= new three.Quaternion();
-        baseRotation ??= new three.Quaternion();
-        rotationOffset ??= new three.Quaternion();
-        shownRotation.copy(shown.quaternion);
-        baseRotation.copy(target.quaternion);
-        rotationOffset.copy(baseRotation).invert().multiply(shownRotation).normalize();
-        if (rotationOffset.w < 0) {
-          rotationOffset.set(-rotationOffset.x, -rotationOffset.y, -rotationOffset.z, -rotationOffset.w);
-        }
+    }
+    if (this.#rotating) {
+      if (PROGRESS === 0 && target.quaternion.equals(this.#baseRotation)) {
+        target.quaternion.copy(this.#shownRotation);
+      } else {
+        this.#sampledRotation ??= new this.#three.Quaternion();
+        this.#sampledRotation.identity().slerp(this.#rotationOffset, REMAINING);
+        target.quaternion.multiply(this.#sampledRotation).normalize();
       }
-      return translating || rotating || scaling;
-    },
-    apply(target, nowMs) {
-      const PROGRESS = (clock(nowMs) - startedAt) / durationMs;
-      if (!translating && !rotating && !scaling) {
-        return false;
+    }
+    if (this.#scaling) {
+      if (PROGRESS === 0 && target.scale.equals(this.#baseScale)) {
+        target.scale.copy(this.#shownScale);
+      } else {
+        target.scale.addScaledVector(this.#scaleOffset, REMAINING);
       }
-      if (PROGRESS >= 1) {
-        reset();
-        return false;
-      }
-      const REMAINING = 1 - PROGRESS;
-      if (translating) {
-        if (PROGRESS === 0 && target.position.equals(basePosition)) {
-          target.position.copy(shownPosition);
-        } else {
-          target.position.addScaledVector(positionOffset, REMAINING);
-        }
-      }
-      if (rotating) {
-        if (PROGRESS === 0 && target.quaternion.equals(baseRotation)) {
-          target.quaternion.copy(shownRotation);
-        } else {
-          sampledRotation ??= new three.Quaternion();
-          sampledRotation.identity().slerp(rotationOffset, REMAINING);
-          target.quaternion.multiply(sampledRotation).normalize();
-        }
-      }
-      if (scaling) {
-        if (PROGRESS === 0 && target.scale.equals(baseScale)) {
-          target.scale.copy(shownScale);
-        } else {
-          target.scale.addScaledVector(scaleOffset, REMAINING);
-        }
-      }
-      return true;
-    },
-    reset
-  });
-}
+    }
+    return true;
+  };
+};
 
 // modules/three-kit/preload-registry.js
 var PreloadRegistry = class {
@@ -1656,9 +1787,9 @@ export {
   RenderStats,
   RigidBatch,
   createPoseCorrection,
-  mergeColored,
-  mergeShapes,
-  replaceShaderChunk,
-  waitForGpu,
-  warmUp
+  MERGE_COLORED as mergeColored,
+  MERGE_SHAPES as mergeShapes,
+  REPLACE_SHADER_CHUNK as replaceShaderChunk,
+  WAIT_FOR_GPU as waitForGpu,
+  WARM_UP as warmUp
 };

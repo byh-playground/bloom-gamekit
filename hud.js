@@ -34,23 +34,45 @@ var MULTIPLAYER_STATUS_CSS = `
 `;
 
 // modules/hud/multiplayer-status.js
-function fixedTickNeedAt(nextTickAtMs, readyTicks, tickMs) {
-  if (!Number.isFinite(nextTickAtMs) || !Number.isSafeInteger(readyTicks) || readyTicks < 0 || !Number.isFinite(tickMs) || tickMs <= 0) {
-    return null;
+var MultiplayerStatusRules = class _MultiplayerStatusRules {
+  /** For a discrete game: first due tick plus the complete contiguous queue, without inventing an extra tick. */
+  static fixedTickNeedAt(nextTickAtMs, readyTicks, tickMs) {
+    if (!Number.isFinite(nextTickAtMs) || !Number.isSafeInteger(readyTicks) || readyTicks < 0 || !Number.isFinite(tickMs) || tickMs <= 0) {
+      return null;
+    }
+    return nextTickAtMs + readyTicks * tickMs;
   }
-  return nextTickAtMs + readyTicks * tickMs;
-}
-function measureTickHeadroom(nowMs, needsTickAtMs, pendingTicks = 0) {
-  if (!Number.isFinite(nowMs) || !Number.isFinite(needsTickAtMs) || !Number.isSafeInteger(pendingTicks) || pendingTicks < 0) {
-    return null;
+  /** A negative value is data starvation rather than already received work that has not run. */
+  static measureTickHeadroom(nowMs, needsTickAtMs, pendingTicks = 0) {
+    if (!Number.isFinite(nowMs) || !Number.isFinite(needsTickAtMs) || !Number.isSafeInteger(pendingTicks) || pendingTicks < 0) {
+      return null;
+    }
+    const REMAINING = needsTickAtMs - nowMs;
+    return pendingTicks > 0 ? Math.max(0, REMAINING) : REMAINING;
   }
-  const REMAINING = needsTickAtMs - nowMs;
-  return pendingTicks > 0 ? Math.max(0, REMAINING) : REMAINING;
-}
-var N = (value) => Number.isFinite(value) && value >= 0 ? value : null;
-var TICK = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
-var DIFFERENCE = (a, b) => a === null || b === null ? null : Math.max(0, a - b);
-var ROUND = (value) => value === null ? "—" : String(Math.round(value));
+  static n(value) {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  static tick(value) {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  static difference(a, b) {
+    return a === null || b === null ? null : Math.max(0, a - b);
+  }
+  static round(value) {
+    return value === null ? "—" : String(Math.round(value));
+  }
+  static ms(value) {
+    return value === null ? "—" : `${_MultiplayerStatusRules.round(value)} ms`;
+  }
+  static replace(node, text) {
+    if (node.textContent !== text) {
+      node.textContent = text;
+    }
+  }
+};
+var FIXED_TICK_NEED_AT = MultiplayerStatusRules.fixedTickNeedAt;
+var MEASURE_TICK_HEADROOM = MultiplayerStatusRules.measureTickHeadroom;
 var MultiplayerStatus = class {
   constructor({ tickMs, sampleMs = 1e3, serverFreshMs = 6500 } = {}) {
     if (!Number.isFinite(tickMs) || tickMs <= 0 || !Number.isFinite(sampleMs) || sampleMs < 250 || !Number.isFinite(serverFreshMs) || serverFreshMs < sampleMs) {
@@ -78,7 +100,7 @@ var MultiplayerStatus = class {
     if (!Number.isFinite(now) || BEFORE && now <= BEFORE.now) {
       return;
     }
-    const DISPLAY = N(displayedTick);
+    const DISPLAY = MultiplayerStatusRules.n(displayedTick);
     if (BEFORE) {
       const DT = now - BEFORE.now;
       this.frames[this.frameIndex++ % this.frames.length] = DT;
@@ -104,16 +126,16 @@ var MultiplayerStatus = class {
       return this.current;
     }
     const PREV = this.previous;
-    const RECEIVED = TICK(data.receivedTick);
-    const APPLIED = TICK(data.appliedTick);
+    const RECEIVED = MultiplayerStatusRules.tick(data.receivedTick);
+    const APPLIED = MultiplayerStatusRules.tick(data.appliedTick);
     const SAME_AUTHORITY = data.epoch != null && data.server?.epoch === data.epoch && Number.isFinite(data.server.at) && now >= data.server.at && now - data.server.at <= this.serverFreshMs;
-    const CONFIRMED = SAME_AUTHORITY ? TICK(data.server.confirmedTick) : null;
+    const CONFIRMED = SAME_AUTHORITY ? MultiplayerStatusRules.tick(data.server.confirmedTick) : null;
     const SERVER = CONFIRMED === null ? null : Math.max(CONFIRMED, RECEIVED ?? 0);
-    const BACKLOG = DIFFERENCE(RECEIVED, APPLIED);
-    const BEHIND = DIFFERENCE(SERVER, APPLIED);
+    const BACKLOG = MultiplayerStatusRules.difference(RECEIVED, APPLIED);
+    const BEHIND = MultiplayerStatusRules.difference(SERVER, APPLIED);
     const DISPLAY = data.interpolated === false ? APPLIED : this.lastFrame?.display ?? null;
-    const BUFFER_MS = DIFFERENCE(APPLIED, DISPLAY) === null ? null : DIFFERENCE(APPLIED, DISPLAY) * this.tickMs;
-    const ARRIVAL_AGE_MS = N(data.arrivalAgeMs);
+    const BUFFER_MS = MultiplayerStatusRules.difference(APPLIED, DISPLAY) === null ? null : MultiplayerStatusRules.difference(APPLIED, DISPLAY) * this.tickMs;
+    const ARRIVAL_AGE_MS = MultiplayerStatusRules.n(data.arrivalAgeMs);
     const FRAME_WINDOW = Math.min(this.frames.length, this.frameCount - (PREV?.frameCount ?? this.frameCount));
     const FRAME_GAPS = [];
     for (let i = 0; i < FRAME_WINDOW; i++) {
@@ -125,7 +147,7 @@ var MultiplayerStatus = class {
     const TPS = SECONDS && APPLIED !== null && PREV.applied !== null && APPLIED >= PREV.applied ? (APPLIED - PREV.applied) / SECONDS : null;
     const FPS = SECONDS ? (this.frameCount - PREV.frameCount) / SECONDS : null;
     const STOPPED = PHASE !== "playing" ? PHASE : null;
-    const HEADROOM = STOPPED ? null : measureTickHeadroom(now, data.needsTickAtMs, BACKLOG ?? 0);
+    const HEADROOM = STOPPED ? null : MultiplayerStatusRules.measureTickHeadroom(now, data.needsTickAtMs, BACKLOG ?? 0);
     const GATE = SAME_AUTHORITY ? data.server.gate : null;
     const STALLED_FRAME = FRAME_P99_MS !== null && FRAME_P99_MS >= 50;
     const STALLED_ARRIVAL = ARRIVAL_AGE_MS !== null && ARRIVAL_AGE_MS >= this.tickMs * 2.5;
@@ -134,7 +156,7 @@ var MultiplayerStatus = class {
       next = STOPPED;
     } else if (BACKLOG > 0 && PREV?.backlog > BACKLOG && APPLIED > PREV.applied) {
       next = "catchingUp";
-    } else if (BACKLOG >= 2 && PREV?.backlog >= 2 && N(data.simulationP99Ms) !== null && data.simulationP99Ms >= this.tickMs) {
+    } else if (BACKLOG >= 2 && PREV?.backlog >= 2 && MultiplayerStatusRules.n(data.simulationP99Ms) !== null && data.simulationP99Ms >= this.tickMs) {
       next = "simulationSlow";
     } else if (BACKLOG >= 2 && PREV?.backlog >= 2) {
       next = "backlogged";
@@ -144,7 +166,7 @@ var MultiplayerStatus = class {
       next = "syncing";
     } else if (STALLED_FRAME && STALLED_ARRIVAL) {
       next = "uncertain";
-    } else if (SAME_AUTHORITY && N(data.server.clockTps) !== null && data.server.clockTps < 1e3 / this.tickMs * 0.8 && STALLED_ARRIVAL) {
+    } else if (SAME_AUTHORITY && MultiplayerStatusRules.n(data.server.clockTps) !== null && data.server.clockTps < 1e3 / this.tickMs * 0.8 && STALLED_ARRIVAL) {
       next = "serverSlow";
     } else if (BACKLOG === 0 && (HEADROOM !== null ? HEADROOM < 0 : STALLED_ARRIVAL && (this.holding || data.interpolated === false))) {
       next = "tickWait";
@@ -170,14 +192,14 @@ var MultiplayerStatus = class {
     };
     this.current = {
       state: STATE,
-      rttMs: N(data.rttMs),
+      rttMs: MultiplayerStatusRules.n(data.rttMs),
       targetTps: 1e3 / this.tickMs,
       tps: TPS,
       fps: FPS,
       behind: BEHIND,
       tickHeadroomMs: HEADROOM,
       serverTick: SERVER,
-      serverClock: SAME_AUTHORITY ? TICK(data.server.clock) : null,
+      serverClock: SAME_AUTHORITY ? MultiplayerStatusRules.tick(data.server.clock) : null,
       serverAgeMs: SAME_AUTHORITY ? now - data.server.at : null,
       receivedTick: RECEIVED,
       appliedTick: APPLIED,
@@ -187,14 +209,14 @@ var MultiplayerStatus = class {
       underruns: this.underruns,
       frameP99Ms: FRAME_P99_MS,
       arrivalAgeMs: ARRIVAL_AGE_MS,
-      arrivalP99Ms: N(data.arrivalP99Ms),
-      simulationP99Ms: N(data.simulationP99Ms),
-      responseP99Ms: N(data.responseP99Ms),
-      inputApplyP99Ms: N(data.inputApplyP99Ms),
-      serverPublishP99Ms: SAME_AUTHORITY ? N(data.server.publishP99Ms) : null,
-      serverTps: SAME_AUTHORITY ? N(data.server.tps) : null,
-      clockTps: SAME_AUTHORITY ? N(data.server.clockTps) : null,
-      queueMaxMs: SAME_AUTHORITY ? N(data.server.queueMaxMs) : null
+      arrivalP99Ms: MultiplayerStatusRules.n(data.arrivalP99Ms),
+      simulationP99Ms: MultiplayerStatusRules.n(data.simulationP99Ms),
+      responseP99Ms: MultiplayerStatusRules.n(data.responseP99Ms),
+      inputApplyP99Ms: MultiplayerStatusRules.n(data.inputApplyP99Ms),
+      serverPublishP99Ms: SAME_AUTHORITY ? MultiplayerStatusRules.n(data.server.publishP99Ms) : null,
+      serverTps: SAME_AUTHORITY ? MultiplayerStatusRules.n(data.server.tps) : null,
+      clockTps: SAME_AUTHORITY ? MultiplayerStatusRules.n(data.server.clockTps) : null,
+      queueMaxMs: SAME_AUTHORITY ? MultiplayerStatusRules.n(data.server.queueMaxMs) : null
     };
     return this.current;
   }
@@ -273,142 +295,171 @@ var EN = {
     "Tick headroom"
   ]
 };
-var MS = (value) => value === null ? "—" : `${ROUND(value)} ms`;
-var REPLACE = (node, text) => {
-  if (node.textContent !== text) {
-    node.textContent = text;
+function mountMultiplayerStatusBadge(root, ...args) {
+  return new MultiplayerStatusBadge().open(root, ...args);
+}
+var MultiplayerStatusBadge = class {
+  #locale;
+  #details;
+  #summary;
+  #mainText;
+  #headroomText;
+  #style;
+  #headroomTextValue;
+  #dict;
+  #heading;
+  #pairs;
+  open(root, { locale = "ko", styles = true } = {}) {
+    this.#locale = locale;
+    const DOC = root.ownerDocument;
+    this.#details = DOC.createElement("details");
+    this.#details.className = "gk-multiplayer-status";
+    this.#summary = DOC.createElement("summary");
+    const LINE = DOC.createElement("span");
+    LINE.className = "gk-status-line";
+    this.#summary.append(LINE);
+    this.#mainText = DOC.createTextNode("");
+    this.#headroomText = DOC.createElement("span");
+    LINE.append(this.#mainText, this.#headroomText);
+    this.#style = styles ? DOC.createElement("style") : null;
+    if (this.#style) {
+      this.#style.textContent = MULTIPLAYER_STATUS_CSS;
+      root.append(this.#style);
+    }
+    this.#headroomTextValue = "—";
+    this.#dict = this.#locale === "ko" ? KO : EN;
+    this.#heading = DOC.createElement("strong");
+    const LIST = DOC.createElement("dl");
+    this.#pairs = Array.from(KO.rows, () => [DOC.createElement("dt"), DOC.createElement("dd")]);
+    LIST.append(...this.#pairs.flat());
+    this.#details.append(this.#summary, this.#heading, LIST);
+    root.append(this.#details);
+    this.#details.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && this.#details.open) {
+        this.#details.open = false;
+        this.#summary.focus();
+        event.stopPropagation();
+      }
+    });
+    return {
+      updateHeadroom: this.#updateHeadroom,
+      update: this.#update,
+      close: this.#close,
+      dispose: this.#dispose
+    };
   }
-};
-function mountMultiplayerStatusBadge(root, { locale = "ko", styles = true } = {}) {
-  const DOC = root.ownerDocument;
-  const DETAILS = DOC.createElement("details");
-  DETAILS.className = "gk-multiplayer-status";
-  const SUMMARY = DOC.createElement("summary");
-  const LINE = DOC.createElement("span");
-  LINE.className = "gk-status-line";
-  SUMMARY.append(LINE);
-  const MAIN_TEXT = DOC.createTextNode("");
-  const HEADROOM_TEXT = DOC.createElement("span");
-  LINE.append(MAIN_TEXT, HEADROOM_TEXT);
-  const STYLE = styles ? DOC.createElement("style") : null;
-  if (STYLE) {
-    STYLE.textContent = MULTIPLAYER_STATUS_CSS;
-    root.append(STYLE);
-  }
-  let headroomText = "—";
-  let dict = locale === "ko" ? KO : EN;
-  function updateHeadroom(value) {
+  #updateHeadroom = (value) => {
     const AMOUNT = Number.isFinite(value) ? Math.round(value) : null;
     const LABEL = AMOUNT === null ? "—" : `${AMOUNT > 0 ? "+" : AMOUNT < 0 ? "−" : ""}${Math.abs(AMOUNT)}ms`;
-    headroomText = LABEL;
-    REPLACE(HEADROOM_TEXT, `TH ${LABEL}`);
-    REPLACE(PAIRS.at(-1)[1], LABEL);
+    this.#headroomTextValue = LABEL;
+    MultiplayerStatusRules.replace(this.#headroomText, `TH ${LABEL}`);
+    MultiplayerStatusRules.replace(this.#pairs.at(-1)[1], LABEL);
     const WAITING = AMOUNT !== null && AMOUNT < 0;
-    if (DETAILS.hasAttribute("data-waiting") !== WAITING) {
-      DETAILS.toggleAttribute("data-waiting", WAITING);
-    }
-  }
-  const HEADING = DOC.createElement("strong");
-  const LIST = DOC.createElement("dl");
-  const PAIRS = Array.from(KO.rows, () => [DOC.createElement("dt"), DOC.createElement("dd")]);
-  LIST.append(...PAIRS.flat());
-  DETAILS.append(SUMMARY, HEADING, LIST);
-  root.append(DETAILS);
-  DETAILS.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && DETAILS.open) {
-      DETAILS.open = false;
-      SUMMARY.focus();
-      event.stopPropagation();
-    }
-  });
-  return {
-    updateHeadroom,
-    update(s, language = locale) {
-      if (!s) {
-        return;
-      }
-      dict = language === "ko" ? KO : EN;
-      const TITLE = `${dict.label} · ${dict.ping} / TPS / FPS / ${dict.headroom}`;
-      if (SUMMARY.title !== TITLE) {
-        SUMMARY.title = TITLE;
-        SUMMARY.setAttribute("aria-description", TITLE);
-      }
-      const LATENCY = s.rttMs === null ? "—" : `${ROUND(s.rttMs)}ms`;
-      const GAP = s.behind === null ? "—" : s.behind === 0 ? "0" : dict.behind(s.behind);
-      const LABEL = `${LATENCY} · ${ROUND(s.tps)}T/${ROUND(s.fps)}F · `;
-      if (MAIN_TEXT.data !== LABEL) {
-        MAIN_TEXT.data = LABEL;
-      }
-      updateHeadroom(s.tickHeadroomMs);
-      REPLACE(HEADING, dict[s.state] ?? dict.uncertain);
-      if (DETAILS.dataset.state !== s.state) {
-        DETAILS.dataset.state = s.state;
-      }
-      const VALUES = [
-        s.serverTick,
-        s.receivedTick,
-        s.appliedTick,
-        s.displayedTick === null ? null : s.displayedTick.toFixed(1),
-        s.backlog,
-        s.serverClock,
-        `${ROUND(s.serverTps)} / ${ROUND(s.clockTps)}`,
-        MS(s.serverPublishP99Ms),
-        `${MS(s.arrivalP99Ms)} / ${MS(s.arrivalAgeMs)}`,
-        `${MS(s.simulationP99Ms)} / ${MS(s.frameP99Ms)}`,
-        `${MS(s.bufferMs)} / ${s.underruns}`,
-        `${MS(s.responseP99Ms)} / ${MS(s.inputApplyP99Ms)}`,
-        MS(s.queueMaxMs),
-        MS(s.serverAgeMs),
-        GAP,
-        `${MS(s.rttMs)} / ${ROUND(s.tps)} / ${ROUND(s.fps)}`,
-        headroomText
-      ];
-      PAIRS.forEach(([label, value], i) => {
-        REPLACE(label, dict.rows[i]);
-        REPLACE(value, VALUES[i] === null ? "—" : String(VALUES[i]));
-      });
-    },
-    close() {
-      DETAILS.open = false;
-    },
-    dispose() {
-      DETAILS.remove();
-      STYLE?.remove();
+    if (this.#details.hasAttribute("data-waiting") !== WAITING) {
+      this.#details.toggleAttribute("data-waiting", WAITING);
     }
   };
-}
+  #update = (s, language = this.#locale) => {
+    if (!s) {
+      return;
+    }
+    this.#dict = language === "ko" ? KO : EN;
+    const TITLE = `${this.#dict.label} · ${this.#dict.ping} / TPS / FPS / ${this.#dict.headroom}`;
+    if (this.#summary.title !== TITLE) {
+      this.#summary.title = TITLE;
+      this.#summary.setAttribute("aria-description", TITLE);
+    }
+    const LATENCY = s.rttMs === null ? "—" : `${MultiplayerStatusRules.round(s.rttMs)}ms`;
+    const GAP = s.behind === null ? "—" : s.behind === 0 ? "0" : this.#dict.behind(s.behind);
+    const LABEL = `${LATENCY} · ${MultiplayerStatusRules.round(s.tps)}T/${MultiplayerStatusRules.round(s.fps)}F · `;
+    if (this.#mainText.data !== LABEL) {
+      this.#mainText.data = LABEL;
+    }
+    this.#updateHeadroom(s.tickHeadroomMs);
+    MultiplayerStatusRules.replace(this.#heading, this.#dict[s.state] ?? this.#dict.uncertain);
+    if (this.#details.dataset.state !== s.state) {
+      this.#details.dataset.state = s.state;
+    }
+    const VALUES = [
+      s.serverTick,
+      s.receivedTick,
+      s.appliedTick,
+      s.displayedTick === null ? null : s.displayedTick.toFixed(1),
+      s.backlog,
+      s.serverClock,
+      `${MultiplayerStatusRules.round(s.serverTps)} / ${MultiplayerStatusRules.round(s.clockTps)}`,
+      MultiplayerStatusRules.ms(s.serverPublishP99Ms),
+      `${MultiplayerStatusRules.ms(s.arrivalP99Ms)} / ${MultiplayerStatusRules.ms(s.arrivalAgeMs)}`,
+      `${MultiplayerStatusRules.ms(s.simulationP99Ms)} / ${MultiplayerStatusRules.ms(s.frameP99Ms)}`,
+      `${MultiplayerStatusRules.ms(s.bufferMs)} / ${s.underruns}`,
+      `${MultiplayerStatusRules.ms(s.responseP99Ms)} / ${MultiplayerStatusRules.ms(s.inputApplyP99Ms)}`,
+      MultiplayerStatusRules.ms(s.queueMaxMs),
+      MultiplayerStatusRules.ms(s.serverAgeMs),
+      GAP,
+      `${MultiplayerStatusRules.ms(s.rttMs)} / ${MultiplayerStatusRules.round(s.tps)} / ${MultiplayerStatusRules.round(s.fps)}`,
+      this.#headroomTextValue
+    ];
+    this.#pairs.forEach(([label, value], i) => {
+      MultiplayerStatusRules.replace(label, this.#dict.rows[i]);
+      MultiplayerStatusRules.replace(value, VALUES[i] === null ? "—" : String(VALUES[i]));
+    });
+  };
+  #close = () => {
+    this.#details.open = false;
+  };
+  #dispose = () => {
+    this.#details.remove();
+    this.#style?.remove();
+  };
+};
 
 // modules/hud/index.js
-var FINITE = (value, name) => {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`${name} must be finite`);
+var Hud = class _Hud {
+  static finite(value, name) {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return value;
   }
-  return value;
+  /** Shared sampled-pose anchor. Offsets are CSS pixels, independent of world zoom. */
+  static resolveAnchorInto(camera, anchor, out) {
+    const SPACE = anchor.space ?? "world";
+    if (SPACE === "world") {
+      camera.worldToScreenInto(anchor.x, anchor.y, anchor.z ?? 0, out);
+    } else if (SPACE === "screen") {
+      out.x = _Hud.finite(anchor.x, "x");
+      out.y = _Hud.finite(anchor.y, "y");
+    } else {
+      throw new RangeError("anchor.space must be world or screen");
+    }
+    out.x += _Hud.finite(anchor.offsetX ?? 0, "offsetX");
+    out.y += _Hud.finite(anchor.offsetY ?? 0, "offsetY");
+    const MARGIN = _Hud.finite(anchor.margin ?? 0, "margin");
+    if (MARGIN < 0 || MARGIN * 2 > Math.min(camera.width, camera.height)) {
+      throw new RangeError("margin outside viewport");
+    }
+    out.onScreen = out.x >= MARGIN && out.x <= camera.width - MARGIN && out.y >= MARGIN && out.y <= camera.height - MARGIN;
+    out.visible = anchor.visible !== false && (anchor.clamp === true || out.onScreen);
+    if (anchor.clamp === true) {
+      out.x = Math.max(MARGIN, Math.min(camera.width - MARGIN, out.x));
+      out.y = Math.max(MARGIN, Math.min(camera.height - MARGIN, out.y));
+    }
+    return out;
+  }
+  /** Canvas/WebGL callers reuse anchor output and choose their own text/shape adapter. */
+  static paintAnchored(camera, anchor, out, paint) {
+    if (typeof paint !== "function") {
+      throw new TypeError("paint required");
+    }
+    _Hud.resolveAnchorInto(camera, anchor, out);
+    if (out.visible) {
+      paint(out);
+    }
+    return out.visible;
+  }
 };
-function resolveAnchorInto(camera, anchor, out) {
-  const SPACE = anchor.space ?? "world";
-  if (SPACE === "world") {
-    camera.worldToScreenInto(anchor.x, anchor.y, anchor.z ?? 0, out);
-  } else if (SPACE === "screen") {
-    out.x = FINITE(anchor.x, "x");
-    out.y = FINITE(anchor.y, "y");
-  } else {
-    throw new RangeError("anchor.space must be world or screen");
-  }
-  out.x += FINITE(anchor.offsetX ?? 0, "offsetX");
-  out.y += FINITE(anchor.offsetY ?? 0, "offsetY");
-  const MARGIN = FINITE(anchor.margin ?? 0, "margin");
-  if (MARGIN < 0 || MARGIN * 2 > Math.min(camera.width, camera.height)) {
-    throw new RangeError("margin outside viewport");
-  }
-  out.onScreen = out.x >= MARGIN && out.x <= camera.width - MARGIN && out.y >= MARGIN && out.y <= camera.height - MARGIN;
-  out.visible = anchor.visible !== false && (anchor.clamp === true || out.onScreen);
-  if (anchor.clamp === true) {
-    out.x = Math.max(MARGIN, Math.min(camera.width - MARGIN, out.x));
-    out.y = Math.max(MARGIN, Math.min(camera.height - MARGIN, out.y));
-  }
-  return out;
-}
+var RESOLVE_ANCHOR_INTO = Hud.resolveAnchorInto;
+var PAINT_ANCHORED = Hud.paintAnchored;
 var DOMHud = class {
   constructor({ camera, root } = {}) {
     if (typeof camera?.worldToScreenInto !== "function" || !root?.appendChild) {
@@ -445,7 +496,7 @@ var DOMHud = class {
       throw new TypeError("DOM element required");
     }
     const POINT = {};
-    resolveAnchorInto(this.camera, anchor, POINT);
+    Hud.resolveAnchorInto(this.camera, anchor, POINT);
     const PREVIOUS = {
       css: element.getAttribute("style"),
       hidden: element.hidden,
@@ -508,14 +559,14 @@ var DOMHud = class {
       ...ENTRY.anchor,
       ...anchor
     };
-    resolveAnchorInto(this.camera, NEXT, ENTRY.point);
+    Hud.resolveAnchorInto(this.camera, NEXT, ENTRY.point);
     ENTRY.anchor = NEXT;
     return this;
   }
   update() {
     this._ready();
     for (const ENTRY of this.entries.values()) {
-      const POINT = resolveAnchorInto(this.camera, ENTRY.anchor, ENTRY.point);
+      const POINT = Hud.resolveAnchorInto(this.camera, ENTRY.anchor, ENTRY.point);
       if (POINT.visible !== ENTRY.visible) {
         ENTRY.element.hidden = !POINT.visible;
         ENTRY.visible = POINT.visible;
@@ -570,22 +621,12 @@ var DOMHud = class {
     this.disposed = true;
   }
 };
-function paintAnchored(camera, anchor, out, paint) {
-  if (typeof paint !== "function") {
-    throw new TypeError("paint required");
-  }
-  resolveAnchorInto(camera, anchor, out);
-  if (out.visible) {
-    paint(out);
-  }
-  return out.visible;
-}
 export {
   DOMHud,
   MultiplayerStatus,
-  fixedTickNeedAt,
-  measureTickHeadroom,
+  FIXED_TICK_NEED_AT as fixedTickNeedAt,
+  MEASURE_TICK_HEADROOM as measureTickHeadroom,
   mountMultiplayerStatusBadge,
-  paintAnchored,
-  resolveAnchorInto
+  PAINT_ANCHORED as paintAnchored,
+  RESOLVE_ANCHOR_INTO as resolveAnchorInto
 };

@@ -1,127 +1,239 @@
 // modules/interpolation/intervals.js
-function bufferInterval(track, old, {
-  origin,
-  timeMs,
-  previousTimeMs,
-  stepMs,
-  delayMs,
-  continuous,
-  seeded,
-  initialTimeMs,
-  reset,
-  resetAt,
-  deferHistory
-}) {
-  const START = continuous ? previousTimeMs : seeded ? initialTimeMs ?? timeMs - stepMs : timeMs;
-  if (!Number.isFinite(START) || START > timeMs) {
-    throw new RangeError("initialTimeMs must be finite and <= timeMs");
-  }
-  track.startedAt = track.at = origin + START;
-  track.durationMs = timeMs - START;
-  track.bornAt = continuous ? old.bornAt : reset ? resetAt : origin + START;
-  track.removedAt = Infinity;
-  track.buffered = true;
-  if (!deferHistory) {
-    commitInterval(track, old, continuous, Math.ceil(delayMs / stepMs) + 2);
-  }
-  return START;
-}
-function commitInterval(track, old, continuous, historyLimit) {
-  const HISTORY = continuous ? old.history ?? [] : [];
-  let retired;
-  if (continuous) {
-    old.history = void 0;
-    HISTORY.push(old);
-    const REMOVE = Math.max(0, HISTORY.length - historyLimit);
-    if (REMOVE) {
-      retired = HISTORY[0];
-      HISTORY.copyWithin(0, REMOVE);
-      HISTORY.length -= REMOVE;
+var Intervals = class _Intervals {
+  // Shared simulation-time intervals for both public presentation APIs.
+  // A revision is one clock domain. No receipt-time retargeting inside that domain.
+  static bufferInterval(track, old, {
+    origin,
+    timeMs,
+    previousTimeMs,
+    stepMs,
+    delayMs,
+    continuous,
+    seeded,
+    initialTimeMs,
+    reset,
+    resetAt,
+    deferHistory
+  }) {
+    const START = continuous ? previousTimeMs : seeded ? initialTimeMs ?? timeMs - stepMs : timeMs;
+    if (!Number.isFinite(START) || START > timeMs) {
+      throw new RangeError("initialTimeMs must be finite and <= timeMs");
     }
-  }
-  track.history = HISTORY;
-  return retired;
-}
-function intervalAt(track, at) {
-  if (!track || at < track.bornAt || at >= track.removedAt) {
-    return null;
-  }
-  if (at >= track.startedAt) {
-    return track;
-  }
-  const HISTORY = track.history;
-  for (let i = 0; i < HISTORY.length; i++) {
-    if (at <= HISTORY[i].startedAt + HISTORY[i].durationMs) {
-      return HISTORY[i];
+    track.startedAt = track.at = origin + START;
+    track.durationMs = timeMs - START;
+    track.bornAt = continuous ? old.bornAt : reset ? resetAt : origin + START;
+    track.removedAt = Infinity;
+    track.buffered = true;
+    if (!deferHistory) {
+      _Intervals.commitInterval(track, old, continuous, Math.ceil(delayMs / stepMs) + 2);
     }
+    return START;
   }
-  return HISTORY[HISTORY.length - 1] ?? track;
-}
-function retainRemoved(next, previous, { origin, timeMs, nowMs, delayMs }) {
-  if (!delayMs) {
-    return;
+  // History changes are committed only after all fields and paths in a delayed presentation packet validate.
+  // The evicted interval is no longer in the readable window and can become that identity's next spare.
+  static commitInterval(track, old, continuous, historyLimit) {
+    const HISTORY = continuous ? old.history ?? [] : [];
+    let retired;
+    if (continuous) {
+      old.history = void 0;
+      HISTORY.push(old);
+      const REMOVE = Math.max(0, HISTORY.length - historyLimit);
+      if (REMOVE) {
+        retired = HISTORY[0];
+        HISTORY.copyWithin(0, REMOVE);
+        HISTORY.length -= REMOVE;
+      }
+    }
+    track.history = HISTORY;
+    return retired;
   }
-  for (const [ID2, OLD] of previous) {
-    if (!next.has(ID2)) {
-      const REMOVED_AT = Number.isFinite(OLD.removedAt) ? OLD.removedAt : origin + timeMs;
-      if (nowMs - delayMs < REMOVED_AT) {
-        next.set(ID2, {
-          ...OLD,
-          removedAt: REMOVED_AT
-        });
+  static intervalAt(track, at) {
+    if (!track || at < track.bornAt || at >= track.removedAt) {
+      return null;
+    }
+    if (at >= track.startedAt) {
+      return track;
+    }
+    const HISTORY = track.history;
+    for (let i = 0; i < HISTORY.length; i++) {
+      if (at <= HISTORY[i].startedAt + HISTORY[i].durationMs) {
+        return HISTORY[i];
+      }
+    }
+    return HISTORY[HISTORY.length - 1] ?? track;
+  }
+  static retainRemoved(next, previous, { origin, timeMs, nowMs, delayMs }) {
+    if (!delayMs) {
+      return;
+    }
+    for (const [ID, OLD] of previous) {
+      if (!next.has(ID)) {
+        const REMOVED_AT = Number.isFinite(OLD.removedAt) ? OLD.removedAt : origin + timeMs;
+        if (nowMs - delayMs < REMOVED_AT) {
+          next.set(ID, {
+            ...OLD,
+            removedAt: REMOVED_AT
+          });
+        }
       }
     }
   }
-}
+};
+var BUFFER_INTERVAL = Intervals.bufferInterval;
+var COMMIT_INTERVAL = Intervals.commitInterval;
+var INTERVAL_AT = Intervals.intervalAt;
+var RETAIN_REMOVED = Intervals.retainRemoved;
 
 // modules/interpolation/schema.js
-function finite(value, label) {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError(`${label} must be finite`);
+var InterpolationSchema = class _InterpolationSchema {
+  /** Validate and privately copy the small declaration, never an entity snapshot. */
+  static compileSchema(schema) {
+    if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+      throw new TypeError("schema must be an object");
+    }
+    const FIELDS = Object.entries(schema);
+    if (!FIELDS.length) {
+      throw new TypeError("schema must declare at least one field");
+    }
+    for (const [NAME, KIND] of FIELDS) {
+      if (["__proto__", "prototype", "constructor"].includes(NAME)) {
+        throw new TypeError("unsafe field name");
+      }
+      if (!["number", "angle", "discrete"].includes(KIND)) {
+        throw new TypeError(`unknown kind: ${KIND}`);
+      }
+    }
+    return FIELDS;
   }
-  return value;
-}
-function displayClock(current, nowMs) {
-  return Math.max(current, finite(nowMs, "nowMs"));
-}
-function ordinal(value, label) {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError(`${label} must be a nonnegative safe integer`);
+  static finite(value, label) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new TypeError(`${label} must be finite`);
+    }
+    return value;
   }
-  return value;
-}
+  /**
+   * 표시 시계는 되돌아가지 않습니다. 과거 시각은 크기와 상관없이 지금 표시 시계(current)로 읽습니다.
+   * 틱 예정 시각은 표시 시계보다 얼마든지 과거일 수 있어(밀린 틱을 오래된 것부터 처리) 거리로 시계 오용을 가리지 않습니다.
+   */
+  static displayClock(current, nowMs) {
+    return Math.max(current, _InterpolationSchema.finite(nowMs, "nowMs"));
+  }
+  static ordinal(value, label) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new TypeError(`${label} must be a nonnegative safe integer`);
+    }
+    return value;
+  }
+  static readValues(fields, values) {
+    if (!values || typeof values !== "object" || Array.isArray(values)) {
+      throw new TypeError("values must be an object");
+    }
+    return fields.map(([name, kind]) => {
+      if (!Object.hasOwn(values, name)) {
+        throw new TypeError(`missing field: ${name}; sparse patches are not supported`);
+      }
+      const VALUE = values[name];
+      if (kind !== "discrete") {
+        return _InterpolationSchema.finite(VALUE, name);
+      }
+      if (VALUE !== null && !["string", "boolean", "number"].includes(typeof VALUE)) {
+        throw new TypeError(`${name} must be a scalar`);
+      }
+      if (typeof VALUE === "number") {
+        _InterpolationSchema.finite(VALUE, name);
+      }
+      return VALUE;
+    });
+  }
+  /** Validate the optional field reset mask without retaining caller-owned arrays. */
+  static readResetFields(indices, names) {
+    if (names === void 0) {
+      return null;
+    }
+    if (!Array.isArray(names)) {
+      throw new TypeError("resetFields must be an array");
+    }
+    const RESET = /* @__PURE__ */ new Set();
+    for (const NAME of names) {
+      if (typeof NAME !== "string" || !indices.has(NAME)) {
+        throw new TypeError("resetFields must name declared fields");
+      }
+      const INDEX = indices.get(NAME);
+      if (RESET.has(INDEX)) {
+        throw new TypeError("duplicate resetFields field");
+      }
+      RESET.add(INDEX);
+    }
+    return RESET;
+  }
+};
+var COMPILE_SCHEMA = InterpolationSchema.compileSchema;
+var FINITE = InterpolationSchema.finite;
+var DISPLAY_CLOCK = InterpolationSchema.displayClock;
+var ORDINAL = InterpolationSchema.ordinal;
+var READ_VALUES = InterpolationSchema.readValues;
+var READ_RESET_FIELDS = InterpolationSchema.readResetFields;
 
 // modules/interpolation/tracks.js
-var TAU = Math.PI * 2;
-function wrap(angle) {
-  const VALUE = angle % TAU;
-  const POSITIVE = VALUE < 0 ? VALUE + TAU : VALUE;
-  return POSITIVE >= TAU || POSITIVE === 0 ? 0 : POSITIVE;
-}
-function evaluate(kind, from, to, alpha) {
-  if (kind === "discrete") {
-    return to;
+var Tracks = class _Tracks {
+  static wrap(angle) {
+    const VALUE = angle % TAU;
+    const POSITIVE = VALUE < 0 ? VALUE + TAU : VALUE;
+    return POSITIVE >= TAU || POSITIVE === 0 ? 0 : POSITIVE;
   }
-  if (alpha === 1) {
-    return kind === "angle" ? wrap(to) : to;
-  }
-  if (alpha === 0) {
-    return kind === "angle" ? wrap(from) : from;
-  }
-  if (kind === "angle") {
-    const START = wrap(from);
-    let delta = wrap(to) - START;
-    if (Math.abs(Math.abs(delta) - Math.PI) <= Number.EPSILON * TAU) {
-      delta = -Math.PI;
-    } else if (delta > Math.PI) {
-      delta -= TAU;
-    } else if (delta < -Math.PI) {
-      delta += TAU;
+  static evaluate(kind, from, to, alpha) {
+    if (kind === "discrete") {
+      return to;
     }
-    return wrap(START + delta * alpha);
+    if (alpha === 1) {
+      return kind === "angle" ? _Tracks.wrap(to) : to;
+    }
+    if (alpha === 0) {
+      return kind === "angle" ? _Tracks.wrap(from) : from;
+    }
+    if (kind === "angle") {
+      const START = _Tracks.wrap(from);
+      let delta = _Tracks.wrap(to) - START;
+      if (Math.abs(Math.abs(delta) - Math.PI) <= Number.EPSILON * TAU) {
+        delta = -Math.PI;
+      } else if (delta > Math.PI) {
+        delta -= TAU;
+      } else if (delta < -Math.PI) {
+        delta += TAU;
+      }
+      return _Tracks.wrap(START + delta * alpha);
+    }
+    return Math.sign(from) === Math.sign(to) ? from + (to - from) * alpha : from * (1 - alpha) + to * alpha;
   }
-  return Math.sign(from) === Math.sign(to) ? from + (to - from) * alpha : from * (1 - alpha) + to * alpha;
-}
+  static fraction(track, now, stepMs) {
+    return Math.min(1, Math.max(0, (now - track.startedAt) / stepMs));
+  }
+  static retarget(fields, old, target, generation, now, stepMs, snap, initial, resetFields) {
+    const CONTINUED = old && old.generation === generation;
+    const FROM = !CONTINUED && !snap && initial ? initial : target.slice();
+    if (CONTINUED && !snap) {
+      const ALPHA = _Tracks.fraction(old, now, stepMs);
+      for (let i = 0; i < fields.length; i++) {
+        FROM[i] = _Tracks.evaluate(fields[i][1], old.from[i], old.target[i], ALPHA);
+      }
+    }
+    if (resetFields) {
+      for (const INDEX of resetFields) {
+        FROM[INDEX] = target[INDEX];
+      }
+    }
+    return {
+      generation,
+      from: FROM,
+      target,
+      startedAt: now
+    };
+  }
+};
+var EVALUATE = Tracks.evaluate;
+var FRACTION = Tracks.fraction;
+var RETARGET = Tracks.retarget;
+var TAU = Math.PI * 2;
 
 // modules/_playout/headroom-feedback.js
 var REPEAT_MS = 8e3;
@@ -417,15 +529,15 @@ var CorrectionOffset = class {
   #correctedTarget = 0;
   /** @param {{durationMs:number}} options */
   constructor({ durationMs }) {
-    if (finite(durationMs, "durationMs") <= 0) {
+    if (FINITE(durationMs, "durationMs") <= 0) {
       throw new RangeError("durationMs must be positive");
     }
     this.#durationMs = durationMs;
   }
   /** Start from the last presented value at the renderer's monotonic time. */
   correct(previousDisplayed, correctedTarget, nowMs) {
-    const NOW = displayClock(this.#nowMs, nowMs);
-    const OFFSET = finite(previousDisplayed, "previousDisplayed") - finite(correctedTarget, "correctedTarget");
+    const NOW = DISPLAY_CLOCK(this.#nowMs, nowMs);
+    const OFFSET = FINITE(previousDisplayed, "previousDisplayed") - FINITE(correctedTarget, "correctedTarget");
     if (!Number.isFinite(OFFSET)) {
       throw new RangeError("render correction offset overflow");
     }
@@ -436,8 +548,8 @@ var CorrectionOffset = class {
   }
   /** Follow the current target while decaying the last correction's offset. */
   sample(currentTarget, nowMs) {
-    finite(currentTarget, "currentTarget");
-    this.#nowMs = displayClock(this.#nowMs, nowMs);
+    FINITE(currentTarget, "currentTarget");
+    this.#nowMs = DISPLAY_CLOCK(this.#nowMs, nowMs);
     if (!this.#offset) {
       return currentTarget;
     }
@@ -492,116 +604,269 @@ var RenderObject = class {
 };
 
 // modules/interpolation/path.js
-function pathPlan(declaration, indices) {
-  if (!declaration) {
-    return null;
-  }
-  const X = indices.get(declaration.x), Y = indices.get(declaration.y), DURATION_MS = finite(declaration.durationMs, "renderPath.durationMs");
-  const MAX_POINTS = declaration.maxPoints ?? 64;
-  if (X === void 0 || Y === void 0 || DURATION_MS <= 0 || !Number.isSafeInteger(MAX_POINTS) || MAX_POINTS < 2 || MAX_POINTS > 4096) {
-    throw new TypeError("invalid renderPath");
-  }
-  return {
-    x: X,
-    y: Y,
-    durationMs: DURATION_MS,
-    maxPoints: MAX_POINTS
-  };
-}
-function capturePath(plan, old, from, target, startMs, timeMs, points, reset, delayMs, stepMs) {
-  if (!plan) {
-    return null;
-  }
-  const PATH = reset ? [] : (old ?? []).slice();
-  const ADD = (timeMs2, x, y) => {
-    finite(timeMs2, "path timeMs");
-    finite(x, "path x");
-    finite(y, "path y");
-    if (PATH.length && timeMs2 < PATH.at(-1).timeMs) {
-      throw new RangeError("path points must be ordered");
+var Path = class _Path {
+  // A bounded path belongs to the presentation identity, not to a renderer or effect engine.
+  static pathPlan(declaration, indices) {
+    if (!declaration) {
+      return null;
     }
-    if (PATH.length && timeMs2 === PATH.at(-1).timeMs) {
-      PATH[PATH.length - 1] = {
-        timeMs: timeMs2,
-        x,
-        y
-      };
-    } else {
-      PATH.push({
-        timeMs: timeMs2,
-        x,
-        y
-      });
+    const X = indices.get(declaration.x), Y = indices.get(declaration.y), DURATION_MS = FINITE(declaration.durationMs, "renderPath.durationMs");
+    const MAX_POINTS = declaration.maxPoints ?? 64;
+    if (X === void 0 || Y === void 0 || DURATION_MS <= 0 || !Number.isSafeInteger(MAX_POINTS) || MAX_POINTS < 2 || MAX_POINTS > 4096) {
+      throw new TypeError("invalid renderPath");
     }
-  };
-  if (!PATH.length) {
-    ADD(startMs, from[plan.x], from[plan.y]);
+    return {
+      x: X,
+      y: Y,
+      durationMs: DURATION_MS,
+      maxPoints: MAX_POINTS
+    };
   }
-  if (points !== void 0) {
-    if (!Array.isArray(points)) {
-      throw new TypeError("pathPoints must be an array");
+  static capturePath(plan, old, from, target, startMs, timeMs, points, reset, delayMs, stepMs) {
+    if (!plan) {
+      return null;
     }
-    for (const POINT of points) {
-      if (POINT.timeMs < startMs || POINT.timeMs > timeMs) {
-        throw new RangeError("pathPoints must be inside this capture interval");
+    const PATH = reset ? [] : (old ?? []).slice();
+    const ADD = (timeMs2, x, y) => {
+      FINITE(timeMs2, "path timeMs");
+      FINITE(x, "path x");
+      FINITE(y, "path y");
+      if (PATH.length && timeMs2 < PATH.at(-1).timeMs) {
+        throw new RangeError("path points must be ordered");
       }
-      ADD(POINT.timeMs, POINT.x, POINT.y);
+      if (PATH.length && timeMs2 === PATH.at(-1).timeMs) {
+        PATH[PATH.length - 1] = {
+          timeMs: timeMs2,
+          x,
+          y
+        };
+      } else {
+        PATH.push({
+          timeMs: timeMs2,
+          x,
+          y
+        });
+      }
+    };
+    if (!PATH.length) {
+      ADD(startMs, from[plan.x], from[plan.y]);
     }
-  }
-  ADD(timeMs, target[plan.x], target[plan.y]);
-  const FLOOR = timeMs - plan.durationMs - delayMs - stepMs;
-  while (PATH.length > 2 && PATH[1].timeMs < FLOOR) {
-    PATH.shift();
-  }
-  return PATH.slice(-plan.maxPoints);
-}
-function pointAt(path, timeMs, out) {
-  if (!path?.length) {
-    return false;
-  }
-  let a = path[0];
-  let b = a;
-  for (let i = 1; i < path.length; i++) {
-    b = path[i];
-    if (timeMs <= b.timeMs) {
-      break;
+    if (points !== void 0) {
+      if (!Array.isArray(points)) {
+        throw new TypeError("pathPoints must be an array");
+      }
+      for (const POINT of points) {
+        if (POINT.timeMs < startMs || POINT.timeMs > timeMs) {
+          throw new RangeError("pathPoints must be inside this capture interval");
+        }
+        ADD(POINT.timeMs, POINT.x, POINT.y);
+      }
     }
-    a = b;
+    ADD(timeMs, target[plan.x], target[plan.y]);
+    const FLOOR = timeMs - plan.durationMs - delayMs - stepMs;
+    while (PATH.length > 2 && PATH[1].timeMs < FLOOR) {
+      PATH.shift();
+    }
+    return PATH.slice(-plan.maxPoints);
   }
-  const T = b.timeMs === a.timeMs ? 1 : Math.max(0, Math.min(1, (timeMs - a.timeMs) / (b.timeMs - a.timeMs)));
-  out.timeMs = Math.max(path[0].timeMs, Math.min(timeMs, path.at(-1).timeMs));
-  out.x = a.x + (b.x - a.x) * T;
-  out.y = a.y + (b.y - a.y) * T;
-  return true;
-}
-function samplePath(path, timeMs, durationMs, out) {
-  let count = 0;
-  const WRITE = (point) => {
-    const ITEM = out[count] ?? (out[count] = {});
-    Object.assign(ITEM, point);
-    count++;
-  };
-  const HEAD = {};
-  if (!pointAt(path, timeMs, HEAD)) {
-    out.length = 0;
+  static pointAt(path, timeMs, out) {
+    if (!path?.length) {
+      return false;
+    }
+    let a = path[0];
+    let b = a;
+    for (let i = 1; i < path.length; i++) {
+      b = path[i];
+      if (timeMs <= b.timeMs) {
+        break;
+      }
+      a = b;
+    }
+    const T = b.timeMs === a.timeMs ? 1 : Math.max(0, Math.min(1, (timeMs - a.timeMs) / (b.timeMs - a.timeMs)));
+    out.timeMs = Math.max(path[0].timeMs, Math.min(timeMs, path.at(-1).timeMs));
+    out.x = a.x + (b.x - a.x) * T;
+    out.y = a.y + (b.y - a.y) * T;
+    return true;
+  }
+  static samplePath(path, timeMs, durationMs, out) {
+    let count = 0;
+    const WRITE = (point) => {
+      const ITEM = out[count] ?? (out[count] = {});
+      Object.assign(ITEM, point);
+      count++;
+    };
+    const HEAD = {};
+    if (!_Path.pointAt(path, timeMs, HEAD)) {
+      out.length = 0;
+      return out;
+    }
+    const FLOOR = Math.max(path[0].timeMs, HEAD.timeMs - durationMs), TAIL = {};
+    _Path.pointAt(path, FLOOR, TAIL);
+    WRITE(TAIL);
+    for (const POINT of path) {
+      if (POINT.timeMs > FLOOR && POINT.timeMs < HEAD.timeMs) {
+        WRITE(POINT);
+      }
+    }
+    if (HEAD.timeMs > FLOOR) {
+      WRITE(HEAD);
+    }
+    out.length = count;
     return out;
   }
-  const FLOOR = Math.max(path[0].timeMs, HEAD.timeMs - durationMs), TAIL = {};
-  pointAt(path, FLOOR, TAIL);
-  WRITE(TAIL);
-  for (const POINT of path) {
-    if (POINT.timeMs > FLOOR && POINT.timeMs < HEAD.timeMs) {
-      WRITE(POINT);
-    }
-  }
-  if (HEAD.timeMs > FLOOR) {
-    WRITE(HEAD);
-  }
-  out.length = count;
-  return out;
-}
+};
+var PATH_PLAN = Path.pathPlan;
+var CAPTURE_PATH = Path.capturePath;
+var POINT_AT = Path.pointAt;
+var SAMPLE_PATH = Path.samplePath;
 
 // modules/interpolation/render-policies.js
+var RenderPolicies = class _RenderPolicies {
+  static fieldKind(code) {
+    return KINDS[code];
+  }
+  static isLinearField(code) {
+    return code === RenderObject.LINEAR || code >= RenderObject.POSITION_X && code <= RenderObject.SPAWN_LINEAR;
+  }
+  /** 필드 이름을 검사하지 않습니다. 선언된 코드와 부모 경로만 컴파일합니다. */
+  static compileFieldPolicies(root, fields) {
+    function descendants(node) {
+      node.fields = node.field === void 0 ? [] : [node.field];
+      for (const CHILD of node.children.values()) {
+        node.fields.push(...descendants(CHILD));
+      }
+      return node.fields;
+    }
+    descendants(root);
+    const KEYS = [], CLOCKS = [], POSITIONS = new Array(3), ORIGINS = new Array(3), BIRTHS = [], DECAYS = [];
+    for (let index = 0; index < fields.length; index++) {
+      const FIELD = fields[index];
+      if (FIELD.code === RenderObject.DECAY) {
+        DECAYS.push(index);
+      }
+      if (FIELD.code === RenderObject.STATE_KEY) {
+        KEYS.push({
+          index,
+          scope: FIELD.owner.fields
+        });
+      }
+      if (FIELD.code === RenderObject.COUNTDOWN_MS || FIELD.code === RenderObject.COUNTDOWN_SECONDS) {
+        CLOCKS.push({
+          index,
+          scope: FIELD.owner.fields,
+          unitsPerMs: FIELD.code === RenderObject.COUNTDOWN_MS ? 1 : 1e-3
+        });
+      }
+      if (FIELD.code >= RenderObject.POSITION_X && FIELD.code <= RenderObject.POSITION_Z) {
+        const AXIS = FIELD.code - RenderObject.POSITION_X;
+        if (POSITIONS[AXIS] !== void 0) {
+          throw new TypeError("Duplicate render position axis");
+        }
+        POSITIONS[AXIS] = index;
+      }
+      if (FIELD.code >= RenderObject.ORIGIN_X && FIELD.code <= RenderObject.ORIGIN_Z) {
+        const AXIS = FIELD.code - RenderObject.ORIGIN_X;
+        if (ORIGINS[AXIS] !== void 0) {
+          throw new TypeError("Duplicate render origin axis");
+        }
+        ORIGINS[AXIS] = index;
+      }
+      if (FIELD.code === RenderObject.SPAWN_LINEAR) {
+        BIRTHS.push(index);
+      }
+    }
+    return {
+      keys: KEYS,
+      clocks: CLOCKS,
+      positions: POSITIONS,
+      origins: ORIGINS,
+      births: BIRTHS,
+      decays: DECAYS
+    };
+  }
+  /** Receipt-time preview에도 적용 가능한 상태 구간 경계. */
+  static inferStateResets(policies, previous, target, reset) {
+    for (const KEY of policies.keys) {
+      if (!Object.is(previous.values[KEY.index], target.values[KEY.index])) {
+        for (const INDEX of KEY.scope) {
+          reset.add(INDEX);
+        }
+      }
+    }
+  }
+  /** STATE_KEY 전환과 countdown 재시작은 부모 범위만 새 표본으로 연결합니다. */
+  static inferFieldResets(policies, previous, target, timeMs, reset) {
+    _RenderPolicies.inferStateResets(policies, previous.target, target, reset);
+    const ELAPSED = timeMs - previous.timeMs;
+    for (const CLOCK of policies.clocks) {
+      const FROM = previous.target.values[CLOCK.index], TO = target.values[CLOCK.index];
+      if (typeof FROM !== "number" || typeof TO !== "number") {
+        continue;
+      }
+      const PASSED = Number.isFinite(ELAPSED) ? ELAPSED * CLOCK.unitsPerMs : timeMs * CLOCK.unitsPerMs - previous.timeMs * CLOCK.unitsPerMs;
+      const EXPECTED = Math.max(0, FROM - PASSED);
+      const TOLERANCE = 1e-6 * CLOCK.unitsPerMs + Number.EPSILON * 16 * Math.max(1, FROM, TO) + Number.EPSILON * 16 * Math.max(Math.abs(timeMs), Math.abs(previous.timeMs)) * CLOCK.unitsPerMs;
+      if (Math.abs(TO - EXPECTED) > TOLERANCE) {
+        for (const INDEX of CLOCK.scope) {
+          reset.add(INDEX);
+        }
+      }
+    }
+  }
+  /** 설정한 위치 축만 사용합니다. x/y/z 같은 소스 필드명을 추측하지 않습니다. */
+  static positionDiscontinuity(policies, previous, target, distance) {
+    if (distance === void 0) {
+      return false;
+    }
+    let count = 0;
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    for (let axis = 0; axis < 3; axis++) {
+      const INDEX = policies.positions[axis];
+      if (INDEX === void 0) {
+        continue;
+      }
+      const FROM = previous.target.values[INDEX], TO = target.values[INDEX];
+      if (typeof FROM !== "number" || typeof TO !== "number") {
+        continue;
+      }
+      const DELTA = TO - FROM;
+      if (axis === 0) {
+        a = DELTA;
+      } else if (axis === 1) {
+        b = DELTA;
+      } else {
+        c = DELTA;
+      }
+      count++;
+    }
+    return count > 0 && Math.hypot(a, b, c) > distance;
+  }
+  /** 새 identity의 시작점/0 seed도 필드 역할로만 결정합니다. */
+  static seedFieldValues(policies, values) {
+    const FROM = values.slice();
+    for (let axis = 0; axis < 3; axis++) {
+      const POSITION2 = policies.positions[axis], ORIGIN = policies.origins[axis];
+      if (POSITION2 !== void 0 && ORIGIN !== void 0 && typeof values[POSITION2] === "number" && typeof values[ORIGIN] === "number") {
+        FROM[POSITION2] = values[ORIGIN];
+      }
+    }
+    for (const INDEX of policies.births) {
+      if (typeof values[INDEX] === "number") {
+        FROM[INDEX] = 0;
+      }
+    }
+    return FROM;
+  }
+};
+var FIELD_KIND = RenderPolicies.fieldKind;
+var IS_LINEAR_FIELD = RenderPolicies.isLinearField;
+var COMPILE_FIELD_POLICIES = RenderPolicies.compileFieldPolicies;
+var INFER_STATE_RESETS = RenderPolicies.inferStateResets;
+var INFER_FIELD_RESETS = RenderPolicies.inferFieldResets;
+var POSITION_DISCONTINUITY = RenderPolicies.positionDiscontinuity;
+var SEED_FIELD_VALUES = RenderPolicies.seedFieldValues;
 var KINDS = [
   "number",
   "angle",
@@ -619,542 +884,433 @@ var KINDS = [
   "number",
   "number"
 ];
-function fieldKind(code) {
-  return KINDS[code];
-}
-function isLinearField(code) {
-  return code === RenderObject.LINEAR || code >= RenderObject.POSITION_X && code <= RenderObject.SPAWN_LINEAR;
-}
-function compileFieldPolicies(root, fields) {
-  function descendants(node) {
-    node.fields = node.field === void 0 ? [] : [node.field];
-    for (const CHILD of node.children.values()) {
-      node.fields.push(...descendants(CHILD));
-    }
-    return node.fields;
-  }
-  descendants(root);
-  const KEYS = [], CLOCKS = [], POSITIONS = new Array(3), ORIGINS = new Array(3), BIRTHS = [], DECAYS = [];
-  for (let index = 0; index < fields.length; index++) {
-    const FIELD = fields[index];
-    if (FIELD.code === RenderObject.DECAY) {
-      DECAYS.push(index);
-    }
-    if (FIELD.code === RenderObject.STATE_KEY) {
-      KEYS.push({
-        index,
-        scope: FIELD.owner.fields
-      });
-    }
-    if (FIELD.code === RenderObject.COUNTDOWN_MS || FIELD.code === RenderObject.COUNTDOWN_SECONDS) {
-      CLOCKS.push({
-        index,
-        scope: FIELD.owner.fields,
-        unitsPerMs: FIELD.code === RenderObject.COUNTDOWN_MS ? 1 : 1e-3
-      });
-    }
-    if (FIELD.code >= RenderObject.POSITION_X && FIELD.code <= RenderObject.POSITION_Z) {
-      const AXIS = FIELD.code - RenderObject.POSITION_X;
-      if (POSITIONS[AXIS] !== void 0) {
-        throw new TypeError("Duplicate render position axis");
-      }
-      POSITIONS[AXIS] = index;
-    }
-    if (FIELD.code >= RenderObject.ORIGIN_X && FIELD.code <= RenderObject.ORIGIN_Z) {
-      const AXIS = FIELD.code - RenderObject.ORIGIN_X;
-      if (ORIGINS[AXIS] !== void 0) {
-        throw new TypeError("Duplicate render origin axis");
-      }
-      ORIGINS[AXIS] = index;
-    }
-    if (FIELD.code === RenderObject.SPAWN_LINEAR) {
-      BIRTHS.push(index);
-    }
-  }
-  return {
-    keys: KEYS,
-    clocks: CLOCKS,
-    positions: POSITIONS,
-    origins: ORIGINS,
-    births: BIRTHS,
-    decays: DECAYS
-  };
-}
-function inferStateResets(policies, previous, target, reset) {
-  for (const KEY of policies.keys) {
-    if (!Object.is(previous.values[KEY.index], target.values[KEY.index])) {
-      for (const INDEX of KEY.scope) {
-        reset.add(INDEX);
-      }
-    }
-  }
-}
-function inferFieldResets(policies, previous, target, timeMs, reset) {
-  inferStateResets(policies, previous.target, target, reset);
-  const ELAPSED = timeMs - previous.timeMs;
-  for (const CLOCK of policies.clocks) {
-    const FROM = previous.target.values[CLOCK.index], TO = target.values[CLOCK.index];
-    if (typeof FROM !== "number" || typeof TO !== "number") {
-      continue;
-    }
-    const PASSED = Number.isFinite(ELAPSED) ? ELAPSED * CLOCK.unitsPerMs : timeMs * CLOCK.unitsPerMs - previous.timeMs * CLOCK.unitsPerMs;
-    const EXPECTED = Math.max(0, FROM - PASSED);
-    const TOLERANCE = 1e-6 * CLOCK.unitsPerMs + Number.EPSILON * 16 * Math.max(1, FROM, TO) + Number.EPSILON * 16 * Math.max(Math.abs(timeMs), Math.abs(previous.timeMs)) * CLOCK.unitsPerMs;
-    if (Math.abs(TO - EXPECTED) > TOLERANCE) {
-      for (const INDEX of CLOCK.scope) {
-        reset.add(INDEX);
-      }
-    }
-  }
-}
-function positionDiscontinuity(policies, previous, target, distance) {
-  if (distance === void 0) {
-    return false;
-  }
-  let count = 0;
-  let a = 0;
-  let b = 0;
-  let c = 0;
-  for (let axis = 0; axis < 3; axis++) {
-    const INDEX = policies.positions[axis];
-    if (INDEX === void 0) {
-      continue;
-    }
-    const FROM = previous.target.values[INDEX], TO = target.values[INDEX];
-    if (typeof FROM !== "number" || typeof TO !== "number") {
-      continue;
-    }
-    const DELTA = TO - FROM;
-    if (axis === 0) {
-      a = DELTA;
-    } else if (axis === 1) {
-      b = DELTA;
-    } else {
-      c = DELTA;
-    }
-    count++;
-  }
-  return count > 0 && Math.hypot(a, b, c) > distance;
-}
-function seedFieldValues(policies, values) {
-  const FROM = values.slice();
-  for (let axis = 0; axis < 3; axis++) {
-    const POSITION2 = policies.positions[axis], ORIGIN = policies.origins[axis];
-    if (POSITION2 !== void 0 && ORIGIN !== void 0 && typeof values[POSITION2] === "number" && typeof values[ORIGIN] === "number") {
-      FROM[POSITION2] = values[ORIGIN];
-    }
-  }
-  for (const INDEX of policies.births) {
-    if (typeof values[INDEX] === "number") {
-      FROM[INDEX] = 0;
-    }
-  }
-  return FROM;
-}
 
 // modules/interpolation/render-schema.js
+var RenderSchema = class _RenderSchema {
+  /** STEP는 원본 참조가 아닌 분리된 plain-data 표본입니다. getter와 순환 그래프는 거부합니다. */
+  static copyRenderData(value, seen) {
+    if (value === null || value === void 0 || typeof value === "string" || typeof value === "boolean") {
+      return value;
+    }
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value !== "object" || !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+      throw new TypeError("Render STEP requires finite scalar or plain data");
+    }
+    if (seen === void 0) {
+      seen = /* @__PURE__ */ new Set();
+    }
+    if (seen.has(value)) {
+      throw new TypeError("Render STEP cannot contain cycles; use an entity ID");
+    }
+    seen.add(value);
+    const RESULT = Array.isArray(value) ? new Array(value.length) : {};
+    for (const KEY of Object.keys(value)) {
+      if (UNSAFE.has(KEY)) {
+        throw new TypeError("Unsafe render data key: " + KEY);
+      }
+      const DESCRIPTOR = Object.getOwnPropertyDescriptor(value, KEY);
+      if (!Object.hasOwn(DESCRIPTOR, "value")) {
+        throw new TypeError("Render data accessors are not supported");
+      }
+      RESULT[KEY] = _RenderSchema.copyRenderData(DESCRIPTOR.value, seen);
+    }
+    seen.delete(value);
+    return RESULT;
+  }
+  static checkedFields(object, node) {
+    let entry = CHECKED.get(object);
+    if (entry?.node !== node) {
+      entry = { node, checked: new Uint8Array(node.list.length) };
+      CHECKED.set(object, entry);
+    }
+    return entry.checked;
+  }
+  // Same result as dataAt: undefined when not an own property, an accessor rejected the first time the field exists.
+  static fieldAt(object, key, checked, index) {
+    if (!Object.hasOwn(object, key)) {
+      return void 0;
+    }
+    if (!checked[index]) {
+      _RenderSchema.dataAt(object, key);
+      checked[index] = 1;
+    }
+    return object[key];
+  }
+  static dataAt(source, key) {
+    const DESCRIPTOR = Object.getOwnPropertyDescriptor(source, key);
+    if (!DESCRIPTOR) {
+      return void 0;
+    }
+    if (!Object.hasOwn(DESCRIPTOR, "value")) {
+      throw new TypeError("Render fields must be data properties: " + key);
+    }
+    return DESCRIPTOR.value;
+  }
+  /** 타입당 한 번 점 경로를 트리로 해석합니다. 상속 스키마는 같은 경로에서 하위 타입이 우선합니다. */
+  static compileRenderSchema(type) {
+    if (typeof type !== "function" || type !== RenderObject && !(type.prototype instanceof RenderObject)) {
+      throw new TypeError("Render type must extend RenderObject");
+    }
+    if (CACHE.has(type)) {
+      return CACHE.get(type);
+    }
+    const MERGED = {};
+    const CHAIN = [];
+    for (let current = type; current && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
+      CHAIN.unshift(current);
+    }
+    for (const CURRENT of CHAIN) {
+      if (!Object.hasOwn(CURRENT, "renderSchema")) {
+        continue;
+      }
+      const DECLARATION = Object.getOwnPropertyDescriptor(CURRENT, "renderSchema");
+      if (!Object.hasOwn(DECLARATION, "value")) {
+        throw new TypeError("renderSchema cannot be an accessor");
+      }
+      const SCHEMA = DECLARATION.value;
+      if (!SCHEMA || typeof SCHEMA !== "object" || Array.isArray(SCHEMA)) {
+        throw new TypeError("renderSchema must be a field-path map");
+      }
+      for (const NAME of Object.keys(SCHEMA)) {
+        const DESCRIPTOR = Object.getOwnPropertyDescriptor(SCHEMA, NAME);
+        if (!Object.hasOwn(DESCRIPTOR, "value")) {
+          throw new TypeError("renderSchema cannot contain accessors");
+        }
+        Object.defineProperty(MERGED, NAME, {
+          value: DESCRIPTOR.value,
+          enumerable: true,
+          configurable: true
+        });
+      }
+    }
+    const FIELDS = [], NODES = [], INDICES = /* @__PURE__ */ new Map(), ROOT = {
+      children: /* @__PURE__ */ new Map()
+    };
+    for (const [NAME, CODE] of Object.entries(MERGED)) {
+      const PATH2 = NAME.split(".");
+      if (PATH2.some((key) => !key || UNSAFE.has(key))) {
+        throw new TypeError("Unsafe or empty render path: " + NAME);
+      }
+      if (!Number.isInteger(CODE) || !FIELD_KIND(CODE)) {
+        throw new TypeError("Unknown render interpolation: " + NAME);
+      }
+      let node = ROOT;
+      for (const KEY of PATH2) {
+        if (node.field !== void 0) {
+          throw new TypeError("Overlapping render paths: " + NAME);
+        }
+        if (!node.children.has(KEY)) {
+          const CHILD = {
+            key: KEY,
+            children: /* @__PURE__ */ new Map(),
+            index: NODES.length,
+            parent: node
+          };
+          node.children.set(KEY, CHILD);
+          NODES.push(CHILD);
+        }
+        node = node.children.get(KEY);
+      }
+      if (node.children.size) {
+        throw new TypeError("Overlapping render paths: " + NAME);
+      }
+      node.field = FIELDS.length;
+      INDICES.set(NAME, FIELDS.length);
+      FIELDS.push(
+        Object.freeze({
+          name: NAME,
+          code: CODE,
+          kind: FIELD_KIND(CODE),
+          path: Object.freeze(PATH2),
+          owner: node.parent
+        })
+      );
+    }
+    if (!FIELDS.length) {
+      throw new TypeError("renderSchema must declare at least one field");
+    }
+    for (const NODE of [ROOT, ...NODES]) {
+      NODE.list = [...NODE.children.values()];
+      NODE.arrayIndex = ARRAY_KEY.test(NODE.key ?? "") ? Number(NODE.key) : -1;
+      NODE.discrete = NODE.field !== void 0 && FIELDS[NODE.field].kind === "discrete";
+      if (NODE !== ROOT && NODE.children.size && NODE.list.every((child) => child.field !== void 0)) {
+        NODE.scalarCache = /* @__PURE__ */ new WeakMap();
+      }
+    }
+    const POLICIES = COMPILE_FIELD_POLICIES(ROOT, FIELDS);
+    const PATH = PATH_PLAN(type.renderPath, INDICES);
+    const PLAN = {
+      path: PATH,
+      fields: Object.freeze(FIELDS),
+      indices: INDICES,
+      root: ROOT,
+      nodes: NODES,
+      policies: POLICIES,
+      flatNumeric: ROOT.list.every((node) => node.field !== void 0 && !node.discrete)
+    };
+    CACHE.set(type, PLAN);
+    return PLAN;
+  }
+  /** 누락·null 부모와 배열 구조를 기록합니다. into는 같은 schema의 비활성 구간이 비워 둔 배열입니다. */
+  static captureRenderData(plan, source, into) {
+    if (!source || typeof source !== "object") {
+      throw new TypeError("Render source must be an object");
+    }
+    if (plan.flatNumeric) {
+      const DATA = into ?? { values: new Array(plan.fields.length), shapes: FLAT_SHAPES }, LIST = plan.root.list, CHECKED_FIELDS = _RenderSchema.checkedFields(source, plan.root);
+      for (let i = 0; i < LIST.length; i++) {
+        const NODE = LIST[i], VALUE = _RenderSchema.fieldAt(source, NODE.key, CHECKED_FIELDS, i);
+        DATA.values[NODE.field] = VALUE == null ? VALUE : _RenderSchema.finiteRenderValue(plan.fields[NODE.field], VALUE);
+      }
+      return DATA;
+    }
+    return _RenderSchema.captureStructuredRenderData(plan, source, into);
+  }
+  static finiteRenderValue(field, value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new TypeError("Render field must be finite: " + field.name);
+    }
+    if (field.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
+      throw new RangeError("Render CYCLE requires 0..1: " + field.name);
+    }
+    if ((field.code === RenderObject.COUNTDOWN_MS || field.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
+      throw new RangeError("Render countdown must be nonnegative: " + field.name);
+    }
+    return value;
+  }
+  static captureStructuredRenderData(plan, source, into) {
+    const VALUES = into?.values ?? new Array(plan.fields.length), SHAPES = into?.shapes ?? new Array(plan.nodes.length);
+    function visit(node, value) {
+      if (node.field !== void 0) {
+        const FIELD = plan.fields[node.field];
+        if (value == null) {
+          VALUES[node.field] = value;
+        } else if (node.discrete) {
+          if (FIELD.code === RenderObject.STATE_KEY && typeof value !== "number" && typeof value !== "boolean" && typeof value !== "string") {
+            throw new TypeError("STATE_KEY requires a scalar: " + FIELD.name);
+          }
+          VALUES[node.field] = _RenderSchema.copyRenderData(value);
+        } else {
+          VALUES[node.field] = _RenderSchema.finiteRenderValue(FIELD, value);
+        }
+        return;
+      }
+      if (value == null) {
+        SHAPES[node.index] = value;
+        return;
+      }
+      if (typeof value !== "object") {
+        throw new TypeError("Render parent must be an object: " + node.key);
+      }
+      const ARRAY = Array.isArray(value), SCALAR_CACHE = node.scalarCache && !ARRAY && Object.isFrozen(value) ? node.scalarCache : null, CACHED = SCALAR_CACHE?.get(value);
+      SHAPES[node.index] = ARRAY ? value.length : -1;
+      const LIST = node.list;
+      if (CACHED) {
+        for (let index = 0; index < LIST.length; index++) {
+          VALUES[LIST[index].field] = CACHED[index];
+        }
+        return;
+      }
+      const CHECKED_FIELDS = _RenderSchema.checkedFields(value, node);
+      for (let index = 0; index < LIST.length; index++) {
+        const CHILD = LIST[index];
+        if (ARRAY && CHILD.key === "length") {
+          throw new TypeError("Array length belongs to render structure, not a field");
+        }
+        visit(CHILD, _RenderSchema.fieldAt(value, CHILD.key, CHECKED_FIELDS, index));
+      }
+      if (SCALAR_CACHE) {
+        const SCALARS = LIST.map((child) => VALUES[child.field]);
+        if (SCALARS.every((item) => item === null || typeof item !== "object")) {
+          SCALAR_CACHE.set(value, SCALARS);
+        }
+      }
+    }
+    const ROOT_LIST = plan.root.list, ROOT_CHECKED = _RenderSchema.checkedFields(source, plan.root);
+    for (let index = 0; index < ROOT_LIST.length; index++) {
+      visit(ROOT_LIST[index], _RenderSchema.fieldAt(source, ROOT_LIST[index].key, ROOT_CHECKED, index));
+    }
+    return into ?? {
+      values: VALUES,
+      shapes: SHAPES
+    };
+  }
+  /** 명시적인 고정 이벤트 anchor용 표본입니다. 생존 객체의 보간 fallback으로 사용하지 않습니다. */
+  static snapshotRenderModel(type, source) {
+    const PLAN = _RenderSchema.compileRenderSchema(type), DATA = _RenderSchema.captureRenderData(PLAN, source);
+    return _RenderSchema.writeRenderModel(PLAN, {}, DATA.values, DATA.shapes);
+  }
+  /** 모델에만 씁니다. 원본 prototype/메서드/숨은 필드를 렌더에 전달하지 않습니다. */
+  static writeRenderModel(plan, model, values, shapes) {
+    const LAST = WRITTEN.get(model);
+    if (LAST?.plan === plan && _RenderSchema.sameShapes(LAST.shapes, shapes)) {
+      const PRIOR = LAST.values;
+      for (let index = 0; index < values.length; index++) {
+        const VALUE = values[index];
+        if (Object.is(VALUE, PRIOR[index])) {
+          continue;
+        }
+        PRIOR[index] = VALUE;
+        const FIELD = plan.fields[index], PATH = FIELD.path;
+        let parent = model;
+        for (let depth = 0; depth < PATH.length - 1; depth++) {
+          parent = parent[PATH[depth]];
+        }
+        const KEY = PATH[PATH.length - 1];
+        if (VALUE === void 0) {
+          delete parent[KEY];
+        } else {
+          parent[KEY] = FIELD.kind === "discrete" ? _RenderSchema.reuseData(parent[KEY], VALUE) : VALUE;
+        }
+      }
+      return model;
+    }
+    _RenderSchema.writeWholeModel(plan, model, values, shapes);
+    WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
+    return model;
+  }
+  /** Rewrites only the listed numeric fields of a model whose last write had the same plan and shapes; false otherwise. */
+  static writeRenderFields(plan, model, values, indices) {
+    const LAST = WRITTEN.get(model);
+    if (LAST?.plan !== plan) {
+      return false;
+    }
+    const PRIOR = LAST.values;
+    for (let at = 0; at < indices.length; at++) {
+      const INDEX = indices[at], VALUE = values[INDEX];
+      if (Object.is(VALUE, PRIOR[INDEX])) {
+        continue;
+      }
+      PRIOR[INDEX] = VALUE;
+      const PATH = plan.fields[INDEX].path;
+      let parent = model;
+      for (let depth = 0; depth < PATH.length - 1; depth++) {
+        parent = parent[PATH[depth]];
+      }
+      parent[PATH[PATH.length - 1]] = VALUE;
+    }
+    return true;
+  }
+  static sameShapes(a, b) {
+    if (a.length !== b.length) {
+      return false;
+    }
+    for (let index = 0; index < a.length; index++) {
+      if (!Object.is(a[index], b[index])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  static writeWholeModel(plan, model, values, shapes) {
+    function visit(parent, node) {
+      const { key: KEY } = node;
+      if (node.field !== void 0) {
+        const VALUE = values[node.field];
+        if (VALUE === void 0) {
+          delete parent[KEY];
+        } else {
+          parent[KEY] = node.discrete ? _RenderSchema.reuseData(parent[KEY], VALUE) : VALUE;
+        }
+        return;
+      }
+      const SHAPE = shapes[node.index];
+      if (SHAPE === void 0) {
+        delete parent[KEY];
+        return;
+      }
+      if (SHAPE === null) {
+        parent[KEY] = null;
+        return;
+      }
+      const ARRAY = SHAPE >= 0;
+      let target = parent[KEY];
+      if (!target || typeof target !== "object" || Array.isArray(target) !== ARRAY) {
+        target = parent[KEY] = ARRAY ? [] : {};
+      }
+      if (ARRAY) {
+        target.length = SHAPE;
+      }
+      const LIST = node.list;
+      for (let index = 0; index < LIST.length; index++) {
+        if (!ARRAY || LIST[index].arrayIndex < SHAPE) {
+          visit(target, LIST[index]);
+        }
+      }
+    }
+    const ROOT_LIST = plan.root.list;
+    for (let index = 0; index < ROOT_LIST.length; index++) {
+      visit(model, ROOT_LIST[index]);
+    }
+  }
+  static reuseData(out, value) {
+    if (value === null || typeof value !== "object") {
+      return value;
+    }
+    const ARRAY = Array.isArray(value);
+    if (!out || typeof out !== "object" || Array.isArray(out) !== ARRAY) {
+      out = ARRAY ? [] : {};
+    }
+    for (const KEY of Object.keys(out)) {
+      if (!Object.hasOwn(value, KEY)) {
+        delete out[KEY];
+      }
+    }
+    if (ARRAY) {
+      out.length = value.length;
+    }
+    for (const KEY of Object.keys(value)) {
+      out[KEY] = _RenderSchema.reuseData(out[KEY], value[KEY]);
+    }
+    return out;
+  }
+};
+var COPY_RENDER_DATA = RenderSchema.copyRenderData;
+var COMPILE_RENDER_SCHEMA = RenderSchema.compileRenderSchema;
+var CAPTURE_RENDER_DATA = RenderSchema.captureRenderData;
+var SNAPSHOT_RENDER_MODEL = RenderSchema.snapshotRenderModel;
+var WRITE_RENDER_MODEL = RenderSchema.writeRenderModel;
+var WRITE_RENDER_FIELDS = RenderSchema.writeRenderFields;
 var UNSAFE = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
 var CACHE = /* @__PURE__ */ new WeakMap();
 var WRITTEN = /* @__PURE__ */ new WeakMap();
 var ARRAY_KEY = /^(0|[1-9][0-9]*)$/;
 var FLAT_SHAPES = Object.freeze([]);
-function copyRenderData(value, seen) {
-  if (value === null || value === void 0 || typeof value === "string" || typeof value === "boolean") {
-    return value;
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value !== "object" || !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
-    throw new TypeError("Render STEP requires finite scalar or plain data");
-  }
-  if (seen === void 0) {
-    seen = /* @__PURE__ */ new Set();
-  }
-  if (seen.has(value)) {
-    throw new TypeError("Render STEP cannot contain cycles; use an entity ID");
-  }
-  seen.add(value);
-  const RESULT = Array.isArray(value) ? new Array(value.length) : {};
-  for (const KEY of Object.keys(value)) {
-    if (UNSAFE.has(KEY)) {
-      throw new TypeError("Unsafe render data key: " + KEY);
-    }
-    const DESCRIPTOR = Object.getOwnPropertyDescriptor(value, KEY);
-    if (!Object.hasOwn(DESCRIPTOR, "value")) {
-      throw new TypeError("Render data accessors are not supported");
-    }
-    RESULT[KEY] = copyRenderData(DESCRIPTOR.value, seen);
-  }
-  seen.delete(value);
-  return RESULT;
-}
 var CHECKED = /* @__PURE__ */ new WeakMap();
-function checkedFields(object, node) {
-  let entry = CHECKED.get(object);
-  if (entry?.node !== node) {
-    entry = { node, checked: new Uint8Array(node.list.length) };
-    CHECKED.set(object, entry);
-  }
-  return entry.checked;
-}
-function fieldAt(object, key, checked, index) {
-  if (!Object.hasOwn(object, key)) {
-    return void 0;
-  }
-  if (!checked[index]) {
-    dataAt(object, key);
-    checked[index] = 1;
-  }
-  return object[key];
-}
-function dataAt(source, key) {
-  const DESCRIPTOR = Object.getOwnPropertyDescriptor(source, key);
-  if (!DESCRIPTOR) {
-    return void 0;
-  }
-  if (!Object.hasOwn(DESCRIPTOR, "value")) {
-    throw new TypeError("Render fields must be data properties: " + key);
-  }
-  return DESCRIPTOR.value;
-}
-function compileRenderSchema(type) {
-  if (typeof type !== "function" || type !== RenderObject && !(type.prototype instanceof RenderObject)) {
-    throw new TypeError("Render type must extend RenderObject");
-  }
-  if (CACHE.has(type)) {
-    return CACHE.get(type);
-  }
-  const MERGED = {};
-  const CHAIN = [];
-  for (let current = type; current && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
-    CHAIN.unshift(current);
-  }
-  for (const CURRENT of CHAIN) {
-    if (!Object.hasOwn(CURRENT, "renderSchema")) {
-      continue;
-    }
-    const DECLARATION = Object.getOwnPropertyDescriptor(CURRENT, "renderSchema");
-    if (!Object.hasOwn(DECLARATION, "value")) {
-      throw new TypeError("renderSchema cannot be an accessor");
-    }
-    const SCHEMA = DECLARATION.value;
-    if (!SCHEMA || typeof SCHEMA !== "object" || Array.isArray(SCHEMA)) {
-      throw new TypeError("renderSchema must be a field-path map");
-    }
-    for (const NAME of Object.keys(SCHEMA)) {
-      const DESCRIPTOR = Object.getOwnPropertyDescriptor(SCHEMA, NAME);
-      if (!Object.hasOwn(DESCRIPTOR, "value")) {
-        throw new TypeError("renderSchema cannot contain accessors");
-      }
-      Object.defineProperty(MERGED, NAME, {
-        value: DESCRIPTOR.value,
-        enumerable: true,
-        configurable: true
-      });
-    }
-  }
-  const FIELDS = [], NODES = [], INDICES = /* @__PURE__ */ new Map(), ROOT = {
-    children: /* @__PURE__ */ new Map()
-  };
-  for (const [NAME, CODE] of Object.entries(MERGED)) {
-    const PATH2 = NAME.split(".");
-    if (PATH2.some((key) => !key || UNSAFE.has(key))) {
-      throw new TypeError("Unsafe or empty render path: " + NAME);
-    }
-    if (!Number.isInteger(CODE) || !fieldKind(CODE)) {
-      throw new TypeError("Unknown render interpolation: " + NAME);
-    }
-    let node = ROOT;
-    for (const KEY of PATH2) {
-      if (node.field !== void 0) {
-        throw new TypeError("Overlapping render paths: " + NAME);
-      }
-      if (!node.children.has(KEY)) {
-        const CHILD = {
-          key: KEY,
-          children: /* @__PURE__ */ new Map(),
-          index: NODES.length,
-          parent: node
-        };
-        node.children.set(KEY, CHILD);
-        NODES.push(CHILD);
-      }
-      node = node.children.get(KEY);
-    }
-    if (node.children.size) {
-      throw new TypeError("Overlapping render paths: " + NAME);
-    }
-    node.field = FIELDS.length;
-    INDICES.set(NAME, FIELDS.length);
-    FIELDS.push(
-      Object.freeze({
-        name: NAME,
-        code: CODE,
-        kind: fieldKind(CODE),
-        path: Object.freeze(PATH2),
-        owner: node.parent
-      })
-    );
-  }
-  if (!FIELDS.length) {
-    throw new TypeError("renderSchema must declare at least one field");
-  }
-  for (const NODE of [ROOT, ...NODES]) {
-    NODE.list = [...NODE.children.values()];
-    NODE.arrayIndex = ARRAY_KEY.test(NODE.key ?? "") ? Number(NODE.key) : -1;
-    NODE.discrete = NODE.field !== void 0 && FIELDS[NODE.field].kind === "discrete";
-    if (NODE !== ROOT && NODE.children.size && NODE.list.every((child) => child.field !== void 0)) {
-      NODE.scalarCache = /* @__PURE__ */ new WeakMap();
-    }
-  }
-  const POLICIES = compileFieldPolicies(ROOT, FIELDS);
-  const PATH = pathPlan(type.renderPath, INDICES);
-  const PLAN = {
-    path: PATH,
-    fields: Object.freeze(FIELDS),
-    indices: INDICES,
-    root: ROOT,
-    nodes: NODES,
-    policies: POLICIES,
-    flatNumeric: ROOT.list.every((node) => node.field !== void 0 && !node.discrete)
-  };
-  CACHE.set(type, PLAN);
-  return PLAN;
-}
-function captureRenderData(plan, source, into) {
-  if (!source || typeof source !== "object") {
-    throw new TypeError("Render source must be an object");
-  }
-  if (plan.flatNumeric) {
-    const DATA = into ?? { values: new Array(plan.fields.length), shapes: FLAT_SHAPES }, LIST = plan.root.list, CHECKED_FIELDS = checkedFields(source, plan.root);
-    for (let i = 0; i < LIST.length; i++) {
-      const NODE = LIST[i], VALUE = fieldAt(source, NODE.key, CHECKED_FIELDS, i);
-      DATA.values[NODE.field] = VALUE == null ? VALUE : finiteRenderValue(plan.fields[NODE.field], VALUE);
-    }
-    return DATA;
-  }
-  return captureStructuredRenderData(plan, source, into);
-}
-function finiteRenderValue(field, value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new TypeError("Render field must be finite: " + field.name);
-  }
-  if (field.code === RenderObject.CYCLE && (value < 0 || value > 1)) {
-    throw new RangeError("Render CYCLE requires 0..1: " + field.name);
-  }
-  if ((field.code === RenderObject.COUNTDOWN_MS || field.code === RenderObject.COUNTDOWN_SECONDS) && value < 0) {
-    throw new RangeError("Render countdown must be nonnegative: " + field.name);
-  }
-  return value;
-}
-function captureStructuredRenderData(plan, source, into) {
-  const VALUES = into?.values ?? new Array(plan.fields.length), SHAPES = into?.shapes ?? new Array(plan.nodes.length);
-  function visit(node, value) {
-    if (node.field !== void 0) {
-      const FIELD = plan.fields[node.field];
-      if (value == null) {
-        VALUES[node.field] = value;
-      } else if (node.discrete) {
-        if (FIELD.code === RenderObject.STATE_KEY && typeof value !== "number" && typeof value !== "boolean" && typeof value !== "string") {
-          throw new TypeError("STATE_KEY requires a scalar: " + FIELD.name);
-        }
-        VALUES[node.field] = copyRenderData(value);
-      } else {
-        VALUES[node.field] = finiteRenderValue(FIELD, value);
-      }
-      return;
-    }
-    if (value == null) {
-      SHAPES[node.index] = value;
-      return;
-    }
-    if (typeof value !== "object") {
-      throw new TypeError("Render parent must be an object: " + node.key);
-    }
-    const ARRAY = Array.isArray(value), SCALAR_CACHE = node.scalarCache && !ARRAY && Object.isFrozen(value) ? node.scalarCache : null, CACHED = SCALAR_CACHE?.get(value);
-    SHAPES[node.index] = ARRAY ? value.length : -1;
-    const LIST = node.list;
-    if (CACHED) {
-      for (let index = 0; index < LIST.length; index++) {
-        VALUES[LIST[index].field] = CACHED[index];
-      }
-      return;
-    }
-    const CHECKED_FIELDS = checkedFields(value, node);
-    for (let index = 0; index < LIST.length; index++) {
-      const CHILD = LIST[index];
-      if (ARRAY && CHILD.key === "length") {
-        throw new TypeError("Array length belongs to render structure, not a field");
-      }
-      visit(CHILD, fieldAt(value, CHILD.key, CHECKED_FIELDS, index));
-    }
-    if (SCALAR_CACHE) {
-      const SCALARS = LIST.map((child) => VALUES[child.field]);
-      if (SCALARS.every((item) => item === null || typeof item !== "object")) {
-        SCALAR_CACHE.set(value, SCALARS);
-      }
-    }
-  }
-  const ROOT_LIST = plan.root.list, ROOT_CHECKED = checkedFields(source, plan.root);
-  for (let index = 0; index < ROOT_LIST.length; index++) {
-    visit(ROOT_LIST[index], fieldAt(source, ROOT_LIST[index].key, ROOT_CHECKED, index));
-  }
-  return into ?? {
-    values: VALUES,
-    shapes: SHAPES
-  };
-}
-function writeRenderModel(plan, model, values, shapes) {
-  const LAST = WRITTEN.get(model);
-  if (LAST?.plan === plan && sameShapes(LAST.shapes, shapes)) {
-    const PRIOR = LAST.values;
-    for (let index = 0; index < values.length; index++) {
-      const VALUE = values[index];
-      if (Object.is(VALUE, PRIOR[index])) {
-        continue;
-      }
-      PRIOR[index] = VALUE;
-      const FIELD = plan.fields[index], PATH = FIELD.path;
-      let parent = model;
-      for (let depth = 0; depth < PATH.length - 1; depth++) {
-        parent = parent[PATH[depth]];
-      }
-      const KEY = PATH[PATH.length - 1];
-      if (VALUE === void 0) {
-        delete parent[KEY];
-      } else {
-        parent[KEY] = FIELD.kind === "discrete" ? reuseData(parent[KEY], VALUE) : VALUE;
-      }
-    }
-    return model;
-  }
-  writeWholeModel(plan, model, values, shapes);
-  WRITTEN.set(model, { plan, values: values.slice(), shapes: plan.flatNumeric ? FLAT_SHAPES : shapes.slice() });
-  return model;
-}
-function writeRenderFields(plan, model, values, indices) {
-  const LAST = WRITTEN.get(model);
-  if (LAST?.plan !== plan) {
-    return false;
-  }
-  const PRIOR = LAST.values;
-  for (let at = 0; at < indices.length; at++) {
-    const INDEX = indices[at], VALUE = values[INDEX];
-    if (Object.is(VALUE, PRIOR[INDEX])) {
-      continue;
-    }
-    PRIOR[INDEX] = VALUE;
-    const PATH = plan.fields[INDEX].path;
-    let parent = model;
-    for (let depth = 0; depth < PATH.length - 1; depth++) {
-      parent = parent[PATH[depth]];
-    }
-    parent[PATH[PATH.length - 1]] = VALUE;
-  }
-  return true;
-}
-function sameShapes(a, b) {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let index = 0; index < a.length; index++) {
-    if (!Object.is(a[index], b[index])) {
-      return false;
-    }
-  }
-  return true;
-}
-function writeWholeModel(plan, model, values, shapes) {
-  function visit(parent, node) {
-    const { key: KEY } = node;
-    if (node.field !== void 0) {
-      const VALUE = values[node.field];
-      if (VALUE === void 0) {
-        delete parent[KEY];
-      } else {
-        parent[KEY] = node.discrete ? reuseData(parent[KEY], VALUE) : VALUE;
-      }
-      return;
-    }
-    const SHAPE = shapes[node.index];
-    if (SHAPE === void 0) {
-      delete parent[KEY];
-      return;
-    }
-    if (SHAPE === null) {
-      parent[KEY] = null;
-      return;
-    }
-    const ARRAY = SHAPE >= 0;
-    let target = parent[KEY];
-    if (!target || typeof target !== "object" || Array.isArray(target) !== ARRAY) {
-      target = parent[KEY] = ARRAY ? [] : {};
-    }
-    if (ARRAY) {
-      target.length = SHAPE;
-    }
-    const LIST = node.list;
-    for (let index = 0; index < LIST.length; index++) {
-      if (!ARRAY || LIST[index].arrayIndex < SHAPE) {
-        visit(target, LIST[index]);
-      }
-    }
-  }
-  const ROOT_LIST = plan.root.list;
-  for (let index = 0; index < ROOT_LIST.length; index++) {
-    visit(model, ROOT_LIST[index]);
-  }
-}
-function reuseData(out, value) {
-  if (value === null || typeof value !== "object") {
-    return value;
-  }
-  const ARRAY = Array.isArray(value);
-  if (!out || typeof out !== "object" || Array.isArray(out) !== ARRAY) {
-    out = ARRAY ? [] : {};
-  }
-  for (const KEY of Object.keys(out)) {
-    if (!Object.hasOwn(value, KEY)) {
-      delete out[KEY];
-    }
-  }
-  if (ARRAY) {
-    out.length = value.length;
-  }
-  for (const KEY of Object.keys(value)) {
-    out[KEY] = reuseData(out[KEY], value[KEY]);
-  }
-  return out;
-}
 
 // modules/interpolation/presentation.js
-function fraction2(track, now, stepMs) {
-  return stepMs === 0 ? 1 : Math.min(1, Math.max(0, (now - track.at) / stepMs));
-}
-function copyFields(values, out = []) {
-  out.length = values.length;
-  for (let i = 0; i < values.length; i++) {
-    out[i] = values[i];
+var Presentation = class {
+  static fraction(track, now, stepMs) {
+    return stepMs === 0 ? 1 : Math.min(1, Math.max(0, (now - track.at) / stepMs));
   }
-  return out;
-}
-function matchesLiveTrack(track, generation, plan) {
-  return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
-}
-function retireInterval(track) {
-  track.source = track.model = track.path = track.pathHead = void 0;
-  track.history = track.spare = track.previous = void 0;
-  track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = void 0;
-  track.movingFor = track.movingFields = track.movingWrites = void 0;
-  if (!track.plan?.flatNumeric) {
-    track.target?.values.fill(void 0);
-    track.target?.shapes.fill(void 0);
-    track.from?.fill(void 0);
-    track.initialShapes?.fill(void 0);
+  static copyFields(values, out = []) {
+    out.length = values.length;
+    for (let i = 0; i < values.length; i++) {
+      out[i] = values[i];
+    }
+    return out;
   }
-  track.heldFields?.clear();
-}
+  static matchesLiveTrack(track, generation, plan) {
+    return track?.generation === generation && track.plan === plan && !Number.isFinite(track.removedAt);
+  }
+  // A spare never crosses identity/generation/schema. Keep its identity for an old #models WeakMap owner, but
+  // release world/model/path references and invalidate every cache that used the interval or array identity.
+  static retireInterval(track) {
+    track.source = track.model = track.path = track.pathHead = void 0;
+    track.history = track.spare = track.previous = void 0;
+    track.sampleValues = track.sampledInterval = track.sampledFrom = track.sampledHold = void 0;
+    track.movingFor = track.movingFields = track.movingWrites = void 0;
+    if (!track.plan?.flatNumeric) {
+      track.target?.values.fill(void 0);
+      track.target?.shapes.fill(void 0);
+      track.from?.fill(void 0);
+      track.initialShapes?.fill(void 0);
+    }
+    track.heldFields?.clear();
+  }
+};
 var PresentationRuntime = class {
   #stepMs;
   #tracks = /* @__PURE__ */ new Map();
@@ -1189,15 +1345,15 @@ var PresentationRuntime = class {
   #pausedAt = null;
   /** @param {{stepMs:number, delayMs?:number, adaptiveMaxDelayMs?:number, clock?:'fixed'|'bounded', snapDistance?:number, extrapolation?:{fields:string[],maxMs:number}}} options */
   constructor({ stepMs, snapDistance, extrapolation, delayMs = 0, adaptiveMaxDelayMs, clock = "fixed" } = {}) {
-    this.#stepMs = finite(stepMs, "stepMs");
-    this.#delayMs = finite(delayMs, "delayMs");
+    this.#stepMs = FINITE(stepMs, "stepMs");
+    this.#delayMs = FINITE(delayMs, "delayMs");
     if (!["fixed", "bounded"].includes(clock)) {
       throw new TypeError("unknown presentation clock policy");
     }
     if (clock === "bounded" && !delayMs) {
       throw new TypeError("bounded clock requires a positive delayMs");
     }
-    if (adaptiveMaxDelayMs !== void 0 && (clock !== "bounded" || finite(adaptiveMaxDelayMs, "adaptiveMaxDelayMs") < delayMs || adaptiveMaxDelayMs > stepMs * 16)) {
+    if (adaptiveMaxDelayMs !== void 0 && (clock !== "bounded" || FINITE(adaptiveMaxDelayMs, "adaptiveMaxDelayMs") < delayMs || adaptiveMaxDelayMs > stepMs * 16)) {
       throw new RangeError("adaptiveMaxDelayMs requires bounded clock and must be between delayMs and 16 steps");
     }
     this.#playhead = clock === "bounded" ? new BoundedPlayhead(stepMs, delayMs, adaptiveMaxDelayMs) : null;
@@ -1210,7 +1366,7 @@ var PresentationRuntime = class {
     if (stepMs <= 0) {
       throw new RangeError("stepMs must be positive");
     }
-    if (snapDistance !== void 0 && finite(snapDistance, "snapDistance") <= 0) {
+    if (snapDistance !== void 0 && FINITE(snapDistance, "snapDistance") <= 0) {
       throw new RangeError("snapDistance must be positive");
     }
     this.#snapDistance = snapDistance;
@@ -1218,7 +1374,7 @@ var PresentationRuntime = class {
       if (!Array.isArray(extrapolation.fields) || new Set(extrapolation.fields).size !== extrapolation.fields.length || Array.from(extrapolation.fields).some((x) => typeof x !== "string")) {
         throw new TypeError("extrapolation.fields must be unique paths");
       }
-      if (finite(extrapolation.maxMs, "maxMs") <= 0) {
+      if (FINITE(extrapolation.maxMs, "maxMs") <= 0) {
         throw new RangeError("maxMs must be positive");
       }
       if (extrapolation.maxMs < stepMs) {
@@ -1250,7 +1406,7 @@ var PresentationRuntime = class {
     if (!this.#playhead) {
       throw new Error("terminal presentation requires a bounded clock");
     }
-    if (finite(tailMs, "tailMs") < 0) {
+    if (FINITE(tailMs, "tailMs") < 0) {
       throw new RangeError("tailMs must be nonnegative");
     }
     const FINISHED = this.#playhead.finish(tailMs, nowMs);
@@ -1269,7 +1425,7 @@ var PresentationRuntime = class {
   /** Change the bounded display rate after accounting for the previous rate through nowMs. */
   setRate(rate, nowMs) {
     nowMs = this.#clock(nowMs);
-    if (!this.#playhead || finite(rate, "rate") < 0) {
+    if (!this.#playhead || FINITE(rate, "rate") < 0) {
       throw new RangeError("setRate requires a bounded clock and nonnegative rate");
     }
     if (rate === 0 && this.#playhead.rate !== 0) {
@@ -1346,9 +1502,9 @@ var PresentationRuntime = class {
     }
     this.#frameSerial++;
     this.#previewSelection = NEXT;
-    for (const ID2 of this.#preview.keys()) {
-      if (!NEXT.has(ID2) || NEXT.get(ID2) !== this.#preview.get(ID2).generation) {
-        this.#preview.delete(ID2);
+    for (const ID of this.#preview.keys()) {
+      if (!NEXT.has(ID) || NEXT.get(ID) !== this.#preview.get(ID).generation) {
+        this.#preview.delete(ID);
       }
     }
   }
@@ -1361,21 +1517,21 @@ var PresentationRuntime = class {
   releasePreview(nowMs) {
     nowMs = this.#clock(nowMs);
     if (this.#delayMs) {
-      for (const [ID2, PREVIEW] of this.#preview) {
+      for (const [ID, PREVIEW] of this.#preview) {
         if (PREVIEW.releaseAt !== void 0) {
           continue;
         }
-        const TRACK = this.#tracks.get(ID2);
+        const TRACK = this.#tracks.get(ID);
         if (!TRACK || TRACK.generation !== PREVIEW.generation) {
           continue;
         }
-        const PAUSED = this.#pausedView?.items.get(ID2), FROZEN = PAUSED?.generation === PREVIEW.generation ? captureRenderData(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
-        inferStateResets(PREVIEW.plan.policies, FROZEN ?? PREVIEW.target, TRACK.target, RESET);
+        const PAUSED = this.#pausedView?.items.get(ID), FROZEN = PAUSED?.generation === PREVIEW.generation ? CAPTURE_RENDER_DATA(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
+        INFER_STATE_RESETS(PREVIEW.plan.policies, FROZEN ?? PREVIEW.target, TRACK.target, RESET);
         for (const I of RESET) {
           FROM[I] = TRACK.target.values[I];
         }
         const DISPLAY_TIME = this.#playhead ? this.#displayTime(nowMs) : null, RELEASE_AT = this.#playhead ? Infinity : Math.max(nowMs, this.#origin + TRACK.timeMs + this.#delayMs), START = this.#playhead ? DISPLAY_TIME : nowMs, END = this.#playhead ? Math.max(DISPLAY_TIME, TRACK.timeMs) : RELEASE_AT;
-        this.#preview.set(ID2, {
+        this.#preview.set(ID, {
           ...PREVIEW,
           from: FROM,
           target: TRACK.target,
@@ -1390,8 +1546,8 @@ var PresentationRuntime = class {
       this.#now = nowMs;
       return;
     }
-    for (const [ID2, PREVIEW] of this.#preview) {
-      const TRACK = this.#tracks.get(ID2);
+    for (const [ID, PREVIEW] of this.#preview) {
+      const TRACK = this.#tracks.get(ID);
       if (!TRACK || TRACK.generation !== PREVIEW.generation) {
         continue;
       }
@@ -1405,19 +1561,19 @@ var PresentationRuntime = class {
   /** Detached declared-field baselines for the next fork step; no source references retained. */
   snapshotPreview(entities) {
     return entities.map((entity) => {
-      const TYPE2 = entity.type ?? entity.source.constructor, PLAN = compileRenderSchema(TYPE2), DATA = captureRenderData(PLAN, entity.source);
+      const TYPE2 = entity.type ?? entity.source.constructor, PLAN = COMPILE_RENDER_SCHEMA(TYPE2), DATA = CAPTURE_RENDER_DATA(PLAN, entity.source);
       return {
         id: entity.id,
         generation: entity.generation,
         type: TYPE2,
-        source: writeRenderModel(PLAN, {}, DATA.values, DATA.shapes)
+        source: WRITE_RENDER_MODEL(PLAN, {}, DATA.values, DATA.shapes)
       };
     });
   }
   /** Publish immediate schema-only local fork models. This never replaces authoritative tracks. */
   capturePreview(packet, nowMs) {
     const STARTED = performance.now();
-    let bytes2 = 0;
+    let bytes = 0;
     nowMs = this.#clock(nowMs);
     if (this.#playhead && this.#playhead.terminalEnd !== null) {
       throw new Error("terminal presentation cannot capture a local preview");
@@ -1425,7 +1581,7 @@ var PresentationRuntime = class {
     if (!packet || !Array.isArray(packet.entities)) {
       throw new TypeError("preview packet entities");
     }
-    const REVISION = ordinal(packet.revision, "preview revision"), SEQUENCE = ordinal(packet.sequence, "preview sequence"), TIME_MS = finite(packet.timeMs, "preview timeMs");
+    const REVISION = ORDINAL(packet.revision, "preview revision"), SEQUENCE = ORDINAL(packet.sequence, "preview sequence"), TIME_MS = FINITE(packet.timeMs, "preview timeMs");
     if (REVISION !== this.#revision || REVISION < this.#previewRevision || REVISION === this.#previewRevision && SEQUENCE <= this.#previewSequence || TIME_MS < this.#previewTimeMs) {
       return false;
     }
@@ -1443,25 +1599,25 @@ var PresentationRuntime = class {
       if (!ENTITY.source || typeof ENTITY.source !== "object") {
         throw new TypeError("preview source required");
       }
-      const PLAN = compileRenderSchema(ENTITY.type ?? ENTITY.source.constructor), AUTHORITY = this.#tracks.get(ENTITY.id);
+      const PLAN = COMPILE_RENDER_SCHEMA(ENTITY.type ?? ENTITY.source.constructor), AUTHORITY = this.#tracks.get(ENTITY.id);
       if (!AUTHORITY || Number.isFinite(AUTHORITY.removedAt) || AUTHORITY.generation !== ENTITY.generation || AUTHORITY.plan !== PLAN) {
         throw new TypeError("preview must match a live authoritative render identity and schema");
       }
-      const DATA = captureRenderData(PLAN, ENTITY.source), OLD = this.#preview.get(ENTITY.id);
-      const INITIAL = ENTITY.initialSource ? captureRenderData(PLAN, ENTITY.initialSource) : AUTHORITY.target;
+      const DATA = CAPTURE_RENDER_DATA(PLAN, ENTITY.source), OLD = this.#preview.get(ENTITY.id);
+      const INITIAL = ENTITY.initialSource ? CAPTURE_RENDER_DATA(PLAN, ENTITY.initialSource) : AUTHORITY.target;
       const SAME = OLD && OLD.generation === ENTITY.generation && OLD.plan === PLAN;
-      const PAUSED = this.#pausedView?.items.get(ENTITY.id), FROZEN = PAUSED?.generation === ENTITY.generation ? captureRenderData(PLAN, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : SAME ? PLAN.fields.map(
+      const PAUSED = this.#pausedView?.items.get(ENTITY.id), FROZEN = PAUSED?.generation === ENTITY.generation ? CAPTURE_RENDER_DATA(PLAN, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : SAME ? PLAN.fields.map(
         (_, i) => this.#value(OLD, i, OLD.releaseTimeMs === void 0 ? nowMs : this.#displayTime(nowMs))
       ) : PLAN.fields.map((_, i) => this.#value(AUTHORITY, i, nowMs));
       const RESET = /* @__PURE__ */ new Set();
-      inferStateResets(PLAN.policies, FROZEN ?? (SAME ? OLD.target : INITIAL), DATA, RESET);
+      INFER_STATE_RESETS(PLAN.policies, FROZEN ?? (SAME ? OLD.target : INITIAL), DATA, RESET);
       for (const INDEX of RESET) {
         FROM[INDEX] = DATA.values[INDEX];
       }
-      const PHASE_START = finite(packet.phaseStartMs ?? nowMs, "phaseStartMs"), AT = this.#pausedView ? nowMs : SAME ? nowMs : Math.min(nowMs, PHASE_START), END = this.#pausedView ? nowMs + Math.max(1, packet.stepMs ?? this.#stepMs) : Math.max(nowMs + 1, PHASE_START + (packet.stepMs ?? this.#stepMs));
+      const PHASE_START = FINITE(packet.phaseStartMs ?? nowMs, "phaseStartMs"), AT = this.#pausedView ? nowMs : SAME ? nowMs : Math.min(nowMs, PHASE_START), END = this.#pausedView ? nowMs + Math.max(1, packet.stepMs ?? this.#stepMs) : Math.max(nowMs + 1, PHASE_START + (packet.stepMs ?? this.#stepMs));
       const MODEL = SAME ? OLD.model : {};
-      bytes2 += DATA.values.length * 8 + DATA.shapes.length * 4;
-      writeRenderModel(PLAN, MODEL, DATA.values, DATA.shapes);
+      bytes += DATA.values.length * 8 + DATA.shapes.length * 4;
+      WRITE_RENDER_MODEL(PLAN, MODEL, DATA.values, DATA.shapes);
       const ENTRY = {
         id: ENTITY.id,
         generation: ENTITY.generation,
@@ -1489,7 +1645,7 @@ var PresentationRuntime = class {
     this.#previewTimeMs = TIME_MS;
     this.#now = nowMs;
     this.#previewMetrics.captureMs += performance.now() - STARTED;
-    this.#previewMetrics.captureBytes += bytes2;
+    this.#previewMetrics.captureBytes += bytes;
     this.#previewMetrics.captures++;
     return true;
   }
@@ -1509,7 +1665,7 @@ var PresentationRuntime = class {
   // 표시 시계는 이 객체가 소유하고 되돌아가지 않습니다. 과거 시각(직전 호출보다 오래된 RAF timestamp 등)은
   // 지금 표시 시계로 읽습니다.
   #clock(nowMs) {
-    return displayClock(this.#now, nowMs);
+    return DISPLAY_CLOCK(this.#now, nowMs);
   }
   /**
    * Full authoritative snapshot. timeMs/initialTimeMs/pathPoints use simulation milliseconds.
@@ -1526,12 +1682,12 @@ var PresentationRuntime = class {
   /** Pass receivedAtMs for an independent receipt clock sample, or null for replayed ticks. */
   capture(packet, nowMs, receivedAtMs = nowMs) {
     const OBSERVED_AT = this.#clock(nowMs);
-    const RECEIVED_AT = this.#playhead?.pacing && receivedAtMs !== null ? finite(receivedAtMs, "receivedAtMs") : null;
+    const RECEIVED_AT = this.#playhead?.pacing && receivedAtMs !== null ? FINITE(receivedAtMs, "receivedAtMs") : null;
     nowMs = this.#playhead ? this.#playhead.captureAt(this.#now, OBSERVED_AT) : OBSERVED_AT;
     if (!packet || typeof packet !== "object") {
       throw new TypeError("packet must be an object");
     }
-    const REVISION = ordinal(packet.revision, "revision"), SEQUENCE = ordinal(packet.sequence, "sequence"), TIME_MS = finite(packet.timeMs, "timeMs");
+    const REVISION = ORDINAL(packet.revision, "revision"), SEQUENCE = ORDINAL(packet.sequence, "sequence"), TIME_MS = FINITE(packet.timeMs, "timeMs");
     const MODE = packet.mode ?? "continuous";
     if (!["continuous", "reset", "load", "rollback"].includes(MODE)) {
       throw new TypeError("unknown capture mode");
@@ -1566,16 +1722,16 @@ var PresentationRuntime = class {
         if (!ENTITY || typeof ENTITY.id !== "string" || !ENTITY.id || NEXT.has(ENTITY.id)) {
           throw new TypeError("entity IDs must be nonempty and unique");
         }
-        const GENERATION = ordinal(ENTITY.generation, "generation"), SOURCE = ENTITY.source;
+        const GENERATION = ORDINAL(ENTITY.generation, "generation"), SOURCE = ENTITY.source;
         if (!SOURCE || typeof SOURCE !== "object" || SOURCES.has(SOURCE)) {
           throw new TypeError("entity sources must be unique objects");
         }
         if (ENTITY.teleport !== void 0 && typeof ENTITY.teleport !== "boolean") {
           throw new TypeError("teleport must be boolean");
         }
-        const PLAN = compileRenderSchema(ENTITY.type ?? SOURCE.constructor);
-        const OLD = this.#tracks.get(ENTITY.id), PREVIEW = this.#preview.get(ENTITY.id), MATCHES = matchesLiveTrack(OLD, GENERATION, PLAN), SAME = MODE === "continuous" && MATCHES, REUSABLE = this.#delayMs && MATCHES ? OLD.spare : void 0;
-        const TERMINAL = ENTITY.endTimeMs !== void 0, SAMPLE_TIME_MS = TERMINAL ? finite(ENTITY.endTimeMs, "endTimeMs") : TIME_MS;
+        const PLAN = COMPILE_RENDER_SCHEMA(ENTITY.type ?? SOURCE.constructor);
+        const OLD = this.#tracks.get(ENTITY.id), PREVIEW = this.#preview.get(ENTITY.id), MATCHES = Presentation.matchesLiveTrack(OLD, GENERATION, PLAN), SAME = MODE === "continuous" && MATCHES, REUSABLE = this.#delayMs && MATCHES ? OLD.spare : void 0;
+        const TERMINAL = ENTITY.endTimeMs !== void 0, SAMPLE_TIME_MS = TERMINAL ? FINITE(ENTITY.endTimeMs, "endTimeMs") : TIME_MS;
         if (TERMINAL) {
           if (!this.#delayMs || MODE !== "continuous" || ENTITY.teleport) {
             throw new TypeError("terminal samples require continuous delayed presentation");
@@ -1588,7 +1744,7 @@ var PresentationRuntime = class {
             if (!ENTITY.initialSource || ENTITY.initialTimeMs === void 0) {
               throw new TypeError("a new terminal identity requires initialSource and initialTimeMs");
             }
-            const START = finite(ENTITY.initialTimeMs, "initialTimeMs");
+            const START = FINITE(ENTITY.initialTimeMs, "initialTimeMs");
             if (START < FLOOR || START >= SAMPLE_TIME_MS) {
               throw new RangeError("terminal birth must precede its end inside the capture interval");
             }
@@ -1597,13 +1753,13 @@ var PresentationRuntime = class {
         preparing = REUSABLE;
         if (this.#extrapolation) {
           for (const FIELD of PLAN.fields) {
-            if (this.#extrapolation.fields.has(FIELD.name) && !isLinearField(FIELD.code)) {
+            if (this.#extrapolation.fields.has(FIELD.name) && !IS_LINEAR_FIELD(FIELD.code)) {
               throw new TypeError("extrapolation requires LINEAR: " + FIELD.name);
             }
           }
         }
-        const TARGET = captureRenderData(PLAN, SOURCE, REUSABLE?.target);
-        const INITIAL = ENTITY.initialSource === void 0 ? null : captureRenderData(PLAN, ENTITY.initialSource);
+        const TARGET = CAPTURE_RENDER_DATA(PLAN, SOURCE, REUSABLE?.target);
+        const INITIAL = ENTITY.initialSource === void 0 ? null : CAPTURE_RENDER_DATA(PLAN, ENTITY.initialSource);
         const RESET = this.#delayMs ? REUSABLE?.heldFields ?? /* @__PURE__ */ new Set() : RESET_FIELDS;
         if (!this.#delayMs) {
           RESET.clear();
@@ -1620,17 +1776,17 @@ var PresentationRuntime = class {
             RESET.add(INDEX);
           }
         }
-        const SNAP = MODE !== "continuous" || ENTITY.teleport === true || !!SAME && !TERMINAL && positionDiscontinuity(PLAN.policies, OLD, TARGET, this.#snapDistance);
+        const SNAP = MODE !== "continuous" || ENTITY.teleport === true || !!SAME && !TERMINAL && POSITION_DISCONTINUITY(PLAN.policies, OLD, TARGET, this.#snapDistance);
         if (this.#delayMs && SAME && !SNAP && !TERMINAL && PREVIEW?.generation === GENERATION && PREVIEW.plan === PLAN) {
           PREVIEWS.set(ENTITY.id, PREVIEW);
           PREVIEW_SOURCES.set(PREVIEW.source, PREVIEW);
         }
         if (SAME && !SNAP) {
-          inferFieldResets(PLAN.policies, OLD, TARGET, SAMPLE_TIME_MS, RESET);
+          INFER_FIELD_RESETS(PLAN.policies, OLD, TARGET, SAMPLE_TIME_MS, RESET);
         }
         const PREVIEW_SELECTED = SAME && !SNAP && !TERMINAL && PREVIEW?.generation === GENERATION && this.#previewSelection.get(ENTITY.id) === GENERATION;
         const REUSE_FROM = SAME && !SNAP && !this.#delayMs && !PREVIEW_SELECTED;
-        const FROM = this.#delayMs && SAME && !SNAP ? copyFields(OLD.target.values, REUSABLE?.from) : PREVIEW_SELECTED ? this.#previewFrom(PLAN, PREVIEW, nowMs) : REUSE_FROM ? OLD.from : !SAME && !SNAP ? INITIAL ? INITIAL.values.slice() : seedFieldValues(PLAN.policies, TARGET.values) : this.#delayMs ? copyFields(TARGET.values, REUSABLE?.from) : TARGET.values.slice();
+        const FROM = this.#delayMs && SAME && !SNAP ? Presentation.copyFields(OLD.target.values, REUSABLE?.from) : PREVIEW_SELECTED ? this.#previewFrom(PLAN, PREVIEW, nowMs) : REUSE_FROM ? OLD.from : !SAME && !SNAP ? INITIAL ? INITIAL.values.slice() : SEED_FIELD_VALUES(PLAN.policies, TARGET.values) : this.#delayMs ? Presentation.copyFields(TARGET.values, REUSABLE?.from) : TARGET.values.slice();
         const VELOCITY = this.#extrapolation ? new Array(PLAN.fields.length).fill(0) : null;
         if (this.#delayMs) {
           if (SAME && !SNAP) {
@@ -1665,7 +1821,7 @@ var PresentationRuntime = class {
               FROM[i] = VALUE;
             }
             if (this.#extrapolation?.fields.has(FIELD.name)) {
-              if (!isLinearField(FIELD.code)) {
+              if (!IS_LINEAR_FIELD(FIELD.code)) {
                 throw new TypeError("extrapolation requires LINEAR: " + FIELD.name);
               }
               const DELTA = TIME_MS - OLD.timeMs;
@@ -1698,7 +1854,7 @@ var PresentationRuntime = class {
         TRACK.sampledAt = -Infinity;
         let intervalStart;
         if (this.#delayMs) {
-          intervalStart = bufferInterval(TRACK, OLD, {
+          intervalStart = BUFFER_INTERVAL(TRACK, OLD, {
             origin: ORIGIN,
             timeMs: SAMPLE_TIME_MS,
             previousTimeMs: this.#timeMs,
@@ -1716,7 +1872,7 @@ var PresentationRuntime = class {
           }
           TRACK.previous = OLD;
           TRACK.continuous = SAME && !SNAP;
-          TRACK.initialShapes = PLAN.flatNumeric ? TARGET.shapes : copyFields(
+          TRACK.initialShapes = PLAN.flatNumeric ? TARGET.shapes : Presentation.copyFields(
             SAME && !SNAP ? OLD.target.shapes : !SNAP && INITIAL ? INITIAL.shapes : TARGET.shapes,
             TRACK.initialShapes
           );
@@ -1734,7 +1890,7 @@ var PresentationRuntime = class {
           }
         }
         const PATH_START = this.#delayMs ? intervalStart : SAME && !SNAP ? OLD_TIME_MS : !SNAP && INITIAL ? ENTITY.initialTimeMs ?? TIME_MS - this.#stepMs : TIME_MS;
-        TRACK.path = capturePath(
+        TRACK.path = CAPTURE_PATH(
           PLAN.path,
           OLD_PATH,
           FROM,
@@ -1754,10 +1910,10 @@ var PresentationRuntime = class {
     } catch (error) {
       if (this.#delayMs) {
         if (preparing) {
-          retireInterval(preparing);
+          Presentation.retireInterval(preparing);
         }
         for (const TRACK of NEXT.values()) {
-          retireInterval(TRACK);
+          Presentation.retireInterval(TRACK);
         }
       }
       NEXT.clear();
@@ -1771,16 +1927,16 @@ var PresentationRuntime = class {
         if (OLD) {
           OLD.spare = void 0;
         }
-        const RETIRED = commitInterval(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ?? (CHANGED && matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : void 0);
+        const RETIRED = COMMIT_INTERVAL(TRACK, OLD, TRACK.continuous, HISTORY_LIMIT) ?? (CHANGED && Presentation.matchesLiveTrack(OLD, TRACK.generation, TRACK.plan) ? OLD : void 0);
         if (RETIRED) {
-          retireInterval(RETIRED);
+          Presentation.retireInterval(RETIRED);
         }
         TRACK.spare = RETIRED;
         TRACK.previous = void 0;
       }
     }
     if (!CHANGED && MODE === "continuous") {
-      retainRemoved(NEXT, this.#tracks, {
+      RETAIN_REMOVED(NEXT, this.#tracks, {
         origin: ORIGIN,
         timeMs: TIME_MS,
         // Paused frames are held separately; prune live history against the
@@ -1852,7 +2008,7 @@ var PresentationRuntime = class {
       }
       return;
     }
-    const FIELDS = track.plan.fields, FROM_VALUES = track.from, TO_VALUES = track.target.values, HELD = track.heldFields, HOLD = track.buffered && now < track.at + track.durationMs, ALPHA = fraction2(track, now, track.durationMs ?? this.#stepMs), COUNT = indices ? indices.length : out.length;
+    const FIELDS = track.plan.fields, FROM_VALUES = track.from, TO_VALUES = track.target.values, HELD = track.heldFields, HOLD = track.buffered && now < track.at + track.durationMs, ALPHA = Presentation.fraction(track, now, track.durationMs ?? this.#stepMs), COUNT = indices ? indices.length : out.length;
     for (let at = 0; at < COUNT; at++) {
       const INDEX = indices ? indices[at] : at, FIELD = FIELDS[INDEX], FROM = FROM_VALUES[INDEX], TO = TO_VALUES[INDEX];
       if (FROM == null || TO == null || FIELD.kind === "discrete" || HELD?.has(INDEX)) {
@@ -1861,11 +2017,11 @@ var PresentationRuntime = class {
         if (ALPHA === 1) {
           out[INDEX] = TO;
         } else {
-          const VALUE = evaluate("number", FROM, TO < FROM ? TO + 1 : TO, ALPHA);
+          const VALUE = EVALUATE("number", FROM, TO < FROM ? TO + 1 : TO, ALPHA);
           out[INDEX] = VALUE > 1 ? VALUE - 1 : VALUE;
         }
       } else {
-        out[INDEX] = evaluate(FIELD.kind, FROM, TO, ALPHA);
+        out[INDEX] = EVALUATE(FIELD.kind, FROM, TO, ALPHA);
       }
     }
   }
@@ -1874,10 +2030,10 @@ var PresentationRuntime = class {
     if (FROM == null || TO == null || FIELD.kind === "discrete" || track.heldFields?.has(index)) {
       return track.buffered && now < track.at + track.durationMs ? FROM : TO;
     }
-    const ALPHA = fraction2(track, now, track.durationMs ?? this.#stepMs);
+    const ALPHA = Presentation.fraction(track, now, track.durationMs ?? this.#stepMs);
     if (!track.preview && this.#extrapolation?.fields.has(FIELD.name)) {
       const AGE = Math.min(this.#extrapolation.maxMs, Math.max(0, now - track.at));
-      const VALUE = evaluate("number", FROM, TO, ALPHA) + track.velocity[index] * AGE;
+      const VALUE = EVALUATE("number", FROM, TO, ALPHA) + track.velocity[index] * AGE;
       if (!Number.isFinite(VALUE)) {
         throw new RangeError("extrapolated render value overflow: " + FIELD.name);
       }
@@ -1887,10 +2043,10 @@ var PresentationRuntime = class {
       if (ALPHA === 1) {
         return TO;
       }
-      const VALUE = evaluate("number", FROM, TO < FROM ? TO + 1 : TO, ALPHA);
+      const VALUE = EVALUATE("number", FROM, TO < FROM ? TO + 1 : TO, ALPHA);
       return VALUE > 1 ? VALUE - 1 : VALUE;
     }
-    return evaluate(FIELD.kind, FROM, TO, ALPHA);
+    return EVALUATE(FIELD.kind, FROM, TO, ALPHA);
   }
   /** 유효 identity가 아니면 null. 원본 fallback은 없습니다. 모델은 프레임 간 재사용됩니다. */
   sample(id, generation, nowMs) {
@@ -1916,7 +2072,7 @@ var PresentationRuntime = class {
             preview.releaseTimeMs === void 0 ? nowMs : this.#displayTime(nowMs)
           );
         }
-        writeRenderModel(preview.plan, preview.model, VALUES, preview.target.shapes);
+        WRITE_RENDER_MODEL(preview.plan, preview.model, VALUES, preview.target.shapes);
         preview.sampledAt = nowMs;
         preview.sampledPlayheadRevision = this.#playheadRevision;
         this.#models.set(preview.model, preview);
@@ -1926,7 +2082,7 @@ var PresentationRuntime = class {
     }
     const TRACK = this.#tracks.get(id);
     const AT = this.#playhead ? this.#origin + this.#displayTime(nowMs) : nowMs - this.#delayMs;
-    const INTERVAL = this.#delayMs ? intervalAt(TRACK, AT) : TRACK;
+    const INTERVAL = this.#delayMs ? INTERVAL_AT(TRACK, AT) : TRACK;
     if (!INTERVAL || !TRACK || TRACK.generation !== generation) {
       this.#now = nowMs;
       return null;
@@ -1942,12 +2098,12 @@ var PresentationRuntime = class {
       }
       if (PATH) {
         const POINT = TRACK.pathHead ?? (TRACK.pathHead = {});
-        pointAt(TRACK.path, AT - this.#origin, POINT);
+        POINT_AT(TRACK.path, AT - this.#origin, POINT);
         VALUES[PATH.x] = POINT.x;
         VALUES[PATH.y] = POINT.y;
       }
-      if (!MOVING_ONLY || !writeRenderFields(TRACK.plan, TRACK.model, VALUES, INTERVAL.movingWrites)) {
-        writeRenderModel(
+      if (!MOVING_ONLY || !WRITE_RENDER_FIELDS(TRACK.plan, TRACK.model, VALUES, INTERVAL.movingWrites)) {
+        WRITE_RENDER_MODEL(
           TRACK.plan,
           TRACK.model,
           VALUES,
@@ -2016,7 +2172,7 @@ var PresentationRuntime = class {
        */
       captureDeadlineMs: (nextTimeMs) => {
         CHECK();
-        finite(nextTimeMs, "nextTimeMs");
+        FINITE(nextTimeMs, "nextTimeMs");
         return this.#playhead?.captureDeadlineMs(nextTimeMs, nowMs) ?? null;
       },
       terminalComplete: !!(this.#playhead && this.#playhead.terminalEnd !== null && DISPLAY_TIME >= this.#playhead.terminalEnd),
@@ -2031,8 +2187,8 @@ var PresentationRuntime = class {
       forEach: (visit) => {
         CHECK();
         if (this.#pausedView) {
-          for (const [ID2, ITEM] of this.#pausedView.items) {
-            visit(ITEM.model, ID2, ITEM.generation);
+          for (const [ID, ITEM] of this.#pausedView.items) {
+            visit(ITEM.model, ID, ITEM.generation);
           }
           return;
         }
@@ -2077,7 +2233,7 @@ var PresentationRuntime = class {
         if (this.#preview.has(id) && this.#previewSelection.get(id) === generation) {
           throw new Error("Preview path is not supported; attach visuals to the selected model");
         }
-        return samplePath(TRACK.path, this.#displayTime(nowMs), TRACK.plan.path.durationMs, out);
+        return SAMPLE_PATH(TRACK.path, this.#displayTime(nowMs), TRACK.plan.path.durationMs, out);
       }
     });
   }
@@ -2096,6 +2252,14 @@ var PresentationRuntime = class {
 };
 
 // modules/interpolation/actor-registry.js
+var ActorRegistryRules = class {
+  static resetParts(parts) {
+    for (const PART of parts) {
+      PART.generation++;
+      PART.source = {};
+    }
+  }
+};
 var ActorRegistry = class {
   #adapter;
   #actors = /* @__PURE__ */ new Map();
@@ -2121,7 +2285,7 @@ var ActorRegistry = class {
       if (typeof type?.capture !== "function" || typeof type.apply !== "function") {
         throw new TypeError("pose adapter requires capture and apply");
       }
-      compileRenderSchema(type);
+      COMPILE_RENDER_SCHEMA(type);
       PARTS.push({ node, type, id: String(++this.#nextId), generation: 0, source: {}, restore: {} });
       this.#nodes.add(node);
     };
@@ -2137,7 +2301,7 @@ var ActorRegistry = class {
         }
         ADD(node, type);
       },
-      reset: () => LIVE() && resetParts(PARTS),
+      reset: () => LIVE() && ActorRegistryRules.resetParts(PARTS),
       destroy: () => LIVE() && this.destroy(root)
     };
   }
@@ -2160,7 +2324,7 @@ var ActorRegistry = class {
    */
   reset() {
     for (const ACTOR of this.#actors.values()) {
-      resetParts(ACTOR.parts);
+      ActorRegistryRules.resetParts(ACTOR.parts);
     }
   }
   forEach(visit) {
@@ -2222,12 +2386,6 @@ var ActorRegistry = class {
     }
   }
 };
-function resetParts(parts) {
-  for (const PART of parts) {
-    PART.generation++;
-    PART.source = {};
-  }
-}
 
 // modules/interpolation/transform-pose.js
 var POSITION = {
@@ -2284,6 +2442,87 @@ var SpritePose = class extends RenderObject {
 };
 
 // modules/region-sync/core.js
+var RegionSyncCore = class _RegionSyncCore {
+  static integer(value, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new RangeError(name);
+    }
+    return value;
+  }
+  static identifier(value) {
+    if (typeof value !== "string" || !value.length || value.length > 128) {
+      throw new TypeError("Invalid region or player id");
+    }
+    return value;
+  }
+  static limits(options = {}) {
+    const RESULT = { ...DEFAULT_LIMITS, ...options };
+    for (const KEY of Object.keys(RESULT)) {
+      if (!Object.hasOwn(DEFAULT_LIMITS, KEY)) {
+        throw new TypeError("Unknown region limit: " + KEY);
+      }
+      const MINIMUM = KEY === "inputDelayTicks" || KEY === "reservationWindowTicks" ? 0 : 1;
+      const MAXIMUM = KEY === "maxPlayers" ? 256 : KEY === "reservationWindowTicks" ? 32 : 65536;
+      _RegionSyncCore.integer(RESULT[KEY], KEY, MINIMUM, MAXIMUM);
+    }
+    if (RESULT.maxBatchTicks > RESULT.maxBufferedTicks || RESULT.reservationWindowTicks > RESULT.maxBufferedTicks || RESULT.maxPendingCommands > RESULT.maxBufferedCommands) {
+      throw new RangeError("Inconsistent region limits");
+    }
+    return Object.freeze(RESULT);
+  }
+  static normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
+    const ID = _RegionSyncCore.identifier(group.id);
+    const EPOCH = _RegionSyncCore.integer(group.epoch, "epoch");
+    const HOST_ID = _RegionSyncCore.identifier(group.hostId);
+    if (!Array.isArray(group.players) || !group.players.length || group.players.length > maxPlayers) {
+      throw new RangeError("Invalid region roster size");
+    }
+    const PLAYERS = group.players.map(_RegionSyncCore.identifier).sort();
+    const HOST_KIND = group.hostKind ?? "player";
+    if (!["player", "server"].includes(HOST_KIND) || new Set(PLAYERS).size !== PLAYERS.length || PLAYERS.includes(HOST_ID) !== (HOST_KIND === "player")) {
+      throw new TypeError("Invalid region roster");
+    }
+    return Object.freeze({
+      id: ID,
+      epoch: EPOCH,
+      hostId: HOST_ID,
+      ...HOST_KIND === "server" ? { hostKind: HOST_KIND } : {},
+      players: Object.freeze(PLAYERS)
+    });
+  }
+  static validatePayload(payload, maxBytes) {
+    if (!(payload instanceof Uint8Array) || payload.byteLength > maxBytes) {
+      throw new TypeError("Invalid region command payload");
+    }
+  }
+  static copyPayload(payload, maxBytes) {
+    _RegionSyncCore.validatePayload(payload, maxBytes);
+    return Uint8Array.from(payload);
+  }
+  static createRegionInputHost(options) {
+    return new RegionInputHost(options);
+  }
+  static createRegionInputReplica(options) {
+    return new RegionInputReplica(options);
+  }
+  static groupMap(entries) {
+    const GROUPS = /* @__PURE__ */ new Map();
+    const PLAYERS = /* @__PURE__ */ new Set();
+    for (const ENTRY of entries) {
+      const GROUP = _RegionSyncCore.normalizeGroup(ENTRY.group);
+      if (GROUPS.has(GROUP.id) || GROUP.players.some((player) => PLAYERS.has(player))) {
+        throw new Error("Duplicate region or player");
+      }
+      for (const PLAYER of GROUP.players) {
+        PLAYERS.add(PLAYER);
+      }
+      GROUPS.set(GROUP.id, GROUP);
+    }
+    return GROUPS;
+  }
+};
+var CREATE_REGION_INPUT_HOST = RegionSyncCore.createRegionInputHost;
+var CREATE_REGION_INPUT_REPLICA = RegionSyncCore.createRegionInputReplica;
 var REGION_SYNC_VERSION = 1;
 var RegionInputContinuityError = class extends RangeError {
   name = "RegionInputContinuityError";
@@ -2299,88 +2538,50 @@ var DEFAULT_LIMITS = Object.freeze({
   maxPayloadBytes: 1024,
   maxPlayers: 256
 });
-function integer(value, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(name);
+var RegionAdmissions = class {
+  #indices;
+  #ids;
+  #ticks;
+  constructor(group) {
+    this.#indices = new Map(group.players.map((id, index) => [id, index]));
+    this.#ids = [...group.players];
+    this.#ticks = group.players.map(() => 0);
   }
-  return value;
-}
-function identifier(value) {
-  if (typeof value !== "string" || !value.length || value.length > 128) {
-    throw new TypeError("Invalid region or player id");
+  get size() {
+    return this.#ids.length;
   }
-  return value;
-}
-function limits(options = {}) {
-  const RESULT = { ...DEFAULT_LIMITS, ...options };
-  for (const KEY of Object.keys(RESULT)) {
-    if (!Object.hasOwn(DEFAULT_LIMITS, KEY)) {
-      throw new TypeError("Unknown region limit: " + KEY);
+  indexOf(id) {
+    return this.#indices.get(id);
+  }
+  playerAt(index) {
+    return this.#ids[index];
+  }
+  startOf(id) {
+    return this.#ticks[this.indexOf(id)];
+  }
+  snapshot(group) {
+    return this.#ids.slice(group.players.length).map((id) => [id, this.startOf(id)]);
+  }
+  wouldDiscard(group, stopTick) {
+    return this.#ticks.slice(group.players.length).some((tick) => tick >= stopTick);
+  }
+  authorize(group, maximum, playerId, tick, earliest) {
+    RegionSyncCore.identifier(playerId);
+    RegionSyncCore.integer(tick, "activation tick");
+    const INDEX = this.#indices.get(playerId);
+    if (this.#ticks[INDEX] === tick) {
+      return false;
     }
-    const MINIMUM = KEY === "inputDelayTicks" || KEY === "reservationWindowTicks" ? 0 : 1;
-    const MAXIMUM = KEY === "maxPlayers" ? 256 : KEY === "reservationWindowTicks" ? 32 : 65536;
-    integer(RESULT[KEY], KEY, MINIMUM, MAXIMUM);
+    if (playerId === group.hostId || INDEX !== void 0 || this.#ids.length >= maximum) {
+      throw new RangeError("Invalid or conflicting region admission");
+    }
+    RegionSyncCore.integer(tick, "activation tick", earliest);
+    this.#indices.set(playerId, this.#ids.length);
+    this.#ids.push(playerId);
+    this.#ticks.push(tick);
+    return true;
   }
-  if (RESULT.maxBatchTicks > RESULT.maxBufferedTicks || RESULT.reservationWindowTicks > RESULT.maxBufferedTicks || RESULT.maxPendingCommands > RESULT.maxBufferedCommands) {
-    throw new RangeError("Inconsistent region limits");
-  }
-  return Object.freeze(RESULT);
-}
-function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
-  const ID2 = identifier(group.id);
-  const EPOCH = integer(group.epoch, "epoch");
-  const HOST_ID = identifier(group.hostId);
-  if (!Array.isArray(group.players) || !group.players.length || group.players.length > maxPlayers) {
-    throw new RangeError("Invalid region roster size");
-  }
-  const PLAYERS = group.players.map(identifier).sort();
-  const HOST_KIND = group.hostKind ?? "player";
-  if (!["player", "server"].includes(HOST_KIND) || new Set(PLAYERS).size !== PLAYERS.length || PLAYERS.includes(HOST_ID) !== (HOST_KIND === "player")) {
-    throw new TypeError("Invalid region roster");
-  }
-  return Object.freeze({
-    id: ID2,
-    epoch: EPOCH,
-    hostId: HOST_ID,
-    ...HOST_KIND === "server" ? { hostKind: HOST_KIND } : {},
-    players: Object.freeze(PLAYERS)
-  });
-}
-function createAdmissions(group) {
-  return {
-    indices: new Map(group.players.map((id, index) => [id, index])),
-    ids: [...group.players],
-    ticks: group.players.map(() => 0)
-  };
-}
-function authorizeAdmission(players, group, maximum, playerId, tick, earliest) {
-  identifier(playerId);
-  integer(tick, "activation tick");
-  const INDEX = players.indices.get(playerId);
-  if (players.ticks[INDEX] === tick) {
-    return false;
-  }
-  if (playerId === group.hostId || INDEX !== void 0 || players.ids.length >= maximum) {
-    throw new RangeError("Invalid or conflicting region admission");
-  }
-  integer(tick, "activation tick", earliest);
-  players.indices.set(playerId, players.ids.length);
-  players.ids.push(playerId);
-  players.ticks.push(tick);
-  return true;
-}
-function validatePayload(payload, maxBytes) {
-  if (!(payload instanceof Uint8Array) || payload.byteLength > maxBytes) {
-    throw new TypeError("Invalid region command payload");
-  }
-}
-function copyPayload(payload, maxBytes) {
-  validatePayload(payload, maxBytes);
-  return Uint8Array.from(payload);
-}
-function wouldDiscardAdmission(players, group, stopTick) {
-  return players.ticks.slice(group.players.length).some((tick) => tick >= stopTick);
-}
+};
 var RegionInputHost = class _RegionInputHost {
   #group;
   #limits;
@@ -2391,10 +2592,10 @@ var RegionInputHost = class _RegionInputHost {
   #reservedThrough = /* @__PURE__ */ new Map();
   #players;
   constructor({ group, tick = 0, options }) {
-    this.#limits = limits(options);
-    this.#group = normalizeGroup(group, this.#limits.maxPlayers);
-    this.#players = createAdmissions(this.#group);
-    this.#nextTick = integer(tick, "tick");
+    this.#limits = RegionSyncCore.limits(options);
+    this.#group = RegionSyncCore.normalizeGroup(group, this.#limits.maxPlayers);
+    this.#players = new RegionAdmissions(this.#group);
+    this.#nextTick = RegionSyncCore.integer(tick, "tick");
   }
   /** Cold-path copy for successor transport to replay already accepted ordered inputs. */
   readOpenReservations() {
@@ -2422,7 +2623,7 @@ var RegionInputHost = class _RegionInputHost {
       limits: this.#limits,
       nextTick: this.#nextTick,
       stopTick: Number.isFinite(this.#stopTick) ? this.#stopTick : null,
-      admissions: this.#players.ids.slice(this.#group.players.length).map((playerId) => [playerId, this.#players.ticks[this.playerIndex(playerId)]]),
+      admissions: this.#players.snapshot(this.#group),
       sequences: [...this.#sequences],
       reservedThrough: [...this.#reservedThrough],
       pending: this.#pending.map(({ tick, playerId, sequence, payload }) => [
@@ -2440,7 +2641,7 @@ var RegionInputHost = class _RegionInputHost {
    */
   static async restoreRecovery(raw, { group, nextTick, sha256, options } = {}) {
     const HOST = new _RegionInputHost({ group, tick: nextTick, options });
-    integer(nextTick, "recovery boundary");
+    RegionSyncCore.integer(nextTick, "recovery boundary");
     const LIMIT = HOST.#limits;
     const MAX_SIZE = Math.min(
       16 * 1024 * 1024,
@@ -2473,42 +2674,42 @@ var RegionInputHost = class _RegionInputHost {
       pending: PENDING,
       stopTick: STOP_TICK
     } = snapshot;
-    if (!Array.isArray(ADMISSIONS) || !Array.isArray(SEQUENCES) || !Array.isArray(RESERVED_THROUGH) || !Array.isArray(PENDING) || ADMISSIONS.length > LIMIT.maxPlayers - this.#players.ids.length || SEQUENCES.length > LIMIT.maxPlayers || RESERVED_THROUGH.length !== (LIMIT.reservationWindowTicks ? SEQUENCES.length : 0) || PENDING.length > LIMIT.maxPendingCommands) {
+    if (!Array.isArray(ADMISSIONS) || !Array.isArray(SEQUENCES) || !Array.isArray(RESERVED_THROUGH) || !Array.isArray(PENDING) || ADMISSIONS.length > LIMIT.maxPlayers - this.#players.size || SEQUENCES.length > LIMIT.maxPlayers || RESERVED_THROUGH.length !== (LIMIT.reservationWindowTicks ? SEQUENCES.length : 0) || PENDING.length > LIMIT.maxPendingCommands) {
       throw new TypeError("Invalid region recovery state");
     }
-    for (const [ID2, TICK2] of ADMISSIONS) {
-      authorizeAdmission(this.#players, this.#group, LIMIT.maxPlayers, ID2, TICK2, 0);
+    for (const [ID, TICK] of ADMISSIONS) {
+      this.#players.authorize(this.#group, LIMIT.maxPlayers, ID, TICK, 0);
     }
-    for (const [ID2, SEQUENCE] of SEQUENCES) {
-      if (!this.isPlayerActive(ID2) || this.#sequences.has(ID2)) {
+    for (const [ID, SEQUENCE] of SEQUENCES) {
+      if (!this.isPlayerActive(ID) || this.#sequences.has(ID)) {
         throw new RangeError("Invalid recovery high-water player");
       }
-      this.#sequences.set(ID2, integer(SEQUENCE, "recovery sequence"));
+      this.#sequences.set(ID, RegionSyncCore.integer(SEQUENCE, "recovery sequence"));
     }
-    for (const [ID2, TICK2] of RESERVED_THROUGH) {
-      if (!this.#sequences.has(ID2) || this.#reservedThrough.has(ID2)) {
+    for (const [ID, TICK] of RESERVED_THROUGH) {
+      if (!this.#sequences.has(ID) || this.#reservedThrough.has(ID)) {
         throw new RangeError("Invalid recovery reservation player");
       }
-      this.#reservedThrough.set(ID2, integer(TICK2, "recovery reservation"));
+      this.#reservedThrough.set(ID, RegionSyncCore.integer(TICK, "recovery reservation"));
     }
     const PENDING_SEQUENCES = /* @__PURE__ */ new Map();
-    for (const [TICK2, PLAYER_ID, SEQUENCE, PAYLOAD] of PENDING) {
+    for (const [TICK, PLAYER_ID, SEQUENCE, PAYLOAD] of PENDING) {
       const HIGH = this.#sequences.get(PLAYER_ID);
-      integer(TICK2, "recovery pending tick", this.#pending.at(-1)?.tick ?? this.#nextTick);
-      if (HIGH === void 0 || TICK2 - this.#nextTick >= LIMIT.maxBufferedTicks || LIMIT.reservationWindowTicks && TICK2 > this.#reservedThrough.get(PLAYER_ID) || !Array.isArray(PAYLOAD) || PAYLOAD.length > LIMIT.maxPayloadBytes) {
+      RegionSyncCore.integer(TICK, "recovery pending tick", this.#pending.at(-1)?.tick ?? this.#nextTick);
+      if (HIGH === void 0 || TICK - this.#nextTick >= LIMIT.maxBufferedTicks || LIMIT.reservationWindowTicks && TICK > this.#reservedThrough.get(PLAYER_ID) || !Array.isArray(PAYLOAD) || PAYLOAD.length > LIMIT.maxPayloadBytes) {
         throw new RangeError("Invalid region recovery pending command");
       }
-      integer(SEQUENCE, "pending sequence", (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1, HIGH);
+      RegionSyncCore.integer(SEQUENCE, "pending sequence", (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1, HIGH);
       PENDING_SEQUENCES.set(PLAYER_ID, SEQUENCE);
       this.#pending.push({
-        tick: TICK2,
+        tick: TICK,
         playerId: PLAYER_ID,
         sequence: SEQUENCE,
-        payload: Uint8Array.from(PAYLOAD, (byte) => integer(byte, "pending byte", 0, 255))
+        payload: Uint8Array.from(PAYLOAD, (byte) => RegionSyncCore.integer(byte, "pending byte", 0, 255))
       });
     }
-    for (const [ID2, SEQUENCE] of PENDING_SEQUENCES) {
-      if (this.#sequences.get(ID2) !== SEQUENCE) {
+    for (const [ID, SEQUENCE] of PENDING_SEQUENCES) {
+      if (this.#sequences.get(ID) !== SEQUENCE) {
         throw new RangeError("Incomplete region recovery pending sequence");
       }
     }
@@ -2535,45 +2736,45 @@ var RegionInputHost = class _RegionInputHost {
     if (tick >= this.#stopTick) {
       throw new RangeError("Region admission crosses stop boundary");
     }
-    return authorizeAdmission(this.#players, this.#group, this.#limits.maxPlayers, playerId, tick, this.#nextTick);
+    return this.#players.authorize(this.#group, this.#limits.maxPlayers, playerId, tick, this.#nextTick);
   }
   isPlayerActive(playerId, tick = this.#nextTick) {
-    const START = this.#players.ticks[this.playerIndex(playerId)];
+    const START = this.#players.startOf(playerId);
     return START !== void 0 && START <= tick;
   }
   playerIndex(playerId) {
-    return this.#players.indices.get(playerId);
+    return this.#players.indexOf(playerId);
   }
   playerIdAt(index) {
-    return this.#players.ids[index];
+    return this.#players.playerAt(index);
   }
   // Sender identity comes from the transport. Rejection does not consume sequence.
   submit(senderId, sequence, payload, earliestTick = this.#nextTick) {
     if (!this.isPlayerActive(senderId)) {
       return false;
     }
-    integer(sequence, "sequence");
+    RegionSyncCore.integer(sequence, "sequence");
     if (sequence <= (this.#sequences.get(senderId) ?? -1)) {
       return false;
     }
-    integer(earliestTick, "earliest execute tick", this.#nextTick);
-    const TICK2 = Math.max(
-      integer(this.#nextTick + this.#limits.inputDelayTicks, "execute tick"),
+    RegionSyncCore.integer(earliestTick, "earliest execute tick", this.#nextTick);
+    const TICK = Math.max(
+      RegionSyncCore.integer(this.#nextTick + this.#limits.inputDelayTicks, "execute tick"),
       earliestTick,
       this.#pending.at(-1)?.tick ?? this.#nextTick
     );
-    if (TICK2 >= this.#stopTick || TICK2 - this.#nextTick >= this.#limits.maxBufferedTicks || this.#pending.length >= this.#limits.maxPendingCommands) {
+    if (TICK >= this.#stopTick || TICK - this.#nextTick >= this.#limits.maxBufferedTicks || this.#pending.length >= this.#limits.maxPendingCommands) {
       return false;
     }
-    this.#accept(senderId, sequence, payload, TICK2);
-    return TICK2;
+    this.#accept(senderId, sequence, payload, TICK);
+    return TICK;
   }
   #accept(senderId, sequence, payload, tick) {
     const COMMAND = {
       tick,
       playerId: senderId,
       sequence,
-      payload: copyPayload(payload, this.#limits.maxPayloadBytes)
+      payload: RegionSyncCore.copyPayload(payload, this.#limits.maxPayloadBytes)
     };
     let index = this.#pending.length;
     while (index > 0 && this.#pending[index - 1].tick > tick) {
@@ -2592,9 +2793,9 @@ var RegionInputHost = class _RegionInputHost {
   }
   /** Accept exactly one requested tick, or reject without changing sequence or authority. */
   reserve(senderId, sequence, payload, executeTick, onAccepted) {
-    integer(sequence, "sequence");
-    integer(executeTick, "execute tick");
-    validatePayload(payload, this.#limits.maxPayloadBytes);
+    RegionSyncCore.integer(sequence, "sequence");
+    RegionSyncCore.integer(executeTick, "execute tick");
+    RegionSyncCore.validatePayload(payload, this.#limits.maxPayloadBytes);
     if (!this.#limits.reservationWindowTicks) {
       return "disabled";
     }
@@ -2658,8 +2859,8 @@ var RegionInputHost = class _RegionInputHost {
   }
   // No accepted input may be lost at the exclusive transition boundary.
   stopAt(tick) {
-    integer(tick, "stop tick", this.#nextTick);
-    if (wouldDiscardAdmission(this.#players, this.#group, tick)) {
+    RegionSyncCore.integer(tick, "stop tick", this.#nextTick);
+    if (this.#players.wouldDiscard(this.#group, tick)) {
       throw new RangeError("Region boundary would discard an announced admission");
     }
     if (tick > this.#stopTick || this.#pending.some((command) => command.tick >= tick)) {
@@ -2672,7 +2873,7 @@ var RegionInputHost = class _RegionInputHost {
   }
   // Even a range with no commands must be sealed. No world state is transmitted.
   seal(toTick) {
-    integer(toTick, "seal tick", this.#nextTick + 1);
+    RegionSyncCore.integer(toTick, "seal tick", this.#nextTick + 1);
     if (toTick > this.#stopTick || toTick - this.#nextTick > this.#limits.maxBatchTicks) {
       throw new RangeError("Invalid region seal range");
     }
@@ -2712,7 +2913,7 @@ var RegionInputReplica = class {
   #playoutFeedback = null;
   #lastFrameAt = -Infinity;
   constructor({ group, tick = 0, step, options, admissions = [], allowPartialFirstBatch = false, playout = {} }) {
-    this.#limits = limits(options);
+    this.#limits = RegionSyncCore.limits(options);
     const {
       mode: MODE = "immediate",
       tickMs: TICK_MS,
@@ -2723,7 +2924,7 @@ var RegionInputReplica = class {
     if (MODE === "immediate" && TICK_MS === void 0 && RESERVE === void 0 && MAX_RESERVE === void 0) {
       this.#playout = {
         mode: MODE,
-        maxSteps: integer(
+        maxSteps: RegionSyncCore.integer(
           MAX_STEPS ?? Math.min(8, this.#limits.maxBufferedTicks),
           "playout maxSteps",
           1,
@@ -2734,11 +2935,16 @@ var RegionInputReplica = class {
       this.#playout = {
         mode: MODE,
         tickMs: TICK_MS,
-        reserveTicks: integer(RESERVE ?? 1, "playout reserveTicks", 0, this.#limits.maxBufferedTicks - 1)
+        reserveTicks: RegionSyncCore.integer(
+          RESERVE ?? 1,
+          "playout reserveTicks",
+          0,
+          this.#limits.maxBufferedTicks - 1
+        )
       };
       if (MAX_RESERVE !== void 0) {
         const BASE_RESERVE = this.#playout.reserveTicks;
-        const CAP = integer(
+        const CAP = RegionSyncCore.integer(
           MAX_RESERVE,
           "playout maxReserveTicks",
           BASE_RESERVE,
@@ -2749,14 +2955,14 @@ var RegionInputReplica = class {
     } else {
       throw new RangeError("Invalid region playout options");
     }
-    this.#group = normalizeGroup(group, this.#limits.maxPlayers);
-    this.#players = createAdmissions(this.#group);
-    this.#tick = integer(tick, "tick");
-    if (!Array.isArray(admissions) || admissions.length > this.#limits.maxPlayers - this.#players.ids.length || typeof allowPartialFirstBatch !== "boolean") {
+    this.#group = RegionSyncCore.normalizeGroup(group, this.#limits.maxPlayers);
+    this.#players = new RegionAdmissions(this.#group);
+    this.#tick = RegionSyncCore.integer(tick, "tick");
+    if (!Array.isArray(admissions) || admissions.length > this.#limits.maxPlayers - this.#players.size || typeof allowPartialFirstBatch !== "boolean") {
       throw new TypeError("Invalid region snapshot options");
     }
     for (const { playerId: PLAYER_ID, tick: ACTIVATION_TICK } of admissions) {
-      authorizeAdmission(this.#players, this.#group, this.#limits.maxPlayers, PLAYER_ID, ACTIVATION_TICK, 0);
+      this.#players.authorize(this.#group, this.#limits.maxPlayers, PLAYER_ID, ACTIVATION_TICK, 0);
     }
     this.#allowPartialFirstBatch = allowPartialFirstBatch;
     this.#sealedThrough = this.#tick;
@@ -2793,8 +2999,8 @@ var RegionInputReplica = class {
   }
   stopAt(tick) {
     this.#assertIdle();
-    integer(tick, "stop tick", this.#sealedThrough);
-    if (wouldDiscardAdmission(this.#players, this.#group, tick)) {
+    RegionSyncCore.integer(tick, "stop tick", this.#sealedThrough);
+    if (this.#players.wouldDiscard(this.#group, tick)) {
       throw new RangeError("Region boundary would discard an announced admission");
     }
     if (tick > this.#stopTick) {
@@ -2833,24 +3039,17 @@ var RegionInputReplica = class {
     if (tick >= this.#stopTick) {
       throw new RangeError("Region admission crosses stop boundary");
     }
-    return authorizeAdmission(
-      this.#players,
-      this.#group,
-      this.#limits.maxPlayers,
-      playerId,
-      tick,
-      this.#sealedThrough
-    );
+    return this.#players.authorize(this.#group, this.#limits.maxPlayers, playerId, tick, this.#sealedThrough);
   }
   isPlayerActive(playerId, tick = this.#tick) {
-    const START = this.#players.ticks[this.playerIndex(playerId)];
+    const START = this.#players.startOf(playerId);
     return START !== void 0 && START <= tick;
   }
   playerIndex(playerId) {
-    return this.#players.indices.get(playerId);
+    return this.#players.indexOf(playerId);
   }
   playerIdAt(index) {
-    return this.#players.ids[index];
+    return this.#players.playerAt(index);
   }
   // Reliable ordered stream. Gaps require retransmission or explicit recovery.
   receive(senderId, packet) {
@@ -2861,8 +3060,8 @@ var RegionInputReplica = class {
     if (packet.version !== REGION_SYNC_VERSION) {
       throw new Error("Region protocol version mismatch");
     }
-    integer(packet.fromTick, "from tick");
-    integer(packet.toTick, "to tick", packet.fromTick + 1);
+    RegionSyncCore.integer(packet.fromTick, "from tick");
+    RegionSyncCore.integer(packet.toTick, "to tick", packet.fromTick + 1);
     if (packet.toTick <= this.#sealedThrough) {
       return false;
     }
@@ -2881,34 +3080,34 @@ var RegionInputReplica = class {
     let lastTick = packet.fromTick;
     let acceptedCount = 0;
     for (const COMMAND of packet.commands) {
-      const TICK2 = integer(COMMAND.tick, "command tick", lastTick, packet.toTick - 1);
+      const TICK = RegionSyncCore.integer(COMMAND.tick, "command tick", lastTick, packet.toTick - 1);
       const PLAYER = COMMAND.playerId;
-      const SEQUENCE = integer(COMMAND.sequence, "sequence");
-      if (!this.isPlayerActive(PLAYER, TICK2) || SEQUENCE <= (SEQUENCES.get(PLAYER) ?? this.#sequences.get(PLAYER) ?? -1)) {
+      const SEQUENCE = RegionSyncCore.integer(COMMAND.sequence, "sequence");
+      if (!this.isPlayerActive(PLAYER, TICK) || SEQUENCE <= (SEQUENCES.get(PLAYER) ?? this.#sequences.get(PLAYER) ?? -1)) {
         throw new Error("Invalid region command owner or sequence");
       }
-      if (TICK2 >= FIRST_TICK) {
-        if (!COMMANDS.has(TICK2)) {
-          COMMANDS.set(TICK2, []);
+      if (TICK >= FIRST_TICK) {
+        if (!COMMANDS.has(TICK)) {
+          COMMANDS.set(TICK, []);
         }
-        COMMANDS.get(TICK2).push({
-          tick: TICK2,
+        COMMANDS.get(TICK).push({
+          tick: TICK,
           playerId: PLAYER,
           sequence: SEQUENCE,
-          payload: copyPayload(COMMAND.payload, this.#limits.maxPayloadBytes)
+          payload: RegionSyncCore.copyPayload(COMMAND.payload, this.#limits.maxPayloadBytes)
         });
         acceptedCount++;
       } else {
-        validatePayload(COMMAND.payload, this.#limits.maxPayloadBytes);
+        RegionSyncCore.validatePayload(COMMAND.payload, this.#limits.maxPayloadBytes);
       }
-      lastTick = TICK2;
+      lastTick = TICK;
       SEQUENCES.set(PLAYER, SEQUENCE);
     }
     for (const [PLAYER, SEQUENCE] of SEQUENCES) {
       this.#sequences.set(PLAYER, SEQUENCE);
     }
-    for (const [TICK2, ROW] of COMMANDS) {
-      this.#commands.set(TICK2, ROW);
+    for (const [TICK, ROW] of COMMANDS) {
+      this.#commands.set(TICK, ROW);
     }
     this.#bufferedCount += acceptedCount;
     this.#allowPartialFirstBatch = false;
@@ -2953,8 +3152,8 @@ var RegionInputReplica = class {
   }
   advance(targetTick, maxSteps = Math.min(8, this.#limits.maxBufferedTicks)) {
     this.#assertIdle();
-    integer(targetTick, "target tick", this.#tick);
-    integer(maxSteps, "max steps", 1, this.#limits.maxBufferedTicks);
+    RegionSyncCore.integer(targetTick, "target tick", this.#tick);
+    RegionSyncCore.integer(maxSteps, "max steps", 1, this.#limits.maxBufferedTicks);
     const END = Math.min(targetTick, this.#sealedThrough, this.#stopTick, this.#tick + maxSteps);
     let count = 0;
     this.#advancing = true;
@@ -2976,148 +3175,182 @@ var RegionInputReplica = class {
     return count;
   }
 };
-function createRegionInputHost(options) {
-  return new RegionInputHost(options);
+function createRegionTransition(options, ...args) {
+  return new RegionTransition().open(options, ...args);
 }
-function createRegionInputReplica(options) {
-  return new RegionInputReplica(options);
-}
-function groupMap(entries) {
-  const GROUPS = /* @__PURE__ */ new Map();
-  const PLAYERS = /* @__PURE__ */ new Set();
-  for (const ENTRY of entries) {
-    const GROUP = normalizeGroup(ENTRY.group);
-    if (GROUPS.has(GROUP.id) || GROUP.players.some((player) => PLAYERS.has(player))) {
-      throw new Error("Duplicate region or player");
+var RegionTransition = class {
+  #id;
+  #tick;
+  #sourceGroups;
+  #targetGroups;
+  #reporters;
+  #targetSources;
+  #confirmed;
+  #ready;
+  #required;
+  #status;
+  open({ id, tick, sources, targets }) {
+    const OWNER = this;
+    this.#id = id;
+    this.#tick = tick;
+    RegionSyncCore.identifier(this.#id);
+    RegionSyncCore.integer(this.#tick, "transition tick");
+    if (!Array.isArray(sources) || !Array.isArray(targets) || !sources.length || !targets.length) {
+      throw new TypeError("A region transition needs source and target groups");
     }
-    for (const PLAYER of GROUP.players) {
-      PLAYERS.add(PLAYER);
-    }
-    GROUPS.set(GROUP.id, GROUP);
-  }
-  return GROUPS;
-}
-function createRegionTransition({ id, tick, sources, targets }) {
-  identifier(id);
-  integer(tick, "transition tick");
-  if (!Array.isArray(sources) || !Array.isArray(targets) || !sources.length || !targets.length) {
-    throw new TypeError("A region transition needs source and target groups");
-  }
-  const SOURCE_GROUPS = groupMap(sources);
-  const TARGET_GROUPS = groupMap(targets);
-  const MAX_EPOCH = Math.max(...[...SOURCE_GROUPS.values()].map((group) => group.epoch));
-  const REPORTERS = /* @__PURE__ */ new Map();
-  const TARGET_SOURCES = /* @__PURE__ */ new Map();
-  const CONFIRMED = /* @__PURE__ */ new Set();
-  const READY = /* @__PURE__ */ new Map();
-  const REQUIRED = /* @__PURE__ */ new Map();
-  let status = "preparing";
-  for (const ENTRY of sources) {
-    const GROUP = SOURCE_GROUPS.get(ENTRY.group.id);
-    const REPORTER = ENTRY.reporterId ?? (GROUP.hostKind === "server" ? GROUP.players[0] : GROUP.hostId);
-    if (!GROUP.players.includes(REPORTER)) {
-      throw new Error("Invalid source reporter");
-    }
-    REPORTERS.set(GROUP.id, REPORTER);
-  }
-  for (const ENTRY of targets) {
-    const GROUP = TARGET_GROUPS.get(ENTRY.group.id);
-    if (GROUP.epoch <= MAX_EPOCH || !Array.isArray(ENTRY.sourceIds) || new Set(ENTRY.sourceIds).size !== ENTRY.sourceIds.length || ENTRY.sourceIds.some((sourceId) => !SOURCE_GROUPS.has(sourceId))) {
-      throw new Error("Invalid target epoch or source dependencies");
-    }
-    for (const SOURCE of SOURCE_GROUPS.values()) {
-      if (SOURCE.players.some((player) => GROUP.players.includes(player)) && !ENTRY.sourceIds.includes(SOURCE.id)) {
-        throw new Error("Target omitted its player source");
+    this.#sourceGroups = RegionSyncCore.groupMap(sources);
+    this.#targetGroups = RegionSyncCore.groupMap(targets);
+    const MAX_EPOCH2 = Math.max(...[...this.#sourceGroups.values()].map((group) => group.epoch));
+    this.#reporters = /* @__PURE__ */ new Map();
+    this.#targetSources = /* @__PURE__ */ new Map();
+    this.#confirmed = /* @__PURE__ */ new Set();
+    this.#ready = /* @__PURE__ */ new Map();
+    this.#required = /* @__PURE__ */ new Map();
+    this.#status = "preparing";
+    for (const ENTRY of sources) {
+      const GROUP = this.#sourceGroups.get(ENTRY.group.id);
+      const REPORTER = ENTRY.reporterId ?? (GROUP.hostKind === "server" ? GROUP.players[0] : GROUP.hostId);
+      if (!GROUP.players.includes(REPORTER)) {
+        throw new Error("Invalid source reporter");
       }
+      this.#reporters.set(GROUP.id, REPORTER);
     }
-    TARGET_SOURCES.set(GROUP.id, Object.freeze([...ENTRY.sourceIds].sort()));
-    const PLAYERS = ENTRY.readyPlayers ?? GROUP.players;
-    if (!Array.isArray(PLAYERS) || !PLAYERS.length || new Set(PLAYERS).size !== PLAYERS.length || PLAYERS.some((player) => !GROUP.players.includes(player)) || GROUP.hostKind !== "server" && !PLAYERS.includes(GROUP.hostId)) {
-      throw new Error("Invalid target ready roster");
+    for (const ENTRY of targets) {
+      const GROUP = this.#targetGroups.get(ENTRY.group.id);
+      if (GROUP.epoch <= MAX_EPOCH2 || !Array.isArray(ENTRY.sourceIds) || new Set(ENTRY.sourceIds).size !== ENTRY.sourceIds.length || ENTRY.sourceIds.some((sourceId) => !this.#sourceGroups.has(sourceId))) {
+        throw new Error("Invalid target epoch or source dependencies");
+      }
+      for (const SOURCE of this.#sourceGroups.values()) {
+        if (SOURCE.players.some((player) => GROUP.players.includes(player)) && !ENTRY.sourceIds.includes(SOURCE.id)) {
+          throw new Error("Target omitted its player source");
+        }
+      }
+      this.#targetSources.set(GROUP.id, Object.freeze([...ENTRY.sourceIds].sort()));
+      const PLAYERS = ENTRY.readyPlayers ?? GROUP.players;
+      if (!Array.isArray(PLAYERS) || !PLAYERS.length || new Set(PLAYERS).size !== PLAYERS.length || PLAYERS.some((player) => !GROUP.players.includes(player)) || GROUP.hostKind !== "server" && !PLAYERS.includes(GROUP.hostId)) {
+        throw new Error("Invalid target ready roster");
+      }
+      this.#required.set(GROUP.id, new Set(PLAYERS));
+      this.#ready.set(GROUP.id, /* @__PURE__ */ new Set());
     }
-    REQUIRED.set(GROUP.id, new Set(PLAYERS));
-    READY.set(GROUP.id, /* @__PURE__ */ new Set());
+    return Object.freeze({
+      id: this.#id,
+      tick: this.#tick,
+      get status() {
+        return OWNER.#status;
+      },
+      get sourcesReady() {
+        return OWNER.#confirmed.size === OWNER.#sourceGroups.size;
+      },
+      confirmSource: this.#confirmSource,
+      requiresSnapshot: this.#requiresSnapshot,
+      // The game provides boundary state (local reference or received snapshot).
+      // compose is synchronous and must not mutate the source states.
+      stage: this.#stage,
+      ready: this.#readyAction,
+      commit: this.#commit,
+      abort: this.#abort
+    });
   }
-  function getTarget(targetId) {
-    const GROUP = TARGET_GROUPS.get(targetId);
+  #getTarget(targetId) {
+    const GROUP = this.#targetGroups.get(targetId);
     if (!GROUP) {
       throw new Error("Unknown transition target");
     }
     return GROUP;
   }
-  function assertPreparing() {
-    if (status !== "preparing") {
+  #assertPreparing() {
+    if (this.#status !== "preparing") {
       throw new Error("Transition already resolved");
     }
   }
-  return Object.freeze({
-    id,
-    tick,
-    get status() {
-      return status;
-    },
-    get sourcesReady() {
-      return CONFIRMED.size === SOURCE_GROUPS.size;
-    },
-    confirmSource(sourceId, reporterId, boundaryTick) {
-      assertPreparing();
-      if (REPORTERS.get(sourceId) !== reporterId || boundaryTick !== tick || !SOURCE_GROUPS.has(sourceId)) {
-        throw new Error("Invalid source boundary acknowledgement");
-      }
-      CONFIRMED.add(sourceId);
-    },
-    requiresSnapshot(targetId) {
-      const GROUP = getTarget(targetId);
-      const IDS = TARGET_SOURCES.get(targetId);
-      return IDS.length !== 1 || GROUP.players.some((player) => !SOURCE_GROUPS.get(IDS[0]).players.includes(player));
-    },
-    // The game provides boundary state (local reference or received snapshot).
-    // compose is synchronous and must not mutate the source states.
-    stage(targetId, playerId, sourceStates, compose) {
-      assertPreparing();
-      const GROUP = getTarget(targetId);
-      const IDS = TARGET_SOURCES.get(targetId);
-      if (CONFIRMED.size !== SOURCE_GROUPS.size || !GROUP.players.includes(playerId) || !Array.isArray(sourceStates) || sourceStates.length !== IDS.length || typeof compose !== "function") {
-        throw new Error("Region sources are not ready");
-      }
-      const BY_ID = /* @__PURE__ */ new Map();
-      for (const RECORD of sourceStates) {
-        const SOURCE = SOURCE_GROUPS.get(RECORD.groupId);
-        if (!IDS.includes(RECORD.groupId) || !SOURCE || RECORD.epoch !== SOURCE.epoch || RECORD.tick !== tick || BY_ID.has(RECORD.groupId) || !Object.hasOwn(RECORD, "state")) {
-          throw new Error("Invalid source state at transition boundary");
-        }
-        BY_ID.set(RECORD.groupId, RECORD);
-      }
-      return compose({
-        tick,
-        target: GROUP,
-        sources: IDS.map((sourceId) => BY_ID.get(sourceId))
-      });
-    },
-    ready(targetId, playerId, boundaryTick) {
-      assertPreparing();
-      const GROUP = getTarget(targetId);
-      if (CONFIRMED.size !== SOURCE_GROUPS.size || !REQUIRED.get(GROUP.id).has(playerId) || boundaryTick !== tick) {
-        throw new Error("Invalid target readiness");
-      }
-      READY.get(targetId).add(playerId);
-    },
-    commit() {
-      assertPreparing();
-      if (CONFIRMED.size !== SOURCE_GROUPS.size || [...TARGET_GROUPS.values()].some((group) => READY.get(group.id).size !== REQUIRED.get(group.id).size)) {
-        throw new Error("Transition is not ready");
-      }
-      status = "committed";
-      return Object.freeze([...TARGET_GROUPS.values()]);
-    },
-    abort() {
-      assertPreparing();
-      status = "aborted";
+  #confirmSource = (sourceId, reporterId, boundaryTick) => {
+    this.#assertPreparing();
+    if (this.#reporters.get(sourceId) !== reporterId || boundaryTick !== this.#tick || !this.#sourceGroups.has(sourceId)) {
+      throw new Error("Invalid source boundary acknowledgement");
     }
-  });
-}
+    this.#confirmed.add(sourceId);
+  };
+  #requiresSnapshot = (targetId) => {
+    const GROUP = this.#getTarget(targetId);
+    const IDS = this.#targetSources.get(targetId);
+    return IDS.length !== 1 || GROUP.players.some((player) => !this.#sourceGroups.get(IDS[0]).players.includes(player));
+  };
+  #stage = (targetId, playerId, sourceStates, compose) => {
+    this.#assertPreparing();
+    const GROUP = this.#getTarget(targetId);
+    const IDS = this.#targetSources.get(targetId);
+    if (this.#confirmed.size !== this.#sourceGroups.size || !GROUP.players.includes(playerId) || !Array.isArray(sourceStates) || sourceStates.length !== IDS.length || typeof compose !== "function") {
+      throw new Error("Region sources are not ready");
+    }
+    const BY_ID = /* @__PURE__ */ new Map();
+    for (const RECORD of sourceStates) {
+      const SOURCE = this.#sourceGroups.get(RECORD.groupId);
+      if (!IDS.includes(RECORD.groupId) || !SOURCE || RECORD.epoch !== SOURCE.epoch || RECORD.tick !== this.#tick || BY_ID.has(RECORD.groupId) || !Object.hasOwn(RECORD, "state")) {
+        throw new Error("Invalid source state at transition boundary");
+      }
+      BY_ID.set(RECORD.groupId, RECORD);
+    }
+    return compose({
+      tick: this.#tick,
+      target: GROUP,
+      sources: IDS.map((sourceId) => BY_ID.get(sourceId))
+    });
+  };
+  #readyAction = (targetId, playerId, boundaryTick) => {
+    this.#assertPreparing();
+    const GROUP = this.#getTarget(targetId);
+    if (this.#confirmed.size !== this.#sourceGroups.size || !this.#required.get(GROUP.id).has(playerId) || boundaryTick !== this.#tick) {
+      throw new Error("Invalid target readiness");
+    }
+    this.#ready.get(targetId).add(playerId);
+  };
+  #commit = () => {
+    this.#assertPreparing();
+    if (this.#confirmed.size !== this.#sourceGroups.size || [...this.#targetGroups.values()].some(
+      (group) => this.#ready.get(group.id).size !== this.#required.get(group.id).size
+    )) {
+      throw new Error("Transition is not ready");
+    }
+    this.#status = "committed";
+    return Object.freeze([...this.#targetGroups.values()]);
+  };
+  #abort = () => {
+    this.#assertPreparing();
+    this.#status = "aborted";
+  };
+};
 
 // modules/deterministic/value-codec.js
+var ValueCodecRules = class {
+  static typedKindOf(value) {
+    if (!ArrayBuffer.isView(value)) {
+      return -1;
+    }
+    for (let i = 0; i < TYPED_KINDS.length; i++) {
+      if (value instanceof TYPED_KINDS[i][0]) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  /**
+   * 메모리 표현을 그대로 쓸 수 있는지 봅니다. 정수는 항상, 실수는 모두 유한하고 -0이 없을 때만(-0은 0으로 써야 함).
+   * 유한하지 않은 값은 false를 돌려 요소별 경로가 같은 오류를 내게 합니다.
+   */
+  static bulkTyped(value, kind) {
+    if (kind < FLOAT_KIND_START) {
+      return true;
+    }
+    for (let i = 0; i < value.length; i++) {
+      const ELEMENT = value[i];
+      if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
 var TYPED_KINDS = [
   [Int8Array, "getInt8", "setInt8", 1],
   [Int16Array, "getInt16", "setInt16", 2],
@@ -3130,45 +3363,65 @@ var TYPED_KINDS = [
 var FLOAT_KIND_START = 5;
 var SCRATCH_LIMIT = 8 * 1024 * 1024;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-function typedKindOf(value) {
-  if (!ArrayBuffer.isView(value)) {
-    return -1;
-  }
-  for (let i = 0; i < TYPED_KINDS.length; i++) {
-    if (value instanceof TYPED_KINDS[i][0]) {
-      return i;
-    }
-  }
-  return -1;
+function createValueCodec(...args) {
+  return new ValueCodec().open(...args);
 }
-function bulkTyped(value, kind) {
-  if (kind < FLOAT_KIND_START) {
-    return true;
-  }
-  for (let i = 0; i < value.length; i++) {
-    const ELEMENT = value[i];
-    if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
-      return false;
+var ValueCodec = class {
+  #format;
+  #maxBytes;
+  #maxDepth;
+  #maxEntries;
+  #omitUndefined;
+  #encoder;
+  #decoder;
+  #textScratch;
+  #scratch;
+  #encoding;
+  #stringCache;
+  #cachedStringBytes;
+  open({
+    format = "binary",
+    maxBytes = 16 * 1024 * 1024,
+    maxDepth = 128,
+    maxEntries = 1e6,
+    omitUndefined = false
+  } = {}) {
+    this.#format = format;
+    this.#maxBytes = maxBytes;
+    this.#maxDepth = maxDepth;
+    this.#maxEntries = maxEntries;
+    this.#omitUndefined = omitUndefined;
+    if (!["binary", "json"].includes(this.#format)) {
+      throw new TypeError("Unknown codec format");
     }
+    if (typeof this.#omitUndefined !== "boolean") {
+      throw new TypeError("omitUndefined must be boolean");
+    }
+    for (const LIMIT of [this.#maxBytes, this.#maxDepth, this.#maxEntries]) {
+      if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
+        throw new RangeError("Invalid codec limit");
+      }
+    }
+    this.#encoder = new TextEncoder();
+    this.#decoder = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true
+    });
+    this.#textScratch = new Uint8Array(0);
+    this.#scratch = null;
+    this.#encoding = false;
+    this.#stringCache = /* @__PURE__ */ new Map();
+    this.#cachedStringBytes = 0;
+    return Object.freeze({
+      format: this.#format,
+      encode: this.#encode,
+      encodeInto: this.#encodeInto,
+      decode: this.#decode
+    });
   }
-  return true;
-}
-function createValueCodec({
-  format = "binary",
-  maxBytes = 16 * 1024 * 1024,
-  maxDepth = 128,
-  maxEntries = 1e6,
-  omitUndefined = false
-} = {}) {
-  if (!["binary", "json"].includes(format)) {
-    throw new TypeError("Unknown codec format");
-  }
-  if (typeof omitUndefined !== "boolean") {
-    throw new TypeError("omitUndefined must be boolean");
-  }
-  function keysOf(value) {
+  #keysOf(value) {
     const KEYS = Object.keys(value);
-    if (omitUndefined) {
+    if (this.#omitUndefined) {
       let kept = 0;
       for (let i = 0; i < KEYS.length; i++) {
         if (value[KEYS[i]] !== void 0) {
@@ -3184,33 +3437,25 @@ function createValueCodec({
     }
     return KEYS;
   }
-  for (const LIMIT of [maxBytes, maxDepth, maxEntries]) {
-    if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
-      throw new RangeError("Invalid codec limit");
+  #decodeText(bytes) {
+    if (typeof SharedArrayBuffer !== "function" || !(bytes.buffer instanceof SharedArrayBuffer)) {
+      return this.#decoder.decode(bytes);
     }
+    if (bytes.byteLength > SCRATCH_LIMIT) {
+      return this.#decoder.decode(bytes.slice());
+    }
+    if (this.#textScratch.length < bytes.byteLength) {
+      this.#textScratch = new Uint8Array(
+        Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, this.#textScratch.length * 2))
+      );
+    }
+    this.#textScratch.set(bytes);
+    return this.#decoder.decode(this.#textScratch.subarray(0, bytes.byteLength));
   }
-  const ENCODER2 = new TextEncoder(), DECODER2 = new TextDecoder("utf-8", {
-    fatal: true,
-    ignoreBOM: true
-  });
-  let textScratch = new Uint8Array(0);
-  function decodeText(bytes2) {
-    if (typeof SharedArrayBuffer !== "function" || !(bytes2.buffer instanceof SharedArrayBuffer)) {
-      return DECODER2.decode(bytes2);
-    }
-    if (bytes2.byteLength > SCRATCH_LIMIT) {
-      return DECODER2.decode(bytes2.slice());
-    }
-    if (textScratch.length < bytes2.byteLength) {
-      textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes2.byteLength, textScratch.length * 2)));
-    }
-    textScratch.set(bytes2);
-    return DECODER2.decode(textScratch.subarray(0, bytes2.byteLength));
-  }
-  function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
+  #normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
     count: 0
   }) {
-    if (depth > maxDepth || ++budget.count > maxEntries) {
+    if (depth > this.#maxDepth || ++budget.count > this.#maxEntries) {
       throw new RangeError("Value codec budget exceeded");
     }
     if (value === null || typeof value === "boolean") {
@@ -3223,7 +3468,7 @@ function createValueCodec({
       return Object.is(value, -0) ? 0 : value;
     }
     if (typeof value === "string") {
-      if (DECODER2.decode(ENCODER2.encode(value)) !== value) {
+      if (this.#decoder.decode(this.#encoder.encode(value)) !== value) {
         throw new TypeError("Invalid Unicode string");
       }
       return value;
@@ -3233,22 +3478,22 @@ function createValueCodec({
     }
     seen.add(value);
     let result;
-    if (value instanceof Uint8Array || typedKindOf(value) >= 0) {
-      if (format === "json") {
+    if (value instanceof Uint8Array || ValueCodecRules.typedKindOf(value) >= 0) {
+      if (this.#format === "json") {
         throw new TypeError("JSON codec does not support byte values");
       }
       result = value;
     } else if (Array.isArray(value)) {
-      result = Array.from(value, (item) => normalize(item, depth + 1, seen, budget));
+      result = Array.from(value, (item) => this.#normalize(item, depth + 1, seen, budget));
     } else {
       if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
         throw new TypeError("Plain records required");
       }
       result = {};
-      for (const KEY of keysOf(value)) {
-        normalize(KEY, depth + 1, seen, budget);
+      for (const KEY of this.#keysOf(value)) {
+        this.#normalize(KEY, depth + 1, seen, budget);
         Object.defineProperty(result, KEY, {
-          value: normalize(value[KEY], depth + 1, seen, budget),
+          value: this.#normalize(value[KEY], depth + 1, seen, budget),
           enumerable: true,
           writable: true,
           configurable: true
@@ -3258,11 +3503,8 @@ function createValueCodec({
     seen.delete(value);
     return result;
   }
-  let scratch = null, encoding = false;
-  const STRING_CACHE = /* @__PURE__ */ new Map();
-  let cachedStringBytes = 0;
-  function stringBytes(value) {
-    let data = STRING_CACHE.get(value);
+  #stringBytes(value) {
+    let data = this.#stringCache.get(value);
     if (data) {
       return data;
     }
@@ -3277,59 +3519,60 @@ function createValueCodec({
         throw new TypeError("Invalid Unicode string");
       }
     }
-    data = ENCODER2.encode(value);
-    if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
-      STRING_CACHE.set(value, data);
-      cachedStringBytes += data.length;
+    data = this.#encoder.encode(value);
+    if (data.length <= 256 && this.#stringCache.size < 1024 && this.#cachedStringBytes + data.length <= 131072) {
+      this.#stringCache.set(value, data);
+      this.#cachedStringBytes += data.length;
     }
     return data;
   }
-  function encode(value) {
-    return encodeTo(value, null);
-  }
-  function encodeInto(value, out) {
+  #encode = (value) => {
+    return this.#encodeTo(value, null);
+  };
+  #encodeInto = (value, out) => {
     if (!out || typeof out.reserve !== "function") {
       throw new TypeError("encodeInto requires a ByteBuffer");
     }
-    if (format === "json") {
-      return out.write(encodeTo(value, null));
+    if (this.#format === "json") {
+      return out.write(this.#encodeTo(value, null));
     }
-    return encodeTo(value, out);
-  }
-  function encodeTo(value, out) {
+    return this.#encodeTo(value, out);
+  };
+  #encodeTo = (value, out) => {
+    const OWNER = this;
     const OUT = out;
-    if (format === "json") {
-      const BYTES = ENCODER2.encode(JSON.stringify(normalize(value)));
-      if (BYTES.length > maxBytes) {
+    if (this.#format === "json") {
+      const BYTES2 = this.#encoder.encode(JSON.stringify(this.#normalize(value)));
+      if (BYTES2.length > this.#maxBytes) {
         throw new RangeError("Codec byte budget exceeded");
       }
-      return BYTES;
+      return BYTES2;
     }
-    const NESTED = OUT ? true : encoding;
+    const NESTED = OUT ? true : this.#encoding;
     if (!OUT) {
-      encoding = true;
+      this.#encoding = true;
     }
-    let bytes2 = OUT ? OUT.bytes : !NESTED && scratch ? scratch : new Uint8Array(Math.min(1024, maxBytes));
+    let bytes = OUT ? OUT.bytes : !NESTED && this.#scratch ? this.#scratch : new Uint8Array(Math.min(1024, this.#maxBytes));
     const START = OUT ? OUT.length : 0;
     let offset = START;
-    let view = new DataView(bytes2.buffer);
+    let view = new DataView(bytes.buffer);
     let entries = 0;
     const SEEN = /* @__PURE__ */ new Set(), STRINGS = /* @__PURE__ */ new Map();
     function reserve(size) {
-      if (offset - START + size > maxBytes) {
+      if (offset - START + size > OWNER.#maxBytes) {
         throw new RangeError("Codec byte budget exceeded");
       }
-      if (offset + size > bytes2.length) {
-        const GROWN = Math.max(offset + size, bytes2.length * 2);
-        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(maxBytes, GROWN));
-        NEXT.set(bytes2);
-        bytes2 = NEXT;
-        view = new DataView(bytes2.buffer);
+      if (offset + size > bytes.length) {
+        const GROWN = Math.max(offset + size, bytes.length * 2);
+        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(OWNER.#maxBytes, GROWN));
+        NEXT.set(bytes);
+        bytes = NEXT;
+        view = new DataView(bytes.buffer);
       }
     }
     function byte(n) {
       reserve(1);
-      bytes2[offset++] = n;
+      bytes[offset++] = n;
     }
     function length(n) {
       reserve(4);
@@ -3339,7 +3582,7 @@ function createValueCodec({
     function raw(data) {
       length(data.length);
       reserve(data.length);
-      bytes2.set(data, offset);
+      bytes.set(data, offset);
       offset += data.length;
     }
     function variable(n) {
@@ -3350,7 +3593,7 @@ function createValueCodec({
       byte(n);
     }
     function write(v, depth = 0) {
-      if (depth > maxDepth || ++entries > maxEntries) {
+      if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
         throw new RangeError("Value codec budget exceeded");
       }
       if (v === null) {
@@ -3380,7 +3623,7 @@ function createValueCodec({
         } else {
           STRINGS.set(v, STRINGS.size);
           byte(4);
-          raw(stringBytes(v));
+          raw(OWNER.#stringBytes(v));
         }
       } else {
         if (!v || typeof v !== "object" || SEEN.has(v)) {
@@ -3391,15 +3634,15 @@ function createValueCodec({
           raw(v);
           return;
         }
-        const KIND = typedKindOf(v);
+        const KIND = ValueCodecRules.typedKindOf(v);
         if (KIND >= 0) {
           const [, , SET, SIZE] = TYPED_KINDS[KIND];
           byte(10);
           byte(KIND);
           length(v.length);
           reserve(v.length * SIZE);
-          if (LITTLE_ENDIAN && bulkTyped(v, KIND)) {
-            bytes2.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
+          if (LITTLE_ENDIAN && ValueCodecRules.bulkTyped(v, KIND)) {
+            bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
             offset += v.byteLength;
             return;
           }
@@ -3431,7 +3674,7 @@ function createValueCodec({
             throw new TypeError("Plain records required");
           }
           byte(6);
-          const KEYS = keysOf(v);
+          const KEYS = OWNER.#keysOf(v);
           length(KEYS.length);
           for (const KEY of KEYS) {
             write(KEY, depth + 1);
@@ -3447,47 +3690,48 @@ function createValueCodec({
       byte(1);
       write(value);
       if (OUT) {
-        OUT.bytes = bytes2;
+        OUT.bytes = bytes;
         OUT.length = offset;
         return OUT;
       }
-      return bytes2.slice(0, offset);
+      return bytes.slice(0, offset);
     } finally {
       if (!OUT && !NESTED) {
-        scratch = bytes2.length <= SCRATCH_LIMIT ? bytes2 : null;
-        encoding = false;
+        this.#scratch = bytes.length <= SCRATCH_LIMIT ? bytes : null;
+        this.#encoding = false;
       }
     }
-  }
-  function decode(input) {
-    const BYTES = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
-    if (!BYTES || BYTES.length > maxBytes) {
+  };
+  #decode = (input) => {
+    const OWNER = this;
+    const BYTES2 = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
+    if (!BYTES2 || BYTES2.length > this.#maxBytes) {
       throw new RangeError("Invalid codec bytes");
     }
     let result;
-    if (format === "json") {
-      result = normalize(JSON.parse(decodeText(BYTES)));
+    if (this.#format === "json") {
+      result = this.#normalize(JSON.parse(this.#decodeText(BYTES2)));
     } else {
       let need = function(n) {
-        if (n > BYTES.length - offset) {
+        if (n > BYTES2.length - offset) {
           throw new RangeError("Truncated codec bytes");
         }
       }, byte = function() {
         need(1);
-        return BYTES[offset++];
+        return BYTES2[offset++];
       }, length = function() {
         need(4);
-        const N2 = VIEW.getUint32(offset, true);
+        const N = VIEW.getUint32(offset, true);
         offset += 4;
-        return N2;
+        return N;
       }, raw = function() {
-        const N2 = length();
-        need(N2);
-        const DATA = BYTES.subarray(offset, offset + N2);
-        offset += N2;
+        const N = length();
+        need(N);
+        const DATA = BYTES2.subarray(offset, offset + N);
+        offset += N;
         return DATA;
       }, read = function(depth = 0) {
-        if (depth > maxDepth || ++entries > maxEntries) {
+        if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
           throw new RangeError("Value codec budget exceeded");
         }
         const TAG = byte();
@@ -3502,12 +3746,12 @@ function createValueCodec({
         }
         if (TAG === 3) {
           need(8);
-          const N3 = VIEW.getFloat64(offset, true);
+          const N2 = VIEW.getFloat64(offset, true);
           offset += 8;
-          if (!Number.isFinite(N3) || Object.is(N3, -0) || Number.isInteger(N3) && N3 >= -2147483648 && N3 <= 2147483647) {
+          if (!Number.isFinite(N2) || Object.is(N2, -0) || Number.isInteger(N2) && N2 >= -2147483648 && N2 <= 2147483647) {
             throw new TypeError("Noncanonical number");
           }
-          return N3;
+          return N2;
         }
         if (TAG === 8 || TAG === 9) {
           let n = 0;
@@ -3536,7 +3780,7 @@ function createValueCodec({
           throw new TypeError("Invalid integer");
         }
         if (TAG === 4) {
-          const VALUE = decodeText(raw());
+          const VALUE = OWNER.#decodeText(raw());
           if (STRING_SET.has(VALUE)) {
             throw new TypeError("Noncanonical repeated string");
           }
@@ -3556,8 +3800,8 @@ function createValueCodec({
           const COUNT = length();
           need(COUNT * SIZE);
           if (LITTLE_ENDIAN) {
-            const START = BYTES.byteOffset + offset;
-            const ARRAY2 = new TYPE2(BYTES.buffer.slice(START, START + COUNT * SIZE));
+            const START = BYTES2.byteOffset + offset;
+            const ARRAY2 = new TYPE2(BYTES2.buffer.slice(START, START + COUNT * SIZE));
             if (KIND >= FLOAT_KIND_START) {
               for (let i = 0; i < COUNT; i++) {
                 const ELEMENT = ARRAY2[i];
@@ -3583,20 +3827,20 @@ function createValueCodec({
         if (TAG !== 5 && TAG !== 6) {
           throw new TypeError("Invalid codec tag");
         }
-        const N2 = length();
-        if (N2 > maxEntries - entries) {
+        const N = length();
+        if (N > OWNER.#maxEntries - entries) {
           throw new RangeError("Value codec budget exceeded");
         }
         if (TAG === 5) {
           const ARR = [];
-          for (let i = 0; i < N2; i++) {
+          for (let i = 0; i < N; i++) {
             ARR.push(read(depth + 1));
           }
           return ARR;
         }
         const OBJ = {};
         let previous;
-        for (let i = 0; i < N2; i++) {
+        for (let i = 0; i < N; i++) {
           const KEY = read(depth + 1);
           if (typeof KEY !== "string" || i && KEY <= previous) {
             throw new TypeError("Noncanonical record key");
@@ -3618,36 +3862,46 @@ function createValueCodec({
       let offset = 0;
       let entries = 0;
       const STRINGS = [], STRING_SET = /* @__PURE__ */ new Set();
-      const VIEW = new DataView(BYTES.buffer, BYTES.byteOffset, BYTES.byteLength);
+      const VIEW = new DataView(BYTES2.buffer, BYTES2.byteOffset, BYTES2.byteLength);
       if (byte() !== 82 || byte() !== 86 || byte() !== 1) {
         throw new TypeError("Invalid codec header");
       }
       result = read();
-      if (offset !== BYTES.length) {
+      if (offset !== BYTES2.length) {
         throw new TypeError("Trailing codec bytes");
       }
     }
-    if (format === "json") {
-      const CANONICAL = encode(result);
-      if (CANONICAL.length !== BYTES.length || CANONICAL.some((v, i) => v !== BYTES[i])) {
+    if (this.#format === "json") {
+      const CANONICAL = this.#encode(result);
+      if (CANONICAL.length !== BYTES2.length || CANONICAL.some((v, i) => v !== BYTES2[i])) {
         throw new TypeError("Noncanonical codec bytes");
       }
     }
     return result;
-  }
-  return Object.freeze({
-    format,
-    encode,
-    encodeInto,
-    decode
-  });
-}
+  };
+};
 var BINARY_CODEC = createValueCodec();
 var JSON_CODEC = createValueCodec({
   format: "json"
 });
 
 // modules/region-sync/input-link.js
+var InputLink = class {
+  static validTick(tick) {
+    return Number.isSafeInteger(tick) && tick >= 0;
+  }
+  static transportCheck(transport) {
+    if (typeof transport?.send !== "function" || typeof transport?.subscribe !== "function") {
+      throw new TypeError("Region input needs a reliable ordered transport");
+    }
+  }
+  static report(callback, error, playerId) {
+    try {
+      callback(error, playerId);
+    } catch {
+    }
+  }
+};
 var RESERVATION_STATUS = /* @__PURE__ */ new Set([
   "accepted",
   "disabled",
@@ -3659,28 +3913,43 @@ var RESERVATION_STATUS = /* @__PURE__ */ new Set([
   "tick-order",
   "capacity"
 ]);
-function validTick(tick) {
-  return Number.isSafeInteger(tick) && tick >= 0;
+function createWire(session, maxPacketBytes, ...args) {
+  return new RegionWire().open(session, maxPacketBytes, ...args);
 }
-function createWire(session, maxPacketBytes) {
-  const LIMITS = session.limits;
-  if (!Number.isSafeInteger(maxPacketBytes) || maxPacketBytes > 16 * 1024 * 1024 || maxPacketBytes < 1024 + LIMITS.maxPendingCommands * (LIMITS.maxPayloadBytes + 64)) {
-    throw new RangeError("Region wire capacity must fit a full sealed command batch");
+var RegionWire = class {
+  #session;
+  #limits;
+  #codec;
+  #group;
+  #header;
+  open(session, maxPacketBytes) {
+    this.#session = session;
+    this.#limits = this.#session.limits;
+    if (!Number.isSafeInteger(maxPacketBytes) || maxPacketBytes > 16 * 1024 * 1024 || maxPacketBytes < 1024 + this.#limits.maxPendingCommands * (this.#limits.maxPayloadBytes + 64)) {
+      throw new RangeError("Region wire capacity must fit a full sealed command batch");
+    }
+    this.#codec = createValueCodec({
+      maxBytes: maxPacketBytes,
+      maxDepth: 8,
+      maxEntries: this.#limits.maxPendingCommands * 16 + 64
+    });
+    this.#group = this.#session.group;
+    this.#header = [REGION_SYNC_VERSION, this.#group.id, this.#group.epoch];
+    this.#codec.encode(this.#header);
+    return {
+      input: this.#input,
+      readInput: this.#readInput,
+      batch: this.#batch,
+      reservation: this.#reservation,
+      readServer: this.#readServer
+    };
   }
-  const CODEC = createValueCodec({
-    maxBytes: maxPacketBytes,
-    maxDepth: 8,
-    maxEntries: LIMITS.maxPendingCommands * 16 + 64
-  });
-  const GROUP = session.group;
-  const HEADER2 = [REGION_SYNC_VERSION, GROUP.id, GROUP.epoch];
-  CODEC.encode(HEADER2);
-  function unpack(data, length, alternateLength) {
-    const FRAME = CODEC.decode(data);
+  #unpack(data, length, alternateLength) {
+    const FRAME = this.#codec.decode(data);
     if (!Array.isArray(FRAME) || FRAME.length !== length && FRAME.length !== alternateLength) {
       throw new TypeError("Invalid region wire frame");
     }
-    if (FRAME[1] !== GROUP.id || FRAME[2] !== GROUP.epoch) {
+    if (FRAME[1] !== this.#group.id || FRAME[2] !== this.#group.epoch) {
       return null;
     }
     if (FRAME[0] !== REGION_SYNC_VERSION) {
@@ -3688,474 +3957,687 @@ function createWire(session, maxPacketBytes) {
     }
     return FRAME;
   }
-  return {
-    input(sequence, payload, executeTick) {
-      if (!Number.isSafeInteger(sequence) || sequence < 0 || !(payload instanceof Uint8Array) || payload.length > LIMITS.maxPayloadBytes || executeTick !== void 0 && !validTick(executeTick)) {
-        throw new TypeError("Invalid region input");
-      }
-      return CODEC.encode(
-        executeTick === void 0 ? [...HEADER2, sequence, payload] : [...HEADER2, sequence, payload, executeTick]
-      );
-    },
-    readInput(data) {
-      const FRAME = unpack(data, 5, 6);
-      return FRAME && {
-        version: FRAME[0],
-        groupId: FRAME[1],
-        epoch: FRAME[2],
-        sequence: FRAME[3],
-        payload: FRAME[4],
-        ...FRAME.length === 6 ? { executeTick: FRAME[5] } : {}
-      };
-    },
-    batch(packet) {
-      return CODEC.encode([
-        ...HEADER2,
-        packet.fromTick,
-        packet.toTick,
-        packet.commands.map((command) => [
-          command.tick,
-          session.playerIndex(command.playerId),
-          command.sequence,
-          command.payload
-        ])
-      ]);
-    },
-    reservation(sequence, tick, status) {
-      return CODEC.encode([...HEADER2, "reservation", sequence, tick, status]);
-    },
-    readServer(data) {
-      const FRAME = unpack(data, 6, 7);
-      if (!FRAME) {
-        return null;
-      }
-      if (FRAME.length === 7) {
-        if (FRAME[3] !== "reservation" || !validTick(FRAME[4]) || !validTick(FRAME[5]) || !RESERVATION_STATUS.has(FRAME[6])) {
-          throw new TypeError("Invalid region reservation receipt");
-        }
-        return { receipt: { sequence: FRAME[4], tick: FRAME[5], status: FRAME[6] } };
-      }
-      if (!Array.isArray(FRAME[5]) || FRAME[5].length > LIMITS.maxPendingCommands) {
-        throw new RangeError("Invalid region wire command count");
-      }
-      return {
-        version: FRAME[0],
-        groupId: FRAME[1],
-        epoch: FRAME[2],
-        fromTick: FRAME[3],
-        toTick: FRAME[4],
-        commands: FRAME[5].map((row) => {
-          if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[1]) || row[1] < 0) {
-            throw new TypeError("Invalid region wire command");
-          }
-          const PLAYER_ID = session.playerIdAt(row[1]);
-          if (PLAYER_ID === void 0) {
-            throw new TypeError("Unknown region wire player index");
-          }
-          return { tick: row[0], playerId: PLAYER_ID, sequence: row[2], payload: row[3] };
-        })
-      };
+  #input = (sequence, payload, executeTick) => {
+    if (!Number.isSafeInteger(sequence) || sequence < 0 || !(payload instanceof Uint8Array) || payload.length > this.#limits.maxPayloadBytes || executeTick !== void 0 && !InputLink.validTick(executeTick)) {
+      throw new TypeError("Invalid region input");
     }
+    return this.#codec.encode(
+      executeTick === void 0 ? [...this.#header, sequence, payload] : [...this.#header, sequence, payload, executeTick]
+    );
   };
+  #readInput = (data) => {
+    const FRAME = this.#unpack(data, 5, 6);
+    return FRAME && {
+      version: FRAME[0],
+      groupId: FRAME[1],
+      epoch: FRAME[2],
+      sequence: FRAME[3],
+      payload: FRAME[4],
+      ...FRAME.length === 6 ? { executeTick: FRAME[5] } : {}
+    };
+  };
+  #batch = (packet) => {
+    return this.#codec.encode([
+      ...this.#header,
+      packet.fromTick,
+      packet.toTick,
+      packet.commands.map((command) => [
+        command.tick,
+        this.#session.playerIndex(command.playerId),
+        command.sequence,
+        command.payload
+      ])
+    ]);
+  };
+  #reservation = (sequence, tick, status) => {
+    return this.#codec.encode([...this.#header, "reservation", sequence, tick, status]);
+  };
+  #readServer = (data) => {
+    const FRAME = this.#unpack(data, 6, 7);
+    if (!FRAME) {
+      return null;
+    }
+    if (FRAME.length === 7) {
+      if (FRAME[3] !== "reservation" || !InputLink.validTick(FRAME[4]) || !InputLink.validTick(FRAME[5]) || !RESERVATION_STATUS.has(FRAME[6])) {
+        throw new TypeError("Invalid region reservation receipt");
+      }
+      return { receipt: { sequence: FRAME[4], tick: FRAME[5], status: FRAME[6] } };
+    }
+    if (!Array.isArray(FRAME[5]) || FRAME[5].length > this.#limits.maxPendingCommands) {
+      throw new RangeError("Invalid region wire command count");
+    }
+    return {
+      version: FRAME[0],
+      groupId: FRAME[1],
+      epoch: FRAME[2],
+      fromTick: FRAME[3],
+      toTick: FRAME[4],
+      commands: FRAME[5].map((row) => {
+        if (!Array.isArray(row) || row.length !== 4 || !Number.isInteger(row[1]) || row[1] < 0) {
+          throw new TypeError("Invalid region wire command");
+        }
+        const PLAYER_ID = this.#session.playerIdAt(row[1]);
+        if (PLAYER_ID === void 0) {
+          throw new TypeError("Unknown region wire player index");
+        }
+        return { tick: row[0], playerId: PLAYER_ID, sequence: row[2], payload: row[3] };
+      })
+    };
+  };
+};
+function createRegionInputRelay(...args) {
+  return new RegionInputRelay().open(...args);
 }
-function transportCheck(transport) {
-  if (typeof transport?.send !== "function" || typeof transport?.subscribe !== "function") {
-    throw new TypeError("Region input needs a reliable ordered transport");
+var RegionInputRelay = class {
+  #host;
+  #onPeerError;
+  #onReservedCommand;
+  #wire;
+  #links;
+  #closed;
+  open({ host, maxPacketBytes = 1024 * 1024, onPeerError = () => {
+  }, onReservedCommand } = {}) {
+    const OWNER = this;
+    this.#host = host;
+    this.#onPeerError = onPeerError;
+    this.#onReservedCommand = onReservedCommand;
+    if (!(this.#host instanceof RegionInputHost) || typeof this.#onPeerError !== "function" || this.#onReservedCommand !== void 0 && typeof this.#onReservedCommand !== "function") {
+      throw new TypeError("Region input host required");
+    }
+    this.#wire = createWire(this.#host, maxPacketBytes);
+    this.#links = /* @__PURE__ */ new Map();
+    this.#closed = false;
+    return Object.freeze({
+      get size() {
+        return OWNER.#links.size;
+      },
+      attach: this.#attach,
+      publish: this.#publish,
+      close: this.#close
+    });
   }
-}
-function report(callback, error, playerId) {
-  try {
-    callback(error, playerId);
-  } catch {
-  }
-}
-function createRegionInputRelay({
-  host,
-  maxPacketBytes = 1024 * 1024,
-  onPeerError = () => {
-  },
-  onReservedCommand
-} = {}) {
-  if (!(host instanceof RegionInputHost) || typeof onPeerError !== "function" || onReservedCommand !== void 0 && typeof onReservedCommand !== "function") {
-    throw new TypeError("Region input host required");
-  }
-  const WIRE = createWire(host, maxPacketBytes);
-  const LINKS = /* @__PURE__ */ new Map();
-  let closed = false;
-  function detach(playerId, link) {
-    if (LINKS.get(playerId) !== link) {
+  #detach(playerId, link) {
+    if (this.#links.get(playerId) !== link) {
       return false;
     }
-    LINKS.delete(playerId);
+    this.#links.delete(playerId);
     link.unsubscribe?.();
     return true;
   }
-  function fail(playerId, link, error) {
-    detach(playerId, link);
-    report(onPeerError, error, playerId);
+  #fail(playerId, link, error) {
+    this.#detach(playerId, link);
+    InputLink.report(this.#onPeerError, error, playerId);
   }
-  return Object.freeze({
-    get size() {
-      return LINKS.size;
-    },
-    attach(playerId, transport) {
-      transportCheck(transport);
-      if (closed || !host.isPlayerActive(playerId) || playerId === host.group.hostId || LINKS.has(playerId)) {
-        throw new Error("Invalid or duplicate region input link");
-      }
-      const LINK = { transport, unsubscribe: null };
-      LINKS.set(playerId, LINK);
-      try {
-        LINK.unsubscribe = transport.subscribe((data) => {
-          if (LINKS.get(playerId) !== LINK) {
-            return;
-          }
-          try {
-            const PACKET = WIRE.readInput(data);
-            if (PACKET && Object.hasOwn(PACKET, "executeTick")) {
-              let accepted;
-              const CAPTURE = onReservedCommand ? (command) => accepted = command : void 0;
-              const STATUS = host.receiveReservation(playerId, PACKET, CAPTURE);
-              let sent = true;
-              try {
-                if (accepted) {
-                  onReservedCommand(accepted);
-                }
-              } finally {
-                if (STATUS !== null) {
-                  sent = transport.send(
-                    WIRE.reservation(PACKET.sequence, PACKET.executeTick, STATUS)
-                  ) !== false;
-                }
-              }
-              if (!sent) {
-                throw new Error("Region reservation receipt unavailable");
-              }
-            } else if (PACKET) {
-              if (host.limits.reservationWindowTicks) {
-                throw new Error("Region reservation tick required");
-              }
-              host.receiveInput(playerId, PACKET);
-            }
-          } catch (error) {
-            fail(playerId, LINK, error);
-          }
-        });
-        if (LINKS.get(playerId) !== LINK) {
-          LINK.unsubscribe();
-        }
-      } catch (error) {
-        LINKS.delete(playerId);
-        throw error;
-      }
-      return () => detach(playerId, LINK);
-    },
-    publish(toTick, { broadcast = true } = {}) {
-      if (closed) {
-        throw new Error("Region relay closed");
-      }
-      const PACKET = host.seal(toTick);
-      const DATA = WIRE.batch(PACKET);
-      const FAILED_PLAYERS = [];
-      if (broadcast) {
-        for (const [PLAYER, LINK] of LINKS) {
-          try {
-            if (LINK.transport.send(DATA) === false) {
-              throw new Error("Region input send unavailable");
-            }
-          } catch (error) {
-            FAILED_PLAYERS.push(PLAYER);
-            fail(PLAYER, LINK, error);
-          }
-        }
-      }
-      return { packet: PACKET, bytes: DATA, failedPlayers: FAILED_PLAYERS };
-    },
-    close() {
-      closed = true;
-      for (const [PLAYER, LINK] of LINKS) {
-        detach(PLAYER, LINK);
-      }
+  #attach = (playerId, transport) => {
+    InputLink.transportCheck(transport);
+    if (this.#closed || !this.#host.isPlayerActive(playerId) || playerId === this.#host.group.hostId || this.#links.has(playerId)) {
+      throw new Error("Invalid or duplicate region input link");
     }
-  });
-}
-function createRegionInputClient({
-  replica,
-  localPlayerId,
-  transport,
-  observer = false,
-  maxPacketBytes = 1024 * 1024,
-  onError = () => {
-  },
-  onReservation = () => {
-  }
-} = {}) {
-  if (!(replica instanceof RegionInputReplica) || typeof localPlayerId !== "string" || !localPlayerId.length || localPlayerId.length > 128 || typeof observer !== "boolean" || !observer && !replica.isPlayerActive(localPlayerId) || replica.group.hostId === localPlayerId || typeof onError !== "function" || typeof onReservation !== "function") {
-    throw new TypeError("Region input replica or local player");
-  }
-  transportCheck(transport);
-  const WIRE = createWire(replica, maxPacketBytes);
-  let closed = false;
-  let failed = false;
-  const UNSUBSCRIBE = transport.subscribe((data) => {
-    if (closed || failed) {
-      return;
-    }
+    const LINK = { transport, unsubscribe: null };
+    this.#links.set(playerId, LINK);
     try {
-      const PACKET = WIRE.readServer(data);
-      if (PACKET?.receipt) {
-        if (!replica.limits.reservationWindowTicks) {
-          throw new Error("Unexpected reservation receipt");
-        }
-        onReservation(PACKET.receipt);
-      } else if (PACKET) {
-        replica.receive(replica.group.hostId, PACKET);
-      }
-    } catch (error) {
-      failed = true;
-      report(onError, error, localPlayerId);
-    }
-  });
-  return Object.freeze({
-    get failed() {
-      return failed;
-    },
-    submit(sequence, payload, executeTick) {
-      const RESERVED = Boolean(replica.limits.reservationWindowTicks);
-      if (executeTick !== void 0 !== RESERVED) {
-        throw new TypeError("Region reservation setting and tick must match");
-      }
-      if (closed || failed || !replica.isPlayerActive(localPlayerId)) {
-        return false;
-      }
-      return transport.send(WIRE.input(sequence, payload, executeTick)) !== false;
-    },
-    close() {
-      if (!closed) {
-        closed = true;
-        UNSUBSCRIBE();
-      }
-    }
-  });
-}
-
-// modules/region-sync/recovery.js
-function createSingleRegionRecovery({ timeoutMs, onTimeout, schedule = setTimeout, cancel = clearTimeout }) {
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || typeof onTimeout !== "function") {
-    throw new TypeError("Invalid region recovery policy");
-  }
-  let used = false;
-  let pending = false;
-  let timer;
-  function finish() {
-    if (!pending) {
-      return;
-    }
-    pending = false;
-    cancel(timer);
-    timer = void 0;
-  }
-  return Object.freeze({
-    get pending() {
-      return pending;
-    },
-    begin() {
-      if (used) {
-        return false;
-      }
-      used = true;
-      pending = true;
-      timer = schedule(() => {
-        if (!pending) {
+      LINK.unsubscribe = transport.subscribe((data) => {
+        if (this.#links.get(playerId) !== LINK) {
           return;
         }
-        pending = false;
-        timer = void 0;
-        onTimeout();
-      }, timeoutMs);
-      return true;
-    },
-    finish
-  });
-}
-
-// modules/region-sync/catch-up-progress.js
-function getRegionCatchUpProgress({ startTick, appliedTick, targetTick }) {
-  if (![startTick, appliedTick, targetTick].every((tick) => Number.isSafeInteger(tick) && tick >= 0) || targetTick <= startTick) {
-    return null;
-  }
-  const TOTAL_TICKS = targetTick - startTick;
-  const COMPLETED_TICKS = Math.max(0, Math.min(TOTAL_TICKS, appliedTick - startTick));
-  return { completedTicks: COMPLETED_TICKS, totalTicks: TOTAL_TICKS, fraction: COMPLETED_TICKS / TOTAL_TICKS };
-}
-
-// modules/region-sync/batch-journal.js
-function createRegionBatchJournal({ group, maxTicks = 120, maxPackets = 120, maxBytes = 2 * 1024 * 1024 } = {}) {
-  if (typeof group?.id !== "string" || !group.id.length || !Number.isSafeInteger(group.epoch) || group.epoch < 0 || ![maxTicks, maxPackets, maxBytes].every((limit) => Number.isSafeInteger(limit) && limit > 0)) {
-    throw new RangeError("Invalid region batch journal configuration");
-  }
-  const { id: GROUP_ID, epoch: EPOCH } = group;
-  const ENTRIES = [];
-  let throughTick = null;
-  let retainedBytes = 0;
-  return Object.freeze({
-    get throughTick() {
-      return throughTick;
-    },
-    get oldestTick() {
-      return ENTRIES[0]?.fromTick ?? throughTick;
-    },
-    append(packet, bytes2) {
-      if (packet?.groupId !== GROUP_ID || packet.epoch !== EPOCH || !Number.isSafeInteger(packet.fromTick) || packet.fromTick < 0 || !Number.isSafeInteger(packet.toTick) || packet.toTick <= packet.fromTick || throughTick !== null && packet.fromTick !== throughTick) {
-        throw new RangeError("Noncontiguous region batch journal append");
+        try {
+          const PACKET = this.#wire.readInput(data);
+          if (PACKET && Object.hasOwn(PACKET, "executeTick")) {
+            let accepted;
+            const CAPTURE = this.#onReservedCommand ? (command) => accepted = command : void 0;
+            const STATUS = this.#host.receiveReservation(playerId, PACKET, CAPTURE);
+            let sent = true;
+            try {
+              if (accepted) {
+                (0, this.#onReservedCommand)(accepted);
+              }
+            } finally {
+              if (STATUS !== null) {
+                sent = transport.send(
+                  this.#wire.reservation(PACKET.sequence, PACKET.executeTick, STATUS)
+                ) !== false;
+              }
+            }
+            if (!sent) {
+              throw new Error("Region reservation receipt unavailable");
+            }
+          } else if (PACKET) {
+            if (this.#host.limits.reservationWindowTicks) {
+              throw new Error("Region reservation tick required");
+            }
+            this.#host.receiveInput(playerId, PACKET);
+          }
+        } catch (error) {
+          this.#fail(playerId, LINK, error);
+        }
+      });
+      if (this.#links.get(playerId) !== LINK) {
+        LINK.unsubscribe();
       }
-      if (!(bytes2 instanceof Uint8Array) || !bytes2.byteLength) {
-        throw new TypeError("Invalid region batch journal bytes");
+    } catch (error) {
+      this.#links.delete(playerId);
+      throw error;
+    }
+    return () => this.#detach(playerId, LINK);
+  };
+  #publish = (toTick, { broadcast = true } = {}) => {
+    if (this.#closed) {
+      throw new Error("Region relay closed");
+    }
+    const PACKET = this.#host.seal(toTick);
+    const DATA = this.#wire.batch(PACKET);
+    const FAILED_PLAYERS = [];
+    if (broadcast) {
+      for (const [PLAYER, LINK] of this.#links) {
+        try {
+          if (LINK.transport.send(DATA) === false) {
+            throw new Error("Region input send unavailable");
+          }
+        } catch (error) {
+          FAILED_PLAYERS.push(PLAYER);
+          this.#fail(PLAYER, LINK, error);
+        }
       }
-      const { fromTick: FROM_TICK, toTick: TO_TICK } = packet;
-      throughTick = TO_TICK;
-      if (bytes2.byteLength > maxBytes || TO_TICK - FROM_TICK > maxTicks) {
-        ENTRIES.length = 0;
-        retainedBytes = 0;
+    }
+    return { packet: PACKET, bytes: DATA, failedPlayers: FAILED_PLAYERS };
+  };
+  #close = () => {
+    this.#closed = true;
+    for (const [PLAYER, LINK] of this.#links) {
+      this.#detach(PLAYER, LINK);
+    }
+  };
+};
+function createRegionInputClient(...args) {
+  return new RegionInputClient().open(...args);
+}
+var RegionInputClient = class {
+  #replica;
+  #localPlayerId;
+  #transport;
+  #wire;
+  #closed;
+  #failed;
+  #unsubscribe;
+  open({
+    replica,
+    localPlayerId,
+    transport,
+    observer = false,
+    maxPacketBytes = 1024 * 1024,
+    onError = () => {
+    },
+    onReservation = () => {
+    }
+  } = {}) {
+    const OWNER = this;
+    this.#replica = replica;
+    this.#localPlayerId = localPlayerId;
+    this.#transport = transport;
+    if (!(this.#replica instanceof RegionInputReplica) || typeof this.#localPlayerId !== "string" || !this.#localPlayerId.length || this.#localPlayerId.length > 128 || typeof observer !== "boolean" || !observer && !this.#replica.isPlayerActive(this.#localPlayerId) || this.#replica.group.hostId === this.#localPlayerId || typeof onError !== "function" || typeof onReservation !== "function") {
+      throw new TypeError("Region input replica or local player");
+    }
+    InputLink.transportCheck(this.#transport);
+    this.#wire = createWire(this.#replica, maxPacketBytes);
+    this.#closed = false;
+    this.#failed = false;
+    this.#unsubscribe = this.#transport.subscribe((data) => {
+      if (this.#closed || this.#failed) {
         return;
       }
-      ENTRIES.push({ fromTick: FROM_TICK, toTick: TO_TICK, bytes: Uint8Array.from(bytes2) });
-      retainedBytes += bytes2.byteLength;
-      while (ENTRIES.length > maxPackets || retainedBytes > maxBytes || TO_TICK - ENTRIES[0].fromTick > maxTicks) {
-        retainedBytes -= ENTRIES.shift().bytes.byteLength;
+      try {
+        const PACKET = this.#wire.readServer(data);
+        if (PACKET?.receipt) {
+          if (!this.#replica.limits.reservationWindowTicks) {
+            throw new Error("Unexpected reservation receipt");
+          }
+          onReservation(PACKET.receipt);
+        } else if (PACKET) {
+          this.#replica.receive(this.#replica.group.hostId, PACKET);
+        }
+      } catch (error) {
+        this.#failed = true;
+        InputLink.report(onError, error, this.#localPlayerId);
       }
-    },
-    readFrom(tick) {
-      if (!Number.isSafeInteger(tick) || tick < 0) {
-        throw new RangeError("Invalid region replay tick");
-      }
-      if (tick === throughTick) {
-        return [];
-      }
-      const FIRST = ENTRIES.findIndex((entry) => entry.fromTick <= tick && tick < entry.toTick);
-      return FIRST === -1 ? null : ENTRIES.slice(FIRST).map((entry) => Uint8Array.from(entry.bytes));
+    });
+    return Object.freeze({
+      get failed() {
+        return OWNER.#failed;
+      },
+      submit: this.#submit,
+      close: this.#close
+    });
+  }
+  #submit = (sequence, payload, executeTick) => {
+    const RESERVED = Boolean(this.#replica.limits.reservationWindowTicks);
+    if (executeTick !== void 0 !== RESERVED) {
+      throw new TypeError("Region reservation setting and tick must match");
     }
-  });
+    if (this.#closed || this.#failed || !this.#replica.isPlayerActive(this.#localPlayerId)) {
+      return false;
+    }
+    return this.#transport.send(this.#wire.input(sequence, payload, executeTick)) !== false;
+  };
+  #close = () => {
+    if (!this.#closed) {
+      this.#closed = true;
+      this.#unsubscribe();
+    }
+  };
+};
+
+// modules/region-sync/recovery.js
+function createSingleRegionRecovery(options, ...args) {
+  return new SingleRegionRecovery().open(options, ...args);
 }
+var SingleRegionRecovery = class {
+  #timeoutMs;
+  #onTimeout;
+  #schedule;
+  #cancel;
+  #used;
+  #pending;
+  #timer;
+  open({ timeoutMs, onTimeout, schedule = setTimeout, cancel = clearTimeout }) {
+    const OWNER = this;
+    this.#timeoutMs = timeoutMs;
+    this.#onTimeout = onTimeout;
+    this.#schedule = schedule;
+    this.#cancel = cancel;
+    if (!Number.isSafeInteger(this.#timeoutMs) || this.#timeoutMs <= 0 || typeof this.#onTimeout !== "function") {
+      throw new TypeError("Invalid region recovery policy");
+    }
+    this.#used = false;
+    this.#pending = false;
+    return Object.freeze({
+      get pending() {
+        return OWNER.#pending;
+      },
+      begin: this.#begin,
+      finish: this.#finish
+    });
+  }
+  #finish = () => {
+    if (!this.#pending) {
+      return;
+    }
+    this.#pending = false;
+    (0, this.#cancel)(this.#timer);
+    this.#timer = void 0;
+  };
+  #begin = () => {
+    if (this.#used) {
+      return false;
+    }
+    this.#used = true;
+    this.#pending = true;
+    this.#timer = (0, this.#schedule)(() => {
+      if (!this.#pending) {
+        return;
+      }
+      this.#pending = false;
+      this.#timer = void 0;
+      (0, this.#onTimeout)();
+    }, this.#timeoutMs);
+    return true;
+  };
+};
+
+// modules/region-sync/catch-up-progress.js
+var CatchUpProgress = class {
+  /**
+   * Measure replay of a fixed, already sealed tick range. All three values are
+   * next-to-execute tick boundaries, not estimates of network or decode time.
+   * Keep the original range while new live batches arrive.
+   * @returns {{completedTicks: number, totalTicks: number, fraction: number} | null}
+   */
+  static getRegionCatchUpProgress({ startTick, appliedTick, targetTick }) {
+    if (![startTick, appliedTick, targetTick].every((tick) => Number.isSafeInteger(tick) && tick >= 0) || targetTick <= startTick) {
+      return null;
+    }
+    const TOTAL_TICKS = targetTick - startTick;
+    const COMPLETED_TICKS = Math.max(0, Math.min(TOTAL_TICKS, appliedTick - startTick));
+    return { completedTicks: COMPLETED_TICKS, totalTicks: TOTAL_TICKS, fraction: COMPLETED_TICKS / TOTAL_TICKS };
+  }
+};
+var GET_REGION_CATCH_UP_PROGRESS = CatchUpProgress.getRegionCatchUpProgress;
+
+// modules/region-sync/batch-journal.js
+function createRegionBatchJournal(...args) {
+  return new RegionBatchJournal().open(...args);
+}
+var RegionBatchJournal = class {
+  #maxTicks;
+  #maxPackets;
+  #maxBytes;
+  #groupId;
+  #epoch;
+  #entries;
+  #throughTick;
+  #retainedBytes;
+  open({ group, maxTicks = 120, maxPackets = 120, maxBytes = 2 * 1024 * 1024 } = {}) {
+    const OWNER = this;
+    this.#maxTicks = maxTicks;
+    this.#maxPackets = maxPackets;
+    this.#maxBytes = maxBytes;
+    if (typeof group?.id !== "string" || !group.id.length || !Number.isSafeInteger(group.epoch) || group.epoch < 0 || ![this.#maxTicks, this.#maxPackets, this.#maxBytes].every(
+      (limit) => Number.isSafeInteger(limit) && limit > 0
+    )) {
+      throw new RangeError("Invalid region batch journal configuration");
+    }
+    const { id: GROUP_ID, epoch: EPOCH } = group;
+    this.#groupId = GROUP_ID;
+    this.#epoch = EPOCH;
+    this.#entries = [];
+    this.#throughTick = null;
+    this.#retainedBytes = 0;
+    return Object.freeze({
+      get throughTick() {
+        return OWNER.#throughTick;
+      },
+      get oldestTick() {
+        return OWNER.#entries[0]?.fromTick ?? OWNER.#throughTick;
+      },
+      append: this.#append,
+      readFrom: this.#readFrom
+    });
+  }
+  #append = (packet, bytes) => {
+    if (packet?.groupId !== this.#groupId || packet.epoch !== this.#epoch || !Number.isSafeInteger(packet.fromTick) || packet.fromTick < 0 || !Number.isSafeInteger(packet.toTick) || packet.toTick <= packet.fromTick || this.#throughTick !== null && packet.fromTick !== this.#throughTick) {
+      throw new RangeError("Noncontiguous region batch journal append");
+    }
+    if (!(bytes instanceof Uint8Array) || !bytes.byteLength) {
+      throw new TypeError("Invalid region batch journal bytes");
+    }
+    const { fromTick: FROM_TICK, toTick: TO_TICK } = packet;
+    this.#throughTick = TO_TICK;
+    if (bytes.byteLength > this.#maxBytes || TO_TICK - FROM_TICK > this.#maxTicks) {
+      this.#entries.length = 0;
+      this.#retainedBytes = 0;
+      return;
+    }
+    this.#entries.push({ fromTick: FROM_TICK, toTick: TO_TICK, bytes: Uint8Array.from(bytes) });
+    this.#retainedBytes += bytes.byteLength;
+    while (this.#entries.length > this.#maxPackets || this.#retainedBytes > this.#maxBytes || TO_TICK - this.#entries[0].fromTick > this.#maxTicks) {
+      this.#retainedBytes -= this.#entries.shift().bytes.byteLength;
+    }
+  };
+  #readFrom = (tick) => {
+    if (!Number.isSafeInteger(tick) || tick < 0) {
+      throw new RangeError("Invalid region replay tick");
+    }
+    if (tick === this.#throughTick) {
+      return [];
+    }
+    const FIRST = this.#entries.findIndex((entry) => entry.fromTick <= tick && tick < entry.toTick);
+    return FIRST === -1 ? null : this.#entries.slice(FIRST).map((entry) => Uint8Array.from(entry.bytes));
+  };
+};
 
 // modules/region-sync/command-dispatch.js
-function createRegionCommandDispatcher({
-  dispatch,
-  now = () => performance.now(),
-  schedule = setTimeout,
-  cancel = clearTimeout,
-  deadline = () => Infinity,
-  mode = "adaptive",
-  maxWaitMs = 8,
-  maxQueued = 128,
-  sampleMs = 250,
-  highRate = 300,
-  lowRate = 120,
-  highCPU = 0.12,
-  lowCPU = 0.04,
-  enterWindows = 2,
-  exitWindows = 4
-} = {}) {
-  if (typeof dispatch !== "function" || !["adaptive", "immediate", "batch"].includes(mode) || !Number.isFinite(maxWaitMs) || maxWaitMs < 0 || !Number.isInteger(maxQueued) || maxQueued < 1 || !Number.isFinite(sampleMs) || sampleMs <= 0 || highRate <= lowRate || highCPU <= lowCPU || !Number.isInteger(enterWindows) || enterWindows < 1 || !Number.isInteger(exitWindows) || exitWindows < 1) {
-    throw new RangeError("Invalid adaptive command dispatch options");
-  }
-  let queue = [];
-  let timer = null;
-  let timerAt = Infinity;
-  let closed = false;
-  let batching = mode === "batch";
-  let high = 0;
-  let low = 0;
-  let offered = 0;
-  let cost = 0;
-  let sampleAt = now();
-  let firstAt = 0;
-  let maxWait = 0;
-  let flushes = 0;
-  let batched = 0;
-  function sample(at) {
-    const ELAPSED = at - sampleAt;
-    if (mode !== "adaptive" || ELAPSED < sampleMs) {
-      return;
-    }
-    const RATE = offered * 1e3 / ELAPSED;
-    const CPU = cost / ELAPSED;
-    high = RATE >= highRate || CPU >= highCPU ? high + 1 : 0;
-    low = RATE <= lowRate && CPU <= lowCPU ? low + 1 : 0;
-    if (batching && (low >= exitWindows || ELAPSED >= sampleMs * (exitWindows + 1))) {
-      batching = false;
-    }
-    if (!batching && high >= enterWindows) {
-      batching = true;
-    }
-    offered = 0;
-    cost = 0;
-    sampleAt = at;
-  }
-  function flush() {
-    if (timer !== null) {
-      cancel(timer);
-    }
-    timer = null;
-    timerAt = Infinity;
-    if (closed || !queue.length) {
-      return;
-    }
-    const ENTRIES = queue;
-    queue = [];
-    const AT = now();
-    maxWait = Math.max(maxWait, AT - firstAt);
-    flushes++;
-    if (ENTRIES.length > 1) {
-      batched += ENTRIES.length;
-    }
-    dispatch(ENTRIES, AT);
-    cost += Math.max(0, now() - AT);
-  }
-  return Object.freeze({
-    enqueue(input, recipients = 1) {
-      if (closed) {
-        return false;
-      }
-      const AT = now();
-      sample(AT);
-      offered += Math.max(0, recipients);
-      if (!queue.length) {
-        firstAt = AT;
-      }
-      queue.push(input);
-      const WAKE = Math.min(firstAt + maxWaitMs, deadline(AT));
-      if (!batching || queue.length >= maxQueued || WAKE <= AT) {
-        flush();
-      } else if (WAKE < timerAt) {
-        if (timer !== null) {
-          cancel(timer);
-        }
-        timerAt = WAKE;
-        timer = schedule(flush, WAKE - AT);
-      }
-      return true;
-    },
-    flush,
-    sample(at = now()) {
-      sample(at);
-    },
-    snapshot() {
-      return { batching, queued: queue.length, maxWaitMs: maxWait, flushes, batched };
-    },
-    close() {
-      closed = true;
-      if (timer !== null) {
-        cancel(timer);
-      }
-      timer = null;
-      timerAt = Infinity;
-      queue = [];
-    }
-  });
+function createRegionCommandDispatcher(...args) {
+  return new RegionCommandDispatcher().open(...args);
 }
+var RegionCommandDispatcher = class {
+  #dispatch;
+  #now;
+  #schedule;
+  #cancel;
+  #deadline;
+  #mode;
+  #maxWaitMs;
+  #maxQueued;
+  #sampleMs;
+  #highRate;
+  #lowRate;
+  #highCPU;
+  #lowCPU;
+  #enterWindows;
+  #exitWindows;
+  #queue;
+  #timer;
+  #timerAt;
+  #closed;
+  #batching;
+  #high;
+  #low;
+  #offered;
+  #cost;
+  #sampleAt;
+  #firstAt;
+  #maxWait;
+  #flushes;
+  #batched;
+  open({
+    dispatch,
+    now = () => performance.now(),
+    schedule = setTimeout,
+    cancel = clearTimeout,
+    deadline = () => Infinity,
+    mode = "adaptive",
+    maxWaitMs = 8,
+    maxQueued = 128,
+    sampleMs = 250,
+    highRate = 300,
+    lowRate = 120,
+    highCPU = 0.12,
+    lowCPU = 0.04,
+    enterWindows = 2,
+    exitWindows = 4
+  } = {}) {
+    this.#dispatch = dispatch;
+    this.#now = now;
+    this.#schedule = schedule;
+    this.#cancel = cancel;
+    this.#deadline = deadline;
+    this.#mode = mode;
+    this.#maxWaitMs = maxWaitMs;
+    this.#maxQueued = maxQueued;
+    this.#sampleMs = sampleMs;
+    this.#highRate = highRate;
+    this.#lowRate = lowRate;
+    this.#highCPU = highCPU;
+    this.#lowCPU = lowCPU;
+    this.#enterWindows = enterWindows;
+    this.#exitWindows = exitWindows;
+    if (typeof this.#dispatch !== "function" || !["adaptive", "immediate", "batch"].includes(this.#mode) || !Number.isFinite(this.#maxWaitMs) || this.#maxWaitMs < 0 || !Number.isInteger(this.#maxQueued) || this.#maxQueued < 1 || !Number.isFinite(this.#sampleMs) || this.#sampleMs <= 0 || this.#highRate <= this.#lowRate || this.#highCPU <= this.#lowCPU || !Number.isInteger(this.#enterWindows) || this.#enterWindows < 1 || !Number.isInteger(this.#exitWindows) || this.#exitWindows < 1) {
+      throw new RangeError("Invalid adaptive command dispatch options");
+    }
+    this.#queue = [];
+    this.#timer = null;
+    this.#timerAt = Infinity;
+    this.#closed = false;
+    this.#batching = this.#mode === "batch";
+    this.#high = 0;
+    this.#low = 0;
+    this.#offered = 0;
+    this.#cost = 0;
+    this.#sampleAt = (0, this.#now)();
+    this.#firstAt = 0;
+    this.#maxWait = 0;
+    this.#flushes = 0;
+    this.#batched = 0;
+    return Object.freeze({
+      enqueue: this.#enqueue,
+      flush: this.#flush,
+      sample: this.#sampleAction,
+      snapshot: this.#snapshot,
+      close: this.#close
+    });
+  }
+  #sample(at) {
+    const ELAPSED = at - this.#sampleAt;
+    if (this.#mode !== "adaptive" || ELAPSED < this.#sampleMs) {
+      return;
+    }
+    const RATE = this.#offered * 1e3 / ELAPSED;
+    const CPU = this.#cost / ELAPSED;
+    this.#high = RATE >= this.#highRate || CPU >= this.#highCPU ? this.#high + 1 : 0;
+    this.#low = RATE <= this.#lowRate && CPU <= this.#lowCPU ? this.#low + 1 : 0;
+    if (this.#batching && (this.#low >= this.#exitWindows || ELAPSED >= this.#sampleMs * (this.#exitWindows + 1))) {
+      this.#batching = false;
+    }
+    if (!this.#batching && this.#high >= this.#enterWindows) {
+      this.#batching = true;
+    }
+    this.#offered = 0;
+    this.#cost = 0;
+    this.#sampleAt = at;
+  }
+  #flush = () => {
+    if (this.#timer !== null) {
+      (0, this.#cancel)(this.#timer);
+    }
+    this.#timer = null;
+    this.#timerAt = Infinity;
+    if (this.#closed || !this.#queue.length) {
+      return;
+    }
+    const ENTRIES = this.#queue;
+    this.#queue = [];
+    const AT = (0, this.#now)();
+    this.#maxWait = Math.max(this.#maxWait, AT - this.#firstAt);
+    this.#flushes++;
+    if (ENTRIES.length > 1) {
+      this.#batched += ENTRIES.length;
+    }
+    (0, this.#dispatch)(ENTRIES, AT);
+    this.#cost += Math.max(0, (0, this.#now)() - AT);
+  };
+  #enqueue = (input, recipients = 1) => {
+    if (this.#closed) {
+      return false;
+    }
+    const AT = (0, this.#now)();
+    this.#sample(AT);
+    this.#offered += Math.max(0, recipients);
+    if (!this.#queue.length) {
+      this.#firstAt = AT;
+    }
+    this.#queue.push(input);
+    const WAKE = Math.min(this.#firstAt + this.#maxWaitMs, (0, this.#deadline)(AT));
+    if (!this.#batching || this.#queue.length >= this.#maxQueued || WAKE <= AT) {
+      this.#flush();
+    } else if (WAKE < this.#timerAt) {
+      if (this.#timer !== null) {
+        (0, this.#cancel)(this.#timer);
+      }
+      this.#timerAt = WAKE;
+      this.#timer = (0, this.#schedule)(this.#flush, WAKE - AT);
+    }
+    return true;
+  };
+  #sampleAction = (at = (0, this.#now)()) => {
+    this.#sample(at);
+  };
+  #snapshot = () => {
+    return {
+      batching: this.#batching,
+      queued: this.#queue.length,
+      maxWaitMs: this.#maxWait,
+      flushes: this.#flushes,
+      batched: this.#batched
+    };
+  };
+  #close = () => {
+    this.#closed = true;
+    if (this.#timer !== null) {
+      (0, this.#cancel)(this.#timer);
+    }
+    this.#timer = null;
+    this.#timerAt = Infinity;
+    this.#queue = [];
+  };
+};
 
 // modules/region-sync/command-stream.js
+var CommandStream = class _CommandStream {
+  static unsigned(value, max) {
+    if (!Number.isInteger(value) || value < 0 || value > max) {
+      throw new RangeError("Stream field out of range");
+    }
+    return value;
+  }
+  static encodeRegionCommands(epoch, commands) {
+    _CommandStream.unsigned(epoch, 4294967295);
+    _CommandStream.unsigned(commands.length, 65535);
+    if (!commands.length) {
+      throw new RangeError("Empty command frame");
+    }
+    let payloadBytes = 0;
+    let wide = false;
+    for (const COMMAND of commands) {
+      if (!(COMMAND.payload instanceof Uint8Array) || !COMMAND.payload.length) {
+        throw new TypeError("Missing command payload");
+      }
+      payloadBytes += _CommandStream.unsigned(COMMAND.payload.length, 65535);
+      wide = _CommandStream.unsigned(COMMAND.sequence, Number.MAX_SAFE_INTEGER) > 4294967295 || wide;
+    }
+    const ROW_SIZE = wide ? WIDE_ROW_BYTES : ROW_BYTES;
+    const DATA = new Uint8Array(HEADER_BYTES + commands.length * ROW_SIZE + payloadBytes);
+    const VIEW = new DataView(DATA.buffer);
+    VIEW.setUint8(0, wide ? REGION_WIDE_COMMAND_FRAME : REGION_COMMAND_FRAME);
+    VIEW.setUint32(1, epoch);
+    VIEW.setUint16(5, commands.length);
+    let at = HEADER_BYTES;
+    for (const C of commands) {
+      VIEW.setUint32(at, _CommandStream.unsigned(C.tick, 4294967295));
+      VIEW.setUint16(at + 4, _CommandStream.unsigned(C.order, 65535));
+      VIEW.setUint16(at + 6, _CommandStream.unsigned(C.playerIndex, 65535));
+      if (wide) {
+        VIEW.setFloat64(at + 8, C.sequence);
+      } else {
+        VIEW.setUint32(at + 8, C.sequence);
+      }
+      VIEW.setUint16(at + ROW_SIZE - 2, C.payload.length);
+      DATA.set(C.payload, at + ROW_SIZE);
+      at += ROW_SIZE + C.payload.length;
+    }
+    return DATA;
+  }
+  static encodeRegionCommandSeal(epoch, from, to, count) {
+    const DATA = new Uint8Array(SEAL_BYTES);
+    const VIEW = new DataView(DATA.buffer);
+    VIEW.setUint8(0, REGION_SEAL_FRAME);
+    VIEW.setUint32(1, _CommandStream.unsigned(epoch, 4294967295));
+    VIEW.setUint32(5, _CommandStream.unsigned(from, 4294967295));
+    VIEW.setUint32(9, _CommandStream.unsigned(to, 4294967295));
+    VIEW.setUint16(13, _CommandStream.unsigned(count, 65535));
+    return DATA;
+  }
+  static readCommandRows(data, view, wide, count, replica, onRow) {
+    const ROW_SIZE = wide ? WIDE_ROW_BYTES : ROW_BYTES;
+    const LIMITS = replica.limits;
+    let at = HEADER_BYTES;
+    for (let index = 0; index < count; index++) {
+      if (at + ROW_SIZE > data.length) {
+        throw new Error("Truncated stream command");
+      }
+      const TICK = view.getUint32(at);
+      const ORDER = view.getUint16(at + 4);
+      const PLAYER_ID = replica.playerIdAt(view.getUint16(at + 6));
+      const SEQUENCE = wide ? view.getFloat64(at + 8) : view.getUint32(at + 8);
+      const LENGTH = view.getUint16(at + ROW_SIZE - 2);
+      at += ROW_SIZE;
+      if (!LENGTH || LENGTH > LIMITS.maxPayloadBytes || at + LENGTH > data.length || !PLAYER_ID || !Number.isSafeInteger(SEQUENCE) || SEQUENCE < 0 || TICK - replica.tick >= LIMITS.maxBufferedTicks) {
+        throw new Error("Invalid stream command");
+      }
+      const COMMAND = {
+        tick: TICK,
+        playerId: PLAYER_ID,
+        sequence: SEQUENCE,
+        payload: data.slice(at, at + LENGTH)
+      };
+      onRow(COMMAND, ORDER);
+      at += LENGTH;
+    }
+    if (at !== data.length) {
+      throw new Error("Unexpected stream bytes");
+    }
+  }
+};
+var ENCODE_REGION_COMMANDS = CommandStream.encodeRegionCommands;
+var ENCODE_REGION_COMMAND_SEAL = CommandStream.encodeRegionCommandSeal;
 var REGION_WIDE_COMMAND_FRAME = 252;
 var REGION_COMMAND_FRAME = 253;
 var REGION_SEAL_FRAME = 254;
@@ -4163,212 +4645,160 @@ var HEADER_BYTES = 7;
 var ROW_BYTES = 14;
 var WIDE_ROW_BYTES = 18;
 var SEAL_BYTES = 15;
-function unsigned(value, max) {
-  if (!Number.isInteger(value) || value < 0 || value > max) {
-    throw new RangeError("Stream field out of range");
-  }
-  return value;
+function createRegionCommandInbox(options, ...args) {
+  return new RegionCommandInbox().open(options, ...args);
 }
-function encodeRegionCommands(epoch, commands) {
-  unsigned(epoch, 4294967295);
-  unsigned(commands.length, 65535);
-  if (!commands.length) {
-    throw new RangeError("Empty command frame");
+var RegionCommandInbox = class {
+  #replica;
+  #onCommand;
+  #buffered;
+  #total;
+  #limits;
+  open({ replica, onCommand = () => {
+  } }) {
+    this.#replica = replica;
+    this.#onCommand = onCommand;
+    this.#buffered = /* @__PURE__ */ new Map();
+    this.#total = 0;
+    this.#limits = this.#replica.limits;
+    return Object.freeze({
+      discardThrough: this.#discardThrough,
+      /** Read provisional copies; the ordered carrier must still deliver the original frames to receive(). */
+      receiveCommands: this.#receiveCommands,
+      receive: this.#receive
+    });
   }
-  let payloadBytes = 0;
-  let wide = false;
-  for (const COMMAND of commands) {
-    if (!(COMMAND.payload instanceof Uint8Array) || !COMMAND.payload.length) {
-      throw new TypeError("Missing command payload");
-    }
-    payloadBytes += unsigned(COMMAND.payload.length, 65535);
-    wide = unsigned(COMMAND.sequence, Number.MAX_SAFE_INTEGER) > 4294967295 || wide;
-  }
-  const ROW_SIZE = wide ? WIDE_ROW_BYTES : ROW_BYTES;
-  const DATA = new Uint8Array(HEADER_BYTES + commands.length * ROW_SIZE + payloadBytes);
-  const VIEW = new DataView(DATA.buffer);
-  VIEW.setUint8(0, wide ? REGION_WIDE_COMMAND_FRAME : REGION_COMMAND_FRAME);
-  VIEW.setUint32(1, epoch);
-  VIEW.setUint16(5, commands.length);
-  let at = HEADER_BYTES;
-  for (const C of commands) {
-    VIEW.setUint32(at, unsigned(C.tick, 4294967295));
-    VIEW.setUint16(at + 4, unsigned(C.order, 65535));
-    VIEW.setUint16(at + 6, unsigned(C.playerIndex, 65535));
-    if (wide) {
-      VIEW.setFloat64(at + 8, C.sequence);
-    } else {
-      VIEW.setUint32(at + 8, C.sequence);
-    }
-    VIEW.setUint16(at + ROW_SIZE - 2, C.payload.length);
-    DATA.set(C.payload, at + ROW_SIZE);
-    at += ROW_SIZE + C.payload.length;
-  }
-  return DATA;
-}
-function encodeRegionCommandSeal(epoch, from, to, count) {
-  const DATA = new Uint8Array(SEAL_BYTES);
-  const VIEW = new DataView(DATA.buffer);
-  VIEW.setUint8(0, REGION_SEAL_FRAME);
-  VIEW.setUint32(1, unsigned(epoch, 4294967295));
-  VIEW.setUint32(5, unsigned(from, 4294967295));
-  VIEW.setUint32(9, unsigned(to, 4294967295));
-  VIEW.setUint16(13, unsigned(count, 65535));
-  return DATA;
-}
-function readCommandRows(data, view, wide, count, replica, onRow) {
-  const ROW_SIZE = wide ? WIDE_ROW_BYTES : ROW_BYTES;
-  const LIMITS = replica.limits;
-  let at = HEADER_BYTES;
-  for (let index = 0; index < count; index++) {
-    if (at + ROW_SIZE > data.length) {
-      throw new Error("Truncated stream command");
-    }
-    const TICK2 = view.getUint32(at);
-    const ORDER = view.getUint16(at + 4);
-    const PLAYER_ID = replica.playerIdAt(view.getUint16(at + 6));
-    const SEQUENCE = wide ? view.getFloat64(at + 8) : view.getUint32(at + 8);
-    const LENGTH = view.getUint16(at + ROW_SIZE - 2);
-    at += ROW_SIZE;
-    if (!LENGTH || LENGTH > LIMITS.maxPayloadBytes || at + LENGTH > data.length || !PLAYER_ID || !Number.isSafeInteger(SEQUENCE) || SEQUENCE < 0 || TICK2 - replica.tick >= LIMITS.maxBufferedTicks) {
-      throw new Error("Invalid stream command");
-    }
-    const COMMAND = {
-      tick: TICK2,
-      playerId: PLAYER_ID,
-      sequence: SEQUENCE,
-      payload: data.slice(at, at + LENGTH)
-    };
-    onRow(COMMAND, ORDER);
-    at += LENGTH;
-  }
-  if (at !== data.length) {
-    throw new Error("Unexpected stream bytes");
-  }
-}
-function createRegionCommandInbox({ replica, onCommand = () => {
-} }) {
-  const BUFFERED = /* @__PURE__ */ new Map();
-  let total = 0;
-  const LIMITS = replica.limits;
-  function discardThrough(to) {
-    for (const [TICK2, COMMANDS] of BUFFERED) {
-      if (TICK2 >= to) {
+  #discardThrough = (to) => {
+    for (const [TICK, COMMANDS] of this.#buffered) {
+      if (TICK >= to) {
         continue;
       }
-      total -= COMMANDS.length;
-      BUFFERED.delete(TICK2);
+      this.#total -= COMMANDS.length;
+      this.#buffered.delete(TICK);
     }
-  }
-  return Object.freeze({
-    discardThrough,
-    /** Read provisional copies; the ordered carrier must still deliver the original frames to receive(). */
-    receiveCommands(data, accept) {
-      const WIDE = data[0] === REGION_WIDE_COMMAND_FRAME;
-      if (!WIDE && data[0] !== REGION_COMMAND_FRAME || data.length < HEADER_BYTES) {
-        return false;
-      }
-      const VIEW = new DataView(data.buffer, data.byteOffset, data.byteLength);
-      const COUNT = VIEW.getUint16(5);
-      if (VIEW.getUint32(1) !== replica.group.epoch || !COUNT || COUNT > LIMITS.maxBufferedCommands) {
-        return false;
-      }
-      const ROWS = [];
-      try {
-        readCommandRows(data, VIEW, WIDE, COUNT, replica, (command, order) => {
-          if (command.tick >= replica.sealedThrough && order < LIMITS.maxPendingCommands) {
-            ROWS.push({ ...command, order });
-          }
-        });
-      } catch {
-        return false;
-      }
-      for (const ROW of ROWS) {
-        accept(ROW);
-      }
-      return true;
-    },
-    receive(data) {
-      const WIDE = data[0] === REGION_WIDE_COMMAND_FRAME;
-      const COMMAND_FRAME = WIDE || data[0] === REGION_COMMAND_FRAME;
-      if (!COMMAND_FRAME && data[0] !== REGION_SEAL_FRAME) {
-        return false;
-      }
-      const SIZE = COMMAND_FRAME ? HEADER_BYTES : SEAL_BYTES;
-      if (data.length < SIZE) {
-        throw new Error("Truncated stream frame");
-      }
-      const VIEW = new DataView(data.buffer, data.byteOffset, data.byteLength);
-      const EPOCH = VIEW.getUint32(1);
-      if (EPOCH !== replica.group.epoch) {
-        throw new Error("Region command epoch mismatch");
-      }
-      if (COMMAND_FRAME) {
-        const COUNT2 = VIEW.getUint16(5);
-        if (!COUNT2 || total + COUNT2 > LIMITS.maxBufferedCommands) {
-          throw new Error("Region command inbox capacity");
+  };
+  #receiveCommands = (data, accept) => {
+    const WIDE = data[0] === REGION_WIDE_COMMAND_FRAME;
+    if (!WIDE && data[0] !== REGION_COMMAND_FRAME || data.length < HEADER_BYTES) {
+      return false;
+    }
+    const VIEW = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const COUNT = VIEW.getUint16(5);
+    if (VIEW.getUint32(1) !== this.#replica.group.epoch || !COUNT || COUNT > this.#limits.maxBufferedCommands) {
+      return false;
+    }
+    const ROWS = [];
+    try {
+      CommandStream.readCommandRows(data, VIEW, WIDE, COUNT, this.#replica, (command, order) => {
+        if (command.tick >= this.#replica.sealedThrough && order < this.#limits.maxPendingCommands) {
+          ROWS.push({ ...command, order });
         }
-        readCommandRows(data, VIEW, WIDE, COUNT2, replica, (command, order) => {
-          if (command.tick < replica.sealedThrough) {
-            throw new Error("Invalid stream command");
-          }
-          const ROW = BUFFERED.get(command.tick) ?? [];
-          if (order !== ROW.length || order >= LIMITS.maxPendingCommands) {
-            throw new Error("Stream command gap");
-          }
-          ROW.push(command);
-          BUFFERED.set(command.tick, ROW);
-          total++;
-          onCommand(command);
-        });
-        return true;
-      }
-      if (data.length !== SEAL_BYTES) {
-        throw new Error("Invalid stream seal length");
-      }
-      const FROM_TICK = VIEW.getUint32(5);
-      const TO_TICK = VIEW.getUint32(9);
-      const COUNT = VIEW.getUint16(13);
-      if (FROM_TICK !== replica.sealedThrough || TO_TICK <= FROM_TICK || TO_TICK - FROM_TICK > LIMITS.maxBatchTicks) {
-        throw new Error("Invalid stream seal");
-      }
-      const COMMANDS = [];
-      for (let tick = FROM_TICK; tick < TO_TICK; tick++) {
-        COMMANDS.push(...BUFFERED.get(tick) ?? []);
-      }
-      if (COMMANDS.length !== COUNT) {
-        throw new Error("Missing command at stream seal");
-      }
-      replica.receive(replica.group.hostId, {
-        version: REGION_SYNC_VERSION,
-        groupId: replica.group.id,
-        epoch: EPOCH,
-        fromTick: FROM_TICK,
-        toTick: TO_TICK,
-        commands: COMMANDS
       });
-      discardThrough(TO_TICK);
+    } catch {
+      return false;
+    }
+    for (const ROW of ROWS) {
+      accept(ROW);
+    }
+    return true;
+  };
+  #receive = (data) => {
+    const WIDE = data[0] === REGION_WIDE_COMMAND_FRAME;
+    const COMMAND_FRAME = WIDE || data[0] === REGION_COMMAND_FRAME;
+    if (!COMMAND_FRAME && data[0] !== REGION_SEAL_FRAME) {
+      return false;
+    }
+    const SIZE = COMMAND_FRAME ? HEADER_BYTES : SEAL_BYTES;
+    if (data.length < SIZE) {
+      throw new Error("Truncated stream frame");
+    }
+    const VIEW = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const EPOCH = VIEW.getUint32(1);
+    if (EPOCH !== this.#replica.group.epoch) {
+      throw new Error("Region command epoch mismatch");
+    }
+    if (COMMAND_FRAME) {
+      const COUNT2 = VIEW.getUint16(5);
+      if (!COUNT2 || this.#total + COUNT2 > this.#limits.maxBufferedCommands) {
+        throw new Error("Region command inbox capacity");
+      }
+      CommandStream.readCommandRows(data, VIEW, WIDE, COUNT2, this.#replica, (command, order) => {
+        if (command.tick < this.#replica.sealedThrough) {
+          throw new Error("Invalid stream command");
+        }
+        const ROW = this.#buffered.get(command.tick) ?? [];
+        if (order !== ROW.length || order >= this.#limits.maxPendingCommands) {
+          throw new Error("Stream command gap");
+        }
+        ROW.push(command);
+        this.#buffered.set(command.tick, ROW);
+        this.#total++;
+        (0, this.#onCommand)(command);
+      });
       return true;
     }
-  });
-}
+    if (data.length !== SEAL_BYTES) {
+      throw new Error("Invalid stream seal length");
+    }
+    const FROM_TICK = VIEW.getUint32(5);
+    const TO_TICK = VIEW.getUint32(9);
+    const COUNT = VIEW.getUint16(13);
+    if (FROM_TICK !== this.#replica.sealedThrough || TO_TICK <= FROM_TICK || TO_TICK - FROM_TICK > this.#limits.maxBatchTicks) {
+      throw new Error("Invalid stream seal");
+    }
+    const COMMANDS = [];
+    for (let tick = FROM_TICK; tick < TO_TICK; tick++) {
+      COMMANDS.push(...this.#buffered.get(tick) ?? []);
+    }
+    if (COMMANDS.length !== COUNT) {
+      throw new Error("Missing command at stream seal");
+    }
+    this.#replica.receive(this.#replica.group.hostId, {
+      version: REGION_SYNC_VERSION,
+      groupId: this.#replica.group.id,
+      epoch: EPOCH,
+      fromTick: FROM_TICK,
+      toTick: TO_TICK,
+      commands: COMMANDS
+    });
+    this.#discardThrough(TO_TICK);
+    return true;
+  };
+};
 
 // modules/region-sync/desync-vote.js
-function createDesyncVote({ retainTicks = 4 } = {}) {
-  if (!Number.isSafeInteger(retainTicks) || retainTicks < 1) {
-    throw new RangeError("retainTicks must be a positive integer");
+function createDesyncVote(...args) {
+  return new DesyncVote().open(...args);
+}
+var DesyncVote = class {
+  #retainTicks;
+  #byTick;
+  #decided;
+  open({ retainTicks = 4 } = {}) {
+    this.#retainTicks = retainTicks;
+    if (!Number.isSafeInteger(this.#retainTicks) || this.#retainTicks < 1) {
+      throw new RangeError("retainTicks must be a positive integer");
+    }
+    this.#byTick = /* @__PURE__ */ new Map();
+    this.#decided = /* @__PURE__ */ new Map();
+    return {
+      // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
+      // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
+      report: this.#report,
+      verdict: this.#verdict,
+      forget: this.#forget,
+      clear: this.#clear
+    };
   }
-  const BY_TICK = /* @__PURE__ */ new Map();
-  const DECIDED = /* @__PURE__ */ new Map();
-  function prune(latestTick) {
-    for (const TICK2 of BY_TICK.keys()) {
-      if (TICK2 < latestTick - retainTicks) {
-        BY_TICK.delete(TICK2);
-        DECIDED.delete(TICK2);
+  #prune(latestTick) {
+    for (const TICK of this.#byTick.keys()) {
+      if (TICK < latestTick - this.#retainTicks) {
+        this.#byTick.delete(TICK);
+        this.#decided.delete(TICK);
       }
     }
   }
-  function decide(tick, reports, streamingCount) {
+  #decide(tick, reports, streamingCount) {
     const GROUPS = /* @__PURE__ */ new Map();
     for (const [PEER_ID, HASH] of reports) {
       const GROUP = GROUPS.get(HASH) ?? [];
@@ -4393,199 +4823,293 @@ function createDesyncVote({ retainTicks = 4 } = {}) {
     const MINORITY = [...reports.entries()].filter(([, hash]) => hash !== MAJORITY_HASH).map(([peerId]) => peerId);
     return { tick, hash: MAJORITY_HASH, majority: MAJORITY, minority: MINORITY };
   }
-  return {
-    // 해시 보고를 기록합니다. 판정이 확정되는 보고에서만 verdict를
-    // 돌려주고, 그 외에는 null입니다. 같은 틱의 재판정은 없습니다.
-    report(peerId, tick, hash, streamingCount) {
-      if (typeof peerId !== "string" || !peerId) {
-        throw new TypeError("peerId must be a non-empty string");
-      }
-      if (!Number.isSafeInteger(tick) || tick < 0) {
-        throw new RangeError("tick must be a non-negative integer");
-      }
-      if (!Number.isSafeInteger(streamingCount) || streamingCount < 1) {
-        throw new RangeError("streamingCount must be a positive integer");
-      }
-      prune(tick);
-      if (DECIDED.has(tick)) {
-        return null;
-      }
-      let reports = BY_TICK.get(tick);
-      if (!reports) {
-        reports = /* @__PURE__ */ new Map();
-        BY_TICK.set(tick, reports);
-      }
-      if (!reports.has(peerId)) {
-        reports.set(peerId, hash);
-      }
-      const VERDICT = decide(tick, reports, streamingCount);
-      if (VERDICT) {
-        DECIDED.set(tick, VERDICT);
-      }
-      return VERDICT;
-    },
-    verdict(tick) {
-      return DECIDED.get(tick) ?? null;
-    },
-    forget(peerId) {
-      for (const REPORTS of BY_TICK.values()) {
-        REPORTS.delete(peerId);
-      }
-    },
-    clear() {
-      BY_TICK.clear();
-      DECIDED.clear();
+  #report = (peerId, tick, hash, streamingCount) => {
+    if (typeof peerId !== "string" || !peerId) {
+      throw new TypeError("peerId must be a non-empty string");
+    }
+    if (!Number.isSafeInteger(tick) || tick < 0) {
+      throw new RangeError("tick must be a non-negative integer");
+    }
+    if (!Number.isSafeInteger(streamingCount) || streamingCount < 1) {
+      throw new RangeError("streamingCount must be a positive integer");
+    }
+    this.#prune(tick);
+    if (this.#decided.has(tick)) {
+      return null;
+    }
+    let reports = this.#byTick.get(tick);
+    if (!reports) {
+      reports = /* @__PURE__ */ new Map();
+      this.#byTick.set(tick, reports);
+    }
+    if (!reports.has(peerId)) {
+      reports.set(peerId, hash);
+    }
+    const VERDICT = this.#decide(tick, reports, streamingCount);
+    if (VERDICT) {
+      this.#decided.set(tick, VERDICT);
+    }
+    return VERDICT;
+  };
+  #verdict = (tick) => {
+    return this.#decided.get(tick) ?? null;
+  };
+  #forget = (peerId) => {
+    for (const REPORTS of this.#byTick.values()) {
+      REPORTS.delete(peerId);
     }
   };
-}
+  #clear = () => {
+    this.#byTick.clear();
+    this.#decided.clear();
+  };
+};
 
 // modules/region-sync/checkpoint-catchup.js
-function createCheckpointCatchUp({
-  leadTicks = 3,
-  requestTimeoutMs = 5e3,
-  schedule = setTimeout,
-  cancel = clearTimeout,
-  onRequestSnapshot,
-  onReady,
-  onFailed
-} = {}) {
-  if (!Number.isSafeInteger(leadTicks) || leadTicks < 0) {
-    throw new RangeError("leadTicks must be a non-negative integer");
-  }
-  if (typeof onRequestSnapshot !== "function" || typeof onReady !== "function") {
-    throw new TypeError("onRequestSnapshot and onReady callbacks are required");
-  }
-  const PENDING = /* @__PURE__ */ new Map();
-  const TRIED = /* @__PURE__ */ new Map();
-  function fail(joinerId, reason) {
-    const ENTRY = PENDING.get(joinerId);
-    if (ENTRY?.timer !== void 0) {
-      cancel(ENTRY.timer);
+function createCheckpointCatchUp(...args) {
+  return new CheckpointCatchUp().open(...args);
+}
+var CheckpointCatchUp = class {
+  #leadTicks;
+  #requestTimeoutMs;
+  #schedule;
+  #cancel;
+  #onRequestSnapshot;
+  #onReady;
+  #onFailed;
+  #pending;
+  #tried;
+  open({
+    leadTicks = 3,
+    requestTimeoutMs = 5e3,
+    schedule = setTimeout,
+    cancel = clearTimeout,
+    onRequestSnapshot,
+    onReady,
+    onFailed
+  } = {}) {
+    this.#leadTicks = leadTicks;
+    this.#requestTimeoutMs = requestTimeoutMs;
+    this.#schedule = schedule;
+    this.#cancel = cancel;
+    this.#onRequestSnapshot = onRequestSnapshot;
+    this.#onReady = onReady;
+    this.#onFailed = onFailed;
+    if (!Number.isSafeInteger(this.#leadTicks) || this.#leadTicks < 0) {
+      throw new RangeError("leadTicks must be a non-negative integer");
     }
-    PENDING.delete(joinerId);
-    TRIED.delete(joinerId);
-    onFailed?.(joinerId, reason);
+    if (typeof this.#onRequestSnapshot !== "function" || typeof this.#onReady !== "function") {
+      throw new TypeError("onRequestSnapshot and onReady callbacks are required");
+    }
+    this.#pending = /* @__PURE__ */ new Map();
+    this.#tried = /* @__PURE__ */ new Map();
+    return {
+      // 합류자마다 한 번 호출합니다. donors는 스트리밍 중인 피어 id를
+      // 선호 순서대로 넘깁니다(예: 해시 다수결 보유자 우선).
+      request: this.#request,
+      // 도너 체크포인트 도착. journalOldestTick보다 오래된 체크포인트는
+      // 테일이 닿지 않으므로 버리고 다음 도너를 시도합니다.
+      acceptSnapshot: this.#acceptSnapshot,
+      // 도너 거절·이탈 시 다음 도너로 넘어갑니다.
+      donorUnavailable: this.#donorUnavailable,
+      cancel: this.#cancelAction,
+      pending: this.#pendingAction
+    };
   }
-  function askNext(joinerId, donors) {
-    const TRIED_SET = TRIED.get(joinerId) ?? /* @__PURE__ */ new Set();
-    TRIED.set(joinerId, TRIED_SET);
+  #fail(joinerId, reason) {
+    const ENTRY = this.#pending.get(joinerId);
+    if (ENTRY?.timer !== void 0) {
+      (0, this.#cancel)(ENTRY.timer);
+    }
+    this.#pending.delete(joinerId);
+    this.#tried.delete(joinerId);
+    (0, this.#onFailed)?.(joinerId, reason);
+  }
+  #askNext(joinerId, donors) {
+    const TRIED_SET = this.#tried.get(joinerId) ?? /* @__PURE__ */ new Set();
+    this.#tried.set(joinerId, TRIED_SET);
     const DONOR_ID = donors.find((id) => id !== joinerId && !TRIED_SET.has(id));
     if (DONOR_ID === void 0) {
-      fail(joinerId, "no-donor");
+      this.#fail(joinerId, "no-donor");
       return false;
     }
     TRIED_SET.add(DONOR_ID);
-    const TIMER = schedule(() => {
-      if (PENDING.get(joinerId)?.donorId === DONOR_ID) {
-        askNext(joinerId, donors);
+    const TIMER = (0, this.#schedule)(() => {
+      if (this.#pending.get(joinerId)?.donorId === DONOR_ID) {
+        this.#askNext(joinerId, donors);
       }
-    }, requestTimeoutMs);
-    PENDING.set(joinerId, { donorId: DONOR_ID, donors, timer: TIMER });
-    onRequestSnapshot(DONOR_ID, joinerId);
+    }, this.#requestTimeoutMs);
+    this.#pending.set(joinerId, { donorId: DONOR_ID, donors, timer: TIMER });
+    (0, this.#onRequestSnapshot)(DONOR_ID, joinerId);
     return true;
   }
-  return {
-    // 합류자마다 한 번 호출합니다. donors는 스트리밍 중인 피어 id를
-    // 선호 순서대로 넘깁니다(예: 해시 다수결 보유자 우선).
-    request(joinerId, donors) {
-      if (PENDING.has(joinerId)) {
-        return false;
-      }
-      return askNext(joinerId, [...donors]);
-    },
-    // 도너 체크포인트 도착. journalOldestTick보다 오래된 체크포인트는
-    // 테일이 닿지 않으므로 버리고 다음 도너를 시도합니다.
-    acceptSnapshot(joinerId, donorId, { tick, headTick, journalOldestTick, snapshot }) {
-      const ENTRY = PENDING.get(joinerId);
-      if (!ENTRY || ENTRY.donorId !== donorId) {
-        return false;
-      }
-      if (tick < journalOldestTick || tick > headTick) {
-        cancel(ENTRY.timer);
-        return askNext(joinerId, ENTRY.donors);
-      }
-      cancel(ENTRY.timer);
-      PENDING.delete(joinerId);
-      TRIED.delete(joinerId);
-      onReady(joinerId, {
-        donorId,
-        snapshot,
-        tick,
-        activateAtTick: headTick + leadTicks
-      });
-      return true;
-    },
-    // 도너 거절·이탈 시 다음 도너로 넘어갑니다.
-    donorUnavailable(joinerId, donorId) {
-      const ENTRY = PENDING.get(joinerId);
-      if (!ENTRY || ENTRY.donorId !== donorId) {
-        return false;
-      }
-      cancel(ENTRY.timer);
-      return askNext(joinerId, ENTRY.donors);
-    },
-    cancel(joinerId) {
-      const ENTRY = PENDING.get(joinerId);
-      if (!ENTRY) {
-        return false;
-      }
-      cancel(ENTRY.timer);
-      PENDING.delete(joinerId);
-      TRIED.delete(joinerId);
-      return true;
-    },
-    pending(joinerId) {
-      return PENDING.get(joinerId)?.donorId ?? null;
+  #request = (joinerId, donors) => {
+    if (this.#pending.has(joinerId)) {
+      return false;
     }
+    return this.#askNext(joinerId, [...donors]);
   };
-}
+  #acceptSnapshot = (joinerId, donorId, { tick, headTick, journalOldestTick, snapshot }) => {
+    const ENTRY = this.#pending.get(joinerId);
+    if (!ENTRY || ENTRY.donorId !== donorId) {
+      return false;
+    }
+    if (tick < journalOldestTick || tick > headTick) {
+      (0, this.#cancel)(ENTRY.timer);
+      return this.#askNext(joinerId, ENTRY.donors);
+    }
+    (0, this.#cancel)(ENTRY.timer);
+    this.#pending.delete(joinerId);
+    this.#tried.delete(joinerId);
+    (0, this.#onReady)(joinerId, {
+      donorId,
+      snapshot,
+      tick,
+      activateAtTick: headTick + this.#leadTicks
+    });
+    return true;
+  };
+  #donorUnavailable = (joinerId, donorId) => {
+    const ENTRY = this.#pending.get(joinerId);
+    if (!ENTRY || ENTRY.donorId !== donorId) {
+      return false;
+    }
+    (0, this.#cancel)(ENTRY.timer);
+    return this.#askNext(joinerId, ENTRY.donors);
+  };
+  #cancelAction = (joinerId) => {
+    const ENTRY = this.#pending.get(joinerId);
+    if (!ENTRY) {
+      return false;
+    }
+    (0, this.#cancel)(ENTRY.timer);
+    this.#pending.delete(joinerId);
+    this.#tried.delete(joinerId);
+    return true;
+  };
+  #pendingAction = (joinerId) => {
+    return this.#pending.get(joinerId)?.donorId ?? null;
+  };
+};
+
+// modules/_rollback-shared/replay-changes.js
+var ReplayChanges = class {
+  /**
+   * 확정 입력이 바뀐 지점만 읽습니다. 원본이 잘리거나 손상되면 프레임을 만들기 전에 중단합니다.
+   * @param {{inputChanges: Uint8Array, inputSize: number, players: unknown[], tick: number}} segment
+   */
+  static *replayChanges({ inputChanges, inputSize, players, tick }) {
+    if (!(inputChanges instanceof Uint8Array) || !Number.isSafeInteger(inputSize) || inputSize < 0 || !Array.isArray(players) || !players.length || !Number.isSafeInteger(tick) || tick < 0) {
+      throw new Error("replay segment");
+    }
+    let at = 0;
+    let next = 0;
+    while (at < inputChanges.length) {
+      for (let shift = 0; ; shift += 7) {
+        if (at >= inputChanges.length || shift > 49) {
+          throw new Error("replay delta");
+        }
+        const B = inputChanges[at++];
+        next += (B & 127) * 2 ** shift;
+        if (B < 128) {
+          break;
+        }
+      }
+      const PLAYER = inputChanges[at++];
+      if (next >= tick || PLAYER === void 0 || PLAYER >= players.length || at + inputSize > inputChanges.length) {
+        throw new Error("replay input changes");
+      }
+      yield { tick: next, player: PLAYER, input: inputChanges.slice(at, at + inputSize) };
+      at += inputSize;
+    }
+  }
+};
+var REPLAY_CHANGES = ReplayChanges.replayChanges;
 
 // modules/deterministic/utilities.js
-var NOW_MS = () => globalThis.performance?.now() ?? Date.now();
-var COMPARE_IDS = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-function integer2(value, name, min = 0, max = 4294967295) {
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(name);
+var DeterministicPrimitives = class _DeterministicPrimitives {
+  static nowMs() {
+    return globalThis.performance?.now() ?? Date.now();
   }
-  return value;
-}
-function bytes(value, name = "bytes") {
-  if (value instanceof Uint8Array) {
+  static compareIds(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  static integer(value, name, min = 0, max = 4294967295) {
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new RangeError(name);
+    }
     return value;
   }
-  if (value instanceof ArrayBuffer) {
-    return new Uint8Array(value);
+  static bytes(value, name = "bytes") {
+    if (value instanceof Uint8Array) {
+      return value;
+    }
+    if (value instanceof ArrayBuffer) {
+      return new Uint8Array(value);
+    }
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    throw new TypeError(`${name} must be Uint8Array or ArrayBuffer`);
   }
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  throw new TypeError(`${name} must be Uint8Array or ArrayBuffer`);
-}
-function equalBytes(a, b) {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) {
+  static equalBytes(a, b) {
+    if (a.length !== b.length) {
       return false;
     }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
   }
-  return true;
-}
-function equalIds(a, b) {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) {
+  /** 문자열 ID 배열을 원소끼리 비교합니다(JSON 문자열을 만들지 않음). */
+  static equalIds(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
       return false;
     }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
   }
-  return true;
-}
+  /** adapter.saveInto로 `buffer`를 다시 채우고 쓴 범위의 보기를 돌려줍니다(보관하려면 slice). */
+  static saveSnapshot(adapter, buffer) {
+    adapter.saveInto(buffer.reset());
+    return buffer.view();
+  }
+  static hashBytes(value, seed = 2166136261) {
+    let h = seed >>> 0;
+    const DATA = _DeterministicPrimitives.bytes(value);
+    for (let i = 0; i < DATA.length; i++) {
+      h = Math.imul(h ^ DATA[i], 16777619) >>> 0;
+    }
+    return h;
+  }
+  static statelessRandom(seed, eventId) {
+    let x = (seed ^ Math.imul(_DeterministicPrimitives.integer(eventId, "eventId"), 2654435769)) >>> 0;
+    x = Math.imul(x ^ x >>> 16, 2246822507);
+    x = Math.imul(x ^ x >>> 13, 3266489909);
+    return (x ^ x >>> 16) >>> 0;
+  }
+  static signed(x) {
+    return _DeterministicPrimitives.integer(x, "fixed-point result", -2147483648, 2147483647);
+  }
+};
+var NOW_MS = DeterministicPrimitives.nowMs;
+var COMPARE_IDS = DeterministicPrimitives.compareIds;
+var INTEGER = DeterministicPrimitives.integer;
+var BYTES = DeterministicPrimitives.bytes;
+var EQUAL_BYTES = DeterministicPrimitives.equalBytes;
+var EQUAL_IDS = DeterministicPrimitives.equalIds;
+var SAVE_SNAPSHOT = DeterministicPrimitives.saveSnapshot;
+var HASH_BYTES = DeterministicPrimitives.hashBytes;
+var STATELESS_RANDOM = DeterministicPrimitives.statelessRandom;
 var ByteBuffer = class {
   constructor(capacity = 1024) {
-    this.bytes = new Uint8Array(integer2(capacity, "capacity", 1, 2147483647));
+    this.bytes = new Uint8Array(DeterministicPrimitives.integer(capacity, "capacity", 1, 2147483647));
     this.length = 0;
   }
   reset() {
@@ -4603,7 +5127,7 @@ var ByteBuffer = class {
     return this.length;
   }
   write(data) {
-    const DATA = bytes(data);
+    const DATA = DeterministicPrimitives.bytes(data);
     const AT = this.reserve(DATA.length);
     this.bytes.set(DATA, AT);
     this.length += DATA.length;
@@ -4632,42 +5156,130 @@ var ByteBuffer = class {
     return TAKEN;
   }
 };
-function hashBytes(value, seed = 2166136261) {
-  let h = seed >>> 0;
-  const DATA = bytes(value);
-  for (let i = 0; i < DATA.length; i++) {
-    h = Math.imul(h ^ DATA[i], 16777619) >>> 0;
-  }
-  return h;
-}
-var SIGNED = (x) => integer2(x, "fixed-point result", -2147483648, 2147483647);
 var FIXED_POINT = Object.freeze({
   scale: 1024,
-  fromNumber: (x) => SIGNED(Math.round(x * 1024)),
-  toNumber: (x) => SIGNED(x) / 1024,
-  add: (a, b) => SIGNED(SIGNED(a) + SIGNED(b)),
-  sub: (a, b) => SIGNED(SIGNED(a) - SIGNED(b)),
+  fromNumber: (x) => DeterministicPrimitives.signed(Math.round(x * 1024)),
+  toNumber: (x) => DeterministicPrimitives.signed(x) / 1024,
+  add: (a, b) => DeterministicPrimitives.signed(DeterministicPrimitives.signed(a) + DeterministicPrimitives.signed(b)),
+  sub: (a, b) => DeterministicPrimitives.signed(DeterministicPrimitives.signed(a) - DeterministicPrimitives.signed(b)),
   mul: (a, b) => {
-    SIGNED(a);
-    SIGNED(b);
+    DeterministicPrimitives.signed(a);
+    DeterministicPrimitives.signed(b);
     const PRODUCT = a * b;
     if (Number.isSafeInteger(PRODUCT)) {
-      return SIGNED(Math.trunc(PRODUCT / 1024) || 0);
+      return DeterministicPrimitives.signed(Math.trunc(PRODUCT / 1024) || 0);
     }
-    return SIGNED(Number(BigInt(a) * BigInt(b) / 1024n));
+    return DeterministicPrimitives.signed(Number(BigInt(a) * BigInt(b) / 1024n));
   },
   div: (a, b) => {
-    if (SIGNED(b) === 0) {
+    if (DeterministicPrimitives.signed(b) === 0) {
       throw new RangeError("fixed-point division by zero");
     }
-    return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
+    return DeterministicPrimitives.signed(Math.trunc(DeterministicPrimitives.signed(a) * 1024 / b) || 0);
   }
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.82.0";
+var VERSION = "0.82.1";
 
 // modules/_rollback-shared/protocol.js
+var RollbackSharedProtocol = class _RollbackSharedProtocol {
+  /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
+  static beginPacket(type, sequence, tag = 0) {
+    const W = PACKET_WRITER.reset();
+    W.u32(MAGIC);
+    W.u8(PROTOCOL_VERSION);
+    W.u8(type);
+    W.u16(tag);
+    W.u32(sequence);
+    return W;
+  }
+  static frameEqual(a, b) {
+    if (!EQUAL_BYTES(a.input, b.input) || a.commands.length !== b.commands.length) {
+      return false;
+    }
+    for (let i = 0; i < a.commands.length; i++) {
+      if (a.commands[i].sequence !== b.commands[i].sequence || !EQUAL_BYTES(a.commands[i].payload, b.commands[i].payload)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  static copyFrame(frame) {
+    return {
+      input: frame.input.slice(),
+      commands: frame.commands.map((c) => ({
+        ...c,
+        payload: c.payload.slice()
+      }))
+    };
+  }
+  // Every live, recovery, replay and diagnostic execution crosses this same boundary.
+  // 호출자는 매번 새 context 리터럴을 넘기므로 inputs 자리에 소유 복사본을 넣어 그대로 넘깁니다.
+  // 어댑터가 받는 frame·command는 항상 새 복사본입니다(키 순서: input, commands, playerId, predicted).
+  static runSimulationFrame(adapter, context) {
+    const SOURCE = context.inputs, INPUTS = new Array(SOURCE.length);
+    for (let i = 0; i < SOURCE.length; i++) {
+      const FRAME = SOURCE[i];
+      INPUTS[i] = {
+        input: FRAME.input.slice(),
+        commands: _RollbackSharedProtocol.copyCommands(FRAME.commands),
+        playerId: FRAME.playerId,
+        predicted: !!FRAME.predicted
+      };
+    }
+    context.inputs = INPUTS;
+    return adapter.step(context);
+  }
+  static copyCommands(commands) {
+    const OUT = new Array(commands.length);
+    for (let i = 0; i < commands.length; i++) {
+      OUT[i] = {
+        ...commands[i],
+        payload: commands[i].payload.slice()
+      };
+    }
+    return OUT;
+  }
+  static decodeReplayFrames({ inputChanges, commands, players, inputSize, tick }) {
+    const CURRENT = players.map(() => null);
+    const FRAMES = [];
+    const CHANGES = REPLAY_CHANGES({ inputChanges: BYTES(inputChanges), players, inputSize, tick });
+    const READ = () => CHANGES.next().value;
+    let pending = READ();
+    let c = 0;
+    for (let t = 0; t < tick; t++) {
+      while (pending && pending.tick === t) {
+        CURRENT[pending.player] = pending.input;
+        pending = READ();
+      }
+      if (CURRENT.some((x) => !x)) {
+        throw new Error("replay input changes");
+      }
+      const INPUTS = players.map((playerId, i) => ({
+        playerId,
+        input: CURRENT[i],
+        commands: [],
+        predicted: false
+      }));
+      for (; c < commands.length && commands[c].tick === t; c++) {
+        const { tick: OMITTED_TICK, playerId: PLAYER_ID, ...COMMAND } = commands[c];
+        COMMAND.payload = BYTES(COMMAND.payload);
+        INPUTS[players.indexOf(PLAYER_ID)].commands.push(COMMAND);
+      }
+      FRAMES.push({ tick: t, inputs: INPUTS });
+    }
+    if (pending || c !== commands.length) {
+      throw new Error("replay input changes");
+    }
+    return FRAMES;
+  }
+};
+var BEGIN_PACKET = RollbackSharedProtocol.beginPacket;
+var FRAME_EQUAL = RollbackSharedProtocol.frameEqual;
+var COPY_FRAME = RollbackSharedProtocol.copyFrame;
+var RUN_SIMULATION_FRAME = RollbackSharedProtocol.runSimulationFrame;
+var DECODE_REPLAY_FRAMES = RollbackSharedProtocol.decodeReplayFrames;
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
 var PROTOCOL_VERSION = 3;
 var CHUNK_SIZE = 16384;
@@ -4795,7 +5407,7 @@ var Writer = class {
 };
 var Reader = class {
   constructor(data) {
-    this.data = bytes(data);
+    this.data = BYTES(data);
     this.view = new DataView(this.data.buffer, this.data.byteOffset, this.data.byteLength);
     this.offset = 0;
   }
@@ -4810,21 +5422,21 @@ var Reader = class {
   }
   u16() {
     this.room(2);
-    const N2 = this.view.getUint16(this.offset, true);
+    const N = this.view.getUint16(this.offset, true);
     this.offset += 2;
-    return N2;
+    return N;
   }
   u32() {
     this.room(4);
-    const N2 = this.view.getUint32(this.offset, true);
+    const N = this.view.getUint32(this.offset, true);
     this.offset += 4;
-    return N2;
+    return N;
   }
   i32() {
     this.room(4);
-    const N2 = this.view.getInt32(this.offset, true);
+    const N = this.view.getInt32(this.offset, true);
     this.offset += 4;
-    return N2;
+    return N;
   }
   raw(n) {
     this.room(n);
@@ -4846,59 +5458,6 @@ var Reader = class {
   }
 };
 var PACKET_WRITER = new Writer();
-function beginPacket(type, sequence, tag = 0) {
-  const W = PACKET_WRITER.reset();
-  W.u32(MAGIC);
-  W.u8(PROTOCOL_VERSION);
-  W.u8(type);
-  W.u16(tag);
-  W.u32(sequence);
-  return W;
-}
-function frameEqual(a, b) {
-  if (!equalBytes(a.input, b.input) || a.commands.length !== b.commands.length) {
-    return false;
-  }
-  for (let i = 0; i < a.commands.length; i++) {
-    if (a.commands[i].sequence !== b.commands[i].sequence || !equalBytes(a.commands[i].payload, b.commands[i].payload)) {
-      return false;
-    }
-  }
-  return true;
-}
-function copyFrame(frame) {
-  return {
-    input: frame.input.slice(),
-    commands: frame.commands.map((c) => ({
-      ...c,
-      payload: c.payload.slice()
-    }))
-  };
-}
-function runSimulationFrame(adapter, context) {
-  const SOURCE = context.inputs, INPUTS = new Array(SOURCE.length);
-  for (let i = 0; i < SOURCE.length; i++) {
-    const FRAME = SOURCE[i];
-    INPUTS[i] = {
-      input: FRAME.input.slice(),
-      commands: copyCommands(FRAME.commands),
-      playerId: FRAME.playerId,
-      predicted: !!FRAME.predicted
-    };
-  }
-  context.inputs = INPUTS;
-  return adapter.step(context);
-}
-function copyCommands(commands) {
-  const OUT = new Array(commands.length);
-  for (let i = 0; i < commands.length; i++) {
-    OUT[i] = {
-      ...commands[i],
-      payload: commands[i].payload.slice()
-    };
-  }
-  return OUT;
-}
 var ReplayLog = class {
   /** `boundaryWindow`: 지난 몇 틱까지 그 틱 경계로 잘라 내보낼 수 있는지(링 버퍼 크기). */
   constructor(players, keepFrames = 0, boundaryWindow = 1) {
@@ -4935,7 +5494,7 @@ var ReplayLog = class {
         this._commands.push({ ...X.commands[c], tick, playerId: this.players[p] });
       }
       const LAST = this._last[p];
-      if (LAST && equalBytes(LAST, X.input)) {
+      if (LAST && EQUAL_BYTES(LAST, X.input)) {
         continue;
       }
       this._reserve(6 + X.input.length);
@@ -4977,16 +5536,19 @@ var ReplayLog = class {
 };
 
 // modules/_rollback-shared/history.js
-function assertStateBudget(next, maxBytes, snapshotBytes) {
-  if (next > maxBytes) {
-    throw Object.assign(new RangeError("state history byte budget"), {
-      code: "history-capacity",
-      requiredBytes: next,
-      maxHistoryBytes: maxBytes,
-      snapshotBytes
-    });
+var History = class {
+  static assertStateBudget(next, maxBytes, snapshotBytes) {
+    if (next > maxBytes) {
+      throw Object.assign(new RangeError("state history byte budget"), {
+        code: "history-capacity",
+        requiredBytes: next,
+        maxHistoryBytes: maxBytes,
+        snapshotBytes
+      });
+    }
   }
-}
+};
+var ASSERT_STATE_BUDGET = History.assertStateBudget;
 var CheckpointHistory = class {
   constructor(size, maxBytes) {
     this.size = size;
@@ -5012,9 +5574,9 @@ var CheckpointHistory = class {
   /** 보관 중인 가장 이른 tick, 비었으면 Infinity(Math.min()과 같음). */
   get oldestTick() {
     let min = Infinity;
-    for (const TICK2 of this.records.keys()) {
-      if (TICK2 < min) {
-        min = TICK2;
+    for (const TICK of this.records.keys()) {
+      if (TICK < min) {
+        min = TICK;
       }
     }
     return min;
@@ -5040,9 +5602,9 @@ var CheckpointHistory = class {
       });
     }
     if (BASE) {
-      for (const TICK2 of this.records.keys()) {
-        if (TICK2 < BASE.tick) {
-          this.records.delete(TICK2);
+      for (const TICK of this.records.keys()) {
+        if (TICK < BASE.tick) {
+          this.records.delete(TICK);
         }
       }
     }
@@ -5060,231 +5622,266 @@ var CheckpointHistory = class {
 };
 
 // modules/_rollback-shared/replay-ticks.js
-function replayTicks(from, target, step) {
-  for (let tick = from; tick < target; tick++) {
-    step(tick);
+var ReplayTicks = class {
+  // Restore is caller owned; both authority protocols replay the same fixed tick boundaries.
+  static replayTicks(from, target, step) {
+    for (let tick = from; tick < target; tick++) {
+      step(tick);
+    }
   }
-}
+};
+var REPLAY_TICKS = ReplayTicks.replayTicks;
 
 // modules/rollback/core.js
-function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) {
-  if (!state || typeof state !== "object") {
-    throw new TypeError("localCommandState");
-  }
-  const SEQUENCE = integer2(state.sequence, "local command sequence", executedSequence);
-  const LAST_INPUT = bytes(state.lastInput, "local command lastInput");
-  if (LAST_INPUT.length !== inputSize) {
-    throw new RangeError("local command inputSize");
-  }
-  const MAX_COMMANDS = profile.maxPendingCommands * (profile.maxInputDelayTicks + profile.stateHistorySize + 2);
-  if (!Array.isArray(state.commands) || state.commands.length > MAX_COMMANDS) {
-    throw new RangeError("local command capacity");
-  }
-  const MAX_PAYLOAD = Math.min(profile.maxCommandBytes, CHUNK_SIZE - 1024 - inputSize - 6);
-  const MAX_BYTES = profile.maxPendingCommands * MAX_PAYLOAD + (profile.maxInputDelayTicks + profile.stateHistorySize + 1) * (CHUNK_SIZE - 1024 - inputSize);
-  let previous = executedSequence;
-  let previousTick = -1;
-  let size = 0;
-  const COMMANDS = Array.from(state.commands, (command) => {
-    const NEXT = integer2(command?.sequence, "local command order", 1, SEQUENCE);
-    if (NEXT <= previous) {
-      throw new RangeError("local command order");
+var RollbackProtocol = class _RollbackProtocol {
+  static copyLocalCommandState(state, inputSize, profile, executedSequence = 0) {
+    if (!state || typeof state !== "object") {
+      throw new TypeError("localCommandState");
     }
-    const PAYLOAD = bytes(command.payload, "local command payload");
-    if (!PAYLOAD.length || PAYLOAD.length > MAX_PAYLOAD || (size += PAYLOAD.length) > MAX_BYTES) {
+    const SEQUENCE = INTEGER(state.sequence, "local command sequence", executedSequence);
+    const LAST_INPUT = BYTES(state.lastInput, "local command lastInput");
+    if (LAST_INPUT.length !== inputSize) {
+      throw new RangeError("local command inputSize");
+    }
+    const MAX_COMMANDS = profile.maxPendingCommands * (profile.maxInputDelayTicks + profile.stateHistorySize + 2);
+    if (!Array.isArray(state.commands) || state.commands.length > MAX_COMMANDS) {
       throw new RangeError("local command capacity");
     }
-    const EXECUTE_TICK = integer2(command.executeTick, "reserved execution tick", 0, MAX_TICK);
-    if (EXECUTE_TICK < previousTick) {
-      throw new RangeError("reserved execution order");
-    }
-    previous = NEXT;
-    previousTick = EXECUTE_TICK;
-    return {
-      sequence: NEXT,
-      executeTick: EXECUTE_TICK,
-      payload: PAYLOAD.slice()
-    };
-  });
-  let inputTick = -1;
-  const FRAMES = state.inputs ?? [];
-  if (!Array.isArray(FRAMES) || FRAMES.length > profile.stateHistorySize * 4 + profile.maxInputDelayTicks + 1) {
-    throw new RangeError("reserved input capacity");
-  }
-  const INPUTS = FRAMES.map((frame) => {
-    const TICK2 = integer2(frame.tick, "reserved input tick", 0, MAX_TICK), INPUT_LOCAL = bytes(frame.input);
-    if (TICK2 <= inputTick || INPUT_LOCAL.length !== inputSize) {
-      throw new RangeError("reserved input order/size");
-    }
-    inputTick = TICK2;
-    return {
-      tick: TICK2,
-      input: INPUT_LOCAL.slice()
-    };
-  });
-  const SEALED_THROUGH = integer2(state.sealedThrough ?? -1, "sealed input boundary", -1, MAX_TICK);
-  return {
-    sequence: SEQUENCE,
-    lastInput: LAST_INPUT.slice(),
-    commands: COMMANDS,
-    inputs: INPUTS,
-    sealedThrough: SEALED_THROUGH,
-    tickOffset: 0
-  };
-}
-function commandSequenceMap(players, initial) {
-  if (initial === void 0) {
-    return new Map(players.map((id) => [id, 0]));
-  }
-  if (!initial || typeof initial !== "object" || Array.isArray(initial) || Object.keys(initial).length !== players.length || players.some((id) => !Object.hasOwn(initial, id))) {
-    throw new TypeError("initial command sequences roster");
-  }
-  return new Map(players.map((id) => [id, integer2(initial[id], "initial command sequence")]));
-}
-function executedSequences(previous, inputs) {
-  let next = previous;
-  for (let i = 0; i < inputs.length; i++) {
-    const FRAME = inputs[i];
-    for (let c = 0; c < FRAME.commands.length; c++) {
-      if (next === previous) {
-        next = new Map(previous);
+    const MAX_PAYLOAD = Math.min(profile.maxCommandBytes, CHUNK_SIZE - 1024 - inputSize - 6);
+    const MAX_BYTES = profile.maxPendingCommands * MAX_PAYLOAD + (profile.maxInputDelayTicks + profile.stateHistorySize + 1) * (CHUNK_SIZE - 1024 - inputSize);
+    let previous = executedSequence;
+    let previousTick = -1;
+    let size = 0;
+    const COMMANDS = Array.from(state.commands, (command) => {
+      const NEXT = INTEGER(command?.sequence, "local command order", 1, SEQUENCE);
+      if (NEXT <= previous) {
+        throw new RangeError("local command order");
       }
-      next.set(FRAME.playerId, Math.max(next.get(FRAME.playerId), FRAME.commands[c].sequence));
+      const PAYLOAD = BYTES(command.payload, "local command payload");
+      if (!PAYLOAD.length || PAYLOAD.length > MAX_PAYLOAD || (size += PAYLOAD.length) > MAX_BYTES) {
+        throw new RangeError("local command capacity");
+      }
+      const EXECUTE_TICK = INTEGER(command.executeTick, "reserved execution tick", 0, MAX_TICK);
+      if (EXECUTE_TICK < previousTick) {
+        throw new RangeError("reserved execution order");
+      }
+      previous = NEXT;
+      previousTick = EXECUTE_TICK;
+      return {
+        sequence: NEXT,
+        executeTick: EXECUTE_TICK,
+        payload: PAYLOAD.slice()
+      };
+    });
+    let inputTick = -1;
+    const FRAMES = state.inputs ?? [];
+    if (!Array.isArray(FRAMES) || FRAMES.length > profile.stateHistorySize * 4 + profile.maxInputDelayTicks + 1) {
+      throw new RangeError("reserved input capacity");
     }
+    const INPUTS = FRAMES.map((frame) => {
+      const TICK = INTEGER(frame.tick, "reserved input tick", 0, MAX_TICK), INPUT_LOCAL = BYTES(frame.input);
+      if (TICK <= inputTick || INPUT_LOCAL.length !== inputSize) {
+        throw new RangeError("reserved input order/size");
+      }
+      inputTick = TICK;
+      return {
+        tick: TICK,
+        input: INPUT_LOCAL.slice()
+      };
+    });
+    const SEALED_THROUGH = INTEGER(state.sealedThrough ?? -1, "sealed input boundary", -1, MAX_TICK);
+    return {
+      sequence: SEQUENCE,
+      lastInput: LAST_INPUT.slice(),
+      commands: COMMANDS,
+      inputs: INPUTS,
+      sealedThrough: SEALED_THROUGH,
+      tickOffset: 0
+    };
   }
-  return next;
-}
+  static commandSequenceMap(players, initial) {
+    if (initial === void 0) {
+      return new Map(players.map((id) => [id, 0]));
+    }
+    if (!initial || typeof initial !== "object" || Array.isArray(initial) || Object.keys(initial).length !== players.length || players.some((id) => !Object.hasOwn(initial, id))) {
+      throw new TypeError("initial command sequences roster");
+    }
+    return new Map(players.map((id) => [id, INTEGER(initial[id], "initial command sequence")]));
+  }
+  // Snapshot records share a command map until a command executes.
+  static executedSequences(previous, inputs) {
+    let next = previous;
+    for (let i = 0; i < inputs.length; i++) {
+      const FRAME = inputs[i];
+      for (let c = 0; c < FRAME.commands.length; c++) {
+        if (next === previous) {
+          next = new Map(previous);
+        }
+        next.set(FRAME.playerId, Math.max(next.get(FRAME.playerId), FRAME.commands[c].sequence));
+      }
+    }
+    return next;
+  }
+  // 입력 보관 구간의 두 저장 주기와 구간 직전 복원점 하나를 예산에 반영한다.
+  static retainedStateLimit({ mode, stateHistorySize, checksumInterval, confirmedSnapshotIntervalTicks }) {
+    if (mode === "lockstep") {
+      return Math.ceil(stateHistorySize / checksumInterval) + 2;
+    }
+    return Math.min(stateHistorySize, Math.ceil(stateHistorySize / confirmedSnapshotIntervalTicks) + 1);
+  }
+  static resolveSnapshotInterval(profile) {
+    const PERIOD = profile.confirmedSnapshotIntervalTicks;
+    if (profile.mode === "lockstep") {
+      if (PERIOD !== void 0) {
+        throw new TypeError("confirmedSnapshotIntervalTicks requires rollback mode");
+      }
+      return void 0;
+    }
+    if (PERIOD !== void 0) {
+      return INTEGER(PERIOD, "confirmedSnapshotIntervalTicks", 1, profile.stateHistorySize);
+    }
+    for (let n = Math.min(3, profile.stateHistorySize); n > 1; n--) {
+      if (profile.checksumInterval % n === 0) {
+        return n;
+      }
+    }
+    return 1;
+  }
+  // 경계 T−i 보유 여부를 비트 하나로 광고한다. 아직 확정되지 않은 상태는 넣지 않는다.
+  static advertised(mask, head, tick) {
+    const DELTA = head - tick;
+    return DELTA >= 0 && DELTA < mask.length * 8 && Boolean(mask[DELTA >>> 3] & 1 << (DELTA & 7));
+  }
+  static readOffer(reader) {
+    const SIZE = reader.u16();
+    if (SIZE < 1 || SIZE > 1024) {
+      throw new RangeError("checkpoint offer size");
+    }
+    const MASK = reader.raw(SIZE);
+    if (!(MASK[0] & 1)) {
+      throw new Error("missing offered checkpoint");
+    }
+    return MASK;
+  }
+  static writeOffer(writer, mask) {
+    writer.u16(mask.length);
+    writer.raw(mask);
+  }
+  static profileOf(profile) {
+    const P = {
+      ...DEFAULTS,
+      ...profile
+    };
+    for (const [KEY, MAX] of [
+      ["inputSafetyMarginMs", 1e3],
+      ["inputJitterMultiplier", 8]
+    ]) {
+      if (!Number.isFinite(P[KEY]) || P[KEY] < 0 || P[KEY] > MAX) {
+        throw new RangeError(KEY);
+      }
+    }
+    if (!["configured", "network"].includes(P.inputScheduling)) {
+      throw new TypeError("inputScheduling");
+    }
+    if (!["rollback", "lockstep"].includes(P.mode)) {
+      throw new TypeError("session mode");
+    }
+    if (P.mode === "lockstep") {
+      P.rollbackWindowTicks = 0;
+    }
+    for (const FIELD of [
+      "tickRate",
+      "stateHistorySize",
+      "checksumInterval",
+      "maxCatchupSteps",
+      "heartbeatMs",
+      "adaptationIntervalMs",
+      "maxSnapshotBytes",
+      "maxHistoryBytes",
+      "maxReplayBytes",
+      "maxCommandBytes",
+      "maxPendingCommands",
+      "maxQueuedBytes",
+      "recoveryTimeoutMs",
+      "maxRecoveryAttempts",
+      "peerInterruptMs",
+      "peerTimeoutMs"
+    ]) {
+      INTEGER(P[FIELD], FIELD, 1, 2147483647);
+    }
+    for (const FIELD of [
+      "baseInputDelayTicks",
+      "minInputDelayTicks",
+      "maxInputDelayTicks",
+      "rollbackWindowTicks",
+      "tickDriftThreshold"
+    ]) {
+      INTEGER(P[FIELD], FIELD, 0, 65535);
+    }
+    if (P.minInputDelayTicks > P.baseInputDelayTicks || P.baseInputDelayTicks > P.maxInputDelayTicks) {
+      throw new RangeError("input delay bounds");
+    }
+    if (P.peerTimeoutMs <= P.peerInterruptMs) {
+      throw new RangeError("peerTimeoutMs must exceed peerInterruptMs");
+    }
+    if (P.stateHistorySize < P.rollbackWindowTicks + 2) {
+      throw new RangeError("stateHistorySize must exceed rollback window by two");
+    }
+    if (P.mode === "lockstep" && P.checksumInterval > P.stateHistorySize) {
+      throw new RangeError("lockstep checksumInterval must fit input history window");
+    }
+    const INTERVAL = _RollbackProtocol.resolveSnapshotInterval(P);
+    if (INTERVAL !== void 0) {
+      P.confirmedSnapshotIntervalTicks = INTERVAL;
+    }
+    if (P.stateHistorySize > 8192) {
+      throw new RangeError("stateHistorySize capacity (8192)");
+    }
+    if (P.tickRate > 240 || P.maxCommandBytes > CHUNK_SIZE - 1024 || P.maxSnapshotBytes > 64 * 1024 * 1024) {
+      throw new RangeError("profile size limit");
+    }
+    if (!["hold", "neutral"].includes(P.predictionPolicy) && typeof P.predictionPolicy !== "function") {
+      throw new TypeError("predictionPolicy");
+    }
+    if (!["none", "hold", "dilation"].includes(P.pacingPolicy) || P.stallPolicy !== "wait") {
+      throw new TypeError("pacing/stall policy");
+    }
+    return Object.freeze(P);
+  }
+  static createSession(options) {
+    return new RollbackSession(options);
+  }
+  // RoomSession's explicitly opted-in local single-player path has no peer,
+  // replay, recovery, or state-hash consumer. Keep this constructor internal to
+  // the public aggregate API so generic RollbackSession defaults don't change.
+  static createLocalFastPathSession(options) {
+    return new RollbackSession(options, void 0, true);
+  }
+  static createSessionFromBoundary(options, state, hash) {
+    const TOKEN = {};
+    BOUNDARIES.set(TOKEN, {
+      adapter: options.adapter,
+      state,
+      hash
+    });
+    return new RollbackSession(options, TOKEN);
+  }
+};
+var RESOLVE_SNAPSHOT_INTERVAL = RollbackProtocol.resolveSnapshotInterval;
+var CREATE_SESSION = RollbackProtocol.createSession;
+var CREATE_LOCAL_FAST_PATH_SESSION = RollbackProtocol.createLocalFastPathSession;
+var CREATE_SESSION_FROM_BOUNDARY = RollbackProtocol.createSessionFromBoundary;
 var NO_COMMANDS = Object.freeze([]);
 var NO_PAYLOADS = Object.freeze([]);
-function retainedStateLimit({ mode, stateHistorySize, checksumInterval, confirmedSnapshotIntervalTicks }) {
-  if (mode === "lockstep") {
-    return Math.ceil(stateHistorySize / checksumInterval) + 2;
-  }
-  return Math.min(stateHistorySize, Math.ceil(stateHistorySize / confirmedSnapshotIntervalTicks) + 1);
-}
-function resolveSnapshotInterval(profile) {
-  const PERIOD = profile.confirmedSnapshotIntervalTicks;
-  if (profile.mode === "lockstep") {
-    if (PERIOD !== void 0) {
-      throw new TypeError("confirmedSnapshotIntervalTicks requires rollback mode");
-    }
-    return void 0;
-  }
-  if (PERIOD !== void 0) {
-    return integer2(PERIOD, "confirmedSnapshotIntervalTicks", 1, profile.stateHistorySize);
-  }
-  for (let n = Math.min(3, profile.stateHistorySize); n > 1; n--) {
-    if (profile.checksumInterval % n === 0) {
-      return n;
-    }
-  }
-  return 1;
-}
-function advertised(mask, head, tick) {
-  const DELTA = head - tick;
-  return DELTA >= 0 && DELTA < mask.length * 8 && Boolean(mask[DELTA >>> 3] & 1 << (DELTA & 7));
-}
-function readOffer(reader) {
-  const SIZE = reader.u16();
-  if (SIZE < 1 || SIZE > 1024) {
-    throw new RangeError("checkpoint offer size");
-  }
-  const MASK = reader.raw(SIZE);
-  if (!(MASK[0] & 1)) {
-    throw new Error("missing offered checkpoint");
-  }
-  return MASK;
-}
-function writeOffer(writer, mask) {
-  writer.u16(mask.length);
-  writer.raw(mask);
-}
-function profileOf(profile) {
-  const P = {
-    ...DEFAULTS,
-    ...profile
-  };
-  for (const [KEY, MAX] of [
-    ["inputSafetyMarginMs", 1e3],
-    ["inputJitterMultiplier", 8]
-  ]) {
-    if (!Number.isFinite(P[KEY]) || P[KEY] < 0 || P[KEY] > MAX) {
-      throw new RangeError(KEY);
-    }
-  }
-  if (!["configured", "network"].includes(P.inputScheduling)) {
-    throw new TypeError("inputScheduling");
-  }
-  if (!["rollback", "lockstep"].includes(P.mode)) {
-    throw new TypeError("session mode");
-  }
-  if (P.mode === "lockstep") {
-    P.rollbackWindowTicks = 0;
-  }
-  for (const FIELD of [
-    "tickRate",
-    "stateHistorySize",
-    "checksumInterval",
-    "maxCatchupSteps",
-    "heartbeatMs",
-    "adaptationIntervalMs",
-    "maxSnapshotBytes",
-    "maxHistoryBytes",
-    "maxReplayBytes",
-    "maxCommandBytes",
-    "maxPendingCommands",
-    "maxQueuedBytes",
-    "recoveryTimeoutMs",
-    "maxRecoveryAttempts",
-    "peerInterruptMs",
-    "peerTimeoutMs"
-  ]) {
-    integer2(P[FIELD], FIELD, 1, 2147483647);
-  }
-  for (const FIELD of [
-    "baseInputDelayTicks",
-    "minInputDelayTicks",
-    "maxInputDelayTicks",
-    "rollbackWindowTicks",
-    "tickDriftThreshold"
-  ]) {
-    integer2(P[FIELD], FIELD, 0, 65535);
-  }
-  if (P.minInputDelayTicks > P.baseInputDelayTicks || P.baseInputDelayTicks > P.maxInputDelayTicks) {
-    throw new RangeError("input delay bounds");
-  }
-  if (P.peerTimeoutMs <= P.peerInterruptMs) {
-    throw new RangeError("peerTimeoutMs must exceed peerInterruptMs");
-  }
-  if (P.stateHistorySize < P.rollbackWindowTicks + 2) {
-    throw new RangeError("stateHistorySize must exceed rollback window by two");
-  }
-  if (P.mode === "lockstep" && P.checksumInterval > P.stateHistorySize) {
-    throw new RangeError("lockstep checksumInterval must fit input history window");
-  }
-  const INTERVAL = resolveSnapshotInterval(P);
-  if (INTERVAL !== void 0) {
-    P.confirmedSnapshotIntervalTicks = INTERVAL;
-  }
-  if (P.stateHistorySize > 8192) {
-    throw new RangeError("stateHistorySize capacity (8192)");
-  }
-  if (P.tickRate > 240 || P.maxCommandBytes > CHUNK_SIZE - 1024 || P.maxSnapshotBytes > 64 * 1024 * 1024) {
-    throw new RangeError("profile size limit");
-  }
-  if (!["hold", "neutral"].includes(P.predictionPolicy) && typeof P.predictionPolicy !== "function") {
-    throw new TypeError("predictionPolicy");
-  }
-  if (!["none", "hold", "dilation"].includes(P.pacingPolicy) || P.stallPolicy !== "wait") {
-    throw new TypeError("pacing/stall policy");
-  }
-  return Object.freeze(P);
-}
-function createSession(options) {
-  return new RollbackSession(options);
-}
 var BOUNDARIES = /* @__PURE__ */ new WeakMap();
 var RollbackSession = class {
+  // RoomSession이 경계 선택 정책과 패킷 세대만 설정한다. 일반 생성 옵션으로 노출하지 않는다.
+  _delegateRoomRecovery(selectBoundary) {
+    this._roomRecovery = selectBoundary;
+  }
+  _setWireTag(tag) {
+    this._wireTag = INTEGER(tag, "wire tag", 0, 65535);
+  }
   constructor({
     players,
     localPlayerId,
@@ -5322,15 +5919,15 @@ var RollbackSession = class {
     this.localPlayerId = localPlayerId;
     this.sessionId = sessionId;
     this.simulationVersion = simulationVersion;
-    this.seed = integer2(seed, "seed");
-    this.inputSize = integer2(inputSize, "inputSize", 1, 1024);
+    this.seed = INTEGER(seed, "seed");
+    this.inputSize = INTEGER(inputSize, "inputSize", 1, 1024);
     if (typeof clock !== "function") {
       throw new TypeError("monotonic runtime clock");
     }
     this._clock = clock;
-    this.profile = profileOf(profile);
+    this.profile = RollbackProtocol.profileOf(profile);
     this._interval = this.profile.confirmedSnapshotIntervalTicks;
-    this._snapshotTickOffset = this._interval ? integer2(snapshotTickOffset, "snapshotTickOffset", 0, MAX_TICK) : 0;
+    this._snapshotTickOffset = this._interval ? INTEGER(snapshotTickOffset, "snapshotTickOffset", 0, MAX_TICK) : 0;
     this.adapter = adapter;
     this.onEvent = onEvent;
     this.localFastPath = localFastPath;
@@ -5356,7 +5953,7 @@ var RollbackSession = class {
     this._used = /* @__PURE__ */ new Map();
     this._peers = /* @__PURE__ */ new Map();
     this._pendingCommands = [];
-    this._commandSequences = commandSequenceMap(this.players, initialCommandSequences);
+    this._commandSequences = RollbackProtocol.commandSequenceMap(this.players, initialCommandSequences);
     this._commandSequence = this._commandSequences.get(localPlayerId);
     this._sequence = 0;
     this._captureTick = -1;
@@ -5370,7 +5967,7 @@ var RollbackSession = class {
     let carriedInputs = [];
     let carriedThrough = -1;
     if (localCommandState !== void 0) {
-      const CARRIED = copyLocalCommandState(
+      const CARRIED = RollbackProtocol.copyLocalCommandState(
         localCommandState,
         this.inputSize,
         this.profile,
@@ -5381,7 +5978,7 @@ var RollbackSession = class {
       this._pendingCommands = CARRIED.commands;
       carriedInputs = CARRIED.inputs;
       carriedThrough = CARRIED.sealedThrough;
-      integer2(
+      INTEGER(
         carriedThrough,
         "sealed input horizon",
         -1,
@@ -5462,7 +6059,7 @@ var RollbackSession = class {
       if (!INITIAL.length || INITIAL.length > this.profile.maxSnapshotBytes) {
         throw new RangeError("snapshot size");
       }
-      const REQUIRED_BYTES = INITIAL.length * retainedStateLimit(this.profile);
+      const REQUIRED_BYTES = INITIAL.length * RollbackProtocol.retainedStateLimit(this.profile);
       if (REQUIRED_BYTES > this.profile.maxHistoryBytes) {
         throw Object.assign(new RangeError("initial snapshot cannot fill retained history byte budget"), {
           code: "history-capacity",
@@ -5511,7 +6108,7 @@ var RollbackSession = class {
       for (const ENTRY of carriedInputs) {
         this._localReservations.set(ENTRY.tick, {
           tick: ENTRY.tick,
-          input: bytes(ENTRY.input).slice(),
+          input: BYTES(ENTRY.input).slice(),
           commands: [],
           revision: ++this._reservationRevision,
           packet: null
@@ -5729,7 +6326,7 @@ var RollbackSession = class {
   _commonCheckpoint(head, mask) {
     let result;
     for (const STATE of this._history.slots) {
-      if (STATE.tick <= this.confirmedBoundary && (!result || STATE.tick > result.tick) && advertised(mask, head, STATE.tick)) {
+      if (STATE.tick <= this.confirmedBoundary && (!result || STATE.tick > result.tick) && RollbackProtocol.advertised(mask, head, STATE.tick)) {
         result = STATE;
       }
     }
@@ -5744,7 +6341,7 @@ var RollbackSession = class {
       if (!INPUTS) {
         throw new Error("reconstruction input expired");
       }
-      runSimulationFrame(this.adapter, {
+      RUN_SIMULATION_FRAME(this.adapter, {
         tick: t,
         tickRate: this.profile.tickRate,
         inputs: INPUTS,
@@ -5813,7 +6410,7 @@ var RollbackSession = class {
       return void 0;
     }
     if (state.hash === void 0) {
-      state.hash = hashBytes(state.bytes);
+      state.hash = HASH_BYTES(state.bytes);
       this._metrics.stateHashComputations++;
       this._metrics.hashedStateBytes += state.bytes.length;
     }
@@ -6033,7 +6630,7 @@ var RollbackSession = class {
     }
   }
   _sendHello(peer, now) {
-    const W = beginPacket(TYPE.HELLO, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.HELLO, this._nextSequence(), this._wireTag);
     W.raw(this._hello);
     if (this._send(peer, W.finish())) {
       peer.lastHello = now;
@@ -6048,7 +6645,7 @@ var RollbackSession = class {
     return true;
   }
   _commitLocal(tick, input, commands) {
-    integer2(tick, "session tick limit", 0, MAX_TICK);
+    INTEGER(tick, "session tick limit", 0, MAX_TICK);
     const FRAME = {
       input,
       commands
@@ -6104,9 +6701,9 @@ var RollbackSession = class {
   /** 가장 늦은 로컬 예약 틱, 없으면 fallback. */
   _lastReservedTick(fallback) {
     let max = fallback;
-    for (const TICK2 of this._localReservations.keys()) {
-      if (TICK2 > max) {
-        max = TICK2;
+    for (const TICK of this._localReservations.keys()) {
+      if (TICK > max) {
+        max = TICK;
       }
     }
     return max;
@@ -6116,7 +6713,7 @@ var RollbackSession = class {
     if (this.closed || this._failure) {
       throw new Error("session unavailable");
     }
-    const HELD = bytes(input);
+    const HELD = BYTES(input);
     if (HELD.length !== this.inputSize) {
       throw new RangeError("inputSize");
     }
@@ -6124,14 +6721,14 @@ var RollbackSession = class {
       throw new RangeError("command capacity");
     }
     const PAYLOADS = !commands.length ? NO_PAYLOADS : commands.map((payload) => {
-      const VALUE = bytes(payload);
+      const VALUE = BYTES(payload);
       if (!VALUE.length || VALUE.length > Math.min(this.profile.maxCommandBytes, CHUNK_SIZE - 1024 - this.inputSize - 6)) {
         throw new RangeError("command capacity");
       }
       return VALUE.slice();
     });
-    integer2(this._commandSequence + PAYLOADS.length, "command sequence");
-    const CHANGED = PAYLOADS.length > 0 || !equalBytes(HELD, this._lastLocalInput);
+    INTEGER(this._commandSequence + PAYLOADS.length, "command sequence");
+    const CHANGED = PAYLOADS.length > 0 || !EQUAL_BYTES(HELD, this._lastLocalInput);
     const SCHEDULE = CHANGED ? {
       policy: this.profile.inputScheduling,
       localTick: this.tick,
@@ -6149,7 +6746,7 @@ var RollbackSession = class {
         this._applyInputDelay(DELAY);
       }
     }
-    const TICK2 = integer2(
+    const TICK = INTEGER(
       Math.max(this.tick + DELAY, this._through[this._local] + 1, this._lastReservedTick(-Infinity)),
       "input reservation tick",
       0,
@@ -6162,7 +6759,7 @@ var RollbackSession = class {
       return {
         status: "unchanged",
         tick: this.tick,
-        executeTick: TICK2,
+        executeTick: TICK,
         commandSequences: [],
         commands: []
       };
@@ -6183,13 +6780,13 @@ var RollbackSession = class {
       }
       return UPDATES.get(t);
     };
-    FRAME_AT(TICK2);
-    let target = TICK2;
+    FRAME_AT(TICK);
+    let target = TICK;
     let sequence = this._commandSequence;
     for (const PAYLOAD of PAYLOADS) {
       let frame = FRAME_AT(target);
       while (frame.commands.length >= this.profile.maxPendingCommands || frame.commands.reduce((n, c) => n + c.payload.length + 6, 0) + PAYLOAD.length + 6 > CHUNK_SIZE - 1024 - this.inputSize) {
-        target = integer2(
+        target = INTEGER(
           target + 1,
           "command reservation horizon",
           0,
@@ -6214,7 +6811,7 @@ var RollbackSession = class {
     return {
       status: "submitted",
       tick: this.tick,
-      executeTick: TICK2,
+      executeTick: TICK,
       commandSequences: SCHEDULED.map((c) => c.sequence),
       commands: SCHEDULED.map(({ sequence: sequence2, executeTick }) => ({
         sequence: sequence2,
@@ -6223,7 +6820,7 @@ var RollbackSession = class {
     };
   }
   _publishReservation(frame) {
-    frame.revision = integer2(++this._reservationRevision, "input reservation revision", 1, MAX_TICK);
+    frame.revision = INTEGER(++this._reservationRevision, "input reservation revision", 1, MAX_TICK);
     frame.packet = null;
     this._localReservations.set(frame.tick, frame);
     this._metrics.inputReservations++;
@@ -6247,7 +6844,7 @@ var RollbackSession = class {
       return;
     }
     if (!frame.packet) {
-      const W = beginPacket(TYPE.INPUT_RESERVATION, this._nextSequence(), this._wireTag);
+      const W = BEGIN_PACKET(TYPE.INPUT_RESERVATION, this._nextSequence(), this._wireTag);
       W.u32(frame.tick);
       W.u32(frame.revision);
       W.u16(this.inputSize);
@@ -6267,8 +6864,8 @@ var RollbackSession = class {
     }
   }
   _receiveReservation(peer, r) {
-    const TICK2 = r.u32(), REVISION = r.u32(), SIZE = r.u16();
-    if (!REVISION || REVISION > MAX_TICK || SIZE !== this.inputSize || TICK2 > MAX_TICK || TICK2 > this.tick + this.profile.stateHistorySize * 4 + this.profile.maxInputDelayTicks) {
+    const TICK = r.u32(), REVISION = r.u32(), SIZE = r.u16();
+    if (!REVISION || REVISION > MAX_TICK || SIZE !== this.inputSize || TICK > MAX_TICK || TICK > this.tick + this.profile.stateHistorySize * 4 + this.profile.maxInputDelayTicks) {
       throw new RangeError("input reservation timeline");
     }
     const INPUT_LOCAL = r.raw(SIZE), COUNT = r.u16(), COMMANDS = [];
@@ -6284,57 +6881,57 @@ var RollbackSession = class {
       previous = SEQUENCE;
       COMMANDS.push({
         sequence: SEQUENCE,
-        executeTick: TICK2,
+        executeTick: TICK,
         payload: r.raw(LENGTH)
       });
     }
     r.end();
-    const W = beginPacket(TYPE.INPUT_RESERVATION_ACK, this._nextSequence(), this._wireTag);
-    W.u32(TICK2);
+    const W = BEGIN_PACKET(TYPE.INPUT_RESERVATION_ACK, this._nextSequence(), this._wireTag);
+    W.u32(TICK);
     W.u32(REVISION);
     this._send(peer, W.finish());
-    const ACTUAL = this._inputs[peer.index].get(TICK2);
-    if (ACTUAL || TICK2 < Math.max(0, this.tick - this.profile.stateHistorySize + 1)) {
+    const ACTUAL = this._inputs[peer.index].get(TICK);
+    if (ACTUAL || TICK < Math.max(0, this.tick - this.profile.stateHistorySize + 1)) {
       return;
     }
     peer.reservations ??= /* @__PURE__ */ new Map();
     peer.reservedCommands ??= /* @__PURE__ */ new Map();
-    const PRIOR = peer.reservations.get(TICK2);
+    const PRIOR = peer.reservations.get(TICK);
     if (PRIOR && REVISION <= PRIOR.revision) {
       return;
     }
     for (const COMMAND of COMMANDS) {
       const KNOWN = peer.reservedCommands.get(COMMAND.sequence);
-      if (KNOWN && (KNOWN.executeTick !== TICK2 || !equalBytes(KNOWN.payload, COMMAND.payload))) {
+      if (KNOWN && (KNOWN.executeTick !== TICK || !EQUAL_BYTES(KNOWN.payload, COMMAND.payload))) {
         throw new Error("reserved command is immutable");
       }
     }
     if (PRIOR && PRIOR.commands.some(
-      (c) => !COMMANDS.some((n) => n.sequence === c.sequence && equalBytes(n.payload, c.payload))
+      (c) => !COMMANDS.some((n) => n.sequence === c.sequence && EQUAL_BYTES(n.payload, c.payload))
     )) {
       throw new Error("reserved command cannot be removed");
     }
     const FRAME = {
-      tick: TICK2,
+      tick: TICK,
       input: INPUT_LOCAL,
       commands: COMMANDS,
       revision: REVISION
     };
-    peer.reservations.set(TICK2, FRAME);
+    peer.reservations.set(TICK, FRAME);
     for (const COMMAND of COMMANDS) {
       peer.reservedCommands.set(COMMAND.sequence, COMMAND);
     }
-    const USED = this._used.get(TICK2)?.[peer.index];
-    if (USED && !frameEqual(USED, FRAME)) {
-      if (!this._baseAt(TICK2)) {
+    const USED = this._used.get(TICK)?.[peer.index];
+    if (USED && !FRAME_EQUAL(USED, FRAME)) {
+      if (!this._baseAt(TICK)) {
         this.requestResync(this.confirmedBoundary);
       } else {
-        this._rollbackFrom = Math.min(this._rollbackFrom, TICK2);
+        this._rollbackFrom = Math.min(this._rollbackFrom, TICK);
       }
     }
     this._event("input-received", {
       peerId: peer.id,
-      executeTick: TICK2,
+      executeTick: TICK,
       revision: REVISION,
       provisional: true
     });
@@ -6348,15 +6945,15 @@ var RollbackSession = class {
     const COMMANDS = /* @__PURE__ */ new Map();
     const INCLUDE = (command) => {
       const PRIOR = COMMANDS.get(command.sequence);
-      if (PRIOR && (PRIOR.executeTick !== command.executeTick || !equalBytes(PRIOR.payload, command.payload))) {
+      if (PRIOR && (PRIOR.executeTick !== command.executeTick || !EQUAL_BYTES(PRIOR.payload, command.payload))) {
         throw new Error("conflicting local command sequence");
       }
       if (!PRIOR) {
         COMMANDS.set(command.sequence, command);
       }
     };
-    for (const [TICK2, FRAME] of this._inputs[this._local]) {
-      if (TICK2 >= fromTick) {
+    for (const [TICK, FRAME] of this._inputs[this._local]) {
+      if (TICK >= fromTick) {
         for (const COMMAND of FRAME.commands) {
           INCLUDE(COMMAND);
         }
@@ -6374,15 +6971,15 @@ var RollbackSession = class {
         }
       ])
     );
-    for (const [TICK2, FRAME] of this._localReservations) {
-      if (TICK2 >= fromTick) {
-        INPUTS.set(TICK2, {
-          tick: TICK2,
+    for (const [TICK, FRAME] of this._localReservations) {
+      if (TICK >= fromTick) {
+        INPUTS.set(TICK, {
+          tick: TICK,
           input: FRAME.input
         });
       }
     }
-    return copyLocalCommandState(
+    return RollbackProtocol.copyLocalCommandState(
       {
         sequence: this._commandSequence,
         lastInput: this._lastLocalInput,
@@ -6397,7 +6994,7 @@ var RollbackSession = class {
   }
   /** Command maxima immediately before a confirmed boundary in either mode. */
   getCommandSequences(tick = this.confirmedBoundary) {
-    integer2(tick, "confirmed command boundary", 0, this.confirmedBoundary);
+    INTEGER(tick, "confirmed command boundary", 0, this.confirmedBoundary);
     if (this.resimulating) {
       throw new Error("confirmed command boundary is unavailable");
     }
@@ -6417,7 +7014,7 @@ var RollbackSession = class {
           if (INPUTS.some((frame) => !frame)) {
             throw new Error("command boundary inputs expired");
           }
-          sequences = executedSequences(sequences, INPUTS);
+          sequences = RollbackProtocol.executedSequences(sequences, INPUTS);
         }
       }
     }
@@ -6427,7 +7024,7 @@ var RollbackSession = class {
     return Object.fromEntries(sequences);
   }
   setInputDelay(ticks) {
-    integer2(ticks, "input delay", this.profile.minInputDelayTicks, this.profile.maxInputDelayTicks);
+    INTEGER(ticks, "input delay", this.profile.minInputDelayTicks, this.profile.maxInputDelayTicks);
     this._requestedInputDelay = ticks;
     if (ticks > this.inputDelay) {
       this._applyInputDelay(ticks);
@@ -6497,10 +7094,10 @@ var RollbackSession = class {
     this._captureTick = this.tick;
     const THROUGH = this._through[this._local];
     let held = this._inputs[this._local].get(THROUGH)?.input ?? this._lastLocalInput;
-    if (this.profile.inputScheduling === "configured" && this._requestedInputDelay < this.inputDelay && equalBytes(this._lastLocalInput, held) && !this._pendingCommands.length) {
+    if (this.profile.inputScheduling === "configured" && this._requestedInputDelay < this.inputDelay && EQUAL_BYTES(this._lastLocalInput, held) && !this._pendingCommands.length) {
       this._applyInputDelay(this.inputDelay - 1);
     }
-    const TARGET = integer2(this.tick + this.inputDelay, "session tick limit", 0, MAX_TICK);
+    const TARGET = INTEGER(this.tick + this.inputDelay, "session tick limit", 0, MAX_TICK);
     for (let t = THROUGH + 1; t <= TARGET; t++) {
       held = this._sealLocal(t, held);
     }
@@ -6548,7 +7145,7 @@ var RollbackSession = class {
     if (!count) {
       return;
     }
-    const W = beginPacket(TYPE.INPUT, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.INPUT, this._nextSequence(), this._wireTag);
     W.u32(FIRST);
     W.u16(count);
     W.u16(this.inputSize);
@@ -6559,7 +7156,7 @@ var RollbackSession = class {
       let run = 1;
       while (i + run < count) {
         const NEXT = MAP.get(FIRST + i + run);
-        if (NEXT.commands.length || !equalBytes(F.input, NEXT.input)) {
+        if (NEXT.commands.length || !EQUAL_BYTES(F.input, NEXT.input)) {
           break;
         }
         run++;
@@ -6578,8 +7175,8 @@ var RollbackSession = class {
     this._send(peer, W.finish());
   }
   _sendClock(peer, now, replyTo) {
-    const ID2 = this._nextSequence();
-    const W = beginPacket(TYPE.CLOCK, ID2, this._wireTag);
+    const ID = this._nextSequence();
+    const W = BEGIN_PACKET(TYPE.CLOCK, ID, this._wireTag);
     W.u32(this.tick);
     W.i32(this.confirmedTick);
     W.i32(this._through[peer.index]);
@@ -6588,7 +7185,7 @@ var RollbackSession = class {
     const DATA = W.finish();
     if (this._send(peer, DATA)) {
       if (replyTo === void 0) {
-        peer.pendingPings.set(ID2, now);
+        peer.pendingPings.set(ID, now);
         peer.lastSent = now;
       }
       while (peer.pendingPings.size > 32) {
@@ -6662,7 +7259,7 @@ var RollbackSession = class {
       return false;
     }
     try {
-      const B = bytes(data);
+      const B = BYTES(data);
       if (B.length < HEADER || B.length > CHUNK_SIZE) {
         throw new RangeError("packet size");
       }
@@ -6689,7 +7286,7 @@ var RollbackSession = class {
       if (TYPE_LOCAL === TYPE.HELLO) {
         const HELLO_LOCAL = R.raw(B.length - HEADER);
         R.end();
-        if (!equalBytes(HELLO_LOCAL, this._hello)) {
+        if (!EQUAL_BYTES(HELLO_LOCAL, this._hello)) {
           const EXPECTED = JSON.parse(DECODER.decode(this._hello)), RECEIVED = JSON.parse(DECODER.decode(HELLO_LOCAL));
           const FIELDS = [.../* @__PURE__ */ new Set([...Object.keys(EXPECTED), ...Object.keys(RECEIVED ?? {})])].filter(
             (field) => JSON.stringify(EXPECTED[field]) !== JSON.stringify(RECEIVED?.[field])
@@ -6735,25 +7332,25 @@ var RollbackSession = class {
         this._receiveReservation(PEER, R);
         this._metrics.inputReservationReceivedBytes += B.length;
       } else if (TYPE_LOCAL === TYPE.INPUT_RESERVATION_ACK) {
-        const TICK2 = R.u32(), REVISION = R.u32();
+        const TICK = R.u32(), REVISION = R.u32();
         R.end();
-        if (!REVISION || REVISION > this._reservationRevision || TICK2 > MAX_TICK) {
+        if (!REVISION || REVISION > this._reservationRevision || TICK > MAX_TICK) {
           throw new RangeError("input reservation acknowledgement");
         }
         PEER.reservationAcks ??= /* @__PURE__ */ new Map();
-        PEER.reservationAcks.set(TICK2, Math.max(PEER.reservationAcks.get(TICK2) ?? 0, REVISION));
+        PEER.reservationAcks.set(TICK, Math.max(PEER.reservationAcks.get(TICK) ?? 0, REVISION));
       } else if (TYPE_LOCAL === TYPE.CLOCK) {
         this._receiveClock(PEER, R, SEQUENCE, now);
       } else if (TYPE_LOCAL === TYPE.HASH) {
-        const TICK2 = R.u32(), HASH_LOCAL = R.u32(), INPUT_HASH = R.u32();
+        const TICK = R.u32(), HASH_LOCAL = R.u32(), INPUT_HASH = R.u32();
         const KIND = this._interval ? R.u8() : 0;
         if (KIND > 2) {
           throw new Error("checkpoint hash kind");
         }
-        const OFFER = this._interval && KIND === 0 ? readOffer(R) : void 0;
+        const OFFER = this._interval && KIND === 0 ? RollbackProtocol.readOffer(R) : void 0;
         R.end();
-        if (TICK2 <= this.tick + this.profile.stateHistorySize && TICK2 >= Math.max(0, this.tick - this.profile.stateHistorySize + 1)) {
-          PEER.hashes.set(TICK2, {
+        if (TICK <= this.tick + this.profile.stateHistorySize && TICK >= Math.max(0, this.tick - this.profile.stateHistorySize + 1)) {
+          PEER.hashes.set(TICK, {
             kind: KIND,
             offer: OFFER,
             hash: HASH_LOCAL,
@@ -6761,10 +7358,10 @@ var RollbackSession = class {
           });
         }
       } else if (TYPE_LOCAL === TYPE.REQUEST) {
-        const TICK2 = R.u32();
-        const OFFER = this._interval ? readOffer(R) : void 0;
+        const TICK = R.u32();
+        const OFFER = this._interval ? RollbackProtocol.readOffer(R) : void 0;
         R.end();
-        this._sendSnapshot(PEER, TICK2, OFFER);
+        this._sendSnapshot(PEER, TICK, OFFER);
       } else if (TYPE_LOCAL === TYPE.BEGIN) {
         this._beginSnapshot(PEER, R, now);
       } else if (TYPE_LOCAL === TYPE.CHUNK) {
@@ -6800,12 +7397,12 @@ var RollbackSession = class {
       if (!RUN || INCOMING.length + RUN > COUNT) {
         throw new RangeError("input run");
       }
-      const INPUT_LOCAL = r.rawView(SIZE), N2 = r.u16(), COMMANDS = N2 ? [] : NO_COMMANDS;
-      if (N2 > this.profile.maxPendingCommands) {
+      const INPUT_LOCAL = r.rawView(SIZE), N = r.u16(), COMMANDS = N ? [] : NO_COMMANDS;
+      if (N > this.profile.maxPendingCommands) {
         throw new RangeError("command count");
       }
       let previous = 0;
-      for (let i = 0; i < N2; i++) {
+      for (let i = 0; i < N; i++) {
         const SEQUENCE = r.u32(), LEN = r.u16();
         if (!SEQUENCE || SEQUENCE <= previous || !LEN || LEN > this.profile.maxCommandBytes) {
           throw new RangeError("command shape/order");
@@ -6835,20 +7432,20 @@ var RollbackSession = class {
       for (let c = 0; c < INCOMING_COMMANDS.length; c++) {
         const COMMAND = INCOMING_COMMANDS[c];
         const RESERVED = peer.reservedCommands?.get(COMMAND.sequence);
-        if (RESERVED && (RESERVED.executeTick !== FIRST + i || !equalBytes(RESERVED.payload, COMMAND.payload))) {
+        if (RESERVED && (RESERVED.executeTick !== FIRST + i || !EQUAL_BYTES(RESERVED.payload, COMMAND.payload))) {
           throw new Error("canonical command moved its reserved tick");
         }
       }
       const PRIOR_RESERVATION = peer.reservations?.get(FIRST + i);
       if (PRIOR_RESERVATION?.commands.some(
         (c) => !INCOMING[i].commands.some(
-          (n) => n.sequence === c.sequence && equalBytes(n.payload, c.payload)
+          (n) => n.sequence === c.sequence && EQUAL_BYTES(n.payload, c.payload)
         )
       )) {
         throw new Error("canonical command missing reservation");
       }
       const OLD = MAP.get(FIRST + i);
-      if (OLD && !frameEqual(OLD, INCOMING[i])) {
+      if (OLD && !FRAME_EQUAL(OLD, INCOMING[i])) {
         if (this.profile.mode === "lockstep" && FIRST + i < this.tick) {
           this._fail("desync-unrecoverable", {
             reason: "conflicting-confirmed-input",
@@ -6889,7 +7486,7 @@ var RollbackSession = class {
         this._window.late++;
       }
       const USED = this._used.get(T)?.[peer.index];
-      if (USED && T < this.tick && !frameEqual(USED, INCOMING[i])) {
+      if (USED && T < this.tick && !FRAME_EQUAL(USED, INCOMING[i])) {
         if (this.profile.mode === "lockstep") {
           this._fail("desync-unrecoverable", {
             reason: "conflicting-confirmed-input",
@@ -6915,12 +7512,12 @@ var RollbackSession = class {
     this._through[peer.index] = through;
   }
   _receiveClock(peer, r, sequence, now) {
-    const TICK2 = r.u32(), CONFIRMED = r.i32(), ACK = r.i32(), ECHO = r.u32(), REPLY = r.u8();
+    const TICK = r.u32(), CONFIRMED = r.i32(), ACK = r.i32(), ECHO = r.u32(), REPLY = r.u8();
     r.end();
     if (REPLY > 1) {
       throw new RangeError("clock reply flag");
     }
-    if (TICK2 > MAX_TICK + 1 || CONFIRMED < -1 || CONFIRMED > ACK || ACK < -1 || ACK > this._through[this._local]) {
+    if (TICK > MAX_TICK + 1 || CONFIRMED < -1 || CONFIRMED > ACK || ACK < -1 || ACK > this._through[this._local]) {
       throw new RangeError("clock/ack");
     }
     const FRESH = peer.clockSequence === null || sequence - peer.clockSequence >>> 0 < 2147483648 && sequence !== peer.clockSequence;
@@ -6931,7 +7528,7 @@ var RollbackSession = class {
     peer.confirmed = CONFIRMED;
     if (peer.progressSequence === void 0 || sequence - peer.progressSequence >>> 0 < 2147483648 && sequence !== peer.progressSequence) {
       peer.progressSequence = sequence;
-      peer.tick = TICK2;
+      peer.tick = TICK;
       peer.clockAt = now;
     }
     peer.ack = Math.max(peer.ack, ACK);
@@ -6943,9 +7540,9 @@ var RollbackSession = class {
     if (SENT !== void 0 && now >= SENT) {
       const SAMPLE = now - SENT;
       peer.pendingPings.delete(ECHO);
-      const DIFFERENCE2 = Math.abs(SAMPLE - peer.rtt);
+      const DIFFERENCE = Math.abs(SAMPLE - peer.rtt);
       peer.rtt = peer.rtt ? peer.rtt * 0.875 + SAMPLE * 0.125 : SAMPLE;
-      peer.jitter = peer.jitter * 0.75 + (peer.rtt === SAMPLE ? 0 : DIFFERENCE2 * 0.25);
+      peer.jitter = peer.jitter * 0.75 + (peer.rtt === SAMPLE ? 0 : DIFFERENCE * 0.25);
       let rtt = -Infinity, jitter = -Infinity;
       for (const PEER of this._peers.values()) {
         rtt = Math.max(rtt, PEER.rtt);
@@ -6986,7 +7583,7 @@ var RollbackSession = class {
       let prior = this._used.get(tick - 1)?.[i]?.input ?? this._neutral;
       const POLICY = this.profile.predictionPolicy;
       if (typeof POLICY === "function") {
-        prior = bytes(
+        prior = BYTES(
           POLICY({
             playerId: PLAYER_ID,
             tick,
@@ -7016,7 +7613,7 @@ var RollbackSession = class {
     }
     this.adapter.load(BASE.bytes.slice());
     for (let t = BASE.tick; t < tick; t++) {
-      runSimulationFrame(this.adapter, {
+      RUN_SIMULATION_FRAME(this.adapter, {
         tick: t,
         tickRate: this.profile.tickRate,
         inputs: this._resolve(t),
@@ -7038,37 +7635,37 @@ var RollbackSession = class {
   }
   _step(inputs, resimulating, maintenance = false, repairTick = -1) {
     const BEFORE = this._history?.get(this.tick);
-    const TICK2 = this.tick, LOCKSTEP = this.profile.mode === "lockstep";
-    integer2(TICK2, "session tick limit", 0, MAX_TICK);
+    const TICK = this.tick, LOCKSTEP = this.profile.mode === "lockstep";
+    INTEGER(TICK, "session tick limit", 0, MAX_TICK);
     if (LOCKSTEP && this._recordReplay && this._replayBytes + this._replayFrameBytes(inputs) > this.profile.maxReplayBytes) {
-      this._replayFinalHash = this.localFastPath ? hashBytes(this._saveView()) : this._stateHash(this._stateAt(TICK2));
+      this._replayFinalHash = this.localFastPath ? HASH_BYTES(this._saveView()) : this._stateHash(this._stateAt(TICK));
       this._recordReplay = false;
       this._event("replay-capacity");
     }
     try {
-      runSimulationFrame(this.adapter, {
-        tick: TICK2,
+      RUN_SIMULATION_FRAME(this.adapter, {
+        tick: TICK,
         tickRate: this.profile.tickRate,
         inputs,
         resimulating,
         ...maintenance ? { maintenance: true } : {}
       });
-      const INPUT_HASH = this.localFastPath ? this._inputHash : this._hashInputFrame(TICK2, inputs, this._inputHash);
-      const COMMAND_SEQUENCES = executedSequences(this._commandSequences, inputs);
-      if (!this.localFastPath && (resimulating ? TICK2 + 1 === repairTick : this._checkpointDue(TICK2 + 1))) {
+      const INPUT_HASH = this.localFastPath ? this._inputHash : this._hashInputFrame(TICK, inputs, this._inputHash);
+      const COMMAND_SEQUENCES = RollbackProtocol.executedSequences(this._commandSequences, inputs);
+      if (!this.localFastPath && (resimulating ? TICK + 1 === repairTick : this._checkpointDue(TICK + 1))) {
         const STATE = this._save();
         this._history.put({
-          tick: TICK2 + 1,
+          tick: TICK + 1,
           bytes: STATE,
           inputHash: INPUT_HASH,
           commandSequences: COMMAND_SEQUENCES
         });
       }
       if (!LOCKSTEP) {
-        this._used.set(TICK2, inputs);
+        this._used.set(TICK, inputs);
       }
       if (this.localFastPath && this._recordReplay) {
-        this._replay.push(TICK2, inputs);
+        this._replay.push(TICK, inputs);
         this._replayBytes += this._replayFrameBytes(inputs);
       }
       this._tick++;
@@ -7092,13 +7689,13 @@ var RollbackSession = class {
         if (BEFORE) {
           this.adapter.load(BEFORE.bytes.slice());
         } else if (this._interval) {
-          this._restoreUsed(this._baseAt(TICK2), TICK2);
+          this._restoreUsed(this._baseAt(TICK), TICK);
         } else if (LOCKSTEP) {
-          this._restoreConfirmedBoundary(TICK2);
+          this._restoreConfirmedBoundary(TICK);
         }
         if (LOCKSTEP) {
           this._currentState = {
-            tick: TICK2,
+            tick: TICK,
             bytes: this._save(),
             inputHash: this._inputHash
           };
@@ -7148,7 +7745,7 @@ var RollbackSession = class {
           restoredFrom: FROM
         };
         this._event("rollback", RANGE);
-        replayTicks(FROM, TARGET, (tick) => {
+        REPLAY_TICKS(FROM, TARGET, (tick) => {
           const INPUTS = tick < CHANGED && tick > this.confirmedTick ? this._used.get(tick) : this._resolve(tick);
           this._step(INPUTS, true, tick < CHANGED, REPAIR);
           this._metrics.resimulatedTicks++;
@@ -7341,14 +7938,14 @@ var RollbackSession = class {
     };
   }
   _queueHash(peer, state, kind = 0) {
-    const W = beginPacket(TYPE.HASH, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.HASH, this._nextSequence(), this._wireTag);
     W.u32(state.tick);
     W.u32(this._stateHash(state));
     W.u32(state.inputHash);
     if (this._interval) {
       W.u8(kind);
       if (kind === 0) {
-        writeOffer(W, this._checkpointOffer(state.tick));
+        RollbackProtocol.writeOffer(W, this._checkpointOffer(state.tick));
       }
     }
     return this._queue(peer, W.finish());
@@ -7379,43 +7976,43 @@ var RollbackSession = class {
       return;
     }
     for (const PEER of this._peers.values()) {
-      for (const [TICK2, REMOTE] of PEER.hashes) {
-        if (TICK2 > Math.min(this.tick, this.confirmedTick + 1)) {
+      for (const [TICK, REMOTE] of PEER.hashes) {
+        if (TICK > Math.min(this.tick, this.confirmedTick + 1)) {
           continue;
         }
-        const LOCAL = this._history.get(TICK2);
+        const LOCAL = this._history.get(TICK);
         if (!LOCAL) {
           if (this._interval) {
-            const COMMON = REMOTE.offer && this._commonCheckpoint(TICK2, REMOTE.offer);
+            const COMMON = REMOTE.offer && this._commonCheckpoint(TICK, REMOTE.offer);
             if (COMMON && COMMON.tick > PEER.lastCompared) {
               if (!this._queueHash(PEER, COMMON, 1)) {
                 continue;
               }
             } else {
-              this._event("checkpoint-deferred", { peerId: PEER.id, at: TICK2 });
+              this._event("checkpoint-deferred", { peerId: PEER.id, at: TICK });
             }
           }
-          PEER.hashes.delete(TICK2);
+          PEER.hashes.delete(TICK);
           continue;
         }
         if (REMOTE.kind === 1 && !this._queueHash(PEER, LOCAL, 2)) {
           continue;
         }
-        if (this._interval && TICK2 <= PEER.lastCompared) {
-          PEER.hashes.delete(TICK2);
+        if (this._interval && TICK <= PEER.lastCompared) {
+          PEER.hashes.delete(TICK);
           continue;
         }
         if (LOCAL.inputHash !== REMOTE.inputHash) {
-          PEER.hashes.delete(TICK2);
+          PEER.hashes.delete(TICK);
           this._event("input-history-mismatch", {
             peerId: PEER.id,
-            at: TICK2
+            at: TICK
           });
           if (this.profile.mode === "lockstep") {
             this._fail("desync-unrecoverable", {
               reason: "input-history-mismatch",
               peerId: PEER.id,
-              at: TICK2
+              at: TICK
             });
           }
           continue;
@@ -7426,18 +8023,18 @@ var RollbackSession = class {
             this._metrics.hashMismatches++;
             this._event("desync", {
               peerId: PEER.id,
-              at: TICK2
+              at: TICK
             });
           }
           if (this._roomRecovery) {
-            this._roomRecovery(TICK2);
-            PEER.hashes.delete(TICK2);
-          } else if (this.localPlayerId === this.authorityPlayerId || this.requestResync(TICK2)) {
-            PEER.hashes.delete(TICK2);
+            this._roomRecovery(TICK);
+            PEER.hashes.delete(TICK);
+          } else if (this.localPlayerId === this.authorityPlayerId || this.requestResync(TICK)) {
+            PEER.hashes.delete(TICK);
           }
         } else {
-          PEER.lastCompared = TICK2;
-          PEER.hashes.delete(TICK2);
+          PEER.lastCompared = TICK;
+          PEER.hashes.delete(TICK);
         }
       }
     }
@@ -7453,8 +8050,8 @@ var RollbackSession = class {
     if (this.closed || this._failure || this.resimulating || this._requestedRecovery) {
       throw new Error("confirmed boundary is required");
     }
-    integer2(tick, "bootstrap confirmed boundary", 0, this.confirmedBoundary);
-    integer2(checkpointAtOrBefore, "bootstrap checkpoint boundary", 0, tick);
+    INTEGER(tick, "bootstrap confirmed boundary", 0, this.confirmedBoundary);
+    INTEGER(checkpointAtOrBefore, "bootstrap checkpoint boundary", 0, tick);
     let checkpoint = this._baseAt(checkpointAtOrBefore);
     if (this._interval && checkpoint && tick - checkpoint.tick > this.profile.stateHistorySize && tick - checkpointAtOrBefore <= this.profile.stateHistorySize) {
       checkpoint = this._stateAt(checkpointAtOrBefore);
@@ -7472,7 +8069,7 @@ var RollbackSession = class {
         }
         return {
           playerId,
-          ...copyFrame(FRAME),
+          ...COPY_FRAME(FRAME),
           predicted: false
         };
       });
@@ -7504,7 +8101,7 @@ var RollbackSession = class {
     if (this.localFastPath) {
       throw new Error("confirmed bootstrap unavailable in local fast path");
     }
-    if (this.closed || this._failure || this.resimulating || !bootstrap || bootstrap.tick < this.confirmedBoundary || bootstrap.tick - bootstrap.checkpoint?.tick > this.profile.stateHistorySize || !Array.isArray(bootstrap.frames) || bootstrap.frames.length !== bootstrap.tick - bootstrap.checkpoint.tick || !equalIds(bootstrap.players, this.players)) {
+    if (this.closed || this._failure || this.resimulating || !bootstrap || bootstrap.tick < this.confirmedBoundary || bootstrap.tick - bootstrap.checkpoint?.tick > this.profile.stateHistorySize || !Array.isArray(bootstrap.frames) || bootstrap.frames.length !== bootstrap.tick - bootstrap.checkpoint.tick || !EQUAL_IDS(bootstrap.players, this.players)) {
       throw new Error("resume bootstrap boundary");
     }
     const CHECKPOINT_TICK = bootstrap.checkpoint.tick;
@@ -7512,27 +8109,27 @@ var RollbackSession = class {
       throw new Error("unconfirmed bootstrap checkpoint");
     }
     const BASE = this._interval ? this._stateAt(CHECKPOINT_TICK) : this._history.get(CHECKPOINT_TICK);
-    if (!BASE || BASE.tick > this.confirmedBoundary || this._stateHash(BASE) !== bootstrap.checkpoint.hash || !equalBytes(BASE.bytes, bytes(bootstrap.checkpoint.bytes))) {
+    if (!BASE || BASE.tick > this.confirmedBoundary || this._stateHash(BASE) !== bootstrap.checkpoint.hash || !EQUAL_BYTES(BASE.bytes, BYTES(bootstrap.checkpoint.bytes))) {
       throw new Error("resume checkpoint does not match retained agreement");
     }
     const SEQUENCES = BASE.commandSequences ? new Map(BASE.commandSequences) : new Map(Object.entries(this.getCommandSequences(BASE.tick)));
     for (let i = 0; i < bootstrap.frames.length; i++) {
-      const FRAME = bootstrap.frames[i], TICK2 = BASE.tick + i;
-      if (FRAME.tick !== TICK2 || FRAME.inputs?.length !== this.players.length) {
+      const FRAME = bootstrap.frames[i], TICK = BASE.tick + i;
+      if (FRAME.tick !== TICK || FRAME.inputs?.length !== this.players.length) {
         throw new Error("resume input suffix shape");
       }
       for (let p = 0; p < this.players.length; p++) {
-        const ID2 = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK2);
-        if (INCOMING?.playerId !== ID2 || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK2 < this.confirmedBoundary || ID2 === this.localPlayerId) || KNOWN && !frameEqual(KNOWN, INCOMING)) {
+        const ID = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK);
+        if (INCOMING?.playerId !== ID || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK < this.confirmedBoundary || ID === this.localPlayerId) || KNOWN && !FRAME_EQUAL(KNOWN, INCOMING)) {
           throw new Error("resume input conflicts with retained agreement");
         }
         for (const COMMAND of INCOMING.commands) {
-          SEQUENCES.set(ID2, Math.max(SEQUENCES.get(ID2), COMMAND.sequence));
+          SEQUENCES.set(ID, Math.max(SEQUENCES.get(ID), COMMAND.sequence));
         }
       }
     }
-    for (const ID2 of this.players) {
-      if (bootstrap.commandSequences?.[ID2] !== SEQUENCES.get(ID2)) {
+    for (const ID of this.players) {
+      if (bootstrap.commandSequences?.[ID] !== SEQUENCES.get(ID)) {
         throw new Error("resume command sequence conflicts with retained agreement");
       }
     }
@@ -7548,7 +8145,7 @@ var RollbackSession = class {
     if (this.closed || this._failure) {
       return false;
     }
-    integer2(tick, "recovery tick", 0, Math.min(this.tick, this.confirmedTick + 1));
+    INTEGER(tick, "recovery tick", 0, Math.min(this.tick, this.confirmedTick + 1));
     if (this.localPlayerId === this.authorityPlayerId) {
       return false;
     }
@@ -7564,11 +8161,11 @@ var RollbackSession = class {
       return false;
     }
     tick = STATE.tick;
-    const W = beginPacket(TYPE.REQUEST, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.REQUEST, this._nextSequence(), this._wireTag);
     W.u32(tick);
     const OFFER = this._interval ? this._checkpointOffer(tick) : void 0;
     if (OFFER) {
-      writeOffer(W, OFFER);
+      RollbackProtocol.writeOffer(W, OFFER);
     }
     if (!this._queue(PEER, W.finish())) {
       return false;
@@ -7595,7 +8192,7 @@ var RollbackSession = class {
     }
     tick = STATE.tick;
     const TRANSFER = ++this._nextTransfer >>> 0, COUNT = Math.ceil(STATE.bytes.length / SNAP_CHUNK_BYTES);
-    const BEGIN = beginPacket(TYPE.BEGIN, this._nextSequence(), this._wireTag);
+    const BEGIN = BEGIN_PACKET(TYPE.BEGIN, this._nextSequence(), this._wireTag);
     BEGIN.u32(TRANSFER);
     BEGIN.u32(tick);
     BEGIN.u32(STATE.bytes.length);
@@ -7605,7 +8202,7 @@ var RollbackSession = class {
     const PACKETS = [BEGIN.finish()];
     let total = PACKETS[0].length;
     for (let i = 0; i < COUNT; i++) {
-      const W = beginPacket(TYPE.CHUNK, this._nextSequence(), this._wireTag);
+      const W = BEGIN_PACKET(TYPE.CHUNK, this._nextSequence(), this._wireTag);
       W.u32(TRANSFER);
       W.u32(i);
       W.raw(STATE.bytes.subarray(i * SNAP_CHUNK_BYTES, (i + 1) * SNAP_CHUNK_BYTES));
@@ -7623,21 +8220,21 @@ var RollbackSession = class {
     }
   }
   _beginSnapshot(peer, r, now) {
-    const TRANSFER = r.u32(), TICK2 = r.u32(), TOTAL = r.u32(), HASH_LOCAL = r.u32(), INPUT_HASH = r.u32(), COUNT = r.u16();
+    const TRANSFER = r.u32(), TICK = r.u32(), TOTAL = r.u32(), HASH_LOCAL = r.u32(), INPUT_HASH = r.u32(), COUNT = r.u16();
     r.end();
     const BUSY = this._incomingSnapshot;
     if (BUSY) {
-      if (peer.id === this.authorityPlayerId && TRANSFER === BUSY.transfer && TICK2 === BUSY.tick && TOTAL === BUSY.total && HASH_LOCAL === BUSY.hash && INPUT_HASH === BUSY.inputHash && COUNT === BUSY.count) {
+      if (peer.id === this.authorityPlayerId && TRANSFER === BUSY.transfer && TICK === BUSY.tick && TOTAL === BUSY.total && HASH_LOCAL === BUSY.hash && INPUT_HASH === BUSY.inputHash && COUNT === BUSY.count) {
         return;
       }
       throw new Error("another snapshot candidate is active");
     }
-    if (peer.id !== this.authorityPlayerId || !this._requestedRecovery || (this._requestedRecovery.offer ? !advertised(this._requestedRecovery.offer, this._requestedRecovery.tick, TICK2) : this._requestedRecovery.tick !== TICK2) || INPUT_HASH !== this._history.get(TICK2)?.inputHash || !this._history.get(TICK2) || TICK2 > this.confirmedTick + 1 || !TOTAL || TOTAL > this.profile.maxSnapshotBytes || COUNT !== Math.ceil(TOTAL / SNAP_CHUNK_BYTES) || this._incomingSnapshot) {
+    if (peer.id !== this.authorityPlayerId || !this._requestedRecovery || (this._requestedRecovery.offer ? !RollbackProtocol.advertised(this._requestedRecovery.offer, this._requestedRecovery.tick, TICK) : this._requestedRecovery.tick !== TICK) || INPUT_HASH !== this._history.get(TICK)?.inputHash || !this._history.get(TICK) || TICK > this.confirmedTick + 1 || !TOTAL || TOTAL > this.profile.maxSnapshotBytes || COUNT !== Math.ceil(TOTAL / SNAP_CHUNK_BYTES) || this._incomingSnapshot) {
       throw new Error("snapshot candidate metadata");
     }
     this._incomingSnapshot = {
       transfer: TRANSFER,
-      tick: TICK2,
+      tick: TICK,
       total: TOTAL,
       hash: HASH_LOCAL,
       inputHash: INPUT_HASH,
@@ -7661,7 +8258,7 @@ var RollbackSession = class {
     }
     const START = INDEX * SNAP_CHUNK_BYTES;
     if (CANDIDATE.seen[INDEX]) {
-      if (!equalBytes(CANDIDATE.bytes.subarray(START, START + EXPECTED), CHUNK_LOCAL)) {
+      if (!EQUAL_BYTES(CANDIDATE.bytes.subarray(START, START + EXPECTED), CHUNK_LOCAL)) {
         throw new Error("conflicting snapshot chunk");
       }
       return;
@@ -7694,7 +8291,7 @@ var RollbackSession = class {
     return true;
   }
   _commitSnapshot(candidate) {
-    if (this.resimulating || !this._history.get(candidate.tick) || hashBytes(candidate.bytes) !== candidate.hash) {
+    if (this.resimulating || !this._history.get(candidate.tick) || HASH_BYTES(candidate.bytes) !== candidate.hash) {
       this._rejectSnapshot("expired or corrupt candidate");
       return;
     }
@@ -7707,7 +8304,7 @@ var RollbackSession = class {
         throw new Error("adapter rejected candidate");
       }
       this.adapter.load(candidate.bytes.slice());
-      if (!equalBytes(this._saveView(), candidate.bytes)) {
+      if (!EQUAL_BYTES(this._saveView(), candidate.bytes)) {
         throw new Error("snapshot round-trip changed candidate");
       }
       const JOB = {
@@ -7726,7 +8323,7 @@ var RollbackSession = class {
       const REPAIR = this._interval ? this._repairTick(candidate.tick, JOB.current) : -1;
       while (JOB.next < JOB.current) {
         const T = JOB.next, INPUTS = this._resolve(T);
-        runSimulationFrame(this.adapter, {
+        RUN_SIMULATION_FRAME(this.adapter, {
           tick: T,
           tickRate: this.profile.tickRate,
           inputs: INPUTS,
@@ -7734,7 +8331,7 @@ var RollbackSession = class {
           recovering: true
         });
         JOB.inputHash = this._hashInputFrame(T, INPUTS, JOB.inputHash);
-        JOB.commandSequences = executedSequences(JOB.commandSequences, INPUTS);
+        JOB.commandSequences = RollbackProtocol.executedSequences(JOB.commandSequences, INPUTS);
         const LOCKSTEP = this.profile.mode === "lockstep";
         if (LOCKSTEP ? this._checkpointDue(T + 1) : T + 1 === REPAIR) {
           JOB.state = this._save();
@@ -7750,7 +8347,7 @@ var RollbackSession = class {
           JOB.stagedInputs.push([T, INPUTS]);
         }
         if (!this._recordReplay && T + 1 === this._replay.ticks) {
-          JOB.replayFinalHash = hashBytes(this._saveView());
+          JOB.replayFinalHash = HASH_BYTES(this._saveView());
         }
         JOB.next++;
         this._metrics.resimulatedTicks++;
@@ -7818,8 +8415,8 @@ var RollbackSession = class {
       for (let i = 0; i < FRAMES.length; i++) {
         FRAMES[i] = this._inputs[i].get(t);
       }
-      const N2 = this._replayFrameBytes(FRAMES);
-      if (this._replayBytes + N2 > this.profile.maxReplayBytes) {
+      const N = this._replayFrameBytes(FRAMES);
+      if (this._replayBytes + N > this.profile.maxReplayBytes) {
         this._replayFinalHash = this._stateHash(
           this._replayFinalState ?? (this._interval ? this._stateAt(t) : void 0)
         );
@@ -7829,7 +8426,7 @@ var RollbackSession = class {
         return;
       }
       this._replay.push(t, FRAMES);
-      this._replayBytes += N2;
+      this._replayBytes += N;
       this._replayFinalState = this._history.get(t + 1);
     }
   }
@@ -7837,7 +8434,7 @@ var RollbackSession = class {
     if (this.localFastPath) {
       throw new Error("replay unavailable in local fast path");
     }
-    integer2(maxFrames, "maxFrames", 1, 256);
+    INTEGER(maxFrames, "maxFrames", 1, 256);
     if (this.resimulating) {
       throw new Error("finish rollback before exporting synctest frames");
     }
@@ -7851,7 +8448,7 @@ var RollbackSession = class {
       frames: this._replay.frames.slice(0, maxFrames).map((f) => ({
         tick: f.tick,
         inputs: f.inputs.map((x, index) => ({
-          ...copyFrame(x),
+          ...COPY_FRAME(x),
           playerId: this.players[index],
           predicted: false
         }))
@@ -7870,9 +8467,9 @@ var RollbackSession = class {
       throw new Error("finish rollback before exporting replay");
     }
     this._recordConfirmed();
-    const TICK2 = Math.min(this._replay.ticks, ticks);
-    const HASH_LOCAL = TICK2 < this._replay.ticks ? this._stateHash(this._stateAt(TICK2)) : this.localFastPath ? this._recordReplay ? hashBytes(this._saveView()) : this._replayFinalHash : this._stateHash(this._stateAt(TICK2)) ?? this._stateHash(this._replayFinalState) ?? this._replayFinalHash;
-    if (TICK2 > 0 && HASH_LOCAL === void 0) {
+    const TICK = Math.min(this._replay.ticks, ticks);
+    const HASH_LOCAL = TICK < this._replay.ticks ? this._stateHash(this._stateAt(TICK)) : this.localFastPath ? this._recordReplay ? HASH_BYTES(this._saveView()) : this._replayFinalHash : this._stateHash(this._stateAt(TICK)) ?? this._stateHash(this._replayFinalState) ?? this._replayFinalHash;
+    if (TICK > 0 && HASH_LOCAL === void 0) {
       throw new Error("replay final boundary is unavailable after fatal restoration failure");
     }
     return {
@@ -7883,9 +8480,9 @@ var RollbackSession = class {
       inputSize: this.inputSize,
       tickRate: this.profile.tickRate,
       initialState: this._initialState.slice(),
-      ...this._replay.export(TICK2),
-      tick: TICK2,
-      hash: HASH_LOCAL ?? hashBytes(this._initialState),
+      ...this._replay.export(TICK),
+      tick: TICK,
+      hash: HASH_LOCAL ?? HASH_BYTES(this._initialState),
       truncated: !this._recordReplay
     };
   }
@@ -7952,35 +8549,3064 @@ var RollbackSession = class {
 };
 
 // modules/rollback/bootstrap.js
+var Bootstrap = class _Bootstrap {
+  static roster(value, name) {
+    if (!Array.isArray(value) || value.length < 1 || value.length > 8 || Array.from(value).some((id) => typeof id !== "string" || !id.length || id.length > 128) || new Set(value).size !== value.length) {
+      throw new TypeError(name);
+    }
+    return value.slice();
+  }
+  static validateBootstrap(bootstrap, limits, expected, deferCheckpointHash = false) {
+    if (!bootstrap || bootstrap.version !== 1) {
+      throw new Error("bootstrap version");
+    }
+    const TICK = INTEGER(bootstrap.tick, "bootstrap tick", 0, MAX_TICK + 1);
+    const INPUT_SIZE = INTEGER(bootstrap.inputSize, "bootstrap inputSize", 1, 1024);
+    const TICK_RATE = INTEGER(bootstrap.tickRate, "bootstrap tickRate", 1, 240);
+    const SEED = INTEGER(bootstrap.seed, "bootstrap seed");
+    const SIMULATION_VERSION = bootstrap.simulationVersion;
+    if (typeof SIMULATION_VERSION !== "string" || !SIMULATION_VERSION.length || SIMULATION_VERSION.length > 128) {
+      throw new TypeError("bootstrap simulationVersion");
+    }
+    const PLAYERS = _Bootstrap.roster(bootstrap.players, "bootstrap players");
+    if (PLAYERS.some((id, index) => index > 0 && COMPARE_IDS(PLAYERS[index - 1], id) >= 0)) {
+      throw new Error("bootstrap player order");
+    }
+    const PROVIDED_SEQUENCES = bootstrap.commandSequences;
+    if (!PROVIDED_SEQUENCES || typeof PROVIDED_SEQUENCES !== "object" || Array.isArray(PROVIDED_SEQUENCES) || Object.keys(PROVIDED_SEQUENCES).length !== PLAYERS.length || PLAYERS.some((id) => !Object.hasOwn(PROVIDED_SEQUENCES, id))) {
+      throw new TypeError("bootstrap command sequences roster");
+    }
+    const COMMAND_SEQUENCES = Object.fromEntries(
+      PLAYERS.map((id) => [id, INTEGER(PROVIDED_SEQUENCES[id], "bootstrap command sequence boundary")])
+    );
+    for (const FIELD of ["simulationVersion", "inputSize", "tickRate", "seed"]) {
+      if (expected[FIELD] !== void 0 && expected[FIELD] !== bootstrap[FIELD]) {
+        throw new Error(`bootstrap ${FIELD} mismatch`);
+      }
+    }
+    if (expected.players !== void 0) {
+      const WANTED = _Bootstrap.roster(expected.players, "expected players").sort(COMPARE_IDS);
+      if (WANTED.length !== PLAYERS.length || WANTED.some((id, index) => id !== PLAYERS[index])) {
+        throw new Error("bootstrap players mismatch");
+      }
+    }
+    const CHECKPOINT = bootstrap.checkpoint;
+    const START = INTEGER(CHECKPOINT?.tick, "bootstrap checkpoint tick", 0, TICK);
+    const DATA = BYTES(CHECKPOINT?.bytes, "bootstrap checkpoint");
+    if (!DATA.length || DATA.length > limits.maxSnapshotBytes) {
+      throw new RangeError("bootstrap snapshot size");
+    }
+    const CHECKPOINT_BYTES = DATA.slice();
+    const CHECKPOINT_HASH = INTEGER(CHECKPOINT.hash, "bootstrap checkpoint hash");
+    if (!deferCheckpointHash && HASH_BYTES(CHECKPOINT_BYTES) !== CHECKPOINT_HASH) {
+      throw new Error("bootstrap checkpoint hash mismatch");
+    }
+    const HASH = INTEGER(bootstrap.hash, "bootstrap final hash");
+    if (!Array.isArray(bootstrap.frames) || bootstrap.frames.length !== TICK - START || TICK - START > limits.maxSuffixTicks) {
+      throw new RangeError("bootstrap suffix length");
+    }
+    if (START === TICK && CHECKPOINT_HASH !== HASH) {
+      throw new Error("bootstrap final hash mismatch");
+    }
+    let totalBytes = DATA.length;
+    if (totalBytes > limits.maxReplayBytes) {
+      throw new RangeError("bootstrap replay byte budget");
+    }
+    const SEQUENCES = new Map(PLAYERS.map((id) => [id, 0]));
+    const FRAMES = Array.from(bootstrap.frames, (frame, index) => {
+      const FRAME_TICK = START + index;
+      if (frame?.tick !== FRAME_TICK) {
+        throw new Error("non-contiguous bootstrap suffix");
+      }
+      if (!Array.isArray(frame.inputs) || frame.inputs.length !== PLAYERS.length) {
+        throw new Error("bootstrap input roster");
+      }
+      totalBytes += 16;
+      const INPUTS = Array.from(frame.inputs, (inputFrame, player) => {
+        if (inputFrame?.playerId !== PLAYERS[player] || inputFrame.predicted !== false) {
+          throw new Error("bootstrap confirmed input order");
+        }
+        const INPUT = BYTES(inputFrame.input, "bootstrap input");
+        if (INPUT.length !== INPUT_SIZE) {
+          throw new RangeError("bootstrap inputSize");
+        }
+        if (!Array.isArray(inputFrame.commands) || inputFrame.commands.length > limits.maxPendingCommands) {
+          throw new RangeError("bootstrap command count");
+        }
+        let commandBytes = 0;
+        totalBytes += INPUT_SIZE;
+        const COMMANDS = Array.from(inputFrame.commands, (command) => {
+          const SEQUENCE = INTEGER(command?.sequence, "bootstrap command sequence", 1);
+          if (SEQUENCE <= SEQUENCES.get(PLAYERS[player]) || command.executeTick !== FRAME_TICK) {
+            throw new Error("bootstrap command order/tick");
+          }
+          SEQUENCES.set(PLAYERS[player], SEQUENCE);
+          const PAYLOAD = BYTES(command.payload, "bootstrap command payload");
+          commandBytes += PAYLOAD.length + 6;
+          totalBytes += PAYLOAD.length + 12;
+          if (!PAYLOAD.length || PAYLOAD.length > limits.maxCommandBytes || commandBytes > CHUNK_SIZE - 1024 - INPUT_SIZE) {
+            throw new RangeError("bootstrap command size");
+          }
+          if (totalBytes > limits.maxReplayBytes) {
+            throw new RangeError("bootstrap replay byte budget");
+          }
+          return {
+            sequence: SEQUENCE,
+            executeTick: FRAME_TICK,
+            payload: PAYLOAD.slice()
+          };
+        });
+        if (totalBytes > limits.maxReplayBytes) {
+          throw new RangeError("bootstrap replay byte budget");
+        }
+        return {
+          playerId: PLAYERS[player],
+          input: INPUT.slice(),
+          commands: COMMANDS,
+          predicted: false
+        };
+      });
+      return {
+        tick: FRAME_TICK,
+        inputs: INPUTS
+      };
+    });
+    for (const [ID, SEQUENCE] of SEQUENCES) {
+      if (SEQUENCE && SEQUENCE !== COMMAND_SEQUENCES[ID]) {
+        throw new Error("bootstrap command sequence boundary mismatch");
+      }
+    }
+    return {
+      version: 1,
+      tick: TICK,
+      checkpoint: {
+        tick: START,
+        bytes: CHECKPOINT_BYTES,
+        hash: CHECKPOINT_HASH
+      },
+      players: PLAYERS,
+      frames: FRAMES,
+      hash: HASH,
+      inputSize: INPUT_SIZE,
+      tickRate: TICK_RATE,
+      simulationVersion: SIMULATION_VERSION,
+      seed: SEED,
+      commandSequences: COMMAND_SEQUENCES
+    };
+  }
+};
 var MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
+var MAX_SUFFIX_TICKS = 8192;
+function createBootstrapReplay(...args) {
+  return new BootstrapReplay().open(...args);
+}
+var BootstrapReplay = class {
+  #adapter;
+  #maxCatchupSteps;
+  #maxCatchupMs;
+  #clock;
+  #maxSnapshotBytes;
+  #candidate;
+  #snapshotBuffer;
+  #original;
+  #tick;
+  #status;
+  #result;
+  #failure;
+  #preparedPath;
+  open({
+    adapter,
+    bootstrap,
+    maxCatchupSteps = 8,
+    maxCatchupMs = 8,
+    clock = NOW_MS,
+    maxSnapshotBytes = DEFAULTS.maxSnapshotBytes,
+    maxSuffixTicks = MAX_SUFFIX_TICKS,
+    maxCommandBytes = DEFAULTS.maxCommandBytes,
+    maxPendingCommands = DEFAULTS.maxPendingCommands,
+    maxReplayBytes = DEFAULTS.maxReplayBytes,
+    simulationVersion,
+    inputSize,
+    tickRate,
+    players,
+    seed
+  } = {}) {
+    const OWNER = this;
+    this.#adapter = adapter;
+    this.#maxCatchupSteps = maxCatchupSteps;
+    this.#maxCatchupMs = maxCatchupMs;
+    this.#clock = clock;
+    this.#maxSnapshotBytes = maxSnapshotBytes;
+    if (!this.#adapter || ["saveInto", "load", "step", "validateSnapshot"].some((name) => typeof this.#adapter[name] !== "function")) {
+      throw new TypeError("Simulation Adapter must saveInto, load, step, validateSnapshot");
+    }
+    INTEGER(this.#maxCatchupSteps, "maxCatchupSteps", 1, MAX_SUFFIX_TICKS);
+    if (!Number.isFinite(this.#maxCatchupMs) || this.#maxCatchupMs <= 0 || typeof this.#clock !== "function") {
+      throw new TypeError("bootstrap time budget");
+    }
+    INTEGER(this.#maxSnapshotBytes, "maxSnapshotBytes", 1, MAX_SNAPSHOT_BYTES);
+    INTEGER(maxSuffixTicks, "maxSuffixTicks", 0, MAX_SUFFIX_TICKS);
+    INTEGER(maxCommandBytes, "maxCommandBytes", 1, CHUNK_SIZE - 1024);
+    INTEGER(maxPendingCommands, "maxPendingCommands", 1, 2147483647);
+    INTEGER(maxReplayBytes, "maxReplayBytes", 1, 2147483647);
+    const COOPERATIVE = typeof this.#adapter.saveJob === "function" && typeof this.#adapter.prepareSnapshotJob === "function" && typeof this.#adapter.loadPreparedSnapshot === "function";
+    this.#candidate = Bootstrap.validateBootstrap(
+      bootstrap,
+      {
+        maxSnapshotBytes: this.#maxSnapshotBytes,
+        maxSuffixTicks,
+        maxCommandBytes,
+        maxPendingCommands,
+        maxReplayBytes
+      },
+      {
+        simulationVersion,
+        inputSize,
+        tickRate,
+        players,
+        seed
+      },
+      COOPERATIVE
+    );
+    this.#snapshotBuffer = new ByteBuffer();
+    if (COOPERATIVE) {
+      return createCooperativeReplay({
+        adapter: this.#adapter,
+        candidate: this.#candidate,
+        context: this.#context,
+        maxSnapshotBytes: this.#maxSnapshotBytes,
+        maxCatchupSteps: this.#maxCatchupSteps,
+        maxCatchupMs: this.#maxCatchupMs,
+        clock: this.#clock
+      });
+    }
+    this.#original = this.#save();
+    this.#tick = this.#candidate.checkpoint.tick;
+    this.#status = "catching-up";
+    this.#result = null;
+    this.#failure = null;
+    this.#preparedPath = typeof this.#adapter.prepareSnapshot === "function" && typeof this.#adapter.loadPreparedSnapshot === "function";
+    const PREPARED = this.#preparedPath ? this.#adapter.prepareSnapshot(this.#candidate.checkpoint.bytes.slice(), this.#context(this.#tick)) : null;
+    if (this.#preparedPath ? !PREPARED : this.#adapter.validateSnapshot(
+      this.#candidate.checkpoint.bytes.slice(),
+      this.#context(this.#tick)
+    ) !== true) {
+      throw new Error("adapter rejected bootstrap checkpoint");
+    }
+    try {
+      if (this.#preparedPath) {
+        this.#adapter.loadPreparedSnapshot(PREPARED, this.#context(this.#tick));
+      } else {
+        this.#adapter.load(this.#candidate.checkpoint.bytes.slice());
+        if (!EQUAL_BYTES(this.#save(), this.#candidate.checkpoint.bytes)) {
+          throw new Error("bootstrap checkpoint round-trip mismatch");
+        }
+      }
+    } catch (error) {
+      this.#restore(error);
+    }
+    return Object.freeze({
+      get tick() {
+        return OWNER.#tick;
+      },
+      get targetTick() {
+        return OWNER.#candidate.tick;
+      },
+      get status() {
+        return OWNER.#status;
+      },
+      get done() {
+        return OWNER.#status === "done";
+      },
+      get result() {
+        return OWNER.#result;
+      },
+      get failure() {
+        return OWNER.#failure;
+      },
+      pulse: this.#pulse,
+      cancel: this.#cancel
+    });
+  }
+  #save() {
+    const DATA = SAVE_SNAPSHOT(this.#adapter, this.#snapshotBuffer);
+    if (!DATA.length || DATA.length > this.#maxSnapshotBytes) {
+      throw new RangeError("bootstrap adapter snapshot size");
+    }
+    return DATA.slice();
+  }
+  #context = (tick) => ({
+    tick,
+    tickRate: this.#candidate.tickRate,
+    players: this.#candidate.players.slice(),
+    simulationVersion: this.#candidate.simulationVersion,
+    seed: this.#candidate.seed
+  });
+  #restore(error) {
+    this.#failure = error instanceof Error ? error : new Error(String(error));
+    this.#status = "failed";
+    try {
+      this.#adapter.load(this.#original.slice());
+    } catch (restoreError) {
+      this.#failure = new AggregateError(
+        [this.#failure, restoreError],
+        "bootstrap replay failed and original snapshot restoration failed"
+      );
+    }
+    throw this.#failure;
+  }
+  #pulse = () => {
+    if (this.#failure) {
+      throw this.#failure;
+    }
+    if (this.#status !== "catching-up") {
+      return Object.freeze({
+        status: this.#status,
+        tick: this.#tick,
+        targetTick: this.#candidate.tick,
+        steps: 0,
+        ...this.#result ?? {}
+      });
+    }
+    let steps = 0;
+    const STARTED = (0, this.#clock)();
+    try {
+      while (this.#tick < this.#candidate.tick && steps < this.#maxCatchupSteps && (steps === 0 || (0, this.#clock)() - STARTED < this.#maxCatchupMs)) {
+        const FRAME = this.#candidate.frames[this.#tick - this.#candidate.checkpoint.tick];
+        RUN_SIMULATION_FRAME(this.#adapter, {
+          tick: this.#tick,
+          tickRate: this.#candidate.tickRate,
+          inputs: FRAME.inputs,
+          resimulating: true,
+          recovering: true,
+          replaying: true
+        });
+        this.#tick++;
+        steps++;
+      }
+      if (this.#tick === this.#candidate.tick) {
+        const UNCHANGED = this.#preparedPath && this.#candidate.tick === this.#candidate.checkpoint.tick;
+        const FINAL = UNCHANGED ? this.#candidate.checkpoint.bytes : this.#save();
+        if (!UNCHANGED && HASH_BYTES(FINAL) !== this.#candidate.hash) {
+          throw new Error("bootstrap final hash mismatch");
+        }
+        if (!UNCHANGED && this.#adapter.validateSnapshot(FINAL.slice(), this.#context(this.#tick)) !== true) {
+          throw new Error("adapter rejected bootstrap final state");
+        }
+        this.#status = "done";
+        this.#result = Object.freeze({
+          tick: this.#tick,
+          hash: this.#candidate.hash
+        });
+      }
+      return Object.freeze({
+        status: this.#status,
+        tick: this.#tick,
+        targetTick: this.#candidate.tick,
+        steps,
+        ...this.#result ?? {}
+      });
+    } catch (error) {
+      return this.#restore(error);
+    }
+  };
+  #cancel = () => {
+    if (this.#failure) {
+      throw this.#failure;
+    }
+    if (this.#status === "catching-up") {
+      try {
+        this.#adapter.load(this.#original.slice());
+        this.#status = "cancelled";
+      } catch (error) {
+        return this.#restore(error);
+      }
+    }
+    return Object.freeze({
+      status: this.#status,
+      tick: this.#tick,
+      targetTick: this.#candidate.tick,
+      steps: 0,
+      ...this.#result ?? {}
+    });
+  };
+};
+function createCooperativeReplay(options, ...args) {
+  return new CooperativeReplay().open(options, ...args);
+}
+var CooperativeReplay = class {
+  #adapter;
+  #candidate;
+  #context;
+  #maxSnapshotBytes;
+  #maxCatchupSteps;
+  #maxCatchupMs;
+  #clock;
+  #tick;
+  #status;
+  #phase;
+  #result;
+  #failure;
+  #original;
+  #final;
+  #loaded;
+  #job;
+  #hash;
+  #hashOffset;
+  open({ adapter, candidate, context, maxSnapshotBytes, maxCatchupSteps, maxCatchupMs, clock }) {
+    const OWNER = this;
+    this.#adapter = adapter;
+    this.#candidate = candidate;
+    this.#context = context;
+    this.#maxSnapshotBytes = maxSnapshotBytes;
+    this.#maxCatchupSteps = maxCatchupSteps;
+    this.#maxCatchupMs = maxCatchupMs;
+    this.#clock = clock;
+    this.#tick = this.#candidate.checkpoint.tick;
+    this.#status = "catching-up";
+    this.#phase = "checkpoint-hash";
+    this.#result = null;
+    this.#failure = null;
+    this.#loaded = false;
+    this.#hash = 2166136261;
+    this.#hashOffset = 0;
+    return Object.freeze({
+      get tick() {
+        return OWNER.#tick;
+      },
+      get targetTick() {
+        return OWNER.#candidate.tick;
+      },
+      get status() {
+        return OWNER.#status;
+      },
+      get done() {
+        return OWNER.#status === "done";
+      },
+      get result() {
+        return OWNER.#result;
+      },
+      get failure() {
+        return OWNER.#failure;
+      },
+      pulse: this.#pulse,
+      cancel: this.#cancel
+    });
+  }
+  #own(value) {
+    const DATA = BYTES(value, "bootstrap job snapshot");
+    if (!DATA.length || DATA.length > this.#maxSnapshotBytes) {
+      throw new RangeError("bootstrap adapter snapshot size");
+    }
+    return DATA.slice();
+  }
+  #checkJob(value) {
+    if (!value || typeof value.pulse !== "function" || typeof value.cancel !== "function") {
+      throw new TypeError("snapshot preparation job");
+    }
+    return value;
+  }
+  #fail(error) {
+    this.#failure = error instanceof Error ? error : new Error(String(error));
+    this.#status = "failed";
+    try {
+      this.#job?.cancel();
+    } catch {
+    }
+    this.#job = null;
+    if (this.#loaded && this.#original) {
+      try {
+        this.#adapter.load(this.#original.slice());
+      } catch (restoreError) {
+        this.#failure = new AggregateError(
+          [this.#failure, restoreError],
+          "bootstrap replay failed and original snapshot restoration failed"
+        );
+      }
+    }
+    this.#original = this.#final = null;
+    throw this.#failure;
+  }
+  #finish() {
+    this.#status = "done";
+    this.#phase = "done";
+    this.#result = Object.freeze({
+      tick: this.#tick,
+      hash: this.#candidate.hash
+    });
+    this.#original = this.#final = null;
+  }
+  #response(steps) {
+    return Object.freeze({
+      status: this.#status,
+      tick: this.#tick,
+      targetTick: this.#candidate.tick,
+      steps,
+      ...this.#result ?? {}
+    });
+  }
+  #pulse = () => {
+    if (this.#failure) {
+      throw this.#failure;
+    }
+    if (this.#status !== "catching-up") {
+      return this.#response(0);
+    }
+    let steps = 0;
+    const STARTED = (0, this.#clock)();
+    try {
+      if (this.#phase === "checkpoint-hash") {
+        do {
+          const END = Math.min(this.#candidate.checkpoint.bytes.length, this.#hashOffset + 65536);
+          this.#hash = HASH_BYTES(
+            this.#candidate.checkpoint.bytes.subarray(this.#hashOffset, END),
+            this.#hash
+          );
+          this.#hashOffset = END;
+        } while (this.#hashOffset < this.#candidate.checkpoint.bytes.length && (0, this.#clock)() - STARTED < this.#maxCatchupMs);
+        if (this.#hashOffset === this.#candidate.checkpoint.bytes.length) {
+          if (this.#hash !== this.#candidate.checkpoint.hash) {
+            throw new Error("bootstrap checkpoint hash mismatch");
+          }
+          this.#hash = 2166136261;
+          this.#hashOffset = 0;
+          this.#phase = "original";
+        }
+      } else if (this.#phase === "original" || this.#phase === "final") {
+        this.#job ??= this.#checkJob(this.#adapter.saveJob());
+        this.#job.pulse({
+          budgetMs: this.#maxCatchupMs
+        });
+        if (this.#job.done) {
+          const DATA = this.#own(this.#job.result);
+          this.#job = null;
+          if (this.#phase === "original") {
+            this.#original = DATA;
+            this.#phase = "prepare";
+          } else {
+            this.#final = DATA;
+            this.#phase = "hash";
+          }
+        }
+      } else if (this.#phase === "prepare" || this.#phase === "validate") {
+        this.#job ??= this.#checkJob(
+          this.#adapter.prepareSnapshotJob(
+            (this.#phase === "prepare" ? this.#candidate.checkpoint.bytes : this.#final).slice(),
+            (0, this.#context)(this.#tick)
+          )
+        );
+        this.#job.pulse({
+          budgetMs: this.#maxCatchupMs
+        });
+        if (this.#job.done) {
+          const TOKEN = this.#job.result;
+          this.#job = null;
+          if (!TOKEN) {
+            throw new Error("adapter rejected bootstrap snapshot");
+          }
+          if (this.#phase === "validate") {
+            this.#finish();
+          } else {
+            this.#final = TOKEN;
+            this.#phase = "install";
+          }
+        }
+      } else if (this.#phase === "install") {
+        const TOKEN = this.#final;
+        this.#final = null;
+        this.#loaded = true;
+        this.#adapter.loadPreparedSnapshot(TOKEN, (0, this.#context)(this.#tick));
+        if (this.#tick === this.#candidate.tick) {
+          this.#finish();
+        } else {
+          this.#phase = "replay";
+        }
+      } else if (this.#phase === "replay") {
+        while (this.#tick < this.#candidate.tick && steps < this.#maxCatchupSteps && (steps === 0 || (0, this.#clock)() - STARTED < this.#maxCatchupMs)) {
+          RUN_SIMULATION_FRAME(this.#adapter, {
+            tick: this.#tick,
+            tickRate: this.#candidate.tickRate,
+            inputs: this.#candidate.frames[this.#tick - this.#candidate.checkpoint.tick].inputs,
+            resimulating: true,
+            recovering: true,
+            replaying: true
+          });
+          this.#tick++;
+          steps++;
+        }
+        if (this.#tick === this.#candidate.tick) {
+          this.#phase = "final";
+        }
+      } else if (this.#phase === "hash") {
+        do {
+          const END = Math.min(this.#final.length, this.#hashOffset + 65536);
+          this.#hash = HASH_BYTES(this.#final.subarray(this.#hashOffset, END), this.#hash);
+          this.#hashOffset = END;
+        } while (this.#hashOffset < this.#final.length && (0, this.#clock)() - STARTED < this.#maxCatchupMs);
+        if (this.#hashOffset === this.#final.length) {
+          if (this.#hash !== this.#candidate.hash) {
+            throw new Error("bootstrap final hash mismatch");
+          }
+          this.#phase = "validate";
+        }
+      }
+      return this.#response(steps);
+    } catch (error) {
+      return this.#fail(error);
+    }
+  };
+  #cancel = () => {
+    if (this.#failure) {
+      throw this.#failure;
+    }
+    if (this.#status === "catching-up") {
+      try {
+        this.#job?.cancel();
+        this.#job = null;
+        if (this.#loaded) {
+          this.#adapter.load(this.#original.slice());
+        }
+      } catch (error) {
+        return this.#fail(error);
+      }
+      this.#status = "cancelled";
+      this.#original = this.#final = null;
+    }
+    return this.#response(0);
+  };
+};
+
+// modules/rollback/availability.js
+var AvailabilityRules = class {
+  static sorted(ids) {
+    return [...ids].sort(COMPARE_IDS);
+  }
+  // 결정 인증서처럼 JSON 값 의미(undefined 생략 등)로 비교해야 하는 드문 경로에만 씁니다. ID 배열은 equalIds.
+  static equal(a, b) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  static nonce() {
+    return [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, "0")).join("");
+  }
+  static branchValid(value) {
+    return typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
+  }
+  static availabilityConfig(value = {}) {
+    const CONFIG = {
+      mode: "strict",
+      heartbeatMs: 250,
+      silenceMs: 3e3,
+      inputGraceMs: 3e3,
+      resumeGapMs: 3e3,
+      roundTimeoutMs: 5e3,
+      retryMs: 500,
+      ...value
+    };
+    if (!["strict", "available"].includes(CONFIG.mode)) {
+      throw new TypeError("availability mode");
+    }
+    CONFIG.autoTransfer = Object.freeze({
+      enabled: false,
+      intervalMs: 1e4,
+      minTenureMs: 3e4,
+      minImprovementMs: 10,
+      minSamples: 10,
+      rttWeight: 1,
+      jitterWeight: 2,
+      stepWeight: 4,
+      stepEmaAlpha: 0.1,
+      ...value.autoTransfer
+    });
+    for (const KEY of ["heartbeatMs", "silenceMs", "inputGraceMs", "resumeGapMs", "roundTimeoutMs", "retryMs"]) {
+      INTEGER(CONFIG[KEY], KEY, 1);
+    }
+    if (CONFIG.silenceMs < CONFIG.heartbeatMs * 2 || CONFIG.inputGraceMs < CONFIG.heartbeatMs * 2) {
+      throw new RangeError("availability grace must cover two heartbeats");
+    }
+    if (typeof CONFIG.autoTransfer.enabled !== "boolean") {
+      throw new TypeError("autoTransfer enabled");
+    }
+    for (const [KEY, N] of Object.entries(CONFIG.autoTransfer)) {
+      if (KEY !== "enabled") {
+        if (!Number.isFinite(N) || N < 0 || ["intervalMs", "minTenureMs", "minSamples"].includes(KEY) && (!Number.isSafeInteger(N) || N < 1)) {
+          throw new RangeError("autoTransfer " + KEY);
+        }
+      }
+    }
+    if (CONFIG.autoTransfer.stepEmaAlpha <= 0 || CONFIG.autoTransfer.stepEmaAlpha > 1) {
+      throw new RangeError("autoTransfer stepEmaAlpha");
+    }
+    return Object.freeze(CONFIG);
+  }
+};
+var AVAILABILITY_CONFIG = AvailabilityRules.availabilityConfig;
+var Availability = class {
+  constructor(session) {
+    this.session = session;
+    this.config = session.availability;
+    this.peers = /* @__PURE__ */ new Map();
+    this.round = null;
+    this.branch = "0".repeat(32);
+    this.wireBranch = new Uint8Array(16);
+    this.anchorId = session.coordinatorId;
+    this.recovering = !!session.room?.resumed;
+    this.lastPoll = session.clock();
+    this.lastAdvance = this.lastPoll;
+    this.lastHeartbeat = -Infinity;
+    this.tenureAt = this.lastPoll;
+    this.lastEvaluation = this.lastPoll;
+    this.retryAt = 0;
+    this.stepMs = 0;
+    this.samples = 0;
+    this.requested = this.recovering ? "resume" : null;
+    this.states = /* @__PURE__ */ new Map();
+  }
+  get metrics() {
+    return {
+      branch: this.branch,
+      coordinatorId: this.session.coordinatorId,
+      activePlayers: [...this.session.activePlayers],
+      suspendedPlayers: this.session.players.filter((id) => !this.session.activePlayers.includes(id)),
+      recoveryRequired: this.recovering,
+      availabilityDeadlineMs: this.round ? this.round.started + this.config.roundTimeoutMs : null,
+      simulationStepMs: this.stepMs,
+      simulationSamples: this.samples,
+      availabilityPeers: [...this.peers].map(([peerId, observation]) => ({
+        peerId,
+        state: this.states.get(peerId),
+        observedAtMs: observation.at,
+        silenceDeadlineMs: observation.at + this.config.silenceMs,
+        rttMs: observation.value.rtt,
+        jitterMs: observation.value.jitter,
+        stepMs: observation.value.stepMs,
+        samples: observation.value.samples
+      }))
+    };
+  }
+  measureStep(elapsed) {
+    const ALPHA = this.config.autoTransfer.stepEmaAlpha;
+    this.stepMs = this.samples ? this.stepMs * (1 - ALPHA) + elapsed * ALPHA : elapsed;
+    this.samples++;
+  }
+  summary(now) {
+    const S = this.session, NETWORK = S.activePlayers.filter((id) => id !== S.localPlayerId).map((id) => S._core?.getPeerState(id)).filter((p) => p?.handshakeComplete);
+    return {
+      branch: this.branch,
+      epoch: S.epoch,
+      tick: S.confirmedTick + 1,
+      coordinatorId: S.coordinatorId,
+      anchorId: this.anchorId,
+      retainedBoundary: !!S._suspendedBootstrap || !!S._core && !S._core.failure && !S._core.resimulating && S._core.confirmedBoundary >= 0,
+      activePlayers: [...S.activePlayers],
+      pumping: now - this.lastAdvance <= this.config.inputGraceMs,
+      eligible: !this.recovering && now - this.lastAdvance <= this.config.inputGraceMs,
+      requested: this.requested,
+      recovering: this.recovering,
+      inputIdleMs: Math.max(0, now - this.lastAdvance),
+      stepMs: this.stepMs,
+      samples: this.samples,
+      rtt: NETWORK.length ? Math.max(...NETWORK.map((p) => p.rtt)) : 0,
+      jitter: NETWORK.length ? Math.max(...NETWORK.map((p) => p.jitter)) : 0
+    };
+  }
+  live(now) {
+    const S = this.session;
+    return AvailabilityRules.sorted(
+      S.players.filter(
+        (id) => id === S.localPlayerId || this.peers.has(id) && now - this.peers.get(id).at < this.config.silenceMs
+      )
+    );
+  }
+  send(ids, op, detail) {
+    this.session._broadcast(ids, "availability-" + op, detail);
+  }
+  poll(now) {
+    const S = this.session;
+    if (!this.polled) {
+      this.polled = true;
+      this.lastPoll = now;
+      this.lastAdvance = now;
+      this.tenureAt = now;
+    }
+    if (now - this.lastPoll > this.config.resumeGapMs && S.players.length > 1) {
+      this.recovering = true;
+      this.requested = "resume";
+      S.releaseInput();
+      S._event("resynchronizing", {
+        reason: "pump-gap"
+      });
+    }
+    this.lastPoll = now;
+    if (!S._core && !S._suspendedBootstrap && !S.room?.resumed || S._transition && !S._transition.availability) {
+      return;
+    }
+    if (now - this.lastHeartbeat >= this.config.heartbeatMs) {
+      this.lastHeartbeat = now;
+      this.send(
+        S.players.filter((id) => id !== S.localPlayerId && S._links.has(id)),
+        "activity",
+        this.summary(now)
+      );
+    }
+    const LIVE = this.live(now), SUMMARIES = new Map([
+      [S.localPlayerId, this.summary(now)],
+      ...[...this.peers].map(([id, p]) => [id, p.value])
+    ]);
+    for (const ID of S.players) {
+      const STATE = !LIVE.includes(ID) ? "unresponsive" : SUMMARIES.get(ID)?.recovering ? "resynchronizing" : !SUMMARIES.get(ID)?.eligible || !S.activePlayers.includes(ID) ? "suspended" : "active";
+      if (this.states.get(ID) !== STATE) {
+        this.states.set(ID, STATE);
+        S._event("participant-state", {
+          peerId: ID,
+          state: STATE,
+          deadlineMs: (this.peers.get(ID)?.at ?? now) + this.config.silenceMs
+        });
+      }
+    }
+    const ROUND = this.round;
+    if (ROUND) {
+      if (now - ROUND.started >= this.config.roundTimeoutMs) {
+        this.cancel();
+        this.retryAt = now + this.config.retryMs;
+        this.requested = "round-timeout";
+        S._event("availability-retry");
+        return;
+      }
+      this.drain(now);
+      if (this.round !== ROUND) {
+        return;
+      }
+      if (ROUND.replay) {
+        const RESULT = S._boundaryWork("bootstrapPulseMs", () => ROUND.replay.pulse());
+        S._stats.bootstrapTicks += RESULT.steps ?? 0;
+        if (ROUND.replay.done) {
+          ROUND.replay = null;
+          S._applyMembership(S._transition);
+        }
+      }
+      if (ROUND.leader === S.localPlayerId && ROUND.votes.size === ROUND.participants.length && !ROUND.decision) {
+        const CHOICE = this.choose(ROUND);
+        ROUND.decision = {
+          ...CHOICE,
+          branch: ROUND.id,
+          epoch: Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1
+        };
+        this.send(ROUND.participants, "decision", {
+          round: ROUND.id,
+          decision: ROUND.decision
+        });
+      }
+      if (ROUND.leader === S.localPlayerId && ROUND.staged.size === ROUND.participants.length && !ROUND.commitSent) {
+        if (new Set(ROUND.staged.values()).size !== 1) {
+          throw new Error("availability installation mismatch");
+        }
+        ROUND.commitSent = true;
+        this.send(ROUND.participants, "commit", {
+          round: ROUND.id,
+          hash: ROUND.staged.get(S.localPlayerId)
+        });
+      }
+      return;
+    }
+    const ELIGIBLE = LIVE.filter((id) => SUMMARIES.get(id)?.eligible);
+    const PARTICIPANTS = LIVE.filter((id) => SUMMARIES.get(id)?.pumping);
+    const ALL_RESUMED = !ELIGIBLE.length && LIVE.length === S.players.length && LIVE.every((id) => SUMMARIES.get(id)?.retainedBoundary) && PARTICIPANTS.some((id) => SUMMARIES.get(id)?.recovering);
+    const LEADERS = ALL_RESUMED ? PARTICIPANTS : ELIGIBLE;
+    if (!LEADERS.length || now < this.retryAt) {
+      return;
+    }
+    if (S.players.some((id) => id !== S.localPlayerId && !this.peers.has(id)) && now - this.tenureAt < this.config.silenceMs) {
+      return;
+    }
+    let reason = ALL_RESUMED ? "all-resume" : this.requested;
+    reason ??= PARTICIPANTS.map((id) => SUMMARIES.get(id)?.requested).find(Boolean);
+    if (!EQUAL_IDS(ELIGIBLE, S.activePlayers) || PARTICIPANTS.some((id) => SUMMARIES.get(id)?.branch !== this.branch)) {
+      reason ??= "liveness";
+    }
+    let transferTo = null;
+    const CONFIG = this.config.autoTransfer;
+    if (!reason && CONFIG.enabled && now - this.lastEvaluation >= CONFIG.intervalMs && now - this.tenureAt >= CONFIG.minTenureMs) {
+      this.lastEvaluation = now;
+      const SCORE = (v) => v.rtt * CONFIG.rttWeight + v.jitter * CONFIG.jitterWeight + v.stepMs * CONFIG.stepWeight;
+      const CANDIDATES = ELIGIBLE.filter((id) => SUMMARIES.get(id).samples >= CONFIG.minSamples).sort(
+        (a, b) => SCORE(SUMMARIES.get(a)) - SCORE(SUMMARIES.get(b)) || COMPARE_IDS(a, b)
+      );
+      const CURRENT = SUMMARIES.get(S.coordinatorId), BEST = CANDIDATES[0];
+      if (CURRENT?.samples >= CONFIG.minSamples && BEST && BEST !== S.coordinatorId && SCORE(CURRENT) > SCORE(SUMMARIES.get(BEST)) && SCORE(CURRENT) - SCORE(SUMMARIES.get(BEST)) >= CONFIG.minImprovementMs) {
+        reason = "auto-transfer";
+        transferTo = BEST;
+      }
+    }
+    if (reason && LEADERS[0] === S.localPlayerId) {
+      const VOTERS = ALL_RESUMED ? LIVE : PARTICIPANTS;
+      this.requested = null;
+      this.send(VOTERS, "probe", {
+        round: AvailabilityRules.nonce(),
+        participants: VOTERS,
+        leader: S.localPlayerId,
+        reason,
+        transferTo
+      });
+    }
+  }
+  choose(round) {
+    const S = this.session;
+    let votes = [...round.votes].filter(([, v]) => v.eligible);
+    const ALL_RESUMED = !votes.length;
+    if (ALL_RESUMED) {
+      if (round.reason !== "all-resume" || round.votes.size !== S.players.length || [...round.votes.values()].some((v) => !v.retainedBoundary) || ![...round.votes.values()].some((v) => v.pumping && v.recovering)) {
+        throw new Error("availability has no active donor");
+      }
+      votes = [...round.votes];
+    }
+    const GROUPS = /* @__PURE__ */ new Map();
+    for (const [ID, V2] of votes) {
+      let byHash = GROUPS.get(V2.tick);
+      if (!byHash) {
+        byHash = /* @__PURE__ */ new Map();
+        GROUPS.set(V2.tick, byHash);
+      }
+      let ids = byHash.get(V2.hash);
+      if (!ids) {
+        ids = [];
+        byHash.set(V2.hash, ids);
+      }
+      ids.push(ID);
+    }
+    let majority;
+    for (const BY_HASH of GROUPS.values()) {
+      for (const IDS of BY_HASH.values()) {
+        if (IDS.length > S.players.length / 2 && (!majority || IDS.length > majority.length)) {
+          majority = IDS;
+        }
+      }
+    }
+    const MAJORITY = majority;
+    let donor = MAJORITY?.sort(COMPARE_IDS)[0];
+    const LATEST_TICK = Math.max(...votes.map(([, v]) => v.tick));
+    const ANCHOR = votes.find(([id, v]) => id === this.anchorId && (!ALL_RESUMED || v.tick === LATEST_TICK))?.[0];
+    if (!donor) {
+      donor = ANCHOR ?? votes.sort((a, b) => b[1].tick - a[1].tick || COMPARE_IDS(a[0], b[0]))[0][0];
+    }
+    const V = round.votes.get(donor), ACTIVE_PLAYERS = AvailabilityRules.sorted(
+      [...round.votes].filter(([, value]) => value.pumping).map(([id]) => id)
+    );
+    const COORDINATOR_ID = round.transferTo && ACTIVE_PLAYERS.includes(round.transferTo) ? round.transferTo : ACTIVE_PLAYERS.includes(V.coordinatorId) ? V.coordinatorId : ACTIVE_PLAYERS.includes(donor) ? donor : ACTIVE_PLAYERS[0];
+    return {
+      donor,
+      tick: V.tick,
+      hash: V.hash,
+      coordinatorId: COORDINATOR_ID,
+      activePlayers: ACTIVE_PLAYERS,
+      basis: MAJORITY ? "roster-majority" : ANCHOR ? "responsive-coordinator" : "active-branch",
+      votes: MAJORITY?.length ?? 0,
+      rosterSize: S.players.length
+    };
+  }
+  handle(from, m, now) {
+    const S = this.session, OP = m.op.slice("availability-".length);
+    if (!S.players.includes(from)) {
+      return;
+    }
+    if (OP === "activity") {
+      if (!AvailabilityRules.branchValid(m.branch) || !Number.isSafeInteger(m.tick) || m.tick < 0 || !Number.isInteger(m.epoch) || m.epoch < 0 || !Array.isArray(m.activePlayers) || m.activePlayers.length > S.membership.maxPlayers || typeof m.eligible !== "boolean" || typeof m.retainedBoundary !== "boolean" || ["stepMs", "rtt", "jitter", "samples", "inputIdleMs"].some((k) => !Number.isFinite(m[k]) || m[k] < 0)) {
+        throw new Error("invalid availability observation");
+      }
+      if (!S.players.includes(m.coordinatorId) || m.activePlayers.some((id) => !S.players.includes(id))) {
+        return;
+      }
+      this.peers.set(from, {
+        at: now,
+        value: m
+      });
+      return;
+    }
+    if (OP === "probe") {
+      if (!AvailabilityRules.branchValid(m.round) || m.leader !== from || !Array.isArray(m.participants) || !EQUAL_IDS(AvailabilityRules.sorted([...new Set(m.participants)]), m.participants) || !m.participants.includes(S.localPlayerId) || m.participants.some((id) => !S.players.includes(id))) {
+        return;
+      }
+      if (S._transition && !S._transition.availability) {
+        return;
+      }
+      if (this.round?.id === m.round || this.round && COMPARE_IDS(this.round.leader, from) <= 0) {
+        return;
+      }
+      this.cancel();
+      if (S._core?.resimulating) {
+        S._core.poll();
+      }
+      const ROUND2 = this.round = {
+        id: m.round,
+        leader: from,
+        participants: m.participants,
+        reason: m.reason,
+        transferTo: m.transferTo,
+        started: now,
+        votes: /* @__PURE__ */ new Map(),
+        staged: /* @__PURE__ */ new Map(),
+        decision: null,
+        replay: null
+      };
+      ROUND2.bootstrap = S._core ? S._exportBootstrap() : S._suspendedBootstrap;
+      const VOTE = {
+        ...this.summary(now),
+        hash: ROUND2.bootstrap?.hash ?? 0
+      };
+      ROUND2.sourceBaseTick = S.baseTick;
+      ROUND2.sourceEpoch = S.epoch;
+      ROUND2.original = SAVE_SNAPSHOT(S.adapter, new ByteBuffer()).slice();
+      if (ROUND2.reason === "all-resume" && VOTE.retainedBoundary && VOTE.tick === S.tick) {
+        if (!ROUND2.bootstrap || HASH_BYTES(ROUND2.original) !== VOTE.hash) {
+          throw new Error("availability retained boundary changed");
+        }
+        ROUND2.bootstrap = {
+          ...ROUND2.bootstrap,
+          checkpoint: {
+            tick: ROUND2.bootstrap.tick,
+            bytes: ROUND2.original.slice(),
+            hash: VOTE.hash
+          },
+          frames: []
+        };
+      }
+      this.send(ROUND2.participants, "vote", {
+        round: ROUND2.id,
+        vote: VOTE
+      });
+      S._event("availability-preparing", {
+        reason: ROUND2.reason,
+        deadlineMs: now + this.config.roundTimeoutMs
+      });
+      return;
+    }
+    const ROUND = this.round;
+    if (!ROUND || m.round !== ROUND.id || !ROUND.participants.includes(from)) {
+      return;
+    }
+    if (OP === "vote") {
+      const V = m.vote;
+      if (!AvailabilityRules.branchValid(V?.branch) || !Number.isSafeInteger(V.tick) || V.tick < 0 || !Number.isInteger(V.hash) || V.hash < 0 || V.hash > 4294967295 || !Number.isInteger(V.epoch) || V.epoch < 0 || V.epoch > 65534 || typeof V.eligible !== "boolean" || typeof V.pumping !== "boolean" || typeof V.recovering !== "boolean" || typeof V.retainedBoundary !== "boolean" || V.eligible && !V.pumping || !Array.isArray(V.activePlayers) || V.activePlayers.some((id) => !S.players.includes(id)) || !S.players.includes(V.coordinatorId)) {
+        throw new Error("invalid availability vote");
+      }
+      ROUND.votes.set(from, V);
+      return;
+    }
+    if (OP === "decision" && from === ROUND.leader && !S._transition) {
+      if (ROUND.votes.size !== ROUND.participants.length) {
+        ROUND.pendingDecision = m;
+        return;
+      }
+      const EXPECTED = this.choose(ROUND), D = m.decision;
+      if (!AvailabilityRules.equal(EXPECTED, Object.fromEntries(Object.keys(EXPECTED).map((k) => [k, D?.[k]]))) || D.branch !== ROUND.id || D.epoch !== Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1 || D.epoch > 65534) {
+        throw new Error("availability decision certificate");
+      }
+      ROUND.decision = D;
+      if (S.localPlayerId === D.donor) {
+        this.send(ROUND.participants, "checkpoint", {
+          round: ROUND.id,
+          bootstrap: ROUND.bootstrap,
+          baseTick: ROUND.sourceBaseTick,
+          sourceEpoch: ROUND.sourceEpoch
+        });
+      }
+      S._event("branch-selected", {
+        ...D,
+        reason: ROUND.reason,
+        discardedTick: S.tick
+      });
+      return;
+    }
+    if (OP === "checkpoint" && !ROUND.decision) {
+      ROUND.pendingCheckpoint = {
+        from,
+        message: m
+      };
+      return;
+    }
+    if (OP === "checkpoint" && from === ROUND.decision?.donor && !S._transition) {
+      const D = ROUND.decision;
+      if (m.bootstrap?.hash !== D.hash || m.baseTick + m.bootstrap?.tick !== D.tick || m.sourceEpoch !== ROUND.votes.get(from).epoch || !EQUAL_IDS(m.bootstrap.players, ROUND.votes.get(from).activePlayers)) {
+        throw new Error("availability checkpoint certificate");
+      }
+      S._transition = {
+        availability: true,
+        proposal: {
+          epoch: D.epoch,
+          oldPlayers: [...S.players],
+          players: [...S.players],
+          joined: [],
+          left: [],
+          activePlayers: D.activePlayers,
+          coordinatorId: D.coordinatorId,
+          reason: ROUND.reason,
+          branch: D.branch
+        },
+        participants: ROUND.participants,
+        target: D.tick,
+        startedAt: now,
+        applied: false,
+        boundaryLoaded: true,
+        commandSequences: S._bootstrapCommandSequences(m.bootstrap, S.players)
+      };
+      ROUND.replay = createBootstrapReplay({
+        adapter: S._adapter(m.baseTick, m.sourceEpoch),
+        bootstrap: m.bootstrap,
+        maxCatchupSteps: S.membership.maxCatchupSteps,
+        maxCatchupMs: S.membership.snapshotBudgetMs,
+        maxSnapshotBytes: S.profile.maxSnapshotBytes,
+        maxSuffixTicks: S._bootstrapSuffixLimit,
+        maxCommandBytes: S.profile.maxCommandBytes,
+        maxPendingCommands: S.profile.maxPendingCommands,
+        maxReplayBytes: S.membership.maxTransferBytes,
+        simulationVersion: S.simulationVersion,
+        inputSize: S.inputSize,
+        tickRate: S.profile.tickRate,
+        seed: S.seed
+      });
+      S._stats.bootstrapBytes += m.bootstrap.checkpoint.bytes.length;
+      return;
+    }
+    if (OP === "staged") {
+      if (!Number.isInteger(m.hash)) {
+        throw new Error("availability staged hash");
+      }
+      ROUND.staged.set(from, m.hash);
+      return;
+    }
+    if (OP === "commit" && from === ROUND.leader) {
+      if (ROUND.staged.size !== ROUND.participants.length || !S._transition?.applied) {
+        ROUND.pendingCommit = m;
+        return;
+      }
+      if ([...ROUND.staged.values()].some((hash) => hash !== m.hash) || S._transition.postHash !== m.hash) {
+        throw new Error("availability commit certificate");
+      }
+      const TR = S._transition;
+      if (ROUND.reason === "auto-transfer" || ROUND.participants.length === S.players.length) {
+        this.anchorId = TR.proposal.coordinatorId;
+      }
+      this.branch = TR.proposal.branch;
+      this.recovering = false;
+      this.tenureAt = now;
+      this.lastEvaluation = now;
+      this.retryAt = now + this.config.retryMs;
+      this.wireBranch = Uint8Array.from(this.branch.match(/../g), (hex) => parseInt(hex, 16));
+      this.requested = null;
+      if (ROUND.votes.get(S.localPlayerId).pumping) {
+        this.lastAdvance = now;
+      }
+      TR.discardCommands = ROUND.votes.get(S.localPlayerId).branch !== ROUND.votes.get(ROUND.decision.donor).branch || ROUND.votes.get(S.localPlayerId).tick === ROUND.decision.tick && ROUND.votes.get(S.localPlayerId).hash !== ROUND.decision.hash;
+      const PREVIOUS_COORDINATOR = S.coordinatorId;
+      this.round = null;
+      S._commit(TR);
+      if (S.coordinatorId !== PREVIOUS_COORDINATOR) {
+        S._event("coordinator-changed", {
+          previousCoordinatorId: PREVIOUS_COORDINATOR,
+          coordinatorId: S.coordinatorId,
+          reason: ROUND.reason
+        });
+      }
+      return;
+    }
+  }
+  installed(hash) {
+    this.send(this.round.participants, "staged", {
+      round: this.round.id,
+      hash
+    });
+  }
+  drain(now) {
+    const R = this.round;
+    if (R?.pendingDecision && R.votes.size === R.participants.length) {
+      const M = R.pendingDecision;
+      R.pendingDecision = null;
+      this.handle(R.leader, M, now);
+    }
+    if (R?.pendingCheckpoint && R.decision) {
+      const P = R.pendingCheckpoint;
+      R.pendingCheckpoint = null;
+      this.handle(P.from, P.message, now);
+    }
+    if (R?.pendingCommit && R.staged.size === R.participants.length && this.session._transition?.applied) {
+      const M = R.pendingCommit;
+      R.pendingCommit = null;
+      this.handle(R.leader, M, now);
+    }
+  }
+  cancel() {
+    this.round?.replay?.cancel();
+    const S = this.session, TR = S._transition;
+    if (TR?.availability) {
+      TR.stageJob?.cancel();
+      if (this.round?.original) {
+        S.adapter.load(this.round.original);
+      }
+      S._transition = null;
+    }
+    this.round = null;
+  }
+};
+
+// modules/rollback/room-session.js
+var RoomSessionRules = class {
+  static ordered(ids) {
+    return [...ids].sort(COMPARE_IDS);
+  }
+  static idValid(id) {
+    return typeof id === "string" && id.length > 0 && id.length <= 128;
+  }
+  /** A membership boundary composes fixed-roster sessions, never game worlds. */
+  static createRoomSession(options) {
+    return new RoomSession(options);
+  }
+};
+var CREATE_ROOM_SESSION = RoomSessionRules.createRoomSession;
+var ROOM_MAGIC = 827477316;
+var WIRE_HEADER = 24;
+var MAX_EPOCH = 65534;
+var BRANCH_MAGIC = 843205956;
+var BRANCH_HEADER = 36;
+var RoomSession = class {
+  constructor({
+    mode = "local",
+    room,
+    localPlayerId = room?.localPlayerId ?? "local",
+    sessionId = room?.sessionId ?? "local",
+    simulationVersion,
+    seed = 1,
+    inputSize,
+    profile = PROFILES.lockstep,
+    adapter,
+    membership = {},
+    clock = NOW_MS,
+    onEvent = () => {
+    },
+    availability = {},
+    roomOwnerId = room?.coordinatorId ?? localPlayerId,
+    localFastPath = false,
+    recordReplay = false
+  } = {}) {
+    if (!["local", "online"].includes(mode) || !RoomSessionRules.idValid(localPlayerId) || !RoomSessionRules.idValid(sessionId)) {
+      throw new TypeError("room session identity/mode");
+    }
+    if (typeof localFastPath !== "boolean" || typeof recordReplay !== "boolean") {
+      throw new TypeError("localFastPath/recordReplay");
+    }
+    INTEGER(inputSize, "inputSize", 1, 1024);
+    if (!RoomSessionRules.idValid(simulationVersion) || sessionId.length > 116) {
+      throw new TypeError("room simulationVersion/sessionId");
+    }
+    if (mode === "local" && room) {
+      throw new TypeError("local room cannot own online transport");
+    }
+    if (profile.mode && !["lockstep", "rollback"].includes(profile.mode)) {
+      throw new TypeError("session mode");
+    }
+    if (!adapter || ["step", "saveInto", "load", "validateSnapshot", "applyMembership"].some(
+      (k) => typeof adapter[k] !== "function"
+    )) {
+      throw new TypeError("room simulation adapter");
+    }
+    if (mode === "online" && (!room || typeof room.subscribe !== "function" || typeof room.connectMesh !== "function" || typeof room.setRoster !== "function")) {
+      throw new TypeError("dynamic room capability");
+    }
+    if (typeof clock !== "function" || typeof onEvent !== "function") {
+      throw new TypeError("room session capability");
+    }
+    this.mode = mode;
+    this.room = room;
+    this.localPlayerId = localPlayerId;
+    this.sessionId = sessionId;
+    this.simulationVersion = simulationVersion;
+    this.seed = seed;
+    this.inputSize = inputSize;
+    this.adapter = adapter;
+    this.clock = clock;
+    this.onEvent = onEvent;
+    this.membership = Object.freeze({
+      maxPlayers: 5,
+      transitionTimeoutMs: 15e3,
+      reconnectGraceMs: 1e4,
+      joinRetryMs: 500,
+      maxCatchupSteps: 4,
+      maxTransferBytes: 8 * 1024 * 1024,
+      maxControlMessagesPerPulse: 32,
+      snapshotBudgetMs: 8,
+      ...membership
+    });
+    for (const [K, V] of Object.entries(this.membership)) {
+      INTEGER(V, K, 1, 2147483647);
+    }
+    INTEGER(this.membership.maxCatchupSteps, "maxCatchupSteps", 1, 8192);
+    INTEGER(this.membership.maxPlayers, "maxPlayers", 1, 8);
+    INTEGER(this.membership.maxTransferBytes, "maxTransferBytes", CHUNK_SIZE, 128 * 1024 * 1024);
+    const SIMULATION_MODE = profile.mode ?? "lockstep";
+    if (localFastPath && (mode !== "local" || SIMULATION_MODE !== "lockstep")) {
+      throw new TypeError("localFastPath requires a local lockstep RoomSession");
+    }
+    const PROFILE = {
+      ...SIMULATION_MODE === "rollback" ? PROFILES.action : PROFILES.lockstep,
+      ...profile,
+      mode: SIMULATION_MODE,
+      adaptiveInputDelay: SIMULATION_MODE === "rollback" ? profile.adaptiveInputDelay ?? true : false
+    };
+    const INTERVAL = RESOLVE_SNAPSHOT_INTERVAL(PROFILE);
+    if (INTERVAL !== void 0) {
+      PROFILE.confirmedSnapshotIntervalTicks = INTERVAL;
+    }
+    this.profile = Object.freeze(PROFILE);
+    this.localFastPath = localFastPath;
+    this.availability = AVAILABILITY_CONFIG(availability);
+    if (localFastPath && this.availability.mode !== "strict") {
+      throw new TypeError("localFastPath requires strict availability");
+    }
+    if (recordReplay && this.availability.mode !== "strict") {
+      throw new TypeError("recordReplay requires strict availability");
+    }
+    this.recordReplay = recordReplay;
+    this._replaySegments = [];
+    if (!RoomSessionRules.idValid(roomOwnerId)) {
+      throw new TypeError("roomOwnerId");
+    }
+    this.roomOwnerId = roomOwnerId;
+    this.codec = createValueCodec({
+      maxBytes: this.membership.maxTransferBytes,
+      maxEntries: Math.min(this.membership.maxTransferBytes, 1e6),
+      maxDepth: 32
+    });
+    this.contract = HASH_BYTES(
+      this.codec.encode({
+        version: SIMULATION_MODE === "rollback" ? 3 : 2,
+        protocol: PROTOCOL_VERSION,
+        mode: this.profile.mode,
+        rollbackWindowTicks: this.profile.rollbackWindowTicks,
+        stateHistorySize: this.profile.stateHistorySize,
+        simulationVersion,
+        seed,
+        inputSize,
+        maxPlayers: this.membership.maxPlayers,
+        tickRate: this.profile.tickRate,
+        baseInputDelayTicks: this.profile.baseInputDelayTicks,
+        checksumInterval: this.profile.checksumInterval,
+        ...INTERVAL === void 0 ? {} : { confirmedSnapshotIntervalTicks: INTERVAL },
+        ...this.availability.mode === "available" ? {
+          availability: this.availability
+        } : {}
+      })
+    );
+    this.epoch = room?.epoch ?? 0;
+    this.baseTick = 0;
+    this.coordinatorId = room?.coordinatorId ?? localPlayerId;
+    this.players = Object.freeze(RoomSessionRules.ordered(mode === "online" ? room.players : [localPlayerId]));
+    this.activePlayers = this.players;
+    this._availability = this.availability.mode === "available" ? new Availability(this) : null;
+    this._retainedCommandSequences = Object.fromEntries(this.players.map((id) => [id, 0]));
+    this._suspendedCommands = null;
+    this.closed = false;
+    this._failure = null;
+    this._core = null;
+    this._transition = null;
+    this._links = /* @__PURE__ */ new Map();
+    this._retirePeers = /* @__PURE__ */ new Map();
+    this._admissionQueue = /* @__PURE__ */ new Map();
+    this._incoming = [];
+    this._incomingBytes = 0;
+    this._lastInput = new Uint8Array(inputSize);
+    this._pendingBeforeJoin = [];
+    this._messageSequence = 0;
+    this._joinSent = false;
+    this._startedAt = clock();
+    this._interruptedAt = null;
+    this._leavePromise = null;
+    this._leaveResolve = null;
+    this._leaveReject = null;
+    this._stats = {
+      transitions: 0,
+      bootstrapBytes: 0,
+      bootstrapTicks: 0,
+      rejectedMessages: 0,
+      sentControlBytes: 0,
+      receivedControlBytes: 0,
+      membershipPrepareMs: 0,
+      membershipCommitMs: 0,
+      bootstrapPrepareMs: 0,
+      bootstrapPulseMs: 0,
+      maxBoundaryTaskMs: 0,
+      boundaryLongTasks: 0
+    };
+    this._totals = {
+      snapshotSaves: 0,
+      serializedSnapshotBytes: 0,
+      stateHashComputations: 0,
+      hashedStateBytes: 0
+    };
+    if (mode === "local" || this.players.includes(localPlayerId) && !room?.resumed) {
+      this.adapter.applyMembership({
+        epoch: this.epoch,
+        tick: 0,
+        players: [...this.players],
+        joined: [...this.players],
+        left: [],
+        coordinatorId: this.coordinatorId,
+        reason: "initial"
+      });
+      this._startCore();
+    }
+    if (room) {
+      this._unsubscribeRoom = room.subscribe((event) => {
+        if (this.closed || this.failure) {
+          return;
+        }
+        if (event.type === "peer-connected") {
+          this._attach(event.peerId, event.transport);
+        }
+        if (event.type === "peer-disconnected") {
+          if (!this.players.includes(event.peerId) && !this._transition?.participants.includes(event.peerId)) {
+            const LINK = this._links.get(event.peerId);
+            LINK?.unsubscribe?.();
+            LINK?.detachCore?.();
+            this._links.delete(event.peerId);
+          }
+          this._event("peer-disconnected", {
+            peerId: event.peerId,
+            reason: event.reason
+          });
+        }
+        if (event.type === "room-failed") {
+          this._fail("transport-failed", {
+            reason: event.reason
+          });
+        }
+      });
+      for (const [ID, TRANSPORT] of room.transports) {
+        this._attach(ID, TRANSPORT);
+      }
+    }
+  }
+  get tick() {
+    return this.baseTick + (this._core?.tick ?? 0);
+  }
+  get confirmedTick() {
+    return this._core ? this.baseTick + Math.min(this._core.tick - 1, this._core.confirmedTick) : this.baseTick - 1;
+  }
+  // 예측이 빗나가면 해당 구간의 임시 저장본이 폐기되어 확정본 간격이 N보다 길 수 있다.
+  get _bootstrapSuffixLimit() {
+    return this.profile.mode === "rollback" ? this.profile.stateHistorySize : this.profile.checksumInterval;
+  }
+  get inputDelay() {
+    return this._core?.inputDelay ?? this.profile.baseInputDelayTicks;
+  }
+  /** Global tick metadata; command sequences retain their core-assigned values. */
+  get localInputState() {
+    const STATE = this._core?.localInputState;
+    if (!STATE) {
+      return null;
+    }
+    return {
+      ...STATE,
+      epoch: this.epoch,
+      baseTick: this.baseTick,
+      tick: this.tick,
+      confirmedTick: this.confirmedTick,
+      captures: STATE.captures.map((c) => ({
+        ...c,
+        captureTick: c.captureTick + this.baseTick,
+        executeTick: c.executeTick + this.baseTick,
+        commands: c.commands.map((command) => ({
+          ...command,
+          executeTick: command.executeTick + this.baseTick
+        }))
+      })),
+      capture: STATE.capture ? {
+        ...STATE.capture,
+        captureTick: STATE.capture.captureTick + this.baseTick,
+        executeTick: STATE.capture.executeTick + this.baseTick,
+        commands: STATE.capture.commands.map((c) => ({
+          ...c,
+          executeTick: c.executeTick + this.baseTick
+        }))
+      } : null
+    };
+  }
+  /** core가 없으면 null. 있으면 마지막 로컬 capture sequence(core마다 새로 셈). */
+  get localCaptureSequence() {
+    return this._core ? this._core.localCaptureSequence : null;
+  }
+  /** core의 readLocalCaptures 결과를 전역 tick으로 제자리에서 바꿉니다(항목은 호출마다 새 복사본). */
+  readLocalCaptures(afterSequence, out) {
+    out.length = 0;
+    if (!this._core) {
+      return out;
+    }
+    this._core.readLocalCaptures(afterSequence, out);
+    for (let i = 0; i < out.length; i++) {
+      const C = out[i];
+      C.captureTick += this.baseTick;
+      C.executeTick += this.baseTick;
+      for (let c = 0; c < C.commands.length; c++) {
+        C.commands[c].executeTick += this.baseTick;
+      }
+    }
+    return out;
+  }
+  get failure() {
+    return this._failure ?? this._core?.failure;
+  }
+  get ready() {
+    return !this.closed && !this.failure && !this._availability?.round && !this._availability?.recovering && this._availability?.requested !== "state-mismatch" && !this._transition && !!this._core?.ready;
+  }
+  get resimulating() {
+    return !!this._availability?.round || this._transition?.proposal.reason === "reconnect" || !!this._transition?.replay || !!this._core?.resimulating;
+  }
+  get pace() {
+    return this._core?.pace ?? 1;
+  }
+  get status() {
+    if (this.closed) {
+      return "closed";
+    }
+    if (this.failure) {
+      return "failed";
+    }
+    if (this._availability?.round || this._availability?.recovering || this._availability?.requested === "state-mismatch") {
+      return "resynchronizing";
+    }
+    if (!this.activePlayers.includes(this.localPlayerId) && this.players.includes(this.localPlayerId)) {
+      return "suspended";
+    }
+    if (this._transition?.replay) {
+      return "catching-up";
+    }
+    if (this._transition) {
+      return "membership";
+    }
+    return this._core?.status ?? "joining";
+  }
+  get metrics() {
+    const CORE = this._core?.metrics ?? {};
+    const SUMS = Object.fromEntries(Object.entries(this._totals).map(([k, v]) => [k, v + (CORE[k] ?? 0)]));
+    return {
+      ...CORE,
+      ...SUMS,
+      ...this._stats,
+      ...this._availability?.metrics,
+      tick: this.tick,
+      confirmedTick: this.confirmedTick,
+      epoch: this.epoch,
+      pendingAdmissions: this._admissionQueue.size,
+      controlIncomingBytes: this._incomingBytes,
+      controlQueuedBytes: [...this._links.values()].reduce((n, l) => n + l.queuedBytes, 0),
+      controlReceivingBytes: [...this._links.values()].reduce((n, l) => n + (l.incoming?.bytes.length ?? 0), 0)
+    };
+  }
+  getPeerState(id) {
+    return this._core?.getPeerState(id);
+  }
+  /** `throughTick`(전역 tick)이 있으면 그 경계 뒤에 확정된 틱은 이 세대 구간에 넣지 않습니다. */
+  _replaySegment(throughTick = null) {
+    return {
+      ...throughTick === null ? this._core.exportReplay() : this._core._exportReplay(throughTick - this.baseTick),
+      baseTick: this.baseTick,
+      membershipEpoch: this.epoch
+    };
+  }
+  exportReplay() {
+    if (!this.recordReplay) {
+      throw new Error("replay requires recordReplay");
+    }
+    if (this.resimulating) {
+      throw new Error("finish rollback before exporting replay");
+    }
+    return {
+      seed: this.seed,
+      players: [...this.players],
+      segments: [...this._replaySegments, ...this._core ? [this._replaySegment()] : []]
+    };
+  }
+  getStateHash(tick = this.tick) {
+    return this.resimulating ? void 0 : this._core?.getStateHash(tick - this.baseTick);
+  }
+  _event(type, detail = {}) {
+    try {
+      this.onEvent({
+        type,
+        tick: this.tick,
+        epoch: this.epoch,
+        ...detail
+      });
+    } catch {
+    }
+  }
+  _fail(type, detail = {}) {
+    if (this.closed || this._failure) {
+      return;
+    }
+    this._failure = Object.freeze({
+      type,
+      ...detail
+    });
+    try {
+      this._availability?.cancel();
+    } catch (error) {
+      this._failure = Object.freeze({
+        type,
+        ...detail,
+        restoreError: error.message
+      });
+    }
+    try {
+      this._transition?.replay?.cancel();
+    } catch {
+    }
+    try {
+      this._transition?.stageJob?.cancel();
+    } catch {
+    }
+    if (this._transition) {
+      this._transition.preparedState = null;
+      this._transition.stageJob = null;
+    }
+    this._leaveReject?.(new Error(type));
+    this._leaveResolve = this._leaveReject = null;
+    this._unsubscribeRoom?.();
+    for (const LINK of this._links.values()) {
+      LINK.unsubscribe?.();
+      LINK.detachCore?.();
+    }
+    this._links.clear();
+    this._incoming.length = 0;
+    this._incomingBytes = 0;
+    this.room?.close();
+    this._event(type, detail);
+  }
+  _adapter(baseTick = this.baseTick, epoch = this.epoch) {
+    const A = this.adapter;
+    const CONTEXT_AT = (context = {}) => ({
+      ...context,
+      tick: (context.tick ?? 0) + baseTick,
+      membershipEpoch: epoch,
+      ...this._availability ? {
+        players: [...this.players],
+        activePlayers: context.players ?? [...this.activePlayers]
+      } : {}
+    });
+    return {
+      saveInto: (out) => A.saveInto(out),
+      load: (data, context) => context ? A.load(data, context) : A.load(data),
+      ...typeof A.saveJob === "function" ? {
+        saveJob: () => A.saveJob()
+      } : {},
+      ...typeof A.prepareSnapshotJob === "function" && typeof A.loadPreparedSnapshot === "function" ? {
+        prepareSnapshotJob: (data, context) => A.prepareSnapshotJob(data, CONTEXT_AT(context)),
+        loadPreparedSnapshot: (prepared, context) => A.loadPreparedSnapshot(prepared, CONTEXT_AT(context))
+      } : {},
+      ...typeof A.prepareSnapshot === "function" && typeof A.loadPreparedSnapshot === "function" ? {
+        prepareSnapshot: (data, context) => A.prepareSnapshot(data, CONTEXT_AT(context)),
+        loadPreparedSnapshot: (prepared, context) => A.loadPreparedSnapshot(prepared, CONTEXT_AT(context))
+      } : {},
+      validateSnapshot: (data, context = {}) => A.validateSnapshot(data, CONTEXT_AT(context)),
+      step: (context) => {
+        context.tick += baseTick;
+        context.membershipEpoch = epoch;
+        for (const FRAME of context.inputs) {
+          for (const COMMAND of FRAME.commands) {
+            COMMAND.executeTick += baseTick;
+            if (COMMAND.executeTick !== context.tick) {
+              throw new Error("reserved command execution tick");
+            }
+          }
+        }
+        const START = this._availability ? NOW_MS() : 0;
+        try {
+          return A.step(context);
+        } finally {
+          if (this._availability && !context.resimulating) {
+            this._availability.measureStep(Math.max(0, NOW_MS() - START));
+          }
+        }
+      }
+    };
+  }
+  _exportBootstrap(options) {
+    const BOOTSTRAP = this._core.exportConfirmedBootstrap(options);
+    return {
+      ...BOOTSTRAP,
+      roomCommandSequences: {
+        ...this._retainedCommandSequences,
+        ...BOOTSTRAP.commandSequences
+      }
+    };
+  }
+  _bootstrapCommandSequences(bootstrap, players) {
+    const SEQUENCES = bootstrap.roomCommandSequences;
+    if (!SEQUENCES || Object.keys(SEQUENCES).length !== players.length || players.some((id) => !Object.hasOwn(SEQUENCES, id))) {
+      throw new Error("room command sequence roster");
+    }
+    for (const ID of players) {
+      INTEGER(SEQUENCES[ID], "room command sequence");
+    }
+    for (const ID of bootstrap.players) {
+      if (SEQUENCES[ID] !== bootstrap.commandSequences[ID]) {
+        throw new Error("room command sequence baseline");
+      }
+    }
+    return SEQUENCES;
+  }
+  _startCore(commandState, commandSequences, boundary) {
+    if (commandState) {
+      const OFFSET = (commandState.tickOffset ?? 0) - this.baseTick;
+      commandState = {
+        ...commandState,
+        sealedThrough: Math.max(-1, (commandState.sealedThrough ?? -1) + OFFSET),
+        commands: commandState.commands.map((c) => ({
+          ...c,
+          executeTick: c.executeTick + OFFSET
+        })),
+        inputs: (commandState.inputs ?? []).filter((f) => f.tick + OFFSET >= 0).map((f) => ({
+          ...f,
+          tick: f.tick + OFFSET
+        })),
+        tickOffset: 0
+      };
+      if (commandState.commands.some((c) => c.executeTick < 0)) {
+        throw new Error("reserved command precedes accepted boundary; resynchronization required");
+      }
+    }
+    const OPTIONS = {
+      players: [...this.activePlayers],
+      localPlayerId: this.localPlayerId,
+      authorityPlayerId: this.coordinatorId,
+      sessionId: this.sessionId + ":" + this.epoch,
+      simulationVersion: this.simulationVersion,
+      seed: this.seed,
+      inputSize: this.inputSize,
+      profile: this.profile,
+      snapshotTickOffset: this.baseTick,
+      adapter: this._adapter(),
+      localCommandState: commandState,
+      initialCommandSequences: commandSequences ? Object.fromEntries(this.activePlayers.map((id) => [id, commandSequences[id] ?? 0])) : void 0,
+      clock: this.clock,
+      recordReplay: this.recordReplay,
+      onEvent: (event) => {
+        if (event.type !== "closed") {
+          this._event(event.type, {
+            ...event,
+            tick: event.tick + this.baseTick,
+            ...event.schedule ? {
+              schedule: {
+                ...event.schedule,
+                baseTick: this.baseTick
+              }
+            } : {},
+            ...Array.isArray(event.commands) ? {
+              commands: event.commands.map((c) => ({
+                ...c,
+                executeTick: c.executeTick + this.baseTick
+              }))
+            } : {},
+            ...Number.isSafeInteger(event.executeTick) ? {
+              executeTick: event.executeTick + this.baseTick
+            } : {},
+            ...["rollback", "recovered", "reconciled"].includes(event.type) ? {
+              from: event.from + this.baseTick,
+              target: event.target + this.baseTick,
+              ...event.restoredFrom === void 0 ? {} : { restoredFrom: event.restoredFrom + this.baseTick }
+            } : {}
+          });
+        }
+      }
+    };
+    if (this.localFastPath && boundary) {
+      throw new Error("local fast path cannot install a recovery boundary");
+    }
+    this._core = boundary ? CREATE_SESSION_FROM_BOUNDARY(OPTIONS, boundary.bytes, boundary.hash) : this.localFastPath ? CREATE_LOCAL_FAST_PATH_SESSION(OPTIONS) : CREATE_SESSION(OPTIONS);
+    this._core._setWireTag(this.epoch + 1);
+    if (this._availability) {
+      this._core._delegateRoomRecovery(() => {
+        this._availability.requested = "state-mismatch";
+      });
+    }
+    this.profile = this._core.profile;
+    for (const [ID, LINK] of this._links) {
+      this._attachCore(ID, LINK);
+    }
+    for (const PAYLOAD of this._pendingBeforeJoin.splice(0)) {
+      this._core.queueCommand(PAYLOAD);
+    }
+  }
+  _attachCore(id, link) {
+    link.detachCore?.();
+    link.detachCore = null;
+    if (!this._core || !this.activePlayers.includes(id) || id === this.localPlayerId) {
+      return;
+    }
+    const EPOCH = this.epoch, SESSION = this;
+    link.detachCore = this._core.attachTransport(id, {
+      get state() {
+        return link.transport.state ?? "open";
+      },
+      send(data) {
+        if (SESSION.closed || EPOCH !== SESSION.epoch) {
+          return false;
+        }
+        const OUT = data;
+        if (!SESSION._availability) {
+          return link.transport.send(OUT);
+        }
+        const CAPACITY = CHUNK_SIZE - BRANCH_HEADER, FRAGMENTED = OUT.length > CAPACITY;
+        for (let offset = 0; offset < OUT.length; offset += CAPACITY) {
+          const PART = OUT.subarray(offset, offset + CAPACITY), ENVELOPE = new Uint8Array(PART.length + BRANCH_HEADER), VIEW = new DataView(ENVELOPE.buffer);
+          VIEW.setUint32(0, BRANCH_MAGIC, true);
+          ENVELOPE[4] = 1;
+          ENVELOPE[5] = FRAGMENTED ? 1 : OUT[5];
+          VIEW.setUint32(8, new DataView(OUT.buffer, OUT.byteOffset).getUint32(8, true), true);
+          VIEW.setUint32(12, offset, true);
+          VIEW.setUint32(16, OUT.length, true);
+          ENVELOPE.set(SESSION._availability.wireBranch, 20);
+          ENVELOPE.set(PART, BRANCH_HEADER);
+          if (link.transport.send(ENVELOPE) === false) {
+            return false;
+          }
+        }
+        return true;
+      },
+      subscribe(fn) {
+        link.coreReceive = fn;
+        return () => {
+          if (link.coreReceive === fn) {
+            link.coreReceive = null;
+          }
+        };
+      },
+      subscribeStatus(fn) {
+        return link.transport.subscribeStatus?.(fn) ?? (() => {
+        });
+      }
+    });
+    for (const PACKET of link.future.splice(0)) {
+      this._receiveWire(id, link, PACKET);
+    }
+  }
+  _attach(id, transport) {
+    if (!RoomSessionRules.idValid(id) || id === this.localPlayerId || !transport?.send || !transport.subscribe) {
+      return;
+    }
+    const OLD = this._links.get(id);
+    if (OLD?.transport === transport) {
+      return;
+    }
+    OLD?.unsubscribe?.();
+    OLD?.detachCore?.();
+    const LINK = {
+      transport,
+      queue: [],
+      queuedBytes: 0,
+      incoming: null,
+      coreReceive: null,
+      future: [],
+      detachCore: null,
+      lastControlSerial: 0
+    };
+    this._links.set(id, LINK);
+    LINK.unsubscribe = transport.subscribe((data) => {
+      if (!this.closed && this._links.get(id) === LINK) {
+        this._receiveWire(id, LINK, data);
+      }
+    });
+    this._attachCore(id, LINK);
+    if (!this._core && id === this.coordinatorId) {
+      this._joinSent = false;
+    }
+  }
+  _boundaryFrozen() {
+    if (this._availability?.round || this._availability?.recovering || this._availability?.requested === "state-mismatch") {
+      return true;
+    }
+    const TR = this._transition;
+    return !!TR && (TR.proposal.reason === "reconnect" || !!TR.stageJob || !!TR.preparedState || TR.applied || !!TR.replay);
+  }
+  _receiveWire(id, link, raw) {
+    try {
+      let data = BYTES(raw);
+      if (this._availability && data.length >= BRANCH_HEADER && new DataView(data.buffer, data.byteOffset).getUint32(0, true) === BRANCH_MAGIC) {
+        if (data.length > CHUNK_SIZE || data[4] !== 1 || this._availability.wireBranch.some((n, i) => data[20 + i] !== n)) {
+          return;
+        }
+        const ENVELOPE = new DataView(data.buffer, data.byteOffset), SERIAL2 = ENVELOPE.getUint32(8, true), OFFSET2 = ENVELOPE.getUint32(12, true), TOTAL2 = ENVELOPE.getUint32(16, true);
+        const PART = data.subarray(BRANCH_HEADER);
+        if (!TOTAL2 || TOTAL2 > CHUNK_SIZE || OFFSET2 + PART.length > TOTAL2) {
+          throw new Error("branch wire capacity");
+        }
+        if (!OFFSET2 && TOTAL2 === PART.length) {
+          data = PART;
+        } else {
+          if (!OFFSET2) {
+            link.branchIncoming = {
+              serial: SERIAL2,
+              bytes: new Uint8Array(TOTAL2),
+              offset: 0,
+              at: this.clock()
+            };
+          }
+          const PENDING = link.branchIncoming;
+          if (!PENDING || PENDING.serial !== SERIAL2 || PENDING.bytes.length !== TOTAL2 || OFFSET2 !== PENDING.offset) {
+            return;
+          }
+          PENDING.bytes.set(PART, OFFSET2);
+          PENDING.offset += PART.length;
+          if (PENDING.offset !== TOTAL2) {
+            return;
+          }
+          data = PENDING.bytes;
+          link.branchIncoming = null;
+        }
+      } else if (this._availability && data.length >= 4 && new DataView(data.buffer, data.byteOffset).getUint32(0, true) === MAGIC) {
+        return;
+      }
+      if (data.length < 12 || data.length > CHUNK_SIZE) {
+        throw new Error("room wire size");
+      }
+      const VIEW = new DataView(data.buffer, data.byteOffset, data.length), MAGIC_LOCAL = VIEW.getUint32(0, true);
+      if (MAGIC_LOCAL === MAGIC) {
+        if (this._availability?.polled && this.clock() - this._availability.lastPoll > this.availability.resumeGapMs) {
+          this._availability.recovering = true;
+          this._availability.requested = "resume";
+        }
+        const EPOCH = VIEW.getUint16(6, true) - 1;
+        if (EPOCH === this.epoch && link.coreReceive && !this._boundaryFrozen()) {
+          link.coreReceive(data);
+        } else if (EPOCH === this.epoch + 1 && this._transition && link.future.length < 64) {
+          link.future.push(data.slice());
+        }
+        return;
+      }
+      if (MAGIC_LOCAL !== ROOM_MAGIC || data.length < WIRE_HEADER || data[4] !== 1 || data[5] !== 0) {
+        throw new Error("room wire protocol");
+      }
+      const SERIAL = VIEW.getUint32(8, true), TOTAL = VIEW.getUint32(12, true), OFFSET = VIEW.getUint32(16, true), DIGEST = VIEW.getUint32(20, true);
+      if (this._availability && SERIAL <= link.lastControlSerial) {
+        return;
+      }
+      if (!TOTAL || TOTAL > this.membership.maxTransferBytes || OFFSET + data.length - WIRE_HEADER > TOTAL) {
+        throw new Error("room wire capacity");
+      }
+      if (OFFSET === 0) {
+        if (this._availability && SERIAL <= link.lastControlSerial) {
+          return;
+        }
+        if (link.incoming) {
+          throw new Error("overlapping room transfer");
+        }
+        link.incoming = {
+          serial: SERIAL,
+          bytes: new Uint8Array(TOTAL),
+          offset: 0,
+          digest: DIGEST,
+          startedAt: this.clock()
+        };
+      }
+      const INCOMING = link.incoming;
+      if (!INCOMING || INCOMING.serial !== SERIAL || INCOMING.offset !== OFFSET || INCOMING.digest !== DIGEST || INCOMING.bytes.length !== TOTAL) {
+        throw new Error("room wire order");
+      }
+      INCOMING.bytes.set(data.subarray(WIRE_HEADER), OFFSET);
+      INCOMING.offset += data.length - WIRE_HEADER;
+      this._stats.receivedControlBytes += data.length;
+      if (INCOMING.offset === TOTAL) {
+        link.incoming = null;
+        if (HASH_BYTES(INCOMING.bytes) !== DIGEST) {
+          throw new Error("room wire digest");
+        }
+        link.lastControlSerial = SERIAL;
+        const VALUE = this.codec.decode(INCOMING.bytes);
+        if (this._availability && VALUE?.op === "availability-activity") {
+          const PREVIOUS = this._incoming.findIndex((m) => m.from === id && m.value?.op === VALUE.op);
+          if (PREVIOUS >= 0) {
+            this._incomingBytes -= this._incoming[PREVIOUS].size;
+            this._incoming.splice(PREVIOUS, 1);
+          }
+        }
+        if (this._incoming.length >= 128 || this._incomingBytes + TOTAL > this.membership.maxTransferBytes * 2) {
+          throw new Error("room control backlog");
+        }
+        this._incoming.push({
+          from: id,
+          value: VALUE,
+          size: TOTAL
+        });
+        this._incomingBytes += TOTAL;
+      }
+    } catch (error) {
+      link.incoming = null;
+      this._stats.rejectedMessages++;
+      if (this.players.includes(id)) {
+        this._fail("room-protocol-error", {
+          peerId: id,
+          reason: error.message
+        });
+      }
+    }
+  }
+  _send(to, op, detail = {}) {
+    if (to === this.localPlayerId) {
+      this._incoming.push({
+        from: to,
+        value: {
+          op,
+          sessionId: this.sessionId,
+          contract: this.contract,
+          ...detail
+        }
+      });
+      return;
+    }
+    const LINK = this._links.get(to);
+    if (!LINK) {
+      throw new Error("room peer unavailable: " + to);
+    }
+    const BODY = this.codec.encode({
+      op,
+      sessionId: this.sessionId,
+      contract: this.contract,
+      ...detail
+    });
+    const CHUNKS = Math.ceil(BODY.length / (CHUNK_SIZE - WIRE_HEADER)), BUDGET = BODY.length + CHUNKS * WIRE_HEADER;
+    if (LINK.queuedBytes + BUDGET > this.membership.maxTransferBytes * 2) {
+      throw new Error("room send queue capacity");
+    }
+    const SERIAL = ++this._messageSequence >>> 0, DIGEST = HASH_BYTES(BODY);
+    for (let offset = 0; offset < BODY.length; offset += CHUNK_SIZE - WIRE_HEADER) {
+      const SLICE = BODY.subarray(offset, offset + CHUNK_SIZE - WIRE_HEADER), PACKET = new Uint8Array(WIRE_HEADER + SLICE.length), VIEW = new DataView(PACKET.buffer);
+      VIEW.setUint32(0, ROOM_MAGIC, true);
+      PACKET[4] = 1;
+      VIEW.setUint32(8, SERIAL, true);
+      VIEW.setUint32(12, BODY.length, true);
+      VIEW.setUint32(16, offset, true);
+      VIEW.setUint32(20, DIGEST, true);
+      PACKET.set(SLICE, WIRE_HEADER);
+      LINK.queue.push(PACKET);
+      LINK.queuedBytes += PACKET.length;
+    }
+  }
+  _broadcast(ids, op, detail = {}) {
+    for (const ID of ids) {
+      this._send(ID, op, detail);
+    }
+  }
+  _flush() {
+    for (const LINK of this._links.values()) {
+      let count = 0;
+      while (LINK.queue.length && count++ < 16) {
+        const DATA = LINK.queue[0];
+        if (LINK.transport.send(DATA) === false) {
+          break;
+        }
+        LINK.queue.shift();
+        LINK.queuedBytes -= DATA.length;
+        this._stats.sentControlBytes += DATA.length;
+      }
+    }
+  }
+  _proposal(joined, left, reason, resumingId = null) {
+    if (this._transition || this._availability?.round || this.localPlayerId !== this.coordinatorId) {
+      throw new Error("membership coordinator busy");
+    }
+    if (left.includes(this.localPlayerId)) {
+      for (const ID of this._admissionQueue.keys()) {
+        this._send(ID, "reject", {
+          reason: "coordinator-changing"
+        });
+      }
+      this._admissionQueue.clear();
+    }
+    if (this.epoch >= MAX_EPOCH) {
+      throw new Error("room epoch exhausted");
+    }
+    const PLAYERS = RoomSessionRules.ordered([...this.players.filter((id) => !left.includes(id)), ...joined]);
+    if (!PLAYERS.length) {
+      this.close();
+      return;
+    }
+    if (PLAYERS.length > this.membership.maxPlayers || new Set(PLAYERS).size !== PLAYERS.length) {
+      throw new Error("room capacity");
+    }
+    const PROPOSAL = {
+      epoch: this.epoch + 1,
+      oldPlayers: [...this.players],
+      players: PLAYERS,
+      joined,
+      left,
+      reason,
+      resumingId,
+      coordinatorId: PLAYERS.includes(this.coordinatorId) ? this.coordinatorId : PLAYERS[0]
+    };
+    for (const ID of joined) {
+      this._send(ID, "welcome", {
+        epoch: this.epoch,
+        players: [...this.players]
+      });
+    }
+    this._acceptProposal(this.localPlayerId, PROPOSAL);
+    const TR = this._transition;
+    Promise.resolve(this.room?.connectMesh(TR.participants)).then(() => {
+      if (this.closed || this.failure || this._transition !== TR) {
+        return;
+      }
+      for (const [ID, TRANSPORT] of this.room?.transports ?? []) {
+        this._attach(ID, TRANSPORT);
+      }
+      this._broadcast(
+        TR.participants.filter((id) => id !== this.localPlayerId),
+        "propose",
+        {
+          proposal: PROPOSAL
+        }
+      );
+    }).catch(
+      (error) => this._fail("membership-connect-failed", {
+        reason: error.message
+      })
+    );
+  }
+  _acceptProposal(from, proposal) {
+    if (from !== this.coordinatorId || this._transition || !proposal || proposal.epoch !== this.epoch + 1 || proposal.epoch > MAX_EPOCH) {
+      throw new Error("membership proposal authority/epoch");
+    }
+    if (!Array.isArray(proposal.oldPlayers) || !Array.isArray(proposal.players) || !Array.isArray(proposal.joined) || !Array.isArray(proposal.left)) {
+      throw new Error("membership roster shape");
+    }
+    if (!["join", "leave", "reconnect"].includes(proposal.reason) || proposal.reason === "reconnect" && (!proposal.oldPlayers.includes(proposal.resumingId) || proposal.joined.length || proposal.left.length)) {
+      throw new Error("membership reason");
+    }
+    if (!EQUAL_IDS(proposal.oldPlayers, this.players) || !EQUAL_IDS(RoomSessionRules.ordered(proposal.players), proposal.players) || !proposal.players.length || proposal.players.length > this.membership.maxPlayers || new Set(proposal.players).size !== proposal.players.length || proposal.players.some((id) => !RoomSessionRules.idValid(id)) || !proposal.players.includes(proposal.coordinatorId) || !EQUAL_IDS(
+      RoomSessionRules.ordered([
+        ...proposal.oldPlayers.filter((id) => !proposal.left.includes(id)),
+        ...proposal.joined
+      ]),
+      proposal.players
+    ) || proposal.joined.some((id) => proposal.oldPlayers.includes(id)) || proposal.left.some((id) => !proposal.oldPlayers.includes(id))) {
+      throw new Error("membership roster mismatch");
+    }
+    proposal = Object.freeze({
+      ...proposal,
+      oldPlayers: Object.freeze([...proposal.oldPlayers]),
+      players: Object.freeze([...proposal.players]),
+      joined: Object.freeze([...proposal.joined]),
+      left: Object.freeze([...proposal.left])
+    });
+    const PARTICIPANTS = RoomSessionRules.ordered([.../* @__PURE__ */ new Set([...proposal.oldPlayers, ...proposal.joined])]);
+    if (!PARTICIPANTS.includes(this.localPlayerId)) {
+      throw new Error("membership local participant");
+    }
+    const TR = this._transition = {
+      proposal,
+      participants: PARTICIPANTS,
+      startedAt: this.clock(),
+      prepared: /* @__PURE__ */ new Map(),
+      reached: /* @__PURE__ */ new Map(),
+      installed: /* @__PURE__ */ new Map(),
+      target: null,
+      reachedSent: false,
+      installSent: false,
+      applied: false,
+      replay: null,
+      commitSent: false,
+      committed: /* @__PURE__ */ new Set()
+    };
+    this._event("membership-preparing", {
+      proposal
+    });
+    Promise.resolve(this.room?.connectMesh(PARTICIPANTS)).then(() => {
+      if (this.closed || this.failure || this._transition !== TR) {
+        return;
+      }
+      for (const [ID, TRANSPORT] of this.room?.transports ?? []) {
+        this._attach(ID, TRANSPORT);
+      }
+      if (this._core?.resimulating) {
+        this._core.poll();
+      }
+      this._send(from, "prepared", {
+        epoch: proposal.epoch,
+        tick: this._core ? this.confirmedTick + 1 : -1
+      });
+    }).catch(
+      (error) => this._fail("membership-connect-failed", {
+        reason: error.message
+      })
+    );
+  }
+  _handle(from, m) {
+    if (this._availability && m?.op?.startsWith("availability-") && m.sessionId === this.sessionId && m.contract === this.contract) {
+      if (this._transition && !this._transition.availability) {
+        return;
+      }
+      this._availability.handle(from, m, this.clock());
+      return;
+    }
+    const PARTICIPANT = this.players.includes(from) || this._transition?.participants.includes(from);
+    if (!PARTICIPANT && m?.op !== "join") {
+      this._stats.rejectedMessages++;
+      return;
+    }
+    if ([
+      "propose",
+      "barrier",
+      "install",
+      "bootstrap",
+      "resume-install",
+      "commit",
+      "reject",
+      "leave-busy",
+      "welcome"
+    ].includes(m?.op) && from !== this.coordinatorId) {
+      this._stats.rejectedMessages++;
+      return;
+    }
+    if (!m || m.sessionId !== this.sessionId || m.contract !== this.contract) {
+      this._stats.rejectedMessages++;
+      if (m?.op === "join") {
+        this._send(from, "reject", {
+          reason: "incompatible-session"
+        });
+      }
+      return;
+    }
+    if (m.op === "welcome" && from === this.coordinatorId && !this._core && !this.room?.resumed && !this._transition) {
+      if (!Number.isInteger(m.epoch) || m.epoch < this.epoch || m.epoch > MAX_EPOCH || !Array.isArray(m.players) || m.players.length < 1 || m.players.length >= this.membership.maxPlayers || m.players.includes(this.localPlayerId) || !m.players.includes(from) || m.players.some((id) => !RoomSessionRules.idValid(id)) || new Set(m.players).size !== m.players.length || !EQUAL_IDS(RoomSessionRules.ordered(m.players), m.players)) {
+        return;
+      }
+      this.epoch = m.epoch;
+      this.players = Object.freeze([...m.players]);
+      this.activePlayers = this.players;
+      this.room?.setRoster({
+        epoch: this.epoch,
+        players: [...this.players],
+        coordinatorId: this.coordinatorId
+      });
+      return;
+    }
+    if (m.op === "retire" && this._departing && from === this.coordinatorId && m.epoch === this.epoch) {
+      this._retireApproved = true;
+      return;
+    }
+    if (m.op === "reject" && from === this.coordinatorId && !this._core) {
+      this._fail("join-rejected", {
+        reason: m.reason
+      });
+      return;
+    }
+    if (m.op === "join" && this.localPlayerId === this.coordinatorId) {
+      if (this.players.includes(from)) {
+        if (m.resume === true && !this._transition) {
+          this._proposal([], [], "reconnect", from);
+        }
+        return;
+      }
+      if (this._transition?.participants.includes(from)) {
+        return;
+      }
+      if (this._availability && this.activePlayers.length !== this.players.length) {
+        this._send(from, "reject", {
+          reason: "suspended-members"
+        });
+        return;
+      }
+      if (this._admissionQueue.has(from)) {
+        return;
+      }
+      const EXPECTED_COUNT = this._transition?.proposal.players.length ?? this.players.length;
+      if (EXPECTED_COUNT + this._admissionQueue.size >= this.membership.maxPlayers) {
+        this._send(from, "reject", {
+          reason: "room-full"
+        });
+        return;
+      }
+      this._admissionQueue.set(from, this.clock());
+      return;
+    }
+    if (m.op === "leave-request" && this.localPlayerId === this.coordinatorId && this.players.includes(from)) {
+      if (!this._transition && !this._availability?.round) {
+        this._proposal([], [from], "leave");
+      } else {
+        this._send(from, "leave-busy");
+      }
+      return;
+    }
+    if (m.op === "leave-busy" && from === this.coordinatorId) {
+      this._leaveReject?.(new Error("membership busy"));
+      this._leavePromise = this._leaveResolve = this._leaveReject = null;
+      return;
+    }
+    if (m.op === "propose") {
+      this._acceptProposal(from, m.proposal);
+      return;
+    }
+    const TR = this._transition;
+    if (!TR || m.epoch !== TR.proposal.epoch || !TR.participants.includes(from)) {
+      return;
+    }
+    const LEADER = this.coordinatorId === this.localPlayerId;
+    if (m.op === "prepared" && LEADER) {
+      if (!Number.isSafeInteger(m.tick) || m.tick > 2147483646 || (TR.proposal.oldPlayers.includes(from) && TR.proposal.resumingId !== from ? m.tick < this.baseTick : m.tick !== -1)) {
+        throw new Error("membership prepared tick");
+      }
+      TR.prepared.set(from, m.tick);
+      if (TR.prepared.size === TR.participants.length && TR.target === null) {
+        const TARGET = Math.max(...TR.prepared.values()), MINIMUM = Math.min(...[...TR.prepared.values()].filter((tick) => tick >= 0));
+        const MARGIN = this.profile.mode === "rollback" ? 1 : this.profile.checksumInterval;
+        if (TARGET - MINIMUM > this.profile.stateHistorySize - MARGIN) {
+          throw new Error("resume boundary exceeds retained history");
+        }
+        const DONOR = [...TR.prepared].filter(([, tick]) => tick === TARGET).map(([id]) => id).sort(COMPARE_IDS)[0];
+        this._broadcast(TR.participants, "barrier", {
+          epoch: m.epoch,
+          tick: TARGET,
+          minimum: MINIMUM,
+          donor: DONOR
+        });
+      }
+    } else if (m.op === "barrier" && from === this.coordinatorId && TR.target === null) {
+      if (!Number.isSafeInteger(m.tick) || m.tick > 2147483646 || m.tick < this.baseTick || this._core && Math.abs(m.tick - this.tick) > this.profile.stateHistorySize - 1) {
+        throw new Error("membership barrier window");
+      }
+      TR.target = m.tick;
+      if (TR.proposal.reason === "reconnect") {
+        TR.donor = m.donor;
+        if (!TR.proposal.oldPlayers.includes(TR.donor) || TR.donor === TR.proposal.resumingId) {
+          throw new Error("invalid resume donor");
+        }
+        if (this.localPlayerId === TR.donor) {
+          this._send(this.coordinatorId, "resume-source", {
+            epoch: m.epoch,
+            baseTick: this.baseTick,
+            bootstrap: this._exportBootstrap({
+              tick: TR.target - this.baseTick,
+              checkpointAtOrBefore: m.minimum - this.baseTick
+            })
+          });
+        }
+      }
+    } else if (m.op === "reached" && LEADER && TR.proposal.oldPlayers.includes(from)) {
+      if (m.tick !== TR.target || !Number.isInteger(m.hash)) {
+        throw new Error("membership checkpoint boundary");
+      }
+      TR.reached.set(from, m.hash);
+      if (TR.reached.size === TR.proposal.oldPlayers.length && !TR.installSent) {
+        if (new Set(TR.reached.values()).size !== 1) {
+          throw new Error("membership checkpoint mismatch");
+        }
+        TR.installSent = true;
+        const BOOTSTRAP = TR.proposal.joined.length ? this._exportBootstrap({
+          tick: TR.target - this.baseTick
+        }) : null;
+        for (const ID of TR.participants) {
+          if (TR.proposal.joined.includes(ID)) {
+            this._send(ID, "bootstrap", {
+              epoch: m.epoch,
+              baseTick: this.baseTick,
+              bootstrap: BOOTSTRAP,
+              target: TR.target
+            });
+            this._stats.bootstrapBytes += BOOTSTRAP.checkpoint.bytes.length;
+          } else {
+            this._send(ID, "install", {
+              epoch: m.epoch,
+              tick: TR.target
+            });
+          }
+        }
+      }
+    } else if (m.op === "resume-source" && LEADER && from === TR.donor && TR.proposal.reason === "reconnect" && !TR.installSent) {
+      if (m.bootstrap.tick + m.baseTick !== TR.target) {
+        throw new Error("resume donor boundary");
+      }
+      TR.installSent = true;
+      this._broadcast(TR.participants, "resume-install", {
+        epoch: m.epoch,
+        baseTick: m.baseTick,
+        bootstrap: m.bootstrap,
+        target: TR.target
+      });
+    } else if (m.op === "resume-install" && from === this.coordinatorId && TR.proposal.reason === "reconnect" && !TR.replay && !TR.stageJob && !TR.preparedState && !TR.applied) {
+      this._beginBootstrap(TR, m);
+    } else if (m.op === "bootstrap" && from === this.coordinatorId && !this._core && !TR.replay && !TR.stageJob && !TR.preparedState && !TR.applied) {
+      this._beginBootstrap(TR, m);
+    } else if (m.op === "install" && from === this.coordinatorId && this._core && !TR.applied) {
+      if (m.tick !== TR.target || this.tick < TR.target || this.confirmedTick + 1 < TR.target) {
+        throw new Error("membership installation boundary");
+      }
+      this._applyMembership(TR);
+    } else if (m.op === "installed" && LEADER) {
+      if (!Number.isInteger(m.hash)) {
+        throw new Error("membership installed hash");
+      }
+      TR.installed.set(from, m.hash);
+      if (TR.installed.size === TR.participants.length && !TR.commitSent) {
+        if (new Set(TR.installed.values()).size !== 1) {
+          throw new Error("membership state mismatch");
+        }
+        TR.commitSent = true;
+        this._broadcast(
+          TR.participants.filter((id) => id !== this.localPlayerId),
+          "commit",
+          {
+            epoch: m.epoch,
+            hash: m.hash
+          }
+        );
+      }
+    } else if (m.op === "commit" && from === this.coordinatorId) {
+      if (!TR.applied || TR.postHash !== m.hash) {
+        throw new Error("membership commit without matching preparation");
+      }
+      this._send(this.coordinatorId, "committed", {
+        epoch: m.epoch,
+        hash: TR.postHash
+      });
+      this._commit(TR);
+    } else if (m.op === "committed" && LEADER && TR.commitSent && m.hash === TR.postHash) {
+      TR.committed.add(from);
+    }
+  }
+  _beginBootstrap(tr, m) {
+    return this._boundaryWork("bootstrapPrepareMs", () => this._prepareBootstrap(tr, m));
+  }
+  _prepareBootstrap(tr, m) {
+    if (m.target !== tr.target || m.bootstrap.tick + m.baseTick !== tr.target || !Number.isSafeInteger(m.baseTick) || m.baseTick < 0 || this._core && m.baseTick !== this.baseTick) {
+      throw new Error("bootstrap epoch boundary");
+    }
+    if (!this._core) {
+      this.baseTick = m.baseTick;
+    }
+    if (this._core && tr.proposal.reason === "reconnect") {
+      this._core.verifyConfirmedBootstrap(m.bootstrap);
+    }
+    tr.commandSequences = this._bootstrapCommandSequences(m.bootstrap, tr.proposal.oldPlayers);
+    tr.boundaryLoaded = true;
+    tr.replay = createBootstrapReplay({
+      adapter: this._adapter(m.baseTick, this.epoch),
+      bootstrap: m.bootstrap,
+      maxCatchupSteps: this.membership.maxCatchupSteps,
+      maxCatchupMs: this.membership.snapshotBudgetMs,
+      maxSnapshotBytes: this.profile.maxSnapshotBytes,
+      maxSuffixTicks: tr.proposal.reason === "reconnect" ? this.profile.stateHistorySize : this._bootstrapSuffixLimit,
+      maxCommandBytes: this.profile.maxCommandBytes,
+      maxPendingCommands: this.profile.maxPendingCommands,
+      maxReplayBytes: this.membership.maxTransferBytes,
+      simulationVersion: this.simulationVersion,
+      inputSize: this.inputSize,
+      tickRate: this.profile.tickRate,
+      seed: this.seed,
+      players: [...this.players]
+    });
+    this._stats.bootstrapBytes += m.bootstrap.checkpoint.bytes.length;
+  }
+  _membershipContext(tr) {
+    return {
+      tick: tr.target,
+      membershipEpoch: tr.proposal.epoch,
+      simulationVersion: this.simulationVersion,
+      tickRate: this.profile.tickRate,
+      seed: this.seed,
+      players: [...tr.proposal.players],
+      ...tr.proposal.activePlayers ? {
+        activePlayers: [...tr.proposal.activePlayers]
+      } : {}
+    };
+  }
+  _boundaryWork(name, work) {
+    const STARTED = NOW_MS();
+    try {
+      return work();
+    } finally {
+      const ELAPSED = Math.max(0, NOW_MS() - STARTED);
+      this._stats[name] = ELAPSED;
+      this._stats.maxBoundaryTaskMs = Math.max(this._stats.maxBoundaryTaskMs, ELAPSED);
+      if (ELAPSED > 50) {
+        this._stats.boundaryLongTasks++;
+      }
+    }
+  }
+  _applyMembership(tr) {
+    return this._boundaryWork("membershipPrepareMs", () => this._prepareMembership(tr));
+  }
+  _prepareMembership(tr) {
+    if (tr.stageJob || tr.preparedState || tr.applied) {
+      return;
+    }
+    if (!tr.boundaryLoaded && this._core && this.tick > tr.target) {
+      const TICK = tr.target - this.baseTick;
+      const BOUNDARY = this.profile.mode === "rollback" ? this._core._stateAt(TICK) : this._exportBootstrap({ tick: TICK }).checkpoint;
+      if (BOUNDARY?.tick !== TICK) {
+        throw new Error("membership boundary snapshot missing");
+      }
+      this.adapter.load(BOUNDARY.bytes.slice());
+      tr.boundaryLoaded = true;
+      this._event("rollback", {
+        from: tr.target,
+        target: this.tick,
+        reason: "membership"
+      });
+    }
+    if (typeof this.adapter.prepareMembershipJob === "function" && typeof this.adapter.loadPreparedSnapshot === "function") {
+      tr.stageJob = this.adapter.prepareMembershipJob(
+        {
+          ...tr.proposal,
+          tick: tr.target
+        },
+        this._membershipContext(tr)
+      );
+      if (!tr.stageJob || typeof tr.stageJob.pulse !== "function" || typeof tr.stageJob.cancel !== "function") {
+        throw new TypeError("membership preparation job");
+      }
+      return;
+    }
+    if (typeof this.adapter.prepareMembership === "function" && typeof this.adapter.loadPreparedSnapshot === "function") {
+      const CONTEXT = this._membershipContext(tr);
+      const STAGED = this.adapter.prepareMembership(
+        {
+          ...tr.proposal,
+          tick: tr.target
+        },
+        CONTEXT
+      );
+      this._acceptPreparedMembership(tr, STAGED);
+      return;
+    }
+    this._snapshotBuffer ??= new ByteBuffer();
+    const ROLLBACK = SAVE_SNAPSHOT(this.adapter, this._snapshotBuffer).slice();
+    try {
+      this.adapter.applyMembership({
+        ...tr.proposal,
+        tick: tr.target
+      });
+      const STATE = SAVE_SNAPSHOT(this.adapter, this._snapshotBuffer);
+      if (STATE.length > this.profile.maxSnapshotBytes || !this.adapter.validateSnapshot(STATE, {
+        tick: tr.target,
+        membershipEpoch: tr.proposal.epoch
+      })) {
+        throw new Error("invalid membership snapshot");
+      }
+      tr.postHash = HASH_BYTES(STATE);
+      tr.postState = STATE.slice();
+      this.adapter.load(ROLLBACK);
+      tr.applied = true;
+      this._installed(tr);
+    } catch (error) {
+      this.adapter.load(ROLLBACK);
+      throw error;
+    }
+  }
+  _acceptPreparedMembership(tr, staged, deferHash = false) {
+    const STATE = BYTES(staged?.bytes, "prepared membership snapshot").slice();
+    if (!STATE.length || STATE.length > this.profile.maxSnapshotBytes || !staged.prepared) {
+      throw new Error("invalid prepared membership snapshot");
+    }
+    tr.postState = STATE;
+    tr.preparedState = staged.prepared;
+    if (deferHash) {
+      tr.postHash = 2166136261;
+      tr.hashOffset = 0;
+      return;
+    }
+    tr.postHash = HASH_BYTES(STATE);
+    tr.applied = true;
+    this._installed(tr);
+  }
+  _pulseMembershipPreparation(tr) {
+    if (!tr.stageJob && (!tr.preparedState || tr.applied)) {
+      return;
+    }
+    this._boundaryWork("membershipPrepareMs", () => {
+      const STARTED = NOW_MS(), BUDGET_MS = this.membership.snapshotBudgetMs;
+      if (tr.stageJob) {
+        tr.stageJob.pulse({
+          budgetMs: BUDGET_MS
+        });
+        if (tr.stageJob.done) {
+          const STAGED = tr.stageJob.result;
+          tr.stageJob = null;
+          this._acceptPreparedMembership(tr, STAGED, true);
+        }
+      }
+      if (tr.preparedState && !tr.applied && NOW_MS() - STARTED < BUDGET_MS) {
+        do {
+          const END = Math.min(tr.postState.length, tr.hashOffset + 65536);
+          tr.postHash = HASH_BYTES(tr.postState.subarray(tr.hashOffset, END), tr.postHash);
+          tr.hashOffset = END;
+        } while (tr.hashOffset < tr.postState.length && NOW_MS() - STARTED < BUDGET_MS);
+        if (tr.hashOffset === tr.postState.length) {
+          tr.applied = true;
+          this._installed(tr);
+        }
+      }
+    });
+  }
+  _installed(tr) {
+    if (tr.availability) {
+      this._availability.installed(tr.postHash);
+    } else {
+      this._send(this.coordinatorId, "installed", {
+        epoch: tr.proposal.epoch,
+        hash: tr.postHash
+      });
+    }
+  }
+  _commit(tr) {
+    return this._boundaryWork("membershipCommitMs", () => this._commitMembership(tr));
+  }
+  _commitMembership(tr) {
+    const PREVIOUS_COORDINATOR = this.coordinatorId;
+    const COMMAND_SEQUENCES = tr.commandSequences ?? {
+      ...this._retainedCommandSequences,
+      ...this._core?.getCommandSequences(tr.target - this.baseTick)
+    };
+    let commandState = !tr.discardCommands ? this._core?.exportLocalCommandState({
+      fromTick: Math.min(tr.target - this.baseTick, this._core.confirmedBoundary)
+    }) ?? this._suspendedCommands : void 0;
+    if (commandState && this._core) {
+      commandState = {
+        ...commandState,
+        tickOffset: this.baseTick
+      };
+    }
+    commandState ??= COMMAND_SEQUENCES ? {
+      sequence: COMMAND_SEQUENCES[this.localPlayerId] ?? 0,
+      lastInput: new Uint8Array(this.inputSize),
+      commands: []
+    } : void 0;
+    if (commandState && COMMAND_SEQUENCES) {
+      const BASELINE = COMMAND_SEQUENCES[this.localPlayerId] ?? 0;
+      commandState = {
+        ...commandState,
+        sequence: Math.max(commandState.sequence, BASELINE),
+        commands: commandState.commands.filter((command) => command.sequence > BASELINE)
+      };
+    }
+    if (this.recordReplay && this._core) {
+      this._replaySegments.push(this._replaySegment(tr.target));
+    }
+    if (tr.preparedState) {
+      const PREPARED = tr.preparedState;
+      tr.preparedState = null;
+      this.adapter.loadPreparedSnapshot(PREPARED, this._membershipContext(tr));
+    } else {
+      this.adapter.load(tr.postState.slice());
+    }
+    if (this._core) {
+      const METRICS = this._core.metrics;
+      for (const K of Object.keys(this._totals)) {
+        this._totals[K] += METRICS[K] ?? 0;
+      }
+      this._core.close();
+      this._core = null;
+    }
+    this.epoch = tr.proposal.epoch;
+    this.baseTick = tr.target;
+    this.players = Object.freeze([...tr.proposal.players]);
+    this.coordinatorId = tr.proposal.coordinatorId;
+    this.activePlayers = Object.freeze([...tr.proposal.activePlayers ?? tr.proposal.players]);
+    this._retainedCommandSequences = Object.fromEntries(
+      this.players.map((id) => [id, COMMAND_SEQUENCES?.[id] ?? 0])
+    );
+    if (this._availability) {
+      for (const ID of this._availability.peers.keys()) {
+        if (!this.players.includes(ID)) {
+          this._availability.peers.delete(ID);
+          this._availability.states.delete(ID);
+        }
+      }
+    }
+    if (this._availability && !tr.availability) {
+      this._availability.tenureAt = this.clock();
+      this._availability.anchorId = this.coordinatorId;
+    }
+    this._transition = null;
+    this._interruptedAt = null;
+    this._stats.transitions++;
+    this._retireAfter = this.clock() + this.membership.transitionTimeoutMs;
+    for (const ID of tr.proposal.left) {
+      if (ID !== this.localPlayerId) {
+        this._retirePeers.set(ID, this._retireAfter);
+      }
+    }
+    for (const ID of this.players) {
+      this._retirePeers.delete(ID);
+    }
+    this.room?.setRoster({
+      epoch: this.epoch,
+      players: [...this.players],
+      coordinatorId: this.coordinatorId,
+      ...this._availability ? {
+        allowBranchReconnect: true
+      } : {}
+    });
+    this._event("membership-committed", {
+      ...tr.proposal,
+      tick: tr.target
+    });
+    if (!this.players.includes(this.localPlayerId)) {
+      this._departing = true;
+      this._retireApproved = PREVIOUS_COORDINATOR === this.localPlayerId;
+      return;
+    }
+    if (!this.activePlayers.includes(this.localPlayerId)) {
+      this._suspendedCommands = commandState;
+      this._suspendedBootstrap = {
+        roomCommandSequences: {
+          ...this._retainedCommandSequences
+        },
+        version: 1,
+        tick: 0,
+        checkpoint: {
+          tick: 0,
+          bytes: tr.postState.slice(),
+          hash: tr.postHash
+        },
+        players: [...this.activePlayers],
+        frames: [],
+        hash: tr.postHash,
+        inputSize: this.inputSize,
+        tickRate: this.profile.tickRate,
+        simulationVersion: this.simulationVersion,
+        seed: this.seed,
+        commandSequences: Object.fromEntries(
+          this.activePlayers.map((id) => [id, COMMAND_SEQUENCES?.[id] ?? 0])
+        )
+      };
+      return;
+    }
+    this._suspendedBootstrap = null;
+    this._suspendedCommands = null;
+    this._startCore(commandState, COMMAND_SEQUENCES, {
+      bytes: tr.postState,
+      hash: tr.postHash
+    });
+  }
+  poll(now = this.clock()) {
+    if (this.closed || this.failure) {
+      return;
+    }
+    if (this._departing) {
+      while (this._incoming.length) {
+        const MESSAGE = this._incoming.shift();
+        this._incomingBytes -= MESSAGE.size ?? 0;
+        if (MESSAGE.value?.op === "retire") {
+          this._handle(MESSAGE.from, MESSAGE.value);
+        }
+      }
+      this._flush();
+      if (now >= this._retireAfter && !this._retireApproved) {
+        this._fail("departure-timeout");
+        return;
+      }
+      if (this._retireApproved && this._linksDrained()) {
+        this._leaveResolve?.();
+        this._leaveResolve = this._leaveReject = null;
+        this.close();
+      }
+      return;
+    }
+    try {
+      this._availability?.poll(now);
+      if (!this._core && !this._transition && !(this._availability && this.room?.resumed) && (!this._joinSent || now - this._lastJoinAt >= this.membership.joinRetryMs)) {
+        if (this.room?.resumed && this.localPlayerId === this.coordinatorId && this._links.size) {
+          this._joinSent = true;
+          this._proposal([], [], "reconnect", this.localPlayerId);
+        } else if (this._links.has(this.coordinatorId)) {
+          this._send(this.coordinatorId, "join", {
+            resume: !!this.room?.resumed
+          });
+          this._joinSent = true;
+          this._lastJoinAt = now;
+        }
+      }
+      let count = 0;
+      while (this._incoming.length && count++ < this.membership.maxControlMessagesPerPulse && !this.failure && !this.closed) {
+        const MESSAGE = this._incoming.shift();
+        this._incomingBytes -= MESSAGE.size ?? 0;
+        this._handle(MESSAGE.from, MESSAGE.value);
+      }
+      if (this._departing) {
+        this._flush();
+        return;
+      }
+      if (this._core && !this._transition && !this._availability?.round && this.coordinatorId === this.localPlayerId && this.activePlayers.length === this.players.length) {
+        for (const [ID, REQUESTED_AT] of this._admissionQueue) {
+          const LINK = this._links.get(ID);
+          if (!LINK || now - REQUESTED_AT >= this.membership.transitionTimeoutMs) {
+            if (LINK) {
+              this._send(ID, "reject", {
+                reason: "admission-expired"
+              });
+            }
+            this._admissionQueue.delete(ID);
+            continue;
+          }
+          this._admissionQueue.delete(ID);
+          this._proposal([ID], [], "join");
+          break;
+        }
+      }
+      const TR = this._transition;
+      if (TR && !TR.availability) {
+        if (now - TR.startedAt >= this.membership.transitionTimeoutMs) {
+          throw new Error("membership deadline exceeded");
+        }
+        this._pulseMembershipPreparation(TR);
+        if (TR.replay) {
+          const RESULT = this._boundaryWork("bootstrapPulseMs", () => TR.replay.pulse());
+          this._stats.bootstrapTicks += RESULT.steps ?? 0;
+          if (TR.replay.done) {
+            TR.replay = null;
+            this._applyMembership(TR);
+          }
+        }
+        if (this._core && TR.proposal.reason !== "reconnect" && TR.target !== null && this.tick >= TR.target && this.confirmedTick + 1 >= TR.target && !this._core.resimulating && !TR.reachedSent) {
+          TR.reachedSent = true;
+          this._send(this.coordinatorId, "reached", {
+            epoch: TR.proposal.epoch,
+            tick: TR.target,
+            hash: this._core.getStateHash(TR.target - this.baseTick)
+          });
+        }
+      } else if (!this._core && !this._suspendedBootstrap && now - this._startedAt >= this.membership.transitionTimeoutMs) {
+        throw new Error("join deadline exceeded");
+      }
+      if (TR?.availability) {
+        this._pulseMembershipPreparation(TR);
+      }
+      for (const [ID, LINK] of this._links) {
+        if (LINK.incoming && now - LINK.incoming.startedAt >= this.membership.transitionTimeoutMs) {
+          throw new Error("room transfer timeout: " + ID);
+        }
+      }
+      for (const LINK of this._links.values()) {
+        if (LINK.branchIncoming && now - LINK.branchIncoming.at >= this.membership.transitionTimeoutMs) {
+          LINK.branchIncoming = null;
+        }
+      }
+      if (!this._boundaryFrozen()) {
+        this._core?.poll(now);
+      }
+      if (this._core && !TR && !this._availability) {
+        const CORE_STATUS = this._core.status;
+        if (CORE_STATUS === "interrupted" || CORE_STATUS === "disconnected") {
+          this._interruptedAt ??= now;
+          if (now - this._interruptedAt >= this.membership.reconnectGraceMs) {
+            this._fail("partition-failed", {
+              policy: "fail-closed",
+              coordinatorId: this.coordinatorId
+            });
+          }
+        } else {
+          this._interruptedAt = null;
+        }
+      }
+      this._flush();
+      for (const [ID, DEADLINE] of this._retirePeers) {
+        const LINK = this._links.get(ID);
+        if (LINK && LINK.transport.state !== "closed" && LINK.transport.state !== "failed" && now < DEADLINE) {
+          continue;
+        }
+        LINK?.unsubscribe?.();
+        LINK?.detachCore?.();
+        this._links.delete(ID);
+        this.room?.disconnect?.(ID);
+        this._retirePeers.delete(ID);
+      }
+      if (TR && !TR.availability && TR.commitSent && TR.applied && TR.committed.size === TR.participants.length - 1 && this._linksDrained()) {
+        for (const ID of TR.proposal.left) {
+          if (ID !== this.localPlayerId) {
+            this._send(ID, "retire", {
+              epoch: TR.proposal.epoch
+            });
+          }
+        }
+        this._commit(TR);
+      }
+    } catch (error) {
+      this._fail("membership-failed", {
+        reason: error.message
+      });
+    }
+  }
+  _linksDrained() {
+    for (const LINK of this._links.values()) {
+      if (LINK.queue.length) {
+        return false;
+      }
+    }
+    return true;
+  }
+  advance(input = this._lastInput) {
+    if (this.closed) {
+      throw new Error("room session closed");
+    }
+    const SAMPLE = BYTES(input);
+    if (SAMPLE.length !== this.inputSize) {
+      throw new RangeError("inputSize");
+    }
+    this._lastInput = SAMPLE.slice();
+    if (this._availability) {
+      this._availability.lastAdvance = this.clock();
+      if (!this.activePlayers.includes(this.localPlayerId)) {
+        this._availability.recovering = true;
+        this._availability.requested = "resume";
+      }
+    }
+    this.poll();
+    if (this.failure) {
+      return {
+        status: "failed",
+        tick: this.tick,
+        failure: this.failure
+      };
+    }
+    const TR = this._transition;
+    if (!this._core || this._availability?.round || this._availability?.recovering || this._availability?.requested === "state-mismatch" || TR && (TR.proposal.reason === "reconnect" || TR.target === null || this.tick >= TR.target)) {
+      return {
+        status: this.status,
+        tick: this.tick
+      };
+    }
+    const RESULT = this._core.advance(SAMPLE);
+    RESULT.tick = this.tick;
+    return RESULT;
+  }
+  submitInput(input, options) {
+    if (this.closed || this.failure) {
+      throw new Error("room session unavailable");
+    }
+    const SAMPLE = BYTES(input);
+    if (SAMPLE.length !== this.inputSize) {
+      throw new RangeError("inputSize");
+    }
+    this._lastInput = SAMPLE.slice();
+    if (!this._core) {
+      if (options?.commands?.length) {
+        throw new Error("player not admitted");
+      }
+      return {
+        status: "waiting",
+        tick: this.tick,
+        commandSequences: [],
+        commands: []
+      };
+    }
+    const RESULT = this._core.submitInput(SAMPLE, options);
+    RESULT.tick = this.tick;
+    RESULT.executeTick += this.baseTick;
+    for (let i = 0; i < RESULT.commands.length; i++) {
+      RESULT.commands[i].executeTick += this.baseTick;
+    }
+    return RESULT;
+  }
+  queueCommand(payload) {
+    if (this.closed || this.failure) {
+      throw new Error("room session unavailable");
+    }
+    if (!this._core) {
+      throw new Error("player not admitted");
+    }
+    return this._core.queueCommand(payload);
+  }
+  releaseInput() {
+    this._lastInput = new Uint8Array(this.inputSize);
+    this._core?.releaseInput();
+  }
+  leave() {
+    if (this.closed) {
+      return Promise.resolve();
+    }
+    if (this.failure) {
+      return Promise.reject(new Error("room session failed"));
+    }
+    if (this._leavePromise) {
+      return this._leavePromise;
+    }
+    if (!this._core || this.players.length === 1) {
+      this.close();
+      return Promise.resolve();
+    }
+    this._leavePromise = new Promise((resolve, reject) => {
+      this._leaveResolve = resolve;
+      this._leaveReject = reject;
+    });
+    try {
+      this._send(this.coordinatorId, "leave-request");
+    } catch (error) {
+      this._leaveReject(error);
+    }
+    return this._leavePromise;
+  }
+  close() {
+    if (this.closed) {
+      return;
+    }
+    this._availability?.cancel();
+    this.closed = true;
+    this._core?.close();
+    try {
+      this._transition?.replay?.cancel();
+    } catch {
+    }
+    try {
+      this._transition?.stageJob?.cancel();
+    } catch {
+    }
+    if (this._transition) {
+      this._transition.preparedState = null;
+      this._transition.stageJob = null;
+    }
+    this._unsubscribeRoom?.();
+    for (const LINK of this._links.values()) {
+      LINK.unsubscribe?.();
+      LINK.detachCore?.();
+    }
+    this._links.clear();
+    this._incoming.length = 0;
+    this._suspendedCommands = null;
+    this._suspendedBootstrap = null;
+    this.room?.close();
+    this._event("closed");
+    this._leaveReject?.(new Error("room closed before graceful departure"));
+    this._leaveResolve = this._leaveReject = null;
+  }
+};
 
 // modules/simloop/rates.js
+var ClockRates = class {
+  /** Configured frequencies share integer divisions; physical RAF/timers may be irregular. */
+  static clockRates(rates = {}) {
+    for (const NAME of Object.keys(rates)) {
+      if (!RATE_NAMES.includes(NAME) && !DERIVED_NAMES.includes(NAME)) {
+        throw new TypeError(`unknown clock rate: ${NAME}`);
+      }
+    }
+    const BASE_HZ = rates.baseHz;
+    for (const NAME of RATE_NAMES) {
+      const VALUE = rates[NAME];
+      if (!Number.isSafeInteger(VALUE) || VALUE <= 0) {
+        throw new RangeError(`${NAME} must be a positive integer frequency`);
+      }
+      if (NAME !== "baseHz" && BASE_HZ % VALUE !== 0) {
+        throw new RangeError(`${NAME} (${VALUE}) must divide baseHz (${BASE_HZ}) exactly`);
+      }
+    }
+    return Object.freeze({
+      baseHz: BASE_HZ,
+      tickRate: rates.tickRate,
+      inputHz: rates.inputHz,
+      simulationDivisor: BASE_HZ / rates.tickRate,
+      inputDivisor: BASE_HZ / rates.inputHz
+    });
+  }
+};
+var CLOCK_RATES = ClockRates.clockRates;
 var RATE_NAMES = ["baseHz", "tickRate", "inputHz"];
 var DERIVED_NAMES = ["simulationDivisor", "inputDivisor"];
-function clockRates(rates = {}) {
-  for (const NAME of Object.keys(rates)) {
-    if (!RATE_NAMES.includes(NAME) && !DERIVED_NAMES.includes(NAME)) {
-      throw new TypeError(`unknown clock rate: ${NAME}`);
-    }
-  }
-  const BASE_HZ = rates.baseHz;
-  for (const NAME of RATE_NAMES) {
-    const VALUE = rates[NAME];
-    if (!Number.isSafeInteger(VALUE) || VALUE <= 0) {
-      throw new RangeError(`${NAME} must be a positive integer frequency`);
-    }
-    if (NAME !== "baseHz" && BASE_HZ % VALUE !== 0) {
-      throw new RangeError(`${NAME} (${VALUE}) must divide baseHz (${BASE_HZ}) exactly`);
-    }
-  }
-  return Object.freeze({
-    baseHz: BASE_HZ,
-    tickRate: rates.tickRate,
-    inputHz: rates.inputHz,
-    simulationDivisor: BASE_HZ / rates.tickRate,
-    inputDivisor: BASE_HZ / rates.inputHz
-  });
-}
 
 // modules/simloop/frame-pacer.js
 var REFRESH_SAMPLES = 15;
@@ -8059,112 +11685,193 @@ var FramePacer = class {
 
 // modules/simloop/loop.js
 var NO_CAPTURES = Object.freeze([]);
-function createLoop({
-  session,
-  getInput = () => new Uint8Array(session.inputSize),
-  render = () => {
-  },
-  inputPreview,
-  rates,
-  frame,
-  backlogPolicy = "drop",
-  beforeFrame = () => {
-  },
-  canAdvance = () => true,
-  canObserveInput = () => true,
-  onAdvance = () => {
-  },
-  onPreviewError = () => {
-  },
-  onError = (error) => {
-    throw error;
-  },
-  onInputRelease = () => {
-  },
-  onBacklogDrop = () => {
-  },
-  maxBacklogTicks = 8,
-  requestFrame = globalThis.requestAnimationFrame?.bind(globalThis),
-  cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis)
-} = {}) {
-  if (!session || typeof session.poll !== "function" || typeof session.advance !== "function") {
-    throw new TypeError("session capability");
-  }
-  for (const CALLBACK of [
-    getInput,
-    render,
-    beforeFrame,
-    canAdvance,
-    canObserveInput,
-    onAdvance,
-    onPreviewError,
-    onError,
-    onInputRelease,
-    onBacklogDrop
-  ]) {
-    if (typeof CALLBACK !== "function") {
-      throw new TypeError("loop callback");
+function createLoop(...args) {
+  return new SimulationLoop().open(...args);
+}
+var SimulationLoop = class {
+  #session;
+  #getInput;
+  #render;
+  #inputPreview;
+  #backlogPolicy;
+  #beforeFrame;
+  #canAdvance;
+  #canObserveInput;
+  #onAdvance;
+  #onPreviewError;
+  #onError;
+  #onInputRelease;
+  #onBacklogDrop;
+  #requestFrame;
+  #cancelFrame;
+  #hasSubmission;
+  #configuredRates;
+  #pacer;
+  #quantum;
+  #maxBacklogMs;
+  #running;
+  #handle;
+  #last;
+  #accumulator;
+  #generation;
+  #timingGeneration;
+  #frameAt;
+  #inputSequence;
+  #commandObservation;
+  #observedAt;
+  #cached;
+  #captureEpoch;
+  #captureBaseTick;
+  #captureSequence;
+  #observedCommands;
+  open({
+    session,
+    getInput = () => new Uint8Array(session.inputSize),
+    render = () => {
+    },
+    inputPreview,
+    rates,
+    frame,
+    backlogPolicy = "drop",
+    beforeFrame = () => {
+    },
+    canAdvance = () => true,
+    canObserveInput = () => true,
+    onAdvance = () => {
+    },
+    onPreviewError = () => {
+    },
+    onError = (error) => {
+      throw error;
+    },
+    onInputRelease = () => {
+    },
+    onBacklogDrop = () => {
+    },
+    maxBacklogTicks = 8,
+    requestFrame = globalThis.requestAnimationFrame?.bind(globalThis),
+    cancelFrame = globalThis.cancelAnimationFrame?.bind(globalThis)
+  } = {}) {
+    const OWNER = this;
+    this.#session = session;
+    this.#getInput = getInput;
+    this.#render = render;
+    this.#inputPreview = inputPreview;
+    this.#backlogPolicy = backlogPolicy;
+    this.#beforeFrame = beforeFrame;
+    this.#canAdvance = canAdvance;
+    this.#canObserveInput = canObserveInput;
+    this.#onAdvance = onAdvance;
+    this.#onPreviewError = onPreviewError;
+    this.#onError = onError;
+    this.#onInputRelease = onInputRelease;
+    this.#onBacklogDrop = onBacklogDrop;
+    this.#requestFrame = requestFrame;
+    this.#cancelFrame = cancelFrame;
+    if (!this.#session || typeof this.#session.poll !== "function" || typeof this.#session.advance !== "function") {
+      throw new TypeError("session capability");
     }
+    for (const CALLBACK of [
+      this.#getInput,
+      this.#render,
+      this.#beforeFrame,
+      this.#canAdvance,
+      this.#canObserveInput,
+      this.#onAdvance,
+      this.#onPreviewError,
+      this.#onError,
+      this.#onInputRelease,
+      this.#onBacklogDrop
+    ]) {
+      if (typeof CALLBACK !== "function") {
+        throw new TypeError("loop callback");
+      }
+    }
+    if (this.#backlogPolicy !== "drop" && this.#backlogPolicy !== "retain" && this.#backlogPolicy !== "defer") {
+      throw new RangeError("backlogPolicy");
+    }
+    if (!Number.isInteger(maxBacklogTicks) || maxBacklogTicks < 1 || maxBacklogTicks > 8192) {
+      throw new RangeError("maxBacklogTicks");
+    }
+    this.#hasSubmission = typeof this.#session.submitInput === "function";
+    this.#configuredRates = rates === void 0 ? null : CLOCK_RATES({
+      ...rates,
+      tickRate: this.#session.profile.tickRate
+    });
+    this.#pacer = frame === void 0 ? null : new FramePacer(frame);
+    this.#quantum = 1e3 / this.#session.profile.tickRate;
+    this.#maxBacklogMs = this.#quantum * maxBacklogTicks;
+    this.#running = false;
+    this.#accumulator = 0;
+    this.#generation = 0;
+    this.#timingGeneration = 0;
+    this.#frameAt = null;
+    if (this.#inputPreview && typeof this.#inputPreview.observe !== "function") {
+      throw new TypeError("inputPreview observation capability");
+    }
+    this.#inputSequence = 0;
+    this.#commandObservation = 0;
+    this.#observedAt = -Infinity;
+    this.#cached = null;
+    this.#captureEpoch = -1;
+    this.#captureBaseTick = -1;
+    this.#captureSequence = -1;
+    this.#observedCommands = [];
+    return {
+      get simulationTimeMs() {
+        return OWNER.#last === void 0 ? null : OWNER.#last - OWNER.#accumulator;
+      },
+      get rates() {
+        return OWNER.#configuredRates;
+      },
+      get nextDeadlineMs() {
+        return OWNER.#last === void 0 ? null : OWNER.#last + Math.max(
+          0,
+          OWNER.#quantum * (OWNER.#session.pace ?? OWNER.#session.metrics.pace) - OWNER.#accumulator
+        );
+      },
+      start: this.#start,
+      stop: this.#stop,
+      pulse: this.#pulseAction,
+      frame: this.#frameStep,
+      render: this.#renderFrame,
+      observeInput: this.#observeInput,
+      flushInput: this.#flushInput,
+      pollInput: this.#pollInput,
+      releaseInput: this.#release,
+      resetTiming: this.#resetTiming,
+      get running() {
+        return OWNER.#running;
+      }
+    };
   }
-  if (backlogPolicy !== "drop" && backlogPolicy !== "retain" && backlogPolicy !== "defer") {
-    throw new RangeError("backlogPolicy");
-  }
-  if (!Number.isInteger(maxBacklogTicks) || maxBacklogTicks < 1 || maxBacklogTicks > 8192) {
-    throw new RangeError("maxBacklogTicks");
-  }
-  const HAS_SUBMISSION = typeof session.submitInput === "function";
-  const CONFIGURED_RATES = rates === void 0 ? null : clockRates({
-    ...rates,
-    tickRate: session.profile.tickRate
-  });
-  const PACER = frame === void 0 ? null : new FramePacer(frame);
-  const QUANTUM = 1e3 / session.profile.tickRate;
-  const MAX_BACKLOG_MS = QUANTUM * maxBacklogTicks;
-  const REPORT_BACKLOG_DROP = (elapsedMs, droppedMs, timestamp, reason) => {
+  #reportBacklogDrop(elapsedMs, droppedMs, timestamp, reason) {
     if (droppedMs <= 0) {
       return;
     }
-    onBacklogDrop({
+    (0, this.#onBacklogDrop)({
       elapsedMs,
       droppedMs,
-      droppedTicks: Math.floor(droppedMs / QUANTUM),
+      droppedTicks: Math.floor(droppedMs / this.#quantum),
       timestamp,
       reason
     });
-  };
-  let running = false;
-  let handle;
-  let last;
-  let accumulator = 0;
-  let generation = 0;
-  let timingGeneration = 0;
-  let frameAt = null;
-  if (inputPreview && typeof inputPreview.observe !== "function") {
-    throw new TypeError("inputPreview observation capability");
   }
-  let inputSequence = 0;
-  let commandObservation = 0;
-  let observedAt = -Infinity;
-  let cached = null;
-  let captureEpoch = -1;
-  let captureBaseTick = -1;
-  let captureSequence = -1;
-  const OBSERVED_COMMANDS = [];
-  const OBSERVE_INPUT = (timestamp) => {
+  #observeInput = (timestamp) => {
     if (!Number.isFinite(timestamp)) {
       throw new TypeError("input observation timestamp");
     }
-    if (!canObserveInput()) {
-      cached = null;
-      inputPreview?.clear?.();
+    if (!(0, this.#canObserveInput)()) {
+      this.#cached = null;
+      this.#inputPreview?.clear?.();
       return null;
     }
-    const SAMPLED = getInput(), PACKET = SAMPLED && typeof SAMPLED === "object" && !ArrayBuffer.isView(SAMPLED) && Object.hasOwn(SAMPLED, "input");
+    const SAMPLED = (0, this.#getInput)(), PACKET = SAMPLED && typeof SAMPLED === "object" && !ArrayBuffer.isView(SAMPLED) && Object.hasOwn(SAMPLED, "input");
     const INPUT = PACKET ? SAMPLED.input : SAMPLED, COMMANDS = PACKET ? SAMPLED.commands ?? [] : [];
     if (!Array.isArray(COMMANDS)) {
       throw new TypeError("input packet commands");
     }
-    const HELD = OBSERVED_COMMANDS;
+    const HELD = this.#observedCommands;
     if (HELD.length + COMMANDS.length > 64) {
       throw new RangeError("unsubmitted input command capacity");
     }
@@ -8173,22 +11880,22 @@ function createLoop({
         throw new TypeError("command payload required");
       }
       HELD.push({
-        observationId: ++commandObservation,
+        observationId: ++this.#commandObservation,
         sequence: null,
         payload: COMMAND.payload.slice?.() ?? structuredClone(COMMAND.payload)
       });
     }
-    cached = {
+    this.#cached = {
       input: INPUT.slice?.() ?? structuredClone(INPUT),
       commands: HELD,
-      predict: !PACKET || SAMPLED.predict !== false || HELD.length > 0 || inputPreview?.active === true,
+      predict: !PACKET || SAMPLED.predict !== false || HELD.length > 0 || this.#inputPreview?.active === true,
       continuationKey: PACKET ? SAMPLED.continuationKey : void 0,
-      sequence: ++inputSequence
+      sequence: ++this.#inputSequence
     };
-    observedAt = timestamp;
-    if (HAS_SUBMISSION) {
+    this.#observedAt = timestamp;
+    if (this.#hasSubmission) {
       const PENDING = HELD.filter((command) => command.sequence === null);
-      const SUBMISSION = session.submitInput(cached.input, {
+      const SUBMISSION = this.#session.submitInput(this.#cached.input, {
         commands: PENDING.map((command) => command.payload)
       });
       if (SUBMISSION.commandSequences.length !== PENDING.length) {
@@ -8198,189 +11905,189 @@ function createLoop({
         PENDING[i].sequence = SUBMISSION.commandSequences[i];
       }
     }
-    if (inputPreview && PACKET && SAMPLED.predict === false && !HELD.length && !inputPreview.active) {
-      inputPreview.cancelObservation?.(Math.max(timestamp, performance.now()));
-    } else if (inputPreview?.enabled !== false && inputPreview) {
+    if (this.#inputPreview && PACKET && SAMPLED.predict === false && !HELD.length && !this.#inputPreview.active) {
+      this.#inputPreview.cancelObservation?.(Math.max(timestamp, performance.now()));
+    } else if (this.#inputPreview?.enabled !== false && this.#inputPreview) {
       try {
-        inputPreview.observe(cached.input, {
-          sequence: cached.sequence,
-          tick: session.tick,
-          epoch: session.epoch ?? 0,
-          continuationKey: cached.continuationKey,
+        this.#inputPreview.observe(this.#cached.input, {
+          sequence: this.#cached.sequence,
+          tick: this.#session.tick,
+          epoch: this.#session.epoch ?? 0,
+          continuationKey: this.#cached.continuationKey,
           timeMs: Math.max(timestamp, globalThis.performance?.now?.() ?? timestamp),
-          commands: cached.commands
+          commands: this.#cached.commands
         });
       } catch (error) {
-        inputPreview.clear?.();
-        onPreviewError(error);
+        this.#inputPreview.clear?.();
+        (0, this.#onPreviewError)(error);
       }
     }
-    return cached;
+    return this.#cached;
   };
-  const RESET_TIMING = (clearPreview = true) => {
-    timingGeneration++;
-    last = void 0;
-    accumulator = 0;
+  #resetTiming = (clearPreview = true) => {
+    this.#timingGeneration++;
+    this.#last = void 0;
+    this.#accumulator = 0;
     if (clearPreview) {
-      cached = null;
-      observedAt = -Infinity;
-      inputPreview?.clear?.();
+      this.#cached = null;
+      this.#observedAt = -Infinity;
+      this.#inputPreview?.clear?.();
     }
   };
-  const RELEASE = () => {
+  #release = () => {
     try {
-      onInputRelease();
-      session.releaseInput();
-      cached = null;
-      observedAt = -Infinity;
-      inputPreview?.clear?.();
+      (0, this.#onInputRelease)();
+      this.#session.releaseInput();
+      this.#cached = null;
+      this.#observedAt = -Infinity;
+      this.#inputPreview?.clear?.();
     } catch (error) {
-      STOP();
-      onError(error);
+      this.#stop();
+      (0, this.#onError)(error);
     }
   };
-  const HIDDEN = () => {
+  #hidden = () => {
     if (globalThis.document?.hidden) {
-      RELEASE();
-      RESET_TIMING();
+      this.#release();
+      this.#resetTiming();
     }
   };
-  const STOP = () => {
-    generation++;
-    running = false;
-    if (handle !== void 0) {
-      cancelFrame?.(handle);
+  #stop = () => {
+    this.#generation++;
+    this.#running = false;
+    if (this.#handle !== void 0) {
+      (0, this.#cancelFrame)?.(this.#handle);
     }
-    handle = void 0;
-    inputPreview?.clear?.();
-    PACER?.rebase();
-    globalThis.removeEventListener?.("blur", RELEASE);
-    globalThis.document?.removeEventListener("visibilitychange", HIDDEN);
+    this.#handle = void 0;
+    this.#inputPreview?.clear?.();
+    this.#pacer?.rebase();
+    globalThis.removeEventListener?.("blur", this.#release);
+    globalThis.document?.removeEventListener("visibilitychange", this.#hidden);
   };
-  const RENDER_FRAME = (timestamp) => {
+  #renderFrame = (timestamp) => {
     if (timestamp !== void 0) {
       if (!Number.isFinite(timestamp)) {
         throw new TypeError("frame timestamp");
       }
-      frameAt = timestamp;
+      this.#frameAt = timestamp;
     }
-    render({
-      session,
-      alpha: Math.min(1, accumulator / QUANTUM),
-      resimulating: session.resimulating,
-      frameTimeMs: frameAt
+    (0, this.#render)({
+      session: this.#session,
+      alpha: Math.min(1, this.#accumulator / this.#quantum),
+      resimulating: this.#session.resimulating,
+      frameTimeMs: this.#frameAt
     });
   };
-  const PULSE = (timestamp, { render: shouldRender = true, input: shouldSampleInput = true } = {}, frameTimestamp = timestamp) => {
-    const CURRENT = generation;
+  #pulse(timestamp, { render: shouldRender = true, input: shouldSampleInput = true } = {}, frameTimestamp = timestamp) {
+    const CURRENT = this.#generation;
     try {
       if (!Number.isFinite(timestamp)) {
         throw new TypeError("frame timestamp");
       }
-      if (backlogPolicy === "retain" && last !== void 0 && timestamp < last) {
+      if (this.#backlogPolicy === "retain" && this.#last !== void 0 && timestamp < this.#last) {
         throw new RangeError("retained loop timestamp cannot regress");
       }
-      if (backlogPolicy === "defer" && last !== void 0 && timestamp < last) {
+      if (this.#backlogPolicy === "defer" && this.#last !== void 0 && timestamp < this.#last) {
         throw new RangeError("deferred loop timestamp cannot regress");
       }
-      beforeFrame(timestamp);
-      if (CURRENT !== generation) {
+      (0, this.#beforeFrame)(timestamp);
+      if (CURRENT !== this.#generation) {
         return;
       }
-      const TIMING = timingGeneration;
-      if (last === void 0) {
-        last = timestamp;
+      const TIMING = this.#timingGeneration;
+      if (this.#last === void 0) {
+        this.#last = timestamp;
       }
-      const ELAPSED = Math.max(0, timestamp - last);
-      if (backlogPolicy === "drop" && ELAPSED > MAX_BACKLOG_MS) {
-        const DROPPED_MS = accumulator + ELAPSED;
-        accumulator = 0;
-        last = timestamp;
-        if (typeof inputPreview?.clockGap === "function") {
-          inputPreview.clockGap();
+      const ELAPSED = Math.max(0, timestamp - this.#last);
+      if (this.#backlogPolicy === "drop" && ELAPSED > this.#maxBacklogMs) {
+        const DROPPED_MS = this.#accumulator + ELAPSED;
+        this.#accumulator = 0;
+        this.#last = timestamp;
+        if (typeof this.#inputPreview?.clockGap === "function") {
+          this.#inputPreview.clockGap();
         } else {
-          inputPreview?.clear?.();
+          this.#inputPreview?.clear?.();
         }
-        REPORT_BACKLOG_DROP(ELAPSED, DROPPED_MS, timestamp, "clock-gap");
-      } else if (backlogPolicy === "defer" && ELAPSED > MAX_BACKLOG_MS) {
-        const DROPPED_MS = accumulator + ELAPSED;
-        accumulator = 0;
-        last = timestamp;
-        if (typeof inputPreview?.clockGap === "function") {
-          inputPreview.clockGap();
+        this.#reportBacklogDrop(ELAPSED, DROPPED_MS, timestamp, "clock-gap");
+      } else if (this.#backlogPolicy === "defer" && ELAPSED > this.#maxBacklogMs) {
+        const DROPPED_MS = this.#accumulator + ELAPSED;
+        this.#accumulator = 0;
+        this.#last = timestamp;
+        if (typeof this.#inputPreview?.clockGap === "function") {
+          this.#inputPreview.clockGap();
         } else {
-          inputPreview?.clear?.();
+          this.#inputPreview?.clear?.();
         }
-        REPORT_BACKLOG_DROP(ELAPSED, DROPPED_MS, timestamp, "clock-gap");
+        this.#reportBacklogDrop(ELAPSED, DROPPED_MS, timestamp, "clock-gap");
       } else {
-        if (backlogPolicy === "retain") {
-          accumulator += ELAPSED;
-        } else if (backlogPolicy === "defer") {
-          const ACCUMULATED_MS = accumulator + ELAPSED;
-          if (ACCUMULATED_MS > MAX_BACKLOG_MS) {
-            const DROPPED_MS = ACCUMULATED_MS - MAX_BACKLOG_MS;
-            accumulator = MAX_BACKLOG_MS;
-            if (typeof inputPreview?.clockGap === "function") {
-              inputPreview.clockGap();
+        if (this.#backlogPolicy === "retain") {
+          this.#accumulator += ELAPSED;
+        } else if (this.#backlogPolicy === "defer") {
+          const ACCUMULATED_MS = this.#accumulator + ELAPSED;
+          if (ACCUMULATED_MS > this.#maxBacklogMs) {
+            const DROPPED_MS = ACCUMULATED_MS - this.#maxBacklogMs;
+            this.#accumulator = this.#maxBacklogMs;
+            if (typeof this.#inputPreview?.clockGap === "function") {
+              this.#inputPreview.clockGap();
             } else {
-              inputPreview?.clear?.();
+              this.#inputPreview?.clear?.();
             }
-            REPORT_BACKLOG_DROP(ELAPSED, DROPPED_MS, timestamp, "backlog-overflow");
+            this.#reportBacklogDrop(ELAPSED, DROPPED_MS, timestamp, "backlog-overflow");
           } else {
-            accumulator = ACCUMULATED_MS;
+            this.#accumulator = ACCUMULATED_MS;
           }
         } else {
-          const CLAMPED_ELAPSED = Math.min(250, ELAPSED), ACCUMULATED_MS = accumulator + CLAMPED_ELAPSED, MAX_CATCHUP_MS = QUANTUM * session.profile.maxCatchupSteps, INPUT_DROPPED_MS = ELAPSED - CLAMPED_ELAPSED, BACKLOG_DROPPED_MS = Math.max(0, ACCUMULATED_MS - MAX_CATCHUP_MS);
-          accumulator = Math.min(ACCUMULATED_MS, MAX_CATCHUP_MS);
-          REPORT_BACKLOG_DROP(ELAPSED, INPUT_DROPPED_MS, timestamp, "input-dt-clamp");
-          REPORT_BACKLOG_DROP(ELAPSED, BACKLOG_DROPPED_MS, timestamp, "backlog-overflow");
+          const CLAMPED_ELAPSED = Math.min(250, ELAPSED), ACCUMULATED_MS = this.#accumulator + CLAMPED_ELAPSED, MAX_CATCHUP_MS = this.#quantum * this.#session.profile.maxCatchupSteps, INPUT_DROPPED_MS = ELAPSED - CLAMPED_ELAPSED, BACKLOG_DROPPED_MS = Math.max(0, ACCUMULATED_MS - MAX_CATCHUP_MS);
+          this.#accumulator = Math.min(ACCUMULATED_MS, MAX_CATCHUP_MS);
+          this.#reportBacklogDrop(ELAPSED, INPUT_DROPPED_MS, timestamp, "input-dt-clamp");
+          this.#reportBacklogDrop(ELAPSED, BACKLOG_DROPPED_MS, timestamp, "backlog-overflow");
         }
-        last = timestamp;
+        this.#last = timestamp;
       }
-      if (!Number.isFinite(accumulator) || accumulator > Number.MAX_SAFE_INTEGER) {
+      if (!Number.isFinite(this.#accumulator) || this.#accumulator > Number.MAX_SAFE_INTEGER) {
         throw new RangeError("loop backlog exceeds safe milliseconds");
       }
-      session.poll();
-      if (CURRENT !== generation || TIMING !== timingGeneration) {
+      this.#session.poll();
+      if (CURRENT !== this.#generation || TIMING !== this.#timingGeneration) {
         return;
       }
-      if (shouldSampleInput && (inputPreview || HAS_SUBMISSION) && (!cached || timestamp - observedAt >= QUANTUM)) {
-        OBSERVE_INPUT(timestamp);
+      if (shouldSampleInput && (this.#inputPreview || this.#hasSubmission) && (!this.#cached || timestamp - this.#observedAt >= this.#quantum)) {
+        this.#observeInput(timestamp);
       }
       let work = 0;
-      while (!session.closed && !session.resimulating && work < session.profile.maxCatchupSteps) {
-        const PACE = session.pace ?? session.metrics.pace;
-        if (accumulator + 1e-7 < QUANTUM * PACE) {
+      while (!this.#session.closed && !this.#session.resimulating && work < this.#session.profile.maxCatchupSteps) {
+        const PACE = this.#session.pace ?? this.#session.metrics.pace;
+        if (this.#accumulator + 1e-7 < this.#quantum * PACE) {
           break;
         }
-        const ALLOWED = canAdvance();
-        if (CURRENT !== generation || TIMING !== timingGeneration) {
+        const ALLOWED = (0, this.#canAdvance)();
+        if (CURRENT !== this.#generation || TIMING !== this.#timingGeneration) {
           return;
         }
         if (!ALLOWED) {
-          if (backlogPolicy === "drop") {
-            const DROPPED_MS = Math.max(0, accumulator - QUANTUM);
-            accumulator = Math.min(accumulator, QUANTUM);
-            REPORT_BACKLOG_DROP(ELAPSED, DROPPED_MS, timestamp, "drop-policy");
+          if (this.#backlogPolicy === "drop") {
+            const DROPPED_MS = Math.max(0, this.#accumulator - this.#quantum);
+            this.#accumulator = Math.min(this.#accumulator, this.#quantum);
+            this.#reportBacklogDrop(ELAPSED, DROPPED_MS, timestamp, "drop-policy");
           }
           break;
         }
-        const SAMPLED = inputPreview || HAS_SUBMISSION || !shouldSampleInput ? cached ?? (shouldSampleInput ? OBSERVE_INPUT(timestamp) : null) : getInput();
+        const SAMPLED = this.#inputPreview || this.#hasSubmission || !shouldSampleInput ? this.#cached ?? (shouldSampleInput ? this.#observeInput(timestamp) : null) : (0, this.#getInput)();
         if (!SAMPLED) {
           break;
         }
-        if (CURRENT !== generation || TIMING !== timingGeneration) {
+        if (CURRENT !== this.#generation || TIMING !== this.#timingGeneration) {
           return;
         }
         const PACKET = SAMPLED && typeof SAMPLED === "object" && !ArrayBuffer.isView(SAMPLED) && !(SAMPLED instanceof ArrayBuffer) && Object.hasOwn(SAMPLED, "input");
         const INPUT_VALUE = PACKET ? SAMPLED.input : SAMPLED;
-        const INPUT = inputPreview && inputPreview.enabled !== false && ArrayBuffer.isView(INPUT_VALUE) ? new INPUT_VALUE.constructor(INPUT_VALUE) : INPUT_VALUE;
+        const INPUT = this.#inputPreview && this.#inputPreview.enabled !== false && ArrayBuffer.isView(INPUT_VALUE) ? new INPUT_VALUE.constructor(INPUT_VALUE) : INPUT_VALUE;
         if (PACKET) {
           const COMMANDS = SAMPLED.commands ?? [];
           if (!Array.isArray(COMMANDS)) {
             throw new TypeError("input packet commands must be an array");
           }
-          if (COMMANDS.length && typeof session.queueCommand !== "function") {
+          if (COMMANDS.length && typeof this.#session.queueCommand !== "function") {
             throw new TypeError("session does not support queued input commands");
           }
           for (const COMMAND of COMMANDS) {
@@ -8388,60 +12095,60 @@ function createLoop({
               throw new TypeError("input command payload required");
             }
             const PAYLOAD = ArrayBuffer.isView(COMMAND.payload) ? new COMMAND.payload.constructor(COMMAND.payload) : COMMAND.payload;
-            if ((inputPreview || HAS_SUBMISSION || !shouldSampleInput) && COMMAND.sequence !== null && COMMAND.sequence !== void 0) {
+            if ((this.#inputPreview || this.#hasSubmission || !shouldSampleInput) && COMMAND.sequence !== null && COMMAND.sequence !== void 0) {
               continue;
             }
-            const SEQUENCE = session.queueCommand(PAYLOAD);
+            const SEQUENCE = this.#session.queueCommand(PAYLOAD);
             if (!Number.isSafeInteger(SEQUENCE) || SEQUENCE < 0) {
               throw new TypeError("session command sequence");
             }
-            if (inputPreview || HAS_SUBMISSION || !shouldSampleInput) {
+            if (this.#inputPreview || this.#hasSubmission || !shouldSampleInput) {
               COMMAND.sequence = SEQUENCE;
             }
           }
         }
-        if (!inputPreview && !HAS_SUBMISSION && !shouldSampleInput) {
-          OBSERVED_COMMANDS.length = 0;
+        if (!this.#inputPreview && !this.#hasSubmission && !shouldSampleInput) {
+          this.#observedCommands.length = 0;
         }
-        const RESULT = session.advance(INPUT);
+        const RESULT = this.#session.advance(INPUT);
         work++;
         let submission;
-        if (inputPreview || HAS_SUBMISSION) {
-          const LATEST = session.localCaptureSequence;
-          const EPOCH = LATEST === null ? -1 : session.epoch ?? 0, BASE_TICK = LATEST === null ? -1 : session.baseTick ?? 0;
-          if (EPOCH !== captureEpoch || BASE_TICK !== captureBaseTick) {
-            captureEpoch = EPOCH;
-            captureBaseTick = BASE_TICK;
-            captureSequence = -1;
+        if (this.#inputPreview || this.#hasSubmission) {
+          const LATEST = this.#session.localCaptureSequence;
+          const EPOCH = LATEST === null ? -1 : this.#session.epoch ?? 0, BASE_TICK = LATEST === null ? -1 : this.#session.baseTick ?? 0;
+          if (EPOCH !== this.#captureEpoch || BASE_TICK !== this.#captureBaseTick) {
+            this.#captureEpoch = EPOCH;
+            this.#captureBaseTick = BASE_TICK;
+            this.#captureSequence = -1;
           }
-          const CAPTURES = LATEST !== null && LATEST > captureSequence ? session.readLocalCaptures(captureSequence, []) : NO_CAPTURES;
+          const CAPTURES = LATEST !== null && LATEST > this.#captureSequence ? this.#session.readLocalCaptures(this.#captureSequence, []) : NO_CAPTURES;
           for (let k = 0; k < CAPTURES.length; k++) {
             const CAPTURE = CAPTURES[k];
-            captureSequence = CAPTURE.sequence;
+            this.#captureSequence = CAPTURE.sequence;
             submission = {
               ...CAPTURE,
-              predict: cached?.predict !== false,
-              boundaryTick: session.tick,
+              predict: this.#cached?.predict !== false,
+              boundaryTick: this.#session.tick,
               epoch: EPOCH,
               timeMs: Math.max(timestamp, performance.now())
             };
             const COMMANDS = CAPTURE.commands;
             for (let c = 0; c < COMMANDS.length; c++) {
-              COMMANDS[c].observationId = cached?.commands.find(
+              COMMANDS[c].observationId = this.#cached?.commands.find(
                 (o) => o.sequence === COMMANDS[c].sequence
               )?.observationId;
             }
             try {
-              inputPreview?.commit(submission, submission.timeMs);
+              this.#inputPreview?.commit(submission, submission.timeMs);
             } catch (error) {
-              inputPreview.clear?.();
-              onPreviewError(error);
+              this.#inputPreview.clear?.();
+              (0, this.#onPreviewError)(error);
             }
             if (COMMANDS.length) {
-              for (let i = OBSERVED_COMMANDS.length - 1; i >= 0; i--) {
+              for (let i = this.#observedCommands.length - 1; i >= 0; i--) {
                 for (let c = 0; c < COMMANDS.length; c++) {
-                  if (COMMANDS[c].sequence === OBSERVED_COMMANDS[i].sequence) {
-                    OBSERVED_COMMANDS.splice(i, 1);
+                  if (COMMANDS[c].sequence === this.#observedCommands[i].sequence) {
+                    this.#observedCommands.splice(i, 1);
                     break;
                   }
                 }
@@ -8449,21 +12156,21 @@ function createLoop({
             }
           }
         }
-        if (TIMING !== timingGeneration) {
+        if (TIMING !== this.#timingGeneration) {
           return;
         }
         if (RESULT.status === "advanced") {
-          accumulator = Math.max(0, accumulator - QUANTUM * PACE);
-        } else if (backlogPolicy === "drop") {
-          const DROPPED_MS = Math.max(0, accumulator - QUANTUM);
-          accumulator = Math.min(accumulator, QUANTUM);
-          REPORT_BACKLOG_DROP(ELAPSED, DROPPED_MS, timestamp, "drop-policy");
+          this.#accumulator = Math.max(0, this.#accumulator - this.#quantum * PACE);
+        } else if (this.#backlogPolicy === "drop") {
+          const DROPPED_MS = Math.max(0, this.#accumulator - this.#quantum);
+          this.#accumulator = Math.min(this.#accumulator, this.#quantum);
+          this.#reportBacklogDrop(ELAPSED, DROPPED_MS, timestamp, "drop-policy");
         }
-        if (CURRENT !== generation) {
+        if (CURRENT !== this.#generation) {
           return;
         }
-        onAdvance(RESULT, submission, last - accumulator);
-        if (CURRENT !== generation || TIMING !== timingGeneration) {
+        (0, this.#onAdvance)(RESULT, submission, this.#last - this.#accumulator);
+        if (CURRENT !== this.#generation || TIMING !== this.#timingGeneration) {
           return;
         }
         if (RESULT.status !== "advanced") {
@@ -8471,107 +12178,91 @@ function createLoop({
         }
       }
       if (shouldRender) {
-        RENDER_FRAME(frameTimestamp);
+        this.#renderFrame(frameTimestamp);
         return true;
       }
     } catch (error) {
-      if (CURRENT === generation) {
-        STOP();
+      if (CURRENT === this.#generation) {
+        this.#stop();
       }
-      onError(error);
+      (0, this.#onError)(error);
     }
-  };
-  const FRAME_STEP = (timestamp) => {
-    if (PACER && !PACER.accept(timestamp)) {
+  }
+  #frameStep = (timestamp) => {
+    if (this.#pacer && !this.#pacer.accept(timestamp)) {
       return false;
     }
-    const TICK_AT = last !== void 0 && timestamp < last ? last : timestamp;
-    if (inputPreview || HAS_SUBMISSION) {
-      OBSERVE_INPUT(TICK_AT);
+    const TICK_AT = this.#last !== void 0 && timestamp < this.#last ? this.#last : timestamp;
+    if (this.#inputPreview || this.#hasSubmission) {
+      this.#observeInput(TICK_AT);
     }
-    return PULSE(TICK_AT, void 0, timestamp) === true;
+    return this.#pulse(TICK_AT, void 0, timestamp) === true;
   };
-  const START = () => {
-    if (running) {
+  #start = () => {
+    if (this.#running) {
       return;
     }
-    if (typeof requestFrame !== "function" || typeof cancelFrame !== "function") {
+    if (typeof this.#requestFrame !== "function" || typeof this.#cancelFrame !== "function") {
       throw new TypeError("frame scheduler");
     }
-    running = true;
-    RESET_TIMING(false);
-    const CURRENT = ++generation;
+    this.#running = true;
+    this.#resetTiming(false);
+    const CURRENT = ++this.#generation;
     const FRAME = (timestamp) => {
-      if (!running || CURRENT !== generation) {
+      if (!this.#running || CURRENT !== this.#generation) {
         return;
       }
-      FRAME_STEP(timestamp);
-      if (running && CURRENT === generation) {
-        handle = requestFrame(FRAME);
+      this.#frameStep(timestamp);
+      if (this.#running && CURRENT === this.#generation) {
+        this.#handle = (0, this.#requestFrame)(FRAME);
       }
     };
-    globalThis.addEventListener?.("blur", RELEASE);
-    globalThis.document?.addEventListener("visibilitychange", HIDDEN);
-    handle = requestFrame(FRAME);
+    globalThis.addEventListener?.("blur", this.#release);
+    globalThis.document?.addEventListener("visibilitychange", this.#hidden);
+    this.#handle = (0, this.#requestFrame)(FRAME);
   };
-  const FLUSH_INPUT = (timestamp) => OBSERVE_INPUT(timestamp);
-  const POLL_INPUT = (timestamp) => {
-    const SAMPLE = OBSERVE_INPUT(timestamp);
-    session.poll();
+  #flushInput = (timestamp) => this.#observeInput(timestamp);
+  #pollInput = (timestamp) => {
+    const SAMPLE = this.#observeInput(timestamp);
+    this.#session.poll();
     return SAMPLE;
   };
-  return {
-    get simulationTimeMs() {
-      return last === void 0 ? null : last - accumulator;
-    },
-    get rates() {
-      return CONFIGURED_RATES;
-    },
-    get nextDeadlineMs() {
-      return last === void 0 ? null : last + Math.max(0, QUANTUM * (session.pace ?? session.metrics.pace) - accumulator);
-    },
-    start: START,
-    stop: STOP,
-    pulse(timestamp, options) {
-      PULSE(timestamp, options);
-    },
-    frame: FRAME_STEP,
-    render: RENDER_FRAME,
-    observeInput: OBSERVE_INPUT,
-    flushInput: FLUSH_INPUT,
-    pollInput: POLL_INPUT,
-    releaseInput: RELEASE,
-    resetTiming: RESET_TIMING,
-    get running() {
-      return running;
-    }
+  #pulseAction = (timestamp, options) => {
+    this.#pulse(timestamp, options);
   };
-}
+};
 
 // modules/multiplayer/star-rollback.js
 var EMPTY2 = Object.freeze([]);
-function equalCommands(a, b) {
-  return a.length === b.length && a.every((command, index) => {
-    const OTHER = b[index];
-    return command.playerId === OTHER.playerId && command.sequence === OTHER.sequence && command.payload.length === OTHER.payload.length && command.payload.every((byte, offset) => byte === OTHER.payload[offset]);
-  });
-}
-function copyCommand(command) {
-  return { ...command, payload: Uint8Array.from(command.payload) };
-}
 var DEFAULT_CONFIRMED_INTERVAL = 3;
-function validateStarRollbackAdapter(adapter) {
-  const BYTE = adapter?.save !== void 0 || adapter?.load !== void 0;
-  const GRAPH = adapter?.saveGraph !== void 0 || adapter?.loadGraph !== void 0;
-  const VALID = typeof adapter?.step === "function" && BYTE !== GRAPH && (BYTE ? typeof adapter.save === "function" && typeof adapter.load === "function" && adapter.estimateGraphBytes === void 0 && adapter.exportConfirmed === void 0 : typeof adapter.saveGraph === "function" && typeof adapter.loadGraph === "function" && (adapter.estimateGraphBytes === void 0 || typeof adapter.estimateGraphBytes === "function") && (adapter.exportConfirmed === void 0 || typeof adapter.exportConfirmed === "function") && adapter.reuseHistoryBuffers !== true);
-  if (!VALID) {
-    throw new TypeError(
-      "Star rollback requires a deterministic step adapter with exactly one snapshot form: save/load bytes or saveGraph/loadGraph"
-    );
+var StarRollbackReplica = class _StarRollbackReplica {
+  static #equalCommands(a, b) {
+    return a.length === b.length && a.every((command, index) => {
+      const OTHER = b[index];
+      return command.playerId === OTHER.playerId && command.sequence === OTHER.sequence && command.payload.length === OTHER.payload.length && command.payload.every((byte, offset) => byte === OTHER.payload[offset]);
+    });
   }
-  return GRAPH;
-}
-var StarRollbackReplica = class {
+  static #copyCommand(command) {
+    return { ...command, payload: Uint8Array.from(command.payload) };
+  }
+  /**
+   * A rollback adapter is exactly one snapshot form plus step: byte snapshots
+   * (save/load, optionally reuseHistoryBuffers) or graph snapshots
+   * (saveGraph/loadGraph, optionally estimateGraphBytes/exportConfirmed).
+   * Mixing forms is rejected instead of silently picking one. Returns true for
+   * the graph form.
+   */
+  static validateStarRollbackAdapter(adapter) {
+    const BYTE = adapter?.save !== void 0 || adapter?.load !== void 0;
+    const GRAPH = adapter?.saveGraph !== void 0 || adapter?.loadGraph !== void 0;
+    const VALID = typeof adapter?.step === "function" && BYTE !== GRAPH && (BYTE ? typeof adapter.save === "function" && typeof adapter.load === "function" && adapter.estimateGraphBytes === void 0 && adapter.exportConfirmed === void 0 : typeof adapter.saveGraph === "function" && typeof adapter.loadGraph === "function" && (adapter.estimateGraphBytes === void 0 || typeof adapter.estimateGraphBytes === "function") && (adapter.exportConfirmed === void 0 || typeof adapter.exportConfirmed === "function") && adapter.reuseHistoryBuffers !== true);
+    if (!VALID) {
+      throw new TypeError(
+        "Star rollback requires a deterministic step adapter with exactly one snapshot form: save/load bytes or saveGraph/loadGraph"
+      );
+    }
+    return GRAPH;
+  }
   #replica;
   #adapter;
   #playerId;
@@ -8632,7 +12323,7 @@ var StarRollbackReplica = class {
     if (typeof localPlayerId !== "string" || !localPlayerId.length || localPlayerId.length > 128 || pollAcceptedCommands !== void 0 && typeof pollAcceptedCommands !== "function" || onEvent != null && typeof onEvent !== "function" || onConfirmed != null && typeof onConfirmed !== "function") {
       throw new TypeError("Star rollback requires a local ID and deterministic callbacks");
     }
-    this.#graphMode = validateStarRollbackAdapter(adapter);
+    this.#graphMode = _StarRollbackReplica.validateStarRollbackAdapter(adapter);
     if (!Number.isSafeInteger(confirmedSnapshotIntervalTicks) || confirmedSnapshotIntervalTicks < 1) {
       throw new RangeError("Missing or invalid confirmed snapshot interval");
     }
@@ -8643,7 +12334,7 @@ var StarRollbackReplica = class {
         "rollback maxGraphHistoryBytes requires a graph snapshot adapter (saveGraph/loadGraph); byte snapshots use maxHistoryBytes"
       );
     }
-    this.#replica = createRegionInputReplica({
+    this.#replica = CREATE_REGION_INPUT_REPLICA({
       ...region,
       step: (frame) => {
         if (!this.#sealed) {
@@ -8717,11 +12408,11 @@ var StarRollbackReplica = class {
   }
   // 정상 전진에서만 임시본을 만든다. 같은 틱을 재실행할 때는 호출하지 않는다.
   #capture(provisional = false) {
-    const TICK2 = this.#tick;
-    if (this.#snapshot && (TICK2 <= this.#anchorTick || TICK2 % this.#confirmedSnapshotIntervalTicks !== 0 || this.#provisional.has(TICK2))) {
+    const TICK = this.#tick;
+    if (this.#snapshot && (TICK <= this.#anchorTick || TICK % this.#confirmedSnapshotIntervalTicks !== 0 || this.#provisional.has(TICK))) {
       throw new Error("Duplicate or off-grid snapshot");
     }
-    const UNCONFIRMED = TICK2 > this.confirmedBoundary;
+    const UNCONFIRMED = TICK > this.confirmedBoundary;
     if (provisional !== UNCONFIRMED) {
       throw new Error("Snapshot confirmation boundary mismatch");
     }
@@ -8737,31 +12428,31 @@ var StarRollbackReplica = class {
         throw new TypeError("estimateGraphBytes must return a nonnegative finite byte estimate");
       }
       const LIMIT = this.#maxGraphHistoryBytes ?? this.#maxHistoryBytes;
-      const BYTES = Math.ceil(SIZE ?? 0);
-      if (retained + BYTES > LIMIT) {
+      const BYTES2 = Math.ceil(SIZE ?? 0);
+      if (retained + BYTES2 > LIMIT) {
         throw Object.assign(new RangeError("star rollback graph history byte budget"), {
           code: "history-capacity",
-          requiredBytes: retained + BYTES,
+          requiredBytes: retained + BYTES2,
           maxHistoryBytes: LIMIT,
           maxGraphHistoryBytes: LIMIT,
-          snapshotBytes: BYTES
+          snapshotBytes: BYTES2
         });
       }
-      record = { tick: TICK2, graph: GRAPH, size: BYTES };
+      record = { tick: TICK, graph: GRAPH, size: BYTES2 };
     } else {
-      const BYTES = this.#adapter.save();
-      if (!(BYTES instanceof Uint8Array)) {
+      const BYTES2 = this.#adapter.save();
+      if (!(BYTES2 instanceof Uint8Array)) {
         throw new TypeError("Star rollback save must return Uint8Array bytes");
       }
-      assertStateBudget(retained + BYTES.length, this.#maxHistoryBytes, BYTES.length);
+      ASSERT_STATE_BUDGET(retained + BYTES2.length, this.#maxHistoryBytes, BYTES2.length);
       const SPARE = this.#byteBuffer;
       this.#byteBuffer = void 0;
-      const COPY = SPARE?.length === BYTES.length ? SPARE : new Uint8Array(BYTES.length);
-      COPY.set(BYTES);
-      record = { tick: TICK2, bytes: COPY, size: COPY.length };
+      const COPY = SPARE?.length === BYTES2.length ? SPARE : new Uint8Array(BYTES2.length);
+      COPY.set(BYTES2);
+      record = { tick: TICK, bytes: COPY, size: COPY.length };
     }
     if (provisional) {
-      this.#provisional.set(TICK2, record);
+      this.#provisional.set(TICK, record);
     } else {
       this.#commit(record);
     }
@@ -8781,12 +12472,12 @@ var StarRollbackReplica = class {
   // 경계 t는 t번 입력 직전이다. t번 입력이 달라져도 t 자체는 여전히 유효하다.
   #settlePredictions(boundary, dirty) {
     let latest;
-    for (const [TICK2, RECORD] of this.#provisional) {
-      if (TICK2 > dirty) {
-        this.#provisional.delete(TICK2);
-      } else if (TICK2 <= boundary) {
+    for (const [TICK, RECORD] of this.#provisional) {
+      if (TICK > dirty) {
+        this.#provisional.delete(TICK);
+      } else if (TICK <= boundary) {
         latest = RECORD;
-        this.#provisional.delete(TICK2);
+        this.#provisional.delete(TICK);
       }
     }
     if (latest) {
@@ -8797,9 +12488,9 @@ var StarRollbackReplica = class {
   #repairTick(boundary) {
     const CHECKSUM = this.#checksumIntervalTicks;
     if (CHECKSUM) {
-      const TICK2 = boundary - boundary % CHECKSUM;
-      if (TICK2 > this.#anchorTick) {
-        return TICK2;
+      const TICK = boundary - boundary % CHECKSUM;
+      if (TICK > this.#anchorTick) {
+        return TICK;
       }
     }
     const GRID = boundary - boundary % this.#confirmedSnapshotIntervalTicks;
@@ -8818,11 +12509,11 @@ var StarRollbackReplica = class {
     if (this.#graphMode && typeof this.#adapter.exportConfirmed !== "function") {
       throw new Error("Graph rollback exact export requires adapter.exportConfirmed");
     }
-    const BYTES = this.#graphMode ? this.#adapter.exportConfirmed(this.#adapter.saveGraph()) : this.#adapter.save();
-    if (!(BYTES instanceof Uint8Array)) {
+    const BYTES2 = this.#graphMode ? this.#adapter.exportConfirmed(this.#adapter.saveGraph()) : this.#adapter.save();
+    if (!(BYTES2 instanceof Uint8Array)) {
       throw new TypeError("Exact export must return Uint8Array bytes");
     }
-    return { tick: this.#tick, bytes: Uint8Array.from(BYTES) };
+    return { tick: this.#tick, bytes: Uint8Array.from(BYTES2) };
   }
   /** Export the retained confirmed state. Send the journal starting at the returned tick. */
   saveConfirmed() {
@@ -8833,11 +12524,11 @@ var StarRollbackReplica = class {
     if (!this.#snapshot) {
       this.#capture();
     }
-    const BYTES = this.#graphMode ? this.#adapter.exportConfirmed(this.#snapshot.graph) : this.#snapshot.bytes;
-    if (!(BYTES instanceof Uint8Array)) {
+    const BYTES2 = this.#graphMode ? this.#adapter.exportConfirmed(this.#snapshot.graph) : this.#snapshot.bytes;
+    if (!(BYTES2 instanceof Uint8Array)) {
       throw new TypeError("exportConfirmed must return Uint8Array bytes");
     }
-    return { tick: this.#anchorTick, bytes: Uint8Array.from(BYTES) };
+    return { tick: this.#anchorTick, bytes: Uint8Array.from(BYTES2) };
   }
   /**
    * True means the existing reliable transport accepted the input; a local guess isn't a server ACK.
@@ -8866,20 +12557,20 @@ var StarRollbackReplica = class {
       if (this.#resolveReservationTick) {
         this.#lastReservedTick = REQUESTED;
       }
-      const TICK2 = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+      const TICK = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
       const LIMIT = this.confirmedBoundary + this.#window;
-      const AT_LIVE_LIMIT = this.#primeHeadroomTicks > 0 && TICK2 === this.#tick && TICK2 === LIMIT;
-      if (TICK2 >= LIMIT && !AT_LIVE_LIMIT || TICK2 >= this.#replica.stopTick || !this.#replica.isPlayerActive(this.#playerId, TICK2)) {
+      const AT_LIVE_LIMIT = this.#primeHeadroomTicks > 0 && TICK === this.#tick && TICK === LIMIT;
+      if (TICK >= LIMIT && !AT_LIVE_LIMIT || TICK >= this.#replica.stopTick || !this.#replica.isPlayerActive(this.#playerId, TICK)) {
         return true;
       }
-      const ROW = this.#pending.get(TICK2) ?? [];
+      const ROW = this.#pending.get(TICK) ?? [];
       let queued = 0;
       for (const COMMANDS of this.#pending.values()) {
         queued += COMMANDS.length;
       }
       if (queued < this.#replica.limits.maxPendingCommands) {
-        ROW.push({ tick: TICK2, playerId: this.#playerId, sequence, payload: OWNED });
-        this.#pending.set(TICK2, ROW);
+        ROW.push({ tick: TICK, playerId: this.#playerId, sequence, payload: OWNED });
+        this.#pending.set(TICK, ROW);
       }
       return true;
     } finally {
@@ -8968,9 +12659,9 @@ var StarRollbackReplica = class {
     if (!BUFFER) {
       return;
     }
-    for (const [TICK2, COMMANDS] of BUFFER.byTick) {
-      if (TICK2 < boundary || TICK2 >= this.#replica.stopTick) {
-        BUFFER.byTick.delete(TICK2);
+    for (const [TICK, COMMANDS] of BUFFER.byTick) {
+      if (TICK < boundary || TICK >= this.#replica.stopTick) {
+        BUFFER.byTick.delete(TICK);
         BUFFER.count -= COMMANDS.length;
       }
     }
@@ -9024,8 +12715,8 @@ var StarRollbackReplica = class {
     if (this.failed) {
       return;
     }
-    for (const { sequence: SEQUENCE, tick: TICK2 } of QUEUED) {
-      this.#applyReceipt(SEQUENCE, TICK2);
+    for (const { sequence: SEQUENCE, tick: TICK } of QUEUED) {
+      this.#applyReceipt(SEQUENCE, TICK);
     }
   }
   /**
@@ -9046,7 +12737,7 @@ var StarRollbackReplica = class {
     if (predicted) {
       this.#predicted.set(tick, commands);
     }
-    this.#adapter.step({ tick, commands: commands.map(copyCommand), predicted, resimulating });
+    this.#adapter.step({ tick, commands: commands.map(_StarRollbackReplica.#copyCommand), predicted, resimulating });
     this.#tick = tick + 1;
   }
   #advanceConfirmed(tick, commands) {
@@ -9074,8 +12765,8 @@ var StarRollbackReplica = class {
     }
     let target = NEXT;
     if (NEXT >= this.#tick) {
-      for (const TICK2 of this.#pending.keys()) {
-        target = Math.max(target, TICK2 + 1);
+      for (const TICK of this.#pending.keys()) {
+        target = Math.max(target, TICK + 1);
       }
     }
     return Math.min(target, maxTargetTick);
@@ -9105,9 +12796,9 @@ var StarRollbackReplica = class {
       this.#adapter.load(RECORD.bytes.slice());
     }
     this.#tick = tick;
-    for (const TICK2 of this.#predicted.keys()) {
-      if (TICK2 >= tick) {
-        this.#predicted.delete(TICK2);
+    for (const TICK of this.#predicted.keys()) {
+      if (TICK >= tick) {
+        this.#predicted.delete(TICK);
       }
     }
   }
@@ -9144,17 +12835,17 @@ var StarRollbackReplica = class {
   }
   #retirePending(boundary, lastConfirmedSequence) {
     let dirtyFrom = Infinity;
-    for (const [TICK2, COMMANDS] of this.#pending) {
-      if (TICK2 < boundary || TICK2 >= this.#replica.stopTick) {
-        this.#pending.delete(TICK2);
+    for (const [TICK, COMMANDS] of this.#pending) {
+      if (TICK < boundary || TICK >= this.#replica.stopTick) {
+        this.#pending.delete(TICK);
       } else if (lastConfirmedSequence >= 0) {
         const LEFT = COMMANDS.filter((command) => command.sequence > lastConfirmedSequence);
         if (LEFT.length !== COMMANDS.length) {
-          dirtyFrom = Math.min(dirtyFrom, TICK2 < this.#tick ? TICK2 : Infinity);
+          dirtyFrom = Math.min(dirtyFrom, TICK < this.#tick ? TICK : Infinity);
           if (LEFT.length) {
-            this.#pending.set(TICK2, LEFT);
+            this.#pending.set(TICK, LEFT);
           } else {
-            this.#pending.delete(TICK2);
+            this.#pending.delete(TICK);
           }
         }
       }
@@ -9198,9 +12889,9 @@ var StarRollbackReplica = class {
       const TARGET = Math.max(BOUNDARY, Math.min(this.#tick, this.#replica.stopTick));
       let from = Math.min(this.#dirtyFrom, TARGET < this.#tick ? TARGET : Infinity);
       let lastConfirmedSequence = -1;
-      for (const { tick: TICK2, commands: COMMANDS } of SEALED) {
-        if (TICK2 < this.#tick && !equalCommands(this.#predicted.get(TICK2) ?? EMPTY2, COMMANDS)) {
-          from = Math.min(from, TICK2);
+      for (const { tick: TICK, commands: COMMANDS } of SEALED) {
+        if (TICK < this.#tick && !_StarRollbackReplica.#equalCommands(this.#predicted.get(TICK) ?? EMPTY2, COMMANDS)) {
+          from = Math.min(from, TICK);
         }
         lastConfirmedSequence = this.#lastLocalSequence(COMMANDS, lastConfirmedSequence);
       }
@@ -9217,15 +12908,15 @@ var StarRollbackReplica = class {
       }
       if (from < this.#tick) {
         let restoreTick = this.#anchorTick;
-        for (const TICK2 of this.#provisional.keys()) {
-          if (TICK2 <= from && TICK2 > restoreTick) {
-            restoreTick = TICK2;
+        for (const TICK of this.#provisional.keys()) {
+          if (TICK <= from && TICK > restoreTick) {
+            restoreTick = TICK;
           }
         }
         this.#restore(restoreTick);
         this.#onEvent?.({ type: "rollback", from: restoreTick, target: TARGET });
         this.#replayConfirmedTail(BOUNDARY, this.#repairTick(BOUNDARY));
-        replayTicks(this.#tick, TARGET, (tick) => {
+        REPLAY_TICKS(this.#tick, TARGET, (tick) => {
           this.#pollReplayCommands(tick);
           this.#apply(tick, this.#predictionCommands(tick), true, true);
         });
@@ -9238,13 +12929,16 @@ var StarRollbackReplica = class {
         }
       }
       if (SEALED.length) {
-        for (const TICK2 of this.#predicted.keys()) {
-          if (TICK2 < BOUNDARY) {
-            this.#predicted.delete(TICK2);
+        for (const TICK of this.#predicted.keys()) {
+          if (TICK < BOUNDARY) {
+            this.#predicted.delete(TICK);
           }
         }
         for (const FRAME of SEALED) {
-          this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
+          this.#onConfirmed?.({
+            tick: FRAME.tick,
+            commands: FRAME.commands.map(_StarRollbackReplica.#copyCommand)
+          });
         }
       }
       let count = SEALED.length;
@@ -9253,7 +12947,10 @@ var StarRollbackReplica = class {
         const FRAME = SEALED.at(-1);
         this.#retirePending(this.confirmedBoundary, this.#lastLocalSequence(FRAME.commands));
         this.#advanceConfirmed(FRAME.tick, FRAME.commands);
-        this.#onConfirmed?.({ tick: FRAME.tick, commands: FRAME.commands.map(copyCommand) });
+        this.#onConfirmed?.({
+          tick: FRAME.tick,
+          commands: FRAME.commands.map(_StarRollbackReplica.#copyCommand)
+        });
         changed = true;
         count++;
       }
@@ -9290,6 +12987,7 @@ var StarRollbackReplica = class {
     }
   }
 };
+var VALIDATE_STAR_ROLLBACK_ADAPTER = StarRollbackReplica.validateStarRollbackAdapter;
 
 // modules/hud/status-style.js
 var MULTIPLAYER_STATUS_CSS = `
@@ -9327,17 +13025,45 @@ var MULTIPLAYER_STATUS_CSS = `
 `;
 
 // modules/hud/multiplayer-status.js
-function measureTickHeadroom(nowMs, needsTickAtMs, pendingTicks = 0) {
-  if (!Number.isFinite(nowMs) || !Number.isFinite(needsTickAtMs) || !Number.isSafeInteger(pendingTicks) || pendingTicks < 0) {
-    return null;
+var MultiplayerStatusRules = class _MultiplayerStatusRules {
+  /** For a discrete game: first due tick plus the complete contiguous queue, without inventing an extra tick. */
+  static fixedTickNeedAt(nextTickAtMs, readyTicks, tickMs) {
+    if (!Number.isFinite(nextTickAtMs) || !Number.isSafeInteger(readyTicks) || readyTicks < 0 || !Number.isFinite(tickMs) || tickMs <= 0) {
+      return null;
+    }
+    return nextTickAtMs + readyTicks * tickMs;
   }
-  const REMAINING = needsTickAtMs - nowMs;
-  return pendingTicks > 0 ? Math.max(0, REMAINING) : REMAINING;
-}
-var N = (value) => Number.isFinite(value) && value >= 0 ? value : null;
-var TICK = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
-var DIFFERENCE = (a, b) => a === null || b === null ? null : Math.max(0, a - b);
-var ROUND = (value) => value === null ? "—" : String(Math.round(value));
+  /** A negative value is data starvation rather than already received work that has not run. */
+  static measureTickHeadroom(nowMs, needsTickAtMs, pendingTicks = 0) {
+    if (!Number.isFinite(nowMs) || !Number.isFinite(needsTickAtMs) || !Number.isSafeInteger(pendingTicks) || pendingTicks < 0) {
+      return null;
+    }
+    const REMAINING = needsTickAtMs - nowMs;
+    return pendingTicks > 0 ? Math.max(0, REMAINING) : REMAINING;
+  }
+  static n(value) {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  static tick(value) {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  static difference(a, b) {
+    return a === null || b === null ? null : Math.max(0, a - b);
+  }
+  static round(value) {
+    return value === null ? "—" : String(Math.round(value));
+  }
+  static ms(value) {
+    return value === null ? "—" : `${_MultiplayerStatusRules.round(value)} ms`;
+  }
+  static replace(node, text) {
+    if (node.textContent !== text) {
+      node.textContent = text;
+    }
+  }
+};
+var FIXED_TICK_NEED_AT = MultiplayerStatusRules.fixedTickNeedAt;
+var MEASURE_TICK_HEADROOM = MultiplayerStatusRules.measureTickHeadroom;
 var MultiplayerStatus = class {
   constructor({ tickMs, sampleMs = 1e3, serverFreshMs = 6500 } = {}) {
     if (!Number.isFinite(tickMs) || tickMs <= 0 || !Number.isFinite(sampleMs) || sampleMs < 250 || !Number.isFinite(serverFreshMs) || serverFreshMs < sampleMs) {
@@ -9365,7 +13091,7 @@ var MultiplayerStatus = class {
     if (!Number.isFinite(now) || BEFORE && now <= BEFORE.now) {
       return;
     }
-    const DISPLAY = N(displayedTick);
+    const DISPLAY = MultiplayerStatusRules.n(displayedTick);
     if (BEFORE) {
       const DT = now - BEFORE.now;
       this.frames[this.frameIndex++ % this.frames.length] = DT;
@@ -9391,16 +13117,16 @@ var MultiplayerStatus = class {
       return this.current;
     }
     const PREV = this.previous;
-    const RECEIVED = TICK(data.receivedTick);
-    const APPLIED = TICK(data.appliedTick);
+    const RECEIVED = MultiplayerStatusRules.tick(data.receivedTick);
+    const APPLIED = MultiplayerStatusRules.tick(data.appliedTick);
     const SAME_AUTHORITY = data.epoch != null && data.server?.epoch === data.epoch && Number.isFinite(data.server.at) && now >= data.server.at && now - data.server.at <= this.serverFreshMs;
-    const CONFIRMED = SAME_AUTHORITY ? TICK(data.server.confirmedTick) : null;
+    const CONFIRMED = SAME_AUTHORITY ? MultiplayerStatusRules.tick(data.server.confirmedTick) : null;
     const SERVER = CONFIRMED === null ? null : Math.max(CONFIRMED, RECEIVED ?? 0);
-    const BACKLOG = DIFFERENCE(RECEIVED, APPLIED);
-    const BEHIND = DIFFERENCE(SERVER, APPLIED);
+    const BACKLOG = MultiplayerStatusRules.difference(RECEIVED, APPLIED);
+    const BEHIND = MultiplayerStatusRules.difference(SERVER, APPLIED);
     const DISPLAY = data.interpolated === false ? APPLIED : this.lastFrame?.display ?? null;
-    const BUFFER_MS = DIFFERENCE(APPLIED, DISPLAY) === null ? null : DIFFERENCE(APPLIED, DISPLAY) * this.tickMs;
-    const ARRIVAL_AGE_MS = N(data.arrivalAgeMs);
+    const BUFFER_MS = MultiplayerStatusRules.difference(APPLIED, DISPLAY) === null ? null : MultiplayerStatusRules.difference(APPLIED, DISPLAY) * this.tickMs;
+    const ARRIVAL_AGE_MS = MultiplayerStatusRules.n(data.arrivalAgeMs);
     const FRAME_WINDOW = Math.min(this.frames.length, this.frameCount - (PREV?.frameCount ?? this.frameCount));
     const FRAME_GAPS = [];
     for (let i = 0; i < FRAME_WINDOW; i++) {
@@ -9412,7 +13138,7 @@ var MultiplayerStatus = class {
     const TPS = SECONDS && APPLIED !== null && PREV.applied !== null && APPLIED >= PREV.applied ? (APPLIED - PREV.applied) / SECONDS : null;
     const FPS = SECONDS ? (this.frameCount - PREV.frameCount) / SECONDS : null;
     const STOPPED = PHASE !== "playing" ? PHASE : null;
-    const HEADROOM = STOPPED ? null : measureTickHeadroom(now, data.needsTickAtMs, BACKLOG ?? 0);
+    const HEADROOM = STOPPED ? null : MultiplayerStatusRules.measureTickHeadroom(now, data.needsTickAtMs, BACKLOG ?? 0);
     const GATE = SAME_AUTHORITY ? data.server.gate : null;
     const STALLED_FRAME = FRAME_P99_MS !== null && FRAME_P99_MS >= 50;
     const STALLED_ARRIVAL = ARRIVAL_AGE_MS !== null && ARRIVAL_AGE_MS >= this.tickMs * 2.5;
@@ -9421,7 +13147,7 @@ var MultiplayerStatus = class {
       next = STOPPED;
     } else if (BACKLOG > 0 && PREV?.backlog > BACKLOG && APPLIED > PREV.applied) {
       next = "catchingUp";
-    } else if (BACKLOG >= 2 && PREV?.backlog >= 2 && N(data.simulationP99Ms) !== null && data.simulationP99Ms >= this.tickMs) {
+    } else if (BACKLOG >= 2 && PREV?.backlog >= 2 && MultiplayerStatusRules.n(data.simulationP99Ms) !== null && data.simulationP99Ms >= this.tickMs) {
       next = "simulationSlow";
     } else if (BACKLOG >= 2 && PREV?.backlog >= 2) {
       next = "backlogged";
@@ -9431,7 +13157,7 @@ var MultiplayerStatus = class {
       next = "syncing";
     } else if (STALLED_FRAME && STALLED_ARRIVAL) {
       next = "uncertain";
-    } else if (SAME_AUTHORITY && N(data.server.clockTps) !== null && data.server.clockTps < 1e3 / this.tickMs * 0.8 && STALLED_ARRIVAL) {
+    } else if (SAME_AUTHORITY && MultiplayerStatusRules.n(data.server.clockTps) !== null && data.server.clockTps < 1e3 / this.tickMs * 0.8 && STALLED_ARRIVAL) {
       next = "serverSlow";
     } else if (BACKLOG === 0 && (HEADROOM !== null ? HEADROOM < 0 : STALLED_ARRIVAL && (this.holding || data.interpolated === false))) {
       next = "tickWait";
@@ -9457,14 +13183,14 @@ var MultiplayerStatus = class {
     };
     this.current = {
       state: STATE,
-      rttMs: N(data.rttMs),
+      rttMs: MultiplayerStatusRules.n(data.rttMs),
       targetTps: 1e3 / this.tickMs,
       tps: TPS,
       fps: FPS,
       behind: BEHIND,
       tickHeadroomMs: HEADROOM,
       serverTick: SERVER,
-      serverClock: SAME_AUTHORITY ? TICK(data.server.clock) : null,
+      serverClock: SAME_AUTHORITY ? MultiplayerStatusRules.tick(data.server.clock) : null,
       serverAgeMs: SAME_AUTHORITY ? now - data.server.at : null,
       receivedTick: RECEIVED,
       appliedTick: APPLIED,
@@ -9474,14 +13200,14 @@ var MultiplayerStatus = class {
       underruns: this.underruns,
       frameP99Ms: FRAME_P99_MS,
       arrivalAgeMs: ARRIVAL_AGE_MS,
-      arrivalP99Ms: N(data.arrivalP99Ms),
-      simulationP99Ms: N(data.simulationP99Ms),
-      responseP99Ms: N(data.responseP99Ms),
-      inputApplyP99Ms: N(data.inputApplyP99Ms),
-      serverPublishP99Ms: SAME_AUTHORITY ? N(data.server.publishP99Ms) : null,
-      serverTps: SAME_AUTHORITY ? N(data.server.tps) : null,
-      clockTps: SAME_AUTHORITY ? N(data.server.clockTps) : null,
-      queueMaxMs: SAME_AUTHORITY ? N(data.server.queueMaxMs) : null
+      arrivalP99Ms: MultiplayerStatusRules.n(data.arrivalP99Ms),
+      simulationP99Ms: MultiplayerStatusRules.n(data.simulationP99Ms),
+      responseP99Ms: MultiplayerStatusRules.n(data.responseP99Ms),
+      inputApplyP99Ms: MultiplayerStatusRules.n(data.inputApplyP99Ms),
+      serverPublishP99Ms: SAME_AUTHORITY ? MultiplayerStatusRules.n(data.server.publishP99Ms) : null,
+      serverTps: SAME_AUTHORITY ? MultiplayerStatusRules.n(data.server.tps) : null,
+      clockTps: SAME_AUTHORITY ? MultiplayerStatusRules.n(data.server.clockTps) : null,
+      queueMaxMs: SAME_AUTHORITY ? MultiplayerStatusRules.n(data.server.queueMaxMs) : null
     };
     return this.current;
   }
@@ -9560,256 +13286,349 @@ var EN = {
     "Tick headroom"
   ]
 };
-var MS = (value) => value === null ? "—" : `${ROUND(value)} ms`;
-var REPLACE = (node, text) => {
-  if (node.textContent !== text) {
-    node.textContent = text;
+function mountMultiplayerStatusBadge(root, ...args) {
+  return new MultiplayerStatusBadge().open(root, ...args);
+}
+var MultiplayerStatusBadge = class {
+  #locale;
+  #details;
+  #summary;
+  #mainText;
+  #headroomText;
+  #style;
+  #headroomTextValue;
+  #dict;
+  #heading;
+  #pairs;
+  open(root, { locale = "ko", styles = true } = {}) {
+    this.#locale = locale;
+    const DOC = root.ownerDocument;
+    this.#details = DOC.createElement("details");
+    this.#details.className = "gk-multiplayer-status";
+    this.#summary = DOC.createElement("summary");
+    const LINE = DOC.createElement("span");
+    LINE.className = "gk-status-line";
+    this.#summary.append(LINE);
+    this.#mainText = DOC.createTextNode("");
+    this.#headroomText = DOC.createElement("span");
+    LINE.append(this.#mainText, this.#headroomText);
+    this.#style = styles ? DOC.createElement("style") : null;
+    if (this.#style) {
+      this.#style.textContent = MULTIPLAYER_STATUS_CSS;
+      root.append(this.#style);
+    }
+    this.#headroomTextValue = "—";
+    this.#dict = this.#locale === "ko" ? KO : EN;
+    this.#heading = DOC.createElement("strong");
+    const LIST = DOC.createElement("dl");
+    this.#pairs = Array.from(KO.rows, () => [DOC.createElement("dt"), DOC.createElement("dd")]);
+    LIST.append(...this.#pairs.flat());
+    this.#details.append(this.#summary, this.#heading, LIST);
+    root.append(this.#details);
+    this.#details.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && this.#details.open) {
+        this.#details.open = false;
+        this.#summary.focus();
+        event.stopPropagation();
+      }
+    });
+    return {
+      updateHeadroom: this.#updateHeadroom,
+      update: this.#update,
+      close: this.#close,
+      dispose: this.#dispose
+    };
   }
-};
-function mountMultiplayerStatusBadge(root, { locale = "ko", styles = true } = {}) {
-  const DOC = root.ownerDocument;
-  const DETAILS = DOC.createElement("details");
-  DETAILS.className = "gk-multiplayer-status";
-  const SUMMARY = DOC.createElement("summary");
-  const LINE = DOC.createElement("span");
-  LINE.className = "gk-status-line";
-  SUMMARY.append(LINE);
-  const MAIN_TEXT = DOC.createTextNode("");
-  const HEADROOM_TEXT = DOC.createElement("span");
-  LINE.append(MAIN_TEXT, HEADROOM_TEXT);
-  const STYLE = styles ? DOC.createElement("style") : null;
-  if (STYLE) {
-    STYLE.textContent = MULTIPLAYER_STATUS_CSS;
-    root.append(STYLE);
-  }
-  let headroomText = "—";
-  let dict = locale === "ko" ? KO : EN;
-  function updateHeadroom(value) {
+  #updateHeadroom = (value) => {
     const AMOUNT = Number.isFinite(value) ? Math.round(value) : null;
     const LABEL = AMOUNT === null ? "—" : `${AMOUNT > 0 ? "+" : AMOUNT < 0 ? "−" : ""}${Math.abs(AMOUNT)}ms`;
-    headroomText = LABEL;
-    REPLACE(HEADROOM_TEXT, `TH ${LABEL}`);
-    REPLACE(PAIRS.at(-1)[1], LABEL);
+    this.#headroomTextValue = LABEL;
+    MultiplayerStatusRules.replace(this.#headroomText, `TH ${LABEL}`);
+    MultiplayerStatusRules.replace(this.#pairs.at(-1)[1], LABEL);
     const WAITING = AMOUNT !== null && AMOUNT < 0;
-    if (DETAILS.hasAttribute("data-waiting") !== WAITING) {
-      DETAILS.toggleAttribute("data-waiting", WAITING);
-    }
-  }
-  const HEADING = DOC.createElement("strong");
-  const LIST = DOC.createElement("dl");
-  const PAIRS = Array.from(KO.rows, () => [DOC.createElement("dt"), DOC.createElement("dd")]);
-  LIST.append(...PAIRS.flat());
-  DETAILS.append(SUMMARY, HEADING, LIST);
-  root.append(DETAILS);
-  DETAILS.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && DETAILS.open) {
-      DETAILS.open = false;
-      SUMMARY.focus();
-      event.stopPropagation();
-    }
-  });
-  return {
-    updateHeadroom,
-    update(s, language = locale) {
-      if (!s) {
-        return;
-      }
-      dict = language === "ko" ? KO : EN;
-      const TITLE = `${dict.label} · ${dict.ping} / TPS / FPS / ${dict.headroom}`;
-      if (SUMMARY.title !== TITLE) {
-        SUMMARY.title = TITLE;
-        SUMMARY.setAttribute("aria-description", TITLE);
-      }
-      const LATENCY = s.rttMs === null ? "—" : `${ROUND(s.rttMs)}ms`;
-      const GAP = s.behind === null ? "—" : s.behind === 0 ? "0" : dict.behind(s.behind);
-      const LABEL = `${LATENCY} · ${ROUND(s.tps)}T/${ROUND(s.fps)}F · `;
-      if (MAIN_TEXT.data !== LABEL) {
-        MAIN_TEXT.data = LABEL;
-      }
-      updateHeadroom(s.tickHeadroomMs);
-      REPLACE(HEADING, dict[s.state] ?? dict.uncertain);
-      if (DETAILS.dataset.state !== s.state) {
-        DETAILS.dataset.state = s.state;
-      }
-      const VALUES = [
-        s.serverTick,
-        s.receivedTick,
-        s.appliedTick,
-        s.displayedTick === null ? null : s.displayedTick.toFixed(1),
-        s.backlog,
-        s.serverClock,
-        `${ROUND(s.serverTps)} / ${ROUND(s.clockTps)}`,
-        MS(s.serverPublishP99Ms),
-        `${MS(s.arrivalP99Ms)} / ${MS(s.arrivalAgeMs)}`,
-        `${MS(s.simulationP99Ms)} / ${MS(s.frameP99Ms)}`,
-        `${MS(s.bufferMs)} / ${s.underruns}`,
-        `${MS(s.responseP99Ms)} / ${MS(s.inputApplyP99Ms)}`,
-        MS(s.queueMaxMs),
-        MS(s.serverAgeMs),
-        GAP,
-        `${MS(s.rttMs)} / ${ROUND(s.tps)} / ${ROUND(s.fps)}`,
-        headroomText
-      ];
-      PAIRS.forEach(([label, value], i) => {
-        REPLACE(label, dict.rows[i]);
-        REPLACE(value, VALUES[i] === null ? "—" : String(VALUES[i]));
-      });
-    },
-    close() {
-      DETAILS.open = false;
-    },
-    dispose() {
-      DETAILS.remove();
-      STYLE?.remove();
+    if (this.#details.hasAttribute("data-waiting") !== WAITING) {
+      this.#details.toggleAttribute("data-waiting", WAITING);
     }
   };
-}
+  #update = (s, language = this.#locale) => {
+    if (!s) {
+      return;
+    }
+    this.#dict = language === "ko" ? KO : EN;
+    const TITLE = `${this.#dict.label} · ${this.#dict.ping} / TPS / FPS / ${this.#dict.headroom}`;
+    if (this.#summary.title !== TITLE) {
+      this.#summary.title = TITLE;
+      this.#summary.setAttribute("aria-description", TITLE);
+    }
+    const LATENCY = s.rttMs === null ? "—" : `${MultiplayerStatusRules.round(s.rttMs)}ms`;
+    const GAP = s.behind === null ? "—" : s.behind === 0 ? "0" : this.#dict.behind(s.behind);
+    const LABEL = `${LATENCY} · ${MultiplayerStatusRules.round(s.tps)}T/${MultiplayerStatusRules.round(s.fps)}F · `;
+    if (this.#mainText.data !== LABEL) {
+      this.#mainText.data = LABEL;
+    }
+    this.#updateHeadroom(s.tickHeadroomMs);
+    MultiplayerStatusRules.replace(this.#heading, this.#dict[s.state] ?? this.#dict.uncertain);
+    if (this.#details.dataset.state !== s.state) {
+      this.#details.dataset.state = s.state;
+    }
+    const VALUES = [
+      s.serverTick,
+      s.receivedTick,
+      s.appliedTick,
+      s.displayedTick === null ? null : s.displayedTick.toFixed(1),
+      s.backlog,
+      s.serverClock,
+      `${MultiplayerStatusRules.round(s.serverTps)} / ${MultiplayerStatusRules.round(s.clockTps)}`,
+      MultiplayerStatusRules.ms(s.serverPublishP99Ms),
+      `${MultiplayerStatusRules.ms(s.arrivalP99Ms)} / ${MultiplayerStatusRules.ms(s.arrivalAgeMs)}`,
+      `${MultiplayerStatusRules.ms(s.simulationP99Ms)} / ${MultiplayerStatusRules.ms(s.frameP99Ms)}`,
+      `${MultiplayerStatusRules.ms(s.bufferMs)} / ${s.underruns}`,
+      `${MultiplayerStatusRules.ms(s.responseP99Ms)} / ${MultiplayerStatusRules.ms(s.inputApplyP99Ms)}`,
+      MultiplayerStatusRules.ms(s.queueMaxMs),
+      MultiplayerStatusRules.ms(s.serverAgeMs),
+      GAP,
+      `${MultiplayerStatusRules.ms(s.rttMs)} / ${MultiplayerStatusRules.round(s.tps)} / ${MultiplayerStatusRules.round(s.fps)}`,
+      this.#headroomTextValue
+    ];
+    this.#pairs.forEach(([label, value], i) => {
+      MultiplayerStatusRules.replace(label, this.#dict.rows[i]);
+      MultiplayerStatusRules.replace(value, VALUES[i] === null ? "—" : String(VALUES[i]));
+    });
+  };
+  #close = () => {
+    this.#details.open = false;
+  };
+  #dispose = () => {
+    this.#details.remove();
+    this.#style?.remove();
+  };
+};
+
+// modules/hud/index.js
+var Hud = class _Hud {
+  static finite(value, name) {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return value;
+  }
+  /** Shared sampled-pose anchor. Offsets are CSS pixels, independent of world zoom. */
+  static resolveAnchorInto(camera, anchor, out) {
+    const SPACE = anchor.space ?? "world";
+    if (SPACE === "world") {
+      camera.worldToScreenInto(anchor.x, anchor.y, anchor.z ?? 0, out);
+    } else if (SPACE === "screen") {
+      out.x = _Hud.finite(anchor.x, "x");
+      out.y = _Hud.finite(anchor.y, "y");
+    } else {
+      throw new RangeError("anchor.space must be world or screen");
+    }
+    out.x += _Hud.finite(anchor.offsetX ?? 0, "offsetX");
+    out.y += _Hud.finite(anchor.offsetY ?? 0, "offsetY");
+    const MARGIN = _Hud.finite(anchor.margin ?? 0, "margin");
+    if (MARGIN < 0 || MARGIN * 2 > Math.min(camera.width, camera.height)) {
+      throw new RangeError("margin outside viewport");
+    }
+    out.onScreen = out.x >= MARGIN && out.x <= camera.width - MARGIN && out.y >= MARGIN && out.y <= camera.height - MARGIN;
+    out.visible = anchor.visible !== false && (anchor.clamp === true || out.onScreen);
+    if (anchor.clamp === true) {
+      out.x = Math.max(MARGIN, Math.min(camera.width - MARGIN, out.x));
+      out.y = Math.max(MARGIN, Math.min(camera.height - MARGIN, out.y));
+    }
+    return out;
+  }
+  /** Canvas/WebGL callers reuse anchor output and choose their own text/shape adapter. */
+  static paintAnchored(camera, anchor, out, paint) {
+    if (typeof paint !== "function") {
+      throw new TypeError("paint required");
+    }
+    _Hud.resolveAnchorInto(camera, anchor, out);
+    if (out.visible) {
+      paint(out);
+    }
+    return out.visible;
+  }
+};
+var RESOLVE_ANCHOR_INTO = Hud.resolveAnchorInto;
+var PAINT_ANCHORED = Hud.paintAnchored;
 
 // modules/multiplayer/input-bridge.js
-function requireBytes(payload) {
-  if (!(payload instanceof Uint8Array)) {
-    throw new TypeError("Input payload must be a Uint8Array");
-  }
+function createMultiplayerInputBridge(options = {}) {
+  return new MultiplayerInputBridge(options);
 }
-function createMultiplayerInputBridge({ actions, readHeld, encodeEdge = () => null, submit, onRejected } = {}) {
-  if (typeof actions?.subscribe !== "function" || typeof readHeld !== "function" || typeof encodeEdge !== "function" || typeof submit !== "function" || typeof onRejected !== "function") {
-    throw new TypeError("Input bridge requires action subscription, codec, submission and rejection callbacks");
-  }
-  let last = null;
-  let disposed = false;
-  function send(kind, payload) {
-    if (submit(payload) === true) {
-      return true;
+var MultiplayerInputBridge = class _MultiplayerInputBridge {
+  #readHeld;
+  #encodeEdge;
+  #submit;
+  #onRejected;
+  #unsubscribe;
+  #last = null;
+  #disposed = false;
+  constructor({ actions, readHeld, encodeEdge = () => null, submit, onRejected }) {
+    if (typeof actions?.subscribe !== "function" || typeof readHeld !== "function" || typeof encodeEdge !== "function" || typeof submit !== "function" || typeof onRejected !== "function") {
+      throw new TypeError("Input bridge requires action subscription, codec, submission and rejection callbacks");
     }
-    onRejected({ kind, payload: payload.slice() });
+    this.#readHeld = readHeld;
+    this.#encodeEdge = encodeEdge;
+    this.#submit = submit;
+    this.#onRejected = onRejected;
+    this.#unsubscribe = actions.subscribe((event) => this.#onAction(event));
+    Object.freeze(this);
+  }
+  static #requireBytes(payload) {
+    if (!(payload instanceof Uint8Array)) {
+      throw new TypeError("Input payload must be a Uint8Array");
+    }
+  }
+  #onAction(event) {
+    if (this.#disposed) {
+      return;
+    }
+    const ENCODE = this.#encodeEdge;
+    const EDGE = ENCODE(event);
+    if (EDGE == null) {
+      this.flush();
+    } else {
+      this.command(EDGE);
+    }
+  }
+  #reject(kind, payload) {
+    const NOTIFY = this.#onRejected;
+    NOTIFY({ kind, payload: payload.slice() });
     return false;
   }
-  function flush() {
-    if (disposed) {
+  #send(kind, payload) {
+    const SUBMIT = this.#submit;
+    return SUBMIT(payload) === true || this.#reject(kind, payload);
+  }
+  // Public operations also work as standalone callbacks on the frozen handle.
+  flush = () => {
+    if (this.#disposed) {
       return false;
     }
-    const PAYLOAD = readHeld();
-    requireBytes(PAYLOAD);
-    if (last?.length === PAYLOAD.length && last.every((value, index) => value === PAYLOAD[index])) {
+    const READ_HELD = this.#readHeld;
+    const PAYLOAD = READ_HELD();
+    _MultiplayerInputBridge.#requireBytes(PAYLOAD);
+    if (this.#last?.length === PAYLOAD.length && this.#last.every((value, index) => value === PAYLOAD[index])) {
       return true;
     }
     const COPY = PAYLOAD.slice();
-    if (!send("held", PAYLOAD)) {
+    if (!this.#send("held", PAYLOAD)) {
       return false;
     }
-    last = COPY;
+    this.#last = COPY;
     return true;
-  }
-  function command(payload) {
-    if (disposed) {
+  };
+  command = (payload) => {
+    if (this.#disposed) {
       return false;
     }
-    requireBytes(payload);
-    if (!flush()) {
-      onRejected({ kind: "edge", payload: payload.slice() });
-      return false;
+    _MultiplayerInputBridge.#requireBytes(payload);
+    if (!this.flush()) {
+      return this.#reject("edge", payload);
     }
-    return send("edge", payload);
-  }
-  const UNSUBSCRIBE = actions.subscribe((event) => {
-    if (disposed) {
-      return;
+    return this.#send("edge", payload);
+  };
+  dispose = () => {
+    if (!this.#disposed) {
+      this.#disposed = true;
+      const UNSUBSCRIBE = this.#unsubscribe;
+      UNSUBSCRIBE();
+      this.#last = null;
     }
-    const EDGE = encodeEdge(event);
-    if (EDGE == null) {
-      flush();
-    } else {
-      command(EDGE);
-    }
-  });
-  return Object.freeze({
-    flush,
-    command,
-    dispose() {
-      if (!disposed) {
-        disposed = true;
-        UNSUBSCRIBE();
-        last = null;
-      }
-    }
-  });
-}
+  };
+};
 
 // modules/multiplayer/authority-tick-clock.js
-function createAuthorityTickClock({
-  tickRate,
-  reservationWindowTicks,
-  maxSampleAgeMs = 500,
-  maxRttMs = 400,
-  minLeadTicks = 1,
-  epoch = 0
-} = {}) {
-  const VALID = Number.isSafeInteger(tickRate) && tickRate >= 1 && tickRate <= 240 && Number.isSafeInteger(reservationWindowTicks) && reservationWindowTicks >= 1 && reservationWindowTicks <= 32 && Number.isFinite(maxSampleAgeMs) && maxSampleAgeMs > 0 && Number.isFinite(maxRttMs) && maxRttMs > 0 && Number.isSafeInteger(minLeadTicks) && minLeadTicks >= 0 && minLeadTicks < reservationWindowTicks && Number.isSafeInteger(epoch) && epoch >= 0;
-  if (!VALID) {
-    throw new RangeError("Invalid authority clock settings");
-  }
-  const STEP_MS = 1e3 / tickRate;
-  let generation = epoch;
-  let probe = null;
-  let jitterMs = 0;
-  function hasFreshProbe(nowMs) {
-    return probe !== null && Number.isFinite(nowMs) && nowMs >= probe.receivedAtMs && nowMs - probe.receivedAtMs <= maxSampleAgeMs;
-  }
-  return Object.freeze({
-    /** Call only after the authority connector authenticates a new epoch. */
-    reset(newEpoch) {
-      if (!Number.isSafeInteger(newEpoch) || newEpoch <= generation) {
-        return false;
-      }
-      generation = newEpoch;
-      probe = null;
-      jitterMs = 0;
-      return true;
-    },
-    observe({ epoch: seenEpoch, tick, sentAtMs, receivedAtMs } = {}) {
-      if (seenEpoch !== generation || !Number.isSafeInteger(tick) || tick < 0 || !Number.isFinite(sentAtMs) || sentAtMs < 0 || !Number.isFinite(receivedAtMs) || receivedAtMs < sentAtMs || receivedAtMs - sentAtMs > maxRttMs || probe && (sentAtMs <= probe.sentAtMs || receivedAtMs < probe.receivedAtMs || tick < probe.tick)) {
-        return false;
-      }
-      const RTT_MS = receivedAtMs - sentAtMs;
-      if (probe) {
-        jitterMs += (Math.abs(RTT_MS - probe.rttMs) - jitterMs) / 4;
-      }
-      probe = { tick, sentAtMs, receivedAtMs, rttMs: RTT_MS };
-      return true;
-    },
-    /** Advisory host clock. Never advances simulation or certifies an input/tick. */
-    readEstimate(nowMs) {
-      if (!hasFreshProbe(nowMs)) {
-        return null;
-      }
-      return {
-        epoch: generation,
-        sampledNextTick: probe.tick,
-        estimatedNextTick: probe.tick + (nowMs - probe.sentAtMs - probe.rttMs / 2) / STEP_MS,
-        ageMs: nowMs - probe.receivedAtMs,
-        rttMs: probe.rttMs,
-        jitterMs
-      };
-    },
-    /**
-     * Inclusive caller limits. Estimate a room tick at input arrival from
-     * midpoint + estimated uplink + RTT variation; one native tick of
-     * default lead covers unknown phase. Never exceed the newest observed
-     * host admission window. No fresh/safe target returns null, not a catch-up.
-     * It is a scheduling hint, never proof of remote admission; the host
-     * still applies its normal late/too-far checks.
-     */
-    resolveTick({ lowerTick, upperTick } = {}, nowMs) {
-      if (!hasFreshProbe(nowMs) || !Number.isSafeInteger(lowerTick) || lowerTick < 0 || !Number.isSafeInteger(upperTick) || lowerTick > upperTick) {
-        return null;
-      }
-      const ARRIVAL_TICKS = Math.floor((nowMs - probe.sentAtMs + jitterMs) / STEP_MS);
-      const TARGET = Math.max(lowerTick, probe.tick + ARRIVAL_TICKS + minLeadTicks);
-      const MAX = Math.min(upperTick, probe.tick + reservationWindowTicks - 1);
-      return Number.isSafeInteger(TARGET) && TARGET <= MAX ? TARGET : null;
-    }
-  });
+function createAuthorityTickClock(options = {}) {
+  return new AuthorityTickClock(options);
 }
+var AuthorityTickClock = class {
+  #stepMs;
+  #reservationWindowTicks;
+  #maxSampleAgeMs;
+  #maxRttMs;
+  #minLeadTicks;
+  #generation;
+  #probe = null;
+  #jitterMs = 0;
+  constructor({
+    tickRate,
+    reservationWindowTicks,
+    maxSampleAgeMs = 500,
+    maxRttMs = 400,
+    minLeadTicks = 1,
+    epoch = 0
+  }) {
+    const VALID = Number.isSafeInteger(tickRate) && tickRate >= 1 && tickRate <= 240 && Number.isSafeInteger(reservationWindowTicks) && reservationWindowTicks >= 1 && reservationWindowTicks <= 32 && Number.isFinite(maxSampleAgeMs) && maxSampleAgeMs > 0 && Number.isFinite(maxRttMs) && maxRttMs > 0 && Number.isSafeInteger(minLeadTicks) && minLeadTicks >= 0 && minLeadTicks < reservationWindowTicks && Number.isSafeInteger(epoch) && epoch >= 0;
+    if (!VALID) {
+      throw new RangeError("Invalid authority clock settings");
+    }
+    this.#stepMs = 1e3 / tickRate;
+    this.#reservationWindowTicks = reservationWindowTicks;
+    this.#maxSampleAgeMs = maxSampleAgeMs;
+    this.#maxRttMs = maxRttMs;
+    this.#minLeadTicks = minLeadTicks;
+    this.#generation = epoch;
+    Object.freeze(this);
+  }
+  #hasFreshProbe(nowMs) {
+    return this.#probe !== null && Number.isFinite(nowMs) && nowMs >= this.#probe.receivedAtMs && nowMs - this.#probe.receivedAtMs <= this.#maxSampleAgeMs;
+  }
+  // Standalone callbacks retain their clock even when passed to a transport.
+  /** Call only after the authority connector authenticates a new epoch. */
+  reset = (newEpoch) => {
+    if (!Number.isSafeInteger(newEpoch) || newEpoch <= this.#generation) {
+      return false;
+    }
+    this.#generation = newEpoch;
+    this.#probe = null;
+    this.#jitterMs = 0;
+    return true;
+  };
+  observe = ({ epoch: seenEpoch, tick, sentAtMs, receivedAtMs } = {}) => {
+    if (seenEpoch !== this.#generation || !Number.isSafeInteger(tick) || tick < 0 || !Number.isFinite(sentAtMs) || sentAtMs < 0 || !Number.isFinite(receivedAtMs) || receivedAtMs < sentAtMs || receivedAtMs - sentAtMs > this.#maxRttMs || this.#probe && (sentAtMs <= this.#probe.sentAtMs || receivedAtMs < this.#probe.receivedAtMs || tick < this.#probe.tick)) {
+      return false;
+    }
+    const RTT_MS = receivedAtMs - sentAtMs;
+    if (this.#probe) {
+      this.#jitterMs += (Math.abs(RTT_MS - this.#probe.rttMs) - this.#jitterMs) / 4;
+    }
+    this.#probe = { tick, sentAtMs, receivedAtMs, rttMs: RTT_MS };
+    return true;
+  };
+  /** Advisory host clock. Never advances simulation or certifies an input/tick. */
+  readEstimate = (nowMs) => {
+    if (!this.#hasFreshProbe(nowMs)) {
+      return null;
+    }
+    return {
+      epoch: this.#generation,
+      sampledNextTick: this.#probe.tick,
+      estimatedNextTick: this.#probe.tick + (nowMs - this.#probe.sentAtMs - this.#probe.rttMs / 2) / this.#stepMs,
+      ageMs: nowMs - this.#probe.receivedAtMs,
+      rttMs: this.#probe.rttMs,
+      jitterMs: this.#jitterMs
+    };
+  };
+  /**
+   * Inclusive caller limits. Estimate a room tick at input arrival from
+   * midpoint + estimated uplink + RTT variation; one native tick of
+   * default lead covers unknown phase. Never exceed the newest observed
+   * host admission window. No fresh/safe target returns null, not a catch-up.
+   * It is a scheduling hint, never proof of remote admission; the host
+   * still applies its normal late/too-far checks.
+   */
+  resolveTick = ({ lowerTick, upperTick } = {}, nowMs) => {
+    if (!this.#hasFreshProbe(nowMs) || !Number.isSafeInteger(lowerTick) || lowerTick < 0 || !Number.isSafeInteger(upperTick) || lowerTick > upperTick) {
+      return null;
+    }
+    const ARRIVAL_TICKS = Math.floor((nowMs - this.#probe.sentAtMs + this.#jitterMs) / this.#stepMs);
+    const TARGET = Math.max(lowerTick, this.#probe.tick + ARRIVAL_TICKS + this.#minLeadTicks);
+    const MAX = Math.min(upperTick, this.#probe.tick + this.#reservationWindowTicks - 1);
+    return Number.isSafeInteger(TARGET) && TARGET <= MAX ? TARGET : null;
+  };
+};
 
 // modules/multiplayer/mesh-command-wire.js
 var FORMAT = 1;
@@ -9819,181 +13638,188 @@ var MAX_ROWS = 256;
 var MAX_SEQUENCE_BYTES = 8;
 var MAX_MANIFEST_BYTES = HEADER_BYTES2 + MAX_ROWS * (1 + MAX_SEQUENCE_BYTES) + DIGEST_BYTES;
 var UINT32_MAX = 4294967295;
-function uint(value, max) {
-  if (!Number.isSafeInteger(value) || value < 0 || value > max) {
-    throw new RangeError("Mesh command wire integer outside range");
+var MeshCommandWire = class _MeshCommandWire {
+  static #uint(value, max) {
+    if (!Number.isSafeInteger(value) || value < 0 || value > max) {
+      throw new RangeError("Mesh command wire integer outside range");
+    }
+    return value;
   }
-  return value;
-}
-function checkMeshPayloadBytes(payloadBytes) {
-  if (!Number.isInteger(payloadBytes) || payloadBytes < 1 || payloadBytes > 65535) {
-    throw new RangeError("Mesh payloadBytes must fit a nonempty region command");
+  static checkMeshPayloadBytes(payloadBytes) {
+    if (!Number.isInteger(payloadBytes) || payloadBytes < 1 || payloadBytes > 65535) {
+      throw new RangeError("Mesh payloadBytes must fit a nonempty region command");
+    }
   }
-}
-function assertPayload(payload, payloadBytes) {
-  if (!(payload instanceof Uint8Array) || payload.length !== payloadBytes) {
-    throw new TypeError("Mesh command payload length mismatch");
+  static #assertPayload(payload, payloadBytes) {
+    if (!(payload instanceof Uint8Array) || payload.length !== payloadBytes) {
+      throw new TypeError("Mesh command payload length mismatch");
+    }
   }
-}
-function varUintLength(value) {
-  uint(value, Number.MAX_SAFE_INTEGER);
-  let bytes2 = 1;
-  while (value >= 128) {
-    value = Math.floor(value / 128);
-    bytes2 += 1;
+  static #varUintLength(value) {
+    _MeshCommandWire.#uint(value, Number.MAX_SAFE_INTEGER);
+    let bytes = 1;
+    while (value >= 128) {
+      value = Math.floor(value / 128);
+      bytes += 1;
+    }
+    return bytes;
   }
-  return bytes2;
-}
-function writeSequence(bytes2, start, sequence) {
-  while (sequence >= 128) {
-    bytes2[start++] = sequence % 128 + 128;
-    sequence = Math.floor(sequence / 128);
+  static #writeSequence(bytes, start, sequence) {
+    while (sequence >= 128) {
+      bytes[start++] = sequence % 128 + 128;
+      sequence = Math.floor(sequence / 128);
+    }
+    bytes[start++] = sequence;
+    return start;
   }
-  bytes2[start++] = sequence;
-  return start;
-}
-function readSequence(bytes2, start) {
-  let sequence = 0;
-  let multiplier = 1;
-  for (let at = start; at < Math.min(bytes2.length, start + MAX_SEQUENCE_BYTES); at += 1) {
-    const VALUE = bytes2[at];
-    sequence += (VALUE & 127) * multiplier;
-    if (VALUE < 128) {
-      uint(sequence, Number.MAX_SAFE_INTEGER);
-      if (at + 1 - start !== varUintLength(sequence)) {
-        throw new Error("Non-canonical mesh sequence");
+  static #readSequence(bytes, start) {
+    let sequence = 0;
+    let multiplier = 1;
+    for (let at = start; at < Math.min(bytes.length, start + MAX_SEQUENCE_BYTES); at += 1) {
+      const VALUE = bytes[at];
+      sequence += (VALUE & 127) * multiplier;
+      if (VALUE < 128) {
+        _MeshCommandWire.#uint(sequence, Number.MAX_SAFE_INTEGER);
+        if (at + 1 - start !== _MeshCommandWire.#varUintLength(sequence)) {
+          throw new Error("Non-canonical mesh sequence");
+        }
+        return { sequence, end: at + 1 };
       }
-      return { sequence, end: at + 1 };
+      multiplier *= 128;
     }
-    multiplier *= 128;
+    throw new Error("Incomplete mesh sequence");
   }
-  throw new Error("Incomplete mesh sequence");
-}
-function checkRefs(rows) {
-  if (!Array.isArray(rows) || rows.length > MAX_ROWS) {
-    throw new RangeError("Mesh seal rows");
-  }
-  const SEEN = /* @__PURE__ */ new Set();
-  for (const { playerIndex: PLAYER_INDEX, sequence: SEQUENCE } of rows) {
-    uint(PLAYER_INDEX, 255);
-    uint(SEQUENCE, Number.MAX_SAFE_INTEGER);
-    const KEY = PLAYER_INDEX + ":" + SEQUENCE;
-    if (SEEN.has(KEY)) {
-      throw new Error("Duplicate mesh reference");
+  static #checkRefs(rows) {
+    if (!Array.isArray(rows) || rows.length > MAX_ROWS) {
+      throw new RangeError("Mesh seal rows");
     }
-    SEEN.add(KEY);
-  }
-}
-function envelope({ epoch, tick, rows }) {
-  uint(epoch, UINT32_MAX);
-  uint(tick, UINT32_MAX - 1);
-  checkRefs(rows);
-  const ROWS_BYTES = rows.reduce((size, { sequence }) => size + 1 + varUintLength(sequence), 0);
-  const HEADER2 = new Uint8Array(HEADER_BYTES2 + ROWS_BYTES);
-  const VIEW = new DataView(HEADER2.buffer);
-  VIEW.setUint8(0, FORMAT);
-  VIEW.setUint32(1, epoch);
-  VIEW.setUint32(5, tick);
-  VIEW.setUint16(9, rows.length);
-  VIEW.setUint16(11, ROWS_BYTES);
-  let at = HEADER_BYTES2;
-  for (const { playerIndex: PLAYER_INDEX, sequence: SEQUENCE } of rows) {
-    HEADER2[at++] = PLAYER_INDEX;
-    at = writeSequence(HEADER2, at, SEQUENCE);
-  }
-  return HEADER2;
-}
-function readEnvelope(frame, epoch) {
-  if (!(frame instanceof Uint8Array) || frame.length < HEADER_BYTES2) {
-    throw new Error("Truncated mesh manifest");
-  }
-  const VIEW = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-  if (VIEW.getUint8(0) !== FORMAT || VIEW.getUint32(1) !== epoch) {
-    throw new Error("Mesh manifest version or epoch mismatch");
-  }
-  const TICK2 = uint(VIEW.getUint32(5), UINT32_MAX - 1);
-  const COUNT = uint(VIEW.getUint16(9), MAX_ROWS);
-  const END = HEADER_BYTES2 + VIEW.getUint16(11);
-  if (frame.length !== END + (COUNT ? DIGEST_BYTES : 0)) {
-    throw new Error("Incorrect mesh manifest size");
-  }
-  const HEADER2 = frame.subarray(0, END);
-  let at = HEADER_BYTES2;
-  const ROWS = [];
-  for (let i = 0; i < COUNT; i += 1) {
-    if (at >= END) {
-      throw new Error("Incomplete mesh slot");
+    const SEEN = /* @__PURE__ */ new Set();
+    for (const { playerIndex: PLAYER_INDEX, sequence: SEQUENCE } of rows) {
+      _MeshCommandWire.#uint(PLAYER_INDEX, 255);
+      _MeshCommandWire.#uint(SEQUENCE, Number.MAX_SAFE_INTEGER);
+      const KEY = PLAYER_INDEX + ":" + SEQUENCE;
+      if (SEEN.has(KEY)) {
+        throw new Error("Duplicate mesh reference");
+      }
+      SEEN.add(KEY);
     }
-    const PLAYER_INDEX = HEADER2[at++];
-    const { sequence: SEQUENCE, end: NEXT } = readSequence(HEADER2, at);
-    ROWS.push({ playerIndex: PLAYER_INDEX, sequence: SEQUENCE });
-    at = NEXT;
   }
-  if (at !== END) {
-    throw new Error("Trailing mesh references");
-  }
-  checkRefs(ROWS);
-  return { tick: TICK2, rows: ROWS, header: HEADER2, digest: frame.subarray(END) };
-}
-async function digestFor(header, payloads, payloadBytes) {
-  if (payloads.length === 0) {
-    return new Uint8Array();
-  }
-  const BYTES = new Uint8Array(header.length + payloads.length * payloadBytes);
-  BYTES.set(header);
-  payloads.forEach((payload, i) => {
-    assertPayload(payload, payloadBytes);
-    BYTES.set(payload, header.length + i * payloadBytes);
-  });
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", BYTES));
-}
-async function encodeMeshCommandManifest({ epoch, tick, rows, payloadBytes }) {
-  checkMeshPayloadBytes(payloadBytes);
-  const HEADER2 = envelope({ epoch, tick, rows });
-  const DIGEST = await digestFor(
-    HEADER2,
-    rows.map(({ payload }) => payload),
-    payloadBytes
-  );
-  const FRAME = new Uint8Array(HEADER2.length + DIGEST.length);
-  FRAME.set(HEADER2);
-  FRAME.set(DIGEST, HEADER2.length);
-  return FRAME;
-}
-async function reconstructMeshCommandManifest({ frame, epoch, getPayload, getExactPayloads, payloadBytes }) {
-  checkMeshPayloadBytes(payloadBytes);
-  const { tick: TICK2, rows: ROWS, header: HEADER2, digest: DIGEST } = readEnvelope(frame, epoch);
-  const VERIFY = async (payloads2) => {
-    if (!Array.isArray(payloads2) || payloads2.length !== ROWS.length || payloads2.some((payload) => !payload)) {
-      return false;
+  static #envelope({ epoch, tick, rows }) {
+    _MeshCommandWire.#uint(epoch, UINT32_MAX);
+    _MeshCommandWire.#uint(tick, UINT32_MAX - 1);
+    _MeshCommandWire.#checkRefs(rows);
+    const ROWS_BYTES = rows.reduce((size, { sequence }) => size + 1 + _MeshCommandWire.#varUintLength(sequence), 0);
+    const HEADER2 = new Uint8Array(HEADER_BYTES2 + ROWS_BYTES);
+    const VIEW = new DataView(HEADER2.buffer);
+    VIEW.setUint8(0, FORMAT);
+    VIEW.setUint32(1, epoch);
+    VIEW.setUint32(5, tick);
+    VIEW.setUint16(9, rows.length);
+    VIEW.setUint16(11, ROWS_BYTES);
+    let at = HEADER_BYTES2;
+    for (const { playerIndex: PLAYER_INDEX, sequence: SEQUENCE } of rows) {
+      HEADER2[at++] = PLAYER_INDEX;
+      at = _MeshCommandWire.#writeSequence(HEADER2, at, SEQUENCE);
     }
-    const ACTUAL = await digestFor(HEADER2, payloads2, payloadBytes);
-    return ACTUAL.every((byte, i) => byte === DIGEST[i]);
-  };
-  let payloads = ROWS.map(({ playerIndex, sequence }) => getPayload(TICK2, playerIndex, sequence));
-  if (!await VERIFY(payloads)) {
-    payloads = await getExactPayloads(TICK2);
+    return HEADER2;
+  }
+  static #readEnvelope(frame, epoch) {
+    if (!(frame instanceof Uint8Array) || frame.length < HEADER_BYTES2) {
+      throw new Error("Truncated mesh manifest");
+    }
+    const VIEW = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    if (VIEW.getUint8(0) !== FORMAT || VIEW.getUint32(1) !== epoch) {
+      throw new Error("Mesh manifest version or epoch mismatch");
+    }
+    const TICK = _MeshCommandWire.#uint(VIEW.getUint32(5), UINT32_MAX - 1);
+    const COUNT = _MeshCommandWire.#uint(VIEW.getUint16(9), MAX_ROWS);
+    const END = HEADER_BYTES2 + VIEW.getUint16(11);
+    if (frame.length !== END + (COUNT ? DIGEST_BYTES : 0)) {
+      throw new Error("Incorrect mesh manifest size");
+    }
+    const HEADER2 = frame.subarray(0, END);
+    let at = HEADER_BYTES2;
+    const ROWS = [];
+    for (let i = 0; i < COUNT; i += 1) {
+      if (at >= END) {
+        throw new Error("Incomplete mesh slot");
+      }
+      const PLAYER_INDEX = HEADER2[at++];
+      const { sequence: SEQUENCE, end: NEXT } = _MeshCommandWire.#readSequence(HEADER2, at);
+      ROWS.push({ playerIndex: PLAYER_INDEX, sequence: SEQUENCE });
+      at = NEXT;
+    }
+    if (at !== END) {
+      throw new Error("Trailing mesh references");
+    }
+    _MeshCommandWire.#checkRefs(ROWS);
+    return { tick: TICK, rows: ROWS, header: HEADER2, digest: frame.subarray(END) };
+  }
+  static async #digestFor(header, payloads, payloadBytes) {
+    if (payloads.length === 0) {
+      return new Uint8Array();
+    }
+    const BYTES2 = new Uint8Array(header.length + payloads.length * payloadBytes);
+    BYTES2.set(header);
+    payloads.forEach((payload, i) => {
+      _MeshCommandWire.#assertPayload(payload, payloadBytes);
+      BYTES2.set(payload, header.length + i * payloadBytes);
+    });
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", BYTES2));
+  }
+  static async encodeMeshCommandManifest({ epoch, tick, rows, payloadBytes }) {
+    _MeshCommandWire.checkMeshPayloadBytes(payloadBytes);
+    const HEADER2 = _MeshCommandWire.#envelope({ epoch, tick, rows });
+    const DIGEST = await _MeshCommandWire.#digestFor(
+      HEADER2,
+      rows.map(({ payload }) => payload),
+      payloadBytes
+    );
+    const FRAME = new Uint8Array(HEADER2.length + DIGEST.length);
+    FRAME.set(HEADER2);
+    FRAME.set(DIGEST, HEADER2.length);
+    return FRAME;
+  }
+  static async reconstructMeshCommandManifest({ frame, epoch, getPayload, getExactPayloads, payloadBytes }) {
+    _MeshCommandWire.checkMeshPayloadBytes(payloadBytes);
+    const { tick: TICK, rows: ROWS, header: HEADER2, digest: DIGEST } = _MeshCommandWire.#readEnvelope(frame, epoch);
+    const VERIFY = async (payloads2) => {
+      if (!Array.isArray(payloads2) || payloads2.length !== ROWS.length || payloads2.some((payload) => !payload)) {
+        return false;
+      }
+      const ACTUAL = await _MeshCommandWire.#digestFor(HEADER2, payloads2, payloadBytes);
+      return ACTUAL.every((byte, i) => byte === DIGEST[i]);
+    };
+    let payloads = ROWS.map(({ playerIndex, sequence }) => getPayload(TICK, playerIndex, sequence));
     if (!await VERIFY(payloads)) {
-      throw new Error("Exact host manifest repair failed");
+      payloads = await getExactPayloads(TICK);
+      if (!await VERIFY(payloads)) {
+        throw new Error("Exact host manifest repair failed");
+      }
     }
+    return {
+      tick: TICK,
+      commands: ROWS.map((row, order) => ({
+        tick: TICK,
+        ...row,
+        order,
+        payload: payloads[order].slice()
+      }))
+    };
   }
-  return {
-    tick: TICK2,
-    commands: ROWS.map((row, order) => ({
-      tick: TICK2,
-      ...row,
-      order,
-      payload: payloads[order].slice()
-    }))
-  };
-}
+};
+var CHECK_MESH_PAYLOAD_BYTES = MeshCommandWire.checkMeshPayloadBytes;
+var ENCODE_MESH_COMMAND_MANIFEST = MeshCommandWire.encodeMeshCommandManifest;
+var RECONSTRUCT_MESH_COMMAND_MANIFEST = MeshCommandWire.reconstructMeshCommandManifest;
 
 // modules/multiplayer/mesh-command-receiver.js
 var MAX_PENDING = 512;
 var MAX_WAITING_SEALS = 24;
 var MAX_LOOKAHEAD_TICKS = 36;
-var ID = (tick, index, sequence) => tick + ":" + index + ":" + sequence;
-var MeshCommandReceiver = class {
+var MeshCommandReceiver = class _MeshCommandReceiver {
+  static #commandKey(tick, index, sequence) {
+    return tick + ":" + index + ":" + sequence;
+  }
   #epoch;
   #readBinding;
   #payloadBytes;
@@ -10016,7 +13842,7 @@ var MeshCommandReceiver = class {
     payloadBytes,
     validCommand
   }) {
-    checkMeshPayloadBytes(payloadBytes);
+    CHECK_MESH_PAYLOAD_BYTES(payloadBytes);
     this.#payloadBytes = payloadBytes;
     this.#validCommand = validCommand;
     if (typeof validCommand !== "function" || !Number.isSafeInteger(epoch) || epoch > 4294967295 || epoch < 0 || !Number.isSafeInteger(startTick) || startTick < 0 || typeof readBinding !== "function" || typeof deliverProvisional !== "function" || typeof deliverCanonical !== "function" || typeof requestExact !== "function") {
@@ -10038,7 +13864,7 @@ var MeshCommandReceiver = class {
       return false;
     }
     const { playerIndex: PLAYER_INDEX } = BINDING;
-    const KEY = ID(tick, PLAYER_INDEX, sequence);
+    const KEY = _MeshCommandReceiver.#commandKey(tick, PLAYER_INDEX, sequence);
     if (this.#pending.has(KEY) || this.#pending.size >= MAX_PENDING) {
       return false;
     }
@@ -10061,11 +13887,11 @@ var MeshCommandReceiver = class {
       if (this.#closed) {
         return false;
       }
-      const { tick: TICK2, commands: COMMANDS } = await reconstructMeshCommandManifest({
+      const { tick: TICK, commands: COMMANDS } = await RECONSTRUCT_MESH_COMMAND_MANIFEST({
         frame: MESSAGE,
         payloadBytes: this.#payloadBytes,
         epoch: this.#epoch,
-        getPayload: (at, playerIndex, sequence) => this.#pending.get(ID(at, playerIndex, sequence))?.payload,
+        getPayload: (at, playerIndex, sequence) => this.#pending.get(_MeshCommandReceiver.#commandKey(at, playerIndex, sequence))?.payload,
         getExactPayloads: (at) => {
           if (at !== this.#cursor || this.#closed) {
             throw new Error("Unexpected mesh seal boundary");
@@ -10076,16 +13902,16 @@ var MeshCommandReceiver = class {
       if (this.#closed) {
         return false;
       }
-      if (TICK2 !== this.#cursor) {
+      if (TICK !== this.#cursor) {
         throw new Error("Noncontiguous mesh seal");
       }
       if (COMMANDS.length) {
-        this.#deliverCanonical(encodeRegionCommands(this.#epoch, COMMANDS));
+        this.#deliverCanonical(ENCODE_REGION_COMMANDS(this.#epoch, COMMANDS));
       }
-      this.#deliverCanonical(encodeRegionCommandSeal(this.#epoch, TICK2, TICK2 + 1, COMMANDS.length));
+      this.#deliverCanonical(ENCODE_REGION_COMMAND_SEAL(this.#epoch, TICK, TICK + 1, COMMANDS.length));
       this.#cursor++;
       for (const [KEY, ROW] of this.#pending) {
-        if (ROW.tick <= TICK2) {
+        if (ROW.tick <= TICK) {
           this.#pending.delete(KEY);
         }
       }
@@ -10108,13 +13934,13 @@ var MeshCommandReceiver = class {
 var MAX_REPAIR_HISTORY = 24;
 var MAX_OUTGOING = 24;
 var MESH_CANONICAL_TAG = 251;
-function tagged(bytes2) {
-  const FRAME = new Uint8Array(bytes2.length + 1);
-  FRAME[0] = MESH_CANONICAL_TAG;
-  FRAME.set(bytes2, 1);
-  return FRAME;
-}
-var MeshHostCommandPort = class {
+var MeshHostCommandPort = class _MeshHostCommandPort {
+  static #tagged(bytes) {
+    const FRAME = new Uint8Array(bytes.length + 1);
+    FRAME[0] = MESH_CANONICAL_TAG;
+    FRAME.set(bytes, 1);
+    return FRAME;
+  }
   #sessions = /* @__PURE__ */ new Map();
   #journal = /* @__PURE__ */ new Map();
   #serial = Promise.resolve();
@@ -10127,7 +13953,7 @@ var MeshHostCommandPort = class {
   #connectionOf;
   constructor({ onSeat = () => {
   }, payloadBytes, sendLocal, messagePrefix, connectionOf } = {}) {
-    checkMeshPayloadBytes(payloadBytes);
+    CHECK_MESH_PAYLOAD_BYTES(payloadBytes);
     if (typeof sendLocal !== "function" || typeof messagePrefix !== "string" || !messagePrefix || typeof connectionOf !== "function" || typeof onSeat !== "function") {
       throw new TypeError("Invalid mesh host adapter");
     }
@@ -10195,13 +14021,13 @@ var MeshHostCommandPort = class {
   }
   seal({ group, canonical: packet, playerIndex }) {
     const { epoch: EPOCH } = group;
-    const TICK2 = packet.fromTick;
+    const TICK = packet.fromTick;
     const ROWS = packet.commands.map(({ playerId, sequence, payload }) => ({
       playerIndex: playerIndex(playerId),
       sequence,
       payload: payload.slice()
     }));
-    this.#journal.set(TICK2, { epoch: EPOCH, rows: ROWS });
+    this.#journal.set(TICK, { epoch: EPOCH, rows: ROWS });
     while (this.#journal.size > MAX_REPAIR_HISTORY) {
       this.#journal.delete(this.#journal.keys().next().value);
     }
@@ -10211,10 +14037,10 @@ var MeshHostCommandPort = class {
       if (G !== this.#generation || !OUTGOING.length) {
         return;
       }
-      const BYTES = tagged(
-        await encodeMeshCommandManifest({
+      const BYTES2 = _MeshHostCommandPort.#tagged(
+        await ENCODE_MESH_COMMAND_MANIFEST({
           epoch: EPOCH,
-          tick: TICK2,
+          tick: TICK,
           rows: ROWS,
           payloadBytes: this.#payloadBytes
         })
@@ -10227,7 +14053,7 @@ var MeshHostCommandPort = class {
           continue;
         }
         STREAM.queued--;
-        if (!SEND(BYTES)) {
+        if (!SEND(BYTES2)) {
           SOCKET.close(1012, "Mesh manifest unavailable");
         }
       }
@@ -10240,15 +14066,15 @@ var MeshHostCommandPort = class {
     });
     return (peer, send) => {
       if (peer === this.#local) {
-        const EXACT = ROWS.map((row, order) => ({ tick: TICK2, ...row, order }));
-        if (!EXACT.length || send(encodeRegionCommands(EPOCH, EXACT))) {
-          send(encodeRegionCommandSeal(EPOCH, TICK2, TICK2 + 1, EXACT.length));
+        const EXACT = ROWS.map((row, order) => ({ tick: TICK, ...row, order }));
+        if (!EXACT.length || send(ENCODE_REGION_COMMANDS(EPOCH, EXACT))) {
+          send(ENCODE_REGION_COMMAND_SEAL(EPOCH, TICK, TICK + 1, EXACT.length));
         }
         return true;
       }
       const { socket: SOCKET } = peer;
       const STREAM = this.#sessions.get(SOCKET);
-      if (STREAM?.epoch !== EPOCH || TICK2 < STREAM.boundary) {
+      if (STREAM?.epoch !== EPOCH || TICK < STREAM.boundary) {
         return false;
       }
       if (STREAM.queued >= MAX_OUTGOING) {
@@ -10297,19 +14123,19 @@ function createMeshHostCommandPort(options) {
 }
 
 // modules/multiplayer/index.js
-function number(value, label, min, max) {
-  if (!Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(`${label} must be between ${min} and ${max}`);
+var MultiplayerController = class _MultiplayerController {
+  static #number(value, label, min, max) {
+    if (!Number.isFinite(value) || value < min || value > max) {
+      throw new RangeError(`${label} must be between ${min} and ${max}`);
+    }
+    return value;
   }
-  return value;
-}
-function integer3(value, label, min, max) {
-  if (!Number.isSafeInteger(value)) {
-    throw new RangeError(`${label} must be an integer`);
+  static #integer(value, label, min, max) {
+    if (!Number.isSafeInteger(value)) {
+      throw new RangeError(`${label} must be an integer`);
+    }
+    return _MultiplayerController.#number(value, label, min, max);
   }
-  return number(value, label, min, max);
-}
-var MultiplayerController = class {
   #settings;
   #now;
   #peerSessions = /* @__PURE__ */ new WeakSet();
@@ -10340,7 +14166,7 @@ var MultiplayerController = class {
     if (typeof protocol !== "string" || protocol.trim() !== protocol || !protocol || typeof now !== "function") {
       throw new TypeError("A nonempty protocol and monotonic clock are required");
     }
-    const TICK_MS = 1e3 / integer3(tickRate, "tickRate", 1, 240);
+    const TICK_MS = 1e3 / _MultiplayerController.#integer(tickRate, "tickRate", 1, 240);
     if (profile !== "interpolated" && profile !== "discrete") {
       throw new RangeError("Unknown multiplayer profile");
     }
@@ -10350,7 +14176,12 @@ var MultiplayerController = class {
     if (profile === "discrete" && (Object.keys(presentation).length || playout.maxSteps !== void 0 || playout.budgetMs !== void 0) || profile !== "discrete" && (playout.reserveTicks !== void 0 || playout.maxReserveTicks !== void 0) || topology === "peer-lockstep" && (Object.keys(inputLimits).length || Object.keys(playout).length) || topology === "star-command" && Object.keys(lockstep).length) {
       throw new RangeError("Options do not match the multiplayer topology or profile");
     }
-    const MAX_BUFFERED = integer3(inputLimits.maxBufferedTicks ?? 120, "maxBufferedTicks", 1, 65536);
+    const MAX_BUFFERED = _MultiplayerController.#integer(
+      inputLimits.maxBufferedTicks ?? 120,
+      "maxBufferedTicks",
+      1,
+      65536
+    );
     if (rollback !== null && (topology !== "star-command" || typeof rollback !== "object" || Array.isArray(rollback) || Object.keys(rollback).some(
       (key) => ![
         "windowTicks",
@@ -10364,13 +14195,13 @@ var MultiplayerController = class {
     ))) {
       throw new TypeError("Invalid star rollback settings");
     }
-    const RESERVATION_WINDOW = integer3(
+    const RESERVATION_WINDOW = _MultiplayerController.#integer(
       inputLimits.reservationWindowTicks ?? 0,
       "reservationWindowTicks",
       0,
       Math.min(32, MAX_BUFFERED)
     );
-    const ROLLBACK_WINDOW = rollback === null ? 0 : integer3(
+    const ROLLBACK_WINDOW = rollback === null ? 0 : _MultiplayerController.#integer(
       rollback.windowTicks ?? Math.min(3, MAX_BUFFERED),
       "rollback windowTicks",
       1,
@@ -10380,16 +14211,31 @@ var MultiplayerController = class {
       throw new RangeError("Reservation lead requires a reservation window");
     }
     const MAX_LEAD = Math.max(0, Math.min(RESERVATION_WINDOW - 1, ROLLBACK_WINDOW - 1));
-    const RESERVATION_LEAD = RESERVATION_WINDOW && rollback ? integer3(rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD), "reservationLeadTicks", 0, MAX_LEAD) : 0;
-    const PRIME_HEADROOM = integer3(rollback?.primeHeadroomTicks ?? 0, "primeHeadroomTicks", 0, MAX_LEAD);
-    const MAX_HISTORY_BYTES = rollback === null ? 0 : integer3(
+    const RESERVATION_LEAD = RESERVATION_WINDOW && rollback ? _MultiplayerController.#integer(
+      rollback.reservationLeadTicks ?? Math.min(1, MAX_LEAD),
+      "reservationLeadTicks",
+      0,
+      MAX_LEAD
+    ) : 0;
+    const PRIME_HEADROOM = _MultiplayerController.#integer(
+      rollback?.primeHeadroomTicks ?? 0,
+      "primeHeadroomTicks",
+      0,
+      MAX_LEAD
+    );
+    const MAX_HISTORY_BYTES = rollback === null ? 0 : _MultiplayerController.#integer(
       rollback.maxHistoryBytes ?? 64 * 1024 * 1024,
       "rollback maxHistoryBytes",
       1,
       64 * 1024 * 1024
     );
-    const MAX_GRAPH_HISTORY_BYTES = rollback?.maxGraphHistoryBytes === void 0 ? void 0 : integer3(rollback.maxGraphHistoryBytes, "rollback maxGraphHistoryBytes", 1, 512 * 1024 * 1024);
-    const INTERVAL = rollback?.confirmedSnapshotIntervalTicks === void 0 ? Math.min(DEFAULT_CONFIRMED_INTERVAL, MAX_BUFFERED) : integer3(
+    const MAX_GRAPH_HISTORY_BYTES = rollback?.maxGraphHistoryBytes === void 0 ? void 0 : _MultiplayerController.#integer(
+      rollback.maxGraphHistoryBytes,
+      "rollback maxGraphHistoryBytes",
+      1,
+      512 * 1024 * 1024
+    );
+    const INTERVAL = rollback?.confirmedSnapshotIntervalTicks === void 0 ? Math.min(DEFAULT_CONFIRMED_INTERVAL, MAX_BUFFERED) : _MultiplayerController.#integer(
       rollback.confirmedSnapshotIntervalTicks,
       "rollback confirmedSnapshotIntervalTicks",
       1,
@@ -10404,27 +14250,47 @@ var MultiplayerController = class {
     if (PRIME_HEADROOM > 0 && PRIME_HEADROOM < RESERVATION_LEAD) {
       throw new RangeError("Prediction headroom must cover the reservation lead");
     }
-    const MAX_STEPS = integer3(playout.maxSteps ?? Math.min(4, MAX_BUFFERED), "maxSteps", 1, MAX_BUFFERED);
+    const MAX_STEPS = _MultiplayerController.#integer(
+      playout.maxSteps ?? Math.min(4, MAX_BUFFERED),
+      "maxSteps",
+      1,
+      MAX_BUFFERED
+    );
     const MAX_RESERVE = MAX_BUFFERED - 1;
-    const RESERVE = integer3(playout.reserveTicks ?? Math.min(1, MAX_RESERVE), "reserveTicks", 0, MAX_RESERVE);
-    const CAP = integer3(
+    const RESERVE = _MultiplayerController.#integer(
+      playout.reserveTicks ?? Math.min(1, MAX_RESERVE),
+      "reserveTicks",
+      0,
+      MAX_RESERVE
+    );
+    const CAP = _MultiplayerController.#integer(
       playout.maxReserveTicks ?? Math.max(RESERVE, Math.min(3, MAX_RESERVE)),
       "maxReserveTicks",
       RESERVE,
       MAX_RESERVE
     );
-    const BASE = number(presentation.delayMs ?? TICK_MS, "delayMs", TICK_MS / 16, TICK_MS * 16);
-    const UPPER = number(
+    const BASE = _MultiplayerController.#number(
+      presentation.delayMs ?? TICK_MS,
+      "delayMs",
+      TICK_MS / 16,
+      TICK_MS * 16
+    );
+    const UPPER = _MultiplayerController.#number(
       presentation.adaptiveMaxDelayMs ?? Math.max(BASE, TICK_MS * 2.5),
       "adaptiveMaxDelayMs",
       BASE,
       TICK_MS * 16
     );
-    const SAMPLE_MS = integer3(diagnostics.sampleMs ?? 1e3, "sampleMs", 250, 6e4);
-    const PROBE_MS = integer3(diagnostics.probeMs ?? 5e3, "probeMs", 250, 6e4);
+    const SAMPLE_MS = _MultiplayerController.#integer(diagnostics.sampleMs ?? 1e3, "sampleMs", 250, 6e4);
+    const PROBE_MS = _MultiplayerController.#integer(diagnostics.probeMs ?? 5e3, "probeMs", 250, 6e4);
     const PEER = topology === "peer-lockstep";
-    const BASE_INPUT_DELAY_MS = number(lockstep.baseInputDelayMs ?? 100, "baseInputDelayMs", 0, 1e4);
-    const MAX_INPUT_DELAY_MS = number(
+    const BASE_INPUT_DELAY_MS = _MultiplayerController.#number(
+      lockstep.baseInputDelayMs ?? 100,
+      "baseInputDelayMs",
+      0,
+      1e4
+    );
+    const MAX_INPUT_DELAY_MS = _MultiplayerController.#number(
       lockstep.maxInputDelayMs ?? Math.max(300, BASE_INPUT_DELAY_MS),
       "maxInputDelayMs",
       BASE_INPUT_DELAY_MS,
@@ -10438,18 +14304,28 @@ var MultiplayerController = class {
       tickMs: TICK_MS,
       profile,
       topology,
-      capacity: integer3(capacity ?? (PEER ? 2 : 8), "capacity", PEER ? 2 : 1, PEER ? 2 : 256),
+      capacity: _MultiplayerController.#integer(
+        capacity ?? (PEER ? 2 : 8),
+        "capacity",
+        PEER ? 2 : 1,
+        PEER ? 2 : 256
+      ),
       inputLimits: Object.freeze({
         ...inputLimits,
         maxBufferedTicks: MAX_BUFFERED,
         ...RESERVATION_WINDOW ? { reservationWindowTicks: RESERVATION_WINDOW } : {},
-        inputDelayTicks: integer3(inputLimits.inputDelayTicks ?? 0, "inputDelayTicks", 0, MAX_BUFFERED - 1)
+        inputDelayTicks: _MultiplayerController.#integer(
+          inputLimits.inputDelayTicks ?? 0,
+          "inputDelayTicks",
+          0,
+          MAX_BUFFERED - 1
+        )
       }),
       playout: Object.freeze(
         PEER ? { mode: "lockstep" } : profile === "interpolated" ? {
           mode: "immediate",
           maxSteps: MAX_STEPS,
-          budgetMs: number(playout.budgetMs ?? 8, "budgetMs", 0, 1e3)
+          budgetMs: _MultiplayerController.#number(playout.budgetMs ?? 8, "budgetMs", 0, 1e3)
         } : { mode: "buffered", tickMs: TICK_MS, reserveTicks: RESERVE, maxReserveTicks: CAP }
       ),
       rollback: rollback === null ? null : Object.freeze({
@@ -10469,14 +14345,19 @@ var MultiplayerController = class {
         minInputDelayTicks: BASE_INPUT_TICKS,
         baseInputDelayTicks: BASE_INPUT_TICKS,
         maxInputDelayTicks: MAX_INPUT_TICKS,
-        maxCatchupSteps: integer3(lockstep.maxCatchupSteps ?? 3, "maxCatchupSteps", 1, 32),
-        maxCommandBytes: integer3(
+        maxCatchupSteps: _MultiplayerController.#integer(
+          lockstep.maxCatchupSteps ?? 3,
+          "maxCatchupSteps",
+          1,
+          32
+        ),
+        maxCommandBytes: _MultiplayerController.#integer(
           lockstep.maxCommandBytes ?? PROFILES.rts.maxCommandBytes,
           "maxCommandBytes",
           1,
           15360
         ),
-        maxSnapshotBytes: integer3(
+        maxSnapshotBytes: _MultiplayerController.#integer(
           lockstep.maxSnapshotBytes ?? PROFILES.rts.maxSnapshotBytes,
           "maxSnapshotBytes",
           1,
@@ -10484,23 +14365,35 @@ var MultiplayerController = class {
         )
       }) : null,
       peerLoop: PEER ? Object.freeze({
-        budgetMs: number(lockstep.frameBudgetMs ?? 12, "frameBudgetMs", 0, 1e3),
+        budgetMs: _MultiplayerController.#number(lockstep.frameBudgetMs ?? 12, "frameBudgetMs", 0, 1e3),
         maxBacklogTicks: Math.max(
           1,
-          Math.ceil(number(lockstep.maxBacklogMs ?? 3e3, "maxBacklogMs", TICK_MS, 6e4) / TICK_MS)
+          Math.ceil(
+            _MultiplayerController.#number(
+              lockstep.maxBacklogMs ?? 3e3,
+              "maxBacklogMs",
+              TICK_MS,
+              6e4
+            ) / TICK_MS
+          )
         )
       }) : null,
       presentation: profile === "interpolated" ? Object.freeze({ stepMs: TICK_MS, clock: "bounded", delayMs: BASE, adaptiveMaxDelayMs: UPPER }) : null,
       diagnostics: Object.freeze({
         sampleMs: SAMPLE_MS,
         probeMs: PROBE_MS,
-        serverFreshMs: integer3(
+        serverFreshMs: _MultiplayerController.#integer(
           diagnostics.serverFreshMs ?? Math.max(SAMPLE_MS, PROBE_MS + 1500),
           "serverFreshMs",
           SAMPLE_MS,
           12e4
         ),
-        headroomRefreshMs: integer3(diagnostics.headroomRefreshMs ?? 125, "headroomRefreshMs", 16, 1e3)
+        headroomRefreshMs: _MultiplayerController.#integer(
+          diagnostics.headroomRefreshMs ?? 125,
+          "headroomRefreshMs",
+          16,
+          1e3
+        )
       })
     });
     this.#now = now;
@@ -10510,13 +14403,13 @@ var MultiplayerController = class {
   }
   createHost({ group, tick } = {}) {
     this.#requireTopology("star-command");
-    return createRegionInputHost({ group, tick, options: this.#settings.inputLimits });
+    return CREATE_REGION_INPUT_HOST({ group, tick, options: this.#settings.inputLimits });
   }
   createReplica({ group, tick, step, admissions, allowPartialFirstBatch } = {}) {
     this.#requireTopology("star-command");
     const POLICY = this.#settings.playout;
     const PLAYOUT = POLICY.mode === "immediate" ? { mode: POLICY.mode, maxSteps: POLICY.maxSteps } : POLICY;
-    return createRegionInputReplica({
+    return CREATE_REGION_INPUT_REPLICA({
       group,
       tick,
       step,
@@ -10560,7 +14453,7 @@ var MultiplayerController = class {
     if (!POLICY) {
       throw new Error("Configure rollback on this MultiplayerController to create a rollback replica");
     }
-    validateStarRollbackAdapter(adapter);
+    VALIDATE_STAR_ROLLBACK_ADAPTER(adapter);
     const REPLICA = new StarRollbackReplica({
       region: {
         group,
@@ -10592,7 +14485,7 @@ var MultiplayerController = class {
     if (localPlayerId !== "host" && localPlayerId !== "guest") {
       throw new RangeError("A two-peer lockstep player is host or guest");
     }
-    const SESSION = createSession({
+    const SESSION = CREATE_SESSION({
       players: ["host", "guest"],
       localPlayerId,
       authorityPlayerId: "host",
@@ -10791,7 +14684,7 @@ var MultiplayerController = class {
     if (now - this.#headroomAt >= this.#settings.diagnostics.headroomRefreshMs) {
       this.#headroomAt = now;
       const PENDING = connection?.confirmedBacklog ?? (replica ? replica.sealedThrough - replica.tick : 0);
-      this.#badge.updateHeadroom(measureTickHeadroom(now, this.#needAt, PENDING));
+      this.#badge.updateHeadroom(MEASURE_TICK_HEADROOM(now, this.#needAt, PENDING));
     }
   }
   disposeBadge() {
@@ -10826,14 +14719,14 @@ export {
   createRegionCommandDispatcher,
   createRegionCommandInbox,
   createRegionInputClient,
-  createRegionInputHost,
+  CREATE_REGION_INPUT_HOST as createRegionInputHost,
   createRegionInputRelay,
-  createRegionInputReplica,
+  CREATE_REGION_INPUT_REPLICA as createRegionInputReplica,
   createRegionTransition,
   createSingleRegionRecovery,
-  encodeMeshCommandManifest,
-  encodeRegionCommandSeal,
-  encodeRegionCommands,
-  getRegionCatchUpProgress,
-  reconstructMeshCommandManifest
+  ENCODE_MESH_COMMAND_MANIFEST as encodeMeshCommandManifest,
+  ENCODE_REGION_COMMAND_SEAL as encodeRegionCommandSeal,
+  ENCODE_REGION_COMMANDS as encodeRegionCommands,
+  GET_REGION_CATCH_UP_PROGRESS as getRegionCatchUpProgress,
+  RECONSTRUCT_MESH_COMMAND_MANIFEST as reconstructMeshCommandManifest
 };

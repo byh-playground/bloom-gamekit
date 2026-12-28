@@ -1,49 +1,121 @@
-// modules/deterministic/utilities.js
-var NOW_MS = () => globalThis.performance?.now() ?? Date.now();
-var COMPARE_IDS = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-function integer(value, name, min = 0, max = 4294967295) {
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(name);
+// modules/_rollback-shared/replay-changes.js
+var ReplayChanges = class {
+  /**
+   * 확정 입력이 바뀐 지점만 읽습니다. 원본이 잘리거나 손상되면 프레임을 만들기 전에 중단합니다.
+   * @param {{inputChanges: Uint8Array, inputSize: number, players: unknown[], tick: number}} segment
+   */
+  static *replayChanges({ inputChanges, inputSize, players, tick }) {
+    if (!(inputChanges instanceof Uint8Array) || !Number.isSafeInteger(inputSize) || inputSize < 0 || !Array.isArray(players) || !players.length || !Number.isSafeInteger(tick) || tick < 0) {
+      throw new Error("replay segment");
+    }
+    let at = 0;
+    let next = 0;
+    while (at < inputChanges.length) {
+      for (let shift = 0; ; shift += 7) {
+        if (at >= inputChanges.length || shift > 49) {
+          throw new Error("replay delta");
+        }
+        const B = inputChanges[at++];
+        next += (B & 127) * 2 ** shift;
+        if (B < 128) {
+          break;
+        }
+      }
+      const PLAYER = inputChanges[at++];
+      if (next >= tick || PLAYER === void 0 || PLAYER >= players.length || at + inputSize > inputChanges.length) {
+        throw new Error("replay input changes");
+      }
+      yield { tick: next, player: PLAYER, input: inputChanges.slice(at, at + inputSize) };
+      at += inputSize;
+    }
   }
-  return value;
-}
-function bytes(value, name = "bytes") {
-  if (value instanceof Uint8Array) {
+};
+var REPLAY_CHANGES = ReplayChanges.replayChanges;
+
+// modules/deterministic/utilities.js
+var DeterministicPrimitives = class _DeterministicPrimitives {
+  static nowMs() {
+    return globalThis.performance?.now() ?? Date.now();
+  }
+  static compareIds(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  static integer(value, name, min = 0, max = 4294967295) {
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new RangeError(name);
+    }
     return value;
   }
-  if (value instanceof ArrayBuffer) {
-    return new Uint8Array(value);
+  static bytes(value, name = "bytes") {
+    if (value instanceof Uint8Array) {
+      return value;
+    }
+    if (value instanceof ArrayBuffer) {
+      return new Uint8Array(value);
+    }
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    throw new TypeError(`${name} must be Uint8Array or ArrayBuffer`);
   }
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  throw new TypeError(`${name} must be Uint8Array or ArrayBuffer`);
-}
-function equalBytes(a, b) {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) {
+  static equalBytes(a, b) {
+    if (a.length !== b.length) {
       return false;
     }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
   }
-  return true;
-}
-function equalIds(a, b) {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) {
+  /** 문자열 ID 배열을 원소끼리 비교합니다(JSON 문자열을 만들지 않음). */
+  static equalIds(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
       return false;
     }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
   }
-  return true;
-}
+  /** adapter.saveInto로 `buffer`를 다시 채우고 쓴 범위의 보기를 돌려줍니다(보관하려면 slice). */
+  static saveSnapshot(adapter, buffer) {
+    adapter.saveInto(buffer.reset());
+    return buffer.view();
+  }
+  static hashBytes(value, seed = 2166136261) {
+    let h = seed >>> 0;
+    const DATA = _DeterministicPrimitives.bytes(value);
+    for (let i = 0; i < DATA.length; i++) {
+      h = Math.imul(h ^ DATA[i], 16777619) >>> 0;
+    }
+    return h;
+  }
+  static statelessRandom(seed, eventId) {
+    let x = (seed ^ Math.imul(_DeterministicPrimitives.integer(eventId, "eventId"), 2654435769)) >>> 0;
+    x = Math.imul(x ^ x >>> 16, 2246822507);
+    x = Math.imul(x ^ x >>> 13, 3266489909);
+    return (x ^ x >>> 16) >>> 0;
+  }
+  static signed(x) {
+    return _DeterministicPrimitives.integer(x, "fixed-point result", -2147483648, 2147483647);
+  }
+};
+var NOW_MS = DeterministicPrimitives.nowMs;
+var COMPARE_IDS = DeterministicPrimitives.compareIds;
+var INTEGER = DeterministicPrimitives.integer;
+var BYTES = DeterministicPrimitives.bytes;
+var EQUAL_BYTES = DeterministicPrimitives.equalBytes;
+var EQUAL_IDS = DeterministicPrimitives.equalIds;
+var SAVE_SNAPSHOT = DeterministicPrimitives.saveSnapshot;
+var HASH_BYTES = DeterministicPrimitives.hashBytes;
+var STATELESS_RANDOM = DeterministicPrimitives.statelessRandom;
 var ByteBuffer = class {
   constructor(capacity = 1024) {
-    this.bytes = new Uint8Array(integer(capacity, "capacity", 1, 2147483647));
+    this.bytes = new Uint8Array(DeterministicPrimitives.integer(capacity, "capacity", 1, 2147483647));
     this.length = 0;
   }
   reset() {
@@ -61,7 +133,7 @@ var ByteBuffer = class {
     return this.length;
   }
   write(data) {
-    const DATA = bytes(data);
+    const DATA = DeterministicPrimitives.bytes(data);
     const AT = this.reserve(DATA.length);
     this.bytes.set(DATA, AT);
     this.length += DATA.length;
@@ -90,46 +162,130 @@ var ByteBuffer = class {
     return TAKEN;
   }
 };
-function saveSnapshot(adapter, buffer) {
-  adapter.saveInto(buffer.reset());
-  return buffer.view();
-}
-function hashBytes(value, seed = 2166136261) {
-  let h = seed >>> 0;
-  const DATA = bytes(value);
-  for (let i = 0; i < DATA.length; i++) {
-    h = Math.imul(h ^ DATA[i], 16777619) >>> 0;
-  }
-  return h;
-}
-var SIGNED = (x) => integer(x, "fixed-point result", -2147483648, 2147483647);
 var FIXED_POINT = Object.freeze({
   scale: 1024,
-  fromNumber: (x) => SIGNED(Math.round(x * 1024)),
-  toNumber: (x) => SIGNED(x) / 1024,
-  add: (a, b) => SIGNED(SIGNED(a) + SIGNED(b)),
-  sub: (a, b) => SIGNED(SIGNED(a) - SIGNED(b)),
+  fromNumber: (x) => DeterministicPrimitives.signed(Math.round(x * 1024)),
+  toNumber: (x) => DeterministicPrimitives.signed(x) / 1024,
+  add: (a, b) => DeterministicPrimitives.signed(DeterministicPrimitives.signed(a) + DeterministicPrimitives.signed(b)),
+  sub: (a, b) => DeterministicPrimitives.signed(DeterministicPrimitives.signed(a) - DeterministicPrimitives.signed(b)),
   mul: (a, b) => {
-    SIGNED(a);
-    SIGNED(b);
+    DeterministicPrimitives.signed(a);
+    DeterministicPrimitives.signed(b);
     const PRODUCT = a * b;
     if (Number.isSafeInteger(PRODUCT)) {
-      return SIGNED(Math.trunc(PRODUCT / 1024) || 0);
+      return DeterministicPrimitives.signed(Math.trunc(PRODUCT / 1024) || 0);
     }
-    return SIGNED(Number(BigInt(a) * BigInt(b) / 1024n));
+    return DeterministicPrimitives.signed(Number(BigInt(a) * BigInt(b) / 1024n));
   },
   div: (a, b) => {
-    if (SIGNED(b) === 0) {
+    if (DeterministicPrimitives.signed(b) === 0) {
       throw new RangeError("fixed-point division by zero");
     }
-    return SIGNED(Math.trunc(SIGNED(a) * 1024 / b) || 0);
+    return DeterministicPrimitives.signed(Math.trunc(DeterministicPrimitives.signed(a) * 1024 / b) || 0);
   }
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.82.0";
+var VERSION = "0.82.1";
 
 // modules/_rollback-shared/protocol.js
+var RollbackSharedProtocol = class _RollbackSharedProtocol {
+  /** 헤더를 쓴 공유 Writer를 돌려줍니다. 본문을 쓴 뒤 바로 finish()로 꺼냅니다. tag는 헤더의 예약 u16입니다. */
+  static beginPacket(type, sequence, tag = 0) {
+    const W = PACKET_WRITER.reset();
+    W.u32(MAGIC);
+    W.u8(PROTOCOL_VERSION);
+    W.u8(type);
+    W.u16(tag);
+    W.u32(sequence);
+    return W;
+  }
+  static frameEqual(a, b) {
+    if (!EQUAL_BYTES(a.input, b.input) || a.commands.length !== b.commands.length) {
+      return false;
+    }
+    for (let i = 0; i < a.commands.length; i++) {
+      if (a.commands[i].sequence !== b.commands[i].sequence || !EQUAL_BYTES(a.commands[i].payload, b.commands[i].payload)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  static copyFrame(frame) {
+    return {
+      input: frame.input.slice(),
+      commands: frame.commands.map((c) => ({
+        ...c,
+        payload: c.payload.slice()
+      }))
+    };
+  }
+  // Every live, recovery, replay and diagnostic execution crosses this same boundary.
+  // 호출자는 매번 새 context 리터럴을 넘기므로 inputs 자리에 소유 복사본을 넣어 그대로 넘깁니다.
+  // 어댑터가 받는 frame·command는 항상 새 복사본입니다(키 순서: input, commands, playerId, predicted).
+  static runSimulationFrame(adapter, context) {
+    const SOURCE = context.inputs, INPUTS = new Array(SOURCE.length);
+    for (let i = 0; i < SOURCE.length; i++) {
+      const FRAME = SOURCE[i];
+      INPUTS[i] = {
+        input: FRAME.input.slice(),
+        commands: _RollbackSharedProtocol.copyCommands(FRAME.commands),
+        playerId: FRAME.playerId,
+        predicted: !!FRAME.predicted
+      };
+    }
+    context.inputs = INPUTS;
+    return adapter.step(context);
+  }
+  static copyCommands(commands) {
+    const OUT = new Array(commands.length);
+    for (let i = 0; i < commands.length; i++) {
+      OUT[i] = {
+        ...commands[i],
+        payload: commands[i].payload.slice()
+      };
+    }
+    return OUT;
+  }
+  static decodeReplayFrames({ inputChanges, commands, players, inputSize, tick }) {
+    const CURRENT = players.map(() => null);
+    const FRAMES = [];
+    const CHANGES = REPLAY_CHANGES({ inputChanges: BYTES(inputChanges), players, inputSize, tick });
+    const READ = () => CHANGES.next().value;
+    let pending = READ();
+    let c = 0;
+    for (let t = 0; t < tick; t++) {
+      while (pending && pending.tick === t) {
+        CURRENT[pending.player] = pending.input;
+        pending = READ();
+      }
+      if (CURRENT.some((x) => !x)) {
+        throw new Error("replay input changes");
+      }
+      const INPUTS = players.map((playerId, i) => ({
+        playerId,
+        input: CURRENT[i],
+        commands: [],
+        predicted: false
+      }));
+      for (; c < commands.length && commands[c].tick === t; c++) {
+        const { tick: OMITTED_TICK, playerId: PLAYER_ID, ...COMMAND } = commands[c];
+        COMMAND.payload = BYTES(COMMAND.payload);
+        INPUTS[players.indexOf(PLAYER_ID)].commands.push(COMMAND);
+      }
+      FRAMES.push({ tick: t, inputs: INPUTS });
+    }
+    if (pending || c !== commands.length) {
+      throw new Error("replay input changes");
+    }
+    return FRAMES;
+  }
+};
+var BEGIN_PACKET = RollbackSharedProtocol.beginPacket;
+var FRAME_EQUAL = RollbackSharedProtocol.frameEqual;
+var COPY_FRAME = RollbackSharedProtocol.copyFrame;
+var RUN_SIMULATION_FRAME = RollbackSharedProtocol.runSimulationFrame;
+var DECODE_REPLAY_FRAMES = RollbackSharedProtocol.decodeReplayFrames;
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
 var PROTOCOL_VERSION = 3;
 var CHUNK_SIZE = 16384;
@@ -257,7 +413,7 @@ var Writer = class {
 };
 var Reader = class {
   constructor(data) {
-    this.data = bytes(data);
+    this.data = BYTES(data);
     this.view = new DataView(this.data.buffer, this.data.byteOffset, this.data.byteLength);
     this.offset = 0;
   }
@@ -308,59 +464,6 @@ var Reader = class {
   }
 };
 var PACKET_WRITER = new Writer();
-function beginPacket(type, sequence, tag = 0) {
-  const W = PACKET_WRITER.reset();
-  W.u32(MAGIC);
-  W.u8(PROTOCOL_VERSION);
-  W.u8(type);
-  W.u16(tag);
-  W.u32(sequence);
-  return W;
-}
-function frameEqual(a, b) {
-  if (!equalBytes(a.input, b.input) || a.commands.length !== b.commands.length) {
-    return false;
-  }
-  for (let i = 0; i < a.commands.length; i++) {
-    if (a.commands[i].sequence !== b.commands[i].sequence || !equalBytes(a.commands[i].payload, b.commands[i].payload)) {
-      return false;
-    }
-  }
-  return true;
-}
-function copyFrame(frame) {
-  return {
-    input: frame.input.slice(),
-    commands: frame.commands.map((c) => ({
-      ...c,
-      payload: c.payload.slice()
-    }))
-  };
-}
-function runSimulationFrame(adapter, context) {
-  const SOURCE = context.inputs, INPUTS = new Array(SOURCE.length);
-  for (let i = 0; i < SOURCE.length; i++) {
-    const FRAME = SOURCE[i];
-    INPUTS[i] = {
-      input: FRAME.input.slice(),
-      commands: copyCommands(FRAME.commands),
-      playerId: FRAME.playerId,
-      predicted: !!FRAME.predicted
-    };
-  }
-  context.inputs = INPUTS;
-  return adapter.step(context);
-}
-function copyCommands(commands) {
-  const OUT = new Array(commands.length);
-  for (let i = 0; i < commands.length; i++) {
-    OUT[i] = {
-      ...commands[i],
-      payload: commands[i].payload.slice()
-    };
-  }
-  return OUT;
-}
 var ReplayLog = class {
   /** `boundaryWindow`: 지난 몇 틱까지 그 틱 경계로 잘라 내보낼 수 있는지(링 버퍼 크기). */
   constructor(players, keepFrames = 0, boundaryWindow = 1) {
@@ -397,7 +500,7 @@ var ReplayLog = class {
         this._commands.push({ ...X.commands[c], tick, playerId: this.players[p] });
       }
       const LAST = this._last[p];
-      if (LAST && equalBytes(LAST, X.input)) {
+      if (LAST && EQUAL_BYTES(LAST, X.input)) {
         continue;
       }
       this._reserve(6 + X.input.length);
@@ -439,6 +542,19 @@ var ReplayLog = class {
 };
 
 // modules/_rollback-shared/history.js
+var History = class {
+  static assertStateBudget(next, maxBytes, snapshotBytes) {
+    if (next > maxBytes) {
+      throw Object.assign(new RangeError("state history byte budget"), {
+        code: "history-capacity",
+        requiredBytes: next,
+        maxHistoryBytes: maxBytes,
+        snapshotBytes
+      });
+    }
+  }
+};
+var ASSERT_STATE_BUDGET = History.assertStateBudget;
 var CheckpointHistory = class {
   constructor(size, maxBytes) {
     this.size = size;
@@ -512,252 +628,266 @@ var CheckpointHistory = class {
 };
 
 // modules/_rollback-shared/replay-ticks.js
-function replayTicks(from, target, step) {
-  for (let tick = from; tick < target; tick++) {
-    step(tick);
+var ReplayTicks = class {
+  // Restore is caller owned; both authority protocols replay the same fixed tick boundaries.
+  static replayTicks(from, target, step) {
+    for (let tick = from; tick < target; tick++) {
+      step(tick);
+    }
   }
-}
+};
+var REPLAY_TICKS = ReplayTicks.replayTicks;
 
 // modules/rollback/core.js
-function copyLocalCommandState(state, inputSize, profile, executedSequence = 0) {
-  if (!state || typeof state !== "object") {
-    throw new TypeError("localCommandState");
-  }
-  const SEQUENCE = integer(state.sequence, "local command sequence", executedSequence);
-  const LAST_INPUT = bytes(state.lastInput, "local command lastInput");
-  if (LAST_INPUT.length !== inputSize) {
-    throw new RangeError("local command inputSize");
-  }
-  const MAX_COMMANDS = profile.maxPendingCommands * (profile.maxInputDelayTicks + profile.stateHistorySize + 2);
-  if (!Array.isArray(state.commands) || state.commands.length > MAX_COMMANDS) {
-    throw new RangeError("local command capacity");
-  }
-  const MAX_PAYLOAD = Math.min(profile.maxCommandBytes, CHUNK_SIZE - 1024 - inputSize - 6);
-  const MAX_BYTES = profile.maxPendingCommands * MAX_PAYLOAD + (profile.maxInputDelayTicks + profile.stateHistorySize + 1) * (CHUNK_SIZE - 1024 - inputSize);
-  let previous = executedSequence;
-  let previousTick = -1;
-  let size = 0;
-  const COMMANDS = Array.from(state.commands, (command) => {
-    const NEXT = integer(command?.sequence, "local command order", 1, SEQUENCE);
-    if (NEXT <= previous) {
-      throw new RangeError("local command order");
+var RollbackProtocol = class _RollbackProtocol {
+  static copyLocalCommandState(state, inputSize, profile, executedSequence = 0) {
+    if (!state || typeof state !== "object") {
+      throw new TypeError("localCommandState");
     }
-    const PAYLOAD = bytes(command.payload, "local command payload");
-    if (!PAYLOAD.length || PAYLOAD.length > MAX_PAYLOAD || (size += PAYLOAD.length) > MAX_BYTES) {
+    const SEQUENCE = INTEGER(state.sequence, "local command sequence", executedSequence);
+    const LAST_INPUT = BYTES(state.lastInput, "local command lastInput");
+    if (LAST_INPUT.length !== inputSize) {
+      throw new RangeError("local command inputSize");
+    }
+    const MAX_COMMANDS = profile.maxPendingCommands * (profile.maxInputDelayTicks + profile.stateHistorySize + 2);
+    if (!Array.isArray(state.commands) || state.commands.length > MAX_COMMANDS) {
       throw new RangeError("local command capacity");
     }
-    const EXECUTE_TICK = integer(command.executeTick, "reserved execution tick", 0, MAX_TICK);
-    if (EXECUTE_TICK < previousTick) {
-      throw new RangeError("reserved execution order");
-    }
-    previous = NEXT;
-    previousTick = EXECUTE_TICK;
-    return {
-      sequence: NEXT,
-      executeTick: EXECUTE_TICK,
-      payload: PAYLOAD.slice()
-    };
-  });
-  let inputTick = -1;
-  const FRAMES = state.inputs ?? [];
-  if (!Array.isArray(FRAMES) || FRAMES.length > profile.stateHistorySize * 4 + profile.maxInputDelayTicks + 1) {
-    throw new RangeError("reserved input capacity");
-  }
-  const INPUTS = FRAMES.map((frame) => {
-    const TICK = integer(frame.tick, "reserved input tick", 0, MAX_TICK), INPUT_LOCAL = bytes(frame.input);
-    if (TICK <= inputTick || INPUT_LOCAL.length !== inputSize) {
-      throw new RangeError("reserved input order/size");
-    }
-    inputTick = TICK;
-    return {
-      tick: TICK,
-      input: INPUT_LOCAL.slice()
-    };
-  });
-  const SEALED_THROUGH = integer(state.sealedThrough ?? -1, "sealed input boundary", -1, MAX_TICK);
-  return {
-    sequence: SEQUENCE,
-    lastInput: LAST_INPUT.slice(),
-    commands: COMMANDS,
-    inputs: INPUTS,
-    sealedThrough: SEALED_THROUGH,
-    tickOffset: 0
-  };
-}
-function commandSequenceMap(players, initial) {
-  if (initial === void 0) {
-    return new Map(players.map((id) => [id, 0]));
-  }
-  if (!initial || typeof initial !== "object" || Array.isArray(initial) || Object.keys(initial).length !== players.length || players.some((id) => !Object.hasOwn(initial, id))) {
-    throw new TypeError("initial command sequences roster");
-  }
-  return new Map(players.map((id) => [id, integer(initial[id], "initial command sequence")]));
-}
-function executedSequences(previous, inputs) {
-  let next = previous;
-  for (let i = 0; i < inputs.length; i++) {
-    const FRAME = inputs[i];
-    for (let c = 0; c < FRAME.commands.length; c++) {
-      if (next === previous) {
-        next = new Map(previous);
+    const MAX_PAYLOAD = Math.min(profile.maxCommandBytes, CHUNK_SIZE - 1024 - inputSize - 6);
+    const MAX_BYTES = profile.maxPendingCommands * MAX_PAYLOAD + (profile.maxInputDelayTicks + profile.stateHistorySize + 1) * (CHUNK_SIZE - 1024 - inputSize);
+    let previous = executedSequence;
+    let previousTick = -1;
+    let size = 0;
+    const COMMANDS = Array.from(state.commands, (command) => {
+      const NEXT = INTEGER(command?.sequence, "local command order", 1, SEQUENCE);
+      if (NEXT <= previous) {
+        throw new RangeError("local command order");
       }
-      next.set(FRAME.playerId, Math.max(next.get(FRAME.playerId), FRAME.commands[c].sequence));
+      const PAYLOAD = BYTES(command.payload, "local command payload");
+      if (!PAYLOAD.length || PAYLOAD.length > MAX_PAYLOAD || (size += PAYLOAD.length) > MAX_BYTES) {
+        throw new RangeError("local command capacity");
+      }
+      const EXECUTE_TICK = INTEGER(command.executeTick, "reserved execution tick", 0, MAX_TICK);
+      if (EXECUTE_TICK < previousTick) {
+        throw new RangeError("reserved execution order");
+      }
+      previous = NEXT;
+      previousTick = EXECUTE_TICK;
+      return {
+        sequence: NEXT,
+        executeTick: EXECUTE_TICK,
+        payload: PAYLOAD.slice()
+      };
+    });
+    let inputTick = -1;
+    const FRAMES = state.inputs ?? [];
+    if (!Array.isArray(FRAMES) || FRAMES.length > profile.stateHistorySize * 4 + profile.maxInputDelayTicks + 1) {
+      throw new RangeError("reserved input capacity");
     }
+    const INPUTS = FRAMES.map((frame) => {
+      const TICK = INTEGER(frame.tick, "reserved input tick", 0, MAX_TICK), INPUT_LOCAL = BYTES(frame.input);
+      if (TICK <= inputTick || INPUT_LOCAL.length !== inputSize) {
+        throw new RangeError("reserved input order/size");
+      }
+      inputTick = TICK;
+      return {
+        tick: TICK,
+        input: INPUT_LOCAL.slice()
+      };
+    });
+    const SEALED_THROUGH = INTEGER(state.sealedThrough ?? -1, "sealed input boundary", -1, MAX_TICK);
+    return {
+      sequence: SEQUENCE,
+      lastInput: LAST_INPUT.slice(),
+      commands: COMMANDS,
+      inputs: INPUTS,
+      sealedThrough: SEALED_THROUGH,
+      tickOffset: 0
+    };
   }
-  return next;
-}
+  static commandSequenceMap(players, initial) {
+    if (initial === void 0) {
+      return new Map(players.map((id) => [id, 0]));
+    }
+    if (!initial || typeof initial !== "object" || Array.isArray(initial) || Object.keys(initial).length !== players.length || players.some((id) => !Object.hasOwn(initial, id))) {
+      throw new TypeError("initial command sequences roster");
+    }
+    return new Map(players.map((id) => [id, INTEGER(initial[id], "initial command sequence")]));
+  }
+  // Snapshot records share a command map until a command executes.
+  static executedSequences(previous, inputs) {
+    let next = previous;
+    for (let i = 0; i < inputs.length; i++) {
+      const FRAME = inputs[i];
+      for (let c = 0; c < FRAME.commands.length; c++) {
+        if (next === previous) {
+          next = new Map(previous);
+        }
+        next.set(FRAME.playerId, Math.max(next.get(FRAME.playerId), FRAME.commands[c].sequence));
+      }
+    }
+    return next;
+  }
+  // 입력 보관 구간의 두 저장 주기와 구간 직전 복원점 하나를 예산에 반영한다.
+  static retainedStateLimit({ mode, stateHistorySize, checksumInterval, confirmedSnapshotIntervalTicks }) {
+    if (mode === "lockstep") {
+      return Math.ceil(stateHistorySize / checksumInterval) + 2;
+    }
+    return Math.min(stateHistorySize, Math.ceil(stateHistorySize / confirmedSnapshotIntervalTicks) + 1);
+  }
+  static resolveSnapshotInterval(profile) {
+    const PERIOD = profile.confirmedSnapshotIntervalTicks;
+    if (profile.mode === "lockstep") {
+      if (PERIOD !== void 0) {
+        throw new TypeError("confirmedSnapshotIntervalTicks requires rollback mode");
+      }
+      return void 0;
+    }
+    if (PERIOD !== void 0) {
+      return INTEGER(PERIOD, "confirmedSnapshotIntervalTicks", 1, profile.stateHistorySize);
+    }
+    for (let n = Math.min(3, profile.stateHistorySize); n > 1; n--) {
+      if (profile.checksumInterval % n === 0) {
+        return n;
+      }
+    }
+    return 1;
+  }
+  // 경계 T−i 보유 여부를 비트 하나로 광고한다. 아직 확정되지 않은 상태는 넣지 않는다.
+  static advertised(mask, head, tick) {
+    const DELTA = head - tick;
+    return DELTA >= 0 && DELTA < mask.length * 8 && Boolean(mask[DELTA >>> 3] & 1 << (DELTA & 7));
+  }
+  static readOffer(reader) {
+    const SIZE = reader.u16();
+    if (SIZE < 1 || SIZE > 1024) {
+      throw new RangeError("checkpoint offer size");
+    }
+    const MASK = reader.raw(SIZE);
+    if (!(MASK[0] & 1)) {
+      throw new Error("missing offered checkpoint");
+    }
+    return MASK;
+  }
+  static writeOffer(writer, mask) {
+    writer.u16(mask.length);
+    writer.raw(mask);
+  }
+  static profileOf(profile) {
+    const P = {
+      ...DEFAULTS,
+      ...profile
+    };
+    for (const [KEY, MAX] of [
+      ["inputSafetyMarginMs", 1e3],
+      ["inputJitterMultiplier", 8]
+    ]) {
+      if (!Number.isFinite(P[KEY]) || P[KEY] < 0 || P[KEY] > MAX) {
+        throw new RangeError(KEY);
+      }
+    }
+    if (!["configured", "network"].includes(P.inputScheduling)) {
+      throw new TypeError("inputScheduling");
+    }
+    if (!["rollback", "lockstep"].includes(P.mode)) {
+      throw new TypeError("session mode");
+    }
+    if (P.mode === "lockstep") {
+      P.rollbackWindowTicks = 0;
+    }
+    for (const FIELD of [
+      "tickRate",
+      "stateHistorySize",
+      "checksumInterval",
+      "maxCatchupSteps",
+      "heartbeatMs",
+      "adaptationIntervalMs",
+      "maxSnapshotBytes",
+      "maxHistoryBytes",
+      "maxReplayBytes",
+      "maxCommandBytes",
+      "maxPendingCommands",
+      "maxQueuedBytes",
+      "recoveryTimeoutMs",
+      "maxRecoveryAttempts",
+      "peerInterruptMs",
+      "peerTimeoutMs"
+    ]) {
+      INTEGER(P[FIELD], FIELD, 1, 2147483647);
+    }
+    for (const FIELD of [
+      "baseInputDelayTicks",
+      "minInputDelayTicks",
+      "maxInputDelayTicks",
+      "rollbackWindowTicks",
+      "tickDriftThreshold"
+    ]) {
+      INTEGER(P[FIELD], FIELD, 0, 65535);
+    }
+    if (P.minInputDelayTicks > P.baseInputDelayTicks || P.baseInputDelayTicks > P.maxInputDelayTicks) {
+      throw new RangeError("input delay bounds");
+    }
+    if (P.peerTimeoutMs <= P.peerInterruptMs) {
+      throw new RangeError("peerTimeoutMs must exceed peerInterruptMs");
+    }
+    if (P.stateHistorySize < P.rollbackWindowTicks + 2) {
+      throw new RangeError("stateHistorySize must exceed rollback window by two");
+    }
+    if (P.mode === "lockstep" && P.checksumInterval > P.stateHistorySize) {
+      throw new RangeError("lockstep checksumInterval must fit input history window");
+    }
+    const INTERVAL = _RollbackProtocol.resolveSnapshotInterval(P);
+    if (INTERVAL !== void 0) {
+      P.confirmedSnapshotIntervalTicks = INTERVAL;
+    }
+    if (P.stateHistorySize > 8192) {
+      throw new RangeError("stateHistorySize capacity (8192)");
+    }
+    if (P.tickRate > 240 || P.maxCommandBytes > CHUNK_SIZE - 1024 || P.maxSnapshotBytes > 64 * 1024 * 1024) {
+      throw new RangeError("profile size limit");
+    }
+    if (!["hold", "neutral"].includes(P.predictionPolicy) && typeof P.predictionPolicy !== "function") {
+      throw new TypeError("predictionPolicy");
+    }
+    if (!["none", "hold", "dilation"].includes(P.pacingPolicy) || P.stallPolicy !== "wait") {
+      throw new TypeError("pacing/stall policy");
+    }
+    return Object.freeze(P);
+  }
+  static createSession(options) {
+    return new RollbackSession(options);
+  }
+  // RoomSession's explicitly opted-in local single-player path has no peer,
+  // replay, recovery, or state-hash consumer. Keep this constructor internal to
+  // the public aggregate API so generic RollbackSession defaults don't change.
+  static createLocalFastPathSession(options) {
+    return new RollbackSession(options, void 0, true);
+  }
+  static createSessionFromBoundary(options, state, hash) {
+    const TOKEN = {};
+    BOUNDARIES.set(TOKEN, {
+      adapter: options.adapter,
+      state,
+      hash
+    });
+    return new RollbackSession(options, TOKEN);
+  }
+};
+var RESOLVE_SNAPSHOT_INTERVAL = RollbackProtocol.resolveSnapshotInterval;
+var CREATE_SESSION = RollbackProtocol.createSession;
+var CREATE_LOCAL_FAST_PATH_SESSION = RollbackProtocol.createLocalFastPathSession;
+var CREATE_SESSION_FROM_BOUNDARY = RollbackProtocol.createSessionFromBoundary;
 var NO_COMMANDS = Object.freeze([]);
 var NO_PAYLOADS = Object.freeze([]);
-function retainedStateLimit({ mode, stateHistorySize, checksumInterval, confirmedSnapshotIntervalTicks }) {
-  if (mode === "lockstep") {
-    return Math.ceil(stateHistorySize / checksumInterval) + 2;
-  }
-  return Math.min(stateHistorySize, Math.ceil(stateHistorySize / confirmedSnapshotIntervalTicks) + 1);
-}
-function resolveSnapshotInterval(profile) {
-  const PERIOD = profile.confirmedSnapshotIntervalTicks;
-  if (profile.mode === "lockstep") {
-    if (PERIOD !== void 0) {
-      throw new TypeError("confirmedSnapshotIntervalTicks requires rollback mode");
-    }
-    return void 0;
-  }
-  if (PERIOD !== void 0) {
-    return integer(PERIOD, "confirmedSnapshotIntervalTicks", 1, profile.stateHistorySize);
-  }
-  for (let n = Math.min(3, profile.stateHistorySize); n > 1; n--) {
-    if (profile.checksumInterval % n === 0) {
-      return n;
-    }
-  }
-  return 1;
-}
-function advertised(mask, head, tick) {
-  const DELTA = head - tick;
-  return DELTA >= 0 && DELTA < mask.length * 8 && Boolean(mask[DELTA >>> 3] & 1 << (DELTA & 7));
-}
-function readOffer(reader) {
-  const SIZE = reader.u16();
-  if (SIZE < 1 || SIZE > 1024) {
-    throw new RangeError("checkpoint offer size");
-  }
-  const MASK = reader.raw(SIZE);
-  if (!(MASK[0] & 1)) {
-    throw new Error("missing offered checkpoint");
-  }
-  return MASK;
-}
-function writeOffer(writer, mask) {
-  writer.u16(mask.length);
-  writer.raw(mask);
-}
-function profileOf(profile) {
-  const P = {
-    ...DEFAULTS,
-    ...profile
-  };
-  for (const [KEY, MAX] of [
-    ["inputSafetyMarginMs", 1e3],
-    ["inputJitterMultiplier", 8]
-  ]) {
-    if (!Number.isFinite(P[KEY]) || P[KEY] < 0 || P[KEY] > MAX) {
-      throw new RangeError(KEY);
-    }
-  }
-  if (!["configured", "network"].includes(P.inputScheduling)) {
-    throw new TypeError("inputScheduling");
-  }
-  if (!["rollback", "lockstep"].includes(P.mode)) {
-    throw new TypeError("session mode");
-  }
-  if (P.mode === "lockstep") {
-    P.rollbackWindowTicks = 0;
-  }
-  for (const FIELD of [
-    "tickRate",
-    "stateHistorySize",
-    "checksumInterval",
-    "maxCatchupSteps",
-    "heartbeatMs",
-    "adaptationIntervalMs",
-    "maxSnapshotBytes",
-    "maxHistoryBytes",
-    "maxReplayBytes",
-    "maxCommandBytes",
-    "maxPendingCommands",
-    "maxQueuedBytes",
-    "recoveryTimeoutMs",
-    "maxRecoveryAttempts",
-    "peerInterruptMs",
-    "peerTimeoutMs"
-  ]) {
-    integer(P[FIELD], FIELD, 1, 2147483647);
-  }
-  for (const FIELD of [
-    "baseInputDelayTicks",
-    "minInputDelayTicks",
-    "maxInputDelayTicks",
-    "rollbackWindowTicks",
-    "tickDriftThreshold"
-  ]) {
-    integer(P[FIELD], FIELD, 0, 65535);
-  }
-  if (P.minInputDelayTicks > P.baseInputDelayTicks || P.baseInputDelayTicks > P.maxInputDelayTicks) {
-    throw new RangeError("input delay bounds");
-  }
-  if (P.peerTimeoutMs <= P.peerInterruptMs) {
-    throw new RangeError("peerTimeoutMs must exceed peerInterruptMs");
-  }
-  if (P.stateHistorySize < P.rollbackWindowTicks + 2) {
-    throw new RangeError("stateHistorySize must exceed rollback window by two");
-  }
-  if (P.mode === "lockstep" && P.checksumInterval > P.stateHistorySize) {
-    throw new RangeError("lockstep checksumInterval must fit input history window");
-  }
-  const INTERVAL = resolveSnapshotInterval(P);
-  if (INTERVAL !== void 0) {
-    P.confirmedSnapshotIntervalTicks = INTERVAL;
-  }
-  if (P.stateHistorySize > 8192) {
-    throw new RangeError("stateHistorySize capacity (8192)");
-  }
-  if (P.tickRate > 240 || P.maxCommandBytes > CHUNK_SIZE - 1024 || P.maxSnapshotBytes > 64 * 1024 * 1024) {
-    throw new RangeError("profile size limit");
-  }
-  if (!["hold", "neutral"].includes(P.predictionPolicy) && typeof P.predictionPolicy !== "function") {
-    throw new TypeError("predictionPolicy");
-  }
-  if (!["none", "hold", "dilation"].includes(P.pacingPolicy) || P.stallPolicy !== "wait") {
-    throw new TypeError("pacing/stall policy");
-  }
-  return Object.freeze(P);
-}
-function createSession(options) {
-  return new RollbackSession(options);
-}
-function createLocalFastPathSession(options) {
-  return new RollbackSession(options, void 0, true);
-}
-function delegateRoomRecovery(session, selectBoundary) {
-  session._roomRecovery = selectBoundary;
-}
-function exportReplayThrough(session, ticks) {
-  return session._exportReplay(ticks);
-}
-function setWireTag(session, tag) {
-  session._wireTag = integer(tag, "wire tag", 0, 65535);
-}
 var BOUNDARIES = /* @__PURE__ */ new WeakMap();
-function createSessionFromBoundary(options, state, hash) {
-  const TOKEN = {};
-  BOUNDARIES.set(TOKEN, {
-    adapter: options.adapter,
-    state,
-    hash
-  });
-  return new RollbackSession(options, TOKEN);
-}
 var RollbackSession = class {
+  // RoomSession이 경계 선택 정책과 패킷 세대만 설정한다. 일반 생성 옵션으로 노출하지 않는다.
+  _delegateRoomRecovery(selectBoundary) {
+    this._roomRecovery = selectBoundary;
+  }
+  _setWireTag(tag) {
+    this._wireTag = INTEGER(tag, "wire tag", 0, 65535);
+  }
   constructor({
     players,
     localPlayerId,
@@ -795,15 +925,15 @@ var RollbackSession = class {
     this.localPlayerId = localPlayerId;
     this.sessionId = sessionId;
     this.simulationVersion = simulationVersion;
-    this.seed = integer(seed, "seed");
-    this.inputSize = integer(inputSize, "inputSize", 1, 1024);
+    this.seed = INTEGER(seed, "seed");
+    this.inputSize = INTEGER(inputSize, "inputSize", 1, 1024);
     if (typeof clock !== "function") {
       throw new TypeError("monotonic runtime clock");
     }
     this._clock = clock;
-    this.profile = profileOf(profile);
+    this.profile = RollbackProtocol.profileOf(profile);
     this._interval = this.profile.confirmedSnapshotIntervalTicks;
-    this._snapshotTickOffset = this._interval ? integer(snapshotTickOffset, "snapshotTickOffset", 0, MAX_TICK) : 0;
+    this._snapshotTickOffset = this._interval ? INTEGER(snapshotTickOffset, "snapshotTickOffset", 0, MAX_TICK) : 0;
     this.adapter = adapter;
     this.onEvent = onEvent;
     this.localFastPath = localFastPath;
@@ -829,7 +959,7 @@ var RollbackSession = class {
     this._used = /* @__PURE__ */ new Map();
     this._peers = /* @__PURE__ */ new Map();
     this._pendingCommands = [];
-    this._commandSequences = commandSequenceMap(this.players, initialCommandSequences);
+    this._commandSequences = RollbackProtocol.commandSequenceMap(this.players, initialCommandSequences);
     this._commandSequence = this._commandSequences.get(localPlayerId);
     this._sequence = 0;
     this._captureTick = -1;
@@ -843,7 +973,7 @@ var RollbackSession = class {
     let carriedInputs = [];
     let carriedThrough = -1;
     if (localCommandState !== void 0) {
-      const CARRIED = copyLocalCommandState(
+      const CARRIED = RollbackProtocol.copyLocalCommandState(
         localCommandState,
         this.inputSize,
         this.profile,
@@ -854,7 +984,7 @@ var RollbackSession = class {
       this._pendingCommands = CARRIED.commands;
       carriedInputs = CARRIED.inputs;
       carriedThrough = CARRIED.sealedThrough;
-      integer(
+      INTEGER(
         carriedThrough,
         "sealed input horizon",
         -1,
@@ -935,7 +1065,7 @@ var RollbackSession = class {
       if (!INITIAL.length || INITIAL.length > this.profile.maxSnapshotBytes) {
         throw new RangeError("snapshot size");
       }
-      const REQUIRED_BYTES = INITIAL.length * retainedStateLimit(this.profile);
+      const REQUIRED_BYTES = INITIAL.length * RollbackProtocol.retainedStateLimit(this.profile);
       if (REQUIRED_BYTES > this.profile.maxHistoryBytes) {
         throw Object.assign(new RangeError("initial snapshot cannot fill retained history byte budget"), {
           code: "history-capacity",
@@ -984,7 +1114,7 @@ var RollbackSession = class {
       for (const ENTRY of carriedInputs) {
         this._localReservations.set(ENTRY.tick, {
           tick: ENTRY.tick,
-          input: bytes(ENTRY.input).slice(),
+          input: BYTES(ENTRY.input).slice(),
           commands: [],
           revision: ++this._reservationRevision,
           packet: null
@@ -1202,7 +1332,7 @@ var RollbackSession = class {
   _commonCheckpoint(head, mask) {
     let result;
     for (const STATE of this._history.slots) {
-      if (STATE.tick <= this.confirmedBoundary && (!result || STATE.tick > result.tick) && advertised(mask, head, STATE.tick)) {
+      if (STATE.tick <= this.confirmedBoundary && (!result || STATE.tick > result.tick) && RollbackProtocol.advertised(mask, head, STATE.tick)) {
         result = STATE;
       }
     }
@@ -1217,7 +1347,7 @@ var RollbackSession = class {
       if (!INPUTS) {
         throw new Error("reconstruction input expired");
       }
-      runSimulationFrame(this.adapter, {
+      RUN_SIMULATION_FRAME(this.adapter, {
         tick: t,
         tickRate: this.profile.tickRate,
         inputs: INPUTS,
@@ -1286,7 +1416,7 @@ var RollbackSession = class {
       return void 0;
     }
     if (state.hash === void 0) {
-      state.hash = hashBytes(state.bytes);
+      state.hash = HASH_BYTES(state.bytes);
       this._metrics.stateHashComputations++;
       this._metrics.hashedStateBytes += state.bytes.length;
     }
@@ -1506,7 +1636,7 @@ var RollbackSession = class {
     }
   }
   _sendHello(peer, now) {
-    const W = beginPacket(TYPE.HELLO, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.HELLO, this._nextSequence(), this._wireTag);
     W.raw(this._hello);
     if (this._send(peer, W.finish())) {
       peer.lastHello = now;
@@ -1521,7 +1651,7 @@ var RollbackSession = class {
     return true;
   }
   _commitLocal(tick, input, commands) {
-    integer(tick, "session tick limit", 0, MAX_TICK);
+    INTEGER(tick, "session tick limit", 0, MAX_TICK);
     const FRAME = {
       input,
       commands
@@ -1589,7 +1719,7 @@ var RollbackSession = class {
     if (this.closed || this._failure) {
       throw new Error("session unavailable");
     }
-    const HELD = bytes(input);
+    const HELD = BYTES(input);
     if (HELD.length !== this.inputSize) {
       throw new RangeError("inputSize");
     }
@@ -1597,14 +1727,14 @@ var RollbackSession = class {
       throw new RangeError("command capacity");
     }
     const PAYLOADS = !commands.length ? NO_PAYLOADS : commands.map((payload) => {
-      const VALUE = bytes(payload);
+      const VALUE = BYTES(payload);
       if (!VALUE.length || VALUE.length > Math.min(this.profile.maxCommandBytes, CHUNK_SIZE - 1024 - this.inputSize - 6)) {
         throw new RangeError("command capacity");
       }
       return VALUE.slice();
     });
-    integer(this._commandSequence + PAYLOADS.length, "command sequence");
-    const CHANGED = PAYLOADS.length > 0 || !equalBytes(HELD, this._lastLocalInput);
+    INTEGER(this._commandSequence + PAYLOADS.length, "command sequence");
+    const CHANGED = PAYLOADS.length > 0 || !EQUAL_BYTES(HELD, this._lastLocalInput);
     const SCHEDULE = CHANGED ? {
       policy: this.profile.inputScheduling,
       localTick: this.tick,
@@ -1622,7 +1752,7 @@ var RollbackSession = class {
         this._applyInputDelay(DELAY);
       }
     }
-    const TICK = integer(
+    const TICK = INTEGER(
       Math.max(this.tick + DELAY, this._through[this._local] + 1, this._lastReservedTick(-Infinity)),
       "input reservation tick",
       0,
@@ -1662,7 +1792,7 @@ var RollbackSession = class {
     for (const PAYLOAD of PAYLOADS) {
       let frame = FRAME_AT(target);
       while (frame.commands.length >= this.profile.maxPendingCommands || frame.commands.reduce((n, c) => n + c.payload.length + 6, 0) + PAYLOAD.length + 6 > CHUNK_SIZE - 1024 - this.inputSize) {
-        target = integer(
+        target = INTEGER(
           target + 1,
           "command reservation horizon",
           0,
@@ -1696,7 +1826,7 @@ var RollbackSession = class {
     };
   }
   _publishReservation(frame) {
-    frame.revision = integer(++this._reservationRevision, "input reservation revision", 1, MAX_TICK);
+    frame.revision = INTEGER(++this._reservationRevision, "input reservation revision", 1, MAX_TICK);
     frame.packet = null;
     this._localReservations.set(frame.tick, frame);
     this._metrics.inputReservations++;
@@ -1720,7 +1850,7 @@ var RollbackSession = class {
       return;
     }
     if (!frame.packet) {
-      const W = beginPacket(TYPE.INPUT_RESERVATION, this._nextSequence(), this._wireTag);
+      const W = BEGIN_PACKET(TYPE.INPUT_RESERVATION, this._nextSequence(), this._wireTag);
       W.u32(frame.tick);
       W.u32(frame.revision);
       W.u16(this.inputSize);
@@ -1762,7 +1892,7 @@ var RollbackSession = class {
       });
     }
     r.end();
-    const W = beginPacket(TYPE.INPUT_RESERVATION_ACK, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.INPUT_RESERVATION_ACK, this._nextSequence(), this._wireTag);
     W.u32(TICK);
     W.u32(REVISION);
     this._send(peer, W.finish());
@@ -1778,12 +1908,12 @@ var RollbackSession = class {
     }
     for (const COMMAND of COMMANDS) {
       const KNOWN = peer.reservedCommands.get(COMMAND.sequence);
-      if (KNOWN && (KNOWN.executeTick !== TICK || !equalBytes(KNOWN.payload, COMMAND.payload))) {
+      if (KNOWN && (KNOWN.executeTick !== TICK || !EQUAL_BYTES(KNOWN.payload, COMMAND.payload))) {
         throw new Error("reserved command is immutable");
       }
     }
     if (PRIOR && PRIOR.commands.some(
-      (c) => !COMMANDS.some((n) => n.sequence === c.sequence && equalBytes(n.payload, c.payload))
+      (c) => !COMMANDS.some((n) => n.sequence === c.sequence && EQUAL_BYTES(n.payload, c.payload))
     )) {
       throw new Error("reserved command cannot be removed");
     }
@@ -1798,7 +1928,7 @@ var RollbackSession = class {
       peer.reservedCommands.set(COMMAND.sequence, COMMAND);
     }
     const USED = this._used.get(TICK)?.[peer.index];
-    if (USED && !frameEqual(USED, FRAME)) {
+    if (USED && !FRAME_EQUAL(USED, FRAME)) {
       if (!this._baseAt(TICK)) {
         this.requestResync(this.confirmedBoundary);
       } else {
@@ -1821,7 +1951,7 @@ var RollbackSession = class {
     const COMMANDS = /* @__PURE__ */ new Map();
     const INCLUDE = (command) => {
       const PRIOR = COMMANDS.get(command.sequence);
-      if (PRIOR && (PRIOR.executeTick !== command.executeTick || !equalBytes(PRIOR.payload, command.payload))) {
+      if (PRIOR && (PRIOR.executeTick !== command.executeTick || !EQUAL_BYTES(PRIOR.payload, command.payload))) {
         throw new Error("conflicting local command sequence");
       }
       if (!PRIOR) {
@@ -1855,7 +1985,7 @@ var RollbackSession = class {
         });
       }
     }
-    return copyLocalCommandState(
+    return RollbackProtocol.copyLocalCommandState(
       {
         sequence: this._commandSequence,
         lastInput: this._lastLocalInput,
@@ -1870,7 +2000,7 @@ var RollbackSession = class {
   }
   /** Command maxima immediately before a confirmed boundary in either mode. */
   getCommandSequences(tick = this.confirmedBoundary) {
-    integer(tick, "confirmed command boundary", 0, this.confirmedBoundary);
+    INTEGER(tick, "confirmed command boundary", 0, this.confirmedBoundary);
     if (this.resimulating) {
       throw new Error("confirmed command boundary is unavailable");
     }
@@ -1890,7 +2020,7 @@ var RollbackSession = class {
           if (INPUTS.some((frame) => !frame)) {
             throw new Error("command boundary inputs expired");
           }
-          sequences = executedSequences(sequences, INPUTS);
+          sequences = RollbackProtocol.executedSequences(sequences, INPUTS);
         }
       }
     }
@@ -1900,7 +2030,7 @@ var RollbackSession = class {
     return Object.fromEntries(sequences);
   }
   setInputDelay(ticks) {
-    integer(ticks, "input delay", this.profile.minInputDelayTicks, this.profile.maxInputDelayTicks);
+    INTEGER(ticks, "input delay", this.profile.minInputDelayTicks, this.profile.maxInputDelayTicks);
     this._requestedInputDelay = ticks;
     if (ticks > this.inputDelay) {
       this._applyInputDelay(ticks);
@@ -1970,10 +2100,10 @@ var RollbackSession = class {
     this._captureTick = this.tick;
     const THROUGH = this._through[this._local];
     let held = this._inputs[this._local].get(THROUGH)?.input ?? this._lastLocalInput;
-    if (this.profile.inputScheduling === "configured" && this._requestedInputDelay < this.inputDelay && equalBytes(this._lastLocalInput, held) && !this._pendingCommands.length) {
+    if (this.profile.inputScheduling === "configured" && this._requestedInputDelay < this.inputDelay && EQUAL_BYTES(this._lastLocalInput, held) && !this._pendingCommands.length) {
       this._applyInputDelay(this.inputDelay - 1);
     }
-    const TARGET = integer(this.tick + this.inputDelay, "session tick limit", 0, MAX_TICK);
+    const TARGET = INTEGER(this.tick + this.inputDelay, "session tick limit", 0, MAX_TICK);
     for (let t = THROUGH + 1; t <= TARGET; t++) {
       held = this._sealLocal(t, held);
     }
@@ -2021,7 +2151,7 @@ var RollbackSession = class {
     if (!count) {
       return;
     }
-    const W = beginPacket(TYPE.INPUT, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.INPUT, this._nextSequence(), this._wireTag);
     W.u32(FIRST);
     W.u16(count);
     W.u16(this.inputSize);
@@ -2032,7 +2162,7 @@ var RollbackSession = class {
       let run = 1;
       while (i + run < count) {
         const NEXT = MAP.get(FIRST + i + run);
-        if (NEXT.commands.length || !equalBytes(F.input, NEXT.input)) {
+        if (NEXT.commands.length || !EQUAL_BYTES(F.input, NEXT.input)) {
           break;
         }
         run++;
@@ -2052,7 +2182,7 @@ var RollbackSession = class {
   }
   _sendClock(peer, now, replyTo) {
     const ID = this._nextSequence();
-    const W = beginPacket(TYPE.CLOCK, ID, this._wireTag);
+    const W = BEGIN_PACKET(TYPE.CLOCK, ID, this._wireTag);
     W.u32(this.tick);
     W.i32(this.confirmedTick);
     W.i32(this._through[peer.index]);
@@ -2135,7 +2265,7 @@ var RollbackSession = class {
       return false;
     }
     try {
-      const B = bytes(data);
+      const B = BYTES(data);
       if (B.length < HEADER || B.length > CHUNK_SIZE) {
         throw new RangeError("packet size");
       }
@@ -2162,7 +2292,7 @@ var RollbackSession = class {
       if (TYPE_LOCAL === TYPE.HELLO) {
         const HELLO_LOCAL = R.raw(B.length - HEADER);
         R.end();
-        if (!equalBytes(HELLO_LOCAL, this._hello)) {
+        if (!EQUAL_BYTES(HELLO_LOCAL, this._hello)) {
           const EXPECTED = JSON.parse(DECODER.decode(this._hello)), RECEIVED = JSON.parse(DECODER.decode(HELLO_LOCAL));
           const FIELDS = [.../* @__PURE__ */ new Set([...Object.keys(EXPECTED), ...Object.keys(RECEIVED ?? {})])].filter(
             (field) => JSON.stringify(EXPECTED[field]) !== JSON.stringify(RECEIVED?.[field])
@@ -2223,7 +2353,7 @@ var RollbackSession = class {
         if (KIND > 2) {
           throw new Error("checkpoint hash kind");
         }
-        const OFFER = this._interval && KIND === 0 ? readOffer(R) : void 0;
+        const OFFER = this._interval && KIND === 0 ? RollbackProtocol.readOffer(R) : void 0;
         R.end();
         if (TICK <= this.tick + this.profile.stateHistorySize && TICK >= Math.max(0, this.tick - this.profile.stateHistorySize + 1)) {
           PEER.hashes.set(TICK, {
@@ -2235,7 +2365,7 @@ var RollbackSession = class {
         }
       } else if (TYPE_LOCAL === TYPE.REQUEST) {
         const TICK = R.u32();
-        const OFFER = this._interval ? readOffer(R) : void 0;
+        const OFFER = this._interval ? RollbackProtocol.readOffer(R) : void 0;
         R.end();
         this._sendSnapshot(PEER, TICK, OFFER);
       } else if (TYPE_LOCAL === TYPE.BEGIN) {
@@ -2308,20 +2438,20 @@ var RollbackSession = class {
       for (let c = 0; c < INCOMING_COMMANDS.length; c++) {
         const COMMAND = INCOMING_COMMANDS[c];
         const RESERVED = peer.reservedCommands?.get(COMMAND.sequence);
-        if (RESERVED && (RESERVED.executeTick !== FIRST + i || !equalBytes(RESERVED.payload, COMMAND.payload))) {
+        if (RESERVED && (RESERVED.executeTick !== FIRST + i || !EQUAL_BYTES(RESERVED.payload, COMMAND.payload))) {
           throw new Error("canonical command moved its reserved tick");
         }
       }
       const PRIOR_RESERVATION = peer.reservations?.get(FIRST + i);
       if (PRIOR_RESERVATION?.commands.some(
         (c) => !INCOMING[i].commands.some(
-          (n) => n.sequence === c.sequence && equalBytes(n.payload, c.payload)
+          (n) => n.sequence === c.sequence && EQUAL_BYTES(n.payload, c.payload)
         )
       )) {
         throw new Error("canonical command missing reservation");
       }
       const OLD = MAP.get(FIRST + i);
-      if (OLD && !frameEqual(OLD, INCOMING[i])) {
+      if (OLD && !FRAME_EQUAL(OLD, INCOMING[i])) {
         if (this.profile.mode === "lockstep" && FIRST + i < this.tick) {
           this._fail("desync-unrecoverable", {
             reason: "conflicting-confirmed-input",
@@ -2362,7 +2492,7 @@ var RollbackSession = class {
         this._window.late++;
       }
       const USED = this._used.get(T)?.[peer.index];
-      if (USED && T < this.tick && !frameEqual(USED, INCOMING[i])) {
+      if (USED && T < this.tick && !FRAME_EQUAL(USED, INCOMING[i])) {
         if (this.profile.mode === "lockstep") {
           this._fail("desync-unrecoverable", {
             reason: "conflicting-confirmed-input",
@@ -2459,7 +2589,7 @@ var RollbackSession = class {
       let prior = this._used.get(tick - 1)?.[i]?.input ?? this._neutral;
       const POLICY = this.profile.predictionPolicy;
       if (typeof POLICY === "function") {
-        prior = bytes(
+        prior = BYTES(
           POLICY({
             playerId: PLAYER_ID,
             tick,
@@ -2489,7 +2619,7 @@ var RollbackSession = class {
     }
     this.adapter.load(BASE.bytes.slice());
     for (let t = BASE.tick; t < tick; t++) {
-      runSimulationFrame(this.adapter, {
+      RUN_SIMULATION_FRAME(this.adapter, {
         tick: t,
         tickRate: this.profile.tickRate,
         inputs: this._resolve(t),
@@ -2512,14 +2642,14 @@ var RollbackSession = class {
   _step(inputs, resimulating, maintenance = false, repairTick = -1) {
     const BEFORE = this._history?.get(this.tick);
     const TICK = this.tick, LOCKSTEP = this.profile.mode === "lockstep";
-    integer(TICK, "session tick limit", 0, MAX_TICK);
+    INTEGER(TICK, "session tick limit", 0, MAX_TICK);
     if (LOCKSTEP && this._recordReplay && this._replayBytes + this._replayFrameBytes(inputs) > this.profile.maxReplayBytes) {
-      this._replayFinalHash = this.localFastPath ? hashBytes(this._saveView()) : this._stateHash(this._stateAt(TICK));
+      this._replayFinalHash = this.localFastPath ? HASH_BYTES(this._saveView()) : this._stateHash(this._stateAt(TICK));
       this._recordReplay = false;
       this._event("replay-capacity");
     }
     try {
-      runSimulationFrame(this.adapter, {
+      RUN_SIMULATION_FRAME(this.adapter, {
         tick: TICK,
         tickRate: this.profile.tickRate,
         inputs,
@@ -2527,7 +2657,7 @@ var RollbackSession = class {
         ...maintenance ? { maintenance: true } : {}
       });
       const INPUT_HASH = this.localFastPath ? this._inputHash : this._hashInputFrame(TICK, inputs, this._inputHash);
-      const COMMAND_SEQUENCES = executedSequences(this._commandSequences, inputs);
+      const COMMAND_SEQUENCES = RollbackProtocol.executedSequences(this._commandSequences, inputs);
       if (!this.localFastPath && (resimulating ? TICK + 1 === repairTick : this._checkpointDue(TICK + 1))) {
         const STATE = this._save();
         this._history.put({
@@ -2621,7 +2751,7 @@ var RollbackSession = class {
           restoredFrom: FROM
         };
         this._event("rollback", RANGE);
-        replayTicks(FROM, TARGET, (tick) => {
+        REPLAY_TICKS(FROM, TARGET, (tick) => {
           const INPUTS = tick < CHANGED && tick > this.confirmedTick ? this._used.get(tick) : this._resolve(tick);
           this._step(INPUTS, true, tick < CHANGED, REPAIR);
           this._metrics.resimulatedTicks++;
@@ -2814,14 +2944,14 @@ var RollbackSession = class {
     };
   }
   _queueHash(peer, state, kind = 0) {
-    const W = beginPacket(TYPE.HASH, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.HASH, this._nextSequence(), this._wireTag);
     W.u32(state.tick);
     W.u32(this._stateHash(state));
     W.u32(state.inputHash);
     if (this._interval) {
       W.u8(kind);
       if (kind === 0) {
-        writeOffer(W, this._checkpointOffer(state.tick));
+        RollbackProtocol.writeOffer(W, this._checkpointOffer(state.tick));
       }
     }
     return this._queue(peer, W.finish());
@@ -2926,8 +3056,8 @@ var RollbackSession = class {
     if (this.closed || this._failure || this.resimulating || this._requestedRecovery) {
       throw new Error("confirmed boundary is required");
     }
-    integer(tick, "bootstrap confirmed boundary", 0, this.confirmedBoundary);
-    integer(checkpointAtOrBefore, "bootstrap checkpoint boundary", 0, tick);
+    INTEGER(tick, "bootstrap confirmed boundary", 0, this.confirmedBoundary);
+    INTEGER(checkpointAtOrBefore, "bootstrap checkpoint boundary", 0, tick);
     let checkpoint = this._baseAt(checkpointAtOrBefore);
     if (this._interval && checkpoint && tick - checkpoint.tick > this.profile.stateHistorySize && tick - checkpointAtOrBefore <= this.profile.stateHistorySize) {
       checkpoint = this._stateAt(checkpointAtOrBefore);
@@ -2945,7 +3075,7 @@ var RollbackSession = class {
         }
         return {
           playerId,
-          ...copyFrame(FRAME),
+          ...COPY_FRAME(FRAME),
           predicted: false
         };
       });
@@ -2977,7 +3107,7 @@ var RollbackSession = class {
     if (this.localFastPath) {
       throw new Error("confirmed bootstrap unavailable in local fast path");
     }
-    if (this.closed || this._failure || this.resimulating || !bootstrap || bootstrap.tick < this.confirmedBoundary || bootstrap.tick - bootstrap.checkpoint?.tick > this.profile.stateHistorySize || !Array.isArray(bootstrap.frames) || bootstrap.frames.length !== bootstrap.tick - bootstrap.checkpoint.tick || !equalIds(bootstrap.players, this.players)) {
+    if (this.closed || this._failure || this.resimulating || !bootstrap || bootstrap.tick < this.confirmedBoundary || bootstrap.tick - bootstrap.checkpoint?.tick > this.profile.stateHistorySize || !Array.isArray(bootstrap.frames) || bootstrap.frames.length !== bootstrap.tick - bootstrap.checkpoint.tick || !EQUAL_IDS(bootstrap.players, this.players)) {
       throw new Error("resume bootstrap boundary");
     }
     const CHECKPOINT_TICK = bootstrap.checkpoint.tick;
@@ -2985,7 +3115,7 @@ var RollbackSession = class {
       throw new Error("unconfirmed bootstrap checkpoint");
     }
     const BASE = this._interval ? this._stateAt(CHECKPOINT_TICK) : this._history.get(CHECKPOINT_TICK);
-    if (!BASE || BASE.tick > this.confirmedBoundary || this._stateHash(BASE) !== bootstrap.checkpoint.hash || !equalBytes(BASE.bytes, bytes(bootstrap.checkpoint.bytes))) {
+    if (!BASE || BASE.tick > this.confirmedBoundary || this._stateHash(BASE) !== bootstrap.checkpoint.hash || !EQUAL_BYTES(BASE.bytes, BYTES(bootstrap.checkpoint.bytes))) {
       throw new Error("resume checkpoint does not match retained agreement");
     }
     const SEQUENCES = BASE.commandSequences ? new Map(BASE.commandSequences) : new Map(Object.entries(this.getCommandSequences(BASE.tick)));
@@ -2996,7 +3126,7 @@ var RollbackSession = class {
       }
       for (let p = 0; p < this.players.length; p++) {
         const ID = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK);
-        if (INCOMING?.playerId !== ID || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK < this.confirmedBoundary || ID === this.localPlayerId) || KNOWN && !frameEqual(KNOWN, INCOMING)) {
+        if (INCOMING?.playerId !== ID || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK < this.confirmedBoundary || ID === this.localPlayerId) || KNOWN && !FRAME_EQUAL(KNOWN, INCOMING)) {
           throw new Error("resume input conflicts with retained agreement");
         }
         for (const COMMAND of INCOMING.commands) {
@@ -3021,7 +3151,7 @@ var RollbackSession = class {
     if (this.closed || this._failure) {
       return false;
     }
-    integer(tick, "recovery tick", 0, Math.min(this.tick, this.confirmedTick + 1));
+    INTEGER(tick, "recovery tick", 0, Math.min(this.tick, this.confirmedTick + 1));
     if (this.localPlayerId === this.authorityPlayerId) {
       return false;
     }
@@ -3037,11 +3167,11 @@ var RollbackSession = class {
       return false;
     }
     tick = STATE.tick;
-    const W = beginPacket(TYPE.REQUEST, this._nextSequence(), this._wireTag);
+    const W = BEGIN_PACKET(TYPE.REQUEST, this._nextSequence(), this._wireTag);
     W.u32(tick);
     const OFFER = this._interval ? this._checkpointOffer(tick) : void 0;
     if (OFFER) {
-      writeOffer(W, OFFER);
+      RollbackProtocol.writeOffer(W, OFFER);
     }
     if (!this._queue(PEER, W.finish())) {
       return false;
@@ -3068,7 +3198,7 @@ var RollbackSession = class {
     }
     tick = STATE.tick;
     const TRANSFER = ++this._nextTransfer >>> 0, COUNT = Math.ceil(STATE.bytes.length / SNAP_CHUNK_BYTES);
-    const BEGIN = beginPacket(TYPE.BEGIN, this._nextSequence(), this._wireTag);
+    const BEGIN = BEGIN_PACKET(TYPE.BEGIN, this._nextSequence(), this._wireTag);
     BEGIN.u32(TRANSFER);
     BEGIN.u32(tick);
     BEGIN.u32(STATE.bytes.length);
@@ -3078,7 +3208,7 @@ var RollbackSession = class {
     const PACKETS = [BEGIN.finish()];
     let total = PACKETS[0].length;
     for (let i = 0; i < COUNT; i++) {
-      const W = beginPacket(TYPE.CHUNK, this._nextSequence(), this._wireTag);
+      const W = BEGIN_PACKET(TYPE.CHUNK, this._nextSequence(), this._wireTag);
       W.u32(TRANSFER);
       W.u32(i);
       W.raw(STATE.bytes.subarray(i * SNAP_CHUNK_BYTES, (i + 1) * SNAP_CHUNK_BYTES));
@@ -3105,7 +3235,7 @@ var RollbackSession = class {
       }
       throw new Error("another snapshot candidate is active");
     }
-    if (peer.id !== this.authorityPlayerId || !this._requestedRecovery || (this._requestedRecovery.offer ? !advertised(this._requestedRecovery.offer, this._requestedRecovery.tick, TICK) : this._requestedRecovery.tick !== TICK) || INPUT_HASH !== this._history.get(TICK)?.inputHash || !this._history.get(TICK) || TICK > this.confirmedTick + 1 || !TOTAL || TOTAL > this.profile.maxSnapshotBytes || COUNT !== Math.ceil(TOTAL / SNAP_CHUNK_BYTES) || this._incomingSnapshot) {
+    if (peer.id !== this.authorityPlayerId || !this._requestedRecovery || (this._requestedRecovery.offer ? !RollbackProtocol.advertised(this._requestedRecovery.offer, this._requestedRecovery.tick, TICK) : this._requestedRecovery.tick !== TICK) || INPUT_HASH !== this._history.get(TICK)?.inputHash || !this._history.get(TICK) || TICK > this.confirmedTick + 1 || !TOTAL || TOTAL > this.profile.maxSnapshotBytes || COUNT !== Math.ceil(TOTAL / SNAP_CHUNK_BYTES) || this._incomingSnapshot) {
       throw new Error("snapshot candidate metadata");
     }
     this._incomingSnapshot = {
@@ -3134,7 +3264,7 @@ var RollbackSession = class {
     }
     const START = INDEX * SNAP_CHUNK_BYTES;
     if (CANDIDATE.seen[INDEX]) {
-      if (!equalBytes(CANDIDATE.bytes.subarray(START, START + EXPECTED), CHUNK_LOCAL)) {
+      if (!EQUAL_BYTES(CANDIDATE.bytes.subarray(START, START + EXPECTED), CHUNK_LOCAL)) {
         throw new Error("conflicting snapshot chunk");
       }
       return;
@@ -3167,7 +3297,7 @@ var RollbackSession = class {
     return true;
   }
   _commitSnapshot(candidate) {
-    if (this.resimulating || !this._history.get(candidate.tick) || hashBytes(candidate.bytes) !== candidate.hash) {
+    if (this.resimulating || !this._history.get(candidate.tick) || HASH_BYTES(candidate.bytes) !== candidate.hash) {
       this._rejectSnapshot("expired or corrupt candidate");
       return;
     }
@@ -3180,7 +3310,7 @@ var RollbackSession = class {
         throw new Error("adapter rejected candidate");
       }
       this.adapter.load(candidate.bytes.slice());
-      if (!equalBytes(this._saveView(), candidate.bytes)) {
+      if (!EQUAL_BYTES(this._saveView(), candidate.bytes)) {
         throw new Error("snapshot round-trip changed candidate");
       }
       const JOB = {
@@ -3199,7 +3329,7 @@ var RollbackSession = class {
       const REPAIR = this._interval ? this._repairTick(candidate.tick, JOB.current) : -1;
       while (JOB.next < JOB.current) {
         const T = JOB.next, INPUTS = this._resolve(T);
-        runSimulationFrame(this.adapter, {
+        RUN_SIMULATION_FRAME(this.adapter, {
           tick: T,
           tickRate: this.profile.tickRate,
           inputs: INPUTS,
@@ -3207,7 +3337,7 @@ var RollbackSession = class {
           recovering: true
         });
         JOB.inputHash = this._hashInputFrame(T, INPUTS, JOB.inputHash);
-        JOB.commandSequences = executedSequences(JOB.commandSequences, INPUTS);
+        JOB.commandSequences = RollbackProtocol.executedSequences(JOB.commandSequences, INPUTS);
         const LOCKSTEP = this.profile.mode === "lockstep";
         if (LOCKSTEP ? this._checkpointDue(T + 1) : T + 1 === REPAIR) {
           JOB.state = this._save();
@@ -3223,7 +3353,7 @@ var RollbackSession = class {
           JOB.stagedInputs.push([T, INPUTS]);
         }
         if (!this._recordReplay && T + 1 === this._replay.ticks) {
-          JOB.replayFinalHash = hashBytes(this._saveView());
+          JOB.replayFinalHash = HASH_BYTES(this._saveView());
         }
         JOB.next++;
         this._metrics.resimulatedTicks++;
@@ -3310,7 +3440,7 @@ var RollbackSession = class {
     if (this.localFastPath) {
       throw new Error("replay unavailable in local fast path");
     }
-    integer(maxFrames, "maxFrames", 1, 256);
+    INTEGER(maxFrames, "maxFrames", 1, 256);
     if (this.resimulating) {
       throw new Error("finish rollback before exporting synctest frames");
     }
@@ -3324,7 +3454,7 @@ var RollbackSession = class {
       frames: this._replay.frames.slice(0, maxFrames).map((f) => ({
         tick: f.tick,
         inputs: f.inputs.map((x, index) => ({
-          ...copyFrame(x),
+          ...COPY_FRAME(x),
           playerId: this.players[index],
           predicted: false
         }))
@@ -3344,7 +3474,7 @@ var RollbackSession = class {
     }
     this._recordConfirmed();
     const TICK = Math.min(this._replay.ticks, ticks);
-    const HASH_LOCAL = TICK < this._replay.ticks ? this._stateHash(this._stateAt(TICK)) : this.localFastPath ? this._recordReplay ? hashBytes(this._saveView()) : this._replayFinalHash : this._stateHash(this._stateAt(TICK)) ?? this._stateHash(this._replayFinalState) ?? this._replayFinalHash;
+    const HASH_LOCAL = TICK < this._replay.ticks ? this._stateHash(this._stateAt(TICK)) : this.localFastPath ? this._recordReplay ? HASH_BYTES(this._saveView()) : this._replayFinalHash : this._stateHash(this._stateAt(TICK)) ?? this._stateHash(this._replayFinalState) ?? this._replayFinalHash;
     if (TICK > 0 && HASH_LOCAL === void 0) {
       throw new Error("replay final boundary is unavailable after fatal restoration failure");
     }
@@ -3358,7 +3488,7 @@ var RollbackSession = class {
       initialState: this._initialState.slice(),
       ...this._replay.export(TICK),
       tick: TICK,
-      hash: HASH_LOCAL ?? hashBytes(this._initialState),
+      hash: HASH_LOCAL ?? HASH_BYTES(this._initialState),
       truncated: !this._recordReplay
     };
   }
@@ -3425,627 +3555,697 @@ var RollbackSession = class {
 };
 
 // modules/rollback/bootstrap.js
-var MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
-var MAX_SUFFIX_TICKS = 8192;
-function roster(value, name) {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 8 || Array.from(value).some((id) => typeof id !== "string" || !id.length || id.length > 128) || new Set(value).size !== value.length) {
-    throw new TypeError(name);
-  }
-  return value.slice();
-}
-function validateBootstrap(bootstrap, limits, expected, deferCheckpointHash = false) {
-  if (!bootstrap || bootstrap.version !== 1) {
-    throw new Error("bootstrap version");
-  }
-  const TICK = integer(bootstrap.tick, "bootstrap tick", 0, MAX_TICK + 1);
-  const INPUT_SIZE = integer(bootstrap.inputSize, "bootstrap inputSize", 1, 1024);
-  const TICK_RATE = integer(bootstrap.tickRate, "bootstrap tickRate", 1, 240);
-  const SEED = integer(bootstrap.seed, "bootstrap seed");
-  const SIMULATION_VERSION = bootstrap.simulationVersion;
-  if (typeof SIMULATION_VERSION !== "string" || !SIMULATION_VERSION.length || SIMULATION_VERSION.length > 128) {
-    throw new TypeError("bootstrap simulationVersion");
-  }
-  const PLAYERS = roster(bootstrap.players, "bootstrap players");
-  if (PLAYERS.some((id, index) => index > 0 && COMPARE_IDS(PLAYERS[index - 1], id) >= 0)) {
-    throw new Error("bootstrap player order");
-  }
-  const PROVIDED_SEQUENCES = bootstrap.commandSequences;
-  if (!PROVIDED_SEQUENCES || typeof PROVIDED_SEQUENCES !== "object" || Array.isArray(PROVIDED_SEQUENCES) || Object.keys(PROVIDED_SEQUENCES).length !== PLAYERS.length || PLAYERS.some((id) => !Object.hasOwn(PROVIDED_SEQUENCES, id))) {
-    throw new TypeError("bootstrap command sequences roster");
-  }
-  const COMMAND_SEQUENCES = Object.fromEntries(
-    PLAYERS.map((id) => [id, integer(PROVIDED_SEQUENCES[id], "bootstrap command sequence boundary")])
-  );
-  for (const FIELD of ["simulationVersion", "inputSize", "tickRate", "seed"]) {
-    if (expected[FIELD] !== void 0 && expected[FIELD] !== bootstrap[FIELD]) {
-      throw new Error(`bootstrap ${FIELD} mismatch`);
+var Bootstrap = class _Bootstrap {
+  static roster(value, name) {
+    if (!Array.isArray(value) || value.length < 1 || value.length > 8 || Array.from(value).some((id) => typeof id !== "string" || !id.length || id.length > 128) || new Set(value).size !== value.length) {
+      throw new TypeError(name);
     }
+    return value.slice();
   }
-  if (expected.players !== void 0) {
-    const WANTED = roster(expected.players, "expected players").sort(COMPARE_IDS);
-    if (WANTED.length !== PLAYERS.length || WANTED.some((id, index) => id !== PLAYERS[index])) {
-      throw new Error("bootstrap players mismatch");
+  static validateBootstrap(bootstrap, limits, expected, deferCheckpointHash = false) {
+    if (!bootstrap || bootstrap.version !== 1) {
+      throw new Error("bootstrap version");
     }
-  }
-  const CHECKPOINT = bootstrap.checkpoint;
-  const START = integer(CHECKPOINT?.tick, "bootstrap checkpoint tick", 0, TICK);
-  const DATA = bytes(CHECKPOINT?.bytes, "bootstrap checkpoint");
-  if (!DATA.length || DATA.length > limits.maxSnapshotBytes) {
-    throw new RangeError("bootstrap snapshot size");
-  }
-  const CHECKPOINT_BYTES = DATA.slice();
-  const CHECKPOINT_HASH = integer(CHECKPOINT.hash, "bootstrap checkpoint hash");
-  if (!deferCheckpointHash && hashBytes(CHECKPOINT_BYTES) !== CHECKPOINT_HASH) {
-    throw new Error("bootstrap checkpoint hash mismatch");
-  }
-  const HASH = integer(bootstrap.hash, "bootstrap final hash");
-  if (!Array.isArray(bootstrap.frames) || bootstrap.frames.length !== TICK - START || TICK - START > limits.maxSuffixTicks) {
-    throw new RangeError("bootstrap suffix length");
-  }
-  if (START === TICK && CHECKPOINT_HASH !== HASH) {
-    throw new Error("bootstrap final hash mismatch");
-  }
-  let totalBytes = DATA.length;
-  if (totalBytes > limits.maxReplayBytes) {
-    throw new RangeError("bootstrap replay byte budget");
-  }
-  const SEQUENCES = new Map(PLAYERS.map((id) => [id, 0]));
-  const FRAMES = Array.from(bootstrap.frames, (frame, index) => {
-    const FRAME_TICK = START + index;
-    if (frame?.tick !== FRAME_TICK) {
-      throw new Error("non-contiguous bootstrap suffix");
+    const TICK = INTEGER(bootstrap.tick, "bootstrap tick", 0, MAX_TICK + 1);
+    const INPUT_SIZE = INTEGER(bootstrap.inputSize, "bootstrap inputSize", 1, 1024);
+    const TICK_RATE = INTEGER(bootstrap.tickRate, "bootstrap tickRate", 1, 240);
+    const SEED = INTEGER(bootstrap.seed, "bootstrap seed");
+    const SIMULATION_VERSION = bootstrap.simulationVersion;
+    if (typeof SIMULATION_VERSION !== "string" || !SIMULATION_VERSION.length || SIMULATION_VERSION.length > 128) {
+      throw new TypeError("bootstrap simulationVersion");
     }
-    if (!Array.isArray(frame.inputs) || frame.inputs.length !== PLAYERS.length) {
-      throw new Error("bootstrap input roster");
+    const PLAYERS = _Bootstrap.roster(bootstrap.players, "bootstrap players");
+    if (PLAYERS.some((id, index) => index > 0 && COMPARE_IDS(PLAYERS[index - 1], id) >= 0)) {
+      throw new Error("bootstrap player order");
     }
-    totalBytes += 16;
-    const INPUTS = Array.from(frame.inputs, (inputFrame, player) => {
-      if (inputFrame?.playerId !== PLAYERS[player] || inputFrame.predicted !== false) {
-        throw new Error("bootstrap confirmed input order");
+    const PROVIDED_SEQUENCES = bootstrap.commandSequences;
+    if (!PROVIDED_SEQUENCES || typeof PROVIDED_SEQUENCES !== "object" || Array.isArray(PROVIDED_SEQUENCES) || Object.keys(PROVIDED_SEQUENCES).length !== PLAYERS.length || PLAYERS.some((id) => !Object.hasOwn(PROVIDED_SEQUENCES, id))) {
+      throw new TypeError("bootstrap command sequences roster");
+    }
+    const COMMAND_SEQUENCES = Object.fromEntries(
+      PLAYERS.map((id) => [id, INTEGER(PROVIDED_SEQUENCES[id], "bootstrap command sequence boundary")])
+    );
+    for (const FIELD of ["simulationVersion", "inputSize", "tickRate", "seed"]) {
+      if (expected[FIELD] !== void 0 && expected[FIELD] !== bootstrap[FIELD]) {
+        throw new Error(`bootstrap ${FIELD} mismatch`);
       }
-      const INPUT = bytes(inputFrame.input, "bootstrap input");
-      if (INPUT.length !== INPUT_SIZE) {
-        throw new RangeError("bootstrap inputSize");
+    }
+    if (expected.players !== void 0) {
+      const WANTED = _Bootstrap.roster(expected.players, "expected players").sort(COMPARE_IDS);
+      if (WANTED.length !== PLAYERS.length || WANTED.some((id, index) => id !== PLAYERS[index])) {
+        throw new Error("bootstrap players mismatch");
       }
-      if (!Array.isArray(inputFrame.commands) || inputFrame.commands.length > limits.maxPendingCommands) {
-        throw new RangeError("bootstrap command count");
+    }
+    const CHECKPOINT = bootstrap.checkpoint;
+    const START = INTEGER(CHECKPOINT?.tick, "bootstrap checkpoint tick", 0, TICK);
+    const DATA = BYTES(CHECKPOINT?.bytes, "bootstrap checkpoint");
+    if (!DATA.length || DATA.length > limits.maxSnapshotBytes) {
+      throw new RangeError("bootstrap snapshot size");
+    }
+    const CHECKPOINT_BYTES = DATA.slice();
+    const CHECKPOINT_HASH = INTEGER(CHECKPOINT.hash, "bootstrap checkpoint hash");
+    if (!deferCheckpointHash && HASH_BYTES(CHECKPOINT_BYTES) !== CHECKPOINT_HASH) {
+      throw new Error("bootstrap checkpoint hash mismatch");
+    }
+    const HASH = INTEGER(bootstrap.hash, "bootstrap final hash");
+    if (!Array.isArray(bootstrap.frames) || bootstrap.frames.length !== TICK - START || TICK - START > limits.maxSuffixTicks) {
+      throw new RangeError("bootstrap suffix length");
+    }
+    if (START === TICK && CHECKPOINT_HASH !== HASH) {
+      throw new Error("bootstrap final hash mismatch");
+    }
+    let totalBytes = DATA.length;
+    if (totalBytes > limits.maxReplayBytes) {
+      throw new RangeError("bootstrap replay byte budget");
+    }
+    const SEQUENCES = new Map(PLAYERS.map((id) => [id, 0]));
+    const FRAMES = Array.from(bootstrap.frames, (frame, index) => {
+      const FRAME_TICK = START + index;
+      if (frame?.tick !== FRAME_TICK) {
+        throw new Error("non-contiguous bootstrap suffix");
       }
-      let commandBytes = 0;
-      totalBytes += INPUT_SIZE;
-      const COMMANDS = Array.from(inputFrame.commands, (command) => {
-        const SEQUENCE = integer(command?.sequence, "bootstrap command sequence", 1);
-        if (SEQUENCE <= SEQUENCES.get(PLAYERS[player]) || command.executeTick !== FRAME_TICK) {
-          throw new Error("bootstrap command order/tick");
+      if (!Array.isArray(frame.inputs) || frame.inputs.length !== PLAYERS.length) {
+        throw new Error("bootstrap input roster");
+      }
+      totalBytes += 16;
+      const INPUTS = Array.from(frame.inputs, (inputFrame, player) => {
+        if (inputFrame?.playerId !== PLAYERS[player] || inputFrame.predicted !== false) {
+          throw new Error("bootstrap confirmed input order");
         }
-        SEQUENCES.set(PLAYERS[player], SEQUENCE);
-        const PAYLOAD = bytes(command.payload, "bootstrap command payload");
-        commandBytes += PAYLOAD.length + 6;
-        totalBytes += PAYLOAD.length + 12;
-        if (!PAYLOAD.length || PAYLOAD.length > limits.maxCommandBytes || commandBytes > CHUNK_SIZE - 1024 - INPUT_SIZE) {
-          throw new RangeError("bootstrap command size");
+        const INPUT = BYTES(inputFrame.input, "bootstrap input");
+        if (INPUT.length !== INPUT_SIZE) {
+          throw new RangeError("bootstrap inputSize");
         }
+        if (!Array.isArray(inputFrame.commands) || inputFrame.commands.length > limits.maxPendingCommands) {
+          throw new RangeError("bootstrap command count");
+        }
+        let commandBytes = 0;
+        totalBytes += INPUT_SIZE;
+        const COMMANDS = Array.from(inputFrame.commands, (command) => {
+          const SEQUENCE = INTEGER(command?.sequence, "bootstrap command sequence", 1);
+          if (SEQUENCE <= SEQUENCES.get(PLAYERS[player]) || command.executeTick !== FRAME_TICK) {
+            throw new Error("bootstrap command order/tick");
+          }
+          SEQUENCES.set(PLAYERS[player], SEQUENCE);
+          const PAYLOAD = BYTES(command.payload, "bootstrap command payload");
+          commandBytes += PAYLOAD.length + 6;
+          totalBytes += PAYLOAD.length + 12;
+          if (!PAYLOAD.length || PAYLOAD.length > limits.maxCommandBytes || commandBytes > CHUNK_SIZE - 1024 - INPUT_SIZE) {
+            throw new RangeError("bootstrap command size");
+          }
+          if (totalBytes > limits.maxReplayBytes) {
+            throw new RangeError("bootstrap replay byte budget");
+          }
+          return {
+            sequence: SEQUENCE,
+            executeTick: FRAME_TICK,
+            payload: PAYLOAD.slice()
+          };
+        });
         if (totalBytes > limits.maxReplayBytes) {
           throw new RangeError("bootstrap replay byte budget");
         }
         return {
-          sequence: SEQUENCE,
-          executeTick: FRAME_TICK,
-          payload: PAYLOAD.slice()
+          playerId: PLAYERS[player],
+          input: INPUT.slice(),
+          commands: COMMANDS,
+          predicted: false
         };
       });
-      if (totalBytes > limits.maxReplayBytes) {
-        throw new RangeError("bootstrap replay byte budget");
-      }
       return {
-        playerId: PLAYERS[player],
-        input: INPUT.slice(),
-        commands: COMMANDS,
-        predicted: false
+        tick: FRAME_TICK,
+        inputs: INPUTS
       };
     });
-    return {
-      tick: FRAME_TICK,
-      inputs: INPUTS
-    };
-  });
-  for (const [ID, SEQUENCE] of SEQUENCES) {
-    if (SEQUENCE && SEQUENCE !== COMMAND_SEQUENCES[ID]) {
-      throw new Error("bootstrap command sequence boundary mismatch");
+    for (const [ID, SEQUENCE] of SEQUENCES) {
+      if (SEQUENCE && SEQUENCE !== COMMAND_SEQUENCES[ID]) {
+        throw new Error("bootstrap command sequence boundary mismatch");
+      }
     }
+    return {
+      version: 1,
+      tick: TICK,
+      checkpoint: {
+        tick: START,
+        bytes: CHECKPOINT_BYTES,
+        hash: CHECKPOINT_HASH
+      },
+      players: PLAYERS,
+      frames: FRAMES,
+      hash: HASH,
+      inputSize: INPUT_SIZE,
+      tickRate: TICK_RATE,
+      simulationVersion: SIMULATION_VERSION,
+      seed: SEED,
+      commandSequences: COMMAND_SEQUENCES
+    };
   }
-  return {
-    version: 1,
-    tick: TICK,
-    checkpoint: {
-      tick: START,
-      bytes: CHECKPOINT_BYTES,
-      hash: CHECKPOINT_HASH
-    },
-    players: PLAYERS,
-    frames: FRAMES,
-    hash: HASH,
-    inputSize: INPUT_SIZE,
-    tickRate: TICK_RATE,
-    simulationVersion: SIMULATION_VERSION,
-    seed: SEED,
-    commandSequences: COMMAND_SEQUENCES
-  };
+};
+var MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
+var MAX_SUFFIX_TICKS = 8192;
+function createBootstrapReplay(...args) {
+  return new BootstrapReplay().open(...args);
 }
-function createBootstrapReplay({
-  adapter,
-  bootstrap,
-  maxCatchupSteps = 8,
-  maxCatchupMs = 8,
-  clock = NOW_MS,
-  maxSnapshotBytes = DEFAULTS.maxSnapshotBytes,
-  maxSuffixTicks = MAX_SUFFIX_TICKS,
-  maxCommandBytes = DEFAULTS.maxCommandBytes,
-  maxPendingCommands = DEFAULTS.maxPendingCommands,
-  maxReplayBytes = DEFAULTS.maxReplayBytes,
-  simulationVersion,
-  inputSize,
-  tickRate,
-  players,
-  seed
-} = {}) {
-  if (!adapter || ["saveInto", "load", "step", "validateSnapshot"].some((name) => typeof adapter[name] !== "function")) {
-    throw new TypeError("Simulation Adapter must saveInto, load, step, validateSnapshot");
-  }
-  integer(maxCatchupSteps, "maxCatchupSteps", 1, MAX_SUFFIX_TICKS);
-  if (!Number.isFinite(maxCatchupMs) || maxCatchupMs <= 0 || typeof clock !== "function") {
-    throw new TypeError("bootstrap time budget");
-  }
-  integer(maxSnapshotBytes, "maxSnapshotBytes", 1, MAX_SNAPSHOT_BYTES);
-  integer(maxSuffixTicks, "maxSuffixTicks", 0, MAX_SUFFIX_TICKS);
-  integer(maxCommandBytes, "maxCommandBytes", 1, CHUNK_SIZE - 1024);
-  integer(maxPendingCommands, "maxPendingCommands", 1, 2147483647);
-  integer(maxReplayBytes, "maxReplayBytes", 1, 2147483647);
-  const COOPERATIVE = typeof adapter.saveJob === "function" && typeof adapter.prepareSnapshotJob === "function" && typeof adapter.loadPreparedSnapshot === "function";
-  const CANDIDATE = validateBootstrap(
+var BootstrapReplay = class {
+  #adapter;
+  #maxCatchupSteps;
+  #maxCatchupMs;
+  #clock;
+  #maxSnapshotBytes;
+  #candidate;
+  #snapshotBuffer;
+  #original;
+  #tick;
+  #status;
+  #result;
+  #failure;
+  #preparedPath;
+  open({
+    adapter,
     bootstrap,
-    {
-      maxSnapshotBytes,
-      maxSuffixTicks,
-      maxCommandBytes,
-      maxPendingCommands,
-      maxReplayBytes
-    },
-    {
-      simulationVersion,
-      inputSize,
-      tickRate,
-      players,
-      seed
-    },
-    COOPERATIVE
-  );
-  const SNAPSHOT_BUFFER = new ByteBuffer();
-  const SAVE = () => {
-    const DATA = saveSnapshot(adapter, SNAPSHOT_BUFFER);
-    if (!DATA.length || DATA.length > maxSnapshotBytes) {
+    maxCatchupSteps = 8,
+    maxCatchupMs = 8,
+    clock = NOW_MS,
+    maxSnapshotBytes = DEFAULTS.maxSnapshotBytes,
+    maxSuffixTicks = MAX_SUFFIX_TICKS,
+    maxCommandBytes = DEFAULTS.maxCommandBytes,
+    maxPendingCommands = DEFAULTS.maxPendingCommands,
+    maxReplayBytes = DEFAULTS.maxReplayBytes,
+    simulationVersion,
+    inputSize,
+    tickRate,
+    players,
+    seed
+  } = {}) {
+    const OWNER = this;
+    this.#adapter = adapter;
+    this.#maxCatchupSteps = maxCatchupSteps;
+    this.#maxCatchupMs = maxCatchupMs;
+    this.#clock = clock;
+    this.#maxSnapshotBytes = maxSnapshotBytes;
+    if (!this.#adapter || ["saveInto", "load", "step", "validateSnapshot"].some((name) => typeof this.#adapter[name] !== "function")) {
+      throw new TypeError("Simulation Adapter must saveInto, load, step, validateSnapshot");
+    }
+    INTEGER(this.#maxCatchupSteps, "maxCatchupSteps", 1, MAX_SUFFIX_TICKS);
+    if (!Number.isFinite(this.#maxCatchupMs) || this.#maxCatchupMs <= 0 || typeof this.#clock !== "function") {
+      throw new TypeError("bootstrap time budget");
+    }
+    INTEGER(this.#maxSnapshotBytes, "maxSnapshotBytes", 1, MAX_SNAPSHOT_BYTES);
+    INTEGER(maxSuffixTicks, "maxSuffixTicks", 0, MAX_SUFFIX_TICKS);
+    INTEGER(maxCommandBytes, "maxCommandBytes", 1, CHUNK_SIZE - 1024);
+    INTEGER(maxPendingCommands, "maxPendingCommands", 1, 2147483647);
+    INTEGER(maxReplayBytes, "maxReplayBytes", 1, 2147483647);
+    const COOPERATIVE = typeof this.#adapter.saveJob === "function" && typeof this.#adapter.prepareSnapshotJob === "function" && typeof this.#adapter.loadPreparedSnapshot === "function";
+    this.#candidate = Bootstrap.validateBootstrap(
+      bootstrap,
+      {
+        maxSnapshotBytes: this.#maxSnapshotBytes,
+        maxSuffixTicks,
+        maxCommandBytes,
+        maxPendingCommands,
+        maxReplayBytes
+      },
+      {
+        simulationVersion,
+        inputSize,
+        tickRate,
+        players,
+        seed
+      },
+      COOPERATIVE
+    );
+    this.#snapshotBuffer = new ByteBuffer();
+    if (COOPERATIVE) {
+      return createCooperativeReplay({
+        adapter: this.#adapter,
+        candidate: this.#candidate,
+        context: this.#context,
+        maxSnapshotBytes: this.#maxSnapshotBytes,
+        maxCatchupSteps: this.#maxCatchupSteps,
+        maxCatchupMs: this.#maxCatchupMs,
+        clock: this.#clock
+      });
+    }
+    this.#original = this.#save();
+    this.#tick = this.#candidate.checkpoint.tick;
+    this.#status = "catching-up";
+    this.#result = null;
+    this.#failure = null;
+    this.#preparedPath = typeof this.#adapter.prepareSnapshot === "function" && typeof this.#adapter.loadPreparedSnapshot === "function";
+    const PREPARED = this.#preparedPath ? this.#adapter.prepareSnapshot(this.#candidate.checkpoint.bytes.slice(), this.#context(this.#tick)) : null;
+    if (this.#preparedPath ? !PREPARED : this.#adapter.validateSnapshot(
+      this.#candidate.checkpoint.bytes.slice(),
+      this.#context(this.#tick)
+    ) !== true) {
+      throw new Error("adapter rejected bootstrap checkpoint");
+    }
+    try {
+      if (this.#preparedPath) {
+        this.#adapter.loadPreparedSnapshot(PREPARED, this.#context(this.#tick));
+      } else {
+        this.#adapter.load(this.#candidate.checkpoint.bytes.slice());
+        if (!EQUAL_BYTES(this.#save(), this.#candidate.checkpoint.bytes)) {
+          throw new Error("bootstrap checkpoint round-trip mismatch");
+        }
+      }
+    } catch (error) {
+      this.#restore(error);
+    }
+    return Object.freeze({
+      get tick() {
+        return OWNER.#tick;
+      },
+      get targetTick() {
+        return OWNER.#candidate.tick;
+      },
+      get status() {
+        return OWNER.#status;
+      },
+      get done() {
+        return OWNER.#status === "done";
+      },
+      get result() {
+        return OWNER.#result;
+      },
+      get failure() {
+        return OWNER.#failure;
+      },
+      pulse: this.#pulse,
+      cancel: this.#cancel
+    });
+  }
+  #save() {
+    const DATA = SAVE_SNAPSHOT(this.#adapter, this.#snapshotBuffer);
+    if (!DATA.length || DATA.length > this.#maxSnapshotBytes) {
       throw new RangeError("bootstrap adapter snapshot size");
     }
     return DATA.slice();
-  };
-  const CONTEXT = (tick2) => ({
-    tick: tick2,
-    tickRate: CANDIDATE.tickRate,
-    players: CANDIDATE.players.slice(),
-    simulationVersion: CANDIDATE.simulationVersion,
-    seed: CANDIDATE.seed
-  });
-  if (COOPERATIVE) {
-    return createCooperativeReplay({
-      adapter,
-      candidate: CANDIDATE,
-      context: CONTEXT,
-      maxSnapshotBytes,
-      maxCatchupSteps,
-      maxCatchupMs,
-      clock
-    });
   }
-  const ORIGINAL = SAVE();
-  let tick = CANDIDATE.checkpoint.tick;
-  let status = "catching-up";
-  let result = null;
-  let failure = null;
-  const RESTORE = (error) => {
-    failure = error instanceof Error ? error : new Error(String(error));
-    status = "failed";
+  #context = (tick) => ({
+    tick,
+    tickRate: this.#candidate.tickRate,
+    players: this.#candidate.players.slice(),
+    simulationVersion: this.#candidate.simulationVersion,
+    seed: this.#candidate.seed
+  });
+  #restore(error) {
+    this.#failure = error instanceof Error ? error : new Error(String(error));
+    this.#status = "failed";
     try {
-      adapter.load(ORIGINAL.slice());
+      this.#adapter.load(this.#original.slice());
     } catch (restoreError) {
-      failure = new AggregateError(
-        [failure, restoreError],
+      this.#failure = new AggregateError(
+        [this.#failure, restoreError],
         "bootstrap replay failed and original snapshot restoration failed"
       );
     }
-    throw failure;
-  };
-  const PREPARED_PATH = typeof adapter.prepareSnapshot === "function" && typeof adapter.loadPreparedSnapshot === "function";
-  const PREPARED = PREPARED_PATH ? adapter.prepareSnapshot(CANDIDATE.checkpoint.bytes.slice(), CONTEXT(tick)) : null;
-  if (PREPARED_PATH ? !PREPARED : adapter.validateSnapshot(CANDIDATE.checkpoint.bytes.slice(), CONTEXT(tick)) !== true) {
-    throw new Error("adapter rejected bootstrap checkpoint");
+    throw this.#failure;
   }
-  try {
-    if (PREPARED_PATH) {
-      adapter.loadPreparedSnapshot(PREPARED, CONTEXT(tick));
-    } else {
-      adapter.load(CANDIDATE.checkpoint.bytes.slice());
-      if (!equalBytes(SAVE(), CANDIDATE.checkpoint.bytes)) {
-        throw new Error("bootstrap checkpoint round-trip mismatch");
-      }
+  #pulse = () => {
+    if (this.#failure) {
+      throw this.#failure;
     }
-  } catch (error) {
-    RESTORE(error);
-  }
-  return Object.freeze({
-    get tick() {
-      return tick;
-    },
-    get targetTick() {
-      return CANDIDATE.tick;
-    },
-    get status() {
-      return status;
-    },
-    get done() {
-      return status === "done";
-    },
-    get result() {
-      return result;
-    },
-    get failure() {
-      return failure;
-    },
-    pulse() {
-      if (failure) {
-        throw failure;
-      }
-      if (status !== "catching-up") {
-        return Object.freeze({
-          status,
-          tick,
-          targetTick: CANDIDATE.tick,
-          steps: 0,
-          ...result ?? {}
-        });
-      }
-      let steps = 0;
-      const STARTED = clock();
-      try {
-        while (tick < CANDIDATE.tick && steps < maxCatchupSteps && (steps === 0 || clock() - STARTED < maxCatchupMs)) {
-          const FRAME = CANDIDATE.frames[tick - CANDIDATE.checkpoint.tick];
-          runSimulationFrame(adapter, {
-            tick,
-            tickRate: CANDIDATE.tickRate,
-            inputs: FRAME.inputs,
-            resimulating: true,
-            recovering: true,
-            replaying: true
-          });
-          tick++;
-          steps++;
-        }
-        if (tick === CANDIDATE.tick) {
-          const UNCHANGED = PREPARED_PATH && CANDIDATE.tick === CANDIDATE.checkpoint.tick;
-          const FINAL = UNCHANGED ? CANDIDATE.checkpoint.bytes : SAVE();
-          if (!UNCHANGED && hashBytes(FINAL) !== CANDIDATE.hash) {
-            throw new Error("bootstrap final hash mismatch");
-          }
-          if (!UNCHANGED && adapter.validateSnapshot(FINAL.slice(), CONTEXT(tick)) !== true) {
-            throw new Error("adapter rejected bootstrap final state");
-          }
-          status = "done";
-          result = Object.freeze({
-            tick,
-            hash: CANDIDATE.hash
-          });
-        }
-        return Object.freeze({
-          status,
-          tick,
-          targetTick: CANDIDATE.tick,
-          steps,
-          ...result ?? {}
-        });
-      } catch (error) {
-        return RESTORE(error);
-      }
-    },
-    cancel() {
-      if (failure) {
-        throw failure;
-      }
-      if (status === "catching-up") {
-        try {
-          adapter.load(ORIGINAL.slice());
-          status = "cancelled";
-        } catch (error) {
-          return RESTORE(error);
-        }
-      }
+    if (this.#status !== "catching-up") {
       return Object.freeze({
-        status,
-        tick,
-        targetTick: CANDIDATE.tick,
+        status: this.#status,
+        tick: this.#tick,
+        targetTick: this.#candidate.tick,
         steps: 0,
-        ...result ?? {}
+        ...this.#result ?? {}
       });
     }
-  });
+    let steps = 0;
+    const STARTED = (0, this.#clock)();
+    try {
+      while (this.#tick < this.#candidate.tick && steps < this.#maxCatchupSteps && (steps === 0 || (0, this.#clock)() - STARTED < this.#maxCatchupMs)) {
+        const FRAME = this.#candidate.frames[this.#tick - this.#candidate.checkpoint.tick];
+        RUN_SIMULATION_FRAME(this.#adapter, {
+          tick: this.#tick,
+          tickRate: this.#candidate.tickRate,
+          inputs: FRAME.inputs,
+          resimulating: true,
+          recovering: true,
+          replaying: true
+        });
+        this.#tick++;
+        steps++;
+      }
+      if (this.#tick === this.#candidate.tick) {
+        const UNCHANGED = this.#preparedPath && this.#candidate.tick === this.#candidate.checkpoint.tick;
+        const FINAL = UNCHANGED ? this.#candidate.checkpoint.bytes : this.#save();
+        if (!UNCHANGED && HASH_BYTES(FINAL) !== this.#candidate.hash) {
+          throw new Error("bootstrap final hash mismatch");
+        }
+        if (!UNCHANGED && this.#adapter.validateSnapshot(FINAL.slice(), this.#context(this.#tick)) !== true) {
+          throw new Error("adapter rejected bootstrap final state");
+        }
+        this.#status = "done";
+        this.#result = Object.freeze({
+          tick: this.#tick,
+          hash: this.#candidate.hash
+        });
+      }
+      return Object.freeze({
+        status: this.#status,
+        tick: this.#tick,
+        targetTick: this.#candidate.tick,
+        steps,
+        ...this.#result ?? {}
+      });
+    } catch (error) {
+      return this.#restore(error);
+    }
+  };
+  #cancel = () => {
+    if (this.#failure) {
+      throw this.#failure;
+    }
+    if (this.#status === "catching-up") {
+      try {
+        this.#adapter.load(this.#original.slice());
+        this.#status = "cancelled";
+      } catch (error) {
+        return this.#restore(error);
+      }
+    }
+    return Object.freeze({
+      status: this.#status,
+      tick: this.#tick,
+      targetTick: this.#candidate.tick,
+      steps: 0,
+      ...this.#result ?? {}
+    });
+  };
+};
+function createCooperativeReplay(options, ...args) {
+  return new CooperativeReplay().open(options, ...args);
 }
-function createCooperativeReplay({
-  adapter,
-  candidate,
-  context,
-  maxSnapshotBytes,
-  maxCatchupSteps,
-  maxCatchupMs,
-  clock
-}) {
-  let tick = candidate.checkpoint.tick;
-  let status = "catching-up";
-  let phase = "checkpoint-hash";
-  let result = null;
-  let failure = null;
-  let original;
-  let final;
-  let loaded = false;
-  let job;
-  let hash = 2166136261;
-  let hashOffset = 0;
-  const OWN = (value) => {
-    const DATA = bytes(value, "bootstrap job snapshot");
-    if (!DATA.length || DATA.length > maxSnapshotBytes) {
+var CooperativeReplay = class {
+  #adapter;
+  #candidate;
+  #context;
+  #maxSnapshotBytes;
+  #maxCatchupSteps;
+  #maxCatchupMs;
+  #clock;
+  #tick;
+  #status;
+  #phase;
+  #result;
+  #failure;
+  #original;
+  #final;
+  #loaded;
+  #job;
+  #hash;
+  #hashOffset;
+  open({ adapter, candidate, context, maxSnapshotBytes, maxCatchupSteps, maxCatchupMs, clock }) {
+    const OWNER = this;
+    this.#adapter = adapter;
+    this.#candidate = candidate;
+    this.#context = context;
+    this.#maxSnapshotBytes = maxSnapshotBytes;
+    this.#maxCatchupSteps = maxCatchupSteps;
+    this.#maxCatchupMs = maxCatchupMs;
+    this.#clock = clock;
+    this.#tick = this.#candidate.checkpoint.tick;
+    this.#status = "catching-up";
+    this.#phase = "checkpoint-hash";
+    this.#result = null;
+    this.#failure = null;
+    this.#loaded = false;
+    this.#hash = 2166136261;
+    this.#hashOffset = 0;
+    return Object.freeze({
+      get tick() {
+        return OWNER.#tick;
+      },
+      get targetTick() {
+        return OWNER.#candidate.tick;
+      },
+      get status() {
+        return OWNER.#status;
+      },
+      get done() {
+        return OWNER.#status === "done";
+      },
+      get result() {
+        return OWNER.#result;
+      },
+      get failure() {
+        return OWNER.#failure;
+      },
+      pulse: this.#pulse,
+      cancel: this.#cancel
+    });
+  }
+  #own(value) {
+    const DATA = BYTES(value, "bootstrap job snapshot");
+    if (!DATA.length || DATA.length > this.#maxSnapshotBytes) {
       throw new RangeError("bootstrap adapter snapshot size");
     }
     return DATA.slice();
-  };
-  const CHECK_JOB = (value) => {
+  }
+  #checkJob(value) {
     if (!value || typeof value.pulse !== "function" || typeof value.cancel !== "function") {
       throw new TypeError("snapshot preparation job");
     }
     return value;
-  };
-  const FAIL = (error) => {
-    failure = error instanceof Error ? error : new Error(String(error));
-    status = "failed";
+  }
+  #fail(error) {
+    this.#failure = error instanceof Error ? error : new Error(String(error));
+    this.#status = "failed";
     try {
-      job?.cancel();
+      this.#job?.cancel();
     } catch {
     }
-    job = null;
-    if (loaded && original) {
+    this.#job = null;
+    if (this.#loaded && this.#original) {
       try {
-        adapter.load(original.slice());
+        this.#adapter.load(this.#original.slice());
       } catch (restoreError) {
-        failure = new AggregateError(
-          [failure, restoreError],
+        this.#failure = new AggregateError(
+          [this.#failure, restoreError],
           "bootstrap replay failed and original snapshot restoration failed"
         );
       }
     }
-    original = final = null;
-    throw failure;
-  };
-  const FINISH = () => {
-    status = "done";
-    phase = "done";
-    result = Object.freeze({
-      tick,
-      hash: candidate.hash
+    this.#original = this.#final = null;
+    throw this.#failure;
+  }
+  #finish() {
+    this.#status = "done";
+    this.#phase = "done";
+    this.#result = Object.freeze({
+      tick: this.#tick,
+      hash: this.#candidate.hash
     });
-    original = final = null;
-  };
-  const RESPONSE = (steps) => Object.freeze({
-    status,
-    tick,
-    targetTick: candidate.tick,
-    steps,
-    ...result ?? {}
-  });
-  return Object.freeze({
-    get tick() {
-      return tick;
-    },
-    get targetTick() {
-      return candidate.tick;
-    },
-    get status() {
-      return status;
-    },
-    get done() {
-      return status === "done";
-    },
-    get result() {
-      return result;
-    },
-    get failure() {
-      return failure;
-    },
-    pulse() {
-      if (failure) {
-        throw failure;
-      }
-      if (status !== "catching-up") {
-        return RESPONSE(0);
-      }
-      let steps = 0;
-      const STARTED = clock();
-      try {
-        if (phase === "checkpoint-hash") {
-          do {
-            const END = Math.min(candidate.checkpoint.bytes.length, hashOffset + 65536);
-            hash = hashBytes(candidate.checkpoint.bytes.subarray(hashOffset, END), hash);
-            hashOffset = END;
-          } while (hashOffset < candidate.checkpoint.bytes.length && clock() - STARTED < maxCatchupMs);
-          if (hashOffset === candidate.checkpoint.bytes.length) {
-            if (hash !== candidate.checkpoint.hash) {
-              throw new Error("bootstrap checkpoint hash mismatch");
-            }
-            hash = 2166136261;
-            hashOffset = 0;
-            phase = "original";
-          }
-        } else if (phase === "original" || phase === "final") {
-          job ??= CHECK_JOB(adapter.saveJob());
-          job.pulse({
-            budgetMs: maxCatchupMs
-          });
-          if (job.done) {
-            const DATA = OWN(job.result);
-            job = null;
-            if (phase === "original") {
-              original = DATA;
-              phase = "prepare";
-            } else {
-              final = DATA;
-              phase = "hash";
-            }
-          }
-        } else if (phase === "prepare" || phase === "validate") {
-          job ??= CHECK_JOB(
-            adapter.prepareSnapshotJob(
-              (phase === "prepare" ? candidate.checkpoint.bytes : final).slice(),
-              context(tick)
-            )
-          );
-          job.pulse({
-            budgetMs: maxCatchupMs
-          });
-          if (job.done) {
-            const TOKEN = job.result;
-            job = null;
-            if (!TOKEN) {
-              throw new Error("adapter rejected bootstrap snapshot");
-            }
-            if (phase === "validate") {
-              FINISH();
-            } else {
-              final = TOKEN;
-              phase = "install";
-            }
-          }
-        } else if (phase === "install") {
-          const TOKEN = final;
-          final = null;
-          loaded = true;
-          adapter.loadPreparedSnapshot(TOKEN, context(tick));
-          if (tick === candidate.tick) {
-            FINISH();
-          } else {
-            phase = "replay";
-          }
-        } else if (phase === "replay") {
-          while (tick < candidate.tick && steps < maxCatchupSteps && (steps === 0 || clock() - STARTED < maxCatchupMs)) {
-            runSimulationFrame(adapter, {
-              tick,
-              tickRate: candidate.tickRate,
-              inputs: candidate.frames[tick - candidate.checkpoint.tick].inputs,
-              resimulating: true,
-              recovering: true,
-              replaying: true
-            });
-            tick++;
-            steps++;
-          }
-          if (tick === candidate.tick) {
-            phase = "final";
-          }
-        } else if (phase === "hash") {
-          do {
-            const END = Math.min(final.length, hashOffset + 65536);
-            hash = hashBytes(final.subarray(hashOffset, END), hash);
-            hashOffset = END;
-          } while (hashOffset < final.length && clock() - STARTED < maxCatchupMs);
-          if (hashOffset === final.length) {
-            if (hash !== candidate.hash) {
-              throw new Error("bootstrap final hash mismatch");
-            }
-            phase = "validate";
-          }
-        }
-        return RESPONSE(steps);
-      } catch (error) {
-        return FAIL(error);
-      }
-    },
-    cancel() {
-      if (failure) {
-        throw failure;
-      }
-      if (status === "catching-up") {
-        try {
-          job?.cancel();
-          job = null;
-          if (loaded) {
-            adapter.load(original.slice());
-          }
-        } catch (error) {
-          return FAIL(error);
-        }
-        status = "cancelled";
-        original = final = null;
-      }
-      return RESPONSE(0);
+    this.#original = this.#final = null;
+  }
+  #response(steps) {
+    return Object.freeze({
+      status: this.#status,
+      tick: this.#tick,
+      targetTick: this.#candidate.tick,
+      steps,
+      ...this.#result ?? {}
+    });
+  }
+  #pulse = () => {
+    if (this.#failure) {
+      throw this.#failure;
     }
-  });
-}
+    if (this.#status !== "catching-up") {
+      return this.#response(0);
+    }
+    let steps = 0;
+    const STARTED = (0, this.#clock)();
+    try {
+      if (this.#phase === "checkpoint-hash") {
+        do {
+          const END = Math.min(this.#candidate.checkpoint.bytes.length, this.#hashOffset + 65536);
+          this.#hash = HASH_BYTES(
+            this.#candidate.checkpoint.bytes.subarray(this.#hashOffset, END),
+            this.#hash
+          );
+          this.#hashOffset = END;
+        } while (this.#hashOffset < this.#candidate.checkpoint.bytes.length && (0, this.#clock)() - STARTED < this.#maxCatchupMs);
+        if (this.#hashOffset === this.#candidate.checkpoint.bytes.length) {
+          if (this.#hash !== this.#candidate.checkpoint.hash) {
+            throw new Error("bootstrap checkpoint hash mismatch");
+          }
+          this.#hash = 2166136261;
+          this.#hashOffset = 0;
+          this.#phase = "original";
+        }
+      } else if (this.#phase === "original" || this.#phase === "final") {
+        this.#job ??= this.#checkJob(this.#adapter.saveJob());
+        this.#job.pulse({
+          budgetMs: this.#maxCatchupMs
+        });
+        if (this.#job.done) {
+          const DATA = this.#own(this.#job.result);
+          this.#job = null;
+          if (this.#phase === "original") {
+            this.#original = DATA;
+            this.#phase = "prepare";
+          } else {
+            this.#final = DATA;
+            this.#phase = "hash";
+          }
+        }
+      } else if (this.#phase === "prepare" || this.#phase === "validate") {
+        this.#job ??= this.#checkJob(
+          this.#adapter.prepareSnapshotJob(
+            (this.#phase === "prepare" ? this.#candidate.checkpoint.bytes : this.#final).slice(),
+            (0, this.#context)(this.#tick)
+          )
+        );
+        this.#job.pulse({
+          budgetMs: this.#maxCatchupMs
+        });
+        if (this.#job.done) {
+          const TOKEN = this.#job.result;
+          this.#job = null;
+          if (!TOKEN) {
+            throw new Error("adapter rejected bootstrap snapshot");
+          }
+          if (this.#phase === "validate") {
+            this.#finish();
+          } else {
+            this.#final = TOKEN;
+            this.#phase = "install";
+          }
+        }
+      } else if (this.#phase === "install") {
+        const TOKEN = this.#final;
+        this.#final = null;
+        this.#loaded = true;
+        this.#adapter.loadPreparedSnapshot(TOKEN, (0, this.#context)(this.#tick));
+        if (this.#tick === this.#candidate.tick) {
+          this.#finish();
+        } else {
+          this.#phase = "replay";
+        }
+      } else if (this.#phase === "replay") {
+        while (this.#tick < this.#candidate.tick && steps < this.#maxCatchupSteps && (steps === 0 || (0, this.#clock)() - STARTED < this.#maxCatchupMs)) {
+          RUN_SIMULATION_FRAME(this.#adapter, {
+            tick: this.#tick,
+            tickRate: this.#candidate.tickRate,
+            inputs: this.#candidate.frames[this.#tick - this.#candidate.checkpoint.tick].inputs,
+            resimulating: true,
+            recovering: true,
+            replaying: true
+          });
+          this.#tick++;
+          steps++;
+        }
+        if (this.#tick === this.#candidate.tick) {
+          this.#phase = "final";
+        }
+      } else if (this.#phase === "hash") {
+        do {
+          const END = Math.min(this.#final.length, this.#hashOffset + 65536);
+          this.#hash = HASH_BYTES(this.#final.subarray(this.#hashOffset, END), this.#hash);
+          this.#hashOffset = END;
+        } while (this.#hashOffset < this.#final.length && (0, this.#clock)() - STARTED < this.#maxCatchupMs);
+        if (this.#hashOffset === this.#final.length) {
+          if (this.#hash !== this.#candidate.hash) {
+            throw new Error("bootstrap final hash mismatch");
+          }
+          this.#phase = "validate";
+        }
+      }
+      return this.#response(steps);
+    } catch (error) {
+      return this.#fail(error);
+    }
+  };
+  #cancel = () => {
+    if (this.#failure) {
+      throw this.#failure;
+    }
+    if (this.#status === "catching-up") {
+      try {
+        this.#job?.cancel();
+        this.#job = null;
+        if (this.#loaded) {
+          this.#adapter.load(this.#original.slice());
+        }
+      } catch (error) {
+        return this.#fail(error);
+      }
+      this.#status = "cancelled";
+      this.#original = this.#final = null;
+    }
+    return this.#response(0);
+  };
+};
 
 // modules/rollback/availability.js
-var SORTED = (ids) => [...ids].sort(COMPARE_IDS);
-var EQUAL = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-var NONCE = () => [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, "0")).join("");
-var BRANCH_VALID = (value) => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
-function availabilityConfig(value = {}) {
-  const CONFIG = {
-    mode: "strict",
-    heartbeatMs: 250,
-    silenceMs: 3e3,
-    inputGraceMs: 3e3,
-    resumeGapMs: 3e3,
-    roundTimeoutMs: 5e3,
-    retryMs: 500,
-    ...value
-  };
-  if (!["strict", "available"].includes(CONFIG.mode)) {
-    throw new TypeError("availability mode");
+var AvailabilityRules = class {
+  static sorted(ids) {
+    return [...ids].sort(COMPARE_IDS);
   }
-  CONFIG.autoTransfer = Object.freeze({
-    enabled: false,
-    intervalMs: 1e4,
-    minTenureMs: 3e4,
-    minImprovementMs: 10,
-    minSamples: 10,
-    rttWeight: 1,
-    jitterWeight: 2,
-    stepWeight: 4,
-    stepEmaAlpha: 0.1,
-    ...value.autoTransfer
-  });
-  for (const KEY of ["heartbeatMs", "silenceMs", "inputGraceMs", "resumeGapMs", "roundTimeoutMs", "retryMs"]) {
-    integer(CONFIG[KEY], KEY, 1);
+  // 결정 인증서처럼 JSON 값 의미(undefined 생략 등)로 비교해야 하는 드문 경로에만 씁니다. ID 배열은 equalIds.
+  static equal(a, b) {
+    return JSON.stringify(a) === JSON.stringify(b);
   }
-  if (CONFIG.silenceMs < CONFIG.heartbeatMs * 2 || CONFIG.inputGraceMs < CONFIG.heartbeatMs * 2) {
-    throw new RangeError("availability grace must cover two heartbeats");
+  static nonce() {
+    return [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, "0")).join("");
   }
-  if (typeof CONFIG.autoTransfer.enabled !== "boolean") {
-    throw new TypeError("autoTransfer enabled");
+  static branchValid(value) {
+    return typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
   }
-  for (const [KEY, N] of Object.entries(CONFIG.autoTransfer)) {
-    if (KEY !== "enabled") {
-      if (!Number.isFinite(N) || N < 0 || ["intervalMs", "minTenureMs", "minSamples"].includes(KEY) && (!Number.isSafeInteger(N) || N < 1)) {
-        throw new RangeError("autoTransfer " + KEY);
+  static availabilityConfig(value = {}) {
+    const CONFIG = {
+      mode: "strict",
+      heartbeatMs: 250,
+      silenceMs: 3e3,
+      inputGraceMs: 3e3,
+      resumeGapMs: 3e3,
+      roundTimeoutMs: 5e3,
+      retryMs: 500,
+      ...value
+    };
+    if (!["strict", "available"].includes(CONFIG.mode)) {
+      throw new TypeError("availability mode");
+    }
+    CONFIG.autoTransfer = Object.freeze({
+      enabled: false,
+      intervalMs: 1e4,
+      minTenureMs: 3e4,
+      minImprovementMs: 10,
+      minSamples: 10,
+      rttWeight: 1,
+      jitterWeight: 2,
+      stepWeight: 4,
+      stepEmaAlpha: 0.1,
+      ...value.autoTransfer
+    });
+    for (const KEY of ["heartbeatMs", "silenceMs", "inputGraceMs", "resumeGapMs", "roundTimeoutMs", "retryMs"]) {
+      INTEGER(CONFIG[KEY], KEY, 1);
+    }
+    if (CONFIG.silenceMs < CONFIG.heartbeatMs * 2 || CONFIG.inputGraceMs < CONFIG.heartbeatMs * 2) {
+      throw new RangeError("availability grace must cover two heartbeats");
+    }
+    if (typeof CONFIG.autoTransfer.enabled !== "boolean") {
+      throw new TypeError("autoTransfer enabled");
+    }
+    for (const [KEY, N] of Object.entries(CONFIG.autoTransfer)) {
+      if (KEY !== "enabled") {
+        if (!Number.isFinite(N) || N < 0 || ["intervalMs", "minTenureMs", "minSamples"].includes(KEY) && (!Number.isSafeInteger(N) || N < 1)) {
+          throw new RangeError("autoTransfer " + KEY);
+        }
       }
     }
+    if (CONFIG.autoTransfer.stepEmaAlpha <= 0 || CONFIG.autoTransfer.stepEmaAlpha > 1) {
+      throw new RangeError("autoTransfer stepEmaAlpha");
+    }
+    return Object.freeze(CONFIG);
   }
-  if (CONFIG.autoTransfer.stepEmaAlpha <= 0 || CONFIG.autoTransfer.stepEmaAlpha > 1) {
-    throw new RangeError("autoTransfer stepEmaAlpha");
-  }
-  return Object.freeze(CONFIG);
-}
+};
+var AVAILABILITY_CONFIG = AvailabilityRules.availabilityConfig;
 var Availability = class {
   constructor(session) {
     this.session = session;
@@ -4117,7 +4317,7 @@ var Availability = class {
   }
   live(now) {
     const S = this.session;
-    return SORTED(
+    return AvailabilityRules.sorted(
       S.players.filter(
         (id) => id === S.localPlayerId || this.peers.has(id) && now - this.peers.get(id).at < this.config.silenceMs
       )
@@ -4226,7 +4426,7 @@ var Availability = class {
     }
     let reason = ALL_RESUMED ? "all-resume" : this.requested;
     reason ??= PARTICIPANTS.map((id) => SUMMARIES.get(id)?.requested).find(Boolean);
-    if (!equalIds(ELIGIBLE, S.activePlayers) || PARTICIPANTS.some((id) => SUMMARIES.get(id)?.branch !== this.branch)) {
+    if (!EQUAL_IDS(ELIGIBLE, S.activePlayers) || PARTICIPANTS.some((id) => SUMMARIES.get(id)?.branch !== this.branch)) {
       reason ??= "liveness";
     }
     let transferTo = null;
@@ -4247,7 +4447,7 @@ var Availability = class {
       const VOTERS = ALL_RESUMED ? LIVE : PARTICIPANTS;
       this.requested = null;
       this.send(VOTERS, "probe", {
-        round: NONCE(),
+        round: AvailabilityRules.nonce(),
         participants: VOTERS,
         leader: S.localPlayerId,
         reason,
@@ -4294,7 +4494,9 @@ var Availability = class {
     if (!donor) {
       donor = ANCHOR ?? votes.sort((a, b) => b[1].tick - a[1].tick || COMPARE_IDS(a[0], b[0]))[0][0];
     }
-    const V = round.votes.get(donor), ACTIVE_PLAYERS = SORTED([...round.votes].filter(([, value]) => value.pumping).map(([id]) => id));
+    const V = round.votes.get(donor), ACTIVE_PLAYERS = AvailabilityRules.sorted(
+      [...round.votes].filter(([, value]) => value.pumping).map(([id]) => id)
+    );
     const COORDINATOR_ID = round.transferTo && ACTIVE_PLAYERS.includes(round.transferTo) ? round.transferTo : ACTIVE_PLAYERS.includes(V.coordinatorId) ? V.coordinatorId : ACTIVE_PLAYERS.includes(donor) ? donor : ACTIVE_PLAYERS[0];
     return {
       donor,
@@ -4313,7 +4515,7 @@ var Availability = class {
       return;
     }
     if (OP === "activity") {
-      if (!BRANCH_VALID(m.branch) || !Number.isSafeInteger(m.tick) || m.tick < 0 || !Number.isInteger(m.epoch) || m.epoch < 0 || !Array.isArray(m.activePlayers) || m.activePlayers.length > S.membership.maxPlayers || typeof m.eligible !== "boolean" || typeof m.retainedBoundary !== "boolean" || ["stepMs", "rtt", "jitter", "samples", "inputIdleMs"].some((k) => !Number.isFinite(m[k]) || m[k] < 0)) {
+      if (!AvailabilityRules.branchValid(m.branch) || !Number.isSafeInteger(m.tick) || m.tick < 0 || !Number.isInteger(m.epoch) || m.epoch < 0 || !Array.isArray(m.activePlayers) || m.activePlayers.length > S.membership.maxPlayers || typeof m.eligible !== "boolean" || typeof m.retainedBoundary !== "boolean" || ["stepMs", "rtt", "jitter", "samples", "inputIdleMs"].some((k) => !Number.isFinite(m[k]) || m[k] < 0)) {
         throw new Error("invalid availability observation");
       }
       if (!S.players.includes(m.coordinatorId) || m.activePlayers.some((id) => !S.players.includes(id))) {
@@ -4326,7 +4528,7 @@ var Availability = class {
       return;
     }
     if (OP === "probe") {
-      if (!BRANCH_VALID(m.round) || m.leader !== from || !Array.isArray(m.participants) || !equalIds(SORTED([...new Set(m.participants)]), m.participants) || !m.participants.includes(S.localPlayerId) || m.participants.some((id) => !S.players.includes(id))) {
+      if (!AvailabilityRules.branchValid(m.round) || m.leader !== from || !Array.isArray(m.participants) || !EQUAL_IDS(AvailabilityRules.sorted([...new Set(m.participants)]), m.participants) || !m.participants.includes(S.localPlayerId) || m.participants.some((id) => !S.players.includes(id))) {
         return;
       }
       if (S._transition && !S._transition.availability) {
@@ -4358,9 +4560,9 @@ var Availability = class {
       };
       ROUND2.sourceBaseTick = S.baseTick;
       ROUND2.sourceEpoch = S.epoch;
-      ROUND2.original = saveSnapshot(S.adapter, new ByteBuffer()).slice();
+      ROUND2.original = SAVE_SNAPSHOT(S.adapter, new ByteBuffer()).slice();
       if (ROUND2.reason === "all-resume" && VOTE.retainedBoundary && VOTE.tick === S.tick) {
-        if (!ROUND2.bootstrap || hashBytes(ROUND2.original) !== VOTE.hash) {
+        if (!ROUND2.bootstrap || HASH_BYTES(ROUND2.original) !== VOTE.hash) {
           throw new Error("availability retained boundary changed");
         }
         ROUND2.bootstrap = {
@@ -4389,7 +4591,7 @@ var Availability = class {
     }
     if (OP === "vote") {
       const V = m.vote;
-      if (!BRANCH_VALID(V?.branch) || !Number.isSafeInteger(V.tick) || V.tick < 0 || !Number.isInteger(V.hash) || V.hash < 0 || V.hash > 4294967295 || !Number.isInteger(V.epoch) || V.epoch < 0 || V.epoch > 65534 || typeof V.eligible !== "boolean" || typeof V.pumping !== "boolean" || typeof V.recovering !== "boolean" || typeof V.retainedBoundary !== "boolean" || V.eligible && !V.pumping || !Array.isArray(V.activePlayers) || V.activePlayers.some((id) => !S.players.includes(id)) || !S.players.includes(V.coordinatorId)) {
+      if (!AvailabilityRules.branchValid(V?.branch) || !Number.isSafeInteger(V.tick) || V.tick < 0 || !Number.isInteger(V.hash) || V.hash < 0 || V.hash > 4294967295 || !Number.isInteger(V.epoch) || V.epoch < 0 || V.epoch > 65534 || typeof V.eligible !== "boolean" || typeof V.pumping !== "boolean" || typeof V.recovering !== "boolean" || typeof V.retainedBoundary !== "boolean" || V.eligible && !V.pumping || !Array.isArray(V.activePlayers) || V.activePlayers.some((id) => !S.players.includes(id)) || !S.players.includes(V.coordinatorId)) {
         throw new Error("invalid availability vote");
       }
       ROUND.votes.set(from, V);
@@ -4401,7 +4603,7 @@ var Availability = class {
         return;
       }
       const EXPECTED = this.choose(ROUND), D = m.decision;
-      if (!EQUAL(EXPECTED, Object.fromEntries(Object.keys(EXPECTED).map((k) => [k, D?.[k]]))) || D.branch !== ROUND.id || D.epoch !== Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1 || D.epoch > 65534) {
+      if (!AvailabilityRules.equal(EXPECTED, Object.fromEntries(Object.keys(EXPECTED).map((k) => [k, D?.[k]]))) || D.branch !== ROUND.id || D.epoch !== Math.max(S.epoch, ...[...ROUND.votes.values()].map((v) => v.epoch)) + 1 || D.epoch > 65534) {
         throw new Error("availability decision certificate");
       }
       ROUND.decision = D;
@@ -4429,7 +4631,7 @@ var Availability = class {
     }
     if (OP === "checkpoint" && from === ROUND.decision?.donor && !S._transition) {
       const D = ROUND.decision;
-      if (m.bootstrap?.hash !== D.hash || m.baseTick + m.bootstrap?.tick !== D.tick || m.sourceEpoch !== ROUND.votes.get(from).epoch || !equalIds(m.bootstrap.players, ROUND.votes.get(from).activePlayers)) {
+      if (m.bootstrap?.hash !== D.hash || m.baseTick + m.bootstrap?.tick !== D.tick || m.sourceEpoch !== ROUND.votes.get(from).epoch || !EQUAL_IDS(m.bootstrap.players, ROUND.votes.get(from).activePlayers)) {
         throw new Error("availability checkpoint certificate");
       }
       S._transition = {
@@ -4552,6 +4754,35 @@ var Availability = class {
 };
 
 // modules/deterministic/value-codec.js
+var ValueCodecRules = class {
+  static typedKindOf(value) {
+    if (!ArrayBuffer.isView(value)) {
+      return -1;
+    }
+    for (let i = 0; i < TYPED_KINDS.length; i++) {
+      if (value instanceof TYPED_KINDS[i][0]) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  /**
+   * 메모리 표현을 그대로 쓸 수 있는지 봅니다. 정수는 항상, 실수는 모두 유한하고 -0이 없을 때만(-0은 0으로 써야 함).
+   * 유한하지 않은 값은 false를 돌려 요소별 경로가 같은 오류를 내게 합니다.
+   */
+  static bulkTyped(value, kind) {
+    if (kind < FLOAT_KIND_START) {
+      return true;
+    }
+    for (let i = 0; i < value.length; i++) {
+      const ELEMENT = value[i];
+      if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
 var TYPED_KINDS = [
   [Int8Array, "getInt8", "setInt8", 1],
   [Int16Array, "getInt16", "setInt16", 2],
@@ -4564,45 +4795,65 @@ var TYPED_KINDS = [
 var FLOAT_KIND_START = 5;
 var SCRATCH_LIMIT = 8 * 1024 * 1024;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-function typedKindOf(value) {
-  if (!ArrayBuffer.isView(value)) {
-    return -1;
-  }
-  for (let i = 0; i < TYPED_KINDS.length; i++) {
-    if (value instanceof TYPED_KINDS[i][0]) {
-      return i;
-    }
-  }
-  return -1;
+function createValueCodec(...args) {
+  return new ValueCodec().open(...args);
 }
-function bulkTyped(value, kind) {
-  if (kind < FLOAT_KIND_START) {
-    return true;
-  }
-  for (let i = 0; i < value.length; i++) {
-    const ELEMENT = value[i];
-    if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
-      return false;
+var ValueCodec = class {
+  #format;
+  #maxBytes;
+  #maxDepth;
+  #maxEntries;
+  #omitUndefined;
+  #encoder;
+  #decoder;
+  #textScratch;
+  #scratch;
+  #encoding;
+  #stringCache;
+  #cachedStringBytes;
+  open({
+    format = "binary",
+    maxBytes = 16 * 1024 * 1024,
+    maxDepth = 128,
+    maxEntries = 1e6,
+    omitUndefined = false
+  } = {}) {
+    this.#format = format;
+    this.#maxBytes = maxBytes;
+    this.#maxDepth = maxDepth;
+    this.#maxEntries = maxEntries;
+    this.#omitUndefined = omitUndefined;
+    if (!["binary", "json"].includes(this.#format)) {
+      throw new TypeError("Unknown codec format");
     }
+    if (typeof this.#omitUndefined !== "boolean") {
+      throw new TypeError("omitUndefined must be boolean");
+    }
+    for (const LIMIT of [this.#maxBytes, this.#maxDepth, this.#maxEntries]) {
+      if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
+        throw new RangeError("Invalid codec limit");
+      }
+    }
+    this.#encoder = new TextEncoder();
+    this.#decoder = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true
+    });
+    this.#textScratch = new Uint8Array(0);
+    this.#scratch = null;
+    this.#encoding = false;
+    this.#stringCache = /* @__PURE__ */ new Map();
+    this.#cachedStringBytes = 0;
+    return Object.freeze({
+      format: this.#format,
+      encode: this.#encode,
+      encodeInto: this.#encodeInto,
+      decode: this.#decode
+    });
   }
-  return true;
-}
-function createValueCodec({
-  format = "binary",
-  maxBytes = 16 * 1024 * 1024,
-  maxDepth = 128,
-  maxEntries = 1e6,
-  omitUndefined = false
-} = {}) {
-  if (!["binary", "json"].includes(format)) {
-    throw new TypeError("Unknown codec format");
-  }
-  if (typeof omitUndefined !== "boolean") {
-    throw new TypeError("omitUndefined must be boolean");
-  }
-  function keysOf(value) {
+  #keysOf(value) {
     const KEYS = Object.keys(value);
-    if (omitUndefined) {
+    if (this.#omitUndefined) {
       let kept = 0;
       for (let i = 0; i < KEYS.length; i++) {
         if (value[KEYS[i]] !== void 0) {
@@ -4618,33 +4869,25 @@ function createValueCodec({
     }
     return KEYS;
   }
-  for (const LIMIT of [maxBytes, maxDepth, maxEntries]) {
-    if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
-      throw new RangeError("Invalid codec limit");
+  #decodeText(bytes) {
+    if (typeof SharedArrayBuffer !== "function" || !(bytes.buffer instanceof SharedArrayBuffer)) {
+      return this.#decoder.decode(bytes);
     }
+    if (bytes.byteLength > SCRATCH_LIMIT) {
+      return this.#decoder.decode(bytes.slice());
+    }
+    if (this.#textScratch.length < bytes.byteLength) {
+      this.#textScratch = new Uint8Array(
+        Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, this.#textScratch.length * 2))
+      );
+    }
+    this.#textScratch.set(bytes);
+    return this.#decoder.decode(this.#textScratch.subarray(0, bytes.byteLength));
   }
-  const ENCODER2 = new TextEncoder(), DECODER2 = new TextDecoder("utf-8", {
-    fatal: true,
-    ignoreBOM: true
-  });
-  let textScratch = new Uint8Array(0);
-  function decodeText(bytes2) {
-    if (typeof SharedArrayBuffer !== "function" || !(bytes2.buffer instanceof SharedArrayBuffer)) {
-      return DECODER2.decode(bytes2);
-    }
-    if (bytes2.byteLength > SCRATCH_LIMIT) {
-      return DECODER2.decode(bytes2.slice());
-    }
-    if (textScratch.length < bytes2.byteLength) {
-      textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes2.byteLength, textScratch.length * 2)));
-    }
-    textScratch.set(bytes2);
-    return DECODER2.decode(textScratch.subarray(0, bytes2.byteLength));
-  }
-  function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
+  #normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
     count: 0
   }) {
-    if (depth > maxDepth || ++budget.count > maxEntries) {
+    if (depth > this.#maxDepth || ++budget.count > this.#maxEntries) {
       throw new RangeError("Value codec budget exceeded");
     }
     if (value === null || typeof value === "boolean") {
@@ -4657,7 +4900,7 @@ function createValueCodec({
       return Object.is(value, -0) ? 0 : value;
     }
     if (typeof value === "string") {
-      if (DECODER2.decode(ENCODER2.encode(value)) !== value) {
+      if (this.#decoder.decode(this.#encoder.encode(value)) !== value) {
         throw new TypeError("Invalid Unicode string");
       }
       return value;
@@ -4667,22 +4910,22 @@ function createValueCodec({
     }
     seen.add(value);
     let result;
-    if (value instanceof Uint8Array || typedKindOf(value) >= 0) {
-      if (format === "json") {
+    if (value instanceof Uint8Array || ValueCodecRules.typedKindOf(value) >= 0) {
+      if (this.#format === "json") {
         throw new TypeError("JSON codec does not support byte values");
       }
       result = value;
     } else if (Array.isArray(value)) {
-      result = Array.from(value, (item) => normalize(item, depth + 1, seen, budget));
+      result = Array.from(value, (item) => this.#normalize(item, depth + 1, seen, budget));
     } else {
       if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
         throw new TypeError("Plain records required");
       }
       result = {};
-      for (const KEY of keysOf(value)) {
-        normalize(KEY, depth + 1, seen, budget);
+      for (const KEY of this.#keysOf(value)) {
+        this.#normalize(KEY, depth + 1, seen, budget);
         Object.defineProperty(result, KEY, {
-          value: normalize(value[KEY], depth + 1, seen, budget),
+          value: this.#normalize(value[KEY], depth + 1, seen, budget),
           enumerable: true,
           writable: true,
           configurable: true
@@ -4692,11 +4935,8 @@ function createValueCodec({
     seen.delete(value);
     return result;
   }
-  let scratch = null, encoding = false;
-  const STRING_CACHE = /* @__PURE__ */ new Map();
-  let cachedStringBytes = 0;
-  function stringBytes(value) {
-    let data = STRING_CACHE.get(value);
+  #stringBytes(value) {
+    let data = this.#stringCache.get(value);
     if (data) {
       return data;
     }
@@ -4711,59 +4951,60 @@ function createValueCodec({
         throw new TypeError("Invalid Unicode string");
       }
     }
-    data = ENCODER2.encode(value);
-    if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
-      STRING_CACHE.set(value, data);
-      cachedStringBytes += data.length;
+    data = this.#encoder.encode(value);
+    if (data.length <= 256 && this.#stringCache.size < 1024 && this.#cachedStringBytes + data.length <= 131072) {
+      this.#stringCache.set(value, data);
+      this.#cachedStringBytes += data.length;
     }
     return data;
   }
-  function encode(value) {
-    return encodeTo(value, null);
-  }
-  function encodeInto(value, out) {
+  #encode = (value) => {
+    return this.#encodeTo(value, null);
+  };
+  #encodeInto = (value, out) => {
     if (!out || typeof out.reserve !== "function") {
       throw new TypeError("encodeInto requires a ByteBuffer");
     }
-    if (format === "json") {
-      return out.write(encodeTo(value, null));
+    if (this.#format === "json") {
+      return out.write(this.#encodeTo(value, null));
     }
-    return encodeTo(value, out);
-  }
-  function encodeTo(value, out) {
+    return this.#encodeTo(value, out);
+  };
+  #encodeTo = (value, out) => {
+    const OWNER = this;
     const OUT = out;
-    if (format === "json") {
-      const BYTES = ENCODER2.encode(JSON.stringify(normalize(value)));
-      if (BYTES.length > maxBytes) {
+    if (this.#format === "json") {
+      const BYTES2 = this.#encoder.encode(JSON.stringify(this.#normalize(value)));
+      if (BYTES2.length > this.#maxBytes) {
         throw new RangeError("Codec byte budget exceeded");
       }
-      return BYTES;
+      return BYTES2;
     }
-    const NESTED = OUT ? true : encoding;
+    const NESTED = OUT ? true : this.#encoding;
     if (!OUT) {
-      encoding = true;
+      this.#encoding = true;
     }
-    let bytes2 = OUT ? OUT.bytes : !NESTED && scratch ? scratch : new Uint8Array(Math.min(1024, maxBytes));
+    let bytes = OUT ? OUT.bytes : !NESTED && this.#scratch ? this.#scratch : new Uint8Array(Math.min(1024, this.#maxBytes));
     const START = OUT ? OUT.length : 0;
     let offset = START;
-    let view = new DataView(bytes2.buffer);
+    let view = new DataView(bytes.buffer);
     let entries = 0;
     const SEEN = /* @__PURE__ */ new Set(), STRINGS = /* @__PURE__ */ new Map();
     function reserve(size) {
-      if (offset - START + size > maxBytes) {
+      if (offset - START + size > OWNER.#maxBytes) {
         throw new RangeError("Codec byte budget exceeded");
       }
-      if (offset + size > bytes2.length) {
-        const GROWN = Math.max(offset + size, bytes2.length * 2);
-        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(maxBytes, GROWN));
-        NEXT.set(bytes2);
-        bytes2 = NEXT;
-        view = new DataView(bytes2.buffer);
+      if (offset + size > bytes.length) {
+        const GROWN = Math.max(offset + size, bytes.length * 2);
+        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(OWNER.#maxBytes, GROWN));
+        NEXT.set(bytes);
+        bytes = NEXT;
+        view = new DataView(bytes.buffer);
       }
     }
     function byte(n) {
       reserve(1);
-      bytes2[offset++] = n;
+      bytes[offset++] = n;
     }
     function length(n) {
       reserve(4);
@@ -4773,7 +5014,7 @@ function createValueCodec({
     function raw(data) {
       length(data.length);
       reserve(data.length);
-      bytes2.set(data, offset);
+      bytes.set(data, offset);
       offset += data.length;
     }
     function variable(n) {
@@ -4784,7 +5025,7 @@ function createValueCodec({
       byte(n);
     }
     function write(v, depth = 0) {
-      if (depth > maxDepth || ++entries > maxEntries) {
+      if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
         throw new RangeError("Value codec budget exceeded");
       }
       if (v === null) {
@@ -4814,7 +5055,7 @@ function createValueCodec({
         } else {
           STRINGS.set(v, STRINGS.size);
           byte(4);
-          raw(stringBytes(v));
+          raw(OWNER.#stringBytes(v));
         }
       } else {
         if (!v || typeof v !== "object" || SEEN.has(v)) {
@@ -4825,15 +5066,15 @@ function createValueCodec({
           raw(v);
           return;
         }
-        const KIND = typedKindOf(v);
+        const KIND = ValueCodecRules.typedKindOf(v);
         if (KIND >= 0) {
           const [, , SET, SIZE] = TYPED_KINDS[KIND];
           byte(10);
           byte(KIND);
           length(v.length);
           reserve(v.length * SIZE);
-          if (LITTLE_ENDIAN && bulkTyped(v, KIND)) {
-            bytes2.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
+          if (LITTLE_ENDIAN && ValueCodecRules.bulkTyped(v, KIND)) {
+            bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
             offset += v.byteLength;
             return;
           }
@@ -4865,7 +5106,7 @@ function createValueCodec({
             throw new TypeError("Plain records required");
           }
           byte(6);
-          const KEYS = keysOf(v);
+          const KEYS = OWNER.#keysOf(v);
           length(KEYS.length);
           for (const KEY of KEYS) {
             write(KEY, depth + 1);
@@ -4881,34 +5122,35 @@ function createValueCodec({
       byte(1);
       write(value);
       if (OUT) {
-        OUT.bytes = bytes2;
+        OUT.bytes = bytes;
         OUT.length = offset;
         return OUT;
       }
-      return bytes2.slice(0, offset);
+      return bytes.slice(0, offset);
     } finally {
       if (!OUT && !NESTED) {
-        scratch = bytes2.length <= SCRATCH_LIMIT ? bytes2 : null;
-        encoding = false;
+        this.#scratch = bytes.length <= SCRATCH_LIMIT ? bytes : null;
+        this.#encoding = false;
       }
     }
-  }
-  function decode(input) {
-    const BYTES = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
-    if (!BYTES || BYTES.length > maxBytes) {
+  };
+  #decode = (input) => {
+    const OWNER = this;
+    const BYTES2 = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
+    if (!BYTES2 || BYTES2.length > this.#maxBytes) {
       throw new RangeError("Invalid codec bytes");
     }
     let result;
-    if (format === "json") {
-      result = normalize(JSON.parse(decodeText(BYTES)));
+    if (this.#format === "json") {
+      result = this.#normalize(JSON.parse(this.#decodeText(BYTES2)));
     } else {
       let need = function(n) {
-        if (n > BYTES.length - offset) {
+        if (n > BYTES2.length - offset) {
           throw new RangeError("Truncated codec bytes");
         }
       }, byte = function() {
         need(1);
-        return BYTES[offset++];
+        return BYTES2[offset++];
       }, length = function() {
         need(4);
         const N = VIEW.getUint32(offset, true);
@@ -4917,11 +5159,11 @@ function createValueCodec({
       }, raw = function() {
         const N = length();
         need(N);
-        const DATA = BYTES.subarray(offset, offset + N);
+        const DATA = BYTES2.subarray(offset, offset + N);
         offset += N;
         return DATA;
       }, read = function(depth = 0) {
-        if (depth > maxDepth || ++entries > maxEntries) {
+        if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
           throw new RangeError("Value codec budget exceeded");
         }
         const TAG = byte();
@@ -4970,7 +5212,7 @@ function createValueCodec({
           throw new TypeError("Invalid integer");
         }
         if (TAG === 4) {
-          const VALUE = decodeText(raw());
+          const VALUE = OWNER.#decodeText(raw());
           if (STRING_SET.has(VALUE)) {
             throw new TypeError("Noncanonical repeated string");
           }
@@ -4990,8 +5232,8 @@ function createValueCodec({
           const COUNT = length();
           need(COUNT * SIZE);
           if (LITTLE_ENDIAN) {
-            const START = BYTES.byteOffset + offset;
-            const ARRAY2 = new TYPE2(BYTES.buffer.slice(START, START + COUNT * SIZE));
+            const START = BYTES2.byteOffset + offset;
+            const ARRAY2 = new TYPE2(BYTES2.buffer.slice(START, START + COUNT * SIZE));
             if (KIND >= FLOAT_KIND_START) {
               for (let i = 0; i < COUNT; i++) {
                 const ELEMENT = ARRAY2[i];
@@ -5018,7 +5260,7 @@ function createValueCodec({
           throw new TypeError("Invalid codec tag");
         }
         const N = length();
-        if (N > maxEntries - entries) {
+        if (N > OWNER.#maxEntries - entries) {
           throw new RangeError("Value codec budget exceeded");
         }
         if (TAG === 5) {
@@ -5052,46 +5294,48 @@ function createValueCodec({
       let offset = 0;
       let entries = 0;
       const STRINGS = [], STRING_SET = /* @__PURE__ */ new Set();
-      const VIEW = new DataView(BYTES.buffer, BYTES.byteOffset, BYTES.byteLength);
+      const VIEW = new DataView(BYTES2.buffer, BYTES2.byteOffset, BYTES2.byteLength);
       if (byte() !== 82 || byte() !== 86 || byte() !== 1) {
         throw new TypeError("Invalid codec header");
       }
       result = read();
-      if (offset !== BYTES.length) {
+      if (offset !== BYTES2.length) {
         throw new TypeError("Trailing codec bytes");
       }
     }
-    if (format === "json") {
-      const CANONICAL = encode(result);
-      if (CANONICAL.length !== BYTES.length || CANONICAL.some((v, i) => v !== BYTES[i])) {
+    if (this.#format === "json") {
+      const CANONICAL = this.#encode(result);
+      if (CANONICAL.length !== BYTES2.length || CANONICAL.some((v, i) => v !== BYTES2[i])) {
         throw new TypeError("Noncanonical codec bytes");
       }
     }
     return result;
-  }
-  return Object.freeze({
-    format,
-    encode,
-    encodeInto,
-    decode
-  });
-}
+  };
+};
 var BINARY_CODEC = createValueCodec();
 var JSON_CODEC = createValueCodec({
   format: "json"
 });
 
 // modules/rollback/room-session.js
+var RoomSessionRules = class {
+  static ordered(ids) {
+    return [...ids].sort(COMPARE_IDS);
+  }
+  static idValid(id) {
+    return typeof id === "string" && id.length > 0 && id.length <= 128;
+  }
+  /** A membership boundary composes fixed-roster sessions, never game worlds. */
+  static createRoomSession(options) {
+    return new RoomSession(options);
+  }
+};
+var CREATE_ROOM_SESSION = RoomSessionRules.createRoomSession;
 var ROOM_MAGIC = 827477316;
 var WIRE_HEADER = 24;
 var MAX_EPOCH = 65534;
 var BRANCH_MAGIC = 843205956;
 var BRANCH_HEADER = 36;
-var ORDERED = (ids) => [...ids].sort(COMPARE_IDS);
-var ID_VALID = (id) => typeof id === "string" && id.length > 0 && id.length <= 128;
-function createRoomSession(options) {
-  return new RoomSession(options);
-}
 var RoomSession = class {
   constructor({
     mode = "local",
@@ -5112,14 +5356,14 @@ var RoomSession = class {
     localFastPath = false,
     recordReplay = false
   } = {}) {
-    if (!["local", "online"].includes(mode) || !ID_VALID(localPlayerId) || !ID_VALID(sessionId)) {
+    if (!["local", "online"].includes(mode) || !RoomSessionRules.idValid(localPlayerId) || !RoomSessionRules.idValid(sessionId)) {
       throw new TypeError("room session identity/mode");
     }
     if (typeof localFastPath !== "boolean" || typeof recordReplay !== "boolean") {
       throw new TypeError("localFastPath/recordReplay");
     }
-    integer(inputSize, "inputSize", 1, 1024);
-    if (!ID_VALID(simulationVersion) || sessionId.length > 116) {
+    INTEGER(inputSize, "inputSize", 1, 1024);
+    if (!RoomSessionRules.idValid(simulationVersion) || sessionId.length > 116) {
       throw new TypeError("room simulationVersion/sessionId");
     }
     if (mode === "local" && room) {
@@ -5161,11 +5405,11 @@ var RoomSession = class {
       ...membership
     });
     for (const [K, V] of Object.entries(this.membership)) {
-      integer(V, K, 1, 2147483647);
+      INTEGER(V, K, 1, 2147483647);
     }
-    integer(this.membership.maxCatchupSteps, "maxCatchupSteps", 1, 8192);
-    integer(this.membership.maxPlayers, "maxPlayers", 1, 8);
-    integer(this.membership.maxTransferBytes, "maxTransferBytes", CHUNK_SIZE, 128 * 1024 * 1024);
+    INTEGER(this.membership.maxCatchupSteps, "maxCatchupSteps", 1, 8192);
+    INTEGER(this.membership.maxPlayers, "maxPlayers", 1, 8);
+    INTEGER(this.membership.maxTransferBytes, "maxTransferBytes", CHUNK_SIZE, 128 * 1024 * 1024);
     const SIMULATION_MODE = profile.mode ?? "lockstep";
     if (localFastPath && (mode !== "local" || SIMULATION_MODE !== "lockstep")) {
       throw new TypeError("localFastPath requires a local lockstep RoomSession");
@@ -5176,13 +5420,13 @@ var RoomSession = class {
       mode: SIMULATION_MODE,
       adaptiveInputDelay: SIMULATION_MODE === "rollback" ? profile.adaptiveInputDelay ?? true : false
     };
-    const INTERVAL = resolveSnapshotInterval(PROFILE);
+    const INTERVAL = RESOLVE_SNAPSHOT_INTERVAL(PROFILE);
     if (INTERVAL !== void 0) {
       PROFILE.confirmedSnapshotIntervalTicks = INTERVAL;
     }
     this.profile = Object.freeze(PROFILE);
     this.localFastPath = localFastPath;
-    this.availability = availabilityConfig(availability);
+    this.availability = AVAILABILITY_CONFIG(availability);
     if (localFastPath && this.availability.mode !== "strict") {
       throw new TypeError("localFastPath requires strict availability");
     }
@@ -5191,7 +5435,7 @@ var RoomSession = class {
     }
     this.recordReplay = recordReplay;
     this._replaySegments = [];
-    if (!ID_VALID(roomOwnerId)) {
+    if (!RoomSessionRules.idValid(roomOwnerId)) {
       throw new TypeError("roomOwnerId");
     }
     this.roomOwnerId = roomOwnerId;
@@ -5200,7 +5444,7 @@ var RoomSession = class {
       maxEntries: Math.min(this.membership.maxTransferBytes, 1e6),
       maxDepth: 32
     });
-    this.contract = hashBytes(
+    this.contract = HASH_BYTES(
       this.codec.encode({
         version: SIMULATION_MODE === "rollback" ? 3 : 2,
         protocol: PROTOCOL_VERSION,
@@ -5223,7 +5467,7 @@ var RoomSession = class {
     this.epoch = room?.epoch ?? 0;
     this.baseTick = 0;
     this.coordinatorId = room?.coordinatorId ?? localPlayerId;
-    this.players = Object.freeze(ORDERED(mode === "online" ? room.players : [localPlayerId]));
+    this.players = Object.freeze(RoomSessionRules.ordered(mode === "online" ? room.players : [localPlayerId]));
     this.activePlayers = this.players;
     this._availability = this.availability.mode === "available" ? new Availability(this) : null;
     this._retainedCommandSequences = Object.fromEntries(this.players.map((id) => [id, 0]));
@@ -5431,7 +5675,7 @@ var RoomSession = class {
   /** `throughTick`(전역 tick)이 있으면 그 경계 뒤에 확정된 틱은 이 세대 구간에 넣지 않습니다. */
   _replaySegment(throughTick = null) {
     return {
-      ...throughTick === null ? this._core.exportReplay() : exportReplayThrough(this._core, throughTick - this.baseTick),
+      ...throughTick === null ? this._core.exportReplay() : this._core._exportReplay(throughTick - this.baseTick),
       baseTick: this.baseTick,
       membershipEpoch: this.epoch
     };
@@ -5569,7 +5813,7 @@ var RoomSession = class {
       throw new Error("room command sequence roster");
     }
     for (const ID of players) {
-      integer(SEQUENCES[ID], "room command sequence");
+      INTEGER(SEQUENCES[ID], "room command sequence");
     }
     for (const ID of bootstrap.players) {
       if (SEQUENCES[ID] !== bootstrap.commandSequences[ID]) {
@@ -5645,10 +5889,10 @@ var RoomSession = class {
     if (this.localFastPath && boundary) {
       throw new Error("local fast path cannot install a recovery boundary");
     }
-    this._core = boundary ? createSessionFromBoundary(OPTIONS, boundary.bytes, boundary.hash) : this.localFastPath ? createLocalFastPathSession(OPTIONS) : createSession(OPTIONS);
-    setWireTag(this._core, this.epoch + 1);
+    this._core = boundary ? CREATE_SESSION_FROM_BOUNDARY(OPTIONS, boundary.bytes, boundary.hash) : this.localFastPath ? CREATE_LOCAL_FAST_PATH_SESSION(OPTIONS) : CREATE_SESSION(OPTIONS);
+    this._core._setWireTag(this.epoch + 1);
     if (this._availability) {
-      delegateRoomRecovery(this._core, () => {
+      this._core._delegateRoomRecovery(() => {
         this._availability.requested = "state-mismatch";
       });
     }
@@ -5714,7 +5958,7 @@ var RoomSession = class {
     }
   }
   _attach(id, transport) {
-    if (!ID_VALID(id) || id === this.localPlayerId || !transport?.send || !transport.subscribe) {
+    if (!RoomSessionRules.idValid(id) || id === this.localPlayerId || !transport?.send || !transport.subscribe) {
       return;
     }
     const OLD = this._links.get(id);
@@ -5753,7 +5997,7 @@ var RoomSession = class {
   }
   _receiveWire(id, link, raw) {
     try {
-      let data = bytes(raw);
+      let data = BYTES(raw);
       if (this._availability && data.length >= BRANCH_HEADER && new DataView(data.buffer, data.byteOffset).getUint32(0, true) === BRANCH_MAGIC) {
         if (data.length > CHUNK_SIZE || data[4] !== 1 || this._availability.wireBranch.some((n, i) => data[20 + i] !== n)) {
           return;
@@ -5840,7 +6084,7 @@ var RoomSession = class {
       this._stats.receivedControlBytes += data.length;
       if (INCOMING.offset === TOTAL) {
         link.incoming = null;
-        if (hashBytes(INCOMING.bytes) !== DIGEST) {
+        if (HASH_BYTES(INCOMING.bytes) !== DIGEST) {
           throw new Error("room wire digest");
         }
         link.lastControlSerial = SERIAL;
@@ -5900,7 +6144,7 @@ var RoomSession = class {
     if (LINK.queuedBytes + BUDGET > this.membership.maxTransferBytes * 2) {
       throw new Error("room send queue capacity");
     }
-    const SERIAL = ++this._messageSequence >>> 0, DIGEST = hashBytes(BODY);
+    const SERIAL = ++this._messageSequence >>> 0, DIGEST = HASH_BYTES(BODY);
     for (let offset = 0; offset < BODY.length; offset += CHUNK_SIZE - WIRE_HEADER) {
       const SLICE = BODY.subarray(offset, offset + CHUNK_SIZE - WIRE_HEADER), PACKET = new Uint8Array(WIRE_HEADER + SLICE.length), VIEW = new DataView(PACKET.buffer);
       VIEW.setUint32(0, ROOM_MAGIC, true);
@@ -5948,7 +6192,7 @@ var RoomSession = class {
     if (this.epoch >= MAX_EPOCH) {
       throw new Error("room epoch exhausted");
     }
-    const PLAYERS = ORDERED([...this.players.filter((id) => !left.includes(id)), ...joined]);
+    const PLAYERS = RoomSessionRules.ordered([...this.players.filter((id) => !left.includes(id)), ...joined]);
     if (!PLAYERS.length) {
       this.close();
       return;
@@ -6004,8 +6248,11 @@ var RoomSession = class {
     if (!["join", "leave", "reconnect"].includes(proposal.reason) || proposal.reason === "reconnect" && (!proposal.oldPlayers.includes(proposal.resumingId) || proposal.joined.length || proposal.left.length)) {
       throw new Error("membership reason");
     }
-    if (!equalIds(proposal.oldPlayers, this.players) || !equalIds(ORDERED(proposal.players), proposal.players) || !proposal.players.length || proposal.players.length > this.membership.maxPlayers || new Set(proposal.players).size !== proposal.players.length || proposal.players.some((id) => !ID_VALID(id)) || !proposal.players.includes(proposal.coordinatorId) || !equalIds(
-      ORDERED([...proposal.oldPlayers.filter((id) => !proposal.left.includes(id)), ...proposal.joined]),
+    if (!EQUAL_IDS(proposal.oldPlayers, this.players) || !EQUAL_IDS(RoomSessionRules.ordered(proposal.players), proposal.players) || !proposal.players.length || proposal.players.length > this.membership.maxPlayers || new Set(proposal.players).size !== proposal.players.length || proposal.players.some((id) => !RoomSessionRules.idValid(id)) || !proposal.players.includes(proposal.coordinatorId) || !EQUAL_IDS(
+      RoomSessionRules.ordered([
+        ...proposal.oldPlayers.filter((id) => !proposal.left.includes(id)),
+        ...proposal.joined
+      ]),
       proposal.players
     ) || proposal.joined.some((id) => proposal.oldPlayers.includes(id)) || proposal.left.some((id) => !proposal.oldPlayers.includes(id))) {
       throw new Error("membership roster mismatch");
@@ -6017,7 +6264,7 @@ var RoomSession = class {
       joined: Object.freeze([...proposal.joined]),
       left: Object.freeze([...proposal.left])
     });
-    const PARTICIPANTS = ORDERED([.../* @__PURE__ */ new Set([...proposal.oldPlayers, ...proposal.joined])]);
+    const PARTICIPANTS = RoomSessionRules.ordered([.../* @__PURE__ */ new Set([...proposal.oldPlayers, ...proposal.joined])]);
     if (!PARTICIPANTS.includes(this.localPlayerId)) {
       throw new Error("membership local participant");
     }
@@ -6096,7 +6343,7 @@ var RoomSession = class {
       return;
     }
     if (m.op === "welcome" && from === this.coordinatorId && !this._core && !this.room?.resumed && !this._transition) {
-      if (!Number.isInteger(m.epoch) || m.epoch < this.epoch || m.epoch > MAX_EPOCH || !Array.isArray(m.players) || m.players.length < 1 || m.players.length >= this.membership.maxPlayers || m.players.includes(this.localPlayerId) || !m.players.includes(from) || m.players.some((id) => !ID_VALID(id)) || new Set(m.players).size !== m.players.length || !equalIds(ORDERED(m.players), m.players)) {
+      if (!Number.isInteger(m.epoch) || m.epoch < this.epoch || m.epoch > MAX_EPOCH || !Array.isArray(m.players) || m.players.length < 1 || m.players.length >= this.membership.maxPlayers || m.players.includes(this.localPlayerId) || !m.players.includes(from) || m.players.some((id) => !RoomSessionRules.idValid(id)) || new Set(m.players).size !== m.players.length || !EQUAL_IDS(RoomSessionRules.ordered(m.players), m.players)) {
         return;
       }
       this.epoch = m.epoch;
@@ -6398,20 +6645,20 @@ var RoomSession = class {
       return;
     }
     this._snapshotBuffer ??= new ByteBuffer();
-    const ROLLBACK = saveSnapshot(this.adapter, this._snapshotBuffer).slice();
+    const ROLLBACK = SAVE_SNAPSHOT(this.adapter, this._snapshotBuffer).slice();
     try {
       this.adapter.applyMembership({
         ...tr.proposal,
         tick: tr.target
       });
-      const STATE = saveSnapshot(this.adapter, this._snapshotBuffer);
+      const STATE = SAVE_SNAPSHOT(this.adapter, this._snapshotBuffer);
       if (STATE.length > this.profile.maxSnapshotBytes || !this.adapter.validateSnapshot(STATE, {
         tick: tr.target,
         membershipEpoch: tr.proposal.epoch
       })) {
         throw new Error("invalid membership snapshot");
       }
-      tr.postHash = hashBytes(STATE);
+      tr.postHash = HASH_BYTES(STATE);
       tr.postState = STATE.slice();
       this.adapter.load(ROLLBACK);
       tr.applied = true;
@@ -6422,7 +6669,7 @@ var RoomSession = class {
     }
   }
   _acceptPreparedMembership(tr, staged, deferHash = false) {
-    const STATE = bytes(staged?.bytes, "prepared membership snapshot").slice();
+    const STATE = BYTES(staged?.bytes, "prepared membership snapshot").slice();
     if (!STATE.length || STATE.length > this.profile.maxSnapshotBytes || !staged.prepared) {
       throw new Error("invalid prepared membership snapshot");
     }
@@ -6433,7 +6680,7 @@ var RoomSession = class {
       tr.hashOffset = 0;
       return;
     }
-    tr.postHash = hashBytes(STATE);
+    tr.postHash = HASH_BYTES(STATE);
     tr.applied = true;
     this._installed(tr);
   }
@@ -6456,7 +6703,7 @@ var RoomSession = class {
       if (tr.preparedState && !tr.applied && NOW_MS() - STARTED < BUDGET_MS) {
         do {
           const END = Math.min(tr.postState.length, tr.hashOffset + 65536);
-          tr.postHash = hashBytes(tr.postState.subarray(tr.hashOffset, END), tr.postHash);
+          tr.postHash = HASH_BYTES(tr.postState.subarray(tr.hashOffset, END), tr.postHash);
           tr.hashOffset = END;
         } while (tr.hashOffset < tr.postState.length && NOW_MS() - STARTED < BUDGET_MS);
         if (tr.hashOffset === tr.postState.length) {
@@ -6767,7 +7014,7 @@ var RoomSession = class {
     if (this.closed) {
       throw new Error("room session closed");
     }
-    const SAMPLE = bytes(input);
+    const SAMPLE = BYTES(input);
     if (SAMPLE.length !== this.inputSize) {
       throw new RangeError("inputSize");
     }
@@ -6802,7 +7049,7 @@ var RoomSession = class {
     if (this.closed || this.failure) {
       throw new Error("room session unavailable");
     }
-    const SAMPLE = bytes(input);
+    const SAMPLE = BYTES(input);
     if (SAMPLE.length !== this.inputSize) {
       throw new RangeError("inputSize");
     }
@@ -6906,7 +7153,7 @@ export {
   RoomSession,
   VERSION,
   createBootstrapReplay,
-  createRoomSession,
-  createSession,
+  CREATE_ROOM_SESSION as createRoomSession,
+  CREATE_SESSION as createSession,
   PROFILES as profiles
 };

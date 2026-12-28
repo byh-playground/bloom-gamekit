@@ -1,4 +1,57 @@
 // modules/spatial/index.js
+var Spatial = class _Spatial {
+  static assertOptions(options, allowed, owner) {
+    if (options === null || typeof options !== "object") {
+      throw new TypeError(`${owner} options must be an object.`);
+    }
+    for (const KEY of Object.keys(options)) {
+      if (!allowed.includes(KEY)) {
+        throw new TypeError(`${owner} has an unknown option: ${KEY}`);
+      }
+    }
+  }
+  static positiveNumber(value, name, owner) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      throw new RangeError(`${owner} ${name} must be a positive finite number.`);
+    }
+    return value;
+  }
+  static finiteNumber(value, name, owner) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new RangeError(`${owner} ${name} must be a finite number.`);
+    }
+    return value;
+  }
+  static integerInRange(value, name, min, max, owner) {
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      throw new RangeError(`${owner} ${name} must be an integer from ${min} to ${max}.`);
+    }
+    return value;
+  }
+  // 칸 번호와 칸 수의 단일 계산입니다. 칸 수 = ceil(너비 / 칸 크기)이고 칸 번호 = floor((좌표 - 원점) / 칸 크기)입니다.
+  static readLayout(options, owner) {
+    const CELL_SIZE = _Spatial.positiveNumber(options.cellSize, "cellSize", owner), WIDTH = _Spatial.positiveNumber(options.width, "width", owner), HEIGHT = _Spatial.positiveNumber(options.height, "height", owner), ORIGIN_X = _Spatial.finiteNumber(options.originX ?? 0, "originX", owner), ORIGIN_Y = _Spatial.finiteNumber(options.originY ?? 0, "originY", owner), COLS = Math.ceil(WIDTH / CELL_SIZE), ROWS = Math.ceil(HEIGHT / CELL_SIZE);
+    if (COLS * ROWS > MAX_CELL_COUNT) {
+      throw new RangeError(`${owner} would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
+    }
+    return {
+      cellSize: CELL_SIZE,
+      originX: ORIGIN_X,
+      originY: ORIGIN_Y,
+      cols: COLS,
+      rows: ROWS
+    };
+  }
+  // 버킷의 slot 항목을 빼고 마지막 항목을 그 자리로 옮깁니다(순서 계약: swap-remove).
+  static swapRemove(bucket, slot) {
+    const LAST = bucket.pop();
+    if (slot < bucket.length) {
+      bucket[slot] = LAST;
+      return LAST;
+    }
+    return void 0;
+  }
+};
 var NONE = -1;
 var MODE_UNTRACKED = 0;
 var MODE_INDEX = 1;
@@ -9,55 +62,6 @@ var MAX_VIEWS = 30;
 var EMPTY = Object.freeze([]);
 var UNIFORM_OPTIONS = ["cellSize", "width", "height", "originX", "originY", "outside", "groups", "track"];
 var BOUNDS_OPTIONS = ["cellSize", "width", "height", "originX", "originY", "maxCells", "views"];
-function assertOptions(options, allowed, owner) {
-  if (options === null || typeof options !== "object") {
-    throw new TypeError(`${owner} options must be an object.`);
-  }
-  for (const KEY of Object.keys(options)) {
-    if (!allowed.includes(KEY)) {
-      throw new TypeError(`${owner} has an unknown option: ${KEY}`);
-    }
-  }
-}
-function positiveNumber(value, name, owner) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new RangeError(`${owner} ${name} must be a positive finite number.`);
-  }
-  return value;
-}
-function finiteNumber(value, name, owner) {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new RangeError(`${owner} ${name} must be a finite number.`);
-  }
-  return value;
-}
-function integerInRange(value, name, min, max, owner) {
-  if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new RangeError(`${owner} ${name} must be an integer from ${min} to ${max}.`);
-  }
-  return value;
-}
-function readLayout(options, owner) {
-  const CELL_SIZE = positiveNumber(options.cellSize, "cellSize", owner), WIDTH = positiveNumber(options.width, "width", owner), HEIGHT = positiveNumber(options.height, "height", owner), ORIGIN_X = finiteNumber(options.originX ?? 0, "originX", owner), ORIGIN_Y = finiteNumber(options.originY ?? 0, "originY", owner), COLS = Math.ceil(WIDTH / CELL_SIZE), ROWS = Math.ceil(HEIGHT / CELL_SIZE);
-  if (COLS * ROWS > MAX_CELL_COUNT) {
-    throw new RangeError(`${owner} would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
-  }
-  return {
-    cellSize: CELL_SIZE,
-    originX: ORIGIN_X,
-    originY: ORIGIN_Y,
-    cols: COLS,
-    rows: ROWS
-  };
-}
-function swapRemove(bucket, slot) {
-  const LAST = bucket.pop();
-  if (slot < bucket.length) {
-    bucket[slot] = LAST;
-    return LAST;
-  }
-  return void 0;
-}
 var UniformGrid = class {
   /** 칸 한 변의 크기(좌표와 같은 단위). */
   cellSize;
@@ -119,12 +123,12 @@ var UniformGrid = class {
    * @param {false | 'index' | 'identity'} [options.track=false] 항목을 다시 찾는 방법
    */
   constructor(options) {
-    assertOptions(options, UNIFORM_OPTIONS, "UniformGrid");
-    const LAYOUT = readLayout(options, "UniformGrid");
+    Spatial.assertOptions(options, UNIFORM_OPTIONS, "UniformGrid");
+    const LAYOUT = Spatial.readLayout(options, "UniformGrid");
     if (options.outside !== "clamp" && options.outside !== "overflow") {
       throw new TypeError("UniformGrid outside must be 'clamp' or 'overflow'.");
     }
-    const GROUPS = integerInRange(options.groups ?? 0, "groups", 0, 256, "UniformGrid"), TRACK = options.track ?? false;
+    const GROUPS = Spatial.integerInRange(options.groups ?? 0, "groups", 0, 256, "UniformGrid"), TRACK = options.track ?? false;
     if (TRACK !== false && TRACK !== "index" && TRACK !== "identity") {
       throw new TypeError("UniformGrid track must be false, 'index' or 'identity'.");
     }
@@ -784,7 +788,7 @@ var UniformGrid = class {
         return;
       }
     }
-    const BUCKET = this.#cells[key], MOVED = swapRemove(BUCKET, slot);
+    const BUCKET = this.#cells[key], MOVED = Spatial.swapRemove(BUCKET, slot);
     if (MOVED !== void 0 && this.#mode === MODE_INDEX) {
       this.#slotOf[MOVED] = slot;
     }
@@ -795,7 +799,7 @@ var UniformGrid = class {
       this.#overflowY.pop();
     }
     if (this.groups > 0) {
-      const GROUP = this.#groupOf[item], GROUP_BUCKET = this.#groupCells[GROUP][key], GROUP_SLOT = this.#groupSlotOf[item], GROUP_MOVED = swapRemove(GROUP_BUCKET, GROUP_SLOT);
+      const GROUP = this.#groupOf[item], GROUP_BUCKET = this.#groupCells[GROUP][key], GROUP_SLOT = this.#groupSlotOf[item], GROUP_MOVED = Spatial.swapRemove(GROUP_BUCKET, GROUP_SLOT);
       if (GROUP_MOVED !== void 0) {
         this.#groupSlotOf[GROUP_MOVED] = GROUP_SLOT;
       }
@@ -944,10 +948,10 @@ var BoundsGrid = class {
    * @param {number} [options.views=0] 일부 항목만 보는 부분 목록의 수(0..30)
    */
   constructor(options) {
-    assertOptions(options, BOUNDS_OPTIONS, "BoundsGrid");
-    const LAYOUT = readLayout(options, "BoundsGrid");
-    this.maxCells = integerInRange(options.maxCells ?? 16, "maxCells", 1, 4096, "BoundsGrid");
-    this.views = integerInRange(options.views ?? 0, "views", 0, MAX_VIEWS, "BoundsGrid");
+    Spatial.assertOptions(options, BOUNDS_OPTIONS, "BoundsGrid");
+    const LAYOUT = Spatial.readLayout(options, "BoundsGrid");
+    this.maxCells = Spatial.integerInRange(options.maxCells ?? 16, "maxCells", 1, 4096, "BoundsGrid");
+    this.views = Spatial.integerInRange(options.views ?? 0, "views", 0, MAX_VIEWS, "BoundsGrid");
     this.cellSize = LAYOUT.cellSize;
     this.width = options.width;
     this.height = options.height;

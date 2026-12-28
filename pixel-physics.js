@@ -456,98 +456,112 @@ var EXPO2_SCALE = fromWords(2044 << 20, 0);
 
 // modules/pixel-physics/core.js
 import Matter from "https://cdn.jsdelivr.net/npm/matter-js@0.19.0/+esm";
-var KINDS = { solid: 0, powder: 1, liquid: 2, gas: 3 };
-function inPoly(v, px, py) {
-  let p = 0, n = 0;
-  for (let i = 0, l = v.length; i < l; i++) {
-    const A = v[i], B_VALUE = v[i + 1 === l ? 0 : i + 1], C_VALUE = (B_VALUE.x - A.x) * (py - A.y) - (B_VALUE.y - A.y) * (px - A.x);
-    if (C_VALUE > 0) {
-      p = 1;
-    } else if (C_VALUE < 0) {
-      n = 1;
+var PixelPhysicsCore = class _PixelPhysicsCore {
+  static inPoly(v, px, py) {
+    let p = 0, n = 0;
+    for (let i = 0, l = v.length; i < l; i++) {
+      const A = v[i], B_VALUE = v[i + 1 === l ? 0 : i + 1], C_VALUE = (B_VALUE.x - A.x) * (py - A.y) - (B_VALUE.y - A.y) * (px - A.x);
+      if (C_VALUE > 0) {
+        p = 1;
+      } else if (C_VALUE < 0) {
+        n = 1;
+      }
+      if (p && n) {
+        return false;
+      }
     }
-    if (p && n) {
-      return false;
-    }
+    return true;
   }
-  return true;
-}
-function polyHit(pValue, x0, y0, x1, y1) {
-  for (const V of pValue) {
-    let ax = 1e9, bx = -1e9, ay = 1e9, by = -1e9;
-    for (const P_VALUE of V) {
-      if (P_VALUE.x < ax) {
-        ax = P_VALUE.x;
-      }
-      if (P_VALUE.x > bx) {
-        bx = P_VALUE.x;
-      }
-      if (P_VALUE.y < ay) {
-        ay = P_VALUE.y;
-      }
-      if (P_VALUE.y > by) {
-        by = P_VALUE.y;
-      }
-    }
-    if (bx <= x0 || ax >= x1 || by <= y0 || ay >= y1) {
-      continue;
-    }
-    let hit = true;
-    for (let i = 0, l = V.length; i < l && hit; i++) {
-      const A = V[i], B_VALUE = V[i + 1 === l ? 0 : i + 1], NX = B_VALUE.y - A.y, NY = A.x - B_VALUE.x;
-      let pmin = 1e9, pmax = -1e9;
+  static polyHit(pValue, x0, y0, x1, y1) {
+    for (const V of pValue) {
+      let ax = 1e9, bx = -1e9, ay = 1e9, by = -1e9;
       for (const P_VALUE of V) {
-        const D_VALUE = P_VALUE.x * NX + P_VALUE.y * NY;
-        if (D_VALUE < pmin) {
-          pmin = D_VALUE;
+        if (P_VALUE.x < ax) {
+          ax = P_VALUE.x;
         }
-        if (D_VALUE > pmax) {
-          pmax = D_VALUE;
+        if (P_VALUE.x > bx) {
+          bx = P_VALUE.x;
+        }
+        if (P_VALUE.y < ay) {
+          ay = P_VALUE.y;
+        }
+        if (P_VALUE.y > by) {
+          by = P_VALUE.y;
         }
       }
-      const C0 = x0 * NX + y0 * NY, C12 = x1 * NX + y0 * NY, C22 = x0 * NX + y1 * NY, C32 = x1 * NX + y1 * NY, RMIN = Math.min(C0, C12, C22, C32), RMAX = Math.max(C0, C12, C22, C32);
-      if (pmax <= RMIN || RMAX <= pmin) {
-        hit = false;
+      if (bx <= x0 || ax >= x1 || by <= y0 || ay >= y1) {
+        continue;
+      }
+      let hit = true;
+      for (let i = 0, l = V.length; i < l && hit; i++) {
+        const A = V[i], B_VALUE = V[i + 1 === l ? 0 : i + 1], NX = B_VALUE.y - A.y, NY = A.x - B_VALUE.x;
+        let pmin = 1e9, pmax = -1e9;
+        for (const P_VALUE of V) {
+          const D_VALUE = P_VALUE.x * NX + P_VALUE.y * NY;
+          if (D_VALUE < pmin) {
+            pmin = D_VALUE;
+          }
+          if (D_VALUE > pmax) {
+            pmax = D_VALUE;
+          }
+        }
+        const C0 = x0 * NX + y0 * NY, C12 = x1 * NX + y0 * NY, C22 = x0 * NX + y1 * NY, C32 = x1 * NX + y1 * NY, RMIN = Math.min(C0, C12, C22, C32), RMAX = Math.max(C0, C12, C22, C32);
+        if (pmax <= RMIN || RMAX <= pmin) {
+          hit = false;
+        }
+      }
+      if (hit) {
+        return true;
       }
     }
-    if (hit) {
-      return true;
-    }
-  }
-  return false;
-}
-function bodyHit(bValue, h, x0, y0, x1, y1) {
-  const BD = bValue.getBounds(h);
-  if (BD.x1 <= x0 || BD.x0 >= x1 || BD.y1 <= y0 || BD.y0 >= y1) {
     return false;
   }
-  return polyHit(bValue.getPolys(h), x0, y0, x1, y1);
-}
-var HYP = (x, y) => Math.sqrt(x * x + y * y);
-var NOW = () => typeof performance !== "undefined" ? performance.now() : Date.now();
-function shiftPlane(a, pw, ph, dx, dy, fill) {
-  const X0 = Math.max(0, -dx), X1 = Math.min(pw, pw - dx), Y0 = Math.max(0, -dy), Y1 = Math.min(ph, ph - dy);
-  if (X0 >= X1 || Y0 >= Y1) {
-    a.fill(fill);
-    return;
+  static bodyHit(bValue, h, x0, y0, x1, y1) {
+    const BD = bValue.getBounds(h);
+    if (BD.x1 <= x0 || BD.x0 >= x1 || BD.y1 <= y0 || BD.y0 >= y1) {
+      return false;
+    }
+    return _PixelPhysicsCore.polyHit(bValue.getPolys(h), x0, y0, x1, y1);
   }
-  for (let n = 0; n < Y1 - Y0; n++) {
-    const Y = dy > 0 ? Y0 + n : Y1 - 1 - n, SRC = (Y + dy) * pw + X0 + dx;
-    a.copyWithin(Y * pw + X0, SRC, SRC + (X1 - X0));
+  static hyp(x, y) {
+    return Math.sqrt(x * x + y * y);
   }
-  a.fill(fill, 0, Y0 * pw);
-  a.fill(fill, Y1 * pw);
-  for (let y = Y0; y < Y1; y++) {
-    a.fill(fill, y * pw, y * pw + X0);
-    a.fill(fill, y * pw + X1, (y + 1) * pw);
+  static now() {
+    return typeof performance !== "undefined" ? performance.now() : Date.now();
   }
-}
-function hashCell(seed, x, y) {
-  let h = (seed ^ Math.imul(x | 0, 2654435761) ^ Math.imul(y | 0, 2246822507)) >>> 0;
-  h = Math.imul(h ^ h >>> 16, 2146121005);
-  h = Math.imul(h ^ h >>> 15, 2221713035);
-  return (h ^ h >>> 16) >>> 0;
-}
+  /** 한 평면(너비 pw x 높이 ph)을 (dx,dy)만큼 당깁니다: 새[y][x] = 옛[y+dy][x+dx]. 원본이 없는 칸은 fill로 채웁니다. */
+  static shiftPlane(a, pw, ph, dx, dy, fill) {
+    const X0 = Math.max(0, -dx), X1 = Math.min(pw, pw - dx), Y0 = Math.max(0, -dy), Y1 = Math.min(ph, ph - dy);
+    if (X0 >= X1 || Y0 >= Y1) {
+      a.fill(fill);
+      return;
+    }
+    for (let n = 0; n < Y1 - Y0; n++) {
+      const Y = dy > 0 ? Y0 + n : Y1 - 1 - n, SRC = (Y + dy) * pw + X0 + dx;
+      a.copyWithin(Y * pw + X0, SRC, SRC + (X1 - X0));
+    }
+    a.fill(fill, 0, Y0 * pw);
+    a.fill(fill, Y1 * pw);
+    for (let y = Y0; y < Y1; y++) {
+      a.fill(fill, y * pw, y * pw + X0);
+      a.fill(fill, y * pw + X1, (y + 1) * pw);
+    }
+  }
+  /**
+   * 절대 좌표 (x,y)와 시드로 정해지는 32비트 해시입니다. 월드의 난수열(rand)과 달리 호출 순서에 영향받지 않아서,
+   * 같은 절대 좌표는 언제 어느 창으로 불러와도 같은 값을 냅니다. 암호용이 아닙니다.
+   */
+  static hashCell(seed, x, y) {
+    let h = (seed ^ Math.imul(x | 0, 2654435761) ^ Math.imul(y | 0, 2246822507)) >>> 0;
+    h = Math.imul(h ^ h >>> 16, 2146121005);
+    h = Math.imul(h ^ h >>> 15, 2221713035);
+    return (h ^ h >>> 16) >>> 0;
+  }
+};
+var HYP = PixelPhysicsCore.hyp;
+var NOW = PixelPhysicsCore.now;
+var HASH_CELL = PixelPhysicsCore.hashCell;
+var KINDS = { solid: 0, powder: 1, liquid: 2, gas: 3 };
 var PixelWorld = class _PixelWorld {
   constructor(w, h, { seed = 1, originX = 0, originY = 0, stream = {} } = {}) {
     this.w = w;
@@ -964,7 +978,7 @@ var PixelWorld = class _PixelWorld {
     const R = r * 1.5;
     this.emit("explosion", { x: cx, y: cy, r });
     for (const B_VALUE of this.bodies) {
-      const PX = B_VALUE.x - cx, PY = B_VALUE.y - cy, D_VALUE = HYP(PX, PY) || 1;
+      const PX = B_VALUE.x - cx, PY = B_VALUE.y - cy, D_VALUE = PixelPhysicsCore.hyp(PX, PY) || 1;
       if (D_VALUE < R) {
         B_VALUE.impulse(PX / D_VALUE * force, PY / D_VALUE * force - 0.5);
         B_VALUE.hurt(damage * (1 - D_VALUE / R), "blast");
@@ -1120,13 +1134,13 @@ var PixelWorld = class _PixelWorld {
         evict(RECT(E));
       }
     }
-    shiftPlane(this.g, W, H, dx, dy, 0);
-    shiftPlane(this.life, W, H, dx, dy, 0);
-    shiftPlane(this.u, W, H, dx, dy, 0);
-    shiftPlane(this.awake, CW, CH, dx / 16, dy / 16, 20);
-    shiftPlane(this.reac, CW, CH, dx / 16, dy / 16, 1);
-    shiftPlane(this.chd, CW, CH, dx / 16, dy / 16, 1);
-    shiftPlane(this.chunkTick, CW, CH, dx / 16, dy / 16, this.time);
+    PixelPhysicsCore.shiftPlane(this.g, W, H, dx, dy, 0);
+    PixelPhysicsCore.shiftPlane(this.life, W, H, dx, dy, 0);
+    PixelPhysicsCore.shiftPlane(this.u, W, H, dx, dy, 0);
+    PixelPhysicsCore.shiftPlane(this.awake, CW, CH, dx / 16, dy / 16, 20);
+    PixelPhysicsCore.shiftPlane(this.reac, CW, CH, dx / 16, dy / 16, 1);
+    PixelPhysicsCore.shiftPlane(this.chd, CW, CH, dx / 16, dy / 16, 1);
+    PixelPhysicsCore.shiftPlane(this.chunkTick, CW, CH, dx / 16, dy / 16, this.time);
     this.originX += dx;
     this.originY += dy;
     const OUT = { originX: this.originX, originY: this.originY, entities: [], bodies: [], projectiles: 0 }, INSIDE = (o) => o.x >= 0 && o.x < W && o.y >= 0 && o.y < H;
@@ -1196,7 +1210,7 @@ var PixelWorld = class _PixelWorld {
     this.on("explosion", (e) => {
       const R = e.r * 1.5;
       for (const H_VALUE of bValue.bodies) {
-        const DX = H_VALUE.x - e.x, DY = H_VALUE.y - e.y, D_VALUE = HYP(DX, DY) || 1;
+        const DX = H_VALUE.x - e.x, DY = H_VALUE.y - e.y, D_VALUE = PixelPhysicsCore.hyp(DX, DY) || 1;
         if (D_VALUE < R) {
           const DV = 3 * (1 - D_VALUE / R) * H_VALUE.mass;
           bValue.applyImpulse(H_VALUE, DX / D_VALUE * DV, DY / D_VALUE * DV - 0.3 * H_VALUE.mass);
@@ -1260,7 +1274,7 @@ var PixelWorld = class _PixelWorld {
     cy = Math.round(cy);
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
-        const D_VALUE = HYP(dx, dy);
+        const D_VALUE = PixelPhysicsCore.hyp(dx, dy);
         if (D_VALUE > r) {
           continue;
         }
@@ -1310,7 +1324,7 @@ var PixelWorld = class _PixelWorld {
     if (E.dead || this.time - (im.body.data.born ?? -99) < 10) {
       return;
     }
-    const DX = E.x - im.body.x, DY = E.y - im.body.y, DD = HYP(DX, DY) || 1, EN = im.body.mass * Math.max(0, (im.rvx * DX + im.rvy * DY) / DD) * this.impactScale;
+    const DX = E.x - im.body.x, DY = E.y - im.body.y, DD = PixelPhysicsCore.hyp(DX, DY) || 1, EN = im.body.mass * Math.max(0, (im.rvx * DX + im.rvy * DY) / DD) * this.impactScale;
     if (EN > 8 && this.time >= (E.data.rock || 0)) {
       E.data.rock = this.time + 20;
       const K_VALUE = im.body.mass / (im.body.mass + E.mass);
@@ -1341,7 +1355,7 @@ var PixelWorld = class _PixelWorld {
       const YA = Math.max(Y0, Math.floor(d)), YB = Math.min(Y1, Math.floor(e)), XA = Math.max(X0, Math.floor(a)), XB = Math.min(X1, Math.floor(c));
       for (let y = YA; y <= YB; y++) {
         for (let x = XA; x <= XB; x++) {
-          if (MK[y * W_VALUE + x] !== ID && inPoly(V, x + 0.5, y + 0.5)) {
+          if (MK[y * W_VALUE + x] !== ID && PixelPhysicsCore.inPoly(V, x + 0.5, y + 0.5)) {
             MK[y * W_VALUE + x] = ID;
           }
         }
@@ -1491,7 +1505,7 @@ var PixelWorld = class _PixelWorld {
     for (let gy = 0; gy <= Math.ceil(f) - GY0; gy++) {
       for (let gx = 0; gx <= Math.ceil(e) - GX0; gx++) {
         const PX = gx + GX0 + 0.5, PY = gy + GY0 + 0.5;
-        if (L.some((v) => inPoly(v, PX, PY))) {
+        if (L.some((v) => PixelPhysicsCore.inPoly(v, PX, PY))) {
           CELLS.push({ x: gx, y: gy, t: T });
         }
       }
@@ -1542,7 +1556,7 @@ var PixelWorld = class _PixelWorld {
     CELLS.forEach((c, i) => {
       let bl = 0, bv = 1e9;
       SEEDS.forEach((q, j) => {
-        const DD = HYP(c.x - q.x, c.y - q.y) + this.rand() * F.jitter;
+        const DD = PixelPhysicsCore.hyp(c.x - q.x, c.y - q.y) + this.rand() * F.jitter;
         if (DD < bv) {
           bv = DD;
           bl = j;
@@ -1604,7 +1618,7 @@ var PixelWorld = class _PixelWorld {
           mat: void 0
         }
       });
-      const RX = P_VALUE.x - h.x, RY = P_VALUE.y - h.y, IX = P_VALUE.x - im.x, IY = P_VALUE.y - im.y, ID = HYP(IX, IY) || 1;
+      const RX = P_VALUE.x - h.x, RY = P_VALUE.y - h.y, IX = P_VALUE.x - im.x, IY = P_VALUE.y - im.y, ID = PixelPhysicsCore.hyp(IX, IY) || 1;
       B.setVelocity(
         P_VALUE,
         h.vx - (h.av || 0) * RY + IX / ID * F.kick,
@@ -1816,7 +1830,7 @@ var PixelWorld = class _PixelWorld {
       if (this.time - (D_VALUE.born ?? 0) < 20) {
         continue;
       }
-      if (HYP(H_VALUE.vx, H_VALUE.vy) < 0.04 && Math.abs(H_VALUE.av || 0) < 4e-3) {
+      if (PixelPhysicsCore.hyp(H_VALUE.vx, H_VALUE.vy) < 0.04 && Math.abs(H_VALUE.av || 0) < 4e-3) {
         D_VALUE.rest = (D_VALUE.rest | 0) + 1;
       } else {
         D_VALUE.rest = 0;
@@ -2105,10 +2119,10 @@ var PixelWorld = class _PixelWorld {
       }
       const X0 = E.x - E.hx - 0.5, X1 = E.x + E.hx + 0.5, Y0 = E.y - E.hy - 0.5, Y1 = E.y + E.hy + 0.5;
       for (const H_VALUE of this.bridge.bodies) {
-        if (this.time - (H_VALUE.data.born ?? -99) < 10 || !bodyHit(this.bridge, H_VALUE, X0, Y0, X1, Y1)) {
+        if (this.time - (H_VALUE.data.born ?? -99) < 10 || !PixelPhysicsCore.bodyHit(this.bridge, H_VALUE, X0, Y0, X1, Y1)) {
           continue;
         }
-        const DX = E.x - H_VALUE.x, DY = E.y - H_VALUE.y, DD = HYP(DX, DY) || 1, EN = H_VALUE.mass * Math.max(0, (H_VALUE.vx * DX + H_VALUE.vy * DY) / DD) * this.impactScale;
+        const DX = E.x - H_VALUE.x, DY = E.y - H_VALUE.y, DD = PixelPhysicsCore.hyp(DX, DY) || 1, EN = H_VALUE.mass * Math.max(0, (H_VALUE.vx * DX + H_VALUE.vy * DY) / DD) * this.impactScale;
         if (EN > 8 && this.time >= (E.data.rock || 0)) {
           E.data.rock = this.time + 20;
           const K_VALUE = H_VALUE.mass / (H_VALUE.mass + E.mass);
@@ -2278,7 +2292,7 @@ var PixelWorld = class _PixelWorld {
     if (this.dirty) {
       this._compile();
     }
-    const T0 = NOW();
+    const T0 = PixelPhysicsCore.now();
     if (this.time === 0) {
       for (let c = 0; c < this.reac.length; c++) {
         this._refreshReac(c);
@@ -2364,7 +2378,7 @@ var PixelWorld = class _PixelWorld {
       return !b.dead;
     });
     this.stats.active = ac;
-    this.stats.ms = NOW() - T0;
+    this.stats.ms = PixelPhysicsCore.now() - T0;
     this.time++;
   }
 };
@@ -3158,7 +3172,7 @@ var Body = class {
     if (B && !this.sensor && this.rigid !== false) {
       const X0 = x - this.hx + 0.15, X1 = x + this.hx - 0.15, Y0 = y - this.hy + 0.15, Y1 = y + this.hy - 0.15;
       for (const H_VALUE of B.bodies) {
-        if (bodyHit(B, H_VALUE, X0, Y0, X1, Y1)) {
+        if (PixelPhysicsCore.bodyHit(B, H_VALUE, X0, Y0, X1, Y1)) {
           this._rg = H_VALUE;
           return 2;
         }
@@ -3391,52 +3405,68 @@ var Body = class {
 };
 
 // modules/pixel-physics/pixels.js
-var GRID_BACKGROUND = 255 << 24 | 26 << 16 | 22 << 8 | 20;
-function createGridShade(cellCount) {
-  const OUT = new Uint8Array(cellCount);
-  for (let i = 0; i < cellCount; i++) {
-    OUT[i] = (i * 2654435761 >>> 0) % 8;
-  }
-  return OUT;
-}
-function writeGridPixels(world, pixels, shade, background = GRID_BACKGROUND, view = null) {
-  const { w: W, h: H } = world;
-  if (shade.length !== W * H) {
-    throw new RangeError("shade의 길이는 w*h여야 합니다.");
-  }
-  const VX = view ? view.x : 0, VY = view ? view.y : 0, VW = view ? view.w : W, VH = view ? view.h : H;
-  if (![VX, VY, VW, VH].every(Number.isInteger) || VW < 0 || VH < 0) {
-    throw new RangeError("view는 정수 {x, y, w, h}이고 w, h는 0 이상이어야 합니다.");
-  }
-  if (pixels.length !== VW * VH) {
-    throw new RangeError(
-      view ? "pixels의 길이는 view.w*view.h여야 합니다." : "pixels와 shade의 길이는 w*h여야 합니다."
-    );
-  }
-  if (world.dirty) {
-    world._compile();
-  }
-  const { g: G, life: LIFE, PAL, FL } = world;
-  const X0 = Math.max(0, VX), X1 = Math.min(W, VX + VW);
-  for (let r = 0; r < VH; r++) {
-    const Y = VY + r, OUT = r * VW;
-    if (Y < 0 || Y >= H || X0 >= X1) {
-      pixels.fill(background, OUT, OUT + VW);
-      continue;
+var Pixels = class {
+  /** 셀 위치별 고정 음영 인덱스(0..7). 월드 크기당 한 번 만들어 재사용합니다. */
+  static createGridShade(cellCount) {
+    const OUT = new Uint8Array(cellCount);
+    for (let i = 0; i < cellCount; i++) {
+      OUT[i] = (i * 2654435761 >>> 0) % 8;
     }
-    pixels.fill(background, OUT, OUT + (X0 - VX));
-    pixels.fill(background, OUT + (X1 - VX), OUT + VW);
-    const SY = ((world.originY + Y) % H + H) % H;
-    let sx = ((world.originX + X0) % W + W) % W;
-    for (let x = X0, i = Y * W + X0, o = OUT + (X0 - VX); x < X1; x++, i++, o++) {
-      const T = G[i], S = SY * W + sx;
-      pixels[o] = T ? PAL[T * 8 + (FL[T] ? LIFE[i] + S & 7 : shade[S])] : background;
-      if (++sx === W) {
-        sx = 0;
+    return OUT;
+  }
+  /**
+   * 월드 셀을 pixels(Uint32Array, 한 칸이 RGBA 한 픽셀)에 씁니다. 엔티티·강체는 그리지 않습니다.
+   * 바이트로 보려면 `new Uint8ClampedArray(pixels.buffer)`를 rendering의 `device.textureAtlas.upload(region, {width, height, data})`에 넘기세요.
+   *
+   * view를 주지 않으면 전체 격자(pixels.length === w*h)를 씁니다. view = {x, y, w, h}(창 좌표, 정수)를 주면 그 사각형만
+   * view.w*view.h 크기의 pixels에 행 우선으로 씁니다. view가 격자 밖에 걸치면 밖의 칸은 background로 쓰며 오류가 아닙니다
+   * (월드 가장자리에서 카메라가 넘어가는 경우). view가 완전히 밖이어도 전부 background입니다. w,h가 음수거나 정수가 아니면 RangeError입니다.
+   *
+   * shade는 원래 길이(w*h)의 셀별 음영표입니다. 색은 절대 좌표(origin + 창 좌표)를 격자 크기로 감아 이 표를 찾으므로,
+   * shiftWindow로 창이 움직여도 같은 지형 셀은 같은 음영을 유지합니다(origin이 0이면 이전과 같은 결과).
+   */
+  static writeGridPixels(world, pixels, shade, background = GRID_BACKGROUND, view = null) {
+    const { w: W, h: H } = world;
+    if (shade.length !== W * H) {
+      throw new RangeError("shade의 길이는 w*h여야 합니다.");
+    }
+    const VX = view ? view.x : 0, VY = view ? view.y : 0, VW = view ? view.w : W, VH = view ? view.h : H;
+    if (![VX, VY, VW, VH].every(Number.isInteger) || VW < 0 || VH < 0) {
+      throw new RangeError("view는 정수 {x, y, w, h}이고 w, h는 0 이상이어야 합니다.");
+    }
+    if (pixels.length !== VW * VH) {
+      throw new RangeError(
+        view ? "pixels의 길이는 view.w*view.h여야 합니다." : "pixels와 shade의 길이는 w*h여야 합니다."
+      );
+    }
+    if (world.dirty) {
+      world._compile();
+    }
+    const { g: G, life: LIFE, PAL, FL } = world;
+    const X0 = Math.max(0, VX), X1 = Math.min(W, VX + VW);
+    for (let r = 0; r < VH; r++) {
+      const Y = VY + r, OUT = r * VW;
+      if (Y < 0 || Y >= H || X0 >= X1) {
+        pixels.fill(background, OUT, OUT + VW);
+        continue;
+      }
+      pixels.fill(background, OUT, OUT + (X0 - VX));
+      pixels.fill(background, OUT + (X1 - VX), OUT + VW);
+      const SY = ((world.originY + Y) % H + H) % H;
+      let sx = ((world.originX + X0) % W + W) % W;
+      for (let x = X0, i = Y * W + X0, o = OUT + (X0 - VX); x < X1; x++, i++, o++) {
+        const T = G[i], S = SY * W + sx;
+        pixels[o] = T ? PAL[T * 8 + (FL[T] ? LIFE[i] + S & 7 : shade[S])] : background;
+        if (++sx === W) {
+          sx = 0;
+        }
       }
     }
   }
-}
+};
+var CREATE_GRID_SHADE = Pixels.createGridShade;
+var WRITE_GRID_PIXELS = Pixels.writeGridPixels;
+var GRID_BACKGROUND = 255 << 24 | 26 << 16 | 22 << 8 | 20;
 
 // modules/pixel-physics/renderer.js
 var PixelRenderer = class {
@@ -3446,7 +3476,7 @@ var PixelRenderer = class {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.world = world;
-    this.sh = createGridShade(world.w * world.h);
+    this.sh = CREATE_GRID_SHADE(world.w * world.h);
     this.bg = GRID_BACKGROUND;
     this.setView(view);
   }
@@ -3469,7 +3499,7 @@ var PixelRenderer = class {
   }
   draw(drawBody, extra) {
     const W = this.world, V = this.view;
-    writeGridPixels(W, this.px, this.sh, this.bg, V);
+    WRITE_GRID_PIXELS(W, this.px, this.sh, this.bg, V);
     this.ctx.putImageData(this.img, 0, 0);
     const F = drawBody || this.drawBody;
     if (this.ov) {
@@ -3522,6 +3552,35 @@ var PixelRenderer = class {
 };
 
 // modules/deterministic/value-codec.js
+var ValueCodecRules = class {
+  static typedKindOf(value) {
+    if (!ArrayBuffer.isView(value)) {
+      return -1;
+    }
+    for (let i = 0; i < TYPED_KINDS.length; i++) {
+      if (value instanceof TYPED_KINDS[i][0]) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  /**
+   * 메모리 표현을 그대로 쓸 수 있는지 봅니다. 정수는 항상, 실수는 모두 유한하고 -0이 없을 때만(-0은 0으로 써야 함).
+   * 유한하지 않은 값은 false를 돌려 요소별 경로가 같은 오류를 내게 합니다.
+   */
+  static bulkTyped(value, kind) {
+    if (kind < FLOAT_KIND_START) {
+      return true;
+    }
+    for (let i = 0; i < value.length; i++) {
+      const ELEMENT = value[i];
+      if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
 var TYPED_KINDS = [
   [Int8Array, "getInt8", "setInt8", 1],
   [Int16Array, "getInt16", "setInt16", 2],
@@ -3534,45 +3593,65 @@ var TYPED_KINDS = [
 var FLOAT_KIND_START = 5;
 var SCRATCH_LIMIT = 8 * 1024 * 1024;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-function typedKindOf(value) {
-  if (!ArrayBuffer.isView(value)) {
-    return -1;
-  }
-  for (let i = 0; i < TYPED_KINDS.length; i++) {
-    if (value instanceof TYPED_KINDS[i][0]) {
-      return i;
-    }
-  }
-  return -1;
+function createValueCodec(...args) {
+  return new ValueCodec().open(...args);
 }
-function bulkTyped(value, kind) {
-  if (kind < FLOAT_KIND_START) {
-    return true;
-  }
-  for (let i = 0; i < value.length; i++) {
-    const ELEMENT = value[i];
-    if (!Number.isFinite(ELEMENT) || ELEMENT === 0 && 1 / ELEMENT < 0) {
-      return false;
+var ValueCodec = class {
+  #format;
+  #maxBytes;
+  #maxDepth;
+  #maxEntries;
+  #omitUndefined;
+  #encoder;
+  #decoder;
+  #textScratch;
+  #scratch;
+  #encoding;
+  #stringCache;
+  #cachedStringBytes;
+  open({
+    format = "binary",
+    maxBytes = 16 * 1024 * 1024,
+    maxDepth = 128,
+    maxEntries = 1e6,
+    omitUndefined = false
+  } = {}) {
+    this.#format = format;
+    this.#maxBytes = maxBytes;
+    this.#maxDepth = maxDepth;
+    this.#maxEntries = maxEntries;
+    this.#omitUndefined = omitUndefined;
+    if (!["binary", "json"].includes(this.#format)) {
+      throw new TypeError("Unknown codec format");
     }
+    if (typeof this.#omitUndefined !== "boolean") {
+      throw new TypeError("omitUndefined must be boolean");
+    }
+    for (const LIMIT of [this.#maxBytes, this.#maxDepth, this.#maxEntries]) {
+      if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
+        throw new RangeError("Invalid codec limit");
+      }
+    }
+    this.#encoder = new TextEncoder();
+    this.#decoder = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true
+    });
+    this.#textScratch = new Uint8Array(0);
+    this.#scratch = null;
+    this.#encoding = false;
+    this.#stringCache = /* @__PURE__ */ new Map();
+    this.#cachedStringBytes = 0;
+    return Object.freeze({
+      format: this.#format,
+      encode: this.#encode,
+      encodeInto: this.#encodeInto,
+      decode: this.#decode
+    });
   }
-  return true;
-}
-function createValueCodec({
-  format = "binary",
-  maxBytes = 16 * 1024 * 1024,
-  maxDepth = 128,
-  maxEntries = 1e6,
-  omitUndefined = false
-} = {}) {
-  if (!["binary", "json"].includes(format)) {
-    throw new TypeError("Unknown codec format");
-  }
-  if (typeof omitUndefined !== "boolean") {
-    throw new TypeError("omitUndefined must be boolean");
-  }
-  function keysOf(value) {
+  #keysOf(value) {
     const KEYS = Object.keys(value);
-    if (omitUndefined) {
+    if (this.#omitUndefined) {
       let kept = 0;
       for (let i = 0; i < KEYS.length; i++) {
         if (value[KEYS[i]] !== void 0) {
@@ -3588,33 +3667,25 @@ function createValueCodec({
     }
     return KEYS;
   }
-  for (const LIMIT of [maxBytes, maxDepth, maxEntries]) {
-    if (!Number.isSafeInteger(LIMIT) || LIMIT < 1) {
-      throw new RangeError("Invalid codec limit");
-    }
-  }
-  const ENCODER = new TextEncoder(), DECODER = new TextDecoder("utf-8", {
-    fatal: true,
-    ignoreBOM: true
-  });
-  let textScratch = new Uint8Array(0);
-  function decodeText(bytes) {
+  #decodeText(bytes) {
     if (typeof SharedArrayBuffer !== "function" || !(bytes.buffer instanceof SharedArrayBuffer)) {
-      return DECODER.decode(bytes);
+      return this.#decoder.decode(bytes);
     }
     if (bytes.byteLength > SCRATCH_LIMIT) {
-      return DECODER.decode(bytes.slice());
+      return this.#decoder.decode(bytes.slice());
     }
-    if (textScratch.length < bytes.byteLength) {
-      textScratch = new Uint8Array(Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, textScratch.length * 2)));
+    if (this.#textScratch.length < bytes.byteLength) {
+      this.#textScratch = new Uint8Array(
+        Math.min(SCRATCH_LIMIT, Math.max(bytes.byteLength, this.#textScratch.length * 2))
+      );
     }
-    textScratch.set(bytes);
-    return DECODER.decode(textScratch.subarray(0, bytes.byteLength));
+    this.#textScratch.set(bytes);
+    return this.#decoder.decode(this.#textScratch.subarray(0, bytes.byteLength));
   }
-  function normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
+  #normalize(value, depth = 0, seen = /* @__PURE__ */ new Set(), budget = {
     count: 0
   }) {
-    if (depth > maxDepth || ++budget.count > maxEntries) {
+    if (depth > this.#maxDepth || ++budget.count > this.#maxEntries) {
       throw new RangeError("Value codec budget exceeded");
     }
     if (value === null || typeof value === "boolean") {
@@ -3627,7 +3698,7 @@ function createValueCodec({
       return Object.is(value, -0) ? 0 : value;
     }
     if (typeof value === "string") {
-      if (DECODER.decode(ENCODER.encode(value)) !== value) {
+      if (this.#decoder.decode(this.#encoder.encode(value)) !== value) {
         throw new TypeError("Invalid Unicode string");
       }
       return value;
@@ -3637,22 +3708,22 @@ function createValueCodec({
     }
     seen.add(value);
     let result;
-    if (value instanceof Uint8Array || typedKindOf(value) >= 0) {
-      if (format === "json") {
+    if (value instanceof Uint8Array || ValueCodecRules.typedKindOf(value) >= 0) {
+      if (this.#format === "json") {
         throw new TypeError("JSON codec does not support byte values");
       }
       result = value;
     } else if (Array.isArray(value)) {
-      result = Array.from(value, (item) => normalize(item, depth + 1, seen, budget));
+      result = Array.from(value, (item) => this.#normalize(item, depth + 1, seen, budget));
     } else {
       if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
         throw new TypeError("Plain records required");
       }
       result = {};
-      for (const KEY of keysOf(value)) {
-        normalize(KEY, depth + 1, seen, budget);
+      for (const KEY of this.#keysOf(value)) {
+        this.#normalize(KEY, depth + 1, seen, budget);
         Object.defineProperty(result, KEY, {
-          value: normalize(value[KEY], depth + 1, seen, budget),
+          value: this.#normalize(value[KEY], depth + 1, seen, budget),
           enumerable: true,
           writable: true,
           configurable: true
@@ -3662,11 +3733,8 @@ function createValueCodec({
     seen.delete(value);
     return result;
   }
-  let scratch = null, encoding = false;
-  const STRING_CACHE = /* @__PURE__ */ new Map();
-  let cachedStringBytes = 0;
-  function stringBytes(value) {
-    let data = STRING_CACHE.get(value);
+  #stringBytes(value) {
+    let data = this.#stringCache.get(value);
     if (data) {
       return data;
     }
@@ -3681,51 +3749,52 @@ function createValueCodec({
         throw new TypeError("Invalid Unicode string");
       }
     }
-    data = ENCODER.encode(value);
-    if (data.length <= 256 && STRING_CACHE.size < 1024 && cachedStringBytes + data.length <= 131072) {
-      STRING_CACHE.set(value, data);
-      cachedStringBytes += data.length;
+    data = this.#encoder.encode(value);
+    if (data.length <= 256 && this.#stringCache.size < 1024 && this.#cachedStringBytes + data.length <= 131072) {
+      this.#stringCache.set(value, data);
+      this.#cachedStringBytes += data.length;
     }
     return data;
   }
-  function encode(value) {
-    return encodeTo(value, null);
-  }
-  function encodeInto(value, out) {
+  #encode = (value) => {
+    return this.#encodeTo(value, null);
+  };
+  #encodeInto = (value, out) => {
     if (!out || typeof out.reserve !== "function") {
       throw new TypeError("encodeInto requires a ByteBuffer");
     }
-    if (format === "json") {
-      return out.write(encodeTo(value, null));
+    if (this.#format === "json") {
+      return out.write(this.#encodeTo(value, null));
     }
-    return encodeTo(value, out);
-  }
-  function encodeTo(value, out) {
+    return this.#encodeTo(value, out);
+  };
+  #encodeTo = (value, out) => {
+    const OWNER = this;
     const OUT = out;
-    if (format === "json") {
-      const BYTES = ENCODER.encode(JSON.stringify(normalize(value)));
-      if (BYTES.length > maxBytes) {
+    if (this.#format === "json") {
+      const BYTES = this.#encoder.encode(JSON.stringify(this.#normalize(value)));
+      if (BYTES.length > this.#maxBytes) {
         throw new RangeError("Codec byte budget exceeded");
       }
       return BYTES;
     }
-    const NESTED = OUT ? true : encoding;
+    const NESTED = OUT ? true : this.#encoding;
     if (!OUT) {
-      encoding = true;
+      this.#encoding = true;
     }
-    let bytes = OUT ? OUT.bytes : !NESTED && scratch ? scratch : new Uint8Array(Math.min(1024, maxBytes));
+    let bytes = OUT ? OUT.bytes : !NESTED && this.#scratch ? this.#scratch : new Uint8Array(Math.min(1024, this.#maxBytes));
     const START = OUT ? OUT.length : 0;
     let offset = START;
     let view = new DataView(bytes.buffer);
     let entries = 0;
     const SEEN = /* @__PURE__ */ new Set(), STRINGS = /* @__PURE__ */ new Map();
     function reserve(size) {
-      if (offset - START + size > maxBytes) {
+      if (offset - START + size > OWNER.#maxBytes) {
         throw new RangeError("Codec byte budget exceeded");
       }
       if (offset + size > bytes.length) {
         const GROWN = Math.max(offset + size, bytes.length * 2);
-        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(maxBytes, GROWN));
+        const NEXT = new Uint8Array(OUT ? GROWN : Math.min(OWNER.#maxBytes, GROWN));
         NEXT.set(bytes);
         bytes = NEXT;
         view = new DataView(bytes.buffer);
@@ -3754,7 +3823,7 @@ function createValueCodec({
       byte(n);
     }
     function write(v, depth = 0) {
-      if (depth > maxDepth || ++entries > maxEntries) {
+      if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
         throw new RangeError("Value codec budget exceeded");
       }
       if (v === null) {
@@ -3784,7 +3853,7 @@ function createValueCodec({
         } else {
           STRINGS.set(v, STRINGS.size);
           byte(4);
-          raw(stringBytes(v));
+          raw(OWNER.#stringBytes(v));
         }
       } else {
         if (!v || typeof v !== "object" || SEEN.has(v)) {
@@ -3795,14 +3864,14 @@ function createValueCodec({
           raw(v);
           return;
         }
-        const KIND = typedKindOf(v);
+        const KIND = ValueCodecRules.typedKindOf(v);
         if (KIND >= 0) {
           const [, , SET, SIZE] = TYPED_KINDS[KIND];
           byte(10);
           byte(KIND);
           length(v.length);
           reserve(v.length * SIZE);
-          if (LITTLE_ENDIAN && bulkTyped(v, KIND)) {
+          if (LITTLE_ENDIAN && ValueCodecRules.bulkTyped(v, KIND)) {
             bytes.set(new Uint8Array(v.buffer, v.byteOffset, v.byteLength), offset);
             offset += v.byteLength;
             return;
@@ -3835,7 +3904,7 @@ function createValueCodec({
             throw new TypeError("Plain records required");
           }
           byte(6);
-          const KEYS = keysOf(v);
+          const KEYS = OWNER.#keysOf(v);
           length(KEYS.length);
           for (const KEY of KEYS) {
             write(KEY, depth + 1);
@@ -3858,19 +3927,20 @@ function createValueCodec({
       return bytes.slice(0, offset);
     } finally {
       if (!OUT && !NESTED) {
-        scratch = bytes.length <= SCRATCH_LIMIT ? bytes : null;
-        encoding = false;
+        this.#scratch = bytes.length <= SCRATCH_LIMIT ? bytes : null;
+        this.#encoding = false;
       }
     }
-  }
-  function decode2(input) {
+  };
+  #decode = (input) => {
+    const OWNER = this;
     const BYTES = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : null;
-    if (!BYTES || BYTES.length > maxBytes) {
+    if (!BYTES || BYTES.length > this.#maxBytes) {
       throw new RangeError("Invalid codec bytes");
     }
     let result;
-    if (format === "json") {
-      result = normalize(JSON.parse(decodeText(BYTES)));
+    if (this.#format === "json") {
+      result = this.#normalize(JSON.parse(this.#decodeText(BYTES)));
     } else {
       let need = function(n) {
         if (n > BYTES.length - offset) {
@@ -3891,7 +3961,7 @@ function createValueCodec({
         offset += N;
         return DATA;
       }, read = function(depth = 0) {
-        if (depth > maxDepth || ++entries > maxEntries) {
+        if (depth > OWNER.#maxDepth || ++entries > OWNER.#maxEntries) {
           throw new RangeError("Value codec budget exceeded");
         }
         const TAG = byte();
@@ -3940,7 +4010,7 @@ function createValueCodec({
           throw new TypeError("Invalid integer");
         }
         if (TAG === 4) {
-          const VALUE = decodeText(raw());
+          const VALUE = OWNER.#decodeText(raw());
           if (STRING_SET.has(VALUE)) {
             throw new TypeError("Noncanonical repeated string");
           }
@@ -3988,7 +4058,7 @@ function createValueCodec({
           throw new TypeError("Invalid codec tag");
         }
         const N = length();
-        if (N > maxEntries - entries) {
+        if (N > OWNER.#maxEntries - entries) {
           throw new RangeError("Value codec budget exceeded");
         }
         if (TAG === 5) {
@@ -4031,27 +4101,287 @@ function createValueCodec({
         throw new TypeError("Trailing codec bytes");
       }
     }
-    if (format === "json") {
-      const CANONICAL = encode(result);
+    if (this.#format === "json") {
+      const CANONICAL = this.#encode(result);
       if (CANONICAL.length !== BYTES.length || CANONICAL.some((v, i) => v !== BYTES[i])) {
         throw new TypeError("Noncanonical codec bytes");
       }
     }
     return result;
-  }
-  return Object.freeze({
-    format,
-    encode,
-    encodeInto,
-    decode: decode2
-  });
-}
+  };
+};
 var BINARY_CODEC = createValueCodec();
 var JSON_CODEC = createValueCodec({
   format: "json"
 });
 
 // modules/pixel-physics/snapshot.js
+var Snapshot = class _Snapshot {
+  /**
+   * 격자 바이트를 같은 값의 연속 구간(run)으로 줄입니다: 첫 바이트가 방식(0 원본, 1 run)이고, run은
+   * `[값][길이-1 (LEB128)]`의 반복입니다. 정지한 월드는 대부분 같은 값이 이어져 20~50배 줄고, 줄지 않으면 원본을 씁니다.
+   * 같은 입력은 항상 같은 바이트를 냅니다(탐욕적 최대 구간).
+   */
+  static encodeGrid(array) {
+    const LIMIT = array.length;
+    const OUT = new Uint8Array(LIMIT + 1);
+    OUT[0] = RUNS;
+    let used = 1;
+    for (let i = 0; i < LIMIT; ) {
+      const VALUE = array[i];
+      let end = i + 1;
+      while (end < LIMIT && array[end] === VALUE) {
+        end++;
+      }
+      let rest = end - i - 1;
+      if (used + 2 > LIMIT) {
+        used = LIMIT + 1;
+        break;
+      }
+      OUT[used++] = VALUE;
+      while (rest >= 128) {
+        if (used + 1 > LIMIT) {
+          used = LIMIT + 1;
+          break;
+        }
+        OUT[used++] = rest % 128 + 128;
+        rest = Math.floor(rest / 128);
+      }
+      if (used > LIMIT) {
+        break;
+      }
+      OUT[used++] = rest;
+      i = end;
+    }
+    if (used <= LIMIT) {
+      return OUT.slice(0, used);
+    }
+    const RAW_OUT = new Uint8Array(LIMIT + 1);
+    RAW_OUT[0] = RAW;
+    RAW_OUT.set(array, 1);
+    return RAW_OUT;
+  }
+  /** encodeGrid의 역변환. 길이·구간·정규성(인접 구간의 값이 달라야 함)을 모두 검사합니다. */
+  static decodeGrid(data, length) {
+    if (!(data instanceof Uint8Array) || data.length < 1) {
+      throw new RangeError("격자 형식이 잘못됐습니다.");
+    }
+    if (data[0] === RAW) {
+      if (data.length !== length + 1) {
+        throw new RangeError("격자 길이가 다릅니다.");
+      }
+      return data.slice(1);
+    }
+    if (data[0] !== RUNS) {
+      throw new RangeError("알 수 없는 격자 방식입니다.");
+    }
+    const OUT = new Uint8Array(length);
+    let at = 0, previous = -1;
+    for (let i = 1; i < data.length; ) {
+      const VALUE = data[i++];
+      let run = 0, scale = 1, part;
+      do {
+        if (i >= data.length || scale > 2 ** 28) {
+          throw new RangeError("격자 구간이 잘렸습니다.");
+        }
+        part = data[i++];
+        run += (part & 127) * scale;
+        scale *= 128;
+      } while (part >= 128);
+      if (VALUE === previous || part === 0 && scale > 128 || at + run + 1 > length) {
+        throw new RangeError("격자 구간이 비정규이거나 범위를 넘습니다.");
+      }
+      OUT.fill(VALUE, at, at + run + 1);
+      at += run + 1;
+      previous = VALUE;
+    }
+    if (at !== length) {
+      throw new RangeError("격자 길이가 다릅니다.");
+    }
+    return OUT;
+  }
+  static ref(o) {
+    if (o === null || o === void 0) {
+      return null;
+    }
+    if (o instanceof Body) {
+      if (o.eid === void 0) {
+        throw new Error("eid가 없는 엔티티입니다. world.bodies.push 대신 world.addEntity를 사용하세요.");
+      }
+      return "e" + o.eid;
+    }
+    if (o.body && o.desc && typeof o.id === "number") {
+      return "h" + o.id;
+    }
+    if (typeof o.id === "number" && "stiff" in o) {
+      return "j" + o.id;
+    }
+    throw new Error("snapshot이 알 수 없는 객체를 참조합니다.");
+  }
+  static packCells(cells) {
+    const OUT = new Int32Array(cells.length * 3);
+    cells.forEach((c, i) => {
+      OUT[i * 3] = c.x;
+      OUT[i * 3 + 1] = c.y;
+      OUT[i * 3 + 2] = c.t;
+    });
+    return OUT;
+  }
+  static unpackCells(flat) {
+    const OUT = [];
+    for (let i = 0; i < flat.length; i += 3) {
+      OUT.push({ x: flat[i], y: flat[i + 1], t: flat[i + 2] });
+    }
+    return OUT;
+  }
+  /** 월드 전체 상태를 새 바이트로 만듭니다(수동 저장 등 보관용). 엔티티는 world.addEntity로 등록돼 있어야 합니다. */
+  static savePixelWorld(world) {
+    return CODEC.encode(_Snapshot.snapshotValue(world));
+  }
+  /** savePixelWorld와 같은 바이트를 ByteBuffer `out` 끝에 씁니다. rollback 어댑터의 `saveInto`에 연결합니다. */
+  static savePixelWorldInto(world, out) {
+    return CODEC.encodeInto(_Snapshot.snapshotValue(world), out);
+  }
+  static snapshotValue(world) {
+    const S = world.snapshot(false);
+    const OUT = {
+      ...S,
+      entRefs: S.entRefs.map(_Snapshot.ref),
+      proj: S.proj.map((p) => ({ ...p, src: _Snapshot.ref(p.src) }))
+    };
+    for (const KEY of GRID_KEYS) {
+      OUT[KEY] = _Snapshot.encodeGrid(S[KEY]);
+    }
+    OUT.ents = S.ents.map((e) => ({ ...e, _ride: _Snapshot.ref(e._ride) }));
+    if (S.bridge) {
+      OUT.bridge = {
+        ...S.bridge,
+        bs: S.bridge.bs.map((r) => ({
+          ...r,
+          h: _Snapshot.ref(r.h),
+          cells: r.cells && _Snapshot.packCells(r.cells)
+        })),
+        js: S.bridge.js.map((r) => ({
+          ...r,
+          j: _Snapshot.ref(r.j),
+          a: _Snapshot.ref(r.a),
+          b: _Snapshot.ref(r.b)
+        }))
+      };
+    }
+    return OUT;
+  }
+  static decode(world, bytes) {
+    const V = CODEC.decode(bytes);
+    for (const KEY of GRID_KEYS) {
+      V[KEY] = _Snapshot.decodeGrid(V[KEY], world[KEY].length);
+    }
+    if (!Number.isFinite(V.originX) || !Number.isFinite(V.originY)) {
+      throw new RangeError(
+        "창 원점(originX, originY)이 없는 snapshot입니다. v0.15.0 이전 SDK에서 만든 바이트입니다."
+      );
+    }
+    if (Boolean(V.bridge) !== Boolean(world.bridge)) {
+      throw new RangeError("강체 브리지 유무가 다른 snapshot입니다.");
+    }
+    return V;
+  }
+  /** 현재 월드를 바꾸지 않고 바이트가 이 월드에 불러올 수 있는 형태인지 확인합니다. */
+  static validatePixelWorld(world, bytes) {
+    try {
+      _Snapshot.decode(world, bytes);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * 바이트에서 월드 상태를 복원합니다. 살아 있는 엔티티·핸들·조인트는 식별자로 찾아 그대로 재사용하고,
+   * 없는 엔티티는 createBody(eid, state)가 만든 Body를 씁니다(형상·콜백은 게임이 소유).
+   */
+  static loadPixelWorld(world, bytes, { createBody } = {}) {
+    const V = _Snapshot.decode(world, bytes);
+    const ENTITIES = new Map(world.bodies.map((b) => [b.eid, b]));
+    const ENTITY = (id, state) => {
+      let b = ENTITIES.get(id);
+      if (!b) {
+        if (typeof createBody !== "function") {
+          throw new Error(`엔티티 e${id}가 없습니다. createBody(eid, state)를 전달하세요.`);
+        }
+        b = createBody(id, state);
+        if (!(b instanceof Body)) {
+          throw new TypeError("createBody는 Body를 반환해야 합니다.");
+        }
+        b.eid = id;
+        ENTITIES.set(id, b);
+      }
+      return b;
+    };
+    const HANDLES = new Map((world.bridge?.bodies ?? []).map((h) => [h.id, h]));
+    const JOINTS = new Map((world.bridge?.joints ?? []).map((j) => [j.id, j]));
+    const HANDLE = (id, rec) => {
+      let h = HANDLES.get(id);
+      if (!h) {
+        h = {
+          id,
+          desc: rec?.desc,
+          x: 0,
+          y: 0,
+          angle: 0,
+          w: 0,
+          h: 0,
+          mass: 0,
+          area: 0,
+          vx: 0,
+          vy: 0,
+          av: 0,
+          data: {},
+          pins: [],
+          _cons: []
+        };
+        HANDLES.set(id, h);
+      }
+      return h;
+    };
+    const RESOLVE = (r) => {
+      if (r === null || r === void 0) {
+        return null;
+      }
+      const ID = Number(r.slice(1));
+      if (r[0] === "e") {
+        return ENTITIES.get(ID) ?? ENTITY(ID, V.ents[V.entRefs.indexOf(r)]);
+      }
+      if (r[0] === "h") {
+        return HANDLES.get(ID) ?? HANDLE(ID);
+      }
+      return JOINTS.get(ID);
+    };
+    const S = { ...V };
+    S.entRefs = V.entRefs.map((r, i) => ENTITY(Number(r.slice(1)), V.ents[i]));
+    if (V.bridge) {
+      const BRIDGE = V.bridge;
+      BRIDGE.bs.forEach((r) => HANDLE(Number(r.h.slice(1)), r));
+      BRIDGE.js.forEach((r) => {
+        const ID = Number(r.j.slice(1));
+        if (!JOINTS.has(ID)) {
+          JOINTS.set(ID, { id: ID, a: null, b: null, c: null });
+        }
+      });
+      S.bridge = {
+        ...BRIDGE,
+        bs: BRIDGE.bs.map((r) => ({ ...r, h: RESOLVE(r.h), cells: r.cells && _Snapshot.unpackCells(r.cells) })),
+        js: BRIDGE.js.map((r) => ({ ...r, j: RESOLVE(r.j), a: RESOLVE(r.a), b: RESOLVE(r.b) }))
+      };
+    }
+    S.proj = V.proj.map((p) => ({ ...p, src: p.src ? RESOLVE(p.src) : void 0 }));
+    S.ents = V.ents.map((e) => ({ ...e, _ride: RESOLVE(e._ride) }));
+    world.restore(S);
+  }
+};
+var SAVE_PIXEL_WORLD = Snapshot.savePixelWorld;
+var SAVE_PIXEL_WORLD_INTO = Snapshot.savePixelWorldInto;
+var VALIDATE_PIXEL_WORLD = Snapshot.validatePixelWorld;
+var LOAD_PIXEL_WORLD = Snapshot.loadPixelWorld;
 var CODEC = createValueCodec({
   format: "binary",
   maxBytes: 64 << 20,
@@ -4062,240 +4392,6 @@ var CODEC = createValueCodec({
 var GRID_KEYS = ["g", "life", "u", "awake", "reac"];
 var RAW = 0;
 var RUNS = 1;
-function encodeGrid(array) {
-  const LIMIT = array.length;
-  const OUT = new Uint8Array(LIMIT + 1);
-  OUT[0] = RUNS;
-  let used = 1;
-  for (let i = 0; i < LIMIT; ) {
-    const VALUE = array[i];
-    let end = i + 1;
-    while (end < LIMIT && array[end] === VALUE) {
-      end++;
-    }
-    let rest = end - i - 1;
-    if (used + 2 > LIMIT) {
-      used = LIMIT + 1;
-      break;
-    }
-    OUT[used++] = VALUE;
-    while (rest >= 128) {
-      if (used + 1 > LIMIT) {
-        used = LIMIT + 1;
-        break;
-      }
-      OUT[used++] = rest % 128 + 128;
-      rest = Math.floor(rest / 128);
-    }
-    if (used > LIMIT) {
-      break;
-    }
-    OUT[used++] = rest;
-    i = end;
-  }
-  if (used <= LIMIT) {
-    return OUT.slice(0, used);
-  }
-  const RAW_OUT = new Uint8Array(LIMIT + 1);
-  RAW_OUT[0] = RAW;
-  RAW_OUT.set(array, 1);
-  return RAW_OUT;
-}
-function decodeGrid(data, length) {
-  if (!(data instanceof Uint8Array) || data.length < 1) {
-    throw new RangeError("격자 형식이 잘못됐습니다.");
-  }
-  if (data[0] === RAW) {
-    if (data.length !== length + 1) {
-      throw new RangeError("격자 길이가 다릅니다.");
-    }
-    return data.slice(1);
-  }
-  if (data[0] !== RUNS) {
-    throw new RangeError("알 수 없는 격자 방식입니다.");
-  }
-  const OUT = new Uint8Array(length);
-  let at = 0, previous = -1;
-  for (let i = 1; i < data.length; ) {
-    const VALUE = data[i++];
-    let run = 0, scale = 1, part;
-    do {
-      if (i >= data.length || scale > 2 ** 28) {
-        throw new RangeError("격자 구간이 잘렸습니다.");
-      }
-      part = data[i++];
-      run += (part & 127) * scale;
-      scale *= 128;
-    } while (part >= 128);
-    if (VALUE === previous || part === 0 && scale > 128 || at + run + 1 > length) {
-      throw new RangeError("격자 구간이 비정규이거나 범위를 넘습니다.");
-    }
-    OUT.fill(VALUE, at, at + run + 1);
-    at += run + 1;
-    previous = VALUE;
-  }
-  if (at !== length) {
-    throw new RangeError("격자 길이가 다릅니다.");
-  }
-  return OUT;
-}
-function ref(o) {
-  if (o === null || o === void 0) {
-    return null;
-  }
-  if (o instanceof Body) {
-    if (o.eid === void 0) {
-      throw new Error("eid가 없는 엔티티입니다. world.bodies.push 대신 world.addEntity를 사용하세요.");
-    }
-    return "e" + o.eid;
-  }
-  if (o.body && o.desc && typeof o.id === "number") {
-    return "h" + o.id;
-  }
-  if (typeof o.id === "number" && "stiff" in o) {
-    return "j" + o.id;
-  }
-  throw new Error("snapshot이 알 수 없는 객체를 참조합니다.");
-}
-function packCells(cells) {
-  const OUT = new Int32Array(cells.length * 3);
-  cells.forEach((c, i) => {
-    OUT[i * 3] = c.x;
-    OUT[i * 3 + 1] = c.y;
-    OUT[i * 3 + 2] = c.t;
-  });
-  return OUT;
-}
-function unpackCells(flat) {
-  const OUT = [];
-  for (let i = 0; i < flat.length; i += 3) {
-    OUT.push({ x: flat[i], y: flat[i + 1], t: flat[i + 2] });
-  }
-  return OUT;
-}
-function savePixelWorld(world) {
-  return CODEC.encode(snapshotValue(world));
-}
-function savePixelWorldInto(world, out) {
-  return CODEC.encodeInto(snapshotValue(world), out);
-}
-function snapshotValue(world) {
-  const S = world.snapshot(false);
-  const OUT = { ...S, entRefs: S.entRefs.map(ref), proj: S.proj.map((p) => ({ ...p, src: ref(p.src) })) };
-  for (const KEY of GRID_KEYS) {
-    OUT[KEY] = encodeGrid(S[KEY]);
-  }
-  OUT.ents = S.ents.map((e) => ({ ...e, _ride: ref(e._ride) }));
-  if (S.bridge) {
-    OUT.bridge = {
-      ...S.bridge,
-      bs: S.bridge.bs.map((r) => ({ ...r, h: ref(r.h), cells: r.cells && packCells(r.cells) })),
-      js: S.bridge.js.map((r) => ({ ...r, j: ref(r.j), a: ref(r.a), b: ref(r.b) }))
-    };
-  }
-  return OUT;
-}
-function decode(world, bytes) {
-  const V = CODEC.decode(bytes);
-  for (const KEY of GRID_KEYS) {
-    V[KEY] = decodeGrid(V[KEY], world[KEY].length);
-  }
-  if (!Number.isFinite(V.originX) || !Number.isFinite(V.originY)) {
-    throw new RangeError(
-      "창 원점(originX, originY)이 없는 snapshot입니다. v0.15.0 이전 SDK에서 만든 바이트입니다."
-    );
-  }
-  if (Boolean(V.bridge) !== Boolean(world.bridge)) {
-    throw new RangeError("강체 브리지 유무가 다른 snapshot입니다.");
-  }
-  return V;
-}
-function validatePixelWorld(world, bytes) {
-  try {
-    decode(world, bytes);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function loadPixelWorld(world, bytes, { createBody } = {}) {
-  const V = decode(world, bytes);
-  const ENTITIES = new Map(world.bodies.map((b) => [b.eid, b]));
-  const ENTITY = (id, state) => {
-    let b = ENTITIES.get(id);
-    if (!b) {
-      if (typeof createBody !== "function") {
-        throw new Error(`엔티티 e${id}가 없습니다. createBody(eid, state)를 전달하세요.`);
-      }
-      b = createBody(id, state);
-      if (!(b instanceof Body)) {
-        throw new TypeError("createBody는 Body를 반환해야 합니다.");
-      }
-      b.eid = id;
-      ENTITIES.set(id, b);
-    }
-    return b;
-  };
-  const HANDLES = new Map((world.bridge?.bodies ?? []).map((h) => [h.id, h]));
-  const JOINTS = new Map((world.bridge?.joints ?? []).map((j) => [j.id, j]));
-  const HANDLE = (id, rec) => {
-    let h = HANDLES.get(id);
-    if (!h) {
-      h = {
-        id,
-        desc: rec?.desc,
-        x: 0,
-        y: 0,
-        angle: 0,
-        w: 0,
-        h: 0,
-        mass: 0,
-        area: 0,
-        vx: 0,
-        vy: 0,
-        av: 0,
-        data: {},
-        pins: [],
-        _cons: []
-      };
-      HANDLES.set(id, h);
-    }
-    return h;
-  };
-  const RESOLVE = (r) => {
-    if (r === null || r === void 0) {
-      return null;
-    }
-    const ID = Number(r.slice(1));
-    if (r[0] === "e") {
-      return ENTITIES.get(ID) ?? ENTITY(ID, V.ents[V.entRefs.indexOf(r)]);
-    }
-    if (r[0] === "h") {
-      return HANDLES.get(ID) ?? HANDLE(ID);
-    }
-    return JOINTS.get(ID);
-  };
-  const S = { ...V };
-  S.entRefs = V.entRefs.map((r, i) => ENTITY(Number(r.slice(1)), V.ents[i]));
-  if (V.bridge) {
-    const BRIDGE = V.bridge;
-    BRIDGE.bs.forEach((r) => HANDLE(Number(r.h.slice(1)), r));
-    BRIDGE.js.forEach((r) => {
-      const ID = Number(r.j.slice(1));
-      if (!JOINTS.has(ID)) {
-        JOINTS.set(ID, { id: ID, a: null, b: null, c: null });
-      }
-    });
-    S.bridge = {
-      ...BRIDGE,
-      bs: BRIDGE.bs.map((r) => ({ ...r, h: RESOLVE(r.h), cells: r.cells && unpackCells(r.cells) })),
-      js: BRIDGE.js.map((r) => ({ ...r, j: RESOLVE(r.j), a: RESOLVE(r.a), b: RESOLVE(r.b) }))
-    };
-  }
-  S.proj = V.proj.map((p) => ({ ...p, src: p.src ? RESOLVE(p.src) : void 0 }));
-  S.ents = V.ents.map((e) => ({ ...e, _ride: RESOLVE(e._ride) }));
-  world.restore(S);
-}
 export {
   Body,
   GRID_BACKGROUND,
@@ -4303,13 +4399,13 @@ export {
   PhysicsBridge,
   PixelRenderer,
   PixelWorld,
-  createGridShade,
-  hashCell,
+  CREATE_GRID_SHADE as createGridShade,
+  HASH_CELL as hashCell,
   HYP as hyp,
-  loadPixelWorld,
+  LOAD_PIXEL_WORLD as loadPixelWorld,
   NOW as now,
-  savePixelWorld,
-  savePixelWorldInto,
-  validatePixelWorld,
-  writeGridPixels
+  SAVE_PIXEL_WORLD as savePixelWorld,
+  SAVE_PIXEL_WORLD_INTO as savePixelWorldInto,
+  VALIDATE_PIXEL_WORLD as validatePixelWorld,
+  WRITE_GRID_PIXELS as writeGridPixels
 };

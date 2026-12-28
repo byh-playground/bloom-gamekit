@@ -1,19 +1,46 @@
 // modules/navigation/navigation.js
-function createNavigation({ window: host = globalThis.window, normalize = (route) => route } = {}) {
-  if (!host?.history || typeof normalize !== "function") {
-    throw new TypeError("navigation host/normalize");
+function createNavigation(...args) {
+  return new Navigation().open(...args);
+}
+var Navigation = class {
+  #host;
+  #normalize;
+  #subscribers;
+  #disposed;
+  #revision;
+  #current;
+  open({ window: host = globalThis.window, normalize = (route) => route } = {}) {
+    this.#host = host;
+    this.#normalize = normalize;
+    if (!this.#host?.history || typeof this.#normalize !== "function") {
+      throw new TypeError("navigation host/normalize");
+    }
+    this.#subscribers = /* @__PURE__ */ new Set();
+    this.#disposed = false;
+    this.#revision = 0;
+    this.#current = this.#read();
+    this.#write(this.#current, true);
+    this.#host.addEventListener("popstate", this.#restore);
+    this.#host.addEventListener("hashchange", this.#restore);
+    return {
+      navigate: this.#navigate,
+      replace: this.#replace,
+      back: this.#back,
+      snapshot: this.#snapshot,
+      subscribe: this.#subscribe,
+      dispose: this.#dispose
+    };
   }
-  const SUBSCRIBERS = /* @__PURE__ */ new Set();
-  let disposed = false;
-  let revision = 0;
-  const COPY = (route) => ({
-    screen: route.screen,
-    item: route.item,
-    query: new URLSearchParams(route.query)
-  });
-  const CANONICAL = (route) => {
-    const VALUE = normalize(
-      COPY({
+  #copy(route) {
+    return {
+      screen: route.screen,
+      item: route.item,
+      query: new URLSearchParams(route.query)
+    };
+  }
+  #canonical(route) {
+    const VALUE = (0, this.#normalize)(
+      this.#copy({
         screen: route.screen || "main",
         item: route.item ?? null,
         query: route.query
@@ -24,10 +51,12 @@ function createNavigation({ window: host = globalThis.window, normalize = (route
       item: VALUE.item == null ? null : String(VALUE.item),
       query: new URLSearchParams(VALUE.screen === "main" ? "" : VALUE.query)
     };
-  };
-  const HASH = (route) => route.screen === "main" ? "" : "#/" + encodeURIComponent(route.screen) + (route.item ? "/" + encodeURIComponent(route.item) : "") + (route.query.size ? "?" + route.query : "");
-  const READ = () => {
-    const RAW = host.location.hash.replace(/^#\/?/, ""), SEPARATOR = RAW.indexOf("?");
+  }
+  #hash(route) {
+    return route.screen === "main" ? "" : "#/" + encodeURIComponent(route.screen) + (route.item ? "/" + encodeURIComponent(route.item) : "") + (route.query.size ? "?" + route.query : "");
+  }
+  #read() {
+    const RAW = this.#host.location.hash.replace(/^#\/?/, ""), SEPARATOR = RAW.indexOf("?");
     const PATH = SEPARATOR < 0 ? RAW : RAW.slice(0, SEPARATOR);
     const PARTS = PATH.split("/").map((part) => {
       try {
@@ -36,94 +65,88 @@ function createNavigation({ window: host = globalThis.window, normalize = (route
         return "";
       }
     });
-    return CANONICAL({
+    return this.#canonical({
       screen: PARTS[0],
       item: PARTS[1],
       query: SEPARATOR < 0 ? "" : RAW.slice(SEPARATOR + 1)
     });
-  };
-  function write(route, replace) {
-    const URL_LOCAL = new URL(host.location.href);
-    URL_LOCAL.hash = HASH(route);
-    if (URL_LOCAL.href !== host.location.href) {
-      host.history[replace ? "replaceState" : "pushState"](host.history.state, "", URL_LOCAL);
+  }
+  #write(route, replace) {
+    const URL_LOCAL = new URL(this.#host.location.href);
+    URL_LOCAL.hash = this.#hash(route);
+    if (URL_LOCAL.href !== this.#host.location.href) {
+      this.#host.history[replace ? "replaceState" : "pushState"](this.#host.history.state, "", URL_LOCAL);
     }
   }
-  let current = READ();
-  write(current, true);
-  function publish(next, source, force = false) {
-    if (disposed || !force && HASH(next) === HASH(current)) {
+  #publish(next, source, force = false) {
+    if (this.#disposed || !force && this.#hash(next) === this.#hash(this.#current)) {
       return;
     }
-    const PREVIOUS = current, TOKEN = ++revision;
-    current = next;
-    for (const LISTENER of [...SUBSCRIBERS]) {
-      if (disposed || TOKEN !== revision) {
+    const PREVIOUS = this.#current, TOKEN = ++this.#revision;
+    this.#current = next;
+    for (const LISTENER of [...this.#subscribers]) {
+      if (this.#disposed || TOKEN !== this.#revision) {
         break;
       }
-      if (SUBSCRIBERS.has(LISTENER)) {
-        LISTENER(COPY(next), {
-          previous: COPY(PREVIOUS),
+      if (this.#subscribers.has(LISTENER)) {
+        LISTENER(this.#copy(next), {
+          previous: this.#copy(PREVIOUS),
           source
         });
       }
     }
   }
-  function move(route, replace, { force = false } = {}) {
-    if (disposed) {
+  #move(route, replace, { force = false } = {}) {
+    if (this.#disposed) {
       return;
     }
-    const NEXT = CANONICAL(route);
-    write(NEXT, replace);
-    publish(NEXT, replace ? "replace" : "navigate", force);
+    const NEXT = this.#canonical(route);
+    this.#write(NEXT, replace);
+    this.#publish(NEXT, replace ? "replace" : "navigate", force);
   }
-  const RESTORE = () => {
-    if (disposed) {
+  #restore = () => {
+    if (this.#disposed) {
       return;
     }
-    const NEXT = READ();
-    write(NEXT, true);
-    publish(NEXT, "history");
+    const NEXT = this.#read();
+    this.#write(NEXT, true);
+    this.#publish(NEXT, "history");
   };
-  host.addEventListener("popstate", RESTORE);
-  host.addEventListener("hashchange", RESTORE);
-  return {
-    navigate: (route, options) => move(route, false, options),
-    replace: (route, options) => move(route, true, options),
-    back() {
-      if (!disposed) {
-        host.history.back();
-      }
-    },
-    snapshot: () => COPY(current),
-    subscribe(listener, { immediate = false } = {}) {
-      if (typeof listener !== "function") {
-        throw new TypeError("navigation listener");
-      }
-      if (disposed) {
-        return () => {
-        };
-      }
-      SUBSCRIBERS.add(listener);
-      if (immediate) {
-        listener(COPY(current), {
-          previous: null,
-          source: "initial"
-        });
-      }
-      return () => SUBSCRIBERS.delete(listener);
-    },
-    dispose() {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      host.removeEventListener("popstate", RESTORE);
-      host.removeEventListener("hashchange", RESTORE);
-      SUBSCRIBERS.clear();
+  #navigate = (route, options) => this.#move(route, false, options);
+  #replace = (route, options) => this.#move(route, true, options);
+  #back = () => {
+    if (!this.#disposed) {
+      this.#host.history.back();
     }
   };
-}
+  #snapshot = () => this.#copy(this.#current);
+  #subscribe = (listener, { immediate = false } = {}) => {
+    if (typeof listener !== "function") {
+      throw new TypeError("navigation listener");
+    }
+    if (this.#disposed) {
+      return () => {
+      };
+    }
+    this.#subscribers.add(listener);
+    if (immediate) {
+      listener(this.#copy(this.#current), {
+        previous: null,
+        source: "initial"
+      });
+    }
+    return () => this.#subscribers.delete(listener);
+  };
+  #dispose = () => {
+    if (this.#disposed) {
+      return;
+    }
+    this.#disposed = true;
+    this.#host.removeEventListener("popstate", this.#restore);
+    this.#host.removeEventListener("hashchange", this.#restore);
+    this.#subscribers.clear();
+  };
+};
 export {
   createNavigation
 };

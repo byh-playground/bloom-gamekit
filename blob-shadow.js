@@ -1,68 +1,137 @@
 // modules/blob-shadow/index.js
-var FINITE = (n, name) => {
-  if (!Number.isFinite(n)) {
-    throw new TypeError(`${name} must be finite`);
+var BlobShadow = class _BlobShadow {
+  static finite(n, name) {
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return n;
   }
-  return n;
-};
-var NON_NEGATIVE = (n, name) => {
-  FINITE(n, name);
-  if (n < 0) {
-    throw new RangeError(`${name} must be non-negative`);
+  static nonNegative(n, name) {
+    _BlobShadow.finite(n, name);
+    if (n < 0) {
+      throw new RangeError(`${name} must be non-negative`);
+    }
+    return n;
   }
-  return n;
-};
-var CLAMP = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
-var COLOR = (value, name) => {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
-    throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+  static clamp(n, lo, hi) {
+    return Math.min(hi, Math.max(lo, n));
   }
-  return value;
+  static color(value, name) {
+    if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
+      throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+    }
+    return value;
+  }
+  /**
+   * 액터 표시 포즈를 접지 그림자 타원으로 바꾼다. 무상태·할당 없음(out 재사용 시).
+   *
+   * 높이 감쇠 규칙 (되돌리기 비싼 기본값이라 여기 고정한다):
+   *   fade = 1 / (1 + height / heightScale)
+   *   alpha = baseAlpha * fade            (height=heightScale에서 절반)
+   *   반경 배율 = 1 + maxGrowth * (1-fade) (유계 성장, 무한히 퍼지지 않음)
+   *   softness = baseSoftness + softnessGain * (1-fade) (높을수록 경계가 흐려짐)
+   *   중심 오프셋 = 광원 반대 방향(lightX, lightY) * height * lightOffset
+   * heightScale 기본값은 radius*2.2라 액터 크기에 비례한다. 단위는 전부 게임
+   * 단위(예제는 px)이며 x·y는 지면 접지점(발밑)이다. height는 그 위로 뜬
+   * 높이로, 점프·비행·낙하 표시 포즈에서 게임이 계산해 넘긴다.
+   *
+   * out: { x, y, radiusX, radiusY, alpha, softness, visible }
+   * softness는 반경 중 알파가 떨어지는 비율(0=딱딱한 경계, 1=중심부터 페이드).
+   */
+  static blobShadowInto({
+    x,
+    y,
+    height = 0,
+    radius,
+    radiusY = null,
+    squash = 0.42,
+    alpha = 0.44,
+    softness = 0.55,
+    heightScale = null,
+    maxGrowth = 0.9,
+    softnessGain = 0.35,
+    lightX = 0,
+    lightY = 0,
+    lightOffset = 0.35
+  } = {}, out = {}) {
+    _BlobShadow.finite(x, "x");
+    _BlobShadow.finite(y, "y");
+    _BlobShadow.nonNegative(height, "height");
+    if (!(radius > 0) || !Number.isFinite(radius)) {
+      throw new RangeError("radius must be positive");
+    }
+    const BASE_RADIUS_Y = radiusY === null ? radius * _BlobShadow.nonNegative(squash, "squash") : _BlobShadow.nonNegative(radiusY, "radiusY");
+    const SCALE = heightScale === null ? radius * 2.2 : heightScale;
+    if (!(SCALE > 0) || !Number.isFinite(SCALE)) {
+      throw new RangeError("heightScale must be positive");
+    }
+    _BlobShadow.nonNegative(maxGrowth, "maxGrowth");
+    _BlobShadow.nonNegative(softnessGain, "softnessGain");
+    _BlobShadow.finite(lightX, "lightX");
+    _BlobShadow.finite(lightY, "lightY");
+    _BlobShadow.nonNegative(lightOffset, "lightOffset");
+    const FADE = 1 / (1 + height / SCALE);
+    const GROWTH = 1 + maxGrowth * (1 - FADE);
+    out.x = x + lightX * height * lightOffset;
+    out.y = y + lightY * height * lightOffset;
+    out.radiusX = radius * GROWTH;
+    out.radiusY = BASE_RADIUS_Y * GROWTH;
+    out.alpha = _BlobShadow.clamp(_BlobShadow.finite(alpha, "alpha"), 0, 1) * FADE;
+    out.softness = _BlobShadow.clamp(
+      _BlobShadow.clamp(_BlobShadow.finite(softness, "softness"), 0, 1) + softnessGain * (1 - FADE),
+      0,
+      1
+    );
+    out.visible = out.alpha >= MIN_VISIBLE_ALPHA && out.radiusX > 0 && out.radiusY > 0;
+    return out;
+  }
+  /**
+   * Canvas2D 페인터. shadow는 blobShadowInto 결과, rgb는 sRGB 0..255 삼중값이다.
+   * 현재 변환(카메라)을 그대로 받으므로 게임이 쓰는 좌표계에서 호출한다.
+   * 보이지 않는 그림자는 아무것도 그리지 않는다.
+   */
+  static drawBlobShadow2D(context, shadow, { rgb = [16, 18, 38] } = {}) {
+    if (!context?.createRadialGradient || !context?.save) {
+      throw new TypeError("A CanvasRenderingContext2D is required");
+    }
+    if (!shadow?.visible) {
+      return false;
+    }
+    if (!Array.isArray(rgb) || rgb.length !== 3 || !rgb.every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) {
+      throw new TypeError("rgb must be [r, g, b] in 0..255");
+    }
+    const SOFT_KEY = Math.round(_BlobShadow.clamp(shadow.softness, 0, 1) * 32);
+    const COLOR_KEY = `${rgb[0]},${rgb[1]},${rgb[2]}`;
+    let perContext = GRADIENT_CACHE.get(context);
+    if (!perContext) {
+      perContext = /* @__PURE__ */ new Map();
+      GRADIENT_CACHE.set(context, perContext);
+    }
+    const KEY = `${COLOR_KEY}/${SOFT_KEY}`;
+    let gradient = perContext.get(KEY);
+    if (!gradient) {
+      const SOFT = SOFT_KEY / 32;
+      gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+      gradient.addColorStop(0, `rgba(${COLOR_KEY},1)`);
+      gradient.addColorStop(Math.max(0, 1 - SOFT), `rgba(${COLOR_KEY},0.82)`);
+      gradient.addColorStop(1, `rgba(${COLOR_KEY},0)`);
+      perContext.set(KEY, gradient);
+    }
+    context.save();
+    context.translate(shadow.x, shadow.y);
+    context.scale(shadow.radiusX, shadow.radiusY);
+    context.globalAlpha = _BlobShadow.clamp(shadow.alpha, 0, 1);
+    context.fillStyle = gradient;
+    context.beginPath();
+    context.arc(0, 0, 1, 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+    return true;
+  }
 };
+var BLOB_SHADOW_INTO = BlobShadow.blobShadowInto;
+var DRAW_BLOB_SHADOW2_D = BlobShadow.drawBlobShadow2D;
 var MIN_VISIBLE_ALPHA = 4e-3;
-function blobShadowInto({
-  x,
-  y,
-  height = 0,
-  radius,
-  radiusY = null,
-  squash = 0.42,
-  alpha = 0.44,
-  softness = 0.55,
-  heightScale = null,
-  maxGrowth = 0.9,
-  softnessGain = 0.35,
-  lightX = 0,
-  lightY = 0,
-  lightOffset = 0.35
-} = {}, out = {}) {
-  FINITE(x, "x");
-  FINITE(y, "y");
-  NON_NEGATIVE(height, "height");
-  if (!(radius > 0) || !Number.isFinite(radius)) {
-    throw new RangeError("radius must be positive");
-  }
-  const BASE_RADIUS_Y = radiusY === null ? radius * NON_NEGATIVE(squash, "squash") : NON_NEGATIVE(radiusY, "radiusY");
-  const SCALE = heightScale === null ? radius * 2.2 : heightScale;
-  if (!(SCALE > 0) || !Number.isFinite(SCALE)) {
-    throw new RangeError("heightScale must be positive");
-  }
-  NON_NEGATIVE(maxGrowth, "maxGrowth");
-  NON_NEGATIVE(softnessGain, "softnessGain");
-  FINITE(lightX, "lightX");
-  FINITE(lightY, "lightY");
-  NON_NEGATIVE(lightOffset, "lightOffset");
-  const FADE = 1 / (1 + height / SCALE);
-  const GROWTH = 1 + maxGrowth * (1 - FADE);
-  out.x = x + lightX * height * lightOffset;
-  out.y = y + lightY * height * lightOffset;
-  out.radiusX = radius * GROWTH;
-  out.radiusY = BASE_RADIUS_Y * GROWTH;
-  out.alpha = CLAMP(FINITE(alpha, "alpha"), 0, 1) * FADE;
-  out.softness = CLAMP(CLAMP(FINITE(softness, "softness"), 0, 1) + softnessGain * (1 - FADE), 0, 1);
-  out.visible = out.alpha >= MIN_VISIBLE_ALPHA && out.radiusX > 0 && out.radiusY > 0;
-  return out;
-}
 var INSTANCE_FLOATS = 9;
 var QUAD = Float32Array.of(-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1);
 var VERTEX = `#version 300 es
@@ -113,7 +182,7 @@ var BlobShadowBatch = class {
     }
     this.device = device;
     this.capacity = LIMIT;
-    this.color = COLOR(color, "color").slice();
+    this.color = BlobShadow.color(color, "color").slice();
     this._data = new Float32Array(LIMIT * INSTANCE_FLOATS);
     this._count = 0;
     this._dropped = 0;
@@ -167,23 +236,23 @@ var BlobShadowBatch = class {
       this._dropped += 1;
       return false;
     }
-    const TINT = color === null ? this.color : COLOR(color, "color");
+    const TINT = color === null ? this.color : BlobShadow.color(color, "color");
     const AT = this._count * INSTANCE_FLOATS;
-    this._data[AT] = FINITE(shadow.x, "shadow.x");
-    this._data[AT + 1] = FINITE(shadow.y, "shadow.y");
-    this._data[AT + 2] = NON_NEGATIVE(shadow.radiusX, "shadow.radiusX");
-    this._data[AT + 3] = NON_NEGATIVE(shadow.radiusY, "shadow.radiusY");
+    this._data[AT] = BlobShadow.finite(shadow.x, "shadow.x");
+    this._data[AT + 1] = BlobShadow.finite(shadow.y, "shadow.y");
+    this._data[AT + 2] = BlobShadow.nonNegative(shadow.radiusX, "shadow.radiusX");
+    this._data[AT + 3] = BlobShadow.nonNegative(shadow.radiusY, "shadow.radiusY");
     this._data[AT + 4] = TINT[0];
     this._data[AT + 5] = TINT[1];
     this._data[AT + 6] = TINT[2];
-    this._data[AT + 7] = CLAMP(FINITE(shadow.alpha, "shadow.alpha"), 0, 1);
-    this._data[AT + 8] = CLAMP(FINITE(shadow.softness, "shadow.softness"), 0, 1);
+    this._data[AT + 7] = BlobShadow.clamp(BlobShadow.finite(shadow.alpha, "shadow.alpha"), 0, 1);
+    this._data[AT + 8] = BlobShadow.clamp(BlobShadow.finite(shadow.softness, "shadow.softness"), 0, 1);
     this._count += 1;
     return true;
   }
   /** 액터 포즈를 바로 넣는 지름길. 옵션은 blobShadowInto와 같다. */
   addActor(pose, color = null) {
-    return this.add(blobShadowInto(pose, this._scratch), color);
+    return this.add(BlobShadow.blobShadowInto(pose, this._scratch), color);
   }
   /**
    * 활성 프레임 안에서 바닥 패스로 그린다. view는 월드→클립 mat3(열 우선
@@ -244,46 +313,8 @@ var BlobShadowBatch = class {
   }
 };
 var GRADIENT_CACHE = /* @__PURE__ */ new WeakMap();
-function drawBlobShadow2D(context, shadow, { rgb = [16, 18, 38] } = {}) {
-  if (!context?.createRadialGradient || !context?.save) {
-    throw new TypeError("A CanvasRenderingContext2D is required");
-  }
-  if (!shadow?.visible) {
-    return false;
-  }
-  if (!Array.isArray(rgb) || rgb.length !== 3 || !rgb.every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) {
-    throw new TypeError("rgb must be [r, g, b] in 0..255");
-  }
-  const SOFT_KEY = Math.round(CLAMP(shadow.softness, 0, 1) * 32);
-  const COLOR_KEY = `${rgb[0]},${rgb[1]},${rgb[2]}`;
-  let perContext = GRADIENT_CACHE.get(context);
-  if (!perContext) {
-    perContext = /* @__PURE__ */ new Map();
-    GRADIENT_CACHE.set(context, perContext);
-  }
-  const KEY = `${COLOR_KEY}/${SOFT_KEY}`;
-  let gradient = perContext.get(KEY);
-  if (!gradient) {
-    const SOFT = SOFT_KEY / 32;
-    gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
-    gradient.addColorStop(0, `rgba(${COLOR_KEY},1)`);
-    gradient.addColorStop(Math.max(0, 1 - SOFT), `rgba(${COLOR_KEY},0.82)`);
-    gradient.addColorStop(1, `rgba(${COLOR_KEY},0)`);
-    perContext.set(KEY, gradient);
-  }
-  context.save();
-  context.translate(shadow.x, shadow.y);
-  context.scale(shadow.radiusX, shadow.radiusY);
-  context.globalAlpha = CLAMP(shadow.alpha, 0, 1);
-  context.fillStyle = gradient;
-  context.beginPath();
-  context.arc(0, 0, 1, 0, Math.PI * 2);
-  context.fill();
-  context.restore();
-  return true;
-}
 export {
   BlobShadowBatch,
-  blobShadowInto,
-  drawBlobShadow2D
+  BLOB_SHADOW_INTO as blobShadowInto,
+  DRAW_BLOB_SHADOW2_D as drawBlobShadow2D
 };

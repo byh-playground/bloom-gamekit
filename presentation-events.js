@@ -1,58 +1,63 @@
 // modules/presentation-events/index.js
-var INTEGER = (value, name) => {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new RangeError(`${name} must be a nonnegative safe integer`);
+var PresentationEvents = class _PresentationEvents {
+  static integer(value, name) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new RangeError(`${name} must be a nonnegative safe integer`);
+    }
+    return value;
   }
-  return value;
+  static time(value, name) {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new RangeError(`${name} must be nonnegative milliseconds`);
+    }
+    return value;
+  }
+  static displayOptions(value) {
+    if (!value || typeof value !== "object" || !Number.isFinite(value.stepMs) || value.stepMs <= 0) {
+      throw new RangeError("display.stepMs must be positive milliseconds");
+    }
+    _PresentationEvents.time(value.maxLatenessMs, "display.maxLatenessMs");
+    if (value.classify !== void 0 && typeof value.classify !== "function") {
+      throw new TypeError("display.classify must be a function");
+    }
+    return {
+      stepMs: value.stepMs,
+      maxLatenessMs: value.maxLatenessMs,
+      classify: value.classify ?? null,
+      timeMs: -Infinity,
+      revision: -1,
+      active: true
+    };
+  }
+  /** Identity is independent of local arrival time, random values, and render frames. */
+  static presentationEventKey(event) {
+    _PresentationEvents.integer(event.tick, "tick");
+    _PresentationEvents.integer(event.sequence, "sequence");
+    _PresentationEvents.integer(event.generation, "generation");
+    if (typeof event.entityId !== "string" && typeof event.entityId !== "number" || typeof event.entityId === "number" && !Number.isSafeInteger(event.entityId)) {
+      throw new TypeError("entityId must be string or safe integer");
+    }
+    if (typeof event.kind !== "string" || !event.kind) {
+      throw new TypeError("kind required");
+    }
+    return JSON.stringify([event.tick, event.sequence, event.entityId, event.generation, event.kind]);
+  }
+  /** Presentation order of due records: display time, then tick, then sequence. */
+  static compareDue(a, b) {
+    return a.presentationTimeMs - b.presentationTimeMs || a.event.tick - b.event.tick || a.event.sequence - b.event.sequence;
+  }
 };
-var TIME = (value, name) => {
-  if (!Number.isFinite(value) || value < 0) {
-    throw new RangeError(`${name} must be nonnegative milliseconds`);
-  }
-  return value;
-};
-function displayOptions(value) {
-  if (!value || typeof value !== "object" || !Number.isFinite(value.stepMs) || value.stepMs <= 0) {
-    throw new RangeError("display.stepMs must be positive milliseconds");
-  }
-  TIME(value.maxLatenessMs, "display.maxLatenessMs");
-  if (value.classify !== void 0 && typeof value.classify !== "function") {
-    throw new TypeError("display.classify must be a function");
-  }
-  return {
-    stepMs: value.stepMs,
-    maxLatenessMs: value.maxLatenessMs,
-    classify: value.classify ?? null,
-    timeMs: -Infinity,
-    revision: -1,
-    active: true
-  };
-}
-function presentationEventKey(event) {
-  INTEGER(event.tick, "tick");
-  INTEGER(event.sequence, "sequence");
-  INTEGER(event.generation, "generation");
-  if (typeof event.entityId !== "string" && typeof event.entityId !== "number" || typeof event.entityId === "number" && !Number.isSafeInteger(event.entityId)) {
-    throw new TypeError("entityId must be string or safe integer");
-  }
-  if (typeof event.kind !== "string" || !event.kind) {
-    throw new TypeError("kind required");
-  }
-  return JSON.stringify([event.tick, event.sequence, event.entityId, event.generation, event.kind]);
-}
-function compareDue(a, b) {
-  return a.presentationTimeMs - b.presentationTimeMs || a.event.tick - b.event.tick || a.event.sequence - b.event.sequence;
-}
+var PRESENTATION_EVENT_KEY = PresentationEvents.presentationEventKey;
 var PresentationEventQueue = class {
   constructor({ adapters, retentionTicks = 120, maxPending = 1e5, nowMs = 0, display = null } = {}) {
     if (!adapters || typeof adapters !== "object") {
       throw new TypeError("adapters required");
     }
-    INTEGER(retentionTicks, "retentionTicks");
+    PresentationEvents.integer(retentionTicks, "retentionTicks");
     if (!retentionTicks) {
       throw new RangeError("retentionTicks must be positive");
     }
-    INTEGER(maxPending, "maxPending");
+    PresentationEvents.integer(maxPending, "maxPending");
     if (!maxPending) {
       throw new RangeError("maxPending must be positive");
     }
@@ -72,9 +77,9 @@ var PresentationEventQueue = class {
     }
     this.retentionTicks = retentionTicks;
     this.maxPending = maxPending;
-    this.nowMs = TIME(nowMs, "nowMs");
+    this.nowMs = PresentationEvents.time(nowMs, "nowMs");
     this.wallNowMs = this.nowMs;
-    this.display = display === null ? null : displayOptions(display);
+    this.display = display === null ? null : PresentationEvents.displayOptions(display);
     this.confirmedTick = -1;
     this.records = /* @__PURE__ */ new Map();
     this.active = /* @__PURE__ */ new Set();
@@ -107,7 +112,7 @@ var PresentationEventQueue = class {
     if (this.display || this.records.size || this.confirmedTick !== -1 || this.rollbackFrom !== null) {
       throw new Error("display scheduling must be configured before events or confirmation");
     }
-    this.display = displayOptions(display);
+    this.display = PresentationEvents.displayOptions(display);
     this.awaitingPresentation = /* @__PURE__ */ new Set();
     this.nowMs = 0;
   }
@@ -245,7 +250,7 @@ var PresentationEventQueue = class {
   }
   emit(event) {
     this._ready();
-    const KEY = presentationEventKey(event), ADAPTER = this.adapters.get(event.kind);
+    const KEY = PresentationEvents.presentationEventKey(event), ADAPTER = this.adapters.get(event.kind);
     if (!ADAPTER) {
       throw new RangeError(`unknown presentation kind: ${event.kind}`);
     }
@@ -281,7 +286,7 @@ var PresentationEventQueue = class {
     if (this.display && !Number.isFinite(EVENT_TIME)) {
       throw new RangeError("display event time must be finite");
     }
-    const DURATION_MS = REQUESTED_DURATION === void 0 || this.display && REQUESTED_DURATION === Infinity ? Infinity : TIME(REQUESTED_DURATION, "durationMs");
+    const DURATION_MS = REQUESTED_DURATION === void 0 || this.display && REQUESTED_DURATION === Infinity ? Infinity : PresentationEvents.time(REQUESTED_DURATION, "durationMs");
     if (DELIVERY === "confirmation" && (POLICY !== "confirmed" || DURATION_MS !== 0)) {
       throw new Error("confirmation delivery requires a confirmed one-shot event");
     }
@@ -394,7 +399,7 @@ var PresentationEventQueue = class {
   }
   beginRollback(fromTick) {
     this._ready();
-    INTEGER(fromTick, "fromTick");
+    PresentationEvents.integer(fromTick, "fromTick");
     if (this.rollbackFrom !== null) {
       throw new Error("rollback already active");
     }
@@ -431,7 +436,7 @@ var PresentationEventQueue = class {
   }
   confirmThrough(tick) {
     this._ready();
-    INTEGER(tick, "tick");
+    PresentationEvents.integer(tick, "tick");
     if (this.rollbackFrom !== null) {
       throw new Error("finish rollback before confirmation");
     }
@@ -475,7 +480,7 @@ var PresentationEventQueue = class {
   }
   update(nowMs) {
     this._ready();
-    TIME(nowMs, "nowMs");
+    PresentationEvents.time(nowMs, "nowMs");
     if (this.display) {
       if (nowMs < this.wallNowMs) {
         throw new RangeError("confirmation clock must be monotonic");
@@ -524,7 +529,7 @@ var PresentationEventQueue = class {
     if (!frame || !Number.isFinite(frame.timeMs)) {
       throw new TypeError("display frame.timeMs must be finite");
     }
-    INTEGER(frame.revision, "display frame.revision");
+    PresentationEvents.integer(frame.revision, "display frame.revision");
     const DISPLAY = this.display;
     if (frame.revision < DISPLAY.revision || frame.revision === DISPLAY.revision && frame.timeMs < DISPLAY.timeMs) {
       throw new RangeError("display time and revision must not regress within an epoch");
@@ -590,7 +595,7 @@ var PresentationEventQueue = class {
         if (EVENT_MS <= frame.timeMs + ROUNDING) {
           let at = DUE.length;
           DUE.push(RECORD);
-          while (at > 0 && compareDue(DUE[at - 1], RECORD) > 0) {
+          while (at > 0 && PresentationEvents.compareDue(DUE[at - 1], RECORD) > 0) {
             DUE[at] = DUE[at - 1];
             at--;
           }
@@ -630,7 +635,7 @@ var PresentationEventQueue = class {
   /** Adapter reports a naturally completed audio/particle resource without discarding its dedup identity. */
   finish(event) {
     this._ready();
-    const RECORD = this.records.get(presentationEventKey(event));
+    const RECORD = this.records.get(PresentationEvents.presentationEventKey(event));
     if (this.display && RECORD?.state === "starting" && !RECORD.finishDuringStart) {
       RECORD.finishDuringStart = true;
       return true;
@@ -685,5 +690,5 @@ var PresentationEventQueue = class {
 };
 export {
   PresentationEventQueue,
-  presentationEventKey
+  PRESENTATION_EVENT_KEY as presentationEventKey
 };

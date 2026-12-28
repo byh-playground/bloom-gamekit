@@ -5735,6 +5735,248 @@ function parse3(input, options) {
 import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+var ReleaseGraph = class _ReleaseGraph {
+  static within(root, path) {
+    const RELATIVE_PATH = relative(root, path);
+    return RELATIVE_PATH !== ".." && !RELATIVE_PATH.startsWith(".." + sep) && !isAbsolute(RELATIVE_PATH);
+  }
+  static attribute(tag, name) {
+    const MATCH = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'\`=<>]+))`, "i").exec(tag);
+    return MATCH && {
+      source: MATCH[0],
+      value: MATCH[1] ?? MATCH[2] ?? MATCH[3],
+      quote: MATCH[1] !== void 0 ? '"' : MATCH[2] !== void 0 ? "'" : ""
+    };
+  }
+  static resource(tag) {
+    const SCRIPT = /^<script\b/i.test(tag);
+    const TYPE = (_ReleaseGraph.attribute(tag, SCRIPT ? "type" : "rel")?.value ?? "").trim().toLowerCase();
+    const MODULE = TYPE === "module" || TYPE === "modulepreload";
+    const CSS = !SCRIPT && TYPE.split(/\s+/).includes("stylesheet");
+    const CLASSIC = SCRIPT && (!TYPE || /^(?:application|text)\/(?:x-)?(?:java|ecma)script(?:;.*)?$/.test(TYPE));
+    if (!(MODULE || CSS || CLASSIC)) {
+      return null;
+    }
+    const REFERENCE = _ReleaseGraph.attribute(tag, SCRIPT ? "src" : "href");
+    return { reference: REFERENCE, kind: CSS ? "css" : MODULE ? "module" : "script" };
+  }
+  static cleanHtml(html) {
+    return html.replace(LEGACY_SECTIONS, (comment) => " ".repeat(comment.length));
+  }
+  static graphError(message, importer) {
+    return new Error(`buildPwaRelease: ${message} (from ${importer})`);
+  }
+  static validateStyle(source, importer) {
+    if ([...source.matchAll(CSS_TOKENS)].some(([token]) => token.toLowerCase() === "@import")) {
+      throw _ReleaseGraph.graphError("CSS @import is unsupported; use HTML stylesheet links", importer);
+    }
+  }
+  static astImports(source, importer, kind, standalone = false) {
+    let tree;
+    try {
+      tree = parse3(source, { ecmaVersion: "latest", sourceType: kind === "script" ? "script" : "module" });
+    } catch (error) {
+      throw _ReleaseGraph.graphError(`cannot parse JavaScript: ${error.message}`, importer);
+    }
+    const REFERENCES = [];
+    const GENERATED2 = source.startsWith(SIMULATION_ASSET_MARKER + "\n");
+    const PENDING = [tree];
+    while (PENDING.length) {
+      const NODE = PENDING.pop();
+      if (NODE.source && (NODE.type === "ImportDeclaration" || NODE.type === "ExportAllDeclaration" || NODE.type === "ExportNamedDeclaration" || NODE.type === "ImportExpression")) {
+        if (standalone) {
+          throw _ReleaseGraph.graphError(
+            "simulation runtime must be bundled without external module imports",
+            importer
+          );
+        }
+        if (typeof NODE.source.value === "string") {
+          REFERENCES.push({ value: NODE.source.value, workerAsset: GENERATED2 });
+        } else if (NODE.source.type === "TemplateLiteral" && !NODE.source.expressions.length) {
+          REFERENCES.push({ value: NODE.source.quasis[0].value.cooked, workerAsset: GENERATED2 });
+        }
+      }
+      if (GENERATED2 && NODE.type === "NewExpression" && NODE.callee.name === "URL") {
+        const [PATH, BASE2] = NODE.arguments;
+        if (typeof PATH?.value !== "string" || BASE2?.type !== "MemberExpression" || BASE2.object.type !== "MetaProperty" || BASE2.object.meta.name !== "import" || BASE2.object.property.name !== "meta" || BASE2.property.name !== "url") {
+          throw _ReleaseGraph.graphError("invalid generated simulation asset reference", importer);
+        }
+        REFERENCES.push({ value: PATH.value, workerAsset: true });
+      }
+      for (const VALUE of Object.values(NODE)) {
+        if (Array.isArray(VALUE)) {
+          PENDING.push(...VALUE.filter((item) => item?.type));
+        } else if (VALUE?.type) {
+          PENDING.push(VALUE);
+        }
+      }
+    }
+    return REFERENCES;
+  }
+  static assertStandaloneSimulationRuntime(source) {
+    _ReleaseGraph.astImports(source, "simulation-runtime", "module", true);
+  }
+  static resolveMapped(entries, normalized, page) {
+    const PAIRS = Object.entries(entries ?? {}).map(([key, target]) => [RELATIVE.test(key) ? new URL(key, page).href : key, target]).sort(([a], [b]) => b.length - a.length);
+    for (const [KEY, TARGET] of PAIRS) {
+      if (normalized === KEY || KEY.endsWith("/") && normalized.startsWith(KEY)) {
+        if (typeof TARGET !== "string") {
+          return null;
+        }
+        const RESULT = new URL(TARGET + normalized.slice(KEY.length), page);
+        if (KEY.endsWith("/") && RESULT.origin === BASE.origin) {
+          throw _ReleaseGraph.graphError(
+            `mutable local import-map prefix ${KEY} requires exact aliases`,
+            page.pathname
+          );
+        }
+        return RESULT.href;
+      }
+    }
+    return void 0;
+  }
+  static moduleUrl(reference, importer, page, map) {
+    const NORMALIZED = RELATIVE.test(reference) || EXTERNAL.test(reference) ? new URL(reference, importer).href : reference;
+    const CLEAN = importer.href.replace(RELEASE_URL, "");
+    const SCOPES = Object.entries(map.scopes ?? {}).map(([scope, entries]) => [new URL(scope, page).href.replace(RELEASE_URL, ""), entries]).filter(([scope]) => CLEAN === scope || scope.endsWith("/") && CLEAN.startsWith(scope)).sort(([a], [b]) => b.length - a.length);
+    for (const [, ENTRIES] of SCOPES) {
+      const MAPPED2 = _ReleaseGraph.resolveMapped(ENTRIES, NORMALIZED, page);
+      if (MAPPED2 !== void 0) {
+        return MAPPED2;
+      }
+    }
+    const MAPPED = _ReleaseGraph.resolveMapped(map.imports, NORMALIZED, page);
+    if (MAPPED !== void 0) {
+      return MAPPED;
+    }
+    return RELATIVE.test(reference) || EXTERNAL.test(reference) ? NORMALIZED : null;
+  }
+  // Walk only entry references and their local imports. Never scan the whole project
+  // unless a caller explicitly names additional served directories.
+  static async discoverReleaseGraph(html, page, outDir, map) {
+    const SOURCES = _ReleaseGraph.cleanHtml(html);
+    const FILES = /* @__PURE__ */ new Set();
+    const VISITED = /* @__PURE__ */ new Set();
+    const PENDING = [];
+    const REAL_OUT = await realpath(outDir);
+    function queue(url, kind, importer) {
+      if (url.origin !== BASE.origin) {
+        return;
+      }
+      if (url.search && !RELEASE_URL.test(url.search) || url.hash || !CODE.test(url.pathname)) {
+        throw _ReleaseGraph.graphError(
+          `unsupported local code URL ${url.pathname}${url.search}${url.hash}`,
+          importer
+        );
+      }
+      if (!url.pathname.startsWith("/published/")) {
+        throw _ReleaseGraph.graphError(`local code URL must be served inside out: ${url.pathname}`, importer);
+      }
+      const PATH = resolve(outDir, decodeURIComponent(url.pathname.slice("/published/".length)));
+      if (!_ReleaseGraph.within(outDir, PATH)) {
+        throw _ReleaseGraph.graphError(`local code path crosses out: ${url.pathname}`, importer);
+      }
+      FILES.add(PATH);
+      const KEY = PATH + ":" + kind;
+      if (!VISITED.has(KEY)) {
+        VISITED.add(KEY);
+        PENDING.push({ file: PATH, url: new URL(url.href.replace(RELEASE_URL, "")), kind, importer });
+      }
+    }
+    function imports(source, importer, kind) {
+      for (const { value: REFERENCE, workerAsset: WORKER_ASSET } of _ReleaseGraph.astImports(
+        source,
+        importer.pathname,
+        kind
+      )) {
+        if (WORKER_ASSET) {
+          if (!REFERENCE.startsWith("./") && !REFERENCE.startsWith("../")) {
+            throw _ReleaseGraph.graphError(
+              "simulation bundles must be local relative URLs",
+              importer.pathname
+            );
+          }
+          queue(new URL(REFERENCE, importer), "simulation-bundle", importer.pathname);
+          continue;
+        }
+        const MAPPED = _ReleaseGraph.moduleUrl(REFERENCE, importer, page, map);
+        if (MAPPED === null) {
+          throw _ReleaseGraph.graphError(
+            `unable to resolve import ${JSON.stringify(REFERENCE)}`,
+            importer.pathname
+          );
+        }
+        const TARGET = new URL(MAPPED);
+        if (kind === "script" && TARGET.origin === BASE.origin) {
+          throw _ReleaseGraph.graphError(
+            "local dynamic imports in classic scripts require a module entry",
+            importer.pathname
+          );
+        }
+        queue(TARGET, "module", importer.pathname);
+      }
+    }
+    const MAP_ENTRIES = [map.imports, ...Object.values(map.scopes ?? {})];
+    for (const ENTRIES of MAP_ENTRIES) {
+      for (const [NAME, TARGET] of Object.entries(ENTRIES ?? {})) {
+        if (typeof TARGET !== "string" || NAME.endsWith("/")) {
+          continue;
+        }
+        if (NAME.startsWith(".") && RELEASE_URL.test(TARGET) && NAME === TARGET.replace(RELEASE_URL, "")) {
+          continue;
+        }
+        queue(new URL(TARGET, page), "module", page.pathname);
+      }
+    }
+    for (const [TAG] of SOURCES.matchAll(RESOURCE_TAG)) {
+      const INFO = _ReleaseGraph.resource(TAG);
+      if (INFO?.reference) {
+        queue(new URL(INFO.reference.value, page), INFO.kind, page.pathname);
+      }
+    }
+    for (const [, TAG, SOURCE] of SOURCES.matchAll(INLINE)) {
+      const INFO = _ReleaseGraph.resource(TAG);
+      if (INFO && !INFO.reference && (INFO.kind === "module" || INFO.kind === "script" && /\bimport\b/.test(SOURCE))) {
+        imports(SOURCE, page, INFO.kind);
+      }
+    }
+    for (const [, SOURCE] of SOURCES.matchAll(INLINE_STYLE)) {
+      _ReleaseGraph.validateStyle(SOURCE, page.pathname);
+    }
+    while (PENDING.length) {
+      const { file: FILE, url: URL2, kind: KIND, importer: IMPORTER } = PENDING.pop();
+      let source;
+      try {
+        if (!_ReleaseGraph.within(REAL_OUT, await realpath(FILE))) {
+          throw new Error("resolved path is outside out");
+        }
+        const BYTES = await readFile(FILE);
+        if (KIND === "simulation-bundle") {
+          const PIN = SIMULATION_DIGEST.exec(URL2.pathname)?.[1];
+          if (!PIN || createHash("sha256").update(BYTES).digest("hex") !== PIN) {
+            throw new Error("simulation bundle does not match its content-hash URL");
+          }
+          continue;
+        }
+        source = BYTES.toString("utf8");
+      } catch (error) {
+        throw _ReleaseGraph.graphError(`cannot load ${URL2.pathname}: ${error.message}`, IMPORTER);
+      }
+      if (KIND === "css") {
+        _ReleaseGraph.validateStyle(source, URL2.pathname);
+      } else {
+        imports(source, URL2, KIND);
+      }
+    }
+    return FILES;
+  }
+};
+var WITHIN = ReleaseGraph.within;
+var ATTRIBUTE = ReleaseGraph.attribute;
+var RESOURCE = ReleaseGraph.resource;
+var CLEAN_HTML = ReleaseGraph.cleanHtml;
+var ASSERT_STANDALONE_SIMULATION_RUNTIME = ReleaseGraph.assertStandaloneSimulationRuntime;
+var DISCOVER_RELEASE_GRAPH = ReleaseGraph.discoverReleaseGraph;
 var SIMULATION_ASSET_MARKER = "// bloom-pwa:simulation-assets";
 var SIMULATION_DIGEST = /-([a-f0-9]{64})[.]js$/;
 var RELEASE_URL = /\?release=[a-f0-9]{24}$/;
@@ -5748,507 +5990,760 @@ var RELATIVE = /^(?:\.\.?\/|\/)/;
 var INLINE_STYLE = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
 var CSS_TOKENS = /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@import\b/gi;
 var LEGACY_SECTIONS = /<!--[\s\S]*?-->/g;
-function within(root, path) {
-  const RELATIVE_PATH = relative(root, path);
-  return RELATIVE_PATH !== ".." && !RELATIVE_PATH.startsWith(".." + sep) && !isAbsolute(RELATIVE_PATH);
-}
-function attribute(tag, name) {
-  const MATCH = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'\`=<>]+))`, "i").exec(tag);
-  return MATCH && {
-    source: MATCH[0],
-    value: MATCH[1] ?? MATCH[2] ?? MATCH[3],
-    quote: MATCH[1] !== void 0 ? '"' : MATCH[2] !== void 0 ? "'" : ""
-  };
-}
-function resource(tag) {
-  const SCRIPT = /^<script\b/i.test(tag);
-  const TYPE = (attribute(tag, SCRIPT ? "type" : "rel")?.value ?? "").trim().toLowerCase();
-  const MODULE = TYPE === "module" || TYPE === "modulepreload";
-  const CSS = !SCRIPT && TYPE.split(/\s+/).includes("stylesheet");
-  const CLASSIC = SCRIPT && (!TYPE || /^(?:application|text)\/(?:x-)?(?:java|ecma)script(?:;.*)?$/.test(TYPE));
-  if (!(MODULE || CSS || CLASSIC)) {
-    return null;
-  }
-  const REFERENCE = attribute(tag, SCRIPT ? "src" : "href");
-  return { reference: REFERENCE, kind: CSS ? "css" : MODULE ? "module" : "script" };
-}
-function cleanHtml(html) {
-  return html.replace(LEGACY_SECTIONS, (comment) => " ".repeat(comment.length));
-}
-function graphError(message, importer) {
-  return new Error(`buildPwaRelease: ${message} (from ${importer})`);
-}
-function validateStyle(source, importer) {
-  if ([...source.matchAll(CSS_TOKENS)].some(([token]) => token.toLowerCase() === "@import")) {
-    throw graphError("CSS @import is unsupported; use HTML stylesheet links", importer);
-  }
-}
-function astImports(source, importer, kind, standalone = false) {
-  let tree;
-  try {
-    tree = parse3(source, { ecmaVersion: "latest", sourceType: kind === "script" ? "script" : "module" });
-  } catch (error) {
-    throw graphError(`cannot parse JavaScript: ${error.message}`, importer);
-  }
-  const REFERENCES = [];
-  const GENERATED2 = source.startsWith(SIMULATION_ASSET_MARKER + "\n");
-  const PENDING = [tree];
-  while (PENDING.length) {
-    const NODE = PENDING.pop();
-    if (NODE.source && (NODE.type === "ImportDeclaration" || NODE.type === "ExportAllDeclaration" || NODE.type === "ExportNamedDeclaration" || NODE.type === "ImportExpression")) {
-      if (standalone) {
-        throw graphError("simulation runtime must be bundled without external module imports", importer);
-      }
-      if (typeof NODE.source.value === "string") {
-        REFERENCES.push({ value: NODE.source.value, workerAsset: GENERATED2 });
-      } else if (NODE.source.type === "TemplateLiteral" && !NODE.source.expressions.length) {
-        REFERENCES.push({ value: NODE.source.quasis[0].value.cooked, workerAsset: GENERATED2 });
-      }
-    }
-    if (GENERATED2 && NODE.type === "NewExpression" && NODE.callee.name === "URL") {
-      const [PATH, BASE2] = NODE.arguments;
-      if (typeof PATH?.value !== "string" || BASE2?.type !== "MemberExpression" || BASE2.object.type !== "MetaProperty" || BASE2.object.meta.name !== "import" || BASE2.object.property.name !== "meta" || BASE2.property.name !== "url") {
-        throw graphError("invalid generated simulation asset reference", importer);
-      }
-      REFERENCES.push({ value: PATH.value, workerAsset: true });
-    }
-    for (const VALUE of Object.values(NODE)) {
-      if (Array.isArray(VALUE)) {
-        PENDING.push(...VALUE.filter((item) => item?.type));
-      } else if (VALUE?.type) {
-        PENDING.push(VALUE);
-      }
-    }
-  }
-  return REFERENCES;
-}
-function assertStandaloneSimulationRuntime(source) {
-  astImports(source, "simulation-runtime", "module", true);
-}
-function resolveMapped(entries, normalized, page) {
-  const PAIRS = Object.entries(entries ?? {}).map(([key, target]) => [RELATIVE.test(key) ? new URL(key, page).href : key, target]).sort(([a], [b]) => b.length - a.length);
-  for (const [KEY, TARGET] of PAIRS) {
-    if (normalized === KEY || KEY.endsWith("/") && normalized.startsWith(KEY)) {
-      if (typeof TARGET !== "string") {
-        return null;
-      }
-      const RESULT = new URL(TARGET + normalized.slice(KEY.length), page);
-      if (KEY.endsWith("/") && RESULT.origin === BASE.origin) {
-        throw graphError(`mutable local import-map prefix ${KEY} requires exact aliases`, page.pathname);
-      }
-      return RESULT.href;
-    }
-  }
-  return void 0;
-}
-function moduleUrl(reference, importer, page, map) {
-  const NORMALIZED = RELATIVE.test(reference) || EXTERNAL.test(reference) ? new URL(reference, importer).href : reference;
-  const CLEAN = importer.href.replace(RELEASE_URL, "");
-  const SCOPES = Object.entries(map.scopes ?? {}).map(([scope, entries]) => [new URL(scope, page).href.replace(RELEASE_URL, ""), entries]).filter(([scope]) => CLEAN === scope || scope.endsWith("/") && CLEAN.startsWith(scope)).sort(([a], [b]) => b.length - a.length);
-  for (const [, ENTRIES] of SCOPES) {
-    const MAPPED2 = resolveMapped(ENTRIES, NORMALIZED, page);
-    if (MAPPED2 !== void 0) {
-      return MAPPED2;
-    }
-  }
-  const MAPPED = resolveMapped(map.imports, NORMALIZED, page);
-  if (MAPPED !== void 0) {
-    return MAPPED;
-  }
-  return RELATIVE.test(reference) || EXTERNAL.test(reference) ? NORMALIZED : null;
-}
-async function discoverReleaseGraph(html, page, outDir, map) {
-  const SOURCES = cleanHtml(html);
-  const FILES = /* @__PURE__ */ new Set();
-  const VISITED = /* @__PURE__ */ new Set();
-  const PENDING = [];
-  const REAL_OUT = await realpath(outDir);
-  function queue(url, kind, importer) {
-    if (url.origin !== BASE.origin) {
-      return;
-    }
-    if (url.search && !RELEASE_URL.test(url.search) || url.hash || !CODE.test(url.pathname)) {
-      throw graphError(`unsupported local code URL ${url.pathname}${url.search}${url.hash}`, importer);
-    }
-    if (!url.pathname.startsWith("/published/")) {
-      throw graphError(`local code URL must be served inside out: ${url.pathname}`, importer);
-    }
-    const PATH = resolve(outDir, decodeURIComponent(url.pathname.slice("/published/".length)));
-    if (!within(outDir, PATH)) {
-      throw graphError(`local code path crosses out: ${url.pathname}`, importer);
-    }
-    FILES.add(PATH);
-    const KEY = PATH + ":" + kind;
-    if (!VISITED.has(KEY)) {
-      VISITED.add(KEY);
-      PENDING.push({ file: PATH, url: new URL(url.href.replace(RELEASE_URL, "")), kind, importer });
-    }
-  }
-  function imports(source, importer, kind) {
-    for (const { value: REFERENCE, workerAsset: WORKER_ASSET } of astImports(source, importer.pathname, kind)) {
-      if (WORKER_ASSET) {
-        if (!REFERENCE.startsWith("./") && !REFERENCE.startsWith("../")) {
-          throw graphError("simulation bundles must be local relative URLs", importer.pathname);
-        }
-        queue(new URL(REFERENCE, importer), "simulation-bundle", importer.pathname);
-        continue;
-      }
-      const MAPPED = moduleUrl(REFERENCE, importer, page, map);
-      if (MAPPED === null) {
-        throw graphError(`unable to resolve import ${JSON.stringify(REFERENCE)}`, importer.pathname);
-      }
-      const TARGET = new URL(MAPPED);
-      if (kind === "script" && TARGET.origin === BASE.origin) {
-        throw graphError("local dynamic imports in classic scripts require a module entry", importer.pathname);
-      }
-      queue(TARGET, "module", importer.pathname);
-    }
-  }
-  const MAP_ENTRIES = [map.imports, ...Object.values(map.scopes ?? {})];
-  for (const ENTRIES of MAP_ENTRIES) {
-    for (const [NAME, TARGET] of Object.entries(ENTRIES ?? {})) {
-      if (typeof TARGET !== "string" || NAME.endsWith("/")) {
-        continue;
-      }
-      if (NAME.startsWith(".") && RELEASE_URL.test(TARGET) && NAME === TARGET.replace(RELEASE_URL, "")) {
-        continue;
-      }
-      queue(new URL(TARGET, page), "module", page.pathname);
-    }
-  }
-  for (const [TAG] of SOURCES.matchAll(RESOURCE_TAG)) {
-    const INFO = resource(TAG);
-    if (INFO?.reference) {
-      queue(new URL(INFO.reference.value, page), INFO.kind, page.pathname);
-    }
-  }
-  for (const [, TAG, SOURCE] of SOURCES.matchAll(INLINE)) {
-    const INFO = resource(TAG);
-    if (INFO && !INFO.reference && (INFO.kind === "module" || INFO.kind === "script" && /\bimport\b/.test(SOURCE))) {
-      imports(SOURCE, page, INFO.kind);
-    }
-  }
-  for (const [, SOURCE] of SOURCES.matchAll(INLINE_STYLE)) {
-    validateStyle(SOURCE, page.pathname);
-  }
-  while (PENDING.length) {
-    const { file: FILE, url: URL2, kind: KIND, importer: IMPORTER } = PENDING.pop();
-    let source;
-    try {
-      if (!within(REAL_OUT, await realpath(FILE))) {
-        throw new Error("resolved path is outside out");
-      }
-      const BYTES = await readFile(FILE);
-      if (KIND === "simulation-bundle") {
-        const PIN = SIMULATION_DIGEST.exec(URL2.pathname)?.[1];
-        if (!PIN || createHash("sha256").update(BYTES).digest("hex") !== PIN) {
-          throw new Error("simulation bundle does not match its content-hash URL");
-        }
-        continue;
-      }
-      source = BYTES.toString("utf8");
-    } catch (error) {
-      throw graphError(`cannot load ${URL2.pathname}: ${error.message}`, IMPORTER);
-    }
-    if (KIND === "css") {
-      validateStyle(source, URL2.pathname);
-    } else {
-      imports(source, URL2, KIND);
-    }
-  }
-  return FILES;
-}
 
 // modules/pwa/simulation-assets.js
+var SimulationAssets = class _SimulationAssets {
+  static assetBytes(input, name, pin) {
+    const BYTES = pin ? input?.bytes : input;
+    if (!(BYTES instanceof Uint8Array) || !BYTES.byteLength) {
+      throw new TypeError("Expected bytes for " + name);
+    }
+    const HASH = createHash2("sha256").update(BYTES).digest("hex");
+    if (pin && HASH !== input.sha256) {
+      throw new Error("GameKit simulation bundle hash mismatch: " + name);
+    }
+    return { name: name + "-" + HASH + ".js", bytes: BYTES };
+  }
+  static childPath(out, input) {
+    if (typeof input !== "string" || !input) {
+      throw new TypeError("Expected simulation asset path");
+    }
+    const CHILD = resolve2(out, input);
+    if (!WITHIN(out, CHILD) || CHILD === out) {
+      throw new Error("Simulation assets must stay inside out");
+    }
+    return CHILD;
+  }
+  static entryReference(entry, file) {
+    const REFERENCE = relative2(dirname(entry), file).split(sep2).join("/");
+    return REFERENCE.startsWith("../") ? REFERENCE : "./" + REFERENCE;
+  }
+  static async readOptional(file) {
+    try {
+      return await readFile2(file);
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        throw error;
+      }
+      return null;
+    }
+  }
+  /** Publish an already bundled same-origin simulation runtime beside a verified GameKit host and worker. */
+  static async buildPwaSimulationAssets({ out, assetDirectory, entry, runtime, host, worker, check = false }) {
+    if (typeof out !== "string" || !out || typeof check !== "boolean") {
+      throw new TypeError("Expected out and check");
+    }
+    const ROOT = resolve2(out);
+    const DIRECTORY = _SimulationAssets.childPath(ROOT, assetDirectory);
+    const ENTRY = _SimulationAssets.childPath(ROOT, entry);
+    if (!ENTRY.endsWith(".js") || GENERATED.test(ENTRY.split(sep2).at(-1))) {
+      throw new Error("Expected a separate simulation entry module ending in .js");
+    }
+    const HOST = _SimulationAssets.assetBytes(host, "simulation-host", true);
+    const WORKER = _SimulationAssets.assetBytes(worker, "simulation-host-worker", true);
+    const RUNTIME = _SimulationAssets.assetBytes(runtime, "simulation-runtime", false);
+    ASSERT_STANDALONE_SIMULATION_RUNTIME(Buffer2.from(RUNTIME.bytes).toString("utf8"));
+    const REFERENCE = ({ name }) => JSON.stringify(_SimulationAssets.entryReference(ENTRY, resolve2(DIRECTORY, name)));
+    const ENTRY_BYTES = Buffer2.from(
+      [
+        SIMULATION_ASSET_MARKER,
+        "export * from " + REFERENCE(HOST) + ";",
+        "export const workerUrl = new URL(" + REFERENCE(WORKER) + ", import.meta.url);",
+        "export const runtimeModuleUrl = new URL(" + REFERENCE(RUNTIME) + ", import.meta.url);",
+        ""
+      ].join("\n")
+    );
+    const FILES = new Map([HOST, WORKER, RUNTIME].map(({ name, bytes }) => [resolve2(DIRECTORY, name), bytes]));
+    FILES.set(ENTRY, ENTRY_BYTES);
+    if (!check) {
+      await mkdir(DIRECTORY, { recursive: true });
+      await mkdir(dirname(ENTRY), { recursive: true });
+    }
+    const CHANGED = [];
+    for (const [FILE, BYTES] of FILES) {
+      const PREVIOUS = await _SimulationAssets.readOptional(FILE);
+      if (PREVIOUS?.equals(BYTES)) {
+        continue;
+      }
+      if (check) {
+        throw new Error("Outdated simulation asset: " + relative2(ROOT, FILE));
+      }
+      await writeFile(FILE, BYTES);
+      CHANGED.push(relative2(ROOT, FILE).split(sep2).join("/"));
+    }
+    for (const NAME of await readdir(DIRECTORY)) {
+      const FILE = resolve2(DIRECTORY, NAME);
+      if (!GENERATED.test(NAME) || FILES.has(FILE)) {
+        continue;
+      }
+      if (check) {
+        throw new Error("Stale simulation asset: " + relative2(ROOT, FILE));
+      }
+      await unlink(FILE);
+      CHANGED.push(relative2(ROOT, FILE).split(sep2).join("/"));
+    }
+    return { changed: CHANGED };
+  }
+};
+var BUILD_PWA_SIMULATION_ASSETS = SimulationAssets.buildPwaSimulationAssets;
 var GENERATED = /^(simulation-host(?:-worker)?|simulation-runtime)-[0-9a-f]{64}[.]js$/;
-function assetBytes(input, name, pin) {
-  const BYTES = pin ? input?.bytes : input;
-  if (!(BYTES instanceof Uint8Array) || !BYTES.byteLength) {
-    throw new TypeError("Expected bytes for " + name);
-  }
-  const HASH = createHash2("sha256").update(BYTES).digest("hex");
-  if (pin && HASH !== input.sha256) {
-    throw new Error("GameKit simulation bundle hash mismatch: " + name);
-  }
-  return { name: name + "-" + HASH + ".js", bytes: BYTES };
-}
-function childPath(out, input) {
-  if (typeof input !== "string" || !input) {
-    throw new TypeError("Expected simulation asset path");
-  }
-  const CHILD = resolve2(out, input);
-  if (!within(out, CHILD) || CHILD === out) {
-    throw new Error("Simulation assets must stay inside out");
-  }
-  return CHILD;
-}
-function entryReference(entry, file) {
-  const REFERENCE = relative2(dirname(entry), file).split(sep2).join("/");
-  return REFERENCE.startsWith("../") ? REFERENCE : "./" + REFERENCE;
-}
-async function readOptional(file) {
-  try {
-    return await readFile2(file);
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      throw error;
-    }
-    return null;
-  }
-}
-async function buildPwaSimulationAssets({ out, assetDirectory, entry, runtime, host, worker, check = false }) {
-  if (typeof out !== "string" || !out || typeof check !== "boolean") {
-    throw new TypeError("Expected out and check");
-  }
-  const ROOT = resolve2(out);
-  const DIRECTORY = childPath(ROOT, assetDirectory);
-  const ENTRY = childPath(ROOT, entry);
-  if (!ENTRY.endsWith(".js") || GENERATED.test(ENTRY.split(sep2).at(-1))) {
-    throw new Error("Expected a separate simulation entry module ending in .js");
-  }
-  const HOST = assetBytes(host, "simulation-host", true);
-  const WORKER = assetBytes(worker, "simulation-host-worker", true);
-  const RUNTIME = assetBytes(runtime, "simulation-runtime", false);
-  assertStandaloneSimulationRuntime(Buffer2.from(RUNTIME.bytes).toString("utf8"));
-  const REFERENCE = ({ name }) => JSON.stringify(entryReference(ENTRY, resolve2(DIRECTORY, name)));
-  const ENTRY_BYTES = Buffer2.from(
-    [
-      SIMULATION_ASSET_MARKER,
-      "export * from " + REFERENCE(HOST) + ";",
-      "export const workerUrl = new URL(" + REFERENCE(WORKER) + ", import.meta.url);",
-      "export const runtimeModuleUrl = new URL(" + REFERENCE(RUNTIME) + ", import.meta.url);",
-      ""
-    ].join("\n")
-  );
-  const FILES = new Map([HOST, WORKER, RUNTIME].map(({ name, bytes }) => [resolve2(DIRECTORY, name), bytes]));
-  FILES.set(ENTRY, ENTRY_BYTES);
-  if (!check) {
-    await mkdir(DIRECTORY, { recursive: true });
-    await mkdir(dirname(ENTRY), { recursive: true });
-  }
-  const CHANGED = [];
-  for (const [FILE, BYTES] of FILES) {
-    const PREVIOUS = await readOptional(FILE);
-    if (PREVIOUS?.equals(BYTES)) {
-      continue;
-    }
-    if (check) {
-      throw new Error("Outdated simulation asset: " + relative2(ROOT, FILE));
-    }
-    await writeFile(FILE, BYTES);
-    CHANGED.push(relative2(ROOT, FILE).split(sep2).join("/"));
-  }
-  for (const NAME of await readdir(DIRECTORY)) {
-    const FILE = resolve2(DIRECTORY, NAME);
-    if (!GENERATED.test(NAME) || FILES.has(FILE)) {
-      continue;
-    }
-    if (check) {
-      throw new Error("Stale simulation asset: " + relative2(ROOT, FILE));
-    }
-    await unlink(FILE);
-    CHANGED.push(relative2(ROOT, FILE).split(sep2).join("/"));
-  }
-  return { changed: CHANGED };
-}
 
 // modules/pwa/build.js
 import { mkdir as mkdir2, readFile as readFile4, writeFile as writeFile3 } from "node:fs/promises";
 import { dirname as dirname3, isAbsolute as isAbsolute2, relative as relative4, resolve as resolve4, sep as sep4 } from "node:path";
 
 // modules/pwa/isolation.js
+var Isolation = class {
+  /** Wait for a capable controller and return an optional, one-use reload action. */
+  static async preparePwaIsolationReload({ timeoutMs = 3e3 } = {}) {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new RangeError("A positive finite PWA isolation timeout is required");
+    }
+    if (typeof window === "undefined" || window.self !== window.top || globalThis.crossOriginIsolated || typeof MessageChannel !== "function") {
+      return null;
+    }
+    let container;
+    try {
+      container = navigator.serviceWorker;
+    } catch {
+      return null;
+    }
+    if (!container) {
+      return null;
+    }
+    return new Promise((resolve5) => {
+      let controller = null;
+      let channel = null;
+      const TIMER = setTimeout(() => finish(null), timeoutMs);
+      function finish(action) {
+        clearTimeout(TIMER);
+        container.removeEventListener("controllerchange", query);
+        channel?.port1.close();
+        resolve5(action);
+      }
+      function query() {
+        const CURRENT = container.controller;
+        if (CURRENT === controller) {
+          return;
+        }
+        controller = CURRENT;
+        channel?.port1.close();
+        channel = null;
+        if (!CURRENT) {
+          return;
+        }
+        const CHANNEL = new MessageChannel();
+        channel = CHANNEL;
+        CHANNEL.port1.onmessage = ({ data: data2 }) => {
+          if (CHANNEL !== channel || CURRENT !== container.controller || data2?.capability !== ISOLATION_CAPABILITY) {
+            return;
+          }
+          let scope;
+          try {
+            scope = new URL(data2.scope);
+          } catch {
+            return;
+          }
+          const KEY = `${ISOLATION_CAPABILITY}:${scope.pathname}`;
+          if (scope.origin !== location.origin || location.pathname !== scope.pathname && location.pathname !== new URL("index.html", scope).pathname) {
+            return;
+          }
+          try {
+            if (sessionStorage.getItem(KEY) !== null) {
+              finish(null);
+              return;
+            }
+          } catch {
+            finish(null);
+            return;
+          }
+          finish(() => {
+            if (CURRENT !== container.controller || globalThis.crossOriginIsolated) {
+              return false;
+            }
+            try {
+              if (sessionStorage.getItem(KEY) !== null) {
+                return false;
+              }
+              sessionStorage.setItem(KEY, "1");
+              location.reload();
+              return true;
+            } catch {
+              return false;
+            }
+          });
+        };
+        try {
+          CURRENT.postMessage(ISOLATION_CAPABILITY, [CHANNEL.port2]);
+        } catch {
+          CHANNEL.port1.close();
+          CHANNEL.port2.close();
+          channel = null;
+        }
+      }
+      container.addEventListener("controllerchange", query);
+      query();
+    });
+  }
+};
+var PREPARE_PWA_ISOLATION_RELOAD = Isolation.preparePwaIsolationReload;
 var ISOLATION_CAPABILITY = "bloom-pwa:isolation-capability:1";
 
 // modules/pwa/release-assets.js
 import { createHash as createHash3 } from "node:crypto";
 import { readFile as readFile3, readdir as readdir2, writeFile as writeFile2 } from "node:fs/promises";
 import { dirname as dirname2, relative as relative3, resolve as resolve3, sep as sep3 } from "node:path";
+var ReleaseAssets = class _ReleaseAssets {
+  static href(path) {
+    const URL_PATH = path.split(sep3).map(encodeURIComponent).join("/");
+    return URL_PATH.startsWith("../") ? URL_PATH : "./" + URL_PATH;
+  }
+  static localKey(url, base) {
+    if (typeof url !== "string" || /^(?:[a-z][\w+.-]*:|\/)/i.test(url)) {
+      return null;
+    }
+    try {
+      const ABSOLUTE = new URL(url.replace(RELEASE_URL, ""), base);
+      return ABSOLUTE.origin === new URL(BASE).origin && !ABSOLUTE.search && !ABSOLUTE.hash ? ABSOLUTE.pathname : null;
+    } catch {
+      return null;
+    }
+  }
+  static async enumerate(directory, files) {
+    for (const ITEM of await readdir2(directory, { withFileTypes: true })) {
+      const PATH = resolve3(directory, ITEM.name);
+      if (ITEM.isDirectory()) {
+        await _ReleaseAssets.enumerate(PATH, files);
+      } else if (ITEM.isFile() && CODE.test(ITEM.name)) {
+        files.add(PATH);
+      }
+    }
+  }
+  static replaceAttribute(tag, attribute, value) {
+    const { source: SOURCE, value: BEFORE, quote: QUOTE } = attribute;
+    return tag.replace(SOURCE, () => {
+      if (!QUOTE) {
+        return SOURCE.slice(0, SOURCE.length - BEFORE.length) + '"' + value + '"';
+      }
+      return SOURCE.replace(QUOTE + BEFORE + QUOTE, () => QUOTE + value + QUOTE);
+    });
+  }
+  static resourceTag(tag, lookup) {
+    const URL2 = RESOURCE(tag)?.reference;
+    const RESOURCE2 = URL2 && lookup(URL2.value);
+    if (!RESOURCE2) {
+      return tag;
+    }
+    const INTEGRITY = ATTRIBUTE(tag, "integrity");
+    const AMENDED = _ReleaseAssets.replaceAttribute(tag, URL2, RESOURCE2.url);
+    if (INTEGRITY) {
+      return _ReleaseAssets.replaceAttribute(AMENDED, INTEGRITY, RESOURCE2.integrity);
+    }
+    return AMENDED.replace(/(\s*\/?>)$/, ` integrity="${RESOURCE2.integrity}"$1`);
+  }
+  static remapEntries(entries, lookup) {
+    const REMAPPED = {};
+    for (const [NAME, TARGET] of Object.entries(entries ?? {})) {
+      const RESOURCE2 = lookup(TARGET);
+      REMAPPED[NAME] = RESOURCE2?.url ?? TARGET;
+    }
+    return REMAPPED;
+  }
+  static renderHtml(html, assets, base, mapTag, map) {
+    const [MATCHED, OPENING, , CLOSING] = mapTag ?? ["", '<script type="importmap">', "", "</script>"];
+    const LOOKUP = (url) => assets.get(_ReleaseAssets.localKey(url, base));
+    const IMPORTS = _ReleaseAssets.remapEntries(
+      Object.fromEntries(
+        Object.entries(map.imports ?? {}).filter(
+          ([name, target]) => !(name.startsWith(".") && typeof target === "string" && RELEASE_URL.test(target) && name === target.replace(RELEASE_URL, ""))
+        )
+      ),
+      LOOKUP
+    );
+    const MANAGED_PATHS = new Set(
+      [...assets.values()].filter((resource) => /\.m?js$/.test(resource.path)).map((resource) => resource.path)
+    );
+    const INTEGRITY = Object.fromEntries(
+      Object.entries(map.integrity ?? {}).filter(([url]) => {
+        if (!url.startsWith(".")) {
+          return true;
+        }
+        const PATH = url.replace(RELEASE_URL, "");
+        return !MANAGED_PATHS.has(PATH) && !(/\.m?js$/.test(PATH) && DIGEST_FILENAME.test(PATH));
+      })
+    );
+    for (const RESOURCE2 of assets.values()) {
+      if (/\.m?js$/.test(RESOURCE2.path)) {
+        if (!RESOURCE2.immutable) {
+          IMPORTS[RESOURCE2.path] ??= RESOURCE2.url;
+        }
+        INTEGRITY[RESOURCE2.url] = RESOURCE2.integrity;
+      }
+    }
+    const SCOPES = Object.fromEntries(
+      Object.entries(map.scopes ?? {}).map(([scope, entries]) => [
+        LOOKUP(scope)?.url ?? scope,
+        _ReleaseAssets.remapEntries(entries, LOOKUP)
+      ])
+    );
+    const EOL = html.includes("\r\n") ? "\r\n" : "\n";
+    const INDEX = mapTag?.index ?? [...CLEAN_HTML(html).matchAll(RESOURCE_TAG)].find(([tag]) => RESOURCE(tag)?.kind === "module")?.index;
+    const INDENT = INDEX === void 0 ? "" : html.slice(html.lastIndexOf("\n", INDEX) + 1, INDEX).match(/^\s*/)[0];
+    const NEXT_MAP = {
+      ...map,
+      imports: IMPORTS,
+      ...map.scopes ? { scopes: SCOPES } : {},
+      integrity: INTEGRITY
+    };
+    const JSON_TEXT = JSON.stringify(NEXT_MAP, null, 4).replaceAll("<", "\\u003c").split("\n").map((line) => INDENT + "    " + line).join(EOL);
+    const BODY = OPENING + EOL + JSON_TEXT + EOL + INDENT + CLOSING;
+    let amended = html;
+    if (mapTag && JSON.stringify(map) !== JSON.stringify(NEXT_MAP)) {
+      amended = html.replace(MATCHED, () => BODY);
+    } else if (!mapTag && INDEX !== void 0 && (Object.keys(IMPORTS).length || Object.keys(INTEGRITY).length)) {
+      amended = html.slice(0, INDEX) + BODY + EOL + INDENT + html.slice(INDEX);
+    }
+    return amended.replace(RESOURCE_TAG, (tag) => _ReleaseAssets.resourceTag(tag, LOOKUP));
+  }
+  static immutableFilename(file, hash) {
+    const TOKEN = DIGEST_FILENAME.exec(file)?.[0]?.slice(1);
+    return Boolean(TOKEN && hash.startsWith(TOKEN.toLowerCase()));
+  }
+  static async releaseHtml(html, { htmlPath, outDir, assetDirectories = [] }) {
+    if (!Array.isArray(assetDirectories) || assetDirectories.some((path) => typeof path !== "string" || !path.trim())) {
+      throw new Error("buildPwaRelease: assetDirectories must list local served JS/CSS directories");
+    }
+    if (!WITHIN(outDir, htmlPath)) {
+      throw new Error("buildPwaRelease: html must be inside out");
+    }
+    if (/<base\b/i.test(CLEAN_HTML(html))) {
+      throw new Error("buildPwaRelease: <base> is unsupported");
+    }
+    const MAPS = [...CLEAN_HTML(html).matchAll(IMPORT_MAP)];
+    if (MAPS.length > 1) {
+      throw new Error("buildPwaRelease: at most one inline import map is supported");
+    }
+    const MAP_TAG = MAPS[0];
+    if (MAP_TAG) {
+      MAP_TAG[0] = html.slice(MAP_TAG.index, MAP_TAG.index + MAP_TAG[0].length);
+    }
+    const MAP = MAP_TAG ? JSON.parse(MAP_TAG[2]) : {};
+    const PAGE = new URL("published/" + _ReleaseAssets.href(relative3(outDir, htmlPath)).slice(2), BASE);
+    const GRAPH = await DISCOVER_RELEASE_GRAPH(html, PAGE, outDir, MAP);
+    const FILES = new Set(GRAPH.keys());
+    const DIRECTORIES = [...new Set(assetDirectories.map((path) => resolve3(path)))];
+    for (const DIRECTORY of DIRECTORIES) {
+      if (!WITHIN(outDir, DIRECTORY)) {
+        throw new Error("buildPwaRelease: asset directories must be inside out");
+      }
+      await _ReleaseAssets.enumerate(DIRECTORY, FILES);
+    }
+    if (!FILES.size) {
+      return html;
+    }
+    const HASH = createHash3("sha256");
+    const ASSETS = /* @__PURE__ */ new Map();
+    const DIGEST_ROOT = DIRECTORIES.length === 1 && [...FILES].every((file) => WITHIN(DIRECTORIES[0], file)) ? DIRECTORIES[0] : outDir;
+    for (const FILE of [...FILES].sort()) {
+      const PATH = _ReleaseAssets.href(relative3(dirname2(htmlPath), FILE));
+      const KEY = relative3(DIGEST_ROOT, FILE).split(sep3).join("/");
+      const BYTES = await readFile3(FILE);
+      const DIGEST = createHash3("sha256").update(BYTES);
+      const HEX = DIGEST.copy().digest("hex");
+      const INTEGRITY = "sha256-" + DIGEST.digest("base64");
+      const IMMUTABLE = _ReleaseAssets.immutableFilename(PATH, HEX);
+      HASH.update(KEY + "\0").update(INTEGRITY + "\0");
+      ASSETS.set(_ReleaseAssets.localKey(PATH, PAGE), { path: PATH, integrity: INTEGRITY, immutable: IMMUTABLE });
+    }
+    const RELEASE = HASH.digest("hex").slice(0, 24);
+    for (const ASSET of ASSETS.values()) {
+      ASSET.url = ASSET.immutable ? ASSET.path : ASSET.path + "?release=" + RELEASE;
+    }
+    return _ReleaseAssets.renderHtml(html, ASSETS, PAGE, MAP_TAG, MAP);
+  }
+  /** Write/check release URLs without launching Chromium or changing other PWA files. */
+  static async buildPwaRelease({ html, out, assetDirectories, check }) {
+    if (typeof html !== "string" || !html || typeof out !== "string" || !out || typeof check !== "boolean") {
+      throw new Error("buildPwaRelease: html, out and check are required");
+    }
+    const HTML_PATH = resolve3(html);
+    const BEFORE = await readFile3(HTML_PATH, "utf8");
+    const AFTER = await _ReleaseAssets.releaseHtml(BEFORE, {
+      htmlPath: HTML_PATH,
+      outDir: resolve3(out),
+      assetDirectories
+    });
+    if (BEFORE === AFTER) {
+      return { changed: [] };
+    }
+    if (check) {
+      throw new Error("buildPwaRelease: generated release URLs are out of date; run in write mode");
+    }
+    await writeFile2(HTML_PATH, AFTER);
+    return { changed: [html] };
+  }
+};
+var RELEASE_HTML = ReleaseAssets.releaseHtml;
+var BUILD_PWA_RELEASE = ReleaseAssets.buildPwaRelease;
 var DIGEST_FILENAME = /(?:^|[-.])[a-fA-F0-9]{8,64}(?=\.m?js$|\.css$)/;
-function href(path) {
-  const URL_PATH = path.split(sep3).map(encodeURIComponent).join("/");
-  return URL_PATH.startsWith("../") ? URL_PATH : "./" + URL_PATH;
-}
-function localKey(url, base) {
-  if (typeof url !== "string" || /^(?:[a-z][\w+.-]*:|\/)/i.test(url)) {
-    return null;
-  }
-  try {
-    const ABSOLUTE = new URL(url.replace(RELEASE_URL, ""), base);
-    return ABSOLUTE.origin === new URL(BASE).origin && !ABSOLUTE.search && !ABSOLUTE.hash ? ABSOLUTE.pathname : null;
-  } catch {
-    return null;
-  }
-}
-async function enumerate(directory, files) {
-  for (const ITEM of await readdir2(directory, { withFileTypes: true })) {
-    const PATH = resolve3(directory, ITEM.name);
-    if (ITEM.isDirectory()) {
-      await enumerate(PATH, files);
-    } else if (ITEM.isFile() && CODE.test(ITEM.name)) {
-      files.add(PATH);
-    }
-  }
-}
-function replaceAttribute(tag, attribute2, value) {
-  const { source: SOURCE, value: BEFORE, quote: QUOTE } = attribute2;
-  return tag.replace(SOURCE, () => {
-    if (!QUOTE) {
-      return SOURCE.slice(0, SOURCE.length - BEFORE.length) + '"' + value + '"';
-    }
-    return SOURCE.replace(QUOTE + BEFORE + QUOTE, () => QUOTE + value + QUOTE);
-  });
-}
-function resourceTag(tag, lookup) {
-  const URL2 = resource(tag)?.reference;
-  const RESOURCE = URL2 && lookup(URL2.value);
-  if (!RESOURCE) {
-    return tag;
-  }
-  const INTEGRITY = attribute(tag, "integrity");
-  const AMENDED = replaceAttribute(tag, URL2, RESOURCE.url);
-  if (INTEGRITY) {
-    return replaceAttribute(AMENDED, INTEGRITY, RESOURCE.integrity);
-  }
-  return AMENDED.replace(/(\s*\/?>)$/, ` integrity="${RESOURCE.integrity}"$1`);
-}
-function remapEntries(entries, lookup) {
-  const REMAPPED = {};
-  for (const [NAME, TARGET] of Object.entries(entries ?? {})) {
-    const RESOURCE = lookup(TARGET);
-    REMAPPED[NAME] = RESOURCE?.url ?? TARGET;
-  }
-  return REMAPPED;
-}
-function renderHtml(html, assets, base, mapTag, map) {
-  const [MATCHED, OPENING, , CLOSING] = mapTag ?? ["", '<script type="importmap">', "", "</script>"];
-  const LOOKUP = (url) => assets.get(localKey(url, base));
-  const IMPORTS = remapEntries(
-    Object.fromEntries(
-      Object.entries(map.imports ?? {}).filter(
-        ([name, target]) => !(name.startsWith(".") && typeof target === "string" && RELEASE_URL.test(target) && name === target.replace(RELEASE_URL, ""))
-      )
-    ),
-    LOOKUP
-  );
-  const MANAGED_PATHS = new Set(
-    [...assets.values()].filter((resource2) => /\.m?js$/.test(resource2.path)).map((resource2) => resource2.path)
-  );
-  const INTEGRITY = Object.fromEntries(
-    Object.entries(map.integrity ?? {}).filter(([url]) => {
-      if (!url.startsWith(".")) {
-        return true;
-      }
-      const PATH = url.replace(RELEASE_URL, "");
-      return !MANAGED_PATHS.has(PATH) && !(/\.m?js$/.test(PATH) && DIGEST_FILENAME.test(PATH));
-    })
-  );
-  for (const RESOURCE of assets.values()) {
-    if (/\.m?js$/.test(RESOURCE.path)) {
-      if (!RESOURCE.immutable) {
-        IMPORTS[RESOURCE.path] ??= RESOURCE.url;
-      }
-      INTEGRITY[RESOURCE.url] = RESOURCE.integrity;
-    }
-  }
-  const SCOPES = Object.fromEntries(
-    Object.entries(map.scopes ?? {}).map(([scope, entries]) => [
-      LOOKUP(scope)?.url ?? scope,
-      remapEntries(entries, LOOKUP)
-    ])
-  );
-  const EOL = html.includes("\r\n") ? "\r\n" : "\n";
-  const INDEX = mapTag?.index ?? [...cleanHtml(html).matchAll(RESOURCE_TAG)].find(([tag]) => resource(tag)?.kind === "module")?.index;
-  const INDENT = INDEX === void 0 ? "" : html.slice(html.lastIndexOf("\n", INDEX) + 1, INDEX).match(/^\s*/)[0];
-  const NEXT_MAP = {
-    ...map,
-    imports: IMPORTS,
-    ...map.scopes ? { scopes: SCOPES } : {},
-    integrity: INTEGRITY
-  };
-  const JSON_TEXT = JSON.stringify(NEXT_MAP, null, 4).replaceAll("<", "\\u003c").split("\n").map((line) => INDENT + "    " + line).join(EOL);
-  const BODY = OPENING + EOL + JSON_TEXT + EOL + INDENT + CLOSING;
-  let amended = html;
-  if (mapTag && JSON.stringify(map) !== JSON.stringify(NEXT_MAP)) {
-    amended = html.replace(MATCHED, () => BODY);
-  } else if (!mapTag && INDEX !== void 0 && (Object.keys(IMPORTS).length || Object.keys(INTEGRITY).length)) {
-    amended = html.slice(0, INDEX) + BODY + EOL + INDENT + html.slice(INDEX);
-  }
-  return amended.replace(RESOURCE_TAG, (tag) => resourceTag(tag, LOOKUP));
-}
-function immutableFilename(file, hash) {
-  const TOKEN = DIGEST_FILENAME.exec(file)?.[0]?.slice(1);
-  return Boolean(TOKEN && hash.startsWith(TOKEN.toLowerCase()));
-}
-async function releaseHtml(html, { htmlPath, outDir, assetDirectories = [] }) {
-  if (!Array.isArray(assetDirectories) || assetDirectories.some((path) => typeof path !== "string" || !path.trim())) {
-    throw new Error("buildPwaRelease: assetDirectories must list local served JS/CSS directories");
-  }
-  if (!within(outDir, htmlPath)) {
-    throw new Error("buildPwaRelease: html must be inside out");
-  }
-  if (/<base\b/i.test(cleanHtml(html))) {
-    throw new Error("buildPwaRelease: <base> is unsupported");
-  }
-  const MAPS = [...cleanHtml(html).matchAll(IMPORT_MAP)];
-  if (MAPS.length > 1) {
-    throw new Error("buildPwaRelease: at most one inline import map is supported");
-  }
-  const MAP_TAG = MAPS[0];
-  if (MAP_TAG) {
-    MAP_TAG[0] = html.slice(MAP_TAG.index, MAP_TAG.index + MAP_TAG[0].length);
-  }
-  const MAP = MAP_TAG ? JSON.parse(MAP_TAG[2]) : {};
-  const PAGE = new URL("published/" + href(relative3(outDir, htmlPath)).slice(2), BASE);
-  const GRAPH = await discoverReleaseGraph(html, PAGE, outDir, MAP);
-  const FILES = new Set(GRAPH.keys());
-  const DIRECTORIES = [...new Set(assetDirectories.map((path) => resolve3(path)))];
-  for (const DIRECTORY of DIRECTORIES) {
-    if (!within(outDir, DIRECTORY)) {
-      throw new Error("buildPwaRelease: asset directories must be inside out");
-    }
-    await enumerate(DIRECTORY, FILES);
-  }
-  if (!FILES.size) {
-    return html;
-  }
-  const HASH = createHash3("sha256");
-  const ASSETS = /* @__PURE__ */ new Map();
-  const DIGEST_ROOT = DIRECTORIES.length === 1 && [...FILES].every((file) => within(DIRECTORIES[0], file)) ? DIRECTORIES[0] : outDir;
-  for (const FILE of [...FILES].sort()) {
-    const PATH = href(relative3(dirname2(htmlPath), FILE));
-    const KEY = relative3(DIGEST_ROOT, FILE).split(sep3).join("/");
-    const BYTES = await readFile3(FILE);
-    const DIGEST = createHash3("sha256").update(BYTES);
-    const HEX = DIGEST.copy().digest("hex");
-    const INTEGRITY = "sha256-" + DIGEST.digest("base64");
-    const IMMUTABLE = immutableFilename(PATH, HEX);
-    HASH.update(KEY + "\0").update(INTEGRITY + "\0");
-    ASSETS.set(localKey(PATH, PAGE), { path: PATH, integrity: INTEGRITY, immutable: IMMUTABLE });
-  }
-  const RELEASE = HASH.digest("hex").slice(0, 24);
-  for (const ASSET of ASSETS.values()) {
-    ASSET.url = ASSET.immutable ? ASSET.path : ASSET.path + "?release=" + RELEASE;
-  }
-  return renderHtml(html, ASSETS, PAGE, MAP_TAG, MAP);
-}
-async function buildPwaRelease({ html, out, assetDirectories, check }) {
-  if (typeof html !== "string" || !html || typeof out !== "string" || !out || typeof check !== "boolean") {
-    throw new Error("buildPwaRelease: html, out and check are required");
-  }
-  const HTML_PATH = resolve3(html);
-  const BEFORE = await readFile3(HTML_PATH, "utf8");
-  const AFTER = await releaseHtml(BEFORE, { htmlPath: HTML_PATH, outDir: resolve3(out), assetDirectories });
-  if (BEFORE === AFTER) {
-    return { changed: [] };
-  }
-  if (check) {
-    throw new Error("buildPwaRelease: generated release URLs are out of date; run in write mode");
-  }
-  await writeFile2(HTML_PATH, AFTER);
-  return { changed: [html] };
-}
 
 // modules/pwa/build.js
+var PwaBuild = class _PwaBuild {
+  static posix(path) {
+    return path.split(sep4).join("/");
+  }
+  static isText(path) {
+    return TEXT_FILE.test(path);
+  }
+  // 마커 사이 태그는 따옴표 밖 공백과 void 태그의 `/>`를 무시하고 비교합니다.
+  // 게임의 Prettier가 `/>`를 붙이거나 printWidth에 맞춰 속성을 줄바꿈해도 바뀐 것으로 보지 않습니다.
+  static headLayout(text) {
+    const START = text.indexOf(MARKER_START);
+    const END = text.indexOf(MARKER_END, START);
+    if (START < 0 || END < 0) {
+      return text;
+    }
+    const BLOCK = text.slice(START, END).replace(/"[^"]*"|'[^']*'|\s+/g, (token) => /^\s/.test(token) ? " " : token).replace(/ ?\/>/g, ">");
+    return text.slice(0, START) + BLOCK + text.slice(END);
+  }
+  // 저장소의 줄바꿈 설정(autocrlf)과 무관하게 같은 내용을 같은 것으로 봅니다.
+  static canonical(path, bytes) {
+    if (!_PwaBuild.isText(path)) {
+      return bytes;
+    }
+    const TEXT = bytes.toString("utf8").replace(/\r\n/g, "\n");
+    return Buffer.from(/\.html?$/i.test(path) ? _PwaBuild.headLayout(TEXT) : TEXT, "utf8");
+  }
+  // 따옴표가 덜 필요한 쪽으로 감쌉니다. Prettier(html)와 같은 규칙이라 게임의 format이 따옴표를 바꾸지 않습니다.
+  static attribute(value) {
+    const TEXT = String(value).replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]);
+    const DOUBLE = (TEXT.match(/"/g) ?? []).length;
+    const SINGLE = (TEXT.match(/'/g) ?? []).length;
+    return DOUBLE > SINGLE ? `'${TEXT.replace(/'/g, "&apos;")}'` : `"${TEXT.replace(/"/g, "&quot;")}"`;
+  }
+  static fail(message) {
+    throw new Error(`buildPwa: ${message}`);
+  }
+  static readOptions(options) {
+    if (options === null || typeof options !== "object") {
+      _PwaBuild.fail("options object is required");
+    }
+    for (const KEY of Object.keys(options)) {
+      if (!OPTION_KEYS.has(KEY)) {
+        _PwaBuild.fail(`unknown option "${KEY}"`);
+      }
+    }
+    if (typeof options.chromium?.launch !== "function") {
+      _PwaBuild.fail('chromium must be Playwright chromium (import { chromium } from "playwright")');
+    }
+    for (const KEY of [
+      "name",
+      "shortName",
+      "description",
+      "lang",
+      "icon",
+      "share",
+      "startUrl",
+      "scope",
+      "siteUrl",
+      "html",
+      "out"
+    ]) {
+      if (typeof options[KEY] !== "string" || options[KEY].trim() === "") {
+        _PwaBuild.fail(`${KEY} must be a non-empty string`);
+      }
+    }
+    if (options.maskableIcon !== void 0 && (typeof options.maskableIcon !== "string" || !options.maskableIcon)) {
+      _PwaBuild.fail("maskableIcon must be a non-empty string when given");
+    }
+    for (const KEY of ["themeColor", "backgroundColor"]) {
+      if (typeof options[KEY] !== "string" || !COLOR.test(options[KEY])) {
+        _PwaBuild.fail(`${KEY} must be a #rrggbb color`);
+      }
+    }
+    if (typeof options.check !== "boolean") {
+      _PwaBuild.fail("check must be true or false");
+    }
+    if (options.crossOriginIsolation !== void 0 && typeof options.crossOriginIsolation !== "boolean") {
+      _PwaBuild.fail("crossOriginIsolation must be true or false when given");
+    }
+    let site;
+    try {
+      site = new URL(options.siteUrl);
+    } catch {
+      _PwaBuild.fail(`siteUrl must be an absolute URL: ${options.siteUrl}`);
+    }
+    if (site.protocol !== "https:" || !site.pathname.endsWith("/") || site.search || site.hash) {
+      _PwaBuild.fail('siteUrl must be the https URL of the published out folder, ending with "/"');
+    }
+    return options;
+  }
+  // 모든 경로는 현재 작업 폴더(게임 루트) 기준입니다. out 밖의 파일은 게임 origin에서 서비스되지 않습니다.
+  static inside(root, path, label) {
+    const RELATIVE2 = relative4(root, path);
+    if (RELATIVE2 === "" || RELATIVE2.startsWith("..") || isAbsolute2(RELATIVE2)) {
+      _PwaBuild.fail(`${label} must be inside out: ${path}`);
+    }
+    return _PwaBuild.posix(RELATIVE2);
+  }
+  static async readSource(cwd, path, label) {
+    try {
+      return await readFile4(resolve4(cwd, path), "utf8");
+    } catch (error) {
+      _PwaBuild.fail(`cannot read ${label} ${path}: ${error.message}`);
+    }
+  }
+  // Playwright Chromium으로 SVG를 PNG로 그립니다. 게임이 chromium을 넘기므로 이 모듈은 의존성을 찾지 않습니다.
+  static async rasterize(chromium, sources, jobs) {
+    const BROWSER = await chromium.launch();
+    try {
+      const PAGE = await BROWSER.newPage({ viewport: { width: 64, height: 64 }, deviceScaleFactor: 1 });
+      for (const [LABEL, { svg: SVG, aspect: ASPECT }] of Object.entries(sources)) {
+        const PROBLEM = await PAGE.evaluate(
+          ({ svg, aspect }) => {
+            const DOCUMENT = new DOMParser().parseFromString(svg, "image/svg+xml");
+            const ROOT = DOCUMENT.documentElement;
+            if (DOCUMENT.querySelector("parsererror") || ROOT.localName !== "svg") {
+              return "is not a valid SVG document";
+            }
+            const BOX = ROOT.viewBox.baseVal;
+            if (!ROOT.hasAttribute("viewBox") || !(BOX.width > 0) || !(BOX.height > 0)) {
+              return "needs a viewBox with positive width and height";
+            }
+            if (Math.abs(BOX.width / BOX.height - aspect) > 1e-3) {
+              return `viewBox must have aspect ${aspect.toFixed(4)} (got ${BOX.width}x${BOX.height})`;
+            }
+            for (const ELEMENT of DOCUMENT.querySelectorAll("*")) {
+              for (const ATTRIBUTE2 of ELEMENT.attributes) {
+                if (ATTRIBUTE2.localName === "href" && !ATTRIBUTE2.value.startsWith("#") && !ATTRIBUTE2.value.startsWith("data:")) {
+                  return `must not reference external files (${ATTRIBUTE2.value})`;
+                }
+              }
+            }
+            return null;
+          },
+          { svg: SVG, aspect: ASPECT }
+        );
+        if (PROBLEM) {
+          _PwaBuild.fail(`${LABEL} SVG ${PROBLEM}`);
+        }
+      }
+      const IMAGES_OUT = /* @__PURE__ */ new Map();
+      for (const {
+        file: FILE,
+        svg: SVG,
+        width: WIDTH,
+        height: HEIGHT,
+        background: BACKGROUND,
+        inset: INSET
+      } of jobs) {
+        await PAGE.setViewportSize({ width: WIDTH, height: HEIGHT });
+        const BOX = { width: WIDTH * INSET, height: HEIGHT * INSET };
+        await PAGE.setContent(
+          `<!doctype html><style>html,body{margin:0;width:${WIDTH}px;height:${HEIGHT}px;overflow:hidden;background:${BACKGROUND ?? "transparent"}}img{position:absolute;display:block;left:${(WIDTH - BOX.width) / 2}px;top:${(HEIGHT - BOX.height) / 2}px;width:${BOX.width}px;height:${BOX.height}px}</style><img alt="" src="data:image/svg+xml;base64,${Buffer.from(SVG).toString("base64")}">`
+        );
+        const DECODED = await PAGE.evaluate(
+          () => document.images[0].decode().then(
+            () => null,
+            (error) => String(error)
+          )
+        );
+        if (DECODED !== null) {
+          _PwaBuild.fail(`cannot draw SVG for ${FILE}: ${DECODED}`);
+        }
+        IMAGES_OUT.set(
+          FILE,
+          await PAGE.screenshot({
+            type: "png",
+            omitBackground: BACKGROUND === null,
+            clip: { x: 0, y: 0, width: WIDTH, height: HEIGHT }
+          })
+        );
+      }
+      return IMAGES_OUT;
+    } finally {
+      await BROWSER.close();
+    }
+  }
+  static headBlock(html, tags) {
+    const START = html.indexOf(MARKER_START);
+    const END = html.indexOf(MARKER_END);
+    if (START < 0 || END < START || html.indexOf(MARKER_START, START + 1) >= 0 || html.indexOf(MARKER_END, END + 1) >= 0) {
+      _PwaBuild.fail(`html needs exactly one "${MARKER_START}" followed by one "${MARKER_END}" inside <head>`);
+    }
+    const HEAD_END = html.search(/<\/head\s*>/i);
+    if (HEAD_END < 0 || END > HEAD_END) {
+      _PwaBuild.fail("the bloom-pwa markers must be inside <head>");
+    }
+    const BEFORE = html.slice(0, START);
+    const AFTER = html.slice(END + MARKER_END.length);
+    const CONFLICTS = (BEFORE + AFTER).match(
+      /<link\b[^>]*\brel\s*=\s*["']?(?:manifest|icon|apple-touch-icon)\b[^>]*>|<meta\b[^>]*\b(?:name\s*=\s*["']?(?:theme-color|description|apple-mobile-web-app-title|twitter:[\w:-]+)|property\s*=\s*["']?og:[\w:-]+)\b[^>]*>/gi
+    );
+    if (CONFLICTS) {
+      _PwaBuild.fail(
+        `remove these tags outside the bloom-pwa markers (they are generated): ${CONFLICTS.join(" ")}`
+      );
+    }
+    const EOL = html.includes("\r\n") ? "\r\n" : "\n";
+    const INDENT = BEFORE.slice(BEFORE.lastIndexOf("\n") + 1);
+    if (INDENT.trim() !== "") {
+      _PwaBuild.fail(`"${MARKER_START}" must be on its own line`);
+    }
+    return [BEFORE + MARKER_START, ...tags.map((tag) => INDENT + tag), INDENT + MARKER_END + AFTER].join(EOL);
+  }
+  /**
+   * SVG 원본과 설정에서 PWA 파일을 만듭니다. 경로는 현재 작업 폴더(게임 루트) 기준입니다.
+   * @returns {Promise<{ files: string[], changed: string[] }>} out 기준 생성 파일과 바뀐(check면 바뀔) 파일
+   */
+  static async buildPwa(options) {
+    const {
+      chromium: CHROMIUM,
+      name: NAME,
+      shortName: SHORT_NAME,
+      description: DESCRIPTION,
+      lang: LANG,
+      icon: ICON,
+      maskableIcon: MASKABLE_ICON,
+      share: SHARE,
+      themeColor: THEME_COLOR,
+      backgroundColor: BACKGROUND_COLOR,
+      startUrl: START_URL,
+      scope: SCOPE,
+      siteUrl: SITE_URL,
+      crossOriginIsolation: CROSS_ORIGIN_ISOLATION,
+      assetDirectories: ASSET_DIRECTORIES,
+      html: HTML,
+      out: OUT,
+      check: CHECK
+    } = _PwaBuild.readOptions(options);
+    const CWD = process.cwd();
+    const OUT_DIR = resolve4(CWD, OUT);
+    const HTML_PATH = resolve4(CWD, HTML);
+    const HTML_FILE = _PwaBuild.inside(OUT_DIR, HTML_PATH, "html");
+    const BASE2 = new URL("https://pwa.invalid/");
+    const START = new URL(START_URL, BASE2);
+    const SCOPE_URL = new URL(SCOPE, BASE2);
+    if (START.origin !== BASE2.origin || SCOPE_URL.origin !== BASE2.origin) {
+      _PwaBuild.fail("startUrl and scope must be relative to the out folder");
+    }
+    if (!SCOPE_URL.pathname.endsWith("/") || !START.pathname.startsWith(SCOPE_URL.pathname)) {
+      _PwaBuild.fail('scope must be a folder ("./") that contains startUrl');
+    }
+    const SOURCES = {
+      icon: { svg: await _PwaBuild.readSource(CWD, ICON, "icon"), aspect: 1 },
+      share: {
+        svg: await _PwaBuild.readSource(CWD, SHARE, "share"),
+        aspect: SHARE_SIZE.width / SHARE_SIZE.height
+      }
+    };
+    if (MASKABLE_ICON !== void 0) {
+      SOURCES.maskableIcon = { svg: await _PwaBuild.readSource(CWD, MASKABLE_ICON, "maskableIcon"), aspect: 1 };
+    }
+    const OPAQUE = SOURCES.maskableIcon ? { svg: SOURCES.maskableIcon.svg, inset: 1 } : { svg: SOURCES.icon.svg, inset: MASKABLE_SAFE_ZONE };
+    const PNG = await _PwaBuild.rasterize(CHROMIUM, SOURCES, [
+      { file: IMAGES.icon192, svg: SOURCES.icon.svg, width: 192, height: 192, background: null, inset: 1 },
+      { file: IMAGES.icon512, svg: SOURCES.icon.svg, width: 512, height: 512, background: null, inset: 1 },
+      { file: IMAGES.maskable, ...OPAQUE, width: 512, height: 512, background: BACKGROUND_COLOR },
+      { file: IMAGES.apple, ...OPAQUE, width: 180, height: 180, background: BACKGROUND_COLOR },
+      { file: IMAGES.share, svg: SOURCES.share.svg, ...SHARE_SIZE, background: null, inset: 1 }
+    ]);
+    const OUTPUTS = new Map(PNG);
+    OUTPUTS.set(
+      MANIFEST_FILE,
+      Buffer.from(
+        JSON.stringify(
+          {
+            id: START_URL,
+            name: NAME,
+            short_name: SHORT_NAME,
+            description: DESCRIPTION,
+            lang: LANG,
+            start_url: START_URL,
+            scope: SCOPE,
+            display: "standalone",
+            background_color: BACKGROUND_COLOR,
+            theme_color: THEME_COLOR,
+            icons: [
+              { src: IMAGES.icon192, sizes: "192x192", type: "image/png", purpose: "any" },
+              { src: IMAGES.icon512, sizes: "512x512", type: "image/png", purpose: "any" },
+              { src: IMAGES.maskable, sizes: "512x512", type: "image/png", purpose: "maskable" }
+            ]
+          },
+          null,
+          2
+        ) + "\n"
+      )
+    );
+    const HREF = (file) => _PwaBuild.posix(relative4(dirname3(HTML_PATH), resolve4(OUT_DIR, file)));
+    const PAGE_URL = new URL(HTML_FILE.replace(/(^|\/)index\.html$/, "$1"), SITE_URL).href;
+    const TAGS = [
+      `<link rel="manifest" href=${_PwaBuild.attribute(HREF(MANIFEST_FILE))} />`,
+      `<meta name="theme-color" content=${_PwaBuild.attribute(THEME_COLOR)} />`,
+      `<meta name="description" content=${_PwaBuild.attribute(DESCRIPTION)} />`,
+      `<link rel="icon" type="image/png" sizes="192x192" href=${_PwaBuild.attribute(HREF(IMAGES.icon192))} />`,
+      `<link rel="apple-touch-icon" href=${_PwaBuild.attribute(HREF(IMAGES.apple))} />`,
+      `<meta name="apple-mobile-web-app-title" content=${_PwaBuild.attribute(SHORT_NAME)} />`,
+      '<meta property="og:type" content="website" />',
+      `<meta property="og:url" content=${_PwaBuild.attribute(PAGE_URL)} />`,
+      `<meta property="og:title" content=${_PwaBuild.attribute(NAME)} />`,
+      `<meta property="og:description" content=${_PwaBuild.attribute(DESCRIPTION)} />`,
+      `<meta property="og:image" content=${_PwaBuild.attribute(new URL(IMAGES.share, SITE_URL).href)} />`,
+      `<meta property="og:image:width" content="${SHARE_SIZE.width}" />`,
+      `<meta property="og:image:height" content="${SHARE_SIZE.height}" />`,
+      '<meta name="twitter:card" content="summary_large_image" />'
+    ];
+    const WITH_METADATA = _PwaBuild.headBlock(await _PwaBuild.readSource(CWD, HTML, "html"), TAGS);
+    const WITH_RELEASE = await RELEASE_HTML(WITH_METADATA, {
+      htmlPath: HTML_PATH,
+      outDir: OUT_DIR,
+      assetDirectories: ASSET_DIRECTORIES
+    });
+    OUTPUTS.set(HTML_FILE, Buffer.from(WITH_RELEASE, "utf8"));
+    const CONFIG = {
+      gamekit: `^${GAMEKIT_URL.source}$`,
+      ...CROSS_ORIGIN_ISOLATION ? { isolation: { pathname: new URL(SCOPE, SITE_URL).pathname, capability: ISOLATION_CAPABILITY } } : {}
+    };
+    OUTPUTS.set(
+      WORKER_FILE,
+      Buffer.from(
+        `// bloom-gamekit pwa가 생성한 파일입니다. 직접 고치지 말고 생성 스크립트를 다시 실행하세요.
+(${serviceWorker.toString()})(${JSON.stringify(CONFIG, null, 4)});
+`
+      )
+    );
+    const CHANGED = [];
+    for (const [FILE, BYTES] of OUTPUTS) {
+      let current2 = null;
+      try {
+        current2 = await readFile4(resolve4(OUT_DIR, FILE));
+      } catch (error) {
+        if (error.code !== "ENOENT") {
+          throw error;
+        }
+      }
+      if (current2 === null || !_PwaBuild.canonical(FILE, current2).equals(_PwaBuild.canonical(FILE, BYTES))) {
+        CHANGED.push(FILE);
+      }
+    }
+    CHANGED.sort();
+    if (CHECK) {
+      if (CHANGED.length > 0) {
+        _PwaBuild.fail(
+          `generated PWA files are out of date; run the generator without check: ${CHANGED.join(", ")}`
+        );
+      }
+    } else {
+      for (const FILE of CHANGED) {
+        const TARGET = resolve4(OUT_DIR, FILE);
+        await mkdir2(dirname3(TARGET), { recursive: true });
+        await writeFile3(TARGET, OUTPUTS.get(FILE));
+      }
+    }
+    return { files: [...OUTPUTS.keys()].sort(), changed: CHANGED };
+  }
+};
+var BUILD_PWA = PwaBuild.buildPwa;
 var MARKER_START = "<!-- bloom-pwa:start -->";
 var MARKER_END = "<!-- bloom-pwa:end -->";
 var COLOR = /^#[0-9a-f]{6}$/i;
@@ -6285,197 +6780,6 @@ var OPTION_KEYS = /* @__PURE__ */ new Set([
   "out",
   "check"
 ]);
-var POSIX = (path) => path.split(sep4).join("/");
-var IS_TEXT = (path) => TEXT_FILE.test(path);
-var HEAD_LAYOUT = (text) => {
-  const START = text.indexOf(MARKER_START);
-  const END = text.indexOf(MARKER_END, START);
-  if (START < 0 || END < 0) {
-    return text;
-  }
-  const BLOCK = text.slice(START, END).replace(/"[^"]*"|'[^']*'|\s+/g, (token) => /^\s/.test(token) ? " " : token).replace(/ ?\/>/g, ">");
-  return text.slice(0, START) + BLOCK + text.slice(END);
-};
-var CANONICAL = (path, bytes) => {
-  if (!IS_TEXT(path)) {
-    return bytes;
-  }
-  const TEXT = bytes.toString("utf8").replace(/\r\n/g, "\n");
-  return Buffer.from(/\.html?$/i.test(path) ? HEAD_LAYOUT(TEXT) : TEXT, "utf8");
-};
-var ATTRIBUTE = (value) => {
-  const TEXT = String(value).replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]);
-  const DOUBLE = (TEXT.match(/"/g) ?? []).length;
-  const SINGLE = (TEXT.match(/'/g) ?? []).length;
-  return DOUBLE > SINGLE ? `'${TEXT.replace(/'/g, "&apos;")}'` : `"${TEXT.replace(/"/g, "&quot;")}"`;
-};
-function fail(message) {
-  throw new Error(`buildPwa: ${message}`);
-}
-function readOptions(options) {
-  if (options === null || typeof options !== "object") {
-    fail("options object is required");
-  }
-  for (const KEY of Object.keys(options)) {
-    if (!OPTION_KEYS.has(KEY)) {
-      fail(`unknown option "${KEY}"`);
-    }
-  }
-  if (typeof options.chromium?.launch !== "function") {
-    fail('chromium must be Playwright chromium (import { chromium } from "playwright")');
-  }
-  for (const KEY of [
-    "name",
-    "shortName",
-    "description",
-    "lang",
-    "icon",
-    "share",
-    "startUrl",
-    "scope",
-    "siteUrl",
-    "html",
-    "out"
-  ]) {
-    if (typeof options[KEY] !== "string" || options[KEY].trim() === "") {
-      fail(`${KEY} must be a non-empty string`);
-    }
-  }
-  if (options.maskableIcon !== void 0 && (typeof options.maskableIcon !== "string" || !options.maskableIcon)) {
-    fail("maskableIcon must be a non-empty string when given");
-  }
-  for (const KEY of ["themeColor", "backgroundColor"]) {
-    if (typeof options[KEY] !== "string" || !COLOR.test(options[KEY])) {
-      fail(`${KEY} must be a #rrggbb color`);
-    }
-  }
-  if (typeof options.check !== "boolean") {
-    fail("check must be true or false");
-  }
-  if (options.crossOriginIsolation !== void 0 && typeof options.crossOriginIsolation !== "boolean") {
-    fail("crossOriginIsolation must be true or false when given");
-  }
-  let site;
-  try {
-    site = new URL(options.siteUrl);
-  } catch {
-    fail(`siteUrl must be an absolute URL: ${options.siteUrl}`);
-  }
-  if (site.protocol !== "https:" || !site.pathname.endsWith("/") || site.search || site.hash) {
-    fail('siteUrl must be the https URL of the published out folder, ending with "/"');
-  }
-  return options;
-}
-function inside(root, path, label) {
-  const RELATIVE2 = relative4(root, path);
-  if (RELATIVE2 === "" || RELATIVE2.startsWith("..") || isAbsolute2(RELATIVE2)) {
-    fail(`${label} must be inside out: ${path}`);
-  }
-  return POSIX(RELATIVE2);
-}
-async function readSource(cwd, path, label) {
-  try {
-    return await readFile4(resolve4(cwd, path), "utf8");
-  } catch (error) {
-    fail(`cannot read ${label} ${path}: ${error.message}`);
-  }
-}
-async function rasterize(chromium, sources, jobs) {
-  const BROWSER = await chromium.launch();
-  try {
-    const PAGE = await BROWSER.newPage({ viewport: { width: 64, height: 64 }, deviceScaleFactor: 1 });
-    for (const [LABEL, { svg: SVG, aspect: ASPECT }] of Object.entries(sources)) {
-      const PROBLEM = await PAGE.evaluate(
-        ({ svg, aspect }) => {
-          const DOCUMENT = new DOMParser().parseFromString(svg, "image/svg+xml");
-          const ROOT = DOCUMENT.documentElement;
-          if (DOCUMENT.querySelector("parsererror") || ROOT.localName !== "svg") {
-            return "is not a valid SVG document";
-          }
-          const BOX = ROOT.viewBox.baseVal;
-          if (!ROOT.hasAttribute("viewBox") || !(BOX.width > 0) || !(BOX.height > 0)) {
-            return "needs a viewBox with positive width and height";
-          }
-          if (Math.abs(BOX.width / BOX.height - aspect) > 1e-3) {
-            return `viewBox must have aspect ${aspect.toFixed(4)} (got ${BOX.width}x${BOX.height})`;
-          }
-          for (const ELEMENT of DOCUMENT.querySelectorAll("*")) {
-            for (const ATTRIBUTE2 of ELEMENT.attributes) {
-              if (ATTRIBUTE2.localName === "href" && !ATTRIBUTE2.value.startsWith("#") && !ATTRIBUTE2.value.startsWith("data:")) {
-                return `must not reference external files (${ATTRIBUTE2.value})`;
-              }
-            }
-          }
-          return null;
-        },
-        { svg: SVG, aspect: ASPECT }
-      );
-      if (PROBLEM) {
-        fail(`${LABEL} SVG ${PROBLEM}`);
-      }
-    }
-    const IMAGES_OUT = /* @__PURE__ */ new Map();
-    for (const {
-      file: FILE,
-      svg: SVG,
-      width: WIDTH,
-      height: HEIGHT,
-      background: BACKGROUND,
-      inset: INSET
-    } of jobs) {
-      await PAGE.setViewportSize({ width: WIDTH, height: HEIGHT });
-      const BOX = { width: WIDTH * INSET, height: HEIGHT * INSET };
-      await PAGE.setContent(
-        `<!doctype html><style>html,body{margin:0;width:${WIDTH}px;height:${HEIGHT}px;overflow:hidden;background:${BACKGROUND ?? "transparent"}}img{position:absolute;display:block;left:${(WIDTH - BOX.width) / 2}px;top:${(HEIGHT - BOX.height) / 2}px;width:${BOX.width}px;height:${BOX.height}px}</style><img alt="" src="data:image/svg+xml;base64,${Buffer.from(SVG).toString("base64")}">`
-      );
-      const DECODED = await PAGE.evaluate(
-        () => document.images[0].decode().then(
-          () => null,
-          (error) => String(error)
-        )
-      );
-      if (DECODED !== null) {
-        fail(`cannot draw SVG for ${FILE}: ${DECODED}`);
-      }
-      IMAGES_OUT.set(
-        FILE,
-        await PAGE.screenshot({
-          type: "png",
-          omitBackground: BACKGROUND === null,
-          clip: { x: 0, y: 0, width: WIDTH, height: HEIGHT }
-        })
-      );
-    }
-    return IMAGES_OUT;
-  } finally {
-    await BROWSER.close();
-  }
-}
-function headBlock(html, tags) {
-  const START = html.indexOf(MARKER_START);
-  const END = html.indexOf(MARKER_END);
-  if (START < 0 || END < START || html.indexOf(MARKER_START, START + 1) >= 0 || html.indexOf(MARKER_END, END + 1) >= 0) {
-    fail(`html needs exactly one "${MARKER_START}" followed by one "${MARKER_END}" inside <head>`);
-  }
-  const HEAD_END = html.search(/<\/head\s*>/i);
-  if (HEAD_END < 0 || END > HEAD_END) {
-    fail("the bloom-pwa markers must be inside <head>");
-  }
-  const BEFORE = html.slice(0, START);
-  const AFTER = html.slice(END + MARKER_END.length);
-  const CONFLICTS = (BEFORE + AFTER).match(
-    /<link\b[^>]*\brel\s*=\s*["']?(?:manifest|icon|apple-touch-icon)\b[^>]*>|<meta\b[^>]*\b(?:name\s*=\s*["']?(?:theme-color|description|apple-mobile-web-app-title|twitter:[\w:-]+)|property\s*=\s*["']?og:[\w:-]+)\b[^>]*>/gi
-  );
-  if (CONFLICTS) {
-    fail(`remove these tags outside the bloom-pwa markers (they are generated): ${CONFLICTS.join(" ")}`);
-  }
-  const EOL = html.includes("\r\n") ? "\r\n" : "\n";
-  const INDENT = BEFORE.slice(BEFORE.lastIndexOf("\n") + 1);
-  if (INDENT.trim() !== "") {
-    fail(`"${MARKER_START}" must be on its own line`);
-  }
-  return [BEFORE + MARKER_START, ...tags.map((tag) => INDENT + tag), INDENT + MARKER_END + AFTER].join(EOL);
-}
 function serviceWorker(config) {
   const SCOPE = new URL(self.registration.scope);
   const INDEX = new URL("index.html", SCOPE).pathname;
@@ -6594,149 +6898,8 @@ function serviceWorker(config) {
     }
   });
 }
-async function buildPwa(options) {
-  const {
-    chromium: CHROMIUM,
-    name: NAME,
-    shortName: SHORT_NAME,
-    description: DESCRIPTION,
-    lang: LANG,
-    icon: ICON,
-    maskableIcon: MASKABLE_ICON,
-    share: SHARE,
-    themeColor: THEME_COLOR,
-    backgroundColor: BACKGROUND_COLOR,
-    startUrl: START_URL,
-    scope: SCOPE,
-    siteUrl: SITE_URL,
-    crossOriginIsolation: CROSS_ORIGIN_ISOLATION,
-    assetDirectories: ASSET_DIRECTORIES,
-    html: HTML,
-    out: OUT,
-    check: CHECK
-  } = readOptions(options);
-  const CWD = process.cwd();
-  const OUT_DIR = resolve4(CWD, OUT);
-  const HTML_PATH = resolve4(CWD, HTML);
-  const HTML_FILE = inside(OUT_DIR, HTML_PATH, "html");
-  const BASE2 = new URL("https://pwa.invalid/");
-  const START = new URL(START_URL, BASE2);
-  const SCOPE_URL = new URL(SCOPE, BASE2);
-  if (START.origin !== BASE2.origin || SCOPE_URL.origin !== BASE2.origin) {
-    fail("startUrl and scope must be relative to the out folder");
-  }
-  if (!SCOPE_URL.pathname.endsWith("/") || !START.pathname.startsWith(SCOPE_URL.pathname)) {
-    fail('scope must be a folder ("./") that contains startUrl');
-  }
-  const SOURCES = {
-    icon: { svg: await readSource(CWD, ICON, "icon"), aspect: 1 },
-    share: { svg: await readSource(CWD, SHARE, "share"), aspect: SHARE_SIZE.width / SHARE_SIZE.height }
-  };
-  if (MASKABLE_ICON !== void 0) {
-    SOURCES.maskableIcon = { svg: await readSource(CWD, MASKABLE_ICON, "maskableIcon"), aspect: 1 };
-  }
-  const OPAQUE = SOURCES.maskableIcon ? { svg: SOURCES.maskableIcon.svg, inset: 1 } : { svg: SOURCES.icon.svg, inset: MASKABLE_SAFE_ZONE };
-  const PNG = await rasterize(CHROMIUM, SOURCES, [
-    { file: IMAGES.icon192, svg: SOURCES.icon.svg, width: 192, height: 192, background: null, inset: 1 },
-    { file: IMAGES.icon512, svg: SOURCES.icon.svg, width: 512, height: 512, background: null, inset: 1 },
-    { file: IMAGES.maskable, ...OPAQUE, width: 512, height: 512, background: BACKGROUND_COLOR },
-    { file: IMAGES.apple, ...OPAQUE, width: 180, height: 180, background: BACKGROUND_COLOR },
-    { file: IMAGES.share, svg: SOURCES.share.svg, ...SHARE_SIZE, background: null, inset: 1 }
-  ]);
-  const OUTPUTS = new Map(PNG);
-  OUTPUTS.set(
-    MANIFEST_FILE,
-    Buffer.from(
-      JSON.stringify(
-        {
-          id: START_URL,
-          name: NAME,
-          short_name: SHORT_NAME,
-          description: DESCRIPTION,
-          lang: LANG,
-          start_url: START_URL,
-          scope: SCOPE,
-          display: "standalone",
-          background_color: BACKGROUND_COLOR,
-          theme_color: THEME_COLOR,
-          icons: [
-            { src: IMAGES.icon192, sizes: "192x192", type: "image/png", purpose: "any" },
-            { src: IMAGES.icon512, sizes: "512x512", type: "image/png", purpose: "any" },
-            { src: IMAGES.maskable, sizes: "512x512", type: "image/png", purpose: "maskable" }
-          ]
-        },
-        null,
-        2
-      ) + "\n"
-    )
-  );
-  const HREF = (file) => POSIX(relative4(dirname3(HTML_PATH), resolve4(OUT_DIR, file)));
-  const PAGE_URL = new URL(HTML_FILE.replace(/(^|\/)index\.html$/, "$1"), SITE_URL).href;
-  const TAGS = [
-    `<link rel="manifest" href=${ATTRIBUTE(HREF(MANIFEST_FILE))} />`,
-    `<meta name="theme-color" content=${ATTRIBUTE(THEME_COLOR)} />`,
-    `<meta name="description" content=${ATTRIBUTE(DESCRIPTION)} />`,
-    `<link rel="icon" type="image/png" sizes="192x192" href=${ATTRIBUTE(HREF(IMAGES.icon192))} />`,
-    `<link rel="apple-touch-icon" href=${ATTRIBUTE(HREF(IMAGES.apple))} />`,
-    `<meta name="apple-mobile-web-app-title" content=${ATTRIBUTE(SHORT_NAME)} />`,
-    '<meta property="og:type" content="website" />',
-    `<meta property="og:url" content=${ATTRIBUTE(PAGE_URL)} />`,
-    `<meta property="og:title" content=${ATTRIBUTE(NAME)} />`,
-    `<meta property="og:description" content=${ATTRIBUTE(DESCRIPTION)} />`,
-    `<meta property="og:image" content=${ATTRIBUTE(new URL(IMAGES.share, SITE_URL).href)} />`,
-    `<meta property="og:image:width" content="${SHARE_SIZE.width}" />`,
-    `<meta property="og:image:height" content="${SHARE_SIZE.height}" />`,
-    '<meta name="twitter:card" content="summary_large_image" />'
-  ];
-  const WITH_METADATA = headBlock(await readSource(CWD, HTML, "html"), TAGS);
-  const WITH_RELEASE = await releaseHtml(WITH_METADATA, {
-    htmlPath: HTML_PATH,
-    outDir: OUT_DIR,
-    assetDirectories: ASSET_DIRECTORIES
-  });
-  OUTPUTS.set(HTML_FILE, Buffer.from(WITH_RELEASE, "utf8"));
-  const CONFIG = {
-    gamekit: `^${GAMEKIT_URL.source}$`,
-    ...CROSS_ORIGIN_ISOLATION ? { isolation: { pathname: new URL(SCOPE, SITE_URL).pathname, capability: ISOLATION_CAPABILITY } } : {}
-  };
-  OUTPUTS.set(
-    WORKER_FILE,
-    Buffer.from(
-      `// bloom-gamekit pwa가 생성한 파일입니다. 직접 고치지 말고 생성 스크립트를 다시 실행하세요.
-(${serviceWorker.toString()})(${JSON.stringify(CONFIG, null, 4)});
-`
-    )
-  );
-  const CHANGED = [];
-  for (const [FILE, BYTES] of OUTPUTS) {
-    let current2 = null;
-    try {
-      current2 = await readFile4(resolve4(OUT_DIR, FILE));
-    } catch (error) {
-      if (error.code !== "ENOENT") {
-        throw error;
-      }
-    }
-    if (current2 === null || !CANONICAL(FILE, current2).equals(CANONICAL(FILE, BYTES))) {
-      CHANGED.push(FILE);
-    }
-  }
-  CHANGED.sort();
-  if (CHECK) {
-    if (CHANGED.length > 0) {
-      fail(`generated PWA files are out of date; run the generator without check: ${CHANGED.join(", ")}`);
-    }
-  } else {
-    for (const FILE of CHANGED) {
-      const TARGET = resolve4(OUT_DIR, FILE);
-      await mkdir2(dirname3(TARGET), { recursive: true });
-      await writeFile3(TARGET, OUTPUTS.get(FILE));
-    }
-  }
-  return { files: [...OUTPUTS.keys()].sort(), changed: CHANGED };
-}
 export {
-  buildPwa,
-  buildPwaRelease,
-  buildPwaSimulationAssets
+  BUILD_PWA as buildPwa,
+  BUILD_PWA_RELEASE as buildPwaRelease,
+  BUILD_PWA_SIMULATION_ASSETS as buildPwaSimulationAssets
 };

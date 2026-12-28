@@ -1,49 +1,54 @@
 // modules/rendering/texture-atlas.js
-function placeOnShelves(layers, width, height, paddedWidth, paddedHeight) {
-  for (let layer = 0; layer < layers.length; layer++) {
-    const STATE = layers[layer];
-    for (const SHELF of STATE.shelves) {
-      if (SHELF.height >= paddedHeight && SHELF.x + paddedWidth <= width) {
-        const X = SHELF.x;
-        SHELF.x += paddedWidth;
-        return { layer, x: X, y: SHELF.y };
+var TextureAtlas = class _TextureAtlas {
+  // Shared by live allocation and the CPU-only startup planner so their packing order cannot drift.
+  static placeOnShelves(layers, width, height, paddedWidth, paddedHeight) {
+    for (let layer = 0; layer < layers.length; layer++) {
+      const STATE = layers[layer];
+      for (const SHELF of STATE.shelves) {
+        if (SHELF.height >= paddedHeight && SHELF.x + paddedWidth <= width) {
+          const X = SHELF.x;
+          SHELF.x += paddedWidth;
+          return { layer, x: X, y: SHELF.y };
+        }
+      }
+      if (paddedWidth <= width && STATE.usedHeight + paddedHeight <= height) {
+        const SHELF = { y: STATE.usedHeight, height: paddedHeight, x: paddedWidth };
+        STATE.shelves.push(SHELF);
+        STATE.usedHeight += paddedHeight;
+        return { layer, x: 0, y: SHELF.y };
       }
     }
-    if (paddedWidth <= width && STATE.usedHeight + paddedHeight <= height) {
-      const SHELF = { y: STATE.usedHeight, height: paddedHeight, x: paddedWidth };
-      STATE.shelves.push(SHELF);
-      STATE.usedHeight += paddedHeight;
-      return { layer, x: 0, y: SHELF.y };
+    return null;
+  }
+  /** Plans the minimum initial layers for regions allocated in the given order, without creating a GPU texture. */
+  static estimateTextureAtlasLayers(regions, { width = 2048, height = 1024, gutter = 1 } = {}) {
+    if (!Array.isArray(regions)) {
+      throw new TypeError("regions must be an array");
     }
-  }
-  return null;
-}
-function estimateTextureAtlasLayers(regions, { width = 2048, height = 1024, gutter = 1 } = {}) {
-  if (!Array.isArray(regions)) {
-    throw new TypeError("regions must be an array");
-  }
-  if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1) {
-    throw new RangeError("Atlas dimensions must be positive integers");
-  }
-  if (!Number.isSafeInteger(gutter) || gutter < 0) {
-    throw new RangeError("gutter must be a non-negative integer");
-  }
-  const LAYERS = [{ shelves: [], usedHeight: 0 }];
-  for (const REGION of regions) {
-    if (!Number.isSafeInteger(REGION?.width) || REGION.width < 1 || !Number.isSafeInteger(REGION?.height) || REGION.height < 1) {
-      throw new RangeError("Region size must be positive integers");
+    if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1) {
+      throw new RangeError("Atlas dimensions must be positive integers");
     }
-    const PW = REGION.width + gutter * 2, PH = REGION.height + gutter * 2;
-    if (PW > width || PH > height) {
-      throw new RangeError("Region does not fit in a texture atlas layer");
+    if (!Number.isSafeInteger(gutter) || gutter < 0) {
+      throw new RangeError("gutter must be a non-negative integer");
     }
-    if (!placeOnShelves(LAYERS, width, height, PW, PH)) {
-      LAYERS.push({ shelves: [], usedHeight: 0 });
-      placeOnShelves(LAYERS, width, height, PW, PH);
+    const LAYERS = [{ shelves: [], usedHeight: 0 }];
+    for (const REGION of regions) {
+      if (!Number.isSafeInteger(REGION?.width) || REGION.width < 1 || !Number.isSafeInteger(REGION?.height) || REGION.height < 1) {
+        throw new RangeError("Region size must be positive integers");
+      }
+      const PW = REGION.width + gutter * 2, PH = REGION.height + gutter * 2;
+      if (PW > width || PH > height) {
+        throw new RangeError("Region does not fit in a texture atlas layer");
+      }
+      if (!_TextureAtlas.placeOnShelves(LAYERS, width, height, PW, PH)) {
+        LAYERS.push({ shelves: [], usedHeight: 0 });
+        _TextureAtlas.placeOnShelves(LAYERS, width, height, PW, PH);
+      }
     }
+    return LAYERS.length;
   }
-  return LAYERS.length;
-}
+};
+var ESTIMATE_TEXTURE_ATLAS_LAYERS = TextureAtlas.estimateTextureAtlasLayers;
 var TextureAtlasArray = class {
   constructor(device, { width = 2048, height = 1024, layers = 2, gutter = 1, filter = "linear", contentKind = "image" } = {}) {
     if (!device?.createTextureArray || !device.updateTextureRegion) {
@@ -78,7 +83,7 @@ var TextureAtlasArray = class {
     if (REUSED) {
       return this._region(REUSED.layer, REUSED.x, REUSED.y, width, height, filter);
     }
-    const PLACEMENT = placeOnShelves(this.layerShelves, this.width, this.height, PW, PH);
+    const PLACEMENT = TextureAtlas.placeOnShelves(this.layerShelves, this.width, this.height, PW, PH);
     if (PLACEMENT) {
       return this._region(PLACEMENT.layer, PLACEMENT.x, PLACEMENT.y, width, height, filter);
     }
@@ -219,79 +224,162 @@ var TextureAtlasArray = class {
 
 // modules/rendering/alpha-contract.js
 var LOCAL_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "[::1]", "::1", ""]);
-var strict = false;
-var dev = typeof location === "object" && location !== null && (location.protocol === "file:" || LOCAL_HOSTS.has(location.hostname));
-var COUNTERS = {
-  alphaClamps: 0,
-  frameRecoveries: 0
-};
-var WARNED = /* @__PURE__ */ new Set();
-function configureRenderingContract({ strict: nextStrict, dev: nextDev } = {}) {
-  if (nextStrict !== void 0) {
-    strict = Boolean(nextStrict);
-  }
-  if (nextDev !== void 0) {
-    dev = Boolean(nextDev);
-  }
-  return renderingContractStats();
-}
-function renderingContractStats() {
-  return {
-    alphaClamps: COUNTERS.alphaClamps,
-    frameRecoveries: COUNTERS.frameRecoveries,
-    strict,
-    dev
+var AlphaContract = class {
+  #strict = false;
+  #dev = typeof location === "object" && location !== null && (location.protocol === "file:" || LOCAL_HOSTS.has(location.hostname));
+  #counters = {
+    alphaClamps: 0,
+    frameRecoveries: 0
   };
-}
-function warnOnce(key, message) {
-  if (!dev || WARNED.has(key)) {
-    return;
-  }
-  WARNED.add(key);
-  console.warn(`[GameKit rendering] ${message}`, new Error().stack);
-}
-function clampAlpha(value, site) {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`${site} alpha must be finite`);
-  }
-  if (value >= 0 && value <= 1) {
-    return value;
-  }
-  if (strict) {
-    throw new RangeError(`${site} alpha must be in [0,1] (strict rendering contract)`);
-  }
-  COUNTERS.alphaClamps++;
-  const CLAMPED = value < 0 ? 0 : 1;
-  warnOnce(
-    `alpha:${site}`,
-    `${site} alpha ${value} is outside [0,1] and was clamped to ${CLAMPED}. Fix the caller math; enable strict mode with configureRenderingContract({ strict: true }) to throw instead.`
-  );
-  return CLAMPED;
-}
-function clampRgba(value, site) {
-  if (!value || value.length !== 4) {
-    throw new TypeError(`${site} requires finite RGB >= 0 and a finite alpha`);
-  }
-  for (let i = 0; i < 3; i++) {
-    if (!Number.isFinite(value[i]) || value[i] < 0) {
+  #warned = /* @__PURE__ */ new Set();
+  /**
+   * Configures the rendering contract. `strict: true` makes alpha overshoot
+   * and an unclosed frame throw again (development and contract tests).
+   * `dev: true` warns once per entrance when a clamp or recovery happens;
+   * it defaults on for file:// and localhost pages and off elsewhere.
+   */
+  configureRenderingContract = ({ strict: nextStrict, dev: nextDev } = {}) => {
+    if (nextStrict !== void 0) {
+      this.#strict = Boolean(nextStrict);
+    }
+    if (nextDev !== void 0) {
+      this.#dev = Boolean(nextDev);
+    }
+    return this.renderingContractStats();
+  };
+  /** Counts of absorbed contract violations, plus the current mode. */
+  renderingContractStats = () => {
+    return {
+      alphaClamps: this.#counters.alphaClamps,
+      frameRecoveries: this.#counters.frameRecoveries,
+      strict: this.#strict,
+      dev: this.#dev
+    };
+  };
+  warnOnce = (key, message) => {
+    if (!this.#dev || this.#warned.has(key)) {
+      return;
+    }
+    this.#warned.add(key);
+    console.warn(`[GameKit rendering] ${message}`, new Error().stack);
+  };
+  /**
+   * Clamps a finite alpha to [0,1], counting and (in dev) warning once per
+   * entrance. Throws for NaN/Infinity, and for any overshoot in strict mode.
+   */
+  clampAlpha = (value, site) => {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${site} alpha must be finite`);
+    }
+    if (value >= 0 && value <= 1) {
+      return value;
+    }
+    if (this.#strict) {
+      throw new RangeError(`${site} alpha must be in [0,1] (strict rendering contract)`);
+    }
+    this.#counters.alphaClamps++;
+    const CLAMPED = value < 0 ? 0 : 1;
+    this.warnOnce(
+      `alpha:${site}`,
+      `${site} alpha ${value} is outside [0,1] and was clamped to ${CLAMPED}. Fix the caller math; enable strict mode with configureRenderingContract({ strict: true }) to throw instead.`
+    );
+    return CLAMPED;
+  };
+  /**
+   * Validates an RGBA paint value: finite RGB >= 0 (linear radiance, may
+   * exceed 1) and a finite alpha, clamped to [0,1]. Returns the input
+   * unchanged when already valid, otherwise a clamped copy; the caller's
+   * array is never mutated.
+   */
+  clampRgba = (value, site) => {
+    if (!value || value.length !== 4) {
       throw new TypeError(`${site} requires finite RGB >= 0 and a finite alpha`);
     }
-  }
-  const ALPHA = clampAlpha(value[3], site);
-  return ALPHA === value[3] ? value : [value[0], value[1], value[2], ALPHA];
-}
-function noteFrameRecovery(site) {
-  if (strict) {
-    throw new Error("endFrame is required before beginFrame (strict rendering contract)");
-  }
-  COUNTERS.frameRecoveries++;
-  warnOnce(
-    `frame:${site}`,
-    `${site} beginFrame recovered a frame left open by an earlier drawing error. The frame that threw was discarded; fix the drawing error. Enable strict mode with configureRenderingContract({ strict: true }) to throw instead.`
-  );
-}
+    for (let i = 0; i < 3; i++) {
+      if (!Number.isFinite(value[i]) || value[i] < 0) {
+        throw new TypeError(`${site} requires finite RGB >= 0 and a finite alpha`);
+      }
+    }
+    const ALPHA = this.clampAlpha(value[3], site);
+    return ALPHA === value[3] ? value : [value[0], value[1], value[2], ALPHA];
+  };
+  /**
+   * Records that beginFrame recovered a frame left open by a drawing throw.
+   * Throws the old error in strict mode instead of recovering.
+   */
+  noteFrameRecovery = (site) => {
+    if (this.#strict) {
+      throw new Error("endFrame is required before beginFrame (strict rendering contract)");
+    }
+    this.#counters.frameRecoveries++;
+    this.warnOnce(
+      `frame:${site}`,
+      `${site} beginFrame recovered a frame left open by an earlier drawing error. The frame that threw was discarded; fix the drawing error. Enable strict mode with configureRenderingContract({ strict: true }) to throw instead.`
+    );
+  };
+};
+var CONTRACT = new AlphaContract();
+var CONFIGURE_RENDERING_CONTRACT = CONTRACT.configureRenderingContract;
+var RENDERING_CONTRACT_STATS = CONTRACT.renderingContractStats;
+var CLAMP_ALPHA = CONTRACT.clampAlpha;
+var CLAMP_RGBA = CONTRACT.clampRgba;
+var NOTE_FRAME_RECOVERY = CONTRACT.noteFrameRecovery;
 
 // modules/rendering/device.js
+var Device = class _Device {
+  static integer(n, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
+    if (!Number.isSafeInteger(n) || n < min || n > max) {
+      throw new RangeError(`${name}: ${min}..${max}`);
+    }
+  }
+  static finiteArray(value, count, name) {
+    if (!value || value.length !== count || !Array.from(value).every(Number.isFinite)) {
+      throw new TypeError(`${name} needs ${count} finite numbers`);
+    }
+  }
+  static normalizeShader(source, fragment) {
+    if (/^\s*#version\s+300\s+es\b/.test(source)) {
+      return source.trimStart();
+    }
+    if (/^\s*#version\s+100\b/.test(source)) {
+      source = source.replace(/^\s*#version\s+100[^\r\n]*(?:\r?\n|$)/, "");
+    } else if (/^\s*#version\b/.test(source)) {
+      throw new Error("Only GLSL ES 100 and 300 shaders are supported");
+    }
+    let converted = source.replace(/^\s*#extension\s+GL_OES_standard_derivatives\s*:\s*enable\s*$/gm, "").replace(/\battribute\b/g, "in").replace(/\bvarying\b/g, fragment ? "in" : "out").replace(/\btexture2D\b/g, "texture").replace(/\btextureCube\b/g, "texture");
+    if (fragment) {
+      converted = converted.replace(/\bgl_FragColor\b/g, "_deviceFragColor");
+      return `#version 300 es
+precision mediump float;
+out vec4 _deviceFragColor;
+${converted}`;
+    }
+    return `#version 300 es
+${converted}`;
+  }
+  static compile(gl, type, source) {
+    const SHADER = gl.createShader(type);
+    if (!SHADER) {
+      throw new Error("Shader allocation failed");
+    }
+    gl.shaderSource(SHADER, _Device.normalizeShader(source, type === gl.FRAGMENT_SHADER));
+    gl.compileShader(SHADER);
+    if (!gl.getShaderParameter(SHADER, gl.COMPILE_STATUS)) {
+      const MESSAGE = gl.getShaderInfoLog(SHADER);
+      gl.deleteShader(SHADER);
+      throw new Error(`Shader compilation failed: ${MESSAGE}`);
+    }
+    return SHADER;
+  }
+  /**
+   * Stable resource handles survive context restoration. Streaming buffers are reallocated
+   * empty on restore: upload this frame's geometry again. No loop, sorting, art or game state.
+   * Shader outputs select explicit premultiplied or straight-alpha blending per draw.
+   */
+  static overlaps(a, b) {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  }
+};
 var FUNCTIONS = Object.freeze({
   never: "NEVER",
   less: "LESS",
@@ -338,53 +426,6 @@ var NO_UNIFORMS = Object.freeze({});
 var NO_TEXTURES = Object.freeze([]);
 var STENCIL_OPERATION_KEYS = Object.freeze(["fail", "zfail", "pass"]);
 var STENCIL_INTEGER_KEYS = Object.freeze(["ref", "mask", "writeMask"]);
-function integer(n, name, min = 0, max = Number.MAX_SAFE_INTEGER) {
-  if (!Number.isSafeInteger(n) || n < min || n > max) {
-    throw new RangeError(`${name}: ${min}..${max}`);
-  }
-}
-function finiteArray(value, count, name) {
-  if (!value || value.length !== count || !Array.from(value).every(Number.isFinite)) {
-    throw new TypeError(`${name} needs ${count} finite numbers`);
-  }
-}
-function normalizeShader(source, fragment2) {
-  if (/^\s*#version\s+300\s+es\b/.test(source)) {
-    return source.trimStart();
-  }
-  if (/^\s*#version\s+100\b/.test(source)) {
-    source = source.replace(/^\s*#version\s+100[^\r\n]*(?:\r?\n|$)/, "");
-  } else if (/^\s*#version\b/.test(source)) {
-    throw new Error("Only GLSL ES 100 and 300 shaders are supported");
-  }
-  let converted = source.replace(/^\s*#extension\s+GL_OES_standard_derivatives\s*:\s*enable\s*$/gm, "").replace(/\battribute\b/g, "in").replace(/\bvarying\b/g, fragment2 ? "in" : "out").replace(/\btexture2D\b/g, "texture").replace(/\btextureCube\b/g, "texture");
-  if (fragment2) {
-    converted = converted.replace(/\bgl_FragColor\b/g, "_deviceFragColor");
-    return `#version 300 es
-precision mediump float;
-out vec4 _deviceFragColor;
-${converted}`;
-  }
-  return `#version 300 es
-${converted}`;
-}
-function compile(gl, type, source) {
-  const SHADER = gl.createShader(type);
-  if (!SHADER) {
-    throw new Error("Shader allocation failed");
-  }
-  gl.shaderSource(SHADER, normalizeShader(source, type === gl.FRAGMENT_SHADER));
-  gl.compileShader(SHADER);
-  if (!gl.getShaderParameter(SHADER, gl.COMPILE_STATUS)) {
-    const MESSAGE = gl.getShaderInfoLog(SHADER);
-    gl.deleteShader(SHADER);
-    throw new Error(`Shader compilation failed: ${MESSAGE}`);
-  }
-  return SHADER;
-}
-function overlaps(a, b) {
-  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-}
 var WebGLDevice = class {
   constructor(canvas, {
     alpha = false,
@@ -423,8 +464,8 @@ var WebGLDevice = class {
     this.textureAtlasOptions = { ...textureAtlas };
     this._textureAtlas = null;
     this.batchers = /* @__PURE__ */ new Set();
-    integer(maxTextures, "maxTextures", 1, 32);
-    integer(maxBufferBytes, "maxBufferBytes", 4);
+    Device.integer(maxTextures, "maxTextures", 1, 32);
+    Device.integer(maxBufferBytes, "maxBufferBytes", 4);
     this.canvas = canvas;
     this.maxBufferBytes = maxBufferBytes;
     this.requestedMaxTextures = maxTextures;
@@ -706,17 +747,17 @@ var WebGLDevice = class {
   _pipeline(record) {
     const GL = this.gl;
     let vertex;
-    let fragment2;
+    let fragment;
     let program;
     try {
-      vertex = compile(GL, GL.VERTEX_SHADER, record.vertex);
-      fragment2 = compile(GL, GL.FRAGMENT_SHADER, record.fragment);
+      vertex = Device.compile(GL, GL.VERTEX_SHADER, record.vertex);
+      fragment = Device.compile(GL, GL.FRAGMENT_SHADER, record.fragment);
       program = GL.createProgram();
       if (!program) {
         throw new Error("Program allocation failed");
       }
       GL.attachShader(program, vertex);
-      GL.attachShader(program, fragment2);
+      GL.attachShader(program, fragment);
       GL.linkProgram(program);
       if (!GL.getProgramParameter(program, GL.LINK_STATUS)) {
         throw new Error(`Program link failed: ${GL.getProgramInfoLog(program)}`);
@@ -743,22 +784,22 @@ var WebGLDevice = class {
       if (vertex) {
         GL.deleteShader(vertex);
       }
-      if (fragment2) {
-        GL.deleteShader(fragment2);
+      if (fragment) {
+        GL.deleteShader(fragment);
       }
     }
   }
   /** Attributes use interleaved FLOAT components and byte offsets in their vertex/instance source. */
-  createPipeline({ vertex, fragment: fragment2, stride, instanceStride = 0, attributes, uniforms = {} }) {
+  createPipeline({ vertex, fragment, stride, instanceStride = 0, attributes, uniforms = {} }) {
     this._ready();
-    if (typeof vertex !== "string" || typeof fragment2 !== "string") {
+    if (typeof vertex !== "string" || typeof fragment !== "string") {
       throw new TypeError("Shader sources required");
     }
-    integer(stride, "stride", 4, 255);
+    Device.integer(stride, "stride", 4, 255);
     if (stride % 4) {
       throw new RangeError("stride must align to FLOAT");
     }
-    integer(instanceStride, "instanceStride", 0, 255);
+    Device.integer(instanceStride, "instanceStride", 0, 255);
     if (instanceStride % 4) {
       throw new RangeError("instanceStride must align to FLOAT");
     }
@@ -771,7 +812,7 @@ var WebGLDevice = class {
         throw new TypeError("Unique attribute names required");
       }
       NAMES.add(A.name);
-      integer(A.size, "attribute size", 1, 4);
+      Device.integer(A.size, "attribute size", 1, 4);
       const SOURCE = A.source ?? "vertex";
       if (SOURCE !== "vertex" && SOURCE !== "instance") {
         throw new TypeError("attribute source must be vertex or instance");
@@ -780,7 +821,7 @@ var WebGLDevice = class {
       if (!SOURCE_STRIDE) {
         throw new RangeError("instance attributes require instanceStride");
       }
-      integer(A.offset, "attribute offset", 0, SOURCE_STRIDE - 4);
+      Device.integer(A.offset, "attribute offset", 0, SOURCE_STRIDE - 4);
       if (A.offset % 4 || A.offset + A.size * 4 > SOURCE_STRIDE) {
         throw new RangeError("attribute outside source stride");
       }
@@ -795,7 +836,7 @@ var WebGLDevice = class {
     }
     const RECORD = {
       vertex,
-      fragment: fragment2,
+      fragment,
       stride,
       instanceStride,
       instanced: attributes.some((a) => a.source === "instance"),
@@ -831,7 +872,7 @@ var WebGLDevice = class {
   }
   createVertexBuffer({ capacityBytes = 0 } = {}) {
     this._ready();
-    integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
+    Device.integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
     if (capacityBytes % 4) {
       throw new RangeError("capacityBytes must align to FLOAT");
     }
@@ -855,7 +896,7 @@ var WebGLDevice = class {
   }
   createIndexBuffer({ capacityBytes = 0 } = {}) {
     this._ready();
-    integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
+    Device.integer(capacityBytes, "capacityBytes", 0, this.maxBufferBytes);
     if (capacityBytes % 2) {
       throw new RangeError("Index buffer capacity must align to UNSIGNED_SHORT");
     }
@@ -983,8 +1024,8 @@ var WebGLDevice = class {
       throw new TypeError("ImageBitmap alpha mode is not inspectable");
     }
     const WIDTH = source?.naturalWidth ?? source?.width, HEIGHT = source?.naturalHeight ?? source?.height;
-    integer(WIDTH, "texture width", 1, this.maxTextureSize);
-    integer(HEIGHT, "texture height", 1, this.maxTextureSize);
+    Device.integer(WIDTH, "texture width", 1, this.maxTextureSize);
+    Device.integer(HEIGHT, "texture height", 1, this.maxTextureSize);
     if (format !== "rgba" && format !== "luminance") {
       throw new TypeError("texture format must be rgba or luminance");
     }
@@ -1049,7 +1090,7 @@ var WebGLDevice = class {
   }
   /** Keep only unaffected pixels of a superseded patch; retained regions never overlap. */
   _subtractRegion(previous, next) {
-    if (!overlaps(previous, next)) {
+    if (!Device.overlaps(previous, next)) {
       return [previous];
     }
     const LEFT = Math.max(previous.x, next.x), TOP = Math.max(previous.y, next.y), RIGHT = Math.min(previous.x + previous.width, next.x + next.width), BOTTOM = Math.min(previous.y + previous.height, next.y + next.height), X_END = previous.x + previous.width, Y_END = previous.y + previous.height;
@@ -1267,8 +1308,8 @@ var WebGLDevice = class {
   /** Creates a reusable RGBA texture/FBO pair; the handle is also a draw texture. */
   createRenderTarget(width, height, { format = "rgba", filter, stencil = false } = {}) {
     this._ready();
-    integer(width, "render target width", 1, this.maxTextureSize);
-    integer(height, "render target height", 1, this.maxTextureSize);
+    Device.integer(width, "render target width", 1, this.maxTextureSize);
+    Device.integer(height, "render target height", 1, this.maxTextureSize);
     filter = filter ?? (format === "rgba32f" ? "nearest" : "linear");
     if (filter !== "nearest" && filter !== "linear") {
       throw new TypeError("filter must be nearest or linear");
@@ -1337,7 +1378,7 @@ var WebGLDevice = class {
     if (ARRAY.contentKind !== "image") {
       throw new TypeError("Only image arrays support render target layers");
     }
-    integer(layer, "layer", 0, ARRAY.layers - 1);
+    Device.integer(layer, "layer", 0, ARRAY.layers - 1);
     const RECORD = {
       kind: "renderTarget",
       arrayRecord: ARRAY,
@@ -1367,10 +1408,10 @@ var WebGLDevice = class {
       throw new Error("beginFrame required");
     }
     const FROM = this._handle(this.renderTargets, source, "render target"), TO = this._handle(this.renderTargets, target, "render target");
-    integer(x, "blit x", 0, TO.width - 1);
-    integer(y, "blit y", 0, TO.height - 1);
-    integer(width, "blit width", 1, TO.width - x);
-    integer(height, "blit height", 1, TO.height - y);
+    Device.integer(x, "blit x", 0, TO.width - 1);
+    Device.integer(y, "blit y", 0, TO.height - 1);
+    Device.integer(width, "blit width", 1, TO.width - x);
+    Device.integer(height, "blit height", 1, TO.height - y);
     if (!FROM.available || !TO.available || FROM === TO) {
       throw new Error("Blit needs two distinct available render targets");
     }
@@ -1492,9 +1533,9 @@ var WebGLDevice = class {
    */
   createTextureArray(width, height, layers, { filter = "linear", contentKind = "image" } = {}) {
     this._ready();
-    integer(width, "texture array width", 1, this.maxTextureSize);
-    integer(height, "texture array height", 1, this.maxTextureSize);
-    integer(layers, "texture array layers", 1, this.maxArrayTextureLayers);
+    Device.integer(width, "texture array width", 1, this.maxTextureSize);
+    Device.integer(height, "texture array height", 1, this.maxTextureSize);
+    Device.integer(layers, "texture array layers", 1, this.maxArrayTextureLayers);
     if (contentKind !== "image" && contentKind !== "data" && contentKind !== "srgb") {
       throw new TypeError("Texture array contentKind must be image, data or srgb");
     }
@@ -1530,7 +1571,7 @@ var WebGLDevice = class {
     if (R.target !== "array") {
       throw new TypeError("A texture array is required");
     }
-    integer(layer, "layer", 0, R.layers - 1);
+    Device.integer(layer, "layer", 0, R.layers - 1);
     const NEXT = this._source(source, "rgba", premultiplied, R.contentKind !== "image");
     if (NEXT.width !== R.width || NEXT.height !== R.height || NEXT.source === null) {
       throw new RangeError("Layer source must supply every pixel at the array width and height");
@@ -1566,9 +1607,9 @@ var WebGLDevice = class {
     if (R.target !== "array") {
       throw new TypeError("A texture array is required");
     }
-    integer(layer, "layer", 0, R.layers - 1);
-    integer(x, "region x", 0, R.width - 1);
-    integer(y, "region y", 0, R.height - 1);
+    Device.integer(layer, "layer", 0, R.layers - 1);
+    Device.integer(x, "region x", 0, R.width - 1);
+    Device.integer(y, "region y", 0, R.height - 1);
     const NEXT = this._source(source, "rgba", premultiplied, R.contentKind !== "image");
     if (NEXT.source === null || x + NEXT.width > R.width || y + NEXT.height > R.height) {
       throw new RangeError("Region must be fully supplied and inside the layer");
@@ -1598,9 +1639,9 @@ var WebGLDevice = class {
     if (R.target !== "array") {
       throw new TypeError("A texture array is required");
     }
-    integer(layer, "layer", 0, R.layers - 1);
-    integer(width, "region width", 1, R.width);
-    integer(height, "region height", 1, R.height);
+    Device.integer(layer, "layer", 0, R.layers - 1);
+    Device.integer(width, "region width", 1, R.width);
+    Device.integer(height, "region height", 1, R.height);
     const IMAGE_UPLOADS = this.stats.imageTexUploadCount, IMAGE_BYTES = this.stats.imageTexUploadBytes;
     this.updateTextureRegion(
       handle,
@@ -1660,8 +1701,8 @@ var WebGLDevice = class {
   /** Retained RGBA32F pixels; usable for sampling without float render-target support. */
   createDataTexture(width, height, { data = null } = {}) {
     this._ready();
-    integer(width, "data texture width", 1, this.maxTextureSize);
-    integer(height, "data texture height", 1, this.maxTextureSize);
+    Device.integer(width, "data texture width", 1, this.maxTextureSize);
+    Device.integer(height, "data texture height", 1, this.maxTextureSize);
     if (data !== null && (!(data instanceof Float32Array) || data.length !== width * height * 4)) {
       throw new TypeError("RGBA32F data must match the texture dimensions");
     }
@@ -1689,10 +1730,10 @@ var WebGLDevice = class {
     if (R.format !== "rgba32f" || this.renderTargets.has(handle)) {
       throw new TypeError("A CPU-owned RGBA32F data texture is required");
     }
-    integer(x, "x");
-    integer(y, "y");
-    integer(width, "width", 1);
-    integer(height, "height", 1);
+    Device.integer(x, "x");
+    Device.integer(y, "y");
+    Device.integer(width, "width", 1);
+    Device.integer(height, "height", 1);
     if (x + width > R.width || y + height > R.height) {
       throw new RangeError("Data texture region outside bounds");
     }
@@ -1730,10 +1771,10 @@ var WebGLDevice = class {
     if (R.target === "array") {
       throw new TypeError("Use updateTextureLayer for texture arrays");
     }
-    integer(x, "x");
-    integer(y, "y");
-    integer(width, "width", 1);
-    integer(height, "height", 1);
+    Device.integer(x, "x");
+    Device.integer(y, "y");
+    Device.integer(width, "width", 1);
+    Device.integer(height, "height", 1);
     if (x + width > R.width || y + height > R.height) {
       throw new RangeError("Texture region outside bounds");
     }
@@ -1824,8 +1865,8 @@ var WebGLDevice = class {
     if (R.target === "array") {
       throw new TypeError("Texture arrays cannot receive a framebuffer copy");
     }
-    integer(x, "x");
-    integer(y, "y");
+    Device.integer(x, "x");
+    Device.integer(y, "y");
     if (R.format !== "rgba" || x + R.width > this.canvas.width || y + R.height > this.canvas.height) {
       throw new RangeError("Framebuffer copy outside bounds");
     }
@@ -1880,13 +1921,13 @@ var WebGLDevice = class {
     }
     this._ready();
     if (this.active) {
-      noteFrameRecovery("WebGLDevice");
+      NOTE_FRAME_RECOVERY("WebGLDevice");
       this.active = false;
       this.renderTargetStack.length = 0;
       this.activeRenderTarget = null;
     }
-    integer(width, "width", 1);
-    integer(height, "height", 1);
+    Device.integer(width, "width", 1);
+    Device.integer(height, "height", 1);
     const GL = this.gl, LIMIT = GL.getParameter(GL.MAX_VIEWPORT_DIMS);
     if (width > LIMIT[0] || height > LIMIT[1]) {
       throw new RangeError("Viewport exceeds WebGL limit");
@@ -1937,7 +1978,7 @@ var WebGLDevice = class {
     const GL = this.gl;
     let flags = 0;
     if (color !== void 0) {
-      finiteArray(color, 4, "clear color");
+      Device.finiteArray(color, 4, "clear color");
       GL.colorMask(true, true, true, true);
       GL.clearColor(...color);
       flags |= GL.COLOR_BUFFER_BIT;
@@ -1951,7 +1992,7 @@ var WebGLDevice = class {
       flags |= GL.DEPTH_BUFFER_BIT;
     }
     if (stencil !== void 0) {
-      integer(stencil, "clear stencil", 0, 255);
+      Device.integer(stencil, "clear stencil", 0, 255);
       GL.stencilMask(255);
       GL.clearStencil(stencil);
       flags |= GL.STENCIL_BUFFER_BIT;
@@ -1984,8 +2025,8 @@ var WebGLDevice = class {
     if (B.target !== this.gl.ARRAY_BUFFER) {
       throw new TypeError("A vertex buffer is required");
     }
-    integer(first, "first");
-    integer(count, "count");
+    Device.integer(first, "first");
+    Device.integer(count, "count");
     const ELEMENTS = indexBuffer === void 0 || indexBuffer === null ? null : this._handle(this.buffers, indexBuffer, "index buffer");
     if (ELEMENTS) {
       if (ELEMENTS.target !== this.gl.ELEMENT_ARRAY_BUFFER || ELEMENTS.used % 2 || first + count > ELEMENTS.used / 2) {
@@ -1994,7 +2035,7 @@ var WebGLDevice = class {
     } else if (first + count > B.used / P.stride) {
       throw new RangeError("draw exceeds uploaded vertices");
     }
-    integer(instances, "instances", 1);
+    Device.integer(instances, "instances", 1);
     let instanceRecord;
     if (P.instanced) {
       instanceRecord = this._handle(this.buffers, instanceBuffer, "instance buffer");
@@ -2041,7 +2082,7 @@ var WebGLDevice = class {
       }
       for (let i = 0; i < STENCIL_INTEGER_KEYS.length; i++) {
         const KEY = STENCIL_INTEGER_KEYS[i];
-        integer(stencil[KEY] ?? (KEY === "ref" ? 0 : 255), KEY, 0, 255);
+        Device.integer(stencil[KEY] ?? (KEY === "ref" ? 0 : 255), KEY, 0, 255);
       }
     }
     if (!colorMask || colorMask.length !== 4 || typeof colorMask[0] !== "boolean" || typeof colorMask[1] !== "boolean" || typeof colorMask[2] !== "boolean" || typeof colorMask[3] !== "boolean") {
@@ -2237,6 +2278,33 @@ var WebGLDevice = class {
 };
 
 // modules/rendering/vector-shader.js
+var VectorShader = class {
+  // Posed sprites move on the GPU, so their clip is tested per fragment against the batch's edge planes; every
+  // other vertex was clipped on the CPU and passes this test trivially.
+  static vectorFragmentShader(planes, meshes = false) {
+    const PLANES = planes ? `varying highp vec2 v_position; uniform vec3 u_planes[${planes}]; uniform int u_planeCount;` : "";
+    const CLIP = planes ? `for(int i=0;i<${planes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}` : "";
+    const MESH = meshes ? "if(v_paint.z< -0.5){if(u_depthWrite>0.5&&v_color.a<=0.0)discard;gl_FragColor=v_color;return;}" : "";
+    return `precision mediump float; precision mediump sampler2DArray; uniform sampler2DArray u_texture;uniform float u_depthWrite;
+${VECTOR_FRAGMENT_VARYINGS}${PLANES}
+float radialParameter(vec2 q){
+  vec2 d=v_radial.xy;float r0=v_radial.z,dr=v_radial.w;
+  float a=dot(d,d)-dr*dr,b=-2.0*(dot(q,d)+r0*dr),c=dot(q,q)-r0*r0;
+  if(abs(a)<0.000001){if(abs(b)<0.000001)return -10000.0;float t=-c/b;return r0+dr*t>0.0?t:-10000.0;}
+  float discriminant=b*b-4.0*a*c;if(discriminant<0.0)return -10000.0;
+  float root=sqrt(max(discriminant,0.0)),t0=(-b-root)/(2.0*a),t1=(-b+root)/(2.0*a),chosen=-10000.0;
+  if(r0+dr*t0>0.0)chosen=t0;if(r0+dr*t1>0.0)chosen=max(chosen,t1);return chosen;
+}
+${PRIMITIVE_OUTSIDE}
+void main(){${CLIP}${MESH}if(v_paint.z>4.5){if(primitiveOutside(v_uv,v_radial,v_rect)||(u_depthWrite>0.5&&v_color.a<=0.0))discard;gl_FragColor=vec4(v_color.rgb*v_color.a,v_color.a);return;}
+if(v_paint.z>1.5&&v_paint.z<2.5)discard;vec2 uv=v_uv;
+if(v_paint.z>2.5){uv=v_rect.xy+vec2(clamp(v_uv.x,0.0,1.0),0.5)*v_rect.zw;}
+else if(v_paint.z>0.5){float t=radialParameter(v_uv);if(t< -1000.0)discard;uv=v_rect.xy+vec2(clamp(t,0.0,1.0),0.5)*v_rect.zw;}
+if(v_paint.w>0.5){vec2 size=vec2(textureSize(u_texture,0).xy);uv=(floor(uv*size)+0.5)/size;}
+vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_FINISH}}`;
+  }
+};
+var VECTOR_FRAGMENT_SHADER = VectorShader.vectorFragmentShader;
 var VECTOR_VERTEX_FLOATS = 21;
 var VECTOR_FRAGMENT_VARYINGS = "varying highp vec2 v_uv; varying vec4 v_color; varying highp vec4 v_paint; varying highp vec4 v_radial; varying highp vec4 v_rect;";
 var VECTOR_FRAGMENT_FINISH = "float a=texel.a*v_color.a;float cutoff=fract(v_paint.x)/0.49;if(u_depthWrite>0.5&&a<=cutoff)discard;vec3 rgb=v_paint.y>1.5?v_color.rgb*a:mix(texel.rgb*v_color.rgb*v_color.a,vec3(a),v_paint.y);gl_FragColor=vec4(rgb,a);";
@@ -2266,71 +2334,92 @@ var PRIMITIVE_OUTSIDE = `bool primitiveOutside(vec2 l,vec4 p,vec4 m){
   else d=length(vec2(max(abs(x)-center,0.0),y))-halfWidth;
   return d>0.0;
 }`;
-function vectorFragmentShader(planes, meshes = false) {
-  const PLANES = planes ? `varying highp vec2 v_position; uniform vec3 u_planes[${planes}]; uniform int u_planeCount;` : "";
-  const CLIP = planes ? `for(int i=0;i<${planes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}` : "";
-  const MESH = meshes ? "if(v_paint.z< -0.5){if(u_depthWrite>0.5&&v_color.a<=0.0)discard;gl_FragColor=v_color;return;}" : "";
-  return `precision mediump float; precision mediump sampler2DArray; uniform sampler2DArray u_texture;uniform float u_depthWrite;
-${VECTOR_FRAGMENT_VARYINGS}${PLANES}
-float radialParameter(vec2 q){
-  vec2 d=v_radial.xy;float r0=v_radial.z,dr=v_radial.w;
-  float a=dot(d,d)-dr*dr,b=-2.0*(dot(q,d)+r0*dr),c=dot(q,q)-r0*r0;
-  if(abs(a)<0.000001){if(abs(b)<0.000001)return -10000.0;float t=-c/b;return r0+dr*t>0.0?t:-10000.0;}
-  float discriminant=b*b-4.0*a*c;if(discriminant<0.0)return -10000.0;
-  float root=sqrt(max(discriminant,0.0)),t0=(-b-root)/(2.0*a),t1=(-b+root)/(2.0*a),chosen=-10000.0;
-  if(r0+dr*t0>0.0)chosen=t0;if(r0+dr*t1>0.0)chosen=max(chosen,t1);return chosen;
-}
-${PRIMITIVE_OUTSIDE}
-void main(){${CLIP}${MESH}if(v_paint.z>4.5){if(primitiveOutside(v_uv,v_radial,v_rect)||(u_depthWrite>0.5&&v_color.a<=0.0))discard;gl_FragColor=vec4(v_color.rgb*v_color.a,v_color.a);return;}
-if(v_paint.z>1.5&&v_paint.z<2.5)discard;vec2 uv=v_uv;
-if(v_paint.z>2.5){uv=v_rect.xy+vec2(clamp(v_uv.x,0.0,1.0),0.5)*v_rect.zw;}
-else if(v_paint.z>0.5){float t=radialParameter(v_uv);if(t< -1000.0)discard;uv=v_rect.xy+vec2(clamp(t,0.0,1.0),0.5)*v_rect.zw;}
-if(v_paint.w>0.5){vec2 size=vec2(textureSize(u_texture,0).xy);uv=(floor(uv*size)+0.5)/size;}
-vec4 texel=texture2D(u_texture,vec3(uv,floor(v_paint.x+0.5)));${VECTOR_FRAGMENT_FINISH}}`;
-}
 
 // modules/rendering/quad-data.js
-var IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
-var WHITE = Object.freeze([1, 1, 1, 1]);
-function validateQuads({
-  layer,
-  uvRects,
-  localRects,
-  matrix = IDENTITY,
-  color = WHITE,
-  alpha = 1,
-  filter = "linear",
-  depthWriteAlphaThreshold = 0,
-  parts = null,
-  pose = null
-} = {}) {
-  const COUNT = uvRects?.length / 4;
-  if (!Number.isSafeInteger(layer) || layer < 0 || !Number.isInteger(COUNT) || COUNT < 1 || localRects?.length !== COUNT * 4 || matrix.length !== 6 || filter !== "linear" && filter !== "nearest") {
-    throw new TypeError("drawQuads requires a layer and matching uvRects and localRects");
+var QuadData = class _QuadData {
+  /** Shared validation for the two native atlas-quad submission layouts. */
+  static validateQuads({
+    layer,
+    uvRects,
+    localRects,
+    matrix = IDENTITY,
+    color = WHITE,
+    alpha = 1,
+    filter = "linear",
+    depthWriteAlphaThreshold = 0,
+    parts = null,
+    pose = null
+  } = {}) {
+    const COUNT = uvRects?.length / 4;
+    if (!Number.isSafeInteger(layer) || layer < 0 || !Number.isInteger(COUNT) || COUNT < 1 || localRects?.length !== COUNT * 4 || matrix.length !== 6 || filter !== "linear" && filter !== "nearest") {
+      throw new TypeError("drawQuads requires a layer and matching uvRects and localRects");
+    }
+    _QuadData.allFinite(uvRects);
+    _QuadData.allFinite(localRects);
+    _QuadData.allFinite(matrix);
+    if (!Number.isFinite(depthWriteAlphaThreshold) || depthWriteAlphaThreshold < 0 || depthWriteAlphaThreshold > 1) {
+      throw new RangeError("depthWriteAlphaThreshold must be in [0,1]");
+    }
+    if (parts !== null && pose === null) {
+      throw new TypeError("parts require a pose");
+    }
+    return {
+      alpha: CLAMP_ALPHA(alpha, "drawQuads alpha"),
+      color: CLAMP_RGBA(color, "drawQuads color")
+    };
   }
-  allFinite(uvRects);
-  allFinite(localRects);
-  allFinite(matrix);
-  if (!Number.isFinite(depthWriteAlphaThreshold) || depthWriteAlphaThreshold < 0 || depthWriteAlphaThreshold > 1) {
-    throw new RangeError("depthWriteAlphaThreshold must be in [0,1]");
-  }
-  if (parts !== null && pose === null) {
-    throw new TypeError("parts require a pose");
-  }
-  return {
-    alpha: clampAlpha(alpha, "drawQuads alpha"),
-    color: clampRgba(color, "drawQuads color")
-  };
-}
-function allFinite(list) {
-  for (let i = 0; i < list.length; i++) {
-    if (!Number.isFinite(list[i])) {
-      throw new TypeError("drawQuads value must be finite");
+  static allFinite(list) {
+    for (let i = 0; i < list.length; i++) {
+      if (!Number.isFinite(list[i])) {
+        throw new TypeError("drawQuads value must be finite");
+      }
     }
   }
-}
+};
+var VALIDATE_QUADS = QuadData.validateQuads;
+var IDENTITY = Object.freeze([1, 0, 0, 1, 0, 0]);
+var WHITE = Object.freeze([1, 1, 1, 1]);
 
 // modules/rendering/draw-state.js
+var DrawState = class _DrawState {
+  /**
+   * Depth state as one integer below 32: bit 0 depth test, bit 1 depth write, bits 2..4 the depth function code (0..7).
+   * An unknown function name has no code; callers validate names before asking for a code.
+   */
+  static depthStateCode(test, write, func) {
+    return (test ? 1 : 0) + (write ? 2 : 0) + DEPTH_FUNCTION_CODES.get(func) * 4;
+  }
+  /** Depth state code plus the blend code (0..5) times 32: below 192, so it fits in 8 bits. */
+  static blendDepthStateCode(test, write, func, blend) {
+    return _DrawState.depthStateCode(test, write, func) + BLEND_CODES.get(blend) * 32;
+  }
+  static stencilEqual(ref) {
+    return STENCIL_EQUAL[ref] ??= Object.freeze({ func: "equal", ref, mask: 255, writeMask: 0, pass: "keep" });
+  }
+  /** Whether every value of `values` equals the same index of `other`. */
+  static sameValues(values, other) {
+    for (let i = 0; i < values.length; i++) {
+      if (values[i] !== other[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  /** Whether every value of `values` equals the stored Float32 copy after rounding to Float32. */
+  static sameFloat32(values, stored) {
+    for (let i = 0; i < values.length; i++) {
+      if (Math.fround(values[i]) !== stored[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
+var DEPTH_STATE_CODE = DrawState.depthStateCode;
+var BLEND_DEPTH_STATE_CODE = DrawState.blendDepthStateCode;
+var STENCIL_EQUAL_API = DrawState.stencilEqual;
+var SAME_VALUES = DrawState.sameValues;
+var SAME_FLOAT32 = DrawState.sameFloat32;
 var DEPTH_FUNCTION_NAMES = Object.freeze([
   "never",
   "less",
@@ -2344,12 +2433,6 @@ var DEPTH_FUNCTION_NAMES = Object.freeze([
 var DEPTH_FUNCTION_CODES = new Map(DEPTH_FUNCTION_NAMES.map((name, code) => [name, code]));
 var BLEND_NAMES = Object.freeze(["source-over", "lighter", "straight-alpha", "copy", "source-in", "destination-in"]);
 var BLEND_CODES = new Map(BLEND_NAMES.map((name, code) => [name, code]));
-function depthStateCode(test, write, func) {
-  return (test ? 1 : 0) + (write ? 2 : 0) + DEPTH_FUNCTION_CODES.get(func) * 4;
-}
-function blendDepthStateCode(test, write, func, blend) {
-  return depthStateCode(test, write, func) + BLEND_CODES.get(blend) * 32;
-}
 var DEPTH_POLICIES = Object.freeze(
   Array.from(
     { length: 32 },
@@ -2357,27 +2440,107 @@ var DEPTH_POLICIES = Object.freeze(
   )
 );
 var STENCIL_EQUAL = new Array(256).fill(null);
-function stencilEqual(ref) {
-  return STENCIL_EQUAL[ref] ??= Object.freeze({ func: "equal", ref, mask: 255, writeMask: 0, pass: "keep" });
-}
-function sameValues(values, other) {
-  for (let i = 0; i < values.length; i++) {
-    if (values[i] !== other[i]) {
-      return false;
-    }
-  }
-  return true;
-}
-function sameFloat32(values, stored) {
-  for (let i = 0; i < values.length; i++) {
-    if (Math.fround(values[i]) !== stored[i]) {
-      return false;
-    }
-  }
-  return true;
-}
 
 // modules/rendering/clip-planes.js
+var ClipPlanes = class {
+  #internedCount = 0;
+  #nextKey = 2;
+  #scratch = new Float64Array(96);
+  #interned = /* @__PURE__ */ new Map();
+  #hashView = new Float64Array(1);
+  #hashWords = new Uint32Array(this.#hashView.buffer);
+  hashValues = (values, length) => {
+    let hash = 2166136261;
+    for (let i = 0; i < length; i++) {
+      this.#hashView[0] = values[i] + 0;
+      hash = Math.imul(hash ^ this.#hashWords[0], 16777619);
+      hash = Math.imul(hash ^ this.#hashWords[1], 16777619);
+    }
+    return hash >>> 0;
+  };
+  intern = (values, length) => {
+    const HASH = this.hashValues(values, length);
+    let bucket = this.#interned.get(HASH);
+    if (bucket) {
+      for (let b = 0; b < bucket.length; b++) {
+        const ENTRY2 = bucket[b], SAVED = ENTRY2.values;
+        if (SAVED.length !== length) {
+          continue;
+        }
+        let same = true;
+        for (let i = 0; same && i < length; i++) {
+          same = SAVED[i] === values[i];
+        }
+        if (same) {
+          return ENTRY2;
+        }
+      }
+    } else {
+      if (this.#internedCount >= MAX_INTERNED) {
+        this.#interned.clear();
+        this.#internedCount = 0;
+      }
+      bucket = [];
+      this.#interned.set(HASH, bucket);
+    }
+    const ENTRY = Object.freeze({
+      key: this.#nextKey++,
+      values: Object.freeze(Array.from(values.subarray(0, length))),
+      count: length / 3
+    });
+    bucket.push(ENTRY);
+    this.#internedCount++;
+    return ENTRY;
+  };
+  clipPlanes = (clips, maxPlanes) => {
+    if (!clips?.length) {
+      return EMPTY_CLIP;
+    }
+    let length = 0;
+    for (let c = 0; c < clips.length; c++) {
+      const POLYGON = clips[c];
+      if (!Array.isArray(POLYGON) || POLYGON.length < 3) {
+        throw new TypeError("Finite convex clip polygons required");
+      }
+      for (let i = 0; i < POLYGON.length; i++) {
+        const P = POLYGON[i];
+        if (!Number.isFinite(P?.x) || !Number.isFinite(P?.y)) {
+          throw new TypeError("Finite convex clip polygons required");
+        }
+      }
+      let area = 0;
+      for (let i = 0; i < POLYGON.length; i++) {
+        const P = POLYGON[i], Q = POLYGON[(i + 1) % POLYGON.length];
+        area += P.x * Q.y - Q.x * P.y;
+      }
+      if (Math.abs(area) < 1e-12) {
+        return ZERO_AREA_CLIP;
+      }
+      const SIGN = area >= 0 ? 1 : -1;
+      if (this.#scratch.length < length + POLYGON.length * 3) {
+        const NEXT = new Float64Array(Math.max(this.#scratch.length * 2, length + POLYGON.length * 3));
+        NEXT.set(this.#scratch.subarray(0, length));
+        this.#scratch = NEXT;
+      }
+      for (let i = 0; i < POLYGON.length; i++) {
+        const P = POLYGON[i], Q = POLYGON[(i + 1) % POLYGON.length], DX = Q.x - P.x, DY = Q.y - P.y, LENGTH = Math.hypot(DX, DY);
+        if (!LENGTH) {
+          continue;
+        }
+        const A_LOCAL = -DY / LENGTH * SIGN, B_LOCAL = DX / LENGTH * SIGN, C_LOCAL = -(A_LOCAL * P.x + B_LOCAL * P.y);
+        this.#scratch[length++] = A_LOCAL;
+        this.#scratch[length++] = B_LOCAL;
+        this.#scratch[length++] = C_LOCAL;
+      }
+    }
+    if (length / 3 > maxPlanes) {
+      throw new RangeError(`Clipping exceeds ${maxPlanes} edge planes`);
+    }
+    return this.intern(this.#scratch, length);
+  };
+};
+var PLANE_CACHE = new ClipPlanes();
+var CLIP_PLANES = PLANE_CACHE.clipPlanes;
 var EMPTY_CLIP = Object.freeze({
   key: 0,
   values: null,
@@ -2388,102 +2551,7 @@ var ZERO_AREA_CLIP = Object.freeze({
   values: Object.freeze([0, 0, -1]),
   count: 1
 });
-var INTERNED = /* @__PURE__ */ new Map();
 var MAX_INTERNED = 4096;
-var internedCount = 0;
-var HASH_VIEW = new Float64Array(1);
-var HASH_WORDS = new Uint32Array(HASH_VIEW.buffer);
-var nextKey = 2;
-var scratch = new Float64Array(96);
-function hashValues(values, length) {
-  let hash = 2166136261;
-  for (let i = 0; i < length; i++) {
-    HASH_VIEW[0] = values[i] + 0;
-    hash = Math.imul(hash ^ HASH_WORDS[0], 16777619);
-    hash = Math.imul(hash ^ HASH_WORDS[1], 16777619);
-  }
-  return hash >>> 0;
-}
-function intern(values, length) {
-  const HASH = hashValues(values, length);
-  let bucket = INTERNED.get(HASH);
-  if (bucket) {
-    for (let b = 0; b < bucket.length; b++) {
-      const ENTRY2 = bucket[b], SAVED = ENTRY2.values;
-      if (SAVED.length !== length) {
-        continue;
-      }
-      let same = true;
-      for (let i = 0; same && i < length; i++) {
-        same = SAVED[i] === values[i];
-      }
-      if (same) {
-        return ENTRY2;
-      }
-    }
-  } else {
-    if (internedCount >= MAX_INTERNED) {
-      INTERNED.clear();
-      internedCount = 0;
-    }
-    bucket = [];
-    INTERNED.set(HASH, bucket);
-  }
-  const ENTRY = Object.freeze({
-    key: nextKey++,
-    values: Object.freeze(Array.from(values.subarray(0, length))),
-    count: length / 3
-  });
-  bucket.push(ENTRY);
-  internedCount++;
-  return ENTRY;
-}
-function clipPlanes(clips, maxPlanes) {
-  if (!clips?.length) {
-    return EMPTY_CLIP;
-  }
-  let length = 0;
-  for (let c = 0; c < clips.length; c++) {
-    const POLYGON = clips[c];
-    if (!Array.isArray(POLYGON) || POLYGON.length < 3) {
-      throw new TypeError("Finite convex clip polygons required");
-    }
-    for (let i = 0; i < POLYGON.length; i++) {
-      const P = POLYGON[i];
-      if (!Number.isFinite(P?.x) || !Number.isFinite(P?.y)) {
-        throw new TypeError("Finite convex clip polygons required");
-      }
-    }
-    let area = 0;
-    for (let i = 0; i < POLYGON.length; i++) {
-      const P = POLYGON[i], Q = POLYGON[(i + 1) % POLYGON.length];
-      area += P.x * Q.y - Q.x * P.y;
-    }
-    if (Math.abs(area) < 1e-12) {
-      return ZERO_AREA_CLIP;
-    }
-    const SIGN = area >= 0 ? 1 : -1;
-    if (scratch.length < length + POLYGON.length * 3) {
-      const NEXT = new Float64Array(Math.max(scratch.length * 2, length + POLYGON.length * 3));
-      NEXT.set(scratch.subarray(0, length));
-      scratch = NEXT;
-    }
-    for (let i = 0; i < POLYGON.length; i++) {
-      const P = POLYGON[i], Q = POLYGON[(i + 1) % POLYGON.length], DX = Q.x - P.x, DY = Q.y - P.y, LENGTH = Math.hypot(DX, DY);
-      if (!LENGTH) {
-        continue;
-      }
-      const A_LOCAL = -DY / LENGTH * SIGN, B_LOCAL = DX / LENGTH * SIGN, C_LOCAL = -(A_LOCAL * P.x + B_LOCAL * P.y);
-      scratch[length++] = A_LOCAL;
-      scratch[length++] = B_LOCAL;
-      scratch[length++] = C_LOCAL;
-    }
-  }
-  if (length / 3 > maxPlanes) {
-    throw new RangeError(`Clipping exceeds ${maxPlanes} edge planes`);
-  }
-  return intern(scratch, length);
-}
 
 // modules/rendering/pose-shader.js
 var POSE_PROGRAM_FUNCTIONS = `uniform sampler2D u_program;uniform sampler2D u_state;uniform sampler2D u_overrides;uniform int u_programWidth;
@@ -2788,14 +2856,18 @@ var PoseMatrixCache = class {
 };
 
 // modules/rendering/pose-renderer.js
+var PoseRendererRules = class {
+  /** The PoseRenderer that issued a pose handle, so any renderer can resolve and submit it. */
+  static poseRendererOf(handle) {
+    return OWNERS.get(handle) ?? null;
+  }
+};
+var POSE_RENDERER_OF = PoseRendererRules.poseRendererOf;
 var MAX_PARTS = 16;
 var POSE_WIDTH = MAX_PARTS * 3;
 var OVERRIDE_WIDTH = MAX_PARTS * 2;
 var PROGRAM_WIDTH = 256;
 var OWNERS = /* @__PURE__ */ new WeakMap();
-function poseRendererOf(handle) {
-  return OWNERS.get(handle) ?? null;
-}
 var PoseRenderer = class {
   constructor(device, {
     backend = "auto",
@@ -3351,6 +3423,334 @@ var PoseRenderer = class {
 };
 
 // modules/rendering/vector-renderer.js
+var VectorRendererRules = class _VectorRendererRules {
+  static vertexShader(posed) {
+    return `attribute vec2 a_position; attribute vec2 a_uv; attribute vec4 a_color; attribute vec4 a_paint; attribute vec4 a_radial; attribute vec4 a_rect; attribute float a_depth;
+uniform mat3 u_projection; ${VECTOR_FRAGMENT_VARYINGS}${posed ? " varying highp vec2 v_position;" : ""}
+${posed ? POSE_PROGRAM_FUNCTIONS : ""}
+void main(){vec2 position=a_position;vec4 color=a_color;vec4 paint=a_paint;vec4 radial=a_radial;vec4 rect=a_rect;
+${posed ? POSED_CORNER : ""}
+vec3 p=u_projection*vec3(position,1.0);gl_Position=vec4(p.xy,a_depth,1.0);${posed ? "v_position=position;" : ""}v_uv=a_uv;v_color=color;v_paint=paint;v_radial=radial;v_rect=rect;}`;
+  }
+  static finite(n, label) {
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`${label} must be finite`);
+    }
+  }
+  static rgba(value) {
+    return CLAMP_RGBA(value, "VectorRenderer paint");
+  }
+  static point(m, x, y) {
+    return {
+      x: m[0] * x + m[2] * y + m[4],
+      y: m[1] * x + m[3] * y + m[5]
+    };
+  }
+  /** compose() into `out` (six values, not aliasing `a` or `b`). */
+  static composeInto(a, b, out) {
+    const A0 = a[0], A1 = a[1], A2 = a[2], A3 = a[3], A4 = a[4], A5 = a[5];
+    out[0] = A0 * b[0] + A2 * b[1];
+    out[1] = A1 * b[0] + A3 * b[1];
+    out[2] = A0 * b[2] + A2 * b[3];
+    out[3] = A1 * b[2] + A3 * b[3];
+    out[4] = A0 * b[4] + A2 * b[5] + A4;
+    out[5] = A1 * b[4] + A3 * b[5] + A5;
+    return out;
+  }
+  static compose(a, b) {
+    return [
+      a[0] * b[0] + a[2] * b[1],
+      a[1] * b[0] + a[3] * b[1],
+      a[0] * b[2] + a[2] * b[3],
+      a[1] * b[2] + a[3] * b[3],
+      a[0] * b[4] + a[2] * b[5] + a[4],
+      a[1] * b[4] + a[3] * b[5] + a[5]
+    ];
+  }
+  static growFloat64(array, required) {
+    const NEXT = new Float64Array(Math.max(required, array.length * 2));
+    NEXT.set(array);
+    return NEXT;
+  }
+  /** x of edge `edge` (an edge row index) at height `y`; the same expression as the former object form. */
+  static edgeXAt(edges, edge, y) {
+    const AT = edge * EDGE_FLOATS, AX = edges[AT], AY = edges[AT + 1];
+    return AX + (edges[AT + 2] - AX) * (y - AY) / (edges[AT + 3] - AY);
+  }
+  /**
+   * Stable merge sort of `count` edge indices in `order` by their min y, using `scratch` of the same length. A stable sort
+   * gives the same order as the former stable Array.prototype.sort with the comparator `a.minY - b.minY`.
+   */
+  static sortEdgesByMinY(order, scratch, count, edges) {
+    let source = order, target = scratch;
+    for (let width = 1; width < count; width *= 2) {
+      for (let start = 0; start < count; start += width * 2) {
+        const MIDDLE = Math.min(start + width, count), END = Math.min(start + width * 2, count);
+        let left = start, right = MIDDLE, at = start;
+        while (left < MIDDLE && right < END) {
+          if (edges[source[right] * EDGE_FLOATS + 5] < edges[source[left] * EDGE_FLOATS + 5]) {
+            target[at++] = source[right++];
+          } else {
+            target[at++] = source[left++];
+          }
+        }
+        while (left < MIDDLE) {
+          target[at++] = source[left++];
+        }
+        while (right < END) {
+          target[at++] = source[right++];
+        }
+      }
+      const SWAP = source;
+      source = target;
+      target = SWAP;
+    }
+    if (source !== order) {
+      for (let i = 0; i < count; i++) {
+        order[i] = source[i];
+      }
+    }
+  }
+  /**
+   * Stable ascending merge sort of the first `count` values of `values` using `scratch` of the same length. Being
+   * stable it keeps +0 and -0 in their original order, exactly as the former Array.prototype.sort with `a - b`.
+   */
+  static sortValues(values, scratch, count) {
+    let source = values, target = scratch;
+    for (let width = 1; width < count; width *= 2) {
+      for (let start = 0; start < count; start += width * 2) {
+        const MIDDLE = Math.min(start + width, count), END = Math.min(start + width * 2, count);
+        let left = start, right = MIDDLE, at = start;
+        while (left < MIDDLE && right < END) {
+          target[at++] = source[right] < source[left] ? source[right++] : source[left++];
+        }
+        while (left < MIDDLE) {
+          target[at++] = source[left++];
+        }
+        while (right < END) {
+          target[at++] = source[right++];
+        }
+      }
+      const SWAP = source;
+      source = target;
+      target = SWAP;
+    }
+    if (source !== values) {
+      for (let i = 0; i < count; i++) {
+        values[i] = source[i];
+      }
+    }
+  }
+  /**
+   * Scanline tessellation of `contours` (arrays of {x, y}) into triangles written to `TESSELLATION.out` as x, y pairs;
+   * returns the vertex count. The output buffer is reused by the next call, so callers consume it first.
+   */
+  static tessellate(contours, rule) {
+    const T = TESSELLATION;
+    let edges = T.edges, ys = T.ys, edgeCount = 0, yCount = 0;
+    for (let c = 0; c < contours.length; c++) {
+      const CONTOUR = contours[c];
+      if (CONTOUR.length < 3) {
+        continue;
+      }
+      for (let i = 0; i < CONTOUR.length; i++) {
+        const A = CONTOUR[i], B = CONTOUR[(i + 1) % CONTOUR.length];
+        if (Math.abs(A.y - B.y) < 1e-9) {
+          continue;
+        }
+        if ((edgeCount + 1) * EDGE_FLOATS > edges.length) {
+          edges = T.edges = _VectorRendererRules.growFloat64(edges, (edgeCount + 1) * EDGE_FLOATS);
+        }
+        if (yCount + 2 > ys.length) {
+          ys = T.ys = _VectorRendererRules.growFloat64(ys, yCount + 2);
+          T.ySortScratch = new Float64Array(ys.length);
+        }
+        const AT = edgeCount++ * EDGE_FLOATS;
+        edges[AT] = A.x;
+        edges[AT + 1] = A.y;
+        edges[AT + 2] = B.x;
+        edges[AT + 3] = B.y;
+        edges[AT + 4] = B.y > A.y ? 1 : -1;
+        edges[AT + 5] = Math.min(A.y, B.y);
+        edges[AT + 6] = Math.max(A.y, B.y);
+        ys[yCount++] = A.y;
+        ys[yCount++] = B.y;
+      }
+    }
+    _VectorRendererRules.sortValues(ys, T.ySortScratch, yCount);
+    let levelCount = 0;
+    for (let i = 0; i < yCount; i++) {
+      const Y = ys[i];
+      if (!levelCount || Y - ys[levelCount - 1] > 1e-8) {
+        ys[levelCount++] = Y;
+      }
+    }
+    if (edgeCount > T.starts.length) {
+      T.starts = new Int32Array(Math.max(edgeCount, T.starts.length * 2));
+      T.sortScratch = new Int32Array(T.starts.length);
+      T.keys = new Float64Array(T.starts.length);
+    }
+    const STARTS = T.starts, ACTIVE = T.active, KEYS = T.keys;
+    for (let i = 0; i < edgeCount; i++) {
+      STARTS[i] = i;
+    }
+    _VectorRendererRules.sortEdgesByMinY(STARTS, T.sortScratch, edgeCount, edges);
+    ACTIVE.length = 0;
+    let out = T.out, outFloats = 0, nextStart = 0;
+    const EVEN_ODD = rule === "evenodd";
+    for (let band = 0; band + 1 < levelCount; band++) {
+      const Y0 = ys[band], Y1 = ys[band + 1], YM = (Y0 + Y1) / 2;
+      if (Y1 - Y0 < 1e-8) {
+        continue;
+      }
+      while (nextStart < edgeCount && edges[STARTS[nextStart] * EDGE_FLOATS + 5] < YM) {
+        ACTIVE.push(STARTS[nextStart++]);
+      }
+      for (let i = ACTIVE.length - 1; i >= 0; i--) {
+        if (edges[ACTIVE[i] * EDGE_FLOATS + 6] <= YM) {
+          ACTIVE[i] = ACTIVE[ACTIVE.length - 1];
+          ACTIVE.pop();
+        }
+      }
+      for (let i = 0; i < ACTIVE.length; i++) {
+        KEYS[ACTIVE[i]] = _VectorRendererRules.edgeXAt(edges, ACTIVE[i], YM);
+      }
+      for (let i = 1; i < ACTIVE.length; i++) {
+        const EDGE = ACTIVE[i], KEY = KEYS[EDGE];
+        let j = i - 1;
+        while (j >= 0 && KEYS[ACTIVE[j]] - KEY > 0) {
+          ACTIVE[j + 1] = ACTIVE[j];
+          j--;
+        }
+        ACTIVE[j + 1] = EDGE;
+      }
+      let winding = 0;
+      let inside = false;
+      let left = -1;
+      for (let i = 0; i < ACTIVE.length; i++) {
+        const EDGE = ACTIVE[i];
+        const BEFORE = EVEN_ODD ? inside : winding !== 0;
+        if (EVEN_ODD) {
+          inside = !inside;
+        } else {
+          winding += edges[EDGE * EDGE_FLOATS + 4];
+        }
+        const AFTER = EVEN_ODD ? inside : winding !== 0;
+        if (!BEFORE && AFTER) {
+          left = EDGE;
+        } else if (BEFORE && !AFTER && left >= 0) {
+          if (outFloats + 12 > out.length) {
+            out = T.out = _VectorRendererRules.growFloat64(out, outFloats + 12);
+          }
+          const AX = _VectorRendererRules.edgeXAt(edges, left, Y0), BX = _VectorRendererRules.edgeXAt(edges, EDGE, Y0), CX = _VectorRendererRules.edgeXAt(edges, EDGE, Y1), DX = _VectorRendererRules.edgeXAt(edges, left, Y1);
+          out[outFloats] = AX;
+          out[outFloats + 1] = Y0;
+          out[outFloats + 2] = BX;
+          out[outFloats + 3] = Y0;
+          out[outFloats + 4] = CX;
+          out[outFloats + 5] = Y1;
+          out[outFloats + 6] = AX;
+          out[outFloats + 7] = Y0;
+          out[outFloats + 8] = CX;
+          out[outFloats + 9] = Y1;
+          out[outFloats + 10] = DX;
+          out[outFloats + 11] = Y1;
+          outFloats += 12;
+          left = -1;
+        }
+      }
+    }
+    ACTIVE.length = 0;
+    return outFloats / 2;
+  }
+  static clipContour(points, rule) {
+    if (rule !== "nonzero" && rule !== "evenodd") {
+      throw new TypeError("clip rule must be nonzero or evenodd");
+    }
+    if (!(points instanceof Float32Array) && !(points instanceof Float64Array) && !Array.isArray(points)) {
+      throw new TypeError("Clip contour must be a flat numeric array of x/y pairs");
+    }
+    if (points.length % 2) {
+      throw new RangeError("Clip contour needs x/y pairs");
+    }
+    const FLAT = Float32Array.from(points);
+    if (FLAT.some((value) => !Number.isFinite(value))) {
+      throw new TypeError("Clip contour coordinates must be finite");
+    }
+    const COUNT = FLAT.length / 2;
+    if (COUNT > 256) {
+      throw new RangeError("Retained clip contours support at most 256 authored points");
+    }
+    let end = COUNT;
+    if (COUNT > 3 && FLAT[0] === FLAT[(COUNT - 1) * 2] && FLAT[1] === FLAT[(COUNT - 1) * 2 + 1]) {
+      end--;
+    }
+    if (end < 3) {
+      throw new RangeError("Clip contour requires at least three distinct points");
+    }
+    const CONTOUR = Array.from(
+      {
+        length: end
+      },
+      (_, i) => ({
+        x: FLAT[i * 2],
+        y: FLAT[i * 2 + 1]
+      })
+    );
+    for (let i = 0; i < end; i++) {
+      const A = CONTOUR[i], B = CONTOUR[(i + 1) % end];
+      if (A.x === B.x && A.y === B.y) {
+        throw new RangeError("Clip contour cannot contain consecutive duplicate points");
+      }
+    }
+    const ORIENT = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x), ON = (a, b, p) => Math.abs(ORIENT(a, b, p)) < 1e-9 && p.x >= Math.min(a.x, b.x) - 1e-9 && p.x <= Math.max(a.x, b.x) + 1e-9 && p.y >= Math.min(a.y, b.y) - 1e-9 && p.y <= Math.max(a.y, b.y) + 1e-9;
+    for (let i = 0; i < end; i++) {
+      for (let j = i + 1; j < end; j++) {
+        if (j === i + 1 || i === 0 && j === end - 1) {
+          continue;
+        }
+        const A = CONTOUR[i], B = CONTOUR[(i + 1) % end], C = CONTOUR[j], D = CONTOUR[(j + 1) % end], O1 = ORIENT(A, B, C), O2 = ORIENT(A, B, D), O3 = ORIENT(C, D, A), O4 = ORIENT(C, D, B);
+        if (O1 * O2 < 0 && O3 * O4 < 0 || ON(A, B, C) || ON(A, B, D) || ON(C, D, A) || ON(C, D, B)) {
+          throw new RangeError("Retained clip contours must be simple and non-self-intersecting");
+        }
+      }
+    }
+    let area = 0;
+    for (let i = 0; i < end; i++) {
+      const A = CONTOUR[i], B = CONTOUR[(i + 1) % end];
+      area += A.x * B.y - B.x * A.y;
+    }
+    if (Math.abs(area) < 1e-9) {
+      throw new RangeError("Clip contour area must be nonzero");
+    }
+    const VERTEX_COUNT = _VectorRendererRules.tessellate([CONTOUR], rule);
+    if (!VERTEX_COUNT) {
+      throw new RangeError("Clip contour could not be tessellated");
+    }
+    if (VERTEX_COUNT / 3 > 16384) {
+      throw new RangeError("Retained clip tessellation exceeds 16384 triangles");
+    }
+    return {
+      flat: FLAT,
+      triangles: new Float32Array(TESSELLATION.out.subarray(0, VERTEX_COUNT * 2))
+    };
+  }
+  static convexContour(contour) {
+    let sign = 0;
+    for (let i = 0; i < contour.length; i++) {
+      const A = contour[i], B = contour[(i + 1) % contour.length], C = contour[(i + 2) % contour.length], CROSS = (B.x - A.x) * (C.y - B.y) - (B.y - A.y) * (C.x - B.x);
+      if (Math.abs(CROSS) < 1e-8) {
+        continue;
+      }
+      const NEXT = Math.sign(CROSS);
+      if (sign && NEXT !== sign) {
+        return false;
+      }
+      sign = NEXT;
+    }
+    return sign !== 0;
+  }
+};
 var VECTOR_RENDERER_ATLAS_REGIONS = Object.freeze([Object.freeze({ width: 1, height: 1 })]);
 var IDENTITY2 = Object.freeze([1, 0, 0, 1, 0, 0]);
 var EMPTY_OPTIONS = Object.freeze({});
@@ -3384,56 +3784,14 @@ poseEval(int(a_rect.w+0.5),int(a_rect.z+0.5),row0,row1,pose);
 vec2 q=vec2(dot(row0.xy,a_position)+row0.z,dot(row1.xy,a_position)+row1.z);
 position=vec2(a_radial.x*q.x+a_radial.z*q.y+a_rect.x,a_radial.y*q.x+a_radial.w*q.y+a_rect.y);
 color.a*=pose.z;paint.z=0.0;radial=vec4(0.0);rect=vec4(0.0);}`;
-function vertexShader(posed) {
-  return `attribute vec2 a_position; attribute vec2 a_uv; attribute vec4 a_color; attribute vec4 a_paint; attribute vec4 a_radial; attribute vec4 a_rect; attribute float a_depth;
-uniform mat3 u_projection; ${VECTOR_FRAGMENT_VARYINGS}${posed ? " varying highp vec2 v_position;" : ""}
-${posed ? POSE_PROGRAM_FUNCTIONS : ""}
-void main(){vec2 position=a_position;vec4 color=a_color;vec4 paint=a_paint;vec4 radial=a_radial;vec4 rect=a_rect;
-${posed ? POSED_CORNER : ""}
-vec3 p=u_projection*vec3(position,1.0);gl_Position=vec4(p.xy,a_depth,1.0);${posed ? "v_position=position;" : ""}v_uv=a_uv;v_color=color;v_paint=paint;v_radial=radial;v_rect=rect;}`;
-}
-var VERTEX2 = vertexShader(false);
+var VERTEX2 = VectorRendererRules.vertexShader(false);
 var CLIP_VERTEX = `attribute vec2 a_position;uniform mat3 u_projection;uniform mat3 u_transform;void main(){vec3 p=u_projection*u_transform*vec3(a_position,1.0);gl_Position=vec4(p.xy,0.0,1.0);}`;
 var CLIP_FRAGMENT = "precision mediump float;void main(){gl_FragColor=vec4(1.0);}";
-var FRAGMENT2 = vectorFragmentShader(0);
+var FRAGMENT2 = VECTOR_FRAGMENT_SHADER(0);
 var GROUP_FRAGMENT = `precision mediump float; uniform sampler2D u_texture;uniform float u_depthWrite;
 ${VECTOR_FRAGMENT_VARYINGS}
 void main(){vec4 texel=texture2D(u_texture,v_uv);${VECTOR_FRAGMENT_FINISH}}`;
-var FINITE = (n, label) => {
-  if (!Number.isFinite(n)) {
-    throw new TypeError(`${label} must be finite`);
-  }
-};
-function rgba(value) {
-  return clampRgba(value, "VectorRenderer paint");
-}
-function point(m, x, y) {
-  return {
-    x: m[0] * x + m[2] * y + m[4],
-    y: m[1] * x + m[3] * y + m[5]
-  };
-}
-function composeInto(a, b, out) {
-  const A0 = a[0], A1 = a[1], A2 = a[2], A3 = a[3], A4 = a[4], A5 = a[5];
-  out[0] = A0 * b[0] + A2 * b[1];
-  out[1] = A1 * b[0] + A3 * b[1];
-  out[2] = A0 * b[2] + A2 * b[3];
-  out[3] = A1 * b[2] + A3 * b[3];
-  out[4] = A0 * b[4] + A2 * b[5] + A4;
-  out[5] = A1 * b[4] + A3 * b[5] + A5;
-  return out;
-}
 var PROGRAM_RESOLVE = Object.freeze({ program: true });
-function compose(a, b) {
-  return [
-    a[0] * b[0] + a[2] * b[1],
-    a[1] * b[0] + a[3] * b[1],
-    a[0] * b[2] + a[2] * b[3],
-    a[1] * b[2] + a[3] * b[3],
-    a[0] * b[4] + a[2] * b[5] + a[4],
-    a[1] * b[4] + a[3] * b[5] + a[5]
-  ];
-}
 var EDGE_FLOATS = 7;
 var TESSELLATION = {
   edges: new Float64Array(EDGE_FLOATS * 64),
@@ -3445,276 +3803,6 @@ var TESSELLATION = {
   keys: new Float64Array(64),
   out: new Float64Array(12 * 64)
 };
-function growFloat64(array, required) {
-  const NEXT = new Float64Array(Math.max(required, array.length * 2));
-  NEXT.set(array);
-  return NEXT;
-}
-function edgeXAt(edges, edge, y) {
-  const AT = edge * EDGE_FLOATS, AX = edges[AT], AY = edges[AT + 1];
-  return AX + (edges[AT + 2] - AX) * (y - AY) / (edges[AT + 3] - AY);
-}
-function sortEdgesByMinY(order, scratch2, count, edges) {
-  let source = order, target = scratch2;
-  for (let width = 1; width < count; width *= 2) {
-    for (let start = 0; start < count; start += width * 2) {
-      const MIDDLE = Math.min(start + width, count), END = Math.min(start + width * 2, count);
-      let left = start, right = MIDDLE, at = start;
-      while (left < MIDDLE && right < END) {
-        if (edges[source[right] * EDGE_FLOATS + 5] < edges[source[left] * EDGE_FLOATS + 5]) {
-          target[at++] = source[right++];
-        } else {
-          target[at++] = source[left++];
-        }
-      }
-      while (left < MIDDLE) {
-        target[at++] = source[left++];
-      }
-      while (right < END) {
-        target[at++] = source[right++];
-      }
-    }
-    const SWAP = source;
-    source = target;
-    target = SWAP;
-  }
-  if (source !== order) {
-    for (let i = 0; i < count; i++) {
-      order[i] = source[i];
-    }
-  }
-}
-function sortValues(values, scratch2, count) {
-  let source = values, target = scratch2;
-  for (let width = 1; width < count; width *= 2) {
-    for (let start = 0; start < count; start += width * 2) {
-      const MIDDLE = Math.min(start + width, count), END = Math.min(start + width * 2, count);
-      let left = start, right = MIDDLE, at = start;
-      while (left < MIDDLE && right < END) {
-        target[at++] = source[right] < source[left] ? source[right++] : source[left++];
-      }
-      while (left < MIDDLE) {
-        target[at++] = source[left++];
-      }
-      while (right < END) {
-        target[at++] = source[right++];
-      }
-    }
-    const SWAP = source;
-    source = target;
-    target = SWAP;
-  }
-  if (source !== values) {
-    for (let i = 0; i < count; i++) {
-      values[i] = source[i];
-    }
-  }
-}
-function tessellate(contours, rule) {
-  const T = TESSELLATION;
-  let edges = T.edges, ys = T.ys, edgeCount = 0, yCount = 0;
-  for (let c = 0; c < contours.length; c++) {
-    const CONTOUR = contours[c];
-    if (CONTOUR.length < 3) {
-      continue;
-    }
-    for (let i = 0; i < CONTOUR.length; i++) {
-      const A = CONTOUR[i], B = CONTOUR[(i + 1) % CONTOUR.length];
-      if (Math.abs(A.y - B.y) < 1e-9) {
-        continue;
-      }
-      if ((edgeCount + 1) * EDGE_FLOATS > edges.length) {
-        edges = T.edges = growFloat64(edges, (edgeCount + 1) * EDGE_FLOATS);
-      }
-      if (yCount + 2 > ys.length) {
-        ys = T.ys = growFloat64(ys, yCount + 2);
-        T.ySortScratch = new Float64Array(ys.length);
-      }
-      const AT = edgeCount++ * EDGE_FLOATS;
-      edges[AT] = A.x;
-      edges[AT + 1] = A.y;
-      edges[AT + 2] = B.x;
-      edges[AT + 3] = B.y;
-      edges[AT + 4] = B.y > A.y ? 1 : -1;
-      edges[AT + 5] = Math.min(A.y, B.y);
-      edges[AT + 6] = Math.max(A.y, B.y);
-      ys[yCount++] = A.y;
-      ys[yCount++] = B.y;
-    }
-  }
-  sortValues(ys, T.ySortScratch, yCount);
-  let levelCount = 0;
-  for (let i = 0; i < yCount; i++) {
-    const Y = ys[i];
-    if (!levelCount || Y - ys[levelCount - 1] > 1e-8) {
-      ys[levelCount++] = Y;
-    }
-  }
-  if (edgeCount > T.starts.length) {
-    T.starts = new Int32Array(Math.max(edgeCount, T.starts.length * 2));
-    T.sortScratch = new Int32Array(T.starts.length);
-    T.keys = new Float64Array(T.starts.length);
-  }
-  const STARTS = T.starts, ACTIVE = T.active, KEYS = T.keys;
-  for (let i = 0; i < edgeCount; i++) {
-    STARTS[i] = i;
-  }
-  sortEdgesByMinY(STARTS, T.sortScratch, edgeCount, edges);
-  ACTIVE.length = 0;
-  let out = T.out, outFloats = 0, nextStart = 0;
-  const EVEN_ODD = rule === "evenodd";
-  for (let band = 0; band + 1 < levelCount; band++) {
-    const Y0 = ys[band], Y1 = ys[band + 1], YM = (Y0 + Y1) / 2;
-    if (Y1 - Y0 < 1e-8) {
-      continue;
-    }
-    while (nextStart < edgeCount && edges[STARTS[nextStart] * EDGE_FLOATS + 5] < YM) {
-      ACTIVE.push(STARTS[nextStart++]);
-    }
-    for (let i = ACTIVE.length - 1; i >= 0; i--) {
-      if (edges[ACTIVE[i] * EDGE_FLOATS + 6] <= YM) {
-        ACTIVE[i] = ACTIVE[ACTIVE.length - 1];
-        ACTIVE.pop();
-      }
-    }
-    for (let i = 0; i < ACTIVE.length; i++) {
-      KEYS[ACTIVE[i]] = edgeXAt(edges, ACTIVE[i], YM);
-    }
-    for (let i = 1; i < ACTIVE.length; i++) {
-      const EDGE = ACTIVE[i], KEY = KEYS[EDGE];
-      let j = i - 1;
-      while (j >= 0 && KEYS[ACTIVE[j]] - KEY > 0) {
-        ACTIVE[j + 1] = ACTIVE[j];
-        j--;
-      }
-      ACTIVE[j + 1] = EDGE;
-    }
-    let winding = 0;
-    let inside = false;
-    let left = -1;
-    for (let i = 0; i < ACTIVE.length; i++) {
-      const EDGE = ACTIVE[i];
-      const BEFORE = EVEN_ODD ? inside : winding !== 0;
-      if (EVEN_ODD) {
-        inside = !inside;
-      } else {
-        winding += edges[EDGE * EDGE_FLOATS + 4];
-      }
-      const AFTER = EVEN_ODD ? inside : winding !== 0;
-      if (!BEFORE && AFTER) {
-        left = EDGE;
-      } else if (BEFORE && !AFTER && left >= 0) {
-        if (outFloats + 12 > out.length) {
-          out = T.out = growFloat64(out, outFloats + 12);
-        }
-        const AX = edgeXAt(edges, left, Y0), BX = edgeXAt(edges, EDGE, Y0), CX = edgeXAt(edges, EDGE, Y1), DX = edgeXAt(edges, left, Y1);
-        out[outFloats] = AX;
-        out[outFloats + 1] = Y0;
-        out[outFloats + 2] = BX;
-        out[outFloats + 3] = Y0;
-        out[outFloats + 4] = CX;
-        out[outFloats + 5] = Y1;
-        out[outFloats + 6] = AX;
-        out[outFloats + 7] = Y0;
-        out[outFloats + 8] = CX;
-        out[outFloats + 9] = Y1;
-        out[outFloats + 10] = DX;
-        out[outFloats + 11] = Y1;
-        outFloats += 12;
-        left = -1;
-      }
-    }
-  }
-  ACTIVE.length = 0;
-  return outFloats / 2;
-}
-function clipContour(points, rule) {
-  if (rule !== "nonzero" && rule !== "evenodd") {
-    throw new TypeError("clip rule must be nonzero or evenodd");
-  }
-  if (!(points instanceof Float32Array) && !(points instanceof Float64Array) && !Array.isArray(points)) {
-    throw new TypeError("Clip contour must be a flat numeric array of x/y pairs");
-  }
-  if (points.length % 2) {
-    throw new RangeError("Clip contour needs x/y pairs");
-  }
-  const FLAT = Float32Array.from(points);
-  if (FLAT.some((value) => !Number.isFinite(value))) {
-    throw new TypeError("Clip contour coordinates must be finite");
-  }
-  const COUNT = FLAT.length / 2;
-  if (COUNT > 256) {
-    throw new RangeError("Retained clip contours support at most 256 authored points");
-  }
-  let end = COUNT;
-  if (COUNT > 3 && FLAT[0] === FLAT[(COUNT - 1) * 2] && FLAT[1] === FLAT[(COUNT - 1) * 2 + 1]) {
-    end--;
-  }
-  if (end < 3) {
-    throw new RangeError("Clip contour requires at least three distinct points");
-  }
-  const CONTOUR = Array.from(
-    {
-      length: end
-    },
-    (_, i) => ({
-      x: FLAT[i * 2],
-      y: FLAT[i * 2 + 1]
-    })
-  );
-  for (let i = 0; i < end; i++) {
-    const A = CONTOUR[i], B = CONTOUR[(i + 1) % end];
-    if (A.x === B.x && A.y === B.y) {
-      throw new RangeError("Clip contour cannot contain consecutive duplicate points");
-    }
-  }
-  const ORIENT = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x), ON = (a, b, p) => Math.abs(ORIENT(a, b, p)) < 1e-9 && p.x >= Math.min(a.x, b.x) - 1e-9 && p.x <= Math.max(a.x, b.x) + 1e-9 && p.y >= Math.min(a.y, b.y) - 1e-9 && p.y <= Math.max(a.y, b.y) + 1e-9;
-  for (let i = 0; i < end; i++) {
-    for (let j = i + 1; j < end; j++) {
-      if (j === i + 1 || i === 0 && j === end - 1) {
-        continue;
-      }
-      const A = CONTOUR[i], B = CONTOUR[(i + 1) % end], C = CONTOUR[j], D = CONTOUR[(j + 1) % end], O1 = ORIENT(A, B, C), O2 = ORIENT(A, B, D), O3 = ORIENT(C, D, A), O4 = ORIENT(C, D, B);
-      if (O1 * O2 < 0 && O3 * O4 < 0 || ON(A, B, C) || ON(A, B, D) || ON(C, D, A) || ON(C, D, B)) {
-        throw new RangeError("Retained clip contours must be simple and non-self-intersecting");
-      }
-    }
-  }
-  let area = 0;
-  for (let i = 0; i < end; i++) {
-    const A = CONTOUR[i], B = CONTOUR[(i + 1) % end];
-    area += A.x * B.y - B.x * A.y;
-  }
-  if (Math.abs(area) < 1e-9) {
-    throw new RangeError("Clip contour area must be nonzero");
-  }
-  const VERTEX_COUNT = tessellate([CONTOUR], rule);
-  if (!VERTEX_COUNT) {
-    throw new RangeError("Clip contour could not be tessellated");
-  }
-  if (VERTEX_COUNT / 3 > 16384) {
-    throw new RangeError("Retained clip tessellation exceeds 16384 triangles");
-  }
-  return {
-    flat: FLAT,
-    triangles: new Float32Array(TESSELLATION.out.subarray(0, VERTEX_COUNT * 2))
-  };
-}
-function convexContour(contour) {
-  let sign = 0;
-  for (let i = 0; i < contour.length; i++) {
-    const A = contour[i], B = contour[(i + 1) % contour.length], C = contour[(i + 2) % contour.length], CROSS = (B.x - A.x) * (C.y - B.y) - (B.y - A.y) * (C.x - B.x);
-    if (Math.abs(CROSS) < 1e-8) {
-      continue;
-    }
-    const NEXT = Math.sign(CROSS);
-    if (sign && NEXT !== sign) {
-      return false;
-    }
-    sign = NEXT;
-  }
-  return sign !== 0;
-}
 var VectorRenderer = class {
   constructor(device, { initialVertices = 4096, maxVertices = 262144, glyphAtlas = null } = {}) {
     if (!device?.createPipeline || !device?.draw) {
@@ -3980,8 +4068,8 @@ var VectorRenderer = class {
       this.stencilNeedsRebuild = false;
     }
   }
-  _setProjection(bounds2, target = null) {
-    const W = target?.width ?? this.canvas.width, H = target?.height ?? this.canvas.height, X = bounds2?.x ?? 0, Y = bounds2?.y ?? 0;
+  _setProjection(bounds, target = null) {
+    const W = target?.width ?? this.canvas.width, H = target?.height ?? this.canvas.height, X = bounds?.x ?? 0, Y = bounds?.y ?? 0;
     this.projection[0] = 2 / W;
     this.projection[1] = 0;
     this.projection[2] = 0;
@@ -3999,20 +4087,20 @@ var VectorRenderer = class {
   }
   moveTo(x, y) {
     this._frame();
-    FINITE(x, "x");
-    FINITE(y, "y");
-    const P = point(this.matrix, x, y);
+    VectorRendererRules.finite(x, "x");
+    VectorRendererRules.finite(y, "y");
+    const P = VectorRendererRules.point(this.matrix, x, y);
     this.path.push([P]);
     this.cursor = this.subpath = P;
   }
   lineTo(x, y) {
     this._frame();
-    FINITE(x, "x");
-    FINITE(y, "y");
+    VectorRendererRules.finite(x, "x");
+    VectorRendererRules.finite(y, "y");
     if (!this.cursor) {
       return this.moveTo(x, y);
     }
-    const P = point(this.matrix, x, y);
+    const P = VectorRendererRules.point(this.matrix, x, y);
     this.path[this.path.length - 1].push(P);
     this.cursor = P;
   }
@@ -4144,10 +4232,10 @@ var VectorRenderer = class {
       throw new RangeError("clip size must be non-negative");
     }
     const CONTOUR = [
-      point(this.matrix, x, y),
-      point(this.matrix, x + width, y),
-      point(this.matrix, x + width, y + height),
-      point(this.matrix, x, y + height)
+      VectorRendererRules.point(this.matrix, x, y),
+      VectorRendererRules.point(this.matrix, x + width, y),
+      VectorRendererRules.point(this.matrix, x + width, y + height),
+      VectorRendererRules.point(this.matrix, x, y + height)
     ];
     if (width === 0 || height === 0) {
       this._pushClip(CONTOUR);
@@ -4160,7 +4248,7 @@ var VectorRenderer = class {
     if (contour.length > 1024) {
       throw new RangeError("Dynamic convex clips support at most 1024 authored points");
     }
-    if (!convexContour(contour)) {
+    if (!VectorRendererRules.convexContour(contour)) {
       throw new RangeError("clip() accepts convex contours; create a retained ClipPath for concave contours");
     }
     const AREA = contour.reduce(
@@ -4241,7 +4329,7 @@ var VectorRenderer = class {
     if (this.clipPaths.size >= 64) {
       throw new RangeError("At most 64 retained ClipPaths may be live");
     }
-    const GEOMETRY = clipContour(points, rule);
+    const GEOMETRY = VectorRendererRules.clipContour(points, rule);
     if (this.clipPathBytes + GEOMETRY.triangles.byteLength > 16 * 1024 * 1024) {
       throw new RangeError("Retained ClipPaths exceed the 16 MiB budget");
     }
@@ -4299,7 +4387,7 @@ var VectorRenderer = class {
     if (LOCAL.length !== 6 || Array.from(LOCAL).some((value) => !Number.isFinite(value))) {
       throw new TypeError("ClipPath transform needs six finite values");
     }
-    const MATRIX = compose(this.matrix, LOCAL);
+    const MATRIX = VectorRendererRules.compose(this.matrix, LOCAL);
     if (Math.abs(MATRIX[0] * MATRIX[3] - MATRIX[1] * MATRIX[2]) < 1e-12) {
       throw new RangeError("ClipPath transform must be invertible");
     }
@@ -4441,10 +4529,10 @@ var VectorRenderer = class {
     if (!BATCH || BATCH.planeCount === 0 || BATCH.serial === this.clipSerial) {
       return true;
     }
-    return clipPlanes(this.clips, this.maxClipPlanes).key === BATCH.planeKey;
+    return CLIP_PLANES(this.clips, this.maxClipPlanes).key === BATCH.planeKey;
   }
   _emitTriangle(a, b, c, color, uv = null) {
-    this._emit(a, b, c, rgba(color), uv);
+    this._emit(a, b, c, VectorRendererRules.rgba(color), uv);
   }
   /**
    * Emits one triangle; the caller has validated `color`. Without a clip, uv or gradient (the common case of every
@@ -4465,8 +4553,8 @@ var VectorRenderer = class {
     if (this.activeGradient && !uv) {
       uv = [this._gradientUV(a), this._gradientUV(b), this._gradientUV(c)];
     }
-    const POLY = this.clips.length ? this._clipTriangle(a, b, c, uv) : uv ? [a, b, c].map((point2, i) => ({
-      ...point2,
+    const POLY = this.clips.length ? this._clipTriangle(a, b, c, uv) : uv ? [a, b, c].map((point, i) => ({
+      ...point,
       u: uv[i][0],
       v: uv[i][1]
     })) : [a, b, c];
@@ -4573,7 +4661,7 @@ var VectorRenderer = class {
     CALL.textures = TEXTURES;
     CALL.blend = this.blend;
     CALL.depth = this._depthPolicy;
-    CALL.stencil = this.stencilDepth ? stencilEqual(this.stencilDepth) : false;
+    CALL.stencil = this.stencilDepth ? STENCIL_EQUAL_API(this.stencilDepth) : false;
     try {
       this.device.draw(CALL);
     } finally {
@@ -4587,8 +4675,8 @@ var VectorRenderer = class {
   }
   _createPosePipeline() {
     return this.device.createPipeline({
-      vertex: vertexShader(true),
-      fragment: vectorFragmentShader(this.maxClipPlanes),
+      vertex: VectorRendererRules.vertexShader(true),
+      fragment: VECTOR_FRAGMENT_SHADER(this.maxClipPlanes),
       stride: VERTEX_BYTES,
       attributes: VERTEX_ATTRIBUTES,
       uniforms: {
@@ -4666,15 +4754,15 @@ var VectorRenderer = class {
    */
   drawPrimitive({ matrix, color: colorValue, params }) {
     this._frame();
-    const COLOR = rgba(colorValue);
+    const COLOR = VectorRendererRules.rgba(colorValue);
     if (matrix?.length !== 6 || params?.length !== 4) {
       throw new TypeError("drawPrimitive requires a 6-value matrix and 4 parameters");
     }
     for (let i = 0; i < 6; i++) {
-      FINITE(matrix[i], "drawPrimitive value");
+      VectorRendererRules.finite(matrix[i], "drawPrimitive value");
     }
     for (let i = 0; i < 4; i++) {
-      FINITE(params[i], "drawPrimitive value");
+      VectorRendererRules.finite(params[i], "drawPrimitive value");
     }
     const M = matrix, TEMPLATE = this.paintTemplate;
     this._beginVertexPaint(false);
@@ -4709,7 +4797,7 @@ var VectorRenderer = class {
       [1, 1],
       [-1, 1]
     ];
-    const WORLD = CORNERS3.map((corner) => point(M, corner[0], corner[1]));
+    const WORLD = CORNERS3.map((corner) => VectorRendererRules.point(M, corner[0], corner[1]));
     this._emitTriangle(WORLD[0], WORLD[1], WORLD[2], COLOR, [CORNERS3[0], CORNERS3[1], CORNERS3[2]]);
     this._emitTriangle(WORLD[0], WORLD[2], WORLD[3], COLOR, [CORNERS3[0], CORNERS3[2], CORNERS3[3]]);
   }
@@ -4749,11 +4837,11 @@ var VectorRenderer = class {
     CHECK.depthWriteAlphaThreshold = depthWriteAlphaThreshold;
     let normalized;
     try {
-      normalized = validateQuads(CHECK);
+      normalized = VALIDATE_QUADS(CHECK);
     } finally {
       CHECK.uvRects = CHECK.localRects = CHECK.matrix = CHECK.color = CHECK.parts = CHECK.pose = null;
     }
-    const TINT = this.quadTint, M = composeInto(this.matrix, matrix, this.quadMatrix), TEMPLATE = this.paintTemplate;
+    const TINT = this.quadTint, M = VectorRendererRules.composeInto(this.matrix, matrix, this.quadMatrix), TEMPLATE = this.paintTemplate;
     TINT[0] = normalized.color[0];
     TINT[1] = normalized.color[1];
     TINT[2] = normalized.color[2];
@@ -4788,10 +4876,10 @@ var VectorRenderer = class {
           continue;
         }
         const CORNERS3 = [
-          [point(M, LX, LY), [U, V]],
-          [point(M, LX + LW, LY), [U + UW, V]],
-          [point(M, LX + LW, LY + LH), [U + UW, V + VH]],
-          [point(M, LX, LY + LH), [U, V + VH]]
+          [VectorRendererRules.point(M, LX, LY), [U, V]],
+          [VectorRendererRules.point(M, LX + LW, LY), [U + UW, V]],
+          [VectorRendererRules.point(M, LX + LW, LY + LH), [U + UW, V + VH]],
+          [VectorRendererRules.point(M, LX, LY + LH), [U, V + VH]]
         ];
         this._emitTriangle(CORNERS3[0][0], CORNERS3[1][0], CORNERS3[2][0], TINT, [
           CORNERS3[0][1],
@@ -4806,7 +4894,7 @@ var VectorRenderer = class {
       }
       return;
     }
-    const OWNER = poseRendererOf(pose);
+    const OWNER = POSE_RENDERER_OF(pose);
     if (!OWNER || parts?.length !== COUNT) {
       throw new TypeError("A live pose handle and one part per run are required");
     }
@@ -4855,7 +4943,7 @@ var VectorRenderer = class {
   }
   /** Joins or opens the batch's posed section: one pose texture set and one clip plane set per draw. */
   _beginPosed(owner, draw) {
-    const PLANES = clipPlanes(this.clips, this.maxClipPlanes), BATCH = this.poseBatch;
+    const PLANES = CLIP_PLANES(this.clips, this.maxClipPlanes), BATCH = this.poseBatch;
     let otherTextures = false;
     if (BATCH) {
       for (let i = 0; i < BATCH.textures.length; i++) {
@@ -4901,8 +4989,8 @@ var VectorRenderer = class {
     }
     this._setPaint(this.whiteRegion);
     this.device.stats.pathTessellations++;
-    const COL = rgba(colorValue);
-    this._emitTessellation(tessellate(this.path, rule), COL);
+    const COL = VectorRendererRules.rgba(colorValue);
+    this._emitTessellation(VectorRendererRules.tessellate(this.path, rule), COL);
   }
   fillRadialGradient(gradient) {
     this._frame();
@@ -4915,8 +5003,8 @@ var VectorRenderer = class {
       gradient
     });
     this.device.stats.pathTessellations++;
-    const VERTEX_COUNT = tessellate(this.path, gradient.rule ?? "nonzero");
-    this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? rgba(gradient.color) : gradient.color);
+    const VERTEX_COUNT = VectorRendererRules.tessellate(this.path, gradient.rule ?? "nonzero");
+    this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? VectorRendererRules.rgba(gradient.color) : gradient.color);
   }
   fillLinearGradient(gradient) {
     this._frame();
@@ -4927,8 +5015,8 @@ var VectorRenderer = class {
       whiteFlash: gradient.whiteFlash,
       gradient
     });
-    const VERTEX_COUNT = tessellate(this.path, gradient.rule ?? "nonzero");
-    this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? rgba(gradient.color) : gradient.color);
+    const VERTEX_COUNT = VectorRendererRules.tessellate(this.path, gradient.rule ?? "nonzero");
+    this._emitTessellation(VERTEX_COUNT, VERTEX_COUNT ? VectorRendererRules.rgba(gradient.color) : gradient.color);
   }
   /** Emits the triangles the last tessellate() call left in its output buffer. */
   _emitTessellation(vertexCount, color) {
@@ -4962,7 +5050,7 @@ var VectorRenderer = class {
     });
     this.device.stats.pathStrokeBuilds++;
     const TRIANGLE = this.triangle;
-    colorValue = rgba(colorValue);
+    colorValue = VectorRendererRules.rgba(colorValue);
     if (!Number.isFinite(width) || width <= 0) {
       throw new RangeError("line width must be positive");
     }
@@ -5123,10 +5211,10 @@ var VectorRenderer = class {
       return;
     }
     this._setPaint(this.whiteRegion);
-    const M = this.matrix, ANCHOR = point(M, points[0][0], points[0][1]);
-    let previous = point(M, points[1][0], points[1][1]);
+    const M = this.matrix, ANCHOR = VectorRendererRules.point(M, points[0][0], points[0][1]);
+    let previous = VectorRendererRules.point(M, points[1][0], points[1][1]);
     for (let i = 2; i < points.length; i++) {
-      const CURRENT = point(M, points[i][0], points[i][1]);
+      const CURRENT = VectorRendererRules.point(M, points[i][0], points[i][1]);
       this._emitTriangle(ANCHOR, previous, CURRENT, colorValue);
       previous = CURRENT;
     }
@@ -5162,13 +5250,13 @@ var VectorRenderer = class {
     this._frame();
     this._setPaint(region);
     const A = {
-      ...point(this.matrix, x, y)
+      ...VectorRendererRules.point(this.matrix, x, y)
     }, B = {
-      ...point(this.matrix, x + width, y)
+      ...VectorRendererRules.point(this.matrix, x + width, y)
     }, C = {
-      ...point(this.matrix, x + width, y + height)
+      ...VectorRendererRules.point(this.matrix, x + width, y + height)
     }, D = {
-      ...point(this.matrix, x, y + height)
+      ...VectorRendererRules.point(this.matrix, x, y + height)
     };
     this._emitTriangle(A, B, C, colorValue, [
       [uv.u0, uv.v0],
@@ -5186,9 +5274,9 @@ var VectorRenderer = class {
     this.device.stats.vectorFlushCalls++;
     this._submit();
   }
-  beginGroup(opacity = 1, bounds2 = null) {
+  beginGroup(opacity = 1, bounds = null) {
     this._frame();
-    opacity = clampAlpha(opacity, "group opacity");
+    opacity = CLAMP_ALPHA(opacity, "group opacity");
     this._submit();
     if (opacity === 1) {
       this.groups.push({
@@ -5199,7 +5287,7 @@ var VectorRenderer = class {
     if (this.depthTest || this.depthWrite) {
       throw new Error("Opacity groups require depth testing and writes to be disabled");
     }
-    const REQUESTED = bounds2 ?? {
+    const REQUESTED = bounds ?? {
       x: 0,
       y: 0,
       width: this.canvas.width,
@@ -5385,76 +5473,85 @@ vec4 shadeMeshDetail(vec4 color){
 }`;
 
 // modules/rendering/paint-regions.js
-var MAX_PAINT_REGIONS = 8;
-function validatePaintRegionName(name) {
-  if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(name)) {
-    throw new TypeError("A paint region requires a stable name");
+var PaintRegions = class _PaintRegions {
+  static validatePaintRegionName(name) {
+    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(name)) {
+      throw new TypeError("A paint region requires a stable name");
+    }
+    return name;
   }
-  return name;
-}
-function validatePaintRegionData(data, vertexCount, indices) {
-  if (data === void 0) {
-    return;
-  }
-  if (!data || Object.keys(data).length !== 2 || !Array.isArray(data.names) || !data.names.length || data.names.length > MAX_PAINT_REGIONS || new Set(data.names).size !== data.names.length || !(data.indices instanceof Uint16Array) || data.indices.length !== vertexCount) {
-    throw new TypeError("Named paint regions require 1..8 unique names and one Uint16 index per vertex");
-  }
-  data.names.forEach(validatePaintRegionName);
-  if (data.indices.some((index) => index > data.names.length)) {
-    throw new RangeError("Vertex paint region index exceeds its names");
-  }
-  for (let offset = 0; offset < (indices?.length ?? vertexCount); offset += 3) {
-    const A = data.indices[indices?.[offset] ?? offset], B = data.indices[indices?.[offset + 1] ?? offset + 1], C = data.indices[indices?.[offset + 2] ?? offset + 2];
-    if (A !== B || A !== C) {
-      throw new TypeError("A painted triangle must belong to one region");
+  static validatePaintRegionData(data, vertexCount, indices) {
+    if (data === void 0) {
+      return;
+    }
+    if (!data || Object.keys(data).length !== 2 || !Array.isArray(data.names) || !data.names.length || data.names.length > MAX_PAINT_REGIONS || new Set(data.names).size !== data.names.length || !(data.indices instanceof Uint16Array) || data.indices.length !== vertexCount) {
+      throw new TypeError("Named paint regions require 1..8 unique names and one Uint16 index per vertex");
+    }
+    data.names.forEach(_PaintRegions.validatePaintRegionName);
+    if (data.indices.some((index) => index > data.names.length)) {
+      throw new RangeError("Vertex paint region index exceeds its names");
+    }
+    for (let offset = 0; offset < (indices?.length ?? vertexCount); offset += 3) {
+      const A = data.indices[indices?.[offset] ?? offset], B = data.indices[indices?.[offset + 1] ?? offset + 1], C = data.indices[indices?.[offset + 2] ?? offset + 2];
+      if (A !== B || A !== C) {
+        throw new TypeError("A painted triangle must belong to one region");
+      }
     }
   }
-}
-function packPaintRegions(names, overrides, output) {
-  output.fill(0);
-  if (overrides === null || overrides === void 0) {
+  // RGB replacement only: original vertex alpha and all later tint/opacity/flash stages survive.
+  static packPaintRegions(names, overrides, output) {
+    output.fill(0);
+    if (overrides === null || overrides === void 0) {
+      return output;
+    }
+    if (typeof overrides !== "object" || Array.isArray(overrides)) {
+      throw new TypeError("paintRegions must be a name-to-RGB object or null");
+    }
+    for (const NAME in overrides) {
+      if (!Object.hasOwn(overrides, NAME)) {
+        continue;
+      }
+      const RGB = overrides[NAME];
+      const INDEX = names.indexOf(NAME);
+      if (INDEX < 0) {
+        throw new TypeError("Unknown paint region: " + NAME);
+      }
+      if (!(Array.isArray(RGB) || RGB instanceof Float32Array) || RGB.length !== 3 || !Number.isFinite(RGB[0]) || RGB[0] < 0 || !Number.isFinite(RGB[1]) || RGB[1] < 0 || !Number.isFinite(RGB[2]) || RGB[2] < 0) {
+        throw new RangeError("Paint region RGB must contain three finite channels >= 0");
+      }
+      const AT = (INDEX + 1) * 4;
+      output.set(RGB, AT);
+      output[AT + 3] = 1;
+    }
     return output;
   }
-  if (typeof overrides !== "object" || Array.isArray(overrides)) {
-    throw new TypeError("paintRegions must be a name-to-RGB object or null");
-  }
-  for (const NAME in overrides) {
-    if (!Object.hasOwn(overrides, NAME)) {
-      continue;
-    }
-    const RGB = overrides[NAME];
-    const INDEX = names.indexOf(NAME);
-    if (INDEX < 0) {
-      throw new TypeError("Unknown paint region: " + NAME);
-    }
-    if (!(Array.isArray(RGB) || RGB instanceof Float32Array) || RGB.length !== 3 || !Number.isFinite(RGB[0]) || RGB[0] < 0 || !Number.isFinite(RGB[1]) || RGB[1] < 0 || !Number.isFinite(RGB[2]) || RGB[2] < 0) {
-      throw new RangeError("Paint region RGB must contain three finite channels >= 0");
-    }
-    const AT = (INDEX + 1) * 4;
-    output.set(RGB, AT);
-    output[AT + 3] = 1;
-  }
-  return output;
-}
+};
+var VALIDATE_PAINT_REGION_NAME = PaintRegions.validatePaintRegionName;
+var VALIDATE_PAINT_REGION_DATA = PaintRegions.validatePaintRegionData;
+var PACK_PAINT_REGIONS = PaintRegions.packPaintRegions;
+var MAX_PAINT_REGIONS = 8;
 
 // modules/rendering/ordered-triangles.js
+var OrderedTriangles = class {
+  /** Whether two pose texture lists hold the same textures in the same slots. */
+  static sameTextures(textures, other) {
+    if (textures === other) {
+      return true;
+    }
+    if (!other) {
+      return false;
+    }
+    for (let i = 0; i < textures.length; i++) {
+      if (textures[i] !== other[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+};
 var NO_MORPH = Object.freeze([0, 0]);
 var NO_CLIPS = Object.freeze([]);
 var IDENTITY_AFFINE = Object.freeze([1, 0, 0, 1, 0, 0]);
-function sameTextures(textures, other) {
-  if (textures === other) {
-    return true;
-  }
-  if (!other) {
-    return false;
-  }
-  for (let i = 0; i < textures.length; i++) {
-    if (textures[i] !== other[i]) {
-      return false;
-    }
-  }
-  return true;
-}
 var COMMAND_WIDTH = 32;
 var COMMAND_FLOATS = COMMAND_WIDTH * 4;
 var GEOMETRY_WIDTH = 256;
@@ -5528,7 +5625,7 @@ var OrderedTriangleBatch = class {
     this.maxSlotBytes = maxMeshBytes * 2;
     this.pipeline = device.createPipeline({
       vertex: VERTEX3,
-      fragment: vectorFragmentShader(maxPlanes, true),
+      fragment: VECTOR_FRAGMENT_SHADER(maxPlanes, true),
       stride: 8,
       attributes: [{ name: "a_reference", size: 2, offset: 0 }],
       uniforms: {
@@ -5744,11 +5841,11 @@ var OrderedTriangleBatch = class {
     }
   }
   _state(options, owner = null, pose = null) {
-    const CLIP = options.clip ?? clipPlanes(options.clips ?? NO_CLIPS, this.maxPlanes);
+    const CLIP = options.clip ?? CLIP_PLANES(options.clips ?? NO_CLIPS, this.maxPlanes);
     const STENCIL_REF = options.stencilRef ?? null, DEPTH_TEST = options.depthTest ?? false, DEPTH_WRITE = options.depthWrite ?? false, DEPTH_FUNC = options.depthFunc ?? "lequal", BLEND = options.blend ?? "source-over";
-    const CLIP_KEY = CLIP.key, STATE = blendDepthStateCode(DEPTH_TEST, DEPTH_WRITE, DEPTH_FUNC, BLEND);
+    const CLIP_KEY = CLIP.key, STATE = BLEND_DEPTH_STATE_CODE(DEPTH_TEST, DEPTH_WRITE, DEPTH_FUNC, BLEND);
     const PENDING = this.pending;
-    if (PENDING && (PENDING.clipKey !== CLIP_KEY || PENDING.stencilRef !== STENCIL_REF || PENDING.stateCode !== STATE || !sameFloat32(options.projection, PENDING.projection) || owner && PENDING.owner && (owner !== PENDING.owner || !sameTextures(pose.textures, PENDING.poseTextures)))) {
+    if (PENDING && (PENDING.clipKey !== CLIP_KEY || PENDING.stencilRef !== STENCIL_REF || PENDING.stateCode !== STATE || !SAME_FLOAT32(options.projection, PENDING.projection) || owner && PENDING.owner && (owner !== PENDING.owner || !OrderedTriangles.sameTextures(pose.textures, PENDING.poseTextures)))) {
       this.flush("state");
     }
     if (!this.pending) {
@@ -5843,7 +5940,7 @@ var OrderedTriangleBatch = class {
         );
         this.commands[AT + 19] = mesh.morphCount;
         if (mesh.paintRegionNames || options.paintRegions !== null) {
-          packPaintRegions(
+          PACK_PAINT_REGIONS(
             mesh.paintRegionNames ?? [],
             options.paintRegions,
             this.commands.subarray(AT + 32, AT + 68)
@@ -5865,7 +5962,7 @@ var OrderedTriangleBatch = class {
     }
   }
   drawQuads(options, state, matrix) {
-    const NORMALIZED = validateQuads(options);
+    const NORMALIZED = VALIDATE_QUADS(options);
     const COUNT = options.uvRects.length / 4;
     for (let i = 0; i < COUNT; i++) {
       this._reserve(4, 6, 32);
@@ -6118,7 +6215,7 @@ var OrderedTriangleBatch = class {
     CALL.count = this.indexCount;
     CALL.depth = PENDING.depth;
     CALL.blend = PENDING.blend;
-    CALL.stencil = PENDING.stencilRef === null ? false : stencilEqual(PENDING.stencilRef);
+    CALL.stencil = PENDING.stencilRef === null ? false : STENCIL_EQUAL_API(PENDING.stencilRef);
     DEVICE.draw(CALL);
     this.metrics.draws++;
     this.metrics.commands += this.commandCount;
@@ -6164,25 +6261,140 @@ var OrderedTriangleBatch = class {
 };
 
 // modules/rendering/yarn-material-record.js
+var YarnMaterialRecord = class {
+  /** The five vec4 the fragment shader reads for one surface: bounds, effect0..effect3. */
+  static materialRecord(style, bounds, contourLength) {
+    const YARN = style.kind === "yarn";
+    const STITCH_PATTERN = style.pattern !== false;
+    const EFFECT0 = YARN ? [style.seed, style.stitchWidth, style.stitchHeight, (STITCH_PATTERN ? 1 : -1) * style.thickness] : [style.seed, style.periodMs, style.frequency, 0];
+    const EFFECT1 = YARN ? [style.irregularity, style.contrast, style.edgeSpacing, style.edgeWidth] : [style.amplitude, 0, style.echoWidth, style.echoOpacity];
+    const EFFECT2 = YARN ? [style.fiberSpacing ?? 4, style.fiberLength, style.fiberWidth, style.fiberOpacity] : [style.hatchWidth, style.hatchOpacity, style.hatchAngle, style.hatchSpacing];
+    const EFFECT3 = YARN ? [
+      style.fiber === false ? 0 : style.fiberMax,
+      contourLength,
+      style.curved === false ? 0 : 1,
+      style.edgeRelief * (style.detail ? 0.3 : 1)
+    ] : [0, 0, 0, 0];
+    return Float32Array.from([...bounds, ...EFFECT0, ...EFFECT1, ...EFFECT2, ...EFFECT3]);
+  }
+};
+var MATERIAL_RECORD = YarnMaterialRecord.materialRecord;
 var MATERIAL_KIND = Object.freeze({ none: 0, yarnFill: 1, yarnEdge: 2, sketchFill: 3, sketchEdge: 4 });
 var MATERIAL_RECORD_FLOATS = 20;
 var MAX_MATERIAL_SURFACES = 16;
-function materialRecord(style, bounds2, contourLength) {
-  const YARN = style.kind === "yarn";
-  const STITCH_PATTERN = style.pattern !== false;
-  const EFFECT0 = YARN ? [style.seed, style.stitchWidth, style.stitchHeight, (STITCH_PATTERN ? 1 : -1) * style.thickness] : [style.seed, style.periodMs, style.frequency, 0];
-  const EFFECT1 = YARN ? [style.irregularity, style.contrast, style.edgeSpacing, style.edgeWidth] : [style.amplitude, 0, style.echoWidth, style.echoOpacity];
-  const EFFECT2 = YARN ? [style.fiberSpacing ?? 4, style.fiberLength, style.fiberWidth, style.fiberOpacity] : [style.hatchWidth, style.hatchOpacity, style.hatchAngle, style.hatchSpacing];
-  const EFFECT3 = YARN ? [
-    style.fiber === false ? 0 : style.fiberMax,
-    contourLength,
-    style.curved === false ? 0 : 1,
-    style.edgeRelief * (style.detail ? 0.3 : 1)
-  ] : [0, 0, 0, 0];
-  return Float32Array.from([...bounds2, ...EFFECT0, ...EFFECT1, ...EFFECT2, ...EFFECT3]);
-}
 
 // modules/rendering/yarn-material.js
+var YarnMaterial = class _YarnMaterial {
+  #stitchFieldCache = null;
+  static stitchSegmentDistance(px, py, a, b) {
+    const DX = b[0] - a[0], DY = b[1] - a[1];
+    const T = Math.max(0, Math.min(1, ((px - a[0]) * DX + (py - a[1]) * DY) / Math.max(DX * DX + DY * DY, 1e-6)));
+    return Math.hypot(px - (a[0] + DX * T), py - (a[1] + DY * T));
+  }
+  // A cubic is measured as the five-segment polyline the shader used before the field.
+  static stitchPolyline([a, b, c, d]) {
+    const POINTS = [a];
+    for (let i = 1; i <= 5; i++) {
+      const T = i * 0.2, S = 1 - T;
+      POINTS.push([
+        S * S * S * a[0] + 3 * S * S * T * b[0] + 3 * S * T * T * c[0] + T * T * T * d[0],
+        S * S * S * a[1] + 3 * S * S * T * b[1] + 3 * S * T * T * c[1] + T * T * T * d[1]
+      ]);
+    }
+    return POINTS;
+  }
+  static stitchPolylineDistance(points, px, py) {
+    let best = Infinity;
+    for (let i = 1; i < points.length; i++) {
+      best = Math.min(best, _YarnMaterial.stitchSegmentDistance(px, py, points[i - 1], points[i]));
+    }
+    return best;
+  }
+  stitchFieldPixels = () => {
+    if (this.#stitchFieldCache) {
+      return this.#stitchFieldCache;
+    }
+    const N = STITCH_FIELD_SIZE;
+    const LEFT = _YarnMaterial.stitchPolyline(STITCH_STRANDS.left), RIGHT = _YarnMaterial.stitchPolyline(STITCH_STRANDS.right), UNDER = _YarnMaterial.stitchPolyline(STITCH_STRANDS.under);
+    const PACK = (distance) => Math.round(Math.min(1, distance / STITCH_FIELD_MAX_DISTANCE) * 255);
+    const DATA = new Uint8Array(N * N * 4);
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const QX = -STITCH_FIELD_EXTENT + (i + 0.5) / N * STITCH_FIELD_EXTENT * 2, QY = -STITCH_FIELD_EXTENT + (j + 0.5) / N * STITCH_FIELD_EXTENT * 2;
+        const AT = (j * N + i) * 4;
+        DATA[AT] = PACK(
+          Math.min(
+            _YarnMaterial.stitchPolylineDistance(LEFT, QX, QY),
+            _YarnMaterial.stitchPolylineDistance(RIGHT, QX, QY)
+          )
+        );
+        DATA[AT + 1] = PACK(_YarnMaterial.stitchPolylineDistance(UNDER, QX, QY));
+        DATA[AT + 2] = PACK(
+          Math.min(
+            _YarnMaterial.stitchSegmentDistance(QX, QY, STITCH_TWISTS[0][0], STITCH_TWISTS[0][1]),
+            _YarnMaterial.stitchSegmentDistance(QX, QY, STITCH_TWISTS[1][0], STITCH_TWISTS[1][1])
+          )
+        );
+        DATA[AT + 3] = 255;
+      }
+    }
+    this.#stitchFieldCache = DATA;
+    return DATA;
+  };
+  /**
+   * Fragment shader of a mesh whose vertices carry materials. v_color already holds the instance tint, alpha, flash and
+   * part opacity, premultiplied, exactly as for ordinary meshes; a vertex of kind 0 outputs it unchanged.
+   */
+  static materialFragment(maxPlanes, clipped, surfaceCount) {
+    const PLANES = clipped ? `varying vec2 v_position; uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;` : "";
+    const CLIP = clipped ? `for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}` : "";
+    return `precision mediump float;
+varying vec4 v_color; varying vec2 v_local; varying vec4 v_material; varying highp float v_time;
+uniform vec4 u_materials[${surfaceCount * 5}]; uniform sampler2D u_stitchField;
+${PLANES}
+vec4 surfaceBounds; vec4 surfaceEffect0; vec4 surfaceEffect1; vec4 surfaceEffect2; vec4 surfaceEffect3;
+#define u_bounds surfaceBounds
+#define u_effect0 surfaceEffect0
+#define u_effect1 surfaceEffect1
+#define u_effect2 surfaceEffect2
+#define u_effect3 surfaceEffect3
+${HELPERS}
+${YARN_FRAGMENT_BODY}
+${SKETCH_FRAGMENT_BODY}
+void main() {
+  ${CLIP}
+  int kind = int(v_material.x + 0.5);
+  if (kind == 0) {
+    gl_FragColor = v_color;
+    return;
+  }
+  float alpha = v_color.a;
+  if (alpha <= 0.0001) discard;
+  // The surface constants are read once; the shading code below uses them dozens of times.
+  int base = int(v_material.y + 0.5) * 5;
+  surfaceBounds = u_materials[base];
+  surfaceEffect0 = u_materials[base + 1];
+  surfaceEffect1 = u_materials[base + 2];
+  surfaceEffect2 = u_materials[base + 3];
+  surfaceEffect3 = u_materials[base + 4];
+  vec3 rgb = v_color.rgb / alpha;
+  if (kind == 1) {
+    rgb = shadeYarnFill(rgb);
+    gl_FragColor = vec4(rgb * alpha, alpha);
+  } else if (kind == 2) {
+    shadeYarnEdge(rgb, alpha);
+  } else if (kind == 3) {
+    rgb = shadeSketchFill(rgb);
+    gl_FragColor = vec4(rgb * alpha, alpha);
+  } else {
+    shadeSketchEdge(rgb, alpha);
+  }
+}`;
+  }
+};
+var STITCH_CACHE = new YarnMaterial();
+var STITCH_FIELD_PIXELS = STITCH_CACHE.stitchFieldPixels;
+var MATERIAL_FRAGMENT = YarnMaterial.materialFragment;
 var STITCH_FIELD_SIZE = 256;
 var STITCH_FIELD_EXTENT = 0.8;
 var STITCH_FIELD_MAX_DISTANCE = 0.25;
@@ -6216,56 +6428,6 @@ var STITCH_TWISTS = [
     [0.37, 0.08]
   ]
 ];
-var stitchFieldCache = null;
-function stitchSegmentDistance(px, py, a, b) {
-  const DX = b[0] - a[0], DY = b[1] - a[1];
-  const T = Math.max(0, Math.min(1, ((px - a[0]) * DX + (py - a[1]) * DY) / Math.max(DX * DX + DY * DY, 1e-6)));
-  return Math.hypot(px - (a[0] + DX * T), py - (a[1] + DY * T));
-}
-function stitchPolyline([a, b, c, d]) {
-  const POINTS = [a];
-  for (let i = 1; i <= 5; i++) {
-    const T = i * 0.2, S = 1 - T;
-    POINTS.push([
-      S * S * S * a[0] + 3 * S * S * T * b[0] + 3 * S * T * T * c[0] + T * T * T * d[0],
-      S * S * S * a[1] + 3 * S * S * T * b[1] + 3 * S * T * T * c[1] + T * T * T * d[1]
-    ]);
-  }
-  return POINTS;
-}
-function stitchPolylineDistance(points, px, py) {
-  let best = Infinity;
-  for (let i = 1; i < points.length; i++) {
-    best = Math.min(best, stitchSegmentDistance(px, py, points[i - 1], points[i]));
-  }
-  return best;
-}
-function stitchFieldPixels() {
-  if (stitchFieldCache) {
-    return stitchFieldCache;
-  }
-  const N = STITCH_FIELD_SIZE;
-  const LEFT = stitchPolyline(STITCH_STRANDS.left), RIGHT = stitchPolyline(STITCH_STRANDS.right), UNDER = stitchPolyline(STITCH_STRANDS.under);
-  const PACK = (distance) => Math.round(Math.min(1, distance / STITCH_FIELD_MAX_DISTANCE) * 255);
-  const DATA = new Uint8Array(N * N * 4);
-  for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) {
-      const QX = -STITCH_FIELD_EXTENT + (i + 0.5) / N * STITCH_FIELD_EXTENT * 2, QY = -STITCH_FIELD_EXTENT + (j + 0.5) / N * STITCH_FIELD_EXTENT * 2;
-      const AT = (j * N + i) * 4;
-      DATA[AT] = PACK(Math.min(stitchPolylineDistance(LEFT, QX, QY), stitchPolylineDistance(RIGHT, QX, QY)));
-      DATA[AT + 1] = PACK(stitchPolylineDistance(UNDER, QX, QY));
-      DATA[AT + 2] = PACK(
-        Math.min(
-          stitchSegmentDistance(QX, QY, STITCH_TWISTS[0][0], STITCH_TWISTS[0][1]),
-          stitchSegmentDistance(QX, QY, STITCH_TWISTS[1][0], STITCH_TWISTS[1][1])
-        )
-      );
-      DATA[AT + 3] = 255;
-    }
-  }
-  stitchFieldCache = DATA;
-  return DATA;
-}
 var HELPERS = `float hashCell(vec2 cell, float salt) {
   return fract(sin(dot(cell, vec2(127.1, 311.7)) + u_effect0.x * 74.7 + salt * 19.19) * 43758.5453);
 }
@@ -6373,54 +6535,275 @@ void shadeSketchEdge(inout vec3 rgb, float alpha) {
   float outAlpha=alpha*echo;
   gl_FragColor=vec4(rgb*outAlpha,outAlpha);
 }`;
-function materialFragment(maxPlanes, clipped, surfaceCount) {
-  const PLANES = clipped ? `varying vec2 v_position; uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;` : "";
-  const CLIP = clipped ? `for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}` : "";
-  return `precision mediump float;
-varying vec4 v_color; varying vec2 v_local; varying vec4 v_material; varying highp float v_time;
-uniform vec4 u_materials[${surfaceCount * 5}]; uniform sampler2D u_stitchField;
-${PLANES}
-vec4 surfaceBounds; vec4 surfaceEffect0; vec4 surfaceEffect1; vec4 surfaceEffect2; vec4 surfaceEffect3;
-#define u_bounds surfaceBounds
-#define u_effect0 surfaceEffect0
-#define u_effect1 surfaceEffect1
-#define u_effect2 surfaceEffect2
-#define u_effect3 surfaceEffect3
-${HELPERS}
-${YARN_FRAGMENT_BODY}
-${SKETCH_FRAGMENT_BODY}
-void main() {
-  ${CLIP}
-  int kind = int(v_material.x + 0.5);
-  if (kind == 0) {
-    gl_FragColor = v_color;
-    return;
-  }
-  float alpha = v_color.a;
-  if (alpha <= 0.0001) discard;
-  // The surface constants are read once; the shading code below uses them dozens of times.
-  int base = int(v_material.y + 0.5) * 5;
-  surfaceBounds = u_materials[base];
-  surfaceEffect0 = u_materials[base + 1];
-  surfaceEffect1 = u_materials[base + 2];
-  surfaceEffect2 = u_materials[base + 3];
-  surfaceEffect3 = u_materials[base + 4];
-  vec3 rgb = v_color.rgb / alpha;
-  if (kind == 1) {
-    rgb = shadeYarnFill(rgb);
-    gl_FragColor = vec4(rgb * alpha, alpha);
-  } else if (kind == 2) {
-    shadeYarnEdge(rgb, alpha);
-  } else if (kind == 3) {
-    rgb = shadeSketchFill(rgb);
-    gl_FragColor = vec4(rgb * alpha, alpha);
-  } else {
-    shadeSketchEdge(rgb, alpha);
-  }
-}`;
-}
 
 // modules/rendering/mesh-renderer.js
+var MeshRendererRules = class _MeshRendererRules {
+  static radianceChannels(rgba, site) {
+    return CLAMP_RGBA(rgba, site);
+  }
+  static shader(instanced, partCount, morphCount, clipped, nonScalingStroke, worldMode = false, poseTexture = false, paintRegionCount = 0, materials = false, meshDetail = false) {
+    const MATERIAL_INPUT = materials ? `attribute vec4 a_material; ${instanced ? "attribute" : "uniform"} vec4 i_extra;
+varying vec2 v_local; varying vec4 v_material; varying highp float v_time;` : "", MATERIAL_OUTPUT = materials ? "v_local=local;v_material=a_material;v_time=i_extra.x;" : "";
+    const PAINT_INPUT = paintRegionCount ? `attribute float a_paintRegion;uniform vec4 u_paintRegions[${paintRegionCount + 1}];` : "", PAINT_COLOR = paintRegionCount ? "vec4 authored=a_color;vec4 paint=u_paintRegions[int(a_paintRegion)];authored.rgb=mix(authored.rgb,paint.rgb,paint.a);" : "", BASE_COLOR = paintRegionCount ? "authored" : "a_color";
+    const PART_POSE = partCount > 1 || poseTexture;
+    const PART_INPUTS = PART_POSE ? `${partCount > 1 ? "attribute float a_part;" : ""}uniform vec4 u_parts[${partCount * 3}];` : "";
+    const PART_SETUP = PART_POSE ? `int index=${partCount > 1 ? "int(a_part)*3" : "0"};vec4 row0=u_parts[index];vec4 row1=u_parts[index+1];vec4 pose=u_parts[index+2];` : "";
+    const INPUTS = ["i_row0", "i_row1", "i_color", "i_params"].map((name) => `${instanced ? "attribute" : "uniform"} vec4 ${name};`).join("\n");
+    const LOCAL = morphCount ? "a_position+a_morph.xy*(i_params.x" + (PART_POSE ? "+pose.x" : "") + ")" + (morphCount > 1 ? "+a_morph.zw*(i_params.y" + (PART_POSE ? "+pose.y" : "") + ")" : "") : "a_position";
+    const STROKE_INPUTS = nonScalingStroke ? "attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;" : "";
+    const STROKE_VARYING = clipped && nonScalingStroke ? "uniform mat3 u_inverseProjection;" : "";
+    const STROKE_POSITION = nonScalingStroke ? `
+vec2 tangentLocal=local+a_stroke.xy;
+vec2 tangentPart=${PART_POSE ? "vec2(dot(row0.xyz,vec3(tangentLocal,1.0)),dot(row1.xyz,vec3(tangentLocal,1.0)))" : "tangentLocal"};
+vec2 tangentWorld=vec2(dot(i_row0.xyz,vec3(tangentPart,1.0)),dot(i_row1.xyz,vec3(tangentPart,1.0)));
+vec3 tangentProjected=u_projection*vec3(tangentWorld,1.0);
+vec2 tangent=(tangentProjected.xy/tangentProjected.z-projected.xy/projected.z)*u_strokeViewportSize*0.5;float tangentLength=length(tangent);
+if(dot(a_stroke.xy,a_stroke.xy)>0.5){
+  if(tangentLength<0.000001){projected.z=0.0;}
+  else{
+    tangent/=tangentLength;vec2 normal=vec2(-tangent.y,tangent.x);
+    vec2 pxOffset=tangent*a_stroke.z+normal*a_stroke.w;
+    vec2 clipOffset=pxOffset*2.0/u_strokeViewportSize;
+    projected.xy+=clipOffset*projected.z;
+    ${clipped ? "vec3 clippedWorld=u_inverseProjection*vec3(projected.xy,projected.z);v_position=clippedWorld.xy/clippedWorld.z;" : ""}
+  }
+}` : "";
+    if (worldMode) {
+      const WORLD_INPUTS = ["i_row0", "i_row1", "i_row2", "i_params"].map((name) => `${instanced ? "attribute" : "uniform"} vec4 ${name};`).join("\n");
+      const WORLD_STROKE_INPUTS = nonScalingStroke ? "attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;" + (clipped ? "uniform mat4 u_inverseViewProjection;" : "") : "";
+      const WORLD_STROKE = nonScalingStroke ? `
+vec2 tangentLocal=local+a_stroke.xy;
+vec2 tangentPlane=${partCount > 1 ? "vec2(dot(row0.xyz,vec3(tangentLocal,1.0)),dot(row1.xyz,vec3(tangentLocal,1.0)))" : "tangentLocal"};
+vec3 tangentWorld=vec3(dot(i_row0.xyz,vec3(tangentPlane,1.0)),dot(i_row1.xyz,vec3(tangentPlane,1.0)),dot(i_row2.xyz,vec3(tangentPlane,1.0)));
+vec4 tangentProjected=u_viewProjection*vec4(tangentWorld,1.0);vec2 tangent=(tangentProjected.xy/tangentProjected.w-projected.xy/projected.w)*u_strokeViewportSize*0.5;float tangentLength=length(tangent);
+if(dot(a_stroke.xy,a_stroke.xy)>0.5){
+  if(tangentLength<0.000001){projected.w=0.0;}
+  else{tangent/=tangentLength;vec2 normal=vec2(-tangent.y,tangent.x);vec2 pxOffset=tangent*a_stroke.z+normal*a_stroke.w;
+    projected.xy+=pxOffset*2.0/u_strokeViewportSize*projected.w;${clipped ? "vec4 clippedWorld=u_inverseViewProjection*projected;v_position=clippedWorld.xy/clippedWorld.w;" : ""}}
+}` : "";
+      return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? "attribute vec4 a_morph;" : ""} ${PART_INPUTS}
+${WORLD_INPUTS}${WORLD_STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
+uniform mat4 u_viewProjection; uniform vec4 u_color; varying vec4 v_color; ${meshDetail ? "varying vec3 v_detail;" : ""} ${clipped ? "varying vec2 v_position;" : ""}
+void main(){${PART_SETUP}
+vec2 local=${LOCAL};${meshDetail ? "v_detail=vec3(local,max(i_row1.w,i_row2.w));" : ""}${MATERIAL_OUTPUT}vec2 plane=${PART_POSE ? "vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))" : "local"};
+vec3 world=vec3(dot(i_row0.xyz,vec3(plane,1.0)),dot(i_row1.xyz,vec3(plane,1.0)),dot(i_row2.xyz,vec3(plane,1.0)));
+vec4 projected=u_viewProjection*vec4(world,1.0);${clipped ? "v_position=world.xy;" : ""}${WORLD_STROKE}
+projected.z+=(i_params.w+${PART_POSE ? "pose.w" : "0.0"})*projected.w;gl_Position=projected;
+${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*u_color,u_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? "*pose.z" : ""};color.rgb=mix(color.rgb,vec3(1.0),i_row2.w);v_color=vec4(color.rgb*color.a,color.a);
+}`;
+    }
+    return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? "attribute vec4 a_morph;" : ""} ${PART_INPUTS}
+${INPUTS}${STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
+uniform mat3 u_projection; varying vec4 v_color; ${meshDetail ? "varying vec3 v_detail;" : ""} ${clipped ? "varying vec2 v_position;" : ""}${STROKE_VARYING}
+void main(){${PART_SETUP}
+vec2 local=${LOCAL};${meshDetail ? "v_detail=vec3(local,max(i_row1.w,i_params.z));" : ""}${MATERIAL_OUTPUT}vec2 p=${PART_POSE ? "vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))" : "local"};
+vec2 world=vec2(dot(i_row0.xyz,vec3(p,1.0)),dot(i_row1.xyz,vec3(p,1.0)));
+vec3 projected=u_projection*vec3(world,1.0);${clipped ? "v_position=world;" : ""}${STROKE_POSITION}
+gl_Position=vec4(projected.xy,(i_params.w+${PART_POSE ? "pose.w" : "0.0"})*projected.z,projected.z);
+${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*i_color,i_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? "*pose.z" : ""};
+color.rgb=mix(color.rgb,vec3(1.0),i_params.z);v_color=vec4(color.rgb*color.a,color.a);}`;
+  }
+  static fragment(maxPlanes, clipped, meshDetail = false) {
+    const DETAIL = meshDetail ? MESH_DETAIL : "";
+    const COLOR = meshDetail ? "shadeMeshDetail(v_color)" : "v_color";
+    if (!clipped) {
+      return `precision mediump float;varying vec4 v_color;${DETAIL}void main(){gl_FragColor=${COLOR};}`;
+    }
+    return `precision mediump float; varying vec4 v_color; varying vec2 v_position;
+uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;${DETAIL}
+void main(){for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}gl_FragColor=${COLOR};}`;
+  }
+  // Hidden pose parts and transparent material texels must not occlude other objects. Keep the ordinary colour
+  // contract unchanged when depth writes are disabled, including copy/source-in blends and shader surfaces.
+  static depthFragment(source) {
+    return `uniform float u_depthWrite;
+${source.replace(/void main\(\)\s*\{/, "void shade(){")}
+void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
+  }
+  static poseTextureShader(source) {
+    return source.replace(/uniform vec4 u_parts\[\d+\];/, "uniform sampler2D u_poseTexture;").replace(
+      /(int index=(?:int\(a_part\)\*3|0);)vec4 row0=u_parts\[index\];vec4 row1=u_parts\[index\+1\];vec4 pose=u_parts\[index\+2\];/,
+      "$1int poseRow=int(-i_params.x-1.0);vec4 row0=texelFetch(u_poseTexture,ivec2(index,poseRow),0);vec4 row1=texelFetch(u_poseTexture,ivec2(index+1,poseRow),0);vec4 pose=texelFetch(u_poseTexture,ivec2(index+2,poseRow),0);"
+    ).replaceAll("(i_params.x+pose.x)", "(pose.x)").replaceAll("(i_params.y+pose.y)", "(pose.y)");
+  }
+  static poseProgramShader(source) {
+    return source.replace(/uniform vec4 u_parts\[\d+\];/, POSE_PROGRAM_FUNCTIONS).replace(
+      /int index=(int\(a_part\)\*3|0);vec4 row0=u_parts\[index\];vec4 row1=u_parts\[index\+1\];vec4 pose=u_parts\[index\+2\];/,
+      (_match, expression) => `int poseRow=int(-i_params.x-1.0);vec4 row0;vec4 row1;vec4 pose;poseEval(${expression === "0" ? "0" : expression.slice(0, -2)},poseRow,row0,row1,pose);`
+    ).replaceAll("(i_params.x+pose.x)", "(pose.x)").replaceAll("(i_params.y+pose.y)", "(pose.y)");
+  }
+  // One startup/context-restore conversion, never a palette-specific geometry or per-frame upload. The optional
+  // per-vertex streams follow the 11 authored floats: the paint region id, then the four material floats.
+  static gpuVertexStream(vertices, regions, materials) {
+    if (!regions && !materials) {
+      return vertices;
+    }
+    const COUNT = vertices.length / 11, STRIDE = 11 + (regions ? 1 : 0) + (materials ? MATERIAL_VERTEX_FLOATS : 0);
+    const PACKED = new Float32Array(COUNT * STRIDE);
+    for (let index = 0; index < COUNT; index++) {
+      const AT = index * STRIDE;
+      PACKED.set(vertices.subarray(index * 11, index * 11 + 11), AT);
+      let next = AT + 11;
+      if (regions) {
+        PACKED[next++] = regions[index];
+      }
+      if (materials) {
+        PACKED.set(
+          materials.subarray(index * MATERIAL_VERTEX_FLOATS, (index + 1) * MATERIAL_VERTEX_FLOATS),
+          next
+        );
+      }
+    }
+    return PACKED;
+  }
+  static finiteArray(value, size, name) {
+    if (!value || value.length !== size) {
+      throw new TypeError(`${name}: ${size} finite numbers required`);
+    }
+    for (let i = 0; i < size; i++) {
+      if (!Number.isFinite(value[i])) {
+        throw new TypeError(`${name}: ${size} finite numbers required`);
+      }
+    }
+  }
+  static affineMatrix4(value, name) {
+    _MeshRendererRules.finiteArray(value, 16, name);
+    if (Math.abs(value[3]) > 1e-7 || Math.abs(value[7]) > 1e-7 || Math.abs(value[11]) > 1e-7 || Math.abs(value[15] - 1) > 1e-7) {
+      throw new TypeError(`${name} must be an affine column-major 4x4 matrix`);
+    }
+  }
+  static invertMatrix4(matrix) {
+    const ROWS = Array.from(
+      {
+        length: 4
+      },
+      (_, row) => [
+        matrix[row],
+        matrix[4 + row],
+        matrix[8 + row],
+        matrix[12 + row],
+        ...row === 0 ? [1, 0, 0, 0] : row === 1 ? [0, 1, 0, 0] : row === 2 ? [0, 0, 1, 0] : [0, 0, 0, 1]
+      ]
+    );
+    for (let column = 0; column < 4; column++) {
+      let pivot = column;
+      for (let row = column + 1; row < 4; row++) {
+        if (Math.abs(ROWS[row][column]) > Math.abs(ROWS[pivot][column])) {
+          pivot = row;
+        }
+      }
+      if (!Number.isFinite(ROWS[pivot][column]) || Math.abs(ROWS[pivot][column]) < 1e-12) {
+        throw new RangeError("Clipped non-scaling strokes require an invertible viewProjection");
+      }
+      [ROWS[column], ROWS[pivot]] = [ROWS[pivot], ROWS[column]];
+      const DIVISOR = ROWS[column][column];
+      for (let j = 0; j < 8; j++) {
+        ROWS[column][j] /= DIVISOR;
+      }
+      for (let row = 0; row < 4; row++) {
+        if (row !== column) {
+          const SCALE = ROWS[row][column];
+          for (let j = 0; j < 8; j++) {
+            ROWS[row][j] -= SCALE * ROWS[column][j];
+          }
+        }
+      }
+    }
+    const INVERSE = new Float32Array(16);
+    for (let row = 0; row < 4; row++) {
+      for (let column = 0; column < 4; column++) {
+        INVERSE[column * 4 + row] = ROWS[row][column + 4];
+      }
+    }
+    return INVERSE;
+  }
+  static invertProjection(projection) {
+    const [A_LOCAL, D_LOCAL, G_LOCAL, B_LOCAL, E_LOCAL, H_LOCAL, C_LOCAL, F_LOCAL, I_LOCAL] = projection;
+    const A = E_LOCAL * I_LOCAL - F_LOCAL * H_LOCAL, B = F_LOCAL * G_LOCAL - D_LOCAL * I_LOCAL, C = D_LOCAL * H_LOCAL - E_LOCAL * G_LOCAL, D = C_LOCAL * H_LOCAL - B_LOCAL * I_LOCAL, E = A_LOCAL * I_LOCAL - C_LOCAL * G_LOCAL, F = B_LOCAL * G_LOCAL - A_LOCAL * H_LOCAL, G = B_LOCAL * F_LOCAL - C_LOCAL * E_LOCAL, H = C_LOCAL * D_LOCAL - A_LOCAL * F_LOCAL, I = A_LOCAL * E_LOCAL - B_LOCAL * D_LOCAL;
+    const DETERMINANT = A_LOCAL * A + B_LOCAL * B + C_LOCAL * C;
+    if (!Number.isFinite(DETERMINANT) || Math.abs(DETERMINANT) < 1e-12) {
+      throw new RangeError("Non-scaling strokes require an invertible projection");
+    }
+    return Float32Array.from([A, B, C, D, E, F, G, H, I], (value) => value / DETERMINANT);
+  }
+  static packParts(parts, count, output) {
+    if (parts !== null && (!Array.isArray(parts) || parts.length !== count)) {
+      throw new TypeError("One pose per authored mesh part required");
+    }
+    for (let i = 0; i < count; i++) {
+      const PART = parts?.[i], M = PART?.transform ?? IDENTITY3, MORPH = PART?.morph ?? ZERO_MORPH;
+      _MeshRendererRules.finiteArray(M, 6, "part transform");
+      _MeshRendererRules.finiteArray(MORPH, 2, "part morph");
+      const OPACITY = CLAMP_ALPHA(PART?.opacity ?? 1, "mesh part opacity");
+      const AT = i * 12;
+      output[AT] = M[0];
+      output[AT + 1] = M[2];
+      output[AT + 2] = M[4];
+      output[AT + 3] = 0;
+      output[AT + 4] = M[1];
+      output[AT + 5] = M[3];
+      output[AT + 6] = M[5];
+      output[AT + 7] = 0;
+      const DEPTH = PART?.depth ?? 0;
+      if (!Number.isFinite(DEPTH) || DEPTH < -1 || DEPTH > 1) {
+        throw new RangeError("part depth must be in [-1,1]");
+      }
+      output[AT + 8] = MORPH[0];
+      output[AT + 9] = MORPH[1];
+      output[AT + 10] = PART?.visible === false ? 0 : OPACITY;
+      output[AT + 11] = DEPTH;
+    }
+  }
+  static meshPartBounds(vertices, partCount, morphCount) {
+    const BOUNDS = Array.from(
+      {
+        length: partCount
+      },
+      () => ({
+        minX: Infinity,
+        minY: Infinity,
+        maxX: -Infinity,
+        maxY: -Infinity,
+        minDx0: Infinity,
+        minDy0: Infinity,
+        maxDx0: -Infinity,
+        maxDy0: -Infinity,
+        minDx1: Infinity,
+        minDy1: Infinity,
+        maxDx1: -Infinity,
+        maxDy1: -Infinity
+      })
+    );
+    for (let at = 0; at < vertices.length; at += 11) {
+      const BOUND = BOUNDS[vertices[at + 10]], X = vertices[at], Y = vertices[at + 1];
+      BOUND.minX = Math.min(BOUND.minX, X);
+      BOUND.maxX = Math.max(BOUND.maxX, X);
+      BOUND.minY = Math.min(BOUND.minY, Y);
+      BOUND.maxY = Math.max(BOUND.maxY, Y);
+      const DX0 = morphCount > 0 ? vertices[at + 6] : 0, DY0 = morphCount > 0 ? vertices[at + 7] : 0;
+      const DX1 = morphCount > 1 ? vertices[at + 8] : 0, DY1 = morphCount > 1 ? vertices[at + 9] : 0;
+      BOUND.minDx0 = Math.min(BOUND.minDx0, DX0);
+      BOUND.maxDx0 = Math.max(BOUND.maxDx0, DX0);
+      BOUND.minDy0 = Math.min(BOUND.minDy0, DY0);
+      BOUND.maxDy0 = Math.max(BOUND.maxDy0, DY0);
+      BOUND.minDx1 = Math.min(BOUND.minDx1, DX1);
+      BOUND.maxDx1 = Math.max(BOUND.maxDx1, DX1);
+      BOUND.minDy1 = Math.min(BOUND.minDy1, DY1);
+      BOUND.maxDy1 = Math.max(BOUND.maxDy1, DY1);
+    }
+    for (const BOUND of BOUNDS) {
+      if (!Number.isFinite(BOUND.minX)) {
+        BOUND.minX = BOUND.minY = BOUND.maxX = BOUND.maxY = 0;
+      }
+      for (const KEY of ["minDx0", "minDy0", "maxDx0", "maxDy0", "minDx1", "minDy1", "maxDx1", "maxDy1"]) {
+        if (!Number.isFinite(BOUND[KEY])) {
+          BOUND[KEY] = 0;
+        }
+      }
+    }
+    return BOUNDS;
+  }
+};
 var IDENTITY3 = Object.freeze([1, 0, 0, 1, 0, 0]);
 var ZERO_MORPH = Object.freeze([0, 0]);
 var WHITE2 = Object.freeze([1, 1, 1, 1]);
@@ -6469,264 +6852,6 @@ var PLAIN_INSTANCE_UNIFORMS = Object.freeze(["i_row0", "i_row1", "i_color", "i_p
 var WORLD_INSTANCE_UNIFORMS = Object.freeze(["i_row0", "i_row1", "i_row2", "i_params"]);
 var PLAIN_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...PLAIN_INSTANCE_UNIFORMS, "i_extra"]);
 var WORLD_MATERIAL_INSTANCE_UNIFORMS = Object.freeze([...WORLD_INSTANCE_UNIFORMS, "i_extra"]);
-function radianceChannels(rgba2, site) {
-  return clampRgba(rgba2, site);
-}
-function shader(instanced, partCount, morphCount, clipped, nonScalingStroke, worldMode = false, poseTexture = false, paintRegionCount = 0, materials = false, meshDetail = false) {
-  const MATERIAL_INPUT = materials ? `attribute vec4 a_material; ${instanced ? "attribute" : "uniform"} vec4 i_extra;
-varying vec2 v_local; varying vec4 v_material; varying highp float v_time;` : "", MATERIAL_OUTPUT = materials ? "v_local=local;v_material=a_material;v_time=i_extra.x;" : "";
-  const PAINT_INPUT = paintRegionCount ? `attribute float a_paintRegion;uniform vec4 u_paintRegions[${paintRegionCount + 1}];` : "", PAINT_COLOR = paintRegionCount ? "vec4 authored=a_color;vec4 paint=u_paintRegions[int(a_paintRegion)];authored.rgb=mix(authored.rgb,paint.rgb,paint.a);" : "", BASE_COLOR = paintRegionCount ? "authored" : "a_color";
-  const PART_POSE = partCount > 1 || poseTexture;
-  const PART_INPUTS = PART_POSE ? `${partCount > 1 ? "attribute float a_part;" : ""}uniform vec4 u_parts[${partCount * 3}];` : "";
-  const PART_SETUP = PART_POSE ? `int index=${partCount > 1 ? "int(a_part)*3" : "0"};vec4 row0=u_parts[index];vec4 row1=u_parts[index+1];vec4 pose=u_parts[index+2];` : "";
-  const INPUTS = ["i_row0", "i_row1", "i_color", "i_params"].map((name) => `${instanced ? "attribute" : "uniform"} vec4 ${name};`).join("\n");
-  const LOCAL = morphCount ? "a_position+a_morph.xy*(i_params.x" + (PART_POSE ? "+pose.x" : "") + ")" + (morphCount > 1 ? "+a_morph.zw*(i_params.y" + (PART_POSE ? "+pose.y" : "") + ")" : "") : "a_position";
-  const STROKE_INPUTS = nonScalingStroke ? "attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;" : "";
-  const STROKE_VARYING = clipped && nonScalingStroke ? "uniform mat3 u_inverseProjection;" : "";
-  const STROKE_POSITION = nonScalingStroke ? `
-vec2 tangentLocal=local+a_stroke.xy;
-vec2 tangentPart=${PART_POSE ? "vec2(dot(row0.xyz,vec3(tangentLocal,1.0)),dot(row1.xyz,vec3(tangentLocal,1.0)))" : "tangentLocal"};
-vec2 tangentWorld=vec2(dot(i_row0.xyz,vec3(tangentPart,1.0)),dot(i_row1.xyz,vec3(tangentPart,1.0)));
-vec3 tangentProjected=u_projection*vec3(tangentWorld,1.0);
-vec2 tangent=(tangentProjected.xy/tangentProjected.z-projected.xy/projected.z)*u_strokeViewportSize*0.5;float tangentLength=length(tangent);
-if(dot(a_stroke.xy,a_stroke.xy)>0.5){
-  if(tangentLength<0.000001){projected.z=0.0;}
-  else{
-    tangent/=tangentLength;vec2 normal=vec2(-tangent.y,tangent.x);
-    vec2 pxOffset=tangent*a_stroke.z+normal*a_stroke.w;
-    vec2 clipOffset=pxOffset*2.0/u_strokeViewportSize;
-    projected.xy+=clipOffset*projected.z;
-    ${clipped ? "vec3 clippedWorld=u_inverseProjection*vec3(projected.xy,projected.z);v_position=clippedWorld.xy/clippedWorld.z;" : ""}
-  }
-}` : "";
-  if (worldMode) {
-    const WORLD_INPUTS = ["i_row0", "i_row1", "i_row2", "i_params"].map((name) => `${instanced ? "attribute" : "uniform"} vec4 ${name};`).join("\n");
-    const WORLD_STROKE_INPUTS = nonScalingStroke ? "attribute vec4 a_stroke;uniform vec2 u_strokeViewportSize;" + (clipped ? "uniform mat4 u_inverseViewProjection;" : "") : "";
-    const WORLD_STROKE = nonScalingStroke ? `
-vec2 tangentLocal=local+a_stroke.xy;
-vec2 tangentPlane=${partCount > 1 ? "vec2(dot(row0.xyz,vec3(tangentLocal,1.0)),dot(row1.xyz,vec3(tangentLocal,1.0)))" : "tangentLocal"};
-vec3 tangentWorld=vec3(dot(i_row0.xyz,vec3(tangentPlane,1.0)),dot(i_row1.xyz,vec3(tangentPlane,1.0)),dot(i_row2.xyz,vec3(tangentPlane,1.0)));
-vec4 tangentProjected=u_viewProjection*vec4(tangentWorld,1.0);vec2 tangent=(tangentProjected.xy/tangentProjected.w-projected.xy/projected.w)*u_strokeViewportSize*0.5;float tangentLength=length(tangent);
-if(dot(a_stroke.xy,a_stroke.xy)>0.5){
-  if(tangentLength<0.000001){projected.w=0.0;}
-  else{tangent/=tangentLength;vec2 normal=vec2(-tangent.y,tangent.x);vec2 pxOffset=tangent*a_stroke.z+normal*a_stroke.w;
-    projected.xy+=pxOffset*2.0/u_strokeViewportSize*projected.w;${clipped ? "vec4 clippedWorld=u_inverseViewProjection*projected;v_position=clippedWorld.xy/clippedWorld.w;" : ""}}
-}` : "";
-    return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? "attribute vec4 a_morph;" : ""} ${PART_INPUTS}
-${WORLD_INPUTS}${WORLD_STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
-uniform mat4 u_viewProjection; uniform vec4 u_color; varying vec4 v_color; ${meshDetail ? "varying vec3 v_detail;" : ""} ${clipped ? "varying vec2 v_position;" : ""}
-void main(){${PART_SETUP}
-vec2 local=${LOCAL};${meshDetail ? "v_detail=vec3(local,max(i_row1.w,i_row2.w));" : ""}${MATERIAL_OUTPUT}vec2 plane=${PART_POSE ? "vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))" : "local"};
-vec3 world=vec3(dot(i_row0.xyz,vec3(plane,1.0)),dot(i_row1.xyz,vec3(plane,1.0)),dot(i_row2.xyz,vec3(plane,1.0)));
-vec4 projected=u_viewProjection*vec4(world,1.0);${clipped ? "v_position=world.xy;" : ""}${WORLD_STROKE}
-projected.z+=(i_params.w+${PART_POSE ? "pose.w" : "0.0"})*projected.w;gl_Position=projected;
-${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*u_color,u_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? "*pose.z" : ""};color.rgb=mix(color.rgb,vec3(1.0),i_row2.w);v_color=vec4(color.rgb*color.a,color.a);
-}`;
-  }
-  return `attribute vec2 a_position; attribute vec4 a_color; ${morphCount ? "attribute vec4 a_morph;" : ""} ${PART_INPUTS}
-${INPUTS}${STROKE_INPUTS}${PAINT_INPUT}${MATERIAL_INPUT}
-uniform mat3 u_projection; varying vec4 v_color; ${meshDetail ? "varying vec3 v_detail;" : ""} ${clipped ? "varying vec2 v_position;" : ""}${STROKE_VARYING}
-void main(){${PART_SETUP}
-vec2 local=${LOCAL};${meshDetail ? "v_detail=vec3(local,max(i_row1.w,i_params.z));" : ""}${MATERIAL_OUTPUT}vec2 p=${PART_POSE ? "vec2(dot(row0.xyz,vec3(local,1.0)),dot(row1.xyz,vec3(local,1.0)))" : "local"};
-vec2 world=vec2(dot(i_row0.xyz,vec3(p,1.0)),dot(i_row1.xyz,vec3(p,1.0)));
-vec3 projected=u_projection*vec3(world,1.0);${clipped ? "v_position=world;" : ""}${STROKE_POSITION}
-gl_Position=vec4(projected.xy,(i_params.w+${PART_POSE ? "pose.w" : "0.0"})*projected.z,projected.z);
-${PAINT_COLOR}vec4 color=mix(${BASE_COLOR}*i_color,i_color,i_row1.w);color.a*=i_row0.w${PART_POSE ? "*pose.z" : ""};
-color.rgb=mix(color.rgb,vec3(1.0),i_params.z);v_color=vec4(color.rgb*color.a,color.a);}`;
-}
-function fragment(maxPlanes, clipped, meshDetail = false) {
-  const DETAIL = meshDetail ? MESH_DETAIL : "";
-  const COLOR = meshDetail ? "shadeMeshDetail(v_color)" : "v_color";
-  if (!clipped) {
-    return `precision mediump float;varying vec4 v_color;${DETAIL}void main(){gl_FragColor=${COLOR};}`;
-  }
-  return `precision mediump float; varying vec4 v_color; varying vec2 v_position;
-uniform vec3 u_planes[${maxPlanes}]; uniform int u_planeCount;${DETAIL}
-void main(){for(int i=0;i<${maxPlanes};i++){if(i>=u_planeCount)break;if(dot(u_planes[i],vec3(v_position,1.0))<0.0)discard;}gl_FragColor=${COLOR};}`;
-}
-function depthFragment(source) {
-  return `uniform float u_depthWrite;
-${source.replace(/void main\(\)\s*\{/, "void shade(){")}
-void main(){shade();if(u_depthWrite>0.5&&gl_FragColor.a<=0.0)discard;}`;
-}
-function poseTextureShader(source) {
-  return source.replace(/uniform vec4 u_parts\[\d+\];/, "uniform sampler2D u_poseTexture;").replace(
-    /(int index=(?:int\(a_part\)\*3|0);)vec4 row0=u_parts\[index\];vec4 row1=u_parts\[index\+1\];vec4 pose=u_parts\[index\+2\];/,
-    "$1int poseRow=int(-i_params.x-1.0);vec4 row0=texelFetch(u_poseTexture,ivec2(index,poseRow),0);vec4 row1=texelFetch(u_poseTexture,ivec2(index+1,poseRow),0);vec4 pose=texelFetch(u_poseTexture,ivec2(index+2,poseRow),0);"
-  ).replaceAll("(i_params.x+pose.x)", "(pose.x)").replaceAll("(i_params.y+pose.y)", "(pose.y)");
-}
-function poseProgramShader(source) {
-  return source.replace(/uniform vec4 u_parts\[\d+\];/, POSE_PROGRAM_FUNCTIONS).replace(
-    /int index=(int\(a_part\)\*3|0);vec4 row0=u_parts\[index\];vec4 row1=u_parts\[index\+1\];vec4 pose=u_parts\[index\+2\];/,
-    (_match, expression) => `int poseRow=int(-i_params.x-1.0);vec4 row0;vec4 row1;vec4 pose;poseEval(${expression === "0" ? "0" : expression.slice(0, -2)},poseRow,row0,row1,pose);`
-  ).replaceAll("(i_params.x+pose.x)", "(pose.x)").replaceAll("(i_params.y+pose.y)", "(pose.y)");
-}
-function gpuVertexStream(vertices, regions, materials) {
-  if (!regions && !materials) {
-    return vertices;
-  }
-  const COUNT = vertices.length / 11, STRIDE = 11 + (regions ? 1 : 0) + (materials ? MATERIAL_VERTEX_FLOATS : 0);
-  const PACKED = new Float32Array(COUNT * STRIDE);
-  for (let index = 0; index < COUNT; index++) {
-    const AT = index * STRIDE;
-    PACKED.set(vertices.subarray(index * 11, index * 11 + 11), AT);
-    let next = AT + 11;
-    if (regions) {
-      PACKED[next++] = regions[index];
-    }
-    if (materials) {
-      PACKED.set(materials.subarray(index * MATERIAL_VERTEX_FLOATS, (index + 1) * MATERIAL_VERTEX_FLOATS), next);
-    }
-  }
-  return PACKED;
-}
-function finiteArray2(value, size, name) {
-  if (!value || value.length !== size) {
-    throw new TypeError(`${name}: ${size} finite numbers required`);
-  }
-  for (let i = 0; i < size; i++) {
-    if (!Number.isFinite(value[i])) {
-      throw new TypeError(`${name}: ${size} finite numbers required`);
-    }
-  }
-}
-function affineMatrix4(value, name) {
-  finiteArray2(value, 16, name);
-  if (Math.abs(value[3]) > 1e-7 || Math.abs(value[7]) > 1e-7 || Math.abs(value[11]) > 1e-7 || Math.abs(value[15] - 1) > 1e-7) {
-    throw new TypeError(`${name} must be an affine column-major 4x4 matrix`);
-  }
-}
-function invertMatrix4(matrix) {
-  const ROWS = Array.from(
-    {
-      length: 4
-    },
-    (_, row) => [
-      matrix[row],
-      matrix[4 + row],
-      matrix[8 + row],
-      matrix[12 + row],
-      ...row === 0 ? [1, 0, 0, 0] : row === 1 ? [0, 1, 0, 0] : row === 2 ? [0, 0, 1, 0] : [0, 0, 0, 1]
-    ]
-  );
-  for (let column = 0; column < 4; column++) {
-    let pivot = column;
-    for (let row = column + 1; row < 4; row++) {
-      if (Math.abs(ROWS[row][column]) > Math.abs(ROWS[pivot][column])) {
-        pivot = row;
-      }
-    }
-    if (!Number.isFinite(ROWS[pivot][column]) || Math.abs(ROWS[pivot][column]) < 1e-12) {
-      throw new RangeError("Clipped non-scaling strokes require an invertible viewProjection");
-    }
-    [ROWS[column], ROWS[pivot]] = [ROWS[pivot], ROWS[column]];
-    const DIVISOR = ROWS[column][column];
-    for (let j = 0; j < 8; j++) {
-      ROWS[column][j] /= DIVISOR;
-    }
-    for (let row = 0; row < 4; row++) {
-      if (row !== column) {
-        const SCALE = ROWS[row][column];
-        for (let j = 0; j < 8; j++) {
-          ROWS[row][j] -= SCALE * ROWS[column][j];
-        }
-      }
-    }
-  }
-  const INVERSE = new Float32Array(16);
-  for (let row = 0; row < 4; row++) {
-    for (let column = 0; column < 4; column++) {
-      INVERSE[column * 4 + row] = ROWS[row][column + 4];
-    }
-  }
-  return INVERSE;
-}
-function invertProjection(projection) {
-  const [A_LOCAL, D_LOCAL, G_LOCAL, B_LOCAL, E_LOCAL, H_LOCAL, C_LOCAL, F_LOCAL, I_LOCAL] = projection;
-  const A = E_LOCAL * I_LOCAL - F_LOCAL * H_LOCAL, B = F_LOCAL * G_LOCAL - D_LOCAL * I_LOCAL, C = D_LOCAL * H_LOCAL - E_LOCAL * G_LOCAL, D = C_LOCAL * H_LOCAL - B_LOCAL * I_LOCAL, E = A_LOCAL * I_LOCAL - C_LOCAL * G_LOCAL, F = B_LOCAL * G_LOCAL - A_LOCAL * H_LOCAL, G = B_LOCAL * F_LOCAL - C_LOCAL * E_LOCAL, H = C_LOCAL * D_LOCAL - A_LOCAL * F_LOCAL, I = A_LOCAL * E_LOCAL - B_LOCAL * D_LOCAL;
-  const DETERMINANT = A_LOCAL * A + B_LOCAL * B + C_LOCAL * C;
-  if (!Number.isFinite(DETERMINANT) || Math.abs(DETERMINANT) < 1e-12) {
-    throw new RangeError("Non-scaling strokes require an invertible projection");
-  }
-  return Float32Array.from([A, B, C, D, E, F, G, H, I], (value) => value / DETERMINANT);
-}
-function packParts(parts, count, output) {
-  if (parts !== null && (!Array.isArray(parts) || parts.length !== count)) {
-    throw new TypeError("One pose per authored mesh part required");
-  }
-  for (let i = 0; i < count; i++) {
-    const PART = parts?.[i], M = PART?.transform ?? IDENTITY3, MORPH = PART?.morph ?? ZERO_MORPH;
-    finiteArray2(M, 6, "part transform");
-    finiteArray2(MORPH, 2, "part morph");
-    const OPACITY = clampAlpha(PART?.opacity ?? 1, "mesh part opacity");
-    const AT = i * 12;
-    output[AT] = M[0];
-    output[AT + 1] = M[2];
-    output[AT + 2] = M[4];
-    output[AT + 3] = 0;
-    output[AT + 4] = M[1];
-    output[AT + 5] = M[3];
-    output[AT + 6] = M[5];
-    output[AT + 7] = 0;
-    const DEPTH = PART?.depth ?? 0;
-    if (!Number.isFinite(DEPTH) || DEPTH < -1 || DEPTH > 1) {
-      throw new RangeError("part depth must be in [-1,1]");
-    }
-    output[AT + 8] = MORPH[0];
-    output[AT + 9] = MORPH[1];
-    output[AT + 10] = PART?.visible === false ? 0 : OPACITY;
-    output[AT + 11] = DEPTH;
-  }
-}
-function meshPartBounds(vertices, partCount, morphCount) {
-  const BOUNDS = Array.from(
-    {
-      length: partCount
-    },
-    () => ({
-      minX: Infinity,
-      minY: Infinity,
-      maxX: -Infinity,
-      maxY: -Infinity,
-      minDx0: Infinity,
-      minDy0: Infinity,
-      maxDx0: -Infinity,
-      maxDy0: -Infinity,
-      minDx1: Infinity,
-      minDy1: Infinity,
-      maxDx1: -Infinity,
-      maxDy1: -Infinity
-    })
-  );
-  for (let at = 0; at < vertices.length; at += 11) {
-    const BOUND = BOUNDS[vertices[at + 10]], X = vertices[at], Y = vertices[at + 1];
-    BOUND.minX = Math.min(BOUND.minX, X);
-    BOUND.maxX = Math.max(BOUND.maxX, X);
-    BOUND.minY = Math.min(BOUND.minY, Y);
-    BOUND.maxY = Math.max(BOUND.maxY, Y);
-    const DX0 = morphCount > 0 ? vertices[at + 6] : 0, DY0 = morphCount > 0 ? vertices[at + 7] : 0;
-    const DX1 = morphCount > 1 ? vertices[at + 8] : 0, DY1 = morphCount > 1 ? vertices[at + 9] : 0;
-    BOUND.minDx0 = Math.min(BOUND.minDx0, DX0);
-    BOUND.maxDx0 = Math.max(BOUND.maxDx0, DX0);
-    BOUND.minDy0 = Math.min(BOUND.minDy0, DY0);
-    BOUND.maxDy0 = Math.max(BOUND.maxDy0, DY0);
-    BOUND.minDx1 = Math.min(BOUND.minDx1, DX1);
-    BOUND.maxDx1 = Math.max(BOUND.maxDx1, DX1);
-    BOUND.minDy1 = Math.min(BOUND.minDy1, DY1);
-    BOUND.maxDy1 = Math.max(BOUND.maxDy1, DY1);
-  }
-  for (const BOUND of BOUNDS) {
-    if (!Number.isFinite(BOUND.minX)) {
-      BOUND.minX = BOUND.minY = BOUND.maxX = BOUND.maxY = 0;
-    }
-    for (const KEY of ["minDx0", "minDy0", "maxDx0", "maxDy0", "minDx1", "minDy1", "maxDx1", "maxDy1"]) {
-      if (!Number.isFinite(BOUND[KEY])) {
-        BOUND[KEY] = 0;
-      }
-    }
-  }
-  return BOUNDS;
-}
 var MeshRenderer = class {
   constructor(device, {
     maxMeshes = 512,
@@ -6980,8 +7105,8 @@ var MeshRenderer = class {
       }
     }
     pipeline = this.device.createPipeline({
-      vertex: [(source) => source, poseTextureShader, poseProgramShader][poseMode](
-        shader(
+      vertex: [(source) => source, MeshRendererRules.poseTextureShader, MeshRendererRules.poseProgramShader][poseMode](
+        MeshRendererRules.shader(
           this.instanced,
           poseMode ? Math.max(2, mesh.partCount) : mesh.partCount,
           mesh.morphCount,
@@ -6994,8 +7119,8 @@ var MeshRenderer = class {
           DETAIL
         )
       ),
-      fragment: depthFragment(
-        mesh.materials ? materialFragment(this.maxPlanes, clipped, mesh.materials.count) : fragment(this.maxPlanes, clipped, DETAIL)
+      fragment: MeshRendererRules.depthFragment(
+        mesh.materials ? MATERIAL_FRAGMENT(this.maxPlanes, clipped, mesh.materials.count) : MeshRendererRules.fragment(this.maxPlanes, clipped, DETAIL)
       ),
       stride: mesh.bufferStrideFloats * 4,
       ...this.instanced ? { instanceStride: mesh.instanceFloats * 4 } : {},
@@ -7057,10 +7182,10 @@ var MeshRenderer = class {
       (total, [, variant]) => total + variant.byteLength,
       0
     );
-    validatePaintRegionData(data.paintRegions, data.vertices.length / 11, INDICES);
+    VALIDATE_PAINT_REGION_DATA(data.paintRegions, data.vertices.length / 11, INDICES);
     if (data.paintRegions) {
       for (const [, VARIANT] of [...EXPRESSION_ENTRIES, ...INDEX_VARIANT_ENTRIES]) {
-        validatePaintRegionData(data.paintRegions, data.vertices.length / 11, VARIANT);
+        VALIDATE_PAINT_REGION_DATA(data.paintRegions, data.vertices.length / 11, VARIANT);
       }
     }
     const MATERIALS = data.materials;
@@ -7091,9 +7216,9 @@ var MeshRenderer = class {
     }
     const VERTICES = data.vertices.slice();
     for (let i = 5; i < VERTICES.length; i += 11) {
-      VERTICES[i] = clampAlpha(VERTICES[i], "mesh vertex alpha");
+      VERTICES[i] = CLAMP_ALPHA(VERTICES[i], "mesh vertex alpha");
     }
-    const GPU_VERTICES = gpuVertexStream(VERTICES, PAINT_INDICES, ownedMaterials?.vertices), OWNED_INDICES = INDICES?.slice(), BUFFER = this.device.createVertexBuffer({
+    const GPU_VERTICES = MeshRendererRules.gpuVertexStream(VERTICES, PAINT_INDICES, ownedMaterials?.vertices), OWNED_INDICES = INDICES?.slice(), BUFFER = this.device.createVertexBuffer({
       capacityBytes: GPU_VERTICES.byteLength
     });
     let indexBuffer;
@@ -7172,7 +7297,7 @@ var MeshRenderer = class {
       materials: ownedMaterials,
       instanceFloats: ownedMaterials ? MATERIAL_INSTANCE_FLOATS : PLAIN_INSTANCE_FLOATS,
       hasNonScalingStroke: NON_SCALING_STROKE,
-      partBounds: meshPartBounds(VERTICES, data.partCount, data.morphCount)
+      partBounds: MeshRendererRules.meshPartBounds(VERTICES, data.partCount, data.morphCount)
     });
     this.meshes.add(MESH);
     this.bytes += BYTE_LENGTH;
@@ -7226,7 +7351,7 @@ var MeshRenderer = class {
   _setPaintRegions(mesh, overrides) {
     const NAMES = mesh.paintRegionNames ?? [], SIZE = NAMES.length ? (NAMES.length + 1) * 4 : 0;
     this.paintScratch ??= new Float32Array((MAX_PAINT_REGIONS + 1) * 4);
-    packPaintRegions(NAMES, overrides, this.paintScratch);
+    PACK_PAINT_REGIONS(NAMES, overrides, this.paintScratch);
     let same = (this.paintState?.length ?? 0) === SIZE;
     for (let index = 0; same && index < SIZE; index++) {
       same = this.paintState[index] === this.paintScratch[index];
@@ -7285,15 +7410,15 @@ var MeshRenderer = class {
   _boundsOverlap(a, b) {
     return !(a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY);
   }
-  _extendAlphaQueueBounds(bounds2) {
+  _extendAlphaQueueBounds(bounds) {
     const GROUP = this.alphaQueueBounds;
     if (!this.alphaQueueCount) {
-      Object.assign(GROUP, bounds2);
+      Object.assign(GROUP, bounds);
     } else {
-      GROUP.minX = Math.min(GROUP.minX, bounds2.minX);
-      GROUP.minY = Math.min(GROUP.minY, bounds2.minY);
-      GROUP.maxX = Math.max(GROUP.maxX, bounds2.maxX);
-      GROUP.maxY = Math.max(GROUP.maxY, bounds2.maxY);
+      GROUP.minX = Math.min(GROUP.minX, bounds.minX);
+      GROUP.minY = Math.min(GROUP.minY, bounds.minY);
+      GROUP.maxX = Math.max(GROUP.maxX, bounds.maxX);
+      GROUP.maxY = Math.max(GROUP.maxY, bounds.maxY);
     }
   }
   _alphaQueueMatches(mesh, projection, clip, stencilRef, depthTest, depthFunc, indexVariant, runs) {
@@ -7301,7 +7426,7 @@ var MeshRenderer = class {
     if (!STATE) {
       return true;
     }
-    if (STATE.mesh !== mesh || STATE.indexVariant !== indexVariant || STATE.clip.key !== clip.key || STATE.stencilRef !== stencilRef || STATE.depthTest !== depthTest || STATE.depthFunc !== depthFunc || STATE.runs.length !== runs.length || !sameValues(runs, STATE.runs) || !sameFloat32(projection, STATE.projection)) {
+    if (STATE.mesh !== mesh || STATE.indexVariant !== indexVariant || STATE.clip.key !== clip.key || STATE.stencilRef !== stencilRef || STATE.depthTest !== depthTest || STATE.depthFunc !== depthFunc || STATE.runs.length !== runs.length || !SAME_VALUES(runs, STATE.runs) || !SAME_FLOAT32(projection, STATE.projection)) {
       return false;
     }
     for (let i = 0; i < mesh.partCount * 12; i++) {
@@ -7376,7 +7501,7 @@ var MeshRenderer = class {
           write: STATE.runs[run + 2],
           func: STATE.depthFunc
         },
-        stencil: STATE.stencilRef === null ? false : stencilEqual(STATE.stencilRef)
+        stencil: STATE.stencilRef === null ? false : STENCIL_EQUAL_API(STATE.stencilRef)
       });
       this.metrics.draws++;
       this.metrics.drawDispatchReasons[reason] = (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
@@ -7553,13 +7678,13 @@ var MeshRenderer = class {
           "3D mesh draws require viewProjection and worldMatrix and cannot include projection"
         );
       }
-      finiteArray2(viewProjection, 16, "viewProjection");
-      affineMatrix4(worldMatrix, "worldMatrix");
+      MeshRendererRules.finiteArray(viewProjection, 16, "viewProjection");
+      MeshRendererRules.affineMatrix4(worldMatrix, "worldMatrix");
     } else {
-      finiteArray2(projection, 9, "projection");
+      MeshRendererRules.finiteArray(projection, 9, "projection");
     }
-    finiteArray2(morph, 2, "morph");
-    finiteArray2(color, 4, "color");
+    MeshRendererRules.finiteArray(morph, 2, "morph");
+    MeshRendererRules.finiteArray(color, 4, "color");
     let strokeSize = null;
     let inverseStrokeProjection = null;
     let inverseViewProjection = null;
@@ -7570,20 +7695,20 @@ var MeshRenderer = class {
         }
         strokeSize = [this.device.canvas.clientWidth, this.device.canvas.clientHeight];
       } else {
-        finiteArray2(strokeViewport, 2, "strokeViewport");
+        MeshRendererRules.finiteArray(strokeViewport, 2, "strokeViewport");
         strokeSize = [strokeViewport[0], strokeViewport[1]];
       }
       if (!(Number.isFinite(strokeSize[0]) && strokeSize[0] > 0 && Number.isFinite(strokeSize[1]) && strokeSize[1] > 0)) {
         throw new RangeError("Non-scaling strokes require a positive CSS-pixel viewport size");
       }
       if (!WORLD_MODE) {
-        inverseStrokeProjection = invertProjection(projection);
-      } else if (clipPlanes(clips, this.maxPlanes).count) {
-        inverseViewProjection = invertMatrix4(viewProjection);
+        inverseStrokeProjection = MeshRendererRules.invertProjection(projection);
+      } else if (CLIP_PLANES(clips, this.maxPlanes).count) {
+        inverseViewProjection = MeshRendererRules.invertMatrix4(viewProjection);
       }
     }
-    alpha = clampAlpha(alpha, "mesh draw alpha");
-    color = radianceChannels(color, "mesh draw color");
+    alpha = CLAMP_ALPHA(alpha, "mesh draw alpha");
+    color = MeshRendererRules.radianceChannels(color, "mesh draw color");
     if (!Number.isFinite(depth) || depth < -1 || depth > 1) {
       throw new RangeError("depth must be in [-1,1]");
     }
@@ -7609,8 +7734,8 @@ var MeshRenderer = class {
       throw new TypeError("A prefix color is required for colored mesh instances");
     }
     if (prefixColor !== null) {
-      finiteArray2(prefixColor, 4, "prefix color");
-      prefixColor = radianceChannels(prefixColor, "mesh prefix color");
+      MeshRendererRules.finiteArray(prefixColor, 4, "prefix color");
+      prefixColor = MeshRendererRules.radianceChannels(prefixColor, "mesh prefix color");
     }
     if (WORLD_MODE && (prefixCount || forceColorPrefixCount)) {
       throw new TypeError("Per-instance color prefixes are not supported for 3D mesh draws");
@@ -7621,7 +7746,7 @@ var MeshRenderer = class {
     if (indexRange !== null && depthWriteAlphaThreshold !== null) {
       throw new TypeError("indexRange is currently supported only for ordinary ordered mesh draws");
     }
-    const CLIP = clipPlanes(clips, this.maxPlanes);
+    const CLIP = CLIP_PLANES(clips, this.maxPlanes);
     const VARIANT = indexVariant === null ? null : mesh.indexVariants.get(indexVariant) ?? mesh.expressionIndices.get(indexVariant);
     const FIRST_INDEX = rangeFirst >= 0 ? rangeFirst : indexRange?.[0] ?? 0, INDEX_COUNT = rangeFirst >= 0 ? rangeCount : indexRange?.[1] ?? VARIANT?.count ?? mesh.count;
     if (FIRST_INDEX + INDEX_COUNT > (VARIANT?.count ?? mesh.count)) {
@@ -7634,7 +7759,7 @@ var MeshRenderer = class {
     if (POSE_DRAW && depthWriteAlphaThreshold !== null) {
       throw new TypeError("Alpha depth classification requires ordinary CPU part poses");
     }
-    packParts(parts, mesh.partCount, this.partScratch);
+    MeshRendererRules.packParts(parts, mesh.partCount, this.partScratch);
     for (let i = 0; i < mesh.partCount; i++) {
       if (depth + this.partScratch[i * 12 + 11] < -1 || depth + this.partScratch[i * 12 + 11] > 1) {
         throw new RangeError("combined mesh and part depth must be in [-1,1]");
@@ -7673,7 +7798,7 @@ var MeshRenderer = class {
       this._setPaintRegions(mesh, paintRegions);
     }
     const PENDING = this.pending;
-    const DEPTH_STATE_KEY = depthStateCode(depthTest, depthWrite, depthFunc);
+    const DEPTH_STATE_KEY = DEPTH_STATE_CODE(depthTest, depthWrite, depthFunc);
     const ALPHA_DEPTH_WRITE = depthWrite && depthWriteAlphaThreshold !== null;
     if (!ALPHA_DEPTH_WRITE) {
       const INSTANCE_LIMIT = this.maxInstances;
@@ -7685,7 +7810,7 @@ var MeshRenderer = class {
       if (PENDING) {
         const MATRIX = WORLD_MODE ? viewProjection : projection;
         const PREVIOUS_COLOR = PENDING.color;
-        const REASON = (PENDING.poseTexture ?? null) !== (POSE_DRAW?.texture ?? null) ? "poseBackend" : PENDING.mesh !== mesh ? "mesh" : PENDING.worldMode !== WORLD_MODE ? "transformMode" : PENDING.indexVariant !== indexVariant ? "indexVariant" : PENDING.firstIndex !== FIRST_INDEX || PENDING.indexCount !== INDEX_COUNT ? "indexRange" : PENDING.clip.key !== CLIP.key ? "clip" : PENDING.stencilRef !== stencilRef ? "stencil" : PENDING.depthStateKey !== DEPTH_STATE_KEY ? "depthState" : !sameFloat32(MATRIX, PENDING.projection) ? "projection" : strokeSize && (strokeSize[0] !== PENDING.strokeSize?.[0] || strokeSize[1] !== PENDING.strokeSize?.[1]) ? "strokeViewport" : WORLD_MODE && !sameValues(color, PREVIOUS_COLOR) ? "color" : !POSE_DRAW && mesh.partCount > 1 && !sameValues(PENDING.parts, this.partScratch) ? "parts" : this.count === INSTANCE_LIMIT ? "capacity" : null;
+        const REASON = (PENDING.poseTexture ?? null) !== (POSE_DRAW?.texture ?? null) ? "poseBackend" : PENDING.mesh !== mesh ? "mesh" : PENDING.worldMode !== WORLD_MODE ? "transformMode" : PENDING.indexVariant !== indexVariant ? "indexVariant" : PENDING.firstIndex !== FIRST_INDEX || PENDING.indexCount !== INDEX_COUNT ? "indexRange" : PENDING.clip.key !== CLIP.key ? "clip" : PENDING.stencilRef !== stencilRef ? "stencil" : PENDING.depthStateKey !== DEPTH_STATE_KEY ? "depthState" : !SAME_FLOAT32(MATRIX, PENDING.projection) ? "projection" : strokeSize && (strokeSize[0] !== PENDING.strokeSize?.[0] || strokeSize[1] !== PENDING.strokeSize?.[1]) ? "strokeViewport" : WORLD_MODE && !SAME_VALUES(color, PREVIOUS_COLOR) ? "color" : !POSE_DRAW && mesh.partCount > 1 && !SAME_VALUES(PENDING.parts, this.partScratch) ? "parts" : this.count === INSTANCE_LIMIT ? "capacity" : null;
         if (REASON) {
           this.flush(REASON);
         }
@@ -7909,9 +8034,9 @@ var MeshRenderer = class {
       if (this.alphaQueueCount) {
         this._flushAlphaQueue("singleRunBoundary");
       }
-      const WRITE = RUNS[2], STATE_KEY = depthStateCode(depthTest, WRITE, depthFunc);
+      const WRITE = RUNS[2], STATE_KEY = DEPTH_STATE_CODE(depthTest, WRITE, depthFunc);
       if (this.pending) {
-        const CURRENT = this.pending, REASON = CURRENT.mesh !== mesh ? "mesh" : CURRENT.worldMode ? "transformMode" : CURRENT.indexVariant !== indexVariant ? "indexVariant" : CURRENT.firstIndex !== FIRST_INDEX || CURRENT.indexCount !== INDEX_COUNT ? "indexRange" : CURRENT.clip.key !== CLIP.key ? "clip" : CURRENT.stencilRef !== stencilRef ? "stencil" : CURRENT.depthStateKey !== STATE_KEY ? "depthState" : !sameFloat32(projection, CURRENT.projection) ? "projection" : strokeSize && (strokeSize[0] !== CURRENT.strokeSize?.[0] || strokeSize[1] !== CURRENT.strokeSize?.[1]) ? "strokeViewport" : mesh.partCount > 1 && !sameValues(CURRENT.parts, this.partScratch) ? "parts" : this.count === this.maxInstances ? "capacity" : null;
+        const CURRENT = this.pending, REASON = CURRENT.mesh !== mesh ? "mesh" : CURRENT.worldMode ? "transformMode" : CURRENT.indexVariant !== indexVariant ? "indexVariant" : CURRENT.firstIndex !== FIRST_INDEX || CURRENT.indexCount !== INDEX_COUNT ? "indexRange" : CURRENT.clip.key !== CLIP.key ? "clip" : CURRENT.stencilRef !== stencilRef ? "stencil" : CURRENT.depthStateKey !== STATE_KEY ? "depthState" : !SAME_FLOAT32(projection, CURRENT.projection) ? "projection" : strokeSize && (strokeSize[0] !== CURRENT.strokeSize?.[0] || strokeSize[1] !== CURRENT.strokeSize?.[1]) ? "strokeViewport" : mesh.partCount > 1 && !SAME_VALUES(CURRENT.parts, this.partScratch) ? "parts" : this.count === this.maxInstances ? "capacity" : null;
         if (REASON) {
           this.flush(REASON);
         }
@@ -8092,7 +8217,7 @@ var MeshRenderer = class {
           write: runs[run + 2],
           func: depthFunc
         },
-        stencil: stencilRef === null ? false : stencilEqual(stencilRef)
+        stencil: stencilRef === null ? false : STENCIL_EQUAL_API(stencilRef)
       });
       this.metrics.draws++;
       this.metrics.drawDispatchReasons.alphaImmediateRun = (this.metrics.drawDispatchReasons.alphaImmediateRun ?? 0) + 1;
@@ -8237,7 +8362,7 @@ var MeshRenderer = class {
         uniforms: UNIFORMS3,
         textures: TEXTURES,
         depth: DEPTH_STATE,
-        stencil: STENCIL_REF === null ? false : stencilEqual(STENCIL_REF)
+        stencil: STENCIL_REF === null ? false : STENCIL_EQUAL_API(STENCIL_REF)
       });
       this.metrics.instanceBytesUploaded += this.count * INSTANCE_FLOATS2 * 4;
       this.metrics.draws++;
@@ -8262,7 +8387,7 @@ var MeshRenderer = class {
           uniforms: UNIFORMS3,
           textures: TEXTURES,
           depth: DEPTH_STATE,
-          stencil: STENCIL_REF === null ? false : stencilEqual(STENCIL_REF)
+          stencil: STENCIL_REF === null ? false : STENCIL_EQUAL_API(STENCIL_REF)
         });
         this.metrics.draws++;
         this.metrics.drawDispatchReasons[reason] = (this.metrics.drawDispatchReasons[reason] ?? 0) + 1;
@@ -8343,7 +8468,7 @@ var MeshRenderer = class {
   /** Pose textures followed by the shared stitch distance field; the field's unit is the last one. */
   _materialTextures(poseTextures) {
     this.stitchField ??= this.device.createTexture(
-      { width: STITCH_FIELD_SIZE, height: STITCH_FIELD_SIZE, data: stitchFieldPixels() },
+      { width: STITCH_FIELD_SIZE, height: STITCH_FIELD_SIZE, data: STITCH_FIELD_PIXELS() },
       { premultiplied: true, filter: "linear" }
     );
     const KEY = poseTextures ?? NO_TEXTURES2;
@@ -8449,6 +8574,215 @@ var MeshRenderer = class {
 };
 
 // modules/rendering/vector-context.js
+var VectorContextRules = class _VectorContextRules {
+  static composeTransform(a, b) {
+    return [
+      a[0] * b[0] + a[2] * b[1],
+      a[1] * b[0] + a[3] * b[1],
+      a[0] * b[2] + a[2] * b[3],
+      a[1] * b[2] + a[3] * b[3],
+      a[0] * b[4] + a[2] * b[5] + a[4],
+      a[1] * b[4] + a[3] * b[5] + a[5]
+    ];
+  }
+  static transformedPoint(matrix, x, y) {
+    return [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
+  }
+  static isFullArc(start, end, ccw) {
+    let sweep = end - start;
+    if (!ccw) {
+      if (sweep >= TAU) {
+        return true;
+      }
+      while (sweep < 0) {
+        sweep += TAU;
+      }
+    } else {
+      if (sweep <= -TAU) {
+        return true;
+      }
+      while (sweep > 0) {
+        sweep -= TAU;
+      }
+    }
+    return Math.abs(sweep) >= TAU;
+  }
+  static clamp(value, min = 0, max = 1) {
+    return Math.max(min, Math.min(max, value));
+  }
+  static finite(value, name) {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+  }
+  static cacheColor(key, rgbaValue) {
+    if (typeof key === "string") {
+      if (COLOR_CACHE.size >= 512) {
+        COLOR_CACHE.clear();
+      }
+      COLOR_CACHE.set(key, rgbaValue);
+    }
+    return rgbaValue.slice();
+  }
+  /** Throws as normalizeColor does for an invalid paint; a cached CSS colour string is accepted without a copy. */
+  static validateColor(value) {
+    if (typeof value !== "string" || !COLOR_CACHE.has(value)) {
+      _VectorContextRules.normalizeColor(value);
+    }
+  }
+  static normalizeColor(value) {
+    if (typeof value === "string") {
+      const HIT = COLOR_CACHE.get(value);
+      if (HIT) {
+        return HIT.slice();
+      }
+    }
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+      if (value.length !== 4) {
+        throw new TypeError("RGBA paint must have four channels");
+      }
+      const OUT = Array.from(value);
+      if (OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0)) {
+        throw new RangeError(
+          "RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and a finite alpha"
+        );
+      }
+      OUT[3] = CLAMP_ALPHA(OUT[3], "normalizeColor");
+      return OUT;
+    }
+    let text = String(value ?? "black").trim().toLowerCase();
+    text = NAMED[text] ?? text;
+    if (text === "currentcolor" && typeof getComputedStyle === "function") {
+      text = getComputedStyle(document.documentElement).color;
+    }
+    if (text[0] === "#") {
+      let hex = text.slice(1);
+      if (!/^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(hex)) {
+        throw new TypeError(`Invalid CSS color: ${value}`);
+      }
+      if (hex.length < 5) {
+        hex = [...hex].map((c) => c + c).join("");
+      }
+      return _VectorContextRules.cacheColor(value, [
+        parseInt(hex.slice(0, 2), 16) / 255,
+        parseInt(hex.slice(2, 4), 16) / 255,
+        parseInt(hex.slice(4, 6), 16) / 255,
+        hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1
+      ]);
+    }
+    const RGB = text.match(/^rgba?\((.*)\)$/);
+    if (RGB) {
+      const FIELDS2 = RGB[1].trim().replace(/\s*\/\s*/, " ").split(/[\s,]+/).filter(Boolean);
+      if (FIELDS2.length < 3 || FIELDS2.length > 4) {
+        throw new TypeError(`Invalid CSS color: ${value}`);
+      }
+      const CHANNEL = (s) => _VectorContextRules.clamp(s.endsWith("%") ? parseFloat(s) / 100 : parseFloat(s) / 255);
+      const ALPHA = FIELDS2[3] === void 0 ? 1 : _VectorContextRules.clamp(
+        FIELDS2[3].endsWith("%") ? parseFloat(FIELDS2[3]) / 100 : parseFloat(FIELDS2[3])
+      );
+      const OUT = [...FIELDS2.slice(0, 3).map(CHANNEL), ALPHA];
+      if (OUT.some(Number.isNaN)) {
+        throw new TypeError(`Invalid CSS color: ${value}`);
+      }
+      return _VectorContextRules.cacheColor(value, OUT);
+    }
+    const HSL = text.match(/^hsla?\((.*)\)$/);
+    if (HSL) {
+      const FIELDS2 = HSL[1].trim().replace(/\s*\/\s*/, " ").split(/[\s,]+/).filter(Boolean);
+      if (FIELDS2.length < 3 || FIELDS2.length > 4) {
+        throw new TypeError(`Invalid CSS color: ${value}`);
+      }
+      const H = (parseFloat(FIELDS2[0]) % 360 + 360) % 360 / 360, S = _VectorContextRules.clamp(parseFloat(FIELDS2[1]) / 100), L = _VectorContextRules.clamp(parseFloat(FIELDS2[2]) / 100), A = FIELDS2[3] === void 0 ? 1 : _VectorContextRules.clamp(
+        FIELDS2[3].endsWith("%") ? parseFloat(FIELDS2[3]) / 100 : parseFloat(FIELDS2[3])
+      );
+      const F = (n) => {
+        const K = (n + H * 12) % 12;
+        return L - S * Math.min(L, 1 - L) * Math.max(-1, Math.min(K - 3, 9 - K, 1));
+      };
+      return _VectorContextRules.cacheColor(value, [F(0), F(8), F(4), A]);
+    }
+    if (typeof document !== "undefined" && document.createElement && document.body) {
+      const PROBE = document.createElement("span");
+      PROBE.style.color = "";
+      PROBE.style.color = text;
+      if (PROBE.style.color) {
+        document.body.append(PROBE);
+        const RESOLVED = getComputedStyle(PROBE).color;
+        PROBE.remove();
+        if (RESOLVED !== text) {
+          return _VectorContextRules.normalizeColor(RESOLVED);
+        }
+      }
+    }
+    throw new TypeError(`Unsupported CSS color: ${value}`);
+  }
+  static transformed(matrix, x, y) {
+    return {
+      x: matrix[0] * x + matrix[2] * y + matrix[4],
+      y: matrix[1] * x + matrix[3] * y + matrix[5]
+    };
+  }
+  static invert(matrix) {
+    const D = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+    if (Math.abs(D) < 1e-15) {
+      return null;
+    }
+    return [
+      matrix[3] / D,
+      -matrix[1] / D,
+      -matrix[2] / D,
+      matrix[0] / D,
+      (matrix[2] * matrix[5] - matrix[3] * matrix[4]) / D,
+      (matrix[1] * matrix[4] - matrix[0] * matrix[5]) / D
+    ];
+  }
+  // Two gradients with the same kind and stops share one ramp texture, so a gradient built again every frame is not
+  // rasterized and uploaded again.
+  static rampKey(gradient) {
+    return (gradient instanceof LinearGradient ? "L" : "R") + gradient.stops.map((stop) => `${stop.offset}:${stop.color.join(",")}`).join(";");
+  }
+  /** Canvas-style product `outer · inner` of two six-value affine matrices. */
+  static composeAffine(outer, inner) {
+    return _VectorContextRules.composeAffineInto(outer, inner, new Array(6));
+  }
+  /** Writes `outer · inner` into `out` (six values) and returns it; `out` may not alias either input. */
+  static composeAffineInto(outer, inner, out) {
+    const A = inner[0], B = inner[1], C = inner[2], D = inner[3], E = inner[4], F = inner[5];
+    out[0] = outer[0] * A + outer[2] * B;
+    out[1] = outer[1] * A + outer[3] * B;
+    out[2] = outer[0] * C + outer[2] * D;
+    out[3] = outer[1] * C + outer[3] * D;
+    out[4] = outer[0] * E + outer[2] * F + outer[4];
+    out[5] = outer[1] * E + outer[3] * F + outer[5];
+    return out;
+  }
+  /** Throws `message` unless `values` has `length` finite numbers. */
+  static finiteValues(values, length, message) {
+    if (values.length !== length) {
+      throw new TypeError(message);
+    }
+    for (let i = 0; i < length; i++) {
+      if (!Number.isFinite(values[i])) {
+        throw new TypeError(message);
+      }
+    }
+  }
+  static unitDirections(sides, rotation) {
+    const KEY = `${sides}|${rotation}`;
+    let unit = PRIMITIVE_DIRECTIONS.get(KEY);
+    if (!unit) {
+      unit = Array.from(
+        {
+          length: sides
+        },
+        (_, i) => [Math.cos(rotation + i / sides * TAU), Math.sin(rotation + i / sides * TAU)]
+      );
+      PRIMITIVE_DIRECTIONS.set(KEY, unit);
+    }
+    return unit;
+  }
+};
+var NORMALIZE_COLOR = VectorContextRules.normalizeColor;
 var TAU = Math.PI * 2;
 var MAX_LINEAR_GRADIENT_STOPS = 32;
 var LINEAR_GRADIENT_SIZE = 1024;
@@ -8465,38 +8799,6 @@ var IDENTITY4 = Object.freeze([1, 0, 0, 1, 0, 0]);
 var WHITE3 = Object.freeze([1, 1, 1, 1]);
 var EMPTY_OPTIONS3 = Object.freeze({});
 var EMPTY_PRIMITIVE = Object.freeze({ type: "empty" });
-function composeTransform(a, b) {
-  return [
-    a[0] * b[0] + a[2] * b[1],
-    a[1] * b[0] + a[3] * b[1],
-    a[0] * b[2] + a[2] * b[3],
-    a[1] * b[2] + a[3] * b[3],
-    a[0] * b[4] + a[2] * b[5] + a[4],
-    a[1] * b[4] + a[3] * b[5] + a[5]
-  ];
-}
-function transformedPoint(matrix, x, y) {
-  return [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
-}
-function isFullArc(start, end, ccw) {
-  let sweep = end - start;
-  if (!ccw) {
-    if (sweep >= TAU) {
-      return true;
-    }
-    while (sweep < 0) {
-      sweep += TAU;
-    }
-  } else {
-    if (sweep <= -TAU) {
-      return true;
-    }
-    while (sweep > 0) {
-      sweep -= TAU;
-    }
-  }
-  return Math.abs(sweep) >= TAU;
-}
 var NAMED = Object.freeze({
   black: "#000000",
   white: "#ffffff",
@@ -8522,153 +8824,7 @@ var NAMED = Object.freeze({
   rebeccapurple: "#663399",
   transparent: "#00000000"
 });
-function clamp(value, min = 0, max = 1) {
-  return Math.max(min, Math.min(max, value));
-}
-function finite(value, name) {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`${name} must be finite`);
-  }
-}
 var COLOR_CACHE = /* @__PURE__ */ new Map();
-function cacheColor(key, rgbaValue) {
-  if (typeof key === "string") {
-    if (COLOR_CACHE.size >= 512) {
-      COLOR_CACHE.clear();
-    }
-    COLOR_CACHE.set(key, rgbaValue);
-  }
-  return rgbaValue.slice();
-}
-function validateColor(value) {
-  if (typeof value !== "string" || !COLOR_CACHE.has(value)) {
-    normalizeColor(value);
-  }
-}
-function normalizeColor(value) {
-  if (typeof value === "string") {
-    const HIT = COLOR_CACHE.get(value);
-    if (HIT) {
-      return HIT.slice();
-    }
-  }
-  if (Array.isArray(value) || ArrayBuffer.isView(value)) {
-    if (value.length !== 4) {
-      throw new TypeError("RGBA paint must have four channels");
-    }
-    const OUT = Array.from(value);
-    if (OUT.slice(0, 3).some((v) => !Number.isFinite(v) || v < 0)) {
-      throw new RangeError(
-        "RGBA paint requires finite RGB >= 0 (linear radiance, may exceed 1) and a finite alpha"
-      );
-    }
-    OUT[3] = clampAlpha(OUT[3], "normalizeColor");
-    return OUT;
-  }
-  let text = String(value ?? "black").trim().toLowerCase();
-  text = NAMED[text] ?? text;
-  if (text === "currentcolor" && typeof getComputedStyle === "function") {
-    text = getComputedStyle(document.documentElement).color;
-  }
-  if (text[0] === "#") {
-    let hex = text.slice(1);
-    if (!/^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(hex)) {
-      throw new TypeError(`Invalid CSS color: ${value}`);
-    }
-    if (hex.length < 5) {
-      hex = [...hex].map((c) => c + c).join("");
-    }
-    return cacheColor(value, [
-      parseInt(hex.slice(0, 2), 16) / 255,
-      parseInt(hex.slice(2, 4), 16) / 255,
-      parseInt(hex.slice(4, 6), 16) / 255,
-      hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1
-    ]);
-  }
-  const RGB = text.match(/^rgba?\((.*)\)$/);
-  if (RGB) {
-    const FIELDS2 = RGB[1].trim().replace(/\s*\/\s*/, " ").split(/[\s,]+/).filter(Boolean);
-    if (FIELDS2.length < 3 || FIELDS2.length > 4) {
-      throw new TypeError(`Invalid CSS color: ${value}`);
-    }
-    const CHANNEL = (s) => clamp(s.endsWith("%") ? parseFloat(s) / 100 : parseFloat(s) / 255);
-    const ALPHA = FIELDS2[3] === void 0 ? 1 : clamp(FIELDS2[3].endsWith("%") ? parseFloat(FIELDS2[3]) / 100 : parseFloat(FIELDS2[3]));
-    const OUT = [...FIELDS2.slice(0, 3).map(CHANNEL), ALPHA];
-    if (OUT.some(Number.isNaN)) {
-      throw new TypeError(`Invalid CSS color: ${value}`);
-    }
-    return cacheColor(value, OUT);
-  }
-  const HSL = text.match(/^hsla?\((.*)\)$/);
-  if (HSL) {
-    const FIELDS2 = HSL[1].trim().replace(/\s*\/\s*/, " ").split(/[\s,]+/).filter(Boolean);
-    if (FIELDS2.length < 3 || FIELDS2.length > 4) {
-      throw new TypeError(`Invalid CSS color: ${value}`);
-    }
-    const H = (parseFloat(FIELDS2[0]) % 360 + 360) % 360 / 360, S = clamp(parseFloat(FIELDS2[1]) / 100), L = clamp(parseFloat(FIELDS2[2]) / 100), A = FIELDS2[3] === void 0 ? 1 : clamp(FIELDS2[3].endsWith("%") ? parseFloat(FIELDS2[3]) / 100 : parseFloat(FIELDS2[3]));
-    const F = (n) => {
-      const K = (n + H * 12) % 12;
-      return L - S * Math.min(L, 1 - L) * Math.max(-1, Math.min(K - 3, 9 - K, 1));
-    };
-    return cacheColor(value, [F(0), F(8), F(4), A]);
-  }
-  if (typeof document !== "undefined" && document.createElement && document.body) {
-    const PROBE = document.createElement("span");
-    PROBE.style.color = "";
-    PROBE.style.color = text;
-    if (PROBE.style.color) {
-      document.body.append(PROBE);
-      const RESOLVED = getComputedStyle(PROBE).color;
-      PROBE.remove();
-      if (RESOLVED !== text) {
-        return normalizeColor(RESOLVED);
-      }
-    }
-  }
-  throw new TypeError(`Unsupported CSS color: ${value}`);
-}
-function transformed(matrix, x, y) {
-  return {
-    x: matrix[0] * x + matrix[2] * y + matrix[4],
-    y: matrix[1] * x + matrix[3] * y + matrix[5]
-  };
-}
-function invert(matrix) {
-  const D = matrix[0] * matrix[3] - matrix[1] * matrix[2];
-  if (Math.abs(D) < 1e-15) {
-    return null;
-  }
-  return [
-    matrix[3] / D,
-    -matrix[1] / D,
-    -matrix[2] / D,
-    matrix[0] / D,
-    (matrix[2] * matrix[5] - matrix[3] * matrix[4]) / D,
-    (matrix[1] * matrix[4] - matrix[0] * matrix[5]) / D
-  ];
-}
-var RAMP_KEY = (gradient) => (gradient instanceof LinearGradient ? "L" : "R") + gradient.stops.map((stop) => `${stop.offset}:${stop.color.join(",")}`).join(";");
-var COMPOSE_AFFINE = (outer, inner) => composeAffineInto(outer, inner, new Array(6));
-function composeAffineInto(outer, inner, out) {
-  const A = inner[0], B = inner[1], C = inner[2], D = inner[3], E = inner[4], F = inner[5];
-  out[0] = outer[0] * A + outer[2] * B;
-  out[1] = outer[1] * A + outer[3] * B;
-  out[2] = outer[0] * C + outer[2] * D;
-  out[3] = outer[1] * C + outer[3] * D;
-  out[4] = outer[0] * E + outer[2] * F + outer[4];
-  out[5] = outer[1] * E + outer[3] * F + outer[5];
-  return out;
-}
-function finiteValues(values, length, message) {
-  if (values.length !== length) {
-    throw new TypeError(message);
-  }
-  for (let i = 0; i < length; i++) {
-    if (!Number.isFinite(values[i])) {
-      throw new TypeError(message);
-    }
-  }
-}
 var RadialGradient = class {
   constructor(matrix, x0, y0, r0, x1, y1, r1) {
     for (const [N, V] of Object.entries({
@@ -8679,7 +8835,7 @@ var RadialGradient = class {
       y1,
       r1
     })) {
-      finite(V, N);
+      VectorContextRules.finite(V, N);
     }
     if (r0 < 0 || r1 < 0) {
       throw new RangeError("Gradient radii must be non-negative");
@@ -8701,7 +8857,7 @@ var RadialGradient = class {
     }
     this.stops.push({
       offset,
-      color: normalizeColor(value)
+      color: VectorContextRules.normalizeColor(value)
     });
     this.stops.sort((a, b) => a.offset - b.offset);
     this.pixels = null;
@@ -8728,7 +8884,7 @@ var RadialGradient = class {
           break;
         }
       }
-      const Q = clamp((T - lo.offset) / (hi.offset - lo.offset || 1)), ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * Q;
+      const Q = VectorContextRules.clamp((T - lo.offset) / (hi.offset - lo.offset || 1)), ALPHA = lo.color[3] + (hi.color[3] - lo.color[3]) * Q;
       for (let k = 0; k < 3; k++) {
         DATA[i * 4 + k] = Math.min(
           255,
@@ -8749,7 +8905,7 @@ var LinearGradient = class {
       x1,
       y1
     })) {
-      finite(VALUE, NAME);
+      VectorContextRules.finite(VALUE, NAME);
     }
     this.matrix = matrix.slice();
     this.x0 = x0;
@@ -8769,7 +8925,7 @@ var LinearGradient = class {
     }
     const STOP = {
       offset,
-      color: normalizeColor(value),
+      color: VectorContextRules.normalizeColor(value),
       order: this.stops.length
     };
     this.stops.push(STOP);
@@ -8950,14 +9106,14 @@ var VectorContext = class {
     return this._globalAlpha;
   }
   set globalAlpha(v) {
-    this._globalAlpha = clampAlpha(v, "globalAlpha");
+    this._globalAlpha = CLAMP_ALPHA(v, "globalAlpha");
   }
   get fillStyle() {
     return this._fillStyle;
   }
   set fillStyle(v) {
     if (!(v instanceof RadialGradient) && !(v instanceof LinearGradient)) {
-      validateColor(v);
+      VectorContextRules.validateColor(v);
     }
     this._fillStyle = v;
   }
@@ -8966,7 +9122,7 @@ var VectorContext = class {
   }
   set strokeStyle(v) {
     if (!(v instanceof RadialGradient) && !(v instanceof LinearGradient)) {
-      validateColor(v);
+      VectorContextRules.validateColor(v);
     }
     this._strokeStyle = v;
   }
@@ -8974,7 +9130,7 @@ var VectorContext = class {
     return this._lineWidth;
   }
   set lineWidth(v) {
-    finite(v, "lineWidth");
+    VectorContextRules.finite(v, "lineWidth");
     if (v >= 0) {
       this._lineWidth = v;
     }
@@ -8999,7 +9155,7 @@ var VectorContext = class {
     return this._miterLimit;
   }
   set miterLimit(v) {
-    finite(v, "miterLimit");
+    VectorContextRules.finite(v, "miterLimit");
     if (v > 0) {
       this._miterLimit = v;
     }
@@ -9008,7 +9164,7 @@ var VectorContext = class {
     return this._lineDashOffset;
   }
   set lineDashOffset(v) {
-    finite(v, "lineDashOffset");
+    VectorContextRules.finite(v, "lineDashOffset");
     this._lineDashOffset = v;
   }
   get font() {
@@ -9081,14 +9237,14 @@ var VectorContext = class {
     }
   }
   _paint(style) {
-    return this._applyPaintState(normalizeColor(this._solidPaint(style)));
+    return this._applyPaintState(VectorContextRules.normalizeColor(this._solidPaint(style)));
   }
   /**
    * _paint into one reused array, for fills, strokes and primitives that copy the colour into vertex data before
    * returning. A cached CSS colour string is copied without the cache's defensive slice.
    */
   _paintScratch(style) {
-    const SOURCE = this._solidPaint(style), OUT = this._paintScratchColor ??= [0, 0, 0, 1], HIT = typeof SOURCE === "string" ? COLOR_CACHE.get(SOURCE) : void 0, COLOR = HIT ?? normalizeColor(SOURCE);
+    const SOURCE = this._solidPaint(style), OUT = this._paintScratchColor ??= [0, 0, 0, 1], HIT = typeof SOURCE === "string" ? COLOR_CACHE.get(SOURCE) : void 0, COLOR = HIT ?? VectorContextRules.normalizeColor(SOURCE);
     for (let i = 0; i < 4; i++) {
       OUT[i] = COLOR[i];
     }
@@ -9117,11 +9273,11 @@ var VectorContext = class {
       this.gradientTextures.set(gradient, cached);
     }
     cached.ramp.lastFrame = this.frame;
-    const MATRIX_INVERSE = invert(gradient.matrix);
+    const MATRIX_INVERSE = VectorContextRules.invert(gradient.matrix);
     if (!MATRIX_INVERSE) {
       throw new RangeError("Gradient transform is singular");
     }
-    const COLOR = normalizeColor(this.forceColor ?? [1, 1, 1, 1]);
+    const COLOR = VectorContextRules.normalizeColor(this.forceColor ?? [1, 1, 1, 1]);
     COLOR[3] *= this._globalAlpha;
     if (gradient instanceof LinearGradient) {
       return {
@@ -9154,7 +9310,7 @@ var VectorContext = class {
   }
   /** Returns the retained ramp texture for the gradient's stops, rasterizing and uploading it on first use. */
   _ramp(gradient) {
-    const KEY = RAMP_KEY(gradient);
+    const KEY = VectorContextRules.rampKey(gradient);
     let ramp = this.rampCache.get(KEY);
     if (ramp) {
       return ramp;
@@ -9198,7 +9354,7 @@ var VectorContext = class {
   }
   beginFrame({ width = this.canvas.width, height = this.canvas.height, clearColor = [0, 0, 0, 0] } = {}) {
     if (this.active) {
-      noteFrameRecovery("VectorContext");
+      NOTE_FRAME_RECOVERY("VectorContext");
       this.active = false;
       this.vector.count = 0;
       try {
@@ -9386,7 +9542,7 @@ var VectorContext = class {
   }
   moveTo(x, y) {
     this._materializePrimitivePath();
-    const POINT = transformedPoint(this.vector.matrix, x, y);
+    const POINT = VectorContextRules.transformedPoint(this.vector.matrix, x, y);
     this.primitivePath = this.primitivePath?.type === "empty" ? {
       type: "line",
       start: POINT,
@@ -9399,11 +9555,11 @@ var VectorContext = class {
     if (!this.vector.cursor && this.primitivePath?.type === "empty") {
       this.primitivePath = {
         type: "line",
-        start: transformedPoint(this.vector.matrix, x, y),
+        start: VectorContextRules.transformedPoint(this.vector.matrix, x, y),
         end: null
       };
     } else if (this.primitivePath?.type === "line" && !this.primitivePath.end) {
-      this.primitivePath.end = transformedPoint(this.vector.matrix, x, y);
+      this.primitivePath.end = VectorContextRules.transformedPoint(this.vector.matrix, x, y);
     } else {
       this.primitivePath = null;
     }
@@ -9444,7 +9600,7 @@ var VectorContext = class {
         sweep -= TAU;
       }
     }
-    const M = this.vector.matrix, R = Math.max(rx, ry) * Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3])), STEP = R > 0.2 ? 2 * Math.acos(clamp(1 - 0.2 / R, -1, 1)) : Math.PI / 2, N = Math.max(1, Math.min(256, Math.ceil(Math.abs(sweep) / Math.max(0.01, STEP)))), C = Math.cos(rotation), S = Math.sin(rotation), OUT = [];
+    const M = this.vector.matrix, R = Math.max(rx, ry) * Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3])), STEP = R > 0.2 ? 2 * Math.acos(VectorContextRules.clamp(1 - 0.2 / R, -1, 1)) : Math.PI / 2, N = Math.max(1, Math.min(256, Math.ceil(Math.abs(sweep) / Math.max(0.01, STEP)))), C = Math.cos(rotation), S = Math.sin(rotation), OUT = [];
     for (let i = 0; i <= N; i++) {
       const A = start + sweep * i / N;
       OUT.push([
@@ -9464,7 +9620,7 @@ var VectorContext = class {
     this._frame();
     this._materializePrimitivePath();
     const MATRIX = this.vector.matrix.slice();
-    const FULL = isFullArc(start, end, ccw);
+    const FULL = VectorContextRules.isFullArc(start, end, ccw);
     const FAST = this.primitivePath?.type === "empty" && !this.vector.cursor && FULL && [x, y, rx, ry, rotation, start, end].every(Number.isFinite);
     this.primitivePath = FAST ? {
       type: "ellipse",
@@ -9513,7 +9669,7 @@ var VectorContext = class {
     this.primitivePath = null;
     const RADII = Array.isArray(r) ? r : [r, r, r, r];
     const MAX = Math.min(Math.abs(w) / 2, Math.abs(h) / 2);
-    const Q = RADII.map((v) => clamp(Number(v) || 0, 0, MAX));
+    const Q = RADII.map((v) => VectorContextRules.clamp(Number(v) || 0, 0, MAX));
     this.moveTo(x + Q[0], y);
     this.lineTo(x + w - Q[1], y);
     this.arc(x + w - Q[1], y + Q[1], Q[1], -Math.PI / 2, 0);
@@ -9546,7 +9702,7 @@ var VectorContext = class {
     } else {
       local = [path.w / 2, 0, 0, path.h / 2, path.x + path.w / 2, path.y + path.h / 2];
     }
-    return composeTransform(path.matrix, local);
+    return VectorContextRules.composeTransform(path.matrix, local);
   }
   _submitPrimitive(matrix, color, params) {
     this.meshRenderer?.paintBoundary("primitiveBoundary");
@@ -9786,12 +9942,12 @@ var VectorContext = class {
     }
     this.vector.triangleFan(points, this._paint(paint));
   }
-  beginGroup(opacity = 1, bounds2 = null) {
+  beginGroup(opacity = 1, bounds = null) {
     this._frame();
     if (opacity !== 1) {
       this.meshRenderer?.flush("groupBoundary");
     }
-    this.vector.beginGroup(opacity, bounds2);
+    this.vector.beginGroup(opacity, bounds);
   }
   endGroup() {
     if (!this.vector.groups.at(-1)?.direct) {
@@ -9799,10 +9955,10 @@ var VectorContext = class {
     }
     this.vector.endGroup();
   }
-  withGroupOpacity(opacity, callback, bounds2 = null) {
+  withGroupOpacity(opacity, callback, bounds = null) {
     this._frame();
     const PREVIOUS = this._globalAlpha;
-    this.beginGroup(opacity, bounds2);
+    this.beginGroup(opacity, bounds);
     this._globalAlpha = 1;
     try {
       return callback();
@@ -9815,7 +9971,7 @@ var VectorContext = class {
     }
   }
   groupBounds(x, y, radius) {
-    const M = this.vector.matrix, P = transformed(M, x, y), R = radius * Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
+    const M = this.vector.matrix, P = VectorContextRules.transformed(M, x, y), R = radius * Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
     return {
       x: P.x - R,
       y: P.y - R,
@@ -9825,7 +9981,7 @@ var VectorContext = class {
   }
   withColor(color, callback) {
     const PREVIOUS = this.forceColor;
-    this.forceColor = normalizeColor(color);
+    this.forceColor = VectorContextRules.normalizeColor(color);
     try {
       return callback();
     } finally {
@@ -9999,7 +10155,11 @@ var VectorContext = class {
       if (this.vector.count) {
         this.vector.flush();
       }
-      const MATRIX = composeAffineInto(this.vector.matrix, options.matrix ?? IDENTITY4, this._quadMatrix ??= []), QUADS = this._orderedQuads ??= {}, STATE = this._orderedQuadState ??= {};
+      const MATRIX = VectorContextRules.composeAffineInto(
+        this.vector.matrix,
+        options.matrix ?? IDENTITY4,
+        this._quadMatrix ??= []
+      ), QUADS = this._orderedQuads ??= {}, STATE = this._orderedQuadState ??= {};
       QUADS.layer = options.layer;
       QUADS.uvRects = options.uvRects;
       QUADS.localRects = options.localRects;
@@ -10042,14 +10202,14 @@ var VectorContext = class {
       throw new TypeError("A live region of the device texture atlas is required");
     }
     const SX = source ? source[0] : 0, SY = source ? source[1] : 0, SW = source ? source[2] : region.width, SH = source ? source[3] : region.height;
-    finite(x, "drawRegion value");
-    finite(y, "drawRegion value");
-    finite(width, "drawRegion value");
-    finite(height, "drawRegion value");
-    finite(SX, "drawRegion value");
-    finite(SY, "drawRegion value");
-    finite(SW, "drawRegion value");
-    finite(SH, "drawRegion value");
+    VectorContextRules.finite(x, "drawRegion value");
+    VectorContextRules.finite(y, "drawRegion value");
+    VectorContextRules.finite(width, "drawRegion value");
+    VectorContextRules.finite(height, "drawRegion value");
+    VectorContextRules.finite(SX, "drawRegion value");
+    VectorContextRules.finite(SY, "drawRegion value");
+    VectorContextRules.finite(SW, "drawRegion value");
+    VectorContextRules.finite(SH, "drawRegion value");
     if (SX < 0 || SY < 0 || SW <= 0 || SH <= 0 || SX + SW > region.width || SY + SH > region.height) {
       throw new RangeError("source must lie inside the region");
     }
@@ -10067,7 +10227,7 @@ var VectorContext = class {
       filter: region.filter,
       uvRects: UV,
       localRects: LOCAL,
-      color: this.forceColor === null ? WHITE3 : normalizeColor(this.forceColor),
+      color: this.forceColor === null ? WHITE3 : VectorContextRules.normalizeColor(this.forceColor),
       forceColor: this.forceColor !== null,
       alpha: this._globalAlpha,
       whiteFlash: this._filter === "brightness(0) invert(1)"
@@ -10088,7 +10248,7 @@ var VectorContext = class {
       if (transform.length !== 6 || Array.from(transform).some((n) => !Number.isFinite(n))) {
         throw new TypeError("Six finite transform values required");
       }
-      matrix = COMPOSE_AFFINE(matrix, transform);
+      matrix = VectorContextRules.composeAffine(matrix, transform);
     }
     this.meshRenderer.drawMesh(mesh, {
       matrix,
@@ -10165,13 +10325,13 @@ var VectorContext = class {
   }
   /** Silhouette instance transforms for the current context transform; `submit` appends them as one draw. */
   _silhouette({ transform, color, width, radius, outlineScale }, submit) {
-    finite(width, "silhouette width");
-    finite(radius, "silhouette radius");
+    VectorContextRules.finite(width, "silhouette width");
+    VectorContextRules.finite(radius, "silhouette radius");
     if (width < 0 || radius < 0) {
       throw new RangeError("silhouette dimensions must be non-negative");
     }
     if (outlineScale !== null) {
-      finite(outlineScale, "silhouette outlineScale");
+      VectorContextRules.finite(outlineScale, "silhouette outlineScale");
       if (outlineScale < 1) {
         throw new RangeError("silhouette outlineScale must be at least one");
       }
@@ -10180,14 +10340,14 @@ var VectorContext = class {
     if (typeof color === "string" && color[0] === "#") {
       outline = this._silhouetteColorCache.get(color);
       if (!outline) {
-        outline = normalizeColor(color);
+        outline = VectorContextRules.normalizeColor(color);
         if (this._silhouetteColorCache.size === 16) {
           this._silhouetteColorCache.delete(this._silhouetteColorCache.keys().next().value);
         }
         this._silhouetteColorCache.set(color, outline);
       }
     } else {
-      outline = normalizeColor(color);
+      outline = VectorContextRules.normalizeColor(color);
     }
     const OUTLINE_INSTANCES = outlineScale === null ? 9 : 1, COUNT = OUTLINE_INSTANCES + 1, MATRICES = outlineScale === null ? this._silhouetteMatrices : this._scaledSilhouetteMatrices;
     const BOUNDS = this.groupBounds(0, 0, Math.max(radius + width, radius * (outlineScale ?? 1)));
@@ -10275,8 +10435,8 @@ var VectorContext = class {
       const MATRIX = this._actorMatrix ??= [1, 0, 0, 1, 0, 0];
       PARAMS.projection = this.vector.projection;
       if (options.matrix) {
-        finiteValues(options.matrix, 6, "Six finite matrix values required");
-        composeAffineInto(this.vector.matrix, options.matrix, MATRIX);
+        VectorContextRules.finiteValues(options.matrix, 6, "Six finite matrix values required");
+        VectorContextRules.composeAffineInto(this.vector.matrix, options.matrix, MATRIX);
       } else {
         for (let i = 0; i < 6; i++) {
           MATRIX[i] = this.vector.matrix[i];
@@ -10414,12 +10574,12 @@ var VectorContext = class {
   }
 };
 var PrimitivePainter = class {
-  constructor(target, { point: point2 = null, alphaMultiplier = 1 } = {}) {
+  constructor(target, { point = null, alphaMultiplier = 1 } = {}) {
     if (!target?.fillTriangleFan && !(target?.beginPath && target?.fill)) {
       throw new TypeError("VectorContext or native Canvas2D context is required");
     }
     this.context = target;
-    this.pointTransform = point2;
+    this.pointTransform = point;
     this.alphaMultiplier = alphaMultiplier;
   }
   point(x, y) {
@@ -10431,7 +10591,7 @@ var PrimitivePainter = class {
       return;
     }
     const CTX = this.context, OLD_ALPHA = CTX.globalAlpha ?? 1, MUL = typeof this.alphaMultiplier === "function" ? this.alphaMultiplier() : this.alphaMultiplier;
-    CTX.globalAlpha = OLD_ALPHA * clampAlpha(MUL, "PrimitivePainter alphaMultiplier");
+    CTX.globalAlpha = OLD_ALPHA * CLAMP_ALPHA(MUL, "PrimitivePainter alphaMultiplier");
     try {
       if (typeof CTX.fillTriangleFan === "function") {
         CTX.fillTriangleFan(
@@ -10440,7 +10600,7 @@ var PrimitivePainter = class {
         );
         return;
       }
-      const RGBA = normalizeColor(paint);
+      const RGBA = VectorContextRules.normalizeColor(paint);
       CTX.fillStyle = `rgba(${Math.min(255, Math.round(RGBA[0] * 255))},${Math.min(255, Math.round(RGBA[1] * 255))},${Math.min(255, Math.round(RGBA[2] * 255))},${RGBA[3]})`;
       CTX.beginPath();
       const A = this.point(points[0][0], points[0][1]);
@@ -10485,7 +10645,7 @@ var PrimitivePainter = class {
       return;
     }
     this.poly(
-      unitDirections(sides, rotation).map((p) => [x + p[0] * radius, y + p[1] * radius]),
+      VectorContextRules.unitDirections(sides, rotation).map((p) => [x + p[0] * radius, y + p[1] * radius]),
       paint
     );
   }
@@ -10495,7 +10655,7 @@ var PrimitivePainter = class {
     }
     const COS = Math.cos(rotation), SIN = Math.sin(rotation);
     this.poly(
-      unitDirections(segments, 0).map((p) => {
+      VectorContextRules.unitDirections(segments, 0).map((p) => {
         const PX = p[0] * radiusX, PY = p[1] * radiusY;
         return [x + PX * COS - PY * SIN, y + PX * SIN + PY * COS];
       }),
@@ -10524,32 +10684,24 @@ var PrimitivePainter = class {
   }
 };
 var PRIMITIVE_DIRECTIONS = /* @__PURE__ */ new Map();
-function unitDirections(sides, rotation) {
-  const KEY = `${sides}|${rotation}`;
-  let unit = PRIMITIVE_DIRECTIONS.get(KEY);
-  if (!unit) {
-    unit = Array.from(
-      {
-        length: sides
-      },
-      (_, i) => [Math.cos(rotation + i / sides * TAU), Math.sin(rotation + i / sides * TAU)]
-    );
-    PRIMITIVE_DIRECTIONS.set(KEY, unit);
-  }
-  return unit;
-}
 
 // modules/rendering/mesh-builder.js
+var MeshBuilderRules = class {
+  static isIndexMap(map, vertexCount) {
+    return map !== null && typeof map === "object" && !Array.isArray(map) && Object.entries(map).every(
+      ([name, indices]) => INDEX_NAME.test(name) && indices instanceof Uint16Array && indices.length % 3 === 0 && indices.every((index) => index < vertexCount)
+    );
+  }
+  static baseIndices(geometry) {
+    return geometry.indices ?? Uint16Array.from(
+      {
+        length: geometry.vertices.length / 11
+      },
+      (_, index) => index
+    );
+  }
+};
 var INDEX_NAME = /^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/;
-var IS_INDEX_MAP = (map, vertexCount) => map !== null && typeof map === "object" && !Array.isArray(map) && Object.entries(map).every(
-  ([name, indices]) => INDEX_NAME.test(name) && indices instanceof Uint16Array && indices.length % 3 === 0 && indices.every((index) => index < vertexCount)
-);
-var BASE_INDICES = (geometry) => geometry.indices ?? Uint16Array.from(
-  {
-    length: geometry.vertices.length / 11
-  },
-  (_, index) => index
-);
 var MeshBuilder = class _MeshBuilder {
   constructor({ maxVertices = 262144 } = {}) {
     if (!Number.isSafeInteger(maxVertices) || maxVertices < 3) {
@@ -10563,8 +10715,8 @@ var MeshBuilder = class _MeshBuilder {
     if (!points || points.length < 3) {
       return;
     }
-    const COLOR = normalizeColor(paint);
-    COLOR[3] *= clampAlpha(this.globalAlpha, "MeshBuilder globalAlpha");
+    const COLOR = NORMALIZE_COLOR(paint);
+    COLOR[3] *= CLAMP_ALPHA(this.globalAlpha, "MeshBuilder globalAlpha");
     if (this.vertices.length / 6 + (points.length - 2) * 3 > this.maxVertices) {
       throw new RangeError("MeshBuilder vertex capacity exceeded");
     }
@@ -10614,7 +10766,7 @@ var MeshBuilder = class _MeshBuilder {
   /** Packs compatible authored geometries into one painter-ordered mesh without sorting. */
   static combine(geometries) {
     if (!Array.isArray(geometries) || !geometries.length || geometries.some(
-      (geometry) => !Number.isSafeInteger(geometry?.partCount) || geometry.partCount < 1 || geometry.strideFloats !== 11 || !(geometry.vertices instanceof Float32Array) || geometry.vertices.length < 33 || geometry.vertices.length % 11 || geometry.nonScalingStroke !== void 0 && typeof geometry.nonScalingStroke !== "boolean" || geometry.nonScalingStroke && geometry.morphCount !== 0 || geometry.indices !== void 0 && (!(geometry.indices instanceof Uint16Array) || geometry.indices.length < 3 || geometry.indices.length % 3 || geometry.vertices.length / 11 > 65536 || geometry.indices.some((index) => index >= geometry.vertices.length / 11)) || geometry.indices === void 0 && geometry.vertices.length % 33 || !Number.isSafeInteger(geometry.morphCount) || geometry.morphCount < 0 || geometry.morphCount > 2 || geometry.expressionIndices !== void 0 && !IS_INDEX_MAP(geometry.expressionIndices, geometry.vertices.length / 11) || geometry.indexVariants !== void 0 && (!IS_INDEX_MAP(geometry.indexVariants, geometry.vertices.length / 11) || Object.keys(geometry.indexVariants).length > 0)
+      (geometry) => !Number.isSafeInteger(geometry?.partCount) || geometry.partCount < 1 || geometry.strideFloats !== 11 || !(geometry.vertices instanceof Float32Array) || geometry.vertices.length < 33 || geometry.vertices.length % 11 || geometry.nonScalingStroke !== void 0 && typeof geometry.nonScalingStroke !== "boolean" || geometry.nonScalingStroke && geometry.morphCount !== 0 || geometry.indices !== void 0 && (!(geometry.indices instanceof Uint16Array) || geometry.indices.length < 3 || geometry.indices.length % 3 || geometry.vertices.length / 11 > 65536 || geometry.indices.some((index) => index >= geometry.vertices.length / 11)) || geometry.indices === void 0 && geometry.vertices.length % 33 || !Number.isSafeInteger(geometry.morphCount) || geometry.morphCount < 0 || geometry.morphCount > 2 || geometry.expressionIndices !== void 0 && !MeshBuilderRules.isIndexMap(geometry.expressionIndices, geometry.vertices.length / 11) || geometry.indexVariants !== void 0 && (!MeshBuilderRules.isIndexMap(geometry.indexVariants, geometry.vertices.length / 11) || Object.keys(geometry.indexVariants).length > 0)
     ) || geometries.reduce((count, geometry) => count + geometry.partCount, 0) > 16) {
       throw new TypeError(
         "MeshBuilder geometries must fit within 16 parts, use the 11-float schema, and cannot flatten painter-order indexVariants"
@@ -10679,7 +10831,7 @@ var MeshBuilder = class _MeshBuilder {
       let target = 0;
       let vertexOffset = 0;
       for (const GEOMETRY of geometries) {
-        const SOURCE = GEOMETRY.expressionIndices?.[NAME] ?? BASE_INDICES(GEOMETRY);
+        const SOURCE = GEOMETRY.expressionIndices?.[NAME] ?? MeshBuilderRules.baseIndices(GEOMETRY);
         for (let i = 0; i < SOURCE.length; i++) {
           VARIANT[target + i] = SOURCE[i] + vertexOffset;
         }
@@ -10706,993 +10858,1301 @@ var MeshBuilder = class _MeshBuilder {
 };
 
 // modules/rendering/mesh-coverage.js
-var MAX_EDGE_TESTS = 2e6;
-var MAX_PIECES = 8192;
-function hasOpaqueCoverage(geometry, { indexVariant = null } = {}) {
-  if (!(geometry?.vertices instanceof Float32Array) || geometry.vertices.length % 11 || geometry.strideFloats !== 11) {
-    throw new TypeError("Authored 11-float mesh geometry is required");
-  }
-  let indices = geometry.indices;
-  if (indexVariant !== null) {
-    indices = geometry.expressionIndices?.[indexVariant] ?? geometry.indexVariants?.[indexVariant];
-    if (!(indices instanceof Uint16Array)) {
-      throw new TypeError("A known mesh expression or index variant is required");
+var MeshCoverage = class _MeshCoverage {
+  /**
+   * Whether every visible triangle is covered by fully opaque triangles of its own part. Accepts the authored
+   * 11-float mesh geometry, before GPU upload. Select the actual expression/index variant used for the draw.
+   * This proves local-space coverage only; callers must also keep the draw and part opacity fully opaque.
+   * Morphs, shader materials, non-scaling strokes and exhausted proof budgets conservatively return false.
+   * Call outside a frame and cache the result for immutable geometry/variant pairs.
+   */
+  static hasOpaqueCoverage(geometry, { indexVariant = null } = {}) {
+    if (!(geometry?.vertices instanceof Float32Array) || geometry.vertices.length % 11 || geometry.strideFloats !== 11) {
+      throw new TypeError("Authored 11-float mesh geometry is required");
     }
-  }
-  if (geometry.morphCount || geometry.nonScalingStroke || geometry.materials) {
-    return false;
-  }
-  const VERTICES = geometry.vertices, COUNT = indices?.length ?? VERTICES.length / 11, POINTS = exactPoints(VERTICES), PARTS = /* @__PURE__ */ new Map();
-  if (!POINTS) {
-    return false;
-  }
-  let opaqueCount = 0;
-  let edgeTests = 0;
-  for (let offset = 0; offset < COUNT; offset += 3) {
-    const TRIANGLE = [];
-    let part = null;
-    let opaque = true;
-    let visible = false;
-    for (let corner = 0; corner < 3; corner++) {
-      const AT = (indices?.[offset + corner] ?? offset + corner) * 11, ALPHA = VERTICES[AT + 5], PART = VERTICES[AT + 10];
-      if (part !== null && part !== PART) {
-        return false;
+    let indices = geometry.indices;
+    if (indexVariant !== null) {
+      indices = geometry.expressionIndices?.[indexVariant] ?? geometry.indexVariants?.[indexVariant];
+      if (!(indices instanceof Uint16Array)) {
+        throw new TypeError("A known mesh expression or index variant is required");
       }
-      part = PART;
-      opaque &&= ALPHA === 1;
-      visible ||= ALPHA > 0;
-      TRIANGLE.push(POINTS[AT / 11]);
     }
-    const AREA = turn(...TRIANGLE);
-    if (!visible || AREA === 0n) {
-      continue;
+    if (geometry.morphCount || geometry.nonScalingStroke || geometry.materials) {
+      return false;
     }
-    if (AREA < 0n) {
-      TRIANGLE.reverse();
+    const VERTICES = geometry.vertices, COUNT = indices?.length ?? VERTICES.length / 11, POINTS = _MeshCoverage.exactPoints(VERTICES), PARTS = /* @__PURE__ */ new Map();
+    if (!POINTS) {
+      return false;
     }
-    let group = PARTS.get(part);
-    if (!group) {
-      group = { opaque: [], partial: [] };
-      PARTS.set(part, group);
-    }
-    const ENTRY = { polygon: TRIANGLE, bounds: bounds(TRIANGLE), area: Math.abs(Number(AREA)) };
-    if (opaque) {
-      group.opaque.push(ENTRY);
-      opaqueCount++;
-    } else {
-      group.partial.push(ENTRY);
-    }
-  }
-  if (!opaqueCount) {
-    return false;
-  }
-  for (const GROUP of PARTS.values()) {
-    GROUP.opaque.sort((a, b) => b.area - a.area);
-    for (const PARTIAL of GROUP.partial) {
-      let pieces = [PARTIAL];
-      for (const OPAQUE of GROUP.opaque) {
-        if (++edgeTests > MAX_EDGE_TESTS) {
+    let opaqueCount = 0;
+    let edgeTests = 0;
+    for (let offset = 0; offset < COUNT; offset += 3) {
+      const TRIANGLE = [];
+      let part = null;
+      let opaque = true;
+      let visible = false;
+      for (let corner = 0; corner < 3; corner++) {
+        const AT = (indices?.[offset + corner] ?? offset + corner) * 11, ALPHA = VERTICES[AT + 5], PART = VERTICES[AT + 10];
+        if (part !== null && part !== PART) {
           return false;
         }
-        if (!overlaps2(PARTIAL.bounds, OPAQUE.bounds)) {
-          continue;
-        }
-        const NEXT = [];
-        for (const PIECE of pieces) {
-          if (!overlaps2(PIECE.bounds, OPAQUE.bounds)) {
-            NEXT.push(PIECE);
-            continue;
-          }
-          let inside = PIECE.polygon;
-          for (let edge = 0; edge < 3 && inside.length; edge++) {
-            edgeTests += inside.length;
-            if (edgeTests > MAX_EDGE_TESTS) {
-              return false;
-            }
-            const [REMAINDER, OUTSIDE] = split(
-              inside,
-              OPAQUE.polygon[edge],
-              OPAQUE.polygon[(edge + 1) % 3]
-            );
-            if (hasArea(OUTSIDE)) {
-              NEXT.push({ polygon: OUTSIDE, bounds: bounds(OUTSIDE) });
-            }
-            inside = REMAINDER;
-          }
-          if (NEXT.length > MAX_PIECES) {
-            return false;
-          }
-        }
-        pieces = NEXT;
-        if (!pieces.length) {
-          break;
-        }
+        part = PART;
+        opaque &&= ALPHA === 1;
+        visible ||= ALPHA > 0;
+        TRIANGLE.push(POINTS[AT / 11]);
       }
-      if (pieces.length) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-function bounds(polygon) {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const [NX, NY, DENOMINATOR] of polygon) {
-    const X = Number(NX) / Number(DENOMINATOR), Y = Number(NY) / Number(DENOMINATOR);
-    minX = Math.min(minX, X);
-    minY = Math.min(minY, Y);
-    maxX = Math.max(maxX, X);
-    maxY = Math.max(maxY, Y);
-  }
-  return [minX, minY, maxX, maxY];
-}
-function overlaps2(a, b) {
-  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-}
-function exactPoints(vertices) {
-  const WORDS = new Uint32Array(vertices.buffer, vertices.byteOffset, vertices.length);
-  let minExponent = Infinity;
-  let maxExponent = -Infinity;
-  for (let index = 0; index < WORDS.length; index += 11) {
-    for (let axis = 0; axis < 2; axis++) {
-      const WORD = WORDS[index + axis], BIASED = WORD >>> 23 & 255;
-      if (BIASED === 255) {
-        throw new TypeError("Mesh coordinates must be finite");
-      }
-      if (!(WORD & 2147483647)) {
+      const AREA = _MeshCoverage.turn(...TRIANGLE);
+      if (!visible || AREA === 0n) {
         continue;
       }
-      const EXPONENT = BIASED ? BIASED - 150 : -149;
-      minExponent = Math.min(minExponent, EXPONENT);
-      maxExponent = Math.max(maxExponent, EXPONENT);
+      if (AREA < 0n) {
+        TRIANGLE.reverse();
+      }
+      let group = PARTS.get(part);
+      if (!group) {
+        group = { opaque: [], partial: [] };
+        PARTS.set(part, group);
+      }
+      const ENTRY = { polygon: TRIANGLE, bounds: _MeshCoverage.bounds(TRIANGLE), area: Math.abs(Number(AREA)) };
+      if (opaque) {
+        group.opaque.push(ENTRY);
+        opaqueCount++;
+      } else {
+        group.partial.push(ENTRY);
+      }
     }
-  }
-  if (maxExponent - minExponent > 80) {
-    return null;
-  }
-  const INTEGER = (word) => {
-    if (!(word & 2147483647)) {
-      return 0n;
+    if (!opaqueCount) {
+      return false;
     }
-    const BIASED = word >>> 23 & 255, EXPONENT = BIASED ? BIASED - 150 : -149, MANTISSA = word & 8388607 | (BIASED ? 8388608 : 0), VALUE = BigInt(MANTISSA) << BigInt(EXPONENT - minExponent);
-    return word >>> 31 ? -VALUE : VALUE;
-  };
-  const POINTS = [];
-  for (let index = 0; index < WORDS.length; index += 11) {
-    POINTS.push([INTEGER(WORDS[index]), INTEGER(WORDS[index + 1]), 1n]);
-  }
-  return POINTS;
-}
-function turn(a, b, c) {
-  return (b[0] * a[2] - a[0] * b[2]) * (c[1] * a[2] - a[1] * c[2]) - (b[1] * a[2] - a[1] * b[2]) * (c[0] * a[2] - a[0] * c[2]);
-}
-function hasArea(polygon) {
-  for (let index = 1; index + 1 < polygon.length; index++) {
-    if (turn(polygon[0], polygon[index], polygon[index + 1]) !== 0n) {
-      return true;
+    for (const GROUP of PARTS.values()) {
+      GROUP.opaque.sort((a, b) => b.area - a.area);
+      for (const PARTIAL of GROUP.partial) {
+        let pieces = [PARTIAL];
+        for (const OPAQUE of GROUP.opaque) {
+          if (++edgeTests > MAX_EDGE_TESTS) {
+            return false;
+          }
+          if (!_MeshCoverage.overlaps(PARTIAL.bounds, OPAQUE.bounds)) {
+            continue;
+          }
+          const NEXT = [];
+          for (const PIECE of pieces) {
+            if (!_MeshCoverage.overlaps(PIECE.bounds, OPAQUE.bounds)) {
+              NEXT.push(PIECE);
+              continue;
+            }
+            let inside = PIECE.polygon;
+            for (let edge = 0; edge < 3 && inside.length; edge++) {
+              edgeTests += inside.length;
+              if (edgeTests > MAX_EDGE_TESTS) {
+                return false;
+              }
+              const [REMAINDER, OUTSIDE] = _MeshCoverage.split(
+                inside,
+                OPAQUE.polygon[edge],
+                OPAQUE.polygon[(edge + 1) % 3]
+              );
+              if (_MeshCoverage.hasArea(OUTSIDE)) {
+                NEXT.push({ polygon: OUTSIDE, bounds: _MeshCoverage.bounds(OUTSIDE) });
+              }
+              inside = REMAINDER;
+            }
+            if (NEXT.length > MAX_PIECES) {
+              return false;
+            }
+          }
+          pieces = NEXT;
+          if (!pieces.length) {
+            break;
+          }
+        }
+        if (pieces.length) {
+          return false;
+        }
+      }
     }
+    return true;
   }
-  return false;
-}
-function gcd(a, b) {
-  let x = a < 0n ? -a : a;
-  let y = b < 0n ? -b : b;
-  while (y) {
-    const REMAINDER = x % y;
-    x = y;
-    y = REMAINDER;
+  static bounds(polygon) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const [NX, NY, DENOMINATOR] of polygon) {
+      const X = Number(NX) / Number(DENOMINATOR), Y = Number(NY) / Number(DENOMINATOR);
+      minX = Math.min(minX, X);
+      minY = Math.min(minY, Y);
+      maxX = Math.max(maxX, X);
+      maxY = Math.max(maxY, Y);
+    }
+    return [minX, minY, maxX, maxY];
   }
-  return x;
-}
-function intersection(a, b, da, db) {
-  const X = da * b[0] - db * a[0], Y = da * b[1] - db * a[1], W = da * b[2] - db * a[2], DIVISOR = gcd(gcd(X, Y), W) * (W < 0n ? -1n : 1n);
-  return [X / DIVISOR, Y / DIVISOR, W / DIVISOR];
-}
-function split(polygon, a, b) {
-  const INSIDE = [], OUTSIDE = [], DX = b[0] - a[0], DY = b[1] - a[1], DISTANCE = (point2) => DX * (point2[1] - a[1] * point2[2]) - DY * (point2[0] - a[0] * point2[2]);
-  let previous = polygon[polygon.length - 1];
-  let previousDistance = DISTANCE(previous);
-  for (const CURRENT of polygon) {
-    const DISTANCE_NOW = DISTANCE(CURRENT);
-    if (previousDistance < 0n && DISTANCE_NOW > 0n || previousDistance > 0n && DISTANCE_NOW < 0n) {
-      const INTERSECTION = intersection(previous, CURRENT, previousDistance, DISTANCE_NOW);
-      INSIDE.push(INTERSECTION);
-      OUTSIDE.push(INTERSECTION);
-    }
-    if (DISTANCE_NOW >= 0n) {
-      INSIDE.push(CURRENT);
-    }
-    if (DISTANCE_NOW <= 0n) {
-      OUTSIDE.push(CURRENT);
-    }
-    previous = CURRENT;
-    previousDistance = DISTANCE_NOW;
+  static overlaps(a, b) {
+    return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
   }
-  return [INSIDE, OUTSIDE];
-}
+  // Float32 authored coordinates are dyadic rationals. A common power-of-two scale makes them integers, and
+  // homogeneous rational points keep every later line intersection exact. No area epsilon can erase a real hole.
+  static exactPoints(vertices) {
+    const WORDS = new Uint32Array(vertices.buffer, vertices.byteOffset, vertices.length);
+    let minExponent = Infinity;
+    let maxExponent = -Infinity;
+    for (let index = 0; index < WORDS.length; index += 11) {
+      for (let axis = 0; axis < 2; axis++) {
+        const WORD = WORDS[index + axis], BIASED = WORD >>> 23 & 255;
+        if (BIASED === 255) {
+          throw new TypeError("Mesh coordinates must be finite");
+        }
+        if (!(WORD & 2147483647)) {
+          continue;
+        }
+        const EXPONENT = BIASED ? BIASED - 150 : -149;
+        minExponent = Math.min(minExponent, EXPONENT);
+        maxExponent = Math.max(maxExponent, EXPONENT);
+      }
+    }
+    if (maxExponent - minExponent > 80) {
+      return null;
+    }
+    const INTEGER = (word) => {
+      if (!(word & 2147483647)) {
+        return 0n;
+      }
+      const BIASED = word >>> 23 & 255, EXPONENT = BIASED ? BIASED - 150 : -149, MANTISSA = word & 8388607 | (BIASED ? 8388608 : 0), VALUE = BigInt(MANTISSA) << BigInt(EXPONENT - minExponent);
+      return word >>> 31 ? -VALUE : VALUE;
+    };
+    const POINTS = [];
+    for (let index = 0; index < WORDS.length; index += 11) {
+      POINTS.push([INTEGER(WORDS[index]), INTEGER(WORDS[index + 1]), 1n]);
+    }
+    return POINTS;
+  }
+  static turn(a, b, c) {
+    return (b[0] * a[2] - a[0] * b[2]) * (c[1] * a[2] - a[1] * c[2]) - (b[1] * a[2] - a[1] * b[2]) * (c[0] * a[2] - a[0] * c[2]);
+  }
+  static hasArea(polygon) {
+    for (let index = 1; index + 1 < polygon.length; index++) {
+      if (_MeshCoverage.turn(polygon[0], polygon[index], polygon[index + 1]) !== 0n) {
+        return true;
+      }
+    }
+    return false;
+  }
+  static gcd(a, b) {
+    let x = a < 0n ? -a : a;
+    let y = b < 0n ? -b : b;
+    while (y) {
+      const REMAINDER = x % y;
+      x = y;
+      y = REMAINDER;
+    }
+    return x;
+  }
+  static intersection(a, b, da, db) {
+    const X = da * b[0] - db * a[0], Y = da * b[1] - db * a[1], W = da * b[2] - db * a[2], DIVISOR = _MeshCoverage.gcd(_MeshCoverage.gcd(X, Y), W) * (W < 0n ? -1n : 1n);
+    return [X / DIVISOR, Y / DIVISOR, W / DIVISOR];
+  }
+  static split(polygon, a, b) {
+    const INSIDE = [], OUTSIDE = [], DX = b[0] - a[0], DY = b[1] - a[1], DISTANCE = (point) => DX * (point[1] - a[1] * point[2]) - DY * (point[0] - a[0] * point[2]);
+    let previous = polygon[polygon.length - 1];
+    let previousDistance = DISTANCE(previous);
+    for (const CURRENT of polygon) {
+      const DISTANCE_NOW = DISTANCE(CURRENT);
+      if (previousDistance < 0n && DISTANCE_NOW > 0n || previousDistance > 0n && DISTANCE_NOW < 0n) {
+        const INTERSECTION = _MeshCoverage.intersection(previous, CURRENT, previousDistance, DISTANCE_NOW);
+        INSIDE.push(INTERSECTION);
+        OUTSIDE.push(INTERSECTION);
+      }
+      if (DISTANCE_NOW >= 0n) {
+        INSIDE.push(CURRENT);
+      }
+      if (DISTANCE_NOW <= 0n) {
+        OUTSIDE.push(CURRENT);
+      }
+      previous = CURRENT;
+      previousDistance = DISTANCE_NOW;
+    }
+    return [INSIDE, OUTSIDE];
+  }
+};
+var HAS_OPAQUE_COVERAGE = MeshCoverage.hasOpaqueCoverage;
+var MAX_EDGE_TESTS = 2e6;
+var MAX_PIECES = 8192;
 
 // modules/rendering/sprite-animation.js
 var EMPTY_OPTIONS4 = Object.freeze({});
-function createSpriteAnimation(context, region, definition) {
-  if (!context?.drawQuads || !context?.device?.textureAtlas) {
-    throw new TypeError("A VectorContext is required");
+function createSpriteAnimation(context, region, definition, ...args) {
+  return new SpriteAnimation().open(context, region, definition, ...args);
+}
+var SpriteAnimation = class {
+  #context;
+  #region;
+  #frames;
+  #frameRects;
+  #clips;
+  #actors;
+  #disposed;
+  open(context, region, definition) {
+    this.#context = context;
+    this.#region = region;
+    if (!this.#context?.drawQuads || !this.#context?.device?.textureAtlas) {
+      throw new TypeError("A VectorContext is required");
+    }
+    if (!this.#region?.atlas?.regions?.has(this.#region) || this.#region.atlas !== this.#context.device.textureAtlas) {
+      throw new TypeError("A live region of the device texture atlas is required");
+    }
+    const ATLAS_WIDTH = this.#region.atlas.width;
+    const ATLAS_HEIGHT = this.#region.atlas.height;
+    const REGION_WIDTH = this.#region.width;
+    const REGION_HEIGHT = this.#region.height;
+    const INPUT_FRAMES = definition?.frames;
+    const INPUT_CLIPS = definition?.clips;
+    const TEXTURE_ORIGIN = definition?.textureOrigin ?? "top-left";
+    if (TEXTURE_ORIGIN !== "top-left" && TEXTURE_ORIGIN !== "bottom-left") {
+      throw new TypeError("textureOrigin must be top-left or bottom-left");
+    }
+    if (!Array.isArray(INPUT_FRAMES) || INPUT_FRAMES.length < 1 || INPUT_FRAMES.length > 4096) {
+      throw new RangeError("Sprite animation requires 1..4096 atlas frames");
+    }
+    if (!INPUT_CLIPS || typeof INPUT_CLIPS !== "object" || Array.isArray(INPUT_CLIPS)) {
+      throw new TypeError("Named sprite clips are required");
+    }
+    this.#frames = [];
+    this.#frameRects = [];
+    for (let index = 0; index < INPUT_FRAMES.length; index++) {
+      const FRAME = INPUT_FRAMES[index];
+      const X = FRAME?.x;
+      const Y = FRAME?.y;
+      const WIDTH = FRAME?.width;
+      const HEIGHT = FRAME?.height;
+      const GUTTER = FRAME?.gutter ?? definition.gutter ?? 0;
+      const SOURCE_WIDTH = FRAME?.sourceWidth ?? definition.sourceWidth ?? WIDTH;
+      const SOURCE_HEIGHT = FRAME?.sourceHeight ?? definition.sourceHeight ?? HEIGHT;
+      const SOURCE_X = FRAME?.sourceX ?? 0;
+      const SOURCE_Y = FRAME?.sourceY ?? 0;
+      const PIVOT_X = FRAME?.pivotX ?? definition.pivotX ?? 0;
+      const PIVOT_Y = FRAME?.pivotY ?? definition.pivotY ?? 0;
+      const DURATION_MS = FRAME?.durationMs;
+      for (const [NAME, VALUE, MINIMUM] of [
+        ["frame x", X, 0],
+        ["frame y", Y, 0],
+        ["frame width", WIDTH, 1],
+        ["frame height", HEIGHT, 1],
+        ["frame gutter", GUTTER, 0],
+        ["source width", SOURCE_WIDTH, 1],
+        ["source height", SOURCE_HEIGHT, 1],
+        ["source x", SOURCE_X, 0],
+        ["source y", SOURCE_Y, 0]
+      ]) {
+        this.#integer(VALUE, NAME, MINIMUM);
+      }
+      if (X - GUTTER < 0 || Y - GUTTER < 0 || X + WIDTH + GUTTER > REGION_WIDTH || Y + HEIGHT + GUTTER > REGION_HEIGHT || SOURCE_X + WIDTH > SOURCE_WIDTH || SOURCE_Y + HEIGHT > SOURCE_HEIGHT) {
+        throw new RangeError("Sprite frame, its gutter, or its trim exceeds its region/source viewport");
+      }
+      if (!Number.isFinite(PIVOT_X) || !Number.isFinite(PIVOT_Y)) {
+        throw new TypeError("Sprite pivot coordinates must be finite");
+      }
+      if (!Number.isFinite(DURATION_MS) || DURATION_MS <= 0 || DURATION_MS > 1e9) {
+        throw new RangeError("Sprite frame durationMs must be positive and at most 1,000,000,000");
+      }
+      const LEFT = SOURCE_X - PIVOT_X;
+      const TOP = SOURCE_Y - PIVOT_Y;
+      const BOTTOM_UP = TEXTURE_ORIGIN === "bottom-left";
+      const U0 = (this.#region.x + X) / ATLAS_WIDTH;
+      const V0 = BOTTOM_UP ? (this.#region.y + REGION_HEIGHT - Y) / ATLAS_HEIGHT : (this.#region.y + Y) / ATLAS_HEIGHT;
+      const V_HEIGHT = (BOTTOM_UP ? -HEIGHT : HEIGHT) / ATLAS_HEIGHT;
+      this.#frameRects.push(
+        Object.freeze({
+          localRect: Float32Array.of(LEFT, TOP, WIDTH, HEIGHT),
+          uvRect: Float32Array.of(U0, V0, WIDTH / ATLAS_WIDTH, V_HEIGHT)
+        })
+      );
+      this.#frames.push(
+        Object.freeze({
+          index,
+          x: X,
+          y: Y,
+          width: WIDTH,
+          height: HEIGHT,
+          sourceX: SOURCE_X,
+          sourceY: SOURCE_Y,
+          sourceWidth: SOURCE_WIDTH,
+          sourceHeight: SOURCE_HEIGHT,
+          pivotX: PIVOT_X,
+          pivotY: PIVOT_Y,
+          gutter: GUTTER,
+          durationMs: DURATION_MS
+        })
+      );
+    }
+    this.#clips = /* @__PURE__ */ new Map();
+    for (const [NAME, INPUT] of Object.entries(INPUT_CLIPS)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(NAME) || !INPUT || typeof INPUT !== "object") {
+        throw new TypeError("Valid named sprite clips are required");
+      }
+      if (!Array.isArray(INPUT.frames) || !INPUT.frames.length || INPUT.frames.length > 4096) {
+        throw new RangeError("A sprite clip must reference 1..4096 frames");
+      }
+      const LOOP = INPUT.loop ?? "loop";
+      if (LOOP !== "loop" && LOOP !== "once") {
+        throw new TypeError("Sprite clip loop must be loop or once");
+      }
+      let durationMs = 0;
+      const ENDS = [];
+      for (const INDEX of INPUT.frames) {
+        this.#integer(INDEX, "clip frame index");
+        if (INDEX >= this.#frames.length) {
+          throw new RangeError("Clip frame index exceeds atlas frame count");
+        }
+        durationMs += this.#frames[INDEX].durationMs;
+        if (!Number.isFinite(durationMs) || durationMs > Number.MAX_SAFE_INTEGER) {
+          throw new RangeError("Sprite clip duration exceeds safe milliseconds");
+        }
+        ENDS.push(durationMs);
+      }
+      this.#clips.set(
+        NAME,
+        Object.freeze({
+          name: NAME,
+          frames: Object.freeze([...INPUT.frames]),
+          ends: Object.freeze(ENDS),
+          loop: LOOP,
+          durationMs
+        })
+      );
+    }
+    if (!this.#clips.size) {
+      throw new TypeError("At least one sprite clip is required");
+    }
+    this.#actors = /* @__PURE__ */ new Set();
+    this.#disposed = false;
+    return Object.freeze({
+      createActor: this.#createActor,
+      stats: this.#stats,
+      dispose: this.#dispose
+    });
   }
-  if (!region?.atlas?.regions?.has(region) || region.atlas !== context.device.textureAtlas) {
-    throw new TypeError("A live region of the device texture atlas is required");
-  }
-  const ATLAS_WIDTH = region.atlas.width;
-  const ATLAS_HEIGHT = region.atlas.height;
-  const REGION_WIDTH = region.width;
-  const REGION_HEIGHT = region.height;
-  const INPUT_FRAMES = definition?.frames;
-  const INPUT_CLIPS = definition?.clips;
-  const TEXTURE_ORIGIN = definition?.textureOrigin ?? "top-left";
-  if (TEXTURE_ORIGIN !== "top-left" && TEXTURE_ORIGIN !== "bottom-left") {
-    throw new TypeError("textureOrigin must be top-left or bottom-left");
-  }
-  if (!Array.isArray(INPUT_FRAMES) || INPUT_FRAMES.length < 1 || INPUT_FRAMES.length > 4096) {
-    throw new RangeError("Sprite animation requires 1..4096 atlas frames");
-  }
-  if (!INPUT_CLIPS || typeof INPUT_CLIPS !== "object" || Array.isArray(INPUT_CLIPS)) {
-    throw new TypeError("Named sprite clips are required");
-  }
-  const FRAMES = [];
-  const FRAME_RECTS = [];
-  const INTEGER = (value, name, minimum = 0) => {
+  #integer(value, name, minimum = 0) {
     if (!Number.isSafeInteger(value) || value < minimum) {
       throw new TypeError(`${name} must be an integer >= ${minimum}`);
     }
-  };
-  for (let index = 0; index < INPUT_FRAMES.length; index++) {
-    const FRAME = INPUT_FRAMES[index];
-    const X = FRAME?.x;
-    const Y = FRAME?.y;
-    const WIDTH = FRAME?.width;
-    const HEIGHT = FRAME?.height;
-    const GUTTER = FRAME?.gutter ?? definition.gutter ?? 0;
-    const SOURCE_WIDTH = FRAME?.sourceWidth ?? definition.sourceWidth ?? WIDTH;
-    const SOURCE_HEIGHT = FRAME?.sourceHeight ?? definition.sourceHeight ?? HEIGHT;
-    const SOURCE_X = FRAME?.sourceX ?? 0;
-    const SOURCE_Y = FRAME?.sourceY ?? 0;
-    const PIVOT_X = FRAME?.pivotX ?? definition.pivotX ?? 0;
-    const PIVOT_Y = FRAME?.pivotY ?? definition.pivotY ?? 0;
-    const DURATION_MS = FRAME?.durationMs;
-    for (const [NAME, VALUE, MINIMUM] of [
-      ["frame x", X, 0],
-      ["frame y", Y, 0],
-      ["frame width", WIDTH, 1],
-      ["frame height", HEIGHT, 1],
-      ["frame gutter", GUTTER, 0],
-      ["source width", SOURCE_WIDTH, 1],
-      ["source height", SOURCE_HEIGHT, 1],
-      ["source x", SOURCE_X, 0],
-      ["source y", SOURCE_Y, 0]
-    ]) {
-      INTEGER(VALUE, NAME, MINIMUM);
-    }
-    if (X - GUTTER < 0 || Y - GUTTER < 0 || X + WIDTH + GUTTER > REGION_WIDTH || Y + HEIGHT + GUTTER > REGION_HEIGHT || SOURCE_X + WIDTH > SOURCE_WIDTH || SOURCE_Y + HEIGHT > SOURCE_HEIGHT) {
-      throw new RangeError("Sprite frame, its gutter, or its trim exceeds its region/source viewport");
-    }
-    if (!Number.isFinite(PIVOT_X) || !Number.isFinite(PIVOT_Y)) {
-      throw new TypeError("Sprite pivot coordinates must be finite");
-    }
-    if (!Number.isFinite(DURATION_MS) || DURATION_MS <= 0 || DURATION_MS > 1e9) {
-      throw new RangeError("Sprite frame durationMs must be positive and at most 1,000,000,000");
-    }
-    const LEFT = SOURCE_X - PIVOT_X;
-    const TOP = SOURCE_Y - PIVOT_Y;
-    const BOTTOM_UP = TEXTURE_ORIGIN === "bottom-left";
-    const U0 = (region.x + X) / ATLAS_WIDTH;
-    const V0 = BOTTOM_UP ? (region.y + REGION_HEIGHT - Y) / ATLAS_HEIGHT : (region.y + Y) / ATLAS_HEIGHT;
-    const V_HEIGHT = (BOTTOM_UP ? -HEIGHT : HEIGHT) / ATLAS_HEIGHT;
-    FRAME_RECTS.push(
-      Object.freeze({
-        localRect: Float32Array.of(LEFT, TOP, WIDTH, HEIGHT),
-        uvRect: Float32Array.of(U0, V0, WIDTH / ATLAS_WIDTH, V_HEIGHT)
-      })
-    );
-    FRAMES.push(
-      Object.freeze({
-        index,
-        x: X,
-        y: Y,
-        width: WIDTH,
-        height: HEIGHT,
-        sourceX: SOURCE_X,
-        sourceY: SOURCE_Y,
-        sourceWidth: SOURCE_WIDTH,
-        sourceHeight: SOURCE_HEIGHT,
-        pivotX: PIVOT_X,
-        pivotY: PIVOT_Y,
-        gutter: GUTTER,
-        durationMs: DURATION_MS
-      })
-    );
   }
-  const CLIPS = /* @__PURE__ */ new Map();
-  for (const [NAME, INPUT] of Object.entries(INPUT_CLIPS)) {
-    if (!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(NAME) || !INPUT || typeof INPUT !== "object") {
-      throw new TypeError("Valid named sprite clips are required");
-    }
-    if (!Array.isArray(INPUT.frames) || !INPUT.frames.length || INPUT.frames.length > 4096) {
-      throw new RangeError("A sprite clip must reference 1..4096 frames");
-    }
-    const LOOP = INPUT.loop ?? "loop";
-    if (LOOP !== "loop" && LOOP !== "once") {
-      throw new TypeError("Sprite clip loop must be loop or once");
-    }
-    let durationMs = 0;
-    const ENDS = [];
-    for (const INDEX of INPUT.frames) {
-      INTEGER(INDEX, "clip frame index");
-      if (INDEX >= FRAMES.length) {
-        throw new RangeError("Clip frame index exceeds atlas frame count");
-      }
-      durationMs += FRAMES[INDEX].durationMs;
-      if (!Number.isFinite(durationMs) || durationMs > Number.MAX_SAFE_INTEGER) {
-        throw new RangeError("Sprite clip duration exceeds safe milliseconds");
-      }
-      ENDS.push(durationMs);
-    }
-    CLIPS.set(
-      NAME,
-      Object.freeze({
-        name: NAME,
-        frames: Object.freeze([...INPUT.frames]),
-        ends: Object.freeze(ENDS),
-        loop: LOOP,
-        durationMs
-      })
-    );
-  }
-  if (!CLIPS.size) {
-    throw new TypeError("At least one sprite clip is required");
-  }
-  const ACTORS = /* @__PURE__ */ new Set();
-  let disposed = false;
-  const READY = () => {
-    if (disposed) {
+  #ready() {
+    if (this.#disposed) {
       throw new Error("Sprite animation disposed");
     }
-  };
-  const GET_CLIP = (name) => {
-    const CLIP = CLIPS.get(name);
+  }
+  #getClip(name) {
+    const CLIP = this.#clips.get(name);
     if (!CLIP) {
       throw new TypeError("Known sprite clip required");
     }
     return CLIP;
-  };
-  const CLOCK = (value) => {
+  }
+  #clock(value) {
     if (!Number.isFinite(value)) {
       throw new TypeError("Finite absolute timeMs required");
     }
-  };
-  return Object.freeze({
-    createActor({ clip = CLIPS.keys().next().value, startedAtMs = 0, rate = 1 } = {}) {
-      READY();
-      CLOCK(startedAtMs);
-      if (!Number.isFinite(rate) || rate <= 0 || rate > 1e3) {
-        throw new RangeError("Sprite playback rate must be in (0,1000]");
-      }
-      let selectedClip = GET_CLIP(clip);
-      let anchorMs = startedAtMs;
-      let offsetMs = 0;
-      let playbackRate = rate;
-      let paused = false;
-      let actorDisposed = false;
-      const ACTOR_READY = () => {
-        READY();
-        if (actorDisposed) {
-          throw new Error("Sprite actor disposed");
-        }
-      };
-      const ELAPSED = (timeMs) => {
-        ACTOR_READY();
-        CLOCK(timeMs);
-        const VALUE = Math.max(0, offsetMs + (paused ? 0 : (timeMs - anchorMs) * playbackRate));
-        if (!Number.isFinite(VALUE)) {
-          throw new RangeError("Sprite elapsed time exceeds finite milliseconds");
-        }
-        return VALUE;
-      };
-      const DRAW_SAMPLE = { clip: "", frameIndex: 0, frame: null, elapsedMs: 0, finished: false };
-      const DRAW_QUADS = {
-        uvRects: null,
-        localRects: null,
-        layer: region.layer,
-        filter: region.filter,
-        matrix: void 0,
-        color: void 0,
-        alpha: void 0,
-        whiteFlash: void 0,
-        forceColor: void 0,
-        depthWriteAlphaThreshold: void 0,
-        parts: void 0,
-        pose: void 0
-      };
-      const ACTOR = Object.freeze({
-        /**
-         * Writes the frame shown at absolute `timeMs` into `out` (clip, frameIndex, frame, elapsedMs,
-         * finished) and returns `out`.
-         */
-        sampleInto(timeMs, out) {
-          if (!out || typeof out !== "object") {
-            throw new TypeError("A sample record to write is required");
-          }
-          const ELAPSED_MS = ELAPSED(timeMs);
-          const TIME = selectedClip.loop === "loop" ? ELAPSED_MS % selectedClip.durationMs : Math.min(ELAPSED_MS, selectedClip.durationMs);
-          let slot = 0;
-          while (slot < selectedClip.ends.length - 1 && TIME >= selectedClip.ends[slot]) {
-            slot++;
-          }
-          const FRAME_INDEX = selectedClip.frames[slot];
-          out.clip = selectedClip.name;
-          out.frameIndex = FRAME_INDEX;
-          out.frame = FRAMES[FRAME_INDEX];
-          out.elapsedMs = ELAPSED_MS;
-          out.finished = selectedClip.loop === "once" && ELAPSED_MS >= selectedClip.durationMs;
-          return out;
-        },
-        /**
-         * options: timeMs, matrix (composed with the context transform), color, alpha, whiteFlash, forceColor,
-         * depthWriteAlphaThreshold, parts, pose. Returns this actor's draw sample record, rewritten by the next draw().
-         */
-        draw(options = EMPTY_OPTIONS4) {
-          const SAMPLE = this.sampleInto(options.timeMs, DRAW_SAMPLE);
-          ACTOR_READY();
-          const RECTS = FRAME_RECTS[SAMPLE.frameIndex];
-          DRAW_QUADS.uvRects = RECTS.uvRect;
-          DRAW_QUADS.localRects = RECTS.localRect;
-          DRAW_QUADS.matrix = options.matrix;
-          DRAW_QUADS.color = options.color;
-          DRAW_QUADS.alpha = options.alpha;
-          DRAW_QUADS.whiteFlash = options.whiteFlash;
-          DRAW_QUADS.forceColor = options.forceColor;
-          DRAW_QUADS.depthWriteAlphaThreshold = options.depthWriteAlphaThreshold;
-          DRAW_QUADS.parts = options.parts;
-          DRAW_QUADS.pose = options.pose;
-          try {
-            context.drawQuads(DRAW_QUADS);
-          } finally {
-            DRAW_QUADS.matrix = DRAW_QUADS.color = DRAW_QUADS.parts = DRAW_QUADS.pose = void 0;
-          }
-          return SAMPLE;
-        },
-        seek(elapsedMs, timeMs) {
-          ACTOR_READY();
-          CLOCK(elapsedMs);
-          CLOCK(timeMs);
-          if (elapsedMs < 0) {
-            throw new RangeError("Sprite seek elapsedMs must be nonnegative");
-          }
-          offsetMs = elapsedMs;
-          anchorMs = timeMs;
-          return this;
-        },
-        setPaused(value, timeMs) {
-          ACTOR_READY();
-          if (typeof value !== "boolean") {
-            throw new TypeError("Sprite paused state must be boolean");
-          }
-          const CURRENT = ELAPSED(timeMs);
-          offsetMs = CURRENT;
-          anchorMs = timeMs;
-          paused = value;
-          return this;
-        },
-        setRate(value, timeMs) {
-          ACTOR_READY();
-          if (!Number.isFinite(value) || value <= 0 || value > 1e3) {
-            throw new RangeError("Sprite playback rate must be in (0,1000]");
-          }
-          const CURRENT = ELAPSED(timeMs);
-          offsetMs = CURRENT;
-          anchorMs = timeMs;
-          playbackRate = value;
-          return this;
-        },
-        setClip(name, timeMs) {
-          ACTOR_READY();
-          CLOCK(timeMs);
-          selectedClip = GET_CLIP(name);
-          offsetMs = 0;
-          anchorMs = timeMs;
-          return this;
-        },
-        dispose() {
-          if (actorDisposed) {
-            return false;
-          }
-          actorDisposed = true;
-          ACTORS.delete(ACTOR);
-          return true;
-        }
-      });
-      ACTORS.add(ACTOR);
-      return ACTOR;
-    },
-    stats() {
-      return Object.freeze({
-        frameCount: FRAMES.length,
-        clipCount: CLIPS.size,
-        actorCount: ACTORS.size,
-        retainedBytes: 0,
-        textureOwned: false
-      });
-    },
-    dispose() {
-      if (disposed) {
-        return false;
-      }
-      disposed = true;
-      ACTORS.clear();
-      return true;
+  }
+  #createActor = ({ clip = this.#clips.keys().next().value, startedAtMs = 0, rate = 1 } = {}) => {
+    const OWNER = this;
+    this.#ready();
+    this.#clock(startedAtMs);
+    if (!Number.isFinite(rate) || rate <= 0 || rate > 1e3) {
+      throw new RangeError("Sprite playback rate must be in (0,1000]");
     }
-  });
-}
+    let selectedClip = this.#getClip(clip);
+    let anchorMs = startedAtMs;
+    let offsetMs = 0;
+    let playbackRate = rate;
+    let paused = false;
+    let actorDisposed = false;
+    const ACTOR_READY = () => {
+      this.#ready();
+      if (actorDisposed) {
+        throw new Error("Sprite actor disposed");
+      }
+    };
+    const ELAPSED = (timeMs) => {
+      ACTOR_READY();
+      this.#clock(timeMs);
+      const VALUE = Math.max(0, offsetMs + (paused ? 0 : (timeMs - anchorMs) * playbackRate));
+      if (!Number.isFinite(VALUE)) {
+        throw new RangeError("Sprite elapsed time exceeds finite milliseconds");
+      }
+      return VALUE;
+    };
+    const DRAW_SAMPLE = { clip: "", frameIndex: 0, frame: null, elapsedMs: 0, finished: false };
+    const DRAW_QUADS = {
+      uvRects: null,
+      localRects: null,
+      layer: this.#region.layer,
+      filter: this.#region.filter,
+      matrix: void 0,
+      color: void 0,
+      alpha: void 0,
+      whiteFlash: void 0,
+      forceColor: void 0,
+      depthWriteAlphaThreshold: void 0,
+      parts: void 0,
+      pose: void 0
+    };
+    const ACTOR = Object.freeze({
+      /**
+       * Writes the frame shown at absolute `timeMs` into `out` (clip, frameIndex, frame, elapsedMs,
+       * finished) and returns `out`.
+       */
+      sampleInto(timeMs, out) {
+        if (!out || typeof out !== "object") {
+          throw new TypeError("A sample record to write is required");
+        }
+        const ELAPSED_MS = ELAPSED(timeMs);
+        const TIME = selectedClip.loop === "loop" ? ELAPSED_MS % selectedClip.durationMs : Math.min(ELAPSED_MS, selectedClip.durationMs);
+        let slot = 0;
+        while (slot < selectedClip.ends.length - 1 && TIME >= selectedClip.ends[slot]) {
+          slot++;
+        }
+        const FRAME_INDEX = selectedClip.frames[slot];
+        out.clip = selectedClip.name;
+        out.frameIndex = FRAME_INDEX;
+        out.frame = OWNER.#frames[FRAME_INDEX];
+        out.elapsedMs = ELAPSED_MS;
+        out.finished = selectedClip.loop === "once" && ELAPSED_MS >= selectedClip.durationMs;
+        return out;
+      },
+      /**
+       * options: timeMs, matrix (composed with the context transform), color, alpha, whiteFlash, forceColor,
+       * depthWriteAlphaThreshold, parts, pose. Returns this actor's draw sample record, rewritten by the next draw().
+       */
+      draw(options = EMPTY_OPTIONS4) {
+        const SAMPLE = this.sampleInto(options.timeMs, DRAW_SAMPLE);
+        ACTOR_READY();
+        const RECTS = OWNER.#frameRects[SAMPLE.frameIndex];
+        DRAW_QUADS.uvRects = RECTS.uvRect;
+        DRAW_QUADS.localRects = RECTS.localRect;
+        DRAW_QUADS.matrix = options.matrix;
+        DRAW_QUADS.color = options.color;
+        DRAW_QUADS.alpha = options.alpha;
+        DRAW_QUADS.whiteFlash = options.whiteFlash;
+        DRAW_QUADS.forceColor = options.forceColor;
+        DRAW_QUADS.depthWriteAlphaThreshold = options.depthWriteAlphaThreshold;
+        DRAW_QUADS.parts = options.parts;
+        DRAW_QUADS.pose = options.pose;
+        try {
+          OWNER.#context.drawQuads(DRAW_QUADS);
+        } finally {
+          DRAW_QUADS.matrix = DRAW_QUADS.color = DRAW_QUADS.parts = DRAW_QUADS.pose = void 0;
+        }
+        return SAMPLE;
+      },
+      seek(elapsedMs, timeMs) {
+        ACTOR_READY();
+        OWNER.#clock(elapsedMs);
+        OWNER.#clock(timeMs);
+        if (elapsedMs < 0) {
+          throw new RangeError("Sprite seek elapsedMs must be nonnegative");
+        }
+        offsetMs = elapsedMs;
+        anchorMs = timeMs;
+        return this;
+      },
+      setPaused(value, timeMs) {
+        ACTOR_READY();
+        if (typeof value !== "boolean") {
+          throw new TypeError("Sprite paused state must be boolean");
+        }
+        const CURRENT = ELAPSED(timeMs);
+        offsetMs = CURRENT;
+        anchorMs = timeMs;
+        paused = value;
+        return this;
+      },
+      setRate(value, timeMs) {
+        ACTOR_READY();
+        if (!Number.isFinite(value) || value <= 0 || value > 1e3) {
+          throw new RangeError("Sprite playback rate must be in (0,1000]");
+        }
+        const CURRENT = ELAPSED(timeMs);
+        offsetMs = CURRENT;
+        anchorMs = timeMs;
+        playbackRate = value;
+        return this;
+      },
+      setClip(name, timeMs) {
+        ACTOR_READY();
+        OWNER.#clock(timeMs);
+        selectedClip = OWNER.#getClip(name);
+        offsetMs = 0;
+        anchorMs = timeMs;
+        return this;
+      },
+      dispose() {
+        if (actorDisposed) {
+          return false;
+        }
+        actorDisposed = true;
+        OWNER.#actors.delete(ACTOR);
+        return true;
+      }
+    });
+    this.#actors.add(ACTOR);
+    return ACTOR;
+  };
+  #stats = () => {
+    return Object.freeze({
+      frameCount: this.#frames.length,
+      clipCount: this.#clips.size,
+      actorCount: this.#actors.size,
+      retainedBytes: 0,
+      textureOwned: false
+    });
+  };
+  #dispose = () => {
+    if (this.#disposed) {
+      return false;
+    }
+    this.#disposed = true;
+    this.#actors.clear();
+    return true;
+  };
+};
 
 // modules/rendering/pose-channels.js
+var PoseChannels = class _PoseChannels {
+  static requireFinite(value, label) {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${label} must be finite`);
+    }
+    return value;
+  }
+  static fitsFloat32(value) {
+    return Number.isFinite(Math.fround(value));
+  }
+  static requirePartIndex(program, partIndex) {
+    if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex >= program.partCount) {
+      throw new RangeError(`Invalid vector part index: ${partIndex}`);
+    }
+  }
+  static requireClip(program, clipName) {
+    const CLIP = program.clips[clipName];
+    if (!CLIP) {
+      throw new TypeError(`Unknown vector clip: ${clipName}`);
+    }
+    if (!CLIP.supported) {
+      throw new Error(`Vector clip ${clipName} requires CPU timeline fallback: ${CLIP.reason}`);
+    }
+    return CLIP;
+  }
+  static localTime(clip, elapsedMs) {
+    const ELAPSED = _PoseChannels.requireFinite(elapsedMs, "elapsedMs");
+    if (clip.loop === "once") {
+      return Math.min(clip.durationMs, Math.max(0, ELAPSED));
+    }
+    if (clip.loop === "repeat") {
+      return (ELAPSED % clip.durationMs + clip.durationMs) % clip.durationMs;
+    }
+    const CYCLE = clip.durationMs * 2;
+    const POINT = (ELAPSED % CYCLE + CYCLE) % CYCLE;
+    return POINT <= clip.durationMs ? POINT : CYCLE - POINT;
+  }
+  static easedAmount(code, fraction) {
+    if (code === 1) {
+      return fraction < 0.5 ? (1 - Math.cos(fraction * 2 * (Math.PI / 2))) / 2 : 1 - (1 - Math.cos((fraction * -2 + 2) * (Math.PI / 2))) / 2;
+    }
+    if (code === 2) {
+      return 1 - (1 - fraction) * (1 - fraction);
+    }
+    return fraction;
+  }
+  static channelValue(data, headerTexel, timeMs) {
+    const HEADER = headerTexel * 4;
+    const FIRST = data[HEADER];
+    const COUNT = data[HEADER + 1];
+    let value = data[HEADER + 2];
+    for (let segment = 0; segment < COUNT; segment++) {
+      const OFFSET = (FIRST + segment * 2) * 4;
+      const START = data[OFFSET + 2];
+      const END = data[OFFSET + 3];
+      if (timeMs < START) {
+        break;
+      }
+      if (timeMs < END) {
+        const FRACTION = (timeMs - START) / (END - START);
+        return data[OFFSET] + (data[OFFSET + 1] - data[OFFSET]) * _PoseChannels.easedAmount(data[OFFSET + 4], FRACTION);
+      }
+      value = data[OFFSET + 1];
+    }
+    return value;
+  }
+  /** Compile authored part and clip metadata into RGBA pose texels, independently of any artwork format. */
+  static compilePoseChannels(metadata) {
+    if (!metadata || !Array.isArray(metadata.parts) || !metadata.parts.length || metadata.parts.length > 16 || !metadata.clips || typeof metadata.clips !== "object" || Array.isArray(metadata.clips) || !Object.keys(metadata.clips).length) {
+      throw new TypeError("Vector pose metadata requires parts and clips");
+    }
+    const PARTS = metadata.parts;
+    const PART_COUNT = PARTS.length;
+    const INDICES = /* @__PURE__ */ new Map();
+    for (let index = 0; index < PART_COUNT; index++) {
+      const PART = PARTS[index];
+      if (typeof PART?.id !== "string" || INDICES.has(PART.id) || !Array.isArray(PART.pivot) || PART.pivot.length !== 2) {
+        throw new TypeError(`Invalid vector part at index ${index}`);
+      }
+      _PoseChannels.requireFinite(PART.pivot[0], `part ${PART.id} pivot x`);
+      _PoseChannels.requireFinite(PART.pivot[1], `part ${PART.id} pivot y`);
+      if (!_PoseChannels.fitsFloat32(PART.pivot[0]) || !_PoseChannels.fitsFloat32(PART.pivot[1])) {
+        throw new RangeError(`Part ${PART.id} pivot exceeds Float32 range`);
+      }
+      INDICES.set(PART.id, index);
+    }
+    const DATA = [];
+    for (const PART of PARTS) {
+      if (PART.parent !== null && !INDICES.has(PART.parent)) {
+        throw new TypeError(`Unknown vector part parent: ${PART.parent}`);
+      }
+      DATA.push(PART.pivot[0], PART.pivot[1], PART.parent === null ? -1 : INDICES.get(PART.parent), 0);
+    }
+    for (let index = 0; index < PART_COUNT; index++) {
+      const SEEN = /* @__PURE__ */ new Set([index]);
+      let parent = DATA[index * 4 + 2];
+      while (parent !== -1) {
+        if (SEEN.has(parent)) {
+          throw new TypeError(`Vector part hierarchy contains a cycle: ${PARTS[index].id}`);
+        }
+        SEEN.add(parent);
+        parent = DATA[parent * 4 + 2];
+      }
+    }
+    const CLIPS = /* @__PURE__ */ Object.create(null);
+    let maxSegments = 0;
+    for (const [NAME, CLIP] of Object.entries(metadata.clips)) {
+      if (!CLIP || !Array.isArray(CLIP.keyframes) || CLIP.keyframes.length < 2) {
+        throw new TypeError(`Clip ${NAME} requires at least two keyframes`);
+      }
+      const DURATION = _PoseChannels.requireFinite(CLIP.durationMs, `clip ${NAME} durationMs`);
+      if (DURATION <= 0 || !["once", "repeat", "alternate"].includes(CLIP.loop)) {
+        throw new TypeError(`Invalid clip duration or loop: ${NAME}`);
+      }
+      const FRAMES = CLIP.keyframes;
+      let previousTime = -Infinity;
+      for (const FRAME of FRAMES) {
+        const TIME = _PoseChannels.requireFinite(FRAME?.timeMs, `clip ${NAME} keyframe timeMs`);
+        if (TIME <= previousTime || !FRAME.parts || typeof FRAME.parts !== "object" || Array.isArray(FRAME.parts)) {
+          throw new TypeError(`Invalid clip keyframe: ${NAME}`);
+        }
+        for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+          if (!INDICES.has(PART_ID) || !POSE || typeof POSE !== "object" || Array.isArray(POSE)) {
+            throw new TypeError(`Invalid clip part pose: ${NAME}/${PART_ID}`);
+          }
+          if (!Object.keys(POSE).length) {
+            throw new TypeError(`Empty clip part pose: ${NAME}/${PART_ID}`);
+          }
+          for (const [FIELD, VALUE] of Object.entries(POSE)) {
+            if (!FIELDS.includes(FIELD)) {
+              throw new TypeError(`Unknown clip pose field: ${NAME}/${PART_ID}/${FIELD}`);
+            }
+            _PoseChannels.requireFinite(VALUE, `clip ${NAME}/${PART_ID}/${FIELD}`);
+            if (FIELD === "opacity" && (VALUE < 0 || VALUE > 1)) {
+              throw new RangeError(`Clip part opacity must be in [0,1]: ${NAME}/${PART_ID}`);
+            }
+          }
+        }
+        previousTime = TIME;
+      }
+      if (FRAMES[0].timeMs !== 0 || previousTime !== DURATION) {
+        throw new RangeError(`Clip ${NAME} keyframes must span 0..durationMs`);
+      }
+      const CHANNELS = Array.from({ length: PART_COUNT * FIELDS.length }, (_, channelIndex) => ({
+        initial: FRAMES[0].parts[PARTS[Math.floor(channelIndex / FIELDS.length)].id]?.[FIELDS[channelIndex % FIELDS.length]] ?? DEFAULTS[channelIndex % FIELDS.length],
+        segments: []
+      }));
+      let reason = null;
+      if (!_PoseChannels.fitsFloat32(DURATION)) {
+        reason = "durationMs exceeds Float32 range";
+      }
+      for (let frameIndex = 1; frameIndex < FRAMES.length; frameIndex++) {
+        const FRAME = FRAMES[frameIndex];
+        const START = FRAMES[frameIndex - 1].timeMs;
+        const CODE = EASE_CODES[FRAME.easing ?? CLIP.easing ?? "linear"];
+        for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
+          const PART_INDEX = INDICES.get(PART_ID);
+          for (const [FIELD, TARGET] of Object.entries(POSE)) {
+            const CHANNEL = CHANNELS[PART_INDEX * FIELDS.length + FIELDS.indexOf(FIELD)];
+            if (CODE === void 0 && reason === null) {
+              reason = `unsupported easing ${String(FRAME.easing)} at keyframe ${frameIndex}`;
+            }
+            if (CHANNEL.segments.length >= MAX_SEGMENTS && reason === null) {
+              reason = `channel ${PART_ID}.${FIELD} exceeds ${MAX_SEGMENTS} segments`;
+            }
+            const FROM = CHANNEL.segments.length ? CHANNEL.segments.at(-1)[1] : CHANNEL.initial;
+            CHANNEL.segments.push([FROM, TARGET, START, FRAME.timeMs, CODE]);
+          }
+        }
+      }
+      if (reason === null) {
+        for (const CHANNEL of CHANNELS) {
+          if (!_PoseChannels.fitsFloat32(CHANNEL.initial)) {
+            reason = "initial pose value exceeds Float32 range";
+            break;
+          }
+          for (const [FROM, TARGET, START, END] of CHANNEL.segments) {
+            if (![FROM, TARGET, START, END].every(_PoseChannels.fitsFloat32)) {
+              reason = "pose value or keyframe time exceeds Float32 range";
+              break;
+            }
+            if (Math.fround(END) <= Math.fround(START)) {
+              reason = "keyframe interval collapses at Float32 precision";
+              break;
+            }
+          }
+          if (reason !== null) {
+            break;
+          }
+        }
+      }
+      if (reason !== null) {
+        CLIPS[NAME] = { supported: false, reason, durationMs: DURATION, loop: CLIP.loop, headerBase: -1 };
+        continue;
+      }
+      const HEADER_BASE = DATA.length / 4;
+      const SEGMENT_BASE = HEADER_BASE + PART_COUNT * FIELDS.length;
+      let nextSegment = SEGMENT_BASE;
+      for (const CHANNEL of CHANNELS) {
+        DATA.push(nextSegment, CHANNEL.segments.length, CHANNEL.initial, 0);
+        nextSegment += CHANNEL.segments.length * 2;
+        maxSegments = Math.max(maxSegments, CHANNEL.segments.length);
+      }
+      for (const CHANNEL of CHANNELS) {
+        for (const [FROM, TARGET, START, END, CODE] of CHANNEL.segments) {
+          DATA.push(FROM, TARGET, START, END, CODE, 0, 0, 0);
+        }
+      }
+      CLIPS[NAME] = {
+        supported: true,
+        reason: null,
+        durationMs: DURATION,
+        loop: CLIP.loop,
+        headerBase: HEADER_BASE
+      };
+    }
+    return {
+      partCount: PART_COUNT,
+      partIds: PARTS.map((part) => part.id),
+      data: Float32Array.from(DATA),
+      cpuData: Float64Array.from(DATA),
+      clips: CLIPS,
+      maxSegments
+    };
+  }
+  /** Sample one part's authored local pose; elapsedMs is relative to the clip start. */
+  static samplePoseChannels(program, clipName, elapsedMs, partIndex) {
+    _PoseChannels.requirePartIndex(program, partIndex);
+    const CLIP = _PoseChannels.requireClip(program, clipName);
+    const TIME = _PoseChannels.localTime(CLIP, elapsedMs);
+    const HEADER = CLIP.headerBase + partIndex * FIELDS.length;
+    return Object.fromEntries(
+      FIELDS.map((field, index) => [field, _PoseChannels.channelValue(program.cpuData, HEADER + index, TIME)])
+    );
+  }
+  /** Resolve only the requested part and its ancestors, including caller-owned base pose values. */
+  static samplePartTransform(program, clipName, elapsedMs, partIndex, basePoses) {
+    _PoseChannels.requirePartIndex(program, partIndex);
+    const DATA = program.cpuData;
+    const CHAIN = [];
+    let index = partIndex;
+    while (index !== -1) {
+      CHAIN.push(index);
+      index = DATA[index * 4 + 2];
+    }
+    let matrix = [1, 0, 0, 1, 0, 0];
+    let opacity = 1;
+    for (let chainIndex = CHAIN.length - 1; chainIndex >= 0; chainIndex--) {
+      const PART_INDEX = CHAIN[chainIndex];
+      const AUTHORED = _PoseChannels.samplePoseChannels(program, clipName, elapsedMs, PART_INDEX);
+      const BASE = basePoses?.[PART_INDEX];
+      const X = (BASE?.x ?? 0) + AUTHORED.x;
+      const Y = (BASE?.y ?? 0) + AUTHORED.y;
+      const ROTATION = (BASE?.rotation ?? 0) + AUTHORED.rotation;
+      const SCALE_X = (BASE?.scaleX ?? 1) * AUTHORED.scaleX;
+      const SCALE_Y = (BASE?.scaleY ?? 1) * AUTHORED.scaleY;
+      const PX = DATA[PART_INDEX * 4];
+      const PY = DATA[PART_INDEX * 4 + 1];
+      const COSINE = Math.cos(ROTATION);
+      const SINE = Math.sin(ROTATION);
+      const A = COSINE * SCALE_X;
+      const B = SINE * SCALE_X;
+      const C = -SINE * SCALE_Y;
+      const D = COSINE * SCALE_Y;
+      const E = PX + X - A * PX - C * PY;
+      const F = PY + Y - B * PX - D * PY;
+      matrix = [
+        matrix[0] * A + matrix[2] * B,
+        matrix[1] * A + matrix[3] * B,
+        matrix[0] * C + matrix[2] * D,
+        matrix[1] * C + matrix[3] * D,
+        matrix[0] * E + matrix[2] * F + matrix[4],
+        matrix[1] * E + matrix[3] * F + matrix[5]
+      ];
+      opacity *= (BASE?.opacity ?? 1) * AUTHORED.opacity;
+    }
+    return { transform: matrix, opacity };
+  }
+};
+var COMPILE_POSE_CHANNELS = PoseChannels.compilePoseChannels;
+var SAMPLE_POSE_CHANNELS = PoseChannels.samplePoseChannels;
+var SAMPLE_PART_TRANSFORM = PoseChannels.samplePartTransform;
 var FIELDS = Object.freeze(["x", "y", "rotation", "scaleX", "scaleY", "opacity"]);
 var DEFAULTS = Object.freeze([0, 0, 0, 1, 1, 1]);
 var EASE_CODES = Object.freeze({ linear: 0, inOutSine: 1, outQuad: 2 });
 var MAX_SEGMENTS = 64;
-function requireFinite(value, label) {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`${label} must be finite`);
-  }
-  return value;
-}
-function fitsFloat32(value) {
-  return Number.isFinite(Math.fround(value));
-}
-function compilePoseChannels(metadata) {
-  if (!metadata || !Array.isArray(metadata.parts) || !metadata.parts.length || metadata.parts.length > 16 || !metadata.clips || typeof metadata.clips !== "object" || Array.isArray(metadata.clips) || !Object.keys(metadata.clips).length) {
-    throw new TypeError("Vector pose metadata requires parts and clips");
-  }
-  const PARTS = metadata.parts;
-  const PART_COUNT = PARTS.length;
-  const INDICES = /* @__PURE__ */ new Map();
-  for (let index = 0; index < PART_COUNT; index++) {
-    const PART = PARTS[index];
-    if (typeof PART?.id !== "string" || INDICES.has(PART.id) || !Array.isArray(PART.pivot) || PART.pivot.length !== 2) {
-      throw new TypeError(`Invalid vector part at index ${index}`);
-    }
-    requireFinite(PART.pivot[0], `part ${PART.id} pivot x`);
-    requireFinite(PART.pivot[1], `part ${PART.id} pivot y`);
-    if (!fitsFloat32(PART.pivot[0]) || !fitsFloat32(PART.pivot[1])) {
-      throw new RangeError(`Part ${PART.id} pivot exceeds Float32 range`);
-    }
-    INDICES.set(PART.id, index);
-  }
-  const DATA = [];
-  for (const PART of PARTS) {
-    if (PART.parent !== null && !INDICES.has(PART.parent)) {
-      throw new TypeError(`Unknown vector part parent: ${PART.parent}`);
-    }
-    DATA.push(PART.pivot[0], PART.pivot[1], PART.parent === null ? -1 : INDICES.get(PART.parent), 0);
-  }
-  for (let index = 0; index < PART_COUNT; index++) {
-    const SEEN = /* @__PURE__ */ new Set([index]);
-    let parent = DATA[index * 4 + 2];
-    while (parent !== -1) {
-      if (SEEN.has(parent)) {
-        throw new TypeError(`Vector part hierarchy contains a cycle: ${PARTS[index].id}`);
-      }
-      SEEN.add(parent);
-      parent = DATA[parent * 4 + 2];
-    }
-  }
-  const CLIPS = /* @__PURE__ */ Object.create(null);
-  let maxSegments = 0;
-  for (const [NAME, CLIP] of Object.entries(metadata.clips)) {
-    if (!CLIP || !Array.isArray(CLIP.keyframes) || CLIP.keyframes.length < 2) {
-      throw new TypeError(`Clip ${NAME} requires at least two keyframes`);
-    }
-    const DURATION = requireFinite(CLIP.durationMs, `clip ${NAME} durationMs`);
-    if (DURATION <= 0 || !["once", "repeat", "alternate"].includes(CLIP.loop)) {
-      throw new TypeError(`Invalid clip duration or loop: ${NAME}`);
-    }
-    const FRAMES = CLIP.keyframes;
-    let previousTime = -Infinity;
-    for (const FRAME of FRAMES) {
-      const TIME = requireFinite(FRAME?.timeMs, `clip ${NAME} keyframe timeMs`);
-      if (TIME <= previousTime || !FRAME.parts || typeof FRAME.parts !== "object" || Array.isArray(FRAME.parts)) {
-        throw new TypeError(`Invalid clip keyframe: ${NAME}`);
-      }
-      for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
-        if (!INDICES.has(PART_ID) || !POSE || typeof POSE !== "object" || Array.isArray(POSE)) {
-          throw new TypeError(`Invalid clip part pose: ${NAME}/${PART_ID}`);
-        }
-        if (!Object.keys(POSE).length) {
-          throw new TypeError(`Empty clip part pose: ${NAME}/${PART_ID}`);
-        }
-        for (const [FIELD, VALUE] of Object.entries(POSE)) {
-          if (!FIELDS.includes(FIELD)) {
-            throw new TypeError(`Unknown clip pose field: ${NAME}/${PART_ID}/${FIELD}`);
-          }
-          requireFinite(VALUE, `clip ${NAME}/${PART_ID}/${FIELD}`);
-          if (FIELD === "opacity" && (VALUE < 0 || VALUE > 1)) {
-            throw new RangeError(`Clip part opacity must be in [0,1]: ${NAME}/${PART_ID}`);
-          }
-        }
-      }
-      previousTime = TIME;
-    }
-    if (FRAMES[0].timeMs !== 0 || previousTime !== DURATION) {
-      throw new RangeError(`Clip ${NAME} keyframes must span 0..durationMs`);
-    }
-    const CHANNELS = Array.from({ length: PART_COUNT * FIELDS.length }, (_, channelIndex) => ({
-      initial: FRAMES[0].parts[PARTS[Math.floor(channelIndex / FIELDS.length)].id]?.[FIELDS[channelIndex % FIELDS.length]] ?? DEFAULTS[channelIndex % FIELDS.length],
-      segments: []
-    }));
-    let reason = null;
-    if (!fitsFloat32(DURATION)) {
-      reason = "durationMs exceeds Float32 range";
-    }
-    for (let frameIndex = 1; frameIndex < FRAMES.length; frameIndex++) {
-      const FRAME = FRAMES[frameIndex];
-      const START = FRAMES[frameIndex - 1].timeMs;
-      const CODE = EASE_CODES[FRAME.easing ?? CLIP.easing ?? "linear"];
-      for (const [PART_ID, POSE] of Object.entries(FRAME.parts)) {
-        const PART_INDEX = INDICES.get(PART_ID);
-        for (const [FIELD, TARGET] of Object.entries(POSE)) {
-          const CHANNEL = CHANNELS[PART_INDEX * FIELDS.length + FIELDS.indexOf(FIELD)];
-          if (CODE === void 0 && reason === null) {
-            reason = `unsupported easing ${String(FRAME.easing)} at keyframe ${frameIndex}`;
-          }
-          if (CHANNEL.segments.length >= MAX_SEGMENTS && reason === null) {
-            reason = `channel ${PART_ID}.${FIELD} exceeds ${MAX_SEGMENTS} segments`;
-          }
-          const FROM = CHANNEL.segments.length ? CHANNEL.segments.at(-1)[1] : CHANNEL.initial;
-          CHANNEL.segments.push([FROM, TARGET, START, FRAME.timeMs, CODE]);
-        }
-      }
-    }
-    if (reason === null) {
-      for (const CHANNEL of CHANNELS) {
-        if (!fitsFloat32(CHANNEL.initial)) {
-          reason = "initial pose value exceeds Float32 range";
-          break;
-        }
-        for (const [FROM, TARGET, START, END] of CHANNEL.segments) {
-          if (![FROM, TARGET, START, END].every(fitsFloat32)) {
-            reason = "pose value or keyframe time exceeds Float32 range";
-            break;
-          }
-          if (Math.fround(END) <= Math.fround(START)) {
-            reason = "keyframe interval collapses at Float32 precision";
-            break;
-          }
-        }
-        if (reason !== null) {
-          break;
-        }
-      }
-    }
-    if (reason !== null) {
-      CLIPS[NAME] = { supported: false, reason, durationMs: DURATION, loop: CLIP.loop, headerBase: -1 };
-      continue;
-    }
-    const HEADER_BASE = DATA.length / 4;
-    const SEGMENT_BASE = HEADER_BASE + PART_COUNT * FIELDS.length;
-    let nextSegment = SEGMENT_BASE;
-    for (const CHANNEL of CHANNELS) {
-      DATA.push(nextSegment, CHANNEL.segments.length, CHANNEL.initial, 0);
-      nextSegment += CHANNEL.segments.length * 2;
-      maxSegments = Math.max(maxSegments, CHANNEL.segments.length);
-    }
-    for (const CHANNEL of CHANNELS) {
-      for (const [FROM, TARGET, START, END, CODE] of CHANNEL.segments) {
-        DATA.push(FROM, TARGET, START, END, CODE, 0, 0, 0);
-      }
-    }
-    CLIPS[NAME] = { supported: true, reason: null, durationMs: DURATION, loop: CLIP.loop, headerBase: HEADER_BASE };
-  }
-  return {
-    partCount: PART_COUNT,
-    partIds: PARTS.map((part) => part.id),
-    data: Float32Array.from(DATA),
-    cpuData: Float64Array.from(DATA),
-    clips: CLIPS,
-    maxSegments
-  };
-}
 
 // modules/rendering/yarn-geometry.js
-var STRIDE_FLOATS = 9;
-function validateStyle(style) {
-  if (!style || typeof style !== "object" || Array.isArray(style)) {
-    throw new TypeError("A complete SVG-authored yarn or sketch style is required");
-  }
-  const YARN_REQUIRED = [
-    "seed",
-    "stitchWidth",
-    "stitchHeight",
-    "thickness",
-    "irregularity",
-    "contrast",
-    "edgeSpacing",
-    "edgeRelief",
-    "edgeWidth",
-    "fiberLength",
-    "fiberWidth",
-    "fiberOpacity",
-    "fiberMax"
-  ];
-  const SKETCH_REQUIRED = [
-    "seed",
-    "periodMs",
-    "amplitude",
-    "frequency",
-    "echoX",
-    "echoY",
-    "echoWidth",
-    "echoOpacity",
-    "hatchAngle",
-    "hatchSpacing",
-    "hatchWidth",
-    "hatchOpacity"
-  ];
-  const FIELDS2 = style.kind === "yarn" ? YARN_REQUIRED : style.kind === "sketch" ? SKETCH_REQUIRED : null;
-  if (!FIELDS2 || FIELDS2.some((key) => !Number.isFinite(style[key]))) {
-    throw new TypeError("Unsupported or incomplete SVG surface style");
-  }
-  if (style.seed < 0 || style.seed > 2147483647 || !Number.isSafeInteger(style.seed)) {
-    throw new RangeError("Surface seed must be a nonnegative 31-bit integer");
-  }
-  if (style.kind === "yarn") {
-    for (const KEY of [
+var YarnGeometry = class _YarnGeometry {
+  static validateStyle(style) {
+    if (!style || typeof style !== "object" || Array.isArray(style)) {
+      throw new TypeError("A complete SVG-authored yarn or sketch style is required");
+    }
+    const YARN_REQUIRED = [
+      "seed",
       "stitchWidth",
       "stitchHeight",
       "thickness",
+      "irregularity",
+      "contrast",
       "edgeSpacing",
       "edgeRelief",
       "edgeWidth",
       "fiberLength",
-      "fiberWidth"
-    ]) {
-      if (style[KEY] <= 0) {
-        throw new RangeError(`Yarn ${KEY} must be positive`);
+      "fiberWidth",
+      "fiberOpacity",
+      "fiberMax"
+    ];
+    const SKETCH_REQUIRED = [
+      "seed",
+      "periodMs",
+      "amplitude",
+      "frequency",
+      "echoX",
+      "echoY",
+      "echoWidth",
+      "echoOpacity",
+      "hatchAngle",
+      "hatchSpacing",
+      "hatchWidth",
+      "hatchOpacity"
+    ];
+    const FIELDS2 = style.kind === "yarn" ? YARN_REQUIRED : style.kind === "sketch" ? SKETCH_REQUIRED : null;
+    if (!FIELDS2 || FIELDS2.some((key) => !Number.isFinite(style[key]))) {
+      throw new TypeError("Unsupported or incomplete SVG surface style");
+    }
+    if (style.seed < 0 || style.seed > 2147483647 || !Number.isSafeInteger(style.seed)) {
+      throw new RangeError("Surface seed must be a nonnegative 31-bit integer");
+    }
+    if (style.kind === "yarn") {
+      for (const KEY of [
+        "stitchWidth",
+        "stitchHeight",
+        "thickness",
+        "edgeSpacing",
+        "edgeRelief",
+        "edgeWidth",
+        "fiberLength",
+        "fiberWidth"
+      ]) {
+        if (style[KEY] <= 0) {
+          throw new RangeError(`Yarn ${KEY} must be positive`);
+        }
       }
-    }
-    for (const KEY of ["irregularity", "contrast", "fiberOpacity"]) {
-      if (style[KEY] < 0 || style[KEY] > 1) {
-        throw new RangeError(`Yarn ${KEY} must be in [0,1]`);
+      for (const KEY of ["irregularity", "contrast", "fiberOpacity"]) {
+        if (style[KEY] < 0 || style[KEY] > 1) {
+          throw new RangeError(`Yarn ${KEY} must be in [0,1]`);
+        }
       }
-    }
-    if (!Number.isSafeInteger(style.fiberMax) || style.fiberMax < 0 || style.fiberMax > 512) {
-      throw new RangeError("Yarn fiberMax must be an integer from 0 to 512");
-    }
-    for (const KEY of ["fiberSpacing", "curved", "pattern", "detail", "fiber"]) {
-      if (style[KEY] !== void 0 && (KEY === "fiberSpacing" ? !Number.isFinite(style[KEY]) || style[KEY] <= 0 : typeof style[KEY] !== "boolean")) {
-        throw new TypeError(`Invalid Yarn ${KEY}`);
+      if (!Number.isSafeInteger(style.fiberMax) || style.fiberMax < 0 || style.fiberMax > 512) {
+        throw new RangeError("Yarn fiberMax must be an integer from 0 to 512");
       }
-    }
-  } else {
-    if (!Number.isSafeInteger(style.periodMs) || style.periodMs < 16 || style.periodMs > 1e4) {
-      throw new RangeError("Sketch periodMs must be 16..10000");
-    }
-    for (const KEY of ["amplitude", "frequency", "echoWidth", "hatchSpacing", "hatchWidth"]) {
-      if (style[KEY] <= 0) {
-        throw new RangeError(`Sketch ${KEY} must be positive`);
+      for (const KEY of ["fiberSpacing", "curved", "pattern", "detail", "fiber"]) {
+        if (style[KEY] !== void 0 && (KEY === "fiberSpacing" ? !Number.isFinite(style[KEY]) || style[KEY] <= 0 : typeof style[KEY] !== "boolean")) {
+          throw new TypeError(`Invalid Yarn ${KEY}`);
+        }
       }
-    }
-    for (const KEY of ["echoOpacity", "hatchOpacity"]) {
-      if (style[KEY] < 0 || style[KEY] > 1) {
-        throw new RangeError(`Sketch ${KEY} must be in [0,1]`);
-      }
-    }
-  }
-}
-function normalizeOutline(outline, sourceIndices) {
-  if (!(outline instanceof Float32Array || Array.isArray(outline)) || outline.length < 8 || outline.length % 2) {
-    throw new TypeError("Closed SVG contour must contain at least four x/y points");
-  }
-  const POINTS = [];
-  for (let i = 0; i < outline.length; i += 2) {
-    const X = outline[i], Y = outline[i + 1];
-    if (!Number.isFinite(X) || !Number.isFinite(Y)) {
-      throw new TypeError("SVG contour points must be finite");
-    }
-    if (!POINTS.length || Math.hypot(X - POINTS.at(-1)[0], Y - POINTS.at(-1)[1]) > 1e-6) {
-      POINTS.push([X, Y]);
-      sourceIndices?.push(i / 2);
-    }
-  }
-  if (POINTS.length > 4 && Math.hypot(POINTS[0][0] - POINTS.at(-1)[0], POINTS[0][1] - POINTS.at(-1)[1]) < 1e-6) {
-    POINTS.pop();
-    sourceIndices?.pop();
-  }
-  if (POINTS.length < 3) {
-    throw new TypeError("SVG contour requires at least three distinct points");
-  }
-  return POINTS;
-}
-function surfaceGeometry(fillVertices, outline, edgeColors, style) {
-  if (!(fillVertices instanceof Float32Array) || fillVertices.length < 18 || fillVertices.length % 18) {
-    throw new TypeError("Filled surface requires complete triangles in a six-float position/color layout");
-  }
-  const SOURCE_INDICES = [], POINTS = normalizeOutline(outline, SOURCE_INDICES);
-  if (edgeColors !== void 0 && (!(edgeColors instanceof Float32Array) || edgeColors.length !== POINTS.length * 4 && edgeColors.length !== outline.length * 2)) {
-    throw new TypeError("edgeColors must contain one RGBA color per contour point");
-  }
-  if (edgeColors && edgeColors.some((value) => !Number.isFinite(value) || value < 0 || value > 1)) {
-    throw new RangeError("edgeColors must contain finite RGBA values in [0,1]");
-  }
-  if (edgeColors && edgeColors.length !== POINTS.length * 4) {
-    const ORIGINAL_COLORS = edgeColors;
-    edgeColors = Float32Array.from(
-      SOURCE_INDICES.flatMap((index) => Array.from(ORIGINAL_COLORS.subarray(index * 4, index * 4 + 4)))
-    );
-  }
-  for (let i = 0; i < fillVertices.length; i++) {
-    if (!Number.isFinite(fillVertices[i])) {
-      throw new TypeError("Filled surface vertices must be finite");
-    }
-    const FIELD = i % 6;
-    if (FIELD >= 2 && (fillVertices[i] < 0 || fillVertices[i] > 1)) {
-      throw new RangeError("Surface colors must be in [0,1]");
-    }
-  }
-  const LENGTHS = [], NORMALS = [];
-  let total = 0;
-  let signedArea = 0;
-  for (let i = 0; i < POINTS.length; i++) {
-    const A = POINTS[i], B = POINTS[(i + 1) % POINTS.length], DX = B[0] - A[0], DY = B[1] - A[1], LENGTH = Math.hypot(DX, DY);
-    if (!LENGTH) {
-      throw new TypeError("SVG contour cannot contain zero-length edges");
-    }
-    LENGTHS.push(LENGTH);
-    total += LENGTH;
-    signedArea += A[0] * B[1] - B[0] * A[1];
-    NORMALS.push([DY / LENGTH, -DX / LENGTH]);
-  }
-  if (Math.abs(signedArea) < 1e-6) {
-    throw new TypeError("SVG contour cannot have zero area");
-  }
-  const WINDING = signedArea >= 0 ? 1 : -1;
-  const BOUNDS = [Infinity, Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < fillVertices.length; i += 6) {
-    BOUNDS[0] = Math.min(BOUNDS[0], fillVertices[i]);
-    BOUNDS[1] = Math.min(BOUNDS[1], fillVertices[i + 1]);
-    BOUNDS[2] = Math.max(BOUNDS[2], fillVertices[i]);
-    BOUNDS[3] = Math.max(BOUNDS[3], fillVertices[i + 1]);
-  }
-  if (!(BOUNDS[2] > BOUNDS[0] && BOUNDS[3] > BOUNDS[1])) {
-    throw new TypeError("Filled surface bounds must have positive area");
-  }
-  const RGBA = edgeColors ? edgeColors : (() => {
-    const COLOR = [0, 0, 0, 0];
-    for (let i = 0; i < fillVertices.length; i += 6) {
-      for (let c = 0; c < 4; c++) {
-        COLOR[c] += fillVertices[i + 2 + c];
-      }
-    }
-    for (let c = 0; c < 4; c++) {
-      COLOR[c] /= fillVertices.length / 6;
-    }
-    return Float32Array.from(POINTS.flatMap(() => COLOR));
-  })();
-  const EDGE_WIDTH = style.kind === "yarn" ? style.edgeWidth : style.amplitude + style.echoWidth;
-  const FIBER_LENGTH = style.kind === "yarn" && style.fiber !== false ? style.fiberLength : EDGE_WIDTH;
-  const FILL_RECORDS = new Float32Array(fillVertices.length / 6 * STRIDE_FLOATS);
-  let write = 0;
-  for (let i = 0; i < fillVertices.length; i += 6) {
-    FILL_RECORDS.set(fillVertices.subarray(i, i + 6), write);
-    FILL_RECORDS[write + 6] = 0;
-    write += STRIDE_FLOATS;
-  }
-  const CUMULATIVE = [0];
-  for (const LENGTH of LENGTHS) {
-    CUMULATIVE.push(CUMULATIVE.at(-1) + LENGTH);
-  }
-  const RING = [];
-  for (let i = 0; i < POINTS.length; i++) {
-    const PREVIOUS = NORMALS[(i + POINTS.length - 1) % POINTS.length], CURRENT = NORMALS[i];
-    let mx = (PREVIOUS[0] + CURRENT[0]) * WINDING;
-    let my = (PREVIOUS[1] + CURRENT[1]) * WINDING;
-    const MITER_LENGTH = Math.hypot(mx, my);
-    if (MITER_LENGTH < 1e-5) {
-      mx = CURRENT[0] * WINDING;
-      my = CURRENT[1] * WINDING;
     } else {
-      mx /= MITER_LENGTH;
-      my /= MITER_LENGTH;
+      if (!Number.isSafeInteger(style.periodMs) || style.periodMs < 16 || style.periodMs > 1e4) {
+        throw new RangeError("Sketch periodMs must be 16..10000");
+      }
+      for (const KEY of ["amplitude", "frequency", "echoWidth", "hatchSpacing", "hatchWidth"]) {
+        if (style[KEY] <= 0) {
+          throw new RangeError(`Sketch ${KEY} must be positive`);
+        }
+      }
+      for (const KEY of ["echoOpacity", "hatchOpacity"]) {
+        if (style[KEY] < 0 || style[KEY] > 1) {
+          throw new RangeError(`Sketch ${KEY} must be in [0,1]`);
+        }
+      }
     }
-    const DENOMINATOR = Math.max(0.25, Math.abs(mx * CURRENT[0] * WINDING + my * CURRENT[1] * WINDING));
-    const SCALE = Math.min(4, 1 / DENOMINATOR);
-    RING.push([mx * SCALE, my * SCALE]);
   }
-  const EDGE_RECORDS = [];
-  const ECHO_X = style.kind === "sketch" ? style.echoX : 0, ECHO_Y = style.kind === "sketch" ? style.echoY : 0;
-  const COLOR_AT = (index) => RGBA.subarray(index * 4, index * 4 + 4);
-  for (let i = 0; i < POINTS.length; i++) {
-    const J = (i + 1) % POINTS.length;
-    const EMIT = (pointIndex, distance) => {
-      const POINT = POINTS[pointIndex], NORMAL = RING[pointIndex], X = POINT[0] + ECHO_X + NORMAL[0] * distance, Y = POINT[1] + ECHO_Y + NORMAL[1] * distance;
-      EDGE_RECORDS.push(X, Y, ...COLOR_AT(pointIndex), 1, CUMULATIVE[pointIndex] / total, distance);
+  static normalizeOutline(outline, sourceIndices) {
+    if (!(outline instanceof Float32Array || Array.isArray(outline)) || outline.length < 8 || outline.length % 2) {
+      throw new TypeError("Closed SVG contour must contain at least four x/y points");
+    }
+    const POINTS = [];
+    for (let i = 0; i < outline.length; i += 2) {
+      const X = outline[i], Y = outline[i + 1];
+      if (!Number.isFinite(X) || !Number.isFinite(Y)) {
+        throw new TypeError("SVG contour points must be finite");
+      }
+      if (!POINTS.length || Math.hypot(X - POINTS.at(-1)[0], Y - POINTS.at(-1)[1]) > 1e-6) {
+        POINTS.push([X, Y]);
+        sourceIndices?.push(i / 2);
+      }
+    }
+    if (POINTS.length > 4 && Math.hypot(POINTS[0][0] - POINTS.at(-1)[0], POINTS[0][1] - POINTS.at(-1)[1]) < 1e-6) {
+      POINTS.pop();
+      sourceIndices?.pop();
+    }
+    if (POINTS.length < 3) {
+      throw new TypeError("SVG contour requires at least three distinct points");
+    }
+    return POINTS;
+  }
+  static surfaceGeometry(fillVertices, outline, edgeColors, style) {
+    if (!(fillVertices instanceof Float32Array) || fillVertices.length < 18 || fillVertices.length % 18) {
+      throw new TypeError("Filled surface requires complete triangles in a six-float position/color layout");
+    }
+    const SOURCE_INDICES = [], POINTS = _YarnGeometry.normalizeOutline(outline, SOURCE_INDICES);
+    if (edgeColors !== void 0 && (!(edgeColors instanceof Float32Array) || edgeColors.length !== POINTS.length * 4 && edgeColors.length !== outline.length * 2)) {
+      throw new TypeError("edgeColors must contain one RGBA color per contour point");
+    }
+    if (edgeColors && edgeColors.some((value) => !Number.isFinite(value) || value < 0 || value > 1)) {
+      throw new RangeError("edgeColors must contain finite RGBA values in [0,1]");
+    }
+    if (edgeColors && edgeColors.length !== POINTS.length * 4) {
+      const ORIGINAL_COLORS = edgeColors;
+      edgeColors = Float32Array.from(
+        SOURCE_INDICES.flatMap((index) => Array.from(ORIGINAL_COLORS.subarray(index * 4, index * 4 + 4)))
+      );
+    }
+    for (let i = 0; i < fillVertices.length; i++) {
+      if (!Number.isFinite(fillVertices[i])) {
+        throw new TypeError("Filled surface vertices must be finite");
+      }
+      const FIELD = i % 6;
+      if (FIELD >= 2 && (fillVertices[i] < 0 || fillVertices[i] > 1)) {
+        throw new RangeError("Surface colors must be in [0,1]");
+      }
+    }
+    const LENGTHS = [], NORMALS = [];
+    let total = 0;
+    let signedArea = 0;
+    for (let i = 0; i < POINTS.length; i++) {
+      const A = POINTS[i], B = POINTS[(i + 1) % POINTS.length], DX = B[0] - A[0], DY = B[1] - A[1], LENGTH = Math.hypot(DX, DY);
+      if (!LENGTH) {
+        throw new TypeError("SVG contour cannot contain zero-length edges");
+      }
+      LENGTHS.push(LENGTH);
+      total += LENGTH;
+      signedArea += A[0] * B[1] - B[0] * A[1];
+      NORMALS.push([DY / LENGTH, -DX / LENGTH]);
+    }
+    if (Math.abs(signedArea) < 1e-6) {
+      throw new TypeError("SVG contour cannot have zero area");
+    }
+    const WINDING = signedArea >= 0 ? 1 : -1;
+    const BOUNDS = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < fillVertices.length; i += 6) {
+      BOUNDS[0] = Math.min(BOUNDS[0], fillVertices[i]);
+      BOUNDS[1] = Math.min(BOUNDS[1], fillVertices[i + 1]);
+      BOUNDS[2] = Math.max(BOUNDS[2], fillVertices[i]);
+      BOUNDS[3] = Math.max(BOUNDS[3], fillVertices[i + 1]);
+    }
+    if (!(BOUNDS[2] > BOUNDS[0] && BOUNDS[3] > BOUNDS[1])) {
+      throw new TypeError("Filled surface bounds must have positive area");
+    }
+    const RGBA = edgeColors ? edgeColors : (() => {
+      const COLOR = [0, 0, 0, 0];
+      for (let i = 0; i < fillVertices.length; i += 6) {
+        for (let c = 0; c < 4; c++) {
+          COLOR[c] += fillVertices[i + 2 + c];
+        }
+      }
+      for (let c = 0; c < 4; c++) {
+        COLOR[c] /= fillVertices.length / 6;
+      }
+      return Float32Array.from(POINTS.flatMap(() => COLOR));
+    })();
+    const EDGE_WIDTH = style.kind === "yarn" ? style.edgeWidth : style.amplitude + style.echoWidth;
+    const FIBER_LENGTH = style.kind === "yarn" && style.fiber !== false ? style.fiberLength : EDGE_WIDTH;
+    const FILL_RECORDS = new Float32Array(fillVertices.length / 6 * STRIDE_FLOATS);
+    let write = 0;
+    for (let i = 0; i < fillVertices.length; i += 6) {
+      FILL_RECORDS.set(fillVertices.subarray(i, i + 6), write);
+      FILL_RECORDS[write + 6] = 0;
+      write += STRIDE_FLOATS;
+    }
+    const CUMULATIVE = [0];
+    for (const LENGTH of LENGTHS) {
+      CUMULATIVE.push(CUMULATIVE.at(-1) + LENGTH);
+    }
+    const RING = [];
+    for (let i = 0; i < POINTS.length; i++) {
+      const PREVIOUS = NORMALS[(i + POINTS.length - 1) % POINTS.length], CURRENT = NORMALS[i];
+      let mx = (PREVIOUS[0] + CURRENT[0]) * WINDING;
+      let my = (PREVIOUS[1] + CURRENT[1]) * WINDING;
+      const MITER_LENGTH = Math.hypot(mx, my);
+      if (MITER_LENGTH < 1e-5) {
+        mx = CURRENT[0] * WINDING;
+        my = CURRENT[1] * WINDING;
+      } else {
+        mx /= MITER_LENGTH;
+        my /= MITER_LENGTH;
+      }
+      const DENOMINATOR = Math.max(0.25, Math.abs(mx * CURRENT[0] * WINDING + my * CURRENT[1] * WINDING));
+      const SCALE = Math.min(4, 1 / DENOMINATOR);
+      RING.push([mx * SCALE, my * SCALE]);
+    }
+    const EDGE_RECORDS = [];
+    const ECHO_X = style.kind === "sketch" ? style.echoX : 0, ECHO_Y = style.kind === "sketch" ? style.echoY : 0;
+    const COLOR_AT = (index) => RGBA.subarray(index * 4, index * 4 + 4);
+    for (let i = 0; i < POINTS.length; i++) {
+      const J = (i + 1) % POINTS.length;
+      const EMIT = (pointIndex, distance) => {
+        const POINT = POINTS[pointIndex], NORMAL = RING[pointIndex], X = POINT[0] + ECHO_X + NORMAL[0] * distance, Y = POINT[1] + ECHO_Y + NORMAL[1] * distance;
+        EDGE_RECORDS.push(X, Y, ...COLOR_AT(pointIndex), 1, CUMULATIVE[pointIndex] / total, distance);
+      };
+      EMIT(i, -EDGE_WIDTH);
+      EMIT(i, FIBER_LENGTH);
+      EMIT(J, FIBER_LENGTH);
+      EMIT(i, -EDGE_WIDTH);
+      EMIT(J, FIBER_LENGTH);
+      EMIT(J, -EDGE_WIDTH);
+    }
+    const EDGE_RECORD_ARRAY = Float32Array.from(EDGE_RECORDS);
+    const VERTICES = new Float32Array(FILL_RECORDS.length + EDGE_RECORD_ARRAY.length);
+    VERTICES.set(FILL_RECORDS);
+    VERTICES.set(EDGE_RECORD_ARRAY, FILL_RECORDS.length);
+    return Object.freeze({
+      vertices: VERTICES,
+      fillFirst: 0,
+      fillCount: fillVertices.length / 6,
+      edgeFirst: fillVertices.length / 6,
+      edgeCount: EDGE_RECORD_ARRAY.length / STRIDE_FLOATS,
+      edgeByteOffset: FILL_RECORDS.length * 4,
+      bounds: Float32Array.of(BOUNDS[0], BOUNDS[1], BOUNDS[2] - BOUNDS[0], BOUNDS[3] - BOUNDS[1]),
+      contourLength: total
+    });
+  }
+  /**
+   * Appends one surface as ordinary mesh vertices (11 floats each) plus the matching material records (4 floats each):
+   * the fill triangles first, then the contour strip.
+   */
+  static appendSurfaceVertices(vertices, materials, surface, surfaceIndex, style, partIndex) {
+    const YARN = style.kind === "yarn";
+    for (let record = 0; record < surface.fillCount + surface.edgeCount; record++) {
+      const AT = record * STRIDE_FLOATS, EDGE = record >= surface.edgeFirst;
+      vertices.push(
+        surface.vertices[AT],
+        surface.vertices[AT + 1],
+        surface.vertices[AT + 2],
+        surface.vertices[AT + 3],
+        surface.vertices[AT + 4],
+        surface.vertices[AT + 5],
+        0,
+        0,
+        0,
+        0,
+        partIndex
+      );
+      materials.push(
+        EDGE ? YARN ? MATERIAL_KIND.yarnEdge : MATERIAL_KIND.sketchEdge : YARN ? MATERIAL_KIND.yarnFill : MATERIAL_KIND.sketchFill,
+        surfaceIndex,
+        EDGE ? surface.vertices[AT + 7] : 0,
+        EDGE ? surface.vertices[AT + 8] : 0
+      );
+    }
+  }
+  /**
+   * A complete mesh for MeshRenderer.createMesh: the same triangles and material data the SVG compiler writes, for
+   * callers that hold surfaces outside a compiled SVG. Pass one surface or a list; the surfaces share the mesh, in order.
+   */
+  static buildYarnSurfaceMesh(surfaces) {
+    const LIST = Array.isArray(surfaces) ? surfaces : [surfaces];
+    if (!LIST.length || LIST.length > MAX_MATERIAL_SURFACES) {
+      throw new RangeError("A mesh holds 1.." + MAX_MATERIAL_SURFACES + " surfaces");
+    }
+    const VERTICES = [], MATERIALS = [], TABLE = [];
+    let partCount = 1;
+    LIST.forEach(({ fillVertices, outline, edgeColors, style, partIndex = 0 }, index) => {
+      _YarnGeometry.validateStyle(style);
+      const SURFACE = _YarnGeometry.surfaceGeometry(fillVertices, outline, edgeColors, style);
+      TABLE.push(...MATERIAL_RECORD(style, SURFACE.bounds, SURFACE.contourLength));
+      _YarnGeometry.appendSurfaceVertices(VERTICES, MATERIALS, SURFACE, index, style, partIndex);
+      partCount = Math.max(partCount, partIndex + 1);
+    });
+    return {
+      vertices: Float32Array.from(VERTICES),
+      strideFloats: 11,
+      partCount,
+      morphCount: 0,
+      materials: {
+        vertices: Float32Array.from(MATERIALS),
+        table: Float32Array.from(TABLE)
+      }
     };
-    EMIT(i, -EDGE_WIDTH);
-    EMIT(i, FIBER_LENGTH);
-    EMIT(J, FIBER_LENGTH);
-    EMIT(i, -EDGE_WIDTH);
-    EMIT(J, FIBER_LENGTH);
-    EMIT(J, -EDGE_WIDTH);
   }
-  const EDGE_RECORD_ARRAY = Float32Array.from(EDGE_RECORDS);
-  const VERTICES = new Float32Array(FILL_RECORDS.length + EDGE_RECORD_ARRAY.length);
-  VERTICES.set(FILL_RECORDS);
-  VERTICES.set(EDGE_RECORD_ARRAY, FILL_RECORDS.length);
-  return Object.freeze({
-    vertices: VERTICES,
-    fillFirst: 0,
-    fillCount: fillVertices.length / 6,
-    edgeFirst: fillVertices.length / 6,
-    edgeCount: EDGE_RECORD_ARRAY.length / STRIDE_FLOATS,
-    edgeByteOffset: FILL_RECORDS.length * 4,
-    bounds: Float32Array.of(BOUNDS[0], BOUNDS[1], BOUNDS[2] - BOUNDS[0], BOUNDS[3] - BOUNDS[1]),
-    contourLength: total
-  });
-}
-function appendSurfaceVertices(vertices, materials, surface, surfaceIndex, style, partIndex) {
-  const YARN = style.kind === "yarn";
-  for (let record = 0; record < surface.fillCount + surface.edgeCount; record++) {
-    const AT = record * STRIDE_FLOATS, EDGE = record >= surface.edgeFirst;
-    vertices.push(
-      surface.vertices[AT],
-      surface.vertices[AT + 1],
-      surface.vertices[AT + 2],
-      surface.vertices[AT + 3],
-      surface.vertices[AT + 4],
-      surface.vertices[AT + 5],
-      0,
-      0,
-      0,
-      0,
-      partIndex
-    );
-    materials.push(
-      EDGE ? YARN ? MATERIAL_KIND.yarnEdge : MATERIAL_KIND.sketchEdge : YARN ? MATERIAL_KIND.yarnFill : MATERIAL_KIND.sketchFill,
-      surfaceIndex,
-      EDGE ? surface.vertices[AT + 7] : 0,
-      EDGE ? surface.vertices[AT + 8] : 0
-    );
+  /** Exposed for exact bounded-geometry assertions; it never creates per-stitch or per-fiber vertices. */
+  static buildYarnSurfaceGeometry(options) {
+    _YarnGeometry.validateStyle(options?.style);
+    return _YarnGeometry.surfaceGeometry(options.fillVertices, options.outline, options.edgeColors, options.style);
   }
-}
-function buildYarnSurfaceMesh(surfaces) {
-  const LIST = Array.isArray(surfaces) ? surfaces : [surfaces];
-  if (!LIST.length || LIST.length > MAX_MATERIAL_SURFACES) {
-    throw new RangeError("A mesh holds 1.." + MAX_MATERIAL_SURFACES + " surfaces");
-  }
-  const VERTICES = [], MATERIALS = [], TABLE = [];
-  let partCount = 1;
-  LIST.forEach(({ fillVertices, outline, edgeColors, style, partIndex = 0 }, index) => {
-    validateStyle(style);
-    const SURFACE = surfaceGeometry(fillVertices, outline, edgeColors, style);
-    TABLE.push(...materialRecord(style, SURFACE.bounds, SURFACE.contourLength));
-    appendSurfaceVertices(VERTICES, MATERIALS, SURFACE, index, style, partIndex);
-    partCount = Math.max(partCount, partIndex + 1);
-  });
-  return {
-    vertices: Float32Array.from(VERTICES),
-    strideFloats: 11,
-    partCount,
-    morphCount: 0,
-    materials: {
-      vertices: Float32Array.from(MATERIALS),
-      table: Float32Array.from(TABLE)
-    }
-  };
-}
-function buildYarnSurfaceGeometry(options) {
-  validateStyle(options?.style);
-  return surfaceGeometry(options.fillVertices, options.outline, options.edgeColors, options.style);
-}
+};
+var VALIDATE_STYLE = YarnGeometry.validateStyle;
+var SURFACE_GEOMETRY = YarnGeometry.surfaceGeometry;
+var APPEND_SURFACE_VERTICES = YarnGeometry.appendSurfaceVertices;
+var BUILD_YARN_SURFACE_MESH = YarnGeometry.buildYarnSurfaceMesh;
+var BUILD_YARN_SURFACE_GEOMETRY = YarnGeometry.buildYarnSurfaceGeometry;
+var STRIDE_FLOATS = 9;
 
 // modules/rendering/glyph-atlas.js
+var GlyphAtlasRules = class _GlyphAtlasRules {
+  static normalizeCodePoint(key) {
+    if (/^U\+[0-9a-f]{1,6}$/i.test(key)) {
+      return Number.parseInt(key.slice(2), 16);
+    }
+    const CHARS = [...key];
+    if (CHARS.length === 1) {
+      return CHARS[0].codePointAt(0);
+    }
+    if (/^0x[0-9a-f]+$/i.test(key)) {
+      return Number.parseInt(key.slice(2), 16);
+    }
+    throw new TypeError(`invalid glyph key: ${key}`);
+  }
+  static normalizeDrawArguments(first, second, third, fourth, fifth) {
+    if (first && typeof first.drawGlyphQuad === "function") {
+      const RENDERER = first, TEXT2 = second, X2 = third, Y2 = fourth, OPTIONS2 = fifth ?? {};
+      return {
+        text: TEXT2,
+        x: X2,
+        y: Y2,
+        options: OPTIONS2,
+        drawGlyph: (glyph) => RENDERER.drawGlyphQuad(
+          glyph.region,
+          glyph.x,
+          glyph.y,
+          glyph.width,
+          glyph.height,
+          {
+            u0: glyph.u0,
+            v0: glyph.v0,
+            u1: glyph.u1,
+            v1: glyph.v1
+          },
+          glyph.color
+        )
+      };
+    }
+    const TEXT = first, X = second, Y = third, OPTIONS = fourth ?? {};
+    return {
+      text: TEXT,
+      x: X,
+      y: Y,
+      options: OPTIONS,
+      drawGlyph: fifth ?? OPTIONS.drawGlyph
+    };
+  }
+  static validateGlyph(value, atlasWidth, atlasHeight, codePoint) {
+    if (!value || typeof value !== "object") {
+      throw new TypeError(`glyph U+${codePoint.toString(16)} must be a metric object`);
+    }
+    const {
+      x: X,
+      y: Y,
+      width: WIDTH,
+      height: HEIGHT,
+      advance: ADVANCE,
+      bearingX: BEARING_X = 0,
+      bearingY: BEARING_Y = 0
+    } = value;
+    for (const [NAME, NUMBER] of Object.entries({
+      x: X,
+      y: Y,
+      width: WIDTH,
+      height: HEIGHT,
+      advance: ADVANCE,
+      bearingX: BEARING_X,
+      bearingY: BEARING_Y
+    })) {
+      _GlyphAtlasRules.finite(NUMBER, `glyph.${NAME}`);
+    }
+    if (X < 0 || Y < 0 || WIDTH < 0 || HEIGHT < 0 || X + WIDTH > atlasWidth || Y + HEIGHT > atlasHeight || ADVANCE < 0) {
+      throw new RangeError(`glyph U+${codePoint.toString(16)} has invalid atlas bounds or advance`);
+    }
+    return Object.freeze({
+      codePoint,
+      x: X,
+      y: Y,
+      width: WIDTH,
+      height: HEIGHT,
+      advance: ADVANCE,
+      bearingX: BEARING_X,
+      bearingY: BEARING_Y
+    });
+  }
+  static baselineOffset(baseline, fontSize, units, ascent, descent, y) {
+    const SCALE = fontSize / units;
+    switch (baseline) {
+      case "alphabetic":
+        return y;
+      case "top":
+      case "hanging":
+        return y + ascent * SCALE;
+      case "middle":
+        return y + (ascent - descent) * SCALE / 2;
+      case "bottom":
+      case "ideographic":
+        return y - descent * SCALE;
+      default:
+        throw new RangeError("baseline must be top, hanging, middle, alphabetic, ideographic, or bottom");
+    }
+  }
+  static validateAlign(value) {
+    if (!["left", "center", "right"].includes(value)) {
+      throw new RangeError("align must be left, center, or right");
+    }
+  }
+  static validateColor(value, name) {
+    if (!value || value.length !== 4) {
+      throw new TypeError(`${name} must be [r,g,b,a]`);
+    }
+    return CLAMP_RGBA(value, name);
+  }
+  static validateText(text) {
+    if (typeof text !== "string") {
+      throw new TypeError("text must be a string");
+    }
+  }
+  static finite(value, name) {
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+  }
+  static positive(value, name) {
+    _GlyphAtlasRules.finite(value, name);
+    if (value <= 0) {
+      throw new RangeError(`${name} must be positive`);
+    }
+  }
+  static nonNegative(value, name) {
+    _GlyphAtlasRules.finite(value, name);
+    if (value < 0) {
+      throw new RangeError(`${name} must be non-negative`);
+    }
+  }
+  static positiveInteger(value, name) {
+    if (!Number.isSafeInteger(value) || value < 1) {
+      throw new RangeError(`${name} must be a positive integer`);
+    }
+  }
+};
 var GlyphAtlas = class {
   constructor(device, {
     width,
@@ -11709,11 +12169,11 @@ var GlyphAtlas = class {
     if (!device?.textureAtlas) {
       throw new TypeError("device must provide a WebGLDevice texture atlas");
     }
-    positiveInteger(width, "width");
-    positiveInteger(height, "height");
-    positive(unitsPerEm, "unitsPerEm");
-    nonNegative(ascent, "ascent");
-    nonNegative(descent, "descent");
+    GlyphAtlasRules.positiveInteger(width, "width");
+    GlyphAtlasRules.positiveInteger(height, "height");
+    GlyphAtlasRules.positive(unitsPerEm, "unitsPerEm");
+    GlyphAtlasRules.nonNegative(ascent, "ascent");
+    GlyphAtlasRules.nonNegative(descent, "descent");
     if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray) || data.length !== width * height * 4) {
       throw new TypeError("data must contain width*height*4 RGBA bytes");
     }
@@ -11736,8 +12196,8 @@ var GlyphAtlas = class {
     this.replacement = replacement;
     this.glyphs = /* @__PURE__ */ new Map();
     for (const [KEY, VALUE] of Object.entries(glyphs)) {
-      const CODE_POINT = normalizeCodePoint(KEY);
-      this.glyphs.set(CODE_POINT, validateGlyph(VALUE, width, height, CODE_POINT));
+      const CODE_POINT = GlyphAtlasRules.normalizeCodePoint(KEY);
+      this.glyphs.set(CODE_POINT, GlyphAtlasRules.validateGlyph(VALUE, width, height, CODE_POINT));
     }
     if (filter !== "nearest" && filter !== "linear") {
       throw new RangeError("filter must be nearest or linear");
@@ -11754,9 +12214,9 @@ var GlyphAtlas = class {
   /** Returns the metrics in the same units as the requested fontSize. */
   measureText(text, { fontSize = this.unitsPerEm, align = "left" } = {}) {
     this._live();
-    validateText(text);
-    positive(fontSize, "fontSize");
-    validateAlign(align);
+    GlyphAtlasRules.validateText(text);
+    GlyphAtlasRules.positive(fontSize, "fontSize");
+    GlyphAtlasRules.validateAlign(align);
     const GLYPHS = this._resolve(text);
     const WIDTH = GLYPHS.reduce((sum, glyph) => sum + glyph.advance, 0) * fontSize / this.unitsPerEm;
     return {
@@ -11774,7 +12234,13 @@ var GlyphAtlas = class {
    * `drawGlyphQuad(region, x, y, width, height, uv, color)`.
    */
   fillText(textOrRenderer, xOrText, yOrX, optionsOrY = {}, drawGlyphOrOptions = {}) {
-    const ARGS = normalizeDrawArguments(textOrRenderer, xOrText, yOrX, optionsOrY, drawGlyphOrOptions);
+    const ARGS = GlyphAtlasRules.normalizeDrawArguments(
+      textOrRenderer,
+      xOrText,
+      yOrX,
+      optionsOrY,
+      drawGlyphOrOptions
+    );
     return this._draw("fill", ARGS.text, ARGS.x, ARGS.y, ARGS.options, ARGS.drawGlyph);
   }
   /**
@@ -11783,11 +12249,17 @@ var GlyphAtlas = class {
    * `lineWidth` is in destination units.
    */
   strokeText(textOrRenderer, xOrText, yOrX, optionsOrY = {}, drawGlyphOrOptions = {}) {
-    const ARGS = normalizeDrawArguments(textOrRenderer, xOrText, yOrX, optionsOrY, drawGlyphOrOptions);
+    const ARGS = GlyphAtlasRules.normalizeDrawArguments(
+      textOrRenderer,
+      xOrText,
+      yOrX,
+      optionsOrY,
+      drawGlyphOrOptions
+    );
     const { text: TEXT, x: X, y: Y, options: OPTIONS, drawGlyph: DRAW_GLYPH } = ARGS;
     const { lineWidth: LINE_WIDTH = 1, strokeColor: STROKE_COLOR = OPTIONS.color ?? [0, 0, 0, 1] } = OPTIONS;
-    positive(LINE_WIDTH, "lineWidth");
-    const CLAMPED_STROKE = validateColor2(STROKE_COLOR, "strokeColor");
+    GlyphAtlasRules.positive(LINE_WIDTH, "lineWidth");
+    const CLAMPED_STROKE = GlyphAtlasRules.validateColor(STROKE_COLOR, "strokeColor");
     return this._draw(
       "stroke",
       TEXT,
@@ -11803,9 +12275,9 @@ var GlyphAtlas = class {
   }
   _draw(operation, text, x, y, options, drawGlyph, lineWidth = 0) {
     this._live();
-    validateText(text);
-    finite2(x, "x");
-    finite2(y, "y");
+    GlyphAtlasRules.validateText(text);
+    GlyphAtlasRules.finite(x, "x");
+    GlyphAtlasRules.finite(y, "y");
     if (typeof drawGlyph !== "function") {
       throw new TypeError("drawGlyph callback is required");
     }
@@ -11815,15 +12287,22 @@ var GlyphAtlas = class {
       baseline: BASELINE = "alphabetic",
       color: COLOR = [1, 1, 1, 1]
     } = options;
-    positive(FONT_SIZE, "fontSize");
-    validateAlign(ALIGN);
-    const CLAMPED_COLOR = validateColor2(COLOR, "color");
+    GlyphAtlasRules.positive(FONT_SIZE, "fontSize");
+    GlyphAtlasRules.validateAlign(ALIGN);
+    const CLAMPED_COLOR = GlyphAtlasRules.validateColor(COLOR, "color");
     const [RU, RV, RW, RH] = this.region.uvRect;
     const RESOLVED = this._resolve(text);
     const SCALE = FONT_SIZE / this.unitsPerEm;
     const ADVANCE = RESOLVED.reduce((sum, glyph) => sum + glyph.advance, 0) * SCALE;
     let penX = x - (ALIGN === "center" ? ADVANCE / 2 : ALIGN === "right" ? ADVANCE : 0);
-    const BASELINE_Y = baselineOffset(BASELINE, FONT_SIZE, this.unitsPerEm, this.ascent, this.descent, y);
+    const BASELINE_Y = GlyphAtlasRules.baselineOffset(
+      BASELINE,
+      FONT_SIZE,
+      this.unitsPerEm,
+      this.ascent,
+      this.descent,
+      y
+    );
     const OFFSETS = lineWidth ? [
       [-1, -1],
       [0, -1],
@@ -11902,456 +12381,340 @@ var GlyphAtlas = class {
     return true;
   }
 };
-function normalizeCodePoint(key) {
-  if (/^U\+[0-9a-f]{1,6}$/i.test(key)) {
-    return Number.parseInt(key.slice(2), 16);
-  }
-  const CHARS = [...key];
-  if (CHARS.length === 1) {
-    return CHARS[0].codePointAt(0);
-  }
-  if (/^0x[0-9a-f]+$/i.test(key)) {
-    return Number.parseInt(key.slice(2), 16);
-  }
-  throw new TypeError(`invalid glyph key: ${key}`);
-}
-function normalizeDrawArguments(first, second, third, fourth, fifth) {
-  if (first && typeof first.drawGlyphQuad === "function") {
-    const RENDERER = first, TEXT2 = second, X2 = third, Y2 = fourth, OPTIONS2 = fifth ?? {};
-    return {
-      text: TEXT2,
-      x: X2,
-      y: Y2,
-      options: OPTIONS2,
-      drawGlyph: (glyph) => RENDERER.drawGlyphQuad(
-        glyph.region,
-        glyph.x,
-        glyph.y,
-        glyph.width,
-        glyph.height,
-        {
-          u0: glyph.u0,
-          v0: glyph.v0,
-          u1: glyph.u1,
-          v1: glyph.v1
-        },
-        glyph.color
-      )
-    };
-  }
-  const TEXT = first, X = second, Y = third, OPTIONS = fourth ?? {};
-  return {
-    text: TEXT,
-    x: X,
-    y: Y,
-    options: OPTIONS,
-    drawGlyph: fifth ?? OPTIONS.drawGlyph
-  };
-}
-function validateGlyph(value, atlasWidth, atlasHeight, codePoint) {
-  if (!value || typeof value !== "object") {
-    throw new TypeError(`glyph U+${codePoint.toString(16)} must be a metric object`);
-  }
-  const {
-    x: X,
-    y: Y,
-    width: WIDTH,
-    height: HEIGHT,
-    advance: ADVANCE,
-    bearingX: BEARING_X = 0,
-    bearingY: BEARING_Y = 0
-  } = value;
-  for (const [NAME, NUMBER] of Object.entries({
-    x: X,
-    y: Y,
-    width: WIDTH,
-    height: HEIGHT,
-    advance: ADVANCE,
-    bearingX: BEARING_X,
-    bearingY: BEARING_Y
-  })) {
-    finite2(NUMBER, `glyph.${NAME}`);
-  }
-  if (X < 0 || Y < 0 || WIDTH < 0 || HEIGHT < 0 || X + WIDTH > atlasWidth || Y + HEIGHT > atlasHeight || ADVANCE < 0) {
-    throw new RangeError(`glyph U+${codePoint.toString(16)} has invalid atlas bounds or advance`);
-  }
-  return Object.freeze({
-    codePoint,
-    x: X,
-    y: Y,
-    width: WIDTH,
-    height: HEIGHT,
-    advance: ADVANCE,
-    bearingX: BEARING_X,
-    bearingY: BEARING_Y
-  });
-}
-function baselineOffset(baseline, fontSize, units, ascent, descent, y) {
-  const SCALE = fontSize / units;
-  switch (baseline) {
-    case "alphabetic":
-      return y;
-    case "top":
-    case "hanging":
-      return y + ascent * SCALE;
-    case "middle":
-      return y + (ascent - descent) * SCALE / 2;
-    case "bottom":
-    case "ideographic":
-      return y - descent * SCALE;
-    default:
-      throw new RangeError("baseline must be top, hanging, middle, alphabetic, ideographic, or bottom");
-  }
-}
-function validateAlign(value) {
-  if (!["left", "center", "right"].includes(value)) {
-    throw new RangeError("align must be left, center, or right");
-  }
-}
-function validateColor2(value, name) {
-  if (!value || value.length !== 4) {
-    throw new TypeError(`${name} must be [r,g,b,a]`);
-  }
-  return clampRgba(value, name);
-}
-function validateText(text) {
-  if (typeof text !== "string") {
-    throw new TypeError("text must be a string");
-  }
-}
-function finite2(value, name) {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`${name} must be finite`);
-  }
-}
-function positive(value, name) {
-  finite2(value, name);
-  if (value <= 0) {
-    throw new RangeError(`${name} must be positive`);
-  }
-}
-function nonNegative(value, name) {
-  finite2(value, name);
-  if (value < 0) {
-    throw new RangeError(`${name} must be non-negative`);
-  }
-}
-function positiveInteger(value, name) {
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new RangeError(`${name} must be a positive integer`);
-  }
-}
 
 // modules/rendering/font-assets.js
+var FontAssets = class _FontAssets {
+  static exactKeys(value, keys, name) {
+    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== keys.length || keys.some((key) => !Object.hasOwn(value, key))) {
+      throw new TypeError(`${name} has an unsupported schema`);
+    }
+  }
+  static safeSource(source) {
+    if (!source || typeof source !== "object" || Array.isArray(source)) {
+      throw new TypeError("font source is required");
+    }
+    _FontAssets.exactKeys(source, ["url", "version", "sha256", "bytes"], "font source");
+    const URL_LOCAL = new URL(source.url);
+    if (!["https:", "http:"].includes(URL_LOCAL.protocol) || URL_LOCAL.username || URL_LOCAL.password || URL_LOCAL.hash) {
+      throw new TypeError("font URL must be an absolute HTTP(S) URL without credentials or fragment");
+    }
+    if (typeof source.version !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(source.version)) {
+      throw new TypeError("font version must be an explicit immutable identifier");
+    }
+    if (typeof source.sha256 !== "string" || !SHA256.test(source.sha256)) {
+      throw new TypeError("font SHA-256 is invalid");
+    }
+    if (!Number.isSafeInteger(source.bytes) || source.bytes < 1 || source.bytes > 8 * 1024 * 1024) {
+      throw new RangeError("font asset byte length must be 1..8388608");
+    }
+    return Object.freeze({
+      url: URL_LOCAL.href,
+      version: source.version,
+      sha256: source.sha256,
+      bytes: source.bytes
+    });
+  }
+  static async digest(bytes) {
+    if (!globalThis.crypto?.subtle) {
+      throw new Error("Web Crypto SHA-256 is required to load font assets");
+    }
+    const HASH = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  static decodeBase64(value) {
+    if (typeof value !== "string" || value.length > 8 * 1024 * 1024 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+      throw new TypeError("font packed mask is invalid base64");
+    }
+    const BINARY = atob(value);
+    const BYTES = new Uint8Array(BINARY.length);
+    for (let index = 0; index < BINARY.length; index++) {
+      BYTES[index] = BINARY.charCodeAt(index);
+    }
+    return BYTES;
+  }
+  static unpackMask(packed, expectedBytes) {
+    const MASK = new Uint8Array(expectedBytes);
+    let input = 0;
+    let output = 0;
+    while (input < packed.length) {
+      const TOKEN = packed[input++];
+      if (TOKEN < 128) {
+        const LENGTH = TOKEN + 1;
+        if (input + LENGTH > packed.length || output + LENGTH > MASK.length) {
+          throw new Error("font PackBits literal exceeds declared bounds");
+        }
+        MASK.set(packed.subarray(input, input + LENGTH), output);
+        input += LENGTH;
+        output += LENGTH;
+      } else {
+        const LENGTH = (TOKEN & 127) + 3;
+        if (input >= packed.length || output + LENGTH > MASK.length) {
+          throw new Error("font PackBits run exceeds declared bounds");
+        }
+        MASK.fill(packed[input++], output, output + LENGTH);
+        output += LENGTH;
+      }
+    }
+    if (output !== MASK.length) {
+      throw new Error("font PackBits decoded length does not match its declaration");
+    }
+    return MASK;
+  }
+  static async decodeAsset(bytes) {
+    let asset;
+    try {
+      asset = JSON.parse(
+        new TextDecoder("utf-8", {
+          fatal: true
+        }).decode(bytes)
+      );
+    } catch {
+      throw new Error("font asset is not valid UTF-8 JSON");
+    }
+    _FontAssets.exactKeys(
+      asset,
+      ["format", "generatedBy", "provenance", "atlas", "glyphs", "missingCodePoints", "packedMaskBase64"],
+      "font asset"
+    );
+    if (asset.format !== ASSET_FORMAT || asset.generatedBy !== "modules/rendering/scripts/generate-font-atlas.mjs") {
+      throw new Error("font asset format or generator version is unsupported");
+    }
+    _FontAssets.exactKeys(
+      asset.atlas,
+      [
+        "width",
+        "height",
+        "packing",
+        "unitsPerEm",
+        "ascent",
+        "descent",
+        "colorFormat",
+        "maskDecodedBytes",
+        "maskSHA256",
+        "codec",
+        "packedMaskBytes",
+        "packedMaskSHA256",
+        "base64EncodedBytes",
+        "base64Characters",
+        "runtimeRgbaBytes",
+        "encodedJsonBytes"
+      ],
+      "font atlas"
+    );
+    const {
+      width: WIDTH,
+      height: HEIGHT,
+      maskDecodedBytes: MASK_DECODED_BYTES,
+      packedMaskBytes: PACKED_MASK_BYTES,
+      runtimeRgbaBytes: RUNTIME_RGBA_BYTES
+    } = asset.atlas;
+    if (!Number.isSafeInteger(WIDTH) || !Number.isSafeInteger(HEIGHT) || WIDTH < 1 || HEIGHT < 1 || WIDTH * HEIGHT > 16777216 || MASK_DECODED_BYTES !== WIDTH * HEIGHT || RUNTIME_RGBA_BYTES !== WIDTH * HEIGHT * 4 || !Number.isSafeInteger(PACKED_MASK_BYTES) || PACKED_MASK_BYTES < 1 || asset.atlas.colorFormat !== "R8 glyph coverage mask; renderer expands to white RGBA bytes at startup" || asset.atlas.codec !== "PackBits RLE: literal token 0..127 is token+1 bytes; run token 128..255 repeats next byte (token&127)+3 times" || !SHA256.test(asset.atlas.maskSHA256) || !SHA256.test(asset.atlas.packedMaskSHA256)) {
+      throw new Error("font atlas dimensions or encoding are invalid");
+    }
+    if (!asset.provenance || asset.provenance.font?.licenseSource !== "https://github.com/notofonts/noto-cjk" || !asset.provenance.font.license.includes("SIL Open Font License 1.1")) {
+      throw new Error("font provenance or license is missing");
+    }
+    if (!Array.isArray(asset.missingCodePoints) || asset.missingCodePoints.length !== 0) {
+      throw new Error("font asset contains missing glyphs");
+    }
+    if (!asset.glyphs || typeof asset.glyphs !== "object" || Array.isArray(asset.glyphs)) {
+      throw new Error("font glyph inventory is invalid");
+    }
+    const GLYPH_KEYS = Object.keys(asset.glyphs);
+    if (GLYPH_KEYS.length !== asset.provenance.uniqueCodePointCount || GLYPH_KEYS.length !== 750) {
+      throw new Error("font glyph inventory differs from the published 750-codepoint version");
+    }
+    const PACKED = _FontAssets.decodeBase64(asset.packedMaskBase64);
+    if (PACKED.length !== PACKED_MASK_BYTES || await _FontAssets.digest(PACKED) !== asset.atlas.packedMaskSHA256) {
+      throw new Error("font packed mask hash or length is invalid");
+    }
+    const MASK = _FontAssets.unpackMask(PACKED, MASK_DECODED_BYTES);
+    if (await _FontAssets.digest(MASK) !== asset.atlas.maskSHA256) {
+      throw new Error("font decoded mask hash is invalid");
+    }
+    const DATA = new Uint8Array(RUNTIME_RGBA_BYTES);
+    for (let index = 0, pixel = 0; index < MASK.length; index++, pixel += 4) {
+      DATA[pixel] = 255;
+      DATA[pixel + 1] = 255;
+      DATA[pixel + 2] = 255;
+      DATA[pixel + 3] = MASK[index];
+    }
+    return {
+      width: WIDTH,
+      height: HEIGHT,
+      data: DATA,
+      glyphs: asset.glyphs,
+      unitsPerEm: asset.atlas.unitsPerEm,
+      ascent: asset.atlas.ascent,
+      descent: asset.atlas.descent
+    };
+  }
+};
 var ASSET_FORMAT = "budmori-glyph-atlas-v2-r8-packbits";
 var SHA256 = /^[a-f0-9]{64}$/;
 var ASSET_LOADS = /* @__PURE__ */ new Map();
 var DEVICE_ATLASES = /* @__PURE__ */ new WeakMap();
-function exactKeys(value, keys, name) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== keys.length || keys.some((key) => !Object.hasOwn(value, key))) {
-    throw new TypeError(`${name} has an unsupported schema`);
-  }
+function loadDecoded(source, onProgress, ...args) {
+  return new DecodedFont().open(source, onProgress, ...args);
 }
-function safeSource(source) {
-  if (!source || typeof source !== "object" || Array.isArray(source)) {
-    throw new TypeError("font source is required");
-  }
-  exactKeys(source, ["url", "version", "sha256", "bytes"], "font source");
-  const URL_LOCAL = new URL(source.url);
-  if (!["https:", "http:"].includes(URL_LOCAL.protocol) || URL_LOCAL.username || URL_LOCAL.password || URL_LOCAL.hash) {
-    throw new TypeError("font URL must be an absolute HTTP(S) URL without credentials or fragment");
-  }
-  if (typeof source.version !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(source.version)) {
-    throw new TypeError("font version must be an explicit immutable identifier");
-  }
-  if (typeof source.sha256 !== "string" || !SHA256.test(source.sha256)) {
-    throw new TypeError("font SHA-256 is invalid");
-  }
-  if (!Number.isSafeInteger(source.bytes) || source.bytes < 1 || source.bytes > 8 * 1024 * 1024) {
-    throw new RangeError("font asset byte length must be 1..8388608");
-  }
-  return Object.freeze({
-    url: URL_LOCAL.href,
-    version: source.version,
-    sha256: source.sha256,
-    bytes: source.bytes
-  });
-}
-async function digest(bytes) {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("Web Crypto SHA-256 is required to load font assets");
-  }
-  const HASH = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-function decodeBase64(value) {
-  if (typeof value !== "string" || value.length > 8 * 1024 * 1024 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
-    throw new TypeError("font packed mask is invalid base64");
-  }
-  const BINARY = atob(value);
-  const BYTES = new Uint8Array(BINARY.length);
-  for (let index = 0; index < BINARY.length; index++) {
-    BYTES[index] = BINARY.charCodeAt(index);
-  }
-  return BYTES;
-}
-function unpackMask(packed, expectedBytes) {
-  const MASK = new Uint8Array(expectedBytes);
-  let input = 0;
-  let output = 0;
-  while (input < packed.length) {
-    const TOKEN = packed[input++];
-    if (TOKEN < 128) {
-      const LENGTH = TOKEN + 1;
-      if (input + LENGTH > packed.length || output + LENGTH > MASK.length) {
-        throw new Error("font PackBits literal exceeds declared bounds");
-      }
-      MASK.set(packed.subarray(input, input + LENGTH), output);
-      input += LENGTH;
-      output += LENGTH;
-    } else {
-      const LENGTH = (TOKEN & 127) + 3;
-      if (input >= packed.length || output + LENGTH > MASK.length) {
-        throw new Error("font PackBits run exceeds declared bounds");
-      }
-      MASK.fill(packed[input++], output, output + LENGTH);
-      output += LENGTH;
-    }
-  }
-  if (output !== MASK.length) {
-    throw new Error("font PackBits decoded length does not match its declaration");
-  }
-  return MASK;
-}
-async function decodeAsset(bytes) {
-  let asset;
-  try {
-    asset = JSON.parse(
-      new TextDecoder("utf-8", {
-        fatal: true
-      }).decode(bytes)
-    );
-  } catch {
-    throw new Error("font asset is not valid UTF-8 JSON");
-  }
-  exactKeys(
-    asset,
-    ["format", "generatedBy", "provenance", "atlas", "glyphs", "missingCodePoints", "packedMaskBase64"],
-    "font asset"
-  );
-  if (asset.format !== ASSET_FORMAT || asset.generatedBy !== "modules/rendering/scripts/generate-font-atlas.mjs") {
-    throw new Error("font asset format or generator version is unsupported");
-  }
-  exactKeys(
-    asset.atlas,
-    [
-      "width",
-      "height",
-      "packing",
-      "unitsPerEm",
-      "ascent",
-      "descent",
-      "colorFormat",
-      "maskDecodedBytes",
-      "maskSHA256",
-      "codec",
-      "packedMaskBytes",
-      "packedMaskSHA256",
-      "base64EncodedBytes",
-      "base64Characters",
-      "runtimeRgbaBytes",
-      "encodedJsonBytes"
-    ],
-    "font atlas"
-  );
-  const {
-    width: WIDTH,
-    height: HEIGHT,
-    maskDecodedBytes: MASK_DECODED_BYTES,
-    packedMaskBytes: PACKED_MASK_BYTES,
-    runtimeRgbaBytes: RUNTIME_RGBA_BYTES
-  } = asset.atlas;
-  if (!Number.isSafeInteger(WIDTH) || !Number.isSafeInteger(HEIGHT) || WIDTH < 1 || HEIGHT < 1 || WIDTH * HEIGHT > 16777216 || MASK_DECODED_BYTES !== WIDTH * HEIGHT || RUNTIME_RGBA_BYTES !== WIDTH * HEIGHT * 4 || !Number.isSafeInteger(PACKED_MASK_BYTES) || PACKED_MASK_BYTES < 1 || asset.atlas.colorFormat !== "R8 glyph coverage mask; renderer expands to white RGBA bytes at startup" || asset.atlas.codec !== "PackBits RLE: literal token 0..127 is token+1 bytes; run token 128..255 repeats next byte (token&127)+3 times" || !SHA256.test(asset.atlas.maskSHA256) || !SHA256.test(asset.atlas.packedMaskSHA256)) {
-    throw new Error("font atlas dimensions or encoding are invalid");
-  }
-  if (!asset.provenance || asset.provenance.font?.licenseSource !== "https://github.com/notofonts/noto-cjk" || !asset.provenance.font.license.includes("SIL Open Font License 1.1")) {
-    throw new Error("font provenance or license is missing");
-  }
-  if (!Array.isArray(asset.missingCodePoints) || asset.missingCodePoints.length !== 0) {
-    throw new Error("font asset contains missing glyphs");
-  }
-  if (!asset.glyphs || typeof asset.glyphs !== "object" || Array.isArray(asset.glyphs)) {
-    throw new Error("font glyph inventory is invalid");
-  }
-  const GLYPH_KEYS = Object.keys(asset.glyphs);
-  if (GLYPH_KEYS.length !== asset.provenance.uniqueCodePointCount || GLYPH_KEYS.length !== 750) {
-    throw new Error("font glyph inventory differs from the published 750-codepoint version");
-  }
-  const PACKED = decodeBase64(asset.packedMaskBase64);
-  if (PACKED.length !== PACKED_MASK_BYTES || await digest(PACKED) !== asset.atlas.packedMaskSHA256) {
-    throw new Error("font packed mask hash or length is invalid");
-  }
-  const MASK = unpackMask(PACKED, MASK_DECODED_BYTES);
-  if (await digest(MASK) !== asset.atlas.maskSHA256) {
-    throw new Error("font decoded mask hash is invalid");
-  }
-  const DATA = new Uint8Array(RUNTIME_RGBA_BYTES);
-  for (let index = 0, pixel = 0; index < MASK.length; index++, pixel += 4) {
-    DATA[pixel] = 255;
-    DATA[pixel + 1] = 255;
-    DATA[pixel + 2] = 255;
-    DATA[pixel + 3] = MASK[index];
-  }
-  return {
-    width: WIDTH,
-    height: HEIGHT,
-    data: DATA,
-    glyphs: asset.glyphs,
-    unitsPerEm: asset.atlas.unitsPerEm,
-    ascent: asset.atlas.ascent,
-    descent: asset.atlas.descent
-  };
-}
-function loadDecoded(source, onProgress) {
-  const KEY = `${source.version}:${source.sha256}`;
-  let entry = ASSET_LOADS.get(KEY);
-  if (!entry) {
-    entry = {
-      listeners: /* @__PURE__ */ new Set(),
-      progress: null,
-      promise: null
-    };
-    const EMIT = (progress) => {
-      entry.progress = progress;
-      for (const LISTENER of entry.listeners) {
-        LISTENER(progress);
-      }
-    };
-    entry.promise = (async () => {
-      const RESPONSE = await fetch(source.url, {
-        mode: "cors",
-        credentials: "omit",
-        cache: "force-cache"
-      });
-      if (!RESPONSE.ok || RESPONSE.type === "opaque") {
-        throw new Error(`font request failed (${RESPONSE.status || RESPONSE.type})`);
-      }
-      const DECLARED_LENGTH = Number(RESPONSE.headers.get("content-length"));
-      const TOTAL = Number.isSafeInteger(DECLARED_LENGTH) && DECLARED_LENGTH > 0 ? DECLARED_LENGTH : source.bytes;
-      const READER = RESPONSE.body?.getReader();
-      let bytes;
-      if (READER) {
-        const CHUNKS = [];
-        let received = 0;
-        while (true) {
-          const { done: DONE, value: VALUE } = await READER.read();
-          if (DONE) {
-            break;
+var DecodedFont = class {
+  #onProgress;
+  #entry;
+  open(source, onProgress) {
+    this.#onProgress = onProgress;
+    const KEY = `${source.version}:${source.sha256}`;
+    this.#entry = ASSET_LOADS.get(KEY);
+    if (!this.#entry) {
+      this.#entry = {
+        listeners: /* @__PURE__ */ new Set(),
+        progress: null,
+        promise: null
+      };
+      const EMIT = (progress) => {
+        this.#entry.progress = progress;
+        for (const LISTENER of this.#entry.listeners) {
+          LISTENER(progress);
+        }
+      };
+      this.#entry.promise = (async () => {
+        const RESPONSE = await fetch(source.url, {
+          mode: "cors",
+          credentials: "omit",
+          cache: "force-cache"
+        });
+        if (!RESPONSE.ok || RESPONSE.type === "opaque") {
+          throw new Error(`font request failed (${RESPONSE.status || RESPONSE.type})`);
+        }
+        const DECLARED_LENGTH = Number(RESPONSE.headers.get("content-length"));
+        const TOTAL = Number.isSafeInteger(DECLARED_LENGTH) && DECLARED_LENGTH > 0 ? DECLARED_LENGTH : source.bytes;
+        const READER = RESPONSE.body?.getReader();
+        let bytes;
+        if (READER) {
+          const CHUNKS = [];
+          let received = 0;
+          while (true) {
+            const { done: DONE, value: VALUE } = await READER.read();
+            if (DONE) {
+              break;
+            }
+            received += VALUE.byteLength;
+            if (received > source.bytes) {
+              await READER.cancel();
+              throw new Error("font response exceeds its pinned byte length");
+            }
+            CHUNKS.push(VALUE);
+            EMIT({
+              phase: "download",
+              loaded: received,
+              total: TOTAL
+            });
           }
-          received += VALUE.byteLength;
-          if (received > source.bytes) {
-            await READER.cancel();
-            throw new Error("font response exceeds its pinned byte length");
+          bytes = new Uint8Array(received);
+          let offset = 0;
+          for (const CHUNK of CHUNKS) {
+            bytes.set(CHUNK, offset);
+            offset += CHUNK.byteLength;
           }
-          CHUNKS.push(VALUE);
+        } else {
+          bytes = new Uint8Array(await RESPONSE.arrayBuffer());
           EMIT({
             phase: "download",
-            loaded: received,
+            loaded: bytes.byteLength,
             total: TOTAL
           });
         }
-        bytes = new Uint8Array(received);
-        let offset = 0;
-        for (const CHUNK of CHUNKS) {
-          bytes.set(CHUNK, offset);
-          offset += CHUNK.byteLength;
+        if (bytes.byteLength !== source.bytes) {
+          throw new Error(
+            `font byte length mismatch: expected ${source.bytes}, received ${bytes.byteLength}`
+          );
         }
-      } else {
-        bytes = new Uint8Array(await RESPONSE.arrayBuffer());
         EMIT({
-          phase: "download",
+          phase: "verify",
           loaded: bytes.byteLength,
-          total: TOTAL
+          total: source.bytes
         });
-      }
-      if (bytes.byteLength !== source.bytes) {
-        throw new Error(`font byte length mismatch: expected ${source.bytes}, received ${bytes.byteLength}`);
-      }
-      EMIT({
-        phase: "verify",
-        loaded: bytes.byteLength,
-        total: source.bytes
+        if (await FontAssets.digest(bytes) !== source.sha256) {
+          throw new Error("font asset SHA-256 mismatch");
+        }
+        EMIT({
+          phase: "decode",
+          loaded: 0,
+          total: 1
+        });
+        const DECODED = await FontAssets.decodeAsset(bytes);
+        EMIT({
+          phase: "decode",
+          loaded: 1,
+          total: 1
+        });
+        return DECODED;
+      })();
+      ASSET_LOADS.set(KEY, this.#entry);
+      this.#entry.promise.catch(() => {
+        if (ASSET_LOADS.get(KEY) === this.#entry) {
+          ASSET_LOADS.delete(KEY);
+        }
       });
-      if (await digest(bytes) !== source.sha256) {
-        throw new Error("font asset SHA-256 mismatch");
-      }
-      EMIT({
-        phase: "decode",
-        loaded: 0,
-        total: 1
-      });
-      const DECODED = await decodeAsset(bytes);
-      EMIT({
-        phase: "decode",
-        loaded: 1,
-        total: 1
-      });
-      return DECODED;
-    })();
-    ASSET_LOADS.set(KEY, entry);
-    entry.promise.catch(() => {
-      if (ASSET_LOADS.get(KEY) === entry) {
-        ASSET_LOADS.delete(KEY);
-      }
-    });
-  }
-  if (onProgress) {
-    entry.listeners.add(onProgress);
-    if (entry.progress) {
-      onProgress(entry.progress);
     }
-  }
-  return {
-    promise: entry.promise,
-    unsubscribe: () => entry.listeners.delete(onProgress)
-  };
-}
-function acquireAtlas(device, source, decoded) {
-  let entries = DEVICE_ATLASES.get(device);
-  if (!entries) {
-    entries = /* @__PURE__ */ new Map();
-    DEVICE_ATLASES.set(device, entries);
-  }
-  const KEY = `${source.version}:${source.sha256}`;
-  let entry = entries.get(KEY);
-  if (!entry) {
-    entry = {
-      references: 0,
-      atlas: null
+    if (this.#onProgress) {
+      this.#entry.listeners.add(this.#onProgress);
+      if (this.#entry.progress) {
+        (0, this.#onProgress)(this.#entry.progress);
+      }
+    }
+    return {
+      promise: this.#entry.promise,
+      unsubscribe: this.#unsubscribe
     };
-    entry.atlas = new GlyphAtlas(device, {
-      ...decoded,
-      missingGlyph: "error"
-    });
-    entries.set(KEY, entry);
   }
-  entry.references++;
-  let released = false;
-  return {
-    atlas: entry.atlas,
-    release() {
-      if (released) {
-        return false;
-      }
-      released = true;
-      if (--entry.references === 0 && entries.get(KEY) === entry) {
-        entry.atlas.dispose();
-        entries.delete(KEY);
-      }
-      return true;
-    }
-  };
+  #unsubscribe = () => this.#entry.listeners.delete(this.#onProgress);
+};
+function acquireAtlas(device, source, decoded, ...args) {
+  return new AtlasLease().open(device, source, decoded, ...args);
 }
+var AtlasLease = class {
+  #entries;
+  #key;
+  #entry;
+  #released;
+  open(device, source, decoded) {
+    this.#entries = DEVICE_ATLASES.get(device);
+    if (!this.#entries) {
+      this.#entries = /* @__PURE__ */ new Map();
+      DEVICE_ATLASES.set(device, this.#entries);
+    }
+    this.#key = `${source.version}:${source.sha256}`;
+    this.#entry = this.#entries.get(this.#key);
+    if (!this.#entry) {
+      this.#entry = {
+        references: 0,
+        atlas: null
+      };
+      this.#entry.atlas = new GlyphAtlas(device, {
+        ...decoded,
+        missingGlyph: "error"
+      });
+      this.#entries.set(this.#key, this.#entry);
+    }
+    this.#entry.references++;
+    this.#released = false;
+    return {
+      atlas: this.#entry.atlas,
+      release: this.#release
+    };
+  }
+  #release = () => {
+    if (this.#released) {
+      return false;
+    }
+    this.#released = true;
+    if (--this.#entry.references === 0 && this.#entries.get(this.#key) === this.#entry) {
+      this.#entry.atlas.dispose();
+      this.#entries.delete(this.#key);
+    }
+    return true;
+  };
+};
 var FontAssetLoader = class {
   constructor(device, source, { signal, onProgress } = {}) {
     if (!device || typeof device.createTexture !== "function") {
@@ -12361,7 +12724,7 @@ var FontAssetLoader = class {
       throw new TypeError("onProgress must be a function");
     }
     this.device = device;
-    this.source = safeSource(source);
+    this.source = FontAssets.safeSource(source);
     this.state = "loading";
     this.error = null;
     this.atlas = null;
@@ -12467,276 +12830,291 @@ var FontAssetLoader = class {
 };
 
 // modules/rendering/data-png.js
+var DataPng = class _DataPng {
+  static paeth(a, b, c) {
+    const P = a + b - c;
+    const A = Math.abs(P - a), B = Math.abs(P - b), C = Math.abs(P - c);
+    return A <= B && A <= C ? a : B <= C ? b : c;
+  }
+  static async inflate(chunks, length) {
+    const READER = new Blob(chunks).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+    const DATA = new Uint8Array(length);
+    let offset = 0;
+    try {
+      while (true) {
+        const { value: VALUE, done: DONE } = await READER.read();
+        if (DONE) {
+          break;
+        }
+        if (offset + VALUE.length > length) {
+          await READER.cancel();
+          throw new RangeError("PNG data exceeds its declared dimensions");
+        }
+        DATA.set(VALUE, offset);
+        offset += VALUE.length;
+      }
+    } finally {
+      READER.releaseLock();
+    }
+    if (offset !== length) {
+      throw new RangeError("Incomplete PNG image data");
+    }
+    return DATA;
+  }
+  // A deliberately limited PNG data-map contract: 8-bit, non-interlaced grayscale/RGB/GA/RGBA.
+  // Ancillary color metadata is ignored because the bytes already represent authored linear values.
+  static async decodeDataPng(buffer) {
+    const BYTES = new Uint8Array(buffer);
+    const VIEW = new DataView(buffer);
+    if (!SIGNATURE.every((value, i) => BYTES[i] === value)) {
+      throw new TypeError("Expected PNG data map");
+    }
+    const CHUNKS = [];
+    let width = 0, height = 0, channels = 0, ended = false;
+    for (let offset = 8; offset + 12 <= BYTES.length; ) {
+      const LENGTH = VIEW.getUint32(offset);
+      const START = offset + 8;
+      const END = START + LENGTH;
+      if (END + 4 > BYTES.length) {
+        throw new RangeError("Truncated PNG chunk");
+      }
+      const TYPE = String.fromCharCode(...BYTES.subarray(offset + 4, START));
+      if (TYPE === "IHDR") {
+        if (offset !== 8 || LENGTH !== 13) {
+          throw new TypeError("Invalid PNG header");
+        }
+        width = VIEW.getUint32(START);
+        height = VIEW.getUint32(START + 4);
+        const COLOR = BYTES[START + 9];
+        channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[COLOR];
+        if (!width || !height || width * height > MAX_PIXELS || BYTES[START + 8] !== 8 || !channels || BYTES[START + 10] !== 0 || BYTES[START + 11] !== 0 || BYTES[START + 12] !== 0) {
+          throw new TypeError("PNG data maps require non-interlaced 8-bit grayscale, RGB, GA or RGBA");
+        }
+      } else if (!channels) {
+        throw new TypeError("Missing PNG header");
+      } else if (TYPE === "IDAT") {
+        CHUNKS.push(BYTES.subarray(START, END));
+      } else if (TYPE === "IEND") {
+        if (LENGTH !== 0 || END + 4 !== BYTES.length) {
+          throw new TypeError("Invalid PNG end");
+        }
+        ended = true;
+        break;
+      } else if (TYPE === "tRNS" || TYPE !== "PLTE" && /^[A-Z]/.test(TYPE)) {
+        throw new TypeError("Unsupported PNG data-map chunk: " + TYPE);
+      }
+      offset = END + 4;
+    }
+    if (!ended || !CHUNKS.length) {
+      throw new TypeError("Incomplete PNG data map");
+    }
+    const STRIDE = width * channels;
+    const FILTERED = await _DataPng.inflate(CHUNKS, height * (STRIDE + 1));
+    const PIXELS = new Uint8Array(width * height * 4);
+    const ROW = new Uint8Array(STRIDE);
+    const PREVIOUS = new Uint8Array(STRIDE);
+    for (let y = 0; y < height; y++) {
+      const OFFSET = y * (STRIDE + 1);
+      const FILTER = FILTERED[OFFSET];
+      if (FILTER > 4) {
+        throw new TypeError("Invalid PNG row filter");
+      }
+      for (let x = 0; x < STRIDE; x++) {
+        const A = x >= channels ? ROW[x - channels] : 0;
+        const B = PREVIOUS[x];
+        const C = x >= channels ? PREVIOUS[x - channels] : 0;
+        let predictor = 0;
+        if (FILTER === 1) {
+          predictor = A;
+        } else if (FILTER === 2) {
+          predictor = B;
+        } else if (FILTER === 3) {
+          predictor = A + B >> 1;
+        } else if (FILTER === 4) {
+          predictor = _DataPng.paeth(A, B, C);
+        }
+        ROW[x] = FILTERED[OFFSET + 1 + x] + predictor;
+      }
+      for (let x = 0; x < width; x++) {
+        const SRC = x * channels;
+        const DST = (y * width + x) * 4;
+        PIXELS[DST] = ROW[SRC];
+        PIXELS[DST + 1] = channels < 3 ? ROW[SRC] : ROW[SRC + 1];
+        PIXELS[DST + 2] = channels < 3 ? ROW[SRC] : ROW[SRC + 2];
+        PIXELS[DST + 3] = channels === 2 || channels === 4 ? ROW[SRC + channels - 1] : 255;
+      }
+      PREVIOUS.set(ROW);
+    }
+    return { width, height, data: PIXELS };
+  }
+};
+var DECODE_DATA_PNG = DataPng.decodeDataPng;
 var SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 var MAX_PIXELS = 4096 * 4096;
-function paeth(a, b, c) {
-  const P = a + b - c;
-  const A = Math.abs(P - a), B = Math.abs(P - b), C = Math.abs(P - c);
-  return A <= B && A <= C ? a : B <= C ? b : c;
-}
-async function inflate(chunks, length) {
-  const READER = new Blob(chunks).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
-  const DATA = new Uint8Array(length);
-  let offset = 0;
-  try {
-    while (true) {
-      const { value: VALUE, done: DONE } = await READER.read();
-      if (DONE) {
-        break;
-      }
-      if (offset + VALUE.length > length) {
-        await READER.cancel();
-        throw new RangeError("PNG data exceeds its declared dimensions");
-      }
-      DATA.set(VALUE, offset);
-      offset += VALUE.length;
-    }
-  } finally {
-    READER.releaseLock();
-  }
-  if (offset !== length) {
-    throw new RangeError("Incomplete PNG image data");
-  }
-  return DATA;
-}
-async function decodeDataPng(buffer) {
-  const BYTES = new Uint8Array(buffer);
-  const VIEW = new DataView(buffer);
-  if (!SIGNATURE.every((value, i) => BYTES[i] === value)) {
-    throw new TypeError("Expected PNG data map");
-  }
-  const CHUNKS = [];
-  let width = 0, height = 0, channels = 0, ended = false;
-  for (let offset = 8; offset + 12 <= BYTES.length; ) {
-    const LENGTH = VIEW.getUint32(offset);
-    const START = offset + 8;
-    const END = START + LENGTH;
-    if (END + 4 > BYTES.length) {
-      throw new RangeError("Truncated PNG chunk");
-    }
-    const TYPE = String.fromCharCode(...BYTES.subarray(offset + 4, START));
-    if (TYPE === "IHDR") {
-      if (offset !== 8 || LENGTH !== 13) {
-        throw new TypeError("Invalid PNG header");
-      }
-      width = VIEW.getUint32(START);
-      height = VIEW.getUint32(START + 4);
-      const COLOR = BYTES[START + 9];
-      channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[COLOR];
-      if (!width || !height || width * height > MAX_PIXELS || BYTES[START + 8] !== 8 || !channels || BYTES[START + 10] !== 0 || BYTES[START + 11] !== 0 || BYTES[START + 12] !== 0) {
-        throw new TypeError("PNG data maps require non-interlaced 8-bit grayscale, RGB, GA or RGBA");
-      }
-    } else if (!channels) {
-      throw new TypeError("Missing PNG header");
-    } else if (TYPE === "IDAT") {
-      CHUNKS.push(BYTES.subarray(START, END));
-    } else if (TYPE === "IEND") {
-      if (LENGTH !== 0 || END + 4 !== BYTES.length) {
-        throw new TypeError("Invalid PNG end");
-      }
-      ended = true;
-      break;
-    } else if (TYPE === "tRNS" || TYPE !== "PLTE" && /^[A-Z]/.test(TYPE)) {
-      throw new TypeError("Unsupported PNG data-map chunk: " + TYPE);
-    }
-    offset = END + 4;
-  }
-  if (!ended || !CHUNKS.length) {
-    throw new TypeError("Incomplete PNG data map");
-  }
-  const STRIDE = width * channels;
-  const FILTERED = await inflate(CHUNKS, height * (STRIDE + 1));
-  const PIXELS = new Uint8Array(width * height * 4);
-  const ROW = new Uint8Array(STRIDE);
-  const PREVIOUS = new Uint8Array(STRIDE);
-  for (let y = 0; y < height; y++) {
-    const OFFSET = y * (STRIDE + 1);
-    const FILTER = FILTERED[OFFSET];
-    if (FILTER > 4) {
-      throw new TypeError("Invalid PNG row filter");
-    }
-    for (let x = 0; x < STRIDE; x++) {
-      const A = x >= channels ? ROW[x - channels] : 0;
-      const B = PREVIOUS[x];
-      const C = x >= channels ? PREVIOUS[x - channels] : 0;
-      let predictor = 0;
-      if (FILTER === 1) {
-        predictor = A;
-      } else if (FILTER === 2) {
-        predictor = B;
-      } else if (FILTER === 3) {
-        predictor = A + B >> 1;
-      } else if (FILTER === 4) {
-        predictor = paeth(A, B, C);
-      }
-      ROW[x] = FILTERED[OFFSET + 1 + x] + predictor;
-    }
-    for (let x = 0; x < width; x++) {
-      const SRC = x * channels;
-      const DST = (y * width + x) * 4;
-      PIXELS[DST] = ROW[SRC];
-      PIXELS[DST + 1] = channels < 3 ? ROW[SRC] : ROW[SRC + 1];
-      PIXELS[DST + 2] = channels < 3 ? ROW[SRC] : ROW[SRC + 2];
-      PIXELS[DST + 3] = channels === 2 || channels === 4 ? ROW[SRC + channels - 1] : 255;
-    }
-    PREVIOUS.set(ROW);
-  }
-  return { width, height, data: PIXELS };
-}
 
 // modules/rendering/pbr-atlas.js
-async function fetchAsset(url) {
-  const RESPONSE = await fetch(url);
-  if (!RESPONSE.ok) {
-    throw new Error("PBR asset unavailable: " + url + " (" + RESPONSE.status + ")");
+var PbrAtlasRules = class _PbrAtlasRules {
+  static async fetchAsset(url) {
+    const RESPONSE = await fetch(url);
+    if (!RESPONSE.ok) {
+      throw new Error("PBR asset unavailable: " + url + " (" + RESPONSE.status + ")");
+    }
+    return RESPONSE;
   }
-  return RESPONSE;
-}
-async function loadColorImage(url) {
-  const IMAGE = new Image();
-  IMAGE.crossOrigin = "anonymous";
-  IMAGE.src = url;
-  await IMAGE.decode();
-  const CANVAS = document.createElement("canvas");
-  CANVAS.width = IMAGE.naturalWidth;
-  CANVAS.height = IMAGE.naturalHeight;
-  const CONTEXT = CANVAS.getContext("2d", { willReadFrequently: true });
-  CONTEXT.drawImage(IMAGE, 0, 0);
-  const DATA = CONTEXT.getImageData(0, 0, CANVAS.width, CANVAS.height).data;
-  return { image: IMAGE, plane: { width: CANVAS.width, height: CANVAS.height, data: new Uint8Array(DATA.buffer) } };
-}
-async function loadDataMap(url) {
-  const RESPONSE = await fetchAsset(url);
-  return decodeDataPng(await RESPONSE.arrayBuffer());
-}
-function assertAligned(plane2, width, height, name) {
-  if (!plane2 || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || plane2.width !== width || plane2.height !== height || !(plane2.data instanceof Uint8Array || plane2.data instanceof Uint8ClampedArray) || plane2.data.length !== width * height * 4) {
-    throw new TypeError("PBR atlas map size or byte plane mismatch: " + name);
+  static async loadColorImage(url) {
+    const IMAGE = new Image();
+    IMAGE.crossOrigin = "anonymous";
+    IMAGE.src = url;
+    await IMAGE.decode();
+    const CANVAS = document.createElement("canvas");
+    CANVAS.width = IMAGE.naturalWidth;
+    CANVAS.height = IMAGE.naturalHeight;
+    const CONTEXT = CANVAS.getContext("2d", { willReadFrequently: true });
+    CONTEXT.drawImage(IMAGE, 0, 0);
+    const DATA = CONTEXT.getImageData(0, 0, CANVAS.width, CANVAS.height).data;
+    return {
+      image: IMAGE,
+      plane: { width: CANVAS.width, height: CANVAS.height, data: new Uint8Array(DATA.buffer) }
+    };
   }
-}
-async function loadPbrMaps({ albedo, normal, ormh, orm, height, emissive, onLoad } = {}) {
-  if (!albedo || ormh && (orm || height) || height && !orm) {
-    throw new TypeError("Supply albedo and either packed ORMH or split ORM/Height");
+  static async loadDataMap(url) {
+    const RESPONSE = await _PbrAtlasRules.fetchAsset(url);
+    return DECODE_DATA_PNG(await RESPONSE.arrayBuffer());
   }
-  const COLOR = loadColorImage(albedo).then((result) => {
-    onLoad?.("albedo");
-    return result;
-  });
-  const DATA = Object.entries({ normal, ormh, orm, height, emissive }).filter(([, url]) => url != null);
-  const [ALBEDO, LOADED] = await Promise.all([
-    COLOR,
-    Promise.all(
-      DATA.map(async ([name, url]) => {
-        const PLANE = await loadDataMap(url);
-        onLoad?.(name);
-        return [name, PLANE];
-      })
-    )
-  ]);
-  const MAPS = Object.fromEntries(LOADED);
-  const TEXTURES = { albedo: ALBEDO.plane };
-  for (const [NAME, PLANE] of LOADED) {
-    assertAligned(PLANE, ALBEDO.plane.width, ALBEDO.plane.height, NAME);
-  }
-  for (const NAME of ["normal", "ormh", "emissive"]) {
-    if (MAPS[NAME]) {
-      TEXTURES[NAME] = MAPS[NAME];
+  static assertAligned(plane, width, height, name) {
+    if (!plane || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || plane.width !== width || plane.height !== height || !(plane.data instanceof Uint8Array || plane.data instanceof Uint8ClampedArray) || plane.data.length !== width * height * 4) {
+      throw new TypeError("PBR atlas map size or byte plane mismatch: " + name);
     }
   }
-  if (MAPS.orm) {
-    const PLANE = MAPS.orm;
-    for (let i = 0; i < PLANE.data.length; i += 4) {
-      PLANE.data[i + 3] = MAPS.height?.data[i] ?? 0;
+  /** Decode color art normally; preserve numeric data maps byte-for-byte, including RGB under zero alpha. */
+  static async loadPbrMaps({ albedo, normal, ormh, orm, height, emissive, onLoad } = {}) {
+    if (!albedo || ormh && (orm || height) || height && !orm) {
+      throw new TypeError("Supply albedo and either packed ORMH or split ORM/Height");
     }
-    TEXTURES.ormh = PLANE;
-  }
-  return { image: ALBEDO.image, textures: TEXTURES };
-}
-function objectRecord(value) {
-  return value && typeof value === "object" && !Array.isArray(value);
-}
-function createPbrAtlas(renderer, { textures, mapping, factors, image } = {}) {
-  if (!objectRecord(mapping) || !objectRecord(mapping.frames) || !textures?.albedo) {
-    throw new TypeError("PBR atlas requires a mapping with named frames and albedo");
-  }
-  const { width: WIDTH, height: HEIGHT, frames: FRAMES, keys: KEYS = {} } = mapping;
-  for (const [NAME, PLANE] of Object.entries(textures)) {
-    assertAligned(PLANE, WIDTH, HEIGHT, NAME);
-  }
-  if (!objectRecord(KEYS) || !Object.keys(FRAMES).length) {
-    throw new TypeError("PBR atlas requires nonempty frames and valid aliases");
-  }
-  const REGISTRY = /* @__PURE__ */ new Map();
-  for (const [NAME, PART] of Object.entries(FRAMES)) {
-    const FRAME = PART?.frame, PIVOT = PART?.pivot;
-    if (!NAME || !Array.isArray(FRAME) || FRAME.length !== 4 || ![...FRAME].every(Number.isSafeInteger) || !Array.isArray(PIVOT) || PIVOT.length !== 2 || ![...PIVOT].every(Number.isFinite) || FRAME[0] < 0 || FRAME[1] < 0 || FRAME[2] < 1 || FRAME[3] < 1 || FRAME[0] + FRAME[2] > WIDTH || FRAME[1] + FRAME[3] > HEIGHT) {
-      throw new RangeError("Invalid PBR atlas frame: " + NAME);
+    const COLOR = _PbrAtlasRules.loadColorImage(albedo).then((result) => {
+      onLoad?.("albedo");
+      return result;
+    });
+    const DATA = Object.entries({ normal, ormh, orm, height, emissive }).filter(([, url]) => url != null);
+    const [ALBEDO, LOADED] = await Promise.all([
+      COLOR,
+      Promise.all(
+        DATA.map(async ([name, url]) => {
+          const PLANE = await _PbrAtlasRules.loadDataMap(url);
+          onLoad?.(name);
+          return [name, PLANE];
+        })
+      )
+    ]);
+    const MAPS = Object.fromEntries(LOADED);
+    const TEXTURES = { albedo: ALBEDO.plane };
+    for (const [NAME, PLANE] of LOADED) {
+      _PbrAtlasRules.assertAligned(PLANE, ALBEDO.plane.width, ALBEDO.plane.height, NAME);
     }
-    REGISTRY.set(NAME, {
-      frame: Object.freeze([...FRAME]),
-      x: -PIVOT[0],
-      y: -PIVOT[1],
-      width: FRAME[2],
-      height: FRAME[3]
+    for (const NAME of ["normal", "ormh", "emissive"]) {
+      if (MAPS[NAME]) {
+        TEXTURES[NAME] = MAPS[NAME];
+      }
+    }
+    if (MAPS.orm) {
+      const PLANE = MAPS.orm;
+      for (let i = 0; i < PLANE.data.length; i += 4) {
+        PLANE.data[i + 3] = MAPS.height?.data[i] ?? 0;
+      }
+      TEXTURES.ormh = PLANE;
+    }
+    return { image: ALBEDO.image, textures: TEXTURES };
+  }
+  static objectRecord(value) {
+    return value && typeof value === "object" && !Array.isArray(value);
+  }
+  static async loadPbrAtlas(renderer, { mapping, factors, ...sources } = {}) {
+    const HEADER = typeof mapping === "string" || mapping instanceof URL ? _PbrAtlasRules.fetchAsset(mapping).then((response) => response.json()).then((result) => {
+      sources.onLoad?.("mapping");
+      return result;
+    }) : mapping;
+    const [MAPPING, MAPS] = await Promise.all([HEADER, _PbrAtlasRules.loadPbrMaps(sources)]);
+    return createPbrAtlas(renderer, { ...MAPS, mapping: MAPPING, factors });
+  }
+};
+var LOAD_PBR_MAPS = PbrAtlasRules.loadPbrMaps;
+var LOAD_PBR_ATLAS = PbrAtlasRules.loadPbrAtlas;
+function createPbrAtlas(renderer, ...args) {
+  return new PbrAtlas().open(renderer, ...args);
+}
+var PbrAtlas = class {
+  #renderer;
+  #image;
+  #registry;
+  #material;
+  #disposed;
+  open(renderer, { textures, mapping, factors, image } = {}) {
+    this.#renderer = renderer;
+    this.#image = image;
+    if (!PbrAtlasRules.objectRecord(mapping) || !PbrAtlasRules.objectRecord(mapping.frames) || !textures?.albedo) {
+      throw new TypeError("PBR atlas requires a mapping with named frames and albedo");
+    }
+    const { width: WIDTH, height: HEIGHT, frames: FRAMES, keys: KEYS = {} } = mapping;
+    for (const [NAME, PLANE] of Object.entries(textures)) {
+      PbrAtlasRules.assertAligned(PLANE, WIDTH, HEIGHT, NAME);
+    }
+    if (!PbrAtlasRules.objectRecord(KEYS) || !Object.keys(FRAMES).length) {
+      throw new TypeError("PBR atlas requires nonempty frames and valid aliases");
+    }
+    this.#registry = /* @__PURE__ */ new Map();
+    for (const [NAME, PART] of Object.entries(FRAMES)) {
+      const FRAME = PART?.frame, PIVOT = PART?.pivot;
+      if (!NAME || !Array.isArray(FRAME) || FRAME.length !== 4 || ![...FRAME].every(Number.isSafeInteger) || !Array.isArray(PIVOT) || PIVOT.length !== 2 || ![...PIVOT].every(Number.isFinite) || FRAME[0] < 0 || FRAME[1] < 0 || FRAME[2] < 1 || FRAME[3] < 1 || FRAME[0] + FRAME[2] > WIDTH || FRAME[1] + FRAME[3] > HEIGHT) {
+        throw new RangeError("Invalid PBR atlas frame: " + NAME);
+      }
+      this.#registry.set(NAME, {
+        frame: Object.freeze([...FRAME]),
+        x: -PIVOT[0],
+        y: -PIVOT[1],
+        width: FRAME[2],
+        height: FRAME[3]
+      });
+    }
+    for (const [NAME, TARGET] of Object.entries(KEYS)) {
+      const VALID_TARGET = typeof TARGET === "string" && Object.hasOwn(FRAMES, TARGET);
+      if (!NAME || !VALID_TARGET || this.#registry.has(NAME) && NAME !== TARGET) {
+        throw new TypeError("Invalid PBR atlas alias: " + NAME);
+      }
+      this.#registry.set(NAME, this.#registry.get(TARGET));
+    }
+    this.#material = this.#renderer.createMaterial({ textures, factors });
+    for (const PART of new Set(this.#registry.values())) {
+      PART.material = this.#material;
+      Object.freeze(PART);
+    }
+    this.#disposed = false;
+    return Object.freeze({
+      image: this.#image,
+      material: this.#material,
+      names: Object.freeze([...this.#registry.keys()]),
+      get: this.#get,
+      dispose: this.#dispose
     });
   }
-  for (const [NAME, TARGET] of Object.entries(KEYS)) {
-    const VALID_TARGET = typeof TARGET === "string" && Object.hasOwn(FRAMES, TARGET);
-    if (!NAME || !VALID_TARGET || REGISTRY.has(NAME) && NAME !== TARGET) {
-      throw new TypeError("Invalid PBR atlas alias: " + NAME);
+  #get = (name) => {
+    if (this.#disposed || !this.#registry.has(name)) {
+      throw new Error("Unprepared PBR atlas frame: " + name);
     }
-    REGISTRY.set(NAME, REGISTRY.get(TARGET));
-  }
-  const MATERIAL = renderer.createMaterial({ textures, factors });
-  for (const PART of new Set(REGISTRY.values())) {
-    PART.material = MATERIAL;
-    Object.freeze(PART);
-  }
-  let disposed = false;
-  return Object.freeze({
-    image,
-    material: MATERIAL,
-    names: Object.freeze([...REGISTRY.keys()]),
-    get(name) {
-      if (disposed || !REGISTRY.has(name)) {
-        throw new Error("Unprepared PBR atlas frame: " + name);
-      }
-      return REGISTRY.get(name);
-    },
-    dispose() {
-      if (!disposed) {
-        renderer.releaseMaterial(MATERIAL);
-        REGISTRY.clear();
-        disposed = true;
-      }
+    return this.#registry.get(name);
+  };
+  #dispose = () => {
+    if (!this.#disposed) {
+      this.#renderer.releaseMaterial(this.#material);
+      this.#registry.clear();
+      this.#disposed = true;
     }
-  });
-}
-async function loadPbrAtlas(renderer, { mapping, factors, ...sources } = {}) {
-  const HEADER = typeof mapping === "string" || mapping instanceof URL ? fetchAsset(mapping).then((response) => response.json()).then((result) => {
-    sources.onLoad?.("mapping");
-    return result;
-  }) : mapping;
-  const [MAPPING, MAPS] = await Promise.all([HEADER, loadPbrMaps(sources)]);
-  return createPbrAtlas(renderer, { ...MAPS, mapping: MAPPING, factors });
-}
+  };
+};
 
 // modules/rendering/pbr2d-shader.js
-var TABLE_VERTEX_INPUTS = `
-in vec4 i_crop;
-in vec2 i_materialRef;
-uniform highp sampler2D u_materialTable;
-uniform vec2 u_colorTexel;
-uniform vec2 u_dataTexel;
-vec4 mapRect(vec2 origin, vec2 texel) {
-    return vec4((origin + i_crop.xy) * texel, i_crop.zw * texel);
-}
-vec4 materialAt(int column) {
-    return texelFetch(u_materialTable, ivec2(column, int(i_materialRef.x)), 0);
-}
-`;
-function pbr2dVertex(posed = false, heightLighting = false, materialTable = false, canvasComposite = false) {
-  return `#version 300 es
+var Pbr2dShader = class {
+  static pbr2dVertex(posed = false, heightLighting = false, materialTable = false, canvasComposite = false) {
+    return `#version 300 es
 precision highp float;
 ${heightLighting ? "#define HEIGHT_LIGHTING 1" : ""}
 ${materialTable ? "#define MATERIAL_TABLE 1" : ""}
@@ -12821,24 +13199,10 @@ void main() {
     v_emission = i_emission;
 }
 `;
-}
-var POSED_TRANSFORM = `
-// PERF: reuse the existing GPU keyframe evaluator, no CPU pose matrix upload per part.
-// Static sprites in the same draw skip the evaluator. Animated singular/hidden parts are transparent.
-if (i_poseRef.x >= 0.0) {
-    vec4 row0;
-    vec4 row1;
-    vec4 pose;
-    poseEval(int(i_poseRef.y), int(i_poseRef.x), row0, row1, pose);
-    mat2 local = mat2(vec2(row0.x, row1.x), vec2(row0.y, row1.y));
-    origin += axes * (local * i_localRect.xy + vec2(row0.z, row1.z));
-    axes = axes * local * mat2(i_localRect.z, 0.0, 0.0, i_localRect.w);
-    opacity *= pose.z;
-    if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
-}
-`;
-function pbr2dWorldVertex(posed = false, materialTable = false) {
-  return `#version 300 es
+  }
+  // Dedicated heightfield vertex: no normal basis, normal/emission rectangles or BRDF data.
+  static pbr2dWorldVertex(posed = false, materialTable = false) {
+    return `#version 300 es
 precision highp float;
 ${materialTable ? "#define MATERIAL_TABLE 1" : ""}
 in vec2 a_corner;
@@ -12888,12 +13252,13 @@ void main() {
     #endif
 }
 `;
-}
-function pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr", tiled = false, spotLights = false, environment = false, canvasComposite = false) {
-  if (model === "unlit") {
-    return UNLIT_FRAGMENT;
   }
-  return `#version 300 es
+  // #define is bounded at pipeline creation, never a new shader variant per material or per light count.
+  static pbr2dFragment(maxLights, heightLighting = false, maxShadowSteps = 0, maxWorldSteps = 0, model = "pbr", tiled = false, spotLights = false, environment = false, canvasComposite = false) {
+    if (model === "unlit") {
+      return UNLIT_FRAGMENT;
+    }
+    return `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 ${model === "lit" ? "#define SIMPLE_LIT 1" : ""}
@@ -13236,7 +13601,39 @@ void main() {
     fragColor = vec4(outputColor * opacity, opacity);
 }
 `;
+  }
+};
+var PBR2D_VERTEX = Pbr2dShader.pbr2dVertex;
+var PBR2D_WORLD_VERTEX = Pbr2dShader.pbr2dWorldVertex;
+var PBR2D_FRAGMENT = Pbr2dShader.pbr2dFragment;
+var TABLE_VERTEX_INPUTS = `
+in vec4 i_crop;
+in vec2 i_materialRef;
+uniform highp sampler2D u_materialTable;
+uniform vec2 u_colorTexel;
+uniform vec2 u_dataTexel;
+vec4 mapRect(vec2 origin, vec2 texel) {
+    return vec4((origin + i_crop.xy) * texel, i_crop.zw * texel);
 }
+vec4 materialAt(int column) {
+    return texelFetch(u_materialTable, ivec2(column, int(i_materialRef.x)), 0);
+}
+`;
+var POSED_TRANSFORM = `
+// PERF: reuse the existing GPU keyframe evaluator, no CPU pose matrix upload per part.
+// Static sprites in the same draw skip the evaluator. Animated singular/hidden parts are transparent.
+if (i_poseRef.x >= 0.0) {
+    vec4 row0;
+    vec4 row1;
+    vec4 pose;
+    poseEval(int(i_poseRef.y), int(i_poseRef.x), row0, row1, pose);
+    mat2 local = mat2(vec2(row0.x, row1.x), vec2(row0.y, row1.y));
+    origin += axes * (local * i_localRect.xy + vec2(row0.z, row1.z));
+    axes = axes * local * mat2(i_localRect.z, 0.0, 0.0, i_localRect.w);
+    opacity *= pose.z;
+    if (abs(determinant(axes)) <= 0.00000001) opacity = 0.0;
+}
+`;
 var UNLIT_FRAGMENT = `#version 300 es
 precision highp float;
 precision highp sampler2DArray;
@@ -13301,32 +13698,39 @@ void main() {
 `;
 
 // modules/rendering/pbr2d-light-grid.js
-function prepareLightProjection(projection, out) {
-  const W = Math.fround(projection[8]);
-  if (Math.fround(projection[2]) !== 0 || Math.fround(projection[5]) !== 0 || W <= 0) {
-    return false;
+var Pbr2dLightGrid = class {
+  // All lighting is in world XY; gl_FragCoord uses bottom-left screen pixels.
+  // Conservative sphere-to-clip rectangles deliberately ignore Z: a light touching the view is never culled by height.
+  static prepareLightProjection(projection, out) {
+    const W = Math.fround(projection[8]);
+    if (Math.fround(projection[2]) !== 0 || Math.fround(projection[5]) !== 0 || W <= 0) {
+      return false;
+    }
+    out[0] = Math.fround(projection[0]) / W;
+    out[1] = Math.fround(projection[1]) / W;
+    out[2] = Math.fround(projection[3]) / W;
+    out[3] = Math.fround(projection[4]) / W;
+    out[4] = Math.fround(projection[6]) / W;
+    out[5] = Math.fround(projection[7]) / W;
+    out[6] = Math.hypot(out[0], out[2]);
+    out[7] = Math.hypot(out[1], out[3]);
+    return true;
   }
-  out[0] = Math.fround(projection[0]) / W;
-  out[1] = Math.fround(projection[1]) / W;
-  out[2] = Math.fround(projection[3]) / W;
-  out[3] = Math.fround(projection[4]) / W;
-  out[4] = Math.fround(projection[6]) / W;
-  out[5] = Math.fround(projection[7]) / W;
-  out[6] = Math.hypot(out[0], out[2]);
-  out[7] = Math.hypot(out[1], out[3]);
-  return true;
-}
-function projectedPointBounds(clip, position, radius, out, offset = 0) {
-  const X = Math.fround(position[offset]), Y = Math.fround(position[offset + 1]), AX = clip[0] * X, BX = clip[2] * Y, AY = clip[1] * X, BY = clip[3] * Y, RX = Math.fround(radius) * clip[6], RY = Math.fround(radius) * clip[7], CX = AX + BX + clip[4], CY = AY + BY + clip[5];
-  const PAD_X = 1e-5 * (Math.abs(AX) + Math.abs(BX) + Math.abs(clip[4]) + RX + 1), PAD_Y = 1e-5 * (Math.abs(AY) + Math.abs(BY) + Math.abs(clip[5]) + RY + 1);
-  out[0] = CX - RX - PAD_X;
-  out[1] = CY - RY - PAD_Y;
-  out[2] = CX + RX + PAD_X;
-  out[3] = CY + RY + PAD_Y;
-}
-function offscreenLight(bounds2) {
-  return bounds2[2] < -1 || bounds2[0] > 1 || bounds2[3] < -1 || bounds2[1] > 1;
-}
+  static projectedPointBounds(clip, position, radius, out, offset = 0) {
+    const X = Math.fround(position[offset]), Y = Math.fround(position[offset + 1]), AX = clip[0] * X, BX = clip[2] * Y, AY = clip[1] * X, BY = clip[3] * Y, RX = Math.fround(radius) * clip[6], RY = Math.fround(radius) * clip[7], CX = AX + BX + clip[4], CY = AY + BY + clip[5];
+    const PAD_X = 1e-5 * (Math.abs(AX) + Math.abs(BX) + Math.abs(clip[4]) + RX + 1), PAD_Y = 1e-5 * (Math.abs(AY) + Math.abs(BY) + Math.abs(clip[5]) + RY + 1);
+    out[0] = CX - RX - PAD_X;
+    out[1] = CY - RY - PAD_Y;
+    out[2] = CX + RX + PAD_X;
+    out[3] = CY + RY + PAD_Y;
+  }
+  static offscreenLight(bounds) {
+    return bounds[2] < -1 || bounds[0] > 1 || bounds[3] < -1 || bounds[1] > 1;
+  }
+};
+var PREPARE_LIGHT_PROJECTION = Pbr2dLightGrid.prepareLightProjection;
+var PROJECTED_POINT_BOUNDS = Pbr2dLightGrid.projectedPointBounds;
+var OFFSCREEN_LIGHT = Pbr2dLightGrid.offscreenLight;
 var Pbr2DLightGrid = class {
   constructor(device, { width, height, tileSize = 32 } = {}) {
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || ![16, 32, 64, 128].includes(tileSize)) {
@@ -13380,8 +13784,8 @@ var Pbr2DLightGrid = class {
       if ((colors[OFFSET + 3] & 1) !== 0) {
         continue;
       }
-      projectedPointBounds(clip, positions, positions[OFFSET + 3], this.bounds, OFFSET);
-      if (offscreenLight(this.bounds)) {
+      Pbr2dLightGrid.projectedPointBounds(clip, positions, positions[OFFSET + 3], this.bounds, OFFSET);
+      if (Pbr2dLightGrid.offscreenLight(this.bounds)) {
         continue;
       }
       const LEFT = Math.max(0, Math.floor((this.bounds[0] + 1) * 0.5 * width / this.tileSize)), RIGHT = Math.min(COLS - 1, Math.floor((this.bounds[2] + 1) * 0.5 * width / this.tileSize)), BOTTOM = Math.max(0, Math.floor((this.bounds[1] + 1) * 0.5 * height / this.tileSize)), TOP = Math.min(ROWS - 1, Math.floor((this.bounds[3] + 1) * 0.5 * height / this.tileSize)), BIT = 1 << i;
@@ -13421,6 +13825,93 @@ var Pbr2DLightGrid = class {
 };
 
 // modules/rendering/pbr2d-renderer.js
+var Pbr2dRenderer = class _Pbr2dRenderer {
+  static poseAttributes(attributes, offset) {
+    return [
+      ...attributes,
+      { name: "i_localRect", size: 4, offset, source: "instance" },
+      { name: "i_poseRef", size: 2, offset: offset + 16, source: "instance" }
+    ];
+  }
+  static materialUniforms(uniforms, enabled) {
+    return enabled ? { ...uniforms, u_materialTable: "1i" } : uniforms;
+  }
+  static reliefAttributes(attributes, offset, enabled) {
+    return enabled ? [...attributes, { name: "i_relief", size: 2, offset, source: "instance" }] : attributes;
+  }
+  static lightUniforms(uniforms, tiled, spots, environment) {
+    return {
+      ...uniforms,
+      ...tiled ? { u_tileMasks: "1i", u_tileSize: "1f", u_useTiles: "1i" } : {},
+      ...spots ? { u_spotAxisOuter: "4fv", u_spotInner: "1fv" } : {},
+      ...environment ? { u_envSharp: "4f", u_envBlur: "4f", u_envInfo: "3f", u_envDiffuse: "3f" } : {}
+    };
+  }
+  static reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
+    if (!enabled) {
+      return uniforms;
+    }
+    return {
+      ...uniforms,
+      u_heightStrength: "1f",
+      ...maxShadowSteps ? { u_shadowSteps: "1i", u_shadowBias: "1f" } : {},
+      ...maxWorldSteps ? { u_worldMap: "1i", u_worldBounds: "4f", u_worldSettings: "4f", u_worldSteps: "1i" } : {}
+    };
+  }
+  static range(value, min, max, name) {
+    if (!Number.isFinite(value) || value < min || value > max) {
+      throw new RangeError(name + " is out of range");
+    }
+    return value;
+  }
+  static vector(value, length, min, max, name) {
+    if (value?.length !== length) {
+      throw new TypeError(name + " must have " + length + " components");
+    }
+    for (let i = 0; i < length; i++) {
+      _Pbr2dRenderer.range(value[i], min, max, name);
+    }
+    return value;
+  }
+  static writeUv(out, offset, region, x, y, width, height) {
+    if (!region) {
+      out.fill(0, offset, offset + 4);
+      return;
+    }
+    out[offset] = (region.x + x) / region.atlas.width;
+    out[offset + 1] = (region.y + y) / region.atlas.height;
+    out[offset + 2] = width / region.atlas.width;
+    out[offset + 3] = height / region.atlas.height;
+  }
+  static plane(source, width, height) {
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || source?.width !== width || source?.height !== height || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray) || source.data.length !== width * height * 4) {
+      throw new TypeError("Material maps must be aligned RGBA byte planes");
+    }
+  }
+  static srgbToLinear(value) {
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  }
+  static linearToSrgb(value) {
+    return value <= 31308e-7 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
+  }
+  // Only on asset creation. Premultiply in linear space, then encode into the sRGB atlas.
+  // GPU filtering therefore interpolates premultiplied linear colors, not straight encoded colors.
+  static prepareAlbedo(source) {
+    const DATA = new Uint8Array(source.data);
+    for (let i = 0; i < DATA.length; i += 4) {
+      const A = DATA[i + 3] / 255;
+      if (A === 1) {
+        continue;
+      }
+      for (let channel = 0; channel < 3; channel++) {
+        DATA[i + channel] = Math.round(
+          255 * _Pbr2dRenderer.linearToSrgb(_Pbr2dRenderer.srgbToLinear(DATA[i + channel] / 255) * A)
+        );
+      }
+    }
+    return { width: source.width, height: source.height, data: DATA };
+  }
+};
 var INSTANCE_FLOATS = 40;
 var TABLE_INSTANCE_FLOATS = 14;
 var WORLD_STREAM_FLOATS = 20;
@@ -13459,16 +13950,6 @@ var WORLD_STREAM_ATTRIBUTES = [
   { name: "i_ormh", size: 4, offset: 48, source: "instance" },
   { name: "i_caster", size: 4, offset: 64, source: "instance" }
 ];
-function poseAttributes(attributes, offset) {
-  return [
-    ...attributes,
-    { name: "i_localRect", size: 4, offset, source: "instance" },
-    { name: "i_poseRef", size: 2, offset: offset + 16, source: "instance" }
-  ];
-}
-function materialUniforms(uniforms, enabled) {
-  return enabled ? { ...uniforms, u_materialTable: "1i" } : uniforms;
-}
 var UNIFORMS2 = {
   u_projection: "matrix3fv",
   u_colors: "1i",
@@ -13493,81 +13974,10 @@ var POSE_PROGRAM_UNIFORMS = {
 };
 var POSED_UNIFORMS = { ...UNIFORMS2, ...POSE_PROGRAM_UNIFORMS };
 var UNLIT_POSED_UNIFORMS = { ...UNLIT_UNIFORMS, ...POSE_PROGRAM_UNIFORMS };
-function reliefAttributes(attributes, offset, enabled) {
-  return enabled ? [...attributes, { name: "i_relief", size: 2, offset, source: "instance" }] : attributes;
-}
-function lightUniforms(uniforms, tiled, spots, environment) {
-  return {
-    ...uniforms,
-    ...tiled ? { u_tileMasks: "1i", u_tileSize: "1f", u_useTiles: "1i" } : {},
-    ...spots ? { u_spotAxisOuter: "4fv", u_spotInner: "1fv" } : {},
-    ...environment ? { u_envSharp: "4f", u_envBlur: "4f", u_envInfo: "3f", u_envDiffuse: "3f" } : {}
-  };
-}
-function reliefUniforms(uniforms, enabled, maxShadowSteps, maxWorldSteps) {
-  if (!enabled) {
-    return uniforms;
-  }
-  return {
-    ...uniforms,
-    u_heightStrength: "1f",
-    ...maxShadowSteps ? { u_shadowSteps: "1i", u_shadowBias: "1f" } : {},
-    ...maxWorldSteps ? { u_worldMap: "1i", u_worldBounds: "4f", u_worldSettings: "4f", u_worldSteps: "1i" } : {}
-  };
-}
 var WHITE4 = Object.freeze([1, 1, 1, 1]);
 var WHITE_RGB = Object.freeze([1, 1, 1]);
 var BLACK2 = Object.freeze([0, 0, 0]);
 var EMPTY_LIGHTS = Object.freeze([]);
-function range(value, min, max, name) {
-  if (!Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(name + " is out of range");
-  }
-  return value;
-}
-function vector(value, length, min, max, name) {
-  if (value?.length !== length) {
-    throw new TypeError(name + " must have " + length + " components");
-  }
-  for (let i = 0; i < length; i++) {
-    range(value[i], min, max, name);
-  }
-  return value;
-}
-function writeUv(out, offset, region, x, y, width, height) {
-  if (!region) {
-    out.fill(0, offset, offset + 4);
-    return;
-  }
-  out[offset] = (region.x + x) / region.atlas.width;
-  out[offset + 1] = (region.y + y) / region.atlas.height;
-  out[offset + 2] = width / region.atlas.width;
-  out[offset + 3] = height / region.atlas.height;
-}
-function plane(source, width, height) {
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || source?.width !== width || source?.height !== height || !(source.data instanceof Uint8Array || source.data instanceof Uint8ClampedArray) || source.data.length !== width * height * 4) {
-    throw new TypeError("Material maps must be aligned RGBA byte planes");
-  }
-}
-function srgbToLinear(value) {
-  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-}
-function linearToSrgb(value) {
-  return value <= 31308e-7 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
-}
-function prepareAlbedo(source) {
-  const DATA = new Uint8Array(source.data);
-  for (let i = 0; i < DATA.length; i += 4) {
-    const A = DATA[i + 3] / 255;
-    if (A === 1) {
-      continue;
-    }
-    for (let channel = 0; channel < 3; channel++) {
-      DATA[i + channel] = Math.round(255 * linearToSrgb(srgbToLinear(DATA[i + channel] / 255) * A));
-    }
-  }
-  return { width: source.width, height: source.height, data: DATA };
-}
 var Pbr2DRenderer = class {
   #orderedInstances;
   /**
@@ -13671,12 +14081,12 @@ var Pbr2DRenderer = class {
         throw new TypeError("Environment lighting requires a lighted model");
       }
       const MAP = environment?.reflection;
-      plane(MAP, MAP?.width, MAP?.height);
+      Pbr2dRenderer.plane(MAP, MAP?.width, MAP?.height);
       if (environment.blurred != null) {
         const BLUR2 = environment.blurred;
-        plane(BLUR2, BLUR2.width, BLUR2.height);
+        Pbr2dRenderer.plane(BLUR2, BLUR2.width, BLUR2.height);
       }
-      vector(environment.diffuse ?? BLACK2, 3, 0, 1, "environment diffuse");
+      Pbr2dRenderer.vector(environment.diffuse ?? BLACK2, 3, 0, 1, "environment diffuse");
     }
     const TILED = tiledLights !== null;
     if (TILED && (!tiledLights || typeof tiledLights !== "object")) {
@@ -13685,7 +14095,11 @@ var Pbr2DRenderer = class {
     if (!Number.isSafeInteger(materialCapacity) || materialCapacity < 0 || materialCapacity > device.maxTextureSize || materialCapacity > 0 && device.maxTextureSize < TABLE_TEXELS + (heightLighting ? 1 : 0)) {
       throw new RangeError("Invalid PBR material table capacity");
     }
-    const TABLE = materialCapacity > 0, POSE_OFFSET = TABLE ? TABLE_INSTANCE_FLOATS : INSTANCE_FLOATS, BASE_STRIDE = (POSE_OFFSET + (gpuPoses ? POSE_FLOATS : 0)) * 4, STREAM_RELIEF = heightLighting && !TABLE, STRIDE = BASE_STRIDE + (STREAM_RELIEF ? RELIEF_BYTES : 0), BASE_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : ATTRIBUTES2, STATIC_ATTRIBUTES = reliefAttributes(BASE_ATTRIBUTES, BASE_STRIDE, STREAM_RELIEF), ANIMATED_ATTRIBUTES = gpuPoses ? reliefAttributes(poseAttributes(BASE_ATTRIBUTES, POSE_OFFSET * 4), BASE_STRIDE, STREAM_RELIEF) : null;
+    const TABLE = materialCapacity > 0, POSE_OFFSET = TABLE ? TABLE_INSTANCE_FLOATS : INSTANCE_FLOATS, BASE_STRIDE = (POSE_OFFSET + (gpuPoses ? POSE_FLOATS : 0)) * 4, STREAM_RELIEF = heightLighting && !TABLE, STRIDE = BASE_STRIDE + (STREAM_RELIEF ? RELIEF_BYTES : 0), BASE_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : ATTRIBUTES2, STATIC_ATTRIBUTES = Pbr2dRenderer.reliefAttributes(BASE_ATTRIBUTES, BASE_STRIDE, STREAM_RELIEF), ANIMATED_ATTRIBUTES = gpuPoses ? Pbr2dRenderer.reliefAttributes(
+      Pbr2dRenderer.poseAttributes(BASE_ATTRIBUTES, POSE_OFFSET * 4),
+      BASE_STRIDE,
+      STREAM_RELIEF
+    ) : null;
     if (!Number.isSafeInteger(maxInstances) || maxInstances < 1 || maxInstances * STRIDE > device.maxBufferBytes) {
       throw new RangeError("Invalid PBR instance capacity");
     }
@@ -13777,7 +14191,7 @@ var Pbr2DRenderer = class {
       }
       for (const MODEL of this.lightingModels) {
         const UNLIT = MODEL === "unlit";
-        const FRAGMENT3 = pbr2dFragment(
+        const FRAGMENT3 = PBR2D_FRAGMENT(
           maxLights,
           heightLighting,
           maxShadowSteps,
@@ -13791,14 +14205,19 @@ var Pbr2DRenderer = class {
         const PIPELINES = { static: null, posed: null };
         this.scenePipelines.set(MODEL, PIPELINES);
         PIPELINES.static = device.createPipeline({
-          vertex: pbr2dVertex(false, heightLighting && !UNLIT, TABLE, canvasComposite),
+          vertex: PBR2D_VERTEX(false, heightLighting && !UNLIT, TABLE, canvasComposite),
           fragment: FRAGMENT3,
           stride: 8,
           instanceStride: STRIDE,
           attributes: STATIC_ATTRIBUTES,
-          uniforms: lightUniforms(
-            materialUniforms(
-              UNLIT ? UNLIT_UNIFORMS : canvasComposite ? { ...UNIFORMS2, u_canvasAlphaCutoff: "1f" } : reliefUniforms(UNIFORMS2, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+          uniforms: Pbr2dRenderer.lightUniforms(
+            Pbr2dRenderer.materialUniforms(
+              UNLIT ? UNLIT_UNIFORMS : canvasComposite ? { ...UNIFORMS2, u_canvasAlphaCutoff: "1f" } : Pbr2dRenderer.reliefUniforms(
+                UNIFORMS2,
+                heightLighting,
+                maxShadowSteps,
+                MAX_WORLD_STEPS
+              ),
               TABLE
             ),
             TILED && !UNLIT,
@@ -13808,14 +14227,19 @@ var Pbr2DRenderer = class {
         });
         if (gpuPoses) {
           PIPELINES.posed = device.createPipeline({
-            vertex: pbr2dVertex(true, heightLighting && !UNLIT, TABLE, canvasComposite),
+            vertex: PBR2D_VERTEX(true, heightLighting && !UNLIT, TABLE, canvasComposite),
             fragment: FRAGMENT3,
             stride: 8,
             instanceStride: STRIDE,
             attributes: ANIMATED_ATTRIBUTES,
-            uniforms: lightUniforms(
-              materialUniforms(
-                UNLIT ? UNLIT_POSED_UNIFORMS : canvasComposite ? { ...POSED_UNIFORMS, u_canvasAlphaCutoff: "1f" } : reliefUniforms(POSED_UNIFORMS, heightLighting, maxShadowSteps, MAX_WORLD_STEPS),
+            uniforms: Pbr2dRenderer.lightUniforms(
+              Pbr2dRenderer.materialUniforms(
+                UNLIT ? UNLIT_POSED_UNIFORMS : canvasComposite ? { ...POSED_UNIFORMS, u_canvasAlphaCutoff: "1f" } : Pbr2dRenderer.reliefUniforms(
+                  POSED_UNIFORMS,
+                  heightLighting,
+                  maxShadowSteps,
+                  MAX_WORLD_STEPS
+                ),
                 TABLE
               ),
               TILED && !UNLIT,
@@ -13841,21 +14265,24 @@ var Pbr2DRenderer = class {
         });
         const WORLD_ATTRIBUTES = TABLE ? TABLE_ATTRIBUTES : WORLD_STREAM_ATTRIBUTES;
         this.worldPipeline = device.createPipeline({
-          vertex: pbr2dWorldVertex(false, TABLE),
+          vertex: PBR2D_WORLD_VERTEX(false, TABLE),
           fragment: WORLD_HEIGHT_FRAGMENT,
           stride: 8,
           instanceStride: this.worldInstanceFloats * 4,
           attributes: WORLD_ATTRIBUTES,
-          uniforms: materialUniforms(WORLD_UNIFORMS, TABLE)
+          uniforms: Pbr2dRenderer.materialUniforms(WORLD_UNIFORMS, TABLE)
         });
         if (gpuPoses) {
           this.worldPosePipeline = device.createPipeline({
-            vertex: pbr2dWorldVertex(true, TABLE),
+            vertex: PBR2D_WORLD_VERTEX(true, TABLE),
             fragment: WORLD_HEIGHT_FRAGMENT,
             stride: 8,
             instanceStride: this.worldInstanceFloats * 4,
-            attributes: poseAttributes(WORLD_ATTRIBUTES, this.worldPoseOffset * 4),
-            uniforms: materialUniforms({ ...WORLD_UNIFORMS, ...POSE_PROGRAM_UNIFORMS }, TABLE)
+            attributes: Pbr2dRenderer.poseAttributes(WORLD_ATTRIBUTES, this.worldPoseOffset * 4),
+            uniforms: Pbr2dRenderer.materialUniforms(
+              { ...WORLD_UNIFORMS, ...POSE_PROGRAM_UNIFORMS },
+              TABLE
+            )
           });
         }
       }
@@ -14046,7 +14473,7 @@ var Pbr2DRenderer = class {
   /** Fetch and decode the maps and JSON header before registering one shared material. */
   async loadAtlas(options) {
     this._assetsReady();
-    return loadPbrAtlas(this, options);
+    return LOAD_PBR_ATLAS(this, options);
   }
   /**
    * Maps have the same untrimmed dimensions. All factors and light colors use linear values.
@@ -14058,7 +14485,7 @@ var Pbr2DRenderer = class {
   createMaterial({ textures, factors = {} } = {}) {
     this._assetsReady();
     const ALBEDO = textures?.albedo, WIDTH = ALBEDO?.width, HEIGHT = ALBEDO?.height;
-    plane(ALBEDO, WIDTH, HEIGHT);
+    Pbr2dRenderer.plane(ALBEDO, WIDTH, HEIGHT);
     const MAPS = [
       ALBEDO,
       this.hasLighting ? textures.normal : null,
@@ -14067,17 +14494,17 @@ var Pbr2DRenderer = class {
     ];
     for (let i = 1; i < MAPS.length; i++) {
       if (MAPS[i] != null) {
-        plane(MAPS[i], WIDTH, HEIGHT);
+        Pbr2dRenderer.plane(MAPS[i], WIDTH, HEIGHT);
       }
     }
-    const COLOR = new Float32Array(vector(factors.baseColor ?? WHITE4, 4, 0, 1, "baseColor"));
+    const COLOR = new Float32Array(Pbr2dRenderer.vector(factors.baseColor ?? WHITE4, 4, 0, 1, "baseColor"));
     const PBR = Float32Array.of(
-      range(factors.normalStrength ?? 1, 0, 16, "normalStrength"),
-      range(factors.occlusionStrength ?? 1, 0, 1, "occlusionStrength"),
-      range(factors.roughness ?? 1, 0, 1, "roughness"),
-      range(factors.metallic ?? (textures.ormh ? 1 : 0), 0, 1, "metallic")
+      Pbr2dRenderer.range(factors.normalStrength ?? 1, 0, 16, "normalStrength"),
+      Pbr2dRenderer.range(factors.occlusionStrength ?? 1, 0, 1, "occlusionStrength"),
+      Pbr2dRenderer.range(factors.roughness ?? 1, 0, 1, "roughness"),
+      Pbr2dRenderer.range(factors.metallic ?? (textures.ormh ? 1 : 0), 0, 1, "metallic")
     );
-    const EMISSION_COLOR = vector(
+    const EMISSION_COLOR = Pbr2dRenderer.vector(
       factors.emissiveColor ?? (textures.emissive ? WHITE_RGB : BLACK2),
       3,
       0,
@@ -14088,9 +14515,9 @@ var Pbr2DRenderer = class {
       EMISSION_COLOR[0],
       EMISSION_COLOR[1],
       EMISSION_COLOR[2],
-      range(factors.emissiveIntensity ?? 1, 0, 65504, "emissiveIntensity")
+      Pbr2dRenderer.range(factors.emissiveIntensity ?? 1, 0, 65504, "emissiveIntensity")
     );
-    const HEIGHT_SCALE = range(factors.heightScale ?? 0, 0, 1, "heightScale"), SHADOW_STRENGTH = range(factors.selfShadowStrength ?? 1, 0, 1, "selfShadowStrength");
+    const HEIGHT_SCALE = Pbr2dRenderer.range(factors.heightScale ?? 0, 0, 1, "heightScale"), SHADOW_STRENGTH = Pbr2dRenderer.range(factors.selfShadowStrength ?? 1, 0, 1, "selfShadowStrength");
     if (HEIGHT_SCALE > 0 && (!this.heightLighting || !textures.ormh)) {
       throw new TypeError("A height-enabled renderer and ORMH map are required for heightScale");
     }
@@ -14107,7 +14534,7 @@ var Pbr2DRenderer = class {
         const ATLAS = this._atlas(i === 0 || i === 3 ? "srgb" : "data");
         const REGION = ATLAS.allocate(WIDTH, HEIGHT);
         REGIONS[i] = REGION;
-        ATLAS.upload(REGION, i === 0 ? prepareAlbedo(ALBEDO) : MAPS[i], { extendEdges: true });
+        ATLAS.upload(REGION, i === 0 ? Pbr2dRenderer.prepareAlbedo(ALBEDO) : MAPS[i], { extendEdges: true });
       }
       if (this.materialTable) {
         const DATA = this.materialRow;
@@ -14188,7 +14615,7 @@ var Pbr2DRenderer = class {
       if (SPOT && !this.spotAxes) {
         throw new TypeError("Spot light requires spotLights: true");
       }
-      const POSITION = vector(
+      const POSITION = Pbr2dRenderer.vector(
         DIRECTIONAL ? LIGHT.direction : LIGHT.position,
         3,
         -1e12,
@@ -14198,29 +14625,29 @@ var Pbr2DRenderer = class {
       if (DIRECTIONAL && Math.hypot(POSITION[0], POSITION[1], POSITION[2]) < 1e-4) {
         throw new RangeError("Directional light must have a nonzero direction towards the light");
       }
-      const COLOR = vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, "light color");
-      const INTENSITY = range(LIGHT.intensity ?? 1, 0, 65504, "light intensity");
-      const RADIUS = DIRECTIONAL ? 0 : range(LIGHT.radius, 1e-4, 1e12, "light radius");
+      const COLOR = Pbr2dRenderer.vector(LIGHT.color ?? WHITE_RGB, 3, 0, 1, "light color");
+      const INTENSITY = Pbr2dRenderer.range(LIGHT.intensity ?? 1, 0, 65504, "light intensity");
+      const RADIUS = DIRECTIONAL ? 0 : Pbr2dRenderer.range(LIGHT.radius, 1e-4, 1e12, "light radius");
       let axis, norm, inner, outer;
       if (SPOT) {
-        axis = vector(LIGHT.direction, 3, -1e12, 1e12, "spot direction");
+        axis = Pbr2dRenderer.vector(LIGHT.direction, 3, -1e12, 1e12, "spot direction");
         norm = Math.hypot(axis[0], axis[1], axis[2]);
         if (norm < 1e-4) {
           throw new RangeError("Spot direction must be nonzero");
         }
         inner = Math.fround(
-          Math.cos(range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, "spot inner angle"))
+          Math.cos(Pbr2dRenderer.range(LIGHT.innerAngle ?? Math.PI / 9, 0, Math.PI / 2, "spot inner angle"))
         );
         outer = Math.fround(
-          Math.cos(range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, "spot outer angle"))
+          Math.cos(Pbr2dRenderer.range(LIGHT.outerAngle ?? Math.PI / 6, 0, Math.PI / 2, "spot outer angle"))
         );
         if (inner <= outer) {
           throw new RangeError("Spot inner angle must be smaller than outer angle at float precision");
         }
       }
       if (clip && !DIRECTIONAL) {
-        projectedPointBounds(clip, POSITION, RADIUS, this.lightBounds);
-        if (offscreenLight(this.lightBounds)) {
+        PROJECTED_POINT_BOUNDS(clip, POSITION, RADIUS, this.lightBounds);
+        if (OFFSCREEN_LIGHT(this.lightBounds)) {
           continue;
         }
       }
@@ -14259,7 +14686,7 @@ var Pbr2DRenderer = class {
     if (!MATERIAL) {
       throw new TypeError("PBR instance requires a live material from this renderer");
     }
-    const MATRIX = vector(instance.matrix, 6, -1e12, 1e12, "sprite matrix");
+    const MATRIX = Pbr2dRenderer.vector(instance.matrix, 6, -1e12, 1e12, "sprite matrix");
     const DET = MATRIX[0] * MATRIX[3] - MATRIX[1] * MATRIX[2];
     if (Math.abs(DET) < 1e-8) {
       throw new RangeError("Sprite matrix must be nonsingular");
@@ -14267,7 +14694,7 @@ var Pbr2DRenderer = class {
     const FRAME = instance.frame;
     let x = 0, y = 0, width = HANDLE.width, height = HANDLE.height;
     if (FRAME != null) {
-      vector(FRAME, 4, 0, Number.MAX_SAFE_INTEGER, "sprite frame");
+      Pbr2dRenderer.vector(FRAME, 4, 0, Number.MAX_SAFE_INTEGER, "sprite frame");
       x = FRAME[0];
       y = FRAME[1];
       width = FRAME[2];
@@ -14281,7 +14708,7 @@ var Pbr2DRenderer = class {
       if (!owner) {
         throw new TypeError("GPU posed PBR instances require gpuPoses:true and a prepared pose");
       }
-      const DRAW = owner.resolve(instance.pose, PROGRAM_RESOLVE2), PART = instance.part, RECT = vector(instance.localRect, 4, -1e12, 1e12, "pose localRect");
+      const DRAW = owner.resolve(instance.pose, PROGRAM_RESOLVE2), PART = instance.part, RECT = Pbr2dRenderer.vector(instance.localRect, 4, -1e12, 1e12, "pose localRect");
       if (DRAW.kind !== "program" || !Number.isInteger(PART) || PART < 0 || PART >= DRAW.partCount) {
         throw new TypeError("A prepared GPU keyframe pose and valid part index are required");
       }
@@ -14297,9 +14724,14 @@ var Pbr2DRenderer = class {
       OUT[offset + POSE_OFFSET + 5] = 0;
     }
     OUT.set(MATRIX, offset);
-    OUT[offset + 6] = range(instance.z ?? 0, -1e12, 1e12, "sprite height");
-    OUT[offset + 7] = range(instance.opacity ?? 1, 0, 1, "sprite opacity");
-    const EMISSION_SCALE = range(instance.emissiveIntensity ?? 1, 0, 65504, "sprite emissive intensity");
+    OUT[offset + 6] = Pbr2dRenderer.range(instance.z ?? 0, -1e12, 1e12, "sprite height");
+    OUT[offset + 7] = Pbr2dRenderer.range(instance.opacity ?? 1, 0, 1, "sprite opacity");
+    const EMISSION_SCALE = Pbr2dRenderer.range(
+      instance.emissiveIntensity ?? 1,
+      0,
+      65504,
+      "sprite emissive intensity"
+    );
     if (this.materialTable) {
       OUT[offset + 8] = x;
       OUT[offset + 9] = y;
@@ -14311,8 +14743,8 @@ var Pbr2DRenderer = class {
     }
     if (worldPass) {
       const ALBEDO = MATERIAL.regions[0], ORMH = MATERIAL.regions[2];
-      writeUv(OUT, offset + 8, ALBEDO, x, y, width, height);
-      writeUv(OUT, offset + 12, ORMH, x, y, width, height);
+      Pbr2dRenderer.writeUv(OUT, offset + 8, ALBEDO, x, y, width, height);
+      Pbr2dRenderer.writeUv(OUT, offset + 12, ORMH, x, y, width, height);
       OUT[offset + 16] = ALBEDO.layer;
       OUT[offset + 17] = ORMH ? ORMH.layer : -1;
       OUT[offset + 18] = MATERIAL.color[3];
@@ -14322,7 +14754,7 @@ var Pbr2DRenderer = class {
     for (let i = 0; i < 4; i++) {
       const REGION = MATERIAL.regions[i];
       OUT[offset + 24 + i] = REGION ? REGION.layer : -1;
-      writeUv(OUT, offset + 8 + i * 4, REGION, x, y, width, height);
+      Pbr2dRenderer.writeUv(OUT, offset + 8 + i * 4, REGION, x, y, width, height);
     }
     OUT.set(MATERIAL.color, offset + 28);
     OUT.set(MATERIAL.pbr, offset + 32);
@@ -14381,7 +14813,7 @@ var Pbr2DRenderer = class {
         alphaCutoff: CUTOFF = 0
       } = canvasDepth;
       this.command.depth = { test: TEST, write: WRITE, func: FUNC };
-      this.uniforms.u_canvasAlphaCutoff = range(CUTOFF, 0, 1, "Canvas PBR alpha cutoff");
+      this.uniforms.u_canvasAlphaCutoff = Pbr2dRenderer.range(CUTOFF, 0, 1, "Canvas PBR alpha cutoff");
       if (this.poseCommand) {
         this.poseCommand.depth = this.command.depth;
         this.poseUniforms.u_canvasAlphaCutoff = this.uniforms.u_canvasAlphaCutoff;
@@ -14399,7 +14831,7 @@ var Pbr2DRenderer = class {
     if (!PIPELINES) {
       throw new TypeError("Lighting model must be prepared at renderer construction");
     }
-    const PROJECTION = vector(projection, 9, -1e12, 1e12, "projection");
+    const PROJECTION = Pbr2dRenderer.vector(projection, 9, -1e12, 1e12, "projection");
     if (lightingModel === "unlit") {
       if (shadowSteps !== 0 || worldShadowSteps !== 0) {
         throw new RangeError("Unlit draws cannot receive shadows");
@@ -14419,8 +14851,8 @@ var Pbr2DRenderer = class {
       this.poseCommand.pipeline = PIPELINES.posed;
     }
     this.uniforms.u_projection = PROJECTION;
-    this.uniforms.u_ambient = vector(ambient, 3, 0, 65504, "ambient");
-    range(environmentIntensity, 0, 65504, "environment intensity");
+    this.uniforms.u_ambient = Pbr2dRenderer.vector(ambient, 3, 0, 65504, "ambient");
+    Pbr2dRenderer.range(environmentIntensity, 0, 65504, "environment intensity");
     if (this.environmentInfo) {
       this.environmentInfo[0] = environmentIntensity;
     } else if (environmentIntensity !== 0) {
@@ -14429,17 +14861,17 @@ var Pbr2DRenderer = class {
     if (typeof cullLights !== "boolean" || typeof useTiles !== "boolean" || useTiles && !this.lightGrid) {
       throw new TypeError("Invalid light culling / tiled grid selection");
     }
-    const CLIP = (cullLights || useTiles) && prepareLightProjection(PROJECTION, this.lightClip) ? this.lightClip : null;
+    const CLIP = (cullLights || useTiles) && PREPARE_LIGHT_PROJECTION(PROJECTION, this.lightClip) ? this.lightClip : null;
     this._lights(lights, cullLights ? CLIP : null);
     this._resetTileStats();
     if (!SHADOW_STEPS.includes(shadowSteps) || shadowSteps > this.maxShadowSteps) {
       throw new RangeError("shadowSteps must be 0, 4, 8 or 16 within the prepared capacity");
     }
     if (this.heightLighting) {
-      this.uniforms.u_heightStrength = range(heightStrength, 0, 1, "heightStrength");
+      this.uniforms.u_heightStrength = Pbr2dRenderer.range(heightStrength, 0, 1, "heightStrength");
       if (this.maxShadowSteps) {
         this.uniforms.u_shadowSteps = shadowSteps;
-        this.uniforms.u_shadowBias = range(shadowBias, 0, 0.1, "shadowBias");
+        this.uniforms.u_shadowBias = Pbr2dRenderer.range(shadowBias, 0, 0.1, "shadowBias");
       }
     }
     if (!WORLD_STEPS.includes(worldShadowSteps) || worldShadowSteps > this.maxWorldSteps) {
@@ -14450,8 +14882,8 @@ var Pbr2DRenderer = class {
         throw new Error("Build the world height map in this frame with matching heightStrength");
       }
       this.uniforms.u_worldSteps = worldShadowSteps;
-      this.worldSettings[1] = range(worldShadowBias, 0, 1e6, "worldShadowBias");
-      this.worldSettings[2] = range(worldShadowStrength, 0, 1, "worldShadowStrength");
+      this.worldSettings[1] = Pbr2dRenderer.range(worldShadowBias, 0, 1e6, "worldShadowBias");
+      this.worldSettings[2] = Pbr2dRenderer.range(worldShadowStrength, 0, 1, "worldShadowStrength");
     }
     this.device.flushBatchers("pbr2dDraw");
     if (this.lightGrid) {
@@ -14514,7 +14946,7 @@ var Pbr2DRenderer = class {
           throw new TypeError("Ordered PBR commands require an instance");
         }
         const NEXT_OPTIONS = COMMAND.options;
-        const NEXT_OWNER = this.gpuPoses && INSTANCE.pose != null ? poseRendererOf(INSTANCE.pose) : null;
+        const NEXT_OWNER = this.gpuPoses && INSTANCE.pose != null ? POSE_RENDERER_OF(INSTANCE.pose) : null;
         if (RUN.length) {
           if (options !== NEXT_OPTIONS) {
             FLUSH("options");
@@ -14544,7 +14976,7 @@ var Pbr2DRenderer = class {
    * No second instance buffer. One albedo read and optional ORMH read per covered pixel.
    * Receivers outside bounds and sub-texel/thin occluders can miss shadows. No per-light map allocation.
    */
-  prepareWorldShadows(casters, { bounds: bounds2, maxHeight, heightStrength = 1, alphaCutoff = 0.5 } = {}) {
+  prepareWorldShadows(casters, { bounds, maxHeight, heightStrength = 1, alphaCutoff = 0.5 } = {}) {
     this._ready();
     if (!this.maxWorldSteps || !this.device.active || this.device.activeRenderTarget) {
       throw new Error("World shadow preparation requires an enabled active frame before the scene target");
@@ -14552,20 +14984,20 @@ var Pbr2DRenderer = class {
     if (!Array.isArray(casters)) {
       throw new TypeError("World shadow casters must be an array");
     }
-    vector(bounds2, 4, -1e12, 1e12, "world bounds");
-    range(bounds2[2], 1e-4, 1e12, "world bounds width");
-    range(bounds2[3], 1e-4, 1e12, "world bounds height");
-    range(maxHeight, 1e-4, 1e12, "world maximum height");
-    range(heightStrength, 0, 1, "heightStrength");
-    range(alphaCutoff, 0, 1, "alphaCutoff");
-    this.worldBounds.set(bounds2);
+    Pbr2dRenderer.vector(bounds, 4, -1e12, 1e12, "world bounds");
+    Pbr2dRenderer.range(bounds[2], 1e-4, 1e12, "world bounds width");
+    Pbr2dRenderer.range(bounds[3], 1e-4, 1e12, "world bounds height");
+    Pbr2dRenderer.range(maxHeight, 1e-4, 1e12, "world maximum height");
+    Pbr2dRenderer.range(heightStrength, 0, 1, "heightStrength");
+    Pbr2dRenderer.range(alphaCutoff, 0, 1, "alphaCutoff");
+    this.worldBounds.set(bounds);
     this.worldSettings[0] = maxHeight;
     const P = this.worldProjection;
     P.fill(0);
-    P[0] = 2 / bounds2[2];
-    P[4] = -2 / bounds2[3];
-    P[6] = -1 - 2 * bounds2[0] / bounds2[2];
-    P[7] = 1 + 2 * bounds2[1] / bounds2[3];
+    P[0] = 2 / bounds[2];
+    P[4] = -2 / bounds[3];
+    P[6] = -1 - 2 * bounds[0] / bounds[2];
+    P[7] = 1 + 2 * bounds[1] / bounds[3];
     P[8] = 1;
     const VALUES = this.worldCommand.uniforms;
     VALUES.u_worldHeightMax = maxHeight;
@@ -14596,7 +15028,7 @@ var Pbr2DRenderer = class {
         if (INSTANCE.pose == null) {
           continue;
         }
-        const OWNER = poseRendererOf(INSTANCE.pose);
+        const OWNER = POSE_RENDERER_OF(INSTANCE.pose);
         if (!OWNER || OWNER.device !== this.device || owner && owner !== OWNER) {
           throw new TypeError("One live GPU pose owner from the same device is required per PBR draw");
         }
@@ -14711,56 +15143,9 @@ var Pbr2DRenderer = class {
 };
 
 // modules/rendering/post-process-2d.js
-var QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
-var VERTEX4 = `#version 300 es
-precision highp float;
-in vec2 a_corner;
-out vec2 v_uv;
-void main() {
-    v_uv = a_corner;
-    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
-}
-`;
-var PREFILTER = `#version 300 es
-precision highp float;
-uniform highp sampler2D u_scene;
-uniform vec2 u_footprint;
-uniform float u_threshold;
-uniform float u_knee;
-in vec2 v_uv;
-out vec4 fragColor;
-vec3 bright(vec2 uv) {
-    vec3 c = clamp(texture(u_scene, uv).rgb, 0.0, 65504.0);
-    float b = max(max(c.r, c.g), c.b);
-    float soft = clamp(b - u_threshold + u_knee, 0.0, 2.0 * u_knee);
-    soft = soft * soft / max(4.0 * u_knee, 0.00001);
-    return c * clamp(max(b - u_threshold, soft) / max(b, 0.00001), 0.0, 1.0);
-}
-void main() {
-    vec2 d = u_footprint * 0.25;
-    vec3 c = bright(v_uv - d) + bright(v_uv + d);
-    c += bright(v_uv + vec2(d.x, -d.y)) + bright(v_uv + vec2(-d.x, d.y));
-    fragColor = vec4(c * 0.25, 1.0);
-}
-`;
-var BLUR = `#version 300 es
-precision highp float;
-uniform highp sampler2D u_scene;
-uniform vec2 u_step;
-in vec2 v_uv;
-out vec4 fragColor;
-// Nine-tap separable Gaussian approximated with five bilinear samples per pass.
-void main() {
-    vec3 c = texture(u_scene, v_uv).rgb * 0.227027027;
-    c += (texture(u_scene, v_uv + u_step * 1.384615385).rgb
-        + texture(u_scene, v_uv - u_step * 1.384615385).rgb) * 0.316216216;
-    c += (texture(u_scene, v_uv + u_step * 3.230769231).rgb
-        + texture(u_scene, v_uv - u_step * 3.230769231).rgb) * 0.070270270;
-    fragColor = vec4(c, 1.0);
-}
-`;
-function resolveFragment(bloom) {
-  return `#version 300 es
+var PostProcess2d = class {
+  static resolveFragment(bloom) {
+    return `#version 300 es
 precision highp float;
 uniform highp sampler2D u_scene;
 uniform float u_exposure;
@@ -14834,13 +15219,62 @@ void main() {
     fragColor = vec4(encoded, 1.0);
 }
 `;
-}
-function range2(value, min, max, name) {
-  if (!Number.isFinite(value) || value < min || value > max) {
-    throw new RangeError(name + " is out of range");
   }
-  return value;
+  static range(value, min, max, name) {
+    if (!Number.isFinite(value) || value < min || value > max) {
+      throw new RangeError(name + " is out of range");
+    }
+    return value;
+  }
+};
+var QUAD = Float32Array.of(0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1);
+var VERTEX4 = `#version 300 es
+precision highp float;
+in vec2 a_corner;
+out vec2 v_uv;
+void main() {
+    v_uv = a_corner;
+    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
 }
+`;
+var PREFILTER = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform vec2 u_footprint;
+uniform float u_threshold;
+uniform float u_knee;
+in vec2 v_uv;
+out vec4 fragColor;
+vec3 bright(vec2 uv) {
+    vec3 c = clamp(texture(u_scene, uv).rgb, 0.0, 65504.0);
+    float b = max(max(c.r, c.g), c.b);
+    float soft = clamp(b - u_threshold + u_knee, 0.0, 2.0 * u_knee);
+    soft = soft * soft / max(4.0 * u_knee, 0.00001);
+    return c * clamp(max(b - u_threshold, soft) / max(b, 0.00001), 0.0, 1.0);
+}
+void main() {
+    vec2 d = u_footprint * 0.25;
+    vec3 c = bright(v_uv - d) + bright(v_uv + d);
+    c += bright(v_uv + vec2(d.x, -d.y)) + bright(v_uv + vec2(-d.x, d.y));
+    fragColor = vec4(c * 0.25, 1.0);
+}
+`;
+var BLUR = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_scene;
+uniform vec2 u_step;
+in vec2 v_uv;
+out vec4 fragColor;
+// Nine-tap separable Gaussian approximated with five bilinear samples per pass.
+void main() {
+    vec3 c = texture(u_scene, v_uv).rgb * 0.227027027;
+    c += (texture(u_scene, v_uv + u_step * 1.384615385).rgb
+        + texture(u_scene, v_uv - u_step * 1.384615385).rgb) * 0.316216216;
+    c += (texture(u_scene, v_uv + u_step * 3.230769231).rgb
+        + texture(u_scene, v_uv - u_step * 3.230769231).rgb) * 0.070270270;
+    fragColor = vec4(c, 1.0);
+}
+`;
 var TONES = Object.freeze({ none: 0, reinhard: 1, filmic: 2 });
 var PostProcess2D = class {
   /**
@@ -14882,7 +15316,7 @@ var PostProcess2D = class {
       this.texel = [1 / width, 1 / height];
       this.grainSeed = 0;
       this.resolveCommand = this._command(
-        resolveFragment(false),
+        PostProcess2d.resolveFragment(false),
         {
           u_scene: "1i",
           u_exposure: "1f",
@@ -14920,7 +15354,7 @@ var PostProcess2D = class {
         this.horizontal = [1 / W, 0];
         this.vertical = [0, 1 / H];
         this.bloomCommand = this._command(
-          resolveFragment(true),
+          PostProcess2d.resolveFragment(true),
           {
             u_scene: "1i",
             u_exposure: "1f",
@@ -14952,10 +15386,10 @@ var PostProcess2D = class {
     }
     this.restoreCount = device.stats.restores;
   }
-  _command(fragment2, uniforms, textures, values) {
+  _command(fragment, uniforms, textures, values) {
     const PIPELINE = this.device.createPipeline({
       vertex: VERTEX4,
-      fragment: fragment2,
+      fragment,
       stride: 8,
       attributes: [{ name: "a_corner", size: 2, offset: 0 }],
       uniforms
@@ -15014,18 +15448,18 @@ var PostProcess2D = class {
     if (!Object.hasOwn(TONES, toneMapping)) {
       throw new TypeError("Unknown tone mapping mode");
     }
-    range2(exposure, 0, 16, "exposure");
-    range2(bloomIntensity, 0, 16, "bloomIntensity");
-    range2(bloomThreshold, 0, 65504, "bloomThreshold");
-    range2(bloomKnee, 0, 65504, "bloomKnee");
-    range2(vignette, 0, 1, "vignette");
-    range2(chromaticAberration, 0, 64, "chromaticAberration");
-    range2(saturation, 0, 4, "saturation");
-    range2(contrast, 0, 4, "contrast");
-    range2(splitTone, 0, 1, "splitTone");
-    range2(grain, 0, 1, "grain");
-    range2(paperTexture, 0, 1, "paperTexture");
-    range2(paperScale, 0.05, 8, "paperScale");
+    PostProcess2d.range(exposure, 0, 16, "exposure");
+    PostProcess2d.range(bloomIntensity, 0, 16, "bloomIntensity");
+    PostProcess2d.range(bloomThreshold, 0, 65504, "bloomThreshold");
+    PostProcess2d.range(bloomKnee, 0, 65504, "bloomKnee");
+    PostProcess2d.range(vignette, 0, 1, "vignette");
+    PostProcess2d.range(chromaticAberration, 0, 64, "chromaticAberration");
+    PostProcess2d.range(saturation, 0, 4, "saturation");
+    PostProcess2d.range(contrast, 0, 4, "contrast");
+    PostProcess2d.range(splitTone, 0, 1, "splitTone");
+    PostProcess2d.range(grain, 0, 1, "grain");
+    PostProcess2d.range(paperTexture, 0, 1, "paperTexture");
+    PostProcess2d.range(paperScale, 0.05, 8, "paperScale");
     if (bloomIntensity > 0 && (!this.bloomA || !this.bloomB || !DEVICE.isRenderTargetAvailable(this.bloomA) || !DEVICE.isRenderTargetAvailable(this.bloomB))) {
       throw new Error("Bloom targets must be available and prepared before the frame");
     }
@@ -15089,6 +15523,56 @@ var PostProcess2D = class {
 };
 
 // modules/rendering/visual-floor-presets.js
+var VisualFloorPresets = class {
+  /**
+   * Pick the effective preset for a device, applying the visual-floor fallbacks.
+   * @param {object} device WebGLDevice (or a capability bag with the same fields).
+   * @param {boolean} [device.halfFloatRenderTargetsSupported] RGBA16F render-target support.
+   * @param {number} [device.maxTextures] Texture units; bloom resolve needs two.
+   * @param {object} [options]
+   * @param {'low'|'med'|'high'} [options.tier='med'] Requested tier; mobile default is med.
+   * @param {number} [options.width] CSS viewport width, for the backing-pixel cap.
+   * @param {number} [options.height] CSS viewport height, for the backing-pixel cap.
+   * @param {number} [options.devicePixelRatio=1] Native DPR before the tier cap.
+   * @param {object} [options.overrides] Game-owned values merged over the preset.
+   * @returns {object} A mutable copy: preset fields plus requestedTier and the capped dpr.
+   *     HDR fallbacks win over overrides, so the result is always constructible on this device.
+   */
+  static resolveVisualFloorPreset(device, { tier = "med", width, height, devicePixelRatio = 1, overrides } = {}) {
+    if (!Object.hasOwn(VISUAL_FLOOR_QUALITY_PRESETS, tier)) {
+      throw new TypeError("Unknown visual floor quality tier: " + tier);
+    }
+    if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
+      throw new RangeError("devicePixelRatio is out of range");
+    }
+    const HDR_SUPPORTED = Boolean(device?.halfFloatRenderTargetsSupported) && (device?.maxTextures ?? 0) >= 2;
+    let effective = tier;
+    if (effective !== "low" && !HDR_SUPPORTED) {
+      effective = "low";
+    }
+    if (effective === "high" && Number.isFinite(width) && Number.isFinite(height)) {
+      const DPR = Math.min(devicePixelRatio, VISUAL_FLOOR_QUALITY_PRESETS.high.maxDpr);
+      if (width * height * DPR * DPR > MAX_HIGH_BACKING_PIXELS) {
+        effective = "med";
+      }
+    }
+    const PRESET = { ...VISUAL_FLOOR_QUALITY_PRESETS[effective], ...overrides ?? {} };
+    PRESET.tier = effective;
+    PRESET.requestedTier = tier;
+    if (!HDR_SUPPORTED && PRESET.hdr) {
+      PRESET.hdr = false;
+      PRESET.bloomScale = 0;
+      PRESET.bloomIntensity = 0;
+    }
+    if (!PRESET.hdr) {
+      PRESET.bloomScale = 0;
+      PRESET.bloomIntensity = 0;
+    }
+    PRESET.dpr = Math.min(devicePixelRatio, PRESET.maxDpr);
+    return PRESET;
+  }
+};
+var RESOLVE_VISUAL_FLOOR_PRESET = VisualFloorPresets.resolveVisualFloorPreset;
 var VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
   low: Object.freeze({
     tier: "low",
@@ -15155,39 +15639,6 @@ var VISUAL_FLOOR_QUALITY_PRESETS = Object.freeze({
   })
 });
 var MAX_HIGH_BACKING_PIXELS = 25e5;
-function resolveVisualFloorPreset(device, { tier = "med", width, height, devicePixelRatio = 1, overrides } = {}) {
-  if (!Object.hasOwn(VISUAL_FLOOR_QUALITY_PRESETS, tier)) {
-    throw new TypeError("Unknown visual floor quality tier: " + tier);
-  }
-  if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
-    throw new RangeError("devicePixelRatio is out of range");
-  }
-  const HDR_SUPPORTED = Boolean(device?.halfFloatRenderTargetsSupported) && (device?.maxTextures ?? 0) >= 2;
-  let effective = tier;
-  if (effective !== "low" && !HDR_SUPPORTED) {
-    effective = "low";
-  }
-  if (effective === "high" && Number.isFinite(width) && Number.isFinite(height)) {
-    const DPR = Math.min(devicePixelRatio, VISUAL_FLOOR_QUALITY_PRESETS.high.maxDpr);
-    if (width * height * DPR * DPR > MAX_HIGH_BACKING_PIXELS) {
-      effective = "med";
-    }
-  }
-  const PRESET = { ...VISUAL_FLOOR_QUALITY_PRESETS[effective], ...overrides ?? {} };
-  PRESET.tier = effective;
-  PRESET.requestedTier = tier;
-  if (!HDR_SUPPORTED && PRESET.hdr) {
-    PRESET.hdr = false;
-    PRESET.bloomScale = 0;
-    PRESET.bloomIntensity = 0;
-  }
-  if (!PRESET.hdr) {
-    PRESET.bloomScale = 0;
-    PRESET.bloomIntensity = 0;
-  }
-  PRESET.dpr = Math.min(devicePixelRatio, PRESET.maxDpr);
-  return PRESET;
-}
 export {
   FontAssetLoader,
   GlyphAtlas,
@@ -15203,14 +15654,14 @@ export {
   VectorContext,
   VectorRenderer,
   WebGLDevice,
-  buildYarnSurfaceGeometry,
-  buildYarnSurfaceMesh,
-  compilePoseChannels,
-  configureRenderingContract,
+  BUILD_YARN_SURFACE_GEOMETRY as buildYarnSurfaceGeometry,
+  BUILD_YARN_SURFACE_MESH as buildYarnSurfaceMesh,
+  COMPILE_POSE_CHANNELS as compilePoseChannels,
+  CONFIGURE_RENDERING_CONTRACT as configureRenderingContract,
   createSpriteAnimation,
-  estimateTextureAtlasLayers,
-  hasOpaqueCoverage,
-  loadPbrMaps,
-  renderingContractStats,
-  resolveVisualFloorPreset
+  ESTIMATE_TEXTURE_ATLAS_LAYERS as estimateTextureAtlasLayers,
+  HAS_OPAQUE_COVERAGE as hasOpaqueCoverage,
+  LOAD_PBR_MAPS as loadPbrMaps,
+  RENDERING_CONTRACT_STATS as renderingContractStats,
+  RESOLVE_VISUAL_FLOOR_PRESET as resolveVisualFloorPreset
 };

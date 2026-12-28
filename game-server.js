@@ -1,939 +1,1111 @@
 // modules/simloop/deadline.js
-function createDeadlineScheduler({
-  getIntervalMs,
-  getDeadlineMs,
-  pulse,
-  maxBacklogTicks = 8,
-  now = () => performance.now(),
-  setTimer = setTimeout,
-  clearTimer = clearTimeout,
-  onGap
-} = {}) {
-  if (getDeadlineMs !== void 0) {
-    if (getIntervalMs !== void 0) {
-      throw new TypeError("choose getDeadlineMs or getIntervalMs");
+function createDeadlineScheduler(...args) {
+  return new DeadlineScheduler().open(...args);
+}
+var DeadlineScheduler = class {
+  #getIntervalMs;
+  #pulse;
+  #maxBacklogTicks;
+  #now;
+  #clearTimer;
+  #onGap;
+  #active;
+  #timerPending;
+  #timerHandle;
+  #generation;
+  #intervalMs;
+  #deadline;
+  #lastPulseAt;
+  #lastNow;
+  #dispatchingWake;
+  #arm;
+  open({
+    getIntervalMs,
+    getDeadlineMs,
+    pulse,
+    maxBacklogTicks = 8,
+    now = () => performance.now(),
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+    onGap
+  } = {}) {
+    const OWNER = this;
+    this.#getIntervalMs = getIntervalMs;
+    this.#pulse = pulse;
+    this.#maxBacklogTicks = maxBacklogTicks;
+    this.#now = now;
+    this.#clearTimer = clearTimer;
+    this.#onGap = onGap;
+    if (getDeadlineMs !== void 0) {
+      if (this.#getIntervalMs !== void 0) {
+        throw new TypeError("choose getDeadlineMs or getIntervalMs");
+      }
+      return ownedDeadline({
+        getDeadlineMs,
+        pulse: this.#pulse,
+        now: this.#now,
+        setTimer,
+        clearTimer: this.#clearTimer
+      });
     }
-    return ownedDeadline({
-      getDeadlineMs,
-      pulse,
-      now,
-      setTimer,
-      clearTimer
-    });
+    if (typeof this.#getIntervalMs !== "function") {
+      throw new TypeError("getIntervalMs must be a function");
+    }
+    if (typeof this.#pulse !== "function") {
+      throw new TypeError("pulse must be a function");
+    }
+    if (!Number.isSafeInteger(this.#maxBacklogTicks) || this.#maxBacklogTicks < 1) {
+      throw new RangeError("maxBacklogTicks must be a positive safe integer");
+    }
+    if (typeof this.#now !== "function") {
+      throw new TypeError("now must be a function");
+    }
+    if (typeof setTimer !== "function") {
+      throw new TypeError("setTimer must be a function");
+    }
+    if (typeof this.#clearTimer !== "function") {
+      throw new TypeError("clearTimer must be a function");
+    }
+    if (this.#onGap !== void 0 && typeof this.#onGap !== "function") {
+      throw new TypeError("onGap must be a function");
+    }
+    this.#active = false;
+    this.#timerPending = false;
+    this.#generation = 0;
+    this.#deadline = null;
+    this.#lastPulseAt = null;
+    this.#lastNow = null;
+    this.#dispatchingWake = false;
+    this.#arm = (token) => {
+      if (!this.#active || token !== this.#generation || this.#timerPending) {
+        return;
+      }
+      const TIMESTAMP = this.#readNow();
+      const DELAY = Math.max(0, this.#deadline - TIMESTAMP);
+      this.#timerPending = true;
+      this.#timerHandle = setTimer(() => this.#dispatchRegular(token), DELAY);
+    };
+    return {
+      start: this.#start,
+      stop: this.#stop,
+      wake: this.#wake,
+      rebase: this.#rebase,
+      get running() {
+        return OWNER.#active;
+      },
+      get deadlineMs() {
+        return OWNER.#deadline;
+      }
+    };
   }
-  if (typeof getIntervalMs !== "function") {
-    throw new TypeError("getIntervalMs must be a function");
-  }
-  if (typeof pulse !== "function") {
-    throw new TypeError("pulse must be a function");
-  }
-  if (!Number.isSafeInteger(maxBacklogTicks) || maxBacklogTicks < 1) {
-    throw new RangeError("maxBacklogTicks must be a positive safe integer");
-  }
-  if (typeof now !== "function") {
-    throw new TypeError("now must be a function");
-  }
-  if (typeof setTimer !== "function") {
-    throw new TypeError("setTimer must be a function");
-  }
-  if (typeof clearTimer !== "function") {
-    throw new TypeError("clearTimer must be a function");
-  }
-  if (onGap !== void 0 && typeof onGap !== "function") {
-    throw new TypeError("onGap must be a function");
-  }
-  let active = false;
-  let timerPending = false;
-  let timerHandle;
-  let generation = 0;
-  let intervalMs;
-  let deadline = null;
-  let lastPulseAt = null;
-  let lastNow = null;
-  let dispatchingWake = false;
-  const READ_NOW = () => {
-    const VALUE = now();
+  #readNow() {
+    const VALUE = (0, this.#now)();
     if (!Number.isFinite(VALUE)) {
       throw new RangeError("now() must return a finite timestamp");
     }
-    if (lastNow !== null && VALUE < lastNow) {
+    if (this.#lastNow !== null && VALUE < this.#lastNow) {
       throw new RangeError("now() must be monotonic");
     }
-    lastNow = VALUE;
+    this.#lastNow = VALUE;
     return VALUE;
-  };
-  const READ_INTERVAL = () => {
-    const VALUE = getIntervalMs();
+  }
+  #readInterval() {
+    const VALUE = (0, this.#getIntervalMs)();
     if (!Number.isFinite(VALUE) || VALUE <= 0) {
       throw new RangeError("getIntervalMs() must return a positive finite interval");
     }
     return VALUE;
-  };
-  const CLEAR_PENDING_TIMER = () => {
-    if (!timerPending) {
+  }
+  #clearPendingTimer() {
+    if (!this.#timerPending) {
       return;
     }
-    timerPending = false;
-    clearTimer(timerHandle);
-    timerHandle = void 0;
-  };
-  let arm;
-  const DISPATCH_REGULAR = (token) => {
-    if (!active || token !== generation) {
+    this.#timerPending = false;
+    (0, this.#clearTimer)(this.#timerHandle);
+    this.#timerHandle = void 0;
+  }
+  #dispatchRegular(token) {
+    if (!this.#active || token !== this.#generation) {
       return;
     }
-    timerPending = false;
-    timerHandle = void 0;
-    const TIMESTAMP = READ_NOW();
-    if (TIMESTAMP < deadline) {
-      arm(token);
+    this.#timerPending = false;
+    this.#timerHandle = void 0;
+    const TIMESTAMP = this.#readNow();
+    if (TIMESTAMP < this.#deadline) {
+      this.#arm(token);
       return;
     }
-    const INTERVAL = intervalMs;
-    const LATENESS = TIMESTAMP - deadline;
+    const INTERVAL = this.#intervalMs;
+    const LATENESS = TIMESTAMP - this.#deadline;
     if (!Number.isFinite(LATENESS)) {
       throw new RangeError("clock gap is outside the supported range");
     }
     const DUE = Math.floor(LATENESS / INTERVAL) + 1;
-    const ELAPSED_MS = lastPulseAt === null ? INTERVAL : TIMESTAMP - lastPulseAt;
-    const MAX_GAP_MS = INTERVAL * maxBacklogTicks;
+    const ELAPSED_MS = this.#lastPulseAt === null ? INTERVAL : TIMESTAMP - this.#lastPulseAt;
+    const MAX_GAP_MS = INTERVAL * this.#maxBacklogTicks;
     if (ELAPSED_MS > MAX_GAP_MS) {
       const DROPPED_TICKS = Math.max(0, DUE - 1);
-      deadline = TIMESTAMP + INTERVAL;
-      if (!Number.isFinite(deadline)) {
+      this.#deadline = TIMESTAMP + INTERVAL;
+      if (!Number.isFinite(this.#deadline)) {
         throw new RangeError("next deadline is outside the supported range");
       }
-      lastPulseAt = TIMESTAMP;
-      onGap?.({
+      this.#lastPulseAt = TIMESTAMP;
+      (0, this.#onGap)?.({
         elapsedMs: ELAPSED_MS,
         droppedTicks: DROPPED_TICKS,
         timestamp: TIMESTAMP,
         scheduledAtMs: TIMESTAMP
       });
-      if (!active || token !== generation) {
+      if (!this.#active || token !== this.#generation) {
         return;
       }
-      pulse(TIMESTAMP, {
+      (0, this.#pulse)(TIMESTAMP, {
         due: 1,
         scheduledAtMs: TIMESTAMP
       });
     } else {
-      const SCHEDULED_AT_MS = deadline;
-      deadline += DUE * INTERVAL;
-      if (!Number.isFinite(deadline)) {
+      const SCHEDULED_AT_MS = this.#deadline;
+      this.#deadline += DUE * INTERVAL;
+      if (!Number.isFinite(this.#deadline)) {
         throw new RangeError("next deadline is outside the supported range");
       }
-      lastPulseAt = TIMESTAMP;
-      pulse(TIMESTAMP, {
+      this.#lastPulseAt = TIMESTAMP;
+      (0, this.#pulse)(TIMESTAMP, {
         due: DUE,
         scheduledAtMs: SCHEDULED_AT_MS
       });
     }
-    if (active && token === generation) {
-      arm(token);
+    if (this.#active && token === this.#generation) {
+      this.#arm(token);
     }
-  };
-  arm = (token) => {
-    if (!active || token !== generation || timerPending) {
-      return;
-    }
-    const TIMESTAMP = READ_NOW();
-    const DELAY = Math.max(0, deadline - TIMESTAMP);
-    timerPending = true;
-    timerHandle = setTimer(() => DISPATCH_REGULAR(token), DELAY);
-  };
-  const REBASE = (timestampMs) => {
-    const TIMESTAMP = timestampMs === void 0 ? READ_NOW() : timestampMs;
+  }
+  #rebase = (timestampMs) => {
+    const TIMESTAMP = timestampMs === void 0 ? this.#readNow() : timestampMs;
     if (!Number.isFinite(TIMESTAMP)) {
       throw new RangeError("rebase timestamp must be finite");
     }
-    if (lastNow !== null && TIMESTAMP < lastNow) {
+    if (this.#lastNow !== null && TIMESTAMP < this.#lastNow) {
       throw new RangeError("rebase timestamp must be monotonic");
     }
-    lastNow = TIMESTAMP;
-    intervalMs = READ_INTERVAL();
-    deadline = TIMESTAMP + intervalMs;
-    if (!Number.isFinite(deadline)) {
+    this.#lastNow = TIMESTAMP;
+    this.#intervalMs = this.#readInterval();
+    this.#deadline = TIMESTAMP + this.#intervalMs;
+    if (!Number.isFinite(this.#deadline)) {
       throw new RangeError("next deadline is outside the supported range");
     }
-    lastPulseAt = TIMESTAMP;
-    generation += 1;
-    CLEAR_PENDING_TIMER();
-    if (active) {
-      arm(generation);
+    this.#lastPulseAt = TIMESTAMP;
+    this.#generation += 1;
+    this.#clearPendingTimer();
+    if (this.#active) {
+      this.#arm(this.#generation);
     }
   };
-  const STOP = () => {
-    generation += 1;
-    active = false;
-    deadline = null;
-    lastPulseAt = null;
-    CLEAR_PENDING_TIMER();
+  #stop = () => {
+    this.#generation += 1;
+    this.#active = false;
+    this.#deadline = null;
+    this.#lastPulseAt = null;
+    this.#clearPendingTimer();
   };
-  const START = () => {
-    if (active) {
+  #start = () => {
+    if (this.#active) {
       return;
     }
-    const TIMESTAMP = READ_NOW();
-    intervalMs = READ_INTERVAL();
-    deadline = TIMESTAMP + intervalMs;
-    if (!Number.isFinite(deadline)) {
+    const TIMESTAMP = this.#readNow();
+    this.#intervalMs = this.#readInterval();
+    this.#deadline = TIMESTAMP + this.#intervalMs;
+    if (!Number.isFinite(this.#deadline)) {
       throw new RangeError("next deadline is outside the supported range");
     }
-    lastPulseAt = TIMESTAMP;
-    active = true;
-    generation += 1;
-    arm(generation);
+    this.#lastPulseAt = TIMESTAMP;
+    this.#active = true;
+    this.#generation += 1;
+    this.#arm(this.#generation);
   };
-  const WAKE = () => {
-    if (!active || dispatchingWake) {
+  #wake = () => {
+    if (!this.#active || this.#dispatchingWake) {
       return;
     }
-    const TIMESTAMP = READ_NOW();
-    lastPulseAt = TIMESTAMP;
-    dispatchingWake = true;
+    const TIMESTAMP = this.#readNow();
+    this.#lastPulseAt = TIMESTAMP;
+    this.#dispatchingWake = true;
     try {
-      pulse(TIMESTAMP, {
+      (0, this.#pulse)(TIMESTAMP, {
         due: 0,
         scheduledAtMs: null
       });
     } finally {
-      dispatchingWake = false;
+      this.#dispatchingWake = false;
     }
   };
-  return {
-    start: START,
-    stop: STOP,
-    wake: WAKE,
-    rebase: REBASE,
-    get running() {
-      return active;
-    },
-    get deadlineMs() {
-      return deadline;
-    }
-  };
+};
+function ownedDeadline(options, ...args) {
+  return new LoopDeadline().open(options, ...args);
 }
-function ownedDeadline({ getDeadlineMs, pulse, now, setTimer, clearTimer }) {
-  for (const CALLBACK of [getDeadlineMs, pulse, now, setTimer, clearTimer]) {
-    if (typeof CALLBACK !== "function") {
-      throw new TypeError("deadline callback");
+var LoopDeadline = class {
+  #getDeadlineMs;
+  #pulse;
+  #now;
+  #setTimer;
+  #clearTimer;
+  #active;
+  #handle;
+  #generation;
+  #deadline;
+  #last;
+  #dispatching;
+  open({ getDeadlineMs, pulse, now, setTimer, clearTimer }) {
+    const OWNER = this;
+    this.#getDeadlineMs = getDeadlineMs;
+    this.#pulse = pulse;
+    this.#now = now;
+    this.#setTimer = setTimer;
+    this.#clearTimer = clearTimer;
+    for (const CALLBACK of [this.#getDeadlineMs, this.#pulse, this.#now, this.#setTimer, this.#clearTimer]) {
+      if (typeof CALLBACK !== "function") {
+        throw new TypeError("deadline callback");
+      }
     }
+    this.#active = false;
+    this.#generation = 0;
+    this.#deadline = null;
+    this.#last = -Infinity;
+    this.#dispatching = false;
+    return {
+      start: this.#start,
+      stop: this.#stop,
+      rebase: this.#rebase,
+      wake: this.#wake,
+      get running() {
+        return OWNER.#active;
+      },
+      get deadlineMs() {
+        return OWNER.#deadline;
+      }
+    };
   }
-  let active = false;
-  let handle;
-  let generation = 0;
-  let deadline = null;
-  let last = -Infinity;
-  let dispatching = false;
-  const READ_NOW = () => {
-    const T = now();
-    if (!Number.isFinite(T) || T < last) {
+  #readNow() {
+    const T = (0, this.#now)();
+    if (!Number.isFinite(T) || T < this.#last) {
       throw new RangeError("now must be finite and monotonic");
     }
-    last = T;
+    this.#last = T;
     return T;
-  };
-  const CLEAR = () => {
-    if (handle !== void 0) {
-      clearTimer(handle);
+  }
+  #clear() {
+    if (this.#handle !== void 0) {
+      (0, this.#clearTimer)(this.#handle);
     }
-    handle = void 0;
-  };
-  const ARM = () => {
-    if (!active) {
+    this.#handle = void 0;
+  }
+  #arm() {
+    if (!this.#active) {
       return;
     }
-    CLEAR();
-    const T = READ_NOW(), NEXT = getDeadlineMs();
+    this.#clear();
+    const T = this.#readNow(), NEXT = (0, this.#getDeadlineMs)();
     if (NEXT !== null && !Number.isFinite(NEXT)) {
       throw new RangeError("deadline must be finite or null");
     }
-    deadline = NEXT ?? T;
-    const TOKEN = generation;
-    handle = setTimer(
+    this.#deadline = NEXT ?? T;
+    const TOKEN = this.#generation;
+    this.#handle = (0, this.#setTimer)(
       () => {
-        if (!active || TOKEN !== generation) {
+        if (!this.#active || TOKEN !== this.#generation) {
           return;
         }
-        handle = void 0;
-        const AT = READ_NOW();
-        if (AT < deadline) {
-          ARM();
+        this.#handle = void 0;
+        const AT = this.#readNow();
+        if (AT < this.#deadline) {
+          this.#arm();
           return;
         }
-        dispatching = true;
+        this.#dispatching = true;
         try {
-          pulse(AT, {
+          (0, this.#pulse)(AT, {
             due: 0,
-            scheduledAtMs: deadline
+            scheduledAtMs: this.#deadline
           });
         } finally {
-          dispatching = false;
-          if (active && TOKEN === generation) {
-            ARM();
+          this.#dispatching = false;
+          if (this.#active && TOKEN === this.#generation) {
+            this.#arm();
           }
         }
       },
-      Math.max(1, deadline - T)
+      Math.max(1, this.#deadline - T)
     );
+  }
+  #start = () => {
+    if (this.#active) {
+      return;
+    }
+    this.#active = true;
+    this.#generation++;
+    this.#arm();
   };
-  return {
-    start() {
-      if (active) {
-        return;
-      }
-      active = true;
-      generation++;
-      ARM();
-    },
-    stop() {
-      active = false;
-      generation++;
-      CLEAR();
-      deadline = null;
-    },
-    rebase() {
-      generation++;
-      if (active) {
-        ARM();
-      }
-    },
-    wake() {
-      if (!active || dispatching) {
-        return;
-      }
-      dispatching = true;
-      try {
-        pulse(READ_NOW(), {
-          due: 0,
-          scheduledAtMs: null
-        });
-      } finally {
-        dispatching = false;
-        ARM();
-      }
-    },
-    get running() {
-      return active;
-    },
-    get deadlineMs() {
-      return deadline;
+  #stop = () => {
+    this.#active = false;
+    this.#generation++;
+    this.#clear();
+    this.#deadline = null;
+  };
+  #rebase = () => {
+    this.#generation++;
+    if (this.#active) {
+      this.#arm();
     }
   };
-}
+  #wake = () => {
+    if (!this.#active || this.#dispatching) {
+      return;
+    }
+    this.#dispatching = true;
+    try {
+      (0, this.#pulse)(this.#readNow(), {
+        due: 0,
+        scheduledAtMs: null
+      });
+    } finally {
+      this.#dispatching = false;
+      this.#arm();
+    }
+  };
+};
 
 // modules/game-server/star-relay-clock.js
-function createStarRelayClock({ tickRate, inputRelayHz = tickRate * 2 } = {}) {
-  if (!Number.isSafeInteger(tickRate) || tickRate < 1 || tickRate > 240 || !Number.isSafeInteger(inputRelayHz) || inputRelayHz > 1e3 || inputRelayHz < tickRate || inputRelayHz % tickRate !== 0) {
-    throw new RangeError("The input relay rate must be a positive integer multiple of tickRate");
-  }
-  const PULSES_PER_TICK = inputRelayHz / tickRate;
-  const INTERVAL_MS = 1e3 / inputRelayHz;
-  return Object.freeze({
-    sealHz: tickRate,
-    inputRelayHz,
-    tickMs: INTERVAL_MS,
-    schedule(pulse) {
-      const DEADLINE = createDeadlineScheduler({
-        getIntervalMs: () => INTERVAL_MS,
-        pulse: (_now, { due }) => pulse(due)
-      });
-      DEADLINE.start();
-      return DEADLINE;
-    },
-    cancel(deadline) {
-      deadline.stop();
-    },
-    createPulse({ forwardInputs, sealTick } = {}) {
-      if (typeof forwardInputs !== "function" || typeof sealTick !== "function") {
-        throw new TypeError("Star relay pulse needs forwardInputs and sealTick callbacks");
-      }
-      let phase = 0;
-      return function pulse(due = 1) {
-        if (!Number.isSafeInteger(due) || due < 1) {
-          throw new RangeError("Relay pulse due must be a positive safe integer");
-        }
-        forwardInputs();
-        const PULSES = phase + due % PULSES_PER_TICK;
-        const SEALS = Math.floor(due / PULSES_PER_TICK) + Math.floor(PULSES / PULSES_PER_TICK);
-        phase = PULSES % PULSES_PER_TICK;
-        for (let i = 0; i < SEALS; i++) {
-          sealTick();
-        }
-      };
-    }
-  });
+function createStarRelayClock(...args) {
+  return new StarRelayClock().open(...args);
 }
+var StarRelayClock = class {
+  #tickRate;
+  #inputRelayHz;
+  #pulsesPerTick;
+  #intervalMs;
+  open({ tickRate, inputRelayHz = tickRate * 2 } = {}) {
+    this.#tickRate = tickRate;
+    this.#inputRelayHz = inputRelayHz;
+    if (!Number.isSafeInteger(this.#tickRate) || this.#tickRate < 1 || this.#tickRate > 240 || !Number.isSafeInteger(this.#inputRelayHz) || this.#inputRelayHz > 1e3 || this.#inputRelayHz < this.#tickRate || this.#inputRelayHz % this.#tickRate !== 0) {
+      throw new RangeError("The input relay rate must be a positive integer multiple of tickRate");
+    }
+    this.#pulsesPerTick = this.#inputRelayHz / this.#tickRate;
+    this.#intervalMs = 1e3 / this.#inputRelayHz;
+    return Object.freeze({
+      sealHz: this.#tickRate,
+      inputRelayHz: this.#inputRelayHz,
+      tickMs: this.#intervalMs,
+      schedule: this.#schedule,
+      cancel: this.#cancel,
+      createPulse: this.#createPulse
+    });
+  }
+  #schedule = (pulse) => {
+    const DEADLINE = createDeadlineScheduler({
+      getIntervalMs: () => this.#intervalMs,
+      pulse: (_now, { due }) => pulse(due)
+    });
+    DEADLINE.start();
+    return DEADLINE;
+  };
+  #cancel = (deadline) => {
+    deadline.stop();
+  };
+  #createPulse = ({ forwardInputs, sealTick } = {}) => {
+    const OWNER = this;
+    if (typeof forwardInputs !== "function" || typeof sealTick !== "function") {
+      throw new TypeError("Star relay pulse needs forwardInputs and sealTick callbacks");
+    }
+    let phase = 0;
+    return function pulse(due = 1) {
+      if (!Number.isSafeInteger(due) || due < 1) {
+        throw new RangeError("Relay pulse due must be a positive safe integer");
+      }
+      forwardInputs();
+      const PULSES = phase + due % OWNER.#pulsesPerTick;
+      const SEALS = Math.floor(due / OWNER.#pulsesPerTick) + Math.floor(PULSES / OWNER.#pulsesPerTick);
+      phase = PULSES % OWNER.#pulsesPerTick;
+      for (let i = 0; i < SEALS; i++) {
+        sealTick();
+      }
+    };
+  };
+};
 
 // modules/game-server/relay-runtime.js
-function createRelayRuntime({
-  createCore,
-  tickMs,
-  onError = () => {
-  },
-  schedule = setInterval,
-  cancel = clearInterval
-} = {}) {
-  if (typeof createCore !== "function" || !Number.isFinite(tickMs) || tickMs <= 0) {
-    throw new TypeError("Invalid relay runtime options");
+function createRelayRuntime(...args) {
+  return new RelayRuntime().open(...args);
+}
+var RelayRuntime = class {
+  #createCore;
+  #tickMs;
+  #onError;
+  #schedule;
+  #cancel;
+  #core;
+  #timer;
+  #closed;
+  open({ createCore, tickMs, onError = () => {
+  }, schedule = setInterval, cancel = clearInterval } = {}) {
+    this.#createCore = createCore;
+    this.#tickMs = tickMs;
+    this.#onError = onError;
+    this.#schedule = schedule;
+    this.#cancel = cancel;
+    if (typeof this.#createCore !== "function" || !Number.isFinite(this.#tickMs) || this.#tickMs <= 0) {
+      throw new TypeError("Invalid relay runtime options");
+    }
+    this.#core = null;
+    this.#timer = null;
+    this.#closed = false;
+    return {
+      connect: this.#connect,
+      inspect: this.#getCore,
+      close: this.#close
+    };
   }
-  let core = null;
-  let timer = null;
-  let closed = false;
-  function stopTimer() {
-    if (timer !== null) {
-      cancel(timer);
-      timer = null;
+  #stopTimer() {
+    if (this.#timer !== null) {
+      (0, this.#cancel)(this.#timer);
+      this.#timer = null;
     }
   }
-  function report(error) {
+  #report(error) {
     try {
-      onError(error);
+      (0, this.#onError)(error);
     } catch {
     }
   }
-  function release() {
-    stopTimer();
-    const OLD = core;
-    core = null;
+  #release() {
+    this.#stopTimer();
+    const OLD = this.#core;
+    this.#core = null;
     try {
       OLD?.close();
     } catch (error) {
-      report(error);
+      this.#report(error);
     }
   }
-  function pulse(due) {
+  #pulse = (due) => {
     try {
       if (due === void 0) {
-        core.pulse();
+        this.#core.pulse();
       } else {
         if (!Number.isSafeInteger(due) || due < 1) {
           throw new RangeError("Relay pulse due must be a positive safe integer");
         }
-        core.pulse(due);
+        this.#core.pulse(due);
       }
-      if (!core.size) {
-        stopTimer();
+      if (!this.#core.size) {
+        this.#stopTimer();
       }
     } catch (error) {
-      release();
-      report(error);
-    }
-  }
-  function getCore() {
-    if (closed) {
-      throw new Error("Relay closed");
-    }
-    if (!core) {
-      core = createCore();
-    }
-    return core;
-  }
-  return {
-    connect(socket) {
-      const CORE = getCore();
-      try {
-        const CONNECTED = CORE.connect(socket);
-        if (CORE.size && timer === null) {
-          timer = schedule(pulse, tickMs);
-        }
-        return CONNECTED;
-      } catch (error) {
-        release();
-        report(error);
-        throw error;
-      }
-    },
-    inspect: getCore,
-    close() {
-      closed = true;
-      release();
+      this.#release();
+      this.#report(error);
     }
   };
-}
+  #getCore = () => {
+    if (this.#closed) {
+      throw new Error("Relay closed");
+    }
+    if (!this.#core) {
+      this.#core = (0, this.#createCore)();
+    }
+    return this.#core;
+  };
+  #connect = (socket) => {
+    const CORE = this.#getCore();
+    try {
+      const CONNECTED = CORE.connect(socket);
+      if (CORE.size && this.#timer === null) {
+        this.#timer = (0, this.#schedule)(this.#pulse, this.#tickMs);
+      }
+      return CONNECTED;
+    } catch (error) {
+      this.#release();
+      this.#report(error);
+      throw error;
+    }
+  };
+  #close = () => {
+    this.#closed = true;
+    this.#release();
+  };
+};
 
 // modules/game-server/channel-pool.js
-function createChannelSeats(options) {
-  return createSeats(options);
-}
-function assertPartySize(size) {
-  if (!Number.isSafeInteger(size) || size < 2) {
-    throw new RangeError("A party must contain at least two players");
+var ChannelPool = class _ChannelPool {
+  // Slots live with the channel, not with its directory or WebSocket router.
+  static createChannelSeats(options) {
+    return createSeats(options);
   }
-}
-function createSeats({ capacity, reservationMs = 12e3, reconnectMs = 3e4, now = Date.now, token = () => crypto.randomUUID() }, entries = []) {
-  if (!Number.isSafeInteger(capacity) || capacity < 1 || !Number.isFinite(reservationMs) || reservationMs <= 0 || !Number.isFinite(reconnectMs) || reconnectMs < 0) {
-    throw new RangeError("Invalid channel seat options");
+  static assertPartySize(size) {
+    if (!Number.isSafeInteger(size) || size < 2) {
+      throw new RangeError("A party must contain at least two players");
+    }
   }
-  const SEATS = new Map(entries);
-  function sweep(at) {
-    for (const [KEY, SEAT] of SEATS) {
+  static validSeatToken(value) {
+    return typeof value === "string" && value.length > 0 && value.length <= 512;
+  }
+  static assertSeatBoundary(roomId, epoch, cutoffAt) {
+    if (!_ChannelPool.validSeatToken(roomId) || !Number.isSafeInteger(epoch) || epoch < 0 || !Number.isFinite(cutoffAt)) {
+      throw new RangeError("Invalid seat recovery boundary");
+    }
+  }
+  static recoverSeatEntries(entries, capacity, cutoffAt, reconnectMs, reservationMs, restoredAt) {
+    if (!Array.isArray(entries) || entries.length > capacity) {
+      throw new RangeError("Invalid seat recovery occupancy");
+    }
+    const SEATS = /* @__PURE__ */ new Map();
+    for (const ROW of entries) {
+      if (!Array.isArray(ROW) || ROW.length !== 4) {
+        throw new RangeError("Invalid seat recovery record");
+      }
+      const [TICKET, PHASE, EXPIRY, CONNECTION] = ROW;
+      if (!_ChannelPool.validSeatToken(TICKET) || SEATS.has(TICKET)) {
+        throw new RangeError("Invalid seat recovery ticket");
+      }
+      if (PHASE === "active") {
+        if (EXPIRY !== null || !_ChannelPool.validSeatToken(CONNECTION)) {
+          throw new RangeError("Invalid seat recovery connection");
+        }
+        const HELD_UNTIL = cutoffAt + reconnectMs;
+        SEATS.set(
+          TICKET,
+          HELD_UNTIL > restoredAt ? { phase: "held", expiresAt: HELD_UNTIL, retiredConnection: CONNECTION } : null
+        );
+      } else if (PHASE === "held" || PHASE === "reserved") {
+        if (!Number.isFinite(EXPIRY) || EXPIRY <= cutoffAt || EXPIRY > cutoffAt + (PHASE === "held" ? reconnectMs : reservationMs) || CONNECTION !== null && (PHASE !== "held" || !_ChannelPool.validSeatToken(CONNECTION))) {
+          throw new RangeError("Invalid seat recovery expiry");
+        }
+        SEATS.set(
+          TICKET,
+          EXPIRY > restoredAt ? { phase: PHASE, expiresAt: EXPIRY, retiredConnection: CONNECTION ?? void 0 } : null
+        );
+      } else {
+        throw new RangeError("Invalid seat recovery phase");
+      }
+    }
+    return [...SEATS].filter(([, seat]) => seat !== null);
+  }
+  /**
+   * Recover seats after an explicitly fenced owner crash. No new ticket is issued.
+   * The authenticated caller must prove the original cutoff is exact and fence the original owner before restore.
+   * The digest must not come from the same untrusted candidate bytes. Clocks must share the same time basis.
+   */
+  static async restoreChannelSeats(raw, { roomId, epoch, nextEpoch, cutoffAt, sha256, options }) {
+    _ChannelPool.assertSeatBoundary(roomId, epoch, cutoffAt);
+    if (!Number.isSafeInteger(nextEpoch) || nextEpoch <= epoch) {
+      throw new RangeError("Seat recovery requires a newer fenced epoch");
+    }
+    const {
+      capacity: CAPACITY,
+      reservationMs: RESERVATION_MS = 12e3,
+      reconnectMs: RECONNECT_MS = 3e4,
+      now: CLOCK = Date.now
+    } = options;
+    createSeats(options);
+    const MAX_SIZE = Math.min(16 * 1024 * 1024, 4096 + CAPACITY * 6300);
+    if (typeof raw !== "string" || raw.length > MAX_SIZE || !/^[0-9a-f]{64}$/.test(sha256 ?? "")) {
+      throw new TypeError("Invalid seat recovery proof");
+    }
+    const HASH = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+    const ACTUAL = [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (ACTUAL !== sha256) {
+      throw new Error("Seat recovery digest mismatch");
+    }
+    const SNAPSHOT = JSON.parse(raw);
+    if (SNAPSHOT?.schema !== 1 || SNAPSHOT.roomId !== roomId || SNAPSHOT.epoch !== epoch || SNAPSHOT.cutoffAt !== cutoffAt || SNAPSHOT.capacity !== CAPACITY || SNAPSHOT.reservationMs !== RESERVATION_MS || SNAPSHOT.reconnectMs !== RECONNECT_MS) {
+      throw new Error("Seat recovery room, epoch, boundary, or limits mismatch");
+    }
+    const AT = CLOCK();
+    if (!Number.isFinite(AT) || AT < cutoffAt) {
+      throw new RangeError("Seat recovery clock is behind the certified cutoff");
+    }
+    return createSeats(
+      options,
+      _ChannelPool.recoverSeatEntries(SNAPSHOT.entries, CAPACITY, cutoffAt, RECONNECT_MS, RESERVATION_MS, AT)
+    );
+  }
+};
+var CREATE_CHANNEL_SEATS = ChannelPool.createChannelSeats;
+var RESTORE_CHANNEL_SEATS = ChannelPool.restoreChannelSeats;
+function createSeats(options, ...args) {
+  return new Seats().open(options, ...args);
+}
+var Seats = class {
+  #capacity;
+  #reservationMs;
+  #reconnectMs;
+  #now;
+  #token;
+  #seats;
+  open({ capacity, reservationMs = 12e3, reconnectMs = 3e4, now = Date.now, token = () => crypto.randomUUID() }, entries = []) {
+    const OWNER = this;
+    this.#capacity = capacity;
+    this.#reservationMs = reservationMs;
+    this.#reconnectMs = reconnectMs;
+    this.#now = now;
+    this.#token = token;
+    if (!Number.isSafeInteger(this.#capacity) || this.#capacity < 1 || !Number.isFinite(this.#reservationMs) || this.#reservationMs <= 0 || !Number.isFinite(this.#reconnectMs) || this.#reconnectMs < 0) {
+      throw new RangeError("Invalid channel seat options");
+    }
+    this.#seats = new Map(entries);
+    return {
+      /** Capture only a certified cutoff; contains bearer tickets and must stay in trusted RAM. */
+      captureRecovery: this.#captureRecovery,
+      get size() {
+        OWNER.#sweep((0, OWNER.#now)());
+        return OWNER.#seats.size;
+      },
+      reserve: this.#reserve,
+      reserveParty: this.#reserveParty,
+      cancelParty: this.#cancelParty,
+      claim: this.#claim,
+      tryResume: this.#tryResume,
+      resume: this.#resume,
+      disconnect: this.#disconnect,
+      cancel: this.#cancel
+    };
+  }
+  #sweep(at) {
+    for (const [KEY, SEAT] of this.#seats) {
       if (SEAT.expiresAt <= at) {
-        SEATS.delete(KEY);
+        this.#seats.delete(KEY);
       }
     }
   }
-  function reserveParty(size) {
-    assertPartySize(size);
-    const AT = now();
-    sweep(AT);
-    if (size > capacity - SEATS.size) {
+  #reserveParty = (size) => {
+    ChannelPool.assertPartySize(size);
+    const AT = (0, this.#now)();
+    this.#sweep(AT);
+    if (size > this.#capacity - this.#seats.size) {
       return null;
     }
     const TICKETS = /* @__PURE__ */ new Set();
     for (let i = 0; i < size; i++) {
-      const TICKET = token();
-      if (!validSeatToken(TICKET) || SEATS.has(TICKET) || TICKETS.has(TICKET)) {
+      const TICKET = (0, this.#token)();
+      if (!ChannelPool.validSeatToken(TICKET) || this.#seats.has(TICKET) || TICKETS.has(TICKET)) {
         throw new Error("Invalid or duplicate seat ticket");
       }
       TICKETS.add(TICKET);
     }
-    const EXPIRES_AT = AT + reservationMs;
+    const EXPIRES_AT = AT + this.#reservationMs;
     for (const TICKET of TICKETS) {
-      SEATS.set(TICKET, { phase: "reserved", expiresAt: EXPIRES_AT });
+      this.#seats.set(TICKET, { phase: "reserved", expiresAt: EXPIRES_AT });
     }
     return { tickets: [...TICKETS], expiresAt: EXPIRES_AT };
-  }
-  function cancel(ticket) {
-    return SEATS.get(ticket)?.phase === "reserved" && SEATS.delete(ticket);
-  }
-  function activate(key) {
-    const CONNECTION = token();
-    const RETIRED = SEATS.get(key)?.retiredConnection;
+  };
+  #cancel = (ticket) => {
+    return this.#seats.get(ticket)?.phase === "reserved" && this.#seats.delete(ticket);
+  };
+  #activate(key) {
+    const CONNECTION = (0, this.#token)();
+    const RETIRED = this.#seats.get(key)?.retiredConnection;
     if (RETIRED !== void 0 && RETIRED === CONNECTION) {
       throw new Error("Connection issuer reused a fenced connection token");
     }
-    SEATS.set(key, { phase: "active", expiresAt: Infinity, connection: CONNECTION });
+    this.#seats.set(key, { phase: "active", expiresAt: Infinity, connection: CONNECTION });
     return CONNECTION;
   }
-  function tryResume(ticket) {
-    sweep(now());
-    const SEAT = SEATS.get(ticket);
+  #tryResume = (ticket) => {
+    this.#sweep((0, this.#now)());
+    const SEAT = this.#seats.get(ticket);
     if (SEAT?.phase === "active") {
       return { status: "already-connected" };
     }
     if (SEAT?.phase !== "held") {
       return { status: "invalid-session" };
     }
-    return { status: "resumed", connection: activate(ticket) };
-  }
-  return {
-    /** Capture only a certified cutoff; contains bearer tickets and must stay in trusted RAM. */
-    captureRecovery({ roomId, epoch }) {
-      const CUTOFF_AT = now();
-      assertSeatBoundary(roomId, epoch, CUTOFF_AT);
-      sweep(CUTOFF_AT);
-      return JSON.stringify({
-        schema: 1,
-        roomId,
-        epoch,
-        cutoffAt: CUTOFF_AT,
-        capacity,
-        reservationMs,
-        reconnectMs,
-        entries: [...SEATS].map(([ticket, seat]) => [
-          ticket,
-          seat.phase,
-          seat.phase === "active" ? null : seat.expiresAt,
-          seat.phase === "active" ? seat.connection : seat.retiredConnection ?? null
-        ])
-      });
-    },
-    get size() {
-      sweep(now());
-      return SEATS.size;
-    },
-    reserve() {
-      const AT = now();
-      sweep(AT);
-      if (SEATS.size >= capacity) {
-        return null;
-      }
-      const TICKET = token();
-      const EXPIRES_AT = AT + reservationMs;
-      SEATS.set(TICKET, { phase: "reserved", expiresAt: EXPIRES_AT });
-      return { ticket: TICKET, expiresAt: EXPIRES_AT };
-    },
-    reserveParty,
-    cancelParty(tickets) {
-      if (!Array.isArray(tickets)) {
-        throw new TypeError("Expected a list of party tickets");
-      }
-      sweep(now());
-      let count = 0;
-      for (const TICKET of tickets) {
-        if (cancel(TICKET)) {
-          count++;
-        }
-      }
-      return count;
-    },
-    claim(ticket) {
-      sweep(now());
-      return SEATS.get(ticket)?.phase === "reserved" ? { connection: activate(ticket) } : null;
-    },
-    tryResume,
-    resume(ticket) {
-      const RESULT = tryResume(ticket);
-      return RESULT.status === "resumed" ? { connection: RESULT.connection } : null;
-    },
-    disconnect(ticket, connection, { hold = true } = {}) {
-      const SEAT = SEATS.get(ticket);
-      if (SEAT?.phase !== "active" || SEAT.connection !== connection) {
-        return false;
-      }
-      if (!hold || !reconnectMs) {
-        SEATS.delete(ticket);
-      } else {
-        SEATS.set(ticket, { phase: "held", expiresAt: now() + reconnectMs });
-      }
-      return true;
-    },
-    cancel
+    return { status: "resumed", connection: this.#activate(ticket) };
   };
-}
-function validSeatToken(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 512;
-}
-function assertSeatBoundary(roomId, epoch, cutoffAt) {
-  if (!validSeatToken(roomId) || !Number.isSafeInteger(epoch) || epoch < 0 || !Number.isFinite(cutoffAt)) {
-    throw new RangeError("Invalid seat recovery boundary");
-  }
-}
-function recoverSeatEntries(entries, capacity, cutoffAt, reconnectMs, reservationMs, restoredAt) {
-  if (!Array.isArray(entries) || entries.length > capacity) {
-    throw new RangeError("Invalid seat recovery occupancy");
-  }
-  const SEATS = /* @__PURE__ */ new Map();
-  for (const ROW of entries) {
-    if (!Array.isArray(ROW) || ROW.length !== 4) {
-      throw new RangeError("Invalid seat recovery record");
+  #captureRecovery = ({ roomId, epoch }) => {
+    const CUTOFF_AT = (0, this.#now)();
+    ChannelPool.assertSeatBoundary(roomId, epoch, CUTOFF_AT);
+    this.#sweep(CUTOFF_AT);
+    return JSON.stringify({
+      schema: 1,
+      roomId,
+      epoch,
+      cutoffAt: CUTOFF_AT,
+      capacity: this.#capacity,
+      reservationMs: this.#reservationMs,
+      reconnectMs: this.#reconnectMs,
+      entries: [...this.#seats].map(([ticket, seat]) => [
+        ticket,
+        seat.phase,
+        seat.phase === "active" ? null : seat.expiresAt,
+        seat.phase === "active" ? seat.connection : seat.retiredConnection ?? null
+      ])
+    });
+  };
+  #reserve = () => {
+    const AT = (0, this.#now)();
+    this.#sweep(AT);
+    if (this.#seats.size >= this.#capacity) {
+      return null;
     }
-    const [TICKET, PHASE, EXPIRY, CONNECTION] = ROW;
-    if (!validSeatToken(TICKET) || SEATS.has(TICKET)) {
-      throw new RangeError("Invalid seat recovery ticket");
+    const TICKET = (0, this.#token)();
+    const EXPIRES_AT = AT + this.#reservationMs;
+    this.#seats.set(TICKET, { phase: "reserved", expiresAt: EXPIRES_AT });
+    return { ticket: TICKET, expiresAt: EXPIRES_AT };
+  };
+  #cancelParty = (tickets) => {
+    if (!Array.isArray(tickets)) {
+      throw new TypeError("Expected a list of party tickets");
     }
-    if (PHASE === "active") {
-      if (EXPIRY !== null || !validSeatToken(CONNECTION)) {
-        throw new RangeError("Invalid seat recovery connection");
+    this.#sweep((0, this.#now)());
+    let count = 0;
+    for (const TICKET of tickets) {
+      if (this.#cancel(TICKET)) {
+        count++;
       }
-      const HELD_UNTIL = cutoffAt + reconnectMs;
-      SEATS.set(
-        TICKET,
-        HELD_UNTIL > restoredAt ? { phase: "held", expiresAt: HELD_UNTIL, retiredConnection: CONNECTION } : null
-      );
-    } else if (PHASE === "held" || PHASE === "reserved") {
-      if (!Number.isFinite(EXPIRY) || EXPIRY <= cutoffAt || EXPIRY > cutoffAt + (PHASE === "held" ? reconnectMs : reservationMs) || CONNECTION !== null && (PHASE !== "held" || !validSeatToken(CONNECTION))) {
-        throw new RangeError("Invalid seat recovery expiry");
-      }
-      SEATS.set(
-        TICKET,
-        EXPIRY > restoredAt ? { phase: PHASE, expiresAt: EXPIRY, retiredConnection: CONNECTION ?? void 0 } : null
-      );
+    }
+    return count;
+  };
+  #claim = (ticket) => {
+    this.#sweep((0, this.#now)());
+    return this.#seats.get(ticket)?.phase === "reserved" ? { connection: this.#activate(ticket) } : null;
+  };
+  #resume = (ticket) => {
+    const RESULT = this.#tryResume(ticket);
+    return RESULT.status === "resumed" ? { connection: RESULT.connection } : null;
+  };
+  #disconnect = (ticket, connection, { hold = true } = {}) => {
+    const SEAT = this.#seats.get(ticket);
+    if (SEAT?.phase !== "active" || SEAT.connection !== connection) {
+      return false;
+    }
+    if (!hold || !this.#reconnectMs) {
+      this.#seats.delete(ticket);
     } else {
-      throw new RangeError("Invalid seat recovery phase");
+      this.#seats.set(ticket, { phase: "held", expiresAt: (0, this.#now)() + this.#reconnectMs });
     }
-  }
-  return [...SEATS].filter(([, seat]) => seat !== null);
+    return true;
+  };
+};
+function createChannelDirectory(options, ...args) {
+  return new ChannelDirectory().open(options, ...args);
 }
-async function restoreChannelSeats(raw, { roomId, epoch, nextEpoch, cutoffAt, sha256, options }) {
-  assertSeatBoundary(roomId, epoch, cutoffAt);
-  if (!Number.isSafeInteger(nextEpoch) || nextEpoch <= epoch) {
-    throw new RangeError("Seat recovery requires a newer fenced epoch");
+var ChannelDirectory = class {
+  #nextChannelId;
+  #selectInstance;
+  #hosts;
+  #channels;
+  #limit;
+  #pending;
+  #opening;
+  #ready;
+  open({
+    instances,
+    maxChannels,
+    mode = "auto",
+    nextChannelId = () => crypto.randomUUID(),
+    placements = [],
+    selectInstance = (candidates) => candidates[0]?.id
+  }) {
+    this.#nextChannelId = nextChannelId;
+    this.#selectInstance = selectInstance;
+    if (!Array.isArray(instances) || !Number.isSafeInteger(maxChannels) || maxChannels < 1 || !["single", "auto"].includes(mode)) {
+      throw new TypeError("Invalid channel directory options");
+    }
+    this.#hosts = /* @__PURE__ */ new Map();
+    this.#channels = /* @__PURE__ */ new Map();
+    this.#limit = mode === "single" ? 1 : maxChannels;
+    for (const PORT of instances) {
+      this.#register(PORT);
+    }
+    this.#pending = Promise.resolve();
+    this.#opening = /* @__PURE__ */ new Map();
+    this.#ready = this.#serialized(async () => {
+      if (placements.length > this.#limit) {
+        throw new RangeError("Too many channel placements");
+      }
+      for (const { channelId: CHANNEL_ID, instanceId: INSTANCE_ID } of placements) {
+        const HOST = this.#hosts.get(INSTANCE_ID);
+        if (!HOST || HOST.count >= HOST.port.maxChannels) {
+          throw new RangeError("Instance placement is unavailable");
+        }
+        await this.#open(CHANNEL_ID, HOST);
+      }
+    });
+    return {
+      ready: this.#ready,
+      registerInstance: this.#registerInstance,
+      setAccepting: this.#setAccepting,
+      assign: this.#assign,
+      // Reconnect uses the original route, never ordinary assignment.
+      route: this.#route,
+      list: this.#list,
+      retire: this.#retire
+    };
   }
-  const {
-    capacity: CAPACITY,
-    reservationMs: RESERVATION_MS = 12e3,
-    reconnectMs: RECONNECT_MS = 3e4,
-    now: CLOCK = Date.now
-  } = options;
-  createSeats(options);
-  const MAX_SIZE = Math.min(16 * 1024 * 1024, 4096 + CAPACITY * 6300);
-  if (typeof raw !== "string" || raw.length > MAX_SIZE || !/^[0-9a-f]{64}$/.test(sha256 ?? "")) {
-    throw new TypeError("Invalid seat recovery proof");
-  }
-  const HASH = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-  const ACTUAL = [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (ACTUAL !== sha256) {
-    throw new Error("Seat recovery digest mismatch");
-  }
-  const SNAPSHOT = JSON.parse(raw);
-  if (SNAPSHOT?.schema !== 1 || SNAPSHOT.roomId !== roomId || SNAPSHOT.epoch !== epoch || SNAPSHOT.cutoffAt !== cutoffAt || SNAPSHOT.capacity !== CAPACITY || SNAPSHOT.reservationMs !== RESERVATION_MS || SNAPSHOT.reconnectMs !== RECONNECT_MS) {
-    throw new Error("Seat recovery room, epoch, boundary, or limits mismatch");
-  }
-  const AT = CLOCK();
-  if (!Number.isFinite(AT) || AT < cutoffAt) {
-    throw new RangeError("Seat recovery clock is behind the certified cutoff");
-  }
-  return createSeats(
-    options,
-    recoverSeatEntries(SNAPSHOT.entries, CAPACITY, cutoffAt, RECONNECT_MS, RESERVATION_MS, AT)
-  );
-}
-function createChannelDirectory({
-  instances,
-  maxChannels,
-  mode = "auto",
-  nextChannelId = () => crypto.randomUUID(),
-  placements = [],
-  selectInstance = (candidates) => candidates[0]?.id
-}) {
-  if (!Array.isArray(instances) || !Number.isSafeInteger(maxChannels) || maxChannels < 1 || !["single", "auto"].includes(mode)) {
-    throw new TypeError("Invalid channel directory options");
-  }
-  const HOSTS = /* @__PURE__ */ new Map();
-  const CHANNELS = /* @__PURE__ */ new Map();
-  const LIMIT = mode === "single" ? 1 : maxChannels;
-  function register(port) {
-    if (typeof port.id !== "string" || !port.id || HOSTS.has(port.id) || !Number.isSafeInteger(port.maxChannels) || port.maxChannels < 1 || ["open", "reserve", "retire"].some((name) => typeof port[name] !== "function") || port.reserveParty !== void 0 && typeof port.reserveParty !== "function" || port.reserveIfReset !== void 0 && typeof port.reserveIfReset !== "function") {
+  #register(port) {
+    if (typeof port.id !== "string" || !port.id || this.#hosts.has(port.id) || !Number.isSafeInteger(port.maxChannels) || port.maxChannels < 1 || ["open", "reserve", "retire"].some((name) => typeof port[name] !== "function") || port.reserveParty !== void 0 && typeof port.reserveParty !== "function" || port.reserveIfReset !== void 0 && typeof port.reserveIfReset !== "function") {
       throw new TypeError("Invalid channel instance");
     }
-    HOSTS.set(port.id, { port, count: 0, accepting: true });
+    this.#hosts.set(port.id, { port, count: 0, accepting: true });
   }
-  for (const PORT of instances) {
-    register(PORT);
-  }
-  let pending = Promise.resolve();
-  function serialized(run) {
-    const OPERATION = pending.then(run);
-    pending = OPERATION.catch(() => {
+  #serialized(run) {
+    const OPERATION = this.#pending.then(run);
+    this.#pending = OPERATION.catch(() => {
     });
     return OPERATION;
   }
-  const OPENING = /* @__PURE__ */ new Map();
-  async function open(id, host) {
-    if (!id || CHANNELS.has(id)) {
+  async #open(id, host) {
+    if (!id || this.#channels.has(id)) {
       throw new Error("Duplicate or missing channel ID");
     }
-    if (!OPENING.has(id)) {
-      OPENING.set(id, host);
+    if (!this.#opening.has(id)) {
+      this.#opening.set(id, host);
       host.count++;
-    } else if (OPENING.get(id) !== host) {
+    } else if (this.#opening.get(id) !== host) {
       throw new Error("Channel already allocated");
     }
     await host.port.open(id);
-    OPENING.delete(id);
+    this.#opening.delete(id);
     const ROUTE = Object.freeze({ channelId: id, instanceId: host.port.id });
-    CHANNELS.set(id, ROUTE);
+    this.#channels.set(id, ROUTE);
     return ROUTE;
   }
-  const READY = serialized(async () => {
-    if (placements.length > LIMIT) {
-      throw new RangeError("Too many channel placements");
-    }
-    for (const { channelId: CHANNEL_ID, instanceId: INSTANCE_ID } of placements) {
-      const HOST = HOSTS.get(INSTANCE_ID);
-      if (!HOST || HOST.count >= HOST.port.maxChannels) {
-        throw new RangeError("Instance placement is unavailable");
+  #registerInstance = (port) => {
+    return this.#serialized(async () => {
+      await this.#ready;
+      this.#register(port);
+    });
+  };
+  #setAccepting = (instanceId, accepting) => {
+    return this.#serialized(async () => {
+      await this.#ready;
+      const HOST = this.#hosts.get(instanceId);
+      if (!HOST) {
+        return false;
       }
-      await open(CHANNEL_ID, HOST);
-    }
-  });
-  return {
-    ready: READY,
-    registerInstance(port) {
-      return serialized(async () => {
-        await READY;
-        register(port);
-      });
-    },
-    setAccepting(instanceId, accepting) {
-      return serialized(async () => {
-        await READY;
-        const HOST = HOSTS.get(instanceId);
-        if (!HOST) {
-          return false;
+      HOST.accepting = Boolean(accepting);
+      return true;
+    });
+  };
+  #assign = ({ previousChannelId, partySize } = {}) => {
+    return this.#serialized(async () => {
+      await this.#ready;
+      const PARTY = partySize !== void 0;
+      if (PARTY) {
+        ChannelPool.assertPartySize(partySize);
+      }
+      async function reserve(port, channelId) {
+        if (!PARTY) {
+          return port.reserve(channelId);
         }
-        HOST.accepting = Boolean(accepting);
-        return true;
-      });
-    },
-    assign({ previousChannelId, partySize } = {}) {
-      return serialized(async () => {
-        await READY;
-        const PARTY = partySize !== void 0;
-        if (PARTY) {
-          assertPartySize(partySize);
+        const LEASE = await port.reserveParty(channelId, partySize);
+        if (LEASE === null) {
+          return null;
         }
-        async function reserve(port, channelId) {
-          if (!PARTY) {
-            return port.reserve(channelId);
-          }
-          const LEASE = await port.reserveParty(channelId, partySize);
-          if (LEASE === null) {
-            return null;
-          }
-          const TICKETS = LEASE?.tickets;
-          if (!Array.isArray(TICKETS) || TICKETS.length !== partySize || new Set(TICKETS).size !== partySize || !TICKETS.every(validSeatToken) || !Number.isFinite(LEASE.expiresAt)) {
-            throw new Error("Invalid party lease");
-          }
-          return { tickets: TICKETS, expiresAt: LEASE.expiresAt };
+        const TICKETS = LEASE?.tickets;
+        if (!Array.isArray(TICKETS) || TICKETS.length !== partySize || new Set(TICKETS).size !== partySize || !TICKETS.every(ChannelPool.validSeatToken) || !Number.isFinite(LEASE.expiresAt)) {
+          throw new Error("Invalid party lease");
         }
-        const PREVIOUS_ROUTE = CHANNELS.get(previousChannelId);
-        let unavailable = false;
-        for (const ROUTE of CHANNELS.values()) {
-          if (ROUTE === PREVIOUS_ROUTE || !HOSTS.get(ROUTE.instanceId).accepting) {
-            continue;
-          }
-          try {
-            const LEASE = await reserve(HOSTS.get(ROUTE.instanceId).port, ROUTE.channelId);
-            if (LEASE) {
-              return { status: "assigned", route: ROUTE, ...LEASE };
-            }
-          } catch {
-            unavailable = true;
-          }
-        }
-        for (const [CHANNEL_ID, HOST2] of OPENING) {
-          if (CHANNEL_ID === previousChannelId || !HOST2.accepting) {
-            continue;
-          }
-          try {
-            const ROUTE = await open(CHANNEL_ID, HOST2);
-            const LEASE = await reserve(HOST2.port, CHANNEL_ID);
-            if (LEASE) {
-              return { status: "assigned", route: ROUTE, ...LEASE };
-            }
-          } catch {
-            unavailable = true;
-          }
-        }
-        const PREVIOUS_HOST = PREVIOUS_ROUTE ? HOSTS.get(PREVIOUS_ROUTE.instanceId) : OPENING.get(previousChannelId);
-        if (!PARTY && PREVIOUS_HOST?.accepting && PREVIOUS_HOST.port.reserveIfReset) {
-          try {
-            const ROUTE = PREVIOUS_ROUTE ?? await open(previousChannelId, PREVIOUS_HOST);
-            const LEASE = await PREVIOUS_HOST.port.reserveIfReset(ROUTE.channelId);
-            if (LEASE) {
-              return { status: "assigned", route: ROUTE, ...LEASE };
-            }
-          } catch {
-            unavailable = true;
-          }
-        }
-        const CANDIDATES = [...HOSTS.values()].filter(
-          ({ port, count, accepting }) => accepting && count < port.maxChannels && (!PARTY || port.reserveParty)
-        ).map(({ port, count }) => ({
-          id: port.id,
-          channels: count,
-          maxChannels: port.maxChannels
-        }));
-        if (PARTY && !CANDIDATES.length && ![...HOSTS.values()].some(({ port }) => port.reserveParty)) {
-          return { status: "unavailable" };
-        }
-        if (CHANNELS.size + OPENING.size >= LIMIT || !CANDIDATES.length) {
-          return { status: unavailable ? "unavailable" : "full" };
-        }
-        const ID = selectInstance(CANDIDATES);
-        const HOST = CANDIDATES.some((candidate) => candidate.id === ID) && HOSTS.get(ID);
-        if (!HOST) {
-          return { status: "unavailable" };
+        return { tickets: TICKETS, expiresAt: LEASE.expiresAt };
+      }
+      const PREVIOUS_ROUTE = this.#channels.get(previousChannelId);
+      let unavailable = false;
+      for (const ROUTE of this.#channels.values()) {
+        if (ROUTE === PREVIOUS_ROUTE || !this.#hosts.get(ROUTE.instanceId).accepting) {
+          continue;
         }
         try {
-          const ROUTE = await open(nextChannelId(), HOST);
-          const LEASE = await reserve(HOST.port, ROUTE.channelId);
-          return LEASE ? { status: "assigned", route: ROUTE, ...LEASE } : { status: "full" };
+          const LEASE = await reserve(this.#hosts.get(ROUTE.instanceId).port, ROUTE.channelId);
+          if (LEASE) {
+            return { status: "assigned", route: ROUTE, ...LEASE };
+          }
         } catch {
-          return { status: "unavailable" };
+          unavailable = true;
         }
-      });
-    },
-    // Reconnect uses the original route, never ordinary assignment.
-    route(channelId) {
-      return CHANNELS.get(channelId) ?? null;
-    },
-    list() {
-      return [...CHANNELS.values()];
-    },
-    retire(channelId) {
-      return serialized(async () => {
-        await READY;
-        const ROUTE = CHANNELS.get(channelId);
-        if (!ROUTE) {
-          return false;
+      }
+      for (const [CHANNEL_ID, HOST2] of this.#opening) {
+        if (CHANNEL_ID === previousChannelId || !HOST2.accepting) {
+          continue;
         }
-        const HOST = HOSTS.get(ROUTE.instanceId);
-        if (!await HOST.port.retire(channelId)) {
-          return false;
+        try {
+          const ROUTE = await this.#open(CHANNEL_ID, HOST2);
+          const LEASE = await reserve(HOST2.port, CHANNEL_ID);
+          if (LEASE) {
+            return { status: "assigned", route: ROUTE, ...LEASE };
+          }
+        } catch {
+          unavailable = true;
         }
-        CHANNELS.delete(channelId);
-        HOST.count--;
-        return true;
-      });
-    }
+      }
+      const PREVIOUS_HOST = PREVIOUS_ROUTE ? this.#hosts.get(PREVIOUS_ROUTE.instanceId) : this.#opening.get(previousChannelId);
+      if (!PARTY && PREVIOUS_HOST?.accepting && PREVIOUS_HOST.port.reserveIfReset) {
+        try {
+          const ROUTE = PREVIOUS_ROUTE ?? await this.#open(previousChannelId, PREVIOUS_HOST);
+          const LEASE = await PREVIOUS_HOST.port.reserveIfReset(ROUTE.channelId);
+          if (LEASE) {
+            return { status: "assigned", route: ROUTE, ...LEASE };
+          }
+        } catch {
+          unavailable = true;
+        }
+      }
+      const CANDIDATES = [...this.#hosts.values()].filter(
+        ({ port, count, accepting }) => accepting && count < port.maxChannels && (!PARTY || port.reserveParty)
+      ).map(({ port, count }) => ({
+        id: port.id,
+        channels: count,
+        maxChannels: port.maxChannels
+      }));
+      if (PARTY && !CANDIDATES.length && ![...this.#hosts.values()].some(({ port }) => port.reserveParty)) {
+        return { status: "unavailable" };
+      }
+      if (this.#channels.size + this.#opening.size >= this.#limit || !CANDIDATES.length) {
+        return { status: unavailable ? "unavailable" : "full" };
+      }
+      const ID = (0, this.#selectInstance)(CANDIDATES);
+      const HOST = CANDIDATES.some((candidate) => candidate.id === ID) && this.#hosts.get(ID);
+      if (!HOST) {
+        return { status: "unavailable" };
+      }
+      try {
+        const ROUTE = await this.#open((0, this.#nextChannelId)(), HOST);
+        const LEASE = await reserve(HOST.port, ROUTE.channelId);
+        return LEASE ? { status: "assigned", route: ROUTE, ...LEASE } : { status: "full" };
+      } catch {
+        return { status: "unavailable" };
+      }
+    });
   };
+  #route = (channelId) => {
+    return this.#channels.get(channelId) ?? null;
+  };
+  #list = () => {
+    return [...this.#channels.values()];
+  };
+  #retire = (channelId) => {
+    return this.#serialized(async () => {
+      await this.#ready;
+      const ROUTE = this.#channels.get(channelId);
+      if (!ROUTE) {
+        return false;
+      }
+      const HOST = this.#hosts.get(ROUTE.instanceId);
+      if (!await HOST.port.retire(channelId)) {
+        return false;
+      }
+      this.#channels.delete(channelId);
+      HOST.count--;
+      return true;
+    });
+  };
+};
+function createMemoryChannelInstance(options, ...args) {
+  return new MemoryChannelInstance().open(options, ...args);
 }
-function createMemoryChannelInstance({ id, maxChannels, createChannel, seatOptions }) {
-  if (!Number.isSafeInteger(maxChannels) || maxChannels < 1) {
-    throw new RangeError("Invalid instance capacity");
+var MemoryChannelInstance = class {
+  #id;
+  #maxChannels;
+  #createChannel;
+  #seatOptions;
+  #channels;
+  open({ id, maxChannels, createChannel, seatOptions }) {
+    this.#id = id;
+    this.#maxChannels = maxChannels;
+    this.#createChannel = createChannel;
+    this.#seatOptions = seatOptions;
+    if (!Number.isSafeInteger(this.#maxChannels) || this.#maxChannels < 1) {
+      throw new RangeError("Invalid instance capacity");
+    }
+    this.#channels = /* @__PURE__ */ new Map();
+    return {
+      id: this.#id,
+      maxChannels: this.#maxChannels,
+      open: this.#open,
+      get: this.#get,
+      reserve: this.#reserve,
+      reserveParty: this.#reserveParty,
+      retire: this.#retire
+    };
   }
-  const CHANNELS = /* @__PURE__ */ new Map();
-  function seatsOf(channelId) {
-    const CHANNEL = CHANNELS.get(channelId);
+  #seatsOf(channelId) {
+    const CHANNEL = this.#channels.get(channelId);
     if (!CHANNEL) {
       throw new Error("Channel unavailable");
     }
     return CHANNEL.seats;
   }
-  return {
-    id,
-    maxChannels,
-    open(channelId) {
-      if (CHANNELS.has(channelId)) {
-        return;
-      }
-      if (CHANNELS.size >= maxChannels) {
-        throw new Error("Instance full");
-      }
-      const SEATS = createChannelSeats(seatOptions);
-      CHANNELS.set(channelId, { seats: SEATS, runtime: createChannel(channelId) });
-    },
-    get(channelId) {
-      return CHANNELS.get(channelId) ?? null;
-    },
-    reserve(channelId) {
-      return seatsOf(channelId).reserve();
-    },
-    reserveParty(channelId, size) {
-      return seatsOf(channelId).reserveParty(size);
-    },
-    retire(channelId) {
-      const CHANNEL = CHANNELS.get(channelId);
-      if (!CHANNEL) {
-        return true;
-      }
-      if (CHANNEL.seats.size) {
-        return false;
-      }
-      CHANNEL.runtime.close();
-      CHANNELS.delete(channelId);
+  #open = (channelId) => {
+    if (this.#channels.has(channelId)) {
+      return;
+    }
+    if (this.#channels.size >= this.#maxChannels) {
+      throw new Error("Instance full");
+    }
+    const SEATS = ChannelPool.createChannelSeats(this.#seatOptions);
+    this.#channels.set(channelId, { seats: SEATS, runtime: (0, this.#createChannel)(channelId) });
+  };
+  #get = (channelId) => {
+    return this.#channels.get(channelId) ?? null;
+  };
+  #reserve = (channelId) => {
+    return this.#seatsOf(channelId).reserve();
+  };
+  #reserveParty = (channelId, size) => {
+    return this.#seatsOf(channelId).reserveParty(size);
+  };
+  #retire = (channelId) => {
+    const CHANNEL = this.#channels.get(channelId);
+    if (!CHANNEL) {
       return true;
     }
+    if (CHANNEL.seats.size) {
+      return false;
+    }
+    CHANNEL.runtime.close();
+    this.#channels.delete(channelId);
+    return true;
   };
-}
+};
 
 // modules/game-server/matchmaker.js
 var KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/;
 var FRAME_LIMIT = 2048;
 var BACKLOG_LIMIT = 256 * 1024;
 var PACKET_LIMIT = 8;
-function createOneToOneMatchmaker({
-  games,
-  maxConnections = 256,
-  joinMs = 5e3,
-  waitMs = 9e4,
-  acceptMs = 5e3
-} = {}) {
-  if (!Array.isArray(games) || games.length === 0 || games.some((code) => typeof code !== "string" || !KEY_PATTERN.test(code)) || ![maxConnections, joinMs, waitMs, acceptMs].every(
-    (value) => Number.isSafeInteger(value) && value > 0 && value <= 2147483647
-  )) {
-    throw new TypeError("Invalid 1:1 matchmaking options");
+function createOneToOneMatchmaker(...args) {
+  return new OneToOneMatchmaker().open(...args);
+}
+var OneToOneMatchmaker = class {
+  #maxConnections;
+  #joinMs;
+  #waitMs;
+  #acceptMs;
+  #allowed;
+  #clients;
+  #queues;
+  #closed;
+  open({ games, maxConnections = 256, joinMs = 5e3, waitMs = 9e4, acceptMs = 5e3 } = {}) {
+    const OWNER = this;
+    this.#maxConnections = maxConnections;
+    this.#joinMs = joinMs;
+    this.#waitMs = waitMs;
+    this.#acceptMs = acceptMs;
+    if (!Array.isArray(games) || games.length === 0 || games.some((code) => typeof code !== "string" || !KEY_PATTERN.test(code)) || ![this.#maxConnections, this.#joinMs, this.#waitMs, this.#acceptMs].every(
+      (value) => Number.isSafeInteger(value) && value > 0 && value <= 2147483647
+    )) {
+      throw new TypeError("Invalid 1:1 matchmaking options");
+    }
+    this.#allowed = new Set(games);
+    this.#clients = /* @__PURE__ */ new Set();
+    this.#queues = /* @__PURE__ */ new Map();
+    this.#closed = false;
+    return {
+      get size() {
+        return OWNER.#clients.size;
+      },
+      hasWaiting: this.#hasWaiting,
+      connect: this.#connect,
+      close: this.#close
+    };
   }
-  const ALLOWED = new Set(games);
-  const CLIENTS = /* @__PURE__ */ new Set();
-  const QUEUES = /* @__PURE__ */ new Map();
-  let closed = false;
-  function send(client, frame) {
+  #send(client, frame) {
     try {
       if (client.socket.readyState !== 1 || client.socket.bufferedAmount > BACKLOG_LIMIT) {
         return false;
@@ -944,69 +1116,69 @@ function createOneToOneMatchmaker({
       return false;
     }
   }
-  function remove(client) {
-    CLIENTS.delete(client);
+  #remove(client) {
+    this.#clients.delete(client);
     clearTimeout(client.timer);
-    const QUEUE = QUEUES.get(client.key);
+    const QUEUE = this.#queues.get(client.key);
     QUEUE?.delete(client);
     if (QUEUE?.size === 0) {
-      QUEUES.delete(client.key);
+      this.#queues.delete(client.key);
     }
     client.socket.removeEventListener("message", client.onMessage);
     client.socket.removeEventListener("close", client.onClose);
     client.socket.removeEventListener("error", client.onClose);
   }
-  function end(client, result) {
-    if (!CLIENTS.has(client)) {
+  #end(client, result) {
+    if (!this.#clients.has(client)) {
       return;
     }
     const OTHER = client.peer?.other;
-    remove(client);
+    this.#remove(client);
     if (result !== "complete") {
-      send(client, { type: "ended", reason: result });
+      this.#send(client, { type: "ended", reason: result });
     }
     try {
       client.socket.close(1e3, result);
     } catch {
     }
-    if (OTHER && CLIENTS.has(OTHER)) {
-      end(OTHER, result === "complete" ? "complete" : "peer-left");
+    if (OTHER && this.#clients.has(OTHER)) {
+      this.#end(OTHER, result === "complete" ? "complete" : "peer-left");
     }
   }
-  function deadline(client, ms, reason) {
+  #deadline(client, ms, reason) {
     clearTimeout(client.timer);
-    client.timer = setTimeout(() => end(client, reason), ms);
+    client.timer = setTimeout(() => this.#end(client, reason), ms);
   }
-  function queueKey({ gameCode, version, mode = "default" }) {
-    if (!ALLOWED.has(gameCode) || typeof version !== "string" || !version.trim() || version.length > 64 || typeof mode !== "string" || !KEY_PATTERN.test(mode)) {
+  #queueKey({ gameCode, version, mode = "default" }) {
+    if (!this.#allowed.has(gameCode) || typeof version !== "string" || !version.trim() || version.length > 64 || typeof mode !== "string" || !KEY_PATTERN.test(mode)) {
       return null;
     }
     return JSON.stringify([gameCode, version, mode]);
   }
-  function queue(client, frame) {
-    const KEY = queueKey(frame);
+  #queue(client, frame) {
+    const KEY = this.#queueKey(frame);
     if (!KEY) {
-      end(client, "invalid-queue");
+      this.#end(client, "invalid-queue");
       return;
     }
     client.key = KEY;
-    let waiting = QUEUES.get(KEY);
+    let waiting = this.#queues.get(KEY);
     if (!waiting) {
       waiting = /* @__PURE__ */ new Set();
-      QUEUES.set(KEY, waiting);
+      this.#queues.set(KEY, waiting);
     }
     for (const CANDIDATE of waiting) {
       if (CANDIDATE.socket.readyState !== 1) {
-        remove(CANDIDATE);
+        this.#remove(CANDIDATE);
         continue;
       }
       if (CANDIDATE.playerId != null && CANDIDATE.playerId === client.playerId) {
-        end(client, "duplicate-player");
+        this.#end(client, "duplicate-player");
         return;
       }
       waiting.delete(CANDIDATE);
       if (waiting.size === 0) {
-        QUEUES.delete(KEY);
+        this.#queues.delete(KEY);
       }
       const MATCH_ID = crypto.randomUUID();
       const ROOM_CODE = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e4).padStart(4, "0");
@@ -1014,104 +1186,99 @@ function createOneToOneMatchmaker({
       CANDIDATE.peer = { other: client, role: "host", invite: INVITE };
       client.peer = { other: CANDIDATE, role: "join", invite: INVITE };
       for (const MEMBER of [CANDIDATE, client]) {
-        deadline(MEMBER, acceptMs, "accept-timeout");
-        if (!send(MEMBER, {
+        this.#deadline(MEMBER, this.#acceptMs, "accept-timeout");
+        if (!this.#send(MEMBER, {
           type: "matched",
           ...INVITE,
           role: MEMBER.peer.role
         })) {
-          end(MEMBER, "peer-left");
+          this.#end(MEMBER, "peer-left");
           return;
         }
       }
       return;
     }
-    QUEUES.set(KEY, waiting);
+    this.#queues.set(KEY, waiting);
     waiting.add(client);
-    deadline(client, waitMs, "queue-timeout");
-    if (!send(client, { type: "queued" })) {
-      end(client, "queue-closed");
+    this.#deadline(client, this.#waitMs, "queue-timeout");
+    if (!this.#send(client, { type: "queued" })) {
+      this.#end(client, "queue-closed");
     }
   }
-  function receive(client, data) {
-    if (!CLIENTS.has(client)) {
+  #receive(client, data) {
+    if (!this.#clients.has(client)) {
       return;
     }
     if (typeof data !== "string" || data.length > FRAME_LIMIT || ++client.packets > PACKET_LIMIT) {
-      end(client, "invalid-frame");
+      this.#end(client, "invalid-frame");
       return;
     }
     let frame;
     try {
       frame = JSON.parse(data);
     } catch {
-      end(client, "invalid-frame");
+      this.#end(client, "invalid-frame");
       return;
     }
     if (frame?.type === "cancel") {
-      end(client, "cancelled");
+      this.#end(client, "cancelled");
     } else if (!client.key && frame?.type === "join") {
-      queue(client, frame);
+      this.#queue(client, frame);
     } else if (client.peer && frame?.type === "accept" && frame.matchId === client.peer.invite.matchId) {
       client.ready = true;
       if (client.peer.other.ready) {
         const OTHER = client.peer.other;
         if (client.socket.readyState !== 1 || OTHER.socket.readyState !== 1) {
-          end(client, "peer-left");
+          this.#end(client, "peer-left");
           return;
         }
         for (const MEMBER of [OTHER, client]) {
-          if (!send(MEMBER, { type: "start", matchId: MEMBER.peer.invite.matchId })) {
-            end(MEMBER, "peer-left");
+          if (!this.#send(MEMBER, { type: "start", matchId: MEMBER.peer.invite.matchId })) {
+            this.#end(MEMBER, "peer-left");
             return;
           }
         }
-        end(client, "complete");
+        this.#end(client, "complete");
       }
     } else {
-      end(client, "invalid-frame");
+      this.#end(client, "invalid-frame");
     }
   }
-  return {
-    get size() {
-      return CLIENTS.size;
-    },
-    hasWaiting(queue2) {
-      const KEY = queueKey(queue2);
-      if (!KEY) {
-        return null;
-      }
-      for (const CLIENT of QUEUES.get(KEY) ?? []) {
-        if (CLIENT.socket.readyState === 1) {
-          return true;
-        }
-      }
-      return false;
-    },
-    connect(socket, { playerId } = {}) {
-      if (closed || CLIENTS.size >= maxConnections) {
-        send({ socket }, { type: "ended", reason: "busy" });
-        socket.close(1e3, "busy");
-        return false;
-      }
-      const CLIENT = { socket, playerId, packets: 0 };
-      CLIENT.onMessage = (event) => receive(CLIENT, event.data);
-      CLIENT.onClose = () => end(CLIENT, "queue-closed");
-      CLIENTS.add(CLIENT);
-      socket.addEventListener("message", CLIENT.onMessage);
-      socket.addEventListener("close", CLIENT.onClose);
-      socket.addEventListener("error", CLIENT.onClose);
-      deadline(CLIENT, joinMs, "join-timeout");
-      return true;
-    },
-    close() {
-      closed = true;
-      for (const CLIENT of CLIENTS) {
-        end(CLIENT, "server-closed");
+  #hasWaiting = (queue) => {
+    const KEY = this.#queueKey(queue);
+    if (!KEY) {
+      return null;
+    }
+    for (const CLIENT of this.#queues.get(KEY) ?? []) {
+      if (CLIENT.socket.readyState === 1) {
+        return true;
       }
     }
+    return false;
   };
-}
+  #connect = (socket, { playerId } = {}) => {
+    if (this.#closed || this.#clients.size >= this.#maxConnections) {
+      this.#send({ socket }, { type: "ended", reason: "busy" });
+      socket.close(1e3, "busy");
+      return false;
+    }
+    const CLIENT = { socket, playerId, packets: 0 };
+    CLIENT.onMessage = (event) => this.#receive(CLIENT, event.data);
+    CLIENT.onClose = () => this.#end(CLIENT, "queue-closed");
+    this.#clients.add(CLIENT);
+    socket.addEventListener("message", CLIENT.onMessage);
+    socket.addEventListener("close", CLIENT.onClose);
+    socket.addEventListener("error", CLIENT.onClose);
+    this.#deadline(CLIENT, this.#joinMs, "join-timeout");
+    return true;
+  };
+  #close = () => {
+    this.#closed = true;
+    for (const CLIENT of this.#clients) {
+      this.#end(CLIENT, "server-closed");
+    }
+  };
+};
 
 // modules/game-server/exact-room-cutover.js
 var ExactRoomCutover = class {
@@ -1232,14 +1399,21 @@ var ExactRoomCutover = class {
 };
 
 // modules/game-server/mesh-identity.js
+var MeshIdentityRules = class _MeshIdentityRules {
+  static identifier(value) {
+    return typeof value === "string" && value.length > 0 && value.length <= 128;
+  }
+  static validBinding(data) {
+    return _MeshIdentityRules.identifier(data?.controlSeat) && _MeshIdentityRules.identifier(data?.playerId) && Number.isSafeInteger(data?.index) && data.index >= 0 && data.index < 256 && Number.isSafeInteger(data?.connection) && data.connection > 0 && Number.isSafeInteger(data.activeAt) && data.activeAt >= 0;
+  }
+  /** 인증된 제어 소켓과 시뮬레이션 좌석을 방 단위로 연결하고 같은 세대의 RTC 협상만 전달합니다. */
+  static createMeshIdentity(options) {
+    return new MeshIdentity(options);
+  }
+};
+var CREATE_MESH_IDENTITY = MeshIdentityRules.createMeshIdentity;
 var SIGNAL_MAX = 65536;
 var SIGNALS = /* @__PURE__ */ new Set(["offer", "answer", "ice", "bye"]);
-function identifier(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 128;
-}
-function validBinding(data) {
-  return identifier(data?.controlSeat) && identifier(data?.playerId) && Number.isSafeInteger(data?.index) && data.index >= 0 && data.index < 256 && Number.isSafeInteger(data?.connection) && data.connection > 0 && Number.isSafeInteger(data.activeAt) && data.activeAt >= 0;
-}
 var MeshIdentity = class {
   #authority;
   #roomId;
@@ -1270,7 +1444,7 @@ var MeshIdentity = class {
   }
   bind(ownerSocket, packet) {
     const ACTIVE = this.#current();
-    if (!ACTIVE || ACTIVE.socket !== ownerSocket || packet?.roomId !== this.#roomId || packet.epoch !== this.#epoch || !validBinding(packet.binding)) {
+    if (!ACTIVE || ACTIVE.socket !== ownerSocket || packet?.roomId !== this.#roomId || packet.epoch !== this.#epoch || !MeshIdentityRules.validBinding(packet.binding)) {
       return false;
     }
     const NEXT = packet.binding;
@@ -1300,7 +1474,7 @@ var MeshIdentity = class {
     return true;
   }
   signal(socket, packet) {
-    if (!this.#current() || packet?.roomId !== this.#roomId || packet.epoch !== this.#epoch || !SIGNALS.has(packet.message?.type) || !identifier(packet.to)) {
+    if (!this.#current() || packet?.roomId !== this.#roomId || packet.epoch !== this.#epoch || !SIGNALS.has(packet.message?.type) || !MeshIdentityRules.identifier(packet.to)) {
       return false;
     }
     const FROM = this.#authSeat(socket);
@@ -1340,277 +1514,330 @@ var MeshIdentity = class {
     return this.#current() ? [...this.#bindings.values()].filter((entry) => entry.active).sort((a, b) => a.index - b.index) : [];
   }
 };
-function createMeshIdentity(options) {
-  return new MeshIdentity(options);
-}
 
 // modules/game-server/party-chain.js
-function createPartyChains({ capacity }) {
-  if (!Number.isSafeInteger(capacity) || capacity < 2) {
-    throw new RangeError("Party capacity must be at least two");
+function createPartyChains(options, ...args) {
+  return new PartyChains().open(options, ...args);
+}
+var PartyChains = class {
+  #capacity;
+  #chains;
+  open({ capacity }) {
+    this.#capacity = capacity;
+    if (!Number.isSafeInteger(this.#capacity) || this.#capacity < 2) {
+      throw new RangeError("Party capacity must be at least two");
+    }
+    this.#chains = /* @__PURE__ */ new Map();
+    return {
+      members: this.#members,
+      canConnect: this.#canConnect,
+      connect: this.#connect,
+      leave: this.#leave,
+      dissolve: this.#dissolve
+    };
   }
-  const CHAINS = /* @__PURE__ */ new Map();
-  function valid(id) {
+  #valid(id) {
     return typeof id === "string" && id.length > 0;
   }
-  function members(id) {
-    if (!valid(id)) {
+  #members = (id) => {
+    if (!this.#valid(id)) {
       throw new TypeError("Expected a nonempty player ID");
     }
-    return CHAINS.get(id) ?? Object.freeze([id]);
-  }
-  function bind(ids) {
+    return this.#chains.get(id) ?? Object.freeze([id]);
+  };
+  #bind(ids) {
     Object.freeze(ids);
     for (const ID of ids) {
-      CHAINS.set(ID, ids);
+      this.#chains.set(ID, ids);
     }
   }
-  function endpoint(ids, id) {
+  #endpoint(ids, id) {
     return ids[0] === id || ids.at(-1) === id;
   }
-  function canConnect(a, b) {
-    if (!valid(a) || !valid(b) || a === b) {
+  #canConnect = (a, b) => {
+    if (!this.#valid(a) || !this.#valid(b) || a === b) {
       return false;
     }
-    const LEFT = members(a);
-    const RIGHT = members(b);
-    return LEFT !== RIGHT && LEFT.length + RIGHT.length <= capacity && endpoint(LEFT, a) && endpoint(RIGHT, b);
-  }
-  function dissolve(id) {
-    const PARTY = CHAINS.get(id);
+    const LEFT = this.#members(a);
+    const RIGHT = this.#members(b);
+    return LEFT !== RIGHT && LEFT.length + RIGHT.length <= this.#capacity && this.#endpoint(LEFT, a) && this.#endpoint(RIGHT, b);
+  };
+  #dissolve = (id) => {
+    const PARTY = this.#chains.get(id);
     if (!PARTY) {
       return false;
     }
     for (const MEMBER of PARTY) {
-      CHAINS.delete(MEMBER);
+      this.#chains.delete(MEMBER);
     }
     return true;
-  }
-  return {
-    members,
-    canConnect,
-    connect(a, b) {
-      if (!canConnect(a, b)) {
-        return false;
-      }
-      const LEFT = members(a);
-      const RIGHT = members(b);
-      bind([...LEFT.at(-1) === a ? LEFT : LEFT.toReversed(), ...RIGHT[0] === b ? RIGHT : RIGHT.toReversed()]);
-      return true;
-    },
-    leave(id) {
-      const PARTY = CHAINS.get(id);
-      if (!PARTY) {
-        return false;
-      }
-      if (PARTY.length === 2) {
-        return dissolve(id);
-      }
-      CHAINS.delete(id);
-      bind(PARTY.filter((member) => member !== id));
-      return true;
-    },
-    dissolve
   };
-}
-
-// modules/game-server/ready-room.js
-function createReadyRoom({ members, countdownMs = 3e3, now = Date.now }) {
-  if (!Array.isArray(members) || !members.length || members.some((id) => typeof id !== "string" || !id.trim())) {
-    throw new TypeError("Expected non-empty member IDs");
-  }
-  const MEMBERS = new Set(members);
-  if (MEMBERS.size !== members.length || MEMBERS.has(void 0)) {
-    throw new TypeError("Expected unique member IDs");
-  }
-  if (!Number.isFinite(countdownMs) || countdownMs < 0 || typeof now !== "function") {
-    throw new TypeError("Invalid readiness clock");
-  }
-  const READY = /* @__PURE__ */ new Set();
-  let deadlineMs = null;
-  let started = false;
-  function refresh() {
-    deadlineMs = !started && MEMBERS.size >= 2 && READY.size === MEMBERS.size ? now() + countdownMs : null;
-  }
-  function unready(id) {
-    if (started || !READY.delete(id)) {
+  #connect = (a, b) => {
+    if (!this.#canConnect(a, b)) {
       return false;
     }
-    deadlineMs = null;
+    const LEFT = this.#members(a);
+    const RIGHT = this.#members(b);
+    this.#bind([
+      ...LEFT.at(-1) === a ? LEFT : LEFT.toReversed(),
+      ...RIGHT[0] === b ? RIGHT : RIGHT.toReversed()
+    ]);
     return true;
-  }
-  return {
-    toggle(id) {
-      if (started || !MEMBERS.has(id)) {
-        return false;
-      }
-      if (READY.has(id)) {
-        return unready(id);
-      }
-      READY.add(id);
-      refresh();
-      return true;
-    },
-    unready,
-    leave(id) {
-      if (!MEMBERS.delete(id)) {
-        return false;
-      }
-      READY.delete(id);
-      refresh();
-      return true;
-    },
-    reset() {
-      READY.clear();
-      started = false;
-      deadlineMs = null;
-    },
-    snapshot() {
-      return {
-        members: [...MEMBERS],
-        ready: [...READY],
-        remainingMs: deadlineMs === null ? null : Math.max(0, deadlineMs - now())
-      };
-    },
-    start() {
-      if (deadlineMs === null || !(now() >= deadlineMs)) {
-        return false;
-      }
-      started = true;
-      deadlineMs = null;
-      return true;
-    }
   };
+  #leave = (id) => {
+    const PARTY = this.#chains.get(id);
+    if (!PARTY) {
+      return false;
+    }
+    if (PARTY.length === 2) {
+      return this.#dissolve(id);
+    }
+    this.#chains.delete(id);
+    this.#bind(PARTY.filter((member) => member !== id));
+    return true;
+  };
+};
+
+// modules/game-server/ready-room.js
+function createReadyRoom(options, ...args) {
+  return new ReadyRoom().open(options, ...args);
 }
+var ReadyRoom = class {
+  #countdownMs;
+  #now;
+  #members;
+  #ready;
+  #deadlineMs;
+  #started;
+  open({ members, countdownMs = 3e3, now = Date.now }) {
+    this.#countdownMs = countdownMs;
+    this.#now = now;
+    if (!Array.isArray(members) || !members.length || members.some((id) => typeof id !== "string" || !id.trim())) {
+      throw new TypeError("Expected non-empty member IDs");
+    }
+    this.#members = new Set(members);
+    if (this.#members.size !== members.length || this.#members.has(void 0)) {
+      throw new TypeError("Expected unique member IDs");
+    }
+    if (!Number.isFinite(this.#countdownMs) || this.#countdownMs < 0 || typeof this.#now !== "function") {
+      throw new TypeError("Invalid readiness clock");
+    }
+    this.#ready = /* @__PURE__ */ new Set();
+    this.#deadlineMs = null;
+    this.#started = false;
+    return {
+      toggle: this.#toggle,
+      unready: this.#unready,
+      leave: this.#leave,
+      reset: this.#reset,
+      snapshot: this.#snapshot,
+      start: this.#start
+    };
+  }
+  #refresh() {
+    this.#deadlineMs = !this.#started && this.#members.size >= 2 && this.#ready.size === this.#members.size ? (0, this.#now)() + this.#countdownMs : null;
+  }
+  #unready = (id) => {
+    if (this.#started || !this.#ready.delete(id)) {
+      return false;
+    }
+    this.#deadlineMs = null;
+    return true;
+  };
+  #toggle = (id) => {
+    if (this.#started || !this.#members.has(id)) {
+      return false;
+    }
+    if (this.#ready.has(id)) {
+      return this.#unready(id);
+    }
+    this.#ready.add(id);
+    this.#refresh();
+    return true;
+  };
+  #leave = (id) => {
+    if (!this.#members.delete(id)) {
+      return false;
+    }
+    this.#ready.delete(id);
+    this.#refresh();
+    return true;
+  };
+  #reset = () => {
+    this.#ready.clear();
+    this.#started = false;
+    this.#deadlineMs = null;
+  };
+  #snapshot = () => {
+    return {
+      members: [...this.#members],
+      ready: [...this.#ready],
+      remainingMs: this.#deadlineMs === null ? null : Math.max(0, this.#deadlineMs - (0, this.#now)())
+    };
+  };
+  #start = () => {
+    if (this.#deadlineMs === null || !((0, this.#now)() >= this.#deadlineMs)) {
+      return false;
+    }
+    this.#started = true;
+    this.#deadlineMs = null;
+    return true;
+  };
+};
 
 // modules/game-server/room-profile.js
-var IDENTIFIER = /^[a-z][a-z0-9-]{0,47}$/u;
-function selectRoomProfile(rooms, count) {
-  if (!Array.isArray(rooms) || !Number.isSafeInteger(count) || count < 1) {
-    return null;
-  }
-  let match = null;
-  const RANGES = [];
-  for (const ROOM of rooms) {
-    if (!ROOM || typeof ROOM !== "object") {
+var RoomProfile = class {
+  /** Resolve an unambiguous provider-owned ROOM. Gaps explicitly deny entry. */
+  static selectRoomProfile(rooms, count) {
+    if (!Array.isArray(rooms) || !Number.isSafeInteger(count) || count < 1) {
       return null;
     }
-    const { minPlayers: MIN, maxPlayers: MAX, actions: ACTIONS, startAction: START_ACTION } = ROOM;
-    if (!Number.isSafeInteger(MIN) || !Number.isSafeInteger(MAX) || MIN < 1 || MAX < MIN || RANGES.some(([lo, hi]) => MIN <= hi && MAX >= lo) || !Array.isArray(ACTIONS) || !ACTIONS.length || new Set(ACTIONS).size !== ACTIONS.length || ACTIONS.some((id) => typeof id !== "string" || id === "exit" || !IDENTIFIER.test(id))) {
-      return null;
-    }
-    if (ACTIONS.includes("ready")) {
-      if (MIN < 2 || typeof START_ACTION !== "string" || !IDENTIFIER.test(START_ACTION) || START_ACTION === "exit" || ACTIONS.includes(START_ACTION)) {
+    let match = null;
+    const RANGES = [];
+    for (const ROOM of rooms) {
+      if (!ROOM || typeof ROOM !== "object") {
         return null;
       }
-    } else if (START_ACTION !== void 0) {
-      return null;
+      const { minPlayers: MIN, maxPlayers: MAX, actions: ACTIONS, startAction: START_ACTION } = ROOM;
+      if (!Number.isSafeInteger(MIN) || !Number.isSafeInteger(MAX) || MIN < 1 || MAX < MIN || RANGES.some(([lo, hi]) => MIN <= hi && MAX >= lo) || !Array.isArray(ACTIONS) || !ACTIONS.length || new Set(ACTIONS).size !== ACTIONS.length || ACTIONS.some((id) => typeof id !== "string" || id === "exit" || !IDENTIFIER.test(id))) {
+        return null;
+      }
+      if (ACTIONS.includes("ready")) {
+        if (MIN < 2 || typeof START_ACTION !== "string" || !IDENTIFIER.test(START_ACTION) || START_ACTION === "exit" || ACTIONS.includes(START_ACTION)) {
+          return null;
+        }
+      } else if (START_ACTION !== void 0) {
+        return null;
+      }
+      RANGES.push([MIN, MAX]);
+      if (count >= MIN && count <= MAX) {
+        match = ROOM;
+      }
     }
-    RANGES.push([MIN, MAX]);
-    if (count >= MIN && count <= MAX) {
-      match = ROOM;
-    }
+    return match;
   }
-  return match;
-}
+};
+var SELECT_ROOM_PROFILE = RoomProfile.selectRoomProfile;
+var IDENTIFIER = /^[a-z][a-z0-9-]{0,47}$/u;
 
 // modules/game-server/index.js
-function createAuthoritativeSession({
-  world,
-  createInput,
-  mergeInput,
-  resetInput,
-  consumeInput,
-  inputTimeoutMs = 500
-}) {
-  if (!Number.isFinite(inputTimeoutMs) || inputTimeoutMs < 0) {
-    throw new RangeError("inputTimeoutMs must be a non-negative finite number");
+function createAuthoritativeSession(options, ...args) {
+  return new AuthoritativeSession().open(options, ...args);
+}
+var AuthoritativeSession = class {
+  #world;
+  #createInput;
+  #mergeInput;
+  #resetInput;
+  #consumeInput;
+  #inputTimeoutMs;
+  #participants;
+  #inputs;
+  #disposed;
+  open({ world, createInput, mergeInput, resetInput, consumeInput, inputTimeoutMs = 500 }) {
+    const OWNER = this;
+    this.#world = world;
+    this.#createInput = createInput;
+    this.#mergeInput = mergeInput;
+    this.#resetInput = resetInput;
+    this.#consumeInput = consumeInput;
+    this.#inputTimeoutMs = inputTimeoutMs;
+    if (!Number.isFinite(this.#inputTimeoutMs) || this.#inputTimeoutMs < 0) {
+      throw new RangeError("inputTimeoutMs must be a non-negative finite number");
+    }
+    this.#participants = /* @__PURE__ */ new Map();
+    this.#inputs = /* @__PURE__ */ new Map();
+    this.#disposed = false;
+    return {
+      get size() {
+        return OWNER.#participants.size;
+      },
+      join: this.#join,
+      leave: this.#leave,
+      receive: this.#receive,
+      lastReceivedAt: this.#lastReceivedAt,
+      step: this.#step,
+      snapshot: this.#snapshot,
+      dispose: this.#dispose
+    };
   }
-  const PARTICIPANTS = /* @__PURE__ */ new Map();
-  const INPUTS = /* @__PURE__ */ new Map();
-  let disposed = false;
-  return {
-    get size() {
-      return PARTICIPANTS.size;
-    },
-    join(id, nowMs) {
-      if (disposed || PARTICIPANTS.has(id)) {
-        return false;
+  #join = (id, nowMs) => {
+    if (this.#disposed || this.#participants.has(id)) {
+      return false;
+    }
+    const INPUT = (0, this.#createInput)();
+    this.#world.join(id);
+    this.#participants.set(id, { receivedSeq: -1, ackSeq: -1, receivedAt: nowMs });
+    this.#inputs.set(id, INPUT);
+    return true;
+  };
+  #leave = (id) => {
+    if (!this.#participants.has(id)) {
+      return false;
+    }
+    this.#world.leave(id);
+    this.#participants.delete(id);
+    this.#inputs.delete(id);
+    return true;
+  };
+  #receive = (id, seq, packet, nowMs) => {
+    const PARTICIPANT = this.#participants.get(id);
+    if (!PARTICIPANT || !Number.isSafeInteger(seq) || seq <= PARTICIPANT.receivedSeq) {
+      return false;
+    }
+    (0, this.#mergeInput)(this.#inputs.get(id), packet);
+    PARTICIPANT.receivedSeq = seq;
+    PARTICIPANT.receivedAt = nowMs;
+    return true;
+  };
+  #lastReceivedAt = (id) => {
+    return this.#participants.get(id)?.receivedAt;
+  };
+  #step = (nowMs) => {
+    if (this.#participants.size === 0) {
+      return;
+    }
+    for (const [ID, PARTICIPANT] of this.#participants) {
+      if (nowMs - PARTICIPANT.receivedAt > this.#inputTimeoutMs) {
+        (0, this.#resetInput)(this.#inputs.get(ID));
       }
-      const INPUT = createInput();
-      world.join(id);
-      PARTICIPANTS.set(id, { receivedSeq: -1, ackSeq: -1, receivedAt: nowMs });
-      INPUTS.set(id, INPUT);
-      return true;
-    },
-    leave(id) {
-      if (!PARTICIPANTS.has(id)) {
-        return false;
-      }
-      world.leave(id);
-      PARTICIPANTS.delete(id);
-      INPUTS.delete(id);
-      return true;
-    },
-    receive(id, seq, packet, nowMs) {
-      const PARTICIPANT = PARTICIPANTS.get(id);
-      if (!PARTICIPANT || !Number.isSafeInteger(seq) || seq <= PARTICIPANT.receivedSeq) {
-        return false;
-      }
-      mergeInput(INPUTS.get(id), packet);
-      PARTICIPANT.receivedSeq = seq;
-      PARTICIPANT.receivedAt = nowMs;
-      return true;
-    },
-    lastReceivedAt(id) {
-      return PARTICIPANTS.get(id)?.receivedAt;
-    },
-    step(nowMs) {
-      if (PARTICIPANTS.size === 0) {
-        return;
-      }
-      for (const [ID, PARTICIPANT] of PARTICIPANTS) {
-        if (nowMs - PARTICIPANT.receivedAt > inputTimeoutMs) {
-          resetInput(INPUTS.get(ID));
-        }
-      }
-      world.tick(INPUTS);
-      for (const [ID, PARTICIPANT] of PARTICIPANTS) {
-        PARTICIPANT.ackSeq = PARTICIPANT.receivedSeq;
-        consumeInput(INPUTS.get(ID));
-      }
-    },
-    snapshot(id) {
-      const PARTICIPANT = PARTICIPANTS.get(id);
-      if (!PARTICIPANT) {
-        return null;
-      }
-      const SNAPSHOT = world.snapshot(id);
-      return SNAPSHOT == null ? null : { snapshot: SNAPSHOT, ackSeq: PARTICIPANT.ackSeq };
-    },
-    dispose() {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      PARTICIPANTS.clear();
-      INPUTS.clear();
-      world.dispose();
+    }
+    this.#world.tick(this.#inputs);
+    for (const [ID, PARTICIPANT] of this.#participants) {
+      PARTICIPANT.ackSeq = PARTICIPANT.receivedSeq;
+      (0, this.#consumeInput)(this.#inputs.get(ID));
     }
   };
-}
+  #snapshot = (id) => {
+    const PARTICIPANT = this.#participants.get(id);
+    if (!PARTICIPANT) {
+      return null;
+    }
+    const SNAPSHOT = this.#world.snapshot(id);
+    return SNAPSHOT == null ? null : { snapshot: SNAPSHOT, ackSeq: PARTICIPANT.ackSeq };
+  };
+  #dispose = () => {
+    if (this.#disposed) {
+      return;
+    }
+    this.#disposed = true;
+    this.#participants.clear();
+    this.#inputs.clear();
+    this.#world.dispose();
+  };
+};
 export {
   ExactRoomCutover,
   createAuthoritativeSession,
   createChannelDirectory,
-  createChannelSeats,
+  CREATE_CHANNEL_SEATS as createChannelSeats,
   createMemoryChannelInstance,
-  createMeshIdentity,
+  CREATE_MESH_IDENTITY as createMeshIdentity,
   createOneToOneMatchmaker,
   createPartyChains,
   createReadyRoom,
   createRelayRuntime,
   createStarRelayClock,
-  restoreChannelSeats,
-  selectRoomProfile
+  RESTORE_CHANNEL_SEATS as restoreChannelSeats,
+  SELECT_ROOM_PROFILE as selectRoomProfile
 };

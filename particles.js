@@ -51,40 +51,52 @@ var ObjectPool = class {
 };
 
 // modules/particles/index.js
-var FINITE = (n, name) => {
-  if (!Number.isFinite(n)) {
-    throw new TypeError(`${name} must be finite`);
+var Particles = class _Particles {
+  static finite(n, name) {
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`${name} must be finite`);
+    }
+    return n;
   }
-  return n;
-};
-var NON_NEGATIVE = (n, name) => {
-  FINITE(n, name);
-  if (n < 0) {
-    throw new RangeError(`${name} must be non-negative`);
+  static nonNegative(n, name) {
+    _Particles.finite(n, name);
+    if (n < 0) {
+      throw new RangeError(`${name} must be non-negative`);
+    }
+    return n;
   }
-  return n;
-};
-var POSITIVE_INT = (n, name) => {
-  if (!Number.isSafeInteger(n) || n < 1) {
-    throw new RangeError(`${name} must be a positive integer`);
+  static positiveInt(n, name) {
+    if (!Number.isSafeInteger(n) || n < 1) {
+      throw new RangeError(`${name} must be a positive integer`);
+    }
+    return n;
   }
-  return n;
-};
-var RANGE = (value, random, name) => {
-  if (Array.isArray(value)) {
-    const [MIN, MAX] = value;
-    FINITE(MIN, name);
-    FINITE(MAX, name);
-    return MIN + (MAX - MIN) * random();
+  // 숫자 하나 또는 [min, max] 구간을 스폰 시점에 무작위 값으로 푼다.
+  static range(value, random, name) {
+    if (Array.isArray(value)) {
+      const [MIN, MAX] = value;
+      _Particles.finite(MIN, name);
+      _Particles.finite(MAX, name);
+      return MIN + (MAX - MIN) * random();
+    }
+    return _Particles.finite(value, name);
   }
-  return FINITE(value, name);
-};
-var COLOR = (value, name) => {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
-    throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+  static color(value, name) {
+    if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) {
+      throw new TypeError(`${name} must be [r, g, b] finite numbers`);
+    }
+    return value;
   }
-  return value;
+  /** 화면 픽셀 좌표(y 아래 방향)를 클립 공간으로 바꾸는 mat3를 out에 쓴다. */
+  static screenViewInto(width, height, out = new Float32Array(9)) {
+    if (!(width > 0) || !(height > 0)) {
+      throw new RangeError("width and height must be positive");
+    }
+    out.set([2 / width, 0, 0, 0, -2 / height, 0, -1, 1, 1]);
+    return out;
+  }
 };
+var SCREEN_VIEW_INTO = Particles.screenViewInto;
 var SHAPES = Object.freeze({ circle: 0, spark: 1, square: 2, ring: 3 });
 var BLENDS = Object.freeze({ alpha: 0, additive: 1 });
 var TEXELS_PER_PARTICLE = 6;
@@ -164,13 +176,6 @@ var TRAIL_PRESETS = Object.freeze({
     minDistance: 4
   })
 });
-function screenViewInto(width, height, out = new Float32Array(9)) {
-  if (!(width > 0) || !(height > 0)) {
-    throw new RangeError("width and height must be positive");
-  }
-  out.set([2 / width, 0, 0, 0, -2 / height, 0, -1, 1, 1]);
-  return out;
-}
 var PARTICLE_VERTEX = `#version 300 es
 precision highp float;
 in vec2 a_corner;
@@ -326,8 +331,8 @@ var ParticleTrail = class {
     return this._count > 0;
   }
   push(x, y) {
-    FINITE(x, "x");
-    FINITE(y, "y");
+    Particles.finite(x, "x");
+    Particles.finite(y, "y");
     if (this._released) {
       return this;
     }
@@ -383,8 +388,8 @@ var ParticleSystem = class {
       throw new TypeError("random must be a function");
     }
     this.device = device;
-    this.capacity = POSITIVE_INT(capacity ?? preset?.particleLimit ?? 2e3, "capacity");
-    this.trailCapacity = POSITIVE_INT(trailCapacity ?? preset?.trailLimit ?? 24, "trailCapacity");
+    this.capacity = Particles.positiveInt(capacity ?? preset?.particleLimit ?? 2e3, "capacity");
+    this.trailCapacity = Particles.positiveInt(trailCapacity ?? preset?.trailLimit ?? 24, "trailCapacity");
     this._random = random;
     this._nowMs = 0;
     this._cursor = 0;
@@ -475,14 +480,14 @@ var ParticleSystem = class {
    */
   spawn(spec, x, y, overrides = {}) {
     this._assertUsable();
-    FINITE(x, "x");
-    FINITE(y, "y");
+    Particles.finite(x, "x");
+    Particles.finite(y, "y");
     const BASE = typeof spec === "string" ? PARTICLE_PRESETS[spec] : spec;
     if (!BASE || typeof BASE !== "object") {
       throw new RangeError(`unknown particle preset: ${spec}`);
     }
     const S = { ...BASE, ...overrides };
-    const COUNT = POSITIVE_INT(Math.round(RANGE(S.count ?? 12, this._random, "count")), "count");
+    const COUNT = Particles.positiveInt(Math.round(Particles.range(S.count ?? 12, this._random, "count")), "count");
     const SHAPE = SHAPES[S.shape ?? "circle"];
     if (SHAPE === void 0) {
       throw new RangeError(`unknown particle shape: ${S.shape}`);
@@ -491,19 +496,19 @@ var ParticleSystem = class {
     if (BLEND === void 0) {
       throw new RangeError(`unknown particle blend: ${S.blend}`);
     }
-    const COLOR0 = COLOR(S.color ?? [1, 1, 1], "color");
-    const COLOR1 = COLOR(S.colorEnd ?? COLOR0, "colorEnd");
+    const COLOR0 = Particles.color(S.color ?? [1, 1, 1], "color");
+    const COLOR1 = Particles.color(S.colorEnd ?? COLOR0, "colorEnd");
     const GRAVITY = Array.isArray(S.gravity) ? S.gravity : [0, S.gravity ?? 0];
-    FINITE(GRAVITY[0], "gravity[0]");
-    FINITE(GRAVITY[1], "gravity[1]");
-    const ANGLE = FINITE(S.angle ?? -Math.PI / 2, "angle");
-    const SPREAD = NON_NEGATIVE(S.spread ?? Math.PI * 2, "spread");
-    const DRAG = NON_NEGATIVE(S.drag ?? 0, "drag");
-    const ALPHA0 = FINITE(S.alpha ?? 1, "alpha");
-    const ALPHA1 = FINITE(S.alphaEnd ?? 0, "alphaEnd");
-    const STRETCH = NON_NEGATIVE(S.stretch ?? 0, "stretch");
-    const WOBBLE = NON_NEGATIVE(S.wobble ?? 0, "wobble");
-    const JITTER = NON_NEGATIVE(S.originJitter ?? 0, "originJitter");
+    Particles.finite(GRAVITY[0], "gravity[0]");
+    Particles.finite(GRAVITY[1], "gravity[1]");
+    const ANGLE = Particles.finite(S.angle ?? -Math.PI / 2, "angle");
+    const SPREAD = Particles.nonNegative(S.spread ?? Math.PI * 2, "spread");
+    const DRAG = Particles.nonNegative(S.drag ?? 0, "drag");
+    const ALPHA0 = Particles.finite(S.alpha ?? 1, "alpha");
+    const ALPHA1 = Particles.finite(S.alphaEnd ?? 0, "alphaEnd");
+    const STRETCH = Particles.nonNegative(S.stretch ?? 0, "stretch");
+    const WOBBLE = Particles.nonNegative(S.wobble ?? 0, "wobble");
+    const JITTER = Particles.nonNegative(S.originJitter ?? 0, "originJitter");
     const PRIORITY = Math.min(255, Math.max(0, Math.round(S.priority ?? 0)));
     const GROUP = this._nextGroup;
     this._nextGroup += 1;
@@ -514,12 +519,12 @@ var ParticleSystem = class {
         this._rejected += COUNT - i;
         break;
       }
-      const LIFE_MS = Math.max(1, RANGE(S.lifeMs ?? 500, this._random, "lifeMs"));
-      const SPEED = RANGE(S.speed ?? 120, this._random, "speed");
+      const LIFE_MS = Math.max(1, Particles.range(S.lifeMs ?? 500, this._random, "lifeMs"));
+      const SPEED = Particles.range(S.speed ?? 120, this._random, "speed");
       const DIRECTION = ANGLE + (this._random() - 0.5) * SPREAD;
-      const SIZE0 = Math.max(0, RANGE(S.size ?? 6, this._random, "size"));
-      const SIZE1 = Math.max(0, RANGE(S.sizeEnd ?? SIZE0, this._random, "sizeEnd"));
-      const SPIN = RANGE(S.spin ?? 0, this._random, "spin");
+      const SIZE0 = Math.max(0, Particles.range(S.size ?? 6, this._random, "size"));
+      const SIZE1 = Math.max(0, Particles.range(S.sizeEnd ?? SIZE0, this._random, "sizeEnd"));
+      const SPIN = Particles.range(S.spin ?? 0, this._random, "spin");
       const OX = x + (this._random() - 0.5) * 2 * JITTER;
       const OY = y + (this._random() - 0.5) * 2 * JITTER;
       this._writeSlot(SLOT, [
@@ -594,19 +599,19 @@ var ParticleSystem = class {
       throw new RangeError(`unknown trail blend: ${S.blend}`);
     }
     const TRAIL = this._trailPool.acquire();
-    TRAIL.width = NON_NEGATIVE(S.width ?? 8, "width");
-    TRAIL.lifeMs = Math.max(1, NON_NEGATIVE(S.lifeMs ?? 300, "lifeMs"));
-    TRAIL.color = [...COLOR(S.color ?? [1, 1, 1], "color")];
-    TRAIL.alpha = FINITE(S.alpha ?? 0.6, "alpha");
+    TRAIL.width = Particles.nonNegative(S.width ?? 8, "width");
+    TRAIL.lifeMs = Math.max(1, Particles.nonNegative(S.lifeMs ?? 300, "lifeMs"));
+    TRAIL.color = [...Particles.color(S.color ?? [1, 1, 1], "color")];
+    TRAIL.alpha = Particles.finite(S.alpha ?? 0.6, "alpha");
     TRAIL.blend = BLEND;
-    TRAIL.minDistance = NON_NEGATIVE(S.minDistance ?? 4, "minDistance");
+    TRAIL.minDistance = Particles.nonNegative(S.minDistance ?? 4, "minDistance");
     this._trails.push(TRAIL);
     return TRAIL;
   }
   /** 표현 시간을 전진시킨다. 멈추면 파티클도 멈춘다. */
   update(dtMs) {
     this._assertUsable();
-    this._nowMs += NON_NEGATIVE(dtMs, "dtMs");
+    this._nowMs += Particles.nonNegative(dtMs, "dtMs");
     if (this._nowMs > REBASE_MS) {
       this._rebase();
     }
@@ -813,14 +818,14 @@ var ParticleSystem = class {
       return 0;
     }
     this.device.uploadVertices(this._trailBuffer, this._trailVertices.subarray(0, vertexCount * 7));
-    for (const RANGE2 of RANGES) {
+    for (const RANGE of RANGES) {
       this.device.draw({
         pipeline: this._trailPipeline,
         buffer: this._trailBuffer,
-        first: RANGE2.first,
-        count: RANGE2.count,
+        first: RANGE.first,
+        count: RANGE.count,
         uniforms: { u_view: view },
-        blend: RANGE2.blend === 1 ? "lighter" : "source-over"
+        blend: RANGE.blend === 1 ? "lighter" : "source-over"
       });
     }
     return RANGES.length;
@@ -875,33 +880,53 @@ var ParticleSystem = class {
     return vertexCount;
   }
 };
-function createParticleHitAdapter({ system, preset = "hitSpark", positionFor = null, onSpawn = null } = {}) {
-  if (!system || typeof system.spawn !== "function") {
-    throw new TypeError("system must be a ParticleSystem");
+function createParticleHitAdapter(...args) {
+  return new ParticleHitAdapter().open(...args);
+}
+var ParticleHitAdapter = class {
+  #system;
+  #preset;
+  #positionFor;
+  #onSpawn;
+  open({ system, preset = "hitSpark", positionFor = null, onSpawn = null } = {}) {
+    this.#system = system;
+    this.#preset = preset;
+    this.#positionFor = positionFor;
+    this.#onSpawn = onSpawn;
+    if (!this.#system || typeof this.#system.spawn !== "function") {
+      throw new TypeError("system must be a ParticleSystem");
+    }
+    return {
+      reversible: true,
+      start: this.#start,
+      stop: this.#stop
+    };
   }
-  return {
-    reversible: true,
-    start(event) {
-      const PAYLOAD = event.payload ?? {};
-      const POSITION = PAYLOAD.x !== void 0 && PAYLOAD.y !== void 0 ? { x: PAYLOAD.x, y: PAYLOAD.y } : positionFor?.(event.entityId, event);
-      if (!POSITION) {
-        return null;
-      }
-      const GROUP = system.spawn(PAYLOAD.preset ?? preset, POSITION.x, POSITION.y, PAYLOAD.overrides ?? {});
-      onSpawn?.(event, GROUP);
-      return GROUP;
-    },
-    stop(group) {
-      if (group !== null && group !== void 0) {
-        system.cancelGroup(group);
-      }
+  #start = (event) => {
+    const PAYLOAD = event.payload ?? {};
+    const POSITION = PAYLOAD.x !== void 0 && PAYLOAD.y !== void 0 ? { x: PAYLOAD.x, y: PAYLOAD.y } : (0, this.#positionFor)?.(event.entityId, event);
+    if (!POSITION) {
+      return null;
+    }
+    const GROUP = this.#system.spawn(
+      PAYLOAD.preset ?? this.#preset,
+      POSITION.x,
+      POSITION.y,
+      PAYLOAD.overrides ?? {}
+    );
+    (0, this.#onSpawn)?.(event, GROUP);
+    return GROUP;
+  };
+  #stop = (group) => {
+    if (group !== null && group !== void 0) {
+      this.#system.cancelGroup(group);
     }
   };
-}
+};
 export {
   PARTICLE_PRESETS,
   ParticleSystem,
   TRAIL_PRESETS,
   createParticleHitAdapter,
-  screenViewInto
+  SCREEN_VIEW_INTO as screenViewInto
 };

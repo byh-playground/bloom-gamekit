@@ -1,71 +1,74 @@
 // modules/vision/index.js
+var Visibility = class {
+  #offsetTable = null;
+  static assertOptions(options, allowed, owner) {
+    if (options === null || typeof options !== "object") {
+      throw new TypeError(`${owner} options must be an object.`);
+    }
+    for (const KEY of Object.keys(options)) {
+      if (!allowed.includes(KEY)) {
+        throw new TypeError(`${owner} has an unknown option: ${KEY}`);
+      }
+    }
+  }
+  static positiveNumber(value, name, owner) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      throw new RangeError(`${owner} ${name} must be a positive finite number.`);
+    }
+    return value;
+  }
+  static isLevelArray(value) {
+    return value instanceof Int8Array || value instanceof Uint8Array || value instanceof Int16Array || value instanceof Uint16Array || value instanceof Int32Array;
+  }
+  offsetsFor = (radius) => {
+    if (this.#offsetTable !== null && this.#offsetTable.radius >= radius) {
+      return this.#offsetTable;
+    }
+    const RADIUS = Math.min(MAX_RADIUS_CELLS, Math.max(radius, 2 * (this.#offsetTable?.radius || 8))), SPAN = 2 * RADIUS + 1, SPAN2 = SPAN * SPAN, LIMIT = RADIUS * RADIUS;
+    const KEYS = [];
+    for (let dy = -RADIUS; dy <= RADIUS; dy++) {
+      for (let dx = -RADIUS; dx <= RADIUS; dx++) {
+        const D2 = dx * dx + dy * dy;
+        if (D2 <= LIMIT) {
+          KEYS.push(D2 * SPAN2 + (dy + RADIUS) * SPAN + (dx + RADIUS));
+        }
+      }
+    }
+    const SORTED = Float64Array.from(KEYS).sort(), COUNT = SORTED.length, DX = new Int16Array(COUNT), DY = new Int16Array(COUNT), D2S = new Int32Array(COUNT), PARENT = new Int32Array(COUNT), AT = new Int32Array(SPAN2);
+    for (let i = 0; i < COUNT; i++) {
+      const D2 = Math.floor(SORTED[i] / SPAN2), CELL = SORTED[i] - D2 * SPAN2;
+      D2S[i] = D2;
+      DY[i] = Math.floor(CELL / SPAN) - RADIUS;
+      DX[i] = CELL % SPAN - RADIUS;
+      AT[CELL] = i;
+    }
+    for (let i = 0; i < COUNT; i++) {
+      const X = DX[i], Y = DY[i], AX = Math.abs(X), AY = Math.abs(Y);
+      if (AX === 0 && AY === 0) {
+        PARENT[i] = -1;
+        continue;
+      }
+      let px, py;
+      if (AX >= AY) {
+        px = X - Math.sign(X);
+        py = Math.sign(Y) * Math.round(AY * (AX - 1) / AX);
+      } else {
+        py = Y - Math.sign(Y);
+        px = Math.sign(X) * Math.round(AX * (AY - 1) / AY);
+      }
+      PARENT[i] = AT[(py + RADIUS) * SPAN + px + RADIUS];
+    }
+    this.#offsetTable = { radius: RADIUS, dx: DX, dy: DY, d2: D2S, parent: PARENT };
+    return this.#offsetTable;
+  };
+};
+var VISIBILITY_TABLES = new Visibility();
 var MAX_CELL_COUNT = 1 << 24;
 var MAX_RADIUS_CELLS = 256;
 var MAP_OPTIONS = ["width", "height", "cellSize", "level", "blocked"];
 var SAMPLE_OPTIONS = ["width", "height", "cellSize", "levelAt", "blockedAt"];
 var LEVEL_MIN = -128;
 var LEVEL_MAX = 127;
-function assertOptions(options, allowed, owner) {
-  if (options === null || typeof options !== "object") {
-    throw new TypeError(`${owner} options must be an object.`);
-  }
-  for (const KEY of Object.keys(options)) {
-    if (!allowed.includes(KEY)) {
-      throw new TypeError(`${owner} has an unknown option: ${KEY}`);
-    }
-  }
-}
-function positiveNumber(value, name, owner) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new RangeError(`${owner} ${name} must be a positive finite number.`);
-  }
-  return value;
-}
-function isLevelArray(value) {
-  return value instanceof Int8Array || value instanceof Uint8Array || value instanceof Int16Array || value instanceof Uint16Array || value instanceof Int32Array;
-}
-var offsetTable = null;
-function offsetsFor(radius) {
-  if (offsetTable !== null && offsetTable.radius >= radius) {
-    return offsetTable;
-  }
-  const RADIUS = Math.min(MAX_RADIUS_CELLS, Math.max(radius, 2 * (offsetTable?.radius || 8))), SPAN = 2 * RADIUS + 1, SPAN2 = SPAN * SPAN, LIMIT = RADIUS * RADIUS;
-  const KEYS = [];
-  for (let dy = -RADIUS; dy <= RADIUS; dy++) {
-    for (let dx = -RADIUS; dx <= RADIUS; dx++) {
-      const D2 = dx * dx + dy * dy;
-      if (D2 <= LIMIT) {
-        KEYS.push(D2 * SPAN2 + (dy + RADIUS) * SPAN + (dx + RADIUS));
-      }
-    }
-  }
-  const SORTED = Float64Array.from(KEYS).sort(), COUNT = SORTED.length, DX = new Int16Array(COUNT), DY = new Int16Array(COUNT), D2S = new Int32Array(COUNT), PARENT = new Int32Array(COUNT), AT = new Int32Array(SPAN2);
-  for (let i = 0; i < COUNT; i++) {
-    const D2 = Math.floor(SORTED[i] / SPAN2), CELL = SORTED[i] - D2 * SPAN2;
-    D2S[i] = D2;
-    DY[i] = Math.floor(CELL / SPAN) - RADIUS;
-    DX[i] = CELL % SPAN - RADIUS;
-    AT[CELL] = i;
-  }
-  for (let i = 0; i < COUNT; i++) {
-    const X = DX[i], Y = DY[i], AX = Math.abs(X), AY = Math.abs(Y);
-    if (AX === 0 && AY === 0) {
-      PARENT[i] = -1;
-      continue;
-    }
-    let px, py;
-    if (AX >= AY) {
-      px = X - Math.sign(X);
-      py = Math.sign(Y) * Math.round(AY * (AX - 1) / AX);
-    } else {
-      py = Y - Math.sign(Y);
-      px = Math.sign(X) * Math.round(AX * (AY - 1) / AY);
-    }
-    PARENT[i] = AT[(py + RADIUS) * SPAN + px + RADIUS];
-  }
-  offsetTable = { radius: RADIUS, dx: DX, dy: DY, d2: D2S, parent: PARENT };
-  return offsetTable;
-}
 var VisionMap = class _VisionMap {
   /** 래스터가 덮는 월드의 너비·높이(좌표 단위). */
   width;
@@ -90,17 +93,17 @@ var VisionMap = class _VisionMap {
    * @param {Uint8Array} [options.blocked] 칸마다 막힘 여부, 길이 cols * rows(생략하면 막힌 칸 없음)
    */
   constructor(options) {
-    assertOptions(options, MAP_OPTIONS, "VisionMap");
-    this.width = positiveNumber(options.width, "width", "VisionMap");
-    this.height = positiveNumber(options.height, "height", "VisionMap");
-    this.cellSize = positiveNumber(options.cellSize, "cellSize", "VisionMap");
+    Visibility.assertOptions(options, MAP_OPTIONS, "VisionMap");
+    this.width = Visibility.positiveNumber(options.width, "width", "VisionMap");
+    this.height = Visibility.positiveNumber(options.height, "height", "VisionMap");
+    this.cellSize = Visibility.positiveNumber(options.cellSize, "cellSize", "VisionMap");
     this.cols = Math.ceil(this.width / this.cellSize);
     this.rows = Math.ceil(this.height / this.cellSize);
     const SIZE = this.cols * this.rows;
     if (SIZE > MAX_CELL_COUNT) {
       throw new RangeError(`VisionMap would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
     }
-    if (!isLevelArray(options.level) || options.level.length !== SIZE) {
+    if (!Visibility.isLevelArray(options.level) || options.level.length !== SIZE) {
       throw new TypeError(`VisionMap level must be an integer typed array of cols * rows (${SIZE}) cells.`);
     }
     if (options.blocked !== void 0 && (!(options.blocked instanceof Uint8Array) || options.blocked.length !== SIZE)) {
@@ -123,13 +126,13 @@ var VisionMap = class _VisionMap {
    * @param {(x: number, y: number) => boolean} [options.blockedAt] 좌표가 막힌 곳인지(생략하면 막힌 곳 없음)
    */
   static sample(options) {
-    assertOptions(options, SAMPLE_OPTIONS, "VisionMap.sample");
+    Visibility.assertOptions(options, SAMPLE_OPTIONS, "VisionMap.sample");
     if (typeof options.levelAt !== "function" || options.blockedAt !== void 0 && typeof options.blockedAt !== "function") {
       throw new TypeError(
         "VisionMap.sample levelAt must be a function and blockedAt must be a function or omitted."
       );
     }
-    const WIDTH = positiveNumber(options.width, "width", "VisionMap.sample"), HEIGHT = positiveNumber(options.height, "height", "VisionMap.sample"), CELL_SIZE = positiveNumber(options.cellSize, "cellSize", "VisionMap.sample"), COLS = Math.ceil(WIDTH / CELL_SIZE), ROWS = Math.ceil(HEIGHT / CELL_SIZE);
+    const WIDTH = Visibility.positiveNumber(options.width, "width", "VisionMap.sample"), HEIGHT = Visibility.positiveNumber(options.height, "height", "VisionMap.sample"), CELL_SIZE = Visibility.positiveNumber(options.cellSize, "cellSize", "VisionMap.sample"), COLS = Math.ceil(WIDTH / CELL_SIZE), ROWS = Math.ceil(HEIGHT / CELL_SIZE);
     if (COLS * ROWS > MAX_CELL_COUNT) {
       throw new RangeError(`VisionMap would need more than ${MAX_CELL_COUNT} cells; use a larger cellSize.`);
     }
@@ -336,7 +339,7 @@ var VisionField = class {
   //  보임 = 막히지 않았고(원점 칸 자체도) 원점이 아니면 관찰자보다 높지 않은 칸. xray는 모두 보임.
   //  통과 = 보임. 보이지 않는 칸에서 길이 끊깁니다. 결과는 record의 칸 버퍼(모자랄 때만 키움)에 씁니다.
   #paint(record, origin, radius, level, xray) {
-    const { cols: COLS, rows: ROWS, level: LEVELS, blocked: BLOCKED, cellSize: CELL_SIZE } = this.map, REACH = radius / CELL_SIZE, REACH2 = REACH * REACH, TABLE = offsetsFor(Math.ceil(REACH));
+    const { cols: COLS, rows: ROWS, level: LEVELS, blocked: BLOCKED, cellSize: CELL_SIZE } = this.map, REACH = radius / CELL_SIZE, REACH2 = REACH * REACH, TABLE = VISIBILITY_TABLES.offsetsFor(Math.ceil(REACH));
     if (this.#pass.length < TABLE.d2.length) {
       this.#pass = new Uint8Array(TABLE.d2.length);
       this.#scratch = new Int32Array(TABLE.d2.length);

@@ -115,6 +115,29 @@ var KLN2 = fromWords(1083580518, 354082187);
 var EXPO2_SCALE = fromWords(2044 << 20, 0);
 
 // modules/pathfield/grid.js
+var Grid = class {
+  /**
+   * 방향 `direction`으로 비용 `fromCost` 칸에서 `toCost` 칸으로 가는 한 걸음의 비용입니다. 걸음의 앞 절반은 출발 칸, 뒤 절반은
+   * 도착 칸 위를 지나므로 기본 비용(직선 10·대각 14)에 두 칸 비용의 평균을 곱합니다. 기본 비용이 짝수라 항상 정수이고, 두 방향이
+   * 같은 값이며, 두 칸 비용이 1이면 기본 비용 그대로입니다. 포털 그래프·유동장·A*가 모두 이 식 하나를 씁니다.
+   */
+  static stepCost(direction, fromCost, toCost) {
+    return (DIRECTION_COST[direction] >> 1) * (fromCost + toCost);
+  }
+  static positiveNumber(value, name) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+      throw new RangeError(`PathGrid ${name} must be a positive finite number.`);
+    }
+    return value;
+  }
+  static finiteNumber(value, name) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new RangeError(`PathGrid ${name} must be a finite number.`);
+    }
+    return value;
+  }
+};
+var STEP_COST = Grid.stepCost;
 var UNREACHED = 2147483647;
 var STRAIGHT_COST = 10;
 var DIAGONAL_COST = 14;
@@ -148,21 +171,6 @@ var OPTIONS = [
 ];
 var REVERSE_DIRECTION = Uint8Array.of(2, 3, 0, 1, 6, 7, 4, 5);
 var MAX_CHANGED_RECTS = 16;
-function stepCost(direction, fromCost, toCost) {
-  return (DIRECTION_COST[direction] >> 1) * (fromCost + toCost);
-}
-function positiveNumber(value, name) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new RangeError(`PathGrid ${name} must be a positive finite number.`);
-  }
-  return value;
-}
-function finiteNumber(value, name) {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new RangeError(`PathGrid ${name} must be a finite number.`);
-  }
-  return value;
-}
 var PathGrid = class {
   /** 칸 한 변의 크기(좌표와 같은 단위). */
   cellSize;
@@ -201,11 +209,11 @@ var PathGrid = class {
     if (options.passableEdge != null && typeof options.passableEdge !== "function") {
       throw new TypeError("PathGrid passableEdge must be a function.");
     }
-    this.cellSize = positiveNumber(options.cellSize, "cellSize");
-    this.originX = finiteNumber(options.originX ?? 0, "originX");
-    this.originY = finiteNumber(options.originY ?? 0, "originY");
-    this.cols = Math.ceil(positiveNumber(options.width, "width") / this.cellSize);
-    this.rows = Math.ceil(positiveNumber(options.height, "height") / this.cellSize);
+    this.cellSize = Grid.positiveNumber(options.cellSize, "cellSize");
+    this.originX = Grid.finiteNumber(options.originX ?? 0, "originX");
+    this.originY = Grid.finiteNumber(options.originY ?? 0, "originY");
+    this.cols = Math.ceil(Grid.positiveNumber(options.width, "width") / this.cellSize);
+    this.rows = Math.ceil(Grid.positiveNumber(options.height, "height") / this.cellSize);
     this.size = this.cols * this.rows;
     if (this.size > MAX_CELLS) {
       throw new RangeError(`PathGrid would need more than ${MAX_CELLS} cells; use a larger cellSize.`);
@@ -472,11 +480,15 @@ var PathGrid = class {
 };
 
 // modules/pathfield/route.js
+var Route = class {
+  // 칸 (dx, dy)만큼 떨어진 곳까지 장애물이 없고 칸 비용이 모두 1일 때의 걸음 비용(옥타일 거리). 칸 비용은 1 이상이라
+  // 걸음 비용이 직선 10·대각 14 이상이므로 일관된 하한입니다.
+  static octile(dx, dy) {
+    return dx > dy ? 10 * dx + 4 * dy : 10 * dy + 4 * dx;
+  }
+};
 var NO_PARENT = -1;
 var MAX_STAMP = 4294967295;
-function octile(dx, dy) {
-  return dx > dy ? 10 * dx + 4 * dy : 10 * dy + 4 * dx;
-}
 var RouteFinder = class {
   grid;
   /** 마지막 `find`의 결과: `'found'`, `'unreachable'`(닿을 수 없음), `'limit'`(확장 한도 초과). */
@@ -504,7 +516,7 @@ var RouteFinder = class {
       throw new TypeError("RouteFinder needs a PathGrid.");
     }
     this.grid = grid;
-    const SIZE = grid.size, MAX_H = DIAGONAL_COST * (grid.cols + grid.rows), MAX_G = SIZE * stepCost(4, grid.maxCellCost, grid.maxCellCost);
+    const SIZE = grid.size, MAX_H = DIAGONAL_COST * (grid.cols + grid.rows), MAX_G = SIZE * STEP_COST(4, grid.maxCellCost, grid.maxCellCost);
     let scale = 1;
     while (scale <= MAX_H) {
       scale *= 2;
@@ -563,7 +575,7 @@ var RouteFinder = class {
       return null;
     }
     const SEEN = this.#seen, CLOSED = this.#closed, G = this.#g, H = this.#h, KEY = this.#key, PARENT = this.#parent, H_SCALE = this.#hScale, UNIFORM = GRID.maxCellCost === 1;
-    const HEURISTIC = (col, row) => octile(
+    const HEURISTIC = (col, row) => Route.octile(
       col < minCol ? minCol - col : col > maxCol ? col - maxCol : 0,
       row < minRow ? minRow - row : row > maxRow ? row - maxRow : 0
     );
@@ -599,7 +611,7 @@ var RouteFinder = class {
         if (NEXT < 0 || CLOSED[NEXT] === STAMP) {
           continue;
         }
-        const TOTAL = COST + (UNIFORM ? DIRECTION_COST[direction] : stepCost(direction, CELL_COST, GRID.costOf(NEXT)));
+        const TOTAL = COST + (UNIFORM ? DIRECTION_COST[direction] : STEP_COST(direction, CELL_COST, GRID.costOf(NEXT)));
         if (SEEN[NEXT] !== STAMP) {
           const NEXT_COL = NEXT % COLS;
           SEEN[NEXT] = STAMP;
@@ -782,6 +794,92 @@ var RouteFinder = class {
 };
 
 // modules/pathfield/portal.js
+var Portal = class {
+  static integerOption(value, name, min, max) {
+    if (!Number.isInteger(value) || value < min || value > max) {
+      throw new RangeError(`PortalGraph ${name} must be an integer in [${min}, ${max}].`);
+    }
+    return value;
+  }
+  // 청크 안 칸의 위치 색인 최소 힙: (dist[칸], 칸 번호) 순. 값이 같으면 칸 번호가 작은 쪽이 먼저입니다.
+  static localSiftUp(heap, pos, dist, at) {
+    const LOCAL = heap[at], VALUE = dist[LOCAL];
+    while (at > 0) {
+      const PARENT = at - 1 >> 1, OTHER = heap[PARENT], OTHER_VALUE = dist[OTHER];
+      if (OTHER_VALUE < VALUE || OTHER_VALUE === VALUE && OTHER < LOCAL) {
+        break;
+      }
+      heap[at] = OTHER;
+      pos[OTHER] = at;
+      at = PARENT;
+    }
+    heap[at] = LOCAL;
+    pos[LOCAL] = at;
+  }
+  static localSiftDown(heap, pos, dist, size, at) {
+    const LOCAL = heap[at], VALUE = dist[LOCAL];
+    for (; ; ) {
+      const LEFT = at * 2 + 1;
+      if (LEFT >= size) {
+        break;
+      }
+      let child = LEFT;
+      if (LEFT + 1 < size) {
+        const A = heap[LEFT], B = heap[LEFT + 1];
+        if (dist[B] < dist[A] || dist[B] === dist[A] && B < A) {
+          child = LEFT + 1;
+        }
+      }
+      const OTHER = heap[child], OTHER_VALUE = dist[OTHER];
+      if (VALUE < OTHER_VALUE || VALUE === OTHER_VALUE && LOCAL < OTHER) {
+        break;
+      }
+      heap[at] = OTHER;
+      pos[OTHER] = at;
+      at = child;
+    }
+    heap[at] = LOCAL;
+    pos[LOCAL] = at;
+  }
+  static checkGoalKey(keyA, keyB) {
+    if (!Number.isSafeInteger(keyA) || !Number.isSafeInteger(keyB)) {
+      throw new RangeError("PortalGraph goal keys must be safe integers.");
+    }
+  }
+  // 목표별 추상 힙(위치 색인 힙, 키는 goal.key[조밀 번호]).
+  static siftUp(goal, at) {
+    const HEAP = goal.heap, POS = goal.pos, KEY = goal.key, DENSE = HEAP[at], VALUE = KEY[DENSE];
+    while (at > 0) {
+      const PARENT = at - 1 >> 1;
+      if (KEY[HEAP[PARENT]] <= VALUE) {
+        break;
+      }
+      HEAP[at] = HEAP[PARENT];
+      POS[HEAP[at]] = at;
+      at = PARENT;
+    }
+    HEAP[at] = DENSE;
+    POS[DENSE] = at;
+  }
+  static siftDown(goal, at) {
+    const HEAP = goal.heap, POS = goal.pos, KEY = goal.key, SIZE = goal.heapSize, DENSE = HEAP[at], VALUE = KEY[DENSE];
+    for (; ; ) {
+      const LEFT = at * 2 + 1;
+      if (LEFT >= SIZE) {
+        break;
+      }
+      const CHILD = LEFT + 1 < SIZE && KEY[HEAP[LEFT + 1]] < KEY[HEAP[LEFT]] ? LEFT + 1 : LEFT;
+      if (KEY[HEAP[CHILD]] >= VALUE) {
+        break;
+      }
+      HEAP[at] = HEAP[CHILD];
+      POS[HEAP[at]] = at;
+      at = CHILD;
+    }
+    HEAP[at] = DENSE;
+    POS[DENSE] = at;
+  }
+};
 var OPTIONS2 = ["chunkSize", "portalSpan", "goalCapacity"];
 var TWO_32 = 4294967296;
 var NODE_NEW = 0;
@@ -805,12 +903,6 @@ var BORDER_SOUTH = 1;
 var BORDER_SOUTH_EAST = 2;
 var BORDER_SOUTH_WEST = 3;
 var BORDER_KINDS = 4;
-function integerOption(value, name, min, max) {
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new RangeError(`PortalGraph ${name} must be an integer in [${min}, ${max}].`);
-  }
-  return value;
-}
 var PortalGraph = class {
   /** @type {PathGrid} */
   grid;
@@ -936,9 +1028,9 @@ var PortalGraph = class {
       }
     }
     this.grid = grid;
-    this.chunkSize = integerOption(options.chunkSize ?? 16, "chunkSize", 2, MAX_CHUNK_SIZE);
-    this.portalSpan = integerOption(options.portalSpan ?? 4, "portalSpan", 1, this.chunkSize);
-    this.goalCapacity = integerOption(options.goalCapacity ?? 64, "goalCapacity", 1, 65535);
+    this.chunkSize = Portal.integerOption(options.chunkSize ?? 16, "chunkSize", 2, MAX_CHUNK_SIZE);
+    this.portalSpan = Portal.integerOption(options.portalSpan ?? 4, "portalSpan", 1, this.chunkSize);
+    this.goalCapacity = Portal.integerOption(options.goalCapacity ?? 64, "goalCapacity", 1, 65535);
     const SIZE = this.chunkSize;
     this.chunkCols = Math.ceil(grid.cols / SIZE);
     this.chunkRows = Math.ceil(grid.rows / SIZE);
@@ -972,7 +1064,7 @@ var PortalGraph = class {
     this.#targets = new Uint16Array(this.#cellsPerChunk);
     this.#heap = new Int32Array(this.#cellsPerChunk * DIRECTION_COUNT + 1);
     this.#pairs = new Int32Array(this.#borderCap);
-    const MAX_STEP = stepCost(SOUTH_EAST, grid.maxCellCost, grid.maxCellCost);
+    const MAX_STEP = STEP_COST(SOUTH_EAST, grid.maxCellCost, grid.maxCellCost);
     if (this.#cellsPerChunk * MAX_STEP >= NO_EDGE) {
       throw new RangeError(
         "PortalGraph chunk path costs would not fit 16 bits; use a smaller chunkSize or maxCellCost."
@@ -1042,7 +1134,7 @@ var PortalGraph = class {
    */
   goal(keyA, keyB) {
     this.prepare();
-    checkGoalKey(keyA, keyB);
+    Portal.checkGoalKey(keyA, keyB);
     const SLOT = this.#lookup(keyA, keyB);
     if (SLOT < 0) {
       return null;
@@ -1058,7 +1150,7 @@ var PortalGraph = class {
    */
   setGoal(keyA, keyB, cells) {
     this.prepare();
-    checkGoalKey(keyA, keyB);
+    Portal.checkGoalKey(keyA, keyB);
     if (cells === null || typeof cells !== "object" || !Number.isInteger(cells.length)) {
       throw new TypeError("PortalGraph.setGoal cells must be an array-like of cell numbers.");
     }
@@ -1325,7 +1417,7 @@ var PortalGraph = class {
       }
       const DIRECTION = kind === BORDER_SOUTH_EAST ? SOUTH_EAST : SOUTH_WEST, CELL = ROW1 * COLS + COL, NEXT = GRID.stepCell(COL, ROW1, DIRECTION);
       if (NEXT >= 0) {
-        this.#addPortal(chunk, kind, CELL, NEXT, stepCost(DIRECTION, GRID.costOf(CELL), GRID.costOf(NEXT)));
+        this.#addPortal(chunk, kind, CELL, NEXT, STEP_COST(DIRECTION, GRID.costOf(CELL), GRID.costOf(NEXT)));
       }
       return;
     }
@@ -1349,7 +1441,7 @@ var PortalGraph = class {
             kind,
             CENTER,
             CENTER + STEP,
-            stepCost(EAST_SIDE ? EAST : SOUTH, GRID.costOf(CENTER), GRID.costOf(CENTER + STEP))
+            STEP_COST(EAST_SIDE ? EAST : SOUTH, GRID.costOf(CENTER), GRID.costOf(CENTER + STEP))
           );
         }
         PAIRS[pairCount++] = runA * this.#cellsPerChunk + runB;
@@ -1384,7 +1476,7 @@ var PortalGraph = class {
         }
         if (!linked) {
           PAIRS[pairCount++] = PAIR;
-          this.#addPortal(chunk, kind, CELL, NEXT, stepCost(DIRECTION, GRID.costOf(CELL), GRID.costOf(NEXT)));
+          this.#addPortal(chunk, kind, CELL, NEXT, STEP_COST(DIRECTION, GRID.costOf(CELL), GRID.costOf(NEXT)));
         }
       }
     }
@@ -1538,7 +1630,7 @@ var PortalGraph = class {
           if (!(BITS & 1 << direction)) {
             continue;
           }
-          const NEXT_AT = AT + DIRECTION_DX[direction] + DIRECTION_DY[direction] * SIZE, NEXT_COST = COST + (UNIFORM ? DIRECTION_COST[direction] : stepCost(direction, AT_COST, CELL_COST[COST_BASE + NEXT_AT]));
+          const NEXT_AT = AT + DIRECTION_DX[direction] + DIRECTION_DY[direction] * SIZE, NEXT_COST = COST + (UNIFORM ? DIRECTION_COST[direction] : STEP_COST(direction, AT_COST, CELL_COST[COST_BASE + NEXT_AT]));
           if (DIST[NEXT_AT] >= 0 && DIST[NEXT_AT] <= NEXT_COST) {
             continue;
           }
@@ -1855,7 +1947,7 @@ var PortalGraph = class {
       goal.pos[dense] = goal.heapSize;
       goal.heap[goal.heapSize++] = dense;
     }
-    siftUp(goal, goal.pos[dense]);
+    Portal.siftUp(goal, goal.pos[dense]);
   }
   /**
    * 청크의 노드(목표와 같은 전역 성분인 것) 추상 거리가 모두 확정될 때까지 목표의 A*를 이어서 돌립니다. 휴리스틱 사각형이 바뀌면
@@ -1885,7 +1977,7 @@ var PortalGraph = class {
         goal.key[DENSE] = (goal.dist[DENSE] + this.#heuristic(goal, DENSE)) * this.#nodeScale + DENSE;
       }
       for (let at = (goal.heapSize >> 1) - 1; at >= 0; at--) {
-        siftDown(goal, at);
+        Portal.siftDown(goal, at);
       }
     }
     if (!goal.seeded) {
@@ -1900,7 +1992,7 @@ var PortalGraph = class {
       goal.heap[0] = goal.heap[--goal.heapSize];
       goal.pos[goal.heap[0]] = 0;
       if (goal.heapSize) {
-        siftDown(goal, 0);
+        Portal.siftDown(goal, 0);
       }
       goal.state[DENSE] = NODE_SETTLED;
       this.stats.nodesSettled++;
@@ -1981,7 +2073,7 @@ var PortalGraph = class {
           if (VALUE === UNREACHED) {
             continue;
           }
-          const THROUGH = VALUE + (this.#uniform ? DIRECTION_COST[direction] : stepCost(direction, GRID.costOf(CELL), GRID.costOf(NEXT)));
+          const THROUGH = VALUE + (this.#uniform ? DIRECTION_COST[direction] : STEP_COST(direction, GRID.costOf(CELL), GRID.costOf(NEXT)));
           if (THROUGH < DIST[LOCAL]) {
             DIST[LOCAL] = THROUGH;
           }
@@ -2019,7 +2111,7 @@ var PortalGraph = class {
         POS[LOCAL] = size;
         HEAP[size++] = LOCAL;
       }
-      localSiftUp(HEAP, POS, dist, POS[LOCAL]);
+      Portal.localSiftUp(HEAP, POS, dist, POS[LOCAL]);
     }
     while (size) {
       const LOCAL = HEAP[0], COST = dist[LOCAL];
@@ -2027,102 +2119,26 @@ var PortalGraph = class {
       if (--size) {
         HEAP[0] = HEAP[size];
         POS[HEAP[0]] = 0;
-        localSiftDown(HEAP, POS, dist, size, 0);
+        Portal.localSiftDown(HEAP, POS, dist, size, 0);
       }
       const BITS = MASK[BASE + OFFSET[LOCAL]], LOCAL_COST = CELL_COST[COST_BASE + LOCAL];
       for (let direction = 0; direction < DIRECTION_COUNT; direction++) {
         if (!(BITS & 1 << direction)) {
           continue;
         }
-        const NEXT = LOCAL + STEP[direction], NEXT_COST = COST + (UNIFORM ? DIRECTION_COST[direction] : stepCost(direction, LOCAL_COST, CELL_COST[COST_BASE + NEXT]));
+        const NEXT = LOCAL + STEP[direction], NEXT_COST = COST + (UNIFORM ? DIRECTION_COST[direction] : STEP_COST(direction, LOCAL_COST, CELL_COST[COST_BASE + NEXT]));
         if (NEXT_COST < dist[NEXT]) {
           dist[NEXT] = NEXT_COST;
           if (POS[NEXT] === -1) {
             POS[NEXT] = size;
             HEAP[size++] = NEXT;
           }
-          localSiftUp(HEAP, POS, dist, POS[NEXT]);
+          Portal.localSiftUp(HEAP, POS, dist, POS[NEXT]);
         }
       }
     }
   }
 };
-function localSiftUp(heap, pos, dist, at) {
-  const LOCAL = heap[at], VALUE = dist[LOCAL];
-  while (at > 0) {
-    const PARENT = at - 1 >> 1, OTHER = heap[PARENT], OTHER_VALUE = dist[OTHER];
-    if (OTHER_VALUE < VALUE || OTHER_VALUE === VALUE && OTHER < LOCAL) {
-      break;
-    }
-    heap[at] = OTHER;
-    pos[OTHER] = at;
-    at = PARENT;
-  }
-  heap[at] = LOCAL;
-  pos[LOCAL] = at;
-}
-function localSiftDown(heap, pos, dist, size, at) {
-  const LOCAL = heap[at], VALUE = dist[LOCAL];
-  for (; ; ) {
-    const LEFT = at * 2 + 1;
-    if (LEFT >= size) {
-      break;
-    }
-    let child = LEFT;
-    if (LEFT + 1 < size) {
-      const A = heap[LEFT], B = heap[LEFT + 1];
-      if (dist[B] < dist[A] || dist[B] === dist[A] && B < A) {
-        child = LEFT + 1;
-      }
-    }
-    const OTHER = heap[child], OTHER_VALUE = dist[OTHER];
-    if (VALUE < OTHER_VALUE || VALUE === OTHER_VALUE && LOCAL < OTHER) {
-      break;
-    }
-    heap[at] = OTHER;
-    pos[OTHER] = at;
-    at = child;
-  }
-  heap[at] = LOCAL;
-  pos[LOCAL] = at;
-}
-function checkGoalKey(keyA, keyB) {
-  if (!Number.isSafeInteger(keyA) || !Number.isSafeInteger(keyB)) {
-    throw new RangeError("PortalGraph goal keys must be safe integers.");
-  }
-}
-function siftUp(goal, at) {
-  const HEAP = goal.heap, POS = goal.pos, KEY = goal.key, DENSE = HEAP[at], VALUE = KEY[DENSE];
-  while (at > 0) {
-    const PARENT = at - 1 >> 1;
-    if (KEY[HEAP[PARENT]] <= VALUE) {
-      break;
-    }
-    HEAP[at] = HEAP[PARENT];
-    POS[HEAP[at]] = at;
-    at = PARENT;
-  }
-  HEAP[at] = DENSE;
-  POS[DENSE] = at;
-}
-function siftDown(goal, at) {
-  const HEAP = goal.heap, POS = goal.pos, KEY = goal.key, SIZE = goal.heapSize, DENSE = HEAP[at], VALUE = KEY[DENSE];
-  for (; ; ) {
-    const LEFT = at * 2 + 1;
-    if (LEFT >= SIZE) {
-      break;
-    }
-    const CHILD = LEFT + 1 < SIZE && KEY[HEAP[LEFT + 1]] < KEY[HEAP[LEFT]] ? LEFT + 1 : LEFT;
-    if (KEY[HEAP[CHILD]] >= VALUE) {
-      break;
-    }
-    HEAP[at] = HEAP[CHILD];
-    POS[HEAP[at]] = at;
-    at = CHILD;
-  }
-  HEAP[at] = DENSE;
-  POS[DENSE] = at;
-}
 var GoalSlot = class {
   field = null;
   live = false;
@@ -2229,5 +2245,5 @@ export {
   RouteFinder,
   STRAIGHT_COST,
   UNREACHED,
-  stepCost
+  STEP_COST as stepCost
 };
