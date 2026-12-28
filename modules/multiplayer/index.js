@@ -1,6 +1,7 @@
 import { CorrectionOffset, PresentationRuntime, RenderObject } from '../interpolation/index.js';
 import { createRegionInputHost, createRegionInputReplica } from '../region-sync/index.js';
-import { createSession, profiles } from '../rollback/index.js';
+import { createSession } from '../rollback/core.js';
+import { profiles } from '../_rollback-shared/protocol.js';
 import { createLoop } from '../simloop/index.js';
 import { DEFAULT_CONFIRMED_INTERVAL, StarRollbackReplica, validateStarRollbackAdapter } from './star-rollback.js';
 import { measureTickHeadroom, mountMultiplayerStatusBadge, MultiplayerStatus } from '../hud/index.js';

@@ -327,7 +327,7 @@ const EN = {
 
 /** Creates a namespaced accessible badge. Games style and place its host. */
 export function mountMultiplayerStatusBadge(root, ...args) {
-    return new MultiplayerStatusBadge().open(root, ...args);
+    return new MultiplayerStatusBadge(root, ...args);
 }
 class MultiplayerStatusBadge {
     #locale;
@@ -340,7 +340,7 @@ class MultiplayerStatusBadge {
     #dict;
     #heading;
     #pairs;
-    open(root, { locale = 'ko', styles = true } = {}) {
+    constructor(root, { locale = 'ko', styles = true } = {}) {
         this.#locale = locale;
 
         const DOC = root.ownerDocument;
@@ -374,12 +374,11 @@ class MultiplayerStatusBadge {
                 event.stopPropagation();
             }
         });
-        return {
-            updateHeadroom: this.#updateHeadroom,
-            update: this.#update,
-            close: this.#close,
-            dispose: this.#dispose,
-        };
+
+        this.updateHeadroom = this.#updateHeadroom;
+        this.update = this.#update;
+        this.close = this.#close;
+        this.dispose = this.#dispose;
     }
     #updateHeadroom = (value) => {
         const AMOUNT = Number.isFinite(value) ? Math.round(value) : null;

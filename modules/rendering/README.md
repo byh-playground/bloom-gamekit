@@ -382,6 +382,10 @@ SPRITES.dispose(); // invalidates actors; REGION stays with its owner
 
 Actor는 호출자가 주는 절대 시계를 샘플링해 프레임 하나를 고르고 그 duration 동안 유지합니다. `sampleInto(timeMs, out)`는 고른 프레임을 호출자가 가진 레코드에 쓰고 그 레코드를 반환하므로, 프레임마다 샘플링해도 할당이 없습니다. `draw()`는 actor마다 레코드 하나와 quad 제출 레코드 하나를 재사용합니다. 기하 보간이나 crossfade는 없습니다. 시작 시각 이전에는 첫 프레임을 유지하고, loop clip은 전체 duration에서 되감기며, once clip은 시계가 크게 건너뛰어도 마지막 프레임을 유지합니다. 일시정지와 속도 변경은 넘겨 준 시계 시각의 위상을 보존합니다. 시계와 duration은 유한해야 합니다. 영역 메모리와 초기화 비용은 계속 생산자의 책임입니다. context 복원은 보관 중인 영역 원본을 다시 올리지만, render target 생산자는 픽셀을 다시 구워야 합니다.
 
+각 Actor는 재생 상태를 독립적으로 소유하고 메서드는 프로토타입에서 공유합니다. `ACTOR.sampleInto(timeMs, out)`처럼 Actor를 수신자로 호출하세요. 콜백으로 분리할 때는 등록 시 한 번 바인딩합니다. `ACTOR.dispose()`로 개별 사용을 끝내며, `stats().actorCount`는 생성 후 명시적으로 해제하지 않은 수입니다. 전체 `SPRITES.dispose()` 후에는 0입니다.
+
+클립마다 프레임 번호는 `Uint16Array`(프레임 최대 4,096개), 누적 종료 시각은 `Float64Array`로 한 번 저장합니다. 균일한 길이는 인덱스를 직접 구하고 누적 경계에서 소수점 오차를 보정합니다. 가변 길이는 이진 탐색합니다. 두 경우 모두 정확히 종료 시각에 도달하면 다음 프레임을 표시하며, once의 마지막은 그대로 유지합니다.
+
 ## 독립 스프라이트 부품의 GPU 포즈
 
 `compilePoseChannels({parts, clips})`는 아트워크와 무관한 2D 부품 키프레임을 `MeshRenderer.createPoseSource`가 받는 숫자 프로그램으로 컴파일합니다. 독립 스프라이트 소비자는 `PoseRenderer.createSource`로 같은 프로그램을 등록할 수 있습니다. SVG나 이미지 데이터를 불러오지 않습니다. `parts`는 `{id, parent, pivot:[x,y]}` 항목 1~16개이며, `parent`는 다른 부품 id 또는 `null`입니다. 이름 붙은 clip마다 양수 `durationMs`, `loop`(`once`, `repeat`, `alternate`), 0..durationMs를 덮는 순서 있는 키프레임이 있고, 키프레임의 `parts`는 부품 id를 `x`, `y`, `rotation`, `scaleX`, `scaleY`, `opacity` 중 일부에 대응시킵니다. easing은 `linear`, `inOutSine`, `outQuad`입니다. 지원하지 않는 easing·정밀도·구간 한도는 그 clip을 이유와 함께 `supported:false`로 표시하며, `preparePose`는 그 clip이나 쓸 수 없는 GPU 포즈 백엔드에 `null`을 반환합니다. GPU 스프라이트가 필수인 소비자는 결과를 확인하고 실패를 드러내야 합니다. rig마다 한 번 컴파일하고, 반환된 프로그램은 수정하지 않은 채 보관하며, 모든 인스턴스는 원본보다 먼저 dispose합니다.

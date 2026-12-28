@@ -8,7 +8,7 @@
 // 도너 선정·검증·활성화 시점만 맡습니다. 전송은 콜백으로 위임합니다.
 
 export function createCheckpointCatchUp(...args) {
-    return new CheckpointCatchUp().open(...args);
+    return new CheckpointCatchUp(...args);
 }
 class CheckpointCatchUp {
     #leadTicks;
@@ -20,7 +20,7 @@ class CheckpointCatchUp {
     #onFailed;
     #pending;
     #tried;
-    open({
+    constructor({
         leadTicks = 3,
         requestTimeoutMs = 5000,
         schedule = setTimeout,
@@ -46,18 +46,16 @@ class CheckpointCatchUp {
         this.#pending = new Map(); // joinerId -> { donorId, timer }
         this.#tried = new Map(); // joinerId -> Set(donorId)
 
-        return {
-            // 합류자마다 한 번 호출합니다. donors는 스트리밍 중인 피어 id를
-            // 선호 순서대로 넘깁니다(예: 해시 다수결 보유자 우선).
-            request: this.#request,
-            // 도너 체크포인트 도착. journalOldestTick보다 오래된 체크포인트는
-            // 테일이 닿지 않으므로 버리고 다음 도너를 시도합니다.
-            acceptSnapshot: this.#acceptSnapshot,
-            // 도너 거절·이탈 시 다음 도너로 넘어갑니다.
-            donorUnavailable: this.#donorUnavailable,
-            cancel: this.#cancelAction,
-            pending: this.#pendingAction,
-        };
+        // 합류자마다 한 번 호출합니다. donors는 스트리밍 중인 피어 id를
+        // 선호 순서대로 넘깁니다(예: 해시 다수결 보유자 우선).
+        this.request = this.#request;
+        // 도너 체크포인트 도착. journalOldestTick보다 오래된 체크포인트는
+        // 테일이 닿지 않으므로 버리고 다음 도너를 시도합니다.
+        this.acceptSnapshot = this.#acceptSnapshot;
+        // 도너 거절·이탈 시 다음 도너로 넘어갑니다.
+        this.donorUnavailable = this.#donorUnavailable;
+        this.cancel = this.#cancelAction;
+        this.pending = this.#pendingAction;
     }
     #fail(joinerId, reason) {
         const ENTRY = this.#pending.get(joinerId);

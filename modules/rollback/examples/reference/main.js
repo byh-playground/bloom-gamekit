@@ -4,6 +4,94 @@ import { createLoop, createDeadlineScheduler, LocalInputPreview } from '../../..
 import { PresentationRuntime } from '../../../../dist/interpolation.js';
 import { PresentationEventQueue } from '../../../../dist/presentation-events.js';
 import { Actor, codec, createGame, stepWorld, entities, WIDTH, HEIGHT } from './game.js';
+// The demo assigns stable A/B identities so the delay control only affects A → B.
+class DemoSignaling {
+    #handlers = new Map();
+    #next = 0;
+
+    connect = async () => new DemoSignaler(['a', 'b'][this.#next++], this.#handlers);
+}
+
+class DemoSignaler {
+    #handlers;
+
+    constructor(id, handlers) {
+        this.id = id;
+        this.#handlers = handlers;
+    }
+
+    async send(to, message) {
+        for (const [OTHER, RECEIVE] of this.#handlers) {
+            if (OTHER !== this.id && (!to || to === '*' || to === OTHER)) {
+                queueMicrotask(() => RECEIVE({ from: this.id, to, message: structuredClone(message) }));
+            }
+        }
+    }
+
+    subscribe(fn) {
+        this.#handlers.set(this.id, fn);
+        return () => this.#handlers.delete(this.id);
+    }
+
+    close() {
+        this.#handlers.delete(this.id);
+    }
+}
+
+class DelayedTransport {
+    #raw;
+    #impairment;
+    #queue = [];
+    #timer = 0;
+    #closed = false;
+
+    constructor(raw, impairment) {
+        this.#raw = raw;
+        this.#impairment = impairment;
+    }
+    #flush = () => {
+        this.#timer = 0;
+        while (this.#queue.length && this.#queue[0].due <= performance.now()) {
+            if (this.#raw.send(this.#queue[0].bytes) === false) {
+                break;
+            }
+            this.#queue.shift();
+        }
+        if (this.#queue.length) {
+            this.#timer = setTimeout(this.#flush, Math.max(5, this.#queue[0].due - performance.now()));
+        }
+    };
+
+    send(bytes) {
+        const DELAY = this.#impairment?.ms ?? 0;
+        if (this.#closed || this.#queue.length >= 2048) {
+            return false;
+        }
+        if (!DELAY && !this.#queue.length) {
+            return this.#raw.send(bytes);
+        }
+        this.#queue.push({
+            bytes: bytes.slice(),
+            due: Math.max(performance.now() + DELAY, this.#queue.at(-1)?.due ?? 0),
+        });
+        if (!this.#timer) {
+            this.#timer = setTimeout(this.#flush, DELAY);
+        }
+        return true;
+    }
+    subscribe = (fn) => this.#raw.subscribe(fn);
+    subscribeStatus = (fn) => this.#raw.subscribeStatus(fn);
+    get state() {
+        return this.#raw.state;
+    }
+    close() {
+        this.#closed = true;
+        clearTimeout(this.#timer);
+        this.#queue.length = 0;
+        this.#raw.close();
+    }
+}
+
 class RollbackReferenceMainSession {
     #dollar;
     #canvas;
@@ -160,86 +248,13 @@ class RollbackReferenceMainSession {
     #status(text) {
         this.#dollar('connection-status').textContent = text;
     }
-    #localSignaling() {
-        const HANDLERS = new Map();
-        let n = 0;
-        return async () => {
-            const ID = ['a', 'b'][n++];
-            return {
-                id: ID,
-                send: async (to, message) => {
-                    for (const [OTHER, RECEIVE] of HANDLERS) {
-                        if (OTHER !== ID && (!to || to === '*' || to === OTHER)) {
-                            queueMicrotask(() =>
-                                RECEIVE({
-                                    from: ID,
-                                    to,
-                                    message: structuredClone(message),
-                                }),
-                            );
-                        }
-                    }
-                },
-                subscribe(fn) {
-                    HANDLERS.set(ID, fn);
-                    return () => HANDLERS.delete(ID);
-                },
-                close() {
-                    HANDLERS.delete(ID);
-                },
-            };
-        };
-    }
     #delayedPeer = async (options) => {
-        const OWNER = this;
         const CONNECTION = await createWebRTCPeer(options);
         this.#liveConnections.add(CONNECTION.peerConnection);
-        const RAW = CONNECTION.transport;
-        let queue = [];
-        let timer = 0;
-        let closed = false;
-        const FLUSH = () => {
-            timer = 0;
-            while (queue.length && queue[0].due <= performance.now()) {
-                if (RAW.send(queue[0].bytes) === false) {
-                    break;
-                }
-                queue.shift();
-            }
-            if (queue.length) {
-                timer = setTimeout(FLUSH, Math.max(5, queue[0].due - performance.now()));
-            }
-        };
-        CONNECTION.transport = {
-            send(bytes) {
-                const DELAY = options.signaler.id === 'a' ? OWNER.#impairment.ms : 0;
-                if (closed || queue.length >= 2048) {
-                    return false;
-                }
-                if (!DELAY && !queue.length) {
-                    return RAW.send(bytes);
-                }
-                queue.push({
-                    bytes: bytes.slice(),
-                    due: Math.max(performance.now() + DELAY, queue.at(-1)?.due ?? 0),
-                });
-                if (!timer) {
-                    timer = setTimeout(FLUSH, DELAY);
-                }
-                return true;
-            },
-            subscribe: (fn) => RAW.subscribe(fn),
-            subscribeStatus: (fn) => RAW.subscribeStatus(fn),
-            get state() {
-                return RAW.state;
-            },
-            close() {
-                closed = true;
-                clearTimeout(timer);
-                queue = [];
-                RAW.close();
-            },
-        };
+        CONNECTION.transport = new DelayedTransport(
+            CONNECTION.transport,
+            options.signaler.id === 'a' ? this.#impairment : null,
+        );
         const CLOSE = CONNECTION.close;
         CONNECTION.close = () => {
             CONNECTION.transport.close();
@@ -832,7 +847,7 @@ class RollbackReferenceMainSession {
                 this.#installPeer(R, TPS);
             };
             if (MODE === 'local') {
-                OPTIONS.signalerFactory = this.#localSignaling();
+                OPTIONS.signalerFactory = new DemoSignaling().connect;
                 OPTIONS.peerFactory = this.#delayedPeer;
                 OPTIONS.rtcConfig = {
                     iceServers: [],

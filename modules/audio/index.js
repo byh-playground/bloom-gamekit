@@ -230,7 +230,7 @@ const MAX_DETUNE_CENTS = 2400;
 
 // Same graph builder is used in live playback and OfflineAudioContext verification.
 export function renderSound(context, destination, recipe, buffer, ...args) {
-    return new SoundVoice().open(context, destination, recipe, buffer, ...args);
+    return new SoundVoice(context, destination, recipe, buffer, ...args);
 }
 class SoundVoice {
     #context;
@@ -239,7 +239,7 @@ class SoundVoice {
     #panner;
     #remaining;
     #finished;
-    open(
+    constructor(
         context,
         destination,
         recipe,
@@ -324,9 +324,8 @@ class SoundVoice {
                 gain: GAIN,
             });
         }
-        return {
-            stop: this.#stop,
-        };
+
+        this.stop = this.#stop;
     }
     #finish() {
         if (--this.#remaining === 0 && !this.#finished) {
@@ -351,7 +350,7 @@ class SoundVoice {
 // Same graph builder is used in live playback and OfflineAudioContext verification.
 // A bed is a looping synthesized ambience: noise -> lowpass -> (optional LFO tremolo) -> swell -> level.
 export function renderBed(context, destination, recipe, buffer, ...args) {
-    return new AudioBed().open(context, destination, recipe, buffer, ...args);
+    return new AudioBed(context, destination, recipe, buffer, ...args);
 }
 class AudioBed {
     #context;
@@ -361,7 +360,7 @@ class AudioBed {
     #amount;
     #factor;
     #stopped;
-    open(
+    constructor(
         context,
         destination,
         recipe,
@@ -491,15 +490,14 @@ class AudioBed {
                 }
             };
         }
-        return {
-            /** Target level 0..1 (times the category volume), reached in rampMs. */
-            setLevel: this.#setLevel,
-            /** Raises the bed by boost (1 = twice as loud) over attackMs and settles back over releaseMs. */
-            swell: this.#swellAction,
-            /** The category volume changed: keep the requested level but rescale. */
-            setScale: this.#setScale,
-            stop: this.#stop,
-        };
+
+        /** Target level 0..1 (times the category volume), reached in rampMs. */
+        this.setLevel = this.#setLevel;
+        /** Raises the bed by boost (1 = twice as loud) over attackMs and settles back over releaseMs. */
+        this.swell = this.#swellAction;
+        /** The category volume changed: keep the requested level but rescale. */
+        this.setScale = this.#setScale;
+        this.stop = this.#stop;
     }
     #setLevel = (value, rampMs = 0) => {
         if (this.#stopped || !Number.isFinite(value)) {

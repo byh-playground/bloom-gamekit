@@ -111,7 +111,7 @@ const WIDE_ROW_BYTES = 18;
 const SEAL_BYTES = 15;
 
 export function createRegionCommandInbox(options, ...args) {
-    return new RegionCommandInbox().open(options, ...args);
+    return new RegionCommandInbox(options, ...args);
 }
 class RegionCommandInbox {
     #replica;
@@ -119,7 +119,7 @@ class RegionCommandInbox {
     #buffered;
     #total;
     #limits;
-    open({ replica, onCommand = () => {} }) {
+    constructor({ replica, onCommand = () => {} }) {
         this.#replica = replica;
         this.#onCommand = onCommand;
 
@@ -127,12 +127,11 @@ class RegionCommandInbox {
         this.#total = 0;
         this.#limits = this.#replica.limits;
 
-        return Object.freeze({
-            discardThrough: this.#discardThrough,
-            /** Read provisional copies; the ordered carrier must still deliver the original frames to receive(). */
-            receiveCommands: this.#receiveCommands,
-            receive: this.#receive,
-        });
+        this.discardThrough = this.#discardThrough;
+        /** Read provisional copies; the ordered carrier must still deliver the original frames to receive(). */
+        this.receiveCommands = this.#receiveCommands;
+        this.receive = this.#receive;
+        Object.freeze(this);
     }
     #discardThrough = (to) => {
         for (const [TICK, COMMANDS] of this.#buffered) {

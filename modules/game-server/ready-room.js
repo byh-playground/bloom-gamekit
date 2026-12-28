@@ -3,7 +3,7 @@
  * start() using remainingMs. A stale timer cannot start a cancelled countdown.
  */
 export function createReadyRoom(options, ...args) {
-    return new ReadyRoom().open(options, ...args);
+    return new ReadyRoom(options, ...args);
 }
 class ReadyRoom {
     #countdownMs;
@@ -12,7 +12,7 @@ class ReadyRoom {
     #ready;
     #deadlineMs;
     #started;
-    open({ members, countdownMs = 3000, now = Date.now }) {
+    constructor({ members, countdownMs = 3000, now = Date.now }) {
         this.#countdownMs = countdownMs;
         this.#now = now;
 
@@ -31,14 +31,12 @@ class ReadyRoom {
         this.#deadlineMs = null;
         this.#started = false;
 
-        return {
-            toggle: this.#toggle,
-            unready: this.#unready,
-            leave: this.#leave,
-            reset: this.#reset,
-            snapshot: this.#snapshot,
-            start: this.#start,
-        };
+        this.toggle = this.#toggle;
+        this.unready = this.#unready;
+        this.leave = this.#leave;
+        this.reset = this.#reset;
+        this.snapshot = this.#snapshot;
+        this.start = this.#start;
     }
     #refresh() {
         this.#deadlineMs =

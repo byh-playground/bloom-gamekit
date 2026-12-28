@@ -157,13 +157,14 @@ try {
         }
         // 앱이 직접 저장할 때도 같은 saveInto를 씁니다. 받은 bytes를 복사해 두는 최소 버퍼입니다.
         const SAVED = (adapter) => {
-            const OUT = {
-                bytes: null,
+            class SnapshotBuffer {
+                bytes = null;
                 write(data) {
                     this.bytes = data.slice();
                     return this;
-                },
-            };
+                }
+            }
+            const OUT = new SnapshotBuffer();
             adapter.saveInto(OUT);
             return OUT.bytes;
         };

@@ -357,15 +357,12 @@ export class DiagnosticRing {
         const REJECTION = (event) => REPORT(event.reason, 'unhandled-rejection');
         target.addEventListener('error', ERROR);
         target.addEventListener('unhandledrejection', REJECTION);
-        let active = true;
         const DISPOSE = () => {
-            if (!active) {
+            if (!this._listeners.delete(DISPOSE)) {
                 return;
             }
-            active = false;
             target.removeEventListener('error', ERROR);
             target.removeEventListener('unhandledrejection', REJECTION);
-            this._listeners.delete(DISPOSE);
         };
         this._listeners.add(DISPOSE);
         return DISPOSE;

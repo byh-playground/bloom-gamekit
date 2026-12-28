@@ -2,14 +2,14 @@ import { createDeadlineScheduler } from '../simloop/deadline.js';
 
 /** One final seal per simulation tick; accepted inputs are forwarded on a faster clock. */
 export function createStarRelayClock(...args) {
-    return new StarRelayClock().open(...args);
+    return new StarRelayClock(...args);
 }
 class StarRelayClock {
     #tickRate;
     #inputRelayHz;
     #pulsesPerTick;
     #intervalMs;
-    open({ tickRate, inputRelayHz = tickRate * 2 } = {}) {
+    constructor({ tickRate, inputRelayHz = tickRate * 2 } = {}) {
         this.#tickRate = tickRate;
         this.#inputRelayHz = inputRelayHz;
 
@@ -28,14 +28,13 @@ class StarRelayClock {
         this.#pulsesPerTick = this.#inputRelayHz / this.#tickRate;
         this.#intervalMs = 1000 / this.#inputRelayHz;
 
-        return Object.freeze({
-            sealHz: this.#tickRate,
-            inputRelayHz: this.#inputRelayHz,
-            tickMs: this.#intervalMs,
-            schedule: this.#schedule,
-            cancel: this.#cancel,
-            createPulse: this.#createPulse,
-        });
+        this.sealHz = this.#tickRate;
+        this.inputRelayHz = this.#inputRelayHz;
+        this.tickMs = this.#intervalMs;
+        this.schedule = this.#schedule;
+        this.cancel = this.#cancel;
+        this.createPulse = this.#createPulse;
+        Object.freeze(this);
     }
     #schedule = (pulse) => {
         const DEADLINE = createDeadlineScheduler({
@@ -49,23 +48,34 @@ class StarRelayClock {
         deadline.stop();
     };
     #createPulse = ({ forwardInputs, sealTick } = {}) => {
-        const OWNER = this;
         if (typeof forwardInputs !== 'function' || typeof sealTick !== 'function') {
             throw new TypeError('Star relay pulse needs forwardInputs and sealTick callbacks');
         }
-        let phase = 0;
-        return function pulse(due = 1) {
-            if (!Number.isSafeInteger(due) || due < 1) {
-                throw new RangeError('Relay pulse due must be a positive safe integer');
-            }
-            // The reliable link must see the queued commands before the first due seal.
-            forwardInputs();
-            const PULSES = phase + (due % OWNER.#pulsesPerTick);
-            const SEALS = Math.floor(due / OWNER.#pulsesPerTick) + Math.floor(PULSES / OWNER.#pulsesPerTick);
-            phase = PULSES % OWNER.#pulsesPerTick;
-            for (let i = 0; i < SEALS; i++) {
-                sealTick();
-            }
-        };
+        return new RelayPulse(this.#pulsesPerTick, forwardInputs, sealTick).pulse;
+    };
+}
+
+class RelayPulse {
+    #phase = 0;
+    #pulsesPerTick;
+    #forwardInputs;
+    #sealTick;
+    constructor(pulsesPerTick, forwardInputs, sealTick) {
+        this.#pulsesPerTick = pulsesPerTick;
+        this.#forwardInputs = forwardInputs;
+        this.#sealTick = sealTick;
+    }
+    pulse = (due = 1) => {
+        if (!Number.isSafeInteger(due) || due < 1) {
+            throw new RangeError('Relay pulse due must be a positive safe integer');
+        }
+        // The reliable link must see the queued commands before the first due seal.
+        (0, this.#forwardInputs)();
+        const PULSES = this.#phase + (due % this.#pulsesPerTick);
+        const SEALS = Math.floor(due / this.#pulsesPerTick) + Math.floor(PULSES / this.#pulsesPerTick);
+        this.#phase = PULSES % this.#pulsesPerTick;
+        for (let i = 0; i < SEALS; i++) {
+            (0, this.#sealTick)();
+        }
     };
 }

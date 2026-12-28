@@ -27,7 +27,12 @@ class SimulationConnection {
     #startTimeout;
     #resolve;
     #reject;
-    #api;
+    // The handle itself is immutable. The three public callbacks can be passed detached.
+    mode;
+
+    static connect(port, stop, mode, options, markStarted, canTransfer) {
+        return new SimulationConnection(port, stop, mode, options, markStarted, canTransfer).#connect();
+    }
 
     constructor(port, stop, mode, options, markStarted, canTransfer = mode === 'transfer') {
         this.#port = port;
@@ -42,9 +47,10 @@ class SimulationConnection {
             : new TransferFrameReader(options.frameBytes, (buffer) => {
                   port.postMessage({ kind: 'recycle', buffer }, canTransfer ? [buffer] : []);
               });
-        this.#api = Object.freeze({ mode, send: this.#send, readFrame: this.#readFrame, close: this.#close });
+        this.mode = mode;
+        Object.freeze(this);
     }
-    connect() {
+    #connect() {
         return new Promise((resolve, reject) => {
             this.#resolve = resolve;
             this.#reject = reject;
@@ -77,13 +83,18 @@ class SimulationConnection {
         } catch (error) {
             return error;
         } finally {
+            this.#port = this.#stop = this.#options = this.#markStarted = null;
+            this.#startTimeout = this.#closeTimeout = null;
+            this.#resolve = this.#reject = null;
             this.#notifyClosed?.();
+            this.#notifyClosed = null;
         }
     }
     #closeTransport() {
+        const OPTIONS = this.#options;
         const ERROR = this.#dispose();
         if (ERROR) {
-            this.#options.onError(ERROR);
+            OPTIONS.onError(ERROR);
         }
     }
     #fail(error) {
@@ -91,26 +102,28 @@ class SimulationConnection {
         if (PREVIOUS === 'closed') {
             return;
         }
+        const OPTIONS = this.#options;
+        const REJECT = this.#reject;
         const CLEANUP_ERROR = this.#dispose();
         const FAILURE = CLEANUP_ERROR ? new AggregateError([error, CLEANUP_ERROR], error.message) : error;
         if (PREVIOUS === 'running' || PREVIOUS === 'closing') {
-            this.#options.onError(FAILURE);
+            OPTIONS.onError(FAILURE);
         } else {
-            this.#reject(FAILURE);
+            REJECT(FAILURE);
         }
     }
 
-    #send = (command) => {
+    send = (command) => {
         if (this.#phase !== 'running') {
             return false;
         }
         this.#port.postMessage({ kind: 'command', command });
         return true;
     };
-    #readFrame = (visit) => {
+    readFrame = (visit) => {
         return this.#phase === 'running' && !this.#handlingBoundary && this.#reader.read(visit, this.#handledBoundary);
     };
-    #close = () => {
+    close = () => {
         if (this.#closePromise) {
             return this.#closePromise;
         }
@@ -179,6 +192,9 @@ class SimulationConnection {
             try {
                 this.#port.postMessage({ kind: 'start', init: this.#options.init });
                 this.#markStarted();
+                // postMessage cloned the payload. Only failed pre-start attempts need it for retry.
+                this.#options.init = undefined;
+                this.#markStarted = null;
                 this.#phase = 'starting';
             } catch (error) {
                 this.#fail(error);
@@ -186,7 +202,9 @@ class SimulationConnection {
         } else if (data?.kind === 'ready' && this.#phase === 'starting') {
             this.#phase = 'running';
             clearTimeout(this.#startTimeout);
-            this.#resolve(this.#api);
+            this.#startTimeout = null;
+            this.#resolve(this);
+            this.#resolve = this.#reject = null;
         } else if (this.#phase === 'running' || this.#phase === 'starting') {
             if (data?.kind === 'frame' && !this.#shared) {
                 try {
@@ -236,7 +254,7 @@ class SimulationHost {
     static #startInline(options, markStarted) {
         const CHANNEL = new MessageChannel();
         const CLOSE = new SimulationEndpoint(CHANNEL.port2).close;
-        return new SimulationConnection(
+        return SimulationConnection.connect(
             CHANNEL.port1,
             () => {
                 try {
@@ -250,7 +268,7 @@ class SimulationHost {
             options,
             markStarted,
             SimulationHost.#supportsLocalTransfer(),
-        ).connect();
+        );
     }
 
     /**
@@ -307,7 +325,7 @@ class SimulationHost {
                     return await SimulationHost.#startInline(OPTIONS, MARK_STARTED);
                 }
                 worker = new Worker(workerUrl, { type: 'module', name: 'gamekit-simulation' });
-                return await new SimulationConnection(
+                return await SimulationConnection.connect(
                     worker,
                     () => {
                         worker.terminate();
@@ -316,7 +334,7 @@ class SimulationHost {
                     CANDIDATE,
                     OPTIONS,
                     MARK_STARTED,
-                ).connect();
+                );
             } catch (error) {
                 worker?.terminate();
                 if (started || mode !== 'auto') {

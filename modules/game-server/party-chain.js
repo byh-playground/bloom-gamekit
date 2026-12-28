@@ -1,11 +1,11 @@
 /** 채널에 속한 사용자 ID만 전달합니다. 독립된 한 명은 별도 기록을 남기지 않습니다. */
 export function createPartyChains(options, ...args) {
-    return new PartyChains().open(options, ...args);
+    return new PartyChains(options, ...args);
 }
 class PartyChains {
     #capacity;
     #chains;
-    open({ capacity }) {
+    constructor({ capacity }) {
         this.#capacity = capacity;
 
         if (!Number.isSafeInteger(this.#capacity) || this.#capacity < 2) {
@@ -13,13 +13,11 @@ class PartyChains {
         }
         this.#chains = new Map();
 
-        return {
-            members: this.#members,
-            canConnect: this.#canConnect,
-            connect: this.#connect,
-            leave: this.#leave,
-            dissolve: this.#dissolve,
-        };
+        this.members = this.#members;
+        this.canConnect = this.#canConnect;
+        this.connect = this.#connect;
+        this.leave = this.#leave;
+        this.dissolve = this.#dissolve;
     }
     #valid(id) {
         return typeof id === 'string' && id.length > 0;

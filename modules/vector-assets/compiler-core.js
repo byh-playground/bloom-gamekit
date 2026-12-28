@@ -2367,7 +2367,7 @@ const ELEMENTS = new Set([
 ]);
 
 function curveMetric(points, ...args) {
-    return new CurveMetric().open(points, ...args);
+    return new CurveMetric(points, ...args);
 }
 class CurveMetric {
     #points;
@@ -2376,7 +2376,7 @@ class CurveMetric {
     #segmentCount;
     #length;
     #sign;
-    open(points, closed = true) {
+    constructor(points, closed = true) {
         this.#points = points;
         this.#closed = closed;
 
@@ -2391,10 +2391,9 @@ class CurveMetric {
         }
         this.#length = this.#lengths[this.#segmentCount] || 1e-5;
         this.#sign = this.#closed && area < 0 ? -1 : 1;
-        return {
-            length: this.#length,
-            at: this.#at,
-        };
+
+        this.length = this.#length;
+        this.at = this.#at;
     }
     #at = (amount) => {
         const DISTANCE = (this.#closed ? ((amount % 1) + 1) % 1 : CompilerCore.clamp(amount, 0, 1)) * this.#length;

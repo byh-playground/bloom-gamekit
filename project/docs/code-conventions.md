@@ -34,7 +34,9 @@
 - IS-A/HAS-A/CAN-BE를 실제 의미로 분류합니다. 단순 capability에 registry나 component wrapper를 추가하거나 상태형 closure를 class 안에 감추는 방식은 정합으로 보지 않습니다.
 - 기존 `create*` 공개 API, 호출부, deterministic 연산 순서, wire·snapshot 형식, callback과 dispose 계약을 조사한 뒤 마이그레이션합니다. 기존 함수 형태 자체는 예외 근거가 아닙니다. 외부 계약 때문에 전환 경계를 보존해야 한다면 [PM-004](https://github.com/byh-playground/bloom-reference/blob/main/rules/project-management.md#migration)에 따른 좁은 명시적 예외와 제거 조건을 PR에 기록하고 구 구현을 중복 유지하지 않습니다.
 - DTO·스냅샷, 플랫폼 콜백 및 데이터 지향/hot path 예외는 DEV-003의 허용 범위를 그대로 적용합니다. 데이터 지향/hot path 예외는 실제 성능·플랫폼 근거, 적용 범위, 관리 책임을 PR에 기록합니다. 단순히 순수한 함수라는 이유로 독립 도메인 로직을 허용하지 않습니다.
-- ESLint는 이름·구문·의존성처럼 기계적으로 판별 가능한 범위를 검사합니다. `project/domain-ownership`은 모듈·예제(인라인 포함)·도구에서 최상위 함수 선언과 함수 값 선언을 오류로 처리합니다. 직접 인스턴스를 생성하는 진입점, 정해진 Worker·직렬화·SDK 어댑터는 허용하며 tests와 fixtures는 이 검사의 대상에서 뺍니다. 중첩 콜백·객체 리터럴의 실제 소유권과 관계는 검사할 수 없으므로 변경 diff에서 instance/static, 상태 소유권, 관계, 예외 근거를 직접 대조하고 위반 시 반려합니다.
+- ESLint는 이름·구문·의존성처럼 기계적으로 판별 가능한 범위를 검사합니다. `project/domain-ownership`은 모듈·예제(인라인 포함)·도구에서 최상위 함수 선언과 함수 값 선언을 오류로 처리합니다. 직접 인스턴스를 생성하는 진입점, 정해진 Worker·직렬화·SDK 어댑터는 허용하며 tests와 fixtures는 이 검사의 대상에서 뺍니다. 객체 리터럴 메서드의 자기 필드 쓰기와 즉시 실행 함수·클래스 메서드가 반환하는 함수의 지역 상태 변경도 검사합니다. 간접 별칭·임의 호출을 통한 변경이나 의미적 관계는 자동 판정할 수 없으므로 변경 diff에서 instance/static, 상태 소유권, 관계, 예외 근거를 직접 대조하고 위반 시 반려합니다.
+
+밀집 수치 버퍼는 [DEV-037](https://github.com/byh-playground/bloom-reference/blob/main/rules/development.html#DEV-037)에 따라 TypedArray 재사용을 우선합니다. 범위와 정밀도, 스냅샷 순서, 종료 후 보유량을 함께 확인합니다. 빌드는 multiplayer에 별도 방 세션과 가용성 코드가 다시 포함되면 실패합니다.
 
 기존 SDK의 함수형 호출부는 외부 계약입니다. 예를 들어 `createDOMInput(options)`은 매 호출마다 독립적인 `DOMInput`을 생성하고 구독과 해제는 해당 인스턴스가 담당합니다. `angleDelta`는 `PointerGestures.angleDelta`를 그대로 내보냅니다. 새 동작은 소유자의 메서드에 구현하고 기존 호출 형식에 맞추려고 별도 로직이나 폴백을 두지 않습니다.
 

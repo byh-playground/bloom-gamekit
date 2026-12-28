@@ -25,13 +25,13 @@ const SCALE = 127;
 
 // axes: 축 개수(기본 2), buttons: 버튼 이름 목록(최대 8개, 비트마스크 순서)
 export function createAxisInputCodec(...args) {
-    return new AxisInputCodec().open(...args);
+    return new AxisInputCodec(...args);
 }
 class AxisInputCodec {
     #axes;
     #buttons;
     #size;
-    open({ axes = 2, buttons = [] } = {}) {
+    constructor({ axes = 2, buttons = [] } = {}) {
         this.#axes = axes;
         this.#buttons = buttons;
 
@@ -43,37 +43,31 @@ class AxisInputCodec {
         }
         this.#size = this.#axes + 1;
 
-        return {
-            size: this.#size,
-            // held 축 상태 명령. 버튼 비트는 0입니다.
-            encodeHeld: this.#encodeHeld,
-            // 버튼 edge 명령. 축은 중심값으로 채웁니다.
-            encodeEdge: this.#encodeEdge,
-            // 잘못된 페이로드는 null. edge면 { edge: 이름 }, held면 { axes: [...] }.
-            decode: this.#decode,
-        };
+        this.size = this.#size;
+        // held 축 상태 명령. 버튼 비트는 0입니다.
+        this.encodeHeld = this.#encodeHeld;
+        // 버튼 edge 명령. 축은 중심값으로 채웁니다.
+        this.encodeEdge = this.#encodeEdge;
+        // 잘못된 페이로드는 null. edge면 { edge: 이름 }, held면 { axes: [...] }.
+        this.decode = this.#decode;
     }
-    #encode(values, pressed) {
+    #encode(values, mask) {
         const PAYLOAD = new Uint8Array(this.#size);
         for (let i = 0; i < this.#axes; i++) {
             PAYLOAD[i] = AxisQuantization.quantizeAxis(values?.[i] ?? 0);
-        }
-        let mask = 0;
-        for (const NAME of pressed ?? []) {
-            const INDEX = this.#buttons.indexOf(NAME);
-            if (INDEX < 0) {
-                throw new TypeError('Unknown button ' + NAME);
-            }
-            mask |= 1 << INDEX;
         }
         PAYLOAD[this.#axes] = mask;
         return PAYLOAD;
     }
     #encodeHeld = (values) => {
-        return this.#encode(values, []);
+        return this.#encode(values, 0);
     };
     #encodeEdge = (button) => {
-        return this.#encode([], [button]);
+        const INDEX = this.#buttons.indexOf(button);
+        if (INDEX < 0) {
+            throw new TypeError('Unknown button ' + button);
+        }
+        return this.#encode(null, 1 << INDEX);
     };
     #decode = (payload) => {
         if (!payload || payload.length !== this.#size) {

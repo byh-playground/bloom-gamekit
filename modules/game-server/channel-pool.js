@@ -294,7 +294,7 @@ class Seats {
 
 // Exactly one writer per pool. Instance ports can be local or remote.
 export function createChannelDirectory(options, ...args) {
-    return new ChannelDirectory().open(options, ...args);
+    return new ChannelDirectory(options, ...args);
 }
 class ChannelDirectory {
     #nextChannelId;
@@ -305,7 +305,7 @@ class ChannelDirectory {
     #pending;
     #opening;
     #ready;
-    open({
+    constructor({
         instances,
         maxChannels,
         mode = 'auto',
@@ -347,16 +347,15 @@ class ChannelDirectory {
                 await this.#open(CHANNEL_ID, HOST);
             }
         });
-        return {
-            ready: this.#ready,
-            registerInstance: this.#registerInstance,
-            setAccepting: this.#setAccepting,
-            assign: this.#assign,
-            // Reconnect uses the original route, never ordinary assignment.
-            route: this.#route,
-            list: this.#list,
-            retire: this.#retire,
-        };
+
+        this.ready = this.#ready;
+        this.registerInstance = this.#registerInstance;
+        this.setAccepting = this.#setAccepting;
+        this.assign = this.#assign;
+        // Reconnect uses the original route, never ordinary assignment.
+        this.route = this.#route;
+        this.list = this.#list;
+        this.retire = this.#retire;
     }
     #register(port) {
         if (

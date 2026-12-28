@@ -44,7 +44,7 @@ export { RESOLVE_LOCALE as resolveLocale };
  *   location?: Location, navigator?: Navigator, storage?: Storage | null, document?: Document }} options
  */
 export function createLocale(options, ...args) {
-    return new Locale().open(options, ...args);
+    return new Locale(options, ...args);
 }
 class Locale {
     #storageKey;
@@ -57,7 +57,7 @@ class Locale {
     #locale;
     #numberFormat;
     #pluralRules;
-    open({
+    constructor({
         locales,
         fallback,
         storageKey,
@@ -100,16 +100,15 @@ class Locale {
         this.#numberFormat = new Intl.NumberFormat(this.#locale);
         this.#pluralRules = new Intl.PluralRules(this.#locale);
 
-        return Object.freeze({
-            locale: this.#locale,
-            locales: this.#locales,
-            text: this.#text,
-            messages: this.#messages,
-            applyPage: this.#applyPage,
-            choose: this.#choose,
-            number: this.#number,
-            plural: this.#plural,
-        });
+        this.locale = this.#locale;
+        this.locales = this.#locales;
+        this.text = this.#text;
+        this.messages = this.#messages;
+        this.applyPage = this.#applyPage;
+        this.choose = this.#choose;
+        this.number = this.#number;
+        this.plural = this.#plural;
+        Object.freeze(this);
     }
     #isTextPair(value) {
         return (

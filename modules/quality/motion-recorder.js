@@ -1,12 +1,12 @@
 // 진단 시에만 생성한다. 엔진/렌더러를 변경·호출하지 않으며 소유권이 바뀌는 배열을 즉시 스냅샷한다.
 export function createMotionTraceRecorder(provenance, ...args) {
-    return new MotionTraceRecorder().open(provenance, ...args);
+    return new MotionTraceRecorder(provenance, ...args);
 }
 class MotionTraceRecorder {
     #maxSamples;
     #trace;
     #count;
-    open(provenance, { maxSamples = 10000, contactCoverage = 'unknown' } = {}) {
+    constructor(provenance, { maxSamples = 10000, contactCoverage = 'unknown' } = {}) {
         this.#maxSamples = maxSamples;
 
         if (!Number.isInteger(this.#maxSamples) || this.#maxSamples < 1) {
@@ -28,14 +28,12 @@ class MotionTraceRecorder {
         };
         this.#count = 0;
 
-        return {
-            sim: this.#sim,
-            frame: this.#frame,
-            event: this.#event,
-            contact: this.#contact,
-            input: this.#input,
-            snapshot: this.#snapshot,
-        };
+        this.sim = this.#sim;
+        this.frame = this.#frame;
+        this.event = this.#event;
+        this.contact = this.#contact;
+        this.input = this.#input;
+        this.snapshot = this.#snapshot;
     }
     #append(channel, sample) {
         if (this.#count >= this.#maxSamples) {

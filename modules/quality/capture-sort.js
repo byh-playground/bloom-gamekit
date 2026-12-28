@@ -2,19 +2,21 @@
 // 판정자가 매긴 순서를 채점한다. 정렬이 안 되는 구간이 세계가 넓어지지 않는 구간이다.
 // 캡처 수집과 판정(VLM·사람)은 이 모듈 밖의 일이다.
 
-class CaptureSort {
-    static seededRandom(seed) {
-        // mulberry32. 같은 시드는 같은 섞임을 낸다.
-        let state = seed >>> 0 || 1;
-        return () => {
-            state = (state + 0x6d2b79f5) >>> 0;
-            let t = state;
-            t = Math.imul(t ^ (t >>> 15), t | 1);
-            t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-        };
+// mulberry32. 같은 시드는 같은 섞임을 낸다.
+class CaptureRandom {
+    #state;
+    constructor(seed) {
+        this.#state = seed >>> 0 || 1;
     }
-
+    next() {
+        this.#state = (this.#state + 0x6d2b79f5) >>> 0;
+        let t = this.#state;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+}
+class CaptureSort {
     static validateCaptures(captures) {
         if (!Array.isArray(captures) || captures.length < 2) {
             throw new TypeError('captures는 진행도 캡처 2개 이상의 배열이어야 합니다');
@@ -35,12 +37,12 @@ class CaptureSort {
     /** 진행도 순 캡처를 시드 고정으로 섞은 id 순서를 낸다. 원래 순서 그대로는 내지 않는다. */
     static shuffleCaptures(captures, seed) {
         const SORTED = CaptureSort.validateCaptures(captures);
-        const RANDOM = CaptureSort.seededRandom(seed);
+        const RANDOM = new CaptureRandom(seed);
         const IDS = SORTED.map((capture) => capture.id);
         for (let attempt = 0; attempt < 16; attempt++) {
             const SHUFFLED = [...IDS];
             for (let i = SHUFFLED.length - 1; i > 0; i--) {
-                const J = Math.floor(RANDOM() * (i + 1));
+                const J = Math.floor(RANDOM.next() * (i + 1));
                 [SHUFFLED[i], SHUFFLED[J]] = [SHUFFLED[J], SHUFFLED[i]];
             }
             if (SHUFFLED.some((id, index) => id !== IDS[index])) {

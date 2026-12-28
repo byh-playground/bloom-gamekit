@@ -1,6 +1,6 @@
 /** Hash screens only. The host owns validation, UI and game commands. */
 export function createNavigation(...args) {
-    return new Navigation().open(...args);
+    return new Navigation(...args);
 }
 class Navigation {
     #host;
@@ -9,7 +9,7 @@ class Navigation {
     #disposed;
     #revision;
     #current;
-    open({ window: host = globalThis.window, normalize = (route) => route } = {}) {
+    constructor({ window: host = globalThis.window, normalize = (route) => route } = {}) {
         this.#host = host;
         this.#normalize = normalize;
 
@@ -33,14 +33,13 @@ class Navigation {
 
         this.#host.addEventListener('popstate', this.#restore);
         this.#host.addEventListener('hashchange', this.#restore);
-        return {
-            navigate: this.#navigate,
-            replace: this.#replace,
-            back: this.#back,
-            snapshot: this.#snapshot,
-            subscribe: this.#subscribe,
-            dispose: this.#dispose,
-        };
+
+        this.navigate = this.#navigate;
+        this.replace = this.#replace;
+        this.back = this.#back;
+        this.snapshot = this.#snapshot;
+        this.subscribe = this.#subscribe;
+        this.dispose = this.#dispose;
     }
     #copy(route) {
         return {

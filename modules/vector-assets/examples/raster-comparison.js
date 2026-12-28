@@ -4,6 +4,129 @@ import { createVectorAssetLoader } from '/dist/vector-assets-loader.js';
 import { seedScout, seedScoutSvg } from '../seed-scout-raster-comparison.compiled.js';
 import { runComparison } from './raster-benchmark.js';
 import { createAccumulation, ACCUMULATION_LIMIT } from './raster-accumulation.js';
+class RasterGpuTimer {
+    #gl;
+    #extension;
+    #pending = [];
+    #completed = [];
+    #lastMs = null;
+    #lastLabel = null;
+    #condition;
+    #discardedCount = 0;
+    #activeEntry = null;
+    #evictedCount = 0;
+    constructor(gl) {
+        this.#gl = gl;
+        this.#extension = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+        this.clearDisplay();
+    }
+    #discardDisjoint() {
+        this.#discardedCount += this.#pending.length + this.#completed.length;
+        this.#completed.length = 0;
+        for (const ENTRY of this.#pending.splice(0)) {
+            this.#gl.deleteQuery(ENTRY.query);
+        }
+        this.#lastMs = null;
+        this.#lastLabel = null;
+        this.#condition = '측정 무효 · GPU disjoint';
+    }
+    get supported() {
+        return Boolean(this.#extension);
+    }
+    begin(label) {
+        if (!this.#extension || this.#activeEntry || this.#pending.length >= 6) {
+            return null;
+        }
+        if (this.#gl.getParameter(this.#extension.GPU_DISJOINT_EXT)) {
+            this.#discardDisjoint();
+            return null;
+        }
+        const QUERY = this.#gl.createQuery();
+        if (!QUERY) {
+            return null;
+        }
+        this.#gl.beginQuery(this.#extension.TIME_ELAPSED_EXT, QUERY);
+        this.#activeEntry = { query: QUERY, label };
+        return this.#activeEntry;
+    }
+    end(entry) {
+        if (!entry) {
+            return;
+        }
+        this.#gl.endQuery(this.#extension.TIME_ELAPSED_EXT);
+        this.#activeEntry = null;
+        this.#pending.push(entry);
+    }
+    poll() {
+        if (!this.#extension) {
+            return this.result;
+        }
+        if (this.#gl.getParameter(this.#extension.GPU_DISJOINT_EXT)) {
+            this.#discardDisjoint();
+            return this.result;
+        }
+        while (
+            this.#pending.length &&
+            this.#gl.getQueryParameter(this.#pending[0].query, this.#gl.QUERY_RESULT_AVAILABLE)
+        ) {
+            const ENTRY = this.#pending.shift();
+            const GPU_MS = this.#gl.getQueryParameter(ENTRY.query, this.#gl.QUERY_RESULT) / 1e6;
+            this.#gl.deleteQuery(ENTRY.query);
+            if (this.#gl.getParameter(this.#extension.GPU_DISJOINT_EXT)) {
+                this.#discardedCount++;
+                this.#discardDisjoint();
+                return this.result;
+            }
+            this.#lastMs = GPU_MS;
+            this.#lastLabel = ENTRY.label;
+            this.#completed.push({ ...ENTRY.label, gpuMs: GPU_MS });
+            if (this.#completed.length > 4096) {
+                this.#completed.shift();
+                this.#evictedCount++;
+            }
+            this.#condition = '비동기 측정';
+        }
+        return this.result;
+    }
+    get result() {
+        return {
+            ms: this.#lastMs,
+            label: this.#lastLabel,
+            condition: this.#condition,
+            pendingCount: this.#pending.length,
+            discardedCount: this.#discardedCount,
+            evictedCount: this.#evictedCount,
+        };
+    }
+    drain() {
+        return this.#completed.splice(0);
+    }
+    clearDisplay() {
+        this.#lastMs = null;
+        this.#lastLabel = null;
+        this.#condition = this.#extension ? '대기 중' : '지원하지 않음';
+    }
+    reset() {
+        if (this.#activeEntry) {
+            if (!this.#gl.isContextLost()) {
+                this.#gl.endQuery(this.#extension.TIME_ELAPSED_EXT);
+            }
+            this.#gl.deleteQuery(this.#activeEntry.query);
+            this.#activeEntry = null;
+        }
+        for (const ENTRY of this.#pending.splice(0)) {
+            this.#gl.deleteQuery(ENTRY.query);
+        }
+        this.#completed.length = 0;
+        this.#lastMs = null;
+        this.#lastLabel = null;
+        this.#condition = this.#extension ? '대기 중' : '지원하지 않음';
+    }
+    dispose() {
+        this.reset();
+    }
+}
+
 class VectorAssetsRasterComparisonSession {
     #canvas;
     #stage;
@@ -102,7 +225,7 @@ class VectorAssetsRasterComparisonSession {
         this.#spriteExpressions = ['neutral', 'happy', 'surprised'];
         this.#atlasBudgetBytes = 192 * 1024 * 1024;
         this.#atlasConfigResolution = 0;
-        this.#timer = this.#createGpuTimer(this.#device.gl);
+        this.#timer = new RasterGpuTimer(this.#device.gl);
         this.#hardware = this.#readHardware();
         this.#state = {
             ready: false,
@@ -171,7 +294,7 @@ class VectorAssetsRasterComparisonSession {
                     this.#disposeComparison();
                     return;
                 }
-                this.#timer = this.#createGpuTimer(this.#device.gl);
+                this.#timer = new RasterGpuTimer(this.#device.gl);
                 this.#hardware = this.#readHardware();
                 this.#state.contextLost = false;
                 this.#state.previousFrameMs = null;
@@ -786,121 +909,6 @@ class VectorAssetsRasterComparisonSession {
         }
         this.#scheduleNextFrame();
     };
-    #createGpuTimer(gl) {
-        const EXTENSION = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-        const PENDING = [];
-        const COMPLETED = [];
-        let lastMs = null;
-        let lastLabel = null;
-        let condition = EXTENSION ? '대기 중' : '지원하지 않음';
-        let discardedCount = 0;
-        let activeEntry = null;
-        let evictedCount = 0;
-        const DISCARD_DISJOINT = () => {
-            discardedCount += PENDING.length + COMPLETED.length;
-            COMPLETED.length = 0;
-            for (const ENTRY of PENDING.splice(0)) {
-                gl.deleteQuery(ENTRY.query);
-            }
-            lastMs = null;
-            lastLabel = null;
-            condition = '측정 무효 · GPU disjoint';
-        };
-        return {
-            get supported() {
-                return Boolean(EXTENSION);
-            },
-            begin(label) {
-                if (!EXTENSION || activeEntry || PENDING.length >= 6) {
-                    return null;
-                }
-                if (gl.getParameter(EXTENSION.GPU_DISJOINT_EXT)) {
-                    DISCARD_DISJOINT();
-                    return null;
-                }
-                const QUERY = gl.createQuery();
-                if (!QUERY) {
-                    return null;
-                }
-                gl.beginQuery(EXTENSION.TIME_ELAPSED_EXT, QUERY);
-                activeEntry = { query: QUERY, label };
-                return activeEntry;
-            },
-            end(entry) {
-                if (!entry) {
-                    return;
-                }
-                gl.endQuery(EXTENSION.TIME_ELAPSED_EXT);
-                activeEntry = null;
-                PENDING.push(entry);
-            },
-            poll() {
-                if (!EXTENSION) {
-                    return this.result;
-                }
-                if (gl.getParameter(EXTENSION.GPU_DISJOINT_EXT)) {
-                    DISCARD_DISJOINT();
-                    return this.result;
-                }
-                while (PENDING.length && gl.getQueryParameter(PENDING[0].query, gl.QUERY_RESULT_AVAILABLE)) {
-                    const ENTRY = PENDING.shift();
-                    const GPU_MS = gl.getQueryParameter(ENTRY.query, gl.QUERY_RESULT) / 1e6;
-                    gl.deleteQuery(ENTRY.query);
-                    if (gl.getParameter(EXTENSION.GPU_DISJOINT_EXT)) {
-                        discardedCount++;
-                        DISCARD_DISJOINT();
-                        return this.result;
-                    }
-                    lastMs = GPU_MS;
-                    lastLabel = ENTRY.label;
-                    COMPLETED.push({ ...ENTRY.label, gpuMs: GPU_MS });
-                    if (COMPLETED.length > 4096) {
-                        COMPLETED.shift();
-                        evictedCount++;
-                    }
-                    condition = '비동기 측정';
-                }
-                return this.result;
-            },
-            get result() {
-                return {
-                    ms: lastMs,
-                    label: lastLabel,
-                    condition,
-                    pendingCount: PENDING.length,
-                    discardedCount,
-                    evictedCount,
-                };
-            },
-            drain() {
-                return COMPLETED.splice(0);
-            },
-            clearDisplay() {
-                lastMs = null;
-                lastLabel = null;
-                condition = EXTENSION ? '대기 중' : '지원하지 않음';
-            },
-            reset() {
-                if (activeEntry) {
-                    if (!gl.isContextLost()) {
-                        gl.endQuery(EXTENSION.TIME_ELAPSED_EXT);
-                    }
-                    gl.deleteQuery(activeEntry.query);
-                    activeEntry = null;
-                }
-                for (const ENTRY of PENDING.splice(0)) {
-                    gl.deleteQuery(ENTRY.query);
-                }
-                COMPLETED.length = 0;
-                lastMs = null;
-                lastLabel = null;
-                condition = EXTENSION ? '대기 중' : '지원하지 않음';
-            },
-            dispose() {
-                this.reset();
-            },
-        };
-    }
     #setStatus(message, error = false) {
         this.#status.textContent = message;
         this.#status.classList.toggle('error', error);
