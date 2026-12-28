@@ -21,10 +21,20 @@
 - `let`, 매개변수와 함수 선언은 camelCase, 클래스 선언은 PascalCase로 씁니다. 사용하지 않는 callback 매개변수는 `_name`으로 표시합니다.
 - 소유한 속성·메서드는 camelCase를 기본으로 합니다. 외부 API·프로토콜 키·기존 공개 이름을 스타일 변경으로 바꾸지 않습니다.
 - import 이름은 원래 API를 유지합니다. const 바인딩 변경 시 공개 export 이름을 alias로 보존하고 객체 shorthand와 구조 분해는 원래 속성 키를 유지합니다.
-- 일반 재사용 함수는 이름 있는 선언을, 짧은 callback은 화살표 함수를 우선하되 `this`, `arguments`, 생성자·호이스팅 의미를 바꾸는 일괄 변환은 하지 않습니다.
+- DEV-003이 함수로 허용하는 언어·플랫폼 계약상의 진입점, callback 등은 이름 있는 선언과 화살표 함수 중 계약에 맞는 형태를 사용합니다. 함수 선언 스타일은 독립 도메인 함수를 허용하는 예외가 아닙니다. `this`, `arguments`, 생성자·호이스팅 의미를 바꾸는 일괄 변환은 하지 않습니다.
 - 조건을 단순하게 만들 수 있으면 조기 반환을 사용합니다. 단순한 형식 정리에서 흐름을 다시 작성하지 않습니다.
 
 초기화·정리 callback이 최초 할당 전의 `undefined` 상태를 읽을 수 있도록 의도적으로 선언을 분리한 바인딩은 `let`을 유지합니다. `prefer-const`의 `ignoreReadBeforeAssign`은 이 경우의 TDZ 의미 변경을 방지합니다. 객체 rest에서 특정 키를 제외하기 위한 구조 분해 바인딩은 `ignoreRestSiblings`로 허용합니다. 그 외 사용하지 않는 변수·import·함수는 오류입니다.
+
+## 구조 검수
+
+구조 규칙의 원본은 [DEV-003](https://github.com/byh-playground/bloom-reference/blob/main/rules/development.md#composition)과 [Mixin 구현 규약 DEV-023~026](https://github.com/byh-playground/bloom-reference/blob/main/rules/development.md#js-mixin)입니다. GameKit의 모듈·예제·내부 도메인 코드에도 동일하게 적용합니다.
+
+- 변경한 책임과 소유자를 먼저 확인합니다. 입력 상태·구독·권위 추정처럼 호출 사이에 상태가 유지되는 책임은 instance method, 응집된 무상태 도메인 계산은 static method로 구현합니다. 기존 권위 class가 있으면 확장하며 함수마다 class를 추가하지 않습니다.
+- IS-A/HAS-A/CAN-BE를 실제 의미로 분류합니다. 단순 capability에 registry나 component wrapper를 추가하거나 상태형 closure를 class 안에 감추는 방식은 정합으로 보지 않습니다.
+- 기존 `create*` 공개 API, 호출부, deterministic 연산 순서, wire·snapshot 형식, callback과 dispose 계약을 조사한 뒤 마이그레이션합니다. 기존 함수 형태 자체는 예외 근거가 아닙니다. 외부 계약 때문에 전환 경계를 보존해야 한다면 [PM-004](https://github.com/byh-playground/bloom-reference/blob/main/rules/project-management.md#migration)에 따른 좁은 명시적 예외와 제거 조건을 PR에 기록하고 구 구현을 중복 유지하지 않습니다.
+- DTO·스냅샷, 플랫폼 콜백 및 데이터 지향/hot path 예외는 DEV-003의 허용 범위를 그대로 적용합니다. 데이터 지향/hot path 예외는 실제 성능·플랫폼 근거, 적용 범위, 관리 책임을 PR에 기록합니다. 단순히 순수한 함수라는 이유로 독립 도메인 로직을 허용하지 않습니다.
+- ESLint는 이름·구문·의존성처럼 기계적으로 판별 가능한 범위를 검사합니다. 현재 GameKit 린트는 DEV-003의 책임·객체 관계를 자동으로 보장하지 않으므로 변경 diff에서 instance/static, 상태 소유권, 관계, 예외 근거를 직접 대조하고 위반 시 반려합니다.
 
 ## 오류와 경계
 
