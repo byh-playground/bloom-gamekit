@@ -787,19 +787,32 @@ var PointerBindings = class _PointerBindings {
     const RESULT = {
       tap: value.tap,
       doubleTap: value.doubleTap,
+      hold: value.hold,
+      holdMs: value.holdMs ?? 500,
+      track: value.track ?? false,
+      pointerType: value.pointerType,
       button: value.button ?? 0,
-      tapMs: value.tapMs ?? 400,
+      tapMs: value.tapMs ?? (value.hold ? value.holdMs ?? 500 : 400),
       doubleTapMs: value.doubleTapMs ?? 300,
       dragSlop: value.dragSlop ?? 12,
       doubleTapSlop: value.doubleTapSlop ?? 32
     };
-    for (const NAME of ["tap", "doubleTap"]) {
+    for (const NAME of ["tap", "doubleTap", "hold"]) {
       if (RESULT[NAME] !== void 0 && (typeof RESULT[NAME] !== "string" || !RESULT[NAME].length)) {
         throw new TypeError(`gestures.${NAME} must be a nonempty action name`);
       }
     }
-    if (!RESULT.tap && !RESULT.doubleTap) {
-      throw new TypeError("gestures needs tap or doubleTap");
+    if (!RESULT.tap && !RESULT.doubleTap && !RESULT.hold) {
+      throw new TypeError("gestures needs tap, doubleTap or hold");
+    }
+    if (RESULT.pointerType !== void 0 && !["touch", "mouse", "pen"].includes(RESULT.pointerType)) {
+      throw new TypeError("gestures.pointerType must be touch, mouse or pen");
+    }
+    if (typeof RESULT.track !== "boolean" || RESULT.track && !RESULT.hold) {
+      throw new TypeError("gestures.track requires hold");
+    }
+    if (!Number.isFinite(RESULT.holdMs) || RESULT.holdMs <= 0 || RESULT.holdMs > 2147483647) {
+      throw new RangeError("gestures.holdMs must be a positive timer interval");
     }
     if (!Number.isInteger(RESULT.button) || RESULT.button < 0 || RESULT.button > 4) {
       throw new RangeError("gestures.button must be 0..4");
@@ -845,6 +858,8 @@ var DOMInput = class {
   #preventDefault;
   #touchAction;
   #onGesture;
+  #onHoldChange;
+  #hold = null;
   #onPointer;
   #onRelease;
   #doc;
@@ -869,6 +884,7 @@ var DOMInput = class {
     touchAction,
     gestures,
     onGesture,
+    onHoldChange,
     onPointer,
     onRelease
   } = {}) {
@@ -879,6 +895,7 @@ var DOMInput = class {
     this.#preventDefault = preventDefault;
     this.#touchAction = touchAction;
     this.#onGesture = onGesture;
+    this.#onHoldChange = onHoldChange;
     this.#onPointer = onPointer;
     this.#onRelease = onRelease;
     this.#doc = this.#target?.ownerDocument;
@@ -902,6 +919,7 @@ var DOMInput = class {
     }
     for (const [NAME, CALLBACK] of Object.entries({
       onPointer: this.#onPointer,
+      onHoldChange: this.#onHoldChange,
       onRelease: this.#onRelease
     })) {
       if (CALLBACK !== void 0 && typeof CALLBACK !== "function") {
@@ -963,6 +981,7 @@ var DOMInput = class {
       },
       samplePointerInto: this.#samplePointerInto,
       sampleLatestPointerInto: this.#sampleLatestPointerInto,
+      cancelGestures: this.#cancelGestures,
       releaseAll: this.#releaseAll,
       dispose: this.#dispose
     };
@@ -1058,6 +1077,7 @@ var DOMInput = class {
     }
     record.sources.clear();
     this.#releaseCapture(record.pointerId);
+    this.#stopHold(record);
   }
   #releaseAll = (event) => {
     const RELEASED = this.#onPointer ? [...this.#pointers.values()] : [];
@@ -1091,8 +1111,44 @@ var DOMInput = class {
       throw new AggregateError(ERRORS, "input release callbacks failed");
     }
   };
+  #cancelGestures = () => {
+    this.#lastTap = null;
+    for (const RECORD of this.#pointers.values()) {
+      this.#cancelGesture(RECORD);
+    }
+  };
+  #stopHold(record) {
+    if (this.#hold?.record !== record) {
+      return;
+    }
+    clearTimeout(this.#hold.timer);
+    this.#hold = null;
+    this.#onHoldChange?.(null);
+  }
+  #previewHold(record) {
+    if (!this.#onHoldChange) {
+      return;
+    }
+    const POINT = {};
+    this.#sample(record, POINT);
+    this.#onHoldChange(POINT);
+  }
+  #startHold(record) {
+    const TIMER = setTimeout(() => {
+      if (this.#hold?.record !== record) {
+        return;
+      }
+      this.#cancelGesture(record);
+      if (!this.#doc.hidden && !this.#disposed) {
+        this.#emitGesture("hold", record, record.startMs + this.#gesture.holdMs);
+      }
+    }, this.#gesture.holdMs);
+    this.#hold = { record, timer: TIMER };
+    this.#previewHold(record);
+  }
   #cancelGesture(record) {
     record.gestureCanceled = true;
+    this.#stopHold(record);
     this.#lastTap = null;
   }
   #moved(record, event) {
@@ -1102,7 +1158,7 @@ var DOMInput = class {
     if (!this.#gesture || record.gestureCanceled) {
       return;
     }
-    if (this.#moved(record, event) || (event.buttons & ~BUTTON_BITS[this.#gesture.button]) !== 0) {
+    if (!this.#gesture.track && this.#moved(record, event) || this.#gesture.hold && (record.u < 0 || record.u > 1 || record.v < 0 || record.v > 1) || (event.buttons & ~BUTTON_BITS[this.#gesture.button]) !== 0) {
       this.#cancelGesture(record);
     }
   }
@@ -1147,12 +1203,12 @@ var DOMInput = class {
       startX: event.clientX,
       startY: event.clientY,
       startMs: event.timeStamp,
-      gestureCanceled: !this.#gesture || event.button !== this.#gesture.button || this.#pointers.size > 0
+      gestureCanceled: !this.#gesture || event.button !== this.#gesture.button || this.#gesture.pointerType !== void 0 && event.pointerType !== this.#gesture.pointerType || (this.#gesture.track ? !!this.#hold : this.#pointers.size > 0)
     };
     if (!this.#updatePosition(RECORD, event)) {
       return;
     }
-    if (this.#pointers.size) {
+    if (this.#pointers.size && !this.#gesture?.track) {
       for (const OTHER of this.#pointers.values()) {
         this.#cancelGesture(OTHER);
       }
@@ -1165,6 +1221,9 @@ var DOMInput = class {
     } catch {
     }
     this.#prevent(event);
+    if (this.#gesture?.hold && !RECORD.gestureCanceled) {
+      this.#startHold(RECORD);
+    }
     this.#notifyPointer("down", RECORD, event);
   };
   #pointermove = (event) => {
@@ -1188,6 +1247,9 @@ var DOMInput = class {
     this.#checkGesture(RECORD, event);
     this.#syncButtons(RECORD, event);
     this.#prevent(event);
+    if (this.#hold?.record === RECORD) {
+      this.#previewHold(RECORD);
+    }
     this.#notifyPointer("move", RECORD, event);
   };
   #pointerend(event, canceled) {
@@ -1206,38 +1268,54 @@ var DOMInput = class {
       return;
     }
     const DURATION = event.timeStamp - RECORD.startMs;
-    if (canceled || !VALID_POSITION || RECORD.gestureCanceled || !Number.isFinite(DURATION) || DURATION < 0 || DURATION > this.#gesture.tapMs || RECORD.u < 0 || RECORD.u > 1 || RECORD.v < 0 || RECORD.v > 1) {
+    if (canceled || !VALID_POSITION || RECORD.gestureCanceled || !Number.isFinite(DURATION) || DURATION < 0 || RECORD.u < 0 || RECORD.u > 1 || RECORD.v < 0 || RECORD.v > 1) {
+      this.#lastTap = null;
+      return;
+    }
+    if (this.#gesture.hold && DURATION >= this.#gesture.holdMs) {
+      this.#lastTap = null;
+      this.#emitGesture("hold", RECORD, RECORD.timeMs);
+      return;
+    }
+    if (DURATION > this.#gesture.tapMs || !this.#gesture.tap && !this.#gesture.doubleTap) {
       this.#lastTap = null;
       return;
     }
     const GAP = this.#lastTap ? event.timeStamp - this.#lastTap.timeMs : Infinity;
     const DOUBLE = !!this.#gesture.doubleTap && !!this.#lastTap && this.#lastTap.pointerType === RECORD.pointerType && GAP >= 0 && GAP <= this.#gesture.doubleTapMs && hypot(event.clientX - this.#lastTap.clientX, event.clientY - this.#lastTap.clientY) <= this.#gesture.doubleTapSlop;
     const TYPE = DOUBLE ? "doubleTap" : "tap";
-    const ACTION = this.#gesture[TYPE];
     this.#lastTap = DOUBLE ? null : {
       timeMs: event.timeStamp,
       clientX: event.clientX,
       clientY: event.clientY,
       pointerType: RECORD.pointerType
     };
+    this.#emitGesture(TYPE, RECORD, RECORD.timeMs);
+  }
+  #emitGesture(type, record, timeMs) {
+    const ACTION = this.#gesture[type];
     if (ACTION) {
       this.#state.pulse(ACTION);
     }
-    if (this.#onGesture) {
-      (0, this.#onGesture)({
-        type: TYPE,
-        action: ACTION ?? null,
-        pointerId: RECORD.pointerId,
-        pointerType: RECORD.pointerType,
-        x: RECORD.x,
-        y: RECORD.y,
-        u: RECORD.u,
-        v: RECORD.v,
-        timeMs: RECORD.timeMs
-      });
-    }
+    (0, this.#onGesture)?.({
+      type,
+      action: ACTION ?? null,
+      pointerId: record.pointerId,
+      pointerType: record.pointerType,
+      x: record.x,
+      y: record.y,
+      u: record.u,
+      v: record.v,
+      timeMs
+    });
   }
   #unrelatedDown = (event) => {
+    if (this.#gesture?.track) {
+      if (!this.#inside(event) || this.#pointers.size) {
+        this.#lastTap = null;
+      }
+      return;
+    }
     if (!this.#inside(event) || this.#excluded(event) || !this.#buttonMap.has(event.button) && this.#gesture && event.button !== this.#gesture.button) {
       this.#lastTap = null;
       for (const RECORD of this.#pointers.values()) {
@@ -1381,8 +1459,67 @@ var PointerGestures = class {
 };
 var ANGLE_DELTA = PointerGestures.angleDelta;
 var DRAG_INTO = PointerGestures.dragInto;
+
+// modules/input/virtual-stick.js
+var VirtualStick = class {
+  #radius;
+  #deadzone;
+  #owner = null;
+  #drag = {};
+  #x = 0;
+  #y = 0;
+  constructor({ radius = 0.5, deadzone = 0 } = {}) {
+    if (!Number.isFinite(radius) || radius <= 0 || radius > 0.5) {
+      throw new RangeError("radius must be in (0, 0.5]");
+    }
+    if (!Number.isFinite(deadzone) || deadzone < 0 || deadzone >= radius) {
+      throw new RangeError("deadzone must be in [0, radius)");
+    }
+    this.#radius = radius;
+    this.#deadzone = deadzone;
+  }
+  get active() {
+    return this.#owner !== null;
+  }
+  get x() {
+    return this.#x;
+  }
+  get y() {
+    return this.#y;
+  }
+  /** createDOMInput의 onPointer 표본을 받아 이 스틱이 처리한 경우에만 true를 반환한다. */
+  handle({ type, pointerId, u, v, active }) {
+    if (!this.active) {
+      if (type !== "down" || !active || !Number.isSafeInteger(pointerId)) {
+        return false;
+      }
+      this.#owner = pointerId;
+    }
+    if (this.#owner !== pointerId) {
+      return false;
+    }
+    if (type === "up" || type === "cancel" || !active || !Number.isFinite(u) || !Number.isFinite(v)) {
+      this.reset();
+      return true;
+    }
+    const DRAG = DRAG_INTO(0.5, 0.5, u, v, this.#radius, this.#drag);
+    if (DRAG.distance <= this.#deadzone) {
+      this.#x = this.#y = 0;
+    } else {
+      const STRENGTH = DRAG.scale < 1 ? 1 : (DRAG.distance - this.#deadzone) / (this.#radius - this.#deadzone);
+      this.#x = DRAG.dx / DRAG.distance * STRENGTH;
+      this.#y = DRAG.dy / DRAG.distance * STRENGTH;
+    }
+    return true;
+  }
+  reset() {
+    this.#owner = null;
+    this.#x = this.#y = 0;
+  }
+};
 export {
   ActionState,
+  VirtualStick,
   ANGLE_DELTA as angleDelta,
   createAxisInputCodec,
   createDOMInput,

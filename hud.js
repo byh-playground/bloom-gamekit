@@ -444,6 +444,54 @@ var Hud = class _Hud {
     }
     return out;
   }
+  /** Choose the first fully visible, unoccupied label center in CSS pixels. */
+  static resolveLabelInto(camera, { width, height, placements, obstacles = [], margin = 0 }, out) {
+    if (_Hud.finite(width, "width") <= 0 || _Hud.finite(height, "height") <= 0 || _Hud.finite(margin, "margin") < 0) {
+      throw new RangeError("label dimensions must be positive and margin nonnegative");
+    }
+    if (!Array.isArray(placements) || !Array.isArray(obstacles)) {
+      throw new TypeError("placements and obstacles must be arrays");
+    }
+    for (const RECT of obstacles) {
+      _Hud.finite(RECT.x, "obstacle.x");
+      _Hud.finite(RECT.y, "obstacle.y");
+      if (_Hud.finite(RECT.width, "obstacle.width") < 0 || _Hud.finite(RECT.height, "obstacle.height") < 0) {
+        throw new RangeError("obstacle dimensions must be nonnegative");
+      }
+    }
+    for (const { id: ID, anchor: ANCHOR } of placements) {
+      if (typeof ID !== "string" || !ID.length) {
+        throw new TypeError("placement id must be a nonempty string");
+      }
+      _Hud.resolveAnchorInto(camera, ANCHOR, out);
+      if (!out.visible) {
+        continue;
+      }
+      const LEFT = out.x - width / 2;
+      const TOP = out.y - height / 2;
+      if (LEFT < margin || TOP < margin || LEFT + width > camera.width - margin || TOP + height > camera.height - margin) {
+        continue;
+      }
+      if (!_Hud.obstructed(LEFT, TOP, LEFT + width, TOP + height, obstacles)) {
+        out.placement = ID;
+        return out;
+      }
+    }
+    out.placement = null;
+    out.visible = false;
+    out.onScreen = false;
+    out.x = 0;
+    out.y = 0;
+    return out;
+  }
+  static obstructed(left, top, right, bottom, obstacles) {
+    for (const RECT of obstacles) {
+      if (RECT.width && RECT.height && left < RECT.x + RECT.width && right > RECT.x && top < RECT.y + RECT.height && bottom > RECT.y) {
+        return true;
+      }
+    }
+    return false;
+  }
   /** Canvas/WebGL callers reuse anchor output and choose their own text/shape adapter. */
   static paintAnchored(camera, anchor, out, paint) {
     if (typeof paint !== "function") {
@@ -457,6 +505,7 @@ var Hud = class _Hud {
   }
 };
 var RESOLVE_ANCHOR_INTO = Hud.resolveAnchorInto;
+var RESOLVE_LABEL_INTO = Hud.resolveLabelInto;
 var PAINT_ANCHORED = Hud.paintAnchored;
 var DOMHud = class {
   constructor({ camera, root } = {}) {
@@ -626,5 +675,6 @@ export {
   MEASURE_TICK_HEADROOM as measureTickHeadroom,
   mountMultiplayerStatusBadge,
   PAINT_ANCHORED as paintAnchored,
-  RESOLVE_ANCHOR_INTO as resolveAnchorInto
+  RESOLVE_ANCHOR_INTO as resolveAnchorInto,
+  RESOLVE_LABEL_INTO as resolveLabelInto
 };
