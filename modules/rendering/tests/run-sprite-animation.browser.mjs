@@ -17,7 +17,10 @@ const PROVENANCE = {
 const BROWSER = await chromium.launch({
     headless: true,
     ...(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}),
-    ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
+    // Match the main rendering suite on CPU-only runners. Keep local GPU selection unchanged.
+    ...(process.env.GITHUB_ACTIONS === 'true'
+        ? { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }
+        : { ignoreDefaultArgs: ['--enable-unsafe-swiftshader'] }),
 });
 let report = { status: 'FAIL', provenance: { ...PROVENANCE, browserVersion: BROWSER.version() } };
 try {

@@ -80,6 +80,18 @@ jobs:
                   if ! git diff --quiet HEAD^1 HEAD -- modules/scenario/; then
                       CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)" timeout 90s node modules/scenario/tests/browser.mjs
                   fi
+            - name: Verify rollback browser scripts when changed
+              if: github.event_name == 'pull_request'
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  export CHROMIUM_EXECUTABLE_PATH="$(command -v google-chrome)"
+                  if ! git diff --quiet HEAD^1 HEAD -- modules/rollback/scripts/rollback-browser.mjs modules/rollback/examples/reference/; then
+                      timeout 150s node modules/rollback/scripts/rollback-browser.mjs
+                  fi
+                  if ! git diff --quiet HEAD^1 HEAD -- modules/rollback/scripts/local-fastpath-browser.mjs; then
+                      timeout 45s node modules/rollback/scripts/local-fastpath-browser.mjs
+                  fi
             - name: Verify rendering browser scenarios on PBR changes
               if: github.event_name == 'pull_request'
               shell: bash
