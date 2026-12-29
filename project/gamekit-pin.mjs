@@ -7,6 +7,11 @@
 // 사용법:
 //   node project/gamekit-pin.mjs 0.69.2 simloop audio        # importmap JSON
 //   node project/gamekit-pin.mjs --lock 0.69.2 simloop audio # gamekit.lock.json 뼈대
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 class GamekitPin {
@@ -20,28 +25,86 @@ class GamekitPin {
         return VERSION;
     }
 
-    static moduleUrl(version, moduleName) {
-        if (!MODULE_PATTERN.test(moduleName)) {
-            throw new Error(`모듈 이름 형식이 아닙니다: "${moduleName}"`);
+    static verify(version, moduleNames) {
+        const TAG = GamekitPin.normalizeVersion(version);
+        for (const NAME of moduleNames) {
+            if (typeof NAME !== 'string' || !MODULE_PATTERN.test(NAME)) {
+                throw new Error(`모듈 이름 형식이 아닙니다: "${NAME}"`);
+            }
         }
-        return `${CDN_BASE}@${GamekitPin.normalizeVersion(version)}/${moduleName}.js`;
+        const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+        // A caller running from a hook may point Git at the consumer's repository.
+        for (const KEY of [
+            'GIT_DIR',
+            'GIT_COMMON_DIR',
+            'GIT_WORK_TREE',
+            'GIT_INDEX_FILE',
+            'GIT_OBJECT_DIRECTORY',
+            'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+        ]) {
+            delete ENV[KEY];
+        }
+        const DIR = mkdtempSync(join(tmpdir(), 'gamekit-pin-'));
+        try {
+            const GIT = (...args) =>
+                execFileSync('git', args, {
+                    cwd: DIR,
+                    timeout: 60000,
+                    maxBuffer: 64 * 1024 * 1024,
+                    env: ENV,
+                    stdio: ['ignore', 'pipe', 'pipe'],
+                });
+            GIT('init', '--bare', '--quiet');
+            GIT(
+                'fetch',
+                '--quiet',
+                '--no-tags',
+                '--depth=1',
+                'https://github.com/byh-playground/bloom-gamekit.git',
+                `refs/tags/v${TAG}`,
+            );
+            const MANIFEST = JSON.parse(GIT('show', 'FETCH_HEAD:manifest.json').toString());
+            for (const NAME of new Set(moduleNames)) {
+                const FILE = NAME + '.js';
+                const ENTRY = MANIFEST.modules.find((item) => item.file === FILE);
+                if (!ENTRY) {
+                    throw new Error(`배포 모듈 없음: ${FILE}`);
+                }
+                const BYTES = GIT('show', `FETCH_HEAD:${FILE}`);
+                if (!BYTES.length || createHash('sha256').update(BYTES).digest('hex') !== ENTRY.sha256) {
+                    throw new Error(`배포 파일 불일치: ${FILE}`);
+                }
+            }
+            return TAG;
+        } finally {
+            rmSync(DIR, { recursive: true, force: true });
+        }
+    }
+
+    static moduleUrl(version, moduleName) {
+        return GamekitPin.url(GamekitPin.verify(version, [moduleName]), moduleName);
+    }
+
+    static url(version, moduleName) {
+        return `${CDN_BASE}@${version}/${moduleName}.js`;
     }
 
     static importMap(version, moduleNames) {
+        const TAG = GamekitPin.verify(version, moduleNames);
         const IMPORTS = {};
         for (const NAME of moduleNames) {
-            IMPORTS[`@gamekit/${NAME}`] = GamekitPin.moduleUrl(version, NAME);
+            IMPORTS[`@gamekit/${NAME}`] = GamekitPin.url(TAG, NAME);
         }
         return { imports: IMPORTS };
     }
 
     static lockFile(version, moduleNames) {
-        const TAG = GamekitPin.normalizeVersion(version);
+        const TAG = GamekitPin.verify(version, moduleNames);
         return {
             repository: 'byh-playground/bloom-gamekit',
             version: TAG,
             tag: TAG,
-            modules: Object.fromEntries(moduleNames.map((name) => [name, GamekitPin.moduleUrl(TAG, name)])),
+            modules: Object.fromEntries(moduleNames.map((name) => [name, GamekitPin.url(TAG, name)])),
         };
     }
 
@@ -71,7 +134,7 @@ export {
     IMPORT_MAP as importMap,
     LOCK_FILE as lockFile,
 };
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
+const VERSION_PATTERN = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 const MODULE_PATTERN = /^[a-z][a-z0-9-]*$/u;
 const CDN_BASE = 'https://cdn.jsdelivr.net/gh/byh-playground/bloom-gamekit';
 

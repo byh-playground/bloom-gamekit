@@ -2,6 +2,17 @@ import assert from 'node:assert/strict';
 import { ESLint } from 'eslint';
 const LINT = new ESLint();
 for (const [FILE, CODE, FAIL] of [
+    ['modules/input/check.js', 'class Attack { static hit(target){target.hp -= 1;} }', true],
+    ['modules/input/check.js', "class Attack { hit(target){target['health']--;} }", true],
+    ['modules/input/check.js', 'class Attack { hit(target){delete target.poise;} }', true],
+    ['modules/input/check.js', 'class Attack { hit(target){target.takeDamage(1);} }', false],
+    ['modules/input/check.js', 'class Unit { hit(){this.hp--;} }', false],
+    [
+        'modules/input/check.js',
+        'class View { draw(data, out){out[0]=data.hp;const dto={};dto.hp=data.hp;return dto;} }',
+        false,
+    ],
+    ['modules/input/check.js', 'class View { draw(target){ { const target = {}; target.hp = 1; } } }', false],
     ['modules/input/check.js', 'export function damage(hp){return hp-1;}', true],
     ['modules/input/check.js', 'export const HIT = (hp)=>hp-1;', true],
     ['modules/input/check.js', 'function make(){let n=0;return {hit(){n++;}};}', true],
