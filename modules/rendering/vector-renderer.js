@@ -723,10 +723,7 @@ export class VectorRenderer {
         }
     }
     _assertDepthTarget() {
-        if (
-            (this._depthPolicy.test || this._depthPolicy.write) &&
-            (!this.device.depthAvailable || this.device.activeRenderTarget)
-        ) {
+        if ((this._depthPolicy.test || this._depthPolicy.write) && !this.device.activeDepthAvailable) {
             throw new Error('The active framebuffer has no depth attachment');
         }
     }

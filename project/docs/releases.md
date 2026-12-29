@@ -1,3 +1,9 @@
+## v0.83.1 (2026-12-29)
+
+- [rendering](../../modules/rendering/README.md)은 선택형 오프스크린 depth/depth-stencil 타깃과 실제 surface-depth 텍스처 합성을 지원합니다. 색상 전용 타깃과 기존 벡터·스프라이트 경로 기본값은 그대로입니다.
+- SurfaceDepthRenderer는 실제 불투명 fragment만 깊이를 기록하고 반투명 fragment는 별도 순서로 합성합니다. 실제 표면/카메라/컷어웨이 선정은 게임이 담당합니다.
+- [blob-shadow](../../modules/blob-shadow/README.md)는 선택형 지지면 깊이 테스트(기록 없음)를 추가해 하부 그림자가 상부 지형을 덮지 않도록 합니다. 실제 receiver 깊이 표본 공유 경로는 정수 atlas 영역과 framebuffer 좌표 변환을 사용해 동일 코드를 조회합니다. 기존 9-float 배치는 유지합니다.
+
 ## v0.83.0 (2026-12-28)
 
 - [input](../../modules/input/README.md)의 가상 스틱은 기존 포인터 좌표와 드래그 계산을 재사용합니다. DOM 제스처에 길게 누르기와 이동 추적을 추가했습니다.

@@ -24,6 +24,7 @@ import { exerciseOrderedMeshBatch } from '../../modules/three-kit/tests/ordered-
 import { exerciseWarmUp } from '../../modules/three-kit/tests/warm-up.browser.mjs';
 import { exercisePbr2DRelief } from '../../modules/rendering/tests/pbr2d-relief.browser.mjs';
 import { exercisePbr2DWorldShadows } from '../../modules/rendering/tests/pbr2d-world-shadows.browser.mjs';
+import { exerciseSurfaceDepth } from '../../modules/rendering/tests/surface-depth.browser.mjs';
 import { exercisePostProcess2D } from '../../modules/rendering/tests/post-process-2d.browser.mjs';
 import { exerciseJuice } from '../../modules/juice/tests/juice.browser.mjs';
 import { exerciseParticles } from '../../modules/particles/tests/particles.browser.mjs';
@@ -1500,6 +1501,7 @@ try {
         ['pbr2dWorldShadows', (p) => exercisePbr2DWorldShadows(p)],
         ['pbr2dTableWorldShadows', (p) => exercisePbr2DWorldShadows(p, 8)],
         ['postProcess2D', exercisePostProcess2D],
+        ['surfaceDepth', exerciseSurfaceDepth],
         ['juice', exerciseJuice],
         ['particles', exerciseParticles],
         ['cameraFeel', exerciseCameraFeel],

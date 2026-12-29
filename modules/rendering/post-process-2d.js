@@ -148,17 +148,22 @@ export class PostProcess2D {
      * @param {object} options
      * @param {number} options.width Scene target width in pixels.
      * @param {number} options.height Scene target height in pixels.
+     * @param {boolean} [options.depth=false] Scene-only depth attachment; caller clears depth explicitly.
+     * @param {boolean} [options.stencil=false] Scene-only stencil attachment.
      * @param {boolean} [options.hdr=false] RGBA16F, 8B/pixel vs RGBA8 4B/pixel. 1080p: 15.82 vs 7.91MiB.
      * @param {number} [options.bloomScale=0] 0, 0.25 or 0.5; HDR only. Allocates two scaled RGBA16F targets.
      * PERF: at 1080p quarter resolution costs 1.98MiB, half resolution 7.91MiB (both targets together).
      * All shaders, buffers and targets are created here, outside gameplay. Changing settings never recompiles.
      */
-    constructor(device, { width, height, hdr = false, bloomScale = 0 } = {}) {
+    constructor(device, { width, height, hdr = false, bloomScale = 0, depth = false, stencil = false } = {}) {
         if (!device?.createRenderTarget || device.state !== 'ready' || device.active) {
             throw new TypeError('A ready WebGLDevice outside a frame is required');
         }
         if (typeof hdr !== 'boolean' || ![0, 0.25, 0.5].includes(bloomScale) || (bloomScale > 0 && !hdr)) {
             throw new RangeError('Bloom requires HDR and scale 0.25 or 0.5; use 0 to disable');
+        }
+        if (typeof depth !== 'boolean' || typeof stencil !== 'boolean') {
+            throw new TypeError('depth and stencil must be boolean');
         }
         if (hdr && !device.halfFloatRenderTargetsSupported) {
             throw new Error('HDR requires RGBA16F render target support');
@@ -176,7 +181,11 @@ export class PostProcess2D {
         this.pipelines = [];
         this.disposed = false;
         try {
-            this.target = device.createRenderTarget(width, height, { format: hdr ? 'rgba16f' : 'rgba' });
+            this.target = device.createRenderTarget(width, height, {
+                format: hdr ? 'rgba16f' : 'rgba',
+                depth,
+                stencil,
+            });
             this.buffer = device.createVertexBuffer({ capacityBytes: QUAD.byteLength });
             device.uploadVertices(this.buffer, QUAD);
             this.texel = [1 / width, 1 / height];

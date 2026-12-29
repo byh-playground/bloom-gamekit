@@ -16,3 +16,5 @@ export { Pbr2DRenderer } from './pbr2d-renderer.js';
 export { PostProcess2D } from './post-process-2d.js';
 export { VISUAL_FLOOR_QUALITY_PRESETS, resolveVisualFloorPreset } from './visual-floor-presets.js';
 export { loadPbrMaps } from './pbr-atlas.js';
+
+export { SurfaceDepthRenderer } from './surface-depth-renderer.js';
