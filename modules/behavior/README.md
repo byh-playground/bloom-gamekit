@@ -116,3 +116,26 @@ UNIT_INTENT.decide(this._unitIntentTurn.begin(this, unit, dt, enemy, scene));
 ## 실행 예제
 
 [work-scheduler 예제의 "행동" 탭](../work-scheduler/examples/index.html#tab=behavior)에서 버튼 한 번이 논리 tick 한 번입니다. 보스가 거리·쿨다운에 따라 내려찍기·돌진·걷기 중 하나를 고르고, 고른 공격의 예열 → 발동 → 회복 단계가 상태 기계로 진행되는 것을 보여줍니다.
+
+## 적중 연계와 행동 비용
+
+`ActionSequences`는 확정된 행동 기록에 다음 입력을 붙여 가장 긴 일치부터 찾습니다. 한 글자가 행동 하나입니다. 예를 들어 아래에서 첫 두 발을 맞히면 다음 강타가 연속 돌려차기가 됩니다. 직전 기록이 강평이라면 표의 평강에 해당하는 돌려차기가 나옵니다.
+
+```js
+const KICKS = new ActionSequences({ 평강: '돌려차기', 평평강: '연속 돌려차기' });
+const FIRST = KICKS.advance('', '평');
+const SECOND = KICKS.advance(FIRST, '평');
+const NEXT = KICKS.resolve(SECOND, '강');
+```
+
+행동이 확정됐을 때만 `advance`를 호출합니다. 그 결과는 다음 판정에 필요한 길이로 잘린 문자열입니다. 적중 여부, 기록을 비우는 조건과 연계 시간은 게임이 정합니다. HUD에서 다음 행동을 보여 줄 때는 `resolve`만 호출합니다. 일치하는 행동이 없으면 undefined가 나옵니다.
+
+```js
+const ENERGY = new RechargingPool({ max: 100, rate: 20, delayMs: 500, boostAfterMs: 1000, boostMultiplier: 4 });
+const STANCE = new BreakGauge({ max: 50, decayDelayMs: 2000, decayRate: 10, resetAfterMs: 1200 });
+```
+
+두 객체 모두 캐릭터마다 하나씩 두고 게임이 `tick(dt)`에 경과 초를 넘깁니다. 설정의 시간은 ms, 회복·감소율은 초당 양입니다.
+
+- `ENERGY.spend(cost)`가 성공하면 지불하고 대기를 다시 시작합니다. 실패하면 잔량과 회복 시계가 모두 유지됩니다. 위 예에서는 500ms 후 초당 20씩, 1초 후부터 초당 80씩 회복합니다. 경계를 가로지른 스텝은 양쪽 구간을 나눠 계산합니다. `tolerance`는 지불 비교의 수치 허용 오차이고 기본값은 0입니다. 저장한 `value`와 `elapsedSeconds`를 `load(value, elapsedSeconds)`로 복원합니다.
+- `STANCE.hit(amount, force)`는 한계 도달 또는 강제 붕괴 때 true를 반환합니다. 이미 무너졌으면 일반 타격은 무시합니다. 게임이 피해량과 행동 중단을 따로 결정합니다. `tick(dt, true)`로 기상 중 감소와 초기화를 보류하고, 기상을 마치면 `restored()`로 비웁니다. 샌드백처럼 기상 동작이 없으면 `resetAfterMs` 후 자동으로 비웁니다. HUD는 `snapshot()`을 읽습니다. 롤백은 마지막 타격 이후 시각을 포함한 `capture()`와 `load(data)`를 사용합니다.

@@ -193,3 +193,20 @@ const aim = createDOMInput({
 - `angleDelta(current, previous)`는 라디안 단위로 경계를 넘는 최단 회전량을 반환합니다. 한 바퀴 이상 감는 동작은 매 입력의 회전량을 누적합니다. 중심에서 방향을 잃거나 포인터가 바뀔 때 이전 각도를 비웁니다.
 - `dragInto(startX, startY, x, y, limit, out)`은 원래 변위 `dx, dy`, 거리 `distance`, 제한 비율 `scale`을 기록합니다. 예를 들어 새총에서 발사 방향은 `-out.dx * out.scale`, `-out.dy * out.scale`입니다. 화면 좌표를 월드 평면으로 변환한 뒤 같은 단위로 한계를 지정합니다.
 - 두 함수 모두 DOM과 시간을 읽지 않습니다. 입력 수집과 게임의 틱 소비 단계를 구분합니다.
+
+## 유효시간이 있는 행동 입력
+
+조준 후 손을 뗀 시점과 캐릭터가 발을 찰 수 있는 시점이 다를 때 `TimedEdgeBuffer`에 가장 최근 명령 한 건을 보관합니다. 눌림 상태는 계속 `ActionState`가 담당합니다. 유효시간을 넘긴 명령도 이전 예약을 대체하므로 오래된 명령이 다시 실행되지 않습니다.
+
+```js
+const INPUT = new TimedEdgeBuffer({ windowMs: 150, followUpMs: 650 });
+INPUT.put({ kind: 'kick', target: { x: 2, y: 1 }, age: 0.04 }, 0.1);
+INPUT.holdForChain(0.12);
+const KICK = INPUT.take(0.4);
+```
+
+이 예에서는 전송에 40ms가 걸렸습니다. 게임이 적중을 확인해 `holdForChain`을 호출하면 입력 시점부터 총 650ms까지 기다립니다. 뒤늦게 호출해 이미 만료된 입력을 살릴 수는 없습니다. 게임이 빗나감을 확인하면 `endChain(nowSeconds)`으로 원래 기한을 적용합니다. 두 기한 모두 경계에 도달하면 만료합니다.
+
+- 설정은 ms, 호출 시각과 반환 명령의 `age`는 시뮬레이션 시계의 초 단위입니다. 다음 단계에 이 명령을 넘길 때도 경과 시간이 유지됩니다.
+- `peek`은 복사본을 읽고 `take`는 한 번만 소비합니다. `expire`는 만료된 예약만 지우며 `clear`는 취소할 때 사용합니다. 선택한 `copy` 함수는 입력과 반환값을 각각 복사하고, 잘못된 명령에는 null을 반환합니다. 기본 복사는 structuredClone입니다.
+- 롤백 시에는 `capture()`로 얻은 입력과 최초 시각, 연계 연장 여부를 게임 시계와 함께 저장하고 `load(data)`로 복원합니다.

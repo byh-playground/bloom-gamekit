@@ -48,3 +48,38 @@ export class StateMachine<Host extends object = Record<string, unknown>, Context
     transition(host: Host, to: string, context?: Context): string;
     update(host: Host, context?: Context): string;
 }
+
+/** Resolve a suffix of the confirmed action history plus the next symbol. */
+export class ActionSequences<T> {
+    constructor(table: Record<string, T>);
+    resolve(history: string, next: string): T | undefined;
+    advance(history: string, confirmed: string): string;
+}
+
+export interface RecoveryRules {
+    /** Units per second. */
+    rate: number;
+    delayMs: number;
+    boostAfterMs?: number;
+    boostMultiplier?: number;
+}
+
+export class RechargingPool {
+    constructor(rules: RecoveryRules & { max: number; tolerance?: number });
+    static gain(rules: RecoveryRules, elapsedSeconds: number, dtSeconds: number): number;
+    readonly value: number;
+    readonly elapsedSeconds: number;
+    tick(dtSeconds: number): void;
+    spend(cost: number): boolean;
+    load(value: number, elapsedSeconds: number): void;
+}
+
+export class BreakGauge {
+    constructor(rules: { max: number; decayDelayMs: number; decayRate: number; resetAfterMs: number });
+    hit(amount: number, force?: boolean): boolean;
+    tick(dtSeconds: number, recovering?: boolean): void;
+    restored(): void;
+    capture(): [number, number, boolean];
+    load(data: [number, number, boolean]): void;
+    snapshot(): { value: number; max: number; broken: boolean };
+}
